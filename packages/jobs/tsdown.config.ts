@@ -10,6 +10,7 @@ export default defineConfig(
       'src/leased-poll.ts',
       'src/outbox.ts',
       'src/do-runner.ts',
+      'src/retry.ts',
     ],
     neverBundle: [
       '@openprim/db',

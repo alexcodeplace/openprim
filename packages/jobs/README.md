@@ -5,6 +5,76 @@ at `/cf-queues`, `/do-runner`, `/outbox` and `/db-poll`. Domain handlers own ide
 provider interactions; this package does not turn a retried external call into exactly-once
 delivery or authenticate HTTP requests.
 
+## Scheduled retries and transactional delivery
+
+`@openprim/jobs/retry` stores each delivery as a native job. Use `insertRetryJob` in the
+same database transaction as the business change. For an outbox-style delivery, put the
+event type and payload in that job and use its stable ID as the delivery idempotency key.
+Register the existing jobs schema and install the optional lease schema before starting a
+worker. Existing queue-backed outbox rows and adapters can continue to handle their own
+deliveries in the separate outbox table. Every worker consuming the retry runner's jobs
+table must use the leased job APIs.
+
+`runRetryJob` recovers one abandoned lease, claims one due job, and commits the claim before
+calling the handler. A handler that returns no value completes the job. It can return
+`{ errorCode, retryAt }` to record a transient failure and persist an explicit retry time,
+such as a deadline supplied by a provider. Omit `retryAt` to use the native exponential
+backoff. A thrown handler error uses the native backoff and stores a fixed error code.
+The existing attempt limit still applies. Keep the original lease identity and provider
+idempotency key for long-running or retried work.
+
+`nextRetryWakeAt` returns the earliest pending job or lease-expiry time, or null while the
+runner is idle. Read it after running an attempt and after receiving a job notification.
+Schedule a one-shot wake for that instant and run one attempt when it fires. A future retry
+wakes at its stored deadline. The idle runner waits for a new notification.
+
+With `JobRunnerDO`, use its existing alarm and earliest-wake methods. Supply the worker
+database, stable worker ID and handler from the host.
+
+```ts
+import { JobRunnerDO } from '@openprim/jobs/do-runner'
+import { nextRetryWakeAt, runRetryJob } from '@openprim/jobs/retry'
+
+class RetryAlarm extends JobRunnerDO<Env> {
+  protected async pullNext() { return null }
+  protected async hasBacklog() { return false }
+
+  protected override async runNext() {
+    await runRetryJob(db, { workerId, leaseSeconds: 60 }, handleJob)
+  }
+
+  protected override async nextDueAt() {
+    return (await nextRetryWakeAt(db))?.getTime() ?? null
+  }
+
+  async onJobNotification() {
+    const due = await this.nextDueAt()
+    if (due !== null) await this.nudge(due)
+  }
+}
+```
+
+Hosts own delivery of wake notifications. With PostgreSQL, call
+`pg_notify('job_ready', '')` in the business transaction after inserting the job.
+
+```ts
+import { sql } from 'drizzle-orm'
+import { insertRetryJob } from '@openprim/jobs/retry'
+
+await db.transaction(async (tx) => {
+  await updateOrder(tx, orderId)
+  await insertRetryJob(tx, { type: 'order.changed', payload: { orderId } })
+  await tx.execute(sql`SELECT pg_notify('job_ready', '')`)
+})
+```
+
+Use a dedicated connection for `LISTEN job_ready`. On startup and reconnect, commit the
+subscription before reading `nextRetryWakeAt`, then read it again on each notification.
+This catches rows committed during a disconnect. Retry a failed relay or reconnect and
+reconcile. When relaying a durable event to a separate alarm service, acknowledge it
+after that service accepts the deadline. A standalone post-commit call can fail after
+the job commits, so it needs a durable notification or catch-up path.
+
 ## Optional database leases
 
 `@openprim/jobs/db-poll/leases` composes the existing native database poller with
@@ -13,8 +83,8 @@ the original jobs table, then run `pushJobLeasesSchema` during explicit database
 It adds only `job_lease`; original job storage and old entrypoints are unchanged. Imports of
 only `/db-poll` do not include the optional lease runtime.
 
-Claim with `claimJobLeases(tx, {workerId, limit, leaseSeconds})` in an authentic Platform
-transaction. It returns each actual native job plus its token, worker identity and expiry.
+Claim with `claimJobLeases(tx, {workerId, limit, leaseSeconds})` in a transaction from
+`@openprim/db`. It returns each job plus its token, worker identity and expiry.
 Run the handler only AFTER that transaction commits. Renew using `renewJobLease` while work
 is active. Complete with `completeLeasedJob` or report a known safe code to `failLeasedJob`,
 each in a new authentic transaction. Failure uses the original poller's attempt counting,

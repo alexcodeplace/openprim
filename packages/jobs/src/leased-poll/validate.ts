@@ -12,9 +12,15 @@ function worker(value: unknown): string {
   if (typeof value !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/.test(value)) invalid('workerId')
   return value
 }
-function uuid(value: unknown, field: string): string {
+export function uuid(value: unknown, field: string): string {
   if (typeof value !== 'string' || !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(value)) invalid(field)
   return value.toLowerCase()
+}
+export function timestamp(value: unknown, field: string): Date {
+  if (!(value instanceof Date)) invalid(field)
+  const copy = new Date(value)
+  if (!Number.isFinite(copy.getTime()) || copy.getUTCFullYear() < 1 || copy.getUTCFullYear() > 9999) invalid(field)
+  return copy
 }
 export function claimInput(value: ClaimJobLeasesInput): ClaimJobLeasesInput {
   object(value, 'input')

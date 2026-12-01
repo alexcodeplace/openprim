@@ -8,6 +8,7 @@ import {
   uuid,
 } from 'drizzle-orm/pg-core'
 import type { Querier } from '@openprim/db'
+import { requeueNativeJobAfterFailure } from './db-poll/failure.js'
 
 export const jobsTable = pgTable('jobs', {
   id: uuid('id').primaryKey().defaultRandom(),
@@ -55,40 +56,7 @@ export async function requeueAfterFailure<S extends JobsSchema>(
   jobId: string,
   error: string,
 ): Promise<JobRow | undefined> {
-  const [row] = await db
-    .select()
-    .from(jobsTable)
-    .where(eq(jobsTable.id, jobId))
-    .limit(1)
-  if (!row) return undefined
-
-  const nextAttempts = row.attempts + 1
-  if (nextAttempts >= row.maxAttempts) {
-    const [failed] = await db
-      .update(jobsTable)
-      .set({
-        status: 'failed',
-        attempts: nextAttempts,
-        lastError: error,
-        failedAt: new Date(),
-      })
-      .where(eq(jobsTable.id, jobId))
-      .returning()
-    return failed
-  }
-
-  const delayMinutes = 2 ** nextAttempts
-  const [requeued] = await db
-    .update(jobsTable)
-    .set({
-      status: 'pending',
-      attempts: nextAttempts,
-      lastError: error,
-      scheduledFor: sql`NOW() + (${delayMinutes} * INTERVAL '1 minute')`,
-    })
-    .where(eq(jobsTable.id, jobId))
-    .returning()
-  return requeued
+  return requeueNativeJobAfterFailure(db, jobsTable, jobId, error)
 }
 
 export async function markJobCompleted<S extends JobsSchema>(

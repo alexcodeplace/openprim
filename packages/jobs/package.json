@@ -43,6 +43,11 @@
       "types": "./dist/leased-poll.d.ts",
       "import": "./dist/leased-poll.js",
       "default": "./dist/leased-poll.js"
+    },
+    "./retry": {
+      "types": "./dist/retry.d.ts",
+      "import": "./dist/retry.js",
+      "default": "./dist/retry.js"
     }
   },
   "files": [

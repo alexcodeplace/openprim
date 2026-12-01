@@ -1,6 +1,7 @@
 import { and, eq, gt, sql } from 'drizzle-orm'
 import { getTransactionIdentity, type PostgresTransaction } from '@openprim/db'
-import { jobsTable, markJobCompleted, requeueAfterFailure, type JobRow } from '../db-poll.js'
+import { jobsTable, markJobCompleted, type JobRow } from '../db-poll.js'
+import { requeueNativeJobAfterFailure } from '../db-poll/failure.js'
 import { jobLeasesTable, type LeasedJobsSchema } from './schema.js'
 import type { JobLease, JobLeaseTarget } from './types.js'
 import { safely, integrity, lost } from './errors.js'
@@ -34,13 +35,19 @@ export async function completeLeasedJob<S extends LeasedJobsSchema>(tx: Postgres
     await removeLive(scoped, target)
   }))
 }
-export async function failLeasedJob<S extends LeasedJobsSchema>(tx: PostgresTransaction<S>, value: JobLeaseTarget, errorCode: string): Promise<JobRow> {
+export async function failLeasedJob<S extends LeasedJobsSchema>(
+  tx: PostgresTransaction<S>, value: JobLeaseTarget, errorCode: string, retryAt?: Date,
+): Promise<JobRow> {
   getTransactionIdentity(tx)
   const target = v.target(value), code = v.code(errorCode)
+  const deadline = retryAt === undefined ? undefined : v.timestamp(retryAt, 'retryAt')
   return safely(() => tx.transaction(async scoped => {
     const { job } = await loadLive(scoped, target)
-    const result = await requeueAfterFailure(scoped, job.id, code)
+    const result = await requeueNativeJobAfterFailure(scoped, jobsTable, job.id, code, deadline)
     failedResult(job, result, code)
+    if (deadline && result.status === 'pending') {
+      integrity(result.scheduledFor.getTime() === deadline.getTime())
+    }
     await removeLive(scoped, target)
     return result
   }))

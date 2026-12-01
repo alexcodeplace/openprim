@@ -51,12 +51,17 @@ export abstract class JobRunnerDO<E> {
     return (await this.hasBacklog()) ? Date.now() + REARM_DELAY_MS : null
   }
 
+  /** Execute one unit of work. Override when the worker manages its own claim and result. */
+  protected async runNext(): Promise<void> {
+    const work = await this.pullNext()
+    if (work) {
+      await this.registry.dispatch(this.env, work, this.dispatchOpts)
+    }
+  }
+
   async alarm(): Promise<void> {
     try {
-      const work = await this.pullNext()
-      if (work) {
-        await this.registry.dispatch(this.env, work, this.dispatchOpts)
-      }
+      await this.runNext()
     } finally {
       const next = await this.nextDueAt()
       if (next != null) {
