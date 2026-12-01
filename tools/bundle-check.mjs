@@ -369,6 +369,7 @@ const mailResult = await build({
   entryPoints: [mailEntry],
   bundle: true,
   write: false,
+  metafile: true,
   format: 'esm',
   logLevel: 'silent',
 })
@@ -376,6 +377,13 @@ rmSync(mailEntry)
 
 const mailOut = mailResult.outputFiles[0].text
 const mailBytes = Buffer.byteLength(mailOut, 'utf8')
+const mailIncludesParser = Object.values(mailResult.metafile.outputs).some(({ inputs }) =>
+  Object.entries(inputs).some(([input, { bytesInOutput }]) => bytesInOutput > 0 && /\/(?:parse5|entities)\//.test(input)),
+)
+if (mailIncludesParser) {
+  console.error('TREE-SHAKE FAIL: mail plain-text bundle imports the HTML parser')
+  process.exit(1)
+}
 const mailForbidden = ['resend', 'postmark', '@aws-sdk/']
 for (const token of mailForbidden) {
   if (mailOut.includes(token)) {

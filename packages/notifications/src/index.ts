@@ -2,7 +2,8 @@
  * `@openprim/notifications` — multi-channel delivery seam (zero channel code).
  */
 
-import { render, renderHtml } from '@openprim/util/template'
+import { renderHtml } from '@openprim/util/template'
+import { render } from '@openprim/util/template/text'
 
 /**
  * Interpolation for plain-text messages and ordinary HTML text slots.

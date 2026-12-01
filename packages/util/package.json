@@ -133,6 +133,11 @@
       "types": "./dist/template.d.ts",
       "import": "./dist/template.js",
       "default": "./dist/template.js"
+    },
+    "./template/text": {
+      "types": "./dist/template/text.d.ts",
+      "import": "./dist/template/text.js",
+      "default": "./dist/template/text.js"
     }
   },
   "files": [

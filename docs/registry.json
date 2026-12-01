@@ -1928,6 +1928,9 @@
           "name": "template"
         },
         {
+          "name": "template/text"
+        },
+        {
           "name": "timezone"
         },
         {

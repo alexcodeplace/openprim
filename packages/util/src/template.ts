@@ -6,8 +6,10 @@
  */
 
 import { defaultTreeAdapter, html, parse, parseFragment, type DefaultTreeAdapterTypes, type Token } from 'parse5'
+import { TOKEN, value } from './template/slots.js'
 
-const TOKEN = /\{\{(\w+)\}\}/g
+export { render } from './template/text.js'
+
 const UNSAFE_CONTEXT = 'UNSAFE_HTML_TEMPLATE_CONTEXT'
 const SPECIAL_ELEMENTS = new Set([
   'iframe', 'noembed', 'noframes', 'noscript', 'plaintext', 'script',
@@ -20,10 +22,6 @@ const HTML_ESCAPES: Readonly<Record<string, string>> = {
   '>': '&gt;',
   '"': '&quot;',
   "'": '&#39;',
-}
-
-function value(data: Record<string, string>, key: string): string {
-  return Object.hasOwn(data, key) ? String(data[key] ?? '') : ''
 }
 
 export class HtmlTemplateContextError extends Error {
@@ -47,13 +45,6 @@ export function isHtmlTemplateContextError(error: unknown): error is HtmlTemplat
 /** Escapes `& < > " '` for HTML text. */
 export function escapeHtml(text: string): string {
   return text.replace(/[&<>"']/g, (ch) => HTML_ESCAPES[ch]!)
-}
-
-/**
- * Substitutes `{{key}}` values in plain-text bodies and subjects. Missing keys become empty strings.
- */
-export function render(tpl: string, data: Record<string, string>): string {
-  return tpl.replace(TOKEN, (_match, key: string) => value(data, key))
 }
 
 function textLocations(tpl: string, tree: DefaultTreeAdapterTypes.ParentNode): Token.Location[] {

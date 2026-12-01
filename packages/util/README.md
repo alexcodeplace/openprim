@@ -1,4 +1,4 @@
-# Platform utility leaves
+# Utility leaves
 
 Import the named capability you need; the package export map and declaration files describe
 its independent typed leaves. Host/provider/framework adapters remain in their owning modules.
@@ -14,9 +14,10 @@ the consuming application's responsibility. This leaf does not navigate or call 
 
 ## Message templates
 
-`@openprim/util/template` exports `render(template, data)`, `renderHtml(template, data)` and
-`escapeHtml(text)`. Both renderers read own properties of `data` and substitute an empty
-string for missing values. Use `render` for plain-text bodies and subjects.
+`@openprim/util/template/text` exports `render(template, data)` for plain-text bodies and
+subjects. `@openprim/util/template` exports the same renderer along with
+`renderHtml(template, data)` and `escapeHtml(text)`. Both renderers read own properties of
+`data` and substitute an empty string for missing values.
 
 Use `renderHtml` with trusted HTML markup and `{{key}}` slots in ordinary HTML text, such
 as `<p>Hello {{name}}</p>`. It escapes each value and preserves the template's markup.

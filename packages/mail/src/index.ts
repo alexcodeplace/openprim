@@ -140,4 +140,5 @@ export function createMail(adapter: MailAdapter, opts?: CreateMailOpts) {
 /**
  * Interpolation for plain-text messages and ordinary HTML text slots.
  */
-export { HtmlTemplateContextError, isHtmlTemplateContextError, render, renderHtml } from '@openprim/util/template'
+export { render } from '@openprim/util/template/text'
+export { HtmlTemplateContextError, isHtmlTemplateContextError, renderHtml } from '@openprim/util/template'

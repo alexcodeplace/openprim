@@ -28,6 +28,7 @@ export default defineConfig(
       'src/fts/safe-headline.ts',
       'src/fts/rank.ts',
       'src/template.ts',
+      'src/template/text.ts',
     ],
     neverBundle: ['parse5'],
   }),
