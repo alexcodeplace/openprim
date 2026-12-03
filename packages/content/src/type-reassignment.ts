@@ -127,30 +127,28 @@ export async function planTypeReassignment(
     throw error
   }
 
-  const [obstructions, assignments, statuses, versions] = await Promise.all([
-    db.execute(sql`SELECT 1 AS conflict FROM content_entries AS other
-      JOIN content_entries AS moving ON moving.type = ${source.key}
-      WHERE other.type <> ${source.key} AND (other.parent_id = moving.id OR
-        (other.type = ${target.key} AND other.slug = moving.slug)) LIMIT 1`),
-    db.execute<{ entryId: string; termId: string; taxonomy: string | null }>(sql`
-      SELECT assignment.entry_id AS "entryId", assignment.term_id AS "termId", term.taxonomy
-      FROM content_entry_terms AS assignment INNER JOIN content_entries AS moving ON moving.id = assignment.entry_id
-      LEFT JOIN content_terms AS term ON term.id = assignment.term_id
-      WHERE moving.type = ${source.key} ORDER BY assignment.entry_id, assignment.term_id`),
-    resolveContentStatuses(db, opts),
-    db.execute<{ kind: string; key: string; revision: number | string; canonicalHash: string; definition: unknown }>(sql`
-      SELECT version.definition_kind AS kind, version.definition_key AS key, version.revision,
-        version.canonical_hash AS "canonicalHash", version.definition
-      FROM content_definition_versions AS version WHERE
-        (version.definition_kind = 'type' AND version.definition_key = ${target.key} AND version.revision = ${target.revision})
-        OR (version.definition_kind = 'status' AND EXISTS (SELECT 1 FROM content_entries AS moving
-          WHERE moving.type = ${source.key} AND moving.status = version.definition_key
-            AND moving.status_definition_revision = version.revision))
-      ORDER BY version.definition_kind, version.definition_key, version.revision`),
-  ])
+  const obstructions = await db.execute(sql`SELECT 1 AS conflict FROM content_entries AS other
+    JOIN content_entries AS moving ON moving.type = ${source.key}
+    WHERE other.type <> ${source.key} AND (other.parent_id = moving.id OR
+      (other.type = ${target.key} AND other.slug = moving.slug)) LIMIT 1`)
+  const assignments = await db.execute<{ entryId: string; termId: string; taxonomy: string | null }>(sql`
+    SELECT assignment.entry_id AS "entryId", assignment.term_id AS "termId", term.taxonomy
+    FROM content_entry_terms AS assignment INNER JOIN content_entries AS moving ON moving.id = assignment.entry_id
+    LEFT JOIN content_terms AS term ON term.id = assignment.term_id
+    WHERE moving.type = ${source.key} ORDER BY assignment.entry_id, assignment.term_id`)
   if (obstructions.length || assignments.some(item => item.taxonomy === null || !target.taxonomies.includes(item.taxonomy))) {
     incompatible('reassignment would collide with destination slugs, hierarchy, or taxonomy assignments')
   }
+  const statuses = await resolveContentStatuses(db, opts)
+  const versions = await db.execute<{ kind: string; key: string; revision: number | string; canonicalHash: string; definition: unknown }>(sql`
+    SELECT version.definition_kind AS kind, version.definition_key AS key, version.revision,
+      version.canonical_hash AS "canonicalHash", version.definition
+    FROM content_definition_versions AS version WHERE
+      (version.definition_kind = 'type' AND version.definition_key = ${target.key} AND version.revision = ${target.revision})
+      OR (version.definition_kind = 'status' AND EXISTS (SELECT 1 FROM content_entries AS moving
+        WHERE moving.type = ${source.key} AND moving.status = version.definition_key
+          AND moving.status_definition_revision = version.revision))
+    ORDER BY version.definition_kind, version.definition_key, version.revision`)
   const targetVersion = versions.find(version => version.kind === 'type')
   const targetHash = await hash(normalizeContentTypeDefinition(target))
   if (!targetVersion || targetVersion.canonicalHash !== targetHash || await hash(parse(targetVersion.definition)) !== targetHash) {
