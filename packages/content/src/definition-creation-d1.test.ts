@@ -365,8 +365,8 @@ describe('native D1 compatible content type changes', () => {
       const result = await postgres.db.transaction(tx => applyContentTypeChange(tx, admin,
         { impactToken: preview.token, operationId: 'pg-reassign-book', strategies }, auth, effects))
       expect(result).toBeNull()
-      expect(await postgres.db.execute(sql`SELECT type, type_definition_revision AS revision FROM content_entries WHERE id = ${id}`))
-        .toEqual([{ type: 'library', revision: 1 }])
+      const moved = await postgres.db.execute(sql`SELECT type, type_definition_revision AS revision FROM content_entries WHERE id = ${id}`)
+      expect(moved.rows).toEqual([{ type: 'library', revision: 1 }])
     } finally {
       await postgres.stop()
     }
