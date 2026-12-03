@@ -269,7 +269,7 @@ export async function projectBlockBackupData(db: FieldsReader, revisions: readon
   documents: readonly BackupDocumentRow[], context: FieldsContext): Promise<Pick<FieldsBackupPayload, 'blockDocuments' | 'reusableBlocks' | 'revisions'>> {
   const refs = new Map<string, EntityRef>()
   for (const row of [...revisions, ...documents.map(row => ({ ...row, entityId: row.entityId ?? row.identity }))]) {
-    const ref = normalizedRef(row)
+    const ref = normalizedRef({ entityType: backupText(row.entityType, 'entityType'), entityId: backupText(row.entityId, 'entityId') })
     refs.set(refKey(ref), ref)
   }
   for (const ref of refs.values()) await assertFieldsAuthorized(context, 'read', ref)
@@ -299,7 +299,7 @@ async function projectBackupDocuments(db: FieldsReader, historyRows: readonly Re
     return document as unknown as FieldStorageValue
   }
   for (const row of historyRows) {
-    const ref = normalizedRef(row)
+    const ref = normalizedRef({ entityType: backupText(row.entityType, 'entityType'), entityId: backupText(row.entityId, 'entityId') })
     const { pinned, source, values: history, block } = await readRevisionValues(row as RevisionRow, ref, registry, resolve, omitted, true)
     if ((row.kind !== 'revision' && row.kind !== 'autosave') || await fieldsRequestHash(source) !== await fieldsRequestHash(history)) {
       throw new FieldsLifecycleError('backup-invalid', 'fields history cannot be preserved completely')
@@ -317,7 +317,7 @@ async function projectBackupDocuments(db: FieldsReader, historyRows: readonly Re
   for (const row of documentRows) {
     const pins = definitionVersions(row.definitionVersions)
     const document = await validatedDocument(row.document)
-    const ref = normalizedRef({ entityType: row.entityType, entityId: row.entityId ?? row.identity })
+    const ref = normalizedRef({ entityType: row.entityType, entityId: backupText(row.entityId ?? row.identity, 'entityId') })
     const native = preserveMetadata ? Object.freeze({ version: positive(row.version, 'version'),
       updatedAt: iso(row.updatedAt, 'updatedAt'), updatedBy: backupText(row.updatedBy, 'updatedBy') }) : undefined
     if (row.section === 'current') {

@@ -1254,14 +1254,14 @@ async function blockPurgeSafetyD1(db: D1BlockReader, blockKey: string, corpus: B
   const references = (document: SQLWrapper) => sql`EXISTS (SELECT 1 FROM json_tree(${document}) j
     WHERE j.key = 'reusableId' AND j.atom IN ${blockIds(reusable)})`
   const pinOnly = (pins: SQLWrapper) => deleting ? sql` OR EXISTS (SELECT 1 FROM json_each(${pins}) p WHERE p.key = ${pin})` : sql.empty()
-  const hidden = (table: string, document: SQLWrapper) => sql`NOT EXISTS (SELECT 1 FROM ${sql.identifier(table)}
-    WHERE NOT ${blockSessionIsVisible(sql`host_session_id`)} AND ${containsBlockTypeD1(document, blockKey)})`
+  const hidden = (table: string, document: SQLWrapper) => sql`NOT EXISTS (SELECT 1 FROM ${sql.identifier(table)} d
+    WHERE NOT ${blockSessionIsVisible(sql`d.host_session_id`)} AND ${containsBlockTypeD1(document, blockKey)})`
   const templateDeps = deleting ? sql` AND NOT EXISTS (SELECT 1 FROM field_block_definition_versions v WHERE v.block_key <> ${blockKey}
     AND ${containsBlockTypeD1(sql`json_object('roots',json_extract(v.definition,'$.template'))`, blockKey)})` : sql.empty()
   const query = sql`(
-    ${hidden('field_block_documents', sql`document`)} AND ${hidden('field_reusable_blocks', sql`document`)} AND
-    ${hidden('field_revisions', sql`block_document`)} AND
-    NOT EXISTS (SELECT 1 FROM field_block_definition_versions WHERE block_key = ${blockKey} AND NOT ${blockSessionIsVisible(sql`host_session_id`)}) AND
+    ${hidden('field_block_documents', sql`d.document`)} AND ${hidden('field_reusable_blocks', sql`d.document`)} AND
+    ${hidden('field_revisions', sql`d.block_document`)} AND
+    NOT EXISTS (SELECT 1 FROM field_block_definition_versions d WHERE d.block_key = ${blockKey} AND NOT ${blockSessionIsVisible(sql`d.host_session_id`)}) AND
     NOT EXISTS (SELECT 1 FROM field_block_documents d WHERE (d.entity_type,d.entity_id) NOT IN ${blockRefs(current)}
       AND (${references(sql`d.document`)} ${pinOnly(sql`d.definition_versions`)})) AND
     NOT EXISTS (SELECT 1 FROM field_reusable_blocks d WHERE d.id NOT IN ${blockIds(reusable)}
@@ -1323,7 +1323,7 @@ async function parseNativeBlockBackup(value: unknown, blockKey: string): Promise
   if (!Array.isArray(raw.revisions) || raw.revisions.length < 1 || raw.revisions.length > 5000) {
     throw new FieldsLifecycleError('backup-invalid', 'block backup immutable revisions are unavailable')
   }
-  const revisions = []
+  const revisions: Array<NonNullable<FieldsBackupBlockDefinitionSnapshot['native']>['revisions'][number]> = []
   let previous = 0
   for (const value of raw.revisions) {
     const row = object(value, 'block backup immutable revision')
@@ -1775,8 +1775,8 @@ async function blockRestoreDestinationD1(db: D1BlockReader, source: BlockRestore
     NOT EXISTS (SELECT 1 FROM field_block_documents WHERE (entity_type,entity_id) IN ${currentRefs}) AND
     NOT EXISTS (SELECT 1 FROM field_reusable_blocks WHERE id IN ${reusableIds}) AND
     NOT EXISTS (SELECT 1 FROM field_revisions WHERE id IN ${revisionIds}) AND
-    NOT EXISTS (SELECT 1 FROM field_block_definitions WHERE key = ${blockKey} AND NOT ${blockSessionIsVisible(sql`host_session_id`)}) AND
-    NOT EXISTS (SELECT 1 FROM field_block_definition_versions WHERE block_key = ${blockKey} AND NOT ${blockSessionIsVisible(sql`host_session_id`)}) AND
+    NOT EXISTS (SELECT 1 FROM field_block_definitions d WHERE d.key = ${blockKey} AND NOT ${blockSessionIsVisible(sql`d.host_session_id`)}) AND
+    NOT EXISTS (SELECT 1 FROM field_block_definition_versions d WHERE d.block_key = ${blockKey} AND NOT ${blockSessionIsVisible(sql`d.host_session_id`)}) AND
     NOT EXISTS (SELECT 1 FROM fields_import_staging s WHERE NOT ${blockSessionIsVisible(sql`s.host_session_id`)} AND (
       json_extract(s.payload,'$.after.blockKey') = ${blockKey} OR
       (json_extract(s.payload,'$.kind') = 'blockCurrent' AND json_extract(s.payload,'$.after.definition.key') = ${blockKey}) OR

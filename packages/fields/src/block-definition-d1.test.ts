@@ -308,6 +308,12 @@ describe('native compatible Block changes', () => {
     await db.execute(sql`UPDATE field_block_documents SET document=${linking} WHERE entity_id='unrelated'`)
     await expect(previewFieldBlockChangeD1(db, context, request)).rejects.toMatchObject({ code: 'corpus-drift' })
     await db.execute(sql`UPDATE field_block_documents SET document=${blockContent('other')} WHERE entity_id='unrelated'`)
+    await db.execute(sql`INSERT INTO fields_import_journal (import_id,host_session_id,manifest_hash,plan_hash,state,version,
+      next_section,next_offset,payload,created_at,updated_at) VALUES ('finished','other-session','m','p','published',1,
+      'definitions',0,'{}','2026-12-02','2026-12-02')`)
+    await db.execute(sql`UPDATE field_revisions SET host_session_id='unpublished-session' WHERE id='field-revision'`)
+    await expect(previewFieldBlockChangeD1(db, context, request)).rejects.toMatchObject({ code: 'corpus-drift' })
+    await db.execute(sql`UPDATE field_revisions SET host_session_id=NULL WHERE id='field-revision'`)
     const impact = await previewFieldBlockChangeD1(db, context, request)
     expect(impact).toMatchObject({ affectedDocuments: 3, affectedDefinitionVersions: 1, incompatibilities: [] })
     const payload = await exportFieldBlockBackupD1(db, hero.key, context)
@@ -349,7 +355,8 @@ describe('native compatible Block changes', () => {
     expect(retry.result).toBeNull()
 
     const recovery = {
-      operationId: 'restore-hero', prepareAuthority: options.prepareAuthority,
+      operationId: 'restore-hero',
+      prepareAuthority: (prepare: Pick<D1Client, 'prepare'>) => options.prepareAuthority(prepare, hero.key, { definition: hero, entityTypes: [] }),
       async readBackup(reader: Pick<D1Client, 'execute'>, _blockKey: string, id: string) {
         const [row] = await reader.execute<{ payload: string }>(sql`SELECT payload FROM immutable_backup WHERE id=${id}`)
         return { manifest, payload: JSON.parse(row!.payload) as FieldStorageValue }
