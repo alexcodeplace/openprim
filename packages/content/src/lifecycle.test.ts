@@ -105,7 +105,7 @@ describe('content lifecycle',()=>{
       }, admin, deps))
       await fx.db.transaction(async (tx) => {
         await tx.execute(sql`UPDATE content_type_definitions SET definition = jsonb_set(definition,
-          '{supports}', '["title","blocks","revisions"]'::jsonb) WHERE key = 'book'`)
+          '{supports}', '["title","editor","blocks","revisions"]'::jsonb) WHERE key = 'book'`)
       })
       const saved = await fx.db.transaction((tx) => updateContentEntry(tx, created.id, {
         operationId: 'restore:minimal-block:update', expectedUpdatedAt: created.updatedAt,

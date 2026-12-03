@@ -224,7 +224,7 @@ describe('D1 content commands', () => {
   it('restores a Blocks type without enabling or overwriting dormant content features', async () => {
     const { client, entry } = await fixture()
     await client.execute(sql`UPDATE content_type_definitions SET definition = json_set(definition,
-      '$.supports', json('["title","blocks","revisions"]'), '$.taxonomies', json('["topic"]'))
+      '$.supports', json('["title","editor","blocks","revisions"]'), '$.taxonomies', json('["topic"]'))
       WHERE key = 'book'`)
     await client.execute(sql`UPDATE content_entries SET excerpt = 'Historic excerpt', format = 'historic' WHERE id = ${entry.id}`)
     const saved = await prepareContentCommandD1(client, entry.id, {
