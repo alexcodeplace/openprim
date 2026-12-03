@@ -163,6 +163,7 @@ export {
   prepareApplyContentTypeChangeD1,
   type ContentTypeD1Dependencies,
 } from './definition-type-d1.js'
+export type { ContentTypeReassignmentCompatibility } from './type-reassignment.js'
 export {
   preparePreviewContentBackupRestoreD1,
   prepareRestoreContentBackupD1,

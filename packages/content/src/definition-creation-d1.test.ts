@@ -7,6 +7,7 @@ import {
   canonicalContentMigrationHash,
   contentBackupDestinationHash,
   ContentDefinitionError,
+  createContentType,
   defineContentStatus,
   defineContentType,
   prepareApplyContentStatusChangeD1,
@@ -28,6 +29,7 @@ import {
   type ContentStatusD1Dependencies,
   type ContentStatusDefinition,
   type ContentTypeD1Dependencies,
+  type ContentTypeReassignmentCompatibility,
 } from './index.js'
 import { admin, bookType, lifecycleFixture } from './lifecycle.test-helpers.js'
 import { contentModelForwardMigrationSql } from './migrations/content-model.js'
@@ -64,7 +66,7 @@ async function fixture() {
 
 const deps: ContentDefinitionD1CreationDependencies = {
   async authorize(db, principal, action, key) {
-    expect(['createStatus:review', 'createType:book']).toContain(`${action}:${key}`)
+    expect(['createStatus:review', 'createType:book', 'createType:library']).toContain(`${action}:${key}`)
     const [grant] = await db.execute<{ policy: string }>(sql`SELECT policy FROM authority WHERE id = ${principal.id}`)
     if (!grant) throw new ContentDefinitionError('authorization-drift', 'unavailable')
     return { policyVersion: grant.policy, items: [db.prepare(sql`
@@ -260,7 +262,7 @@ const typeChangeDeps: ContentTypeD1Dependencies = {
   ...deps,
   authorize(db, principal, key) {
     expect(db).not.toHaveProperty('batch')
-    expect([undefined, 'book']).toContain(key)
+    expect([undefined, 'book', 'library']).toContain(key)
     return deps.authorize(db, principal, 'createType', 'book')
   },
 }
@@ -275,6 +277,101 @@ async function typeFixture(definition = bookType()) {
 }
 
 describe('native D1 compatible content type changes', () => {
+  it('atomically reassigns a compatible type, guards sibling evidence, and rechecks destination authority on replay', async () => {
+    const book = { ...bookType(), statusKeys: ['review'] }
+    const db = await typeFixture(book)
+    const library = await prepareCreateContentTypeD1(db, admin, {
+      operationId: 'create-library', definition: { ...book, key: 'library' },
+    }, deps)
+    await db.batch(library.items)
+    const workflow = await prepareCreateContentStatusD1(db, admin, { operationId: 'create-review', definition: status }, deps)
+    await db.batch(workflow.items)
+    await db.execute(sql`CREATE TABLE host_field_evidence (version INTEGER NOT NULL)`)
+    await db.execute(sql`INSERT INTO host_field_evidence VALUES (1)`)
+    await db.execute(sql`INSERT INTO content_entries (id,slug,type,title,body,status,visibility,author,created_at,updated_at,parent_id)
+      VALUES ('source','parent','book','Parent','','review','private','admin','2026-01-01','2026-01-01',NULL),
+        ('child','child','book','Child','','review','private','admin','2026-01-01','2026-01-01','source')`)
+    const strategies = [{ kind: 'reassignType', targetTypeKey: 'library' }] as const
+    const input = { key: 'book', expectedVersion: 1, delete: true, strategies }
+    const options = { reassignment: {
+      async verify(reader: Parameters<ContentTypeReassignmentCompatibility['verify']>[0]) {
+        return canonicalContentMigrationHash(await reader.execute(sql`SELECT version FROM host_field_evidence`))
+      },
+    } }
+    await db.execute(sql`INSERT INTO content_entries (id,slug,type,title,body,status,visibility,author,created_at,updated_at)
+      VALUES ('collision','child','library','Collision','','review','private','admin','2026-01-01','2026-01-01')`)
+    await expect(preparePreviewContentTypeChangeD1(db, admin, input, typeChangeDeps, options))
+      .rejects.toMatchObject({ code: 'strategy-conflict' })
+    await db.execute(sql`DELETE FROM content_entries WHERE id = 'collision'`)
+
+    let reads = 0
+    const observed: typeof db = {
+      ...db,
+      execute(query) { reads++; return db.execute(query) },
+    }
+    const preview = await preparePreviewContentTypeChangeD1(observed, admin, input, typeChangeDeps, options)
+    expect(reads + preview.items.length + 5).toBeLessThanOrEqual(50)
+    expect(preview.result.affectedCounts).toEqual({ entries: 2 })
+    await db.batch(preview.items)
+    const apply = { impactToken: preview.result.token, operationId: 'reassign-book', strategies }
+    reads = 0
+    const original = await prepareApplyContentTypeChangeD1(observed, admin, apply, typeChangeDeps, options)
+    expect(reads + original.items.length + 5).toBeLessThanOrEqual(50)
+    await db.execute(sql`UPDATE host_field_evidence SET version = 2`)
+    await expect(db.batch(original.items)).rejects.toSatisfy(isD1BatchError)
+    await expect(prepareApplyContentTypeChangeD1(db, admin, apply, typeChangeDeps, options)).rejects.toMatchObject({ code: 'stale-impact' })
+    await db.execute(sql`UPDATE host_field_evidence SET version = 1`)
+
+    const failed = await prepareApplyContentTypeChangeD1(db, admin, apply, {
+      ...typeChangeDeps, prepareOutbox: prepare => prepare.prepare(sql`INSERT INTO outbox VALUES (NULL, NULL)`),
+    }, options)
+    await expect(db.batch(failed.items)).rejects.toSatisfy(isD1BatchError)
+    expect(await db.execute(sql`SELECT COUNT(*) AS count FROM content_entries WHERE type = 'book'`)).toEqual([{ count: 2 }])
+    await db.batch(original.items)
+    expect(original.result).toBeNull()
+    expect(await db.execute(sql`SELECT id, parent_id AS parent, status, type_definition_revision AS revision FROM content_entries
+      WHERE type = 'library' ORDER BY id`)).toEqual([
+      { id: 'child', parent: 'source', status: 'review', revision: 1 },
+      { id: 'source', parent: null, status: 'review', revision: 1 },
+    ])
+    expect(await db.execute(sql`SELECT revision FROM content_definition_versions WHERE definition_kind = 'type' AND definition_key = 'book' ORDER BY revision`))
+      .toEqual([{ revision: 1 }, { revision: 2 }])
+    const replay = await prepareApplyContentTypeChangeD1(db, admin, apply, typeChangeDeps, options)
+    await db.batch(replay.items)
+    expect(replay.result).toBeNull()
+    await expect(prepareApplyContentTypeChangeD1(db, admin, apply, {
+      ...typeChangeDeps,
+      async authorize(reader, principal, key) {
+        if (key === 'library') throw new ContentDefinitionError('authorization-drift', 'unavailable')
+        return typeChangeDeps.authorize(reader, principal, key)
+      },
+    }, options)).rejects.toMatchObject({ code: 'authorization-drift' })
+  })
+
+  it('uses the same compatibility and immutable pin in a PostgreSQL callback transaction', async () => {
+    const postgres = await lifecycleFixture()
+    const auth = { assert: async () => ({ policyVersion: 'p1' }) }
+    const effects = { audit: { record: async () => {} }, outbox: { enqueue: async () => {} } }
+    const id = crypto.randomUUID()
+    const strategies = [{ kind: 'reassignType', targetTypeKey: 'library' }] as const
+    try {
+      await postgres.db.transaction(async tx => {
+        await createContentType(tx, admin, { definition: { ...bookType(), key: 'library' }, operationId: 'pg-library' }, auth, effects)
+        await tx.execute(sql`INSERT INTO content_entries (id,slug,type,title,body,status,visibility,author,created_at,updated_at)
+          VALUES (${id},'original','book','Original','','draft','private','admin','2026-01-01','2026-01-01')`)
+      })
+      const preview = await postgres.db.transaction(tx => previewContentTypeChange(tx, admin,
+        { key: 'book', expectedVersion: 1, delete: true, strategies }, auth))
+      const result = await postgres.db.transaction(tx => applyContentTypeChange(tx, admin,
+        { impactToken: preview.token, operationId: 'pg-reassign-book', strategies }, auth, effects))
+      expect(result).toBeNull()
+      expect(await postgres.db.execute(sql`SELECT type, type_definition_revision AS revision FROM content_entries WHERE id = ${id}`))
+        .toEqual([{ type: 'library', revision: 1 }])
+    } finally {
+      await postgres.stop()
+    }
+  })
+
   it('matches PostgreSQL behavior, scopes evidence to the edited type, and replays without new effects', async () => {
     const db = await typeFixture()
     const postgres = await lifecycleFixture()
@@ -341,8 +438,8 @@ describe('native D1 compatible content type changes', () => {
     const previewInput = { key: 'book', expectedVersion: 1, delete: true, strategies: rejectStrategies }
     await expect(preparePreviewContentTypeChangeD1(db, admin, previewInput, typeChangeDeps, { codeTypes: [defineContentType(bookType())] }))
       .rejects.toMatchObject({ code: 'code-definition-owned' })
-    await expect(preparePreviewContentTypeChangeD1(db, admin, { ...previewInput, strategies: [{ kind: 'reassignType', targetTypeKey: 'other-type' }] }, typeChangeDeps))
-      .rejects.toMatchObject({ code: 'unsupported-capability' })
+    await expect(preparePreviewContentTypeChangeD1(db, admin, { ...previewInput, strategies: [{ kind: 'reassignType', targetTypeKey: 'library' }] }, typeChangeDeps))
+      .rejects.toMatchObject({ code: 'strategy-conflict' })
     const preview = await preparePreviewContentTypeChangeD1(db, admin, previewInput, typeChangeDeps)
     await db.batch(preview.items)
     const apply = { impactToken: preview.result.token, operationId: 'delete-book', strategies: rejectStrategies }

@@ -16,16 +16,13 @@ import {
   type D1DefinitionDb,
 } from './definition-change-d1.js'
 import { ContentDefinitionError, type CodeContentType, type ResolvedContentType } from './registry.js'
-import type { CodeContentStatus } from './status.js'
+import type { TypeReassignmentOptions } from './type-reassignment.js'
 
 export type ContentTypeD1Dependencies = ContentDefinitionD1ChangeDependencies
 
 function assertD1TypeStrategies(strategies: readonly ContentTypeChangeStrategy[]): void {
   if (!Array.isArray(strategies) || strategies.length === 0 || strategies.some(strategy => typeof strategy?.kind !== 'string')) {
     throw new ContentDefinitionError('invalid-definition', 'expected a content type change strategy', 'strategies')
-  }
-  if (strategies.some(strategy => strategy.kind === 'reassignType')) {
-    throw new ContentDefinitionError('unsupported-capability', 'D1 type reassignment requires a compatibility contribution')
   }
 }
 
@@ -37,7 +34,7 @@ export async function preparePreviewContentTypeChangeD1(
   principal: ContentPrincipal,
   input: ContentTypePreviewInput,
   deps: ContentTypeD1Dependencies,
-  opts: { codeTypes?: readonly CodeContentType[] } = {},
+  opts: TypeReassignmentOptions = {},
 ): Promise<D1PreparedContribution<ContentDefinitionImpact>> {
   assertD1TypeStrategies(input.strategies)
   if (typeof input.key !== 'string' || !typeKey.test(input.key) ||
@@ -55,7 +52,7 @@ export async function prepareApplyContentTypeChangeD1(
   principal: ContentPrincipal,
   input: ContentTypeApplyInput,
   deps: ContentTypeD1Dependencies,
-  opts: { codeTypes?: readonly CodeContentType[]; codeStatuses?: readonly CodeContentStatus[]; destructive?: ContentDestructiveDependencies } = {},
+  opts: TypeReassignmentOptions & { destructive?: ContentDestructiveDependencies } = {},
 ): Promise<D1PreparedContribution<ResolvedContentType | null>> {
   assertD1TypeStrategies(input.strategies)
   if (typeof input.impactToken !== 'string' || !impactToken.test(input.impactToken) ||

@@ -34,6 +34,7 @@ import {
   type ContentStatusPatch,
   type ResolvedContentStatus,
 } from './status.js'
+import { planTypeReassignment, type TypeReassignmentOptions } from './type-reassignment.js'
 
 export type ContentDefinitionAction =
   | 'createType'
@@ -269,6 +270,9 @@ function validateStrategies(strategies: readonly ContentTypeChangeStrategy[]): v
     if (strategy.kind === 'detachTaxonomies') {
       assertDistinctStrategyKeys(strategy.taxonomyKeys, 'taxonomyKeys')
     }
+    if (strategy.kind === 'reassignType' && (typeof strategy.targetTypeKey !== 'string' || !/^[a-z][a-z0-9_-]{0,63}$/.test(strategy.targetTypeKey))) {
+      throw new ContentDefinitionError('invalid-definition', 'reassignment requires a valid destination type key', 'strategies')
+    }
     if (strategy.kind === 'purgeFeatureData' || strategy.kind === 'retainDormantFeatureData') {
       assertDistinctStrategyKeys(strategy.features, 'features')
       if (strategy.kind === 'purgeFeatureData' &&
@@ -289,6 +293,22 @@ function validateStrategies(strategies: readonly ContentTypeChangeStrategy[]): v
     if (category && singular.has(category)) throw new ContentDefinitionError('strategy-conflict', `multiple ${category} strategies are not allowed`)
     if (category) singular.add(category)
   }
+}
+
+async function typeReassignmentTarget(
+  db: ContentDefinitionExecutor, principal: ContentPrincipal, authorization: ContentDefinitionAuthorization,
+  source: string, policyVersion: string, strategies: readonly ContentTypeChangeStrategy[], deleting: boolean,
+  patch: ContentTypePatch | null | undefined,
+): Promise<string | undefined> {
+  const reassignment = strategies.find(strategy => strategy.kind === 'reassignType')
+  if (!reassignment) return
+  const target = reassignment.targetTypeKey
+  if (!deleting || strategies.length !== 1 || target === source || (patch && Object.keys(patch).length !== 0)) {
+    throw new ContentDefinitionError('strategy-conflict', 'reassignment requires deletion with a single distinct destination and no definition patch')
+  }
+  const authority = await authorization.assert(db, principal, 'changeType', target)
+  if (authority.policyVersion !== policyVersion) throw new ContentDefinitionError('authorization-drift', 'reassignment authority policy differs by type')
+  return target
 }
 
 function assertDistinctStrategyKeys(value: unknown, field: string): asserts value is readonly string[] {
@@ -462,21 +482,24 @@ async function planTypeImpact(
   principal: ContentPrincipal,
   input: ContentTypePreviewInput,
   authorization: ContentDefinitionAuthorization,
-  opts: { codeTypes?: readonly CodeContentType[] },
+  opts: TypeReassignmentOptions,
 ): Promise<StoredImpactPlan> {
   validateStrategies(input.strategies)
   const { policyVersion } = await authorization.assert(db, principal, 'changeType', input.key)
+  const target = await typeReassignmentTarget(db, principal, authorization, input.key, policyVersion, input.strategies, Boolean(input.delete), input.patch)
   const current = await resolveContentType(db, input.key, opts)
   if (current.origin === 'code') throw new ContentDefinitionError('code-definition-owned', 'code definitions can only change through reconciliation')
   if (current.version !== input.expectedVersion) throw new ContentDefinitionError('stale-definition', 'expected version does not match current definition')
   const next = normalizeContentTypeDefinition({ ...current, ...(input.patch ?? {}), key: current.key, active: input.deactivate || input.delete ? false : current.active })
   const { rows, impact, evidence } = await typeImpactEvidence(db, current, next)
+  const reassignment = target ? await planTypeReassignment(db, current, target, opts) : undefined
   if ((input.deactivate || input.delete) && rows.length > 0) impact.incompatibilities.push(input.delete ? 'delete-with-entries' : 'deactivate-with-entries')
   return {
     definitionKind: 'type', key: input.key, expectedVersion: input.expectedVersion, policyVersion,
     corpusVersion: evidence.version, corpusHash: evidence.hash,
     affectedCounts: Object.freeze({ ...impact.counts }), incompatibilities: Object.freeze([...new Set(impact.incompatibilities)].sort()),
-    request: asSchemaValue({ patch: input.patch ?? null, deactivate: Boolean(input.deactivate), delete: Boolean(input.delete), strategies: input.strategies }),
+    request: asSchemaValue({ patch: input.patch ?? null, deactivate: Boolean(input.deactivate), delete: Boolean(input.delete), strategies: input.strategies,
+      ...(reassignment ? { reassignmentEvidence: reassignment.evidence } : {}) }),
     strategyHash: await strategyHash(input.strategies),
   }
 }
@@ -486,7 +509,7 @@ export async function previewContentTypeChange(
   principal: ContentPrincipal,
   input: ContentTypePreviewInput,
   authorization: ContentDefinitionAuthorization,
-  opts: { codeTypes?: readonly CodeContentType[] } = {},
+  opts: TypeReassignmentOptions = {},
 ): Promise<ContentDefinitionImpact> {
   const plan = await planTypeImpact(db, principal, input, authorization, opts)
   return definitionImpactResult(plan, await storeImpact(db, plan))
@@ -497,12 +520,14 @@ function requestRecord(plan: StoredImpactPlan): {
   deactivate: boolean
   delete: boolean
   strategies: readonly ContentTypeChangeStrategy[]
+  reassignmentEvidence?: string
 } {
   return plan.request as unknown as {
     patch: ContentTypePatch | null
     deactivate: boolean
     delete: boolean
     strategies: readonly ContentTypeChangeStrategy[]
+    reassignmentEvidence?: string
   }
 }
 
@@ -613,9 +638,7 @@ interface ContentTypeChangePlan {
   mutation?: { strategies: readonly SQL[]; statements: readonly SQL[]; event: ContentDefinitionEvent; key: string; delete: boolean }
 }
 
-type ContentTypeApplyOptions = {
-  codeTypes?: readonly CodeContentType[]
-  codeStatuses?: readonly CodeContentStatus[]
+type ContentTypeApplyOptions = TypeReassignmentOptions & {
   destructive?: ContentDestructiveDependencies
 }
 
@@ -638,6 +661,9 @@ async function planContentTypeChange(
     throw new ContentDefinitionError('stale-impact', 'impact token belongs to another definition action')
   }
 
+  const request = requestRecord(plan)
+  const target = await typeReassignmentTarget(db, principal, authorization, plan.key, policyVersion, input.strategies, request.delete, request.patch)
+
   const scope = principalScope(principal)
   const requestHash = await canonicalContentMigrationHash({ impactToken: input.impactToken, strategies: input.strategies })
   const replay = await readDefinitionReceipt(db, input.operationId, 'definition:change:type')
@@ -649,13 +675,15 @@ async function planContentTypeChange(
   const current = await resolveContentType(db, plan.key, { codeTypes: opts.codeTypes })
   if (current.origin === 'code') throw new ContentDefinitionError('code-definition-owned', 'code definition became effective after preview')
   if (current.version !== plan.expectedVersion) throw new ContentDefinitionError('stale-impact', 'definition version changed after preview')
-  const request = requestRecord(plan)
   const next = normalizeContentTypeDefinition({ ...current, ...(request.patch ?? {}), key: current.key, active: request.deactivate || request.delete ? false : current.active })
   const { evidence } = await typeImpactEvidence(db, current, next)
   if (evidence.hash !== plan.corpusHash || evidence.version !== plan.corpusVersion) throw new ContentDefinitionError('stale-impact', 'affected corpus changed after preview')
 
   typeStrategyCoverage(request, current, next, plan)
-  const strategyStatements = await planTypeStrategyWrites(db, plan.key, input.strategies, { ...opts, nextType: next })
+  const reassignment = target ? await planTypeReassignment(db, current, target, opts) : undefined
+  if (reassignment?.evidence !== request.reassignmentEvidence) throw new ContentDefinitionError('stale-impact', 'reassignment compatibility changed after preview')
+  const strategyStatements = reassignment ? [reassignment.statement]
+    : await planTypeStrategyWrites(db, plan.key, input.strategies, { ...opts, nextType: next })
   const backups = await verifyBackups(db, plan, input.strategies, opts.destructive)
 
   const version = current.version + 1
