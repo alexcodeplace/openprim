@@ -1820,11 +1820,15 @@ async function blockRestoreWritesD1(db: D1BlockReader, source: BlockRestoreSourc
   const registryBase = await resolveFieldBlocks(db, { codeBlocks })
   const blocks = new Map(registryBase.blocks)
   blocks.set(blockKey, resolvedCurrent(candidate))
-  const saved = new Map(native.revisions.map(row => [row.revision, { ...row, blockKey, createdAt: new Date(row.createdAt) }]))
+  const currentRevisions = new Map(registryBase.currentRevisions)
+  currentRevisions.set(blockKey, revision)
+  const saved = new Map<number, FieldBlockDefinitionVersion>(
+    native.revisions.map(row => [row.revision, { ...row, blockKey, createdAt: new Date(row.createdAt) }]))
+  saved.set(revision, { blockKey, revision, canonicalHash, definition: block.definition, createdAt: new Date(now), origin: 'db' })
   const resolver: FieldBlockDefinitionResolver = {
     async resolve(key, pin) { return (key === blockKey ? saved.get(pin) : undefined) ?? registryBase.definitions.resolve(key, pin) },
   }
-  const restoredRegistry = attachRegistryReader({ blocks, definitions: resolver, version: registryBase.version }, db)
+  const restoredRegistry = attachRegistryReader({ blocks, currentRevisions, definitions: resolver, version: registryBase.version }, db)
   const savedReusable = new Map(reusableBlocks.map(row => [row.id, row]))
   const storedReusable = createReusableBlockResolver(db)
   const reusable: ReusableBlockResolver = {
