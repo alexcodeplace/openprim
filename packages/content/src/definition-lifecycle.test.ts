@@ -748,6 +748,58 @@ async function exerciseRevocation(fixture: Fixture) {
 
 describe('content definition lifecycle', () => {
   it('commits native D1 code reconciliation with guarded authority, replay, immutable history, and effects', exerciseNativeCodeReconciliation, 90_000)
+  it('binds native code type moves to an unchanged target and reauthorizes that target on replay', async () => {
+    const fixture = await d1Fixture()
+    const { db } = fixture
+    try {
+      await db.execute(sql`CREATE TABLE content_terms (id TEXT PRIMARY KEY, taxonomy TEXT NOT NULL)`)
+      await db.execute(sql`CREATE TABLE content_entry_terms (entry_id TEXT NOT NULL, term_id TEXT NOT NULL)`)
+      const allowed = new Set(['book', 'library'])
+      const deps: ContentCodeReconciliationD1Dependencies = {
+        async authorize(reader, _principal, key) {
+          if (key && !allowed.has(key)) throw new ContentDefinitionError('authorization-drift', 'unavailable')
+          return { policyVersion: 'p1', items: [reader.prepare(sql`SELECT 1 AS ok`)] }
+        },
+        prepareAudit: reader => reader.prepare(sql`SELECT 1 AS audited`),
+        prepareOutbox: reader => reader.prepare(sql`SELECT 1 AS enqueued`),
+      }
+      const source = defineContentType(typeDefinition())
+      const target = defineContentType(typeDefinition('library'))
+      const initial = { version: 'move-initial', types: [source, target],
+        statuses: [defineContentStatus(statusDefinition('draft')), defineContentStatus(statusDefinition('review'))] }
+      async function currentVersion() {
+        const value = await prepareReadContentCodeRegistryVersionD1(db, principal, deps)
+        await db.batch(value.items)
+        return value.result
+      }
+      const setup = { next: initial, typeStrategies: {}, statusStrategies: {} }
+      const before = await preparePreviewContentCodeReconciliationD1(db, principal,
+        { ...setup, expectedCurrentVersion: await currentVersion() }, deps)
+      await db.batch(before.items)
+      const created = await prepareApplyContentCodeReconciliationD1(db, principal,
+        { ...setup, planToken: before.result.token, operationId: 'code-move-setup' }, deps)
+      await db.batch(created.items)
+      await seedEntries(db)
+      const move = { next: { ...initial, version: 'move-reviewed', types: [target] },
+        typeStrategies: { book: [{ kind: 'reassignType', targetTypeKey: 'library' }] as const }, statusStrategies: {} }
+      const expectedCurrentVersion = await currentVersion()
+      await expect(preparePreviewContentCodeReconciliationD1(db, principal,
+        { ...move, expectedCurrentVersion, next: { ...move.next, types: [{ ...target, description: 'A changed target' }] } }, deps))
+        .rejects.toMatchObject({ code: 'strategy-conflict' })
+      const preview = await preparePreviewContentCodeReconciliationD1(db, principal, { ...move, expectedCurrentVersion }, deps)
+      await db.batch(preview.items)
+      const request = { ...move, planToken: preview.result.token, operationId: 'code-move-apply' }
+      const apply = await prepareApplyContentCodeReconciliationD1(db, principal, request, deps)
+      await db.batch(apply.items)
+      expect(await db.execute(sql`SELECT DISTINCT type, type_definition_revision AS revision FROM content_entries`))
+        .toEqual([{ type: 'library', revision: 1 }])
+      expect(await resolveContentType(db, 'book')).toMatchObject({ active: false, revision: 2 })
+      allowed.delete('library')
+      await expect(prepareApplyContentCodeReconciliationD1(db, principal, request, deps)).rejects.toMatchObject({ code: 'authorization-drift' })
+    } finally {
+      await fixture.close()
+    }
+  }, 90_000)
   it('validates the prospective ancestry in a PostgreSQL restore transaction', exercisePostgresRestoreAncestry, 90_000)
 
   it('keeps authorization ahead of registry lookup on denied creation', async () => {

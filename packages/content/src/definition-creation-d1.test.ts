@@ -357,8 +357,8 @@ describe('native D1 compatible content type changes', () => {
     try {
       await postgres.db.transaction(async tx => {
         await createContentType(tx, admin, { definition: { ...bookType(), key: 'library' }, operationId: 'pg-library' }, auth, effects)
-        await tx.execute(sql`INSERT INTO content_entries (id,slug,type,title,body,status,visibility,author,created_at,updated_at)
-          VALUES (${id},'original','book','Original','','draft','private','admin','2026-01-01','2026-01-01')`)
+        await tx.execute(sql`INSERT INTO content_entries (id,slug,type,title,body,status,visibility,author,created_at,updated_at,last_edited_by)
+          VALUES (${id},'original','book','Original','','draft','private','admin','2026-01-01','2026-01-01','admin')`)
       })
       const preview = await postgres.db.transaction(tx => previewContentTypeChange(tx, admin,
         { key: 'book', expectedVersion: 1, delete: true, strategies }, auth))

@@ -34,7 +34,7 @@ import {
   type ContentStatusPatch,
   type ResolvedContentStatus,
 } from './status.js'
-import { planTypeReassignment, type TypeReassignmentOptions } from './type-reassignment.js'
+import { planTypeReassignment, type ContentTypeReassignmentCompatibility, type TypeReassignmentOptions } from './type-reassignment.js'
 
 export type ContentDefinitionAction =
   | 'createType'
@@ -625,9 +625,7 @@ async function planTypeStrategyWrites(
         else throw new ContentDefinitionError('unsupported-capability', `purge requires a feature storage contribution for ${feature}`)
       }
     } else if (strategy.kind === 'reassignType') {
-      const target = await resolveContentType(db, strategy.targetTypeKey, { codeTypes: opts.codeTypes })
-      if (!target.active) throw new ContentDefinitionError('strategy-conflict', 'target type is inactive')
-      statements.push(sql`UPDATE content_entries SET type = ${target.key}, type_definition_revision = ${target.revision} WHERE type = ${key}`)
+      throw new ContentDefinitionError('unsupported-capability', 'reassignment requires guarded compatibility evidence')
     }
   }
   return statements
@@ -987,12 +985,53 @@ function resolvedStatusRow(row: Awaited<ReturnType<typeof __contentStatusInterna
   })
 }
 
+function codeReassignmentIntent(
+  typeStrategies: Readonly<Record<string, readonly ContentTypeChangeStrategy[]>>,
+  statusStrategies: Readonly<Record<string, ContentStatusChangeStrategy>>,
+) {
+  const moves = Object.entries(typeStrategies).flatMap(([source, strategies]) => strategies.flatMap(strategy =>
+    strategy.kind === 'reassignType' ? [{ source, target: strategy.targetTypeKey }] : []))
+  if (!moves.length) return
+  const [move] = moves
+  if (!move || moves.length !== 1 || Object.keys(typeStrategies).length !== 1 || typeStrategies[move.source]?.length !== 1 ||
+      Object.keys(statusStrategies).length !== 0 || move.target === move.source ||
+      !/^[a-z][a-z0-9_-]{0,63}$/.test(move.source) || typeof move.target !== 'string' || !/^[a-z][a-z0-9_-]{0,63}$/.test(move.target)) {
+    throw new ContentDefinitionError('strategy-conflict', 'code reassignment requires one isolated type removal and a distinct destination')
+  }
+  return move
+}
+
+type CodeReassignmentOptions = { readonly reassignment?: ContentTypeReassignmentCompatibility }
+
+async function planCodeTypeReassignment(
+  db: ContentDefinitionExecutor, intent: ReturnType<typeof codeReassignmentIntent>,
+  current: ResolvedContentType | undefined, changedKeys: readonly string[], opts: CodeReassignmentOptions,
+) {
+  if (!intent) return
+  if (!current?.active || current.origin !== 'code' || changedKeys.length !== 1 || changedKeys[0] !== `type:${current.key}`) {
+    throw new ContentDefinitionError('strategy-conflict', 'code reassignment requires an active code type removal and an unchanged destination')
+  }
+  return planTypeReassignment(db, current, intent.target, opts)
+}
+
+async function authorizeCodeReassignment(
+  db: ContentDefinitionExecutor, principal: ContentPrincipal, authorization: ContentDefinitionAuthorization,
+  intent: ReturnType<typeof codeReassignmentIntent>, policyVersion: string,
+) {
+  if (!intent) return
+  for (const key of [intent.source, intent.target]) {
+    const current = await authorization.assert(db, principal, 'reconcileCode', key)
+    if (current.policyVersion !== policyVersion) throw new ContentDefinitionError('authorization-drift', 'code reassignment authority differs by type')
+  }
+}
+
 async function codeTypeImpact(
   db: ContentDefinitionExecutor,
   current: ResolvedContentType,
   next: ContentTypeDefinition | null,
   strategies: readonly ContentTypeChangeStrategy[] | undefined,
   policyVersion: string,
+  reassignmentEvidence?: string,
 ): Promise<ContentDefinitionImpact> {
   const rows = await typeCorpus(db, current.key)
   const nextDefinition = next ?? normalizeContentTypeDefinition({ ...current, active: false })
@@ -1013,7 +1052,8 @@ async function codeTypeImpact(
     corpusHash: evidence.hash,
     affectedCounts: Object.freeze({ ...impact.counts }),
     incompatibilities: Object.freeze([...new Set(impact.incompatibilities)].sort()),
-    request: asSchemaValue({ codeReconciliation: true, nextDefinition, remove: next === null, strategies: chosen }),
+    request: asSchemaValue({ codeReconciliation: true, nextDefinition, remove: next === null, strategies: chosen,
+      ...(reassignmentEvidence ? { reassignmentEvidence } : {}) }),
     strategyHash: await strategyHash(chosen),
   }
   const token = await storeImpact(db, plan)
@@ -1054,8 +1094,11 @@ export async function previewContentCodeReconciliation(
     statusStrategies: Readonly<Record<string, ContentStatusChangeStrategy>>
   },
   authorization: ContentDefinitionAuthorization,
+  opts: CodeReassignmentOptions = {},
 ): Promise<ContentCodeReconciliationPlan> {
   const { policyVersion } = await authorization.assert(db, principal, 'reconcileCode')
+  const move = codeReassignmentIntent(input.typeStrategies, input.statusStrategies)
+  await authorizeCodeReassignment(db, principal, authorization, move, policyVersion)
   const currentVersion = await currentCodeRegistryVersion(db)
   if (input.expectedCurrentVersion !== currentVersion) throw new ContentDefinitionError('stale-definition', 'code registry version changed')
   const next = normalizedCodeSnapshot(input.next)
@@ -1065,6 +1108,10 @@ export async function previewContentCodeReconciliation(
   validateCodeContentRoutes(currentTypeRows.map(resolvedTypeRow), next)
   const nextTypes = new Map(next.types.map((definition) => [definition.key, definition]))
   const nextStatuses = new Map(next.statuses.map((definition) => [definition.key, definition]))
+  if (move && nextTypes.has(move.source)) throw new ContentDefinitionError('strategy-conflict', 'code reassignment must remove the source type')
+  const currentType = currentTypeRows.find(row => row.key === move?.source)
+  const reassignment = move ? await planCodeTypeReassignment(db, move, currentType && resolvedTypeRow(currentType),
+    (await planCodeRegistryWrites(currentTypeRows, currentStatusRows, next)).changedKeys, opts) : undefined
   const typeImpacts: ContentDefinitionImpact[] = []
   const statusImpacts: ContentDefinitionImpact[] = []
 
@@ -1075,7 +1122,7 @@ export async function previewContentCodeReconciliation(
     const needsImpact = (row.origin === 'code' && nextDefinition === undefined)
       || (nextDefinition !== undefined && (row.canonicalHash !== nextHash || row.origin !== 'code'))
     if (!needsImpact) continue
-    typeImpacts.push(await codeTypeImpact(db, current, nextDefinition ?? null, input.typeStrategies[row.key], policyVersion))
+    typeImpacts.push(await codeTypeImpact(db, current, nextDefinition ?? null, input.typeStrategies[row.key], policyVersion, reassignment?.evidence))
   }
 
   for (const row of currentStatusRows) {
@@ -1161,6 +1208,7 @@ export async function applyContentCodeReconciliation(
   authorization: ContentDefinitionAuthorization,
   effects: ContentDefinitionEffects,
   destructive?: ContentDestructiveDependencies,
+  opts: CodeReassignmentOptions = {},
 ): Promise<CodeContentRegistrySnapshot> {
   const { policyVersion } = await authorization.assert(db, principal, 'reconcileCode')
   const plan = await readCodePlan(db, input.planToken)
@@ -1171,6 +1219,8 @@ export async function applyContentCodeReconciliation(
     || await canonicalContentMigrationHash(input.statusStrategies) !== await canonicalContentMigrationHash(plan.statusStrategies)) {
     throw new ContentDefinitionError('stale-impact', 'code reconciliation strategies differ from preview')
   }
+  const move = codeReassignmentIntent(input.typeStrategies, input.statusStrategies)
+  await authorizeCodeReassignment(db, principal, authorization, move, policyVersion)
   const scope = principalScope(principal)
   const requestHash = await canonicalContentMigrationHash({ planToken: input.planToken, nextCanonicalHash: plan.nextCanonicalHash, typeStrategies: input.typeStrategies, statusStrategies: input.statusStrategies })
   const replay = await readDefinitionReceipt(db, input.operationId)
@@ -1183,6 +1233,9 @@ export async function applyContentCodeReconciliation(
   const currentTypeRows = await __contentRegistryInternals.definitionRows(db, 'type')
   const currentStatusRows = await __contentStatusInternals.statusRows(db)
   const { statements, changedKeys, statusTargets } = await planCodeRegistryWrites(currentTypeRows, currentStatusRows, next)
+  if (move && next.types.some(type => type.key === move.source)) throw new ContentDefinitionError('strategy-conflict', 'code reassignment must remove the source type')
+  const currentType = currentTypeRows.find(row => row.key === move?.source)
+  const reassignment = await planCodeTypeReassignment(db, move, currentType && resolvedTypeRow(currentType), changedKeys, opts)
   const typeTargets = new Map<string, ContentTypeDefinition>(currentTypeRows.map(row => [row.key, resolvedTypeRow(row)]))
   for (const definition of next.types) typeTargets.set(definition.key, definition)
   const currentStatuses = new Map(currentStatusRows.map(row => [row.key, resolvedStatusRow(row)]))
@@ -1225,6 +1278,9 @@ export async function applyContentCodeReconciliation(
   // impacts after that mutation would make a valid, already-bound plan invalidate itself.
   for (const impact of plan.typeImpacts) {
     const { stored, rows } = await verifyCodeImpact(db, impact, 'type', typeCorpus)
+    if (move && (stored.key !== move.source || (stored.request as { reassignmentEvidence?: string }).reassignmentEvidence !== reassignment?.evidence)) {
+      throw new ContentDefinitionError('stale-impact', 'code reassignment compatibility changed after preview')
+    }
     const strategies = input.typeStrategies[stored.key] ?? [{ kind: 'reject' } as const]
     if (await strategyHash(strategies) !== stored.strategyHash) throw new ContentDefinitionError('stale-impact', `type strategies for ${stored.key} differ from preview`)
     if (strategies[0]?.kind === 'reject' && stored.incompatibilities.length > 0) throw new ContentDefinitionError('strategy-conflict', `code type ${stored.key} has unresolved incompatibilities`)
@@ -1266,11 +1322,12 @@ export async function applyContentCodeReconciliation(
     if (written.length !== batch.length) throw new ContentDefinitionError('stale-impact', 'code status mapping coordinates changed after preview')
   }
   for (const { stored, strategies } of verifiedTypeImpacts) {
-    const otherStrategies = strategies.filter(strategy => strategy.kind !== 'mapStatus')
+    const otherStrategies = strategies.filter(strategy => strategy.kind !== 'mapStatus' && strategy.kind !== 'reassignType')
     for (const statement of await planTypeStrategyWrites(db, stored.key, otherStrategies, { codeTypes: next.types, codeStatuses: next.statuses })) {
       await db.execute(statement)
     }
   }
+  if (reassignment) await db.execute(reassignment.statement)
   for (const statement of statements) await db.execute(statement)
 
   const result = next
@@ -1370,6 +1427,7 @@ export const __contentCodeReconciliationInternals = Object.freeze({
   normalizedCodeSnapshot, resolvedTypeRow, resolvedStatusRow, typeImpactEvidence, statusCorpus,
   corpusEvidence, validateStrategies, typeStrategyCoverage, verifyBackups, planTypeStrategyWrites,
   planCodeRegistryWrites, matchesStoredDefinitionHash, validateCodeContentRoutes, contentCodeStatusMappingCompatible,
+  codeReassignmentIntent, planCodeTypeReassignment,
 })
 
 export interface ContentBackupEntrySnapshot {
