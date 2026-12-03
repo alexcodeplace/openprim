@@ -221,6 +221,33 @@ describe('D1 content commands', () => {
       .rejects.toMatchObject({ code: 'access-denied' })
   })
 
+  it('restores a Blocks type without enabling or overwriting dormant content features', async () => {
+    const { client, entry } = await fixture()
+    await client.execute(sql`UPDATE content_type_definitions SET definition = json_set(definition,
+      '$.supports', json('["title","blocks","revisions"]'), '$.taxonomies', json('["topic"]'))
+      WHERE key = 'book'`)
+    await client.execute(sql`UPDATE content_entries SET excerpt = 'Historic excerpt', format = 'historic' WHERE id = ${entry.id}`)
+    const saved = await prepareContentCommandD1(client, entry.id, {
+      patch: { title: 'Current', body: 'Current Block body' },
+      expectedUpdatedAt: entry.updatedAt, operationId: 'command:restore:minimal-block:seed',
+    }, admin, deps)
+    await client.batch(saved.items)
+    await client.execute(sql`UPDATE content_entries SET excerpt = 'Dormant excerpt', format = 'dormant' WHERE id = ${entry.id}`)
+
+    const sourceId = saved.result.revisionIds[0]!
+    const input = { expectedUpdatedAt: saved.result.entry.updatedAt, operationId: 'command:restore:minimal-block' }
+    const prepared = await prepareRestoreContentRevisionD1(client, entry.id, sourceId, input, admin, deps)
+    await client.batch(prepared.items)
+    expect(prepared.result.entry).toMatchObject({
+      title: 'Title', body: 'Body', excerpt: 'Dormant excerpt', format: 'dormant', author: entry.author,
+    })
+    expect(await client.execute(sql`SELECT excerpt, format FROM content_entries WHERE id = ${entry.id}`))
+      .toEqual([{ excerpt: 'Dormant excerpt', format: 'dormant' }])
+    const replay = await prepareRestoreContentRevisionD1(client, entry.id, sourceId, input, admin, deps)
+    expect(replay.result).toEqual({ ...prepared.result, replayed: true })
+    await client.batch(replay.items)
+  })
+
   it('validates, guards, composes and replays an ordinary update through a real D1 batch', async () => {
     const { client, entry } = await fixture()
     const input = { patch: { title: 'Renamed', body: 'Safe <script>removed</script>' }, expectedUpdatedAt: entry.updatedAt, operationId: 'command:update' }

@@ -2037,14 +2037,18 @@ export async function listContentRevisions(
   return Object.freeze({ items: Object.freeze(items), nextCursor: more ? items[items.length - 1]!.seq : null })
 }
 
-export async function getContentRevision(tx: ContentTransaction, entryId: string, revisionId: string, principal: ContentPrincipal): Promise<ContentRevision> {
+async function readAuthorizedContentRevision(tx: ContentTransaction, entryId: string, revisionId: string, principal: ContentPrincipal) {
   assertActiveContentTransaction(tx)
   const entry = await requireEntry(tx, entryId)
   const { type, status } = await resolveExactTypeStatus(tx, entry)
   authorizeContentAction({ principal, type, status, operation: 'edit', entry })
   const rows = await tx.execute<Record<string, unknown>>(contentRevisionRow(entryId, revisionId))
   if (!rows[0]) throw new ContentLifecycleError('access-denied', 'revision is unavailable')
-  return revisionFromRow(rows[0])
+  return { entry, type, revision: revisionFromRow(rows[0]) }
+}
+
+export async function getContentRevision(tx: ContentTransaction, entryId: string, revisionId: string, principal: ContentPrincipal): Promise<ContentRevision> {
+  return (await readAuthorizedContentRevision(tx, entryId, revisionId, principal)).revision
 }
 
 function contentRevisionRow(entryId: string, revisionId: string): SQL {
@@ -2060,23 +2064,35 @@ export async function restoreContentRevision(
   principal: ContentPrincipal,
   deps: ContentWriteDependencies,
 ): Promise<ContentEntry> {
-  const revision = await getContentRevision(tx, entryId, revisionId, principal)
-  return updateContentEntry(tx, entryId, { patch: revisionRestorePatch(revision), expectedUpdatedAt: input.expectedUpdatedAt,
+  const { revision, entry, type } = await readAuthorizedContentRevision(tx, entryId, revisionId, principal)
+  return updateContentEntry(tx, entryId, { patch: revisionRestorePatch(revision, type, entry), expectedUpdatedAt: input.expectedUpdatedAt,
     operationId: input.operationId }, principal, deps)
 }
 
-function revisionRestorePatch(revision: ContentRevision): ContentUpdatePatch {
+function revisionRestorePatch(revision: ContentRevision, type: ResolvedContentType, entry: ContentEntry): ContentUpdatePatch {
   if (!revision.snapshot) throw new ContentLifecycleError('integrity', 'revision predates full snapshot support')
   const snapshot = revision.snapshot
+  const supports = new Set(type.supports)
+  // Keep the valid empty values in earlier normalized requests without overwriting dormant data.
+  const includeTitle = supports.has('title') || entry.title === '' && snapshot.title === ''
+  const includeBody = supports.has('editor') || supports.has('blocks') || entry.body === '' && snapshot.body === ''
+  const includeParent = type.hierarchical || entry.parentId === null && snapshot.parentId === null
   return {
-    slug: String(snapshot.slug), title: String(snapshot.title), body: String(snapshot.body), excerpt: String(snapshot.excerpt ?? ''),
+    slug: String(snapshot.slug),
+    ...(includeTitle ? { title: String(snapshot.title) } : {}),
+    ...(includeBody ? { body: String(snapshot.body) } : {}),
+    ...(supports.has('excerpt') ? { excerpt: String(snapshot.excerpt ?? '') } : {}),
     visibility: snapshot.visibility as ContentVisibility,
-    author: String(snapshot.author), termIds: Array.isArray(snapshot.termIds) ? snapshot.termIds.map(String) : [],
-    parentId: snapshot.parentId === null ? null : String(snapshot.parentId), menuOrder: Number(snapshot.menuOrder ?? 0),
-    templateKey: snapshot.templateKey === null ? null : String(snapshot.templateKey),
-    featuredMedia: snapshot.featuredMedia === null ? null : snapshot.featuredMedia as ContentMediaRef,
-    commentStatus: snapshot.commentStatus as 'open'|'closed', pingStatus: snapshot.pingStatus as 'open'|'closed',
-    sticky: Boolean(snapshot.sticky), format: snapshot.format === null ? null : String(snapshot.format),
+    ...(supports.has('author') ? { author: String(snapshot.author) } : {}),
+    termIds: Array.isArray(snapshot.termIds) ? snapshot.termIds.map(String) : [],
+    ...(includeParent ? { parentId: snapshot.parentId === null ? null : String(snapshot.parentId) } : {}),
+    ...(supports.has('pageAttributes') ? { menuOrder: Number(snapshot.menuOrder ?? 0),
+      templateKey: snapshot.templateKey === null ? null : String(snapshot.templateKey) } : {}),
+    ...(supports.has('featuredImage') ? { featuredMedia: snapshot.featuredMedia === null ? null : snapshot.featuredMedia as ContentMediaRef } : {}),
+    ...(supports.has('comments') ? { commentStatus: snapshot.commentStatus as 'open'|'closed' } : {}),
+    ...(supports.has('trackbacks') ? { pingStatus: snapshot.pingStatus as 'open'|'closed' } : {}),
+    sticky: Boolean(snapshot.sticky),
+    ...(supports.has('postFormats') ? { format: snapshot.format === null ? null : String(snapshot.format) } : {}),
   }
 }
 
@@ -2107,7 +2123,7 @@ export async function prepareRestoreContentRevisionD1(
   const [source] = await db.execute<{ evidence: string }>(query)
   if (!source) throw new ContentLifecycleError('access-denied', 'revision is unavailable')
   const revision = revisionFromRow(plainObject(parseJson(source.evidence)))
-  const patch = revisionRestorePatch(revision)
+  const patch = revisionRestorePatch(revision, type, entry)
   const sourceIdentity = await requestHash({ revisionId, evidence: source.evidence })
   return prepareD1Command(db, entryId, { ...input, patch }, principal, deps, {
     sourceIdentity, guard: d1EvidenceMatches(query, [source.evidence]),

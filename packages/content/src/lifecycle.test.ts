@@ -9,6 +9,7 @@ import {
   listContentRevisions,
   readProtectedContent,
   restoreContentAutosave,
+  restoreContentRevision,
   setContentDate,
   transitionContent,
   updateContentEntry,
@@ -93,6 +94,36 @@ describe('content lifecycle',()=>{
     }finally{await fx.stop()}
   },90_000)
 
+
+  it('restores enabled fields for a minimal Blocks type and preserves dormant values', async () => {
+    const fx = await lifecycleFixture()
+    try {
+      const deps = writeDeps()
+      const created = await fx.db.transaction((tx) => createContentEntry(tx, {
+        operationId: 'restore:minimal-block:create', slug: 'restore-block', type: 'book',
+        title: 'Previous title', body: 'Previous Block body', excerpt: 'Historic excerpt',
+      }, admin, deps))
+      await fx.db.transaction(async (tx) => {
+        await tx.execute(sql`UPDATE content_type_definitions SET definition = jsonb_set(definition,
+          '{supports}', '["title","blocks","revisions"]'::jsonb) WHERE key = 'book'`)
+      })
+      const saved = await fx.db.transaction((tx) => updateContentEntry(tx, created.id, {
+        operationId: 'restore:minimal-block:update', expectedUpdatedAt: created.updatedAt,
+        patch: { title: 'Current title', body: 'Current Block body' },
+      }, admin, deps))
+      const source = await fx.db.transaction((tx) => listContentRevisions(tx, created.id, admin))
+      await fx.db.transaction(async (tx) => {
+        await tx.execute(sql`UPDATE content_entries SET excerpt = 'Dormant excerpt' WHERE id = ${created.id}`)
+      })
+      const input = { operationId: 'restore:minimal-block', expectedUpdatedAt: saved.updatedAt }
+      const restore = () => fx.db.transaction((tx) => restoreContentRevision(tx, created.id, source.items[0]!.id, input, admin, deps))
+      const restored = await restore()
+      expect(restored).toMatchObject({ title: 'Previous title', body: 'Previous Block body', excerpt: 'Dormant excerpt' })
+      expect(await restore()).toEqual(restored)
+    } finally {
+      await fx.stop()
+    }
+  }, 90_000)
 
   it('runs beforeCommit before revisions or credentials become durable',async()=>{
     const fx=await lifecycleFixture()
