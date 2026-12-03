@@ -1280,6 +1280,16 @@ async function blockPurgeSafetyD1(db: D1BlockReader, blockKey: string, corpus: B
   return query
 }
 
+async function authorizeBlockPurgeTargets(context: FieldsContext, corpus: BlockCorpus) {
+  const refs = new Map<string, EntityRef>()
+  for (const entry of corpus.entries) {
+    const ref = { entityType: entry.entityType, entityId: entry.section === 'reusable' ? entry.identity
+      : String((entry.payload as Record<string, unknown>).entityId) }
+    refs.set(JSON.stringify(ref), ref)
+  }
+  for (const ref of refs.values()) await assertFieldsAuthorized(context, 'delete', ref)
+}
+
 async function blockBackupPayload(db: FieldsReader, row: CurrentBlockRow, corpus: BlockCorpus,
   versions: readonly Record<string, unknown>[], context: FieldsContext): Promise<FieldsBackupPayload> {
   const blockKey = row.key
@@ -1486,6 +1496,7 @@ async function describeBlockEditD1(db: D1BlockReader, current: NonNullable<Await
   ])
   const same = registry.rows.find(row => row.key === blockKey)
   if (JSON.stringify(same) !== JSON.stringify(current.row)) throw new FieldsLifecycleError('stale-version', 'block definition version changed')
+  if (intent.deleting) validateDefinitionGraph(mergeCurrent(registry.rows.filter(row => row.key !== blockKey), code).blocks)
   const changed = canonicalHash !== current.row.canonicalHash
   const version = positiveInt(current.block.version + 1, 'nextVersion')
   const revision = positiveInt(immutable.revision + (changed ? 1 : 0), 'nextRevision')
@@ -1538,7 +1549,10 @@ export async function previewFieldBlockChangeD1(db: D1BlockReader, context: Fiel
   const { corpus, registryHash, incompatibilities } = await describeBlockEditD1(db, current, proposed, context, code, { deactivate, strategy, deleting })
   const entityTypes = corpus.entityTypes.length ? corpus.entityTypes : ['fields-definition']
   const { policyVersion: authorizationPolicyVersion } = await assertDefinitionMigration(context, entityTypes)
-  if (strategy.kind === 'purgeWithBackup' && !incompatibilities.length) await blockPurgeSafetyD1(db, blockKey, corpus, deleting)
+  if (strategy.kind === 'purgeWithBackup') {
+    await authorizeBlockPurgeTargets(context, corpus)
+    if (!incompatibilities.length) await blockPurgeSafetyD1(db, blockKey, corpus, deleting)
+  }
   const details = { blockKey, expectedVersion, authorizationPolicyVersion, documentCorpusVersion: corpus.version,
     documentCorpusHash: corpus.hash, affectedDocuments: corpus.entries.length, affectedDefinitionVersions: corpus.affectedDefinitionVersions,
     incompatibilities }
@@ -1676,8 +1690,10 @@ async function prepareBlockPurgeD1(db: D1BlockDb, current: CurrentBlockRow, corp
   policyVersion: string, command: D1BlockDefinitionCommand, context: FieldsContext, effects: D1FieldBlockChangeInput['purgeEffects']) {
   if (!effects) throw new FieldsLifecycleError('backup-invalid', 'block purge requires prepared immutable backup evidence')
   const blockKey = current.key
+  await authorizeBlockPurgeTargets(context, corpus)
   const safety = await blockPurgeSafetyD1(db, blockKey, corpus, deleting)
   const { reader, prepareGuards } = observeBackupRestoreD1(db)
+  await blockGroupDependencyEvidenceD1(reader, parseDefinition(current.definition))
   const payload = await blockBackupPayload(reader, current, corpus, corpus.versions, context)
   const byteCount = new TextEncoder().encode(JSON.stringify(payload)).byteLength
   if (byteCount > blockEvidenceLimit) throw new FieldsLifecycleError('capability-unavailable', 'block backup exceeds D1 capacity')
