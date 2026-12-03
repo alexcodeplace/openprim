@@ -63,7 +63,8 @@ describe('Block React surfaces',()=>{
   it('fails closed when a field-group revision pin is unavailable',()=>{
     const value:BlockDocument={version:1,roots:[{kind:'inline',id:'hero-old',type:'hero',blockDefinitionRevision:3,fieldGroups:[{groupKey:'profile',definitionRevision:9,values:{headline:'Old'}}]}]}
     render(<BlockDocumentEditor value={value} onChange={()=>{}} blocks={[{block:hero,revision:3}]} groups={[{group,revision:5}]}/>)
-    expect(within(screen.getByRole('article', { name: 'Block 1' })).getByRole('alert').textContent).toContain('profile@9')
+    const alerts = within(screen.getByRole('article', { name: 'Block 1' })).getAllByRole('alert')
+    expect(alerts.map((alert) => alert.textContent)).toContain('Unavailable field group profile@9')
     expect(screen.queryByLabelText('Headline')).toBeNull()
   })
 
