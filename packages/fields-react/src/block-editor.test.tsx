@@ -1,15 +1,16 @@
 import { useRef, useState } from 'react'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen } from '@testing-library/react'
 import type { BlockDocument, FieldBlockDefinition, FieldGroup } from '@openprim/fields'
 import { BlockDocumentEditor, FieldBlockDefinitionEditor } from './block-editor.js'
 
 const group:FieldGroup={key:'profile',title:'Profile',active:true,location:[[{parameter:'block',operator:'eq',value:'hero'}]],fields:[{key:'headline',name:'headline',label:'Headline',type:'text',settings:{}}]}
 const hero:FieldBlockDefinition={key:'hero',title:'Hero',fieldGroupKeys:['profile'],supports:{innerBlocks:true,reusable:true},align:['wide']}
+const featuredHero: FieldBlockDefinition = { ...hero, supports: { ...hero.supports, anchor: true, className: true } }
 const paragraph:FieldBlockDefinition={key:'paragraph',title:'Paragraph',fieldGroupKeys:[]}
 
 function DefinitionHost(){const [value,setValue]=useState(hero);return <><FieldBlockDefinitionEditor value={value} onChange={setValue} availableGroupKeys={['profile','cta']} availableBlockKeys={['hero','paragraph']}/><output data-testid="definition">{JSON.stringify(value)}</output></>}
-function DocumentHost(){const [value,setValue]=useState<BlockDocument>({version:1,roots:[]});const ids=useRef(['node-1','node-2','node-3','node-4']);return <><BlockDocumentEditor value={value} onChange={setValue} blocks={[{block:hero,revision:3},{block:paragraph,revision:2}]} groups={[{group,revision:5}]} adapters={{createNodeId:()=>ids.current.shift()!}}/><output data-testid="document">{JSON.stringify(value)}</output></>}
+function DocumentHost(){const [value,setValue]=useState<BlockDocument>({version:1,roots:[]});const ids=useRef(['node-1','node-2','node-3','node-4']);return <><BlockDocumentEditor value={value} onChange={setValue} blocks={[{block:featuredHero,revision:3},{block:paragraph,revision:2}]} groups={[{group,revision:5}]} adapters={{createNodeId:()=>ids.current.shift()!}}/><output data-testid="document">{JSON.stringify(value)}</output></>}
 
 describe('Block React surfaces',()=>{
   it('edits complete block definition controls',()=>{
@@ -71,6 +72,42 @@ describe('Block React surfaces',()=>{
     render(<BlockDocumentEditor value={value} onChange={()=>{}} blocks={[{block:hero,revision:3}]} groups={[]}/>)
     expect((screen.getByRole('button',{name:'Add Hero to document'}) as HTMLButtonElement).disabled).toBe(true)
     expect(screen.getByRole('alert').textContent).toMatch(/missing field groups profile/i)
+  })
+
+  it('displays exact historical bindings and preserves read-only group values during edits', () => {
+    const historicalGroup = { ...group, fields: group.fields.map((field) => ({ ...field, label: 'Original headline' })) }
+    const onChange = vi.fn()
+    const value: BlockDocument = { version: 1, roots: [{
+      kind: 'inline', id: 'old-hero', type: hero.key, blockDefinitionRevision: 1,
+      fieldGroups: [{ groupKey: group.key, definitionRevision: 2, values: { headline: 'Original' } }],
+      attributes: { className: ['existing'] },
+    }] }
+    render(<BlockDocumentEditor value={value} onChange={onChange}
+      blocks={[{ block: { ...featuredHero, title: 'Original hero' }, revision: 1, insertable: false },
+        { block: hero, revision: 3 }, { block: { ...hero, key: 'card', title: 'Card' }, revision: 1 }]}
+      groups={[{ group: historicalGroup, revision: 2, insertable: false, readOnly: true }, { group, revision: 5 }]} />)
+
+    expect(screen.queryByRole('button', { name: /add .*hero to document/i })).toBeNull()
+    expect((screen.getByRole('button', { name: 'Add Card to document' }) as HTMLButtonElement).disabled).toBe(true)
+    expect((screen.getByLabelText('Original headline') as HTMLInputElement).readOnly).toBe(true)
+    expect((screen.getByLabelText('Original headline') as HTMLInputElement).value).toBe('Original')
+    expect(screen.queryByLabelText('Block attributes JSON')).toBeNull()
+    fireEvent.change(screen.getByLabelText('Anchor'), { target: { value: 'section' } })
+    expect(onChange).toHaveBeenCalledWith({ version: 1, roots: [{
+      ...value.roots[0], attributes: { className: ['existing'], anchor: 'section' },
+    }] })
+  })
+
+  it('changes only the selected registered attribute', () => {
+    render(<DocumentHost />)
+    fireEvent.click(screen.getByRole('button', { name: 'Add Hero to document' }))
+    fireEvent.change(screen.getByLabelText('Anchor'), { target: { value: 'intro' } })
+    fireEvent.change(screen.getByLabelText('CSS class'), { target: { value: 'banner' } })
+    fireEvent.change(screen.getByLabelText('Alignment'), { target: { value: 'wide' } })
+    fireEvent.change(screen.getByLabelText('Anchor'), { target: { value: '' } })
+    const stored = JSON.parse(screen.getByTestId('document').textContent ?? '{}') as BlockDocument
+    expect(stored.roots[0]).toMatchObject({ attributes: { className: 'banner', align: 'wide' } })
+    expect(stored.roots[0]).not.toHaveProperty('attributes.anchor')
   })
 
   it('keeps block move controls focusable at boundaries and announces changes',()=>{

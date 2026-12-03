@@ -2,7 +2,6 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import type {
   BlockAttributeValue,
   BlockDocument,
-  BlockFieldGroupValue,
   BlockNode,
   FieldBlockDefinition,
   FieldGroup,
@@ -62,8 +61,18 @@ export function FieldBlockDefinitionEditor({value,onChange,availableGroupKeys=[]
   </section>
 }
 
-export interface BlockDefinitionBinding { readonly block: FieldBlockDefinition | ResolvedFieldBlock; readonly revision: number }
-export interface BlockFieldGroupBinding { readonly group: FieldGroup; readonly revision: number }
+export interface BlockDefinitionBinding {
+  readonly block: FieldBlockDefinition | ResolvedFieldBlock
+  readonly revision: number
+  readonly insertable?: boolean
+}
+
+export interface BlockFieldGroupBinding {
+  readonly group: FieldGroup
+  readonly revision: number
+  readonly insertable?: boolean
+  readonly readOnly?: boolean
+}
 export interface BlockDocumentEditorAdapters extends CompleteFieldEditorAdapters { readonly createNodeId?: () => string }
 export interface BlockDocumentEditorProps {
   readonly value: BlockDocument
@@ -77,9 +86,9 @@ export interface BlockDocumentEditorProps {
 }
 
 function createId():string{return typeof crypto!=='undefined'&&typeof crypto.randomUUID==='function'?crypto.randomUUID():`block-${Date.now()}-${Math.random().toString(36).slice(2)}`}
-function latestGroupBinding(bindings:readonly BlockFieldGroupBinding[],key:string){return bindings.filter((binding)=>binding.group.key===key).sort((a,b)=>b.revision-a.revision)[0]}
+function latestGroupBinding(bindings:readonly BlockFieldGroupBinding[],key:string){return bindings.filter((binding)=>binding.group.key===key&&binding.insertable!==false&&!binding.readOnly).sort((a,b)=>b.revision-a.revision)[0]}
 function exactGroupBinding(bindings:readonly BlockFieldGroupBinding[],key:string,revision:number){return bindings.find((binding)=>binding.group.key===key&&binding.revision===revision)}
-function latestBlockBinding(bindings:readonly BlockDefinitionBinding[],key:string){return bindings.filter((binding)=>binding.block.key===key).sort((a,b)=>b.revision-a.revision)[0]}
+function latestBlockBinding(bindings:readonly BlockDefinitionBinding[],key:string){return bindings.filter((binding)=>binding.block.key===key&&binding.insertable!==false).sort((a,b)=>b.revision-a.revision)[0]}
 function exactBlockBinding(bindings:readonly BlockDefinitionBinding[],key:string,revision:number){return bindings.find((binding)=>binding.block.key===key&&binding.revision===revision)}
 function latestBlockBindings(bindings:readonly BlockDefinitionBinding[]):readonly BlockDefinitionBinding[]{const keys=[...new Set(bindings.map((binding)=>binding.block.key))];return Object.freeze(keys.map((key)=>latestBlockBinding(bindings,key)!).filter(Boolean))}
 function canCreateInline(binding:BlockDefinitionBinding,groups:readonly BlockFieldGroupBinding[]):boolean{return binding.block.fieldGroupKeys.every((key)=>latestGroupBinding(groups,key)!==undefined)}
@@ -105,25 +114,125 @@ function BlockNodeList({nodes,onChange,blocks,groups,errors,disabled,readOnly,ad
   </div>
 }
 
-function InlineNodeEditor({node,onChange,blocks,groups,errors,disabled,readOnly,adapters,path,announce}:{node:InlineBlockNode;onChange:(node:InlineBlockNode)=>void;blocks:readonly BlockDefinitionBinding[];groups:readonly BlockFieldGroupBinding[];errors:Readonly<Record<string,readonly FieldValidationIssue[]>>;disabled:boolean;readOnly:boolean;adapters:BlockDocumentEditorAdapters;path:readonly (string|number)[];announce:(message:string)=>void}){
-  const binding=exactBlockBinding(blocks,node.type,node.blockDefinitionRevision),definition=binding?.block,locked=disabled||readOnly
-  const fieldGroups=new Map(node.fieldGroups.map((group)=>[group.groupKey,group]))
-  const updateGroup=(groupKey:string,next:RuntimeFieldValueMap)=>{const required=definition?.fieldGroupKeys??[];const nextGroups:BlockFieldGroupValue[]=required.map((key)=>{const existing=fieldGroups.get(key),group=existing?exactGroupBinding(groups,key,existing.definitionRevision):latestGroupBinding(groups,key);if(!group)throw new Error(`Missing field group binding ${key}${existing?`@${existing.definitionRevision}`:''}`);return {groupKey:key,definitionRevision:existing?.definitionRevision??group.revision,values:key===groupKey?next:existing?.values??{}}});onChange({...node,fieldGroups:nextGroups})}
-  const changeType=(key:string)=>{const nextBinding=latestBlockBinding(blocks,key);if(!nextBinding||!canCreateInline(nextBinding,groups))return;onChange({...newInline(nextBinding,groups,node.id),...(node.attributes?{attributes:node.attributes}:{}),...(node.children?{children:node.children}:{})})}
-  return <div className="fields-block-document__inline">
-    <div className="fields-block-document__grid"><label>Block type<select aria-label={`Block ${node.id} type`} disabled={locked} value={node.type} onChange={(event)=>changeType(event.currentTarget.value)}>{latestBlockBindings(blocks).map((candidate)=><option key={candidate.block.key} value={candidate.block.key} disabled={!canCreateInline(candidate,groups)}>{candidate.block.title}</option>)}</select></label><span>Revision {node.blockDefinitionRevision}</span></div>
-    {!definition?<div role="alert" tabIndex={0}>Unavailable block definition {node.type}@{node.blockDefinitionRevision}</div>:definition.fieldGroupKeys.map((key)=>{const current=fieldGroups.get(key),group=current?exactGroupBinding(groups,key,current.definitionRevision):latestGroupBinding(groups,key);return <fieldset key={key} disabled={disabled}><legend>{group?.group.title??key}</legend>{group?<CompleteFieldValuesEditor fields={group.group.fields} value={current?.values??{}} onChange={(next)=>updateGroup(key,next)} errors={errors[`${node.id}:${key}`]??[]} disabled={disabled} readOnly={readOnly} adapters={adapters} path={[...path,key]} idPrefix={`block-${node.id}-${key}`}/>:<div role="alert" tabIndex={0}>Unavailable field group {key}{current?`@${current.definitionRevision}`:''}</div>}</fieldset>})}
-    <JsonEditor label="Block attributes JSON" value={node.attributes??{}} disabled={locked} onChange={(attributes)=>onChange({...node,attributes:attributes&&typeof attributes==='object'&&!Array.isArray(attributes)?attributes as Readonly<Record<string,BlockAttributeValue>>:undefined})}/>
-    {definition?.supports?.innerBlocks?<fieldset disabled={disabled}><legend>Inner blocks</legend><BlockNodeList nodes={node.children??[]} onChange={(children)=>onChange({...node,children})} blocks={blocks} groups={groups} errors={errors} disabled={disabled} readOnly={readOnly} adapters={adapters} path={[...path,'children']} announce={announce} scopeLabel={`inner blocks of ${node.id}`}/></fieldset>:null}
+function BlockAttributes({ definition, node, disabled, onChange }: {
+  definition: FieldBlockDefinition
+  node: InlineBlockNode
+  disabled: boolean
+  onChange: (node: InlineBlockNode) => void
+}) {
+  const attributes = node.attributes ?? {}
+  function change(key: string, value: string) {
+    const next: Record<string, BlockAttributeValue> = { ...attributes }
+    if (value) next[key] = value
+    else delete next[key]
+    onChange({ ...node, attributes: Object.keys(next).length ? next : undefined })
+  }
+
+  return <div className="fields-block-document__grid">
+    {definition.supports?.anchor && <label>Anchor<input disabled={disabled}
+      value={typeof attributes.anchor === 'string' ? attributes.anchor : ''}
+      onChange={(event) => change('anchor', event.currentTarget.value)} /></label>}
+    {definition.supports?.className && <label>CSS class<input disabled={disabled}
+      value={typeof attributes.className === 'string' ? attributes.className : ''}
+      onChange={(event) => change('className', event.currentTarget.value)} /></label>}
+    {!!definition.align?.length && <label>Alignment<select disabled={disabled}
+      value={typeof attributes.align === 'string' ? attributes.align : ''}
+      onChange={(event) => change('align', event.currentTarget.value)}>
+      <option value="">Default</option>
+      {definition.align.map((alignment) => <option value={alignment} key={alignment}>{alignment}</option>)}
+    </select></label>}
   </div>
+}
+
+function InlineNodeEditor({node,onChange,blocks,groups,errors,disabled,readOnly,adapters,path,announce}:{node:InlineBlockNode;onChange:(node:InlineBlockNode)=>void;blocks:readonly BlockDefinitionBinding[];groups:readonly BlockFieldGroupBinding[];errors:Readonly<Record<string,readonly FieldValidationIssue[]>>;disabled:boolean;readOnly:boolean;adapters:BlockDocumentEditorAdapters;path:readonly (string|number)[];announce:(message:string)=>void}){
+  const binding = exactBlockBinding(blocks, node.type, node.blockDefinitionRevision)
+  const definition = binding?.block
+  const locked = disabled || readOnly
+  const choices = latestBlockBindings(blocks).filter((candidate) => candidate.block.key !== node.type)
+  const fieldGroups = new Map(node.fieldGroups.map((group) => [group.groupKey, group]))
+  const pinnedReadOnly = node.fieldGroups.some((group) => {
+    const pinned = exactGroupBinding(groups, group.groupKey, group.definitionRevision)
+    return !pinned || pinned.readOnly === true
+  })
+  const changeType = (key: string) => {
+    const nextBinding = latestBlockBinding(blocks, key)
+    if (!nextBinding || !canCreateInline(nextBinding, groups)) return
+    onChange({ ...newInline(nextBinding, groups, node.id),
+      ...(node.attributes ? { attributes: node.attributes } : {}),
+      ...(node.children ? { children: node.children } : {}) })
+  }
+  const updateGroup = (groupKey: string, revision: number, values: RuntimeFieldValueMap) => {
+    const updated = { groupKey, definitionRevision: revision, values }
+    onChange({ ...node, fieldGroups: fieldGroups.has(groupKey)
+      ? node.fieldGroups.map((existing) => existing.groupKey === groupKey ? updated : existing)
+      : [...node.fieldGroups, updated] })
+  }
+
+  return <div className="fields-block-document__inline">
+    <div className="fields-block-document__grid">
+      <label>Block type<select aria-label={`Block ${node.id} type`} disabled={locked || pinnedReadOnly}
+        value={node.type} onChange={(event) => changeType(event.currentTarget.value)}>
+        <option value={node.type}>{definition?.title ?? node.type}</option>
+        {choices.map((candidate) => <option key={candidate.block.key} value={candidate.block.key}
+          disabled={!canCreateInline(candidate, groups)}>{candidate.block.title}</option>)}
+      </select></label>
+      <span>Revision {node.blockDefinitionRevision}</span>
+    </div>
+    {!definition ? <div role="alert" tabIndex={0}>Unavailable block definition {node.type}@{node.blockDefinitionRevision}</div>
+      : definition.fieldGroupKeys.map((key) => {
+        const current = fieldGroups.get(key)
+        const group = current ? exactGroupBinding(groups, key, current.definitionRevision) : latestGroupBinding(groups, key)
+        return <fieldset key={key} disabled={disabled}>
+          <legend>{group?.group.title ?? key}</legend>
+          {group ? <CompleteFieldValuesEditor fields={group.group.fields} value={current?.values ?? {}}
+            onChange={(next) => updateGroup(key, group.revision, next)} errors={errors[`${node.id}:${key}`] ?? []}
+            disabled={disabled} readOnly={readOnly || group.readOnly} adapters={adapters}
+            path={[...path,key]} idPrefix={`block-${node.id}-${key}`} />
+            : <div role="alert" tabIndex={0}>Unavailable field group {key}{current ? `@${current.definitionRevision}` : ''}</div>}
+        </fieldset>
+      })}
+    {definition && <BlockAttributes definition={definition} node={node} disabled={locked} onChange={onChange} />}
+    {definition?.supports?.innerBlocks && <fieldset disabled={disabled}>
+      <legend>Inner blocks</legend>
+      <BlockNodeList nodes={node.children ?? []} onChange={(children) => onChange({ ...node, children })}
+        blocks={blocks} groups={groups} errors={errors} disabled={disabled} readOnly={readOnly}
+        adapters={adapters} path={[...path,'children']} announce={announce} scopeLabel={`inner blocks of ${node.id}`} />
+    </fieldset>}
+  </div>
+}
+
+function documentBindings(document: BlockDocument, blocks: readonly BlockDefinitionBinding[], groups: readonly BlockFieldGroupBinding[]) {
+  const blockPins = new Map<string, number>()
+  const groupPins = new Map<string, number>()
+  function collect(nodes: readonly BlockNode[]) {
+    for (const node of nodes) {
+      if (node.kind !== 'inline') continue
+      blockPins.set(node.type, node.blockDefinitionRevision)
+      for (const group of node.fieldGroups) groupPins.set(group.groupKey, group.definitionRevision)
+      collect(node.children ?? [])
+    }
+  }
+  collect(document.roots)
+
+  return {
+    blocks: blocks.map((binding) => {
+      const pinned = blockPins.get(binding.block.key)
+      return pinned !== undefined && pinned !== binding.revision ? { ...binding, insertable: false } : binding
+    }),
+    groups: groups.map((binding) => {
+      const pinned = groupPins.get(binding.group.key)
+      return pinned !== undefined && pinned !== binding.revision ? { ...binding, insertable: false } : binding
+    }),
+  }
 }
 
 export function BlockDocumentEditor({value,onChange,blocks,groups,errors={},disabled=false,readOnly=false,adapters={}}:BlockDocumentEditorProps){
   const [announcement,setAnnouncement]=useState('')
+  const compatible = useMemo(() => documentBindings(value, blocks, groups), [value, blocks, groups])
   return <section className="fields-block-document" style={{containerType:'inline-size',containerName:'fields-block-document'}} aria-label="Block document editor">
     <style>{`.fields-block-document__list{display:grid;gap:.8rem}.fields-block-document__node{border:1px solid currentColor;border-radius:.35rem;padding:.75rem;display:grid;gap:.6rem}.fields-block-document__grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.65rem}.fields-block-document__actions{display:flex;gap:.4rem;flex-wrap:wrap}@container fields-block-document (max-width:36rem){.fields-block-document__grid{grid-template-columns:minmax(0,1fr)}}`}</style>
     <div role="status" aria-label="Block document status" aria-live="polite" aria-atomic="true" style={{position:'absolute',width:1,height:1,overflow:'hidden',clip:'rect(0 0 0 0)'}}>{announcement}</div>
-    <BlockNodeList nodes={value.roots} onChange={(roots)=>onChange({version:1,roots})} blocks={blocks} groups={groups} errors={errors} disabled={disabled} readOnly={readOnly} adapters={adapters} path={['roots']} announce={setAnnouncement} scopeLabel="document"/>
+    <BlockNodeList nodes={value.roots} onChange={(roots)=>onChange({version:1,roots})} blocks={compatible.blocks} groups={compatible.groups} errors={errors} disabled={disabled} readOnly={readOnly} adapters={adapters} path={['roots']} announce={setAnnouncement} scopeLabel="document"/>
   </section>
 }
 

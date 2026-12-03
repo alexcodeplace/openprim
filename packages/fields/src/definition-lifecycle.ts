@@ -3,7 +3,7 @@ import { SQLiteSyncDialect } from 'drizzle-orm/sqlite-core'
 import { d1AssertPreviousChanges, type D1BatchItem, type D1Client, type D1PreparedContribution } from '@openprim/db/sqlite/d1'
 import { getTransactionIdentity, isTransactionCapabilityError, type TransactionIdentity } from '@openprim/db'
 import { canonicalFieldsMigrationHash } from './migrations/recursive-eav.js'
-import { resolveFieldDefinitionVersion } from './definitions.js'
+import { fieldsImportSessionIsVisible, resolveFieldDefinitionVersion } from './definitions.js'
 import { isFieldValidationError } from './errors.js'
 import { decodeFieldValueNodes, encodeFieldValueNodes, type FieldValueMap } from './values.js'
 import type { EntityRef } from './model.js'
@@ -391,8 +391,11 @@ function resolvedFinalGroup(row: FinalGroupRow): ResolvedFinalFieldGroup {
     ...(row.shadowedDbVersion === null ? {} : { shadowedDbVersion: Number(row.shadowedDbVersion) }),
   })
 }
-async function finalGroupRows(db: FieldsLifecycleReader): Promise<readonly FinalGroupRow[]> {
-  return lifecycleExecute<FinalGroupRow>(db, sql`SELECT key,origin,version,active,current_revision AS "currentRevision",canonical_hash AS "canonicalHash",definition,shadowed_db_version AS "shadowedDbVersion" FROM field_group_definitions ORDER BY key`)
+async function finalGroupRows(db: FieldsLifecycleReader, publishedOnly = false): Promise<readonly FinalGroupRow[]> {
+  return lifecycleExecute<FinalGroupRow>(db, sql`SELECT key,origin,version,active,current_revision AS "currentRevision",canonical_hash AS "canonicalHash",definition,shadowed_db_version AS "shadowedDbVersion"
+    FROM field_group_definitions
+    ${publishedOnly ? sql`WHERE ${fieldsImportSessionIsVisible(sql`field_group_definitions.host_session_id`)}` : sql.empty()}
+    ORDER BY key`)
 }
 async function finalGroupRow(db: FieldsLifecycleReader, key: string): Promise<FinalGroupRow | null> {
   const rows = await lifecycleExecute<FinalGroupRow>(db, sql`SELECT key,origin,version,active,current_revision AS "currentRevision",canonical_hash AS "canonicalHash",definition,shadowed_db_version AS "shadowedDbVersion" FROM field_group_definitions WHERE key=${key} LIMIT 1`)
@@ -414,8 +417,8 @@ function codeGroupDefinition(value: FieldGroup | CodeFinalFieldGroup | ResolvedF
 export function defineFinalFieldGroup(definition: FieldGroup): CodeFinalFieldGroup {
   return Object.freeze({ ...codeGroupDefinition(definition), origin: 'code' })
 }
-export async function resolveFinalFieldGroups(db: FieldsLifecycleReader, input: { codeGroups?: readonly CodeFinalFieldGroup[] } = {}): Promise<ResolvedFinalFieldGroup[]> {
-  const rows = await finalGroupRows(db), output = new Map<string, ResolvedFinalFieldGroup>()
+export async function resolveFinalFieldGroups(db: FieldsLifecycleReader, input: { codeGroups?: readonly CodeFinalFieldGroup[]; publishedOnly?: boolean } = {}): Promise<ResolvedFinalFieldGroup[]> {
+  const rows = await finalGroupRows(db, input.publishedOnly), output = new Map<string, ResolvedFinalFieldGroup>()
   for (const row of rows) output.set(row.key, resolvedFinalGroup(row))
   const seen = new Set<string>()
   for (const raw of input.codeGroups ?? []) {

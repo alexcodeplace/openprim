@@ -1,7 +1,7 @@
 import { sql, type SQLWrapper } from 'drizzle-orm'
 import type { TransactionIdentity } from '@openprim/db'
 import { d1AssertPreviousChanges, type D1BatchItem, type D1Client, type D1PreparedContribution } from '@openprim/db/sqlite/d1'
-import { resolveFieldDefinitionVersion } from './definitions.js'
+import { fieldsImportSessionIsVisible as blockSessionIsVisible, resolveFieldDefinitionVersion } from './definitions.js'
 import {
   assertActiveFieldsTransaction,
   assertDefinitionMigration,
@@ -72,6 +72,7 @@ export interface FieldBlockDefinitionResolver { resolve(blockKey: string, revisi
 export interface ResolvedFieldBlockRegistry {
   readonly version: string
   readonly blocks: ReadonlyMap<string, ResolvedFieldBlock>
+  readonly currentRevisions: ReadonlyMap<string, number>
   readonly definitions: FieldBlockDefinitionResolver
 }
 export interface FieldBlockDefinitionImpact {
@@ -286,10 +287,13 @@ function resolvedCurrent(row: CurrentBlockRow): ResolvedFieldBlock {
   return Object.freeze({ ...definition, origin: row.origin === 'code' ? 'code' : 'db', version: Number(row.version), active: bool(row.active), ...(row.shadowedDbVersion === null ? {} : { shadowedDbVersion: Number(row.shadowedDbVersion) }) })
 }
 async function readCurrentRows(db: FieldsReader): Promise<readonly CurrentBlockRow[]> {
-  return executeRows<CurrentBlockRow>(db, sql`SELECT key, origin, version, active, current_revision AS "currentRevision", canonical_hash AS "canonicalHash", definition, shadowed_db_version AS "shadowedDbVersion" FROM field_block_definitions ORDER BY key`)
+  return executeRows<CurrentBlockRow>(db, sql`SELECT key, origin, version, active, current_revision AS "currentRevision", canonical_hash AS "canonicalHash", definition, shadowed_db_version AS "shadowedDbVersion"
+    FROM field_block_definitions b WHERE ${blockSessionIsVisible(sql`b.host_session_id`)} ORDER BY key`)
 }
 async function readBlockVersion(db: FieldsReader, blockKey: string, revision: number): Promise<FieldBlockDefinitionVersion | null> {
-  const rows = await executeRows<BlockVersionRow>(db, sql`SELECT block_key AS "blockKey", revision, canonical_hash AS "canonicalHash", definition, created_at AS "createdAt", origin FROM field_block_definition_versions WHERE block_key = ${blockKey} AND revision = ${revision} LIMIT 1`)
+  const rows = await executeRows<BlockVersionRow>(db, sql`SELECT block_key AS "blockKey", revision, canonical_hash AS "canonicalHash", definition, created_at AS "createdAt", origin
+    FROM field_block_definition_versions v WHERE block_key = ${blockKey} AND revision = ${revision}
+      AND ${blockSessionIsVisible(sql`v.host_session_id`)} LIMIT 1`)
   return rows[0] ? await parseBlockVersionRow(rows[0]) : null
 }
 async function parseBlockVersionRow(row: BlockVersionRow): Promise<FieldBlockDefinitionVersion> {
@@ -301,9 +305,10 @@ async function parseBlockVersionRow(row: BlockVersionRow): Promise<FieldBlockDef
   return Object.freeze({ blockKey: row.blockKey, revision: Number(row.revision), canonicalHash, definition, createdAt, origin: row.origin })
 }
 
-function mergeCurrent(rows: readonly CurrentBlockRow[], codeBlocks: readonly CodeFieldBlock[]): { blocks: Map<string, ResolvedFieldBlock>; codeRevisions: Map<string, FieldBlockDefinitionVersion> } {
+function mergeCurrent(rows: readonly CurrentBlockRow[], codeBlocks: readonly CodeFieldBlock[]) {
   const blocks = new Map<string, ResolvedFieldBlock>()
   const rowByKey = new Map(rows.map((row) => [row.key, row]))
+  const currentRevisions = new Map(rows.map((row) => [row.key, positiveInt(Number(row.currentRevision), 'currentRevision')]))
   const codeRevisions = new Map<string, FieldBlockDefinitionVersion>()
   for (const row of rows) blocks.set(row.key, resolvedCurrent(row))
   const seen = new Set<string>()
@@ -314,6 +319,7 @@ function mergeCurrent(rows: readonly CurrentBlockRow[], codeBlocks: readonly Cod
     const previousRow = rowByKey.get(definition.key)
     const previous = previousRow ? resolvedCurrent(previousRow) : undefined
     const revision = previousRow?.origin === 'code' ? Number(previousRow.currentRevision) : 1
+    currentRevisions.set(definition.key, revision)
     blocks.set(definition.key, Object.freeze({
       ...definition,
       origin: 'code',
@@ -323,7 +329,7 @@ function mergeCurrent(rows: readonly CurrentBlockRow[], codeBlocks: readonly Cod
     }))
     codeRevisions.set(`${definition.key}@${revision}`, Object.freeze({ blockKey: definition.key, revision, canonicalHash: '', definition, createdAt: new Date(0), origin: 'code' }))
   }
-  return { blocks, codeRevisions }
+  return { blocks, codeRevisions, currentRevisions }
 }
 function templateTypes(nodes: readonly BlockNode[] | undefined, out = new Set<string>()): Set<string> {
   for (const node of nodes ?? []) if (node.kind === 'inline') { out.add(node.type); templateTypes(node.children, out) }
@@ -356,6 +362,7 @@ export async function resolveFieldBlocks(db: FieldsReader, input: { codeBlocks?:
   const registry: ResolvedFieldBlockRegistry = Object.freeze({
     version,
     blocks: new Map([...merged.blocks.entries()].sort(([left], [right]) => left.localeCompare(right))),
+    currentRevisions: merged.currentRevisions,
     definitions: Object.freeze({
       resolve: async (blockKey: string, revision: number) => {
         const persisted = await readBlockVersion(db, blockKey, revision)
@@ -432,11 +439,6 @@ function assertBlockDefinitionProperties(value: unknown, field: 'definition' | '
       throw new FieldsLifecycleError('validation', 'block property is unknown or immutable', name)
     }
   }
-}
-
-function blockSessionIsVisible(column: SQLWrapper) {
-  return sql`(${column} IS NULL OR EXISTS (SELECT 1 FROM fields_import_journal j
-    WHERE j.host_session_id = ${column} AND j.state = 'published'))`
 }
 
 async function readBlockEvidenceD1(db: D1BlockReader, query: SQLWrapper, field: string) {
@@ -530,6 +532,7 @@ async function verifyBlockTemplateD1(db: D1BlockReader, definition: FieldBlockDe
   const registry: ResolvedFieldBlockRegistry = Object.freeze({
     version: await fieldsRequestHash([...merged.blocks.values()].sort((a, b) => a.key.localeCompare(b.key))),
     blocks: merged.blocks,
+    currentRevisions: merged.currentRevisions,
     definitions: Object.freeze({
       async resolve(blockKey: string, revision: number) {
         const identity = `${blockKey}@${revision}`
@@ -879,7 +882,7 @@ function registryFieldResolver(registry: ResolvedFieldBlockRegistry): BlockRegis
   return resolve
 }
 function attachRegistryReader(registry: ResolvedFieldBlockRegistry, reader: FieldsReader): ResolvedFieldBlockRegistry {
-  registryFieldResolvers.set(registry, (groupKey, revision) => resolveFieldDefinitionVersion(reader, groupKey, revision))
+  registryFieldResolvers.set(registry, (groupKey, revision) => resolveFieldDefinitionVersion(reader, groupKey, revision, { publishedOnly: true }))
   return registry
 }
 

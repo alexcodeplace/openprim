@@ -13,6 +13,8 @@ import {
   previewFieldBlockBackupRestoreD1,
   previewFieldBlockChangeD1,
   resolveFieldBlocks,
+  resolveFieldDefinitionVersion,
+  resolveFinalFieldGroups,
   type D1FieldBlockCreateInput,
   type D1FieldBlockChangeInput,
   type EntityRef,
@@ -98,6 +100,34 @@ describe('native Block definition creation', () => {
     const another = { ...context, principal: { ...context.principal!, id: 'another-editor' } }
     await expect(prepareCreateFieldBlockD1(db, section, another, input('section-create')))
       .rejects.toMatchObject({ code: 'operation-conflict' })
+  })
+
+  it('exposes current and immutable Block and group pins only after publication', async () => {
+    const db = await fixture()
+    await seedHero(db)
+    await db.execute(sql`INSERT INTO fields_import_journal (import_id,host_session_id,manifest_hash,plan_hash,state,version,
+      next_section,next_offset,payload,created_at,updated_at) VALUES ('staged','unpublished','m','p','staged',1,
+      'definitions',0,'{}','2026-12-02','2026-12-02')`)
+    await db.execute(sql`UPDATE field_block_definitions SET host_session_id='unpublished' WHERE key=${hero.key}`)
+    await db.execute(sql`UPDATE field_block_definition_versions SET host_session_id='unpublished' WHERE block_key=${hero.key}`)
+    await db.execute(sql`UPDATE field_group_definitions SET host_session_id='unpublished' WHERE key=${group.key}`)
+    await db.execute(sql`UPDATE field_definition_versions SET host_session_id='unpublished' WHERE group_key=${group.key}`)
+
+    const hidden = await resolveFieldBlocks(db)
+    expect(hidden.blocks.has(hero.key)).toBe(false)
+    expect(hidden.currentRevisions.has(hero.key)).toBe(false)
+    expect(await hidden.definitions.resolve(hero.key, 1)).toBeNull()
+    expect(await resolveFinalFieldGroups(db, { publishedOnly: true })).toEqual([])
+    await expect(resolveFieldDefinitionVersion(db, group.key, 1, { publishedOnly: true }))
+      .rejects.toMatchObject({ code: 'definition-not-found' })
+
+    await db.execute(sql`UPDATE fields_import_journal SET state='published' WHERE host_session_id='unpublished'`)
+    const visible = await resolveFieldBlocks(db)
+    expect(visible.currentRevisions.get(hero.key)).toBe(1)
+    expect(await visible.definitions.resolve(hero.key, 1)).toMatchObject({ definition: hero })
+    expect(await resolveFinalFieldGroups(db, { publishedOnly: true })).toMatchObject([{ key: group.key, revision: 1 }])
+    expect(await resolveFieldDefinitionVersion(db, group.key, 1, { publishedOnly: true }))
+      .toMatchObject({ definition: group })
   })
 
   it('guards field-group, pinned revision and authority drift and rolls back a late failure', async () => {
@@ -249,6 +279,7 @@ describe('native compatible Block changes', () => {
     expect(prepared.result).toMatchObject({ key: hero.key, active: false, version: 2 })
     const registry = await resolveFieldBlocks(db)
     expect(registry.blocks.get(hero.key)).toEqual(prepared.result)
+    expect(registry.currentRevisions.get(hero.key)).toBe(1)
     expect(await registry.definitions.resolve(hero.key, 1)).toMatchObject({ definition: hero })
     expect(await db.execute(sql`SELECT document FROM field_block_documents WHERE entity_id = 'entry'`)).toEqual([{ document: blockContent() }])
     expect(await db.execute(sql`SELECT document FROM field_reusable_blocks`)).toEqual([{ document: blockContent() }])
