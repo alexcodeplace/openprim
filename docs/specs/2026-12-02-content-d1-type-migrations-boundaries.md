@@ -6,4 +6,4 @@ Native apply supports explicit deactivation, status mapping, hierarchy flattenin
 
 Purge requires an exact immutable backup manifest. Its ID, scope hash, corpus version and hash, complete typed item counts, and byte count are verified before any write. A D1 backup verifier reads the manifest through the same captured read capability so stored backup evidence also has a commit guard. An effect failure rolls back migrated data, definition revision, receipt, and audit. Exact replay checks current authority and returns the recorded result without reapplying strategies.
 
-Type reassignment requires complete target route, hierarchy, status, field and taxonomy compatibility. Its native application needs a separate cross-boundary contribution. Backups for features owned by a sibling primitive need prepared storage contributions from that owner.
+Database type deletion can reassign the corpus using the guarded cross-package contribution in [Content type reassignment](2026-12-03-content-type-reassignment-boundaries.md). Backups for features owned by a sibling primitive need prepared storage contributions from that owner.
