@@ -6,3 +6,4 @@
 4. Qualify PostgreSQL callbacks, typecheck and build. Connect the host's role and policy fences before mounting the routes.
 5. Add native deactivation under `reject` and `retainUnknown`. Verify strategy binding, historical pins and document preservation without a backup dependency.
 6. Share replacement validation and document mapping with the callback. Qualify native preview, replacement and corpus drift, exact replay, atomic current and reusable writes, and immutable historical pins. Recheck the original Block callback mapping.
+7. Expose immutable current revision coordinates through the public registry and verify that pending rows stay hidden. Extend the document editor bindings to display exact historical pins without offering them for insertion. Verify read-only values and labeled, registered attribute writes.
