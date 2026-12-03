@@ -30,6 +30,7 @@ import {
 } from './registry.js'
 import type { ContentSchemaValue } from './schema.js'
 import { __contentStatusInternals } from './status.js'
+import type { ContentTypeReassignmentCompatibility } from './type-reassignment.js'
 
 type PreviewInput = Parameters<typeof previewContentCodeReconciliation>[2]
 type ApplyInput = Parameters<typeof applyContentCodeReconciliation>[2]
@@ -39,7 +40,9 @@ type Proposed = Pick<PreviewInput, 'next' | 'typeStrategies' | 'statusStrategies
  * Authorize the deployment when no key is provided. For a type key, assert current
  * definition management and audited type-wide migration authority.
  */
-export type ContentCodeReconciliationD1Dependencies = ContentDefinitionD1ChangeDependencies
+export type ContentCodeReconciliationD1Dependencies = ContentDefinitionD1ChangeDependencies & {
+  readonly reassignment?: ContentTypeReassignmentCompatibility
+}
 
 interface StoredPlan extends Proposed {
   readonly version: 1
@@ -77,9 +80,6 @@ function checkedProposal(input: Proposed): Proposed {
   for (const [key, strategies] of Object.entries(input.typeStrategies)) {
     if (!keyPattern.test(key)) throw new ContentDefinitionError('invalid-definition', 'invalid type strategy key')
     lifecycle.validateStrategies(strategies)
-    if (strategies.some(strategy => strategy.kind === 'reassignType')) {
-      throw new ContentDefinitionError('unsupported-capability', 'D1 type reassignment requires a compatibility contribution')
-    }
   }
   for (const [key, strategy] of Object.entries(input.statusStrategies)) {
     if (!keyPattern.test(key) || !plain(strategy) ||
@@ -144,6 +144,7 @@ async function observe(
   scope: Awaited<ReturnType<typeof authority>>,
   input: Proposed,
   expectedCurrentVersion: string,
+  opts: Pick<ContentCodeReconciliationD1Dependencies, 'reassignment'>,
   staleCode: 'stale-definition' | 'stale-impact' = 'stale-definition',
 ) {
   const registry = await readRegistry(db)
@@ -156,6 +157,12 @@ async function observe(
   const statusChanges = await changedDefinitions(registry.statuses, nextStatuses)
   const typeKeys = new Set(typeChanges.map(({ row }) => row.key))
   const existingTypes = new Map(registry.types.map(row => [row.key, lifecycle.resolvedTypeRow(row)]))
+  const move = lifecycle.codeReassignmentIntent(input.typeStrategies, input.statusStrategies)
+  if (move) {
+    if (nextTypes.has(move.source)) throw new ContentDefinitionError('strategy-conflict', 'code reassignment must remove the source type')
+    typeKeys.add(move.source)
+    typeKeys.add(move.target)
+  }
   for (const type of input.next.types) if (!existingTypes.has(type.key)) typeKeys.add(type.key)
   const affectedStatusKeys = new Set(statusChanges.map(({ row }) => row.key))
   for (const type of [...existingTypes.values(), ...input.next.types]) {
@@ -169,6 +176,8 @@ async function observe(
   const keys = [...typeKeys].sort()
   await scope.checkTypes(keys)
   lifecycle.validateCodeContentRoutes([...existingTypes.values()], input.next)
+  const reassignment = move ? await lifecycle.planCodeTypeReassignment(db, move, existingTypes.get(move.source),
+    (await lifecycle.planCodeRegistryWrites(registry.types, registry.statuses, input.next)).changedKeys, opts) : undefined
   const newKeys = [
     ...input.next.types.filter(type => !existingTypes.has(type.key)).map(type => ['type', type.key]),
     ...input.next.statuses.filter(status => !registry.statuses.some(row => row.key === status.key)).map(status => ['status', status.key]),
@@ -191,7 +200,8 @@ async function observe(
       definitionKind: 'type', key: row.key, expectedVersion: current.version, policyVersion: scope.policyVersion,
       corpusVersion: evidence.version, corpusHash: evidence.hash, affectedCounts: impact.counts,
       incompatibilities: [...new Set(impact.incompatibilities)].sort(),
-      request: { codeReconciliation: true, remove: !proposal },
+      request: { codeReconciliation: true, remove: !proposal,
+        ...(reassignment && row.key === move?.source ? { reassignmentEvidence: reassignment.evidence } : {}) },
       strategyHash: await hash(strategies),
     }
     typeImpacts.push({ stored, current, next, rows, strategies })
@@ -219,7 +229,7 @@ async function observe(
     typeKeys: keys, policyVersion: scope.policyVersion, principalScope: principalScope(principal),
     typeImpacts: typeImpacts.map(impact => impact.stored), statusImpacts: statusImpacts.map(impact => impact.stored),
   }
-  return { stored, registry, existingTypes, nextTypes, typeImpacts, statusImpacts }
+  return { stored, registry, existingTypes, nextTypes, typeImpacts, statusImpacts, reassignment }
 }
 
 async function readRetainedPlan(db: ContentDefinitionExecutor, token: string): Promise<StoredPlan | undefined> {
@@ -259,7 +269,7 @@ export async function preparePreviewContentCodeReconciliationD1(
   const proposal = checkedProposal(input)
   const evidence = definitionD1Reads(db, deps)
   const scope = await authority(evidence, principal)
-  const { stored } = await observe(evidence.reader, principal, scope, proposal, input.expectedCurrentVersion)
+  const { stored } = await observe(evidence.reader, principal, scope, proposal, input.expectedCurrentVersion, deps)
   const token = await hash(stored)
   if (!await readRetainedPlan(evidence.reader, token)) {
     const now = new Date().toISOString()
@@ -305,6 +315,10 @@ async function migrationStatements(
   }
 
   for (const { stored, current, next, rows, strategies } of observed.typeImpacts) {
+    if (observed.reassignment && strategies.some(strategy => strategy.kind === 'reassignType')) {
+      statements.push(observed.reassignment.statement)
+      continue
+    }
     lifecycle.typeStrategyCoverage({ strategies }, current, next, stored)
     for (const strategy of strategies) {
       if (strategy.kind === 'mapStatus') {
@@ -392,7 +406,7 @@ export async function prepareApplyContentCodeReconciliationD1(
     return definitionD1Contribution(evidence.guards, proposal.next)
   }
 
-  const observed = await observe(evidence.reader, principal, scope, proposal, plan.currentVersion, 'stale-impact')
+  const observed = await observe(evidence.reader, principal, scope, proposal, plan.currentVersion, deps, 'stale-impact')
   if (await hash(observed.stored) !== input.planToken) {
     throw new ContentDefinitionError('stale-impact', 'code reconciliation registry or corpus has changed since preview')
   }
