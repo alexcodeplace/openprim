@@ -12,10 +12,25 @@ import {
   fieldsRequestHash,
   principalScope,
   readFieldsReceipt,
+  observeBackupRestoreD1,
+  backupRestoreDataD1,
+  insertBackupRestoreRows,
+  parseFieldsBackupPayload,
+  requireRestoredDefinitionVersions,
+  restoredPayloadCounts,
+  verifyFieldsBackupManifest,
   verifyFieldsBackup,
   writeFieldsReceipt,
   FieldsLifecycleError,
+  type FieldsBackupManifest,
+  type FieldsBackupBlockDefinitionSnapshot,
+  type FieldsBackupPayload,
+  type FieldsBackupRestoreEvent,
+  type FieldsBackupRestoreResult,
+  type FieldsBackupSnapshot,
+  type FieldsBackupVerificationInput,
   type FieldsDestructiveDependencies,
+  type FieldsDestructiveEvent,
 } from './definition-lifecycle.js'
 import type { EntityRef } from './model.js'
 import { parseFieldDefinitionVersion, type FieldBlockDefinitionSnapshot, type FieldDefinitionVersion, type FieldGroup, type FieldStorageValue, type FieldsTransaction } from './schema.js'
@@ -81,6 +96,25 @@ export interface D1FieldBlockCreateInput {
   readonly operationId: string
   prepareAuthority(db: Pick<D1Client, 'prepare'>, blockKey: string, evidence: D1FieldBlockDefinitionAuthority):
     readonly D1BatchItem[] | Promise<readonly D1BatchItem[]>
+}
+export interface D1FieldBlockChangeInput extends Omit<D1FieldBlockCreateInput, 'operationId'> {
+  readonly purgeEffects?: {
+    prepareBackup(db: Pick<D1Client, 'prepare'>, input: FieldsBackupVerificationInput & {
+      readonly blockKey: string; readonly payload: FieldsBackupPayload
+    }): Promise<{ readonly manifest: FieldsBackupManifest; readonly items: readonly D1BatchItem[] }>
+    prepareAudit(db: Pick<D1Client, 'prepare'>, event: FieldsDestructiveEvent): readonly D1BatchItem[] | Promise<readonly D1BatchItem[]>
+    prepareOutbox(db: Pick<D1Client, 'prepare'>, event: FieldsDestructiveEvent): readonly D1BatchItem[] | Promise<readonly D1BatchItem[]>
+  }
+}
+export interface D1FieldBlockBackupRestoreSource {
+  readonly codeBlocks?: readonly CodeFieldBlock[]
+  readBackup(db: Pick<D1Client, 'execute'>, blockKey: string, backupId: string): Promise<FieldsBackupSnapshot>
+}
+export interface D1FieldBlockBackupRestoreInput extends D1FieldBlockBackupRestoreSource {
+  readonly operationId: string
+  prepareAuthority(db: Pick<D1Client, 'prepare'>, blockKey: string, policyVersion: string): readonly D1BatchItem[] | Promise<readonly D1BatchItem[]>
+  prepareAudit(db: Pick<D1Client, 'prepare'>, event: FieldsBackupRestoreEvent): readonly D1BatchItem[] | Promise<readonly D1BatchItem[]>
+  prepareOutbox(db: Pick<D1Client, 'prepare'>, event: FieldsBackupRestoreEvent): readonly D1BatchItem[] | Promise<readonly D1BatchItem[]>
 }
 export type FieldBlockChangeStrategy =
   | { readonly kind: 'reject' }
@@ -1091,10 +1125,13 @@ function transformDocumentType(document: BlockDocument, from: string, to: string
   }))
   return Object.freeze({ version: 1, roots: walk(document.roots) })
 }
-async function blockCorpus(db: FieldsReader, blockKey: string): Promise<BlockCorpus> {
-  const currentRows = await executeRows<Record<string, unknown>>(db, sql`SELECT entity_type AS "entityType", entity_id AS "entityId", version, document, definition_versions AS "definitionVersions", parent_revision_id AS "parentRevisionId" FROM field_block_documents ORDER BY entity_type, entity_id`)
-  const reusableRows = await executeRows<Record<string, unknown>>(db, sql`SELECT id, version, document, definition_versions AS "definitionVersions", deleted_at AS "deletedAt" FROM field_reusable_blocks ORDER BY id`)
-  const revisionRows = await executeRows<Record<string, unknown>>(db, sql`SELECT id, entity_type AS "entityType", entity_id AS "entityId", kind, block_document AS "blockDocument", definition_versions AS "definitionVersions", source_version AS "sourceVersion" FROM field_revisions WHERE block_document IS NOT NULL ORDER BY entity_type, entity_id, id`)
+async function blockCorpus(db: FieldsReader, blockKey: string, complete = false): Promise<BlockCorpus> {
+  const metadata = complete ? sql`, updated_by AS "updatedBy", updated_at AS "updatedAt"` : sql.empty()
+  const historyMetadata = complete ? sql`, parent_revision_id AS "parentRevisionId", parent_autosave_id AS "parentAutosaveId",
+    retention_class AS "retentionClass", "values", created_at AS "createdAt", created_by AS "createdBy"` : sql.empty()
+  const currentRows = await executeRows<Record<string, unknown>>(db, sql`SELECT entity_type AS "entityType", entity_id AS "entityId", version, document, definition_versions AS "definitionVersions", parent_revision_id AS "parentRevisionId" ${metadata} FROM field_block_documents ORDER BY entity_type, entity_id`)
+  const reusableRows = await executeRows<Record<string, unknown>>(db, sql`SELECT id, version, document, definition_versions AS "definitionVersions", deleted_at AS "deletedAt" ${metadata} FROM field_reusable_blocks ORDER BY id`)
+  const revisionRows = await executeRows<Record<string, unknown>>(db, sql`SELECT id, entity_type AS "entityType", entity_id AS "entityId", kind, block_document AS "blockDocument", definition_versions AS "definitionVersions", source_version AS "sourceVersion" ${historyMetadata} FROM field_revisions WHERE block_document IS NOT NULL ORDER BY entity_type, entity_id, id`)
   const definitionRows = await readCurrentRows(db)
   const versionRows = await executeRows<Record<string, unknown>>(db, sql`SELECT revision, canonical_hash AS "canonicalHash" FROM field_block_definition_versions WHERE block_key = ${blockKey} ORDER BY revision`)
   const entries: BlockCorpusEntry[] = [], entityTypes = new Set<string>(), templateOwners: string[] = []
@@ -1103,20 +1140,20 @@ async function blockCorpus(db: FieldsReader, blockKey: string): Promise<BlockCor
     if (!documentReferencesType(document, blockKey)) continue
     const entityType = String(row.entityType)
     entityTypes.add(entityType)
-    entries.push({ section: 'current', identity: `${entityType}:${String(row.entityId)}`, entityType, payload: { entityId: row.entityId, version: row.version, document, definitionVersions: parseJson(row.definitionVersions, 'definitionVersions'), parentRevisionId: row.parentRevisionId } })
+    entries.push({ section: 'current', identity: `${entityType}:${String(row.entityId)}`, entityType, payload: complete ? row : { entityId: row.entityId, version: row.version, document, definitionVersions: parseJson(row.definitionVersions, 'definitionVersions'), parentRevisionId: row.parentRevisionId } })
   }
   for (const row of reusableRows) {
     const document = normalizeDocument(parseJson(row.document, 'reusable block document'), DEFAULT_BLOCK_POLICY)
     if (!documentReferencesType(document, blockKey)) continue
     entityTypes.add('reusableBlock')
-    entries.push({ section: 'reusable', identity: String(row.id), entityType: 'reusableBlock', payload: { version: row.version, document, definitionVersions: parseJson(row.definitionVersions, 'definitionVersions'), deletedAt: row.deletedAt ?? null } })
+    entries.push({ section: 'reusable', identity: String(row.id), entityType: 'reusableBlock', payload: complete ? row : { version: row.version, document, definitionVersions: parseJson(row.definitionVersions, 'definitionVersions'), deletedAt: row.deletedAt ?? null } })
   }
   for (const row of revisionRows) {
     const document = normalizeDocument(parseJson(row.blockDocument, 'revision block document'), DEFAULT_BLOCK_POLICY)
     if (!documentReferencesType(document, blockKey)) continue
     const entityType = String(row.entityType)
     entityTypes.add(entityType)
-    entries.push({ section: 'revision', identity: String(row.id), entityType, payload: { entityId: row.entityId, kind: row.kind, document, definitionVersions: parseJson(row.definitionVersions, 'definitionVersions'), sourceVersion: row.sourceVersion } })
+    entries.push({ section: 'revision', identity: String(row.id), entityType, payload: complete ? row : { entityId: row.entityId, kind: row.kind, document, definitionVersions: parseJson(row.definitionVersions, 'definitionVersions'), sourceVersion: row.sourceVersion } })
   }
   for (const row of definitionRows) if (row.key !== blockKey && templateTypes(resolvedCurrent(row).template).has(blockKey)) templateOwners.push(row.key)
   entries.sort((left, right) => left.section.localeCompare(right.section) || left.identity.localeCompare(right.identity))
@@ -1161,7 +1198,7 @@ function blockCorpusQueriesD1(blockKey: string) {
 }
 
 async function blockCorpusD1(db: D1BlockReader, blockKey: string, definitions: readonly CurrentBlockRow[]):
-  Promise<BlockCorpus & { readonly evidence: readonly BlockD1Evidence[] }> {
+  Promise<BlockCorpus & { readonly evidence: readonly BlockD1Evidence[]; readonly versions: readonly Record<string, unknown>[] }> {
   const queries = blockCorpusQueriesD1(blockKey)
   const sections = ['current', 'reusable', 'revision'] as const
   const readSection = async (section: (typeof sections)[number] | 'versions') => {
@@ -1193,7 +1230,133 @@ async function blockCorpusD1(db: D1BlockReader, blockKey: string, definitions: r
     fieldsRequestHash({ snapshots: evidence.map(item => item.snapshot), templateOwners }),
   ])
   return { version, hash, entries, templateOwners, affectedDefinitionVersions: versions.rows.length,
-    entityTypes: [...entityTypes].sort(), evidence }
+    entityTypes: [...entityTypes].sort(), evidence, versions: versions.rows }
+}
+
+function blockBackupTargets(corpus: BlockCorpus) {
+  const current: [string, string][] = [], reusable: string[] = [], revisions: string[] = []
+  for (const entry of corpus.entries) {
+    if (entry.section === 'current') current.push([entry.entityType, String((entry.payload as Record<string, unknown>).entityId)])
+    else if (entry.section === 'reusable') reusable.push(entry.identity)
+    else revisions.push(entry.identity)
+  }
+  return { current, reusable, revisions }
+}
+
+function blockIds(ids: readonly string[]) { return sql`(SELECT value FROM json_each(${JSON.stringify(ids)}))` }
+function blockRefs(refs: readonly (readonly [string, string])[]) {
+  return sql`(SELECT json_extract(value,'$[0]'), json_extract(value,'$[1]') FROM json_each(${JSON.stringify(refs)}))`
+}
+
+async function blockPurgeSafetyD1(db: D1BlockReader, blockKey: string, corpus: BlockCorpus, deleting: boolean) {
+  const { current, reusable, revisions } = blockBackupTargets(corpus)
+  const pin = `block:${blockKey}`
+  const references = (document: SQLWrapper) => sql`EXISTS (SELECT 1 FROM json_tree(${document}) j
+    WHERE j.key = 'reusableId' AND j.atom IN ${blockIds(reusable)})`
+  const pinOnly = (pins: SQLWrapper) => deleting ? sql` OR EXISTS (SELECT 1 FROM json_each(${pins}) p WHERE p.key = ${pin})` : sql.empty()
+  const hidden = (table: string, document: SQLWrapper) => sql`NOT EXISTS (SELECT 1 FROM ${sql.identifier(table)}
+    WHERE NOT ${blockSessionIsVisible(sql`host_session_id`)} AND ${containsBlockTypeD1(document, blockKey)})`
+  const templateDeps = deleting ? sql` AND NOT EXISTS (SELECT 1 FROM field_block_definition_versions v WHERE v.block_key <> ${blockKey}
+    AND ${containsBlockTypeD1(sql`json_object('roots',json_extract(v.definition,'$.template'))`, blockKey)})` : sql.empty()
+  const query = sql`(
+    ${hidden('field_block_documents', sql`document`)} AND ${hidden('field_reusable_blocks', sql`document`)} AND
+    ${hidden('field_revisions', sql`block_document`)} AND
+    NOT EXISTS (SELECT 1 FROM field_block_definition_versions WHERE block_key = ${blockKey} AND NOT ${blockSessionIsVisible(sql`host_session_id`)}) AND
+    NOT EXISTS (SELECT 1 FROM field_block_documents d WHERE (d.entity_type,d.entity_id) NOT IN ${blockRefs(current)}
+      AND (${references(sql`d.document`)} ${pinOnly(sql`d.definition_versions`)})) AND
+    NOT EXISTS (SELECT 1 FROM field_reusable_blocks d WHERE d.id NOT IN ${blockIds(reusable)}
+      AND (${references(sql`d.document`)} ${pinOnly(sql`d.definition_versions`)})) AND
+    NOT EXISTS (SELECT 1 FROM field_revisions d WHERE d.id NOT IN ${blockIds(revisions)}
+      AND (${references(sql`d.block_document`)} ${pinOnly(sql`d.definition_versions`)})) AND
+    NOT EXISTS (SELECT 1 FROM fields_import_staging s WHERE NOT ${blockSessionIsVisible(sql`s.host_session_id`)} AND (
+      json_extract(s.payload,'$.after.blockKey') = ${blockKey} OR
+      (json_extract(s.payload,'$.kind') = 'blockCurrent' AND json_extract(s.payload,'$.after.definition.key') = ${blockKey}) OR
+      ${containsBlockTypeD1(sql`json_extract(s.payload,'$.after.document')`, blockKey)} OR
+      ${containsBlockTypeD1(sql`json_extract(s.payload,'$.after.blockDocument')`, blockKey)} OR
+      EXISTS (SELECT 1 FROM json_each(json_extract(s.payload,'$.after.definitionVersions')) p WHERE p.key = ${pin})
+    )) ${templateDeps})`
+  const [row] = await db.execute<{ safe: number }>(sql`SELECT ${query} AS safe`)
+  if (row?.safe !== 1) throw new FieldsLifecycleError('corpus-drift', 'block purge has staged data or external references')
+  return query
+}
+
+async function blockBackupPayload(db: FieldsReader, row: CurrentBlockRow, corpus: BlockCorpus,
+  versions: readonly Record<string, unknown>[], context: FieldsContext): Promise<FieldsBackupPayload> {
+  const blockKey = row.key
+  const current = resolvedCurrent(row)
+  const definition = parseDefinition(row.definition)
+  const currentRevision = positiveInt(row.currentRevision, 'currentRevision')
+  const revisions = await Promise.all(versions.map(async (candidate) => {
+    const pinned = await parseBlockVersionRow({ ...candidate, blockKey } as BlockVersionRow)
+    if (!['code','db','import'].includes(pinned.origin)) throw new FieldsLifecycleError('backup-invalid', 'invalid block revision origin')
+    return { revision: positiveInt(pinned.revision,'revision'), canonicalHash: pinned.canonicalHash, definition: pinned.definition,
+      createdAt: pinned.createdAt.toISOString(), origin: pinned.origin }
+  }))
+  if (!revisions.some(item => item.revision === currentRevision && item.canonicalHash === row.canonicalHash) ||
+      row.canonicalHash !== await fieldsRequestHash(definition)) throw new FieldsLifecycleError('backup-invalid', 'block backup lacks the current definition revision')
+  const history = [], documents = []
+  for (const entry of corpus.entries) {
+    const data = entry.payload as Record<string, unknown>
+    if (entry.section === 'revision') history.push({ ...data, blockDocument: data.blockDocument ?? data.document })
+    else documents.push({ ...data, section: entry.section, identity: entry.identity, entityType: entry.entityType })
+  }
+  const { projectBlockBackupData } = await import('./export.js')
+  const data = await projectBlockBackupData(db, history, documents, context)
+  return Object.freeze({ version: 1, blockDefinitions: [{ key: blockKey, definition, active: current.active,
+    native: { version: current.version, currentRevision, revisions } }], ...data })
+}
+
+async function parseNativeBlockBackup(value: unknown, blockKey: string): Promise<NonNullable<FieldsBackupBlockDefinitionSnapshot['native']>> {
+  const raw = object(value, 'block backup metadata')
+  const version = positiveInt(raw.version, 'block backup version')
+  const currentRevision = positiveInt(raw.currentRevision, 'block backup current revision')
+  if (!Array.isArray(raw.revisions) || raw.revisions.length < 1 || raw.revisions.length > 5000) {
+    throw new FieldsLifecycleError('backup-invalid', 'block backup immutable revisions are unavailable')
+  }
+  const revisions = []
+  let previous = 0
+  for (const value of raw.revisions) {
+    const row = object(value, 'block backup immutable revision')
+    const revision = positiveInt(row.revision, 'block backup revision')
+    const { origin } = row
+    if (revision <= previous || (origin !== 'code' && origin !== 'db' && origin !== 'import')) {
+      throw new FieldsLifecycleError('backup-invalid', 'block backup revision identity is malformed')
+    }
+    previous = revision
+    const pinned = await parseBlockVersionRow({ blockKey, revision, definition: row.definition, origin,
+      canonicalHash: string(row.canonicalHash, 'canonicalHash', 128), createdAt: string(row.createdAt, 'createdAt', 64) })
+    revisions.push({ revision, definition: pinned.definition, canonicalHash: pinned.canonicalHash, origin,
+      createdAt: pinned.createdAt.toISOString() })
+  }
+  if (!revisions.some(row => row.revision === currentRevision)) throw new FieldsLifecycleError('backup-invalid', 'block backup current pin is unavailable')
+  return { version, currentRevision, revisions }
+}
+
+/** Export complete Block recovery data within the adopter's PostgreSQL snapshot. */
+export async function exportFieldBlockBackup(db: FieldsReader, requestedKey: string, context: FieldsContext): Promise<FieldsBackupPayload> {
+  const blockKey = key(requestedKey, 'blockKey')
+  await assertFieldsAuthorized(context, 'manageDefinitions', definitionRef(blockKey))
+  const current = await readCurrentBlock(db, blockKey)
+  if (!current || current.block.origin === 'code') throw new FieldsLifecycleError('not-found', 'block backup is unavailable')
+  const corpus = await blockCorpus(db, blockKey, true)
+  await assertDefinitionMigration(context, corpus.entityTypes.length ? corpus.entityTypes : ['fields-definition'])
+  const versions = await executeRows<Record<string, unknown>>(db, sql`SELECT revision, canonical_hash AS "canonicalHash", definition,
+    origin, created_at AS "createdAt" FROM field_block_definition_versions WHERE block_key = ${blockKey} ORDER BY revision`)
+  return blockBackupPayload(db, current.row, corpus, versions, context)
+}
+
+/** Export complete Block recovery data for a host-verified native D1 snapshot. */
+export async function exportFieldBlockBackupD1(db: D1BlockReader, requestedKey: string, context: FieldsContext): Promise<FieldsBackupPayload> {
+  const blockKey = key(requestedKey, 'blockKey')
+  await assertFieldsAuthorized(context, 'manageDefinitions', definitionRef(blockKey))
+  const registry = await readBlockRegistryEvidenceD1(db)
+  const row = registry.rows.find(row => row.key === blockKey && row.origin !== 'code')
+  if (!row) throw new FieldsLifecycleError('not-found', 'block backup is unavailable')
+  const corpus = await blockCorpusD1(db, blockKey, registry.rows)
+  await assertDefinitionMigration(context, corpus.entityTypes.length ? corpus.entityTypes : ['fields-definition'])
+  const payload = await blockBackupPayload(db, row, corpus, corpus.versions, context)
+  if (new TextEncoder().encode(JSON.stringify(payload)).byteLength > blockEvidenceLimit) throw new FieldsLifecycleError('capability-unavailable', 'block backup exceeds D1 capacity')
+  return payload
 }
 
 function blockTokenEncode(payload: Record<string, FieldStorageValue>): Promise<string> {
@@ -1301,21 +1464,22 @@ interface NativeBlockChangePreview {
   readonly strategy: FieldBlockChangeStrategy
 }
 
-type NativeBlockStrategy = Exclude<FieldBlockChangeStrategy, { kind: 'purgeWithBackup' }>
+type NativeBlockStrategy = FieldBlockChangeStrategy
 
 function nativeBlockStrategy(strategy: FieldBlockChangeStrategy): NativeBlockStrategy {
-  if (strategy?.kind !== 'reject' && strategy?.kind !== 'retainUnknown' && strategy?.kind !== 'mapDefinition') {
+  if (strategy?.kind !== 'reject' && strategy?.kind !== 'retainUnknown' && strategy?.kind !== 'mapDefinition' && strategy?.kind !== 'purgeWithBackup') {
     throw new FieldsLifecycleError('capability-unavailable', 'native D1 changes require a compatible, retaining, or mapping strategy')
   }
-  const permitted = strategy.kind === 'mapDefinition' ? ['kind', 'replacementKey'] : ['kind']
+  const permitted = strategy.kind === 'mapDefinition' ? ['kind', 'replacementKey'] : strategy.kind === 'purgeWithBackup' ? ['kind', 'backupId'] : ['kind']
   if (Object.keys(strategy).some(property => !permitted.includes(property))) throw new FieldsLifecycleError('validation', 'unknown native block strategy property')
   if (strategy.kind === 'mapDefinition') return Object.freeze({ kind: strategy.kind, replacementKey: key(strategy.replacementKey, 'strategy.replacementKey') })
+  if (strategy.kind === 'purgeWithBackup') return Object.freeze({ kind: strategy.kind, backupId: string(strategy.backupId, 'strategy.backupId', 512) })
   return Object.freeze({ kind: strategy.kind })
 }
 
 async function describeBlockEditD1(db: D1BlockReader, current: NonNullable<Awaited<ReturnType<typeof readCurrentBlockD1>>>,
   proposed: FieldBlockDefinition, context: FieldsContext, code: readonly CodeFieldBlock[],
-  intent: { deactivate: boolean; strategy: NativeBlockStrategy }) {
+  intent: { deactivate: boolean; strategy: NativeBlockStrategy; deleting?: boolean }) {
   const { key: blockKey } = proposed
   const [registry, immutable, canonicalHash] = await Promise.all([
     readBlockRegistryEvidenceD1(db), currentBlockVersionEvidenceD1(db, current.row), fieldsRequestHash(proposed),
@@ -1332,7 +1496,7 @@ async function describeBlockEditD1(db: D1BlockReader, current: NonNullable<Await
     ? registry.rows.find(row => row.key === strategy.replacementKey)
     : undefined
   const [dependencies, corpus, replacementRevision] = await Promise.all([
-    intent.deactivate && !changed ? [] : blockCandidateEvidenceD1(db, registry.rows, candidate, context, code),
+    intent.deleting || (intent.deactivate && !changed) ? [] : blockCandidateEvidenceD1(db, registry.rows, candidate, context, code),
     blockCorpusD1(db, blockKey, registry.rows),
     replacement ? currentBlockVersionEvidenceD1(db, replacement) : undefined,
   ])
@@ -1340,7 +1504,8 @@ async function describeBlockEditD1(db: D1BlockReader, current: NonNullable<Await
     dependencies: dependencies.map(item => item.snapshot), code: [...code].sort((a, b) => a.key.localeCompare(b.key)),
     ...(replacementRevision ? { replacementRevision: replacementRevision.snapshot } : {}) })
   const replacementBlock = replacement ? resolvedCurrent(replacement) : undefined
-  const incompatibilities = blockChangeIncompatibilities(current.block, proposed, corpus, intent.strategy, intent.deactivate, false, replacementBlock)
+  const incompatibilities = blockChangeIncompatibilities(current.block, intent.deleting ? null : proposed, corpus, intent.strategy,
+    intent.deactivate, intent.deleting === true, replacementBlock)
   const mappingWrites = replacementBlock && replacementRevision && !incompatibilities.length
     ? blockMapWrites(corpus, blockKey, replacementBlock.key, replacementRevision.revision, new Date().toISOString())
     : []
@@ -1356,28 +1521,34 @@ export async function previewFieldBlockChangeD1(db: D1BlockReader, context: Fiel
   const expectedVersion = positiveInt(input.expectedVersion, 'expectedVersion')
   const strategy = nativeBlockStrategy(input.strategy)
   const deactivate = input.deactivate === true
-  if (input.delete || (!deactivate && (!input.patch || strategy.kind === 'retainUnknown'))) {
+  const deleting = input.delete === true
+  if ((deleting && (deactivate || strategy.kind !== 'purgeWithBackup')) ||
+      (!deleting && !deactivate && (!input.patch || strategy.kind === 'retainUnknown'))) {
     throw new FieldsLifecycleError('capability-unavailable', 'native D1 Block changes require a compatible patch or deactivation')
   }
   if (input.patch !== undefined) assertBlockDefinitionProperties(input.patch, 'patch')
   const patch = { ...input.patch }
   await assertFieldsAuthorized(context, 'manageDefinitions', definitionRef(blockKey))
+  if (strategy.kind === 'purgeWithBackup') await assertFieldsAuthorized(context, 'delete', definitionRef(blockKey))
   const code = normalizeBlockCodeSources(options.codeBlocks, blockKey)
   const current = await readCurrentBlockD1(db, blockKey)
   if (!current) throw new FieldsLifecycleError('not-found', 'block definition is unavailable')
   if (current.block.version !== expectedVersion) throw new FieldsLifecycleError('stale-version', 'block definition version changed')
-  const proposed = normalizeDefinition({ ...current.block, ...patch, key: blockKey })
-  const { corpus, registryHash, incompatibilities } = await describeBlockEditD1(db, current, proposed, context, code, { deactivate, strategy })
+  const proposed = normalizeDefinition({ ...current.block, ...(deleting ? {} : patch), key: blockKey })
+  const { corpus, registryHash, incompatibilities } = await describeBlockEditD1(db, current, proposed, context, code, { deactivate, strategy, deleting })
   const entityTypes = corpus.entityTypes.length ? corpus.entityTypes : ['fields-definition']
   const { policyVersion: authorizationPolicyVersion } = await assertDefinitionMigration(context, entityTypes)
+  if (strategy.kind === 'purgeWithBackup' && !incompatibilities.length) await blockPurgeSafetyD1(db, blockKey, corpus, deleting)
   const details = { blockKey, expectedVersion, authorizationPolicyVersion, documentCorpusVersion: corpus.version,
     documentCorpusHash: corpus.hash, affectedDocuments: corpus.entries.length, affectedDefinitionVersions: corpus.affectedDefinitionVersions,
     incompatibilities }
   const payload: Record<string, FieldStorageValue> = {
-    kind: deactivate ? 'field-block-deactivation-d1' : strategy.kind === 'mapDefinition' ? 'field-block-mapping-d1' : 'field-block-compatible-d1',
+    kind: strategy.kind === 'purgeWithBackup' ? 'field-block-purge-d1' : deactivate
+      ? 'field-block-deactivation-d1' : strategy.kind === 'mapDefinition' ? 'field-block-mapping-d1' : 'field-block-compatible-d1',
     ...details, registryHash, entityTypes, proposedDefinition: jsonValue(proposed, 'proposedDefinition'),
   }
   if (deactivate || strategy.kind === 'mapDefinition') payload.strategy = strategy
+  if (strategy.kind === 'purgeWithBackup') Object.assign(payload, { strategy, deactivate, deleting })
   const token = await blockTokenEncode(payload)
   if (token.length > 128_065) throw new FieldsLifecycleError('validation', 'block impact token exceeds D1 preparation capacity')
   return Object.freeze({ token, ...details })
@@ -1385,23 +1556,33 @@ export async function previewFieldBlockChangeD1(db: D1BlockReader, context: Fiel
 
 /** Prepare an authorized compatible Block definition change or deactivation for a host-owned D1 batch. */
 export async function prepareApplyFieldBlockChangeD1(db: D1BlockDb, context: FieldsContext,
+  input: { impactToken: string; operationId: string; strategy: Exclude<FieldBlockChangeStrategy, { kind: 'purgeWithBackup' }> },
+  options: D1FieldBlockChangeInput): Promise<D1PreparedContribution<ResolvedFieldBlock>>
+export async function prepareApplyFieldBlockChangeD1(db: D1BlockDb, context: FieldsContext,
   input: { impactToken: string; operationId: string; strategy: FieldBlockChangeStrategy },
-  options: Omit<D1FieldBlockCreateInput, 'operationId'>): Promise<D1PreparedContribution<ResolvedFieldBlock>> {
+  options: D1FieldBlockChangeInput): Promise<D1PreparedContribution<ResolvedFieldBlock | null>>
+export async function prepareApplyFieldBlockChangeD1(db: D1BlockDb, context: FieldsContext,
+  input: { impactToken: string; operationId: string; strategy: FieldBlockChangeStrategy },
+  options: D1FieldBlockChangeInput): Promise<D1PreparedContribution<ResolvedFieldBlock | null>> {
   const strategy = nativeBlockStrategy(input.strategy)
   const operationId = string(input.operationId, 'operationId', 256)
   const token = await blockTokenDecode(input.impactToken)
-  const deactivate = token.kind === 'field-block-deactivation-d1'
+  const purge = token.kind === 'field-block-purge-d1'
+  const deactivate = token.kind === 'field-block-deactivation-d1' || (purge && token.deactivate === true)
+  const deleting = purge && token.deleting === true
   const mapping = token.kind === 'field-block-mapping-d1'
-  if ((!deactivate && !mapping && token.kind !== 'field-block-compatible-d1') || (mapping && strategy.kind !== 'mapDefinition') ||
+  if ((!purge && !deactivate && !mapping && token.kind !== 'field-block-compatible-d1') || (purge !== (strategy.kind === 'purgeWithBackup')) ||
+      (mapping && strategy.kind !== 'mapDefinition') || (deactivate && deleting) ||
       !Array.isArray(token.entityTypes) || !token.entityTypes.length ||
       typeof token.expectedVersion !== 'number') throw new FieldsLifecycleError('validation', 'block impact token has wrong operation kind')
-  if (!strategyEqual(strategy, deactivate || mapping ? token.strategy : { kind: 'reject' })) {
+  if (!strategyEqual(strategy, purge || deactivate || mapping ? token.strategy : { kind: 'reject' })) {
     throw new FieldsLifecycleError('operation-conflict', 'block strategy differs from preview')
   }
   const blockKey = key(token.blockKey, 'blockKey')
   const proposed = parsedTokenDefinition(token.proposedDefinition, blockKey)
   if (!proposed) throw new FieldsLifecycleError('validation', 'block impact token has no proposed definition')
   const authorized = await assertFieldsAuthorized(context, 'manageDefinitions', definitionRef(blockKey))
+  if (purge) await assertFieldsAuthorized(context, 'delete', definitionRef(blockKey))
   const code = normalizeBlockCodeSources(options.codeBlocks, blockKey)
   const entityTypes = Object.freeze(token.entityTypes.map((item, index) => string(item, `entityTypes.${index}`, 256)))
   const { policyVersion } = await assertDefinitionMigration(context, entityTypes)
@@ -1409,15 +1590,23 @@ export async function prepareApplyFieldBlockChangeD1(db: D1BlockDb, context: Fie
   const authority = await blockAuthorityD1(db, blockKey, options, { definition: proposed, entityTypes, policyVersion })
   const requestHash = await fieldsRequestHash({ impactToken: input.impactToken, strategy })
   const command = { operationId, kind: 'fields:d1-apply-field-block-change' as const, requestHash, authorized, authority }
+  const receipt = await readBlockDefinitionReceiptD1(db, operationId)
+  if (receipt && deleting) {
+    assertReceiptReplay(receipt, { kind: command.kind, requestHash, context: authorized })
+    const result = parseJson(receipt.result, 'block receipt')
+    if (JSON.stringify(result) !== JSON.stringify({ deleted: true, key: blockKey })) throw new FieldsLifecycleError('integrity', 'committed deletion receipt is malformed')
+    const evidence = prepareBlockEvidenceD1(db, sql`EXISTS (SELECT 1 FROM fields_operation_receipts WHERE operation_id=${operationId}
+      AND kind=${receipt.kind} AND principal_scope=${receipt.principalScope} AND request_hash=${requestHash} AND result=${receipt.result} AND created_at=${receipt.createdAt})`)
+    return Object.freeze({ items: Object.freeze([evidence, ...authority] as const), result: null })
+  }
   const current = await readCurrentBlockD1(db, blockKey)
   if (!current) throw new FieldsLifecycleError('not-found', 'block definition is unavailable')
-  const receipt = await readBlockDefinitionReceiptD1(db, operationId)
   if (receipt) return prepareBlockDefinitionReplayD1(db, blockKey, command, current, receipt)
   if (current.block.version !== token.expectedVersion) throw new FieldsLifecycleError('stale-version', 'block definition version changed')
 
   const { registry, immutable, dependencies, corpus, registryHash, incompatibilities, changed, revision, candidate,
     replacementRevision, mappingWrites } =
-    await describeBlockEditD1(db, current, proposed, context, code, { deactivate, strategy })
+    await describeBlockEditD1(db, current, proposed, context, code, { deactivate, strategy, deleting })
   const scope = corpus.entityTypes.length ? corpus.entityTypes : ['fields-definition']
   if (token.documentCorpusVersion !== corpus.version || token.documentCorpusHash !== corpus.hash || token.registryHash !== registryHash ||
       token.affectedDocuments !== corpus.entries.length || token.affectedDefinitionVersions !== corpus.affectedDefinitionVersions ||
@@ -1428,6 +1617,16 @@ export async function prepareApplyFieldBlockChangeD1(db: D1BlockDb, context: Fie
   const guard = prepareBlockEvidenceD1(db, sql`${registry.matches} AND ${noBlockDefinitionReceipt(operationId)}`)
   const evidence = [immutable, ...dependencies, ...corpus.evidence, ...(replacementRevision ? [replacementRevision] : [])]
     .map(({ matches }) => prepareBlockEvidenceD1(db, matches))
+  const purgeItems = strategy.kind === 'purgeWithBackup'
+    ? await prepareBlockPurgeD1(db, current.row, corpus, deleting, input.impactToken, strategy, policyVersion, command, context, options.purgeEffects) : []
+  if (deleting) {
+    const remove = db.prepare(sql`DELETE FROM field_block_definitions WHERE key=${blockKey} AND version=${current.block.version}`)
+    const record = db.prepare(fieldsReceiptWrite({ operationId, kind: command.kind, context: authorized, requestHash,
+      result: { deleted: true, key: blockKey } }))
+    const items = Object.freeze([guard, ...evidence, ...authority, ...purgeItems, remove, db.prepare(d1AssertPreviousChanges(1)), record] as const)
+    if (items.length > 50) throw new FieldsLifecycleError('capability-unavailable', 'block purge exceeds D1 batch capacity')
+    return Object.freeze({ items, result: null })
+  }
   const now = new Date().toISOString()
   const update = db.prepare(sql`UPDATE field_block_definitions SET version = ${candidate.version}, active = ${candidate.active}, current_revision = ${revision},
     canonical_hash = ${candidate.canonicalHash}, definition = ${JSON.stringify(proposed)}, updated_at = ${now}
@@ -1436,7 +1635,7 @@ export async function prepareApplyFieldBlockChangeD1(db: D1BlockDb, context: Fie
   const retain = changed ? [db.prepare(insertBlockVersion(proposed, revision, candidate.canonicalHash, now))] : []
   const result = resolvedCurrent(candidate)
   const receiptWrite = blockDefinitionReceiptWriteD1(db, command, result, revision, candidate.canonicalHash)
-  const items = Object.freeze([guard, ...evidence, ...authority, ...mappingWrites.map(statement => db.prepare(statement)),
+  const items = Object.freeze([guard, ...evidence, ...authority, ...purgeItems, ...mappingWrites.map(statement => db.prepare(statement)),
     update, wrote, ...retain, receiptWrite] as const)
   if (items.length > 900) throw new FieldsLifecycleError('capability-unavailable', 'block change exceeds D1 batch capacity')
   return Object.freeze({ items, result })
@@ -1472,6 +1671,224 @@ async function applyBlockMap(tx: FieldsTransaction, corpus: BlockCorpus, from: s
   const writes = blockMapWrites(corpus, from, replacement.block.key, Number(replacement.row.currentRevision), new Date().toISOString())
   for (const statement of writes) await tx.execute(statement)
 }
+async function prepareBlockPurgeD1(db: D1BlockDb, current: CurrentBlockRow, corpus: Awaited<ReturnType<typeof blockCorpusD1>>,
+  deleting: boolean, impactToken: string, strategy: Extract<FieldBlockChangeStrategy, { kind: 'purgeWithBackup' }>,
+  policyVersion: string, command: D1BlockDefinitionCommand, context: FieldsContext, effects: D1FieldBlockChangeInput['purgeEffects']) {
+  if (!effects) throw new FieldsLifecycleError('backup-invalid', 'block purge requires prepared immutable backup evidence')
+  const blockKey = current.key
+  const safety = await blockPurgeSafetyD1(db, blockKey, corpus, deleting)
+  const { reader, prepareGuards } = observeBackupRestoreD1(db)
+  const payload = await blockBackupPayload(reader, current, corpus, corpus.versions, context)
+  const byteCount = new TextEncoder().encode(JSON.stringify(payload)).byteLength
+  if (byteCount > blockEvidenceLimit) throw new FieldsLifecycleError('capability-unavailable', 'block backup exceeds D1 capacity')
+  const counts = Object.freeze({ documents: corpus.entries.length, definitionVersions: corpus.affectedDefinitionVersions })
+  const scopeHash = await fieldsRequestHash({ definitionKind: 'block', definitionKey: blockKey, strategy,
+    authorizationPolicyVersion: policyVersion, corpusVersion: corpus.version, corpusHash: corpus.hash,
+    previewToken: impactToken, affectedCounts: counts })
+  const verification = { backupId: strategy.backupId, expectedScopeHash: scopeHash, corpusVersion: corpus.version, corpusHash: corpus.hash, counts }
+  const preparer = Object.freeze({ prepare: db.prepare.bind(db) })
+  const prepared = await effects.prepareBackup(preparer, { ...verification, blockKey, payload })
+  const backup = verifyFieldsBackupManifest(verification, prepared?.manifest)
+  if (backup.byteCount !== byteCount || !prepared.items?.length) throw new FieldsLifecycleError('backup-invalid', 'block purge requires exact backup bytes and witness')
+  const event: FieldsDestructiveEvent = Object.freeze({ operationId: command.operationId, principalId: command.authorized.principal.id,
+    definitionKind: 'block', definitionKey: blockKey, strategy, authorizationPolicyVersion: policyVersion, corpusVersion: corpus.version,
+    corpusHash: corpus.hash, previewToken: impactToken, affectedCounts: counts, backup })
+  const [audit, outbox] = await Promise.all([effects.prepareAudit(preparer, event), effects.prepareOutbox(preparer, event)])
+  if (!audit?.length || !outbox?.length) throw new FieldsLifecycleError('capability-unavailable', 'block purge requires prepared audit and outbox')
+  const targets = blockBackupTargets(corpus)
+  const writes = []
+  if (targets.current.length) writes.push(db.prepare(sql`DELETE FROM field_block_documents WHERE (entity_type,entity_id) IN ${blockRefs(targets.current)}`),
+    db.prepare(d1AssertPreviousChanges(targets.current.length)))
+  if (targets.reusable.length) writes.push(db.prepare(sql`DELETE FROM field_reusable_blocks WHERE id IN ${blockIds(targets.reusable)}`),
+    db.prepare(d1AssertPreviousChanges(targets.reusable.length)))
+  if (targets.revisions.length) writes.push(db.prepare(sql`DELETE FROM field_revisions WHERE id IN ${blockIds(targets.revisions)}`),
+    db.prepare(d1AssertPreviousChanges(targets.revisions.length)))
+  if (deleting) writes.push(db.prepare(sql`DELETE FROM field_block_definition_versions WHERE block_key=${blockKey}`),
+    db.prepare(d1AssertPreviousChanges(corpus.affectedDefinitionVersions)))
+  return [prepareBlockEvidenceD1(db, safety), ...prepareGuards(), ...prepared.items, ...writes, ...audit, ...outbox]
+}
+
+async function readBlockRestoreSource(db: D1BlockReader, requestedKey: string, requestedId: string,
+  context: FieldsContext, input: D1FieldBlockBackupRestoreSource) {
+  const blockKey = key(requestedKey, 'blockKey'), backupId = string(requestedId, 'backupId', 512)
+  const authorized = await assertFieldsAuthorized(context, 'manageDefinitions', definitionRef(blockKey))
+  const codeBlocks = normalizeBlockCodeSources(input.codeBlocks, blockKey)
+  const { manifest: stored, payload: raw } = await input.readBackup(db, blockKey, backupId)
+  const bytes = new TextEncoder().encode(JSON.stringify(raw)).byteLength
+  if (bytes > blockEvidenceLimit || !stored?.itemCounts || Object.keys(stored.itemCounts).length !== 2) {
+    throw new FieldsLifecycleError('backup-invalid', 'block backup manifest is malformed')
+  }
+  const payload = await parseFieldsBackupPayload(raw)
+  const [block] = payload.blockDefinitions ?? []
+  const native = block?.native
+  if (payload.blockDefinitions?.length !== 1 || block?.key !== blockKey || !native || payload.values || payload.groupDefinitions || payload.optionsDefinitions ||
+      native.revisions.find(item => item.revision === native.currentRevision)?.canonicalHash !== await fieldsRequestHash(block.definition)) {
+    throw new FieldsLifecycleError('backup-invalid', 'block backup lacks the requested definition and exact immutable history')
+  }
+  const { blockDocuments = [], reusableBlocks = [], revisions = [] } = payload
+  const counts = { documents: blockDocuments.length + reusableBlocks.length + revisions.length, definitionVersions: native.revisions.length }
+  const manifest = verifyFieldsBackupManifest({ backupId, counts,
+    expectedScopeHash: string(stored.scopeHash, 'scopeHash', 512), corpusVersion: string(stored.corpusVersion, 'corpusVersion', 512),
+    corpusHash: string(stored.corpusHash, 'corpusHash', 512) }, stored)
+  if (bytes !== manifest.byteCount) throw new FieldsLifecycleError('backup-invalid', 'block backup bytes changed')
+  const references = (document: FieldStorageValue | undefined) => document !== undefined &&
+    documentReferencesType(normalizeDocument(document, DEFAULT_BLOCK_POLICY), blockKey)
+  if ([...blockDocuments, ...reusableBlocks].some(row => !row.native || !references(row.document)) ||
+      revisions.some(row => !references(row.blockDocument))) {
+    throw new FieldsLifecycleError('backup-invalid', 'block backup contains an incomplete or unrelated document')
+  }
+  const refs = new Map<string, EntityRef>()
+  for (const { ref } of [...blockDocuments, ...revisions]) refs.set(JSON.stringify(ref), ref)
+  for (const { id } of reusableBlocks) {
+    const ref = { entityType: 'reusableBlock', entityId: id }
+    refs.set(JSON.stringify(ref), ref)
+  }
+  const { policyVersion } = await assertDefinitionMigration(context, refs.size ? [...refs.values()].map(ref => ref.entityType) : ['fields-definition'])
+  for (const ref of refs.values()) await assertFieldsAuthorized(context, 'write', ref)
+  return { blockKey, block, native, manifest, payload, raw, authorized, policyVersion, codeBlocks, blockDocuments, reusableBlocks, revisions }
+}
+
+type BlockRestoreSource = Awaited<ReturnType<typeof readBlockRestoreSource>>
+
+async function blockRestoreDestinationD1(db: D1BlockReader, source: BlockRestoreSource) {
+  const { blockKey, blockDocuments, reusableBlocks, revisions, native, manifest, raw, policyVersion } = source
+  const currentRefs = blockRefs(blockDocuments.map(({ ref }) => [ref.entityType, ref.entityId]))
+  const reusableIds = blockIds(reusableBlocks.map(row => row.id))
+  const revisionIds = blockIds(revisions.map(row => row.id))
+  const [row] = await db.execute<{ safe: number }>(sql`SELECT
+    NOT EXISTS (SELECT 1 FROM field_block_documents WHERE (entity_type,entity_id) IN ${currentRefs}) AND
+    NOT EXISTS (SELECT 1 FROM field_reusable_blocks WHERE id IN ${reusableIds}) AND
+    NOT EXISTS (SELECT 1 FROM field_revisions WHERE id IN ${revisionIds}) AND
+    NOT EXISTS (SELECT 1 FROM field_block_definitions WHERE key = ${blockKey} AND NOT ${blockSessionIsVisible(sql`host_session_id`)}) AND
+    NOT EXISTS (SELECT 1 FROM field_block_definition_versions WHERE block_key = ${blockKey} AND NOT ${blockSessionIsVisible(sql`host_session_id`)}) AND
+    NOT EXISTS (SELECT 1 FROM fields_import_staging s WHERE NOT ${blockSessionIsVisible(sql`s.host_session_id`)} AND (
+      json_extract(s.payload,'$.after.blockKey') = ${blockKey} OR
+      (json_extract(s.payload,'$.kind') = 'blockCurrent' AND json_extract(s.payload,'$.after.definition.key') = ${blockKey}) OR
+      (s.section = 'blockDocuments' AND (json_extract(s.payload,'$.after.sourceRef.entityType'),json_extract(s.payload,'$.after.sourceRef.entityId')) IN ${currentRefs}) OR
+      (s.section = 'revisions' AND json_extract(s.payload,'$.after.destinationRevisionId') IN ${revisionIds})
+    )) AS safe`)
+  if (row?.safe !== 1) throw new FieldsLifecycleError('corpus-drift', 'block backup destination has newer or staged data')
+  const registry = await readBlockRegistryEvidenceD1(db)
+  const current = registry.rows.find(row => row.key === blockKey)
+  if (current?.origin === 'code') throw new FieldsLifecycleError('validation', 'effective block key is owned by code', blockKey)
+  if (current) await currentBlockVersionEvidenceD1(db, current)
+  const snapshot = await readBlockEvidenceD1(db, blockCorpusQueriesD1(blockKey).versions, 'restore versions')
+  const present = parseJson(snapshot ?? '[]', 'restore versions') as Record<string, unknown>[]
+  const retained = new Map<number, FieldBlockDefinitionVersion>()
+  for (const row of present) {
+    const version = await parseBlockVersionRow({ ...row, blockKey } as BlockVersionRow)
+    const backed = native.revisions.find(item => item.revision === version.revision)
+    if (backed && (backed.canonicalHash !== version.canonicalHash || backed.createdAt !== version.createdAt.toISOString() || backed.origin !== version.origin)) {
+      throw new FieldsLifecycleError('corpus-drift', 'block backup would replace a different immutable revision')
+    }
+    retained.set(version.revision, version)
+  }
+  const hash = await fieldsRequestHash({ current: current ?? null, versions: snapshot, manifest, raw, policyVersion, registry: registry.snapshot })
+  return { hash, current, retained, registry }
+}
+
+async function blockRestoreWritesD1(db: D1BlockReader, source: BlockRestoreSource, destination: Awaited<ReturnType<typeof blockRestoreDestinationD1>>, now: string) {
+  const { blockKey, block, native, codeBlocks, blockDocuments, reusableBlocks, authorized } = source
+  const { current, retained, registry } = destination
+  const version = positiveInt(Math.max(native.version, Number(current?.version ?? 0)) + 1, 'next block version')
+  const revision = positiveInt(Math.max(...retained.keys(), ...native.revisions.map(row => row.revision)) + 1, 'next block revision')
+  const definition = JSON.stringify(block.definition)
+  const canonicalHash = await fieldsRequestHash(block.definition)
+  const candidate: CurrentBlockRow = { key: blockKey, version, origin: 'db', active: block.active, currentRevision: revision,
+    canonicalHash, definition, shadowedDbVersion: null }
+  await blockCandidateEvidenceD1(db, registry.rows, candidate, authorized, codeBlocks)
+  const registryBase = await resolveFieldBlocks(db, { codeBlocks })
+  const blocks = new Map(registryBase.blocks)
+  blocks.set(blockKey, resolvedCurrent(candidate))
+  const saved = new Map(native.revisions.map(row => [row.revision, { ...row, blockKey, createdAt: new Date(row.createdAt) }]))
+  const resolver: FieldBlockDefinitionResolver = {
+    async resolve(key, pin) { return (key === blockKey ? saved.get(pin) : undefined) ?? registryBase.definitions.resolve(key, pin) },
+  }
+  const restoredRegistry = attachRegistryReader({ blocks, definitions: resolver, version: registryBase.version }, db)
+  const savedReusable = new Map(reusableBlocks.map(row => [row.id, row]))
+  const storedReusable = createReusableBlockResolver(db)
+  const reusable: ReusableBlockResolver = {
+    async resolve(id, context) {
+      const row = savedReusable.get(id)
+      if (!row) return storedReusable.resolve(id, context)
+      return row.deletedAt ? null : { document: normalizeDocument(row.document, DEFAULT_BLOCK_POLICY), version: row.native!.version }
+    },
+  }
+  const validateDocument = async (document: FieldStorageValue) => {
+    await validateBlockDocument(normalizeDocument(document, DEFAULT_BLOCK_POLICY), restoredRegistry, reusable, authorized,
+      { ...DEFAULT_BLOCK_POLICY, allowUnknownPreserved: true })
+  }
+  for (const row of [...blockDocuments, ...reusableBlocks]) {
+    await requireRestoredDefinitionVersions(db, row.definitionVersions, resolver.resolve)
+    await validateDocument(row.document)
+  }
+  const history = native.revisions.filter(row => !retained.has(row.revision))
+  const writes = [insertBackupRestoreRows('field_block_definition_versions', ['block_key','revision','canonical_hash','definition','origin','created_at'],
+    [...history.map(row => [blockKey, row.revision, row.canonicalHash, JSON.stringify(row.definition), row.origin, row.createdAt]),
+      [blockKey, revision, canonicalHash, definition, 'db', now]])]
+  writes.push(current ? sql`UPDATE field_block_definitions SET origin='db',version=${version},active=${block.active},current_revision=${revision},
+    canonical_hash=${canonicalHash},definition=${definition},shadowed_db_version=NULL,host_session_id=NULL,updated_at=${now}
+    WHERE key=${blockKey} AND version=${current.version}` : sql`INSERT INTO field_block_definitions
+    (key,origin,version,active,current_revision,canonical_hash,definition,created_at,updated_at)
+    VALUES (${blockKey},'db',${version},${block.active},${revision},${canonicalHash},${definition},${now},${now})`)
+  writes.push(d1AssertPreviousChanges(1).getSQL())
+  if (blockDocuments.length) writes.push(insertBackupRestoreRows('field_block_documents',
+    ['entity_type','entity_id','version','document','definition_versions','parent_revision_id','updated_by','updated_at'],
+    blockDocuments.map(row => [row.ref.entityType,row.ref.entityId,row.native!.version,JSON.stringify(row.document),
+      JSON.stringify(row.definitionVersions),row.parentRevisionId,row.native!.updatedBy,row.native!.updatedAt])))
+  if (reusableBlocks.length) writes.push(insertBackupRestoreRows('field_reusable_blocks',
+    ['id','version','document','definition_versions','deleted_at','updated_by','updated_at'],
+    reusableBlocks.map(row => [row.id,row.native!.version,JSON.stringify(row.document),JSON.stringify(row.definitionVersions),
+      row.deletedAt ?? null,row.native!.updatedBy,row.native!.updatedAt])))
+  writes.push(...await backupRestoreDataD1(db, source.payload, authorized, { validateDocument, resolveBlockVersion: resolver.resolve }))
+  return { writes, revision, canonicalHash }
+}
+
+/** Preview an authorized recovery from a complete native Block backup. */
+export async function previewFieldBlockBackupRestoreD1(db: D1BlockReader, blockKey: string, backupId: string,
+  context: FieldsContext, input: D1FieldBlockBackupRestoreSource): Promise<Omit<FieldsBackupRestoreResult, 'operationId'>> {
+  const source = await readBlockRestoreSource(db, blockKey, backupId, context, input)
+  const { hash: destinationCorpusHash } = await blockRestoreDestinationD1(db, source)
+  return Object.freeze({ manifestId: source.manifest.id, destinationCorpusHash, restoredCounts: restoredPayloadCounts(source.payload) })
+}
+
+/** Prepare a same-site Block restore for the adopter's authorized native D1 batch. */
+export async function prepareRestoreFieldBlockBackupD1(db: D1BlockDb, blockKey: string, backupId: string,
+  destinationCorpusHash: string, context: FieldsContext, input: D1FieldBlockBackupRestoreInput): Promise<D1PreparedContribution<FieldsBackupRestoreResult>> {
+  const operationId = string(input.operationId, 'operationId', 256)
+  if (!/^[a-f0-9]{64}$/.test(destinationCorpusHash)) throw new FieldsLifecycleError('validation', 'invalid block restore destination hash')
+  const { reader, verifyBackup, contribute } = observeBackupRestoreD1(db)
+  const source = await readBlockRestoreSource(reader, blockKey, backupId, context, { ...input, readBackup: verifyBackup(input.readBackup) })
+  const { authorized, manifest, policyVersion, raw, payload } = source
+  const kind = 'fields:d1-restore-block-backup'
+  const requestHash = await fieldsRequestHash({ blockKey: source.blockKey, manifest, raw, destinationCorpusHash })
+  const restoredCounts = restoredPayloadCounts(payload)
+  const result = Object.freeze({ operationId, manifestId: manifest.id, destinationCorpusHash, restoredCounts })
+  const prepare = Object.freeze({ prepare: db.prepare.bind(db) })
+  const authority = await input.prepareAuthority(prepare, source.blockKey, policyVersion)
+  if (!Array.isArray(authority) || !authority.length) throw new FieldsLifecycleError('capability-unavailable', 'block restore requires prepared authority')
+  const receipt = await readFieldsReceipt(reader, operationId)
+  if (receipt) {
+    assertReceiptReplay(receipt, { kind, context: authorized, requestHash })
+    const recorded = object(receipt.result, 'block restore receipt')
+    const pin = await blockVersionEvidenceD1(reader, source.blockKey, positiveInt(recorded.revision, 'restore receipt revision'))
+    if (!pin.version || pin.version.canonicalHash !== recorded.canonicalHash || await fieldsRequestHash(recorded.result) !== await fieldsRequestHash(result)) {
+      throw new FieldsLifecycleError('integrity', 'committed block restore receipt is unavailable')
+    }
+    return contribute(result, authority, [])
+  }
+  const destination = await blockRestoreDestinationD1(reader, source)
+  if (destination.hash !== destinationCorpusHash) throw new FieldsLifecycleError('corpus-drift', 'block backup destination changed')
+  const { writes, revision, canonicalHash } = await blockRestoreWritesD1(reader, source, destination, new Date().toISOString())
+  const event: FieldsBackupRestoreEvent = Object.freeze({ kind: 'backupRestored', operationId, principalId: authorized.principal.id,
+    authorizationPolicyVersion: policyVersion, manifest, destinationCorpusHash, restoredCounts })
+  const [audit, outbox] = await Promise.all([input.prepareAudit(prepare, event), input.prepareOutbox(prepare, event)])
+  if (!audit?.length || !outbox?.length) throw new FieldsLifecycleError('capability-unavailable', 'block restore requires prepared audit and outbox')
+  const record = fieldsReceiptWrite({ operationId, kind, context: authorized, requestHash,
+    result: { result, revision, canonicalHash } })
+  return contribute(result, authority, [...writes, record], [...audit, ...outbox])
+}
+
 async function purgeBlockCorpus(tx: FieldsTransaction, corpus: BlockCorpus): Promise<void> {
   for (const entry of corpus.entries) {
     const payload = entry.payload as Record<string, unknown>
@@ -1641,4 +2058,5 @@ export const __fieldBlockLifecycleInternals = Object.freeze({
   purgeBlockCorpus,
   validateBlockFieldMap,
   readBlockVersion,
+  parseNativeBlockBackup,
 })

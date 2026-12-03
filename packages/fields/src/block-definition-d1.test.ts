@@ -4,12 +4,19 @@ import { Miniflare } from 'miniflare'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   defineFieldBlock,
+  canonicalFieldsMigrationHash,
+  exportFieldBlockBackupD1,
   prepareApplyFieldBlockChangeD1,
   prepareCreateFieldBlockD1,
   prepareCreateFieldGroupD1,
+  prepareRestoreFieldBlockBackupD1,
+  previewFieldBlockBackupRestoreD1,
   previewFieldBlockChangeD1,
   resolveFieldBlocks,
   type D1FieldBlockCreateInput,
+  type D1FieldBlockChangeInput,
+  type FieldsBackupManifest,
+  type FieldStorageValue,
   type FieldBlockDefinition,
   type FieldGroup,
   type FieldsContext,
@@ -282,5 +289,76 @@ describe('native compatible Block changes', () => {
     await db.batch(replay.items)
     expect(replay.result).toEqual(committed.result)
     expect(await db.execute(current)).toEqual([durable])
+  })
+
+  it('fences a complete Block purge and restores immutable pins, an autosave and reusable metadata', async () => {
+    const db = await fixture()
+    await seedHero(db)
+    await seedBlockDocuments(db)
+    await db.execute(sql`UPDATE field_revisions SET kind='autosave',parent_autosave_id='draft',retention_class='draft' WHERE id='field-revision'`)
+    await db.execute(sql`UPDATE field_reusable_blocks SET version=3,deleted_at='2026-12-02T05:00:00.000Z' WHERE id='reusable'`)
+    await db.execute(sql`CREATE TABLE immutable_backup (id TEXT PRIMARY KEY, payload TEXT NOT NULL)`)
+    await db.execute(sql`CREATE TABLE backup_effects (kind TEXT PRIMARY KEY)`)
+    const strategy = { kind: 'purgeWithBackup', backupId: 'hero-backup' } as const
+    const request = { key: hero.key, expectedVersion: 1, delete: true, strategy }
+    const impact = await previewFieldBlockChangeD1(db, context, request)
+    expect(impact).toMatchObject({ affectedDocuments: 3, affectedDefinitionVersions: 1, incompatibilities: [] })
+    const payload = await exportFieldBlockBackupD1(db, hero.key, context)
+    expect(payload.revisions).toMatchObject([{ id: 'field-revision', kind: 'autosave', parentAutosaveId: 'draft', retentionClass: 'draft' }])
+    expect(payload.reusableBlocks).toMatchObject([{ id: 'reusable', native: { version: 3 }, deletedAt: '2026-12-02T05:00:00.000Z' }])
+    const serialized = JSON.stringify(payload)
+    await db.execute(sql`INSERT INTO immutable_backup VALUES (${strategy.backupId},${serialized})`)
+    const counts = { documents: 3, definitionVersions: 1 }
+    const manifest: FieldsBackupManifest = { id: strategy.backupId, immutable: true, byteCount: new TextEncoder().encode(serialized).byteLength,
+      corpusVersion: impact.documentCorpusVersion, corpusHash: impact.documentCorpusHash, itemCounts: counts,
+      scopeHash: await canonicalFieldsMigrationHash({ definitionKind: 'block', definitionKey: hero.key, strategy,
+        authorizationPolicyVersion: impact.authorizationPolicyVersion, corpusVersion: impact.documentCorpusVersion,
+        corpusHash: impact.documentCorpusHash, previewToken: impact.token, affectedCounts: counts }) }
+    const destructive: D1FieldBlockChangeInput = { ...options, purgeEffects: {
+      async prepareBackup(prepare, verified) {
+        expect(verified.payload).toEqual(payload)
+        return { manifest, items: [prepare.prepare(sql`SELECT CASE WHEN EXISTS (SELECT 1 FROM immutable_backup
+          WHERE id=${verified.backupId} AND payload=${serialized}) THEN 1 ELSE json_extract('backup drift','$') END`)] }
+      },
+      prepareAudit: prepare => [prepare.prepare(sql`INSERT INTO backup_effects VALUES ('purge-audit')`)],
+      prepareOutbox: prepare => [prepare.prepare(sql`INSERT INTO backup_effects VALUES ('purge-outbox')`)],
+    } }
+    const change = { impactToken: impact.token, strategy, operationId: 'purge-hero' }
+    const prepared = await prepareApplyFieldBlockChangeD1(db, context, change, destructive)
+    await db.execute(sql`UPDATE immutable_backup SET payload='{}'`)
+    await expect(db.batch(prepared.items)).rejects.toSatisfy(isD1BatchError)
+    await db.execute(sql`UPDATE immutable_backup SET payload=${serialized}`)
+    await expect(db.batch([...prepared.items, db.prepare(sql`SELECT json_extract('late purge failure','$')`)])).rejects.toSatisfy(isD1BatchError)
+    expect(await db.execute(sql`SELECT * FROM backup_effects`)).toEqual([])
+    await db.batch(prepared.items)
+    expect(prepared.result).toBeNull()
+    expect(await db.execute(sql`SELECT revision FROM field_block_definition_versions WHERE block_key=${hero.key}`)).toEqual([])
+    const retry = await prepareApplyFieldBlockChangeD1(db, context, change, destructive)
+    await db.batch(retry.items)
+    expect(retry.result).toBeNull()
+
+    const recovery = {
+      operationId: 'restore-hero', prepareAuthority: options.prepareAuthority,
+      async readBackup(reader: Pick<D1Client, 'execute'>, _blockKey: string, id: string) {
+        const [row] = await reader.execute<{ payload: string }>(sql`SELECT payload FROM immutable_backup WHERE id=${id}`)
+        return { manifest, payload: JSON.parse(row!.payload) as FieldStorageValue }
+      },
+      prepareAudit: (prepare: Pick<D1Client,'prepare'>) => [prepare.prepare(sql`INSERT INTO backup_effects VALUES ('restore-audit')`)],
+      prepareOutbox: (prepare: Pick<D1Client,'prepare'>) => [prepare.prepare(sql`INSERT INTO backup_effects VALUES ('restore-outbox')`)],
+    }
+    const reviewed = await previewFieldBlockBackupRestoreD1(db, hero.key, strategy.backupId, context, recovery)
+    const prepareRestore = () => prepareRestoreFieldBlockBackupD1(db, hero.key, strategy.backupId, reviewed.destinationCorpusHash, context, recovery)
+    const restored = await prepareRestore()
+    await db.execute(sql`UPDATE authority SET active=0`)
+    await expect(db.batch(restored.items)).rejects.toSatisfy(isD1BatchError)
+    await db.execute(sql`UPDATE authority SET active=1`)
+    await db.batch(restored.items)
+    const restoredAgain = await prepareRestore()
+    await db.batch(restoredAgain.items)
+    expect(restoredAgain.result).toEqual(restored.result)
+    expect(await db.execute(sql`SELECT revision FROM field_block_definition_versions WHERE block_key=${hero.key} ORDER BY revision`)).toEqual([{ revision: 1 }, { revision: 2 }])
+    expect(await db.execute(sql`SELECT kind,parent_autosave_id FROM field_revisions WHERE id='field-revision'`)).toEqual([{ kind: 'autosave', parent_autosave_id: 'draft' }])
+    expect(await db.execute(sql`SELECT version,deleted_at FROM field_reusable_blocks WHERE id='reusable'`)).toEqual([{ version: 3, deleted_at: '2026-12-02T05:00:00.000Z' }])
+    expect(await db.execute(sql`SELECT * FROM backup_effects`)).toHaveLength(4)
   })
 })

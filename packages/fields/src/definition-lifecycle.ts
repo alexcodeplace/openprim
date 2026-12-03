@@ -1999,7 +1999,22 @@ export async function applyFieldsCodeReconciliation(
 
 export interface FieldsBackupGroupDefinitionSnapshot { readonly key: string; readonly definition: FieldGroup; readonly revision?: number }
 export interface FieldsBackupOptionsDefinitionSnapshot { readonly key: string; readonly definition: Omit<CodeOptionsPage, 'origin'>; readonly active: boolean }
-export interface FieldsBackupBlockDefinitionSnapshot { readonly key: string; readonly definition: Omit<CodeFieldBlock, 'origin'>; readonly active: boolean }
+export interface FieldsBackupBlockDefinitionSnapshot {
+  readonly key: string
+  readonly definition: Omit<CodeFieldBlock, 'origin'>
+  readonly active: boolean
+  readonly native?: {
+    readonly version: number
+    readonly currentRevision: number
+    readonly revisions: readonly {
+      readonly revision: number
+      readonly canonicalHash: string
+      readonly definition: Omit<CodeFieldBlock, 'origin'>
+      readonly createdAt: string
+      readonly origin: 'code' | 'db' | 'import'
+    }[]
+  }
+}
 export interface FieldsBackupValueSnapshot {
   readonly ref: EntityRef
   readonly groupKey: string
@@ -2011,12 +2026,15 @@ export interface FieldsBackupBlockDocumentSnapshot {
   readonly document: FieldStorageValue
   readonly definitionVersions: Readonly<Record<string, number>>
   readonly parentRevisionId: string
+  readonly native?: FieldsBackupBlockDocumentMetadata
 }
+interface FieldsBackupBlockDocumentMetadata { readonly version: number; readonly updatedAt: string; readonly updatedBy: string }
 export interface FieldsBackupReusableBlockSnapshot {
   readonly id: string
   readonly document: FieldStorageValue
   readonly definitionVersions: Readonly<Record<string, number>>
   readonly deletedAt?: string | null
+  readonly native?: FieldsBackupBlockDocumentMetadata
 }
 export interface FieldsBackupRevisionSnapshot {
   readonly id: string
@@ -2078,7 +2096,16 @@ function backupArray(value: unknown, field: string, max = 5000): readonly unknow
   if (!Array.isArray(value) || value.length > max) throw new FieldsLifecycleError('backup-invalid', `${field} must be a bounded array`)
   return value
 }
-async function parseFieldsBackupPayload(value: FieldStorageValue): Promise<FieldsBackupPayload> {
+function backupNativeDocument(value: unknown): FieldsBackupBlockDocumentMetadata | undefined {
+  if (value === undefined) return undefined
+  const row = lifecycleRecord(value, 'backup document metadata')
+  const version = Number(row.version), updatedAt = backupString(row.updatedAt, 'updatedAt')
+  if (!Number.isSafeInteger(version) || version < 1 || !Number.isFinite(Date.parse(updatedAt))) {
+    throw new FieldsLifecycleError('backup-invalid', 'backup document metadata is invalid')
+  }
+  return { version, updatedAt, updatedBy: backupString(row.updatedBy, 'updatedBy') }
+}
+export async function parseFieldsBackupPayload(value: FieldStorageValue): Promise<FieldsBackupPayload> {
   const root = lifecycleRecord(value, 'backup payload')
   if (root.version !== 1) throw new FieldsLifecycleError('backup-invalid', 'backup payload version must be 1')
   const groups: FieldsBackupGroupDefinitionSnapshot[] = [], groupKeys = new Set<string>()
@@ -2103,7 +2130,8 @@ async function parseFieldsBackupPayload(value: FieldStorageValue): Promise<Field
     const item = lifecycleRecord(raw, `blockDefinitions.${index}`), key = backupString(item.key, `blockDefinitions.${index}.key`, 128)
     const definition = blocksModule.__fieldBlockLifecycleInternals.normalizeDefinition(item.definition as never)
     if (definition.key !== key || blockKeys.has(key) || typeof item.active !== 'boolean') throw new FieldsLifecycleError('backup-invalid', 'backup block definition identity is invalid')
-    blockKeys.add(key); blocks.push(Object.freeze({ key, definition, active: item.active }))
+    const native = item.native === undefined ? undefined : await blocksModule.__fieldBlockLifecycleInternals.parseNativeBlockBackup(item.native, key)
+    blockKeys.add(key); blocks.push(Object.freeze({ key, definition, active: item.active, ...(native ? { native } : {}) }))
   }
   const values: FieldsBackupValueSnapshot[] = [], valueKeys = new Set<string>()
   for (const [index, raw] of backupArray(root.values, 'values', 20_000).entries()) {
@@ -2117,7 +2145,8 @@ async function parseFieldsBackupPayload(value: FieldStorageValue): Promise<Field
   for (const [index, raw] of backupArray(root.blockDocuments, 'blockDocuments', 10_000).entries()) {
     const item = lifecycleRecord(raw, `blockDocuments.${index}`), ref = backupRef(item.ref, `blockDocuments.${index}.ref`), identity = `${ref.entityType}\u0000${ref.entityId}`
     if (documentKeys.has(identity)) throw new FieldsLifecycleError('backup-invalid', 'backup contains duplicate block document snapshot')
-    documentKeys.add(identity); blockDocuments.push(Object.freeze({ ref, document: freezeStorage(item.document, `blockDocuments.${index}.document`), definitionVersions: backupVersions(item.definitionVersions, `blockDocuments.${index}.definitionVersions`), parentRevisionId: backupString(item.parentRevisionId, `blockDocuments.${index}.parentRevisionId`) }))
+    const native = backupNativeDocument(item.native)
+    documentKeys.add(identity); blockDocuments.push(Object.freeze({ ref, document: freezeStorage(item.document, `blockDocuments.${index}.document`), definitionVersions: backupVersions(item.definitionVersions, `blockDocuments.${index}.definitionVersions`), parentRevisionId: backupString(item.parentRevisionId, `blockDocuments.${index}.parentRevisionId`), ...(native ? { native } : {}) }))
   }
   const reusableBlocks: FieldsBackupReusableBlockSnapshot[] = [], reusableIds = new Set<string>()
   for (const [index, raw] of backupArray(root.reusableBlocks, 'reusableBlocks', 10_000).entries()) {
@@ -2125,7 +2154,8 @@ async function parseFieldsBackupPayload(value: FieldStorageValue): Promise<Field
     if (reusableIds.has(id)) throw new FieldsLifecycleError('backup-invalid', 'backup contains duplicate reusable block')
     const deletedAt = item.deletedAt === undefined || item.deletedAt === null ? item.deletedAt : backupString(item.deletedAt, `reusableBlocks.${index}.deletedAt`)
     if (typeof deletedAt === 'string' && Number.isNaN(new Date(deletedAt).getTime())) throw new FieldsLifecycleError('backup-invalid', 'backup reusable deletion date is invalid')
-    reusableIds.add(id); reusableBlocks.push(Object.freeze({ id, document: freezeStorage(item.document, `reusableBlocks.${index}.document`), definitionVersions: backupVersions(item.definitionVersions, `reusableBlocks.${index}.definitionVersions`), ...(deletedAt === undefined ? {} : { deletedAt }) }))
+    const native = backupNativeDocument(item.native)
+    reusableIds.add(id); reusableBlocks.push(Object.freeze({ id, document: freezeStorage(item.document, `reusableBlocks.${index}.document`), definitionVersions: backupVersions(item.definitionVersions, `reusableBlocks.${index}.definitionVersions`), ...(deletedAt === undefined ? {} : { deletedAt }), ...(native ? { native } : {}) }))
   }
   const revisions: FieldsBackupRevisionSnapshot[] = [], revisionIds = new Set<string>()
   for (const [index, raw] of backupArray(root.revisions, 'revisions', 20_000).entries()) {
@@ -2235,7 +2265,7 @@ function backupPayloadEntityTypes(payload: FieldsBackupPayload): readonly string
   if (types.size === 0) types.add('fields-definition')
   return Object.freeze([...types].sort())
 }
-function restoredPayloadCounts(payload: FieldsBackupPayload): Readonly<Record<string, number>> {
+export function restoredPayloadCounts(payload: FieldsBackupPayload): Readonly<Record<string, number>> {
   return Object.freeze({
     groupDefinitions: payload.groupDefinitions?.length ?? 0,
     optionsDefinitions: payload.optionsDefinitions?.length ?? 0,
@@ -2283,14 +2313,17 @@ async function writeRestoredValueSnapshot(
       (${row.nodeId},${row.entityType},${row.entityId},${row.groupKey},${row.definitionRevision},${row.fieldKey},${row.path},${row.parentNodeId},${row.rowId},${row.layoutKey},${row.nodeKind},${row.ordinal},${row.isNull},${row.valueText},${row.valueNumber},${row.valueBoolean},${row.valueDateTime},${row.valueRef},${row.valueJson},${new Date().toISOString()},${new Date().toISOString()})
   `)
 }
-async function requireRestoredDefinitionVersions(
+export async function requireRestoredDefinitionVersions(
   db: FieldsLifecycleReader,
   versions: Readonly<Record<string,number>>,
+  resolveBlockVersion?: import('./blocks.js').FieldBlockDefinitionResolver['resolve'],
 ): Promise<void> {
   const blocksModule = await import('./blocks.js')
   for (const [identity, revision] of Object.entries(versions)) {
     if (identity.startsWith('block:')) {
-      if (!await blocksModule.__fieldBlockLifecycleInternals.readBlockVersion(db, identity.slice(6), revision)) throw new FieldsLifecycleError('backup-invalid', `restored snapshot references missing block definition ${identity}@${revision}`)
+      const version = resolveBlockVersion ? await resolveBlockVersion(identity.slice(6), revision)
+        : await blocksModule.__fieldBlockLifecycleInternals.readBlockVersion(db, identity.slice(6), revision)
+      if (!version) throw new FieldsLifecycleError('backup-invalid', `restored snapshot references missing block definition ${identity}@${revision}`)
     } else {
       const groupKey = identity.startsWith('group:') ? identity.slice(6) : identity
       try { await resolveFieldDefinitionVersion(db, groupKey, revision) }
@@ -2382,13 +2415,14 @@ export async function previewOptionsPageBackupRestoreD1(db: Pick<D1Client, 'exec
   return Object.freeze({ manifestId: backupId, destinationCorpusHash, restoredCounts: restoredPayloadCounts(source.payload) })
 }
 
-function insertBackupRestoreRows(table: string, columns: readonly string[], rows: readonly (readonly unknown[])[]): SQL {
+export function insertBackupRestoreRows(table: string, columns: readonly string[], rows: readonly (readonly unknown[])[]): SQL {
   const named = rows.map(row => Object.fromEntries(columns.map((name, index) => [name, row[index]])))
   return sql`INSERT INTO ${sql.identifier(table)} (${sql.join(columns.map(name => sql.identifier(name)), sql`, `)}) ${groupD1ExpectedRows(named, columns)}`
 }
 
-async function backupRestoreDataD1(db: FieldsLifecycleReader, payload: FieldsBackupPayload, context: FieldsContext,
-  options: { replaceValues?: boolean; validateDocument?: (document: FieldStorageValue) => Promise<void> } = {}): Promise<readonly SQL[]> {
+export async function backupRestoreDataD1(db: FieldsLifecycleReader, payload: FieldsBackupPayload, context: FieldsContext,
+  options: { replaceValues?: boolean; validateDocument?: (document: FieldStorageValue) => Promise<void>;
+    resolveBlockVersion?: import('./blocks.js').FieldBlockDefinitionResolver['resolve'] } = {}): Promise<readonly SQL[]> {
   const writes: SQL[] = []
   const nodes: FieldValueNodeRow[] = []
   const now = new Date().toISOString()
@@ -2408,7 +2442,7 @@ async function backupRestoreDataD1(db: FieldsLifecycleReader, payload: FieldsBac
     const blockRegistry = !options.validateDocument && revisions.some(item => item.blockDocument !== undefined) ? await blocks.resolveFieldBlocks(db) : undefined
     const reusable = blocks.createReusableBlockResolver(db)
     for (const item of revisions) {
-      await requireRestoredDefinitionVersions(db, item.definitionVersions)
+      await requireRestoredDefinitionVersions(db, item.definitionVersions, options.resolveBlockVersion)
       if (item.blockDocument !== undefined) {
         if (options.validateDocument) await options.validateDocument(item.blockDocument)
         else await blocks.validateBlockDocument(item.blockDocument as unknown as import('./blocks.js').BlockDocument,
@@ -2425,7 +2459,7 @@ async function backupRestoreDataD1(db: FieldsLifecycleReader, payload: FieldsBac
   return writes
 }
 
-function observeBackupRestoreD1(db: Pick<D1Client, 'execute' | 'prepare'>) {
+export function observeBackupRestoreD1(db: Pick<D1Client, 'execute' | 'prepare'>) {
   const observations = new Map<string, { rows: readonly Record<string, unknown>[]; guard: SQL }>()
   const reader: Pick<D1Client, 'execute'> = Object.freeze({
     async execute<Row extends Record<string, unknown>>(query: SQLWrapper): Promise<readonly Row[]> {
@@ -2448,17 +2482,18 @@ function observeBackupRestoreD1(db: Pick<D1Client, 'execute' | 'prepare'>) {
     if (observations.size === before) throw new FieldsLifecycleError('backup-invalid', 'an exact backup row read is required')
     return snapshot
   }
+  const prepareGuards = () => [...observations.values()].map(({ guard }) => db.prepare(guard))
   const contribute = (result: FieldsBackupRestoreResult, authority: readonly D1BatchItem[], writes: readonly SQL[],
     effects: readonly D1BatchItem[] = []): D1PreparedContribution<FieldsBackupRestoreResult> => {
     if (observations.size * 2 + authority.length + effects.length + writes.length > 50) {
       throw new FieldsLifecycleError('capability-unavailable', 'backup restore exceeds the D1 query limit')
     }
     for (const write of writes) assertGroupD1StatementBounds(write)
-    const statements = [...observations.values()].map(({ guard }) => db.prepare(guard))
+    const statements = prepareGuards()
     const first = statements.shift()!
     return Object.freeze({ items: Object.freeze([first, ...statements, ...authority, ...writes.map(write => db.prepare(write)), ...effects] as const), result })
   }
-  return { reader, verifyBackup, contribute }
+  return { reader, verifyBackup, contribute, prepareGuards }
 }
 
 /** Prepare a verified Options Page restore for atomically composing with its host effects. */

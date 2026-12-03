@@ -258,19 +258,51 @@ export async function projectFieldGroupBackup(db: FieldsReader, group: FieldGrou
     const node = await exportEntityValues(bucket, ref, registry, resolve, omitted)
     values.push(Object.freeze({ ref, groupKey: key, definitionRevision: node.definitionVersions[key]!, values: node.values[key] as FieldStorageValue }))
   }
+  const data = await projectBackupDocuments(db, corpus.revisions, corpus.documents, context, registry, resolve, omitted)
+  return Object.freeze({ version: 1, groupDefinitions: Object.freeze([Object.freeze({ key, definition: group, revision })]),
+    values: Object.freeze(values), ...data })
+}
+
+type BackupDocumentRow = Record<string, unknown> & { section: 'current' | 'reusable'; identity: string; entityType: string }
+
+export async function projectBlockBackupData(db: FieldsReader, revisions: readonly Record<string, unknown>[],
+  documents: readonly BackupDocumentRow[], context: FieldsContext): Promise<Pick<FieldsBackupPayload, 'blockDocuments' | 'reusableBlocks' | 'revisions'>> {
+  const refs = new Map<string, EntityRef>()
+  for (const row of [...revisions, ...documents.map(row => ({ ...row, entityId: row.entityId ?? row.identity }))]) {
+    const ref = normalizedRef(row)
+    refs.set(refKey(ref), ref)
+  }
+  for (const ref of refs.values()) await assertFieldsAuthorized(context, 'read', ref)
+  const registry = context.fieldTypeRegistry ?? createFieldTypeRegistry()
+  const pins = new Map<string, FieldGroup>()
+  const resolve: ResolveGroupVersion = async (key, revision) => {
+    const identity = JSON.stringify([key, revision])
+    const existing = pins.get(identity)
+    if (existing) return existing
+    const { definition } = await resolveFieldDefinitionVersion(db, key, revision)
+    pins.set(identity, definition)
+    return definition
+  }
+  return projectBackupDocuments(db, revisions, documents, context, registry, resolve, [], true)
+}
+
+async function projectBackupDocuments(db: FieldsReader, historyRows: readonly Record<string, unknown>[],
+  documentRows: readonly BackupDocumentRow[], context: FieldsContext, registry: FieldTypeRegistry,
+  resolve: ResolveGroupVersion, omitted: ExportOmission[], preserveMetadata = false) {
   const revisions: FieldsBackupRevisionSnapshot[] = []
-  const blockRegistry = corpus.documents.length > 0 || corpus.revisions.some(row => row.blockDocument !== null) ? await resolveFieldBlocks(db) : undefined
+  const blockRegistry = documentRows.length > 0 || historyRows.some(row => row.blockDocument !== null) ? await resolveFieldBlocks(db) : undefined
   const reusableResolver = createReusableBlockResolver(db)
   async function validatedDocument(value: unknown) {
     const document = parseBlockDocument(JSON.stringify(parseJson(value, 'backup document')), DEFAULT_BLOCK_POLICY)
-    await validateBlockDocument(document, blockRegistry!, reusableResolver, context, DEFAULT_BLOCK_POLICY)
+    await validateBlockDocument(document, blockRegistry!, reusableResolver, context,
+      preserveMetadata ? { ...DEFAULT_BLOCK_POLICY, allowUnknownPreserved: true } : DEFAULT_BLOCK_POLICY)
     return document as unknown as FieldStorageValue
   }
-  for (const row of corpus.revisions) {
+  for (const row of historyRows) {
     const ref = normalizedRef(row)
     const { pinned, source, values: history, block } = await readRevisionValues(row as RevisionRow, ref, registry, resolve, omitted, true)
     if ((row.kind !== 'revision' && row.kind !== 'autosave') || await fieldsRequestHash(source) !== await fieldsRequestHash(history)) {
-      throw new FieldsLifecycleError('backup-invalid', 'field group history cannot be preserved completely')
+      throw new FieldsLifecycleError('backup-invalid', 'fields history cannot be preserved completely')
     }
     revisions.push(Object.freeze({ id: backupText(row.id, 'id'), ref, kind: row.kind, parentRevisionId: backupText(row.parentRevisionId, 'parentRevisionId'),
       ...(row.parentAutosaveId == null ? {} : { parentAutosaveId: backupText(row.parentAutosaveId, 'parentAutosaveId') }),
@@ -282,19 +314,21 @@ export async function projectFieldGroupBackup(db: FieldsReader, group: FieldGrou
   }
   const blockDocuments: NonNullable<FieldsBackupPayload['blockDocuments']>[number][] = []
   const reusableBlocks: NonNullable<FieldsBackupPayload['reusableBlocks']>[number][] = []
-  for (const row of corpus.documents) {
+  for (const row of documentRows) {
     const pins = definitionVersions(row.definitionVersions)
     const document = await validatedDocument(row.document)
     const ref = normalizedRef({ entityType: row.entityType, entityId: row.entityId ?? row.identity })
+    const native = preserveMetadata ? Object.freeze({ version: positive(row.version, 'version'),
+      updatedAt: iso(row.updatedAt, 'updatedAt'), updatedBy: backupText(row.updatedBy, 'updatedBy') }) : undefined
     if (row.section === 'current') {
-      blockDocuments.push(Object.freeze({ ref, document, definitionVersions: pins, parentRevisionId: backupText(row.parentRevisionId, 'parentRevisionId') }))
+      blockDocuments.push(Object.freeze({ ref, document, definitionVersions: pins, parentRevisionId: backupText(row.parentRevisionId, 'parentRevisionId'), ...(native ? { native } : {}) }))
     } else {
-      reusableBlocks.push(Object.freeze({ id: row.identity, document, definitionVersions: pins, deletedAt: row.deletedAt === null ? null : iso(row.deletedAt, 'deletedAt') }))
+      reusableBlocks.push(Object.freeze({ id: row.identity, document, definitionVersions: pins,
+        deletedAt: row.deletedAt === null ? null : iso(row.deletedAt, 'deletedAt'), ...(native ? { native } : {}) }))
     }
   }
-  if (omitted.length) throw new FieldsLifecycleError('backup-invalid', 'field group backup would omit protected values')
-  return Object.freeze({ version: 1, groupDefinitions: Object.freeze([Object.freeze({ key, definition: group, revision })]),
-    values: Object.freeze(values), revisions: Object.freeze(revisions), blockDocuments: Object.freeze(blockDocuments), reusableBlocks: Object.freeze(reusableBlocks) })
+  if (omitted.length) throw new FieldsLifecycleError('backup-invalid', 'fields backup would omit protected values')
+  return Object.freeze({ revisions: Object.freeze(revisions), blockDocuments: Object.freeze(blockDocuments), reusableBlocks: Object.freeze(reusableBlocks) })
 }
 
 /** Read the complete visible Options Page backup for an adopter-owned snapshot. */
