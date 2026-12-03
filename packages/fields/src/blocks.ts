@@ -1799,7 +1799,8 @@ async function blockRestoreDestinationD1(db: D1BlockReader, source: BlockRestore
     }
     retained.set(version.revision, version)
   }
-  const hash = await fieldsRequestHash({ current: current ?? null, versions: snapshot, manifest, raw, policyVersion, registry: registry.snapshot })
+  const hash = await fieldsRequestHash({ current: current ?? null, versions: snapshot, manifest, raw, policyVersion,
+    registry: registry.snapshot, codeBlocks: [...source.codeBlocks].sort((a, b) => a.key.localeCompare(b.key)) })
   return { hash, current, retained, registry }
 }
 

@@ -15,7 +15,10 @@ import {
   resolveFieldBlocks,
   type D1FieldBlockCreateInput,
   type D1FieldBlockChangeInput,
+  type EntityRef,
+  type FieldsAction,
   type FieldsBackupManifest,
+  type FieldsPrincipal,
   type FieldStorageValue,
   type FieldBlockDefinition,
   type FieldGroup,
@@ -302,7 +305,10 @@ describe('native compatible Block changes', () => {
     const strategy = { kind: 'purgeWithBackup', backupId: 'hero-backup' } as const
     const request = { key: hero.key, expectedVersion: 1, delete: true, strategy }
     const forbidden: FieldsContext = { ...context, authorization: { ...context.authorization!,
-      assert(_actor, action, ref) { if (action === 'delete' && ref.entityId === 'entry') throw new Error('unavailable') } } }
+      assert(_actor: FieldsPrincipal, action: FieldsAction, ref: EntityRef) {
+        if (action === 'delete' && ref.entityId === 'entry') throw new Error('unavailable')
+      },
+    } }
     await expect(previewFieldBlockChangeD1(db, forbidden, request)).rejects.toMatchObject({ code: 'access-denied' })
     const linking = JSON.stringify({ version: 1, roots: [{ kind: 'reusable', id: 'retained-ref', reusableId: 'reusable' }] })
     await db.execute(sql`UPDATE field_block_documents SET document=${linking} WHERE entity_id='unrelated'`)
