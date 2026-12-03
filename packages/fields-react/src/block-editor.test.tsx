@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 import { describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import type { BlockDocument, FieldBlockDefinition, FieldGroup } from '@openprim/fields'
 import { BlockDocumentEditor, FieldBlockDefinitionEditor } from './block-editor.js'
 
@@ -63,7 +63,7 @@ describe('Block React surfaces',()=>{
   it('fails closed when a field-group revision pin is unavailable',()=>{
     const value:BlockDocument={version:1,roots:[{kind:'inline',id:'hero-old',type:'hero',blockDefinitionRevision:3,fieldGroups:[{groupKey:'profile',definitionRevision:9,values:{headline:'Old'}}]}]}
     render(<BlockDocumentEditor value={value} onChange={()=>{}} blocks={[{block:hero,revision:3}]} groups={[{group,revision:5}]}/>)
-    expect(screen.getByRole('alert').textContent).toContain('profile@9')
+    expect(within(screen.getByRole('article', { name: 'Block 1' })).getByRole('alert').textContent).toContain('profile@9')
     expect(screen.queryByLabelText('Headline')).toBeNull()
   })
 
