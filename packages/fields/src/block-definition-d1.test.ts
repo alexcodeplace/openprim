@@ -301,6 +301,13 @@ describe('native compatible Block changes', () => {
     await db.execute(sql`CREATE TABLE backup_effects (kind TEXT PRIMARY KEY)`)
     const strategy = { kind: 'purgeWithBackup', backupId: 'hero-backup' } as const
     const request = { key: hero.key, expectedVersion: 1, delete: true, strategy }
+    const forbidden: FieldsContext = { ...context, authorization: { ...context.authorization!,
+      assert(_actor, action, ref) { if (action === 'delete' && ref.entityId === 'entry') throw new Error('unavailable') } } }
+    await expect(previewFieldBlockChangeD1(db, forbidden, request)).rejects.toMatchObject({ code: 'access-denied' })
+    const linking = JSON.stringify({ version: 1, roots: [{ kind: 'reusable', id: 'retained-ref', reusableId: 'reusable' }] })
+    await db.execute(sql`UPDATE field_block_documents SET document=${linking} WHERE entity_id='unrelated'`)
+    await expect(previewFieldBlockChangeD1(db, context, request)).rejects.toMatchObject({ code: 'corpus-drift' })
+    await db.execute(sql`UPDATE field_block_documents SET document=${blockContent('other')} WHERE entity_id='unrelated'`)
     const impact = await previewFieldBlockChangeD1(db, context, request)
     expect(impact).toMatchObject({ affectedDocuments: 3, affectedDefinitionVersions: 1, incompatibilities: [] })
     const payload = await exportFieldBlockBackupD1(db, hero.key, context)
@@ -324,7 +331,11 @@ describe('native compatible Block changes', () => {
       prepareOutbox: prepare => [prepare.prepare(sql`INSERT INTO backup_effects VALUES ('purge-outbox')`)],
     } }
     const change = { impactToken: impact.token, strategy, operationId: 'purge-hero' }
-    const prepared = await prepareApplyFieldBlockChangeD1(db, context, change, destructive)
+    let reads = 0
+    const metered = { execute<Row extends Record<string, unknown>>(statement: SQLWrapper) { reads += 1; return db.execute<Row>(statement) },
+      prepare: db.prepare.bind(db) }
+    const prepared = await prepareApplyFieldBlockChangeD1(metered, context, change, destructive)
+    expect(reads + prepared.items.length + 5).toBeLessThanOrEqual(50)
     await db.execute(sql`UPDATE immutable_backup SET payload='{}'`)
     await expect(db.batch(prepared.items)).rejects.toSatisfy(isD1BatchError)
     await db.execute(sql`UPDATE immutable_backup SET payload=${serialized}`)
@@ -347,8 +358,10 @@ describe('native compatible Block changes', () => {
       prepareOutbox: (prepare: Pick<D1Client,'prepare'>) => [prepare.prepare(sql`INSERT INTO backup_effects VALUES ('restore-outbox')`)],
     }
     const reviewed = await previewFieldBlockBackupRestoreD1(db, hero.key, strategy.backupId, context, recovery)
-    const prepareRestore = () => prepareRestoreFieldBlockBackupD1(db, hero.key, strategy.backupId, reviewed.destinationCorpusHash, context, recovery)
+    const prepareRestore = () => prepareRestoreFieldBlockBackupD1(metered, hero.key, strategy.backupId, reviewed.destinationCorpusHash, context, recovery)
+    reads = 0
     const restored = await prepareRestore()
+    expect(reads + restored.items.length + 5).toBeLessThanOrEqual(50)
     await db.execute(sql`UPDATE authority SET active=0`)
     await expect(db.batch(restored.items)).rejects.toSatisfy(isD1BatchError)
     await db.execute(sql`UPDATE authority SET active=1`)
