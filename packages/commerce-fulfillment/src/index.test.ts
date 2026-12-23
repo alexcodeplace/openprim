@@ -47,6 +47,8 @@ describe('@openprim/commerce-fulfillment public barrels', () => {
       'createShipment',
       'buyShippingLabel',
       'handleCarrierWebhook',
+      'markSent',
+      'isManualShipmentError',
       'trackShipment',
     ]) {
       expect(fulfillment, `missing export: ${name}`).toHaveProperty(name)
