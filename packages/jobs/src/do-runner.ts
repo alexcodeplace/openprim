@@ -10,6 +10,17 @@ export type DurableObjectAlarmContext = {
 export const REARM_DELAY_MS = 1500
 
 /**
+ * The options last as long as the runner, so a text as the key would be the same for every job, and only the first would run.
+ * A job here has no ID to add to it. Running one twice is what handlers are ready for, and leaving one out is not.
+ */
+function forEveryJob<E>(opts: DispatchOpts<E> | undefined): DispatchOpts<E> | undefined {
+  if (typeof opts?.idempotency?.key !== 'string') return opts
+  console.warn('JobRunnerDO does not use an idempotency key that is the same for every job. Pass a function of the job.')
+  const { idempotency: _sameForAll, ...rest } = opts
+  return rest
+}
+
+/**
  * Alarm-driven job runner. `nudge()` ensures an alarm is pending. `alarm()` drains one unit per tick and re-arms in
  * `finally` using `nextDueAt()`. By default this is `REARM_DELAY_MS` from now while backlog remains. Subclasses can
  * return the earliest due time to wake exactly then, or null when no follow-up alarm is needed. One that cannot read a due
@@ -32,12 +43,16 @@ export abstract class JobRunnerDO<E> {
   /** When the last tick ended. In memory only, so the first `nudge()` after an eviction is not held back. */
   #lastTickAt = -Infinity
 
+  protected readonly dispatchOpts?: DispatchOpts<E>
+
   constructor(
     protected readonly ctx: DurableObjectAlarmContext,
     protected readonly registry: JobRegistry<E>,
     protected readonly env: E,
-    protected readonly dispatchOpts?: DispatchOpts<E>,
-  ) {}
+    dispatchOpts?: DispatchOpts<E>,
+  ) {
+    this.dispatchOpts = forEveryJob(dispatchOpts)
+  }
 
   /**
    * With no argument, ensure an alarm is pending. With `at`, ensure it is pending by that time.

@@ -134,3 +134,15 @@ it('idempotency: seen → skip handler; unseen → run + mark', async () => {
   expect(handle).toHaveBeenCalledOnce()
   expect(freshStore.mark).toHaveBeenCalledWith('k2')
 })
+
+it('the key is made only from a payload that the schema accepts', async () => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  const registry = createJobRegistry<Env>()
+  registry.register('bad', rejectSchema(), async () => {})
+  const key = vi.fn(() => 'k')
+  const store: IdempotencyStore = { seen: vi.fn(async () => false), mark: vi.fn(async () => {}) }
+  await registry.dispatch({ tag: 'env' }, { type: 'bad', payload: null }, { idempotency: { key, store } })
+  expect(key).not.toHaveBeenCalled()
+  expect(store.seen).not.toHaveBeenCalled()
+  warn.mockRestore()
+})

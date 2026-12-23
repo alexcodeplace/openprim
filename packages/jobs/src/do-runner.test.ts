@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest'
 import { createJobRegistry } from './index.js'
 import { JobRunnerDO, REARM_DELAY_MS, type DurableObjectAlarmContext } from './do-runner.js'
-import type { JobEnvelope } from './index.js'
+import type { DispatchOpts, JobEnvelope, JobRegistry } from './index.js'
 
 type Env = Record<string, never>
 
@@ -43,6 +43,38 @@ class TestRunner extends JobRunnerDO<Env> {
     return this.queue.length > 0
   }
 }
+
+describe('idempotency in a runner', () => {
+  const store = () => {
+    const keys = new Set<string>()
+    return { seen: async (key: string) => keys.has(key), mark: async (key: string) => { keys.add(key) } }
+  }
+  class KeyedRunner extends JobRunnerDO<Env> {
+    constructor(private queue: JobEnvelope[], registry: JobRegistry<Env>, opts: DispatchOpts<Env>) { super(fakeCtx(), registry, {}, opts) }
+    protected async pullNext() { return this.queue.shift() ?? null }
+    protected async hasBacklog() { return this.queue.length > 0 }
+  }
+  async function run(ns: number[], opts: DispatchOpts<Env>) {
+    const ran: number[] = []
+    const registry = createJobRegistry<Env>()
+    registry.register('mail', okSchema(), async (_env, { n }) => { ran.push(n) })
+    const runner = new KeyedRunner(ns.map((n) => ({ type: 'mail', payload: { n } })), registry, opts)
+    for (const _ of ns) await runner.alarm()
+    return ran
+  }
+
+  it('runs every job when the key is the same for all, and says so', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    expect(await run([1, 2, 3], { idempotency: { key: 'mail', store: store() } })).toEqual([1, 2, 3])
+    expect(warn).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('Pass a function of the job'))
+    warn.mockRestore()
+  })
+
+  it('skips a job that has run when a function makes the key', async () => {
+    const key = ({ payload }: JobEnvelope) => `mail:${(payload as { n: number }).n}`
+    expect(await run([1, 2, 1], { idempotency: { key, store: store() } })).toEqual([1, 2])
+  })
+})
 
 it('nudge sets alarm when none pending', async () => {
   const ctx = fakeCtx()

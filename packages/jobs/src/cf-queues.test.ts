@@ -8,6 +8,11 @@ import {
 } from './index.js'
 import { consume, enqueue, resolveQueue } from './cf-queues.js'
 
+function memoryStore() {
+  const keys = new Set<string>()
+  return { keys, seen: async (key: string) => keys.has(key), mark: async (key: string) => { keys.add(key) } }
+}
+
 type Env = Record<string, never>
 
 function okSchema() {
@@ -20,9 +25,10 @@ function okSchema() {
   }
 }
 
-function fakeMessage(body: JobEnvelope): QueueMessage<JobEnvelope> {
+let messages = 0
+function fakeMessage(body: JobEnvelope, id = `message-${++messages}`): QueueMessage<JobEnvelope> {
   return {
-    id: '1',
+    id,
     timestamp: new Date(),
     body,
     attempts: 1,
@@ -95,4 +101,37 @@ it('consume acks on TerminalJobError and malformed payload', async () => {
   await consume(registry, fakeBatch(badMsg), {})
   expect(badMsg.ack).toHaveBeenCalledOnce()
   expect(badMsg.retry).not.toHaveBeenCalled()
+})
+
+it('one text as the key runs every message of the batch, and a message that comes again only once', async () => {
+  const registry = createJobRegistry<Env>()
+  const ran: number[] = []
+  registry.register('mail', okSchema(), async (_env, { n }) => { ran.push(n) })
+  const store = memoryStore()
+  const batch = fakeBatch(...[1, 2, 3].map((n) => fakeMessage({ type: 'mail', payload: { n } })))
+  await consume(registry, batch, {}, { idempotency: { key: 'mail', store } })
+  expect(ran).toEqual([1, 2, 3])
+  expect([...store.keys]).toEqual(batch.messages.map(({ id }) => `mail:${id}`))
+  await consume(registry, fakeBatch(batch.messages[1]!, fakeMessage({ type: 'mail', payload: { n: 4 } })), {}, { idempotency: { key: 'mail', store } })
+  expect(ran).toEqual([1, 2, 3, 4])
+  for (const message of batch.messages) expect(message.ack).toHaveBeenCalled()
+})
+
+it('a function makes the key from the job, so the same job in two messages runs once', async () => {
+  const registry = createJobRegistry<Env>()
+  const ran: number[] = []
+  registry.register('mail', okSchema(), async (_env, { n }) => { ran.push(n) })
+  const store = memoryStore()
+  const key = ({ type, payload }: JobEnvelope) => {
+    const { n } = payload as { n: number }
+    if (n === 9) throw new Error('no key')
+    return n === 0 ? undefined : `${type}:${n}`
+  }
+  const batch = fakeBatch(...[1, 1, 9, 2, 0, 0].map((n) => fakeMessage({ type: 'mail', payload: { n } })))
+  await consume(registry, batch, {}, { idempotency: { key, store } })
+  // Without an answer a job is never skipped, and one whose key fails goes back to the queue.
+  expect(ran).toEqual([1, 2, 0, 0])
+  expect([...store.keys]).toEqual(['mail:1', 'mail:2'])
+  expect(batch.messages.map((message) => vi.mocked(message.retry).mock.calls.length)).toEqual([0, 0, 1, 0, 0, 0])
+  expect(batch.messages.map((message) => vi.mocked(message.ack).mock.calls.length)).toEqual([1, 1, 0, 1, 1, 1])
 })

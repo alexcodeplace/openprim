@@ -18,6 +18,27 @@ PostgreSQL through Drizzle, so your project needs `drizzle-orm` too. `/db-poll/l
 | `@openprim/jobs/db-poll/leases` | `npm install drizzle-orm @openprim/db` |
 | `@openprim/jobs/retry` | `npm install drizzle-orm @openprim/db` |
 
+## Run a job once
+
+A queue can deliver the same job twice. `idempotency` skips the second one. Its `key` is a function of the job, and `store` keeps
+the keys of the jobs that have run:
+
+```ts
+import { consume } from '@openprim/jobs/cf-queues'
+
+await consume(registry, batch, env, {
+  idempotency: { key: (job) => `${job.type}:${(job.payload as { orderId: string }).orderId}`, store },
+})
+```
+
+The registry asks for the key after the schema has accepted the payload. When the function returns nothing, the job is not
+skipped. With `consume` you can give a text instead, and each message then has the key `text:message ID`. That skips a message
+that comes again, but not the same job in a second message. `JobRunnerDO` needs the function, because its jobs have no ID: with a
+text it runs every job and logs a warning. `dispatch` and `dispatchOutboxRow` run one job per call, so give a text of its own to
+each call, or the function.
+
+Two deliveries at the same moment can both run, so handlers still have to bear a second run.
+
 ## Scheduled retries and transactional delivery
 
 `@openprim/jobs/retry` stores each delivery as a native job. Use `insertRetryJob` in the

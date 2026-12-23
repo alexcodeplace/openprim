@@ -43,7 +43,12 @@ export interface IdempotencyStore {
 export type DispatchOpts<E> = {
   /** Backstop path: missing-secret / unknown-type → throw. Live path: log + ack. */
   strict?: boolean
-  idempotency?: { key: string; store: IdempotencyStore }
+  /**
+   * Skips a job that has already run. A job has run when `store` has its `key`, so the key has to be different for each job:
+   * give a function of the job. It is asked only for a payload that its schema accepts, and an empty answer means that this
+   * job is never skipped. A text is the key of the one job in this call. `consume` adds the ID of the message to it.
+   */
+  idempotency?: { key: string | ((job: JobEnvelope) => string | undefined); store: IdempotencyStore }
   /** Fired before ack on `TerminalJobError` — write FAILED state here. */
   onTerminalFailure?: (
     err: TerminalJobError,
@@ -86,22 +91,19 @@ export function createJobRegistry<E>(): JobRegistry<E> {
         return
       }
 
-      if (opts?.idempotency) {
-        const { key, store } = opts.idempotency
-        if (await store.seen(key)) return
-      }
-
       const validated = await entry.schema['~standard'].validate(msg.payload)
       if ('issues' in validated) {
         console.warn(`malformed job payload for type ${msg.type}`, validated.issues)
         return
       }
 
+      const store = opts?.idempotency?.store
+      const key = typeof opts?.idempotency?.key === 'function' ? opts.idempotency.key(msg) : opts?.idempotency?.key
+      if (store && key && (await store.seen(key))) return
+
       try {
         await entry.handle(env, validated.value, msg)
-        if (opts?.idempotency) {
-          await opts.idempotency.store.mark(opts.idempotency.key)
-        }
+        if (store && key) await store.mark(key)
       } catch (err) {
         if (err instanceof TerminalJobError) {
           await opts?.onTerminalFailure?.(err, env, msg)
