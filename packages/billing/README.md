@@ -448,18 +448,21 @@ A charge returns one of these:
 | `settled` | An earlier call of `settleSavedCharge` has booked it. |
 | `pending` | The provider still works on it. A direct debit takes days. |
 | `waiting` | The bank wants the buyer. Send them a link to a page with `clientSecret`. |
-| `declined` | Nothing was taken, and `code` is the reason. Close it with `intentStore.markIntentFailed(chargeKey)`, and use a new `chargeKey` for the next try. |
+| `declined` | Nothing was taken, and `code` is the reason. Close it with `intentStore.markIntentFailed(chargeKey)`, and use a new `chargeKey` for the next try. A charge that you closed has the code `closed`. |
 
 - **Ask first.** Tell the buyer what you'll charge and when, and keep their consent. Stripe and PayPal both want that.
 - **The provider hears that nobody is there.** Banks decline fewer charges that way. When the buyer is on your page, use a normal
   payment.
-- **After you gave a buyer `clientSecret`, don't start another charge for the same thing.** They can still pay the first one.
+- **After you gave a buyer `clientSecret`, don't start another charge for the same thing.** They can still pay the first one, also after
+  a card was refused, so it stays `waiting`. To end it at Stripe, call `cancelCharge` of `@openprim/billing/stripe` for it.
+- **Take `customerRef` from your own user, never from the request.** Then nobody can pay with the card of somebody else.
 - **`label` is all you show:** "Visa 4242", or "PayPal j\*\*\*@example.com".
 - **To forget a method,** call `saved.removeMethod(method)`. Buyers can do it at PayPal, too: `saved.removedMethodOf(event)` tells which
   one is gone.
 - **The timer for charges that stayed open** works here, too. For PayPal, ask `saved.checkCharge` in it: a `captured` charge is settled, with
-  `captureRef` as the `providerRef`, and one that is still `started` after a day has failed.
-- **For a webhook event,** `saved.chargeRefOf(event)` returns the `providerRef` of the charge. Call `pay` for it again.
+  `captureRef` as the `providerRef`, and one that is `declined`, or still `started` after a day, has failed.
+- **For a webhook event,** `saved.chargeRefOf(event)` returns the `providerRef` of the charge. Call `pay` for it again. It takes nothing for a charge
+  that you closed.
 
 For PayPal, everything stays the same but the setup:
 
@@ -480,7 +483,7 @@ Subscribe your PayPal webhook to `CHECKOUT.ORDER.APPROVED`, `PAYMENT.CAPTURE.COM
 `VAULT.PAYMENT-TOKEN.DELETED`.
 
 A mistake throws before any money moves: `MethodGoneError` when the customer has no such method, and `SavedConflictError` for a key that
-you used with another amount or method.
+you used with another amount or method. After a `MethodGoneError`, close the charge, and use a new `chargeKey` with another method.
 
 ## Morning
 
