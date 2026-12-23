@@ -35,6 +35,8 @@ Moving to another one means changing the adapter. Your `mail.send()` calls stay 
 | Brevo | `makeBrevoAdapter({ apiKey })` from `@openprim/mail/brevo` | |
 | SendGrid | `makeSendGridAdapter({ apiKey })` from `@openprim/mail/sendgrid` | |
 
+Postmark keeps newsletters apart from other email. For those, make a second adapter with the ID of your broadcast stream: `makePostmarkAdapter({ serverToken, messageStream: 'broadcast' })`. `makePostmarkBatch` takes it too. Postmark [puts its own unsubscribe link](https://postmarkapp.com/support/article/1299-how-to-include-a-list-unsubscribe-header) in the emails of such a stream.
+
 ## Names
 
 Put a name in front of the address, as in `Ada Lovelace <ada@example.com>`, and write it the way people should read it. Postmark and Amazon SES want quotes around a name with punctuation, and Amazon SES wants letters outside ASCII encoded. The adapters do both.

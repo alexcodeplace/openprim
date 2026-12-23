@@ -41,6 +41,11 @@
       "types": "./dist/store.d.ts",
       "import": "./dist/store.js",
       "default": "./dist/store.js"
+    },
+    "./receive": {
+      "types": "./dist/receive.d.ts",
+      "import": "./dist/receive.js",
+      "default": "./dist/receive.js"
     }
   },
   "files": [

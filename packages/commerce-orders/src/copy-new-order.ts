@@ -5,7 +5,7 @@ const MAX_MINOR = 9_223_372_036_854_775_807n
 function object(value: unknown, field: string): asserts value is Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new OrderValidationError(field)
 }
-function text(value: unknown, field: string, max = 200): string {
+export function text(value: unknown, field: string, max = 200): string {
   if (typeof value !== 'string' || !value.length || value.length > max || value.trim() !== value
     || /[\x00-\x1f\x7f\ud800-\udfff]/u.test(value)) throw new OrderValidationError(field)
   return value

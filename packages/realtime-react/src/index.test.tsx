@@ -7,6 +7,7 @@ import {
   RealtimeProvider,
   RealtimeReactError,
   useChannel,
+  useEvent,
   usePresence,
   useRealtimeClient,
 } from './index'
@@ -158,6 +159,46 @@ describe('RealtimeProvider/useChannel', () => {
       code: 'missing-provider',
       message: 'useRealtimeClient must be used within <RealtimeProvider client={...}>',
     })
+  })
+})
+
+describe('useEvent', () => {
+  interface OrderPaid { v: number; type: 'order.paid'; orderId: string }
+
+  it('calls back for its own type of event, with the newest callback, and does not render', () => {
+    const paid = vi.fn()
+    let renders = 0
+    const { rerender } = renderHook(({ prefix }) => {
+      renders += 1
+      useEvent<OrderPaid>('order.paid', ({ orderId }) => paid(prefix + orderId))
+    }, { wrapper: wrapper(), initialProps: { prefix: 'a' } })
+    act(() => last().open())
+    act(() => last().emit('{"v":1,"type":"order.canceled","orderId":"1"}'))
+    expect(paid).not.toHaveBeenCalled()
+    act(() => last().emit('{"v":1,"type":"order.paid","orderId":"2"}'))
+    expect(renders).toBe(1)
+    rerender({ prefix: 'b' })
+    act(() => last().emit('{"v":1,"type":"order.paid","orderId":"3"}'))
+    expect(paid.mock.calls).toEqual([['a2'], ['b3']])
+    expect(MockWebSocket.instances).toHaveLength(1)
+  })
+
+  it('opens the connection, shares it, and lets go of it', () => {
+    const client = makeClient()
+    const heard = vi.fn()
+    const Listener = ({ type }: { type: string }) => {
+      useEvent(type, heard)
+      return null
+    }
+    const view = render(<RealtimeProvider client={client}><Listener type="a" /><Listener type="b" /></RealtimeProvider>)
+    act(() => last().open())
+    view.rerender(<RealtimeProvider client={client}><Listener type="c" /></RealtimeProvider>)
+    act(() => last().emit('{"v":1,"type":"a"}'))
+    act(() => last().emit('{"v":1,"type":"c"}'))
+    expect(heard.mock.calls).toEqual([[{ v: 1, type: 'c' }]])
+    expect(MockWebSocket.instances).toHaveLength(1)
+    view.unmount()
+    expect(last().closedCode).toBe(1000)
   })
 })
 

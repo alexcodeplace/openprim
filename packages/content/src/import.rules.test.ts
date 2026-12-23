@@ -92,10 +92,10 @@ async function d1(): Promise<Site> {
   ]
   for (let at = 0; at < statements.length; at += 50) await binding.batch(statements.slice(at, at + 50).map((statement) => binding.prepare(statement)))
   const client = createD1Client(binding as never)
-  let statements = 0
-  const db = { execute: (query: SQLWrapper) => { statements++; return client.execute(query) }, prepare: client.prepare } as never
+  let sent = 0
+  const db = { execute: (query: SQLWrapper) => { sent++; return client.execute(query) }, prepare: client.prepare } as never
   const commit = async (prepared: { items: Parameters<typeof client.batch>[0]; result: ContentImportSession }) => {
-    statements += prepared.items.length
+    sent += prepared.items.length
     await client.batch(prepared.items)
     return prepared.result
   }
@@ -106,7 +106,7 @@ async function d1(): Promise<Site> {
     resume: async (bundle, plan, session, deps = clean) => commit(await prepareResumeContentImportD1(db, allow, admin, bundle, session.id, command(plan, session), deps) as never),
     publish: async (plan, session) => commit(await preparePublishContentImportD1(db, allow, admin, session.id, command(plan, session)) as never),
     export: (type) => exportContentD1(client as never, admin, { typeKeys: [type], includeRevisions: true, limits }),
-    statements: () => statements,
+    statements: () => sent,
   }
 }
 

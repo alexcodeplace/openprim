@@ -45,11 +45,32 @@ const results = await notify(
 const unread = await inbox.unreadCount('user-1') // 1
 ```
 
-Only `@openprim/notifications/inbox` needs a database: `npm install drizzle-orm`. `notify`, `/email` and `/webpush` work without it.
+Only `/inbox` and `/http` need a database: `npm install drizzle-orm`. `notify`, `/email` and `/webpush` work without it.
 
 The example runs on PGlite, a Postgres that lives inside your process. In production, use another client from `@openprim/db`: a Postgres one, or `createD1Client` for Cloudflare D1. For D1 migration files, `notificationsD1Sql()` gives the statements. Add email with `createEmailChannel` from `/email`, and web push with `createWebPushChannel` from `/webpush`.
 
 `notify` gives you one result per channel, so you can see what failed. Call it from a background job to keep your requests fast, and give every event an `id` so repeats are skipped.
+
+## The inbox in the browser
+
+One route is the whole server side, in Astro, Hono, Next or a Worker:
+
+```ts
+import { handleInbox } from '@openprim/notifications/http'
+
+export const ALL = ({ request }: { request: Request }) =>
+  handleInbox(request, {
+    db,
+    origin: 'https://app.example.com',
+    actor: async (answer) => await readSession(request, answer), // your sign-in: { userId }, or null
+  })
+```
+
+In the browser, `httpInbox('/api/inbox')` from [`@openprim/notifications-react`](https://www.npmjs.com/package/@openprim/notifications-react) speaks to it, and the bell and the list take that as their `client`.
+
+- `actor` says who is asking. Take that from your session, never from the request. What you set on `answer`, such as the cookie of a renewed session, reaches the browser.
+- Marking as read is refused when it comes from another website. A request without an `Origin` header is refused too, so an app that isn't a browser sends that header itself.
+- Errors look like all of ours: `{ error: { code, message, fields } }`. `texts` has your words for them, and `report` gets what broke inside.
 
 ## Send an event once
 

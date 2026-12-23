@@ -29,7 +29,7 @@ instead. The exception is `/email-ownership`: run the SQL from `emailOwnershipCr
 `rotateRefreshToken` requires an interactive PostgreSQL transaction. Pass a transactional
 adapter such as `@openprim/db/postgres/neon-serverless`, or pass an existing transaction
 running at `READ COMMITTED`. A query-only adapter such as `@openprim/db/postgres/neon-http`
-cannot be used with this helper. The custom engine already requires a transactional adapter.
+cannot be used with this helper. On Postgres, the custom engine needs a transactional adapter too.
 Replay revocation takes a fresh snapshot after locking the account so it can include sessions
 committed while it waited. If a caller's transaction uses a different isolation level, replay
 revocation fails with `RefreshTransactionIsolationError` and code

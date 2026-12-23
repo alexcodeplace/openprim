@@ -9,6 +9,8 @@ const INSIDE = [
   ['affiliate', ['InvalidSourceIdError', 'UnsupportedAccrualEntryTypeError', 'SecurityConfigurationError']],
   ['auth', ['InvalidApiKeyOwnerError', 'InvalidEngineConfigError', 'RefreshTransactionIsolationError']],
   ['billing', ['InvalidAmountError', 'InvalidRequestError', 'InvalidKeyComponentError', 'LedgerOutdatedError']],
+  // Only inside the package: it undoes a transaction, and is caught there.
+  ['commerce-checkout', ['CartTaken']],
   ['commerce-reviews', ['ReviewsConfigError']],
   ['db', ['NeonServerlessConfigurationError', 'NodePgConfigurationError', 'SetBasedError']],
   ['entitlements', ['EntitlementTierError', 'EntitlementFeatureError', 'EntitlementExpiryError']],

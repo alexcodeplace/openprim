@@ -3,6 +3,7 @@ export { assertCanManageMenus } from './authz.js'
 
 export {
   MenuAuthorizationError,
+  MenuConflictError,
   MenuCycleError,
   MenuDepthExceededError,
   MenuLimitExceededError,
@@ -10,6 +11,7 @@ export {
   MenuUrlSchemeError,
   MenuValidationError,
   isMenuAuthorizationError,
+  isMenuConflictError,
   isMenuCycleError,
   isMenuDepthExceededError,
   isMenuLimitExceededError,
@@ -46,5 +48,7 @@ export {
 } from './items.js'
 
 export { getMenuTree, listMenus } from './read.js'
+export { menuLinks, type AddressesOf, type MenuLink } from './links.js'
+export { saveMenu, type MenuEntry, type SaveMenuInput, type SaveMenuOptions } from './save.js'
 
 export { assertAllowedMenuUrl } from './url-scheme.js'

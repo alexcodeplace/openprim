@@ -227,6 +227,8 @@
   --openprim-opacity-disabled: 0.38;
   --openprim-opacity-muted: 0.72;
   --openprim-opacity-overlay: 0.28;
+  /* behind a dialog */
+  --openprim-backdrop: rgb(0 0 0 / var(--openprim-opacity-overlay));
   /* sizing */
   --openprim-size-control-sm: 2rem;
   --openprim-size-control-md: 2.25rem;
