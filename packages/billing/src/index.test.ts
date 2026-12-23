@@ -629,7 +629,7 @@ describe('ingestWebhook M5 claim floor', () => {
     expect([...holders]).toEqual([['evt_retry', 'a later delivery'], ['stripe:settlement:pi_retry:ord-retry', 'a later delivery']])
     holders.clear()
     expect((await deliver()).status).toBe(200)
-    expect([...processed]).toEqual(['evt_retry', 'stripe:settlement:pi_retry:ord-retry'])
+    expect([...processed]).toEqual(['stripe:settlement:pi_retry:ord-retry', 'evt_retry'])
     expect((await deliver(async () => { throw new Error('must not run again') })).status).toBe(200)
     expect(await db.select().from(ledgerEntries)).toHaveLength(1)
   })
@@ -792,6 +792,26 @@ describe('ingestWebhook with several events about the same money', () => {
     expect(seen).toEqual(['evt_1'])
   })
 
+  it('dispatches nothing again when the server stopped before it could mark the event', async () => {
+    const { deliver, seen, dedupStore } = await open()
+    const mark = dedupStore.markProcessed
+    dedupStore.markProcessed = async (id) => { if (id === 'evt_1') throw new Error('stopped'); await mark(id) }
+    expect(await deliver({ eventId: 'evt_1', ...settlement })).toBe(200)
+    dedupStore.markProcessed = mark
+    dedupStore.expire()
+    for (const eventId of ['evt_2', 'evt_1']) expect(await deliver({ eventId, ...settlement })).toBe(200)
+    expect(seen).toEqual(['evt_1'])
+  })
+
+  it('asks the store for IDs of at most 64 characters, however long the charge key is, and tells payments apart', async () => {
+    const { deliver, seen, dedupStore } = await open()
+    const paidFor = (order: string) => ({ ...settlement, chargeKey: `charge:${'\u00e9'.repeat(100)}${order}`, providerRef: 'pi_3Nispe2eZvKYlo2C00000001' })
+    for (const [index, order] of ['a', 'a', 'b'].entries()) expect(await deliver({ eventId: `evt_${index}`, ...paidFor(order) })).toBe(200)
+    expect(seen).toEqual(['evt_0', 'evt_2'])
+    const money = dedupStore.processed().filter((id) => !id.startsWith('evt_'))
+    expect(money).toEqual([expect.stringMatching(/^stripe:settlement:[0-9a-f]{32}$/), expect.stringMatching(/^stripe:settlement:[0-9a-f]{32}$/)])
+  })
+
   it('books a payment that settlementPreflight accepts after it had rejected it', async () => {
     const { deliver, seen, booked } = await open(async ({ eventId }) => eventId === 'evt_1' ? 'reject' : 'accept')
     expect(await deliver({ eventId: 'evt_1', ...settlement })).toBe(200)
@@ -901,7 +921,7 @@ describe('ingestWebhook owns-its-Response floor', () => {
     )
 
     expect(res.status).toBe(200)
-    expect(dedup.marked).toEqual(['evt_post_refund', idempotencyKey(['stripe', 'refund', 're_x', 'refund:ord-post-2:re_x'])])
+    expect(dedup.marked).toEqual([idempotencyKey(['stripe', 'refund', 're_x', 'refund:ord-post-2:re_x']), 'evt_post_refund'])
     expect(dispatch).toHaveBeenCalledTimes(1)
   })
 
