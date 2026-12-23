@@ -20,10 +20,11 @@ export async function applyCarrierStatus(
     || (observed === 'labeled' && (current === 'in_transit' || current === 'failed'))
   const status = keep ? current : observed
   if (status !== current) {
-    // A failed delivery has left as well, see `markSent`.
-    const left = status === 'in_transit' || status === 'delivered' || status === 'failed'
+    // The first report that it left, and a failed delivery has left as well. A parcel that was on its way before this column
+    // existed keeps null, because this would be the wrong day.
+    const leaves = (current === 'pending' || current === 'labeled') && status !== 'pending' && status !== 'labeled'
     const [changed] = await tx.execute<{ status: string }>(sql`UPDATE shipment SET status=${status}, updated_at=now(),
-      sent_at=${left ? sql`COALESCE(sent_at, now())` : sql`sent_at`}
+      sent_at=${leaves ? sql`COALESCE(sent_at, now())` : sql`sent_at`}
       WHERE id=${shipmentId}::uuid AND handling='carrier' AND status=${current} RETURNING status`)
     if (!changed) throw new FulfillmentValidationError('shipment')
   }

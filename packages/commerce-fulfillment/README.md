@@ -16,26 +16,32 @@ if (sent.length > 0) await mailTrackingNumbers(sent)
 - `sent` has the parcels that left with this call, so nobody gets the same tracking number twice. `shipments` also has those of the
   request that left before.
 - Without `lineIds` it sends everything that is still waiting. Lines that were refunded, or are being refunded, are left out. If
-  you name such a line, it throws `SHIPMENT_NOT_PAID`.
+  you name such a line, it throws `SHIPMENT_NOT_PAID`. A parcel with several lines goes out as long as one of them is still owed.
 - A vendor, `{ vendorId }`, can send their own lines. Take the vendor from the session.
 - A second click changes nothing, and `sent` is empty. Another tracking number for a parcel that has left is a
   `SHIPMENT_CONFLICT`.
 - Errors are `ManualShipmentError`, see `isManualShipmentError`.
 
 With the last parcel a `paid` order becomes `fulfilled`. Downloads and vouchers in it have to be delivered too. While a refund is
-under way the order waits, because the item is owed again if the provider refuses it. Call `markSent` again then. **An order with a
-refund stays `partially_refunded`**, so that you do not lose sight of the refund. `everythingSent` tells you that it is complete, and
-so does this query:
+under way the order waits, because the item is owed again if the provider refuses it. Call `markSent` again then.
+
+**An order with a refund stays `partially_refunded`**, so that you do not lose sight of the refund. `everythingSent` tells you that it is
+complete. To look that up later, list the lines that have not left:
 
 ```sql
-SELECT order_id, bool_and(sent_at IS NOT NULL) AS everything_sent, max(sent_at) AS last_sent
-FROM shipment WHERE status <> 'cancelled' GROUP BY order_id;
+SELECT line.order_id, line.id AS line_id FROM order_line line
+WHERE line.kind = 'physical' AND NOT EXISTS (
+  SELECT 1 FROM shipment parcel
+  WHERE parcel.order_id = line.order_id AND parcel.line_ids @> to_jsonb(line.id::text)
+    AND parcel.status IN ('in_transit', 'delivered', 'failed', 'picked_up', 'confirmed'));
 ```
 
-Lines that were refunded before they left keep a parcel without `sent_at`. A parcel whose delivery failed has left, so it counts as
-sent. Look for those by `status = 'failed'`. Carrier webhooks, `trackShipment` and the calls for manual
-delivery below set `sent_at` as well, but not the status of the order. `markSent` catches up on that when you call it. Parcels that
-left before this version have no `sent_at`.
+No row for an order means that every physical line has left. A line that was refunded before it left stays in the list, but nobody is
+waiting for it: `lineRefundStates` of commerce-orders calls it `full`.
+
+`shipment.sent_at` says when a parcel left. Carrier webhooks, `trackShipment` and the calls for manual delivery below fill it too, but
+they do not change the status of the order. `markSent` catches up on that when you call it. A parcel whose delivery failed has left
+as well: look for those by `status = 'failed'`. Parcels that left before this version have no `sent_at`.
 
 `sent_at` is a new column. Run `pushSchema` of commerce-orders and of this package, or your Drizzle migration, before you deploy.
 
