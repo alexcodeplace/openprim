@@ -2,7 +2,12 @@ import { InvalidRequestError, type ChargeRequest, type RefundRequest } from '../
 import type { CreateSubscriptionInput, Subscription } from '../subscriptions/index.js'
 
 const MAX_DECIMAL_DIGITS = 21
-const GENERIC_PAYPAL_CHARGE_KEY = /^[A-Za-z0-9._-]+$/
+/** `idempotencyKey` joins its parts with ":" and encodes the rest with "%". */
+const CHARGE_KEY = /^[A-Za-z0-9._:%-]+$/
+/** A subscription payment is booked under its subscription and month, so no charge may have such a key. */
+const SUBSCRIPTION_KEY = /:\d{4}-\d{2}$/
+/** The key is also the PayPal-Request-Id, and this is all that PayPal takes there. */
+const MAX_CHARGE_KEY = 108
 const PAYPAL_SUBSCRIPTION_STATUSES = new Set([
   'APPROVAL_PENDING',
   'APPROVED',
@@ -283,10 +288,13 @@ function buildPaymentSource(extras: Partial<PaypalChargeExtras>) {
 
 export function buildOrderCreateBody(req: PaypalChargeRequest) {
   assertPositiveMinorUnits(req.amount, 'charge amount')
-  if (!GENERIC_PAYPAL_CHARGE_KEY.test(req.chargeKey)) {
+  if (!CHARGE_KEY.test(req.chargeKey) || SUBSCRIPTION_KEY.test(req.chargeKey)) {
     throw new PaypalPayloadError(
-      'PayPal chargeKey must contain only letters, numbers, ".", "_", or "-"',
+      'PayPal chargeKey must contain only letters, numbers, ".", "_", ":", "%", or "-", and must not end like a subscription month',
     )
+  }
+  if (req.chargeKey.length > MAX_CHARGE_KEY) {
+    throw new PaypalPayloadError(`PayPal chargeKey must have at most ${MAX_CHARGE_KEY} characters, this one has ${req.chargeKey.length}`)
   }
 
   return {

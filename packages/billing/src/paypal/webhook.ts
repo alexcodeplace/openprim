@@ -121,6 +121,19 @@ export function paypalOrderId(event: ProviderEvent): string | null {
   return related ? readFirstString(related, 'order_id') : null
 }
 
+/** The payment that a `PAYMENT.CAPTURE.REFUNDED` or `PAYMENT.CAPTURE.REVERSED` event sent money back from, or null. */
+export function paypalCaptureId(event: ProviderEvent): string | null {
+  if (event.kind !== 'other') return null
+  const { event_type: type, resource } = (event.raw ?? {}) as PaypalWebhookEvent
+  if (type !== 'PAYMENT.CAPTURE.REFUNDED' && type !== 'PAYMENT.CAPTURE.REVERSED') return null
+  const links = Array.isArray(resource?.links) ? resource.links as Array<{ href?: unknown } | null> : []
+  for (const link of links) {
+    const [, id] = /\/v2\/payments\/captures\/([A-Za-z0-9]+)$/.exec(String(link?.href)) ?? []
+    if (id) return id
+  }
+  return null
+}
+
 function readWebhookHeaders(headers: Headers): PaypalWebhookHeaders {
   return {
     authAlgo: requireHeader(

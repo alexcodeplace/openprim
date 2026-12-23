@@ -446,6 +446,12 @@
           "name": "."
         },
         {
+          "name": "paypal"
+        },
+        {
+          "name": "paypal/purchase"
+        },
+        {
           "name": "purchase"
         },
         {
