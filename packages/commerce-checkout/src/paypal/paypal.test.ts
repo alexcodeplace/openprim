@@ -367,7 +367,7 @@ describe('a checkout paid with PayPal', () => {
     for (; runs < 12 && (await states()).includes('charging'); runs += 1) {
       const { database, end } = processThatStops(shop.server, { at: 60 })
       await shop.on(database).finishOpen().catch(() => {})
-      end()
+      await end()
       for (const { orderId } of made) await wait(orderId, '5 minutes')
     }
     expect([await states(), runs > 1]).toEqual([['paid', 'paid'], true])
@@ -881,9 +881,10 @@ describe('a checkout paid with PayPal', () => {
     const name = `stops-${crypto.randomUUID()}`
     const own = new pg.Pool({ ...pool.options, max: 5, application_name: name })
     const state = { steps: 0, stopped: false, names: [''] }
+    const disconnect = () => pool.query('SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name = $1', [name])
     const stop = async () => {
       state.stopped = true
-      await pool.query('SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name = $1', [name])
+      await disconnect()
     }
     const step = async <T>(run: () => Promise<T>, called = ''): Promise<T> => {
       state.steps += 1
@@ -910,11 +911,24 @@ describe('a checkout paid with PayPal', () => {
     })
     server.step = step
     const database = withTransactionIdentity(drizzle(own, { schema: paymentsDbSchema })) as unknown as Db
-    // A connection that stopped at its BEGIN never comes back to the pool, so nobody waits for the pool to end.
-    return { state, database, end: () => { server.step = (run) => run(); own.end().catch(() => {}) } }
+    // A connection that stopped at its BEGIN never comes back to its pool, so the pool can't close it.
+    const end = async () => {
+      server.step = (run) => run()
+      own.end().catch(() => {})
+      await disconnect()
+    }
+    return { state, database, end }
   }
 
   const kinds = ['refund', 'refund after one by hand', 'event of one by hand'] as const
+
+  /**
+   * Where to stop: at every ninth step, and always where PayPal sends the money. `EVERY_STOP=1` takes all of them, about 600 stops:
+   * EVERY_STOP=1 pnpm --filter @openprim/commerce-checkout exec vitest run src/paypal/paypal.test.ts
+   */
+  const everyStop = process.env.EVERY_STOP === '1'
+  const stopsIn = (steps: number, sending = 0) => Array.from({ length: steps }, (_, index) => index + 1)
+    .filter((at) => everyStop || at % 9 === 0 || at === sending)
 
   /** Stops one call, and the timer after it too if `second` is given. Then the timer runs undisturbed, and the money is compared. */
   async function stopped(kind: typeof kinds[number], first: Stop, second?: Stop) {
@@ -927,16 +941,18 @@ describe('a checkout paid with PayPal', () => {
     const called = processThatStops(shop.server, first)
     const process = shop.on(called.database)
     await (kind === 'event of one by hand' ? process.finish(orderId) : process.refund(staff, orderId, part, 'one')).catch(() => {})
-    called.end()
+    await called.end()
 
     const asked = await db.select().from(refundIntent).where(eq(refundIntent.operationId, 'checkout-refund:one')).then((found) => found.some((intent) => intent.orderId === orderId))
-    let timerSteps = 0
+    const sendsMoney = (names: string[]) => names.findIndex((name) => name.startsWith('POST') && name.endsWith('/refund'))
+    let [timerSteps, timerSending] = [0, 0]
     if (second) {
       await wait(orderId, '10 minutes')
       const timer = processThatStops(shop.server, second)
       await shop.on(timer.database).finishOpen().catch(() => {})
-      timer.end()
+      await timer.end()
       timerSteps = timer.state.steps
+      timerSending = sendsMoney(timer.state.names)
     }
     for (let run = 0; run < 2; run += 1) {
       await wait(orderId, '10 minutes')
@@ -954,32 +970,36 @@ describe('a checkout paid with PayPal', () => {
     await wait(orderId, '10 minutes')
     await shop.finishOpen()
     expect([where, await status(orderId), (await row(orderId)).done]).toEqual([where, shop.server.sentInAll(paymentId) === 1190 ? 'refunded' : 'partially_refunded', true])
-    return { steps: called.state.steps, timerSteps, sending: called.state.names.findIndex((name) => name.startsWith('POST') && name.endsWith('/refund')) }
+    return { steps: called.state.steps, sending: sendsMoney(called.state.names), timerSteps, timerSending }
   }
 
   it.each(kinds)('sends what was asked for and no more, wherever the server stops or an answer gets lost: %s', async (kind) => {
-    const { steps } = await stopped(kind, nowhere)
+    const { steps, sending } = await stopped(kind, nowhere)
     expect(steps).toBeGreaterThan(15)
-    for (let at = 1; at <= steps; at += 1) {
+    const stops = stopsIn(steps, sending)
+    for (const at of stops) {
       await stopped(kind, { at })
       await stopped(kind, { at, after: true })
     }
-    console.log(`${kind}: ${steps * 2} single stops`)
+    console.log(`${kind}: ${stops.length * 2} single stops`)
   }, 480_000)
 
-  it.each(kinds)('sends no more when the timer stops as well: %s', async (kind) => {
+  // Not for the event: PayPal sends it again, so the timer has nothing to do there.
+  it.each(['refund', 'refund after one by hand'] as const)('sends no more when the timer stops as well: %s', async (kind) => {
     const { steps, sending } = await stopped(kind, nowhere)
+    expect(sending).toBeGreaterThan(0)
     // The worst case: PayPal sent the money, its answer got lost, and then the timer stops at any step.
-    const worst = { at: sending > 0 ? sending : Math.ceil(steps / 2), after: true }
-    const { timerSteps } = await stopped(kind, worst, nowhere)
+    const worst = { at: sending, after: true }
+    const { timerSteps, timerSending } = await stopped(kind, worst, nowhere)
     expect(timerSteps).toBeGreaterThan(10)
-    for (let at = 1; at <= timerSteps; at += 1) {
+    const [later, pairs] = [stopsIn(timerSteps, timerSending), stopsIn(steps)]
+    for (const at of later) {
       await stopped(kind, worst, { at })
       await stopped(kind, worst, { at, after: true })
     }
-    // Any two stops: each step of the call once, together with another step of the timer.
-    for (let at = 1; at <= steps; at += 1) await stopped(kind, { at, after: at % 2 === 0 }, { at: 1 + (at * 7) % timerSteps, after: at % 3 === 0 })
-    console.log(`${kind}: ${timerSteps * 2 + steps} double stops`)
+    // Any two stops: a step of the call together with another step of the timer.
+    for (const at of pairs) await stopped(kind, { at, after: at % 2 === 0 }, { at: 1 + (at * 7) % timerSteps, after: at % 3 === 0 })
+    console.log(`${kind}: ${later.length * 2 + pairs.length} double stops`)
   }, 480_000)
 
   it('sends one refund when two servers are asked for it and the timer runs', async () => {
@@ -989,8 +1009,10 @@ describe('a checkout paid with PayPal', () => {
     const part = await all(orderId, 190n)
     await wait(orderId, '10 minutes')
     await Promise.all([shop.on(first.database).refund(staff, orderId, part, 'one'), shop.on(second.database).refund(staff, orderId, part, 'one'), shop.finishOpen(), shop.finish(orderId)])
-    first.end()
-    second.end()
+    await first.end()
+    await second.end()
+    const left = await pool.query(`SELECT count(*)::int AS open FROM pg_stat_activity WHERE application_name LIKE 'stops-%'`)
+    expect(left.rows[0].open).toBeLessThan(10)
     expect([await status(orderId), await booked(orderId), shop.server.sentInAll(paymentId)]).toEqual(['partially_refunded', [1190n, -190n], 190])
   })
 })
