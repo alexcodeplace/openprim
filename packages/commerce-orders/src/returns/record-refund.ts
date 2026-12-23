@@ -3,15 +3,15 @@ import type { PostgresTransaction } from '@openprim/db'
 import { OrderNotChargeableError, OrderNotFoundError, OrderValidationError } from '../errors.js'
 import { order, refundIntent, type OrdersSchema } from '../schema.js'
 import { assertUuid } from '../types.js'
-import { recomputeOrderRefundStatus, settleRefundIntentInTx } from './execute-refund.js'
+import { MADE_ELSEWHERE, recomputeOrderRefundStatus, settleRefundIntentInTx } from './execute-refund.js'
 
-/** The `operationId` of a refund that nobody asked for with `executeRefund` starts with this. */
-export const MADE_ELSEWHERE = 'made-elsewhere:'
+export { MADE_ELSEWHERE }
 
 /**
  * Saves a refund that the provider has made already. It sends no money, and nothing sends it later: the refund is `executed` from
- * the start. Pass `intentId` for a refund that `executeRefund` asked for. Any other one, such as a refund made on the provider's
- * own site, belongs to the whole order, because nobody said which lines it was for.
+ * the start. Pass `intentId` for a refund of this order and amount that `executeRefund` asked for, also when it was given up as
+ * failed. Any other one, such as a refund made on the provider's own site, belongs to the whole order, because nobody said which
+ * lines it was for.
  *
  * `providerRef` is the provider's ID of the refund. Returns false when it is saved already. Book it in the same transaction.
  *
@@ -23,16 +23,27 @@ export async function recordRefund<S extends OrdersSchema>(
 ): Promise<boolean> {
   const { orderId, providerRef, amount, intentId } = refund
   assertUuid(orderId, 'orderId')
+  if (intentId !== undefined) assertUuid(intentId, 'intentId')
+  if (typeof providerRef !== 'string' || providerRef.trim() === '') throw new OrderValidationError('providerRef')
+  if (typeof amount !== 'bigint' || amount <= 0n) throw new OrderValidationError('amount')
   // Two calls for the same refund wait here, and the second one sees what the first one saved.
   const [paid] = await tx.select({ chargeRef: order.chargeRef, financeManaged: order.financeManaged }).from(order).where(eq(order.id, orderId)).for('update')
   if (!paid) throw new OrderNotFoundError(orderId)
   if (paid.financeManaged) throw new OrderValidationError('finance')
   if (!paid.chargeRef) throw new OrderNotChargeableError(orderId)
 
-  const [known] = await tx.select({ id: refundIntent.id }).from(refundIntent)
+  const [known] = await tx.select({ operationId: refundIntent.operationId }).from(refundIntent)
     .where(and(eq(refundIntent.orderId, orderId), eq(refundIntent.providerRef, providerRef)))
-  if (known) return false
-  if (intentId !== undefined) return settleRefundIntentInTx(tx, intentId, orderId, providerRef)
+  if (known && (intentId === undefined || !known.operationId?.startsWith(MADE_ELSEWHERE))) return false
+  if (intentId !== undefined) {
+    const [asked] = await tx.select({ amount: refundIntent.amount, status: refundIntent.status }).from(refundIntent)
+      .where(and(eq(refundIntent.id, intentId), eq(refundIntent.orderId, orderId)))
+    if (!asked) throw new OrderValidationError('intentId')
+    if (asked.amount !== amount) throw new OrderValidationError('amount')
+    // The provider has it after all.
+    if (asked.status === 'failed') await tx.update(refundIntent).set({ status: 'pending' }).where(eq(refundIntent.id, intentId))
+    return settleRefundIntentInTx(tx, intentId, orderId, providerRef)
+  }
 
   const [last] = await tx.select({ seq: max(refundIntent.seq) }).from(refundIntent).where(eq(refundIntent.orderId, orderId))
   const id = crypto.randomUUID()
