@@ -1,4 +1,5 @@
 export class InsufficientBalanceError extends Error {
+  get publicError() { return { code: 'INSUFFICIENT_BALANCE', status: 409 } }
   override readonly name = 'InsufficientBalanceError'
   readonly code = 'INSUFFICIENT_BALANCE' as const
   readonly _ledgerError = 'InsufficientBalanceError' as const

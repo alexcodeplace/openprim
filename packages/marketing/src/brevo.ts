@@ -1,5 +1,6 @@
 import { askBrevo, brevoFetch, parseBrevoError, type BrevoApiCreds } from './brevo-api.js'
 import { startCheckedCampaign } from './brevo-campaign.js'
+import { deleteFinishedCampaignLists, type DeletedCampaignLists } from './brevo-lists.js'
 import {
   MarketingProviderError,
   registerMarketingAdapter,
@@ -16,6 +17,7 @@ import {
 } from './index.js'
 
 export type { BrevoApiCreds } from './brevo-api.js'
+export type { DeletedCampaignLists } from './brevo-lists.js'
 
 // Maps Brevo's structured blocked-contact reason.code to our SuppressionEntry reason.
 // Keyed on reason.code only — Brevo marks reason.message "not safe for comparison".
@@ -52,6 +54,11 @@ export type BrevoAdapter = Omit<MarketingAdapter, 'upsertContact'> & {
   createSegment(def: { name: string; listId: number }): Promise<{ id: number; name: string }>
   /** Checks consent now, and not again when Brevo sends. */
   scheduleCampaign(campaignId: string | number, scheduledAt: string, opts: SendCampaignOpts): Promise<SendCampaignResult>
+  /**
+   * Deletes the lists that `sendCampaign` and `scheduleCampaign` made for campaigns that have been sent or are gone. A list that
+   * a campaign still needs stays, and so does one that somebody has renamed. When Brevo can't be read to the end, all stay.
+   */
+  deleteFinishedCampaignLists(): Promise<DeletedCampaignLists>
   /** Always refused, see `unsupported.automation`. */
   createAutomation(def?: unknown): Promise<never>
 }
@@ -225,6 +232,8 @@ export function makeBrevoAdapter(creds: BrevoCreds): BrevoAdapter {
       if (!opts?.legal) throw new MarketingProviderError('brevo needs opts.legal to schedule a campaign, because it checks who may get it', 'brevo')
       return startCheckedCampaign(creds, String(campaignId), opts, (path) => askBrevo(creds, 'PUT', path, { scheduledAt }))
     },
+
+    deleteFinishedCampaignLists: () => deleteFinishedCampaignLists(creds),
 
     async createAutomation() {
       throw new UnsupportedOperation('automation', NO_AUTOMATION)

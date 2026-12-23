@@ -158,6 +158,14 @@ describe.each([['Postgres', postgres], ['D1', d1]] as const)('fields import on %
     await expect(site.plan(changed, owner)).resolves.toBeDefined()
   }, 90_000)
 
+  it('changes a definition with a long key', async () => {
+    const site = await open(), key = 'profile_'.repeat(8)
+    for (const title of ['One', 'Two']) {
+      const plan = await site.plan(await manifestOf({ groups: [{ ...profile(title), key }] }), person())
+      await expect(site.run(plan, person())).resolves.toMatchObject({ state: 'published' })
+    }
+  }, 90_000)
+
   it('stores clean HTML in values and versions', async () => {
     const site = await open(), html = '<p>Text</p><script>run()</script>', sourceRef = { entityType: 'content', entityId: 'entry-1' }
     const values = { profile: { text: html, rows: [{ rowId: 'row-1', values: { text: html } }] } }, definitionVersions = { profile: 1 }

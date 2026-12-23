@@ -4,6 +4,7 @@ import { isCartValidationError, isMixedCurrencyError } from '../errors.js'
 const statuses = { OWNED_CART_INVALID_INPUT: 422, OWNED_CART_CONFLICT: 409, OWNED_CART_INTEGRITY: 500 } as const
 export type OwnedCartErrorCode = keyof typeof statuses
 export class OwnedCartError extends Error {
+  get publicError() { return { code: this.code, status: this.httpStatus } }
   override readonly name = 'OwnedCartError'
   readonly httpStatus: number
   constructor(readonly code: OwnedCartErrorCode, readonly field?: string) { super(code); this.httpStatus = statuses[code] }

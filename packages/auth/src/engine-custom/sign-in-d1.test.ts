@@ -1,29 +1,24 @@
-import type { TransactionalDatabase } from '@openprim/db'
 import { createD1Client } from '@openprim/db/sqlite/d1'
+import { startD1 } from '@tooling/vitest-config/d1'
 import { sql } from 'drizzle-orm'
-import { Miniflare } from 'miniflare'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createCustomEngine, customAuthSchema, type PasswordHasher } from './index.js'
+import { createCustomEngine, customAuthSchema, pushSchema, type PasswordHasher } from './index.js'
 import { GRACE_WINDOW_MS } from './refresh.js'
-import { authUsers, authUsersCreationSql, serviceTokens, serviceTokensCreationSql, userSessionsCreationSql } from './schema.js'
-import { issueServiceToken } from './service-token.js'
+import { issueServiceToken, listServiceTokensForUser, resolveServiceToken } from './service-token.js'
 
 describe('custom auth sign-in on native D1', () => {
   const credentials = { email: 'editor@example.test', password: 'fixture-only password' }
-  let worker: Miniflare
+  let worker: Awaited<ReturnType<typeof startD1>> | undefined
   let db: ReturnType<typeof createD1Client<typeof customAuthSchema>>
 
   beforeAll(async () => {
-    worker = new Miniflare({
-      modules: true,
-      script: 'export default { fetch: () => new Response("ready") }',
-      d1Databases: { AUTH: 'auth-sign-in' },
-    })
-    db = createD1Client(await worker.getD1Database('AUTH'), { schema: customAuthSchema })
-    for (const ddl of [authUsersCreationSql(), userSessionsCreationSql(), serviceTokensCreationSql()]) {
-      await db.execute(sql.raw(ddl.replaceAll('timestamptz', 'text')))
-    }
-  })
+    // The table of users as it was before accounts could be disabled.
+    worker = await startD1([`CREATE TABLE auth_users (id text PRIMARY KEY, email text NOT NULL UNIQUE, password_hash text,
+      session_version integer NOT NULL DEFAULT 0, roles text NOT NULL DEFAULT '["user"]', created_at text NOT NULL)`])
+    db = createD1Client(worker.binding, { schema: customAuthSchema })
+    await pushSchema(db)
+    await pushSchema(db) // can run again
+  }, 60_000)
 
   beforeEach(async () => {
     await db.execute(sql`delete from user_sessions`)
@@ -31,12 +26,10 @@ describe('custom auth sign-in on native D1', () => {
     await db.execute(sql`delete from auth_users`)
   })
 
-  afterAll(async () => worker?.dispose())
+  afterAll(async () => worker?.stop())
 
   function connect(passwordHasher?: PasswordHasher) {
-    // The existing host bridge uses only query methods for issuance. D1 exposes no callback transaction.
-    const hostBridge = db as unknown as TransactionalDatabase<typeof customAuthSchema>
-    const config = { db: hostBridge, jwtSecrets: ['fixture-only signing key'] }
+    const config = { db, jwtSecrets: ['fixture-only signing key'] }
     return passwordHasher
       ? createCustomEngine({ ...config, passwordHasher })
       : createCustomEngine({ ...config, pepper: { currentVersion: 'v1', secrets: { v1: 'fixture-only pepper' } } })
@@ -99,12 +92,12 @@ describe('custom auth sign-in on native D1', () => {
     const engine = connect()
     const { userId } = await engine.createUser({ ...credentials, roles: ['editor'] })
     const session = await engine.signIn(credentials)
-    const bridge = db as unknown as TransactionalDatabase<typeof customAuthSchema>
-    const { id } = await issueServiceToken(bridge, { authUsers, serviceTokens }, { userId, label: 'ci' })
-    const works = async () => {
-      const [token] = await db.execute<{ status: string }>(sql`select status from service_tokens where id = ${id}`)
-      return [Boolean(await engine.verifySession(session.accessToken)), Boolean(await engine.refresh(session.refreshToken)), token?.status === 'active']
-    }
+    const { token } = await issueServiceToken(db, customAuthSchema, { userId, label: 'ci', ttlMs: 60_000 })
+    expect(await listServiceTokensForUser(db, customAuthSchema, userId)).toMatchObject([{ label: 'ci', expiresAt: expect.any(Date) }])
+    const works = async () => [
+      await engine.verifySession(session.accessToken), await engine.refresh(session.refreshToken), await resolveServiceToken(db, customAuthSchema, token),
+    ].map(Boolean)
+    expect(await works()).toEqual([true, true, true])
     return { engine, userId, works }
   }
 

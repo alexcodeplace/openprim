@@ -1,6 +1,13 @@
 /** Deterministic quotes from explicit, server-owned shipping service configuration. */
 import type { PriceMode } from '@openprim/commerce-orders'
 
+/** What a visitor may know. The other codes stay inside. */
+const PUBLIC_SHIPPING_QUOTE: Partial<Record<string, number>> = {
+  SHIPPING_INVALID_INPUT: 422,
+  SHIPPING_SERVICE_UNAVAILABLE: 409,
+  SHIPPING_DESTINATION_UNSUPPORTED: 422,
+}
+
 export interface ShippingService {
   id: string
   method: 'delivery' | 'pickup'
@@ -34,6 +41,7 @@ export interface ShippingQuote { currency: string; lines: ShippingQuoteLine[]; t
 export type ShippingQuoteErrorCode = 'SHIPPING_INVALID_INPUT' | 'SHIPPING_SERVICE_UNAVAILABLE' | 'SHIPPING_DESTINATION_UNSUPPORTED' | 'SHIPPING_AMOUNT_OVERFLOW'
 const codes: readonly ShippingQuoteErrorCode[] = ['SHIPPING_INVALID_INPUT', 'SHIPPING_SERVICE_UNAVAILABLE', 'SHIPPING_DESTINATION_UNSUPPORTED', 'SHIPPING_AMOUNT_OVERFLOW']
 export class ShippingQuoteError extends Error {
+  get publicError() { return { code: this.code, status: PUBLIC_SHIPPING_QUOTE[this.code] } }
   override readonly name = 'ShippingQuoteError'
   constructor(readonly code: ShippingQuoteErrorCode, readonly field: string) { super(`${code}: ${field}`) }
 }
