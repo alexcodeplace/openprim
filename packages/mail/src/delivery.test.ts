@@ -50,7 +50,7 @@ const parts: Record<Field, string[]> = {
 /** These providers have no idempotency key. MailMessage says so, and the README. */
 const without: Record<Provider, Field[]> = { resend: [], ses: ['idempotencyKey'], postmark: ['idempotencyKey'], brevo: [], sendgrid: ['idempotencyKey'] }
 
-type Answer = { status: number; body: unknown } | Error
+type Answer = { status: number; body: unknown; headers?: Record<string, string> } | Error
 const accepted: Answer = { status: 200, body: { id: '1', messageId: '1', MessageID: '1', MessageId: '1', ErrorCode: 0 } }
 
 function providerWith(name: Provider, answer: Answer = accepted) {
@@ -68,7 +68,7 @@ function providerWith(name: Provider, answer: Answer = accepted) {
     requestHandler: { handle: async (request: { headers: Record<string, string>; body: Uint8Array }) => {
       sent.push({ headers: new Headers(request.headers), body: JSON.parse(new TextDecoder().decode(request.body)) })
       if (answer instanceof Error) throw answer
-      return { response: { statusCode: answer.status, headers: { 'content-type': 'application/json', 'x-amzn-errortype': 'MessageRejected' }, body: new TextEncoder().encode(JSON.stringify(answer.body)) } }
+      return { response: { statusCode: answer.status, headers: { 'content-type': 'application/json', 'x-amzn-errortype': 'MessageRejected', ...answer.headers }, body: new TextEncoder().encode(JSON.stringify(answer.body)) } }
     } } as never,
   })
   const adapter = {
@@ -106,7 +106,7 @@ describe.each(providers)('%s', (name) => {
   it('says no without its words in our message, and keeps them in the cause', async () => {
     const body = { message: words, Message: words, ErrorCode: 406, errors: [{ message: words }] }
     const error = await failure(providerWith(name, { status: 422, body }).mail.send(message))
-    expect(error).toMatchObject({ name: 'MailProviderError', provider: name, retryable: false })
+    expect(error).toMatchObject({ name: 'MailProviderError', provider: name, retryable: false, status: 422 })
     expect(error.message).toBe(name === 'resend' ? 'resend request failed' : `${name} request failed (422)`)
     const cause = JSON.stringify([error.cause, (error.cause as Error).message])
     if (name === 'resend') expect(error.cause).toEqual({ status: 422 }) // Its adapter never reads the words.
@@ -115,8 +115,24 @@ describe.each(providers)('%s', (name) => {
 
   it('does not answer, and the error of the network stays in the cause', async () => {
     const error = await failure(providerWith(name, new Error('connect to ada@example.com failed')).mail.send(message))
-    expect(error).toMatchObject({ name: 'MailProviderError', provider: name })
+    expect(error).toMatchObject({ name: 'MailProviderError', provider: name, status: undefined })
     expect(error.message).not.toMatch(/@|connect/)
+  })
+
+  it('has had too many requests, which is worth another try', async () => {
+    expect(await failure(providerWith(name, { status: 429, body: {} }).mail.send(message))).toMatchObject({ name: 'MailProviderError', retryable: true, status: 429 })
+  })
+
+  it('leaves out a header or a tag that is undefined, and refuses null', async () => {
+    const { mail, sent } = providerWith(name)
+    const some = { headers: { 'X-Order': 'order-1042', 'X-None': undefined }, tags: { campaign: 'welcome', none: undefined } }
+    await mail.send({ ...message, ...some } as never)
+    expect(texts(sent[0]!.body)).toEqual(expect.arrayContaining(['order-1042']))
+    expect(JSON.stringify(sent[0]!.body)).not.toMatch(/none|undefined/i)
+    for (const field of ['headers', 'tags']) {
+      expect(await failure(mail.send({ ...message, [field]: { 'X-Order': null } } as never))).toMatchObject({ name: 'MailValidationError', field, message: `invalid ${field}` })
+    }
+    expect(sent).toHaveLength(1)
   })
 })
 
@@ -212,6 +228,22 @@ describe('names at Brevo and SendGrid', () => {
   })
 })
 
+it('a name of more than 70 characters is refused at Brevo, which takes no more', async () => {
+  for (const field of ['from', 'to', 'cc', 'bcc', 'replyTo'] as const) {
+    const { mail, sent } = providerWith('brevo')
+    await mail.send({ ...message, [field]: `${'n'.repeat(70)} <ada@example.com>` })
+    expect(await failure(mail.send({ ...message, [field]: `${'n'.repeat(71)} <ada@example.com>` })))
+      .toMatchObject({ name: 'MailValidationError', field, message: 'brevo takes at most 70 characters in a name' })
+    expect(sent).toHaveLength(1)
+  }
+})
+
+it('Amazon SES says that it has had too many requests with a status of 400 too', async () => {
+  const answered = (type: string) => failure(providerWith('ses', { status: 400, body: {}, headers: { 'x-amzn-errortype': type } }).mail.send(message))
+  expect(await answered('ThrottlingException')).toMatchObject({ retryable: true, status: 400 })
+  expect(await answered('SendingPausedException')).toMatchObject({ retryable: false, status: 400 })
+})
+
 describe('the idempotency key at Brevo', () => {
   const sentWith = async (changes: Partial<MailMessage>) => {
     const { mail, sent } = providerWith('brevo')
@@ -225,6 +257,20 @@ describe('the idempotency key at Brevo', () => {
     expect(await sentWith({ headers: undefined })).toEqual({ idempotencyKey: UUID })
     expect(await sentWith({ idempotencyKey: undefined })).toEqual(message.headers)
     expect(await sentWith({ idempotencyKey: undefined, headers: undefined })).toBeUndefined()
+  })
+
+  // https://developers.brevo.com/docs/heterogenous-versions-batch-emails: "the API returns a `duplicate_parameter` error and
+  // does not process the request" for a key that was used within the last 30 minutes.
+  const repeated: Answer = { status: 400, body: { code: 'duplicate_parameter', message: 'words' } }
+  it('that Brevo has had in the last 30 minutes is no failure, and not sent either', async () => {
+    const { mail, sent } = providerWith('brevo', repeated)
+    expect(await mail.send(message)).toEqual({ id: UUID, provider: 'brevo', duplicate: true })
+    expect(sent).toHaveLength(1)
+  })
+
+  it('has to be there for that, and other refusals stay errors', async () => {
+    expect(await failure(providerWith('brevo', repeated).mail.send({ ...message, idempotencyKey: undefined }))).toMatchObject({ name: 'MailProviderError', retryable: false })
+    expect(await failure(providerWith('brevo', { status: 400, body: { code: 'invalid_parameter' } }).mail.send(message))).toMatchObject({ name: 'MailProviderError', retryable: false })
   })
 
   it('is a UUID, as Brevo wants it, and the same one for the same key', async () => {
