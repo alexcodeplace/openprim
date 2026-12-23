@@ -87,7 +87,7 @@ export function stripeSaved(secretKey: string, options: { stripe?: Stripe; apiVe
 }
 
 function stripeEvent(event: ProviderEvent): { type?: string; object?: unknown } {
-  const { type, data } = (event.kind === 'other' || event.kind === 'payment_failed' ? event.raw ?? {} : {}) as Partial<Stripe.Event>
+  const { type, data } = (event.kind === 'other' ? event.raw ?? {} : {}) as Partial<Stripe.Event>
   return { type, object: data?.object }
 }
 
