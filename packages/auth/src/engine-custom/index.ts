@@ -4,15 +4,18 @@ import type { PostgresTransaction, Querier, TransactionalDatabase } from '@openp
 import { generateOpaqueToken, hashToken } from '@openprim/util/tokens'
 import type {
   AuthEngine,
+  EndSessionsOptions,
   Principal,
   RateLimitHook,
   RefreshResult,
+  SessionEnder,
   SignInCredentials,
   SignInResult,
   UserAdminEngine,
 } from '../index.js'
 import { AuthError, InvalidSessionError, RateLimitedError, UserNotFoundError } from '../index.js'
 import { hasD1Storage } from './d1-session-storage.js'
+import { endUserSessions, type EndTokens } from './end-sessions.js'
 import { buildVerificationSentinel, hashPassword, SCHEME, shouldUpgradeHash, verifyPassword, type PepperBinding } from './password.js'
 import { rotateRefreshToken, SESSION_TTL_MS, bumpSessionVersion } from './refresh.js'
 import { issueRefreshToken, refreshTokenSession } from './refresh-token.js'
@@ -53,6 +56,12 @@ export type CustomEngineConfig<S extends Record<string, unknown> = typeof custom
   /** The cookie in which your app keeps the access token. `getSession` reads it. Defaults to `access_token`. */
   accessCookieName?: string
   rateLimit?: RateLimitHook
+  /**
+   * Ends the tokens that the engine does not know, whenever it ends the sessions of a user: a new password, `disableUser` and
+   * `endSessions`. It gets the transaction in which this happens, and an error undoes all of it. On D1, which has no such
+   * transactions, it gets your client after the sessions have ended.
+   */
+  endTokens?: EndTokens<S>
 } & ({ pepper: PepperBinding } | { passwordHasher: PasswordHasher })
 
 export class InvalidEngineConfigError extends Error {
@@ -215,7 +224,7 @@ function createPasswords(port: PasswordHasher | undefined, pepper: PepperBinding
 
 export function createCustomEngine<S extends Record<string, unknown> = typeof customAuthSchema>(
   config: CustomEngineConfig<S>,
-): AuthEngine & UserAdminEngine {
+): AuthEngine & UserAdminEngine & SessionEnder {
   const tables = {
     authUsers: (config.schema?.authUsers as typeof authUsers | undefined) ?? authUsers,
     userSessions: (config.schema?.userSessions as typeof userSessions | undefined) ?? userSessions,
@@ -244,6 +253,8 @@ export function createCustomEngine<S extends Record<string, unknown> = typeof cu
 
   const jwtSecrets = config.jwtSecrets
   const passwords = createPasswords(port, pepper)
+  const end = (userId: string, change: Omit<Parameters<typeof endUserSessions<S>>[3], 'endTokens'>) =>
+    endUserSessions(config.db, tables, userId, { ...change, endTokens: config.endTokens })
 
   return {
     ...(config.accessCookieName === undefined ? {} : { accessCookieName: config.accessCookieName }),
@@ -458,21 +469,11 @@ export function createCustomEngine<S extends Record<string, unknown> = typeof cu
       return { userId }
     },
 
-    async setPassword(userId: string, password: string): Promise<void> {
-      const passwordHash = await passwords.hash(password)
-      await config.db.transaction(async (tx) => {
-        await tx
-          .update(tables.authUsers)
-          .set({ passwordHash })
-          .where(eq(tables.authUsers.id, userId))
-        await tx
-          .update(tables.userSessions)
-          .set({ status: 'revoked' })
-          .where(eq(tables.userSessions.userId, userId))
-        await bumpSessionVersion(tx, tables.authUsers, userId)
-        // The session query has to see a sign-in that finished while the first update waited.
-      }, { isolationLevel: 'read committed' })
+    async setPassword(userId: string, password: string, options?: EndSessionsOptions): Promise<void> {
+      await end(userId, { set: { passwordHash: await passwords.hash(password) }, keepTokens: options?.keepTokens })
     },
+
+    endSessions: (userId, options) => end(userId, { keepTokens: options?.keepTokens }),
 
     async verifyPassword(password: string, storedHash: string): Promise<boolean> {
       return (await passwords.verify(password, storedHash)).ok
@@ -519,20 +520,7 @@ export function createCustomEngine<S extends Record<string, unknown> = typeof cu
 
     enableUser: userId => reactivateUser(config.db, tables, userId),
 
-    async disableUser(userId: string): Promise<void> {
-      await assertUserExists(config.db, tables.authUsers, userId)
-      await config.db
-        .update(tables.authUsers)
-        .set({ status: 'disabled' })
-        .where(eq(tables.authUsers.id, userId))
-      await config.db
-        .update(tables.userSessions)
-        .set({ status: 'revoked' })
-        .where(eq(tables.userSessions.userId, userId))
-      // A disabled user MUST lose EVERY credential class — PATs too, not just session cookies.
-      await revokeServiceTokensForUser(config.db, tables.serviceTokens, userId)
-      await bumpSessionVersion(config.db, tables.authUsers, userId)
-    },
+    disableUser: (userId) => end(userId, { set: { status: 'disabled' } }),
   }
 }
 

@@ -39,6 +39,34 @@ export type CreateUserInput = {
   roles?: string[]
 }
 
+export type EndSessionsOptions = {
+  /**
+   * Leaves the tokens alone that work without a session, such as service tokens and those of connected apps. For a user who only
+   * wants to sign out everywhere, or changes the password as a routine.
+   */
+  keepTokens?: boolean
+}
+
+/** What an engine has that can end everything a user is signed in with. */
+export type SessionEnder = {
+  /** Ends all sessions and tokens of a user, on all devices. */
+  endSessions(userId: string, options?: EndSessionsOptions): Promise<void>
+}
+
+export type EndSessionsOptions = {
+  /**
+   * Leaves the tokens alone that work without a session, such as service tokens and those of connected apps. For a user who only
+   * wants to sign out everywhere, or changes the password as a routine.
+   */
+  keepTokens?: boolean
+}
+
+/** What an engine has that can end everything a user is signed in with. */
+export type SessionEnder = {
+  /** Ends all sessions and tokens of a user, on all devices. */
+  endSessions(userId: string, options?: EndSessionsOptions): Promise<void>
+}
+
 export type RateLimitScope = 'auth.login' | 'auth.refresh'
 
 /** Asked before a sign-in with the email in lower case, and before a refresh with the start of the token's hash. */
@@ -56,7 +84,8 @@ export type AuthEngine = {
   verifySession(token: string): Promise<Principal | null>
   refresh(refreshToken: string): Promise<RefreshResult | null>
   createUser(input: CreateUserInput): Promise<{ userId: string }>
-  setPassword(userId: string, password: string): Promise<void>
+  /** Sets a new password and ends all sessions and tokens of the user. */
+  setPassword(userId: string, password: string, options?: EndSessionsOptions): Promise<void>
   verifyPassword(password: string, storedHash: string): Promise<boolean>
 }
 
