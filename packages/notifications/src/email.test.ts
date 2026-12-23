@@ -104,6 +104,30 @@ describe('createEmailChannel', () => {
     expect(send).not.toHaveBeenCalled()
   })
 
+  it('a refusal from another copy of @openprim/mail is not retried either', async () => {
+    // Two versions in one app: the same names, but not the same classes.
+    class MailProviderError extends Error { override name = 'MailProviderError'; constructor(readonly retryable: boolean) { super('refused') } }
+    class MailValidationError extends Error { override name = 'MailValidationError' }
+    for (const [error, retryable] of [[new MailProviderError(false), false], [new MailProviderError(true), true], [new MailValidationError('invalid'), false]] as const) {
+      const result = await createEmailChannel({ send: async () => { throw error } }).send({ body: 'hi' }, { to: 'user@example.com', from: 'noreply@example.com' })
+      expect(result).toEqual({ ok: false, error: { message: error.message, retryable, code: error.name } })
+    }
+  })
+
+  it('an email that the provider has had before is neither sent nor failed', async () => {
+    const send = vi.fn(async () => ({ id: 'key-1', provider: 'brevo', duplicate: true as const }))
+    const mark = vi.fn(async () => {})
+    const results = await notify(
+      {
+        id: 'lead-1', type: 'lead.created', userId: 'recipient-1', template: { subject: 'New lead', body: 'New lead' }, data: {},
+        recipients: { email: { to: 'recipient@example.com', from: 'noreply@example.com', idempotencyKey: 'lead-1' } },
+      },
+      { adapters: [createEmailChannel({ send })], preferences: { getEnabledChannels: async () => ['email'] }, dedup: { seen: async () => false, mark } },
+    )
+    expect(results).toEqual([{ channel: 'email', status: 'deduped', id: 'key-1' }])
+    expect(mark).toHaveBeenCalledTimes(1)
+  })
+
   it('an error that says nothing about itself can be retried', async () => {
     const send = async () => { throw new Error('socket closed') }
     expect(await createEmailChannel({ send }).send({ body: 'hi' }, { to: 'user@example.com', from: 'noreply@example.com' }))
