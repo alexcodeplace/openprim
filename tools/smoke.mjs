@@ -1187,7 +1187,7 @@ import { stripe as makeStripeAdapter } from '@openprim/billing/stripe'
   })
   assert.equal(wonRes.status, 200)
   assert.equal(wonDispatch, 1)
-  assert.deepEqual(marked, ['smoke-evt-1', 'smoke:settlement:pi_wh:smoke-ord-wh']) // the event and its payment
+  assert.deepEqual(marked, ['smoke:settlement:pi_wh:smoke-ord-wh', 'smoke-evt-1']) // the payment first, then its event
   assert.equal((await entriesByKey(idempotencyKey(['charge', 'smoke-ord-wh']))).length, 1)
 
   // (c′) cross-path convergence — a LATE settlement webhook (claim WON) for the SAME
