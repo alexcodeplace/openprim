@@ -6,14 +6,18 @@ import { resolveRequiredContentCapabilities, type ContentPrincipal } from './aut
 import { canonicalContentMigrationHash } from './migrations/content-model.js'
 import { normalizeContentTypeDefinition, type ContentTypeCapabilities, type ContentTypeDefinition } from './registry.js'
 import { normalizeContentStatusDefinition, type ContentStatusDefinition } from './status.js'
+import { lockContentDefinitions } from './rows.js'
 import { assertActiveContentTransaction, type ContentSchema, type ContentSchemaValue, type ContentTransaction } from './schema.js'
 import type { ContentOperationError } from './headless.js'
-import type { Sanitize } from './model.js'
+import type { ContentCapabilityAdapters } from './lifecycle.js'
+import type { ContentMediaRef, Sanitize } from './model.js'
 
 export interface ContentExportBundle { readonly version:1; readonly generatedAt:string; readonly types:readonly ContentSchemaValue[]; readonly statuses:readonly ContentSchemaValue[]; readonly taxonomies:readonly ContentSchemaValue[]; readonly terms:readonly ContentSchemaValue[]; readonly entries:readonly ContentSchemaValue[]; readonly revisions:readonly ContentSchemaValue[] }
 export interface ContentImportLimits { readonly maxBytes:number;readonly maxDefinitions:number;readonly maxEntries:number;readonly maxRevisions:number;readonly batchSize:number }
 /** Maximum bind parameters in one native D1 import statement. */
 const CONTENT_IMPORT_D1_BIND_BUDGET = 100 as const
+/** Keeps the JSON text of a list below the two megabytes that D1 takes as one value. */
+const CONTENT_IMPORT_D1_LIST_SIZE = 10_000
 const CONTENT_IMPORT_D1_VALUE_BYTES = 1_000_000
 const d1Dialect = new SQLiteSyncDialect()
 const d1Encoder = new TextEncoder()
@@ -85,14 +89,22 @@ function isUniqueViolation(error:unknown):boolean{let current:unknown=error;whil
 function rowJson(value:unknown):Record<string,unknown>{const parsed=typeof value==='string'?JSON.parse(value):value;if(typeof parsed!=='object'||parsed===null||Array.isArray(parsed))fail('integrity','stored journal payload is malformed');return parsed as Record<string,unknown>}
 function rowsOf<Row extends Record<string,unknown>>(result:unknown):readonly Row[]{if(Array.isArray(result))return result as Row[];const rows=(result as {rows?:unknown})?.rows;if(Array.isArray(rows))return rows as Row[];return fail('integrity','database adapter returned invalid rows')}
 async function execRows<Row extends Record<string,unknown>>(tx:{execute(query:SQLWrapper):Promise<unknown>},query:SQLWrapper):Promise<readonly Row[]>{return rowsOf<Row>(await tx.execute(query))}
-async function execRowsByD1BindChunks<Row extends Record<string,unknown>>(tx:{execute(query:SQLWrapper):Promise<unknown>},values:readonly string[],query:(chunk:readonly string[])=>SQLWrapper):Promise<readonly Row[]>{const rows:Row[]=[];for(let offset=0;offset<values.length;offset+=CONTENT_IMPORT_D1_BIND_BUDGET)rows.push(...await execRows<Row>(tx,query(values.slice(offset,offset+CONTENT_IMPORT_D1_BIND_BUDGET))));return rows}
+/** D1 takes a hundred values per statement and fifty statements per request, so it gets a longer list as one JSON text. */
+async function execRowsForList<Row extends Record<string,unknown>>(tx:{execute(query:SQLWrapper):Promise<unknown>},values:readonly string[],query:(list:SQLWrapper)=>SQLWrapper):Promise<readonly Row[]>{
+  const asText='prepare' in tx&&values.length>CONTENT_IMPORT_D1_BIND_BUDGET,size=asText?CONTENT_IMPORT_D1_LIST_SIZE:CONTENT_IMPORT_D1_BIND_BUDGET,rows:Row[]=[]
+  for(let offset=0;offset<values.length;offset+=size){
+    const part=values.slice(offset,offset+size)
+    for(const row of await execRows<Row>(tx,query(asText?sql`SELECT value FROM json_each(${JSON.stringify(part)})`:sqlList(part))))rows.push(row)
+  }
+  return rows
+}
 
 interface DefinitionVersionItem<T>{revision:number;canonicalHash:string;definition:T;origin:'code'|'db'|'import';createdAt:string}
 interface TypeItem {key:string;origin:'code'|'db'|'import';version:number;revision:number;active:boolean;canonicalHash:string;definition:ContentTypeDefinition;versions:readonly DefinitionVersionItem<ContentTypeDefinition>[]}
 interface StatusItem {key:string;origin:'code'|'db'|'import';version:number;revision:number;active:boolean;canonicalHash:string;definition:ContentStatusDefinition;versions:readonly DefinitionVersionItem<ContentStatusDefinition>[]}
 interface TaxonomyItem {key:string;version:string}
 interface TermItem {id:string;taxonomy:string;slug:string;name:string;parentId:string|null;depth:number;createdAt:string}
-interface EntryItem {id:string;slug:string;type:string;title:string;body:string;status:string;visibility:'public'|'private'|'members';publishedAt:string|null;author:string;createdAt:string;updatedAt:string;parentId:string|null;menuOrder:number;templateKey:string|null;excerpt:string;featuredMedia:ContentSchemaValue|null;commentStatus:'open'|'closed';pingStatus:'open'|'closed';sticky:boolean;format:string|null;deletedAt:string|null;lastEditedBy:string;typeDefinitionRevision:number;statusDefinitionRevision:number;termIds:readonly string[];passwordProtected?:true}
+interface EntryItem {id:string;slug:string;type:string;title:string;body:string;status:string;visibility:'public'|'private'|'members';publishedAt:string|null;author:string;createdAt:string;updatedAt:string;parentId:string|null;menuOrder:number;templateKey:string|null;excerpt:string;featuredMedia:ContentMediaRef|null;commentStatus:'open'|'closed';pingStatus:'open'|'closed';sticky:boolean;format:string|null;deletedAt:string|null;lastEditedBy:string;typeDefinitionRevision:number;statusDefinitionRevision:number;termIds:readonly string[];passwordProtected?:true}
 interface RevisionItem {id:string;entryId:string;seq:number;title:string;body:string;slug:string;type:string;termIds:readonly string[];snapshot?:ContentSchemaValue;editor:string;createdAt:string}
 interface ParsedBundle {bundle:ContentExportBundle;types:readonly TypeItem[];statuses:readonly StatusItem[];taxonomies:readonly TaxonomyItem[];terms:readonly TermItem[];entries:readonly EntryItem[];revisions:readonly RevisionItem[];manifestHash:string}
 function nullableString(value:unknown,field:string,max=4096):string|null{return value===null?null:boundedString(value,field,max)}
@@ -101,7 +113,13 @@ function parseType(raw:unknown,index:number):TypeItem{const item=plain(raw,`type
 function parseStatus(raw:unknown,index:number):StatusItem{const item=plain(raw,`statuses.${index}`),definition=normalizeContentStatusDefinition(item.definition as ContentStatusDefinition),itemKey=key(item.key,`statuses.${index}.key`);if(definition.key!==itemKey)fail('validation','definition key mismatch',`statuses.${index}.definition.key`);const origin=item.origin;if(origin!=='code'&&origin!=='db'&&origin!=='import')fail('validation','invalid origin',`statuses.${index}.origin`);const versions=parseDefinitionVersions<ContentStatusDefinition>(item.versions,`statuses.${index}.versions`,itemKey,normalizeContentStatusDefinition);if(typeof item.active!=='boolean')fail('validation','status active must be boolean',`statuses.${index}.active`);return Object.freeze({key:itemKey,origin:origin as StatusItem['origin'],version:positive(item.version,`statuses.${index}.version`),revision:positive(item.revision,`statuses.${index}.revision`),active:item.active as boolean,canonicalHash:boundedString(item.canonicalHash,`statuses.${index}.canonicalHash`,128),definition,versions})}
 function parseTaxonomy(raw:unknown,index:number):TaxonomyItem{const item=plain(raw,`taxonomies.${index}`);return Object.freeze({key:key(item.key,`taxonomies.${index}.key`),version:boundedString(item.version,`taxonomies.${index}.version`,128)})}
 function parseTerm(raw:unknown,index:number):TermItem{const item=plain(raw,`terms.${index}`);return Object.freeze({id:uuid(item.id,`terms.${index}.id`),taxonomy:key(item.taxonomy,`terms.${index}.taxonomy`),slug:boundedString(item.slug,`terms.${index}.slug`,256),name:boundedString(item.name,`terms.${index}.name`,512),parentId:item.parentId===null?null:uuid(item.parentId,`terms.${index}.parentId`),depth:nonnegative(item.depth,`terms.${index}.depth`),createdAt:iso(item.createdAt,`terms.${index}.createdAt`)})}
-function parseEntry(raw:unknown,index:number):EntryItem{const item=plain(raw,`entries.${index}`),visibility=item.visibility,commentStatus=item.commentStatus,pingStatus=item.pingStatus;if(visibility!=='public'&&visibility!=='private'&&visibility!=='members')fail('validation','invalid visibility',`entries.${index}.visibility`);if(commentStatus!=='open'&&commentStatus!=='closed')fail('validation','invalid comment status',`entries.${index}.commentStatus`);if(pingStatus!=='open'&&pingStatus!=='closed')fail('validation','invalid ping status',`entries.${index}.pingStatus`);if(typeof item.sticky!=='boolean')fail('validation','must be boolean',`entries.${index}.sticky`);if(item.passwordProtected!==undefined&&typeof item.passwordProtected!=='boolean')fail('validation','must be boolean',`entries.${index}.passwordProtected`);const termIds=array(item.termIds,`entries.${index}.termIds`,10000).map((value,i)=>uuid(value,`entries.${index}.termIds.${i}`));return Object.freeze({id:uuid(item.id,`entries.${index}.id`),slug:boundedString(item.slug,`entries.${index}.slug`,256),type:key(item.type,`entries.${index}.type`),title:typeof item.title==='string'&&item.title.length<=300?item.title:fail('validation','invalid title',`entries.${index}.title`),body:typeof item.body==='string'&&item.body.length<=2_000_000?item.body:fail('validation','invalid body',`entries.${index}.body`),status:key(item.status,`entries.${index}.status`),visibility:visibility as EntryItem['visibility'],publishedAt:item.publishedAt===null?null:iso(item.publishedAt,`entries.${index}.publishedAt`),author:boundedString(item.author,`entries.${index}.author`,512),createdAt:iso(item.createdAt,`entries.${index}.createdAt`),updatedAt:iso(item.updatedAt,`entries.${index}.updatedAt`),parentId:item.parentId===null?null:uuid(item.parentId,`entries.${index}.parentId`),menuOrder:nonnegative(item.menuOrder,`entries.${index}.menuOrder`),templateKey:nullableString(item.templateKey,`entries.${index}.templateKey`,256),excerpt:typeof item.excerpt==='string'&&item.excerpt.length<=100_000?item.excerpt:fail('validation','invalid excerpt',`entries.${index}.excerpt`),featuredMedia:item.featuredMedia===null?null:schemaValue(item.featuredMedia,`entries.${index}.featuredMedia`),commentStatus:commentStatus as EntryItem['commentStatus'],pingStatus:pingStatus as EntryItem['pingStatus'],sticky:item.sticky as boolean,format:nullableString(item.format,`entries.${index}.format`,128),deletedAt:item.deletedAt===null?null:iso(item.deletedAt,`entries.${index}.deletedAt`),lastEditedBy:boundedString(item.lastEditedBy,`entries.${index}.lastEditedBy`,512),typeDefinitionRevision:positive(item.typeDefinitionRevision,`entries.${index}.typeDefinitionRevision`),statusDefinitionRevision:positive(item.statusDefinitionRevision,`entries.${index}.statusDefinitionRevision`),termIds:Object.freeze(termIds),...(item.passwordProtected?{passwordProtected:true as const}:{})})}
+function parseMediaRef(value:unknown,field:string):ContentMediaRef|null{
+  if(value===null)return null
+  const ref=plain(value,field)
+  if(Object.keys(ref).some((name)=>name!=='id'&&name!=='kind'))fail('validation','contains unsupported media reference keys',field)
+  return Object.freeze({id:boundedString(ref.id,`${field}.id`,256),...(ref.kind===undefined?{}:{kind:boundedString(ref.kind,`${field}.kind`,128)})})
+}
+function parseEntry(raw:unknown,index:number):EntryItem{const item=plain(raw,`entries.${index}`),visibility=item.visibility,commentStatus=item.commentStatus,pingStatus=item.pingStatus;if(visibility!=='public'&&visibility!=='private'&&visibility!=='members')fail('validation','invalid visibility',`entries.${index}.visibility`);if(commentStatus!=='open'&&commentStatus!=='closed')fail('validation','invalid comment status',`entries.${index}.commentStatus`);if(pingStatus!=='open'&&pingStatus!=='closed')fail('validation','invalid ping status',`entries.${index}.pingStatus`);if(typeof item.sticky!=='boolean')fail('validation','must be boolean',`entries.${index}.sticky`);if(item.passwordProtected!==undefined&&typeof item.passwordProtected!=='boolean')fail('validation','must be boolean',`entries.${index}.passwordProtected`);const termIds=array(item.termIds,`entries.${index}.termIds`,10000).map((value,i)=>uuid(value,`entries.${index}.termIds.${i}`));return Object.freeze({id:uuid(item.id,`entries.${index}.id`),slug:boundedString(item.slug,`entries.${index}.slug`,256),type:key(item.type,`entries.${index}.type`),title:typeof item.title==='string'&&item.title.length<=300?item.title:fail('validation','invalid title',`entries.${index}.title`),body:typeof item.body==='string'&&item.body.length<=2_000_000?item.body:fail('validation','invalid body',`entries.${index}.body`),status:key(item.status,`entries.${index}.status`),visibility:visibility as EntryItem['visibility'],publishedAt:item.publishedAt===null?null:iso(item.publishedAt,`entries.${index}.publishedAt`),author:boundedString(item.author,`entries.${index}.author`,512),createdAt:iso(item.createdAt,`entries.${index}.createdAt`),updatedAt:iso(item.updatedAt,`entries.${index}.updatedAt`),parentId:item.parentId===null?null:uuid(item.parentId,`entries.${index}.parentId`),menuOrder:nonnegative(item.menuOrder,`entries.${index}.menuOrder`),templateKey:nullableString(item.templateKey,`entries.${index}.templateKey`,256),excerpt:typeof item.excerpt==='string'&&item.excerpt.length<=100_000?item.excerpt:fail('validation','invalid excerpt',`entries.${index}.excerpt`),featuredMedia:parseMediaRef(item.featuredMedia,`entries.${index}.featuredMedia`),commentStatus:commentStatus as EntryItem['commentStatus'],pingStatus:pingStatus as EntryItem['pingStatus'],sticky:item.sticky as boolean,format:nullableString(item.format,`entries.${index}.format`,128),deletedAt:item.deletedAt===null?null:iso(item.deletedAt,`entries.${index}.deletedAt`),lastEditedBy:boundedString(item.lastEditedBy,`entries.${index}.lastEditedBy`,512),typeDefinitionRevision:positive(item.typeDefinitionRevision,`entries.${index}.typeDefinitionRevision`),statusDefinitionRevision:positive(item.statusDefinitionRevision,`entries.${index}.statusDefinitionRevision`),termIds:Object.freeze(termIds),...(item.passwordProtected?{passwordProtected:true as const}:{})})}
 function parseRevision(raw:unknown,index:number):RevisionItem{const item=plain(raw,`revisions.${index}`),termIds=array(item.termIds,`revisions.${index}.termIds`,10000).map((value,i)=>uuid(value,`revisions.${index}.termIds.${i}`));return Object.freeze({id:uuid(item.id,`revisions.${index}.id`),entryId:uuid(item.entryId,`revisions.${index}.entryId`),seq:positive(item.seq,`revisions.${index}.seq`),title:typeof item.title==='string'?item.title:fail('validation','invalid title',`revisions.${index}.title`),body:typeof item.body==='string'?item.body:fail('validation','invalid body',`revisions.${index}.body`),slug:boundedString(item.slug,`revisions.${index}.slug`,256),type:key(item.type,`revisions.${index}.type`),termIds:Object.freeze(termIds),...(item.snapshot===undefined?{}:{snapshot:schemaValue(item.snapshot,`revisions.${index}.snapshot`)}),editor:boundedString(item.editor,`revisions.${index}.editor`,512),createdAt:iso(item.createdAt,`revisions.${index}.createdAt`)})}
 function duplicates<T>(items:readonly T[],id:(item:T)=>string,field:string):void{const seen=new Set<string>();for(const item of items){const value=id(item);if(seen.has(value))fail('validation','contains duplicate identity',field);seen.add(value)}}
 function assertTermGraph(terms:readonly TermItem[]):void{const byId=new Map(terms.map((item)=>[item.id,item]));for(const item of terms){if(item.parentId===null){if(item.depth!==0)fail('validation','root term depth must be zero',`term:${item.id}`);continue}const parent=byId.get(item.parentId);if(!parent)throw new ContentImportError('validation','term references missing parent',`term:${item.id}`);if(parent.taxonomy!==item.taxonomy)fail('validation','term parent must share taxonomy',`term:${item.id}`);if(item.depth!==parent.depth+1)fail('validation','term depth does not match parent',`term:${item.id}`);const seen=new Set([item.id]);let cursor:TermItem|undefined=parent;while(cursor){if(seen.has(cursor.id))fail('validation','term hierarchy contains a cycle',`term:${item.id}`);seen.add(cursor.id);cursor=cursor.parentId===null?undefined:byId.get(cursor.parentId)}}}
@@ -121,7 +139,7 @@ async function parseBundle(input:Uint8Array,limits:ContentImportLimits):Promise<
   const taxonomyKeys=new Set(taxonomies.map((item)=>item.key)),termIds=new Set(terms.map((item)=>item.id)),termById=new Map(terms.map((item)=>[item.id,item])),entryIds=new Set(entries.map((item)=>item.id)),typeKeys=new Set(types.map((item)=>item.key)),statusKeys=new Set(statuses.map((item)=>item.key))
   for(const type of types){for(const definition of [type.definition,...type.versions.map((version)=>version.definition)]){for(const statusKey of definition.statusKeys??[])if(!statusKeys.has(statusKey))fail('validation','type definition references missing status',`type:${type.key}`);for(const taxonomy of definition.taxonomies)if(!taxonomyKeys.has(taxonomy))fail('validation','type definition references missing taxonomy',`type:${type.key}`)}}
   for(const term of terms){if(!taxonomyKeys.has(term.taxonomy))fail('validation','term references missing taxonomy',`term:${term.id}`);if(term.parentId!==null&&!termIds.has(term.parentId))fail('validation','term references missing parent',`term:${term.id}`)}
-  for(const entry of entries){const type=types.find((item)=>item.key===entry.type),status=statuses.find((item)=>item.key===entry.status);if(!type||!typeKeys.has(entry.type))throw new ContentImportError('validation','entry references missing type',`entry:${entry.id}`);if(!status||!statusKeys.has(entry.status))throw new ContentImportError('validation','entry references missing status',`entry:${entry.id}`);const typeVersion=type.versions.find((version)=>version.revision===entry.typeDefinitionRevision),statusVersion=status.versions.find((version)=>version.revision===entry.statusDefinitionRevision);if(!typeVersion)throw new ContentImportError('validation','entry type revision is absent from bundle',`entry:${entry.id}`);if(!statusVersion)throw new ContentImportError('validation','entry status revision is absent from bundle',`entry:${entry.id}`);if(typeVersion.definition.statusKeys!==undefined&&!typeVersion.definition.statusKeys.includes(entry.status))fail('validation','entry status is not allowed by bundled type',`entry:${entry.id}`);if(entry.parentId!==null&&!entryIds.has(entry.parentId))fail('validation','entry references missing parent',`entry:${entry.id}`);for(const id of entry.termIds){const term=termById.get(id);if(!term)fail('validation','entry references missing term',`entry:${entry.id}`);if(!typeVersion.definition.taxonomies.includes(term!.taxonomy))fail('validation','entry term taxonomy is not allowed by pinned type definition',`entry:${entry.id}`)}}
+  for(const entry of entries){const type=types.find((item)=>item.key===entry.type),status=statuses.find((item)=>item.key===entry.status);if(!type||!typeKeys.has(entry.type))throw new ContentImportError('validation','entry references missing type',`entry:${entry.id}`);if(!status||!statusKeys.has(entry.status))throw new ContentImportError('validation','entry references missing status',`entry:${entry.id}`);const typeVersion=type.versions.find((version)=>version.revision===entry.typeDefinitionRevision),statusVersion=status.versions.find((version)=>version.revision===entry.statusDefinitionRevision);if(!typeVersion)throw new ContentImportError('validation','entry type revision is absent from bundle',`entry:${entry.id}`);if(!statusVersion)throw new ContentImportError('validation','entry status revision is absent from bundle',`entry:${entry.id}`);if(typeVersion.definition.statusKeys!==undefined&&!typeVersion.definition.statusKeys.includes(entry.status))fail('validation','entry status is not allowed by bundled type',`entry:${entry.id}`);if(entry.featuredMedia!==null&&!typeVersion.definition.supports.includes('featuredImage'))fail('validation','featured image is not supported by bundled type',`entry:${entry.id}`);if(entry.parentId!==null&&!entryIds.has(entry.parentId))fail('validation','entry references missing parent',`entry:${entry.id}`);for(const id of entry.termIds){const term=termById.get(id);if(!term)fail('validation','entry references missing term',`entry:${entry.id}`);if(!typeVersion.definition.taxonomies.includes(term!.taxonomy))fail('validation','entry term taxonomy is not allowed by pinned type definition',`entry:${entry.id}`)}}
   for(const revision of revisions){const entry=entries.find((item)=>item.id===revision.entryId);if(!entry||!entryIds.has(revision.entryId))throw new ContentImportError('validation','revision references missing entry',`revision:${revision.id}`);if(revision.type!==entry.type)fail('validation','revision type does not match entry',`revision:${revision.id}`);for(const id of revision.termIds)if(!termIds.has(id))fail('validation','revision references missing term',`revision:${revision.id}`)}
   const bundle:ContentExportBundle=Object.freeze({version:1,generatedAt,types:Object.freeze(types.map((item)=>schemaValue(item))),statuses:Object.freeze(statuses.map((item)=>schemaValue(item))),taxonomies:Object.freeze(taxonomies.map((item)=>schemaValue(item))),terms:Object.freeze(terms.map((item)=>schemaValue(item))),entries:Object.freeze(entries.map((item)=>schemaValue(item))),revisions:Object.freeze(revisions.map((item)=>schemaValue(item)))})
   return Object.freeze({bundle,types:Object.freeze(types),statuses:Object.freeze(statuses),taxonomies:Object.freeze(taxonomies),terms:Object.freeze(terms),entries:Object.freeze(entries),revisions:Object.freeze(revisions),manifestHash:await canonicalContentMigrationHash(bundle)})
@@ -213,6 +231,8 @@ export function createDbContentImportJournal():ContentImportJournal{const journa
 
 function bundleLimits(bundle:ContentExportBundle):ContentImportLimits{const bytes=new TextEncoder().encode(JSON.stringify(bundle)).byteLength;return Object.freeze({maxBytes:Math.max(bytes,1),maxDefinitions:Math.max(bundle.types.length+bundle.statuses.length+bundle.taxonomies.length,1),maxEntries:Math.max(bundle.entries.length,bundle.terms.length,1),maxRevisions:Math.max(bundle.revisions.length,1),batchSize:100})}
 function mappingFor(parsed:ParsedBundle):Record<ContentImportMappingKey,string>{const out={} as Record<ContentImportMappingKey,string>;for(const item of parsed.types)out[`type:${item.key}`]=item.key;for(const item of parsed.statuses)out[`status:${item.key}`]=item.key;for(const item of parsed.taxonomies)out[`taxonomy:${item.key}`]=item.key;for(const item of parsed.terms)out[`term:${item.id}`]=item.id;for(const item of parsed.entries)out[`entry:${item.id}`]=item.id;for(const item of parsed.revisions)out[`revision:${item.id}`]=item.id;return out}
+/** A definition can go back to what it was before. Entries belong to the last version of it. */
+function latestVersion(versions:readonly DefinitionVersionRow[],canonicalHash:string):DefinitionVersionRow|undefined{return versions.filter((row)=>row.canonicalHash===canonicalHash).pop()}
 function definitionRevisionMappingKey(kind:'type'|'status',keyValue:string,sourceRevision:number):ContentImportMappingKey{return `${kind}:${keyValue}@${sourceRevision}` as ContentImportMappingKey}
 function mappedDefinitionRevision(mappings:ContentImportMappings,kind:'type'|'status',keyValue:string,sourceRevision:number):number{const raw=mappings[definitionRevisionMappingKey(kind,keyValue,sourceRevision)],revision=Number(raw);if(!Number.isSafeInteger(revision)||revision<1)fail('stale-plan',`missing ${kind} definition revision mapping for ${keyValue}@${sourceRevision}`);return revision}
 function conservativeAuthority(scope:ContentImportScope):readonly ContentImportRequiredAuthority[]{return Object.freeze(scope.typeKeys.map((typeKey)=>Object.freeze({typeKey,branches:ALL_BRANCHES})))}
@@ -246,26 +266,29 @@ const importDefinitionVersionColumns = sql`definition_kind AS kind, definition_k
 
 async function readDestinationCorpusEvidence(tx:ContentDestinationCorpusReader,scope:ContentImportScope,extraTaxonomyKeys:readonly string[]=[]){
   const mappedTypeKeys=scope.typeKeys
-  const typeRows=[...(await execRowsByD1BindChunks<Record<string,unknown>>(tx,mappedTypeKeys,(chunk)=>sql`SELECT ${importCurrentDefinitionColumns} FROM content_type_definitions WHERE key IN (${sqlList(chunk)}) ORDER BY key`))].sort((a,b)=>String(a.key).localeCompare(String(b.key)))
+  const typeRows=[...(await execRowsForList<Record<string,unknown>>(tx,mappedTypeKeys,(list)=>sql`SELECT ${importCurrentDefinitionColumns} FROM content_type_definitions WHERE key IN (${list}) ORDER BY key`))].sort((a,b)=>String(a.key).localeCompare(String(b.key)))
   const types=Object.freeze(typeRows.map(canonicalDefinitionRow))
   const statusRows=await execRows<Record<string,unknown>>(tx,sql`SELECT ${importCurrentDefinitionColumns} FROM content_status_definitions ORDER BY key`)
   const statuses=Object.freeze(statusRows.map(canonicalDefinitionRow))
   const statusKeys=statusRows.map((row)=>String(row.key))
-  const taxonomyKeys=[...new Set([...extraTaxonomyKeys,...typeRows.flatMap((row)=>{try{return normalizeContentTypeDefinition((typeof row.definition==='string'?JSON.parse(row.definition):row.definition) as ContentTypeDefinition).taxonomies}catch{return []}})])].sort()
+  const ownTaxonomyKeys=[...new Set(typeRows.flatMap((row)=>{try{return normalizeContentTypeDefinition((typeof row.definition==='string'?JSON.parse(row.definition):row.definition) as ContentTypeDefinition).taxonomies}catch{return []}}))].sort()
+  const taxonomyKeys=[...new Set([...extraTaxonomyKeys,...ownTaxonomyKeys])].sort()
   const definitionKeys=[...mappedTypeKeys.map((key)=>`type:${key}`),...statusKeys.map((key)=>`status:${key}`)]
-  const versionRows=definitionKeys.length?[...(await execRowsByD1BindChunks<Record<string,unknown>>(tx,definitionKeys,(chunk)=>sql`SELECT ${importDefinitionVersionColumns} FROM content_definition_versions WHERE (definition_kind||':'||definition_key) IN (${sqlList(chunk)}) ORDER BY definition_kind,definition_key,revision`))].sort((a,b)=>`${a.kind}:${a.key}:${String(a.revision).padStart(20,'0')}`.localeCompare(`${b.kind}:${b.key}:${String(b.revision).padStart(20,'0')}`)):[]
+  const versionRows=definitionKeys.length?[...(await execRowsForList<Record<string,unknown>>(tx,definitionKeys,(list)=>sql`SELECT ${importDefinitionVersionColumns} FROM content_definition_versions WHERE (definition_kind||':'||definition_key) IN (${list}) ORDER BY definition_kind,definition_key,revision`))].sort((a,b)=>`${a.kind}:${a.key}:${String(a.revision).padStart(20,'0')}`.localeCompare(`${b.kind}:${b.key}:${String(b.revision).padStart(20,'0')}`)):[]
   const versions=Object.freeze(versionRows.map(canonicalDefinitionVersionRow))
-  const entryRows=[...(await execRowsByD1BindChunks<Record<string,unknown>>(tx,mappedTypeKeys,(chunk)=>sql`SELECT id,slug,type,title,body,status,visibility,published_at AS "publishedAt",author,created_at AS "createdAt",updated_at AS "updatedAt",parent_id AS "parentId",menu_order AS "menuOrder",template_key AS "templateKey",excerpt,featured_media AS "featuredMedia",comment_status AS "commentStatus",ping_status AS "pingStatus",sticky,format,deleted_at AS "deletedAt",last_edited_by AS "lastEditedBy",type_definition_revision AS "typeDefinitionRevision",status_definition_revision AS "statusDefinitionRevision",host_session_id AS "hostSessionId" FROM content_entries WHERE type IN (${sqlList(chunk)}) ORDER BY id`))].sort((a,b)=>String(a.id).localeCompare(String(b.id)))
+  const entryRows=[...(await execRowsForList<Record<string,unknown>>(tx,mappedTypeKeys,(list)=>sql`SELECT id,slug,type,title,body,status,visibility,published_at AS "publishedAt",author,created_at AS "createdAt",updated_at AS "updatedAt",parent_id AS "parentId",menu_order AS "menuOrder",template_key AS "templateKey",excerpt,featured_media AS "featuredMedia",comment_status AS "commentStatus",ping_status AS "pingStatus",sticky,format,deleted_at AS "deletedAt",last_edited_by AS "lastEditedBy",type_definition_revision AS "typeDefinitionRevision",status_definition_revision AS "statusDefinitionRevision",host_session_id AS "hostSessionId" FROM content_entries WHERE type IN (${list}) ORDER BY id`))].sort((a,b)=>String(a.id).localeCompare(String(b.id)))
   const entries=Object.freeze(entryRows.map(canonicalEntryRow))
   const entryIds=entryRows.map((row)=>String(row.id))
-  const assignmentRows=entryIds.length?[...(await execRowsByD1BindChunks<Record<string,unknown>>(tx,entryIds,(chunk)=>sql`SELECT entry_id AS "entryId",term_id AS "termId" FROM content_entry_terms WHERE entry_id IN (${sqlList(chunk)}) ORDER BY entry_id,term_id`))].sort((a,b)=>`${a.entryId}:${a.termId}`.localeCompare(`${b.entryId}:${b.termId}`)):[]
+  const assignmentRows=entryIds.length?[...(await execRowsForList<Record<string,unknown>>(tx,entryIds,(list)=>sql`SELECT entry_id AS "entryId",term_id AS "termId" FROM content_entry_terms WHERE entry_id IN (${list}) ORDER BY entry_id,term_id`))].sort((a,b)=>`${a.entryId}:${a.termId}`.localeCompare(`${b.entryId}:${b.termId}`)):[]
   const assignments=Object.freeze(assignmentRows.map(canonicalAssignmentRow))
-  const termRows=taxonomyKeys.length?[...(await execRowsByD1BindChunks<Record<string,unknown>>(tx,taxonomyKeys,(chunk)=>sql`SELECT id,taxonomy,slug,name,parent_id AS "parentId",depth,created_at AS "createdAt",host_session_id AS "hostSessionId" FROM content_terms WHERE taxonomy IN (${sqlList(chunk)}) ORDER BY taxonomy,depth,id`))].sort((a,b)=>String(a.taxonomy).localeCompare(String(b.taxonomy))||Number(a.depth)-Number(b.depth)||String(a.id).localeCompare(String(b.id))):[]
+  const termRows=taxonomyKeys.length?[...(await execRowsForList<Record<string,unknown>>(tx,taxonomyKeys,(list)=>sql`SELECT id,taxonomy,slug,name,parent_id AS "parentId",depth,created_at AS "createdAt",host_session_id AS "hostSessionId" FROM content_terms WHERE taxonomy IN (${list}) ORDER BY taxonomy,depth,id`))].sort((a,b)=>String(a.taxonomy).localeCompare(String(b.taxonomy))||Number(a.depth)-Number(b.depth)||String(a.id).localeCompare(String(b.id))):[]
   const terms=Object.freeze(termRows.map(canonicalTermRow))
-  const revisionRows=entryIds.length?[...(await execRowsByD1BindChunks<Record<string,unknown>>(tx,entryIds,(chunk)=>sql`SELECT id,entry_id AS "entryId",title,body,slug,type,term_ids AS "termIds",snapshot,editor,created_at AS "createdAt",host_session_id AS "hostSessionId" FROM content_revisions WHERE entry_id IN (${sqlList(chunk)}) ORDER BY entry_id,id`))].sort((a,b)=>String(a.entryId).localeCompare(String(b.entryId))||String(a.id).localeCompare(String(b.id))):[]
+  const revisionRows=entryIds.length?[...(await execRowsForList<Record<string,unknown>>(tx,entryIds,(list)=>sql`SELECT id,entry_id AS "entryId",title,body,slug,type,term_ids AS "termIds",snapshot,editor,created_at AS "createdAt",host_session_id AS "hostSessionId" FROM content_revisions WHERE entry_id IN (${list}) ORDER BY entry_id,id`))].sort((a,b)=>String(a.entryId).localeCompare(String(b.entryId))||String(a.id).localeCompare(String(b.id))):[]
   const revisions=Object.freeze(revisionRows.map(canonicalRevisionRow))
   const snapshot: ContentDestinationCorpusSnapshot = Object.freeze({scope,mappedTypeKeys:Object.freeze([...mappedTypeKeys]),statusKeys:Object.freeze(statusKeys),taxonomyKeys:Object.freeze(taxonomyKeys),types,statuses,versions,entries,assignments,terms,revisions})
-  return { snapshot, typeRows, statusRows, versionRows }
+  // The version of the destination covers the taxonomies of its own types, not the extra ones that an import brings.
+  const own: ContentDestinationCorpusSnapshot = Object.freeze({...snapshot,taxonomyKeys:Object.freeze(ownTaxonomyKeys),terms:projectTermsToTaxonomies(terms,ownTaxonomyKeys)})
+  return { snapshot, own, typeRows, statusRows, versionRows, entryRows, termRows }
 }
 
 async function readDestinationCorpus(tx:ContentDestinationCorpusReader,scope:ContentImportScope,extraTaxonomyKeys:readonly string[]=[]):Promise<ContentDestinationCorpusSnapshot>{
@@ -285,15 +308,12 @@ async function assertPlanHash(plan:ContentImportPlan):Promise<void>{const {planH
 /** What an import changes that content outside its scope uses too. */
 async function readSharedUse(
   tx: ContentImportReadDb,
-  { definitions, statuses, types }: { definitions: boolean; statuses: readonly string[]; types: readonly string[] },
+  { definitions, statuses }: { definitions: boolean; statuses: readonly string[] },
 ) {
   const definitionRows = definitions || statuses.length > 0
     ? await execRows<{ key: string; definition: unknown }>(tx, sql`SELECT key,definition FROM content_type_definitions ORDER BY key`)
     : []
-  const entries = [
-    ...(statuses.length > 0 ? await execRowsByD1BindChunks<{ id: string; type: string; status: string }>(tx, statuses, (chunk) => sql`SELECT id,type,status FROM content_entries WHERE status IN (${sqlList(chunk)})`) : []),
-    ...(types.length > 0 ? await execRowsByD1BindChunks<{ id: string; type: string; status: string }>(tx, types, (chunk) => sql`SELECT id,type,status FROM content_entries WHERE type IN (${sqlList(chunk)})`) : []),
-  ]
+  const entries = statuses.length > 0 ? await execRowsForList<{ id: string; type: string; status: string }>(tx, statuses, (list)=>sql`SELECT id,type,status FROM content_entries WHERE status IN (${list})`) : []
   const storedTypes = definitionRows.map((row) => {
     try {
       return normalizeContentTypeDefinition((typeof row.definition === 'string' ? JSON.parse(row.definition) : row.definition) as ContentTypeDefinition)
@@ -320,15 +340,14 @@ async function derivePlan(tx:ContentImportReadDb,authorization:ContentImportAuth
   const conflicts:ContentOperationError[]=[]
   const branches=new Map(scope.typeKeys.map((typeKey)=>[typeKey,new Set<ContentImportCapabilityBranch>()]))
   const typeKeys=parsed.types.map((item)=>item.key),statusKeys=parsed.statuses.map((item)=>item.key),taxonomyKeys=parsed.taxonomies.map((item)=>item.key)
-  const currentTypes=typeKeys.length?[...(await execRowsByD1BindChunks<DefinitionCurrentRow>(tx,typeKeys,(chunk)=>sql`SELECT key,origin,version,active,current_revision AS "currentRevision",canonical_hash AS "canonicalHash",definition FROM content_type_definitions WHERE key IN (${sqlList(chunk)})`))]:[]
-  const currentStatuses=statusKeys.length?[...(await execRowsByD1BindChunks<DefinitionCurrentRow>(tx,statusKeys,(chunk)=>sql`SELECT key,origin,version,active,current_revision AS "currentRevision",canonical_hash AS "canonicalHash",definition FROM content_status_definitions WHERE key IN (${sqlList(chunk)})`))]:[]
-  const definitionKeys=[...typeKeys.map((key)=>`type:${key}`),...statusKeys.map((key)=>`status:${key}`)]
-  const currentVersions=definitionKeys.length?[...(await execRowsByD1BindChunks<DefinitionVersionRow>(tx,definitionKeys,(chunk)=>sql`SELECT definition_kind AS kind,definition_key AS key,revision,canonical_hash AS "canonicalHash" FROM content_definition_versions WHERE (definition_kind||':'||definition_key) IN (${sqlList(chunk)}) ORDER BY definition_kind,definition_key,revision`))].sort((a,b)=>a.kind.localeCompare(b.kind)||a.key.localeCompare(b.key)||Number(a.revision)-Number(b.revision)):[]
+  const corpus=await readDestinationCorpusEvidence(tx,scope,taxonomyKeys)
+  const currentTypes=(corpus.typeRows as DefinitionCurrentRow[]).filter((row)=>typeKeys.includes(row.key)),currentStatuses=(corpus.statusRows as readonly DefinitionCurrentRow[]).filter((row)=>statusKeys.includes(row.key))
+  const currentVersions=corpus.versionRows as DefinitionVersionRow[]
   const currentTypeByKey=new Map(currentTypes.map((row)=>[row.key,row])),currentStatusByKey=new Map(currentStatuses.map((row)=>[row.key,row]))
   for(const item of parsed.types){
     const current=currentTypeByKey.get(item.key),destVersions=currentVersions.filter((row)=>row.kind==='type'&&row.key===item.key),maxRevision=Math.max(0,...destVersions.map((row)=>Number(row.revision)));let allocated=0
     addBranch(branches,item.key,'manageType')
-    for(const version of item.versions){const match=destVersions.find((row)=>row.canonicalHash===version.canonicalHash);mappings[definitionRevisionMappingKey('type',item.key,version.revision)]=String(match?Number(match.revision):maxRevision+(++allocated))}
+    for(const version of item.versions){const match=latestVersion(destVersions,version.canonicalHash);mappings[definitionRevisionMappingKey('type',item.key,version.revision)]=String(match?Number(match.revision):maxRevision+(++allocated))}
     if(current){
       const differs=current.canonicalHash!==item.canonicalHash||boolValue(current.active)!==item.active
       if(input.conflictPolicy==='reject')conflicts.push(conflict('type-conflict',`type ${item.key} already exists`,`type:${item.key}`))
@@ -340,7 +359,7 @@ async function derivePlan(tx:ContentImportReadDb,authorization:ContentImportAuth
   for(const item of parsed.statuses){
     for(const typeKey of scope.typeKeys)addBranch(branches,typeKey,'manageType')
     const current=currentStatusByKey.get(item.key),destVersions=currentVersions.filter((row)=>row.kind==='status'&&row.key===item.key),maxRevision=Math.max(0,...destVersions.map((row)=>Number(row.revision)));let allocated=0
-    for(const version of item.versions){const match=destVersions.find((row)=>row.canonicalHash===version.canonicalHash);mappings[definitionRevisionMappingKey('status',item.key,version.revision)]=String(match?Number(match.revision):maxRevision+(++allocated))}
+    for(const version of item.versions){const match=latestVersion(destVersions,version.canonicalHash);mappings[definitionRevisionMappingKey('status',item.key,version.revision)]=String(match?Number(match.revision):maxRevision+(++allocated))}
     if(current){
       const differs=current.canonicalHash!==item.canonicalHash||boolValue(current.active)!==item.active
       if(input.conflictPolicy==='reject')conflicts.push(conflict('status-conflict',`status ${item.key} already exists`,`status:${item.key}`))
@@ -351,17 +370,17 @@ async function derivePlan(tx:ContentImportReadDb,authorization:ContentImportAuth
   }
   const replaced=(kind:'type'|'status',items:readonly (TypeItem|StatusItem)[],currentByKey:ReadonlyMap<string,DefinitionCurrentRow>)=>input.conflictPolicy!=='mappedReplacement'?[]:items.filter((item)=>{const current=currentByKey.get(item.key);return current!==undefined&&current.origin!=='code'&&(current.canonicalHash!==item.canonicalHash||(kind==='status'&&boolValue(current.active)!==item.active))})
   const changedStatuses=replaced('status',parsed.statuses,currentStatusByKey),changedTypes=replaced('type',parsed.types,currentTypeByKey)
-  const shared=await readSharedUse(tx,{definitions:taxonomyKeys.length>0,statuses:changedStatuses.map((item)=>item.key),types:changedTypes.map((item)=>item.key)})
+  const shared=await readSharedUse(tx,{definitions:taxonomyKeys.length>0,statuses:changedStatuses.map((item)=>item.key)})
   const askFor=(typeKey:string,...items:ContentImportCapabilityBranch[])=>{branches.set(typeKey,new Set([...(branches.get(typeKey)??[]),...items]))}
   for(const {key:statusKey} of changedStatuses){
     for(const type of shared.storedTypes)if(type.statusKeys?.includes(statusKey))askFor(type.key,'manageType','migrateAll')
     for(const entry of shared.entries)if(entry.status===statusKey)askFor(entry.type,'manageType','migrateAll')
   }
 
-  const existingTerms=taxonomyKeys.length?[...(await execRowsByD1BindChunks<TermConflictRow>(tx,taxonomyKeys,(chunk)=>sql`SELECT id,taxonomy,slug,name,parent_id AS "parentId",depth FROM content_terms WHERE taxonomy IN (${sqlList(chunk)}) ORDER BY depth,id`))]:[]
+  const existingTerms=(corpus.termRows as TermConflictRow[]).filter((row)=>taxonomyKeys.includes(row.taxonomy))
   const termById=new Map(existingTerms.map((row)=>[row.id,row]))
   // A term keeps its id when it moves to another taxonomy, so the ids are looked up everywhere.
-  const newTermIds=parsed.terms.map((item)=>item.id).filter((id)=>!termById.has(id)),movedTerms=newTermIds.length?new Set((await execRowsByD1BindChunks<{id:string}>(tx,newTermIds,(chunk)=>sql`SELECT id FROM content_terms WHERE id IN (${sqlList(chunk)})`)).map((row)=>row.id)):new Set<string>()
+  const newTermIds=parsed.terms.map((item)=>item.id).filter((id)=>!termById.has(id)),movedTerms=newTermIds.length?new Set((await execRowsForList<{id:string}>(tx,newTermIds,(list)=>sql`SELECT id FROM content_terms WHERE id IN (${list})`)).map((row)=>row.id)):new Set<string>()
   const inScope=[...parsed.types.flatMap((item)=>[item.definition,...item.versions.map((version)=>version.definition)]),...shared.storedTypes.filter((type)=>scope.typeKeys.includes(type.key))]
   for(const taxonomy of new Set(parsed.terms.map((item)=>item.taxonomy)))if(!inScope.some((type)=>type.taxonomies.includes(taxonomy)))fail('validation','no content type of this import uses this taxonomy',`taxonomy:${taxonomy}`)
   const termByPath=new Map(existingTerms.map((row)=>[`${row.taxonomy}:${row.parentId??''}:${row.slug}`,row]))
@@ -378,9 +397,9 @@ async function derivePlan(tx:ContentImportReadDb,authorization:ContentImportAuth
   }
   if(parsed.terms.length){const used=new Set(parsed.terms.map((item)=>item.taxonomy));for(const type of inScope)if(type.taxonomies.some((taxonomy)=>used.has(taxonomy)))askFor(type.key,'manageTerms')}
 
-  const existingEntries=typeKeys.length?[...(await execRowsByD1BindChunks<EntryConflictRow>(tx,typeKeys,(chunk)=>sql`SELECT id,type,slug,author,status,visibility FROM content_entries WHERE type IN (${sqlList(chunk)})`))]:[]
+  const existingEntries=[...corpus.entryRows as EntryConflictRow[]]
   const listedIds=new Set(existingEntries.map((row)=>row.id)),newEntryIds=parsed.entries.map((item)=>item.id).filter((id)=>!listedIds.has(id))
-  if(newEntryIds.length)existingEntries.push(...await execRowsByD1BindChunks<EntryConflictRow>(tx,newEntryIds,(chunk)=>sql`SELECT id,type,slug,author,status,visibility FROM content_entries WHERE id IN (${sqlList(chunk)})`))
+  if(newEntryIds.length)existingEntries.push(...await execRowsForList<EntryConflictRow>(tx,newEntryIds,(list)=>sql`SELECT id,type,slug,author,status,visibility FROM content_entries WHERE id IN (${list})`))
   const entryById=new Map(existingEntries.map((row)=>[row.id,row])),entryByPath=new Map(existingEntries.map((row)=>[`${row.type}:${row.slug}`,row]))
   const statusPublished=new Map<string,boolean>()
   for(const row of currentStatuses){try{statusPublished.set(row.key,normalizeContentStatusDefinition((typeof row.definition==='string'?JSON.parse(row.definition):row.definition) as ContentStatusDefinition).published)}catch{fail('integrity','destination status definition is malformed')}}
@@ -397,23 +416,23 @@ async function derivePlan(tx:ContentImportReadDb,authorization:ContentImportAuth
   // Entries are bound to one version of their type and status. A new version leaves every entry behind that the import does not write.
   const rewritten=new Set(parsed.entries.map((item)=>mappings[`entry:${item.id}`]??item.id)),leftBehind=(entries:readonly {id:string}[])=>new Set(entries.filter((entry)=>!rewritten.has(entry.id)).map((entry)=>entry.id)).size
   for(const item of changedStatuses){const count=currentStatusByKey.get(item.key)!.canonicalHash===item.canonicalHash?0:leftBehind(shared.entries.filter((entry)=>entry.status===item.key));if(count)conflicts.push(conflict('status-in-use',`status ${item.key} would change for ${count} entries that are not part of this import`,`status:${item.key}`))}
-  for(const item of changedTypes){const count=leftBehind(shared.entries.filter((entry)=>entry.type===item.key));if(count)conflicts.push(conflict('type-in-use',`type ${item.key} would change for ${count} entries that are not part of this import`,`type:${item.key}`))}
+  for(const item of changedTypes){const count=leftBehind(existingEntries.filter((entry)=>entry.type===item.key));if(count)conflicts.push(conflict('type-in-use',`type ${item.key} would change for ${count} entries that are not part of this import`,`type:${item.key}`))}
 
-  const existingRevisions=parsed.revisions.length?await execRowsByD1BindChunks<RevisionConflictRow>(tx,parsed.revisions.map((item)=>item.id),(chunk)=>sql`SELECT id,entry_id AS "entryId" FROM content_revisions WHERE id IN (${sqlList(chunk)})`):[]
+  const existingRevisions=parsed.revisions.length?await execRowsForList<RevisionConflictRow>(tx,parsed.revisions.map((item)=>item.id),(list)=>sql`SELECT id,entry_id AS "entryId" FROM content_revisions WHERE id IN (${list})`):[]
   const revisionIds=new Set(existingRevisions.map((row)=>row.id))
   for(const item of parsed.revisions){
     if(revisionIds.has(item.id)){if(input.conflictPolicy==='reject')conflicts.push(conflict('revision-conflict',`revision ${item.id} already exists`,`revision:${item.id}`));else if(input.conflictPolicy==='mappedReplacement')mappings[`revision:${item.id}`]=await deterministicUuid('revision',item.id,parsed.manifestHash)}
     if(input.conflictPolicy==='preserve'&&entryConflictSources.has(item.entryId))continue
   }
   const frozenMappings=Object.freeze({...mappings}) as ContentImportMappings
-  const corpus=await readDestinationCorpus(tx,scope),destination=await hashDestinationCorpus(corpus)
+  const destination=await hashDestinationCorpus(corpus.own)
   const requiredAuthority=stableAuthority([...branches].map(([typeKey,set])=>({typeKey,branches:[...set]})))
   const policy=await assertImportAuthorized(tx,authorization,principal,'plan',{scope,requiredAuthority})
   if(policy!==firstPolicy)fail('authorization','import scope is unavailable')
   const protectedEntries=parsed.entries.filter((item)=>item.passwordProtected).length
   const counts=Object.freeze({types:parsed.types.length,statuses:parsed.statuses.length,taxonomies:parsed.taxonomies.length,terms:parsed.terms.length,entries:parsed.entries.length,revisions:parsed.revisions.length,...(protectedEntries?{locked:protectedEntries}:{})})
   const rest:Omit<ContentImportPlan,'planHash'>={manifestHash:parsed.manifestHash,destinationCorpusVersion:destination,authorizationPolicyVersion:policy,scope,conflictPolicy:input.conflictPolicy,requiredAuthority,counts,mappings:frozenMappings,conflicts:Object.freeze(conflicts),estimatedBytes:bytes.byteLength}
-  return {plan:Object.freeze({planHash:await canonicalContentMigrationHash(planMaterial(rest)),...rest}),corpus}
+  return {plan:Object.freeze({planHash:await canonicalContentMigrationHash(planMaterial(rest)),...rest}),corpus:corpus.own}
 }
 
 /** Plan a native D1 import after enforcing its single-statement scope ceiling before authorization or reads. */
@@ -594,13 +613,31 @@ async function mappedStatusItem(item:StatusItem,mappings:ContentImportMappings):
 
 
 export interface ContentImportDependencies {
-  /** Cleans the HTML of entries and their versions, as it does for createContentEntry. */
+  /** Cleans the HTML of entries and their versions, as it does for createContentEntry. Without it, a body with HTML is refused. */
   readonly sanitize: Sanitize
+  /** `validateMediaRef` checks the picture of each imported entry, as it does for createContentEntry. Required when an entry has one. */
+  readonly capabilities?: ContentCapabilityAdapters
 }
-function requireSanitizer(deps: ContentImportDependencies): Sanitize {
-  if (typeof (deps as Partial<ContentImportDependencies> | undefined)?.sanitize !== 'function') fail('validation', 'an HTML sanitizer is required', 'sanitize')
+/** An entry that is kept is not written, so its picture is not checked. */
+async function assertPictureAllowed(mutation: ContentSchemaValue, deps: ContentImportDependencies | undefined, principal: ContentPrincipal): Promise<void> {
+  const { kind, action, destId, after } = plain(mutation, 'mutation')
+  if (kind !== 'entry' || action === 'preserve') return
+  const ref = plain(after, 'mutation.after').featuredMedia as ContentMediaRef | null
+  if (ref === null) return
+  if (!deps?.capabilities?.validateMediaRef) throw new ContentImportError('validation', 'a check for featured images is required', 'capabilities.validateMediaRef')
+  try {
+    await deps.capabilities.validateMediaRef(ref, principal)
+  } catch (error) {
+    throw Object.assign(new ContentImportError('validation', 'the featured image is not allowed', `entry:${String(destId)}`), { cause: error })
+  }
+}
+function sanitizerOf(deps: ContentImportDependencies | undefined): Sanitize {
+  const sanitize: Sanitize | undefined = deps?.sanitize
+  // Text without a single tag is safe as it is.
+  if (sanitize === undefined) return (text) => text.includes('<') ? fail('validation', 'an HTML sanitizer is required to import a body that has HTML', 'sanitize') : text
+  if (typeof sanitize !== 'function') fail('validation', 'an HTML sanitizer must be a function', 'sanitize')
   return (html) => {
-    const clean = deps.sanitize(html)
+    const clean = sanitize(html)
     return typeof clean === 'string' ? clean : fail('integrity', 'the HTML sanitizer must return a string', 'sanitize')
   }
 }
@@ -645,8 +682,8 @@ async function stageMutation(tx:ContentImportReadDb,session:ContentImportSession
 
 function stagedBatchFromValue(value:ContentSchemaValue):StagedBatch{const objectValue=plain(value,'stagedBatch'),rawSection=objectValue.section;if(rawSection!=='type'&&rawSection!=='status'&&rawSection!=='taxonomy'&&rawSection!=='term'&&rawSection!=='entry'&&rawSection!=='revision')throw new ContentImportError('integrity','staged batch section is invalid');const section:ContentImportSection=rawSection,offset=Number(objectValue.offset),rawMutations=objectValue.mutations;if(!Number.isSafeInteger(offset)||offset<0)fail('integrity','staged batch offset is invalid');if(!Array.isArray(rawMutations))throw new ContentImportError('integrity','staged batch mutations are invalid');return Object.freeze({section,offset,mutations:Object.freeze(rawMutations.map((item:unknown,index:number)=>schemaValue(item,`stagedBatch.mutations.${index}`)))})}
 
-export async function resumeContentImport(tx:ContentTransaction,journal:ContentImportJournal,authorization:ContentImportAuthorization,principal:ContentPrincipal,bundle:ContentExportBundle,sessionIdInput:string,command:ContentImportCommand,deps:ContentImportDependencies):Promise<ContentImportSession>{
-  const sanitize=requireSanitizer(deps)
+export async function resumeContentImport(tx:ContentTransaction,journal:ContentImportJournal,authorization:ContentImportAuthorization,principal:ContentPrincipal,bundle:ContentExportBundle,sessionIdInput:string,command:ContentImportCommand,deps?:ContentImportDependencies):Promise<ContentImportSession>{
+  const sanitize=sanitizerOf(deps)
   assertActiveContentTransaction(tx);const sessionId=boundedString(sessionIdInput,'sessionId',128),parsed=await parsedBundleObject(bundle);if(parsed.manifestHash!==command.expectedManifestHash)fail('stale-plan','bundle manifest differs from command');const commandHash=await canonicalCommandHash('resume',sessionId,principal,{command,bundleManifestHash:parsed.manifestHash}),claim=await journal.claimCommand(tx,sessionId,principal,'resume',command,commandHash,authorization)
   if(claim.kind==='conflict')throw new ContentImportError('conflict','operation id was already used for another import command');if(claim.kind==='replay')return claim.session
   const session=claim.session;if(!session)throw new ContentImportError('integrity','resume claim did not return session');if(session.state!=='validated'&&session.state!=='applying')fail('stale-journal','import is not resumable');if(session.nextSection===null)throw new ContentImportError('stale-journal','import is already staged');if(parsed.manifestHash!==session.manifestHash)fail('stale-plan','bundle manifest differs from session')
@@ -654,6 +691,7 @@ export async function resumeContentImport(tx:ContentTransaction,journal:ContentI
   if(await destinationCorpusVersion(tx,session.scope)!==session.destinationCorpusVersion)fail('stale-plan','destination corpus changed after planning')
   const section=session.nextSection,offset=session.nextOffset,batchSize=bundleLimits(bundle).batchSize,items=sectionItems(parsed,section),slice=items.slice(offset,offset+batchSize),mutations:ContentSchemaValue[]=[]
   for(const item of slice)mutations.push(await stageMutation(tx,session,section,item,sanitize))
+  for(const mutation of mutations)await assertPictureAllowed(mutation,deps,principal)
   const next=nextCoordinate(parsed,section,offset+slice.length,batchSize),result:ContentImportSession=Object.freeze({...session,state:next.section===null?'staged':'applying',appliedBatches:session.appliedBatches+1,nextSection:next.section,nextOffset:next.offset})
   const batch:StagedBatch=Object.freeze({section,offset,mutations:Object.freeze(mutations)});await journal.recordBatch(sessionId,session.appliedBatches,schemaValue(batch),tx);await journal.completeCommand(tx,sessionId,'resume',command,commandHash,result);return result
 }
@@ -666,9 +704,9 @@ export async function prepareResumeContentImportD1(
   bundle:ContentExportBundle,
   sessionIdInput:string,
   command:ContentImportCommand,
-  deps:ContentImportDependencies,
+  deps?:ContentImportDependencies,
 ):Promise<D1PreparedContribution<ContentImportSession>>{
-  const sanitize=requireSanitizer(deps)
+  const sanitize=sanitizerOf(deps)
   assertD1Scope(command.scope)
   const sessionId=boundedString(sessionIdInput,'sessionId',128),operationId=boundedString(command.operationId,'operationId',256),parsed=await parsedBundleObject(bundle)
   if(parsed.manifestHash!==command.expectedManifestHash)fail('stale-plan','bundle manifest differs from command')
@@ -699,6 +737,7 @@ export async function prepareResumeContentImportD1(
   const section=session.nextSection;if(section===null)throw new ContentImportError('stale-journal','import is already staged');const offset=session.nextOffset,items=sectionItems(parsed,section),slice=items.slice(offset,offset+bundleLimits(bundle).batchSize),mutations:ContentSchemaValue[]=[]
   const definitionBeforeImage = section === 'type' || section === 'status' ? capturedDefinitionBeforeImages(corpus) : undefined
   for(const item of slice)mutations.push(await stageMutation(db,session,section,item,sanitize,definitionBeforeImage))
+  for(const mutation of mutations)await assertPictureAllowed(mutation,deps,principal)
   const staged:StagedBatch=Object.freeze({section,offset,mutations:Object.freeze(mutations)}),ordinal=session.appliedBatches,next=nextCoordinate(parsed,section,offset+slice.length,bundleLimits(bundle).batchSize)
   const result:ContentImportSession=Object.freeze({...session,state:next.section===null?'staged':'applying',appliedBatches:ordinal+1,journalVersion:String(Number(session.journalVersion)+1),nextSection:next.section,nextOffset:next.offset})
   const nextPayload=JSON.stringify(schemaValue({...payload,preflightDestinationCorpusSnapshot:destinationSnapshot,session:result,batches:[...batches,{batch:ordinal,beforeImage:schemaValue(staged)}]})),pendingPayload=JSON.stringify(schemaValue({kind:'resume',commandHash,principalScope:scope})),committedPayload=JSON.stringify(schemaValue({kind:'resume',commandHash,principalScope:scope,session:result})),now=new Date().toISOString()
@@ -954,7 +993,7 @@ export async function preparePublishContentImportD1(db:ContentImportD1Preparatio
   if(receipt&&receiptEvidence){if(receipt.kind!=='publish'||receipt.commandHash!==commandHash||receipt.principalScope!==scope||receipt.session.id!==sessionId)fail('conflict','operation id was already used for another import command');const persisted=required(journal,'integrity','committed publish receipt has no import journal');const result=sessionFromRow(persisted);if(JSON.stringify(result)!==JSON.stringify(receipt.session))fail('integrity','committed publish receipt and import journal differ');const guard=prepareExactReplayGuard(db,operationId,'publish',receiptEvidence,persisted,result);return Object.freeze({items:Object.freeze([guard]) as readonly [typeof guard],result})}
   const row=required(journal,'authorization','import session is unavailable');const session=sessionFromRow(row)
   if(!sameScope(session.scope,authInput.scope)||!sameAuthority(session.requiredAuthority,authInput.requiredAuthority)||session.authorizationPolicyVersion!==policy)fail('authorization','import session is unavailable');if(session.planHash!==command.expectedPlanHash||session.manifestHash!==command.expectedManifestHash)fail('stale-plan','command plan evidence differs from session');if(session.journalVersion!==command.expectedJournalVersion||session.nextSection!==command.expectedSection||session.nextOffset!==command.expectedOffset||session.state!=='staged'||session.nextSection!==null||session.nextOffset!==0)fail('stale-journal','import is not staged for publication')
-  const ledger=d1Ledger(row,session),counts=affectedCounts(ledger),extra=ledger.flatMap(({staged})=>staged.mutations.flatMap((raw)=>{const mutation=parseMutation(raw);return mutation.kind==='type'?normalizeContentTypeDefinition(mutationAfter(mutation.record).definition as ContentTypeDefinition).taxonomies:[]})),snapshot=await readDestinationCorpus(db,session.scope,extra),currentTaxonomyKeys=Object.freeze([...new Set(snapshot.types.flatMap((value)=>normalizeContentTypeDefinition(plain(value,'type').definition as ContentTypeDefinition).taxonomies))].sort()),currentSnapshot=Object.freeze({...snapshot,taxonomyKeys:currentTaxonomyKeys,terms:projectTermsToTaxonomies(snapshot.terms,currentTaxonomyKeys)});if(await hashDestinationCorpus(currentSnapshot)!==session.destinationCorpusVersion)fail('stale-plan','destination corpus changed after staging');const predictedSnapshot=predictPostPublishSnapshot(snapshot,ledger,session),predicted=await hashDestinationCorpus(predictedSnapshot),result:ContentImportSession=Object.freeze({...session,state:'published',publishedCorpusVersion:predicted,journalVersion:String(Number(session.journalVersion)+1),nextSection:null,nextOffset:0})
+  const ledger=d1Ledger(row,session),counts=affectedCounts(ledger),extra=ledger.flatMap(({staged})=>staged.mutations.flatMap((raw)=>{const mutation=parseMutation(raw);return mutation.kind==='type'?normalizeContentTypeDefinition(mutationAfter(mutation.record).definition as ContentTypeDefinition).taxonomies:[]})),{snapshot,own}=await readDestinationCorpusEvidence(db,session.scope,extra);if(await hashDestinationCorpus(own)!==session.destinationCorpusVersion)fail('stale-plan','destination corpus changed after staging');const predictedSnapshot=predictPostPublishSnapshot(snapshot,ledger,session),predicted=await hashDestinationCorpus(predictedSnapshot),result:ContentImportSession=Object.freeze({...session,state:'published',publishedCorpusVersion:predicted,journalVersion:String(Number(session.journalVersion)+1),nextSection:null,nextOffset:0})
   const payload=rowJson(row.payload),storedPayload=JSON.stringify(schemaValue(payload)),nextPayload=JSON.stringify(schemaValue({...payload,session:result})),committedPayload=JSON.stringify(schemaValue({kind:'publish',commandHash,principalScope:scope,session:result})),now=new Date().toISOString()
   const mutationStatements=ledger.reduce<number>((count,{staged})=>count+staged.mutations.reduce<number>((sum,mutation)=>sum+publishMutationStatementCount(mutation,predictedSnapshot),0),0)
   assertD1CorpusCountGuardBindBudget(snapshot)
@@ -974,6 +1013,7 @@ export async function publishContentImport(tx:ContentTransaction,journal:Content
   assertActiveContentTransaction(tx);const sessionId=boundedString(sessionIdInput,'sessionId',128),commandHash=await canonicalCommandHash('publish',sessionId,principal,command),claim=await journal.claimCommand(tx,sessionId,principal,'publish',command,commandHash,authorization)
   if(claim.kind==='conflict')throw new ContentImportError('conflict','operation id was already used for another import command');if(claim.kind==='replay')return claim.session
   const session=claim.session;if(!session)throw new ContentImportError('integrity','publish claim did not return session');if(session.state!=='staged'||session.nextSection!==null||session.nextOffset!==0)fail('stale-journal','import is not staged for publication')
+  await lockContentDefinitions(tx,'type');await lockContentDefinitions(tx,'status')
   if(await destinationCorpusVersion(tx,session.scope)!==session.destinationCorpusVersion)fail('stale-plan','destination corpus changed after staging')
   const ledger=await readValidatedLedger(tx,journal,session),counts=affectedCounts(ledger),predictedPublishedCorpus=await predictPublishedContentImportCorpus(tx,session)
   for(const {staged} of ledger)for(const mutation of staged.mutations)await applyStagedMutation(tx,session,mutation)

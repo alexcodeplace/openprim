@@ -43,7 +43,7 @@ export const initialState: CheckoutState = {
 export type CheckoutAction =
   | { type: 'SUBMIT_START'; cartVersion?: string | number }
   | { type: 'AWAIT_PAYMENT'; orderId: string; clientSecret: string }
-  | { type: 'SETTLING'; orderId: string; submitted?: boolean; unclear?: boolean }
+  | { type: 'SETTLING'; orderId: string; submitted?: boolean; unclear?: boolean; mintCartVersion?: string | number }
   | { type: 'STALE'; stale: StaleSplit }
   | { type: 'CART_CHANGED' }
   | { type: 'CONFIRMING' }
@@ -102,12 +102,14 @@ export function checkoutReducer(state: CheckoutState, action: CheckoutAction): C
         clientSecret: null,
         submitted: action.submitted ?? state.submitted,
         unclear: action.unclear ?? state.unclear,
+        mintCartVersion: action.mintCartVersion ?? state.mintCartVersion,
       }
     case 'STALE':
       return { ...state, phase: 'stale', stale: action.stale, clientSecret: null, orderId: null }
     case 'CART_CHANGED':
       return { ...initialState, phase: 'cart_changed' }
     case 'CONFIRMING':
+      if (!state.clientSecret || (state.phase !== 'awaiting_payment' && state.phase !== 'failed')) return state
       return { ...state, phase: 'confirming', unclear: true, error: null }
     case 'NOT_PAID':
       if (state.phase !== 'confirming' || state.orderId !== action.orderId) return state

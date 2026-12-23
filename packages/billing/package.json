@@ -71,9 +71,9 @@
       "default": "./dist/paypal/saved.js"
     },
     "./saved/stripe": {
-      "types": "./dist/stripe-saved.d.ts",
-      "import": "./dist/stripe-saved.js",
-      "default": "./dist/stripe-saved.js"
+      "types": "./dist/saved/stripe.d.ts",
+      "import": "./dist/saved/stripe.js",
+      "default": "./dist/saved/stripe.js"
     },
     "./stripe": {
       "types": "./dist/stripe.d.ts",
@@ -110,14 +110,10 @@
     "@openprim/util": "workspace:^"
   },
   "peerDependencies": {
-    "@openprim/ledger": "workspace:^",
     "drizzle-orm": "catalog:",
     "stripe": "^22.1.1"
   },
   "peerDependenciesMeta": {
-    "@openprim/ledger": {
-      "optional": true
-    },
     "drizzle-orm": {
       "optional": true
     },

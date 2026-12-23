@@ -11,8 +11,8 @@ import {
   type Sanitize,
   type TermRef,
 } from './model.js'
-import { contentEntries, contentEntryTerms, contentStatusDefinitions, contentTerms, type ContentSchema } from './schema.js'
-import { isTrue, READ_COLS, toEntry } from './store.js'
+import { contentEntries, contentEntryTerms, contentStatusDefinitions, contentTerms, contentTypeDefinitions, type ContentSchema } from './schema.js'
+import { isTrue, readCols, toEntry } from './store.js'
 
 // the migrate subpath is self-contained: a consumer types `importContent`'s `opts` from here alone —
 // `actor` (authz) and `sanitize` (model) are both re-exported so the seam is callable from types only (agent-legibility).
@@ -152,6 +152,19 @@ function readId(value: unknown, field: string): string | null {
   return value.toLowerCase()
 }
 
+/** A column that an older archive may not have. */
+function readOptional<T, F>(value: T | null | undefined, field: string, fallback: F, fits: (value: unknown) => boolean): T | F {
+  if (value === undefined || value === null) return fallback
+  if (!fits(value)) throw new ArchiveConflict(`${field} — has a value that does not fit`)
+  return value
+}
+const isString = (value: unknown) => typeof value === 'string'
+// D1 archives of earlier versions have 0 and 1.
+const isBoolean = (value: unknown) => typeof value === 'boolean' || value === 0 || value === 1
+const isOpenOrClosed = (value: unknown) => value === 'open' || value === 'closed'
+const isInt32 = (value: unknown) => typeof value === 'number' && (value | 0) === value
+const isMediaRef = (value: unknown) => typeof value === 'object' && value !== null && isString((value as { id?: unknown }).id)
+
 function prepareEntry(entry: ContentArchiveEntry, ref: string, statuses: ReadonlySet<string>, sanitize: Sanitize, terms: Map<string, TermRef>): PreparedEntry {
   // An absent id is allowed: the entry is new. A present one must be a real UUID before it lands in the uuid PK.
   const id = readId(entry.id, 'id')
@@ -194,18 +207,18 @@ function prepareEntry(entry: ContentArchiveEntry, ref: string, statuses: Readonl
       createdAt: readDate(entry.createdAt, 'createdAt') ?? new Date(),
       updatedAt,
       parentId: readId(entry.parentId, 'parentId'),
-      menuOrder: entry.menuOrder ?? 0,
-      templateKey: entry.templateKey ?? null,
-      excerpt: entry.excerpt ?? '',
-      featuredMedia: entry.featuredMedia ?? null,
-      commentStatus: entry.commentStatus ?? 'open',
-      pingStatus: entry.pingStatus ?? 'open',
-      sticky: entry.sticky ?? false,
-      format: entry.format ?? null,
+      menuOrder: readOptional(entry.menuOrder, 'menuOrder', 0, isInt32),
+      templateKey: readOptional(entry.templateKey, 'templateKey', null, isString),
+      excerpt: readOptional(entry.excerpt, 'excerpt', '', isString),
+      featuredMedia: readOptional(entry.featuredMedia, 'featuredMedia', null, isMediaRef),
+      commentStatus: readOptional(entry.commentStatus, 'commentStatus', 'open' as const, isOpenOrClosed),
+      pingStatus: readOptional(entry.pingStatus, 'pingStatus', 'open' as const, isOpenOrClosed),
+      sticky: isTrue(readOptional(entry.sticky, 'sticky', false, isBoolean)),
+      format: readOptional(entry.format, 'format', null, isString),
       deletedAt: readDate(entry.deletedAt, 'deletedAt') ?? null,
-      lastEditedBy: entry.lastEditedBy ?? entry.author,
-      typeDefinitionRevision: entry.typeDefinitionRevision ?? 1,
-      statusDefinitionRevision: entry.statusDefinitionRevision ?? 1,
+      lastEditedBy: readText(entry.lastEditedBy || entry.author, 'lastEditedBy', 256),
+      typeDefinitionRevision: readOptional(entry.typeDefinitionRevision, 'typeDefinitionRevision', 1, isInt32),
+      statusDefinitionRevision: readOptional(entry.statusDefinitionRevision, 'statusDefinitionRevision', 1, isInt32),
       body: sanitize(entry.body),
     },
   }
@@ -244,11 +257,18 @@ function prepareEntries(
   return { prepared, terms, conflicts }
 }
 
+/** The revision that each type and status has on this site now. Reads leave out an entry that is bound to another one. */
+async function currentRevisions(db: Querier<ContentSchema>) {
+  const byKey = (rows: readonly { key: string; revision: number }[]) => new Map(rows.map(({ key, revision }) => [key, revision]))
+  const types = await db.select({ key: contentTypeDefinitions.key, revision: contentTypeDefinitions.currentRevision }).from(contentTypeDefinitions)
+  const statuses = await db.select({ key: contentStatusDefinitions.key, revision: contentStatusDefinitions.currentRevision }).from(contentStatusDefinitions)
+  return { types: byKey(types), statuses: byKey(statuses) }
+}
+
 /** The five fixed statuses, and the ones this site has defined or already uses. */
-async function knownStatuses(db: Querier<ContentSchema>, archive: ContentArchive): Promise<ReadonlySet<string>> {
-  const known = new Set<string>(STATUS_LITERALS)
+async function knownStatuses(db: Querier<ContentSchema>, archive: ContentArchive, defined: Iterable<string>): Promise<ReadonlySet<string>> {
+  const known = new Set<string>([...STATUS_LITERALS, ...defined])
   if (archive.entries.every((entry) => known.has(entry?.status))) return known
-  for (const { key } of await db.select({ key: contentStatusDefinitions.key }).from(contentStatusDefinitions)) known.add(key)
   for (const { key } of await db.selectDistinct({ key: contentEntries.status }).from(contentEntries)) known.add(key)
   return known
 }
@@ -260,7 +280,7 @@ export async function exportContent(
   assertCanExport(opts?.actor) // admin-only full dump, fail-closed BEFORE any db read (typed error even if opts omitted)
   const types = opts?.types?.length ? opts.types : undefined
   const rows = await db
-    .select(READ_COLS)
+    .select(readCols())
     .from(contentEntries)
     .where(types && drizzle.inArray(contentEntries.type, types))
     .orderBy(contentEntries.id)
@@ -278,7 +298,7 @@ export async function exportContent(
   for (const { passwordProtected, ...row } of rows) {
     const own = (termsOf.get(row.id) ?? []).sort((a, b) => a - b).map((index) => terms[index]!)
     for (const term of own) {
-      for (let id: string | null = term.id; id !== null && !used.has(id); id = terms[termAt.get(id)!]!.parentId) used.add(id)
+      for (let id: string | null = term.id; id !== null && !used.has(id); id = terms[termAt.get(id) ?? -1]?.parentId ?? null) used.add(id)
     }
     entries.push({ ...toEntry(row, own), passwordProtected: isTrue(passwordProtected) })
   }
@@ -303,22 +323,28 @@ type Write = { entry: PreparedEntry; id: string; stored: StoredEntry | undefined
 function planWrites(prepared: readonly PreparedEntry[], storedEntries: readonly StoredEntry[], mode: ArchiveMode) {
   const byId = new Map(storedEntries.map((entry) => [entry.id, entry]))
   const byPlace = new Map(storedEntries.map((entry) => [place(entry), entry]))
+  const inArchive = new Set(prepared.map(({ id }) => id))
   const writes: Write[] = []
   const conflicts: string[] = []
+  /** From the id in the archive to the id here, also for entries that are newer here. */
+  const idFor = new Map<string, string>()
   for (const entry of prepared) {
     const sameId = entry.id === null ? undefined : byId.get(entry.id)
     const samePlace = byPlace.get(place(entry))
     const stored = mode === 'merge' ? sameId ?? samePlace : sameId
     if (mode === 'merge') {
-      if (sameId && samePlace && sameId !== samePlace) {
+      if (samePlace && samePlace !== sameId && (sameId || inArchive.has(samePlace.id))) {
         conflicts.push(`${entry.ref}: slug — another entry has it here`)
         continue
       }
+      if (stored && entry.id !== null) idFor.set(entry.id, stored.id)
       if (stored && entry.updatedAt <= stored.updatedAt) continue
     }
-    writes.push({ entry, id: stored?.id ?? entry.id ?? crypto.randomUUID(), stored })
+    const id = stored?.id ?? entry.id ?? crypto.randomUUID()
+    if (entry.id !== null) idFor.set(entry.id, id)
+    writes.push({ entry, id, stored })
   }
-  return { writes, conflicts }
+  return { writes, conflicts, idFor }
 }
 
 function* chunks<T>(items: readonly T[]): Generator<T[]> {
@@ -378,14 +404,15 @@ async function runImport(
   archive: ContentArchive,
   { actor, mode, sanitize }: { actor: Actor; mode: ArchiveMode; sanitize: Sanitize },
 ): Promise<ContentImportReport> {
-  const { prepared, terms, conflicts } = prepareEntries(archive, sanitize, await knownStatuses(db, archive))
+  const revisions = await currentRevisions(db)
+  const { prepared, terms, conflicts } = prepareEntries(archive, sanitize, await knownStatuses(db, archive, revisions.statuses.keys()))
   const rows = await db
     .select({
       id: contentEntries.id,
       type: contentEntries.type,
       slug: contentEntries.slug,
       updatedAt: contentEntries.updatedAt,
-      passwordProtected: READ_COLS.passwordProtected,
+      passwordProtected: readCols().passwordProtected,
     })
     .from(contentEntries)
   const storedEntries = rows.map((row) => ({ ...row, passwordProtected: isTrue(row.passwordProtected) }))
@@ -420,15 +447,19 @@ async function runImport(
     throw new ContentAuthzError('update', actor.id, 'this archive adds or changes categories or tags, which requires canManageTaxonomy')
   }
 
-  const idFor = new Map(writes.flatMap(({ entry, id }) => (entry.id === null ? [] : [[entry.id, id] as const])))
   const closed: string[] = []
   let imported = 0
   try {
     if (mode === 'replace') await makeRoom(db, writes, storedEntries)
     await writeTerms(db, termPlan)
     for (const { entry, id, stored } of writes) {
-      const { parentId } = entry.values
-      const values = { ...entry.values, parentId: parentId == null ? null : idFor.get(parentId) ?? parentId }
+      const { parentId, status = 'draft', typeDefinitionRevision, statusDefinitionRevision } = entry.values
+      const values = {
+        ...entry.values,
+        parentId: parentId == null ? null : plan.idFor.get(parentId) ?? parentId,
+        typeDefinitionRevision: revisions.types.get(entry.type) ?? typeDefinitionRevision,
+        statusDefinitionRevision: revisions.statuses.get(status) ?? statusDefinitionRevision,
+      }
       const lostPassword = entry.passwordProtected && !stored?.passwordProtected
       if (lostPassword) values.visibility = 'private'
       const termIds = entry.termIds.map((termId) => termPlan.idFor.get(termId)!)

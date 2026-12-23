@@ -59,8 +59,10 @@ describe('what an order keeps', () => {
     const line = (variantId: string) => created.lines.find((item) => item.variantId === variantId)
     expect(line(MUGS)).toMatchObject({ title: 'Mug, blue', paidMinor: 3000n, taxMinor: 479n, lineTotal: 2521n })
     expect(line(LAPTOP)).toMatchObject({ title: 'Laptop', paidMinor: 90000n, taxMinor: 14370n })
-    expect(await getOrderById(db, created.id, { userId: BUYER })).toEqual(created)
-    expect((await listOrders(db, { userId: BUYER })).items).toEqual([created])
+    for (const [actor, order] of [[{ isAdmin: true }, created], [{ userId: BUYER }, { ...created, splits: [] }]] as const) {
+      expect(await getOrderById(db, created.id, actor)).toEqual(order)
+      expect((await listOrders(db, actor)).items).toEqual([order])
+    }
   })
 
   it('keeps how the tax was worked out, for the server only', async () => {
@@ -90,7 +92,7 @@ describe('what an order keeps', () => {
     const db = await freshDb()
     const created = await save(db, plainOrder())
     for (const line of created.lines) expect(line).toMatchObject({ title: null, paidMinor: null, taxMinor: null })
-    expect(await getOrderById(db, created.id, { userId: BUYER })).toEqual(created)
+    expect(await getOrderById(db, created.id, { isAdmin: true })).toEqual(created)
   })
 
   it('shows a vendor the exact amounts of their lines', async () => {
@@ -177,6 +179,6 @@ describe('an order from before the update', () => {
     await db.execute(sql`UPDATE "order" SET status = 'paid', charge_ref = 'pi_1'`)
     await pushSchema(db)
     await pushSchema(db)
-    expect(await getOrderById(db, created.id, { userId: BUYER })).toEqual({ ...created, status: 'paid' })
+    expect(await getOrderById(db, created.id, { isAdmin: true })).toEqual({ ...created, status: 'paid' })
   })
 })

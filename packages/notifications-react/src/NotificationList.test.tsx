@@ -47,8 +47,13 @@ describe('NotificationList', () => {
     render(<NotificationList client={client} emptyState={<div>nothing here</div>} />)
     expect((await screen.findByRole('alert')).textContent).toBe("Your notifications couldn't be loaded.")
     expect(screen.queryByText('nothing here')).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
-    await screen.findByText('title-a')
+    const tryAgain = screen.getByRole('button', { name: 'Try again' })
+    tryAgain.focus()
+    fireEvent.click(tryAgain)
+    const item = await screen.findByText('title-a')
+    // The keyboard stays at the list, and doesn't start again at the top of the page.
+    expect(document.activeElement).not.toBe(document.body)
+    expect(document.activeElement?.contains(item)).toBe(true)
     expect(screen.queryByRole('alert')).toBeNull()
   })
 

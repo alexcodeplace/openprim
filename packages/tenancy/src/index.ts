@@ -214,10 +214,12 @@ export type TenancyDeps<S extends Record<string, unknown> = Record<string, never
   | { rbac: RbacAdapter; roles?: never }
 )
 
-/** These calls don't ask who makes them. Check the permissions of the signed-in user with `resolveCapabilities` before you change a team. */
+/** These calls don't ask who makes them. Check the permissions of the signed-in user with `can` before you change a team. */
 export type Tenancy<S extends Record<string, unknown> = Record<string, never>> = {
   scopeQuerier?(q: Querier<S>, tenantId: string): ScopedQuerier<S>
   resolveCapabilities(userId: string, tenantId: string): Promise<string[]>
+  /** Whether this user has the permission in this team. False for strangers, frozen members and teams that are not active. */
+  can(tenantId: string, userId: string, permission: string): Promise<boolean>
   createTenant(input: CreateTenantInput): Promise<Tenant>
   getTenant(tenantId: string): Promise<Tenant | null>
   suspendTenant(tenantId: string): Promise<Tenant>
@@ -371,6 +373,8 @@ export function createTenancy<S extends Record<string, unknown> = Record<string,
       : {}),
     resolveCapabilities: (userId, tenantId) =>
       resolveCapabilitiesClosed(store, rbac, userId, tenantId),
+    can: async (tenantId, userId, permission) =>
+      (await resolveCapabilitiesClosed(store, rbac, userId, tenantId)).includes(permission),
     createTenant: (input) => store.createTenant(input),
     getTenant: (tenantId) => store.getTenant(tenantId),
     suspendTenant: async (tenantId) => {

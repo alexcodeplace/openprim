@@ -20,10 +20,11 @@ const buttonRadiusClasses = {
   full: 'rounded-full',
 } as const
 
+// `:where` lets a class of the app win, for example with `asChild`.
 const buttonSizeClasses = {
-  sm: 'text-sm',
-  base: 'text-base',
-  lg: 'text-lg',
+  sm: 'text-sm [:where(&)]:px-3',
+  base: 'text-base [:where(&)]:px-4',
+  lg: 'text-lg [:where(&)]:px-5',
 } as const
 
 const buttonToneClasses = {

@@ -115,6 +115,24 @@ describe('resolveCapabilities', () => {
   })
 })
 
+describe('can', () => {
+  it('answers for one permission, with the team first', async () => {
+    const teams = createTenancy({ store: createMemoryTenancyStore(), roles: { owner: ['projects:write', 'projects:read'], viewer: ['projects:read'] } })
+    const { id } = await teams.createTenant({ slug: 'acme', name: 'Acme', ownerId: 'ann' })
+    await teams.addMember({ tenantId: id, userId: 'bob', roleKey: 'viewer', status: 'active' })
+    expect(await teams.can(id, 'ann', 'projects:write')).toBe(true)
+    expect(await teams.can(id, 'bob', 'projects:read')).toBe(true)
+    for (const [userId, permission] of [['bob', 'projects:write'], ['bob', 'projects'], ['bob', ''], ['eve', 'projects:read']] as const) {
+      expect(await teams.can(id, userId, permission)).toBe(false)
+    }
+    expect(await teams.can('ann', id, 'projects:write')).toBe(false)
+    await teams.freezeMember(id, 'bob')
+    expect(await teams.can(id, 'bob', 'projects:read')).toBe(false)
+    await teams.suspendTenant(id)
+    expect(await teams.can(id, 'ann', 'projects:read')).toBe(false)
+  })
+})
+
 describe('the owner of a new team', () => {
   const roles = createFlatRbac({ roleMap: { owner: ['tasks:write'], boss: ['tasks:all'], viewer: ['tasks:read'] } })
 

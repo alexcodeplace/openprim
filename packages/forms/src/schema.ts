@@ -39,7 +39,7 @@ CREATE INDEX IF NOT EXISTS form_submissions_form_created_id_idx ON ${table} (for
 `.trim()
 }
 
-/** The same table for D1, one statement each. Run them with `batch`, or put them in a migration file. */
+/** The table for D1, one statement each, for a migration file. `pushSchema` runs them for you. */
 export function formsD1Sql(): readonly string[] {
   return [
     `CREATE TABLE IF NOT EXISTS form_submissions (
