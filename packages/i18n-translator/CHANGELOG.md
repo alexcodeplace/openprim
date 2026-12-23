@@ -1,5 +1,14 @@
 # @openprim/i18n-translator
 
+## 0.2.3
+
+### Patch Changes
+
+- 3dd68e8: Every export now also has a `default` condition, which names the same file as `import`. Tools that load through `require` find the package now. `drizzle-kit generate` is one of them: it made no tables from a schema file that re-exports ours.
+- Updated dependencies [3dd68e8]
+  - @openprim/ai@0.2.3
+  - @openprim/i18n-content@0.1.5
+
 ## 0.2.2
 
 ### Patch Changes
