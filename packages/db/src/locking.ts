@@ -1,6 +1,7 @@
 import { entityKind, sql } from 'drizzle-orm'
 import type { PgTransactionConfig } from 'drizzle-orm/pg-core'
 import type { Dialect, Querier, Schema } from './index.js'
+import { TransactionCapabilityError } from './transaction.js'
 
 /** Detects an interactive callback method and excludes Drizzle's Neon HTTP stubs. */
 export function supportsPostgresTransactions<S extends Schema>(
@@ -15,9 +16,21 @@ export function supportsPostgresTransactions<S extends Schema>(
   return kind !== 'NeonHttpDatabase' && kind !== 'NeonHttpTransaction'
 }
 
+/** Looks at the class, because a transaction of `@openprim/db` shows its class but not every method of it. */
+function isOpenTransaction(db: object): boolean {
+  let type: unknown = Object.getPrototypeOf(db)?.constructor
+  while (typeof type === 'function') {
+    if (Reflect.get(type, entityKind) === 'PgTransaction') return true
+    type = Object.getPrototypeOf(type)
+  }
+  return false
+}
+
 /**
  * Execute fn under an advisory lock.
- * - Postgres: acquires pg_advisory_xact_lock(key) within the transaction
+ * - Postgres: acquires pg_advisory_xact_lock(key) within the transaction `db`, and holds it until that transaction ends.
+ *   Throws `TransactionCapabilityError` without calling fn when `db` is not an open transaction: the lock would end with
+ *   its own statement.
  * - SQLite: passthrough (single-writer serializes at write-lock grain)
  *
  * BEHAVIORAL NOTE: PG blocks concurrent callers per-key; SQLite serializes
@@ -34,6 +47,8 @@ export async function withAdvisoryLock<T>(
     // SQLite: single-writer, no per-key locking needed
     return fn()
   }
+
+  if (!isOpenTransaction(db)) throw new TransactionCapabilityError('inactive')
 
   // Postgres: acquire advisory lock (released at tx end)
   await db.execute(sql`SELECT pg_advisory_xact_lock(${key})`)

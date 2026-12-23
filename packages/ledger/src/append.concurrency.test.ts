@@ -93,7 +93,8 @@ describe('an entry that was saved after the transaction began', () => {
   })
 
   describe.each(['repeatable read', 'serializable'] as const)('at %s', (level) => {
-    it.each([['the same key', entry(keys[0]!)], ['another key', entry(keys[1]!)], ['no sameAs', { ...entry(keys[0]!), sameAs: undefined }]])('ends in a serialization error with %s, and a new try finds it', async (_name, { sameAs, ...input }) => {
+    const dated = { ...entry(keys[1]!), sameAs: { id: 're_1', keys: [keys[0]!], since: new Date(Date.now() - 60_000) } }
+    it.each([['the same key', entry(keys[0]!)], ['another key', entry(keys[1]!)], ['another key and a date', dated], ['no sameAs', { ...entry(keys[0]!), sameAs: undefined }]])('ends in a serialization error with %s, and a new try finds it', async (_name, { sameAs, ...input }) => {
       const again = { ...input, ...(sameAs ? { sameAs } : {}) }
       expect(await book(level, again).then(() => 'no error', codeOf)).toBe('40001')
       expect(await countLedgerRows(pg.db)).toBe(1)

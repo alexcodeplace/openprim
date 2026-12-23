@@ -1,6 +1,6 @@
 import type { Querier } from '@openprim/db'
 import { supportsPostgresTransactions } from '@openprim/db/locking'
-import { and, eq, inArray, or, sql } from 'drizzle-orm'
+import { and, eq, gte, inArray, or, sql } from 'drizzle-orm'
 import { LedgerIsolationError } from './errors.js'
 import { ledgerEntries } from './schema.js'
 import type { LedgerSchema } from './schema.js'
@@ -59,13 +59,14 @@ async function refuseHiddenEntry<S extends LedgerSchema>(tx: Querier<S>, input: 
   await tx.execute(sql`ROLLBACK TO SAVEPOINT other_keys`)
 }
 
-async function isSaved<S extends LedgerSchema>(tx: Querier<S>, { id, keys, search }: SameEntry, delta: bigint): Promise<boolean> {
+async function isSaved<S extends LedgerSchema>(tx: Querier<S>, { id, keys, search, since }: SameEntry, delta: bigint): Promise<boolean> {
   const key = ledgerEntries.idempotencyKey
   const rows = await tx
     .select({ id: ledgerEntries.id })
     .from(ledgerEntries)
     .where(and(
       eq(ledgerEntries.delta, delta),
+      since && gte(ledgerEntries.createdAt, since),
       // Earlier versions didn't save which entry it is.
       sql`coalesce(${ledgerEntries.ref} ->> 'sameAs', ${id}) = ${id}`,
       or(

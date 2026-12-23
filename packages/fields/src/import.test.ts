@@ -47,7 +47,7 @@ let teardown: (() => Promise<void>) | undefined
 afterEach(async()=>{await teardown?.();teardown=undefined})
 
 function context(): FieldsContext {
-  const principal: FieldsPrincipal = Object.freeze({ id: 'admin-1', capabilities: new Set(['fields.manage']) })
+  const principal: FieldsPrincipal = Object.freeze({ id: 'admin-1', capabilities: new Set(['fields.manage', 'manage', 'write']) })
   const authorization: FieldsAuthorization = Object.freeze({ assert: () => undefined, assertDefinitionMigration: () => ({ policyVersion: 'policy-1' }) })
   return Object.freeze({ principal, authorization })
 }

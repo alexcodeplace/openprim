@@ -342,6 +342,30 @@ describe('stripe adapter', () => {
     expect(classified).toMatchObject({ eventId: 'evt_settle_no_key', kind: 'other' })
   })
 
+  describe('an event that is not about money on your own account', () => {
+    const payment = { type: 'payment_intent.succeeded', data: { object: { id: 'pi_1', amount_received: 3100, currency: 'usd', metadata: { chargeKey: 'ord-1' } } } }
+    const refund = { type: 'refund.updated', data: { object: { id: 're_1', status: 'succeeded', amount: 900, currency: 'usd', payment_intent: 'pi_1' } } }
+    const parse = async (secretKey: string, event: Record<string, unknown>) => {
+      const { client, paymentIntents, webhooks } = makeMockStripe()
+      paymentIntents.retrieve.mockResolvedValue({ id: 'pi_1', currency: 'usd', metadata: { chargeKey: 'ord-1' } })
+      webhooks.constructEventAsync.mockResolvedValue({ id: 'evt_1', ...event })
+      const { kind } = await stripe({ secretKey, webhookSecret: 'whsec_1', stripe: client }).parseWebhook('{}', new Headers({ 'stripe-signature': 'sig' }))
+      return kind
+    }
+
+    it.each([['payment', payment, 'settlement'], ['refund', refund, 'refund']])('is other for a %s of a connected account', async (_name, event, own) => {
+      expect(await parse('sk_live_1', { ...event, livemode: true })).toBe(own)
+      expect(await parse('sk_live_1', { ...event, livemode: true, account: 'acct_1' })).toBe('other')
+    })
+
+    it.each([
+      ['sk_live_1', false, 'other'], ['rk_live_1', false, 'other'], ['sk_test_1', true, 'other'],
+      ['sk_test_1', false, 'settlement'], ['rk_live_1', true, 'settlement'], ['another-kind-of-key', false, 'settlement'],
+    ])('with the key %s and livemode %s is %s', async (secretKey, livemode, kind) => {
+      expect(await parse(secretKey, { ...payment, livemode })).toBe(kind)
+    })
+  })
+
   it('converges sync refund result and refund.updated webhook on the re_ ledger key', async () => {
     const { client, paymentIntents, refunds } = makeMockStripe()
     const chargeKey = 'ord-converge'
@@ -488,6 +512,21 @@ describe('stripe adapter', () => {
 
     const classified = await classifyStripeEvent(event, client)
     expect(classified).toMatchObject({ eventId: 'evt_refund_pending', kind: 'other' })
+  })
+
+  it.each([
+    ['refund.failed', 'failed'], ['refund.updated', 'failed'], ['refund.updated', 'canceled'],
+  ])('classifies %s with the status %s as a refund that failed, under the key of the refund', async (type, status) => {
+    const { client, paymentIntents } = makeMockStripe()
+    paymentIntents.retrieve.mockResolvedValue({ id: 'pi_1', currency: 'usd', metadata: { chargeKey: 'ord-1' } })
+    const event = (over: object) => ({
+      id: 'evt_1', type, data: { object: { id: 're_1', amount: 500, currency: 'usd', payment_intent: 'pi_1', ...over } },
+    }) as unknown as Stripe.Event
+
+    const failed = event({ status })
+    const facts = { eventId: 'evt_1', refundKey: 'refund:ord-1:re_1', chargeKey: 'ord-1', providerChargeId: 'pi_1', providerRef: 're_1', amount: 500, currency: 'USD' }
+    await expect(classifyStripeEvent(failed, client)).resolves.toEqual({ ...facts, kind: 'refund_failed', raw: failed })
+    await expect(classifyStripeEvent(event({ status: 'succeeded' }), client)).resolves.toEqual({ ...facts, kind: 'refund' })
   })
 
   it('lets paymentIntents.retrieve failures throw a non-WebhookVerificationError', async () => {

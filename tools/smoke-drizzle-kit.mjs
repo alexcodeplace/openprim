@@ -141,6 +141,21 @@ const CASES = [
     tables: ['menu_items', 'menus'],
     installer: 'pushSchema',
   },
+  {
+    name: 'billing',
+    peers: ['drizzle-orm'],
+    schema: "export { chargeIntents, webhookEvents } from '@openprim/billing/store-db'",
+    tables: ['charge_intents', 'webhook_events'],
+    installer: 'pushSchema',
+    from: 'billing/store-db',
+  },
+  {
+    name: 'tenancy',
+    schema: "export { members, tenants } from '@openprim/tenancy/store-db'",
+    tables: ['tenancy_members', 'tenancy_tenants'],
+    installer: 'pushSchema',
+    from: 'tenancy/store-db',
+  },
 ]
 
 const SCOPE = '@openprim/'

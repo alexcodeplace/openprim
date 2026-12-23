@@ -134,3 +134,57 @@ it('idempotency: seen → skip handler; unseen → run + mark', async () => {
   expect(handle).toHaveBeenCalledOnce()
   expect(freshStore.mark).toHaveBeenCalledWith('k2')
 })
+
+it('a payload that its schema refuses is reported with the reasons, and thrown when strict', async () => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  const registry = createJobRegistry<Env>()
+  const handle = vi.fn()
+  registry.register('bad', rejectSchema(), handle)
+  const job = { type: 'bad', payload: {} }
+  const onTerminalFailure = vi.fn()
+  await registry.dispatch({ tag: 'env' }, job, { onTerminalFailure })
+  expect(onTerminalFailure).toHaveBeenCalledExactlyOnceWith(expect.any(TerminalJobError), { tag: 'env' }, job)
+  expect(onTerminalFailure.mock.calls[0]![0]).toMatchObject({ code: 'JOB_PAYLOAD_INVALID', cause: [{ message: 'invalid' }] })
+
+  const strict = await registry.dispatch({ tag: 'env' }, job, { strict: true, onTerminalFailure }).then(() => null, (error: unknown) => error)
+  expect(strict).toMatchObject({ message: 'malformed job payload for type bad', cause: [{ message: 'invalid' }] })
+  // It is not over, so nothing may take it for a terminal failure.
+  expect(strict).not.toBeInstanceOf(TerminalJobError)
+  expect(onTerminalFailure).toHaveBeenCalledOnce()
+  expect(handle).not.toHaveBeenCalled()
+  warn.mockRestore()
+})
+
+it('a schema that answers with issues: undefined accepts the payload', async () => {
+  const registry = createJobRegistry<Env>()
+  const handle = vi.fn(async () => {})
+  registry.register('fine', { '~standard': { version: 1 as const, vendor: 'test', validate: (value: unknown) => ({ value, issues: undefined }) } }, handle)
+  await registry.dispatch({ tag: 'env' }, { type: 'fine', payload: 1 })
+  expect(handle).toHaveBeenCalledOnce()
+})
+
+it('the key is made from what the schema made of the payload, and each skip is logged', async () => {
+  const info = vi.spyOn(console, 'info').mockImplementation(() => {})
+  const registry = createJobRegistry<Env>()
+  const ran: unknown[] = []
+  registry.register('mail', { '~standard': { version: 1 as const, vendor: 'test', validate: (value: unknown) => ({ value: { orderId: (value as { order_id: string }).order_id } }) } }, async (_env, payload) => { ran.push(payload.orderId) })
+  const keys = new Set<string>()
+  const store: IdempotencyStore = { seen: async (key) => keys.has(key), mark: async (key) => { keys.add(key) } }
+  const key = ({ type, payload }: JobEnvelope) => `${type}:${(payload as { orderId: string }).orderId}`
+  for (const order_id of ['a', 'b', 'a']) await registry.dispatch({ tag: 'env' }, { type: 'mail', payload: { order_id } }, { idempotency: { key, store } })
+  expect(ran).toEqual(['a', 'b'])
+  expect(info).toHaveBeenCalledExactlyOnceWith('skipped a job of type mail: it has already run')
+  info.mockRestore()
+})
+
+it('the key is made only from a payload that the schema accepts', async () => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  const registry = createJobRegistry<Env>()
+  registry.register('bad', rejectSchema(), async () => {})
+  const key = vi.fn(() => 'k')
+  const store: IdempotencyStore = { seen: vi.fn(async () => false), mark: vi.fn(async () => {}) }
+  await registry.dispatch({ tag: 'env' }, { type: 'bad', payload: null }, { idempotency: { key, store } })
+  expect(key).not.toHaveBeenCalled()
+  expect(store.seen).not.toHaveBeenCalled()
+  warn.mockRestore()
+})

@@ -568,7 +568,7 @@ function isFieldMappingPath(path: unknown): path is FieldPath {
     path.every(part => typeof part === 'string' && /^[a-z][a-z0-9_-]{0,127}$/.test(part))
 }
 
-function groupDefinitionRef(key: string): EntityRef {
+export function groupDefinitionRef(key: string): EntityRef {
   return Object.freeze({ entityType: 'fields-group-definition', entityId: key })
 }
 

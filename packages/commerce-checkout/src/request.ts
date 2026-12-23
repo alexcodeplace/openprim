@@ -1,4 +1,3 @@
-import type { Cart } from '@openprim/commerce-cart'
 import { CheckoutValidationError } from './errors.js'
 import type { CheckoutInput } from './types.js'
 
@@ -7,7 +6,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const CURRENCY_RE = /^[A-Z]{3}$/
 const MAX_MINOR = 9_223_372_036_854_775_807n
 
-type CopiedCheckoutInput = CheckoutInput & { cart: Cart }
+type CopiedCheckoutInput = Omit<CheckoutInput, 'cartId'>
 
 function validMode(value: unknown): value is CheckoutInput['priceMode'] {
   return value === 'inclusive' || value === 'exclusive'
@@ -25,6 +24,8 @@ export function copyCheckoutInput(input: CheckoutInput): CopiedCheckoutInput {
     || typeof input.buyerCountry !== 'string' || !/^[A-Z]{2}$/.test(input.buyerCountry)
     || !validMode(input.priceMode)) throw new CheckoutValidationError('INVALID_INPUT')
   const cart = input.cart
+  // The buyer's cart may be full, so don't tell them that it's empty.
+  if (!cart && input.cartId !== undefined) throw new CheckoutValidationError('INVALID_INPUT')
   if (!cart || !Array.isArray(cart.lines) || cart.lines.length === 0) {
     throw new CheckoutValidationError('EMPTY_CART')
   }

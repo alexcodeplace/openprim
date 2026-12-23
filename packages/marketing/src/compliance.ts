@@ -32,6 +32,7 @@ export type CompliantRecipientMessage = {
 
 export type SendCampaignRefusal = {
   email: string
+  /** `suppressed`, `unconfirmed-consent`, or `not-accepted` when mail or the provider refused this address. */
   code: string
   reason: string
 }
@@ -39,6 +40,17 @@ export type SendCampaignRefusal = {
 export type CompliantSendResult = {
   sent: string[]
   refused: SendCampaignRefusal[]
+  /**
+   * May have the email or not. Brevo had it in the last 30 minutes already and sent nothing now, or the campaign stopped at
+   * this person without an answer from the provider.
+   */
+  unconfirmed: string[]
+}
+
+/** Who got a campaign that stopped halfway. */
+export type StoppedCampaign = CompliantSendResult & {
+  /** Nobody has sent it to these people. */
+  remaining: string[]
 }
 
 /** Host-owned suppression + consent store (self-managed: authoritative; ESP: mirror for defense-in-depth). */
@@ -62,11 +74,26 @@ export class ComplianceError extends Error {
   }
 }
 
+/**
+ * A campaign stopped, and somebody has the email or may have it. Send it to `result.remaining`, because at Amazon SES, Postmark
+ * and SendGrid everybody else would get it again. `cause` is why it stopped. With any other error nobody has the email.
+ */
+export class CampaignStoppedError extends Error {
+  override readonly name = 'CampaignStoppedError'
+
+  constructor(
+    readonly result: StoppedCampaign,
+    readonly cause: unknown,
+  ) {
+    super(`campaign stopped: ${result.sent.length} sent, ${result.unconfirmed.length} unconfirmed, ${result.remaining.length} remaining`)
+  }
+}
+
 const IL_PROMOTIONAL_LABEL = 'פרסומת'
 
 const OPT_IN_REGIONS = new Set<ComplianceRegion>(['EU', 'IL'])
 
-function normalizeEmail(email: string): string {
+export function normalizeEmail(email: string): string {
   return email.trim().toLowerCase()
 }
 
@@ -157,11 +184,24 @@ export function validatePreSendLegalGate(ctx: CampaignLegalContext): void {
   }
 }
 
+/**
+ * Amazon SES takes 996 characters for the name and the value of a header, and a line of an email holds 998. Without the name and
+ * the brackets, this is what is left for the link: https://docs.aws.amazon.com/ses/latest/APIReference-V2/API_MessageHeader.html
+ */
+const MOST_LINK_CHARACTERS = 996 - 'List-Unsubscribe<>'.length
+
 /** RFC 8058 one-click unsubscribe headers — injected on every compliant send. */
 export function buildRfc8058Headers(oneClickUnsubscribeUrl: string): Record<string, string> {
-  const url = oneClickUnsubscribeUrl.trim()
-  if (!url) {
+  const link = oneClickUnsubscribeUrl.trim()
+  if (!link) {
     throw new ComplianceError('one-click unsubscribe URL is required', 'missing-unsubscribe-url')
+  }
+  if (!URL.canParse(link)) {
+    throw new ComplianceError('one-click unsubscribe URL is not a URL', 'invalid-unsubscribe-url')
+  }
+  const url = new URL(link).href // in plain ASCII, whatever letters were in it
+  if (url.length > MOST_LINK_CHARACTERS) {
+    throw new ComplianceError(`one-click unsubscribe URL has more than ${MOST_LINK_CHARACTERS} characters`, 'unsubscribe-url-too-long')
   }
   return {
     'List-Unsubscribe': `<${url}>`,
@@ -236,20 +276,50 @@ export type CompliantSendInput = {
   trackingBaseUrl: string
 }
 
+/** Once a provider has refused this many people and taken nobody, the fault is not with the addresses. */
+const MOST_REFUSED_FIRST = 100
+
+/**
+ * Whether mail or the provider refused this one address, so that the next one can still be fine. Anything else concerns
+ * everybody: no answer, too many requests, a wrong key (401), no credit (402), an account that may not send (403), or a
+ * campaign without a subject. The errors of `@openprim/mail` are known by their names, since an app can have two copies of it.
+ */
+function isRefusedAddress(error: unknown): error is Error {
+  const { name, field, retryable, status } = (error ?? {}) as { name?: unknown; field?: unknown; retryable?: unknown; status?: unknown }
+  if (name === 'MailValidationError') return field === 'to'
+  return name === 'MailProviderError' && retryable === false && typeof status === 'number' && status >= 400 && ![401, 402, 403].includes(status)
+}
+
+/**
+ * Whether this person may have the email although `sendOne` failed. Mail refuses a message before it sends it, and a provider
+ * that answers with a status from 400 to 499 took nothing. Anything else doesn't say.
+ */
+function mayHaveIt(error: unknown): boolean {
+  const { name, status } = (error ?? {}) as { name?: unknown; status?: unknown }
+  return name !== 'MailValidationError' && !(name === 'MailProviderError' && typeof status === 'number' && status >= 400 && status < 500)
+}
+
 /**
  * Compliance-wrapped per-recipient send — suppression + consent gate, legal pre-check,
  * tracking-off-by-default, RFC 8058 header injection.
+ *
+ * Return what `mail.send()` gave you from `sendOne`, and an email that Brevo has had before is listed as unconfirmed.
+ * An address that is refused stops nobody after it. An error that concerns everybody stops the campaign with a
+ * CampaignStoppedError, which says who has the email. While nobody can have it, the error is thrown as it is, and so is the
+ * last refusal when the provider took nobody at all.
  */
 export async function executeCompliantSend(
   store: ComplianceStore,
   input: CompliantSendInput,
-  sendOne: (message: CompliantRecipientMessage) => Promise<void>,
+  sendOne: (message: CompliantRecipientMessage) => Promise<unknown>,
 ): Promise<CompliantSendResult> {
   validatePreSendLegalGate(input.legal)
 
   const sent: string[] = []
   const refused: SendCampaignRefusal[] = []
-  for (const rawEmail of input.recipients) {
+  const unconfirmed: string[] = []
+
+  const check = async (rawEmail: string) => {
     const email = normalizeEmail(rawEmail)
     const suppressed = await store.isSuppressed(email)
     const consent = await store.getConsent(email)
@@ -259,36 +329,70 @@ export async function executeCompliantSend(
       suppressed,
       input.legal.region ?? input.campaign.region,
     )
-
-    if (refusal) {
-      refused.push(refusal)
-      continue
-    }
-
-    const unsubscribeUrl =
-      typeof input.legal.oneClickUnsubscribeUrl === 'function'
-        ? input.legal.oneClickUnsubscribeUrl(email)
-        : input.legal.oneClickUnsubscribeUrl
-    const rfc8058 = buildRfc8058Headers(unsubscribeUrl)
-
-    const html = applyTracking(input.campaign.html, {
-      campaignId: input.campaignId,
-      email,
-      trackingBaseUrl: input.trackingBaseUrl,
-      hasTrackingConsent: consent?.trackingConsent === true,
-    })
-
-    await sendOne({
-      email,
-      subject: input.campaign.subject,
-      html,
-      text: input.campaign.text,
-      headers: { ...rfc8058 },
-    })
-    sent.push(email)
+    if (refusal) refused.push(refusal)
+    return refusal ? null : { email, hasTrackingConsent: consent?.trackingConsent === true }
   }
 
-  return { sent, refused }
+  // The links come first: one that an email can't carry stops the campaign before anybody has got it.
+  const link = input.legal.oneClickUnsubscribeUrl
+  let people: { email: string; headers: Record<string, string> }[] = []
+  if (typeof link === 'string') {
+    const headers = buildRfc8058Headers(link)
+    people = input.recipients.map((email) => ({ email, headers }))
+  } else {
+    for (const rawEmail of input.recipients) {
+      const person = await check(rawEmail)
+      if (person) people.push({ email: person.email, headers: buildRfc8058Headers(link(person.email)) })
+    }
+  }
+
+  let lastRefusal: Error | undefined
+  let refusals = 0
+  const nobodyHasIt = () => sent.length + unconfirmed.length === 0
+  for (const [place, { email: rawEmail, headers }] of people.entries()) {
+    let asked = false
+    try {
+      // Right before the email, because somebody may have unsubscribed since the campaign began.
+      const person = await check(rawEmail)
+      if (!person) continue
+      const { email, hasTrackingConsent } = person
+
+      const html = applyTracking(input.campaign.html, {
+        campaignId: input.campaignId,
+        email,
+        trackingBaseUrl: input.trackingBaseUrl,
+        hasTrackingConsent,
+      })
+
+      asked = true
+      const result = await sendOne({
+        email,
+        subject: input.campaign.subject,
+        html,
+        text: input.campaign.text,
+        headers: { ...headers },
+      })
+      if ((result as { duplicate?: unknown } | null | undefined)?.duplicate) unconfirmed.push(email)
+      else sent.push(email)
+    } catch (error) {
+      const email = normalizeEmail(rawEmail)
+      if (asked && isRefusedAddress(error)) {
+        refused.push({ email, code: 'not-accepted', reason: error.message })
+        lastRefusal = error
+        refusals += 1
+        if (refusals === MOST_REFUSED_FIRST && nobodyHasIt()) throw error
+        continue
+      }
+      const left = people.slice(place).map((person) => normalizeEmail(person.email))
+      if (asked && mayHaveIt(error)) unconfirmed.push(email)
+      if (nobodyHasIt()) throw error
+      const done = new Set([...sent, ...unconfirmed])
+      throw new CampaignStoppedError({ sent, refused, unconfirmed, remaining: [...new Set(left)].filter((other) => !done.has(other)) }, error)
+    }
+  }
+  if (lastRefusal && nobodyHasIt()) throw lastRefusal
+
+  return { sent, refused, unconfirmed }
 }
 
 /** In-memory ComplianceStore for tests and self-managed hosts without a wired DB yet. */
