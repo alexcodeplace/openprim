@@ -43,6 +43,7 @@ const principals: [string, ContentPrincipal, (entry: (typeof entries)[number]) =
   ['an author who may not edit', { id: 'writer', capabilities: new Set(['read']) }, (entry) => entry.status === 'published'],
   ['an author', { id: 'writer', capabilities: new Set(['read', 'edit_own']) }, (entry) => entry.status === 'published' || entry.author === 'writer'],
   ['an editor', { id: 'editor', capabilities: new Set(['read', 'edit_others']) }, () => true],
+  ['an editor who also writes', { id: 'writer', capabilities: new Set(['read', 'edit_others']) }, () => true],
 ]
 
 describe.each([['Postgres', postgres], ['D1', d1]] as const)('entries that are not published on %s', (_name, open) => {
