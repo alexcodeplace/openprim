@@ -200,6 +200,65 @@ describe('nothing is sent', () => {
   })
 })
 
+describe('a list that changes while it is read', () => {
+  const reading = (change: (list: Contact[]) => void) => {
+    let pages = 0
+    const brevo = fakeBrevo({ 1: crowd(501) }, { listIds: [1] }, { answer: ({ method, path }) => {
+      if (method === 'GET' && path === '/contacts/lists/1/contacts' && ++pages === 2) change(brevo.lists[1]!)
+    } })
+    return brevo
+  }
+  const everybody = crowd(501).map(({ id }) => id)
+
+  it('is an error when somebody leaves, because another one was on no page', async () => {
+    const brevo = reading((list) => { list.shift() })
+    await expect(adapterFor(brevo.fetchImpl, everybody).sendCampaign('7', opts)).rejects.toMatchObject({ message: 'brevo changed while it was read', retryable: true })
+    expect(brevo.got).toEqual([])
+    expect(brevo.campaign.recipients.listIds).toEqual([1])
+  })
+
+  it('is fine when somebody joins, who gets the next campaign', async () => {
+    const brevo = reading((list) => { list.unshift(person(999)) })
+    expect((await adapterFor(brevo.fetchImpl, [...everybody, 999]).sendCampaign('7', opts)).sent).toEqual(emails(everybody))
+    expect(brevo.got).toEqual(emails(everybody))
+  })
+})
+
+describe('a call that fails while another one has the campaign', () => {
+  it.each(['draft', 'queued'])('leaves the checked list of the other one: %s', async (status) => {
+    const brevo = fakeBrevo({ 1: crowd(3), 50: [person(1)] }, { listIds: [1] }, { answer: ({ path }) => {
+      if (!path.endsWith('/add')) return
+      Object.assign(brevo.campaign, { status, recipients: { listIds: [50] } })
+      return json({ message: 'words' }, 500)
+    } })
+    await expect(adapterFor(brevo.fetchImpl, [1]).sendCampaign('7', opts)).rejects.toMatchObject({ cause: { status: 500 } })
+    expect(brevo.campaign.recipients.listIds).toEqual([50])
+    expect(Object.keys(brevo.lists)).toEqual(['1', '50'])
+  })
+
+  it('leaves its own checked list when the campaign has been started', async () => {
+    const brevo = fakeBrevo({ 1: crowd(3) }, { listIds: [1] }, { answer: ({ path }) => {
+      if (!path.endsWith('/sendNow')) return
+      brevo.campaign.status = 'queued'
+      return json({ code: 'campaign_processing' }, 400)
+    } })
+    await expect(adapterFor(brevo.fetchImpl, [1]).sendCampaign('7', opts)).rejects.toMatchObject({ cause: { status: 400 } })
+    expect(brevo.campaign.recipients.listIds).toEqual([101])
+    expect(brevo.lists[101]!.map(({ id }) => id)).toEqual([1])
+  })
+})
+
+it('a campaign that would lose a segment that it leaves out is not sent', async () => {
+  let reads = 0
+  const brevo = fakeBrevo({ 1: crowd(2) }, { listIds: [1] }, { answer: ({ method, path }) => {
+    if (method !== 'GET' || path !== '/emailCampaigns/7') return
+    reads += 1
+    return json({ id: 7, status: 'draft', recipients: { lists: brevo.campaign.recipients.listIds, exclusionLists: [], excludedSegments: reads === 1 ? [4] : [] } })
+  } })
+  await expect(adapterFor(brevo.fetchImpl, [1, 2]).sendCampaign('7', opts)).rejects.toMatchObject({ message: 'brevo did not limit the campaign to the people with consent' })
+  expect(brevo.got).toEqual([])
+})
+
 it('a campaign that Brevo refuses gets its lists back, and one that may be on its way does not', async () => {
   const refused = fakeBrevo({ 1: crowd(2) }, { listIds: [1] }, { answer: ({ path }) => (path.endsWith('/sendNow') ? json({ message: 'no credit' }, 402) : undefined) })
   await expect(adapterFor(refused.fetchImpl, [1, 2]).sendCampaign('7', opts)).rejects.toMatchObject({ cause: { status: 402 } })

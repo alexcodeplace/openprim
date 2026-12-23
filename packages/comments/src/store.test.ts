@@ -1,6 +1,7 @@
 import { PGlite } from '@electric-sql/pglite'
 import { startD1 } from '@tooling/vitest-config/d1'
 import { sql } from 'drizzle-orm'
+import { pgTable, text } from 'drizzle-orm/pg-core'
 import { drizzle } from 'drizzle-orm/pglite'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import type { Querier } from '@openprim/db'
@@ -34,7 +35,9 @@ async function postgres(): Promise<Opened> {
 }
 async function d1(): Promise<Opened> {
   const { binding, stop } = await startD1(commentsD1Sql())
-  return { db: createD1Client(binding, { schema: commentsSchema }), stop }
+  // An app has one client, for the tables of all its packages.
+  const schema = { ...commentsSchema, members: pgTable('members', { id: text('id').primaryKey() }) }
+  return { db: createD1Client(binding, { schema }), stop }
 }
 
 describe.each([['PostgreSQL', postgres], ['D1', d1]] as const)('comments on %s', (_name, open) => {

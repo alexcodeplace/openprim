@@ -437,8 +437,8 @@ function pay(chargeKey: string, amount: bigint, currency: string, { customerRef,
 }
 ```
 
-`intentStore` is the one that `settleCharge` takes. It keeps the charge between two steps: `startCharge` prepares it and takes nothing,
-and `charge` takes the money. You can call both yourself and keep `providerRef` in a table of your own.
+`intentStore` is the one that `settleCharge` takes, such as `dbIntents(db)`. It keeps the charge between two steps: `startCharge`
+prepares it and takes nothing, and `charge` takes the money. You can call both yourself and keep `providerRef` in a table of your own.
 
 A charge returns one of these:
 
@@ -448,7 +448,7 @@ A charge returns one of these:
 | `settled` | An earlier call of `settleSavedCharge` has booked it. |
 | `pending` | The provider still works on it. A direct debit takes days. |
 | `waiting` | The bank wants the buyer. Send them a link to a page with `clientSecret`. |
-| `declined` | Nothing was taken, and `code` is the reason. Use a new `chargeKey` for the next try. |
+| `declined` | Nothing was taken, and `code` is the reason. Close it with `intentStore.markIntentFailed(chargeKey)`, and use a new `chargeKey` for the next try. |
 
 - **Ask first.** Tell the buyer what you'll charge and when, and keep their consent. Stripe and PayPal both want that.
 - **The provider hears that nobody is there.** Banks decline fewer charges that way. When the buyer is on your page, use a normal
@@ -457,6 +457,8 @@ A charge returns one of these:
 - **`label` is all you show:** "Visa 4242", or "PayPal j\*\*\*@example.com".
 - **To forget a method,** call `saved.removeMethod(method)`. Buyers can do it at PayPal, too: `saved.removedMethodOf(event)` tells which
   one is gone.
+- **The timer for charges that stayed open** works here, too. For PayPal, ask `saved.checkCharge` in it: a `captured` charge is settled, with
+  `captureRef` as the `providerRef`, and one that is still `started` after a day has failed.
 - **For a webhook event,** `saved.chargeRefOf(event)` returns the `providerRef` of the charge. Call `pay` for it again.
 
 For PayPal, everything stays the same but the setup:

@@ -47,7 +47,7 @@ describe.each(await bothDatabases())('translations on %s', (_name, h) => {
           eq(translationValue.locale, locale),
         ),
       )
-    return row
+    return row && { ...row, manualOverride: Boolean(row.manualOverride) } // D1 stores 0 and 1
   }
 
   describe('setTranslation', () => {
