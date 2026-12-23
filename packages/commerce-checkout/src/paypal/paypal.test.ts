@@ -85,6 +85,13 @@ function fakePaypal(prefix: string) {
     server.calls.push(`${method} ${path}`)
     const [, , kind, , id = '', action] = path.split('/')
     if (method === 'GET') {
+      if (path.startsWith('/v2/payments/refunds/')) {
+        for (const [orderId, { purchase_units: [unit] }] of server.orders) {
+          const made = unit?.payments?.refunds.find((entry) => entry.id === id)
+          if (made) return Response.json({ ...made, links: [{ rel: 'up', href: `https://api-m.paypal.com/v2/payments/captures/CAP${orderId}` }] })
+        }
+        return refusal('INVALID_RESOURCE_ID', 404)
+      }
       if (kind === 'payments') return Response.json({ ...server.unit(id.replace(/^CAP/, '')).payments!.captures[0], supplementary_data: { related_ids: { order_id: id.replace(/^CAP/, '') } } })
       const read = server.orders.get(id)
       return server.onRead(id) ?? (read ? Response.json(read) : refusal('INVALID_RESOURCE_ID', 404))
@@ -178,7 +185,7 @@ describe('a checkout paid with PayPal', () => {
       event: async (event_type: string, resource: Json, id = `WH-${shops}-${events += 1}`) => {
         const headers = {
           'paypal-auth-algo': 'SHA256withRSA', 'paypal-cert-url': 'https://api-m.paypal.com/v1/notifications/certs/CERT-1',
-          'paypal-transmission-id': 't-1', 'paypal-transmission-sig': 'c2ln', 'paypal-transmission-time': '2026-12-23T10:00:00Z',
+          'paypal-transmission-id': 't-1', 'paypal-transmission-sig': 'c2ln', 'paypal-transmission-time': new Date().toISOString(),
         }
         const body = JSON.stringify({ id, event_type, resource })
         return (await shop.webhook(new Request('https://shop.example/webhooks/paypal', { method: 'POST', headers, body }))).status
@@ -611,6 +618,19 @@ describe('a checkout paid with PayPal', () => {
       await expect(shop.refund(staff, orderId, await all(orderId, 1190n), 'all')).rejects.toMatchObject({ code: 'REFUND_EXCEEDS_PAID' })
       expect(await shop.refund(staff, orderId, await all(orderId, 1000n), 'rest')).toEqual({ kind: 'refunded' })
       expect([await status(orderId), await booked(orderId), shop.server.sentByShop(paymentId), shop.server.sentInAll(paymentId)]).toEqual(['refunded', [1190n, -190n, -1000n], 1000, 1190])
+    })
+
+    it('is booked as PayPal has it, and the event only says which refund it is', async () => {
+      const shop = open()
+      const [first, second] = [await paid(shop), await paid(shop)]
+      shop.server.refundByHand(first.paymentId, '1.90')
+      const event = {
+        ...refundOf(shop, first.paymentId), amount: { currency_code: 'USD', value: '11.90' },
+        links: [{ rel: 'up', href: `https://api-m.paypal.com/v2/payments/captures/CAP${second.paymentId}` }],
+      }
+      expect(await shop.event('PAYMENT.CAPTURE.REFUNDED', event)).toBe(200)
+      expect(await shop.event('PAYMENT.CAPTURE.REFUNDED', { ...event, id: 'REFUNKNOWN' })).toBe(500)
+      expect([await booked(first.orderId), await booked(second.orderId), await status(second.orderId)]).toEqual([[1190n, -190n], [1190n], 'paid'])
     })
 
     it('is booked once from its event when the order does not list it yet', async () => {
