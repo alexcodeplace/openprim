@@ -106,10 +106,6 @@ function isLiveKey(secretKey: unknown): boolean | undefined {
 }
 
 /**
- * Tells what an event means for your own account. Events of connected accounts are `other`, because that money is theirs. So are
- * test events when `live` is true, and live ones when it is false.
- */
-/**
  * Payment methods whose result comes after the buyer was done: bank debits, bank transfers, and vouchers that are paid in a shop.
  * With any other one, also one that is new, the buyer counts as still there.
  */
@@ -126,6 +122,10 @@ async function failedOnItsWay(event: Stripe.Event, client: Stripe, intent: Strip
   return status === 'requires_payment_method' || status === 'canceled'
 }
 
+/**
+ * Tells what an event means for your own account. Events of connected accounts are `other`, because that money is theirs. So are
+ * test events when `live` is true, and live ones when it is false.
+ */
 export async function classifyStripeEvent(
   event: Stripe.Event,
   client: Stripe,

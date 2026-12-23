@@ -434,14 +434,14 @@ describe('at Stripe', () => {
 
   it('reports a charge as a settlement, and names charges and removed methods in other events', async () => {
     const { saved, ref } = await withCharge(stripeWorld())
-    const event = (type: string, object: Json) => ({ id: 'evt_1', type, data: { object } }) as unknown as Stripe.Event
+    const classify = (type: string, object: Json) => classifyStripeEvent({ id: 'evt_1', type, data: { object } } as unknown as Stripe.Event, {} as Stripe)
     const intent = { id: ref.providerRef, metadata: { openprim: 'saved', chargeKey: 'order-1' }, amount_received: 5000, currency: 'eur', capture_method: 'automatic' }
-    const paid = classifyStripeEvent(event('payment_intent.succeeded', intent))
+    const paid = await classify('payment_intent.succeeded', intent)
     expect(paid).toMatchObject({ kind: 'settlement', chargeKey: 'order-1', providerRef: ref.providerRef, amount: 5000, currency: 'EUR' })
     expect(saved.chargeRefOf(paid)).toBe(ref.providerRef)
-    expect(saved.chargeRefOf(classifyStripeEvent(event('payment_intent.payment_failed', intent)))).toBe(ref.providerRef)
-    expect(saved.chargeRefOf(classifyStripeEvent(event('payment_intent.payment_failed', { ...intent, metadata: {} })))).toBeUndefined()
-    const gone = classifyStripeEvent(event('payment_method.detached', { id: 'pm_1' }))
+    expect(saved.chargeRefOf(await classify('payment_intent.payment_failed', intent))).toBe(ref.providerRef)
+    expect(saved.chargeRefOf(await classify('payment_intent.payment_failed', { ...intent, metadata: {} }))).toBeUndefined()
+    const gone = await classify('payment_method.detached', { id: 'pm_1' })
     expect([saved.removedMethodOf(gone), saved.removedMethodOf(paid), saved.chargeRefOf(gone)]).toEqual(['pm_1', undefined, undefined])
   })
 })
