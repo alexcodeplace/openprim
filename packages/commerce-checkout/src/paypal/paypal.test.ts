@@ -367,7 +367,7 @@ describe('a checkout paid with PayPal', () => {
     for (; runs < 12 && (await states()).includes('charging'); runs += 1) {
       const { database, end } = processThatStops(shop.server, { at: 60 })
       await shop.on(database).finishOpen().catch(() => {})
-      end()
+      await end()
       for (const { orderId } of made) await wait(orderId, '5 minutes')
     }
     expect([await states(), runs > 1]).toEqual([['paid', 'paid'], true])
@@ -881,9 +881,10 @@ describe('a checkout paid with PayPal', () => {
     const name = `stops-${crypto.randomUUID()}`
     const own = new pg.Pool({ ...pool.options, max: 5, application_name: name })
     const state = { steps: 0, stopped: false, names: [''] }
+    const disconnect = () => pool.query('SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name = $1', [name])
     const stop = async () => {
       state.stopped = true
-      await pool.query('SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name = $1', [name])
+      await disconnect()
     }
     const step = async <T>(run: () => Promise<T>, called = ''): Promise<T> => {
       state.steps += 1
@@ -910,8 +911,13 @@ describe('a checkout paid with PayPal', () => {
     })
     server.step = step
     const database = withTransactionIdentity(drizzle(own, { schema: paymentsDbSchema })) as unknown as Db
-    // A connection that stopped at its BEGIN never comes back to the pool, so nobody waits for the pool to end.
-    return { state, database, end: () => { server.step = (run) => run(); own.end().catch(() => {}) } }
+    // A connection that stopped at its BEGIN never comes back to its pool, so the pool can't close it.
+    const end = async () => {
+      server.step = (run) => run()
+      own.end().catch(() => {})
+      await disconnect()
+    }
+    return { state, database, end }
   }
 
   const kinds = ['refund', 'refund after one by hand', 'event of one by hand'] as const
@@ -927,7 +933,7 @@ describe('a checkout paid with PayPal', () => {
     const called = processThatStops(shop.server, first)
     const process = shop.on(called.database)
     await (kind === 'event of one by hand' ? process.finish(orderId) : process.refund(staff, orderId, part, 'one')).catch(() => {})
-    called.end()
+    await called.end()
 
     const asked = await db.select().from(refundIntent).where(eq(refundIntent.operationId, 'checkout-refund:one')).then((found) => found.some((intent) => intent.orderId === orderId))
     let timerSteps = 0
@@ -935,7 +941,7 @@ describe('a checkout paid with PayPal', () => {
       await wait(orderId, '10 minutes')
       const timer = processThatStops(shop.server, second)
       await shop.on(timer.database).finishOpen().catch(() => {})
-      timer.end()
+      await timer.end()
       timerSteps = timer.state.steps
     }
     for (let run = 0; run < 2; run += 1) {
@@ -991,8 +997,10 @@ describe('a checkout paid with PayPal', () => {
     const part = await all(orderId, 190n)
     await wait(orderId, '10 minutes')
     await Promise.all([shop.on(first.database).refund(staff, orderId, part, 'one'), shop.on(second.database).refund(staff, orderId, part, 'one'), shop.finishOpen(), shop.finish(orderId)])
-    first.end()
-    second.end()
+    await first.end()
+    await second.end()
+    const left = await pool.query(`SELECT count(*)::int AS open FROM pg_stat_activity WHERE application_name LIKE 'stops-%'`)
+    expect(left.rows[0].open).toBeLessThan(10)
     expect([await status(orderId), await booked(orderId), shop.server.sentInAll(paymentId)]).toEqual(['partially_refunded', [1190n, -190n], 190])
   })
 })
