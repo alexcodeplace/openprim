@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
 import { createPgliteClient } from '@openprim/db/pglite'
+import { pushSchema } from './migrate.js'
 import {
   authUsersCreationSql,
   userSessionsCreationSql,
@@ -20,6 +21,25 @@ const LEGACY_AUTH_USERS = sql`
     created_at timestamptz NOT NULL
   )
 `
+
+describe('pushSchema', () => {
+  const columns = async (db: ReturnType<typeof createPgliteClient<typeof customAuthSchema>>) =>
+    (await db.execute(sql`SELECT column_name FROM information_schema.columns WHERE table_name = 'auth_users' ORDER BY 1`)).rows.map((row) => row.column_name)
+
+  it('adds what an older table lacks', async () => {
+    const db = createPgliteClient({ schema: customAuthSchema })
+    await db.execute(LEGACY_AUTH_USERS)
+    await pushSchema(db)
+    expect(await columns(db)).toContain('status')
+  })
+
+  it('leaves a table alone that has the same name and is not ours', async () => {
+    const db = createPgliteClient({ schema: customAuthSchema })
+    await db.execute(sql`CREATE TABLE auth_users (id text PRIMARY KEY, email text)`)
+    await expect(pushSchema(db)).rejects.toMatchObject({ cause: { code: '42703' } })
+    expect(await columns(db)).toEqual(['email', 'id'])
+  })
+})
 
 describe('authUsersCreationSql', () => {
   it('creates auth_users idempotently', async () => {

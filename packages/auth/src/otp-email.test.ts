@@ -67,14 +67,16 @@ describe('createOtpEmail', () => {
     const code = await issue(' Victim@Example.com ')
     expect(sent[0]!.to).toBe('victim@example.com')
     await expect(otp.verify('victim@example.com', 'wrong')).resolves.toBe(false)
-    await expect(issue('vIctim@example.com')).rejects.toThrow('rate limited')
+    await expect(issue('vIctim@example.com')).rejects.toMatchObject({ message: 'rate limited', publicError: { code: 'RATE_LIMITED', status: 429 } })
     expect(store._map.get('victim@example.com')?.attempts).toBe(1)
     await expect(otp.verify('VICTIM@example.com', code)).resolves.toBe(true)
   })
 
   it.each(['x <victim@example.com>', 'a@example.com, b@example.com', 'a@b@example.com', 'nobody', ''])('refuses %j as an address', async (email) => {
     const { otp, issue, sent } = setup()
-    await expect(issue(email)).rejects.toThrow('invalid email address')
+    await expect(issue(email)).rejects.toMatchObject({
+      message: 'invalid email address', field: 'email', publicError: { code: 'OTP_EMAIL_INVALID', status: 422 },
+    })
     await expect(otp.verify(email, '000000')).resolves.toBe(false)
     expect(sent).toHaveLength(0)
   })

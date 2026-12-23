@@ -1,5 +1,5 @@
 import type { Querier } from '@openprim/db'
-import { isD1Client } from '@openprim/db/locking'
+import { createInTurn, isD1Client } from '@openprim/db/locking'
 import type { PortableQuerier } from '@openprim/db/sqlite/d1'
 import { sql } from 'drizzle-orm'
 import {
@@ -12,6 +12,9 @@ import {
   type CustomAuthSchema,
 } from './schema.js'
 
+/** Fails when a table with this name isn't ours, before anything in it changes. */
+const isOurs = () => sql`SELECT id, email, password_hash, session_version, roles, created_at FROM auth_users LIMIT 0`
+
 /**
  * Creates the three tables if they don't exist, on Postgres or D1, and adds what older ones lack. With Drizzle Kit, export them from
  * your schema file instead.
@@ -21,13 +24,16 @@ export async function pushSchema<S extends CustomAuthSchema>(db: PortableQuerier
     for (const statement of customAuthD1Sql()) await db.execute(sql.raw(statement))
     // SQLite has no ADD COLUMN IF NOT EXISTS.
     const columns = await db.execute<{ name: string }>(sql`PRAGMA table_info(auth_users)`)
-    if (!columns.some(({ name }) => name === 'status')) await db.execute(sql`ALTER TABLE auth_users ADD COLUMN status text NOT NULL DEFAULT 'active'`)
+    if (columns.some(({ name }) => name === 'status')) return
+    await db.execute(isOurs())
+    await db.execute(sql`ALTER TABLE auth_users ADD COLUMN status text NOT NULL DEFAULT 'active'`)
     return
   }
-  const statements = [
-    authUsersCreationSql(), authUsersStatusMigrationSql(),
-    userSessionsCreationSql(), ...userSessionsIndexesSql(),
-    serviceTokensCreationSql(),
-  ]
-  for (const statement of statements) await (db as Querier<S>).execute(sql.raw(statement))
+  const postgres = db as Querier<S>
+  await postgres.execute(createInTurn(authUsersCreationSql()))
+  await postgres.execute(isOurs())
+  await postgres.execute(sql.raw(authUsersStatusMigrationSql()))
+  for (const statement of [userSessionsCreationSql(), ...userSessionsIndexesSql(), serviceTokensCreationSql()]) {
+    await postgres.execute(createInTurn(statement))
+  }
 }
