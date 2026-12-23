@@ -16,6 +16,9 @@
     "presigned-url",
     "storage-quota",
     "cloudflare-r2",
+    "s3",
+    "minio",
+    "vercel-blob",
     "cloudflare-workers",
     "typescript",
     "drizzle",
@@ -94,6 +97,21 @@
       "types": "./dist/storage-postgres.d.ts",
       "import": "./dist/storage-postgres.js",
       "default": "./dist/storage-postgres.js"
+    },
+    "./s3": {
+      "types": "./dist/s3.d.ts",
+      "import": "./dist/s3.js",
+      "default": "./dist/s3.js"
+    },
+    "./folder": {
+      "types": "./dist/folder.d.ts",
+      "import": "./dist/folder.js",
+      "default": "./dist/folder.js"
+    },
+    "./vercel-blob": {
+      "types": "./dist/vercel-blob.d.ts",
+      "import": "./dist/vercel-blob.js",
+      "default": "./dist/vercel-blob.js"
     }
   },
   "files": [
