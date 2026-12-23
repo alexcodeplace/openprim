@@ -2,7 +2,7 @@ import { eq, sql } from 'drizzle-orm'
 import type { Actor } from './authz.js'
 import { assertCanManageMenus } from './authz.js'
 import { on, type MenusDb } from './db.js'
-import { MenuConflictError, MenuDepthExceededError, MenuLimitExceededError, MenuNotFoundError } from './errors.js'
+import { isMenuValidationError, MenuConflictError, MenuDepthExceededError, MenuLimitExceededError, MenuNotFoundError } from './errors.js'
 import { isForeignKeyViolation, targetColumns, validateTarget } from './items.js'
 import { MAX_ITEMS_PER_MENU, MAX_MENU_DEPTH } from './limits.js'
 import { createMenu } from './menus.js'
@@ -41,36 +41,51 @@ export async function saveMenu(db: MenusDb, actor: Actor, input: SaveMenuInput, 
   const { key, label, items } = input, { version } = options
   placeItems(items, []) // so that a wrong item does not leave an empty menu behind
 
-  const [found] = await on(db).select().from(menus).where(eq(menus.key, key)).limit(1)
-  if (found ? version === null : version) throw new MenuConflictError(key)
-  const menu = found ?? await createMenu(db, actor, { key, label: label ?? key })
+  const menuId = await findOrCreate(db, actor, input, version)
   try {
-    await changeMenuTree(db, menu.id, async (current, q) => {
-      if (version && await menuVersion(current) !== version) throw new MenuConflictError(key)
+    await changeMenuTree(db, menuId, async (current, q) => {
+      const changed = version === null ? current.length > 0 : version !== undefined && await menuVersion(current) !== version
+      if (changed) throw new MenuConflictError(key)
       const now = Date.now()
       const rows = placeItems(items, current).map((row) => ({ ...row, createdAtMs: row.createdAtMs ?? now }))
       return {
         writes: [
-          q.delete(menuItems).where(eq(menuItems.menuId, menu.id)),
+          q.delete(menuItems).where(eq(menuItems.menuId, menuId)),
           // One value for all rows, because D1 takes a hundred per statement.
           sql`INSERT INTO menu_items (id, menu_id, parent_id, position, depth, label, target_kind, url, target_entity_type,
               target_entity_id, open_in_new, created_at_ms, updated_at_ms)
-            SELECT value ->> 'id', ${menu.id}, value ->> 'parentId', CAST(value ->> 'position' AS integer), CAST(value ->> 'depth' AS integer),
+            SELECT value ->> 'id', ${menuId}, value ->> 'parentId', CAST(value ->> 'position' AS integer), CAST(value ->> 'depth' AS integer),
               value ->> 'label', value ->> 'targetKind', value ->> 'url', value ->> 'targetEntityType', value ->> 'targetEntityId',
               CAST(value ->> 'openInNew' AS boolean), CAST(value ->> 'createdAtMs' AS bigint), CAST(${String(now)} AS bigint)
             FROM json_each(${JSON.stringify(Object.fromEntries(rows.map((row) => [row.id, row])))})`,
-          q.update(menus).set({ label: label ?? menu.label, updatedAtMs: now }).where(eq(menus.id, menu.id)),
+          q.update(menus).set({ label: label ?? undefined, updatedAtMs: now }).where(eq(menus.id, menuId)),
         ],
         result: undefined,
       }
     })
   } catch (error) {
-    if (isForeignKeyViolation(error)) throw new MenuNotFoundError('menu', menu.id)
+    if (isForeignKeyViolation(error)) throw new MenuNotFoundError('menu', menuId)
     throw error
   }
   const saved = await getMenuTree(db, key)
-  if (!saved) throw new MenuNotFoundError('menu', menu.id)
+  if (!saved) throw new MenuNotFoundError('menu', menuId)
   return saved
+}
+
+async function findOrCreate(db: MenusDb, actor: Actor, { key, label }: SaveMenuInput, version: string | null | undefined): Promise<string> {
+  const find = async () => (await on(db).select({ id: menus.id }).from(menus).where(eq(menus.key, key)).limit(1))[0]
+  const found = await find()
+  if (found ? version === null : typeof version === 'string') throw new MenuConflictError(key)
+  if (found) return found.id
+  try {
+    return (await createMenu(db, actor, { key, label: label ?? key })).id
+  } catch (error) {
+    const other = isMenuValidationError(error) ? await find() : undefined
+    if (!other) throw error
+    // Somebody else created it at the same moment.
+    if (version === null) throw new MenuConflictError(key)
+    return other.id
+  }
 }
 
 type PlacedItem = Omit<ItemRecord, 'menuId' | 'openInNew' | 'createdAtMs' | 'updatedAtMs'> & { openInNew: '0' | '1'; createdAtMs?: number }

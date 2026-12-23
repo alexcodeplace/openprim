@@ -3,6 +3,7 @@ import { bothDatabases } from './d1-harness.js'
 import { isMenuAuthorizationError, isMenuConflictError, isMenuDepthExceededError, isMenuLimitExceededError, isMenuUrlSchemeError } from './errors.js'
 import { updateMenuItem } from './items.js'
 import { menuLinks } from './links.js'
+import { updateMenu } from './menus.js'
 import { pushSchema } from './migrate.js'
 import { getMenuTree } from './read.js'
 import { saveMenu, type MenuEntry } from './save.js'
@@ -44,9 +45,27 @@ describe.each(await bothDatabases())('whole menus on %s', (_name, h) => {
     await updateMenuItem(h.db, admin, items[0]!.id, { label: 'A' })
     await expect(saveMenu(h.db, admin, { key: 'shared', items: [] }, { version })).rejects.toSatisfy(isMenuConflictError)
     await expect(saveMenu(h.db, admin, { key: 'shared', items: [] }, { version: null })).rejects.toSatisfy(isMenuConflictError)
+    await expect(saveMenu(h.db, admin, { key: 'shared', items: [] }, { version: '' })).rejects.toSatisfy(isMenuConflictError)
     await expect(saveMenu(h.db, admin, { key: 'gone', items: [] }, { version })).rejects.toSatisfy(isMenuConflictError)
     expect((await getMenuTree(h.db, 'shared'))?.items.map(({ label }) => label)).toEqual(['A'])
     expect((await saveMenu(h.db, admin, { key: 'shared', items: [] })).items).toEqual([])
+  })
+
+  it('creates one menu when two people save it at the same moment', async () => {
+    const save = (key: string, label: string, version?: null) => saveMenu(h.db, admin, { key, items: [link(label)] }, { version })
+    const [first, second] = await Promise.all([save('new', 'a'), save('new', 'b')])
+    expect(first.menu.id).toBe(second.menu.id)
+    expect((await getMenuTree(h.db, 'new'))?.items).toHaveLength(1)
+
+    const checked = await Promise.allSettled([save('new-checked', 'a', null), save('new-checked', 'b', null)])
+    expect(checked.filter(({ status }) => status === 'fulfilled')).toHaveLength(1)
+    expect(checked.find((result) => result.status === 'rejected')?.reason).toSatisfy(isMenuConflictError)
+  })
+
+  it('keeps the new name that somebody else gives the menu meanwhile', async () => {
+    const { menu } = await saveMenu(h.db, admin, { key: 'renamed', label: 'Old', items: [] })
+    await Promise.all([saveMenu(h.db, admin, { key: 'renamed', items: [link('a')] }), updateMenu(h.db, admin, menu.id, { label: 'New' })])
+    expect(await getMenuTree(h.db, 'renamed')).toMatchObject({ menu: { label: 'New' }, items: [{ label: 'a' }] })
   })
 
   it('checks everything before it writes', async () => {
