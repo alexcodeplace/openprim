@@ -196,10 +196,6 @@
       "directory": "packages/billing",
       "description": "Take payments with Stripe, PayPal or Morning, and refund them through Stripe or PayPal.",
       "deps": [
-        "@openprim/db",
-        "@openprim/jobs",
-        "@openprim/ledger",
-        "@openprim/tax",
         "@openprim/util"
       ],
       "peer": [
