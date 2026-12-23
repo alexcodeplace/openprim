@@ -997,9 +997,15 @@ describe('a checkout paid with PayPal', () => {
       await stopped(kind, worst, { at })
       await stopped(kind, worst, { at, after: true })
     }
+    // The call stopped before it asked PayPal, so the timer sends the money alone.
+    const unsent = { at: sending }
+    const alone = (await stopped(kind, unsent, nowhere)).timerSending
+    expect(alone).toBeGreaterThan(0)
+    await stopped(kind, unsent, { at: alone })
+    await stopped(kind, unsent, { at: alone, after: true })
     // Any two stops: a step of the call together with another step of the timer.
     for (const at of pairs) await stopped(kind, { at, after: at % 2 === 0 }, { at: 1 + (at * 7) % timerSteps, after: at % 3 === 0 })
-    console.log(`${kind}: ${later.length * 2 + pairs.length} double stops`)
+    console.log(`${kind}: ${later.length * 2 + 2 + pairs.length} double stops`)
   }, 480_000)
 
   it('sends one refund when two servers are asked for it and the timer runs', async () => {
