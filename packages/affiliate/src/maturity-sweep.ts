@@ -97,6 +97,8 @@ type MatchedClawback = {
   amountMinor: bigint
   sourceType: string
   sourceId: string
+  /** The earning that `reverseCommission` took it from. An entry that an app wrote itself has none. */
+  originalEntryId: string | null
 }
 
 function factKey(sourceType: string, sourceId: string): string {
@@ -124,6 +126,11 @@ function matchesClawbackSource(
   return clawbackSourceId === prefix || clawbackSourceId.startsWith(`${prefix}:`)
 }
 
+function matchesClawback(earn: CandidateEarn, cb: MatchedClawback): boolean {
+  if (cb.originalEntryId !== null) return cb.originalEntryId === earn.entryId
+  return matchesClawbackSource(earn.sourceType, earn.sourceId, cb.sourceType, cb.sourceId)
+}
+
 function matchClawbacks(earns: CandidateEarn[], clawbackRows: MatchedClawback[]): MatchedClawback[] {
   const matched: MatchedClawback[] = []
   const seen = new Set<string>()
@@ -131,9 +138,7 @@ function matchClawbacks(earns: CandidateEarn[], clawbackRows: MatchedClawback[])
   for (const earn of earns) {
     for (const cb of clawbackRows) {
       if (seen.has(cb.entryId)) continue
-      if (
-        matchesClawbackSource(earn.sourceType, earn.sourceId, cb.sourceType, cb.sourceId)
-      ) {
+      if (matchesClawback(earn, cb)) {
         matched.push(cb)
         seen.add(cb.entryId)
       }
@@ -178,9 +183,7 @@ function netPerOwner(
 
   const ownerClawbackSum = new Map<string, bigint>()
   for (const cb of clawbacks) {
-    const earn = dedupedEarns.find((e) =>
-      matchesClawbackSource(e.sourceType, e.sourceId, cb.sourceType, cb.sourceId),
-    )
+    const earn = dedupedEarns.find((e) => matchesClawback(e, cb))
     if (!earn) continue
     ownerClawbackSum.set(earn.ownerId, (ownerClawbackSum.get(earn.ownerId) ?? 0n) + cb.amountMinor)
   }
@@ -298,6 +301,7 @@ export async function sweepMaturation<
       sourceType: affiliateEntriesTable.sourceType,
       sourceId: affiliateEntriesTable.sourceId,
       delta: ledgerEntries.delta,
+      originalEntryId: sql<string | null>`${ledgerEntries.ref} ->> 'originalEntryId'`,
     })
     .from(affiliateEntriesTable)
     .innerJoin(ledgerEntries, eq(ledgerEntries.id, affiliateEntriesTable.entryId))
@@ -308,6 +312,7 @@ export async function sweepMaturation<
     sourceType: row.sourceType,
     sourceId: row.sourceId,
     amountMinor: clawbackMagnitude(row.delta),
+    originalEntryId: row.originalEntryId,
   }))
 
   const matchedClawbacks = matchClawbacks(earns, clawbacksForMatch)

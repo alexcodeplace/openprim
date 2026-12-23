@@ -102,6 +102,22 @@ describe('the balance of a partner', () => {
       expect(await db.transaction((tx) => reverseCommission(tx, { sourceType: 'purchase', sourceId: 'purchase-1', refundId: 'refund-1', amountMinor: 100n, entryType: 'referral_reward' }))).toBe(100n)
     })
 
+    describe.each([['the same partner', false], ['two partners', true]])('of a purchase that gave a commission and a reward to %s', (_name, two) => {
+      it.each([['on hold', true], ['in the balance', false]])('takes both back for one refund, while they are %s', async (_where, onHold) => {
+        const other = two ? (await createUser(db)).id : userId
+        await earn(1000n, { onHold })
+        await db.transaction((tx) => accrueCommission(tx, {
+          userId: other, amountMinor: 500n, entryType: 'referral_reward', sourceType: 'purchase', sourceId: 'purchase-1', matureAt: new Date(Date.now() + (onHold ? DAY : -DAY)),
+        }))
+        const back = (entryType: 'affiliate_commission' | 'referral_reward', amountMinor: bigint) =>
+          db.transaction((tx) => reverseCommission(tx, { sourceType: 'purchase', sourceId: 'purchase-1', refundId: 'refund-1', amountMinor, entryType }))
+        expect([await back('affiliate_commission', 600n), await back('referral_reward', 500n), await back('referral_reward', 500n)]).toEqual([600n, 500n, 500n])
+        if (onHold) await mature()
+        expect([await now(), await inLedger()]).toEqual([[0n, 400n, 0n], 400n])
+        expect((await getVesting(db, other)).maturedMinor).toBe(two ? 0n : 400n)
+      })
+    })
+
     it.each([0n, -1n])('refuses to take back %s', async (amount) => {
       await earn(1000n)
       await expect(reverse('refund-1', amount)).rejects.toThrow(RangeError)
@@ -116,6 +132,15 @@ describe('the balance of a partner', () => {
       expect(await spend('purchase-3', 5000n)).toBe(700n)
       expect(await spend('purchase-4', 100n)).toBe(0n)
       expect([await now(), await inLedger()]).toEqual([[0n, 0n, 0n], 0n])
+    })
+
+    it('takes nothing later for a purchase that got nothing at first', async () => {
+      await earn(1000n, { onHold: true })
+      expect(await spend('purchase-2', 300n)).toBe(0n)
+      await mature()
+      expect(await spend('purchase-2', 300n)).toBe(0n)
+      expect(await spend('purchase-3', 300n)).toBe(300n)
+      expect(await now()).toEqual([0n, 700n, 0n])
     })
 
     it('leaves what is on hold and what covers a debt alone', async () => {

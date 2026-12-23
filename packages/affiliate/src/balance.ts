@@ -54,14 +54,16 @@ export async function reverseCommission<S extends Schema>(tx: PostgresTransactio
     .where(eq(ledgerEntryVesting.entryId, earn.entryId)).for('update')
   const onHold = !vesting?.sweptAt
 
-  // The sweep finds what was taken back by this name.
+  // The sweep finds what was taken back by this name. A purchase can give a commission and a reward, and one refund takes both back.
   const all = `clawback:${sourceId}`
-  const name = `${all}:${refundId}`
+  const name = `${all}:${earn.entryType}:${refundId}`
   const taken = await tx.select({ sourceId: affiliateEntriesTable.sourceId, delta: ledgerEntries.delta })
     .from(affiliateEntriesTable).innerJoin(ledgerEntries, eq(ledgerEntries.id, affiliateEntriesTable.entryId))
     .where(and(
       eq(affiliateEntriesTable.entryType, 'refund_clawback'), eq(affiliateEntriesTable.sourceType, sourceType), eq(affiliateEntriesTable.ownerId, userId),
       or(eq(affiliateEntriesTable.sourceId, all), sql`starts_with(${affiliateEntriesTable.sourceId}, ${`${all}:`})`),
+      // An entry that an app wrote itself doesn't say what it takes back, so it counts.
+      sql`coalesce(${ledgerEntries.ref} ->> 'originalEntryId', ${earn.entryId}) = ${earn.entryId}`,
     ))
   const before = taken.find((entry) => entry.sourceId === name)
   if (before) return -before.delta
@@ -95,6 +97,9 @@ export async function spendBalance<S extends Schema>(tx: PostgresTransaction<S>,
   const { userId, purchaseId, upTo } = input
   if (purchaseId.includes(':')) throw new InvalidSourceIdError(purchaseId)
   text(purchaseId, 'purchaseId')
+  if (upTo <= 0n) return 0n
+  // Without a row there is nothing to lock.
+  await tx.insert(walletVesting).values({ ownerId: userId, updatedAt: new Date() }).onConflictDoNothing({ target: walletVesting.ownerId })
   const [wallet] = await tx.select({ matured: walletVesting.maturedMinor, debt: walletVesting.carriedDebtMinor }).from(walletVesting)
     .where(eq(walletVesting.ownerId, userId)).for('update')
   // Look only after the lock, so that a second call finds what the first one took.
@@ -106,10 +111,11 @@ export async function spendBalance<S extends Schema>(tx: PostgresTransaction<S>,
     return -before.delta
   }
   const balance = (wallet?.matured ?? 0n) - (wallet?.debt ?? 0n)
-  const amount = balance < upTo ? balance : upTo
-  if (amount <= 0n) return 0n
+  const amount = balance <= 0n ? 0n : balance < upTo ? balance : upTo
+  // Saved also when it is nothing, so that a retry gets the same answer when a commission came meanwhile.
   const saved = await save(tx, { userId, entryType: 'redemption', sourceType: 'purchase', sourceId: purchaseId, delta: -amount, memo: purchaseId })
   if (!saved) throw new Error(`The ledger has purchase ${purchaseId} already, and the commissions don't`)
+  if (amount === 0n) return 0n
   await settleClawback(tx, { ownerId: userId, amountMinor: amount })
   await updateWithdrawable(tx, userId)
   return amount
