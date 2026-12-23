@@ -29,8 +29,10 @@ export function createMorningClient(options: MorningClientOptions = {}): Morning
   return {
     async exchangeToken(credentials: MorningCredentials): Promise<string> {
       try {
+        // Morning answers itself. A redirect is an error, and the credentials and the document go nowhere else.
         const response = await fetchImpl(`${baseUrl}${tokenPath}`, {
           method: 'POST',
+          redirect: 'manual',
           headers: jsonHeaders(),
           body: JSON.stringify({ id: credentials.apiUser, secret: credentials.apiPass }),
         })
@@ -67,6 +69,7 @@ export function createMorningClient(options: MorningClientOptions = {}): Morning
       try {
         const response = await fetchImpl(`${baseUrl}${documentPath}`, {
           method: 'POST',
+          redirect: 'manual',
           headers: {
             ...jsonHeaders(),
             Authorization: `Bearer ${accessToken}`,
