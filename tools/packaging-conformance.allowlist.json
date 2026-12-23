@@ -1,5 +1,0 @@
-{
-  "@openprim/billing": {
-    "peer:@openprim/ledger": "The app passes ledger's appendEntry to billing. An older ledger leaves out the fields billing needs to find a payment that is booked already, so the package manager has to refuse it. It's optional, because billing also runs without a ledger."
-  }
-}

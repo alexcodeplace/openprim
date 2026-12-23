@@ -117,6 +117,22 @@ export class RefundFailedError extends Error {
   }
 }
 
+/** The payment or refund may be booked already, and this ledger can't tell. Nothing was booked. */
+export class LedgerOutdatedError extends Error {
+  override readonly name = 'LedgerOutdatedError'
+  readonly code = 'LEDGER_OUTDATED' as const
+
+  constructor() {
+    super('Nothing was booked, because this ledger can not tell whether the money is booked already under another key. '
+      + 'Install @openprim/ledger 0.1.9 or later: npm install @openprim/ledger@latest. '
+      + 'If you pass your own function around appendEntry, give it appendEntry.knowsSameAs too, with Object.assign.')
+  }
+}
+
+export function isLedgerOutdatedError(error: unknown): error is LedgerOutdatedError {
+  return (error as { code?: unknown } | null | undefined)?.code === 'LEDGER_OUTDATED'
+}
+
 export class UnsupportedOperation extends Error {
   get publicError() { return { code: 'UNSUPPORTED_OPERATION', status: 422 } }
   override readonly name = 'UnsupportedOperation'
