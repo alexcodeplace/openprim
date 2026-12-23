@@ -55,7 +55,8 @@ jobs:
     if: ${{ !cancelled() }}
     # This image supports the user namespace mappings used by the PostgreSQL test harness.
     runs-on: ubuntu-22.04
-    timeout-minutes: 60
+    # Passing runs take 30 to 59 minutes, depending on the machine GitHub gives.
+    timeout-minutes: 90
     env:
       BUILD_RESOURCE_AWARE: '1'
       BUILD_CPU_RESERVE: '1'
