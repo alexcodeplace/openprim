@@ -143,6 +143,9 @@ function guardValue<T>(
   ) {
     return value
   }
+  // Drizzle passes the parameters of a nested query on to the driver in arrays. Drivers serialize a proxied Date, array
+  // or Buffer wrongly, so arrays stay plain. The query that holds them is guarded.
+  if (Array.isArray(value)) return value
 
   const source = value as object
   return new Proxy({}, {
@@ -186,7 +189,7 @@ function guardValue<T>(
     },
     getPrototypeOf() {
       assertActive()
-      return null
+      return Reflect.getPrototypeOf(source)
     },
     has(_target, property) {
       assertActive()
@@ -333,7 +336,7 @@ async function runTransaction<T extends object, R>(
         },
         getPrototypeOf() {
           assertActive()
-          return null
+          return Reflect.getPrototypeOf(raw)
         },
         has(_target, property) {
           assertActive()
