@@ -36,8 +36,6 @@ export async function createMenu(
 ): Promise<MenuRow> {
   assertCanManageMenus(actor)
   validateMenuKey(input.key)
-  const existing = await on(db).select().from(menus).where(eq(menus.key, input.key)).limit(1)
-  if (existing.length > 0) throw new MenuValidationError('key', 'menu key already exists')
   const ts = nowMs()
   const row = {
     id: newId(),
@@ -46,7 +44,8 @@ export async function createMenu(
     createdAtMs: ts,
     updatedAtMs: ts,
   }
-  await on(db).insert(menus).values(row)
+  const created = await on(db).insert(menus).values(row).onConflictDoNothing().returning()
+  if (created.length === 0) throw new MenuValidationError('key', 'menu key already exists')
   return rowToMenu(row)
 }
 
@@ -57,15 +56,13 @@ export async function updateMenu(
   patch: { label?: string },
 ): Promise<MenuRow> {
   assertCanManageMenus(actor)
-  const [existing] = await on(db).select().from(menus).where(eq(menus.id, menuId)).limit(1)
-  if (!existing) throw new MenuNotFoundError('menu', menuId)
-  const updatedAtMs = nowMs()
-  const next = {
-    label: patch.label ?? existing.label,
-    updatedAtMs,
-  }
-  await on(db).update(menus).set(next).where(eq(menus.id, menuId))
-  return rowToMenu({ ...existing, ...next })
+  const [updated] = await on(db)
+    .update(menus)
+    .set({ label: patch.label ?? undefined, updatedAtMs: nowMs() })
+    .where(eq(menus.id, menuId))
+    .returning()
+  if (!updated) throw new MenuNotFoundError('menu', menuId)
+  return rowToMenu(updated)
 }
 
 export async function deleteMenu(db: MenusDb, actor: Actor, menuId: string): Promise<void> {

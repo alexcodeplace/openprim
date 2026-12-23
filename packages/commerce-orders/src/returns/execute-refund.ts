@@ -355,7 +355,7 @@ export async function settleRefundIntentInTx<S extends OrdersSchema>(
   // The order first, like everybody who changes its refunds, so that two of them cannot wait for each other.
   await tx.select({ id: order.id }).from(order).where(eq(order.id, orderId)).for('update')
   const pending = and(eq(refundIntent.id, intentId), eq(refundIntent.orderId, orderId), eq(refundIntent.status, 'pending'))
-  const [asked] = await tx.select({ id: refundIntent.id }).from(refundIntent).where(pending)
+  const [asked] = await tx.select({ id: refundIntent.id }).from(refundIntent).where(pending).for('update')
   if (!asked) {
     return false
   }
