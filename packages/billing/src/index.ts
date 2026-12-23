@@ -5,6 +5,7 @@ import type { Querier, Schema } from '@openprim/db'
 import type { AppendEntryInput, AppendEntryResult } from '@openprim/ledger'
 import { morning } from './morning.js'
 import {
+  ChargeConflictError,
   ChargeIntentPendingError,
   InvalidAmountError,
   InvalidRequestError,
@@ -190,6 +191,9 @@ export interface DedupStore {
 
 // ── IntentStore — M1/M2 durable charge-intent claim (host-implemented) ────────
 
+/** What was paid, from the row of the intent. `amount` can be the text that a database driver returns for BIGINT. */
+export type SettledIntent = { status: 'settled'; amount: number | bigint | string; currency: string; providerRef?: string | null }
+
 /**
  * Host-implemented durable charge-intent record that closes the sync
  * charge→ledger window (spec floor #6 rewrite). Without it `settleCharge` ran
@@ -210,8 +214,9 @@ export interface DedupStore {
  * ON CONFLICT (charge_key) DO NOTHING
  * RETURNING status;
  * --   non-empty RETURNING ('pending') ⇒ 'won' (this caller inserted it).
- * --   empty RETURNING ⇒ a row already exists → SELECT its status:
- * --     status='settled' ⇒ return 'settled' (M2 resolution short-circuit, no-op).
+ * --   empty RETURNING ⇒ a row already exists → SELECT status, amount, currency, provider_ref:
+ * --     status='settled' ⇒ return { status, amount, currency, providerRef } of the row
+ * --                        (M2 resolution short-circuit, no-op).
  * --     status='pending' ⇒ return 'pending' (a concurrent in-flight intent OR a
  * --                        prior crash) — do NOT charge again; hand to reconcile.
  * ```
@@ -224,14 +229,17 @@ export interface DedupStore {
  */
 export interface IntentStore {
   /**
-   * Phase-1 claim. `'won'` ⇒ proceed to charge. `'settled'` ⇒ a resolution
+   * Phase-1 claim. `'won'` ⇒ proceed to charge. A `SettledIntent` ⇒ a resolution
    * already exists ⇒ caller short-circuits (idempotent re-entry). `'pending'`
    * ⇒ a concurrent/crashed in-flight intent ⇒ do NOT charge again.
+   *
+   * A store that answers `'settled'` doesn't say what was paid. `settleCharge` can't
+   * compare it with the request then, and repeats the amount of the request.
    */
   claimIntent(
     chargeKey: string,
     intent: { amount: number; currency: string },
-  ): Promise<'won' | 'pending' | 'settled'>
+  ): Promise<'won' | 'pending' | 'settled' | SettledIntent>
   /** Persist the provider id the instant `charge()` returns → M4 local settle from stored ref. */
   recordProviderRef(chargeKey: string, providerRef: string): Promise<void>
   /** Flip to settled AFTER `confirmSettlement` posts → `claimIntent` returns `'settled'` on replay. */
@@ -467,15 +475,14 @@ export async function settleCharge<S extends Schema>(
     amount: req.amount,
     currency: req.currency,
   })
-  if (claim === 'settled') {
-    // M2 resolution short-circuit: already settled → idempotent no-op.
-    return {
-      kind: 'settled',
-      chargeKey: req.chargeKey,
-      providerRef: '',
-      amount: req.amount,
-      currency: req.currency,
+  if (claim === 'settled' || typeof claim === 'object') {
+    // M2 resolution short-circuit: already settled → idempotent no-op, with what was paid.
+    const { currency, providerRef, ...paid } = typeof claim === 'object' ? claim : { ...req, providerRef: '' }
+    const amount = Number(paid.amount)
+    if (amount !== req.amount || currency.toUpperCase() !== req.currency.toUpperCase()) {
+      throw new ChargeConflictError({ chargeKey: req.chargeKey, amount, currency })
     }
+    return { kind: 'settled', chargeKey: req.chargeKey, providerRef: providerRef ?? '', amount, currency }
   }
   if (claim === 'pending') {
     // A concurrent/crashed in-flight intent owns this chargeKey. Charging again
@@ -767,6 +774,8 @@ export function getProvider(name: string, creds: unknown): PaymentProvider {
 }
 
 export {
+  ChargeConflictError,
+  isChargeConflictError,
   ChargeFailedError,
   isChargeFailedError,
   ChargeIntentPendingError,

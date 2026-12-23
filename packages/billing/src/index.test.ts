@@ -14,6 +14,7 @@ import {
   idempotencyKey,
   ingestWebhook,
   InvalidAmountError,
+  isChargeConflictError,
   reconcileCharge,
   RefundExceedsPaidError,
   refundCharge,
@@ -342,6 +343,40 @@ describe('settleCharge durable charge-intent (floor #6 — closes the charge→l
 
     expect(result).toMatchObject({ kind: 'settled', chargeKey: 'ord-done' })
     expect(provider.charge).not.toHaveBeenCalled()
+  })
+})
+
+describe('settleCharge for a charge that was paid', () => {
+  const again = async (request: Partial<ChargeRequest>, claim: Awaited<ReturnType<IntentStore['claimIntent']>>) => {
+    const provider = makeProvider({ provider: 'stripe', charge: vi.fn() })
+    const { ledger, calls } = createTrackingLedger()
+    const intentStore = { ...createFakeIntentStore(), claimIntent: async () => claim }
+    const result = settleCharge({ chargeKey: 'ord-1', amount: 800, currency: 'usd', ...request }, { provider, ledger, db: {} as never, intentStore })
+    await result.catch(() => {})
+    expect(provider.charge).not.toHaveBeenCalled()
+    expect(calls).toEqual([])
+    return result
+  }
+  const paid = { status: 'settled' as const, amount: 800, currency: 'USD', providerRef: 'pi_1' }
+
+  it('returns what was paid', async () => {
+    await expect(again({}, paid)).resolves.toEqual({ kind: 'settled', chargeKey: 'ord-1', providerRef: 'pi_1', amount: 800, currency: 'USD' })
+    await expect(again({}, { ...paid, providerRef: null })).resolves.toMatchObject({ providerRef: '' })
+  })
+
+  it.each([['text', '800'], ['a bigint', 800n]])('takes the amount as %s', async (_name, amount) => {
+    await expect(again({}, { ...paid, amount })).resolves.toMatchObject({ kind: 'settled', amount: 800 })
+    await expect(again({ amount: 900 }, { ...paid, amount })).rejects.toMatchObject({ code: 'CHARGE_CONFLICT' })
+  })
+
+  it.each([['amount', { amount: 900 }], ['currency', { currency: 'EUR' }]])('refuses another %s and says what was paid', async (_name, request) => {
+    const error: unknown = await again(request, paid).catch((reason: unknown) => reason)
+    expect(isChargeConflictError(error)).toBe(true)
+    expect(error).toMatchObject({ code: 'CHARGE_CONFLICT', context: { chargeKey: 'ord-1', amount: 800, currency: 'USD' } })
+  })
+
+  it('still works with a store that only says that it was settled', async () => {
+    await expect(again({}, 'settled')).resolves.toEqual({ kind: 'settled', chargeKey: 'ord-1', providerRef: '', amount: 800, currency: 'usd' })
   })
 })
 
