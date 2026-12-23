@@ -1,11 +1,13 @@
-import { and, count, desc, eq, inArray, isNull, lt, or } from 'drizzle-orm'
+import { and, count, desc, eq, isNull, lt, or, sql } from 'drizzle-orm'
 import type { Querier } from '@openprim/db'
+import type { PortableQuerier } from '@openprim/db/sqlite/d1'
 import type { ChannelAdapter, ChannelResult, RenderedMessage } from './index.js'
 import { clampLimit, decodeCursor, encodeCursor } from './inbox-cursor.js'
 import { notifications, type NotificationsSchema } from './inbox-schema.js'
 
 export {
   notifications,
+  notificationsD1Sql,
   notificationsSchema,
   notificationsTableSql,
   type NotificationsSchema,
@@ -89,8 +91,10 @@ function toRecord(row: Row): NotificationRecord {
 }
 
 export function createDbNotificationStore(
-  db: Querier<NotificationsSchema>,
+  client: PortableQuerier<NotificationsSchema>,
 ): NotificationStore {
+  // The queries mean the same on both databases, so they are written once, with the types of PostgreSQL.
+  const db = client as Querier<NotificationsSchema>
   return {
     async put(input) {
       const id = crypto.randomUUID()
@@ -179,13 +183,15 @@ export function createDbNotificationStore(
       if (ids.length > MAX_MARK_IDS) {
         throw new InboxValidationError('ids', `exceeds ${MAX_MARK_IDS}`)
       }
+      // One bound value for all ids, because D1 takes a hundred per statement.
+      const chosen = JSON.stringify(Object.fromEntries(ids.map((id) => [id, 0])))
       await db
         .update(notifications)
         .set({ readAt: now })
         .where(
           and(
             eq(notifications.userId, userId),
-            inArray(notifications.id, ids),
+            sql`${notifications.id} IN (SELECT key FROM json_each(${chosen}))`,
             isNull(notifications.readAt),
           ),
         )

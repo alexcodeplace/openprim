@@ -145,7 +145,8 @@ export async function outboundFetch(input: string | URL | Request, init: Outboun
     if (caller?.aborted) throw new OutboundFetchError('canceled', { cause: error })
     if (deadline?.signal.aborted) throw new OutboundFetchError('deadline', { cause: error })
     // The runtime refuses an address or a header here as it does in fetch. The body of a given Request may be used up by now.
-    try { new Request((input as Request).url ?? input, { headers: rest.headers }) } catch { throw new OutboundFetchError('invalid_request') }
+    // The URL is parsed by itself, so that the answer does not depend on whether this runtime's Request looks at it.
+    try { new Request(new URL((input as Request).url ?? input), { headers: rest.headers }) } catch { throw new OutboundFetchError('invalid_request') }
     throw new OutboundFetchError('network', { cause: error })
   } finally {
     clearTimeout(timer)

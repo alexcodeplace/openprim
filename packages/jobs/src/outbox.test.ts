@@ -114,11 +114,21 @@ it('enqueueOutbox sends outboxId and never throws', async () => {
   await new Promise((r) => setTimeout(r, 0))
   expect(send).toHaveBeenCalledWith({ outboxId: outboxId('4') })
 
+  const error = vi.spyOn(console, 'error').mockImplementation(() => {})
   const failSend = vi.fn(async () => {
-    throw new Error('queue down')
+    throw new TypeError('queue down')
+  })
+  const throwSend = vi.fn((): Promise<void> => {
+    throw new RangeError('no queue')
   })
   expect(() => enqueueOutbox({ send: failSend }, outboxId('5'))).not.toThrow()
+  expect(() => enqueueOutbox({ send: throwSend }, outboxId('6'))).not.toThrow()
   await new Promise((r) => setTimeout(r, 0))
+  expect(error.mock.calls.map(([line]) => line).sort()).toEqual([
+    `the outbox row ${outboxId('5')} did not reach the queue: TypeError`,
+    `the outbox row ${outboxId('6')} did not reach the queue: RangeError`,
+  ])
+  error.mockRestore()
 })
 
 it('a row that no handler can take is reported and processed, or stays for the next run when strict', async () => {
