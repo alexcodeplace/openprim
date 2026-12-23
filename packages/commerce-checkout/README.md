@@ -201,12 +201,15 @@ const payments = stripe({ secretKey, webhookSecret })
 const deps: CheckoutDeps = {
   provider: payments, ledger, db, intentStore, fulfillment,
   onePerCart: payments,
-  // Money for an order that had ended. Send it back, or tell a person.
-  onLatePayment: async ({ providerRef, amount }) => {
-    await payments.refund({ refundKey: `late-${providerRef}`, providerChargeId: providerRef, amount })
+  // Money that pays for nothing: a second payment for an order, or one for an order that had ended. Send it back, or tell a person.
+  onProblem: async ({ providerRef, amount }) => {
+    await payments.refund({ refundKey: `back-${providerRef}`, providerChargeId: providerRef, amount })
   },
 }
 ```
+
+**Set `onProblem`, also without `onePerCart`,** and pass the same function to `ingestWebhook`. Without it, only your error log says that a
+buyer paid for nothing. For an order that had ended you can use `onLatePayment` instead, which also gets the order.
 
 Before a cart gets a second order, `startCheckout` asks how the first payment is:
 
@@ -244,7 +247,7 @@ const deps: CheckoutDeps = {
   and the credit.
 - At Stripe the payment can still be tried again until it's cancelled. The timer in the
   [README of billing](https://openprim.net/packages/billing) cancels it when the charge is open for a day. Money that comes for a
-  failed order before that goes to `onLatePayment`. Without it, that's an error in your webhook: refund it, or make a new order for it.
+  failed order before that goes to `onLatePayment` or `onProblem`, see above.
 - **That timer also finds buyers who never paid.** End their orders there, so that `onFail` gives back what you held:
 
   ```ts

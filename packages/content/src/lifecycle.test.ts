@@ -14,6 +14,7 @@ import {
   transitionContent,
   updateContentEntry,
   verifyContentPassword,
+  type ContentOutbox,
   type ContentTransitionDependencies,
 } from './lifecycle.js'
 import { resolveContentStatuses } from './status.js'
@@ -239,7 +240,7 @@ describe('content lifecycle',()=>{
 
       const created=await fx.db.transaction((tx)=>createContentEntry(tx,{operationId:'atomic:create',slug:'atomic',type:'book',title:'Atomic',body:'x'},admin,deps))
       await fx.db.execute(sql`CREATE TABLE test_content_outbox (id text PRIMARY KEY)`)
-      const failingOutbox={enqueue:async(tx: Parameters<typeof deps.outbox.enqueue>[0],event: Parameters<typeof deps.outbox.enqueue>[1])=>{
+      const failingOutbox:ContentOutbox={enqueue:async(tx,event)=>{
         await tx.execute(sql`INSERT INTO test_content_outbox (id) VALUES (${event.id})`)
         throw new Error('outbox-failed')
       }}

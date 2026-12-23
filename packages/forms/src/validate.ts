@@ -1,6 +1,6 @@
 import type { CleanSubmission, FieldDef, FieldError, FormDef, Result, SubmissionValue } from './types.js'
 
-/** Finds the first dot in one pass, so that a very long address is checked as fast as any other text. */
+/** Finds the first dot in one pass, so that a very long address is checked fast too. */
 const EMAIL_RE = /^[^\s@]+@[^\s@][^\s@.]*\.[^\s@]+$/
 const TEL_RE = /^[+()\-\s\d]{3,}$/
 

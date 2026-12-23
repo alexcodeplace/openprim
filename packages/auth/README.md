@@ -200,12 +200,21 @@ const userId = await links.use(db, { purpose: 'reset', secret }) // null: used b
 if (userId) await engine.setPassword(userId, password)
 ```
 
-- **Answer the same whether the address exists or not,** or anybody can find out who has an account.
+- **Answer the same whether the address exists or not,** or anybody can find out who has an account. Send the email after the answer, for
+  example with `ctx.waitUntil`, because the time it takes tells the same. Limit how often a link can be asked for, per address and per visitor.
 - A user has one link per purpose. A new one ends the one before.
-- Pass a transaction instead of `db`, and the link counts as used only when your own change is saved.
+- Pass a transaction instead of `db`, and the link counts as used only when your own change is saved. Make the engine for that transaction
+  too, as below. An engine on `db` uses another connection, and the two can wait for each other forever.
 - The table keeps a hash and not the secret. `links.end(db, userId)` ends every link of a user. Call it in `endTokens`, so that a new
   password also ends a link that is still open.
-- It runs on Postgres and on D1.
+- It runs on Postgres and on D1. D1 has no transactions, so check the new password before you call `use`.
+
+```ts
+await db.transaction(async (tx) => {
+  const userId = await links.use(tx, { purpose: 'reset', secret })
+  if (userId) await createCustomEngine({ ...config, db: tx }).setPassword(userId, password)
+})
+```
 
 ## Codes by email
 
@@ -216,7 +225,10 @@ import { createOtpEmail } from '@openprim/auth/otp-email'
 import { dbOtpStore, pushSchema } from '@openprim/auth/otp-email/db'
 
 await pushSchema(db) // creates the table, once
-const otp = createOtpEmail({ mail, store: dbOtpStore(db), from: 'login@example.com' })
+const otp = createOtpEmail({
+  mail, store: dbOtpStore(db), from: 'login@example.com',
+  rateLimit: (email) => limiter.take(`code:${email}`), // true when this address may have another code
+})
 ```
 
 A store of your own needs four operations. `chargeAttempt` and `consume`
@@ -291,7 +303,8 @@ await engine.setUserRoles(userId, ['editor'], { keepOne: 'admin' })
 await engine.disableUser(userId, { keepOne: 'admin' })
 ```
 
-- `createUser` throws `EmailTakenError` for an address that is taken. Whoever has no password can't sign in with one until
+- `createUser` throws `EmailTakenError` for an address that is taken. Don't show that on a page where anybody can sign up, or it tells who
+  has an account. Whoever has no password can't sign in with one until
   `setPassword`.
 - `startSession` asks no questions, so call it only after you know who it is, for example after a link by email.
 - With `keepOne`, the last active user with that role keeps it: the call throws `LastOfRoleError`. This also holds when two

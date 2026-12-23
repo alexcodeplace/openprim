@@ -217,8 +217,12 @@ describe('a checkout paid with PayPal', () => {
 
   it('tells the shop once that an order is paid or failed, in the same transaction', async () => {
     const shop = open()
-    const [onSettle, onFail] = [vi.fn(async () => {}), vi.fn(async () => {})]
-    const other = shop.on(db, { onSettle, onFail })
+    // The transaction is over when the test looks, so it keeps only what it was told about the order.
+    const told: string[] = []
+    const other = shop.on(db, {
+      onSettle: async (_tx, { id, status: now }) => { told.push(`onSettle ${id} ${now}`) },
+      onFail: async (_tx, { id, status: now }) => { told.push(`onFail ${id} ${now}`) },
+    })
     const [first, second] = [await shop.checkout(), await shop.checkout()]
     shop.server.approve(first.paymentId)
     await Promise.all([other.finish(first.orderId), other.finish(first.orderId)])
@@ -226,8 +230,7 @@ describe('a checkout paid with PayPal', () => {
     await other.finishOpen()
     await other.finish(second.orderId)
     expect([await status(first.orderId), await status(second.orderId)]).toEqual(['paid', 'failed'])
-    expect(onSettle.mock.calls).toEqual([[expect.anything(), expect.objectContaining({ id: first.orderId, status: 'paid' })]])
-    expect(onFail.mock.calls).toEqual([[expect.anything(), expect.objectContaining({ id: second.orderId, status: 'failed' })]])
+    expect(told).toEqual([`onSettle ${first.orderId} paid`, `onFail ${second.orderId} failed`])
   })
 
   it('makes the table and the indexes that its schema declares', async () => {

@@ -45,7 +45,10 @@ async function insertEntry<S extends LedgerSchema>(tx: Querier<S>, input: Append
     .onConflictDoNothing({ target: ledgerEntries.idempotencyKey })
     .returning({ id: ledgerEntries.id })
 
-  return { inserted: rows.length > 0, id: rows[0]?.id ?? null }
+  if (rows[0]) return { inserted: true, id: rows[0].id }
+  if (!input.returnExisting) return { inserted: false, id: null }
+  const [taken] = await tx.select({ ref: ledgerEntries.ref }).from(ledgerEntries).where(eq(ledgerEntries.idempotencyKey, input.key)).limit(1)
+  return { inserted: false, id: null, existing: taken?.ref ?? null }
 }
 
 async function seesNewEntries<S extends LedgerSchema>(tx: Querier<S>): Promise<boolean> {

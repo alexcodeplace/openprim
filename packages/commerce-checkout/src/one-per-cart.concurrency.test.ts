@@ -96,7 +96,7 @@ describe('one order per cart', () => {
     expect(second.clientSecret).toBeTruthy()
     expect([await statusOf(first.orderId), await statusOf(second.orderId)]).toEqual(['failed', 'charging'])
     expect(ofOrder(first.orderId)).toMatchObject([{ status: 'cancelled' }])
-    expect(ofOrder(first.orderId)[0]!.asked[0]).toEqual({ chargeKey: buildChargeKey(first.orderId), providerRef: expect.any(String), amount: 1000, currency: 'USD' })
+    expect(ofOrder(first.orderId)[0]!.asked[0]).toEqual({ chargeKey: buildChargeKey(first.orderId), providerRef: expect.any(String), amount: 1190, currency: 'USD' })
     expect(payable()).toHaveLength(1)
     expect(onFail).toHaveBeenCalledTimes(1)
   })
@@ -182,7 +182,7 @@ describe('one order per cart', () => {
     const first = await start()
     await start(click({ buyerRef: { userId: OTHER_USER_ID } }))
     expect(await statusOf(first.orderId)).toBe('charging')
-    await makeSettlementDispatch(deps)({ eventId: 'evt_1', kind: 'settlement', chargeKey: buildChargeKey(first.orderId), providerRef: 'pi_paid', amount: 1000, currency: 'USD' })
+    await makeSettlementDispatch(deps)({ eventId: 'evt_1', kind: 'settlement', chargeKey: buildChargeKey(first.orderId), providerRef: 'pi_paid', amount: 1190, currency: 'USD' })
     const next = await start()
     expect(next.orderId).not.toBe(first.orderId)
     expect(await statusOf(first.orderId)).toBe('paid')
@@ -217,14 +217,47 @@ describe('one order per cart', () => {
       await expect(makeSettlementDispatch(deps)(late(first.orderId))).rejects.toThrow('refund failed')
     })
 
-    it('is written to the log and stays an error without onLatePayment', async () => {
+    it('goes to onProblem without onLatePayment, and comes again when that fails', async () => {
+      const onProblem = vi.fn(async () => {}).mockRejectedValueOnce(new Error('no mail'))
+      const { start, deps } = open({ onProblem })
+      const first = await start()
+      await start()
+      const event = late(first.orderId)
+      await expect(makeSettlementDispatch(deps)(event)).rejects.toThrow('no mail')
+      await makeSettlementDispatch(deps)(event)
+      expect(onProblem).toHaveBeenLastCalledWith({
+        kind: 'late_payment', chargeKey: event.chargeKey, providerRef: 'pi_late', amount: 1000, currency: 'USD', message: expect.stringContaining(first.orderId),
+      })
+      expect(await statusOf(first.orderId)).toBe('failed')
+    })
+
+    it('is written to the log without both, and is no error', async () => {
       const said = vi.spyOn(console, 'error').mockImplementation(() => {})
       const { start, deps } = open()
       const first = await start()
       await start()
-      await expect(makeSettlementDispatch(deps)(late(first.orderId))).rejects.toSatisfy(isOrderNotChargeableError)
-      expect(said.mock.calls.flat().join()).toMatch(new RegExp(`pi_late.*${first.orderId}.*Refund it`))
+      await makeSettlementDispatch(deps)(late(first.orderId))
+      expect(said.mock.calls.flat().join()).toMatch(new RegExp(`pi_late.*${first.orderId}.*Send it back`))
       said.mockRestore()
     })
+  })
+
+  it('reports a second payment for an order that is paid, and the order stays as it is', async () => {
+    const onProblem = vi.fn(async () => {})
+    const { start, deps } = open({ onProblem })
+    const { orderId } = await start()
+    const paid = { eventId: 'evt_1', kind: 'settlement' as const, chargeKey: buildChargeKey(orderId), providerRef: 'pi_first', amount: 1190, currency: 'USD' }
+    const dispatch = makeSettlementDispatch(deps)
+    await dispatch(paid)
+    await dispatch(paid)
+    expect(onProblem).not.toHaveBeenCalled()
+    await dispatch({ ...paid, eventId: 'evt_2', providerRef: 'pi_second' })
+    expect(onProblem.mock.calls).toEqual([[{
+      kind: 'second_payment', chargeKey: paid.chargeKey, providerRef: 'pi_second', paidBy: 'pi_first', amount: 1190, currency: 'USD', message: expect.stringContaining(orderId),
+    }]])
+    // It can be the same payment under its other ID, so nobody is told to send it back.
+    await expect(dispatch({ ...paid, eventId: 'evt_3', providerRef: 'ch_first' })).rejects.toMatchObject({ code: 'ORDER_CHARGE_CONFLICT' })
+    expect(onProblem).toHaveBeenCalledTimes(1)
+    expect(await statusOf(orderId)).toBe('paid')
   })
 })

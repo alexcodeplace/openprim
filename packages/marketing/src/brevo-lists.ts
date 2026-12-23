@@ -4,13 +4,21 @@ import { sha256 } from './sha256.js'
 
 /**
  * The name of the list that a campaign gets, with the lists that its people come from. The mark at its end is made from the ID of
- * the list, so it fits this list alone: not one that somebody has given such a name, and not a copy. Somebody who renames the
- * list takes it over.
+ * the list, so it fits this list alone, and not a copy. Somebody who renames the list takes it over. The mark is no secret, so
+ * `createList` refuses such names, see `isKeptName`.
  */
 export async function campaignListName(campaignId: string, listId: number, from: number[]): Promise<string> {
   const lists = from.join(', ')
   const mark = (await sha256(`openprim: list ${listId} of campaign ${campaignId} from ${lists}`)).slice(0, 16)
   return `Campaign ${campaignId}, people with consent from ${from.length === 1 ? 'list' : 'lists'} ${lists} (${mark})`
+}
+
+/**
+ * Whether a name looks like one from `campaignListName`, with any mark. A list with such a name stands for the lists that it names,
+ * and an app can pass names from its users to `createList`, who must not reach other people's lists.
+ */
+export function isKeptName(name: string): boolean {
+  return /people\s+with\s+consent\s+from\s+lists?\s+\d/i.test(name)
 }
 
 /** What `campaignListName` has put into the name of this list, or undefined when it is not one of ours. */

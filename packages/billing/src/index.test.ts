@@ -31,6 +31,7 @@ import {
   type PaymentProvider,
   type ProviderEvent,
   type RefundResult,
+  type ReportPaymentProblem,
 } from './index.js'
 
 type TestSchema = typeof ledgerSchema
@@ -1235,6 +1236,68 @@ describe('refundCharge and confirmRefund', () => {
       .from(ledgerEntries)
       .where(eq(ledgerEntries.idempotencyKey, refundKey))
     expect(refundRows).toHaveLength(1)
+  })
+})
+
+describe('two payments for one charge key', () => {
+  const first = { eventId: 'evt_1', kind: 'settlement' as const, chargeKey: 'ord-1', providerRef: 'pi_1', amount: 2500, currency: 'USD' }
+  const second = { ...first, eventId: 'evt_2', providerRef: 'pi_2' }
+
+  async function open(provider = 'stripe', onProblem?: ReportPaymentProblem) {
+    const db = await createTestDb()
+    const dedupStore = memoryDedupStore()
+    const seen: string[] = []
+    const deliver = async (event: ProviderEvent) => (await ingestWebhook(new Request('https://host/webhook', { method: 'POST', body: '{}' }), {
+      provider: makeProvider({ provider, parseWebhook: vi.fn(async () => event) }),
+      dedupStore, ledger: asLedgerSeam(), db, onProblem, dispatch: async ({ eventId }) => { seen.push(eventId) },
+    })).status
+    const booked = async () => Object.fromEntries((await db.select().from(ledgerEntries)).map(({ idempotencyKey: key, delta }) => [key, delta]))
+    return { db, deliver, seen, booked }
+  }
+
+  it.each([['stripe', 'pi_1', 'pi_2'], ['morning', 'a1', 'b2']])('books and reports the second one from %s, and its refund takes it off again', async (provider, one, two) => {
+    const onProblem = vi.fn()
+    const { db, deliver, seen, booked } = await open(provider, onProblem)
+    expect(await deliver({ ...first, providerRef: one })).toBe(200)
+    expect(await deliver({ ...second, providerRef: two })).toBe(200)
+    expect(await booked()).toEqual({ 'charge:ord-1': 2500n, [`charge:ord-1:${two}`]: 2500n })
+    expect(onProblem.mock.calls).toEqual([[{
+      kind: 'second_payment', chargeKey: 'ord-1', providerRef: two, paidBy: one, amount: 2500, currency: 'USD', message: expect.stringContaining(two),
+    }]])
+    expect(seen).toEqual(['evt_1'])
+    await confirmRefund('refund:ord-1:re_1', { chargeKey: 'ord-1', providerChargeId: two, providerRef: 're_1', amount: 2500, currency: 'USD' }, { ledger: asLedgerSeam(), db })
+    expect(Object.values(await booked()).reduce((sum, delta) => sum + delta, 0n)).toBe(2500n)
+  })
+
+  it('reports it again when the report failed', async () => {
+    const onProblem = vi.fn(async () => {}).mockRejectedValueOnce(new Error('no mail'))
+    const { deliver, booked } = await open('stripe', onProblem)
+    await deliver(first)
+    expect([await deliver(second), await deliver(second), await deliver(second)]).toEqual([500, 200, 200])
+    expect(onProblem).toHaveBeenCalledTimes(2)
+    expect(Object.keys(await booked())).toHaveLength(2)
+  })
+
+  it('writes it to the log without onProblem, and dispatch gets it as before', async () => {
+    const said = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { deliver, seen } = await open()
+    await deliver(first)
+    await deliver(second)
+    expect(said.mock.calls.flat().join()).toMatch(/pi_2.*second one for ord-1.*pi_1/)
+    said.mockRestore()
+    expect(seen).toEqual(['evt_1', 'evt_2'])
+  })
+
+  it('leaves one payment alone that is booked again, or under an ID of another kind', async () => {
+    const onProblem = vi.fn()
+    const { db, booked } = await open()
+    const bag = { ledger: asLedgerSeam(), db, onProblem }
+    for (const providerRef of ['pi_1', 'pi_1', 'ch_1', 'own-id', undefined]) await confirmSettlement('ord-1', { amount: 2500, currency: 'USD', ...(providerRef ? { providerRef } : {}) }, bag)
+    // An earlier version did not save which payment it was.
+    await db.insert(ledgerEntries).values({ idempotencyKey: 'charge:ord-2', delta: 2500n, currency: 'USD', reason: 'earlier' })
+    await confirmSettlement('ord-2', { amount: 2500, currency: 'USD', providerRef: 'pi_9' }, bag)
+    expect(await booked()).toEqual({ 'charge:ord-1': 2500n, 'charge:ord-2': 2500n })
+    expect(onProblem).not.toHaveBeenCalled()
   })
 })
 
