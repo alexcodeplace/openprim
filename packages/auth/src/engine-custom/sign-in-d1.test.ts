@@ -6,6 +6,17 @@ import { createCustomEngine, customAuthSchema, pushSchema, type PasswordHasher }
 import { GRACE_WINDOW_MS } from './refresh.js'
 import { issueServiceToken, listServiceTokensForUser, resolveServiceToken } from './service-token.js'
 
+it('pushSchema leaves a table on D1 alone that has the same name and is not ours', async () => {
+  const worker = await startD1(['CREATE TABLE auth_users (id text PRIMARY KEY, status text)'])
+  try {
+    const db = createD1Client(worker.binding, { schema: customAuthSchema })
+    await expect(pushSchema(db)).rejects.toThrow()
+    expect(await db.execute(sql`SELECT name FROM sqlite_master WHERE name IN ('user_sessions', 'service_tokens')`)).toEqual([])
+  } finally {
+    await worker.stop()
+  }
+}, 60_000)
+
 describe('custom auth sign-in on native D1', () => {
   const credentials = { email: 'editor@example.test', password: 'fixture-only password' }
   let worker: Awaited<ReturnType<typeof startD1>> | undefined

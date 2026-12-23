@@ -248,7 +248,7 @@ This keeps the attempt limit exact when guesses arrive at the same moment, and l
 with a full set of attempts, so supply `rateLimit` to bound how many codes an address can request.
 
 `verify` returns false for a wrong code, and throws for one that is too old or was tried too often. If only people with an account get
-codes, show visitors the same text for all three, or it tells who has one.
+codes, catch both errors and answer exactly as you do for false, with the same status and code. Otherwise the answer tells who has one.
 
 ## Custom password hashing
 
