@@ -295,9 +295,12 @@ export const betterAuthOidcMigrations: readonly string[] = [
     ['oauth_consent', 'clientId', 'oauth_client', 'clientId'],
     ['oauth_consent', 'userId', 'platform_accounts', 'id'],
   ] as const).flatMap(([table, column, target, key]) => [
+    // Drizzle Kit gives them other names.
     `DO $$ BEGIN
   IF NOT EXISTS (
-    SELECT 1 FROM pg_constraint WHERE conrelid = '"${table}"'::regclass AND conname = '${table}_${column}_fkey' AND confdeltype = 'c'
+    SELECT 1 FROM pg_constraint c JOIN pg_attribute a ON a.attrelid = c.conrelid AND c.conkey = ARRAY[a.attnum]
+    WHERE c.conrelid = '"${table}"'::regclass AND c.confrelid = '"${target}"'::regclass AND a.attname = '${column}'
+      AND c.contype = 'f' AND c.confdeltype = 'c'
   ) THEN
     ALTER TABLE "${table}"
       DROP CONSTRAINT IF EXISTS "${table}_${column}_fkey",
@@ -305,6 +308,12 @@ export const betterAuthOidcMigrations: readonly string[] = [
   END IF;
 END $$`,
     // Separate, because checking the existing rows does not hold up sign-ins this way.
-    `ALTER TABLE "${table}" VALIDATE CONSTRAINT "${table}_${column}_fkey"`,
+    `DO $$ BEGIN
+  IF EXISTS (
+    SELECT 1 FROM pg_constraint WHERE conrelid = '"${table}"'::regclass AND conname = '${table}_${column}_fkey' AND NOT convalidated
+  ) THEN
+    ALTER TABLE "${table}" VALIDATE CONSTRAINT "${table}_${column}_fkey";
+  END IF;
+END $$`,
   ]),
 ]

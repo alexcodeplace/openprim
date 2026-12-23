@@ -1,5 +1,5 @@
 import type { Querier } from '@openprim/db'
-import { isD1Client } from '@openprim/db/locking'
+import { createInTurn, isD1Client } from '@openprim/db/locking'
 import type { PortableQuerier } from '@openprim/db/sqlite/d1'
 import { generateOpaqueToken, hashToken } from '@openprim/util/tokens'
 import { and, eq, gt, sql } from 'drizzle-orm'
@@ -29,7 +29,7 @@ export const linksD1Sql = (): readonly string[] => [creationSql('text')]
 
 /** Creates the `auth_links` table if it doesn't exist, on Postgres or D1. With Drizzle Kit, export `authLinks` from your schema file instead. */
 export async function pushSchema<S extends LinksSchema>(db: PortableQuerier<S>): Promise<void> {
-  await (db as Querier<S>).execute(sql.raw(creationSql(isD1Client(db) ? 'text' : 'timestamptz')))
+  await (db as Querier<S>).execute(isD1Client(db) ? sql.raw(creationSql('text')) : createInTurn(creationSql('timestamptz')))
 }
 
 /** Your database, or a transaction of it, so that the link counts as used only when your own change is saved. */
