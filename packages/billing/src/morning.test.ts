@@ -162,7 +162,7 @@ describe('Morning billing provider', () => {
     },
   )
 
-  it('verifies payment/received and recovers settlement facts and replay id', async () => {
+  it('verifies payment/received and names the event after the payment, whatever its delivery is called', async () => {
     const provider = morning(credentials())
     const raw = JSON.stringify({
       id: 'payment-7',
@@ -178,9 +178,10 @@ describe('Morning billing provider', () => {
     })
 
     const first = await provider.parseWebhook(raw, headers)
+    headers.set('x-webhook-delivery-id', 'delivery-8')
     const replay = await provider.parseWebhook(raw, headers)
     expect(first).toEqual({
-      eventId: 'delivery-7',
+      eventId: 'payment:payment-7',
       kind: 'settlement',
       chargeKey: 'charge-7',
       providerRef: 'payment-7',
