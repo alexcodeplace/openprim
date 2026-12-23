@@ -871,6 +871,9 @@
       "subpaths": [
         {
           "name": "."
+        },
+        {
+          "name": "monthly"
         }
       ]
     },
