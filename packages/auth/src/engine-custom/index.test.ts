@@ -4,7 +4,7 @@ import { PGlite } from '@electric-sql/pglite'
 import { describe, expect, it, vi } from 'vitest'
 import { createPgliteClient } from '@openprim/db/pglite'
 import { withTransactionIdentity, type TransactionalDatabase } from '@openprim/db'
-import { getSession, UserNotFoundError, type EndSessionsOptions } from '../index.js'
+import { EmailTakenError, getSession, UserNotFoundError, type EndSessionsOptions } from '../index.js'
 import {
   createCustomEngine,
   InvalidEngineConfigError,
@@ -266,6 +266,82 @@ describe('UserAdminEngine', () => {
       expect(user.status).toBe('active')
       expect(user.createdAt).toMatch(/^\d{4}-\d{2}-\d{2}T/)
     }
+  })
+
+  it('finds one user by ID or by email, and lists by role and status', async () => {
+    const { engine } = await setupEngine()
+    const ids: Record<string, string> = {}
+    for (const [name, roles] of [['ann', ['admin', 'editor']], ['bob', ['editor']], ['cat', ['admin_"x"', 'Admin']]] as const) {
+      ids[name] = (await engine.createUser({ email: `${name}@example.com`, password: 'pw', roles: [...roles] })).userId
+    }
+    await engine.disableUser(ids.bob!)
+    const ann = await engine.getUser({ id: ids.ann! })
+    expect(ann).toEqual({ id: ids.ann, email: 'ann@example.com', roles: ['admin', 'editor'], status: 'active', createdAt: expect.any(String) })
+    expect(await engine.getUser({ email: 'Ann@Example.com' })).toEqual(ann)
+    expect(await engine.getUser({ id: 'nobody' })).toBeNull()
+
+    const names = async (wanted: Parameters<typeof engine.listUsers>[0]) => {
+      const { users, total } = await engine.listUsers(wanted)
+      expect(total).toBe(users.length)
+      return users.map(({ email }) => email.split('@')[0]).sort()
+    }
+    expect(await names({})).toEqual(['ann', 'bob', 'cat'])
+    expect(await names({ role: 'admin' })).toEqual(['ann'])
+    expect(await names({ role: 'admin_"x"' })).toEqual(['cat'])
+    expect(await names({ role: 'admi' })).toEqual([])
+    expect(await names({ role: 'editor' })).toEqual(['ann', 'bob'])
+    expect(await names({ role: 'editor', status: 'active' })).toEqual(['ann'])
+    expect(await names({ status: 'disabled' })).toEqual(['bob'])
+  })
+
+  it('says that an address is taken, and leaves the transaction usable', async () => {
+    const { db, engine } = await setupEngine()
+    await engine.createUser({ email: 'ann@example.com', password: 'pw' })
+    const again = engine.createUser({ email: 'Ann@Example.com', password: 'pw' })
+    await expect(again).rejects.toMatchObject({ name: 'EmailTakenError', code: 'AUTH_EMAIL_TAKEN', field: 'email' })
+    await db.transaction(async (tx) => {
+      const scoped = createCustomEngine({ db: tx, jwtSecrets: [JWT_SECRET], pepper })
+      await expect(scoped.createUser({ email: 'ann@example.com', password: 'pw' })).rejects.toBeInstanceOf(EmailTakenError)
+      await scoped.createUser({ email: 'bob@example.com', password: 'pw' })
+    })
+    expect((await engine.listUsers()).total).toBe(2)
+  })
+
+  it('invites somebody without a password, and signs them in by itself', async () => {
+    const { engine } = await setupEngine()
+    const { userId } = await engine.createUser({ email: 'new@example.com', roles: ['editor'] })
+    for (const password of ['', 'pw', 'null']) {
+      await expect(engine.signIn({ email: 'new@example.com', password })).rejects.toMatchObject({ reason: 'bad_credentials' })
+    }
+    const session = await engine.startSession(userId)
+    expect(await engine.verifySession(session.accessToken)).toEqual({ userId, sessionId: session.principal.sessionId, roles: ['editor'] })
+    expect(await engine.refresh(session.refreshToken)).toMatchObject({ principal: { userId } })
+    await engine.setPassword(userId, 'chosen')
+    expect(await engine.verifySession(session.accessToken)).toBeNull()
+    await expect(engine.signIn({ email: 'new@example.com', password: 'chosen' })).resolves.toMatchObject({ principal: { userId } })
+
+    await engine.disableUser(userId)
+    await expect(engine.startSession(userId)).rejects.toMatchObject({ name: 'InvalidSessionError', reason: 'user_disabled' })
+    await expect(engine.startSession('nobody')).rejects.toBeInstanceOf(UserNotFoundError)
+  })
+
+  it('keeps one active user with a role when you ask for it', async () => {
+    const { engine } = await setupEngine()
+    const create = async (email: string, roles: string[]) => (await engine.createUser({ email, password: 'pw', roles })).userId
+    const [ann, bob, off] = [await create('ann@example.com', ['admin']), await create('bob@example.com', ['editor']), await create('off@example.com', ['admin'])]
+    await engine.disableUser(off, { keepOne: 'admin' })
+    const last = { name: 'LastOfRoleError', code: 'AUTH_LAST_OF_ROLE', role: 'admin' }
+    await expect(engine.disableUser(ann, { keepOne: 'admin' })).rejects.toMatchObject(last)
+    await expect(engine.setUserRoles(ann, ['editor'], { keepOne: 'admin' })).rejects.toMatchObject(last)
+    expect(await engine.getUser({ id: ann })).toMatchObject({ roles: ['admin'], status: 'active' })
+
+    await engine.setUserRoles(ann, ['admin', 'editor'], { keepOne: 'admin' }) // keeps the role
+    await engine.disableUser(bob, { keepOne: 'admin' }) // never had it
+    await engine.enableUser(off)
+    await engine.setUserRoles(ann, ['editor'], { keepOne: 'admin' }) // there is another one now
+    await expect(engine.disableUser(off, { keepOne: 'admin' })).rejects.toMatchObject(last)
+    await engine.disableUser(off) // without the option, nobody is kept
+    await expect(engine.disableUser('nobody', { keepOne: 'admin' })).rejects.toBeInstanceOf(UserNotFoundError)
   })
 
   it('allows empty roles array in setUserRoles', async () => {

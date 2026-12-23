@@ -126,6 +126,31 @@ describe('custom auth sign-in on native D1', () => {
     await expect(engine.endSessions('nobody')).rejects.toMatchObject({ name: 'UserNotFoundError' })
   })
 
+  it('manages users: finds, lists, invites, keeps the last administrator and enables again', async () => {
+    const engine = connect()
+    const ann = (await engine.createUser({ email: 'ann@example.test', password: 'pw', roles: ['admin'] })).userId
+    const bob = (await engine.createUser({ email: 'bob@example.test', roles: ['Admin'] })).userId
+    await expect(engine.createUser({ email: 'Ann@example.test', password: 'pw' })).rejects.toMatchObject({ code: 'AUTH_EMAIL_TAKEN' })
+    expect(await engine.getUser({ email: 'bob@example.test' })).toMatchObject({ id: bob, roles: ['Admin'], status: 'active' })
+    expect((await engine.listUsers({ role: 'admin' })).users.map(({ id }) => id)).toEqual([ann])
+
+    await expect(engine.disableUser(ann, { keepOne: 'admin' })).rejects.toMatchObject({ code: 'AUTH_LAST_OF_ROLE' })
+    await expect(engine.setUserRoles(ann, ['editor'], { keepOne: 'admin' })).rejects.toMatchObject({ code: 'AUTH_LAST_OF_ROLE' })
+    const session = await engine.startSession(ann)
+    expect(await engine.verifySession(session.accessToken)).toEqual(session.principal)
+    await engine.setUserRoles(bob, ['admin'], { keepOne: 'admin' })
+    await engine.disableUser(ann, { keepOne: 'admin' })
+    expect(await engine.verifySession(session.accessToken)).toBeNull()
+    await expect(engine.disableUser('nobody', { keepOne: 'admin' })).rejects.toMatchObject({ name: 'UserNotFoundError' })
+
+    await engine.enableUser(ann)
+    await engine.enableUser(ann)
+    expect(await engine.getUser({ id: ann })).toMatchObject({ status: 'active' })
+    expect(await sessionVersion(ann)).toBe(2)
+    expect(await engine.refresh(session.refreshToken)).toBeNull()
+    await expect(engine.enableUser('nobody')).rejects.toMatchObject({ code: 'AUTH_ACTIVATION_NOT_FOUND' })
+  })
+
   async function replayFixture() {
     const engine = connect()
     const { userId } = await engine.createUser({ ...credentials, roles: ['editor'] })

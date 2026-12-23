@@ -1,5 +1,6 @@
 export * from './errors.js'
 export * from './schema.js'
+export type { I18nContentDb } from './db.js'
 export * from './validate.js'
 export * from './model.js'
 export * from './migrate.js'
