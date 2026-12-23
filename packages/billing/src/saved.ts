@@ -175,6 +175,7 @@ export async function settleSavedCharge<S extends Schema>(
     const open = (await intentStore.listUnsettledIntents(0)).find((intent) => intent.chargeKey === chargeKey)
     // Another call has settled it at this moment.
     if (!open) throw new ChargeIntentPendingError(chargeKey)
+    same(open)
     providerRef = open.providerRef
   }
   if (!providerRef) {
