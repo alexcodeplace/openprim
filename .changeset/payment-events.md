@@ -18,7 +18,9 @@ Webhooks check more, and every payment and refund counts once. **Update `billing
     await confirmSettlement(id, { amount, currency: gross.currency, providerRef: id, subscriptionId, period: at.slice(0, 7), paidAt: at }, { ledger, db })
   }
   ```
-- A refund event names the payment in `providerChargeId`, and the subscription. `refundSale` returns the same `refundKey` as the webhook.
+- A refund event names the payment in `providerChargeId`, and the subscription.
+- `refundSale` returns `refundKey`, the one that the webhook has for the same refund. **If you book the answer, book it under that key** and pass `providerRef`, `providerChargeId` and `requestKey`, the key you sent. The README has an example. Then it counts once, also when you book the event, and with an entry that an earlier version made under the month or under the key you sent.
+- **Did you book the answer of `refundSale` under a key of your own in the last three days before the update?** PayPal may still send the message about it, and the message doesn't know your key. Skip it in `dispatch` when you have a refund with `event.providerRef` already.
 - `reviseSubscription` returns the approval page of a plan change. When PayPal accepted the change but its link is an unknown one, the result has `approvalProblem`. Treat such a change as waiting.
 
 **All providers**

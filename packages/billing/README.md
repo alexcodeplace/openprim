@@ -203,7 +203,17 @@ dispatch: async (event) => {
 - `chargeKey` is PayPal's ID for the payment, like `providerRef`. A refund has the same ID in `providerChargeId`, so save it with
   the payment.
 - `refundSale` returns the `refundKey` that the webhook has for the same refund. Book it there, in the webhook, or in both. It
-  counts once.
+  counts once when you pass all of this:
+
+  ```ts
+  const result = await paypal.refundSale({ providerChargeId, amountMinor, currency, refundKey: requestKey })
+  if (result.kind === 'confirmed') {
+    await confirmRefund(result.refundKey!, {
+      chargeKey, amount: Number(result.amountMinor), currency: result.currency,
+      providerRef: result.providerRefundId, providerChargeId, requestKey,
+    }, { ledger, db })
+  }
+  ```
 - Any other event has the kind `other`, and `raw` is what the message says. Read the subscription with `getSubscriptionSnapshot`
   before you give access.
 
