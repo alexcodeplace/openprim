@@ -15,6 +15,8 @@
 import { generateOpaqueToken } from './tokens'
 import { hmacSign, hmacVerify, timingSafeEqual } from './crypto'
 
+/** The random part as `issueSessionCsrfToken` makes it. It has no colon, so it can not reach into the session ID after it. */
+const RANDOM_PART = /^[\w-]{43}$/
 const sessionMessage = (random: string, sessionId: string) => `@openprim/util/csrf:${random}:${sessionId}`
 
 /**
@@ -34,7 +36,7 @@ export async function verifySessionCsrfToken(
   secret: string,
 ): Promise<boolean> {
   const [random, signature, ...rest] = submittedToken?.split('.') ?? []
-  if (!random || !signature || rest.length > 0 || !sessionId) return false
+  if (!random || !RANDOM_PART.test(random) || !signature || rest.length > 0 || !sessionId) return false
   return hmacVerify(sessionMessage(random, sessionId), secret, signature)
 }
 

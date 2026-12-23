@@ -22,6 +22,13 @@ describe('a token for one session', () => {
     for (const nobody of ['', null, undefined]) await expect(verifySessionCsrfToken(token, nobody, secret)).resolves.toBe(false)
   })
 
+  it('works for the whole session ID only, and with a random part of its own form', async () => {
+    const token = await issueSessionCsrfToken('a:session-1', secret)
+    const [random, signature] = token.split('.')
+    await expect(verifySessionCsrfToken(token, 'a:session-1', secret)).resolves.toBe(true)
+    await expect(verifySessionCsrfToken(`${random}:a.${signature}`, 'session-1', secret)).resolves.toBe(false)
+  })
+
   it('needs a session and a secret', async () => {
     await expect(issueSessionCsrfToken('', secret)).rejects.toThrow('sessionId')
     await expect(issueSessionCsrfToken('session-1', '')).rejects.toThrow('secret')
