@@ -67,6 +67,9 @@ payout engine or complete marketplace acceptance.
 
 ## What an order keeps
 
+`splits`, how the money of an order is shared out, is for an administrator: `{ isAdmin: true }`. A vendor gets their own splits, and a
+buyer gets none.
+
 `getOrderById`, `listOrders` and `createOrder` return when an order was made (`createdAt`) and paid (`paidAt`). An order can also keep
 the name of each product and what the buyer paid for it, so that an order page does not change with your catalog:
 
