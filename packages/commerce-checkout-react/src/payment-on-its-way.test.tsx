@@ -3,7 +3,9 @@ import { act, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { CheckoutProvider } from './CheckoutProvider.js'
 import type { CheckoutClient, CheckoutStatus } from './client.js'
+import { OrderNotChargeableError } from '@openprim/commerce-checkout'
 import { OrderIdempotencyConflictError } from './errors.js'
+import { clearRecord } from './idempotency.js'
 import { useCheckout } from './useCheckout.js'
 import { useCheckoutConfirm } from './useCheckoutConfirm.js'
 
@@ -233,14 +235,11 @@ describe('no second order while a payment is on its way', () => {
 })
 
 describe('before the buyer paid', () => {
-  it.each([
-    ['closed the QR code', CLOSED_QR, "The payment wasn't finished. Please try again."],
-    ['had their card refused', REFUSED_CARD, 'no'],
-  ])('the form still works for a buyer who %s, also after a reload', async (_name, answer, message) => {
+  it('the form still works for a buyer who had their card refused, also after a reload', async () => {
     const client = server()
-    const page = await pay(client, answer)
+    const page = await pay(client, REFUSED_CARD)
     expect(phase()).toBe('failed')
-    expect(screen.getByTestId('error').textContent).toBe(message)
+    expect(screen.getByTestId('error').textContent).toBe('no')
     await press('Pay')
     expect(confirmPayment).toHaveBeenCalledTimes(2)
 
@@ -256,7 +255,7 @@ describe('before the buyer paid', () => {
 
   it('the buyer can start over', async () => {
     const client = server()
-    await pay(client, CLOSED_QR)
+    await pay(client, REFUSED_CARD)
     await press('Start over')
     expect(phase()).toBe('idle')
     expect(payButton()).toBeNull()
@@ -281,6 +280,58 @@ describe('before the buyer paid', () => {
     await reload(page, client)
     expect(phase()).toBe('settling')
     expect(client.orders.size).toBe(1)
+  })
+
+  it('the form goes away when the cart changed before a reload', async () => {
+    const client = server()
+    const at = (version: string) => <CheckoutProvider client={client} cartId="c1" cartVersion={version}><Shop /></CheckoutProvider>
+    const page = render(at('v1'))
+    await press('Check out')
+    await wait(50)
+    expect(payButton()).not.toBeNull()
+    page.unmount()
+    render(at('v2'))
+    await wait(50)
+    expect(phase()).toBe('cart_changed')
+    expect(payButton()).toBeNull()
+  })
+
+  it('the form goes away when the Back button shows it after a later page was done with the order', async () => {
+    const client = server()
+    open(client)
+    await press('Check out')
+    await wait(50)
+    expect(payButton()).not.toBeNull()
+    clearRecord('c1')
+    await act(async () => { window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true })) })
+    expect(phase()).toBe('idle')
+    expect(payButton()).toBeNull()
+  })
+
+  it('an order that the server gave up meanwhile makes room for a new one', async () => {
+    const client = server()
+    open(client)
+    await press('Check out')
+    await wait(50)
+    client.start.mockRejectedValueOnce(new OrderNotChargeableError('o1'))
+    await press('Check out')
+    expect(phase()).toBe('failed')
+    await press('Check out')
+    await wait(50)
+    expect(phase()).toBe('awaiting_payment')
+    expect(client.orders.size).toBe(2)
+  })
+
+  it('"Start over" keeps an order that the server takes the payment for itself', async () => {
+    const client = server()
+    let answer!: (value: { orderId: string }) => void
+    client.start.mockReturnValueOnce(new Promise((resolve) => { answer = resolve }))
+    open(client)
+    await press('Check out')
+    await press('Start over')
+    expect(phase()).toBe('idle')
+    await act(async () => answer({ orderId: 'o1' }))
+    expect(phase()).toBe('settling')
   })
 
   it('the form goes away when the cart changes after a refused card', async () => {
@@ -311,6 +362,48 @@ describe('when it is unclear if the buyer paid', () => {
     expect(payButton()).toBeNull()
     expect(client.orders.size).toBe(1)
   }
+
+  it('keeps the order while a closed QR code can still be paid, and the form works', async () => {
+    const client = server()
+    retrievePaymentIntent.mockResolvedValue(CLOSED_QR)
+    await pay(client, CLOSED_QR)
+    expect(phase()).toBe('failed')
+    expect(screen.getByTestId('error').textContent).toBe("The payment wasn't finished. Please try again.")
+    expect(payButton()?.disabled).toBe(false)
+    await startOverWithAnotherCart(client)
+    await wait(3000)
+    expect(phase()).toBe('failed')
+    expect(payButton()?.disabled).toBe(false)
+    expect(client.orders.size).toBe(1)
+
+    retrievePaymentIntent.mockResolvedValue(OPEN)
+    await press('Check out')
+    await wait(50)
+    await wait(3000)
+    expect(phase()).toBe('awaiting_payment')
+    await press('Start over')
+    expect(phase()).toBe('idle')
+  })
+
+  it('brings the form back when Stripe never answers', async () => {
+    const client = server()
+    retrievePaymentIntent.mockResolvedValueOnce(OPEN).mockReturnValue(new Promise(() => {}))
+    await pay(client, DROPPED)
+    expect(phase()).toBe('confirming')
+    await wait(31_000)
+    expect(phase()).toBe('failed')
+    expect(payButton()?.disabled).toBe(false)
+    await startOverWithAnotherCart(client)
+    expect(client.orders.size).toBe(1)
+  })
+
+  it('stops waiting when the server never answers', async () => {
+    const client = server()
+    client.getStatus.mockReturnValue(new Promise(() => {}))
+    await pay(client, DEBIT)
+    await wait(TWO_MINUTES + 15_000)
+    expect(phase()).toBe('settle_timeout')
+  })
 
   it('asks Stripe after the connection dropped', async () => {
     const client = server()
@@ -472,6 +565,46 @@ describe('when it is unclear if the buyer paid', () => {
     await wait(50)
     expect(phase()).toBe('settling')
     await expectOneOrderOnItsWay(client, page)
+  })
+})
+
+describe('in another tab', () => {
+  it('there is no second order while a payment is on its way', async () => {
+    const client = server()
+    const page = await pay(client, DEBIT)
+    page.unmount()
+    sessionStorage.clear() // Each tab has its own.
+    const next = open(client)
+    await wait(50)
+    expect(phase()).toBe('settling')
+    client.changeCart()
+    for (const button of ['Start over', 'Check out']) await press(button)
+    expect(client.orders.size).toBe(1)
+
+    client.setStatus('paid')
+    await wait(3000)
+    expect(phase()).toBe('paid')
+    next.unmount()
+    open(client)
+    await wait(50)
+    expect(phase()).toBe('idle')
+  })
+
+  it.each([
+    ['hears of it', async () => { await act(async () => { window.dispatchEvent(new Event('storage')) }) }],
+    ['presses Pay', () => press('Pay')],
+  ])('the form gives way to the order that is being paid when the buyer %s', async (_name, happens) => {
+    const client = server()
+    open(client)
+    await press('Check out')
+    await wait(50)
+    localStorage.setItem('checkout-paying:c1', JSON.stringify({ idempotencyKey: 'other', orderId: 'other-order', unclear: true }))
+    await happens()
+    await wait(50)
+    expect(confirmPayment).not.toHaveBeenCalled()
+    expect(client.getStatus).toHaveBeenCalledWith('other-order')
+    expect(phase()).toBe('settling')
+    expect(payButton()).toBeNull()
   })
 })
 
