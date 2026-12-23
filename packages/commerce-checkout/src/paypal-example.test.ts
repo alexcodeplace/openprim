@@ -158,10 +158,10 @@ describe('a checkout paid with PayPal', () => {
       start: shop.checkout,
       /** Checks a cart out and returns the order with PayPal's ID for it. */
       checkout: async (input = baseCheckoutInput()) => {
-        const { orderId, clientSecret } = await startCheckout(shop.deps, input)
+        const { orderId, clientSecret } = await shop.checkout(input)
         const [saved] = await db.select().from(paypalOrders).where(eq(paypalOrders.orderId, orderId))
-        expect(clientSecret).toBe(page(saved!.paypalId))
-        return { orderId, paypalId: saved!.paypalId }
+        expect(clientSecret).toBe(page(saved!.paypalId!))
+        return { orderId, paypalId: saved!.paypalId! }
       },
       deliver: async (event_type: string, resource: Json, id = `WH-${shops}-${events += 1}`) => {
         const headers = {
@@ -587,6 +587,13 @@ describe('a purchase paid with PayPal', () => {
     expect((await record()).state).toBe('paid')
     expect(console.error).toHaveBeenCalledTimes(1)
     expect(console.error).toHaveBeenCalledWith(expect.stringContaining(`Look at purchase ${id}: it's booked in full, but PayPal had sent back 190 of ${request.amount} USD`))
+
+    const { orderId } = await record()
+    const { items } = (await getOrderFinance(db, { isAdmin: true }, orderId))!
+    const { id: refundId } = await db.transaction((tx) => requestOrderRefund(tx, { isAdmin: true }, { orderId, operationId: 'REF1', items: [{ itemId: items[0]!.id, amountMinor: 190n }] }))
+    await db.transaction((tx) => claimOrderRefundDispatch(tx, refundId))
+    await db.transaction((tx) => recordPurchaseRefundOutcome(tx, config, id, refundId, { kind: 'refunded', provider: 'paypal', providerRef: 'REF1', amountMinor: 190n, currency: 'USD' }))
+    expect((await db.select().from(ledgerEntries)).map((entry) => entry.delta)).toEqual([BigInt(request.amount), -190n])
   })
 
   it('is given up with null, and its stock is free again', async () => {
