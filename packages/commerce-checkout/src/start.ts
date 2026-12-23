@@ -332,7 +332,16 @@ async function readCheckoutSession(
 
 export async function startCheckout<S extends OrdersSchema>(
   deps: CheckoutDeps<S>,
+  input: CheckoutInput,
+): Promise<{ orderId: string; clientSecret?: string }> {
+  return startCheckoutWith(deps, input)
+}
+
+/** `onOrder` runs in the transaction that makes the order. */
+export async function startCheckoutWith<S extends OrdersSchema>(
+  deps: CheckoutDeps<S>,
   rawInput: CheckoutInput,
+  onOrder?: (tx: PostgresTransaction<OrdersSchema>, orderId: string) => Promise<void>,
 ): Promise<{ orderId: string; clientSecret?: string }> {
   const input = copyCheckoutInput(rawInput)
   const requestHash = await checkoutRequestHash(input)
@@ -401,6 +410,7 @@ export async function startCheckout<S extends OrdersSchema>(
       isNull(checkoutRequest.orderId),
     )).returning({ id: checkoutRequest.orderId })
     if (bound.length !== 1) throw new CheckoutRequestConflictError()
+    await onOrder?.(ordersTx, created.id)
     return resolvePhase1Action(ordersTx, created, input.buyerRef.userId)
   })
 

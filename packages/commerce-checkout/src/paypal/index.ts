@@ -1,0 +1,352 @@
+import { and, eq, gt, like, lt, sql } from 'drizzle-orm'
+import { confirmRefund, confirmSettlement, ingestWebhook, isChargeFailedError, type LedgerSeam, type PaymentProvider } from '@openprim/billing'
+import {
+  paypalCaptureId, type PaypalCaptureResult, type PaypalListedRefund, paypalOrderId, type PaypalProvider, paypalRefundReference, type PaypalWebhookEvent,
+} from '@openprim/billing/paypal'
+import type { FulfillmentPorts, FulfillmentResult } from '@openprim/commerce-fulfillment'
+import {
+  failOrder, getOrderById, lineRefundStates, markPaid, order, type Order, OrderNotFoundError, type OrderStatus, refundIntent,
+} from '@openprim/commerce-orders'
+import { executeRefund, MADE_ELSEWHERE, recordRefund, type RefundLine } from '@openprim/commerce-orders/returns'
+import type { Querier, TransactionalDatabase } from '@openprim/db'
+import { appendEntry, type LedgerSchema } from '@openprim/ledger'
+import { buildChargeKey, parseOrderId } from '../charge-key.js'
+import { startCheckoutWith } from '../start.js'
+import type { CheckoutInput } from '../types.js'
+import { PaypalRefundOpenError } from './errors.js'
+import { type PaypalDbSchema, paypalOrders } from './schema.js'
+
+export { isPaypalRefundOpenError, PaypalRefundOpenError } from './errors.js'
+export { paypalDbSchema, type PaypalDbSchema, paypalOrders, paypalSchema, pushPaypalSchema } from './schema.js'
+
+export type PaypalCheckoutSetup<S extends PaypalDbSchema = PaypalDbSchema> = {
+  db: TransactionalDatabase<S>
+  paypal: PaypalProvider
+  /**
+   * Delivers the lines of the order it gets. It is called again after a failure and may run twice at once, so it must not deliver
+   * a line twice. `(order) => fulfillOrder(ports, order, { automatic: true })` does all of that.
+   */
+  deliver: (order: Order) => Promise<FulfillmentResult | void>
+  /** Your page that PayPal sends the buyer back to. It gets `?order=` with the order's ID. */
+  returnUrl: string
+  /** Your page for a buyer who doesn't pay. */
+  cancelUrl: string
+  /** Gets everything a person should know, once each. The same text stays in `paypal_orders.note`. Default: `console.error`. */
+  report?: (message: string, error?: unknown) => void
+}
+
+/** Show the buyer this status. With a `clientSecret`, send them there to approve the payment. */
+export type PaypalCheckoutState = { status: OrderStatus; clientSecret?: string }
+
+type Db = TransactionalDatabase<PaypalDbSchema>
+type Reading = PaypalCaptureResult | { kind: 'failed' } | null
+
+/** Only a refund that was asked for through `refund` has this mark, and only one with the mark is ever sent. */
+const ASKED = 'refund:'
+const MINUTE = 60_000
+const DAY = 24 * 60 * MINUTE
+/** As long as `executeRefund` sends a refund again. */
+const RESEND = 23 * 60 * MINUTE
+/** Somebody else said what became of the delivery. */
+const DELIVERED: ReadonlySet<OrderStatus> = new Set(['fulfilled', 'completed', 'unfulfillable'])
+const ORDER_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
+
+const ledger: LedgerSeam = { appendEntry: (db, entry) => appendEntry(db as unknown as Querier<LedgerSchema>, entry) }
+
+/**
+ * Takes PayPal payments for the orders of this package. Every call reads what PayPal has and brings the order, the ledger and the
+ * delivery in line with it, so calls may be repeated, run at the same time or stop halfway.
+ */
+export function paypalCheckout<S extends PaypalDbSchema>(setup: PaypalCheckoutSetup<S>) {
+  const { paypal, deliver, cancelUrl, report = console.error } = setup
+  const db = setup.db as unknown as Db
+  const returnUrl = new URL(setup.returnUrl)
+
+  const provider: PaymentProvider = {
+    provider: 'paypal',
+    emitsInvoiceOnCharge: false,
+    async charge(request) {
+      const orderId = parseOrderId(request.chargeKey)
+      const back = new URL(returnUrl)
+      back.searchParams.set('order', orderId)
+      const ask = () => paypal.charge({ ...request, paypal: { returnUrl: back.href, cancelUrl } })
+      // The same key gets the same PayPal order, so a lost answer can be asked for again.
+      const result = await ask().catch(ask)
+      if (result.kind !== 'requires_client_action') throw new Error(`PayPal did not ask the buyer of order ${orderId} for an approval`)
+      await db.update(paypalOrders).set({ paypalId: result.providerRef }).where(eq(paypalOrders.orderId, orderId))
+      return result
+    },
+    refund: (request) => paypal.refund(request),
+    reconcileRefund: (request) => paypal.reconcileRefund(request),
+    parseWebhook: (raw, headers) => paypal.parseWebhook(raw, headers),
+  }
+  const startDeps = {
+    db, provider, ledger,
+    // PayPal makes one order per key, so nothing has to stop a second request.
+    intentStore: { claimIntent: async () => 'won' as const, recordProviderRef: async () => {}, markIntentSettled: async () => {}, listUnsettledIntents: async () => [] },
+    // Only a payment that needs no approval is delivered there, and PayPal has none.
+    fulfillment: {} as FulfillmentPorts,
+  }
+
+  /** Makes the order and gives the page where the buyer approves the payment. Repeat it with the same `idempotencyKey`. */
+  async function start(input: CheckoutInput): Promise<{ orderId: string } & PaypalCheckoutState> {
+    const started = await startCheckoutWith(startDeps, input, async (tx, orderId) => {
+      await tx.insert(paypalOrders).values({ orderId }).onConflictDoNothing()
+    })
+    const { orderId, clientSecret } = started
+    if (clientSecret) return { orderId, status: 'charging', clientSecret }
+    // The buyer was here before. When PayPal's answer got lost that time, ask again.
+    const [open] = await db.select({ paypalId: paypalOrders.paypalId, status: order.status, total: order.total, currency: order.currency })
+      .from(paypalOrders).innerJoin(order, eq(order.id, paypalOrders.orderId)).where(eq(order.id, orderId))
+    if (open?.status === 'charging' && !open.paypalId) {
+      await provider.charge({ chargeKey: buildChargeKey(orderId), amount: Number(open.total), currency: open.currency })
+    }
+    return { orderId, ...(await finish(orderId) ?? { status: 'charging' }) }
+  }
+
+  /** Call it on the return page. It takes the money, marks the order paid and delivers it. Null when the order isn't one of these. */
+  async function finish(orderId: string): Promise<PaypalCheckoutState | null> {
+    if (!ORDER_ID.test(orderId)) return null
+    try {
+      return (await sync(orderId))?.state ?? null
+    } catch (error) {
+      await tell(orderId, unchecked(orderId, error), error)
+      const [now] = await db.select({ status: order.status }).from(order).where(eq(order.id, orderId))
+      return now ?? null
+    }
+  }
+
+  /** Your webhook route for PayPal. PayPal sends an event again after any answer that isn't 2xx. */
+  const webhook = (request: Request): Promise<Response> => ingestWebhook(request, {
+    provider, ledger, db,
+    // Every event only starts a new look at PayPal, so a repeated one does no harm.
+    dedupStore: { claim: async () => 'won', markProcessed: async () => {} },
+    dispatch: async (event) => {
+      const [paypalId, captureId] = [paypalOrderId(event), paypalCaptureId(event)]
+      if (!paypalId && !captureId) return
+      const [known] = await db.select({ orderId: paypalOrders.orderId }).from(paypalOrders)
+        .where(paypalId ? eq(paypalOrders.paypalId, paypalId) : eq(paypalOrders.captureId, captureId!))
+      if (!known) return
+      const now = await sync(known.orderId)
+      if (now?.undelivered) throw now.undelivered
+      const type = event.kind === 'other' ? (event.raw as PaypalWebhookEvent).event_type : ''
+      // PayPal took the money, but its order doesn't show it yet.
+      if (type === 'PAYMENT.CAPTURE.COMPLETED' && !now?.money) throw new Error(`PayPal does not show the money for order ${known.orderId} yet`)
+      if (type === 'PAYMENT.CAPTURE.REVERSED') report(`PayPal took back the payment of order ${known.orderId}. Look at it in PayPal's Resolution Center`)
+    },
+  })
+
+  /**
+   * Run it every few minutes. It finishes payments, deliveries and refunds that stayed open, and gives up on an order that nobody
+   * paid for a day. It takes up to `limit` orders, the ones it looked at longest ago first, and returns how many it took. An order
+   * that is open for more than four hours gets its turn once an hour.
+   */
+  async function finishOpen({ limit = 100 }: { limit?: number } = {}): Promise<number> {
+    // Two runs at once take different orders. One that stops halfway leaves its orders to a later run.
+    const taken = await db.execute(sql`
+      UPDATE paypal_orders SET checked_at = now() WHERE order_id IN (
+        SELECT order_id FROM paypal_orders
+        WHERE checked_at < now() - CASE WHEN created_at < now() - interval '4 hours' THEN interval '1 hour' ELSE interval '4 minutes' END AND order_id IN (
+          SELECT order_id FROM paypal_orders WHERE NOT done UNION SELECT order_id FROM refund_intent WHERE status = 'pending')
+        ORDER BY checked_at LIMIT ${limit} FOR UPDATE SKIP LOCKED)
+      RETURNING order_id`)
+    const orderIds = ((Array.isArray(taken) ? taken : (taken as { rows: unknown[] }).rows) as Array<{ order_id: string }>).map((row) => row.order_id)
+    for (const orderId of orderIds) {
+      try {
+        await sync(orderId)
+        // Refunds that PayPal doesn't have yet. A new one may still be on its way.
+        const asked = await db.select().from(refundIntent).where(and(
+          eq(refundIntent.orderId, orderId), eq(refundIntent.status, 'pending'), like(refundIntent.operationId, `${ASKED}%`),
+          lt(refundIntent.createdAt, new Date(Date.now() - 5 * MINUTE)), gt(refundIntent.createdAt, new Date(Date.now() - RESEND))))
+        for (const { lines, operationId } of asked) {
+          await send(orderId, Object.entries(lines ?? {}).map(([orderLineId, { qty, amount }]) => ({ orderLineId, qty, amount: BigInt(amount) })), operationId!)
+        }
+      } catch (error) {
+        await tell(orderId, unchecked(orderId, error), error).catch(() => report(unchecked(orderId, error), error))
+      }
+    }
+    return orderIds.length
+  }
+
+  /**
+   * Sends money back. Let only your staff call it: it doesn't check who asks. Use one `operationId` for each refund you want, so
+   * a repeated call pays once. `pending` means that PayPal finishes it later.
+   *
+   * After a `PaypalRefundOpenError` the refund is saved and gets finished by itself, so nobody should refund it at PayPal too.
+   * Every other error means that no money was sent.
+   */
+  async function refund(orderId: string, lines: RefundLine[], operationId: string): Promise<{ kind: 'refunded' | 'pending' }> {
+    const operation = ASKED + operationId
+    try {
+      // First see what went back at PayPal already, so nobody gets more than they paid.
+      if (!ORDER_ID.test(orderId) || !await lookAndTell(orderId)) throw new OrderNotFoundError(orderId)
+      return await send(orderId, lines, operation)
+    } catch (error) {
+      const saved = db.select({ status: refundIntent.status }).from(refundIntent)
+        .where(and(eq(refundIntent.orderId, orderId), eq(refundIntent.operationId, operation)))
+      const open = await saved.then(([row]) => row !== undefined && row.status !== 'failed', () => true)
+      if (open) throw new PaypalRefundOpenError({ orderId, operationId }, error)
+      throw error
+    }
+  }
+
+  async function send(orderId: string, lines: RefundLine[], operationId: string): Promise<{ kind: 'refunded' | 'pending' }> {
+    if (!operationId.startsWith(ASKED)) throw new Error(`Refund "${operationId}" of order ${orderId} was not asked for`)
+    let made: PaypalListedRefund | undefined
+    const before = await executeRefund(db, orderId, lines, async (request) => {
+      const sent = await paypal.refund({ ...request, providerChargeId: request.chargeKey })
+      if (sent.kind === 'refunded') {
+        made = { id: sent.providerRef, status: 'COMPLETED', amount: sent.amount, currency: sent.currency, reference: await paypalRefundReference(request.refundKey) }
+      }
+      // `save` marks it as made, in the transaction that books it.
+      return { kind: 'pending' }
+    }, { isAdmin: true }, { operationId })
+    if (before.kind === 'refunded') return { kind: 'refunded' }
+    await lookAndTell(orderId, made)
+    return { kind: made ? 'refunded' : 'pending' }
+  }
+
+  /** Brings the order in line with PayPal and delivers what is owed. */
+  async function sync(orderId: string): Promise<{ state: PaypalCheckoutState; money: boolean; undelivered?: unknown } | null> {
+    const found = await lookAndTell(orderId)
+    if (!found) return null
+    const { state, money } = found
+    if (found.owed.lines.length === 0) return { state, money }
+    try {
+      const result = await deliver(found.owed)
+      const failed = result?.lines.flatMap((line) => line.kind === 'unfulfillable' ? [line.error] : []) ?? []
+      if (failed.length > 0) throw new Error(failed.join('; '))
+    } catch (error) {
+      const failed = `Order ${orderId} is paid, but its delivery failed: ${messageOf(error)}. It is tried again`
+      await tell(orderId, [failed, found.note].filter(Boolean).join('. '), error)
+      return { state, money, undelivered: error }
+    }
+    const { note } = await save(orderId, found.reading, undefined, found.owed.lines.map((line) => line.id))
+    await tell(orderId, note)
+    return { state, money }
+  }
+
+  async function lookAndTell(orderId: string, made?: PaypalListedRefund) {
+    const found = await look(orderId, made)
+    // With something left to deliver, the delivery decides what there is to say.
+    if (found?.owed.lines.length === 0) await tell(orderId, found.note)
+    return found
+  }
+
+  /** Reads PayPal and saves what it says. It delivers nothing. */
+  async function look(orderId: string, made?: PaypalListedRefund) {
+    const [row] = await db.select({ paypalId: paypalOrders.paypalId, status: order.status, total: order.total, currency: order.currency })
+      .from(paypalOrders).innerJoin(order, eq(order.id, paypalOrders.orderId)).where(eq(paypalOrders.orderId, orderId))
+    if (!row) return null
+    let reading: Reading = null
+    if (row.paypalId) {
+      const request = { chargeKey: buildChargeKey(orderId), providerRef: row.paypalId, amount: Number(row.total), currency: row.currency }
+      // Only an order that waits for its money gets it. For any other one, see whether it came.
+      reading = await (row.status === 'charging' ? paypal.captureOrder(request) : paypal.readCapture(request)).catch((error: unknown) => {
+        if (isChargeFailedError(error)) return { kind: 'failed' as const }
+        throw error
+      })
+    }
+    return { ...await save(orderId, reading, made), reading }
+  }
+
+  /** One transaction: the order, its refunds and the ledger change together or not at all. */
+  const save = (orderId: string, reading: Reading, made?: PaypalListedRefund, delivered: readonly string[] = []) => db.transaction(async (tx) => {
+    const [before] = await tx.select().from(order).where(eq(order.id, orderId)).for('update')
+    const [own] = await tx.select().from(paypalOrders).where(eq(paypalOrders.orderId, orderId)).for('update')
+    if (!before || !own) throw new OrderNotFoundError(orderId)
+    const chargeKey = buildChargeKey(orderId)
+    const notes: string[] = []
+    const money = reading?.kind === 'settled' || reading?.kind === 'refunded' ? reading : null
+    const lost = before.status === 'failed' || before.status === 'cancelled'
+    let refundsOpen = false
+    let openElsewhere = false
+
+    if (money) {
+      await confirmSettlement(chargeKey, money, { ledger, db: tx })
+      if (before.status === 'charging') await markPaid(tx, orderId, money.providerRef)
+
+      const pending = await tx.select({ id: refundIntent.id, refundKey: refundIntent.refundKey }).from(refundIntent)
+        .where(and(eq(refundIntent.orderId, orderId), eq(refundIntent.status, 'pending')))
+      const asked = new Map(await Promise.all(pending.map(async ({ id, refundKey }) => [await paypalRefundReference(refundKey), id] as const)))
+      const listed = money.refunds ?? []
+      const refunds = made && !listed.some(({ id }) => id === made.id) ? [...listed, made] : listed
+      let back = 0
+      for (const refund of refunds) {
+        const intentId = refund.reference ? asked.get(refund.reference) : undefined
+        if (refund.status === 'FAILED' || refund.status === 'CANCELLED') {
+          if (intentId) await tx.update(refundIntent).set({ status: 'failed', updatedAt: new Date() }).where(eq(refundIntent.id, intentId))
+          continue
+        }
+        if (refund.status !== 'COMPLETED') {
+          refundsOpen = true
+          if (!intentId) openElsewhere = true
+          continue
+        }
+        back += refund.amount
+        // The refunds of an order that was never paid are only in the ledger.
+        if (lost) await confirmRefund(`refund:${chargeKey}:${refund.id}`, { chargeKey, amount: refund.amount, currency: refund.currency }, { ledger, db: tx })
+        else await recordRefund(tx, { orderId, providerRef: refund.id, amount: BigInt(refund.amount), ...(intentId ? { intentId } : {}) })
+      }
+      if (money.kind === 'refunded' && !refundsOpen && back < money.amount) throw new Error(`PayPal sent back all the money for order ${orderId}, but lists only ${inWords(back, money.currency)}`)
+      if (lost && back < money.amount) notes.push(`Order ${orderId} failed, but PayPal has ${inWords(money.amount - back, money.currency)} for it. Refund it at PayPal, and it gets booked by itself`)
+    } else if (before.status === 'charging') {
+      const abandoned = reading?.kind !== 'pending' && Date.now() - own.createdAt.getTime() > DAY
+      if (reading?.kind === 'failed' || abandoned) await failOrder(tx, orderId, `paypal: ${reading?.kind === 'failed' ? 'refused' : 'abandoned'}`)
+    }
+
+    const refunded = await tx.select().from(refundIntent).where(eq(refundIntent.orderId, orderId))
+    for (const { status, refundKey, resultKey, amount } of refunded) {
+      if (status === 'executed') await confirmRefund(resultKey ?? refundKey, { chargeKey, amount: Number(amount), currency: before.currency }, { ledger, db: tx })
+    }
+    const elsewhere = refunded.filter(({ operationId }) => operationId?.startsWith(MADE_ELSEWHERE)).reduce((sum, { amount }) => sum + Number(amount), 0)
+    if (elsewhere > 0) notes.push(`${inWords(elsewhere, before.currency)} of order ${orderId} went back at PayPal and not through the shop. It is booked for the whole order, not for a line`)
+    const waiting = refunded.filter(({ status }) => status === 'pending')
+    for (const { id, createdAt } of waiting) {
+      if (Date.now() - createdAt.getTime() > RESEND) notes.push(`Refund ${id} of order ${orderId} is open for a day, and it is not sent any more. Look at the order at PayPal and end the refund with resolvePendingRefund`)
+    }
+
+    const now = await getOrderById(tx, orderId, { isAdmin: true })
+    if (!now) throw new OrderNotFoundError(orderId)
+    const states = await lineRefundStates(tx, orderId)
+    const paid = now.status === 'paid' || now.status === 'partially_refunded'
+    const undelivered = paid && !own.delivered ? now.lines.filter((line) => !delivered.includes(line.id)) : []
+    // Nobody knows yet which lines a refund is for that PayPal still works on.
+    const owed = openElsewhere ? [] : undelivered.filter((line) => states.get(line.id) === 'none')
+    // A line that was refunded in part, or an order with a refund that names no line: a person has to say what the buyer still gets.
+    const unclear = undelivered.filter((line) => states.get(line.id) === 'partial')
+    const undecided = undelivered.some((line) => openElsewhere || states.get(line.id) === 'pending')
+    if (unclear.length > 0) notes.push(`Order ${orderId} had a refund before its delivery, so these lines are not delivered by themselves: ${unclear.map((line) => line.id).join(', ')}`)
+
+    const nothingLeft = owed.length === 0 && !undecided
+    await tx.update(paypalOrders).set({
+      captureId: money?.providerRef ?? own.captureId,
+      delivered: own.delivered || DELIVERED.has(now.status) || (paid && nothingLeft && unclear.length === 0),
+      done: now.status !== 'charging' && nothingLeft && !refundsOpen && waiting.length === 0,
+    }).where(eq(paypalOrders.orderId, orderId))
+    const state: PaypalCheckoutState = {
+      status: now.status,
+      ...(now.status === 'charging' && reading?.kind === 'requires_client_action' ? { clientSecret: reading.clientSecret } : {}),
+    }
+    return { state, money: money !== null, owed: { ...now, lines: owed }, note: notes.join('. ') || null }
+  })
+
+  /** Reports a note first and saves it afterwards, so it is never lost and comes once. */
+  async function tell(orderId: string, note: string | null, error?: unknown): Promise<void> {
+    const [row] = await db.select({ note: paypalOrders.note }).from(paypalOrders).where(eq(paypalOrders.orderId, orderId))
+    if (!row || row.note === note) return
+    if (note) report(note, ...(error === undefined ? [] : [error]))
+    await db.update(paypalOrders).set({ note }).where(eq(paypalOrders.orderId, orderId))
+  }
+
+  return { start, finish, webhook, finishOpen, refund }
+}
+
+const messageOf = (error: unknown) => error instanceof Error ? error.message : String(error)
+const unchecked = (orderId: string, error: unknown) => `Order ${orderId} could not be checked at PayPal: ${messageOf(error)}. It is tried again`
+
+/** 190 and USD are `1.90 USD`. */
+function inWords(amount: number, currency: string): string {
+  const digits = new Intl.NumberFormat('en', { style: 'currency', currency }).resolvedOptions().maximumFractionDigits ?? 2
+  return `${(amount / 10 ** digits).toFixed(digits)} ${currency}`
+}
