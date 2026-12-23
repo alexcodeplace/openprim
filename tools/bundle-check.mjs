@@ -2198,3 +2198,4 @@ for (const [label, source, forbidden] of [
 }
 
 await import('./bundle-check-decision.mjs')
+await import('./bundle-check-mail.mjs')

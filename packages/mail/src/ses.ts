@@ -5,12 +5,14 @@ import {
 } from '@aws-sdk/client-sesv2'
 import {
   MailProviderError,
+  type AttachmentSupport,
   type MailAdapter,
   type MailMessage,
   type MailResult,
+  type PlainMailMessage,
 } from './index.js'
 
-export type SesAdapterConfig = {
+export type SesAdapterConfig<M extends MailMessage = PlainMailMessage> = {
   region: string
   credentials?: {
     accessKeyId: string
@@ -18,6 +20,8 @@ export type SesAdapterConfig = {
     sessionToken?: string
   }
   client?: SESv2Client
+  /** `sesAttachments` from `@openprim/mail/attachments`. */
+  attachments?: AttachmentSupport<'ses', M>
 }
 
 function toList(value: string | string[] | undefined): string[] | undefined {
@@ -25,7 +29,7 @@ function toList(value: string | string[] | undefined): string[] | undefined {
   return Array.isArray(value) ? value : [value]
 }
 
-function toCommandInput(msg: MailMessage): SendEmailCommandInput {
+function toCommandInput(msg: MailMessage, files: Record<string, unknown> | undefined): SendEmailCommandInput {
   const body: NonNullable<SendEmailCommandInput['Content']>['Simple'] = {
     Subject: { Data: msg.subject, Charset: 'UTF-8' },
     Body: {},
@@ -46,18 +50,19 @@ function toCommandInput(msg: MailMessage): SendEmailCommandInput {
       BccAddresses: toList(msg.bcc),
     },
     ReplyToAddresses: msg.replyTo ? [msg.replyTo] : undefined,
-    Content: { Simple: body },
+    Content: { Simple: { ...body, ...files } },
     EmailTags: msg.tags
       ? Object.entries(msg.tags).map(([Name, Value]) => ({ Name, Value }))
       : undefined,
   }
 }
 
-export function makeSesAdapter({
+export function makeSesAdapter<M extends MailMessage = PlainMailMessage>({
   region,
   credentials,
   client,
-}: SesAdapterConfig): MailAdapter {
+  attachments,
+}: SesAdapterConfig<M>): MailAdapter<M> {
   const ses =
     client ??
     new SESv2Client({
@@ -66,13 +71,14 @@ export function makeSesAdapter({
     })
 
   return {
-    async send(msg: MailMessage): Promise<MailResult> {
+    async send(msg: M): Promise<MailResult> {
+      const files = attachments?.(msg)
       try {
         // msg.idempotencyKey is intentionally NOT forwarded — SESv2 SendEmail has
         // no idempotency/client-token in the API model (verified 2026-06-14). The
         // dropped field is deliberate, never silent; cross-provider exactly-once is
         // a jobs' IdempotencyStore concern at dispatch, not the provider call.
-        const response = await ses.send(new SendEmailCommand(toCommandInput(msg)))
+        const response = await ses.send(new SendEmailCommand(toCommandInput(msg, files)))
 
         if (!response.MessageId) {
           throw new MailProviderError('ses returned no message id', 'ses', false, response)
