@@ -167,14 +167,18 @@ This part is for a checkout you wire yourself, with `startCheckout`.
 `settlementPreflight` too, so the same comparison happens before `ingestWebhook` books the money:
 
 ```ts
-import { ingestWebhook } from '@openprim/billing'
+import { confirmRefund, ingestWebhook } from '@openprim/billing'
 import { parseOrderId } from '@openprim/commerce-checkout'
 import { makeSettlementDispatch } from '@openprim/commerce-checkout/webhook'
 import { getOrderById } from '@openprim/commerce-orders'
 
 const paymentWebhook = (request: Request) => ingestWebhook(request, {
   provider: deps.provider, ledger: deps.ledger, db: deps.db, dedupStore,
-  dispatch: makeSettlementDispatch(deps),
+  dispatch: async (event) => {
+    await makeSettlementDispatch(deps)(event)
+    // Books what went back, also of a payment that came too late. A refund that you book after `executeRefund` counts once.
+    if (event.kind === 'refund') await confirmRefund(event.refundKey, event, { ledger: deps.ledger, db: deps.db })
+  },
   settlementPreflight: async (event) => {
     const order = await getOrderById(deps.db, parseOrderId(event.chargeKey), { isAdmin: true })
     const covered = order && BigInt(event.amount) >= order.total && event.currency.toUpperCase() === order.currency.toUpperCase()
