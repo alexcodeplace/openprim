@@ -1,0 +1,137 @@
+import Stripe from 'stripe'
+import { InvalidRequestError } from './errors.js'
+import { money, plainAmount } from './holds.js'
+import { assertSameCharge, type SavedCharge, SavedConflictError, type SavedMethod, type SavedProvider, savedProvider } from './saved.js'
+import { DEFAULT_API_VERSION } from './stripe-api-version.js'
+
+/** Marks what this file makes at Stripe. */
+const SAVED = { openprim: 'saved' } as const
+
+/** Saves cards and other payment methods at Stripe, and charges them later. */
+export function stripeSaved(secretKey: string, options: { stripe?: Stripe; apiVersion?: string } = {}): SavedProvider {
+  if (typeof secretKey !== 'string' || !secretKey.trim()) throw new InvalidRequestError('stripeSaved needs your Stripe secret key', { field: 'secretKey' })
+  const client = options.stripe ?? new Stripe(secretKey, { apiVersion: (options.apiVersion ?? DEFAULT_API_VERSION) as never })
+
+  async function findMethod(methodRef: string): Promise<SavedMethod | null> {
+    const method = await client.paymentMethods.retrieve(methodRef).catch((error: unknown) => {
+      if ((error as { code?: unknown } | null)?.code === 'resource_missing') return null
+      throw error
+    })
+    const customerRef = idOf(method?.customer)
+    return method && customerRef ? { customerRef, methodRef: method.id, label: labelOf(method) } : null
+  }
+
+  return savedProvider({
+    async startSave({ saveKey, customerRef }) {
+      if (!saveKey) throw new InvalidRequestError('startSave needs a saveKey', { field: 'saveKey' })
+      const customer = customerRef ?? (await client.customers.create({ metadata: SAVED }, { idempotencyKey: `customer:${saveKey}` })).id
+      const intent = await client.setupIntents.create({
+        customer, usage: 'off_session', automatic_payment_methods: { enabled: true }, metadata: { ...SAVED, saveKey },
+      }, { idempotencyKey: `save:${saveKey}` }).catch(conflict(saveKey, `customer ${customer}`))
+      return { providerRef: intent.id, customerRef: customer, clientSecret: secretOf(intent) }
+    },
+
+    async checkSave(ref) {
+      const intent = await client.setupIntents.retrieve(ref.providerRef, { expand: ['latest_attempt'] })
+      if (idOf(intent.customer) !== ref.customerRef || intent.metadata?.saveKey !== ref.saveKey) {
+        throw new InvalidRequestError(`${ref.providerRef} is not the saving of "${ref.saveKey}"`, { field: 'providerRef' })
+      }
+      if (intent.status === 'processing') return { kind: 'pending' }
+      if (intent.status === 'canceled') return { kind: 'failed' }
+      if (intent.status !== 'succeeded') return { kind: 'waiting', clientSecret: secretOf(intent) }
+      const method = await findMethod(reusable(intent))
+      return method?.customerRef === ref.customerRef ? { kind: 'saved', ...method } : { kind: 'failed' }
+    },
+
+    async startCharge({ chargeKey, amount, currency, metadata, customerRef, methodRef }) {
+      // The key is the one that `charge` of the plain provider uses, so two payments can't exist for it.
+      const intent = await client.paymentIntents.create({
+        amount: plainAmount(amount, 'a charge'), currency: currency.toLowerCase(), customer: customerRef, payment_method: methodRef,
+        automatic_payment_methods: { enabled: true }, metadata: { ...metadata, ...SAVED, chargeKey },
+      }, { idempotencyKey: chargeKey }).catch(conflict(chargeKey, `${money(amount, currency)} from ${methodRef}`))
+      return { providerRef: intent.id }
+    },
+
+    async read(ref) {
+      const intent = await client.paymentIntents.retrieve(ref.providerRef)
+      if (intent.metadata.openprim !== SAVED.openprim || intent.metadata.chargeKey !== ref.chargeKey) {
+        throw new InvalidRequestError(`${ref.providerRef} is not the charge of "${ref.chargeKey}"`, { field: 'providerRef' })
+      }
+      assertSameCharge(ref, intent.amount, intent.currency)
+      return { charge: chargeOf(intent), state: { methodRef: idOf(intent.payment_method) ?? '' } }
+    },
+
+    // `off_session` tells the bank that the buyer agreed before and isn't there.
+    take: async (ref) => chargeOf(await client.paymentIntents.confirm(ref.providerRef, { off_session: true })),
+
+    findMethod,
+
+    async remove(methodRef) {
+      await client.paymentMethods.detach(methodRef)
+    },
+
+    chargeRefOf(event) {
+      if (event.kind === 'settlement') return event.providerRef
+      const { type, object } = stripeEvent(event)
+      const intent = object as Stripe.PaymentIntent | undefined
+      return type?.startsWith('payment_intent.') && intent?.metadata?.openprim === SAVED.openprim ? intent.id : undefined
+    },
+
+    removedMethodOf(event) {
+      const { type, object } = stripeEvent(event)
+      return type === 'payment_method.detached' ? (object as Stripe.PaymentMethod).id : undefined
+    },
+  })
+}
+
+function stripeEvent(event: Parameters<SavedProvider['chargeRefOf']>[0]): { type?: string; object?: unknown } {
+  const { type, data } = (event.kind === 'other' ? event.raw ?? {} : {}) as Partial<Stripe.Event>
+  return { type, object: data?.object }
+}
+
+const idOf = (one: string | { id: string } | null | undefined): string | null => typeof one === 'string' ? one : one?.id ?? null
+
+/** Stripe refuses a key that it knows with other details. */
+const conflict = (key: string, asked: string) => (error: unknown): never => {
+  if ((error as { type?: unknown } | null)?.type !== 'StripeIdempotencyError') throw error
+  throw new SavedConflictError({ key, asked, found: 'other details' })
+}
+
+function secretOf({ id, client_secret: secret }: { id: string; client_secret: string | null }): string {
+  if (!secret) throw new Error(`Stripe does not tell the client_secret of ${id}`)
+  return secret
+}
+
+/** A payment with iDEAL or Bancontact can't be repeated. It leaves a SEPA mandate, and that one can be charged. */
+function reusable({ payment_method: method, latest_attempt: attempt }: Stripe.SetupIntent): string {
+  const details = attempt && typeof attempt !== 'string' ? attempt.payment_method_details : null
+  return idOf(details?.[details.type as 'ideal']?.generated_sepa_debit) ?? idOf(method) ?? ''
+}
+
+/** Brand and last four digits, and nothing else. */
+function labelOf(method: Stripe.PaymentMethod): string {
+  const { brand, last4 } = method[method.type as 'card'] ?? {}
+  const name = (brand && brand !== 'unknown' ? brand : method.type).replaceAll('_', ' ')
+  return `${name.charAt(0).toUpperCase()}${name.slice(1)}${/^\d{4}$/.test(last4 ?? '') ? ` ${last4}` : ''}`
+}
+
+/** The buyer can still pay after one of these. */
+const BUYER_MUST_ACT = new Set(['authentication_required', 'payment_intent_authentication_failure'])
+
+function chargeOf(intent: Stripe.PaymentIntent): SavedCharge {
+  const error = intent.last_payment_error
+  const code = error?.decline_code ?? error?.code
+  switch (intent.status) {
+    case 'succeeded':
+      return { kind: 'captured', captureRef: intent.id, amount: BigInt(intent.amount_received), currency: intent.currency.toUpperCase() }
+    case 'processing':
+      return { kind: 'pending', amount: BigInt(intent.amount) }
+    case 'requires_confirmation':
+      return { kind: 'started' }
+    case 'canceled':
+      return { kind: 'declined', code: code ?? 'canceled' }
+    case 'requires_payment_method':
+      if (code && !BUYER_MUST_ACT.has(code) && !BUYER_MUST_ACT.has(error?.code ?? '')) return { kind: 'declined', code }
+  }
+  return { kind: 'waiting', clientSecret: secretOf(intent) }
+}

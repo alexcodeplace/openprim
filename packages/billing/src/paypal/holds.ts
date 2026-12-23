@@ -1,5 +1,5 @@
 import { ChargeFailedError, InvalidRequestError } from '../errors.js'
-import { assertSameHold, type Hold, holdAmount, holdProvider, type HoldProvider, type HoldRef, type HoldRequest } from '../holds.js'
+import { assertSameHold, type Hold, holdProvider, type HoldProvider, type HoldRef, type HoldRequest, plainAmount } from '../holds.js'
 import { PaypalClient } from './client.js'
 import { BUYER_MUST_ACT, CANNOT_BE_PAID, isRefusal, issuesOf, ORDER_ID, orderTotal, TOOK_MONEY } from './order-capture.js'
 import {
@@ -71,7 +71,7 @@ export function paypalHolds(creds: PaypalCreds): Omit<HoldProvider, 'startHold'>
 
   return holdProvider<PaypalAuthorization | null>({
     async startHold(request) {
-      const body = buildOrderCreateBody({ ...request, amount: holdAmount(request.amount) })
+      const body = buildOrderCreateBody({ ...request, amount: plainAmount(request.amount, 'a hold') })
       const order = await post<PaypalOrder>('/v2/checkout/orders', request.chargeKey, { ...body, intent: 'AUTHORIZE' }, [200, 201])
       const ref = { chargeKey: request.chargeKey, providerRef: order.id ?? '', amount: request.amount, currency: request.currency }
       // For a key it knows, PayPal answers with the order it has, whatever was asked for now.

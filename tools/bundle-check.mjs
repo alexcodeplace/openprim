@@ -980,7 +980,7 @@ for (const token of sumitMarkers) {
 }
 console.log('TREE-SHAKE PASS: billing/stripe excludes the sumit adapter')
 
-// Holds have paths of their own, so a plain payment does not load them.
+// Holds and saved payment methods have paths of their own, so a plain payment does not load them.
 const billingPlainEntry = 'tmp-billing-plain-entry.mjs'
 writeFileSync(
   billingPlainEntry,
@@ -995,11 +995,13 @@ const billingPlainResult = await build({
   external: ['stripe'],
 })
 rmSync(billingPlainEntry)
-if (billingPlainResult.outputFiles[0].text.includes('HOLD_UNAVAILABLE')) {
-  console.error('TREE-SHAKE FAIL: the bundle of a plain payment contains the holds')
-  process.exit(1)
+for (const [code, what] of [['HOLD_UNAVAILABLE', 'the holds'], ['SAVED_CONFLICT', 'saved payment methods']]) {
+  if (billingPlainResult.outputFiles[0].text.includes(code)) {
+    console.error(`TREE-SHAKE FAIL: the bundle of a plain payment contains ${what}`)
+    process.exit(1)
+  }
 }
-console.log(`TREE-SHAKE PASS: billing/stripe and billing/paypal exclude the holds (${billingPlainResult.outputFiles[0].text.length} bytes)`)
+console.log(`TREE-SHAKE PASS: billing/stripe and billing/paypal exclude the holds and saved payment methods (${billingPlainResult.outputFiles[0].text.length} bytes)`)
 
 // @openprim/marketing — adapters load ONLY via subpath; core drags in neither, and the
 // two adapters never pull each other. `api.brevo.com` marks the ESP wire; `MailValidationError`

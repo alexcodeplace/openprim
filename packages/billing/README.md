@@ -257,6 +257,77 @@ Subscribe your PayPal webhook to `CHECKOUT.ORDER.APPROVED`, `PAYMENT.AUTHORIZATI
 A mistake throws before any money moves: `HoldConflictError` for another amount or currency than before, and `HoldUnavailableError` when
 there's nothing to take.
 
+## Save a payment method, charge it later
+
+The buyer agrees once, and you charge them when it's time: for the next delivery, or for what they used this month. Card numbers go to
+Stripe or PayPal and never reach your server.
+
+```ts
+import { type SavedMethod, type SaveRef, settleSavedCharge } from '@openprim/billing/saved'
+import { stripeSaved } from '@openprim/billing/saved/stripe'
+
+const saved = stripeSaved(stripeSecretKey)
+
+// 1. The buyer wants to save a payment method. Keep the result, and give `clientSecret` to Stripe's form.
+async function start(saveKey: string, customerRef?: string): Promise<SaveRef & { clientSecret: string }> {
+  return { saveKey, ...await saved.startSave({ saveKey, customerRef }) }
+}
+
+// 2. The return page calls this, and a timer for buyers who closed it. Save the method with your user.
+async function finish(ref: SaveRef): Promise<SavedMethod | null> {
+  const saving = await saved.checkSave(ref)
+  return saving.kind === 'saved' ? saving : null
+}
+
+// 3. Later, without the buyer. Call it again after an error and while it's `pending`: it takes the money once and books it once.
+function pay(chargeKey: string, amount: bigint, currency: string, { customerRef, methodRef }: SavedMethod) {
+  return settleSavedCharge({ chargeKey, amount, currency, customerRef, methodRef }, { saved, intentStore, ledger, db })
+}
+```
+
+`intentStore` is the one that `settleCharge` takes. It keeps the charge between two steps: `startCharge` prepares it and takes nothing,
+and `charge` takes the money. You can call both yourself and keep `providerRef` in a table of your own.
+
+A charge returns one of these:
+
+| `kind` | What it means |
+| --- | --- |
+| `captured` | You have the money: `amount` in `currency`. Use `captureRef` as the `providerChargeId` of a refund. |
+| `settled` | An earlier call of `settleSavedCharge` has booked it. |
+| `pending` | The provider still works on it. A direct debit takes days. |
+| `waiting` | The bank wants the buyer. Send them a link to a page with `clientSecret`. |
+| `declined` | Nothing was taken, and `code` is the reason. Use a new `chargeKey` for the next try. |
+
+- **Ask first.** Tell the buyer what you'll charge and when, and keep their consent. Stripe and PayPal both want that.
+- **The provider hears that nobody is there.** Banks decline fewer charges that way. When the buyer is on your page, use a normal
+  payment.
+- **After you gave a buyer `clientSecret`, don't start another charge for the same thing.** They can still pay the first one.
+- **`label` is all you show:** "Visa 4242", or "PayPal j\*\*\*@example.com".
+- **To forget a method,** call `saved.removeMethod(method)`. Buyers can do it at PayPal, too: `saved.removedMethodOf(event)` tells which
+  one is gone.
+- **For a webhook event,** `saved.chargeRefOf(event)` returns the `providerRef` of the charge. Call `pay` for it again.
+
+For PayPal, everything stays the same but the setup:
+
+```ts
+import { paypalSaved } from '@openprim/billing/saved/paypal'
+
+const saved = paypalSaved({ clientId, clientSecret, webhookId, merchantId })
+const { providerRef, customerRef, clientSecret } = await saved.startSave({ saveKey: 'user-1-first', paypal: { returnUrl, cancelUrl } })
+```
+
+Send the buyer to `clientSecret`, and call `checkSave` within three days after they come back.
+
+PayPal has to approve your account first. Apply under Account Settings > Payment Preferences > Save PayPal and Venmo payment methods,
+and turn on Vault for your app in the developer dashboard. It works in 35 countries: the United States, Canada, Australia, China, Hong
+Kong, Japan, Singapore, and 28 in Europe. Until then you get a `SavingNotAllowedError`.
+
+Subscribe your PayPal webhook to `CHECKOUT.ORDER.APPROVED`, `PAYMENT.CAPTURE.COMPLETED`, `PAYMENT.CAPTURE.DENIED` and
+`VAULT.PAYMENT-TOKEN.DELETED`.
+
+A mistake throws before any money moves: `MethodGoneError` when the customer has no such method, and `SavedConflictError` for a key that
+you used with another amount or method.
+
 ## Morning
 
 Call `getProvider('morning', { apiUser, apiPass, webhookSecret, baseUrl })`; the core factory
