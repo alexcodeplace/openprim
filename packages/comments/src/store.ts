@@ -1,4 +1,4 @@
-import { and, count as countRows, eq, gt, isNull, lt, or, sql } from 'drizzle-orm'
+import { and, count as countRows, eq, gt, isNull, lt, or, sql, type SQL } from 'drizzle-orm'
 import type { Querier } from '@openprim/db'
 import { supportsPostgresTransactions } from '@openprim/db/locking'
 import { assertCanModerate, assertCanModify, assertCanPostAs } from './authz.js'
@@ -23,6 +23,10 @@ type Row = typeof comments.$inferSelect
 
 /** The queries here mean the same on both databases, so they are written once, with the types of PostgreSQL. */
 const on = (db: CommentsDb) => db as Querier<CommentsSchema>
+async function countWhere(db: CommentsDb, condition: SQL | undefined): Promise<number> {
+  const [row] = await on(db).select({ n: countRows() }).from(comments).where(condition)
+  return row?.n ?? 0
+}
 const inScope = (opts: StoreOpts) => opts.scope === undefined ? undefined : scopeCondition(opts.scope)
 
 /**
@@ -138,6 +142,7 @@ export async function list(
   }
 
   // Keyset cursor predicate
+  const total = query.withTotal ? { total: await countWhere(db, and(...filters, inScope(opts))) } : {}
   if (query.cursor) {
     filters.push(keysetFilter(order, decodeCursor(query.cursor)))
   }
@@ -165,7 +170,7 @@ export async function list(
     nextCursor = encodeCursor({ createdAtMs: last.createdAtMs, seq: last.seq })
   }
 
-  return { items, nextCursor }
+  return { items, nextCursor, ...total }
 }
 
 /**
@@ -479,6 +484,7 @@ export async function listForModeration(
       : or(...requestedStatuses.map((s) => eq(comments.status, s)))!,
   ]
 
+  const total = query.withTotal ? { total: await countWhere(db, and(...filters, inScope(opts))) } : {}
   if (query.cursor) {
     filters.push(keysetFilter(order, decodeCursor(query.cursor)))
   }
@@ -503,7 +509,13 @@ export async function listForModeration(
     nextCursor = encodeCursor({ createdAtMs: last.createdAtMs, seq: last.seq })
   }
 
-  return { items, nextCursor }
+  return { items, nextCursor, ...total }
+}
+
+/** Deletes all comments on a record, for example because the record itself is deleted. For moderators. */
+export async function removeTarget(db: CommentsDb, target: CommentTarget, actor: Actor, opts: StoreOpts = {}): Promise<void> {
+  assertCanModerate(actor, 'removeTarget', target.id)
+  await on(db).delete(comments).where(and(eq(comments.targetType, target.type), eq(comments.targetId, target.id), inScope(opts)))
 }
 
 // Helper: extract CommentAuthor from a row (used for authz checks)

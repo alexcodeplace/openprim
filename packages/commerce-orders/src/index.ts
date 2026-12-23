@@ -23,6 +23,7 @@ export {
 } from './errors.js'
 export { claimForCharge } from './claim-for-charge.js'
 export { createOrder } from './create-order.js'
+export type { OrderInput, OrderInputLine } from './order-input.js'
 export { failOrder } from './fail-order.js'
 export { getOrderById } from './get-order-by-id.js'
 export { assertOrderIntegrity } from './integrity.js'

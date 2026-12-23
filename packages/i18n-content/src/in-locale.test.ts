@@ -6,7 +6,7 @@ import { inLocale, listInLocale, sourceChanged, visitorLocale } from './in-local
 import { upsertLanguage } from './languages.js'
 import { pushSchema } from './migrate.js'
 import { languages, translationValue, type I18nContentSchema } from './schema.js'
-import { markFailed, setTranslation } from './store.js'
+import { markFailed, removeTranslations, setTranslation } from './store.js'
 
 describe.each(await bothDatabases())('a record in a language on %s', (_name, h) => {
   const db = h.db as unknown as TransactionalDatabase<I18nContentSchema>
@@ -64,6 +64,14 @@ describe.each(await bothDatabases())('a record in a language on %s', (_name, h) 
       ['p2', { values: { title: 'Stuhl' }, original: {}, translated: true }],
     ])
     expect(await listInLocale(db, 'post', 'de', new Map())).toEqual(new Map())
+  })
+
+  it('forgets a record that is deleted', async () => {
+    await translate('title', 'Eichentisch')
+    await translate('title', 'Stuhl', 'p2')
+    await removeTranslations(db, post)
+    expect((await inLocale(db, post, 'de', original)).original).toEqual({ title: 'missing', body: 'missing' })
+    expect((await inLocale(db, { ...post, entityId: 'p2' }, 'de', { title: 'Chair' })).values).toEqual({ title: 'Stuhl' })
   })
 
   it('finds the language of a visitor among the active ones', async () => {

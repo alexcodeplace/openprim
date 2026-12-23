@@ -132,22 +132,23 @@ export function useChannel<F extends ServerFrame = ServerFrame>(
  */
 export function useEvent<F extends ServerFrame = ServerFrame>(type: F['type'], onEvent: (event: F) => void): void {
   const client = useRealtimeClient<F>()
-  const onEventRef = useRef(onEvent)
+  // Both are read when an event arrives. So a change of the type does not let go of the connection.
+  const latest = useRef({ type, onEvent })
 
   useEffect(() => {
-    onEventRef.current = onEvent
+    latest.current = { type, onEvent }
   })
 
   useEffect(() => {
     const unsubscribe = client.subscribe((frame) => {
-      if (frame.type === type) onEventRef.current(frame)
+      if (frame.type === latest.current.type) latest.current.onEvent(frame)
     })
     const release = client.retain()
     return () => {
       unsubscribe()
       release()
     }
-  }, [client, type])
+  }, [client])
 }
 
 export interface UsePresenceOptions<F extends ServerFrame> {
