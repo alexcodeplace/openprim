@@ -4,6 +4,7 @@ import {
   type CampaignLegalContext,
 } from './compliance.js'
 import { MarketingProviderError } from './index.js'
+import { createAutomation } from './automation.js'
 import { createBrevoDoubleOptInContact, makeBrevoAdapter } from './brevo.js'
 
 const legal: CampaignLegalContext = {
@@ -294,7 +295,16 @@ describe('makeBrevoAdapter', () => {
     expect(adapter.supports).toEqual({
       segments: true,
       scheduling: true,
-      automation: true,
+      automation: false,
     })
+  })
+
+  it('refuses an automation on a list, which starts for people without consent too, and says what to use', async () => {
+    const fetchImpl = vi.fn<typeof fetch>()
+    const adapter = makeBrevoAdapter({ apiKey: 'key', fetchImpl, senderEmail: 'news@example.com', complianceStore: createMemoryComplianceStore() })
+    const refusal = { name: 'UnsupportedOperation', capability: 'automation', message: expect.stringMatching(/everybody who joins.*custom event/) }
+    await expect(createAutomation(adapter, { name: 'Welcome', listId: '1' })).rejects.toMatchObject(refusal)
+    await expect(adapter.createAutomation()).rejects.toMatchObject(refusal)
+    expect(fetchImpl).not.toHaveBeenCalled()
   })
 })

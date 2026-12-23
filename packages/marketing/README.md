@@ -72,6 +72,10 @@ If something can't be read or changed on the way, nothing is sent and the campai
 - A campaign to a segment is refused, because the people in it can't be checked.
 - To schedule one, pass the same options as to `sendCampaign`: `scheduleCampaign(adapter, id, time, options)`. Consent is checked when you call it. If somebody unsubscribes in your app before the campaign goes out, call `adapter.removeContact(email)`.
 
+### Automations
+
+Brevo starts an automation on a list for everybody who joins that list, so `createAutomation` refuses to make one. Make it in Brevo with a [custom event](https://developers.brevo.com/reference/create-event) as the trigger. Your app then sends the event for each person who may get the emails, right after checking their consent.
+
 The unsubscribe link can have up to 978 characters. It's checked for everybody before the first email goes out.
 
 Keep contacts, consent and unsubscribes in your own database. Set up SPF, DKIM and DMARC for your domain, then declare them in `legal`.
