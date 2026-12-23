@@ -1,4 +1,5 @@
 // Takes whole checkouts through the PayPal adapter: the README's example, on PostgreSQL, against a PayPal that keeps its orders.
+import { readFileSync } from 'node:fs'
 import { eq } from 'drizzle-orm'
 import type pg from 'pg'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -96,6 +97,13 @@ function fakePaypal(prefix: string) {
   }
   return { server, paypal: new PaypalProvider({ clientId: 'id', clientSecret: 'secret', webhookId: 'WH1', fetch: fetcher as typeof fetch }) }
 }
+
+it('the PayPal example of the README is the code these tests run', () => {
+  const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8')
+  const [top, flow] = [...read('./paypal-example.ts').matchAll(/^ *\/\/ README\n([\s\S]*?)^ *\/\/ README end\n/gm)].map((match) => match[1]!)
+  const example = [top, flow!.replace(/^ {2}/gm, '')].join('\n').replace("'./index.js'", "'@openprim/commerce-checkout'")
+  expect(read('../README.md')).toContain(`\`\`\`ts\n${example}\`\`\`\n`)
+})
 
 describe('a checkout paid with PayPal', () => {
   let db: TransactionalDatabase<CheckoutDbSchema>

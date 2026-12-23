@@ -7,6 +7,120 @@ operations. The optional `@openprim/commerce-checkout/purchase` entrypoint compo
 complete fixed-price physical purchases through the existing catalog, inventory commitments,
 promotions, order finance, ledger accounts, affiliate, manual fulfillment and jobs owners.
 
+## PayPal
+
+With PayPal the buyer approves the payment on PayPal's site, and then you take the money. This is all the code between
+`startCheckout` and a delivered order. `paypal` is a `PaypalProvider`, and the other names are your checkout dependencies:
+
+```ts
+import { confirmRefund, ingestWebhook, isChargeFailedError, type PaymentProvider, reconcileCharge } from '@openprim/billing'
+import { paypalOrderId } from '@openprim/billing/paypal'
+import { buildChargeKey, parseOrderId, reconcileStuckCharges, settleCheckout } from '@openprim/commerce-checkout'
+import { failOrder, order } from '@openprim/commerce-orders'
+import { executeRefund, type RefundLine } from '@openprim/commerce-orders/returns'
+import { eq } from 'drizzle-orm'
+import { pgTable, text, uuid } from 'drizzle-orm/pg-core'
+
+// PayPal's order for each of yours.
+export const paypalOrders = pgTable('paypal_orders', {
+  orderId: uuid('order_id').primaryKey(),
+  paypalId: text('paypal_id').notNull().unique(),
+})
+
+// Checkout charges through this. It adds your addresses, and saves PayPal's order before the buyer sees the approval page.
+const provider: PaymentProvider = {
+  provider: 'paypal',
+  emitsInvoiceOnCharge: false,
+  async charge(request) {
+    const orderId = parseOrderId(request.chargeKey)
+    const charge = () => paypal.charge({
+      ...request,
+      paypal: {
+        returnUrl: `https://shop.example/paypal/return?order=${orderId}`,
+        cancelUrl: 'https://shop.example/cart',
+      },
+    })
+    // The same key gets the same PayPal order, so you can ask again after a lost answer.
+    const result = await charge().catch(charge)
+    if (result.kind === 'requires_client_action') await db.insert(paypalOrders).values({ orderId, paypalId: result.providerRef })
+    return result
+  },
+  refund: (request) => paypal.refund(request),
+  reconcileRefund: (request) => paypal.reconcileRefund(request),
+  parseWebhook: (raw, headers) => paypal.parseWebhook(raw, headers),
+}
+
+// 1. Pass this to `startCheckout`, and send the buyer to the `clientSecret` it returns.
+const deps = { db, provider, ledger, intentStore, fulfillment }
+
+// 2. PayPal sends the buyer back to `returnUrl`. Take the money, mark the order paid and deliver it.
+async function finishOrder(orderId: string) {
+  const [open] = await db.select({ paypalId: paypalOrders.paypalId, status: order.status, total: order.total, currency: order.currency })
+    .from(paypalOrders).innerJoin(order, eq(order.id, paypalOrders.orderId)).where(eq(order.id, orderId))
+  if (!open || (open.status !== 'charging' && open.status !== 'paid')) return null
+  const chargeKey = buildChargeKey(orderId)
+  const result = await paypal
+    .captureOrder({ chargeKey, providerRef: open.paypalId, amount: Number(open.total), currency: open.currency })
+    .catch((error: unknown) => {
+      if (isChargeFailedError(error)) return { kind: 'failed' as const }
+      throw error
+    })
+  if (result.kind === 'settled') {
+    await reconcileCharge(chargeKey, { intentStore, ledger, db, resolveChargeOutcome: async () => ({ ...result, settled: true }) })
+    if (open.status === 'charging' && result.refundedAmount) {
+      await confirmRefund(`refund:${chargeKey}`, { chargeKey, amount: result.refundedAmount, currency: result.currency }, { ledger, db })
+    }
+    await settleCheckout(deps, orderId, result.providerRef, result.amount, result.currency)
+  }
+  // The buyer can order again. This order can't be paid any more.
+  if (open.status === 'charging' && (result.kind === 'failed' || result.kind === 'refunded')) await giveUp(orderId, result.kind)
+  return result
+}
+
+const giveUp = (orderId: string, reason: string) => db.transaction((tx) => failOrder(tx, orderId, `paypal: ${reason}`))
+
+// 3. The webhook does the same when the buyer closes the tab, or when PayPal completes the payment later.
+const paypalWebhook = (request: Request) => ingestWebhook(request, {
+  provider, dedupStore, ledger, db,
+  dispatch: async (event) => {
+    const paypalId = paypalOrderId(event)
+    const [known] = paypalId ? await db.select().from(paypalOrders).where(eq(paypalOrders.paypalId, paypalId)) : []
+    if (known) await finishOrder(known.orderId)
+  },
+})
+
+// 4. Run this every few minutes. It finishes what a crash or a lost answer left open, and gives up on an order after a day.
+async function finishOpenOrders() {
+  const { stuck } = await reconcileStuckCharges(deps)
+  const old = await reconcileStuckCharges(deps, { olderThanMs: 24 * 60 * 60_000 })
+  for (const { id } of stuck) {
+    try {
+      const result = await finishOrder(id)
+      const unpaid = !result || result.kind === 'requires_client_action'
+      if (unpaid && old.stuck.some((order) => order.id === id)) await giveUp(id, 'abandoned')
+    } catch (error) {
+      console.error(`Order ${id} is still open`, error)
+    }
+  }
+}
+
+// 5. Refund lines, all or some of them. Use one `operationId` for each refund you want, so a repeated call pays once.
+async function refundOrder(orderId: string, lines: RefundLine[], operationId: string) {
+  const result = await executeRefund(
+    db, orderId, lines,
+    (request) => paypal.refund({ ...request, providerChargeId: request.chargeKey }),
+    { isAdmin: true }, { operationId, lookup: paypal },
+  )
+  if (result.kind === 'refunded') await confirmRefund(result.refundKey, result, { ledger, db })
+  return result
+}
+```
+
+An order that fails can't be paid any more. Let the buyer check out again with a new `idempotencyKey`.
+
+Subscribe your webhook to `CHECKOUT.ORDER.APPROVED`, `CHECKOUT.PAYMENT-APPROVAL.REVERSED`, `PAYMENT.CAPTURE.COMPLETED` and
+`PAYMENT.CAPTURE.DENIED` at PayPal. The [billing README](https://openprim.net/packages/billing) says what each result means.
+
 ## Payment webhooks
 
 `makeSettlementDispatch` marks an order paid when its payment covers the total in the order's currency. Pass

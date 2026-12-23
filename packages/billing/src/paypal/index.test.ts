@@ -522,6 +522,16 @@ describe('billing/paypal', () => {
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
+  it.each(['charge:a1b2c3d4-e5f6-4789-a012-3456789abcde', 'charge:order%3A7', 'order-1'])('takes the charge key %s', async (chargeKey) => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith('/v1/oauth2/token')) return jsonResponse(200, { access_token: 'access-token' })
+      expect(new Headers(init?.headers).get('paypal-request-id')).toBe(chargeKey)
+      expect(JSON.parse(String(init?.body))).toMatchObject({ purchase_units: [{ custom_id: chargeKey, invoice_id: chargeKey }] })
+      return jsonResponse(201, { id: 'ORDER1', links: [{ rel: 'approve', href: 'https://www.paypal.com/checkoutnow?token=ORDER1' }] })
+    }) as unknown as typeof fetch
+    await expect(createProvider(fetchMock).charge({ chargeKey, amount: 1000, currency: 'USD' })).resolves.toMatchObject({ chargeKey, providerRef: 'ORDER1' })
+  })
+
   it('round-trips subscription create and get calls through PayPal APIs', async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
