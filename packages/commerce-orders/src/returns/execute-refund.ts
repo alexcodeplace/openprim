@@ -1,5 +1,5 @@
 import { and, eq, inArray, sql } from 'drizzle-orm'
-import type { RefundResult } from '@openprim/billing'
+import { idempotencyKey, type RefundResult } from '@openprim/billing'
 import type { PostgresTransaction, TransactionalDatabase } from '@openprim/db'
 import {
   OrderIdempotencyConflictError,
@@ -390,6 +390,7 @@ export async function callRefundPort(
     return {
       kind: 'refunded', refundKey: found.refundKey ?? request.refundKey, chargeKey: request.chargeKey,
       providerRef: found.providerRefundId, amount: Number(found.amountMinor), currency: found.currency,
+      providerChargeId: request.chargeKey,
     }
   } catch (error) {
     if (refusedForGood(error)) {
@@ -470,6 +471,9 @@ export async function executeRefund(
     vendorId: actor.isAdmin === true ? undefined : actor.vendorId,
   }))
   if (claimed.providerRef !== undefined) {
+    // The payment's ID completes the keys when the webhook's one is saved. Earlier versions and other providers save another one.
+    const knowsAllKeys = claimed.resultKey?.endsWith(`:${claimed.providerRef}`) === true
+      && claimed.resultKey !== idempotencyKey(['refund', claimed.chargeRef, claimed.providerRef])
     return {
       kind: 'refunded',
       refundKey: claimed.resultKey ?? claimed.refundKey,
@@ -477,6 +481,7 @@ export async function executeRefund(
       providerRef: claimed.providerRef,
       amount: Number(thisRefund),
       currency: orderRow.currency,
+      ...(knowsAllKeys ? { providerChargeId: claimed.chargeRef } : {}),
     }
   }
 

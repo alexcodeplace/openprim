@@ -38,9 +38,15 @@ test('lists what npm installs, through dependencies, optional dependencies and r
   }
 })
 
-for (const name of ['mail', 'marketing', 'search', 'tax']) {
+for (const name of [
+  'auth', 'forms', 'jobs', 'mail', 'marketing', 'notifications', 'record-store', 'search', 'tax', 'tenancy', 'uploads',
+]) {
   test(`@openprim/${name} installs no database packages`, () => {
     const database = ['drizzle-orm', '@openprim/db', '@openprim/record-store']
     assert.deepEqual(installedPackages(`packages/${name}`).filter((installed) => database.includes(installed)), [])
   })
 }
+
+test('@openprim/billing installs only @openprim/util', () => {
+  assert.deepEqual(installedPackages('packages/billing'), ['@openprim/util'])
+})

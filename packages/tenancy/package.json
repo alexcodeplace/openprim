@@ -1,6 +1,6 @@
 {
   "name": "@openprim/tenancy",
-  "version": "0.1.7",
+  "version": "0.2.0",
   "publishConfig": {
     "access": "public",
     "registry": "https://registry.npmjs.org/"
@@ -63,9 +63,6 @@
     "build": "tsdown",
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
-  },
-  "dependencies": {
-    "@openprim/db": "workspace:^"
   },
   "peerDependencies": {
     "drizzle-orm": "catalog:"

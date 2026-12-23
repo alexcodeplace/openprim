@@ -1,5 +1,5 @@
 import type { Order, OrderLine } from '@openprim/commerce-orders'
-import type { TransactionalDatabase } from '@openprim/db'
+import type { PostgresTransaction, TransactionalDatabase } from '@openprim/db'
 import type { FulfillmentDbSchema } from './schema.js'
 import type {
   Address,
@@ -39,7 +39,11 @@ export interface CarrierAdapter {
 export interface FulfillmentPorts {
   db: TransactionalDatabase<FulfillmentDbSchema>
   storage: StorageAdapter
-  notify(notification: FulfillmentNotification): Promise<void>
+  /**
+   * Called once for each delivery message, inside the transaction that records it. Save the message with `tx` for a worker to
+   * send, and use no other connection of the same pool here. When it throws, nothing is recorded and the next call sends it.
+   */
+  notify(notification: FulfillmentNotification, tx: PostgresTransaction<FulfillmentDbSchema>): Promise<void>
   resolveBlobKey(line: OrderLine): Promise<string>
   resolveShippingAddress(order: Order): Promise<Address>
   carriers?(kind: string): CarrierAdapter | undefined
