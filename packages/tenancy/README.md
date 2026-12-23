@@ -30,6 +30,8 @@ await tenancy.resolveCapabilities('stranger', acme.id) // []
 | `@openprim/tenancy/isolation-rls` | `runInTenant` and `tenantPolicyDDL`, for PostgreSQL row-level security. Needs `npm install drizzle-orm` |
 | `@openprim/tenancy/isolation-fk` | `createFkIsolation`, a query wrapper that adds the tenant filter to the main table of a statement. Needs `npm install drizzle-orm` |
 
+`@openprim/tenancy` and `/rbac-flat` run without Drizzle, but their types name Drizzle's. With `skipLibCheck: false` in your TypeScript config, run `npm install drizzle-orm` for them too.
+
 ## Keep tenants apart
 
 Use `createFkIsolation` for queries built with Drizzle's query builder. Use `runInTenant`, with a row-level security policy on each tenant table, for SQL you write yourself.

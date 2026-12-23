@@ -64,6 +64,21 @@ original consumption/release SQL. The active sum, stock-counter arithmetic and o
 checks are unchanged. Exact postconditions detect suppressed or altered database effects;
 a failed nested mutation prevents the outer transaction from partially committing.
 
+## Tables made with Drizzle Kit
+
+`uq_active_holder` allows one open hold per item and holder. Versions up to 0.1.4 left it out of the Drizzle tables, so a database
+made with Drizzle Kit does not have it. The next `drizzle-kit generate` adds it. If two open holds of one holder for one item
+exist, `drizzle-kit migrate` fails and changes nothing. Version 0.31 does not say why. Look for them first:
+
+```sql
+SELECT sku_id, holder_ref, array_agg(id ORDER BY created_at) AS holds FROM stock_reservation
+WHERE consumed_at IS NULL AND released_at IS NULL
+GROUP BY sku_id, holder_ref HAVING count(*) > 1;
+```
+
+Release the ones that no open checkout refers to with `release(tx, id)`, then run the migration again. `release` refuses a hold that
+is committed to a payment. Nothing is released for you, because only your app knows which hold a checkout uses.
+
 Errors are structural (`isStockReservationError` and the existing stock/transaction guards).
 Unknown source/persistence failures through the new capability have safe error codes, not
 raw provider/SQL payloads. Public snapshots preserve original IDs, deadlines and commitment
