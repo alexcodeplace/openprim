@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from 'vitest'
 import { render, screen, waitFor, fireEvent } from '@testing-library/react'
 import { NotificationBell } from './NotificationBell.js'
+import { NotificationList } from './NotificationList.js'
 import type { NotificationClient } from './client.js'
 
 const client: NotificationClient = {
@@ -16,6 +17,20 @@ describe('NotificationBell', () => {
       const btn = screen.getByRole('button')
       expect(btn.getAttribute('aria-label')).toMatch(/3 unread/i)
     })
+  })
+
+  it('follows the list beside it', async () => {
+    const items = ['a', 'b'].map((id) => ({ id, userId: 'me', title: id, createdAt: '2026-01-01T00:00:00.000Z', readAt: null }))
+    const read = new Set<string>()
+    const inbox: NotificationClient = {
+      list: vi.fn(async () => ({ items })),
+      unreadCount: vi.fn(async () => 2 - read.size),
+      markRead: vi.fn(async (ids) => { for (const id of ids === 'all' ? ['a', 'b'] : ids) read.add(id) }),
+    }
+    render(<><NotificationBell client={inbox} /><NotificationList client={inbox} /></>)
+    await screen.findByRole('button', { name: 'Notifications, 2 unread' })
+    fireEvent.click(await screen.findByRole('button', { name: 'Mark read: a' }))
+    await screen.findByRole('button', { name: 'Notifications, 1 unread' })
   })
 
   it.each([[0, 'Notifications'], [1, 'Notifications, 1 unread'], [12, 'Notifications, 12 unread']])('names itself with the text and number that people see: %i', async (unread, name) => {
