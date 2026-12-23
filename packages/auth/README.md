@@ -191,7 +191,8 @@ matches the one that was verified.
 
 After rate limiting and before looking up the account, the first sign-in creates a
 sentinel using `hash` and a random password. Concurrent attempts share initialization
-and the next attempt retries a failed initialization. Unknown, disabled and passwordless
+and the next attempt retries a failed initialization. The hash is kept with your `passwordHasher` object, so make that once,
+outside the request. Then an engine for every request, as on Workers, costs no extra hash. Unknown, disabled and passwordless
 accounts run the verifier against the sentinel and return `bad_credentials`. A wrong
 password or a rejected verifier also returns `bad_credentials`.
 Hashing failures surface as `PasswordHasherError` with code `AUTH_PASSWORD_HASH_FAILED`.
@@ -223,6 +224,27 @@ Use `isPasswordHasherError` to recognize that error across package instances.
    password-reset flow. Remove `pepper` once the count reaches zero. The engine then
    runs just the port verifier. Deployments using only port-managed hashes can start
    with `passwordHasher` alone.
+
+## Manage users
+
+The custom engine has what a page for administrators needs. Check first that the visitor is one:
+
+```ts
+await engine.getUser({ email: 'ann@example.com' })                  // one user, or null
+await engine.listUsers({ role: 'admin', status: 'active' })         // { users, total }
+
+const { userId } = await engine.createUser({ email, roles: ['editor'] }) // an invite: no password yet
+await engine.startSession(userId)                                        // signed in without a password
+
+await engine.setUserRoles(userId, ['editor'], { keepOne: 'admin' })
+await engine.disableUser(userId, { keepOne: 'admin' })
+```
+
+- `createUser` throws `EmailTakenError` for an address that is taken. Whoever has no password can't sign in with one until
+  `setPassword`.
+- `startSession` asks no questions, so call it only after you know who it is, for example after a link by email.
+- With `keepOne`, the last active user with that role keeps it: the call throws `LastOfRoleError`. This also holds when two
+  administrators remove each other at the same moment.
 
 ## Re-enable an existing user
 
