@@ -17,11 +17,14 @@ const tenancy = createTenancy({ store: createMemoryTenancyStore(), rbac: createF
 const acme = await tenancy.createTenant({ slug: 'acme', name: 'Acme', ownerId: 'user-1' })
 await tenancy.addMember({ tenantId: acme.id, userId: 'user-2', roleKey: 'moderator', status: 'active' })
 
+await tenancy.resolveCapabilities('user-1', acme.id) // ['manage_settings', 'manage_users', 'moderate_posts', 'read']
 await tenancy.resolveCapabilities('user-2', acme.id) // ['moderate_posts', 'ban_users', 'read', 'create_post']
 await tenancy.resolveCapabilities('stranger', acme.id) // []
 ```
 
-`createMemoryTenancyStore` keeps everything in memory, which is handy for tests. In your app, implement `TenancyStore` over your own tables.
+Whoever creates a team is its first member, with the role `owner`. If your roles have another name for it, such as `OWNER` in `rbac-triad`, use `createMemoryTenancyStore({ ownerRole: 'OWNER' })`.
+
+`createMemoryTenancyStore` keeps everything in memory, which is handy for tests. In your app, implement `TenancyStore` over your own tables, and let `createTenant` save the owner as a member in the same transaction.
 
 | Import | What it has |
 | --- | --- |
