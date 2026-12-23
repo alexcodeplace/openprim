@@ -78,3 +78,4 @@ export async function dispatchOutboxRow<E, S extends OutboxSchema>(
 }
 
 export { schema as outboxSchema }
+export { pushSchema } from './outbox/migrate.js'

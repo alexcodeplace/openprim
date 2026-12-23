@@ -18,6 +18,9 @@ PostgreSQL through Drizzle, so your project needs `drizzle-orm` too. `/db-poll/l
 | `@openprim/jobs/db-poll/leases` | `npm install drizzle-orm @openprim/db` |
 | `@openprim/jobs/retry` | `npm install drizzle-orm @openprim/db` |
 
+`pushSchema(db)` from `/db-poll` and `/outbox` creates their table, once. With Drizzle Kit, export `jobsTable` and `outboxTable` from
+your schema file instead.
+
 ## Scheduled retries and transactional delivery
 
 `@openprim/jobs/retry` stores each delivery as a native job. Use `insertRetryJob` in the
@@ -245,8 +248,8 @@ the `field` at fault. `isJobWakeError` recognizes it by its shape.
 ## Optional database leases
 
 `@openprim/jobs/db-poll/leases` composes the existing native database poller with
-renewable worker ownership and expired-attempt recovery. Register `leasedJobsSchema`, install
-the original jobs table, then run `pushJobLeasesSchema` during explicit database setup.
+renewable worker ownership and expired-attempt recovery. Register `leasedJobsSchema`, create
+the jobs table with `pushSchema` from `/db-poll`, then run `pushJobLeasesSchema` during explicit database setup.
 It adds only `job_lease`; original job storage and old entrypoints are unchanged. Imports of
 only `/db-poll` do not include the optional lease runtime.
 

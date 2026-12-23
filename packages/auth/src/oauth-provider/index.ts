@@ -386,6 +386,7 @@ export {
   oauthProviderSchema,
   oauthTokens,
 }
+export { pushSchema } from './migrate.js'
 export type { OAuthProviderSchema } from './schema.js'
 export type { OAuthProviderError } from './errors.js'
 export {

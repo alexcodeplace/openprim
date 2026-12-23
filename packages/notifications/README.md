@@ -11,12 +11,12 @@ npm install @openprim/notifications @openprim/db drizzle-orm @electric-sql/pglit
 ```ts
 import { notify, type DedupStore, type PreferenceStore } from '@openprim/notifications'
 import {
-  createDbNotificationStore, createInboxChannel, notificationsSchema, notificationsTableSql,
+  createDbNotificationStore, createInboxChannel, notificationsSchema, pushSchema,
 } from '@openprim/notifications/inbox'
 import { createPgliteClient } from '@openprim/db/postgres/pglite'
 
 const db = createPgliteClient({ schema: notificationsSchema })
-await db.$client.exec(notificationsTableSql())
+await pushSchema(db) // creates the table, once
 
 // Keep both of these in your database. This is the smallest version that works.
 const sent = new Set<string>()

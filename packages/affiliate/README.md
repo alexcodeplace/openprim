@@ -6,7 +6,7 @@ This package provides attribution, commission/accrual and fraud capabilities ove
 
 ## Membership, program links and visitor attribution
 
-The opt-in `@openprim/affiliate/programs` entrypoint supplies enrollment/consent history, owner-scoped links and server-timed click receipts. Register `programsDbSchema`, apply the existing affiliate base migration, then explicitly run `pushProgramsSchema(db)` to add the capability metadata/tables. Legacy links remain unassigned to a program; they are not silently reinterpreted.
+The opt-in `@openprim/affiliate/programs` entrypoint supplies enrollment/consent history, owner-scoped links and server-timed click receipts. Register `programsDbSchema`, create the affiliate tables with `pushSchema(db)` from `@openprim/affiliate`, then run `pushProgramsSchema(db)` to add the capability metadata/tables. Legacy links remain unassigned to a program; they are not silently reinterpreted.
 
 ```ts
 import { enrollAffiliate, createProgramLink, recordProgramClick,
