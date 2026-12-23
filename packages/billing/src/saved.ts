@@ -183,7 +183,7 @@ export type SettleSavedChargeDeps<S extends Schema = Schema> = LedgerDbBag<S> & 
  */
 export async function settleSavedCharge<S extends Schema>(
   request: SavedChargeRequest,
-  { saved, ledger, db, intentStore }: SettleSavedChargeDeps<S>,
+  { saved, ledger, db, intentStore, onProblem }: SettleSavedChargeDeps<S>,
 ): Promise<SavedCharge | { kind: 'settled' }> {
   const { chargeKey, amount, currency, methodRef } = request
   const asked = { amount: plainAmount(amount, 'a charge'), currency }
@@ -219,7 +219,7 @@ export async function settleSavedCharge<S extends Schema>(
   const charge = await (closed ? saved.checkCharge(ref) : saved.charge(ref))
   if (closed && (charge.kind === 'started' || charge.kind === 'waiting')) return { kind: 'declined', code: 'closed' }
   if (charge.kind === 'captured') {
-    await confirmSettlement(chargeKey, { amount: Number(charge.amount), currency: charge.currency, providerRef: charge.captureRef }, { ledger, db })
+    await confirmSettlement(chargeKey, { amount: Number(charge.amount), currency: charge.currency, providerRef: charge.captureRef }, { ledger, db, onProblem })
     await intentStore.markIntentSettled(chargeKey)
   }
   return charge

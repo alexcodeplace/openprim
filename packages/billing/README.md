@@ -489,8 +489,8 @@ A charge returns one of these:
 - **`label` is all you show:** "Visa 4242", or "PayPal j\*\*\*@example.com".
 - **To forget a method,** call `saved.removeMethod(method)`. Buyers can do it at PayPal, too: `saved.removedMethodOf(event)` tells which
   one is gone.
-- **The timer for charges that stayed open** works here, too. For PayPal, ask `saved.checkCharge` in it: a `captured` charge is settled, with
-  `captureRef` as the `providerRef`, and one that is `declined`, or still `started` after a day, has failed.
+- **The timer for charges that stayed open** works here, too. For PayPal, ask `saved.checkCharge` in it: a `captured` charge is settled. Return
+  the `providerRef` that you asked with, not `captureRef`, because a later run looks for the charge with it. One that is `declined`, or still `started` after a day, has failed.
 - **For a webhook event,** `saved.chargeRefOf(event)` returns the `providerRef` of the charge. Call `pay` for it again. It takes nothing for a charge
   that you closed.
 

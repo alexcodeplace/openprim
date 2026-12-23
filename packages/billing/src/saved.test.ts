@@ -2,7 +2,7 @@
 import type Stripe from 'stripe'
 import { createPgliteClient } from '@openprim/db/pglite'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import type { IntentStore, LedgerSeam, ProviderEvent } from './index.js'
+import type { IntentStore, LedgerSeam, PaymentProblem, ProviderEvent } from './index.js'
 import { paypalSaved } from './paypal/saved.js'
 import { type SavedChargeRef, type SavedProvider, type SaveRef, settleSavedCharge } from './saved.js'
 import { billingSchema, dbIntents, pushSchema } from './store-db/index.js'
@@ -489,6 +489,15 @@ describe('charged and booked with dbIntents', () => {
     approve()
     expect(await settleSavedCharge(order, deps)).toMatchObject({ kind: 'captured', amount: 5000n })
     expect(entries.size).toBe(1)
+  })
+
+  it('reports a charge for something that another payment had paid', async () => {
+    const { saved, order } = await withMethod(stripeWorld())
+    const problems: PaymentProblem[] = []
+    const ledger = { appendEntry: async () => ({ existing: { payment: 'stripe:pi_first' } }) } as unknown as LedgerSeam
+    const onProblem = (problem: PaymentProblem) => { problems.push(problem) }
+    await settleSavedCharge({ ...order, chargeKey: 'second' }, { saved, ledger, db, intentStore: dbIntents(db), onProblem })
+    expect(problems).toMatchObject([{ kind: 'second_payment', chargeKey: 'second', providerRef: 'pi_2', paidBy: 'pi_first' }])
   })
 
   it('takes nothing for a charge that was closed before it started', async () => {
