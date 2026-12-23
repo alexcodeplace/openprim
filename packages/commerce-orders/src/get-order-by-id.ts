@@ -7,13 +7,13 @@ import {
   vendorOrder,
 } from './order-assembly.js'
 import { order, type OrdersSchema } from './schema.js'
-import { assertUuid, type Actor, type Order } from './types.js'
+import { assertUuid, type Actor, type StoredOrder } from './types.js'
 
 export async function getOrderById<S extends OrdersSchema>(
   q: Querier<S>,
   id: string,
   actor: Actor,
-): Promise<Order | null> {
+): Promise<StoredOrder | null> {
   assertUuid(id, 'orderId')
 
   const [row] = await q.select().from(order).where(eq(order.id, id))

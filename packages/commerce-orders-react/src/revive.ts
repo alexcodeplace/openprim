@@ -1,13 +1,13 @@
 import type {
   BuyerRef,
   Order,
-  OrderLine,
   Page,
   PriceMode,
   ProductKind,
   VendorSplit,
 } from '@openprim/commerce-orders'
 import { isOrderStatus } from '@openprim/commerce-orders/contract'
+import type { OrderLineView, OrderView } from './client.js'
 import { OrderWireError } from './errors.js'
 
 const PRICE_MODES: readonly PriceMode[] = ['inclusive', 'exclusive']
@@ -65,6 +65,20 @@ function reviveMinor(v: unknown, ctx: string): bigint {
   throw new OrderWireError(`${ctx}: amount missing or wrong type (${typeof v})`)
 }
 
+function reviveDate(v: unknown, ctx: string): Date {
+  const date = v instanceof Date ? v : typeof v === 'string' && /^\d{4}-\d{2}-\d{2}T[\d:.]{5,20}(Z|[+-]\d{2}:?\d{2})$/.test(v) ? new Date(v) : null
+  if (date === null || Number.isNaN(date.getTime())) throw new OrderWireError(`${ctx}: expected an ISO date`)
+  return date
+}
+
+/** Null when the order does not have it, left out when the server does not send it. */
+function optional<K extends string, T>(
+  o: Record<string, unknown>, key: K, ctx: string, revive: (v: unknown, ctx: string) => T,
+): { [P in K]?: T | null } {
+  if (o[key] === undefined) return {}
+  return { [key]: o[key] === null ? null : revive(o[key], `${ctx}${key}`) } as { [P in K]?: T | null }
+}
+
 function reviveBuyerRef(v: unknown): BuyerRef {
   const o = asObject(v, 'buyerRef')
   if (typeof o.userId === 'string') return { userId: o.userId }
@@ -72,7 +86,7 @@ function reviveBuyerRef(v: unknown): BuyerRef {
   throw new OrderWireError('buyerRef: expected { userId } or { guestEmail }')
 }
 
-function reviveLine(v: unknown, i: number): OrderLine {
+function reviveLine(v: unknown, i: number): OrderLineView {
   const o = asObject(v, `lines[${i}]`)
   const kind = asString(o.kind, `lines[${i}].kind`)
   if (!(PRODUCT_KINDS as readonly string[]).includes(kind)) {
@@ -87,6 +101,9 @@ function reviveLine(v: unknown, i: number): OrderLine {
     unitPrice: reviveMinor(o.unitPrice, `lines[${i}].unitPrice`),
     lineTotal: reviveMinor(o.lineTotal, `lines[${i}].lineTotal`),
     vendorId: asNullableString(o.vendorId, `lines[${i}].vendorId`),
+    ...optional(o, 'title', `lines[${i}].`, asString),
+    ...optional(o, 'paidMinor', `lines[${i}].`, reviveMinor),
+    ...optional(o, 'taxMinor', `lines[${i}].`, reviveMinor),
   }
 }
 
@@ -105,7 +122,7 @@ function reviveSplit(v: unknown, i: number): VendorSplit {
   }
 }
 
-export function reviveOrder(raw: unknown): Order {
+export function reviveOrder(raw: unknown): OrderView {
   const o = asObject(raw, 'reviveOrder')
   const status = asString(o.status, 'status')
   if (!isOrderStatus(status)) throw new OrderWireError(`status: unknown OrderStatus ${JSON.stringify(status)}`)
@@ -133,10 +150,12 @@ export function reviveOrder(raw: unknown): Order {
     lines: o.lines.map((l, i) => reviveLine(l, i)),
     splits: o.splits.map((s, i) => reviveSplit(s, i)),
     fulfillmentState: { steps: steps as Order['fulfillmentState']['steps'] },
+    ...(o.createdAt === undefined ? {} : { createdAt: reviveDate(o.createdAt, 'createdAt') }),
+    ...optional(o, 'paidAt', '', reviveDate),
   }
 }
 
-export function reviveOrderPage(raw: unknown): Page<Order> {
+export function reviveOrderPage(raw: unknown): Page<OrderView> {
   const o = asObject(raw, 'reviveOrderPage')
   if (!Array.isArray(o.items)) throw new OrderWireError('items: expected an array')
   if (o.nextCursor !== null && typeof o.nextCursor !== 'string') {

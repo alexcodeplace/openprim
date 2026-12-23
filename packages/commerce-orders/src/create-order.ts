@@ -7,15 +7,14 @@ import {
   OrderValidationError,
 } from './errors.js'
 import { assertOrderIntegrity } from './integrity.js'
-import { assembleOrder, loadOrderChildren } from './order-assembly.js'
+import { assembleOrder, loadOrderChildren, mapLineRow } from './order-assembly.js'
 import { order, orderLine, vendorSplit, type OrdersSchema } from './schema.js'
 import {
   assertPositiveInt,
   assertUuid,
   type BuyerRef,
   type NewOrder,
-  type Order,
-  type OrderLine,
+  type StoredOrder,
   type VendorSplit,
 } from './types.js'
 
@@ -50,8 +49,10 @@ function assertLineTotals(lines: NewOrder['lines']): void {
   for (const line of lines) {
     assertUuid(line.variantId, 'variantId')
     assertPositiveInt(line.qty, 'qty')
-    const expected = line.unitPrice * BigInt(line.qty)
-    if (line.lineTotal !== expected) {
+    const off = line.lineTotal - line.unitPrice * BigInt(line.qty)
+    // Tax that is rounded once for the whole line leaves a net total that the pieces need not divide.
+    const pieces = line.taxMinor === undefined ? 1n : BigInt(line.qty)
+    if (off >= pieces || -off >= pieces) {
       throw new OrderIntegrityError('lines')
     }
   }
@@ -67,7 +68,12 @@ function bigintToDecimal(value: bigint): string {
   return value.toString()
 }
 
-function computeRequestHash(input: Omit<NewOrder, 'idempotencyKey'>): string {
+/**
+ * The names of products, the evidence and the tax reference are left out, because a retry may bring new ones for the same order.
+ * Amounts per line count when they are there.
+ */
+function computeRequestHash(input: Omit<NewOrder, 'idempotencyKey'>, amounts: boolean): string {
+  const amount = (name: string, value: bigint | undefined) => !amounts || value === undefined ? {} : { [name]: bigintToDecimal(value) }
   const payload = {
     buyerRef: input.buyerRef,
     currency: input.currency,
@@ -84,12 +90,15 @@ function computeRequestHash(input: Omit<NewOrder, 'idempotencyKey'>): string {
       lineTotal: bigintToDecimal(line.lineTotal),
       currency: line.currency,
       vendorId: line.vendorId ?? null,
+      ...amount('paidMinor', line.paidMinor),
+      ...amount('taxMinor', line.taxMinor),
     })),
     splits: input.splits.map((split) => ({
       vendorId: split.vendorId,
       amount: bigintToDecimal(split.amount),
       funder: split.funder,
     })),
+    ...amount('shippingTaxMinor', input.shippingTaxMinor),
   }
   return JSON.stringify(input.shipping === undefined || input.shipping === 0n
     ? payload : { ...payload, shipping: bigintToDecimal(input.shipping) })
@@ -99,7 +108,7 @@ export async function createOrder<S extends OrdersSchema>(
   tx: PostgresTransaction<S>,
   inputValue: NewOrder,
   options: { onConflict?: 'return-existing' | 'reject' } = {},
-): Promise<Order> {
+): Promise<StoredOrder> {
   if (!options || typeof options !== 'object' || (options.onConflict !== undefined
     && options.onConflict !== 'return-existing' && options.onConflict !== 'reject')) {
     throw new OrderValidationError('onConflict')
@@ -112,7 +121,7 @@ export async function createOrder<S extends OrdersSchema>(
   assertLineTotals(input.lines)
   assertOrderIntegrity(input)
 
-  const requestHash = computeRequestHash(input)
+  const requestHash = computeRequestHash(input, true)
   const now = new Date()
 
   const [created] = await tx
@@ -130,6 +139,9 @@ export async function createOrder<S extends OrdersSchema>(
       total: input.total,
       idempotencyKey: input.idempotencyKey,
       requestHash,
+      shippingTaxMinor: input.shippingTaxMinor ?? null,
+      shippingTaxEvidence: input.shippingTaxEvidence ?? null,
+      taxRef: input.taxRef ?? null,
       createdAt: now,
       updatedAt: now,
     })
@@ -152,6 +164,10 @@ export async function createOrder<S extends OrdersSchema>(
                 unitPrice: line.unitPrice,
                 lineTotal: line.lineTotal,
                 vendorId: line.vendorId ?? null,
+                title: line.title ?? null,
+                paidMinor: line.paidMinor ?? null,
+                taxMinor: line.taxMinor ?? null,
+                taxEvidence: line.taxEvidence ?? null,
                 createdAt: now,
               })),
             )
@@ -174,17 +190,6 @@ export async function createOrder<S extends OrdersSchema>(
             .returning()
         : []
 
-    const lines: OrderLine[] = insertedLines.map((row) => ({
-      id: row.id,
-      orderId: row.orderId,
-      variantId: row.variantId,
-      kind: row.kind,
-      qty: row.qty,
-      unitPrice: row.unitPrice,
-      lineTotal: row.lineTotal,
-      vendorId: row.vendorId ?? null,
-    }))
-
     const splits: VendorSplit[] = insertedSplits.map((row) => ({
       id: row.id,
       orderId: row.orderId,
@@ -193,7 +198,7 @@ export async function createOrder<S extends OrdersSchema>(
       funder: row.funder,
     }))
 
-    return assembleOrder(created, lines, splits, {})
+    return assembleOrder(created, insertedLines.map(mapLineRow), splits, {})
   }
 
   if (onConflict === 'reject') {
@@ -209,7 +214,8 @@ export async function createOrder<S extends OrdersSchema>(
     throw new OrderValidationError('idempotencyKey')
   }
 
-  if (existing.requestHash !== requestHash) {
+  // An order that was saved before lines had amounts is the same request when everything else is.
+  if (existing.requestHash !== requestHash && existing.requestHash !== computeRequestHash(input, false)) {
     throw new OrderIdempotencyConflictError({ idempotencyKey: input.idempotencyKey })
   }
 

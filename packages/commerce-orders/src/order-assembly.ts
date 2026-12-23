@@ -4,9 +4,9 @@ import type { Querier } from '@openprim/db'
 import { order, orderLine, orderStep, vendorSplit, type OrdersSchema } from './schema.js'
 import type {
   BuyerRef,
-  Order,
-  OrderLine,
   StepRecord,
+  StoredOrder,
+  StoredOrderLine,
   VendorSplit,
 } from './types.js'
 
@@ -25,7 +25,7 @@ export function rowToBuyerRef(row: {
   return { guestEmail: row.buyerGuestEmail! }
 }
 
-function mapLineRow(line: OrderLineRow): OrderLine {
+export function mapLineRow(line: OrderLineRow): StoredOrderLine {
   return {
     id: line.id,
     orderId: line.orderId,
@@ -35,6 +35,9 @@ function mapLineRow(line: OrderLineRow): OrderLine {
     unitPrice: line.unitPrice,
     lineTotal: line.lineTotal,
     vendorId: line.vendorId ?? null,
+    title: line.title,
+    paidMinor: line.paidMinor,
+    taxMinor: line.taxMinor,
   }
 }
 
@@ -58,10 +61,10 @@ export function stepsFromRows(rows: OrderStepRow[]): Record<string, StepRecord> 
 
 export function assembleOrder(
   row: OrderRow,
-  lines: OrderLine[],
+  lines: StoredOrderLine[],
   splits: VendorSplit[],
   steps: Record<string, StepRecord>,
-): Order {
+): StoredOrder {
   if (typeof row.shipping !== 'bigint' || row.shipping < 0n) throw new OrderIntegrityError('total')
   return {
     id: row.id,
@@ -77,22 +80,26 @@ export function assembleOrder(
     lines,
     splits,
     fulfillmentState: { steps },
+    createdAt: row.createdAt,
+    paidAt: row.paidAt,
   }
 }
 
 /**
- * What a vendor may see of an order: their own lines, splits and delivery steps. Amounts are those of their lines, with
- * tax and discount shared out by line value and without shipping. An order of one vendor alone is returned as it is.
+ * What a vendor may see of an order: their own lines, splits and delivery steps. Amounts are those of their lines, without
+ * shipping. Tax and discount are shared out by line value when the lines do not have their own. An order of one vendor alone is
+ * returned as it is.
  */
-export function vendorOrder(full: Order, vendorId: string): Order {
+export function vendorOrder(full: StoredOrder, vendorId: string): StoredOrder {
   const lines = full.lines.filter((line) => line.vendorId === vendorId)
   const splits = full.splits.filter((split) => split.vendorId === vendorId)
   if (lines.length === full.lines.length) return { ...full, splits }
   const subtotal = lines.reduce((sum, line) => sum + line.lineTotal, 0n)
   const share = (amount: bigint) => full.subtotal === 0n ? 0n : amount * subtotal / full.subtotal
-  const tax = share(full.tax)
-  const total = share(full.total - full.shipping)
-  const reduced = subtotal + (full.priceMode === 'exclusive' ? tax : 0n) - total
+  const exact = lines.every((line) => line.paidMinor !== null && line.taxMinor !== null)
+  const tax = exact ? lines.reduce((sum, line) => sum + (line.taxMinor ?? 0n), 0n) : share(full.tax)
+  const total = exact ? lines.reduce((sum, line) => sum + (line.paidMinor ?? 0n), 0n) : share(full.total - full.shipping)
+  const reduced = subtotal + (exact || full.priceMode === 'exclusive' ? tax : 0n) - total
   return {
     ...full, lines, splits, subtotal, tax, total, shipping: 0n, discount: reduced > 0n ? reduced : 0n,
     fulfillmentState: {
@@ -106,7 +113,7 @@ export async function loadOrderChildren<S extends OrdersSchema>(
   q: Querier<S>,
   orderId: string,
 ): Promise<{
-  lines: OrderLine[]
+  lines: StoredOrderLine[]
   splits: VendorSplit[]
   steps: Record<string, StepRecord>
 }> {
@@ -126,7 +133,7 @@ export async function loadOrdersChildrenBatch(
   q: Querier<OrdersSchema>,
   orderIds: string[],
 ): Promise<{
-  linesByOrderId: Map<string, OrderLine[]>
+  linesByOrderId: Map<string, StoredOrderLine[]>
   splitsByOrderId: Map<string, VendorSplit[]>
   stepsByOrderId: Map<string, Record<string, StepRecord>>
 }> {
@@ -143,7 +150,7 @@ export async function loadOrdersChildrenBatch(
   const splitRows = await q.select().from(vendorSplit).where(inArray(vendorSplit.orderId, orderIds))
   const stepRows = await q.select().from(orderStep).where(inArray(orderStep.orderId, orderIds))
 
-  const linesByOrderId = new Map<string, OrderLine[]>()
+  const linesByOrderId = new Map<string, StoredOrderLine[]>()
   for (const line of lineRows) {
     const mapped = mapLineRow(line)
     const bucket = linesByOrderId.get(line.orderId) ?? []

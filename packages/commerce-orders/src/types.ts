@@ -75,6 +75,23 @@ export interface Order {
   fulfillmentState: { steps: Record<string, StepRecord> }
 }
 
+/** A line as it was saved. Lines saved without a name or amounts have null there. */
+export interface StoredOrderLine extends OrderLine {
+  title: string | null
+  /** What the buyer paid for the line: discount off, tax in. */
+  paidMinor: bigint | null
+  /** The tax in `paidMinor`. */
+  taxMinor: bigint | null
+}
+
+/** An order as it was saved. */
+export interface StoredOrder extends Order {
+  lines: StoredOrderLine[]
+  createdAt: Date
+  /** Null until `markPaid`, and for orders that were paid before this was recorded. */
+  paidAt: Date | null
+}
+
 export interface NewOrderLine {
   variantId: string
   kind: ProductKind
@@ -83,6 +100,14 @@ export interface NewOrderLine {
   lineTotal: bigint
   currency: string
   vendorId?: string | null
+  /** The name of the product when it was bought. */
+  title?: string
+  /** What the buyer pays for the line: discount off, tax in. Give it for every line or for none. */
+  paidMinor?: bigint
+  /** The tax in `paidMinor`. Give it for every line or for none. */
+  taxMinor?: bigint
+  /** How the tax was worked out. Saved as JSON, so no bigint. */
+  taxEvidence?: object
 }
 
 export interface NewVendorSplit {
@@ -103,6 +128,12 @@ export interface NewOrder {
   total: bigint
   lines: NewOrderLine[]
   splits: NewVendorSplit[]
+  /** The part of `tax` that is for shipping. Needed when lines have amounts and shipping is taxed. */
+  shippingTaxMinor?: bigint
+  /** How the tax on shipping was worked out. Saved as JSON, so no bigint. */
+  shippingTaxEvidence?: object
+  /** What the tax provider calls this calculation. */
+  taxRef?: string
 }
 
 export const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i

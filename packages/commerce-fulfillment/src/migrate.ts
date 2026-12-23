@@ -72,6 +72,7 @@ const MIGRATION_STATEMENTS = [
   // One ALTER statement keeps both old and new schemas constrained throughout migration.
   sql`ALTER TABLE shipment
     ADD COLUMN IF NOT EXISTS handling text NOT NULL DEFAULT 'carrier',
+    ADD COLUMN IF NOT EXISTS sent_at timestamptz,
     DROP CONSTRAINT IF EXISTS shipment_status_chk,
     ADD CONSTRAINT shipment_status_chk CHECK (status IN ('pending','labeled','in_transit','delivered','failed','pickup_ready','picked_up','confirmed','cancelled')),
     DROP CONSTRAINT IF EXISTS shipment_handling_chk,

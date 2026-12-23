@@ -1,5 +1,24 @@
 # @openprim/commerce-checkout
 
+## 0.2.2
+
+### Patch Changes
+
+- afd3b5e: Compare the currency of a payment with the currency of the order before it's marked paid, next to the amount. `settleCheckout` accepts the currency as its last argument.
+- 3dd68e8: Every export now also has a `default` condition, which names the same file as `import`. Tools that load through `require` find the package now. `drizzle-kit generate` is one of them: it made no tables from a schema file that re-exports ours.
+- Updated dependencies [3dd68e8]
+- Updated dependencies [858f6e4]
+- Updated dependencies [afd3b5e]
+- Updated dependencies [1ef2100]
+- Updated dependencies [14d2d0d]
+- Updated dependencies [afd3b5e]
+  - @openprim/billing@0.3.0
+  - @openprim/commerce-cart@0.1.5
+  - @openprim/commerce-catalog@0.1.5
+  - @openprim/commerce-fulfillment@0.1.6
+  - @openprim/commerce-orders@0.2.2
+  - @openprim/tax@0.2.0
+
 ## 0.2.1
 
 ### Patch Changes
