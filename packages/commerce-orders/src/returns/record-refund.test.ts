@@ -42,6 +42,12 @@ describe('recordRefund', () => {
     expect([await status(), (await refunds()).map((refund) => refund.seq)]).toEqual(['refunded', [1, 2]])
   })
 
+  it('ends the order when more than its total went back', async () => {
+    const { record, status } = await setup()
+    await record({ providerRef: 're_1', amount: 1200n })
+    expect(await status()).toBe('refunded')
+  })
+
   it('counts for the limit of the next refund', async () => {
     const { db, record, orderId, line } = await setup()
     await record({ providerRef: 're_1', amount: 300n })

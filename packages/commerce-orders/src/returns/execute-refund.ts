@@ -113,7 +113,8 @@ export async function recomputeOrderRefundStatus<S extends OrdersSchema>(
   const refunded = BigInt(String(sumRow?.refunded ?? 0))
   const total = BigInt(String(orderRow.total))
 
-  const newStatus: OrderStatus = refunded === total ? 'refunded' : 'partially_refunded'
+  // A buyer can have paid more than the total, and gets that back too.
+  const newStatus: OrderStatus = refunded >= total ? 'refunded' : 'partially_refunded'
   const now = new Date()
 
   await tx
