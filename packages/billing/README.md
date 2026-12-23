@@ -8,6 +8,90 @@ More on the package page: [openprim.net/packages/billing](https://openprim.net/p
 `@openprim/ledger`, `@openprim/db` and `drizzle-orm` too, so install the ones you use. The type of the database you pass in
 comes from Drizzle: without `drizzle-orm`, TypeScript can't check it.
 
+## Remember charges and webhooks
+
+`settleCharge` needs a place to save each charge before the provider hears of it. So a crash neither loses a payment nor takes it
+twice. `ingestWebhook` needs a place to remember events, because providers send them more than once. Both can be your Postgres:
+
+```ts
+import { dbIntents, dbWebhookEvents, pushSchema } from '@openprim/billing/store-db'
+
+await pushSchema(db) // creates the two tables, once
+const intentStore = dbIntents(db)
+const dedupStore = dbWebhookEvents(db)
+```
+
+With Drizzle Kit, export `chargeIntents` and `webhookEvents` from your schema file instead of calling `pushSchema`. Pass your
+database to the stores, not a transaction: what they save has to stay when something after it fails. This path needs
+`npm install drizzle-orm`.
+
+### Charges that stayed open
+
+After a crash or a lost answer nobody knows whether a charge was paid, so it stays open. Some buyers also never finish. A timer asks
+the provider and settles it. With Stripe, for example, where `ledger` is `{ appendEntry }` from `@openprim/ledger`:
+
+```ts
+import { reconcileOpenCharges } from '@openprim/billing/store-db'
+
+const DAY = 24 * 60 * 60_000
+const UNPAID = ['requires_payment_method', 'requires_confirmation', 'requires_action']
+
+// Run this every few minutes.
+const finishOpenCharges = () => reconcileOpenCharges({
+  db, ledger,
+  async resolveChargeOutcome({ chargeKey, openSince }) {
+    const old = Date.now() - openSince.getTime() > DAY
+    let { data: [payment] } = await stripe.paymentIntents.search({ query: `metadata['chargeKey']:'${chargeKey}'` })
+    // Nobody paid for a day. Cancel it first, so that nobody can pay it later.
+    if (payment && old && UNPAID.includes(payment.status)) payment = await stripe.paymentIntents.cancel(payment.id)
+    if (payment ? payment.status === 'canceled' : old) return 'failed'
+    if (payment?.status !== 'succeeded') return null
+    return { settled: true, providerRef: payment.id, amount: payment.amount_received, currency: payment.currency.toUpperCase() }
+  },
+})
+```
+
+- **It takes up to 100 charges, one at a time.** The ones it never looked at come first, so a new crash doesn't wait for old
+  charges. The next run goes on with the ones it looked at longest ago. Change the number with `{ limit: 500 }` as the second
+  argument.
+- **`'failed'` closes a charge for good.** Say that only when nobody can pay it any more. On `null` the charge stays open.
+- An error goes to `console.error`, or to your `onError`. That charge stays open, and the others get their turn.
+
+**Keep the `chargeKey` until you know how the charge ended.** After a lost connection, or an error with the code
+`CHARGE_INTENT_PENDING`, the money may be on its way, so wait for the timer. Only when the provider clearly said no, close the
+charge with `intentStore.markIntentFailed(chargeKey)` and use a new key. `isChargeFailedError` recognizes that for PayPal.
+
+### Webhook events
+
+- **More than one webhook address?** Give each its own name: `dbWebhookEvents(db, { name: 'shop' })`. Stripe sends an event to all of
+  them with the same ID, and without a name the first one finishes it for all. Don't change a name later, or finished events run
+  again.
+- **A slow `dispatch`?** An event that never finished can run again after five minutes. If yours can take longer, set more:
+  `dbWebhookEvents(db, { claimMs: 15 * 60_000 })`.
+
+Look at the events that never finished now and then. After three days, Stripe and PayPal stop sending them, and you can send them
+again from their dashboards:
+
+```sql
+SELECT event_id FROM webhook_events
+WHERE processed_at IS NULL AND (claimed_at IS NULL OR claimed_at < now() - interval '5 minutes')
+  AND event_id !~ ':(settlement|refund|refund_failed|delivery):';
+```
+
+The last line leaves out the rows that aren't events. Each payment, refund and delivery has a row too, so that two events about the
+same payment reach your `dispatch` once.
+
+### What you may delete
+
+Finished events, once nobody can send them again. If one comes after that, it runs again. Stripe lets you send an event again for up
+to 30 days, so 90 days are safe:
+
+```sql
+DELETE FROM webhook_events WHERE processed_at < now() - interval '90 days';
+```
+
+Keep `charge_intents` as long as the orders. When a settled charge is gone, its key can charge again.
+
 ## PayPal
 
 A PayPal payment has two steps. The buyer approves it on PayPal's site, then you take the money with `captureOrder`.
@@ -26,7 +110,7 @@ const paypal = new PaypalProvider({
 
 Here's the whole flow with Drizzle, from the button to the paid order. Your `orders` table needs an `id`, a `total`
 (1250 is 12.50), a `currency` and a `status` that says `waiting` until the order is paid. `db` is your `@openprim/db`
-database, and `dedupStore` remembers the webhook events you've handled.
+database, and `dedupStore` is `dbWebhookEvents(db)` from above.
 
 ```ts
 import { and, eq, getTableColumns, inArray, isNotNull, sql, type SQL } from 'drizzle-orm'

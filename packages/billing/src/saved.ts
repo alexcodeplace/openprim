@@ -164,7 +164,12 @@ export async function settleSavedCharge<S extends Schema>(
 ): Promise<SavedCharge | { kind: 'settled' }> {
   const { chargeKey, amount, currency } = request
   const claim = await intentStore.claimIntent(chargeKey, { amount: plainAmount(amount, 'a charge'), currency })
-  if (claim !== 'won' && claim !== 'pending') return { kind: 'settled' }
+  // The store says what was charged under this key. Another amount or currency is another charge.
+  const same = (found: { amount: number | bigint | string; currency: string }) => assertSameCharge({ chargeKey, amount, currency }, BigInt(found.amount), found.currency)
+  if (claim !== 'won' && claim !== 'pending') {
+    if (claim !== 'settled') same(claim)
+    return { kind: 'settled' }
+  }
   let providerRef: string | undefined
   if (claim === 'pending') {
     const open = (await intentStore.listUnsettledIntents(0)).find((intent) => intent.chargeKey === chargeKey)

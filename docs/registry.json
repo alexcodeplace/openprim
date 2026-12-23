@@ -238,6 +238,9 @@
           "name": "saved/stripe"
         },
         {
+          "name": "store-db"
+        },
+        {
           "name": "stripe"
         },
         {
