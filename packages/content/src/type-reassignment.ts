@@ -10,6 +10,7 @@ import {
   type ResolvedContentType,
 } from './registry.js'
 import { compileContentRoutes, ContentRouteError } from './routes.js'
+import { readRows } from './rows.js'
 import { normalizeContentStatusDefinition, resolveContentStatuses, type CodeContentStatus } from './status.js'
 
 export interface ContentTypeReassignmentCompatibility {
@@ -104,7 +105,7 @@ export async function planTypeReassignment(
     incompatible('reassignment would change access, route classes, supported features, or the default template')
   }
 
-  const entries = await db.execute<Entry>(sql`SELECT entry.id, entry.slug, entry.parent_id AS "parentId",
+  const entries = await readRows<Entry>(db, sql`SELECT entry.id, entry.slug, entry.parent_id AS "parentId",
     entry.deleted_at AS "deletedAt", entry.updated_at AS "updatedAt", entry.status,
     entry.status_definition_revision AS "statusRevision", entry.host_session_id AS "hostSessionId", journal.state AS "importState"
     FROM content_entries AS entry LEFT JOIN content_import_journal AS journal ON journal.host_session_id = entry.host_session_id
@@ -127,11 +128,11 @@ export async function planTypeReassignment(
     throw error
   }
 
-  const obstructions = await db.execute(sql`SELECT 1 AS conflict FROM content_entries AS other
+  const obstructions = await readRows(db, sql`SELECT 1 AS conflict FROM content_entries AS other
     JOIN content_entries AS moving ON moving.type = ${source.key}
     WHERE other.type <> ${source.key} AND (other.parent_id = moving.id OR
       (other.type = ${target.key} AND other.slug = moving.slug)) LIMIT 1`)
-  const assignments = await db.execute<{ entryId: string; termId: string; taxonomy: string | null }>(sql`
+  const assignments = await readRows<{ entryId: string; termId: string; taxonomy: string | null }>(db, sql`
     SELECT assignment.entry_id AS "entryId", assignment.term_id AS "termId", term.taxonomy
     FROM content_entry_terms AS assignment INNER JOIN content_entries AS moving ON moving.id = assignment.entry_id
     LEFT JOIN content_terms AS term ON term.id = assignment.term_id
@@ -140,7 +141,7 @@ export async function planTypeReassignment(
     incompatible('reassignment would collide with destination slugs, hierarchy, or taxonomy assignments')
   }
   const statuses = await resolveContentStatuses(db, opts)
-  const versions = await db.execute<{ kind: string; key: string; revision: number | string; canonicalHash: string; definition: unknown }>(sql`
+  const versions = await readRows<{ kind: string; key: string; revision: number | string; canonicalHash: string; definition: unknown }>(db, sql`
     SELECT version.definition_kind AS kind, version.definition_key AS key, version.revision,
       version.canonical_hash AS "canonicalHash", version.definition
     FROM content_definition_versions AS version WHERE

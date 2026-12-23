@@ -7,6 +7,7 @@ import type {
   ContentDefinitionEvent,
 } from './definition-lifecycle.js'
 import type { ContentPrincipal } from './authz.js'
+import { readRows, type ContentSqlReader } from './rows.js'
 
 export type ContentFeature =
   | 'title'
@@ -357,14 +358,14 @@ interface DefinitionRow extends Record<string, unknown> {
   shadowedDbVersion: number | string | null
 }
 
-async function definitionRows(db: ContentDefinitionExecutor, kind: 'type' | 'status', key?: string): Promise<readonly DefinitionRow[]> {
+async function definitionRows(db: ContentSqlReader, kind: 'type' | 'status', key?: string): Promise<readonly DefinitionRow[]> {
   const table = kind === 'type' ? 'content_type_definitions' : 'content_status_definitions'
   const where = key === undefined ? sql.raw('') : sql` WHERE key = ${key}`
-  return db.execute<DefinitionRow>(sql`SELECT key, origin, version, current_revision AS "currentRevision", canonical_hash AS "canonicalHash", definition, active, shadowed_db_version AS "shadowedDbVersion" FROM ${sql.raw(table)}${where}`)
+  return readRows<DefinitionRow>(db, sql`SELECT key, origin, version, current_revision AS "currentRevision", canonical_hash AS "canonicalHash", definition, active, shadowed_db_version AS "shadowedDbVersion" FROM ${sql.raw(table)}${where}`)
 }
 
 export async function resolveContentTypes(
-  db: ContentDefinitionExecutor,
+  db: ContentSqlReader,
   opts: { codeTypes?: readonly CodeContentType[] } = {},
 ): Promise<ResolvedContentType[]> {
   return resolveTypeRows(await definitionRows(db, 'type'), opts)
@@ -411,7 +412,7 @@ async function resolveTypeRows(
 }
 
 export async function resolveContentType(
-  db: ContentDefinitionExecutor,
+  db: ContentSqlReader,
   key: string,
   opts: { codeTypes?: readonly CodeContentType[] } = {},
 ): Promise<ResolvedContentType> {
@@ -433,7 +434,7 @@ export function principalScope(principal: ContentPrincipal): string {
 }
 
 export async function readDefinitionReceipt(db: ContentDefinitionExecutor, operationId: string, expectedKind?: string): Promise<DefinitionReceiptPayload | undefined> {
-  const rows = await db.execute<{ payload: unknown; kind?: string; state?: string }>(sql`SELECT payload${expectedKind ? sql`, kind, state` : sql.empty()}
+  const rows = await readRows<{ payload: unknown; kind?: string; state?: string }>(db, sql`SELECT payload${expectedKind ? sql`, kind, state` : sql.empty()}
     FROM content_lifecycle_journal WHERE operation_id = ${operationId}`)
   const receipt = rows[0]
   if (!receipt || receipt.payload === undefined) return undefined

@@ -30,9 +30,8 @@ export function createFlatRbac(config: FlatRbacConfig = {}): RbacAdapter {
 
   return {
     async resolveCapabilities(input: RbacResolveInput): Promise<string[]> {
-      const caps = roleMap[input.roleKey]
-      if (!caps) return []
-      return [...caps]
+      // Only the roles in the map: every object also has a `constructor`.
+      return Object.hasOwn(roleMap, input.roleKey) ? [...roleMap[input.roleKey]!] : []
     },
   }
 }
