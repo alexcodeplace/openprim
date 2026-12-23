@@ -14,4 +14,5 @@ An order ends when its bank debit bounces or its voucher runs out, days after th
 
 - `makeSettlementDispatch` marks the order `failed` when its payment was on its way. Subscribe your Stripe webhook to `payment_intent.payment_failed` for this.
 - **Do you reserve stock or a voucher for an order?** Give it back in the new `onFail`. It runs once per order, in the transaction that marks it failed.
+- Call `failCheckout` in your timer too, for orders that nobody paid. The README shows where.
 - With a `dispatch` of your own, call `failCheckout`. For an order from `preparePurchase`, call `recordPurchaseOutcome` with a cancelled outcome. The README shows both.

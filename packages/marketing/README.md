@@ -68,11 +68,14 @@ Without `only`, everybody gets it again through Amazon SES, Postmark and SendGri
 
 `@openprim/marketing/brevo` hands the whole campaign to Brevo, so it can't stop halfway and doesn't take `only`. Everybody on the campaign's lists is checked first. The people who may have it go on a new list in Brevo, and the campaign goes to that list alone. The others are in `refused`, and so is everybody who has unsubscribed at Brevo.
 
-If something can't be read or changed on the way, nothing is sent and a draft keeps its lists. If Brevo doesn't answer the last request, the campaign may be on its way, so look there before you send it again. When Brevo asks for a pause, `sendCampaign` waits up to a minute and goes on. For a longer pause it throws, and `error.retryAfterMs` says how long.
+Call `sendCampaign` or `scheduleCampaign` again for a campaign that isn't out yet, and everybody on the lists that you first gave it is checked again. Two calls at the same time send it once, and only to people whom one of them has checked.
 
-- The new lists stay in your account, with names such as `Campaign 7, people with consent (9f2c41d07ab35e68)`. `adapter.deleteFinishedCampaignLists()` deletes the ones that are done.
+If something can't be read or changed on the way, the call throws and doesn't start the campaign. One that you had scheduled before stays scheduled, for the people of the last check. If Brevo doesn't answer the last request, the campaign may be on its way, so look there before you send it again. When Brevo asks for a pause, `sendCampaign` waits up to a minute and goes on. For a longer pause it throws, and `error.retryAfterMs` says how long.
+
+- The new lists stay in your account, with names such as `Campaign 7, people with consent from lists 1, 2 (a8d6819a7c320584)`. Don't change a name while its campaign is still to go out, because it says where to check again. `adapter.deleteFinishedCampaignLists()` deletes the lists that are done.
+- When you delete one of the first lists, the campaign can't be checked again, and the call throws. Choose its lists in Brevo again then.
 - A campaign to a segment is refused, because the people in it can't be checked.
-- To schedule one, pass the same options as to `sendCampaign`: `scheduleCampaign(adapter, id, time, options)`. Consent is checked when you call it. If somebody unsubscribes in your app before the campaign goes out, call `adapter.removeContact(email)`.
+- To schedule one, pass the same options as to `sendCampaign`: `scheduleCampaign(adapter, id, time, options)`. Consent is checked when you call it. If somebody unsubscribes in your app before the campaign goes out, call `adapter.removeContact(email)`. When you schedule it again and nobody may get it any more, it's suspended.
 
 ### Delete the lists of finished campaigns
 
@@ -83,6 +86,10 @@ const { deleted, kept } = await adapter.deleteFinishedCampaignLists()
 Call it once a day or so. It deletes a list when its campaign has been sent or is gone, and no other email, SMS or WhatsApp campaign that is still to go out needs it. Lists that you made yourself are never touched, not even with the same name. If Brevo can't be read to the end, nothing is deleted.
 
 Automations and forms in Brevo are not looked at. If you use one of these lists for something else, rename it, and it stays.
+
+Brevo doesn't say what it answers in an account without SMS or WhatsApp. If it's an error, the call throws and deletes nothing, and you can delete the lists in Brevo.
+
+If people can unsubscribe from single lists in your account, keep these lists. Brevo may only know then that somebody has unsubscribed from the list of one campaign, and `sendCampaign` looks there before the next one to the same people.
 
 ### Automations
 
