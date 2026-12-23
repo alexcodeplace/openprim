@@ -44,11 +44,13 @@ async function checkMayChange(signedInUserId: string, teamId: string, userId: st
   if (!member || userId === signedInUserId || unknownRole || !needed.every((each) => may.includes(each))) throw new Error('Not allowed')
 }
 
-await checkMayChange(signedInUserId, teamId, userId, roleKey)
-await teams.setMemberRole(teamId, userId, roleKey)
+async function setRole(signedInUserId: string, teamId: string, userId: string, roleKey: string) {
+  await checkMayChange(signedInUserId, teamId, userId, roleKey)
+  await teams.setMemberRole(teamId, userId, roleKey)
+}
 ```
 
-Do it before `removeMember`, `freezeMember`, `approveMember` and `unfreezeMember` too. For `addMember` there is no member yet, so check
+Call `checkMayChange` before `removeMember`, `freezeMember`, `approveMember` and `unfreezeMember` too. For `addMember` there is no member yet, so check
 `members:manage` and the new role. Give `suspendTenant` a permission of its own.
 
 A member with the status `pending_approval` is invited and can't do anything yet. Neither can a frozen one:
