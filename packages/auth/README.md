@@ -254,7 +254,7 @@ Give your store a `hashOtp(key, code)` too, for example with `hmacSign` from `@o
 is kept as a plain SHA-256, and there are only a million codes to try for somebody who can read the table.
 
 `verify` returns false for a wrong code, and throws for one that is too old or was tried too often. If only people with an account get
-codes, show visitors the same text for all three, or it tells who has one.
+codes, catch both errors and answer exactly as you do for false, with the same status and code. Otherwise the answer tells who has one.
 
 ## Custom password hashing
 

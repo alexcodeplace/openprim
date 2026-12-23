@@ -21,12 +21,14 @@ const isOurs = () => sql`SELECT id, email, password_hash, session_version, roles
  */
 export async function pushSchema<S extends CustomAuthSchema>(db: PortableQuerier<S>): Promise<void> {
   if (isD1Client(db)) {
-    for (const statement of customAuthD1Sql()) await db.execute(sql.raw(statement))
+    for (const [index, statement] of customAuthD1Sql().entries()) {
+      await db.execute(sql.raw(statement))
+      // The first one makes auth_users, and the others refer to it.
+      if (index === 0) await db.execute(isOurs())
+    }
     // SQLite has no ADD COLUMN IF NOT EXISTS.
     const columns = await db.execute<{ name: string }>(sql`PRAGMA table_info(auth_users)`)
-    if (columns.some(({ name }) => name === 'status')) return
-    await db.execute(isOurs())
-    await db.execute(sql`ALTER TABLE auth_users ADD COLUMN status text NOT NULL DEFAULT 'active'`)
+    if (!columns.some(({ name }) => name === 'status')) await db.execute(sql`ALTER TABLE auth_users ADD COLUMN status text NOT NULL DEFAULT 'active'`)
     return
   }
   const postgres = db as Querier<S>
