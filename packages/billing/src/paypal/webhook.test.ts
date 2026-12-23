@@ -6,7 +6,7 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { type TransactionalDatabase, withTransactionIdentity } from '@openprim/db'
 import { appendEntry, ledgerEntries, type LedgerSchema, ledgerSchema } from '@openprim/ledger'
 import { memoryDedupStore } from '../dedup-store.test-support.js'
-import { confirmRefund, ingestWebhook, type LedgerSeam, type ProviderEvent } from '../index.js'
+import { confirmRefund, confirmSettlement, ingestWebhook, type LedgerSeam, type ProviderEvent } from '../index.js'
 import { PaypalProvider } from './index.js'
 
 type Json = Record<string, unknown>
@@ -276,6 +276,29 @@ describe('the ledger', () => {
     await earlier(monthly, delta, createdAt)
     await deliver(paypal(), paid())
     expect(await deltas()).toEqual([1200n, delta].sort())
+  })
+
+  it('gets a missing payment from PayPal\'s list, next to the entry of the month that an earlier version made', async () => {
+    await earlier(monthly, 1200n, '2026-07-04T10:00:03Z')
+    const time = (day: string) => `2026-07-${day}T10:00:00Z`
+    const fetcher = async (input: RequestInfo | URL) => String(input).endsWith('/v1/oauth2/token')
+      ? Response.json({ access_token: 'token' })
+      : Response.json({ transactions: ['04', '11'].map((day) => ({
+        id: `SALE${day}`, status: 'COMPLETED', time: time(day), amount_with_breakdown: { gross_amount: { currency_code: 'USD', value: '12.00' } },
+      })) })
+    const provider = new PaypalProvider({ clientId: 'id', clientSecret: 'secret', webhookId: 'WH1', fetch: fetcher as typeof fetch })
+    const bookMissing = async () => {
+      const payments = await provider.listSubscriptionTransactions({ subscriptionId: SUBSCRIPTION, startAt: time('01'), endAt: time('31') })
+      for (const { id, at, gross } of payments) {
+        await confirmSettlement(id, {
+          amount: Number(gross.amountMinor), currency: gross.currency,
+          providerRef: id, subscriptionId: SUBSCRIPTION, period: at.slice(0, 7), paidAt: at,
+        }, bag)
+      }
+    }
+    await bookMissing()
+    await bookMissing()
+    expect(await deltas()).toEqual([1200n, 1200n])
   })
 
   it('has a refund once, booked with its answer and with the message', async () => {
