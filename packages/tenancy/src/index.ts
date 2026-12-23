@@ -193,6 +193,8 @@ export function createMemoryTenancyStore({ ownerRole = 'owner' }: { ownerRole?: 
 
   return {
     async createTenant(input) {
+      // The owner becomes a member with rights, so a visitor without a user ID must never be the same person.
+      if (!input.ownerId?.trim()) throw new TypeError('ownerId must not be empty')
       const tenant: Tenant = {
         id: randomId(),
         slug: input.slug,

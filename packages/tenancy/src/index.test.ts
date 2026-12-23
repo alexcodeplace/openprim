@@ -114,6 +114,12 @@ describe('the owner of a new team', () => {
     expect(await tenancy.listMembers(acme.id)).toHaveLength(1)
   })
 
+  it.each(['', ' ', undefined as never, null as never])('is somebody: a team can not be created for %j', async (ownerId) => {
+    const store = createMemoryTenancyStore()
+    await expect(createTenancy({ store, rbac: roles }).createTenant({ slug: 'acme', name: 'Acme', ownerId })).rejects.toThrow('ownerId must not be empty')
+    expect(await store.getTenantBySlug('acme')).toBeNull()
+  })
+
   it('can do nothing in a team that is not active yet', async () => {
     const tenancy = createTenancy({ store: createMemoryTenancyStore(), rbac: roles })
     const acme = await tenancy.createTenant({ slug: 'acme', name: 'Acme', ownerId: 'ann', status: 'pending' })
