@@ -190,10 +190,11 @@ export function paypalCheckout<S extends PaypalDbSchema>(setup: PaypalCheckoutSe
    * Every other error means that no money was sent.
    */
   async function refund(orderId: string, lines: RefundLine[], operationId: string): Promise<{ kind: 'refunded' | 'pending' }> {
+    if (!ORDER_ID.test(orderId)) throw new OrderNotFoundError(orderId)
     const operation = ASKED + operationId
     try {
       // First see what went back at PayPal already, so nobody gets more than they paid.
-      if (!ORDER_ID.test(orderId) || !await lookAndTell(orderId)) throw new OrderNotFoundError(orderId)
+      if (!await lookAndTell(orderId)) throw new OrderNotFoundError(orderId)
       // Whatever happens from here on, the timer looks at the order again.
       await db.update(paypalOrders).set({ done: false }).where(eq(paypalOrders.orderId, orderId))
       return await send(orderId, lines, operation)

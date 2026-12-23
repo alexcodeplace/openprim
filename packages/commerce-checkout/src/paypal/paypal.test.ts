@@ -684,7 +684,7 @@ describe('a checkout paid with PayPal', () => {
   /** A server process with its own connections. Before step `at` it stops: nothing gets through any more, and PostgreSQL ends its connections. */
   function processThatStops(server: Shop['server'], at: number) {
     const name = `stops-${crypto.randomUUID()}`
-    const own = new pg.Pool({ ...pool.options, max: 2, application_name: name })
+    const own = new pg.Pool({ ...pool.options, max: 5, application_name: name })
     const state = { steps: 0, stopped: false }
     const step = async <T>(run: () => Promise<T>): Promise<T> => {
       state.steps += 1
@@ -709,7 +709,8 @@ describe('a checkout paid with PayPal', () => {
     })
     server.step = step
     const database = withTransactionIdentity(drizzle(own, { schema: paypalDbSchema })) as unknown as Db
-    return { state, database, end: async () => { server.step = (run) => run(); await own.end().catch(() => {}) } }
+    // A connection that stopped at its BEGIN never comes back to the pool, so nobody waits for the pool to end.
+    return { state, database, end: () => { server.step = (run) => run(); own.end().catch(() => {}) } }
   }
 
   /** Stops one call before its step `at`, lets the timer run on another process, and compares the money. */
@@ -724,7 +725,7 @@ describe('a checkout paid with PayPal', () => {
     const process = shop.on(database)
     const result = kind === 'event of one by hand' ? process.finish(orderId) : process.refund(orderId, part, 'one')
     await result.catch(() => {})
-    await end()
+    end()
 
     const asked = await db.select().from(refundIntent).where(eq(refundIntent.operationId, 'paypal-refund:one')).then((found) => found.some((intent) => intent.orderId === orderId))
     for (let run = 0; run < 2; run += 1) {
@@ -757,7 +758,8 @@ describe('a checkout paid with PayPal', () => {
     const part = await all(orderId, 190n)
     await wait(orderId, '10 minutes')
     await Promise.all([shop.on(first.database).refund(orderId, part, 'one'), shop.on(second.database).refund(orderId, part, 'one'), shop.finishOpen(), shop.finish(orderId)])
-    await Promise.all([first.end(), second.end()])
+    first.end()
+    second.end()
     expect([await status(orderId), await booked(orderId), shop.server.sentInAll(paypalId)]).toEqual(['partially_refunded', [1190n, -190n], 190])
   })
 })
