@@ -38,6 +38,7 @@ export class ChargeIntentPendingError extends Error {
  * order that changed after its payment needs a new charge for the rest, or a refund.
  */
 export class ChargeConflictError extends Error {
+  get publicError() { return { code: 'CHARGE_CONFLICT', status: 409 } }
   override readonly name = 'ChargeConflictError'
   readonly code = 'CHARGE_CONFLICT' as const
   readonly httpStatus = 409 as const

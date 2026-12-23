@@ -22,10 +22,12 @@ const INSIDE = [
   ['metering', ['MeteringValidationError']],
   ['tax', ['TaxPricingError', 'InvalidVatRateError', 'InvalidVatDateError', 'NoRateForDateError', 'InvalidAmountError']],
   ['tenancy', ['ScopeViolationError']],
+  ['uploads', ['PresignHeaderError']],
   ['util', ['ConfigError', 'InvalidInstantError', 'InvalidTimeZoneError', 'CacheHeaderError', 'IdempotencyValidationError', 'PreloadError', 'RelativeUrlError', 'HtmlTemplateContextError']],
   // Something broke inside, such as a table, a stored value or the database.
   ['affiliate', ['PayoutLedgerMismatchError', 'PayoutFundingMigrationError', 'ReferralSettingsNotFoundError']],
   ['auth', ['ApiKeyLastUsedAtUpdateError', 'PasswordHasherError', 'EngineMismatchError']],
+  ['billing', ['BillingMigrateError']],
   ['commerce-cart', ['CartMigrateError']],
   ['commerce-catalog', ['CatalogMigrateError']],
   ['commerce-checkout', ['CheckoutMigrateError']],
@@ -53,6 +55,7 @@ const INSIDE = [
   ['billing', ['WebhookVerificationError']],
   ['commerce-checkout', ['FulfillmentIncompleteError']],
   ['jobs', ['TerminalJobError', 'JobLeaseError', 'JobWakeError']],
+  ['marketing', ['CampaignStoppedError']],
   ['util', ['IdempotencyContentionError']],
   // OAuth has its own shape for errors, so the route has to write them.
   ['auth', ['InvalidOAuthClientNameError', 'InvalidOAuthRedirectUrisError', 'InvalidOAuthScopesError', 'OAuthClientNotFoundError', 'OAuthRedirectUriMismatchError', 'InvalidOAuthScopeError', 'UnsupportedCodeChallengeMethodError', 'InvalidOAuthCodeChallengeError', 'OAuthCodeNotFoundError', 'OAuthCodeAlreadyUsedError', 'OAuthCodeExpiredError', 'OAuthCodePrincipalMissingError', 'OAuthCodeClientMismatchError', 'InvalidOAuthCodeVerifierError', 'MissingOAuthClientSecretError', 'InvalidOAuthClientSecretError']],
@@ -67,7 +70,7 @@ const INSIDE = [
   // Not decided yet. These packages get their list on their own.
   ['i18n-content', ['I18nContentError', 'UnknownLocaleError', 'InvalidFieldKeyError', 'InvalidEntityIdError']],
   ['comments', ['CommentValidationError', 'CommentNotFoundError', 'CommentAuthzError', 'CommentSanitizationError', 'CommentModerationError', 'CommentModerationConflictError', 'InvalidCursorError']],
-  ['content', ['ContentAuthorizationError', 'ContentAuthzError', 'ContentExportError', 'ContentHeadlessError', 'ContentHierarchyError', 'ContentImportError', 'ContentLifecycleError', 'ContentMigrateError', 'ContentValidationError', 'ContentSanitizationError', 'ContentQueryError', 'ContentDefinitionError', 'ContentRouteError', 'SettingsValidationError', 'ContentStoreContractError', 'ContentNotFoundError', 'ContentConflictError', 'TermConflictError', 'TermCycleError', 'TermHasChildrenError', 'TermNotFoundError', 'TermValidationError']],
+  ['content', ['ArchiveConflict', 'ContentAuthorizationError', 'ContentAuthzError', 'ContentExportError', 'ContentHeadlessError', 'ContentHierarchyError', 'ContentImportError', 'ContentLifecycleError', 'ContentMigrateError', 'ContentValidationError', 'ContentSanitizationError', 'ContentQueryError', 'ContentDefinitionError', 'ContentRouteError', 'SettingsValidationError', 'ContentStoreContractError', 'ContentNotFoundError', 'ContentConflictError', 'TermConflictError', 'TermCycleError', 'TermHasChildrenError', 'TermNotFoundError', 'TermValidationError']],
 ]
 
 const PACKAGES = path.resolve(import.meta.dirname, '../packages')
@@ -81,8 +84,9 @@ function* errorClasses() {
     for (const file of readdirSync(source, { recursive: true })) {
       if (!/\.tsx?$/.test(file) || FOR_TESTS.test('/' + file)) continue
       const text = readFileSync(path.join(source, file), 'utf8')
-      for (const { index, 1: error } of text.matchAll(/^\s*(?:export )?(?:abstract )?class (\w+) extends \w*Error\b/gm)) {
-        const [body] = text.slice(index).split(/\n\}/, 1)
+      for (const { 0: start, 1: error, index } of text.matchAll(/^ *(?:export )?(?:abstract )?class (\w+) extends \w*Error\b/gm)) {
+        // Up to its end, or to the next class when this one has no body.
+        const [body] = text.slice(index + start.length).split(/\n\}|\n(?:export )?(?:abstract )?class /, 1)
         yield { name: `${name}: ${error}`, answers: body.includes('get publicError()') }
       }
     }

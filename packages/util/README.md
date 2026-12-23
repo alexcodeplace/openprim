@@ -16,6 +16,7 @@ const texts = {
   ORDER_NOT_FOUND: 'We can not find this order.',
   ORDER_VALIDATION: 'Please check the form.',
   'ORDER_VALIDATION.email': 'Please enter your email.',
+  AUTH_SESSION_CHECK_FAILED: 'Please try again in a moment.', // the database did not answer, and nobody is signed out
   INTERNAL: 'Something went wrong. Please try again.',
 }
 

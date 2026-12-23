@@ -102,6 +102,7 @@ export class RevokedSessionError extends AuthError {
 
 /** The session could not be checked, for example because the database did not answer. `cause` has the reason, for your log. */
 export class SessionCheckError extends AuthError {
+  get publicError() { return { code: 'AUTH_SESSION_CHECK_FAILED', status: 503 } }
   override readonly name = 'SessionCheckError'
   readonly code = 'AUTH_SESSION_CHECK_FAILED'
   constructor(options?: ErrorOptions) {

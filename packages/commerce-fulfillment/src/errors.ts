@@ -50,6 +50,7 @@ export class VoucherWrongVendorError extends Error {
  * if the payment provider refuses it.
  */
 export class VoucherRefundedError extends Error {
+  get publicError() { return { code: 'VOUCHER_REFUNDED', status: 409 } }
   override readonly name = 'VoucherRefundedError'
   readonly code = 'VOUCHER_REFUNDED' as const
   readonly httpStatus = 409 as const
@@ -61,6 +62,7 @@ export class VoucherRefundedError extends Error {
 
 /** The buyer got their money back for this download. `pending` is the same as for a voucher. */
 export class DownloadRefundedError extends Error {
+  get publicError() { return { code: 'DOWNLOAD_REFUNDED', status: 409 } }
   override readonly name = 'DownloadRefundedError'
   readonly code = 'DOWNLOAD_REFUNDED' as const
   readonly httpStatus = 409 as const

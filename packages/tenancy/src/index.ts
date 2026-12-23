@@ -140,6 +140,7 @@ export class NotAMemberError extends TenancyError {
 
 /** This user is in the team already. Change the role with `setMemberRole`. */
 export class AlreadyMemberError extends TenancyError {
+  get publicError() { return { code: 'ALREADY_MEMBER', status: 409 } }
   override readonly name = 'AlreadyMemberError'
   constructor(
     message: string,
@@ -152,6 +153,7 @@ export class AlreadyMemberError extends TenancyError {
 
 /** Another team has this slug. */
 export class SlugTakenError extends TenancyError {
+  get publicError() { return { code: 'SLUG_TAKEN', status: 409 } }
   override readonly name = 'SlugTakenError'
   constructor(
     message: string,

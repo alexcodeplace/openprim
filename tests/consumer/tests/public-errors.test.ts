@@ -1,5 +1,5 @@
 import { EvaluationError } from '@openprim/ai/evaluation'
-import { InvalidSessionError, PermissionDeniedError } from '@openprim/auth'
+import { InvalidSessionError, PermissionDeniedError, SessionCheckError } from '@openprim/auth'
 import { ChargeIntentPendingError, InvalidRequestError } from '@openprim/billing'
 import { OrderIntegrityError, OrderValidationError } from '@openprim/commerce-orders'
 import { OrderFinanceError } from '@openprim/commerce-orders/finance'
@@ -11,6 +11,7 @@ describe('errors of our packages, as an app installs them', () => {
   it.each([
     [new InvalidSessionError('invalid credentials', 'bad_credentials'), 'INVALID_CREDENTIALS', 401],
     [new InvalidSessionError('no session', 'missing_principal'), 'INVALID_SESSION', 401],
+    [new SessionCheckError({ cause: new Error('connect ECONNREFUSED') }), 'AUTH_SESSION_CHECK_FAILED', 503],
     [new PermissionDeniedError('user 7 may not', 'orders.refund', null), 'PERMISSION_DENIED', 403],
     [new ChargeIntentPendingError('order-1'), 'CHARGE_INTENT_PENDING', 409],
     [new OrderFinanceError('ORDER_FINANCE_NOT_FOUND'), 'ORDER_FINANCE_NOT_FOUND', 404],
