@@ -1,10 +1,9 @@
-import type { Querier } from '@openprim/db'
 import { assertCanPostAs } from './authz.js'
 import { CommentModerationError, CommentNotFoundError } from './errors.js'
 import { normalizeCommentInput } from './model.js'
 import { CLASSIFY_TIMEOUT_MS, runModeration, type CommentModerationControl } from './moderation-control.js'
 import { applyModeratedStatus, assertSanitize, getById, insertComment, loadModerationSnapshot } from './store.js'
-import type { CommentsSchema } from './schema.js'
+import type { CommentsDb } from './schema.js'
 import type { Actor, Comment, CommentAuthor, CommentInput, CommentStatus, CommentTarget, Sanitize, StoreOpts } from './types.js'
 
 export {
@@ -44,7 +43,7 @@ async function classify(moderator: CommentModerator, input: ClassificationInput)
 
 /** Post using a distinct trusted classifier authority; any classifier failure holds for review. */
 export async function postModerated(
-  db: Querier<CommentsSchema>, input: CommentInput, actor: Actor | null,
+  db: CommentsDb, input: CommentInput, actor: Actor | null,
   sanitize: Sanitize, moderator: CommentModerator, opts?: StoreOpts,
 ): Promise<Comment> {
   assertSanitize(sanitize, 'postModerated')
@@ -57,14 +56,14 @@ export async function postModerated(
     status = 'pending'
   }
   const ref = await insertComment(db, normalized, status, sanitize, opts)
-  const comment = await getById(db, ref.id, { id: actor?.id ?? 'system', canModerate: true }, opts)
+  const comment = await getById(db, ref.id, { id: actor?.id ?? 'system', canModerate: true })
   if (!comment) throw new CommentNotFoundError(`id=${ref.id}`)
   return comment
 }
 
 /** Reclassify only the reviewed snapshot; failures and concurrent changes never overwrite a row. */
 export async function moderate(
-  db: Querier<CommentsSchema>, id: string, moderator: CommentModerator, actor: Actor, opts?: StoreOpts,
+  db: CommentsDb, id: string, moderator: CommentModerator, actor: Actor, opts?: StoreOpts,
 ): Promise<Comment> {
   const snapshot = await loadModerationSnapshot(db, id, actor, opts)
   const status = await classify(moderator, snapshot.comment)

@@ -283,6 +283,32 @@ describe('useContentEntry', () => {
   })
 })
 
+describe('a client that passes on JSON', () => {
+  /** What `(await fetch(…)).json()` gives. */
+  const json = (entry: ContentEntry) => JSON.parse(JSON.stringify(entry)) as ContentEntry
+  const published = makeEntry({ publishedAt: FIXED })
+
+  it('gives real dates in the list', async () => {
+    const client = { ...createFakeClient(), list: async () => [json(published)] }
+    const { result } = renderHook(() => useContentList(client))
+    await waitFor(() => expect(result.current.entries).toHaveLength(1))
+    expect(result.current.entries[0]).toEqual(published)
+    expect(result.current.entries[0]!.publishedAt!.getFullYear()).toBe(2024)
+  })
+
+  it('gives real dates after saving', async () => {
+    const client = { ...createFakeClient(), put: async () => json(published) }
+    const { result } = renderHook(() => useContentEntry(client, null))
+    await act(async () => { expect(await result.current.save()).toEqual(published) })
+    expect(result.current.entry).toEqual(published)
+
+    const onSaved = vi.fn()
+    render(<ContentEditorForm client={client} entry={null} onSaved={onSaved} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(onSaved).toHaveBeenCalledWith(published))
+  })
+})
+
 describe('useAutosave', () => {
   beforeEach(() => {
     vi.useFakeTimers()

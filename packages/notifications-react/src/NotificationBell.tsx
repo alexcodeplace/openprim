@@ -11,7 +11,7 @@ export function NotificationBell({ client, onOpen }: NotificationBellProps) {
   const { unread } = useNotifications(client)
 
   return (
-    <button type="button" aria-label={`${unread} unread notifications`} onClick={onOpen}>
+    <button type="button" aria-label={unread > 0 ? `Notifications, ${unread} unread` : 'Notifications'} onClick={onOpen}>
       Notifications
       {unread > 0 ? <Badge>{unread}</Badge> : null}
     </button>

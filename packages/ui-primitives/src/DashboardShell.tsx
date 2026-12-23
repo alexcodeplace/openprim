@@ -41,7 +41,7 @@ export function DashboardShell({
       ref={headerFirst ? toggleRef : undefined}
       type="button"
       className={headerFirst
-        ? 'min-h-[var(--openprim-touch-min)] shrink-0 border-b border-border bg-surface-raised px-3 py-2 text-start text-sm font-medium text-fg focus-visible:outline-[var(--openprim-focus-ring-width)] focus-visible:outline-[var(--openprim-focus-ring-color)] focus-visible:outline-offset-[var(--openprim-focus-ring-offset)] md:hidden'
+        ? 'min-h-[var(--openprim-touch-min)] shrink-0 border-b border-border bg-surface-raised px-3 py-2 text-start text-sm font-medium text-fg focus-visible:outline-[length:var(--openprim-focus-ring-width)] focus-visible:outline-[color:var(--openprim-focus-ring-color)] focus-visible:outline-offset-[var(--openprim-focus-ring-offset)] md:hidden'
         : 'w-full border-b border-border bg-surface-raised px-3 py-2 text-start text-sm font-medium text-fg focus-visible:outline focus-visible:outline-accent md:hidden'}
       aria-expanded={!sidebarCollapsed}
       aria-controls={headerFirst ? DASHBOARD_SIDEBAR_ID : contentId}

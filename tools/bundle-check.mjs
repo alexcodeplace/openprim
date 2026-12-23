@@ -954,6 +954,28 @@ console.log(
   `ZERO-SDK PASS: billing core ${billingCoreBytes} bytes, no stripe SDK (adapters load only via subpath)`,
 )
 
+// @openprim/billing/store-db — runs on Workers, and only this path knows a database
+const billingStoreEntry = 'tmp-billing-store-entry.mjs'
+writeFileSync(billingStoreEntry, "import { dbIntents, dbWebhookEvents } from '@openprim/billing/store-db'; globalThis.x = [dbIntents, dbWebhookEvents];")
+const billingStoreOut = (await build({
+  entryPoints: [billingStoreEntry],
+  bundle: true,
+  write: false,
+  format: 'esm',
+  logLevel: 'silent',
+  external: ['drizzle-orm', 'drizzle-orm/*'],
+})).outputFiles[0].text
+rmSync(billingStoreEntry)
+if (!billingStoreOut.includes('charge_intents') || billingStoreOut.includes('node:') || billingStoreOut.length > 20_000) {
+  console.error(`WORKERS-SAFE FAIL: billing/store-db bundle (${billingStoreOut.length} bytes) has a Node builtin or lost its tables`)
+  process.exit(1)
+}
+if (billingCoreOut.includes('charge_intents')) {
+  console.error('ZERO-DEP FAIL: billing core bundle contains the tables of billing/store-db')
+  process.exit(1)
+}
+console.log(`WORKERS-SAFE PASS: billing/store-db ${billingStoreOut.length} bytes without drizzle-orm`)
+
 // @openprim/billing/stripe — bundles the injected SDK (expected; external here) but NOT the sumit adapter
 const billingStripeEntry = 'tmp-billing-stripe-entry.mjs'
 writeFileSync(
@@ -981,7 +1003,7 @@ for (const token of sumitMarkers) {
 }
 console.log('TREE-SHAKE PASS: billing/stripe excludes the sumit adapter')
 
-// Holds have paths of their own, so a plain payment does not load them.
+// Holds and saved payment methods have paths of their own, so a plain payment does not load them.
 const billingPlainEntry = 'tmp-billing-plain-entry.mjs'
 writeFileSync(
   billingPlainEntry,
@@ -996,11 +1018,13 @@ const billingPlainResult = await build({
   external: ['stripe'],
 })
 rmSync(billingPlainEntry)
-if (billingPlainResult.outputFiles[0].text.includes('HOLD_UNAVAILABLE')) {
-  console.error('TREE-SHAKE FAIL: the bundle of a plain payment contains the holds')
-  process.exit(1)
+for (const [code, what] of [['HOLD_UNAVAILABLE', 'the holds'], ['SAVED_CONFLICT', 'saved payment methods']]) {
+  if (billingPlainResult.outputFiles[0].text.includes(code)) {
+    console.error(`TREE-SHAKE FAIL: the bundle of a plain payment contains ${what}`)
+    process.exit(1)
+  }
 }
-console.log(`TREE-SHAKE PASS: billing/stripe and billing/paypal exclude the holds (${billingPlainResult.outputFiles[0].text.length} bytes)`)
+console.log(`TREE-SHAKE PASS: billing/stripe and billing/paypal exclude the holds and saved payment methods (${billingPlainResult.outputFiles[0].text.length} bytes)`)
 
 // @openprim/marketing — neither adapter pulls in the other, and only the self-managed one brings @openprim/mail.
 await import('./bundle-check-marketing.mjs')

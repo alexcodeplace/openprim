@@ -25,6 +25,11 @@ describe('a team', () => {
     expect(await teams.listMembers(team.id)).toEqual([{ tenantId: team.id, userId: 'ann', roleKey: 'owner', status: 'active' }])
   })
 
+  it.each(['', ' ', undefined as never, null as never])('needs an owner: it can not be created for %j', async (ownerId) => {
+    await expect(teams.createTenant({ slug: 'acme', name: 'Acme', ownerId })).rejects.toThrow('ownerId must not be empty')
+    expect(await db.select().from(tenants)).toEqual([])
+  })
+
   it('gives the owner the role you name', async () => {
     const team = await dbTenants(db, { ownerRole: 'OWNER' }).createTenant({ slug: 'acme', name: 'Acme', ownerId: 'ann', status: 'pending' })
     expect(team.status).toBe('pending')

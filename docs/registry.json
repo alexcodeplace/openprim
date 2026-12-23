@@ -199,10 +199,12 @@
         "@openprim/util"
       ],
       "peer": [
+        "@openprim/ledger",
         "drizzle-orm",
         "stripe"
       ],
       "optional_peers": [
+        "@openprim/ledger",
         "drizzle-orm",
         "stripe"
       ],
@@ -227,6 +229,18 @@
         },
         {
           "name": "paypal"
+        },
+        {
+          "name": "saved"
+        },
+        {
+          "name": "saved/paypal"
+        },
+        {
+          "name": "saved/stripe"
+        },
+        {
+          "name": "store-db"
         },
         {
           "name": "stripe"

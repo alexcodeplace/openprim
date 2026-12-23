@@ -1,6 +1,6 @@
 import Stripe from 'stripe'
 import { InvalidRequestError } from '../errors.js'
-import { assertSameHold, type Hold, holdAmount, HoldConflictError, holdProvider, type HoldProvider, money } from '../holds.js'
+import { assertSameHold, type Hold, HoldConflictError, holdProvider, type HoldProvider, money, plainAmount } from '../holds.js'
 import { DEFAULT_API_VERSION } from '../stripe-api-version.js'
 import { HOLD, isStripeHold } from '../stripe-hold-mark.js'
 
@@ -11,7 +11,7 @@ export function stripeHolds(secretKey: string, options: { stripe?: Stripe; apiVe
 
   return holdProvider<undefined>({
     async startHold({ chargeKey, amount, currency, metadata }) {
-      const minorUnits = holdAmount(amount)
+      const minorUnits = plainAmount(amount, 'a hold')
       let intent: Stripe.PaymentIntent
       try {
         // The key is the one that `charge` uses, so a charge and a hold can't both exist for it.

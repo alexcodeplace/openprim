@@ -1,7 +1,10 @@
-// Existing engine fixture DDL, shared by the real OIDC integration fixture.
-export const betterAuthBaseTestMigrations: readonly string[] = [
-  `
-  CREATE TABLE platform_accounts (
+import type { Querier } from '@openprim/db'
+import { sql } from 'drizzle-orm'
+import type { betterAuthSchema } from '../engine-better-auth.internal.js'
+
+/** Creates the five tables if they don't exist. With Drizzle Kit, export them from your schema file instead. */
+export async function pushSchema<S extends typeof betterAuthSchema>(db: Querier<S>): Promise<void> {
+  await db.execute(sql`CREATE TABLE IF NOT EXISTS platform_accounts (
     id text PRIMARY KEY,
     email varchar(255) NOT NULL UNIQUE,
     name varchar(255),
@@ -9,10 +12,8 @@ export const betterAuthBaseTestMigrations: readonly string[] = [
     avatar_url text,
     created_at timestamptz,
     updated_at timestamptz
-  )
-`,
-  `
-  CREATE TABLE session (
+  )`)
+  await db.execute(sql`CREATE TABLE IF NOT EXISTS session (
     id text PRIMARY KEY,
     token text NOT NULL UNIQUE,
     "userId" text NOT NULL,
@@ -21,10 +22,8 @@ export const betterAuthBaseTestMigrations: readonly string[] = [
     "updatedAt" timestamptz NOT NULL,
     "ipAddress" text,
     "userAgent" text
-  )
-`,
-  `
-  CREATE TABLE account (
+  )`)
+  await db.execute(sql`CREATE TABLE IF NOT EXISTS account (
     id text PRIMARY KEY,
     "userId" text NOT NULL,
     "accountId" text NOT NULL,
@@ -39,20 +38,16 @@ export const betterAuthBaseTestMigrations: readonly string[] = [
     "accessTokenExpiresAt" timestamptz,
     "refreshTokenExpiresAt" timestamptz,
     scope text
-  )
-`,
-  `
-  CREATE TABLE verification (
+  )`)
+  await db.execute(sql`CREATE TABLE IF NOT EXISTS verification (
     id text PRIMARY KEY,
     identifier text NOT NULL,
     value text NOT NULL,
     "expiresAt" timestamptz NOT NULL,
     "createdAt" timestamptz,
     "updatedAt" timestamptz
-  )
-`,
-  `
-  CREATE TABLE jwks (
+  )`)
+  await db.execute(sql`CREATE TABLE IF NOT EXISTS jwks (
     id text PRIMARY KEY,
     "publicKey" text NOT NULL,
     "privateKey" text NOT NULL,
@@ -60,6 +55,5 @@ export const betterAuthBaseTestMigrations: readonly string[] = [
     "expiresAt" timestamptz,
     alg text,
     crv text
-  )
-`,
-]
+  )`)
+}

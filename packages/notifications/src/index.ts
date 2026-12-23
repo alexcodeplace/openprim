@@ -11,11 +11,25 @@ import { render } from '@openprim/util/template/text'
 export { render, renderHtml }
 export { HtmlTemplateContextError, isHtmlTemplateContextError } from '@openprim/util/template'
 
-/** Mirrors `@openprim/jobs` `IdempotencyStore` — host wires one store to both. */
+/**
+ * Remembers what was sent. `seen` and `mark` are those of the `IdempotencyStore` in `@openprim/jobs`, so one store can serve both.
+ * With them alone, two equal events at the same moment can both go out. `claim` and `release` prevent that.
+ */
 export interface DedupStore {
+  /** Whether `mark` was called for the key. A claim does not count. */
   seen(key: string): Promise<boolean>
   mark(key: string, ttl?: number): Promise<void>
+  /**
+   * Reserves the key for this call, in one atomic step. False when the key is marked, or when somebody else reserved it less
+   * than `seconds` ago. After that time it is free again, so a process that dies while it sends does not hold the event forever.
+   */
+  claim?(key: string, seconds: number): Promise<boolean>
+  /** Gives a reserved key back after the event could not be sent. Leaves a marked key alone. */
+  release?(key: string): Promise<void>
 }
+
+/** How long a call may take to send one event. Later, another call with the same event may send it. */
+const CLAIM_SECONDS = 300
 
 export interface PreferenceStore {
   getEnabledChannels(userId: string, eventType: string): Promise<string[]>
@@ -45,6 +59,7 @@ export type RenderedMessage = {
 export type ChannelError = {
   message: string
   retryable?: boolean
+  /** `in_progress`: another call is sending this event right now. Try again later: it is `deduped` once that has worked. */
   code?: string
 }
 
@@ -145,17 +160,31 @@ export async function notify(
       results.push({ channel: adapter.channel, status: 'deduped' })
       continue
     }
+    if (dedupKey !== null && ctx.dedup.claim && !(await ctx.dedup.claim(dedupKey, CLAIM_SECONDS))) {
+      // The other call may have sent it since the first look. If not, it can still fail, so this event is not done yet.
+      results.push(
+        (await ctx.dedup.seen(dedupKey))
+          ? { channel: adapter.channel, status: 'deduped' }
+          : {
+              channel: adapter.channel,
+              status: 'failed',
+              error: { message: 'another call is sending this event', code: 'in_progress', retryable: true },
+            },
+      )
+      continue
+    }
 
-    let delivered = false
+    let delivered: ChannelResult | undefined
     const attempt = async (): Promise<ChannelResult> => {
-      if (delivered) {
-        return { ok: true }
-      }
+      if (delivered) return delivered
       const result = await adapter.send(rendered, recipient)
       if (result.ok) {
-        delivered = true
+        delivered = result
+        // It has gone out, so an error here must not make somebody send it again. The key names the recipient and stays out of the log.
         if (dedupKey !== null) {
-          await ctx.dedup.mark(dedupKey)
+          await ctx.dedup.mark(dedupKey).catch(() => {
+            console.warn(`a notification went out by ${adapter.channel}, but the dedup store could not remember it`)
+          })
         }
       }
       return result
@@ -186,6 +215,9 @@ export async function notify(
         },
       })
     }
+
+    // When this fails, too, the key is free again after CLAIM_SECONDS.
+    if (dedupKey !== null && !delivered) await ctx.dedup.release?.(dedupKey).catch(() => undefined)
   }
 
   return results

@@ -127,9 +127,9 @@ export function holdProvider<State>({ startHold, read, capture, release, holdRef
 }
 
 /** The providers take plain numbers. */
-export function holdAmount(amount: bigint): number {
+export function plainAmount(amount: bigint, what: string): number {
   if (typeof amount !== 'bigint' || amount <= 0n || amount > BigInt(Number.MAX_SAFE_INTEGER)) {
-    throw new InvalidAmountError('a hold needs a positive amount, such as 5000n', { value: String(amount), field: 'amount' })
+    throw new InvalidAmountError(`${what} needs a positive amount, such as 5000n`, { value: String(amount), field: 'amount' })
   }
   return Number(amount)
 }
