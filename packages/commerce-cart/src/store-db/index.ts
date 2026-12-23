@@ -1,8 +1,9 @@
-import { asc, eq, sql } from 'drizzle-orm'
+import { and, asc, eq, isNull, sql } from 'drizzle-orm'
 import type { Querier, PostgresTransaction, TransactionalDatabase } from '@openprim/db'
-import { MixedCurrencyError } from '../errors.js'
-import { cartReduce } from '../reduce.js'
-import type { CartStore } from '../store.js'
+import { CartValidationError } from '../errors.js'
+import { mergeCarts } from '../merge.js'
+import { emptyCart, subtotalOf } from '../reduce.js'
+import type { CartOwner, CartStore } from '../store.js'
 import type { Cart, CartLine } from '../types.js'
 import { CartMigrateError, isCartMigrateError, pushSchema } from './migrate.js'
 import { cart, cartLine, cartSchema, type CartSchema } from './schema.js'
@@ -15,110 +16,27 @@ function lineFromRow(row: typeof cartLine.$inferSelect): CartLine {
     lineId: row.id,
     variantId: row.variantId,
     qty: row.qty,
-    price: {
-      amount: row.amount,
-      currency: row.currency,
-      priceMode: row.priceMode,
-    },
+    price: { amount: row.amount, currency: row.currency, priceMode: row.priceMode },
     vendorId: row.vendorId ?? null,
   }
 }
 
-function subtotalViaCartReduce(cartId: string, lines: CartLine[]): bigint {
-  let state: Cart = { id: cartId, currency: '', lines: [], subtotal: 0n }
-  for (const line of lines) {
-    state = cartReduce(state, {
-      type: 'addLine',
-      variantId: line.variantId,
-      qty: line.qty,
-      price: line.price,
-      vendorId: line.vendorId ?? undefined,
-    })
-  }
-  return state.subtotal
-}
-
 async function loadCart<S extends CartSchema>(tx: Querier<S>, cartId: string): Promise<Cart | null> {
-  const [cartRow] = await tx.select().from(cart).where(eq(cart.id, cartId)).limit(1)
-  if (!cartRow) return null
-
-  const lineRows = await tx.select().from(cartLine).where(eq(cartLine.cartId, cartId))
-  const lines = lineRows.map(lineFromRow)
-
-  return {
-    id: cartRow.id,
-    currency: cartRow.currency,
-    lines,
-    subtotal: subtotalViaCartReduce(cartId, lines),
-  }
+  const [row] = await tx.select().from(cart).where(eq(cart.id, cartId)).limit(1)
+  if (!row) return null
+  const lines = (await tx.select().from(cartLine).where(eq(cartLine.cartId, cartId))).map(lineFromRow)
+  return { id: row.id, currency: row.currency, lines, subtotal: subtotalOf(lines) }
 }
 
-function assertMergeCurrency(guest: Cart, user: Cart): void {
-  const guestCurrency = guest.lines.length > 0 ? guest.currency : ''
-  const userCurrency = user.lines.length > 0 ? user.currency : ''
-
-  if (guestCurrency !== '' && userCurrency !== '' && guestCurrency !== userCurrency) {
-    throw new MixedCurrencyError(userCurrency, guestCurrency)
-  }
-}
-
-function mergeLines(userLines: CartLine[], guestLines: CartLine[]): CartLine[] {
-  const merged = userLines.map((line) => ({ ...line, price: { ...line.price } }))
-  const indexByVariant = new Map(merged.map((line, index) => [line.variantId, index]))
-
-  for (const guestLine of guestLines) {
-    const existingIndex = indexByVariant.get(guestLine.variantId)
-    if (existingIndex === undefined) {
-      indexByVariant.set(guestLine.variantId, merged.length)
-      merged.push({ ...guestLine, price: { ...guestLine.price } })
-      continue
-    }
-
-    const existing = merged[existingIndex]!
-    merged[existingIndex] = {
-      ...existing,
-      qty: existing.qty + guestLine.qty,
-      price: { ...existing.price },
-    }
-  }
-
-  return merged
-}
-
-async function saveCart<S extends CartSchema>(tx: PostgresTransaction<S>, cartData: Cart): Promise<void> {
-  const now = new Date()
-  const [existing] = await tx.select().from(cart).where(eq(cart.id, cartData.id)).limit(1)
-
-  if (existing) {
-    await tx
-      .update(cart)
-      .set({ currency: cartData.currency, updatedAt: now })
-      .where(eq(cart.id, cartData.id))
-  } else {
-    await tx.insert(cart).values({
-      id: cartData.id,
-      currency: cartData.currency,
-      createdAt: now,
-      updatedAt: now,
-    })
-  }
-
-  await tx.delete(cartLine).where(eq(cartLine.cartId, cartData.id))
-
-  if (cartData.lines.length > 0) {
-    await tx.insert(cartLine).values(
-      cartData.lines.map((line) => ({
-        id: line.lineId,
-        cartId: cartData.id,
-        variantId: line.variantId,
-        qty: line.qty,
-        amount: line.price.amount,
-        currency: line.price.currency,
-        priceMode: line.price.priceMode,
-        vendorId: line.vendorId,
-      })),
-    )
-  }
+async function saveCart<S extends CartSchema>(tx: PostgresTransaction<S>, { id, currency, lines }: Cart): Promise<void> {
+  const updatedAt = new Date()
+  await tx.insert(cart).values({ id, currency, createdAt: updatedAt, updatedAt })
+    .onConflictDoUpdate({ target: cart.id, set: { currency, updatedAt } })
+  await tx.delete(cartLine).where(eq(cartLine.cartId, id))
+  if (lines.length === 0) return
+  await tx.insert(cartLine).values(lines.map(({ lineId, variantId, qty, price, vendorId }) => ({
+    id: lineId, cartId: id, variantId, qty, amount: price.amount, currency: price.currency, priceMode: price.priceMode, vendorId,
+  })))
 }
 
 /** Others who want the same lock wait until the transaction ends. A cart that is not there yet has no row to lock. */
@@ -126,40 +44,51 @@ async function lock<S extends CartSchema>(tx: PostgresTransaction<S>, name: stri
   await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${name}, 0))`)
 }
 
-const lockCart = <S extends CartSchema>(tx: PostgresTransaction<S>, cartId: string) => lock(tx, `cart:${cartId.toLowerCase()}`)
+const lockCart = <S extends CartSchema>(tx: PostgresTransaction<S>, cartId: string) => lock(tx, `cart:${cartId}`)
 
-/** Two logins at once can have left a user two carts. The older one is theirs. */
+/** Two sign-ins at once can have left a user two carts, in earlier versions. The older one is theirs. */
+async function findCart<S extends CartSchema>(tx: Querier<S>, owner: CartOwner): Promise<string | null> {
+  // The ID in a cookie opens a guest's cart, and never the one of a user.
+  const theirs = 'userId' in owner ? eq(cart.userId, owner.userId) : and(eq(cart.id, owner.cartId), isNull(cart.userId))
+  const [row] = await tx.select({ id: cart.id }).from(cart).where(theirs).orderBy(asc(cart.createdAt), asc(cart.id)).limit(1)
+  return row?.id ?? null
+}
+
 async function findOrCreateUserCart<S extends CartSchema>(tx: PostgresTransaction<S>, userId: string): Promise<string> {
   await lock(tx, `cart-user:${userId}`)
-  const [userRow] = await tx.select({ id: cart.id }).from(cart).where(eq(cart.userId, userId))
-    .orderBy(asc(cart.createdAt), asc(cart.id)).limit(1)
-  if (userRow) return userRow.id
-
+  const found = await findCart(tx, { userId })
+  if (found) return found
   const now = new Date()
-  const [created] = await tx
-    .insert(cart)
-    .values({ currency: '', userId, createdAt: now, updatedAt: now })
-    .returning({ id: cart.id })
+  const [created] = await tx.insert(cart).values({ currency: '', userId, createdAt: now, updatedAt: now }).returning({ id: cart.id })
   return created!.id
 }
 
-export function createDbCartStore<S extends CartSchema>(db: TransactionalDatabase<S> | PostgresTransaction<S>): CartStore {
+/** Locks the cart of a guest. */
+async function lockGuestCart<S extends CartSchema>(tx: PostgresTransaction<S>, cartId: string): Promise<string> {
+  await lockCart(tx, cartId)
+  const [row] = await tx.select({ userId: cart.userId }).from(cart).where(eq(cart.id, cartId))
+  if (row?.userId) throw new CartValidationError('cartId', 'this cart belongs to a user, so give the guest a new cart ID')
+  return cartId
+}
+
+/** Keeps carts in your Postgres. Pass your database, or an open transaction to change the cart together with something else. */
+export function dbCart<S extends CartSchema>(db: TransactionalDatabase<S> | PostgresTransaction<S>): CartStore {
   return {
-    async load(cartId) {
-      return loadCart(db, cartId)
+    async load(owner) {
+      const cartId = await findCart(db, owner)
+      return cartId === null ? null : loadCart(db, cartId)
     },
 
-    async save(cartData) {
-      await db.transaction(async (tx) => {
-        await lockCart(tx, cartData.id)
-        await saveCart(tx, cartData)
-      })
-    },
-
-    async update(cartId, change) {
+    async update(owner, change) {
       return db.transaction(async (tx) => {
-        await lockCart(tx, cartId)
-        const next = change(await loadCart(tx, cartId))
+        let cartId: string
+        if ('userId' in owner) {
+          cartId = await findOrCreateUserCart(tx, owner.userId)
+          await lockCart(tx, cartId)
+        } else {
+          cartId = await lockGuestCart(tx, owner.cartId.toLowerCase())
+        }
+        const next = change(await loadCart(tx, cartId) ?? emptyCart(cartId))
         await saveCart(tx, next)
         return next
       })
@@ -170,43 +99,15 @@ export function createDbCartStore<S extends CartSchema>(db: TransactionalDatabas
         const guestCartId = givenCartId.toLowerCase()
         const userCartId = await findOrCreateUserCart(tx, userId)
         for (const id of [guestCartId, userCartId].sort()) await lockCart(tx, id)
-        const [given] = await tx.select({ userId: cart.userId }).from(cart).where(eq(cart.id, guestCartId))
-        const isOthers = given !== undefined && given.userId !== null && given.userId !== userId
-        // Somebody who signs in again brings their own cart, or on a shared computer the one of somebody else, which stays theirs.
-        if (guestCartId === userCartId || isOthers) return (await loadCart(tx, userCartId))!
-        const guest =
-          (await loadCart(tx, guestCartId)) ?? {
-            id: guestCartId,
-            currency: '',
-            lines: [],
-            subtotal: 0n,
-          }
         const user = (await loadCart(tx, userCartId))!
-
-        assertMergeCurrency(guest, user)
-
-        const currency =
-          user.lines.length > 0
-            ? user.currency
-            : guest.lines.length > 0
-              ? guest.currency
-              : ''
-
-        const lines = mergeLines(user.lines, guest.lines)
-        const merged: Cart = {
-          id: user.id,
-          currency,
-          lines,
-          subtotal: subtotalViaCartReduce(user.id, lines),
-        }
-
+        const [given] = await tx.select({ userId: cart.userId }).from(cart).where(eq(cart.id, guestCartId))
+        // Somebody who signs in again brings their own cart, or on a shared computer the one of somebody else, which stays theirs.
+        if (!given || guestCartId === userCartId || (given.userId !== null && given.userId !== userId)) return user
+        const merged = mergeCarts(user, (await loadCart(tx, guestCartId))!)
         // First, because the lines keep their IDs.
         await tx.delete(cartLine).where(eq(cartLine.cartId, guestCartId))
         await tx.delete(cart).where(eq(cart.id, guestCartId))
-
-        await saveCart(tx, { ...merged, id: user.id })
-        await tx.update(cart).set({ userId }).where(eq(cart.id, user.id))
-
+        await saveCart(tx, merged)
         return merged
       })
     },

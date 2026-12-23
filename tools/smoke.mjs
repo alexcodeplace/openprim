@@ -2032,7 +2032,7 @@ import {
 import { createMemoryCartStore } from '@openprim/commerce-cart/testing'
 import {
   cartSchema,
-  createDbCartStore,
+  dbCart,
   pushSchema as pushCartSchema,
 } from '@openprim/commerce-cart/store-db'
 
@@ -2041,16 +2041,16 @@ const SMOKE_VARIANT_B = '22222222-2222-4222-8222-222222222222'
 
 const cartSmokeDb = createPgliteClient({ schema: cartSchema })
 await pushCartSchema(cartSmokeDb)
-const cartSmokeStore = createDbCartStore(cartSmokeDb)
+const cartSmokeStore = dbCart(cartSmokeDb)
 const smokeCartId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
 
-let smokeCart = await applyToCart(cartSmokeStore, smokeCartId, {
+let smokeCart = await applyToCart(cartSmokeStore, { cartId: smokeCartId }, {
   type: 'addLine',
   variantId: SMOKE_VARIANT_A,
   qty: 2,
   price: { amount: 1000n, currency: 'USD', priceMode: 'inclusive' },
 })
-smokeCart = await applyToCart(cartSmokeStore, smokeCartId, {
+smokeCart = await applyToCart(cartSmokeStore, { cartId: smokeCartId }, {
   type: 'addLine',
   variantId: SMOKE_VARIANT_B,
   qty: 1,
@@ -2061,7 +2061,7 @@ assert.equal(smokeCart.subtotal, 2500n)
 
 let smokeMixedCurrency = false
 try {
-  await applyToCart(cartSmokeStore, smokeCartId, {
+  await applyToCart(cartSmokeStore, { cartId: smokeCartId }, {
     type: 'addLine',
     variantId: SMOKE_VARIANT_B,
     qty: 1,
@@ -2073,35 +2073,10 @@ try {
 assert.equal(smokeMixedCurrency, true)
 
 const smokeMemStore = createMemoryCartStore()
-await smokeMemStore.save({
-  id: 'smoke-guest-cart',
-  currency: 'USD',
-  lines: [
-    {
-      lineId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
-      variantId: SMOKE_VARIANT_A,
-      qty: 2,
-      price: { amount: 1000n, currency: 'USD', priceMode: 'inclusive' },
-      vendorId: null,
-    },
-  ],
-  subtotal: 2000n,
-})
-await smokeMemStore.save({
-  id: 'smoke-user-cart',
-  currency: 'USD',
-  lines: [
-    {
-      lineId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
-      variantId: SMOKE_VARIANT_A,
-      qty: 1,
-      price: { amount: 1200n, currency: 'USD', priceMode: 'inclusive' },
-      vendorId: null,
-    },
-  ],
-  subtotal: 1200n,
-})
-const smokeMerged = await smokeMemStore.merge('smoke-guest-cart', 'smoke-user-cart')
+const smokeAdd = (qty, amount) => ({ type: 'addLine', variantId: SMOKE_VARIANT_A, qty, price: { amount, currency: 'USD', priceMode: 'inclusive' } })
+await applyToCart(smokeMemStore, { cartId: 'smoke-guest-cart' }, smokeAdd(2, 1000n))
+await applyToCart(smokeMemStore, { userId: 'smoke-user' }, smokeAdd(1, 1200n))
+const smokeMerged = await smokeMemStore.merge('smoke-guest-cart', 'smoke-user')
 assert.equal(smokeMerged.lines[0]?.qty, 3)
 assert.equal(smokeMerged.subtotal, 3600n)
 
@@ -3049,15 +3024,9 @@ await import('../packages/commerce-marketplace-react/tools/settlement-smoke.mjs'
 
 await import('../packages/affiliate-react/tools/programs-smoke.mjs')
 
-await import('../packages/commerce-cart/tools/ownership-smoke.mjs')
-
 await import('../packages/commerce-marketplace/tools/public-catalog-smoke.mjs')
 
-await import('../packages/commerce-cart-react/tools/ownership-smoke.mjs')
-
 await import('../packages/jobs/tools/leases-smoke.mjs')
-
-await import('../packages/commerce-cart/tools/adoption-smoke.mjs')
 
 await import('../packages/auth/tools/user-reactivation-smoke.mjs')
 

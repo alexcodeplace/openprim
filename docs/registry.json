@@ -368,12 +368,6 @@
           "name": "."
         },
         {
-          "name": "ownership"
-        },
-        {
-          "name": "ownership/adoption"
-        },
-        {
           "name": "store-db"
         },
         {
@@ -395,9 +389,6 @@
       "subpaths": [
         {
           "name": "."
-        },
-        {
-          "name": "ownership"
         }
       ]
     },
