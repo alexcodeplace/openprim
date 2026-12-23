@@ -1,5 +1,5 @@
 import { ServerClient } from 'postmark'
-import { filesOf } from './files.js'
+import { refuseFiles } from './files.js'
 import {
   MailProviderError,
   type AttachmentSupport,
@@ -22,13 +22,13 @@ function toList(value: string | string[]): string {
 
 export function makePostmarkAdapter<M extends MailMessage = PlainMailMessage>({
   serverToken,
-  attachments,
+  attachments = refuseFiles,
 }: PostmarkAdapterConfig<M>): MailAdapter<M> {
   const client = new ServerClient(serverToken)
 
   return {
     async send(msg: M): Promise<MailResult> {
-      const files = filesOf(msg, attachments)
+      const files = attachments(msg)
       try {
         // msg.idempotencyKey is intentionally NOT forwarded — Postmark has no
         // API-level idempotency (verified 2026-06-14). The dropped field is

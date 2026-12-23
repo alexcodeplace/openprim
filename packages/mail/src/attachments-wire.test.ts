@@ -11,6 +11,9 @@ import { makeResendAdapter } from './resend.js'
 import { makeSendGridAdapter } from './sendgrid.js'
 import { makeSesAdapter } from './ses.js'
 
+/** Node's Buffer, which this package's types leave out because it also runs where there is none. */
+const { Buffer } = globalThis as unknown as { Buffer: { from(data: ArrayLike<number>): Uint8Array & { toString(encoding: 'base64'): string } } }
+
 afterEach(() => { vi.unstubAllGlobals() })
 
 const invoice = { filename: 'חשבונית 1042.pdf', contentType: 'application/pdf', content: Uint8Array.from([0x25, 0x50, 0x44, 0x46, 0x00, 0xff, 0xfe]) }

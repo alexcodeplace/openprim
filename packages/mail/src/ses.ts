@@ -3,7 +3,7 @@ import {
   SendEmailCommand,
   type SendEmailCommandInput,
 } from '@aws-sdk/client-sesv2'
-import { filesOf } from './files.js'
+import { refuseFiles } from './files.js'
 import {
   MailProviderError,
   type AttachmentSupport,
@@ -62,7 +62,7 @@ export function makeSesAdapter<M extends MailMessage = PlainMailMessage>({
   region,
   credentials,
   client,
-  attachments,
+  attachments = refuseFiles,
 }: SesAdapterConfig<M>): MailAdapter<M> {
   const ses =
     client ??
@@ -73,7 +73,7 @@ export function makeSesAdapter<M extends MailMessage = PlainMailMessage>({
 
   return {
     async send(msg: M): Promise<MailResult> {
-      const files = filesOf(msg, attachments)
+      const files = attachments(msg)
       try {
         // msg.idempotencyKey is intentionally NOT forwarded — SESv2 SendEmail has
         // no idempotency/client-token in the API model (verified 2026-06-14). The
