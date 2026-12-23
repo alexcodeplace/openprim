@@ -58,16 +58,16 @@ It throws when the problem is everybody's: a wrong key, no answer, too many requ
 ```ts
 import { CampaignStoppedError } from '@openprim/marketing'
 
-async function send(only?: string[]) {
+let only: string[] | undefined // everybody at first
+await tryAgainLater(async () => { // calls this again after a while when it throws
   try {
     await marketing.sendCampaign('spring', { ...options, only })
   } catch (error) {
-    if (!(error instanceof CampaignStoppedError)) throw error // this call has sent nothing
-    const { remaining } = error.result
-    await tryAgainLater(() => send(remaining)) // it can stop again, and then fewer people remain
+    // Save them in your database if your app can restart before the next try.
+    if (error instanceof CampaignStoppedError) only = error.result.remaining
+    throw error // any other error means that this call has sent nothing
   }
-}
-await send()
+})
 ```
 
 Without `only`, everybody gets it again through Amazon SES, Postmark and SendGrid. Resend skips people for 24 hours and Brevo for 30 minutes, as long as the texts stay the same. When you correct one, pass `only` too. The person at whom it stopped is in `unconfirmed` when the provider didn't answer. `error.cause` says what went wrong.
