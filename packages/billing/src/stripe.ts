@@ -136,9 +136,10 @@ export async function classifyStripeEvent(
     }
   }
 
-  if (event.type === 'refund.created' || event.type === 'refund.updated') {
+  if (event.type === 'refund.created' || event.type === 'refund.updated' || event.type === 'refund.failed') {
     const refund = event.data.object as Stripe.Refund
-    if (refund.status !== 'succeeded') {
+    const failed = refund.status === 'failed' || refund.status === 'canceled'
+    if (refund.status !== 'succeeded' && !failed) {
       return { ...base, kind: 'other', raw: event }
     }
 
@@ -157,9 +158,8 @@ export async function classifyStripeEvent(
       return { ...base, kind: 'other', raw: event }
     }
 
-    return {
+    const facts = {
       ...base,
-      kind: 'refund',
       refundKey: idempotencyKey(['refund', chargeKey, refund.id]),
       chargeKey,
       providerChargeId: paymentIntentId,
@@ -168,6 +168,7 @@ export async function classifyStripeEvent(
       currency: refund.currency?.toUpperCase() ?? pi.currency.toUpperCase(),
       ...(refund.metadata?.platformRefundKey ? { requestKey: refund.metadata.platformRefundKey } : {}),
     }
+    return failed ? { ...facts, kind: 'refund_failed', raw: event } : { ...facts, kind: 'refund' }
   }
 
   return { ...base, kind: 'other', raw: event }

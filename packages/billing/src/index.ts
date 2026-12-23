@@ -118,6 +118,22 @@ export type ProviderEvent =
       subscriptionId?: string
       period?: string
     }
+  | {
+      eventId: string
+      deliveryId?: string
+      /** The buyer didn't get the money of a refund, and you have it back. It can come weeks after the refund succeeded. */
+      kind: 'refund_failed'
+      /** The `refundKey` of the refund. Pass it to `confirmRefundFailed`. */
+      refundKey: string
+      chargeKey: string
+      providerChargeId: string
+      providerRef: string
+      amount: number
+      currency: string
+      requestKey?: string
+      /** The provider's event. */
+      raw: unknown
+    }
   | { eventId: string; deliveryId?: string; kind: 'other'; raw: unknown }
 
 export interface PaymentProvider {
@@ -398,6 +414,24 @@ export async function confirmRefund<S extends Schema>(
     currency: refund.currency,
     reason: `refund:${refund.chargeKey}:${refundKey}`,
     ...(sameAs ? { sameAs } : {}),
+  })
+}
+
+/**
+ * Books the money of a refund that failed at the bank back into the ledger, once. The refund and this entry add up to zero, also
+ * when the refund wasn't booked before or its message comes later. Call it in a transaction, so that both are saved or neither.
+ */
+export async function confirmRefundFailed<S extends Schema>(
+  refundKey: string,
+  refund: RefundConfirmInput,
+  { ledger, db }: LedgerDbBag<S>,
+): Promise<void> {
+  await confirmRefund(refundKey, refund, { ledger, db })
+  await ledger.appendEntry(db, {
+    key: idempotencyKey(['refund_failed', refundKey]),
+    delta: toMinorUnits(refund.amount),
+    currency: refund.currency,
+    reason: `refund_failed:${refund.chargeKey}:${refundKey}`,
   })
 }
 

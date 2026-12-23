@@ -9,6 +9,7 @@ import { memoryDedupStore } from './dedup-store.test-support.js'
 import {
   ChargeIntentPendingError,
   confirmRefund,
+  confirmRefundFailed,
   confirmSettlement,
   idempotencyKey,
   ingestWebhook,
@@ -1034,6 +1035,49 @@ describe('refundCharge and confirmRefund', () => {
       for (const key of keys.slice(0, 4)) await confirmRefund(key, { chargeKey: key, ...same }, { ledger, db })
       for (const key of keys.slice(4)) await confirmRefund(key, { chargeKey: key, ...same, providerRef: 'returned-by-post' }, { ledger, db })
       expect((await entries(db)).sort()).toEqual(keys.sort())
+    })
+  })
+
+  describe('a refund that fails after it succeeded', () => {
+    const refund = { chargeKey: 'ord-1', amount: 700, currency: 'USD', providerRef: 're_1', providerChargeId: 'pi_1' }
+    const key = 'refund:ord-1:re_1'
+    const open = async () => {
+      const db = await createTestDb()
+      const bag = { ledger: asLedgerSeam(), db }
+      return {
+        succeeds: () => confirmRefund(key, refund, bag),
+        fails: () => confirmRefundFailed(key, refund, bag),
+        entries: async () => (await db.select().from(ledgerEntries)).map(({ delta }) => delta).sort(),
+      }
+    }
+
+    it.each([
+      ['after it was booked', ['succeeds', 'fails']],
+      ['before it was booked', ['fails', 'succeeds']],
+      ['twice', ['succeeds', 'fails', 'fails', 'succeeds']],
+    ] as const)('leaves nothing in the ledger when it is reported %s', async (_name, calls) => {
+      const books = await open()
+      for (const call of calls) await books[call]()
+      expect(await books.entries()).toEqual([-700n, 700n])
+    })
+
+    it('is dispatched once, and does not count as the refund', async () => {
+      const db = await createTestDb()
+      const seen: string[] = []
+      const dedupStore = memoryDedupStore()
+      const events: ProviderEvent[] = [
+        { eventId: 'evt_1', kind: 'refund', refundKey: key, ...refund },
+        { eventId: 'evt_2', kind: 'refund_failed', refundKey: key, ...refund, raw: {} },
+        { eventId: 'evt_3', kind: 'refund_failed', refundKey: key, ...refund, raw: {} },
+      ]
+      for (const event of events) {
+        const provider = makeProvider({ provider: 'stripe', parseWebhook: vi.fn(async () => event) })
+        const response = await ingestWebhook(new Request('https://host/webhook', { method: 'POST', body: '{}' }), {
+          provider, dedupStore, ledger: asLedgerSeam(), db, dispatch: async ({ eventId }) => { seen.push(eventId) },
+        })
+        expect(response.status).toBe(200)
+      }
+      expect(seen).toEqual(['evt_1', 'evt_2'])
     })
   })
 

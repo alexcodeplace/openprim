@@ -514,6 +514,21 @@ describe('stripe adapter', () => {
     expect(classified).toMatchObject({ eventId: 'evt_refund_pending', kind: 'other' })
   })
 
+  it.each([
+    ['refund.failed', 'failed'], ['refund.updated', 'failed'], ['refund.updated', 'canceled'],
+  ])('classifies %s with the status %s as a refund that failed, under the key of the refund', async (type, status) => {
+    const { client, paymentIntents } = makeMockStripe()
+    paymentIntents.retrieve.mockResolvedValue({ id: 'pi_1', currency: 'usd', metadata: { chargeKey: 'ord-1' } })
+    const event = (over: object) => ({
+      id: 'evt_1', type, data: { object: { id: 're_1', amount: 500, currency: 'usd', payment_intent: 'pi_1', ...over } },
+    }) as unknown as Stripe.Event
+
+    const failed = event({ status })
+    const facts = { eventId: 'evt_1', refundKey: 'refund:ord-1:re_1', chargeKey: 'ord-1', providerChargeId: 'pi_1', providerRef: 're_1', amount: 500, currency: 'USD' }
+    await expect(classifyStripeEvent(failed, client)).resolves.toEqual({ ...facts, kind: 'refund_failed', raw: failed })
+    await expect(classifyStripeEvent(event({ status: 'succeeded' }), client)).resolves.toEqual({ ...facts, kind: 'refund' })
+  })
+
   it('lets paymentIntents.retrieve failures throw a non-WebhookVerificationError', async () => {
     const { client, paymentIntents, webhooks } = makeMockStripe()
     paymentIntents.retrieve.mockRejectedValue(new Error('network timeout'))
