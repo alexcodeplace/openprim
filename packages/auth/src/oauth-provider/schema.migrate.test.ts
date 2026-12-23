@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
 import { createPgliteClient } from '@openprim/db/pglite'
+import { pushSchema } from './migrate.js'
 import { oauthCodes, oauthProviderMigrationSql, oauthProviderSchema } from './schema.js'
 
 const LEGACY_OAUTH_CODES = sql`
@@ -17,6 +18,14 @@ const LEGACY_OAUTH_CODES = sql`
     used_at timestamptz
   )
 `
+
+it('pushSchema leaves a table alone that has the same name and is not ours', async () => {
+  const db = createPgliteClient({ schema: oauthProviderSchema })
+  await db.execute(sql`CREATE TABLE oauth_codes (id text PRIMARY KEY, code text)`)
+  await expect(pushSchema(db)).rejects.toMatchObject({ cause: { code: '42703' } })
+  const { rows } = await db.execute(sql`SELECT column_name FROM information_schema.columns WHERE table_name = 'oauth_codes' ORDER BY 1`)
+  expect(rows.map((row) => row.column_name)).toEqual(['code', 'id'])
+})
 
 describe('oauthProviderMigrationSql', () => {
   it('adds nullable authorization-principal columns idempotently for legacy codes', async () => {
