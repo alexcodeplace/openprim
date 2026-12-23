@@ -211,6 +211,14 @@ describe('deadlines over a real HTTP server (Node): the request deadline ends at
     expect(await failure(readBoundedText(response, { timeoutMs: 50 }))).toMatchObject({ code: 'deadline', retryable: true })
   })
 
+  it.each([undefined, 5_000])('one signal for the request and the read cancels a late body, with a read deadline of %s', async (timeoutMs) => {
+    const controller = new AbortController()
+    const response = await outboundFetch(origin + '/late', {}, { signal: controller.signal })
+    const reading = failure(readBoundedBytes(response, { signal: controller.signal, ...(timeoutMs ? { timeoutMs } : {}) }))
+    setTimeout(() => controller.abort(), 50)
+    expect(await reading).toMatchObject({ name: 'OutboundFetchError', code: 'canceled', retryable: false })
+  })
+
   it('a body read deadline longer than the late body reads it all', { timeout: 10_000 }, async () => {
     const response = await outboundFetch(origin + '/late', {}, { timeoutMs: 5_000 })
     expect(await readBoundedText(response, { timeoutMs: 5_000 })).toBe('first last')

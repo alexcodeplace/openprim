@@ -224,6 +224,10 @@ export async function readBoundedBytes(response: Response, options: BoundedReadO
       }
       chunks.push(value)
     }
+  } catch (error) {
+    // The same signal can also end the response itself, and then the stream's own error arrives first.
+    if (signal?.aborted && !isOutboundFetchError(error)) throw new OutboundFetchError('canceled', { cause: error })
+    throw error
   } finally {
     clearTimeout(timer)
     if (onAbort) signal?.removeEventListener('abort', onAbort)
