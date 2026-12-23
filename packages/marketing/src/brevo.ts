@@ -1,6 +1,6 @@
 import { askBrevo, brevoFetch, parseBrevoError, type BrevoApiCreds } from './brevo-api.js'
 import { startCheckedCampaign } from './brevo-campaign.js'
-import { deleteFinishedCampaignLists, readAll, type DeletedCampaignLists } from './brevo-lists.js'
+import { deleteFinishedCampaignLists, isKeptName, readAll, type DeletedCampaignLists } from './brevo-lists.js'
 import {
   MarketingProviderError,
   registerMarketingAdapter,
@@ -133,6 +133,7 @@ export function makeBrevoAdapter(creds: BrevoCreds): BrevoAdapter {
     },
 
     async createList(name: string): Promise<MarketingList> {
+      if (isKeptName(name)) throw new MarketingProviderError('brevo keeps this list name for the lists of campaigns', 'brevo')
       const response = await brevoFetch(creds, '/contacts/lists', {
         method: 'POST',
         body: JSON.stringify({ name, folderId: 1 }),

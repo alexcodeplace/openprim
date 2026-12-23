@@ -10,7 +10,8 @@ afterAll(async () => { await db.$client.close() })
 let now: Date
 beforeEach(async () => {
   now = new Date('2027-01-10T12:00:00Z')
-  await db.execute(sql`TRUNCATE metering_reservation, metering_counter, metering_usage_event CASCADE`)
+  await db.execute(sql`DROP TABLE metering_reservation, metering_counter, metering_usage_event`) // the last one refuses to be emptied
+  await pushSchema(db)
 })
 
 const period = { id: '2027-01', startsAt: new Date('2027-01-01T00:00:00Z'), endsAt: new Date('2027-02-01T00:00:00Z') }

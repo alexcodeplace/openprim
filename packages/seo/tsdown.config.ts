@@ -11,6 +11,7 @@ export default defineConfig(
       'src/canonical.ts',
       'src/hreflang.ts',
       'src/robots.ts',
+      'src/head.ts',
     ],
   }),
 )
