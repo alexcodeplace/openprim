@@ -138,7 +138,8 @@ Subscribe your webhook to `CHECKOUT.ORDER.APPROVED`, `CHECKOUT.PAYMENT-APPROVAL.
 For `/purchase`, charge with the `request` that `claimPurchaseCharge` returns. Save the purchase's ID with PayPal's order ID, in a
 table next to `paypal_orders`, so your webhook knows a purchase from a checkout. While the purchase is `committed` or `unknown`,
 call `captureOrder` from the return page, the webhook and your timer, and pass its result to this function. Pass `null` after an
-error that `isChargeFailedError` recognizes. `purchaseDeps` is what `preparePurchase` gets:
+error that `isChargeFailedError` recognizes. A PayPal payment is recorded as `unknown` until the money is there, never as
+`pending`. `purchaseDeps` is what `preparePurchase` gets:
 
 ```ts
 import type { PaypalCaptureResult } from '@openprim/billing/paypal'
@@ -152,6 +153,9 @@ const recordPurchase = (purchaseId: string, result: PaypalCaptureResult | null) 
   }
   if (purchase.state !== 'unknown') return purchase
   if (result?.kind === 'settled') {
+    if (result.refundedAmount) {
+      console.error(`Look at purchase ${purchaseId}: it's booked in full, but PayPal had sent back ${result.refundedAmount} of ${result.amount} ${result.currency} (in minor units)`)
+    }
     return recordPurchaseOutcome(tx, purchaseDeps, purchaseId, { kind: 'paid', evidence: {
       kind: 'provider', provider: 'paypal', providerRef: result.providerRef,
       amountMinor: BigInt(result.amount), currency: result.currency, settledAt: new Date(),

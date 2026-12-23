@@ -12,7 +12,7 @@ import type { TransactionalDatabase } from '@openprim/db'
 import { ledgerEntries } from '@openprim/ledger'
 import { paypalCheckout, paypalOrders, paypalPurchases } from './paypal-example.js'
 import { pushWebhookEventsTable, startPg } from './pg-harness.js'
-import { claimPurchaseCharge, preparePurchase, recordPurchaseRefundOutcome } from './purchase.js'
+import { claimPurchaseCharge, preparePurchase, purchaseSession, recordPurchaseOutcome, recordPurchaseRefundOutcome } from './purchase.js'
 import { attribution, BUYER, deps as purchaseDeps, makePurchaseFixture, type PurchaseFixtureDb, request as purchaseRequest, resetPurchaseFixture } from './purchase-fixture.test-support.js'
 import type { CheckoutDbSchema } from './schema.js'
 import { startCheckout } from './start.js'
@@ -430,6 +430,42 @@ describe('a purchase paid with PayPal', () => {
     await new Promise((resolve) => setTimeout(resolve, 5))
     expect(await record()).toEqual(first)
     expect(await db.select().from(ledgerEntries)).toHaveLength(1)
+  })
+
+  it('says how to record it when it is recorded as pending, and is paid after that', async () => {
+    const { id, server, request, record } = await open()
+    const pending = (providerRef: string) => db.transaction((tx) => recordPurchaseOutcome(tx, config, id, {
+      kind: 'pending', provider: 'paypal', providerRef, amountMinor: BigInt(request.amount), currency: request.currency,
+    }))
+    await expect(pending(request.providerRef)).rejects.toMatchObject({
+      code: 'PURCHASE_INVALID_INPUT', field: 'outcome.kind', message: expect.stringContaining("'unknown' until PayPal has the money"),
+    })
+    server.approve(request.providerRef)
+    expect((await record()).state).toBe('paid')
+  })
+
+  it('is paid with a reference that was saved before', async () => {
+    const { id, server, request, record } = await open()
+    const providerRef = `CAP${request.providerRef}`
+    await db.update(purchaseSession).set({ providerRef }).where(eq(purchaseSession.id, id))
+    await expect(db.transaction((tx) => recordPurchaseOutcome(tx, config, id, {
+      kind: 'pending', provider: 'paypal', providerRef, amountMinor: BigInt(request.amount), currency: request.currency,
+    }))).resolves.toMatchObject({ state: 'committed', providerRef })
+    server.approve(request.providerRef)
+    expect(await record()).toMatchObject({ state: 'paid', providerRef })
+  })
+
+  it('says so once when PayPal had sent part of the money back before it was recorded', async () => {
+    const { id, server, request, record } = await open()
+    server.approve(request.providerRef)
+    server.capture(server.orders.get(request.providerRef)!)
+    const { captures, refunds } = server.unit(request.providerRef).payments!
+    captures[0]!.status = 'PARTIALLY_REFUNDED'
+    refunds.push({ id: 'REF1', status: 'COMPLETED', amount: { currency_code: request.currency, value: '1.90' } })
+    expect((await record()).state).toBe('paid')
+    expect((await record()).state).toBe('paid')
+    expect(console.error).toHaveBeenCalledTimes(1)
+    expect(console.error).toHaveBeenCalledWith(expect.stringContaining(`Look at purchase ${id}: it's booked in full, but PayPal had sent back 190 of ${request.amount} USD`))
   })
 
   it('is cancelled when PayPal refuses for good, and says so when money comes after that', async () => {
