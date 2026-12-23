@@ -81,10 +81,16 @@ describe('outboundFetch (Node)', () => {
   ])('says that a request can not be sent, for good and without quoting it: %s', async (_name, url, init) => {
     // The runtime's own fetch: it refuses these before it opens a connection.
     const error = await failure(outboundFetch(url, init))
-    expect(error).toMatchObject({ code: 'invalid_request', retryable: false, message: 'outbound request has an invalid address or header' })
+    expect(error).toMatchObject({ code: 'invalid_request', retryable: false, message: 'outbound request is invalid' })
     expect((error as Error).cause).toBeUndefined()
     expect(inspect(error)).not.toContain('hidden-fixture')
     expect(isOutboundFetchError(error)).toBe(true)
+  })
+
+  it('a Request whose body was sent before the network failed is a network error', async () => {
+    const request = new Request('https://api.example.test/', { method: 'POST', body: 'sent' })
+    const error = await failure(outboundFetch(request, {}, { fetch: async (input) => { await (input as Request).text(); throw new TypeError('socket fixture') } }))
+    expect(error).toMatchObject({ code: 'network', retryable: true })
   })
 
   it('leaves the judgment to the transport: what it sends is not refused beforehand', async () => {

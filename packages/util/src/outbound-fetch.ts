@@ -43,7 +43,7 @@ const MESSAGES: Readonly<Record<OutboundFetchErrorCode, string>> = {
   deadline: 'outbound request deadline exceeded',
   canceled: 'outbound request canceled',
   too_large: 'outbound response exceeds its size limit',
-  invalid_request: 'outbound request has an invalid address or header',
+  invalid_request: 'outbound request is invalid',
 }
 
 const CODES = new Set<unknown>(Object.keys(MESSAGES))
@@ -106,17 +106,6 @@ function cancelBody(response: Response): void {
   void response.body?.cancel().catch(() => undefined)
 }
 
-/** Whether a runtime can send this request: an absolute address without a user or password in it, and headers it accepts. */
-function canBeSent(input: string | URL | Request, headers: RequestInit['headers']): boolean {
-  try {
-    const url = typeof input === 'string' || input instanceof URL ? new URL(input) : undefined
-    new Headers(headers)
-    return !url?.username && !url?.password
-  } catch {
-    return false
-  }
-}
-
 /**
  * Sends one request with `redirect: 'manual'`; resolves the response when it is not a redirect (any other status, the
  * caller judges it). Rejects with OutboundFetchError: `redirect` for a 3xx or opaque redirect (body cancelled, Location not
@@ -155,7 +144,8 @@ export async function outboundFetch(input: string | URL | Request, init: Outboun
     if (isOutboundFetchError(error)) throw error
     if (caller?.aborted) throw new OutboundFetchError('canceled', { cause: error })
     if (deadline?.signal.aborted) throw new OutboundFetchError('deadline', { cause: error })
-    if (!canBeSent(input, rest.headers)) throw new OutboundFetchError('invalid_request')
+    // The runtime refuses an address or a header here as it does in fetch. The body of a given Request may be used up by now.
+    try { new Request((input as Request).url ?? input, { headers: rest.headers }) } catch { throw new OutboundFetchError('invalid_request') }
     throw new OutboundFetchError('network', { cause: error })
   } finally {
     clearTimeout(timer)
