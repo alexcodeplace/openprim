@@ -200,9 +200,12 @@ const userId = await links.use(db, { purpose: 'reset', secret }) // null: used b
 if (userId) await engine.setPassword(userId, password)
 ```
 
-- **Answer the same whether the address exists or not,** or anybody can find out who has an account. Send the email after the answer, for
-  example with `ctx.waitUntil`, because the time it takes tells the same. Limit how often a link can be asked for, per address and per visitor.
+- **Answer the same whether the address exists or not,** or anybody can find out who has an account. Look the user up, make
+  the link and send the email after the answer, for example with `ctx.waitUntil`, because the time it takes tells the same. Limit how
+  often a link can be asked for, per address and per visitor.
 - A user has one link per purpose. A new one ends the one before.
+- A link knows the user and not the address it was sent to. To confirm an address, use the purpose `confirm:${email}` for `issue` and
+  `use`, and put the address in the link too. Then mark it as confirmed only if the user still has this address.
 - Pass a transaction instead of `db`, and the link counts as used only when your own change is saved. Make the engine for that transaction
   too, as below. An engine on `db` uses another connection, and the two can wait for each other forever.
 - The table keeps a hash and not the secret. `links.end(db, userId)` ends every link of a user. Call it in `endTokens`, so that a new
@@ -243,6 +246,9 @@ DELETE FROM otp_codes WHERE key = $1 AND code_hash = $2;
 
 This keeps the attempt limit exact when guesses arrive at the same moment, and lets a code work once. A new code comes
 with a full set of attempts, so supply `rateLimit` to bound how many codes an address can request.
+
+`verify` returns false for a wrong code, and throws for one that is too old or was tried too often. If only people with an account get
+codes, show visitors the same text for all three, or it tells who has one.
 
 ## Custom password hashing
 
@@ -303,8 +309,9 @@ await engine.setUserRoles(userId, ['editor'], { keepOne: 'admin' })
 await engine.disableUser(userId, { keepOne: 'admin' })
 ```
 
-- `createUser` throws `EmailTakenError` for an address that is taken. Don't show that on a page where anybody can sign up, or it tells who
-  has an account. Whoever has no password can't sign in with one until
+- `createUser` throws `EmailTakenError` for an address that is taken. Catch it with `isEmailTakenError` and tell your administrator.
+  `errorResponse` from `@openprim/util/errors` answers it with a 500, because on a page for everybody it would tell who has an
+  account. Whoever has no password can't sign in with one until
   `setPassword`.
 - `startSession` asks no questions, so call it only after you know who it is, for example after a link by email.
 - With `keepOne`, the last active user with that role keeps it: the call throws `LastOfRoleError`. This also holds when two

@@ -1,4 +1,5 @@
 import type { Querier } from '@openprim/db'
+import { createInTurn } from '@openprim/db/locking'
 import { sql } from 'drizzle-orm'
 import type { AffiliateSchema } from './schema.js'
 
@@ -173,6 +174,6 @@ const tables = () => [
 /** Creates the seven tables if they don't exist. With Drizzle Kit, export them and their enums from your schema file instead. */
 export async function pushSchema<S extends AffiliateSchema>(db: Querier<S>): Promise<void> {
   // Postgres has no CREATE TYPE IF NOT EXISTS.
-  for (const type of types()) await db.execute(sql`DO $$ BEGIN ${type}; EXCEPTION WHEN duplicate_object THEN NULL; END $$`)
-  for (const table of tables()) await db.execute(table)
+  for (const type of types()) await db.execute(createInTurn(sql`BEGIN ${type}; EXCEPTION WHEN duplicate_object THEN NULL; END`))
+  for (const table of tables()) await db.execute(createInTurn(table))
 }

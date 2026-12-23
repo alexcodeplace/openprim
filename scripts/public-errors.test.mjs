@@ -25,7 +25,7 @@ const INSIDE = [
   ['tax', ['TaxPricingError', 'InvalidVatRateError', 'InvalidVatDateError', 'NoRateForDateError', 'InvalidAmountError']],
   ['tenancy', ['ScopeViolationError']],
   ['uploads', ['PresignHeaderError']],
-  ['util', ['ConfigError', 'InvalidInstantError', 'InvalidTimeZoneError', 'CacheHeaderError', 'IdempotencyValidationError', 'PreloadError', 'RelativeUrlError', 'HtmlTemplateContextError']],
+  ['util', ['BudgetExceededError', 'ConfigError', 'InvalidInstantError', 'InvalidTimeZoneError', 'CacheHeaderError', 'IdempotencyValidationError', 'PreloadError', 'RelativeUrlError', 'HtmlTemplateContextError']],
   // Something broke inside, such as a table, a stored value or the database.
   ['affiliate', ['PayoutLedgerMismatchError', 'PayoutFundingMigrationError', 'ReferralSettingsNotFoundError']],
   ['auth', ['ApiKeyLastUsedAtUpdateError', 'PasswordHasherError', 'EngineMismatchError']],
@@ -65,6 +65,10 @@ const INSIDE = [
   ['auth', ['InvalidOAuthClientNameError', 'InvalidOAuthRedirectUrisError', 'InvalidOAuthScopesError', 'OAuthClientNotFoundError', 'OAuthRedirectUriMismatchError', 'InvalidOAuthScopeError', 'UnsupportedCodeChallengeMethodError', 'InvalidOAuthCodeChallengeError', 'OAuthCodeNotFoundError', 'OAuthCodeAlreadyUsedError', 'OAuthCodeExpiredError', 'OAuthCodePrincipalMissingError', 'OAuthCodeClientMismatchError', 'InvalidOAuthCodeVerifierError', 'MissingOAuthClientSecretError', 'InvalidOAuthClientSecretError']],
   // Whoever is held back would learn why.
   ['affiliate', ['FraudHoldError', 'FraudContextError']],
+  // It would tell strangers who has an account.
+  ['auth', ['EmailTakenError']],
+  // Caught in the file that throws it.
+  ['commerce-checkout', ['CartTaken']],
   // Only a base. The classes on top of it say what happened.
   ['auth', ['AuthError', 'OtpError']],
   ['mail', ['MailError']],

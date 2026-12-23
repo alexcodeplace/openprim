@@ -21,7 +21,6 @@ export interface BudgetRefusal {
 
 /** A use that would pass its limit. Its action has not started, and nothing was counted. */
 export class BudgetExceededError extends Error {
-  get publicError() { return { code: 'BUDGET_EXCEEDED', status: 429 } }
   override readonly name = 'BudgetExceededError'
   readonly code = 'BUDGET_EXCEEDED'
   readonly resource: string

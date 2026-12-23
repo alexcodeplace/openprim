@@ -1,4 +1,5 @@
 import type { Querier } from '@openprim/db'
+import { createInTurn } from '@openprim/db/locking'
 import { sql } from 'drizzle-orm'
 import type { BillingSchema } from './schema.js'
 
@@ -19,13 +20,13 @@ export class BillingMigrateError extends Error {
  * instead.
  */
 export async function pushSchema<S extends BillingSchema>(db: Querier<S>): Promise<void> {
-  await db.execute(sql`CREATE TABLE IF NOT EXISTS webhook_events (
+  await db.execute(createInTurn(sql`CREATE TABLE IF NOT EXISTS webhook_events (
     event_id text PRIMARY KEY,
     claimed_at timestamptz,
     claim_token text,
     processed_at timestamptz
-  )`)
-  await db.execute(sql`CREATE TABLE IF NOT EXISTS charge_intents (
+  )`))
+  await db.execute(createInTurn(sql`CREATE TABLE IF NOT EXISTS charge_intents (
     charge_key text PRIMARY KEY,
     amount bigint NOT NULL,
     currency text NOT NULL,
@@ -33,14 +34,14 @@ export async function pushSchema<S extends BillingSchema>(db: Querier<S>): Promi
     provider_ref text,
     claimed_at timestamptz NOT NULL,
     checked_at timestamptz
-  )`)
+  )`))
   try {
     // One statement, so that a table that doesn't fit stays as it was. It saves what the stores save, and takes it back.
     await db.execute(sql`DO $$ BEGIN
       ALTER TABLE charge_intents ADD COLUMN IF NOT EXISTS provider_ref text, ADD COLUMN IF NOT EXISTS checked_at timestamptz;
       BEGIN
-        INSERT INTO webhook_events (event_id, claimed_at, claim_token) VALUES ('openprim check', now(), 'check')
-          ON CONFLICT (event_id) DO UPDATE SET claimed_at = now(), claim_token = 'check';
+        INSERT INTO webhook_events (event_id, claimed_at, claim_token) VALUES ('openprim check', now(), '00000000-0000-4000-8000-000000000000')
+          ON CONFLICT (event_id) DO UPDATE SET claimed_at = now(), claim_token = '00000000-0000-4000-8000-000000000000';
         UPDATE webhook_events SET claimed_at = NULL, processed_at = now() WHERE event_id = 'openprim check';
         INSERT INTO charge_intents (charge_key, amount, currency, status, claimed_at) VALUES ('openprim check', 1, 'EUR', 'pending', now())
           ON CONFLICT (charge_key) DO NOTHING;
@@ -53,5 +54,5 @@ export async function pushSchema<S extends BillingSchema>(db: Querier<S>): Promi
   } catch (error) {
     throw new BillingMigrateError(error)
   }
-  await db.execute(sql`CREATE INDEX IF NOT EXISTS charge_intents_open_idx ON charge_intents (claimed_at) WHERE status NOT IN ('settled', 'failed')`)
+  await db.execute(createInTurn(sql`CREATE INDEX IF NOT EXISTS charge_intents_open_idx ON charge_intents (claimed_at) WHERE status NOT IN ('settled', 'failed')`))
 }

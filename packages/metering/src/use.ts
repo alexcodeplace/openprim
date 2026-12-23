@@ -4,7 +4,10 @@ import {
   IdempotencyConflictError,
   isIdempotencyConflictError,
   isMeteringError,
+  isMeteringValidationError,
   isQuotaExhaustedError,
+  isReservationConflictError,
+  isReservationExpiredError,
   MeteringStorageError,
   MeteringValidationError,
   ReservationConflictError,
@@ -39,15 +42,29 @@ export async function use<S extends Schema = Record<string, never>>(
     const result = await work()
     used = typeof result === 'bigint' ? result : units
   } catch (error) {
-    // Best effort: without it the units are free again after `maxMs`.
+    // Best effort: without it the units stay held until the next try after `maxMs`, or until `expireStale`.
     await release(deps, held.id).catch(() => {})
     throw error
   }
   try {
-    return await commit(deps, held.id, used)
+    return await count(deps, held.id, units, used)
   } catch (error) {
-    // The work took more than the plan has left. It's done all the same, so at least what was held counts.
-    if (isQuotaExhaustedError(error)) await commit(deps, held.id, units)
+    if (!isReservationExpiredError(error) && !isReservationConflictError(error)) throw error
+    // The work outlived its hold. It's done all the same, so it counts, unless another try has counted it or is running now.
+    const end = deps.clock?.() ?? new Date()
+    const again = await hold(deps, { ...request, expiresAt: new Date(end.getTime() + maxMs) }, end)
+    if (again.status === 'committed') throw error
+    return await count(deps, again.id, units, used)
+  }
+}
+
+/** Work that is done always counts: up to the limit when it took more than the plan has left, and as what was held when its number is invalid. */
+async function count<S extends Schema>(deps: UseDeps<S>, id: string, units: bigint, used: bigint): Promise<CommitResult> {
+  try {
+    return await commit(deps, id, used)
+  } catch (error) {
+    if (isQuotaExhaustedError(error)) await count(deps, id, units, units + (error.capacityRemaining ?? 0n))
+    else if (isMeteringValidationError(error) && used !== units) await count(deps, id, units, units)
     throw error
   }
 }

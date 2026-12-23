@@ -485,10 +485,10 @@
           "name": "reconcile"
         },
         {
-          "name": "testing"
+          "name": "stripe"
         },
         {
-          "name": "stripe"
+          "name": "testing"
         },
         {
           "name": "webhook"
@@ -974,10 +974,10 @@
           "name": "antispam"
         },
         {
-          "name": "store"
+          "name": "receive"
         },
         {
-          "name": "receive"
+          "name": "store"
         }
       ]
     },

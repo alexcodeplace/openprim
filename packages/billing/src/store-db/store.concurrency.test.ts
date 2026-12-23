@@ -2,7 +2,7 @@ import { appendEntry, ledgerEntries } from '@openprim/ledger'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { ingestWebhook, settleCharge, type LedgerSeam, type PaymentProvider, type ProviderEvent } from '../index.js'
 import { startPg } from '../pg-harness.js'
-import { dbIntents, dbWebhookEvents, reconcileOpenCharges } from './index.js'
+import { dbIntents, dbWebhookEvents, pushSchema, reconcileOpenCharges } from './index.js'
 
 let pg: Awaited<ReturnType<typeof startPg>>
 beforeAll(async () => { pg = await startPg() }, 120_000)
@@ -12,6 +12,15 @@ beforeEach(async () => { await pg.pool.query('TRUNCATE webhook_events, charge_in
 const ledger: LedgerSeam = { appendEntry: appendEntry as LedgerSeam['appendEntry'] }
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 const booked = async () => (await pg.db.select({ key: ledgerEntries.idempotencyKey, delta: ledgerEntries.delta }).from(ledgerEntries))
+
+it('creates its tables when ten servers start at the same moment', async () => {
+  for (let round = 0; round < 5; round++) {
+    await pg.pool.query('DROP TABLE webhook_events, charge_intents')
+    await Promise.all(Array.from({ length: 10 }, () => pushSchema(pg.db)))
+  }
+  expect(await dbWebhookEvents(pg.db).claim('evt_1', 'a')).toBe('won')
+  expect(await dbIntents(pg.db).claimIntent('order-1', { amount: 1250, currency: 'EUR' })).toBe('won')
+})
 
 describe('one webhook event that is delivered many times at once', () => {
   const event: ProviderEvent = { eventId: 'evt_1', kind: 'settlement', chargeKey: 'order-1', providerRef: 'pi_1', amount: 1250, currency: 'EUR' }

@@ -1,7 +1,9 @@
 import type { Schema } from '@openprim/db'
 import { ChargeIntentPendingError } from './errors.js'
 import { money, plainAmount } from './holds.js'
-import { type ChargeRequest, confirmSettlement, type IntentStore, type LedgerDbBag, type ProviderEvent } from './index.js'
+import {
+  type ChargeRequest, confirmSettlement, type IntentStore, type LedgerDbBag, type OpenIntent, type ProviderEvent, type SettledIntent,
+} from './index.js'
 
 /** Which saving you mean. Keep it when you start one. */
 export type SaveRef = { saveKey: string; providerRef: string; customerRef: string }
@@ -24,8 +26,8 @@ export type Saving =
 /** Amounts are in the smallest unit: 5000n is 50.00 EUR. */
 export type SavedChargeRequest = Omit<ChargeRequest, 'amount'> & { amount: bigint } & SavedMethodRef
 
-/** Which charge you mean. Save `providerRef` when you start it. */
-export type SavedChargeRef = { chargeKey: string; providerRef: string; amount: bigint; currency: string }
+/** Which charge you mean. Save `providerRef` when you start it. When you pass `methodRef` too, `charge` takes nothing from another method. */
+export type SavedChargeRef = { chargeKey: string; providerRef: string; amount: bigint; currency: string; methodRef?: string | undefined }
 
 export type SavedCharge =
   /** Nothing was taken so far. Call `charge`. */
@@ -39,7 +41,7 @@ export type SavedCharge =
   | { kind: 'pending'; amount?: bigint }
   /** You have the money. Save it with your order. `captureRef` is the `providerChargeId` for a refund. */
   | { kind: 'captured'; captureRef: string; amount: bigint; currency: string }
-  /** Nothing was taken. `code` is the provider's reason. Use a new `chargeKey` for the next try. */
+  /** Nothing was taken. `code` is the provider's reason, or `closed` for a charge that you closed. Use a new `chargeKey` for the next try. */
   | { kind: 'declined'; code: string }
 
 export interface SavedProvider {
@@ -117,8 +119,11 @@ export function isSavingNotAllowedError(error: unknown): error is SavingNotAllow
   return (error as { code?: unknown } | null | undefined)?.code === 'SAVING_NOT_ALLOWED'
 }
 
+/** `approved` when the buyer has just agreed to this charge, maybe with another method. */
+type SavedState = { methodRef: string; approved?: boolean }
+
 /** What a provider can do. `state` is what it needs from its own reading. */
-export type SavedCalls<State extends { methodRef: string }> = Omit<SavedProvider, 'checkCharge' | 'charge' | 'removeMethod'> & {
+export type SavedCalls<State extends SavedState> = Omit<SavedProvider, 'checkCharge' | 'charge' | 'removeMethod'> & {
   read(ref: SavedChargeRef): Promise<{ charge: SavedCharge; state: State }>
   take(ref: SavedChargeRef, state: State): Promise<SavedCharge>
   /** Null when no customer has it. */
@@ -127,8 +132,11 @@ export type SavedCalls<State extends { methodRef: string }> = Omit<SavedProvider
 }
 
 /** The rules that are the same for every provider. */
-export function savedProvider<State extends { methodRef: string }>({ read, take, findMethod, remove, ...calls }: SavedCalls<State>): SavedProvider {
-  const belongs = async ({ customerRef, methodRef }: SavedMethodRef) => (await findMethod(methodRef))?.customerRef === customerRef
+export function savedProvider<State extends SavedState>({ read, take, findMethod, remove, ...calls }: SavedCalls<State>): SavedProvider {
+  const belongs = async ({ customerRef, methodRef }: SavedMethodRef) => {
+    const found = await findMethod(methodRef)
+    return found !== null && found.customerRef === customerRef
+  }
   return {
     ...calls,
     async startCharge(request) {
@@ -140,6 +148,9 @@ export function savedProvider<State extends { methodRef: string }>({ read, take,
     async charge(ref) {
       const { charge, state } = await read(ref)
       if (charge.kind !== 'started') return charge
+      if (!state.approved && ref.methodRef !== undefined && ref.methodRef !== state.methodRef) {
+        throw new SavedConflictError({ key: ref.chargeKey, asked: ref.methodRef, found: state.methodRef })
+      }
       return take(ref, state).catch(async (error: unknown) => {
         // Another call may have been faster, or an answer got lost. So after an error, see what happened.
         const { charge: now } = await read(ref).catch(() => { throw error })
@@ -148,7 +159,11 @@ export function savedProvider<State extends { methodRef: string }>({ read, take,
       })
     },
     async removeMethod(method) {
-      if (await belongs(method)) await remove(method.methodRef)
+      if (!await belongs(method)) return
+      await remove(method.methodRef).catch(async (error: unknown) => {
+        // Another call may have been faster, or the answer got lost.
+        if (await belongs(method)) throw error
+      })
     },
   }
 }
@@ -164,36 +179,47 @@ export type SettleSavedChargeDeps<S extends Schema = Schema> = LedgerDbBag<S> & 
 /**
  * Charges a saved payment method and books the payment, in one call. Your intent store keeps the charge between the steps, so call it
  * again after a crash, for a webhook event and as long as it's `pending`: the money is taken once and booked once. `settled` means
- * that an earlier call booked it.
+ * that an earlier call booked it. For a charge that you closed it takes nothing, but books what a buyer has paid since.
  */
 export async function settleSavedCharge<S extends Schema>(
   request: SavedChargeRequest,
-  { saved, ledger, db, intentStore }: SettleSavedChargeDeps<S>,
+  { saved, ledger, db, intentStore, onProblem }: SettleSavedChargeDeps<S>,
 ): Promise<SavedCharge | { kind: 'settled' }> {
-  const { chargeKey, amount, currency } = request
-  const claim = await intentStore.claimIntent(chargeKey, { amount: plainAmount(amount, 'a charge'), currency })
-  // The store says what was charged under this key. Another amount or currency is another charge.
-  const same = (found: { amount: number | bigint | string; currency: string }) => assertSameCharge({ chargeKey, amount, currency }, BigInt(found.amount), found.currency)
-  if (claim !== 'won' && claim !== 'pending') {
-    if (claim !== 'settled') same(claim)
-    return { kind: 'settled' }
-  }
-  let providerRef: string | undefined
-  if (claim === 'pending') {
+  const { chargeKey, amount, currency, methodRef } = request
+  const asked = { amount: plainAmount(amount, 'a charge'), currency }
+  const look = async (): Promise<'won' | 'settled' | SettledIntent | OpenIntent> => {
+    const claim = await intentStore.claimIntent(chargeKey, asked)
+    if (claim !== 'pending' && !(typeof claim === 'object' && claim.status === 'pending' && claim.providerRef === undefined)) return claim
+    // This store doesn't tell more than that, so the rest is in its list.
     const open = (await intentStore.listUnsettledIntents(0)).find((intent) => intent.chargeKey === chargeKey)
-    // Another call has settled it at this moment.
+    // Another call has settled it at this moment, or somebody closed it.
     if (!open) throw new ChargeIntentPendingError(chargeKey)
-    same(open)
-    providerRef = open.providerRef
+    return { ...open, status: 'pending' }
   }
-  if (!providerRef) {
-    ;({ providerRef } = await saved.startCharge(request))
-    // Only a charge that is in the store takes money.
-    await intentStore.recordProviderRef(chargeKey, providerRef)
+  // The store says what was charged under this key. Another amount or currency is another charge.
+  const same = (found: SettledIntent | OpenIntent) => assertSameCharge({ chargeKey, amount, currency }, BigInt(found.amount), found.currency)
+
+  let found = await look()
+  let started: string | undefined
+  if (found === 'won' || (typeof found === 'object' && found.status === 'pending' && !found.providerRef)) {
+    if (found !== 'won') same(found)
+    started = (await saved.startCharge(request)).providerRef
+    // Only a charge that is in the store takes money. Another call may have saved one first, so ask which one it is.
+    await intentStore.recordProviderRef(chargeKey, started)
+    found = await look()
   }
-  const charge = await saved.charge({ chargeKey, providerRef, amount, currency })
+  if (found === 'settled') return { kind: 'settled' }
+  if (found !== 'won') same(found)
+  if (found !== 'won' && found.status === 'settled') return { kind: 'settled' }
+
+  const closed = found !== 'won' && found.status === 'failed'
+  const providerRef = (found === 'won' ? undefined : found.providerRef) ?? started
+  if (!providerRef) return { kind: 'declined', code: 'closed' }
+  const ref = { chargeKey, providerRef, amount, currency, methodRef }
+  const charge = await (closed ? saved.checkCharge(ref) : saved.charge(ref))
+  if (closed && (charge.kind === 'started' || charge.kind === 'waiting')) return { kind: 'declined', code: 'closed' }
   if (charge.kind === 'captured') {
-    await confirmSettlement(chargeKey, { amount: Number(charge.amount), currency: charge.currency, providerRef: charge.captureRef }, { ledger, db })
+    await confirmSettlement(chargeKey, { amount: Number(charge.amount), currency: charge.currency, providerRef: charge.captureRef }, { ledger, db, onProblem })
     await intentStore.markIntentSettled(chargeKey)
   }
   return charge

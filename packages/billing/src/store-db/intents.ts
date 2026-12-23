@@ -5,7 +5,7 @@ import { before, now } from './clock.js'
 import type { StoreDatabase } from './database.js'
 import { chargeIntents, type BillingSchema } from './schema.js'
 
-const { chargeKey: key, status, claimedAt, checkedAt } = chargeIntents
+const { chargeKey: key, status, providerRef, claimedAt, checkedAt } = chargeIntents
 const isOpen = sql`${status} NOT IN ('settled', 'failed')`
 /** The ones that nobody looked at come first, the newest before the others. So a charge that just crashed never waits for old ones. */
 const inTurn = [sql`${checkedAt} NULLS FIRST`, desc(claimedAt)]
@@ -22,7 +22,7 @@ export type DbIntentStore = IntentStore & {
 
 /** Saves each charge for `settleCharge` before the provider hears of it, so that a crash neither loses nor repeats one. */
 export function dbIntents<S extends BillingSchema>(db: StoreDatabase<S>): DbIntentStore {
-  const update = async (chargeKey: string, set: { providerRef: string } | { status: 'settled' | SQL }) => {
+  const update = async (chargeKey: string, set: { providerRef: SQL } | { status: 'settled' | SQL }) => {
     const found = await db.update(chargeIntents).set(set).where(eq(key, chargeKey)).returning({ key })
     if (found.length === 0) throw new InvalidRequestError(`No charge was saved under ${chargeKey}`, { field: 'chargeKey' })
   }
@@ -36,12 +36,14 @@ export function dbIntents<S extends BillingSchema>(db: StoreDatabase<S>): DbInte
         .returning({ key })
       if (won.length > 0) return 'won'
       const [intent] = await db.select().from(chargeIntents).where(eq(key, chargeKey))
-      // settleCharge charges on every answer it doesn't know, and your table may have a status that isn't ours.
-      if (intent?.status !== 'settled') return 'pending'
-      // With what was paid, settleCharge notices a request for another amount.
-      return { status: 'settled', amount: intent.amount, currency: intent.currency, providerRef: intent.providerRef }
+      if (!intent) return 'pending'
+      // Your table may have a status that isn't ours. Such a charge is open.
+      const known = intent.status === 'settled' || intent.status === 'failed' ? intent.status : 'pending'
+      // With what was asked for, settleCharge and settleSavedCharge notice a request for another amount.
+      return { status: known, amount: intent.amount, currency: intent.currency, providerRef: intent.providerRef }
     },
-    recordProviderRef: (chargeKey, providerRef) => update(chargeKey, { providerRef }),
+    // Two calls can start a charge each when the provider has forgotten the key. The first one counts.
+    recordProviderRef: (chargeKey, ref) => update(chargeKey, { providerRef: sql`coalesce(${providerRef}, ${ref})` }),
     markIntentSettled: (chargeKey) => update(chargeKey, { status: 'settled' }),
     markIntentFailed: (chargeKey) => update(chargeKey, { status: sql`CASE WHEN ${status} = 'settled' THEN 'settled' ELSE 'failed' END` }),
     async listUnsettledIntents(olderThanMs, { limit = 1000 } = {}) {
@@ -82,7 +84,14 @@ export async function reconcileOpenCharges<S extends BillingSchema>(
     try {
       const outcome = await resolveChargeOutcome(charge)
       if (outcome === 'failed') await intentStore.markIntentFailed(charge.chargeKey)
-      else await reconcileCharge(charge.chargeKey, { intentStore, ledger, db, resolveChargeOutcome: async () => outcome })
+      else {
+        if (outcome?.settled) {
+          // What was paid, and not what was asked for. `settleCharge` repeats it, and notices a request for another amount.
+          const { amount, currency, providerRef } = outcome
+          await db.update(chargeIntents).set({ amount, currency, providerRef }).where(eq(key, charge.chargeKey))
+        }
+        await reconcileCharge(charge.chargeKey, { intentStore, ledger, db, resolveChargeOutcome: async () => outcome })
+      }
     } catch (error) {
       await onError(error, charge)
     }
