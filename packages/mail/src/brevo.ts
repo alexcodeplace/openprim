@@ -37,7 +37,7 @@ export function makeBrevoAdapter<M extends MailMessage = PlainMailMessage>({
 }: BrevoAdapterConfig<M>): MailAdapter<M> {
   return {
     async send(msg: M): Promise<MailResult> {
-      const tags = pairs(msg.tags).map(([name, value]) => `${name}:${value}`)
+      const tags = pairs(msg.tags, 'tags').map(([name, value]) => `${name}:${value}`)
       const key = msg.idempotencyKey && await brevoKey(msg.idempotencyKey)
       const body = {
         sender: parserFor('from')(msg.from),

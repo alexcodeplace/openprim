@@ -147,9 +147,6 @@ export function validateMessage(msg: MailMessage): void {
       throw new MailValidationError('invalid headers', 'headers')
     }
   }
-  if (Object.values<string | null>(msg.tags ?? {}).includes(null)) {
-    throw new MailValidationError('invalid tags', 'tags')
-  }
 
   validateAddressField(msg.from, 'from')
   validateAddressField(msg.to, 'to')

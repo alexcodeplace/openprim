@@ -32,7 +32,7 @@ function toResendPayload(msg: MailMessage) {
     headers: msg.headers,
     reply_to: msg.replyTo,
     tags: msg.tags
-      ? pairs(msg.tags).map(([name, value]) => ({ name, value }))
+      ? pairs(msg.tags, 'tags').map(([name, value]) => ({ name, value }))
       : undefined,
   }
 
