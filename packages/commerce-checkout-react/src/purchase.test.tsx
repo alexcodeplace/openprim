@@ -266,6 +266,18 @@ describe('headless purchase provider', () => {
     expect(second.result.current.error?.code).toBe('PURCHASE_BINDING_INVALID_WIRE')
   })
 
+  it('takes a purchase with or without splits, also when the server changes that', async () => {
+    const seed = response('paid'), without = response('paid')
+    without.purchase.order.splits = []
+    expect(revivePurchaseView(wire(without.purchase)).order.splits).toEqual([])
+    const wrong = purchase(); wrong.order.splits[0]!.amount = 1n
+    expect(() => revivePurchaseView(wire(wrong))).toThrow(PurchaseBindingError)
+    const api = client(); api.read = vi.fn().mockResolvedValue(wire(without))
+    const { result } = renderHook(() => usePurchase(), { wrapper: wrapper(api, seed) })
+    await act(async () => { expect(await result.current.refresh()).not.toBeNull() })
+    expect(result.current.error).toBeNull()
+  })
+
   it('preserves original values when the server returns the same lines and splits in a different order', async () => {
     const seed = response('paid')
     seed.purchase.lines.push({ ...seed.purchase.lines[0]!, orderLineId: OTHER, variantId: PRODUCT })
