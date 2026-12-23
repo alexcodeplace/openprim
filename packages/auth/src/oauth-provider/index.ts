@@ -293,6 +293,10 @@ export async function authorize<S extends Record<string, unknown>>(
   return { code }
 }
 
+/**
+ * Trades a code for an access token. A code works once: redeemed again, it throws `OAuthCodeAlreadyUsedError` and deletes
+ * the token it gave from `oauthTokens`. Pass the database itself, because a transaction around this call would undo that.
+ */
 export async function exchangeToken<S extends Record<string, unknown>>(
   db: TransactionalDatabase<S>,
   input: ExchangeTokenInput,
@@ -327,12 +331,9 @@ export async function exchangeToken<S extends Record<string, unknown>>(
   if (row.redirectUri !== input.redirectUri) {
     throw new OAuthRedirectUriMismatchError(input.redirectUri)
   }
-  if (row.usedAt) {
-    throw new OAuthCodeAlreadyUsedError()
-  }
 
   const now = new Date()
-  if (row.expiresAt.getTime() <= now.getTime()) {
+  if (!row.usedAt && row.expiresAt.getTime() <= now.getTime()) {
     throw new OAuthCodeExpiredError()
   }
   if (row.codeChallengeMethod !== 'S256') {
@@ -357,16 +358,22 @@ export async function exchangeToken<S extends Record<string, unknown>>(
     }
   }
 
-  return db.transaction(async (tx) => {
+  // RFC 6749, section 4.1.2: a code that is redeemed again ends the tokens it gave. Only after the checks above, so that
+  // the code alone is not enough for it.
+  const refuseUsedCode = async (): Promise<never> => {
+    await db.delete(oauthTokens).where(eq(oauthTokens.codeId, row.id))
+    throw new OAuthCodeAlreadyUsedError()
+  }
+  if (row.usedAt) return refuseUsedCode()
+
+  const issued = await db.transaction(async (tx) => {
     const used = await tx
       .update(oauthCodes)
       .set({ usedAt: now })
       .where(and(eq(oauthCodes.id, row.id), isNull(oauthCodes.usedAt)))
       .returning({ id: oauthCodes.id })
 
-    if (used.length === 0) {
-      throw new OAuthCodeAlreadyUsedError()
-    }
+    if (used.length === 0) return null
 
     return issueAccessToken(tx, {
       clientId: row.clientId,
@@ -376,6 +383,8 @@ export async function exchangeToken<S extends Record<string, unknown>>(
       authorizationPrincipal,
     })
   })
+  // Outside the transaction, because the error would undo the delete inside it.
+  return issued ?? refuseUsedCode()
 }
 
 export {

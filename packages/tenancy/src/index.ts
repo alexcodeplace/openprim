@@ -136,6 +136,29 @@ export class NotAMemberError extends TenancyError {
   }
 }
 
+/** This user is in the team already. Change the role with `setMemberRole`. */
+export class AlreadyMemberError extends TenancyError {
+  override readonly name = 'AlreadyMemberError'
+  constructor(
+    message: string,
+    readonly tenantId: string,
+    readonly userId: string,
+  ) {
+    super(message)
+  }
+}
+
+/** Another team has this slug. */
+export class SlugTakenError extends TenancyError {
+  override readonly name = 'SlugTakenError'
+  constructor(
+    message: string,
+    readonly slug: string,
+  ) {
+    super(message)
+  }
+}
+
 export class MembershipFrozenError extends TenancyError {
   override readonly name = 'MembershipFrozenError'
   constructor(
@@ -157,11 +180,16 @@ export class ScopeViolationError extends TenancyError {
   }
 }
 
+/** What each role may do: `{ editor: ['projects:read', 'projects:write'] }`. */
+export type RoleMap = Record<string, readonly string[]>
+
 export type TenancyDeps<S extends Record<string, unknown> = Record<string, never>> = {
   store: TenancyStore
-  rbac: RbacAdapter
   isolation?: IsolationAdapter<S>
-}
+} & (
+  | { roles: RoleMap | RbacAdapter; rbac?: never }
+  | { rbac: RbacAdapter; roles?: never }
+)
 
 export type Tenancy<S extends Record<string, unknown> = Record<string, never>> = {
   scopeQuerier?(q: Querier<S>, tenantId: string): ScopedQuerier<S>
@@ -275,10 +303,18 @@ async function resolveCapabilitiesClosed(
   })
 }
 
+function rolesOf(roles: RoleMap | RbacAdapter): RbacAdapter {
+  if (typeof roles.resolveCapabilities === 'function') return roles as RbacAdapter
+  const map = roles as RoleMap
+  // Only the roles in the map: every object also has a `constructor`.
+  return { resolveCapabilities: async ({ roleKey }) => Object.hasOwn(map, roleKey) ? [...map[roleKey]!] : [] }
+}
+
 export function createTenancy<S extends Record<string, unknown> = Record<string, never>>(
   deps: TenancyDeps<S>,
 ): Tenancy<S> {
-  const { store, isolation, rbac } = deps
+  const { store, isolation } = deps
+  const rbac = rolesOf(deps.roles ?? deps.rbac)
 
   return {
     ...(isolation

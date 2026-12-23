@@ -20,11 +20,13 @@ export type MailMessage = {
   /**
    * Provider-side dedup key — forwarded to the provider's native idempotency
    * mechanism where one exists (resend → Idempotency-Key header; brevo →
-   * Idempotency-Key header). Postmark and SES have NO API-level idempotency, so
-   * this field is dropped for those adapters (documented in each).
+   * idempotencyKey among the headers in the body, as a UUID made from yours,
+   * which it remembers for 30 minutes).
+   * Postmark, SES and SendGrid have NO API-level idempotency, so this one field
+   * is dropped for those adapters (documented in each).
    *
    * FOOTGUN: combined with `retry` (CreateMailOpts), a retry against a
-   * non-supporting provider (postmark/ses) can double-send. For those, dedup the
+   * non-supporting provider (postmark/ses/sendgrid) can double-send. For those, dedup the
    * send-job one layer up via jobs' IdempotencyStore at dispatch — mail does not
    * own cross-provider exactly-once.
    */
@@ -54,6 +56,11 @@ export type AttachmentSupport<Provider extends string, M extends MailMessage = M
 export type MailResult = {
   id: string
   provider: string
+  /**
+   * Brevo has had this idempotencyKey in the last 30 minutes, so it sent nothing now. That says nothing about the first try:
+   * the email may have gone out or not. `id` is the key as Brevo got it.
+   */
+  duplicate?: true
 }
 
 export type MailAdapter<M extends MailMessage = MailMessage> = {
@@ -80,7 +87,10 @@ export class MailProviderError extends MailError {
     message: string,
     readonly provider: string,
     readonly retryable = false,
+    /** The provider's own words are in here. They can quote an address, so log `message` and not the whole error. */
     readonly cause?: unknown,
+    /** The status of the provider's answer. Without one there was no answer, or none that says what became of the email. */
+    readonly status?: number,
   ) {
     super(message)
   }
@@ -110,11 +120,12 @@ function validateAddressField(
 ): void {
   if (value === undefined) return
   const list = Array.isArray(value) ? value : [value]
-  for (const entry of list) {
+  list.forEach((entry, place) => {
     if (!isValidAddress(entry)) {
-      throw new MailValidationError(`invalid ${field} address: ${entry}`, field)
+      // The place and not the address: errors end up in logs and answers.
+      throw new MailValidationError(`invalid address in ${field}${Array.isArray(value) ? `[${place}]` : ''}`, field)
     }
-  }
+  })
 }
 
 /** Trust-boundary floor — malformed addresses never reach an adapter. */
@@ -131,9 +142,11 @@ export function validateMessage(msg: MailMessage): void {
   if (LINE_BREAK.test(msg.subject)) {
     throw new MailValidationError('subject has a line break', 'subject')
   }
-  for (const [name, value] of Object.entries(msg.headers ?? {})) {
-    if (!/^[!-9;-~]+$/.test(name) || LINE_BREAK.test(value)) {
-      throw new MailValidationError('invalid headers', 'headers')
+  for (const field of ['headers', 'tags'] as const) {
+    for (const [name, value] of Object.entries(msg[field] ?? {})) {
+      if (value === null || (field === 'headers' && (!/^[!-9;-~]+$/.test(name) || LINE_BREAK.test(value)))) {
+        throw new MailValidationError(`invalid ${field}`, field)
+      }
     }
   }
 

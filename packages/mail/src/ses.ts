@@ -6,12 +6,14 @@ import {
 import { refuseFiles } from './files.js'
 import {
   MailProviderError,
+  MailValidationError,
   type AttachmentSupport,
   type MailAdapter,
   type MailMessage,
   type MailResult,
   type PlainMailMessage,
 } from './index.js'
+import { pairs } from './pairs.js'
 
 export type SesAdapterConfig<M extends MailMessage = PlainMailMessage> = {
   region: string
@@ -30,10 +32,25 @@ function toList(value: string | string[] | undefined): string[] | undefined {
   return Array.isArray(value) ? value : [value]
 }
 
+/** SES sets these itself: https://docs.aws.amazon.com/ses/latest/dg/header-fields.html */
+const OWN_HEADERS = /^(?:bcc|cc|content-disposition|content-type|date|from|message-id|mime-version|reply-to|return-path|subject|to)$/i
+
+function toHeaders(headers: Record<string, string> | undefined): { Name: string; Value: string }[] | undefined {
+  const list = pairs(headers).map(([Name, Value]) => ({ Name, Value }))
+  if (list.length > 15) throw new MailValidationError('ses takes at most 15 headers', 'headers')
+  for (const { Name, Value } of list) {
+    if (OWN_HEADERS.test(Name) || !/^[ -~]*$/.test(Value) || Name.length > 126 || Name.length + Value.length > 996) {
+      throw new MailValidationError(`ses does not take the header ${Name}`, 'headers')
+    }
+  }
+  return list.length > 0 ? list : undefined
+}
+
 function toCommandInput(msg: MailMessage, files: Record<string, unknown> | undefined): SendEmailCommandInput {
   const body: NonNullable<SendEmailCommandInput['Content']>['Simple'] = {
     Subject: { Data: msg.subject, Charset: 'UTF-8' },
     Body: {},
+    Headers: toHeaders(msg.headers),
   }
 
   if (msg.html) {
@@ -53,7 +70,7 @@ function toCommandInput(msg: MailMessage, files: Record<string, unknown> | undef
     ReplyToAddresses: msg.replyTo ? [msg.replyTo] : undefined,
     Content: { Simple: { ...body, ...files } },
     EmailTags: msg.tags
-      ? Object.entries(msg.tags).map(([Name, Value]) => ({ Name, Value }))
+      ? pairs(msg.tags).map(([Name, Value]) => ({ Name, Value }))
       : undefined,
   }
 }
@@ -73,13 +90,13 @@ export function makeSesAdapter<M extends MailMessage = PlainMailMessage>({
 
   return {
     async send(msg: M): Promise<MailResult> {
-      const files = (attachments ?? refuseFiles)(msg, 'ses')
+      const input = toCommandInput(msg, (attachments ?? refuseFiles)(msg, 'ses'))
       try {
         // msg.idempotencyKey is intentionally NOT forwarded — SESv2 SendEmail has
         // no idempotency/client-token in the API model (verified 2026-06-14). The
         // dropped field is deliberate, never silent; cross-provider exactly-once is
         // a jobs' IdempotencyStore concern at dispatch, not the provider call.
-        const response = await ses.send(new SendEmailCommand(toCommandInput(msg, files)))
+        const response = await ses.send(new SendEmailCommand(input))
 
         if (!response.MessageId) {
           throw new MailProviderError('ses returned no message id', 'ses', false, response)
@@ -101,10 +118,11 @@ export function makeSesAdapter<M extends MailMessage = PlainMailMessage>({
             : undefined
 
         throw new MailProviderError(
-          err instanceof Error ? err.message : 'ses send failed',
+          'ses request failed' + (statusCode ? ` (${statusCode})` : ''),
           'ses',
-          statusCode !== undefined && statusCode >= 500,
+          statusCode === 429 || (statusCode ?? 0) >= 500 || (err as Error)?.name === 'ThrottlingException', // that one is a 400
           err,
+          statusCode,
         )
       }
     },

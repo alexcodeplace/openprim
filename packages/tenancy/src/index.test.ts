@@ -25,6 +25,25 @@ function stubRbac(caps: string[] = []): RbacAdapter {
   }
 }
 
+describe('roles', () => {
+  it('can be a plain map, and a role that is not in it gives nothing', async () => {
+    const store = createMemoryTenancyStore()
+    const tenancy = createTenancy({ store, roles: { editor: ['tasks:write'] } })
+    const tenant = await tenancy.createTenant({ slug: 'acme', name: 'Acme', ownerId: 'owner-1' })
+    for (const [userId, roleKey, allowed] of [['a', 'editor', ['tasks:write']], ['b', 'admin', []], ['c', 'constructor', []], ['d', '__proto__', []]] as const) {
+      await tenancy.addMember({ tenantId: tenant.id, userId, roleKey, status: 'active' })
+      expect(await tenancy.resolveCapabilities(userId, tenant.id)).toEqual(allowed)
+    }
+  })
+
+  it('can be an adapter', async () => {
+    const tenancy = createTenancy({ store: createMemoryTenancyStore(), roles: stubRbac(['tasks:read']) })
+    const tenant = await tenancy.createTenant({ slug: 'acme', name: 'Acme', ownerId: 'owner-1' })
+    await tenancy.addMember({ tenantId: tenant.id, userId: 'a', roleKey: 'any', status: 'active' })
+    expect(await tenancy.resolveCapabilities('a', tenant.id)).toEqual(['tasks:read'])
+  })
+})
+
 describe('resolveCapabilities', () => {
   it('returns [] for unknown user without throwing', async () => {
     const tenancy = createTenancy({

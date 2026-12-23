@@ -40,41 +40,6 @@ it('maps MailMessage to Brevo JSON body and api-key header', async () => {
   })
 })
 
-it('forwards idempotencyKey as the Idempotency-Key header when present', async () => {
-  fetchMock.mockResolvedValue(
-    new Response(JSON.stringify({ messageId: 'br-idem' }), { status: 201 }),
-  )
-
-  const adapter = makeBrevoAdapter({ apiKey: 'brevo-key', fetchImpl: fetchMock })
-  await adapter.send({
-    from: 'from@example.com',
-    to: 'to@example.com',
-    subject: 'Subject',
-    text: 'Hi',
-    idempotencyKey: 'uuid-abc',
-  })
-
-  const [, init] = fetchMock.mock.calls[0]!
-  expect(init?.headers).toMatchObject({ 'Idempotency-Key': 'uuid-abc' })
-})
-
-it('omits the Idempotency-Key header when idempotencyKey is absent', async () => {
-  fetchMock.mockResolvedValue(
-    new Response(JSON.stringify({ messageId: 'br-noidem' }), { status: 201 }),
-  )
-
-  const adapter = makeBrevoAdapter({ apiKey: 'brevo-key', fetchImpl: fetchMock })
-  await adapter.send({
-    from: 'from@example.com',
-    to: 'to@example.com',
-    subject: 'Subject',
-    text: 'Hi',
-  })
-
-  const [, init] = fetchMock.mock.calls[0]!
-  expect(init?.headers).not.toHaveProperty('Idempotency-Key')
-})
-
 it('maps provider errors to MailProviderError', async () => {
   fetchMock.mockResolvedValue(
     new Response(JSON.stringify({ message: 'invalid' }), { status: 400 }),
