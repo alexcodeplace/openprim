@@ -140,7 +140,7 @@ describe('a checkout paid with Stripe', () => {
     const paid = () => shop.event('payment_intent.succeeded', shop.server.intents.get(paymentId)!)
     const [status, first, second] = await Promise.all([shop.finish(orderId), paid(), paid()])
     expect([status, first, second]).toEqual([{ status: 'paid' }, 200, 200])
-    expect([await booked(orderId), await countGrantsForOrder(db as never, orderId)]).toEqual([[1000n], 1])
+    expect([await booked(orderId), await countGrantsForOrder(db as never, orderId)]).toEqual([[1190n], 1])
     expect(shop.onSettle).toHaveBeenCalledTimes(1)
     expect(await shop.finishOpen()).toBe(0)
   })
@@ -213,9 +213,9 @@ describe('a checkout paid with Stripe', () => {
     shop.server.pay(paymentId)
     expect(await shop.event('payment_intent.succeeded', shop.server.intents.get(paymentId)!)).toBe(200)
     expect(shop.reports.join()).toContain('Refund it at Stripe')
-    shop.server.refunds.push({ id: 're_by_hand', status: 'succeeded', amount: 1000, currency: 'usd', payment_intent: paymentId, metadata: {} })
+    shop.server.refunds.push({ id: 're_by_hand', status: 'succeeded', amount: 1190, currency: 'usd', payment_intent: paymentId, metadata: {} })
     expect(await shop.event('refund.updated', shop.server.refunds.at(-1)!)).toBe(200)
-    expect(await booked(orderId)).toEqual([-1000n, 1000n])
+    expect(await booked(orderId)).toEqual([-1190n, 1190n])
   })
 
   describe('refunds', () => {
@@ -234,7 +234,7 @@ describe('a checkout paid with Stripe', () => {
       expect(await shop.refund(staff, orderId, lines, 'r-1')).toEqual({ kind: 'refunded' })
       expect(await shop.event('refund.created', shop.server.refunds[0]!)).toBe(200)
       expect(shop.server.refunds.map(({ amount }) => amount)).toEqual([400])
-      expect([await booked(orderId), (await orderOf(orderId))?.status]).toEqual([[-400n, 1000n], 'partially_refunded'])
+      expect([await booked(orderId), (await orderOf(orderId))?.status]).toEqual([[-400n, 1190n], 'partially_refunded'])
     })
 
     it('needs the permission orders.manage', async () => {
@@ -246,30 +246,32 @@ describe('a checkout paid with Stripe', () => {
     it('waits for a refund that Stripe still works on', async () => {
       const { shop, orderId } = await paid()
       shop.server.refundStatus = 'pending'
-      expect(await shop.refund(staff, orderId, await lineOf(orderId, 1000n), 'r-1')).toEqual({ kind: 'pending' })
-      expect(await booked(orderId)).toEqual([1000n])
+      expect(await shop.refund(staff, orderId, await lineOf(orderId, 1190n), 'r-1')).toEqual({ kind: 'pending' })
+      expect(await booked(orderId)).toEqual([1190n])
       shop.server.refunds[0]!.status = 'succeeded'
       expect(await shop.event('refund.updated', shop.server.refunds[0]!)).toBe(200)
-      expect([await booked(orderId), (await orderOf(orderId))?.status]).toEqual([[-1000n, 1000n], 'refunded'])
+      expect([await booked(orderId), (await orderOf(orderId))?.status]).toEqual([[-1190n, 1190n], 'refunded'])
     })
 
     it('books the money back when a refund fails at the bank, and tells a person once', async () => {
       const { shop, orderId } = await paid()
-      await shop.refund(staff, orderId, await lineOf(orderId, 1000n), 'r-1')
+      await shop.refund(staff, orderId, await lineOf(orderId, 1190n), 'r-1')
       const [refund] = shop.server.refunds
       refund!.status = 'failed'
       for (let delivery = 0; delivery < 2; delivery += 1) expect(await shop.event('refund.failed', refund!)).toBe(200)
-      expect(await booked(orderId)).toEqual([-1000n, 1000n, 1000n])
+      expect(await booked(orderId)).toEqual([-1190n, 1190n, 1190n])
       expect(shop.reports.filter((report) => report.includes(refund!.id))).toHaveLength(1)
       expect(shop.reports.at(-1)).toContain('pay them in another way')
+      // Nothing is delivered for it, and the refund doesn't count any more.
+      expect((await orderOf(orderId))?.status).toBe('paid')
     })
 
     it('knows a refund from Stripe\'s dashboard, so nobody gets more than they paid', async () => {
       const { shop, orderId, paymentId } = await paid()
-      shop.server.refunds.push({ id: 're_dashboard', status: 'succeeded', amount: 700, currency: 'usd', payment_intent: paymentId, metadata: {} })
+      shop.server.refunds.push({ id: 're_dashboard', status: 'succeeded', amount: 900, currency: 'usd', payment_intent: paymentId, metadata: {} })
       await expect(shop.refund(staff, orderId, await lineOf(orderId, 400n), 'r-1')).rejects.toThrow()
       expect(shop.server.calls).not.toContain('refund 400')
-      expect(await booked(orderId)).toEqual([-700n, 1000n])
+      expect(await booked(orderId)).toEqual([-900n, 1190n])
     })
   })
 
