@@ -6,10 +6,10 @@ import { createOrder } from '../create-order.js'
 import { isRefundExceedsPaidError } from '../errors.js'
 import { markPaid } from '../mark-paid.js'
 import { pushSchema } from '../migrate.js'
-import { order, ordersSchema } from '../schema.js'
+import { order, orderLine, ordersSchema } from '../schema.js'
 import type { Actor } from '../types.js'
 import { executeRefund } from './execute-refund.js'
-import { lineRefundStates } from './refunded-lines.js'
+import { lineRefundStates, refundedUnits } from './refunded-lines.js'
 import type { RefundPort } from './types.js'
 
 const port: RefundPort = async (req) => ({
@@ -44,7 +44,10 @@ async function paidOrder(input: Line[], shipping = 0n, shippingTaxMinor = 0n) {
     const all = await lineRefundStates(db, created.id)
     return ids.map((id) => all.get(id))
   }
-  return { refund, status, states }
+  const units = async (index = 0) => (await refundedUnits(db, created.id)).get(ids[index]!)
+  /** As an order whose lines do not know what was paid. */
+  const forgetPaid = () => db.update(orderLine).set({ paidMinor: null, taxMinor: null })
+  return { refund, status, states, units, forgetPaid }
 }
 const mugs: Line = { net: 2521n, tax: 479n }
 const laptop: Line = { net: 84034n, tax: 15966n }
@@ -99,5 +102,26 @@ describe('the limit of a refund when lines know what was paid', () => {
     expect(await states()).toEqual(['partial', 'none'])
     await refund(0, 2500n)
     expect(await states()).toEqual(['full', 'none'])
+  })
+})
+
+describe('the refunded units of a line', () => {
+  it('are the ones that were paid back, and not those of a small compensation', async () => {
+    const { refund, units } = await paidOrder([{ net: 9000n, tax: 0n, qty: 3 }, laptop])
+    await refund(0, 500n)
+    expect(await units()).toEqual({ qty: 3, refunded: 0, underWay: 0 })
+    await refund(0, 3000n)
+    expect(await units()).toEqual({ qty: 3, refunded: 1, underWay: 0 })
+    await refund(0, 5500n, 2)
+    expect(await units()).toEqual({ qty: 3, refunded: 3, underWay: 0 })
+    expect(await units(1)).toEqual({ qty: 1, refunded: 0, underWay: 0 })
+  })
+
+  it('go by the price after a coupon, also when the only line does not know it', async () => {
+    const { refund, units, forgetPaid } = await paidOrder([{ net: 9000n, tax: 0n, off: 4500n, qty: 3 }])
+    await refund(0, 1500n)
+    expect(await units()).toMatchObject({ refunded: 1 })
+    await forgetPaid()
+    expect(await units()).toMatchObject({ refunded: 1 })
   })
 })

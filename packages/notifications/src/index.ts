@@ -49,7 +49,8 @@ export type ChannelError = {
 }
 
 export type ChannelResult =
-  | { ok: true; id?: string }
+  /** `duplicate`: the provider has had this message before and sent nothing now. */
+  | { ok: true; id?: string; duplicate?: true }
   | { ok: false; error: ChannelError }
 
 export interface ChannelAdapter {
@@ -165,7 +166,7 @@ export async function notify(
       if (sendResult.ok) {
         results.push({
           channel: adapter.channel,
-          status: 'sent',
+          status: sendResult.duplicate ? 'deduped' : 'sent',
           id: sendResult.id,
         })
       } else {

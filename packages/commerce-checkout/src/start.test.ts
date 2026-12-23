@@ -378,6 +378,24 @@ describe('startCheckout (real Postgres)', () => {
     expect(row?.status).toBe('paid')
   })
 
+  it('completes the order when the intent store says what was paid', async () => {
+    const provider = createFakePaymentProvider()
+    const intentStore = createFakeIntentStore()
+    intentStore.claimIntent = async (_chargeKey, { amount, currency }) =>
+      ({ status: 'settled', amount: String(amount), currency, providerRef: 'pi_earlier' })
+    const deps = buildCheckoutDeps(db, { provider, intentStore })
+    const input = {
+      cart: buildDigitalCart(VARIANT_DIGITAL, 1000n), buyerRef: { userId: BUYER_ID }, priceMode: 'exclusive' as const,
+      currency: 'USD', buyerCountry: 'DE', idempotencyKey: crypto.randomUUID(),
+    }
+
+    const { orderId } = await startCheckout(deps, input)
+    expect(await startCheckout(deps, input)).toEqual({ orderId })
+    const [row] = await db.select().from(order).where(eq(order.id, orderId))
+    expect(row).toMatchObject({ status: 'paid', chargeRef: 'pi_earlier' })
+    expect(provider.chargeCallCount).toBe(0)
+  })
+
   it('inline-settled-fulfillment-incomplete — surfaces FulfillmentIncompleteError unwrapped, not PaymentFailedError', async () => {
     // INV-1: on the inline-settled path the charge succeeds and the order is
     // already paid; an unfulfillable outcome must surface the SAME throw that

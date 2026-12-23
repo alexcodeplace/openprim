@@ -2,6 +2,7 @@ import { eq } from 'drizzle-orm'
 import type { Querier } from '@openprim/db'
 import {
   assembleOrder,
+  buyerOrder,
   loadOrderChildren,
   rowToBuyerRef,
   vendorOrder,
@@ -31,7 +32,7 @@ export async function getOrderById<S extends OrdersSchema>(
   }
   if (actor.userId !== undefined && 'userId' in buyerRef && buyerRef.userId === actor.userId) {
     const { lines, splits, steps } = await loadOrderChildren(q, id)
-    return assembleOrder(row, lines, splits, steps)
+    return buyerOrder(assembleOrder(row, lines, splits, steps), actor.vendorId)
   }
 
   // Vendor entitlement requires line data; load children only now.

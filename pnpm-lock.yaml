@@ -1628,6 +1628,9 @@ importers:
       '@electric-sql/pglite':
         specifier: 'catalog:'
         version: 0.5.5
+      '@openprim/metering':
+        specifier: workspace:*
+        version: link:../metering
       '@tooling/tsdown-config':
         specifier: workspace:*
         version: link:../../tooling/tsdown-config

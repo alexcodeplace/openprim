@@ -12,6 +12,7 @@ import type {
   ContentDefinitionEffects,
 } from './definition-lifecycle.js'
 import type { ContentPrincipal } from './authz.js'
+import { readRows, type ContentSqlReader } from './rows.js'
 
 export type ContentStatusDateLabel = 'published' | 'scheduled' | 'lastModified' | 'created'
 export type ContentStatusTransitionInput = 'none' | 'scheduleAt' | 'publishedAt'
@@ -112,13 +113,13 @@ function parseStatus(value: unknown): ContentStatusDefinition {
   return normalizeContentStatusDefinition(parsed as ContentStatusDefinition)
 }
 
-async function statusRows(db: ContentDefinitionExecutor, key?: string): Promise<readonly StatusRow[]> {
+async function statusRows(db: ContentSqlReader, key?: string): Promise<readonly StatusRow[]> {
   const where = key === undefined ? sql.raw('') : sql` WHERE key = ${key}`
-  return db.execute<StatusRow>(sql`SELECT key, origin, version, current_revision AS "currentRevision", canonical_hash AS "canonicalHash", definition, active, shadowed_db_version AS "shadowedDbVersion" FROM content_status_definitions${where}`)
+  return readRows<StatusRow>(db, sql`SELECT key, origin, version, current_revision AS "currentRevision", canonical_hash AS "canonicalHash", definition, active, shadowed_db_version AS "shadowedDbVersion" FROM content_status_definitions${where}`)
 }
 
 export async function resolveContentStatuses(
-  db: ContentDefinitionExecutor,
+  db: ContentSqlReader,
   opts: { codeStatuses?: readonly CodeContentStatus[] } = {},
 ): Promise<ResolvedContentStatus[]> {
   return resolveStatusRows(await statusRows(db), opts)
@@ -165,7 +166,7 @@ async function resolveStatusRows(
 }
 
 export async function resolveContentStatus(
-  db: ContentDefinitionExecutor,
+  db: ContentSqlReader,
   key: string,
   opts: { codeStatuses?: readonly CodeContentStatus[] } = {},
 ): Promise<ResolvedContentStatus> {
