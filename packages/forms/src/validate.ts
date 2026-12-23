@@ -65,6 +65,14 @@ function checkPattern(f: FieldDef, s: string): { error: 'pattern'; message: stri
   return null
 }
 
+/** `min` and `max` count characters. Runs before a pattern, so that no regex sees an unbounded text. */
+function checkLength(f: FieldDef, s: string): { error: 'min' | 'max'; message: string } | null {
+  const max = f.max ?? DEFAULT_MAX_TEXT
+  if (f.min !== undefined && s.length < f.min) return { error: 'min', message: `${f.name} must be at least ${f.min} characters` }
+  if (s.length > max) return { error: 'max', message: `${f.name} must be at most ${max} characters` }
+  return null
+}
+
 function coerceField(f: FieldDef, value: unknown): Coerced {
   switch (f.type) {
     case 'number': {
@@ -98,21 +106,23 @@ function coerceField(f: FieldDef, value: unknown): Coerced {
     }
     case 'email': {
       const s = String(value).trim()
-      // payload-size floor first — never run a regex over an unbounded attacker string
-      if (s.length > DEFAULT_MAX_TEXT) return { error: 'max', message: `${f.name} is too long` }
+      const length = checkLength(f, s)
+      if (length) return length
       if (!EMAIL_RE.test(s)) return { error: 'type', message: `${f.name} must be a valid email` }
       return checkPattern(f, s) ?? { value: s }
     }
     case 'url': {
       const s = String(value).trim()
-      if (s.length > DEFAULT_MAX_TEXT) return { error: 'max', message: `${f.name} is too long` }
+      const length = checkLength(f, s)
+      if (length) return length
       // Staff open submitted links, so only web addresses are accepted.
       if (!isWebUrl(s)) return { error: 'type', message: `${f.name} must be a valid URL` }
       return checkPattern(f, s) ?? { value: s }
     }
     case 'tel': {
       const s = String(value).trim()
-      if (s.length > DEFAULT_MAX_TEXT) return { error: 'max', message: `${f.name} is too long` }
+      const length = checkLength(f, s)
+      if (length) return length
       if (!TEL_RE.test(s)) return { error: 'type', message: `${f.name} must be a valid phone number` }
       return checkPattern(f, s) ?? { value: s }
     }
@@ -127,11 +137,7 @@ function coerceField(f: FieldDef, value: unknown): Coerced {
     case 'hidden':
     default: {
       const s = String(value)
-      // length cap: explicit max, else the DoS-floor default (a field with no max is still bounded)
-      const maxLen = f.max ?? DEFAULT_MAX_TEXT
-      if (f.min !== undefined && s.length < f.min) return { error: 'min', message: `${f.name} must be at least ${f.min} characters` }
-      if (s.length > maxLen) return { error: 'max', message: `${f.name} must be at most ${maxLen} characters` }
-      return checkPattern(f, s) ?? { value: s }
+      return checkLength(f, s) ?? checkPattern(f, s) ?? { value: s }
     }
   }
 }
