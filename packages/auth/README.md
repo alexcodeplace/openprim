@@ -64,6 +64,21 @@ of connected clients. The browser that changed the password gets a new session. 
 until they expire, up to 30 days, for services that only check their signature. Where that matters, call the session
 endpoint instead.
 
+## Limit the attempts to sign in
+
+Both engines take a `rateLimit` function. `signIn` asks it before it looks at the password, and throws `RateLimitedError` when the
+answer is no:
+
+```ts
+const engine = createBetterAuthEngine({
+  db, secret, baseURL,
+  rateLimit: async (scope, email) => ({ allowed: await limiter.take(`${scope}:${email}`) }),
+})
+```
+
+Without it, `signIn` takes any number of attempts. The limiter that Better Auth has of its own counts only the requests that go
+through `handler`. Count by visitor in your route as well, because the engine does not know the address of the visitor.
+
 ## When the session can not be checked
 
 `getSession` returns null for a visitor who is not signed in. When the engine fails, for example because the database does not

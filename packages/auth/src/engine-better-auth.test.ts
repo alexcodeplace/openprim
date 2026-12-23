@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { createPgliteClient } from '@openprim/db/pglite'
 import { EngineMismatchError, getSession } from './index.js'
 import {
@@ -92,6 +92,25 @@ async function setupBetterAuth() {
 }
 
 describe('createBetterAuthEngine', () => {
+  it('asks the limiter before it looks at the password, with the email in lower case', async () => {
+    const db = await createDb()
+    let allowed = true
+    const rateLimit = vi.fn(async () => ({ allowed }))
+    const engine = createBetterAuthEngine({ db, secret: 'better-auth-test-secret', baseURL: 'http://localhost', rateLimit })
+    await engine.createUser({ email: 'limit@example.com', password: 'Password1!' })
+    await expect(engine.signIn({ email: 'Limit@Example.com', password: 'Password1!' })).resolves.toMatchObject({ principal: {} })
+    expect(rateLimit).toHaveBeenLastCalledWith('auth.login', 'limit@example.com')
+    const sessions = async () => (await db.select().from(betterAuthSchema.baSession)).length
+    const before = await sessions()
+    allowed = false
+    for (const password of ['Password1!', 'wrong']) {
+      await expect(engine.signIn({ email: 'limit@example.com', password })).rejects.toMatchObject({ name: 'RateLimitedError', scope: 'auth.login' })
+    }
+    expect(await sessions()).toBe(before)
+    rateLimit.mockRejectedValueOnce(new Error('limiter is away'))
+    await expect(engine.signIn({ email: 'limit@example.com', password: 'Password1!' })).rejects.toThrow('limiter is away')
+  })
+
   it('getSession tells a database that fails from a visitor who is not signed in', async () => {
     const { db, engine } = await setupBetterAuth()
     await engine.createUser({ email: 'outage@example.com', password: 'Password1!' })

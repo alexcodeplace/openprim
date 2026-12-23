@@ -5,6 +5,7 @@ import { generateOpaqueToken, hashToken } from '@openprim/util/tokens'
 import type {
   AuthEngine,
   Principal,
+  RateLimitHook,
   RefreshResult,
   SignInCredentials,
   SignInResult,
@@ -30,12 +31,7 @@ import {
   verifySession,
 } from './session.js'
 
-export type RateLimitScope = 'auth.login' | 'auth.refresh'
-
-export type RateLimitHook = (
-  scope: RateLimitScope,
-  subjectKey: string,
-) => Promise<{ allowed: boolean }>
+export type { RateLimitHook, RateLimitScope } from '../index.js'
 
 /**
  * Host-supplied password hashing. `verify` performs a full check of the encoded hash and

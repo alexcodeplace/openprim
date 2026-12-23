@@ -39,6 +39,14 @@ export type CreateUserInput = {
   roles?: string[]
 }
 
+export type RateLimitScope = 'auth.login' | 'auth.refresh'
+
+/** Asked before a sign-in with the email in lower case, and before a refresh with the start of the token's hash. */
+export type RateLimitHook = (
+  scope: RateLimitScope,
+  subjectKey: string,
+) => Promise<{ allowed: boolean }>
+
 export type AuthEngine = {
   /** The cookie with the access token. `getSession` reads it unless it is given another name. */
   readonly accessCookieName?: string

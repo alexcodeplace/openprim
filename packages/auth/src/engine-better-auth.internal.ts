@@ -7,7 +7,7 @@ import { drizzleAdapter } from 'better-auth/adapters/drizzle'
 import { createAuthMiddleware } from 'better-auth/api'
 import { jwt } from 'better-auth/plugins'
 import type { PostgresTransaction, TransactionalDatabase } from '@openprim/db'
-import { EngineMismatchError, type AuthEngine, type Principal, type SignInResult } from './index.js'
+import { EngineMismatchError, RateLimitedError, type AuthEngine, type Principal, type RateLimitHook, type SignInResult } from './index.js'
 
 export const platformAccounts = pgTable('platform_accounts', {
   id: text('id').primaryKey(),
@@ -107,6 +107,11 @@ export type BetterAuthEngineConfig<S extends typeof betterAuthSchema = typeof be
   sendResetPassword?: (input: BetterAuthResetPasswordInput) => Promise<void>
   sendVerificationEmail?: (input: BetterAuthVerificationEmailInput) => Promise<void>
   verificationCallbackURL?: string
+  /**
+   * Asked before every `engine.signIn`, with `auth.login` and the email in lower case. Without it that function takes any
+   * number of attempts: Better Auth's own limiter counts only the requests to `handler`.
+   */
+  rateLimit?: RateLimitHook
 }
 
 export type BetterAuthRuntime = {
@@ -252,6 +257,9 @@ export function createBetterAuthRuntimeWithContributions<S extends typeof better
 
   const engine: AuthEngine = {
     async signIn({ email, password }): Promise<SignInResult> {
+      if (config.rateLimit && !(await config.rateLimit('auth.login', email.toLowerCase())).allowed) {
+        throw new RateLimitedError('rate limited', 'auth.login')
+      }
       const res = await auth.api.signInEmail({
         body: { email, password },
         returnHeaders: true,
