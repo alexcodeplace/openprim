@@ -10,7 +10,8 @@ promotions, order finance, ledger accounts, affiliate, manual fulfillment and jo
 ## PayPal
 
 With PayPal the buyer approves the payment on PayPal's site, and then you take the money. This is all the code between
-`startCheckout` and a delivered order. `paypal` is a `PaypalProvider`, and the other names are your checkout dependencies:
+`startCheckout` and a delivered order. `paypal` is a `PaypalProvider` with your `merchantId`, and the other names are your
+checkout dependencies:
 
 ```ts
 import { confirmRefund, ingestWebhook, isChargeFailedError, type PaymentProvider, reconcileCharge } from '@openprim/billing'
@@ -53,20 +54,24 @@ const provider: PaymentProvider = {
 // 1. Pass this to `startCheckout`, and send the buyer to the `clientSecret` it returns.
 const deps = { db, provider, ledger, intentStore, fulfillment }
 
-// 2. PayPal sends the buyer back to `returnUrl`. Take the money, mark the order paid and deliver it.
+// 2. PayPal sends the buyer back to `returnUrl`. Take the money, mark the order paid and deliver it. An order that is paid
+//    or failed gets no more money: this only looks whether it came, to deliver a paid order or to tell you about it.
 async function finishOrder(orderId: string) {
   const [open] = await db.select({ paypalId: paypalOrders.paypalId, status: order.status, total: order.total, currency: order.currency })
     .from(paypalOrders).innerJoin(order, eq(order.id, paypalOrders.orderId)).where(eq(order.id, orderId))
-  if (!open || (open.status !== 'charging' && open.status !== 'paid')) return null
+  if (!open || !['charging', 'paid', 'failed'].includes(open.status)) return null
   const chargeKey = buildChargeKey(orderId)
-  const result = await paypal
-    .captureOrder({ chargeKey, providerRef: open.paypalId, amount: Number(open.total), currency: open.currency })
-    .catch((error: unknown) => {
-      if (isChargeFailedError(error)) return { kind: 'failed' as const }
-      throw error
-    })
+  const request = { chargeKey, providerRef: open.paypalId, amount: Number(open.total), currency: open.currency }
+  const result = await (open.status === 'charging' ? paypal.captureOrder(request) : paypal.readCapture(request)).catch((error: unknown) => {
+    if (isChargeFailedError(error)) return null
+    throw error
+  }) ?? { kind: 'failed' as const }
   if (result.kind === 'settled') {
     await reconcileCharge(chargeKey, { intentStore, ledger, db, resolveChargeOutcome: async () => ({ ...result, settled: true }) })
+    if (open.status === 'failed') {
+      console.error(`Look at order ${orderId}: PayPal took money for it after it had failed. Refund it at PayPal`)
+      return result
+    }
     if (open.status === 'charging' && result.refundedAmount) {
       await confirmRefund(`refund:${chargeKey}`, { chargeKey, amount: result.refundedAmount, currency: result.currency }, { ledger, db })
     }
