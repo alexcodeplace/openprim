@@ -29,6 +29,20 @@ export const stockReservation = pgTable('stock_reservation', {
     .where(sql`${table.consumedAt} IS NULL AND ${table.releasedAt} IS NULL AND ${table.committedAt} IS NULL`),
 ])
 
+/** Items that came back, one row per `putBack`. Not part of `inventorySchema`, so that apps which list its tables keep compiling. */
+export const stockReturn = pgTable('stock_return', {
+  key: text('key').primaryKey(),
+  skuId: uuid('sku_id').notNull(),
+  qty: integer('qty').notNull(),
+  /** The hold or order line it was sold from, and how many were sold there. Null when the app did not say. */
+  soldRef: text('sold_ref'),
+  soldQty: integer('sold_qty'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, table => [
+  check('stock_return_qty_chk', sql`${table.qty} > 0`),
+  index('ix_stock_return_sold_ref').on(table.soldRef),
+])
+
 export const inventorySchema = {
   inventoryItem,
   stockReservation,
