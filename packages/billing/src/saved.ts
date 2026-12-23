@@ -63,6 +63,7 @@ export interface SavedProvider {
 
 /** The key belongs to a charge or a saving with other details. This call took nothing. */
 export class SavedConflictError extends Error {
+  get publicError() { return { code: 'SAVED_CONFLICT', status: 409 } }
   override readonly name = 'SavedConflictError'
   readonly code = 'SAVED_CONFLICT' as const
   readonly httpStatus = 409 as const
@@ -78,6 +79,7 @@ export function isSavedConflictError(error: unknown): error is SavedConflictErro
 
 /** The customer has no such payment method: it was removed, or it belongs to somebody else. */
 export class MethodGoneError extends Error {
+  get publicError() { return { code: 'METHOD_GONE', status: 410 } }
   override readonly name = 'MethodGoneError'
   readonly code = 'METHOD_GONE' as const
   readonly httpStatus = 410 as const

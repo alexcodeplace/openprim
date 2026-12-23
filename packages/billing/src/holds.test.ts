@@ -5,7 +5,7 @@ import type { HoldProvider, HoldRef } from './holds.js'
 import type { ProviderEvent } from './index.js'
 import { paypalHolds } from './paypal/holds.js'
 import { classifyStripeEvent } from './stripe.js'
-import { stripeHolds } from './stripe-holds.js'
+import { stripeHolds } from './holds/stripe.js'
 
 const DAY = 24 * 60 * 60 * 1000
 const START = Date.parse('2026-12-01T10:00:00Z')
@@ -79,7 +79,9 @@ type PaypalWorld = World & {
   calls: string[]
   order: () => { status: string; purchase_units: [{ amount: Json; payments: { authorizations: Authorization[]; captures: Json[] } }] }
   renewal: { refuse?: string; listed: boolean; endsHold?: boolean }
-  onAuthorize: { refuse?: string; pending?: boolean }
+  onAuthorize: { refuse?: string; status?: string }
+  /** Happens right after the next reading of the order. */
+  afterReading: (happens: () => void) => void
   captureStatus: (status: string) => void
 }
 
@@ -91,10 +93,11 @@ function paypalWorld(): PaypalWorld {
   let order: Order | undefined
   let lose = false
   let captureStatus = 'COMPLETED'
+  let next: (() => void) | undefined
   const approval = { rel: 'payer-action', href: 'https://www.paypal.com/checkoutnow?token=ORDER1' }
   const refusal = (issue: string, links: Json[] = []) => Response.json({ name: 'UNPROCESSABLE_ENTITY', details: [{ issue }], links }, { status: 422 })
   const authorize = (): Authorization => {
-    const made = { id: `AUTH${authorizations.size + 1}`, status: onAuthorize.pending ? 'PENDING' : 'CREATED', create_time: new Date().toISOString(), expiration_time: new Date(START + 29 * DAY).toISOString() }
+    const made = { id: `AUTH${authorizations.size + 1}`, status: onAuthorize.status ?? 'CREATED', create_time: new Date().toISOString(), expiration_time: new Date(START + 29 * DAY).toISOString() }
     authorizations.set(made.id, made)
     return made
   }
@@ -123,6 +126,7 @@ function paypalWorld(): PaypalWorld {
     if (payments.captures.length > 0) return refusal(action === 'void' ? 'PREVIOUSLY_CAPTURED' : 'AUTHORIZATION_ALREADY_CAPTURED')
     if (hold.status === 'VOIDED') return refusal('AUTHORIZATION_VOIDED')
     if (action === 'void') {
+      if (id !== 'AUTH1') return refusal('CANNOT_BE_VOIDED')
       moves.push('release')
       for (const each of authorizations.values()) each.status = 'VOIDED'
       return { ...hold }
@@ -136,7 +140,13 @@ function paypalWorld(): PaypalWorld {
   const fetcher = async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = new URL(String(input)).pathname
     if (path === '/v1/oauth2/token') return Response.json({ access_token: 'token', expires_in: 3600 })
-    if (init?.method !== 'POST') return order ? Response.json(order) : refusal('INVALID_RESOURCE_ID')
+    if (init?.method !== 'POST') {
+      const reading = order ? Response.json(order) : refusal('INVALID_RESOURCE_ID')
+      const happens = next
+      next = undefined
+      happens?.()
+      return reading
+    }
     calls.push(path)
     const id = new Headers(init.headers).get('paypal-request-id')!
     let answer = known.get(id)
@@ -151,7 +161,7 @@ function paypalWorld(): PaypalWorld {
   }
   return {
     holds: paypalHolds({ clientId: 'id', clientSecret: 'secret', webhookId: 'WH1', fetch: fetcher }) as HoldProvider,
-    calls, renewal, onAuthorize, order: () => order!, captureStatus: (status) => { captureStatus = status },
+    calls, renewal, onAuthorize, order: () => order!, captureStatus: (status) => { captureStatus = status }, afterReading: (happens) => { next = happens },
     approve: () => { Object.assign(order!, { status: 'APPROVED', links: [] }) },
     moves: () => moves, loseAnswer: () => { lose = true },
     taken: () => (order!.purchase_units[0].payments?.captures ?? []).reduce((sum, capture) => sum + Math.round(Number((capture.amount as { value: string }).value) * 100), 0),
@@ -299,6 +309,19 @@ describe('Stripe holds and payments', () => {
     expect(await classify(over)).toMatchObject({ kind: 'settlement', chargeKey: 'order-1', amount: 3000, currency: 'EUR' })
   })
 
+  it.each([
+    ['a released hold', { status: 'canceled' }, null, 'other'],
+    ['a hold that ran out', { status: 'canceled' }, undefined, 'other'],
+    ['the rest of a hold that was captured in part', { status: 'succeeded' }, null, 'other'],
+    ['money that was captured', { status: 'succeeded' }, 'txn_1', 'refund'],
+    ['a payment without a hold', { status: 'succeeded', capture_method: 'automatic' }, null, 'refund'],
+  ])('tells whether a refund is one for the books: %s', async (_name, over, balance_transaction, kind) => {
+    const intent = { id: 'pi_1', capture_method: 'manual', currency: 'eur', metadata: { chargeKey: 'order-1', openprim: 'hold' }, ...over }
+    const refund = { id: 're_1', status: 'succeeded', amount: 2000, currency: 'eur', payment_intent: 'pi_1', balance_transaction }
+    const client = { paymentIntents: { retrieve: async () => intent } } as unknown as Stripe
+    expect((await classifyStripeEvent({ id: 'evt_1', type: 'refund.created', data: { object: refund } } as unknown as Stripe.Event, client)).kind).toBe(kind)
+  })
+
   it('names no end when Stripe does not', async () => {
     const intent = { id: 'pi_1', status: 'requires_capture', amount: 5000, currency: 'eur', capture_method: 'manual', metadata: { chargeKey: 'order-1', openprim: 'hold' }, latest_charge: { payment_method_details: { type: 'klarna', klarna: {} } } }
     const holds = stripeHolds('sk_test', { stripe: { paymentIntents: { retrieve: async () => intent } } as unknown as Stripe })
@@ -364,6 +387,32 @@ describe('PayPal holds', () => {
     expect([calls.filter((path) => path.endsWith('/reauthorize')).length, calls.at(-1), moves()]).toEqual([2, '/v2/payments/authorizations/AUTH2/capture', ['capture 3000']])
   })
 
+  it('are released through the first hold after a renewal', async () => {
+    const { holds, calls, moves, loseAnswer } = await held()
+    later(4)
+    loseAnswer()
+    await expect(holds.captureHold(ref, 3000n)).rejects.toThrow('fetch failed')
+    expect([await holds.releaseHold(ref), calls.at(-1), moves()]).toEqual([{ kind: 'released' }, '/v2/payments/authorizations/AUTH1/void', ['release']])
+    await expect(holds.captureHold(ref, 3000n)).rejects.toMatchObject(unavailable('released'))
+  })
+
+  it('are captured without a renewal when it is too soon by the clock of PayPal', async () => {
+    const { holds, calls, renewal } = await held()
+    renewal.refuse = 'REAUTHORIZATION_TOO_SOON'
+    later(3)
+    expect(await holds.captureHold(ref, 3000n)).toMatchObject({ kind: 'captured', amount: 3000n })
+    expect(calls.at(-1)).toBe('/v2/payments/authorizations/AUTH1/capture')
+  })
+
+  it('stay held when the renewal is denied', async () => {
+    const { holds, calls, onAuthorize } = await held()
+    onAuthorize.status = 'DENIED'
+    later(4)
+    expect(await holds.captureHold(ref, 3000n)).toEqual({ kind: 'held', safeUntil: new Date(START + 3 * DAY), endsAt: new Date(START + 29 * DAY), renewalRefused: 'DENIED' })
+    expect(await holds.captureHold(ref, 3000n, { withoutGuarantee: true })).toMatchObject({ kind: 'captured', amount: 3000n })
+    expect(calls.at(-1)).toBe('/v2/payments/authorizations/AUTH1/capture')
+  })
+
   it('are over after 29 days, also when PayPal still shows them', async () => {
     const { holds } = await held()
     later(29)
@@ -387,7 +436,7 @@ describe('PayPal holds', () => {
     const world = paypalWorld()
     await world.holds.startHold(request)
     world.approve()
-    world.onAuthorize.pending = true
+    world.onAuthorize.status = 'PENDING'
     expect([await world.holds.checkHold(ref), await world.holds.captureHold(ref, 3000n), world.moves()]).toEqual([{ kind: 'pending' }, { kind: 'pending' }, []])
   })
 
@@ -399,6 +448,23 @@ describe('PayPal holds', () => {
     order().purchase_units[0].payments.captures[0]!.status = 'COMPLETED'
     expect(await holds.captureHold(ref, 3000n)).toMatchObject({ kind: 'captured', amount: 3000n })
     expect(moves()).toEqual(['capture 3000'])
+  })
+
+  it('are released when PayPal refuses the capture it was checking', async () => {
+    const { holds, captureStatus, order } = await held()
+    captureStatus('PENDING')
+    await holds.captureHold(ref, 3000n)
+    order().purchase_units[0].payments.captures[0]!.status = 'DECLINED'
+    expect(await holds.checkHold(ref)).toEqual({ kind: 'released' })
+    await expect(holds.captureHold(ref, 3000n)).rejects.toMatchObject(unavailable('released'))
+  })
+
+  it('reserve nothing when the buyer approves during a release', async () => {
+    const world = paypalWorld()
+    await world.holds.startHold(request)
+    world.afterReading(world.approve)
+    expect((await world.holds.releaseHold(ref)).kind).toBe('waiting')
+    expect(world.calls.some((path) => path.endsWith('/authorize'))).toBe(false)
   })
 
   it('can be released before the buyer approves: nothing is reserved', async () => {

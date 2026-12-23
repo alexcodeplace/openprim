@@ -353,16 +353,23 @@ async function take(ref: HoldRef, amount: bigint): Promise<boolean> {
   return true
 }
 
-// 3. Or you don't ship. This gives everything back.
+// 3. Or you don't ship. This gives everything back. Save first that the order is cancelled.
 const cancel = (ref: HoldRef) => holds.releaseHold(ref)
 
-// 4. The return page, a timer and the webhook ask what is true now. `findRef` reads what you saved in step 1.
+// 4. The return page, a timer and the webhook ask what is true now. `findOrder` reads what you saved.
 async function onEvent(event: ProviderEvent) {
   const providerRef = holds.holdRefOf(event)
-  const ref = providerRef && await findRef(providerRef)
-  return ref ? holds.checkHold(ref) : null
+  const order = providerRef ? await findOrder(providerRef) : null
+  if (!order) return null
+  return order.cancelled ? holds.releaseHold(order.ref) : holds.checkHold(order.ref)
 }
 ```
+
+A buyer can still approve a PayPal order that you have cancelled, and `checkHold` reserves the money then. So never call it for a
+cancelled order: `releaseHold` gives the money back.
+
+If the answer of `startHold` gets lost, call it again with the same `chargeKey`. PayPal remembers the key for six hours and Stripe for a
+day. After that it starts a second hold, so call only `checkHold` once you have saved `providerRef`.
 
 `checkHold` returns one of these:
 
@@ -372,10 +379,10 @@ async function onEvent(event: ProviderEvent) {
 | `pending` | The provider still works on it. Ask again later. |
 | `held` | The money is reserved, safely until `safeUntil`. The hold is over at `endsAt`. |
 | `captured` | You have the money: `amount` in `currency`. Save it with your order, and use `captureRef` as the `providerChargeId` of a refund. |
-| `released` | The buyer has the money again, because you released it or the time ran out. |
+| `released` | The buyer has the money again: you released it, the time ran out, or PayPal refused the capture. |
 
 Stripe tells the exact end for a card, usually seven days. The capture of a hold reaches your webhook as `other`, so book what
-`checkHold` says.
+`checkHold` says. Stripe also reports money that you didn't take as a refund. That is `other`, too, because you never had it.
 
 For PayPal, everything stays the same but the setup:
 
