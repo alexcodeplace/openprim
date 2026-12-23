@@ -19,11 +19,17 @@ export type Hold =
   | { kind: 'held'; safeUntil?: Date; endsAt?: Date; renewalRefused?: string }
   /** You have the money. Save it with your order. `captureRef` is the `providerChargeId` for a refund. */
   | { kind: 'captured'; captureRef: string; amount: bigint; currency: string }
-  /** The money is free again, because you released it or because the time ran out. PayPal says so for an order it has forgotten, too. */
+  /**
+   * The money is free again: you released it, the time ran out, or PayPal refused to pay it out. PayPal says so for an order it has
+   * forgotten, too.
+   */
   | { kind: 'released' }
 
 export interface HoldProvider {
-  /** Reserves money. The same `chargeKey` gives the same hold. */
+  /**
+   * Reserves money. After a lost answer, the same `chargeKey` gives the same hold, for as long as the provider remembers the key: six
+   * hours at PayPal, a day at Stripe. Once you have saved `providerRef`, call `checkHold` instead.
+   */
   startHold(request: HoldRequest): Promise<{ providerRef: string; clientSecret: string }>
   /** What is true now. Call it on the return page, for a webhook and from a timer: PayPal reserves the money only then. */
   checkHold(ref: HoldRef): Promise<Hold>
@@ -37,7 +43,8 @@ export interface HoldProvider {
   captureHold(ref: HoldRef, amount: bigint, options?: { withoutGuarantee?: boolean }): Promise<Hold>
   /**
    * Gives all of it back. A captured hold stays `captured`: refund it instead. `waiting` comes back for a PayPal order that nobody
-   * has approved. Nothing is reserved then, and nothing will be as long as you don't call `checkHold` for it.
+   * has approved. Nothing is reserved then, and nothing will be as long as you don't call `checkHold` for it. When the buyer approves
+   * it later, call this again. After `pending`, call it again later.
    */
   releaseHold(ref: HoldRef): Promise<Hold>
   /** The `providerRef` of the hold that a webhook event is about. Call `checkHold` for it. */
@@ -79,7 +86,8 @@ export type HoldCalls<State> = {
   startHold: HoldProvider['startHold']
   read(ref: HoldRef): Promise<{ hold: Hold; state: State }>
   capture(ref: HoldRef, amount: bigint, state: State, withoutGuarantee: boolean): Promise<Hold>
-  release(ref: HoldRef, state: State): Promise<void>
+  /** Null when there is nothing to free. */
+  release(ref: HoldRef, state: State): Promise<Hold | null>
   holdRefOf: HoldProvider['holdRefOf']
 }
 
@@ -113,7 +121,7 @@ export function holdProvider<State>({ startHold, read, capture, release, holdRef
     async releaseHold(ref) {
       const { hold, state } = await read(ref)
       if (hold.kind === 'captured' || hold.kind === 'released') return hold
-      return release(ref, state).then(async () => (await read(ref)).hold, orWhatHappened(ref))
+      return await release(ref, state).catch(orWhatHappened(ref)) ?? hold
     },
   }
 }

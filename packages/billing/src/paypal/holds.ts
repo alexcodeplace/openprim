@@ -1,7 +1,7 @@
 import { ChargeFailedError, InvalidRequestError } from '../errors.js'
 import { assertSameHold, type Hold, holdAmount, holdProvider, type HoldProvider, type HoldRef, type HoldRequest } from '../holds.js'
 import { PaypalClient } from './client.js'
-import { BUYER_MUST_ACT, CANNOT_BE_PAID, isRefusal, issuesOf, ORDER_ID, orderTotal, TOOK_MONEY } from './order-capture.js'
+import { BUYER_MUST_ACT, CANNOT_BE_PAID, isRefusal, issuesOf, ORDER_ID, orderTotal, TOOK_MONEY, TOOK_NOTHING } from './order-capture.js'
 import {
   buildOrderCreateBody, extractApproveUrl, minorUnitsToDecimal, parsePositivePaypalMoney, type PaypalApiError, type PaypalAuthorization,
   type PaypalCaptureRecord, type PaypalChargeRequest, type PaypalCreds, type PaypalOrder, PaypalPayloadError, type PaypalWebhookEvent,
@@ -25,33 +25,33 @@ export function paypalHolds(creds: PaypalCreds): Omit<HoldProvider, 'startHold'>
   }, ok)
 
   /** Reads the order. When the buyer has approved it, this is where PayPal reserves the money. */
-  async function read(ref: HoldRef): Promise<{ hold: Hold; state: PaypalAuthorization | null }> {
+  async function read(ref: HoldRef): Promise<{ hold: Hold; state: PaypalAuthorization[] }> {
     if (!ORDER_ID.test(ref.providerRef)) throw new InvalidRequestError('providerRef must be a PayPal order ID', { field: 'providerRef' })
     let order: PaypalOrder
     try {
       order = await client.getOrder(ref.providerRef)
     } catch (error) {
       // PayPal forgets an order that nobody approved in time.
-      if (issuesOf(error).includes('INVALID_RESOURCE_ID')) return { hold: { kind: 'released' }, state: null }
+      if (issuesOf(error).includes('INVALID_RESOURCE_ID')) return { hold: { kind: 'released' }, state: [] }
       throw error
     }
     const total = orderTotal(order, ref, creds.merchantId)
     if (order.intent !== 'AUTHORIZE') throw new InvalidRequestError(`${ref.providerRef} is a payment, not a hold`, { field: 'providerRef' })
     assertSameHold(ref, total.amountMinor, total.currency)
-    if (order.status === 'APPROVED' && newest(order) === null) {
+    if (order.status === 'APPROVED' && authorizationsOf(order).length === 0) {
       try {
         order = await post<PaypalOrder>(`/v2/checkout/orders/${ref.providerRef}/authorize`, crypto.randomUUID(), {}, [200, 201])
       } catch (error) {
         const issues = issuesOf(error)
         const link = issues.some((issue) => BUYER_MUST_ACT.has(issue)) ? extractApproveUrl((error as PaypalApiError).body as PaypalOrder) : null
-        if (link) return { hold: { kind: 'waiting', clientSecret: link }, state: null }
-        if (issues.some((issue) => CANNOT_BE_PAID.has(issue))) return { hold: { kind: 'released' }, state: null }
+        if (link) return { hold: { kind: 'waiting', clientSecret: link }, state: [] }
+        if (issues.some((issue) => CANNOT_BE_PAID.has(issue))) return { hold: { kind: 'released' }, state: [] }
         if (isRefusal(error) && !issues.includes('ORDER_ALREADY_AUTHORIZED')) throw error
         // Another call did it, or the answer got lost.
         order = await client.getOrder(ref.providerRef)
       }
     }
-    return { hold: holdOf(order), state: newest(order) }
+    return { hold: holdOf(order), state: authorizationsOf(order) }
   }
 
   /** The hold again with three new days, or PayPal's reason why not. The same hold gets the same answer every time. */
@@ -69,12 +69,12 @@ export function paypalHolds(creds: PaypalCreds): Omit<HoldProvider, 'startHold'>
 
   const inPaypal = (amount: bigint, currency: string) => ({ currency_code: currency.toUpperCase(), value: minorUnitsToDecimal(Number(amount), currency) })
 
-  return holdProvider<PaypalAuthorization | null>({
+  return holdProvider<PaypalAuthorization[]>({
     async startHold(request) {
       const body = buildOrderCreateBody({ ...request, amount: holdAmount(request.amount) })
       const order = await post<PaypalOrder>('/v2/checkout/orders', request.chargeKey, { ...body, intent: 'AUTHORIZE' }, [200, 201])
       const ref = { chargeKey: request.chargeKey, providerRef: order.id ?? '', amount: request.amount, currency: request.currency }
-      // For a key it knows, PayPal answers with the order it has, whatever was asked for now.
+      // For a key it knows, PayPal answers with the order it has, also when this request asks for something else.
       const total = orderTotal(order, ref, undefined)
       assertSameHold(ref, total.amountMinor, total.currency)
       if (order.intent !== 'AUTHORIZE') throw new InvalidRequestError(`"${request.chargeKey}" is a payment, not a hold`, { field: 'chargeKey' })
@@ -86,9 +86,11 @@ export function paypalHolds(creds: PaypalCreds): Omit<HoldProvider, 'startHold'>
     read,
 
     async capture(ref, amount, found, withoutGuarantee) {
-      let authorization = found
+      let authorization = current(found)
       for (let renewals = 0; !withoutGuarantee && authorization && Date.now() >= safeUntil(authorization); renewals += 1) {
         const renewed: PaypalAuthorization | string = renewals < RENEWALS ? await renew(ref, authorization) : 'TOO_MANY_RENEWALS'
+        // By PayPal's clock the three days aren't over yet, so the money is still safe.
+        if (renewed === 'REAUTHORIZATION_TOO_SOON') break
         if (typeof renewed === 'string') {
           const { hold } = await read(ref)
           return hold.kind === 'held' ? { ...hold, renewalRefused: renewed } : hold
@@ -107,9 +109,12 @@ export function paypalHolds(creds: PaypalCreds): Omit<HoldProvider, 'startHold'>
       return { kind: 'pending', amount }
     },
 
-    async release(ref, authorization) {
+    async release(_ref, [first]) {
       // An order that nobody approved can't be cancelled at PayPal, and reserves nothing.
-      if (authorization?.id) await post(`/v2/payments/authorizations/${authorization.id}/void`, `void:${authorization.id}`, {}, [200, 204])
+      if (!first?.id) return null
+      // PayPal frees a renewed hold through the first one, not through the renewal.
+      await post(`/v2/payments/authorizations/${first.id}/void`, `void:${first.id}`, {}, [200, 204])
+      return { kind: 'released' }
     },
 
     holdRefOf(event) {
@@ -128,10 +133,15 @@ const safeUntil = ({ create_time: made }: PaypalAuthorization): number => {
   return time + SAFE_FOR
 }
 
-/** A renewed hold is a new one at PayPal, so the newest counts. */
-function newest(order: PaypalOrder): PaypalAuthorization | null {
-  const all = (order.purchase_units ?? []).flatMap((unit) => unit.payments?.authorizations ?? [])
-  return all.reduce<PaypalAuthorization | null>((last, each) => last && Date.parse(last.create_time ?? '') > Date.parse(each.create_time ?? '') ? last : each, null)
+/** The hold and its renewals, which are new ones at PayPal. The oldest is first. */
+function authorizationsOf(order: PaypalOrder): PaypalAuthorization[] {
+  return (order.purchase_units ?? []).flatMap((unit) => unit.payments?.authorizations ?? [])
+    .sort((a, b) => Date.parse(a.create_time ?? '') - Date.parse(b.create_time ?? '') || 0)
+}
+
+/** The newest one counts. A renewal that was denied leaves the hold before it as it was. */
+function current(authorizations: PaypalAuthorization[]): PaypalAuthorization | undefined {
+  return authorizations.filter(({ status }) => status !== 'DENIED').at(-1) ?? authorizations.at(-1)
 }
 
 function capturedAs({ id, amount }: PaypalCaptureRecord): Hold {
@@ -147,13 +157,17 @@ function holdOf(order: PaypalOrder): Hold {
   const checking = captures.find((capture) => capture.status === 'PENDING')
   if (checking) return { kind: 'pending', ...(checking.amount ? { amount: parsePositivePaypalMoney(checking.amount).amountMinor } : {}) }
 
-  const authorization = newest(order)
+  const authorizations = authorizationsOf(order)
+  const authorization = current(authorizations)
   if (!authorization) {
     if (order.status === 'VOIDED') return { kind: 'released' }
     const clientSecret = extractApproveUrl(order)
     return clientSecret ? { kind: 'waiting', clientSecret } : { kind: 'pending' }
   }
-  if (authorization.status === 'VOIDED' || authorization.status === 'DENIED') return { kind: 'released' }
+  // Freeing the first one frees its renewals.
+  if ([authorizations[0]?.status, authorization.status].includes('VOIDED') || authorization.status === 'DENIED') return { kind: 'released' }
+  // PayPal checked the capture and refused it, and there is only one.
+  if (authorization.status !== 'CREATED' && captures.length > 0 && captures.every(({ status }) => TOOK_NOTHING.has(status ?? ''))) return { kind: 'released' }
   // CAPTURED without its capture shows it later.
   if (authorization.status !== 'CREATED') return { kind: 'pending' }
   const endsAt = authorization.expiration_time ? new Date(authorization.expiration_time) : undefined

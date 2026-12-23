@@ -1,7 +1,7 @@
 export { readOriginalStripeCharge, StripeChargeReadError, isStripeChargeReadError } from './stripe-charge-read.js'
 export type { StripeChargeReadInput, StripeChargeObservation, StripeChargeStatus, StripeChargeReadErrorCode } from './stripe-charge-read.js'
 import { DEFAULT_API_VERSION } from './stripe-api-version.js'
-import { isStripeHold } from './stripe-hold-mark.js'
+import { isReleasedHold, isStripeHold } from './stripe-hold-mark.js'
 import { captureRefund, paymentIntentIdentifier } from './stripe-refund-input.js'
 import { readOriginalStripeRefund } from './stripe-refund-read.js'
 import Stripe from 'stripe'
@@ -154,7 +154,7 @@ export async function classifyStripeEvent(
 
     const pi = await client.paymentIntents.retrieve(paymentIntentId)
     const chargeKey = pi.metadata?.chargeKey
-    if (!chargeKey) {
+    if (!chargeKey || isReleasedHold(pi, refund)) {
       return { ...base, kind: 'other', raw: event }
     }
 
