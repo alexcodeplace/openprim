@@ -27,6 +27,7 @@ import { DEFAULT_BLOCK_POLICY, __fieldBlockLifecycleInternals, createReusableBlo
 import { encodeFieldValueNodes, type MediaFieldRef, type TermFieldRef } from './values.js'
 import { authorizeImportedDefinitions } from './import-rights.js'
 import { cloneSourceKey, createPortableCloneProjector, portableClonePins } from './portable-clones.js'
+import { cleanRichText } from './rich-text.js'
 import {
   FieldsLifecycleError,
   assertActiveFieldsTransaction,
@@ -1281,7 +1282,12 @@ async function normalizeStagedForPublish(tx:FieldsReader,plan:FieldsImportPlan,i
     for(const [groupKey,value] of Object.entries(values)){const revision=versions[groupKey],source=plan.manifest.definitions.versions.find((entry)=>entry.groupKey===groupKey&&entry.revision===revision);if(!revision||!source)fail('integrity',`missing source group definition ${groupKey}`);const group=projectClones(source.definition),writable=importWritableGroup(group),filtered=filterWritableValues(group.fields,plain(value,`staged.values.${groupKey}`));normalized[groupKey]=await __fieldBlockLifecycleInternals.validateBlockFieldMap(writable.fields,filtered,runtimeContext,`import.${refValue.entityType}.${refValue.entityId}.${groupKey}`,'stored-values')}
     return Object.freeze({...item,after:snapshotStorage({...after,values:Object.freeze(normalized)},'staged.normalized')})
   }
-  if(item.kind==='revision'&&after.blockDocument!==undefined){const parsed=blockDocument(after.blockDocument,DEFAULT_IMPORT_LIMITS,'staged.revision.blockDocument'),document=pinsMapped?parsed:remapBlockPins(plan,parsed),serialized=await validateImportedBlockDocument(tx,document,registry,codeRegistry,context);return Object.freeze({...item,after:snapshotStorage({...after,blockDocument:JSON.parse(serialized)},'staged.normalized')})}
+  if(item.kind==='revision'){
+    const projectClones=createPortableCloneProjector(plan.manifest.definitions.versions),versions=revisionsMap(after.definitionVersions,'staged.revision.definitionVersions'),values:Record<string,unknown>={...plain(after.values,'staged.revision.values')}
+    for(const [groupKey,value] of Object.entries(values)){const source=plan.manifest.definitions.versions.find((entry)=>entry.groupKey===groupKey&&entry.revision===versions[groupKey]);if(source)values[groupKey]=await cleanRichText(projectClones(source.definition).fields,plain(value,`staged.revision.values.${groupKey}`),context.sanitizer)}
+    if(after.blockDocument===undefined)return Object.freeze({...item,after:snapshotStorage({...after,values},'staged.normalized')})
+    const parsed=blockDocument(after.blockDocument,DEFAULT_IMPORT_LIMITS,'staged.revision.blockDocument'),document=pinsMapped?parsed:remapBlockPins(plan,parsed),serialized=await validateImportedBlockDocument(tx,document,registry,codeRegistry,context);return Object.freeze({...item,after:snapshotStorage({...after,values,blockDocument:JSON.parse(serialized)},'staged.normalized')})
+  }
   if(item.kind==='blockDocument'){const parsed=blockDocument(after.document,DEFAULT_IMPORT_LIMITS,'staged.blockDocument.document'),document=pinsMapped?parsed:remapBlockPins(plan,parsed),serialized=await validateImportedBlockDocument(tx,document,registry,codeRegistry,context);return Object.freeze({...item,after:snapshotStorage({...after,document:JSON.parse(serialized)},'staged.normalized')})}
   return item
 }

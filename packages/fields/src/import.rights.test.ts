@@ -157,4 +157,19 @@ describe.each([['Postgres', postgres], ['D1', d1]] as const)('fields import on %
     await expect(site.plan(await manifestOf({ groups: [profile()] }), limited)).resolves.toBeDefined()
     await expect(site.plan(changed, owner)).resolves.toBeDefined()
   }, 90_000)
+
+  it('stores clean HTML in values and versions', async () => {
+    const site = await open(), html = '<p>Text</p><script>run()</script>', sourceRef = { entityType: 'content', entityId: 'entry-1' }
+    const values = { profile: { text: html, rows: [{ rowId: 'row-1', values: { text: html } }] } }, definitionVersions = { profile: 1 }
+    const manifest = await manifestOf({
+      groups: [profile()], entities: [{ sourceRef, values, definitionVersions }] as never,
+      revisions: [{ sourceRevisionKey: 'version-1', parentRevisionKey: 'parent-1', sourceRef, values, definitionVersions, createdAt: stamp, createdBySourceId: 'writer', sourceVersion: 1 }] as never,
+    })
+    await site.run(await site.plan(manifest, person()), person())
+    const live = await site.query<{ text: string }>(sql`SELECT value_text AS text FROM field_value_nodes WHERE field_key = 'text'`)
+    expect(live.map(({ text }) => text)).toEqual(['<p>Text</p>', '<p>Text</p>'])
+    const [version] = await site.query<{ values: unknown }>(sql`SELECT "values" AS "values" FROM field_revisions`)
+    expect(typeof version!.values === 'string' ? JSON.parse(version!.values) : version!.values)
+      .toEqual({ profile: { text: '<p>Text</p>', rows: [{ rowId: 'row-1', values: { text: '<p>Text</p>' } }] } })
+  }, 90_000)
 })
