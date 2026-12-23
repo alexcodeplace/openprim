@@ -135,9 +135,10 @@ Subscribe your webhook to `CHECKOUT.ORDER.APPROVED`, `CHECKOUT.PAYMENT-APPROVAL.
 
 ### Purchases
 
-For `/purchase`, charge with the `request` that `claimPurchaseCharge` returns, and save PayPal's order ID. While the purchase is
-`committed` or `unknown`, call `captureOrder` from the return page, the webhook and your timer, and pass its result to this
-function. Pass `null` after an error that `isChargeFailedError` recognizes. `purchaseDeps` is what `preparePurchase` gets:
+For `/purchase`, charge with the `request` that `claimPurchaseCharge` returns. Save the purchase's ID with PayPal's order ID, in a
+table next to `paypal_orders`, so your webhook knows a purchase from a checkout. While the purchase is `committed` or `unknown`,
+call `captureOrder` from the return page, the webhook and your timer, and pass its result to this function. Pass `null` after an
+error that `isChargeFailedError` recognizes. `purchaseDeps` is what `preparePurchase` gets:
 
 ```ts
 import type { PaypalCaptureResult } from '@openprim/billing/paypal'
