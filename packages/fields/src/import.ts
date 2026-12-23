@@ -698,9 +698,10 @@ function retainedPayloadBytes(value:unknown,field='import journal payload'):stri
 
 export async function startFieldsImport(tx:FieldsTransaction,plan:FieldsImportPlan,staging:FieldsImportStaging,command:FieldsImportCommand,registry:FieldTypeRegistry,codeRegistry:CodeFieldsRegistrySnapshot,context:FieldsContext,effects?:FieldsImportEffects):Promise<FieldsImportJournal>{
   assertActiveFieldsTransaction(tx);await assertPlanIdentity(plan);const commandScope=validateCommand(command,true);if(!sameScope(commandScope,plan.scope)||command.expectedPlanId!==plan.planId||command.expectedManifestHash!==plan.manifestHash)fail('operation-conflict','start command identity differs from plan');if(staging.visibility!=='hiddenUntilPublish')fail('validation','staging visibility must be hiddenUntilPublish');const hostSessionId=importSessionId(staging.hostSessionId)
-  const authorized=requireAuthorizedFieldsContext(context),policy=await authorizePlan(context,plan);if(policy!==plan.authorizationPolicyVersion)fail('access-denied','import scope is unavailable');await assertRuntimeBindings(tx,plan,registry,codeRegistry,false);await authorizeImportedDefinitions(tx,plan,codeRegistry.optionsPages,context)
+  const authorized=requireAuthorizedFieldsContext(context),policy=await authorizePlan(context,plan);if(policy!==plan.authorizationPolicyVersion)fail('access-denied','import scope is unavailable');await assertRuntimeBindings(tx,plan,registry,codeRegistry,false)
   const requestHash=await fieldsRequestHash({kind:'start',planId:plan.planId,manifestHash:plan.manifestHash,scope:plan.scope,staging:{hostSessionId,visibility:'hiddenUntilPublish'},registryVersion:registry.version,codeRegistryVersion:codeRegistry.version,codeRegistryHash:codeRegistry.canonicalHash,command})
   const receipt=await readFieldsReceipt(tx,command.operationId);if(receipt){assertReceiptReplay(receipt,{kind:'fields:import-start',context:authorized,requestHash});return receiptJournal(receipt.result)}
+  await authorizeImportedDefinitions(tx,plan,codeRegistry.optionsPages,context)
   await assertRuntimeBindings(tx,plan,registry,codeRegistry,true)
   const existing=await execRows<Record<string,unknown>>(tx,sql`SELECT import_id FROM fields_import_journal WHERE host_session_id=${hostSessionId} LIMIT 1`);if(existing.length)fail('operation-conflict','staging session already exists')
   const importId=hostSessionId,nextSection=firstSection(plan),now=new Date().toISOString(),payload:PersistedImportPayload=Object.freeze({plan})
@@ -781,7 +782,6 @@ export async function prepareStartFieldsImportD1(
   const authorized=requireAuthorizedFieldsContext(context),policy=await authorizePlan(context,plan)
   if(policy!==plan.authorizationPolicyVersion)fail('access-denied','import scope is unavailable')
   await assertRuntimeBindings(db,plan,registry,codeRegistry,false)
-  await authorizeImportedDefinitions(db,plan,codeRegistry.optionsPages,context)
   const requestHash=await fieldsRequestHash({kind:'start',planId:plan.planId,manifestHash:plan.manifestHash,scope:plan.scope,staging:{hostSessionId,visibility:'hiddenUntilPublish'},registryVersion:registry.version,codeRegistryVersion:codeRegistry.version,codeRegistryHash:codeRegistry.canonicalHash,command})
   const scope=principalScope(authorized),receipt=await readFieldsReceipt(db,command.operationId)
   if(receipt){
@@ -790,6 +790,7 @@ export async function prepareStartFieldsImportD1(
     if(result.importId!==hostSessionId||result.planId!==plan.planId||result.manifestHash!==plan.manifestHash||!sameScope(result.scope,plan.scope))fail('operation-conflict','persisted start result differs from requested import')
     return Object.freeze({items:d1Items(await d1ImportReplayGuard(db,command.operationId,'fields:import-start',scope,requestHash,hostSessionId,result)),result})
   }
+  await authorizeImportedDefinitions(db,plan,codeRegistry.optionsPages,context)
   const snapshot=await readValueCorpus(db,plan.scope)
   if(await hashValueCorpus(snapshot)!==plan.valueCorpusVersion)fail('stale-plan','destination value corpus changed since plan')
   const importId=hostSessionId,nextSection=firstSection(plan),state:FieldsImportJournal['state']=nextSection?'planned':'staged',now=new Date().toISOString()
@@ -1284,7 +1285,7 @@ async function normalizeStagedForPublish(tx:FieldsReader,plan:FieldsImportPlan,i
   }
   if(item.kind==='revision'){
     const projectClones=createPortableCloneProjector(plan.manifest.definitions.versions),versions=revisionsMap(after.definitionVersions,'staged.revision.definitionVersions'),values:Record<string,unknown>={...plain(after.values,'staged.revision.values')}
-    for(const [groupKey,value] of Object.entries(values)){const source=plan.manifest.definitions.versions.find((entry)=>entry.groupKey===groupKey&&entry.revision===versions[groupKey]);if(source)values[groupKey]=await cleanRichText(projectClones(source.definition).fields,plain(value,`staged.revision.values.${groupKey}`),context.sanitizer)}
+    for(const [groupKey,value] of Object.entries(values)){const source=plan.manifest.definitions.versions.find((entry)=>entry.groupKey===groupKey&&entry.revision===versions[groupKey]);if(!source)fail('integrity',`missing source group definition ${groupKey}`);values[groupKey]=await cleanRichText(projectClones(source.definition).fields,plain(value,`staged.revision.values.${groupKey}`),context.sanitizer)}
     if(after.blockDocument===undefined)return Object.freeze({...item,after:snapshotStorage({...after,values},'staged.normalized')})
     const parsed=blockDocument(after.blockDocument,DEFAULT_IMPORT_LIMITS,'staged.revision.blockDocument'),document=pinsMapped?parsed:remapBlockPins(plan,parsed),serialized=await validateImportedBlockDocument(tx,document,registry,codeRegistry,context);return Object.freeze({...item,after:snapshotStorage({...after,values,blockDocument:JSON.parse(serialized)},'staged.normalized')})
   }
