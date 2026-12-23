@@ -74,8 +74,12 @@ again from their dashboards:
 
 ```sql
 SELECT event_id FROM webhook_events
-WHERE processed_at IS NULL AND (claimed_at IS NULL OR claimed_at < now() - interval '5 minutes');
+WHERE processed_at IS NULL AND (claimed_at IS NULL OR claimed_at < now() - interval '5 minutes')
+  AND event_id !~ ':(settlement|refund|refund_failed|delivery):';
 ```
+
+The last line leaves out the rows that aren't events. Each payment, refund and delivery has a row too, so that two events about the
+same payment reach your `dispatch` once.
 
 ### What you may delete
 

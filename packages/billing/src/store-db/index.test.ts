@@ -101,16 +101,23 @@ describe('dbIntents', () => {
     await store.recordProviderRef('order-1', 'pi_1')
     expect(await store.claimIntent('order-1', charge)).toBe('pending')
     await store.markIntentSettled('order-1')
-    expect(await store.claimIntent('order-1', charge)).toBe('settled')
+    expect(await store.claimIntent('order-1', charge)).toEqual({ status: 'settled', ...charge, providerRef: 'pi_1' })
     expect(await db.select().from(chargeIntents)).toMatchObject([{ chargeKey: 'order-1', ...charge, status: 'settled', providerRef: 'pi_1' }])
   })
 
   it('never calls another amount or currency paid', async () => {
+    const ask = vi.fn()
+    const settle = (request: { amount: number; currency: string }) => settleCharge({ chargeKey: 'order-1', ...request }, {
+      provider: { charge: ask } as unknown as PaymentProvider, ledger: {} as LedgerSeam, db, intentStore: store,
+    })
     await store.claimIntent('order-1', charge)
     const others = [{ amount: 1251, currency: 'EUR' }, { amount: 1250, currency: 'USD' }]
-    for (const other of others) await expect(store.claimIntent('order-1', other)).rejects.toMatchObject({ code: 'INVALID_REQUEST' })
+    // The first charge may still be paid, so nobody should charge again.
+    for (const other of others) await expect(settle(other)).rejects.toMatchObject({ code: 'CHARGE_INTENT_PENDING' })
     await store.markIntentSettled('order-1')
-    for (const other of others) await expect(store.claimIntent('order-1', other)).rejects.toMatchObject({ code: 'INVALID_REQUEST' })
+    for (const other of others) await expect(settle(other)).rejects.toMatchObject({ code: 'CHARGE_CONFLICT', context: { chargeKey: 'order-1', ...charge } })
+    expect(await settle(charge)).toMatchObject({ kind: 'settled', ...charge })
+    expect(ask).not.toHaveBeenCalled()
   })
 
   it('lists the charges that are open for longer, the newest first', async () => {
@@ -145,7 +152,7 @@ describe('dbIntents', () => {
     expect(await store.claimIntent('declined', charge)).toBe('pending')
     await store.markIntentSettled('declined') // the money came after all
     await store.markIntentFailed('declined')
-    expect(await store.claimIntent('declined', charge)).toBe('settled')
+    expect(await store.claimIntent('declined', charge)).toMatchObject({ status: 'settled' })
   })
 
   it('says when there is no such charge', async () => {

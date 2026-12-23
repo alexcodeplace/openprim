@@ -13,4 +13,4 @@ import { dbIntents, dbWebhookEvents, pushSchema, reconcileOpenCharges } from '@o
 - Stores of your own work as before. If your tables have the names and columns from our comments, you can switch and keep the data. `pushSchema` adds the columns `provider_ref` and `checked_at` to `charge_intents` if they are missing. It throws and changes nothing in a table that has the same name and doesn't fit.
 - A status of your own in `charge_intents` counts as open, so it never leads to a second charge. Only `settled` means paid, and only `settled` and `failed` are closed.
 - With more than one webhook address, give each store a name: `dbWebhookEvents(db, { name: 'shop' })`. Without one, the events you saved so far stay known.
-- `dbIntents` refuses a charge key that was used with another amount or currency, instead of reporting the new amount as paid.
+- `dbIntents` tells `settleCharge` what was paid under a charge key, so a request for another amount or currency throws `ChargeConflictError`.

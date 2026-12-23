@@ -36,13 +36,10 @@ export function dbIntents<S extends BillingSchema>(db: StoreDatabase<S>): DbInte
         .returning({ key })
       if (won.length > 0) return 'won'
       const [intent] = await db.select().from(chargeIntents).where(eq(key, chargeKey))
-      if (!intent) return 'pending'
-      // 'settled' would tell the caller that the new amount is paid.
-      if (intent.amount !== amount || intent.currency !== currency) {
-        throw new InvalidRequestError(`${chargeKey} was saved with another amount or currency. Use a new key`, { field: 'chargeKey' })
-      }
       // settleCharge charges on every answer it doesn't know, and your table may have a status that isn't ours.
-      return intent.status === 'settled' ? 'settled' : 'pending'
+      if (intent?.status !== 'settled') return 'pending'
+      // With what was paid, settleCharge notices a request for another amount.
+      return { status: 'settled', amount: intent.amount, currency: intent.currency, providerRef: intent.providerRef }
     },
     recordProviderRef: (chargeKey, providerRef) => update(chargeKey, { providerRef }),
     markIntentSettled: (chargeKey) => update(chargeKey, { status: 'settled' }),

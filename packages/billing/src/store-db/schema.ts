@@ -5,7 +5,7 @@ const moment = (name: string) => timestamp(name, { withTimezone: true })
 
 /** Webhook events that a delivery works on or has finished. */
 export const webhookEvents = pgTable('webhook_events', {
-  /** The ID from the provider, after the name of the store if it has one. */
+  /** The ID from the provider, after the name of the store if it has one. Payments, refunds and deliveries have rows of their own. */
   eventId: text('event_id').primaryKey(),
   claimedAt: moment('claimed_at'),
   claimToken: text('claim_token'),
