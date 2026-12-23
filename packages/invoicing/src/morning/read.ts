@@ -45,7 +45,15 @@ function original(value: InvoiceDocumentReadRequest, units: Readonly<Record<stri
   if (!/^[A-Z]{3}$/.test(currency) || !Object.hasOwn(units, currency) || typeof documentType !== 'string'
     || !Object.hasOwn(typeCodes, documentType) || typeof row.totalMinor !== 'bigint' || row.totalMinor < 0n
     || row.totalMinor > BigInt(Number.MAX_SAFE_INTEGER)) fail(inputCode)
-  return { idempotencyKey, currency, documentType: documentType as InvoiceDocumentReadRequest['documentType'], totalMinor: row.totalMinor }
+  const requestedAt = row.requestedAt
+  if (requestedAt !== undefined && !(requestedAt instanceof Date && Number.isFinite(requestedAt.getTime()))) fail(inputCode)
+  return { idempotencyKey, currency, documentType: documentType as InvoiceDocumentReadRequest['documentType'], totalMinor: row.totalMinor,
+    ...(requestedAt === undefined ? {} : { requestedAt: new Date(requestedAt) }) }
+}
+/** Morning dates a document in its own time zone, so the days before and after belong to the search. */
+function daysAround(at: Date): { fromDate: string; toDate: string } {
+  const day = (offset: number) => new Date(at.getTime() + offset * 86_400_000).toISOString().slice(0, 10)
+  return { fromDate: day(-1), toDate: day(1) }
 }
 function checkedDocument(row: Record<string, unknown>, request: InvoiceDocumentReadRequest, digits: number): { id: string; number: string | null } {
   if (row.remarks !== request.idempotencyKey || row.type !== typeCodes[request.documentType] || row.currency !== request.currency) fail()
@@ -109,35 +117,41 @@ export function createMorningDocumentReader(value: MorningDocumentReaderOptions)
     try { token = text(await tokenClient.exchangeToken(credentials), 8192) }
     catch { return fail('MORNING_DOCUMENT_READ_UNAVAILABLE') }
     const headers = { 'content-type': 'application/json', accept: 'application/json', authorization: 'Bearer ' + token }
-    let total: number | null = null, pages: number | null = null, selected: { id: string; number: string | null } | null = null
-    const seen = new Set<string>()
-    for (let page = 1; page <= maxPages; page++) {
-      const raw = await call('/documents/search', { method: 'POST', headers,
-        body: JSON.stringify({ page, pageSize, description: request.idempotencyKey, type: [typeCodes[request.documentType]] }) })
-      const envelope = plain(sourceJson(raw!))
-      const count = integer(envelope.total, 0, Number.MAX_SAFE_INTEGER), pageCount = integer(envelope.pages, 0, Number.MAX_SAFE_INTEGER)
-      if (integer(envelope.page, 1, maxPages) !== page || integer(envelope.pageSize, 1, 100) !== pageSize) fail()
-      if (total !== null && (total !== count || pages !== pageCount)) fail('MORNING_DOCUMENT_READ_AMBIGUOUS')
-      total = count; pages = pageCount
-      if (count === 0) {
-        if (page !== 1 || pageCount > 1 || envelope.from !== 0 || envelope.to !== 0 || !Array.isArray(envelope.items) || envelope.items.length) fail()
-        return { status: 'unknown' }
+    async function search(filter: Record<string, string>): Promise<{ id: string; number: string | null } | null> {
+      let total: number | null = null, pages: number | null = null, selected: { id: string; number: string | null } | null = null
+      const seen = new Set<string>()
+      for (let page = 1; page <= maxPages; page++) {
+        const raw = await call('/documents/search', { method: 'POST', headers,
+          body: JSON.stringify({ page, pageSize, ...filter, type: [typeCodes[request.documentType]] }) })
+        const envelope = plain(sourceJson(raw!))
+        const count = integer(envelope.total, 0, Number.MAX_SAFE_INTEGER), pageCount = integer(envelope.pages, 0, Number.MAX_SAFE_INTEGER)
+        if (integer(envelope.page, 1, maxPages) !== page || integer(envelope.pageSize, 1, 100) !== pageSize) fail()
+        if (total !== null && (total !== count || pages !== pageCount)) fail('MORNING_DOCUMENT_READ_AMBIGUOUS')
+        total = count; pages = pageCount
+        if (count === 0) {
+          if (page !== 1 || pageCount > 1 || envelope.from !== 0 || envelope.to !== 0 || !Array.isArray(envelope.items) || envelope.items.length) fail()
+          return null
+        }
+        if (pageCount !== Math.ceil(count / pageSize) || page > pageCount || envelope.from !== (page - 1) * pageSize + 1
+          || envelope.to !== Math.min(page * pageSize, count) || !Array.isArray(envelope.items)
+          || envelope.items.length !== Math.min(pageSize, count - (page - 1) * pageSize)) fail()
+        for (const item of envelope.items) {
+          const row = plain(item), id = uuid(row.id)
+          if (seen.has(id)) fail('MORNING_DOCUMENT_READ_AMBIGUOUS')
+          seen.add(id)
+          if (row.remarks !== request.idempotencyKey) continue
+          const candidate = checkedDocument(row, request, digits)
+          if (selected !== null) fail('MORNING_DOCUMENT_READ_AMBIGUOUS')
+          selected = candidate
+        }
+        if (pageCount > maxPages) return null
+        if (page === pageCount) break
       }
-      if (pageCount !== Math.ceil(count / pageSize) || page > pageCount || envelope.from !== (page - 1) * pageSize + 1
-        || envelope.to !== Math.min(page * pageSize, count) || !Array.isArray(envelope.items)
-        || envelope.items.length !== Math.min(pageSize, count - (page - 1) * pageSize)) fail()
-      for (const item of envelope.items) {
-        const row = plain(item), id = uuid(row.id)
-        if (seen.has(id)) fail('MORNING_DOCUMENT_READ_AMBIGUOUS')
-        seen.add(id)
-        if (row.remarks !== request.idempotencyKey) continue
-        const candidate = checkedDocument(row, request, digits)
-        if (selected !== null) fail('MORNING_DOCUMENT_READ_AMBIGUOUS')
-        selected = candidate
-      }
-      if (pageCount > maxPages) return { status: 'unknown' }
-      if (page === pageCount) break
+      return selected
     }
+    // Earlier versions made the key the description of a document. Now only its remarks have it, and Morning can't search for those.
+    const selected = await search({ description: request.idempotencyKey })
+      ?? (request.requestedAt ? await search(daysAround(request.requestedAt)) : null)
     if (!selected) return { status: 'unknown' }
     const raw = await call('/documents/' + selected.id, { method: 'GET', headers }, true)
     if (raw === null) return { status: 'unknown' }

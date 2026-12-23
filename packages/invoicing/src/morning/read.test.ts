@@ -154,6 +154,61 @@ describe('original-only Morning document reader', () => {
         && !error.message.includes('private') && !JSON.stringify(error).includes('password'))
     }
   })
+  describe('for a document that has the key only in its remarks', () => {
+    const requestedAt = new Date('2026-07-31T23:30:00Z')
+    // In Israel it was August already.
+    const lost = { ...document(), description: undefined as string | undefined, documentDate: '2026-08-01' }
+    const others = Array.from({ length: 5 }, (_, index) => ({
+      ...lost, id: '44444444-4444-4444-8444-00000000000' + index, remarks: 'another-' + index, documentDate: '2026-07-30',
+    }))
+    /** Filters and pages as Morning's documentation says. */
+    function morning(documents: Array<typeof lost>, maxPages = 3) {
+      const searches: unknown[] = []
+      const fetcher = vi.fn<typeof fetch>().mockImplementation(async (input, init) => {
+        const path = String(input).slice(baseUrl.length)
+        if (path === '/account/token') return json({ token: 'token' })
+        if (path !== '/documents/search') return json(documents.find(each => path === '/documents/' + each.id))
+        const { page: number, pageSize, type, ...filter } = JSON.parse(String(init?.body)) as {
+          page: number; pageSize: number; type: number[]; description?: string; fromDate?: string; toDate?: string }
+        if (number === 1) searches.push(filter)
+        const { description, fromDate = '', toDate = '9' } = filter
+        const found = documents.filter(each => type.includes(each.type) && each.documentDate >= fromDate && each.documentDate <= toDate
+          && (description === undefined || each.description === description))
+        const start = (number - 1) * pageSize, items = found.slice(start, start + pageSize)
+        return json({ total: found.length, pages: Math.ceil(found.length / pageSize), page: number, pageSize,
+          from: items.length ? start + 1 : 0, to: start + items.length, items })
+      })
+      const reader = createMorningDocumentReader({ baseUrl, minorUnitDigits: { USD: 2 }, pageSize: 2, maxPages, fetch: fetcher })
+      return { searches, read: (over: Partial<InvoiceDocumentReadRequest> = { requestedAt }) => reader.read(credentials, { ...request(), ...over }) }
+    }
+    const byKey = { description: key }, byDays = { fromDate: '2026-07-30', toDate: '2026-08-01' }
+
+    it('looks at the days around the request', async () => {
+      const f = morning([...others, lost])
+      expect(await f.read()).toMatchObject({ status: 'found', result: { documentId: id, documentNumber: '1001' } })
+      expect(f.searches).toEqual([byKey, byDays])
+    })
+    it('finds a document of an earlier version by its description', async () => {
+      const f = morning([...others, { ...lost, description: key, documentDate: '2026-01-01' }])
+      expect(await f.read()).toMatchObject({ status: 'found', result: { documentId: id } })
+      expect(f.searches).toEqual([byKey])
+    })
+    it('answers unknown when it cannot look at all documents of those days', async () => {
+      expect(await morning([lost, ...others], 2).read()).toEqual({ status: 'unknown' })
+    })
+    it('answers unknown when the document is of another day, or nobody says when it was requested', async () => {
+      expect(await morning([...others, { ...lost, documentDate: '2026-08-02' }]).read()).toEqual({ status: 'unknown' })
+      const f = morning([...others, lost])
+      expect(await f.read({})).toEqual({ status: 'unknown' })
+      expect(f.searches).toEqual([byKey])
+    })
+    it('refuses to choose between two documents with the key', async () => {
+      await expectCode(morning([lost, { ...lost, id: other }]).read(), 'MORNING_DOCUMENT_READ_AMBIGUOUS')
+    })
+    it('refuses a time that is none', async () => {
+      await expectCode(morning([lost]).read({ requestedAt: new Date('yesterday') }), 'MORNING_DOCUMENT_READ_INPUT')
+    })
+  })
   it('publishes a structural redacted error identity for isolated installs', () => {
     const error = new MorningDocumentReadError('MORNING_DOCUMENT_READ_INVALID')
     expect(isMorningDocumentReadError(error)).toBe(true)

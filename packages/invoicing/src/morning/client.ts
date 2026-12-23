@@ -96,7 +96,6 @@ function buildDocumentPayload(spec: DocumentSpec): Record<string, unknown> {
     type: documentTypeCode(spec.docType),
     lang: spec.lang ?? 'en',
     remarks: spec.idempotencyKey,
-    description: spec.idempotencyKey,
     currency: spec.currency,
     vatType: documentVatType(spec),
     client: {
@@ -127,10 +126,10 @@ function buildDocumentPayload(spec: DocumentSpec): Record<string, unknown> {
 // `yanivps/green-invoice` (`green_invoice/models.py`: PaymentType, DocumentType,
 // PaymentCardType, PaymentDealType, IDocumentPayment fields date,type,price,currency,
 // currencyRate,bankName,bankBranch,bankAccount,chequeNum,accountId,transactionId,cardType,
-// cardNum,dealType,numPayments,firstPayment), read 2026-09-04; the official reference is
-// https://developers.morning.co/api (Documents → Add document → payment) — it returned
-// 404 from our network on 2026-09-04, so the mirror is the cited source and the comment
-// must say so. Document type codes there match the repo's existing 305/320/330/400 table
+// cardNum,dealType,numPayments,firstPayment), read 2026-09-04. Morning's own description,
+// https://developers.morning.co/docs/openapi.bundled.json (PaymentGroup and DocumentType,
+// read 2026-12-24), has the same codes, except that it does not mention -1. Document type
+// codes there match the repo's existing 305/320/330/400 table
 // (receipt = 400, tax invoice receipt = 320, receipt for donation = 405).
 const PAYMENT_TYPE_CODES = {
   cash: 1,
