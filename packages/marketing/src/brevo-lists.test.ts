@@ -31,7 +31,7 @@ function fakeBrevo(
   const adapter = makeBrevoAdapter({ apiKey: 'key', fetchImpl, senderEmail: 'news@example.com', complianceStore: createMemoryComplianceStore() })
   return { clean: () => adapter.deleteFinishedCampaignLists(), calls, left: () => lists.map(({ id }) => id) }
 }
-const ours = async (id: number, campaignId: number): Promise<List> => ({ id, name: await campaignListName(String(campaignId), id) })
+const ours = async (id: number, campaignId: number, from = [1]): Promise<List> => ({ id, name: await campaignListName(String(campaignId), id, from) })
 const sent = (id: number, lists: number[] = []): Campaign => ({ id, status: 'sent', lists })
 
 describe('the lists of campaigns that are done', () => {
@@ -44,12 +44,13 @@ describe('the lists of campaigns that are done', () => {
         { id: 102, name: copy },
         { id: 103, name: 'Campaign 7, people with consent' },
         { id: 104, name: `${(await ours(104, 7)).name} for Ada` },
-        await ours(105, 9), // a campaign that nobody has any more
+        await ours(105, 9, [1, 2]), // a campaign that nobody has any more
+        { id: 106, name: (await ours(106, 7)).name.replace('list 1', 'list 2') },
       ],
       email: [sent(7, [101])],
     })
     expect(await brevo.clean()).toEqual({ deleted: ['101', '105'], kept: [] })
-    expect(brevo.left()).toEqual([1, 102, 103, 104])
+    expect(brevo.left()).toEqual([1, 102, 103, 104, 106])
   })
 
   it.each(['draft', 'queued', 'suspended', 'in_process', 'in_review', 'cancelling', 'cancelled', 'archive', 'a new one'])('stay while their campaign is not sent: %s', async (status) => {
@@ -91,13 +92,13 @@ describe('nothing is deleted', () => {
     expect(brevo.left()).toEqual([101])
   })
 
-  it('when the campaigns change while they are read, because one could be missed', async () => {
+  it.each([51, 53])('when the campaigns change while they are read, because one could be missed: %s and not 52', async (count) => {
     let reads = 0
     const page = Array.from({ length: 50 }, (_, n) => ({ id: n + 1, status: 'sent', recipients: { lists: [], exclusionLists: [] } }))
     const brevo = fakeBrevo({ lists: [await ours(101, 7)] }, (path) => {
       if (path !== '/emailCampaigns') return
       reads += 1
-      return reads === 1 ? json({ count: 52, campaigns: page }) : json({ count: 51, campaigns: [{ ...page[0], id: 52 }] })
+      return reads === 1 ? json({ count: 52, campaigns: page }) : json({ count, campaigns: [{ ...page[0], id: 52 }] })
     })
     await expect(brevo.clean()).rejects.toMatchObject({ message: 'brevo changed while it was read', retryable: true })
     expect(brevo.left()).toEqual([101])

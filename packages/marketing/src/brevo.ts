@@ -1,6 +1,6 @@
 import { askBrevo, brevoFetch, parseBrevoError, type BrevoApiCreds } from './brevo-api.js'
 import { startCheckedCampaign } from './brevo-campaign.js'
-import { deleteFinishedCampaignLists, type DeletedCampaignLists } from './brevo-lists.js'
+import { deleteFinishedCampaignLists, readAll, type DeletedCampaignLists } from './brevo-lists.js'
 import {
   MarketingProviderError,
   registerMarketingAdapter,
@@ -52,7 +52,7 @@ export type BrevoAdapter = Omit<MarketingAdapter, 'upsertContact'> & {
     opts?: BrevoUpsertContactOpts,
   ): Promise<void>
   createSegment(def: { name: string; listId: number }): Promise<{ id: number; name: string }>
-  /** Checks consent now, and not again when Brevo sends. */
+  /** Checks consent now, and not again when Brevo sends. Call it again to check everybody on the campaign's first lists again. */
   scheduleCampaign(campaignId: string | number, scheduledAt: string, opts: SendCampaignOpts): Promise<SendCampaignResult>
   /**
    * Deletes the lists that `sendCampaign` and `scheduleCampaign` made for campaigns that have been sent or are gone. A list that
@@ -143,10 +143,8 @@ export function makeBrevoAdapter(creds: BrevoCreds): BrevoAdapter {
     },
 
     async lists(): Promise<MarketingList[]> {
-      const response = await brevoFetch(creds, '/contacts/lists?limit=50', { method: 'GET' })
-      if (!response.ok) throw await parseBrevoError(response)
-      const payload = (await response.json()) as { lists?: Array<{ id: number; name: string }> }
-      return (payload.lists ?? []).map((list) => ({ id: String(list.id), name: list.name }))
+      const lists = await readAll<{ id: number; name: string }>(creds, '/contacts/lists', 'lists')
+      return lists.map(({ id, name }) => ({ id: String(id), name }))
     },
 
     async createCampaign(campaign: Omit<Campaign, 'id'>): Promise<Campaign> {
@@ -199,19 +197,10 @@ export function makeBrevoAdapter(creds: BrevoCreds): BrevoAdapter {
     },
 
     async syncSuppression(): Promise<SuppressionEntry[]> {
-      // limit=50 is a single page; full pagination is deferred/out-of-scope (plan Task 4).
-      const response = await brevoFetch(creds, '/smtp/blockedContacts?limit=50', {
-        method: 'GET',
-      })
-      if (!response.ok) throw await parseBrevoError(response)
-      const payload = (await response.json()) as {
-        contacts?: Array<{
-          email: string
-          blockedAt?: string
-          reason?: { code?: string; message?: string }
-        }>
-      }
-      return (payload.contacts ?? []).map((entry) => ({
+      // 100 is the most at once: https://developers.brevo.com/reference/get-transac-blocked-contacts
+      const blocked = await readAll<{ email: string; blockedAt?: string; reason?: { code?: string } }>(
+        creds, '/smtp/blockedContacts', 'contacts', { limit: 100 })
+      return blocked.map((entry) => ({
         email: entry.email,
         reason: mapBrevoSuppressionReason(entry.reason?.code),
         suppressedAt: entry.blockedAt ?? '',

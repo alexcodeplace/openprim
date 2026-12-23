@@ -2,34 +2,49 @@ import { askBrevo, invalidAnswer, type BrevoApiCreds } from './brevo-api.js'
 import { MarketingProviderError } from './index.js'
 
 /**
- * The name of the list that a campaign gets. The mark at its end is made from the ID of the list, so it fits this list alone:
- * not one that somebody has given such a name, and not a copy. Somebody who renames the list takes it over.
+ * The name of the list that a campaign gets, with the lists that its people come from. The mark at its end is made from the ID of
+ * the list, so it fits this list alone: not one that somebody has given such a name, and not a copy. Somebody who renames the
+ * list takes it over.
  */
-export async function campaignListName(campaignId: string, listId: number): Promise<string> {
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`openprim: list ${listId} of campaign ${campaignId}`))
+export async function campaignListName(campaignId: string, listId: number, from: number[]): Promise<string> {
+  const lists = from.join(', ')
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`openprim: list ${listId} of campaign ${campaignId} from ${lists}`))
   const mark = Array.from(new Uint8Array(digest).subarray(0, 8), (byte) => byte.toString(16).padStart(2, '0')).join('')
-  return `Campaign ${campaignId}, people with consent (${mark})`
+  return `Campaign ${campaignId}, people with consent from ${from.length === 1 ? 'list' : 'lists'} ${lists} (${mark})`
 }
 
-/** Everything behind a paged address, or an error. One that is missed would count as not there. */
-async function readAll<T extends { id: number }>(creds: BrevoApiCreds, path: string, field: string): Promise<T[]> {
-  const limit = 50
-  const entries = new Map<number, T>()
-  let total: number | undefined
-  for (let offset = 0; ;) {
-    const answer = await askBrevo<Record<string, unknown>>(creds, 'GET', `${path}${path.includes('?') ? '&' : '?'}limit=${limit}&offset=${offset}&sort=asc`)
+/** What `campaignListName` has put into the name of this list, or undefined when it is not one of ours. */
+export async function readCampaignListName(name: string, listId: number): Promise<{ campaignId: string; from: number[] } | undefined> {
+  const [, campaignId, lists] = /^Campaign (.+), people with consent from lists? (\d+(?:, \d+)*) \([0-9a-f]{16}\)$/.exec(name) ?? []
+  if (campaignId === undefined || lists === undefined) return undefined
+  const from = lists.split(', ').map(Number)
+  return name === (await campaignListName(campaignId, listId, from)) ? { campaignId, from } : undefined
+}
+
+/**
+ * Everything behind a paged address, or an error. The oldest come first, so what is new meanwhile comes at the end. When something
+ * goes, the others move up, and one of them was on no page. With `unchanged`, something new is an error too: it could hide that.
+ */
+export async function readAll<T extends object>(
+  creds: BrevoApiCreds, path: string, field: string, { limit = 50, unchanged = false }: { limit?: number; unchanged?: boolean } = {},
+): Promise<T[]> {
+  const entries: T[] = []
+  for (let before: number | undefined; ;) {
+    const answer = await askBrevo<Record<string, unknown>>(
+      creds, 'GET', `${path}${path.includes('?') ? '&' : '?'}limit=${limit}&offset=${entries.length}&sort=asc`)
     if (!answer) throw invalidAnswer()
     const page = (answer[field] ?? []) as T[]
     const count = answer.count ?? (page.length === 0 ? 0 : undefined)
     if (!Array.isArray(page) || typeof count !== 'number') throw invalidAnswer()
-    for (const entry of page) entries.set(entry.id, entry)
-    total ??= count
-    offset += page.length
-    const finished = offset >= count
-    if (count !== total || (finished ? entries.size !== count : page.length === 0)) {
+    entries.push(...page)
+    before ??= count
+    const finished = entries.length >= count
+    if (count < before || (!finished && page.length === 0) ||
+      (unchanged && (count !== before || (finished && new Set(entries.map((entry) => (entry as { id?: number }).id)).size !== count)))) {
       throw new MarketingProviderError('brevo changed while it was read', 'brevo', true)
     }
-    if (finished) return [...entries.values()]
+    if (finished) return entries
+    before = count
   }
 }
 
@@ -42,14 +57,14 @@ async function stillNeeded(creds: BrevoApiCreds): Promise<{ campaigns: Set<strin
   const need = (...groups: (number[] | undefined)[]) => { for (const id of groups.flat()) if (id !== undefined) lists.add(id) }
 
   for (const path of ['/emailCampaigns?excludeHtmlContent=true', '/smsCampaigns']) {
-    for (const { id, status, recipients } of await readAll<{ id: number; status?: string; recipients?: SentTo }>(creds, path, 'campaigns')) {
+    for (const { id, status, recipients } of await readAll<{ id: number; status?: string; recipients?: SentTo }>(creds, path, 'campaigns', { unchanged: true })) {
       if (status === 'sent') continue
       if (!recipients) throw invalidAnswer()
       need(recipients.lists, recipients.exclusionLists)
       if (path.startsWith('/email')) campaigns.add(String(id))
     }
   }
-  for (const { id, campaignStatus } of await readAll<{ id: number; campaignStatus?: string }>(creds, '/whatsappCampaigns', 'campaigns')) {
+  for (const { id, campaignStatus } of await readAll<{ id: number; campaignStatus?: string }>(creds, '/whatsappCampaigns', 'campaigns', { unchanged: true })) {
     if (campaignStatus === 'sent') continue
     const campaign = await askBrevo<{ recipients?: { includedLists?: number[]; excludedLists?: number[] } }>(creds, 'GET', `/whatsappCampaigns/${id}`)
     if (!campaign?.recipients) throw invalidAnswer()
@@ -69,8 +84,8 @@ export async function deleteFinishedCampaignLists(creds: BrevoApiCreds): Promise
   // The lists come first: one that is made while the campaigns are read is not among them.
   const own: { id: number; campaignId: string }[] = []
   for (const { id, name } of await readAll<{ id: number; name: string }>(creds, '/contacts/lists', 'lists')) {
-    const campaignId = /^Campaign (.+), people with consent \([0-9a-f]{16}\)$/.exec(name)?.[1]
-    if (campaignId !== undefined && name === (await campaignListName(campaignId, id))) own.push({ id, campaignId })
+    const ours = await readCampaignListName(name, id)
+    if (ours) own.push({ id, campaignId: ours.campaignId })
   }
   if (own.length === 0) return result
 
