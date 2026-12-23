@@ -83,8 +83,11 @@ describe.each([['PostgreSQL', postgres], ['D1', d1]] as const)('submissions on %
       const message = { formId: 'contact', data: { text: 'hi' }, id: crypto.randomUUID() }
       await store.record({ ...message, spam: true })
       expect(await store.record({ ...message, spam: true })).toMatchObject({ repeated: true })
-      expect((await store.record(message)).repeated).toBeUndefined()
-      expect((await store.list('contact')).items).toHaveLength(1)
+      const results = await Promise.all([store.record(message), store.record(message)])
+      expect(results.map(({ id, spam }) => [id, spam])).toEqual([[message.id, false], [message.id, false]])
+      expect(results.filter(({ repeated }) => repeated)).toHaveLength(1)
+      expect(await store.record(message)).toMatchObject({ repeated: true, spam: false })
+      expect((await store.list('contact', { includeSpam: true })).items).toHaveLength(1)
     })
 
     it('forgets who sent an old message, and keeps the message', async () => {

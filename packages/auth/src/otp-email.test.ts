@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { MailMessage } from '@openprim/mail'
+import { hashToken } from '@openprim/util/tokens'
 import { createOtpEmail, OtpAttemptsExceededError, OtpExpiredError, type OtpRecord } from './otp-email.js'
 
 function memoryStore() {
@@ -41,6 +42,20 @@ function setup(options: { maxAttempts?: number; rateLimit?: (email: string) => P
 }
 
 describe('createOtpEmail', () => {
+  it('gives a store the SHA-256 of a code, or the hash that the store makes', async () => {
+    const plain = setup()
+    const code = await plain.issue('ann@example.com')
+    expect(plain.store._map.get('ann@example.com')?.codeHash).toBe(await hashToken(code))
+    await expect(plain.otp.verify('ann@example.com', code)).resolves.toBe(true)
+
+    const own = setup()
+    Object.assign(own.store, { hashOtp: async (key: string, given: string) => `${key}/${given}` })
+    const second = await own.issue(' Ann@Example.com')
+    expect(own.store._map.get('ann@example.com')?.codeHash).toBe(`ann@example.com/${second}`)
+    await expect(own.otp.verify('ann@example.com', 'wrong')).resolves.toBe(false)
+    await expect(own.otp.verify('ANN@example.com', second)).resolves.toBe(true)
+  })
+
   it('compares no more than the allowed guesses when they arrive together', async () => {
     const { otp, issue } = setup({ maxAttempts: 5 })
     const code = await issue('race@example.com')

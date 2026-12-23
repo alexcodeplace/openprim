@@ -229,10 +229,13 @@ import { dbOtpStore, pushSchema } from '@openprim/auth/otp-email/db'
 
 await pushSchema(db) // creates the table, once
 const otp = createOtpEmail({
-  mail, store: dbOtpStore(db), from: 'login@example.com',
+  mail, from: 'login@example.com',
+  store: dbOtpStore(db, { secret: env.OTP_SECRET }), // openssl rand -hex 32
   rateLimit: (email) => limiter.take(`code:${email}`), // true when this address may have another code
 })
 ```
+
+The table keeps an HMAC of each code. The secret is needed to work a code out, so keep it outside the database.
 
 A store of your own needs four operations. `chargeAttempt` and `consume`
 must each be a single atomic statement, and must report whether they changed a row:
@@ -247,8 +250,11 @@ DELETE FROM otp_codes WHERE key = $1 AND code_hash = $2;
 This keeps the attempt limit exact when guesses arrive at the same moment, and lets a code work once. A new code comes
 with a full set of attempts, so supply `rateLimit` to bound how many codes an address can request.
 
+Give your store a `hashOtp(key, code)` too, for example with `hmacSign` from `@openprim/util/crypto` and a secret of yours. Without it the code
+is kept as a plain SHA-256, and there are only a million codes to try for somebody who can read the table.
+
 `verify` returns false for a wrong code, and throws for one that is too old or was tried too often. If only people with an account get
-codes, show visitors the same text for all three, or it tells who has one.
+codes, catch both errors and answer exactly as you do for false, with the same status and code. Otherwise the answer tells who has one.
 
 ## Custom password hashing
 

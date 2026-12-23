@@ -106,6 +106,14 @@ describe.each(['sqlite', 'postgres'] as const)('verified email ownership on %s',
     expect(await authority.verify(replacement)).toBeNull()
   })
 
+  it('tells a visitor about a wrong address, and nobody about a mistake in the settings', async () => {
+    await expect(provider().issue('nobody')).rejects.toMatchObject({ code: 'invalid', publicError: { code: 'EMAIL_OWNERSHIP_INVALID', status: 400 } })
+    let mistake: unknown
+    try { provider('not a scope') } catch (error) { mistake = error }
+    expect(isEmailOwnershipError(mistake)).toBe(true)
+    expect(mistake).toMatchObject({ code: 'invalid', publicError: undefined })
+  })
+
   it('keeps proof consumption atomic with the first account and reauthorizes only the unchanged owner', async () => {
     const authority = provider()
     const email = 'owner@example.test'

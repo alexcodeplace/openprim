@@ -188,6 +188,26 @@ describe('members of the memory store', () => {
     for (const letIn of [teams.approveMember, teams.unfreezeMember]) await expect(letIn(id, 'nobody')).rejects.toBeInstanceOf(NotAMemberError)
   })
 
+  it('get back what they were when they are unfrozen, so an invited one still waits for an approval', async () => {
+    const { teams, id } = await start()
+    await teams.addMember({ tenantId: id, userId: 'bob', roleKey: 'viewer', status: 'pending_approval' })
+    await teams.freezeMember(id, 'bob')
+    expect(await teams.freezeMember(id, 'bob')).toEqual({ tenantId: id, userId: 'bob', roleKey: 'viewer', status: 'frozen' }) // a second click
+    await teams.setMemberRole(id, 'bob', 'owner')
+    expect(await teams.unfreezeMember(id, 'bob')).toEqual({ tenantId: id, userId: 'bob', roleKey: 'owner', status: 'pending_approval' })
+    expect(await teams.resolveCapabilities('bob', id)).toEqual([])
+    expect(await teams.approveMember(id, 'bob')).toMatchObject({ status: 'active' })
+
+    await teams.freezeMember(id, 'bob')
+    expect(await teams.unfreezeMember(id, 'bob')).toMatchObject({ status: 'active' })
+    // Out and invited again: what was before is forgotten.
+    await teams.freezeMember(id, 'bob')
+    await teams.removeMember(id, 'bob')
+    await teams.addMember({ tenantId: id, userId: 'bob', roleKey: 'viewer', status: 'pending_approval' })
+    await teams.freezeMember(id, 'bob')
+    expect(await teams.unfreezeMember(id, 'bob')).toMatchObject({ status: 'pending_approval' })
+  })
+
   it('include an active owner at all times', async () => {
     const { teams, id } = await start()
     await teams.addMember({ tenantId: id, userId: 'bob', roleKey: 'owner', status: 'pending_approval' })

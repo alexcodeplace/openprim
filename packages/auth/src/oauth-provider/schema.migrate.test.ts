@@ -25,6 +25,7 @@ it('pushSchema leaves a table alone that has the same name and is not ours', asy
   await expect(pushSchema(db)).rejects.toMatchObject({ cause: { code: '42703' } })
   const { rows } = await db.execute(sql`SELECT column_name FROM information_schema.columns WHERE table_name = 'oauth_codes' ORDER BY 1`)
   expect(rows.map((row) => row.column_name)).toEqual(['code', 'id'])
+  expect((await db.execute(sql`SELECT to_regclass('oauth_tokens') AS tokens`)).rows).toEqual([{ tokens: null }])
 })
 
 describe('oauthProviderMigrationSql', () => {

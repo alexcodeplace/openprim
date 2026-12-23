@@ -1,6 +1,7 @@
 import type { Querier } from '@openprim/db'
 import { createInTurn, isD1Client } from '@openprim/db/locking'
 import type { PortableQuerier } from '@openprim/db/sqlite/d1'
+import { hmacSign } from '@openprim/util/crypto'
 import { and, eq, lt, sql } from 'drizzle-orm'
 import { index, integer, pgTable, text, timestamp } from 'drizzle-orm/pg-core'
 import type { OtpStore } from '../otp-email.js'
@@ -36,18 +37,31 @@ export async function pushSchema<S extends OtpSchema>(db: PortableQuerier<S>): P
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000
+const MIN_SECRET = 32
+const SIGNED = 'hmac:'
 
-/** Keeps the codes of `createOtpEmail` in your database. A code that nobody used is deleted a day after it ended. */
-export function dbOtpStore<S extends Record<string, unknown>>(client: PortableQuerier<S>): OtpStore {
+/**
+ * Keeps the codes of `createOtpEmail` in your database. A code that nobody used is deleted a day after it ended.
+ *
+ * `secret` goes into every hash, so the table alone does not give the codes away: at least 32 characters, the same on every server, and
+ * kept outside the database. A new secret ends the codes that are still open.
+ */
+export function dbOtpStore<S extends Record<string, unknown>>(client: PortableQuerier<S>, { secret }: { secret: string }): Required<OtpStore> {
+  if (typeof secret !== 'string' || secret.length < MIN_SECRET) {
+    throw new TypeError(`secret has to have at least ${MIN_SECRET} characters. This makes one: openssl rand -hex 32`)
+  }
   // The queries mean the same on both databases, so they are written once, with the types of PostgreSQL.
   const db = client as Querier<S>
   const isCode = (key: string, codeHash: string) => and(eq(otpCodes.key, key), eq(otpCodes.codeHash, codeHash))
   return {
+    // The address is part of it, so equal codes for two people look different.
+    hashOtp: async (key, code) => SIGNED + await hmacSign(JSON.stringify(['openprim-otp', key, code]), secret),
     async get(key) {
       const [row] = await db.select().from(otpCodes).where(eq(otpCodes.key, key)).limit(1)
       return row ? { codeHash: row.codeHash, expiresAt: row.expiresAt.getTime(), attempts: row.attempts } : null
     },
     async set(key, { codeHash, expiresAt, attempts }) {
+      if (!codeHash.startsWith(SIGNED)) throw new TypeError('this code was hashed without the secret: a store around dbOtpStore has to pass on hashOtp')
       const record = { codeHash, expiresAt: new Date(expiresAt), attempts }
       await db.insert(otpCodes).values({ key, ...record }).onConflictDoUpdate({ target: otpCodes.key, set: record })
       await db.delete(otpCodes).where(lt(otpCodes.expiresAt, new Date(Date.now() - DAY_MS)))

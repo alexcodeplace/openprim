@@ -131,7 +131,7 @@ describe('s3', () => {
     for (const endpoint of ['http://localhost:9000', 'http://127.0.0.1:9000', 'http://[::1]:9000', 'http://minio:9000', 'https://id.r2.cloudflarestorage.com/']) {
       expect(() => open({ endpoint })).not.toThrow()
     }
-    for (const endpoint of ['', 's3.example.com', 'http://s3.example.com', 'https://s3.example.com/files', 'https://id:secret@s3.example.com', 'https://s3.example.com?a=b', 'ftp://minio']) {
+    for (const endpoint of ['', 's3.example.com', 'http://s3.example.com', 'https://s3.example.com/files', 'https://id:secret@s3.example.com', 'https://s3.example.com?a=b', 'ftp://minio', 'http://[2001:db8::1]:9000']) {
       expect(() => open({ endpoint }), endpoint).toThrow(TypeError)
     }
     for (const wrong of [{ bucket: 'a/b' }, { bucket: '..' }, { bucket: '' }, { region: '' }, { accessKeyId: '' }, { secretAccessKey: '' }]) {

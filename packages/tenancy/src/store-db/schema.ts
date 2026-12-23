@@ -16,6 +16,8 @@ export const members = pgTable('tenancy_members', {
   userId: text('user_id').notNull(),
   roleKey: text('role_key').notNull(),
   status: text('status').$type<MembershipStatus>().notNull(),
+  /** The status that a frozen member gets back. */
+  frozenFrom: text('frozen_from').$type<Exclude<MembershipStatus, 'frozen'>>(),
 }, (table) => [
   primaryKey({ columns: [table.tenantId, table.userId] }),
   index('tenancy_members_user_idx').on(table.userId),

@@ -10,6 +10,7 @@ await teams.unfreezeMember(teamId, userId)
 ```
 
 - `approveMember` never brings back somebody who is frozen: it throws `MembershipFrozenError`.
-- Both work with `dbTenants` and `createMemoryTenancyStore`. If you wrote a `TenancyStore` of your own, add `activateMember` to it. Without it, both calls throw, and everything else works as before.
+- `unfreezeMember` gives back the status from before. Whoever was only invited still has to be approved.
+- Both work with `dbTenants` and `createMemoryTenancyStore`. If you wrote a `TenancyStore` of your own, add `activateMember` to it, and let `freezeMember` save the status from before. Without `activateMember`, both calls throw, and everything else works as before.
 - `createMemoryTenancyStore` keeps the last active owner now, as `dbTenants` does: removing or freezing them, or giving them another role, throws `LastOwnerError`.
 - These calls don't check who makes them. The README shows a check for all of them.

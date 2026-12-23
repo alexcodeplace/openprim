@@ -38,6 +38,12 @@ export class EmailOwnershipError extends Error {
   }
 }
 
+/** A mistake in the settings or the code of the app, so it stays inside. */
+class EmailOwnershipConfigError extends EmailOwnershipError {
+  override get publicError() { return undefined }
+  constructor() { super('invalid') }
+}
+
 export function isEmailOwnershipError(value: unknown): value is EmailOwnershipError {
   return typeof value === 'object' && value !== null && 'name' in value && value.name === 'EmailOwnershipError' &&
     'code' in value && (value.code === 'invalid' || value.code === 'not-current' ||
@@ -94,7 +100,7 @@ function verificationPage(value: string): URL {
   } catch {
     // Redact the configured URL from validation failures.
   }
-  throw new EmailOwnershipError('invalid')
+  throw new EmailOwnershipConfigError()
 }
 
 function singleRow(result: readonly unknown[]): void {
@@ -104,7 +110,7 @@ function singleRow(result: readonly unknown[]): void {
 export function createEmailOwnership(config: EmailOwnershipConfig): EmailOwnership {
   const { db, dialect, scope, ownerRole, from, rateLimit, pepper } = config
   if ((dialect !== 'postgres' && dialect !== 'sqlite') || !scopePattern.test(scope) ||
-    !scopePattern.test(ownerRole) || typeof rateLimit !== 'function') throw new EmailOwnershipError('invalid')
+    !scopePattern.test(ownerRole) || typeof rateLimit !== 'function') throw new EmailOwnershipConfigError()
   const page = verificationPage(config.verificationPage)
   const mail = createMail(config.mail)
   const capabilities = new WeakMap<VerifiedEmailOwner, string>()
@@ -130,7 +136,7 @@ export function createEmailOwnership(config: EmailOwnershipConfig): EmailOwnersh
         WHERE ${current} AND c.consumed_at_ms IS NOT NULL AND u.email = c.email
           AND u.status = 'active' AND u.roles = ${roles} AND u.session_version = 0 ${lock})`
     }
-    if (mode !== 'claim' && mode !== 'commit') throw new EmailOwnershipError('invalid')
+    if (mode !== 'claim' && mode !== 'commit') throw new EmailOwnershipConfigError()
     const lock = postgres && mode === 'commit' ? sql`FOR UPDATE OF c` : sql.empty()
     return sql`EXISTS (SELECT 1 FROM ${claims} c WHERE ${current}
       AND c.consumed_at_ms IS NULL AND ${noOwner} ${lock})`

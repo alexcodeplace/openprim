@@ -217,6 +217,9 @@ export interface DedupStore {
 /** What was paid, from the row of the intent. `amount` can be the text that a database driver returns for BIGINT. */
 export type SettledIntent = { status: 'settled'; amount: number | bigint | string; currency: string; providerRef?: string | null }
 
+/** A charge that isn't settled, from its row. `failed` is closed for good. `providerRef` is null when the provider has given none so far. */
+export type OpenIntent = { status: 'pending' | 'failed'; amount: number | bigint | string; currency: string; providerRef?: string | null }
+
 /**
  * `dbIntents` from `@openprim/billing/store-db` is one for Postgres.
  *
@@ -260,12 +263,15 @@ export interface IntentStore {
    *
    * A store that answers `'settled'` doesn't say what was paid. `settleCharge` can't
    * compare it with the request then, and repeats the amount of the request.
+   *
+   * An `OpenIntent` counts as `'pending'`. With it, `settleSavedCharge` doesn't have to look for the charge in `listUnsettledIntents`,
+   * and knows a charge that you closed.
    */
   claimIntent(
     chargeKey: string,
     intent: { amount: number; currency: string },
-  ): Promise<'won' | 'pending' | 'settled' | SettledIntent>
-  /** Persist the provider id the instant `charge()` returns → M4 local settle from stored ref. */
+  ): Promise<'won' | 'pending' | 'settled' | SettledIntent | OpenIntent>
+  /** Persist the provider id the instant `charge()` returns → M4 local settle from stored ref. When there is one already, keep it. */
   recordProviderRef(chargeKey: string, providerRef: string): Promise<void>
   /** Flip to settled AFTER `confirmSettlement` posts → `claimIntent` returns `'settled'` on replay. */
   markIntentSettled(chargeKey: string): Promise<void>

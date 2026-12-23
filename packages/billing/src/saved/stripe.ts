@@ -2,27 +2,46 @@ import Stripe from 'stripe'
 import { InvalidRequestError } from '../errors.js'
 import { money, plainAmount } from '../holds.js'
 import { idempotencyKey, type ProviderEvent } from '../index.js'
-import { assertSameCharge, type SavedCharge, SavedConflictError, type SavedMethod, type SavedProvider, savedProvider } from '../saved.js'
+import {
+  assertSameCharge, type SavedCharge, type SavedChargeRef, SavedConflictError, type SavedMethod, type SavedProvider, savedProvider,
+} from '../saved.js'
 import { DEFAULT_API_VERSION } from '../stripe-api-version.js'
 
 /** Marks what this file makes at Stripe. */
 const SAVED = { openprim: 'saved' } as const
+/** Marks a charge that the buyer may pay at Stripe's form. */
+const ASKED = 'openprim_buyer'
+
+/** `type` is Stripe's word for the kind of method, such as `card`. */
+type StripeMethod = SavedMethod & { type: string }
 
 /** Saves cards and other payment methods at Stripe, and charges them later. */
 export function stripeSaved(secretKey: string, options: { stripe?: Stripe; apiVersion?: string } = {}): SavedProvider {
   if (typeof secretKey !== 'string' || !secretKey.trim()) throw new InvalidRequestError('stripeSaved needs your Stripe secret key', { field: 'secretKey' })
   const client = options.stripe ?? new Stripe(secretKey, { apiVersion: (options.apiVersion ?? DEFAULT_API_VERSION) as never })
 
-  async function findMethod(methodRef: string): Promise<SavedMethod | null> {
+  async function findMethod(methodRef: string): Promise<StripeMethod | null> {
     const method = await client.paymentMethods.retrieve(methodRef).catch((error: unknown) => {
       if ((error as { code?: unknown } | null)?.code === 'resource_missing') return null
       throw error
     })
     const customerRef = idOf(method?.customer)
-    return method && customerRef ? { customerRef, methodRef: method.id, label: labelOf(method) } : null
+    return method && customerRef ? { customerRef, methodRef: method.id, label: labelOf(method), type: method.type } : null
   }
 
-  return savedProvider({
+  async function read(ref: SavedChargeRef): Promise<{ charge: SavedCharge; state: { methodRef: string } }> {
+    const intent = await client.paymentIntents.retrieve(ref.providerRef)
+    if (intent.metadata.openprim !== SAVED.openprim || intent.metadata.chargeKey !== ref.chargeKey) {
+      throw new InvalidRequestError(`${ref.providerRef} is not the charge of "${ref.chargeKey}"`, { field: 'providerRef' })
+    }
+    assertSameCharge(ref, intent.amount, intent.currency)
+    const charge = chargeOf(intent)
+    // The buyer gets the form now. When a card is refused there, they can take another one, so the charge isn't over.
+    if (charge.kind === 'waiting' && !intent.metadata[ASKED]) await client.paymentIntents.update(intent.id, { metadata: { [ASKED]: 'asked' } })
+    return { charge, state: { methodRef: idOf(intent.payment_method) ?? '' } }
+  }
+
+  return savedProvider<{ methodRef: string }, StripeMethod>({
     async startSave({ saveKey, customerRef }) {
       if (!saveKey) throw new InvalidRequestError('startSave needs a saveKey', { field: 'saveKey' })
       const customer = customerRef ?? (await client.customers.create({ metadata: SAVED }, { idempotencyKey: idempotencyKey(['customer', saveKey]) })).id
@@ -41,29 +60,28 @@ export function stripeSaved(secretKey: string, options: { stripe?: Stripe; apiVe
       if (intent.status === 'canceled') return { kind: 'failed' }
       if (intent.status !== 'succeeded') return { kind: 'waiting', clientSecret: secretOf(intent) }
       const method = await findMethod(reusable(intent))
-      return method?.customerRef === ref.customerRef ? { kind: 'saved', ...method } : { kind: 'failed' }
+      if (!method || method.customerRef !== ref.customerRef) return { kind: 'failed' }
+      return { kind: 'saved', customerRef: method.customerRef, methodRef: method.methodRef, label: method.label }
     },
 
-    async startCharge({ chargeKey, amount, currency, metadata, customerRef, methodRef }) {
+    async startCharge({ chargeKey, amount, currency, metadata, customerRef, methodRef }, { type }) {
       // The key is the one that `charge` of the plain provider uses, so two payments can't exist for it.
       const intent = await client.paymentIntents.create({
         amount: plainAmount(amount, 'a charge'), currency: currency.toLowerCase(), customer: customerRef, payment_method: methodRef,
-        automatic_payment_methods: { enabled: true }, metadata: { ...metadata, ...SAVED, chargeKey },
+        // With automatic payment methods, Stripe can ask for a `return_url` when it confirms, and nobody is there to return. When the
+        // bank wants the buyer, Stripe's form offers these, and a card beside Link.
+        payment_method_types: type === 'link' ? ['link', 'card'] : [type], metadata: { ...metadata, ...SAVED, chargeKey },
       }, { idempotencyKey: chargeKey }).catch(conflict(chargeKey, `${money(amount, currency)} from ${methodRef}`))
       return { providerRef: intent.id }
     },
 
-    async read(ref) {
-      const intent = await client.paymentIntents.retrieve(ref.providerRef)
-      if (intent.metadata.openprim !== SAVED.openprim || intent.metadata.chargeKey !== ref.chargeKey) {
-        throw new InvalidRequestError(`${ref.providerRef} is not the charge of "${ref.chargeKey}"`, { field: 'providerRef' })
-      }
-      assertSameCharge(ref, intent.amount, intent.currency)
-      return { charge: chargeOf(intent), state: { methodRef: idOf(intent.payment_method) ?? '' } }
-    },
+    read,
 
-    // `off_session` tells the bank that the buyer agreed before and isn't there.
-    take: async (ref) => chargeOf(await client.paymentIntents.confirm(ref.providerRef, { off_session: true })),
+    async take(ref) {
+      // `off_session` tells the bank that the buyer agreed before and isn't there.
+      const charge = chargeOf(await client.paymentIntents.confirm(ref.providerRef, { off_session: true }))
+      return charge.kind === 'waiting' ? (await read(ref)).charge : charge
+    },
 
     findMethod,
 
@@ -93,9 +111,10 @@ function stripeEvent(event: ProviderEvent): { type?: string; object?: unknown } 
 
 const idOf = (one: string | { id: string } | null | undefined): string | null => typeof one === 'string' ? one : one?.id ?? null
 
-/** Stripe refuses a key that it knows with other details. */
+/** Stripe refuses a key that it knows with other details. While another call with the same key runs, it refuses that one, too. */
 const conflict = (key: string, asked: string) => (error: unknown): never => {
-  if ((error as { type?: unknown } | null)?.type !== 'StripeIdempotencyError') throw error
+  const { type, code } = (error ?? {}) as { type?: unknown; code?: unknown }
+  if (type !== 'StripeIdempotencyError' || code === 'idempotency_key_in_use') throw error
   throw new SavedConflictError({ key, asked, found: 'other details' })
 }
 
@@ -134,7 +153,7 @@ function chargeOf(intent: Stripe.PaymentIntent): SavedCharge {
     case 'canceled':
       return { kind: 'declined', code: code ?? 'canceled' }
     case 'requires_payment_method':
-      if (code && !BUYER_MUST_ACT.has(code) && !BUYER_MUST_ACT.has(error?.code ?? '')) return { kind: 'declined', code }
+      if (code && !intent.metadata[ASKED] && !BUYER_MUST_ACT.has(code) && !BUYER_MUST_ACT.has(error?.code ?? '')) return { kind: 'declined', code }
   }
   return { kind: 'waiting', clientSecret: secretOf(intent) }
 }

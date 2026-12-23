@@ -802,11 +802,13 @@ describe('content definition lifecycle', () => {
   }, 90_000)
   it('validates the prospective ancestry in a PostgreSQL restore transaction', exercisePostgresRestoreAncestry, 90_000)
 
-  it('keeps authorization ahead of registry lookup on denied creation', async () => {
+  it('keeps authorization ahead of registry lookup on a denied creation or status change', async () => {
     let queried = false
     const db: ContentDefinitionExecutor = { execute: async () => { queried = true; return [] } }
     const denied: ContentDefinitionAuthorization = { assert: async () => { throw new ContentDefinitionError('definition-conflict', 'denied') } }
     await expect(createContentType(db, principal, { definition: typeDefinition(), operationId: 'denied' }, denied, effects()))
+      .rejects.toMatchObject({ detail: 'denied' })
+    await expect(applyContentStatusChange(db, principal, { impactToken: 'a'.repeat(64), operationId: 'denied', strategy: { kind: 'reject' } }, denied, effects()))
       .rejects.toMatchObject({ detail: 'denied' })
     expect(queried).toBe(false)
   })

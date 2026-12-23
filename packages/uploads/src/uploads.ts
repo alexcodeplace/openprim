@@ -255,6 +255,8 @@ function serverUploads(storage: ObjectStorageAdapter): ServerUploads {
 
       const { file: data, fields } = isForm ? await readForm(bytes, contentType) : { file: bytes, fields: {} }
       assertRoom(data.length, limits)
+      // The texts go to `keep` too, and a small file leaves them no more room than a large one.
+      if (bytes.length - data.length > FORM_BYTES) throw new UploadError('too_large')
       const { type, width, height } = look(data)
       if (!type || !limits.accept.includes(type)) throw new UploadError('wrong_type')
       const file: UploadedFile = { key: newKey(folder, type), type, size: data.length, width, height }

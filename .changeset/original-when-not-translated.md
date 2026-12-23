@@ -12,4 +12,6 @@ const { values, original } = await inLocale(db, { entityType: 'post', entityId: 
 
 `listInLocale` does it for a list in one read. After an original text changed, call `sourceChanged` with the new texts: it marks the translations made from another text as outdated. `hashSource` is here too, for the `sourceHash` of a translation you save yourself.
 
+A translation that was made from another text than the one you give `inLocale` counts as outdated, also when it was finished after the change. One that somebody wrote by hand always counts.
+
 `getTranslations` and `getTranslationsFor` work as before, and still return outdated translations.
