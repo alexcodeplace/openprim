@@ -10,6 +10,7 @@ const statuses = {
 } as const
 export type ProgramErrorCode = keyof typeof statuses
 export class ProgramError extends Error {
+  get publicError() { return { code: this.code, status: this.httpStatus } }
   override readonly name = 'ProgramError'
   readonly httpStatus: number
   constructor(readonly code: ProgramErrorCode, readonly field?: string) {

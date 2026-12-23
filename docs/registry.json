@@ -1999,6 +1999,9 @@
           "name": "error-reporter/testing"
         },
         {
+          "name": "errors"
+        },
+        {
           "name": "fts/rank"
         },
         {

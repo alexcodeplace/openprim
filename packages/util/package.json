@@ -160,6 +160,11 @@
       "import": "./dist/outbound-fetch.js",
       "default": "./dist/outbound-fetch.js"
     },
+    "./errors": {
+      "types": "./dist/errors.d.ts",
+      "import": "./dist/errors.js",
+      "default": "./dist/errors.js"
+    },
     "./budget": {
       "types": "./dist/budget.d.ts",
       "import": "./dist/budget.js",

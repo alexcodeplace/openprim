@@ -1,4 +1,5 @@
-import { askBrevo, type BrevoApiCreds } from './brevo-api.js'
+import { askBrevo, invalidAnswer, type BrevoApiCreds } from './brevo-api.js'
+import { campaignListName } from './brevo-lists.js'
 import { normalizeEmail } from './compliance.js'
 import {
   CampaignStoppedError,
@@ -19,10 +20,6 @@ type Recipients = { lists: number[]; exclusionLists: number[]; segments: number[
 const PAGE = 500
 /** Brevo doesn't document how many it takes at once. */
 const ADDED_AT_ONCE = 150
-
-function invalidAnswer(): MarketingProviderError {
-  return new MarketingProviderError('brevo invalid response', 'brevo', true)
-}
 
 /** Everybody on a list, or an error. A list that was read in part would leave people unchecked. */
 async function readList(creds: BrevoApiCreds, listId: number): Promise<Contact[]> {
@@ -122,6 +119,8 @@ export async function startCheckedCampaign(
 
   let started = false
   try {
+    // Its name says that it is ours, and that takes the ID.
+    await askBrevo(creds, 'PUT', `/contacts/lists/${listId}`, { name: await campaignListName(campaignId, listId) })
     const failed = await addToList(creds, listId, checked.sent.map((email) => people.get(email)!))
     const sent: string[] = []
     for (const email of checked.sent) {
