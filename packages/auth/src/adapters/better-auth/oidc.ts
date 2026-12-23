@@ -2,6 +2,7 @@ import { oauthProvider, oauthProviderOpenIdConfigMetadata, oauthProviderAuthServ
 import { betterAuth, type BetterAuthOptions } from 'better-auth'
 import { makeSignature } from 'better-auth/crypto'
 import { eq } from 'drizzle-orm'
+import { getTransactionIdentity } from '@openprim/db'
 import {
   createBetterAuthRuntimeWithContributions,
   type BetterAuthEngineConfig,
@@ -54,6 +55,10 @@ export class BetterAuthOperatorSessionError extends Error {
   constructor(readonly code: 'auth_operator_denied' | 'auth_operator_unavailable', readonly operation: 'authorize' | 'create' | 'cleanup') {
     super(code === 'auth_operator_denied' ? 'Operator session is not authorized' : 'Operator session is unavailable')
   }
+}
+
+function isTransaction(db: object): boolean {
+  try { return Boolean(getTransactionIdentity(db as Parameters<typeof getTransactionIdentity>[0])) } catch { return false }
 }
 
 export function isBetterAuthOperatorSessionError(value: unknown): value is BetterAuthOperatorSessionError {
@@ -129,6 +134,7 @@ export function createBetterAuthOidcRuntime<S extends typeof betterAuthOidcSchem
           })()
           if (!session) throw new BetterAuthOperatorSessionError('auth_operator_unavailable', 'create')
           const headers = new Headers({ origin: issuer.origin })
+          let done = false
           try {
             const signed = async (name: string, value: string) =>
               name + '=' + encodeURIComponent(value + '.' + await makeSignature(value, context.secret))
@@ -138,11 +144,18 @@ export function createBetterAuthOidcRuntime<S extends typeof betterAuthOidcSchem
               signed(context.authCookies.dontRememberToken.name, 'true'),
             ]).catch(() => { throw new BetterAuthOperatorSessionError('auth_operator_unavailable', 'create') })
             headers.set('cookie', cookies.join('; '))
-            return await use({ userId, sessionId: session.id, expiresAt, headers })
+            const result = await use({ userId, sessionId: session.id, expiresAt, headers })
+            done = true
+            return result
           } finally {
             headers.delete('cookie')
             try { await context.internalAdapter.deleteSession(session.token) }
-            catch { throw new BetterAuthOperatorSessionError('auth_operator_unavailable', 'cleanup') }
+            catch {
+              // Inside a transaction, the failed delete undoes what `use` did, so the host has to hear of it. Otherwise that is
+              // saved, and an error would hide it, such as a new client secret. Nobody has this session, and it ends in a minute.
+              if (done && isTransaction(config.db)) throw new BetterAuthOperatorSessionError('auth_operator_unavailable', 'cleanup')
+              context.logger.error('An operator session could not be deleted. It ends by itself within a minute.')
+            }
           }
         },
         createClient: auth.api.adminCreateOAuthClient,
