@@ -3,6 +3,7 @@
  */
 import type { Querier, Schema } from '@openprim/db'
 import type { AppendEntryInput, AppendEntryResult } from '@openprim/ledger'
+import { isOutboundFetchError, readBoundedBytes } from '@openprim/util/outbound-fetch'
 import { morning } from './morning.js'
 import {
   ChargeConflictError,
@@ -607,6 +608,9 @@ export type SettlementPreflight = (
   event: Extract<ProviderEvent, { kind: 'settlement' }>,
 ) => Promise<'accept' | 'reject'>
 
+/** The messages of the providers have a few kilobytes. */
+const MAX_WEBHOOK_BYTES = 1024 * 1024
+
 export type IngestWebhookDeps<S extends Schema = Schema> = LedgerDbBag<S> & {
   provider: PaymentProvider
   dedupStore: DedupStore
@@ -629,8 +633,11 @@ export async function ingestWebhook<S extends Schema>(
 
   let raw: string
   try {
-    raw = await req.text()
-  } catch {
+    const length = req.headers.get('content-length')
+    const body = new Response(req.body, length === null ? {} : { headers: { 'content-length': length } })
+    raw = new TextDecoder().decode(await readBoundedBytes(body, { maxBytes: MAX_WEBHOOK_BYTES }))
+  } catch (error) {
+    if (isOutboundFetchError(error) && error.code === 'too_large') return new Response('webhook body is too large', { status: 413 })
     return new Response('failed to read webhook body', { status: 500 })
   }
 

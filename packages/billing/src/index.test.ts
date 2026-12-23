@@ -1226,6 +1226,44 @@ describe('ingestWebhook parseWebhook error-class', () => {
   })
 })
 
+describe('the body of a webhook', () => {
+  const MEBIBYTE = 1024 * 1024
+  const send = async (body: BodyInit | null, headers: Record<string, string> = {}) => {
+    const parseWebhook = vi.fn(async (_raw: string): Promise<ProviderEvent> => ({ eventId: 'evt_1', kind: 'other', raw: {} }))
+    const request = new Request('https://host/webhook', { method: 'POST', body, headers, duplex: 'half' } as RequestInit)
+    const { status } = await ingestWebhook(request, {
+      provider: makeProvider({ provider: 'stripe', parseWebhook }), dedupStore: createFakeDedupStore(), dispatch: vi.fn(), ledger: asLedgerSeam(), db: {} as never,
+    })
+    return { status, read: parseWebhook.mock.calls[0]?.[0] }
+  }
+  /** Sends pieces without saying how long they are together. */
+  const stream = (pieces: number, taken: { count: number }) => new ReadableStream<Uint8Array>({
+    pull(controller) {
+      if (taken.count === pieces) return controller.close()
+      taken.count += 1
+      controller.enqueue(new Uint8Array(64 * 1024).fill(97))
+    },
+  })
+
+  it('reaches the provider as it was sent', async () => {
+    expect(await send('{"name":"Zoë €"}')).toEqual({ status: 200, read: '{"name":"Zoë €"}' })
+    expect(await send(null)).toEqual({ status: 200, read: '' })
+  })
+
+  it('can have a mebibyte', async () => {
+    expect((await send('a'.repeat(MEBIBYTE))).status).toBe(200)
+    expect((await send(stream(16, { count: 0 }))).status).toBe(200)
+  })
+
+  it('is refused when it is larger, and the rest is not read', async () => {
+    expect(await send('a'.repeat(MEBIBYTE + 1))).toEqual({ status: 413, read: undefined })
+    expect(await send('{}', { 'content-length': String(MEBIBYTE + 1) })).toEqual({ status: 413, read: undefined })
+    const taken = { count: 0 }
+    expect(await send(stream(1000, taken))).toEqual({ status: 413, read: undefined })
+    expect(taken.count).toBeLessThan(30)
+  })
+})
+
 describe('ingestWebhook raw-bytes guard', () => {
   it('returns retryable 500 (never a drop-it 400) when the body was already consumed', async () => {
     // A pre-consumed body is a HOST misconfiguration, not a forgery. 400 tells the
