@@ -1,6 +1,7 @@
 import type { SubjectRef } from './types.js'
 
 export class EntitlementDeniedError extends Error {
+  get publicError() { return { code: 'ENTITLEMENT_DENIED', status: 403 } }
   override readonly name = 'EntitlementDeniedError'
   readonly code = 'ENTITLEMENT_DENIED' as const
 
@@ -16,6 +17,7 @@ export class EntitlementDeniedError extends Error {
 }
 
 export class QuotaExhaustedError extends Error {
+  get publicError() { return { code: 'QUOTA_EXHAUSTED', status: 429 } }
   override readonly name = 'QuotaExhaustedError'
   readonly code = 'QUOTA_EXHAUSTED' as const
   readonly requested: bigint
@@ -37,6 +39,7 @@ export class QuotaExhaustedError extends Error {
 }
 
 export class ReservationConflictError extends Error {
+  get publicError() { return { code: 'RESERVATION_CONFLICT', status: 409 } }
   override readonly name = 'ReservationConflictError'
   readonly code = 'RESERVATION_CONFLICT' as const
 
@@ -46,6 +49,7 @@ export class ReservationConflictError extends Error {
 }
 
 export class ReservationNotFoundError extends Error {
+  get publicError() { return { code: 'RESERVATION_NOT_FOUND', status: 404 } }
   override readonly name = 'ReservationNotFoundError'
   readonly code = 'RESERVATION_NOT_FOUND' as const
 
@@ -55,6 +59,7 @@ export class ReservationNotFoundError extends Error {
 }
 
 export class ReservationExpiredError extends Error {
+  get publicError() { return { code: 'RESERVATION_EXPIRED', status: 409 } }
   override readonly name = 'ReservationExpiredError'
   readonly code = 'RESERVATION_EXPIRED' as const
 
@@ -64,6 +69,7 @@ export class ReservationExpiredError extends Error {
 }
 
 export class IdempotencyConflictError extends Error {
+  get publicError() { return { code: 'IDEMPOTENCY_CONFLICT', status: 409 } }
   override readonly name = 'IdempotencyConflictError'
   readonly code = 'IDEMPOTENCY_CONFLICT' as const
 

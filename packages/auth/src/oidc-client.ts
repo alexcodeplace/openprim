@@ -112,6 +112,7 @@ export type OidcNativeClient = Pick<OidcClient, 'refresh' | 'revoke'> & {
 export type OidcOperation = 'discovery' | 'authorization' | 'refresh' | 'service' | 'introspection' | 'revocation'
 
 export class OidcAuthenticationError extends Error {
+  get publicError() { return { code: 'OIDC_AUTHENTICATION_FAILED', status: 401 } }
   override readonly name = 'OidcAuthenticationError'
   readonly code = 'oidc_authentication_failed'
   constructor(readonly operation: OidcOperation = 'authorization') { super('Authentication could not be completed') }
@@ -123,6 +124,7 @@ export function isOidcAuthenticationError(value: unknown): value is OidcAuthenti
 }
 
 export class OidcUnavailableError extends Error {
+  get publicError() { return { code: 'OIDC_UNAVAILABLE', status: 503 } }
   override readonly name = 'OidcUnavailableError'
   readonly code = 'oidc_unavailable'
   constructor(readonly operation: OidcOperation) { super('The identity provider is unavailable') }

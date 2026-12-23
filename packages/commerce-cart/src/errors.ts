@@ -1,4 +1,5 @@
 export class CartValidationError extends Error {
+  get publicError() { return { code: 'CART_VALIDATION', status: 422 } }
   override readonly name = 'CartValidationError'
   readonly code = 'CART_VALIDATION' as const
 
@@ -11,6 +12,7 @@ export class CartValidationError extends Error {
 }
 
 export class MixedCurrencyError extends Error {
+  get publicError() { return { code: 'MIXED_CURRENCY', status: 409 } }
   override readonly name = 'MixedCurrencyError'
   readonly code = 'MIXED_CURRENCY' as const
 

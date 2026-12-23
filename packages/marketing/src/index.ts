@@ -74,6 +74,8 @@ export type SendCampaignResult = Pick<CompliantSendResult, 'sent' | 'refused'> &
 export interface MarketingAdapter {
   readonly name: string
   readonly supports: MarketingSupports
+  /** For a capability that is missing: why, and what to use instead. */
+  readonly unsupported?: Partial<Record<keyof MarketingSupports, string>>
   upsertContact(contact: MarketingContact, listId?: string): Promise<void>
   removeContact(email: string, listId?: string): Promise<void>
   tagContact(email: string, tag: string): Promise<void>
@@ -152,7 +154,7 @@ export function requireCapability(
   capability: keyof MarketingSupports,
 ): void {
   if (!adapter.supports[capability]) {
-    throw new UnsupportedOperation(capability)
+    throw new UnsupportedOperation(capability, adapter.unsupported?.[capability])
   }
 }
 

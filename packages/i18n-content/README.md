@@ -25,6 +25,6 @@ await getTranslations(db, { ...product, locale: 'de' }) // { title: 'Eichentisch
 await markStale(db, { ...product, fieldHashes: { title: 'hash-of-v2' } })
 ```
 
-The example runs on PGlite, a Postgres that lives inside your process. In production, use another client from `@openprim/db`.
+The example runs on PGlite, a Postgres that lives inside your process. In production, use another client from `@openprim/db`: a Postgres one, or `createD1Client` for Cloudflare D1. For D1 migration files, `i18nContentD1Sql()` gives the statements.
 
 Hash each source text and call `markStale` when it changes. When someone fixes a translation by hand, save it with `manualOverride: true` and later automatic writes leave it alone. To translate with an AI model, add [`@openprim/i18n-translator`](https://www.npmjs.com/package/@openprim/i18n-translator).

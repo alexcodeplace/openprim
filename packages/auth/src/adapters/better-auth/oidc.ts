@@ -10,6 +10,12 @@ import {
 } from '../../engine-better-auth.internal.js'
 import { betterAuthOidcSchema, oauthAccessToken, oauthRefreshToken } from '../../oidc-provider-better-auth-schema.js'
 
+/** What a visitor may know. The other codes stay inside. */
+const PUBLIC_BETTER_AUTH_OPERATOR_SESSION: Partial<Record<string, { code: string; status: number }>> = {
+  auth_operator_denied: { code: 'AUTH_OPERATOR_DENIED', status: 403 },
+  auth_operator_unavailable: { code: 'AUTH_OPERATOR_UNAVAILABLE', status: 503 },
+}
+
 export * from '../../oidc-provider-better-auth-schema.js'
 
 /**
@@ -51,6 +57,7 @@ function providerAuth(options: BetterAuthOptions, provider: BetterAuthOidcProvid
 type ProviderApi = ReturnType<typeof providerAuth>['api']
 
 export class BetterAuthOperatorSessionError extends Error {
+  get publicError() { return PUBLIC_BETTER_AUTH_OPERATOR_SESSION[this.code] }
   override readonly name = 'BetterAuthOperatorSessionError'
   constructor(readonly code: 'auth_operator_denied' | 'auth_operator_unavailable', readonly operation: 'authorize' | 'create' | 'cleanup') {
     super(code === 'auth_operator_denied' ? 'Operator session is not authorized' : 'Operator session is unavailable')

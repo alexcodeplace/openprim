@@ -1,4 +1,5 @@
 export class NotPurchasedError extends Error {
+  get publicError() { return { code: 'NOT_PURCHASED', status: 403 } }
   override readonly name = 'NotPurchasedError'
   readonly code = 'NOT_PURCHASED' as const
   readonly httpStatus = 403 as const
@@ -12,6 +13,7 @@ export class NotPurchasedError extends Error {
 }
 
 export class ReviewNotFoundError extends Error {
+  get publicError() { return { code: 'REVIEW_NOT_FOUND', status: 404 } }
   override readonly name = 'ReviewNotFoundError'
   readonly code = 'REVIEW_NOT_FOUND' as const
   readonly httpStatus = 404 as const
@@ -22,6 +24,7 @@ export class ReviewNotFoundError extends Error {
 }
 
 export class ReviewValidationError extends Error {
+  get publicError() { return { code: 'REVIEW_VALIDATION', status: 400 } }
   override readonly name = 'ReviewValidationError'
   readonly code = 'REVIEW_VALIDATION' as const
   readonly httpStatus = 400 as const
@@ -34,6 +37,7 @@ export class ReviewValidationError extends Error {
 export type ImmutableField = 'userId' | 'productId' | 'purchaseId' | 'vendorId'
 
 export class ImmutableFieldError extends Error {
+  get publicError() { return { code: 'IMMUTABLE_FIELD', status: 409 } }
   override readonly name = 'ImmutableFieldError'
   readonly code = 'IMMUTABLE_FIELD' as const
 

@@ -14,6 +14,7 @@ const statuses = {
 } as const
 export type MarketplaceDocumentErrorCode = keyof typeof statuses
 export class MarketplaceDocumentError extends Error {
+  get publicError() { return { code: this.code, status: this.httpStatus } }
   override readonly name = 'MarketplaceDocumentError'
   readonly httpStatus: number
   constructor(readonly code: MarketplaceDocumentErrorCode, readonly field?: string) {
