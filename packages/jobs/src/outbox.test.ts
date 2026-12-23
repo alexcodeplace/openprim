@@ -142,3 +142,21 @@ it('a row that no handler can take is reported and processed, or stays for the n
   }
   warn.mockRestore()
 })
+
+it('every row runs with one key for all, and the key can be made from the ID of the row', async () => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  const db = await setupDb()
+  const registry = createJobRegistry<Env>()
+  const ran: number[] = []
+  registry.register('evt', okSchema(), async (_env, { x }) => { ran.push(x) })
+  const keys = new Set<string>()
+  const store = { seen: async (key: string) => keys.has(key), mark: async (key: string) => { keys.add(key) } }
+  const insert = (n: number) => insertOutboxRow(db, { id: outboxId(String(n)), aggregateType: 'deal', aggregateId: 'd1', eventType: 'evt', payload: { x: n } })
+  // Plain JavaScript can still pass a text.
+  for (const n of [11, 12]) await dispatchOutboxRow(registry, db, await insert(n), {}, { idempotency: { key: 'evt' as never, store } })
+  await dispatchOutboxRow(registry, db, await insert(13), {}, { idempotency: { key: (_job, id) => id, store } })
+  expect(ran).toEqual([11, 12, 13])
+  expect([...keys]).toEqual([`evt:${outboxId('11')}`, `evt:${outboxId('12')}`, outboxId('13')])
+  expect(warn).toHaveBeenCalledTimes(2)
+  warn.mockRestore()
+})

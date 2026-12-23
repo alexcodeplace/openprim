@@ -20,8 +20,8 @@ PostgreSQL through Drizzle, so your project needs `drizzle-orm` too. `/db-poll/l
 
 ## Run a job once
 
-A queue can deliver the same job twice. `idempotency` skips the second one. Its `key` is a function of the job, and `store` keeps
-the keys of the jobs that have run:
+A queue can deliver the same job twice. `idempotency` skips the second one and logs its key. The `key` is a function of the job, and
+`store` keeps the keys of the jobs that have run:
 
 ```ts
 import { consume } from '@openprim/jobs/cf-queues'
@@ -31,13 +31,24 @@ await consume(registry, batch, env, {
 })
 ```
 
-The registry asks for the key after the schema has accepted the payload. When the function returns nothing, the job is not
-skipped. With `consume` you can give a text instead, and each message then has the key `text:message ID`. That skips a message
-that comes again, but not the same job in a second message. `JobRunnerDO` needs the function, because its jobs have no ID: with a
-text it runs every job and logs a warning. `dispatch` and `dispatchOutboxRow` run one job per call, so give a text of its own to
-each call, or the function.
+The function gets the payload as the schema returns it, with its new names and defaults, and is not asked when the schema refuses the
+payload. When it returns nothing, the job is not skipped. The key has to be different for each job, or only the first one runs. It
+appears in the log, so make it from IDs.
 
-Two deliveries at the same moment can both run, so handlers still have to bear a second run.
+With `consume` and `dispatchOutboxRow` the function also gets the ID of the message or the row. `key: (_job, id) => id` skips a
+message that comes again, but not the same job in a second message. The jobs of `JobRunnerDO` have no ID. `dispatch` runs one job
+per call, so there the key can be a text too.
+
+Keep a key for as long as its job can come back. The registry calls `store.mark(key)` without a time, so the store decides:
+
+| Where the job comes from | Keep its key for at least |
+| --- | --- |
+| Cloudflare Queues | The message retention period of the queue, which can be up to 14 days. Add the one of the dead-letter queue if you send its messages back |
+| The outbox | Until `processed_at` is set. From then on the row itself says that it has run |
+| Your own code sends the same job again | The longest time after which it can do so |
+
+A key that goes earlier lets the job run a second time. Two deliveries at the same moment can both run too, so handlers still have
+to bear a second run.
 
 ## Jobs that nobody can run
 

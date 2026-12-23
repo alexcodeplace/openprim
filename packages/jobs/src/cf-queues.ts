@@ -1,4 +1,5 @@
-import type { JobEnvelope, JobRegistry, DispatchOpts } from './index.js'
+import type { JobEnvelope, JobRegistry, ManyJobsOpts } from './index.js'
+import { optsById } from './job-key.js'
 import type { QueueBatch } from './index.js'
 
 /** CF `Queue` binding — structural subset used by this adapter. */
@@ -19,22 +20,20 @@ export function resolveQueue(bindings: QueueBindings, name: string): QueueBindin
   return queue
 }
 
-/** A text as the key would be the same for the whole batch, and only its first job would run. */
-function forMessage<E>(opts: DispatchOpts<E> | undefined, id: string): DispatchOpts<E> | undefined {
-  const { key, store } = opts?.idempotency ?? {}
-  return typeof key === 'string' && store ? { ...opts, idempotency: { key: `${key}:${id}`, store } } : opts
-}
-
-/** Runs every message of the batch and acknowledges it, or asks the queue to send it again when its handler throws. */
+/**
+ * Runs every message of the batch and acknowledges it, or asks the queue to send it again when its handler throws. The key of
+ * `idempotency` gets the job and the ID of the message.
+ */
 export async function consume<E>(
   registry: JobRegistry<E>,
   batch: QueueBatch<JobEnvelope>,
   env: E,
-  opts?: DispatchOpts<E>,
+  opts?: ManyJobsOpts<E, string>,
 ): Promise<void> {
+  const optsFor = optsById(opts, 'consume')
   for (const msg of batch.messages) {
     try {
-      await registry.dispatch(env, msg.body, forMessage(opts, msg.id))
+      await registry.dispatch(env, msg.body, optsFor(msg.id))
       msg.ack()
     } catch {
       msg.retry()

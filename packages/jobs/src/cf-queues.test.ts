@@ -2,6 +2,7 @@ import { it, expect, vi } from 'vitest'
 import {
   createJobRegistry,
   TerminalJobError,
+  type IdempotencyStore,
   type JobEnvelope,
   type QueueBatch,
   type QueueMessage,
@@ -103,18 +104,22 @@ it('consume acks on TerminalJobError and malformed payload', async () => {
   expect(badMsg.retry).not.toHaveBeenCalled()
 })
 
-it('one text as the key runs every message of the batch, and a message that comes again only once', async () => {
+it('one text as the key, from plain JavaScript, runs every message of the batch, and a message that comes again only once', async () => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  const idempotency = (store: IdempotencyStore) => ({ key: 'mail' as never, store })
   const registry = createJobRegistry<Env>()
   const ran: number[] = []
   registry.register('mail', okSchema(), async (_env, { n }) => { ran.push(n) })
   const store = memoryStore()
   const batch = fakeBatch(...[1, 2, 3].map((n) => fakeMessage({ type: 'mail', payload: { n } })))
-  await consume(registry, batch, {}, { idempotency: { key: 'mail', store } })
+  await consume(registry, batch, {}, { idempotency: idempotency(store) })
   expect(ran).toEqual([1, 2, 3])
+  expect(warn).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('consume adds the ID'))
   expect([...store.keys]).toEqual(batch.messages.map(({ id }) => `mail:${id}`))
-  await consume(registry, fakeBatch(batch.messages[1]!, fakeMessage({ type: 'mail', payload: { n: 4 } })), {}, { idempotency: { key: 'mail', store } })
+  await consume(registry, fakeBatch(batch.messages[1]!, fakeMessage({ type: 'mail', payload: { n: 4 } })), {}, { idempotency: idempotency(store) })
   expect(ran).toEqual([1, 2, 3, 4])
   for (const message of batch.messages) expect(message.ack).toHaveBeenCalled()
+  warn.mockRestore()
 })
 
 it('a function makes the key from the job, so the same job in two messages runs once', async () => {
@@ -134,6 +139,14 @@ it('a function makes the key from the job, so the same job in two messages runs 
   expect([...store.keys]).toEqual(['mail:1', 'mail:2'])
   expect(batch.messages.map((message) => vi.mocked(message.retry).mock.calls.length)).toEqual([0, 0, 1, 0, 0, 0])
   expect(batch.messages.map((message) => vi.mocked(message.ack).mock.calls.length)).toEqual([1, 1, 0, 1, 1, 1])
+})
+
+it('the key gets the ID of the message', async () => {
+  const registry = createJobRegistry<Env>()
+  registry.register('mail', okSchema(), async () => {})
+  const store = memoryStore()
+  await consume(registry, fakeBatch(fakeMessage({ type: 'mail', payload: { n: 1 } }, 'm-1')), {}, { idempotency: { key: (job, id) => `${job.type}/${id}`, store } })
+  expect([...store.keys]).toEqual(['mail/m-1'])
 })
 
 it('a job that no handler can take is reported and acknowledged, or goes back to the queue when strict', async () => {

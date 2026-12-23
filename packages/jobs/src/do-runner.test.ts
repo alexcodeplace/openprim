@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest'
 import { createJobRegistry } from './index.js'
 import { JobRunnerDO, REARM_DELAY_MS, type DurableObjectAlarmContext } from './do-runner.js'
-import type { DispatchOpts, JobEnvelope, JobRegistry } from './index.js'
+import type { JobEnvelope, JobRegistry, ManyJobsOpts } from './index.js'
 
 type Env = Record<string, never>
 
@@ -50,11 +50,11 @@ describe('idempotency in a runner', () => {
     return { seen: async (key: string) => keys.has(key), mark: async (key: string) => { keys.add(key) } }
   }
   class KeyedRunner extends JobRunnerDO<Env> {
-    constructor(private queue: JobEnvelope[], registry: JobRegistry<Env>, opts: DispatchOpts<Env>) { super(fakeCtx(), registry, {}, opts) }
+    constructor(private queue: JobEnvelope[], registry: JobRegistry<Env>, opts: ManyJobsOpts<Env>) { super(fakeCtx(), registry, {}, opts) }
     protected async pullNext() { return this.queue.shift() ?? null }
     protected async hasBacklog() { return this.queue.length > 0 }
   }
-  async function run(ns: number[], opts: DispatchOpts<Env>) {
+  async function run(ns: number[], opts: ManyJobsOpts<Env>) {
     const ran: number[] = []
     const registry = createJobRegistry<Env>()
     registry.register('mail', okSchema(), async (_env, { n }) => { ran.push(n) })
@@ -65,7 +65,7 @@ describe('idempotency in a runner', () => {
 
   it('runs every job when the key is the same for all, and says so', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    expect(await run([1, 2, 3], { idempotency: { key: 'mail', store: store() } })).toEqual([1, 2, 3])
+    expect(await run([1, 2, 3], { idempotency: { key: 'mail' as never, store: store() } })).toEqual([1, 2, 3])
     expect(warn).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('Pass a function of the job'))
     warn.mockRestore()
   })

@@ -163,6 +163,20 @@ it('a schema that answers with issues: undefined accepts the payload', async () 
   expect(handle).toHaveBeenCalledOnce()
 })
 
+it('the key is made from what the schema made of the payload, and each skip is logged', async () => {
+  const info = vi.spyOn(console, 'info').mockImplementation(() => {})
+  const registry = createJobRegistry<Env>()
+  const ran: unknown[] = []
+  registry.register('mail', { '~standard': { version: 1 as const, vendor: 'test', validate: (value: unknown) => ({ value: { orderId: (value as { order_id: string }).order_id } }) } }, async (_env, payload) => { ran.push(payload.orderId) })
+  const keys = new Set<string>()
+  const store: IdempotencyStore = { seen: async (key) => keys.has(key), mark: async (key) => { keys.add(key) } }
+  const key = ({ type, payload }: JobEnvelope) => `${type}:${(payload as { orderId: string }).orderId}`
+  for (const order_id of ['a', 'b', 'a']) await registry.dispatch({ tag: 'env' }, { type: 'mail', payload: { order_id } }, { idempotency: { key, store } })
+  expect(ran).toEqual(['a', 'b'])
+  expect(info).toHaveBeenCalledExactlyOnceWith('skipped a job of type mail: mail:a has run')
+  info.mockRestore()
+})
+
 it('the key is made only from a payload that the schema accepts', async () => {
   const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
   const registry = createJobRegistry<Env>()
