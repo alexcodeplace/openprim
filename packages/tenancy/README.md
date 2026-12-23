@@ -24,7 +24,10 @@ await tenancy.resolveCapabilities('stranger', acme.id) // []
 
 Whoever creates a team is its first member, with the role `owner`. If your roles have another name for it, such as `OWNER` in `rbac-triad`, use `createMemoryTenancyStore({ ownerRole: 'OWNER' })`.
 
-`createMemoryTenancyStore` keeps everything in memory, which is handy for tests. In your app, implement `TenancyStore` over your own tables, and let `createTenant` save the owner as a member in the same transaction.
+`createMemoryTenancyStore` keeps everything in memory, which is handy for tests. In your app, implement `TenancyStore` over your own tables:
+
+- Let `createTenant` save the owner as an active member in the same transaction, and refuse an empty `ownerId`.
+- Put a unique index on the slug. Without one, a second team with the same slug can be the answer of `getTenantBySlug`.
 
 | Import | What it has |
 | --- | --- |
