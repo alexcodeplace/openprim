@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { isStorageError, type StorageAdapter } from './storage.js'
+import { isStorageError, type ObjectStorageAdapter, type StorageAdapter } from './storage.js'
 
 async function readStream(stream: ReadableStream<Uint8Array>): Promise<Uint8Array> {
   const reader = stream.getReader()
@@ -20,11 +20,11 @@ async function readStream(stream: ReadableStream<Uint8Array>): Promise<Uint8Arra
 }
 
 /**
- * The single behavioral contract every StorageAdapter must satisfy.
+ * What every store has to do, also one that can not hand out upload addresses.
  * `makeAdapter` returns a FRESH empty adapter per call.
  */
-export function runStorageConformance(name: string, makeAdapter: () => StorageAdapter): void {
-  describe(`StorageAdapter conformance — ${name}`, () => {
+export function runObjectStorageConformance(name: string, makeAdapter: () => ObjectStorageAdapter): void {
+  describe(`ObjectStorageAdapter conformance — ${name}`, () => {
     const bytes = new Uint8Array([1, 2, 3, 4, 5])
 
     it('put→get round-trips the body and reports size/etag', async () => {
@@ -75,6 +75,61 @@ export function runStorageConformance(name: string, makeAdapter: () => StorageAd
       expect(keys).toEqual(['media/1', 'media/2'])
     })
 
+    it('takes every kind of body, also an empty one, and replaces what was there', async () => {
+      const s = makeAdapter()
+      const bodies = {
+        buffer: () => bytes.slice().buffer,
+        view: () => new DataView(new Uint8Array([0, ...bytes, 0]).buffer, 1, 5),
+        blob: () => new Blob([bytes]),
+        stream: () => new Blob([bytes]).stream(),
+      }
+      for (const [kind, body] of Object.entries(bodies)) {
+        expect((await s.put(`media/${kind}`, body())).size, kind).toBe(5)
+        expect(await readStream((await s.get(`media/${kind}`))!.body), kind).toEqual(bytes)
+      }
+      expect((await s.put('media/blob', new Uint8Array(0))).size).toBe(0)
+      expect((await s.head('media/blob'))?.size).toBe(0)
+      expect(await readStream((await s.get('media/blob'))!.body)).toEqual(new Uint8Array(0))
+    })
+
+    it('does not take the type from the body, because a browser wrote it', async () => {
+      const s = makeAdapter()
+      await s.put('media/page', new Blob(['<p>'], { type: 'text/html' }))
+      expect((await s.head('media/page'))?.contentType).not.toBe('text/html')
+    })
+
+    it('readRange reads a part, when the store has it', async () => {
+      const s = makeAdapter()
+      if (!s.readRange) return
+      await s.put('media/r.bin', bytes)
+      expect(await s.readRange('media/r.bin', 0, 3)).toEqual(new Uint8Array([1, 2, 3]))
+      expect(await s.readRange('media/r.bin', 3, 100)).toEqual(new Uint8Array([4, 5]))
+      expect(await s.readRange('media/r.bin', 5, 1)).toEqual(new Uint8Array(0))
+      expect(await s.readRange('media/missing', 0, 3)).toBeNull()
+      await expect(s.readRange('media/r.bin', -1, 3)).rejects.toBeInstanceOf(RangeError)
+      await expect(s.readRange('media/r.bin', 0, 0)).rejects.toBeInstanceOf(RangeError)
+    })
+
+    it('copy gives the copy its own type, when the store has it', async () => {
+      const s = makeAdapter()
+      if (!s.copy) return
+      await s.put('media/from.bin', bytes, { contentType: 'text/html', customMetadata: { note: 'old' } })
+      expect(await s.copy('media/from.bin', 'media/to.png', { contentType: 'image/png' })).toBe(true)
+      const copied = await s.get('media/to.png')
+      expect(copied).toMatchObject({ size: 5, contentType: 'image/png' })
+      expect(copied?.customMetadata ?? {}).toEqual({})
+      expect(await readStream(copied!.body)).toEqual(bytes)
+      expect(await s.copy('media/missing', 'media/other.png')).toBe(false)
+      expect(await s.head('media/other.png')).toBeNull()
+    })
+  })
+}
+
+/** The whole contract of a StorageAdapter: all of the above, and addresses that a browser can upload to. */
+export function runStorageConformance(name: string, makeAdapter: () => StorageAdapter): void {
+  runObjectStorageConformance(name, makeAdapter)
+
+  describe(`StorageAdapter conformance — ${name}`, () => {
     it('presignPut rejects a non-exact key with code invalid_key', async () => {
       const s = makeAdapter()
       await expect(s.presignPut('media/*', { expiresIn: 60 })).rejects.toSatisfy(

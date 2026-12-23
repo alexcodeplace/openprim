@@ -37,12 +37,16 @@ export async function recordRefund<S extends OrdersSchema>(
   if (known && (intentId === undefined || !known.operationId?.startsWith(MADE_ELSEWHERE))) return false
   if (intentId !== undefined) {
     const [asked] = await tx.select({ amount: refundIntent.amount, status: refundIntent.status }).from(refundIntent)
-      .where(and(eq(refundIntent.id, intentId), eq(refundIntent.orderId, orderId)))
+      .where(and(eq(refundIntent.id, intentId), eq(refundIntent.orderId, orderId))).for('update')
     if (!asked) throw new OrderValidationError('intentId')
     if (asked.amount !== amount) throw new OrderValidationError('amount')
-    // The provider has it after all.
-    if (asked.status === 'failed') await tx.update(refundIntent).set({ status: 'pending' }).where(eq(refundIntent.id, intentId))
-    return settleRefundIntentInTx(tx, intentId, orderId, providerRef)
+    if (asked.status !== 'executed') {
+      // The provider has it after all.
+      if (asked.status === 'failed') await tx.update(refundIntent).set({ status: 'pending' }).where(eq(refundIntent.id, intentId))
+      return settleRefundIntentInTx(tx, intentId, orderId, providerRef)
+    }
+    // Another ID for a refund that is done: the money went out twice, and the second time is saved for the whole order.
+    if (known) return false
   }
 
   const [last] = await tx.select({ seq: max(refundIntent.seq) }).from(refundIntent).where(eq(refundIntent.orderId, orderId))

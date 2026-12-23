@@ -5,7 +5,7 @@ import { CheckoutProvider } from './CheckoutProvider.js'
 import type { CheckoutClient, CheckoutStatus } from './client.js'
 import { OrderNotChargeableError } from '@openprim/commerce-checkout'
 import { OrderIdempotencyConflictError } from './errors.js'
-import { clearRecord } from './idempotency.js'
+import { clearRecord, loadRecord } from './idempotency.js'
 import { useCheckout } from './useCheckout.js'
 import { useCheckoutConfirm } from './useCheckoutConfirm.js'
 
@@ -605,6 +605,10 @@ describe('in another tab', () => {
     expect(client.getStatus).toHaveBeenCalledWith('other-order')
     expect(phase()).toBe('settling')
     expect(payButton()).toBeNull()
+
+    // The other tab is done with it, for example after a refused card. This one goes on with the same order.
+    localStorage.removeItem('checkout-paying:c1')
+    expect(loadRecord('c1')?.orderId).toBe('other-order')
   })
 })
 

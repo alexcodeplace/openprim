@@ -30,7 +30,34 @@ export type CheckoutDeps<S extends OrdersSchema = OrdersSchema> = Omit<
   onSettle?: (tx: Transaction<S>, order: Order) => Promise<void>
   /** Runs once per order, in the transaction that marks it failed. Give back here what you held for it, such as stock or a voucher. */
   onFail?: (tx: Transaction<S>, order: Order) => Promise<void>
+  /**
+   * Keeps a buyer from paying for one cart twice, in two tabs or on two devices. Pass your payments, such as `stripe(…)` from
+   * `@openprim/billing/stripe`. Before a cart gets a second order, `startCheckout` asks how the payment of the first one is:
+   * - paid or on its way: you get the first order.
+   * - still open: the provider cancels it, the first order fails, and the new one starts.
+   * - no answer: `PaymentUnclearError`, and nothing was started.
+   *
+   * `cart.id` has to be the ID of the buyer's cart, and `pushSchema` has to make the table `checkout_cart`.
+   */
+  onePerCart?: OpenPayments
+  /**
+   * Money came for an order that had failed or was cancelled. Send it back here, or tell a person. It can run twice for one payment.
+   * Without it, the payment is written to `console.error` and the webhook answers with an error.
+   */
+  onLatePayment?: (payment: LatePayment) => Promise<void>
 }
+
+/** What `onePerCart` needs from a payment provider. Both say how the payment is, with the kinds of `readCharge` in `billing/stripe`. */
+export type OpenPayments = {
+  readCharge(payment: OpenPayment): Promise<{ kind: string }>
+  /** Ends a payment that nobody has paid. Only `cancelled` may mean that no money comes any more. */
+  cancelCharge(payment: OpenPayment): Promise<{ kind: string }>
+}
+
+export type OpenPayment = { chargeKey: string; providerRef: string; amount: number; currency: string }
+
+/** `amount` is in the smallest unit: 5000 is 50.00 EUR. */
+export type LatePayment = { order: Order; providerRef: string; amount: number; currency: string }
 
 export type PricedLine = {
   variantId: string
