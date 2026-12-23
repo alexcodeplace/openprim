@@ -1,5 +1,21 @@
 # @openprim/marketing
 
+## 0.1.6
+
+### Patch Changes
+
+- Updated dependencies [d220c4b]
+- Updated dependencies [f1ed793]
+- Updated dependencies [4ccf8b4]
+- Updated dependencies [387be4e]
+  - @openprim/mail@0.3.0
+
+## 0.1.5
+
+### Patch Changes
+
+- 3dd68e8: Every export now also has a `default` condition, which names the same file as `import`. Tools that load through `require` find the package now. `drizzle-kit generate` is one of them: it made no tables from a schema file that re-exports ours.
+
 ## 0.1.4
 
 ### Patch Changes

@@ -70,5 +70,9 @@ export {
   createShipment,
   buyShippingLabel,
   handleCarrierWebhook,
+  markSent,
   trackShipment,
+  type MarkSentInput,
+  type MarkSentResult,
 } from './physical.js'
+export { ManualShipmentError, isManualShipmentError, type ManualShipmentErrorCode } from './manual/errors.js'

@@ -332,7 +332,16 @@ async function readCheckoutSession(
 
 export async function startCheckout<S extends OrdersSchema>(
   deps: CheckoutDeps<S>,
+  input: CheckoutInput,
+): Promise<{ orderId: string; clientSecret?: string }> {
+  return startCheckoutWith(deps, input)
+}
+
+/** `onOrder` runs in the transaction that makes the order, or finds the one that an earlier call made. */
+export async function startCheckoutWith<S extends OrdersSchema>(
+  deps: CheckoutDeps<S>,
   rawInput: CheckoutInput,
+  onOrder?: (tx: PostgresTransaction<OrdersSchema>, orderId: string, isNew: boolean) => Promise<void>,
 ): Promise<{ orderId: string; clientSecret?: string }> {
   const input = copyCheckoutInput(rawInput)
   const requestHash = await checkoutRequestHash(input)
@@ -354,6 +363,7 @@ export async function startCheckout<S extends OrdersSchema>(
       }
       const saved = await getOrderById(ordersTx, existing.orderId, { userId: input.buyerRef.userId })
       if (!saved) throw new CheckoutRequestConflictError()
+      await onOrder?.(ordersTx, saved.id, false)
       return resolvePhase1Action(ordersTx, saved, input.buyerRef.userId)
     }
 
@@ -401,6 +411,7 @@ export async function startCheckout<S extends OrdersSchema>(
       isNull(checkoutRequest.orderId),
     )).returning({ id: checkoutRequest.orderId })
     if (bound.length !== 1) throw new CheckoutRequestConflictError()
+    await onOrder?.(ordersTx, created.id, true)
     return resolvePhase1Action(ordersTx, created, input.buyerRef.userId)
   })
 
@@ -457,6 +468,6 @@ export async function startCheckout<S extends OrdersSchema>(
     )
   }
 
-  await settleCheckout(deps, order.id, result.providerRef, result.amount)
+  await settleCheckout(deps, order.id, result.providerRef, result.amount, result.currency)
   return { orderId: order.id }
 }

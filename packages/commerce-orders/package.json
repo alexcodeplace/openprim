@@ -1,6 +1,6 @@
 {
   "name": "@openprim/commerce-orders",
-  "version": "0.2.1",
+  "version": "0.3.1",
   "publishConfig": {
     "access": "public",
     "registry": "https://registry.npmjs.org/"

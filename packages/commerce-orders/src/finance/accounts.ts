@@ -1,4 +1,4 @@
-import { and, eq } from 'drizzle-orm'
+import { and, eq, inArray } from 'drizzle-orm'
 import type { PostgresTransaction, Querier } from '@openprim/db'
 import { ledgerEntries } from '@openprim/ledger'
 import { ledgerAccounts, accountReservations } from '@openprim/ledger/accounts'
@@ -24,7 +24,7 @@ export async function verifyAccountFunding<S extends OrderFinanceSchema>(tx: Pos
   integrity(entry !== undefined && entry.delta === -funding.amountMinor && entry.currency === currency)
 }
 /** An existing idempotency key must represent the same actual currency and amount, not merely exist. */
-export async function verifyCashJournal<S extends OrderFinanceSchema>(q: Querier<S>, key: string, amount: bigint, currency: string): Promise<void> {
-  const [entry] = await q.select().from(ledgerEntries).where(eq(ledgerEntries.idempotencyKey, key)).limit(1)
-  integrity(entry !== undefined && entry.delta === amount && entry.currency === currency)
+export async function verifyCashJournal<S extends OrderFinanceSchema>(q: Querier<S>, keys: string | string[], amount: bigint, currency: string): Promise<void> {
+  const entries = await q.select().from(ledgerEntries).where(inArray(ledgerEntries.idempotencyKey, [keys].flat()))
+  integrity(entries.length > 0 && entries.every(entry => entry.delta === amount && entry.currency === currency))
 }

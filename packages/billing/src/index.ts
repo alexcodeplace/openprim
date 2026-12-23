@@ -3,8 +3,10 @@
  */
 import type { Querier, Schema } from '@openprim/db'
 import type { AppendEntryInput, AppendEntryResult } from '@openprim/ledger'
+import { isOutboundFetchError, readBoundedBytes } from '@openprim/util/outbound-fetch'
 import { morning } from './morning.js'
 import {
+  ChargeConflictError,
   ChargeIntentPendingError,
   InvalidAmountError,
   InvalidRequestError,
@@ -54,11 +56,14 @@ export type RefundRequest = {
 export type RefundResult =
   | {
       kind: 'refunded'
+      /** The key to book the refund under. Stripe's webhook gives the same one. */
       refundKey: string
       chargeKey: string
       providerRef: string
       amount: number
       currency: string
+      /** The provider's ID for the payment, if it's not in the request already. */
+      providerChargeId?: string
     }
   | { kind: 'pending' }
 
@@ -86,6 +91,8 @@ export type RefundReconciliationResult =
 export type ProviderEvent =
   | {
       eventId: string
+      /** The provider's ID for sending this message. `ingestWebhook` takes one message for each. */
+      deliveryId?: string
       kind: 'settlement'
       chargeKey: string
       providerRef: string
@@ -94,10 +101,13 @@ export type ProviderEvent =
       documentUrls?: string[]
       subscriptionId?: string
       period?: string
+      /** When the buyer paid, as the provider says it. */
+      paidAt?: string
       amountMinor?: bigint
     }
   | {
       eventId: string
+      deliveryId?: string
       kind: 'refund'
       refundKey: string
       chargeKey: string
@@ -105,8 +115,28 @@ export type ProviderEvent =
       providerRef: string
       amount: number
       currency: string
+      /** The `refundKey` that the refund was requested with, if the provider knows it. */
+      requestKey?: string
+      subscriptionId?: string
+      period?: string
     }
-  | { eventId: string; kind: 'other'; raw: unknown }
+  | {
+      eventId: string
+      deliveryId?: string
+      /** The buyer didn't get the money of a refund, and you have it back. It can come weeks after the refund succeeded. */
+      kind: 'refund_failed'
+      /** The `refundKey` of the refund. Pass it to `confirmRefundFailed`. */
+      refundKey: string
+      chargeKey: string
+      providerChargeId: string
+      providerRef: string
+      amount: number
+      currency: string
+      requestKey?: string
+      /** The provider's event. */
+      raw: unknown
+    }
+  | { eventId: string; deliveryId?: string; kind: 'other'; raw: unknown }
 
 export interface PaymentProvider {
   readonly provider: string
@@ -142,6 +172,10 @@ export interface PaymentProvider {
  * the TTL. The token is new for each delivery: one that outlived the TTL must not release
  * the claim another delivery holds by then.
  *
+ * `event_id` is text. Besides the IDs of events it gets one for each payment and refund, such as
+ * `stripe:refund:re_1`, and one for each delivery that the provider names. A provider can report the
+ * same payment or refund in several events, and only one of them reaches `dispatch`.
+ *
  * TTL corollary (host contract): the winner's post + dispatch MUST complete well
  * within the claim reclaim TTL — a `dispatch` running longer than the window lets
  * a concurrent redelivery win a FRESH claim and double-fire dispatch; keep dispatch
@@ -157,6 +191,9 @@ export interface DedupStore {
 }
 
 // ── IntentStore — M1/M2 durable charge-intent claim (host-implemented) ────────
+
+/** What was paid, from the row of the intent. `amount` can be the text that a database driver returns for BIGINT. */
+export type SettledIntent = { status: 'settled'; amount: number | bigint | string; currency: string; providerRef?: string | null }
 
 /**
  * Host-implemented durable charge-intent record that closes the sync
@@ -178,8 +215,9 @@ export interface DedupStore {
  * ON CONFLICT (charge_key) DO NOTHING
  * RETURNING status;
  * --   non-empty RETURNING ('pending') ⇒ 'won' (this caller inserted it).
- * --   empty RETURNING ⇒ a row already exists → SELECT its status:
- * --     status='settled' ⇒ return 'settled' (M2 resolution short-circuit, no-op).
+ * --   empty RETURNING ⇒ a row already exists → SELECT status, amount, currency, provider_ref:
+ * --     status='settled' ⇒ return { status, amount, currency, providerRef } of the row
+ * --                        (M2 resolution short-circuit, no-op).
  * --     status='pending' ⇒ return 'pending' (a concurrent in-flight intent OR a
  * --                        prior crash) — do NOT charge again; hand to reconcile.
  * ```
@@ -192,14 +230,17 @@ export interface DedupStore {
  */
 export interface IntentStore {
   /**
-   * Phase-1 claim. `'won'` ⇒ proceed to charge. `'settled'` ⇒ a resolution
+   * Phase-1 claim. `'won'` ⇒ proceed to charge. A `SettledIntent` ⇒ a resolution
    * already exists ⇒ caller short-circuits (idempotent re-entry). `'pending'`
    * ⇒ a concurrent/crashed in-flight intent ⇒ do NOT charge again.
+   *
+   * A store that answers `'settled'` doesn't say what was paid. `settleCharge` can't
+   * compare it with the request then, and repeats the amount of the request.
    */
   claimIntent(
     chargeKey: string,
     intent: { amount: number; currency: string },
-  ): Promise<'won' | 'pending' | 'settled'>
+  ): Promise<'won' | 'pending' | 'settled' | SettledIntent>
   /** Persist the provider id the instant `charge()` returns → M4 local settle from stored ref. */
   recordProviderRef(chargeKey: string, providerRef: string): Promise<void>
   /** Flip to settled AFTER `confirmSettlement` posts → `claimIntent` returns `'settled'` on replay. */
@@ -253,8 +294,30 @@ export type SettlementInput = {
   currency: string
   providerRef?: string
   documentUrls?: string[]
+  subscriptionId?: string
+  period?: string
+  paidAt?: string
 }
 
+/** The provider's clock and the one of the database can differ. */
+const CLOCK_DIFFERENCE_MS = 5 * 60_000
+
+/**
+ * Where else a payment of a subscription may be in the ledger. Versions up to 0.3.0 booked it under the subscription and its month.
+ * An entry from before this payment is for an earlier one in that month.
+ */
+function otherSettlement(key: string, { providerRef, subscriptionId, period, paidAt }: SettlementInput): AppendEntryInput['sameAs'] {
+  if (!providerRef || !subscriptionId || !period) return undefined
+  const monthly = idempotencyKey(['charge', `${subscriptionId}:${period}`])
+  if (monthly === key) return undefined
+  const paid = paidAt === undefined ? NaN : Date.parse(paidAt)
+  return { id: providerRef, keys: [monthly], ...(Number.isNaN(paid) ? {} : { since: new Date(paid - CLOCK_DIFFERENCE_MS) }) }
+}
+
+/**
+ * Books a payment in the ledger, once. Pass the whole result or event as `settlement`: its other fields help to find a payment that
+ * an earlier version booked under another key.
+ */
 export async function confirmSettlement<S extends Schema>(
   chargeKey: string,
   settlement: SettlementInput,
@@ -270,11 +333,13 @@ export async function confirmSettlement<S extends Schema>(
     )
   }
   const key = idempotencyKey(['charge', chargeKey])
+  const sameAs = otherSettlement(key, settlement)
   await ledger.appendEntry(db, {
     key,
     delta: toMinorUnits(settlement.amount),
     currency: settlement.currency,
     reason: `settlement:${chargeKey}`,
+    ...(sameAs ? { sameAs } : {}),
   })
 }
 
@@ -285,8 +350,64 @@ export type RefundConfirmInput = {
   amount: number
   currency: string
   providerRef?: string
+  providerChargeId?: string
+  requestKey?: string
+  subscriptionId?: string
+  period?: string
 }
 
+/** Stripe's ID for a refund. No other refund has it, so it tells that two keys mean the same one. */
+const STRIPE_REFUND_ID = /^(?:re|pyr)_[A-Za-z0-9]{14,}$/
+/** The key `@openprim/commerce-orders` gives a refund. Anybody can write another one into the metadata at Stripe. */
+const REQUEST_KEY = /^refund:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
+/** What Stripe calls a payment. `executeRefund` passes it as the charge key. */
+const STRIPE_PAYMENT_ID = /^(?:pi|ch|cs)_/
+
+/**
+ * PayPal's refunds of subscription payments. Versions up to 0.3.0 named one after the subscription and the month of the payment when
+ * PayPal reported it. The answer of `refundSale` had no key, so apps used their own, mostly the one they had sent to PayPal.
+ */
+function otherPaypalBookings(refundKey: string, id: string, refund: RefundConfirmInput): AppendEntryInput['sameAs'] {
+  const { chargeKey, providerChargeId, requestKey, subscriptionId, period } = refund
+  if (providerChargeId === undefined && requestKey === undefined) return undefined
+  const charges = [chargeKey, providerChargeId, ...(subscriptionId && period ? [`${subscriptionId}:${period}`] : [])]
+  const keys = [...charges.flatMap((charge) => charge === undefined ? [] : [idempotencyKey(['refund', charge, id])]), ...(requestKey ? [requestKey] : [])]
+    .filter((key) => key !== refundKey)
+  return keys.length > 0 ? { id, keys: [...new Set(keys)] } : undefined
+}
+
+/**
+ * Where else a Stripe refund may be in the ledger. Earlier versions booked it under the payment's ID after `executeRefund` and
+ * under the charge key from the webhook, and a purchase books it under the key of its request.
+ */
+function otherBookings(refundKey: string, refund: RefundConfirmInput): AppendEntryInput['sameAs'] {
+  if (refund.providerRef !== undefined && !STRIPE_REFUND_ID.test(refund.providerRef)) return otherPaypalBookings(refundKey, refund.providerRef, refund)
+
+  const [kind, , last, ...rest] = refundKey.split(':')
+  const id = refund.providerRef ?? (kind === 'refund' && rest.length === 0 ? last : undefined)
+  if (id === undefined || !STRIPE_REFUND_ID.test(id)) return undefined
+
+  const { chargeKey, providerChargeId, requestKey } = refund
+  const keyOfCharge = idempotencyKey(['refund', chargeKey, id])
+  const keys = [
+    keyOfCharge,
+    ...(providerChargeId === undefined ? [] : [idempotencyKey(['refund', providerChargeId, id])]),
+    ...(requestKey !== undefined && REQUEST_KEY.test(requestKey) ? [requestKey] : []),
+  ].filter((key) => key !== refundKey)
+  // Without the payment's ID one of the keys is unknown: the caller passed some of the fields, or a result from an earlier version.
+  // An app may book the shares of sellers under the same refund, so this only looks where the refund itself can be.
+  const isOwnKey = refundKey === keyOfCharge
+  if (providerChargeId === undefined && (isOwnKey || REQUEST_KEY.test(refundKey))) {
+    const start = isOwnKey && !STRIPE_PAYMENT_ID.test(chargeKey) ? 'refund:pi_' : 'refund:'
+    return { id, keys, search: { start, end: `:${id}` } }
+  }
+  return keys.length > 0 ? { id, keys } : undefined
+}
+
+/**
+ * Books a refund in the ledger, once. You can call it for the result of the refund and for the webhook's event. Pass the whole
+ * result or event as `refund`: its other fields help to find a refund that an earlier version booked under another key.
+ */
 export async function confirmRefund<S extends Schema>(
   refundKey: string,
   refund: RefundConfirmInput,
@@ -304,11 +425,31 @@ export async function confirmRefund<S extends Schema>(
     })
   }
 
+  const sameAs = otherBookings(refundKey, refund)
   await ledger.appendEntry(db, {
     key: refundKey,
     delta: -toMinorUnits(refund.amount),
     currency: refund.currency,
     reason: `refund:${refund.chargeKey}:${refundKey}`,
+    ...(sameAs ? { sameAs } : {}),
+  })
+}
+
+/**
+ * Books the money of a refund that failed at the bank back into the ledger, once. The refund and this entry add up to zero, also
+ * when the refund wasn't booked before or its message comes later. Call it in a transaction, so that both are saved or neither.
+ */
+export async function confirmRefundFailed<S extends Schema>(
+  refundKey: string,
+  refund: RefundConfirmInput,
+  { ledger, db }: LedgerDbBag<S>,
+): Promise<void> {
+  await confirmRefund(refundKey, refund, { ledger, db })
+  await ledger.appendEntry(db, {
+    key: idempotencyKey(['refund_failed', refundKey]),
+    delta: toMinorUnits(refund.amount),
+    currency: refund.currency,
+    reason: `refund_failed:${refund.chargeKey}:${refundKey}`,
   })
 }
 
@@ -344,15 +485,14 @@ export async function settleCharge<S extends Schema>(
     amount: req.amount,
     currency: req.currency,
   })
-  if (claim === 'settled') {
-    // M2 resolution short-circuit: already settled → idempotent no-op.
-    return {
-      kind: 'settled',
-      chargeKey: req.chargeKey,
-      providerRef: '',
-      amount: req.amount,
-      currency: req.currency,
+  if (claim === 'settled' || typeof claim === 'object') {
+    // M2 resolution short-circuit: already settled → idempotent no-op, with what was paid.
+    const { currency, providerRef, ...paid } = typeof claim === 'object' ? claim : { ...req, providerRef: '' }
+    const amount = Number(paid.amount)
+    if (amount !== req.amount || currency.toUpperCase() !== req.currency.toUpperCase()) {
+      throw new ChargeConflictError({ chargeKey: req.chargeKey, amount, currency })
     }
+    return { kind: 'settled', chargeKey: req.chargeKey, providerRef: providerRef ?? '', amount, currency }
   }
   if (claim === 'pending') {
     // A concurrent/crashed in-flight intent owns this chargeKey. Charging again
@@ -448,16 +588,7 @@ export async function refundCharge<S extends Schema>(
 ): Promise<RefundResult> {
   const result = await provider.refund(req)
   if (result.kind === 'refunded') {
-    await confirmRefund(
-      result.refundKey,
-      {
-        chargeKey: result.chargeKey,
-        amount: result.amount,
-        currency: result.currency,
-        providerRef: result.providerRef,
-      },
-      { ledger, db },
-    )
+    await confirmRefund(result.refundKey, result, { ledger, db })
   }
   return result
 }
@@ -466,9 +597,10 @@ export async function refundCharge<S extends Schema>(
 
 /**
  * Host-implemented side-effects for a won, non-duplicate webhook event
- * (fulfilment / status / notify). HOST PRECONDITION — `dispatch` MUST be
- * IDEMPOTENT keyed by `event.eventId`: a `markProcessed` failure leaves the
- * claim's `processed_at` NULL, so a post-TTL redelivery re-wins the claim and
+ * (fulfilment / status / notify). A payment or refund gets here once, also when the
+ * provider reports it in several events. HOST PRECONDITION — `dispatch` MUST be
+ * IDEMPOTENT keyed by `event.eventId`, or by `event.providerRef` for a payment or
+ * refund: a `markProcessed` failure leaves the claim's `processed_at` NULL, so a post-TTL redelivery re-wins the claim and
  * re-fires `dispatch`. The "keep dispatch fast within the TTL window"
  * (`DedupStore`) contract covers only the CONCURRENT-redelivery double-fire; the
  * post-TTL re-fire is covered ONLY by eventId-keyed dispatch idempotency (enqueue
@@ -476,9 +608,17 @@ export async function refundCharge<S extends Schema>(
  */
 export type WebhookDispatch = (event: ProviderEvent) => Promise<void>
 
+/**
+ * Runs before a settlement is booked. Compare `event.amount` and `event.currency` with the order that `event.chargeKey` names.
+ * `'reject'` books nothing and skips `dispatch`, and a later settlement of the same charge is booked as usual. Log the payment
+ * before you reject it: the provider gets a 200 and does not send it again.
+ */
 export type SettlementPreflight = (
   event: Extract<ProviderEvent, { kind: 'settlement' }>,
 ) => Promise<'accept' | 'reject'>
+
+/** The messages of the providers have a few kilobytes. */
+const MAX_WEBHOOK_BYTES = 1024 * 1024
 
 export type IngestWebhookDeps<S extends Schema = Schema> = LedgerDbBag<S> & {
   provider: PaymentProvider
@@ -502,8 +642,11 @@ export async function ingestWebhook<S extends Schema>(
 
   let raw: string
   try {
-    raw = await req.text()
-  } catch {
+    const length = req.headers.get('content-length')
+    const body = new Response(req.body, length === null ? {} : { headers: { 'content-length': length } })
+    raw = new TextDecoder().decode(await readBoundedBytes(body, { maxBytes: MAX_WEBHOOK_BYTES }))
+  } catch (error) {
+    if (isOutboundFetchError(error) && error.code === 'too_large') return new Response('webhook body is too large', { status: 413 })
     return new Response('failed to read webhook body', { status: 500 })
   }
 
@@ -511,9 +654,11 @@ export async function ingestWebhook<S extends Schema>(
   try {
     event = await provider.parseWebhook(raw, req.headers)
   } catch (err) {
-    const status = err instanceof WebhookVerificationError ? 400 : 500
+    // By code: an entry that is built apart, such as PayPal, throws a class of its own.
+    const unverified = (err as Partial<WebhookVerificationError> | null | undefined)?.code === 'WEBHOOK_VERIFICATION_FAILED'
+    const status = unverified ? 400 : 500
     return new Response(
-      err instanceof WebhookVerificationError
+      unverified
         ? 'webhook verification failed'
         : 'webhook processing failed',
       { status },
@@ -521,31 +666,58 @@ export async function ingestWebhook<S extends Schema>(
   }
 
   const claimToken = crypto.randomUUID()
-  let claim: WebhookClaim
-  try {
-    claim = await dedupStore.claim(event.eventId, claimToken)
-  } catch {
-    // Claim runs BEFORE any non-idempotent effect — a throw here means no effect
-    // ran, so 500 re-runs clean (same reasoning as the parseWebhook recovery path).
-    // ingestWebhook owns its Response: never let a claim throw escape (a host that
-    // maps an uncaught throw to a non-5xx → provider sees success → no retry → drop).
-    return new Response('webhook claim failed', { status: 500 })
-  }
-  if (claim === 'in_flight') {
-    // Another delivery is working on it and may still fail, so this one must not report success.
-    return new Response('webhook is being processed', { status: 503, headers: { 'Retry-After': '60' } })
-  }
-  if (claim !== 'won') {
-    // 'processed'. A store written for an earlier version answers 'lost', which was always acknowledged.
-    return new Response(null, { status: 200 })
-  }
-  // Best effort: without it the claim expires by itself.
-  const release = async () => {
-    try {
-      await dedupStore.releaseClaim?.(event.eventId, claimToken)
-    } catch {
-      /* the next delivery waits for the TTL */
+  // A payment or refund can come in several events, and a delivery belongs to one of them. So each has a claim of its own.
+  const delivery = event.deliveryId === undefined ? undefined : `${provider.provider}:delivery:${event.deliveryId}`
+  const message = delivery === undefined ? [event.eventId] : [event.eventId, delivery]
+  const money = event.kind === 'other' ? [] : [`${provider.provider}:${event.kind}:${event.providerRef}`]
+
+  const held: string[] = []
+  // Best effort: without it the claims expire by themselves.
+  const release = async (ids: readonly string[] = held) => {
+    for (const id of ids) {
+      try {
+        await dedupStore.releaseClaim?.(id, claimToken)
+      } catch {
+        /* the next delivery waits for the TTL */
+      }
     }
+  }
+  const markProcessed = async (ids: readonly string[]) => {
+    for (const id of ids) await dedupStore.markProcessed(id)
+  }
+
+  for (const id of [...message, ...money]) {
+    let claim: WebhookClaim
+    try {
+      claim = await dedupStore.claim(id, claimToken)
+    } catch {
+      // Claims run BEFORE any non-idempotent effect — a throw here means no effect
+      // ran, so 500 re-runs clean (same reasoning as the parseWebhook recovery path).
+      // ingestWebhook owns its Response: never let a claim throw escape (a host that
+      // maps an uncaught throw to a non-5xx → provider sees success → no retry → drop).
+      await release()
+      return new Response('webhook claim failed', { status: 500 })
+    }
+    if (claim === 'won') {
+      held.push(id)
+      continue
+    }
+    if (claim === 'in_flight') {
+      // Another delivery is working on it and may still fail, so this one must not report success.
+      await release()
+      return new Response('webhook is being processed', { status: 503, headers: { 'Retry-After': '60' } })
+    }
+    // 'processed'. A store written for an earlier version answers 'lost', which was always acknowledged.
+    if (id === delivery) {
+      await release()
+      return new Response('webhook delivery belongs to another event', { status: 400 })
+    }
+    try {
+      await markProcessed(held)
+    } catch {
+      /* the next delivery ends here again */
+    }
+    return new Response(null, { status: 200 })
   }
 
   try {
@@ -556,22 +728,14 @@ export async function ingestWebhook<S extends Schema>(
     if (event.kind === 'settlement') {
       if ((await settlementPreflight?.(event)) === 'reject') {
         try {
-          await dedupStore.markProcessed(event.eventId)
+          await markProcessed(message)
         } catch {
           return new Response('webhook rejection could not be recorded', { status: 500 })
         }
+        await release(money)
         return new Response(null, { status: 200 })
       }
-      await confirmSettlement(
-        event.chargeKey,
-        {
-          amount: event.amount,
-          currency: event.currency,
-          providerRef: event.providerRef,
-          documentUrls: event.documentUrls,
-        },
-        { ledger, db },
-      )
+      await confirmSettlement(event.chargeKey, event, { ledger, db })
     }
   } catch {
     // Any throw from the module-owned post ⇒ 500, the safe retryable default.
@@ -588,7 +752,7 @@ export async function ingestWebhook<S extends Schema>(
   }
 
   try {
-    await dedupStore.markProcessed(event.eventId)
+    await markProcessed(held)
   } catch {
     // markProcessed runs AFTER post+dispatch already succeeded ⇒ the event WAS
     // fully processed, so 200 is truthful, and a 500 would only make the provider
@@ -626,6 +790,10 @@ export function getProvider(name: string, creds: unknown): PaymentProvider {
 }
 
 export {
+  ChargeConflictError,
+  isChargeConflictError,
+  ChargeFailedError,
+  isChargeFailedError,
   ChargeIntentPendingError,
   InvalidAmountError,
   InvalidRequestError,

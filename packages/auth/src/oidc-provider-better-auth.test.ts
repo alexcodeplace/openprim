@@ -1,4 +1,6 @@
+import { PGlite } from '@electric-sql/pglite'
 import { eq, sql } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/pglite'
 import { describe, expect, it } from 'vitest'
 import { createPgliteClient } from '@openprim/db/pglite'
 import { createOidcClient, type OidcAuthorizationTransaction } from './oidc-client.js'
@@ -12,8 +14,10 @@ const issuer = 'https://identity.example/oidc'
 const resource = 'https://identity.example/product-access'
 const redirectUri = 'https://product.example/auth/callback'
 
-async function setup(reuseInterval = 0, operatorEnabled = false) {
-  const db = createPgliteClient({ schema: betterAuthOidcSchema })
+/** A client of Drizzle itself, without the transactions of `@openprim/db`. */
+const plainClient = () => drizzle(new PGlite(), { schema: betterAuthOidcSchema }) as unknown as ReturnType<typeof createPgliteClient<typeof betterAuthOidcSchema>>
+
+async function setup(reuseInterval = 0, operatorEnabled = false, db = createPgliteClient({ schema: betterAuthOidcSchema })) {
   // Twice, because hosts may run the statements again.
   for (const migration of [...betterAuthBaseTestMigrations, ...betterAuthOidcMigrations, ...betterAuthOidcMigrations]) {
     await db.execute(sql.raw(migration))
@@ -298,6 +302,48 @@ describe('maintained Better Auth OIDC composition', () => {
     expect(await fixture.db.select({ id: baSession.id }).from(baSession).orderBy(baSession.id)).toEqual(fixture.existingSessions)
     await expect(fixture.runtime.management.withOperatorSession('not-the-proved-subject', async () => undefined))
       .rejects.toMatchObject({ code: 'auth_operator_denied' })
+  })
+
+  /** From now on the database refuses to delete a session. */
+  async function keepSessions(db: Awaited<ReturnType<typeof setup>>['db']) {
+    await db.execute(sql.raw(`CREATE FUNCTION keep_session() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'synthetic outage'; END $$`))
+    await db.execute(sql.raw('CREATE TRIGGER keep_session BEFORE DELETE ON session FOR EACH ROW EXECUTE FUNCTION keep_session()'))
+  }
+  const newClient = () => ({
+    redirect_uris: [redirectUri], grant_types: ['authorization_code' as const], scope: 'openid',
+    token_endpoint_auth_method: 'client_secret_basic' as const, require_pkce: true,
+  })
+
+  it('hands over what the callback did when the operator session can not be deleted', async () => {
+    const { runtime, userId, db } = await setup(0, true)
+    await keepSessions(db)
+    let kept: Headers | undefined
+    const created = await runtime.management.withOperatorSession(userId, async ({ headers }) => {
+      kept = headers
+      return runtime.management.createClient({ headers, body: newClient() })
+    })
+    expect(created.client_secret).toBeTruthy()
+    expect(kept?.has('cookie')).toBe(false)
+    await expect(runtime.management.withOperatorSession(userId, async () => { throw new Error('Synthetic operator failure') }))
+      .rejects.toThrow('Synthetic operator failure')
+  })
+
+  it.each([
+    ['@openprim/db', () => createPgliteClient({ schema: betterAuthOidcSchema })], ['Drizzle', plainClient],
+  ])('rolls everything back when the operator session can not be deleted inside a host transaction of %s', async (_name, client) => {
+    const fixture = await setup(0, false, client())
+    await keepSessions(fixture.db)
+    await expect(fixture.db.transaction(async (tx) => {
+      const runtime = createBetterAuthOidcRuntime({
+        db: tx, baseURL: issuer, secret: 'isolated-oidc-provider-secret-1234567890abcdef',
+        operatorSession: { authorizeSubject: async (subject) => subject === fixture.userId },
+        provider: { loginPage: '/login', consentPage: '/consent', scopes: ['openid'], clientPrivileges: () => true },
+      })
+      await runtime.management.withOperatorSession(fixture.userId, ({ headers }) =>
+        runtime.management.createClient({ headers, body: newClient() }))
+    })).rejects.toMatchObject({ code: 'auth_operator_unavailable', operation: 'cleanup' })
+    expect(await fixture.db.select().from(oauthClient)).toEqual([])
+    expect(await fixture.db.select({ id: baSession.id }).from(baSession).orderBy(baSession.id)).toEqual(fixture.existingSessions)
   })
 
   for (const rollback of [false, true]) {

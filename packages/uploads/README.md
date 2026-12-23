@@ -81,6 +81,9 @@ Cloudflare types or runtime SDK; the adapter preserves body identity.
 
 ## Bounded native PostgreSQL object storage
 
+`@openprim/uploads/storage-postgres` uses Drizzle, so your project needs it too: `npm install drizzle-orm`. The other
+entries work without it.
+
 ```ts
 import { createPostgresStorage, postgresStorageSchema } from '@openprim/uploads/storage-postgres'
 

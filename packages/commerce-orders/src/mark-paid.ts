@@ -15,7 +15,7 @@ export async function markPaid<S extends OrdersSchema>(
   const now = new Date()
   const [updated] = await tx
     .update(order)
-    .set({ status: 'paid', chargeRef, updatedAt: now })
+    .set({ status: 'paid', chargeRef, paidAt: now, updatedAt: now })
     .where(and(eq(order.id, orderId), eq(order.status, 'charging')))
     .returning({ id: order.id })
 

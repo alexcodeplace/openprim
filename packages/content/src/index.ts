@@ -365,6 +365,7 @@ export {
   type ContentImportCommandKind,
   type ContentImportCommandClaim,
   type ContentImportCommand,
+  type ContentImportDependencies,
   type ContentImportJournal,
   type ContentImportLifecycleEvent,
   type ContentImportD1TerminalContribution,

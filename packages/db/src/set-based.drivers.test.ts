@@ -1,6 +1,7 @@
 import { createServer, type AddressInfo, type Server } from 'node:net'
 import { PGlite } from '@electric-sql/pglite'
 import { neonConfig } from '@neondatabase/serverless'
+import { exists, sql, type SQL } from 'drizzle-orm'
 import { bigint, boolean, numeric, pgTable, text, timestamp } from 'drizzle-orm/pg-core'
 import pg from 'pg'
 import type { Sql } from 'postgres'
@@ -124,6 +125,27 @@ async function exerciseTransaction(db: TransactionalDatabase<typeof schema>): Pr
   await db.transaction((tx) => exercise(tx))
 }
 
+/** Conditions with a parameter that the driver itself serializes. */
+const binary = sql`${sql.param(Buffer.from([1, 2]))}::bytea = '\\x0102'::bytea`
+const driverSerialized = [
+  binary,
+  sql`${sql.param(at)}::timestamptz = ${at.toISOString()}::timestamptz`,
+  sql`${sql.param(['a', 'b'])}::text[] = array['a','b']`,
+  sql`${sql.param({ list: [1, 2] })}::jsonb = '{"list":[1,2]}'::jsonb`,
+]
+
+/** A nested query passes its parameters on as they were given, in a transaction too. */
+async function exerciseNested(db: TransactionalDatabase<typeof schema>, conditions: SQL[]): Promise<void> {
+  const check = async (handle: Querier<typeof schema>) => {
+    for (const [index, condition] of conditions.entries()) {
+      const nested = handle.select({ id: wire.id }).from(wire).where(condition)
+      expect(await handle.select({ id: wire.id }).from(wire).where(exists(nested)).limit(1), `condition ${index}`).toHaveLength(1)
+    }
+  }
+  await check(db)
+  await db.transaction(check)
+}
+
 describe('set-based writes and conditions through each network driver', () => {
   it('node-postgres', async () => {
     const pool = new pg.Pool({ host: '127.0.0.1', port, user: 'postgres', database: 'postgres', max: 1 })
@@ -131,6 +153,7 @@ describe('set-based writes and conditions through each network driver', () => {
     try {
       await exercise(db)
       await exerciseTransaction(db)
+      await exerciseNested(db, driverSerialized)
     } finally {
       await pool.end()
     }
@@ -147,6 +170,7 @@ describe('set-based writes and conditions through each network driver', () => {
       expect('batch' in (Reflect.get(db, '$client') as Sql)).toBe(name === 'postgres-v4')
       await exercise(db)
       await exerciseTransaction(db)
+      await exerciseNested(db, [binary])
     } finally {
       await (Reflect.get(db, '$client') as Sql).end()
       vi.doUnmock('postgres')
@@ -160,6 +184,7 @@ describe('set-based writes and conditions through each network driver', () => {
     try {
       await exercise(db)
       await exerciseTransaction(db)
+      await exerciseNested(db, driverSerialized)
     } finally {
       await db.close()
       Object.assign(neonConfig, { webSocketConstructor, pipelineConnect, useSecureWebSocket })

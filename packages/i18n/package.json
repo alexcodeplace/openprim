@@ -1,6 +1,6 @@
 {
   "name": "@openprim/i18n",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "publishConfig": {
     "access": "public",
     "registry": "https://registry.npmjs.org/"

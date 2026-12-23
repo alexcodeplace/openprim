@@ -1,6 +1,6 @@
 {
   "name": "@openprim/metering",
-  "version": "0.1.4",
+  "version": "0.1.6",
   "publishConfig": {
     "access": "public",
     "registry": "https://registry.npmjs.org/"
@@ -52,9 +52,6 @@
   },
   "peerDependenciesMeta": {
     "@cloudflare/workers-types": {
-      "optional": true
-    },
-    "drizzle-orm": {
       "optional": true
     }
   },

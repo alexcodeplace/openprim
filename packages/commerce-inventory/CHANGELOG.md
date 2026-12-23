@@ -1,5 +1,38 @@
 # @openprim/commerce-inventory
 
+## 0.2.0
+
+### Minor Changes
+
+- 4965022: `putBack` puts returned goods back on sale. It only runs when your app calls it, because a returned item may be broken. Tell it the hold or the order line the item was sold from, and it refuses to put back more than was sold there. A retry with the same key counts once.
+  
+  **There is a new table, `stock_return`, so run `pushSchema` before you call it.** With Drizzle Kit, add `stockReturn` to your schema file if you list the tables one by one, then run `drizzle-kit generate` and `drizzle-kit migrate`.
+
+### Patch Changes
+
+- 5e66418: `reserve` no longer sells the last item twice when your transactions run at "repeatable read" or "serializable". At "read committed", the default of PostgreSQL, it was right already.
+  
+  At the two higher levels, the functions of this package now throw `StockReservationError` with the new code `STOCK_RESERVATION_RETRY` when another transaction was in the way, instead of the bare error of PostgreSQL. Run the whole transaction again then. The new `isRetryableStockError` recognises it, and also a conflict that PostgreSQL only reports at commit. A deadlock gives the same error at every level. If you have a retry loop that looks for the code of PostgreSQL in `error.cause.code`, it keeps working.
+  
+  A cart that asks for its hold again no longer gets one that is being released or swept at that moment. `updated_at` of the stock row now changes when stock is held. There is no migration.
+- Updated dependencies [fe3045e]
+  - @openprim/db@0.3.3
+
+## 0.1.5
+
+### Patch Changes
+
+- 3dd68e8: Every export now also has a `default` condition, which names the same file as `import`. Tools that load through `require` find the package now. `drizzle-kit generate` is one of them: it made no tables from a schema file that re-exports ours.
+- 858f6e4: Drizzle Kit makes the same indexes as `pushSchema` now. Five were missing from the tables:
+  
+  - `uq_active_holder` (unique) and `ix_active_sku` on `stock_reservation`
+  - `ix_order_line_order` on `order_line`, `ix_refund_intent_order` on `refund_intent`
+  - `uq_stock_location_default_per_tenant` (unique) on `stock_location`
+  
+  If you only use `pushSchema`, nothing changes. If you ran `drizzle-kit push` on tables that `pushSchema` made, it dropped these indexes: run `pushSchema` again after the update.
+  
+  If you use Drizzle Kit, run `drizzle-kit generate` and `drizzle-kit migrate` after the update. Two of the indexes are unique. If one holder has two open holds for one item, or one tenant has two default locations, the migration fails and changes nothing. The README of commerce-inventory shows how to find and release such holds.
+
 ## 0.1.4
 
 ### Patch Changes

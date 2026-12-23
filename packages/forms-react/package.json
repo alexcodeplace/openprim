@@ -1,6 +1,6 @@
 {
   "name": "@openprim/forms-react",
-  "version": "0.1.3",
+  "version": "0.1.5",
   "publishConfig": {
     "access": "public",
     "registry": "https://registry.npmjs.org/"

@@ -3058,6 +3058,7 @@ await import('../packages/auth/tools/user-reactivation-smoke.mjs')
 
 await import('../packages/billing/tools/stripe-refund-recovery-smoke.mjs')
 await import('../packages/billing/tools/stripe-charge-read-smoke.mjs')
+await import('../packages/billing/tools/paypal-webhook-smoke.mjs')
 
 await import('../packages/uploads/tools/storage-postgres-smoke.mjs')
 
