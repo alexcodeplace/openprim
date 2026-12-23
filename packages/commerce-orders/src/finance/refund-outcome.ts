@@ -1,6 +1,6 @@
 import { and, eq } from 'drizzle-orm'
 import { getTransactionIdentity, type PostgresTransaction } from '@openprim/db'
-import { confirmRefund } from '@openprim/billing'
+import { confirmRefund, idempotencyKey } from '@openprim/billing'
 import { restoreAccountFunds } from '@openprim/ledger/accounts'
 import { refundIntent } from '../schema.js'
 import { settleRefundIntentInTx } from '../returns/execute-refund.js'
@@ -10,7 +10,7 @@ import { OrderFinanceError, safely } from './errors.js'
 import { internalAccountRefundRef } from './keys.js'
 import { accountFunding, ledgerSeam } from './payment.js'
 import { verifyCashJournal } from './accounts.js'
-import { financeView, integrity, refundContext, refundView, type RefundRow } from './rows.js'
+import { financeView, integrity, refundContext, refundView, type FinanceRow, type RefundRow } from './rows.js'
 import { updateRefund } from './refund-state.js'
 import { applyRefundItems, prepareRefundItems } from './refund-items.js'
 import * as validate from './validate.js'
@@ -23,6 +23,11 @@ function verifiedSuccess(refund: RefundRow, evidence: OrderRefundEvidence): stri
   if (evidence.kind !== 'refunded' || evidence.provider !== refund.provider || evidence.amountMinor !== refund.externalMinor
     || evidence.currency !== refund.currency) throw new OrderFinanceError('ORDER_FINANCE_CONFLICT')
   return evidence.providerRef
+}
+/** Every key the money of this refund may be booked under: its own, and the ones Stripe's webhook gives it. */
+function bookingKeys(refundKey: string, finance: FinanceRow, providerRef: string | null): string[] {
+  if (providerRef === null) return [refundKey]
+  return [refundKey, ...[finance.chargeKey, finance.providerRef].flatMap(charge => charge === null ? [] : [idempotencyKey(['refund', charge, providerRef])])]
 }
 /** Apply only verified outcomes, never a guessed network failure; preserve original claim and instrument limits. */
 export async function recordOrderRefundOutcome<S extends OrderFinanceSchema>(tx: PostgresTransaction<S>, refundIdValue: string, evidenceValue: OrderRefundEvidence): Promise<OrderFinanceRefund> {
@@ -53,7 +58,7 @@ export async function recordOrderRefundOutcome<S extends OrderFinanceSchema>(tx:
     if (refund.state === 'failed') throw new OrderFinanceError('ORDER_FINANCE_CONFLICT')
     if (refund.state === 'executed') {
       if (providerRef !== refund.providerRef) throw new OrderFinanceError('ORDER_FINANCE_CONFLICT')
-      if (refund.externalMinor > 0n) await verifyCashJournal(scoped, intent.refundKey, -refund.externalMinor, finance.currency)
+      if (refund.externalMinor > 0n) await verifyCashJournal(scoped, bookingKeys(intent.refundKey, finance, providerRef), -refund.externalMinor, finance.currency)
       return snapshot
     }
     const prepared = await prepareRefundItems(scoped, refund)
@@ -65,9 +70,10 @@ export async function recordOrderRefundOutcome<S extends OrderFinanceSchema>(tx:
     }
     if (refund.externalMinor > 0n) {
       integrity(refund.externalMinor <= validate.MAX_CASH && providerRef !== null)
-      await confirmRefund(intent.refundKey, { chargeKey: finance.chargeKey, amount: Number(refund.externalMinor), currency: finance.currency, providerRef },
+      await confirmRefund(intent.refundKey, { chargeKey: finance.chargeKey, amount: Number(refund.externalMinor), currency: finance.currency, providerRef,
+        ...(finance.providerRef === null ? {} : { providerChargeId: finance.providerRef }) },
         { db: scoped, ledger: ledgerSeam(scoped) })
-      await verifyCashJournal(scoped, intent.refundKey, -refund.externalMinor, finance.currency)
+      await verifyCashJournal(scoped, bookingKeys(intent.refundKey, finance, providerRef), -refund.externalMinor, finance.currency)
     }
     await applyRefundItems(scoped, refund.orderId, prepared)
     const receipt = providerRef ?? internalAccountRefundRef(refund.id)

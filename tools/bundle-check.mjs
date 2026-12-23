@@ -981,6 +981,27 @@ for (const token of sumitMarkers) {
 }
 console.log('TREE-SHAKE PASS: billing/stripe excludes the sumit adapter')
 
+// Holds have paths of their own, so a plain payment does not load them.
+const billingPlainEntry = 'tmp-billing-plain-entry.mjs'
+writeFileSync(
+  billingPlainEntry,
+  "import { stripe } from '@openprim/billing/stripe'; import { PaypalProvider } from '@openprim/billing/paypal'; globalThis.x = [stripe, PaypalProvider];",
+)
+const billingPlainResult = await build({
+  entryPoints: [billingPlainEntry],
+  bundle: true,
+  write: false,
+  format: 'esm',
+  logLevel: 'silent',
+  external: ['stripe'],
+})
+rmSync(billingPlainEntry)
+if (billingPlainResult.outputFiles[0].text.includes('HOLD_UNAVAILABLE')) {
+  console.error('TREE-SHAKE FAIL: the bundle of a plain payment contains the holds')
+  process.exit(1)
+}
+console.log(`TREE-SHAKE PASS: billing/stripe and billing/paypal exclude the holds (${billingPlainResult.outputFiles[0].text.length} bytes)`)
+
 // @openprim/marketing — adapters load ONLY via subpath; core drags in neither, and the
 // two adapters never pull each other. `api.brevo.com` marks the ESP wire; `MailValidationError`
 // (a @openprim/mail class) marks the self-managed mail composition.
@@ -1625,6 +1646,10 @@ if (!checkoutCoreOut.includes('startCheckout')) {
 }
 if (checkoutCoreOut.includes('reconcileStuckCharges')) {
   console.error('TREE-SHAKE FAIL: commerce-checkout core bundle leaked reconcileStuckCharges')
+  process.exit(1)
+}
+if (checkoutCoreOut.includes('checkout_payment')) {
+  console.error('TREE-SHAKE FAIL: commerce-checkout core bundle contains the PayPal checkout')
   process.exit(1)
 }
 console.log('WORKERS-SAFE PASS: commerce-checkout core externalizes siblings/billing/tax, no Node builtins')

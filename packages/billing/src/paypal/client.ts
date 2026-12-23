@@ -23,7 +23,7 @@ import {
 } from './types.js'
 
 /** Names a refund in PayPal's custom_id, which is documented to hold only letters, digits and `-_.,` in a response. */
-const refundReference = (refundKey: string) => hashToken(refundKey)
+export const refundReference = (refundKey: string): Promise<string> => hashToken(refundKey)
 
 function encodeBasicAuth(value: string): string {
   return btoa(value)
@@ -136,15 +136,20 @@ export class PaypalClient {
 
   /** The one refund made under this key, or undefined. Only reads: PayPal lists the refunds of a capture on its order. */
   async findRefund(captureId: string, refundKey: string): Promise<PaypalRefund | undefined> {
+    const found = await this.listRefunds(captureId, refundKey)
+    return found?.length === 1 ? found[0] : undefined
+  }
+
+  /** The refunds that were made under a refund key, or null when PayPal does not say which order the capture belongs to. */
+  async listRefunds(captureId: string, refundKey: string): Promise<PaypalRefund[] | null> {
     const capture = await this.getCapture(captureId)
     const orderId = capture.supplementary_data?.related_ids?.order_id
-    if (!orderId) return undefined
+    if (!orderId) return null
     const order = await this.getOrder(orderId)
     const reference = await refundReference(refundKey)
-    const found = (order.purchase_units ?? [])
+    return (order.purchase_units ?? [])
       .flatMap((unit) => unit.payments?.refunds ?? [])
       .filter((refund) => refund.custom_id === reference)
-    return found.length === 1 ? found[0] : undefined
   }
 
   async getRefund(id: string): Promise<PaypalRefund> {
@@ -247,7 +252,7 @@ export class PaypalClient {
     return response.text()
   }
 
-  private async requestJson<T>(
+  async requestJson<T>(
     path: string,
     init: RequestInit,
     okStatuses: readonly number[] = [200],
