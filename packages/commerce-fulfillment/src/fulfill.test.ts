@@ -235,7 +235,7 @@ describe('fulfillOrder (real Postgres)', () => {
 
     expect(results.map((result) => result.overall)).toEqual(Array.from({ length: 5 }, () => 'fulfilled'))
     expect(await countGrants(shared.id)).toBe(1)
-    expect(sent.toSorted()).toEqual(['digital-grant', 'voucher-issued'])
+    expect([...sent].sort()).toEqual(['digital-grant', 'voucher-issued'])
   })
 
   const newDigitalOrder = () => db.transaction((tx) => createOrder(tx, digitalOnlyOrderInput()))
