@@ -33,7 +33,8 @@ const logo = await uploads.finish(ticket, { userId, folder: 'logos', keep: (file
 size and the type of the copy, and then calls `keep`. When a check or `keep` fails, both files are deleted and you get the error.
 
 - **Take `userId` from the session,** never from the request.
-- **Give `uploadId` a unique column in your table.** Two calls with the same ticket at the same moment then save one file.
+- **Give `uploadId` a unique column in your table.** One ticket then saves one file, also when `finish` is called twice or the browser sends
+  another file while the address still works.
 - **For an exact quota, count and save in one step inside `keep`.** Somebody can start several uploads while there is room for one.
 - The bucket needs a CORS rule for your site: the method `PUT` and the headers `content-type` and `if-none-match`.
 - Set a lifecycle rule that deletes files in `uploads/` after a day, for uploads that nobody finished.
@@ -62,7 +63,8 @@ export async function POST(request: Request) {
 }
 ```
 
-The browser sends the file itself as the body, or a form with one file. The texts of the form arrive in `fields`. A request without a
+The browser sends the file itself as the body, or a form with one file. The texts of the form arrive in `fields`, up to 64 KiB
+together. A request without a
 `content-length` is refused before it is read, the type comes from the bytes, and when `keep` fails the file is deleted. The file is read into
 memory, a form up to three times, so keep `maxBytes` small.
 
@@ -105,8 +107,23 @@ const file = await storage.get('logos/acme.png') // { body, size, contentType, e
   read into memory, up to `maxStreamBytes` (64 MiB). A `Blob` or bytes are sent as they are.
 - **A folder:** what is on the disk is a record with the type and size in front of the bytes, so read it with `get` and not with a web server.
   Several servers can share the folder when they share the disk. `list` opens every file, which takes a while with many thousands.
-- **Vercel:** pass the package itself: `import * as blob from '@vercel/blob'`, then `vercelBlob(blob)`.
+  When the server stops in the middle of an upload, a file that ends in `.tmp` stays in the folder. You can delete those that are a day old.
+- **Vercel:** pass the package itself: `import * as blob from '@vercel/blob'`, then `vercelBlob(blob)`. A name can't have `?`, `#`, `%`, `\` or
+  `//` in it, because Vercel puts it into an address as it is.
 - Without a `contentType`, these three save `application/octet-stream`. They never take the type from a `Blob`, because the browser wrote it.
+
+A folder and a private store have no public address, so the file goes out through a route of yours, after your check of who may see it:
+
+```ts
+const file = await storage.get(key)
+if (!file) return new Response(null, { status: 404 })
+return new Response(file.body, {
+  headers: { 'content-type': file.contentType ?? 'application/octet-stream', 'x-content-type-options': 'nosniff' },
+})
+```
+
+The browser shows a file as the type that you saved. So save the type that you found in the bytes, as `createUploads` does, and never the one
+that the visitor named: a page or an SVG would run as part of your site.
 
 A store of your own needs `put`, `get`, `head`, `delete` and `list` (`ObjectStorageAdapter` from `/storage`). `readRange` and `copy` are optional,
 and save time with large files.
