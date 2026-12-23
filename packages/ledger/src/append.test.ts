@@ -151,6 +151,16 @@ describe('appendEntry', () => {
       expect(await countLedgerRows(db)).toBe(2)
     })
 
+    it.each(['read committed', 'repeatable read', 'serializable'] as const)('takes an entry for another one at %s when it was saved too early', async (isolationLevel) => {
+      const db = await createTestDb()
+      const book = (key: string, since: Date) =>
+        db.transaction((tx) => appendEntry(tx, { ...refund, key, sameAs: { id: 're_1', keys: ['refund:month'], since } }), { isolationLevel })
+      await appendEntry(db, { ...refund, key: 'refund:month' })
+      expect((await book('refund:a', new Date(Date.now() - 60_000))).inserted).toBe(false)
+      expect((await book('refund:b', new Date(Date.now() + 60_000))).inserted).toBe(true)
+      expect(await countLedgerRows(db)).toBe(2)
+    })
+
     it('undoes the entry with the transaction it is part of', async () => {
       const db = await createTestDb()
       await expect(db.transaction(async (tx) => {

@@ -12,7 +12,12 @@ function firstRow(res: unknown): SqlRow | undefined {
   return rows[0]
 }
 
-type SetInventoryInput = { skuId: string; vendorId?: string | null; quantityTotal: number | null }
+type SetInventoryInput = {
+  skuId: string
+  /** Leave it out to keep the vendor the item has. Null means that no vendor owns it. */
+  vendorId?: string | null
+  quantityTotal: number | null
+}
 
 export function setInventory(tx: Transaction<InventorySchema>, item: SetInventoryInput): Promise<void> {
   return orRetry(() => applyInventory(tx, item))
@@ -61,10 +66,10 @@ async function applyInventory(tx: Transaction<InventorySchema>, item: SetInvento
     throw new InventoryValidationError('quantityTotal')
   }
 
-  // ⑤ apply. PRESERVE the existing vendor_id coalesce EXACTLY (null-on-omit is pre-existing behavior).
+  // ⑤ apply. An update of the quantity alone keeps the vendor.
   await tx.execute(sql`
     UPDATE inventory_item
-    SET vendor_id = ${vendorId}, quantity_total = ${quantityTotal}, updated_at = now()
+    SET ${item.vendorId === undefined ? sql`` : sql`vendor_id = ${vendorId}, `}quantity_total = ${quantityTotal}, updated_at = now()
     WHERE sku_id = ${item.skuId}::uuid
   `)
 }

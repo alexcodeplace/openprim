@@ -9,11 +9,11 @@ npm install @openprim/menus @openprim/db drizzle-orm @electric-sql/pglite
 ```
 
 ```ts
-import { addMenuItem, createMenu, getMenuTree, menusMigrationSql, menusSchema } from '@openprim/menus'
+import { addMenuItem, createMenu, getMenuTree, menusSchema, pushSchema } from '@openprim/menus'
 import { createPgliteClient } from '@openprim/db/postgres/pglite'
 
 const db = createPgliteClient({ schema: menusSchema })
-await db.$client.exec(menusMigrationSql())
+await pushSchema(db) // creates the tables, once
 
 const editor = { id: 'user-1', canManageMenus: true }
 const menu = await createMenu(db, editor, { key: 'main', label: 'Main menu' })

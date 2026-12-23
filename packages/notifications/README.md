@@ -11,16 +11,22 @@ npm install @openprim/notifications @openprim/db drizzle-orm @electric-sql/pglit
 ```ts
 import { notify, type DedupStore, type PreferenceStore } from '@openprim/notifications'
 import {
-  createDbNotificationStore, createInboxChannel, notificationsSchema, notificationsTableSql,
+  createDbNotificationStore, createInboxChannel, notificationsSchema, pushSchema,
 } from '@openprim/notifications/inbox'
 import { createPgliteClient } from '@openprim/db/postgres/pglite'
 
 const db = createPgliteClient({ schema: notificationsSchema })
-await db.$client.exec(notificationsTableSql())
+await pushSchema(db) // creates the table, once
 
-// Keep both of these in your database. This is the smallest version that works.
+// Keep both of these in your database. This is the smallest version that works in one process.
 const sent = new Set<string>()
-const dedup: DedupStore = { seen: async (key) => sent.has(key), mark: async (key) => void sent.add(key) }
+const sending = new Set<string>()
+const dedup: DedupStore = {
+  seen: async (key) => sent.has(key),
+  mark: async (key) => void sent.add(key),
+  claim: async (key) => !sent.has(key) && !sending.has(key) && Boolean(sending.add(key)),
+  release: async (key) => void sending.delete(key),
+}
 const preferences: PreferenceStore = { getEnabledChannels: async () => ['inbox', 'email'] }
 
 const inbox = createDbNotificationStore(db)
@@ -44,3 +50,45 @@ Only `@openprim/notifications/inbox` needs a database: `npm install drizzle-orm`
 The example runs on PGlite, a Postgres that lives inside your process. In production, use another client from `@openprim/db`. Add email with `createEmailChannel` from `/email`, and web push with `createWebPushChannel` from `/webpush`.
 
 `notify` gives you one result per channel, so you can see what failed. Call it from a background job to keep your requests fast, and give every event an `id` so repeats are skipped.
+
+## Send an event once
+
+Before it sends, `notify` reserves the event with `claim`. A second call with the same event gets `status: 'failed'` with the error code `in_progress` until the first one is done, because the first one can still fail. Let your job try again, and it gets `deduped`. A process that dies while it sends keeps the event for 5 minutes. After that, another call can send it.
+
+In Postgres, the store is one table:
+
+```ts
+import type { DedupStore } from '@openprim/notifications'
+import { and, eq, lt } from 'drizzle-orm'
+import { boolean, pgTable, text, timestamp } from 'drizzle-orm/pg-core'
+
+export const sends = pgTable('notification_sends', {
+  key: text('key').primaryKey(),
+  sent: boolean('sent').notNull().default(false),
+  claimedUntil: timestamp('claimed_until', { withTimezone: true }).notNull(),
+})
+
+const dedup: DedupStore = {
+  async seen(key) {
+    return (await db.select().from(sends).where(and(eq(sends.key, key), eq(sends.sent, true)))).length > 0
+  },
+  async claim(key, seconds) {
+    const claimedUntil = new Date(Date.now() + seconds * 1000)
+    const claimed = await db.insert(sends).values({ key, claimedUntil }).onConflictDoUpdate({
+      target: sends.key,
+      set: { claimedUntil },
+      setWhere: and(eq(sends.sent, false), lt(sends.claimedUntil, new Date())),
+    }).returning()
+    return claimed.length > 0
+  },
+  async mark(key) {
+    await db.insert(sends).values({ key, sent: true, claimedUntil: new Date() })
+      .onConflictDoUpdate({ target: sends.key, set: { sent: true } })
+  },
+  async release(key) {
+    await db.delete(sends).where(and(eq(sends.key, key), eq(sends.sent, false)))
+  },
+}
+```
+
+Delete old rows once an event can no longer be repeated. A store with `seen` and `mark` alone still works, but two equal events at the same moment can then both go out. A provider that times out after it has sent an email looks like a failure, so the next try sends a second one.

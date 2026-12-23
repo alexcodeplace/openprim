@@ -416,13 +416,15 @@ function isInvalidKeyAnswer(status: number | undefined, error: unknown): boolean
 
 /**
  * One request to Google through @openprim/util/outbound-fetch: `redirect: 'manual'` (Workers refuse `'error'`), a redirect
- * answer is a FatalError and is never followed with the key, and any other transport failure is a TransientError.
+ * answer is a FatalError and is never followed with the key, a request that can not be sent is one too, and any other transport
+ * failure is a TransientError.
  */
 async function googleFetch(url: string, init: OutboundRequestInit, signal?: AbortSignal): Promise<Response> {
   try {
     return await outboundFetch(url, init, { signal })
   } catch (error) {
     if (isOutboundFetchError(error) && error.code === 'redirect') throw new FatalError(SAFE_FAILURE, 'google', undefined, { reason: 'unknown' })
+    if (isOutboundFetchError(error) && error.code === 'invalid_request') throw new FatalError(SAFE_FAILURE, 'google', undefined, { reason: 'bad_request' })
     throw new TransientError(SAFE_FAILURE, 'google', undefined, { reason: 'network' })
   }
 }

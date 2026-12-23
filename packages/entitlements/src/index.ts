@@ -164,6 +164,7 @@ export {
   isEntitlementFeatureError,
   isEntitlementTierError,
 } from './errors.js'
+export { pushSchema } from './migrate.js'
 export { entitlementTierGrants, entitlements, entitlementsSchema } from './schema.js'
 export type { EntitlementError } from './errors.js'
 export type {

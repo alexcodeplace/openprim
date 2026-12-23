@@ -11,6 +11,7 @@ export {
   type NotificationsSchema,
 } from './inbox-schema.js'
 export { InvalidCursorError } from './inbox-cursor.js'
+export { pushSchema } from './inbox-migrate.js'
 
 export interface NotificationRecord {
   id: string

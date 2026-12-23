@@ -1,17 +1,20 @@
 import { useCallback, useContext, useRef, useState } from 'react'
-import { PaymentUiContext, type ConfirmPaymentOptions, type PaymentConfirmResult } from './context'
+import { PaymentUiContext, type ConfirmPaymentOptions, type PaymentConfirmResult, type PaymentUiContextValue } from './context'
 import { PaymentConfirmError, PaymentProviderError } from './errors'
 
-type Status = 'idle' | 'confirming' | 'succeeded' | 'error'
+type Status = 'idle' | 'confirming' | 'processing' | 'succeeded' | 'error'
 
 export function useConfirmPayment(): {
   confirm: (opts: ConfirmPaymentOptions) => Promise<PaymentConfirmResult>
   /**
    * Client-side success ONLY — NOT settlement. Fulfillment requires the server webhook;
    * navigate to server-truth order status, never render fulfillment off `succeeded` alone.
+   * `processing`: the payment is on its way, so don't ask the buyer to pay again.
    */
-  status: 'idle' | 'confirming' | 'succeeded' | 'error'
+  status: 'idle' | 'confirming' | 'processing' | 'succeeded' | 'error'
   error: PaymentConfirmError | null
+  /** For a buyer who comes back: `checking` after their bank's page, then the result if they paid. `status` says the same. */
+  returned: NonNullable<PaymentUiContextValue['returned']> | null
 } {
   const ctx = useContext(PaymentUiContext)
   if (!ctx) {
@@ -33,7 +36,7 @@ export function useConfirmPayment(): {
     const p = (async (): Promise<PaymentConfirmResult> => {
       try {
         const res = await ctxConfirm.current(opts)
-        if (res.kind === 'succeeded') setStatus('succeeded')
+        if (res.kind === 'succeeded' || res.kind === 'processing') setStatus(res.kind)
         else if (res.kind === 'error') {
           setStatus('error')
           setError(res.error)
@@ -53,5 +56,6 @@ export function useConfirmPayment(): {
     return p
   }, [])
 
-  return { confirm, status, error }
+  const returned = ctx.returned ?? null
+  return { confirm, status: returned === 'checking' ? 'confirming' : (returned?.kind ?? status), error, returned }
 }

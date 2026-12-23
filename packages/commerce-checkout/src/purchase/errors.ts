@@ -24,8 +24,8 @@ export class PurchaseError extends Error {
   get publicError() { return { code: this.code, status: this.httpStatus } }
   override readonly name = 'PurchaseError'
   readonly httpStatus: number
-  constructor(readonly code: PurchaseErrorCode, readonly field?: string) {
-    super(code)
+  constructor(readonly code: PurchaseErrorCode, readonly field?: string, message: string = code) {
+    super(message)
     this.httpStatus = statuses[code]
   }
 }

@@ -10,8 +10,9 @@ import type {
 import type { Transaction, TransactionalDatabase } from '@openprim/db'
 
 export type CheckoutInput = {
+  /** @deprecated It was never read. Load the cart on your server and pass it as `cart`. */
   cartId?: string
-  cart?: Cart
+  cart: Cart
   buyerRef: { userId: string }
   priceMode: 'inclusive' | 'exclusive'
   currency: string

@@ -27,6 +27,8 @@ export type SameEntry = {
    * a transaction above "read committed" it throws `LedgerIsolationError` when it finds nothing.
    */
   search?: { start: string; end: string }
+  /** Entries saved before this moment are not the same one. Set it when a key may have been used for an earlier entry. */
+  since?: Date
 }
 
 export type AppendEntryResult = {

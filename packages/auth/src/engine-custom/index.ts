@@ -5,6 +5,7 @@ import { generateOpaqueToken, hashToken } from '@openprim/util/tokens'
 import type {
   AuthEngine,
   Principal,
+  RateLimitHook,
   RefreshResult,
   SignInCredentials,
   SignInResult,
@@ -30,12 +31,7 @@ import {
   verifySession,
 } from './session.js'
 
-export type RateLimitScope = 'auth.login' | 'auth.refresh'
-
-export type RateLimitHook = (
-  scope: RateLimitScope,
-  subjectKey: string,
-) => Promise<{ allowed: boolean }>
+export type { RateLimitHook, RateLimitScope } from '../index.js'
 
 /**
  * Host-supplied password hashing. `verify` performs a full check of the encoded hash and
@@ -54,8 +50,8 @@ export type CustomEngineConfig<S extends Record<string, unknown> = typeof custom
   pepper?: PepperBinding
   /** Host-managed password hashing. */
   passwordHasher?: PasswordHasher
+  /** The cookie in which your app keeps the access token. `getSession` reads it. Defaults to `access_token`. */
   accessCookieName?: string
-  refreshCookieName?: string
   rateLimit?: RateLimitHook
 } & ({ pepper: PepperBinding } | { passwordHasher: PasswordHasher })
 
@@ -250,6 +246,8 @@ export function createCustomEngine<S extends Record<string, unknown> = typeof cu
   const passwords = createPasswords(port, pepper)
 
   return {
+    ...(config.accessCookieName === undefined ? {} : { accessCookieName: config.accessCookieName }),
+
     async signIn(credentials: SignInCredentials): Promise<SignInResult> {
       if (config.rateLimit) {
         const rl = await config.rateLimit('auth.login', credentials.email.toLowerCase())
@@ -588,6 +586,7 @@ export {
 }
 export type { PepperBinding } from './password.js'
 export { shouldUpgradeHash } from './password.js'
+export { pushSchema } from './migrate.js'
 export type { AccessClaims } from './session.js'
 export { RefreshTransactionIsolationError } from './refresh.js'
 

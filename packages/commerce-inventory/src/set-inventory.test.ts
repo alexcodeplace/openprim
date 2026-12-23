@@ -67,6 +67,16 @@ describe('setInventory', () => {
     expect(row?.vendor_id).toBe('v2')
   })
 
+  it('keeps the vendor when only the quantity changes, and removes it for null', async () => {
+    const db = await freshDb()
+    const set = (item: { vendorId?: string | null; quantityTotal: number }) => db.transaction((tx) => setInventory(tx, { skuId: SKU_ID, ...item }))
+    await set({ vendorId: 'v1', quantityTotal: 10 })
+    await set({ quantityTotal: 20 })
+    expect(await readItem(db, SKU_ID)).toMatchObject({ vendor_id: 'v1', quantity_total: 20 })
+    await set({ vendorId: null, quantityTotal: 20 })
+    expect(await readItem(db, SKU_ID)).toMatchObject({ vendor_id: null, quantity_total: 20 })
+  })
+
   it('allows unlimited stock (quantityTotal = null)', async () => {
     const db = await freshDb()
     await db.transaction((tx) => setInventory(tx, { skuId: SKU_ID, quantityTotal: null }))

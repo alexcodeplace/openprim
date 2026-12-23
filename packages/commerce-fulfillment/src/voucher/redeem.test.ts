@@ -15,6 +15,9 @@ import { redeemVoucher } from './redeem.js'
 import { startPg } from '../pg-harness.js'
 import { fulfillmentSchema, type FulfillmentSchema } from '../schema.js'
 
+/** Vouchers expire by the clock of the database, so a fixed date would fail one day. */
+const IN_A_MONTH = new Date(Date.now() + 30 * 24 * 60 * 60_000)
+
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
@@ -51,7 +54,7 @@ describe('redeemVoucher (real Postgres)', () => {
         lineId: 'line-redeem',
         qty: 1,
         vendorId: 'vendor-a',
-        expiresAt: new Date('2026-12-31T00:00:00.000Z'),
+        expiresAt: IN_A_MONTH,
         ...overrides,
       }),
     )

@@ -4,6 +4,7 @@ import {
   StorageError,
   assertExactStorageKey,
   assertPresignExpiry,
+  assertPresignLength,
   type ListOptions,
   type ListResult,
   type PresignOptions,
@@ -124,8 +125,10 @@ export function createR2Storage(options: CreateR2StorageOptions): StorageAdapter
       }
       assertExactStorageKey(key)
       assertPresignExpiry(opts.expiresIn)
+      assertPresignLength(opts.contentLength)
       try {
-        const signed = await presignR2Put(presign, key, opts.contentType ?? 'application/octet-stream', opts.expiresIn)
+        const { contentLength, createOnly } = opts
+        const signed = await presignR2Put(presign, key, opts.contentType ?? 'application/octet-stream', opts.expiresIn, { contentLength, createOnly })
         return { url: signed.url, method: 'PUT', headers: signed.headers, expiresIn: opts.expiresIn }
       } catch (e) {
         if ((e as { name?: string }).name === 'InvalidPresignKeyError') {

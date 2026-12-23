@@ -1,6 +1,6 @@
 {
   "name": "@openprim/uploads",
-  "version": "0.1.6",
+  "version": "0.2.0",
   "publishConfig": {
     "access": "public",
     "registry": "https://registry.npmjs.org/"
@@ -101,7 +101,7 @@
   ],
   "scripts": {
     "build": "tsdown",
-    "test": "vitest run",
+    "test": "vitest run && vitest run --config vitest.cloudflare.config.ts",
     "typecheck": "tsc --noEmit && tsc --project fixtures/tsconfig.json"
   },
   "peerDependencies": {
@@ -121,6 +121,7 @@
     }
   },
   "devDependencies": {
+    "@cloudflare/vitest-pool-workers": "catalog:",
     "@cloudflare/workers-types": "catalog:",
     "@openprim/db": "workspace:*",
     "@tooling/tsdown-config": "workspace:*",
