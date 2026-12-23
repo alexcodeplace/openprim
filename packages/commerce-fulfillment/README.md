@@ -45,6 +45,34 @@ as well: look for those by `status = 'failed'`. Parcels that left before this ve
 
 `sent_at` is a new column. Run `pushSchema` of commerce-orders and of this package, or your Drizzle migration, before you deploy.
 
+## Delivery messages
+
+`fulfillOrder` calls your `notify` once for each digital line and once for each line of vouchers, also when several callers
+deliver the order at the same time. Its second argument is the open transaction. Save the message with it, and let a worker send
+it: the message is saved exactly when the delivery step is.
+
+```ts
+import { pgTable, jsonb, timestamp, uuid } from 'drizzle-orm/pg-core'
+import type { FulfillmentPorts } from '@openprim/commerce-fulfillment'
+
+export const deliveryMessages = pgTable('delivery_messages', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  message: jsonb('message').notNull(),
+  sentAt: timestamp('sent_at', { withTimezone: true }),
+})
+
+const notify: FulfillmentPorts['notify'] = async (message, tx) => {
+  await tx.insert(deliveryMessages).values({ message })
+}
+```
+
+Use `tx` for everything `notify` does in this database. A second connection from the same pool can wait for ever, because other
+deliveries hold theirs until they get one, too.
+
+When `notify` throws, nothing is saved, and the next `fulfillOrder` for that order calls it again. If you send from `notify` itself,
+keep it quick. The server can stop after the message went out and before it's saved, and then it goes out again. When once is a
+must, send it with a key that stays the same, such as `grantId` or `lineId`.
+
 ## Configured shipping and manual delivery
 
 `@openprim/commerce-fulfillment/shipping` exports `quoteShipping` for explicit service selections. Supply server-owned per-seller services, the already-discounted qualifying subtotal, destination and currency. No default country, currency or pickup method is inferred. Quotes carry priceMode; computing shipping tax remains the configured tax composition.

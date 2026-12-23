@@ -1,6 +1,6 @@
 {
   "name": "@openprim/billing",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "publishConfig": {
     "access": "public",
     "registry": "https://registry.npmjs.org/"
@@ -71,10 +71,6 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@openprim/db": "workspace:^",
-    "@openprim/jobs": "workspace:^",
-    "@openprim/ledger": "workspace:^",
-    "@openprim/tax": "workspace:^",
     "@openprim/util": "workspace:^"
   },
   "peerDependencies": {
@@ -92,9 +88,7 @@
   "devDependencies": {
     "@electric-sql/pglite": "catalog:",
     "@openprim/db": "workspace:*",
-    "@openprim/jobs": "workspace:*",
     "@openprim/ledger": "workspace:*",
-    "@openprim/tax": "workspace:*",
     "@tooling/tsdown-config": "workspace:*",
     "@tooling/vitest-config": "workspace:^",
     "drizzle-orm": "catalog:",
