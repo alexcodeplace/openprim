@@ -19,3 +19,4 @@ export type { InventoryItem, ReserveArgs } from './types.js'
 
 export { StockReservationError, isStockReservationError } from './commitment-errors.js'
 export type { StockReservationErrorCode } from './commitment-errors.js'
+export { isRetryableStockError } from './retry.js'

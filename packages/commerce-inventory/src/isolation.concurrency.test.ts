@@ -193,8 +193,8 @@ describe.each([
     const target = { ...await at((tx) => hold(tx, skuId, 'paying')), holderRef: 'paying' }
     const source = (state: StockCommitmentFacts['state']): StockCommitmentReader<InventorySchema> =>
       ({ readCommitment: async () => ({ ...target, skuId, qty: 1, state }) })
-    const commit = (tx: Tx) => commitStockReservation(tx, source('committed'), target)
-    const pay = (tx: Tx) => reconcileStockReservation(tx, source('paid'), target)
+    const commit = (tx: Tx) => commitStockReservation<InventorySchema>(tx, source('committed'), target)
+    const pay = (tx: Tx) => reconcileStockReservation<InventorySchema>(tx, source('paid'), target)
 
     expect(await outcome(overtaken((tx) => hold(tx, skuId, 'other-1'), commit))).toBe(stale)
     await at(commit)

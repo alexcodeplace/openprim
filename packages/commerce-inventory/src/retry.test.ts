@@ -7,7 +7,7 @@ import { isOversoldError, OversoldError } from './errors.js'
 import { getAvailability } from './get-availability.js'
 import { startPg } from './pg-harness.js'
 import { reserve } from './reserve.js'
-import { isRetryableStockError } from './retry.js'
+import { isRetryableStockError, orRetry } from './retry.js'
 import type { InventorySchema } from './schema.js'
 import { setInventory } from './set-inventory.js'
 
@@ -32,10 +32,13 @@ describe('isRetryableStockError', () => {
       new Error('40001'), loop, null, undefined, '40001', 40001]) expect(isRetryableStockError(error)).toBe(false)
   })
 
-  it('has an error that says what to do', () => {
-    const error = new StockReservationError('STOCK_RESERVATION_RETRY')
+  it('keeps the code where a retry loop of the app may look for it, and no SQL', async () => {
+    const wrapped = new Error('Failed query: SELECT secret', { cause: postgres('40001') })
+    const error: unknown = await orRetry(() => Promise.reject(wrapped)).catch((reason: unknown) => reason)
     expect(isStockReservationError(error)).toBe(true)
-    expect(error.httpStatus).toBe(409)
+    expect(error).toMatchObject({ code: 'STOCK_RESERVATION_RETRY', httpStatus: 409, cause: { code: '40001' } })
+    expect(JSON.stringify([error, (error as Error).message, (error as Error).cause])).not.toContain('SELECT')
+    await expect(orRetry(() => Promise.reject(postgres('23505')))).rejects.toMatchObject({ code: '23505' })
   })
 })
 

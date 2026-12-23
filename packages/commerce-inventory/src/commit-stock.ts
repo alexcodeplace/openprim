@@ -4,6 +4,7 @@ import {
   InventoryItemNotFoundError,
   OversoldError,
 } from './errors.js'
+import { orRetry } from './retry.js'
 import type { InventorySchema } from './schema.js'
 import { assertPositiveInt, assertUuid } from './types.js'
 
@@ -14,7 +15,15 @@ function firstRow(res: unknown): SqlRow | undefined {
   return rows[0]
 }
 
-export async function commitStock(
+export function commitStock(
+  tx: Transaction<InventorySchema>,
+  skuId: string,
+  qty: number,
+): Promise<void> {
+  return orRetry(() => sellDirectly(tx, skuId, qty))
+}
+
+async function sellDirectly(
   tx: Transaction<InventorySchema>,
   skuId: string,
   qty: number,

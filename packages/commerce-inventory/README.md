@@ -6,6 +6,41 @@ A PostgreSQL reservation ledger with one active-capacity definition: a hold coun
 it is consumed or released. Expiry alone does not make capacity available. The existing
 reserve, direct commit and stock-correction operations serialize on the item row and read
 a fresh child-reservation sum; do not replace them with a single-statement child-SUM CTE.
+`reserve` also writes the item row when it takes stock. Keep that write: a lock alone does not
+protect a transaction at a higher isolation level.
+
+## Isolation levels
+
+Two buyers never get the same item, whatever isolation level your transactions run at. At "read committed", the default of
+PostgreSQL, the second buyer waits for the first and gets `OversoldError`.
+
+At "repeatable read" and "serializable" a transaction sees the stock as it was when it began. If another one takes the same item
+in the meantime, the functions of this package throw `StockReservationError` with the code `STOCK_RESERVATION_RETRY`. Nothing was
+saved, so run the whole transaction again:
+
+```ts
+import { isRetryableStockError, reserve } from '@openprim/commerce-inventory'
+
+async function hold(skuId: string, qty: number, holderRef: string) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await db.transaction(
+        (tx) => reserve(tx, { skuId, qty, holderRef, now: new Date() }),
+        { isolationLevel: 'repeatable read' },
+      )
+    } catch (error) {
+      if (!isRetryableStockError(error) || attempt === 5) throw error
+    }
+  }
+}
+```
+
+`isRetryableStockError` also knows a deadlock, and the bare error of PostgreSQL when the conflict only shows at commit. Calling
+`reserve` again inside the same transaction does not help, because it keeps seeing the old stock. Charge cards and send mail
+outside, since the transaction may run more than once.
+
+Stock that comes back while such a transaction runs is not visible to it. It can get `OversoldError` for an item that has just
+been released, and a new transaction gets the item.
 
 ## Payment commitments
 
