@@ -3,7 +3,12 @@ import type { DedupStore, IntentStore, LedgerSeam } from '@openprim/billing'
 import type { PaypalProvider } from '@openprim/billing/paypal'
 import type { FulfillmentPorts } from '@openprim/commerce-fulfillment'
 import type { TransactionalDatabase } from '@openprim/db'
+import type { PurchaseComposition, PurchaseDbSchema } from './purchase.js'
 import type { CheckoutDbSchema } from './schema.js'
+// README
+import type { PaypalCaptureResult } from '@openprim/billing/paypal'
+import { recordPurchaseOutcome } from './purchase.js'
+// README end
 // README
 import { confirmRefund, ingestWebhook, isChargeFailedError, type PaymentProvider, reconcileCharge } from '@openprim/billing'
 import { paypalOrderId, type PaypalWebhookEvent } from '@openprim/billing/paypal'
@@ -132,4 +137,28 @@ export function paypalCheckout({ db, paypal, ledger, intentStore, fulfillment, d
   // README end
 
   return { deps, finishOrder, paypalWebhook, finishOpenOrders, refundOrder }
+}
+
+export function paypalPurchases<S extends PurchaseDbSchema>({ db, purchaseDeps }: { db: TransactionalDatabase<S>; purchaseDeps: PurchaseComposition<S> }) {
+  // README
+  const recordPurchase = (purchaseId: string, result: PaypalCaptureResult | null) => db.transaction(async (tx) => {
+    // This locks the purchase. One that is paid or cancelled already comes back as it is.
+    const purchase = await recordPurchaseOutcome(tx, purchaseDeps, purchaseId, { kind: 'unknown' })
+    if (purchase.state === 'cancelled' && result?.kind === 'settled') {
+      console.error(`Look at purchase ${purchaseId}: PayPal took money for it after it was cancelled. Refund it at PayPal`)
+    }
+    if (purchase.state !== 'unknown') return purchase
+    if (result?.kind === 'settled') {
+      return recordPurchaseOutcome(tx, purchaseDeps, purchaseId, { kind: 'paid', evidence: {
+        kind: 'provider', provider: 'paypal', providerRef: result.providerRef,
+        amountMinor: BigInt(result.amount), currency: result.currency, settledAt: new Date(),
+      } })
+    }
+    // PayPal is still checking, or the buyer hasn't approved yet.
+    if (result && result.kind !== 'refunded') return purchase
+    return recordPurchaseOutcome(tx, purchaseDeps, purchaseId, { kind: 'cancelled', source: 'provider', provider: 'paypal', code: result?.kind ?? 'failed' })
+  })
+  // README end
+
+  return { recordPurchase }
 }

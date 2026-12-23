@@ -133,9 +133,37 @@ An order that fails can't be paid any more. Let the buyer check out again with a
 Subscribe your webhook to `CHECKOUT.ORDER.APPROVED`, `CHECKOUT.PAYMENT-APPROVAL.REVERSED`, `PAYMENT.CAPTURE.COMPLETED` and
 `PAYMENT.CAPTURE.DENIED` at PayPal. The [billing README](https://openprim.net/packages/billing) says what each result means.
 
-For `/purchase`, make PayPal's order from the `request` that `claimPurchaseCharge` returns, and save its ID in your own table.
-Record `{ kind: 'unknown' }` until `captureOrder` returns `settled`, then record `paid` with the `providerRef` from that result.
-It's the ID you need for refunds.
+### Purchases
+
+For `/purchase`, charge with the `request` that `claimPurchaseCharge` returns, and save PayPal's order ID. While the purchase is
+`committed` or `unknown`, call `captureOrder` from the return page, the webhook and your timer, and pass its result to this
+function. Pass `null` after an error that `isChargeFailedError` recognizes. `purchaseDeps` is what `preparePurchase` gets:
+
+```ts
+import type { PaypalCaptureResult } from '@openprim/billing/paypal'
+import { recordPurchaseOutcome } from '@openprim/commerce-checkout/purchase'
+
+const recordPurchase = (purchaseId: string, result: PaypalCaptureResult | null) => db.transaction(async (tx) => {
+  // This locks the purchase. One that is paid or cancelled already comes back as it is.
+  const purchase = await recordPurchaseOutcome(tx, purchaseDeps, purchaseId, { kind: 'unknown' })
+  if (purchase.state === 'cancelled' && result?.kind === 'settled') {
+    console.error(`Look at purchase ${purchaseId}: PayPal took money for it after it was cancelled. Refund it at PayPal`)
+  }
+  if (purchase.state !== 'unknown') return purchase
+  if (result?.kind === 'settled') {
+    return recordPurchaseOutcome(tx, purchaseDeps, purchaseId, { kind: 'paid', evidence: {
+      kind: 'provider', provider: 'paypal', providerRef: result.providerRef,
+      amountMinor: BigInt(result.amount), currency: result.currency, settledAt: new Date(),
+    } })
+  }
+  // PayPal is still checking, or the buyer hasn't approved yet.
+  if (result && result.kind !== 'refunded') return purchase
+  return recordPurchaseOutcome(tx, purchaseDeps, purchaseId, { kind: 'cancelled', source: 'provider', provider: 'paypal', code: result?.kind ?? 'failed' })
+})
+```
+
+For a cancelled purchase, call `readCapture` instead. It tells you whether money came, and takes none. Refund a paid purchase with
+its `providerRef`, PayPal's ID for the payment.
 
 ## Payment webhooks
 

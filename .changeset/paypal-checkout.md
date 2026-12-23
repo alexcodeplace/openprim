@@ -3,4 +3,4 @@
 "@openprim/commerce-checkout": patch
 ---
 
-Use PayPal with `@openprim/commerce-checkout`. The PayPal adapter accepts the charge keys that checkout makes, and the checkout README has the complete flow: approval, capture, delivery, refunds and orders that nobody pays.
+Use PayPal with `@openprim/commerce-checkout`. The PayPal adapter accepts the charge keys that checkout makes, and the checkout README has the complete flow: approval, capture, delivery, refunds and orders that nobody pays. It also shows how to record a `/purchase` that's paid with PayPal.

@@ -114,6 +114,7 @@ export interface PurchaseView {
 export interface PurchaseChargeDispatch { purchaseId: string; orderId: string; provider: string | null; request: ChargeRequest | null }
 export type PurchaseOutcome =
   | { kind: 'paid'; evidence: OrderPaymentEvidence }
+  /** `providerRef` is the reference that `paid` will have. Record `unknown` when the provider hasn't named it yet. */
   | { kind: 'pending'; provider: string; providerRef: string; amountMinor: bigint; currency: string }
   | { kind: 'unknown' }
   | { kind: 'cancelled'; source: 'provider'; provider: string; code: string }
