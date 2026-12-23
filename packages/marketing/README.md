@@ -42,11 +42,13 @@ One bad address doesn't stop the others. `sendCampaign` gives you three lists:
 
 - `sent`: the provider took the email.
 - `refused`: nobody sent it. `code` says why: `suppressed`, `unconfirmed-consent`, or `not-accepted` when your mail setup or the provider refused the address.
-- `unconfirmed`: they may have the email or not. Brevo has had it in the last 30 minutes and sent nothing now.
+- `unconfirmed`: they may have the email or not. Brevo has had it in the last 30 minutes, or Resend has had this campaign for them in the last 24 hours with another text or link, and sent nothing now.
+
+Somebody who is on two of your lists gets one email.
 
 ## When a campaign stops halfway
 
-It throws when the problem is everybody's: a wrong key, no answer, or too many requests. If anybody can have the email by then, you get a `CampaignStoppedError` with the same three lists and a fourth, `remaining`. Send the campaign to those people when the problem is gone:
+It throws when the problem is everybody's: a wrong key, no answer, too many requests, or an account that the provider has stopped. It also throws after 100 refusals by the provider in a row. Those 100 are in `refused`, so send it to them too if their addresses are fine. If anybody can have the email by then, you get a `CampaignStoppedError` with the same three lists and a fourth, `remaining`. Send the campaign to those people when the problem is gone:
 
 ```ts
 import { CampaignStoppedError } from '@openprim/marketing'
@@ -64,6 +66,6 @@ Without `only`, everybody gets it again through Amazon SES, Postmark and SendGri
 
 `@openprim/marketing/brevo` hands the whole campaign to Brevo, so it can't stop halfway and doesn't take `only`.
 
-The unsubscribe link can have up to 978 characters. It's checked for everybody before the first email goes out.
+The unsubscribe link has to start with `https://` and can have up to 978 characters. Put a token in it that only your app can make, because whoever has the link can unsubscribe that person. It's checked for everybody before the first email goes out.
 
 Keep contacts, consent and unsubscribes in your own database. Set up SPF, DKIM and DMARC for your domain, then declare them in `legal`.
