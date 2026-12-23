@@ -15,7 +15,7 @@ describe('the panel of a tab', () => {
   )
   const panelOf = (name: string) => {
     const id = screen.getByRole('tab', { name }).getAttribute('aria-controls')
-    return id && document.getElementById(id)
+    return id ? document.getElementById(id) : null
   }
 
   it('is only named when it is there', async () => {

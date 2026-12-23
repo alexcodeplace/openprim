@@ -54,12 +54,14 @@ export async function preparePurchase<S extends PurchaseDbSchema>(tx: PostgresTr
     const orderLines: NewOrderLine[] = selected.lines.map(line => {
       const priced = quoted.pricing.lines.find(item => item.id === line.variantId)!
       return { variantId: line.variantId, kind: 'physical', qty: line.quantity, unitPrice: priced.unitNetMinor,
-        lineTotal: priced.originalNetMinor, currency: market.currency, vendorId: line.vendorId }
+        lineTotal: priced.originalNetMinor, currency: market.currency, vendorId: line.vendorId,
+        paidMinor: priced.totalMinor, taxMinor: priced.taxMinor }
     })
     const subtotal = orderLines.reduce((sum, line) => sum + line.lineTotal, 0n)
     const shipping = quoted.pricing.originalNetMinor - subtotal
+    const shippingTaxMinor = quoted.pricing.taxMinor - orderLines.reduce((sum, line) => sum + (line.taxMinor ?? 0n), 0n)
     const root = await createOrder(scoped, { idempotencyKey: purchaseOrderKey(row.id), buyerRef: { userId: row.buyerUserId },
-      currency: market.currency, priceMode: market.priceMode, subtotal, shipping, tax: quoted.pricing.taxMinor,
+      currency: market.currency, priceMode: market.priceMode, subtotal, shipping, shippingTaxMinor, tax: quoted.pricing.taxMinor,
       discount: quoted.pricing.discountNetMinor, total: quoted.pricing.totalMinor, lines: orderLines, splits: quoted.splits }, { onConflict: 'reject' })
     let expires = Math.min(row.expiresAt.getTime(), promotion?.expiresAt.getTime() ?? Infinity)
     for (const line of selected.lines.slice().sort((a, b) => a.variantId.localeCompare(b.variantId))) {
