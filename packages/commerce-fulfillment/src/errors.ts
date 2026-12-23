@@ -41,6 +41,31 @@ export class VoucherWrongVendorError extends Error {
   }
 }
 
+/**
+ * The buyer got their money back for this voucher. With `pending` the refund is still under way, and the voucher can be used again
+ * if the payment provider refuses it.
+ */
+export class VoucherRefundedError extends Error {
+  override readonly name = 'VoucherRefundedError'
+  readonly code = 'VOUCHER_REFUNDED' as const
+  readonly httpStatus = 409 as const
+
+  constructor(readonly voucherId: string, readonly pending: boolean) {
+    super(`voucher ${pending ? 'is being refunded' : 'was refunded'}: ${voucherId}`)
+  }
+}
+
+/** The buyer got their money back for this download. `pending` is the same as for a voucher. */
+export class DownloadRefundedError extends Error {
+  override readonly name = 'DownloadRefundedError'
+  readonly code = 'DOWNLOAD_REFUNDED' as const
+  readonly httpStatus = 409 as const
+
+  constructor(readonly grantId: string, readonly pending: boolean) {
+    super(`download ${pending ? 'is being refunded' : 'was refunded'}: ${grantId}`)
+  }
+}
+
 export class LabelPurchaseError extends Error {
   override readonly name = 'LabelPurchaseError'
   readonly code = 'LABEL_PURCHASE' as const
@@ -114,6 +139,24 @@ export function isVoucherWrongVendorError(
     e !== null &&
     (e as { name?: unknown }).name === 'VoucherWrongVendorError' &&
     (e as { code?: unknown }).code === 'VOUCHER_WRONG_VENDOR'
+  )
+}
+
+export function isVoucherRefundedError(e: unknown): e is VoucherRefundedError {
+  return (
+    typeof e === 'object' &&
+    e !== null &&
+    (e as { name?: unknown }).name === 'VoucherRefundedError' &&
+    (e as { code?: unknown }).code === 'VOUCHER_REFUNDED'
+  )
+}
+
+export function isDownloadRefundedError(e: unknown): e is DownloadRefundedError {
+  return (
+    typeof e === 'object' &&
+    e !== null &&
+    (e as { name?: unknown }).name === 'DownloadRefundedError' &&
+    (e as { code?: unknown }).code === 'DOWNLOAD_REFUNDED'
   )
 }
 
