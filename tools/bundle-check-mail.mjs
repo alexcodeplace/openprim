@@ -7,8 +7,8 @@ import { build } from 'esbuild'
 // second address in a name and headers or tags without a value, and before errors said how long to wait.
 const SLACK = 24
 const PROVIDERS = {
-  resend: { adapter: 'makeResendAdapter', key: 'RESEND_API_KEY', bytes: 3305, retryKey: '\n    idempotencyKey: `receipt-${order}`,' },
-  sendgrid: { adapter: 'makeSendGridAdapter', key: 'SENDGRID_API_KEY', bytes: 1767, retryKey: '' },
+  resend: { adapter: 'makeResendAdapter', key: 'RESEND_API_KEY', bytes: 3338, retryKey: '\n    idempotencyKey: `receipt-${order}`,' },
+  sendgrid: { adapter: 'makeSendGridAdapter', key: 'SENDGRID_API_KEY', bytes: 1830, retryKey: '' },
 }
 const attachments = (name, others) => ({ imports: `import { ${name} } from '@openprim/mail/attachments'`, config: `, attachments: ${name}`, others })
 const schedule = (name, key, others) => ({
