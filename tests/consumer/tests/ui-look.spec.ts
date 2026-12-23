@@ -1,3 +1,4 @@
+import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type Locator, type Page } from '@playwright/test'
 
 async function open(page: Page) {
@@ -23,3 +24,21 @@ test('the layout components have their gaps', async ({ page }) => {
   const [save, cancel] = [(await button(page, 'Save').boundingBox())!, (await button(page, 'Cancel').boundingBox())!]
   expect(cancel.x - (save.x + save.width)).toBeCloseTo(12, 0)
 })
+
+for (const [scheme, accent, label] of MODES) {
+  test.describe(`the accent in ${scheme} mode`, () => {
+    test.use({ colorScheme: scheme })
+
+    test("is the palette's, on buttons and tabs", async ({ page }) => {
+      await open(page)
+      const [fill, text] = [await paint(page, accent), await paint(page, label)]
+      for (const control of [button(page, 'Save'), page.getByRole('tab', { name: 'All' })]) {
+        expect(await style(control, 'background-color')).toBe(fill)
+        expect(await style(control, 'color')).toBe(text)
+      }
+      await button(page, 'Save').hover()
+      expect(await style(button(page, 'Save'), 'background-color')).not.toBe(fill)
+      expect((await new AxeBuilder({ page }).withRules(['color-contrast']).analyze()).violations).toEqual([])
+    })
+  })
+}
