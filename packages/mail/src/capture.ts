@@ -1,4 +1,5 @@
 import type { RecordStore } from '@openprim/record-store'
+import { filesOf } from './files.js'
 import type { AttachmentSupport, MailAdapter, MailAttachment, MailMessage, MailResult, PlainMailMessage } from './index.js'
 
 /** What the store gets: the message as it was sent, with the content of each file as base64. */
@@ -12,7 +13,7 @@ export function makeCaptureAdapter<M extends MailMessage = PlainMailMessage>(opt
 }): MailAdapter<M> {
   return {
     async send(msg: M): Promise<MailResult> {
-      const files = opts.attachments?.(msg)
+      const files = filesOf(msg, opts.attachments)
       const stored = await opts.store.append({ ...msg, ...files } as CapturedMail)
       return { id: stored.id, provider: opts.provider ?? 'capture' }
     },

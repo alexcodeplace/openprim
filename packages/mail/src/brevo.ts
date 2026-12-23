@@ -1,3 +1,4 @@
+import { filesOf } from './files.js'
 import {
   MailProviderError,
   type AttachmentSupport,
@@ -46,7 +47,7 @@ export function makeBrevoAdapter<M extends MailMessage = PlainMailMessage>({
         htmlContent: msg.html,
         textContent: msg.text,
         headers: msg.headers,
-        ...attachments?.(msg),
+        ...filesOf(msg, attachments),
       }
 
       let response: Response

@@ -69,6 +69,27 @@ it('Amazon SES, which gets base64 once', async () => {
   })
 })
 
+it.each([
+  ['a Uint8Array', () => new Uint8Array([1, 2, 3])],
+  ['a Node Buffer, whose slice() is not a copy', () => Buffer.from([1, 2, 3])],
+])('Amazon SES gets the bytes of %s as they were when send() was called', async (_, make) => {
+  const bodies: Uint8Array[] = []
+  const client = new SESv2Client({
+    region: 'eu-west-1',
+    // The SDK waits for these before it reads the message.
+    credentials: async () => { await new Promise((resolve) => setTimeout(resolve, 20)); return { accessKeyId: 'offline', secretAccessKey: 'offline' } },
+    requestHandler: { handle: async (request: { body: Uint8Array }) => {
+      bodies.push(request.body)
+      return { response: { statusCode: 200, headers: { 'content-type': 'application/json' }, body: new TextEncoder().encode('{"MessageId":"ses-1"}') } }
+    } } as never,
+  })
+  const content = make()
+  const sending = createMail(makeSesAdapter({ region: 'eu-west-1', client, attachments: sesAttachments })).send({ ...plain, attachments: [{ filename: 'a.bin', content }] })
+  content.fill(0)
+  await sending
+  expect(JSON.parse(new TextDecoder().decode(bodies[0]!)).Content.Simple.Attachments[0].RawContent).toBe('AQID')
+})
+
 it('Postmark, whose content ID starts with cid:', async () => {
   const fetchImpl = answering({ MessageID: 'pm-1', ErrorCode: 0, Message: 'OK', SubmittedAt: '2026-12-23T00:00:00Z' })
   vi.stubGlobal('fetch', fetchImpl)

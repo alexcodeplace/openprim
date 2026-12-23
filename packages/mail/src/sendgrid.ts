@@ -1,3 +1,4 @@
+import { filesOf } from './files.js'
 import {
   MailProviderError,
   type AttachmentSupport,
@@ -64,7 +65,7 @@ export function makeSendGridAdapter<M extends MailMessage = PlainMailMessage>({
         subject: msg.subject,
         content,
         ...(categoriesFromTags(msg.tags) ? { categories: categoriesFromTags(msg.tags) } : {}),
-        ...attachments?.(msg),
+        ...filesOf(msg, attachments),
       }
 
       let response: Response
