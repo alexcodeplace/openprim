@@ -99,11 +99,26 @@ function parseConnectSplit(extras: StripeChargeExtras | undefined): {
   return { applicationFeeAmount, transferData }
 }
 
+/** Whether the key is for real payments. Undefined for a key that doesn't say it. */
+function isLiveKey(secretKey: unknown): boolean | undefined {
+  const [, mode] = /^(?:sk|rk)_(live|test)_/.exec(String(secretKey)) ?? []
+  return mode === undefined ? undefined : mode === 'live'
+}
+
+/**
+ * Tells what an event means for your own account. Events of connected accounts are `other`, because that money is theirs. So are
+ * test events when `live` is true, and live ones when it is false.
+ */
 export async function classifyStripeEvent(
   event: Stripe.Event,
   client: Stripe,
+  live?: boolean,
 ): Promise<ProviderEvent> {
   const base = { eventId: event.id }
+
+  if (event.account || (live !== undefined && event.livemode === !live)) {
+    return { ...base, kind: 'other', raw: event }
+  }
 
   if (event.type === 'payment_intent.succeeded') {
     const pi = event.data.object as Stripe.PaymentIntent
@@ -121,9 +136,10 @@ export async function classifyStripeEvent(
     }
   }
 
-  if (event.type === 'refund.created' || event.type === 'refund.updated') {
+  if (event.type === 'refund.created' || event.type === 'refund.updated' || event.type === 'refund.failed') {
     const refund = event.data.object as Stripe.Refund
-    if (refund.status !== 'succeeded') {
+    const failed = refund.status === 'failed' || refund.status === 'canceled'
+    if (refund.status !== 'succeeded' && !failed) {
       return { ...base, kind: 'other', raw: event }
     }
 
@@ -142,9 +158,8 @@ export async function classifyStripeEvent(
       return { ...base, kind: 'other', raw: event }
     }
 
-    return {
+    const facts = {
       ...base,
-      kind: 'refund',
       refundKey: idempotencyKey(['refund', chargeKey, refund.id]),
       chargeKey,
       providerChargeId: paymentIntentId,
@@ -153,6 +168,7 @@ export async function classifyStripeEvent(
       currency: refund.currency?.toUpperCase() ?? pi.currency.toUpperCase(),
       ...(refund.metadata?.platformRefundKey ? { requestKey: refund.metadata.platformRefundKey } : {}),
     }
+    return failed ? { ...facts, kind: 'refund_failed', raw: event } : { ...facts, kind: 'refund' }
   }
 
   return { ...base, kind: 'other', raw: event }
@@ -357,7 +373,7 @@ export const stripe: ProviderFactory = (creds: unknown): PaymentProvider => {
         )
       }
 
-      return classifyStripeEvent(event, client)
+      return classifyStripeEvent(event, client, isLiveKey(secretKey))
     },
   }
 }
