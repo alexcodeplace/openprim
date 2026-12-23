@@ -46,6 +46,7 @@ export interface HoldProvider {
 
 /** The key belongs to a hold or a capture with another amount or currency. Nothing was taken or reserved. */
 export class HoldConflictError extends Error {
+  get publicError() { return { code: 'HOLD_CONFLICT', status: 409 } }
   override readonly name = 'HoldConflictError'
   readonly code = 'HOLD_CONFLICT' as const
   readonly httpStatus = 409 as const
@@ -61,6 +62,7 @@ export function isHoldConflictError(error: unknown): error is HoldConflictError 
 
 /** There is no money to take: the buyer hasn't approved the hold, or it was released or ran out. */
 export class HoldUnavailableError extends Error {
+  get publicError() { return { code: 'HOLD_UNAVAILABLE', status: 409 } }
   override readonly name = 'HoldUnavailableError'
   readonly code = 'HOLD_UNAVAILABLE' as const
   readonly httpStatus = 409 as const
@@ -119,9 +121,9 @@ export function holdProvider<State>({ startHold, read, capture, release, holdRef
 }
 
 /** The providers take plain numbers. */
-export function holdAmount(amount: bigint): number {
+export function plainAmount(amount: bigint, what: string): number {
   if (typeof amount !== 'bigint' || amount <= 0n || amount > BigInt(Number.MAX_SAFE_INTEGER)) {
-    throw new InvalidAmountError('a hold needs a positive amount, such as 5000n', { value: String(amount), field: 'amount' })
+    throw new InvalidAmountError(`${what} needs a positive amount, such as 5000n`, { value: String(amount), field: 'amount' })
   }
   return Number(amount)
 }

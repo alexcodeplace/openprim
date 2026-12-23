@@ -136,6 +136,23 @@ export type ProviderEvent =
       /** The provider's event. */
       raw: unknown
     }
+  | {
+      eventId: string
+      deliveryId?: string
+      /** A try to pay failed, and nothing is booked. The same payment can fail several times and succeed later. */
+      kind: 'payment_failed'
+      chargeKey: string
+      providerRef: string
+      /**
+       * True when the buyer was done and the money should have come later, such as a bank debit that bounced or a voucher that ran
+       * out. Nobody is waiting at the checkout then, so end the order. False when the buyer can try again, as after a refused card.
+       */
+      onItsWay: boolean
+      /** The provider's word for the reason, such as `insufficient_funds`. */
+      reason: string
+      /** The provider's event. */
+      raw: unknown
+    }
   | { eventId: string; deliveryId?: string; kind: 'other'; raw: unknown }
 
 export interface PaymentProvider {
@@ -174,8 +191,8 @@ export interface PaymentProvider {
  * the TTL. The token is new for each delivery: one that outlived the TTL must not release
  * the claim another delivery holds by then.
  *
- * `event_id` is text. Besides the IDs of events it gets one for each payment and refund, such as
- * `stripe:refund:re_1`, and one for each delivery that the provider names. A provider can report the
+ * `event_id` is text. Besides the IDs of events it gets one for each payment and refund, which starts like
+ * `stripe:refund:re_1:`, and one for each delivery that the provider names. A provider can report the
  * same payment or refund in several events, and only one of them reaches `dispatch`.
  *
  * TTL corollary (host contract): the winner's post + dispatch MUST complete well
@@ -307,7 +324,7 @@ export type SettlementInput = {
 const CLOCK_DIFFERENCE_MS = 5 * 60_000
 
 /**
- * Where else a payment of a subscription may be in the ledger. Versions up to 0.3.0 booked it under the subscription and its month.
+ * Where else a payment of a subscription may be in the ledger. Versions up to 0.4.0 booked it under the subscription and its month.
  * An entry from before this payment is for an earlier one in that month.
  */
 function otherSettlement(key: string, { providerRef, subscriptionId, period, paidAt }: SettlementInput): AppendEntryInput['sameAs'] {
@@ -368,8 +385,9 @@ const REQUEST_KEY = /^refund:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
 const STRIPE_PAYMENT_ID = /^(?:pi|ch|cs)_/
 
 /**
- * PayPal's refunds of subscription payments. Versions up to 0.3.0 named one after the subscription and the month of the payment when
- * PayPal reported it. The answer of `refundSale` had no key, so apps used their own, mostly the one they had sent to PayPal.
+ * PayPal's refunds of subscription payments. Versions up to 0.4.0 named one after the subscription and the month of the payment when
+ * PayPal reported it. The answer of `refundSale` had no key, so apps used their own, mostly the one they had sent to PayPal. Now
+ * PayPal's message has that one, too.
  */
 function otherPaypalBookings(refundKey: string, id: string, refund: RefundConfirmInput): AppendEntryInput['sameAs'] {
   const { chargeKey, providerChargeId, requestKey, subscriptionId, period } = refund
@@ -489,7 +507,7 @@ export async function settleCharge<S extends Schema>(
     amount: req.amount,
     currency: req.currency,
   })
-  if (claim === 'settled' || typeof claim === 'object') {
+  if (claim === 'settled' || (typeof claim === 'object' && claim.status === 'settled')) {
     // M2 resolution short-circuit: already settled → idempotent no-op, with what was paid.
     const { currency, providerRef, ...paid } = typeof claim === 'object' ? claim : { ...req, providerRef: '' }
     const amount = Number(paid.amount)
@@ -498,7 +516,8 @@ export async function settleCharge<S extends Schema>(
     }
     return { kind: 'settled', chargeKey: req.chargeKey, providerRef: providerRef ?? '', amount, currency }
   }
-  if (claim === 'pending') {
+  // A store can return its row for a pending intent, too.
+  if (claim !== 'won') {
     // A concurrent/crashed in-flight intent owns this chargeKey. Charging again
     // risks a double-charge (the provider's dedup window may be short); recovery is reconcileCharge
     // off the host's listUnsettledIntents sweep, never a blind re-charge here.
@@ -616,10 +635,28 @@ export type WebhookDispatch = (event: ProviderEvent) => Promise<void>
  * Runs before a settlement is booked. Compare `event.amount` and `event.currency` with the order that `event.chargeKey` names.
  * `'reject'` books nothing and skips `dispatch`, and a later settlement of the same charge is booked as usual. Log the payment
  * before you reject it: the provider gets a 200 and does not send it again.
+ *
+ * Find a payment of a subscription by `event.subscriptionId`. For PayPal, `event.chargeKey` is the subscription and the month here,
+ * such as `I-BW452GLLEP1G:2026-07`, as in earlier versions. `dispatch` gets PayPal's ID for the payment there.
  */
-export type SettlementPreflight = (
-  event: Extract<ProviderEvent, { kind: 'settlement' }>,
-) => Promise<'accept' | 'reject'>
+export type SettlementPreflight = (event: SettlementEvent) => Promise<'accept' | 'reject'>
+
+type SettlementEvent = Extract<ProviderEvent, { kind: 'settlement' }>
+
+/** Apps that look up a subscription by the charge key of earlier versions must not turn its payments away. */
+function forPreflight(provider: string, event: SettlementEvent): SettlementEvent {
+  const { subscriptionId, period } = event
+  return provider === 'paypal' && subscriptionId && period ? { ...event, chargeKey: `${subscriptionId}:${period}` } : event
+}
+
+/**
+ * The claim for the money of an event. It has the key too, because `providerRef` can name something that is paid more than once, such
+ * as a subscription. A failed try moved no money, and the next one has the same `providerRef`.
+ */
+function moneyClaim(provider: string, event: ProviderEvent): string[] {
+  if (event.kind === 'other' || event.kind === 'payment_failed' || !event.providerRef) return []
+  return [idempotencyKey([provider, event.kind, event.providerRef, event.kind === 'settlement' ? event.chargeKey : event.refundKey])]
+}
 
 /** The messages of the providers have a few kilobytes. */
 const MAX_WEBHOOK_BYTES = 1024 * 1024
@@ -673,7 +710,7 @@ export async function ingestWebhook<S extends Schema>(
   // A payment or refund can come in several events, and a delivery belongs to one of them. So each has a claim of its own.
   const delivery = event.deliveryId === undefined ? undefined : `${provider.provider}:delivery:${event.deliveryId}`
   const message = delivery === undefined ? [event.eventId] : [event.eventId, delivery]
-  const money = event.kind === 'other' ? [] : [`${provider.provider}:${event.kind}:${event.providerRef}`]
+  const money = moneyClaim(provider.provider, event)
 
   const held: string[] = []
   // Best effort: without it the claims expire by themselves.
@@ -730,7 +767,7 @@ export async function ingestWebhook<S extends Schema>(
     // (TTL-heals; the post is idempotent on its key → a post-TTL redelivery reposts).
     // ingestWebhook NEVER propagates an unmapped throw — host-framework-independent.
     if (event.kind === 'settlement') {
-      if ((await settlementPreflight?.(event)) === 'reject') {
+      if ((await settlementPreflight?.(forPreflight(provider.provider, event))) === 'reject') {
         try {
           await markProcessed(message)
         } catch {

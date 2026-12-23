@@ -1,4 +1,5 @@
 export class OversoldError extends Error {
+  get publicError() { return { code: 'OVERSOLD', status: 409 } }
   override readonly name = 'OversoldError'
   readonly code = 'OVERSOLD' as const
 
@@ -15,6 +16,7 @@ export class OversoldError extends Error {
 }
 
 export class InventoryValidationError extends Error {
+  get publicError() { return { code: 'INVENTORY_VALIDATION', status: 422 } }
   override readonly name = 'InventoryValidationError'
   readonly code = 'INVENTORY_VALIDATION' as const
 
@@ -24,6 +26,7 @@ export class InventoryValidationError extends Error {
 }
 
 export class ItemNotFoundError extends Error {
+  get publicError() { return { code: 'ITEM_NOT_FOUND', status: 404 } }
   override readonly name = 'ItemNotFoundError'
   readonly code = 'ITEM_NOT_FOUND' as const
 
@@ -36,6 +39,7 @@ export class ItemNotFoundError extends Error {
 }
 
 export class LocationNotFoundError extends Error {
+  get publicError() { return { code: 'LOCATION_NOT_FOUND', status: 404 } }
   override readonly name = 'LocationNotFoundError'
   readonly code = 'LOCATION_NOT_FOUND' as const
 
@@ -48,6 +52,7 @@ export class LocationNotFoundError extends Error {
 }
 
 export class MovementNotFoundError extends Error {
+  get publicError() { return { code: 'MOVEMENT_NOT_FOUND', status: 404 } }
   override readonly name = 'MovementNotFoundError'
   readonly code = 'MOVEMENT_NOT_FOUND' as const
 

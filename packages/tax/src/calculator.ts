@@ -1,5 +1,11 @@
 import type { TaxRateEvidence } from './line-pricing.js'
 
+/** What a visitor may know. The other codes stay inside. */
+const PUBLIC_TAX_CALCULATION: Partial<Record<string, number>> = {
+  TAX_ADDRESS_INVALID: 422,
+  TAX_UNAVAILABLE: 503,
+}
+
 /** Where the goods go. `state` is the code of the state or province, such as NY or QC. */
 export interface TaxAddress {
   country: string
@@ -61,6 +67,7 @@ export type TaxCalculationErrorCode =
   | 'TAX_UNAVAILABLE'
 
 export class TaxCalculationError extends Error {
+  get publicError() { return { code: this.code, status: PUBLIC_TAX_CALCULATION[this.code] } }
   override readonly name = 'TaxCalculationError'
   /** True when the same request can succeed later, because the provider did not answer. */
   readonly retryable: boolean
