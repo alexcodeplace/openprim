@@ -18,6 +18,28 @@ describe('Calendar', () => {
     expect(selected.getFullYear()).toBe(2025)
   })
 
+  it.each([
+    ['the start of a range', 'range', undefined, 10],
+    ['the end of a range', 'range', { from: new Date(2025, 5, 10) }, 15],
+    ['a day before the range', 'range', { from: new Date(2025, 5, 10), to: new Date(2025, 5, 20) }, 5],
+    ['another day', 'multiple', [new Date(2025, 5, 10)], 12],
+    ['a chosen day, to leave it out', 'multiple', [new Date(2025, 5, 10), new Date(2025, 5, 20)], 10],
+  ] as const)('tells which day was clicked: %s', (_name, mode, selected, day) => {
+    const onSelect = vi.fn<(day: Date | undefined) => void>()
+    render(<Calendar mode={mode} month={new Date(2025, 5, 1)} selected={selected as Date[] | undefined} onSelect={onSelect} />)
+    fireEvent.click(screen.getByRole('button', { name: new RegExp(`June ${day}\\D`) }))
+    expect(onSelect).toHaveBeenCalledTimes(1)
+    expect(onSelect.mock.calls[0]![0]?.getDate()).toBe(day)
+  })
+
+  it.each(['multiple', 'range'] as const)('tells that nothing is chosen any more: %s', (mode) => {
+    const onSelect = vi.fn()
+    const day = new Date(2025, 5, 10)
+    render(<Calendar mode={mode} month={day} selected={mode === 'range' ? { from: day, to: day } : [day]} onSelect={onSelect} />)
+    fireEvent.click(screen.getByRole('button', { name: /June 10\D/ }))
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith(undefined)
+  })
+
   it('fires onMonthChange with the adjacent month when a nav button is clicked (controlled month)', () => {
     const onMonthChange = vi.fn()
     render(<Calendar mode="single" month={new Date(2025, 5, 1)} onMonthChange={onMonthChange} />)

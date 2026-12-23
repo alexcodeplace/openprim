@@ -15,6 +15,7 @@ export interface DateRange {
 
 export interface CalendarProps {
   selected?: Date | Date[] | DateRange
+  /** The day that was clicked, in every mode. `undefined` when nothing is chosen any more. */
   onSelect?(d: Date | undefined): void
   mode?: 'single' | 'multiple' | 'range'
   month?: Date
@@ -58,7 +59,7 @@ export function Calendar({ selected, onSelect, mode = 'single', month, onMonthCh
         selected={selected as Date[] | undefined}
         month={month}
         onMonthChange={onMonthChange}
-        onSelect={(dates) => onSelect?.(dates?.[dates.length - 1])}
+        onSelect={(dates, day) => onSelect?.(dates?.length ? day : undefined)}
         classNames={calendarClassNames}
         showOutsideDays
       />
@@ -74,7 +75,7 @@ export function Calendar({ selected, onSelect, mode = 'single', month, onMonthCh
         selected={range ? ({ from: range.from, to: range.to } as RdpDateRange) : undefined}
         month={month}
         onMonthChange={onMonthChange}
-        onSelect={(r) => onSelect?.(r?.to ?? r?.from)}
+        onSelect={(range, day) => onSelect?.(range?.from ? day : undefined)}
         classNames={calendarClassNames}
         showOutsideDays
       />
