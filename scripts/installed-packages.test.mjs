@@ -44,3 +44,7 @@ for (const name of ['mail', 'marketing', 'search', 'tax']) {
     assert.deepEqual(installedPackages(`packages/${name}`).filter((installed) => database.includes(installed)), [])
   })
 }
+
+test('@openprim/billing installs only @openprim/util', () => {
+  assert.deepEqual(installedPackages('packages/billing'), ['@openprim/util'])
+})
