@@ -99,11 +99,26 @@ function parseConnectSplit(extras: StripeChargeExtras | undefined): {
   return { applicationFeeAmount, transferData }
 }
 
+/** Whether the key is for real payments. Undefined for a key that doesn't say it. */
+function isLiveKey(secretKey: unknown): boolean | undefined {
+  const [, mode] = /^(?:sk|rk)_(live|test)_/.exec(String(secretKey)) ?? []
+  return mode === undefined ? undefined : mode === 'live'
+}
+
+/**
+ * Tells what an event means for your own account. Events of connected accounts are `other`, because that money is theirs. So are
+ * test events when `live` is true, and live ones when it is false.
+ */
 export async function classifyStripeEvent(
   event: Stripe.Event,
   client: Stripe,
+  live?: boolean,
 ): Promise<ProviderEvent> {
   const base = { eventId: event.id }
+
+  if (event.account || (live !== undefined && event.livemode === !live)) {
+    return { ...base, kind: 'other', raw: event }
+  }
 
   if (event.type === 'payment_intent.succeeded') {
     const pi = event.data.object as Stripe.PaymentIntent
@@ -357,7 +372,7 @@ export const stripe: ProviderFactory = (creds: unknown): PaymentProvider => {
         )
       }
 
-      return classifyStripeEvent(event, client)
+      return classifyStripeEvent(event, client, isLiveKey(secretKey))
     },
   }
 }
