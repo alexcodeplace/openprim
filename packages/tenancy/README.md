@@ -40,8 +40,14 @@ await db.update(members).set({ status: 'active' }).where(and(eq(members.tenantId
 ```
 
 With Drizzle Kit, export `tenants` and `members` from your schema file instead of calling `pushSchema`. Query them for lists of your
-own, such as the teams of a user. If you have team tables already, implement `TenancyStore` over them. For tests,
-`createMemoryTenancyStore` keeps everything in memory.
+own, such as the teams of a user.
+
+If you have team tables already, implement `TenancyStore` over them:
+
+- Let `createTenant` save the owner as an active member in the same transaction, and refuse an empty `ownerId`.
+- Put a unique index on the slug. Without one, a second team with the same slug can be the answer of `getTenantBySlug`.
+
+For tests, `createMemoryTenancyStore` keeps everything in memory. It takes `ownerRole`, too.
 
 | Import | What it has |
 | --- | --- |
