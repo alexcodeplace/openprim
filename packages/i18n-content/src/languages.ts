@@ -1,5 +1,8 @@
 import { and, asc, eq, ne } from 'drizzle-orm'
 import type { Querier, TransactionalDatabase } from '@openprim/db'
+import { isD1Client } from '@openprim/db/locking'
+import type { D1Client } from '@openprim/db/sqlite/d1'
+import { on, type I18nContentDb } from './db.js'
 import { I18nContentError } from './errors.js'
 import type { Language, LocaleDirection, NewLanguage } from './model.js'
 import { languages, type I18nContentSchema } from './schema.js'
@@ -11,8 +14,8 @@ function rowToLanguage(row: typeof languages.$inferSelect): Language {
     nameEnglish: row.nameEnglish,
     direction: row.direction as LocaleDirection | null,
     searchConfig: row.searchConfig,
-    isActive: row.isActive,
-    isDefault: row.isDefault,
+    isActive: Boolean(row.isActive), // D1 stores 0 and 1
+    isDefault: Boolean(row.isDefault),
     sortOrder: row.sortOrder,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
@@ -20,17 +23,17 @@ function rowToLanguage(row: typeof languages.$inferSelect): Language {
 }
 
 export async function listLanguages(
-  q: Querier<I18nContentSchema>,
+  q: I18nContentDb,
   opts?: { activeOnly?: boolean },
 ): Promise<Language[]> {
   const rows = opts?.activeOnly
-    ? await q.select().from(languages).where(eq(languages.isActive, true)).orderBy(asc(languages.sortOrder))
-    : await q.select().from(languages).orderBy(asc(languages.sortOrder))
+    ? await on(q).select().from(languages).where(eq(languages.isActive, true)).orderBy(asc(languages.sortOrder))
+    : await on(q).select().from(languages).orderBy(asc(languages.sortOrder))
   return rows.map(rowToLanguage)
 }
 
-export async function getDefaultLocale(q: Querier<I18nContentSchema>): Promise<string> {
-  const [row] = await q
+export async function getDefaultLocale(q: I18nContentDb): Promise<string> {
+  const [row] = await on(q)
     .select({ code: languages.code })
     .from(languages)
     .where(eq(languages.isDefault, true))
@@ -41,34 +44,29 @@ export async function getDefaultLocale(q: Querier<I18nContentSchema>): Promise<s
   return row.code
 }
 
-export async function isLocaleActive(q: Querier<I18nContentSchema>, code: string): Promise<boolean> {
-  const [row] = await q
+export async function isLocaleActive(q: I18nContentDb, code: string): Promise<boolean> {
+  const [row] = await on(q)
     .select({ isActive: languages.isActive })
     .from(languages)
     .where(eq(languages.code, code))
     .limit(1)
-  return row?.isActive === true
+  return Boolean(row?.isActive)
 }
 
 export async function upsertLanguage(
-  q: TransactionalDatabase<I18nContentSchema>,
+  q: TransactionalDatabase<I18nContentSchema> | D1Client<I18nContentSchema>,
   lang: NewLanguage,
 ): Promise<void> {
   const now = new Date()
 
-  const upsertRow = async (db: Querier<I18nContentSchema>) => {
-    const conflictSet = {
-      nameNative: lang.nameNative ?? null,
-      nameEnglish: lang.nameEnglish ?? null,
-      direction: lang.direction ?? null,
-      searchConfig: lang.searchConfig ?? null,
-      isActive: lang.isActive,
-      sortOrder: lang.sortOrder ?? 0,
-      updatedAt: now,
-      ...(lang.isDefault !== undefined ? { isDefault: lang.isDefault } : {}),
-    }
+  const clearOtherDefault = (db: Querier<I18nContentSchema>) =>
+    db
+      .update(languages)
+      .set({ isDefault: false, updatedAt: now })
+      .where(and(eq(languages.isDefault, true), ne(languages.code, lang.code)))
 
-    await db
+  const upsertRow = (db: Querier<I18nContentSchema>) =>
+    db
       .insert(languages)
       .values({
         code: lang.code,
@@ -83,19 +81,26 @@ export async function upsertLanguage(
       })
       .onConflictDoUpdate({
         target: languages.code,
-        set: conflictSet,
+        set: {
+          nameNative: lang.nameNative ?? null,
+          nameEnglish: lang.nameEnglish ?? null,
+          direction: lang.direction ?? null,
+          searchConfig: lang.searchConfig ?? null,
+          isActive: lang.isActive,
+          sortOrder: lang.sortOrder ?? 0,
+          updatedAt: now,
+          ...(lang.isDefault !== undefined ? { isDefault: lang.isDefault } : {}),
+        },
       })
-  }
 
-  if (lang.isDefault === true) {
+  if (lang.isDefault !== true) {
+    await upsertRow(on(q))
+  } else if (isD1Client(q)) {
+    await q.batch([q.prepare(clearOtherDefault(on(q))), q.prepare(upsertRow(on(q)))])
+  } else {
     await q.transaction(async (tx) => {
-      await tx
-        .update(languages)
-        .set({ isDefault: false, updatedAt: now })
-        .where(and(eq(languages.isDefault, true), ne(languages.code, lang.code)))
+      await clearOtherDefault(tx)
       await upsertRow(tx)
     })
-  } else {
-    await upsertRow(q)
   }
 }
