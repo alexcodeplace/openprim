@@ -118,3 +118,14 @@ test.describe('dialog', () => {
     expect(await style(page.getByRole('dialog'), 'padding-left')).toBe('8px')
   })
 })
+
+test('a grid fills its own width with columns', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await open(page)
+  const columns = async (id: string) => (await style(page.getByTestId(id), 'grid-template-columns')).split(' ').length
+  for (const [width, three, two] of [[1200, 3, 2], [513, 3, 2], [511, 2, 2], [449, 2, 2], [447, 1, 1], [320, 1, 1]] as const) {
+    await page.locator('#grids').evaluate((element, value) => { element.style.width = `${value}px` }, width)
+    expect([width, await columns('three'), await columns('two')]).toEqual([width, three, two])
+  }
+  expect(await columns('own')).toBe(4)
+})
