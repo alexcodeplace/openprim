@@ -1,18 +1,18 @@
 import * as drizzle from 'drizzle-orm'
 import type { Querier, TransactionalDatabase } from '@openprim/db'
-import { contentEntries, type ContentSchema } from './schema.js'
-import { termsForEntry } from './taxonomy.js'
+import { planTerms, readArchiveTerm, writeTerms, type ArchiveMode } from './archive-terms.js'
 import { ContentAuthzError, type Actor } from './authz.js'
 import {
-  ContentValidationError,
-  normalizeContentInput,
+  UUID_RE,
   type ContentEntry,
   type ContentEntryCompletion,
-  type ContentInput,
   type ContentStatus,
   type ContentVisibility,
   type Sanitize,
+  type TermRef,
 } from './model.js'
+import { contentEntries, contentEntryTerms, contentStatusDefinitions, contentTerms, type ContentSchema } from './schema.js'
+import { isTrue, READ_COLS, toEntry } from './store.js'
 
 // the migrate subpath is self-contained: a consumer types `importContent`'s `opts` from here alone —
 // `actor` (authz) and `sanitize` (model) are both re-exported so the seam is callable from types only (agent-legibility).
@@ -25,7 +25,18 @@ export interface ContentArchive {
   version: 1
   exportedAt: string
   entries: ContentArchiveEntry[]
+  /** All categories and tags. With `types`, the ones those entries use, and their parents. Older archives do not have it. */
+  terms?: TermRef[]
   settings?: Record<string, unknown>
+}
+
+export interface ContentImportReport {
+  imported: number
+  skipped: number
+  /** Why entries were left out. */
+  conflicts: string[]
+  /** `type/slug` of the entries that had a password. An archive does not hold passwords, so they are private until they get a new one. */
+  closed?: string[]
 }
 
 export class ContentMigrateError extends Error {
@@ -35,44 +46,26 @@ export class ContentMigrateError extends Error {
   }
 }
 
-// Floors: status must be a known literal (normalize does NOT check it); id must be a real UUID before it
-// lands in the uuid PK; body + entry count are DoS-capped. Authz: import is admin-only (canEditAny), fail-closed.
-const STATUS_LITERALS: ContentStatus[] = ['draft', 'pending', 'scheduled', 'published', 'trashed']
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+// Floors: id must be a real UUID before it lands in the uuid PK; body + entry count are DoS-capped.
+// Authz: import is admin-only (canEditAny), fail-closed.
+const STATUS_LITERALS: readonly ContentStatus[] = ['draft', 'pending', 'scheduled', 'published', 'trashed']
+const VISIBILITY_LITERALS: readonly ContentVisibility[] = ['public', 'private', 'members']
+// Entries made with createContentEntry can have letters of any language in their address.
+const ARCHIVE_SLUG_RE = /^[\p{L}\p{M}\p{N}]+(?:[-_.~][\p{L}\p{M}\p{N}]+)*$/u
+const MAX_SLUG = 200
+const MAX_TYPE = 128
+const MAX_TITLE = 300
 const MAX_BODY_LENGTH = 1_000_000
 const MAX_ENTRIES = 100_000
-
-type Row = typeof contentEntries.$inferSelect
-
-async function toEntry(db: Querier<ContentSchema>, row: Row): Promise<ContentEntry> {
-  return {
-    id: row.id,
-    slug: row.slug,
-    type: row.type,
-    title: row.title,
-    body: row.body,
-    status: row.status,
-    visibility: row.visibility,
-    publishedAt: row.publishedAt ?? null,
-    author: row.author,
-    terms: await termsForEntry(db, row.id),
-    createdAt: row.createdAt,
-    updatedAt: row.updatedAt,
-    parentId: row.parentId ?? null,
-    menuOrder: row.menuOrder,
-    templateKey: row.templateKey ?? null,
-    excerpt: row.excerpt,
-    featuredMedia: row.featuredMedia ?? null,
-    commentStatus: row.commentStatus,
-    pingStatus: row.pingStatus,
-    passwordProtected: false,
-    sticky: row.sticky,
-    format: row.format ?? null,
-    deletedAt: row.deletedAt ?? null,
-    lastEditedBy: row.lastEditedBy,
-    typeDefinitionRevision: row.typeDefinitionRevision,
-    statusDefinitionRevision: row.statusDefinitionRevision,
-  }
+/** Rows per statement. D1 takes at most 100 values in one. */
+const CHUNK = 50
+const TERM_COLS = {
+  id: contentTerms.id,
+  taxonomy: contentTerms.taxonomy,
+  slug: contentTerms.slug,
+  name: contentTerms.name,
+  parentId: contentTerms.parentId,
+  depth: contentTerms.depth,
 }
 
 function assertSanitize(sanitize: unknown): asserts sanitize is Sanitize {
@@ -121,100 +114,143 @@ function isUniqueViolation(e: unknown): boolean {
 }
 
 type PreparedEntry = {
-  source: ContentArchiveEntry
-  normalized: ReturnType<typeof normalizeContentInput>
-  safeBody: string
-  safeStatus: ContentStatus
-  safeVisibility: ContentVisibility
+  ref: string
+  id: string | null
+  type: string
+  slug: string
+  updatedAt: Date
+  termIds: string[]
+  passwordProtected: boolean
+  values: Omit<typeof contentEntries.$inferInsert, 'id' | 'updatedAt'> & { updatedAt: Date }
 }
 
-function toContentInput(entry: ContentArchiveEntry): ContentInput {
+/** What this database has now under an id or an address. */
+type StoredEntry = { id: string; type: string; slug: string; updatedAt: Date; passwordProtected: boolean }
+
+const place = (entry: { type: string; slug: string }) => JSON.stringify([entry.type, entry.slug])
+
+class ArchiveConflict extends Error {}
+
+/** Dates are text once an archive has been JSON. */
+function readDate(value: unknown, field: string): Date | null | undefined {
+  if (value === undefined || value === null) return value
+  const date = value instanceof Date ? value : typeof value === 'string' ? new Date(value) : null
+  if (date === null || Number.isNaN(date.getTime())) throw new ArchiveConflict(`${field} — must be a date`)
+  return date
+}
+
+function readText(value: unknown, field: string, max: number, required = true): string {
+  if (typeof value !== 'string') throw new ArchiveConflict(`${field} — must be text`)
+  if (required && value.trim() === '') throw new ArchiveConflict(`${field} — required`)
+  if (value.length > max) throw new ArchiveConflict(`${field} — exceeds ${max} chars`)
+  return value.trim()
+}
+
+function readId(value: unknown, field: string): string | null {
+  if (value === undefined || value === null) return null
+  if (typeof value !== 'string' || !UUID_RE.test(value)) throw new ArchiveConflict(`${field} — must be a valid UUID`)
+  return value.toLowerCase()
+}
+
+function prepareEntry(entry: ContentArchiveEntry, ref: string, statuses: ReadonlySet<string>, sanitize: Sanitize, terms: Map<string, TermRef>): PreparedEntry {
+  // An absent id is allowed: the entry is new. A present one must be a real UUID before it lands in the uuid PK.
+  const id = readId(entry.id, 'id')
+  const slug = readText(entry.slug, 'slug', MAX_SLUG)
+  if (!ARCHIVE_SLUG_RE.test(slug)) throw new ArchiveConflict('slug — must be letters and digits, joined by one of - _ . ~')
+  const type = readText(entry.type, 'type', MAX_TYPE)
+  const title = readText(entry.title, 'title', MAX_TITLE, false)
+  if (!statuses.has(entry.status)) throw new ArchiveConflict('status — is not a status of this site')
+  const visibility = entry.visibility ?? (id === null ? 'public' : 'private') // private = least-exposure fallback
+  if (!VISIBILITY_LITERALS.includes(visibility)) throw new ArchiveConflict('visibility — must be public|private|members')
+  // DoS floor: an oversize body is refused BEFORE it is sanitized (sanitizing a huge string is the attack).
+  if (typeof entry.body !== 'string') throw new ArchiveConflict('body — must be text')
+  if (entry.body.length > MAX_BODY_LENGTH) throw new ArchiveConflict(`body — exceeds ${MAX_BODY_LENGTH} chars`)
+
+  const termIds = new Set<string>()
+  if (entry.terms != null && !Array.isArray(entry.terms)) throw new ArchiveConflict('terms — must be a list')
+  for (const raw of entry.terms ?? []) {
+    const term = readArchiveTerm(raw)
+    if (term === null) throw new ArchiveConflict('terms — each needs an id, a taxonomy, a slug and a name')
+    if (!terms.has(term.id)) terms.set(term.id, term)
+    termIds.add(term.id)
+  }
+  const updatedAt = readDate(entry.updatedAt, 'updatedAt') ?? new Date()
   return {
-    id: entry.id,
-    slug: entry.slug,
-    type: entry.type,
-    title: entry.title,
-    body: entry.body,
-    visibility: entry.visibility,
-    termIds: entry.terms.map((t) => t.id),
+    ref,
+    id,
+    type,
+    slug,
+    updatedAt,
+    termIds: [...termIds],
+    passwordProtected: entry.passwordProtected === true,
+    values: {
+      slug,
+      type,
+      title,
+      status: entry.status,
+      visibility,
+      publishedAt: readDate(entry.publishedAt, 'publishedAt') ?? null,
+      author: readText(entry.author, 'author', 256),
+      createdAt: readDate(entry.createdAt, 'createdAt') ?? new Date(),
+      updatedAt,
+      parentId: readId(entry.parentId, 'parentId'),
+      menuOrder: entry.menuOrder ?? 0,
+      templateKey: entry.templateKey ?? null,
+      excerpt: entry.excerpt ?? '',
+      featuredMedia: entry.featuredMedia ?? null,
+      commentStatus: entry.commentStatus ?? 'open',
+      pingStatus: entry.pingStatus ?? 'open',
+      sticky: entry.sticky ?? false,
+      format: entry.format ?? null,
+      deletedAt: readDate(entry.deletedAt, 'deletedAt') ?? null,
+      lastEditedBy: entry.lastEditedBy ?? entry.author,
+      typeDefinitionRevision: entry.typeDefinitionRevision ?? 1,
+      statusDefinitionRevision: entry.statusDefinitionRevision ?? 1,
+      body: sanitize(entry.body),
+    },
   }
 }
 
 function prepareEntries(
   archive: ContentArchive,
   sanitize: Sanitize,
-): { prepared: PreparedEntry[]; skipped: number; conflicts: string[] } {
+  statuses: ReadonlySet<string>,
+): { prepared: PreparedEntry[]; terms: Map<string, TermRef>; conflicts: string[] } {
   const prepared: PreparedEntry[] = []
   const conflicts: string[] = []
-  let skipped = 0
+  const terms = new Map<string, TermRef>()
+  if (archive.terms !== undefined && !Array.isArray(archive.terms)) throw new ContentMigrateError('archive.terms must be an array')
+  for (const raw of archive.terms ?? []) {
+    const term = readArchiveTerm(raw)
+    if (term === null) throw new ContentMigrateError('archive.terms: each needs an id, a taxonomy, a slug and a name')
+    terms.set(term.id, term)
+  }
 
+  const seen = new Set<string>()
   for (const entry of archive.entries) {
     const ref = `${entry?.type ?? '?'}/${entry?.slug ?? '?'}`
     try {
-      // A PRESENT id must be a real UUID before it lands in the uuid PK (normalize does not check it).
-      // An ABSENT id is allowed — the row is a create and the DB generates the uuid. Malformed → skip+report.
-      if (entry.id !== undefined && entry.id !== null && (typeof entry.id !== 'string' || !UUID_RE.test(entry.id))) {
-        conflicts.push(`${ref}: id — must be a valid UUID`)
-        skipped++
-        continue
-      }
-      if (!STATUS_LITERALS.includes(entry.status)) {
-        conflicts.push(`${ref}: status — must be draft|pending|scheduled|published|trashed`)
-        skipped++
-        continue
-      }
-      // DoS floor: reject an oversize body BEFORE normalize+sanitize (sanitizing a huge string is the attack).
-      if (typeof entry.body === 'string' && entry.body.length > MAX_BODY_LENGTH) {
-        conflicts.push(`${ref}: body — exceeds ${MAX_BODY_LENGTH} chars`)
-        skipped++
-        continue
-      }
-      const normalized = normalizeContentInput(toContentInput(entry))
-      const safeBody = sanitize(normalized.body)
-      const safeVisibility = normalized.visibility ?? 'private' // validated by normalize; private = least-exposure fallback
-      prepared.push({ source: entry, normalized, safeBody, safeStatus: entry.status, safeVisibility })
-    } catch (e) {
-      if (e instanceof ContentValidationError) {
-        conflicts.push(`${ref}: ${e.field} — ${e.detail}`)
-        skipped++
-        continue
-      }
+      const next = prepareEntry(entry, ref, statuses, sanitize, terms)
+      if ((next.id !== null && seen.has(next.id)) || seen.has(place(next))) throw new ArchiveConflict('is in the archive twice')
+      if (next.id !== null) seen.add(next.id)
+      seen.add(place(next))
+      prepared.push(next)
+    } catch (error) {
+      if (error instanceof ArchiveConflict) conflicts.push(`${ref}: ${error.message}`)
       // generic — never echo a raw driver/parse error (info-disclosure floor, same as §1 aggregateHealth).
-      throw new ContentMigrateError('validation failed')
+      else throw new ContentMigrateError('validation failed')
     }
   }
-
-  return { prepared, skipped, conflicts }
+  return { prepared, terms, conflicts }
 }
 
-function insertValues(p: PreparedEntry): typeof contentEntries.$inferInsert {
-  const { source, normalized, safeBody, safeStatus, safeVisibility } = p
-  return {
-    id: source.id,
-    slug: normalized.slug,
-    type: normalized.type,
-    title: normalized.title,
-    body: safeBody,
-    status: safeStatus,
-    visibility: safeVisibility,
-    publishedAt: source.publishedAt,
-    author: source.author,
-    createdAt: source.createdAt,
-    updatedAt: source.updatedAt,
-    parentId: source.parentId ?? null,
-    menuOrder: source.menuOrder ?? 0,
-    templateKey: source.templateKey ?? null,
-    excerpt: source.excerpt ?? '',
-    featuredMedia: source.featuredMedia ?? null,
-    commentStatus: source.commentStatus ?? 'open',
-    pingStatus: source.pingStatus ?? 'open',
-    sticky: source.sticky ?? false,
-    format: source.format ?? null,
-    deletedAt: source.deletedAt ?? null,
-    lastEditedBy: source.lastEditedBy ?? source.author,
-    typeDefinitionRevision: source.typeDefinitionRevision ?? 1,
-    statusDefinitionRevision: source.statusDefinitionRevision ?? 1,
-  }
+/** The five fixed statuses, and the ones this site has defined or already uses. */
+async function knownStatuses(db: Querier<ContentSchema>, archive: ContentArchive): Promise<ReadonlySet<string>> {
+  const known = new Set<string>(STATUS_LITERALS)
+  if (archive.entries.every((entry) => known.has(entry?.status))) return known
+  for (const { key } of await db.select({ key: contentStatusDefinitions.key }).from(contentStatusDefinitions)) known.add(key)
+  for (const { key } of await db.selectDistinct({ key: contentEntries.status }).from(contentEntries)) known.add(key)
+  return known
 }
 
 export async function exportContent(
@@ -222,15 +258,36 @@ export async function exportContent(
   opts: { actor: Actor; types?: string[]; includeSettings?: boolean },
 ): Promise<ContentArchive> {
   assertCanExport(opts?.actor) // admin-only full dump, fail-closed BEFORE any db read (typed error even if opts omitted)
-  const rows =
-    opts?.types?.length ?
-      await db.select().from(contentEntries).where(drizzle.inArray(contentEntries.type, opts.types))
-    : await db.select().from(contentEntries)
+  const types = opts?.types?.length ? opts.types : undefined
+  const rows = await db
+    .select(READ_COLS)
+    .from(contentEntries)
+    .where(types && drizzle.inArray(contentEntries.type, types))
+    .orderBy(contentEntries.id)
+  const links = await db.select().from(contentEntryTerms)
+  const terms = await db.select(TERM_COLS).from(contentTerms).orderBy(contentTerms.depth, contentTerms.name, contentTerms.id)
+
+  const termAt = new Map(terms.map((term, index) => [term.id, index]))
+  const termsOf = new Map<string, number[]>()
+  for (const { entryId, termId } of links) {
+    const index = termAt.get(termId)
+    if (index !== undefined) termsOf.set(entryId, [...(termsOf.get(entryId) ?? []), index])
+  }
+  const used = new Set<string>()
+  const entries: ContentEntry[] = []
+  for (const { passwordProtected, ...row } of rows) {
+    const own = (termsOf.get(row.id) ?? []).sort((a, b) => a - b).map((index) => terms[index]!)
+    for (const term of own) {
+      for (let id: string | null = term.id; id !== null && !used.has(id); id = terms[termAt.get(id)!]!.parentId) used.add(id)
+    }
+    entries.push({ ...toEntry(row, own), passwordProtected: isTrue(passwordProtected) })
+  }
 
   const archive: ContentArchive = {
     version: 1,
     exportedAt: new Date().toISOString(),
-    entries: await Promise.all(rows.map((row) => toEntry(db, row))),
+    entries,
+    terms: types ? terms.filter((term) => used.has(term.id)) : terms,
   }
 
   if (opts?.includeSettings) {
@@ -240,63 +297,163 @@ export async function exportContent(
   return archive
 }
 
-async function writePrepared(
-  db: Querier<ContentSchema>,
-  prepared: PreparedEntry[],
-  mode: 'merge' | 'replace',
-): Promise<{ imported: number; skipped: number }> {
-  let imported = 0
-  let skipped = 0
+type Write = { entry: PreparedEntry; id: string; stored: StoredEntry | undefined }
 
-  for (const p of prepared) {
-  if (mode === 'merge') {
-      const [existing] = await db
-        .select()
-        .from(contentEntries)
-        .where(drizzle.and(drizzle.eq(contentEntries.type, p.normalized.type), drizzle.eq(contentEntries.slug, p.normalized.slug)))
-        .limit(1)
-      if (existing && p.source.updatedAt <= existing.updatedAt) {
-        skipped++
+/** Decides for every entry of the archive what happens to it. Nothing has been written when this returns. */
+function planWrites(prepared: readonly PreparedEntry[], storedEntries: readonly StoredEntry[], mode: ArchiveMode) {
+  const byId = new Map(storedEntries.map((entry) => [entry.id, entry]))
+  const byPlace = new Map(storedEntries.map((entry) => [place(entry), entry]))
+  const writes: Write[] = []
+  const conflicts: string[] = []
+  for (const entry of prepared) {
+    const sameId = entry.id === null ? undefined : byId.get(entry.id)
+    const samePlace = byPlace.get(place(entry))
+    const stored = mode === 'merge' ? sameId ?? samePlace : sameId
+    if (mode === 'merge') {
+      if (sameId && samePlace && sameId !== samePlace) {
+        conflicts.push(`${entry.ref}: slug — another entry has it here`)
         continue
       }
+      if (stored && entry.updatedAt <= stored.updatedAt) continue
     }
-
-    try {
-      await db
-        .insert(contentEntries)
-        .values(insertValues(p))
-        .onConflictDoUpdate({
-          target: [contentEntries.type, contentEntries.slug],
-          set: {
-            title: p.normalized.title,
-            body: p.safeBody,
-            status: p.safeStatus,
-            visibility: p.safeVisibility,
-            publishedAt: p.source.publishedAt,
-            author: p.source.author,
-            updatedAt: p.source.updatedAt,
-          },
-          where: drizzle.sql`${contentEntries.updatedAt} < excluded.updated_at`,
-        })
-      imported++
-    } catch (e) {
-      if (isUniqueViolation(e)) {
-        skipped++
-        continue
-      }
-      // generic — never echo a raw driver error (info-disclosure floor).
-      throw new ContentMigrateError('write failed')
-    }
+    writes.push({ entry, id: stored?.id ?? entry.id ?? crypto.randomUUID(), stored })
   }
-
-  return { imported, skipped }
+  return { writes, conflicts }
 }
 
+function* chunks<T>(items: readonly T[]): Generator<T[]> {
+  for (let start = 0; start < items.length; start += CHUNK) yield items.slice(start, start + CHUNK)
+}
+
+async function writeLinks(db: Querier<ContentSchema>, entryId: string, termIds: readonly string[], replaces: boolean): Promise<void> {
+  if (replaces) await db.delete(contentEntryTerms).where(drizzle.eq(contentEntryTerms.entryId, entryId))
+  for (const part of chunks([...new Set(termIds)])) {
+    await db.insert(contentEntryTerms).values(part.map((termId) => ({ entryId, termId })))
+  }
+}
+
+/**
+ * Writes one entry and its terms. A merge can run without a transaction, so there the date comes last: when it stops
+ * halfway, the next one does not take the entry for a finished one. False when somebody else was faster.
+ */
+async function writeEntry(
+  db: Querier<ContentSchema>,
+  { id, values, termIds, stored, mode }: { id: string; values: PreparedEntry['values']; termIds: readonly string[]; stored: StoredEntry | undefined; mode: ArchiveMode },
+): Promise<boolean> {
+  const merge = mode === 'merge'
+  if (stored) {
+    const [row] = await db
+      .update(contentEntries)
+      .set({ ...values, ...(merge ? { updatedAt: stored.updatedAt } : {}) })
+      .where(drizzle.and(drizzle.eq(contentEntries.id, id), merge ? drizzle.lt(contentEntries.updatedAt, values.updatedAt) : undefined))
+      .returning({ id: contentEntries.id })
+    if (!row) return false
+  } else {
+    try {
+      await db.insert(contentEntries).values({ ...values, id, ...(merge ? { updatedAt: new Date(0) } : {}) })
+    } catch (error) {
+      if (merge && isUniqueViolation(error)) return false
+      throw error
+    }
+  }
+  await writeLinks(db, id, termIds, stored !== undefined)
+  if (merge) await db.update(contentEntries).set({ updatedAt: values.updatedAt }).where(drizzle.eq(contentEntries.id, id))
+  return true
+}
+
+/** Entries that stay keep their row, and with it their versions, their password and whatever an app has tied to them. */
+async function makeRoom(db: Querier<ContentSchema>, writes: readonly Write[], storedEntries: readonly StoredEntry[]): Promise<void> {
+  const kept = new Map(writes.map(({ id, entry }) => [id, place(entry)]))
+  for (const part of chunks(storedEntries.filter(({ id }) => !kept.has(id)))) {
+    await db.delete(contentEntries).where(drizzle.inArray(contentEntries.id, part.map(({ id }) => id)))
+  }
+  // Two entries can have swapped addresses since the archive was made.
+  for (const { id, ...at } of storedEntries) {
+    if (kept.has(id) && kept.get(id) !== place(at)) await db.update(contentEntries).set({ slug: id }).where(drizzle.eq(contentEntries.id, id))
+  }
+}
+
+async function runImport(
+  db: Querier<ContentSchema>,
+  archive: ContentArchive,
+  { actor, mode, sanitize }: { actor: Actor; mode: ArchiveMode; sanitize: Sanitize },
+): Promise<ContentImportReport> {
+  const { prepared, terms, conflicts } = prepareEntries(archive, sanitize, await knownStatuses(db, archive))
+  const rows = await db
+    .select({
+      id: contentEntries.id,
+      type: contentEntries.type,
+      slug: contentEntries.slug,
+      updatedAt: contentEntries.updatedAt,
+      passwordProtected: READ_COLS.passwordProtected,
+    })
+    .from(contentEntries)
+  const storedEntries = rows.map((row) => ({ ...row, passwordProtected: isTrue(row.passwordProtected) }))
+
+  const plan = planWrites(prepared, storedEntries, mode)
+  conflicts.push(...plan.conflicts)
+  const wanted = mode === 'replace' ? terms : new Map<string, TermRef>()
+  if (mode === 'merge') {
+    for (const { entry } of plan.writes) {
+      for (const termId of entry.termIds) {
+        for (let term = terms.get(termId); term && !wanted.has(term.id); term = term.parentId === null ? undefined : terms.get(term.parentId)) wanted.set(term.id, term)
+      }
+    }
+  }
+  const termPlan = planTerms(wanted, wanted.size === 0 ? [] : await db.select(TERM_COLS).from(contentTerms), mode)
+  const writes = plan.writes.filter(({ entry }) => {
+    const problem = entry.termIds.find((id) => termPlan.problems.has(id))
+    if (problem === undefined) return true
+    const { taxonomy, slug } = terms.get(problem)!
+    conflicts.push(`${entry.ref}: ${taxonomy}/${slug} ${termPlan.problems.get(problem)}`)
+    return false
+  })
+  if (mode === 'replace') {
+    for (const [id, reason] of termPlan.problems) conflicts.push(`${terms.get(id)?.taxonomy ?? 'term'}/${terms.get(id)?.slug ?? id} ${reason}`)
+    // replace deletes → fail-closed on ANY entry or term that cannot be restored (data-loss floor).
+    if (conflicts.length > 0) {
+      const more = conflicts.length > 5 ? ` and ${conflicts.length - 5} more` : ''
+      throw new ContentMigrateError(`replace aborted, nothing was deleted: ${conflicts.slice(0, 5).join('; ')}${more}`)
+    }
+  }
+  if (termPlan.create.length + termPlan.change.length + termPlan.moved.length > 0 && actor.canManageTaxonomy !== true) {
+    throw new ContentAuthzError('update', actor.id, 'this archive adds or changes categories or tags, which requires canManageTaxonomy')
+  }
+
+  const idFor = new Map(writes.flatMap(({ entry, id }) => (entry.id === null ? [] : [[entry.id, id] as const])))
+  const closed: string[] = []
+  let imported = 0
+  try {
+    if (mode === 'replace') await makeRoom(db, writes, storedEntries)
+    await writeTerms(db, termPlan)
+    for (const { entry, id, stored } of writes) {
+      const { parentId } = entry.values
+      const values = { ...entry.values, parentId: parentId == null ? null : idFor.get(parentId) ?? parentId }
+      const lostPassword = entry.passwordProtected && !stored?.passwordProtected
+      if (lostPassword) values.visibility = 'private'
+      const termIds = entry.termIds.map((termId) => termPlan.idFor.get(termId)!)
+      if (await writeEntry(db, { id, values, termIds, stored, mode })) {
+        imported++
+        if (lostPassword) closed.push(entry.ref)
+      } else conflicts.push(`${entry.ref}: somebody saved it here during the import`)
+    }
+  } catch {
+    // generic — never echo a raw driver error (info-disclosure floor).
+    throw new ContentMigrateError('write failed')
+  }
+  return { imported, skipped: archive.entries.length - imported, conflicts, ...(closed.length > 0 ? { closed } : {}) }
+}
+
+/**
+ * Puts an archive back. `merge` adds what is missing and updates what is older here. `replace` makes the entries and
+ * their terms what the archive says and deletes every other entry; terms that the archive does not have stay. When it
+ * cannot restore something, `replace` throws before it deletes anything.
+ */
 export async function importContent(
   db: Querier<ContentSchema> | TransactionalDatabase<ContentSchema>,
   archive: ContentArchive,
   opts: { actor: Actor; mode: 'merge' | 'replace'; sanitize: Sanitize },
-): Promise<{ imported: number; skipped: number; conflicts: string[] }> {
+): Promise<ContentImportReport> {
   assertCanImport(opts?.actor) // admin-only, fail-closed BEFORE any db access (typed error even if opts omitted)
   assertSanitize(opts.sanitize)
 
@@ -306,28 +463,7 @@ export async function importContent(
   if (archive.entries.length > MAX_ENTRIES) {
     throw new ContentMigrateError(`archive exceeds ${MAX_ENTRIES} entries`)
   }
-
-  const { prepared, skipped: invalidSkipped, conflicts } = prepareEntries(archive, opts.sanitize)
-
-  if (opts.mode === 'replace') {
-    assertTransactional(db)
-    // replace wipes first → fail-closed on ANY invalid entry; never wipe-then-silently-drop-rows (data-loss floor).
-    if (conflicts.length > 0) {
-      throw new ContentMigrateError(`replace aborted: ${conflicts.length} invalid entries`)
-    }
-    let imported = 0
-    await db.transaction(async (tx) => {
-      await tx.delete(contentEntries)
-      const result = await writePrepared(tx, prepared, 'replace')
-      imported = result.imported
-    })
-    return { imported, skipped: invalidSkipped, conflicts }
-  }
-
-  const result = await writePrepared(db, prepared, 'merge')
-  return {
-    imported: result.imported,
-    skipped: invalidSkipped + result.skipped,
-    conflicts,
-  }
+  if (opts.mode !== 'replace') return runImport(db, archive, opts)
+  assertTransactional(db)
+  return db.transaction((tx) => runImport(tx, archive, opts))
 }
