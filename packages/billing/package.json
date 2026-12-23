@@ -35,6 +35,21 @@
       "import": "./dist/index.js",
       "default": "./dist/index.js"
     },
+    "./holds": {
+      "types": "./dist/holds.d.ts",
+      "import": "./dist/holds.js",
+      "default": "./dist/holds.js"
+    },
+    "./holds/paypal": {
+      "types": "./dist/paypal/holds.d.ts",
+      "import": "./dist/paypal/holds.js",
+      "default": "./dist/paypal/holds.js"
+    },
+    "./holds/stripe": {
+      "types": "./dist/stripe-holds.d.ts",
+      "import": "./dist/stripe-holds.js",
+      "default": "./dist/stripe-holds.js"
+    },
     "./morning": {
       "types": "./dist/morning.d.ts",
       "import": "./dist/morning.js",
@@ -67,6 +82,7 @@
   "scripts": {
     "build": "tsdown && tsdown --config tsdown.paypal.config.ts",
     "test:morning:live": "node scripts/morning-live-smoke.mjs",
+    "test:paypal:sandbox": "node scripts/paypal-sandbox-smoke.mjs",
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },
