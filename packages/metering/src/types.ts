@@ -94,6 +94,20 @@ export type MeteringQuerier<S extends Schema = Record<string, never>> = Querier<
 
 export type MeteringDatabase<S extends Schema = Record<string, never>> = TransactionalDatabase<S>
 
+export type UseInput = {
+  /** What you count for, such as a customer. */
+  account: string
+  /** Leave it out when it is the same as `account`. */
+  tenantId?: string
+  meter: MeterKey
+  /** The most that the work can use. */
+  units: bigint
+  /** The same for every try of the same work. Once it has succeeded, the work never runs again under this key. */
+  idempotencyKey: string
+  /** Longer than the work ever takes, because after this time another try may start. The default is five minutes. */
+  maxMs?: number
+}
+
 export interface MeteringService {
   resolve(subject: SubjectRef, meter: MeterKey, at: Date): Promise<EntitlementPolicy | null>
 
@@ -112,4 +126,11 @@ export interface MeteringService {
   expireStale(before: Date, limit: number): Promise<number>
 
   usage(query: UsageQuery): Promise<UsageView>
+
+  /**
+   * Holds the units, does the work and counts what it used: the number that `work` returns, or all of them when it returns nothing.
+   * When the work throws, the units are free again, and you can try once more with the same key. For work that outlives a request, use
+   * `reserve` and `commit`.
+   */
+  use(input: UseInput, work: () => Promise<bigint | void>): Promise<CommitResult>
 }

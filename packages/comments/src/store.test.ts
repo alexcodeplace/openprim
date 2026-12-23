@@ -277,6 +277,18 @@ describe.each([['PostgreSQL', postgres], ['D1', d1]] as const)('comments on %s',
       expect(c).toBeNull()
     })
 
+    it('removes a comment also when a reply to it arrives at the same moment', async () => {
+      for (let round = 0; round < 5; round++) {
+        const parent = await post(db, { target, author: { kind: 'user', userId: 'u1' }, body: 'parent' }, author, sanitize)
+        const reply = { target, parentId: parent.id, author: { kind: 'user' as const, userId: 'u2' }, body: 'reply' }
+        const [removed, replied] = await Promise.allSettled([remove(db, parent.id, author), post(db, reply, stranger, sanitize)])
+        expect(removed).toMatchObject({ status: 'fulfilled' })
+        const left = await getById(db, parent.id, moderator)
+        if (replied.status === 'fulfilled') expect(left).toMatchObject({ body: '', status: 'trashed' })
+        else expect(left).toBeNull()
+      }
+    })
+
     // ── body-length validation ─────────────────────────────────────────────
     it('body > MAX_BODY_LEN → CommentValidationError', async () => {
       const longBody = 'x'.repeat(10_001)

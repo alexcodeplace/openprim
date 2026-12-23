@@ -27,11 +27,31 @@ const policies: PolicyStore = {
 }
 const metering = createMetering({ db, policies })
 
+declare function sendCampaign(): Promise<number> // your own code: sends at most 50 emails
+
+await metering.use({ account: 'acme', meter: 'emails', units: 50n, idempotencyKey: 'campaign-1' }, async () => {
+  const sent = await sendCampaign()
+  return BigInt(sent) // the rest is free again. Return nothing when it used all of them
+})
+```
+
+- **When the work throws, nothing is counted,** and you can try again with the same key.
+- **Once it has succeeded, it never runs again under this key.** A second call gets the same result without doing the work.
+- A second call while the work is running throws `ReservationConflictError`. If a try never ends, for example after a crash, another one
+  can start after five minutes. Set `maxMs` if your work can take longer.
+- Without a plan it throws `EntitlementDeniedError`, and when too little is left `QuotaExhaustedError`, both before the work starts. If
+  the work returns more than the plan has left, it throws `QuotaExhaustedError` too, and only the units it held are counted.
+
+## Work that outlives a request
+
+Hold the units first, and count them when the work is done:
+
+```ts
 const reservation = await metering.reserve({
   subject: { tenantId: 'acme', account: 'acme' },
   meter: 'emails',
   units: 50n,
-  idempotencyKey: 'campaign-1', // the same key again returns the same reservation
+  idempotencyKey: 'campaign-2', // the same key again returns the same reservation
   expiresAt: new Date(Date.now() + 60_000),
 })
 // Do the work, then record what it really used. The rest is released.

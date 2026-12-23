@@ -63,6 +63,9 @@ describe('checkAntiSpam', () => {
   it('flags a filled honeypot', async () => {
     const v = await checkAntiSpam(trapForm, { website: 'bot' }, { now: 5000, secret: 's', renderToken: await tokenAt(0) })
     expect(v).toEqual({ ok: false, reason: 'honeypot' })
+    for (const website of [{ toString: 1, valueOf: 1 }, [{ toString: 1, valueOf: 1 }]]) {
+      expect(await checkAntiSpam(trapForm, { website }, { now: 5000 })).toEqual({ ok: false, reason: 'honeypot' })
+    }
   })
 
   it('flags a too-fast submit (age < minFillMs)', async () => {
