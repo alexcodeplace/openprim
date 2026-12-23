@@ -1,3 +1,4 @@
+import { refuseFiles } from './files.js'
 import {
   MailProviderError,
   type AttachmentSupport,
@@ -46,7 +47,7 @@ export function makeBrevoAdapter<M extends MailMessage = PlainMailMessage>({
         htmlContent: msg.html,
         textContent: msg.text,
         headers: msg.headers,
-        ...attachments?.(msg),
+        ...(attachments ?? refuseFiles)(msg, 'brevo'),
       }
 
       let response: Response

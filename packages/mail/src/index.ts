@@ -47,9 +47,9 @@ export type MailMessageWithAttachments = MailMessage & { attachments?: MailAttac
 /** What an adapter without attachments sends. A message with files is a type error there, because the files would be lost. */
 export type PlainMailMessage = MailMessage & { attachments?: never }
 
-/** Turns a message's files into one provider's own fields. The provider's name keeps it out of another provider's adapter. */
+/** Turns a message's files into one provider's own fields. The adapter names its provider, so that another one's can refuse. */
 export type AttachmentSupport<Provider extends string, M extends MailMessage = MailMessageWithAttachments> =
-  ((msg: M) => Record<string, unknown> | undefined) & { readonly provider?: Provider }
+  (msg: M, provider?: Provider) => Record<string, unknown> | undefined
 
 export type MailResult = {
   id: string
@@ -90,14 +90,18 @@ export class MailProviderError extends MailError {
 const EMAIL_RE =
   /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$/
 
-function extractAddress(raw: string): string {
-  const angle = raw.match(/<([^>]+)>/)
-  return (angle?.[1] ?? raw).trim()
-}
+/** Ends a header, and what follows would be a header of its own. */
+const LINE_BREAK = /[\r\n]/
 
+/**
+ * One address, alone or behind a name: `Ada <ada@example.com>`. A name with an @ could hold an address of its own, and a
+ * provider that reads the text as a list would send to it. A comma ends that address, and an open quote or parenthesis takes
+ * the real one away, so such a name has neither once its closed quotes and parentheses are gone.
+ */
 function isValidAddress(raw: string): boolean {
-  const addr = extractAddress(raw)
-  return addr.length > 0 && EMAIL_RE.test(addr)
+  const [, name = '', address = raw] = raw.match(/^([^<]*)<([^<>]+)>\s*$/) ?? []
+  return EMAIL_RE.test(address.trim()) && !LINE_BREAK.test(raw) &&
+    !(name.includes('@') && (/[,;\\]/.test(name) || /["(]/.test(name.replace(/"[^"]*"|\([^()]*\)/g, ''))))
 }
 
 function validateAddressField(
@@ -123,6 +127,14 @@ export function validateMessage(msg: MailMessage): void {
   }
   if (!msg.html?.trim() && !msg.text?.trim()) {
     throw new MailValidationError('html or text is required', 'html')
+  }
+  if (LINE_BREAK.test(msg.subject)) {
+    throw new MailValidationError('subject has a line break', 'subject')
+  }
+  for (const [name, value] of Object.entries(msg.headers ?? {})) {
+    if (!/^[!-9;-~]+$/.test(name) || LINE_BREAK.test(value)) {
+      throw new MailValidationError('invalid headers', 'headers')
+    }
   }
 
   validateAddressField(msg.from, 'from')
