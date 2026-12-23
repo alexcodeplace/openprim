@@ -55,15 +55,24 @@ export type PaypalCaptureRecord = {
   amount?: PaypalMoney
 }
 
+export type PaypalAuthorization = {
+  id?: string
+  status?: string
+  create_time?: string
+  expiration_time?: string
+}
+
 export type PaypalOrder = {
   id?: string
   status?: string
+  intent?: string
   links?: PaypalLink[]
   purchase_units?: Array<{
     custom_id?: string
     amount?: PaypalMoney
     payee?: { merchant_id?: string }
     payments?: {
+      authorizations?: PaypalAuthorization[]
       captures?: PaypalCaptureRecord[]
       refunds?: PaypalRefund[]
     }

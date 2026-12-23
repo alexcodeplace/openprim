@@ -252,7 +252,7 @@ export class PaypalClient {
     return response.text()
   }
 
-  private async requestJson<T>(
+  async requestJson<T>(
     path: string,
     init: RequestInit,
     okStatuses: readonly number[] = [200],
