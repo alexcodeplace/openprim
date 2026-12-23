@@ -1,5 +1,33 @@
 import { describe, expect, it } from 'vitest'
-import { issueCsrfToken, verifyDoubleSubmit, isSameOrigin } from './csrf'
+import { issueCsrfToken, issueSessionCsrfToken, verifyDoubleSubmit, verifySessionCsrfToken, isSameOrigin } from './csrf'
+
+describe('a token for one session', () => {
+  const secret = 'a-secret-of-the-server'
+
+  it('works for the session it was made for, and is new each time', async () => {
+    const token = await issueSessionCsrfToken('session-1', secret)
+    expect(token).toMatch(/^[\w-]{43}\.[\w-]{43}$/)
+    expect(await issueSessionCsrfToken('session-1', secret)).not.toBe(token)
+    await expect(verifySessionCsrfToken(token, 'session-1', secret)).resolves.toBe(true)
+  })
+
+  it('does not work for another session or secret, changed, or as an unsigned token', async () => {
+    const token = await issueSessionCsrfToken('session-1', secret)
+    const [random, signature] = token.split('.')
+    const other = await issueSessionCsrfToken('session-2', secret)
+    for (const wrong of [other, issueCsrfToken(), `${other.split('.')[0]}.${signature}`, random!, `${random}.`, `.${signature}`, `${token}.x`, ` ${token}`, '.', '', null, undefined]) {
+      await expect(verifySessionCsrfToken(wrong, 'session-1', secret), String(wrong)).resolves.toBe(false)
+    }
+    await expect(verifySessionCsrfToken(token, 'session-1', 'another-secret')).resolves.toBe(false)
+    for (const nobody of ['', null, undefined]) await expect(verifySessionCsrfToken(token, nobody, secret)).resolves.toBe(false)
+  })
+
+  it('needs a session and a secret', async () => {
+    await expect(issueSessionCsrfToken('', secret)).rejects.toThrow('sessionId')
+    await expect(issueSessionCsrfToken('session-1', '')).rejects.toThrow('secret')
+    await expect(verifySessionCsrfToken(await issueSessionCsrfToken('session-1', secret), 'session-1', '')).resolves.toBe(false)
+  })
+})
 
 describe('issueCsrfToken', () => {
   it('returns a non-empty opaque token', () => {
