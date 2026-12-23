@@ -42,6 +42,30 @@ size and the type of the copy, and then calls `keep`. When a check or `keep` fai
 
 `storage` is `s3`, or `createR2Storage` with `presign`. They are described under "Where files are kept".
 
+## A picture through your own server
+
+Simpler, for small files, and it works with every store:
+
+```ts
+const uploads = createUploads({ storage }) // no secret needed
+
+export async function POST(request: Request) {
+  const user = await requireUser(request) // your own check, also of where the request comes from
+  const picture = await uploads.receive(request, {
+    folder: 'media',
+    accept: ['image/png', 'image/jpeg', 'image/webp'],
+    maxBytes: 5_000_000,
+    quota: { used, limit },
+    keep: (file, fields) => saveMedia({ ...file, alt: fields.alt, userId: user.id }),
+  })
+  return Response.json(picture, { status: 201 }) // { key, type, size, width, height }
+}
+```
+
+The browser sends the file itself as the body, or a form with one file. The texts of the form arrive in `fields`. A request without a
+`content-length` is refused before it is read, the type comes from the bytes, and when `keep` fails the file is deleted. The file is read into
+memory, a form up to three times, so keep `maxBytes` small.
+
 ## Subpaths
 
 - `uploads/magic-bytes` — header-only MIME detection (JPEG/PNG/WebP/AVIF/GIF; rejects SVG/HTML/script; strict AVIF brand)

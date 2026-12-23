@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ENDPOINT, KEYS, fakeS3 } from './fake-s3.js'
-import { createUploads, isUploadError, UploadError, type FinishedUpload, type StartUpload } from './index.js'
+import { createUploads, isUploadError, UploadError, type FinishedUpload, type ReceiveUpload, type StartUpload } from './index.js'
 import { s3 } from './s3.js'
 import type { StorageAdapter } from './storage.js'
 import { createMemoryStorage } from './storage-memory.js'
@@ -160,10 +160,85 @@ describe('a ticket', () => {
   })
 })
 
+describe('a picture through the server', () => {
+  function setup(more: Partial<ReceiveUpload> = {}) {
+    const storage = createMemoryStorage()
+    const keep = vi.fn<ReceiveUpload['keep']>()
+    const options: ReceiveUpload = { folder: 'media', accept: ['image/png'], maxBytes: 5000, quota, keep, ...more }
+    const keys = async () => (await storage.list()).objects.map(({ key }) => key)
+    return { storage, keep, keys, receive: (request: Request) => createUploads({ storage }).receive(request, options) }
+  }
+  const post = (body: BodyInit, headers: Record<string, string>) => new Request('https://app.example.com/upload', { method: 'POST', body, headers })
+  const raw = (bytes: Uint8Array<ArrayBuffer>, length = String(bytes.length)) => post(bytes, { 'content-length': length, 'content-type': 'image/png' })
+  async function form(entries: [string, string | Blob][]) {
+    const data = new FormData()
+    for (const [name, value] of entries) data.append(name, value)
+    const { headers, body } = new Response(data)
+    const bytes = await new Response(body).arrayBuffer()
+    return post(bytes, { 'content-type': headers.get('content-type')!, 'content-length': String(bytes.byteLength) })
+  }
+
+  it('is stored with the type that it has', async () => {
+    const { storage, keep, keys, receive } = setup({ cacheControl: 'max-age=60' })
+    const put = vi.spyOn(storage, 'put')
+    const file = await receive(raw(picture))
+    expect(file).toEqual({ key: expect.stringMatching(/^media\/[0-9a-f-]{36}\.png$/), type: 'image/png', size: picture.length, width: 640, height: 480 })
+    expect(keep.mock.calls).toEqual([[file, {}]])
+    expect(put.mock.calls[0]![2]).toEqual({ contentType: 'image/png', cacheControl: 'max-age=60' })
+    expect(await keys()).toEqual([file.key])
+  })
+
+  it('can come in a form, with texts', async () => {
+    const { keep, receive } = setup()
+    const file = await receive(await form([
+      ['alt', 'Our logo'], ['__proto__', 'x'], ['other', new Blob([])], ['file', new Blob([picture], { type: 'text/html' })],
+    ]))
+    expect(file).toMatchObject({ type: 'image/png', size: picture.length })
+    expect(Object.entries(keep.mock.calls[0]![1])).toEqual([['alt', 'Our logo'], ['__proto__', 'x']])
+  })
+
+  it('is refused before it is read when it has no length, or too much of it', async () => {
+    const { receive } = setup({ quota: { used: 0, limit: 4000 } })
+    const pull = vi.fn()
+    const request = (headers: Record<string, string>) => new Request('https://app.example.com/upload', {
+      method: 'POST', headers, duplex: 'half', body: new ReadableStream({ pull }, { highWaterMark: 0 }),
+    } as RequestInit)
+    for (const [headers, code] of [
+      [{}, 'no_length'], [{ 'content-length': '-1' }, 'no_length'], [{ 'content-length': '1e3' }, 'no_length'],
+      [{ 'content-length': '0' }, 'wrong_size'], [{ 'content-length': '5001' }, 'too_large'], [{ 'content-length': '4001' }, 'quota'],
+      [{ 'content-length': String(5001 + 64 * 1024), 'content-type': 'multipart/form-data; boundary=x' }, 'too_large'],
+    ] as [Record<string, string>, string][]) await expect(receive(request(headers)), JSON.stringify(headers)).rejects.toMatchObject({ code })
+    expect(pull).not.toHaveBeenCalled()
+  })
+
+  it('is refused when it is longer than it said, or something else', async () => {
+    const { keep, keys, receive } = setup()
+    await expect(receive(raw(png(1, 1, 5000), '100'))).rejects.toMatchObject({ code: 'too_large' })
+    await expect(receive(await form([['file', new Blob([png(1, 1, 5000)])]]))).rejects.toMatchObject({ code: 'too_large' })
+    await expect(receive(raw(new TextEncoder().encode('<svg onload="alert(1)"/>')))).rejects.toMatchObject({ code: 'wrong_type' })
+    await expect(receive(raw(new TextEncoder().encode('GIF89a......')))).rejects.toMatchObject({ code: 'wrong_type' })
+    await expect(receive(await form([['alt', 'no file']]))).rejects.toMatchObject({ code: 'no_file' })
+    await expect(receive(await form([['a', new Blob([picture])], ['b', new Blob([picture])]]))).rejects.toMatchObject({ code: 'no_file' })
+    await expect(receive(post('not a form', { 'content-length': '10', 'content-type': 'multipart/form-data; boundary=x' }))).rejects.toMatchObject({ code: 'no_file' })
+    expect(keep).not.toHaveBeenCalled()
+    expect(await keys()).toEqual([])
+  })
+
+  it('goes when it can not be saved, and you get your own error', async () => {
+    const { storage, keys, receive } = setup({ keep: async () => { throw new Error('no room') } })
+    await expect(receive(raw(picture))).rejects.toThrow('no room')
+    expect(await keys()).toEqual([])
+    storage.delete = async () => { throw new Error('away') }
+    await expect(receive(raw(picture))).rejects.toThrow('no room')
+  })
+})
+
 describe('createUploads', () => {
   it('wants a long secret and a store with upload addresses', () => {
     const storage = createMemoryStorage()
     expect(() => createUploads({ storage, secret: 'short' })).toThrow(/32/)
+    expect(() => createUploads({ storage, secret: undefined as unknown as string })).toThrow(/32/)
+    expect(Object.keys(createUploads({ storage }))).toEqual(['receive'])
     const { presignPut: _presignPut, ...closed } = storage
     expect(() => createUploads({ storage: closed as StorageAdapter, secret })).toThrow(TypeError)
   })

@@ -7,6 +7,8 @@ import { assertExactStorageKey, type ObjectStorageAdapter, type StorageAdapter }
 
 /** What a visitor may know. */
 const PUBLIC_UPLOAD = {
+  no_length: { code: 'UPLOAD_LENGTH_REQUIRED', status: 411 },
+  no_file: { code: 'UPLOAD_NO_FILE', status: 400 },
   not_found: { code: 'UPLOAD_NOT_FOUND', status: 404 },
   invalid_ticket: { code: 'UPLOAD_INVALID_TICKET', status: 400 },
   wrong_type: { code: 'UPLOAD_WRONG_TYPE', status: 415 },
@@ -18,6 +20,8 @@ const PUBLIC_UPLOAD = {
 export type UploadErrorCode = keyof typeof PUBLIC_UPLOAD
 
 const MESSAGES: Record<UploadErrorCode, string> = {
+  no_length: 'The request does not say how long it is',
+  no_file: 'The request has to hold exactly one file',
   not_found: 'Nothing was uploaded for this ticket, or it was finished before',
   invalid_ticket: 'This ticket is not valid for this user, or it is too old',
   wrong_type: 'The file is not one of the types that are accepted here',
@@ -91,12 +95,24 @@ export interface StartedUpload {
 export interface FinishUpload extends KeepOptions<FinishedUpload> {
   userId: string
 }
+
+/** `keep` also gets the texts of the form that came with the file, such as a description. */
+export interface ReceiveUpload extends UploadLimits, KeepOptions<UploadedFile, [fields: Record<string, string>]> {}
+
 export interface DirectUploads {
   /** Checks the limits and makes an address for this one file. */
   start(options: StartUpload): Promise<StartedUpload>
   /** Copies the file to its own place, checks the copy, and has you save it. */
   finish(ticket: string, options: FinishUpload): Promise<FinishedUpload>
 }
+
+export interface ServerUploads {
+  /** Takes the file out of a request to your server, checks it, stores it, and has you save it. Reads it into memory. */
+  receive(request: Request, options: ReceiveUpload): Promise<UploadedFile>
+}
+
+export interface Uploads extends DirectUploads, ServerUploads {}
+
 const WAITING = 'uploads'
 const URL_SECONDS = 15 * 60
 const TICKET_MS = 24 * 60 * 60 * 1000
@@ -104,6 +120,8 @@ const MIN_SECRET = 32
 /** The type stands in the first bytes, and the measures of a picture soon after. A photo can have a preview and a color profile before them. */
 const TYPE_BYTES = 256
 const LOOK_BYTES = 256 * 1024
+/** Room for what a form has around its file: the names, the borders and some texts. */
+const FORM_BYTES = 64 * 1024
 
 const EXTENSION: Record<DetectedImageMime, string> = {
   'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/avif': 'avif', 'image/gif': 'gif',
@@ -205,11 +223,63 @@ function directUploads(storage: StorageAdapter, secret: string): DirectUploads {
   }
 }
 
+async function readForm(bytes: Uint8Array, contentType: string): Promise<{ file: Uint8Array; fields: Record<string, string> }> {
+  const files: Blob[] = []
+  const fields: [string, string][] = []
+  try {
+    const form = await new Response(bytes as BodyInit, { headers: { 'content-type': contentType } }).formData()
+    form.forEach((value, name) => {
+      if (typeof value === 'string') fields.push([name, value])
+      else if (value.size > 0) files.push(value) // a file field that was left empty comes as an empty file
+    })
+  } catch {
+    throw new UploadError('no_file')
+  }
+  const [file] = files
+  if (!file || files.length > 1) throw new UploadError('no_file')
+  return { file: new Uint8Array(await file.arrayBuffer()), fields: Object.fromEntries(fields) }
+}
+
+function serverUploads(storage: ObjectStorageAdapter): ServerUploads {
+  return {
+    async receive(request, { folder, cacheControl, keep, ...limits }) {
+      const length = request.headers.get('content-length') ?? ''
+      if (!/^\d{1,15}$/.test(length)) throw new UploadError('no_length')
+      const contentType = request.headers.get('content-type') ?? ''
+      const isForm = /^multipart\/form-data\s*;/i.test(contentType)
+      // Before anything is read. The file in a form is at least this long.
+      assertRoom(isForm ? Math.max(1, Number(length) - FORM_BYTES) : Number(length), limits)
+      if (!request.body) throw new UploadError('no_file')
+      const { bytes, more } = await takeBytes(request.body, limits.maxBytes + (isForm ? FORM_BYTES : 0))
+      if (more) throw new UploadError('too_large')
+
+      const { file: data, fields } = isForm ? await readForm(bytes, contentType) : { file: bytes, fields: {} }
+      assertRoom(data.length, limits)
+      const { type, width, height } = look(data)
+      if (!type || !limits.accept.includes(type)) throw new UploadError('wrong_type')
+      const file: UploadedFile = { key: newKey(folder, type), type, size: data.length, width, height }
+      try {
+        await storage.put(file.key, data, { contentType: type, cacheControl })
+        await keep(file, fields)
+        return file
+      } catch (error) {
+        await storage.delete(file.key).catch(() => undefined)
+        throw error
+      }
+    },
+  }
+}
+
 /**
- * Lets a browser send pictures straight to your storage. `start` checks the limits, and `finish` checks the file and has you save it.
+ * Takes pictures from a browser. `start` and `finish` are for a file that goes straight to your storage, and `receive` is for one that passes
+ * through your server.
  *
- * `secret` signs the tickets: at least 32 characters, the same on every server.
+ * `secret` signs the tickets: at least 32 characters, the same on every server. `receive` works without it, and with every store.
  */
-export function createUploads({ storage, secret }: { storage: StorageAdapter; secret: string }): DirectUploads {
-  return directUploads(storage, secret)
+export function createUploads(options: { storage: StorageAdapter; secret: string }): Uploads
+export function createUploads(options: { storage: ObjectStorageAdapter; secret?: never }): ServerUploads
+export function createUploads(options: { storage: ObjectStorageAdapter; secret?: string }): ServerUploads & Partial<DirectUploads> {
+  const server = serverUploads(options.storage)
+  // A secret that is there but empty is a mistake in the settings, and the check of directUploads says so.
+  return 'secret' in options ? { ...server, ...directUploads(options.storage as StorageAdapter, options.secret ?? '') } : server
 }
