@@ -26,8 +26,8 @@ const UNSAFE_NAME = /[\p{Cc}\p{Cs}\u2028\u2029\u202a-\u202e\u2066-\u2069"/\\]|=\
 /** A plain type, with the two parameters that text files and calendar invites use. Another could rename or split the file. */
 const CONTENT_TYPE = /^(?=.{1,78}$)(?!multipart\/)[\w!#$&^.+-]+\/[\w!#$&^.+-]+(?:; ?(?:charset|method)=[\w-]+)*$/i
 const CONTENT_ID = /^[\w.@+-]{1,78}$/
-/** What can stand inside the HTML. An SVG or an HTML page there could show the reader its own content as the app's. */
-const PICTURE = /^image\/(?!svg)/i
+/** What can stand inside the HTML. An SVG, under any of its names, could show the reader its own content as the app's. */
+const PICTURE = /^image\/(?!.*(?:svg|xml))/i
 /** SES takes 500 parts, and the text and the HTML are parts too. */
 const MOST_FILES = 100
 /** The larger reading of "MB", so that nothing a provider would take is refused here. */
@@ -59,6 +59,7 @@ function base64(bytes: Uint8Array): string {
  */
 function toFields(
   msg: MailMessageWithAttachments,
+  adapter: string | undefined,
   provider: string,
   limitMb: number,
   field: string,
@@ -66,6 +67,8 @@ function toFields(
 ): Record<string, unknown> | undefined {
   const { attachments, html, text } = msg
   if (attachments == null) return undefined
+  // In plain JavaScript they can get into another adapter, whose provider would not know the fields and leave the files out.
+  if (adapter !== undefined && adapter !== provider) throw new MailValidationError(`these attachments are for ${provider}`, 'attachments')
   if (!Array.isArray(attachments)) refuse('attachments')
   if (attachments.length > MOST_FILES) throw new MailValidationError(`an email takes at most ${MOST_FILES} files`, 'attachments')
 
@@ -100,16 +103,16 @@ function toFields(
   return files.length ? { [field]: files.map((file, index) => toWire(file, `attachments[${index}]`)) } : undefined
 }
 
-export const resendAttachments: AttachmentSupport<'resend'> = (msg) =>
-  toFields(msg, 'resend', 40, 'attachments', ({ filename, content, contentType, contentId }) => ({
+export const resendAttachments: AttachmentSupport<'resend'> = (msg, adapter) =>
+  toFields(msg, adapter, 'resend', 40, 'attachments', ({ filename, content, contentType, contentId }) => ({
     filename,
     content: base64(content),
     content_type: contentType,
     content_id: contentId,
   }))
 
-export const sesAttachments: AttachmentSupport<'ses'> = (msg) =>
-  toFields(msg, 'ses', 40, 'Attachments', ({ filename, content, contentType, contentId }) => ({
+export const sesAttachments: AttachmentSupport<'ses'> = (msg, adapter) =>
+  toFields(msg, adapter, 'ses', 40, 'Attachments', ({ filename, content, contentType, contentId }) => ({
     FileName: filename,
     RawContent: new Uint8Array(content), // a copy, because the SDK reads it later, when the app may have reused the bytes
     ContentType: contentType,
@@ -118,8 +121,8 @@ export const sesAttachments: AttachmentSupport<'ses'> = (msg) =>
     ContentTransferEncoding: 'BASE64', // SES writes the file into the email as 7-bit text otherwise
   }))
 
-export const postmarkAttachments: AttachmentSupport<'postmark'> = (msg) =>
-  toFields(msg, 'postmark', 10, 'Attachments', ({ filename, content, contentType = UNKNOWN_TYPE, contentId }) => ({
+export const postmarkAttachments: AttachmentSupport<'postmark'> = (msg, adapter) =>
+  toFields(msg, adapter, 'postmark', 10, 'Attachments', ({ filename, content, contentType = UNKNOWN_TYPE, contentId }) => ({
     Name: filename,
     Content: base64(content),
     ContentType: contentType,
@@ -127,14 +130,14 @@ export const postmarkAttachments: AttachmentSupport<'postmark'> = (msg) =>
   }))
 
 /** Brevo goes by the file name's extension: its API has no field for the content type. It publishes no size limit. */
-export const brevoAttachments: AttachmentSupport<'brevo', BrevoMessageWithAttachments> = (msg) =>
-  toFields(msg, 'brevo', Infinity, 'attachment', ({ filename, content, contentId }, at) => {
+export const brevoAttachments: AttachmentSupport<'brevo', BrevoMessageWithAttachments> = (msg, adapter) =>
+  toFields(msg, adapter, 'brevo', Infinity, 'attachment', ({ filename, content, contentId }, at) => {
     if (contentId) throw new MailValidationError('brevo cannot place a picture in the HTML', `${at}.contentId`)
     return { name: filename, content: base64(content) }
   })
 
-export const sendgridAttachments: AttachmentSupport<'sendgrid'> = (msg) =>
-  toFields(msg, 'sendgrid', 30, 'attachments', ({ filename, content, contentType = UNKNOWN_TYPE, contentId }, at) => {
+export const sendgridAttachments: AttachmentSupport<'sendgrid'> = (msg, adapter) =>
+  toFields(msg, adapter, 'sendgrid', 30, 'attachments', ({ filename, content, contentType = UNKNOWN_TYPE, contentId }, at) => {
     if (/[;,]/.test(filename)) refuse(`${at}.filename`)
     if (contentType.includes(';')) refuse(`${at}.contentType`)
     return {
@@ -147,5 +150,5 @@ export const sendgridAttachments: AttachmentSupport<'sendgrid'> = (msg) =>
   })
 
 /** For `@openprim/mail/capture` and `@openprim/mail/testing`: the record keeps each file as base64. */
-export const captureAttachments: AttachmentSupport<'capture'> = (msg) =>
-  toFields(msg, 'capture', Infinity, 'attachments', (file) => ({ ...file, content: base64(file.content) }))
+export const captureAttachments: AttachmentSupport<'capture'> = (msg, adapter) =>
+  toFields(msg, adapter, 'capture', Infinity, 'attachments', (file) => ({ ...file, content: base64(file.content) }))

@@ -137,7 +137,7 @@ describe.each(each.filter(([provider]) => provider !== 'brevo'))('pictures in th
       .toMatchObject({ name: 'MailValidationError', field: 'attachments[1].contentId', message: 'invalid attachments[1].contentId' })
   })
 
-  it.each([undefined, '', 'text/html', 'application/pdf', 'image/svg+xml', 'IMAGE/SVG+XML', 'image/svg'])('refuses %j as the type of a picture', (contentType) => {
+  it.each([undefined, '', 'text/html', 'application/pdf', 'image/svg+xml', 'IMAGE/SVG+XML', 'image/svg', 'image/x-svg+xml', 'image/vnd.svg+xml', 'image/svgz', 'image/other+xml'])('refuses %j as the type of a picture', (contentType) => {
     // Some providers show a picture without a type as blank. HTML and SVG could bring their own content into the app's email.
     expect(refusal(() => attachments(withFile({ contentId: 'logo', contentType })))).toMatchObject({ field: 'attachments[1].contentType' })
   })
@@ -233,6 +233,50 @@ describe('an adapter that was not given attachments', () => {
     const adapter = makeFakeMailAdapter()
     await createMail(adapter).send({ ...message(), attachments } as never)
     expect((await adapter.store.list()).items).toHaveLength(1)
+  })
+})
+
+describe('an adapter in plain JavaScript', () => {
+  const adapters = (attachments: unknown, fetchImpl: typeof fetch, client: unknown) => {
+    const option = { attachments } as never as object
+    return {
+      resend: makeResendAdapter({ apiKey: 'key', fetchImpl, ...option }),
+      ses: makeSesAdapter({ region: 'eu-west-1', client: client as never, ...option }),
+      postmark: makePostmarkAdapter({ serverToken: 'token', ...option }),
+      brevo: makeBrevoAdapter({ apiKey: 'key', fetchImpl, ...option }),
+      sendgrid: makeSendGridAdapter({ apiKey: 'key', fetchImpl, ...option }),
+      capture: makeCaptureAdapter({ store: makeInMemoryRecordStore(), ...option }),
+    } as Record<string, MailAdapter>
+  }
+  const parts = { ...everyProvider, capture: captureAttachments } as Record<string, unknown>
+  /** Runs with answers that every adapter takes for a success, and says how many requests were made. */
+  const during = async (run: (fetchImpl: typeof fetch, client: unknown) => Promise<void>) => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => new Response(JSON.stringify({ id: '1', messageId: '1', MessageID: '1', ErrorCode: 0 }),
+      { headers: { 'content-type': 'application/json', 'x-message-id': '1' } }))
+    const client = { send: vi.fn(async () => ({ MessageId: '1' })) }
+    vi.stubGlobal('fetch', fetchImpl)
+    try { await run(fetchImpl, client) } finally { vi.unstubAllGlobals() }
+    return fetchImpl.mock.calls.length + client.send.mock.calls.length
+  }
+
+  it.each(Object.keys(parts))('%s with attachments: null sends plain emails and refuses files', async (name) => {
+    const requests = await during(async (fetchImpl, client) => {
+      const mail = createMail(adapters(null, fetchImpl, client)[name]!)
+      await expect(mail.send({ ...message(), attachments: undefined } as MailMessage)).resolves.toMatchObject({ provider: name })
+      await expect(mail.send(message(pdf) as MailMessage)).rejects.toMatchObject({ name: 'MailValidationError', field: 'attachments' })
+    })
+    expect(requests).toBe(name === 'capture' ? 0 : 1)
+  })
+
+  it.each(Object.keys(parts))('%s refuses files with the attachments of another provider, which would arrive without them', async (name) => {
+    const requests = await during(async (fetchImpl, client) => {
+      for (const [other, part] of Object.entries(parts)) {
+        const sending = createMail(adapters(part, fetchImpl, client)[name]!).send(message(pdf) as MailMessage)
+        if (other === name) await expect(sending).resolves.toMatchObject({ provider: name })
+        else await expect(sending).rejects.toMatchObject({ name: 'MailValidationError', field: 'attachments', message: `these attachments are for ${other}` })
+      }
+    })
+    expect(requests).toBe(name === 'capture' ? 0 : 1)
   })
 })
 
