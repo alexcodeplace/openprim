@@ -13,7 +13,7 @@ export function makeCaptureAdapter<M extends MailMessage = PlainMailMessage>(opt
 }): MailAdapter<M> {
   return {
     async send(msg: M): Promise<MailResult> {
-      const files = (opts.attachments ?? refuseFiles)(msg)
+      const files = (opts.attachments ?? refuseFiles)(msg, 'capture')
       const stored = await opts.store.append({ ...msg, ...files } as CapturedMail)
       return { id: stored.id, provider: opts.provider ?? 'capture' }
     },

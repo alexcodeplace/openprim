@@ -22,13 +22,13 @@ function toList(value: string | string[]): string {
 
 export function makePostmarkAdapter<M extends MailMessage = PlainMailMessage>({
   serverToken,
-  attachments = refuseFiles,
+  attachments,
 }: PostmarkAdapterConfig<M>): MailAdapter<M> {
   const client = new ServerClient(serverToken)
 
   return {
     async send(msg: M): Promise<MailResult> {
-      const files = attachments(msg)
+      const files = (attachments ?? refuseFiles)(msg, 'postmark')
       try {
         // msg.idempotencyKey is intentionally NOT forwarded — Postmark has no
         // API-level idempotency (verified 2026-06-14). The dropped field is

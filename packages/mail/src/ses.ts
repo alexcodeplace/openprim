@@ -62,7 +62,7 @@ export function makeSesAdapter<M extends MailMessage = PlainMailMessage>({
   region,
   credentials,
   client,
-  attachments = refuseFiles,
+  attachments,
 }: SesAdapterConfig<M>): MailAdapter<M> {
   const ses =
     client ??
@@ -73,7 +73,7 @@ export function makeSesAdapter<M extends MailMessage = PlainMailMessage>({
 
   return {
     async send(msg: M): Promise<MailResult> {
-      const files = attachments(msg)
+      const files = (attachments ?? refuseFiles)(msg, 'ses')
       try {
         // msg.idempotencyKey is intentionally NOT forwarded — SESv2 SendEmail has
         // no idempotency/client-token in the API model (verified 2026-06-14). The

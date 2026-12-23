@@ -33,7 +33,7 @@ function parseFrom(from: string): { email: string; name?: string } {
 export function makeBrevoAdapter<M extends MailMessage = PlainMailMessage>({
   apiKey,
   fetchImpl = fetch,
-  attachments = refuseFiles,
+  attachments,
 }: BrevoAdapterConfig<M>): MailAdapter<M> {
   return {
     async send(msg: M): Promise<MailResult> {
@@ -47,7 +47,7 @@ export function makeBrevoAdapter<M extends MailMessage = PlainMailMessage>({
         htmlContent: msg.html,
         textContent: msg.text,
         headers: msg.headers,
-        ...attachments(msg),
+        ...(attachments ?? refuseFiles)(msg, 'brevo'),
       }
 
       let response: Response
