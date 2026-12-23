@@ -97,9 +97,10 @@ describe('dbIntents', () => {
 
   it('gives a charge to one caller, and tells the others where it stands', async () => {
     expect(await store.claimIntent('order-1', charge)).toBe('won')
-    expect(await store.claimIntent('order-1', charge)).toBe('pending')
+    expect(await store.claimIntent('order-1', charge)).toEqual({ status: 'pending', ...charge, providerRef: null })
     await store.recordProviderRef('order-1', 'pi_1')
-    expect(await store.claimIntent('order-1', charge)).toBe('pending')
+    await store.recordProviderRef('order-1', 'pi_2')
+    expect(await store.claimIntent('order-1', charge)).toEqual({ status: 'pending', ...charge, providerRef: 'pi_1' })
     await store.markIntentSettled('order-1')
     expect(await store.claimIntent('order-1', charge)).toEqual({ status: 'settled', ...charge, providerRef: 'pi_1' })
     expect(await db.select().from(chargeIntents)).toMatchObject([{ chargeKey: 'order-1', ...charge, status: 'settled', providerRef: 'pi_1' }])
@@ -149,7 +150,7 @@ describe('dbIntents', () => {
     await store.claimIntent('declined', charge)
     await store.markIntentFailed('declined')
     expect(await store.listUnsettledIntents(-1000)).toEqual([])
-    expect(await store.claimIntent('declined', charge)).toBe('pending')
+    expect(await store.claimIntent('declined', charge)).toMatchObject({ status: 'failed' })
     await store.markIntentSettled('declined') // the money came after all
     await store.markIntentFailed('declined')
     expect(await store.claimIntent('declined', charge)).toMatchObject({ status: 'settled' })

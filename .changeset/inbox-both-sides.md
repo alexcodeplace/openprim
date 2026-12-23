@@ -9,3 +9,5 @@ The inbox comes with its route and its client:
 - `httpInbox('/api/inbox')` from `@openprim/notifications-react` is the `client` for the bell and the list.
 
 `nextCursor` of a `NotificationClient` may now be `null` after the last page, as the server sends it. A client of your own works as before.
+
+`list` of the store takes only whole numbers in a cursor and throws `InvalidCursorError` for anything else.

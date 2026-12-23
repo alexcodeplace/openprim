@@ -12,8 +12,8 @@ describe.each(await bothDatabases())('a record in a language on %s', (_name, h) 
   const db = h.db as unknown as TransactionalDatabase<I18nContentSchema>
   const post = { entityType: 'post', entityId: 'p1' }
   const original = { title: 'Oak table', body: 'Solid wood.' }
-  const translate = async (field: 'title' | 'body', value: string, entityId = 'p1') =>
-    setTranslation(db, { entityType: 'post', entityId, fieldKey: field, locale: 'de', value, sourceHash: await hashSource(original[field]) })
+  const translate = async (field: 'title' | 'body', value: string, entityId = 'p1', source = original[field]) =>
+    setTranslation(db, { entityType: 'post', entityId, fieldKey: field, locale: 'de', value, sourceHash: await hashSource(source) })
 
   beforeAll(() => pushSchema(h.db))
   beforeEach(async () => {
@@ -49,6 +49,16 @@ describe.each(await bothDatabases())('a record in a language on %s', (_name, h) 
     expect((await inLocale(db, post, 'de', { title: original.title })).values).toEqual({ title: 'Eichentisch' })
   })
 
+  it('does not show a translation that was finished after the original changed', async () => {
+    const changed = { title: 'Oak dining table' }
+    await sourceChanged(db, post, changed)
+    await translate('title', 'Eichentisch') // made from the text before
+    expect(await inLocale(db, post, 'de', changed)).toEqual({ values: changed, original: { title: 'outdated' }, translated: false })
+
+    await setTranslation(db, { ...post, fieldKey: 'title', locale: 'de', value: 'Esstisch', sourceHash: await hashSource(original.title), manualOverride: true })
+    expect((await inLocale(db, post, 'de', changed)).values).toEqual({ title: 'Esstisch' })
+  })
+
   it('shows the original as it is in its own language, and for an empty text', async () => {
     const shown = { values: original, original: {}, translated: true }
     expect(await inLocale(db, post, 'en', original)).toEqual(shown)
@@ -57,7 +67,7 @@ describe.each(await bothDatabases())('a record in a language on %s', (_name, h) 
   })
 
   it('reads a list at once', async () => {
-    await translate('title', 'Stuhl', 'p2')
+    await translate('title', 'Stuhl', 'p2', 'Chair')
     const list = await listInLocale(db, 'post', 'de', new Map([['p1', { title: 'Oak table' }], ['p2', { title: 'Chair' }]]))
     expect([...list]).toEqual([
       ['p1', { values: { title: 'Oak table' }, original: { title: 'missing' }, translated: false }],
@@ -68,7 +78,7 @@ describe.each(await bothDatabases())('a record in a language on %s', (_name, h) 
 
   it('forgets a record that is deleted', async () => {
     await translate('title', 'Eichentisch')
-    await translate('title', 'Stuhl', 'p2')
+    await translate('title', 'Stuhl', 'p2', 'Chair')
     await removeTranslations(db, post)
     expect((await inLocale(db, post, 'de', original)).original).toEqual({ title: 'missing', body: 'missing' })
     expect((await inLocale(db, { ...post, entityId: 'p2' }, 'de', { title: 'Chair' })).values).toEqual({ title: 'Stuhl' })

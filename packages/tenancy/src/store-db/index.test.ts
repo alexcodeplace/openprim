@@ -135,6 +135,36 @@ describe('a member', () => {
     for (const letIn of [teams.approveMember, teams.unfreezeMember]) await expect(letIn(team.id, 'nobody')).rejects.toBeInstanceOf(NotAMemberError)
   })
 
+  it('gets back what they were when they are unfrozen, so an invited one still waits for an approval', async () => {
+    const { id } = await acme()
+    await teams.addMember({ tenantId: id, userId: 'bob', roleKey: 'viewer', status: 'pending_approval' })
+    await teams.freezeMember(id, 'bob')
+    expect(await teams.freezeMember(id, 'bob')).toEqual({ tenantId: id, userId: 'bob', roleKey: 'viewer', status: 'frozen' }) // a second click
+    await teams.setMemberRole(id, 'bob', 'owner')
+    expect(await teams.unfreezeMember(id, 'bob')).toEqual({ tenantId: id, userId: 'bob', roleKey: 'owner', status: 'pending_approval' })
+    expect(await teams.resolveCapabilities('bob', id)).toEqual([])
+    expect(await teams.approveMember(id, 'bob')).toMatchObject({ status: 'active' })
+
+    await teams.freezeMember(id, 'bob')
+    expect(await teams.unfreezeMember(id, 'bob')).toMatchObject({ status: 'active' })
+    // Out and invited again: what was before is forgotten.
+    await teams.freezeMember(id, 'bob')
+    await teams.removeMember(id, 'bob')
+    await teams.addMember({ tenantId: id, userId: 'bob', roleKey: 'viewer', status: 'pending_approval' })
+    await teams.freezeMember(id, 'bob')
+    expect(await teams.unfreezeMember(id, 'bob')).toMatchObject({ status: 'pending_approval' })
+    expect(await teams.listMembers(id)).toEqual([
+      { tenantId: id, userId: 'ann', roleKey: 'owner', status: 'active' }, { tenantId: id, userId: 'bob', roleKey: 'viewer', status: 'pending_approval' },
+    ])
+  })
+
+  it('becomes active when they were added as frozen, because nothing was before', async () => {
+    const { id } = await acme()
+    await teams.addMember({ tenantId: id, userId: 'bob', roleKey: 'viewer', status: 'frozen' })
+    await teams.freezeMember(id, 'bob')
+    expect(await teams.unfreezeMember(id, 'bob')).toMatchObject({ status: 'active' })
+  })
+
   it('needs a team that exists', async () => {
     const nowhere = teams.addMember({ tenantId: 'nowhere', userId: 'bob', roleKey: 'viewer', status: 'active' })
     await expect(nowhere).rejects.toBeInstanceOf(TenantNotFoundError)

@@ -32,10 +32,10 @@ const tree = await getMenuTree(db, 'main') // { menu, items: [{ label: 'Shop', c
 await saveMenu(db, editor, {
   key: 'main',
   items: [{ label: 'Shop', target: { kind: 'url', url: '/shop' } }, { label: 'Contact', target: { kind: 'url', url: '/contact' } }],
-}, { version: tree?.version })
+}, { version: tree?.version ?? null })
 ```
 
-`saveMenu` writes the list as it is: what is not in it is removed. With `version` it refuses to overwrite a menu that somebody else changed since you read it. The function you give `menuLinks` gets the ids of your records and returns their addresses. Leave out the records that a visitor may not see, and their links are left out too.
+`saveMenu` writes the list as it is: what is not in it is removed. Give an entry the `id` of an item to keep that item. With `version` it refuses to overwrite a menu that somebody else changed since you read it, and with `null` one that somebody else created. The function you give `menuLinks` gets the ids of your records and returns their addresses. Leave out the records that a visitor may not see, and their links are left out too.
 
 The example runs on PGlite, a Postgres that lives inside your process. In production, use another client from `@openprim/db`: a Postgres one, or `createD1Client` for Cloudflare D1. For D1 migration files, `menusD1Sql()` gives the statements.
 

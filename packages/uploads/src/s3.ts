@@ -42,7 +42,7 @@ const META = 'x-amz-meta-'
 function originOf(endpoint: string): string {
   let url: URL | undefined
   try { url = new URL(endpoint) } catch { /* the error below says what is needed */ }
-  const near = url !== undefined && (url.hostname === '127.0.0.1' || !url.hostname.includes('.'))
+  const near = url !== undefined && (url.hostname === '127.0.0.1' || url.hostname === '[::1]' || !/[.:]/.test(url.hostname))
   if (!url || !(url.protocol === 'https:' || (url.protocol === 'http:' && near)) || url.pathname !== '/' || url.search || url.hash || url.username || url.password) {
     throw new TypeError(
       'endpoint has to be an https address without a path, such as https://s3.eu-central-1.amazonaws.com. '

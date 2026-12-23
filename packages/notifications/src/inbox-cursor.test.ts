@@ -10,6 +10,11 @@ describe('inbox-cursor', () => {
     expect(() => decodeCursor('@@@not-base64@@@')).toThrow(InvalidCursorError)
     expect(() => decodeCursor(encodeCursor({ createdAtMs: 1, seq: 2 }).slice(0, 3))).toThrow(InvalidCursorError)
   })
+  it('takes whole numbers only', () => {
+    for (const key of [{ createdAtMs: 1.5, seq: 1 }, { createdAtMs: 1, seq: 0.5 }, { createdAtMs: 1e308, seq: 1 }]) {
+      expect(() => decodeCursor(encodeCursor(key))).toThrow(InvalidCursorError)
+    }
+  })
   it('clampLimit: undefined/≤0/non-finite → default; huge → max; never throws', () => {
     expect(clampLimit(undefined)).toBe(20)
     expect(clampLimit(0)).toBe(20)

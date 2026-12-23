@@ -2,10 +2,13 @@ import type { MailMessage } from '@openprim/mail'
 import type { TransactionalDatabase } from '@openprim/db'
 import { createPgliteClient } from '@openprim/db/pglite'
 import { createD1Client, type PortableQuerier } from '@openprim/db/sqlite/d1'
+import { hashToken } from '@openprim/util/tokens'
 import { startD1 } from '@tooling/vitest-config/d1'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createOtpEmail, OtpAttemptsExceededError, OtpExpiredError } from '../otp-email.js'
+import { createOtpEmail, OtpAttemptsExceededError, OtpExpiredError, type OtpStore } from '../otp-email.js'
 import { dbOtpStore, otpCodes, otpSchema, pushSchema, type OtpSchema } from './db.js'
+
+const SECRET = 'fixture-only secret with 32 characters'
 
 async function postgres() {
   const db = createPgliteClient({ schema: otpSchema })
@@ -29,11 +32,11 @@ describe.each([['PostgreSQL', postgres], ['D1', d1]] as const)('codes by email, 
   afterEach(() => { vi.useRealTimers() })
   afterAll(() => stop())
 
-  function setup() {
+  function setup(store: OtpStore = dbOtpStore(db, { secret: SECRET })) {
     const sent: MailMessage[] = []
     const otp = createOtpEmail({
       mail: { async send(message) { sent.push(message); return { id: '1', provider: 'fake' } } },
-      store: dbOtpStore(db), from: 'noreply@example.com', maxAttempts: 3,
+      store, from: 'noreply@example.com', maxAttempts: 3,
     })
     const issue = async (email: string) => {
       await otp.issueAndSend(email, { subject: 'Your code', text: '{{code}}' })
@@ -50,6 +53,29 @@ describe.each([['PostgreSQL', postgres], ['D1', d1]] as const)('codes by email, 
     expect(JSON.stringify(await rows())).not.toContain(code)
     const both = await Promise.all([otp.verify('ann@example.com', code), otp.verify('ann@example.com', code)])
     expect(both.sort()).toEqual([false, true])
+    expect(await rows()).toEqual([])
+  })
+
+  it('keeps a hash that needs the secret, and that is another one for every address', async () => {
+    const { otp, issue } = setup()
+    const code = await issue('ann@example.com')
+    const [row] = await rows()
+    expect(row!.codeHash).toMatch(/^hmac:[\w-]{43}$/)
+    expect(row!.codeHash).not.toContain(await hashToken(code))
+
+    const store = dbOtpStore(db, { secret: SECRET })
+    expect(await store.hashOtp('ann@example.com', code)).toBe(row!.codeHash)
+    expect(await store.hashOtp('bob@example.com', code)).not.toBe(row!.codeHash)
+    const other = dbOtpStore(db, { secret: 'another fixture-only secret of 32 characters' })
+    expect(await other.hashOtp('ann@example.com', code)).not.toBe(row!.codeHash)
+    expect(await setup(other).otp.verify('ann@example.com', code)).toBe(false)
+    expect(await otp.verify('ann@example.com', code)).toBe(true)
+  })
+
+  it('takes no code without the secret', async () => {
+    for (const secret of ['', 'short', undefined as unknown as string]) expect(() => dbOtpStore(db, { secret })).toThrow(/32 characters/)
+    const { hashOtp: _hashOtp, ...wrapped } = dbOtpStore(db, { secret: SECRET })
+    await expect(setup(wrapped).issue('ann@example.com')).rejects.toThrow('hashOtp')
     expect(await rows()).toEqual([])
   })
 

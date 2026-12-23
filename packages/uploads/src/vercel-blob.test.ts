@@ -45,7 +45,9 @@ describe('vercelBlob', () => {
       token: 'secret', access: 'private', addRandomSuffix: false, allowOverwrite: true, contentType: 'image/png', cacheControlMaxAge: 3600,
     })
     await vercelBlob(sdk).get('a.png')
-    expect(sdk.get).toHaveBeenCalledWith('a.png', { access: 'private', useCache: false })
+    expect(sdk.get).toHaveBeenCalledWith('a.png', { access: 'private', useCache: false, headers: { 'accept-encoding': 'identity' } })
+    await vercelBlob(sdk).put('b.png', new Uint8Array(1), { cacheControl: 'max-age=0' })
+    expect(sdk.put.mock.lastCall![2].cacheControlMaxAge).toBe(60)
   })
 
   it('passes a stream on without reading it into memory, and counts it', async () => {
@@ -58,8 +60,16 @@ describe('vercelBlob', () => {
     const sdk = fakeSdk()
     const store = vercelBlob(sdk)
     await expect(store.put('a', new Uint8Array(1), { customMetadata: { owner: 'ann' } })).rejects.toMatchObject({ code: 'backend' })
-    for (const key of ['', '../a', 'a/./b']) await expect(store.put(key, new Uint8Array(1))).rejects.toMatchObject({ code: 'invalid_key' })
-    expect(sdk.put).not.toHaveBeenCalled()
+    for (const key of ['', '../a', 'a/./b', 'a/%2e%2e/b', 'a%20b', '100%', 'a?b', 'a#b', 'a\\b', 'a\tb', 'a ', '/a', 'a//b', 'https://example.com/a', '\ud800']) {
+      for (const call of [() => store.put(key, new Uint8Array(1)), () => store.get(key), () => store.head(key), () => store.delete(key)]) {
+        await expect(call(), JSON.stringify(key)).rejects.toMatchObject({ code: 'invalid_key' })
+      }
+    }
+    for (const call of [sdk.put, sdk.get, sdk.head, sdk.del]) expect(call).not.toHaveBeenCalled()
+    for (const key of ['a b+c.png', "it's (1)!*.png", 'ä/ß/\u{1f600}.png']) {
+      await store.put(key, new Uint8Array(1))
+      expect(await store.get(key)).toMatchObject({ key, size: 1 })
+    }
     sdk.head.mockRejectedValueOnce(new Error('This store has been suspended'))
     await expect(store.head('a')).rejects.toMatchObject({ code: 'backend', message: expect.stringContaining('suspended') })
   })

@@ -16,6 +16,8 @@ Pass any PostgreSQL client of `@openprim/db`, a transaction of one, or a D1 clie
 
 To limit reads and changes to some comments, for example those of one tenant, pass `{ scope }` as the last argument: a trusted Drizzle SQL condition over the comments table. `post` applies it to the parent comment, so check the target of a new comment yourself.
 
+When you delete a record, `removeTarget(db, target, moderator)` deletes its comments. `list` and `listForModeration` also give the `total` with `{ withTotal: true }`.
+
 ## Scoped aggregate reads
 
 `countCommentsByTargets(db, targets, actor, { scope })` reads up to 100 exact target pairs in one query. Look up each result with `commentAggregateKey(target)`. Missing and scope-denied targets both return zero counts. Published comments count for every actor, and pending comments count for moderators.
