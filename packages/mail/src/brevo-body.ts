@@ -1,28 +1,21 @@
+import { parseAddress, parseAddresses } from './address.js'
 import type { MailMessage } from './index.js'
 
-function toRecipients(value: string | string[]): { email: string }[] {
-  const list = Array.isArray(value) ? value : [value]
-  return list.map((email) => ({ email }))
-}
-
-function parseFrom(from: string): { email: string; name?: string } {
-  const angle = from.match(/^(.+?)\s*<([^>]+)>$/)
-  if (angle) {
-    return { name: angle[1]!.trim(), email: angle[2]!.trim() }
-  }
-  return { email: from.trim() }
-}
-
-export function toBrevoBody(msg: MailMessage) {
+/** `key` is what `brevoKey` made of the idempotencyKey. */
+export function toBrevoBody(msg: MailMessage, key: string | undefined) {
+  const tags = Object.entries(msg.tags ?? {}).map(([name, value]) => `${name}:${value}`)
   return {
-    sender: parseFrom(msg.from),
-    to: toRecipients(msg.to),
-    cc: msg.cc ? toRecipients(msg.cc) : undefined,
-    bcc: msg.bcc ? toRecipients(msg.bcc) : undefined,
-    replyTo: msg.replyTo ? { email: msg.replyTo } : undefined,
+    sender: parseAddress(msg.from),
+    to: parseAddresses(msg.to),
+    cc: msg.cc ? parseAddresses(msg.cc) : undefined,
+    bcc: msg.bcc ? parseAddresses(msg.bcc) : undefined,
+    replyTo: msg.replyTo ? parseAddress(msg.replyTo) : undefined,
     subject: msg.subject,
     htmlContent: msg.html,
     textContent: msg.text,
-    headers: msg.headers,
+    // Brevo reads the key from here, and not from the headers of the request:
+    // https://developers.brevo.com/docs/heterogenous-versions-batch-emails
+    headers: key ? { ...msg.headers, idempotencyKey: key } : msg.headers,
+    tags: tags.length > 0 ? tags : undefined,
   }
 }

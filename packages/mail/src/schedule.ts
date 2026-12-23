@@ -2,6 +2,7 @@ import { makeResendAdapter, type ResendAdapterConfig } from './resend.js'
 import { makeSendGridAdapter, type SendGridAdapterConfig } from './sendgrid.js'
 import type { BrevoAdapterConfig } from './brevo.js'
 import { toBrevoBody } from './brevo-body.js'
+import { brevoKey } from './brevo-key.js'
 import { refuseFiles } from './files.js'
 import {
   MailProviderError,
@@ -26,7 +27,6 @@ export type MailScheduler<M extends MailMessage = PlainMailMessage> = {
 }
 
 const DAY_MS = 86_400_000
-const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 
 type Fields = Record<string, unknown> | undefined
 
@@ -67,8 +67,7 @@ export function makeResendScheduler<M extends MailMessage = PlainMailMessage>(
 }
 
 /**
- * Up to 72 hours ahead. Brevo wants a UUID as idempotencyKey, version 4. It is the cancelId too, so a second try gives the
- * same one back.
+ * Up to 72 hours ahead. The cancelId is the idempotencyKey as Brevo gets it, so a second try gives the same one back.
  */
 export function makeBrevoScheduler<M extends MailMessage = PlainMailMessage>(
   { apiKey, fetchImpl, attachments }: BrevoAdapterConfig<M>,
@@ -77,11 +76,9 @@ export function makeBrevoScheduler<M extends MailMessage = PlainMailMessage>(
   const url = 'https://api.brevo.com/v3/smtp/email'
   const headers = { 'api-key': apiKey }
   return makeScheduler({ provider: 'brevo', days: 3, attachments }, async (msg, at, files) => {
-    const { idempotencyKey } = msg
-    if (idempotencyKey !== undefined && !UUID_V4.test(idempotencyKey)) throw new MailValidationError('brevo takes a version 4 UUID as idempotencyKey', 'idempotencyKey')
-    const batchId = idempotencyKey ?? crypto.randomUUID()
-    const body = { ...toBrevoBody(msg), ...files, scheduledAt: at.toISOString(), batchId }
-    if (idempotencyKey !== undefined) body.headers = { ...body.headers, idempotencyKey }
+    const key = msg.idempotencyKey && await brevoKey(msg.idempotencyKey)
+    const batchId = key || crypto.randomUUID()
+    const body = { ...toBrevoBody(msg, key), ...files, scheduledAt: at.toISOString(), batchId }
     const answer = await request('brevo', url, { method: 'POST', headers, body }, fetchImpl) as { messageId?: unknown } | null | undefined
     // The email is scheduled by now, and Brevo says that its answer may come without a message ID.
     return { id: typeof answer?.messageId === 'string' ? answer.messageId : batchId, provider: 'brevo', cancelId: batchId }
