@@ -34,6 +34,7 @@ export type CreateTenantInput = {
 }
 
 export type TenancyStore = {
+  /** Saves the team together with its owner as an active member. Nobody can use a team without members. */
   createTenant(input: CreateTenantInput): Promise<Tenant>
   getTenant(tenantId: string): Promise<Tenant | null>
   getTenantBySlug(slug: string): Promise<Tenant | null>
@@ -207,7 +208,11 @@ function randomId(): string {
   return crypto.randomUUID()
 }
 
-export function createMemoryTenancyStore(): TenancyStore {
+/**
+ * Keeps teams and members in memory, for tests. Whoever creates a team is its first member, with `ownerRole`, which has to be a
+ * role that your roles know.
+ */
+export function createMemoryTenancyStore({ ownerRole = 'owner' }: { ownerRole?: string } = {}): TenancyStore {
   const tenants = new Map<string, Tenant>()
   const bySlug = new Map<string, string>()
   const memberships = new Map<string, Membership>()
@@ -216,6 +221,8 @@ export function createMemoryTenancyStore(): TenancyStore {
 
   return {
     async createTenant(input) {
+      // The owner becomes a member with rights, so a visitor without a user ID must never be the same person.
+      if (!input.ownerId?.trim()) throw new TypeError('ownerId must not be empty')
       const tenant: Tenant = {
         id: randomId(),
         slug: input.slug,
@@ -226,6 +233,9 @@ export function createMemoryTenancyStore(): TenancyStore {
       }
       tenants.set(tenant.id, tenant)
       bySlug.set(tenant.slug, tenant.id)
+      memberships.set(memberKey(tenant.id, tenant.ownerId), {
+        tenantId: tenant.id, userId: tenant.ownerId, roleKey: ownerRole, status: 'active',
+      })
       return tenant
     },
     async getTenant(tenantId) {

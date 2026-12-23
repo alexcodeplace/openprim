@@ -17,12 +17,13 @@ Cloudflare Workers' fetch accepts only `redirect: 'follow'` or `'manual'`. `redi
 
 ## Errors
 
-`OutboundFetchError` has `name: 'OutboundFetchError'`, `code`, `retryable`, `status` (redirects only) and, for transport failures, the transport's own error as the non-enumerable `cause`. Its message is fixed per code and carries no URL, header, body or cause text. `isOutboundFetchError` is a structural guard, so a copy bundled into another package is recognized.
+`OutboundFetchError` has `name: 'OutboundFetchError'`, `code`, `retryable`, `status` (redirects only) and, for transport failures, the transport's own error as the non-enumerable `cause`. `invalid_request` has no cause, because the runtime's error quotes the address or the header. Its message is fixed per code and carries no URL, header, body or cause text. `isOutboundFetchError` is a structural guard, so a copy bundled into another package is recognized.
 
 | Condition | code | retryable |
 | --- | --- | --- |
 | A redirect answer | `redirect` | no |
-| The transport rejected (connection, DNS, a request the runtime refuses to send) | `network` | yes |
+| The transport rejected (connection, DNS) | `network` | yes |
+| The transport rejected an address that is not absolute or has a user or password in it, or a header it refuses | `invalid_request` | no |
 | `timeoutMs` passed before the answer | `deadline` | yes |
 | The caller's signal aborted, before or during the request | `canceled` | no |
 | A body over its bound | `too_large` | no |

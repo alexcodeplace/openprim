@@ -8,16 +8,20 @@
  * the request's credentials (API keys, bearer tokens) never reach a redirect target.
  */
 
-/** Why an outbound request failed before a usable answer: a redirect, the network, the deadline, the caller, or a body over the cap. */
-export type OutboundFetchErrorCode = 'redirect' | 'network' | 'deadline' | 'canceled' | 'too_large'
+/**
+ * Why an outbound request failed before a usable answer: a redirect, the network, the deadline, the caller, a body over the cap,
+ * or a request that can not be sent at all because of its address or a header.
+ */
+export type OutboundFetchErrorCode = 'redirect' | 'network' | 'deadline' | 'canceled' | 'too_large' | 'invalid_request'
 
 /** The default cap of a bounded body read: 16 MiB. */
 export const OUTBOUND_MAX_BYTES = 16 * 1024 * 1024
 
 /**
  * A typed outbound failure. Its message is fixed per code and never carries the URL, headers, body or the cause's text.
- * `retryable` is true for network failures and the deadline, false for a redirect, a cancellation or an oversized body.
+ * `retryable` is true for network failures and the deadline, and false for the others.
  * `status` is the redirect answer's status (0 for an opaque redirect); `cause` is the transport's own error, when there was one.
+ * `invalid_request` never has a cause, because the runtime's error quotes the address or the header, and so a key in them.
  */
 export class OutboundFetchError extends Error {
   override readonly name = 'OutboundFetchError'
@@ -39,6 +43,7 @@ const MESSAGES: Readonly<Record<OutboundFetchErrorCode, string>> = {
   deadline: 'outbound request deadline exceeded',
   canceled: 'outbound request canceled',
   too_large: 'outbound response exceeds its size limit',
+  invalid_request: 'outbound request is invalid',
 }
 
 const CODES = new Set<unknown>(Object.keys(MESSAGES))
@@ -104,8 +109,8 @@ function cancelBody(response: Response): void {
 /**
  * Sends one request with `redirect: 'manual'`; resolves the response when it is not a redirect (any other status, the
  * caller judges it). Rejects with OutboundFetchError: `redirect` for a 3xx or opaque redirect (body cancelled, Location not
- * followed), `deadline` when `timeoutMs` passed, `canceled` when the caller's signal aborted, `network` for any other
- * transport failure. The init's own `redirect` and `signal` are never used.
+ * followed), `deadline` when `timeoutMs` passed, `canceled` when the caller's signal aborted, `invalid_request` when the
+ * address or a header can not be sent, `network` for any other transport failure. The init's own `redirect` and `signal` are never used.
  */
 export async function outboundFetch(input: string | URL | Request, init: OutboundRequestInit = {}, options: OutboundFetchOptions = {}): Promise<Response> {
   const transport = options.fetch ?? globalThis.fetch
@@ -139,6 +144,8 @@ export async function outboundFetch(input: string | URL | Request, init: Outboun
     if (isOutboundFetchError(error)) throw error
     if (caller?.aborted) throw new OutboundFetchError('canceled', { cause: error })
     if (deadline?.signal.aborted) throw new OutboundFetchError('deadline', { cause: error })
+    // The runtime refuses an address or a header here as it does in fetch. The body of a given Request may be used up by now.
+    try { new Request((input as Request).url ?? input, { headers: rest.headers }) } catch { throw new OutboundFetchError('invalid_request') }
     throw new OutboundFetchError('network', { cause: error })
   } finally {
     clearTimeout(timer)
@@ -207,6 +214,10 @@ export async function readBoundedBytes(response: Response, options: BoundedReadO
       }
       chunks.push(value)
     }
+  } catch (error) {
+    // The same signal can also end the response itself, and then the stream's own error arrives first.
+    if (signal?.aborted && !isOutboundFetchError(error)) throw new OutboundFetchError('canceled', { cause: error })
+    throw error
   } finally {
     clearTimeout(timer)
     if (onAbort) signal?.removeEventListener('abort', onAbort)

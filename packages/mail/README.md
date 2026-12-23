@@ -35,6 +35,12 @@ Moving to another one means changing the adapter. Your `mail.send()` calls stay 
 | Brevo | `makeBrevoAdapter({ apiKey })` from `@openprim/mail/brevo` | |
 | SendGrid | `makeSendGridAdapter({ apiKey })` from `@openprim/mail/sendgrid` | |
 
+## Names
+
+Put a name in front of the address, as in `Ada Lovelace <ada@example.com>`, and write it the way people should read it. Postmark wants quotes around a name with punctuation, and Amazon SES wants letters outside ASCII encoded. The adapters do both.
+
+A `<` in a name is refused. So is an `@` together with a comma, a semicolon, a backslash, or a quote or parenthesis that is never closed.
+
 ## Headers and tags
 
 ```ts

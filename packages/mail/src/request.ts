@@ -31,7 +31,8 @@ export async function request(
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     }, { fetch: fetchImpl, timeoutMs: BUDGET_MS })
   } catch (error) {
-    if (isOutboundFetchError(error) && error.code === 'redirect') {
+    // Neither a redirect nor a request that can not be sent ends differently the next time.
+    if (isOutboundFetchError(error) && !error.retryable) {
       throw new MailProviderError(`${provider} request failed`, provider, false, { status: error.status })
     }
     throw new MailProviderError(`${provider} request unavailable`, provider, true, error)

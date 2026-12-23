@@ -13,6 +13,7 @@ import {
   type MailResult,
   type PlainMailMessage,
 } from './index.js'
+import { encoded } from './names.js'
 import { pairs } from './pairs.js'
 
 export type SesAdapterConfig<M extends MailMessage = PlainMailMessage> = {
@@ -27,9 +28,10 @@ export type SesAdapterConfig<M extends MailMessage = PlainMailMessage> = {
   attachments?: AttachmentSupport<'ses', M>
 }
 
+/** SES wants a name with other letters than ASCII in encoded words: https://docs.aws.amazon.com/ses/latest/APIReference/API_SendEmail.html */
 function toList(value: string | string[] | undefined): string[] | undefined {
   if (value === undefined) return undefined
-  return Array.isArray(value) ? value : [value]
+  return (Array.isArray(value) ? value : [value]).map(encoded)
 }
 
 /** SES sets these itself: https://docs.aws.amazon.com/ses/latest/dg/header-fields.html */
@@ -61,13 +63,13 @@ function toCommandInput(msg: MailMessage, files: Record<string, unknown> | undef
   }
 
   return {
-    FromEmailAddress: msg.from,
+    FromEmailAddress: encoded(msg.from),
     Destination: {
       ToAddresses: toList(msg.to),
       CcAddresses: toList(msg.cc),
       BccAddresses: toList(msg.bcc),
     },
-    ReplyToAddresses: msg.replyTo ? [msg.replyTo] : undefined,
+    ReplyToAddresses: msg.replyTo ? [encoded(msg.replyTo)] : undefined,
     Content: { Simple: { ...body, ...files } },
     EmailTags: msg.tags
       ? pairs(msg.tags).map(([Name, Value]) => ({ Name, Value }))

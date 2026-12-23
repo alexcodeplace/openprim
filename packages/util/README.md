@@ -30,6 +30,9 @@ call's budget). Deadlines take any positive finite number of milliseconds, round
 against a transport or body source that ignores cancellation. The
 leaf is tested under Node and inside workerd (`vitest.cloudflare.config.ts`).
 
+`outboundFetch` does not check where an address leads. Private and internal addresses are requested like any other, so use it for
+addresses that you chose, and not for one that a stranger typed in.
+
 ## Shared lifetime of a response
 
 `@openprim/util/http-cache-headers` writes cache headers with `cacheHeaders`, and `sharedMaxAge(headers)` reads them back: the
