@@ -208,7 +208,10 @@ function install(name) {
   }
 }
 
-/** What the tables look like in an empty database after our installer, and in another one after the migration of Drizzle Kit. */
+/**
+ * What the tables look like in an empty database after our installer, and in another one after the migration of Drizzle Kit. Our
+ * installer changes nothing in the second one.
+ */
 function compareTables(name, installer, alike = [], from = name) {
   link('@electric-sql/pglite', packageDir(name))
   const id = from.replaceAll('/', '-')
@@ -234,10 +237,13 @@ function compareTables(name, installer, alike = [], from = name) {
       SELECT conrelid::regclass || ' ' || pg_get_constraintdef(oid) FROM pg_constraint
       WHERE connamespace = 'public'::regnamespace AND contype IN ('c', 'f')
       ORDER BY line\`)).rows.map(({ line }) => line)
-    console.log(JSON.stringify([await tables(ours), await tables(kits)]))
+    const made = await tables(kits)
+    await ${installer}(kits)
+    console.log(JSON.stringify([await tables(ours), made, await tables(kits)]))
     process.exit()`)
-  const [ours, kits] = JSON.parse(run(process.execPath, [`${id}-tables.mjs`], scratch).stdout)
-    .map((lines) => lines.filter((line) => !alike.some((each) => line.startsWith(`${each} `) || line.includes(` ${each} ON `))))
+  const [made, kitsMade, after] = JSON.parse(run(process.execPath, [`${id}-tables.mjs`], scratch).stdout)
+  assert.deepEqual(after, kitsMade, `SMOKE DRIZZLE KIT FAIL: ${installer} of ${SCOPE}${from} changes tables that Drizzle Kit made`)
+  const [ours, kits] = [made, kitsMade].map((lines) => lines.filter((line) => !alike.some((each) => line.startsWith(`${each} `) || line.includes(` ${each} ON `))))
   assert.deepEqual(kits, ours, `SMOKE DRIZZLE KIT FAIL: ${SCOPE}${from} makes other tables with Drizzle Kit than with ${installer}`)
 }
 

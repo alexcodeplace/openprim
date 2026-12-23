@@ -1,10 +1,11 @@
 import { startD1 } from '@tooling/vitest-config/d1'
+import { eq } from 'drizzle-orm'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import type { Querier } from '@openprim/db'
 import { createPgliteClient } from '../../db/src/postgres/pglite.js'
 import { createD1Client } from '../../db/src/sqlite/d1.js'
 import { formSubmissions, formsSchema, type FormsDb, type FormsSchema } from './schema.js'
-import { createDbSubmissionStore, pushSchema, recordSubmission, type SubmissionStore } from './store.js'
+import { createDbSubmissionStore, forgetSenders, pushSchema, recordSubmission, type SubmissionStore } from './store.js'
 import { issueRenderToken } from './antispam.js'
 import type { FormDef } from './types.js'
 
@@ -63,6 +64,39 @@ describe.each([['PostgreSQL', postgres], ['D1', d1]] as const)('submissions on %
       expect(clean.items).toHaveLength(1)
       const withSpam = await store.list('contact', { includeSpam: true })
       expect(withSpam.items).toHaveLength(2)
+    })
+
+    it('saves a message once when it comes twice with one id', async () => {
+      const id = crypto.randomUUID(), message = { formId: 'contact', data: { text: 'hi', tags: ['a', 'b'] }, id }
+      const [first, second] = await Promise.all([store.record(message), store.record({ ...message, data: { tags: ['a', 'b'], text: 'hi' } })])
+      expect([first.id, second.id]).toEqual([id, id])
+      expect([first.repeated, second.repeated].filter(Boolean)).toHaveLength(1)
+      expect((await store.list('contact')).items).toHaveLength(1)
+
+      const changed = await store.record({ ...message, data: { text: 'hi again' } })
+      expect(changed.id).not.toBe(id)
+      expect((await store.record({ ...message, formId: 'survey' })).formId).toBe('survey')
+      expect((await store.get('contact', id))?.data.text).toBe('hi')
+    })
+
+    it('saves a message again that was taken for spam at first', async () => {
+      const message = { formId: 'contact', data: { text: 'hi' }, id: crypto.randomUUID() }
+      await store.record({ ...message, spam: true })
+      expect(await store.record({ ...message, spam: true })).toMatchObject({ repeated: true })
+      expect((await store.record(message)).repeated).toBeUndefined()
+      expect((await store.list('contact')).items).toHaveLength(1)
+    })
+
+    it('forgets who sent an old message, and keeps the message', async () => {
+      const meta = { ip: '203.0.113.7', userAgent: 'Browser', ref: 'https://example.com/contact' }
+      const { id } = await store.record({ formId: 'contact', data: { text: 'old' }, meta })
+      const recent = await store.record({ formId: 'contact', data: { text: 'new' }, meta })
+      await db.update(formSubmissions).set({ createdAt: new Date(Date.now() - 31 * 86_400_000) }).where(eq(formSubmissions.id, id))
+      await forgetSenders(db, { olderThanDays: 30 })
+      expect(await store.get('contact', id)).toMatchObject({ data: { text: 'old' }, meta: { ref: 'https://example.com/contact' } })
+      expect((await store.get('contact', id))?.meta).not.toHaveProperty('ip')
+      expect((await store.get('contact', recent.id))?.meta).toEqual(meta)
+      await expect(forgetSenders(db, { olderThanDays: Number.NaN })).rejects.toBeInstanceOf(RangeError)
     })
 
     it('delete is scoped by formId', async () => {

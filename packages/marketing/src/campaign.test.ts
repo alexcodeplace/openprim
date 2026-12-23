@@ -44,8 +44,8 @@ const retry = async <T>(attempt: () => Promise<T>): Promise<T> => {
     try { return await attempt() } catch (error) { if (!(error as { retryable?: boolean }).retryable || tries === 3) throw error }
   }
 }
-function campaignFor(adapter: MailAdapter, { withRetry = false, recipients = people, id = 'spring' } = {}) {
-  const store = { getCampaign: async () => campaign, getListRecipients: async () => recipients } as unknown as SelfManagedStore
+function campaignFor(adapter: MailAdapter, { withRetry = false, recipients = people, id = 'spring', change = {} } = {}) {
+  const store = { getCampaign: async () => ({ ...campaign, ...change }), getListRecipients: async () => recipients } as unknown as SelfManagedStore
   for (const name of ['createSegment', 'listSegments', 'scheduleCampaign', 'recordOpen', 'recordClick'] as const) store[name] = (async () => undefined) as never
   const marketing = makeSelfManagedAdapter({ from: 'news@example.com', mail: createMail(adapter, withRetry ? { retry } : undefined), store, complianceStore: createMemoryComplianceStore() })
   return (opts: Partial<SendCampaignOpts> = {}) => marketing.sendCampaign(id, { legal, trackingBaseUrl: 'https://example.com/t', ...opts })
@@ -110,13 +110,22 @@ describe('one email per person', () => {
     expect(refused).toEqual([expect.objectContaining({ email: 'a@example.com', code: 'suppressed' })])
   })
 
-  it('is unconfirmed when Resend has had the key with another text, and the campaign goes on', async () => {
+  it('for each campaign, also when two with other texts have the same name', async () => {
+    const { adapter, emails } = provider('resend')
+    await campaignFor(adapter)()
+    await campaignFor(adapter)()
+    expect(emails()).toBe('111111')
+    for (const change of [{ subject: 'Spring again' }, { html: '<p>Hello again</p>' }, { text: 'Hello again' }]) await campaignFor(adapter, { change })()
+    expect(emails()).toBe('444444')
+  })
+
+  it('is unconfirmed when Resend has had the key with another link, and the campaign goes on', async () => {
     const { adapter, got } = provider('resend', { answer: (to) => (to === 'b@example.com' ? json({ name: 'invalid_idempotent_request' }, 409) : undefined) })
     expect(await campaignFor(adapter)()).toEqual({ sent: people.filter((email) => email !== 'b@example.com'), unconfirmed: ['b@example.com'], refused: [] })
     expect(got).toHaveLength(5)
   })
 
-  it('is what a campaign with a long Hebrew name gives too, whose key is longer than Resend takes', async () => {
+  it('is what a campaign with a long Hebrew name gives too', async () => {
     const { adapter, emails } = provider('resend')
     const send = campaignFor(adapter, { id: 'camp_' + 'מבצע-אביב-'.repeat(6) })
     expect((await send()).sent).toEqual(people)
@@ -291,7 +300,7 @@ describe('only some of the people', () => {
     const requests: string[] = []
     const fetchImpl = (async (url, init) => {
       requests.push(`${init!.method} ${new URL(String(url)).pathname}`)
-      return String(url).includes('/contacts') ? json({ contacts: people.map((email, id) => ({ id, email })), count: people.length }) : json({ recipients: { lists: [1] } })
+      return String(url).includes('/contacts') ? json({ name: 'News', contacts: people.map((email, id) => ({ id, email })), count: people.length }) : json({ recipients: { lists: [1] } })
     }) as typeof fetch
     const complianceStore = createMemoryComplianceStore()
     const brevo = makeBrevoCampaigns({ apiKey: 'key', fetchImpl, senderEmail: 'news@example.com', complianceStore })
@@ -309,7 +318,7 @@ describe('only some of the people', () => {
     const fetchImpl = (async (url) => {
       const { pathname } = new URL(String(url))
       requests.push(pathname)
-      if (pathname !== broken) return json({ recipients: { lists: [1] } })
+      if (pathname !== broken) return json({ name: 'News', recipients: { lists: [1] } })
       return new Response(JSON.stringify({ message: 'slow down' }), { status: 429, headers: { 'x-sib-ratelimit-reset': '3600' } })
     }) as typeof fetch
     const brevo = makeBrevoCampaigns({ apiKey: 'key', fetchImpl, senderEmail: 'news@example.com', complianceStore: createMemoryComplianceStore() })
@@ -339,6 +348,13 @@ describe('the unsubscribe link', () => {
     expect(await linksFor(long(979))).toMatchObject({ error: { name: 'ComplianceError', code: 'unsubscribe-url-too-long' }, links: [] })
     expect(await linksFor((email) => long(email.startsWith('f') ? 979 : 100))).toMatchObject({ error: { code: 'unsubscribe-url-too-long' }, links: [] })
     expect(await linksFor((email) => (email.startsWith('f') ? 'unsubscribe' : long(100)))).toMatchObject({ error: { code: 'invalid-unsubscribe-url' }, links: [] })
+  })
+
+  it('can come from a function that takes its time, such as one that signs it', async () => {
+    const { links } = await linksFor(async (email) => `https://example.com/u?t=signed-${email[0]}`)
+    expect(links).toEqual(people.map((email) => `<https://example.com/u?t=signed-${email[0]}>`))
+    const broken = new Error('no secret')
+    expect(await linksFor(async (email) => { if (email.startsWith('f')) throw broken; return 'https://example.com/u' })).toEqual({ error: broken, links: [] })
   })
 
   it.each(['http://example.com/u', 'mailto:stop@example.com>,<https://example.com', 'javascript:alert(1)'])('is HTTPS and nothing else: %s', async (link) => {

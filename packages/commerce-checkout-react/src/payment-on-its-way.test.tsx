@@ -5,7 +5,7 @@ import { CheckoutProvider } from './CheckoutProvider.js'
 import type { CheckoutClient, CheckoutStatus } from './client.js'
 import { OrderNotChargeableError } from '@openprim/commerce-checkout'
 import { OrderIdempotencyConflictError } from './errors.js'
-import { clearRecord } from './idempotency.js'
+import { clearRecord, loadRecord } from './idempotency.js'
 import { useCheckout } from './useCheckout.js'
 import { useCheckoutConfirm } from './useCheckoutConfirm.js'
 
@@ -390,10 +390,18 @@ describe('when it is unclear if the buyer paid', () => {
     retrievePaymentIntent.mockResolvedValueOnce(OPEN).mockReturnValue(new Promise(() => {}))
     await pay(client, DROPPED)
     expect(phase()).toBe('confirming')
-    await wait(31_000)
+    // One step at a time: React shows nothing new until a `wait` is over.
+    await wait(15_000)
+    expect(phase()).toBe('settling') // The server is asked,
+    await wait(50)
+    expect(phase()).toBe('confirming') // then Stripe again,
+    await wait(15_000)
+    expect(phase()).toBe('failed') // and then the buyer can pay the same order again.
+    await press('Start over')
     expect(phase()).toBe('failed')
     expect(payButton()?.disabled).toBe(false)
-    await startOverWithAnotherCart(client)
+    await press('Pay')
+    expect(confirmPayment).toHaveBeenCalledTimes(2)
     expect(client.orders.size).toBe(1)
   })
 
@@ -605,6 +613,10 @@ describe('in another tab', () => {
     expect(client.getStatus).toHaveBeenCalledWith('other-order')
     expect(phase()).toBe('settling')
     expect(payButton()).toBeNull()
+
+    // The other tab is done with it, for example after a refused card. This one goes on with the same order.
+    localStorage.removeItem('checkout-paying:c1')
+    expect(loadRecord('c1')?.orderId).toBe('other-order')
   })
 })
 

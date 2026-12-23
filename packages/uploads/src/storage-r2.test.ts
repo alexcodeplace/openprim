@@ -8,7 +8,7 @@ function fakeR2Bucket(): R2StorageBucket {
   const toBytes = async (v: unknown): Promise<Uint8Array> => {
     if (v instanceof Uint8Array) return v
     if (v instanceof ArrayBuffer) return new Uint8Array(v)
-    if (ArrayBuffer.isView(v)) return new Uint8Array((v as ArrayBufferView).buffer)
+    if (ArrayBuffer.isView(v)) return new Uint8Array(v.buffer, v.byteOffset, v.byteLength)
     if (typeof Blob !== 'undefined' && v instanceof Blob) return new Uint8Array(await v.arrayBuffer())
     const reader = (v as ReadableStream<Uint8Array>).getReader()
     const chunks: Uint8Array[] = []
@@ -25,10 +25,12 @@ function fakeR2Bucket(): R2StorageBucket {
       map.set(key, { bytes, contentType: options?.httpMetadata?.contentType, customMetadata: options?.customMetadata })
       return { key, size: bytes.length, etag: `"${bytes.length}"` }
     },
-    async get(key) {
+    async get(key, options) {
       const e = map.get(key)
       if (!e) return null
-      return { key, size: e.bytes.length, etag: `"${e.bytes.length}"`, httpMetadata: { contentType: e.contentType }, customMetadata: e.customMetadata, body: stream(e.bytes) }
+      const { offset, length } = options?.range ?? { offset: 0, length: e.bytes.length }
+      if (options?.range && offset >= e.bytes.length) throw new Error('get: The requested range is not satisfiable (10039)')
+      return { key, size: e.bytes.length, etag: `"${e.bytes.length}"`, httpMetadata: { contentType: e.contentType }, customMetadata: e.customMetadata, body: stream(e.bytes.slice(offset, offset + length)) }
     },
     async head(key) {
       const e = map.get(key)

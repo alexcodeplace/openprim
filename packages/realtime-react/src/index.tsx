@@ -126,6 +126,31 @@ export function useChannel<F extends ServerFrame = ServerFrame>(
   return { status, lastFrame, send }
 }
 
+/**
+ * Calls `onEvent` for every event of one type. The component does not render again for it, unless your callback changes its state.
+ * The callback may be a new one on every render.
+ */
+export function useEvent<F extends ServerFrame = ServerFrame>(type: F['type'], onEvent: (event: F) => void): void {
+  const client = useRealtimeClient<F>()
+  // Both are read when an event arrives. So a change of the type does not let go of the connection.
+  const latest = useRef({ type, onEvent })
+
+  useEffect(() => {
+    latest.current = { type, onEvent }
+  })
+
+  useEffect(() => {
+    const unsubscribe = client.subscribe((frame) => {
+      if (frame.type === latest.current.type) latest.current.onEvent(frame)
+    })
+    const release = client.retain()
+    return () => {
+      unsubscribe()
+      release()
+    }
+  }, [client])
+}
+
 export interface UsePresenceOptions<F extends ServerFrame> {
   presenceType?: string
   select?: (frame: F) => readonly string[]

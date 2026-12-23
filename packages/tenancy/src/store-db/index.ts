@@ -22,7 +22,8 @@ export function dbTenants<S extends TenantSchema>(db: TransactionalDatabase<S>, 
       .where(and(eq(members.tenantId, tenantId), eq(members.roleKey, ownerRole), eq(members.status, 'active')))
     if (owners.length === 1 && owners[0]?.userId === userId) throw new LastOwnerError('the last owner has to stay', tenantId, userId)
     return act(tx)
-  })
+    // Whoever waited has to see what the other one did, also in a database that is set to another level.
+  }, { isolationLevel: 'read committed' })
   const change = async (on: Querier<S>, tenantId: string, userId: string, set: Partial<Pick<Membership, 'roleKey' | 'status'>>) => {
     const changed = await first(on.update(members).set(set).where(isMember(tenantId, userId)).returning())
     if (!changed) throw new NotAMemberError('not a member', tenantId, userId)
@@ -65,6 +66,13 @@ export function dbTenants<S extends TenantSchema>(db: TransactionalDatabase<S>, 
       ? change(db, tenantId, userId, { roleKey })
       : withoutOwner(tenantId, userId, (tx) => change(tx, tenantId, userId, { roleKey })),
     freezeMember: (tenantId, userId) => withoutOwner(tenantId, userId, (tx) => change(tx, tenantId, userId, { status: 'frozen' })),
+    async activateMember(tenantId, userId, from) {
+      // The status is part of the statement, so somebody who is frozen at this moment stays frozen.
+      const activated = await first(db.update(members).set({ status: 'active' }).where(and(isMember(tenantId, userId), eq(members.status, from))).returning())
+      const member = activated ?? await first(db.select().from(members).where(isMember(tenantId, userId)))
+      if (!member) throw new NotAMemberError('not a member', tenantId, userId)
+      return member
+    },
     listMembers: async (tenantId) => db.select().from(members).where(eq(members.tenantId, tenantId)).orderBy(members.userId),
     getMembership: (tenantId, userId) => first(db.select().from(members).where(isMember(tenantId, userId))),
   }

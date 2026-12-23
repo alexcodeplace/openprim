@@ -1,10 +1,11 @@
 import type { Querier } from '@openprim/db'
+import { createInTurn } from '@openprim/db/locking'
 import { sql } from 'drizzle-orm'
 import type { jobsSchema } from '../db-poll.js'
 
 /** Creates the `jobs` table if it doesn't exist. With Drizzle Kit, export `jobsTable` from your schema file instead. */
 export async function pushSchema<S extends typeof jobsSchema>(db: Querier<S>): Promise<void> {
-  await db.execute(sql`CREATE TABLE IF NOT EXISTS jobs (
+  await db.execute(createInTurn(sql`CREATE TABLE IF NOT EXISTS jobs (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     type text NOT NULL,
     payload jsonb NOT NULL,
@@ -16,5 +17,5 @@ export async function pushSchema<S extends typeof jobsSchema>(db: Querier<S>): P
     created_at timestamptz NOT NULL DEFAULT now(),
     processed_at timestamptz,
     failed_at timestamptz
-  )`)
+  )`))
 }

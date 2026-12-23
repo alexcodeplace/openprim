@@ -142,7 +142,7 @@ export interface ContentDefinitionOutbox {
 }
 export interface ContentDefinitionEffects {
   audit: ContentDefinitionAudit
-  outbox: ContentDefinitionOutbox
+  outbox?: ContentDefinitionOutbox
 }
 
 export interface ContentBackupManifest {
@@ -647,12 +647,14 @@ async function planContentTypeChange(
   input: ContentTypeApplyInput,
   authorization: ContentDefinitionAuthorization,
   opts: ContentTypeApplyOptions,
+  lock?: () => Promise<void>,
 ): Promise<ContentTypeChangePlan> {
   validateStrategies(input.strategies)
   await authorization.assert(db, principal, 'changeType')
   const plan = await readImpact(db, input.impactToken)
   if (plan.definitionKind !== 'type') throw new ContentDefinitionError('stale-impact', 'impact token belongs to another definition kind')
   const { policyVersion } = await authorization.assert(db, principal, 'changeType', plan.key)
+  await lock?.()
   if (policyVersion !== plan.policyVersion) throw new ContentDefinitionError('authorization-drift', 'authorization policy changed after preview')
   if (await strategyHash(input.strategies) !== plan.strategyHash) throw new ContentDefinitionError('stale-impact', 'strategies differ from preview')
   if (!plan.request || typeof plan.request !== 'object' || !Object.hasOwn(plan.request, 'strategies') ||
@@ -718,8 +720,7 @@ export async function applyContentTypeChange(
   effects: ContentDefinitionEffects,
   opts: ContentTypeApplyOptions = {},
 ): Promise<ResolvedContentType | null> {
-  await lockContentDefinitions(db, 'type')
-  const { result, mutation } = await planContentTypeChange(db, principal, input, authorization, opts)
+  const { result, mutation } = await planContentTypeChange(db, principal, input, authorization, opts, () => lockContentDefinitions(db, 'type'))
   if (mutation) {
     for (const statement of mutation.strategies) await db.execute(statement)
     if (mutation.delete) {
@@ -730,7 +731,7 @@ export async function applyContentTypeChange(
     }
     for (const statement of mutation.statements) await db.execute(statement)
     await effects.audit.record(db, mutation.event)
-    await effects.outbox.enqueue(db, mutation.event)
+    await effects.outbox?.enqueue(db, mutation.event)
   }
   return result
 }
@@ -805,11 +806,13 @@ async function planContentStatusChange(
   input: ContentStatusApplyInput,
   authorization: ContentDefinitionAuthorization,
   opts: { codeStatuses?: readonly CodeContentStatus[] },
+  lock?: () => Promise<void>,
 ): Promise<ContentStatusChangePlan> {
   await authorization.assert(db, principal, 'changeStatus')
   const plan = await readImpact(db, input.impactToken)
   if (plan.definitionKind !== 'status') throw new ContentDefinitionError('stale-impact', 'impact token belongs to another definition kind')
   const { policyVersion } = await authorization.assert(db, principal, 'changeStatus', plan.key)
+  await lock?.()
   if (policyVersion !== plan.policyVersion) throw new ContentDefinitionError('authorization-drift', 'authorization policy changed after preview')
   if (await strategyHash(input.strategy) !== plan.strategyHash) throw new ContentDefinitionError('stale-impact', 'strategy differs from preview')
   const scope = principalScope(principal)
@@ -869,12 +872,11 @@ export async function applyContentStatusChange(
   effects: ContentDefinitionEffects,
   opts: { codeStatuses?: readonly CodeContentStatus[] } = {},
 ): Promise<ResolvedContentStatus | null> {
-  await lockContentDefinitions(db, 'status')
-  const { result, mutation } = await planContentStatusChange(db, principal, input, authorization, opts)
+  const { result, mutation } = await planContentStatusChange(db, principal, input, authorization, opts, () => lockContentDefinitions(db, 'status'))
   if (mutation) {
     for (const statement of mutation.statements) await db.execute(statement)
     await effects.audit.record(db, mutation.event)
-    await effects.outbox.enqueue(db, mutation.event)
+    await effects.outbox?.enqueue(db, mutation.event)
   }
   return result
 }
@@ -1346,7 +1348,7 @@ export async function applyContentCodeReconciliation(
     affectedCounts: Object.freeze(affectedCounts), backupIds: Object.freeze([...new Set(verifiedBackups)].sort()),
   }
   await effects.audit.record(db, event)
-  await effects.outbox.enqueue(db, event)
+  await effects.outbox?.enqueue(db, event)
   return result
 }
 
@@ -1966,7 +1968,7 @@ export async function restoreContentBackup(
       }
     }
     await effects.audit.record(db, mutation.event)
-    await effects.outbox.enqueue(db, mutation.event)
+    await effects.outbox?.enqueue(db, mutation.event)
   }
   return result
 }

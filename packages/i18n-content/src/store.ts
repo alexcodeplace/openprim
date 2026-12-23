@@ -1,8 +1,9 @@
-import { and, eq, ne, sql } from 'drizzle-orm'
+import { and, eq, ne, not, sql } from 'drizzle-orm'
 import { on, type I18nContentDb } from './db.js'
 import { UnknownLocaleError } from './errors.js'
 import { isLocaleActive } from './languages.js'
 import type { MarkFailedArgs, MarkStaleArgs, SetTranslationArgs } from './model.js'
+import { oneOf } from './query.js'
 import { translationValue } from './schema.js'
 import { assertEntityId, assertEntityType, assertFieldKey } from './validate.js'
 
@@ -148,6 +149,13 @@ export async function markFailed(
     })
 }
 
+/** Deletes all translations of a record, for example because the record itself is deleted. */
+export async function removeTranslations(q: I18nContentDb, { entityType, entityId }: { entityType: string; entityId: string }): Promise<void> {
+  assertEntityType(entityType)
+  assertEntityId(entityId)
+  await on(q).delete(translationValue).where(and(eq(translationValue.entityType, entityType), eq(translationValue.entityId, entityId)))
+}
+
 export async function markStale(
   q: I18nContentDb,
   args: MarkStaleArgs,
@@ -155,26 +163,25 @@ export async function markStale(
   assertEntityType(args.entityType)
   assertEntityId(args.entityId)
 
-  const now = new Date()
   const entries = Object.entries(args.fieldHashes)
   if (entries.length === 0) {
     return
   }
+  for (const [field] of entries) assertFieldKey(field)
 
-  for (const [field, newHash] of entries) {
-    assertFieldKey(field)
-    await on(q)
-      .update(translationValue)
-      .set({ status: 'STALE', updatedAt: now })
-      .where(
-        and(
-          eq(translationValue.entityType, args.entityType),
-          eq(translationValue.entityId, args.entityId),
-          eq(translationValue.fieldKey, field),
-          eq(translationValue.manualOverride, false),
-          ne(translationValue.status, sql`'FAILED'`),
-          ne(translationValue.sourceHash, newHash),
-        ),
-      )
-  }
+  // One statement for all fields, because D1 allows fifty per request. A field key has no colon, so each pair is unambiguous.
+  const current = entries.map(([field, hash]) => `${field}:${hash}`)
+  await on(q)
+    .update(translationValue)
+    .set({ status: 'STALE', updatedAt: new Date() })
+    .where(
+      and(
+        eq(translationValue.entityType, args.entityType),
+        eq(translationValue.entityId, args.entityId),
+        eq(translationValue.manualOverride, false),
+        ne(translationValue.status, sql`'FAILED'`),
+        oneOf(translationValue.fieldKey, Object.keys(args.fieldHashes)),
+        not(oneOf(sql`(${translationValue.fieldKey} || ':' || ${translationValue.sourceHash})`, current)),
+      ),
+    )
 }

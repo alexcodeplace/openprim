@@ -14,6 +14,7 @@ import {
   type SendCampaignResult,
   type SuppressionEntry,
 } from './index.js'
+import { sha256 } from './sha256.js'
 
 export type SelfManagedMail = {
   send(msg: MailMessage): Promise<{ id: string; provider: string; duplicate?: true }>
@@ -57,12 +58,14 @@ export type SelfManagedCreds = {
   replyTo?: string
 }
 
-/** Resend takes a key of 256 characters at most, and each Hebrew letter in the name of a campaign has six here. */
-async function campaignSendKey(campaignId: string, email: string): Promise<string> {
-  const key = `marketing:${encodeURIComponent(campaignId)}:${encodeURIComponent(email)}`
-  if (key.length <= 256) return key
-  const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(key)))
-  return `marketing:${Array.from(hash, (byte) => byte.toString(16).padStart(2, '0')).join('')}`
+/**
+ * Resend and Brevo send nothing to somebody for a key that they have had. The texts are in it, because another campaign can have
+ * the same name and so the same ID. They are the texts of the campaign and not of the email, which has links of its own for each
+ * person. It is a hash, because Resend takes 256 characters at most.
+ */
+async function sendKeys({ subject, html, text }: Campaign, campaignId: string): Promise<(email: string) => Promise<string>> {
+  const content = await sha256(JSON.stringify([campaignId, subject, html, text]))
+  return async (email) => `marketing:${await sha256(JSON.stringify([content, email]))}`
 }
 
 export function makeSelfManagedAdapter(creds: SelfManagedCreds): MarketingAdapter & {
@@ -126,6 +129,7 @@ export function makeSelfManagedAdapter(creds: SelfManagedCreds): MarketingAdapte
       const only = opts.only && new Set(opts.only.map(normalizeEmail))
       const recipients = only ? listed.filter((email) => only.has(normalizeEmail(email))) : listed
 
+      const keyFor = await sendKeys(campaign, campaignId)
       return sendCampaignThroughCompliance(
         complianceStore,
         {
@@ -144,7 +148,7 @@ export function makeSelfManagedAdapter(creds: SelfManagedCreds): MarketingAdapte
             html: message.html,
             text: message.text,
             headers: message.headers,
-            idempotencyKey: await campaignSendKey(campaignId, message.email),
+            idempotencyKey: await keyFor(message.email),
           }),
       )
     },

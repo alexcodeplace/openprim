@@ -7,7 +7,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import type { Querier } from '@openprim/db'
 import { createD1Client } from '@openprim/db/sqlite/d1'
 import { CommentAuthzError, CommentNotFoundError, CommentSanitizationError, CommentValidationError } from './errors.js'
-import { post, list, listForModeration, getById, edit, setStatus, remove, count } from './store.js'
+import { post, list, listForModeration, getById, edit, setStatus, remove, removeTarget, count } from './store.js'
 import { moderate } from './moderation.js'
 import { pushSchema } from './migrate.js'
 import { comments, commentsSchema, type CommentsDb, type CommentsSchema } from './schema.js'
@@ -277,6 +277,18 @@ describe.each([['PostgreSQL', postgres], ['D1', d1]] as const)('comments on %s',
       expect(c).toBeNull()
     })
 
+    it('removes a comment also when a reply to it arrives at the same moment', async () => {
+      for (let round = 0; round < 5; round++) {
+        const parent = await post(db, { target, author: { kind: 'user', userId: 'u1' }, body: 'parent' }, author, sanitize)
+        const reply = { target, parentId: parent.id, author: { kind: 'user' as const, userId: 'u2' }, body: 'reply' }
+        const [removed, replied] = await Promise.allSettled([remove(db, parent.id, author), post(db, reply, stranger, sanitize)])
+        expect(removed).toMatchObject({ status: 'fulfilled' })
+        const left = await getById(db, parent.id, moderator)
+        if (replied.status === 'fulfilled') expect(left).toMatchObject({ body: '', status: 'trashed' })
+        else expect(left).toBeNull()
+      }
+    })
+
     // ── body-length validation ─────────────────────────────────────────────
     it('body > MAX_BODY_LEN → CommentValidationError', async () => {
       const longBody = 'x'.repeat(10_001)
@@ -474,6 +486,25 @@ describe.each([['PostgreSQL', postgres], ['D1', d1]] as const)('comments on %s',
       const a = page.items[0]!.author
       expect(a.kind === 'guest' && a.email).toBe('g@x.io')
     })
+  })
+
+  it('counts with the list when asked', async () => {
+    for (let i = 0; i < 3; i++) await post(db, { target, author: { kind: 'user', userId: 'u1' }, body: `c${i}`, initialStatus: 'published' }, moderator, sanitize)
+    await post(db, { target, author: { kind: 'user', userId: 'u1' }, body: 'waiting' }, author, sanitize)
+    const first = await list(db, target, { limit: 2, withTotal: true })
+    expect([first.items.length, first.total]).toEqual([2, 3])
+    expect(await list(db, target, { limit: 2, cursor: first.nextCursor!, withTotal: true })).toMatchObject({ items: [{ body: 'c2' }], total: 3 })
+    expect(await list(db, target)).not.toHaveProperty('total')
+    expect((await listForModeration(db, { withTotal: true }, moderator)).total).toBe(1)
+  })
+
+  it('deletes everything on a record, replies too', async () => {
+    const parent = await post(db, { target, author: { kind: 'user', userId: 'u1' }, body: 'parent' }, author, sanitize)
+    await post(db, { target, parentId: parent.id, author: { kind: 'user', userId: 'u1' }, body: 'reply' }, author, sanitize)
+    const kept = await post(db, { target: { type: 'post', id: 'other' }, author: { kind: 'user', userId: 'u1' }, body: 'kept' }, author, sanitize)
+    await expect(removeTarget(db, target, author)).rejects.toBeInstanceOf(CommentAuthzError)
+    await removeTarget(db, target, moderator)
+    expect((await listForModeration(db, {}, moderator)).items.map(({ id }) => id)).toEqual([kept.id])
   })
 
   describe('the condition of the host', () => {

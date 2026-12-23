@@ -1,7 +1,7 @@
 import { createPgliteClient } from '@openprim/db/pglite'
 import { eq, sql } from 'drizzle-orm'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { createTenancy, LastOwnerError, NotAMemberError, TenantNotFoundError } from '../index.js'
+import { createTenancy, LastOwnerError, MembershipFrozenError, NotAMemberError, TenantNotFoundError } from '../index.js'
 import { dbTenants, members, pushSchema, tenants, tenantSchema } from './index.js'
 
 const db = createPgliteClient({ schema: tenantSchema })
@@ -116,6 +116,23 @@ describe('a member', () => {
     const ends = await Promise.allSettled([teams.removeMember(team.id, 'ann'), teams.setMemberRole(team.id, 'bob', 'viewer')])
     expect(ends.map((end) => end.status).sort()).toEqual(['fulfilled', 'rejected'])
     expect((await teams.listMembers(team.id)).filter(({ roleKey }) => roleKey === 'owner')).toHaveLength(1)
+  })
+
+  it('is let in by an approval, which never brings a frozen member back', async () => {
+    const team = await acme()
+    const other = await teams.createTenant({ slug: 'other', name: 'Other', ownerId: 'eve' })
+    for (const { id } of [team, other]) await teams.addMember({ tenantId: id, userId: 'bob', roleKey: 'viewer', status: 'pending_approval' })
+    expect(await teams.unfreezeMember(team.id, 'bob')).toMatchObject({ status: 'pending_approval' })
+    expect(await teams.approveMember(team.id, 'bob')).toEqual({ tenantId: team.id, userId: 'bob', roleKey: 'viewer', status: 'active' })
+    expect(await teams.approveMember(team.id, 'bob')).toMatchObject({ status: 'active' }) // a second click
+    expect(await teams.resolveCapabilities('bob', team.id)).toEqual(['projects:read'])
+    expect(await teams.resolveCapabilities('bob', other.id)).toEqual([])
+
+    await teams.freezeMember(team.id, 'bob')
+    await expect(teams.approveMember(team.id, 'bob')).rejects.toBeInstanceOf(MembershipFrozenError)
+    expect(await teams.resolveCapabilities('bob', team.id)).toEqual([])
+    expect(await teams.unfreezeMember(team.id, 'bob')).toMatchObject({ roleKey: 'viewer', status: 'active' })
+    for (const letIn of [teams.approveMember, teams.unfreezeMember]) await expect(letIn(team.id, 'nobody')).rejects.toBeInstanceOf(NotAMemberError)
   })
 
   it('needs a team that exists', async () => {

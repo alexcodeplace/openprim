@@ -41,6 +41,12 @@ it('maps MailMessage to Postmark sendEmail fields', async () => {
   })
 })
 
+it('sends on the message stream that the app names', async () => {
+  sendEmailMock.mockResolvedValue({ MessageID: 'pm-1', ErrorCode: 0 })
+  await makePostmarkAdapter({ serverToken: 'token', messageStream: 'broadcast' }).send({ from: 'from@example.com', to: 'to@example.com', subject: 'Subject', text: 'Hi' })
+  expect(sendEmailMock).toHaveBeenCalledWith(expect.objectContaining({ To: 'to@example.com', MessageStream: 'broadcast' }))
+})
+
 it('maps provider errors to MailProviderError', async () => {
   const err = Object.assign(new Error('inactive'), { statusCode: 422 })
   sendEmailMock.mockRejectedValue(err)

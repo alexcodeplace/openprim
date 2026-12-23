@@ -192,6 +192,16 @@ describe('reconcileOpenCharges', () => {
     expect(await Promise.all(['paid', 'failed', 'unknown', 'unpaid'].map(status))).toEqual(['settled', 'failed', 'pending', 'pending'])
   })
 
+  it('saves what was paid, so that nobody hears of another amount', async () => {
+    await open('order-1')
+    await run(async () => ({ ...paid, amount: 1000 }))
+    const settle = (amount: number) => settleCharge({ chargeKey: 'order-1', amount, currency: 'EUR' }, {
+      provider: { charge: vi.fn() } as unknown as PaymentProvider, ledger, db, intentStore: store,
+    })
+    await expect(settle(1250)).rejects.toMatchObject({ code: 'CHARGE_CONFLICT', context: { chargeKey: 'order-1', amount: 1000, currency: 'EUR' } })
+    expect(await settle(1000)).toMatchObject({ kind: 'settled', amount: 1000, providerRef: 'pi_1' })
+  })
+
   it('tells about the charge, and leaves out what is too new', async () => {
     await open('old')
     await store.recordProviderRef('old', 'pi_1')
@@ -267,6 +277,15 @@ describe('tables that exist already', () => {
     expect(await dbWebhookEvents(db).claim('evt_1', 'a')).toBe('won')
     expect(await dbIntents(db).claimIntent('order-1', { amount: 1250, currency: 'EUR' })).toBe('won')
     await dbIntents(db).recordProviderRef('order-1', 'pi_1')
+  })
+
+  it('can keep the claim token as a uuid', async () => {
+    await db.execute(sql`CREATE TABLE webhook_events (event_id text PRIMARY KEY, claimed_at timestamptz, claim_token uuid, processed_at timestamptz)`)
+    await pushSchema(db)
+    const [store, token] = [dbWebhookEvents(db), crypto.randomUUID()]
+    expect(await store.claim('evt_1', token)).toBe('won')
+    await store.releaseClaim('evt_1', token)
+    expect(await store.claim('evt_1', crypto.randomUUID())).toBe('won')
   })
 
   it('never lead to a second charge, whatever status they have', async () => {

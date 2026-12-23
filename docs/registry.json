@@ -488,6 +488,9 @@
           "name": "testing"
         },
         {
+          "name": "stripe"
+        },
+        {
           "name": "webhook"
         }
       ]
@@ -972,6 +975,9 @@
         },
         {
           "name": "store"
+        },
+        {
+          "name": "receive"
         }
       ]
     },
@@ -1396,6 +1402,9 @@
           "name": "email"
         },
         {
+          "name": "http"
+        },
+        {
           "name": "inbox"
         },
         {
@@ -1561,6 +1570,9 @@
         },
         {
           "name": "gate"
+        },
+        {
+          "name": "head"
         },
         {
           "name": "hreflang"
@@ -1918,6 +1930,12 @@
       ],
       "subpaths": [
         {
+          "name": "."
+        },
+        {
+          "name": "folder"
+        },
+        {
           "name": "image-dimensions"
         },
         {
@@ -1942,6 +1960,9 @@
           "name": "r2-binding"
         },
         {
+          "name": "s3"
+        },
+        {
           "name": "size-limit"
         },
         {
@@ -1955,6 +1976,9 @@
         },
         {
           "name": "storage-r2"
+        },
+        {
+          "name": "vercel-blob"
         }
       ]
     },

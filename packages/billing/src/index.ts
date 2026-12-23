@@ -4,6 +4,7 @@
 import type { Querier, Schema } from '@openprim/db'
 import type { AppendEntryInput, AppendEntryResult } from '@openprim/ledger'
 import { isOutboundFetchError, readBoundedBytes } from '@openprim/util/outbound-fetch'
+import { hashToken } from '@openprim/util/tokens'
 import { morning } from './morning.js'
 import {
   ChargeConflictError,
@@ -194,8 +195,8 @@ export interface PaymentProvider {
  * the claim another delivery holds by then.
  *
  * `event_id` is text. Besides the IDs of events it gets one for each payment and refund, which starts like
- * `stripe:refund:re_1:`, and one for each delivery that the provider names. A provider can report the
- * same payment or refund in several events, and only one of them reaches `dispatch`.
+ * `stripe:refund:` and has at most 64 characters, and one for each delivery that the provider names. A provider can
+ * report the same payment or refund in several events, and only one of them reaches `dispatch`.
  *
  * TTL corollary (host contract): the winner's post + dispatch MUST complete well
  * within the claim reclaim TTL — a `dispatch` running longer than the window lets
@@ -298,12 +299,39 @@ export type LedgerSeam = {
 export type LedgerDbBag<S extends Schema = Schema> = {
   ledger: LedgerSeam
   db: Querier<S>
+  /** Gets money that has to go back, see `PaymentProblem`. Without it, that is written to `console.error`. */
+  onProblem?: ReportPaymentProblem | undefined
 }
 
+/**
+ * Money that came and pays for nothing. It is in your account and in the ledger. Send it back with `providerRef` and `amount`, or
+ * tell a person.
+ */
+export type PaymentProblem = {
+  /**
+   * `second_payment`: another payment had paid for the same thing before. `late_payment`: the order had failed or was cancelled, as
+   * `@openprim/commerce-checkout` reports it.
+   */
+  kind: 'second_payment' | 'late_payment'
+  /** For your staff. */
+  message: string
+  chargeKey: string
+  /** The provider's ID for this payment. It is the `providerChargeId` of its refund. */
+  providerRef: string
+  /** In the smallest unit: 5000 is 50.00 EUR. */
+  amount: number
+  currency: string
+  /** The payment that counts, for `second_payment`. */
+  paidBy?: string
+}
+
+/** It can run more than once for a payment, so use `providerRef` in the key of a refund. When it throws, the webhook comes again. */
+export type ReportPaymentProblem = (problem: PaymentProblem) => void | Promise<void>
+
 /** An earlier ledger ignores the fields of `sameAs` that it doesn't know, and would book the money a second time. So this asks first. */
-async function append<S extends Schema>(ledger: LedgerSeam, db: Querier<S>, entry: AppendEntryInput): Promise<void> {
+async function append<S extends Schema>(ledger: LedgerSeam, db: Querier<S>, entry: AppendEntryInput): Promise<AppendEntryResult | undefined> {
   if (entry.sameAs && ledger.appendEntry.knowsSameAs !== true) throw new LedgerOutdatedError()
-  await ledger.appendEntry(db, entry)
+  return ledger.appendEntry(db, entry)
 }
 
 // ── Money helpers ────────────────────────────────────────────────────────────
@@ -338,6 +366,18 @@ export type SettlementInput = {
   subscriptionId?: string
   period?: string
   paidAt?: string
+  /** Whose `providerRef` it is, such as `morning`, when the provider's own message has it. `ingestWebhook` fills this in. */
+  provider?: string
+}
+
+/**
+ * Names a payment, so that a second one under the same charge key is found. An app can pass any ID it has as `providerRef`, and one
+ * payment can have several. So this only takes IDs that name the payment for certain: Stripe's, and those of the provider's messages.
+ */
+function paymentName({ provider, providerRef }: SettlementInput): string | undefined {
+  if (!providerRef) return undefined
+  if (/^pi_/.test(providerRef)) return `stripe:${providerRef}`
+  return provider ? `${provider}:${providerRef}` : undefined
 }
 
 /** The provider's clock and the one of the database can differ. */
@@ -358,11 +398,14 @@ function otherSettlement(key: string, { providerRef, subscriptionId, period, pai
 /**
  * Books a payment in the ledger, once. Pass the whole result or event as `settlement`: its other fields help to find a payment that
  * an earlier version booked under another key.
+ *
+ * When another payment is booked under `chargeKey` already, the buyer paid twice. This one gets an entry of its own, so that its
+ * refund adds up to zero with it, and `onProblem` gets it.
  */
 export async function confirmSettlement<S extends Schema>(
   chargeKey: string,
   settlement: SettlementInput,
-  { ledger, db }: LedgerDbBag<S>,
+  { ledger, db, onProblem = logProblem }: LedgerDbBag<S>,
 ): Promise<void> {
   // A settlement credits the ledger; a negative delta through this funnel would
   // be a silent debit (refunds go through confirmRefund). toMinorUnits already
@@ -375,14 +418,27 @@ export async function confirmSettlement<S extends Schema>(
   }
   const key = idempotencyKey(['charge', chargeKey])
   const sameAs = otherSettlement(key, settlement)
-  await append(ledger, db, {
-    key,
+  const payment = paymentName(settlement)
+  const entry = {
     delta: toMinorUnits(settlement.amount),
     currency: settlement.currency,
     reason: `settlement:${chargeKey}`,
-    ...(sameAs ? { sameAs } : {}),
+    ...(payment ? { ref: { payment } } : {}),
+  }
+  const saved = await append(ledger, db, { key, ...entry, ...(sameAs ? { sameAs } : {}), ...(payment ? { returnExisting: true } : {}) })
+  const first = saved?.existing?.payment
+  const { providerRef, amount, currency } = settlement
+  // An entry of an earlier version doesn't say which payment it is, so it counts as this one.
+  if (!payment || !providerRef || typeof first !== 'string' || first === payment) return
+  await append(ledger, db, { key: idempotencyKey(['charge', chargeKey, providerRef]), ...entry })
+  const paidBy = first.slice(first.indexOf(':') + 1)
+  await onProblem({
+    kind: 'second_payment', chargeKey, providerRef, amount, currency, paidBy,
+    message: `Payment ${providerRef} (${amount} ${currency} in the smallest unit) is a second one for ${chargeKey}, which ${paidBy} had paid. Send it back`,
   })
 }
+
+const logProblem: ReportPaymentProblem = ({ message }) => { console.error(message) }
 
 // ── Refund funnel ────────────────────────────────────────────────────────────
 
@@ -520,7 +576,7 @@ export type SettleChargeDeps<S extends Schema = Schema> = LedgerDbBag<S> & {
  */
 export async function settleCharge<S extends Schema>(
   req: ChargeRequest,
-  { provider, ledger, db, intentStore }: SettleChargeDeps<S>,
+  { provider, ledger, db, intentStore, onProblem }: SettleChargeDeps<S>,
 ): Promise<ChargeResult> {
   // Phase 1 — durable claim BEFORE any provider effect.
   const claim = await intentStore.claimIntent(req.chargeKey, {
@@ -566,7 +622,7 @@ export async function settleCharge<S extends Schema>(
         providerRef: result.providerRef,
         documentUrls: result.documentUrls,
       },
-      { ledger, db },
+      { ledger, db, onProblem },
     )
     await intentStore.markIntentSettled(result.chargeKey)
   }
@@ -604,7 +660,7 @@ export type ReconcileChargeDeps<S extends Schema = Schema> = LedgerDbBag<S> & {
  */
 export async function reconcileCharge<S extends Schema>(
   chargeKey: string,
-  { intentStore, resolveChargeOutcome, ledger, db }: ReconcileChargeDeps<S>,
+  { intentStore, resolveChargeOutcome, ledger, db, onProblem }: ReconcileChargeDeps<S>,
 ): Promise<'settled' | 'unresolved'> {
   const outcome = await resolveChargeOutcome(chargeKey)
   if (!outcome || !outcome.settled) {
@@ -615,7 +671,7 @@ export async function reconcileCharge<S extends Schema>(
   await confirmSettlement(
     chargeKey,
     { amount: outcome.amount, currency: outcome.currency, providerRef: outcome.providerRef },
-    { ledger, db },
+    { ledger, db, onProblem },
   )
   await intentStore.markIntentSettled(chargeKey)
   return 'settled'
@@ -671,11 +727,13 @@ function forPreflight(provider: string, event: SettlementEvent): SettlementEvent
 
 /**
  * The claim for the money of an event. It has the key too, because `providerRef` can name something that is paid more than once, such
- * as a subscription. A failed try moved no money, and the next one has the same `providerRef`.
+ * as a subscription. A failed try moved no money, and the next one has the same `providerRef`. A charge key can be long, and the
+ * column of the store may not be, so a hash stands for a claim of more than 64 characters.
  */
-function moneyClaim(provider: string, event: ProviderEvent): string[] {
+async function moneyClaim(provider: string, event: ProviderEvent): Promise<string[]> {
   if (event.kind === 'other' || event.kind === 'payment_failed' || !event.providerRef) return []
-  return [idempotencyKey([provider, event.kind, event.providerRef, event.kind === 'settlement' ? event.chargeKey : event.refundKey])]
+  const claim = idempotencyKey([provider, event.kind, event.providerRef, event.kind === 'settlement' ? event.chargeKey : event.refundKey])
+  return [claim.length <= 64 ? claim : `${idempotencyKey([provider, event.kind])}:${(await hashToken(claim)).slice(0, 32)}`]
 }
 
 /** The messages of the providers have a few kilobytes. */
@@ -686,11 +744,16 @@ export type IngestWebhookDeps<S extends Schema = Schema> = LedgerDbBag<S> & {
   dedupStore: DedupStore
   dispatch: WebhookDispatch
   settlementPreflight?: SettlementPreflight
+  /**
+   * Gets a payment for something that another payment had paid already. `dispatch` doesn't get that one then. Without `onProblem`
+   * it is written to `console.error`, and `dispatch` gets it like any other.
+   */
+  onProblem?: ReportPaymentProblem | undefined
 }
 
 export async function ingestWebhook<S extends Schema>(
   req: Request,
-  { provider, dedupStore, dispatch, ledger, db, settlementPreflight }: IngestWebhookDeps<S>,
+  { provider, dedupStore, dispatch, ledger, db, settlementPreflight, onProblem }: IngestWebhookDeps<S>,
 ): Promise<Response> {
   if (req.bodyUsed) {
     // A host misconfiguration, not a forgery: 500 keeps the provider retrying so
@@ -730,7 +793,7 @@ export async function ingestWebhook<S extends Schema>(
   // A payment or refund can come in several events, and a delivery belongs to one of them. So each has a claim of its own.
   const delivery = event.deliveryId === undefined ? undefined : `${provider.provider}:delivery:${event.deliveryId}`
   const message = delivery === undefined ? [event.eventId] : [event.eventId, delivery]
-  const money = moneyClaim(provider.provider, event)
+  const money = await moneyClaim(provider.provider, event)
 
   const held: string[] = []
   // Best effort: without it the claims expire by themselves.
@@ -781,6 +844,7 @@ export async function ingestWebhook<S extends Schema>(
     return new Response(null, { status: 200 })
   }
 
+  let reported = false
   try {
     // MODULE-OWNED post (settlement/refund reversal) — runs before dispatch. A
     // transient failure (ledger/DB hiccup) is CAUGHT → 500, claim left UNMARKED
@@ -796,7 +860,9 @@ export async function ingestWebhook<S extends Schema>(
         await release(money)
         return new Response(null, { status: 200 })
       }
-      await confirmSettlement(event.chargeKey, event, { ledger, db })
+      await confirmSettlement(event.chargeKey, { ...event, provider: provider.provider }, {
+        ledger, db, ...(onProblem ? { onProblem: async (problem) => { await onProblem(problem); reported = true } } : {}),
+      })
     }
   } catch (error) {
     // Any throw from the module-owned post ⇒ 500, the safe retryable default.
@@ -805,7 +871,7 @@ export async function ingestWebhook<S extends Schema>(
   }
 
   try {
-    await dispatch(event)
+    if (!reported) await dispatch(event)
   } catch (error) {
     // M6: dispatch threw after its effect — leave the event unprocessed, so the next delivery runs it again.
     await release()
@@ -813,7 +879,8 @@ export async function ingestWebhook<S extends Schema>(
   }
 
   try {
-    await markProcessed(held)
+    // The money first: after a stop in between, no other event about it is dispatched again.
+    await markProcessed([...money, ...message])
   } catch {
     // markProcessed runs AFTER post+dispatch already succeeded ⇒ the event WAS
     // fully processed, so 200 is truthful, and a 500 would only make the provider

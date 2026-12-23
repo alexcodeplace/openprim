@@ -41,6 +41,18 @@ export type OtpEmailConfig = {
 
 export class OtpError extends Error {}
 
+/** Not one plain address. */
+class OtpAddressError extends OtpError {
+  get publicError() { return { code: 'OTP_EMAIL_INVALID', status: 422 } }
+  override readonly name = 'OtpAddressError'
+  readonly field = 'email'
+}
+
+class OtpRateLimitedError extends OtpError {
+  get publicError() { return { code: 'RATE_LIMITED', status: 429 } }
+  override readonly name = 'OtpRateLimitedError'
+}
+
 export class OtpExpiredError extends OtpError {
   get publicError() { return { code: 'OTP_EXPIRED', status: 400 } }
   override readonly name = 'OtpExpiredError'
@@ -81,9 +93,9 @@ export function createOtpEmail(config: OtpEmailConfig) {
       message: { subject: string; text: string },
     ): Promise<{ expiresAt: number }> {
       const email = normalizeEmail(rawEmail)
-      if (!email) throw new OtpError('invalid email address')
+      if (!email) throw new OtpAddressError('invalid email address')
       if (config.rateLimit && !(await config.rateLimit(email))) {
-        throw new OtpError('rate limited')
+        throw new OtpRateLimitedError('rate limited')
       }
       const code = randomCode()
       const codeHash = await hashToken(code)

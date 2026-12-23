@@ -39,6 +39,11 @@ import { reconcileOpenCharges } from '@openprim/billing/store-db'
 
 const DAY = 24 * 60 * 60_000
 const UNPAID = ['requires_payment_method', 'requires_confirmation', 'requires_action']
+// With these the buyer has a voucher, an account number or a small deposit to check, and has days for it.
+const TAKES_DAYS = [
+  'boleto_display_details', 'display_bank_transfer_instructions', 'konbini_display_details', 'multibanco_display_details',
+  'oxxo_display_details', 'verify_with_microdeposits',
+]
 
 // Run this every few minutes.
 const finishOpenCharges = () => reconcileOpenCharges({
@@ -46,8 +51,9 @@ const finishOpenCharges = () => reconcileOpenCharges({
   async resolveChargeOutcome({ chargeKey, openSince }) {
     const old = Date.now() - openSince.getTime() > DAY
     let { data: [payment] } = await stripe.paymentIntents.search({ query: `metadata['chargeKey']:'${chargeKey}'` })
+    const unpaid = payment && UNPAID.includes(payment.status) && !TAKES_DAYS.includes(payment.next_action?.type ?? '')
     // Nobody paid for a day. Cancel it first, so that nobody can pay it later.
-    if (payment && old && UNPAID.includes(payment.status)) payment = await stripe.paymentIntents.cancel(payment.id)
+    if (payment && old && unpaid) payment = await stripe.paymentIntents.cancel(payment.id)
     if (payment ? payment.status === 'canceled' : old) return 'failed'
     if (payment?.status !== 'succeeded') return null
     return { settled: true, providerRef: payment.id, amount: payment.amount_received, currency: payment.currency.toUpperCase() }
@@ -59,6 +65,8 @@ const finishOpenCharges = () => reconcileOpenCharges({
   charges. The next run goes on with the ones it looked at longest ago. Change the number with `{ limit: 500 }` as the second
   argument.
 - **`'failed'` closes a charge for good.** Say that only when nobody can pay it any more. On `null` the charge stays open.
+- **The timer closes the charge, and not your order.** End the order before you return `'failed'`, because the timer doesn't look at that
+  charge again. For an order of `@openprim/commerce-checkout`, call `failCheckout`.
 - An error goes to `console.error`, or to your `onError`. That charge stays open, and the others get their turn.
 
 **Keep the `chargeKey` until you know how the charge ended.** After a lost connection, or an error with the code
@@ -311,15 +319,37 @@ dispatch: async (event) => {
 ## What `ingestWebhook` takes
 
 - A payment or refund reaches `dispatch` once, also when the provider reports it in several events. Your dedup store gets two IDs
-  for such an event: the event's own, and one for the payment or refund that starts like `stripe:refund:re_1:`. For PayPal there is a
-  third one, for the delivery. So its ID column has to be text.
+  for such an event: the event's own, and one for the payment or refund that starts like `stripe:refund:` and has at most 64
+  characters. For PayPal there is a third one, for the delivery. So its ID column has to be text, for 64 characters or more.
 - A payment that failed is a `payment_failed` event, and nothing is booked. When `event.onItsWay` is true, the buyer was done and the
   money should have come later, such as a bank debit that bounced. End the order then. When it's false, as after a refused card, the
   buyer can try again. For Stripe, subscribe your webhook to `payment_intent.payment_failed`.
-- PayPal's messages can be four days old, and one delivery belongs to one event.
+- PayPal's messages can be four days old, and one delivery belongs to one event. `PAYMENT.CAPTURE.REFUNDED` has the refund in
+  `raw.resource` as PayPal's API has it, so `paypalEventRefund` and `paypalCaptureId` read that.
 - Stripe events of connected accounts are `other`, and so are test events when your key is a live one. If you take payments
   directly on connected accounts, look at `event.raw` in `dispatch` and book them yourself.
 - A message can have up to one mebibyte. A larger one is answered with 413.
+
+**A buyer can pay twice,** for example in two tabs. The first payment of a charge key counts. Pass `onProblem` to get the second one, and
+send it back:
+
+```ts
+import type { PaymentProblem } from '@openprim/billing'
+
+const onProblem = async ({ message, providerRef, amount }: PaymentProblem) => {
+  await payments.refund({ refundKey: `back-${providerRef}`, providerChargeId: providerRef, amount })
+  await tellStaff(message)
+}
+
+const webhook = (request: Request) => ingestWebhook(request, { provider: payments, dedupStore, ledger, db, dispatch, onProblem })
+```
+
+- `dispatch` doesn't get that payment then. Without `onProblem` it is written to `console.error`, and `dispatch` gets it like any other.
+- It is in your ledger under a key of its own, because you have the money until you send it back.
+- `onProblem` can run twice for one payment. When it throws, the provider sends the event again.
+- `confirmSettlement` takes `onProblem`, too. It knows Stripe's payments by their ID. For another provider, pass `provider` with the ID
+  from the provider's own message.
+- A payment that was booked before you updated doesn't say which one it is, so a second one is not found there.
 
 **A Stripe refund can fail weeks after it succeeded,** for example when the buyer's bank account is closed. You have the money back
 then, and the buyer still waits for it. Subscribe your webhook to `refund.failed`, book it back, and pay the buyer in another way:

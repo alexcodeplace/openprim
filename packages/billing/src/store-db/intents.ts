@@ -84,7 +84,14 @@ export async function reconcileOpenCharges<S extends BillingSchema>(
     try {
       const outcome = await resolveChargeOutcome(charge)
       if (outcome === 'failed') await intentStore.markIntentFailed(charge.chargeKey)
-      else await reconcileCharge(charge.chargeKey, { intentStore, ledger, db, resolveChargeOutcome: async () => outcome })
+      else {
+        if (outcome?.settled) {
+          // What was paid, and not what was asked for. `settleCharge` repeats it, and notices a request for another amount.
+          const { amount, currency, providerRef } = outcome
+          await db.update(chargeIntents).set({ amount, currency, providerRef }).where(eq(key, charge.chargeKey))
+        }
+        await reconcileCharge(charge.chargeKey, { intentStore, ledger, db, resolveChargeOutcome: async () => outcome })
+      }
     } catch (error) {
       await onError(error, charge)
     }

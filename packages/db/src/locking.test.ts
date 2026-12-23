@@ -3,7 +3,7 @@ import { sql } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/pglite'
 import { describe, it, expect, vi } from 'vitest'
 import type { Querier } from './index.js'
-import { isD1Client, supportsPostgresTransactions, withAdvisoryLock } from './locking.js'
+import { createInTurn, isD1Client, supportsPostgresTransactions, withAdvisoryLock } from './locking.js'
 import { createNeonHttpClient } from './postgres/neon-http.js'
 import { createPgliteClient } from './postgres/pglite.js'
 import { createD1Client } from './sqlite/d1.js'
@@ -26,6 +26,28 @@ describe('supportsPostgresTransactions', () => {
     const db = createNeonHttpClient({ connectionString: 'postgresql://user:pass@db.example.test/app' })
     expect(typeof Reflect.get(db, 'transaction')).toBe('function')
     expect(supportsPostgresTransactions(db)).toBe(false)
+  })
+})
+
+describe('createInTurn', () => {
+  it('creates what is missing, in and outside of a transaction, and says what went wrong', async () => {
+    const db = createPgliteClient()
+    try {
+      const table = sql`CREATE TABLE IF NOT EXISTS thing (id text PRIMARY KEY, note text DEFAULT '$$;')`
+      await db.execute(createInTurn(table))
+      await db.transaction(async (tx) => {
+        await tx.execute(createInTurn(table))
+        await tx.execute(createInTurn('CREATE INDEX IF NOT EXISTS thing_note_idx ON thing (note)'))
+      })
+      await db.execute(sql`INSERT INTO thing (id) VALUES ('a'), ('b')`)
+      expect((await db.execute(sql`SELECT indexname FROM pg_indexes WHERE tablename = 'thing' ORDER BY 1`)).rows)
+        .toEqual([{ indexname: 'thing_note_idx' }, { indexname: 'thing_pkey' }])
+      // Two rows have the same note.
+      await expect(db.execute(createInTurn('CREATE UNIQUE INDEX IF NOT EXISTS thing_note_uq ON thing (note)')))
+        .rejects.toMatchObject({ cause: { code: '23505' } })
+    } finally {
+      await db.$client.close()
+    }
   })
 })
 

@@ -31,6 +31,7 @@ import {
   type PaymentProvider,
   type ProviderEvent,
   type RefundResult,
+  type ReportPaymentProblem,
 } from './index.js'
 
 type TestSchema = typeof ledgerSchema
@@ -630,7 +631,7 @@ describe('ingestWebhook M5 claim floor', () => {
     expect([...holders]).toEqual([['evt_retry', 'a later delivery'], ['stripe:settlement:pi_retry:ord-retry', 'a later delivery']])
     holders.clear()
     expect((await deliver()).status).toBe(200)
-    expect([...processed]).toEqual(['evt_retry', 'stripe:settlement:pi_retry:ord-retry'])
+    expect([...processed]).toEqual(['stripe:settlement:pi_retry:ord-retry', 'evt_retry'])
     expect((await deliver(async () => { throw new Error('must not run again') })).status).toBe(200)
     expect(await db.select().from(ledgerEntries)).toHaveLength(1)
   })
@@ -793,6 +794,26 @@ describe('ingestWebhook with several events about the same money', () => {
     expect(seen).toEqual(['evt_1'])
   })
 
+  it('dispatches nothing again when the server stopped before it could mark the event', async () => {
+    const { deliver, seen, dedupStore } = await open()
+    const mark = dedupStore.markProcessed
+    dedupStore.markProcessed = async (id) => { if (id === 'evt_1') throw new Error('stopped'); await mark(id) }
+    expect(await deliver({ eventId: 'evt_1', ...settlement })).toBe(200)
+    dedupStore.markProcessed = mark
+    dedupStore.expire()
+    for (const eventId of ['evt_2', 'evt_1']) expect(await deliver({ eventId, ...settlement })).toBe(200)
+    expect(seen).toEqual(['evt_1'])
+  })
+
+  it('asks the store for IDs of at most 64 characters, however long the charge key is, and tells payments apart', async () => {
+    const { deliver, seen, dedupStore } = await open()
+    const paidFor = (order: string) => ({ ...settlement, chargeKey: `charge:${'\u00e9'.repeat(100)}${order}`, providerRef: 'pi_3Nispe2eZvKYlo2C00000001' })
+    for (const [index, order] of ['a', 'a', 'b'].entries()) expect(await deliver({ eventId: `evt_${index}`, ...paidFor(order) })).toBe(200)
+    expect(seen).toEqual(['evt_0', 'evt_2'])
+    const money = dedupStore.processed().filter((id) => !id.startsWith('evt_'))
+    expect(money).toEqual([expect.stringMatching(/^stripe:settlement:[0-9a-f]{32}$/), expect.stringMatching(/^stripe:settlement:[0-9a-f]{32}$/)])
+  })
+
   it('books a payment that settlementPreflight accepts after it had rejected it', async () => {
     const { deliver, seen, booked } = await open(async ({ eventId }) => eventId === 'evt_1' ? 'reject' : 'accept')
     expect(await deliver({ eventId: 'evt_1', ...settlement })).toBe(200)
@@ -902,7 +923,7 @@ describe('ingestWebhook owns-its-Response floor', () => {
     )
 
     expect(res.status).toBe(200)
-    expect(dedup.marked).toEqual(['evt_post_refund', idempotencyKey(['stripe', 'refund', 're_x', 'refund:ord-post-2:re_x'])])
+    expect(dedup.marked).toEqual([idempotencyKey(['stripe', 'refund', 're_x', 'refund:ord-post-2:re_x']), 'evt_post_refund'])
     expect(dispatch).toHaveBeenCalledTimes(1)
   })
 
@@ -1215,6 +1236,68 @@ describe('refundCharge and confirmRefund', () => {
       .from(ledgerEntries)
       .where(eq(ledgerEntries.idempotencyKey, refundKey))
     expect(refundRows).toHaveLength(1)
+  })
+})
+
+describe('two payments for one charge key', () => {
+  const first = { eventId: 'evt_1', kind: 'settlement' as const, chargeKey: 'ord-1', providerRef: 'pi_1', amount: 2500, currency: 'USD' }
+  const second = { ...first, eventId: 'evt_2', providerRef: 'pi_2' }
+
+  async function open(provider = 'stripe', onProblem?: ReportPaymentProblem) {
+    const db = await createTestDb()
+    const dedupStore = memoryDedupStore()
+    const seen: string[] = []
+    const deliver = async (event: ProviderEvent) => (await ingestWebhook(new Request('https://host/webhook', { method: 'POST', body: '{}' }), {
+      provider: makeProvider({ provider, parseWebhook: vi.fn(async () => event) }),
+      dedupStore, ledger: asLedgerSeam(), db, onProblem, dispatch: async ({ eventId }) => { seen.push(eventId) },
+    })).status
+    const booked = async () => Object.fromEntries((await db.select().from(ledgerEntries)).map(({ idempotencyKey: key, delta }) => [key, delta]))
+    return { db, deliver, seen, booked }
+  }
+
+  it.each([['stripe', 'pi_1', 'pi_2'], ['morning', 'a1', 'b2']])('books and reports the second one from %s, and its refund takes it off again', async (provider, one, two) => {
+    const onProblem = vi.fn()
+    const { db, deliver, seen, booked } = await open(provider, onProblem)
+    expect(await deliver({ ...first, providerRef: one })).toBe(200)
+    expect(await deliver({ ...second, providerRef: two })).toBe(200)
+    expect(await booked()).toEqual({ 'charge:ord-1': 2500n, [`charge:ord-1:${two}`]: 2500n })
+    expect(onProblem.mock.calls).toEqual([[{
+      kind: 'second_payment', chargeKey: 'ord-1', providerRef: two, paidBy: one, amount: 2500, currency: 'USD', message: expect.stringContaining(two),
+    }]])
+    expect(seen).toEqual(['evt_1'])
+    await confirmRefund('refund:ord-1:re_1', { chargeKey: 'ord-1', providerChargeId: two, providerRef: 're_1', amount: 2500, currency: 'USD' }, { ledger: asLedgerSeam(), db })
+    expect(Object.values(await booked()).reduce((sum, delta) => sum + delta, 0n)).toBe(2500n)
+  })
+
+  it('reports it again when the report failed', async () => {
+    const onProblem = vi.fn(async () => {}).mockRejectedValueOnce(new Error('no mail'))
+    const { deliver, booked } = await open('stripe', onProblem)
+    await deliver(first)
+    expect([await deliver(second), await deliver(second), await deliver(second)]).toEqual([500, 200, 200])
+    expect(onProblem).toHaveBeenCalledTimes(2)
+    expect(Object.keys(await booked())).toHaveLength(2)
+  })
+
+  it('writes it to the log without onProblem, and dispatch gets it as before', async () => {
+    const said = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { deliver, seen } = await open()
+    await deliver(first)
+    await deliver(second)
+    expect(said.mock.calls.flat().join()).toMatch(/pi_2.*second one for ord-1.*pi_1/)
+    said.mockRestore()
+    expect(seen).toEqual(['evt_1', 'evt_2'])
+  })
+
+  it('leaves one payment alone that is booked again, or under an ID of another kind', async () => {
+    const onProblem = vi.fn()
+    const { db, booked } = await open()
+    const bag = { ledger: asLedgerSeam(), db, onProblem }
+    for (const providerRef of ['pi_1', 'pi_1', 'ch_1', 'own-id', undefined]) await confirmSettlement('ord-1', { amount: 2500, currency: 'USD', ...(providerRef ? { providerRef } : {}) }, bag)
+    // An earlier version did not save which payment it was.
+    await db.insert(ledgerEntries).values({ idempotencyKey: 'charge:ord-2', delta: 2500n, currency: 'USD', reason: 'earlier' })
+    await confirmSettlement('ord-2', { amount: 2500, currency: 'USD', providerRef: 'pi_9' }, bag)
+    expect(await booked()).toEqual({ 'charge:ord-1': 2500n, 'charge:ord-2': 2500n })
+    expect(onProblem).not.toHaveBeenCalled()
   })
 })
 

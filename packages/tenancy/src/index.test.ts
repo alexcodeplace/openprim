@@ -2,6 +2,9 @@ import { describe, expect, it } from 'vitest'
 import {
   createMemoryTenancyStore,
   createTenancy,
+  LastOwnerError,
+  MembershipFrozenError,
+  NotAMemberError,
   type IsolationAdapter,
   type RbacAdapter,
   type ScopedQuerier,
@@ -161,6 +164,49 @@ describe('the owner of a new team', () => {
     const tenancy = createTenancy({ store: createMemoryTenancyStore(), rbac: roles })
     const acme = await tenancy.createTenant({ slug: 'acme', name: 'Acme', ownerId: 'ann', status: 'pending' })
     expect(await tenancy.resolveCapabilities('ann', acme.id)).toEqual([])
+  })
+})
+
+describe('members of the memory store', () => {
+  const start = async () => {
+    const teams = createTenancy({ store: createMemoryTenancyStore(), roles: { owner: ['members:manage'], viewer: ['tasks:read'] } })
+    const { id } = await teams.createTenant({ slug: 'acme', name: 'Acme', ownerId: 'ann' })
+    return { teams, id }
+  }
+
+  it('are let in by an approval, which never brings a frozen member back', async () => {
+    const { teams, id } = await start()
+    await teams.addMember({ tenantId: id, userId: 'bob', roleKey: 'viewer', status: 'pending_approval' })
+    expect(await teams.unfreezeMember(id, 'bob')).toMatchObject({ status: 'pending_approval' })
+    expect(await teams.approveMember(id, 'bob')).toMatchObject({ roleKey: 'viewer', status: 'active' })
+    expect(await teams.approveMember(id, 'bob')).toMatchObject({ status: 'active' })
+    expect(await teams.resolveCapabilities('bob', id)).toEqual(['tasks:read'])
+    await teams.freezeMember(id, 'bob')
+    await expect(teams.approveMember(id, 'bob')).rejects.toBeInstanceOf(MembershipFrozenError)
+    expect(await teams.resolveCapabilities('bob', id)).toEqual([])
+    expect(await teams.unfreezeMember(id, 'bob')).toMatchObject({ status: 'active' })
+    for (const letIn of [teams.approveMember, teams.unfreezeMember]) await expect(letIn(id, 'nobody')).rejects.toBeInstanceOf(NotAMemberError)
+  })
+
+  it('include an active owner at all times', async () => {
+    const { teams, id } = await start()
+    await teams.addMember({ tenantId: id, userId: 'bob', roleKey: 'owner', status: 'pending_approval' })
+    for (const leave of [() => teams.removeMember(id, 'ann'), () => teams.freezeMember(id, 'ann'), () => teams.setMemberRole(id, 'ann', 'viewer')]) {
+      await expect(leave()).rejects.toBeInstanceOf(LastOwnerError)
+    }
+    expect(await teams.setMemberRole(id, 'ann', 'owner')).toMatchObject({ roleKey: 'owner', status: 'active' })
+    await teams.approveMember(id, 'bob')
+    await teams.removeMember(id, 'ann')
+    expect((await teams.listMembers(id)).map(({ userId }) => userId)).toEqual(['bob'])
+  })
+
+  it('stay as they are with a store of your own that can not let anybody in, and the error says so', async () => {
+    const { activateMember: _, ...own } = createMemoryTenancyStore()
+    const teams = createTenancy({ store: own, roles: {} })
+    const { id } = await teams.createTenant({ slug: 'acme', name: 'Acme', ownerId: 'ann' })
+    await teams.addMember({ tenantId: id, userId: 'bob', roleKey: 'viewer', status: 'pending_approval' })
+    for (const letIn of [teams.approveMember, teams.unfreezeMember]) await expect(letIn(id, 'bob')).rejects.toThrow('your TenancyStore has no activateMember')
+    expect(await own.getMembership(id, 'bob')).toMatchObject({ status: 'pending_approval' })
   })
 })
 

@@ -16,6 +16,9 @@
     "presigned-url",
     "storage-quota",
     "cloudflare-r2",
+    "s3",
+    "minio",
+    "vercel-blob",
     "cloudflare-workers",
     "typescript",
     "drizzle",
@@ -30,6 +33,11 @@
     "directory": "packages/uploads"
   },
   "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
     "./magic-bytes": {
       "types": "./dist/magic-bytes.d.ts",
       "import": "./dist/magic-bytes.js",
@@ -94,6 +102,21 @@
       "types": "./dist/storage-postgres.d.ts",
       "import": "./dist/storage-postgres.js",
       "default": "./dist/storage-postgres.js"
+    },
+    "./s3": {
+      "types": "./dist/s3.d.ts",
+      "import": "./dist/s3.js",
+      "default": "./dist/s3.js"
+    },
+    "./folder": {
+      "types": "./dist/folder.d.ts",
+      "import": "./dist/folder.js",
+      "default": "./dist/folder.js"
+    },
+    "./vercel-blob": {
+      "types": "./dist/vercel-blob.d.ts",
+      "import": "./dist/vercel-blob.js",
+      "default": "./dist/vercel-blob.js"
     }
   },
   "files": [
@@ -124,6 +147,7 @@
     "@cloudflare/vitest-pool-workers": "catalog:",
     "@cloudflare/workers-types": "catalog:",
     "@openprim/db": "workspace:*",
+    "@openprim/util": "workspace:*",
     "@tooling/tsdown-config": "workspace:*",
     "aws4fetch": "^1.0.20",
     "tsdown": "catalog:",
