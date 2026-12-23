@@ -106,6 +106,8 @@ export class MarketingProviderError extends MarketingError {
     readonly provider: string,
     readonly retryable = false,
     readonly cause?: unknown,
+    /** How long the provider asks to wait before the next try, when it said so. */
+    readonly retryAfterMs?: number,
   ) {
     super(message)
   }
