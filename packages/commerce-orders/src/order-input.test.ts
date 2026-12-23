@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it } from 'vitest'
 import { createPgliteClient } from '@openprim/db/pglite'
 import { createOrder } from './create-order.js'
-import { isOrderIdempotencyConflictError, isOrderIntegrityError, isOrderValidationError } from './errors.js'
+import { isOrderChargeConflictError, isOrderIdempotencyConflictError, isOrderIntegrityError, isOrderValidationError } from './errors.js'
 import { markPaid } from './mark-paid.js'
 import { pushSchema } from './migrate.js'
 import type { OrderInput, OrderInputLine } from './order-input.js'
@@ -71,11 +71,17 @@ describe('createOrder with only what the shop knows', () => {
 
     it('does not take a retry for another payment', async () => {
       const idempotencyKey = crypto.randomUUID()
-      const { id } = await create({ idempotencyKey, paid: { chargeRef: 'pi_1' } })
-      expect((await create({ idempotencyKey, paid: { chargeRef: 'pi_1' } })).id).toBe(id)
-      for (const paid of [{ chargeRef: 'pi_2' }, undefined]) {
+      const { id } = await create({ idempotencyKey, paid: { chargeRef: 'pi_retry' } })
+      expect((await create({ idempotencyKey, paid: { chargeRef: 'pi_retry' } })).id).toBe(id)
+      for (const paid of [{ chargeRef: 'pi_another' }, undefined]) {
         await expect(create({ idempotencyKey, paid })).rejects.toSatisfy(isOrderIdempotencyConflictError)
       }
+    })
+
+    it('takes a payment for one order only', async () => {
+      const paid = { chargeRef: 'pi_once' }
+      const { id } = await create({ paid })
+      await expect(create({ paid })).rejects.toSatisfy((error: unknown) => isOrderChargeConflictError(error) && error.context.orderId === id)
     })
 
     it('needs to know which payment', async () => {

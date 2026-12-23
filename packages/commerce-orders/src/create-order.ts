@@ -1,7 +1,8 @@
 import { copyNewOrder, text } from './copy-new-order.js'
-import { eq } from 'drizzle-orm'
+import { and, eq, ne, sql } from 'drizzle-orm'
 import type { PostgresTransaction } from '@openprim/db'
 import {
+  OrderChargeConflictError,
   OrderIdempotencyConflictError,
   OrderIntegrityError,
   OrderValidationError,
@@ -106,9 +107,17 @@ function computeRequestHash(input: Omit<NewOrder, 'idempotencyKey'>, amounts: bo
     ? payload : { ...payload, shipping: bigintToDecimal(input.shipping) })
 }
 
+/** One payment pays for one order. Two calls with the same payment wait for each other here. */
+async function assertPaysOnce<S extends OrdersSchema>(tx: PostgresTransaction<S>, chargeRef: string, idempotencyKey: string): Promise<void> {
+  await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${`order-charge:${chargeRef}`}, 0))`)
+  const [other] = await tx.select({ id: order.id }).from(order).where(and(eq(order.chargeRef, chargeRef), ne(order.idempotencyKey, idempotencyKey))).limit(1)
+  if (other) throw new OrderChargeConflictError({ orderId: other.id, existingChargeRef: chargeRef, attemptedChargeRef: chargeRef })
+}
+
 /**
  * Saves an order with its lines, once per `idempotencyKey`. It works out the sums you leave out, and throws `OrderIntegrityError` when
- * the ones you give don't add up to `total`.
+ * the ones you give don't add up to `total`. It doesn't ask the provider about `paid.chargeRef`, and throws `OrderChargeConflictError`
+ * when another order has that payment.
  */
 export async function createOrder<S extends OrdersSchema>(
   tx: PostgresTransaction<S>,
@@ -131,6 +140,7 @@ export async function createOrder<S extends OrdersSchema>(
 
   const requestHash = computeRequestHash(input, true, chargeRef)
   const now = new Date()
+  if (chargeRef !== null) await assertPaysOnce(tx, chargeRef, input.idempotencyKey)
 
   const [created] = await tx
     .insert(order)

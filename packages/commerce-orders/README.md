@@ -82,6 +82,8 @@ await db.transaction((tx) => createOrder(tx, {
 - For a price that the pieces don't divide, such as three for 10.00, give `lineTotal` and leave out `unitPrice`.
 - Everything goes to the platform. As soon as a line has a `vendorId`, you have to say with `splits` who gets what.
 - **Money that is there already:** with `paid: { chargeRef }` the order starts as `paid`. `chargeRef` is the payment at your provider.
+  `createOrder` doesn't ask the provider, so compare its amount and currency with `total` first. One payment pays for one order: another
+  order with the same `chargeRef` is an `OrderChargeConflictError`.
 
 ## What an order keeps
 
