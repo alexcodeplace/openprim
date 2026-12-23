@@ -18,7 +18,7 @@ These entries keep their data in your database through Drizzle, so your project 
 | `@openprim/auth/engine-custom` | `npm install drizzle-orm` |
 | `@openprim/auth/email-ownership` | `npm install drizzle-orm @openprim/db`, because it takes a transaction or a D1 client of `@openprim/db` |
 | `@openprim/auth/engine-better-auth` | `npm install drizzle-orm better-auth` |
-| `@openprim/auth/oidc-provider-better-auth` | `npm install drizzle-orm better-auth @better-auth/oauth-provider` |
+| `@openprim/auth/oidc-provider-better-auth` | `npm install drizzle-orm better-auth@1.7.4 @better-auth/oauth-provider@1.7.4` |
 
 ## Custom engine database
 
