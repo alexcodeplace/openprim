@@ -21,11 +21,11 @@ const BREVO_URL = 'https://api.brevo.com/v3/smtp/email'
 export function makeBrevoAdapter<M extends MailMessage = PlainMailMessage>({
   apiKey,
   fetchImpl = fetch,
-  attachments = refuseFiles,
+  attachments,
 }: BrevoAdapterConfig<M>): MailAdapter<M> {
   return {
     async send(msg: M): Promise<MailResult> {
-      const body = { ...toBrevoBody(msg), ...attachments(msg) }
+      const body = { ...toBrevoBody(msg), ...(attachments ?? refuseFiles)(msg, 'brevo') }
 
       let response: Response
       try {

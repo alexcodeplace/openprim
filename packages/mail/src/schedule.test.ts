@@ -140,6 +140,18 @@ it('files without the attachments option are refused, not left out', async () =>
   expect(calls).toEqual([])
 })
 
+it.each(providers)('%s refuses the attachments of another provider, and takes null for none', async (name) => {
+  const factory = { resend: makeResendScheduler, brevo: makeBrevoScheduler, sendgrid: makeSendGridScheduler }[name] as (config: unknown) => MailScheduler<MailMessageWithAttachments>
+  const { fetchImpl, calls } = provider(...accepted[name])
+  const wrong = name === 'resend' ? sendgridAttachments : resendAttachments
+  await expect(factory({ apiKey: 'key', fetchImpl, attachments: wrong }).schedule({ ...message, attachments: [file] }, at))
+    .rejects.toMatchObject({ name: 'MailValidationError', field: 'attachments' })
+  await expect(factory({ apiKey: 'key', fetchImpl, attachments: null }).schedule({ ...message, attachments: [file] }, at))
+    .rejects.toMatchObject({ name: 'MailValidationError', field: 'attachments' })
+  expect(calls).toEqual([])
+  await expect(factory({ apiKey: 'key', fetchImpl, attachments: null }).schedule(message, at)).resolves.toMatchObject({ provider: name })
+})
+
 describe.each(providers)('when %s says no', (name) => {
   const quoted = () => json({ message: 'private to@example.com secret-key', errors: [{ message: 'private to@example.com secret-key' }] }, 422)
   const failure = async (run: Promise<unknown>) => {

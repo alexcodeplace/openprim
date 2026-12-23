@@ -6,7 +6,6 @@ export type MailBatchResult = ({ ok: true } & MailResult) | { ok: false; error: 
 
 export type BatchRules<M extends MailMessage, Wire> = {
   provider: string
-  canAttach: boolean
   /** The most messages and bytes in one request. */
   most: number
   mostBytes: number
@@ -32,7 +31,7 @@ export async function sendBatch<M extends MailMessage, Wire>(messages: readonly 
   for (let place = 0; place < messages.length; place++) {
     try {
       const msg = messages[place] as M
-      checkMessage(msg, rules.canAttach)
+      checkMessage(msg)
       if (msg.idempotencyKey !== undefined) throw new MailValidationError('a message in a batch has no idempotencyKey of its own', 'idempotencyKey')
       const wire = rules.toWire(msg)
       const bytes = new TextEncoder().encode(JSON.stringify(wire)).length + 1 // and a comma

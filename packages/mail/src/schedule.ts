@@ -2,6 +2,7 @@ import { makeResendAdapter, type ResendAdapterConfig } from './resend.js'
 import { makeSendGridAdapter, type SendGridAdapterConfig } from './sendgrid.js'
 import type { BrevoAdapterConfig } from './brevo.js'
 import { toBrevoBody } from './brevo-body.js'
+import { refuseFiles } from './files.js'
 import {
   MailProviderError,
   MailValidationError,
@@ -30,18 +31,19 @@ const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f
 type Fields = Record<string, unknown> | undefined
 
 /** What every provider has in common: nothing leaves before the message, its files and the time are right. */
-function makeScheduler<M extends MailMessage>(
-  { provider, days, attachments }: { provider: string; days: number; attachments: AttachmentSupport<string, M> | undefined },
+function makeScheduler<Provider extends string, M extends MailMessage>(
+  { provider, days, attachments }: { provider: Provider; days: number; attachments: AttachmentSupport<Provider, M> | undefined },
   schedule: (msg: M, at: Date, files: Fields) => Promise<ScheduledMail>,
   cancel: (cancelId: string) => Promise<void>,
 ): MailScheduler<M> {
   return {
     async schedule(msg, at) {
-      checkMessage(msg, attachments !== undefined)
+      checkMessage(msg)
+      const files = (attachments ?? refuseFiles)(msg, provider)
       const wait = ((at as Partial<Date> | undefined)?.getTime?.() ?? NaN) - Date.now()
       // A provider sends an email at once when its time has passed.
       if (!(wait > 0 && wait <= days * DAY_MS)) throw new MailValidationError(`${provider} takes a time in the next ${days} days`, 'at')
-      return schedule(msg, at, attachments?.(msg))
+      return schedule(msg, at, files)
     },
     async cancel(cancelId) {
       if (!isId(cancelId)) throw new MailValidationError('invalid cancelId', 'cancelId')

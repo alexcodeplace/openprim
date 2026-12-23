@@ -40,10 +40,12 @@ export function makeResendBatch({ apiKey, fetchImpl }: { apiKey: string; fetchIm
       }
       return sendBatch(messages, {
         provider: 'resend',
-        canAttach: false,
         most: 100,
         mostBytes: Infinity,
-        toWire: toResendPayload,
+        toWire: (msg) => {
+          if ((msg as { attachments?: unknown }).attachments) throw new MailValidationError('resend takes no attachments in a batch', 'attachments')
+          return toResendPayload(msg)
+        },
         send: async (piece, number) => readAnswer(await request('resend', 'https://api.resend.com/emails/batch', {
           method: 'POST',
           headers: {

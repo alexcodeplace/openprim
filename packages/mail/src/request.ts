@@ -56,8 +56,8 @@ export function checkApiKey(provider: string, apiKey: unknown): void {
   if (typeof apiKey !== 'string' || !/^[\x21-\x7e]{1,512}$/.test(apiKey)) throw new MailValidationError(`invalid ${provider} apiKey`, 'apiKey')
 }
 
-/** What createMail checks, plus a recipient, and with only the field in the error. A file that nothing would send is refused too. */
-export function checkMessage(msg: MailMessage, canAttach: boolean): void {
+/** What createMail checks, plus a recipient, and with only the field in the error. */
+export function checkMessage(msg: MailMessage): void {
   const refuse = (field: string) => new MailValidationError(`invalid ${field}`, field)
   if (!msg || typeof msg !== 'object') throw refuse('message')
   try {
@@ -66,7 +66,4 @@ export function checkMessage(msg: MailMessage, canAttach: boolean): void {
     throw refuse((error instanceof MailValidationError && error.field) || 'message')
   }
   if (!msg.to?.length) throw refuse('to')
-  if (!canAttach && (msg as { attachments?: unknown[] }).attachments?.length) {
-    throw new MailValidationError('no attachments can go with this email', 'attachments')
-  }
 }
