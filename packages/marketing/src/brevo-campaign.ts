@@ -105,7 +105,7 @@ export async function startCheckedCampaign(
     // Nothing has been sent yet, whatever the check had got to.
     throw error instanceof CampaignStoppedError ? error.cause : error
   })
-  refused.push(...checked.refused)
+  for (const refusal of checked.refused) refused.push(refusal) // one by one, since there can be more than a call takes
   if (checked.sent.length === 0) return { sent: [], refused, unconfirmed: [] }
 
   const goesTo = (listIds: number[]) => ({
