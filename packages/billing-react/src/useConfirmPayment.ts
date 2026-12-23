@@ -13,7 +13,7 @@ export function useConfirmPayment(): {
    */
   status: 'idle' | 'confirming' | 'processing' | 'succeeded' | 'error'
   error: PaymentConfirmError | null
-  /** For a buyer who comes back from their bank's page: `checking`, then the result if they paid. `status` says the same. */
+  /** For a buyer who comes back: `checking` after their bank's page, then the result if they paid. `status` says the same. */
   returned: NonNullable<PaymentUiContextValue['returned']> | null
 } {
   const ctx = useContext(PaymentUiContext)

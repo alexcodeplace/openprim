@@ -53,7 +53,9 @@ export function useCheckoutConfirm(): {
         markSubmitted(cartId)
         dispatch({ type: 'SETTLING', orderId, submitted: true })
       } else if (res.kind === 'error') {
-        dispatch({ type: 'FAILED', error: isPaymentConfirmError(res.error) ? res.error : null })
+        const error = isPaymentConfirmError(res.error) ? res.error : null
+        // Nobody knows if the buyer paid, so ask the server. When the form comes back, it asks the PSP again.
+        dispatch(error?.code === 'payment_unknown' ? { type: 'SETTLING', orderId } : { type: 'FAILED', error })
       }
       // requires_redirect: leave phase 'confirming' — the browser is navigating away.
     } finally {

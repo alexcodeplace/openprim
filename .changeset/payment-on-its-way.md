@@ -10,7 +10,8 @@ A payment that takes longer no longer leaves the button on "confirming", and the
 - `confirm` returns `{ kind: 'processing' }` and `status` becomes `processing` when the buyer is done but the money isn't there yet: a bank debit, a voucher, or money that you only reserved. This was `requires_redirect`, although the browser stayed on the page. If your code lists every result or every `status`, add this one, and tell the buyer that the payment is on its way.
 - When the buyer closes a QR code without paying, `confirm` returns an error with the code `payment_not_finished`, and the form still works.
 - The checkout goes to `settling` after the payment and asks your server how it went. It stays there while the server waits for the payment webhook. Before, the payment form came back in that time, also after a normal card payment.
-- When a buyer comes back from their bank's page, `StripePaymentProvider` asks Stripe how the payment went. The form stays away if they paid.
+- When a buyer comes back from their bank's page, `StripePaymentProvider` asks Stripe how the payment went, also after the Back button. The form stays away if they paid.
+- When the connection drops while the buyer pays, `confirm` asks Stripe, too. Without an answer, the error has the code `payment_unknown`, and the checkout goes to `settling` instead of `failed`.
 - When the buyer pays again for a payment that went through already, `confirm` returns `succeeded` or `processing`. That was an error.
 - After a refused card, the buyer can try again in the same form. Pay did nothing before, until `submit()`.
 - An order that was paid but can't be delivered has the new `phase` `unfulfillable`. It was `failed`, as if nobody had paid. If your code lists every `phase`, add it. `refunded` and `partially_refunded` orders are `paid`; the checkout kept asking before.

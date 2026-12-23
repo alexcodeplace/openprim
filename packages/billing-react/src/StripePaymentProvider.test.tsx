@@ -12,7 +12,10 @@ import { usePaymentElement } from './usePaymentElement'
 const stubStripeNull = Promise.resolve(null)
 
 /** Minimal Stripe shape that passes @stripe/react-stripe-js isStripe validation in jsdom. */
-function makeStripeStub(confirmPayment: ReturnType<typeof vi.fn>): Stripe {
+/** Stripe's answer for a payment that nobody paid yet. */
+const OPEN = { paymentIntent: { status: 'requires_payment_method', next_action: null } }
+
+function makeStripeStub(confirmPayment: ReturnType<typeof vi.fn>, retrievePaymentIntent: (secret: string) => Promise<unknown> = async () => OPEN): Stripe {
   const elements = {}
   return {
     elements: vi.fn(() => elements),
@@ -20,6 +23,7 @@ function makeStripeStub(confirmPayment: ReturnType<typeof vi.fn>): Stripe {
     createPaymentMethod: vi.fn(),
     confirmCardPayment: vi.fn(),
     confirmPayment,
+    retrievePaymentIntent,
   } as unknown as Stripe
 }
 
@@ -59,12 +63,12 @@ describe('a buyer who comes back from their bank', () => {
     const { status, returned } = useConfirmPayment()
     return <><p role="status">{status}</p><p data-testid="returned">{returned === 'checking' ? returned : (returned?.kind ?? 'nothing')}</p><div data-testid="form"><PaymentElement /></div></>
   }
-  async function comeBack(answer: unknown, secret = SECRET) {
-    window.history.replaceState(null, '', `/return?payment_intent=pi_1&payment_intent_client_secret=${secret}`)
+  async function comeBack(answer: unknown, address = `/return?payment_intent=pi_1&payment_intent_client_secret=${SECRET}`) {
+    window.history.replaceState(null, '', address)
     const confirmPayment = vi.fn()
     const retrievePaymentIntent = vi.fn(async () => { if (answer instanceof Error) throw answer; return answer })
     const element = { mount() {}, destroy() {}, on() {}, off() {}, update() {} }
-    const stripe = Promise.resolve({ ...makeStripeStub(confirmPayment), elements: () => ({ create: () => element, getElement: () => null }), retrievePaymentIntent } as unknown as Stripe)
+    const stripe = Promise.resolve({ ...makeStripeStub(confirmPayment, retrievePaymentIntent), elements: () => ({ create: () => element, getElement: () => null }) } as unknown as Stripe)
     render(<StripePaymentProvider publishableKey="pk_test_X" clientSecret={SECRET} stripeOverride={stripe}><ReturnPage /></StripePaymentProvider>)
     await act(async () => { await new Promise((done) => setTimeout(done, 20)) })
     return { retrievePaymentIntent, confirmPayment }
@@ -97,10 +101,57 @@ describe('a buyer who comes back from their bank', () => {
     expect(hasForm()).toBe(false)
   })
 
-  it('does not ask for a payment that is not in the address', async () => {
-    const { retrievePaymentIntent } = await comeBack({ paymentIntent: { status: 'succeeded' } }, 'pi_2_secret_y')
-    expect(retrievePaymentIntent).not.toHaveBeenCalled()
-    expect(hasForm()).toBe(true)
+  describe.each([
+    ['with the Back button', '/checkout'],
+    ['with the address of another payment', '/return?payment_intent=pi_2&payment_intent_client_secret=pi_2_secret_y'],
+  ])('%s', (_name, address) => {
+    it('shows no form when the payment is on its way', async () => {
+      const { retrievePaymentIntent } = await comeBack({ paymentIntent: { status: 'processing', next_action: null } }, address)
+      expect(retrievePaymentIntent).toHaveBeenCalledExactlyOnceWith(SECRET)
+      expect(screen.getByRole('status').textContent).toBe('processing')
+      expect(hasForm()).toBe(false)
+    })
+
+    it('shows the form while Stripe is asked', async () => {
+      await comeBack(new Promise(() => {}), address)
+      expect(screen.getByRole('status').textContent).toBe('idle')
+      expect(screen.getByTestId('returned').textContent).toBe('nothing')
+      expect(hasForm()).toBe(true)
+    })
+  })
+})
+
+describe('an error without the payment in it', () => {
+  const DROPPED = { error: { type: 'api_connection_error', message: 'offline' } }
+  async function pay(answer: unknown, now: () => Promise<unknown>) {
+    const retrievePaymentIntent = vi.fn<(secret: string) => Promise<unknown>>().mockResolvedValueOnce(OPEN).mockImplementation(now)
+    const stripe = Promise.resolve(makeStripeStub(vi.fn().mockResolvedValue(answer), retrievePaymentIntent))
+    let confirmFn: ReturnType<typeof useConfirmPayment>['confirm'] | undefined
+    render(
+      <StripePaymentProvider publishableKey="pk_test_X" clientSecret="pi_1_secret_x" stripeOverride={stripe}>
+        <BridgeTestConsumer onReady={(c) => { confirmFn = c }} />
+      </StripePaymentProvider>,
+    )
+    await waitFor(() => expect(confirmFn).toBeDefined())
+    let result: Awaited<ReturnType<ReturnType<typeof useConfirmPayment>['confirm']>> | undefined
+    await act(async () => { result = await confirmFn!({ returnUrl: 'https://example.com/return' }) })
+    return { result, asked: retrievePaymentIntent.mock.calls.length - 1 }
+  }
+  const failure = (code: string) => ({ kind: 'error', error: expect.objectContaining({ code }) })
+
+  it.each<[name: string, now: () => Promise<unknown>, expected: unknown]>([
+    ['the payment is processing', async () => ({ paymentIntent: { status: 'processing', next_action: null } }), { kind: 'processing' }],
+    ['the payment succeeded', async () => ({ paymentIntent: { status: 'succeeded', next_action: null } }), { kind: 'succeeded' }],
+    ['nobody paid', async () => OPEN, failure('api_connection_error')],
+    ['it has no answer', async () => DROPPED, failure('payment_unknown')],
+    ['the network is down', async () => { throw new Error('offline') }, failure('payment_unknown')],
+  ])('asks Stripe, and %s', async (_name, now, expected) => {
+    expect(await pay(DROPPED, now)).toEqual({ result: expected, asked: 1 })
+  })
+
+  it('does not ask after a mistake in the form, because nothing was sent', async () => {
+    const answer = { error: { type: 'validation_error', code: 'incomplete_number', message: 'Your card number is incomplete.' } }
+    expect(await pay(answer, async () => DROPPED)).toEqual({ result: failure('incomplete_number'), asked: 0 })
   })
 })
 

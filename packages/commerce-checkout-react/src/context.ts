@@ -56,6 +56,7 @@ const SETTLING_PREDECESSORS: ReadonlySet<CheckoutPhase> = new Set([
   'confirming',
   'idle',
   'settle_timeout',
+  'failed',
 ])
 
 /** Active attempt phases only — FAILED must not overwrite cart_changed / stale / paid / etc. */

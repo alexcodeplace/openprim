@@ -20,8 +20,11 @@ capability and does not change that established API.
 
 **While a payment is on its way, nobody can start a second one.** `submit` asks your server about the first order instead, also when
 the cart changed, and `reset` does nothing. That lasts until your server says that the order is paid, failed or cancelled, also after
-a reload. When you know that a payment failed and your server still waits for it, call `resetFailedPayment`. If you are wrong, the
+a reload. When the connection drops while the buyer pays, the checkout goes to `settling`, and the form asks Stripe how the payment
+stands. When you know that a payment failed and your server still waits for it, call `resetFailedPayment`. If you are wrong, the
 buyer can pay twice, so ask your payment provider first.
+
+The checkout remembers the order in `sessionStorage`, so a bank app that opens your shop in another browser starts without it.
 
 **A bank debit can fail days later, and a voucher can run out.** Stripe then reports `payment_intent.payment_failed`, and your server
 has to mark the order: cancel the payment at Stripe, and call `failOrder` from `@openprim/commerce-orders`. `makeSettlementDispatch`

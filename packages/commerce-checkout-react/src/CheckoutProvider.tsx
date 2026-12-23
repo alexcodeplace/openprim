@@ -59,6 +59,16 @@ export function CheckoutProvider(props: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
+  // With the Back button from the bank's page, the browser can show this page as it was left, still `confirming`.
+  useEffect(() => {
+    const comeBack = (event: PageTransitionEvent) => {
+      const { phase, orderId } = stateRef.current
+      if (event.persisted && phase === 'confirming' && orderId) dispatch({ type: 'SETTLING', orderId })
+    }
+    window.addEventListener('pageshow', comeBack)
+    return () => window.removeEventListener('pageshow', comeBack)
+  }, [])
+
   const submit = useCallback(
     async (input: Omit<CheckoutStartInput, 'idempotencyKey'>): Promise<void> => {
       if (submitting.current || isBusy()) return

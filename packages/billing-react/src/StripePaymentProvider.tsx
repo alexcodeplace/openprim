@@ -64,19 +64,25 @@ function StripePaymentUiBridge({
   const [initError, setInitError] = useState<PaymentProviderError | null>(null)
   const [returned, setReturned] = useState<PaymentUiContextValue['returned']>(null)
 
-  // Stripe adds the secret to the address when it sends the buyer back. How the payment went is not in there, so ask.
+  /** How the payment stands at Stripe. `null`: the buyer still has to pay. Rejects when there is no answer. */
+  const ask = useCallback(async (): Promise<PaymentDone | null> => {
+    const answer = await stripe?.retrievePaymentIntent(clientSecret).catch(() => null)
+    if (!answer?.paymentIntent) throw new PaymentConfirmError("We couldn't find out if the payment went through.", 'payment_unknown')
+    return doneWith(answer.paymentIntent)
+  }, [stripe, clientSecret])
+
+  // Stripe adds the secret to the address when it sends the buyer back. The form waits for the answer then.
   useEffect(() => {
     if (new URLSearchParams(window.location.search).get('payment_intent_client_secret') === clientSecret) setReturned('checking')
   }, [clientSecret])
 
+  // Always ask once: with the Back button or a link of the shop, the buyer comes back without that address.
   useEffect(() => {
-    if (!stripe || returned !== 'checking') return
+    if (!stripe) return
     let current = true
-    void stripe.retrievePaymentIntent(clientSecret)
-      .then(({ paymentIntent }) => (paymentIntent ? doneWith(paymentIntent) : null), () => null)
-      .then((result) => { if (current) setReturned(result) })
+    void ask().catch(() => null).then((result) => { if (current) setReturned(result) })
     return () => { current = false }
-  }, [stripe, returned, clientSecret])
+  }, [stripe, ask])
 
   useEffect(() => {
     let current = true
@@ -108,6 +114,16 @@ function StripePaymentUiBridge({
       const done = payment && !(result.error && payment.status === 'requires_action') ? doneWith(payment) : null
       if (done) return done
       if (result.error) {
+        // Without the payment in the answer, Stripe may have it all the same: the connection dropped, for example. Only a mistake in
+        // the form is found before anything is sent.
+        if (!payment && result.error.type !== 'validation_error') {
+          try {
+            const now = await ask()
+            if (now) return now
+          } catch (error) {
+            return { kind: 'error', error: error as PaymentConfirmError }
+          }
+        }
         return {
           kind: 'error',
           error: new PaymentConfirmError(
@@ -120,7 +136,7 @@ function StripePaymentUiBridge({
       // The next try confirms the same payment, so it can't charge twice.
       return { kind: 'error', error: new PaymentConfirmError("The payment wasn't finished. Please try again.", 'payment_not_finished') }
     },
-    [stripe, elements],
+    [stripe, elements, ask],
   )
 
   const value = useMemo(

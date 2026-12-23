@@ -22,6 +22,8 @@ const stripe = Promise.resolve({
 const DEBIT = { paymentIntent: { status: 'processing' } }
 const VOUCHER = { paymentIntent: { status: 'requires_action', next_action: { type: 'oxxo_display_details' } } }
 const CLOSED_QR = { paymentIntent: { status: 'requires_action', next_action: { type: 'promptpay_display_qr_code' } } }
+const DROPPED = { error: { type: 'api_connection_error', message: 'offline' } }
+const OPEN = { paymentIntent: { status: 'requires_payment_method', next_action: null } }
 const REFUSED_CARD = { error: { type: 'card_error', code: 'card_declined', message: 'no', payment_intent: { status: 'requires_payment_method' } } }
 
 function PayButton() {
@@ -109,7 +111,7 @@ beforeEach(() => {
   vi.useFakeTimers()
   sessionStorage.clear()
   confirmPayment.mockReset()
-  retrievePaymentIntent.mockReset()
+  retrievePaymentIntent.mockReset().mockResolvedValue(OPEN)
 })
 afterEach(() => {
   vi.useRealTimers()
@@ -293,6 +295,71 @@ describe('before the buyer paid', () => {
     page.rerender(at('v2'))
     expect(phase()).toBe('cart_changed')
     expect(payButton()).toBeNull()
+  })
+})
+
+describe('when it is unclear if the buyer paid', () => {
+  const startOverWithAnotherCart = async (client: Server) => {
+    client.changeCart()
+    for (const button of ['Start over', 'Check out', 'Check out']) await press(button)
+    await wait(50)
+  }
+  const expectOneOrderOnItsWay = async (client: Server, page: { unmount(): void }) => {
+    await startOverWithAnotherCart(client)
+    await reload(page, client)
+    expect(phase()).toBe('settling')
+    expect(payButton()).toBeNull()
+    expect(client.orders.size).toBe(1)
+  }
+
+  it('asks Stripe after the connection dropped', async () => {
+    const client = server()
+    retrievePaymentIntent.mockResolvedValueOnce(OPEN).mockResolvedValue(DEBIT)
+    const page = await pay(client, DROPPED)
+    expect(phase()).toBe('settling')
+    await expectOneOrderOnItsWay(client, page)
+  })
+
+  it('asks the server and then Stripe again when Stripe has no answer', async () => {
+    const client = server()
+    client.getStatus.mockRejectedValueOnce(new Error('offline'))
+    retrievePaymentIntent.mockResolvedValueOnce(OPEN).mockResolvedValueOnce(DROPPED).mockResolvedValue(DEBIT)
+    const page = await pay(client, DROPPED)
+    expect(phase()).toBe('settling')
+    for (const button of ['Start over', 'Check out']) await press(button)
+    expect(phase()).toBe('settling')
+    expect(client.orders.size).toBe(1)
+
+    await wait(3000)
+    expect(retrievePaymentIntent).toHaveBeenCalledTimes(3)
+    await expectOneOrderOnItsWay(client, page)
+  })
+
+  it('brings the form back when the connection dropped and nobody paid', async () => {
+    const client = server()
+    await pay(client, DROPPED)
+    expect(phase()).toBe('failed')
+    expect(payButton()?.disabled).toBe(false)
+  })
+
+  it("asks Stripe when the buyer comes back without the address of the bank's page", async () => {
+    const client = server()
+    const page = await pay(client, {})
+    expect(phase()).toBe('confirming')
+    retrievePaymentIntent.mockResolvedValue(DEBIT)
+    const next = await reload(page, client)
+    expect(phase()).toBe('settling')
+    await expectOneOrderOnItsWay(client, next)
+  })
+
+  it('asks Stripe when the Back button shows the page as it was left', async () => {
+    const client = server()
+    const page = await pay(client, {})
+    retrievePaymentIntent.mockResolvedValue(DEBIT)
+    await act(async () => { window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true })) })
+    await wait(50)
+    expect(phase()).toBe('settling')
+    await expectOneOrderOnItsWay(client, page)
   })
 })
 

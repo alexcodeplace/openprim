@@ -38,8 +38,8 @@ export interface PaymentUiContextValue {
   /** Confirm the payment client-side. Neutral result; PSP-specific confirm lives in the provider. */
   confirm: (opts: ConfirmPaymentOptions) => Promise<PaymentConfirmResult>
   /**
-   * For a buyer who comes back from their bank's page: `checking` until the PSP told how the payment went, then the result if the
-   * buyer is done. The form stays away as long as this is set.
+   * For a buyer who comes back: `checking` while the address says that they were at their bank's page and the PSP hasn't answered yet,
+   * then the result if they paid. The form stays away as long as this is set.
    */
   returned?: 'checking' | PaymentDone | null
   /** Set if the PSP element failed to initialise (load/config error). */
