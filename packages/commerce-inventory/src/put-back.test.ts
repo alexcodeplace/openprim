@@ -1,3 +1,4 @@
+import { sql } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { PostgresTransaction, TransactionalDatabase } from '@openprim/db'
 import type pg from 'pg'
@@ -156,7 +157,7 @@ describe('putBack (real Postgres)', () => {
     const reservationId = await sell(skuId, 1)
     await sell(skuId, 4)
     const late = db.transaction(async (tx: Tx) => {
-      await tx.execute('SELECT count(*) FROM stock_return')
+      await tx.execute(sql`SELECT count(*) FROM stock_return`)
       await db.transaction((other) => putBack(other, { key: `first ${isolationLevel}`, skuId, qty: 1, reservationId }), { isolationLevel })
       return putBack(tx, { key: `second ${isolationLevel}`, skuId, qty: 1, reservationId })
     }, { isolationLevel })

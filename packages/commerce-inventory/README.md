@@ -42,6 +42,42 @@ outside, since the transaction may run more than once.
 Stock that comes back while such a transaction runs is not visible to it. It can get `OversoldError` for an item that has just
 been released, and a new transaction gets the item.
 
+## Putting a returned item back
+
+A refund does not touch your stock, because a returned item may be broken. Once somebody has looked at it, put it back on sale:
+
+```ts
+import { putBack } from '@openprim/commerce-inventory'
+
+await db.transaction((tx) => putBack(tx, { key: `${refundId}:${orderLineId}`, skuId, qty: 1, reservationId }))
+```
+
+- `reservationId` is the hold the item was sold from. No more can come back than was sold there, across all returns. Otherwise it
+  throws `ReturnExceedsSoldError`. A hold that was never consumed is refused.
+- If you sell with `commitStock`, there is no hold. Pass the order line: `soldOn: { ref: orderLineId, qty: 2 }`, with the quantity
+  that was sold on it. Take that from the order, not from the request.
+- Without either, the only limit is how many were sold of the product.
+- `key` makes a retry safe: the same return counts once, and the second call returns false. Use one key per returned line.
+
+It lowers `quantity_sold` and leaves `quantity_total` alone. Returns are kept in the new table `stock_return`. Run `pushSchema` before
+you deploy. With Drizzle Kit, add `stockReturn` to your schema file if you list the tables there one by one, and run
+`drizzle-kit generate` and `drizzle-kit migrate`.
+
+## Tables made with Drizzle Kit
+
+`uq_active_holder` allows one open hold per item and holder. Versions up to 0.1.4 left it out of the Drizzle tables, so a database
+made with Drizzle Kit does not have it. The next `drizzle-kit generate` adds it. If two open holds of one holder for one item
+exist, `drizzle-kit migrate` fails and changes nothing. Version 0.31 does not say why. Look for them first:
+
+```sql
+SELECT sku_id, holder_ref, array_agg(id ORDER BY created_at) AS holds FROM stock_reservation
+WHERE consumed_at IS NULL AND released_at IS NULL
+GROUP BY sku_id, holder_ref HAVING count(*) > 1;
+```
+
+Release the ones that no open checkout refers to with `release(tx, id)`, then run the migration again. `release` refuses a hold that
+is committed to a payment. Nothing is released for you, because only your app knows which hold a checkout uses.
+
 ## Payment commitments
 
 The optional `@openprim/commerce-inventory/commitments` entrypoint adds
@@ -98,21 +134,6 @@ All consuming paths now lock the inventory parent before the reservation and reu
 original consumption/release SQL. The active sum, stock-counter arithmetic and oversell
 checks are unchanged. Exact postconditions detect suppressed or altered database effects;
 a failed nested mutation prevents the outer transaction from partially committing.
-
-## Tables made with Drizzle Kit
-
-`uq_active_holder` allows one open hold per item and holder. Versions up to 0.1.4 left it out of the Drizzle tables, so a database
-made with Drizzle Kit does not have it. The next `drizzle-kit generate` adds it. If two open holds of one holder for one item
-exist, `drizzle-kit migrate` fails and changes nothing. Version 0.31 does not say why. Look for them first:
-
-```sql
-SELECT sku_id, holder_ref, array_agg(id ORDER BY created_at) AS holds FROM stock_reservation
-WHERE consumed_at IS NULL AND released_at IS NULL
-GROUP BY sku_id, holder_ref HAVING count(*) > 1;
-```
-
-Release the ones that no open checkout refers to with `release(tx, id)`, then run the migration again. `release` refuses a hold that
-is committed to a payment. Nothing is released for you, because only your app knows which hold a checkout uses.
 
 Errors are structural (`isStockReservationError` and the existing stock/transaction guards).
 Unknown source/persistence failures through the new capability have safe error codes, not

@@ -53,6 +53,20 @@ const MIGRATION_STATEMENTS = [
     ON stock_reservation (sku_id)
     WHERE consumed_at IS NULL AND released_at IS NULL
   `,
+  sql`
+    CREATE TABLE IF NOT EXISTS stock_return (
+      key text PRIMARY KEY,
+      sku_id uuid NOT NULL,
+      qty integer NOT NULL CONSTRAINT stock_return_qty_chk CHECK (qty > 0),
+      sold_ref text,
+      sold_qty integer,
+      created_at timestamptz NOT NULL DEFAULT NOW()
+    )
+  `,
+  sql`
+    CREATE INDEX IF NOT EXISTS ix_stock_return_sold_ref
+    ON stock_return (sold_ref)
+  `,
 ]
 
 export async function pushSchema(db: Querier<InventorySchema>): Promise<void> {
