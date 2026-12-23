@@ -6,9 +6,12 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { PaypalProvider } from '@openprim/billing/paypal'
 import type { FulfillmentDbSchema } from '@openprim/commerce-fulfillment'
 import { order, orderLine } from '@openprim/commerce-orders'
+import { claimOrderRefundDispatch, getOrderFinance, requestOrderRefund } from '@openprim/commerce-orders/finance'
 import type { TransactionalDatabase } from '@openprim/db'
 import { paypalCheckout, paypalOrders } from './paypal-example.js'
 import { pushWebhookEventsTable, startPg } from './pg-harness.js'
+import { claimPurchaseCharge, preparePurchase, type PurchaseOutcome, recordPurchaseOutcome, recordPurchaseRefundOutcome } from './purchase.js'
+import { attribution, BUYER, deps as purchaseDeps, makePurchaseFixture, type PurchaseFixtureDb, request as purchaseRequest, resetPurchaseFixture } from './purchase-fixture.test-support.js'
 import type { CheckoutDbSchema } from './schema.js'
 import { startCheckout } from './start.js'
 import { getCheckoutStatus } from './status.js'
@@ -318,6 +321,21 @@ describe('a checkout paid with PayPal', () => {
     expect(console.error).toHaveBeenCalledWith(expect.stringContaining(`Look at order ${orderId}`))
   })
 
+  it.each([['charging', 'paid'], ['failed', 'failed']] as const)('has PayPal send the event again while its order does not show the money of a %s order yet', async (status, then) => {
+    const shop = open()
+    const { orderId, paypalId } = await shop.checkout()
+    shop.server.approve(paypalId)
+    const stale = structuredClone(shop.server.orders.get(paypalId)!)
+    shop.server.capture(shop.server.orders.get(paypalId)!)
+    await db.update(order).set({ status }).where(eq(order.id, orderId))
+    shop.server.onRead = () => Response.json(stale)
+    expect(await shop.deliver('PAYMENT.CAPTURE.COMPLETED', captureOf(paypalId))).toBe(500)
+    expect([await shop.status(orderId), shop.booked()]).toEqual([status, []])
+    shop.server.onRead = () => undefined
+    expect(await shop.deliver('PAYMENT.CAPTURE.COMPLETED', captureOf(paypalId))).toBe(200)
+    expect([await shop.status(orderId), shop.booked()]).toEqual([then, [1190n]])
+  })
+
   it('is delivered later when the delivery failed first', async () => {
     const shop = open()
     const { orderId, paypalId } = await shop.checkout()
@@ -341,5 +359,61 @@ describe('a checkout paid with PayPal', () => {
     await expect(shop.finishOrder(orderId)).resolves.toMatchObject({ kind: 'refunded' })
     expect(await shop.status(orderId)).toBe('failed')
     expect(shop.booked()).toEqual([])
+  })
+})
+
+describe('a purchase paid with PayPal', () => {
+  let db: PurchaseFixtureDb
+  beforeAll(async () => { db = await makePurchaseFixture() }, 120_000)
+  beforeEach(async () => { await resetPurchaseFixture(db) })
+  afterAll(async () => { await db?.$client.close() })
+
+  const config = purchaseDeps()
+  config.markets[0]!.provider = 'paypal'
+  const actor = { userId: BUYER }
+  const record = (id: string, outcome: PurchaseOutcome) => db.transaction((tx) => recordPurchaseOutcome(tx, config, id, outcome))
+
+  /** Claims a purchase and makes PayPal's order for it. */
+  async function sendToPaypal() {
+    const { server, paypal } = fakePaypal('BUY')
+    const { id } = await db.transaction((tx) => preparePurchase(tx, config, actor, purchaseRequest(), attribution))
+    const claim = await db.transaction((tx) => claimPurchaseCharge(tx, config, actor, id))
+    const charge = claim!.request!
+    const { providerRef } = await paypal.charge({ ...charge, paypal: { returnUrl: 'https://shop.example/paypal/return', cancelUrl: 'https://shop.example/cart' } })
+    return { id, server, paypal, request: { ...charge, providerRef } }
+  }
+
+  /** Takes the money and records it with the ID of the capture. */
+  async function recordPaid({ id, paypal, request }: Awaited<ReturnType<typeof sendToPaypal>>) {
+    const taken = await paypal.captureOrder(request)
+    if (taken.kind !== 'settled') throw new Error(`Expected the money, got ${taken.kind}`)
+    return record(id, { kind: 'paid', evidence: {
+      kind: 'provider', provider: 'paypal', providerRef: taken.providerRef, amountMinor: BigInt(taken.amount), currency: taken.currency, settledAt: new Date(),
+    } })
+  }
+
+  it('is unknown until PayPal has the money, then paid, and refunded by its capture', async () => {
+    const purchase = await sendToPaypal()
+    const { id, server, paypal, request } = purchase
+    expect((await record(id, { kind: 'unknown' })).state).toBe('unknown')
+    server.captureStatus = 'PENDING'
+    server.approve(request.providerRef)
+    await expect(paypal.captureOrder(request)).resolves.toMatchObject({ kind: 'pending' })
+    expect((await record(id, { kind: 'unknown' })).state).toBe('unknown')
+    server.unit(request.providerRef).payments!.captures[0]!.status = 'COMPLETED'
+    const paid = await recordPaid(purchase)
+    expect(paid).toMatchObject({ state: 'paid', providerRef: `CAP${request.providerRef}` })
+
+    const { items } = (await getOrderFinance(db, { isAdmin: true }, paid.orderId))!
+    const { id: refundId } = await db.transaction((tx) => requestOrderRefund(tx, { isAdmin: true }, {
+      orderId: paid.orderId, operationId: 'one-item', items: [{ itemId: items[0]!.id, amountMinor: items[0]!.totalMinor }],
+    }))
+    const refund = (await db.transaction((tx) => claimOrderRefundDispatch(tx, refundId)))!
+    const returned = await paypal.refund({ refundKey: refund.refundKey, chargeKey: refund.chargeKey, providerChargeId: refund.providerChargeRef!, amount: Number(refund.externalMinor) })
+    if (returned.kind !== 'refunded') throw new Error(`Expected a refund, got ${returned.kind}`)
+    await expect(db.transaction((tx) => recordPurchaseRefundOutcome(tx, config, id, refundId, {
+      kind: 'refunded', provider: 'paypal', providerRef: returned.providerRef, amountMinor: BigInt(returned.amount), currency: returned.currency,
+    }))).resolves.toBeDefined()
+    expect(server.unit(request.providerRef).payments!.refunds).toHaveLength(1)
   })
 })

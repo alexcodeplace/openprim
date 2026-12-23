@@ -15,7 +15,7 @@ checkout dependencies:
 
 ```ts
 import { confirmRefund, ingestWebhook, isChargeFailedError, type PaymentProvider, reconcileCharge } from '@openprim/billing'
-import { paypalOrderId } from '@openprim/billing/paypal'
+import { paypalOrderId, type PaypalWebhookEvent } from '@openprim/billing/paypal'
 import { buildChargeKey, parseOrderId, reconcileStuckCharges, settleCheckout } from '@openprim/commerce-checkout'
 import { failOrder, order } from '@openprim/commerce-orders'
 import { executeRefund, type RefundLine } from '@openprim/commerce-orders/returns'
@@ -54,8 +54,9 @@ const provider: PaymentProvider = {
 // 1. Pass this to `startCheckout`, and send the buyer to the `clientSecret` it returns.
 const deps = { db, provider, ledger, intentStore, fulfillment }
 
-// 2. PayPal sends the buyer back to `returnUrl`. Take the money, mark the order paid and deliver it. An order that is paid
-//    or failed gets no more money: this only looks whether it came, to deliver a paid order or to tell you about it.
+// 2. PayPal sends the buyer back to `returnUrl`. Call this, then show what `getCheckoutStatus` says. It takes the money, marks
+//    the order paid and delivers it. An order that is paid or failed gets no more money: this only looks whether it came, to
+//    deliver a paid order or to tell you about it.
 async function finishOrder(orderId: string) {
   const [open] = await db.select({ paypalId: paypalOrders.paypalId, status: order.status, total: order.total, currency: order.currency })
     .from(paypalOrders).innerJoin(order, eq(order.id, paypalOrders.orderId)).where(eq(order.id, orderId))
@@ -90,7 +91,13 @@ const paypalWebhook = (request: Request) => ingestWebhook(request, {
   dispatch: async (event) => {
     const paypalId = paypalOrderId(event)
     const [known] = paypalId ? await db.select().from(paypalOrders).where(eq(paypalOrders.paypalId, paypalId)) : []
-    if (known) await finishOrder(known.orderId)
+    if (!known) return
+    const result = await finishOrder(known.orderId)
+    // PayPal took the money, but its order doesn't show it yet. After an error PayPal sends the event again.
+    const took = event.kind === 'other' && (event.raw as PaypalWebhookEvent).event_type === 'PAYMENT.CAPTURE.COMPLETED'
+    if (took && result && result.kind !== 'settled' && result.kind !== 'refunded') {
+      throw new Error(`Order ${known.orderId} is ${result.kind}, but PayPal took the money`)
+    }
   },
 })
 
@@ -125,6 +132,10 @@ An order that fails can't be paid any more. Let the buyer check out again with a
 
 Subscribe your webhook to `CHECKOUT.ORDER.APPROVED`, `CHECKOUT.PAYMENT-APPROVAL.REVERSED`, `PAYMENT.CAPTURE.COMPLETED` and
 `PAYMENT.CAPTURE.DENIED` at PayPal. The [billing README](https://openprim.net/packages/billing) says what each result means.
+
+For `/purchase`, make PayPal's order from the `request` that `claimPurchaseCharge` returns, and save its ID in your own table.
+Record `{ kind: 'unknown' }` until `captureOrder` returns `settled`, then record `paid` with the `providerRef` from that result.
+It's the ID you need for refunds.
 
 ## Payment webhooks
 
