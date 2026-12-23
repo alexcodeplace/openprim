@@ -6,6 +6,20 @@ Use the core contracts and the explicit adapter subpaths described by the packag
 map. Applications authorize administrator operations; native engines own credential and
 session state. Do not store or compare credentials in presentation code.
 
+## What to install
+
+The core, `/otp-email` and `/oidc-client` work without a database. `/oidc-client` needs `openid-client`.
+These entries keep their data in your database through Drizzle, so your project needs `drizzle-orm` too:
+
+| Import | Install |
+| --- | --- |
+| `@openprim/auth/api-keys` | `npm install drizzle-orm` |
+| `@openprim/auth/oauth-provider` | `npm install drizzle-orm` |
+| `@openprim/auth/engine-custom` | `npm install drizzle-orm` |
+| `@openprim/auth/email-ownership` | `npm install drizzle-orm @openprim/db`, because it takes a transaction or a D1 client of `@openprim/db` |
+| `@openprim/auth/engine-better-auth` | `npm install drizzle-orm better-auth` |
+| `@openprim/auth/oidc-provider-better-auth` | `npm install drizzle-orm better-auth @better-auth/oauth-provider` |
+
 ## Custom engine database
 
 `rotateRefreshToken` requires an interactive PostgreSQL transaction. Pass a transactional

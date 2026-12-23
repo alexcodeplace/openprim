@@ -14,6 +14,8 @@ const CASES = [
   },
   {
     name: 'tenancy',
+    // The peer is optional, so the app installs it.
+    peers: ['drizzle-orm'],
     schema: "export { permissionsTable, rolePermissionsTable, rolesTable } from '@openprim/tenancy/rbac-triad'",
     tables: ['tenancy_permissions', 'tenancy_role_permissions', 'tenancy_roles'],
   },
@@ -63,8 +65,9 @@ function install(name) {
 
 try {
   fs.writeFileSync(path.join(scratch, 'package.json'), JSON.stringify({ name: 'app', private: true, type: 'module' }))
-  for (const { name, schema, tables } of CASES) {
+  for (const { name, peers = [], schema, tables } of CASES) {
     install(name)
+    for (const peer of peers) link(peer, packageDir(name))
     fs.writeFileSync(path.join(scratch, `${name}.ts`), `${schema}\n`)
     const kit = path.join(root, 'node_modules/drizzle-kit/bin.cjs')
     const { stdout, stderr } = run(process.execPath, [kit, 'generate', '--dialect', 'postgresql', '--schema', `./${name}.ts`, '--out', `./${name}`], scratch)
