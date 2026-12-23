@@ -980,64 +980,8 @@ for (const token of sumitMarkers) {
 }
 console.log('TREE-SHAKE PASS: billing/stripe excludes the sumit adapter')
 
-// @openprim/marketing — adapters load ONLY via subpath; core drags in neither, and the
-// two adapters never pull each other. `api.brevo.com` marks the ESP wire; `MailValidationError`
-// (a @openprim/mail class) marks the self-managed mail composition.
-async function marketingBundle(label, code) {
-  const f = `tmp-marketing-${label}-entry.mjs`
-  writeFileSync(f, code)
-  const r = await build({
-    entryPoints: [f],
-    bundle: true,
-    write: false,
-    format: 'esm',
-    logLevel: 'silent',
-  })
-  rmSync(f)
-  return r.outputFiles[0].text
-}
-
-const marketingCoreOut = await marketingBundle(
-  'core',
-  "import { validatePreSendLegalGate, getAdapter } from '@openprim/marketing'; globalThis.x = [validatePreSendLegalGate, getAdapter];",
-)
-if (marketingCoreOut.includes('api.brevo.com')) {
-  console.error('TREE-SHAKE FAIL: marketing core bundle pulled the brevo ESP adapter wire')
-  process.exit(1)
-}
-if (marketingCoreOut.includes('MailValidationError')) {
-  console.error('TREE-SHAKE FAIL: marketing core bundle pulled the self-managed mail composition')
-  process.exit(1)
-}
-console.log('TREE-SHAKE PASS: marketing core excludes both adapters (no brevo wire, no mail)')
-
-const marketingSelfManagedOut = await marketingBundle(
-  'self-managed',
-  "import { makeSelfManagedAdapter } from '@openprim/marketing/self-managed'; globalThis.x = makeSelfManagedAdapter;",
-)
-if (!marketingSelfManagedOut.includes('MailValidationError')) {
-  console.error('TREE-SHAKE FAIL: marketing self-managed bundle did NOT compose @openprim/mail')
-  process.exit(1)
-}
-if (marketingSelfManagedOut.includes('api.brevo.com')) {
-  console.error('TREE-SHAKE FAIL: marketing self-managed bundle dragged in the brevo ESP adapter')
-  process.exit(1)
-}
-console.log('TREE-SHAKE PASS: marketing self-managed composes mail, excludes the brevo adapter')
-
-const marketingBrevoOut = await marketingBundle(
-  'brevo',
-  "import { makeBrevoAdapter } from '@openprim/marketing/brevo'; globalThis.x = makeBrevoAdapter;",
-)
-if (!marketingBrevoOut.includes('api.brevo.com')) {
-  console.error('TREE-SHAKE FAIL: marketing brevo bundle is missing its own ESP wire')
-  process.exit(1)
-}
-if (marketingBrevoOut.includes('MailValidationError')) {
-  console.error('TREE-SHAKE FAIL: marketing brevo bundle pulled @openprim/mail (it uses fetch)')
-  process.exit(1)
-}
-console.log('TREE-SHAKE PASS: marketing brevo carries the ESP wire (fetch), excludes mail')
+// @openprim/marketing — neither adapter pulls in the other, and only the self-managed one brings @openprim/mail.
+await import('./bundle-check-marketing.mjs')
 
 // @openprim/ui-tokens/theme-engine — zero runtime deps, browser-safe
 const uiTokensThemeEngineEntry = 'tmp-ui-tokens-theme-engine-entry.mjs'
