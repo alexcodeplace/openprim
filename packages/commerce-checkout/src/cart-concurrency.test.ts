@@ -35,7 +35,16 @@ describe('a cart that is changed twice at the same time (real Postgres)', () => 
     expect(contents((await store.load(cartId))?.lines)).toEqual({ [variants[0]!]: 13 })
   })
 
-  it('leaves a buyer with one cart when they sign in twice', async () => {
+  it('makes one cart for a new buyer who signs in on two devices', async () => {
+    for (let round = 0; round < 5; round += 1) {
+      const store = createDbCartStore(db), userId = crypto.randomUUID()
+      const [first, second] = await Promise.all([store.merge(crypto.randomUUID(), userId), store.merge(crypto.randomUUID(), userId)])
+      expect(first.id).toBe(second.id)
+      expect(await db.select().from(cart).where(eq(cart.userId, userId))).toHaveLength(1)
+    }
+  })
+
+  it('has everything from both guest carts when a buyer signs in twice', async () => {
     for (let round = 0; round < 5; round += 1) {
       const store = createDbCartStore(db), userId = crypto.randomUUID(), guests = [crypto.randomUUID(), crypto.randomUUID()]
       for (const [index, guest] of guests.entries()) await applyToCart(store, guest, add(variants[index]!))

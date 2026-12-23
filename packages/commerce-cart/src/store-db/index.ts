@@ -194,11 +194,12 @@ export function createDbCartStore<S extends CartSchema>(db: TransactionalDatabas
           subtotal: subtotalViaCartReduce(user.id, lines),
         }
 
-        await saveCart(tx, { ...merged, id: user.id })
-        await tx.update(cart).set({ userId }).where(eq(cart.id, user.id))
-
+        // First, because the lines keep their IDs.
         await tx.delete(cartLine).where(eq(cartLine.cartId, guestCartId))
         await tx.delete(cart).where(eq(cart.id, guestCartId))
+
+        await saveCart(tx, { ...merged, id: user.id })
+        await tx.update(cart).set({ userId }).where(eq(cart.id, user.id))
 
         return merged
       })
