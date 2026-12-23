@@ -1,4 +1,5 @@
 import { toBrevoBody } from './brevo-body.js'
+import { refuseFiles } from './files.js'
 import {
   MailProviderError,
   type AttachmentSupport,
@@ -20,11 +21,11 @@ const BREVO_URL = 'https://api.brevo.com/v3/smtp/email'
 export function makeBrevoAdapter<M extends MailMessage = PlainMailMessage>({
   apiKey,
   fetchImpl = fetch,
-  attachments,
+  attachments = refuseFiles,
 }: BrevoAdapterConfig<M>): MailAdapter<M> {
   return {
     async send(msg: M): Promise<MailResult> {
-      const body = { ...toBrevoBody(msg), ...attachments?.(msg) }
+      const body = { ...toBrevoBody(msg), ...attachments(msg) }
 
       let response: Response
       try {

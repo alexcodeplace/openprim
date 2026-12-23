@@ -90,14 +90,16 @@ export class MailProviderError extends MailError {
 const EMAIL_RE =
   /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$/
 
-function extractAddress(raw: string): string {
-  const angle = raw.match(/<([^>]+)>/)
-  return (angle?.[1] ?? raw).trim()
-}
+/** Ends a header, and what follows would be a header of its own. */
+const LINE_BREAK = /[\r\n]/
 
+/**
+ * One address, alone or behind a name: `Ada <ada@example.com>`. A name with an address and a comma in it is refused, because
+ * a provider that reads the text as a list would send to that address too.
+ */
 function isValidAddress(raw: string): boolean {
-  const addr = extractAddress(raw)
-  return addr.length > 0 && EMAIL_RE.test(addr)
+  const [, name = '', address = raw] = raw.match(/^([^<]*)<([^<>]+)>\s*$/) ?? []
+  return EMAIL_RE.test(address.trim()) && !LINE_BREAK.test(raw) && !(name.includes('@') && /[,;]/.test(name))
 }
 
 function validateAddressField(
@@ -123,6 +125,14 @@ export function validateMessage(msg: MailMessage): void {
   }
   if (!msg.html?.trim() && !msg.text?.trim()) {
     throw new MailValidationError('html or text is required', 'html')
+  }
+  if (LINE_BREAK.test(msg.subject)) {
+    throw new MailValidationError('subject has a line break', 'subject')
+  }
+  for (const [name, value] of Object.entries(msg.headers ?? {})) {
+    if (!/^[!-9;-~]+$/.test(name) || LINE_BREAK.test(value)) {
+      throw new MailValidationError('invalid headers', 'headers')
+    }
   }
 
   validateAddressField(msg.from, 'from')

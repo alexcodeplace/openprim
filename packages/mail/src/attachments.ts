@@ -19,12 +19,17 @@ export type BrevoMessageWithAttachments = MailMessage & { attachments?: BrevoAtt
 
 /**
  * What could end the header a provider writes the name into, or show the reader another name: control characters, quotes,
- * slashes, half a surrogate pair, and the marks that turn text around ("invoice\u202Efdp.exe" reads as "invoiceexe.pdf").
+ * slashes, half a surrogate pair, the marks that turn text around ("invoice\u202Efdp.exe" reads as "invoiceexe.pdf"), and the
+ * start of an encoded word, which some mail programs turn back into any of these.
  */
-const UNSAFE_NAME = /[\p{Cc}\p{Cs}\u2028\u2029\u202a-\u202e\u2066-\u2069"/\\]/u
+const UNSAFE_NAME = /[\p{Cc}\p{Cs}\u2028\u2029\u202a-\u202e\u2066-\u2069"/\\]|=\?/u
 /** A plain type, with the two parameters that text files and calendar invites use. Another could rename or split the file. */
 const CONTENT_TYPE = /^(?=.{1,78}$)(?!multipart\/)[\w!#$&^.+-]+\/[\w!#$&^.+-]+(?:; ?(?:charset|method)=[\w-]+)*$/i
 const CONTENT_ID = /^[\w.@+-]{1,78}$/
+/** What can stand inside the HTML. An SVG or an HTML page there could show the reader its own content as the app's. */
+const PICTURE = /^image\/(?!svg)/i
+/** SES takes 500 parts, and the text and the HTML are parts too. */
+const MOST_FILES = 100
 /** The larger reading of "MB", so that nothing a provider would take is refused here. */
 const MB = 1024 * 1024
 const UNKNOWN_TYPE = 'application/octet-stream'
@@ -38,11 +43,12 @@ function utf8Bytes(text = ''): number {
   return new TextEncoder().encode(text).length
 }
 
-/** In whole groups of 3 bytes, so each piece's base64 joins onto the one before, and small enough to spread into a call. */
+/** In whole groups of 3 bytes, so each piece's base64 joins onto the one before, and small enough to be the arguments of one call. */
 function base64(bytes: Uint8Array): string {
   let text = ''
   for (let start = 0; start < bytes.length; start += 32_766) {
-    text += btoa(String.fromCharCode(...bytes.subarray(start, start + 32_766)))
+    // apply takes the bytes as they are. Spreading them into the call makes a 29 MB file four times as slow.
+    text += btoa(String.fromCharCode.apply(null, bytes.subarray(start, start + 32_766) as unknown as number[]))
   }
   return text
 }
@@ -61,26 +67,32 @@ function toFields(
   const { attachments, html, text } = msg
   if (attachments == null) return undefined
   if (!Array.isArray(attachments)) refuse('attachments')
+  if (attachments.length > MOST_FILES) throw new MailValidationError(`an email takes at most ${MOST_FILES} files`, 'attachments')
 
   let size = utf8Bytes(html) + utf8Bytes(text)
-  const files = attachments.map((file: MailAttachment, index) => {
+  const contentIds = new Set<string>()
+  // Unlike map, this also sees a gap in the list.
+  const files = Array.from(attachments, (file: MailAttachment | undefined, index) => {
     const at = `attachments[${index}]`
     if (!file) refuse(at)
-    const { filename, content, contentId } = file
+    const { content, contentId } = file
+    // macOS writes é as two characters, and other systems then show them apart. A name can get longer by this, so it comes first.
+    const filename = typeof file.filename === 'string' ? file.filename.normalize('NFC') : ''
     // A browser's File has an empty type when it doesn't know one.
     const contentType = file.contentType || undefined
-    if (typeof filename !== 'string' || filename.length > 255 || !/[^.\s]/.test(filename) || UNSAFE_NAME.test(filename)) {
+    if (filename.length > 255 || !/[^.\s]/.test(filename) || UNSAFE_NAME.test(filename)) {
       refuse(`${at}.filename`)
     }
     // The name on the tag holds for a Node Buffer and for bytes from another realm.
     if (content?.[Symbol.toStringTag] !== 'Uint8Array' || !content.length) refuse(`${at}.content`)
-    if (contentId !== undefined && !(typeof contentId === 'string' && CONTENT_ID.test(contentId))) refuse(`${at}.contentId`)
-    if (contentType === undefined ? contentId !== undefined : typeof contentType !== 'string' || !CONTENT_TYPE.test(contentType)) {
-      refuse(`${at}.contentType`)
+    if (contentType !== undefined && !(typeof contentType === 'string' && CONTENT_TYPE.test(contentType))) refuse(`${at}.contentType`)
+    if (contentId !== undefined) {
+      if (typeof contentId !== 'string' || !CONTENT_ID.test(contentId) || contentIds.has(contentId)) refuse(`${at}.contentId`)
+      if (contentType === undefined || !PICTURE.test(contentType)) refuse(`${at}.contentType`)
+      contentIds.add(contentId)
     }
-    size += Math.ceil(content.length / 3) * 4
-    // macOS writes é as two characters, and other systems then show them apart.
-    return { filename: filename.normalize('NFC'), content, contentType, contentId }
+    size += Math.ceil(content.length / 3) * 4 + utf8Bytes(filename)
+    return { filename, content, contentType, contentId }
   })
   if (size >= limitMb * MB) {
     throw new MailValidationError(`${provider} takes at most ${limitMb} MB per email, files included`, 'attachments')
@@ -99,7 +111,7 @@ export const resendAttachments: AttachmentSupport<'resend'> = (msg) =>
 export const sesAttachments: AttachmentSupport<'ses'> = (msg) =>
   toFields(msg, 'ses', 40, 'Attachments', ({ filename, content, contentType, contentId }) => ({
     FileName: filename,
-    RawContent: content, // the SDK encodes it for the request
+    RawContent: new Uint8Array(content), // a copy, because the SDK reads it later, when the app may have reused the bytes
     ContentType: contentType,
     ContentDisposition: contentId ? 'INLINE' : 'ATTACHMENT',
     ContentId: contentId,

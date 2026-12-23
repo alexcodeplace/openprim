@@ -1,4 +1,5 @@
 import { isOutboundFetchError, outboundFetch, readBoundedText, remainingMs } from '@openprim/util/outbound-fetch'
+import { refuseFiles } from './files.js'
 import {
   MailProviderError,
   MailValidationError,
@@ -41,12 +42,12 @@ async function acknowledgment(response: Response, timeoutMs: number): Promise<Ma
 
 /** Original message mapping over one explicit provider request, without SDK logging or ambient routing. */
 export function makeResendAdapter<M extends MailMessage = PlainMailMessage>(config: ResendAdapterConfig<M>): MailAdapter<M> {
-  const { apiKey, attachments, fetchImpl: fetcher = globalThis.fetch } = config ?? {} as ResendAdapterConfig<M>
+  const { apiKey, attachments = refuseFiles, fetchImpl: fetcher = globalThis.fetch } = config ?? {} as ResendAdapterConfig<M>
   if (typeof apiKey !== 'string' || !/^[\x21-\x7e]{1,512}$/.test(apiKey)) throw new MailValidationError('Invalid Resend configuration', 'apiKey')
   if (typeof fetcher !== 'function') throw new MailValidationError('Invalid Resend configuration', 'fetchImpl')
   return {
     async send(msg: M): Promise<MailResult> {
-      const files = attachments?.(msg), budgetMs = files ? FILES_BUDGET_MS : SEND_BUDGET_MS
+      const files = attachments(msg), budgetMs = files ? FILES_BUDGET_MS : SEND_BUDGET_MS
       let body: string, originalKey: unknown
       try {
         body = JSON.stringify({ ...toResendPayload(msg), ...files })
