@@ -1,10 +1,10 @@
 import { eq } from 'drizzle-orm'
-import type { Querier } from '@openprim/db'
 import type { Actor } from './authz.js'
 import { assertCanManageMenus } from './authz.js'
+import { on, type MenusDb } from './db.js'
 import { MenuNotFoundError, MenuValidationError } from './errors.js'
 import type { MenuRow } from './model.js'
-import { MENU_KEY_RE, menus, type MenusSchema } from './schema.js'
+import { MENU_KEY_RE, menus } from './schema.js'
 import { withMenuTreeLock } from './tree-lock.js'
 
 function nowMs(): number {
@@ -30,13 +30,13 @@ function validateMenuKey(key: string): void {
 }
 
 export async function createMenu(
-  db: Querier<MenusSchema>,
+  db: MenusDb,
   actor: Actor,
   input: { key: string; label: string },
 ): Promise<MenuRow> {
   assertCanManageMenus(actor)
   validateMenuKey(input.key)
-  const existing = await db.select().from(menus).where(eq(menus.key, input.key)).limit(1)
+  const existing = await on(db).select().from(menus).where(eq(menus.key, input.key)).limit(1)
   if (existing.length > 0) throw new MenuValidationError('key', 'menu key already exists')
   const ts = nowMs()
   const row = {
@@ -46,29 +46,29 @@ export async function createMenu(
     createdAtMs: ts,
     updatedAtMs: ts,
   }
-  await db.insert(menus).values(row)
+  await on(db).insert(menus).values(row)
   return rowToMenu(row)
 }
 
 export async function updateMenu(
-  db: Querier<MenusSchema>,
+  db: MenusDb,
   actor: Actor,
   menuId: string,
   patch: { label?: string },
 ): Promise<MenuRow> {
   assertCanManageMenus(actor)
-  const [existing] = await db.select().from(menus).where(eq(menus.id, menuId)).limit(1)
+  const [existing] = await on(db).select().from(menus).where(eq(menus.id, menuId)).limit(1)
   if (!existing) throw new MenuNotFoundError('menu', menuId)
   const updatedAtMs = nowMs()
   const next = {
     label: patch.label ?? existing.label,
     updatedAtMs,
   }
-  await db.update(menus).set(next).where(eq(menus.id, menuId))
+  await on(db).update(menus).set(next).where(eq(menus.id, menuId))
   return rowToMenu({ ...existing, ...next })
 }
 
-export async function deleteMenu(db: Querier<MenusSchema>, actor: Actor, menuId: string): Promise<void> {
+export async function deleteMenu(db: MenusDb, actor: Actor, menuId: string): Promise<void> {
   assertCanManageMenus(actor)
   await withMenuTreeLock(db, menuId, async (q) => {
     const [existing] = await q.select().from(menus).where(eq(menus.id, menuId)).limit(1)
