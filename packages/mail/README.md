@@ -51,7 +51,7 @@ await mail.send({
 })
 ```
 
-Everything you set reaches your provider, or `mail.send()` throws and says which field it was. Tags are for finding emails later, and each provider files them its own way:
+Everything you set reaches your provider, or `mail.send()` throws and says which field it was. The one exception is `idempotencyKey`, which [only Resend and Brevo have](#when-a-send-fails). Tags are for finding emails later, and each provider files them its own way:
 
 | Provider | Tags are | At most |
 |---|---|---|
@@ -61,7 +61,7 @@ Everything you set reaches your provider, or `mail.send()` throws and says which
 | Brevo | tags such as `campaign:spring` | |
 | SendGrid | categories such as `campaign:spring` | 10 |
 
-Amazon SES takes 15 headers per email, in plain ASCII. It sets `Subject`, `Reply-To` and the like itself, so use the fields of the message for those.
+Amazon SES takes 15 headers per email, in plain ASCII. It sets `Subject`, `Reply-To` and the like itself, so use the fields of the message for those. Brevo [takes your own headers and no standard ones](https://developers.brevo.com/reference/send-transac-email), without a list of which those are. Send yourself an email through it to see whether `List-Unsubscribe` arrives.
 
 ## Attach files
 
@@ -122,7 +122,7 @@ try {
 Set `idempotencyKey` on the message, and use the same key when you try again:
 
 - Resend remembers it for [24 hours](https://resend.com/docs/dashboard/emails/idempotency-keys) and won't send the email twice.
-- Brevo [ignores a key it has seen](https://developers.brevo.com/docs/heterogenous-versions-batch-emails) for a time it doesn't name. It doesn't say what it answers either, so a second try can end in an error although the first email went out.
+- Brevo [ignores a key it has seen](https://developers.brevo.com/docs/heterogenous-versions-batch-emails) for a time it doesn't name. One of [its errors](https://developers.brevo.com/reference/send-transac-email) is `Request already processed`, so a second try may fail although the first email went out. Look for it in `error.cause`.
 - Amazon SES, Postmark and SendGrid have no such key. Send twice and the email arrives twice.
 
 ## Test your emails

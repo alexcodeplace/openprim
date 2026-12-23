@@ -82,19 +82,14 @@ async function brevoFetch(
       },
     })
   } catch (err) {
-    throw new MarketingProviderError(
-      err instanceof Error ? err.message : 'brevo fetch failed',
-      'brevo',
-      true,
-      err,
-    )
+    throw new MarketingProviderError('brevo request failed', 'brevo', true, err)
   }
 }
 
 async function parseBrevoError(response: Response): Promise<MarketingProviderError> {
   const body = (await response.json().catch(() => null)) as BrevoErrorBody | null
   return new MarketingProviderError(
-    body?.message ?? `brevo request failed (${response.status})`,
+    `brevo request failed (${response.status})`,
     'brevo',
     response.status >= 500,
     body,
