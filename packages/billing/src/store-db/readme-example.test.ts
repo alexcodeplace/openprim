@@ -24,9 +24,12 @@ describe('the timer of the README', () => {
   it('books what was paid, and ends what nobody can pay any more', async () => {
     const status: Record<string, Stripe.PaymentIntent.Status> = {
       paid: 'succeeded', 'paid long ago': 'succeeded', canceled: 'canceled', new: 'requires_payment_method', left: 'requires_payment_method',
-      'bank transfer': 'processing',
+      'bank transfer': 'processing', voucher: 'requires_action', 'left at the bank': 'requires_action',
     }
-    const payment = (id: string) => ({ id, status: status[id], amount_received: 1250, currency: 'eur' })
+    const action: Record<string, string> = { voucher: 'oxxo_display_details', 'left at the bank': 'redirect_to_url' }
+    const payment = (id: string) => ({
+      id, status: status[id], amount_received: 1250, currency: 'eur', next_action: status[id] === 'requires_action' ? { type: action[id] } : null,
+    })
     const cancel = vi.fn(async (id: string) => { status[id] = 'canceled'; return payment(id) })
     const stripe = { paymentIntents: {
       cancel,
@@ -38,19 +41,19 @@ describe('the timer of the README', () => {
     const booked: unknown[] = []
     const ledger: LedgerSeam = { appendEntry: async (_db, { key, delta, currency }) => { booked.push([key, delta, currency]); return {} as never } }
 
-    const old = ['paid long ago', 'left', 'bank transfer', 'never sent']
+    const old = ['paid long ago', 'left', 'bank transfer', 'voucher', 'left at the bank', 'never sent']
     for (const key of [...Object.keys(status), 'never sent', 'crashed']) {
       await dbIntents(db).claimIntent(key, { amount: 1250, currency: 'EUR' })
       await db.execute(sql`UPDATE charge_intents SET claimed_at = now() - ${old.includes(key) ? '25 hours' : '10 minutes'}::interval WHERE charge_key = ${key}`)
     }
-    expect(await stripeShop({ db, ledger, stripe }).finishOpenCharges()).toBe(8)
+    expect(await stripeShop({ db, ledger, stripe }).finishOpenCharges()).toBe(10)
 
     const saved = Object.fromEntries((await db.select().from(chargeIntents)).map((row) => [row.chargeKey, row.status]))
     expect(saved).toEqual({
-      paid: 'settled', 'paid long ago': 'settled', canceled: 'failed', left: 'failed', 'never sent': 'failed',
-      new: 'pending', 'bank transfer': 'pending', crashed: 'pending',
+      paid: 'settled', 'paid long ago': 'settled', canceled: 'failed', left: 'failed', 'left at the bank': 'failed', 'never sent': 'failed',
+      new: 'pending', 'bank transfer': 'pending', voucher: 'pending', crashed: 'pending',
     })
-    expect(cancel.mock.calls).toEqual([['left']])
+    expect(cancel.mock.calls.flat().sort()).toEqual(['left', 'left at the bank'])
     expect(booked).toHaveLength(2)
     expect(booked).toContainEqual(['charge:paid', 1250n, 'EUR'])
   })

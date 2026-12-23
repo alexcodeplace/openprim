@@ -1,5 +1,6 @@
 ---
 "@openprim/ui-primitives": minor
+"@openprim/ui-tokens": minor
 ---
 
 Buttons, containers, dialogs and calendars look finished without styles of your own.
