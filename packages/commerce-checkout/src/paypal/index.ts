@@ -362,13 +362,13 @@ export function paypalCheckout<S extends PaypalDbSchema>(setup: PaypalCheckoutSe
     return { state, money: money !== null, owed: { ...now, lines: owed }, note: notes.join('. ') || null }
   })
 
-  /** Reports a note first and saves it afterwards, so it is never lost and comes once. */
-  async function tell(orderId: string, note: string | null, error?: unknown): Promise<void> {
-    const [row] = await db.select({ note: paypalOrders.note }).from(paypalOrders).where(eq(paypalOrders.orderId, orderId))
+  /** Calls at the same time wait for each other here, so a note comes once. It is reported before it is saved, so it is never lost. */
+  const tell = (orderId: string, note: string | null, error?: unknown) => db.transaction(async (tx) => {
+    const [row] = await tx.select({ note: paypalOrders.note }).from(paypalOrders).where(eq(paypalOrders.orderId, orderId)).for('update')
     if (!row || row.note === note) return
     if (note) report(note, ...(error === undefined ? [] : [error]))
-    await db.update(paypalOrders).set({ note }).where(eq(paypalOrders.orderId, orderId))
-  }
+    await tx.update(paypalOrders).set({ note }).where(eq(paypalOrders.orderId, orderId))
+  })
 
   return { start, finish, webhook, finishOpen, refund }
 }
