@@ -2,6 +2,7 @@ import { ServerClient } from 'postmark'
 import { refuseFiles } from './files.js'
 import {
   MailProviderError,
+  MailValidationError,
   type AttachmentSupport,
   type MailAdapter,
   type MailMessage,
@@ -20,6 +21,15 @@ function toList(value: string | string[]): string {
   return list.join(',')
 }
 
+/** Postmark's metadata, which comes back in its webhooks. Its limits: https://postmarkapp.com/support/article/1125-custom-metadata-faq */
+function metadataFromTags(tags: Record<string, string> | undefined): Record<string, string> | undefined {
+  const entries = Object.entries(tags ?? {})
+  if (entries.length > 10 || entries.some(([name, value]) => name.length > 20 || value.length > 80)) {
+    throw new MailValidationError('postmark takes at most 10 tags, with 20 characters in a name and 80 in a value', 'tags')
+  }
+  return entries.length > 0 ? tags : undefined
+}
+
 export function makePostmarkAdapter<M extends MailMessage = PlainMailMessage>({
   serverToken,
   attachments,
@@ -29,6 +39,7 @@ export function makePostmarkAdapter<M extends MailMessage = PlainMailMessage>({
   return {
     async send(msg: M): Promise<MailResult> {
       const files = (attachments ?? refuseFiles)(msg, 'postmark')
+      const metadata = metadataFromTags(msg.tags)
       try {
         // msg.idempotencyKey is intentionally NOT forwarded — Postmark has no
         // API-level idempotency (verified 2026-06-14). The dropped field is
@@ -46,6 +57,7 @@ export function makePostmarkAdapter<M extends MailMessage = PlainMailMessage>({
           Headers: msg.headers
             ? Object.entries(msg.headers).map(([Name, Value]) => ({ Name, Value }))
             : undefined,
+          ...(metadata && { Metadata: metadata }),
           ...files,
         })
 
@@ -60,7 +72,7 @@ export function makePostmarkAdapter<M extends MailMessage = PlainMailMessage>({
             : undefined
 
         throw new MailProviderError(
-          err instanceof Error ? err.message : 'postmark send failed',
+          'postmark request failed' + (statusCode ? ` (${statusCode})` : ''),
           'postmark',
           statusCode !== undefined && statusCode >= 500,
           err,

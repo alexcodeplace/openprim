@@ -20,11 +20,12 @@ export type MailMessage = {
   /**
    * Provider-side dedup key — forwarded to the provider's native idempotency
    * mechanism where one exists (resend → Idempotency-Key header; brevo →
-   * Idempotency-Key header). Postmark and SES have NO API-level idempotency, so
-   * this field is dropped for those adapters (documented in each).
+   * idempotencyKey among the headers in the body, as a UUID made from yours).
+   * Postmark, SES and SendGrid have NO API-level idempotency, so this one field
+   * is dropped for those adapters (documented in each).
    *
    * FOOTGUN: combined with `retry` (CreateMailOpts), a retry against a
-   * non-supporting provider (postmark/ses) can double-send. For those, dedup the
+   * non-supporting provider (postmark/ses/sendgrid) can double-send. For those, dedup the
    * send-job one layer up via jobs' IdempotencyStore at dispatch — mail does not
    * own cross-provider exactly-once.
    */
@@ -110,11 +111,12 @@ function validateAddressField(
 ): void {
   if (value === undefined) return
   const list = Array.isArray(value) ? value : [value]
-  for (const entry of list) {
+  list.forEach((entry, place) => {
     if (!isValidAddress(entry)) {
-      throw new MailValidationError(`invalid ${field} address: ${entry}`, field)
+      // The place and not the address: errors end up in logs and answers.
+      throw new MailValidationError(`invalid address in ${field}${Array.isArray(value) ? `[${place}]` : ''}`, field)
     }
-  }
+  })
 }
 
 /** Trust-boundary floor — malformed addresses never reach an adapter. */

@@ -35,6 +35,34 @@ Moving to another one means changing the adapter. Your `mail.send()` calls stay 
 | Brevo | `makeBrevoAdapter({ apiKey })` from `@openprim/mail/brevo` | |
 | SendGrid | `makeSendGridAdapter({ apiKey })` from `@openprim/mail/sendgrid` | |
 
+## Headers and tags
+
+```ts
+await mail.send({
+  from: 'Example Shop <news@example.com>',
+  to: 'ada@example.com',
+  subject: 'New in the shop',
+  text: 'Three new lamps.',
+  headers: {
+    'List-Unsubscribe': '<https://example.com/unsubscribe/ada>',
+    'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
+  },
+  tags: { campaign: 'spring' },
+})
+```
+
+Everything you set reaches your provider, or `mail.send()` throws and says which field it was. Tags are for finding emails later, and each provider files them its own way:
+
+| Provider | Tags are | At most |
+|---|---|---|
+| Resend | tags | |
+| Amazon SES | message tags | |
+| Postmark | metadata | 10, with 20 characters in a name and 80 in a value |
+| Brevo | tags such as `campaign:spring` | |
+| SendGrid | categories such as `campaign:spring` | 10 |
+
+Amazon SES takes 15 headers per email, in plain ASCII. It sets `Subject`, `Reply-To` and the like itself, so use the fields of the message for those.
+
 ## Attach files
 
 Import your provider's attachments and hand them to the adapter:
@@ -89,7 +117,13 @@ try {
 }
 ```
 
-Set `idempotencyKey` on the message when you send through Resend, and use the same key when you try again. Resend remembers it for [24 hours](https://resend.com/docs/dashboard/emails/idempotency-keys) and won't send the email twice.
+`error.message` is safe to log or show: it has no addresses and none of the provider's words. Those are in `error.cause` for all providers except Resend, where you get the status.
+
+Set `idempotencyKey` on the message, and use the same key when you try again:
+
+- Resend remembers it for [24 hours](https://resend.com/docs/dashboard/emails/idempotency-keys) and won't send the email twice.
+- Brevo [ignores a key it has seen](https://developers.brevo.com/docs/heterogenous-versions-batch-emails) for a time it doesn't name. It doesn't say what it answers either, so a second try can end in an error although the first email went out.
+- Amazon SES, Postmark and SendGrid have no such key. Send twice and the email arrives twice.
 
 ## Test your emails
 
