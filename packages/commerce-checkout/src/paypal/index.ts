@@ -180,8 +180,8 @@ export function paypalCheckout<S extends PaymentsDbSchema>(setup: PaypalCheckout
       const orderId = await takeNext()
       if (!orderId) break
       try {
-        await sync(orderId)
-        await sendAgain(orderId)
+        const now = await sync(orderId)
+        if (now) await sendAgain(orderId, now.held)
       } catch (error) {
         await tell(orderId, unchecked(orderId, error), error).catch(() => say(unchecked(orderId, error), error))
       }
@@ -203,13 +203,13 @@ export function paypalCheckout<S extends PaymentsDbSchema>(setup: PaypalCheckout
   }
 
   /** Sends the refunds that PayPal doesn't have yet. A new one may still be on its way. */
-  async function sendAgain(orderId: string): Promise<void> {
+  async function sendAgain(orderId: string, held: ReadonlySet<string>): Promise<void> {
     const asked = await db.select().from(refundIntent).where(and(
       eq(refundIntent.orderId, orderId), eq(refundIntent.status, 'pending'), like(refundIntent.operationId, `${ASKED}%`),
       lt(refundIntent.createdAt, new Date(Date.now() - 5 * MINUTE)), gt(refundIntent.createdAt, new Date(Date.now() - RESEND))))
     for (const { lines, operationId } of asked) {
       const again = Object.entries(lines ?? {}).map(([orderLineId, { qty, amount }]) => ({ orderLineId, qty, amount: BigInt(amount) }))
-      await send(orderId, again, operationId!).catch((error: unknown) => {
+      await send(orderId, again, operationId!, held).catch((error: unknown) => {
         // PayPal refused it for good. The next run sees that, and says so.
         if ((error as { code?: unknown } | null)?.code !== 'REFUND_FAILED') throw error
       })
@@ -229,12 +229,13 @@ export function paypalCheckout<S extends PaymentsDbSchema>(setup: PaypalCheckout
     const operation = ASKED + operationId
     try {
       // First see what went back at PayPal already, so nobody gets more than they paid.
-      if (!await lookAndTell(orderId)) throw new OrderNotFoundError(orderId)
+      const found = await lookAndTell(orderId)
+      if (!found) throw new OrderNotFoundError(orderId)
       // Whatever happens from here on, the timer looks at the order again. A repeated call changes nothing about who asked first.
       await db.update(checkoutPayment).set({ done: false, refundedBy: sql`CASE
         WHEN EXISTS (SELECT 1 FROM refund_intent WHERE refund_intent.order_id = ${orderId}::uuid AND refund_intent.operation_id = ${operation}) THEN ${checkoutPayment.refundedBy}
         ELSE ${checkoutPayment.refundedBy} || jsonb_build_object(${operationId}::text, ${user.userId}::text) END` }).where(eq(checkoutPayment.orderId, orderId))
-      return await send(orderId, lines, operation)
+      return await send(orderId, lines, operation, found.held)
     } catch (error) {
       // The ID belongs to another refund, so nothing was sent for this one.
       if (isOrderIdempotencyConflictError(error)) throw error
@@ -258,10 +259,11 @@ export function paypalCheckout<S extends PaymentsDbSchema>(setup: PaypalCheckout
     await finish(orderId)
   }
 
-  async function send(orderId: string, lines: RefundLine[], operationId: string): Promise<{ kind: 'refunded' | 'pending' }> {
+  async function send(orderId: string, lines: RefundLine[], operationId: string, held: ReadonlySet<string>): Promise<{ kind: 'refunded' | 'pending' }> {
     if (!operationId.startsWith(ASKED)) throw new Error(`Refund "${operationId}" of order ${orderId} was not asked for`)
     let made: PaypalListedRefund | undefined
     const before = await executeRefund(db, orderId, lines, async (request) => {
+      if (held.has(request.refundId)) return { kind: 'pending' }
       const sent = await payments.refund({ ...request, providerChargeId: request.chargeKey })
       if (sent.kind === 'refunded') {
         made = { id: sent.providerRef, status: 'COMPLETED', amount: sent.amount, currency: sent.currency, reference: await paypalRefundReference(request.refundKey) }
@@ -275,11 +277,11 @@ export function paypalCheckout<S extends PaymentsDbSchema>(setup: PaypalCheckout
   }
 
   /** Brings the order in line with PayPal and delivers what is owed. */
-  async function sync(orderId: string, made?: PaypalListedRefund): Promise<{ state: CheckoutPaymentState; money: boolean; undelivered?: unknown } | null> {
+  async function sync(orderId: string, made?: PaypalListedRefund): Promise<{ state: CheckoutPaymentState; money: boolean; held: ReadonlySet<string>; undelivered?: unknown } | null> {
     const found = await lookAndTell(orderId, made)
     if (!found) return null
-    const { state, money } = found
-    if (found.owed.lines.length === 0) return { state, money }
+    const { state, money, held } = found
+    if (found.owed.lines.length === 0) return { state, money, held }
     try {
       const result = await deliver(found.owed)
       const failed = result?.lines.flatMap((line) => line.kind === 'unfulfillable' ? [line.error] : []) ?? []
@@ -287,11 +289,11 @@ export function paypalCheckout<S extends PaymentsDbSchema>(setup: PaypalCheckout
     } catch (error) {
       const failed = `Order ${orderId} is paid, but its delivery failed: ${messageOf(error)}. It is tried again`
       await tell(orderId, [failed, found.note].filter(Boolean).join('. '), error)
-      return { state, money, undelivered: error }
+      return { state, money, held, undelivered: error }
     }
     const { note } = await save(orderId, found.reading, undefined, found.owed.lines.map((line) => line.id))
     await tell(orderId, note)
-    return { state, money }
+    return { state, money, held }
   }
 
   async function lookAndTell(orderId: string, made?: PaypalListedRefund) {
@@ -329,6 +331,8 @@ export function paypalCheckout<S extends PaymentsDbSchema>(setup: PaypalCheckout
     const lost = before.status === 'failed' || before.status === 'cancelled'
     let refundsOpen = false
     let openElsewhere = false
+    /** Our refunds that PayPal has and still works on. */
+    const held = new Set<string>()
     let back = 0
 
     if (money) {
@@ -354,7 +358,8 @@ export function paypalCheckout<S extends PaymentsDbSchema>(setup: PaypalCheckout
         }
         if (refund.status !== 'COMPLETED') {
           refundsOpen = true
-          if (!intentId) openElsewhere = true
+          if (intentId) held.add(intentId)
+          else openElsewhere = true
           continue
         }
         back += refund.amount
@@ -388,7 +393,9 @@ export function paypalCheckout<S extends PaymentsDbSchema>(setup: PaypalCheckout
     if (elsewhere > 0) notes.push(`${inWords(elsewhere, before.currency)} of order ${orderId} went back at PayPal and not through the shop. It is booked for the whole order, not for a line`)
     const waiting = refunded.filter(({ status }) => status === 'pending')
     for (const { id, createdAt } of waiting) {
-      if (Date.now() - createdAt.getTime() > RESEND) notes.push(`Refund ${id} of order ${orderId} is open for a day, and it is not sent any more. Look at the order at PayPal and end the refund with resolvePendingRefund`)
+      if (!held.has(id) && Date.now() - createdAt.getTime() > RESEND) {
+        notes.push(`Refund ${id} of order ${orderId} is open for a day, and it is not sent any more. Look at the payment at PayPal and end the refund with resolvePendingRefund`)
+      }
     }
 
     const now = await getOrderById(tx, orderId, { isAdmin: true })
@@ -413,7 +420,7 @@ export function paypalCheckout<S extends PaymentsDbSchema>(setup: PaypalCheckout
       status: now.status,
       ...(now.status === 'charging' && reading?.kind === 'requires_client_action' ? { clientSecret: reading.clientSecret } : {}),
     }
-    return { state, money: money !== null, owed: { ...now, lines: owed }, note: notes.join('. ') || null }
+    return { state, money: money !== null, held, owed: { ...now, lines: owed }, note: notes.join('. ') || null }
   })
 
   /** Saves the note and reports it. Calls at the same time wait for each other, so it is reported once. */

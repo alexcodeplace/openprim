@@ -1,6 +1,6 @@
 import { and, eq, max } from 'drizzle-orm'
 import type { PostgresTransaction } from '@openprim/db'
-import { OrderNotChargeableError, OrderNotFoundError } from '../errors.js'
+import { OrderNotChargeableError, OrderNotFoundError, OrderValidationError } from '../errors.js'
 import { order, refundIntent, type OrdersSchema } from '../schema.js'
 import { assertUuid } from '../types.js'
 import { recomputeOrderRefundStatus, settleRefundIntentInTx } from './execute-refund.js'
@@ -14,6 +14,8 @@ export const MADE_ELSEWHERE = 'made-elsewhere:'
  * own site, belongs to the whole order, because nobody said which lines it was for.
  *
  * `providerRef` is the provider's ID of the refund. Returns false when it is saved already. Book it in the same transaction.
+ *
+ * An order that belongs to a purchase is refused, as in `executeRefund`. Its refunds go through `requestOrderRefund`.
  */
 export async function recordRefund<S extends OrdersSchema>(
   tx: PostgresTransaction<S>,
@@ -22,8 +24,9 @@ export async function recordRefund<S extends OrdersSchema>(
   const { orderId, providerRef, amount, intentId } = refund
   assertUuid(orderId, 'orderId')
   // Two calls for the same refund wait here, and the second one sees what the first one saved.
-  const [paid] = await tx.select({ chargeRef: order.chargeRef }).from(order).where(eq(order.id, orderId)).for('update')
+  const [paid] = await tx.select({ chargeRef: order.chargeRef, financeManaged: order.financeManaged }).from(order).where(eq(order.id, orderId)).for('update')
   if (!paid) throw new OrderNotFoundError(orderId)
+  if (paid.financeManaged) throw new OrderValidationError('finance')
   if (!paid.chargeRef) throw new OrderNotChargeableError(orderId)
 
   const [known] = await tx.select({ id: refundIntent.id }).from(refundIntent)

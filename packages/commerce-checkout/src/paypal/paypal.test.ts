@@ -10,7 +10,7 @@ import { fulfillOrder, type FulfillmentDbSchema } from '@openprim/commerce-fulfi
 import { stockReservation } from '@openprim/commerce-inventory'
 import { order, orderLine, refundIntent } from '@openprim/commerce-orders'
 import { claimOrderRefundDispatch, getOrderFinance, requestOrderRefund } from '@openprim/commerce-orders/finance'
-import { executeRefund } from '@openprim/commerce-orders/returns'
+import { executeRefund, resolvePendingRefund } from '@openprim/commerce-orders/returns'
 import { type Querier, type TransactionalDatabase, withTransactionIdentity } from '@openprim/db'
 import { ledgerEntries } from '@openprim/ledger'
 import { type AccountsDbSchema, pushAccountsSchema } from '@openprim/ledger/accounts'
@@ -62,6 +62,8 @@ function fakePaypal(prefix: string) {
     /** Somebody sends money back at PayPal's own site. */
     refundByHand(id: string, value: string, status = 'COMPLETED') { refund(`CAP${id}`, { amount: { currency_code: 'USD', value }, custom_id: '' }, status) },
     refuseRefund: (): Response | undefined => undefined,
+    /** Request IDs don't live for ever. */
+    forgetRequests() { known.clear() },
     /** What went back through the shop, in cents. */
     sentByShop: (id: string) => server.unit(id).payments!.refunds.filter((entry) => entry.custom_id).reduce((sum, entry) => sum + cents(entry.amount), 0),
     sentInAll: (id: string) => server.unit(id).payments!.refunds.reduce((sum, entry) => sum + cents(entry.amount), 0),
@@ -735,12 +737,45 @@ describe('a checkout paid with PayPal', () => {
       expect(await shop.refund(staff, orderId, await all(orderId, 1190n), 'all')).toEqual({ kind: 'pending' })
       await wait(orderId, '2 days')
       await shop.finishOpen()
-      expect([await status(orderId), await booked(orderId)]).toEqual(['paid', [1190n]])
-      expect(shop.reports).toEqual([expect.stringContaining('is open for a day')])
+      expect([await status(orderId), await booked(orderId), shop.reports]).toEqual(['paid', [1190n], []])
       shop.server.unit(paymentId).payments!.refunds[0]!.status = 'COMPLETED'
       await wait(orderId, '2 hours')
       await shop.finishOpen()
       expect([await status(orderId), await booked(orderId), shop.server.sentInAll(paymentId)]).toEqual(['refunded', [1190n, -1190n], 1190])
+    })
+
+    it('is not sent again while PayPal holds it, also when PayPal forgot the request', async () => {
+      const shop = open()
+      const { orderId, paymentId } = await paid(shop)
+      const part = await all(orderId, 190n)
+      shop.server.refundStatus = 'PENDING'
+      expect(await shop.refund(staff, orderId, part, 'one')).toEqual({ kind: 'pending' })
+      shop.server.forgetRequests()
+      await wait(orderId, '10 minutes')
+      await shop.finishOpen()
+      expect(await shop.refund(staff, orderId, part, 'one')).toEqual({ kind: 'pending' })
+      expect(shop.server.sentInAll(paymentId)).toBe(190)
+      shop.server.unit(paymentId).payments!.refunds[0]!.status = 'COMPLETED'
+      expect(await shop.refund(staff, orderId, part, 'one')).toEqual({ kind: 'refunded' })
+      expect([await booked(orderId), shop.server.sentInAll(paymentId), shop.reports]).toEqual([[1190n, -190n], 190, []])
+    })
+
+    it('is not sent any more after a day, and ends with what a person saw at PayPal', async () => {
+      const shop = open()
+      const { orderId, paymentId } = await paid(shop)
+      const part = await all(orderId, 190n)
+      shop.server.refuseRefund = () => new Response('', { status: 503 })
+      await expect(shop.refund(staff, orderId, part, 'one')).rejects.toMatchObject({ code: 'REFUND_OPEN' })
+      shop.server.refuseRefund = () => undefined
+      await wait(orderId, '25 hours')
+      await shop.finishOpen()
+      const intentId = (await db.select().from(refundIntent).where(eq(refundIntent.orderId, orderId)))[0]!.id
+      expect(shop.reports).toEqual([expect.stringContaining(`Refund ${intentId} of order ${orderId} is open for a day`)])
+      expect([await shop.refund(staff, orderId, part, 'one'), shop.server.sentInAll(paymentId)]).toEqual([{ kind: 'pending' }, 0])
+
+      expect(await resolvePendingRefund(db, { intentId, outcome: { status: 'not_sent' } })).toBe('resolved')
+      expect(await shop.refund(staff, orderId, part, 'two')).toEqual({ kind: 'refunded' })
+      expect([await booked(orderId), shop.server.sentInAll(paymentId), (await row(orderId)).note]).toEqual([[1190n, -190n], 190, null])
     })
 
     it('is over when PayPal could not make it, and can be asked for again', async () => {

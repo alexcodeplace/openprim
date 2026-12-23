@@ -55,8 +55,10 @@ the ledger change together. After a `RefundOpenError` the refund is saved and th
 as well. If PayPal refuses it in the end, `report` tells you. Every other error means that nothing was sent; ask again with a new ID.
 `checkout_payment.refunded_by` has the user who asked for each refund.
 
-A refund that's still open after a day isn't sent again, and `refund` keeps saying `pending`. `report` gives you its ID. Look at the
-payment at PayPal, and save what you see there:
+PayPal can hold a refund for some days. Until then `refund` says `pending`, and the timer books it when PayPal is done.
+
+When PayPal doesn't have a refund after a day, it isn't sent again. `refund` keeps saying `pending`, and `report` gives you its ID.
+Look at the payment at PayPal. If the refund is on its way there, wait. Otherwise save what you see:
 
 ```ts
 import { resolvePendingRefund } from '@openprim/commerce-orders/returns'

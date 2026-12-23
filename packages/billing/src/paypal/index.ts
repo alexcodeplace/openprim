@@ -182,7 +182,6 @@ export class PaypalProvider implements PaymentProvider, SubscriptionProvider, Pa
     }
   }
 
-  /** Looks up the refund made under `refundKey`. It only reads, and finds refunds sent by version 0.2.0 or later. */
   /** PayPal answers 422 when it did nothing. Unless an earlier request made the refund, this one is over. */
   private async refusedRefund(req: RefundRequest, error: unknown): Promise<PaypalRefund> {
     if (!(error instanceof PaypalApiError) || error.status !== 422) throw error
@@ -194,6 +193,7 @@ export class PaypalProvider implements PaymentProvider, SubscriptionProvider, Pa
     throw new RefundFailedError({ chargeKey: req.chargeKey, providerRef: captureId, status: String(issue ?? error.status) })
   }
 
+  /** Looks up the refund made under `refundKey`. It only reads, and finds refunds sent by version 0.2.0 or later. */
   async reconcileRefund(
     req: RefundReconciliationRequest,
   ): Promise<RefundReconciliationResult> {

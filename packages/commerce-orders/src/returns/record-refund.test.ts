@@ -59,6 +59,17 @@ describe('recordRefund', () => {
     expect(await status()).toBe('refunded')
   })
 
+  it('leaves an order that belongs to a purchase alone', async () => {
+    const { db, orderId, line, record, refunds, status } = await setup()
+    await executeRefund(db, orderId, [{ orderLineId: line, qty: 1, amount: 300n }], async () => ({ kind: 'pending' }), { isAdmin: true })
+    const before = await refunds()
+    await db.update(order).set({ financeManaged: true }).where(eq(order.id, orderId))
+    for (const refund of [{}, { intentId: before[0]!.id }]) {
+      await expect(record({ providerRef: 're_1', amount: 300n, ...refund })).rejects.toMatchObject({ code: 'ORDER_VALIDATION', field: 'finance' })
+    }
+    expect([await refunds(), await status()]).toEqual([before, 'paid'])
+  })
+
   it('refuses an order that was never paid, or that does not exist', async () => {
     const { db, record } = await setup({ paid: false })
     await expect(record({ providerRef: 're_1', amount: 1n })).rejects.toMatchObject({ code: 'ORDER_NOT_CHARGEABLE' })
