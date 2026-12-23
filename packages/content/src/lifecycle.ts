@@ -77,11 +77,12 @@ export interface ContentCapabilityAdapters {
 }
 export interface ContentWriteDependencies {
   sanitize: Sanitize
-  templates: ContentTemplateRegistry
+  /** The templates that an entry can choose. Leave it out when you have none. */
+  templates?: ContentTemplateRegistry
   authors?: ContentAuthorAuthority
   capabilities?: ContentCapabilityAdapters
   hooks?: ContentHooks
-  outbox: ContentOutbox
+  outbox?: ContentOutbox
 }
 export interface ContentTransitionRule {
   from: string | '*'
@@ -94,11 +95,11 @@ export interface ContentTransitionDependencies {
   statuses: readonly ResolvedContentStatus[]
   rules: readonly ContentTransitionRule[]
   hooks?: ContentHooks
-  outbox: ContentOutbox
+  outbox?: ContentOutbox
 }
 export interface ContentPermanentDeleteDependencies {
   hooks?: ContentHooks
-  outbox: ContentOutbox
+  outbox?: ContentOutbox
 }
 
 export interface ContentD1PermanentDeleteDependencies {
@@ -291,7 +292,8 @@ async function replayEntry(tx: ContentTransaction, receipt: LifecycleReceipt, ex
 async function eventId(operationId: string, kind: string, entryId: string): Promise<string> {
   return canonicalContentMigrationHash({ operationId, kind, entryId })
 }
-async function enqueue(tx: ContentTransaction, outbox: ContentOutbox, operationId: string, kind: 'written'|'transitioned'|'deleted'|'reparented', entryId: string, occurredAt: Date): Promise<void> {
+async function enqueue(tx: ContentTransaction, outbox: ContentOutbox | undefined, operationId: string, kind: 'written'|'transitioned'|'deleted'|'reparented', entryId: string, occurredAt: Date): Promise<void> {
+  if (!outbox) return
   await outbox.enqueue(tx, { id: await eventId(operationId, kind, entryId), version: 1, operationId, kind, entryId, occurredAt })
 }
 function mutationContext(operationId: string, principal: ContentPrincipal, type: ResolvedContentType, before: ContentEntry | null, proposed: ContentEntry | null): ContentMutationContext {
@@ -364,12 +366,12 @@ function sanitizeHtml(sanitize: Sanitize, value: unknown, field: string): string
   if (typeof safe !== 'string') throw new ContentLifecycleError('integrity', 'sanitizer must return a string', field)
   return safe
 }
-function validateTemplate(type: ResolvedContentType, key: string | null | undefined, templates: ContentTemplateRegistry): string | null | undefined {
+function validateTemplate(type: ResolvedContentType, key: string | null | undefined, templates: ContentTemplateRegistry | undefined): string | null | undefined {
   if (key === undefined) return undefined
   assertFeature(type, 'pageAttributes', 'templateKey')
   if (key === null) return null
   const normalized = nonEmptyString(key, 'templateKey', 256)
-  const descriptor = templates.resolve(type.key, normalized)
+  const descriptor = templates?.resolve(type.key, normalized)
   if (!descriptor || !descriptor.typeKeys.includes(type.key)) throw new ContentLifecycleError('validation', 'template is unavailable for this content type', 'templateKey')
   return normalized
 }
@@ -753,8 +755,11 @@ function authorizeCreateReplay(
     || entry.statusDefinitionRevision !== status.revision || (entry.visibility === 'members' && !principal.member)) {
     throw new ContentLifecycleError('access-denied', 'content is unavailable')
   }
+  // Only the person who made the entry gets here. As long as nobody has changed it, it holds just what they sent.
+  const unchanged = entry.updatedAt.getTime() === entry.createdAt.getTime()
+  const readable = unchanged ? { ...status, published: true, internal: false } : status
   try {
-    authorizeContentAction({ principal, type, status, entry, operation: entry.passwordProtected ? 'readProtected' : 'read' })
+    authorizeContentAction({ principal, type, status: readable, entry, operation: entry.passwordProtected ? 'readProtected' : 'read' })
   } catch {
     throw new ContentLifecycleError('access-denied', 'content is unavailable')
   }
@@ -1110,7 +1115,7 @@ export async function setContentDate(
 export interface ContentPasswordDependencies {
   passwords: ContentPasswordAdapter
   hooks?: ContentHooks
-  outbox: ContentOutbox
+  outbox?: ContentOutbox
 }
 export async function changeContentPassword(
   tx: ContentTransaction,

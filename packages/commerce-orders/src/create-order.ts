@@ -1,4 +1,4 @@
-import { copyNewOrder } from './copy-new-order.js'
+import { copyNewOrder, text } from './copy-new-order.js'
 import { eq } from 'drizzle-orm'
 import type { PostgresTransaction } from '@openprim/db'
 import {
@@ -8,6 +8,7 @@ import {
 } from './errors.js'
 import { assertOrderIntegrity } from './integrity.js'
 import { assembleOrder, loadOrderChildren, mapLineRow } from './order-assembly.js'
+import { completeOrder, type OrderInput } from './order-input.js'
 import { order, orderLine, vendorSplit, type OrdersSchema } from './schema.js'
 import {
   assertPositiveInt,
@@ -45,13 +46,13 @@ function assertSingleCurrency(orderCurrency: string, lines: NewOrder['lines']): 
   }
 }
 
-function assertLineTotals(lines: NewOrder['lines']): void {
-  for (const line of lines) {
+function assertLineTotals(lines: NewOrder['lines'], rounded: ReadonlySet<number>): void {
+  for (const [index, line] of lines.entries()) {
     assertUuid(line.variantId, 'variantId')
     assertPositiveInt(line.qty, 'qty')
     const off = line.lineTotal - line.unitPrice * BigInt(line.qty)
     // Tax that is rounded once for the whole line leaves a net total that the pieces need not divide.
-    const pieces = line.taxMinor === undefined ? 1n : BigInt(line.qty)
+    const pieces = line.taxMinor === undefined && !rounded.has(index) ? 1n : BigInt(line.qty)
     if (off >= pieces || -off >= pieces) {
       throw new OrderIntegrityError('lines')
     }
@@ -72,7 +73,7 @@ function bigintToDecimal(value: bigint): string {
  * The names of products, the evidence and the tax reference are left out, because a retry may bring new ones for the same order.
  * Amounts per line count when they are there.
  */
-function computeRequestHash(input: Omit<NewOrder, 'idempotencyKey'>, amounts: boolean): string {
+function computeRequestHash(input: Omit<NewOrder, 'idempotencyKey'>, amounts: boolean, chargeRef: string | null): string {
   const amount = (name: string, value: bigint | undefined) => !amounts || value === undefined ? {} : { [name]: bigintToDecimal(value) }
   const payload = {
     buyerRef: input.buyerRef,
@@ -99,14 +100,19 @@ function computeRequestHash(input: Omit<NewOrder, 'idempotencyKey'>, amounts: bo
       funder: split.funder,
     })),
     ...amount('shippingTaxMinor', input.shippingTaxMinor),
+    ...(chargeRef === null ? {} : { chargeRef }),
   }
   return JSON.stringify(input.shipping === undefined || input.shipping === 0n
     ? payload : { ...payload, shipping: bigintToDecimal(input.shipping) })
 }
 
+/**
+ * Saves an order with its lines, once per `idempotencyKey`. It works out the sums you leave out, and throws `OrderIntegrityError` when
+ * the ones you give don't add up to `total`.
+ */
 export async function createOrder<S extends OrdersSchema>(
   tx: PostgresTransaction<S>,
-  inputValue: NewOrder,
+  inputValue: OrderInput,
   options: { onConflict?: 'return-existing' | 'reject' } = {},
 ): Promise<StoredOrder> {
   if (!options || typeof options !== 'object' || (options.onConflict !== undefined
@@ -114,14 +120,16 @@ export async function createOrder<S extends OrdersSchema>(
     throw new OrderValidationError('onConflict')
   }
   const onConflict = options.onConflict
-  const input = copyNewOrder(inputValue)
+  const { order: complete, rounded } = completeOrder(inputValue)
+  const input = copyNewOrder(complete)
+  const chargeRef = inputValue.paid ? text(inputValue.paid.chargeRef, 'chargeRef') : null
   assertIdempotencyKey(input.idempotencyKey)
   const buyer = parseBuyerRef(input.buyerRef)
   assertSingleCurrency(input.currency, input.lines)
-  assertLineTotals(input.lines)
+  assertLineTotals(input.lines, rounded)
   assertOrderIntegrity(input)
 
-  const requestHash = computeRequestHash(input, true)
+  const requestHash = computeRequestHash(input, true, chargeRef)
   const now = new Date()
 
   const [created] = await tx
@@ -129,7 +137,9 @@ export async function createOrder<S extends OrdersSchema>(
     .values({
       buyerUserId: buyer.buyerUserId,
       buyerGuestEmail: buyer.buyerGuestEmail,
-      status: 'pending',
+      status: chargeRef === null ? 'pending' : 'paid',
+      chargeRef,
+      paidAt: chargeRef === null ? null : now,
       currency: input.currency,
       priceMode: input.priceMode,
       subtotal: input.subtotal,
@@ -215,7 +225,7 @@ export async function createOrder<S extends OrdersSchema>(
   }
 
   // An order that was saved before lines had amounts is the same request when everything else is.
-  if (existing.requestHash !== requestHash && existing.requestHash !== computeRequestHash(input, false)) {
+  if (existing.requestHash !== requestHash && existing.requestHash !== computeRequestHash(input, false, chargeRef)) {
     throw new OrderIdempotencyConflictError({ idempotencyKey: input.idempotencyKey })
   }
 

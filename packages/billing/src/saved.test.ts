@@ -1,11 +1,13 @@
 // The same rules against a Stripe and a PayPal that keep their payment methods and charges.
 import type Stripe from 'stripe'
-import { describe, expect, it } from 'vitest'
+import { createPgliteClient } from '@openprim/db/pglite'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { IntentStore, LedgerSeam, ProviderEvent } from './index.js'
 import { paypalSaved } from './paypal/saved.js'
 import { type SavedChargeRef, type SavedProvider, type SaveRef, settleSavedCharge } from './saved.js'
+import { billingSchema, dbIntents, pushSchema } from './store-db/index.js'
 import { classifyStripeEvent } from './stripe.js'
-import { stripeSaved } from './stripe-saved.js'
+import { stripeSaved } from './saved/stripe.js'
 
 type Json = Record<string, unknown>
 /** What the provider does with the next charge. */
@@ -389,6 +391,31 @@ describe.each([['Stripe', stripeWorld], ['PayPal', paypalWorld]] as const)('a sa
   })
 })
 
+describe('charged and booked with dbIntents', () => {
+  const db = createPgliteClient({ schema: billingSchema })
+  beforeAll(async () => { await pushSchema(db) })
+  afterAll(async () => { await db.$client.close() })
+
+  it('takes the money once after a stop, and never counts another amount as paid', async () => {
+    const { saved, order, taken } = await withMethod(paypalWorld())
+    const entries = new Set<string>()
+    const ledger = { appendEntry: async (_db: unknown, { key }: { key: string }) => { entries.add(key) } } as unknown as LedgerSeam
+    const deps = { saved, ledger, db, intentStore: dbIntents(db) }
+    const more = { ...order, amount: 9000n }
+    const conflict = { code: 'SAVED_CONFLICT', context: { asked: '9000 EUR', found: '5000 EUR' } }
+    const stopping: SavedProvider = { ...saved, charge: async () => { throw new Error('the server stopped') } }
+
+    await expect(settleSavedCharge(order, { ...deps, saved: stopping })).rejects.toThrow('the server stopped')
+    await new Promise((resolve) => { setTimeout(resolve, 20) })
+    await expect(settleSavedCharge(more, deps)).rejects.toMatchObject(conflict)
+    expect(taken).toEqual([])
+    expect(await settleSavedCharge(order, deps)).toMatchObject({ kind: 'captured', amount: 5000n })
+    expect(await settleSavedCharge(order, deps)).toEqual({ kind: 'settled' })
+    await expect(settleSavedCharge(more, deps)).rejects.toMatchObject(conflict)
+    expect([taken, entries.size]).toEqual([['5000 eur'], 1])
+  })
+})
+
 describe('at Stripe', () => {
   it.each([
     ['Visa 4242', { type: 'card', card: { brand: 'visa', last4: '4242', exp_year: 2030, fingerprint: 'abc' }, billing_details: { name: 'Jane Doe', email: 'jane@example.com' } }],
@@ -407,14 +434,16 @@ describe('at Stripe', () => {
 
   it('reports a charge as a settlement, and names charges and removed methods in other events', async () => {
     const { saved, ref } = await withCharge(stripeWorld())
-    const event = (type: string, object: Json) => ({ id: 'evt_1', type, data: { object } }) as unknown as Stripe.Event
+    const read = (type: string, object: Json) => classifyStripeEvent({ id: 'evt_1', type, data: { object } } as unknown as Stripe.Event, {} as Stripe)
     const intent = { id: ref.providerRef, metadata: { openprim: 'saved', chargeKey: 'order-1' }, amount_received: 5000, currency: 'eur', capture_method: 'automatic' }
-    const paid = classifyStripeEvent(event('payment_intent.succeeded', intent))
+    const paid = await read('payment_intent.succeeded', intent)
     expect(paid).toMatchObject({ kind: 'settlement', chargeKey: 'order-1', providerRef: ref.providerRef, amount: 5000, currency: 'EUR' })
     expect(saved.chargeRefOf(paid)).toBe(ref.providerRef)
-    expect(saved.chargeRefOf(classifyStripeEvent(event('payment_intent.payment_failed', intent)))).toBe(ref.providerRef)
-    expect(saved.chargeRefOf(classifyStripeEvent(event('payment_intent.payment_failed', { ...intent, metadata: {} })))).toBeUndefined()
-    const gone = classifyStripeEvent(event('payment_method.detached', { id: 'pm_1' }))
+    const failed = await read('payment_intent.payment_failed', intent)
+    expect([failed.kind, saved.chargeRefOf(failed)]).toEqual(['payment_failed', ref.providerRef])
+    expect(saved.chargeRefOf(await read('payment_intent.payment_failed', { ...intent, metadata: {} }))).toBeUndefined()
+    expect(saved.chargeRefOf(await read('payment_intent.processing', intent))).toBe(ref.providerRef)
+    const gone = await read('payment_method.detached', { id: 'pm_1' })
     expect([saved.removedMethodOf(gone), saved.removedMethodOf(paid), saved.chargeRefOf(gone)]).toEqual(['pm_1', undefined, undefined])
   })
 })

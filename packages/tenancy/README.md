@@ -21,9 +21,11 @@ const teams = createTenancy({
 const acme = await teams.createTenant({ slug: 'acme', name: 'Acme', ownerId: 'ann' })
 await teams.addMember({ tenantId: acme.id, userId: 'bob', roleKey: 'viewer', status: 'active' })
 
-await teams.resolveCapabilities('ann', acme.id) // ['projects:read', 'projects:write']
-await teams.resolveCapabilities('bob', acme.id) // ['projects:read']
-await teams.resolveCapabilities('eve', acme.id) // []
+await teams.can(acme.id, 'ann', 'projects:write') // true
+await teams.can(acme.id, 'bob', 'projects:write') // false
+await teams.can(acme.id, 'eve', 'projects:read') // false
+
+await teams.resolveCapabilities('ann', acme.id) // all of them: ['projects:read', 'projects:write']
 ```
 
 `db` is your Postgres database from `@openprim/db`. Whoever creates a team is its first member, with the role `owner`. Call it
@@ -31,31 +33,39 @@ something else with `dbTenants(db, { ownerRole: 'admin' })`. A slug that is take
 throws `AlreadyMemberError`. The last active owner can't be removed, frozen or given another role: that throws `LastOwnerError`.
 
 These calls don't ask who makes them, so check that first. Nobody should give a role that can do more than they can themselves, or
-change somebody who can do more:
+change somebody who can do more. Nobody changes themselves:
 
 ```ts
 const roles: Record<string, string[]> = { owner: ['members:manage', 'projects:read', 'projects:write'], viewer: ['projects:read'] }
 
-async function setRole(signedInUserId: string, teamId: string, userId: string, roleKey: string) {
+async function checkMayChange(signedInUserId: string, teamId: string, userId: string, newRole?: string) {
   const may = await teams.resolveCapabilities(signedInUserId, teamId)
   const member = (await teams.listMembers(teamId)).find((each) => each.userId === userId)
-  const needed = ['members:manage', ...(roles[member?.roleKey ?? ''] ?? []), ...(roles[roleKey] ?? [])]
-  if (!member || !roles[roleKey] || !needed.every((each) => may.includes(each))) throw new Error('Not allowed')
+  const needed = ['members:manage', ...(roles[member?.roleKey ?? ''] ?? []), ...(roles[newRole ?? ''] ?? [])]
+  const unknownRole = newRole !== undefined && !roles[newRole]
+  if (!member || userId === signedInUserId || unknownRole || !needed.every((each) => may.includes(each))) throw new Error('Not allowed')
+}
+
+async function setRole(signedInUserId: string, teamId: string, userId: string, roleKey: string) {
+  await checkMayChange(signedInUserId, teamId, userId, roleKey)
   await teams.setMemberRole(teamId, userId, roleKey)
 }
 ```
 
-Do the same before `addMember`, `removeMember`, `freezeMember` and `suspendTenant`.
+Call `checkMayChange` before `removeMember`, `freezeMember`, `approveMember` and `unfreezeMember` too. For `addMember` there is no member yet, so check
+`members:manage` and the new role. Give `suspendTenant` a permission of its own.
 
-An invited member with the status `pending_approval` can't do anything yet, and neither can a frozen one. `TenancyStore` has no call to
-let them in, so change your table:
+A member with the status `pending_approval` is invited and can't do anything yet. Neither can a frozen one:
 
 ```ts
-import { members } from '@openprim/tenancy/store-db'
-
-await db.update(members).set({ status: 'active' })
-  .where(and(eq(members.tenantId, acme.id), eq(members.userId, 'bob'), eq(members.status, 'pending_approval'))) // a frozen member stays frozen
+await teams.addMember({ tenantId: acme.id, userId: 'cat', roleKey: 'viewer', status: 'pending_approval' })
+await teams.approveMember(acme.id, 'cat') // the invited member is in
+await teams.freezeMember(acme.id, 'cat') // out for a while
+await teams.unfreezeMember(acme.id, 'cat') // and back in
 ```
+
+`approveMember` never brings back somebody who is frozen: it throws `MembershipFrozenError`. So approving an old invitation again
+does no harm.
 
 With Drizzle Kit, export `tenants` and `members` from your schema file instead of calling `pushSchema`. Query them for lists of your
 own, such as the teams of a user.
@@ -63,10 +73,12 @@ own, such as the teams of a user.
 If you have team tables already, implement `TenancyStore` over them:
 
 - Let `createTenant` save the owner as an active member in the same transaction, and refuse an empty `ownerId`.
+- `activateMember` is optional. Without it, `approveMember` and `unfreezeMember` throw. Check the status `from` in the statement that
+  changes it, so that nobody who was frozen in between gets in.
 - Put a unique index on the slug. Without one, a second team with the same slug can be the answer of `getTenantBySlug`.
 
-For tests, `createMemoryTenancyStore` keeps everything in memory. It takes `ownerRole`, too, but has none of the
-three errors above.
+For tests, `createMemoryTenancyStore` keeps everything in memory. It takes `ownerRole` and keeps the last owner, too, but doesn't
+throw `SlugTakenError` or `AlreadyMemberError`: adding somebody twice replaces them.
 
 | Import | What it has |
 | --- | --- |

@@ -205,12 +205,10 @@
         "@openprim/util"
       ],
       "peer": [
-        "@openprim/ledger",
         "drizzle-orm",
         "stripe"
       ],
       "optional_peers": [
-        "@openprim/ledger",
         "drizzle-orm",
         "stripe"
       ],
@@ -488,6 +486,9 @@
         },
         {
           "name": "testing"
+        },
+        {
+          "name": "stripe"
         },
         {
           "name": "webhook"
@@ -974,6 +975,9 @@
         },
         {
           "name": "store"
+        },
+        {
+          "name": "receive"
         }
       ]
     },
@@ -1056,7 +1060,8 @@
       "directory": "packages/i18n-content",
       "description": "Translate your own records field by field, and see which translations are out of date.",
       "deps": [
-        "@openprim/db"
+        "@openprim/db",
+        "@openprim/i18n"
       ],
       "peer": [
         "drizzle-orm"
@@ -1395,6 +1400,9 @@
         },
         {
           "name": "email"
+        },
+        {
+          "name": "http"
         },
         {
           "name": "inbox"
@@ -1919,6 +1927,12 @@
       ],
       "subpaths": [
         {
+          "name": "."
+        },
+        {
+          "name": "folder"
+        },
+        {
           "name": "image-dimensions"
         },
         {
@@ -1943,6 +1957,9 @@
           "name": "r2-binding"
         },
         {
+          "name": "s3"
+        },
+        {
           "name": "size-limit"
         },
         {
@@ -1956,6 +1973,9 @@
         },
         {
           "name": "storage-r2"
+        },
+        {
+          "name": "vercel-blob"
         }
       ]
     },

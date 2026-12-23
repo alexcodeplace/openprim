@@ -1,6 +1,7 @@
 import { reactivateUser } from './reactivation.js'
 import { and, count, eq, gt, isNotNull, like, ne, not, or, sql } from 'drizzle-orm'
 import type { PostgresTransaction, Querier, TransactionalDatabase } from '@openprim/db'
+import type { D1Client, PortableQuerier } from '@openprim/db/sqlite/d1'
 import { generateOpaqueToken, hashToken } from '@openprim/util/tokens'
 import type {
   AuthUser,
@@ -25,7 +26,7 @@ import {
   revokeServiceToken,
   revokeServiceTokensForUser,
 } from './service-token.js'
-import { authUsers, customAuthSchema, serviceTokens, userSessions, authUsersCreationSql, userSessionsCreationSql, authUsersStatusMigrationSql, userSessionsIndexesSql, serviceTokensCreationSql } from './schema.js'
+import { authUsers, customAuthD1Sql, customAuthSchema, serviceTokens, userSessions, authUsersCreationSql, userSessionsCreationSql, authUsersStatusMigrationSql, userSessionsIndexesSql, serviceTokensCreationSql } from './schema.js'
 import {
   ACCESS_TOKEN_TTL_SECS,
   REFRESH_TOKEN_TTL_SECS,
@@ -46,7 +47,8 @@ export type PasswordHasher = {
 }
 
 export type CustomEngineConfig<S extends Record<string, unknown> = typeof customAuthSchema> = {
-  db: TransactionalDatabase<S> | PostgresTransaction<S>
+  /** A Postgres client with transactions, a transaction of one, or a D1 client. */
+  db: TransactionalDatabase<S> | PostgresTransaction<S> | D1Client<S>
   schema?: S
   jwtSecrets: string[]
   /** Supply all active built-in pepper secrets while migrating existing hashes through the port. */
@@ -106,11 +108,11 @@ function toPrincipal(userId: string, sessionId: string, roles: string[]): Princi
 }
 
 export async function lookupUserSessionState<S extends Record<string, unknown>>(
-  db: Querier<S>,
+  db: PortableQuerier<S>,
   userId: string,
   usersTable: typeof authUsers = authUsers,
 ): Promise<UserSessionState | null> {
-  const [row] = await db
+  const [row] = await (db as Querier<S>)
     .select({
       sessionVersion: usersTable.sessionVersion,
       roles: usersTable.roles,
@@ -245,10 +247,13 @@ export function createCustomEngine<S extends Record<string, unknown> = typeof cu
     )
   }
 
+  // The queries mean the same on both databases, so they are written once, with the types of PostgreSQL. What needs a transaction
+  // asks which one it is.
+  const db = config.db as TransactionalDatabase<S> | PostgresTransaction<S>
   const jwtSecrets = config.jwtSecrets
   const passwords = createPasswords(port, pepper)
   const change = (userId: string, what: Omit<Parameters<typeof changeUser<S>>[3], 'endTokens'>) =>
-    changeUser(config.db, tables, userId, { ...what, endTokens: config.endTokens })
+    changeUser(db, tables, userId, { ...what, endTokens: config.endTokens })
 
   const userColumns = {
     id: tables.authUsers.id,
@@ -283,7 +288,7 @@ export function createCustomEngine<S extends Record<string, unknown> = typeof cu
       eq(users.roles, user.roles),
       ne(users.status, 'disabled'),
     )
-    const result = hasD1Storage(config.db) ? await config.db.execute(sql`
+    const result = hasD1Storage(db) ? await db.execute(sql`
       insert into ${sessions} (
         ${column(sessions.id)}, ${column(sessions.userId)}, ${column(sessions.refreshTokenHash)},
         ${column(sessions.expiresAt)}, ${column(sessions.status)}
@@ -292,7 +297,7 @@ export function createCustomEngine<S extends Record<string, unknown> = typeof cu
       from ${users}
       where ${matches}
       returning ${column(sessions.id)}
-    `) : await config.db.execute(sql`
+    `) : await db.execute(sql`
       insert into ${sessions} (
         ${column(sessions.id)}, ${column(sessions.userId)}, ${column(sessions.refreshTokenHash)},
         ${column(sessions.expiresAt)}, ${column(sessions.status)}
@@ -330,7 +335,7 @@ export function createCustomEngine<S extends Record<string, unknown> = typeof cu
       // The first attempt initializes the port sentinel before checking whether the account exists.
       if (passwords.prepareLogin) await passwords.prepareLogin()
 
-      const [user] = await config.db
+      const [user] = await db
         .select()
         .from(tables.authUsers)
         .where(eq(tables.authUsers.email, credentials.email.toLowerCase()))
@@ -358,7 +363,7 @@ export function createCustomEngine<S extends Record<string, unknown> = typeof cu
       try {
         if (rehashNeeded || (!port && pepper && shouldUpgradeHash(user.passwordHash, pepper.currentVersion))) {
           const upgradedHash = await passwords.hash(credentials.password)
-          const [upgraded] = await config.db
+          const [upgraded] = await db
             .update(tables.authUsers)
             .set({ passwordHash: upgradedHash })
             .where(
@@ -378,7 +383,7 @@ export function createCustomEngine<S extends Record<string, unknown> = typeof cu
     },
 
     async startSession(userId) {
-      const [user] = await config.db.select().from(tables.authUsers).where(eq(tables.authUsers.id, userId)).limit(1)
+      const [user] = await db.select().from(tables.authUsers).where(eq(tables.authUsers.id, userId)).limit(1)
       if (!user) throw new UserNotFoundError(`user not found: ${userId}`, userId)
       if (user.status === 'disabled') throw new InvalidSessionError('the account is disabled', 'user_disabled')
       return issueSession(user)
@@ -390,7 +395,7 @@ export function createCustomEngine<S extends Record<string, unknown> = typeof cu
       const byToken = named
         ? eq(tables.userSessions.id, named)
         : refreshToken ? eq(tables.userSessions.refreshTokenHash, await hashToken(refreshToken)) : undefined
-      await config.db
+      await db
         .update(tables.userSessions)
         .set({ status: 'revoked' })
         .where(or(eq(tables.userSessions.id, sessionId), byToken))
@@ -400,7 +405,7 @@ export function createCustomEngine<S extends Record<string, unknown> = typeof cu
       const claims = await verifySession(token, jwtSecrets)
       if (!claims) return null
 
-      const [row] = await config.db
+      const [row] = await db
         .select({
           sessionVersion: tables.authUsers.sessionVersion,
           roles: tables.authUsers.roles,
@@ -441,7 +446,7 @@ export function createCustomEngine<S extends Record<string, unknown> = typeof cu
         }
       }
 
-      const result = await rotateRefreshToken(config.db, tables, refreshToken, jwtSecrets)
+      const result = await rotateRefreshToken(db, tables, refreshToken, jwtSecrets)
 
       if (result.kind === 'invalid') return null
 
@@ -467,7 +472,7 @@ export function createCustomEngine<S extends Record<string, unknown> = typeof cu
       const userId = crypto.randomUUID()
       const passwordHash = input.password === undefined ? null : await passwords.hash(input.password)
       const roles = input.roles ?? ['user']
-      const [created] = await config.db.insert(tables.authUsers).values({
+      const [created] = await db.insert(tables.authUsers).values({
         id: userId,
         email: input.email.toLowerCase(),
         passwordHash,
@@ -491,7 +496,7 @@ export function createCustomEngine<S extends Record<string, unknown> = typeof cu
     },
 
     async getUser(by) {
-      const [row] = await config.db
+      const [row] = await db
         .select(userColumns)
         .from(tables.authUsers)
         .where('id' in by ? eq(tables.authUsers.id, by.id) : eq(tables.authUsers.email, by.email.toLowerCase()))
@@ -503,13 +508,13 @@ export function createCustomEngine<S extends Record<string, unknown> = typeof cu
       const limit = Math.min(Math.max(opts?.limit ?? 50, 1), 200)
       const offset = Math.max(opts?.offset ?? 0, 0)
       const wanted = and(
-        opts?.role === undefined ? undefined : hasRole(config.db, tables.authUsers, opts.role),
+        opts?.role === undefined ? undefined : hasRole(db, tables.authUsers, opts.role),
         opts?.status === undefined ? undefined
           : opts.status === 'disabled' ? eq(tables.authUsers.status, 'disabled') : ne(tables.authUsers.status, 'disabled'),
       )
 
-      const [totalRow] = await config.db.select({ total: count() }).from(tables.authUsers).where(wanted)
-      const rows = await config.db
+      const [totalRow] = await db.select({ total: count() }).from(tables.authUsers).where(wanted)
+      const rows = await db
         .select(userColumns)
         .from(tables.authUsers)
         .where(wanted)
@@ -525,7 +530,7 @@ export function createCustomEngine<S extends Record<string, unknown> = typeof cu
       keepOne: options?.keepOne !== undefined && roles.includes(options.keepOne) ? undefined : options?.keepOne,
     }),
 
-    enableUser: userId => reactivateUser(config.db, tables, userId),
+    enableUser: userId => reactivateUser(db, tables, userId),
 
     disableUser: (userId, options) => change(userId, { set: { status: 'disabled' }, ends: 'all', keepOne: options?.keepOne }),
   }
@@ -537,7 +542,7 @@ export function createCustomEngine<S extends Record<string, unknown> = typeof cu
  * from `PepperBinding.secrets` without opening a timing gap. See `shouldUpgradeHash` runbook.
  */
 export async function countStalePasswordHashes<S extends Record<string, unknown>>(
-  db: Querier<S>,
+  db: PortableQuerier<S>,
   currentPepperVersion: string,
   usersTable: typeof authUsers = authUsers,
 ): Promise<number> {
@@ -548,7 +553,7 @@ export async function countStalePasswordHashes<S extends Record<string, unknown>
   // Note: rows where storedIter > ITERATIONS (high-cost imports) will never be auto-upgraded by
   // signIn's lazy path (shouldUpgradeHash guards that). countStalePasswordHashes counts them as
   // stale — a deliberate conservative choice. Reach zero by manually re-hashing such rows.
-  const [row] = await db
+  const [row] = await (db as Querier<S>)
     .select({ n: count() })
     .from(usersTable)
     .where(and(isNotNull(usersTable.passwordHash), not(like(usersTable.passwordHash, `${prefix}%`))))
@@ -560,6 +565,7 @@ export {
   userSessions,
   serviceTokens,
   customAuthSchema,
+  customAuthD1Sql,
   authUsersCreationSql,
   userSessionsCreationSql,
   authUsersStatusMigrationSql,

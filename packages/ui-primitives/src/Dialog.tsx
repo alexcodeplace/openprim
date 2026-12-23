@@ -20,7 +20,7 @@ export const DialogContent = React.forwardRef<
   Omit<React.ComponentPropsWithoutRef<typeof RDialog.Content>, 'className'>
 >((props, ref) => (
   <RDialog.Portal>
-    <RDialog.Overlay className="fixed inset-0 z-[var(--openprim-z-modal)] bg-[var(--openprim-neutral-a8)]" />
+    <RDialog.Overlay className="fixed inset-0 z-[var(--openprim-z-modal)] bg-[var(--openprim-backdrop)]" />
     <RDialog.Content
       ref={ref}
       className={cn(

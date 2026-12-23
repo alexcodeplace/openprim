@@ -71,7 +71,10 @@ function app(provider: PaypalProvider, settlementPreflight?: SettlementPreflight
   const seen: ProviderEvent[] = []
   const deps = {
     provider, db: {} as never, dedupStore: memoryDedupStore(),
-    ledger: { appendEntry: async (_db: unknown, { key, delta }: { key: string; delta: bigint }) => { booked.push({ key, delta }); return { inserted: true, id: key } } },
+    ledger: { appendEntry: Object.assign(
+      async (_db: unknown, { key, delta }: { key: string; delta: bigint }) => { booked.push({ key, delta }); return { inserted: true, id: key } },
+      { knowsSameAs: true },
+    ) },
     dispatch: async (event: ProviderEvent) => { seen.push(event) },
     ...(settlementPreflight ? { settlementPreflight } : {}),
   }

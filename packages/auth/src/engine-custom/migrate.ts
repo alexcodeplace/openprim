@@ -1,20 +1,39 @@
 import type { Querier } from '@openprim/db'
-import { createInTurn } from '@openprim/db/locking'
+import { createInTurn, isD1Client } from '@openprim/db/locking'
+import type { PortableQuerier } from '@openprim/db/sqlite/d1'
 import { sql } from 'drizzle-orm'
 import {
   authUsersCreationSql,
   authUsersStatusMigrationSql,
+  customAuthD1Sql,
   serviceTokensCreationSql,
   userSessionsCreationSql,
   userSessionsIndexesSql,
   type CustomAuthSchema,
 } from './schema.js'
 
-/** Creates the three tables if they don't exist, and adds what older ones lack. With Drizzle Kit, export them from your schema file instead. */
-export async function pushSchema<S extends CustomAuthSchema>(db: Querier<S>): Promise<void> {
-  await db.execute(createInTurn(authUsersCreationSql()))
-  // Fails when a table with this name isn't ours, before anything in it changes.
-  await db.execute(sql`SELECT id, email, password_hash, session_version, roles, created_at FROM auth_users LIMIT 0`)
-  await db.execute(sql.raw(authUsersStatusMigrationSql()))
-  for (const statement of [userSessionsCreationSql(), ...userSessionsIndexesSql(), serviceTokensCreationSql()]) await db.execute(createInTurn(statement))
+/** Fails when a table with this name isn't ours, before anything in it changes. */
+const isOurs = () => sql`SELECT id, email, password_hash, session_version, roles, created_at FROM auth_users LIMIT 0`
+
+/**
+ * Creates the three tables if they don't exist, on Postgres or D1, and adds what older ones lack. With Drizzle Kit, export them from
+ * your schema file instead.
+ */
+export async function pushSchema<S extends CustomAuthSchema>(db: PortableQuerier<S>): Promise<void> {
+  if (isD1Client(db)) {
+    for (const statement of customAuthD1Sql()) await db.execute(sql.raw(statement))
+    // SQLite has no ADD COLUMN IF NOT EXISTS.
+    const columns = await db.execute<{ name: string }>(sql`PRAGMA table_info(auth_users)`)
+    if (columns.some(({ name }) => name === 'status')) return
+    await db.execute(isOurs())
+    await db.execute(sql`ALTER TABLE auth_users ADD COLUMN status text NOT NULL DEFAULT 'active'`)
+    return
+  }
+  const postgres = db as Querier<S>
+  await postgres.execute(createInTurn(authUsersCreationSql()))
+  await postgres.execute(isOurs())
+  await postgres.execute(sql.raw(authUsersStatusMigrationSql()))
+  for (const statement of [userSessionsCreationSql(), ...userSessionsIndexesSql(), serviceTokensCreationSql()]) {
+    await postgres.execute(createInTurn(statement))
+  }
 }

@@ -14,6 +14,7 @@ import {
   type SendCampaignResult,
   type SuppressionEntry,
 } from './index.js'
+import { sha256 } from './sha256.js'
 
 export type SelfManagedMail = {
   send(msg: MailMessage): Promise<{ id: string; provider: string; duplicate?: true }>
@@ -57,8 +58,14 @@ export type SelfManagedCreds = {
   replyTo?: string
 }
 
-function campaignSendKey(campaignId: string, email: string): string {
-  return `marketing:${encodeURIComponent(campaignId)}:${encodeURIComponent(email)}`
+/**
+ * Resend and Brevo send nothing to somebody for a key that they have had. The texts are in it, because another campaign can have
+ * the same name and so the same ID. They are the texts of the campaign and not of the email, which has links of its own for each
+ * person. It is a hash, because Resend takes 256 characters at most.
+ */
+async function sendKeys({ subject, html, text }: Campaign, campaignId: string): Promise<(email: string) => Promise<string>> {
+  const content = await sha256(JSON.stringify([campaignId, subject, html, text]))
+  return async (email) => `marketing:${await sha256(JSON.stringify([content, email]))}`
 }
 
 export function makeSelfManagedAdapter(creds: SelfManagedCreds): MarketingAdapter & {
@@ -122,6 +129,7 @@ export function makeSelfManagedAdapter(creds: SelfManagedCreds): MarketingAdapte
       const only = opts.only && new Set(opts.only.map(normalizeEmail))
       const recipients = only ? listed.filter((email) => only.has(normalizeEmail(email))) : listed
 
+      const keyFor = await sendKeys(campaign, campaignId)
       return sendCampaignThroughCompliance(
         complianceStore,
         {
@@ -131,7 +139,7 @@ export function makeSelfManagedAdapter(creds: SelfManagedCreds): MarketingAdapte
           recipients,
           trackingBaseUrl: opts.trackingBaseUrl,
         },
-        (message) =>
+        async (message) =>
           sender.send({
             from,
             to: message.email,
@@ -140,7 +148,7 @@ export function makeSelfManagedAdapter(creds: SelfManagedCreds): MarketingAdapte
             html: message.html,
             text: message.text,
             headers: message.headers,
-            idempotencyKey: campaignSendKey(campaignId, message.email),
+            idempotencyKey: await keyFor(message.email),
           }),
       )
     },

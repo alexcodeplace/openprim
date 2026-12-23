@@ -10,11 +10,12 @@ npm install @openprim/forms @openprim/db drizzle-orm @electric-sql/pglite
 
 ```ts
 import { defineForm } from '@openprim/forms'
-import { issueRenderToken } from '@openprim/forms/antispam'
-import { createDbSubmissionStore, formsSchema, recordSubmission } from '@openprim/forms/store'
+import { backWithErrors, formToken, receiveForm } from '@openprim/forms/receive'
+import { createDbSubmissionStore, formsSchema, pushSchema } from '@openprim/forms/store'
 import { createPgliteClient } from '@openprim/db/postgres/pglite'
 
 const db = createPgliteClient({ schema: formsSchema })
+await pushSchema(db) // creates the table, once
 const secret = 'replace-with-a-long-random-secret'
 
 const contact = defineForm({
@@ -26,22 +27,24 @@ const contact = defineForm({
   antispam: { honeypot: 'website', minFillMs: 2000 },
 })
 if (!contact.ok) throw new Error(contact.error[0]?.message)
+const form = contact.value
 
-// When you render the form: put this token in a hidden field.
-const renderToken = await issueRenderToken(secret, Date.now())
+// When you render the form: write these as hidden fields.
+const hidden = await formToken(form, secret) // { _renderToken: '…', _key: '…' }
 
-// When the form comes back:
-const result = await recordSubmission({
-  form: contact.value,
-  raw: { email: 'ada@example.com', message: 'Hello' },
-  store: createDbSubmissionStore(db),
-  antispam: { secret, renderToken, now: Date.now() },
-})
-if (!result.ok) console.log(result.error) // one entry for each invalid field
+// When the form comes back, as a normal post or as JSON:
+export async function POST(request: Request) {
+  const result = await receiveForm(request, { form, store: createDbSubmissionStore(db), secret })
+  if (!result.ok) return backWithErrors(request, result) // or answer with result.errors
+  if (!result.repeated) console.log('new message', result.value.data)
+  return Response.redirect(new URL('/thanks', request.url), 303)
+}
 ```
 
-Only `@openprim/forms/store` needs a database: `npm install drizzle-orm`. The form definitions and `/antispam` work without it.
+A double click saves one message, and the second answer has `repeated: true`. For a form without JavaScript, `backWithErrors` sends the visitor back, and `readBack(request)` gives the page what they typed and what was wrong. Send its `clearCookie` along, so that it shows once. If you have the values already, call `recordSubmission` from `/store`.
 
-Create the table with `formsTableSql()`, or from `formsSchema` with your migration tool. On Cloudflare D1, run the statements of `formsD1Sql()` and pass a D1 client. The example runs on PGlite, a Postgres that lives inside your process. In production, use another client from `@openprim/db`.
+Only `/store` and `/receive` need a database: `npm install drizzle-orm`. The form definitions and `/antispam` work without it.
 
-Suspicious submissions, like one sent sooner than `minFillMs` after you rendered the form, are saved with `spam: true`. Lists leave them out unless you ask for them. To add a captcha, pass a `ChallengeAdapter`. Check who's allowed to read submissions before you call the store.
+`pushSchema(db)` creates the table, on Postgres and on Cloudflare D1. With Drizzle Kit, export `formsSchema` from your schema file instead. For migration files, `formsTableSql()` and `formsD1Sql()` give the SQL. The example runs on PGlite, a Postgres that lives inside your process. In production, use another client from `@openprim/db`.
+
+Suspicious submissions, like one sent sooner than `minFillMs` after you rendered the form, are saved with `spam: true`. Lists leave them out unless you ask for them. To add a captcha, pass a `ChallengeAdapter`. Check who's allowed to read submissions before you call the store. Pass the visitor's address as `ip` if you want it saved, and run `forgetSenders(db, { olderThanDays: 30 })` once a day to remove addresses and browsers of older messages.

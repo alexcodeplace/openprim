@@ -29,4 +29,14 @@ function Status() {
 }
 ```
 
+React to one kind of event with `useEvent`:
+
+```tsx
+interface OrderPaid { v: number; type: 'order.paid'; orderId: string }
+
+useEvent<OrderPaid>('order.paid', ({ orderId }) => showMessage(`Order ${orderId} is paid`))
+```
+
+It doesn't render your component again. The type says what your server sends, and nothing checks it in the browser.
+
 All the hooks under one provider share a connection. It opens with the first hook and closes after the last one. To show who's online, send the list from your server in a `presence` event. The server helpers in [`@openprim/realtime`](https://www.npmjs.com/package/@openprim/realtime) run on Cloudflare Workers.

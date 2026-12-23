@@ -264,11 +264,13 @@ describe('names in one text with the address', () => {
     })
   })
 
-  it('are encoded at Amazon SES when they are not in ASCII', async () => {
+  it('are encoded at Amazon SES when they are not in ASCII, and in quotes when there is punctuation in them', async () => {
     const { mail, sent } = providerWith('ses')
     await mail.send({ ...message, ...named })
     const { FromEmailAddress, Destination, ReplyToAddresses } = sent[0]!.body
-    expect([FromEmailAddress, Destination.ToAddresses, Destination.BccAddresses]).toEqual([named.from, named.to, named.bcc])
+    expect([FromEmailAddress, Destination.ToAddresses, Destination.BccAddresses]).toEqual([
+      '"Acme, Inc." <shop@example.com>', ['"Lovelace, Ada" <ada@example.com>', 'Bob <bob@example.com>'], named.bcc,
+    ])
     expect(Destination.CcAddresses).toEqual([expect.stringMatching(/^=\?UTF-8\?B\?[\w+/=]+\?= <carol@example\.com>$/)])
     expect(ReplyToAddresses).toEqual(['=?UTF-8?B?16rXnteZ15vXlA==?= <support@example.com>'])
   })

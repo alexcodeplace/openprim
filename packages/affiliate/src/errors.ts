@@ -43,6 +43,21 @@ export function isInvalidPayoutAmountError(e: unknown): e is InvalidPayoutAmount
   )
 }
 
+/** The user may not change balances by hand. Nothing was changed. */
+export class AdjustmentNotAllowedError extends Error {
+  get publicError() { return { code: 'ADJUSTMENT_NOT_ALLOWED', status: 403 } }
+  override readonly name = 'AdjustmentNotAllowedError'
+  readonly code = 'ADJUSTMENT_NOT_ALLOWED' as const
+
+  constructor() {
+    super('changing a balance needs the permission affiliate.manage')
+  }
+}
+
+export function isAdjustmentNotAllowedError(error: unknown): error is AdjustmentNotAllowedError {
+  return (error as { code?: unknown } | null | undefined)?.code === 'ADJUSTMENT_NOT_ALLOWED'
+}
+
 export class FraudHoldError extends Error {
   readonly code = 'FRAUD_HOLD' as const
   readonly _affiliateError = 'FraudHoldError' as const

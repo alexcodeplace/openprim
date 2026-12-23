@@ -35,7 +35,7 @@ export function useNotifications(client: NotificationClient, opts?: { pollMs?: n
 
   const clientRef = useRef(client)
   clientRef.current = client
-  const nextCursorRef = useRef<string | undefined>(undefined)
+  const nextCursorRef = useRef<string | null | undefined>(undefined)
   // Outlives one polling effect, so a changed pollMs cannot start a second request beside the old one.
   const pollInFlightRef = useRef(false)
 

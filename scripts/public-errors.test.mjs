@@ -8,7 +8,7 @@ const INSIDE = [
   // A mistake in the code or settings of the app, not of the visitor.
   ['affiliate', ['InvalidSourceIdError', 'UnsupportedAccrualEntryTypeError', 'SecurityConfigurationError']],
   ['auth', ['InvalidApiKeyOwnerError', 'InvalidEngineConfigError', 'RefreshTransactionIsolationError']],
-  ['billing', ['InvalidAmountError', 'InvalidRequestError', 'InvalidKeyComponentError']],
+  ['billing', ['InvalidAmountError', 'InvalidRequestError', 'InvalidKeyComponentError', 'LedgerOutdatedError']],
   ['commerce-reviews', ['ReviewsConfigError']],
   ['db', ['NeonServerlessConfigurationError', 'NodePgConfigurationError', 'SetBasedError']],
   ['entitlements', ['EntitlementTierError', 'EntitlementFeatureError', 'EntitlementExpiryError']],

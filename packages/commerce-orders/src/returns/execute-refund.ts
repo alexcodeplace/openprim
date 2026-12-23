@@ -113,7 +113,8 @@ export async function recomputeOrderRefundStatus<S extends OrdersSchema>(
   const refunded = BigInt(String(sumRow?.refunded ?? 0))
   const total = BigInt(String(orderRow.total))
 
-  const newStatus: OrderStatus = refunded === total ? 'refunded' : 'partially_refunded'
+  // More than the total when a refund that was made elsewhere came on top.
+  const newStatus: OrderStatus = refunded >= total ? 'refunded' : 'partially_refunded'
   const now = new Date()
 
   await tx
@@ -121,6 +122,9 @@ export async function recomputeOrderRefundStatus<S extends OrdersSchema>(
     .set({ status: newStatus, updatedAt: now })
     .where(eq(order.id, orderId))
 }
+
+/** The `operationId` of a refund that nobody asked for with `executeRefund` starts with this. */
+export const MADE_ELSEWHERE = 'made-elsewhere:'
 
 export type ClaimedRefundIntent = {
   intentId: string
@@ -348,16 +352,22 @@ export async function settleRefundIntentInTx<S extends OrdersSchema>(
   providerRef: string,
   resultKey: string | null = null,
 ): Promise<boolean> {
-  const now = new Date()
-  const [settled] = await tx
-    .update(refundIntent)
-    .set({ status: 'executed', providerRef, resultKey, updatedAt: now })
-    .where(and(eq(refundIntent.id, intentId), eq(refundIntent.status, 'pending')))
-    .returning({ id: refundIntent.id })
-
-  if (!settled) {
+  // The order first, like everybody who changes its refunds, so that two of them cannot wait for each other.
+  await tx.select({ id: order.id }).from(order).where(eq(order.id, orderId)).for('update')
+  const pending = and(eq(refundIntent.id, intentId), eq(refundIntent.orderId, orderId), eq(refundIntent.status, 'pending'))
+  const [asked] = await tx.select({ id: refundIntent.id }).from(refundIntent).where(pending).for('update')
+  if (!asked) {
     return false
   }
+
+  // The provider's message can come before its answer. Then this refund was saved as one that was made elsewhere.
+  const [told] = await tx.delete(refundIntent)
+    .where(and(eq(refundIntent.orderId, orderId), eq(refundIntent.providerRef, providerRef), eq(refundIntent.operationId, `${MADE_ELSEWHERE}${providerRef}`)))
+    .returning({ refundKey: refundIntent.refundKey })
+  await tx
+    .update(refundIntent)
+    .set({ status: 'executed', providerRef, resultKey: resultKey ?? told?.refundKey ?? null, updatedAt: new Date() })
+    .where(pending)
 
   await recomputeOrderRefundStatus(tx, orderId)
   return true

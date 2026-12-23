@@ -29,16 +29,25 @@ instead. The exception is `/email-ownership`: run the SQL from `emailOwnershipCr
 `rotateRefreshToken` requires an interactive PostgreSQL transaction. Pass a transactional
 adapter such as `@openprim/db/postgres/neon-serverless`, or pass an existing transaction
 running at `READ COMMITTED`. A query-only adapter such as `@openprim/db/postgres/neon-http`
-cannot be used with this helper. The custom engine already requires a transactional adapter.
+cannot be used with this helper. On Postgres, the custom engine needs a transactional adapter too.
 Replay revocation takes a fresh snapshot after locking the account so it can include sessions
 committed while it waited. If a caller's transaction uses a different isolation level, replay
 revocation fails with `RefreshTransactionIsolationError` and code
 `AUTH_REFRESH_TRANSACTION_ISOLATION`.
 
-Existing D1 integrations issue sessions through a single guarded SQLite insert and handle replay
-revocation in one native binding batch. The batch rechecks the active session and advances the account
-version together with all session revocations. Password reset and account activation still require
-their documented PostgreSQL transaction.
+The engine and API keys also run on Cloudflare D1. Pass the client as it is:
+
+```ts
+import { createCustomEngine, customAuthSchema, pushSchema } from '@openprim/auth/engine-custom'
+import { createD1Client } from '@openprim/db/sqlite/d1'
+
+const db = createD1Client(env.DB, { schema: customAuthSchema })
+await pushSchema(db) // creates the three tables and adds what older ones lack
+const engine = createCustomEngine({ db, jwtSecrets, pepper })
+```
+
+D1 has no transactions, so the engine sends changes that belong together as one batch, which is saved as a whole or not at all. For
+migration files, `customAuthD1Sql()` and `apiKeysD1Sql()` give you the statements.
 
 ## Signing in through an identity provider
 

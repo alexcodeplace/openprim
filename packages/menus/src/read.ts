@@ -14,6 +14,16 @@ import { menuItems, menus } from './schema.js'
 export type MenuTree = {
   menu: MenuRow
   items: MenuItemNode[]
+  /** Changes when an item changes. Give it to `saveMenu`, so that nobody overwrites the changes of somebody else. */
+  version?: string
+}
+
+export async function menuVersion(items: readonly (typeof menuItems.$inferSelect)[]): Promise<string> {
+  const rows = items.map((row) => JSON.stringify([
+    row.id, row.parentId, row.position, row.label, row.targetKind, row.url, row.targetEntityType, row.targetEntityId, Boolean(row.openInNew),
+  ])).sort()
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(rows.join('\n')))
+  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('')
 }
 
 function rowToMenu(row: typeof menus.$inferSelect): MenuRow {
@@ -115,5 +125,6 @@ export async function getMenuTree(db: MenusDb, key: string): Promise<MenuTree | 
   return {
     menu: rowToMenu(menu),
     items: assembleTree(rows.map(rowToItem)),
+    version: await menuVersion(rows),
   }
 }

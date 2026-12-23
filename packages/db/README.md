@@ -35,6 +35,28 @@ Invalid constructor pool/schema shapes throw `NodePgConfigurationError`; its str
 `isNodePgConfigurationError` guard distinguishes known configuration failures without exposing
 connection secrets. Network/query errors remain the driver's actual failures.
 
+## Your own Drizzle client
+
+If your app already has a Drizzle client, keep it. `fromDrizzle` gives the packages what they need, for the client and for a
+transaction that is already open:
+
+```ts
+import { fromDrizzle } from '@openprim/db'
+
+const teams = createTenancy({ store: dbTenants(fromDrizzle(db)), roles })
+
+await db.transaction(async (tx) => {
+  await tx.update(baskets).set({ state: 'closed' }).where(eq(baskets.id, basketId)) // your own code
+  await failOrder(fromDrizzle(tx), orderId, 'canceled')                             // ours, in the same transaction
+})
+```
+
+- Your own `db` and `tx` stay as they are, and `execute` still gives you what your driver gives.
+- No cast is needed, and calling it again for the same transaction gives the same handle.
+- In a transaction that you opened, two checks are missing: that it is still open, and that no error of ours was caught inside it. So
+  let our errors through. `fromDrizzle(db).transaction(…)` has both checks.
+- It is for Postgres. For D1, use `createD1Client`.
+
 ## Set-based reads and writes
 
 `@openprim/db/set-based` handles a whole set of keys or rows in one statement instead of one round trip per item.

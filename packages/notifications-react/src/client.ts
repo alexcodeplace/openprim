@@ -10,7 +10,8 @@ export type { NotificationRecord }
 export interface NotificationClient {
   list(opts?: { limit?: number; cursor?: string; unreadOnly?: boolean }): Promise<{
     items: NotificationRecord[]
-    nextCursor?: string
+    /** Null or left out after the last page. */
+    nextCursor?: string | null
   }>
   unreadCount(): Promise<number>
   markRead(ids: string[] | 'all'): Promise<void>

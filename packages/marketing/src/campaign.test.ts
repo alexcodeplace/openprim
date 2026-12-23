@@ -1,5 +1,5 @@
 // A campaign through the real mail adapters, against providers that behave as their documentation says.
-import { createMail, type MailAdapter } from '@openprim/mail'
+import { createMail, MailProviderError, type MailAdapter } from '@openprim/mail'
 import { makeBrevoAdapter } from '@openprim/mail/brevo'
 import { makeResendAdapter } from '@openprim/mail/resend'
 import { makeSendGridAdapter } from '@openprim/mail/sendgrid'
@@ -44,11 +44,11 @@ const retry = async <T>(attempt: () => Promise<T>): Promise<T> => {
     try { return await attempt() } catch (error) { if (!(error as { retryable?: boolean }).retryable || tries === 3) throw error }
   }
 }
-function campaignFor(adapter: MailAdapter, { withRetry = false, recipients = people } = {}) {
-  const store = { getCampaign: async () => campaign, getListRecipients: async () => recipients } as unknown as SelfManagedStore
+function campaignFor(adapter: MailAdapter, { withRetry = false, recipients = people, id = 'spring', change = {} } = {}) {
+  const store = { getCampaign: async () => ({ ...campaign, ...change }), getListRecipients: async () => recipients } as unknown as SelfManagedStore
   for (const name of ['createSegment', 'listSegments', 'scheduleCampaign', 'recordOpen', 'recordClick'] as const) store[name] = (async () => undefined) as never
   const marketing = makeSelfManagedAdapter({ from: 'news@example.com', mail: createMail(adapter, withRetry ? { retry } : undefined), store, complianceStore: createMemoryComplianceStore() })
-  return (opts: Partial<SendCampaignOpts> = {}) => marketing.sendCampaign('spring', { legal, trackingBaseUrl: 'https://example.com/t', ...opts })
+  return (opts: Partial<SendCampaignOpts> = {}) => marketing.sendCampaign(id, { legal, trackingBaseUrl: 'https://example.com/t', ...opts })
 }
 const outcome = (run: Promise<{ sent: string[]; refused: unknown[]; unconfirmed?: string[] }>) => run.then(
   ({ sent, refused, unconfirmed = [] }) => `sent ${sent.length}, unconfirmed ${unconfirmed.map((email) => email[0]).join('')}, refused ${refused.length}`,
@@ -93,6 +93,64 @@ describe('one address that is refused', () => {
   })
 })
 
+describe('one email per person', () => {
+  it('who is on the lists twice', async () => {
+    const { adapter, got } = provider('brevo')
+    const result = await campaignFor(adapter, { recipients: ['a@example.com', 'b@example.com', ' A@example.com'] })()
+    expect(got).toEqual(['a@example.com', 'b@example.com'])
+    expect(result).toEqual({ sent: got, unconfirmed: [], refused: [] })
+  })
+
+  it('and one refusal, also when everybody has a link of their own', async () => {
+    const complianceStore = createMemoryComplianceStore({ suppressed: [{ email: 'a@example.com', reason: 'unsubscribe', suppressedAt: '2026-12-24T00:00:00Z' }] })
+    const own = { ...legal, oneClickUnsubscribeUrl: (email: string) => `https://example.com/u/${email}` }
+    const { sent, refused } = await executeCompliantSend(complianceStore,
+      { campaignId: 'spring', campaign, legal: own, recipients: ['a@example.com', 'A@example.com', 'b@example.com'], trackingBaseUrl: 'https://example.com/t' }, async () => undefined)
+    expect(sent).toEqual(['b@example.com'])
+    expect(refused).toEqual([expect.objectContaining({ email: 'a@example.com', code: 'suppressed' })])
+  })
+
+  it('for each campaign, also when two with other texts have the same name', async () => {
+    const { adapter, emails } = provider('resend')
+    await campaignFor(adapter)()
+    await campaignFor(adapter)()
+    expect(emails()).toBe('111111')
+    for (const change of [{ subject: 'Spring again' }, { html: '<p>Hello again</p>' }, { text: 'Hello again' }]) await campaignFor(adapter, { change })()
+    expect(emails()).toBe('444444')
+  })
+
+  it('is unconfirmed when Resend has had the key with another link, and the campaign goes on', async () => {
+    const { adapter, got } = provider('resend', { answer: (to) => (to === 'b@example.com' ? json({ name: 'invalid_idempotent_request' }, 409) : undefined) })
+    expect(await campaignFor(adapter)()).toEqual({ sent: people.filter((email) => email !== 'b@example.com'), unconfirmed: ['b@example.com'], refused: [] })
+    expect(got).toHaveLength(5)
+  })
+
+  it('is what a campaign with a long Hebrew name gives too', async () => {
+    const { adapter, emails } = provider('resend')
+    const send = campaignFor(adapter, { id: 'camp_' + 'מבצע-אביב-'.repeat(6) })
+    expect((await send()).sent).toEqual(people)
+    expect((await send()).sent).toEqual(people)
+    expect(emails()).toBe('111111')
+  })
+})
+
+describe('addresses that are none', () => {
+  const wrong = Array.from({ length: 120 }, (_, n) => `no address ${n}`)
+  it('stop nobody, however many come first', async () => {
+    const { adapter, got } = provider('resend')
+    const { sent, refused } = await campaignFor(adapter, { recipients: [...wrong, 'a@example.com'] })()
+    expect(sent).toEqual(['a@example.com'])
+    expect(got).toEqual(sent)
+    expect(refused).toHaveLength(120)
+  })
+
+  it('are listed when there is nobody else', async () => {
+    const { adapter, requests } = provider('resend')
+    expect(await campaignFor(adapter, { recipients: wrong.slice(0, 1) })()).toMatchObject({ sent: [], refused: [{ email: 'no address 0', code: 'not-accepted' }] })
+    expect(requests()).toBe(0)
+  })
+})
+
 describe('what is wrong for everybody still stops the campaign', () => {
   it.each([401, 402, 403, 429])('status %s, at the first email', async (status) => {
     const { adapter, requests } = provider('brevo', { answer: () => json({}, status) })
@@ -104,6 +162,38 @@ describe('what is wrong for everybody still stops the campaign', () => {
     const { adapter, requests } = provider('brevo', { answer: () => json({ message: 'sender is not valid' }, 400) })
     await expect(campaignFor(adapter, { recipients: Array.from({ length: 500 }, (_, n) => `p${n}@example.com`) })()).rejects.toMatchObject({ status: 400 })
     expect(requests()).toBe(100)
+  })
+
+  const crowd = (count: number) => Array.from({ length: count }, (_, n) => `p${n}@example.com`)
+  it('and so do 100 refusals in a row after somebody has the email', async () => {
+    const { adapter, requests } = provider('brevo', { answer: (to) => (to === 'p0@example.com' ? undefined : json({ message: 'words' }, 400)) })
+    const error: unknown = await campaignFor(adapter, { recipients: crowd(150) })().catch((reason: unknown) => reason)
+    expect(error).toBeInstanceOf(CampaignStoppedError)
+    const { result, cause } = error as CampaignStoppedError
+    expect(requests()).toBe(101)
+    expect(cause).toMatchObject({ status: 400 })
+    expect(result.sent).toEqual(['p0@example.com'])
+    expect(result.refused.map(({ email }) => email)).toEqual(crowd(101).slice(1))
+    expect(result.remaining).toEqual(crowd(150).slice(101))
+  })
+
+  it('but not 198 with an email between them, or 100 at the very end', async () => {
+    const between = provider('brevo', { answer: (to) => (to === 'p99@example.com' ? undefined : json({}, 400)) })
+    expect(await outcome(campaignFor(between.adapter, { recipients: ['a@example.com', ...crowd(199).filter((email) => email !== 'p0@example.com')] })())).toBe('sent 1, unconfirmed , refused 198')
+    const last = provider('brevo', { answer: (to) => (to === 'p0@example.com' ? undefined : json({}, 400)) })
+    expect(await outcome(campaignFor(last.adapter, { recipients: crowd(101) })())).toBe('sent 1, unconfirmed , refused 100')
+  })
+
+  it.each([
+    ['Amazon SES', 400, Object.assign(new Error('words'), { name: 'SendingPausedException' })],
+    ['Postmark', 422, Object.assign(new Error('words'), { code: 413, statusCode: 422 })],
+    ['Brevo', 400, { code: 'account_under_validation', message: 'words' }],
+  ])('and an account that %s stops halfway, where nobody after that counts as refused', async (name, status, cause) => {
+    const input = { campaignId: 'spring', campaign, legal, recipients: people, trackingBaseUrl: 'https://example.com/t' }
+    const run = executeCompliantSend(createMemoryComplianceStore(), input, async ({ email }) => {
+      if (email === 'c@example.com') throw new MailProviderError('no', name, false, cause, status)
+    })
+    await expect(run).rejects.toMatchObject({ name: 'CampaignStoppedError', result: { sent: people.slice(0, 2), refused: [], unconfirmed: [], remaining: people.slice(2) } })
   })
 
   it('and an error that is not from mail', async () => {
@@ -210,7 +300,7 @@ describe('only some of the people', () => {
     const requests: string[] = []
     const fetchImpl = (async (url, init) => {
       requests.push(`${init!.method} ${new URL(String(url)).pathname}`)
-      return String(url).includes('/contacts') ? json({ contacts: people.map((email, id) => ({ id, email })), count: people.length }) : json({ recipients: { lists: [1] } })
+      return String(url).includes('/contacts') ? json({ name: 'News', contacts: people.map((email, id) => ({ id, email })), count: people.length }) : json({ recipients: { lists: [1] } })
     }) as typeof fetch
     const complianceStore = createMemoryComplianceStore()
     const brevo = makeBrevoCampaigns({ apiKey: 'key', fetchImpl, senderEmail: 'news@example.com', complianceStore })
@@ -228,7 +318,7 @@ describe('only some of the people', () => {
     const fetchImpl = (async (url) => {
       const { pathname } = new URL(String(url))
       requests.push(pathname)
-      if (pathname !== broken) return json({ recipients: { lists: [1] } })
+      if (pathname !== broken) return json({ name: 'News', recipients: { lists: [1] } })
       return new Response(JSON.stringify({ message: 'slow down' }), { status: 429, headers: { 'x-sib-ratelimit-reset': '3600' } })
     }) as typeof fetch
     const brevo = makeBrevoCampaigns({ apiKey: 'key', fetchImpl, senderEmail: 'news@example.com', complianceStore: createMemoryComplianceStore() })
@@ -258,6 +348,17 @@ describe('the unsubscribe link', () => {
     expect(await linksFor(long(979))).toMatchObject({ error: { name: 'ComplianceError', code: 'unsubscribe-url-too-long' }, links: [] })
     expect(await linksFor((email) => long(email.startsWith('f') ? 979 : 100))).toMatchObject({ error: { code: 'unsubscribe-url-too-long' }, links: [] })
     expect(await linksFor((email) => (email.startsWith('f') ? 'unsubscribe' : long(100)))).toMatchObject({ error: { code: 'invalid-unsubscribe-url' }, links: [] })
+  })
+
+  it('can come from a function that takes its time, such as one that signs it', async () => {
+    const { links } = await linksFor(async (email) => `https://example.com/u?t=signed-${email[0]}`)
+    expect(links).toEqual(people.map((email) => `<https://example.com/u?t=signed-${email[0]}>`))
+    const broken = new Error('no secret')
+    expect(await linksFor(async (email) => { if (email.startsWith('f')) throw broken; return 'https://example.com/u' })).toEqual({ error: broken, links: [] })
+  })
+
+  it.each(['http://example.com/u', 'mailto:stop@example.com>,<https://example.com', 'javascript:alert(1)'])('is HTTPS and nothing else: %s', async (link) => {
+    expect(await linksFor(link)).toMatchObject({ error: { name: 'ComplianceError', code: 'invalid-unsubscribe-url' }, links: [] })
   })
 
   it('is made before the first email, and somebody who unsubscribes after that still gets none', async () => {

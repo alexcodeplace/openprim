@@ -21,7 +21,7 @@ function validateReadArgs(entityType: string, fields?: readonly string[]): void 
 }
 
 /** One bound value for any number of names, because D1 takes a hundred per statement. */
-function oneOf(column: SQLWrapper, names: readonly string[]) {
+export function oneOf(column: SQLWrapper, names: readonly string[]) {
   return sql`${column} IN (SELECT key FROM json_each(${JSON.stringify(Object.fromEntries(names.map((name) => [name, 0])))}))`
 }
 

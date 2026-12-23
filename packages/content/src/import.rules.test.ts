@@ -47,6 +47,8 @@ interface Site {
   resume(bundle: ContentExportBundle, plan: ContentImportPlan, session: ContentImportSession, deps?: ContentImportDependencies): Promise<ContentImportSession>
   publish(plan: ContentImportPlan, session: ContentImportSession): Promise<ContentImportSession>
   export(type: string): Promise<ContentExportBundle>
+  /** How many statements D1 has run for the import. */
+  statements?(): number
 }
 
 const planInput = ({ types, policy = 'mappedReplacement' }: Request) => ({ scope: { tenantKey: 'site', typeKeys: types }, conflictPolicy: policy })
@@ -90,8 +92,10 @@ async function d1(): Promise<Site> {
   ]
   for (let at = 0; at < statements.length; at += 50) await binding.batch(statements.slice(at, at + 50).map((statement) => binding.prepare(statement)))
   const client = createD1Client(binding as never)
-  const db = client as never
+  let sent = 0
+  const db = { execute: (query: SQLWrapper) => { sent++; return client.execute(query) }, prepare: client.prepare } as never
   const commit = async (prepared: { items: Parameters<typeof client.batch>[0]; result: ContentImportSession }) => {
+    sent += prepared.items.length
     await client.batch(prepared.items)
     return prepared.result
   }
@@ -101,14 +105,15 @@ async function d1(): Promise<Site> {
     start: async (bundle, plan) => commit(await prepareStartContentImportD1(db, allow, admin, bundle, startInput(plan)) as never),
     resume: async (bundle, plan, session, deps = clean) => commit(await prepareResumeContentImportD1(db, allow, admin, bundle, session.id, command(plan, session), deps) as never),
     publish: async (plan, session) => commit(await preparePublishContentImportD1(db, allow, admin, session.id, command(plan, session)) as never),
-    export: (type) => exportContentD1(db, admin, { typeKeys: [type], includeRevisions: true, limits }),
+    export: (type) => exportContentD1(client as never, admin, { typeKeys: [type], includeRevisions: true, limits }),
+    statements: () => sent,
   }
 }
 
 interface Parts {
   types?: { key: string; taxonomies?: string[]; statusKeys?: string[]; name?: string }[]
   statuses?: { key: string; label?: string }[]
-  terms?: { id: string; taxonomy: string; name?: string }[]
+  terms?: { id: string; taxonomy: string; name?: string; slug?: string }[]
   taxonomies?: string[]
   entries?: (Record<string, unknown> & { id: string; type: string })[]
   revisions?: (Record<string, unknown> & { id: string; entryId: string; type: string })[]
@@ -129,7 +134,7 @@ async function bundleOf(parts: Parts): Promise<ContentExportBundle> {
   return JSON.parse(JSON.stringify({
     version: 1, generatedAt: fixed, types, statuses,
     taxonomies: (parts.taxonomies ?? []).map((key) => ({ key, version: '1' })),
-    terms: (parts.terms ?? []).map(({ id: termId, taxonomy, name = 'Term' }) => ({ id: termId, taxonomy, slug: 'term', name, parentId: null, depth: 0, createdAt: fixed })),
+    terms: (parts.terms ?? []).map(({ id: termId, taxonomy, name = 'Term', slug = 'term' }) => ({ id: termId, taxonomy, slug, name, parentId: null, depth: 0, createdAt: fixed })),
     entries: (parts.entries ?? []).map((entry) => ({
       slug: `${entry.type}-entry`, title: 'Title', body: 'Body', status: 'live', visibility: 'public', publishedAt: fixed, author: 'admin', createdAt: fixed,
       updatedAt: fixed, parentId: null, menuOrder: 0, templateKey: null, excerpt: '', featuredMedia: null, commentStatus: 'open', pingStatus: 'closed',
@@ -169,10 +174,50 @@ describe.each([['Postgres', postgres], ['D1', d1]] as const)('content import on 
     expect(typeof version!.snapshot === 'string' ? JSON.parse(version!.snapshot) : version!.snapshot).toEqual({ title: 'Before', body: '<p>Text</p>' })
   }, 90_000)
 
-  it('needs a sanitizer', async () => {
-    const site = await open(), bundle = await bundleOf({ types: [{ key: 'book' }], entries: [{ id: id(1), type: 'book' }] })
-    const plan = await site.plan(bundle, { types: ['book'] }), session = await site.start(bundle, plan)
-    await expect(site.resume(bundle, plan, session, {} as never)).rejects.toMatchObject({ code: 'validation', field: 'sanitize' })
+  it('imports text without a sanitizer, and no HTML', async () => {
+    for (const [body, refused] of [['Tom & Jerry', false], ['<b>Text</b>', true]] as const) {
+      const site = await open(), bundle = await bundleOf({ types: [{ key: 'book' }], entries: [{ id: id(1), type: 'book', body }] })
+      const plan = await site.plan(bundle, { types: ['book'] })
+      const stageAll = async () => {
+        let session = await site.start(bundle, plan)
+        while (session.state !== 'staged') session = await site.resume(bundle, plan, session, {} as never)
+        return site.publish(plan, session)
+      }
+      if (refused) await expect(stageAll()).rejects.toMatchObject({ code: 'validation', field: 'sanitize' })
+      else await stageAll()
+      expect((await entryRow(site, id(1)))?.body).toBe(refused ? undefined : body)
+    }
+  }, 90_000)
+
+  it('puts new entries on the last version of a definition that went back to what it was', async () => {
+    const site = await open(), types = [{ key: 'book' }]
+    await importAll(site, await bundleOf({ types, entries: [{ id: id(1), type: 'book' }] }), { types: ['book'] })
+    await site.query(sql`INSERT INTO content_definition_versions (definition_kind, definition_key, revision, canonical_hash, definition, origin, created_at)
+      SELECT definition_kind, definition_key, 3, canonical_hash, definition, origin, created_at FROM content_definition_versions WHERE definition_kind = 'type' AND definition_key = 'book'`)
+    await site.query(sql`UPDATE content_type_definitions SET current_revision = 3, version = 3 WHERE key = 'book'`)
+    const plan = await site.plan(await bundleOf({ types, entries: [{ id: id(2), type: 'book', slug: 'second' }] }), { types: ['book'], policy: 'preserve' })
+    expect(plan.conflicts).toEqual([])
+    expect(plan.mappings['type:book@1' as never]).toBe('3')
+  }, 90_000)
+
+  it('checks the picture of an entry as other writes do', async () => {
+    const site = await open(), featuredMedia = { id: 'photo-1', kind: 'image' }
+    const bundle = await bundleOf({ types: [{ key: 'book' }], entries: [{ id: id(1), type: 'book', featuredMedia }] })
+    const plan = await site.plan(bundle, { types: ['book'] })
+    let session = await site.start(bundle, plan)
+    while (session.nextSection !== 'entry') session = await site.resume(bundle, plan, session)
+    await expect(site.resume(bundle, plan, session)).rejects.toMatchObject({ code: 'validation', field: 'capabilities.validateMediaRef' })
+    const checking = (validateMediaRef: (ref: unknown) => Promise<void>) => ({ ...clean, capabilities: { validateMediaRef } })
+    await expect(site.resume(bundle, plan, session, checking(async () => { throw new Error('unknown') }))).rejects.toMatchObject({ code: 'validation', field: `entry:${id(1)}` })
+    const checked: unknown[] = []
+    while (session.state !== 'staged') session = await site.resume(bundle, plan, session, checking(async (ref) => { checked.push(ref) }))
+    await site.publish(plan, session)
+    expect(checked).toEqual([featuredMedia])
+
+    for (const wrong of [{ url: 'https://example.com/a.png' }, { id: 'photo-1', width: 100 }, 'photo-1']) {
+      const refused = await bundleOf({ types: [{ key: 'book' }], entries: [{ id: id(2), type: 'book', slug: 'other', featuredMedia: wrong }] })
+      await expect(site.plan(refused, { types: ['book'] })).rejects.toMatchObject({ code: 'validation' })
+    }
   }, 90_000)
 
   it('exports that an entry has a password, and brings it back private where the password is not known', async () => {
@@ -269,3 +314,17 @@ describe.each([['Postgres', postgres], ['D1', d1]] as const)('content import on 
     for (const bundle of [term, status]) await expect(site.plan(bundle, { types: ['book'], authorization: onlyBooks })).rejects.toMatchObject({ code: 'authorization' })
   }, 90_000)
 })
+
+it('starts a large import on D1 within the fifty statements of one request', async () => {
+  const site = await d1(), many = Array.from({ length: 1200 }, (_, index) => index)
+  const bundle = await bundleOf({
+    types: [{ key: 'book', taxonomies: ['topic'] }], taxonomies: ['topic'],
+    terms: many.map((n) => ({ id: id(10_000 + n), taxonomy: 'topic', slug: `term-${n}` })),
+    entries: many.map((n) => ({ id: id(20_000 + n), type: 'book', slug: `book-${n}` })),
+    revisions: many.map((n) => ({ id: id(30_000 + n), entryId: id(20_000 + n), type: 'book' })),
+  })
+  const plan = await site.plan(bundle, { types: ['book'] }), before = site.statements!()
+  expect(before).toBeLessThan(50)
+  expect(await site.start(bundle, plan)).toMatchObject({ state: 'validated' })
+  expect(site.statements!() - before).toBeLessThan(50)
+}, 120_000)

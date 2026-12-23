@@ -195,20 +195,20 @@ function authorizedTypeStatusPredicate(context: ContentQueryContext, dialect: Di
   if (readable.length === 0 || statuses.size === 0) return sql`FALSE`
   const scopes = readable.map(type => {
     const visibility: ContentVisibility[] = ['public']
-    if (principal.member) visibility.push('members')
-    if (principal.capabilities.has(type.capabilities.readPrivate)) visibility.push('private')
-    // As in authorizeContentAction: whoever may edit an entry also reads it before it is published.
-    const unpublished = principal.capabilities.has(type.capabilities.editOthers) ? 'all'
+    // As in authorizeContentAction: whoever may edit an entry also reads it before it is published, and when it is for members.
+    const edits = principal.capabilities.has(type.capabilities.editOthers) ? 'all'
       : principal.capabilities.has(type.capabilities.editOwn) ? 'own' : 'none'
-    return { type, visibility, unpublished }
+    if (principal.member === true || principal.system === true || edits === 'all') visibility.push('members')
+    if (principal.capabilities.has(type.capabilities.readPrivate)) visibility.push('private')
+    return { type, visibility, edits }
   })
   const live = isNull(contentEntries.deletedAt)
 
   if (dialect === 'sqlite') {
     // Bind registry data independently of its size. A type's omitted status list uses
     // the shared registry, so unrestricted types never duplicate all resolved statuses.
-    const types = Object.fromEntries(scopes.map(({ type, visibility, unpublished }) => [type.key, {
-      revision: type.revision, visibility, unpublished, statuses: type.statusKeys ?? null,
+    const types = Object.fromEntries(scopes.map(({ type, visibility, edits }) => [type.key, {
+      revision: type.revision, visibility, edits, statuses: type.statusKeys ?? null,
     }]))
     const published = [...statuses.values()].filter(isPublishedStatus).map(status => status.key)
     const revisions = Object.fromEntries([...statuses.values()].map(status => [status.key, status.revision]))
@@ -220,8 +220,9 @@ function authorizedTypeStatusPredicate(context: ContentQueryContext, dialect: Di
         SELECT 1 FROM json_each(${JSON.stringify(types)}) AS authorized_type
         WHERE authorized_type.key = ${contentEntries.type}
           AND json_extract(authorized_type.value, '$.revision') = ${contentEntries.typeDefinitionRevision}
-          AND ${contentEntries.visibility} IN (
-            SELECT value FROM json_each(authorized_type.value, '$.visibility')
+          AND (
+            ${contentEntries.visibility} IN (SELECT value FROM json_each(authorized_type.value, '$.visibility'))
+            OR (json_extract(authorized_type.value, '$.edits') = 'own' AND ${contentEntries.visibility} = 'members' AND ${contentEntries.author} = ${principal.id})
           )
           AND (
             json_type(authorized_type.value, '$.statuses') = 'null'
@@ -230,8 +231,8 @@ function authorizedTypeStatusPredicate(context: ContentQueryContext, dialect: Di
             )
           )
           AND (
-            json_extract(authorized_type.value, '$.unpublished') = 'all'
-            OR (json_extract(authorized_type.value, '$.unpublished') = 'own' AND ${contentEntries.author} = ${principal.id})
+            json_extract(authorized_type.value, '$.edits') = 'all'
+            OR (json_extract(authorized_type.value, '$.edits') = 'own' AND ${contentEntries.author} = ${principal.id})
             OR ${contentEntries.status} IN (SELECT value FROM json_each(${JSON.stringify(published)}))
           )
       )`
@@ -239,21 +240,22 @@ function authorizedTypeStatusPredicate(context: ContentQueryContext, dialect: Di
 
   const branches: SQL[] = []
   const allStatusKeys = [...statuses.keys()]
-  for (const { type, visibility, unpublished } of scopes) {
+  const own = eq(contentEntries.author, principal.id)
+  for (const { type, visibility, edits } of scopes) {
     const statusBranches: SQL[] = []
     for (const key of type.statusKeys ?? allStatusKeys) {
       const status = statuses.get(key)
       if (!status) continue
-      if (unpublished === 'none' && !isPublishedStatus(status)) continue
-      const own = unpublished === 'own' && !isPublishedStatus(status) ? eq(contentEntries.author, principal.id) : undefined
-      statusBranches.push(and(eq(contentEntries.status, key), eq(contentEntries.statusDefinitionRevision, status.revision), own)!)
+      if (edits === 'none' && !isPublishedStatus(status)) continue
+      const onlyOwn = edits === 'own' && !isPublishedStatus(status) ? own : undefined
+      statusBranches.push(and(eq(contentEntries.status, key), eq(contentEntries.statusDefinitionRevision, status.revision), onlyOwn)!)
     }
     if (statusBranches.length === 0) continue
     branches.push(and(
       eq(contentEntries.type, type.key),
       eq(contentEntries.typeDefinitionRevision, type.revision),
       or(...statusBranches)!,
-      or(...visibility.map(value => eq(contentEntries.visibility, value)))!,
+      or(...visibility.map(value => eq(contentEntries.visibility, value)), edits === 'own' ? and(eq(contentEntries.visibility, 'members'), own) : undefined)!,
     )!)
   }
   return branches.length === 0 ? sql`FALSE` : and(live, or(...branches))!

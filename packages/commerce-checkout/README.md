@@ -99,20 +99,86 @@ For a cancelled purchase, call `readCapture` instead of `captureOrder`. It tells
 purchase with its `providerRef`, PayPal's ID for the payment. When you sent money back at PayPal's own site, record it with
 `requestOrderRefund`, `claimOrderRefundDispatch` and `recordPurchaseRefundOutcome`, with PayPal's ID for the refund.
 
+## Stripe
+
+`@openprim/commerce-checkout/stripe` has the same calls, so a shop changes its provider in a few lines. You need no stores, no ledger
+code and no retries of your own:
+
+```ts
+import { stripe } from '@openprim/billing/stripe'
+import { stripeCheckout } from '@openprim/commerce-checkout/stripe'
+import { fulfillOrder } from '@openprim/commerce-fulfillment'
+
+const checkout = stripeCheckout({
+  db,
+  payments: stripe({ secretKey, webhookSecret }),
+  deliver: (order) => fulfillOrder(ports, order, { automatic: true }),
+})
+
+// 1. The buyer wants to pay. Give `clientSecret` to Stripe's form.
+export const pay = (input: CheckoutInput) => checkout.start(input)
+
+// 2. The page after the payment. Show `status`. With a `clientSecret`, the buyer still has to pay.
+export const thankYou = (orderId: string) => checkout.finish(orderId)
+
+// 3. The webhook.
+export const stripeWebhook = (request: Request) => checkout.webhook(request)
+
+// 4. A timer, every five minutes. An order that nobody paid for a day is cancelled at Stripe and then ended.
+export const timer = () => checkout.finishOpen()
+
+// 5. A refund, as with PayPal.
+export const refundLine = (user: CheckoutUser, orderId: string, orderLineId: string, amount: bigint, refundId: string) =>
+  checkout.refund(user, orderId, [{ orderLineId, qty: 1, amount }], refundId)
+```
+
+- **Set it up** as for PayPal above: `pushPaymentsSchema(db)` makes the table. `report`, `markDelivered` and `RefundOpenError` work the
+  same way.
+- **Subscribe the webhook** to `payment_intent.succeeded`, `payment_intent.payment_failed`, `payment_intent.canceled`,
+  `refund.created`, `refund.updated`, `refund.failed` and `charge.dispute.funds_withdrawn`. An event about any other payment is answered
+  with 200 and does nothing, so payments you take without this checkout need a webhook of their own.
+- **A bank debit that bounces** ends its order. After a refused card the buyer can try again.
+- **A refund that fails at the bank** later is booked back, and `report` tells you to pay the buyer in another way.
+
+### Stock and vouchers, with both providers
+
+Reserve them before the payment. Then sell or give them back in the transaction that changes the order. Each runs once per order:
+
+```ts
+const checkout = stripeCheckout({
+  db, payments, deliver,
+  onSettle: async (tx, order) => { await sellReserved(tx, order) },
+  onFail: async (tx, order) => { await giveBack(tx, order) },
+})
+```
+
+### One cart, one payment, with both providers
+
+A buyer who presses "pay" in two tabs pays once: before a cart gets a second order, the payment of the first one is ended, or the
+first order counts. `cart.id` has to be the ID of the buyer's cart. If your carts have none, set `onePerCart: false`. When the provider
+doesn't answer, `start` throws `PaymentUnclearError`: send the same request again in a moment.
+
 ## Payment webhooks
+
+This part is for a checkout you wire yourself, with `startCheckout`.
+
 
 `makeSettlementDispatch` marks an order paid when its payment covers the total in the order's currency. Pass
 `settlementPreflight` too, so the same comparison happens before `ingestWebhook` books the money:
 
 ```ts
-import { ingestWebhook } from '@openprim/billing'
+import { confirmRefund, ingestWebhook } from '@openprim/billing'
 import { parseOrderId } from '@openprim/commerce-checkout'
 import { makeSettlementDispatch } from '@openprim/commerce-checkout/webhook'
 import { getOrderById } from '@openprim/commerce-orders'
 
 const paymentWebhook = (request: Request) => ingestWebhook(request, {
   provider: deps.provider, ledger: deps.ledger, db: deps.db, dedupStore,
-  dispatch: makeSettlementDispatch(deps),
+  dispatch: async (event) => {
+    await makeSettlementDispatch(deps)(event)
+    // Books what went back, also of a payment that came too late. A refund that you book after `executeRefund` counts once.
+    if (event.kind === 'refund') await confirmRefund(event.refundKey, event, { ledger: deps.ledger, db: deps.db })
+  },
   settlementPreflight: async (event) => {
     const order = await getOrderById(deps.db, parseOrderId(event.chargeKey), { isAdmin: true })
     const covered = order && BigInt(event.amount) >= order.total && event.currency.toUpperCase() === order.currency.toUpperCase()
@@ -123,6 +189,35 @@ const paymentWebhook = (request: Request) => ingestWebhook(request, {
   },
 })
 ```
+
+### One order per cart
+
+A buyer can press "pay" in two tabs, or on the phone and the laptop. Each click makes an order with a payment of its own, and both can
+be paid. The browser can't prevent that, so tell your server to:
+
+```ts
+const payments = stripe({ secretKey, webhookSecret })
+
+const deps: CheckoutDeps = {
+  provider: payments, ledger, db, intentStore, fulfillment,
+  onePerCart: payments,
+  // Money for an order that had ended. Send it back, or tell a person.
+  onLatePayment: async ({ providerRef, amount }) => {
+    await payments.refund({ refundKey: `late-${providerRef}`, providerChargeId: providerRef, amount })
+  },
+}
+```
+
+Before a cart gets a second order, `startCheckout` asks how the first payment is:
+
+- **Paid, or on its way:** you get the first order, without a `clientSecret`. Show its status.
+- **Still open:** it's cancelled at the provider and the first order fails, so `onFail` runs. Then the new one starts. The first tab gets
+  an error from Stripe's form and can start again.
+- **No answer:** `PaymentUnclearError`, code `PAYMENT_UNCLEAR`. Nothing was started. Send the same request again in a moment.
+
+It needs two things from you. `cart.id` has to be the ID of the buyer's cart, not a new one for each request. And run `pushSchema(db)`
+again, or your Drizzle migrations: they make the table `checkout_cart`. Empty the cart when its order is paid, because a paid order
+doesn't stop the next one.
 
 ### Payments that fail days later
 
@@ -149,7 +244,15 @@ const deps: CheckoutDeps = {
   and the credit.
 - At Stripe the payment can still be tried again until it's cancelled. The timer in the
   [README of billing](https://openprim.net/packages/billing) cancels it when the charge is open for a day. Money that comes for a
-  failed order before that is an error in your webhook: refund it, or make a new order for it.
+  failed order before that goes to `onLatePayment`. Without it, that's an error in your webhook: refund it, or make a new order for it.
+- **That timer also finds buyers who never paid.** End their orders there, so that `onFail` gives back what you held:
+
+  ```ts
+  if (payment ? payment.status === 'canceled' : old) {
+    await failCheckout(deps, parseOrderId(chargeKey), 'abandoned')
+    return 'failed'
+  }
+  ```
 
 ## Complete physical purchases
 

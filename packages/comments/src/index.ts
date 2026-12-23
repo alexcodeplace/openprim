@@ -1,5 +1,5 @@
 // Verbs
-export { list, listForModeration, getById, post, edit, setStatus, remove, count } from './store.js'
+export { list, listForModeration, getById, post, edit, setStatus, remove, removeTarget, count } from './store.js'
 export {
   buildCommentAggregateSubquery,
   commentAggregateKey,
@@ -37,6 +37,7 @@ export {
 } from './errors.js'
 
 // Schema + DDL
+export { pushSchema } from './migrate.js'
 export { comments, commentsD1Sql, commentsSchema, commentsTableSql, type CommentsDb, type CommentsSchema } from './schema.js'
 
 // Model
