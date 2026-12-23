@@ -1,5 +1,5 @@
 // Verbs
-export { list, listForModeration, getById, post, edit, setStatus, remove, count } from './store.js'
+export { list, listForModeration, getById, post, edit, setStatus, remove, removeTarget, count } from './store.js'
 export {
   buildCommentAggregateSubquery,
   commentAggregateKey,

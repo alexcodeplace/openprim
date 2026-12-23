@@ -142,7 +142,7 @@ export interface ContentDefinitionOutbox {
 }
 export interface ContentDefinitionEffects {
   audit: ContentDefinitionAudit
-  outbox: ContentDefinitionOutbox
+  outbox?: ContentDefinitionOutbox
 }
 
 export interface ContentBackupManifest {
@@ -730,7 +730,7 @@ export async function applyContentTypeChange(
     }
     for (const statement of mutation.statements) await db.execute(statement)
     await effects.audit.record(db, mutation.event)
-    await effects.outbox.enqueue(db, mutation.event)
+    await effects.outbox?.enqueue(db, mutation.event)
   }
   return result
 }
@@ -874,7 +874,7 @@ export async function applyContentStatusChange(
   if (mutation) {
     for (const statement of mutation.statements) await db.execute(statement)
     await effects.audit.record(db, mutation.event)
-    await effects.outbox.enqueue(db, mutation.event)
+    await effects.outbox?.enqueue(db, mutation.event)
   }
   return result
 }
@@ -1346,7 +1346,7 @@ export async function applyContentCodeReconciliation(
     affectedCounts: Object.freeze(affectedCounts), backupIds: Object.freeze([...new Set(verifiedBackups)].sort()),
   }
   await effects.audit.record(db, event)
-  await effects.outbox.enqueue(db, event)
+  await effects.outbox?.enqueue(db, event)
   return result
 }
 
@@ -1966,7 +1966,7 @@ export async function restoreContentBackup(
       }
     }
     await effects.audit.record(db, mutation.event)
-    await effects.outbox.enqueue(db, mutation.event)
+    await effects.outbox?.enqueue(db, mutation.event)
   }
   return result
 }

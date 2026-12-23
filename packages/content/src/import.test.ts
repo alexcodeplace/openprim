@@ -46,7 +46,7 @@ import {
   type ContentImportSession,
 } from './index.js'
 
-type WithoutDeps<Args extends unknown[]> = Args extends [...infer Rest, unknown] ? Rest : never
+type WithoutDeps<Args extends unknown[]> = Required<Args> extends [...infer Rest, unknown] ? Rest : never
 const deps = { sanitize: (html: string) => html }
 const resumeContentImport = (...args: WithoutDeps<Parameters<typeof resumeWith>>) => resumeWith(...args, deps)
 const prepareResumeContentImportD1 = (...args: WithoutDeps<Parameters<typeof prepareResumeWith>>) => prepareResumeWith(...args, deps)

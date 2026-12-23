@@ -93,6 +93,17 @@ export function defineContentStatus(definition: ContentStatusDefinition): CodeCo
   return Object.freeze({ ...normalizeContentStatusDefinition(definition), origin: 'code' as const })
 }
 
+/** The usual statuses: draft, scheduled, published and trashed. */
+export function defaultContentStatuses(): CodeContentStatus[] {
+  const hidden = { published: false, internal: false, excludeFromSearch: true, publiclyQueryable: false, showInAdminAll: true, showInAdminStatusFilter: true, transitionInput: 'none' } as const
+  return [
+    { ...hidden, key: 'draft', label: 'Draft', dateLabel: 'lastModified' as const },
+    { ...hidden, key: 'scheduled', label: 'Scheduled', dateLabel: 'scheduled' as const, transitionInput: 'scheduleAt' as const },
+    { ...hidden, key: 'published', label: 'Published', published: true, excludeFromSearch: false, publiclyQueryable: true, dateLabel: 'published' as const, transitionInput: 'publishedAt' as const },
+    { ...hidden, key: 'trashed', label: 'In the trash', internal: true, showInAdminAll: false, dateLabel: 'lastModified' as const },
+  ].map(defineContentStatus)
+}
+
 interface StatusRow extends Record<string, unknown> {
   key: string
   origin: string
