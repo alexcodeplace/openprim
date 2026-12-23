@@ -136,6 +136,23 @@ export type ProviderEvent =
       /** The provider's event. */
       raw: unknown
     }
+  | {
+      eventId: string
+      deliveryId?: string
+      /** A try to pay failed, and nothing is booked. The same payment can fail several times and succeed later. */
+      kind: 'payment_failed'
+      chargeKey: string
+      providerRef: string
+      /**
+       * True when the buyer was done and the money should have come later, such as a bank debit that bounced or a voucher that ran
+       * out. Nobody is waiting at the checkout then, so end the order. False when the buyer can try again, as after a refused card.
+       */
+      onItsWay: boolean
+      /** The provider's word for the reason, such as `insufficient_funds`. */
+      reason: string
+      /** The provider's event. */
+      raw: unknown
+    }
   | { eventId: string; deliveryId?: string; kind: 'other'; raw: unknown }
 
 export interface PaymentProvider {
@@ -634,10 +651,10 @@ function forPreflight(provider: string, event: SettlementEvent): SettlementEvent
 
 /**
  * The claim for the money of an event. It has the key too, because `providerRef` can name something that is paid more than once, such
- * as a subscription.
+ * as a subscription. A failed try moved no money, and the next one has the same `providerRef`.
  */
 function moneyClaim(provider: string, event: ProviderEvent): string[] {
-  if (event.kind === 'other' || !event.providerRef) return []
+  if (event.kind === 'other' || event.kind === 'payment_failed' || !event.providerRef) return []
   return [idempotencyKey([provider, event.kind, event.providerRef, event.kind === 'settlement' ? event.chargeKey : event.refundKey])]
 }
 
