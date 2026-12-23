@@ -59,9 +59,11 @@ export type ListQuery = {
   limit?: number
   /** Opaque base64url keyset over NUMERIC (createdAtMs, seq). */
   cursor?: string
+  /** Also count all comments that the list goes through, as `total`. */
+  withTotal?: boolean
 }
 
-export type Page<T> = { items: T[]; nextCursor: string | null }
+export type Page<T> = { items: T[]; nextCursor: string | null; /** On request, with `withTotal`. */ total?: number }
 
 export type StoreOpts = {
   /**
