@@ -89,6 +89,15 @@ describe.each(each)('attachments for %s', (provider, attachments) => {
     expect(error).toMatchObject({ name: 'MailValidationError', field: 'attachments[1].contentType', message: 'invalid attachments[1].contentType' })
   })
 
+  it.each([
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+    'application/vnd.ms-excel.sheet.macroEnabled.12',
+    'image/svg+xml',
+  ])('takes the content type %s', (contentType) => {
+    expect(names(attachments(withFile({ contentType })))).toEqual(['invoice.pdf', 'invoice.pdf'])
+  })
+
   it('takes a browser File without a known type, whose type is an empty string', () => {
     expect(names(attachments(withFile({ contentType: '' })))).toEqual(['invoice.pdf', 'invoice.pdf'])
   })

@@ -48,8 +48,8 @@ function base64(bytes: Uint8Array): string {
 }
 
 /**
- * Checks every file and the size of the whole email, then names the files the way one provider does. The names, types and
- * IDs must fit all five providers (the lengths are SES's), so a message that goes out through one goes out through another.
+ * Checks every file and the size of the whole email, then names the files the way one provider does. The lengths are SES's,
+ * the shortest of the five, so a name that is too long is too long everywhere and not only after a change of provider.
  */
 function toFields(
   msg: MailMessageWithAttachments,
