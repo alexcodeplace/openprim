@@ -179,8 +179,8 @@ describe('nothing is sent', () => {
 
   it('when Brevo adds the new list to the old one', async () => {
     let first = true
-    const brevo = fakeBrevo({ 1: crowd(3) }, { listIds: [1] }, { answer: ({ method, body }) => {
-      if (method !== 'PUT' || !first) return
+    const brevo = fakeBrevo({ 1: crowd(3) }, { listIds: [1] }, { answer: ({ method, path, body }) => {
+      if (method !== 'PUT' || path !== '/emailCampaigns/7' || !first) return
       first = false
       brevo.campaign.recipients = { listIds: [1, ...body.recipients.listIds] }
       return json(undefined, 204)
@@ -188,6 +188,20 @@ describe('nothing is sent', () => {
     await expect(adapterFor(brevo.fetchImpl, [1, 2]).sendCampaign('7', opts)).rejects.toMatchObject({ message: 'brevo did not limit the campaign to the people with consent' })
     expect(brevo.got).toEqual([])
     expect(brevo.campaign.recipients.listIds).toEqual([1])
+  })
+
+  it.each([
+    ['has no recipients', {}, 'brevo invalid response'],
+    ['has no lists', { recipients: {} }, 'brevo did not limit the campaign to the people with consent'],
+  ])('when the changed campaign %s in the answer of Brevo', async (_, answer, message) => {
+    let changed = false
+    const brevo = fakeBrevo({ 1: crowd(3) }, { listIds: [1] }, { answer: ({ method, path }) => {
+      if (path !== '/emailCampaigns/7') return
+      if (method === 'PUT') changed = true
+      else if (changed) return json({ id: 7, status: 'draft', ...answer })
+    } })
+    await expect(adapterFor(brevo.fetchImpl, [1, 2]).sendCampaign('7', opts)).rejects.toMatchObject({ name: 'MarketingProviderError', message })
+    expect(brevo.got).toEqual([])
   })
 
   it('when the campaign goes to a segment, whose people nobody has checked, or when it has been sent', async () => {
