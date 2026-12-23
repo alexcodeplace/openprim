@@ -1,12 +1,16 @@
+import { parseAddress, parseAddresses } from './address.js'
+import { brevoKey } from './brevo-key.js'
 import { refuseFiles } from './files.js'
 import {
   MailProviderError,
+  MailValidationError,
   type AttachmentSupport,
   type MailAdapter,
   type MailMessage,
   type MailResult,
   type PlainMailMessage,
 } from './index.js'
+import { pairs } from './pairs.js'
 
 export type BrevoAdapterConfig<M extends MailMessage = PlainMailMessage> = {
   apiKey: string
@@ -17,17 +21,13 @@ export type BrevoAdapterConfig<M extends MailMessage = PlainMailMessage> = {
 
 const BREVO_URL = 'https://api.brevo.com/v3/smtp/email'
 
-function toRecipients(value: string | string[]): { email: string }[] {
-  const list = Array.isArray(value) ? value : [value]
-  return list.map((email) => ({ email }))
-}
-
-function parseFrom(from: string): { email: string; name?: string } {
-  const angle = from.match(/^(.+?)\s*<([^>]+)>$/)
-  if (angle) {
-    return { name: angle[1]!.trim(), email: angle[2]!.trim() }
+/** The limit is in https://developers.brevo.com/reference/send-transac-email, without what happens to a longer name. */
+function parserFor(field: string) {
+  return (raw: string) => {
+    const address = parseAddress(raw)
+    if ([...(address.name ?? '')].length > 70) throw new MailValidationError('brevo takes at most 70 characters in a name', field)
+    return address
   }
-  return { email: from.trim() }
 }
 
 export function makeBrevoAdapter<M extends MailMessage = PlainMailMessage>({
@@ -37,16 +37,21 @@ export function makeBrevoAdapter<M extends MailMessage = PlainMailMessage>({
 }: BrevoAdapterConfig<M>): MailAdapter<M> {
   return {
     async send(msg: M): Promise<MailResult> {
+      const tags = pairs(msg.tags).map(([name, value]) => `${name}:${value}`)
+      const key = msg.idempotencyKey && await brevoKey(msg.idempotencyKey)
       const body = {
-        sender: parseFrom(msg.from),
-        to: toRecipients(msg.to),
-        cc: msg.cc ? toRecipients(msg.cc) : undefined,
-        bcc: msg.bcc ? toRecipients(msg.bcc) : undefined,
-        replyTo: msg.replyTo ? { email: msg.replyTo } : undefined,
+        sender: parserFor('from')(msg.from),
+        to: parseAddresses(msg.to, parserFor('to')),
+        cc: msg.cc ? parseAddresses(msg.cc, parserFor('cc')) : undefined,
+        bcc: msg.bcc ? parseAddresses(msg.bcc, parserFor('bcc')) : undefined,
+        replyTo: msg.replyTo ? parserFor('replyTo')(msg.replyTo) : undefined,
         subject: msg.subject,
         htmlContent: msg.html,
         textContent: msg.text,
-        headers: msg.headers,
+        // Brevo reads the key from here, and not from the headers of the request:
+        // https://developers.brevo.com/docs/heterogenous-versions-batch-emails
+        headers: key ? { ...msg.headers, idempotencyKey: key } : msg.headers,
+        tags: tags.length > 0 ? tags : undefined,
         ...(attachments ?? refuseFiles)(msg, 'brevo'),
       }
 
@@ -58,32 +63,26 @@ export function makeBrevoAdapter<M extends MailMessage = PlainMailMessage>({
             'api-key': apiKey,
             'content-type': 'application/json',
             accept: 'application/json',
-            // Brevo native idempotency (UUID, 30-min TTL — verified 2026-06-14).
-            // Forwarded as-is; a malformed/reused key surfaces as the provider's
-            // error which the adapter maps to MailProviderError below.
-            ...(msg.idempotencyKey ? { 'Idempotency-Key': msg.idempotencyKey } : {}),
           },
           body: JSON.stringify(body),
         })
       } catch (err) {
-        throw new MailProviderError(
-          err instanceof Error ? err.message : 'brevo fetch failed',
-          'brevo',
-          true,
-          err,
-        )
+        throw new MailProviderError('brevo request failed', 'brevo', true, err)
       }
 
       const payload = (await response.json().catch(() => null)) as
-        | { messageId?: string; message?: string }
+        | { messageId?: string; code?: string; message?: string }
         | null
 
       if (!response.ok) {
+        // The answer to a key that was used within the last 30 minutes, says the same page. It doesn't process the request.
+        if (key && payload?.code === 'duplicate_parameter') return { id: key, provider: 'brevo', duplicate: true }
         throw new MailProviderError(
-          payload?.message ?? `brevo request failed (${response.status})`,
+          `brevo request failed (${response.status})`,
           'brevo',
-          response.status >= 500,
-          payload,
+          response.status === 429 || response.status >= 500,
+          { ...payload, status: response.status },
+          response.status,
         )
       }
 

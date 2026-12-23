@@ -1,5 +1,13 @@
 # @openprim/billing-react
 
+## 0.1.5
+
+### Patch Changes
+
+- Updated dependencies [a20f776]
+- Updated dependencies [2d4db51]
+  - @openprim/billing@0.4.0
+
 ## 0.1.4
 
 ### Patch Changes
