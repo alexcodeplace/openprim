@@ -62,7 +62,7 @@ await mail.send({
 })
 ```
 
-`content` is a `Uint8Array`, and a Node `Buffer` is one too. Give a picture a `contentId` to show it inside the HTML.
+`content` is a `Uint8Array`, and a Node `Buffer` is one too. Give a picture a `contentId` to show it inside the HTML. Any image type works except SVG.
 
 | Provider | Import | Largest email | Pictures in the HTML |
 |---|---|---|---|
@@ -72,7 +72,9 @@ await mail.send({
 | Brevo | `brevoAttachments` | | No |
 | SendGrid | `sendgridAttachments` | 30 MB | Yes |
 
-Files grow by a third on their way out, so 30 MB of PDFs fill a 40 MB email. File names can come straight from your users: one with a line break, a path or a double quote in it is refused.
+Files grow by a third on their way out, so 30 MB of PDFs fill a 40 MB email. Brevo doesn't say how large an email can be, so set a limit of your own there. Sending takes about six times the size of the files in memory, and a Cloudflare Worker has 128 MB.
+
+File names can come straight from your users: one with a line break, a path or a double quote in it is refused. Which extensions and types you allow is up to you. The type is what the uploader says it is, and nothing here compares it with the bytes. For photos, `detectMimeFromMagicBytes` from `@openprim/uploads/magic-bytes` does.
 
 ## When a send fails
 

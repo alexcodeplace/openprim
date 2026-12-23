@@ -9,6 +9,7 @@ import {
   type MailWithAttachments,
 } from './attachments.js'
 import { makeBrevoAdapter } from './brevo.js'
+import { makeInMemoryRecordStore } from '@openprim/record-store'
 import { makeCaptureAdapter } from './capture.js'
 import { createMail, type MailAdapter, type MailAttachment, type MailMessage, type MailMessageWithAttachments } from './index.js'
 import { makePostmarkAdapter } from './postmark.js'
@@ -17,6 +18,8 @@ import { makeSendGridAdapter } from './sendgrid.js'
 import { makeSesAdapter } from './ses.js'
 import { makeFakeMailAdapter } from './testing.js'
 
+/** Node's Buffer, which this package's types leave out because it also runs where there is none. */
+const { Buffer } = globalThis as unknown as { Buffer: { from(data: ArrayLike<number>): Uint8Array & { toString(encoding: 'base64'): string } } }
 const MB = 1024 * 1024
 const pdf: MailAttachment = { filename: 'invoice.pdf', contentType: 'application/pdf', content: new TextEncoder().encode('%PDF-1.7') }
 const message = (...attachments: MailAttachment[]): MailMessageWithAttachments =>
@@ -67,6 +70,9 @@ describe.each(each)('attachments for %s', (provider, attachments) => {
     ['no characters', ''],
     ['only dots and spaces', ' .. '],
     ['more than 255 characters', 'a'.repeat(252) + '.pdf'],
+    ['characters that become three when written the usual way', '\uFB2C'.repeat(100) + '.pdf'],
+    ['an encoded word, which some mail programs turn back into a path', '=?utf-8?B?Li4vLi4vZXZpbC5leGU=?='],
+    ['an encoded word that hides the extension', 'invoice =?utf-8?Q?=2Eexe?='],
     ['a number', 7 as never],
   ])('refuses a file name with %s, and does not repeat it', (_, filename) => {
     const error = refusal(() => attachments(withFile({ filename })))
@@ -112,9 +118,16 @@ describe.each(each)('attachments for %s', (provider, attachments) => {
     expect(error).toMatchObject({ name: 'MailValidationError', field: 'attachments[1].content', message: 'invalid attachments[1].content' })
   })
 
+  it('takes 100 files and no more', () => {
+    expect(names(attachments(message(...Array<MailAttachment>(100).fill(pdf))))).toHaveLength(100)
+    expect(refusal(() => attachments(message(...Array<MailAttachment>(101).fill(pdf)))))
+      .toMatchObject({ name: 'MailValidationError', field: 'attachments', message: 'an email takes at most 100 files' })
+  })
+
   it('refuses a list that is not a list', () => {
     expect(refusal(() => attachments({ ...message(), attachments: pdf as never }))).toMatchObject({ name: 'MailValidationError', field: 'attachments' })
     expect(refusal(() => attachments(message(null as never)))).toMatchObject({ name: 'MailValidationError', field: 'attachments[0]' })
+    expect(refusal(() => attachments({ ...message(), attachments: [, pdf] as never }))).toMatchObject({ name: 'MailValidationError', field: 'attachments[0]' })
   })
 })
 
@@ -124,8 +137,15 @@ describe.each(each.filter(([provider]) => provider !== 'brevo'))('pictures in th
       .toMatchObject({ name: 'MailValidationError', field: 'attachments[1].contentId', message: 'invalid attachments[1].contentId' })
   })
 
-  it('asks for the content type, because a picture without one stays blank at some providers', () => {
-    expect(refusal(() => attachments(withFile({ contentId: 'logo', contentType: undefined })))).toMatchObject({ field: 'attachments[1].contentType' })
+  it.each([undefined, '', 'text/html', 'application/pdf', 'image/svg+xml', 'IMAGE/SVG+XML', 'image/svg'])('refuses %j as the type of a picture', (contentType) => {
+    // Some providers show a picture without a type as blank. HTML and SVG could bring their own content into the app's email.
+    expect(refusal(() => attachments(withFile({ contentId: 'logo', contentType })))).toMatchObject({ field: 'attachments[1].contentType' })
+  })
+
+  it('refuses two pictures with the same ID, because either one could show', () => {
+    const logo = { ...pdf, contentId: 'logo', contentType: 'image/png' }
+    expect(refusal(() => attachments(message(logo, logo)))).toMatchObject({ field: 'attachments[1].contentId', message: 'invalid attachments[1].contentId' })
+    expect(attachments(message(logo, { ...logo, contentId: 'footer' }))).toBeDefined()
   })
 })
 
@@ -161,11 +181,58 @@ describe('size', () => {
       name: 'MailValidationError', field: 'attachments', message: `${provider} takes at most ${limit} MB per email, files included` })
   })
 
+  it('counts the file names', () => {
+    const file = { ...pdf, content: new Uint8Array((10 * MB * 3) / 4 - 300) }
+    expect(postmarkAttachments(message(file))).toBeDefined()
+    expect(refusal(() => postmarkAttachments(message({ ...file, filename: 'あ'.repeat(251) + '.pdf' })))).toMatchObject({ field: 'attachments' })
+  })
+
   it('counts every file, and the text in the bytes it takes on the wire', () => {
     const half = { ...pdf, content: new Uint8Array((5 * MB * 3) / 4) }
     expect(refusal(() => postmarkAttachments(message(half, half)))).toMatchObject({ field: 'attachments' })
     expect(postmarkAttachments(sized((10 * MB * 3) / 4 - 3000, 'x'.repeat(2000)))).toBeDefined()
     expect(refusal(() => postmarkAttachments(sized((10 * MB * 3) / 4 - 3000, 'ש'.repeat(2000))))).toMatchObject({ field: 'attachments' })
+  })
+})
+
+it('encodes every size and a view into a larger buffer the way Node does', () => {
+  for (const size of [1, 2, 3, 4, 32_765, 32_766, 32_767, 65_531, 65_532, 65_533, 200_001]) {
+    const content = new Uint8Array(size + 7).map((_, i) => i * 31).subarray(3, size + 3)
+    const [file] = resendAttachments(message({ ...pdf, content }))!.attachments as { content: string }[]
+    expect(file!.content === Buffer.from(content).toString('base64')).toBe(true)
+  }
+})
+
+describe('an adapter that was not given attachments', () => {
+  const adapters = (fetchImpl: typeof fetch, client: unknown, store = makeInMemoryRecordStore<never>()): Record<string, MailAdapter> => ({
+    resend: makeResendAdapter({ apiKey: 'key', fetchImpl }),
+    ses: makeSesAdapter({ region: 'eu-west-1', client: client as never }),
+    postmark: makePostmarkAdapter({ serverToken: 'token' }),
+    brevo: makeBrevoAdapter({ apiKey: 'key', fetchImpl }),
+    sendgrid: makeSendGridAdapter({ apiKey: 'key', fetchImpl }),
+    capture: makeCaptureAdapter({ store: store as never }),
+    fake: makeFakeMailAdapter(),
+  })
+
+  it.each(Object.keys(adapters(fetch, {})))('%s refuses files, so an email never goes out without them', async (name) => {
+    const fetchImpl = vi.fn<typeof fetch>(), client = { send: vi.fn() }
+    vi.stubGlobal('fetch', fetchImpl)
+    try {
+      // Typed like this, the compiler lets the files through.
+      const mail: ReturnType<typeof createMail> = createMail(adapters(fetchImpl, client)[name]!)
+      for (const attachments of [[pdf], pdf, 'invoice.pdf']) {
+        const files = { ...message(), attachments } as MailMessage
+        await expect(mail.send(files)).rejects.toMatchObject({ name: 'MailValidationError', field: 'attachments', message: 'attachments option is required' })
+      }
+    } finally { vi.unstubAllGlobals() }
+    expect(fetchImpl).not.toHaveBeenCalled()
+    expect(client.send).not.toHaveBeenCalled()
+  })
+
+  it.each([[[]], [undefined], [null]])('sends a message whose attachments are %j', async (attachments) => {
+    const adapter = makeFakeMailAdapter()
+    await createMail(adapter).send({ ...message(), attachments } as never)
+    expect((await adapter.store.list()).items).toHaveLength(1)
   })
 })
 
@@ -193,9 +260,9 @@ describe('refusals reach the app as they are, and nothing is sent', () => {
 
 it('a fake adapter records the files as base64, so a test can compare them', async () => {
   const adapter = makeFakeMailAdapter({ attachments: captureAttachments })
-  await createMail(adapter).send(message({ ...pdf, contentId: 'doc' }))
+  await createMail(adapter).send(message({ ...pdf, contentType: 'image/png', contentId: 'scan' }))
   expect((await adapter.store.list()).items[0]!.record.attachments)
-    .toEqual([{ filename: 'invoice.pdf', contentType: 'application/pdf', contentId: 'doc', content: btoa('%PDF-1.7') }])
+    .toEqual([{ filename: 'invoice.pdf', contentType: 'image/png', contentId: 'scan', content: btoa('%PDF-1.7') }])
 })
 
 describe('types', () => {

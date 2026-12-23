@@ -1,3 +1,4 @@
+import { refuseFiles } from './files.js'
 import {
   MailProviderError,
   type AttachmentSupport,
@@ -42,7 +43,7 @@ function categoriesFromTags(tags: Record<string, string> | undefined): string[] 
 export function makeSendGridAdapter<M extends MailMessage = PlainMailMessage>({
   apiKey,
   fetchImpl = fetch,
-  attachments,
+  attachments = refuseFiles,
 }: SendGridAdapterConfig<M>): MailAdapter<M> {
   return {
     async send(msg: M): Promise<MailResult> {
@@ -64,7 +65,7 @@ export function makeSendGridAdapter<M extends MailMessage = PlainMailMessage>({
         subject: msg.subject,
         content,
         ...(categoriesFromTags(msg.tags) ? { categories: categoriesFromTags(msg.tags) } : {}),
-        ...attachments?.(msg),
+        ...attachments(msg),
       }
 
       let response: Response
