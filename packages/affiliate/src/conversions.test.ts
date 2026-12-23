@@ -240,6 +240,25 @@ describe('affiliate/conversions', () => {
     expect((await reconcile(frozen)).creditedMinor).toBe(199n)
   })
 
+  it('tells only an administrator which signals held a reward', async () => {
+    const { frozen } = await draft()
+    await paid(db)
+    const reward = (userId: string, isAdmin = false) => getProgramConversion(db, { userId, isAdmin }, frozen.id)
+    const page = async (userId: string, isAdmin = false) => (await listProgramConversions(db, { userId, isAdmin }, { ownerUserId: BENEFICIARY, limit: 1 })).items[0]
+
+    await db.execute(sql`UPDATE users SET phone_index = NULL WHERE id=${BUYER}::uuid`)
+    const held = await reconcile(frozen)
+    expect(held).toMatchObject({ state: 'held', reason: 'FRAUD_BLOCK' })
+    for (const view of [await reward(ADMIN, true), await page(ADMIN, true)]) expect(view).toEqual(held)
+    for (const view of [await reward(BENEFICIARY), await page(BENEFICIARY), await reward(BUYER)]) {
+      expect(view).toEqual({ ...held, reason: 'FRAUD_HOLD', signalCodes: [] })
+    }
+
+    await db.execute(sql`UPDATE users SET phone_index=${`verified-${BUYER}`} WHERE id=${BUYER}::uuid`)
+    const credited = await reconcile(frozen)
+    expect(await reward(BENEFICIARY)).toEqual({ ...credited, signalCodes: [] })
+  })
+
   it('blocks a genuine same-phone referral and excludes self-vendor lines without reducing seller payouts', async () => {
     const { frozen } = await draft()
     await paid(db)

@@ -85,6 +85,11 @@ export function assembleOrder(
   }
 }
 
+/** What a buyer may see of an order: all of it except how the money is shared out. A buyer who sells on the order sees their own splits. */
+export function buyerOrder(full: StoredOrder, vendorId?: string): StoredOrder {
+  return { ...full, splits: full.splits.filter((split) => split.vendorId !== null && split.vendorId === vendorId) }
+}
+
 /**
  * What a vendor may see of an order: their own lines, splits and delivery steps. Amounts are those of their lines, without
  * shipping. Tax and discount are shared out by line value when the lines do not have their own. An order of one vendor alone is

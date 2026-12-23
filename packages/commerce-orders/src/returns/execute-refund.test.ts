@@ -412,9 +412,11 @@ describe('executeRefund', () => {
     const state = async () => (await lineRefundStates(db, created.id)).get(line.id)
     await executeRefund(db, created.id, [{ orderLineId: line.id, qty: 4, amount: 95n }], pending, ADMIN)
     expect(await state()).toBe('partial')
-    // The order may carry a discount that was for another line.
     await db.update(orderLine).set({ qty: 4 }).where(eq(orderLine.id, line.id))
     expect(await state()).toBe('pending')
+    // The order may carry a discount that was for another line.
+    const [row] = await db.select().from(orderLine).where(eq(orderLine.id, line.id))
+    await db.insert(orderLine).values({ ...row!, id: crypto.randomUUID(), variantId: VARIANT_B })
     await db.update(order).set({ discount: 50n }).where(eq(order.id, created.id))
     expect(await state()).toBe('partial')
     // Refunds from before lines were recorded may have been for any line.

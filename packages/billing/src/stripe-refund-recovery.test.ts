@@ -110,13 +110,13 @@ describe('original refund submission correlation', () => {
     let finish!: (value: string) => void
     const resolvePaymentIntentId = vi.fn().mockImplementation(() => new Promise<string>(resolve => { finish = resolve }))
     const provider = stripe({ secretKey: 'sk_test_fixture', webhookSecret: 'whsec_fixture',
-      stripe: { refunds: { create } } as unknown as Stripe, resolvePaymentIntentId })
+      stripe: { refunds: { create }, paymentIntents: { retrieve: async () => ({ metadata: { chargeKey: 'charge-original' } }) } } as unknown as Stripe, resolvePaymentIntentId })
     const input = { chargeKey: 'charge-original', refundKey: 'refund-original', refundId: 'original', amount: 700, providerChargeId: 'pi_original' }
     const result = provider.refund(input)
     input.chargeKey = 'charge-changed'; input.refundKey = 'changed-key'; input.amount = 1
     finish('pi_original')
     expect(await result).toEqual({ kind: 'refunded', refundKey: idempotencyKey(['refund', 'charge-original', 're_original']),
-      chargeKey: 'charge-original', providerRef: 're_original', amount: 700, currency: 'USD' })
+      chargeKey: 'charge-original', providerRef: 're_original', amount: 700, currency: 'USD', providerChargeId: 'pi_original' })
     expect(create).toHaveBeenCalledWith({ payment_intent: 'pi_original', amount: 700, reverse_transfer: true,
       refund_application_fee: true, metadata: { platformRefundKey: 'refund-original' } }, { idempotencyKey: 'refund-original' })
   })

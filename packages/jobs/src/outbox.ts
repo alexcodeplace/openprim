@@ -8,7 +8,8 @@ import {
   uuid,
 } from 'drizzle-orm/pg-core'
 import type { Querier } from '@openprim/db'
-import type { JobRegistry, DispatchOpts } from './index.js'
+import type { JobRegistry, ManyJobsOpts } from './index.js'
+import { optsById } from './job-key.js'
 import type { QueueBinding } from './cf-queues.js'
 
 export const outboxTable = pgTable('outbox', {
@@ -47,12 +48,16 @@ export function enqueueOutbox(
   void queue.send({ outboxId }).catch(() => {})
 }
 
+/**
+ * Runs the job of one row and marks the row as processed. The key of `idempotency` gets the job and the ID of the row. When the
+ * handler throws, or `strict` does, the row stays as it is: count the attempts and stop at some point.
+ */
 export async function dispatchOutboxRow<E, S extends OutboxSchema>(
   registry: JobRegistry<E>,
   db: Querier<S>,
   row: OutboxRow,
   env: E,
-  opts?: DispatchOpts<E>,
+  opts?: ManyJobsOpts<E, string>,
 ): Promise<'dispatched' | 'skipped'> {
   if (row.processedAt != null) return 'skipped'
 
@@ -66,7 +71,7 @@ export async function dispatchOutboxRow<E, S extends OutboxSchema>(
   await registry.dispatch(
     env,
     { type: row.eventType, payload: row.payload },
-    opts,
+    optsById(opts, 'dispatchOutboxRow')(row.id),
   )
 
   await db
