@@ -522,7 +522,13 @@ describe('billing/paypal', () => {
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
-  it.each(['charge:a1b2c3d4-e5f6-4789-a012-3456789abcde', 'charge:order%3A7', 'order-1'])('takes the charge key %s', async (chargeKey) => {
+  it('refuses a charge key that is longer than PayPal takes, before the request', async () => {
+    const fetchMock = vi.fn<typeof fetch>()
+    await expect(createProvider(fetchMock).charge({ chargeKey: 'k'.repeat(109), amount: 1000, currency: 'USD' })).rejects.toThrow('at most 108 characters')
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it.each(['charge:a1b2c3d4-e5f6-4789-a012-3456789abcde', 'charge:order%3A7', 'order-1', 'k'.repeat(108)])('takes the charge key %s', async (chargeKey) => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       if (String(input).endsWith('/v1/oauth2/token')) return jsonResponse(200, { access_token: 'access-token' })
       expect(new Headers(init?.headers).get('paypal-request-id')).toBe(chargeKey)
