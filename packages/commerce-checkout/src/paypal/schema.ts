@@ -5,15 +5,16 @@ import { ledgerSchema } from '@openprim/ledger'
 import { CheckoutMigrateError } from '../migrate.js'
 import { checkoutDbSchema } from '../schema.js'
 
-/** Your orders that are paid with PayPal. */
-export const paypalOrders = pgTable('paypal_orders', {
+/** How each order gets its money. The timer works from this table. */
+export const checkoutPayment = pgTable('checkout_payment', {
   orderId: uuid('order_id').primaryKey(),
-  /** PayPal's order. Empty until PayPal answered. */
-  paypalId: text('paypal_id'),
-  /** PayPal's ID for the payment. Empty until the money came. */
+  provider: text('provider').notNull(),
+  /** What the provider calls it: PayPal's order. Empty until the provider answered. */
+  paymentId: text('payment_id'),
+  /** PayPal's ID for the money. Empty until it came. */
   captureId: text('capture_id'),
   delivered: boolean('delivered').notNull().default(false),
-  /** PayPal took the payment back, for example after a dispute. */
+  /** The provider took the money back, for example after a dispute. */
   reversed: boolean('reversed').notNull().default(false),
   /** Nothing is left to do, so the timer leaves the order alone. */
   done: boolean('done').notNull().default(false),
@@ -22,23 +23,24 @@ export const paypalOrders = pgTable('paypal_orders', {
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   checkedAt: timestamp('checked_at', { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [
-  uniqueIndex('paypal_orders_paypal_uq').on(table.paypalId),
-  uniqueIndex('paypal_orders_capture_uq').on(table.captureId),
-  index('paypal_orders_open_idx').on(table.checkedAt).where(sql`NOT ${table.done}`),
+  uniqueIndex('checkout_payment_payment_uq').on(table.provider, table.paymentId),
+  uniqueIndex('checkout_payment_capture_uq').on(table.provider, table.captureId),
+  index('checkout_payment_open_idx').on(table.checkedAt).where(sql`NOT ${table.done}`),
 ])
 
-export const paypalSchema = { paypalOrders }
-export const paypalDbSchema = { ...checkoutDbSchema, ...ledgerSchema, ...paypalSchema }
-export type PaypalDbSchema = typeof paypalDbSchema
+export const paymentsSchema = { checkoutPayment }
+export const paymentsDbSchema = { ...checkoutDbSchema, ...ledgerSchema, ...paymentsSchema }
+export type PaymentsDbSchema = typeof paymentsDbSchema
 
 /** Makes the table. Run it after the installers of the orders, the checkout and the ledger. */
-export async function pushPaypalSchema<S extends typeof paypalSchema>(db: Querier<S>): Promise<void> {
+export async function pushPaymentsSchema<S extends typeof paymentsSchema>(db: Querier<S>): Promise<void> {
   try {
     await db.execute(sql`SELECT idempotency_key FROM ledger_entries LIMIT 0`)
     await db.execute(sql`SELECT operation_id FROM refund_intent LIMIT 0`)
-    await db.execute(sql`CREATE TABLE IF NOT EXISTS paypal_orders (
+    await db.execute(sql`CREATE TABLE IF NOT EXISTS checkout_payment (
       order_id uuid PRIMARY KEY,
-      paypal_id text,
+      provider text NOT NULL,
+      payment_id text,
       capture_id text,
       delivered boolean NOT NULL DEFAULT false,
       reversed boolean NOT NULL DEFAULT false,
@@ -47,9 +49,9 @@ export async function pushPaypalSchema<S extends typeof paypalSchema>(db: Querie
       created_at timestamptz NOT NULL DEFAULT now(),
       checked_at timestamptz NOT NULL DEFAULT now()
     )`)
-    await db.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS paypal_orders_paypal_uq ON paypal_orders (paypal_id)`)
-    await db.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS paypal_orders_capture_uq ON paypal_orders (capture_id)`)
-    await db.execute(sql`CREATE INDEX IF NOT EXISTS paypal_orders_open_idx ON paypal_orders (checked_at) WHERE NOT done`)
+    await db.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS checkout_payment_payment_uq ON checkout_payment (provider, payment_id)`)
+    await db.execute(sql`CREATE UNIQUE INDEX IF NOT EXISTS checkout_payment_capture_uq ON checkout_payment (provider, capture_id)`)
+    await db.execute(sql`CREATE INDEX IF NOT EXISTS checkout_payment_open_idx ON checkout_payment (checked_at) WHERE NOT done`)
   } catch (error) {
     throw new CheckoutMigrateError(error instanceof Error ? error.message : String(error))
   }

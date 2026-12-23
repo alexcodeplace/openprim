@@ -19,6 +19,7 @@ export {
   isOrderNotFoundError,
   type CheckoutValidationReason,
 } from './errors.js'
+export { isRefundOpenError, RefundOpenError } from './refund-open.js'
 export { buildChargeKey, parseOrderId } from './charge-key.js'
 export {
   validateCheckout,
