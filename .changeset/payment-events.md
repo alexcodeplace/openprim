@@ -19,6 +19,7 @@ Webhooks check more, and every payment and refund counts once. **Update `billing
   }
   ```
 - A refund event names the payment in `providerChargeId`, and the subscription.
+- `PAYMENT.CAPTURE.REFUNDED` is looked up, too. It still has the kind `other`, and `raw.resource` is the refund as PayPal's API has it.
 - `refundSale` returns `refundKey`, the one that the webhook has for the same refund. **If you book the answer, book it under that key** and pass `providerRef`, `providerChargeId` and `requestKey`, the key you sent. The README has an example. Then it counts once, also when you book the event, and with an entry that an earlier version made under the month or under the key you sent.
 - **Do you keep booking the answer of `refundSale` under a key of your own?** `refundSale` sends the key to PayPal as the invoice number when it has only letters, digits and hyphens. The event has it as `requestKey`, so pass the whole event to `confirmRefund` and the refund counts once. PayPal's message doesn't know your key in these two cases. Skip its event in `dispatch` when you have booked the refund:
 
@@ -40,7 +41,7 @@ Webhooks check more, and every payment and refund counts once. **Update `billing
 
 **All providers**
 
-- `dispatch` runs once for a payment or refund, also when the provider reports it in several events. **Your `DedupStore` gets two IDs for such an event now:** the event's own, and one for the payment or refund, which starts like `stripe:refund:re_1:`. PayPal's events have a third one, for the delivery. The ID column has to be text, as in the documentation. If you test which IDs your store has, add these.
+- `dispatch` runs once for a payment or refund, also when the provider reports it in several events. **Your `DedupStore` gets two IDs for such an event now:** the event's own, and one for the payment or refund, which starts like `stripe:refund:` and has at most 64 characters. PayPal's events have a third one, for the delivery. The ID column has to be text, for 64 characters or more. If you test which IDs your store has, add these.
 - The payments and refunds you handled before the update have no such ID. When the provider sends another event about one of them, `dispatch` runs once more for it. The ledger still has it once.
 - A webhook message can have up to one mebibyte. PayPal's can be up to four days old.
 - Requests to PayPal and Morning don't follow redirects. One is an error like any other answer that isn't a success. Every request to PayPal has 15 seconds.
