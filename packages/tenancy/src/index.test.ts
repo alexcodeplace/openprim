@@ -6,6 +6,7 @@ import {
   type RbacAdapter,
   type ScopedQuerier,
 } from './index.js'
+import { createFlatRbac } from './rbac-flat.js'
 
 function stubIsolation(): IsolationAdapter & { calls: Array<{ tenantId: string }> } {
   const calls: Array<{ tenantId: string }> = []
@@ -111,6 +112,58 @@ describe('resolveCapabilities', () => {
   })
 })
 
+describe('can', () => {
+  it('answers for one permission, with the team first', async () => {
+    const teams = createTenancy({ store: createMemoryTenancyStore(), roles: { owner: ['projects:write', 'projects:read'], viewer: ['projects:read'] } })
+    const { id } = await teams.createTenant({ slug: 'acme', name: 'Acme', ownerId: 'ann' })
+    await teams.addMember({ tenantId: id, userId: 'bob', roleKey: 'viewer', status: 'active' })
+    expect(await teams.can(id, 'ann', 'projects:write')).toBe(true)
+    expect(await teams.can(id, 'bob', 'projects:read')).toBe(true)
+    for (const [userId, permission] of [['bob', 'projects:write'], ['bob', 'projects'], ['bob', ''], ['eve', 'projects:read']] as const) {
+      expect(await teams.can(id, userId, permission)).toBe(false)
+    }
+    expect(await teams.can('ann', id, 'projects:write')).toBe(false)
+    await teams.freezeMember(id, 'bob')
+    expect(await teams.can(id, 'bob', 'projects:read')).toBe(false)
+    await teams.suspendTenant(id)
+    expect(await teams.can(id, 'ann', 'projects:read')).toBe(false)
+  })
+})
+
+describe('the owner of a new team', () => {
+  const roles = createFlatRbac({ roleMap: { owner: ['tasks:write'], boss: ['tasks:all'], viewer: ['tasks:read'] } })
+
+  it('is its first member and can do what an owner can', async () => {
+    const tenancy = createTenancy({ store: createMemoryTenancyStore(), rbac: roles })
+    const acme = await tenancy.createTenant({ slug: 'acme', name: 'Acme', ownerId: 'ann' })
+    const other = await tenancy.createTenant({ slug: 'other', name: 'Other', ownerId: 'eve' })
+    expect(await tenancy.resolveCapabilities('ann', acme.id)).toEqual(['tasks:write'])
+    expect(await tenancy.resolveCapabilities('ann', other.id)).toEqual([])
+    expect(await tenancy.listMembers(acme.id)).toEqual([{ tenantId: acme.id, userId: 'ann', roleKey: 'owner', status: 'active' }])
+  })
+
+  it('has the role you name, and another one after you add the owner yourself', async () => {
+    const tenancy = createTenancy({ store: createMemoryTenancyStore({ ownerRole: 'boss' }), rbac: roles })
+    const acme = await tenancy.createTenant({ slug: 'acme', name: 'Acme', ownerId: 'ann' })
+    expect(await tenancy.resolveCapabilities('ann', acme.id)).toEqual(['tasks:all'])
+    await tenancy.addMember({ tenantId: acme.id, userId: 'ann', roleKey: 'viewer', status: 'active' })
+    expect(await tenancy.resolveCapabilities('ann', acme.id)).toEqual(['tasks:read'])
+    expect(await tenancy.listMembers(acme.id)).toHaveLength(1)
+  })
+
+  it.each(['', ' ', undefined as never, null as never])('is somebody: a team can not be created for %j', async (ownerId) => {
+    const store = createMemoryTenancyStore()
+    await expect(createTenancy({ store, rbac: roles }).createTenant({ slug: 'acme', name: 'Acme', ownerId })).rejects.toThrow('ownerId must not be empty')
+    expect(await store.getTenantBySlug('acme')).toBeNull()
+  })
+
+  it('can do nothing in a team that is not active yet', async () => {
+    const tenancy = createTenancy({ store: createMemoryTenancyStore(), rbac: roles })
+    const acme = await tenancy.createTenant({ slug: 'acme', name: 'Acme', ownerId: 'ann', status: 'pending' })
+    expect(await tenancy.resolveCapabilities('ann', acme.id)).toEqual([])
+  })
+})
+
 describe('createTenancy', () => {
   it('wires scopeQuerier through the injected isolation adapter', () => {
     const isolation = stubIsolation()
@@ -141,12 +194,11 @@ describe('createTenancy', () => {
       roleKey: 'MEMBER',
       status: 'active',
     })
-    const members = await tenancy.listMembers(tenant.id)
-    expect(members).toHaveLength(1)
+    const roleOf = async (userId: string) => (await tenancy.listMembers(tenant.id)).find((member) => member.userId === userId)?.roleKey
+    expect(await roleOf('user-1')).toBe('MEMBER')
     await tenancy.setMemberRole(tenant.id, 'user-1', 'ADMIN')
-    const updated = await tenancy.listMembers(tenant.id)
-    expect(updated[0]?.roleKey).toBe('ADMIN')
+    expect(await roleOf('user-1')).toBe('ADMIN')
     await tenancy.removeMember(tenant.id, 'user-1')
-    expect(await tenancy.listMembers(tenant.id)).toHaveLength(0)
+    expect(await roleOf('user-1')).toBeUndefined()
   })
 })

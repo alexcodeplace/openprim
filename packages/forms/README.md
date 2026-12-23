@@ -11,10 +11,11 @@ npm install @openprim/forms @openprim/db drizzle-orm @electric-sql/pglite
 ```ts
 import { defineForm } from '@openprim/forms'
 import { issueRenderToken } from '@openprim/forms/antispam'
-import { createDbSubmissionStore, formsSchema, recordSubmission } from '@openprim/forms/store'
+import { createDbSubmissionStore, formsSchema, pushSchema, recordSubmission } from '@openprim/forms/store'
 import { createPgliteClient } from '@openprim/db/postgres/pglite'
 
 const db = createPgliteClient({ schema: formsSchema })
+await pushSchema(db) // creates the table, once
 const secret = 'replace-with-a-long-random-secret'
 
 const contact = defineForm({
@@ -42,6 +43,6 @@ if (!result.ok) console.log(result.error) // one entry for each invalid field
 
 Only `@openprim/forms/store` needs a database: `npm install drizzle-orm`. The form definitions and `/antispam` work without it.
 
-Create the tables from `formsSchema` with your migration tool. The example runs on PGlite, a Postgres that lives inside your process. In production, use another client from `@openprim/db`.
+`pushSchema(db)` creates the table, on Postgres and on Cloudflare D1. With Drizzle Kit, export `formsSchema` from your schema file instead. For migration files, `formsTableSql()` and `formsD1Sql()` give the SQL. The example runs on PGlite, a Postgres that lives inside your process. In production, use another client from `@openprim/db`.
 
 Suspicious submissions, like one sent sooner than `minFillMs` after you rendered the form, are saved with `spam: true`. Lists leave them out unless you ask for them. To add a captcha, pass a `ChallengeAdapter`. Check who's allowed to read submissions before you call the store.

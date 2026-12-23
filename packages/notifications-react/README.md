@@ -23,4 +23,4 @@ export function Notifications({ client }: { client: NotificationClient }) {
 }
 ```
 
-For your own design, `useNotifications(client, { pollMs })` gives you the same data. [`@openprim/notifications`](https://www.npmjs.com/package/@openprim/notifications) runs the inbox. You'll write the `NotificationClient`, and the routes it calls should read the user from the session.
+For your own design, `useNotifications(client, { pollMs })` gives you the same data, and `error` when a request failed. The bell and the list follow each other when you give both the same `client`. [`@openprim/notifications`](https://www.npmjs.com/package/@openprim/notifications) runs the inbox. You'll write the `NotificationClient`, and the routes it calls should read the user from the session.

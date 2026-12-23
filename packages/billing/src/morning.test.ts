@@ -228,7 +228,17 @@ describe('Morning billing provider', () => {
       'x-webhook-signature': sig,
       'x-webhook-delivery-id': 'delivery-other',
       'x-webhook-topic': 'document/created',
-    }))).resolves.toEqual({ eventId: 'delivery-other', kind: 'other', raw: { id: 'document-1' } })
+    }))).resolves.toEqual({ eventId: 'delivery:delivery-other', kind: 'other', raw: { id: 'document-1' } })
+  })
+
+  it('keeps the ID of a delivery apart from the ID of a payment', async () => {
+    const raw = JSON.stringify({ id: 'document-1' })
+    const event = await morning(credentials()).parseWebhook(raw, new Headers({
+      'x-webhook-signature': await signature(raw, 'webhook-secret'),
+      'x-webhook-delivery-id': 'payment:payment-7',
+      'x-webhook-topic': 'document/created',
+    }))
+    expect(event.eventId).toBe('delivery:payment:payment-7')
   })
 
   it.each(['payment/refunded', 'payment/canceled', 'document/created'])('reports no refund for the topic %s, so only the app can book one', async (topic) => {

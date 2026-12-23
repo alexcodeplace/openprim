@@ -37,7 +37,8 @@ export {
 } from './errors.js'
 
 // Schema + DDL
-export { comments, commentsSchema, commentsTableSql, type CommentsSchema } from './schema.js'
+export { pushSchema } from './migrate.js'
+export { comments, commentsD1Sql, commentsSchema, commentsTableSql, type CommentsDb, type CommentsSchema } from './schema.js'
 
 // Model
 export { normalizeCommentInput, MAX_BODY_LEN } from './model.js'

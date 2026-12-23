@@ -42,11 +42,13 @@ One bad address doesn't stop the others. `sendCampaign` gives you three lists:
 
 - `sent`: the provider took the email.
 - `refused`: nobody sent it. `code` says why: `suppressed`, `unconfirmed-consent`, or `not-accepted` when your mail setup or the provider refused the address.
-- `unconfirmed`: they may have the email or not. Brevo has had it in the last 30 minutes and sent nothing now.
+- `unconfirmed`: they may have the email or not. Brevo has had it in the last 30 minutes, or Resend has had this campaign for them in the last 24 hours with another text or link, and sent nothing now.
+
+Somebody who is on two of your lists gets one email.
 
 ## When a campaign stops halfway
 
-It throws when the problem is everybody's: a wrong key, no answer, or too many requests. If anybody can have the email by then, you get a `CampaignStoppedError` with the same three lists and a fourth, `remaining`. Send the campaign to those people when the problem is gone:
+It throws when the problem is everybody's: a wrong key, no answer, too many requests, or an account that the provider has stopped. It also throws after 100 refusals by the provider in a row. Those 100 are in `refused`, so send it to them too if their addresses are fine. If anybody can have the email by then, you get a `CampaignStoppedError` with the same three lists and a fourth, `remaining`. Send the campaign to those people when the problem is gone:
 
 ```ts
 import { CampaignStoppedError } from '@openprim/marketing'
@@ -62,8 +64,32 @@ try {
 
 Without `only`, everybody gets it again through Amazon SES, Postmark and SendGrid. Resend skips people for 24 hours and Brevo for 30 minutes. The person at whom it stopped is in `unconfirmed` when the provider didn't answer. `error.cause` says what went wrong.
 
-`@openprim/marketing/brevo` hands the whole campaign to Brevo, so it can't stop halfway and doesn't take `only`.
+## Campaigns through Brevo
 
-The unsubscribe link can have up to 978 characters. It's checked for everybody before the first email goes out.
+`@openprim/marketing/brevo` hands the whole campaign to Brevo, so it can't stop halfway and doesn't take `only`. Everybody on the campaign's lists is checked first. The people who may have it go on a new list in Brevo, and the campaign goes to that list alone. The others are in `refused`, and so is everybody who has unsubscribed at Brevo.
+
+If something can't be read or changed on the way, nothing is sent and a draft keeps its lists. If Brevo doesn't answer the last request, the campaign may be on its way, so look there before you send it again. When Brevo asks for a pause, `sendCampaign` waits up to a minute and goes on. For a longer pause it throws, and `error.retryAfterMs` says how long.
+
+- The new lists stay in your account, with names such as `Campaign 7, people with consent (9f2c41d07ab35e68)`. `adapter.deleteFinishedCampaignLists()` deletes the ones that are done.
+- A campaign to a segment is refused, because the people in it can't be checked.
+- To schedule one, pass the same options as to `sendCampaign`: `scheduleCampaign(adapter, id, time, options)`. Consent is checked when you call it. If somebody unsubscribes in your app before the campaign goes out, call `adapter.removeContact(email)`.
+
+### Delete the lists of finished campaigns
+
+```ts
+const { deleted, kept } = await adapter.deleteFinishedCampaignLists()
+```
+
+Call it once a day or so. It deletes a list when its campaign has been sent or is gone, and no other email, SMS or WhatsApp campaign that is still to go out needs it. Lists that you made yourself are never touched, not even with the same name. If Brevo can't be read to the end, nothing is deleted.
+
+Automations and forms in Brevo are not looked at. If you use one of these lists for something else, rename it, and it stays.
+
+### Automations
+
+Brevo starts an automation on a list for everybody who joins that list, so `createAutomation` refuses to make one. Make it in Brevo with a [custom event](https://developers.brevo.com/reference/create-event) as the trigger. Your app then sends the event for each person who may get the emails, right after checking their consent.
+
+## Unsubscribe links
+
+The unsubscribe link has to start with `https://` and can have up to 978 characters. Put a token in it that only your app can make, because whoever has the link can unsubscribe that person. It's checked for everybody before the first email goes out.
 
 Keep contacts, consent and unsubscribes in your own database. Set up SPF, DKIM and DMARC for your domain, then declare them in `legal`.

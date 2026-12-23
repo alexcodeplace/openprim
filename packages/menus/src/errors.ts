@@ -2,6 +2,7 @@ const hasTag = (e: unknown, tag: string): e is { _tag: string } =>
   typeof e === 'object' && e !== null && (e as { _tag?: unknown })._tag === tag
 
 export class MenuAuthorizationError extends Error {
+  get publicError() { return { code: 'MENU_FORBIDDEN', status: 403 } }
   readonly _tag = 'MenuAuthorizationError' as const
   override readonly name = 'MenuAuthorizationError'
   constructor(readonly actorId: string, readonly action: string) {
@@ -10,6 +11,7 @@ export class MenuAuthorizationError extends Error {
 }
 
 export class MenuNotFoundError extends Error {
+  get publicError() { return { code: 'MENU_NOT_FOUND', status: 404 } }
   readonly _tag = 'MenuNotFoundError' as const
   override readonly name = 'MenuNotFoundError'
   constructor(readonly kind: 'menu' | 'item', readonly id: string) {
@@ -18,6 +20,7 @@ export class MenuNotFoundError extends Error {
 }
 
 export class MenuValidationError extends Error {
+  get publicError() { return { code: 'MENU_VALIDATION', status: 422 } }
   readonly _tag = 'MenuValidationError' as const
   override readonly name = 'MenuValidationError'
   constructor(readonly field: string, readonly detail: string) {
@@ -26,6 +29,7 @@ export class MenuValidationError extends Error {
 }
 
 export class MenuDepthExceededError extends Error {
+  get publicError() { return { code: 'MENU_TOO_DEEP', status: 422 } }
   readonly _tag = 'MenuDepthExceededError' as const
   override readonly name = 'MenuDepthExceededError'
   constructor(readonly maxDepth: number) {
@@ -34,6 +38,7 @@ export class MenuDepthExceededError extends Error {
 }
 
 export class MenuLimitExceededError extends Error {
+  get publicError() { return { code: 'MENU_TOO_LONG', status: 422 } }
   readonly _tag = 'MenuLimitExceededError' as const
   override readonly name = 'MenuLimitExceededError'
   constructor(readonly maxItems: number) {
@@ -42,6 +47,7 @@ export class MenuLimitExceededError extends Error {
 }
 
 export class MenuCycleError extends Error {
+  get publicError() { return { code: 'MENU_CYCLE', status: 409 } }
   readonly _tag = 'MenuCycleError' as const
   override readonly name = 'MenuCycleError'
   constructor(readonly itemId: string) {
@@ -50,6 +56,7 @@ export class MenuCycleError extends Error {
 }
 
 export class MenuUrlSchemeError extends Error {
+  get publicError() { return { code: 'MENU_URL_NOT_ALLOWED', status: 422 } }
   readonly _tag = 'MenuUrlSchemeError' as const
   override readonly name = 'MenuUrlSchemeError'
   constructor(readonly url: string) {

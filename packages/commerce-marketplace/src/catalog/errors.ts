@@ -1,5 +1,6 @@
 export type MarketplaceCatalogErrorCode = 'MARKETPLACE_CATALOG_INVALID_INPUT' | 'MARKETPLACE_CATALOG_INTEGRITY'
 export class MarketplaceCatalogError extends Error {
+  get publicError() { return { code: this.code, status: this.httpStatus } }
   override readonly name = 'MarketplaceCatalogError'
   readonly httpStatus: number
   constructor(readonly code: MarketplaceCatalogErrorCode, readonly field?: string) {

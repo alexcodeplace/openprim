@@ -4,6 +4,9 @@ More on the package page: [openprim.net/packages/ledger](https://openprim.net/pa
 
 The root entrypoint provides the existing signed-delta journal and guarded debit operations. Vesting, lifetime totals and monetary accounts are opt-in capabilities. The journal is not presented as a complete double-entry accounting system.
 
+`pushSchema(db)` creates the tables, once: the journal and the balances from the root, vesting from `@openprim/ledger/vesting`. With
+Drizzle Kit, export the tables from your schema file instead. `pushAccountsSchema` below creates all of them, and its own.
+
 ## Monetary accounts
 
 `@openprim/ledger/accounts` keeps one immutable identity for each owner, purpose and currency. A seller's proceeds, an affiliate's cash earnings and a customer's referral credit can therefore use different accounts even when their owner is the same person.

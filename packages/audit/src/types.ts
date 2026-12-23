@@ -38,6 +38,7 @@ export type ListAuditFilter = {
   action?: string
   from?: Date
   to?: Date
+  /** Part of the action, entity type or actor label. On D1, upper and lower case are the same for A to Z only. */
   q?: string
   limit?: number
   cursor?: string

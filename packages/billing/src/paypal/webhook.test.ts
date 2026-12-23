@@ -6,7 +6,7 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { type TransactionalDatabase, withTransactionIdentity } from '@openprim/db'
 import { appendEntry, ledgerEntries, type LedgerSchema, ledgerSchema } from '@openprim/ledger'
 import { memoryDedupStore } from '../dedup-store.test-support.js'
-import { confirmRefund, confirmSettlement, ingestWebhook, type LedgerSeam, type ProviderEvent } from '../index.js'
+import { confirmRefund, confirmSettlement, ingestWebhook, type LedgerSeam, type ProviderEvent, type SettlementPreflight } from '../index.js'
 import { PaypalProvider } from './index.js'
 
 type Json = Record<string, unknown>
@@ -41,8 +41,8 @@ const paid = (resource: Json = sale(), id = 'WH-PAID') => JSON.stringify({ id, e
 /** PayPal's message about a refund names the payment, but not its subscription. */
 const refunded = (resource: Json = refund(), id = 'WH-REFUNDED') => JSON.stringify({ id, event_type: 'PAYMENT.SALE.REFUNDED', resource })
 
-/** What PayPal's API has. A function answers in its own way. */
-function paypal(resources: { sales?: Json[]; refunds?: Json[]; answer?: () => Response } = {}) {
+/** What PayPal's API has. `listed` are the IDs in the list of the subscription's payments. A function answers in its own way. */
+function paypal(resources: { sales?: Json[]; refunds?: Json[]; listed?: string[]; answer?: () => Response } = {}) {
   const { sales = [sale()], refunds = [refund()] } = resources
   const reads: string[] = []
   const fetcher = vi.fn(async (input: RequestInfo | URL) => {
@@ -51,6 +51,11 @@ function paypal(resources: { sales?: Json[]; refunds?: Json[]; answer?: () => Re
     if (pathname.includes('/certs/')) return new Response(certificate)
     reads.push(pathname)
     if (resources.answer) return resources.answer()
+    if (pathname.endsWith('/transactions')) {
+      return Response.json({ transactions: (resources.listed ?? []).map((id) => ({
+        id, status: 'COMPLETED', time: '2026-07-04T10:00:00Z', amount_with_breakdown: { gross_amount: { currency_code: 'USD', value: '12.00' } },
+      })) })
+    }
     const [, , , kind, id] = pathname.split('/')
     const found = (kind === 'sale' ? sales : kind === 'refund' ? refunds : []).find((each) => each.id === id)
     return found ? Response.json(found) : Response.json({ name: 'INVALID_RESOURCE_ID' }, { status: 404 })
@@ -61,13 +66,17 @@ function paypal(resources: { sales?: Json[]; refunds?: Json[]; answer?: () => Re
 }
 
 /** An app that takes webhooks. `booked` has the calls to the ledger, `seen` what `dispatch` got. */
-function app(provider: PaypalProvider) {
+function app(provider: PaypalProvider, settlementPreflight?: SettlementPreflight) {
   const booked: Array<{ key: string; delta: bigint }> = []
   const seen: ProviderEvent[] = []
   const deps = {
     provider, db: {} as never, dedupStore: memoryDedupStore(),
-    ledger: { appendEntry: async (_db: unknown, { key, delta }: { key: string; delta: bigint }) => { booked.push({ key, delta }); return { inserted: true, id: key } } },
+    ledger: { appendEntry: Object.assign(
+      async (_db: unknown, { key, delta }: { key: string; delta: bigint }) => { booked.push({ key, delta }); return { inserted: true, id: key } },
+      { knowsSameAs: true },
+    ) },
     dispatch: async (event: ProviderEvent) => { seen.push(event) },
+    ...(settlementPreflight ? { settlementPreflight } : {}),
   }
   const deliver = async (body: string, headers?: Headers) =>
     (await ingestWebhook(new Request('https://shop.example/paypal', { method: 'POST', headers: headers ?? await sign(body), body }), deps)).status
@@ -93,6 +102,7 @@ describe('a payment of a subscription', () => {
     ['PayPal has no such payment', { sales: [] }],
     ['PayPal has not completed it', { sales: [sale({ state: 'pending' })] }],
     ['PayPal has it for another subscription', { sales: [sale({ billing_agreement_id: 'I-OTHER1234567' })] }],
+    ['PayPal leaves out the subscription, and does not list the payment for it', { sales: [sale({ billing_agreement_id: undefined })], listed: ['SALE2'] }],
     ['PayPal has no amount', { sales: [sale({ amount: undefined })] }],
     ['PayPal has an amount of zero', { sales: [sale({ amount: { total: '0.00', currency: 'USD' } })] }],
     ['PayPal is down', { answer: () => new Response('', { status: 503 }) }],
@@ -102,6 +112,25 @@ describe('a payment of a subscription', () => {
     const { deliver, booked, seen } = app(provider)
     expect(await deliver(paid())).toBe(500)
     expect([booked, seen]).toEqual([[], []])
+  })
+
+  it('is settled when PayPal leaves out the subscription, and lists the payment for it', async () => {
+    const { provider, reads } = paypal({ sales: [sale({ billing_agreement_id: undefined })], listed: ['SALE1'] })
+    const { deliver, booked, seen } = app(provider)
+    expect(await deliver(paid())).toBe(200)
+    expect(reads).toEqual(['/v1/payments/sale/SALE1', `/v1/billing/subscriptions/${SUBSCRIPTION}/transactions`])
+    expect(booked).toEqual([{ key: 'charge:SALE1', delta: 1200n }])
+    expect(seen).toMatchObject([{ kind: 'settlement', chargeKey: 'SALE1', subscriptionId: SUBSCRIPTION }])
+  })
+
+  it.each<[string, (event: Parameters<SettlementPreflight>[0]) => boolean]>([
+    ['chargeKey, which has the subscription and the month there', ({ chargeKey }) => chargeKey === `${SUBSCRIPTION}:2026-07`],
+    ['subscriptionId', ({ subscriptionId }) => subscriptionId === SUBSCRIPTION],
+  ])('is settled when settlementPreflight finds the subscription by %s', async (_name, isKnown) => {
+    const { deliver, booked, seen } = app(paypal().provider, async (event) => isKnown(event) ? 'accept' : 'reject')
+    expect(await deliver(paid())).toBe(200)
+    expect(booked).toEqual([{ key: 'charge:SALE1', delta: 1200n }])
+    expect(seen).toMatchObject([{ kind: 'settlement', chargeKey: 'SALE1' }])
   })
 
   it('is settled by a later message when PayPal could not be reached at first', async () => {
@@ -183,9 +212,18 @@ describe('a message', () => {
     'https://api.paypal.com:8443/v1/notifications/certs/CERT-1',
     'https://www.paypal.com/page?next=/v1/notifications/certs/CERT-1',
     'https://api.paypal.com/v1/notifications/certs/../../page/CERT-1',
+    'https://www.paypal.com/v1/notifications/certs/CERT-1',
+    'https://api.paypal.com/v1/notifications/certs/',
+    'https://api.paypal.com/v1/notifications/certs/page/CERT-1',
+    'https://api.paypal.com/v1/notifications/certs/CERT-1?page=1',
   ])('is refused when its certificate is at %s', async (certificate) => {
     const { provider } = paypal()
     expect(await app(provider).deliver(body, await sign(body, { certificate }))).toBe(400)
+  })
+
+  it.each(['api', 'api-m', 'api.sandbox', 'api-m.sandbox'])('is taken when its certificate is at %s.paypal.com', async (host) => {
+    const certificate = `https://${host}.paypal.com/v1/notifications/certs/CERT-360caa42-fca2a594-a5cafa77`
+    expect(await app(paypal().provider).deliver(body, await sign(body, { certificate }))).toBe(200)
   })
 
   it('is taken again after a failure, and once it was handled its delivery belongs to it', async () => {
@@ -241,7 +279,7 @@ describe('the ledger', () => {
       expect(response.status).toBe(200)
     }
   }
-  /** An entry as version 0.3.0 made it. */
+  /** An entry as version 0.4.0 made it. */
   const earlier = (key: string, delta: bigint, createdAt: string) =>
     db.insert(ledgerEntries).values({ idempotencyKey: key, delta, currency: 'USD', reason: 'earlier', createdAt: new Date(createdAt) })
   const monthly = `charge:${SUBSCRIPTION}%3A2026-07`
@@ -338,6 +376,12 @@ describe('the ledger', () => {
     it('is there once when the app books the answer under its own key after the message', async () => {
       await message()
       await answer('SALE1', true)
+      expect(await deltas()).toEqual([-325n])
+    })
+
+    it('is there once when the app books the answer under its own key before the message, which has that key', async () => {
+      await answer('SALE1', true)
+      await deliver(paypal({ refunds: [refund({ invoice_number: 'staff-1' })] }), refunded())
       expect(await deltas()).toEqual([-325n])
     })
 

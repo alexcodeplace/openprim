@@ -10,10 +10,20 @@ function isHidden(): boolean {
   return typeof document !== 'undefined' && document.visibilityState === 'hidden'
 }
 
+type Ids = string[] | 'all'
+
+function withRead(items: NotificationRecord[], ids: Ids): NotificationRecord[] {
+  const now = new Date().toISOString()
+  return items.map((item) => (item.readAt || (ids !== 'all' && !ids.includes(item.id)) ? item : { ...item, readAt: now }))
+}
+
+/** The hooks that show the same inbox, so that the bell hears what the list marked as read. */
+const inboxes = new WeakMap<NotificationClient, Set<(ids: Ids) => void>>()
+
 /**
  * Loads the first page and the unread count, and with `pollMs` asks for the count again every `pollMs`. A hidden tab
  * is not polled: a poll that came due while hidden is sent once when the tab is visible again. A poll that comes due
- * while the last one is unanswered is skipped.
+ * while the last one is unanswered is skipped. Hooks with the same `client` hear of each other's `markRead`.
  */
 export function useNotifications(client: NotificationClient, opts?: { pollMs?: number }) {
   const [items, setItems] = useState<NotificationRecord[]>([])
@@ -65,6 +75,7 @@ export function useNotifications(client: NotificationClient, opts?: { pollMs?: n
     const cursor = nextCursorRef.current
     if (!cursor) return
 
+    setError(null)
     try {
       const page = await clientRef.current.list({ cursor })
       nextCursorRef.current = page.nextCursor
@@ -75,31 +86,38 @@ export function useNotifications(client: NotificationClient, opts?: { pollMs?: n
     }
   }, [])
 
-  const markRead = useCallback(
-    async (ids: string[] | 'all') => {
-      const snapshot = { items, unread }
-
-      if (ids === 'all') {
-        const now = new Date().toISOString()
-        setItems((prev) => prev.map((item) => ({ ...item, readAt: item.readAt ?? now })))
-        setUnread(0)
-      } else {
-        const now = new Date().toISOString()
-        let newlyRead = 0
-        setItems((prev) =>
-          prev.map((item) => {
-            if (ids.includes(item.id) && !item.readAt) {
-              newlyRead++
-              return { ...item, readAt: now }
-            }
-            return item
-          }),
-        )
-        setUnread((u) => Math.max(0, u - newlyRead))
+  const hearRef = useRef<(ids: Ids) => void>(undefined)
+  useEffect(() => {
+    let cancelled = false
+    const hear = async (ids: Ids) => {
+      setItems((prev) => withRead(prev, ids))
+      try {
+        const count = await client.unreadCount()
+        if (!cancelled) setUnread(count)
+      } catch (e: unknown) {
+        if (!cancelled) setError(toError(e))
       }
+    }
+    const inbox = inboxes.get(client) ?? new Set()
+    inboxes.set(client, inbox.add(hear))
+    hearRef.current = hear
+    return () => {
+      cancelled = true
+      inbox.delete(hear)
+    }
+  }, [client])
+
+  const markRead = useCallback(
+    async (ids: Ids) => {
+      const snapshot = { items, unread }
+      const newlyRead = ids === 'all' ? unread : items.filter((item) => ids.includes(item.id) && !item.readAt).length
+      setError(null)
+      setItems((prev) => withRead(prev, ids))
+      setUnread((u) => Math.max(0, u - newlyRead))
 
       try {
         await clientRef.current.markRead(ids)
+        for (const hear of inboxes.get(clientRef.current) ?? []) if (hear !== hearRef.current) hear(ids)
       } catch (e: unknown) {
         // Mutation error-split (same as content-react): BOTH capture AND reject.
         setItems(snapshot.items)

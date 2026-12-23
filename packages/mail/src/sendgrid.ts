@@ -1,4 +1,5 @@
 import { parseAddress, parseAddresses } from './address.js'
+import { checkApiKey } from './api-key.js'
 import { refuseFiles } from './files.js'
 import {
   MailProviderError,
@@ -39,6 +40,7 @@ export function makeSendGridAdapter<M extends MailMessage = PlainMailMessage>({
 }: SendGridAdapterConfig<M>): MailAdapter<M> {
   return {
     async send(msg: M): Promise<MailResult> {
+      checkApiKey(apiKey)
       const content = [
         ...(msg.text ? [{ type: 'text/plain', value: msg.text }] : []),
         ...(msg.html ? [{ type: 'text/html', value: msg.html }] : []),
@@ -47,16 +49,16 @@ export function makeSendGridAdapter<M extends MailMessage = PlainMailMessage>({
         personalizations: [
           {
             to: parseAddresses(msg.to),
-            ...(msg.cc ? { cc: parseAddresses(msg.cc) } : {}),
-            ...(msg.bcc ? { bcc: parseAddresses(msg.bcc) } : {}),
-            ...(msg.headers ? { headers: msg.headers } : {}),
+            cc: msg.cc ? parseAddresses(msg.cc) : undefined,
+            bcc: msg.bcc ? parseAddresses(msg.bcc) : undefined,
+            headers: msg.headers,
           },
         ],
         from: parseAddress(msg.from),
-        ...(msg.replyTo ? { reply_to: parseAddress(msg.replyTo) } : {}),
+        reply_to: msg.replyTo ? parseAddress(msg.replyTo) : undefined,
         subject: msg.subject,
         content,
-        ...(categoriesFromTags(msg.tags) ? { categories: categoriesFromTags(msg.tags) } : {}),
+        categories: categoriesFromTags(msg.tags),
         ...(attachments ?? refuseFiles)(msg, 'sendgrid'),
       }
 

@@ -310,7 +310,10 @@ describe('billing/paypal', () => {
       providerRefundId: 'REFUND-1', amountMinor: 325n, currency: 'USD', refundKey: 'refund:SALE-1:REFUND-1' })
     expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('/v1/payments/sale/SALE-1/refund'),
       expect.objectContaining({ redirect: 'manual', headers: expect.objectContaining({ 'PayPal-Request-Id': 'staff-refund-1' }),
-        body: JSON.stringify({ amount: { total: '3.25', currency: 'USD' } }) }))
+        body: JSON.stringify({ amount: { total: '3.25', currency: 'USD' }, invoice_number: 'staff-refund-1' }) }))
+    // PayPal documents letters and digits for this field, so a key with other characters stays out of it.
+    await provider.refundSale({ providerChargeId: 'SALE-1', amountMinor: 325n, currency: 'USD', refundKey: 'staff:refund.2' })
+    expect(fetchMock).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ body: JSON.stringify({ amount: { total: '3.25', currency: 'USD' } }) }))
     expect(fetchMock).not.toHaveBeenCalledWith(expect.stringContaining('/v2/payments/captures/SALE-1'), expect.anything())
   })
 

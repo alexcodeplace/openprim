@@ -3,14 +3,15 @@ import type { Querier } from '@openprim/db'
 import { validateSubmission, toRecord } from './validate.js'
 import { checkAntiSpam } from './antispam.js'
 import { formSubmissions } from './schema.js'
-import type { FormsSchema } from './schema.js'
+import type { FormsDb, FormsSchema } from './schema.js'
 import type { FieldError, FormDef, Result, StoredSubmission } from './types.js'
 
 // Re-export the table + schema + DDL helper so an adopter (and the Gate-3 smoke) gets them from
 // the `./store` subpath — the import-light `.` barrel must NOT carry drizzle schema. Migrations
 // and the host deploy script (formsTableSql) need these.
-export { formSubmissions, formsSchema, formsTableSql } from './schema.js'
-export type { FormsSchema } from './schema.js'
+export { formSubmissions, formsD1Sql, formsSchema, formsTableSql } from './schema.js'
+export type { FormsDb, FormsSchema } from './schema.js'
+export { pushSchema } from './migrate.js'
 
 export interface SubmissionStore {
   record(s: Omit<StoredSubmission, 'id' | 'createdAt'>): Promise<StoredSubmission>
@@ -70,7 +71,7 @@ function rowToSubmission(row: typeof formSubmissions.$inferSelect): StoredSubmis
     data: row.data,
     createdAt: row.createdAt.toISOString(),
     meta: row.meta ?? undefined,
-    spam: row.spam,
+    spam: Boolean(row.spam), // D1 stores 0 and 1
   }
 }
 
@@ -80,7 +81,9 @@ function rowToSubmission(row: typeof formSubmissions.$inferSelect): StoredSubmis
  * exposes a cross-form global read. Keyset paging by (created_at desc, id desc): the opaque cursor
  * names the last row's (createdAt, id), so rows sharing a millisecond are neither skipped nor repeated.
  */
-export function createDbSubmissionStore(db: Querier<FormsSchema>): SubmissionStore {
+export function createDbSubmissionStore(client: FormsDb): SubmissionStore {
+  // The queries mean the same on both databases, so they are written once, with the types of PostgreSQL.
+  const db = client as Querier<FormsSchema>
   return {
     async record(s) {
       const rows = await db
@@ -106,7 +109,7 @@ export function createDbSubmissionStore(db: Querier<FormsSchema>): SubmissionSto
         conds.push(
           cursor.id === undefined
             ? lt(formSubmissions.createdAt, new Date(cursor.at))
-            : sql`(${formSubmissions.createdAt}, ${formSubmissions.id}) < (${cursor.at}::timestamptz, ${cursor.id}::uuid)`,
+            : sql`(${formSubmissions.createdAt}, ${formSubmissions.id}) < (${sql.param(new Date(cursor.at), formSubmissions.createdAt)}, ${cursor.id})`,
         )
       }
       const rows = await db

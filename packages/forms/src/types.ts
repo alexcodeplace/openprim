@@ -23,7 +23,8 @@ export interface FieldDef {
   required?: boolean
   options?: Array<{ value: string; label: string }>
   // validator-AGNOSTIC structural constraints (NOT Zod-coupled):
-  min?: number // length (text) / value (number) / count (multiselect)
+  // characters (text, textarea, hidden, email, url, tel) / value (number) / count (multiselect); no effect on other types
+  min?: number
   max?: number
   pattern?: string // RegExp source; tested against the string value
   default?: unknown

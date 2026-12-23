@@ -35,6 +35,12 @@ Moving to another one means changing the adapter. Your `mail.send()` calls stay 
 | Brevo | `makeBrevoAdapter({ apiKey })` from `@openprim/mail/brevo` | |
 | SendGrid | `makeSendGridAdapter({ apiKey })` from `@openprim/mail/sendgrid` | |
 
+## Names
+
+Put a name in front of the address, as in `Ada Lovelace <ada@example.com>`, and write it the way people should read it. Postmark and Amazon SES want quotes around a name with punctuation, and Amazon SES wants letters outside ASCII encoded. The adapters do both.
+
+A `<` in a name is refused. So is an `@` together with a comma, a semicolon, a backslash, or a quote or parenthesis that is never closed.
+
 ## Headers and tags
 
 ```ts
@@ -127,7 +133,7 @@ await later.cancel(cancelId) // Ada moved her appointment
 | Brevo | `makeBrevoScheduler` | 72 hours | Yes |
 | SendGrid | `makeSendGridScheduler` | 72 hours | No |
 
-SendGrid stops cancelling 10 minutes before the email goes out. To send files later, pass the same `attachments` as above.
+SendGrid stops cancelling 10 minutes before the email goes out, and [takes no more than 10 cancelled emails at one time](https://www.twilio.com/docs/sendgrid/for-developers/sending-email/stopping-a-scheduled-send). `cancel` throws when it refuses. To schedule a cancelled email again, use a new `idempotencyKey`: with the old one Resend and Brevo send nothing. To send files later, pass the same `attachments` as above.
 
 ## Send many at once
 
@@ -174,7 +180,7 @@ When you send faster than your provider allows, the error is `retryable`. Resend
 
 Set `idempotencyKey` on the message, and use the same key when you try again:
 
-- Resend remembers it for [24 hours](https://resend.com/docs/dashboard/emails/idempotency-keys) and won't send the email twice.
+- Resend remembers it for [24 hours](https://resend.com/docs/dashboard/emails/idempotency-keys) and won't send the email twice. The same key with another message gets an error with the status 409.
 - Brevo [ignores a key it has seen](https://developers.brevo.com/docs/heterogenous-versions-batch-emails) for 30 minutes. In that time a second try sends nothing, and `mail.send()` returns `duplicate: true`. Brevo has seen the key then, which doesn't tell you if the first email went out. After 30 minutes, a second try can send the email twice.
 - Amazon SES, Postmark and SendGrid have no such key. Send twice and the email arrives twice.
 

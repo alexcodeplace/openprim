@@ -17,7 +17,7 @@ export const DropdownMenuContent = React.forwardRef<
     <RMenu.Content
       ref={ref}
       sideOffset={sideOffset}
-      className={cn('min-w-32 rounded-md border border-border bg-surface p-1 text-fg shadow-[var(--openprim-shadow-md)]', className)}
+      className={cn('z-50 min-w-32 rounded-md border border-border bg-surface p-1 text-fg shadow-[var(--openprim-shadow-md)]', className)}
       {...props}
     />
   </RMenu.Portal>

@@ -1,5 +1,5 @@
 import { idempotencyKey, WebhookVerificationError, type ProviderEvent } from '../index.js'
-import type { PaypalClient } from './client.js'
+import { INVOICE_NUMBER, type PaypalClient } from './client.js'
 import {
   normalizeMinorUnits,
   normalizePeriod,
@@ -64,6 +64,7 @@ export async function parsePaypalWebhook(
     if (state === 'completed') {
       const { id, subscriptionId, period } = await readSale(client, requireString(refund.sale_id, 'refund.sale_id'), resource)
       const { amountMinor, currency } = readRefundedMoney(refund.amount)
+      const requestKey = refund.invoice_number
       return {
         ...message,
         kind: 'refund',
@@ -73,6 +74,7 @@ export async function parsePaypalWebhook(
         providerRef: refundId,
         amount: normalizeMinorUnits(amountMinor),
         currency,
+        ...(requestKey && INVOICE_NUMBER.test(requestKey) ? { requestKey } : {}),
         subscriptionId,
         period,
       }
@@ -99,8 +101,9 @@ type Sale = { id: string; state: string; amountMinor: bigint; currency: string; 
 async function readSale(client: PaypalClient, id: string, message: Record<string, unknown>): Promise<Sale> {
   const sale = await client.getSale(id)
   if (sale.id !== id) throw new PaypalPayloadError(`PayPal returned another payment than ${id}`)
-  const subscriptionId = readFirstString(sale, 'billing_agreement_id') ?? undefined
   const named = readFirstString(message, 'billing_agreement_id', 'subscription_id', 'agreement_id')
+  const subscriptionId = readFirstString(sale, 'billing_agreement_id')
+    ?? (named && await isPaymentOf(client, named, id, sale.create_time) ? named : undefined)
   if (named && named !== subscriptionId) throw new PaypalPayloadError(`PayPal payment ${id} is not for the subscription in the message`)
   const period = normalizePeriod(sale.create_time)
   return {
@@ -110,6 +113,20 @@ async function readSale(client: PaypalClient, id: string, message: Record<string
     subscriptionId,
     ...(period ? { period, paidAt: new Date(sale.create_time!).toISOString() } : {}),
   }
+}
+
+const DAY_MS = 24 * 60 * 60_000
+
+/** PayPal can leave the subscription out when it describes a payment. Then the list of the subscription's payments says whether it's one. */
+async function isPaymentOf(client: PaypalClient, subscriptionId: string, id: string, createTime: string | undefined): Promise<boolean> {
+  const paidAt = Date.parse(createTime ?? '')
+  if (Number.isNaN(paidAt)) return false
+  const payments = await client.listSubscriptionTransactions({
+    subscriptionId,
+    startAt: new Date(paidAt - DAY_MS).toISOString(),
+    endAt: new Date(Math.min(paidAt + DAY_MS, Date.now())).toISOString(),
+  })
+  return payments.some((payment) => payment.id === id)
 }
 
 /** PayPal writes the amount of a refund with a minus in some answers, and without one in others. */
@@ -233,7 +250,7 @@ function resolveVerifyAlgorithm(name: string): RsaHashedImportParams {
 }
 
 /** PayPal repeats a message for three days. */
-const MAX_AGE_MS = 4 * 24 * 60 * 60_000
+const MAX_AGE_MS = 4 * DAY_MS
 /** For servers whose clock is slow. */
 const MAX_AHEAD_MS = 60 * 60_000
 
@@ -244,22 +261,11 @@ function assertRecent(time: string): void {
   }
 }
 
-function assertTrustedCertUrl(value: string): void {
-  let url: URL
-  try {
-    url = new URL(value)
-  } catch {
-    throw new WebhookVerificationError(`invalid PayPal cert url: ${value}`)
-  }
+/** Where PayPal's API, live and sandbox, has the certificates: a plain file name and nothing after it. */
+const CERTIFICATE_URL = /^https:\/\/api(?:-m)?\.(?:sandbox\.)?paypal\.com\/v1\/notifications\/certs\/[\w-]+(?:\.[\w-]+)*$/
 
-  const hostname = url.hostname.toLowerCase()
-  if (
-    url.protocol !== 'https:' || url.port !== '' ||
-    (hostname !== 'paypal.com' && !hostname.endsWith('.paypal.com')) ||
-    !url.pathname.startsWith('/v1/notifications/certs/')
-  ) {
-    throw new WebhookVerificationError(`untrusted PayPal cert url: ${value}`)
-  }
+function assertTrustedCertUrl(value: string): void {
+  if (!CERTIFICATE_URL.test(value)) throw new WebhookVerificationError(`untrusted PayPal cert url: ${value}`)
 }
 
 function pemToSpki(pem: string): ArrayBuffer {

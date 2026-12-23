@@ -42,6 +42,35 @@ export const menuItems = pgTable(
 export const menusSchema = { menus, menuItems }
 export type MenusSchema = typeof menusSchema
 
+/** The tables for D1, one statement each, for a migration file. `pushSchema` runs them for you. */
+export function menusD1Sql(): readonly string[] {
+  return [
+    `CREATE TABLE IF NOT EXISTS menus (
+  id TEXT NOT NULL PRIMARY KEY,
+  key TEXT NOT NULL UNIQUE,
+  label TEXT NOT NULL,
+  created_at_ms INTEGER NOT NULL,
+  updated_at_ms INTEGER NOT NULL
+)`,
+    `CREATE TABLE IF NOT EXISTS menu_items (
+  id TEXT NOT NULL PRIMARY KEY,
+  menu_id TEXT NOT NULL REFERENCES menus(id) ON DELETE CASCADE,
+  parent_id TEXT REFERENCES menu_items(id) ON DELETE CASCADE,
+  position INTEGER NOT NULL,
+  depth INTEGER NOT NULL,
+  label TEXT NOT NULL,
+  target_kind TEXT NOT NULL,
+  url TEXT,
+  target_entity_type TEXT,
+  target_entity_id TEXT,
+  open_in_new INTEGER NOT NULL DEFAULT 0 CHECK (open_in_new IN (0, 1)),
+  created_at_ms INTEGER NOT NULL,
+  updated_at_ms INTEGER NOT NULL
+)`,
+    'CREATE INDEX IF NOT EXISTS menu_items_menu_parent_position_idx ON menu_items (menu_id, parent_id, position)',
+  ]
+}
+
 /** Idempotent additive DDL for menus tables. */
 export const menusMigrationSql = (): string =>
   `

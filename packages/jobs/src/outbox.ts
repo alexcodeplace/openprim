@@ -40,12 +40,19 @@ export async function insertOutboxRow<S extends OutboxSchema>(
   return row
 }
 
-/** Post-commit, fire-and-forget — never throws. Sends `{ outboxId }` only. */
+/**
+ * Post-commit, fire-and-forget — never throws. Sends `{ outboxId }` only. A send that fails is logged, and the row stays
+ * unprocessed until your own code reads the table. On Workers, pass the promise to `waitUntil`, because what still runs when the
+ * request ends can be cut off.
+ */
 export function enqueueOutbox(
   queue: QueueBinding<{ outboxId: string }>,
   outboxId: string,
-): void {
-  void queue.send({ outboxId }).catch(() => {})
+): Promise<void> {
+  // An async function, so that a `send` that throws at once is caught here too.
+  return (async () => queue.send({ outboxId }))().catch((err: unknown) => {
+    console.error(`the outbox row ${outboxId} did not reach the queue: ${err instanceof Error ? err.name : typeof err}`)
+  })
 }
 
 /**
@@ -83,3 +90,4 @@ export async function dispatchOutboxRow<E, S extends OutboxSchema>(
 }
 
 export { schema as outboxSchema }
+export { pushSchema } from './outbox/migrate.js'

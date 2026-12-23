@@ -28,6 +28,7 @@ const CREATE_ENTRIES = sql`
     last_edited_by text NOT NULL,
     type_definition_revision integer NOT NULL DEFAULT 1,
     status_definition_revision integer NOT NULL DEFAULT 1,
+    host_session_id text,
     created_at timestamptz(3) NOT NULL DEFAULT NOW(),
     updated_at timestamptz(3) NOT NULL DEFAULT NOW()
   )
@@ -45,7 +46,9 @@ export async function setupTaxonomyDb(handle: unknown): Promise<Querier<ContentS
     entry_id uuid PRIMARY KEY, credential_version text NOT NULL, credential text NOT NULL,
     created_at timestamptz(3) NOT NULL DEFAULT NOW(), updated_at timestamptz(3) NOT NULL DEFAULT NOW()
   )`)
-  await d.execute(sql`CREATE TABLE content_status_definitions (key text PRIMARY KEY)`)
+  for (const table of ['content_type_definitions', 'content_status_definitions']) {
+    await d.execute(sql.raw(`CREATE TABLE ${table} (key text PRIMARY KEY, current_revision integer NOT NULL DEFAULT 1)`))
+  }
   for (const s of contentRevisionsMigrationSql()
     .split(';')
     .map((x) => x.trim())

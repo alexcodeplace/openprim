@@ -1,5 +1,5 @@
 import { sql, type SQLWrapper } from 'drizzle-orm'
-import { Miniflare } from 'miniflare'
+import { startD1 } from '@tooling/vitest-config/d1'
 import { createPgliteClient } from '@openprim/db/pglite'
 import { createD1Client } from '@openprim/db/sqlite/d1'
 import { describe, expect, it, vi } from 'vitest'
@@ -7,6 +7,7 @@ import {
   buildCommentAggregateSubquery,
   commentAggregateKey,
   comments,
+  commentsD1Sql,
   commentsTableSql,
   countCommentsByTargets,
   type Actor,
@@ -46,26 +47,8 @@ async function postgresFixture(): Promise<TestFixture> {
 }
 
 async function d1Fixture(): Promise<TestFixture> {
-  const runtime = new Miniflare({
-    cf: false,
-    modules: true,
-    script: 'export default { fetch() { return new Response("ok") } }',
-    d1Databases: { DB: 'f698b089-48ae-4aa6-b830-28e93b441312' },
-  })
-  try {
-    const binding = await runtime.getD1Database('DB')
-    const db = createD1Client(binding)
-    const statements = commentsTableSql()
-      .replace(/seq\s+bigserial NOT NULL/, 'seq integer PRIMARY KEY AUTOINCREMENT')
-      .replace(/id\s+text PRIMARY KEY/, 'id text NOT NULL UNIQUE')
-      .replace(/created_at_ms bigint/, 'created_at_ms integer')
-      .split(';').map(statement => statement.trim()).filter(Boolean)
-    for (const statement of statements) await db.execute(sql.raw(statement))
-    return { db, close: () => runtime.dispose() }
-  } catch (error) {
-    await runtime.dispose()
-    throw error
-  }
+  const { binding, stop } = await startD1(commentsD1Sql())
+  return { db: createD1Client(binding), close: stop }
 }
 
 async function seed(db: TestDatabase): Promise<void> {

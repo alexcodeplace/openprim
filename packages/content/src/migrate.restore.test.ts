@@ -86,6 +86,7 @@ describe.each([['Postgres', postgres], ['D1', d1]] as const)('restoring an archi
     const db = await open()
     await site(db)
     const archive = asFile(await exportContent(db, { actor: admin }))
+    expect(archive.entries.map(({ sticky }) => sticky)).toEqual([false, false, false, false])
     const empty = await open()
     expect(await importContent(empty, archive, { actor: admin, mode: 'merge', sanitize })).toEqual({ imported: 4, skipped: 0, conflicts: [] })
     const again = await exportContent(empty, { actor: admin })
@@ -132,6 +133,62 @@ describe.each([['Postgres', postgres], ['D1', d1]] as const)('restoring an archi
     await db.execute(sql`DELETE FROM content_entry_terms`)
     expect(await importContent(db, archive, { actor: admin, mode: 'merge', sanitize })).toMatchObject({ imported: 1, skipped: 3, conflicts: [] })
     expect(content(await exportContent(db, { actor: admin }))).toEqual(content(archive))
+  })
+
+  it('binds entries to the types and statuses as this site has them now', async () => {
+    const db = await open()
+    await site(db)
+    const archive = asFile(await exportContent(db, { actor: admin }))
+    const other = await open()
+    for (const [table, key, revision] of [['content_type_definitions', 'post', 3], ['content_status_definitions', 'published', 2]] as const) {
+      await other.execute(sql`INSERT INTO ${sql.identifier(table)} (key, origin, version, active, current_revision, canonical_hash, definition, created_at, updated_at)
+        VALUES (${key}, 'db', ${revision}, true, ${revision}, 'hash', '{}', ${day(1)}, ${day(1)})`)
+    }
+    await importContent(other, archive, { actor: admin, mode: 'merge', sanitize })
+    expect((await exportContent(other, { actor: admin })).entries.map((each) => [each.slug, each.typeDefinitionRevision, each.statusDefinitionRevision]))
+      .toEqual([['first', 3, 2], ['about', 1, 2], ['team', 1, 1], ['gone', 3, 1]])
+  })
+
+  it('takes the author for an entry that does not say who edited it last', async () => {
+    const db = await open()
+    await site(db)
+    const archive = asFile(await exportContent(db, { actor: admin }))
+    archive.entries[0]!.lastEditedBy = ''
+    const other = await open()
+    expect(await importContent(other, archive, { actor: admin, mode: 'merge', sanitize })).toMatchObject({ imported: 4, conflicts: [] })
+    expect((await exportContent(other, { actor: admin })).entries[0]!.lastEditedBy).toBe('writer')
+  })
+
+  it('keeps an entry under its parent when the parent is here under another id', async () => {
+    const db = await open()
+    await site(db)
+    const archive = asFile(await exportContent(db, { actor: admin }))
+    const other = await open()
+    await entry(other, 50, 'about', { type: 'page', publishedAt: day(3) })
+    expect(await importContent(other, archive, { actor: admin, mode: 'merge', sanitize })).toMatchObject({ imported: 3, skipped: 1, conflicts: [] })
+    expect((await exportContent(other, { actor: admin })).entries.find((each) => each.slug === 'team')!.parentId).toBe(id(50))
+  })
+
+  it('does not write two entries over one when an address has moved on', async () => {
+    const db = await open()
+    await site(db)
+    const archive = asFile(await exportContent(db, { actor: admin }))
+    const [first] = archive.entries
+    archive.entries = [{ ...first!, slug: 'first-old', updatedAt: day(9) as never }, { ...first!, id: id(60), title: 'Second', updatedAt: day(9) as never }]
+    const run = () => importContent(db, archive, { actor: admin, mode: 'merge', sanitize })
+    expect(await run()).toMatchObject({ imported: 1, conflicts: [expect.stringMatching(/^post\/first: slug/)] })
+    expect(await getBySlug(db, 'post', 'first-old', admin)).toMatchObject({ id: id(1), title: 'Title of first' })
+    expect(await run()).toMatchObject({ imported: 1, conflicts: [] })
+    expect(await getBySlug(db, 'post', 'first', admin)).toMatchObject({ id: id(60), title: 'Second' })
+  })
+
+  it.each([['menuOrder', 'last'], ['commentStatus', 'maybe'], ['sticky', 'yes'], ['featuredMedia', 'image.png']])('leaves out an entry whose %s does not fit, and imports the others', async (field, value) => {
+    const db = await open()
+    await site(db)
+    const archive = asFile(await exportContent(db, { actor: admin }))
+    Object.assign(archive.entries[3]!, { [field]: value })
+    expect(await importContent(await open(), archive, { actor: admin, mode: 'merge', sanitize }))
+      .toMatchObject({ imported: 3, skipped: 1, conflicts: [expect.stringContaining(`post/gone: ${field}`)] })
   })
 
   it('exports whether an entry has a password, and restores it closed where the password is not known', async () => {

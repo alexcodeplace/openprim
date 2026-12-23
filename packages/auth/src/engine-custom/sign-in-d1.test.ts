@@ -1,40 +1,35 @@
-import type { TransactionalDatabase } from '@openprim/db'
 import { createD1Client } from '@openprim/db/sqlite/d1'
+import { startD1 } from '@tooling/vitest-config/d1'
 import { sql } from 'drizzle-orm'
-import { Miniflare } from 'miniflare'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createCustomEngine, customAuthSchema, type PasswordHasher } from './index.js'
+import { createCustomEngine, customAuthSchema, pushSchema, type PasswordHasher } from './index.js'
 import { GRACE_WINDOW_MS } from './refresh.js'
-import { authUsersCreationSql, userSessionsCreationSql } from './schema.js'
+import { issueServiceToken, listServiceTokensForUser, resolveServiceToken } from './service-token.js'
 
 describe('custom auth sign-in on native D1', () => {
   const credentials = { email: 'editor@example.test', password: 'fixture-only password' }
-  let worker: Miniflare
+  let worker: Awaited<ReturnType<typeof startD1>> | undefined
   let db: ReturnType<typeof createD1Client<typeof customAuthSchema>>
 
   beforeAll(async () => {
-    worker = new Miniflare({
-      modules: true,
-      script: 'export default { fetch: () => new Response("ready") }',
-      d1Databases: { AUTH: 'auth-sign-in' },
-    })
-    db = createD1Client(await worker.getD1Database('AUTH'), { schema: customAuthSchema })
-    for (const ddl of [authUsersCreationSql(), userSessionsCreationSql()]) {
-      await db.execute(sql.raw(ddl.replaceAll('timestamptz', 'text')))
-    }
-  })
+    // The table of users as it was before accounts could be disabled.
+    worker = await startD1([`CREATE TABLE auth_users (id text PRIMARY KEY, email text NOT NULL UNIQUE, password_hash text,
+      session_version integer NOT NULL DEFAULT 0, roles text NOT NULL DEFAULT '["user"]', created_at text NOT NULL)`])
+    db = createD1Client(worker.binding, { schema: customAuthSchema })
+    await pushSchema(db)
+    await pushSchema(db) // can run again
+  }, 60_000)
 
   beforeEach(async () => {
     await db.execute(sql`delete from user_sessions`)
+    await db.execute(sql`delete from service_tokens`)
     await db.execute(sql`delete from auth_users`)
   })
 
-  afterAll(async () => worker?.dispose())
+  afterAll(async () => worker?.stop())
 
   function connect(passwordHasher?: PasswordHasher) {
-    // The existing host bridge uses only query methods for issuance. D1 exposes no callback transaction.
-    const hostBridge = db as unknown as TransactionalDatabase<typeof customAuthSchema>
-    const config = { db: hostBridge, jwtSecrets: ['fixture-only signing key'] }
+    const config = { db, jwtSecrets: ['fixture-only signing key'] }
     return passwordHasher
       ? createCustomEngine({ ...config, passwordHasher })
       : createCustomEngine({ ...config, pepper: { currentVersion: 'v1', secrets: { v1: 'fixture-only pepper' } } })
@@ -91,6 +86,62 @@ describe('custom auth sign-in on native D1', () => {
     expect(await engine.verifySession(rotated.accessToken)).toBeNull()
     expect(await engine.refresh(rotated.refreshToken!)).toBeNull()
     expect(await engine.verifySession(second.accessToken)).toEqual(second.principal)
+  })
+
+  async function withToken() {
+    const engine = connect()
+    const { userId } = await engine.createUser({ ...credentials, roles: ['editor'] })
+    const session = await engine.signIn(credentials)
+    const { token } = await issueServiceToken(db, customAuthSchema, { userId, label: 'ci', ttlMs: 60_000 })
+    expect(await listServiceTokensForUser(db, customAuthSchema, userId)).toMatchObject([{ label: 'ci', expiresAt: expect.any(Date) }])
+    const works = async () => [
+      await engine.verifySession(session.accessToken), await engine.refresh(session.refreshToken), await resolveServiceToken(db, customAuthSchema, token),
+    ].map(Boolean)
+    expect(await works()).toEqual([true, true, true])
+    return { engine, userId, works }
+  }
+
+  it('sets a new password and ends all sessions and tokens in one batch', async () => {
+    const { engine, userId, works } = await withToken()
+    await engine.setPassword(userId, 'another password')
+    expect(await works()).toEqual([false, false, false])
+    await expect(engine.signIn(credentials)).rejects.toMatchObject({ reason: 'bad_credentials' })
+    await expect(engine.signIn({ ...credentials, password: 'another password' })).resolves.toMatchObject({ principal: { userId } })
+  })
+
+  it('ends the sessions and leaves the tokens alone when you say so, and disables an account', async () => {
+    const { engine, userId, works } = await withToken()
+    await engine.endSessions(userId, { keepTokens: true })
+    expect(await works()).toEqual([false, false, true])
+    await engine.disableUser(userId)
+    expect(await works()).toEqual([false, false, false])
+    await expect(engine.signIn(credentials)).rejects.toMatchObject({ reason: 'bad_credentials' })
+    await expect(engine.endSessions('nobody')).rejects.toMatchObject({ name: 'UserNotFoundError' })
+  })
+
+  it('manages users: finds, lists, invites, keeps the last administrator and enables again', async () => {
+    const engine = connect()
+    const ann = (await engine.createUser({ email: 'ann@example.test', password: 'pw', roles: ['admin'] })).userId
+    const bob = (await engine.createUser({ email: 'bob@example.test', roles: ['Admin'] })).userId
+    await expect(engine.createUser({ email: 'Ann@example.test', password: 'pw' })).rejects.toMatchObject({ code: 'AUTH_EMAIL_TAKEN' })
+    expect(await engine.getUser({ email: 'bob@example.test' })).toMatchObject({ id: bob, roles: ['Admin'], status: 'active' })
+    expect((await engine.listUsers({ role: 'admin' })).users.map(({ id }) => id)).toEqual([ann])
+
+    await expect(engine.disableUser(ann, { keepOne: 'admin' })).rejects.toMatchObject({ code: 'AUTH_LAST_OF_ROLE' })
+    await expect(engine.setUserRoles(ann, ['editor'], { keepOne: 'admin' })).rejects.toMatchObject({ code: 'AUTH_LAST_OF_ROLE' })
+    const session = await engine.startSession(ann)
+    expect(await engine.verifySession(session.accessToken)).toEqual(session.principal)
+    await engine.setUserRoles(bob, ['admin'], { keepOne: 'admin' })
+    await engine.disableUser(ann, { keepOne: 'admin' })
+    expect(await engine.verifySession(session.accessToken)).toBeNull()
+    await expect(engine.disableUser('nobody', { keepOne: 'admin' })).rejects.toMatchObject({ name: 'UserNotFoundError' })
+
+    await engine.enableUser(ann)
+    await engine.enableUser(ann)
+    expect(await engine.getUser({ id: ann })).toMatchObject({ status: 'active' })
+    expect(await sessionVersion(ann)).toBe(2)
+    expect(await engine.refresh(session.refreshToken)).toBeNull()
+    await expect(engine.enableUser('nobody')).rejects.toMatchObject({ code: 'AUTH_ACTIVATION_NOT_FOUND' })
   })
 
   async function replayFixture() {

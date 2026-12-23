@@ -17,7 +17,9 @@ interface ToastRecord extends ToastOptions {
 }
 
 interface ToastContextValue {
-  toast: (options: ToastOptions) => void
+  /** Returns the ID for `dismiss`. */
+  toast: (options: ToastOptions) => string
+  /** Closes one toast. Without an ID it closes all of them. */
   dismiss: (id?: string) => void
 }
 
@@ -55,6 +57,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
   const toast = React.useCallback((options: ToastOptions) => {
     const id = nextToastId()
     setToasts((current) => [...current, { ...options, id, open: true }])
+    return id
   }, [])
 
   const handleOpenChange = React.useCallback((id: string, open: boolean) => {
@@ -103,7 +106,7 @@ function ToastItem({
       ) : null}
       <RadixToast.Close
         aria-label="Dismiss notification"
-        className="absolute end-2 top-2 rounded-sm text-inherit opacity-70 hover:bg-[var(--openprim-neutral-a3)] active:bg-[var(--openprim-neutral-a4)] focus-visible:outline-[var(--openprim-focus-ring-width)] focus-visible:outline-[var(--openprim-focus-ring-color)] focus-visible:outline-offset-[var(--openprim-focus-ring-offset)]"
+        className="absolute end-2 top-2 rounded-sm text-inherit opacity-70 hover:bg-[var(--openprim-neutral-a3)] active:bg-[var(--openprim-neutral-a4)] focus-visible:outline-[length:var(--openprim-focus-ring-width)] focus-visible:outline-[color:var(--openprim-focus-ring-color)] focus-visible:outline-offset-[var(--openprim-focus-ring-offset)]"
       >
         ×
       </RadixToast.Close>

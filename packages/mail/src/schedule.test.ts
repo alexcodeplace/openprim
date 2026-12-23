@@ -1,3 +1,4 @@
+import { OutboundFetchError } from '@openprim/util/outbound-fetch'
 import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest'
 import { brevoAttachments, resendAttachments, sendgridAttachments } from './attachments.js'
 import type { MailMessage, MailMessageWithAttachments } from './index.js'
@@ -202,6 +203,16 @@ describe.each(providers)('when %s says no', (name) => {
     expect(await failure(schedulers(name, fetchImpl).cancel('abc-1'))).toMatchObject({ name: 'MailProviderError', provider: name, retryable: true })
   })
 
+  it('is no reason to try again when the request can not be sent', async () => {
+    const fetchImpl = (async () => { throw new OutboundFetchError('invalid_request') }) as typeof fetch
+    await expect(schedulers('resend', fetchImpl).schedule(message, at)).rejects.toMatchObject({ name: 'MailProviderError', retryable: false })
+  })
+
+  it('and a request that can not be sent is not tried again', async () => {
+    const fetchImpl = (async () => { throw new OutboundFetchError('invalid_request') }) as typeof fetch
+    expect(await failure(schedulers(name, fetchImpl).cancel('abc-1'))).toMatchObject({ name: 'MailProviderError', message: `${name} request failed`, retryable: false })
+  })
+
   it('with a redirect, the key is not sent there', async () => {
     const { fetchImpl, calls } = provider(() => new Response(null, { status: 307, headers: { location: 'https://redirect-target.invalid/' } }))
     expect(await failure(schedulers(name, fetchImpl).cancel('abc-1'))).toMatchObject({ retryable: false, cause: { status: 307 } })
@@ -217,7 +228,13 @@ it('SendGrid sends nothing when it gives no usable batch ID, because the email c
   }
 })
 
-it('SendGrid must confirm that it cancelled', async () => {
+it('SendGrid may confirm without a text that it cancelled', async () => {
+  const { fetchImpl, calls } = provider(() => new Response(null, { status: 201 }))
+  await expect(makeSendGridScheduler({ apiKey: 'key', fetchImpl }).cancel('BatchOne')).resolves.toBeUndefined()
+  expect(calls).toHaveLength(1)
+})
+
+it('SendGrid must not say that it did something else', async () => {
   const { fetchImpl } = provider(() => json({ batch_id: 'BatchOne', status: 'pause' }, 201))
   await expect(makeSendGridScheduler({ apiKey: 'key', fetchImpl }).cancel('BatchOne')).rejects.toMatchObject({ name: 'MailProviderError' })
 })

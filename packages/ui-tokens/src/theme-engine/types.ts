@@ -6,7 +6,7 @@ export type ColorTokenKey = TokenColor
 /**
  * Shape keys are NAMESPACED on purpose: bare scale names collide ('sm'/'lg'/'xl' are
  * both a radius AND a font-size), and EffectiveTokens flattens color+shape into one
- * record. Space is EXCLUDED — ui-tokens ships no `--openprim-space-*` custom property.
+ * record. Space is EXCLUDED — `--openprim-space-*` is in base.css, and a theme doesn't change it.
  */
 export type ShapeTokenKey =
   | `radius-${TokenRadius}`

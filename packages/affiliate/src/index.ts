@@ -24,6 +24,8 @@ export {
 
 export { type ReferralSettings, type AdapterOverride } from './settings.js'
 
+export { pushSchema } from './migrate.js'
+
 export {
   InsufficientBalanceError,
   isInsufficientBalanceError,

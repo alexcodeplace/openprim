@@ -2,6 +2,7 @@ import { drizzle } from 'drizzle-orm/d1'
 import type { DrizzleD1Database } from 'drizzle-orm/d1'
 import { sql, type Logger, type SQLWrapper } from 'drizzle-orm'
 import { logBatch } from '../batch-log.js'
+import type { Querier } from '../index.js'
 import type { Schema } from './types.js'
 
 /** D1Database binding from the Workers runtime; hosts provide its concrete type. */
@@ -66,6 +67,9 @@ export type D1Client<S extends Schema = Record<string, never>> =
     prepare<Row = unknown>(query: SQLWrapper): D1BatchItem<Row>
     batch<T extends readonly [D1BatchItem, ...D1BatchItem[]]>(items: T): Promise<D1BatchResult<T>>
   }
+
+/** A PostgreSQL client or transaction, or a D1 client. For packages whose queries mean the same on both. */
+export type PortableQuerier<S extends Schema = Record<string, never>> = Querier<S> | D1Client<S>
 
 /**
  * Creates D1's truthful capability surface: ordinary queries plus one-shot atomic batches.

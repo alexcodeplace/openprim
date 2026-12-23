@@ -105,3 +105,9 @@ export const customAuthSchema = {
   userSessions,
   serviceTokens,
 }
+
+/** The three tables for D1, one statement each, for a migration file. `pushSchema` runs them for you. */
+export const customAuthD1Sql = (): readonly string[] => [
+  ...[authUsersCreationSql(), userSessionsCreationSql(), serviceTokensCreationSql()].map((statement) => statement.replaceAll('timestamptz', 'text')),
+  ...userSessionsIndexesSql(),
+]
