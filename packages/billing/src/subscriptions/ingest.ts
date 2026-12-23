@@ -1,6 +1,6 @@
 import type { Schema } from '@openprim/db'
 import { InvalidKeyComponentError } from '../errors.js'
-import { confirmSettlement, type LedgerDbBag, type ProviderEvent } from '../index.js'
+import { confirmSettlement, idempotencyKey, type LedgerDbBag, type ProviderEvent } from '../index.js'
 import type { SubscriptionProvider } from './port.js'
 import type { ParsedSubscriptionWebhook } from './types.js'
 
@@ -51,6 +51,13 @@ function amountMinorToNumber(amountMinor: bigint): number {
   return Number(amountMinor)
 }
 
+/**
+ * Books a payment of a subscription in the ledger, once, and returns it as an event. `chargeKey` and `providerRef` are the
+ * `paymentId` of your provider, and `subscriptionId` and `period` say what it was for.
+ *
+ * When your provider returns no `paymentId`, `chargeKey` is the subscription and the period, and only one payment is booked for it.
+ * Another event for the same period is written to `console.error`, because it can be a second payment.
+ */
 export async function ingestWebhook<S extends Schema = Schema>(
   deps: IngestWebhookDeps<S>,
   rawEvent: unknown,
@@ -64,27 +71,37 @@ export async function ingestWebhook<S extends Schema = Schema>(
     }
   }
 
-  const chargeKey = buildChargeKey(parsed.subscriptionId, parsed.period)
+  const { subscriptionId, period, currency, eventId, paymentId, paidAt } = parsed
+  const month = buildChargeKey(subscriptionId, period)
   const amount = amountMinorToNumber(parsed.amountMinor)
-  await confirmSettlement(
-    chargeKey,
-    {
-      amount,
-      currency: parsed.currency,
-      providerRef: parsed.subscriptionId,
-    },
-    deps,
-  )
+  const chargeKey = paymentId === undefined ? month : validateKeyComponent(paymentId, 'paymentId')
+  if (paymentId === undefined) await bookForPeriod(month, { amount, currency, eventId }, deps)
+  // The subscription and the period find an entry that an earlier version made for this payment.
+  else await confirmSettlement(paymentId, { amount, currency, providerRef: paymentId, subscriptionId, period, ...(paidAt === undefined ? {} : { paidAt }) }, deps)
 
   return {
-    eventId: parsed.eventId ?? chargeKey,
+    eventId: eventId ?? chargeKey,
     kind: 'settlement',
     chargeKey,
-    providerRef: parsed.subscriptionId,
+    providerRef: paymentId ?? subscriptionId,
     amount,
-    currency: parsed.currency,
-    subscriptionId: parsed.subscriptionId,
-    period: parsed.period,
+    currency,
+    subscriptionId,
+    period,
+    ...(paidAt === undefined ? {} : { paidAt }),
     amountMinor: parsed.amountMinor,
   }
+}
+
+/** Without the ID of the payment, nobody can tell a second payment from a second message about the first one. So it says so. */
+async function bookForPeriod<S extends Schema>(
+  month: string, { amount, currency, eventId }: { amount: number; currency: string; eventId: string | undefined }, { ledger, db }: LedgerDbBag<S>,
+): Promise<void> {
+  const saved = await ledger.appendEntry(db, {
+    key: idempotencyKey(['charge', month]), delta: BigInt(amount), currency, reason: `settlement:${month}`,
+    ...(eventId === undefined ? {} : { ref: { event: eventId }, returnExisting: true }),
+  })
+  const first = saved?.existing?.event
+  if (typeof first !== 'string' || first === eventId) return
+  console.error(`Event ${eventId} (${amount} ${currency} in the smallest unit) is not booked: ${month} has the payment of event ${first} already. If this is another payment, book it. Return the provider's paymentId from parseWebhook, and each payment is booked by itself`)
 }

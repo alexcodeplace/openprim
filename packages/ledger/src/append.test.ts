@@ -38,6 +38,15 @@ describe('appendEntry', () => {
     expect(await countLedgerRows(db)).toBe(1)
   })
 
+  it('says what is saved under a key that is taken, when asked', async () => {
+    const db = await createTestDb()
+    const input = { key: 'charge:1', delta: 50n, reason: 'payment', ref: { payment: 'pi_1' } }
+    expect(await appendEntry(db, { ...input, returnExisting: true })).toEqual({ inserted: true, id: expect.any(String) })
+    expect(await appendEntry(db, { ...input, ref: { payment: 'pi_2' }, returnExisting: true })).toEqual({ inserted: false, id: null, existing: { payment: 'pi_1' } })
+    expect(await appendEntry(db, input)).toEqual({ inserted: false, id: null })
+    expect(await countLedgerRows(db)).toBe(1)
+  })
+
   it('concurrent double-append of the same key yields exactly one row', async () => {
     const db = await createTestDb()
     const input = { key: 'race-1', delta: 25n, reason: 'grant' as const }
