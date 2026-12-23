@@ -65,7 +65,7 @@ await teams.unfreezeMember(acme.id, 'cat') // and back in
 ```
 
 `approveMember` never brings back somebody who is frozen: it throws `MembershipFrozenError`. So approving an old invitation again
-does no harm.
+does no harm. `unfreezeMember` gives back the status from before: whoever was only invited still has to be approved.
 
 With Drizzle Kit, export `tenants` and `members` from your schema file instead of calling `pushSchema`. Query them for lists of your
 own, such as the teams of a user.
@@ -75,6 +75,8 @@ If you have team tables already, implement `TenancyStore` over them:
 - Let `createTenant` save the owner as an active member in the same transaction, and refuse an empty `ownerId`.
 - `activateMember` is optional. Without it, `approveMember` and `unfreezeMember` throw. Check the status `from` in the statement that
   changes it, so that nobody who was frozen in between gets in.
+- Let `freezeMember` save the status from before, and `activateMember` give it back when `from` is `frozen`. Otherwise somebody who was only
+  invited gets in without an approval.
 - Put a unique index on the slug. Without one, a second team with the same slug can be the answer of `getTenantBySlug`.
 
 For tests, `createMemoryTenancyStore` keeps everything in memory. It takes `ownerRole` and keeps the last owner, too, but doesn't

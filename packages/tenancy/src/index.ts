@@ -42,10 +42,12 @@ export type TenancyStore = {
   addMember(membership: Membership): Promise<Membership>
   removeMember(tenantId: string, userId: string): Promise<void>
   setMemberRole(tenantId: string, userId: string, roleKey: string): Promise<Membership>
+  /** Remembers the status that the member had, for `activateMember`. Freezing somebody twice changes nothing. */
   freezeMember(tenantId: string, userId: string): Promise<Membership>
   /**
-   * Makes a member active who has the status `from` at this moment, and leaves everybody else as they are. Returns the member as they
-   * are then. Without it, `approveMember` and `unfreezeMember` throw.
+   * Changes a member who has the status `from` at this moment, and leaves everybody else as they are. An invited one becomes active. A
+   * frozen one gets back the status from before, so whoever was only invited still has to be approved. Returns the member as they are
+   * then. Without it, `approveMember` and `unfreezeMember` throw.
    */
   activateMember?(tenantId: string, userId: string, from: 'pending_approval' | 'frozen'): Promise<Membership>
   listMembers(tenantId: string): Promise<Membership[]>
@@ -230,7 +232,7 @@ export type Tenancy<S extends Record<string, unknown> = Record<string, never>> =
   freezeMember(tenantId: string, userId: string): Promise<Membership>
   /** Lets an invited member in. It never brings back somebody who is frozen: that throws `MembershipFrozenError`. */
   approveMember(tenantId: string, userId: string): Promise<Membership>
-  /** Lets a frozen member back in. An invited member still has to be approved. */
+  /** Gives a frozen member the status from before. Whoever was only invited still has to be approved. */
   unfreezeMember(tenantId: string, userId: string): Promise<Membership>
   listMembers(tenantId: string): Promise<Membership[]>
 }
@@ -247,6 +249,7 @@ export function createMemoryTenancyStore({ ownerRole = 'owner' }: { ownerRole?: 
   const tenants = new Map<string, Tenant>()
   const bySlug = new Map<string, string>()
   const memberships = new Map<string, Membership>()
+  const beforeFreeze = new Map<string, MembershipStatus>()
 
   const memberKey = (tenantId: string, userId: string) => `${tenantId}:${userId}`
   const keepAnOwner = (tenantId: string, userId: string) => {
@@ -288,12 +291,15 @@ export function createMemoryTenancyStore({ ownerRole = 'owner' }: { ownerRole?: 
       return updated
     },
     async addMember(membership) {
-      memberships.set(memberKey(membership.tenantId, membership.userId), { ...membership })
+      const key = memberKey(membership.tenantId, membership.userId)
+      memberships.set(key, { ...membership })
+      beforeFreeze.delete(key)
       return membership
     },
     async removeMember(tenantId, userId) {
       keepAnOwner(tenantId, userId)
       memberships.delete(memberKey(tenantId, userId))
+      beforeFreeze.delete(memberKey(tenantId, userId))
     },
     async setMemberRole(tenantId, userId, roleKey) {
       const key = memberKey(tenantId, userId)
@@ -309,6 +315,7 @@ export function createMemoryTenancyStore({ ownerRole = 'owner' }: { ownerRole?: 
       const existing = memberships.get(key)
       if (!existing) throw new NotAMemberError('not a member', tenantId, userId)
       keepAnOwner(tenantId, userId)
+      if (existing.status !== 'frozen') beforeFreeze.set(key, existing.status)
       const updated = { ...existing, status: 'frozen' as const }
       memberships.set(key, updated)
       return updated
@@ -318,8 +325,9 @@ export function createMemoryTenancyStore({ ownerRole = 'owner' }: { ownerRole?: 
       const existing = memberships.get(key)
       if (!existing) throw new NotAMemberError('not a member', tenantId, userId)
       if (existing.status !== from) return existing
-      const updated = { ...existing, status: 'active' as const }
+      const updated = { ...existing, status: (from === 'frozen' && beforeFreeze.get(key)) || 'active' as const }
       memberships.set(key, updated)
+      beforeFreeze.delete(key)
       return updated
     },
     async listMembers(tenantId) {
