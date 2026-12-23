@@ -33,6 +33,7 @@ import {
   PaymentFailedError,
 } from './errors.js'
 import { checkoutRequest, checkoutSession } from './schema.js'
+import { onePerCart } from './one-per-cart.js'
 import { checkoutRequestHash, copyCheckoutInput } from './request.js'
 import { settleCheckout } from './settle.js'
 import type {
@@ -345,7 +346,10 @@ export async function startCheckoutWith<S extends OrdersSchema>(
 ): Promise<{ orderId: string; clientSecret?: string }> {
   const input = copyCheckoutInput(rawInput)
   const requestHash = await checkoutRequestHash(input)
-  const { action, order } = await deps.db.transaction(async tx => {
+  const cartOf = deps.onePerCart && onePerCart(deps, deps.onePerCart, {
+    buyerUserId: input.buyerRef.userId, cartId: rawInput.cart.id, idempotencyKey: input.idempotencyKey,
+  })
+  const makeOrder = () => deps.db.transaction(async tx => {
     const ordersTx = tx as unknown as PostgresTransaction<OrdersSchema>
     const [claimed] = await tx.insert(checkoutRequest).values({
       idempotencyKey: input.idempotencyKey,
@@ -411,9 +415,14 @@ export async function startCheckoutWith<S extends OrdersSchema>(
       isNull(checkoutRequest.orderId),
     )).returning({ id: checkoutRequest.orderId })
     if (bound.length !== 1) throw new CheckoutRequestConflictError()
+    await cartOf?.claim(ordersTx, created.id)
     await onOrder?.(ordersTx, created.id, true)
     return resolvePhase1Action(ordersTx, created, input.buyerRef.userId)
   })
+  const made = cartOf ? await cartOf.begin(makeOrder) : await makeOrder()
+  // The buyer has paid for this cart, or the money is on its way.
+  if ('first' in made) return { orderId: made.first }
+  const { action, order } = made
 
   if (action === 'paid') {
     return { orderId: order.id }
@@ -454,6 +463,7 @@ export async function startCheckoutWith<S extends OrdersSchema>(
   }
 
   if (result.kind === 'requires_client_action') {
+    await cartOf?.keep(order.id, result.providerRef)
     await upsertCheckoutSession(
       deps.db as unknown as Querier<OrdersSchema>,
       order.id,

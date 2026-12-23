@@ -160,7 +160,7 @@ describe('a checkout paid with PayPal', () => {
     const ports = fakeFulfillmentPorts({ db: db as unknown as TransactionalDatabase<FulfillmentDbSchema> })
     const reports: string[] = []
     /** The same shop, on another database handle: another server process. */
-    const on = (database: Db, over: Partial<Pick<PaypalCheckoutSetup, 'deliver' | 'report'>> = {}) => paypalCheckout({
+    const on = (database: Db, over: Partial<Pick<PaypalCheckoutSetup, 'deliver' | 'report' | 'onSettle' | 'onFail'>> = {}) => paypalCheckout({
       db: database, payments: paypal, deliver: (paid) => fulfillOrder(ports, paid, { automatic: true }),
       returnUrl: 'https://shop.example/paypal/return?lang=en', cancelUrl: 'https://shop.example/cart', report: (message) => { reports.push(message) }, ...over,
     })
@@ -178,7 +178,7 @@ describe('a checkout paid with PayPal', () => {
       event: async (event_type: string, resource: Json, id = `WH-${shops}-${events += 1}`) => {
         const headers = {
           'paypal-auth-algo': 'SHA256withRSA', 'paypal-cert-url': 'https://api-m.paypal.com/v1/notifications/certs/CERT-1',
-          'paypal-transmission-id': 't-1', 'paypal-transmission-sig': 'c2ln', 'paypal-transmission-time': '2026-12-23T10:00:00Z',
+          'paypal-transmission-id': 't-1', 'paypal-transmission-sig': 'c2ln', 'paypal-transmission-time': new Date().toISOString(),
         }
         const body = JSON.stringify({ id, event_type, resource })
         return (await shop.webhook(new Request('https://shop.example/webhooks/paypal', { method: 'POST', headers, body }))).status
@@ -207,6 +207,21 @@ describe('a checkout paid with PayPal', () => {
     expect(await shop.finish(made.orderId)).toEqual({ status: 'paid' })
     return made
   }
+
+  it('tells the shop once that an order is paid or failed, in the same transaction', async () => {
+    const shop = open()
+    const [onSettle, onFail] = [vi.fn(async () => {}), vi.fn(async () => {})]
+    const other = shop.on(db, { onSettle, onFail })
+    const [first, second] = [await shop.checkout(), await shop.checkout()]
+    shop.server.approve(first.paymentId)
+    await Promise.all([other.finish(first.orderId), other.finish(first.orderId)])
+    await wait(second.orderId, '25 hours')
+    await other.finishOpen()
+    await other.finish(second.orderId)
+    expect([await status(first.orderId), await status(second.orderId)]).toEqual(['paid', 'failed'])
+    expect(onSettle.mock.calls).toEqual([[expect.anything(), expect.objectContaining({ id: first.orderId, status: 'paid' })]])
+    expect(onFail.mock.calls).toEqual([[expect.anything(), expect.objectContaining({ id: second.orderId, status: 'failed' })]])
+  })
 
   it('makes the table and the indexes that its schema declares', async () => {
     const { columns, indexes } = getTableConfig(checkoutPayment)

@@ -150,6 +150,14 @@ describe.each([['Postgres', postgres], ['D1', d1]] as const)('fields import on %
     await expect(site.plan(await manifestOf({ pages: [page('Changed', 'mine')] }), owner)).resolves.toMatchObject({ policy: 'replaceMapped' })
   }, 90_000)
 
+  it('switches an options page on again only for a person who may manage it', async () => {
+    const site = await open(), owner = person(), manifest = await manifestOf({ pages: [page('Site')] })
+    await site.run(await site.plan(manifest, owner), owner)
+    await site.query(sql`UPDATE field_options_definitions SET active = false WHERE key = 'site'`)
+    await expect(site.plan(manifest, person({ capabilities: ['mine'] }))).rejects.toMatchObject({ code: 'access-denied' })
+    await expect(site.plan(manifest, owner)).resolves.toMatchObject({ policy: 'replaceMapped' })
+  }, 90_000)
+
   it('writes the values of an options page only for a person who may', async () => {
     const site = await open()
     const manifest = await manifestOf({ groups: [profile()], pages: [page('Site')], options: [{ pageKey: 'site', values: { profile: { text: 'Hello', rows: [] } }, definitionVersions: { profile: 1 }, revision: 1 }] as never })

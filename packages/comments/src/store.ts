@@ -351,7 +351,9 @@ export async function edit(
   const editedAt = new Date().toISOString()
 
   const status = actor.canModerate ? undefined : sql`CASE WHEN ${comments.status} = 'published' THEN 'pending' ELSE ${comments.status} END`
-  await on(db).update(comments).set({ body, bodyHtml, editedAt, status }).where(eq(comments.id, id))
+  const [edited] = await on(db).update(comments).set({ body, bodyHtml, editedAt, status })
+    .where(and(eq(comments.id, id), inScope(opts))).returning({ id: comments.id })
+  if (!edited) throw new CommentNotFoundError(`id=${id}`)
 
   return { id, target: { type: row.targetType, id: row.targetId } }
 }
@@ -368,8 +370,8 @@ export async function setStatus(
   opts: StoreOpts = {},
 ): Promise<EntityRef> {
   assertCanModerate(actor, 'setStatus', id)
-  const row = await getRow(db, id, opts)
-  await on(db).update(comments).set({ status }).where(eq(comments.id, id))
+  const [row] = await on(db).update(comments).set({ status }).where(and(eq(comments.id, id), inScope(opts))).returning()
+  if (!row) throw new CommentNotFoundError(`id=${id}`)
   return { id, target: { type: row.targetType, id: row.targetId } }
 }
 
@@ -387,28 +389,22 @@ export async function remove(
   const owner = rowToAuthor(row)
   assertCanModify(actor, 'remove', owner, id)
 
-  // Check for children
-  const [child] = await on(db).select({ id: comments.id })
-    .from(comments)
-    .where(eq(comments.parentId, id))
-    .limit(1)
+  // Leaf — hard-delete. The delete itself looks for replies, so that one that arrives now is not in its way.
+  const isLeaf = sql`NOT EXISTS (SELECT 1 FROM ${comments} AS reply WHERE reply.parent_id = ${id})`
+  const [deleted] = await on(db).delete(comments).where(and(eq(comments.id, id), inScope(opts), isLeaf)).returning({ id: comments.id })
+  if (deleted) return
 
-  if (child) {
-    // TOMBSTONE: keep row, blank body+bodyHtml, status=trashed, null PII
-    await on(db).update(comments)
-      .set({
-        body: '',
-        bodyHtml: '',
-        status: 'trashed',
-        authorName: null,
-        authorEmail: null,
-        authorUrl: null,
-      })
-      .where(eq(comments.id, id))
-  } else {
-    // Leaf — hard-delete
-    await on(db).delete(comments).where(eq(comments.id, id))
-  }
+  // TOMBSTONE: keep row, blank body+bodyHtml, status=trashed, null PII
+  await on(db).update(comments)
+    .set({
+      body: '',
+      bodyHtml: '',
+      status: 'trashed',
+      authorName: null,
+      authorEmail: null,
+      authorUrl: null,
+    })
+    .where(and(eq(comments.id, id), inScope(opts)))
 }
 
 /**

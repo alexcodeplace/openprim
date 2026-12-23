@@ -1895,6 +1895,9 @@ importers:
       '@openprim/db':
         specifier: workspace:^
         version: link:../db
+      '@openprim/i18n':
+        specifier: workspace:^
+        version: link:../i18n
     devDependencies:
       '@electric-sql/pglite':
         specifier: 'catalog:'
@@ -3016,6 +3019,9 @@ importers:
       '@openprim/db':
         specifier: workspace:*
         version: link:../db
+      '@openprim/util':
+        specifier: workspace:*
+        version: link:../util
       '@tooling/tsdown-config':
         specifier: workspace:*
         version: link:../../tooling/tsdown-config

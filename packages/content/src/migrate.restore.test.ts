@@ -149,6 +149,16 @@ describe.each([['Postgres', postgres], ['D1', d1]] as const)('restoring an archi
       .toEqual([['first', 3, 2], ['about', 1, 2], ['team', 1, 1], ['gone', 3, 1]])
   })
 
+  it('takes the author for an entry that does not say who edited it last', async () => {
+    const db = await open()
+    await site(db)
+    const archive = asFile(await exportContent(db, { actor: admin }))
+    archive.entries[0]!.lastEditedBy = ''
+    const other = await open()
+    expect(await importContent(other, archive, { actor: admin, mode: 'merge', sanitize })).toMatchObject({ imported: 4, conflicts: [] })
+    expect((await exportContent(other, { actor: admin })).entries[0]!.lastEditedBy).toBe('writer')
+  })
+
   it('keeps an entry under its parent when the parent is here under another id', async () => {
     const db = await open()
     await site(db)

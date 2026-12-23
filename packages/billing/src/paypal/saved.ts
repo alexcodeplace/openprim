@@ -118,7 +118,7 @@ export function paypalSaved(creds: PaypalCreds): Omit<SavedProvider, 'startSave'
         body: JSON.stringify({ ...body, purchase_units: [{ ...unit, reference_id: METHOD + methodRef }] }),
       }, [200, 201])
       const providerRef = order.id ?? ''
-      // For a key it knows, PayPal answers with the order it has, whatever was asked for now.
+      // For a key it knows, PayPal answers with the order it has, also when this request asks for something else.
       const total = orderTotal(order, { chargeKey, providerRef }, undefined)
       assertSameCharge({ chargeKey, amount, currency }, total.amountMinor, total.currency)
       const found = methodOfOrder(order)

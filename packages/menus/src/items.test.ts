@@ -43,8 +43,12 @@ describe.each(await bothDatabases())('menus on %s', (_name, h) => {
       expect(menu.label).toBe('Primary')
     })
 
-    it('rejects duplicate keys', async () => {
-      await expect(createMenu(h.db, admin, { key: 'primary', label: 'Dup' })).rejects.toThrow()
+    it('rejects duplicate keys, also when both arrive together', async () => {
+      await expect(createMenu(h.db, admin, { key: 'primary', label: 'Dup' })).rejects.toSatisfy(isMenuValidationError)
+      const results = await Promise.allSettled(['A', 'B'].map((label) => createMenu(h.db, admin, { key: 'twice', label })))
+      const refused = results.filter((result) => result.status === 'rejected')
+      expect(refused).toHaveLength(1)
+      expect(refused[0]!.reason).toSatisfy(isMenuValidationError)
     })
 
     it('rejects invalid keys via MENU_KEY_RE', async () => {
@@ -320,6 +324,19 @@ describe.each(await bothDatabases())('menus on %s', (_name, h) => {
       await removeMenuItem(h.db, admin, b.id)
       const afterRemove = await h.db.select().from(menuItems).where(eq(menuItems.id, b.id))
       expect(afterRemove.length).toBe(0)
+    })
+
+    it('keeps both edits when two people change different parts of one item', async () => {
+      const menu = await createMenu(h.db, admin, { key: 'two-edits', label: 'Two edits' })
+      const { id } = await addMenuItem(h.db, admin, menu.id, { label: 'Old', target: { kind: 'url', url: '/old' } })
+      await Promise.all([
+        updateMenuItem(h.db, admin, id, { label: 'New' }),
+        updateMenuItem(h.db, admin, id, { target: { kind: 'url', url: '/new' } }),
+        updateMenuItem(h.db, admin, id, { openInNew: true }),
+      ])
+      expect((await getMenuTree(h.db, 'two-edits'))!.items).toMatchObject([{ label: 'New', url: '/new', openInNew: true }])
+      await removeMenuItem(h.db, admin, id)
+      await expect(updateMenuItem(h.db, admin, id, { label: 'Late' })).rejects.toSatisfy(isMenuNotFoundError)
     })
 
     it('rejects duplicate sibling ids in reorderMenuItems', async () => {

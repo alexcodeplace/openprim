@@ -147,6 +147,12 @@ export function creditFunding(source: PurchaseSnapshot): OrderAccountFunding | n
   integrity(row.creditAccountId !== null && row.creditOwnerRef === source.row.buyerUserId && row.creditReservationId !== null)
   return { accountId: row.creditAccountId, ownerRef: row.creditOwnerRef, reservationId: row.creditReservationId, amountMinor: row.creditMinor }
 }
+/**
+ * A buyer does not see how the money is shared out. The browser package needs splits that add up to the total, also in versions
+ * that apps have already, so a purchase has a single one that says no more than the total.
+ */
+const wholeTotal = (order: { id: string; total: bigint }) =>
+  ({ id: order.id, orderId: order.id, vendorId: null, amount: order.total, funder: 'platform' as const })
 export async function view<S extends PurchaseDbSchema>(q: Querier<S>, row: SessionRow): Promise<PurchaseView> {
   integrity(row.state !== 'preparing' && row.orderId !== null)
   const source = await snapshot(q, row)
@@ -164,7 +170,7 @@ export async function view<S extends PurchaseDbSchema>(q: Querier<S>, row: Sessi
   return { id: row.id, orderId: row.orderId, market: row.market, marketVersion: row.marketVersion, buyerUserId: row.buyerUserId,
     state: row.state, currency: row.currency, totalMinor: source.finance.totalMinor, externalMinor: source.finance.externalMinor,
     creditMinor: source.finance.creditMinor, expiresAt: new Date(row.expiresAt), createdAt: new Date(row.createdAt), paidAt: row.paidAt === null ? null : new Date(row.paidAt),
-    providerRef: row.providerRef, order: root,
+    providerRef: row.providerRef, order: { ...root, splits: [wholeTotal(root)] },
     lines: source.lines.map(line => ({ variantId: line.variantId, productId: line.productId, vendorId: line.vendorId,
       title: line.title, sku: line.sku, quantity: line.quantity, unitAmountMinor: line.unitAmountMinor, priceMode: line.priceMode, orderLineId: line.orderLineId! })),
     shipments: source.deliveries.flatMap(item => item.shipmentId === null ? [] : [{ vendorId: item.vendorId, shipmentId: item.shipmentId, serviceId: item.serviceId, method: item.method }]) }
