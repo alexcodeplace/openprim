@@ -1918,6 +1918,9 @@
       ],
       "subpaths": [
         {
+          "name": "folder"
+        },
+        {
           "name": "image-dimensions"
         },
         {
@@ -1942,6 +1945,9 @@
           "name": "r2-binding"
         },
         {
+          "name": "s3"
+        },
+        {
           "name": "size-limit"
         },
         {
@@ -1955,6 +1961,9 @@
         },
         {
           "name": "storage-r2"
+        },
+        {
+          "name": "vercel-blob"
         }
       ]
     },

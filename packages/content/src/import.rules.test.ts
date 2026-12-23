@@ -189,6 +189,17 @@ describe.each([['Postgres', postgres], ['D1', d1]] as const)('content import on 
     }
   }, 90_000)
 
+  it('puts new entries on the last version of a definition that went back to what it was', async () => {
+    const site = await open(), types = [{ key: 'book' }]
+    await importAll(site, await bundleOf({ types, entries: [{ id: id(1), type: 'book' }] }), { types: ['book'] })
+    await site.query(sql`INSERT INTO content_definition_versions (definition_kind, definition_key, revision, canonical_hash, definition, origin, created_at)
+      SELECT definition_kind, definition_key, 3, canonical_hash, definition, origin, created_at FROM content_definition_versions WHERE definition_kind = 'type' AND definition_key = 'book'`)
+    await site.query(sql`UPDATE content_type_definitions SET current_revision = 3, version = 3 WHERE key = 'book'`)
+    const plan = await site.plan(await bundleOf({ types, entries: [{ id: id(2), type: 'book', slug: 'second' }] }), { types: ['book'], policy: 'preserve' })
+    expect(plan.conflicts).toEqual([])
+    expect(plan.mappings['type:book@1' as never]).toBe('3')
+  }, 90_000)
+
   it('checks the picture of an entry as other writes do', async () => {
     const site = await open(), featuredMedia = { id: 'photo-1', kind: 'image' }
     const bundle = await bundleOf({ types: [{ key: 'book' }], entries: [{ id: id(1), type: 'book', featuredMedia }] })
