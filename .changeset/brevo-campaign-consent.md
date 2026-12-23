@@ -7,10 +7,13 @@ A campaign through `@openprim/marketing/brevo` goes to the people whose consent 
 
 What changes in your app:
 
-- Brevo gets a list for each campaign, with a name such as `Campaign 7, people with consent (9f2c41d07ab35e68)`. Call `adapter.deleteFinishedCampaignLists()` once a day or so to delete the ones whose campaign is out. It leaves every other list alone.
+- Brevo gets a list for each campaign, with a name such as `Campaign 7, people with consent from lists 1, 2 (a8d6819a7c320584)`. Call `adapter.deleteFinishedCampaignLists()` once a day or so to delete the ones whose campaign is out. It leaves every other list alone.
 - `scheduleCampaign` checks too when you use Brevo, so it needs the options of `sendCampaign` as its last argument. It returns `sent` and `refused`.
+- Send or schedule a campaign again that isn't out yet, and everybody on its first lists is checked again. If nobody may get it any more, a scheduled one is suspended.
 - A campaign to a segment is refused, because the people in it can't be checked.
 - When Brevo asks for a pause, `sendCampaign` waits up to a minute. For a longer one it throws, with the time in `error.retryAfterMs`.
+
+`lists()` and `syncSuppression()` give you everything that is in your Brevo account, and not only the first 50.
 
 In a campaign that stops halfway, a person whose email could not be sent at all is in `remaining` and not in `unconfirmed`.
 

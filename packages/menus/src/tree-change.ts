@@ -10,7 +10,7 @@ export type ItemRecord = typeof menuItems.$inferSelect
 
 export interface TreeChange<T> {
   /** Queries that have not run yet, in the order in which they have to run. */
-  writes: readonly (SQLWrapper & PromiseLike<unknown>)[]
+  writes: readonly SQLWrapper[]
   result: T
 }
 
@@ -31,7 +31,7 @@ export async function changeMenuTree<T>(db: MenusDb, menuId: string, plan: Plan<
   if (!isD1Client(db)) {
     return withMenuTreeLock(db, menuId, async (q) => {
       const { writes, result } = await plan(await readItems(q), q)
-      for (const write of writes) await write
+      for (const write of writes) await ('then' in write ? write : q.execute(write))
       return result
     })
   }
@@ -50,13 +50,13 @@ export async function changeMenuTree<T>(db: MenusDb, menuId: string, plan: Plan<
   }
 }
 
-/** Fails the whole batch, with the error of an invalid JSON text, when an item was added, removed or moved. */
+/** Fails the whole batch, with the error of an invalid JSON text, when an item was added, removed or changed. */
 function assertUnchanged(menuId: string, items: readonly ItemRecord[]): SQLWrapper {
-  const places = items.map(({ id, parentId, position, depth }) => [id, JSON.stringify([parentId, position, depth])])
+  const places = items.map(({ id, parentId, position, depth, updatedAtMs }) => [id, JSON.stringify([parentId, position, depth, updatedAtMs])])
   const seen = JSON.stringify(Object.fromEntries(places))
   return sql`SELECT CASE WHEN
     (SELECT count(*) FROM menu_items WHERE menu_id = ${menuId}) = ${items.length}
     AND (SELECT count(*) FROM menu_items AS item JOIN json_each(${seen}) AS seen ON seen.key = item.id
-      WHERE item.menu_id = ${menuId} AND seen.value = json_array(item.parent_id, item.position, item.depth)) = ${items.length}
+      WHERE item.menu_id = ${menuId} AND seen.value = json_array(item.parent_id, item.position, item.depth, item.updated_at_ms)) = ${items.length}
     THEN 1 ELSE json_extract('not-json', '$') END AS ok`
 }

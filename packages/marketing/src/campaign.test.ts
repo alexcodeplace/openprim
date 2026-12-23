@@ -291,7 +291,7 @@ describe('only some of the people', () => {
     const requests: string[] = []
     const fetchImpl = (async (url, init) => {
       requests.push(`${init!.method} ${new URL(String(url)).pathname}`)
-      return String(url).includes('/contacts') ? json({ contacts: people.map((email, id) => ({ id, email })), count: people.length }) : json({ recipients: { lists: [1] } })
+      return String(url).includes('/contacts') ? json({ name: 'News', contacts: people.map((email, id) => ({ id, email })), count: people.length }) : json({ recipients: { lists: [1] } })
     }) as typeof fetch
     const complianceStore = createMemoryComplianceStore()
     const brevo = makeBrevoCampaigns({ apiKey: 'key', fetchImpl, senderEmail: 'news@example.com', complianceStore })
@@ -309,7 +309,7 @@ describe('only some of the people', () => {
     const fetchImpl = (async (url) => {
       const { pathname } = new URL(String(url))
       requests.push(pathname)
-      if (pathname !== broken) return json({ recipients: { lists: [1] } })
+      if (pathname !== broken) return json({ name: 'News', recipients: { lists: [1] } })
       return new Response(JSON.stringify({ message: 'slow down' }), { status: 429, headers: { 'x-sib-ratelimit-reset': '3600' } })
     }) as typeof fetch
     const brevo = makeBrevoCampaigns({ apiKey: 'key', fetchImpl, senderEmail: 'news@example.com', complianceStore: createMemoryComplianceStore() })
