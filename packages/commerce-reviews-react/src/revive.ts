@@ -1,7 +1,8 @@
 import type { Page, RatingAggregate, Review, ReviewRating, ReviewStatus } from '@openprim/commerce-reviews'
 import { ReviewWireError } from './errors.js'
 
-export type PublicReview = Omit<Review, 'userId'> & { userId?: string }
+/** A review as the browser gets it. A public list can leave out who wrote it and for which purchase. */
+export type PublicReview = Omit<Review, 'userId' | 'purchaseId'> & { userId?: string; purchaseId?: string }
 
 function asObject(v: unknown, ctx: string): Record<string, unknown> {
   if (typeof v !== 'object' || v === null) {
@@ -34,6 +35,10 @@ export function reviveReview(raw: unknown): PublicReview {
     throw new ReviewWireError('reviveReview: userId must be a string if present')
   }
 
+  if (r.purchaseId !== undefined && r.purchaseId !== null && typeof r.purchaseId !== 'string') {
+    throw new ReviewWireError('reviveReview: purchaseId must be a string if present')
+  }
+
   if (r.vendorId !== null && typeof r.vendorId !== 'string') {
     throw new ReviewWireError('reviveReview: vendorId must be a string or null')
   }
@@ -61,6 +66,7 @@ export function reviveReview(raw: unknown): PublicReview {
     id: r.id,
     productId: r.productId,
     ...(r.userId != null ? { userId: r.userId } : {}),
+    ...(r.purchaseId != null ? { purchaseId: r.purchaseId } : {}),
     vendorId: r.vendorId as string | null,
     rating: r.rating as ReviewRating,
     body: r.body as string | null,
@@ -68,7 +74,7 @@ export function reviveReview(raw: unknown): PublicReview {
     vendorReply: r.vendorReply as string | null,
     createdAt,
     updatedAt,
-  } as PublicReview
+  }
 }
 
 /** Wire JSON → typed Page<PublicReview>. §5 */

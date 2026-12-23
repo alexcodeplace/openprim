@@ -40,14 +40,20 @@ await db.update(members).set({ status: 'active' }).where(and(eq(members.tenantId
 ```
 
 With Drizzle Kit, export `tenants` and `members` from your schema file instead of calling `pushSchema`. Query them for lists of your
-own, such as the teams of a user. If you have team tables already, implement `TenancyStore` over them. For tests,
-`createMemoryTenancyStore` keeps everything in memory.
+own, such as the teams of a user.
+
+If you have team tables already, implement `TenancyStore` over them:
+
+- Let `createTenant` save the owner as an active member in the same transaction, and refuse an empty `ownerId`.
+- Put a unique index on the slug. Without one, a second team with the same slug can be the answer of `getTenantBySlug`.
+
+For tests, `createMemoryTenancyStore` keeps everything in memory. It takes `ownerRole`, too.
 
 | Import | What it has |
 | --- | --- |
 | `@openprim/tenancy/store-db` | `dbTenants`, teams and members in your Postgres. Needs `npm install drizzle-orm @openprim/db` |
 | `@openprim/tenancy/rbac-flat` | Roles from a map you pass in |
-| `@openprim/tenancy/rbac-triad` | Roles and permissions in your database. Needs `npm install drizzle-orm` |
+| `@openprim/tenancy/rbac-triad` | Roles and permissions in your database. `pushSchema(db)` creates the tables. Needs `npm install drizzle-orm` |
 | `@openprim/tenancy/isolation-rls` | `runInTenant` and `tenantPolicyDDL`, for PostgreSQL row-level security. Needs `npm install drizzle-orm @openprim/db` |
 | `@openprim/tenancy/isolation-fk` | `createFkIsolation`, a query wrapper that adds the tenant filter to the main table of a statement. Needs `npm install drizzle-orm` |
 

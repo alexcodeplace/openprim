@@ -12,6 +12,12 @@ async function getEditor(name = 'Body') {
 }
 
 describe('RichTextEditor', () => {
+  it('names the heading button with the text that people see', async () => {
+    render(<RichTextEditor value="" onChange={vi.fn()} aria-label="Body" />)
+    await getEditor()
+    expect(screen.getByRole('button', { name: 'Heading 2 (H2)' }).textContent).toBe('H2')
+  })
+
   it('renders an editable region with the passed aria-label', async () => {
     render(<RichTextEditor value="" onChange={vi.fn()} aria-label="Article body" />)
     const editor = await getEditor('Article body')

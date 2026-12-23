@@ -26,4 +26,6 @@ export function buildThemeCss(theme: PaletteSet): string {
 }
 ```
 
-The CSS applies to elements with matching `data-theme` and `data-palette` attributes. It follows the system's light or dark setting unless you set `data-mode`. `base.css` is dark, and your theme adds light mode. To recolor the buttons in `@openprim/ui-primitives`, override the numbered shades, like `--openprim-accent-9`.
+The CSS applies to elements with matching `data-theme` and `data-palette` attributes. It follows the system's light or dark setting unless you set `data-mode`. `base.css` is dark, and your theme adds light mode. The buttons, tabs and lists of `@openprim/ui-primitives` take your accent: `themeToCss` mixes the numbered shades, like `--openprim-accent-10` for the hover, from your colors. To choose a shade yourself, set it after this CSS on `:root[data-theme="…"][data-palette="…"]`.
+
+`base.css` also has the spacing, from `--openprim-space-1` (0.25rem) to `--openprim-space-24` (6rem).

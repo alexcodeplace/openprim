@@ -221,7 +221,7 @@ describe('EditorWidget', () => {
       expected: '<p dir="ltr"><em>Text</em></p>',
     },
     {
-      name: 'Heading 2',
+      name: 'Heading 2 (H2)',
       key: 'Enter',
       expected: '<h2 dir="ltr">Text</h2>',
     },
@@ -265,7 +265,9 @@ describe('EditorWidget', () => {
     await editor()
     const bold = screen.getByRole('button', { name: 'Bold' })
     const italic = screen.getByRole('button', { name: 'Italic' })
-    const heading = screen.getByRole('button', { name: 'Heading 2' })
+    const heading = screen.getByRole('button', { name: 'Heading 2 (H2)' })
+    // People who speak to their computer say what they see. B and I are signs, not words.
+    expect(heading).toHaveTextContent('H2')
     const list = screen.getByRole('button', { name: 'Bullet list' })
 
     expect(bold).toHaveAttribute('tabindex', '0')

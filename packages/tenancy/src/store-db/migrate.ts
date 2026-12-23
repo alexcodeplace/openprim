@@ -17,7 +17,7 @@ export async function pushSchema<S extends TenantSchema>(db: Querier<S>): Promis
     user_id text NOT NULL,
     role_key text NOT NULL,
     status text NOT NULL,
-    PRIMARY KEY (tenant_id, user_id)
+    CONSTRAINT tenancy_members_tenant_id_user_id_pk PRIMARY KEY (tenant_id, user_id)
   )`)
   await db.execute(sql`CREATE INDEX IF NOT EXISTS tenancy_members_user_idx ON tenancy_members (user_id)`)
 }

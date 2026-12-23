@@ -6,82 +6,12 @@ import {
   betterAuthSchema,
   createBetterAuthEngine,
   createBetterAuthRuntime,
+  pushSchema,
 } from './engine-better-auth.js'
-
-const CREATE_PLATFORM_ACCOUNTS = sql`
-  CREATE TABLE platform_accounts (
-    id text PRIMARY KEY,
-    email varchar(255) NOT NULL UNIQUE,
-    name varchar(255),
-    "emailVerified" boolean DEFAULT false,
-    avatar_url text,
-    created_at timestamptz,
-    updated_at timestamptz
-  )
-`
-
-const CREATE_BA_SESSION = sql`
-  CREATE TABLE session (
-    id text PRIMARY KEY,
-    token text NOT NULL UNIQUE,
-    "userId" text NOT NULL,
-    "expiresAt" timestamptz NOT NULL,
-    "createdAt" timestamptz NOT NULL,
-    "updatedAt" timestamptz NOT NULL,
-    "ipAddress" text,
-    "userAgent" text
-  )
-`
-
-const CREATE_BA_ACCOUNT = sql`
-  CREATE TABLE account (
-    id text PRIMARY KEY,
-    "userId" text NOT NULL,
-    "accountId" text NOT NULL,
-    "providerId" text NOT NULL,
-    "accessToken" text,
-    "refreshToken" text,
-    "idToken" text,
-    "expiresAt" timestamptz,
-    password text,
-    "createdAt" timestamptz NOT NULL,
-    "updatedAt" timestamptz NOT NULL,
-    "accessTokenExpiresAt" timestamptz,
-    "refreshTokenExpiresAt" timestamptz,
-    scope text
-  )
-`
-
-const CREATE_BA_VERIFICATION = sql`
-  CREATE TABLE verification (
-    id text PRIMARY KEY,
-    identifier text NOT NULL,
-    value text NOT NULL,
-    "expiresAt" timestamptz NOT NULL,
-    "createdAt" timestamptz,
-    "updatedAt" timestamptz
-  )
-`
-
-const CREATE_BA_JWKS = sql`
-  CREATE TABLE jwks (
-    id text PRIMARY KEY,
-    "publicKey" text NOT NULL,
-    "privateKey" text NOT NULL,
-    "createdAt" timestamptz NOT NULL,
-    "expiresAt" timestamptz,
-    alg text,
-    crv text
-  )
-`
 
 async function createDb() {
   const db = createPgliteClient({ schema: betterAuthSchema })
-  await db.execute(CREATE_PLATFORM_ACCOUNTS)
-  await db.execute(CREATE_BA_SESSION)
-  await db.execute(CREATE_BA_ACCOUNT)
-  await db.execute(CREATE_BA_VERIFICATION)
-  await db.execute(CREATE_BA_JWKS)
+  await pushSchema(db)
   return db
 }
 
@@ -229,6 +159,38 @@ describe('createBetterAuthEngine', () => {
     expect((await post('/reset-password', { token, newPassword: 'Recovered1!' })).status).toBe(200)
     await expect(engine.verifySession(before.accessToken)).resolves.toBeNull()
     await expect(engine.signIn({ email: 'reset@example.com', password: 'Recovered1!' })).resolves.toMatchObject({ principal: { userId: before.principal.userId } })
+  })
+
+  it('ends every session of one user, and hands the rest to endTokens, also on a reset and a new password', async () => {
+    const db = await createDb()
+    let token = ''
+    const endTokens = vi.fn(async () => {})
+    const { engine, handler } = createBetterAuthRuntime({
+      db, secret: 'better-auth-test-secret', baseURL: 'http://localhost', endTokens,
+      sendResetPassword: async (input) => { token = input.token },
+    })
+    const post = async (path: string, body: unknown, session = '') => (await handler(new Request(`http://localhost/api/auth${path}`, {
+      method: 'POST', headers: { 'content-type': 'application/json', origin: 'http://localhost', cookie: `platform.session_token=${session}` }, body: JSON.stringify(body),
+    }))).status
+    const signIn = (email: string, password = 'Password1!') => engine.signIn({ email, password })
+    for (const email of ['ann@example.com', 'bob@example.com']) await engine.createUser({ email, password: 'Password1!' })
+    const devices = [await signIn('ann@example.com'), await signIn('ann@example.com')]
+    const bob = await signIn('bob@example.com')
+    const { userId } = devices[0]!.principal
+
+    await engine.endSessions(userId, { keepTokens: true })
+    for (const { accessToken } of devices) expect(await engine.verifySession(accessToken)).toBeNull()
+    expect(endTokens).not.toHaveBeenCalled()
+    await engine.endSessions(userId)
+    expect(endTokens.mock.calls).toEqual([[db, userId]])
+
+    const again = await signIn('ann@example.com')
+    expect(await post('/change-password', { currentPassword: 'Password1!', newPassword: 'Changed1!' }, again.accessToken)).toBe(200)
+    expect(endTokens).toHaveBeenCalledTimes(2)
+    expect(await post('/request-password-reset', { email: 'ann@example.com' })).toBe(200)
+    expect(await post('/reset-password', { token, newPassword: 'Recovered1!' })).toBe(200)
+    expect(endTokens).toHaveBeenCalledTimes(3)
+    expect(await engine.verifySession(bob.accessToken)).toEqual(bob.principal)
   })
 
   it('signOut actually revokes the session; createUser rejects roles instead of silently dropping them', async () => {

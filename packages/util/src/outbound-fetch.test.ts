@@ -1,5 +1,6 @@
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
+import { inspect } from 'node:util'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import {
   isOutboundFetchError, isRedirectResponse, OUTBOUND_MAX_BYTES, OutboundFetchError, outboundFetch, readBoundedBytes, readBoundedText,
@@ -71,6 +72,30 @@ describe('outboundFetch (Node)', () => {
     expect(String((error as Error).message)).not.toContain('socket detail fixture')
     expect((error as Error).cause).toBe(thrown)
     expect(JSON.stringify(error)).not.toContain('socket detail fixture')
+  })
+
+  it.each([
+    ['a line break in a header', 'https://api.example.test/', { headers: { authorization: 'Bearer hidden-fixture\nX' } }],
+    ['a password in the address', 'http://user:hidden-fixture@api.example.test/', {}],
+    ['an address without a scheme', 'api.example.test/v1?key=hidden-fixture', {}],
+  ])('says that a request can not be sent, for good and without quoting it: %s', async (_name, url, init) => {
+    // The runtime's own fetch: it refuses these before it opens a connection.
+    const error = await failure(outboundFetch(url, init))
+    expect(error).toMatchObject({ code: 'invalid_request', retryable: false, message: 'outbound request is invalid' })
+    expect((error as Error).cause).toBeUndefined()
+    expect(inspect(error)).not.toContain('hidden-fixture')
+    expect(isOutboundFetchError(error)).toBe(true)
+  })
+
+  it('a Request whose body was sent before the network failed is a network error', async () => {
+    const request = new Request('https://api.example.test/', { method: 'POST', body: 'sent' })
+    const error = await failure(outboundFetch(request, {}, { fetch: async (input) => { await (input as Request).text(); throw new TypeError('socket fixture') } }))
+    expect(error).toMatchObject({ code: 'network', retryable: true })
+  })
+
+  it('leaves the judgment to the transport: what it sends is not refused beforehand', async () => {
+    const response = await outboundFetch('/relative', {}, { fetch: async () => new Response('fine') })
+    expect(await response.text()).toBe('fine')
   })
 
   it('maps the deadline to a retryable deadline error', async () => {
@@ -190,6 +215,14 @@ describe('deadlines over a real HTTP server (Node): the request deadline ends at
   it('the body read\'s own deadline cancels a late body with a deadline error', async () => {
     const response = await outboundFetch(origin + '/late', {}, { timeoutMs: 5_000 })
     expect(await failure(readBoundedText(response, { timeoutMs: 50 }))).toMatchObject({ code: 'deadline', retryable: true })
+  })
+
+  it.each([undefined, 5_000])('one signal for the request and the read cancels a late body, with a read deadline of %s', async (timeoutMs) => {
+    const controller = new AbortController()
+    const response = await outboundFetch(origin + '/late', {}, { signal: controller.signal })
+    const reading = failure(readBoundedBytes(response, { signal: controller.signal, ...(timeoutMs ? { timeoutMs } : {}) }))
+    setTimeout(() => controller.abort(), 50)
+    expect(await reading).toMatchObject({ name: 'OutboundFetchError', code: 'canceled', retryable: false })
   })
 
   it('a body read deadline longer than the late body reads it all', { timeout: 10_000 }, async () => {
