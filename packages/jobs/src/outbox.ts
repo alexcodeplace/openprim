@@ -40,12 +40,18 @@ export async function insertOutboxRow<S extends OutboxSchema>(
   return row
 }
 
-/** Post-commit, fire-and-forget — never throws. Sends `{ outboxId }` only. */
+/**
+ * Post-commit, fire-and-forget — never throws. Sends `{ outboxId }` only. A send that fails is logged, and the row stays
+ * unprocessed until your own code reads the table.
+ */
 export function enqueueOutbox(
   queue: QueueBinding<{ outboxId: string }>,
   outboxId: string,
 ): void {
-  void queue.send({ outboxId }).catch(() => {})
+  // An async function, so that a `send` that throws at once is caught here too.
+  void (async () => queue.send({ outboxId }))().catch((err: unknown) => {
+    console.error(`the outbox row ${outboxId} did not reach the queue: ${err instanceof Error ? err.name : typeof err}`)
+  })
 }
 
 /**
