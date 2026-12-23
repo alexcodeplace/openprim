@@ -48,8 +48,8 @@ export function FieldBlockDefinitionEditor({value,onChange,availableGroupKeys=[]
         <label>Template lock<select aria-label="Block template lock" value={value.templateLock===false?'false':value.templateLock??'false'} onChange={(event)=>update({templateLock:event.currentTarget.value==='false'?false:event.currentTarget.value as Exclude<FieldBlockDefinition['templateLock'],false|undefined>})}><option value="false">unlocked</option><option value="insert">insert</option><option value="all">all</option><option value="contentOnly">contentOnly</option></select></label>
         <label className="fields-block-definition__wide">Description<textarea aria-label="Block description" value={value.description??''} onChange={(event)=>update({description:event.currentTarget.value||undefined})}/></label>
         <label className="fields-block-definition__wide">Keywords<input aria-label="Block keywords" value={(value.keywords??[]).join(', ')} onChange={(event)=>update({keywords:uniqueList(event.currentTarget.value)})}/></label>
-        <label className="fields-block-definition__wide">Parent blocks<input aria-label="Block parents" value={(value.parent??[]).join(', ')} onChange={(event)=>update({parent:uniqueList(event.currentTarget.value)})}/></label>
-        <label className="fields-block-definition__wide">Ancestor blocks<input aria-label="Block ancestors" value={(value.ancestor??[]).join(', ')} onChange={(event)=>update({ancestor:uniqueList(event.currentTarget.value)})}/></label>
+        <label className="fields-block-definition__wide">Parent blocks<input value={(value.parent??[]).join(', ')} onChange={(event)=>update({parent:uniqueList(event.currentTarget.value)})}/></label>
+        <label className="fields-block-definition__wide">Ancestor blocks<input value={(value.ancestor??[]).join(', ')} onChange={(event)=>update({ancestor:uniqueList(event.currentTarget.value)})}/></label>
       </div>
       <fieldset><legend>Field groups</legend><div className="fields-block-definition__checks">{availableGroupKeys.map((key)=><label key={key}><input type="checkbox" checked={value.fieldGroupKeys.includes(key)} onChange={(event)=>update({fieldGroupKeys:event.currentTarget.checked?[...value.fieldGroupKeys,key]:value.fieldGroupKeys.filter((candidate)=>candidate!==key)})}/>{key}</label>)}</div></fieldset>
       <fieldset><legend>Alignment</legend><div className="fields-block-definition__checks">{ALIGNMENTS.map((align)=><label key={align}><input type="checkbox" checked={(value.align??[]).includes(align)} onChange={(event)=>update({align:event.currentTarget.checked?[...(value.align??[]),align]:(value.align??[]).filter((candidate)=>candidate!==align)})}/>{align}</label>)}</div></fieldset>
@@ -102,8 +102,8 @@ function BlockNodeList({nodes,onChange,blocks,groups,errors,disabled,readOnly,ad
     {nodes.map((node,index)=><article key={node.id} className="fields-block-document__node" aria-label={`Block ${index+1}`}>
       {node.kind==='reusable'?<div className="fields-block-document__grid"><strong>Reusable block</strong><label>Reusable ID<input aria-label={`Block ${index+1} reusable id`} disabled={locked} value={node.reusableId} onChange={(event)=>replace(index,{...node,reusableId:event.currentTarget.value})}/></label></div>:<InlineNodeEditor node={node} onChange={(next)=>replace(index,next)} blocks={blocks} groups={groups} errors={errors} disabled={disabled} readOnly={readOnly} adapters={adapters} path={[...path,node.id]} announce={announce}/>}
       <div className="fields-block-document__actions">
-        <button type="button" aria-label={`Move block ${index+1} up`} aria-disabled={index===0||locked} disabled={locked} onClick={()=>{if(index>0)move(index,-1)}}>Move up</button>
-        <button type="button" aria-label={`Move block ${index+1} down`} aria-disabled={index===nodes.length-1||locked} disabled={locked} onClick={()=>{if(index<nodes.length-1)move(index,1)}}>Move down</button>
+        <button type="button" aria-label={`Move up: block ${index+1}`} aria-disabled={index===0||locked} disabled={locked} onClick={()=>{if(index>0)move(index,-1)}}>Move up</button>
+        <button type="button" aria-label={`Move down: block ${index+1}`} aria-disabled={index===nodes.length-1||locked} disabled={locked} onClick={()=>{if(index<nodes.length-1)move(index,1)}}>Move down</button>
         <button type="button" aria-label={`Remove block ${index+1}`} disabled={locked} onClick={()=>{onChange(nodes.filter((_,candidateIndex)=>candidateIndex!==index));announce('Block removed')}}>Remove</button>
       </div>
     </article>)}
@@ -170,7 +170,7 @@ function InlineNodeEditor({node,onChange,blocks,groups,errors,disabled,readOnly,
 
   return <div className="fields-block-document__inline">
     <div className="fields-block-document__grid">
-      <label>Block type<select aria-label={`Block ${node.id} type`} disabled={locked || pinnedReadOnly}
+      <label>Block type<select aria-label={`Block type: ${node.id}`} disabled={locked || pinnedReadOnly}
         value={node.type} onChange={(event) => changeType(event.currentTarget.value)}>
         <option value={node.type}>{definition?.title ?? node.type}</option>
         {choices.map((candidate) => <option key={candidate.block.key} value={candidate.block.key}

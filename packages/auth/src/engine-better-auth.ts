@@ -13,6 +13,7 @@ export type {
   BetterAuthEngineConfig, BetterAuthRuntime, BetterAuthGithubProviderConfig,
   BetterAuthResetPasswordInput, BetterAuthVerificationEmailInput,
 } from './engine-better-auth.internal.js'
+export { pushSchema } from './engine-better-auth/migrate.js'
 export { betterAuth } from 'better-auth'
 
 export function createBetterAuthRuntime<S extends typeof betterAuthSchema>(

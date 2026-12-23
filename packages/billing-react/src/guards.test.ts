@@ -45,8 +45,15 @@ describe('assertClientSecretShape', () => {
     expect(() => assertClientSecretShape('pi_3ABC_secret_XYZ')).not.toThrow()
   })
 
-  it('accepts a SetupIntent client secret', () => {
-    expect(() => assertClientSecretShape('seti_1ABC_secret_XYZ')).not.toThrow()
+  it('refuses the secret of a saved card, because this form only takes payments', () => {
+    let thrown: unknown
+    try {
+      assertClientSecretShape('seti_1ABC_secret_XYZ')
+    } catch (e) {
+      thrown = e
+    }
+    expect(isPaymentProviderError(thrown)).toBe(true)
+    expect((thrown as Error).message).toMatch(/SetupIntent.*confirmSetup/)
   })
 
   it('rejects a malformed secret with PaymentProviderError', () => {

@@ -12,6 +12,12 @@ describe('createMemoryStorage specifics', () => {
     expect(url.url.startsWith('memory://')).toBe(true)
   })
 
+  it('names the limits of an upload URL in it', async () => {
+    const s = createMemoryStorage()
+    expect((await s.presignPut('media/x', { expiresIn: 30, contentLength: 0, createOnly: true })).url).toBe('memory://media/x?expires=30&size=0&create-only=1')
+    expect((await s.presignPut('media/x', { expiresIn: 30 })).url).toBe('memory://media/x?expires=30')
+  })
+
   it('accepts a Blob body and reads it back', async () => {
     const s = createMemoryStorage()
     await s.put('media/blob', new Blob([new Uint8Array([9, 9])]))

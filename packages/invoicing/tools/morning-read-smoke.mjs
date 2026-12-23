@@ -23,21 +23,25 @@ export async function verifyOriginalMorningDocumentRecovery(db) {
     if (path === baseUrl + '/documents') {
       assert.equal(method, 'POST')
       const data = JSON.parse(init.body)
-      assert.equal(data.description, data.remarks)
+      assert.equal(data.description, undefined)
       assert.equal(data.type, 320); assert.equal(data.currency, 'EUR'); assert.equal(data.lang, 'en')
       assert.equal(data.income[0].price, 24); assert.equal(data.payment[0].price, 24)
       assert.ok(!external.has(data.remarks), 'Original document must never be issued a second time')
       const id = crypto.randomUUID(), item = { id, type: data.type, currency: data.currency, amount: '24.00',
-        remarks: data.remarks, description: data.description, number: 4201, url: { en: 'https://documents.fixture.example/' + id } }
+        remarks: data.remarks, number: 4201, url: { en: 'https://documents.fixture.example/' + id } }
       external.set(data.remarks, item)
       if (loseReply) { loseReply = false; throw new Error('Offline source committed but reply was lost') }
       return response(item)
     }
     if (path === baseUrl + '/documents/search') {
       assert.equal(method, 'POST')
-      const query = JSON.parse(init.body), value = external.get(query.description)
-      assert.deepEqual(query, { page: 1, pageSize: 50, description: value.remarks, type: [320] })
-      return response({ page: 1, pageSize: 50, total: 1, pages: 1, from: 1, to: 1, items: [value] })
+      const query = JSON.parse(init.body)
+      assert.deepEqual(query.type, [320])
+      // Morning can't search for remarks: the search for the key finds nothing, the one for the days does.
+      if (query.description !== undefined) return response({ page: 1, pageSize: 50, total: 0, pages: 0, from: 0, to: 0, items: [] })
+      const today = new Date().toISOString().slice(0, 10)
+      assert.ok(query.fromDate < today && query.toDate >= today)
+      return response({ page: 1, pageSize: 50, total: 1, pages: 1, from: 1, to: 1, items: [...external.values()] })
     }
     assert.equal(method, 'GET')
     const id = path.slice((baseUrl + '/documents/').length), item = [...external.values()].find(value => value.id === id)
@@ -63,7 +67,8 @@ export async function verifyOriginalMorningDocumentRecovery(db) {
   const original = [...external.values()][0]
   assert.deepEqual(recovered.result, { documentId: original.id, documentNumber: '4201', documentUrl: original.url.en })
   assert.deepEqual(requests.slice(beforeRead).map(value => [value.method, value.path]), [
-    ['POST', baseUrl + '/account/token'], ['POST', baseUrl + '/documents/search'], ['GET', baseUrl + '/documents/' + original.id],
+    ['POST', baseUrl + '/account/token'], ['POST', baseUrl + '/documents/search'], ['POST', baseUrl + '/documents/search'],
+    ['GET', baseUrl + '/documents/' + original.id],
   ])
   const calls = requests.length
   assert.deepEqual(await reconcilePreparedInvoiceDocument(db, owner, runtime, prepared.id), recovered)

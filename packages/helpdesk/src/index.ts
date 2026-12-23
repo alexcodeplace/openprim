@@ -4,6 +4,7 @@
 export { addAttachment, listAttachments } from './attachments.js'
 export type { SupportCase } from './case.js'
 export { postMessage, listMessages } from './messages.js'
+export { pushSchema } from './migrate.js'
 export {
   helpdeskSchema,
   slaPolicies,

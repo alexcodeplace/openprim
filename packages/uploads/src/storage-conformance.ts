@@ -87,6 +87,20 @@ export function runStorageConformance(name: string, makeAdapter: () => StorageAd
       await expect(s.presignPut('media/ok', { expiresIn: 0 })).rejects.toBeInstanceOf(RangeError)
     })
 
+    it('presignPut takes the size of the file, and only as a whole number of bytes', async () => {
+      const s = makeAdapter()
+      expect((await s.presignPut('media/ok', { expiresIn: 60, contentLength: 1024 })).method).toBe('PUT')
+      for (const contentLength of [-1, 1.5, NaN, Infinity]) {
+        await expect(s.presignPut('media/ok', { expiresIn: 60, contentLength })).rejects.toBeInstanceOf(RangeError)
+      }
+    })
+
+    it('presignPut hands the client the header that keeps createOnly', async () => {
+      const s = makeAdapter()
+      expect((await s.presignPut('media/ok', { expiresIn: 60, createOnly: true })).headers).toMatchObject({ 'if-none-match': '*' })
+      expect((await s.presignPut('media/ok', { expiresIn: 60 })).headers).not.toHaveProperty('if-none-match')
+    })
+
     it('presignPut returns a bounded PUT capability for an exact key', async () => {
       const s = makeAdapter()
       const url = await s.presignPut('media/ok.bin', { expiresIn: 120, contentType: 'image/png' })

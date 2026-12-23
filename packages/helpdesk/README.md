@@ -9,10 +9,11 @@ npm install @openprim/helpdesk @openprim/db drizzle-orm @electric-sql/pglite
 ```
 
 ```ts
-import { appendTransition, computeDue, helpdeskSchema, isValidTransition, postMessage } from '@openprim/helpdesk'
+import { appendTransition, computeDue, helpdeskSchema, isValidTransition, postMessage, pushSchema } from '@openprim/helpdesk'
 import { createPgliteClient } from '@openprim/db/postgres/pglite'
 
 const db = createPgliteClient({ schema: helpdeskSchema })
+await pushSchema(db) // creates the tables, once
 const ticket = { parentType: 'ticket', parentId: 'ticket-42' } // a record in your own table
 
 await postMessage(db, ticket, { authorType: 'customer', body: 'The invoice is missing.' })
@@ -25,6 +26,6 @@ if (isValidTransition(flow, 'open', 'waiting')) {
 const dueAt = computeDue({ scopeKey: 'default', target: 'first-reply', dueMinutes: 240 }, new Date())
 ```
 
-Create the tables from `helpdeskSchema` with your migration tool. The example runs on PGlite, a Postgres that lives inside your process. In production, use another client from `@openprim/db`.
+With Drizzle Kit, export the tables from your schema file instead of calling `pushSchema`. The example runs on PGlite, a Postgres that lives inside your process. In production, use another client from `@openprim/db`.
 
 Keep the ticket in your own table, and update its status there when you call `appendTransition`. Check who's asking before you call any of these functions.

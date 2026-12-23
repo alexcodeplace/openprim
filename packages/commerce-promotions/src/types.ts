@@ -29,6 +29,8 @@ export interface Promo {
   eligibility: PromoEligibility
   funder: PromoFunder
   maxUses?: number
+  /** How often it was used when it was read with `getPromoByCode`, for a promotion with `maxUses`. */
+  uses?: number
   perUserCap?: number
   startsAt?: Date
   endsAt?: Date
@@ -48,7 +50,9 @@ export interface PromoContext {
   isFirstPurchase?: boolean
   isMember?: boolean
   isAllowlisted?: boolean
+  /** Without it, `validatePromo` takes `uses` of the promotion. */
   globalUses?: number
+  /** Needed for `perUserCap`. Without it, only `recordRedemption` notices that the buyer has used the promotion often enough. */
   userRedemptionCount?: number
 }
 

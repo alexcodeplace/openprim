@@ -127,11 +127,8 @@ export function validatePromo(promo: Promo, ctx: PromoContext): PromoValidation 
     return { ok: false, reason: 'not_on_allowlist' }
   }
 
-  if (
-    promo.maxUses !== undefined &&
-    ctx.globalUses !== undefined &&
-    ctx.globalUses >= promo.maxUses
-  ) {
+  const uses = ctx.globalUses ?? promo.uses
+  if (promo.maxUses !== undefined && uses !== undefined && uses >= promo.maxUses) {
     return { ok: false, reason: 'quota_exhausted' }
   }
 

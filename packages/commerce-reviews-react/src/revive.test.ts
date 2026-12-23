@@ -18,6 +18,11 @@ describe('reviveReview', () => {
     expect(() => reviveReview(wire())).not.toThrow()
     expect(reviveReview(wire({ userId: 'u9' })).userId).toBe('u9')
   })
+  it('keeps the purchase that the review belongs to, when the server sends it', () => {
+    expect(reviveReview(wire({ purchaseId: 'order-7' })).purchaseId).toBe('order-7')
+    expect(reviveReview(wire())).not.toHaveProperty('purchaseId')
+    expect(() => reviveReview(wire({ purchaseId: 7 }))).toThrow(/purchaseId must be a string if present/)
+  })
   it('rejects bad rating', () => {
     try { reviveReview(wire({ rating: 7 })); throw new Error('no throw') }
     catch (e) { expect(isReviewWireError(e)).toBe(true) }
