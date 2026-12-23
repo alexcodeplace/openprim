@@ -1,6 +1,7 @@
 import type { CleanSubmission, FieldDef, FieldError, FormDef, Result, SubmissionValue } from './types.js'
 
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+/** Finds the first dot in one pass, so that a very long address is checked as fast as any other text. */
+const EMAIL_RE = /^[^\s@]+@[^\s@][^\s@.]*\.[^\s@]+$/
 const TEL_RE = /^[+()\-\s\d]{3,}$/
 
 /**
@@ -51,6 +52,12 @@ function readField(
   return { present: true, value: rec[name] }
 }
 
+/** False for a file and for any other object: a field keeps text, a number, yes or no, or a list of these. */
+export function isFieldValue(value: unknown): boolean {
+  if (Array.isArray(value)) return value.every((item) => typeof item !== 'object' || item === null)
+  return typeof value !== 'object' || value === null || value instanceof Date
+}
+
 type Coerced = { value: SubmissionValue } | { error: FieldError['code']; message: string }
 
 function checkPattern(f: FieldDef, s: string): { error: 'pattern'; message: string } | null {
@@ -76,7 +83,7 @@ function checkLength(f: FieldDef, s: string): { error: 'min' | 'max'; message: s
 function coerceField(f: FieldDef, value: unknown): Coerced {
   switch (f.type) {
     case 'number': {
-      const n = typeof value === 'number' ? value : Number(String(value).trim())
+      const n = typeof value === 'number' ? value : Number(String(value).trim() || NaN)
       if (!Number.isFinite(n)) return { error: 'type', message: `${f.name} must be a number` }
       if (f.min !== undefined && n < f.min) return { error: 'min', message: `${f.name} must be >= ${f.min}` }
       if (f.max !== undefined && n > f.max) return { error: 'max', message: `${f.name} must be <= ${f.max}` }
@@ -174,7 +181,8 @@ export function validateSubmission(
       value === undefined ||
       value === null ||
       value === '' ||
-      (Array.isArray(value) && value.length === 0)
+      (Array.isArray(value) && value.length === 0) ||
+      (value instanceof Blob && value.size === 0) // a file input that nobody used
 
     if (isEmpty) {
       if (f.required) {
@@ -183,6 +191,11 @@ export function validateSubmission(
         clean[f.name] = f.default as SubmissionValue
       }
       // optional + absent => omitted from the clean record
+      continue
+    }
+
+    if (!isFieldValue(value)) {
+      errors.push({ field: f.name, code: 'type', message: `${f.name} must not be a file or an object` })
       continue
     }
 

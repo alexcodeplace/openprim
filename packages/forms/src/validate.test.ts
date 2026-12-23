@@ -55,6 +55,32 @@ describe('validateSubmission', () => {
     if (!r.ok) expect(r.error.some((e) => e.field === 'age' && e.code === 'type')).toBe(true)
   })
 
+  it('refuses files and objects in every field that keeps a value', () => {
+    const types = ['text', 'email', 'url', 'tel', 'number', 'select', 'date', 'hidden', 'multiselect'] as const
+    const all: FormDef = { id: 'all', fields: types.map((type) => ({ name: type, type, label: type, options: [{ value: 'a', label: 'A' }] })) }
+    const odd = { toString: 1, valueOf: 1 }
+    for (const value of [odd, [odd], [['a']], new File(['x'], 'cv.pdf')]) {
+      const r = validateSubmission(all, Object.fromEntries(types.map((type) => [type, value])))
+      expect(r.ok ? [] : r.error.map((e) => [e.field, e.code])).toEqual(types.map((type) => [type, 'type']))
+    }
+    const unused = new FormData()
+    unused.append('text', new File([], ''))
+    expect(validateSubmission(all, unused)).toEqual({ ok: true, value: {} })
+  })
+
+  it('does not take spaces for the number zero', () => {
+    expect(validateSubmission(form, { email: 'a@b.co', age: '  ' })).toMatchObject({ ok: false, error: [{ field: 'age', code: 'type' }] })
+  })
+
+  it('checks a very long address quickly', () => {
+    const mail = (email: string) => validateSubmission(form, { email })
+    for (const email of ['a@b.co', 'a.b@c.d.e', 'a@b..c']) expect(mail(email).ok).toBe(true)
+    for (const email of ['a@b', 'a@.b', 'a@b.', 'a@b@c.d', 'a b@c.d']) expect(mail(email).ok).toBe(false)
+    const started = performance.now()
+    expect(mail(`a@${'.'.repeat(99_990)}@`).ok).toBe(false)
+    expect(performance.now() - started).toBeLessThan(1000)
+  })
+
   it('enforces number min/max', () => {
     const r = validateSubmission(form, { email: 'a@b.co', age: '5' })
     expect(r.ok).toBe(false)
