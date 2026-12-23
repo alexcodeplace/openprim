@@ -1,6 +1,6 @@
 {
   "name": "@openprim/commerce-checkout-react",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "publishConfig": {
     "access": "public",
     "registry": "https://registry.npmjs.org/"

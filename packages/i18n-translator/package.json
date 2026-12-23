@@ -1,6 +1,6 @@
 {
   "name": "@openprim/i18n-translator",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "publishConfig": {
     "access": "public",
     "registry": "https://registry.npmjs.org/"
