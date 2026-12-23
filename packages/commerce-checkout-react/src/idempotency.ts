@@ -3,6 +3,10 @@ export type CheckoutRecord = {
   orderId?: string
   clientSecret?: string
   mintCartVersion?: string | number
+  /** The buyer paid for `orderId`, so the form stays away until the server knows how it ended. */
+  submitted?: boolean
+  /** A payment for `orderId` was sent, and nobody knows yet how it went: the page was left, or the connection dropped. */
+  unclear?: boolean
 }
 
 const keyFor = (cartId: string): string => `checkout:${cartId}`
@@ -29,6 +33,8 @@ export function loadRecord(cartId: string): CheckoutRecord | null {
         typeof r.mintCartVersion === 'string' || typeof r.mintCartVersion === 'number'
           ? r.mintCartVersion
           : undefined,
+      submitted: r.submitted === true || undefined,
+      unclear: r.unclear === true || undefined,
     }
   } catch {
     return null
@@ -43,6 +49,12 @@ export function persistRecord(cartId: string, record: CheckoutRecord): void {
     // sessionStorage unavailable (SSR / disabled) — degrade to in-memory-only; the key
     // still mints, it just won't survive a redirect. Never throw on a storage write.
   }
+}
+
+/** Keep in mind what is known about the payment, also after a reload. */
+export function markPayment(cartId: string, orderId: string, mark: Pick<CheckoutRecord, 'submitted' | 'unclear'>): void {
+  const record = loadRecord(cartId)
+  if (record?.orderId === orderId) persistRecord(cartId, { ...record, unclear: undefined, ...mark })
 }
 
 /** Drop the record — terminal-success, reset(), or cart-content invalidation. */

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ContentEntry, ListQuery } from '@openprim/content'
 import type { ContentClient } from './client.js'
+import { withDates } from './dates.js'
 import { stableSerializeQuery } from './stableSerialize.js'
 
 export function useContentList(client: ContentClient, query?: ListQuery) {
@@ -28,7 +29,7 @@ export function useContentList(client: ContentClient, query?: ListQuery) {
       .list(queryRef.current)
       .then((rows) => {
         if (!cancelled) {
-          setEntries(rows)
+          setEntries(rows.map(withDates))
           setLoading(false)
         }
       })

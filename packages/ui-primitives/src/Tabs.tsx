@@ -24,7 +24,7 @@ export const TabsTrigger = React.forwardRef<
   <RTabs.Trigger
     ref={ref}
     className={cn(
-      'inline-flex min-h-[var(--openprim-touch-min)] items-center gap-2 rounded-md px-3 text-[var(--openprim-accent-11)] data-[state=inactive]:bg-[var(--openprim-accent-3)] data-[state=inactive]:hover:bg-[var(--openprim-accent-4)] data-[state=inactive]:active:bg-[var(--openprim-accent-5)] data-[state=active]:bg-[var(--openprim-accent-9)] data-[state=active]:text-[var(--openprim-accent-contrast)] focus-visible:outline-[var(--openprim-focus-ring-width)] focus-visible:outline-[var(--openprim-focus-ring-color)] focus-visible:outline-offset-[var(--openprim-focus-ring-offset)] disabled:cursor-not-allowed disabled:opacity-[var(--openprim-opacity-disabled)]',
+      'inline-flex min-h-[var(--openprim-touch-min)] items-center gap-2 rounded-md px-3 text-[var(--openprim-accent-11)] data-[state=inactive]:bg-[var(--openprim-accent-3)] data-[state=inactive]:hover:bg-[var(--openprim-accent-4)] data-[state=inactive]:active:bg-[var(--openprim-accent-5)] data-[state=active]:bg-[var(--openprim-accent-9)] data-[state=active]:text-[var(--openprim-accent-contrast)] focus-visible:outline-[length:var(--openprim-focus-ring-width)] focus-visible:outline-[color:var(--openprim-focus-ring-color)] focus-visible:outline-offset-[var(--openprim-focus-ring-offset)] disabled:cursor-not-allowed disabled:opacity-[var(--openprim-opacity-disabled)]',
       className,
     )}
     {...props}
@@ -38,7 +38,7 @@ export const TabsContent = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <RTabs.Content
     ref={ref}
-    className={cn('focus-visible:outline-[var(--openprim-focus-ring-width)] focus-visible:outline-[var(--openprim-focus-ring-color)] focus-visible:outline-offset-[var(--openprim-focus-ring-offset)]', className)}
+    className={cn('focus-visible:outline-[length:var(--openprim-focus-ring-width)] focus-visible:outline-[color:var(--openprim-focus-ring-color)] focus-visible:outline-offset-[var(--openprim-focus-ring-offset)]', className)}
     {...props}
   />
 ))

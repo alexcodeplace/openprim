@@ -1,5 +1,5 @@
-import { and, eq, isNull } from 'drizzle-orm'
-import type { Querier, TransactionalDatabase } from '@openprim/db'
+import { and, eq, inArray, isNull } from 'drizzle-orm'
+import type { PostgresTransaction, Querier, TransactionalDatabase } from '@openprim/db'
 import { generateOpaqueToken, hashToken, verifyToken } from '@openprim/util/tokens'
 import {
   InvalidOAuthClientNameError,
@@ -387,6 +387,22 @@ export async function exchangeToken<S extends Record<string, unknown>>(
   return issued ?? refuseUsedCode()
 }
 
+/**
+ * Ends every token of this subject, and every code that has not been redeemed yet. Returns the number of tokens. The database needs
+ * the isolation level read committed, which is the normal one.
+ */
+export async function revokeTokensForSubject<S extends Record<string, unknown>>(
+  db: TransactionalDatabase<S> | PostgresTransaction<S>,
+  subjectId: string,
+): Promise<number> {
+  return db.transaction(async (tx) => {
+    // The codes first: it waits for one that is being redeemed, and the next statement then sees the token that this gave.
+    await tx.update(oauthCodes).set({ usedAt: new Date() }).where(and(eq(oauthCodes.subjectId, subjectId), isNull(oauthCodes.usedAt)))
+    const codes = tx.select({ id: oauthCodes.id }).from(oauthCodes).where(eq(oauthCodes.subjectId, subjectId))
+    return (await tx.delete(oauthTokens).where(inArray(oauthTokens.codeId, codes)).returning({ id: oauthTokens.id })).length
+  }, { isolationLevel: 'read committed' })
+}
+
 export {
   oauthClients,
   oauthCodes,
@@ -395,6 +411,7 @@ export {
   oauthProviderSchema,
   oauthTokens,
 }
+export { pushSchema } from './migrate.js'
 export type { OAuthProviderSchema } from './schema.js'
 export type { OAuthProviderError } from './errors.js'
 export {

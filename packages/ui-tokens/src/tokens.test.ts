@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import {
+  TOKEN_SPACES,
   TOKEN_SHADOWS,
   TOKEN_MOTION_DURATIONS,
   TOKEN_MOTION_EASES,
@@ -19,6 +20,12 @@ const base = readFileSync(new URL('./base.css', import.meta.url), 'utf8')
 const css = readFileSync(new URL('./theme.css', import.meta.url), 'utf8')
 
 describe('ui-tokens non-color scales', () => {
+  it('defines the space tokens that the layout components use', () => {
+    for (const step of TOKEN_SPACES) {
+      expect(base).toContain(`--openprim-space-${step}: ${step === 0 ? '0px' : `${step / 4}rem`};`)
+    }
+  })
+
   it('defines shadow tokens in base.css', () => {
     for (const scale of TOKEN_SHADOWS) {
       expect(base).toContain(`--openprim-shadow-${scale}:`)

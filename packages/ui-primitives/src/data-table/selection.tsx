@@ -120,7 +120,7 @@ export function SelectionCheckbox({ label, checked, disabled, onCheckedChange }:
         checked={checked === true}
         aria-checked={mixed ? 'mixed' : undefined}
         disabled={disabled}
-        className="size-4 accent-[var(--openprim-accent-9)] focus-visible:outline-[var(--openprim-focus-ring-width)] focus-visible:outline-[var(--openprim-focus-ring-color)] focus-visible:outline-offset-[var(--openprim-focus-ring-offset)]"
+        className="size-4 accent-[var(--openprim-accent-9)] focus-visible:outline-[length:var(--openprim-focus-ring-width)] focus-visible:outline-[color:var(--openprim-focus-ring-color)] focus-visible:outline-offset-[var(--openprim-focus-ring-offset)]"
         onChange={(event) => {
           const next = event.currentTarget.checked
           event.currentTarget.indeterminate = mixed

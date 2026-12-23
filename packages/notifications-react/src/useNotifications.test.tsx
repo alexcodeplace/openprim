@@ -1,3 +1,4 @@
+import { StrictMode } from 'react'
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest'
 import { renderHook, act, waitFor } from '@testing-library/react'
 import { useNotifications } from './useNotifications.js'
@@ -77,6 +78,26 @@ describe('useNotifications', () => {
     expect(result.current.error).not.toBeNull()
     // rolled back — unread restored, item not stuck-read
     expect(result.current.unread).toBe(2)
+  })
+
+  it('counts a notification once in StrictMode', async () => {
+    const client = fakeClient()
+    const { result } = renderHook(() => useNotifications(client), { wrapper: StrictMode })
+    await waitFor(() => expect(result.current.unread).toBe(2))
+    await act(async () => { await result.current.markRead(['a']) })
+    expect(result.current.unread).toBe(1)
+  })
+
+  it('markRead reaches the other hooks with the same client, and only those', async () => {
+    const client = fakeClient({ unreadCount: vi.fn(async () => 1).mockResolvedValueOnce(2).mockResolvedValueOnce(2) })
+    const other = fakeClient()
+    const [one, two, elsewhere] = [client, client, other].map((which) => renderHook(() => useNotifications(which)).result)
+    await waitFor(() => { for (const { current } of [one!, two!, elsewhere!]) expect(current.unread).toBe(2) })
+    await act(async () => { await one!.current.markRead(['a']) })
+    expect(two!.current.unread).toBe(1)
+    expect(two!.current.items.map((item) => Boolean(item.readAt))).toEqual([true, false])
+    expect(elsewhere!.current.unread).toBe(2)
+    expect(other.unreadCount).toHaveBeenCalledTimes(1)
   })
 
   it('markRead all zeroes unread optimistically on success', async () => {

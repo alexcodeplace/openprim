@@ -1,9 +1,11 @@
 import { MailValidationError, type MailMessage } from './index.js'
+import { quoted } from './names.js'
 import { pairs } from './pairs.js'
 
+/** Postmark reads a list from one text, so a name with punctuation has to be in quotes: https://postmarkapp.com/developer/user-guide/send-email-with-api */
 function toList(value: string | string[]): string {
   const list = Array.isArray(value) ? value : [value]
-  return list.join(',')
+  return list.map(quoted).join(',')
 }
 
 /** Postmark's metadata, which comes back in its webhooks. Its limits: https://postmarkapp.com/support/article/1125-custom-metadata-faq */
@@ -18,14 +20,14 @@ function metadataFromTags(tags: Record<string, string> | undefined): Record<stri
 export function toPostmarkMessage(msg: MailMessage) {
   const metadata = metadataFromTags(msg.tags)
   return {
-    From: msg.from,
-    To: toList(msg.to),
+    From: quoted(msg.from),
+    To: toList(msg.to ?? []), // without a recipient Postmark says so
     Cc: msg.cc ? toList(msg.cc) : undefined,
     Bcc: msg.bcc ? toList(msg.bcc) : undefined,
     Subject: msg.subject,
     HtmlBody: msg.html,
     TextBody: msg.text,
-    ReplyTo: msg.replyTo,
+    ReplyTo: msg.replyTo && quoted(msg.replyTo),
     Headers: msg.headers
       ? pairs(msg.headers).map(([Name, Value]) => ({ Name, Value }))
       : undefined,

@@ -198,7 +198,7 @@ function GroupEditorSection({
               ) : null}
               <button
                 type="button"
-                aria-label={`Move ${field.label} up`}
+                aria-label={`Move up: ${field.label}`}
                 aria-disabled={index === 0}
                 onClick={() => moveField(index, -1)}
               >
@@ -206,13 +206,13 @@ function GroupEditorSection({
               </button>
               <button
                 type="button"
-                aria-label={`Move ${field.label} down`}
+                aria-label={`Move down: ${field.label}`}
                 aria-disabled={index === draft.fields.length - 1}
                 onClick={() => moveField(index, 1)}
               >
                 Move down
               </button>
-              <button type="button" aria-label={`Remove ${field.label}`} onClick={() => removeField(index)}>
+              <button type="button" aria-label={`Remove field: ${field.label}`} onClick={() => removeField(index)}>
                 Remove field
               </button>
             </li>

@@ -1,41 +1,50 @@
 import { PGlite } from '@electric-sql/pglite'
+import { startD1 } from '@tooling/vitest-config/d1'
 import { eq } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/pglite'
-import type { TransactionalDatabase } from '@openprim/db'
-import { withTransactionIdentity } from '@openprim/db'
+import { afterAll, beforeAll, describe } from 'vitest'
+import type { Querier } from '@openprim/db'
+import { createD1Client, type PortableQuerier } from '@openprim/db/sqlite/d1'
+import { pushSchema } from './migrate.js'
 import { auditLog, auditSchema } from './schema.js'
 import type { AuditEvent } from './types.js'
 
 export type TestSchema = typeof auditSchema
 
-export async function createTestDb(): Promise<TransactionalDatabase<TestSchema>> {
+export type TestDb = Querier<TestSchema>
+interface Opened { db: TestDb; stop(): Promise<void> }
+
+async function open(db: PortableQuerier<TestSchema>, stop: () => Promise<void>): Promise<Opened> {
+  await pushSchema(db)
+  await pushSchema(db) // can run again
+  return { db: db as TestDb, stop }
+}
+
+async function postgres(): Promise<Opened> {
   const client = new PGlite()
-  const db = withTransactionIdentity(drizzle(client, { schema: auditSchema })) as unknown as TransactionalDatabase<TestSchema>
+  return open(drizzle(client, { schema: auditSchema }) as unknown as TestDb, () => client.close())
+}
 
-  await client.exec(`
-    CREATE TABLE audit_log (
-      id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-      actor_id text,
-      actor_type text,
-      actor_label text,
-      action text NOT NULL,
-      entity_type text NOT NULL,
-      entity_id text NOT NULL,
-      metadata jsonb,
-      ip text,
-      tenant_id text,
-      created_at timestamptz(3) NOT NULL DEFAULT NOW()
-    );
-    CREATE INDEX audit_log_tenant_created_idx ON audit_log (tenant_id, created_at DESC);
-    CREATE INDEX audit_log_tenant_entity_idx ON audit_log (tenant_id, entity_type, entity_id);
-    CREATE INDEX audit_log_tenant_actor_idx ON audit_log (tenant_id, actor_id);
-  `)
+async function d1(): Promise<Opened> {
+  const { binding, stop } = await startD1()
+  return open(createD1Client(binding, { schema: auditSchema }), stop)
+}
 
-  return db
+/** Runs the tests on both databases. `createTestDb` gives them an empty table. */
+export function onBothDatabases(name: string, tests: (createTestDb: () => Promise<TestDb>) => void): void {
+  describe.each([['PostgreSQL', postgres], ['D1', d1]] as const)(`${name} on %s`, (_name, start) => {
+    let opened: Opened
+    beforeAll(async () => { opened = await start() }, 60_000)
+    afterAll(() => opened.stop())
+    tests(async () => {
+      await opened.db.delete(auditLog)
+      return opened.db
+    })
+  })
 }
 
 export async function seedAudit(
-  db: TransactionalDatabase<TestSchema>,
+  db: TestDb,
   event: AuditEvent & { createdAt?: Date },
 ): Promise<string> {
   const [row] = await db
@@ -57,13 +66,13 @@ export async function seedAudit(
   return row!.id
 }
 
-export async function countAudit(db: TransactionalDatabase<TestSchema>): Promise<number> {
+export async function countAudit(db: TestDb): Promise<number> {
   const rows = await db.select({ id: auditLog.id }).from(auditLog)
   return rows.length
 }
 
 export async function getAuditById(
-  db: TransactionalDatabase<TestSchema>,
+  db: TestDb,
   id: string,
 ): Promise<typeof auditLog.$inferSelect | undefined> {
   const [row] = await db.select().from(auditLog).where(eq(auditLog.id, id)).limit(1)

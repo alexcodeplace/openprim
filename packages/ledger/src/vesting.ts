@@ -2,6 +2,7 @@
  * `@openprim/ledger/vesting` — opt-in vesting and carried-debt projection.
  */
 export * from './vesting-schema.js'
+export { pushSchema } from './vesting-migrate.js'
 
 export { VestingInvariantError, isVestingInvariantError } from './errors.js'
 

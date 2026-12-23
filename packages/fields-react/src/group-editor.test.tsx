@@ -76,7 +76,8 @@ describe('FieldGroupEditor', () => {
   it('keeps keyboard focus on move-up at the first-field boundary via aria-disabled', async () => {
     renderEditor()
     await waitFor(() => expect(screen.getByLabelText('Subtitle')).toBeTruthy())
-    const moveUp = screen.getByRole('button', { name: 'Move Subtitle up' }) as HTMLButtonElement
+    expect(screen.getByRole('button', { name: 'Remove field: Subtitle' }).textContent).toBe('Remove field')
+    const moveUp = screen.getByRole('button', { name: 'Move up: Subtitle' }) as HTMLButtonElement
     moveUp.focus()
     fireEvent.click(moveUp)
     expect(moveUp.getAttribute('aria-disabled')).toBe('true')
@@ -90,12 +91,12 @@ describe('FieldGroupEditor', () => {
   it('reorders field definitions via move-up and move-down buttons', async () => {
     renderEditor()
     await waitFor(() => expect(screen.getByLabelText('Subtitle')).toBeTruthy())
-    const moveDownSubtitle = screen.getByRole('button', { name: 'Move Subtitle down' })
+    const moveDownSubtitle = screen.getByRole('button', { name: 'Move down: Subtitle' })
     fireEvent.click(moveDownSubtitle)
     const labels = screen.getAllByLabelText(/^(Subtitle|Summary)$/)
     expect((labels[0] as HTMLInputElement).getAttribute('aria-label')).toBe('Summary')
     expect((labels[1] as HTMLInputElement).getAttribute('aria-label')).toBe('Subtitle')
-    const moveUpSubtitle = screen.getByRole('button', { name: 'Move Subtitle up' })
+    const moveUpSubtitle = screen.getByRole('button', { name: 'Move up: Subtitle' })
     fireEvent.click(moveUpSubtitle)
     const labelsAgain = screen.getAllByLabelText(/^(Subtitle|Summary)$/)
     expect((labelsAgain[0] as HTMLInputElement).getAttribute('aria-label')).toBe('Subtitle')
