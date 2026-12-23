@@ -50,15 +50,20 @@ async function setup(lines: Line[] = [{}, {}], options: { pay?: boolean; deliver
     .find((item) => item.lineIds.includes(ids[index]!))
   const refund = (index: number, amount = 1000n, through = port) =>
     executeRefund(db as unknown as TransactionalDatabase<OrdersSchema>, created.id, [{ orderLineId: ids[index]!, qty: 1, amount }], through, ADMIN)
-  /** The query from the README. */
-  const everythingLeft = async () => (await pool.query(
-    "SELECT bool_and(sent_at IS NOT NULL) AS everything_sent FROM shipment WHERE status <> 'cancelled' AND order_id = $1", [created.id])).rows[0].everything_sent as boolean
-  return { created, ids, send, status, parcel, refund, everythingLeft }
+  /** The query from the README: the lines that have not left. */
+  const notLeft = async () => (await pool.query<{ line_id: string }>(`
+    SELECT line.id AS line_id FROM order_line line
+    WHERE line.order_id = $1 AND line.kind = 'physical' AND NOT EXISTS (
+      SELECT 1 FROM shipment parcel
+      WHERE parcel.order_id = line.order_id AND parcel.line_ids @> to_jsonb(line.id::text)
+        AND parcel.status IN ('in_transit', 'delivered', 'failed', 'picked_up', 'confirmed'))`, [created.id])).rows.map((row) => row.line_id).sort()
+  return { created, ids, send, status, parcel, refund, notLeft }
 }
 
 describe('markSent (real Postgres)', () => {
   it('sends the parcels one by one, and the order is fulfilled with the last one', async () => {
-    const { ids, send, status, parcel, everythingLeft } = await setup()
+    const { ids, send, status, parcel, notLeft } = await setup()
+    expect(await notLeft()).toEqual([...ids].sort())
     const first = await send({ lineIds: [ids[0]!], trackingNumber: '00340434161094000001', carrierName: 'DHL' })
     expect(first).toMatchObject({ everythingSent: false,
       sent: [{ lineIds: [ids[0]], status: 'in_transit', trackingNumber: '00340434161094000001', carrierKind: 'DHL' }] })
@@ -66,11 +71,11 @@ describe('markSent (real Postgres)', () => {
     expect(first.shipments).toEqual(first.sent)
     expect(await status()).toBe('paid')
     expect(await parcel(1)).toMatchObject({ status: 'pending', sentAt: null })
-    expect(await everythingLeft()).toBe(false)
+    expect(await notLeft()).toEqual([ids[1]])
 
     expect(await send({ lineIds: [ids[1]!] })).toMatchObject({ sent: [{ lineIds: [ids[1]] }], everythingSent: true })
     expect(await status()).toBe('fulfilled')
-    expect(await everythingLeft()).toBe(true)
+    expect(await notLeft()).toEqual([])
   })
 
   it('sends the rest without naming the lines, and says which parcels left with this call', async () => {
@@ -106,7 +111,7 @@ describe('markSent (real Postgres)', () => {
   })
 
   it('does not send what was refunded, and does not wait for it', async () => {
-    const { ids, send, refund, status, parcel } = await setup([{}, {}, {}])
+    const { ids, send, refund, status, parcel, notLeft } = await setup([{}, {}, {}])
     await refund(0)
     await expect(send({ lineIds: ids })).rejects.toMatchObject(code('SHIPMENT_NOT_PAID'))
     expect(await parcel(1)).toMatchObject({ status: 'pending' })
@@ -118,6 +123,8 @@ describe('markSent (real Postgres)', () => {
     // The shop would lose sight of the refund otherwise.
     expect(await status()).toBe('partially_refunded')
     expect(await parcel(0)).toMatchObject({ status: 'pending', sentAt: null })
+    // It never left. `lineRefundStates` says that it is not owed any more.
+    expect(await notLeft()).toEqual([ids[0]])
   })
 
   it('does not call an order fulfilled when all of it is being refunded and nothing left', async () => {
@@ -205,6 +212,22 @@ describe('markSent (real Postgres)', () => {
     expect(await send({ lineIds: ids })).toMatchObject({ sent: [{ lineIds: ids }], everythingSent: true })
   })
 
+  it('sends a parcel in which one of the lines was refunded, for the sake of the other one', async () => {
+    const { created, ids, send, refund, status } = await setup([{}, {}], { deliver: false })
+    await db.transaction((tx) => createShipment(tx, { orderId: created.id, lineIds: ids, address: { line1: '1 Main St', city: 'Town', postalCode: '1', country: 'US' } }))
+    await refund(0)
+    expect(await send({ lineIds: ids })).toMatchObject({ sent: [{ lineIds: ids }], everythingSent: true })
+    expect(await status()).toBe('partially_refunded')
+  })
+
+  it('does not call an order complete when a parcel for manual delivery was cancelled', async () => {
+    const { ids, send, status, parcel, notLeft } = await setup()
+    await db.update(shipment).set({ handling: 'manual', status: 'cancelled' }).where(eq(shipment.id, (await parcel(0))!.id))
+    expect(await send()).toMatchObject({ sent: [{ lineIds: [ids[1]] }], everythingSent: false })
+    expect(await status()).toBe('paid')
+    expect(await notLeft()).toEqual([ids[0]])
+  })
+
   it('leaves parcels alone that go through the calls for manual delivery', async () => {
     const { ids, send, parcel } = await setup([{}])
     await db.update(shipment).set({ handling: 'manual' }).where(eq(shipment.id, (await parcel(0))!.id))
@@ -227,14 +250,23 @@ describe('markSent (real Postgres)', () => {
     expect(await status()).toBe('fulfilled')
   })
 
+  it('does not take the day of delivery for the day a parcel left', async () => {
+    const { parcel } = await setup([{}])
+    // On its way since before `sent_at` was there.
+    await db.update(shipment).set({ status: 'in_transit', trackingNumber: 'A' }).where(eq(shipment.id, (await parcel(0))!.id))
+    const carrier = createMemoryCarrierAdapter({ track: async (trackingNumber) => ({ trackingNumber, status: 'delivered' }) })
+    await trackShipment(db, (await parcel(0))!.id, carrier)
+    expect(await parcel(0)).toMatchObject({ status: 'delivered', sentAt: null })
+  })
+
   it('counts a parcel as sent when the first report of the carrier is a failed delivery, in the result and in the table', async () => {
-    const { send, parcel, everythingLeft } = await setup()
+    const { ids, send, parcel, notLeft } = await setup()
     const carrier = createMemoryCarrierAdapter({ track: async (trackingNumber) => ({ trackingNumber, status: 'failed' }) })
     await buyShippingLabel(db, (await parcel(0))!.id, carrier)
     await trackShipment(db, (await parcel(0))!.id, carrier)
     expect(await parcel(0)).toMatchObject({ status: 'failed', sentAt: expect.any(Date) })
-    expect(await everythingLeft()).toBe(false)
+    expect(await notLeft()).toEqual([ids[1]])
     expect(await send()).toMatchObject({ sent: [{ id: (await parcel(1))!.id }], everythingSent: true })
-    expect(await everythingLeft()).toBe(true)
+    expect(await notLeft()).toEqual([])
   })
 })
