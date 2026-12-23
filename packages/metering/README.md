@@ -35,12 +35,13 @@ await metering.use({ account: 'acme', meter: 'emails', units: 50n, idempotencyKe
 })
 ```
 
-- **When the work throws, nothing is counted,** and you can try again with the same key.
+- **When the work throws, nothing is counted,** and you can try again with the same key. If it can stop halfway, catch the error and
+  return what it used until then.
 - **Once it has succeeded, it never runs again under this key.** A second call gets the same result without doing the work.
 - A second call while the work is running throws `ReservationConflictError`. If a try never ends, for example after a crash, another one
-  can start after five minutes. Set `maxMs` if your work can take longer.
+  can start after five minutes. Until then, or until `expireStale` runs, its units stay held. Set `maxMs` if your work can take longer.
 - Without a plan it throws `EntitlementDeniedError`, and when too little is left `QuotaExhaustedError`, both before the work starts. If
-  the work returns more than the plan has left, it throws `QuotaExhaustedError` too, and only the units it held are counted.
+  the work returns more than the plan has left, it throws `QuotaExhaustedError` too, and is counted up to the limit.
 
 ## Work that outlives a request
 
