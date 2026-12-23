@@ -2,7 +2,7 @@ import { entityKind, sql } from 'drizzle-orm'
 import type { PgTransactionConfig } from 'drizzle-orm/pg-core'
 import type { Dialect, Querier, Schema } from './index.js'
 import type { D1Client, PortableQuerier } from './sqlite/d1.js'
-import { TransactionCapabilityError } from './transaction.js'
+import { isDrizzleTransaction, TransactionCapabilityError } from './transaction.js'
 
 /** Detects an interactive callback method and excludes Drizzle's Neon HTTP stubs. */
 export function supportsPostgresTransactions<S extends Schema>(
@@ -21,16 +21,6 @@ export function supportsPostgresTransactions<S extends Schema>(
 export function isD1Client<S extends Schema>(db: PortableQuerier<S>): db is D1Client<S> {
   return typeof Reflect.get(db, 'transaction') !== 'function'
     && typeof Reflect.get(db, 'prepare') === 'function' && typeof Reflect.get(db, 'batch') === 'function'
-}
-
-/** Looks at the class, because a transaction of `@openprim/db` shows its class but not every method of it. */
-function isOpenTransaction(db: object): boolean {
-  let type: unknown = Object.getPrototypeOf(db)?.constructor
-  while (typeof type === 'function') {
-    if (Reflect.get(type, entityKind) === 'PgTransaction') return true
-    type = Object.getPrototypeOf(type)
-  }
-  return false
 }
 
 /**
@@ -55,7 +45,7 @@ export async function withAdvisoryLock<T>(
     return fn()
   }
 
-  if (!isOpenTransaction(db)) throw new TransactionCapabilityError('inactive')
+  if (!isDrizzleTransaction(db)) throw new TransactionCapabilityError('inactive')
 
   // Postgres: acquire advisory lock (released at tx end)
   await db.execute(sql`SELECT pg_advisory_xact_lock(${key})`)

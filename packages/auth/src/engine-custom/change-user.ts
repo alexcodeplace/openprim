@@ -10,9 +10,14 @@ type Db<S extends Record<string, unknown>> = TransactionalDatabase<S> | Postgres
 /** Ends what the engine does not know, such as the tokens of connected apps. */
 export type EndTokens<S extends Record<string, unknown>> = (db: Db<S>, userId: string) => Promise<void>
 
-/** The roles are a JSON list in a text, and a quote inside a name is escaped there. So this finds whole names only. */
+/** A quote inside a name, as JSON writes it, and a character that JSON never contains. */
+const INNER_QUOTE = '\\"'
+const PLACEHOLDER = '\u0001'
+
+/** The roles are a JSON list in a text. Without the quotes inside names, only a whole name stands between two quotes. */
 export function hasRole(db: object, users: AuthUsersTable, role: string): SQL {
-  return sql`${sql.raw(hasD1Storage(db) ? 'instr' : 'strpos')}(${users.roles}, ${JSON.stringify(role)}) > 0`
+  const name = JSON.stringify(role).replaceAll(INNER_QUOTE, PLACEHOLDER)
+  return sql`${sql.raw(hasD1Storage(db) ? 'instr' : 'strpos')}(replace(${users.roles}, ${INNER_QUOTE}, ${PLACEHOLDER}), ${name}) > 0`
 }
 
 /** Changes the account, ends its access tokens and what `ends` says, all or nothing. */

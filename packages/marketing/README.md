@@ -58,13 +58,16 @@ It throws when the problem is everybody's: a wrong key, no answer, too many requ
 ```ts
 import { CampaignStoppedError } from '@openprim/marketing'
 
-try {
-  await marketing.sendCampaign('spring', options)
-} catch (error) {
-  if (!(error instanceof CampaignStoppedError)) throw error // nobody has the email
-  const { remaining } = error.result
-  await tryAgainLater(() => marketing.sendCampaign('spring', { ...options, only: remaining }))
-}
+let only: string[] | undefined // everybody at first
+await tryAgainLater(async () => { // calls this again after a while when it throws
+  try {
+    await marketing.sendCampaign('spring', { ...options, only })
+  } catch (error) {
+    // Save them in your database if your app can restart before the next try.
+    if (error instanceof CampaignStoppedError) only = error.result.remaining
+    throw error // any other error means that this call has sent nothing
+  }
+})
 ```
 
 Without `only`, everybody gets it again through Amazon SES, Postmark and SendGrid. Resend skips people for 24 hours and Brevo for 30 minutes, as long as the texts stay the same. When you correct one, pass `only` too. The person at whom it stopped is in `unconfirmed` when the provider didn't answer. `error.cause` says what went wrong.
@@ -81,7 +84,7 @@ Call `sendCampaign` or `scheduleCampaign` again for a campaign that isn't out ye
 
 If something can't be read or changed on the way, the call throws and doesn't start the campaign. One that you had scheduled before stays scheduled, for the people of the last check. If Brevo doesn't answer the last request, the campaign may be on its way, so look there before you send it again. When Brevo asks for a pause, `sendCampaign` waits up to a minute and goes on. For a longer pause it throws, and `error.retryAfterMs` says how long.
 
-- The new lists stay in your account, with names such as `Campaign 7, people with consent from lists 1, 2 (a8d6819a7c320584)`. Don't change a name while its campaign is still to go out, because it says where to check again. `adapter.deleteFinishedCampaignLists()` deletes the lists that are done.
+- The new lists stay in your account, with names such as `Campaign 7, people with consent from lists 1, 2 (a8d6819a7c320584)`. Don't change a name while its campaign is still to go out, because it says where to check again. `createList` refuses such names. `adapter.deleteFinishedCampaignLists()` deletes the lists that are done.
 - When you delete one of the first lists, the campaign can't be checked again, and the call throws. Choose its lists in Brevo again then.
 - A campaign to a segment is refused, because the people in it can't be checked.
 - To schedule one, pass the same options as to `sendCampaign`: `scheduleCampaign(adapter, id, time, options)`. Consent is checked when you call it. If somebody unsubscribes in your app before the campaign goes out, call `adapter.removeContact(email)`. When you schedule it again and nobody may get it any more, it's suspended. Make it a draft again in Brevo before you schedule it once more.
@@ -111,16 +114,21 @@ Whoever has an unsubscribe link can unsubscribe that person, so the one in the f
 ```ts
 import { hmacVerify } from '@openprim/util/crypto'
 
+const secrets = [secret] // when you change the secret, add the old one here
+
 export async function POST(request: Request) {
   const { searchParams } = new URL(request.url)
   const email = searchParams.get('email') ?? ''
   const token = searchParams.get('token') ?? ''
-  if (!(await hmacVerify(`unsubscribe:${email}`, secret, token))) return new Response('This link is not valid.', { status: 403 })
+  const valid = await Promise.all(secrets.map((known) => hmacVerify(`unsubscribe:${email}`, known, token)))
+  if (!valid.includes(true)) return new Response('This link is not valid.', { status: 403 })
 
   await compliance.addSuppression({ email, reason: 'unsubscribe', suppressedAt: new Date().toISOString() })
   return new Response('You have unsubscribed.')
 }
 ```
+
+People open old emails, so their links have to work for years. Sign with the newest secret, and accept the ones before it too.
 
 Mail apps send this `POST` when somebody presses their unsubscribe button. For a `GET`, show a page with a button that does the same, because some mail servers open every link in an email.
 

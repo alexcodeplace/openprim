@@ -119,7 +119,7 @@ describe('only people with consent get a campaign', () => {
     const brevo = fakeBrevo({ 1: crowd(2) })
     const result = await adapterFor(brevo.fetchImpl, []).sendCampaign('7', opts)
     expect(result).toMatchObject({ sent: [], refused: [{ email: 'p1@example.com' }, { email: 'p2@example.com' }] })
-    expect(brevo.paths()).toEqual(['GET /emailCampaigns/7', 'GET /contacts/lists/1', 'GET /contacts/lists/1/contacts'])
+    expect(brevo.paths()).toEqual(['GET /emailCampaigns/7', 'GET /contacts/lists/1', 'GET /contacts/lists/1/contacts', 'GET /emailCampaigns/7'])
   })
 })
 
@@ -224,10 +224,12 @@ describe('nothing is sent', () => {
   it('when the campaign goes to a segment, whose people nobody has checked, or when it has been sent', async () => {
     const segment = fakeBrevo({ 1: crowd(3) }, { listIds: [1], segmentIds: [4] })
     await expect(adapterFor(segment.fetchImpl, [1, 2, 3]).sendCampaign('7', opts)).rejects.toMatchObject({ message: 'brevo campaign goes to a segment, and nobody can check its people', retryable: false })
-    const sent = fakeBrevo({ 1: crowd(3) }, { listIds: [1] }, { status: 'sent' })
-    await expect(adapterFor(sent.fetchImpl, [1, 2, 3]).sendCampaign('7', opts)).rejects.toMatchObject({ message: 'brevo has sent this campaign already', retryable: false })
-    expect([...segment.got, ...sent.got]).toEqual([])
-    expect([segment.calls.length, sent.calls.length]).toEqual([1, 1])
+    expect([segment.got, segment.calls.length]).toEqual([[], 1])
+    for (const [status, message] of [['sent', 'brevo has sent this campaign already'], ['in_process', 'brevo has sent this campaign already'], ['archive', 'brevo has archived this campaign already']] as const) {
+      const sent = fakeBrevo({ 1: crowd(3) }, { listIds: [1] }, { status })
+      await expect(adapterFor(sent.fetchImpl, [1, 2, 3]).sendCampaign('7', opts)).rejects.toMatchObject({ message, retryable: false })
+      expect([sent.got, sent.calls.length]).toEqual([[], 1])
+    }
   })
 })
 
@@ -355,6 +357,12 @@ describe('a campaign that has its checked list already', () => {
       expect(brevo.campaign).toMatchObject({ status: after, scheduledAt: undefined })
     }
   })
+
+  it.each([['queued', 'suspended'], ['sent', 'sent']])('and so is one that another call has started meanwhile, unless it is out: %s', async (started, after) => {
+    const brevo = fakeBrevo({ 1: crowd(2) }, { listIds: [1] }, { answer: ({ path }) => { if (path.endsWith('/contacts')) brevo.campaign.status = started } })
+    expect(await adapterFor(brevo.fetchImpl, []).sendCampaign('7', opts)).toMatchObject({ sent: [] })
+    expect(brevo.campaign.status).toBe(after)
+  })
 })
 
 it('somebody who has unsubscribed from the list of an earlier campaign gets no other one to the same people', async () => {
@@ -385,6 +393,34 @@ describe('two calls for one campaign at once', () => {
       const sends = (): Promise<boolean> => adapter.sendCampaign('7', opts).then(() => true, () => false)
       const firstSent = await sends()
       expect(brevo.got, `the second one fails at step ${fails}`).toEqual(firstSent || secondSent ? emails([1, 2]) : [])
+    }
+  })
+
+  it.each(steps)('send it once when an answer is lost, and so does a call after them: the second one comes at step %s', async (comesAt) => {
+    for (const whose of ['first', 'second'] as const) for (const loses of steps) {
+      const brevo = fakeBrevo({ 1: crowd(3) })
+      const taken = { first: 0, second: 0 }
+      let running: 'first' | 'second' = 'first'
+      let secondSent: boolean | undefined
+      const fetchImpl = (async (url, init) => {
+        const call = running
+        const step = taken[call]++
+        if (call === 'first' && step === comesAt) {
+          running = 'second'
+          secondSent = await sends()
+          running = 'first'
+        }
+        const response = await brevo.fetchImpl(url, init)
+        if (call === whose && step === loses) throw new TypeError('connection lost') // after Brevo did what it was asked for
+        return response
+      }) as typeof fetch
+      const adapter = adapterFor(fetchImpl, [1, 2])
+      const sends = (): Promise<boolean> => adapter.sendCampaign('7', opts).then(() => true, () => false)
+      const at = `the ${whose} one loses the answer at step ${loses}`
+      const firstSent = await sends()
+      if (firstSent || secondSent) expect(brevo.got, at).toEqual(emails([1, 2]))
+      await sends()
+      expect(brevo.got, at).toEqual(emails([1, 2]))
     }
   })
 })
