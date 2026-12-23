@@ -67,6 +67,7 @@
   "scripts": {
     "build": "tsdown && tsdown --config tsdown.paypal.config.ts",
     "test:morning:live": "node scripts/morning-live-smoke.mjs",
+    "test:paypal:sandbox": "node scripts/paypal-sandbox-smoke.mjs",
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },
