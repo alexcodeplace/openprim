@@ -41,7 +41,11 @@ await storage.delete(staged)
 ```
 
 This reads the whole file into memory, which suits images. Copy a large file with your provider's copy call first, and check the
-copy with range reads. Delete staged files that nobody confirmed, for example with a lifecycle rule on `uploads/`.
+copy with range reads. Give that call the content type that you found and your own `Cache-Control` and `Content-Disposition`, because
+a copy keeps the headers of the staged file, and those come from the client. In the S3 API, `MetadataDirective: 'REPLACE'` does that.
+
+**Set a lifecycle rule on `uploads/` that deletes old files.** The URL works until it expires, so the staged key can be filled again
+after `delete`, and some uploads are never confirmed.
 
 | A signed PUT holds on to | |
 | --- | --- |

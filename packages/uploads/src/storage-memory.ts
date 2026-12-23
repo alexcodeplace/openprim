@@ -106,7 +106,10 @@ export function createMemoryStorage(): StorageAdapter {
       assertExactStorageKey(key)
       assertPresignExpiry(opts.expiresIn)
       assertPresignLength(opts.contentLength)
-      return { url: `memory://${key}?expires=${opts.expiresIn}`, method: 'PUT', headers: {}, expiresIn: opts.expiresIn }
+      // Nothing answers a memory:// URL. It names its limits and wants the same header as a bucket, so that a test can check them.
+      const limits = (opts.contentLength === undefined ? '' : `&size=${opts.contentLength}`) + (opts.createOnly ? '&create-only=1' : '')
+      const headers: Record<string, string> = opts.createOnly ? { 'if-none-match': '*' } : {}
+      return { url: `memory://${key}?expires=${opts.expiresIn}${limits}`, method: 'PUT', headers, expiresIn: opts.expiresIn }
     },
 
     async presignGet(key, opts: PresignOptions): Promise<PresignedUrl> {

@@ -95,6 +95,12 @@ export function runStorageConformance(name: string, makeAdapter: () => StorageAd
       }
     })
 
+    it('presignPut hands the client the header that keeps createOnly', async () => {
+      const s = makeAdapter()
+      expect((await s.presignPut('media/ok', { expiresIn: 60, createOnly: true })).headers).toMatchObject({ 'if-none-match': '*' })
+      expect((await s.presignPut('media/ok', { expiresIn: 60 })).headers).not.toHaveProperty('if-none-match')
+    })
+
     it('presignPut returns a bounded PUT capability for an exact key', async () => {
       const s = makeAdapter()
       const url = await s.presignPut('media/ok.bin', { expiresIn: 120, contentType: 'image/png' })
