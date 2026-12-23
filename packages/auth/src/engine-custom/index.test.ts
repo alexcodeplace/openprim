@@ -4,7 +4,7 @@ import { PGlite } from '@electric-sql/pglite'
 import { describe, expect, it, vi } from 'vitest'
 import { createPgliteClient } from '@openprim/db/pglite'
 import { withTransactionIdentity, type TransactionalDatabase } from '@openprim/db'
-import { getSession, UserNotFoundError } from '../index.js'
+import { getSession, UserNotFoundError, type EndSessionsOptions } from '../index.js'
 import {
   createCustomEngine,
   InvalidEngineConfigError,
@@ -471,16 +471,58 @@ describe('credential rotation + fail-closed config (spec amendment 2026-07-02)',
     expect(again.accessToken).toBeTruthy()
   })
 
-  it('setPassword does NOT revoke service tokens (PAT decoupling)', async () => {
-    const { db, engine } = await setupEngine()
-    const { userId } = await engine.createUser({ email: 'pat@example.com', password: 'pw' })
-    const { token } = await issueServiceToken(db, { authUsers, serviceTokens }, { userId, label: 'ci' })
+  describe.each([
+    ['a new password', (engine, userId, options) => engine.setPassword(userId, 'new-pw', options)],
+    ['endSessions', (engine, userId, options) => engine.endSessions(userId, options)],
+  ] as [string, (engine: ReturnType<typeof createCustomEngine>, userId: string, options?: EndSessionsOptions) => Promise<void>][])('%s', (_name, end) => {
+    async function signedIn(endTokens?: () => Promise<void>) {
+      const { db } = await setupEngine()
+      const engine = createCustomEngine({ db, jwtSecrets: [JWT_SECRET], pepper, endTokens })
+      const user = async (email: string) => {
+        const { userId } = await engine.createUser({ email, password: 'pw' })
+        const devices = [await engine.signIn({ email, password: 'pw' }), await engine.signIn({ email, password: 'pw' })]
+        const { token } = await issueServiceToken(db, { authUsers, serviceTokens }, { userId, label: 'ci' })
+        return {
+          userId,
+          /** How many sessions, renewals and service tokens still work. */
+          works: async () => (await Promise.all([
+            ...devices.map(({ accessToken }) => engine.verifySession(accessToken)),
+            ...devices.map(({ refreshToken }) => engine.refresh(refreshToken)),
+            resolveServiceToken(db, { authUsers, serviceTokens }, token),
+          ])).map(Boolean),
+        }
+      }
+      return { db, engine, ann: await user('ann@example.com'), bob: await user('bob@example.com') }
+    }
 
-    await engine.setPassword(userId, 'new-pw')
+    it('ends every session and token of this user, and nobody else', async () => {
+      const endTokens = vi.fn(async () => {})
+      const { engine, ann, bob } = await signedIn(endTokens)
+      await end(engine, ann.userId)
+      expect(await ann.works()).toEqual([false, false, false, false, false])
+      expect(await bob.works()).toEqual([true, true, true, true, true])
+      expect(endTokens.mock.calls).toEqual([[expect.anything(), ann.userId]])
+    })
 
-    await expect(
-      resolveServiceToken(db, { authUsers, serviceTokens }, token),
-    ).resolves.toMatchObject({ userId })
+    it('leaves the tokens alone when you say so', async () => {
+      const endTokens = vi.fn(async () => {})
+      const { engine, ann } = await signedIn(endTokens)
+      await end(engine, ann.userId, { keepTokens: true })
+      expect(await ann.works()).toEqual([false, false, false, false, true])
+      expect(endTokens).not.toHaveBeenCalled()
+    })
+
+    it('ends nothing when it can not end all', async () => {
+      const { engine, ann } = await signedIn(async () => { throw new Error('the tokens are away') })
+      await expect(end(engine, ann.userId)).rejects.toThrow('the tokens are away')
+      expect(await ann.works()).toEqual([true, true, true, true, true])
+      await expect(engine.signIn({ email: 'ann@example.com', password: 'pw' })).resolves.toMatchObject({ principal: { userId: ann.userId } })
+    })
+
+    it('throws for a user that is not there', async () => {
+      const { engine } = await setupEngine()
+      await expect(end(engine, 'nobody')).rejects.toBeInstanceOf(UserNotFoundError)
+    })
   })
 
   it('createCustomEngine fails closed on empty jwtSecrets / empty secret / missing current pepper secret', async () => {
