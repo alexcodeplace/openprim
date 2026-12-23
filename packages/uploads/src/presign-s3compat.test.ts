@@ -1,3 +1,4 @@
+import { AwsV4Signer } from 'aws4fetch'
 import { describe, expect, it } from 'vitest'
 import { detectMimeFromMagicBytes } from './magic-bytes'
 import { InvalidPresignKeyError, presignR2Put } from './presign-s3compat' // gitleaks:allow
@@ -9,7 +10,47 @@ const CREDS = {
   region: 'auto',
 }
 
+/** Checks a PUT as a bucket does: signs the request again with the headers that arrived, and compares the two signatures. */
+async function bucketAccepts(signedUrl: string, arrived: Record<string, string>): Promise<boolean> {
+  const url = new URL(signedUrl)
+  const take = (name: string) => { const value = url.searchParams.get(name)!; url.searchParams.delete(name); return value }
+  const [given, signedHeaders, datetime] = [take('X-Amz-Signature'), take('X-Amz-SignedHeaders'), take('X-Amz-Date')]
+  for (const name of ['X-Amz-Algorithm', 'X-Amz-Credential']) take(name)
+  const headers = new Headers()
+  for (const name of signedHeaders.split(';')) if (name !== 'host') headers.set(name, arrived[name] ?? '')
+  const again = await new AwsV4Signer({ ...CREDS, url: url.toString(), method: 'PUT', headers, datetime, service: 's3', signQuery: true, allHeaders: true }).sign()
+  return again.url.searchParams.get('X-Amz-Signature') === given
+}
+
 describe('@openprim/uploads/presign-s3compat', () => {
+  it('signs the size, so the bucket refuses a body of another size', async () => {
+    const { url, headers } = await presignR2Put(CREDS, 'users/u1/avatar.png', 'image/png', 900, { contentLength: 1024 })
+    // The browser adds the size of the body by itself and refuses a script that does it.
+    expect(headers).toEqual({ 'content-type': 'image/png' })
+    await expect(bucketAccepts(url, { ...headers, 'content-length': '1024' })).resolves.toBe(true)
+    for (const size of ['1025', '1023', '0', '5000000000']) {
+      await expect(bucketAccepts(url, { ...headers, 'content-length': size })).resolves.toBe(false)
+    }
+    await expect(bucketAccepts(url, headers)).resolves.toBe(false)
+    await expect(bucketAccepts(url, { 'content-type': 'text/html', 'content-length': '1024' })).resolves.toBe(false)
+  })
+
+  it('signs that the key has to be empty, so the client can not leave the condition out', async () => {
+    const { url, headers } = await presignR2Put(CREDS, 'users/u1/avatar.png', 'image/png', 900, { createOnly: true })
+    expect(headers).toEqual({ 'content-type': 'image/png', 'if-none-match': '*' })
+    await expect(bucketAccepts(url, headers)).resolves.toBe(true)
+    await expect(bucketAccepts(url, { 'content-type': 'image/png' })).resolves.toBe(false)
+    await expect(bucketAccepts(url, { ...headers, 'if-none-match': '"another"' })).resolves.toBe(false)
+  })
+
+  it('takes only a whole number of bytes, zero included', async () => {
+    for (const contentLength of [-1, 1.5, NaN, Infinity, '9' as never]) {
+      await expect(presignR2Put(CREDS, 'a.png', 'image/png', 60, { contentLength })).rejects.toBeInstanceOf(RangeError)
+    }
+    const { url } = await presignR2Put(CREDS, 'a.png', 'image/png', 60, { contentLength: 0 })
+    await expect(bucketAccepts(url, { 'content-type': 'image/png', 'content-length': '0' })).resolves.toBe(true)
+  })
+
   it('emits a single-key PUT URL with bounded expiry and signed Content-Type', async () => {
     const key = 'users/u1/avatar.png'
     const expiresIn = 900
