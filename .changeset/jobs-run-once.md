@@ -2,11 +2,12 @@
 "@openprim/jobs": minor
 ---
 
-Every job of a batch runs, and jobs that nobody can run can be seen.
+Every job runs, and jobs that are skipped or that nobody can run can be seen.
 
-- The `key` of `idempotency` can be a function of the job, such as `(job) => 'mail:' + (job.payload as Mail).orderId`. **If you pass a text to `consume` or `JobRunnerDO`, change it to a function.** The text was one key for all jobs, so only the first one ran and the others were acknowledged without running.
-- Until you change it, `consume` adds the ID of the message to the text. Every message runs, and one that comes again is skipped. If you made the text from the only message of a batch, use the function to skip the same job in two messages as before.
-- `JobRunnerDO` runs every job when it gets a text, and logs a warning, because its jobs have no ID. If your runner has a single job, `key: () => 'text'` skips it as before.
+- **If you pass a text as the `key` of `idempotency` to `consume`, `dispatchOutboxRow` or `JobRunnerDO`, change it to a function of the job**, such as `(job) => 'mail:' + (job.payload as Mail).orderId`. TypeScript asks for it. The text was one key for all jobs, so only the first one ran and the others were taken as done. If you made a different text for each call, return the same text from the function, and the keys in your store stay valid.
+- Plain JavaScript can still pass a text and gets a warning in the log. `consume` and `dispatchOutboxRow` add the ID of the message or the row to it: each one runs, and one that comes again is skipped, but the same job with another ID is not. `JobRunnerDO` has no ID to add and runs every job.
+- The function gets the payload as the schema returns it. With `consume` and `dispatchOutboxRow` it gets the ID as its second argument. `dispatch` runs one job per call and takes a text or a function.
+- The log names each job that is skipped or fails, by its type and the ID of the message or the row. With `dispatch`, give the ID in the new option `id`. `consume` also logs a handler that throws. Payloads, keys and error messages stay out of these lines, because they can hold personal data. What the schema said about a payload is in `error.cause` of `onTerminalFailure`, and no longer in the log.
 - `onTerminalFailure` also gets the jobs with an unknown type or a payload that the schema refuses. `error.code` is `JOB_TYPE_UNKNOWN` or `JOB_PAYLOAD_INVALID`. If you have such a function, make sure that it can bear a payload that nobody has checked. These jobs are still acknowledged.
-- `strict: true` also throws for a payload that the schema refuses. It did so only for an unknown type.
+- `strict: true` also throws for a payload that the schema refuses. It did so only for an unknown type. The job is logged before. The README says how to end the attempts in a queue, in the outbox and in `JobRunnerDO`.
 - A schema that answers `{ value, issues: undefined }` accepts the payload.
