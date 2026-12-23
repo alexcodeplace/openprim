@@ -5,7 +5,7 @@
   },
   "modules": {
     "@openprim/affiliate": {
-      "version": "0.2.2",
+      "version": "0.2.3",
       "directory": "packages/affiliate",
       "description": "Referral links, commissions, fraud checks and payouts for a partner program.",
       "deps": [
@@ -109,7 +109,7 @@
       ]
     },
     "@openprim/audit": {
-      "version": "0.1.4",
+      "version": "0.1.5",
       "directory": "packages/audit",
       "description": "An append-only audit log of who did what.",
       "deps": [
@@ -125,7 +125,7 @@
       ]
     },
     "@openprim/auth": {
-      "version": "0.3.2",
+      "version": "0.4.0",
       "directory": "packages/auth",
       "description": "Authentication: sign-in, sessions, API keys and OAuth. Use the built-in engine or plug in Better Auth.",
       "deps": [
@@ -175,7 +175,7 @@
       ]
     },
     "@openprim/auth-react": {
-      "version": "0.1.5",
+      "version": "0.1.6",
       "directory": "packages/auth-react",
       "description": "React hooks for sign-in, sign-up and password reset, plus role and permission checks.",
       "deps": [
@@ -192,7 +192,7 @@
       ]
     },
     "@openprim/billing": {
-      "version": "0.3.0",
+      "version": "0.4.0",
       "directory": "packages/billing",
       "description": "Take payments with Stripe, PayPal or Morning, and refund them through Stripe or PayPal.",
       "deps": [
@@ -209,6 +209,15 @@
       "subpaths": [
         {
           "name": "."
+        },
+        {
+          "name": "holds"
+        },
+        {
+          "name": "holds/paypal"
+        },
+        {
+          "name": "holds/stripe"
         },
         {
           "name": "morning"
@@ -228,7 +237,7 @@
       ]
     },
     "@openprim/billing-react": {
-      "version": "0.1.4",
+      "version": "0.1.5",
       "directory": "packages/billing-react",
       "description": "Stripe's payment form for React, with hooks to confirm the payment.",
       "deps": [
@@ -418,7 +427,7 @@
       ]
     },
     "@openprim/commerce-checkout": {
-      "version": "0.2.3",
+      "version": "0.2.4",
       "directory": "packages/commerce-checkout",
       "description": "Turns a cart into a paid order, and finds payments that got stuck.",
       "deps": [
@@ -444,6 +453,12 @@
       "subpaths": [
         {
           "name": "."
+        },
+        {
+          "name": "paypal"
+        },
+        {
+          "name": "paypal/purchase"
         },
         {
           "name": "purchase"
@@ -487,7 +502,7 @@
       ]
     },
     "@openprim/commerce-fulfillment": {
-      "version": "0.2.0",
+      "version": "0.3.0",
       "directory": "packages/commerce-fulfillment",
       "description": "Digital access, vouchers and shipping. Connect your own carrier.",
       "deps": [
@@ -545,7 +560,7 @@
       ]
     },
     "@openprim/commerce-marketplace": {
-      "version": "0.1.7",
+      "version": "0.1.8",
       "directory": "packages/commerce-marketplace",
       "description": "Seller sign-up, listings, commission and payouts.",
       "deps": [
@@ -618,7 +633,7 @@
       ]
     },
     "@openprim/commerce-orders": {
-      "version": "0.3.0",
+      "version": "0.3.1",
       "directory": "packages/commerce-orders",
       "description": "Orders with statuses, payments, returns, and full or partial refunds.",
       "deps": [
@@ -915,7 +930,7 @@
       ]
     },
     "@openprim/forms": {
-      "version": "0.2.4",
+      "version": "0.3.0",
       "directory": "packages/forms",
       "description": "Define a form, validate it, block spam and store the submissions.",
       "deps": [
@@ -940,7 +955,7 @@
       ]
     },
     "@openprim/forms-react": {
-      "version": "0.1.4",
+      "version": "0.1.5",
       "directory": "packages/forms-react",
       "description": "Show a form and its submissions in React.",
       "deps": [
@@ -958,7 +973,7 @@
       ]
     },
     "@openprim/helpdesk": {
-      "version": "0.1.5",
+      "version": "0.1.6",
       "directory": "packages/helpdesk",
       "description": "Helpdesk conversations with status history, attachments and response deadlines.",
       "deps": [
@@ -1059,7 +1074,7 @@
       ]
     },
     "@openprim/i18n-translator": {
-      "version": "0.2.3",
+      "version": "0.2.4",
       "directory": "packages/i18n-translator",
       "description": "Translates your content with AI and keeps track of what needs redoing.",
       "deps": [
@@ -1098,7 +1113,7 @@
       ]
     },
     "@openprim/invoicing": {
-      "version": "0.1.6",
+      "version": "0.1.7",
       "directory": "packages/invoicing",
       "description": "Send invoices through Morning or your own provider, without issuing the same one twice.",
       "deps": [
@@ -1131,7 +1146,7 @@
       ]
     },
     "@openprim/jobs": {
-      "version": "0.3.2",
+      "version": "0.4.0",
       "directory": "packages/jobs",
       "description": "Background jobs with retries, on Postgres or Cloudflare Queues.",
       "deps": [
@@ -1173,7 +1188,7 @@
       ]
     },
     "@openprim/ledger": {
-      "version": "0.1.7",
+      "version": "0.1.8",
       "directory": "packages/ledger",
       "description": "A ledger that tracks balances in any currency, with a full history and checks against overspending.",
       "deps": [
@@ -1309,7 +1324,7 @@
       ]
     },
     "@openprim/metering": {
-      "version": "0.1.5",
+      "version": "0.1.6",
       "directory": "packages/metering",
       "description": "Usage metering and limits: counts what each customer uses and stops it at the plan's limit.",
       "deps": [
@@ -1329,7 +1344,7 @@
       ]
     },
     "@openprim/notifications": {
-      "version": "0.2.5",
+      "version": "0.3.0",
       "directory": "packages/notifications",
       "description": "Reach people by email, web push or in-app inbox, whichever they've chosen.",
       "deps": [
@@ -1358,7 +1373,7 @@
       ]
     },
     "@openprim/notifications-react": {
-      "version": "0.1.5",
+      "version": "0.1.6",
       "directory": "packages/notifications-react",
       "description": "A notification bell and list for React.",
       "deps": [
@@ -1464,7 +1479,7 @@
       ]
     },
     "@openprim/record-store": {
-      "version": "0.1.4",
+      "version": "0.2.0",
       "directory": "packages/record-store",
       "description": "Append-only records you can page through, in memory, Postgres or D1.",
       "deps": [],
@@ -1557,7 +1572,7 @@
       ]
     },
     "@openprim/tenancy": {
-      "version": "0.1.7",
+      "version": "0.2.0",
       "directory": "packages/tenancy",
       "description": "Teams, members, roles and permissions for multi-tenant apps.",
       "deps": [],
@@ -1853,7 +1868,7 @@
       ]
     },
     "@openprim/uploads": {
-      "version": "0.1.6",
+      "version": "0.2.0",
       "directory": "packages/uploads",
       "description": "File uploads: checks what a file really is, then stores it in Cloudflare R2 or Postgres.",
       "deps": [],

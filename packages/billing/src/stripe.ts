@@ -1,5 +1,7 @@
 export { readOriginalStripeCharge, StripeChargeReadError, isStripeChargeReadError } from './stripe-charge-read.js'
 export type { StripeChargeReadInput, StripeChargeObservation, StripeChargeStatus, StripeChargeReadErrorCode } from './stripe-charge-read.js'
+import { DEFAULT_API_VERSION } from './stripe-api-version.js'
+import { isStripeHold } from './stripe-hold-mark.js'
 import { captureRefund, paymentIntentIdentifier } from './stripe-refund-input.js'
 import { readOriginalStripeRefund } from './stripe-refund-read.js'
 import Stripe from 'stripe'
@@ -57,8 +59,6 @@ export type StripeChargeExtras = {
 export type StripeChargeRequest = ChargeRequest & {
   stripe?: StripeChargeExtras
 }
-
-const DEFAULT_API_VERSION = '2026-04-22.dahlia'
 
 /**
  * Resolve the Connect split from the TYPED `req.stripe` extension only. Fails
@@ -123,7 +123,7 @@ export async function classifyStripeEvent(
   if (event.type === 'payment_intent.succeeded') {
     const pi = event.data.object as Stripe.PaymentIntent
     const chargeKey = pi.metadata?.chargeKey
-    if (!chargeKey) {
+    if (!chargeKey || isStripeHold(pi)) {
       return { ...base, kind: 'other', raw: event }
     }
     return {

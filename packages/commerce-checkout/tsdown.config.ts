@@ -6,12 +6,15 @@ export default defineConfig(
     entry: [
       'src/index.ts',
       'src/purchase.ts',
+      'src/paypal/index.ts',
+      'src/paypal/purchase.ts',
       'src/webhook/index.ts',
       'src/reconcile/index.ts',
       'src/testing/index.ts',
     ],
     neverBundle: [
       '@openprim/billing',
+      '@openprim/billing/paypal',
       '@openprim/affiliate',
       '@openprim/commerce-inventory',
       '@openprim/commerce-promotions',

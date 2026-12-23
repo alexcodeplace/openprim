@@ -100,6 +100,10 @@ function checkPending(source: PurchaseSnapshot, outcome: Extract<PurchaseOutcome
     || outcome.provider !== source.finance.provider || (source.row.providerRef !== null && source.row.providerRef !== outcome.providerRef)) {
     throw new PurchaseError('PURCHASE_CONFLICT')
   }
+  // PayPal gives a payment its own ID when it takes the money, so its order's ID never matches `paid`. A saved reference stays valid.
+  if (outcome.provider === 'paypal' && source.row.providerRef === null) {
+    throw new PurchaseError('PURCHASE_INVALID_INPUT', 'outcome.kind', "Record a PayPal payment as 'unknown' until PayPal has the money, then as 'paid'")
+  }
 }
 /** Verified provider outcomes settle original owner records atomically; exceptions are not cancellations. */
 export async function recordPurchaseOutcome<S extends PurchaseDbSchema>(tx: PostgresTransaction<S>, depsValue: PurchaseComposition<S>, purchaseId: string,
