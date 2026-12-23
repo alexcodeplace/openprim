@@ -216,6 +216,24 @@ describe('fulfillOrder (real Postgres)', () => {
     expect(await countShipments(corruptOrder.id)).toBe(0)
   })
 
+  it('sends each message once when several callers deliver the order at the same time', async () => {
+    const shared = await db.transaction((tx) => createOrder(tx, mixedKindOrderInput()))
+    const sent: string[] = []
+    const ports = createMemoryFulfillmentPorts({
+      db,
+      resolveBlobKey: async () => DIGITAL_BLOB_KEY,
+      notify: async (notification) => {
+        await new Promise((resolve) => setTimeout(resolve, 50))
+        sent.push(notification.kind)
+      },
+    })
+    const results = await Promise.all(Array.from({ length: 5 }, () => fulfillOrder(ports, shared)))
+
+    expect(results.map((result) => result.overall)).toEqual(Array.from({ length: 5 }, () => 'fulfilled'))
+    expect(await countGrants(shared.id)).toBe(1)
+    expect(sent.toSorted()).toEqual(['digital-grant', 'voucher-issued'])
+  })
+
   it('secaudit-fulfillment-notify-failure-isolated', async () => {
     const digitalOrder = await db.transaction((tx) => createOrder(tx, digitalOnlyOrderInput()))
     const digitalLine = digitalOrder.lines[0]!
