@@ -1,4 +1,4 @@
-import { PaypalSubscriptionError, subscriptionStateRequest, type PaypalSubscriptionStateInput, subscriptionCreateBody, subscriptionResourceId, subscriptionSnapshot, subscriptionApproval, subscriptionTransactionPath, subscriptionTransactions, type PaypalSubscriptionCheckoutInput, type PaypalSubscriptionRevisionInput, type PaypalSubscriptionTransactionQuery, type PaypalSubscriptionCheckout, type PaypalSubscriptionSnapshot, type PaypalSubscriptionRevision, type PaypalSubscriptionTransaction } from './subscription-management.js'
+import { PaypalSubscriptionError, subscriptionStateRequest, type PaypalSubscriptionStateInput, subscriptionCreateBody, subscriptionResourceId, subscriptionSnapshot, subscriptionApproval, subscriptionRevision, subscriptionTransactionPath, subscriptionTransactions, type PaypalSubscriptionCheckoutInput, type PaypalSubscriptionRevisionInput, type PaypalSubscriptionTransactionQuery, type PaypalSubscriptionCheckout, type PaypalSubscriptionSnapshot, type PaypalSubscriptionRevision, type PaypalSubscriptionTransaction } from './subscription-management.js'
 import type { RefundRequest, RefundReconciliationRequest } from '../index.js'
 import type { CreateSubscriptionInput } from '../subscriptions/index.js'
 import { isOutboundFetchError, outboundFetch } from '@openprim/util/outbound-fetch'
@@ -238,7 +238,7 @@ export class PaypalClient {
     const id = subscriptionResourceId(input.subscriptionId, 'I'), body = subscriptionCreateBody(input)
     const record = await this.requestJson<unknown>(`/v1/billing/subscriptions/${id}/revise`, { method: 'POST',
       headers: { 'Content-Type': 'application/json', 'PayPal-Request-Id': input.idempotencyKey }, body: JSON.stringify(body) }, [200])
-    return subscriptionApproval(record, this.apiBaseUrl)
+    return subscriptionRevision(record, this.apiBaseUrl)
   }
 
   async listSubscriptionTransactions(input: PaypalSubscriptionTransactionQuery): Promise<readonly PaypalSubscriptionTransaction[]> {
