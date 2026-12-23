@@ -60,9 +60,17 @@ disturb each other.
 ## What a password reset ends
 
 With Better Auth, resetting or changing a password ends every session of the user and, with the OIDC provider, every token
-of connected clients. The browser that changed the password gets a new session. JWTs from the token endpoint stay valid
-until they expire, up to 30 days, for services that only check their signature. Where that matters, call the session
-endpoint instead.
+of connected clients. The browser that changed the password gets a new session.
+
+A JWT from `/token` or the `set-auth-jwt` header is not a session. A service that only checks its signature accepts it until
+it expires, 15 minutes after it was made. `jwtExpiresInSeconds` changes that:
+
+| What the service does | A JWT works after a reset or a sign-out | Cost |
+| --- | --- | --- |
+| Checks the signature | For up to `jwtExpiresInSeconds`, 900 by default | No request |
+| Asks `/get-session` with the session cookie | Not at all | One request and its database read, each time |
+
+The session itself lasts as long as before, so a client with a session gets its next JWT from `/token` without a new sign-in.
 
 ## Limit the attempts to sign in
 
@@ -178,7 +186,7 @@ messages contain only the typed code, never a user identifier or backend diagnos
 
 `BetterAuthEngineConfig.disableSettingJwtHeader?: boolean` defaults to `false`.
 Set it to `true` for a cookie-only runtime that does not need automatic `set-auth-jwt`
-headers on `/get-session`. The JWT plugin remains enabled with a 30-day expiry;
+headers on `/get-session`. The JWT plugin remains enabled with the expiry in `jwtExpiresInSeconds`;
 authenticated `/token` and public `/jwks` retain their existing behavior. This setting is
 available through both `createBetterAuthRuntime` and `createBetterAuthEngine`.
 

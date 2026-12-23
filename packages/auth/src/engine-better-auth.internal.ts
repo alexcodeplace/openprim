@@ -112,6 +112,11 @@ export type BetterAuthEngineConfig<S extends typeof betterAuthSchema = typeof be
    * number of attempts: Better Auth's own limiter counts only the requests to `handler`.
    */
   rateLimit?: RateLimitHook
+  /**
+   * How long a JWT from `/token` or the `set-auth-jwt` header works, in seconds. A service that only checks its signature
+   * accepts it until then, also after a sign-out or a new password. Defaults to 900, which is 15 minutes.
+   */
+  jwtExpiresInSeconds?: number
 }
 
 export type BetterAuthRuntime = {
@@ -156,6 +161,10 @@ export function createBetterAuthRuntimeWithContributions<S extends typeof better
   // Better Auth would replace a missing secret with one that is public.
   if (typeof config.secret !== 'string' || config.secret.trim() === '') throw new TypeError('secret must be set')
   assertBaseURL(config.baseURL)
+  const jwtExpiresInSeconds = config.jwtExpiresInSeconds ?? 900
+  if (!Number.isSafeInteger(jwtExpiresInSeconds) || jwtExpiresInSeconds < 1) {
+    throw new TypeError('jwtExpiresInSeconds must be a whole number of at least 1')
+  }
   const cookiePrefix = config.cookiePrefix ?? 'platform'
   const secureCookiePrefix = config.baseURL.startsWith('https://') ? '__Secure-' : ''
   const sessionCookieName = `${secureCookiePrefix}${cookiePrefix}.session_token`
@@ -242,7 +251,7 @@ export function createBetterAuthRuntimeWithContributions<S extends typeof better
     plugins: [
       jwt({
         disableSettingJwtHeader: config.disableSettingJwtHeader ?? false,
-        jwt: { expirationTime: '30d' },
+        jwt: { expirationTime: `${jwtExpiresInSeconds}s` },
       }),
     ],
     advanced: {

@@ -266,7 +266,7 @@ function sessionRequest(path: string, token?: string) {
   })
 }
 
-async function verifySyntheticJwt(token: string, runtime: ReturnType<typeof createBetterAuthRuntime>, userId: string) {
+async function verifySyntheticJwt(token: string, runtime: ReturnType<typeof createBetterAuthRuntime>, userId: string, lifetime = 15 * 60) {
   const jwksResponse = await runtime.handler(sessionRequest('jwks'))
   expect(jwksResponse.status).toBe(200)
   const { keys } = await jwksResponse.json() as { keys: Array<JsonWebKey & { kid: string }> }
@@ -285,12 +285,33 @@ async function verifySyntheticJwt(token: string, runtime: ReturnType<typeof crea
   expect(claims.sub).toBe(userId)
   expect(claims.iss).toBe(HTTPS_ORIGIN)
   expect(claims.aud).toBe(HTTPS_ORIGIN)
-  expect(claims.exp - claims.iat).toBe(30 * 24 * 60 * 60)
+  expect(claims.exp - claims.iat).toBe(lifetime)
   const now = Math.floor(Date.now() / 1000)
   expect(claims.iat).toBeLessThanOrEqual(now)
   expect(claims.iat).toBeGreaterThanOrEqual(now - 30)
   expect(claims.exp).toBeGreaterThan(now)
 }
+
+describe('the lifetime of a JWT', () => {
+  const options = { secret: SYNTHETIC_SECRET, baseURL: HTTPS_ORIGIN, cookiePrefix: 'club' }
+
+  it('is what the app says, and the session outlives it', async () => {
+    const runtime = createBetterAuthRuntime({ ...options, db: await createDb(), jwtExpiresInSeconds: 3600 })
+    await runtime.engine.createUser(SYNTHETIC_LOGIN)
+    const { accessToken, principal } = await runtime.engine.signIn(SYNTHETIC_LOGIN)
+    const response = await runtime.handler(sessionRequest('get-session', accessToken))
+    const { session } = await response.json() as { session: { expiresAt: string } }
+    expect(new Date(session.expiresAt).getTime() - Date.now()).toBeGreaterThan(6 * 24 * 60 * 60 * 1000)
+    await verifySyntheticJwt(response.headers.get('set-auth-jwt')!, runtime, principal.userId, 3600)
+    const { token } = await (await runtime.handler(sessionRequest('token', accessToken))).json() as { token: string }
+    await verifySyntheticJwt(token, runtime, principal.userId, 3600)
+  })
+
+  it.each([0, -1, 1.5, NaN, Infinity, '30d' as never])('can not be %s', async (jwtExpiresInSeconds) => {
+    const db = await createDb()
+    expect(() => createBetterAuthRuntime({ ...options, db, jwtExpiresInSeconds })).toThrow('jwtExpiresInSeconds must be')
+  })
+})
 
 describe('automatic session JWT header control — actual Better Auth HTTPS/PGlite', () => {
   it.each([undefined, false, true])('matching key with disableSettingJwtHeader=%s preserves authenticated cookie flows and explicit JWTs', async disableSettingJwtHeader => {
