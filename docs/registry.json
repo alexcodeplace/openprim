@@ -5,7 +5,7 @@
   },
   "modules": {
     "@openprim/affiliate": {
-      "version": "0.2.1",
+      "version": "0.2.2",
       "directory": "packages/affiliate",
       "description": "Referral links, commissions, fraud checks and payouts for a partner program.",
       "deps": [
@@ -51,7 +51,7 @@
       ]
     },
     "@openprim/affiliate-react": {
-      "version": "0.1.5",
+      "version": "0.1.6",
       "directory": "packages/affiliate-react",
       "description": "React hooks for a partner dashboard: links, earnings and payout requests.",
       "deps": [
@@ -74,7 +74,7 @@
       ]
     },
     "@openprim/ai": {
-      "version": "0.2.2",
+      "version": "0.2.3",
       "directory": "packages/ai",
       "description": "One API for generating text with different AI providers, plus structured evaluation.",
       "deps": [],
@@ -182,7 +182,7 @@
       ]
     },
     "@openprim/auth-react": {
-      "version": "0.1.4",
+      "version": "0.1.5",
       "directory": "packages/auth-react",
       "description": "React hooks for sign-in, sign-up and password reset, plus role and permission checks.",
       "deps": [
@@ -199,7 +199,7 @@
       ]
     },
     "@openprim/billing": {
-      "version": "0.2.1",
+      "version": "0.3.0",
       "directory": "packages/billing",
       "description": "Take payments with Stripe, PayPal or Morning, and refund them through Stripe or PayPal.",
       "deps": [
@@ -235,7 +235,7 @@
       ]
     },
     "@openprim/billing-react": {
-      "version": "0.1.3",
+      "version": "0.1.4",
       "directory": "packages/billing-react",
       "description": "Stripe's payment form for React, with hooks to confirm the payment.",
       "deps": [
@@ -254,7 +254,7 @@
       ]
     },
     "@openprim/cache": {
-      "version": "0.3.1",
+      "version": "0.3.2",
       "directory": "packages/cache",
       "description": "A typed cache for memory, Redis or Cloudflare KV.",
       "deps": [
@@ -311,7 +311,7 @@
       ]
     },
     "@openprim/comments": {
-      "version": "0.2.4",
+      "version": "0.2.5",
       "directory": "packages/comments",
       "description": "Threaded comments with moderation and optional AI spam filtering.",
       "deps": [
@@ -334,7 +334,7 @@
       ]
     },
     "@openprim/commerce-cart": {
-      "version": "0.1.4",
+      "version": "0.1.5",
       "directory": "packages/commerce-cart",
       "description": "A shopping cart saved to your database, for guests and signed-in customers.",
       "deps": [
@@ -362,7 +362,7 @@
       ]
     },
     "@openprim/commerce-cart-react": {
-      "version": "0.1.2",
+      "version": "0.1.3",
       "directory": "packages/commerce-cart-react",
       "description": "A cart provider and hooks for React.",
       "deps": [
@@ -382,7 +382,7 @@
       ]
     },
     "@openprim/commerce-catalog": {
-      "version": "0.1.4",
+      "version": "0.1.5",
       "directory": "packages/commerce-catalog",
       "description": "Products, variants, categories and prices in any currency.",
       "deps": [
@@ -408,7 +408,7 @@
       ]
     },
     "@openprim/commerce-catalog-react": {
-      "version": "0.1.2",
+      "version": "0.1.3",
       "directory": "packages/commerce-catalog-react",
       "description": "React hooks for product pages and lists.",
       "deps": [
@@ -425,7 +425,7 @@
       ]
     },
     "@openprim/commerce-checkout": {
-      "version": "0.2.1",
+      "version": "0.2.2",
       "directory": "packages/commerce-checkout",
       "description": "Turns a cart into a paid order, and finds payments that got stuck.",
       "deps": [
@@ -467,7 +467,7 @@
       ]
     },
     "@openprim/commerce-checkout-react": {
-      "version": "0.1.5",
+      "version": "0.1.6",
       "directory": "packages/commerce-checkout-react",
       "description": "React hooks for starting and confirming checkout.",
       "deps": [
@@ -494,7 +494,7 @@
       ]
     },
     "@openprim/commerce-fulfillment": {
-      "version": "0.1.5",
+      "version": "0.1.6",
       "directory": "packages/commerce-fulfillment",
       "description": "Digital access, vouchers and shipping. Connect your own carrier.",
       "deps": [
@@ -530,7 +530,7 @@
       ]
     },
     "@openprim/commerce-inventory": {
-      "version": "0.1.4",
+      "version": "0.1.5",
       "directory": "packages/commerce-inventory",
       "description": "Inventory for your store: reserves stock during checkout so you don't sell the same item twice.",
       "deps": [
@@ -552,7 +552,7 @@
       ]
     },
     "@openprim/commerce-marketplace": {
-      "version": "0.1.5",
+      "version": "0.1.6",
       "directory": "packages/commerce-marketplace",
       "description": "Seller sign-up, listings, commission and payouts.",
       "deps": [
@@ -596,7 +596,7 @@
       ]
     },
     "@openprim/commerce-marketplace-react": {
-      "version": "0.1.3",
+      "version": "0.1.4",
       "directory": "packages/commerce-marketplace-react",
       "description": "React hooks for a seller dashboard: products, orders and earnings.",
       "deps": [
@@ -625,7 +625,7 @@
       ]
     },
     "@openprim/commerce-orders": {
-      "version": "0.2.1",
+      "version": "0.2.2",
       "directory": "packages/commerce-orders",
       "description": "Orders with statuses, payments, returns, and full or partial refunds.",
       "deps": [
@@ -655,7 +655,7 @@
       ]
     },
     "@openprim/commerce-orders-react": {
-      "version": "0.1.3",
+      "version": "0.1.4",
       "directory": "packages/commerce-orders-react",
       "description": "React hooks for order lists and order pages.",
       "deps": [
@@ -676,7 +676,7 @@
       ]
     },
     "@openprim/commerce-promotions": {
-      "version": "0.1.4",
+      "version": "0.1.5",
       "directory": "packages/commerce-promotions",
       "description": "Discount codes: percentage, fixed amount or buy one get one, with usage limits.",
       "deps": [
@@ -695,7 +695,7 @@
       ]
     },
     "@openprim/commerce-reviews": {
-      "version": "0.1.4",
+      "version": "0.1.5",
       "directory": "packages/commerce-reviews",
       "description": "Ratings and reviews from people who bought the product, with moderation and seller replies.",
       "deps": [
@@ -715,7 +715,7 @@
       ]
     },
     "@openprim/commerce-reviews-react": {
-      "version": "0.1.2",
+      "version": "0.1.3",
       "directory": "packages/commerce-reviews-react",
       "description": "React hooks to show and collect reviews.",
       "deps": [
@@ -780,7 +780,7 @@
       ]
     },
     "@openprim/content-react": {
-      "version": "0.1.4",
+      "version": "0.1.5",
       "directory": "packages/content-react",
       "description": "A content editor for React with autosave, plus a consent banner.",
       "deps": [
@@ -866,7 +866,7 @@
       ]
     },
     "@openprim/entitlements": {
-      "version": "0.1.4",
+      "version": "0.1.5",
       "directory": "packages/entitlements",
       "description": "Entitlements for your plans: who's on which plan, until when, and what it includes.",
       "deps": [
@@ -882,7 +882,7 @@
       ]
     },
     "@openprim/fields": {
-      "version": "0.2.4",
+      "version": "0.2.5",
       "directory": "packages/fields",
       "description": "Add custom fields and content blocks to any record, and filter records by field.",
       "deps": [
@@ -904,7 +904,7 @@
       ]
     },
     "@openprim/fields-react": {
-      "version": "0.1.3",
+      "version": "0.1.4",
       "directory": "packages/fields-react",
       "description": "React editors for custom fields and content blocks.",
       "deps": [
@@ -948,7 +948,7 @@
       ]
     },
     "@openprim/forms-react": {
-      "version": "0.1.3",
+      "version": "0.1.4",
       "directory": "packages/forms-react",
       "description": "Show a form and its submissions in React.",
       "deps": [
@@ -966,7 +966,7 @@
       ]
     },
     "@openprim/helpdesk": {
-      "version": "0.1.4",
+      "version": "0.1.5",
       "directory": "packages/helpdesk",
       "description": "Helpdesk conversations with status history, attachments and response deadlines.",
       "deps": [
@@ -985,7 +985,7 @@
       ]
     },
     "@openprim/i18n": {
-      "version": "0.2.3",
+      "version": "0.2.4",
       "directory": "packages/i18n",
       "description": "Translations, plurals, number formats, right-to-left text and locale URLs.",
       "deps": [
@@ -1025,7 +1025,7 @@
       ]
     },
     "@openprim/i18n-content": {
-      "version": "0.1.4",
+      "version": "0.1.5",
       "directory": "packages/i18n-content",
       "description": "Translate your own records field by field, and see which translations are out of date.",
       "deps": [
@@ -1047,7 +1047,7 @@
       ]
     },
     "@openprim/i18n-react": {
-      "version": "0.1.3",
+      "version": "0.1.4",
       "directory": "packages/i18n-react",
       "description": "Translations and text direction in your React components.",
       "deps": [
@@ -1070,7 +1070,7 @@
       ]
     },
     "@openprim/i18n-translator": {
-      "version": "0.2.2",
+      "version": "0.2.3",
       "directory": "packages/i18n-translator",
       "description": "Translates your content with AI and keeps track of what needs redoing.",
       "deps": [
@@ -1092,7 +1092,7 @@
       ]
     },
     "@openprim/inventory": {
-      "version": "0.1.4",
+      "version": "0.1.5",
       "directory": "packages/inventory",
       "description": "Stock across several locations: receipts, transfers, counts and cost of goods.",
       "deps": [
@@ -1109,7 +1109,7 @@
       ]
     },
     "@openprim/invoicing": {
-      "version": "0.1.5",
+      "version": "0.1.6",
       "directory": "packages/invoicing",
       "description": "Send invoices through Morning or your own provider, without issuing the same one twice.",
       "deps": [
@@ -1188,7 +1188,7 @@
       ]
     },
     "@openprim/ledger": {
-      "version": "0.1.6",
+      "version": "0.1.7",
       "directory": "packages/ledger",
       "description": "A ledger that tracks balances in any currency, with a full history and checks against overspending.",
       "deps": [
@@ -1263,7 +1263,7 @@
       ]
     },
     "@openprim/marketing": {
-      "version": "0.1.4",
+      "version": "0.1.5",
       "directory": "packages/marketing",
       "description": "Contact lists and campaigns that check consent and unsubscribes before anything is sent.",
       "deps": [
@@ -1291,7 +1291,7 @@
       ]
     },
     "@openprim/menus": {
-      "version": "0.1.4",
+      "version": "0.1.5",
       "directory": "packages/menus",
       "description": "Navigation menus you can nest and reorder.",
       "deps": [
@@ -1307,7 +1307,7 @@
       ]
     },
     "@openprim/menus-react": {
-      "version": "0.1.3",
+      "version": "0.1.4",
       "directory": "packages/menus-react",
       "description": "A menu editor for React.",
       "deps": [
@@ -1324,7 +1324,7 @@
       ]
     },
     "@openprim/metering": {
-      "version": "0.1.4",
+      "version": "0.1.5",
       "directory": "packages/metering",
       "description": "Usage metering and limits: counts what each customer uses and stops it at the plan's limit.",
       "deps": [
@@ -1375,7 +1375,7 @@
       ]
     },
     "@openprim/notifications-react": {
-      "version": "0.1.4",
+      "version": "0.1.5",
       "directory": "packages/notifications-react",
       "description": "A notification bell and list for React.",
       "deps": [
@@ -1393,7 +1393,7 @@
       ]
     },
     "@openprim/perf-react": {
-      "version": "0.1.2",
+      "version": "0.1.3",
       "directory": "packages/perf-react",
       "description": "Measures Core Web Vitals in your React app.",
       "deps": [],
@@ -1412,7 +1412,7 @@
       ]
     },
     "@openprim/query-react": {
-      "version": "0.2.2",
+      "version": "0.2.3",
       "directory": "packages/query-react",
       "description": "TanStack Query helpers for prefetching, optimistic updates and saved caches.",
       "deps": [
@@ -1442,7 +1442,7 @@
       ]
     },
     "@openprim/realtime": {
-      "version": "0.1.3",
+      "version": "0.1.4",
       "directory": "packages/realtime",
       "description": "WebSockets that reconnect on their own, with typed events and helpers for Cloudflare Workers.",
       "deps": [],
@@ -1465,7 +1465,7 @@
       ]
     },
     "@openprim/realtime-react": {
-      "version": "0.1.2",
+      "version": "0.1.3",
       "directory": "packages/realtime-react",
       "description": "React hooks for live events and who's online.",
       "deps": [
@@ -1521,7 +1521,7 @@
       ]
     },
     "@openprim/seo": {
-      "version": "0.2.2",
+      "version": "0.2.3",
       "directory": "packages/seo",
       "description": "Sitemaps, robots.txt, canonical URLs, hreflang and structured data.",
       "deps": [],
@@ -1550,7 +1550,7 @@
       ]
     },
     "@openprim/tax": {
-      "version": "0.1.4",
+      "version": "0.2.0",
       "directory": "packages/tax",
       "description": "Sales tax and VAT for a checkout: your own rates by country, state and category, or Stripe Tax.",
       "deps": [],
@@ -1576,7 +1576,7 @@
       ]
     },
     "@openprim/tenancy": {
-      "version": "0.1.6",
+      "version": "0.1.7",
       "directory": "packages/tenancy",
       "description": "Teams, members, roles and permissions for multi-tenant apps.",
       "deps": [
@@ -1607,7 +1607,7 @@
       ]
     },
     "@openprim/ui-editor": {
-      "version": "0.1.2",
+      "version": "0.1.3",
       "directory": "packages/ui-editor",
       "description": "A rich text editor for React, built on Tiptap.",
       "deps": [],
@@ -1635,7 +1635,7 @@
       ]
     },
     "@openprim/ui-primitives": {
-      "version": "0.2.2",
+      "version": "0.2.3",
       "directory": "packages/ui-primitives",
       "description": "Accessible React components you can theme, from buttons to data tables.",
       "deps": [
@@ -1848,7 +1848,7 @@
       ]
     },
     "@openprim/ui-tokens": {
-      "version": "0.1.2",
+      "version": "0.1.3",
       "directory": "packages/ui-tokens",
       "description": "Colors, corners, shadows and type for your whole app, as CSS variables.",
       "deps": [],
@@ -1874,7 +1874,7 @@
       ]
     },
     "@openprim/uploads": {
-      "version": "0.1.5",
+      "version": "0.1.6",
       "directory": "packages/uploads",
       "description": "File uploads: checks what a file really is, then stores it in Cloudflare R2 or Postgres.",
       "deps": [
@@ -1933,7 +1933,7 @@
       ]
     },
     "@openprim/uploads-react": {
-      "version": "0.1.2",
+      "version": "0.1.3",
       "directory": "packages/uploads-react",
       "description": "Upload hooks and a media library for React.",
       "deps": [],

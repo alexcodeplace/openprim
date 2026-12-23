@@ -1,5 +1,27 @@
 # @openprim/billing
 
+## 0.3.0
+
+### Minor Changes
+
+- afd3b5e: Take the money of a one-time PayPal payment. Until now `charge` created the order and the buyer approved it, but nothing collected it.
+  
+  - `PaypalProvider.captureOrder({ chargeKey, providerRef, amount, currency })` collects an order the buyer approved. It compares the amount and currency with what you asked for, and tells you when the payment was refunded. The README has a complete example, from the button to the paid order.
+  - `readCapture` tells you what PayPal has taken for an order, and takes nothing itself.
+  - `paypalOrderId(event)` gives you the PayPal order a webhook event is about, so you can find your own payment and call `captureOrder`.
+  - `charge` accepts `paypal: { returnUrl, cancelUrl }`, so PayPal can send the buyer back to your site.
+  - `merchantId` in the PayPal credentials makes `captureOrder` take money only for your own account. Set it.
+  - `ChargeFailedError` and `isChargeFailedError` tell you that this payment can't succeed any more.
+
+### Patch Changes
+
+- 3dd68e8: Every export now also has a `default` condition, which names the same file as `import`. Tools that load through `require` find the package now. `drizzle-kit generate` is one of them: it made no tables from a schema file that re-exports ours.
+- afd3b5e: `ingestWebhook` answers a PayPal webhook with a wrong or missing signature with 400, as it does for Stripe and Morning. It was 500, which looked like a fault in your app.
+- Updated dependencies [3dd68e8]
+- Updated dependencies [14d2d0d]
+  - @openprim/ledger@0.1.7
+  - @openprim/tax@0.2.0
+
 ## 0.2.1
 
 ### Patch Changes

@@ -17,9 +17,9 @@ import {
   ORDER_LIST_MAX_LIMIT,
   isOrderStatus,
   type Actor,
-  type Order,
   type OrderListFilter,
   type Page,
+  type StoredOrder,
 } from './types.js'
 
 const CURSOR_SEP = '|'
@@ -107,7 +107,7 @@ export async function listOrders(
   q: Querier<OrdersSchema>,
   actor: Actor,
   filter: OrderListFilter = {},
-): Promise<Page<Order>> {
+): Promise<Page<StoredOrder>> {
   if (!actorHasListScope(actor)) {
     return { items: [], nextCursor: null }
   }

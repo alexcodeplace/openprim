@@ -51,6 +51,34 @@ describe('reviveOrder', () => {
     }
   })
 
+  it('restores the dates, names and amounts of a server that sends them', () => {
+    const lines = [{ id: 'l1', orderId: 'o1', variantId: 'v1', kind: 'physical', qty: 2, unitPrice: '500', lineTotal: '1000', vendorId: null,
+      title: 'Mug, blue', paidMinor: '1090', taxMinor: 90 }]
+    const o = reviveOrder(wireOrder({ createdAt: '2026-12-23T10:00:00.000Z', paidAt: '2026-12-23T10:01:00.000Z', lines }))
+    expect(o.createdAt).toEqual(new Date('2026-12-23T10:00:00.000Z'))
+    expect(o.paidAt).toEqual(new Date('2026-12-23T10:01:00.000Z'))
+    expect(o.lines[0]).toMatchObject({ title: 'Mug, blue', paidMinor: 1090n, taxMinor: 90n })
+  })
+
+  it('keeps null for an order without them, and leaves them out when the server does not send them', () => {
+    const lines = [{ id: 'l1', orderId: 'o1', variantId: 'v1', kind: 'physical', qty: 1, unitPrice: '1', lineTotal: '1', vendorId: null,
+      title: null, paidMinor: null, taxMinor: null }]
+    const known = reviveOrder(wireOrder({ createdAt: new Date(0), paidAt: null, lines }))
+    expect(known).toMatchObject({ createdAt: new Date(0), paidAt: null })
+    expect(known.lines[0]).toMatchObject({ title: null, paidMinor: null, taxMinor: null })
+    const older = reviveOrder(wireOrder())
+    for (const field of ['createdAt', 'paidAt']) expect(older).not.toHaveProperty(field)
+    for (const field of ['title', 'paidMinor', 'taxMinor']) expect(older.lines[0]).not.toHaveProperty(field)
+  })
+
+  it('throws OrderWireError on a date, name or amount that is none', () => {
+    const line = { id: 'l1', orderId: 'o1', variantId: 'v1', kind: 'physical', qty: 1, unitPrice: '1', lineTotal: '1', vendorId: null }
+    for (const over of [{ createdAt: null }, { createdAt: 'yesterday' }, { createdAt: 0 }, { createdAt: new Date(NaN) }, { paidAt: '2026-13-45T99:00:00Z' },
+      { lines: [{ ...line, title: 5 }] }, { lines: [{ ...line, paidMinor: '1.5' }] }, { lines: [{ ...line, taxMinor: {} }] }]) {
+      expect(isOrderWireError((() => { try { return reviveOrder(wireOrder(over)) } catch (e) { return e } })()), JSON.stringify(over)).toBe(true)
+    }
+  })
+
   it('accepts a guestEmail buyerRef', () => {
     const o = reviveOrder(wireOrder({ buyerRef: { guestEmail: 'a@b.c' } }))
     expect(o.buyerRef).toEqual({ guestEmail: 'a@b.c' })

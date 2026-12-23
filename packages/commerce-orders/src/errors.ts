@@ -8,7 +8,8 @@ export class OrderValidationError extends Error {
   }
 }
 
-export type OrderIntegrityDetail = 'lines' | 'total' | 'splits'
+/** `tax` and `paid`: the amounts of the lines and of shipping do not add up to the order's. */
+export type OrderIntegrityDetail = 'lines' | 'total' | 'splits' | 'tax' | 'paid'
 
 export class OrderIntegrityError extends Error {
   override readonly name = 'OrderIntegrityError'

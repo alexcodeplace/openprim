@@ -1,4 +1,5 @@
 export { createShipment } from './physical/shipment.js'
+export { markSent, type MarkSentInput, type MarkSentResult } from './physical/mark-sent.js'
 export { buyShippingLabel } from './physical/label.js'
 export { handleCarrierWebhook } from './physical/webhook.js'
 export { trackShipment } from './physical/track.js'

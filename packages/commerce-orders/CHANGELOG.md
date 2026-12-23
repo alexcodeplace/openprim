@@ -1,5 +1,27 @@
 # @openprim/commerce-orders
 
+## 0.2.2
+
+### Patch Changes
+
+- 3dd68e8: Every export now also has a `default` condition, which names the same file as `import`. Tools that load through `require` find the package now. `drizzle-kit generate` is one of them: it made no tables from a schema file that re-exports ours.
+- 858f6e4: Drizzle Kit makes the same indexes as `pushSchema` now. Five were missing from the tables:
+  
+  - `uq_active_holder` (unique) and `ix_active_sku` on `stock_reservation`
+  - `ix_order_line_order` on `order_line`, `ix_refund_intent_order` on `refund_intent`
+  - `uq_stock_location_default_per_tenant` (unique) on `stock_location`
+  
+  If you only use `pushSchema`, nothing changes. If you ran `drizzle-kit push` on tables that `pushSchema` made, it dropped these indexes: run `pushSchema` again after the update.
+  
+  If you use Drizzle Kit, run `drizzle-kit generate` and `drizzle-kit migrate` after the update. Two of the indexes are unique. If one holder has two open holds for one item, or one tenant has two default locations, the migration fails and changes nothing. The README of commerce-inventory shows how to find and release such holds.
+- 1ef2100: `executeRefund` has a limit per line now, also for administrators. Before, only the order total was checked, so 45.00 could go back on a line of 30.00. The limit is the line's own price, and the order's tax and shipping as far as other lines did not use them, so a refund of what the buyer paid is never refused. It throws `RefundExceedsPaidError` with the new `context.orderLineId`.
+  
+  If your app writes a refund for the whole order on its first line, spread it over the lines. The refund that gives back the last of the order may still be on any line. Nothing changes in the database.
+- Updated dependencies [3dd68e8]
+- Updated dependencies [afd3b5e]
+- Updated dependencies [afd3b5e]
+  - @openprim/billing@0.3.0
+
 ## 0.2.1
 
 ### Patch Changes
