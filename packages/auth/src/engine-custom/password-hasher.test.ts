@@ -140,17 +140,15 @@ describe('createCustomEngine with passwordHasher', () => {
 
   it('initializes the same verifier once on cold sign-in for active, disabled and unknown accounts', async () => {
     vi.clearAllMocks()
-    const hasher = fakeHasher()
-    const { db, engine } = await setup(hasher)
+    const { db, engine } = await setup(fakeHasher())
     await engine.createUser({ email: 'off@example.com', password: 'pw' })
     await engine.createUser({ email: 'active@example.com', password: 'pw' })
     await db.update(authUsers).set({ status: 'disabled' }).where(eq(authUsers.email, 'off@example.com'))
     const activeHash = await storedHash(db, 'active@example.com')
 
     for (const email of ['ghost@example.com', 'off@example.com', 'active@example.com']) {
+      const hasher = fakeHasher()
       const cold = createCustomEngine({ db, jwtSecrets: [JWT_SECRET], passwordHasher: hasher })
-      hasher.hash.mockClear()
-      hasher.verify.mockClear()
       await expect(cold.signIn({ email, password: 'guess' })).rejects.toMatchObject({
         name: 'InvalidSessionError',
         reason: 'bad_credentials',
@@ -166,6 +164,17 @@ describe('createCustomEngine with passwordHasher', () => {
       expect(hasher.verify).toHaveBeenCalledTimes(2)
     }
     expectBuiltinUnused()
+  })
+
+  it('hashes the made-up password once per hasher, not once per engine', async () => {
+    const hasher = fakeHasher()
+    const { db } = await setup(hasher)
+    for (let request = 0; request < 3; request++) {
+      const engine = createCustomEngine({ db, jwtSecrets: [JWT_SECRET], passwordHasher: hasher })
+      await expect(engine.signIn({ email: 'ghost@example.com', password: 'guess' })).rejects.toMatchObject({ reason: 'bad_credentials' })
+    }
+    expect(hasher.hash).toHaveBeenCalledTimes(1)
+    expect(new Set(hasher.verify.mock.calls.map(([, stored]) => stored)).size).toBe(1)
   })
 
   it('shares failed cold initialization and retries before verifying an account', async () => {

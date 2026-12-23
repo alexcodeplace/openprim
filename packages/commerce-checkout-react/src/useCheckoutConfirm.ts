@@ -69,15 +69,16 @@ export function useCheckoutConfirm(): {
           // Ask the server. When the form comes back, it asks the PSP again.
           dispatch({ type: 'SETTLING', orderId, unclear: true })
         } else {
-          markPayment(cartId, orderId, {})
-          dispatch({ type: 'FAILED', error, orderId })
+          // If an earlier try is still unclear, this error doesn't answer that. "The card number is incomplete", for example.
+          markPayment(cartId, orderId, { unclear: state.unclear })
+          dispatch({ type: 'FAILED', error, orderId, unclear: state.unclear })
         }
       }
       // requires_redirect: leave phase 'confirming' — the browser is navigating away.
     } finally {
       confirming.current = false
     }
-  }, [cartId, confirmPayment, dispatch, state.clientSecret, state.orderId, state.phase])
+  }, [cartId, confirmPayment, dispatch, state.clientSecret, state.orderId, state.phase, state.unclear])
 
   return { confirm, status: phase === 'confirming' && status === 'idle' ? 'confirming' : status }
 }
