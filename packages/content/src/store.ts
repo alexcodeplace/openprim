@@ -25,6 +25,7 @@ import {
   type Sanitize,
 } from "./model.js";
 import { assertCanModify, assertCanPublish, type Actor } from "./authz.js";
+import { readRows } from "./rows.js";
 
 export type EntityRef = { id: string; slug: string; type: string };
 
@@ -150,7 +151,7 @@ export async function readFlatContentEntries(
     );
   }
 
-  const rows = await reader.execute(drizzle.sql`
+  const rows = await readRows(reader, drizzle.sql`
     SELECT id, slug, type, title, body, status, visibility,
       published_at AS "publishedAt", author,
       created_at AS "createdAt", updated_at AS "updatedAt"
@@ -310,7 +311,7 @@ const MAX_LIMIT = 100;
 
 type Row = typeof contentEntries.$inferSelect;
 
-function toEntry(row: Row, terms: ContentEntry["terms"]): ContentEntry {
+export function toEntry(row: Row, terms: ContentEntry["terms"]): ContentEntry {
   return {
     id: row.id,
     slug: row.slug,
@@ -342,7 +343,10 @@ function toEntry(row: Row, terms: ContentEntry["terms"]): ContentEntry {
 }
 
 const PASSWORD_PROTECTED = drizzle.sql<unknown>`EXISTS (SELECT 1 FROM content_password_credentials pc WHERE pc.entry_id = content_entries.id)`;
-const READ_COLS = { ...drizzle.getTableColumns(contentEntries), passwordProtected: PASSWORD_PROTECTED };
+export const READ_COLS = { ...drizzle.getTableColumns(contentEntries), passwordProtected: PASSWORD_PROTECTED };
+
+/** Drivers give a condition back as a boolean, a number or text. */
+export const isTrue = (value: unknown): boolean => value === true || value === 1 || value === "1" || value === "t";
 
 /** These readers take no password, so a protected body is left empty for everyone but its author and editors. */
 async function entryForViewer(
@@ -351,7 +355,7 @@ async function entryForViewer(
   viewer?: Actor | null
 ): Promise<ContentEntry> {
   const { passwordProtected: stored, ...columns } = row;
-  const passwordProtected = stored === true || stored === 1 || stored === "1" || stored === "t";
+  const passwordProtected = isTrue(stored);
   const entry = { ...(await entryWithTerms(db, columns)), passwordProtected };
   const open = viewer?.canEditAny || (viewer != null && row.author === viewer.id);
   return passwordProtected && !open ? { ...entry, body: "" } : entry;
