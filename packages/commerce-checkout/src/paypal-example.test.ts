@@ -38,6 +38,7 @@ function fakePaypal(prefix: string) {
     calls: [] as string[],
     captureStatus: 'COMPLETED',
     loseAnswers: 0,
+    onRead: (_id: string): Response | undefined => undefined,
     refuseCapture: (_order: PaypalOrder): Response | undefined => undefined,
     unit: (id: string) => server.orders.get(id)!.purchase_units[0]!,
     approve(id: string) { Object.assign(server.orders.get(id)!, { status: 'APPROVED', links: [] }) },
@@ -66,7 +67,7 @@ function fakePaypal(prefix: string) {
     if (method === 'GET') {
       if (kind === 'payments') return Response.json({ ...server.unit(id.replace(/^CAP/, '')).payments!.captures[0], supplementary_data: { related_ids: { order_id: id.replace(/^CAP/, '') } } })
       const read = server.orders.get(id)
-      return read ? Response.json(read) : refusal('INVALID_RESOURCE_ID', 404)
+      return server.onRead(id) ?? (read ? Response.json(read) : refusal('INVALID_RESOURCE_ID', 404))
     }
     const repeated = known.get(requestId)
     if (repeated) return repeated()
@@ -291,6 +292,30 @@ describe('a checkout paid with PayPal', () => {
     shop.server.loseAnswers = 1
     await expect(shop.finishOrder(orderId)).resolves.toMatchObject({ kind: 'settled' })
     expect(shop.booked()).toEqual([1190n])
+  })
+
+  it.each<[string, (shop: ReturnType<typeof open>, paypalId: string) => void]>([
+    ['PayPal refused one request and took the money for another', (shop) => {
+      shop.server.refuseCapture = (asked) => { shop.server.capture(asked); return refusal('TRANSACTION_REFUSED') }
+    }],
+    ['PayPal did not know the order for a moment', (shop, paypalId) => {
+      shop.server.capture(shop.server.orders.get(paypalId)!)
+      let once = true
+      shop.server.onRead = () => { const gone = once ? refusal('INVALID_RESOURCE_ID', 404) : undefined; once = false; return gone }
+    }],
+  ])('books the money and says so when it comes for an order that had failed: %s', async (_name, happen) => {
+    const shop = open()
+    const { orderId, paypalId } = await shop.checkout()
+    shop.server.approve(paypalId)
+    happen(shop, paypalId)
+    await expect(shop.finishOrder(orderId)).resolves.toEqual({ kind: 'failed' })
+    expect([await shop.status(orderId), shop.booked()]).toEqual(['failed', []])
+    expect(console.error).not.toHaveBeenCalled()
+    expect(await shop.deliver('PAYMENT.CAPTURE.COMPLETED', captureOf(paypalId))).toBe(200)
+    expect([await shop.status(orderId), shop.booked()]).toEqual(['failed', [1190n]])
+    expect(await countGrantsForOrder(db, orderId)).toBe(0)
+    expect(console.error).toHaveBeenCalledTimes(1)
+    expect(console.error).toHaveBeenCalledWith(expect.stringContaining(`Look at order ${orderId}`))
   })
 
   it('is delivered later when the delivery failed first', async () => {
