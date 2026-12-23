@@ -9,12 +9,12 @@ session state. Do not store or compare credentials in presentation code.
 ## What to install
 
 The core, `/otp-email` and `/oidc-client` work without a database. `/oidc-client` needs `openid-client`.
-These entries keep their data in your database through Drizzle, so your project needs `drizzle-orm` too. All but the first two
+These entries keep their data in your database through Drizzle, so your project needs `drizzle-orm` too. All but the first three
 also take a client of `@openprim/db`, because they need its transactions:
 
 | Import | Install |
 | --- | --- |
-| `@openprim/auth/api-keys`, `/links` | `npm install drizzle-orm` |
+| `@openprim/auth/api-keys`, `/links`, `/otp-email/db` | `npm install drizzle-orm` |
 | `@openprim/auth/oauth-provider` | `npm install drizzle-orm @openprim/db` |
 | `@openprim/auth/engine-custom` | `npm install drizzle-orm @openprim/db` |
 | `@openprim/auth/email-ownership` | `npm install drizzle-orm @openprim/db` |
@@ -200,7 +200,17 @@ if (userId) await engine.setPassword(userId, password)
 
 ## Codes by email
 
-`createOtpEmail` from `@openprim/auth/otp-email` needs a store with four operations. `chargeAttempt` and `consume`
+`createOtpEmail` from `@openprim/auth/otp-email` sends the codes and checks them. `dbOtpStore` keeps them in your Postgres or D1:
+
+```ts
+import { createOtpEmail } from '@openprim/auth/otp-email'
+import { dbOtpStore, pushSchema } from '@openprim/auth/otp-email/db'
+
+await pushSchema(db) // creates the table, once
+const otp = createOtpEmail({ mail, store: dbOtpStore(db), from: 'login@example.com' })
+```
+
+A store of your own needs four operations. `chargeAttempt` and `consume`
 must each be a single atomic statement, and must report whether they changed a row:
 
 ```sql

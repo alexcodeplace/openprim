@@ -70,6 +70,11 @@
       "import": "./dist/otp-email.js",
       "default": "./dist/otp-email.js"
     },
+    "./otp-email/db": {
+      "types": "./dist/otp-email/db.d.ts",
+      "import": "./dist/otp-email/db.js",
+      "default": "./dist/otp-email/db.js"
+    },
     "./oidc-client": {
       "types": "./dist/oidc-client.d.ts",
       "import": "./dist/oidc-client.js",

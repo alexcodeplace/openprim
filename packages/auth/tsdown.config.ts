@@ -13,6 +13,7 @@ export default defineConfig(
       'src/oidc-client.ts',
       'src/oidc-provider-better-auth.ts',
       'src/otp-email.ts',
+      'src/otp-email/db.ts',
       'src/oauth-provider/index.ts',
     ],
     // The build copies the types and the few functions auth uses out of @openprim/db, a dev dependency,
