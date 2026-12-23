@@ -364,15 +364,24 @@ const REQUEST_KEY = /^refund:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
 const STRIPE_PAYMENT_ID = /^(?:pi|ch|cs)_/
 
 /**
- * Where else a refund may be in the ledger. Versions up to 0.3.0 named a refund at PayPal after the subscription and the month of the
- * payment. For Stripe, earlier versions booked it under the payment's ID after `executeRefund` and
+ * PayPal's refunds of subscription payments. Versions up to 0.3.0 named one after the subscription and the month of the payment when
+ * PayPal reported it. The answer of `refundSale` had no key, so apps used their own, mostly the one they had sent to PayPal.
+ */
+function otherPaypalBookings(refundKey: string, id: string, refund: RefundConfirmInput): AppendEntryInput['sameAs'] {
+  const { chargeKey, providerChargeId, requestKey, subscriptionId, period } = refund
+  if (providerChargeId === undefined && requestKey === undefined) return undefined
+  const charges = [chargeKey, providerChargeId, ...(subscriptionId && period ? [`${subscriptionId}:${period}`] : [])]
+  const keys = [...charges.flatMap((charge) => charge === undefined ? [] : [idempotencyKey(['refund', charge, id])]), ...(requestKey ? [requestKey] : [])]
+    .filter((key) => key !== refundKey)
+  return keys.length > 0 ? { id, keys: [...new Set(keys)] } : undefined
+}
+
+/**
+ * Where else a Stripe refund may be in the ledger. Earlier versions booked it under the payment's ID after `executeRefund` and
  * under the charge key from the webhook, and a purchase books it under the key of its request.
  */
 function otherBookings(refundKey: string, refund: RefundConfirmInput): AppendEntryInput['sameAs'] {
-  if (refund.providerRef && refund.subscriptionId && refund.period) {
-    const monthly = idempotencyKey(['refund', `${refund.subscriptionId}:${refund.period}`, refund.providerRef])
-    return monthly === refundKey ? undefined : { id: refund.providerRef, keys: [monthly] }
-  }
+  if (refund.providerRef !== undefined && !STRIPE_REFUND_ID.test(refund.providerRef)) return otherPaypalBookings(refundKey, refund.providerRef, refund)
 
   const [kind, , last, ...rest] = refundKey.split(':')
   const id = refund.providerRef ?? (kind === 'refund' && rest.length === 0 ? last : undefined)

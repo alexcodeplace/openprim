@@ -301,21 +301,52 @@ describe('the ledger', () => {
     expect(await deltas()).toEqual([1200n, 1200n])
   })
 
-  it('has a refund once, booked with its answer and with the message', async () => {
-    const answer = Response.json({ id: 'REFUND1', state: 'completed', sale_id: 'SALE1', amount: { total: '3.25', currency: 'USD' } }, { status: 201 })
-    const server = paypal({ answer: () => answer })
-    const result = await server.provider.refundSale({ providerChargeId: 'SALE1', amountMinor: 325n, currency: 'USD', refundKey: 'staff-1' })
-    if (result.kind !== 'confirmed') throw new Error(result.kind)
-    await confirmRefund(result.refundKey!, { chargeKey: 'SALE1', amount: 325, currency: 'USD', providerRef: result.providerRefundId }, bag)
+  describe('a refund that the app books with the answer of refundSale and with the message', () => {
+    /** Books the answer. `own` is an app that keeps using the key it sent. */
+    const answer = async (chargeKey = 'SALE1', own = false) => {
+      const response = () => Response.json({ id: 'REFUND1', state: 'completed', sale_id: 'SALE1', amount: { total: '3.25', currency: 'USD' } }, { status: 201 })
+      const request = { providerChargeId: 'SALE1', amountMinor: 325n, currency: 'USD', refundKey: 'staff-1' }
+      const result = await paypal({ answer: response }).provider.refundSale(request)
+      if (result.kind !== 'confirmed') throw new Error(result.kind)
+      await confirmRefund((own ? undefined : result.refundKey) ?? request.refundKey, {
+        chargeKey, amount: Number(result.amountMinor), currency: result.currency,
+        providerRef: result.providerRefundId, providerChargeId: request.providerChargeId, requestKey: request.refundKey,
+      }, bag)
+    }
+    const message = () => deliver(paypal(), refunded())
+    const month = `${SUBSCRIPTION}:2026-07`
 
-    delete server.resources.answer
-    await deliver(server, refunded())
-    expect(await deltas()).toEqual([-325n])
+    it.each([
+      ['the answer first', [answer, message]],
+      ['the message first', [message, answer]],
+      ['both twice', [message, answer, answer, message]],
+    ])('is there once with %s', async (_name, steps) => {
+      for (const step of steps) await step()
+      expect(await deltas()).toEqual([-325n])
+    })
+
+    it.each([
+      ['the month, and then the message', `refund:${SUBSCRIPTION}%3A2026-07:REFUND1`, message],
+      ['the month, and then the answer', `refund:${SUBSCRIPTION}%3A2026-07:REFUND1`, () => answer(month)],
+      ['the key the app had sent, and then the answer', 'staff-1', answer],
+    ])('keeps the entry of an earlier version under %s', async (_name, key, step) => {
+      await earlier(key, -325n, '2026-08-02T10:00:03Z')
+      await step()
+      expect(await deltas()).toEqual([-325n])
+    })
+
+    it('is there once when the app books the answer under its own key after the message', async () => {
+      await message()
+      await answer('SALE1', true)
+      expect(await deltas()).toEqual([-325n])
+    })
+
+    it('is another one than a second refund of the same amount', async () => {
+      await answer()
+      const second = { id: 'REFUND2', state: 'completed', sale_id: 'SALE1', amount: { total: '-3.25', currency: 'USD' } }
+      await deliver(paypal({ refunds: [second] }), refunded(second, 'WH-REFUND-2'))
+      expect(await deltas()).toEqual([-325n, -325n])
+    })
   })
 
-  it('keeps the entry that an earlier version made for the same refund', async () => {
-    await earlier(`refund:${SUBSCRIPTION}%3A2026-07:REFUND1`, -325n, '2026-08-02T10:00:03Z')
-    await deliver(paypal(), refunded())
-    expect(await deltas()).toEqual([-325n])
-  })
 })
