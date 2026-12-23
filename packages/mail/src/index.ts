@@ -91,6 +91,8 @@ export class MailProviderError extends MailError {
     readonly cause?: unknown,
     /** The status of the provider's answer. Without one there was no answer, or none that says what became of the email. */
     readonly status?: number,
+    /** How long the provider asks to wait before the next try, when it said so. */
+    readonly retryAfterMs?: number,
   ) {
     super(message)
   }

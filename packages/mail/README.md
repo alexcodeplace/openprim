@@ -104,6 +104,57 @@ Files grow by a third on their way out, so 30 MB of PDFs fill a 40 MB email. Bre
 
 File names can come straight from your users: one with a line break, a path or a double quote in it is refused. Which extensions and types you allow is up to you. The type is what the uploader says it is, and nothing here compares it with the bytes. For photos, `detectMimeFromMagicBytes` from `@openprim/uploads/magic-bytes` does.
 
+## Send it later
+
+```ts
+import { makeResendScheduler } from '@openprim/mail/schedule'
+
+const later = makeResendScheduler({ apiKey: process.env.RESEND_API_KEY! })
+
+const { cancelId } = await later.schedule({
+  from: 'Example Clinic <hello@example.com>',
+  to: 'ada@example.com',
+  subject: 'See you tomorrow at nine',
+  text: 'Reply to this email if you can\'t make it.',
+}, new Date('2027-01-14T09:00:00Z'))
+
+await later.cancel(cancelId) // Ada moved her appointment
+```
+
+| Provider | Function | How far ahead | `idempotencyKey` |
+|---|---|---|---|
+| Resend | `makeResendScheduler` | 30 days | Yes |
+| Brevo | `makeBrevoScheduler` | 72 hours | Yes |
+| SendGrid | `makeSendGridScheduler` | 72 hours | No |
+
+SendGrid stops cancelling 10 minutes before the email goes out. To send files later, pass the same `attachments` as above.
+
+## Send many at once
+
+```ts
+import { makeResendBatch } from '@openprim/mail/batch/resend'
+
+const batch = makeResendBatch({ apiKey: process.env.RESEND_API_KEY! })
+
+const results = await batch.send(
+  subscribers.map(({ email, name }) => ({
+    from: 'Example Shop <news@example.com>',
+    to: email,
+    subject: `${name}, your weekly digest`,
+    text: digestFor(name),
+  })),
+  { idempotencyKey: 'digest-2027-week-2' },
+)
+
+results.forEach((result, i) => {
+  if (!result.ok) console.log(`Email ${i} didn't go out:`, result.error.message)
+})
+```
+
+The results are in the order of your list. Make it as long as you like: Resend takes 100 emails per request and the rest goes in the next one. If something fails halfway, send the same list with the same key again, and Resend skips the emails it already has. When Resend says you're too fast, the batch stops there: the emails that are left have an error with `retryable` and `retryAfterMs`.
+
+`makePostmarkBatch({ serverToken })` from `@openprim/mail/batch/postmark` does the same, 500 per request and without a key. Send only the emails again whose error is `retryable`.
+
 ## When a send fails
 
 ```ts
@@ -113,11 +164,13 @@ try {
   await mail.send(message)
 } catch (error) {
   if (error instanceof MailValidationError) console.log('Fix this field:', error.field) // nothing was sent
-  if (error instanceof MailProviderError && error.retryable) await sendAgainLater(message)
+  if (error instanceof MailProviderError && error.retryable) await sendAgainLater(message, error.retryAfterMs)
 }
 ```
 
 Log `error.message` and not the whole error. The message has no addresses and none of the provider's words. The words are in `error.cause`, except at Resend, and they can quote an address. `error.status` has the status of the provider's answer, such as 422.
+
+When you send faster than your provider allows, the error is `retryable`. Resend, Brevo and SendGrid say how long to wait, and you get that in `error.retryAfterMs`. Postmark and Amazon SES don't. Amazon [suggests up to 10 minutes](https://docs.aws.amazon.com/ses/latest/dg/manage-sending-quotas-errors.html).
 
 Set `idempotencyKey` on the message, and use the same key when you try again:
 

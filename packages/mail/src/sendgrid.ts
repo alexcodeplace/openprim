@@ -81,6 +81,7 @@ export function makeSendGridAdapter<M extends MailMessage = PlainMailMessage>({
           response.status === 429 || response.status >= 500,
           { status: response.status, body: await response.text().catch(() => '') },
           response.status,
+          response.status === 429 ? Math.max(0, Number(response.headers.get('x-ratelimit-reset')) * 1000 - Date.now()) || undefined : undefined,
         )
       }
 
