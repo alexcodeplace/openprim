@@ -3,13 +3,14 @@ import { drizzle } from 'drizzle-orm/pglite'
 import { PGlite } from '@electric-sql/pglite'
 import { describe, expect, it, vi } from 'vitest'
 import { createPgliteClient } from '@openprim/db/pglite'
-import { withTransactionIdentity, type TransactionalDatabase } from '@openprim/db'
+import { fromDrizzle, getTransactionIdentity, withTransactionIdentity, type PostgresTransaction, type TransactionalDatabase } from '@openprim/db'
 import { EmailTakenError, getSession, UserNotFoundError, type EndSessionsOptions } from '../index.js'
 import {
   createCustomEngine,
   InvalidEngineConfigError,
   countStalePasswordHashes,
   customAuthSchema,
+  pushSchema,
   hashPassword,
   authUsers,
   userSessions,
@@ -17,6 +18,7 @@ import {
   lookupUserSessionState,
   type RateLimitHook,
 } from './index.js'
+import type { EndTokens } from './change-user.js'
 import { issueServiceToken, resolveServiceToken } from './service-token.js'
 import { rotateRefreshToken, GRACE_WINDOW_MS } from './refresh.js'
 import { hashToken } from '@openprim/util/tokens'
@@ -551,7 +553,7 @@ describe('credential rotation + fail-closed config (spec amendment 2026-07-02)',
     ['a new password', (engine, userId, options) => engine.setPassword(userId, 'new-pw', options)],
     ['endSessions', (engine, userId, options) => engine.endSessions(userId, options)],
   ] as [string, (engine: ReturnType<typeof createCustomEngine>, userId: string, options?: EndSessionsOptions) => Promise<void>][])('%s', (_name, end) => {
-    async function signedIn(endTokens?: () => Promise<void>) {
+    async function signedIn(endTokens?: EndTokens<typeof customAuthSchema>) {
       const { db } = await setupEngine()
       const engine = createCustomEngine({ db, jwtSecrets: [JWT_SECRET], pepper, endTokens })
       const user = async (email: string) => {
@@ -572,12 +574,15 @@ describe('credential rotation + fail-closed config (spec amendment 2026-07-02)',
     }
 
     it('ends every session and token of this user, and nobody else', async () => {
-      const endTokens = vi.fn(async () => {})
-      const { engine, ann, bob } = await signedIn(endTokens)
+      const ended: string[] = []
+      const { engine, ann, bob } = await signedIn(async (tx, userId) => {
+        getTransactionIdentity(tx as PostgresTransaction<typeof customAuthSchema>) // the open transaction of the engine
+        ended.push(userId)
+      })
       await end(engine, ann.userId)
       expect(await ann.works()).toEqual([false, false, false, false, false])
       expect(await bob.works()).toEqual([true, true, true, true, true])
-      expect(endTokens.mock.calls).toEqual([[expect.anything(), ann.userId]])
+      expect(ended).toEqual([ann.userId])
     })
 
     it('leaves the tokens alone when you say so', async () => {
@@ -599,6 +604,22 @@ describe('credential rotation + fail-closed config (spec amendment 2026-07-02)',
       const { engine } = await setupEngine()
       await expect(end(engine, 'nobody')).rejects.toBeInstanceOf(UserNotFoundError)
     })
+  })
+
+  it('works on the Drizzle client that an app already has', async () => {
+    const client = new PGlite()
+    const db = fromDrizzle(drizzle(client, { schema: customAuthSchema }))
+    await pushSchema(db)
+    const ended: string[] = []
+    const engine = createCustomEngine({ db, jwtSecrets: [JWT_SECRET], pepper, endTokens: async (_tx, userId) => { ended.push(userId) } })
+    const { userId } = await engine.createUser({ email: 'own@example.com', password: 'pw' })
+    const session = await engine.signIn({ email: 'own@example.com', password: 'pw' })
+    await engine.setPassword(userId, 'new-pw')
+    expect(ended).toEqual([userId])
+    await expect(engine.verifySession(session.accessToken)).resolves.toBeNull()
+    await expect(engine.refresh(session.refreshToken)).resolves.toBeNull()
+    await expect(engine.signIn({ email: 'own@example.com', password: 'new-pw' })).resolves.toMatchObject({ principal: { userId } })
+    await client.close()
   })
 
   it('createCustomEngine fails closed on empty jwtSecrets / empty secret / missing current pepper secret', async () => {

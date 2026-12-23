@@ -1,5 +1,5 @@
 import {
-  Button, Cluster, Container, Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle, DialogTrigger, Divider, DropdownMenu,
+  Button, Calendar, Cluster, Container, Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle, DialogTrigger, Divider, DropdownMenu,
   DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Field, Grid, Input, Radio, RadioGroup, Select, SelectContent, SelectItem,
   SelectTrigger, SelectValue, Stack, Tabs, TabsList, TabsTrigger,
 } from '@openprim/ui-primitives/radix'
@@ -65,6 +65,8 @@ export default function UiLookHarness() {
             {['Free', 'Pro'].map((plan) => <label key={plan} className="flex items-center gap-2"><Radio value={plan} />{plan}</label>)}
           </RadioGroup>
         </Field>
+        {/* This month has no days of another month around it. */}
+        <div id="calendar"><Calendar month={new Date(2026, 1, 1)} selected={new Date(2026, 1, 10)} /></div>
       </Stack>
     </Container>
   )

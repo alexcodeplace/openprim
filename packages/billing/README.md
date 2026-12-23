@@ -502,6 +502,37 @@ Morning creates the paid document automatically, so `emitsInvoiceOnCharge` is `t
 Morning has no documented refund API. Catch `isUnsupportedOperation(error)` and show a
 refund-unavailable/manual-support state; never report a successful reversal.
 
+## Read, cancel and pay back a Stripe payment
+
+`stripe` from `@openprim/billing/stripe` has a call for each, so you need no Stripe client of your own. Save `providerRef` from `charge`
+with your order:
+
+```ts
+import { stripe } from '@openprim/billing/stripe'
+
+const payments = stripe({ secretKey, webhookSecret })
+const ref = { chargeKey: order.id, providerRef: order.paymentId, amount: order.total, currency: order.currency }
+
+const now = await payments.readCharge(ref)     // the return page, or to show the form again
+const end = await payments.cancelCharge(ref)   // nobody can pay it any more, if `end.kind` is 'cancelled'
+await payments.refund({ refundKey: 'return-7', providerChargeId: order.paymentId, amount: 500 })
+```
+
+`readCharge` and `cancelCharge` say how the payment is:
+
+| `kind` | What it means |
+| --- | --- |
+| `requires_client_action` | The buyer has to pay, or to try again. Give `clientSecret` to Stripe's form. |
+| `pending` | The buyer is done and the money comes later, as with a bank debit or a voucher. It's not cancelled. |
+| `settled` | You have the money. Pass the result to `confirmSettlement`. `refunds` has what went back. |
+| `refunded` | The buyer paid and got all of it back. |
+| `cancelled` | No money comes any more. |
+
+- **Close an order only on `cancelled`.** The buyer can be faster than you, and then it's `settled`. After an error you know nothing: try again.
+- `refund` looks for a refund with the same `refundKey` first, so a second try pays nothing twice, even days later. It takes a seller's
+  share back when the payment gave them one.
+- Another amount, currency or charge than the payment has is an error.
+
 ### Observe an original Stripe payment without creating one
 
 `readOriginalStripeCharge(stripeClient, {chargeKey, providerRef, amountMinor, currency, livemode})`

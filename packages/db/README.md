@@ -51,7 +51,7 @@ await db.transaction(async (tx) => {
 })
 ```
 
-- Your own `db` and `tx` stay as they are. `execute` still gives you what your driver gives, and the packages get plain rows.
+- Your own `db` and `tx` stay as they are, and `execute` still gives you what your driver gives.
 - No cast is needed, and calling it again for the same transaction gives the same handle.
 - In a transaction that you opened, two checks are missing: that it is still open, and that no error of ours was caught inside it. So
   let our errors through. `fromDrizzle(db).transaction(…)` has both checks.

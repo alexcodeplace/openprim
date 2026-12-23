@@ -6,7 +6,7 @@ import { __optionsLifecycleInternals, type FieldsReader, type OptionsPageDefinit
 import { canonicalFieldGroupHash } from './schema.js'
 import { requireAuthorizedFieldsContext, type FieldsContext } from './types.js'
 
-type StoredDefinition = { kind: 'group' | 'block' | 'options'; key: string; origin: string; canonicalHash: string; definition: string | null }
+type StoredDefinition = { kind: 'group' | 'block' | 'options'; key: string; origin: string; canonicalHash: string; active: unknown; definition: string | null }
 
 const blockDefinitionRef = (key: string) => ({ entityType: 'fields-block-definition', entityId: key })
 
@@ -27,12 +27,14 @@ export async function authorizeImportedDefinitions(
   if (groups.length + versions.length + blocks.length + blockVersions.length + optionsPages.length + pageValues.length === 0) return
   const authorized = requireAuthorizedFieldsContext(context)
   const stored = await readRows<StoredDefinition>(db, sql`
-    SELECT 'group' AS kind, key, origin, canonical_hash AS "canonicalHash", CAST(NULL AS text) AS definition FROM field_group_definitions
-    UNION ALL SELECT 'block', key, origin, canonical_hash, CAST(NULL AS text) FROM field_block_definitions
-    UNION ALL SELECT 'options', key, origin, canonical_hash, CAST(definition AS text) FROM field_options_definitions`)
+    SELECT 'group' AS kind, key, origin, canonical_hash AS "canonicalHash", active, CAST(NULL AS text) AS definition FROM field_group_definitions
+    UNION ALL SELECT 'block', key, origin, canonical_hash, active, CAST(NULL AS text) FROM field_block_definitions
+    UNION ALL SELECT 'options', key, origin, canonical_hash, active, CAST(definition AS text) FROM field_options_definitions`)
   const find = (kind: StoredDefinition['kind'], key: string) => stored.find((row) => row.kind === kind && row.key === key)
   const isKept = (row: StoredDefinition | undefined) => row !== undefined && row.origin !== 'code' && policy === 'preserveDestination'
-  const isWritten = (row: StoredDefinition | undefined, canonicalHash: string) => !isKept(row) && row?.canonicalHash !== canonicalHash
+  // An import also switches a page or block on again. D1 gives 0 and 1 for false and true.
+  const isWritten = (row: StoredDefinition | undefined, canonicalHash: string, active = true) =>
+    !isKept(row) && (row?.canonicalHash !== canonicalHash || Boolean(row.active) !== active)
 
   const usedBy = new Set<string>()
   const useIn = async (key: string, values: boolean) => {
@@ -47,7 +49,7 @@ export async function authorizeImportedDefinitions(
   }
   for (const group of groups) {
     const row = find('group', group.key)
-    if (!isWritten(row, await canonicalFieldGroupHash(group))) continue
+    if (!isWritten(row, await canonicalFieldGroupHash(group), group.active)) continue
     await assertFieldsAuthorized(context, 'manageDefinitions', groupDefinitionRef(group.key))
     if (row) await useIn(group.key, true)
   }
