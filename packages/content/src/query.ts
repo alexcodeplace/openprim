@@ -15,7 +15,7 @@ import {
 import { SQLiteSyncDialect } from 'drizzle-orm/sqlite-core'
 import type { Dialect } from '@openprim/db'
 import type { D1BatchItem, D1BatchResult, D1Client } from '@openprim/db/sqlite/d1'
-import type { ContentPrincipal } from './authz.js'
+import { isPublishedStatus, type ContentPrincipal } from './authz.js'
 import type { ContentEntry, ContentMediaRef, ContentVisibility, TermRef } from './model.js'
 import type { ContentCapabilityAdapters } from './lifecycle.js'
 import type { ResolvedContentType } from './registry.js'
@@ -197,16 +197,20 @@ function authorizedTypeStatusPredicate(context: ContentQueryContext, dialect: Di
     const visibility: ContentVisibility[] = ['public']
     if (principal.member) visibility.push('members')
     if (principal.capabilities.has(type.capabilities.readPrivate)) visibility.push('private')
-    return { type, visibility }
+    // As in authorizeContentAction: whoever may edit an entry also reads it before it is published.
+    const unpublished = principal.capabilities.has(type.capabilities.editOthers) ? 'all'
+      : principal.capabilities.has(type.capabilities.editOwn) ? 'own' : 'none'
+    return { type, visibility, unpublished }
   })
   const live = isNull(contentEntries.deletedAt)
 
   if (dialect === 'sqlite') {
     // Bind registry data independently of its size. A type's omitted status list uses
     // the shared registry, so unrestricted types never duplicate all resolved statuses.
-    const types = Object.fromEntries(scopes.map(({ type, visibility }) => [type.key, {
-      revision: type.revision, visibility, statuses: type.statusKeys ?? null,
+    const types = Object.fromEntries(scopes.map(({ type, visibility, unpublished }) => [type.key, {
+      revision: type.revision, visibility, unpublished, statuses: type.statusKeys ?? null,
     }]))
+    const published = [...statuses.values()].filter(isPublishedStatus).map(status => status.key)
     const revisions = Object.fromEntries([...statuses.values()].map(status => [status.key, status.revision]))
     return sql`${live}
       AND (${contentEntries.status}, ${contentEntries.statusDefinitionRevision}) IN (
@@ -225,17 +229,24 @@ function authorizedTypeStatusPredicate(context: ContentQueryContext, dialect: Di
               SELECT value FROM json_each(authorized_type.value, '$.statuses')
             )
           )
+          AND (
+            json_extract(authorized_type.value, '$.unpublished') = 'all'
+            OR (json_extract(authorized_type.value, '$.unpublished') = 'own' AND ${contentEntries.author} = ${principal.id})
+            OR ${contentEntries.status} IN (SELECT value FROM json_each(${JSON.stringify(published)}))
+          )
       )`
   }
 
   const branches: SQL[] = []
   const allStatusKeys = [...statuses.keys()]
-  for (const { type, visibility } of scopes) {
+  for (const { type, visibility, unpublished } of scopes) {
     const statusBranches: SQL[] = []
     for (const key of type.statusKeys ?? allStatusKeys) {
       const status = statuses.get(key)
       if (!status) continue
-      statusBranches.push(and(eq(contentEntries.status, key), eq(contentEntries.statusDefinitionRevision, status.revision))!)
+      if (unpublished === 'none' && !isPublishedStatus(status)) continue
+      const own = unpublished === 'own' && !isPublishedStatus(status) ? eq(contentEntries.author, principal.id) : undefined
+      statusBranches.push(and(eq(contentEntries.status, key), eq(contentEntries.statusDefinitionRevision, status.revision), own)!)
     }
     if (statusBranches.length === 0) continue
     branches.push(and(

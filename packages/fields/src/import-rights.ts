@@ -1,0 +1,71 @@
+import { sql } from 'drizzle-orm'
+import { assertDefinitionMigration, assertFieldsAuthorized, assertPrincipalCapability, fieldsRequestHash, groupDefinitionRef } from './definition-lifecycle.js'
+import { __fieldBlockLifecycleInternals } from './blocks.js'
+import type { FieldsImportPlan } from './import.js'
+import { __optionsLifecycleInternals, type FieldsReader, type OptionsPageDefinition } from './options.js'
+import { canonicalFieldGroupHash } from './schema.js'
+import { requireAuthorizedFieldsContext, type FieldsContext } from './types.js'
+
+type StoredDefinition = { kind: 'group' | 'block' | 'options'; key: string; origin: string; canonicalHash: string; definition: string | null }
+
+async function readRows<Row>(db: FieldsReader, query: Parameters<FieldsReader['execute']>[0]): Promise<readonly Row[]> {
+  const result = await db.execute(query)
+  return (Array.isArray(result) ? result : (result as { rows: unknown[] }).rows) as readonly Row[]
+}
+
+/** An import that writes a definition or the values of an options page needs the rights that doing it by hand needs. */
+export async function authorizeImportedDefinitions(
+  db: FieldsReader,
+  { manifest, policy }: Pick<FieldsImportPlan, 'manifest' | 'policy'>,
+  codePages: readonly OptionsPageDefinition[],
+  context: FieldsContext,
+): Promise<void> {
+  const { groups, blocks, optionsPages } = manifest.definitions
+  const pageValues = manifest.options ?? []
+  if (groups.length + blocks.length + optionsPages.length + pageValues.length === 0) return
+  const authorized = requireAuthorizedFieldsContext(context)
+  const stored = await readRows<StoredDefinition>(db, sql`
+    SELECT 'group' AS kind, key, origin, canonical_hash AS "canonicalHash", CAST(NULL AS text) AS definition FROM field_group_definitions
+    UNION ALL SELECT 'block', key, origin, canonical_hash, CAST(NULL AS text) FROM field_block_definitions
+    UNION ALL SELECT 'options', key, origin, canonical_hash, CAST(definition AS text) FROM field_options_definitions`)
+  const find = (kind: StoredDefinition['kind'], key: string) => stored.find((row) => row.kind === kind && row.key === key)
+  const isKept = (row: StoredDefinition | undefined) => row !== undefined && row.origin !== 'code' && policy === 'preserveDestination'
+  const isWritten = (row: StoredDefinition | undefined, canonicalHash: string) => !isKept(row) && row?.canonicalHash !== canonicalHash
+
+  const usedBy = new Set<string>()
+  const useIn = async (key: string, values: boolean) => {
+    const mention = `%"${key}"%`
+    const rows = await readRows<{ entityType: string }>(db, sql`
+      SELECT entity_type AS "entityType" FROM field_value_nodes WHERE ${values ? sql`group_key = ${key}` : sql`1 = 0`}
+      UNION SELECT entity_type FROM field_revisions WHERE CAST(definition_versions AS text) LIKE ${mention} OR CAST(block_document AS text) LIKE ${mention}
+      UNION SELECT entity_type FROM field_block_documents WHERE CAST(document AS text) LIKE ${mention}
+      UNION SELECT 'reusableBlock' FROM field_reusable_blocks WHERE CAST(document AS text) LIKE ${mention}`)
+    for (const { entityType } of rows) usedBy.add(entityType)
+  }
+  for (const group of groups) {
+    const row = find('group', group.key)
+    if (!isWritten(row, await canonicalFieldGroupHash(group))) continue
+    await assertFieldsAuthorized(context, 'manageDefinitions', groupDefinitionRef(group.key))
+    if (row) await useIn(group.key, true)
+  }
+  for (const block of blocks) {
+    const row = find('block', block.key)
+    if (!isWritten(row, await fieldsRequestHash(__fieldBlockLifecycleInternals.normalizeDefinition(block)))) continue
+    await assertFieldsAuthorized(context, 'manageDefinitions', { entityType: 'fields-block-definition', entityId: block.key })
+    if (row) await useIn(block.key, false)
+  }
+  if (usedBy.size > 0) await assertDefinitionMigration(context, [...usedBy])
+
+  const parsePage = (row: StoredDefinition) => __optionsLifecycleInternals.normalizeOptionsPage(JSON.parse(row.definition!) as OptionsPageDefinition)
+  for (const imported of optionsPages) {
+    const page = __optionsLifecycleInternals.normalizeOptionsPage(imported), row = find('options', page.key)
+    if (!isWritten(row, await fieldsRequestHash(page))) continue
+    await assertFieldsAuthorized(context, 'manageDefinitions', { entityType: 'fields-options-definition', entityId: page.key })
+    assertPrincipalCapability(authorized, (row ? parsePage(row) : page).manageCapability)
+  }
+  for (const { pageKey } of pageValues) {
+    const row = find('options', pageKey)
+    const page = codePages.find(({ key }) => key === pageKey) ?? (isKept(row) ? undefined : optionsPages.find(({ key }) => key === pageKey)) ?? (row && parsePage(row))
+    if (page) assertPrincipalCapability(authorized, page.writeCapability)
+  }
+}

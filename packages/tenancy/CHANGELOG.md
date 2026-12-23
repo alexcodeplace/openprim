@@ -1,5 +1,11 @@
 # @openprim/tenancy
 
+## 0.2.0
+
+### Minor Changes
+
+- 62793f9: Installing `@openprim/tenancy` no longer installs `@openprim/db` and `drizzle-orm`. If you use `/rbac-triad`, `/isolation-fk` or `/isolation-rls`, or your own code imports one of the two, run `npm install drizzle-orm @openprim/db` unless your `package.json` already lists them.
+
 ## 0.1.7
 
 ### Patch Changes
