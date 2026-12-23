@@ -511,6 +511,17 @@ describe('credential rotation + fail-closed config (spec amendment 2026-07-02)',
     await expect(engine.verifySession(signIn.accessToken)).resolves.toBeNull()
   })
 
+  it('getSession tells a database that fails from a visitor who is not signed in', async () => {
+    const { db, engine } = await setupEngine()
+    await engine.createUser({ email: 'outage@example.com', password: 'pw' })
+    const { accessToken } = await engine.signIn({ email: 'outage@example.com', password: 'pw' })
+    await db.execute(sql`ALTER TABLE ${userSessions} RENAME TO sessions_away`)
+    await expect(getSession({ authorization: `Bearer ${accessToken}` }, engine)).rejects.toMatchObject({ code: 'AUTH_SESSION_CHECK_FAILED' })
+    for (const token of ['x', 'a.b.c', '%E0%A4%A', `${accessToken}x`]) {
+      await expect(getSession({ authorization: `Bearer ${token}` }, engine)).resolves.toBeNull()
+    }
+  })
+
   it('refresh rate-limit subjectKey is a sha256 prefix of the token, never raw token bytes', async () => {
     const rateLimit = vi.fn(async () => ({ allowed: true }))
     const { engine } = await setupEngine(rateLimit)

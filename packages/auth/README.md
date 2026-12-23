@@ -64,6 +64,16 @@ of connected clients. The browser that changed the password gets a new session. 
 until they expire, up to 30 days, for services that only check their signature. Where that matters, call the session
 endpoint instead.
 
+## When the session can not be checked
+
+`getSession` returns null for a visitor who is not signed in. When the engine fails, for example because the database does not
+answer, it throws `SessionCheckError`, which `isSessionCheckError` recognizes. Answer it with a 503 and keep the cookies: the
+visitor is still signed in when the database is back. The message never says what went wrong. `cause` does, so log it and
+don't show it.
+
+In an engine of your own, `verifySession` returns null for a token that is wrong or has ended, and throws only when it could
+not find out.
+
 ## API keys
 
 `revokeApiKey(db, { id, owner })` ends one key, `revokeApiKeysForOwner(db, owner)` all of an account. The custom engine does

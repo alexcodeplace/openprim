@@ -42,6 +42,7 @@ export type CreateUserInput = {
 export type AuthEngine = {
   signIn(credentials: SignInCredentials): Promise<SignInResult>
   signOut(sessionId: string, refreshToken?: string): Promise<void>
+  /** Who the token belongs to, or null when it is wrong or has ended. Throws only when that could not be found out. */
   verifySession(token: string): Promise<Principal | null>
   refresh(refreshToken: string): Promise<RefreshResult | null>
   createUser(input: CreateUserInput): Promise<{ userId: string }>
@@ -85,6 +86,19 @@ export class RevokedSessionError extends AuthError {
   ) {
     super(message)
   }
+}
+
+/** The session could not be checked, for example because the database did not answer. `cause` has the reason, for your log. */
+export class SessionCheckError extends AuthError {
+  override readonly name = 'SessionCheckError'
+  readonly code = 'AUTH_SESSION_CHECK_FAILED'
+  constructor(options?: ErrorOptions) {
+    super('the session could not be checked', options)
+  }
+}
+
+export function isSessionCheckError(error: unknown): error is SessionCheckError {
+  return typeof error === 'object' && error !== null && 'code' in error && error.code === 'AUTH_SESSION_CHECK_FAILED'
 }
 
 export class RateLimitedError extends AuthError {
@@ -150,31 +164,35 @@ function cookieRe(name: string): RegExp {
   return re
 }
 
+function readToken(headers: HeadersInit, cookieName: string): string | null {
+  try {
+    const h = headers instanceof Headers ? headers : new Headers(headers)
+    const auth = h.get('authorization')
+    const bearer = auth?.startsWith('Bearer ') ? auth.slice(7).trim() : ''
+    if (bearer) return bearer
+    const m = (h.get('cookie') ?? '').match(cookieRe(cookieName))
+    return m?.[1]?.trim() || null
+  } catch {
+    return null
+  }
+}
+
+/** Errors with which an engine says that the visitor is not signed in. */
+const SIGNED_OUT = new Set<unknown>(['InvalidSessionError', 'RevokedSessionError'])
+
+/** Who sent the request, or null when nobody is signed in. Throws `SessionCheckError` when that could not be found out. */
 export async function getSession(
   headers: HeadersInit,
   engine: AuthEngine,
   opts?: GetSessionOptions,
 ): Promise<Principal | null> {
+  const token = readToken(headers, opts?.accessCookieName ?? 'access_token')
+  if (!token) return null
   try {
-    const h = headers instanceof Headers ? headers : new Headers(headers)
-    const cookieName = opts?.accessCookieName ?? 'access_token'
-    let token: string | null = null
-
-    const auth = h.get('authorization')
-    if (auth?.startsWith('Bearer ')) {
-      token = auth.slice(7).trim() || null
-    }
-
-    if (!token) {
-      const cookie = h.get('cookie') ?? ''
-      const m = cookie.match(cookieRe(cookieName))
-      token = m?.[1]?.trim() ?? null
-    }
-
-    if (!token) return null
     return await engine.verifySession(token)
-  } catch {
-    return null
+  } catch (error) {
+    if (error instanceof Error && SIGNED_OUT.has(error.name)) return null
+    throw new SessionCheckError({ cause: error })
   }
 }
 

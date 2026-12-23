@@ -92,6 +92,19 @@ async function setupBetterAuth() {
 }
 
 describe('createBetterAuthEngine', () => {
+  it('getSession tells a database that fails from a visitor who is not signed in', async () => {
+    const { db, engine } = await setupBetterAuth()
+    await engine.createUser({ email: 'outage@example.com', password: 'Password1!' })
+    const { accessToken } = await engine.signIn({ email: 'outage@example.com', password: 'Password1!' })
+    const visit = (token: string) => getSession({ authorization: `Bearer ${token}` }, engine)
+    const garbage = ['x', '%', '%E0%A4%A', 'a.b', 'a.b.c', 'é', '=', '"', ',', 'a; b=c', `${accessToken}x`, accessToken.replace(/.\./, '.'), 'x'.repeat(9000)]
+    for (const token of garbage) await expect(visit(token), token.slice(0, 40)).resolves.toBeNull()
+    await expect(visit(accessToken)).resolves.toMatchObject({ sessionId: expect.any(String) })
+    await db.execute(sql`ALTER TABLE session RENAME TO session_away`)
+    await expect(visit(accessToken)).rejects.toMatchObject({ code: 'AUTH_SESSION_CHECK_FAILED' })
+    for (const token of garbage) await expect(visit(token), token.slice(0, 40)).resolves.toBeNull()
+  })
+
   it('throws EngineMismatchError for verifyPassword and setPassword; refresh uses sessionCookieName', async () => {
     const { engine } = await setupBetterAuth()
     await expect(engine.verifyPassword('pass', 'hash')).rejects.toBeInstanceOf(EngineMismatchError)
