@@ -70,6 +70,17 @@ describe('createDbCartStore', () => {
     expect(typeof loaded!.subtotal).toBe('bigint')
   })
 
+  it('merge changes nothing when the cart is already the one of the user', async () => {
+    const { store } = await freshStore()
+    const guestId = '00000000-0000-4000-8000-000000000010'
+    await store.save(makeCart(guestId, [{
+      lineId: '33333333-3333-4333-8333-333333333333', variantId: VARIANT_A, qty: 2, price: usdPrice(1999n), vendorId: null,
+    }]))
+    const own = await store.merge(guestId, 'user-1')
+    expect(await store.merge(own.id, 'user-1')).toEqual(own)
+    expect(await store.load(own.id)).toEqual(own)
+  })
+
   it('merge sums duplicate variant qty and persists', async () => {
     const { db, store } = await freshStore()
     const guestId = '00000000-0000-4000-8000-000000000010'

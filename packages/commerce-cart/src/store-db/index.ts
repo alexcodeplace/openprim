@@ -166,6 +166,8 @@ export function createDbCartStore<S extends CartSchema>(db: TransactionalDatabas
       return db.transaction(async (tx) => {
         const userCartId = await findOrCreateUserCart(tx, userId)
         for (const id of [guestCartId, userCartId].sort()) await lockCart(tx, id)
+        // Somebody who signs in again brings their own cart.
+        if (guestCartId.toLowerCase() === userCartId) return (await loadCart(tx, userCartId))!
         const guest =
           (await loadCart(tx, guestCartId)) ?? {
             id: guestCartId,
