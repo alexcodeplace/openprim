@@ -1,6 +1,6 @@
-import type { TransactionalDatabase } from '@openprim/db'
+import type { PostgresTransaction, Querier, TransactionalDatabase } from '@openprim/db'
 import { and, eq } from 'drizzle-orm'
-import { AlreadyMemberError, NotAMemberError, SlugTakenError, TenantNotFoundError, type Membership, type TenancyStore } from '../index.js'
+import { AlreadyMemberError, LastOwnerError, NotAMemberError, SlugTakenError, TenantNotFoundError, type Membership, type TenancyStore } from '../index.js'
 import { members, tenants, type TenantSchema } from './schema.js'
 
 export { pushSchema } from './migrate.js'
@@ -8,11 +8,23 @@ export { members, tenants, tenantSchema, type TenantSchema } from './schema.js'
 
 const first = async <T>(rows: PromiseLike<T[]>): Promise<T | null> => (await rows)[0] ?? null
 
-/** Keeps teams and their members in your Postgres. Whoever creates a team is its first member, with `ownerRole`. */
+/**
+ * Keeps teams and their members in your Postgres. Whoever creates a team is its first member, with `ownerRole`. The last active
+ * member with this role can't be removed, frozen or given another role.
+ */
 export function dbTenants<S extends TenantSchema>(db: TransactionalDatabase<S>, { ownerRole = 'owner' }: { ownerRole?: string } = {}): TenancyStore {
   const isMember = (tenantId: string, userId: string) => and(eq(members.tenantId, tenantId), eq(members.userId, userId))
-  const change = async (tenantId: string, userId: string, set: Partial<Pick<Membership, 'roleKey' | 'status'>>) => {
-    const changed = await first(db.update(members).set(set).where(isMember(tenantId, userId)).returning())
+  /** Does something after which this user may be no owner any more. */
+  const withoutOwner = <T>(tenantId: string, userId: string, act: (tx: PostgresTransaction<S>) => Promise<T>) => db.transaction(async (tx) => {
+    // Two owners who leave at the same moment wait for each other here, so the second one finds out that they are the last.
+    await tx.select({ id: tenants.id }).from(tenants).where(eq(tenants.id, tenantId)).for('no key update')
+    const owners = await tx.select({ userId: members.userId }).from(members)
+      .where(and(eq(members.tenantId, tenantId), eq(members.roleKey, ownerRole), eq(members.status, 'active')))
+    if (owners.length === 1 && owners[0]?.userId === userId) throw new LastOwnerError('the last owner has to stay', tenantId, userId)
+    return act(tx)
+  })
+  const change = async (on: Querier<S>, tenantId: string, userId: string, set: Partial<Pick<Membership, 'roleKey' | 'status'>>) => {
+    const changed = await first(on.update(members).set(set).where(isMember(tenantId, userId)).returning())
     if (!changed) throw new NotAMemberError('not a member', tenantId, userId)
     return changed
   }
@@ -43,10 +55,12 @@ export function dbTenants<S extends TenantSchema>(db: TransactionalDatabase<S>, 
       })
     },
     async removeMember(tenantId, userId) {
-      await db.delete(members).where(isMember(tenantId, userId))
+      await withoutOwner(tenantId, userId, (tx) => tx.delete(members).where(isMember(tenantId, userId)))
     },
-    setMemberRole: (tenantId, userId, roleKey) => change(tenantId, userId, { roleKey }),
-    freezeMember: (tenantId, userId) => change(tenantId, userId, { status: 'frozen' }),
+    setMemberRole: (tenantId, userId, roleKey) => roleKey === ownerRole
+      ? change(db, tenantId, userId, { roleKey })
+      : withoutOwner(tenantId, userId, (tx) => change(tx, tenantId, userId, { roleKey })),
+    freezeMember: (tenantId, userId) => withoutOwner(tenantId, userId, (tx) => change(tx, tenantId, userId, { status: 'frozen' })),
     listMembers: async (tenantId) => db.select().from(members).where(eq(members.tenantId, tenantId)).orderBy(members.userId),
     getMembership: (tenantId, userId) => first(db.select().from(members).where(isMember(tenantId, userId))),
   }
