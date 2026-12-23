@@ -1,5 +1,25 @@
 # @openprim/auth
 
+## 0.4.0
+
+### Minor Changes
+
+- 62793f9: Installing `@openprim/auth` no longer installs `@openprim/db` and `drizzle-orm`. If you use `/api-keys`, `/oauth-provider`, `/engine-custom`, `/email-ownership`, `/engine-better-auth` or `/oidc-provider-better-auth`, or your own code imports one of the two, run `npm install drizzle-orm @openprim/db` unless your `package.json` already lists them.
+  
+  Without an active transaction, `provisionPostgres` of `/email-ownership` throws its own copy of `TransactionCapabilityError`. Recognize it with `isTransactionCapabilityError(error)` or `error.code === 'transaction-capability'`, because `instanceof` with the class from `@openprim/db` is now false.
+
+## 0.3.2
+
+### Patch Changes
+
+- Updated dependencies [d220c4b]
+- Updated dependencies [f1ed793]
+- Updated dependencies [4ccf8b4]
+- Updated dependencies [387be4e]
+- Updated dependencies [fe3045e]
+  - @openprim/mail@0.3.0
+  - @openprim/db@0.3.3
+
 ## 0.3.1
 
 ### Patch Changes

@@ -1,5 +1,5 @@
-import { sql } from 'drizzle-orm'
-import { integer, pgTable, text } from 'drizzle-orm/pg-core'
+import { asc, eq, exists, gt, inArray, is, sql } from 'drizzle-orm'
+import { integer, PgDatabase, pgTable, text, unionAll } from 'drizzle-orm/pg-core'
 import { it, expect } from 'vitest'
 import {
   assertTransactionIdentity,
@@ -166,4 +166,41 @@ it('mints a distinct nested identity and restores the outer identity', async () 
       expect.objectContaining({ code: 'transaction-capability', reason: 'inactive' }),
     )
   })
+})
+
+it('composes queries in a transaction as it does outside one', async () => {
+  const db = createPgliteClient({ schema })
+  await db.execute(
+    sql`CREATE TABLE users (id integer PRIMARY KEY GENERATED ALWAYS AS IDENTITY, name text NOT NULL)`,
+  )
+  await db.insert(users).values([{ name: 'alice' }, { name: 'bob' }])
+
+  type Handle = Pick<PostgresTransaction<typeof schema>, 'select' | '$with' | 'with' | '$count' | 'query'>
+  const ids = (handle: Handle) => handle.select({ id: users.id }).from(users)
+  const compositions: Record<string, (handle: Handle) => PromiseLike<unknown>> = {
+    'unionAll()': (handle) => unionAll(ids(handle), ids(handle)).orderBy(asc(users.id)),
+    '.unionAll()': (handle) => ids(handle).unionAll(ids(handle)).orderBy(asc(users.id)),
+    exists: (handle) => ids(handle).where(exists(ids(handle).where(eq(users.name, 'bob')))),
+    inArray: (handle) => ids(handle).where(inArray(users.id, ids(handle).where(gt(users.id, 1)))),
+    subquery: (handle) => {
+      const later = ids(handle).where(gt(users.id, 1)).as('later')
+      return handle.select({ id: later.id }).from(later)
+    },
+    'common table expression': (handle) => {
+      const later = handle.$with('later').as(ids(handle).where(gt(users.id, 1)))
+      return handle.with(later).select().from(later)
+    },
+    'embedded $count': (handle) => handle.select({ total: handle.$count(users) }).from(users),
+    'relational where': (handle) => handle.query.users.findMany({ where: exists(ids(handle)) }),
+  }
+  for (const [name, compose] of Object.entries(compositions)) {
+    const expected = await compose(db)
+    expect(expected, name).not.toHaveLength(0)
+    expect(await db.transaction((tx) => Promise.resolve(compose(tx))), name).toEqual(expected)
+  }
+  expect(await db.transaction(async (tx) => is(tx, PgDatabase))).toBe(true)
+
+  const escaped = await db.transaction(async (tx) => ({ query: unionAll(ids(tx), ids(tx)), condition: exists(ids(tx)) }))
+  await expect(Promise.resolve(escaped.query)).rejects.toMatchObject({ code: 'transaction-capability', reason: 'inactive' })
+  await expect(Promise.resolve(ids(db).where(escaped.condition))).rejects.toMatchObject({ code: 'transaction-capability', reason: 'inactive' })
 })

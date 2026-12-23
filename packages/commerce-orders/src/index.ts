@@ -27,6 +27,7 @@ export { failOrder } from './fail-order.js'
 export { getOrderById } from './get-order-by-id.js'
 export { assertOrderIntegrity } from './integrity.js'
 export { listOrders } from './list-orders.js'
+export { markFulfilled } from './mark-fulfilled.js'
 export { markPaid } from './mark-paid.js'
 export { markUnfulfillable } from './mark-unfulfillable.js'
 export { pushSchema } from './migrate.js'
@@ -55,6 +56,8 @@ export type {
   PriceMode,
   ProductKind,
   StepRecord,
+  StoredOrder,
+  StoredOrderLine,
   VendorSplit,
 } from './types.js'
 // Runtime status guard + list (values) — wire revivers / clients validate against these.

@@ -1,4 +1,9 @@
-import type { Order, OrderListFilter, Page } from '@openprim/commerce-orders'
+import type { Order, OrderLine, OrderListFilter, Page, StoredOrder, StoredOrderLine } from '@openprim/commerce-orders'
+
+/** A line as your server sends it. Servers that do not send names and amounts yet leave them out. */
+export type OrderLineView = OrderLine & Partial<Pick<StoredOrderLine, 'title' | 'paidMinor' | 'taxMinor'>>
+/** An order as your server sends it. Servers that do not send the dates yet leave them out. */
+export type OrderView = Omit<Order, 'lines'> & Partial<Pick<StoredOrder, 'createdAt' | 'paidAt'>> & { lines: OrderLineView[] }
 
 /**
  * Injected, DB-free data seam for browser-side order reads (§2).
@@ -12,7 +17,7 @@ import type { Order, OrderListFilter, Page } from '@openprim/commerce-orders'
  */
 export interface OrdersClient {
   /** Typed order detail; null = not found OR caller not entitled (core collapses both → null). */
-  getOrderById(id: string): Promise<Order | null>
+  getOrderById(id: string): Promise<OrderView | null>
   /** Typed page of orders for the authenticated caller. */
-  listOrders(filter?: OrderListFilter): Promise<Page<Order>>
+  listOrders(filter?: OrderListFilter): Promise<Page<OrderView>>
 }

@@ -23,6 +23,7 @@ export async function settleCheckout<S extends OrdersSchema>(
   orderId: string,
   providerRef: string,
   providerAmount?: number,
+  providerCurrency?: string,
 ): Promise<Order> {
   // Trust-boundary floor: a webhook-supplied fractional amount must reject with
   // the typed error, never leak a bare BigInt RangeError from the compare below.
@@ -55,12 +56,15 @@ export async function settleCheckout<S extends OrdersSchema>(
     paidOrder = await deps.db.transaction(async (tx) => {
       await assertLegacySettlement(tx, orderId)
       const ordersTx = tx as unknown as PostgresTransaction<OrdersSchema>
-      if (providerAmount !== undefined) {
+      if (providerAmount !== undefined || providerCurrency !== undefined) {
         const preOrder = await getOrderById(ordersTx, orderId, { isAdmin: true })
         if (!preOrder) {
           throw new OrderNotChargeableError(orderId)
         }
-        if (BigInt(providerAmount) < preOrder.total) {
+        if (providerAmount !== undefined && BigInt(providerAmount) < preOrder.total) {
+          throw new OrderNotChargeableError(orderId)
+        }
+        if (providerCurrency !== undefined && providerCurrency.toUpperCase() !== preOrder.currency.toUpperCase()) {
           throw new OrderNotChargeableError(orderId)
         }
       }

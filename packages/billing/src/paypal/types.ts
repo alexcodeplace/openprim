@@ -1,4 +1,4 @@
-import type { ChargeRequest, RefundRequest } from '../index.js'
+import { InvalidRequestError, type ChargeRequest, type RefundRequest } from '../index.js'
 import type { CreateSubscriptionInput, Subscription } from '../subscriptions/index.js'
 
 const MAX_DECIMAL_DIGITS = 21
@@ -16,9 +16,20 @@ export type PaypalCreds = {
   clientId: string
   clientSecret: string
   webhookId: string
+  /** Your merchant ID at PayPal. When it is set, `captureOrder` takes money only for orders that pay this account. */
+  merchantId?: string
   apiBaseUrl?: string
   fetch?: typeof fetch
 }
+
+export type PaypalChargeExtras = {
+  /** Where PayPal sends the buyer after the approval. PayPal adds the order ID to it as `token`. */
+  returnUrl: string
+  /** Where PayPal sends a buyer who does not pay. */
+  cancelUrl: string
+}
+
+export type PaypalChargeRequest = ChargeRequest & { paypal?: PaypalChargeExtras }
 
 export type PaypalMoney = {
   currency_code?: string
@@ -33,17 +44,22 @@ export type PaypalLink = {
   method?: string
 }
 
+export type PaypalCaptureRecord = {
+  id?: string
+  status?: string
+  amount?: PaypalMoney
+}
+
 export type PaypalOrder = {
   id?: string
   status?: string
   links?: PaypalLink[]
   purchase_units?: Array<{
+    custom_id?: string
+    amount?: PaypalMoney
+    payee?: { merchant_id?: string }
     payments?: {
-      captures?: Array<{
-        id?: string
-        status?: string
-        amount?: PaypalMoney
-      }>
+      captures?: PaypalCaptureRecord[]
       refunds?: PaypalRefund[]
     }
   }>
@@ -247,7 +263,25 @@ export function buildSubscriptionCreateBody(input: CreateSubscriptionInput) {
   }
 }
 
-export function buildOrderCreateBody(req: ChargeRequest) {
+function webAddress(value: unknown, field: string): string {
+  if (typeof value === 'string' && URL.canParse(value) && /^https?:$/.test(new URL(value).protocol)) return value
+  throw new InvalidRequestError(`PayPal charge requires ${field} to be a complete web address`, { field })
+}
+
+function buildPaymentSource(extras: Partial<PaypalChargeExtras>) {
+  return {
+    paypal: {
+      experience_context: {
+        return_url: webAddress(extras.returnUrl, 'paypal.returnUrl'),
+        cancel_url: webAddress(extras.cancelUrl, 'paypal.cancelUrl'),
+        // The approval is the last step: no other page asks the buyer to confirm the amount.
+        user_action: 'PAY_NOW',
+      },
+    },
+  }
+}
+
+export function buildOrderCreateBody(req: PaypalChargeRequest) {
   assertPositiveMinorUnits(req.amount, 'charge amount')
   if (!GENERIC_PAYPAL_CHARGE_KEY.test(req.chargeKey)) {
     throw new PaypalPayloadError(
@@ -267,6 +301,7 @@ export function buildOrderCreateBody(req: ChargeRequest) {
         },
       },
     ],
+    ...(req.paypal ? { payment_source: buildPaymentSource(req.paypal) } : {}),
   }
 }
 
@@ -323,9 +358,12 @@ export function resolveChargeKey(
   return fallback
 }
 
+/** PayPal says `payer-action` for an order with a return address, and `redirect` when a payment was declined. */
+const APPROVAL_LINKS = new Set(['approve', 'payer-action', 'redirect'])
+
 export function extractApproveUrl(order: PaypalOrder): string | null {
   for (const link of order.links ?? []) {
-    if (link.rel === 'approve' && typeof link.href === 'string' && link.href.trim() !== '') {
+    if (APPROVAL_LINKS.has(link.rel ?? '') && typeof link.href === 'string' && link.href.trim() !== '') {
       return link.href
     }
   }

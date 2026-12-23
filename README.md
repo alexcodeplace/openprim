@@ -73,7 +73,7 @@ await executeRefund(db, orderId, lines, refund, actor)
 - [@openprim/invoicing](https://openprim.net/packages/invoicing): Send invoices through Morning or your own provider, without issuing the same one twice.
 - [@openprim/ledger](https://openprim.net/packages/ledger): A ledger that tracks balances in any currency, with a full history and checks against overspending.
 - [@openprim/metering](https://openprim.net/packages/metering): Usage metering and limits: counts what each customer uses and stops it at the plan's limit.
-- [@openprim/tax](https://openprim.net/packages/tax): VAT calculations with built-in rates for Israel, Germany and France. Add your own for anywhere else.
+- [@openprim/tax](https://openprim.net/packages/tax): Sales tax and VAT for a checkout: your own rates by country, state and category, or Stripe Tax.
 
 ### Commerce
 

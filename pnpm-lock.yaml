@@ -480,9 +480,6 @@ importers:
 
   packages/auth:
     dependencies:
-      '@openprim/db':
-        specifier: workspace:^
-        version: link:../db
       '@openprim/mail':
         specifier: workspace:^
         version: link:../mail
@@ -496,6 +493,9 @@ importers:
       '@electric-sql/pglite':
         specifier: 'catalog:'
         version: 0.5.5
+      '@openprim/db':
+        specifier: workspace:*
+        version: link:../db
       '@tooling/tsdown-config':
         specifier: workspace:*
         version: link:../../tooling/tsdown-config
@@ -572,18 +572,6 @@ importers:
 
   packages/billing:
     dependencies:
-      '@openprim/db':
-        specifier: workspace:^
-        version: link:../db
-      '@openprim/jobs':
-        specifier: workspace:^
-        version: link:../jobs
-      '@openprim/ledger':
-        specifier: workspace:^
-        version: link:../ledger
-      '@openprim/tax':
-        specifier: workspace:^
-        version: link:../tax
       '@openprim/util':
         specifier: workspace:^
         version: link:../util
@@ -591,6 +579,12 @@ importers:
       '@electric-sql/pglite':
         specifier: 'catalog:'
         version: 0.5.5
+      '@openprim/db':
+        specifier: workspace:*
+        version: link:../db
+      '@openprim/ledger':
+        specifier: workspace:*
+        version: link:../ledger
       '@tooling/tsdown-config':
         specifier: workspace:*
         version: link:../../tooling/tsdown-config
@@ -1747,9 +1741,6 @@ importers:
 
   packages/forms:
     dependencies:
-      '@openprim/db':
-        specifier: workspace:^
-        version: link:../db
       '@openprim/util':
         specifier: workspace:^
         version: link:../util
@@ -1757,6 +1748,9 @@ importers:
       '@electric-sql/pglite':
         specifier: 'catalog:'
         version: 0.5.5
+      '@openprim/db':
+        specifier: workspace:*
+        version: link:../db
       '@tooling/tsdown-config':
         specifier: workspace:*
         version: link:../../tooling/tsdown-config
@@ -2111,9 +2105,6 @@ importers:
 
   packages/jobs:
     dependencies:
-      '@openprim/db':
-        specifier: workspace:^
-        version: link:../db
       '@standard-schema/spec':
         specifier: 'catalog:'
         version: 1.1.0
@@ -2127,6 +2118,9 @@ importers:
       '@electric-sql/pglite':
         specifier: 'catalog:'
         version: 0.5.5
+      '@openprim/db':
+        specifier: workspace:*
+        version: link:../db
       '@tooling/tsdown-config':
         specifier: workspace:*
         version: link:../../tooling/tsdown-config
@@ -2385,9 +2379,6 @@ importers:
 
   packages/notifications:
     dependencies:
-      '@openprim/db':
-        specifier: workspace:^
-        version: link:../db
       '@openprim/mail':
         specifier: workspace:^
         version: link:../mail
@@ -2398,6 +2389,9 @@ importers:
       '@electric-sql/pglite':
         specifier: 'catalog:'
         version: 0.5.5
+      '@openprim/db':
+        specifier: workspace:*
+        version: link:../db
       '@tooling/tsdown-config':
         specifier: workspace:*
         version: link:../../tooling/tsdown-config
@@ -2613,10 +2607,6 @@ importers:
         version: 4.1.11(@types/node@22.20.1)(jsdom@30.0.1(@noble/hashes@2.2.0))(vite@8.4.0(@types/node@22.20.1)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.12)(yaml@2.9.1))
 
   packages/record-store:
-    dependencies:
-      '@openprim/db':
-        specifier: workspace:^
-        version: link:../db
     devDependencies:
       '@cloudflare/workers-types':
         specifier: 'catalog:'
@@ -2624,6 +2614,9 @@ importers:
       '@electric-sql/pglite':
         specifier: 'catalog:'
         version: 0.5.5
+      '@openprim/db':
+        specifier: workspace:*
+        version: link:../db
       '@tooling/tsdown-config':
         specifier: workspace:*
         version: link:../../tooling/tsdown-config
@@ -2708,14 +2701,13 @@ importers:
         version: 4.1.11(@types/node@22.20.1)(jsdom@30.0.1(@noble/hashes@2.2.0))(vite@8.4.0(@types/node@22.20.1)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.12)(yaml@2.9.1))
 
   packages/tenancy:
-    dependencies:
-      '@openprim/db':
-        specifier: workspace:^
-        version: link:../db
     devDependencies:
       '@electric-sql/pglite':
         specifier: 'catalog:'
         version: 0.5.5
+      '@openprim/db':
+        specifier: workspace:*
+        version: link:../db
       '@tooling/tsdown-config':
         specifier: workspace:*
         version: link:../../tooling/tsdown-config
@@ -3002,14 +2994,13 @@ importers:
         version: 4.1.11(@types/node@22.20.1)(jsdom@30.0.1(@noble/hashes@2.2.0))(vite@8.4.0(@types/node@22.20.1)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.12)(yaml@2.9.1))
 
   packages/uploads:
-    dependencies:
-      '@openprim/db':
-        specifier: workspace:^
-        version: link:../db
     devDependencies:
       '@cloudflare/workers-types':
         specifier: 'catalog:'
         version: 5.20260820.1
+      '@openprim/db':
+        specifier: workspace:*
+        version: link:../db
       '@tooling/tsdown-config':
         specifier: workspace:*
         version: link:../../tooling/tsdown-config

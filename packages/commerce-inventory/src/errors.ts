@@ -28,6 +28,34 @@ export class InventoryItemNotFoundError extends Error {
   }
 }
 
+/** More would come back than was sold: on the hold or order line, or of the product at all. */
+export class ReturnExceedsSoldError extends Error {
+  override readonly name = 'ReturnExceedsSoldError'
+  readonly code = 'RETURN_EXCEEDS_SOLD' as const
+  readonly skuId: string
+  readonly requested: number
+  readonly sold: number
+  /** What came back from there before. */
+  readonly returned: number
+
+  constructor(context: { skuId: string; requested: number; sold: number; returned: number }) {
+    super(`return exceeds sold: sku ${context.skuId}, requested ${context.requested}, sold ${context.sold}, returned before ${context.returned}`)
+    this.skuId = context.skuId
+    this.requested = context.requested
+    this.sold = context.sold
+    this.returned = context.returned
+  }
+}
+
+export function isReturnExceedsSoldError(e: unknown): e is ReturnExceedsSoldError {
+  return (
+    typeof e === 'object' &&
+    e !== null &&
+    (e as { name?: unknown }).name === 'ReturnExceedsSoldError' &&
+    (e as { code?: unknown }).code === 'RETURN_EXCEEDS_SOLD'
+  )
+}
+
 export function isOversoldError(e: unknown): e is OversoldError {
   return (
     typeof e === 'object' &&

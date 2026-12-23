@@ -1,5 +1,17 @@
 # @openprim/uploads
 
+## 0.2.0
+
+### Minor Changes
+
+- 62793f9: Installing `@openprim/uploads` no longer installs `@openprim/db` and `drizzle-orm`. If you use `/storage-postgres`, or your own code imports one of the two, run `npm install drizzle-orm @openprim/db` unless your `package.json` already lists them.
+
+## 0.1.6
+
+### Patch Changes
+
+- 3dd68e8: Every export now also has a `default` condition, which names the same file as `import`. Tools that load through `require` find the package now. `drizzle-kit generate` is one of them: it made no tables from a schema file that re-exports ours.
+
 ## 0.1.5
 
 ### Patch Changes

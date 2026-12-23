@@ -6,7 +6,7 @@ const key = 'original-charge', pi = 'pi_original_platform', refundKey = 'origina
 const source = { refundId: '11111111-1111-4111-8111-111111111111', refundKey, chargeKey: key, providerChargeId: pi, amount: 1000 }
 function fixture(refundRouting?: 'platform' | 'legacy-connect') {
   const create = vi.fn().mockResolvedValue({ id: 're_original', status: 'succeeded', amount: 1000, currency: 'usd' })
-  const client = { refunds: { create }, paymentIntents: { create: vi.fn() } } as unknown as Stripe
+  const client = { refunds: { create }, paymentIntents: { create: vi.fn(), retrieve: vi.fn().mockResolvedValue({ metadata: { chargeKey: key } }) } } as unknown as Stripe
   const creds: StripeCreds = { secretKey: 'sk_test_offline', webhookSecret: 'whsec_offline', stripe: client,
     resolvePaymentIntentId: vi.fn().mockResolvedValue(pi), ...(refundRouting ? { refundRouting } : {}) }
   return { create, client, creds }
@@ -54,7 +54,12 @@ describe('explicit server-owned Stripe refund routing', () => {
     const fetcher: typeof fetch = async (input, init) => {
       methods.push(init?.method ?? '')
       const url = new URL(String(input))
-      expect(url.origin).toBe('https://api.stripe.com'); expect(url.pathname).toBe('/v1/refunds')
+      expect(url.origin).toBe('https://api.stripe.com')
+      if (url.pathname === '/v1/payment_intents/' + pi) {
+        expect(init?.method).toBe('GET')
+        return new Response(JSON.stringify({ object: 'payment_intent', id: pi, metadata: { chargeKey: key } }), { headers: { 'content-type': 'application/json' } })
+      }
+      expect(url.pathname).toBe('/v1/refunds')
       if (init?.method === 'GET') {
         expect(url.searchParams.get('payment_intent')).toBe(pi); expect(url.searchParams.get('limit')).toBe('100')
         expect(init.body).toBeUndefined()
@@ -79,6 +84,6 @@ describe('explicit server-owned Stripe refund routing', () => {
     // With the charge key, the lookup names the refund as the submission did.
     expect(await provider.reconcileRefund({ providerChargeId: pi, amountMinor: 1000n, currency: 'USD', refundKey, chargeKey: source.chargeKey }))
       .toMatchObject({ refundKey: 'refund:original-charge:re_original' })
-    expect(methods).toEqual(['POST', 'GET', 'GET'])
+    expect(methods).toEqual(['GET', 'POST', 'GET', 'GET', 'GET'])
   })
 })

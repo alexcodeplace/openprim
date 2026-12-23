@@ -1,5 +1,5 @@
 import { and, eq, inArray, sql } from 'drizzle-orm'
-import type { RefundResult } from '@openprim/billing'
+import { idempotencyKey, type RefundResult } from '@openprim/billing'
 import type { PostgresTransaction, TransactionalDatabase } from '@openprim/db'
 import {
   OrderIdempotencyConflictError,
@@ -17,6 +17,7 @@ import {
   type OrderLine,
   type OrderStatus,
 } from '../types.js'
+import { assertWithinLinePrices } from './refund-limit.js'
 import type { RefundLine, RefundLookup, RefundPort } from './types.js'
 
 const REFUNDABLE_STATUSES: ReadonlySet<OrderStatus> = new Set([
@@ -188,40 +189,56 @@ async function findRepeatedRefund<S extends OrdersSchema>(
 }
 
 /**
- * A vendor may give back only what the buyer paid for that vendor's lines, across all refunds of the order. The vendor of a
- * whole order may refund all of it, shipping included.
+ * Nobody may give back more on a line than the buyer can have paid for it, across all refunds of the order. A vendor who shares
+ * the order with others gets a closer limit: what was paid for their lines, or their share by value when the lines do not know
+ * that. Shipping is not in it, because it is not their money.
  */
-async function assertWithinVendorLines<S extends OrdersSchema>(
+async function assertWithinLines<S extends OrdersSchema>(
   tx: PostgresTransaction<S>,
   orderId: string,
-  money: { subtotal: bigint; goods: bigint },
+  money: { subtotal: bigint; tax: bigint; shipping: bigint; total: bigint },
   covered: Coverage,
-  vendorId: string,
+  request: { vendorId?: string | undefined; endsOrder: boolean },
 ): Promise<void> {
-  const lines = await tx.select({ id: orderLine.id, vendorId: orderLine.vendorId, lineTotal: orderLine.lineTotal })
-    .from(orderLine).where(eq(orderLine.orderId, orderId))
-  // Nobody else's money is in this order, so the order total is the only limit.
-  if (lines.every((line) => line.vendorId === vendorId)) return
-
+  const { vendorId } = request
+  const lines = await tx.select({
+    id: orderLine.id, vendorId: orderLine.vendorId, qty: orderLine.qty, lineTotal: orderLine.lineTotal, paidMinor: orderLine.paidMinor,
+  }).from(orderLine).where(eq(orderLine.orderId, orderId))
+  const exact = lines.every((line) => line.paidMinor !== null)
+  const paidFor = (some: typeof lines) => some.reduce((sum, line) => sum + (line.paidMinor ?? 0n), 0n)
   const earlier = await tx.select({ amount: refundIntent.amount, lines: refundIntent.lines }).from(refundIntent)
     .where(and(eq(refundIntent.orderId, orderId), inArray(refundIntent.status, ['pending', 'executed'])))
+  // Once everything goes back it does not matter which line it is written on: nothing is left to refund.
+  if (!request.endsOrder) {
+    assertWithinLinePrices({
+      orderId, lines, extras: exact ? money.total - paidFor(lines) : money.tax + money.shipping,
+      refunded: (lineId) => earlier.reduce((sum, intent) => sum + BigInt(intent.lines?.[lineId]?.amount ?? '0'), 0n),
+      requested: (lineId) => BigInt(covered[lineId]?.amount ?? '0'),
+    })
+  }
+  if (vendorId === undefined || lines.every((line) => line.vendorId === vendorId)) return
+
+  const goods = money.total - money.shipping
   // Order-level tax and discount are shared out by line value, rounded up to a whole minor unit.
-  const share = (value: bigint) => money.subtotal === 0n ? 0n : (value * money.goods + money.subtotal - 1n) / money.subtotal
+  const share = (some: typeof lines) => {
+    if (exact) return paidFor(some)
+    const value = some.reduce((sum, line) => sum + line.lineTotal, 0n)
+    return money.subtotal === 0n ? 0n : (value * goods + money.subtotal - 1n) / money.subtotal
+  }
   // A refund without line amounts may have covered any line, so all of it counts.
   const refunded = (lineIds: string[]) => earlier.reduce((sum, intent) => sum + (intent.lines === null ? intent.amount
     : lineIds.reduce((part, lineId) => part + BigInt(intent.lines?.[lineId]?.amount ?? '0'), 0n)), 0n)
-  const assertCovered = (value: bigint, lineIds: string[], requested: bigint) => {
-    const [paid, prior] = [share(value), refunded(lineIds)]
+  const assertCovered = (some: typeof lines, requested: bigint) => {
+    const [paid, prior] = [share(some), refunded(some.map((line) => line.id))]
     if (prior + requested > paid) throw new RefundExceedsPaidError({ orderId, requested, alreadyRefunded: prior, paid })
   }
   // Checked for all lines together too, because every single share is rounded up.
   const own = lines.filter((line) => line.vendorId === vendorId)
-  assertCovered(own.reduce((sum, line) => sum + line.lineTotal, 0n), own.map((line) => line.id),
-    Object.values(covered).reduce((sum, { amount }) => sum + BigInt(amount), 0n))
+  assertCovered(own, Object.values(covered).reduce((sum, { amount }) => sum + BigInt(amount), 0n))
   for (const [lineId, { amount }] of Object.entries(covered)) {
     const line = lines.find((candidate) => candidate.id === lineId)
     if (!line) throw new OrderNotFoundError(orderId)
-    assertCovered(line.lineTotal, [lineId], BigInt(amount))
+    assertCovered([line], BigInt(amount))
   }
 }
 
@@ -232,7 +249,7 @@ export async function claimRefundIntentInTx<S extends OrdersSchema>(
   request?: RefundClaimRequest,
 ): Promise<ClaimedRefundIntent> {
   const orderRes = await tx.execute(sql`
-    SELECT total, subtotal, shipping, charge_ref
+    SELECT total, subtotal, tax, shipping, charge_ref
     FROM "order"
     WHERE id = ${orderId}::uuid
     FOR UPDATE
@@ -283,9 +300,10 @@ export async function claimRefundIntentInTx<S extends OrdersSchema>(
     })
   }
 
-  if (request?.vendorId !== undefined) {
-    const money = { subtotal: BigInt(String(orderRow.subtotal)), goods: amountPaid - BigInt(String(orderRow.shipping)) }
-    await assertWithinVendorLines(tx, orderId, money, request.covered, request.vendorId)
+  if (request) {
+    const amount = (column: 'subtotal' | 'tax' | 'shipping') => BigInt(String(orderRow[column]))
+    await assertWithinLines(tx, orderId, { subtotal: amount('subtotal'), tax: amount('tax'), shipping: amount('shipping'), total: amountPaid },
+      request.covered, { vendorId: request.vendorId, endsOrder: prior + thisRefund === amountPaid })
   }
 
   const seqRes = await tx.execute(sql`
@@ -372,6 +390,7 @@ export async function callRefundPort(
     return {
       kind: 'refunded', refundKey: found.refundKey ?? request.refundKey, chargeKey: request.chargeKey,
       providerRef: found.providerRefundId, amount: Number(found.amountMinor), currency: found.currency,
+      providerChargeId: request.chargeKey,
     }
   } catch (error) {
     if (refusedForGood(error)) {
@@ -388,6 +407,10 @@ export async function callRefundPort(
  *
  * An unknown outcome from almost a day ago or more is not sent again. Pass the payment provider as `lookup` to settle it by
  * reading it then; without it the result stays `pending`. `resolvePendingRefund` ends one that the provider does not know.
+ *
+ * Each line has a limit: what the buyer paid for it, and shipping as far as other lines did not use it. Lines saved without
+ * `paidMinor` have a looser one: their own price, and the order's tax and shipping as far as other lines did not use them. Put
+ * shipping on any line. The refund that gives back the last of the order may be on any line too.
  */
 export async function executeRefund(
   db: TransactionalDatabase<OrdersSchema>,
@@ -448,6 +471,9 @@ export async function executeRefund(
     vendorId: actor.isAdmin === true ? undefined : actor.vendorId,
   }))
   if (claimed.providerRef !== undefined) {
+    // The payment's ID completes the keys when the webhook's one is saved. Earlier versions and other providers save another one.
+    const knowsAllKeys = claimed.resultKey?.endsWith(`:${claimed.providerRef}`) === true
+      && claimed.resultKey !== idempotencyKey(['refund', claimed.chargeRef, claimed.providerRef])
     return {
       kind: 'refunded',
       refundKey: claimed.resultKey ?? claimed.refundKey,
@@ -455,6 +481,7 @@ export async function executeRefund(
       providerRef: claimed.providerRef,
       amount: Number(thisRefund),
       currency: orderRow.currency,
+      ...(knowsAllKeys ? { providerChargeId: claimed.chargeRef } : {}),
     }
   }
 

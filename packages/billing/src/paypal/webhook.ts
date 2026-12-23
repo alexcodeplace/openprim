@@ -89,11 +89,36 @@ export async function parsePaypalWebhook(
     }
   }
 
+  // Captures come here too: `captureOrder` reads the order, and compares amount and currency before anything is booked.
   return {
     eventId,
     kind: 'other',
     raw: payload,
   }
+}
+
+/** The events that say how the payment of an order went. A refund or a reversal is not one of them. */
+const CAPTURE_EVENTS = new Set([
+  'PAYMENT.CAPTURE.COMPLETED',
+  'PAYMENT.CAPTURE.PENDING',
+  'PAYMENT.CAPTURE.DENIED',
+  'PAYMENT.CAPTURE.DECLINED',
+])
+
+/**
+ * The PayPal order an event is about, or null. It is the `providerRef` you saved from `charge`: find your order by it and
+ * call `captureOrder`. Works for CHECKOUT.ORDER.APPROVED, CHECKOUT.PAYMENT-APPROVAL.REVERSED and PAYMENT.CAPTURE.COMPLETED,
+ * PENDING, DENIED and DECLINED.
+ */
+export function paypalOrderId(event: ProviderEvent): string | null {
+  if (event.kind !== 'other') return null
+  const { event_type: type, resource } = (event.raw ?? {}) as PaypalWebhookEvent
+  if (!resource) return null
+  if (type === 'CHECKOUT.ORDER.APPROVED') return readFirstString(resource, 'id')
+  if (type === 'CHECKOUT.PAYMENT-APPROVAL.REVERSED') return readFirstString(resource, 'order_id')
+  if (!type || !CAPTURE_EVENTS.has(type)) return null
+  const { related_ids: related } = (resource.supplementary_data ?? {}) as { related_ids?: Record<string, unknown> }
+  return related ? readFirstString(related, 'order_id') : null
 }
 
 function readWebhookHeaders(headers: Headers): PaypalWebhookHeaders {

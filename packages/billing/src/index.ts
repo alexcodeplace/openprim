@@ -54,11 +54,14 @@ export type RefundRequest = {
 export type RefundResult =
   | {
       kind: 'refunded'
+      /** The key to book the refund under. Stripe's webhook gives the same one. */
       refundKey: string
       chargeKey: string
       providerRef: string
       amount: number
       currency: string
+      /** The provider's ID for the payment, if it's not in the request already. */
+      providerChargeId?: string
     }
   | { kind: 'pending' }
 
@@ -105,6 +108,8 @@ export type ProviderEvent =
       providerRef: string
       amount: number
       currency: string
+      /** The `refundKey` that the refund was requested with, if the provider knows it. */
+      requestKey?: string
     }
   | { eventId: string; kind: 'other'; raw: unknown }
 
@@ -285,8 +290,47 @@ export type RefundConfirmInput = {
   amount: number
   currency: string
   providerRef?: string
+  providerChargeId?: string
+  requestKey?: string
 }
 
+/** Stripe's ID for a refund. No other refund has it, so it tells that two keys mean the same one. */
+const STRIPE_REFUND_ID = /^(?:re|pyr)_[A-Za-z0-9]{14,}$/
+/** The key `@openprim/commerce-orders` gives a refund. Anybody can write another one into the metadata at Stripe. */
+const REQUEST_KEY = /^refund:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
+/** What Stripe calls a payment. `executeRefund` passes it as the charge key. */
+const STRIPE_PAYMENT_ID = /^(?:pi|ch|cs)_/
+
+/**
+ * Where else a Stripe refund may be in the ledger. Earlier versions booked it under the payment's ID after `executeRefund` and
+ * under the charge key from the webhook, and a purchase books it under the key of its request.
+ */
+function otherBookings(refundKey: string, refund: RefundConfirmInput): AppendEntryInput['sameAs'] {
+  const [kind, , last, ...rest] = refundKey.split(':')
+  const id = refund.providerRef ?? (kind === 'refund' && rest.length === 0 ? last : undefined)
+  if (id === undefined || !STRIPE_REFUND_ID.test(id)) return undefined
+
+  const { chargeKey, providerChargeId, requestKey } = refund
+  const keyOfCharge = idempotencyKey(['refund', chargeKey, id])
+  const keys = [
+    keyOfCharge,
+    ...(providerChargeId === undefined ? [] : [idempotencyKey(['refund', providerChargeId, id])]),
+    ...(requestKey !== undefined && REQUEST_KEY.test(requestKey) ? [requestKey] : []),
+  ].filter((key) => key !== refundKey)
+  // Without the payment's ID one of the keys is unknown: the caller passed some of the fields, or a result from an earlier version.
+  // An app may book the shares of sellers under the same refund, so this only looks where the refund itself can be.
+  const isOwnKey = refundKey === keyOfCharge
+  if (providerChargeId === undefined && (isOwnKey || REQUEST_KEY.test(refundKey))) {
+    const start = isOwnKey && !STRIPE_PAYMENT_ID.test(chargeKey) ? 'refund:pi_' : 'refund:'
+    return { id, keys, search: { start, end: `:${id}` } }
+  }
+  return keys.length > 0 ? { id, keys } : undefined
+}
+
+/**
+ * Books a refund in the ledger, once. You can call it for the result of the refund and for the webhook's event. Pass the whole
+ * result or event as `refund`: its other fields help to find a refund that an earlier version booked under another key.
+ */
 export async function confirmRefund<S extends Schema>(
   refundKey: string,
   refund: RefundConfirmInput,
@@ -304,11 +348,13 @@ export async function confirmRefund<S extends Schema>(
     })
   }
 
+  const sameAs = otherBookings(refundKey, refund)
   await ledger.appendEntry(db, {
     key: refundKey,
     delta: -toMinorUnits(refund.amount),
     currency: refund.currency,
     reason: `refund:${refund.chargeKey}:${refundKey}`,
+    ...(sameAs ? { sameAs } : {}),
   })
 }
 
@@ -448,16 +494,7 @@ export async function refundCharge<S extends Schema>(
 ): Promise<RefundResult> {
   const result = await provider.refund(req)
   if (result.kind === 'refunded') {
-    await confirmRefund(
-      result.refundKey,
-      {
-        chargeKey: result.chargeKey,
-        amount: result.amount,
-        currency: result.currency,
-        providerRef: result.providerRef,
-      },
-      { ledger, db },
-    )
+    await confirmRefund(result.refundKey, result, { ledger, db })
   }
   return result
 }
@@ -476,6 +513,11 @@ export async function refundCharge<S extends Schema>(
  */
 export type WebhookDispatch = (event: ProviderEvent) => Promise<void>
 
+/**
+ * Runs before a settlement is booked. Compare `event.amount` and `event.currency` with the order that `event.chargeKey` names.
+ * `'reject'` books nothing and skips `dispatch`, and a later settlement of the same charge is booked as usual. Log the payment
+ * before you reject it: the provider gets a 200 and does not send it again.
+ */
 export type SettlementPreflight = (
   event: Extract<ProviderEvent, { kind: 'settlement' }>,
 ) => Promise<'accept' | 'reject'>
@@ -511,9 +553,11 @@ export async function ingestWebhook<S extends Schema>(
   try {
     event = await provider.parseWebhook(raw, req.headers)
   } catch (err) {
-    const status = err instanceof WebhookVerificationError ? 400 : 500
+    // By code: an entry that is built apart, such as PayPal, throws a class of its own.
+    const unverified = (err as Partial<WebhookVerificationError> | null | undefined)?.code === 'WEBHOOK_VERIFICATION_FAILED'
+    const status = unverified ? 400 : 500
     return new Response(
-      err instanceof WebhookVerificationError
+      unverified
         ? 'webhook verification failed'
         : 'webhook processing failed',
       { status },
@@ -626,6 +670,8 @@ export function getProvider(name: string, creds: unknown): PaymentProvider {
 }
 
 export {
+  ChargeFailedError,
+  isChargeFailedError,
   ChargeIntentPendingError,
   InvalidAmountError,
   InvalidRequestError,

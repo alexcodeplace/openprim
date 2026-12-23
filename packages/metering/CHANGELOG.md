@@ -1,5 +1,17 @@
 # @openprim/metering
 
+## 0.1.6
+
+### Patch Changes
+
+- 62793f9: `drizzle-orm` is now marked as a required peer, because the main entry cannot load without it. You do not have to do anything: `@openprim/db`, which this package installs, already required it.
+
+## 0.1.5
+
+### Patch Changes
+
+- 3dd68e8: Every export now also has a `default` condition, which names the same file as `import`. Tools that load through `require` find the package now. `drizzle-kit generate` is one of them: it made no tables from a schema file that re-exports ours.
+
 ## 0.1.4
 
 ### Patch Changes

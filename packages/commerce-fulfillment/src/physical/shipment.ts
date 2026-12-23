@@ -20,6 +20,7 @@ function parseJsonField<T>(value: unknown): T {
 export function rowToShipment(row: SqlRow): Shipment {
   const createdAt = row.created_at
   const updatedAt = row.updated_at
+  const sentAt = row.sent_at
   return {
     id: String(row.id),
     orderId: String(row.order_id),
@@ -29,6 +30,7 @@ export function rowToShipment(row: SqlRow): Shipment {
     carrierKind: row.carrier_kind == null ? null : String(row.carrier_kind),
     labelId: row.label_id == null ? null : String(row.label_id),
     trackingNumber: row.tracking_number == null ? null : String(row.tracking_number),
+    sentAt: sentAt == null ? null : sentAt instanceof Date ? sentAt : new Date(String(sentAt)),
     createdAt:
       createdAt instanceof Date ? createdAt : new Date(String(createdAt)),
     updatedAt:
@@ -68,6 +70,7 @@ export async function createShipment(
       carrier_kind,
       label_id,
       tracking_number,
+      sent_at,
       created_at,
       updated_at
   `)

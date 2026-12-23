@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm'
 import { getTransactionIdentity, type Transaction } from '@openprim/db'
 import { InventoryValidationError } from './errors.js'
+import { orRetry } from './retry.js'
 import type { InventorySchema } from './schema.js'
 import { setInventory } from './set-inventory.js'
 import { assertUuid } from './types.js'
@@ -12,7 +13,13 @@ export interface OwnedInventoryInput {
 }
 
 /** Preserve the declared owner even when another transaction creates the missing row. */
-export async function setOwnedInventory<S extends InventorySchema>(
+export function setOwnedInventory<S extends InventorySchema>(
+  tx: Transaction<S>, input: OwnedInventoryInput,
+): Promise<void> {
+  return orRetry(() => applyOwnedInventory(tx, input))
+}
+
+async function applyOwnedInventory<S extends InventorySchema>(
   tx: Transaction<S>, input: OwnedInventoryInput,
 ): Promise<void> {
   getTransactionIdentity(tx)
