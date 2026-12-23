@@ -9,6 +9,7 @@ import {
   type MailResult,
   type PlainMailMessage,
 } from './index.js'
+import { pairs } from './pairs.js'
 
 export type PostmarkAdapterConfig<M extends MailMessage = PlainMailMessage> = {
   serverToken: string
@@ -23,11 +24,11 @@ function toList(value: string | string[]): string {
 
 /** Postmark's metadata, which comes back in its webhooks. Its limits: https://postmarkapp.com/support/article/1125-custom-metadata-faq */
 function metadataFromTags(tags: Record<string, string> | undefined): Record<string, string> | undefined {
-  const entries = Object.entries(tags ?? {})
+  const entries = pairs(tags)
   if (entries.length > 10 || entries.some(([name, value]) => name.length > 20 || value.length > 80)) {
     throw new MailValidationError('postmark takes at most 10 tags, with 20 characters in a name and 80 in a value', 'tags')
   }
-  return entries.length > 0 ? tags : undefined
+  return entries.length > 0 ? Object.fromEntries(entries) : undefined
 }
 
 export function makePostmarkAdapter<M extends MailMessage = PlainMailMessage>({
@@ -55,7 +56,7 @@ export function makePostmarkAdapter<M extends MailMessage = PlainMailMessage>({
           TextBody: msg.text,
           ReplyTo: msg.replyTo,
           Headers: msg.headers
-            ? Object.entries(msg.headers).map(([Name, Value]) => ({ Name, Value }))
+            ? pairs(msg.headers).map(([Name, Value]) => ({ Name, Value }))
             : undefined,
           ...(metadata && { Metadata: metadata }),
           ...files,
@@ -74,8 +75,9 @@ export function makePostmarkAdapter<M extends MailMessage = PlainMailMessage>({
         throw new MailProviderError(
           'postmark request failed' + (statusCode ? ` (${statusCode})` : ''),
           'postmark',
-          statusCode !== undefined && statusCode >= 500,
+          statusCode === 429 || (statusCode ?? 0) >= 500,
           err,
+          statusCode || undefined, // the SDK says 0 when there was no answer
         )
       }
     },

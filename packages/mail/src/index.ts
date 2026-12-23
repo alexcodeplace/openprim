@@ -20,7 +20,8 @@ export type MailMessage = {
   /**
    * Provider-side dedup key — forwarded to the provider's native idempotency
    * mechanism where one exists (resend → Idempotency-Key header; brevo →
-   * idempotencyKey among the headers in the body, as a UUID made from yours).
+   * idempotencyKey among the headers in the body, as a UUID made from yours,
+   * which it remembers for 30 minutes).
    * Postmark, SES and SendGrid have NO API-level idempotency, so this one field
    * is dropped for those adapters (documented in each).
    *
@@ -55,6 +56,11 @@ export type AttachmentSupport<Provider extends string, M extends MailMessage = M
 export type MailResult = {
   id: string
   provider: string
+  /**
+   * Brevo has had this idempotencyKey in the last 30 minutes, so it sent nothing now. That says nothing about the first try:
+   * the email may have gone out or not. `id` is the key as Brevo got it.
+   */
+  duplicate?: true
 }
 
 export type MailAdapter<M extends MailMessage = MailMessage> = {
@@ -81,7 +87,10 @@ export class MailProviderError extends MailError {
     message: string,
     readonly provider: string,
     readonly retryable = false,
+    /** The provider's own words are in here. They can quote an address, so log `message` and not the whole error. */
     readonly cause?: unknown,
+    /** The status of the provider's answer. Without one there was no answer, or none that says what became of the email. */
+    readonly status?: number,
   ) {
     super(message)
   }
@@ -134,9 +143,12 @@ export function validateMessage(msg: MailMessage): void {
     throw new MailValidationError('subject has a line break', 'subject')
   }
   for (const [name, value] of Object.entries(msg.headers ?? {})) {
-    if (!/^[!-9;-~]+$/.test(name) || LINE_BREAK.test(value)) {
+    if (value === null || !/^[!-9;-~]+$/.test(name) || LINE_BREAK.test(value)) {
       throw new MailValidationError('invalid headers', 'headers')
     }
+  }
+  if (Object.values<string | null>(msg.tags ?? {}).includes(null)) {
+    throw new MailValidationError('invalid tags', 'tags')
   }
 
   validateAddressField(msg.from, 'from')

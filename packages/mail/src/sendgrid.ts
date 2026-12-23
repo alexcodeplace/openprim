@@ -9,6 +9,7 @@ import {
   type MailResult,
   type PlainMailMessage,
 } from './index.js'
+import { pairs } from './pairs.js'
 
 export type SendGridAdapterConfig<M extends MailMessage = PlainMailMessage> = {
   apiKey: string
@@ -21,7 +22,7 @@ const SENDGRID_URL = 'https://api.sendgrid.com/v3/mail/send'
 
 function categoriesFromTags(tags: Record<string, string> | undefined): string[] | undefined {
   if (!tags) return undefined
-  const categories = Object.entries(tags).map(([key, value]) => `${key}:${value}`)
+  const categories = pairs(tags).map(([key, value]) => `${key}:${value}`)
   if (categories.length > 10) throw new MailValidationError('sendgrid takes at most 10 tags', 'tags')
   return categories.length > 0 ? categories : undefined
 }
@@ -79,6 +80,7 @@ export function makeSendGridAdapter<M extends MailMessage = PlainMailMessage>({
           'sendgrid',
           response.status === 429 || response.status >= 500,
           { status: response.status, body: await response.text().catch(() => '') },
+          response.status,
         )
       }
 
