@@ -134,3 +134,43 @@ it('idempotency: seen → skip handler; unseen → run + mark', async () => {
   expect(handle).toHaveBeenCalledOnce()
   expect(freshStore.mark).toHaveBeenCalledWith('k2')
 })
+
+it('a payload that its schema refuses is reported with the reasons, and thrown when strict', async () => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  const registry = createJobRegistry<Env>()
+  const handle = vi.fn()
+  registry.register('bad', rejectSchema(), handle)
+  const job = { type: 'bad', payload: {} }
+  const onTerminalFailure = vi.fn()
+  await registry.dispatch({ tag: 'env' }, job, { onTerminalFailure })
+  expect(onTerminalFailure).toHaveBeenCalledExactlyOnceWith(expect.any(TerminalJobError), { tag: 'env' }, job)
+  expect(onTerminalFailure.mock.calls[0]![0]).toMatchObject({ code: 'JOB_PAYLOAD_INVALID', cause: [{ message: 'invalid' }] })
+
+  const strict = await registry.dispatch({ tag: 'env' }, job, { strict: true, onTerminalFailure }).then(() => null, (error: unknown) => error)
+  expect(strict).toMatchObject({ message: 'malformed job payload for type bad', cause: [{ message: 'invalid' }] })
+  // It is not over, so nothing may take it for a terminal failure.
+  expect(strict).not.toBeInstanceOf(TerminalJobError)
+  expect(onTerminalFailure).toHaveBeenCalledOnce()
+  expect(handle).not.toHaveBeenCalled()
+  warn.mockRestore()
+})
+
+it('a schema that answers with issues: undefined accepts the payload', async () => {
+  const registry = createJobRegistry<Env>()
+  const handle = vi.fn(async () => {})
+  registry.register('fine', { '~standard': { version: 1 as const, vendor: 'test', validate: (value: unknown) => ({ value, issues: undefined }) } }, handle)
+  await registry.dispatch({ tag: 'env' }, { type: 'fine', payload: 1 })
+  expect(handle).toHaveBeenCalledOnce()
+})
+
+it('the key is made only from a payload that the schema accepts', async () => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  const registry = createJobRegistry<Env>()
+  registry.register('bad', rejectSchema(), async () => {})
+  const key = vi.fn(() => 'k')
+  const store: IdempotencyStore = { seen: vi.fn(async () => false), mark: vi.fn(async () => {}) }
+  await registry.dispatch({ tag: 'env' }, { type: 'bad', payload: null }, { idempotency: { key, store } })
+  expect(key).not.toHaveBeenCalled()
+  expect(store.seen).not.toHaveBeenCalled()
+  warn.mockRestore()
+})

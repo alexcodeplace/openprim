@@ -29,9 +29,17 @@ export type QueueBatch<T = unknown> = {
   ackAll(): void
 }
 
+/** Why the registry gave a job up by itself. An error from your own handler has no code. */
+export type JobRejectionCode = 'JOB_TYPE_UNKNOWN' | 'JOB_PAYLOAD_INVALID'
+
 /** Marker for domain-terminal failures — ack after writing FAILED state, never retry. */
 export class TerminalJobError extends Error {
   override readonly name = 'TerminalJobError'
+  readonly code?: JobRejectionCode
+  constructor(message?: string, options?: ErrorOptions & { code?: JobRejectionCode }) {
+    super(message, options)
+    if (options?.code) this.code = options.code
+  }
 }
 
 /** Injected idempotency strategy — typical impls use KV, table, unique-index, processedAt, status-claim. */
@@ -41,10 +49,22 @@ export interface IdempotencyStore {
 }
 
 export type DispatchOpts<E> = {
-  /** Backstop path: missing-secret / unknown-type → throw. Live path: log + ack. */
+  /**
+   * Throws for a job whose type nobody registered and for a payload that its schema refuses, so that the queue keeps the job.
+   * Without it such a job is over: it is logged, and `onTerminalFailure` gets it.
+   */
   strict?: boolean
-  idempotency?: { key: string; store: IdempotencyStore }
-  /** Fired before ack on `TerminalJobError` — write FAILED state here. */
+  /**
+   * Skips a job that has already run. A job has run when `store` has its `key`, so the key has to be different for each job:
+   * give a function of the job. It is asked only for a payload that its schema accepts, and an empty answer means that this
+   * job is never skipped. A text is the key of the one job in this call. `consume` adds the ID of the message to it.
+   */
+  idempotency?: { key: string | ((job: JobEnvelope) => string | undefined); store: IdempotencyStore }
+  /**
+   * Fired before a job that will not be tried again is acknowledged — write FAILED state here. `err.code` is
+   * `JOB_TYPE_UNKNOWN` or `JOB_PAYLOAD_INVALID` when no handler has seen the job, and then nobody has checked `msg.payload`.
+   * An error thrown in here makes the queue try the job again.
+   */
   onTerminalFailure?: (
     err: TerminalJobError,
     env: E,
@@ -78,30 +98,26 @@ export function createJobRegistry<E>(): JobRegistry<E> {
     },
 
     async dispatch(env, msg, opts) {
-      const entry = handlers.get(msg.type)
-      if (!entry) {
-        const detail = `unknown job type: ${msg.type}`
-        if (opts?.strict) throw new Error(detail)
-        console.warn(detail)
-        return
+      const reject = async (code: JobRejectionCode, detail: string, issues?: unknown): Promise<void> => {
+        // Not a TerminalJobError: whoever is strict wants to have the job back.
+        if (opts?.strict) throw new Error(detail, { cause: issues })
+        console.warn(detail, ...(issues ? [issues] : []))
+        await opts?.onTerminalFailure?.(new TerminalJobError(detail, { code, cause: issues }), env, msg)
       }
 
-      if (opts?.idempotency) {
-        const { key, store } = opts.idempotency
-        if (await store.seen(key)) return
-      }
+      const entry = handlers.get(msg.type)
+      if (!entry) return reject('JOB_TYPE_UNKNOWN', `unknown job type: ${msg.type}`)
 
       const validated = await entry.schema['~standard'].validate(msg.payload)
-      if ('issues' in validated) {
-        console.warn(`malformed job payload for type ${msg.type}`, validated.issues)
-        return
-      }
+      if (validated.issues) return reject('JOB_PAYLOAD_INVALID', `malformed job payload for type ${msg.type}`, validated.issues)
+
+      const store = opts?.idempotency?.store
+      const key = typeof opts?.idempotency?.key === 'function' ? opts.idempotency.key(msg) : opts?.idempotency?.key
+      if (store && key && (await store.seen(key))) return
 
       try {
         await entry.handle(env, validated.value, msg)
-        if (opts?.idempotency) {
-          await opts.idempotency.store.mark(opts.idempotency.key)
-        }
+        if (store && key) await store.mark(key)
       } catch (err) {
         if (err instanceof TerminalJobError) {
           await opts?.onTerminalFailure?.(err, env, msg)

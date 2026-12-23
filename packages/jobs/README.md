@@ -18,6 +18,47 @@ PostgreSQL through Drizzle, so your project needs `drizzle-orm` too. `/db-poll/l
 | `@openprim/jobs/db-poll/leases` | `npm install drizzle-orm @openprim/db` |
 | `@openprim/jobs/retry` | `npm install drizzle-orm @openprim/db` |
 
+## Run a job once
+
+A queue can deliver the same job twice. `idempotency` skips the second one. Its `key` is a function of the job, and `store` keeps
+the keys of the jobs that have run:
+
+```ts
+import { consume } from '@openprim/jobs/cf-queues'
+
+await consume(registry, batch, env, {
+  idempotency: { key: (job) => `${job.type}:${(job.payload as { orderId: string }).orderId}`, store },
+})
+```
+
+The registry asks for the key after the schema has accepted the payload. When the function returns nothing, the job is not
+skipped. With `consume` you can give a text instead, and each message then has the key `text:message ID`. That skips a message
+that comes again, but not the same job in a second message. `JobRunnerDO` needs the function, because its jobs have no ID: with a
+text it runs every job and logs a warning. `dispatch` and `dispatchOutboxRow` run one job per call, so give a text of its own to
+each call, or the function.
+
+Two deliveries at the same moment can both run, so handlers still have to bear a second run.
+
+## Jobs that nobody can run
+
+A job whose type is not registered, or whose payload its schema refuses, never reaches a handler. By default it is over: the
+registry logs it, calls `onTerminalFailure` and lets the queue forget it. More attempts would not repair the payload, and in a
+queue that runs one job at a time it would hold up all the others.
+
+```ts
+await consume(registry, batch, env, {
+  onTerminalFailure: async (error, env, job) => {
+    await saveFailedJob(env, { job, reason: error.code ?? error.message })
+  },
+})
+```
+
+`error.code` is `JOB_TYPE_UNKNOWN` or `JOB_PAYLOAD_INVALID` for these jobs, and `error.cause` has what the schema said. Nobody has
+checked `job.payload` then. A `TerminalJobError` from your own handler arrives in the same place without a code.
+
+`strict: true` throws instead, so the queue tries the job again and an outbox row stays unprocessed. Choose it when a new job type
+can arrive before the code that handles it, and give the queue a limit of attempts and a dead-letter queue.
+
 ## Scheduled retries and transactional delivery
 
 `@openprim/jobs/retry` stores each delivery as a native job. Use `insertRetryJob` in the
@@ -280,10 +321,9 @@ bounded uppercase identifiers; raw errors, payloads and credentials are never co
 lease error messages. Unknown persistence failures become `JOB_LEASE_INTEGRITY`; do not
 catch a failed nested effect inside an outer transaction and attempt to commit other work.
 
-The root registry retains its documented malformed-message acknowledgement semantics.
-A worker requiring durable failure visibility should validate its known envelope before
-registry dispatch, rather than infer success solely because a malformed dispatch returned.
-The lease capability does not silently change that existing registry contract.
+A malformed job that goes through the root registry is over, and `dispatch` returns. Pass
+`onTerminalFailure` to record it, or `strict: true` to get an error, rather than infer success
+from the return. The lease functions do not use the registry.
 
 ## Explicit review of a terminal failure
 
