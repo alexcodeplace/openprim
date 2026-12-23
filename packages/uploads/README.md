@@ -2,7 +2,45 @@
 
 More on the package page: [openprim.net/packages/uploads](https://openprim.net/packages/uploads)
 
-Validation leaves and thin R2 adapters for Workers hosts. Each capability is a separate subpath — no root export.
+Takes pictures from a browser, checks what they really are, and keeps them where you want.
+
+## Uploads from the browser
+
+The browser sends the file straight to your storage, so it does not pass through your server:
+
+```ts
+import { createUploads } from '@openprim/uploads'
+
+const uploads = createUploads({ storage, secret: env.UPLOAD_SECRET }) // openssl rand -hex 32
+
+// 1. The browser asks for a place. It sends file.type and file.size.
+const { ticket, url, headers } = await uploads.start({
+  userId, type, size,
+  accept: ['image/png', 'image/jpeg'],
+  maxBytes: 5_000_000,
+  quota: { used, limit }, // in bytes
+})
+
+// 2. In the browser
+await fetch(url, { method: 'PUT', headers, body: file })
+
+// 3. The browser sends the ticket back.
+const logo = await uploads.finish(ticket, { userId, folder: 'logos', keep: (file) => saveLogo(file) })
+// { uploadId, key, type, size, width, height }
+```
+
+`finish` copies the file to a name that nobody can guess, because the address of `start` takes files until its time is over. It checks the
+size and the type of the copy, and then calls `keep`. When a check or `keep` fails, both files are deleted and you get the error.
+
+- **Take `userId` from the session,** never from the request.
+- **Give `uploadId` a unique column in your table.** Two calls with the same ticket at the same moment then save one file.
+- **For an exact quota, count and save in one step inside `keep`.** Somebody can start several uploads while there is room for one.
+- The bucket needs a CORS rule for your site: the method `PUT` and the headers `content-type` and `if-none-match`.
+- Set a lifecycle rule that deletes files in `uploads/` after a day, for uploads that nobody finished.
+- It takes JPEG, PNG, WebP, AVIF and GIF. `width` and `height` are null for AVIF and GIF.
+- What a visitor does wrong is an `UploadError` (`isUploadError`) with a `code`, such as `too_large`, `wrong_type` or `quota`.
+
+`storage` is `s3`, or `createR2Storage` with `presign`. They are described under "Where files are kept".
 
 ## Subpaths
 
@@ -50,6 +88,8 @@ A store of your own needs `put`, `get`, `head`, `delete` and `list` (`ObjectStor
 and save time with large files.
 
 ## Direct-PUT bypass contract
+
+`createUploads` does all of this. Read on when you write the steps yourself.
 
 A presigned browser PUT uploads straight to R2; the worker never sees the bytes. So the URL has to carry the limits, and the
 file is checked afterwards.

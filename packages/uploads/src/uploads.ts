@@ -1,0 +1,215 @@
+import { base64url, hmacSign, hmacVerify } from '@openprim/util/crypto'
+import { takeBytes } from './bytes.js'
+import { parseImageDimensions } from './image-dimensions.js'
+import { detectMimeFromMagicBytes, type DetectedImageMime } from './magic-bytes.js'
+import { checkStorageQuota } from './quota.js'
+import { assertExactStorageKey, type ObjectStorageAdapter, type StorageAdapter } from './storage.js'
+
+/** What a visitor may know. */
+const PUBLIC_UPLOAD = {
+  not_found: { code: 'UPLOAD_NOT_FOUND', status: 404 },
+  invalid_ticket: { code: 'UPLOAD_INVALID_TICKET', status: 400 },
+  wrong_type: { code: 'UPLOAD_WRONG_TYPE', status: 415 },
+  wrong_size: { code: 'UPLOAD_WRONG_SIZE', status: 400 },
+  too_large: { code: 'UPLOAD_TOO_LARGE', status: 413 },
+  quota: { code: 'UPLOAD_QUOTA_EXCEEDED', status: 409 },
+}
+
+export type UploadErrorCode = keyof typeof PUBLIC_UPLOAD
+
+const MESSAGES: Record<UploadErrorCode, string> = {
+  not_found: 'Nothing was uploaded for this ticket, or it was finished before',
+  invalid_ticket: 'This ticket is not valid for this user, or it is too old',
+  wrong_type: 'The file is not one of the types that are accepted here',
+  wrong_size: 'The file is empty, or has another size than the one that was announced',
+  too_large: 'The file is too large',
+  quota: 'There is no room left for this file',
+}
+
+export class UploadError extends Error {
+  get publicError() { return PUBLIC_UPLOAD[this.code] }
+  override readonly name = 'UploadError'
+
+  constructor(readonly code: UploadErrorCode) {
+    super(MESSAGES[code])
+  }
+}
+
+/** Works across copies of this package. Use it, and not instanceof. */
+export function isUploadError(error: unknown): error is UploadError {
+  return error instanceof Error && error.name === 'UploadError' && Object.hasOwn(MESSAGES, (error as { code?: string }).code ?? '')
+}
+
+export interface UploadLimits {
+  /** The types that you take. What counts is what the file is, not what the browser says. */
+  accept: readonly DetectedImageMime[]
+  maxBytes: number
+  /** In bytes: what this person or team keeps already, and what they may keep. */
+  quota: { used: number; limit: number }
+}
+
+export interface UploadedFile {
+  key: string
+  type: DetectedImageMime
+  size: number
+  /** In pixels. Null when the file does not say it near its start, and for AVIF and GIF. */
+  width: number | null
+  height: number | null
+}
+
+export interface FinishedUpload extends UploadedFile {
+  /** The same for every `finish` of this ticket. With a unique column for it, two calls at the same moment save one file. */
+  uploadId: string
+}
+
+interface KeepOptions<File, Rest extends unknown[] = []> {
+  /** Where the file goes, such as `logos`. Its name is made up, and nobody can guess it. */
+  folder: string
+  /** The `Cache-Control` header that is stored with the file. */
+  cacheControl?: string
+  /** Saves the file in your database. When it throws, the file is deleted. */
+  keep(file: File, ...rest: Rest): unknown
+}
+
+export interface StartUpload extends UploadLimits {
+  /** Who uploads. Only this user can finish it. */
+  userId: string
+  /** `file.type` in the browser. */
+  type: string
+  /** `file.size` in the browser. */
+  size: number
+}
+
+export interface StartedUpload {
+  /** Give it to the browser. It comes back for `finish`, within a day. */
+  ticket: string
+  /** The browser sends the file here with PUT, within 15 minutes. */
+  url: string
+  headers: Record<string, string>
+}
+
+export interface FinishUpload extends KeepOptions<FinishedUpload> {
+  userId: string
+}
+export interface DirectUploads {
+  /** Checks the limits and makes an address for this one file. */
+  start(options: StartUpload): Promise<StartedUpload>
+  /** Copies the file to its own place, checks the copy, and has you save it. */
+  finish(ticket: string, options: FinishUpload): Promise<FinishedUpload>
+}
+const WAITING = 'uploads'
+const URL_SECONDS = 15 * 60
+const TICKET_MS = 24 * 60 * 60 * 1000
+const MIN_SECRET = 32
+/** The type stands in the first bytes, and the measures of a picture soon after. A photo can have a preview and a color profile before them. */
+const TYPE_BYTES = 256
+const LOOK_BYTES = 256 * 1024
+
+const EXTENSION: Record<DetectedImageMime, string> = {
+  'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/avif': 'avif', 'image/gif': 'gif',
+}
+
+interface Ticket { id: string; userId: string; type: DetectedImageMime; size: number; until: number }
+
+const signedText = (body: string) => `openprim-upload.${body}`
+
+async function writeTicket(ticket: Ticket, secret: string): Promise<string> {
+  const body = base64url(new TextEncoder().encode(JSON.stringify(ticket)))
+  return `${body}.${await hmacSign(signedText(body), secret)}`
+}
+
+async function readTicket(text: string, userId: string, secret: string): Promise<Ticket> {
+  const [body = '', signature = '', ...rest] = typeof text === 'string' ? text.split('.') : []
+  if (rest.length > 0 || !await hmacVerify(signedText(body), secret, signature)) throw new UploadError('invalid_ticket')
+  const bytes = Uint8Array.from(atob(body.replaceAll('-', '+').replaceAll('_', '/')), (char) => char.charCodeAt(0))
+  const ticket = JSON.parse(new TextDecoder().decode(bytes)) as Ticket
+  if (ticket.userId !== userId || !(Date.now() < ticket.until)) throw new UploadError('invalid_ticket')
+  return ticket
+}
+
+function assertRoom(size: number, { maxBytes, quota }: UploadLimits): void {
+  if (!Number.isSafeInteger(size) || size < 1) throw new UploadError('wrong_size')
+  if (!(size <= maxBytes)) throw new UploadError('too_large')
+  if (!checkStorageQuota(quota.used, size, quota.limit)) throw new UploadError('quota')
+}
+
+function newKey(folder: string, type: DetectedImageMime): string {
+  if (folder.split('/').some((part) => part === '' || part === '.' || part === '..') || folder.split('/')[0] === WAITING) {
+    throw new TypeError(`folder has to be a path such as logos or teams/42, and ${WAITING} is taken by files that wait`)
+  }
+  const key = `${folder}/${crypto.randomUUID()}.${EXTENSION[type]}`
+  assertExactStorageKey(key)
+  return key
+}
+
+function look(start: Uint8Array): Pick<UploadedFile, 'width' | 'height'> & { type: DetectedImageMime | null } {
+  const measures = parseImageDimensions(start)
+  return { type: detectMimeFromMagicBytes(start.subarray(0, TYPE_BYTES)), width: measures?.width ?? null, height: measures?.height ?? null }
+}
+
+async function readStart(storage: ObjectStorageAdapter, key: string): Promise<Uint8Array> {
+  if (storage.readRange) return await storage.readRange(key, 0, LOOK_BYTES) ?? new Uint8Array(0)
+  const file = await storage.get(key)
+  return file ? (await takeBytes(file.body, LOOK_BYTES)).bytes : new Uint8Array(0)
+}
+
+async function copyFile(storage: ObjectStorageAdapter, from: string, to: string, options: { contentType: string; cacheControl?: string }): Promise<boolean> {
+  if (storage.copy) return await storage.copy(from, to, options)
+  const file = await storage.get(from)
+  if (!file) return false
+  await storage.put(to, file.body, options)
+  return true
+}
+
+function directUploads(storage: StorageAdapter, secret: string): DirectUploads {
+  if (typeof secret !== 'string' || secret.length < MIN_SECRET) throw new TypeError(`secret has to have at least ${MIN_SECRET} characters. This makes one: openssl rand -hex 32`)
+  if (typeof storage.presignPut !== 'function') throw new TypeError('This store has no addresses that a browser can upload to')
+  /** What is left over goes with the lifecycle rule of the bucket. */
+  const clear = (key: string) => storage.delete(key).catch(() => undefined)
+
+  return {
+    async start({ userId, type, size, ...limits }) {
+      if (!userId) throw new TypeError('userId is missing')
+      assertRoom(size, limits)
+      const accepted = limits.accept.find((each) => each === type)
+      if (!accepted) throw new UploadError('wrong_type')
+      const id = crypto.randomUUID()
+      const { url, headers } = await storage.presignPut(`${WAITING}/${id}`, { expiresIn: URL_SECONDS, contentType: accepted, contentLength: size, createOnly: true })
+      return { ticket: await writeTicket({ id, userId, type: accepted, size, until: Date.now() + TICKET_MS }, secret), url, headers }
+    },
+
+    async finish(text, { userId, folder, cacheControl, keep }) {
+      const { id, type, size } = await readTicket(text, userId, secret)
+      const waiting = `${WAITING}/${id}`
+      const key = newKey(folder, type)
+      let done = false
+      try {
+        // The address works until its time is over, so the file that was uploaded can still change. The copy can't.
+        if (!await copyFile(storage, waiting, key, { contentType: type, cacheControl })) throw new UploadError('not_found')
+        const head = await storage.head(key)
+        const { type: found, width, height } = look(await readStart(storage, key))
+        done = true
+        if (head?.size !== size) throw new UploadError('wrong_size')
+        if (found !== type) throw new UploadError('wrong_type')
+        const file: FinishedUpload = { uploadId: id, key, type, size, width, height }
+        await keep(file)
+        return file
+      } catch (error) {
+        await clear(key)
+        throw error
+      } finally {
+        // When the store did not answer, the file stays and can be finished later.
+        if (done) await clear(waiting)
+      }
+    },
+  }
+}
+
+/**
+ * Lets a browser send pictures straight to your storage. `start` checks the limits, and `finish` checks the file and has you save it.
+ *
+ * `secret` signs the tickets: at least 32 characters, the same on every server.
+ */
+export function createUploads({ storage, secret }: { storage: StorageAdapter; secret: string }): DirectUploads {
+  return directUploads(storage, secret)
+}
