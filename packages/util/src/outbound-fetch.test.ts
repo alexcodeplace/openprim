@@ -1,5 +1,6 @@
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
+import { inspect } from 'node:util'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import {
   isOutboundFetchError, isRedirectResponse, OUTBOUND_MAX_BYTES, OutboundFetchError, outboundFetch, readBoundedBytes, readBoundedText,
@@ -71,6 +72,24 @@ describe('outboundFetch (Node)', () => {
     expect(String((error as Error).message)).not.toContain('socket detail fixture')
     expect((error as Error).cause).toBe(thrown)
     expect(JSON.stringify(error)).not.toContain('socket detail fixture')
+  })
+
+  it.each([
+    ['a line break in a header', 'https://api.example.test/', { headers: { authorization: 'Bearer hidden-fixture\nX' } }],
+    ['a password in the address', 'http://user:hidden-fixture@api.example.test/', {}],
+    ['an address without a scheme', 'api.example.test/v1?key=hidden-fixture', {}],
+  ])('says that a request can not be sent, for good and without quoting it: %s', async (_name, url, init) => {
+    // The runtime's own fetch: it refuses these before it opens a connection.
+    const error = await failure(outboundFetch(url, init))
+    expect(error).toMatchObject({ code: 'invalid_request', retryable: false, message: 'outbound request has an invalid address or header' })
+    expect((error as Error).cause).toBeUndefined()
+    expect(inspect(error)).not.toContain('hidden-fixture')
+    expect(isOutboundFetchError(error)).toBe(true)
+  })
+
+  it('leaves the judgment to the transport: what it sends is not refused beforehand', async () => {
+    const response = await outboundFetch('/relative', {}, { fetch: async () => new Response('fine') })
+    expect(await response.text()).toBe('fine')
   })
 
   it('maps the deadline to a retryable deadline error', async () => {
