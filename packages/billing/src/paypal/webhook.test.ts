@@ -175,6 +175,47 @@ describe('a refund of a subscription payment', () => {
   })
 })
 
+describe('a message', () => {
+  const DAY = 24 * 60 * 60_000
+  const body = paid()
+  const deliverAt = async (offset: number) => app(paypal().provider).deliver(body, await sign(body, { time: new Date(Date.now() + offset).toISOString() }))
+
+  it.each([['now', 0], ['three days ago', -3 * DAY - 60_000], ['a few minutes from now', 5 * 60_000]])('that was sent %s is taken', async (_name, offset) => {
+    expect(await deliverAt(offset)).toBe(200)
+  })
+
+  it.each([['five days ago', -5 * DAY], ['tomorrow', DAY]])('that was sent %s is refused', async (_name, offset) => {
+    expect(await deliverAt(offset)).toBe(400)
+  })
+
+  it('without a time is refused', async () => {
+    expect(await app(paypal().provider).deliver(body, await sign(body, { time: 'yesterday' }))).toBe(400)
+  })
+
+  it.each([
+    'https://certs.example/v1/notifications/certs/CERT-1',
+    'http://api.paypal.com/v1/notifications/certs/CERT-1',
+    'https://api.paypal.com:8443/v1/notifications/certs/CERT-1',
+    'https://www.paypal.com/page?next=/v1/notifications/certs/CERT-1',
+    'https://api.paypal.com/v1/notifications/certs/../../page/CERT-1',
+  ])('is refused when its certificate is at %s', async (certificate) => {
+    const { provider } = paypal()
+    expect(await app(provider).deliver(body, await sign(body, { certificate }))).toBe(400)
+  })
+
+  it('is not taken when the address of its certificate leads to another one', async () => {
+    const fetched: string[] = []
+    const fetcher = async (input: RequestInfo | URL, init?: RequestInit) => {
+      fetched.push(String(input))
+      if (init?.redirect !== 'manual') return new Response(certificate)
+      return new Response(null, { status: 302, headers: { location: 'https://certs.example/CERT-1' } })
+    }
+    const provider = new PaypalProvider({ clientId: 'id', clientSecret: 'secret', webhookId: 'WH1', fetch: fetcher as typeof fetch })
+    expect(await app(provider).deliver(body)).toBe(500)
+    expect(fetched).toEqual(['https://api.paypal.com/v1/notifications/certs/CERT-1'])
+  })
+})
+
 describe('the ledger', () => {
   const client = new PGlite()
   const db = withTransactionIdentity(drizzle(client, { schema: ledgerSchema })) as unknown as TransactionalDatabase<LedgerSchema>

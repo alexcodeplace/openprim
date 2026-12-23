@@ -250,7 +250,7 @@ export class PaypalClient {
   }
 
   async fetchCertificate(url: string): Promise<string> {
-    const response = await this.fetchImpl(url, { method: 'GET' })
+    const response = await this.send(url, { method: 'GET' }, url)
     if (!response.ok) {
       throw new PaypalApiError(url, response.status, await safeParseBody(response))
     }
@@ -263,22 +263,14 @@ export class PaypalClient {
     okStatuses: readonly number[] = [200],
   ): Promise<T> {
     const token = await this.getAccessToken()
-    // @openprim/util/outbound-fetch: redirect 'manual' (Workers refuse 'error'); a redirect is a PaypalApiError, never followed
-    // with the bearer token. Other transport failures rethrow the transport's own error, as before.
-    let response: Response
-    try {
-      response = await outboundFetch(`${this.apiBaseUrl}${path}`, {
-        ...init,
-        headers: {
-          Accept: 'application/json',
-          Authorization: `Bearer ${token}`,
-          ...(init.headers ?? {}),
-        },
-      }, { fetch: this.fetchImpl })
-    } catch (error) {
-      if (isOutboundFetchError(error) && error.code === 'redirect') throw new PaypalApiError(path, error.status ?? 0, null)
-      throw isOutboundFetchError(error) && error.cause !== undefined ? error.cause : error
-    }
+    const response = await this.send(`${this.apiBaseUrl}${path}`, {
+      ...init,
+      headers: {
+        Accept: 'application/json',
+        Authorization: `Bearer ${token}`,
+        ...(init.headers ?? {}),
+      },
+    }, path)
 
     if (!okStatuses.includes(response.status)) {
       throw new PaypalApiError(path, response.status, await safeParseBody(response))
@@ -289,6 +281,19 @@ export class PaypalClient {
     }
 
     return (await response.json()) as T
+  }
+
+  /**
+   * @openprim/util/outbound-fetch: redirect 'manual' (Workers refuse 'error'); a redirect is a PaypalApiError, never followed with
+   * the bearer token or for a certificate. Other transport failures rethrow the transport's own error, as before.
+   */
+  private async send(url: string, init: RequestInit, path: string): Promise<Response> {
+    try {
+      return await outboundFetch(url, init, { fetch: this.fetchImpl })
+    } catch (error) {
+      if (isOutboundFetchError(error) && error.code === 'redirect') throw new PaypalApiError(path, error.status ?? 0, null)
+      throw isOutboundFetchError(error) && error.cause !== undefined ? error.cause : error
+    }
   }
 
   private async getAccessToken(): Promise<string> {

@@ -175,6 +175,7 @@ async function verifyWebhookSignature(
   headers: PaypalWebhookHeaders,
   rawBody: string,
 ): Promise<void> {
+  assertRecent(headers.transmissionTime)
   assertTrustedCertUrl(headers.certUrl)
 
   const pem = await client.fetchCertificate(headers.certUrl)
@@ -218,6 +219,18 @@ function resolveVerifyAlgorithm(name: string): RsaHashedImportParams {
   throw new WebhookVerificationError(`unsupported PayPal webhook algorithm: ${name}`)
 }
 
+/** PayPal repeats a message for three days. */
+const MAX_AGE_MS = 4 * 24 * 60 * 60_000
+/** For servers whose clock is slow. */
+const MAX_AHEAD_MS = 60 * 60_000
+
+function assertRecent(time: string): void {
+  const age = Date.now() - Date.parse(time)
+  if (!(age <= MAX_AGE_MS && age >= -MAX_AHEAD_MS)) {
+    throw new WebhookVerificationError('PayPal webhook is too old, or its time is wrong')
+  }
+}
+
 function assertTrustedCertUrl(value: string): void {
   let url: URL
   try {
@@ -228,8 +241,9 @@ function assertTrustedCertUrl(value: string): void {
 
   const hostname = url.hostname.toLowerCase()
   if (
-    url.protocol !== 'https:' ||
-    (hostname !== 'paypal.com' && hostname !== 'api-m.paypal.com' && !hostname.endsWith('.paypal.com'))
+    url.protocol !== 'https:' || url.port !== '' ||
+    (hostname !== 'paypal.com' && !hostname.endsWith('.paypal.com')) ||
+    !url.pathname.startsWith('/v1/notifications/certs/')
   ) {
     throw new WebhookVerificationError(`untrusted PayPal cert url: ${value}`)
   }

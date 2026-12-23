@@ -148,7 +148,7 @@ async function open() {
       events += 1
       const headers = {
         'paypal-auth-algo': 'SHA256withRSA', 'paypal-cert-url': 'https://api-m.paypal.com/v1/notifications/certs/CERT-1',
-        'paypal-transmission-id': 't-1', 'paypal-transmission-sig': 'c2ln', 'paypal-transmission-time': '2026-12-23T10:00:00Z',
+        'paypal-transmission-id': 't-1', 'paypal-transmission-sig': 'c2ln', 'paypal-transmission-time': new Date().toISOString(),
       }
       const body = JSON.stringify({ id: `WH-${events}`, event_type, resource })
       return (await shop.paypalWebhook(new Request('https://shop.example/webhooks/paypal', { method: 'POST', headers, body }))).status

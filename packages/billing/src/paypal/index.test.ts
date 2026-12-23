@@ -24,7 +24,7 @@ function createWebhookHeaders(overrides: Record<string, string> = {}): Headers {
     'paypal-cert-url': 'https://api-m.paypal.com/v1/notifications/certs/CERT-1',
     'paypal-transmission-id': 'transmission-1',
     'paypal-transmission-sig': 'c2lnbmF0dXJl',
-    'paypal-transmission-time': '2026-07-04T10:00:00Z',
+    'paypal-transmission-time': new Date().toISOString(),
     ...overrides,
   })
 }
