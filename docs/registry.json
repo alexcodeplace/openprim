@@ -211,6 +211,15 @@
           "name": "."
         },
         {
+          "name": "holds"
+        },
+        {
+          "name": "holds/paypal"
+        },
+        {
+          "name": "holds/stripe"
+        },
+        {
           "name": "morning"
         },
         {
@@ -444,6 +453,12 @@
       "subpaths": [
         {
           "name": "."
+        },
+        {
+          "name": "paypal"
+        },
+        {
+          "name": "paypal/purchase"
         },
         {
           "name": "purchase"

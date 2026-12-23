@@ -1,5 +1,6 @@
 export { decideReturn } from './returns/machine.js'
 export { executeRefund } from './returns/execute-refund.js'
+export { MADE_ELSEWHERE, recordRefund } from './returns/record-refund.js'
 export {
   reconcileStuckRefunds,
   resolvePendingRefund,
