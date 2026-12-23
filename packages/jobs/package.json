@@ -81,7 +81,6 @@
     "test:cf": "vitest run --config vitest.cloudflare.config.ts"
   },
   "dependencies": {
-    "@openprim/db": "workspace:^",
     "@standard-schema/spec": "catalog:"
   },
   "peerDependencies": {

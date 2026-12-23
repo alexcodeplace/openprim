@@ -14,9 +14,9 @@ export default defineConfig(
       'src/otp-email.ts',
       'src/oauth-provider/index.ts',
     ],
+    // The build copies the types and the few functions auth uses out of @openprim/db, a dev dependency,
+    // so installing auth does not install a database.
     neverBundle: [
-      '@openprim/db',
-      '@openprim/db/sqlite/d1',
       '@openprim/util',
       '@openprim/util/crypto',
       '@openprim/util/tokens',

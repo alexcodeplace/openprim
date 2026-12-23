@@ -39,6 +39,8 @@ const results = await notify(
 const unread = await inbox.unreadCount('user-1') // 1
 ```
 
+Only `@openprim/notifications/inbox` needs a database: `npm install drizzle-orm`. `notify`, `/email` and `/webpush` work without it.
+
 The example runs on PGlite, a Postgres that lives inside your process. In production, use another client from `@openprim/db`. Add email with `createEmailChannel` from `/email`, and web push with `createWebPushChannel` from `/webpush`.
 
 `notify` gives you one result per channel, so you can see what failed. Call it from a background job to keep your requests fast, and give every event an `id` so repeats are skipped.

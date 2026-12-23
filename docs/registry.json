@@ -20,9 +20,6 @@
       "peer": [
         "drizzle-orm"
       ],
-      "optional_peers": [
-        "drizzle-orm"
-      ],
       "subpaths": [
         {
           "name": "."
@@ -121,9 +118,6 @@
       "peer": [
         "drizzle-orm"
       ],
-      "optional_peers": [
-        "drizzle-orm"
-      ],
       "subpaths": [
         {
           "name": "."
@@ -135,7 +129,6 @@
       "directory": "packages/auth",
       "description": "Authentication: sign-in, sessions, API keys and OAuth. Use the built-in engine or plug in Better Auth.",
       "deps": [
-        "@openprim/db",
         "@openprim/mail",
         "@openprim/util"
       ],
@@ -930,7 +923,6 @@
       "directory": "packages/forms",
       "description": "Define a form, validate it, block spam and store the submissions.",
       "deps": [
-        "@openprim/db",
         "@openprim/util"
       ],
       "peer": [
@@ -977,9 +969,6 @@
         "@openprim/db"
       ],
       "peer": [
-        "drizzle-orm"
-      ],
-      "optional_peers": [
         "drizzle-orm"
       ],
       "subpaths": [
@@ -1127,9 +1116,6 @@
       "peer": [
         "drizzle-orm"
       ],
-      "optional_peers": [
-        "drizzle-orm"
-      ],
       "subpaths": [
         {
           "name": "."
@@ -1153,7 +1139,6 @@
       "directory": "packages/jobs",
       "description": "Background jobs with retries, on Postgres or Cloudflare Queues.",
       "deps": [
-        "@openprim/db",
         "@standard-schema/spec"
       ],
       "peer": [
@@ -1199,9 +1184,6 @@
         "@openprim/db"
       ],
       "peer": [
-        "drizzle-orm"
-      ],
-      "optional_peers": [
         "drizzle-orm"
       ],
       "subpaths": [
@@ -1342,8 +1324,7 @@
         "drizzle-orm"
       ],
       "optional_peers": [
-        "@cloudflare/workers-types",
-        "drizzle-orm"
+        "@cloudflare/workers-types"
       ],
       "subpaths": [
         {
@@ -1356,7 +1337,6 @@
       "directory": "packages/notifications",
       "description": "Reach people by email, web push or in-app inbox, whichever they've chosen.",
       "deps": [
-        "@openprim/db",
         "@openprim/mail",
         "@openprim/util"
       ],
@@ -1491,9 +1471,7 @@
       "version": "0.1.4",
       "directory": "packages/record-store",
       "description": "Append-only records you can page through, in memory, Postgres or D1.",
-      "deps": [
-        "@openprim/db"
-      ],
+      "deps": [],
       "peer": [
         "@cloudflare/workers-types",
         "drizzle-orm"
@@ -1586,9 +1564,7 @@
       "version": "0.1.7",
       "directory": "packages/tenancy",
       "description": "Teams, members, roles and permissions for multi-tenant apps.",
-      "deps": [
-        "@openprim/db"
-      ],
+      "deps": [],
       "peer": [
         "drizzle-orm"
       ],
@@ -1884,9 +1860,7 @@
       "version": "0.1.6",
       "directory": "packages/uploads",
       "description": "File uploads: checks what a file really is, then stores it in Cloudflare R2 or Postgres.",
-      "deps": [
-        "@openprim/db"
-      ],
+      "deps": [],
       "peer": [
         "@cloudflare/workers-types",
         "aws4fetch",

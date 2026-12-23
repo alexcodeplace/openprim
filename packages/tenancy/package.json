@@ -64,9 +64,6 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },
-  "dependencies": {
-    "@openprim/db": "workspace:^"
-  },
   "peerDependencies": {
     "drizzle-orm": "catalog:"
   },
