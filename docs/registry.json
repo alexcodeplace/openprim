@@ -1563,6 +1563,9 @@
           "name": "gate"
         },
         {
+          "name": "head"
+        },
+        {
           "name": "hreflang"
         },
         {
