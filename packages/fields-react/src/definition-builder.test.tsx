@@ -82,18 +82,18 @@ describe('modern field definition builders',()=>{
     fireEvent.change(keyInput,{target:{value:'headline'}})
     expect(document.activeElement).toBe(keyInput)
     expect(screen.getByRole('button',{name:'Remove field: Summary'}).textContent).toBe('Remove field')
-    const move=screen.getByRole('button',{name:'Move Summary up'})
+    const move=screen.getByRole('button',{name:'Move up: Summary'})
     move.focus();fireEvent.click(move)
     expect(document.activeElement).toBe(move)
   })
 
   it('reorders definitions with keyboard-focus-safe boundary controls',()=>{
     render(<FieldsHost initial={[text,{...text,key:'summary',name:'summary',label:'Summary'}]}/>)
-    const boundary=screen.getByRole('button',{name:'Move Title up'})
+    const boundary=screen.getByRole('button',{name:'Move up: Title'})
     boundary.focus();fireEvent.click(boundary)
     expect(boundary.getAttribute('aria-disabled')).toBe('true')
     expect(document.activeElement).toBe(boundary)
-    fireEvent.click(screen.getByRole('button',{name:'Move Summary up'}))
+    fireEvent.click(screen.getByRole('button',{name:'Move up: Summary'}))
     const stored=JSON.parse(screen.getByTestId('fields-value').textContent??'[]') as Array<{key:string}>
     expect(stored.map(field=>field.key)).toEqual(['summary','title'])
   })

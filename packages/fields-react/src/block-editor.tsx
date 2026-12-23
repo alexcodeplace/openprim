@@ -102,8 +102,8 @@ function BlockNodeList({nodes,onChange,blocks,groups,errors,disabled,readOnly,ad
     {nodes.map((node,index)=><article key={node.id} className="fields-block-document__node" aria-label={`Block ${index+1}`}>
       {node.kind==='reusable'?<div className="fields-block-document__grid"><strong>Reusable block</strong><label>Reusable ID<input aria-label={`Block ${index+1} reusable id`} disabled={locked} value={node.reusableId} onChange={(event)=>replace(index,{...node,reusableId:event.currentTarget.value})}/></label></div>:<InlineNodeEditor node={node} onChange={(next)=>replace(index,next)} blocks={blocks} groups={groups} errors={errors} disabled={disabled} readOnly={readOnly} adapters={adapters} path={[...path,node.id]} announce={announce}/>}
       <div className="fields-block-document__actions">
-        <button type="button" aria-label={`Move block ${index+1} up`} aria-disabled={index===0||locked} disabled={locked} onClick={()=>{if(index>0)move(index,-1)}}>Move up</button>
-        <button type="button" aria-label={`Move block ${index+1} down`} aria-disabled={index===nodes.length-1||locked} disabled={locked} onClick={()=>{if(index<nodes.length-1)move(index,1)}}>Move down</button>
+        <button type="button" aria-label={`Move up: block ${index+1}`} aria-disabled={index===0||locked} disabled={locked} onClick={()=>{if(index>0)move(index,-1)}}>Move up</button>
+        <button type="button" aria-label={`Move down: block ${index+1}`} aria-disabled={index===nodes.length-1||locked} disabled={locked} onClick={()=>{if(index<nodes.length-1)move(index,1)}}>Move down</button>
         <button type="button" aria-label={`Remove block ${index+1}`} disabled={locked} onClick={()=>{onChange(nodes.filter((_,candidateIndex)=>candidateIndex!==index));announce('Block removed')}}>Remove</button>
       </div>
     </article>)}
