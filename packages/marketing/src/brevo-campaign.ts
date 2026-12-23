@@ -13,7 +13,7 @@ import {
   type SendCampaignResult,
 } from './index.js'
 
-type Contact = { id: number; email?: string; emailBlacklisted?: boolean; listUnsubscribed?: number[] }
+type Contact = { id: number; email?: string; emailBlacklisted?: boolean; listUnsubscribed?: number[] | null }
 type Recipients = { lists: number[]; exclusionLists: number[]; segments: number[]; excludedSegments: number[] }
 
 /** The most that Brevo gives at once: https://developers.brevo.com/reference/get-contacts-from-list */
@@ -67,7 +67,7 @@ async function readOriginalLists(creds: BrevoApiCreds, lists: number[]): Promise
  * got. Brevo can have on record that somebody has unsubscribed from the list of such a campaign, and from no other.
  */
 async function sameForUnsubscribing(creds: BrevoApiCreds, lists: Set<number>, people: Contact[]): Promise<Set<number>> {
-  if (people.every(({ listUnsubscribed = [] }) => listUnsubscribed.every((id) => lists.has(id)))) return lists
+  if (people.every(({ listUnsubscribed }) => (listUnsubscribed ?? []).every((id) => lists.has(id)))) return lists
   const same = new Set(lists)
   for (const { id, name } of await readAll<{ id: number; name: string }>(creds, '/contacts/lists', 'lists')) {
     if ((await readCampaignListName(name, id))?.from.some((original) => lists.has(original))) same.add(id)
@@ -127,9 +127,9 @@ export async function startCheckedCampaign(
 
   const refused: SendCampaignRefusal[] = []
   const theirLists = await sameForUnsubscribing(creds, new Set([...from, ...recipients.lists]), [...people.values()])
-  for (const [email, { emailBlacklisted, listUnsubscribed = [] }] of people) {
+  for (const [email, { emailBlacklisted, listUnsubscribed }] of people) {
     // On a new list, Brevo would not know that somebody has unsubscribed from the old one.
-    if (!emailBlacklisted && !listUnsubscribed.some((listId) => theirLists.has(listId))) continue
+    if (!emailBlacklisted && !listUnsubscribed?.some((listId) => theirLists.has(listId))) continue
     refused.push({ email, code: 'suppressed', reason: 'recipient has unsubscribed or is blocked at Brevo' })
     people.delete(email)
   }
