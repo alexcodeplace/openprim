@@ -6,6 +6,7 @@ describe('@openprim/commerce-inventory public barrel', () => {
     for (const name of [
       'StockReservationError',
       'isStockReservationError',
+      'isRetryableStockError',
       'OversoldError',
       'InventoryValidationError',
       'InventoryItemNotFoundError',
@@ -21,6 +22,9 @@ describe('@openprim/commerce-inventory public barrel', () => {
       'release',
       'commitStock',
       'getAvailability',
+      'putBack',
+      'stockReturn',
+      'isReturnExceedsSoldError',
       'sweepStaleReservations',
       'inventoryItem',
       'stockReservation',

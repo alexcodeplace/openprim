@@ -1240,6 +1240,9 @@
           "name": "."
         },
         {
+          "name": "attachments"
+        },
+        {
           "name": "brevo"
         },
         {

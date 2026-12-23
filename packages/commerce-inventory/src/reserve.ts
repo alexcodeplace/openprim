@@ -5,6 +5,7 @@ import {
   InventoryValidationError,
   OversoldError,
 } from './errors.js'
+import { orRetry } from './retry.js'
 import type { InventorySchema } from './schema.js'
 import { assertPositiveInt, assertUuid, type ReserveArgs } from './types.js'
 
@@ -19,7 +20,18 @@ function firstRow(
 
 const DEFAULT_TTL_MS = 15 * 60 * 1000
 
-export async function reserve<S extends InventorySchema>(
+/**
+ * Holds stock for `holderRef`, or throws `OversoldError`. Above "read committed" it can also throw `STOCK_RESERVATION_RETRY`
+ * when another transaction took some of the same item: see `isRetryableStockError`.
+ */
+export function reserve<S extends InventorySchema>(
+  tx: Transaction<S>,
+  args: ReserveArgs,
+): Promise<{ reservationId: string }> {
+  return orRetry(() => takeHold(tx, args))
+}
+
+async function takeHold<S extends InventorySchema>(
   tx: Transaction<S>,
   args: ReserveArgs,
 ): Promise<{ reservationId: string }> {
@@ -43,6 +55,7 @@ export async function reserve<S extends InventorySchema>(
     throw new InventoryItemNotFoundError(args.skuId)
   }
 
+  // Locked, so that a hold which was released or swept in the meantime is never handed out again.
   const existingRes = await tx.execute(sql`
     SELECT id
     FROM stock_reservation
@@ -51,6 +64,7 @@ export async function reserve<S extends InventorySchema>(
       AND consumed_at IS NULL
       AND released_at IS NULL
     LIMIT 1
+    FOR UPDATE
   `)
   const existing = firstRow(existingRes)
   if (existing?.id) {
@@ -75,10 +89,20 @@ export async function reserve<S extends InventorySchema>(
     throw new OversoldError(args.skuId, args.qty)
   }
 
+  // The write to inventory_item is what makes this safe above "read committed". A lock alone leaves no trace: the next
+  // transaction would get it and count the holds from before this one. After a write Postgres refuses that transaction.
   const insertRes = await tx.execute(sql`
-    INSERT INTO stock_reservation (sku_id, qty, holder_ref, expires_at)
-    VALUES (${args.skuId}::uuid, ${args.qty}, ${args.holderRef}, ${expiresAt.toISOString()}::timestamptz)
-    RETURNING id
+    WITH hold AS (
+      INSERT INTO stock_reservation (sku_id, qty, holder_ref, expires_at)
+      VALUES (${args.skuId}::uuid, ${args.qty}, ${args.holderRef}, ${expiresAt.toISOString()}::timestamptz)
+      RETURNING id
+    ),
+    taken AS (
+      UPDATE inventory_item
+      SET updated_at = now()
+      WHERE sku_id = ${args.skuId}::uuid
+    )
+    SELECT id FROM hold
   `)
   const inserted = firstRow(insertRes)
   if (!inserted?.id) {
