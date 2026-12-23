@@ -310,6 +310,9 @@ dispatch: async (event) => {
 - A payment or refund reaches `dispatch` once, also when the provider reports it in several events. Your dedup store gets two IDs
   for such an event: the event's own, and one for the payment or refund that starts like `stripe:refund:re_1:`. For PayPal there is a
   third one, for the delivery. So its ID column has to be text.
+- A payment that failed is a `payment_failed` event, and nothing is booked. When `event.onItsWay` is true, the buyer was done and the
+  money should have come later, such as a bank debit that bounced. End the order then. When it's false, as after a refused card, the
+  buyer can try again. For Stripe, subscribe your webhook to `payment_intent.payment_failed`.
 - PayPal's messages can be four days old, and one delivery belongs to one event.
 - Stripe events of connected accounts are `other`, and so are test events when your key is a live one. If you take payments
   directly on connected accounts, look at `event.raw` in `dispatch` and book them yourself.

@@ -52,6 +52,23 @@ Keep a key for as long as its job can come back. The registry calls `store.mark(
 A key that goes earlier lets the job run a second time. Two deliveries at the same moment can both run too, so handlers still have
 to bear a second run.
 
+## Send a row of the outbox to the queue
+
+Save the row together with your own change, and send its ID once both are saved:
+
+```ts
+import { enqueueOutbox, insertOutboxRow } from '@openprim/jobs/outbox'
+
+const row = await db.transaction(async (tx) => {
+  await placeOrder(tx, order)
+  return insertOutboxRow(tx, { aggregateType: 'order', aggregateId: order.id, eventType: 'order.placed', payload: { orderId: order.id } })
+})
+context.waitUntil(enqueueOutbox(env.OUTBOX, row.id))
+```
+
+**On Workers, pass the promise to `waitUntil`.** Without it, the sending can be cut off when the request ends. `enqueueOutbox` never
+throws. If the row does not reach the queue, that is logged and the row stays unprocessed, so read such rows from time to time.
+
 ## Jobs that nobody can run
 
 A job whose type is not registered, or whose payload its schema refuses, never reaches a handler. By default it is over: the

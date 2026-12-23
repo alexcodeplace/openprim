@@ -742,6 +742,15 @@ describe('ingestWebhook with several events about the same money', () => {
     expect([seen, await booked()]).toEqual([['evt_0', 'evt_1'], 2])
   })
 
+  it('dispatches every failed try of a payment, and the payment when it succeeds', async () => {
+    const { deliver, seen, booked } = await open()
+    const failed = { kind: 'payment_failed' as const, chargeKey: 'ord-1', providerRef: 'pi_1', onItsWay: false, reason: 'card_declined', raw: {} }
+    for (const eventId of ['evt_1', 'evt_2', 'evt_2']) expect(await deliver({ eventId, ...failed })).toBe(200)
+    expect([seen, await booked()]).toEqual([['evt_1', 'evt_2'], 0])
+    expect(await deliver({ eventId: 'evt_3', ...settlement })).toBe(200)
+    expect([seen, await booked()]).toEqual([['evt_1', 'evt_2', 'evt_3'], 1])
+  })
+
   it('remembers only the event when the provider has no ID for the payment', async () => {
     const { deliver, seen, dedupStore } = await open()
     for (const eventId of ['evt_1', 'evt_2']) await deliver({ eventId, ...settlement, providerRef: '' })

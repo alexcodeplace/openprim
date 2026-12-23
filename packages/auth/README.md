@@ -9,12 +9,12 @@ session state. Do not store or compare credentials in presentation code.
 ## What to install
 
 The core, `/otp-email` and `/oidc-client` work without a database. `/oidc-client` needs `openid-client`.
-These entries keep their data in your database through Drizzle, so your project needs `drizzle-orm` too. All but `/api-keys`
+These entries keep their data in your database through Drizzle, so your project needs `drizzle-orm` too. All but the first three
 also take a client of `@openprim/db`, because they need its transactions:
 
 | Import | Install |
 | --- | --- |
-| `@openprim/auth/api-keys` | `npm install drizzle-orm` |
+| `@openprim/auth/api-keys`, `/links`, `/otp-email/db` | `npm install drizzle-orm` |
 | `@openprim/auth/oauth-provider` | `npm install drizzle-orm @openprim/db` |
 | `@openprim/auth/engine-custom` | `npm install drizzle-orm @openprim/db` |
 | `@openprim/auth/email-ownership` | `npm install drizzle-orm @openprim/db` |
@@ -166,9 +166,51 @@ keys belong to a user, so call the second one in `endTokens`, or pass `isOwnerAc
 Run `userSessionsIndexesSql()` once on an existing PostgreSQL database, one statement at a time. On a large table, create the
 same indexes with `CREATE INDEX CONCURRENTLY` instead, which does not hold up sign-ins.
 
+## Links that work once
+
+`dbLinks` makes the links for an invite, a new password or a confirmed address. The email and the page stay yours:
+
+```ts
+import { dbLinks, pushSchema } from '@openprim/auth/links'
+
+await pushSchema(db) // creates the table, once
+const links = dbLinks(db)
+
+// Somebody forgot the password
+const user = await engine.getUser({ email })
+if (user) {
+  const secret = await links.issue(db, { purpose: 'reset', userId: user.id, minutes: 30 })
+  await sendResetEmail(user.email, `https://app.example.com/reset?secret=${secret}`)
+}
+
+// The page behind the link shows its form only for a link that works
+if (await links.works({ purpose: 'reset', secret })) showForm()
+
+// The form was sent
+const userId = await links.use(db, { purpose: 'reset', secret }) // null: used before, too old or unknown
+if (userId) await engine.setPassword(userId, password)
+```
+
+- **Answer the same whether the address exists or not,** or anybody can find out who has an account.
+- A user has one link per purpose. A new one ends the one before.
+- Pass a transaction instead of `db`, and the link counts as used only when your own change is saved.
+- The table keeps a hash and not the secret. `links.end(db, userId)` ends every link of a user. Call it in `endTokens`, so that a new
+  password also ends a link that is still open.
+- It runs on Postgres and on D1.
+
 ## Codes by email
 
-`createOtpEmail` from `@openprim/auth/otp-email` needs a store with four operations. `chargeAttempt` and `consume`
+`createOtpEmail` from `@openprim/auth/otp-email` sends the codes and checks them. `dbOtpStore` keeps them in your Postgres or D1:
+
+```ts
+import { createOtpEmail } from '@openprim/auth/otp-email'
+import { dbOtpStore, pushSchema } from '@openprim/auth/otp-email/db'
+
+await pushSchema(db) // creates the table, once
+const otp = createOtpEmail({ mail, store: dbOtpStore(db), from: 'login@example.com' })
+```
+
+A store of your own needs four operations. `chargeAttempt` and `consume`
 must each be a single atomic statement, and must report whether they changed a row:
 
 ```sql
