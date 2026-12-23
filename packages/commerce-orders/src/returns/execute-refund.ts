@@ -9,7 +9,7 @@ import {
   RefundExceedsPaidError,
   RefundRefusedError,
 } from '../errors.js'
-import { loadOrderChildren } from '../order-assembly.js'
+import { BEFORE_REFUND, loadOrderChildren } from '../order-assembly.js'
 import { order, orderLine, orderStep, refundIntent, type OrdersSchema } from '../schema.js'
 import {
   assertUuid,
@@ -80,9 +80,6 @@ function assertRefundableStatus(status: OrderStatus, orderId: string): void {
     throw new OrderNotChargeableError(orderId)
   }
 }
-
-/** The order step that keeps the status an order had before its refund, unless it was `paid`. */
-const BEFORE_REFUND = 'before-refund'
 
 /** The status an order goes back to once none of its refunds count. */
 async function statusBeforeRefund<S extends OrdersSchema>(tx: PostgresTransaction<S>, orderId: string): Promise<OrderStatus> {
