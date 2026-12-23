@@ -223,6 +223,9 @@ DELETE FROM otp_codes WHERE key = $1 AND code_hash = $2;
 This keeps the attempt limit exact when guesses arrive at the same moment, and lets a code work once. A new code comes
 with a full set of attempts, so supply `rateLimit` to bound how many codes an address can request.
 
+Send a code to every address that asks, also to one without an account. A code that is too old or was tried too often has an answer
+of its own, so sending codes only to your users would tell strangers who has an account.
+
 ## Custom password hashing
 
 Supply `passwordHasher` to `createCustomEngine` to use a host-managed password hasher.
@@ -282,7 +285,9 @@ await engine.setUserRoles(userId, ['editor'], { keepOne: 'admin' })
 await engine.disableUser(userId, { keepOne: 'admin' })
 ```
 
-- `createUser` throws `EmailTakenError` for an address that is taken. Whoever has no password can't sign in with one until
+- `createUser` throws `EmailTakenError` for an address that is taken. Catch it with `isEmailTakenError` and tell your administrator.
+  `errorResponse` from `@openprim/util/errors` answers it with a 500, because on a page for everybody it would tell who has an
+  account. Whoever has no password can't sign in with one until
   `setPassword`.
 - `startSession` asks no questions, so call it only after you know who it is, for example after a link by email.
 - With `keepOne`, the last active user with that role keeps it: the call throws `LastOfRoleError`. This also holds when two

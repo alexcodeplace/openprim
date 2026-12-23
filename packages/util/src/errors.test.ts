@@ -15,13 +15,13 @@ describe('publicError', () => {
   it('gives the code, the status and the field, and nothing else', () => {
     expect(publicError(new SoldOut('5 left, item 12'))).toEqual({ code: 'SOLD_OUT', status: 409, fields: [] })
     expect(publicError(new WrongOrder('email'))).toEqual({ code: 'ORDER_VALIDATION', status: 422, fields: [{ field: 'email', code: 'ORDER_VALIDATION' }] })
-    expect(publicError(new BudgetExceededError({ resource: 'emails', limit: 1, used: 1, requested: 1, scope: 'day' } as never))).toEqual({ code: 'BUDGET_EXCEEDED', status: 429, fields: [] })
   })
 
   it.each([
     new Error('boom'), 'text', null, undefined, 7, {},
     { code: 'invalid_api_key', httpStatus: 401, status: 401 }, // what a provider answered us
     answers('X', 500), answers('X', 200), answers('X', 999), answers('X', 404.5), answers('X', '404'), answers('X', undefined), answers(undefined, 404), answers(7, 404),
+    new BudgetExceededError({ resource: 'mail', limit: 1, used: 1, requested: 1 }), // a limit of our own, and trying again would not help
     { publicError: null }, { publicError: 404 }, { publicError: 'text' },
   ])('keeps everything else inside: %o', (error) => {
     expect(publicError(error)).toBeNull()
