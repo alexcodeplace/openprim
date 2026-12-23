@@ -330,6 +330,27 @@ dispatch: async (event) => {
   directly on connected accounts, look at `event.raw` in `dispatch` and book them yourself.
 - A message can have up to one mebibyte. A larger one is answered with 413.
 
+**A buyer can pay twice,** for example in two tabs. The first payment of a charge key counts. Pass `onProblem` to get the second one, and
+send it back:
+
+```ts
+import type { PaymentProblem } from '@openprim/billing'
+
+const onProblem = async ({ message, providerRef, amount }: PaymentProblem) => {
+  await payments.refund({ refundKey: `back-${providerRef}`, providerChargeId: providerRef, amount })
+  await tellStaff(message)
+}
+
+const webhook = (request: Request) => ingestWebhook(request, { provider: payments, dedupStore, ledger, db, dispatch, onProblem })
+```
+
+- `dispatch` doesn't get that payment then. Without `onProblem` it is written to `console.error`, and `dispatch` gets it like any other.
+- It is in your ledger under a key of its own, because you have the money until you send it back.
+- `onProblem` can run twice for one payment. When it throws, the provider sends the event again.
+- `confirmSettlement` takes `onProblem`, too. It knows Stripe's payments by their ID. For another provider, pass `provider` with the ID
+  from the provider's own message.
+- A payment that was booked before you updated doesn't say which one it is, so a second one is not found there.
+
 **A Stripe refund can fail weeks after it succeeded,** for example when the buyer's bank account is closed. You have the money back
 then, and the buyer still waits for it. Subscribe your webhook to `refund.failed`, book it back, and pay the buyer in another way:
 

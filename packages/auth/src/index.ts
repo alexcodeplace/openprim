@@ -158,12 +158,11 @@ export class RateLimitedError extends AuthError {
   }
 }
 
-/** Another user has this address. */
+/** Another user has this address. `errorResponse` keeps it inside, because it would tell strangers who has an account. */
 export class EmailTakenError extends AuthError {
   override readonly name = 'EmailTakenError'
   readonly code = 'AUTH_EMAIL_TAKEN'
   readonly field = 'email'
-  get publicError() { return { code: 'EMAIL_TAKEN', status: 409 } }
   constructor() {
     super('another user has this email address')
   }

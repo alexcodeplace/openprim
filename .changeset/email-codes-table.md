@@ -3,3 +3,5 @@
 ---
 
 Codes by email come with their table. Pass `store: dbOtpStore(db)` from `@openprim/auth/otp-email/db` to `createOtpEmail`, and create the table `auth_otp_codes` with `pushSchema(db)`. It runs on Postgres and on D1. A code that nobody used is deleted a day after it ended. A store of your own works as before.
+
+With `errorResponse` from `@openprim/util/errors`, a wrong address is answered with `OTP_EMAIL_INVALID` (422), and your `rateLimit` with `RATE_LIMITED` (429).

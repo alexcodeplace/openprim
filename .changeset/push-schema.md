@@ -38,4 +38,6 @@ await pushSchema(db) // creates what is missing, and can run again
 | `@openprim/record-store/querier` | `record_store` |
 | `@openprim/tenancy/rbac-triad` | `tenancy_roles`, `tenancy_permissions`, `tenancy_role_permissions` |
 
+Several servers can call it at the same moment. It stops with an error before it changes anything in an `auth_users` or `oauth_codes` table that isn't ours.
+
 With Drizzle Kit you don't need it. The functions that return SQL text stay.

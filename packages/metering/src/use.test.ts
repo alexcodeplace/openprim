@@ -10,7 +10,8 @@ afterAll(async () => { await db.$client.close() })
 let now: Date
 beforeEach(async () => {
   now = new Date('2027-01-10T12:00:00Z')
-  await db.execute(sql`TRUNCATE metering_reservation, metering_counter, metering_usage_event CASCADE`)
+  await db.execute(sql`DROP TABLE metering_reservation, metering_counter, metering_usage_event`) // the last one refuses to be emptied
+  await pushSchema(db)
 })
 
 const period = { id: '2027-01', startsAt: new Date('2027-01-01T00:00:00Z'), endsAt: new Date('2027-02-01T00:00:00Z') }
@@ -80,8 +81,34 @@ describe('use', () => {
     expect(await counted()).toEqual({ committed: 40n, reserved: 0n })
   })
 
-  it('counts at least what was held when the work took more than the plan has left', async () => {
+  it('counts work that outlived its hold', async () => {
+    const work = vi.fn(async () => {
+      now = new Date(now.getTime() + 6 * 60_000)
+      expect(await metering.expireStale(now, 10)).toBe(1)
+      return 25n
+    })
+    expect(await metering.use(emails, work)).toMatchObject({ committedUnits: 25n })
+    expect(await metering.use(emails, work)).toMatchObject({ committedUnits: 25n })
+    expect(work).toHaveBeenCalledOnce()
+    expect(await counted()).toEqual({ committed: 25n, reserved: 0n })
+  })
+
+  it('counts work that outlived its hold when the try after it failed', async () => {
+    expect(await metering.use(emails, async () => {
+      now = new Date(now.getTime() + 6 * 60_000)
+      await expect(metering.use(emails, async () => { throw new Error('not yet') })).rejects.toThrow('not yet')
+    })).toMatchObject({ committedUnits: 40n })
+    expect(await counted()).toEqual({ committed: 40n, reserved: 0n })
+  })
+
+  it('counts up to the limit when the work took more than the plan has left', async () => {
+    await metering.use({ ...emails, idempotencyKey: 'campaign-0', units: 10n }, async () => {})
     await expect(metering.use(emails, async () => 101n)).rejects.toMatchObject({ code: 'QUOTA_EXHAUSTED' })
+    expect(await counted()).toEqual({ committed: 100n, reserved: 0n })
+  })
+
+  it('counts what was held when the work returns an invalid number', async () => {
+    await expect(metering.use(emails, async () => -1n)).rejects.toMatchObject({ code: 'METERING_VALIDATION' })
     expect(await counted()).toEqual({ committed: 40n, reserved: 0n })
   })
 

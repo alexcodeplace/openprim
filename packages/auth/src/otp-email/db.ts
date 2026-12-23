@@ -1,5 +1,5 @@
 import type { Querier } from '@openprim/db'
-import { isD1Client } from '@openprim/db/locking'
+import { createInTurn, isD1Client } from '@openprim/db/locking'
 import type { PortableQuerier } from '@openprim/db/sqlite/d1'
 import { and, eq, lt, sql } from 'drizzle-orm'
 import { index, integer, pgTable, text, timestamp } from 'drizzle-orm/pg-core'
@@ -31,7 +31,8 @@ export const otpD1Sql = (): readonly string[] => creationSql('text')
 
 /** Creates the `auth_otp_codes` table if it doesn't exist, on Postgres or D1. With Drizzle Kit, export `otpCodes` from your schema file instead. */
 export async function pushSchema<S extends OtpSchema>(db: PortableQuerier<S>): Promise<void> {
-  for (const statement of creationSql(isD1Client(db) ? 'text' : 'timestamptz')) await (db as Querier<S>).execute(sql.raw(statement))
+  const statements = isD1Client(db) ? otpD1Sql().map((statement) => sql.raw(statement)) : creationSql('timestamptz').map(createInTurn)
+  for (const statement of statements) await (db as Querier<S>).execute(statement)
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000

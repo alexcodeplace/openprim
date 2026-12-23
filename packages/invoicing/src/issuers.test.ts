@@ -58,7 +58,7 @@ describe('invoice issuer connections', () => {
     expect(await connectInvoiceIssuer(db, owner, rotated, provider, request())).toEqual(first)
     await connectInvoiceIssuer(db, owner, rotated, provider, request('second'))
     await expect(connectInvoiceIssuer(db, owner, { activeKeyId: 'v2', keys: { v2: nextKey } }, provider, request()))
-      .rejects.toMatchObject({ code: 'ISSUER_KEY_UNAVAILABLE' })
+      .rejects.toMatchObject({ code: 'ISSUER_KEY_UNAVAILABLE', publicError: null })
     expect(verify).toHaveBeenCalledTimes(2)
   })
 

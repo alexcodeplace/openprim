@@ -253,6 +253,15 @@ describe('maintained Better Auth OIDC composition', () => {
     expect(await blocking()).toBe(0)
   })
 
+  it('adds no second reference when Drizzle Kit gave the first one its own name', async () => {
+    const db = createPgliteClient({ schema: betterAuthOidcSchema })
+    await pushSchema(db)
+    await db.execute(sql`ALTER TABLE oauth_consent RENAME CONSTRAINT "oauth_consent_userId_fkey" TO "oauth_consent_userId_platform_accounts_id_fk"`)
+    await pushSchema(db)
+    const { rows } = await db.execute(sql`SELECT conname FROM pg_constraint WHERE contype = 'f' AND conrelid = 'oauth_consent'::regclass ORDER BY 1`)
+    expect(rows.map((row) => row.conname)).toEqual(['oauth_consent_clientId_fkey', 'oauth_consent_userId_platform_accounts_id_fk'])
+  })
+
   it('deletes a client that has issued tokens, together with those tokens', async () => {
     const fixture = await setup()
     const { client, registered } = await fixture.register()

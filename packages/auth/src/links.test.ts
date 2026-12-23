@@ -1,8 +1,9 @@
-import type { TransactionalDatabase } from '@openprim/db'
+import type { PostgresTransaction, TransactionalDatabase } from '@openprim/db'
 import { createPgliteClient } from '@openprim/db/pglite'
 import { createD1Client } from '@openprim/db/sqlite/d1'
 import { startD1 } from '@tooling/vitest-config/d1'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createCustomEngine, customAuthSchema, pushSchema as pushEngineSchema } from './engine-custom/index.js'
 import { authLinks, dbLinks, linksSchema, pushSchema, type LinksDb } from './links.js'
 
 async function postgres() {
@@ -93,4 +94,35 @@ describe.each([['PostgreSQL', postgres], ['D1', d1]] as const)('a link that work
     })).rejects.toThrow('not saved')
     expect(await links.use(db, { purpose: 'reset', secret })).toBe('ann')
   })
+})
+
+it('is used up together with the new password, in one transaction that also ends the other links', async () => {
+  const schema = { ...customAuthSchema, ...linksSchema }
+  type S = typeof schema
+  const db = createPgliteClient({ schema })
+  await pushEngineSchema(db)
+  await pushSchema(db)
+  const links = dbLinks<S>(db)
+  const engine = (on: TransactionalDatabase<S> | PostgresTransaction<S>) => createCustomEngine<S>({
+    db: on, jwtSecrets: ['fixture-only signing key'], pepper: { currentVersion: 'v1', secrets: { v1: 'fixture-only pepper' } },
+    endTokens: (tx, userId) => links.end(tx, userId),
+  })
+  const { userId } = await engine(db).createUser({ email: 'ann@example.com', password: 'old' })
+  const secret = await links.issue(db, { purpose: 'reset', userId, minutes: 30 })
+  const invite = await links.issue(db, { purpose: 'invite', userId, minutes: 30 })
+  const reset = (fail: boolean) => db.transaction(async (tx) => {
+    const found = await links.use(tx, { purpose: 'reset', secret })
+    if (found) await engine(tx).setPassword(found, 'new')
+    if (fail) throw new Error('something else went wrong')
+  })
+
+  await expect(reset(true)).rejects.toThrow('something else went wrong')
+  expect(await links.works({ purpose: 'reset', secret })).toBe(true)
+  await expect(engine(db).signIn({ email: 'ann@example.com', password: 'old' })).resolves.toMatchObject({ principal: { userId } })
+
+  await reset(false)
+  expect(await links.works({ purpose: 'reset', secret })).toBe(false)
+  expect(await links.works({ purpose: 'invite', secret: invite })).toBe(false)
+  await expect(engine(db).signIn({ email: 'ann@example.com', password: 'new' })).resolves.toMatchObject({ principal: { userId } })
+  await db.$client.close()
 })

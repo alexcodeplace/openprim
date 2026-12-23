@@ -42,7 +42,7 @@ export type CheckoutDeps<S extends OrdersSchema = OrdersSchema> = Omit<
   onePerCart?: OpenPayments
   /**
    * Money came for an order that had failed or was cancelled. Send it back here, or tell a person. It can run twice for one payment.
-   * Without it, the payment is written to `console.error` and the webhook answers with an error.
+   * Without it, `onProblem` gets the payment. Without both, it is written to `console.error`.
    */
   onLatePayment?: (payment: LatePayment) => Promise<void>
 }

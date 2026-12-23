@@ -273,7 +273,7 @@ describe('UserAdminEngine', () => {
   it('finds one user by ID or by email, and lists by role and status', async () => {
     const { engine } = await setupEngine()
     const ids: Record<string, string> = {}
-    for (const [name, roles] of [['ann', ['admin', 'editor']], ['bob', ['editor']], ['cat', ['admin_"x"', 'Admin']]] as const) {
+    for (const [name, roles] of [['ann', ['admin', 'editor']], ['bob', ['editor']], ['cat', ['admin_"x"', 'Admin', 'x"admin']]] as const) {
       ids[name] = (await engine.createUser({ email: `${name}@example.com`, password: 'pw', roles: [...roles] })).userId
     }
     await engine.disableUser(ids.bob!)
@@ -290,6 +290,7 @@ describe('UserAdminEngine', () => {
     expect(await names({})).toEqual(['ann', 'bob', 'cat'])
     expect(await names({ role: 'admin' })).toEqual(['ann'])
     expect(await names({ role: 'admin_"x"' })).toEqual(['cat'])
+    expect(await names({ role: 'x"admin' })).toEqual(['cat'])
     expect(await names({ role: 'admi' })).toEqual([])
     expect(await names({ role: 'editor' })).toEqual(['ann', 'bob'])
     expect(await names({ role: 'editor', status: 'active' })).toEqual(['ann'])
@@ -307,6 +308,15 @@ describe('UserAdminEngine', () => {
       await scoped.createUser({ email: 'bob@example.com', password: 'pw' })
     })
     expect((await engine.listUsers()).total).toBe(2)
+  })
+
+  it('knows a taken address from a unique index of your own, too', async () => {
+    const { db, engine } = await setupEngine()
+    await db.execute(sql`ALTER TABLE auth_users DROP CONSTRAINT auth_users_email_key`)
+    await db.execute(sql`CREATE UNIQUE INDEX own_email_idx ON auth_users (lower(email))`)
+    const { userId } = await engine.createUser({ email: 'ann@example.com', password: 'pw' })
+    await expect(engine.createUser({ email: 'ann@example.com', password: 'pw' })).rejects.toBeInstanceOf(EmailTakenError)
+    expect((await engine.listUsers()).users.map(({ id }) => id)).toEqual([userId])
   })
 
   it('invites somebody without a password, and signs them in by itself', async () => {

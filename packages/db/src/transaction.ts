@@ -38,6 +38,19 @@ export function isOwnHandle(handle: object): boolean {
   return Reflect.get(handle, clientKey) === true || Reflect.get(handle, transactionAuthenticatorKey) !== undefined
 }
 
+/** The name that Drizzle gives its classes. Read by the symbol, so that this file needs no code of Drizzle. */
+const ENTITY_KIND = Symbol.for('drizzle:entityKind')
+
+/** Looks at the class, because a transaction of this package shows its class but not every method of it. */
+export function isDrizzleTransaction(handle: object): boolean {
+  let type: unknown = Object.getPrototypeOf(handle)?.constructor
+  while (typeof type === 'function') {
+    if (Reflect.get(type, ENTITY_KIND) === 'PgTransaction') return true
+    type = Object.getPrototypeOf(type)
+  }
+  return false
+}
+
 type TransactionIdentityAuthenticator = (
   candidate: object,
 ) => TransactionIdentity | undefined
