@@ -13,12 +13,12 @@ promotions, order finance, ledger accounts, affiliate, manual fulfillment and jo
 
 ```ts
 import { PaypalProvider } from '@openprim/billing/paypal'
-import { paypalCheckout } from '@openprim/commerce-checkout/paypal'
+import { type CheckoutUser, paypalCheckout } from '@openprim/commerce-checkout/paypal'
 import { fulfillOrder } from '@openprim/commerce-fulfillment'
 
 const checkout = paypalCheckout({
   db,
-  paypal: new PaypalProvider({ clientId, clientSecret, webhookId, merchantId }),
+  payments: new PaypalProvider({ clientId, clientSecret, webhookId, merchantId }),
   deliver: (order) => fulfillOrder(ports, order, { automatic: true }),
   returnUrl: 'https://shop.example/paypal/return',
   cancelUrl: 'https://shop.example/cart',
@@ -36,30 +36,30 @@ export const paypalWebhook = (request: Request) => checkout.webhook(request)
 // 4. A timer, every five minutes. It finishes what stayed open, and gives up on an order that nobody paid for a day.
 export const timer = () => checkout.finishOpen()
 
-// 5. A refund. Check first that it's your staff who asks. Each refund has its own ID, so a repeated call pays once.
-export const refundLine = (orderId: string, orderLineId: string, amount: bigint, refundId: string) =>
-  checkout.refund(orderId, [{ orderLineId, qty: 1, amount }], refundId)
+// 5. A refund. `user` is who asks, as your sign-in returns them. Each refund has its own ID, so a repeated call pays once.
+export const refundLine = (user: CheckoutUser, orderId: string, orderLineId: string, amount: bigint, refundId: string) =>
+  checkout.refund(user, orderId, [{ orderLineId, qty: 1, amount }], refundId)
 ```
 
 Every call reads the order at PayPal and brings yours in line with it. You can repeat a call or run several at once, and a server that
 stops halfway leaves nothing behind: the next call goes on from there.
 
-**Set it up.** Run `pushPaypalSchema(db)` after the installers of your orders, this checkout and the ledger
-(`pushAccountsSchema` from `@openprim/ledger/accounts`). It makes one table, `paypal_orders`. At PayPal, subscribe your webhook to
+**Set it up.** Run `pushPaymentsSchema(db)` after the installers of your orders, this checkout and the ledger
+(`pushAccountsSchema` from `@openprim/ledger/accounts`). It makes one table, `checkout_payment`. At PayPal, subscribe your webhook to
 `CHECKOUT.ORDER.APPROVED`, `CHECKOUT.PAYMENT-APPROVAL.REVERSED`, `PAYMENT.CAPTURE.COMPLETED`, `PAYMENT.CAPTURE.DENIED`,
 `PAYMENT.CAPTURE.REFUNDED` and `PAYMENT.CAPTURE.REVERSED`.
 
-**Refunds.** The money, the order and the ledger change together. After a `PaypalRefundOpenError` the refund is saved and the timer
-finishes it, so don't send the money by hand as well. If PayPal refuses it in the end, `report` tells you. Every other error means that
-nothing was sent; ask again with a new ID.
+**Refunds.** `user` needs `orders.manage` in `capabilities`. Anyone else is told that the order doesn't exist. The money, the order and
+the ledger change together. After a `RefundOpenError` the refund is saved and the timer finishes it, so don't send the money by hand
+as well. If PayPal refuses it in the end, `report` tells you. Every other error means that nothing was sent; ask again with a new ID.
 
 **Refunds you make at PayPal's own site** are read from PayPal and booked, for the whole order. The next `refund` counts them, so
 nobody gets more than they paid. If one comes before the delivery, you decide what the buyer still gets.
 
-**What needs a person** goes to `report`, which is `console.error` unless you pass your own, and stays in `paypal_orders.note`:
+**What needs a person** goes to `report`, which is `console.error` unless you pass your own, and stays in `checkout_payment.note`:
 
 ```sql
-SELECT order_id, note FROM paypal_orders WHERE note IS NOT NULL;
+SELECT order_id, note FROM checkout_payment WHERE note IS NOT NULL;
 ```
 
 An order that failed can't be paid any more. Let the buyer check out again with a new `idempotencyKey`. A new cart needs a new one, too.

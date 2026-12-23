@@ -1647,7 +1647,7 @@ if (checkoutCoreOut.includes('reconcileStuckCharges')) {
   console.error('TREE-SHAKE FAIL: commerce-checkout core bundle leaked reconcileStuckCharges')
   process.exit(1)
 }
-if (checkoutCoreOut.includes('paypal_orders')) {
+if (checkoutCoreOut.includes('checkout_payment')) {
   console.error('TREE-SHAKE FAIL: commerce-checkout core bundle contains the PayPal checkout')
   process.exit(1)
 }

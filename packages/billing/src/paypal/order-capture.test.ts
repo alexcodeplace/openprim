@@ -475,17 +475,6 @@ describe('PayPal order webhooks', () => {
     expect(paypalOrderId(event)).toBe('ORDER1')
   })
 
-  it.each([
-    ['a refund', captureEvent('REFUNDED')],
-    ['a reversal', captureEvent('REVERSED')],
-    ['a capture without an order', webhook('PAYMENT.CAPTURE.COMPLETED', captured('COMPLETED'))],
-    ['an order without an ID', webhook('CHECKOUT.ORDER.APPROVED', { status: 'APPROVED' })],
-    ['another event', webhook('BILLING.SUBSCRIPTION.ACTIVATED', { id: 'I-SUB' })],
-    ['a subscription payment', webhook('PAYMENT.SALE.COMPLETED', { id: 'SALE1', billing_agreement_id: 'I-SUB', create_time: '2026-12-01T00:00:00Z', amount: { total: '12.50', currency: 'USD' } })],
-  ])('names no order for %s', async (_name, raw) => {
-    expect(paypalOrderId(await parse(raw))).toBeNull()
-  })
-
   // The shape of PayPal's own example: a refund names its payment only in a link.
   const refund = { id: 'REFUND1', status: 'COMPLETED', amount: money('5.00'), links: [
     { rel: 'self', href: 'https://api-m.paypal.com/v2/payments/refunds/REFUND1' }, { rel: 'up', href: 'https://api-m.paypal.com/v2/payments/captures/CAPTURE1' },
@@ -508,5 +497,16 @@ describe('PayPal order webhooks', () => {
     ['a refund with other links', webhook('PAYMENT.CAPTURE.REFUNDED', { id: 'REFUND1', links: [null, {}, { href: 'https://api-m.paypal.com/v2/payments/refunds/REFUND1' }] })],
   ])('names no payment for %s', async (_name, raw) => {
     expect(paypalCaptureId(await parse(raw))).toBeNull()
+  })
+
+  it.each([
+    ['a refund', captureEvent('REFUNDED')],
+    ['a reversal', captureEvent('REVERSED')],
+    ['a capture without an order', webhook('PAYMENT.CAPTURE.COMPLETED', captured('COMPLETED'))],
+    ['an order without an ID', webhook('CHECKOUT.ORDER.APPROVED', { status: 'APPROVED' })],
+    ['another event', webhook('BILLING.SUBSCRIPTION.ACTIVATED', { id: 'I-SUB' })],
+    ['a subscription payment', webhook('PAYMENT.SALE.COMPLETED', { id: 'SALE1', billing_agreement_id: 'I-SUB', create_time: '2026-12-01T00:00:00Z', amount: { total: '12.50', currency: 'USD' } })],
+  ])('names no order for %s', async (_name, raw) => {
+    expect(paypalOrderId(await parse(raw))).toBeNull()
   })
 })
