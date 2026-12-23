@@ -1,6 +1,6 @@
 {
   "name": "@openprim/invoicing",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "publishConfig": {
     "access": "public",
     "registry": "https://registry.npmjs.org/"
@@ -68,11 +68,6 @@
   },
   "peerDependencies": {
     "drizzle-orm": "catalog:"
-  },
-  "peerDependenciesMeta": {
-    "drizzle-orm": {
-      "optional": true
-    }
   },
   "devDependencies": {
     "@openprim/db": "workspace:*",

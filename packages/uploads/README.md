@@ -15,11 +15,48 @@ Validation leaves and thin R2 adapters for Workers hosts. Each capability is a s
 
 ## Direct-PUT bypass contract
 
-A presigned browser PUT uploads straight to R2; the worker never sees the bytes. That path bypasses `magic-bytes`, `size-limit`, and `checkStorageQuota` (SigV4 query signing cannot enforce content-length-range).
+A presigned browser PUT uploads straight to R2; the worker never sees the bytes. So the URL has to carry the limits, and the
+file is checked afterwards.
 
-**Pre-issue (before minting the URL):** the host MUST call `checkStorageQuota(used, req, limit)` and refuse to issue when over quota. Bytes land in R2 on PUT — a post-upload quota check is after the side effect.
+**Pre-issue (before minting the URL):** ask the browser for `file.size`. The host MUST call `checkStorageQuota(used, size, limit)`
+and refuse to issue when over quota, because bytes land in R2 on PUT. Count the size as used until the upload is confirmed or has
+expired, and sign it:
 
-**Post-upload (HEAD + range-GET first bytes):** the host MUST run `detectMimeFromMagicBytes` on the fetched header and assert size out-of-band, or route through a proxy/direct-POST flow where the worker sees the bytes. Objects are untrusted until this runs.
+```ts
+const staged = `uploads/${userId}/${crypto.randomUUID()}`
+const { url, headers } = await storage.presignPut(staged, { expiresIn: 900, contentType: 'image/png', contentLength: size })
+```
+
+**Post-upload:** copy the file to a key that no URL was ever made for, and check the copy. The URL works until it expires, so the
+staged file can still change after a check. The copy can't.
+
+```ts
+const upload = await storage.get(staged)
+if (!upload) throw new Error('nothing was uploaded')
+const bytes = new Uint8Array(await new Response(upload.body).arrayBuffer())
+const contentType = detectMimeFromMagicBytes(bytes)
+if (contentType !== 'image/png') throw new Error('not a PNG')
+await storage.put(`images/${imageId}.png`, bytes, { contentType })
+await storage.delete(staged)
+```
+
+This reads the whole file into memory, which suits images. Copy a large file with your provider's copy call first, and check the
+copy with range reads. Give that call the content type that you found and your own `Cache-Control` and `Content-Disposition`, because
+a copy keeps the headers of the staged file, and those come from the client. In the S3 API, `MetadataDirective: 'REPLACE'` does that.
+
+**Set a lifecycle rule on `uploads/` that deletes old files.** The URL works until it expires, so the staged key can be filled again
+after `delete`, and some uploads are never confirmed.
+
+| A signed PUT holds on to | |
+| --- | --- |
+| The key, the declared type and the time | Always |
+| The exact size | With `contentLength`. Without it the provider's own limit applies |
+| "Up to 5 MB" | No. That needs a POST form with a policy, which R2 doesn't support |
+| One upload only | With `createOnly: true`, while the key holds a file. The browser then sends `if-none-match`, so first allow that header in the CORS rules of the bucket |
+| What is inside the file | No. Only a check of the stored bytes tells |
+
+Send the file itself as the body, as in `fetch(url, { method: 'PUT', headers, body: file })`. The browser takes the size from it. A
+stream has no size, and the bucket refuses it.
 
 **Content-Type binding is not spoof-protection.** `presignR2Put` pins the declared type in the signature only; clients can still PUT mismatched bytes. Binding lands in `X-Amz-SignedHeaders` or it is a no-op.
 
@@ -80,6 +117,9 @@ match native stream declarations. The neutral port and memory adapter need no
 Cloudflare types or runtime SDK; the adapter preserves body identity.
 
 ## Bounded native PostgreSQL object storage
+
+`@openprim/uploads/storage-postgres` uses Drizzle, so your project needs it too: `npm install drizzle-orm`. The other
+entries work without it.
 
 ```ts
 import { createPostgresStorage, postgresStorageSchema } from '@openprim/uploads/storage-postgres'

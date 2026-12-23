@@ -1,5 +1,27 @@
 # @openprim/commerce-checkout
 
+## 0.2.4
+
+### Patch Changes
+
+- Updated dependencies [a20f776]
+- Updated dependencies [bc88422]
+- Updated dependencies [2d4db51]
+  - @openprim/billing@0.4.0
+  - @openprim/commerce-fulfillment@0.3.0
+  - @openprim/commerce-orders@0.3.1
+
+## 0.2.3
+
+### Patch Changes
+
+- Updated dependencies [122580c]
+- Updated dependencies [a405a2e]
+- Updated dependencies [fe3045e]
+  - @openprim/commerce-fulfillment@0.2.0
+  - @openprim/commerce-orders@0.3.0
+  - @openprim/db@0.3.3
+
 ## 0.2.2
 
 ### Patch Changes

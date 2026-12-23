@@ -10,7 +10,7 @@ const pem = `-----BEGIN PUBLIC KEY-----\n${Buffer.from(await crypto.subtle.expor
 const paypal = new PaypalProvider({ clientId: 'id', clientSecret: 'secret', webhookId: 'WH-OFFLINE', fetch: async () => new Response(pem) })
 
 const body = JSON.stringify({ id: 'WH-1', event_type: 'CHECKOUT.ORDER.APPROVED', resource: { id: 'ORDER1' } })
-const time = '2026-12-23T10:00:00Z'
+const time = new Date().toISOString()
 const signature = Buffer.from(await crypto.subtle.sign('RSASSA-PKCS1-v1_5', privateKey, new TextEncoder().encode(`t-1|${time}|WH-OFFLINE|${crc32(body)}`))).toString('base64')
 const signed = { 'paypal-auth-algo': 'SHA256withRSA', 'paypal-cert-url': 'https://api-m.paypal.com/v1/notifications/certs/CERT-1',
   'paypal-transmission-id': 't-1', 'paypal-transmission-sig': signature, 'paypal-transmission-time': time }

@@ -48,11 +48,31 @@ describe('PayPal subscription management', () => {
     expect(withPlan.recurringPrices).toEqual([{ sequence: 1, price: { currency: 'USD', amountMinor: 2500n } }])
   })
   it('revises recurring price with explicit consent and no implicit settlement', async () => {
-    const { provider, requests } = setup({ plan_id: plan, links: snapshot.links })
-    const result = await provider.reviseSubscription({ ...input, subscriptionId: subscription })
-    expect(result.approvalUrl).toContain('paypal.com')
-    expect(result).not.toHaveProperty('paid')
+    // The link of PayPal's own example for this answer.
+    const approvalUrl = 'https://www.sandbox.paypal.com/webapps/billing/subscriptions/update?ba_token=BA-2M539689T3856352J'
+    const { provider, requests } = setup({ plan_id: plan, links: [{ href: approvalUrl, rel: 'approve', method: 'GET' }] })
+    await expect(provider.reviseSubscription({ ...input, subscriptionId: subscription })).resolves.toEqual({ approvalUrl })
     expect(requests.at(-1)?.url).toMatch(/\/revise$/)
+  })
+  it('says that a change needs no approval when PayPal has no link', async () => {
+    await expect(setup({ plan_id: plan, links: [{ rel: 'self', href: 'https://api-m.sandbox.paypal.com/' }] }).provider
+      .reviseSubscription({ ...input, subscriptionId: subscription })).resolves.toEqual({})
+  })
+  it.each([
+    ['approval URL', [{ rel: 'approve', href: 'https://www.sandbox.paypal.com/another/page?ba_token=BA-ABC' }]],
+    ['approval URL', [{ rel: 'approve', href: 'https://paypal.com.example.test/webapps/billing/subscriptions/update?ba_token=BA-ABC' }]],
+    ['approval URL', [{ rel: 'approve' }]],
+    ['approval token', [{ rel: 'approve', href: 'https://www.sandbox.paypal.com/webapps/billing/subscriptions/update' }]],
+    ['approval link', [snapshot.links[0], snapshot.links[0]]],
+    ['approval links', 'none'],
+  ])('returns an accepted change without a link when it does not know the %s', async (approvalProblem, links) => {
+    const { provider, requests } = setup({ plan_id: plan, links })
+    await expect(provider.reviseSubscription({ ...input, subscriptionId: subscription })).resolves.toEqual({ approvalProblem })
+    expect(requests.filter(item => item.url.endsWith('/revise'))).toHaveLength(1)
+  })
+  it('still throws when PayPal refuses a change', async () => {
+    await expect(setup({ name: 'UNPROCESSABLE_ENTITY' }, 422).provider.reviseSubscription({ ...input, subscriptionId: subscription }))
+      .rejects.toMatchObject({ code: 'PAYPAL_SUBSCRIPTION_REQUEST_FAILED' })
   })
   it('returns exact gross transaction amounts and refuses incomplete result sets', async () => {
     const body = { transactions: [{ id: 'SALE123', status: 'COMPLETED', time: '2026-09-09T00:00:00Z', amount_with_breakdown: { gross_amount: { currency_code: 'USD', value: '20.01' } } }], total_items: 1, total_pages: 1 }

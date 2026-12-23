@@ -10,7 +10,7 @@ import {
 } from './stripe.js'
 
 function makeMockStripe() {
-  const paymentIntents = { create: vi.fn(), retrieve: vi.fn() }
+  const paymentIntents = { create: vi.fn(), retrieve: vi.fn().mockResolvedValue({ metadata: {} }) }
   const refunds = { create: vi.fn() }
   const webhooks = { constructEventAsync: vi.fn() }
   const client = { paymentIntents, refunds, webhooks } as unknown as Stripe
@@ -342,6 +342,30 @@ describe('stripe adapter', () => {
     expect(classified).toMatchObject({ eventId: 'evt_settle_no_key', kind: 'other' })
   })
 
+  describe('an event that is not about money on your own account', () => {
+    const payment = { type: 'payment_intent.succeeded', data: { object: { id: 'pi_1', amount_received: 3100, currency: 'usd', metadata: { chargeKey: 'ord-1' } } } }
+    const refund = { type: 'refund.updated', data: { object: { id: 're_1', status: 'succeeded', amount: 900, currency: 'usd', payment_intent: 'pi_1' } } }
+    const parse = async (secretKey: string, event: Record<string, unknown>) => {
+      const { client, paymentIntents, webhooks } = makeMockStripe()
+      paymentIntents.retrieve.mockResolvedValue({ id: 'pi_1', currency: 'usd', metadata: { chargeKey: 'ord-1' } })
+      webhooks.constructEventAsync.mockResolvedValue({ id: 'evt_1', ...event })
+      const { kind } = await stripe({ secretKey, webhookSecret: 'whsec_1', stripe: client }).parseWebhook('{}', new Headers({ 'stripe-signature': 'sig' }))
+      return kind
+    }
+
+    it.each([['payment', payment, 'settlement'], ['refund', refund, 'refund']])('is other for a %s of a connected account', async (_name, event, own) => {
+      expect(await parse('sk_live_1', { ...event, livemode: true })).toBe(own)
+      expect(await parse('sk_live_1', { ...event, livemode: true, account: 'acct_1' })).toBe('other')
+    })
+
+    it.each([
+      ['sk_live_1', false, 'other'], ['rk_live_1', false, 'other'], ['sk_test_1', true, 'other'],
+      ['sk_test_1', false, 'settlement'], ['rk_live_1', true, 'settlement'], ['another-kind-of-key', false, 'settlement'],
+    ])('with the key %s and livemode %s is %s', async (secretKey, livemode, kind) => {
+      expect(await parse(secretKey, { ...payment, livemode })).toBe(kind)
+    })
+  })
+
   it('converges sync refund result and refund.updated webhook on the re_ ledger key', async () => {
     const { client, paymentIntents, refunds } = makeMockStripe()
     const chargeKey = 'ord-converge'
@@ -385,6 +409,7 @@ describe('stripe adapter', () => {
       providerRef: refundId,
       amount: 900,
       currency: 'USD',
+      providerChargeId: paymentIntentId,
     })
 
     const event = {
@@ -489,6 +514,21 @@ describe('stripe adapter', () => {
     expect(classified).toMatchObject({ eventId: 'evt_refund_pending', kind: 'other' })
   })
 
+  it.each([
+    ['refund.failed', 'failed'], ['refund.updated', 'failed'], ['refund.updated', 'canceled'],
+  ])('classifies %s with the status %s as a refund that failed, under the key of the refund', async (type, status) => {
+    const { client, paymentIntents } = makeMockStripe()
+    paymentIntents.retrieve.mockResolvedValue({ id: 'pi_1', currency: 'usd', metadata: { chargeKey: 'ord-1' } })
+    const event = (over: object) => ({
+      id: 'evt_1', type, data: { object: { id: 're_1', amount: 500, currency: 'usd', payment_intent: 'pi_1', ...over } },
+    }) as unknown as Stripe.Event
+
+    const failed = event({ status })
+    const facts = { eventId: 'evt_1', refundKey: 'refund:ord-1:re_1', chargeKey: 'ord-1', providerChargeId: 'pi_1', providerRef: 're_1', amount: 500, currency: 'USD' }
+    await expect(classifyStripeEvent(failed, client)).resolves.toEqual({ ...facts, kind: 'refund_failed', raw: failed })
+    await expect(classifyStripeEvent(event({ status: 'succeeded' }), client)).resolves.toEqual({ ...facts, kind: 'refund' })
+  })
+
   it('lets paymentIntents.retrieve failures throw a non-WebhookVerificationError', async () => {
     const { client, paymentIntents, webhooks } = makeMockStripe()
     paymentIntents.retrieve.mockRejectedValue(new Error('network timeout'))
@@ -562,6 +602,62 @@ describe('stripe adapter', () => {
       providerRef: 're_test',
       amount: 700,
       currency: 'USD',
+      providerChargeId: 'pi_ord_3',
+    })
+  })
+
+  describe('the key a refund is booked under', () => {
+    const request = { refundKey: 'refund:1', chargeKey: 'pi_order', refundId: '1', amount: 700 }
+    const setup = () => {
+      const mock = makeMockStripe()
+      const refund = { id: 're_1', status: 'succeeded', amount: 700, currency: 'usd', payment_intent: 'pi_order', metadata: { platformRefundKey: 'refund:1' } }
+      mock.refunds.create.mockResolvedValue(refund)
+      const list = vi.fn().mockResolvedValue({ data: [refund], has_more: false })
+      const client = { ...mock.client, refunds: { ...mock.refunds, list } } as unknown as Stripe
+      const provider = stripe({ secretKey: 'sk_test', webhookSecret: 'whsec_test', stripe: client, resolvePaymentIntentId: (id: string) => id })
+      const event = { id: 'evt_1', type: 'refund.updated', data: { object: refund } } as unknown as Stripe.Event
+      const lookUp = () => provider.reconcileRefund({ providerChargeId: 'pi_order', chargeKey: 'pi_order', refundKey: 'refund:1', amountMinor: 700n, currency: 'USD' })
+      return { ...mock, client, provider, event, lookUp }
+    }
+
+    it('is the one of the webhook, when the caller only knows the payment', async () => {
+      const { client, paymentIntents, provider, event, lookUp } = setup()
+      paymentIntents.retrieve.mockResolvedValue({ id: 'pi_order', currency: 'usd', metadata: { chargeKey: 'charge:order-1' } })
+
+      const refundKey = 'refund:charge%3Aorder-1:re_1'
+      await expect(provider.refund(request)).resolves.toMatchObject({ refundKey, chargeKey: 'pi_order', providerChargeId: 'pi_order' })
+      await expect(lookUp()).resolves.toMatchObject({ kind: 'confirmed', refundKey })
+      await expect(classifyStripeEvent(event, client)).resolves.toMatchObject({ refundKey, requestKey: 'refund:1', providerChargeId: 'pi_order' })
+    })
+
+    it('stays as it was for a payment made elsewhere, and for an API key that can not read payments', async () => {
+      const { paymentIntents, provider, lookUp } = setup()
+      for (const answer of [
+        () => Promise.resolve({ metadata: {} }),
+        () => Promise.resolve({ metadata: null }),
+        () => Promise.reject(Object.assign(new Error('no permission'), { statusCode: 403 })),
+      ]) {
+        paymentIntents.retrieve.mockImplementation(answer)
+        await expect(provider.refund(request)).resolves.toMatchObject({ kind: 'refunded', refundKey: 'refund:pi_order:re_1' })
+        await expect(lookUp()).resolves.toMatchObject({ kind: 'confirmed', refundKey: 'refund:pi_order:re_1' })
+      }
+    })
+
+    it('does not change what is sent to Stripe, so a refund that was open during an update can be sent again', async () => {
+      const { refunds, provider } = setup()
+      await provider.refund(request)
+      expect(refunds.create.mock.calls).toEqual([[
+        { payment_intent: 'pi_order', amount: 700, reverse_transfer: true, refund_application_fee: true, metadata: { platformRefundKey: 'refund:1' } },
+        { idempotencyKey: 'refund:1' },
+      ]])
+    })
+
+    it('sends no refund when the payment can not be read, and leaves a lookup open', async () => {
+      const { paymentIntents, refunds, provider, lookUp } = setup()
+      paymentIntents.retrieve.mockRejectedValue(new Error('network'))
+      await expect(provider.refund(request)).rejects.toThrow('network')
+      expect(refunds.create).not.toHaveBeenCalled()
+      await expect(lookUp()).resolves.toEqual({ kind: 'pending_or_unknown' })
     })
   })
 

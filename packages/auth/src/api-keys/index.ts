@@ -234,5 +234,6 @@ export {
   isInvalidApiKeyOwnerError,
   isInvalidApiKeyScopesError,
 } from './errors.js'
+export { pushSchema } from './migrate.js'
 export type { ApiKeysSchema } from './schema.js'
 export type { IssuedApiKey, IssueApiKeyInput, VerifiedApiKey, VerifyApiKeyOptions } from './types.js'

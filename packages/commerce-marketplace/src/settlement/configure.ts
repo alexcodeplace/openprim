@@ -1,7 +1,7 @@
 import { and, eq } from 'drizzle-orm'
 import { getTransactionIdentity, type PostgresTransaction } from '@openprim/db'
 import type { Actor } from '@openprim/commerce-orders'
-import { setVendorCommissionRate } from '../commission.js'
+import { saveCommissionRate } from '../commission.js'
 import { sellerProfile, sellerTerms, sellerTermRule, sellerService, type MarketplaceSettlementSchema } from './schema.js'
 import { ensureProfile, loadTerms, now, ownedVendor, profileView, vendorById } from './rows.js'
 import { integrity, safely, SellerSettlementError } from './errors.js'
@@ -59,7 +59,7 @@ export async function configureSellerTerms<S extends MarketplaceSettlementSchema
       && stored.merchandiseFeeBasisPoints === input.merchandiseFeeBasisPoints && stored.shippingFeeBasisPoints === input.shippingFeeBasisPoints)
     const rules = await scoped.insert(sellerTermRule).values(input.rules.map(rule => ({ termsId: stored.id, ...rule }))).returning()
     integrity(rules.length === input.rules.length)
-    await setVendorCommissionRate(scoped, seller.id, actor, input.merchandiseFeeBasisPoints)
+    await saveCommissionRate(scoped, seller.id, input.merchandiseFeeBasisPoints)
     const [updated] = await scoped.update(sellerProfile).set({ activeTermsId: stored.id, shippingFeeBasisPoints: input.shippingFeeBasisPoints })
       .where(eq(sellerProfile.vendorId, seller.id)).returning()
     const current = await vendorById(scoped, seller.id)

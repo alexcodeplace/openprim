@@ -45,6 +45,58 @@ as well: look for those by `status = 'failed'`. Parcels that left before this ve
 
 `sent_at` is a new column. Run `pushSchema` of commerce-orders and of this package, or your Drizzle migration, before you deploy.
 
+## Delivery messages
+
+`fulfillOrder` calls your `notify` once for each digital line and once for each line of vouchers, also when several callers
+deliver the order at the same time. Its second argument is the open transaction. Save the message with it, and let a worker send
+it: the message is saved exactly when the delivery step is.
+
+```ts
+import { pgTable, jsonb, timestamp, uuid } from 'drizzle-orm/pg-core'
+import type { FulfillmentPorts } from '@openprim/commerce-fulfillment'
+
+export const deliveryMessages = pgTable('delivery_messages', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  message: jsonb('message').notNull(),
+  sentAt: timestamp('sent_at', { withTimezone: true }),
+})
+
+const notify: FulfillmentPorts['notify'] = async (message, tx) => {
+  await tx.insert(deliveryMessages).values({ message })
+}
+```
+
+Use `tx` for everything `notify` does in this database. A second connection from the same pool can wait for ever, because other
+deliveries hold theirs until they get one, too.
+
+When `notify` throws, nothing is saved, and the next `fulfillOrder` for that order calls it again. If you send from `notify` itself,
+keep it quick. The server can stop after the message went out and before it's saved, and then it goes out again. When once is a
+must, send it with a key that stays the same, such as `grantId` or `lineId`.
+
+## Vouchers and downloads after a refund
+
+A refund ends the voucher or the download it was for. `redeemVoucher` throws `VoucherRefundedError`, and `issueDownloadToken`
+throws `DownloadRefundedError`:
+
+```ts
+try {
+  await db.transaction((tx) => redeemVoucher(tx, { voucherId, scanningVendorId }))
+} catch (error) {
+  if (!isVoucherRefundedError(error)) throw error
+  return error.pending ? 'This voucher is being refunded.' : 'This voucher was refunded.'
+}
+```
+
+- When one of three vouchers was refunded, any two of them can still be used.
+- A small compensation ends nothing. A unit counts as refunded when at least nine tenths of what the buyer paid for it went back.
+  Save `paidMinor` with your orders, so that this is exact when an order has a discount and several lines.
+- `pending` means that the refund is under way. If the payment provider refuses it, the voucher or download works again.
+- A download that was bought twice in an order works until both are refunded. A link from before the refund works for up to an hour.
+- **Your buyers may keep what they have?** Pass `allowRefunded: true`: in the second argument of `redeemVoucher`, or as
+  `{ allowRefunded: true }` in the last one of `issueDownloadToken`.
+
+Both read the tables of commerce-orders. If you keep your orders somewhere else, pass `allowRefunded: true` and check it yourself.
+
 ## Configured shipping and manual delivery
 
 `@openprim/commerce-fulfillment/shipping` exports `quoteShipping` for explicit service selections. Supply server-owned per-seller services, the already-discounted qualifying subtotal, destination and currency. No default country, currency or pickup method is inferred. Quotes carry priceMode; computing shipping tax remains the configured tax composition.

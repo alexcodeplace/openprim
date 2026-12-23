@@ -1,4 +1,5 @@
 import { createMail, type MailMessage } from '@openprim/mail'
+import { normalizeEmail } from './compliance.js'
 import {
   MarketingProviderError,
   registerMarketingAdapter,
@@ -15,7 +16,7 @@ import {
 } from './index.js'
 
 export type SelfManagedMail = {
-  send(msg: MailMessage): Promise<{ id: string; provider: string }>
+  send(msg: MailMessage): Promise<{ id: string; provider: string; duplicate?: true }>
 }
 
 export type SelfManagedStore = {
@@ -117,7 +118,9 @@ export function makeSelfManagedAdapter(creds: SelfManagedCreds): MarketingAdapte
         )
       }
 
-      const recipients = await store.getListRecipients(campaign.listIds)
+      const listed = await store.getListRecipients(campaign.listIds)
+      const only = opts.only && new Set(opts.only.map(normalizeEmail))
+      const recipients = only ? listed.filter((email) => only.has(normalizeEmail(email))) : listed
 
       return sendCampaignThroughCompliance(
         complianceStore,
@@ -128,8 +131,8 @@ export function makeSelfManagedAdapter(creds: SelfManagedCreds): MarketingAdapte
           recipients,
           trackingBaseUrl: opts.trackingBaseUrl,
         },
-        async (message) => {
-          await sender.send({
+        (message) =>
+          sender.send({
             from,
             to: message.email,
             replyTo,
@@ -138,8 +141,7 @@ export function makeSelfManagedAdapter(creds: SelfManagedCreds): MarketingAdapte
             text: message.text,
             headers: message.headers,
             idempotencyKey: campaignSendKey(campaignId, message.email),
-          })
-        },
+          }),
       )
     },
 

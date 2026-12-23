@@ -23,7 +23,7 @@ The same interface works over a database:
 
 | Import | What it has |
 | --- | --- |
-| `@openprim/record-store/querier` | `makeQuerierRecordStore(db)` for PostgreSQL (peer: `drizzle-orm`) |
+| `@openprim/record-store/querier` | `makeQuerierRecordStore(db)` for PostgreSQL. `pushSchema(db)` creates the table. Needs `npm install drizzle-orm` |
 | `@openprim/record-store/d1` | `makeD1RecordStore(d1, table)` for Cloudflare D1 |
 
 Records are saved as JSON, so store dates as text.

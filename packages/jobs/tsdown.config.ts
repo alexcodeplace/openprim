@@ -13,8 +13,9 @@ export default defineConfig(
       'src/retry.ts',
       'src/wake.ts',
     ],
+    // The build copies the types and the transaction checks out of @openprim/db, a dev dependency,
+    // so installing jobs does not install a database.
     neverBundle: [
-      '@openprim/db',
       '@cloudflare/workers-types',
       'drizzle-orm',
       'drizzle-orm/pg-core',

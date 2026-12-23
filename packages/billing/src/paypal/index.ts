@@ -19,14 +19,17 @@ import { PaypalClient } from './client.js'
 import { captureApprovedOrder, readCapturedOrder, type PaypalCaptureReading, type PaypalCaptureRequest, type PaypalCaptureResult } from './order-capture.js'
 import {
   extractApproveUrl,
+  extractCaptureId,
   extractSettledCapture,
   normalizeMinorUnits,
   parsePositivePaypalMoney,
+  PaypalApiError,
   type PaypalChargeRequest,
   type PaypalCreds,
   PaypalPayloadError,
+  type PaypalRefund,
 } from './types.js'
-import { parsePaypalWebhook } from './webhook.js'
+import { parsePaypalWebhook, saleRefundKey } from './webhook.js'
 
 export class PaypalProvider implements PaymentProvider, SubscriptionProvider, PayoutProvider {
   readonly provider = 'paypal'
@@ -148,7 +151,7 @@ export class PaypalProvider implements PaymentProvider, SubscriptionProvider, Pa
   }
 
   async refund(req: RefundRequest): Promise<RefundResult> {
-    const refund = await this.client.refundCapture(req)
+    const refund = await this.client.refundCapture(req).catch((error: unknown) => this.refusedRefund(req, error))
     const refused = refund.status === 'DENIED' || refund.status === 'FAILED' || refund.status === 'CANCELLED'
     // An unknown status may still move money.
     if (!refund.status || (refund.status !== 'COMPLETED' && !refused)) {
@@ -177,6 +180,17 @@ export class PaypalProvider implements PaymentProvider, SubscriptionProvider, Pa
       amount,
       currency,
     }
+  }
+
+  /** PayPal answers 422 when it did nothing. Unless an earlier request made the refund, this one is over. */
+  private async refusedRefund(req: RefundRequest, error: unknown): Promise<PaypalRefund> {
+    if (!(error instanceof PaypalApiError) || error.status !== 422) throw error
+    const captureId = extractCaptureId(req)
+    const made = await this.client.listRefunds(captureId, req.refundKey).catch(() => null)
+    if (!made) throw error
+    if (made[0]) return made[0]
+    const issue = (error.body as { details?: Array<{ issue?: unknown }> } | null)?.details?.[0]?.issue
+    throw new RefundFailedError({ chargeKey: req.chargeKey, providerRef: captureId, status: String(issue ?? error.status) })
   }
 
   /** Looks up the refund made under `refundKey`. It only reads, and finds refunds sent by version 0.2.0 or later. */
@@ -220,7 +234,8 @@ export class PaypalProvider implements PaymentProvider, SubscriptionProvider, Pa
 
   /**
    * Sends a refund of a recurring payment (PAYMENT.SALE.COMPLETED), never of a capture. PayPal repeats its answer for the same
-   * `refundKey` only while it remembers the key, so do not call this again to find out what happened to a refund.
+   * `refundKey` only while it remembers the key, so do not call this again to find out what happened to a refund. Book it under
+   * the `refundKey` of the result: the webhook reports the refund under the same one.
    */
   async refundSale(req: RefundReconciliationRequest): Promise<RefundReconciliationResult> {
     if (!/^[A-Za-z0-9_-]{1,128}$/.test(req.providerChargeId) || !/^[A-Za-z0-9._:-]{1,38}$/.test(req.refundKey)
@@ -238,7 +253,7 @@ export class PaypalProvider implements PaymentProvider, SubscriptionProvider, Pa
       if (amountMinor !== req.amountMinor || currency !== req.currency || !refund.id?.trim()
         || (refund.sale_id !== undefined && refund.sale_id !== req.providerChargeId))
         return { kind: 'pending_or_unknown' }
-      return { kind: 'confirmed', providerRefundId: refund.id, amountMinor, currency }
+      return { kind: 'confirmed', providerRefundId: refund.id, amountMinor, currency, refundKey: saleRefundKey(req.providerChargeId, refund.id) }
     } catch {
       return { kind: 'pending_or_unknown' }
     }
@@ -255,7 +270,7 @@ export class PaypalProvider implements PaymentProvider, SubscriptionProvider, Pa
     if (typeof rawBody !== 'string' || !(headers instanceof Headers)) {
       throw new PaypalPayloadError('PayPal parseWebhook requires a raw body string and Headers')
     }
-    return parsePaypalWebhook(this.creds, rawBody, headers)
+    return parsePaypalWebhook(this.client, this.creds.webhookId, rawBody, headers)
   }
 
   async createSubscription(input: CreateSubscriptionInput): Promise<Subscription> {
@@ -271,8 +286,10 @@ export class PaypalProvider implements PaymentProvider, SubscriptionProvider, Pa
   }
 }
 
-export { paypalOrderId } from './webhook.js'
-export type { PaypalCaptureReading, PaypalCaptureRequest, PaypalCaptureResult } from './order-capture.js'
+export { refundReference as paypalRefundReference } from './client.js'
+export { paypalEventRefund } from './order-capture.js'
+export { paypalCaptureId, paypalOrderId } from './webhook.js'
+export type { PaypalCaptureReading, PaypalCaptureRequest, PaypalCaptureResult, PaypalListedRefund } from './order-capture.js'
 export type {
   PaypalCapture,
   PaypalCaptureRecord,

@@ -18,6 +18,8 @@ export default defineConfig(
       'src/multipart-r2.ts',
       'src/multipart-memory.ts',
     ],
-    neverBundle: ['aws4fetch', 'drizzle-orm', '@openprim/db'],
+    // The build copies the Querier type and the transaction error check out of @openprim/db, a dev dependency,
+    // so installing uploads does not install a database.
+    neverBundle: ['aws4fetch', 'drizzle-orm'],
   }),
 )

@@ -106,7 +106,7 @@ export const DEFAULT_MEMORY_ADDRESS: Address = {
 export interface MemoryFulfillmentPortsOptions {
   db: TransactionalDatabase<FulfillmentDbSchema>
   storage?: StorageAdapter
-  notify?: (notification: FulfillmentNotification) => Promise<void>
+  notify?: FulfillmentPorts['notify']
   resolveBlobKey?: (line: OrderLine) => Promise<string>
   resolveShippingAddress?: (order: Order) => Promise<Address>
   carriers?: FulfillmentPorts['carriers']
@@ -133,9 +133,9 @@ export function createMemoryFulfillmentPorts(
       options.resolveBlobKey ?? (async (line) => `blob:${line.variantId}`),
     resolveShippingAddress:
       options.resolveShippingAddress ?? (async () => DEFAULT_MEMORY_ADDRESS),
-    notify: async (notification) => {
+    notify: async (notification, tx) => {
       notifications.push(notification)
-      await options.notify?.(notification)
+      await options.notify?.(notification, tx)
     },
   }
 }

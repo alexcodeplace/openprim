@@ -32,7 +32,7 @@ export { markPaid } from './mark-paid.js'
 export { markUnfulfillable } from './mark-unfulfillable.js'
 export { pushSchema } from './migrate.js'
 export { recordStep } from './record-step.js'
-export { lineRefundStates, type LineRefundState } from './returns/refunded-lines.js'
+export { lineRefundStates, refundedUnits, type LineRefundState, type RefundedUnits } from './returns/refunded-lines.js'
 export {
   order,
   orderLine,

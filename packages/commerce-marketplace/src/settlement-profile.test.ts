@@ -4,7 +4,7 @@ import { createPgliteClient } from '@openprim/db/pglite'
 import { isTransactionCapabilityError, type PostgresTransaction } from '@openprim/db'
 import { openAccount, creditAccount, getAccountBalance, pushAccountsSchema } from '@openprim/ledger/accounts'
 import { quoteShipping } from '@openprim/commerce-fulfillment/shipping'
-import { applyAsVendor, pushSchema } from './index.js'
+import { applyAsVendor, isVendorTermsError, pushSchema, setVendorCommissionRate } from './index.js'
 import { vendor } from './schema.js'
 import {
   applySeller, getSellerProfile, getAdminSellerProfile, listSellerApplications, configureSellerShipping,
@@ -163,6 +163,26 @@ describe('seller onboarding and immutable settlement policy', () => {
     expect(facts!.services).toHaveLength(2)
     await db.update(vendor).set({ commissionBps: 1 }).where(eq(vendor.id, profile.vendorId))
     await expect(db.transaction(tx => reader.lockVendors(tx, [profile.vendorId]))).rejects.toMatchObject({ code: 'SELLER_INTEGRITY' })
+  })
+  it('changes the rate of a seller with terms only together with their terms', async () => {
+    const { profile } = await configured()
+    const setRate = (bps: number) => db.transaction(tx => setVendorCommissionRate(tx, profile.vendorId, admin, bps))
+    await expect(setRate(1200)).rejects.toSatisfy(isVendorTermsError)
+    expect(await getSellerProfile(db, owner)).toMatchObject({ merchandiseFeeBasisPoints: 2000 })
+    expect((await listSellerApplications(db, admin, { limit: 10 })).items).toHaveLength(1)
+
+    await db.transaction(tx => configureSellerTerms(tx, admin, { ...terms(profile.vendorId, 'terms-v2'), merchandiseFeeBasisPoints: 1200 }))
+    expect(await getSellerProfile(db, owner)).toMatchObject({ merchandiseFeeBasisPoints: 1200 })
+
+    // Repairs a rate that an earlier version changed alone.
+    await db.update(vendor).set({ commissionBps: 1 }).where(eq(vendor.id, profile.vendorId))
+    await setRate(1200)
+    expect(await getSellerProfile(db, owner)).toMatchObject({ merchandiseFeeBasisPoints: 1200 })
+  })
+  it('sets the rate of a seller who has no terms yet', async () => {
+    const profile = await db.transaction(tx => applySeller(tx, owner, application()))
+    await db.transaction(tx => setVendorCommissionRate(tx, profile.vendorId, admin, 1200))
+    expect(await getSellerProfile(db, owner)).toMatchObject({ merchandiseFeeBasisPoints: 1200, settlementPolicyRef: null })
   })
   it('keeps application pagination owner-safe and bounded', async () => {
     const first = await db.transaction(tx => applySeller(tx, owner, application()))

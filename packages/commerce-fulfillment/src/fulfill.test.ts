@@ -1,4 +1,5 @@
 import { sql } from 'drizzle-orm'
+import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { createOrder } from '@openprim/commerce-orders'
 import type { NewOrder, Order, ProductKind } from '@openprim/commerce-orders'
@@ -114,13 +115,16 @@ function firstCount(res: unknown): number {
 
 describe('fulfillOrder (real Postgres)', () => {
   let db: TransactionalDatabase<FulfillmentDbSchema>
+  let pool: pg.Pool
   let stop: (() => Promise<void>) | undefined
   let order: Order
 
   beforeAll(async () => {
     const pgResult = await startPg()
     db = pgResult.db
+    pool = pgResult.pool
     stop = pgResult.stop
+    await db.execute(sql`CREATE TABLE delivery_message (order_id uuid NOT NULL)`)
 
     order = await db.transaction((tx) => createOrder(tx, mixedKindOrderInput()))
   }, 120_000)
@@ -214,6 +218,83 @@ describe('fulfillOrder (real Postgres)', () => {
     expect(await countGrants(corruptOrder.id)).toBe(1)
     expect(await countVouchers(corruptOrder.id)).toBe(2)
     expect(await countShipments(corruptOrder.id)).toBe(0)
+  })
+
+  it('sends each message once when several callers deliver the order at the same time', async () => {
+    const shared = await db.transaction((tx) => createOrder(tx, mixedKindOrderInput()))
+    const sent: string[] = []
+    const ports = createMemoryFulfillmentPorts({
+      db,
+      resolveBlobKey: async () => DIGITAL_BLOB_KEY,
+      notify: async (notification) => {
+        await new Promise((resolve) => setTimeout(resolve, 50))
+        sent.push(notification.kind)
+      },
+    })
+    const results = await Promise.all(Array.from({ length: 5 }, () => fulfillOrder(ports, shared)))
+
+    expect(results.map((result) => result.overall)).toEqual(Array.from({ length: 5 }, () => 'fulfilled'))
+    expect(await countGrants(shared.id)).toBe(1)
+    expect([...sent].sort()).toEqual(['digital-grant', 'voucher-issued'])
+  })
+
+  const newDigitalOrder = () => db.transaction((tx) => createOrder(tx, digitalOnlyOrderInput()))
+  /** Saves messages as the README does: with the transaction that `notify` gets. */
+  const savingPorts = (after: () => void = () => {}) => createMemoryFulfillmentPorts({
+    db,
+    resolveBlobKey: async () => DIGITAL_BLOB_KEY,
+    notify: async ({ orderId }, tx) => {
+      await tx.execute(sql`INSERT INTO delivery_message (order_id) VALUES (${orderId}::uuid)`)
+      after()
+    },
+  })
+  const savedFor = async (orderId: string) => firstCount(await db.execute(sql`SELECT COUNT(*)::int AS count FROM delivery_message WHERE order_id = ${orderId}::uuid`))
+  const recordedFor = async (orderId: string) => firstCount(await db.execute(sql`SELECT COUNT(*)::int AS count FROM order_step WHERE order_id = ${orderId}::uuid AND step_id LIKE 'notify:%'`))
+
+  it('delivers twelve orders at once over ten connections, with one message each', async () => {
+    expect(pool.options.max).toBe(10)
+    const orders = await Promise.all(Array.from({ length: 12 }, newDigitalOrder))
+    const results = await Promise.all(orders.map((each) => fulfillOrder(savingPorts(), each)))
+    expect(results.map((result) => result.overall)).toEqual(orders.map(() => 'fulfilled'))
+    expect(await Promise.all(orders.map((each) => savedFor(each.id)))).toEqual(orders.map(() => 1))
+  }, 20_000)
+
+  it('records nothing when notify throws, and saves the message at the next try', async () => {
+    const each = await newDigitalOrder()
+    await fulfillOrder(savingPorts(() => { throw new Error('mail is down') }), each)
+    expect([await savedFor(each.id), await recordedFor(each.id)]).toEqual([0, 0])
+    await fulfillOrder(savingPorts(), each)
+    await fulfillOrder(savingPorts(), each)
+    expect([await savedFor(each.id), await recordedFor(each.id)]).toEqual([1, 1])
+  })
+
+  it('sends a message again when the server stopped after sending it and before saving that', async () => {
+    const each = await newDigitalOrder()
+    const sent: string[] = []
+    let stopped = false
+    // Stops between the end of the work and the commit.
+    const stopping = new Proxy(db, {
+      get: (target, key) => key !== 'transaction' ? Reflect.get(target, key) : (work: Parameters<typeof db.transaction>[0]) =>
+        target.transaction(async (tx) => {
+          const result = await work(tx)
+          if (stopped) throw new Error('server stopped')
+          return result
+        }),
+    })
+    const sendingPorts = (database: typeof db) => createMemoryFulfillmentPorts({
+      db: database,
+      resolveBlobKey: async () => DIGITAL_BLOB_KEY,
+      notify: async (notification) => {
+        sent.push(notification.kind === 'digital-grant' ? notification.grantId : '')
+        stopped = true
+      },
+    })
+    await fulfillOrder(sendingPorts(stopping), each)
+    expect([sent.length, await recordedFor(each.id)]).toEqual([1, 0])
+    await fulfillOrder(sendingPorts(db), each)
+    await fulfillOrder(sendingPorts(db), each)
+    // The key in the message is the same, so the mail service can drop the second one.
+    expect([sent.length, new Set(sent).size, await recordedFor(each.id)]).toEqual([2, 1, 1])
   })
 
   it('secaudit-fulfillment-notify-failure-isolated', async () => {

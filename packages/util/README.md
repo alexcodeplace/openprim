@@ -30,6 +30,9 @@ call's budget). Deadlines take any positive finite number of milliseconds, round
 against a transport or body source that ignores cancellation. The
 leaf is tested under Node and inside workerd (`vitest.cloudflare.config.ts`).
 
+`outboundFetch` does not check where an address leads. Private and internal addresses are requested like any other, so use it for
+addresses that you chose, and not for one that a stranger typed in.
+
 ## Shared lifetime of a response
 
 `@openprim/util/http-cache-headers` writes cache headers with `cacheHeaders`, and `sharedMaxAge(headers)` reads them back: the
@@ -181,6 +184,22 @@ import { createImagePreloadTask } from '@openprim/util/preload/document'
 
 warmPreloads(preloader, [createImagePreloadTask({ src: '/photos/2.jpg', srcset: '/photos/2-640.jpg 640w, /photos/2.jpg 1600w', sizes: '100vw' })])
 ```
+
+## Forms and requests from your own pages only
+
+With a cookie session, `@openprim/util/csrf` tells a request from your pages from one that another site sends in the visitor's
+name:
+
+```ts
+import { issueSessionCsrfToken, verifySessionCsrfToken } from '@openprim/util/csrf'
+
+const token = await issueSessionCsrfToken(session.id, secret) // for your page
+const ok = await verifySessionCsrfToken(request.headers.get('x-csrf-token'), session.id, secret)
+```
+
+The token works for this session only. Before there is a session, as on a sign-in form, use `isSameOrigin(request.headers,
+['https://app.example.com'])`. `issueCsrfToken` and `verifyDoubleSubmit` compare a cookie with a field. They need `isSameOrigin`
+next to them and a cookie whose name starts with `__Host-`, because another subdomain can set a cookie for your domain.
 
 ## Budget of costly actions per request
 

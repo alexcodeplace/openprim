@@ -5,6 +5,7 @@ import { deriveStored } from '../derive.js'
 import type { ListFilter, Page, RecordStore, Stored } from '../types.js'
 import { recordStoreTable } from './table.js'
 
+export { pushSchema } from './migrate.js'
 export { recordStoreTable, recordStoreSchema } from './table.js'
 export type { RecordStoreSchema } from './table.js'
 

@@ -1,0 +1,107 @@
+import { createPgliteClient } from '@openprim/db/pglite'
+import { eq, sql } from 'drizzle-orm'
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { createTenancy, NotAMemberError, TenantNotFoundError } from '../index.js'
+import { dbTenants, members, pushSchema, tenants, tenantSchema } from './index.js'
+
+const db = createPgliteClient({ schema: tenantSchema })
+beforeAll(async () => {
+  await pushSchema(db)
+  await pushSchema(db) // a second time changes nothing
+})
+beforeEach(async () => { await db.execute(sql`TRUNCATE tenancy_tenants, tenancy_members`) })
+afterAll(async () => { await db.$client.close() })
+
+const roles = { owner: ['projects:read', 'members:manage'], viewer: ['projects:read'] }
+const store = dbTenants(db)
+const teams = createTenancy({ store, roles })
+const acme = () => teams.createTenant({ slug: 'acme', name: 'Acme', ownerId: 'ann' })
+
+describe('a team', () => {
+  it('belongs to whoever makes it, from the first moment', async () => {
+    const team = await acme()
+    expect(team).toMatchObject({ slug: 'acme', name: 'Acme', ownerId: 'ann', status: 'active', createdAt: expect.any(Date) })
+    expect(await teams.resolveCapabilities('ann', team.id)).toEqual(roles.owner)
+    expect(await teams.listMembers(team.id)).toEqual([{ tenantId: team.id, userId: 'ann', roleKey: 'owner', status: 'active' }])
+  })
+
+  it.each(['', ' ', undefined as never, null as never])('needs an owner: it can not be created for %j', async (ownerId) => {
+    await expect(teams.createTenant({ slug: 'acme', name: 'Acme', ownerId })).rejects.toThrow('ownerId must not be empty')
+    expect(await db.select().from(tenants)).toEqual([])
+  })
+
+  it('gives the owner the role you name', async () => {
+    const team = await dbTenants(db, { ownerRole: 'OWNER' }).createTenant({ slug: 'acme', name: 'Acme', ownerId: 'ann', status: 'pending' })
+    expect(team.status).toBe('pending')
+    expect(await store.getMembership(team.id, 'ann')).toMatchObject({ roleKey: 'OWNER' })
+  })
+
+  it('is found by its ID and its slug, and an ID that is none finds nothing', async () => {
+    const team = await acme()
+    expect(await store.getTenant(team.id)).toEqual(team)
+    expect(await store.getTenantBySlug('acme')).toEqual(team)
+    expect(await store.getTenant('nowhere')).toBeNull()
+    expect(await store.getTenantBySlug('nowhere')).toBeNull()
+    expect(await teams.resolveCapabilities('ann', 'nowhere')).toEqual([])
+  })
+
+  it('can not take a slug that is taken, and leaves no owner behind', async () => {
+    await acme()
+    const taken = store.createTenant({ slug: 'acme', name: 'Another', ownerId: 'eve' })
+    await expect(taken).rejects.toMatchObject({ name: 'SlugTakenError', slug: 'acme' })
+    expect(await db.select().from(members).where(eq(members.userId, 'eve'))).toEqual([])
+    expect(await db.select().from(tenants)).toHaveLength(1)
+  })
+
+  it('gives nobody anything once it is suspended', async () => {
+    const team = await acme()
+    expect((await teams.suspendTenant(team.id)).status).toBe('suspended')
+    expect(await teams.resolveCapabilities('ann', team.id)).toEqual([])
+    await expect(teams.suspendTenant('nowhere')).rejects.toBeInstanceOf(TenantNotFoundError)
+  })
+})
+
+describe('a member', () => {
+  it('gets what the role allows, in this team only', async () => {
+    const team = await acme()
+    const other = await teams.createTenant({ slug: 'other', name: 'Other', ownerId: 'eve' })
+    await teams.addMember({ tenantId: team.id, userId: 'bob', roleKey: 'viewer', status: 'active' })
+    expect(await teams.resolveCapabilities('bob', team.id)).toEqual(['projects:read'])
+    expect(await teams.resolveCapabilities('bob', other.id)).toEqual([])
+    expect((await teams.setMemberRole(team.id, 'bob', 'owner')).roleKey).toBe('owner')
+    expect(await teams.resolveCapabilities('bob', team.id)).toEqual(roles.owner)
+    expect((await teams.listMembers(team.id)).map(({ userId }) => userId)).toEqual(['ann', 'bob'])
+    expect((await teams.listMembers(other.id)).map(({ userId }) => userId)).toEqual(['eve'])
+  })
+
+  it('gets nothing while invited or frozen, or after leaving', async () => {
+    const team = await acme()
+    await teams.addMember({ tenantId: team.id, userId: 'bob', roleKey: 'owner', status: 'pending_approval' })
+    expect(await teams.resolveCapabilities('bob', team.id)).toEqual([])
+    expect((await teams.freezeMember(team.id, 'ann')).status).toBe('frozen')
+    expect(await teams.resolveCapabilities('ann', team.id)).toEqual([])
+    await teams.removeMember(team.id, 'bob')
+    expect(await store.getMembership(team.id, 'bob')).toBeNull()
+    await expect(teams.setMemberRole(team.id, 'bob', 'owner')).rejects.toBeInstanceOf(NotAMemberError)
+    await expect(teams.freezeMember(team.id, 'bob')).rejects.toBeInstanceOf(NotAMemberError)
+  })
+
+  it('is not added twice, so an invitation can not unfreeze somebody or take a role away', async () => {
+    const team = await acme()
+    await teams.freezeMember(team.id, 'ann')
+    const again = teams.addMember({ tenantId: team.id, userId: 'ann', roleKey: 'viewer', status: 'active' })
+    await expect(again).rejects.toMatchObject({ name: 'AlreadyMemberError', userId: 'ann' })
+    expect(await store.getMembership(team.id, 'ann')).toMatchObject({ roleKey: 'owner', status: 'frozen' })
+  })
+
+  it('needs a team that exists', async () => {
+    const nowhere = teams.addMember({ tenantId: 'nowhere', userId: 'bob', roleKey: 'viewer', status: 'active' })
+    await expect(nowhere).rejects.toBeInstanceOf(TenantNotFoundError)
+  })
+
+  it('goes with the team when it is deleted', async () => {
+    const team = await acme()
+    await db.delete(tenants).where(eq(tenants.id, team.id))
+    expect(await db.select().from(members)).toEqual([])
+  })
+})
