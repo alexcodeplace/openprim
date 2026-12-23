@@ -3,14 +3,18 @@ import { isOutboundFetchError, outboundFetch, readBoundedText, remainingMs } fro
 import {
   MailProviderError,
   MailValidationError,
+  type AttachmentSupport,
   type MailAdapter,
   type MailMessage,
   type MailResult,
+  type PlainMailMessage,
 } from './index.js'
 
-export type ResendAdapterConfig = {
+export type ResendAdapterConfig<M extends MailMessage = PlainMailMessage> = {
   apiKey: string
   fetchImpl?: typeof fetch
+  /** `resendAttachments` from `@openprim/mail/attachments`. */
+  attachments?: AttachmentSupport<'resend', M>
 }
 
 function toList(value: string | string[]): string[] {
@@ -38,8 +42,9 @@ function toResendPayload(msg: MailMessage): CreateEmailOptions {
 }
 
 const MAX_RESPONSE_BYTES = 65536
-/** One send's budget: the request and the reading of Resend's answer. */
+/** One send's budget: the request and the reading of Resend's answer. Up to 40 MB of files need longer to upload. */
 const SEND_BUDGET_MS = 15000
+const FILES_BUDGET_MS = 60000
 function invalidResponse(): never { throw new MailProviderError('resend invalid response', 'resend', true) }
 async function acknowledgment(response: Response, timeoutMs: number): Promise<MailResult> {
   const declared = response.headers.get('content-length')
@@ -59,16 +64,17 @@ async function acknowledgment(response: Response, timeoutMs: number): Promise<Ma
 }
 
 /** Original message mapping over one explicit provider request, without SDK logging or ambient routing. */
-export function makeResendAdapter(config: ResendAdapterConfig): MailAdapter {
-  const apiKey = config?.apiKey, fetcher = config?.fetchImpl === undefined ? globalThis.fetch : config.fetchImpl
+export function makeResendAdapter<M extends MailMessage = PlainMailMessage>(config: ResendAdapterConfig<M>): MailAdapter<M> {
+  const apiKey = config?.apiKey, attachments = config?.attachments, fetcher = config?.fetchImpl === undefined ? globalThis.fetch : config.fetchImpl
   if (typeof apiKey !== 'string' || !/^[\x21-\x7e]{1,512}$/.test(apiKey)) throw new MailValidationError('Invalid Resend configuration', 'apiKey')
   if (typeof fetcher !== 'function') throw new MailValidationError('Invalid Resend configuration', 'fetchImpl')
   return {
-    async send(msg: MailMessage): Promise<MailResult> {
+    async send(msg: M): Promise<MailResult> {
+      const files = attachments?.(msg), budgetMs = files ? FILES_BUDGET_MS : SEND_BUDGET_MS
       let body: string, originalKey: unknown
       try {
         const { replyTo, ...payload } = toResendPayload(msg)
-        body = JSON.stringify({ ...payload, reply_to: replyTo })
+        body = JSON.stringify({ ...payload, reply_to: replyTo, ...files })
         originalKey = msg.idempotencyKey
       } catch { throw new MailValidationError('Invalid mail message', 'message') }
       if (originalKey !== undefined && (typeof originalKey !== 'string' || !/^[\x21-\x7e]{1,256}$/.test(originalKey))) {
@@ -80,7 +86,7 @@ export function makeResendAdapter(config: ResendAdapterConfig): MailAdapter {
         // @openprim/util/outbound-fetch: redirect 'manual' (Workers refuse 'error'); a redirect is refused, never followed.
         response = await outboundFetch('https://api.resend.com/emails', { method: 'POST', credentials: 'omit', cache: 'no-store',
           headers: { authorization: 'Bearer ' + apiKey, 'content-type': 'application/json', accept: 'application/json',
-            ...(originalKey === undefined ? {} : { 'Idempotency-Key': originalKey }) }, body }, { fetch: fetcher, timeoutMs: SEND_BUDGET_MS })
+            ...(originalKey === undefined ? {} : { 'Idempotency-Key': originalKey }) }, body }, { fetch: fetcher, timeoutMs: budgetMs })
       } catch (error) {
         if (isOutboundFetchError(error) && error.code === 'redirect') throw new MailProviderError('resend request failed', 'resend', false, { status: error.status })
         throw new MailProviderError('resend request unavailable', 'resend', true)
@@ -89,7 +95,7 @@ export function makeResendAdapter(config: ResendAdapterConfig): MailAdapter {
         await response.body?.cancel().catch(() => undefined)
         throw new MailProviderError('resend request failed', 'resend', response.status === 429 || response.status >= 500, { status: response.status })
       }
-      return acknowledgment(response, remainingMs(started, SEND_BUDGET_MS))
+      return acknowledgment(response, remainingMs(started, budgetMs))
     },
   }
 }

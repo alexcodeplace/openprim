@@ -31,13 +31,33 @@ export type MailMessage = {
   idempotencyKey?: string
 }
 
+/** A file that goes with an email. `@openprim/mail/attachments` has what each provider needs to send one. */
+export type MailAttachment = {
+  /** The name the reader sees, such as `invoice.pdf`. Any language works. Paths, double quotes and line breaks don't. */
+  filename: string
+  content: Uint8Array
+  /** Such as `application/pdf`. Resend, Amazon SES and Brevo can tell from the file name when you leave it out. */
+  contentType?: string
+  /** Puts a picture inside the HTML: `contentId: 'logo'` is what `<img src="cid:logo">` shows. Pass its contentType too. */
+  contentId?: string
+}
+
+export type MailMessageWithAttachments = MailMessage & { attachments?: MailAttachment[] }
+
+/** What an adapter without attachments sends. A message with files is a type error there, because the files would be lost. */
+export type PlainMailMessage = MailMessage & { attachments?: never }
+
+/** Turns a message's files into one provider's own fields. The provider's name keeps it out of another provider's adapter. */
+export type AttachmentSupport<Provider extends string, M extends MailMessage = MailMessageWithAttachments> =
+  ((msg: M) => Record<string, unknown> | undefined) & { readonly provider?: Provider }
+
 export type MailResult = {
   id: string
   provider: string
 }
 
-export type MailAdapter = {
-  send(msg: MailMessage): Promise<MailResult>
+export type MailAdapter<M extends MailMessage = MailMessage> = {
+  send(msg: M): Promise<MailResult>
 }
 
 export class MailError extends Error {}
@@ -124,9 +144,9 @@ export type CreateMailOpts = {
   retry?: (attempt: () => Promise<MailResult>) => Promise<MailResult>
 }
 
-export function createMail(adapter: MailAdapter, opts?: CreateMailOpts) {
+export function createMail<M extends MailMessage = MailMessage>(adapter: MailAdapter<M>, opts?: CreateMailOpts) {
   return {
-    async send(msg: MailMessage): Promise<MailResult> {
+    async send(msg: M): Promise<MailResult> {
       validateMessage(msg)
       const attempt = () => adapter.send(msg)
       if (opts?.retry) {

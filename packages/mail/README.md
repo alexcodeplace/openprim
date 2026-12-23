@@ -1,24 +1,107 @@
-# Mail adapters
+# @openprim/mail
+
+Send transactional email through Resend, Amazon SES, Postmark, Brevo or SendGrid.
 
 More on the package page: [openprim.net/packages/mail](https://openprim.net/packages/mail)
 
-The core validates messages and delegates delivery/retry to the selected adapter. Provider
-idempotency does not replace a durable application job or a recorded delivery receipt.
+```sh
+npm install @openprim/mail
+```
 
-## Resend
+```ts
+import { createMail } from '@openprim/mail'
+import { makeResendAdapter } from '@openprim/mail/resend'
 
-`makeResendAdapter({ apiKey, fetchImpl? })` from `@openprim/mail/resend` captures an
-explicit key and optional native fetch implementation. It sends the original supported
-message fields to the fixed Resend email endpoint, translates replyTo to reply_to, and
-forwards the original optional Idempotency-Key header. No ambient provider key or base URL,
-SDK logging, background retry or alternative recipient is introduced.
+export const mail = createMail(makeResendAdapter({ apiKey: process.env.RESEND_API_KEY! }))
 
-The request has a15-second deadline, refuses redirects and reads at most64KiB of JSON
-acknowledgment. Only a valid actual message ID produces MailResult. Failed/unknown responses
-throw existing MailProviderError with safe provider/status context, never provider body or
-credentials. HTTP429/5xx and network/invalid acknowledgments are retryable classifications,
-not an automatic retry. Keep the original message key when the durable queue retries.
+await mail.send({
+  from: 'Example Shop <hello@example.com>',
+  to: 'ada@example.com',
+  subject: 'Your order is on its way',
+  text: 'It should be with you on Tuesday.',
+  html: '<p>It should be with you on Tuesday.</p>',
+})
+```
 
-Resend's external idempotency retention is24hours. The application must retain its delivery
-receipt and decide how to handle longer unknown delivery; this adapter does not promise
-unlimited exactly-once email. Reference: https://resend.com/docs/dashboard/emails/idempotency-keys
+## Pick a provider
+
+Moving to another one means changing the adapter. Your `mail.send()` calls stay as they are.
+
+| Provider | Adapter | Install |
+|---|---|---|
+| Resend | `makeResendAdapter({ apiKey })` from `@openprim/mail/resend` | |
+| Amazon SES | `makeSesAdapter({ region })` from `@openprim/mail/ses` | `@aws-sdk/client-sesv2` |
+| Postmark | `makePostmarkAdapter({ serverToken })` from `@openprim/mail/postmark` | `postmark` |
+| Brevo | `makeBrevoAdapter({ apiKey })` from `@openprim/mail/brevo` | |
+| SendGrid | `makeSendGridAdapter({ apiKey })` from `@openprim/mail/sendgrid` | |
+
+## Attach files
+
+Import your provider's attachments and hand them to the adapter:
+
+```ts
+import { readFile } from 'node:fs/promises'
+import { createMail } from '@openprim/mail'
+import { resendAttachments } from '@openprim/mail/attachments'
+import { makeResendAdapter } from '@openprim/mail/resend'
+
+const mail = createMail(makeResendAdapter({
+  apiKey: process.env.RESEND_API_KEY!,
+  attachments: resendAttachments,
+}))
+
+await mail.send({
+  from: 'Example Shop <hello@example.com>',
+  to: 'ada@example.com',
+  subject: 'Your invoice',
+  html: '<img src="cid:logo" alt="Example Shop"><p>Your invoice is attached.</p>',
+  attachments: [
+    { filename: 'invoice.pdf', contentType: 'application/pdf', content: await readFile('invoice.pdf') },
+    { filename: 'logo.png', contentType: 'image/png', content: await readFile('logo.png'), contentId: 'logo' },
+  ],
+})
+```
+
+`content` is a `Uint8Array`, and a Node `Buffer` is one too. Give a picture a `contentId` to show it inside the HTML.
+
+| Provider | Import | Largest email | Pictures in the HTML |
+|---|---|---|---|
+| Resend | `resendAttachments` | 40 MB | Yes |
+| Amazon SES | `sesAttachments` | 40 MB | Yes |
+| Postmark | `postmarkAttachments` | 10 MB | Yes |
+| Brevo | `brevoAttachments` | | No |
+| SendGrid | `sendgridAttachments` | 30 MB | Yes |
+
+Files grow by a third on their way out, so 30 MB of PDFs fill a 40 MB email. File names can come straight from your users: one with a line break, a path or a double quote in it is refused.
+
+## When a send fails
+
+```ts
+import { MailProviderError, MailValidationError } from '@openprim/mail'
+
+try {
+  await mail.send(message)
+} catch (error) {
+  if (error instanceof MailValidationError) console.log('Fix this field:', error.field) // nothing was sent
+  if (error instanceof MailProviderError && error.retryable) await sendAgainLater(message)
+}
+```
+
+Set `idempotencyKey` on the message when you send through Resend, and use the same key when you try again. Resend remembers it for [24 hours](https://resend.com/docs/dashboard/emails/idempotency-keys) and won't send the email twice.
+
+## Test your emails
+
+```ts
+import { createMail } from '@openprim/mail'
+import { makeFakeMailAdapter } from '@openprim/mail/testing'
+
+const adapter = makeFakeMailAdapter()
+const mail = createMail(adapter)
+
+await signUp(mail, 'ada@example.com')
+
+const { items } = await adapter.store.list()
+console.log(items[0]?.record.subject)
+```
+
+To keep the emails in your own database, pass a store to `makeCaptureAdapter` from `@openprim/mail/capture`. For emails with files, pass either one `attachments: captureAttachments`.
