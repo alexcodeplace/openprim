@@ -1,13 +1,17 @@
 import {
   MailProviderError,
+  type AttachmentSupport,
   type MailAdapter,
   type MailMessage,
   type MailResult,
+  type PlainMailMessage,
 } from './index.js'
 
-export type SendGridAdapterConfig = {
+export type SendGridAdapterConfig<M extends MailMessage = PlainMailMessage> = {
   apiKey: string
   fetchImpl?: typeof fetch
+  /** `sendgridAttachments` from `@openprim/mail/attachments`. */
+  attachments?: AttachmentSupport<'sendgrid', M>
 }
 
 const SENDGRID_URL = 'https://api.sendgrid.com/v3/mail/send'
@@ -35,12 +39,13 @@ function categoriesFromTags(tags: Record<string, string> | undefined): string[] 
  * `MailMessage.idempotencyKey` is intentionally not forwarded. Hosts that retry
  * this adapter must deduplicate the send job through the jobs IdempotencyStore.
  */
-export function makeSendGridAdapter({
+export function makeSendGridAdapter<M extends MailMessage = PlainMailMessage>({
   apiKey,
   fetchImpl = fetch,
-}: SendGridAdapterConfig): MailAdapter {
+  attachments,
+}: SendGridAdapterConfig<M>): MailAdapter<M> {
   return {
-    async send(msg: MailMessage): Promise<MailResult> {
+    async send(msg: M): Promise<MailResult> {
       const content = [
         ...(msg.text ? [{ type: 'text/plain', value: msg.text }] : []),
         ...(msg.html ? [{ type: 'text/html', value: msg.html }] : []),
@@ -59,6 +64,7 @@ export function makeSendGridAdapter({
         subject: msg.subject,
         content,
         ...(categoriesFromTags(msg.tags) ? { categories: categoriesFromTags(msg.tags) } : {}),
+        ...attachments?.(msg),
       }
 
       let response: Response

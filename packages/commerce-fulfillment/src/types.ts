@@ -81,6 +81,8 @@ export interface Shipment {
   carrierKind: string | null
   labelId: string | null
   trackingNumber: string | null
+  /** When the parcel left, or was collected. Null while it is waiting. */
+  sentAt?: Date | null
   createdAt: Date
   updatedAt: Date
 }

@@ -3,6 +3,7 @@ import {
   bigint,
   boolean,
   check,
+  index,
   integer,
   jsonb,
   pgTable,
@@ -32,6 +33,10 @@ export const order = pgTable(
     failureReason: text('failure_reason'),
     idempotencyKey: text('idempotency_key').notNull(),
     requestHash: text('request_hash').notNull(),
+    paidAt: timestamp('paid_at', { withTimezone: true }),
+    shippingTaxMinor: bigint('shipping_tax_minor', { mode: 'bigint' }),
+    shippingTaxEvidence: jsonb('shipping_tax_evidence').$type<object>(),
+    taxRef: text('tax_ref'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
@@ -51,8 +56,13 @@ export const orderLine = pgTable('order_line', {
   unitPrice: bigint('unit_price', { mode: 'bigint' }).notNull(),
   lineTotal: bigint('line_total', { mode: 'bigint' }).notNull(),
   vendorId: text('vendor_id'),
+  title: text('title'),
+  /** What the buyer paid for the line: discount off, tax in. */
+  paidMinor: bigint('paid_minor', { mode: 'bigint' }),
+  taxMinor: bigint('tax_minor', { mode: 'bigint' }),
+  taxEvidence: jsonb('tax_evidence').$type<object>(),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
-})
+}, (t) => [index('ix_order_line_order').on(t.orderId)])
 
 export const vendorSplit = pgTable('vendor_split', {
   id: uuid('id').primaryKey().defaultRandom(),
@@ -97,6 +107,7 @@ export const refundIntent = pgTable(
   (t) => [
     uniqueIndex('uq_refund_intent_seq').on(t.orderId, t.seq),
     uniqueIndex('uq_refund_intent_operation').on(t.orderId, t.operationId),
+    index('ix_refund_intent_order').on(t.orderId).where(sql`${t.status} IN ('pending', 'executed')`),
     check('refund_intent_amount_chk', sql`${t.amount} > 0`),
   ],
 )

@@ -1,6 +1,7 @@
 import { and, eq, isNull, sql } from 'drizzle-orm'
 import { getTransactionIdentity, isTransactionCapabilityError, type PostgresTransaction, type Querier } from '@openprim/db'
 import { isInventoryItemNotFoundError, isInventoryValidationError, isOversoldError } from './errors.js'
+import { retryError } from './retry.js'
 import { stockReservation, type InventorySchema } from './schema.js'
 import { StockReservationError, isStockReservationError } from './commitment-errors.js'
 import { lockReservation, reservationView, type LockedReservation } from './reservation-lock.js'
@@ -27,7 +28,7 @@ async function safely<T>(work: () => Promise<T>): Promise<T> {
   catch (error) {
     if (isStockReservationError(error) || isTransactionCapabilityError(error) || isInventoryItemNotFoundError(error)
       || isInventoryValidationError(error) || isOversoldError(error)) throw error
-    throw new StockReservationError('STOCK_RESERVATION_INTEGRITY')
+    throw retryError(error) ?? new StockReservationError('STOCK_RESERVATION_INTEGRITY')
   }
 }
 async function clock<S extends InventorySchema>(q: Querier<S>): Promise<Date> {

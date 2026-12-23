@@ -1,5 +1,14 @@
 # @openprim/affiliate-react
 
+## 0.1.6
+
+### Patch Changes
+
+- 3dd68e8: Every export now also has a `default` condition, which names the same file as `import`. Tools that load through `require` find the package now. `drizzle-kit generate` is one of them: it made no tables from a schema file that re-exports ours.
+- Updated dependencies [3dd68e8]
+  - @openprim/affiliate@0.2.2
+  - @openprim/ledger@0.1.7
+
 ## 0.1.5
 
 ### Patch Changes

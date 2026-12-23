@@ -65,6 +65,37 @@ full checkout composition must call these owned finance operations and implement
 source/provider adapters. This module alone is not a live payment integration, seller
 payout engine or complete marketplace acceptance.
 
+## What an order keeps
+
+`getOrderById`, `listOrders` and `createOrder` return when an order was made (`createdAt`) and paid (`paidAt`). An order can also keep
+the name of each product and what the buyer paid for it, so that an order page does not change with your catalog:
+
+```ts
+await createOrder(tx, {
+  idempotencyKey, buyerRef, currency: 'EUR', priceMode: 'inclusive',
+  subtotal: 2521n, shipping: 420n, tax: 559n, discount: 0n, total: 3500n,
+  lines: [{
+    variantId, kind: 'physical', qty: 2, unitPrice: 1261n, lineTotal: 2521n, currency: 'EUR',
+    title: 'Mug, blue', paidMinor: 3000n, taxMinor: 479n, taxEvidence: { country: 'DE', percent: '19' },
+  }],
+  shippingTaxMinor: 80n,
+  splits: [{ vendorId: null, amount: 3500n, funder: 'platform' }],
+})
+```
+
+- All of these fields are optional. Give `paidMinor` and `taxMinor` for every line or for none. Orders without them have null there.
+- `paidMinor` is the price with its tax and without its discount. The lines, `shipping` and `shippingTaxMinor` have to add up to the
+  total, and the taxes to `tax`. Otherwise `createOrder` throws `OrderIntegrityError`. A discount on shipping lowers `shipping`.
+- A line with `taxMinor` may have a `lineTotal` that its pieces do not divide, as above: 12.61 twice is 25.22.
+- A retry with the same key may bring another name, evidence or `taxRef`. It gets the first order back. Other amounts are a conflict.
+- `taxEvidence`, `shippingTaxEvidence` and `taxRef` are saved for your invoices. Read them from the tables: the calls above leave them
+  out, because their result often goes to the browser.
+
+These are new columns. Run `pushSchema` or your Drizzle migration before you deploy the new version. Nothing in old orders changes.
+
+`markFulfilled(tx, orderId)` moves a `paid` order to `fulfilled` once everything was sent. An order with a refund keeps its status and
+the call returns false, so you do not lose sight of the refund.
+
 ## Refund limits
 
 `executeRefund` refuses with `REFUND_EXCEEDS_PAID` when a refund is more than the order has left, or more than the buyer can have
@@ -79,13 +110,16 @@ await executeRefund(db, orderId, [{ orderLineId: mugs, qty: 1, amount: 4500n }],
 // RefundExceedsPaidError
 ```
 
-An order does not keep the tax or the discount of each line, so the limit is what can be said for certain: the line's own price,
-and the order's tax and shipping as far as other lines did not use them. It never refuses what the buyer paid, whatever the tax
-rates, but in a large order it can let through more than one small line cost. Work out the amount in your app.
+If your orders keep `paidMinor`, the limit of a line is exactly that, and shipping as far as other lines did not use it.
+
+Without it, an order does not know the tax or the discount of each line. The limit is what can be said for certain then: the line's
+own price, and the order's tax and shipping as far as other lines did not use them. It never refuses what the buyer paid, whatever
+the tax rates, but in a large order it can let through more than one small line cost. Work out the amount in your app.
 
 - Shipping goes on any line.
 - The refund that gives back the last of the order may be on any line.
-- A vendor who shares the order with others also stays within their share by value, without shipping.
+- A vendor who shares the order with others also stays within what was paid for their lines, without shipping. When the lines do
+  not know that, it is their share by value.
 
 ### Pure browser contract
 

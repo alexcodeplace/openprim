@@ -70,7 +70,7 @@ export function manualView(row: ManualRow): ManualShipment {
   return {
     shipment: { id: row.parcel.id, orderId: row.parcel.orderId, lineIds: [...row.parcel.lineIds],
       address: original.address, status: row.parcel.status, carrierKind: row.parcel.carrierKind,
-      labelId: row.parcel.labelId, trackingNumber: row.parcel.trackingNumber,
+      labelId: row.parcel.labelId, trackingNumber: row.parcel.trackingNumber, sentAt: row.parcel.sentAt,
       createdAt: row.parcel.createdAt, updatedAt: row.parcel.updatedAt },
     method: original.method, vendorId: row.context.vendorId,
     pickupLocationId: row.context.pickupLocationId, confirmedAt: row.context.confirmedAt,

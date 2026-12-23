@@ -11,6 +11,9 @@
     "transactional-email",
     "send-email",
     "email",
+    "email-attachments",
+    "attachments",
+    "inline-images",
     "email-testing",
     "resend",
     "amazon-ses",
@@ -32,6 +35,11 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js",
       "default": "./dist/index.js"
+    },
+    "./attachments": {
+      "types": "./dist/attachments.d.ts",
+      "import": "./dist/attachments.js",
+      "default": "./dist/attachments.js"
     },
     "./resend": {
       "types": "./dist/resend.d.ts",

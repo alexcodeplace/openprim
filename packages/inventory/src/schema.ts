@@ -9,6 +9,7 @@ import {
   text,
   timestamp,
   unique,
+  uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core'
 
@@ -26,6 +27,7 @@ export const stockLocation = pgTable(
   },
   (table) => [
     unique('uq_stock_location_tenant_code').on(table.tenantId, table.code),
+    uniqueIndex('uq_stock_location_default_per_tenant').on(table.tenantId).where(sql`${table.isDefault}`),
   ],
 )
 

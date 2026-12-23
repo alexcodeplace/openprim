@@ -1,13 +1,17 @@
 import { ServerClient } from 'postmark'
 import {
   MailProviderError,
+  type AttachmentSupport,
   type MailAdapter,
   type MailMessage,
   type MailResult,
+  type PlainMailMessage,
 } from './index.js'
 
-export type PostmarkAdapterConfig = {
+export type PostmarkAdapterConfig<M extends MailMessage = PlainMailMessage> = {
   serverToken: string
+  /** `postmarkAttachments` from `@openprim/mail/attachments`. */
+  attachments?: AttachmentSupport<'postmark', M>
 }
 
 function toList(value: string | string[]): string {
@@ -15,13 +19,15 @@ function toList(value: string | string[]): string {
   return list.join(',')
 }
 
-export function makePostmarkAdapter({
+export function makePostmarkAdapter<M extends MailMessage = PlainMailMessage>({
   serverToken,
-}: PostmarkAdapterConfig): MailAdapter {
+  attachments,
+}: PostmarkAdapterConfig<M>): MailAdapter<M> {
   const client = new ServerClient(serverToken)
 
   return {
-    async send(msg: MailMessage): Promise<MailResult> {
+    async send(msg: M): Promise<MailResult> {
+      const files = attachments?.(msg)
       try {
         // msg.idempotencyKey is intentionally NOT forwarded — Postmark has no
         // API-level idempotency (verified 2026-06-14). The dropped field is
@@ -39,6 +45,7 @@ export function makePostmarkAdapter({
           Headers: msg.headers
             ? Object.entries(msg.headers).map(([Name, Value]) => ({ Name, Value }))
             : undefined,
+          ...files,
         })
 
         return { id: response.MessageID, provider: 'postmark' }

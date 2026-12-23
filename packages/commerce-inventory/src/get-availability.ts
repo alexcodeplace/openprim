@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm'
 import type { Querier } from '@openprim/db'
 import { InventoryItemNotFoundError } from './errors.js'
+import { orRetry } from './retry.js'
 import type { InventorySchema } from './schema.js'
 import { assertUuid } from './types.js'
 
@@ -17,7 +18,7 @@ export async function getAvailability(
 ): Promise<number | null> {
   assertUuid(skuId, 'skuId')
 
-  const res = await q.execute(sql`
+  const row = await orRetry(async () => firstRow(await q.execute(sql`
     SELECT
       quantity_total,
       quantity_sold,
@@ -30,9 +31,8 @@ export async function getAvailability(
       ) AS reserved
     FROM inventory_item
     WHERE sku_id = ${skuId}::uuid
-  `)
+  `)))
 
-  const row = firstRow(res)
   if (!row) {
     throw new InventoryItemNotFoundError(skuId)
   }

@@ -5,6 +5,7 @@ export default defineConfig(
   tsdownBase({
     entry: [
       'src/index.ts',
+      'src/attachments.ts',
       'src/resend.ts',
       'src/ses.ts',
       'src/postmark.ts',
