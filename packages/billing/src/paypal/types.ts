@@ -364,17 +364,6 @@ export function normalizePeriod(value: unknown): string | null {
   return `${year}-${month}`
 }
 
-export function resolveChargeKey(
-  subscriptionId: string | null,
-  period: string | null,
-  fallback: string,
-): string {
-  if (subscriptionId && period) {
-    return `${subscriptionId}:${period}`
-  }
-  return fallback
-}
-
 /** PayPal says `payer-action` for an order with a return address, and `redirect` when a payment was declined. */
 const APPROVAL_LINKS = new Set(['approve', 'payer-action', 'redirect'])
 

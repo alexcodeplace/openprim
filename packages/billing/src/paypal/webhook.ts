@@ -6,7 +6,6 @@ import {
   parsePositivePaypalMoney,
   PaypalPayloadError,
   requireString,
-  resolveChargeKey,
   type PaypalMoney,
   type PaypalWebhookEvent,
   type PaypalWebhookHeaders,
@@ -40,17 +39,17 @@ export async function parsePaypalWebhook(
   const resource = asRecord(payload.resource, 'webhook.resource')
 
   if (eventType === 'PAYMENT.SALE.COMPLETED') {
-    const { id, state, amountMinor, currency, subscriptionId, period } = await readSale(client, requireString(resource.id, 'resource.id'), resource)
+    const { id, state, amountMinor, currency, ...payment } = await readSale(client, requireString(resource.id, 'resource.id'), resource)
     if (TOOK_MONEY.has(state)) {
       return {
         eventId,
         kind: 'settlement',
-        chargeKey: resolveChargeKey(subscriptionId ?? null, period ?? null, id),
+        // PayPal's ID for the payment, because a subscription can be paid more than once a month.
+        chargeKey: id,
         providerRef: id,
         amount: normalizeMinorUnits(amountMinor),
         currency,
-        subscriptionId,
-        period,
+        ...payment,
         amountMinor,
       }
     }
@@ -63,20 +62,19 @@ export async function parsePaypalWebhook(
     if (refund.id !== refundId) throw new PaypalPayloadError(`PayPal returned another refund than ${refundId}`)
     const state = String(refund.state ?? refund.status).toLowerCase()
     if (state === 'completed') {
-      const payment = await readSale(client, requireString(refund.sale_id, 'refund.sale_id'), resource)
-      const chargeKey = resolveChargeKey(payment.subscriptionId ?? null, payment.period ?? null, payment.id)
+      const { id, subscriptionId, period } = await readSale(client, requireString(refund.sale_id, 'refund.sale_id'), resource)
       const { amountMinor, currency } = readRefundedMoney(refund.amount)
       return {
         eventId,
         kind: 'refund',
-        refundKey: idempotencyKey(['refund', chargeKey, refundId]),
-        chargeKey,
-        providerChargeId: payment.id,
+        refundKey: saleRefundKey(id, refundId),
+        chargeKey: id,
+        providerChargeId: id,
         providerRef: refundId,
         amount: normalizeMinorUnits(amountMinor),
         currency,
-        subscriptionId: payment.subscriptionId,
-        period: payment.period,
+        subscriptionId,
+        period,
       }
     }
     if (state !== 'failed' && state !== 'cancelled') throw new PaypalPayloadError(`PayPal has not completed refund ${refundId} yet`)
@@ -93,7 +91,10 @@ export async function parsePaypalWebhook(
 /** The payment happened, even if some or all of it went back since. The refund is an event of its own. */
 const TOOK_MONEY = new Set(['completed', 'partially_refunded', 'refunded'])
 
-type Sale = { id: string; state: string; amountMinor: bigint; currency: string; subscriptionId?: string; period?: string }
+/** The key to book a refund of a subscription payment under. The answer to the refund and the message about it give the same one. */
+export const saleRefundKey = (saleId: string, refundId: string): string => idempotencyKey(['refund', saleId, refundId])
+
+type Sale = { id: string; state: string; amountMinor: bigint; currency: string; subscriptionId?: string; period?: string; paidAt?: string }
 
 async function readSale(client: PaypalClient, id: string, message: Record<string, unknown>): Promise<Sale> {
   const sale = await client.getSale(id)
@@ -101,12 +102,13 @@ async function readSale(client: PaypalClient, id: string, message: Record<string
   const subscriptionId = readFirstString(sale, 'billing_agreement_id') ?? undefined
   const named = readFirstString(message, 'billing_agreement_id', 'subscription_id', 'agreement_id')
   if (named && named !== subscriptionId) throw new PaypalPayloadError(`PayPal payment ${id} is not for the subscription in the message`)
+  const period = normalizePeriod(sale.create_time)
   return {
     id,
     state: String(sale.state).toLowerCase(),
     ...parsePositivePaypalMoney(sale.amount),
     subscriptionId,
-    period: normalizePeriod(sale.create_time) ?? undefined,
+    ...(period ? { period, paidAt: new Date(sale.create_time!).toISOString() } : {}),
   }
 }
 

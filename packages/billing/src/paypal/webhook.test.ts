@@ -1,7 +1,11 @@
 // Messages about the payments of a subscription, signed as PayPal signs them, and a PayPal that answers the lookups.
 import { crc32 } from 'node:zlib'
-import { describe, expect, it, vi } from 'vitest'
-import { ingestWebhook, type DedupStore, type ProviderEvent } from '../index.js'
+import { PGlite } from '@electric-sql/pglite'
+import { drizzle } from 'drizzle-orm/pglite'
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { type TransactionalDatabase, withTransactionIdentity } from '@openprim/db'
+import { appendEntry, ledgerEntries, type LedgerSchema, ledgerSchema } from '@openprim/ledger'
+import { confirmRefund, ingestWebhook, type DedupStore, type LedgerSeam, type ProviderEvent } from '../index.js'
 import { PaypalProvider } from './index.js'
 
 type Json = Record<string, unknown>
@@ -90,8 +94,8 @@ describe('a payment of a subscription', () => {
     const { parse, reads } = paypal()
     const event = await parse(paid({ id: 'SALE1', state: 'completed', amount: { total: '99.00', currency: 'EUR' } }))
     expect(event).toMatchObject({
-      eventId: 'WH-PAID', kind: 'settlement', providerRef: 'SALE1', amount: 1200, amountMinor: 1200n, currency: 'USD',
-      subscriptionId: SUBSCRIPTION, period: '2026-07',
+      eventId: 'WH-PAID', kind: 'settlement', chargeKey: 'SALE1', providerRef: 'SALE1', amount: 1200, amountMinor: 1200n, currency: 'USD',
+      subscriptionId: SUBSCRIPTION, period: '2026-07', paidAt: '2026-07-04T10:00:00.000Z',
     })
     expect(reads).toEqual(['/v1/payments/sale/SALE1'])
   })
@@ -139,7 +143,7 @@ describe('a payment of a subscription', () => {
 })
 
 describe('a refund of a subscription payment', () => {
-  const expected = { eventId: 'WH-REFUNDED', kind: 'refund', providerChargeId: 'SALE1', providerRef: 'REFUND1', amount: 325, currency: 'USD', subscriptionId: SUBSCRIPTION }
+  const expected = { eventId: 'WH-REFUNDED', kind: 'refund', chargeKey: 'SALE1', refundKey: 'refund:SALE1:REFUND1', providerChargeId: 'SALE1', providerRef: 'REFUND1', amount: 325, currency: 'USD', subscriptionId: SUBSCRIPTION }
 
   it.each([
     ['names only the payment', refund()],
@@ -168,5 +172,85 @@ describe('a refund of a subscription payment', () => {
 
   it.each(['failed', 'cancelled'])('that is %s is passed on as another event', async (state) => {
     await expect(paypal({ refunds: [refund({ state })] }).parse(refunded())).resolves.toMatchObject({ kind: 'other' })
+  })
+})
+
+describe('the ledger', () => {
+  const client = new PGlite()
+  const db = withTransactionIdentity(drizzle(client, { schema: ledgerSchema })) as unknown as TransactionalDatabase<LedgerSchema>
+  const bag = { ledger: { appendEntry: appendEntry as LedgerSeam['appendEntry'] }, db }
+  beforeAll(async () => {
+    await client.exec(`CREATE TABLE ledger_entries (
+      id uuid PRIMARY KEY DEFAULT gen_random_uuid(), delta bigint NOT NULL, currency text, reason text NOT NULL, ref jsonb,
+      idempotency_key text NOT NULL UNIQUE, created_at timestamptz NOT NULL DEFAULT now()
+    )`)
+    return () => client.close()
+  }, 60_000)
+  beforeEach(async () => { await client.exec('TRUNCATE ledger_entries') })
+
+  const deltas = async () => (await db.select({ delta: ledgerEntries.delta }).from(ledgerEntries)).map(({ delta }) => delta).sort()
+  /** Books what the messages report, as an app does. */
+  const deliver = async (server: ReturnType<typeof paypal>, ...bodies: string[]) => {
+    const deps = { provider: server.provider, dedupStore: memoryStore(), ...bag, dispatch: async (event: ProviderEvent) => {
+      if (event.kind === 'refund') await confirmRefund(event.refundKey, event, bag)
+    } }
+    for (const body of bodies) {
+      const response = await ingestWebhook(new Request('https://shop.example/paypal', { method: 'POST', headers: await sign(body), body }), deps)
+      expect(response.status).toBe(200)
+    }
+  }
+  /** An entry as version 0.3.0 made it. */
+  const earlier = (key: string, delta: bigint, createdAt: string) =>
+    db.insert(ledgerEntries).values({ idempotencyKey: key, delta, currency: 'USD', reason: 'earlier', createdAt: new Date(createdAt) })
+  const monthly = `charge:${SUBSCRIPTION}%3A2026-07`
+
+  it('has every payment of a subscription, also when there are several in a month', async () => {
+    const weekly = ['04', '11', '18'].map((day) => sale({ id: `SALE${day}`, create_time: `2026-07-${day}T10:00:00Z` }))
+    await deliver(paypal({ sales: weekly }), ...weekly.map((each) => paid(each, `WH-${String(each.id)}`)))
+    expect(await deltas()).toEqual([1200n, 1200n, 1200n])
+  })
+
+  it('has a payment once when PayPal sends two messages about it', async () => {
+    await deliver(paypal(), paid(), paid(sale(), 'WH-PAID-2'))
+    expect(await deltas()).toEqual([1200n])
+  })
+
+  it('keeps the entry that an earlier version made for the same payment', async () => {
+    await earlier(monthly, 1200n, '2026-07-04T10:00:03Z')
+    await deliver(paypal(), paid())
+    expect(await deltas()).toEqual([1200n])
+  })
+
+  it('takes the clock of the database to be a little off', async () => {
+    await earlier(monthly, 1200n, '2026-07-04T09:58:00Z')
+    await deliver(paypal(), paid())
+    expect(await deltas()).toEqual([1200n])
+  })
+
+  it.each([
+    ['an earlier payment', '2026-07-01T10:00:03Z', 1200n],
+    ['another amount', '2026-07-04T10:00:03Z', 900n],
+  ])('gets the payment when the earlier version made its entry of the month for %s', async (_name, createdAt, delta) => {
+    await earlier(monthly, delta, createdAt)
+    await deliver(paypal(), paid())
+    expect(await deltas()).toEqual([1200n, delta].sort())
+  })
+
+  it('has a refund once, booked with its answer and with the message', async () => {
+    const answer = Response.json({ id: 'REFUND1', state: 'completed', sale_id: 'SALE1', amount: { total: '3.25', currency: 'USD' } }, { status: 201 })
+    const server = paypal({ answer: () => answer })
+    const result = await server.provider.refundSale({ providerChargeId: 'SALE1', amountMinor: 325n, currency: 'USD', refundKey: 'staff-1' })
+    if (result.kind !== 'confirmed') throw new Error(result.kind)
+    await confirmRefund(result.refundKey!, { chargeKey: 'SALE1', amount: 325, currency: 'USD', providerRef: result.providerRefundId }, bag)
+
+    delete server.resources.answer
+    await deliver(server, refunded())
+    expect(await deltas()).toEqual([-325n])
+  })
+
+  it('keeps the entry that an earlier version made for the same refund', async () => {
+    await earlier(`refund:${SUBSCRIPTION}%3A2026-07:REFUND1`, -325n, '2026-08-02T10:00:03Z')
+    await deliver(paypal(), refunded())
+    expect(await deltas()).toEqual([-325n])
   })
 })

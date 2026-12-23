@@ -26,7 +26,7 @@ import {
   type PaypalCreds,
   PaypalPayloadError,
 } from './types.js'
-import { parsePaypalWebhook } from './webhook.js'
+import { parsePaypalWebhook, saleRefundKey } from './webhook.js'
 
 export class PaypalProvider implements PaymentProvider, SubscriptionProvider, PayoutProvider {
   readonly provider = 'paypal'
@@ -220,7 +220,8 @@ export class PaypalProvider implements PaymentProvider, SubscriptionProvider, Pa
 
   /**
    * Sends a refund of a recurring payment (PAYMENT.SALE.COMPLETED), never of a capture. PayPal repeats its answer for the same
-   * `refundKey` only while it remembers the key, so do not call this again to find out what happened to a refund.
+   * `refundKey` only while it remembers the key, so do not call this again to find out what happened to a refund. Book it under
+   * the `refundKey` of the result: the webhook reports the refund under the same one.
    */
   async refundSale(req: RefundReconciliationRequest): Promise<RefundReconciliationResult> {
     if (!/^[A-Za-z0-9_-]{1,128}$/.test(req.providerChargeId) || !/^[A-Za-z0-9._:-]{1,38}$/.test(req.refundKey)
@@ -238,7 +239,7 @@ export class PaypalProvider implements PaymentProvider, SubscriptionProvider, Pa
       if (amountMinor !== req.amountMinor || currency !== req.currency || !refund.id?.trim()
         || (refund.sale_id !== undefined && refund.sale_id !== req.providerChargeId))
         return { kind: 'pending_or_unknown' }
-      return { kind: 'confirmed', providerRefundId: refund.id, amountMinor, currency }
+      return { kind: 'confirmed', providerRefundId: refund.id, amountMinor, currency, refundKey: saleRefundKey(req.providerChargeId, refund.id) }
     } catch {
       return { kind: 'pending_or_unknown' }
     }

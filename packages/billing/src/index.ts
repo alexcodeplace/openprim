@@ -97,6 +97,8 @@ export type ProviderEvent =
       documentUrls?: string[]
       subscriptionId?: string
       period?: string
+      /** When the buyer paid, as the provider says it. */
+      paidAt?: string
       amountMinor?: bigint
     }
   | {
@@ -260,8 +262,30 @@ export type SettlementInput = {
   currency: string
   providerRef?: string
   documentUrls?: string[]
+  subscriptionId?: string
+  period?: string
+  paidAt?: string
 }
 
+/** The provider's clock and the one of the database can differ. */
+const CLOCK_DIFFERENCE_MS = 5 * 60_000
+
+/**
+ * Where else a payment of a subscription may be in the ledger. Versions up to 0.3.0 booked it under the subscription and its month.
+ * An entry from before this payment is for an earlier one in that month.
+ */
+function otherSettlement(key: string, { providerRef, subscriptionId, period, paidAt }: SettlementInput): AppendEntryInput['sameAs'] {
+  if (!providerRef || !subscriptionId || !period) return undefined
+  const monthly = idempotencyKey(['charge', `${subscriptionId}:${period}`])
+  if (monthly === key) return undefined
+  const paid = paidAt === undefined ? NaN : Date.parse(paidAt)
+  return { id: providerRef, keys: [monthly], ...(Number.isNaN(paid) ? {} : { since: new Date(paid - CLOCK_DIFFERENCE_MS) }) }
+}
+
+/**
+ * Books a payment in the ledger, once. Pass the whole result or event as `settlement`: its other fields help to find a payment that
+ * an earlier version booked under another key.
+ */
 export async function confirmSettlement<S extends Schema>(
   chargeKey: string,
   settlement: SettlementInput,
@@ -277,11 +301,13 @@ export async function confirmSettlement<S extends Schema>(
     )
   }
   const key = idempotencyKey(['charge', chargeKey])
+  const sameAs = otherSettlement(key, settlement)
   await ledger.appendEntry(db, {
     key,
     delta: toMinorUnits(settlement.amount),
     currency: settlement.currency,
     reason: `settlement:${chargeKey}`,
+    ...(sameAs ? { sameAs } : {}),
   })
 }
 
@@ -294,6 +320,8 @@ export type RefundConfirmInput = {
   providerRef?: string
   providerChargeId?: string
   requestKey?: string
+  subscriptionId?: string
+  period?: string
 }
 
 /** Stripe's ID for a refund. No other refund has it, so it tells that two keys mean the same one. */
@@ -304,10 +332,16 @@ const REQUEST_KEY = /^refund:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
 const STRIPE_PAYMENT_ID = /^(?:pi|ch|cs)_/
 
 /**
- * Where else a Stripe refund may be in the ledger. Earlier versions booked it under the payment's ID after `executeRefund` and
+ * Where else a refund may be in the ledger. Versions up to 0.3.0 named a refund at PayPal after the subscription and the month of the
+ * payment. For Stripe, earlier versions booked it under the payment's ID after `executeRefund` and
  * under the charge key from the webhook, and a purchase books it under the key of its request.
  */
 function otherBookings(refundKey: string, refund: RefundConfirmInput): AppendEntryInput['sameAs'] {
+  if (refund.providerRef && refund.subscriptionId && refund.period) {
+    const monthly = idempotencyKey(['refund', `${refund.subscriptionId}:${refund.period}`, refund.providerRef])
+    return monthly === refundKey ? undefined : { id: refund.providerRef, keys: [monthly] }
+  }
+
   const [kind, , last, ...rest] = refundKey.split(':')
   const id = refund.providerRef ?? (kind === 'refund' && rest.length === 0 ? last : undefined)
   if (id === undefined || !STRIPE_REFUND_ID.test(id)) return undefined
@@ -608,16 +642,7 @@ export async function ingestWebhook<S extends Schema>(
         }
         return new Response(null, { status: 200 })
       }
-      await confirmSettlement(
-        event.chargeKey,
-        {
-          amount: event.amount,
-          currency: event.currency,
-          providerRef: event.providerRef,
-          documentUrls: event.documentUrls,
-        },
-        { ledger, db },
-      )
+      await confirmSettlement(event.chargeKey, event, { ledger, db })
     }
   } catch {
     // Any throw from the module-owned post ⇒ 500, the safe retryable default.
