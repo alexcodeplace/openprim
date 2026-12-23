@@ -85,7 +85,7 @@ describe('MenuEditor', () => {
     const client = makeClient()
     renderEditor(client)
     await waitFor(() => expect(screen.getByLabelText('Home')).toBeTruthy())
-    const moveUp = screen.getByRole('button', { name: 'Move Home up' }) as HTMLButtonElement
+    const moveUp = screen.getByRole('button', { name: 'Move up: Home' }) as HTMLButtonElement
     moveUp.focus()
     fireEvent.click(moveUp)
     expect(moveUp.getAttribute('aria-disabled')).toBe('true')
@@ -117,7 +117,7 @@ describe('MenuEditor', () => {
         .map((el) => (el as HTMLInputElement).getAttribute('aria-label'))
 
     const homeMoveDown = () =>
-      screen.getByRole('button', { name: 'Move Home down' }) as HTMLButtonElement
+      screen.getByRole('button', { name: 'Move down: Home' }) as HTMLButtonElement
     homeMoveDown().focus()
     expect(labelOrder().indexOf('Home')).toBe(0)
 
@@ -138,12 +138,12 @@ describe('MenuEditor', () => {
     const client = makeClient()
     renderEditor(client)
     await waitFor(() => expect(screen.getByLabelText('Home')).toBeTruthy())
-    fireEvent.click(screen.getByRole('button', { name: 'Move Home down' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Move down: Home' }))
     await waitFor(() => expect(client.reorder).toHaveBeenCalledWith('m1', null, ['i2', 'i1']))
     const labels = screen.getAllByLabelText(/^(Home|About)$/)
     expect((labels[0] as HTMLInputElement).getAttribute('aria-label')).toBe('About')
     expect((labels[1] as HTMLInputElement).getAttribute('aria-label')).toBe('Home')
-    fireEvent.click(screen.getByRole('button', { name: 'Move Home up' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Move up: Home' }))
     await waitFor(() => expect(client.reorder).toHaveBeenCalledWith('m1', null, ['i1', 'i2']))
   })
 
@@ -228,7 +228,7 @@ describe('MenuEditor', () => {
     })
     renderEditor(client)
     await waitFor(() => expect(screen.getByLabelText('Home')).toBeTruthy())
-    fireEvent.click(screen.getByRole('button', { name: 'Move Home down' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Move down: Home' }))
     const alert = await screen.findByRole('alert')
     expect(alert.textContent).toMatch(/save failed/i)
     expect(alert.getAttribute('tabindex')).toBe('0')

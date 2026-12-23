@@ -7,7 +7,10 @@ import { drizzleAdapter } from 'better-auth/adapters/drizzle'
 import { APIError, createAuthMiddleware, isAPIError } from 'better-auth/api'
 import { jwt } from 'better-auth/plugins'
 import type { PostgresTransaction, TransactionalDatabase } from '@openprim/db'
-import { EngineMismatchError, RateLimitedError, type AuthEngine, type Principal, type RateLimitHook, type SignInResult } from './index.js'
+import {
+  EngineMismatchError, RateLimitedError,
+  type AuthEngine, type EndSessionsOptions, type Principal, type RateLimitHook, type SessionEnder, type SignInResult,
+} from './index.js'
 
 export const platformAccounts = pgTable('platform_accounts', {
   id: text('id').primaryKey(),
@@ -113,6 +116,11 @@ export type BetterAuthEngineConfig<S extends typeof betterAuthSchema = typeof be
    */
   rateLimit?: RateLimitHook
   /**
+   * Ends the tokens that the engine does not know, such as API keys, whenever it ends the sessions of a user: a password reset, a new
+   * password and `endSessions`. The sessions have ended by then.
+   */
+  endTokens?: (db: TransactionalDatabase<S> | PostgresTransaction<S>, userId: string) => Promise<void>
+  /**
    * How long a JWT from `/token` or the `set-auth-jwt` header works, in seconds. A service that only checks its signature
    * accepts it until then, also after a sign-out or a new password. Defaults to 900, which is 15 minutes.
    */
@@ -120,7 +128,7 @@ export type BetterAuthEngineConfig<S extends typeof betterAuthSchema = typeof be
 }
 
 export type BetterAuthRuntime = {
-  engine: AuthEngine
+  engine: AuthEngine & SessionEnder
   handler(request: Request): Promise<Response>
 }
 
@@ -170,6 +178,18 @@ export function createBetterAuthRuntimeWithContributions<S extends typeof better
   const sessionCookieName = `${secureCookiePrefix}${cookiePrefix}.session_token`
   const github = config.github
 
+  /** Ends what outlives the sessions of a user. */
+  async function endTokens(userId: string): Promise<void> {
+    await contribution?.revokeUserTokens(userId)
+    await config.endTokens?.(config.db, userId)
+  }
+
+  async function endSessions(userId: string, options?: EndSessionsOptions): Promise<void> {
+    // The sessions first, because a session can get new tokens.
+    await (await auth.$context).internalAdapter.deleteUserSessions(userId)
+    if (!options?.keepTokens) await endTokens(userId)
+  }
+
   const auth: RuntimeAuth = (contribution?.create ?? betterAuth)({
     database: drizzleAdapter(config.db, {
       provider: 'pg',
@@ -189,10 +209,7 @@ export function createBetterAuthRuntimeWithContributions<S extends typeof better
       requireEmailVerification: false,
       // Better Auth ends the sessions only after this hook, so an error in it would leave them open. They go first here.
       revokeSessionsOnPasswordReset: true,
-      onPasswordReset: async ({ user }: { user: { id: string } }) => {
-        await (await auth.$context).internalAdapter.deleteUserSessions(user.id)
-        await contribution?.revokeUserTokens(user.id)
-      },
+      onPasswordReset: ({ user }: { user: { id: string } }) => endSessions(user.id),
       ...(config.sendResetPassword
         ? {
             sendResetPassword: async ({ user, url, token }: {
@@ -246,7 +263,7 @@ export function createBetterAuthRuntimeWithContributions<S extends typeof better
       }),
       after: createAuthMiddleware(async (ctx) => {
         const userId = ctx.path === '/change-password' ? ctx.context.newSession?.user.id : undefined
-        if (userId) await contribution?.revokeUserTokens(userId)
+        if (userId) await endTokens(userId)
       }),
     },
     session: {
@@ -280,7 +297,9 @@ export function createBetterAuthRuntimeWithContributions<S extends typeof better
     }
   }
 
-  const engine: AuthEngine = {
+  const engine: AuthEngine & SessionEnder = {
+    endSessions,
+
     async signIn({ email, password }): Promise<SignInResult> {
       const res = await auth.api.signInEmail({
         body: { email, password },

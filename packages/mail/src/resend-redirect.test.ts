@@ -1,5 +1,6 @@
 // Resend sends go out through @openprim/util/outbound-fetch with redirect 'manual' (Workers refuse 'error'): a redirect
 // answer is a non-retryable MailProviderError and its Location is never requested with the API key.
+import { OutboundFetchError } from '@openprim/util/outbound-fetch'
 import { describe, expect, it, vi } from 'vitest'
 import { makeResendAdapter } from './resend.js'
 
@@ -12,6 +13,12 @@ describe('Resend redirect answers', () => {
       .rejects.toMatchObject({ name: 'MailProviderError', provider: 'resend', retryable: false, cause: { status } })
     expect(fetcher).toHaveBeenCalledTimes(1)
     expect(fetcher.mock.calls[0]![1]).toMatchObject({ redirect: 'manual', credentials: 'omit', cache: 'no-store' })
+  })
+
+  it('a request that can not be sent is not retryable', async () => {
+    const fetcher = vi.fn<typeof fetch>(async () => { throw new OutboundFetchError('invalid_request') })
+    await expect(makeResendAdapter({ apiKey: 'offline-adapter-fixture', fetchImpl: fetcher }).send(message))
+      .rejects.toMatchObject({ name: 'MailProviderError', message: 'resend request failed', retryable: false })
   })
 
   it('a transport failure stays a retryable "unavailable"', async () => {

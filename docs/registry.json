@@ -231,6 +231,18 @@
           "name": "paypal"
         },
         {
+          "name": "saved"
+        },
+        {
+          "name": "saved/paypal"
+        },
+        {
+          "name": "saved/stripe"
+        },
+        {
+          "name": "store-db"
+        },
+        {
           "name": "stripe"
         },
         {

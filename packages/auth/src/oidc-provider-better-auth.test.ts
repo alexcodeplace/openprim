@@ -6,9 +6,9 @@ import { createPgliteClient } from '@openprim/db/pglite'
 import { createOidcClient, type OidcAuthorizationTransaction } from './oidc-client.js'
 import {
   betterAuthOidcMigrations, betterAuthOidcSchema, createBetterAuthOidcRuntime, oauthAccessToken, oauthClient, oauthConsent, oauthRefreshToken,
+  pushSchema,
 } from './oidc-provider-better-auth.js'
-import { baSession, platformAccounts } from './engine-better-auth.js'
-import { betterAuthBaseTestMigrations } from './test-better-auth-migrations.js'
+import { baSession, platformAccounts, pushSchema as pushEngineSchema } from './engine-better-auth.js'
 
 const issuer = 'https://identity.example/oidc'
 const resource = 'https://identity.example/product-access'
@@ -18,10 +18,9 @@ const redirectUri = 'https://product.example/auth/callback'
 const plainClient = () => drizzle(new PGlite(), { schema: betterAuthOidcSchema }) as unknown as ReturnType<typeof createPgliteClient<typeof betterAuthOidcSchema>>
 
 async function setup(reuseInterval = 0, operatorEnabled = false, db = createPgliteClient({ schema: betterAuthOidcSchema })) {
-  // Twice, because hosts may run the statements again.
-  for (const migration of [...betterAuthBaseTestMigrations, ...betterAuthOidcMigrations, ...betterAuthOidcMigrations]) {
-    await db.execute(sql.raw(migration))
-  }
+  // Twice, because hosts may run it again.
+  await pushSchema(db)
+  await pushSchema(db)
   let operatorSubject: string | undefined
   const reset = { token: '' }
   const runtime = createBetterAuthOidcRuntime({
@@ -193,6 +192,19 @@ describe('maintained Better Auth OIDC composition', () => {
     await expect(client.refresh(tokens.refreshToken!)).rejects.toMatchObject({ code: 'oidc_authentication_failed', operation: 'refresh' })
   })
 
+  it('endSessions ends offline access too, unless you keep the tokens', async () => {
+    const fixture = await setup()
+    const { client, registered } = await fixture.register()
+    const { tokens } = await fixture.login(client)
+    const stored = await fixture.opaqueToken(registered.client_id)
+    await fixture.runtime.engine.endSessions(fixture.userId, { keepTokens: true })
+    expect(await fixture.runtime.engine.verifySession(fixture.session.accessToken)).toBeNull()
+    expect(await stored()).toMatchObject({ revoked: null })
+    await fixture.runtime.engine.endSessions(fixture.userId)
+    expect(await stored()).toBeUndefined()
+    await expect(client.refresh(tokens.refreshToken!)).rejects.toMatchObject({ code: 'oidc_authentication_failed', operation: 'refresh' })
+  })
+
   it('a password reset ends the sessions even if the tokens cannot be ended', async () => {
     const fixture = await setup()
     await fixture.post('/request-password-reset', { email: fixture.credentials.email })
@@ -231,11 +243,13 @@ describe('maintained Better Auth OIDC composition', () => {
     const db = createPgliteClient({ schema: betterAuthOidcSchema })
     const earlier = betterAuthOidcMigrations.filter((statement) => statement.startsWith('CREATE'))
       .map((statement) => statement.includes('"oauth_client_resource"') ? statement : statement.replaceAll(' ON DELETE CASCADE', ''))
-    for (const statement of [...betterAuthBaseTestMigrations, ...earlier]) await db.execute(sql.raw(statement))
+    await pushEngineSchema(db)
+    for (const statement of earlier) await db.execute(sql.raw(statement))
     const blocking = async () => (await db.execute(sql`SELECT count(*)::int AS n FROM pg_constraint
       WHERE contype = 'f' AND confdeltype = 'a' AND conrelid::regclass::text IN ('oauth_refresh_token', 'oauth_access_token', 'oauth_consent')`)).rows[0]?.n
     expect(await blocking()).toBe(7)
-    for (const statement of [...betterAuthOidcMigrations, ...betterAuthOidcMigrations]) await db.execute(sql.raw(statement))
+    await pushSchema(db)
+    await pushSchema(db)
     expect(await blocking()).toBe(0)
   })
 

@@ -60,6 +60,21 @@
       "import": "./dist/paypal/index.js",
       "default": "./dist/paypal/index.js"
     },
+    "./saved": {
+      "types": "./dist/saved.d.ts",
+      "import": "./dist/saved.js",
+      "default": "./dist/saved.js"
+    },
+    "./saved/paypal": {
+      "types": "./dist/paypal/saved.d.ts",
+      "import": "./dist/paypal/saved.js",
+      "default": "./dist/paypal/saved.js"
+    },
+    "./saved/stripe": {
+      "types": "./dist/stripe-saved.d.ts",
+      "import": "./dist/stripe-saved.js",
+      "default": "./dist/stripe-saved.js"
+    },
     "./stripe": {
       "types": "./dist/stripe.d.ts",
       "import": "./dist/stripe.js",
@@ -74,6 +89,11 @@
       "types": "./dist/payouts.d.ts",
       "import": "./dist/payouts.js",
       "default": "./dist/payouts.js"
+    },
+    "./store-db": {
+      "types": "./dist/store-db/index.d.ts",
+      "import": "./dist/store-db/index.js",
+      "default": "./dist/store-db/index.js"
     }
   },
   "files": [
@@ -109,13 +129,17 @@
     "@electric-sql/pglite": "catalog:",
     "@openprim/db": "workspace:*",
     "@openprim/ledger": "workspace:*",
+    "@tooling/pg-template": "workspace:^",
     "@tooling/tsdown-config": "workspace:*",
     "@tooling/vitest-config": "workspace:^",
     "drizzle-orm": "catalog:",
+    "embedded-postgres": "18.4.0-beta.17",
+    "pg": "^8.23.0",
     "stripe": "^22.5.0",
     "tsdown": "catalog:",
     "typescript": "catalog:",
     "@types/node": "22.20.1",
+    "@types/pg": "^8.23.1",
     "vitest": "catalog:"
   }
 }

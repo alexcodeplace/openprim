@@ -3,9 +3,10 @@ import { sql } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/pglite'
 import { describe, it, expect, vi } from 'vitest'
 import type { Querier } from './index.js'
-import { supportsPostgresTransactions, withAdvisoryLock } from './locking.js'
+import { isD1Client, supportsPostgresTransactions, withAdvisoryLock } from './locking.js'
 import { createNeonHttpClient } from './postgres/neon-http.js'
 import { createPgliteClient } from './postgres/pglite.js'
+import { createD1Client } from './sqlite/d1.js'
 import { isTransactionCapabilityError } from './transaction.js'
 
 describe('supportsPostgresTransactions', () => {
@@ -25,6 +26,20 @@ describe('supportsPostgresTransactions', () => {
     const db = createNeonHttpClient({ connectionString: 'postgresql://user:pass@db.example.test/app' })
     expect(typeof Reflect.get(db, 'transaction')).toBe('function')
     expect(supportsPostgresTransactions(db)).toBe(false)
+  })
+})
+
+describe('isD1Client', () => {
+  it('tells a D1 client from the PostgreSQL clients', async () => {
+    expect(isD1Client(createD1Client({}))).toBe(true)
+    expect(isD1Client(createNeonHttpClient({ connectionString: 'postgresql://user:pass@db.example.test/app' }))).toBe(false)
+    const db = createPgliteClient()
+    try {
+      expect(isD1Client(db)).toBe(false)
+      await db.transaction(async (tx) => expect(isD1Client(tx)).toBe(false))
+    } finally {
+      await db.$client.close()
+    }
   })
 })
 

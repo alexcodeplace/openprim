@@ -43,6 +43,7 @@ export const triadSchema = {
 }
 
 export type TriadSchema = typeof triadSchema
+export { pushSchema } from './rbac-triad/migrate.js'
 
 /** Production-sourced system role set (spec excludes ACCOUNTANT). */
 export const SYSTEM_ROLE_NAMES = [

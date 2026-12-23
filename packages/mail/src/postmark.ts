@@ -1,4 +1,5 @@
 import { ServerClient } from 'postmark'
+import { checkApiKey } from './api-key.js'
 import { refuseFiles } from './files.js'
 import type { AttachmentSupport, MailAdapter, MailMessage, MailResult, PlainMailMessage } from './index.js'
 import { toPostmarkError } from './postmark-error.js'
@@ -18,6 +19,7 @@ export function makePostmarkAdapter<M extends MailMessage = PlainMailMessage>({
 
   return {
     async send(msg: M): Promise<MailResult> {
+      checkApiKey(serverToken)
       const message = { ...toPostmarkMessage(msg), ...(attachments ?? refuseFiles)(msg, 'postmark') }
       try {
         // msg.idempotencyKey is intentionally NOT forwarded — Postmark has no

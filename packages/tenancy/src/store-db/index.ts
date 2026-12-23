@@ -18,13 +18,17 @@ export function dbTenants<S extends TenantSchema>(db: TransactionalDatabase<S>, 
   }
 
   return {
-    // The team and its owner are saved together, or not at all.
-    createTenant: ({ slug, name, ownerId, status = 'active' }) => db.transaction(async (tx) => {
-      const tenant = await first(tx.insert(tenants).values({ slug, name, ownerId, status }).onConflictDoNothing({ target: tenants.slug }).returning())
-      if (!tenant) throw new SlugTakenError('this slug is taken', slug)
-      await tx.insert(members).values({ tenantId: tenant.id, userId: ownerId, roleKey: ownerRole, status: 'active' })
-      return tenant
-    }),
+    async createTenant({ slug, name, ownerId, status = 'active' }) {
+      // The owner becomes a member with rights, so a visitor without a user ID must never be the same person.
+      if (!ownerId?.trim()) throw new TypeError('ownerId must not be empty')
+      // The team and its owner are saved together, or not at all.
+      return db.transaction(async (tx) => {
+        const tenant = await first(tx.insert(tenants).values({ slug, name, ownerId, status }).onConflictDoNothing({ target: tenants.slug }).returning())
+        if (!tenant) throw new SlugTakenError('this slug is taken', slug)
+        await tx.insert(members).values({ tenantId: tenant.id, userId: ownerId, roleKey: ownerRole, status: 'active' })
+        return tenant
+      })
+    },
     getTenant: (tenantId) => first(db.select().from(tenants).where(eq(tenants.id, tenantId))),
     getTenantBySlug: (slug) => first(db.select().from(tenants).where(eq(tenants.slug, slug))),
     async suspendTenant(tenantId) {

@@ -13,7 +13,7 @@ describe('Button', () => {
     const btn = screen.getByRole('button', { name: 'Go' })
     expect(btn.className).toContain('bg-[var(--openprim-accent-9)]')
     expect(btn.className).toContain('hover:bg-[var(--openprim-accent-10)]')
-    expect(btn.className).toContain('focus-visible:outline-[var(--openprim-focus-ring-color)]')
+    expect(btn.className).toContain('focus-visible:outline-[color:var(--openprim-focus-ring-color)]')
     expect(btn.className).toContain('rounded-lg')
     // no inline style escape hatch
     expect(btn.getAttribute('style')).toBeNull()

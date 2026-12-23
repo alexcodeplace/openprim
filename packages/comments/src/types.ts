@@ -1,3 +1,5 @@
+import type { SQL } from 'drizzle-orm'
+
 /** Polymorphic entity attach — opaque to the module. */
 export type CommentTarget = { type: string; id: string }
 
@@ -61,5 +63,10 @@ export type ListQuery = {
 
 export type Page<T> = { items: T[]; nextCursor: string | null }
 
-/** Tenancy readiness seam — no-op in public schema (content parity). */
-export type StoreOpts = { scope?: unknown }
+export type StoreOpts = {
+  /**
+   * Trusted SQL of the host over the comments table, for example for the comments of one tenant. Every read and change
+   * is limited to it. `post` applies it to the parent comment; check the target of a new comment yourself.
+   */
+  scope?: SQL
+}

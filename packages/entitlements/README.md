@@ -9,10 +9,11 @@ npm install @openprim/entitlements @openprim/db drizzle-orm @electric-sql/pglite
 ```
 
 ```ts
-import { createEntitlements, entitlementsSchema, entitlementTierGrants } from '@openprim/entitlements'
+import { createEntitlements, entitlementsSchema, entitlementTierGrants, pushSchema } from '@openprim/entitlements'
 import { createPgliteClient } from '@openprim/db/postgres/pglite'
 
 const db = createPgliteClient({ schema: entitlementsSchema })
+await pushSchema(db) // creates the tables, once
 const entitlements = createEntitlements({ db })
 
 // What the tier includes. You fill this table.
@@ -26,7 +27,7 @@ await entitlements.can('account-1', 'plugin:seats') // true until it expires or 
 await entitlements.quota('account-1', 'seats:max') // 10
 ```
 
-Create the tables from `entitlementsSchema` with your migration tool. The example runs on PGlite, a Postgres that lives inside your process. In production, use another client from `@openprim/db`.
+With Drizzle Kit, export the tables from your schema file instead of calling `pushSchema`. The example runs on PGlite, a Postgres that lives inside your process. In production, use another client from `@openprim/db`.
 
 Add each tier to `entitlement_tier_grants` before you call `setTier` with it. `quota` finds the capability from the part of the key before the colon, so `seats:max` belongs to `plugin:seats`. It returns 0 when the account has no active grant.
 

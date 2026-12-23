@@ -96,7 +96,7 @@ describe('TabsTriggerWithBadge', () => {
     )
     const tab = screen.getByRole('tab', { name: 'Orders' })
     expect(tab.className).toContain('data-[state=active]:bg-[var(--openprim-accent-9)]')
-    expect(tab.className).toContain('focus-visible:outline-[var(--openprim-focus-ring-color)]')
+    expect(tab.className).toContain('focus-visible:outline-[color:var(--openprim-focus-ring-color)]')
     await expect(axe(container)).resolves.toHaveNoViolations()
   })
 })

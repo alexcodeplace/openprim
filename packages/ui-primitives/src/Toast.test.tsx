@@ -1,3 +1,4 @@
+import { useRef } from 'react'
 import { describe, expect, it } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { axe } from 'vitest-axe'
@@ -78,6 +79,25 @@ describe('Toast', () => {
     await waitFor(() => expect(screen.queryByText('Saved')).toBeNull(), { timeout: 1500 })
   })
 
+  it('dismisses one toast by the ID that toast() returned, and leaves the others', async () => {
+    function OneOfTwo() {
+      const { toast, dismiss } = useToast()
+      const first = useRef<string>(undefined)
+      return (
+        <>
+          <button type="button" onClick={() => { first.current = toast({ title: 'Uploading' }); toast({ title: 'Saved' }) }}>Show both</button>
+          <button type="button" onClick={() => dismiss(first.current)}>Dismiss the first</button>
+        </>
+      )
+    }
+    render(<ToastProvider><OneOfTwo /></ToastProvider>)
+    fireEvent.click(screen.getByRole('button', { name: 'Show both' }))
+    await screen.findByText('Uploading')
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss the first' }))
+    await waitFor(() => expect(screen.queryByText('Uploading')).toBeNull(), { timeout: 1500 })
+    expect(screen.getByText('Saved')).toBeInTheDocument()
+  })
+
   it('migrates toast chrome to token-backed shadow/focus classes', async () => {
     const { container } = render(
       <ToastProvider>
@@ -89,7 +109,7 @@ describe('Toast', () => {
     expect(status).toHaveAttribute('aria-live', 'polite')
     expect(screen.getByText('Saved').closest('li')?.className).toContain('shadow-[var(--openprim-shadow-sm)]')
     expect(screen.getByRole('button', { name: 'Dismiss notification' }).className).toContain(
-      'focus-visible:outline-[var(--openprim-focus-ring-color)]',
+      'focus-visible:outline-[color:var(--openprim-focus-ring-color)]',
     )
     await expect(axe(container)).resolves.toHaveNoViolations()
   })

@@ -12,6 +12,7 @@ export type CheckoutPhase =
   | 'settle_timeout'
   | 'cart_changed'
   | 'paid'
+  | 'unfulfillable'
   | 'failed'
   | 'stale'
 
@@ -20,6 +21,10 @@ export type CheckoutState = {
   orderId: string | null
   clientSecret: string | null
   mintCartVersion: string | number | null
+  /** The buyer paid. The server says `charging` and sends the secret until the webhook comes, but the form must not come back. */
+  submitted: boolean
+  /** A payment was sent, and nobody knows yet how it went. Until somebody does, there is no second order. */
+  unclear: boolean
   stale: StaleSplit | null
   error: CheckoutWireError | PaymentConfirmError | null
 }
@@ -29,6 +34,8 @@ export const initialState: CheckoutState = {
   orderId: null,
   clientSecret: null,
   mintCartVersion: null,
+  submitted: false,
+  unclear: false,
   stale: null,
   error: null,
 }
@@ -36,20 +43,26 @@ export const initialState: CheckoutState = {
 export type CheckoutAction =
   | { type: 'SUBMIT_START'; cartVersion?: string | number }
   | { type: 'AWAIT_PAYMENT'; orderId: string; clientSecret: string }
-  | { type: 'SETTLING'; orderId: string }
+  | { type: 'SETTLING'; orderId: string; submitted?: boolean; unclear?: boolean }
   | { type: 'STALE'; stale: StaleSplit }
   | { type: 'CART_CHANGED' }
   | { type: 'CONFIRMING' }
+  /** The PSP says that nobody paid, so the form works again. */
+  | { type: 'NOT_PAID'; orderId: string }
   | { type: 'PAID' }
-  | { type: 'FAILED'; error: CheckoutWireError | PaymentConfirmError | null }
+  | { type: 'UNFULFILLABLE' }
+  /** With an `orderId` it comes from the form, and says nothing about another order or one that was paid. */
+  | { type: 'FAILED'; error: CheckoutWireError | PaymentConfirmError | null; orderId?: string; unclear?: boolean }
   | { type: 'SETTLE_TIMEOUT' }
   | { type: 'RESET' }
 
 const SETTLING_PREDECESSORS: ReadonlySet<CheckoutPhase> = new Set([
   'starting',
+  'awaiting_payment',
   'confirming',
   'idle',
   'settle_timeout',
+  'failed',
 ])
 
 /** Active attempt phases only — FAILED must not overwrite cart_changed / stale / paid / etc. */
@@ -72,6 +85,8 @@ export function checkoutReducer(state: CheckoutState, action: CheckoutAction): C
         orderId: null,
         clientSecret: null,
         mintCartVersion: action.cartVersion ?? null,
+        submitted: false,
+        unclear: false,
         error: null,
         stale: null,
       }
@@ -80,18 +95,31 @@ export function checkoutReducer(state: CheckoutState, action: CheckoutAction): C
       return { ...state, phase: 'awaiting_payment', orderId: action.orderId, clientSecret: action.clientSecret }
     case 'SETTLING':
       if (!SETTLING_PREDECESSORS.has(state.phase)) return state
-      return { ...state, phase: 'settling', orderId: action.orderId, clientSecret: null }
+      return {
+        ...state,
+        phase: 'settling',
+        orderId: action.orderId,
+        clientSecret: null,
+        submitted: action.submitted ?? state.submitted,
+        unclear: action.unclear ?? state.unclear,
+      }
     case 'STALE':
       return { ...state, phase: 'stale', stale: action.stale, clientSecret: null, orderId: null }
     case 'CART_CHANGED':
       return { ...initialState, phase: 'cart_changed' }
     case 'CONFIRMING':
-      return { ...state, phase: 'confirming', error: null }
+      return { ...state, phase: 'confirming', unclear: true, error: null }
+    case 'NOT_PAID':
+      if (state.phase !== 'confirming' || state.orderId !== action.orderId) return state
+      return { ...state, phase: 'awaiting_payment', unclear: false }
     case 'PAID':
-      return { ...state, phase: 'paid', clientSecret: null }
+      return { ...state, phase: 'paid', clientSecret: null, submitted: false, unclear: false }
+    case 'UNFULFILLABLE':
+      return { ...state, phase: 'unfulfillable', clientSecret: null, submitted: false, unclear: false }
     case 'FAILED':
       if (!FAILED_PREDECESSORS.has(state.phase)) return state
-      return { ...state, phase: 'failed', error: action.error }
+      if (action.orderId && (state.submitted || state.orderId !== action.orderId)) return state
+      return { ...state, phase: 'failed', error: action.error, submitted: false, unclear: action.unclear ?? false }
     case 'SETTLE_TIMEOUT':
       return { ...state, phase: 'settle_timeout' }
     case 'RESET':
@@ -110,7 +138,13 @@ export type CheckoutContextValue = {
   dispatch: React.Dispatch<CheckoutAction>
   /** Imperative submit owned by the provider's stable callback (idempotency + start + branch). */
   submit: (input: Omit<CheckoutStartInput, 'idempotencyKey'>) => Promise<void>
+  /** Forgets the order and starts over. Does nothing while a payment is on its way or unclear: a second order could be paid, too. */
   reset: () => void
+  /**
+   * `reset` for an order whose payment is on its way. Only for a payment that you know has failed, for example a bank debit that
+   * your server didn't mark: otherwise the buyer can pay twice.
+   */
+  resetFailedPayment: () => void
   /** Reset-free re-poll from settle_timeout when a persisted orderId exists (§6). */
   retry: () => void
 }

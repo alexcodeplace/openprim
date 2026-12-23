@@ -4,7 +4,7 @@ import { cn } from './cva'
 import { useFieldControl } from './Field'
 
 const inputVariants = cva(
-  'w-full rounded-md border border-border bg-surface text-fg focus-visible:outline-[var(--openprim-focus-ring-width)] focus-visible:outline-[var(--openprim-focus-ring-color)] focus-visible:outline-offset-[var(--openprim-focus-ring-offset)] disabled:cursor-not-allowed disabled:opacity-[var(--openprim-opacity-disabled)] read-only:bg-[var(--openprim-neutral-2)]',
+  'w-full rounded-md border border-border bg-surface text-fg focus-visible:outline-[length:var(--openprim-focus-ring-width)] focus-visible:outline-[color:var(--openprim-focus-ring-color)] focus-visible:outline-offset-[var(--openprim-focus-ring-offset)] disabled:cursor-not-allowed disabled:opacity-[var(--openprim-opacity-disabled)] read-only:bg-[var(--openprim-neutral-2)]',
   {
     variants: {
       size: {

@@ -21,6 +21,9 @@ also take a client of `@openprim/db`, because they need its transactions:
 | `@openprim/auth/engine-better-auth` | `npm install drizzle-orm @openprim/db better-auth` |
 | `@openprim/auth/oidc-provider-better-auth` | `npm install drizzle-orm @openprim/db better-auth@1.7.4 @better-auth/oauth-provider@1.7.4 @better-auth/core@1.7.4` |
 
+`pushSchema(db)` from each of these entries creates its tables, once. With Drizzle Kit, export the tables from your schema file
+instead. The exception is `/email-ownership`: run the SQL from `emailOwnershipCreationSql()`, on Postgres or D1.
+
 ## Custom engine database
 
 `rotateRefreshToken` requires an interactive PostgreSQL transaction. Pass a transactional
@@ -57,10 +60,45 @@ deleteCookie(name, { secure: true, path: '/' })
 The name starts with `__Host-`, which needs `Path=/` and no `Domain`. Each login has a name of its own, so two tabs do not
 disturb each other.
 
-## What a password reset ends
+## Sign a user out everywhere
 
-With Better Auth, resetting or changing a password ends every session of the user. The browser that changed the password gets a new
-session. With the OIDC provider, it also ends every refresh token and every opaque access token of connected clients.
+`endSessions(userId)` ends all sessions and tokens of a user, on all devices. Both engines have it, and it also runs when the password
+is reset or changed:
+
+```ts
+await engine.endSessions(userId)                       // an account that somebody else may have used
+await engine.endSessions(userId, { keepTokens: true }) // a button "sign out everywhere"
+```
+
+| Ends | Custom engine | Better Auth |
+| --- | --- | --- |
+| Sessions on all devices | Yes | Yes |
+| Tokens that work without a session | Service tokens | Refresh tokens and opaque access tokens of connected clients, with the OIDC provider |
+| Tokens that the engine does not know | With `endTokens` | With `endTokens` |
+| Also runs in | `setPassword`, `disableUser` | A password reset and a new password through `handler` |
+
+`keepTokens` leaves the tokens of the last two kinds alone. `setPassword(userId, password, { keepTokens: true })` takes it too, for
+somebody who only changes the password as a routine. Don't use it for a reset: whoever was in the account may have made a token.
+
+If you use `/oauth-provider` or `/api-keys`, end their tokens in `endTokens`:
+
+```ts
+import { revokeApiKeysForOwner } from '@openprim/auth/api-keys'
+import { revokeTokensForSubject } from '@openprim/auth/oauth-provider'
+
+const engine = createCustomEngine({
+  db, jwtSecrets, pepper,
+  endTokens: async (db, userId) => {
+    await revokeTokensForSubject(db, userId) // the subjectId that you gave to authorize()
+    await revokeApiKeysForOwner(db, userId)
+  },
+})
+```
+
+The custom engine calls it in the same transaction, so everything ends or nothing does. With Better Auth and on D1, the sessions have
+ended before it. If it throws there, call `endSessions` again.
+
+With Better Auth, the browser that changed the password gets a new session.
 
 Signed tokens can be checked without asking you, and then they work until they expire:
 
@@ -120,9 +158,8 @@ not find out.
 
 ## API keys
 
-`revokeApiKey(db, { id, owner })` ends one key, `revokeApiKeysForOwner(db, owner)` all of an account. The custom engine does
-not know which keys belong to a user, so call the second one next to `disableUser`, or pass `isOwnerActive` to
-`verifyApiKey`.
+`revokeApiKey(db, { id, owner })` ends one key, `revokeApiKeysForOwner(db, owner)` all of an account. The engines do not know which
+keys belong to a user, so call the second one in `endTokens`, or pass `isOwnerActive` to `verifyApiKey`.
 
 ## Indexes for sessions
 
@@ -154,7 +191,8 @@ matches the one that was verified.
 
 After rate limiting and before looking up the account, the first sign-in creates a
 sentinel using `hash` and a random password. Concurrent attempts share initialization
-and the next attempt retries a failed initialization. Unknown, disabled and passwordless
+and the next attempt retries a failed initialization. The hash is kept with your `passwordHasher` object, so make that once,
+outside the request. Then an engine for every request, as on Workers, costs no extra hash. Unknown, disabled and passwordless
 accounts run the verifier against the sentinel and return `bad_credentials`. A wrong
 password or a rejected verifier also returns `bad_credentials`.
 Hashing failures surface as `PasswordHasherError` with code `AUTH_PASSWORD_HASH_FAILED`.
@@ -186,6 +224,27 @@ Use `isPasswordHasherError` to recognize that error across package instances.
    password-reset flow. Remove `pepper` once the count reaches zero. The engine then
    runs just the port verifier. Deployments using only port-managed hashes can start
    with `passwordHasher` alone.
+
+## Manage users
+
+The custom engine has what a page for administrators needs. Check first that the visitor is one:
+
+```ts
+await engine.getUser({ email: 'ann@example.com' })                  // one user, or null
+await engine.listUsers({ role: 'admin', status: 'active' })         // { users, total }
+
+const { userId } = await engine.createUser({ email, roles: ['editor'] }) // an invite: no password yet
+await engine.startSession(userId)                                        // signed in without a password
+
+await engine.setUserRoles(userId, ['editor'], { keepOne: 'admin' })
+await engine.disableUser(userId, { keepOne: 'admin' })
+```
+
+- `createUser` throws `EmailTakenError` for an address that is taken. Whoever has no password can't sign in with one until
+  `setPassword`.
+- `startSession` asks no questions, so call it only after you know who it is, for example after a link by email.
+- With `keepOne`, the last active user with that role keeps it: the call throws `LastOfRoleError`. This also holds when two
+  administrators remove each other at the same moment.
 
 ## Re-enable an existing user
 

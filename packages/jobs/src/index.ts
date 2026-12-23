@@ -137,7 +137,8 @@ export function createJobRegistry<E>(): JobRegistry<E> {
 
       const store = opts?.idempotency?.store
       const given = opts?.idempotency?.key
-      const key = typeof given === 'function' ? given({ type: msg.type, payload: validated.value }, undefined) : given
+      // Awaited, because plain JavaScript can pass an async function, and its promise would be the same key for every job.
+      const key = typeof given === 'function' ? await given({ type: msg.type, payload: validated.value }, undefined) : given
       if (store && key && (await store.seen(key))) {
         console.info(`skipped a job of type ${msg.type}${id}: it has already run`)
         return
