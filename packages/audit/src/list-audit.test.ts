@@ -1,8 +1,8 @@
-import { describe, expect, it } from 'vitest'
+import { expect, it } from 'vitest'
 import { listAudit } from './list-audit.js'
-import { createTestDb, seedAudit } from './test-fixture.js'
+import { onBothDatabases, seedAudit } from './test-fixture.js'
 
-describe('listAudit', () => {
+onBothDatabases('listAudit', (createTestDb) => {
   async function seedFixture() {
     const db = await createTestDb()
 
@@ -138,7 +138,7 @@ describe('listAudit', () => {
     expect(result.items.map((row) => row.action)).toEqual(['user.login', 'deal.create'])
   })
 
-  it('q ILIKE filter matches action, entityType, or actorLabel substring', async () => {
+  it('q finds a part of the action, entityType or actorLabel', async () => {
     const { db } = await seedFixture()
 
     const byAction = await listAudit(db, { tenant: 'tenant-1', q: 'archive' })
@@ -150,6 +150,10 @@ describe('listAudit', () => {
 
     const byLabel = await listAudit(db, { tenant: 'tenant-1', q: 'Beta' })
     expect(byLabel.items.every((row) => row.actorLabel?.includes('Beta'))).toBe(true)
+
+    const count = async (q: string) => (await listAudit(db, { tenant: 'tenant-1', q })).items.length
+    expect([await count('ALPHA'), await count(''), await count('%'), await count('deal_update')]).toEqual([2, 4, 0, 0])
+    expect(await count('a text that is longer than the fifty bytes of a D1 pattern')).toBe(0)
   })
 
   it('empty result returns items:[] and nextCursor:null', async () => {

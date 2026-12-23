@@ -1,6 +1,6 @@
 import { Miniflare } from 'miniflare'
 
-export async function startD1(statements) {
+export async function startD1(statements = []) {
   const worker = new Miniflare({
     cf: false,
     modules: true,
@@ -9,7 +9,7 @@ export async function startD1(statements) {
   })
   try {
     const binding = await worker.getD1Database('DB')
-    await binding.batch(statements.map((statement) => binding.prepare(statement)))
+    if (statements.length > 0) await binding.batch(statements.map((statement) => binding.prepare(statement)))
     return { binding, stop: () => worker.dispose() }
   } catch (error) {
     await worker.dispose()
