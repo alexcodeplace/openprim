@@ -1,12 +1,12 @@
 import { afterEach, describe, expect, expectTypeOf, it, vi } from 'vitest'
 import { postmarkAttachments } from '../attachments.js'
-import type { MailMessage, MailMessageWithAttachments } from '../index.js'
+import type { MailMessageWithAttachments } from '../index.js'
 import { makePostmarkBatch } from './postmark.js'
 import { makeResendBatch, type MailBatchResult } from './resend.js'
 
 afterEach(() => { vi.unstubAllGlobals() })
 
-const message = (n: number): MailMessage => ({ from: 'from@example.com', to: `to${n}@example.com`, subject: `Subject ${n}`, text: `Text ${n}` })
+const message = (n: number) => ({ from: 'from@example.com', to: `to${n}@example.com`, subject: `Subject ${n}`, text: `Text ${n}` })
 const messages = (count: number) => Array.from({ length: count }, (_, n) => message(n))
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
 type Call = { url: string; headers: Headers; body: Record<string, unknown>[] }
