@@ -19,12 +19,15 @@ import { PaypalClient } from './client.js'
 import { captureApprovedOrder, readCapturedOrder, type PaypalCaptureReading, type PaypalCaptureRequest, type PaypalCaptureResult } from './order-capture.js'
 import {
   extractApproveUrl,
+  extractCaptureId,
   extractSettledCapture,
   normalizeMinorUnits,
   parsePositivePaypalMoney,
+  PaypalApiError,
   type PaypalChargeRequest,
   type PaypalCreds,
   PaypalPayloadError,
+  type PaypalRefund,
 } from './types.js'
 import { parsePaypalWebhook } from './webhook.js'
 
@@ -148,7 +151,7 @@ export class PaypalProvider implements PaymentProvider, SubscriptionProvider, Pa
   }
 
   async refund(req: RefundRequest): Promise<RefundResult> {
-    const refund = await this.client.refundCapture(req)
+    const refund = await this.client.refundCapture(req).catch((error: unknown) => this.refusedRefund(req, error))
     const refused = refund.status === 'DENIED' || refund.status === 'FAILED' || refund.status === 'CANCELLED'
     // An unknown status may still move money.
     if (!refund.status || (refund.status !== 'COMPLETED' && !refused)) {
@@ -177,6 +180,17 @@ export class PaypalProvider implements PaymentProvider, SubscriptionProvider, Pa
       amount,
       currency,
     }
+  }
+
+  /** PayPal answers 422 when it did nothing. Unless an earlier request made the refund, this one is over. */
+  private async refusedRefund(req: RefundRequest, error: unknown): Promise<PaypalRefund> {
+    if (!(error instanceof PaypalApiError) || error.status !== 422) throw error
+    const captureId = extractCaptureId(req)
+    const made = await this.client.listRefunds(captureId, req.refundKey).catch(() => null)
+    if (!made) throw error
+    if (made[0]) return made[0]
+    const issue = (error.body as { details?: Array<{ issue?: unknown }> } | null)?.details?.[0]?.issue
+    throw new RefundFailedError({ chargeKey: req.chargeKey, providerRef: captureId, status: String(issue ?? error.status) })
   }
 
   /** Looks up the refund made under `refundKey`. It only reads, and finds refunds sent by version 0.2.0 or later. */
@@ -271,8 +285,10 @@ export class PaypalProvider implements PaymentProvider, SubscriptionProvider, Pa
   }
 }
 
-export { paypalOrderId } from './webhook.js'
-export type { PaypalCaptureReading, PaypalCaptureRequest, PaypalCaptureResult } from './order-capture.js'
+export { refundReference as paypalRefundReference } from './client.js'
+export { paypalEventRefund } from './order-capture.js'
+export { paypalCaptureId, paypalOrderId } from './webhook.js'
+export type { PaypalCaptureReading, PaypalCaptureRequest, PaypalCaptureResult, PaypalListedRefund } from './order-capture.js'
 export type {
   PaypalCapture,
   PaypalCaptureRecord,
