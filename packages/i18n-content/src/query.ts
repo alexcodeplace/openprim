@@ -1,5 +1,5 @@
-import { and, eq, inArray, ne, sql, type SQLWrapper } from 'drizzle-orm'
-import { on, type I18nContentDb } from './db.js'
+import { and, eq, inArray, ne } from 'drizzle-orm'
+import { on, oneOf, type I18nContentDb } from './db.js'
 import { getDefaultLocale } from './languages.js'
 import type { GetTranslationsArgs, GetTranslationsForArgs } from './model.js'
 import { translationValue } from './schema.js'
@@ -18,11 +18,6 @@ function validateReadArgs(entityType: string, fields?: readonly string[]): void 
       assertFieldKey(field)
     }
   }
-}
-
-/** One bound value for any number of names, because D1 takes a hundred per statement. */
-function oneOf(column: SQLWrapper, names: readonly string[]) {
-  return sql`${column} IN (SELECT key FROM json_each(${JSON.stringify(Object.fromEntries(names.map((name) => [name, 0])))}))`
 }
 
 function buildReadConditions(
