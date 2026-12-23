@@ -1,7 +1,8 @@
 import { AwsV4Signer } from 'aws4fetch'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { detectMimeFromMagicBytes } from './magic-bytes'
 import { InvalidPresignKeyError, presignR2Put } from './presign-s3compat' // gitleaks:allow
+import { createR2Storage, type R2StorageBucket } from './storage-r2'
 
 const CREDS = {
   endpoint: 'https://uploads.example.com',
@@ -22,6 +23,8 @@ async function bucketAccepts(signedUrl: string, arrived: Record<string, string>)
   return again.url.searchParams.get('X-Amz-Signature') === given
 }
 
+afterEach(() => { vi.unstubAllGlobals() })
+
 describe('@openprim/uploads/presign-s3compat', () => {
   it('signs the size, so the bucket refuses a body of another size', async () => {
     const { url, headers } = await presignR2Put(CREDS, 'users/u1/avatar.png', 'image/png', 900, { contentLength: 1024 })
@@ -33,6 +36,31 @@ describe('@openprim/uploads/presign-s3compat', () => {
     }
     await expect(bucketAccepts(url, headers)).resolves.toBe(false)
     await expect(bucketAccepts(url, { 'content-type': 'text/html', 'content-length': '1024' })).resolves.toBe(false)
+  })
+
+  it('signs the size also where a Request loses it', async () => {
+    vi.stubGlobal('Request', class extends Request {
+      constructor(input: RequestInfo | URL, init?: RequestInit) {
+        const headers = new Headers(init?.headers)
+        headers.delete('content-length')
+        super(input, { ...init, headers })
+      }
+    })
+    const { url } = await presignR2Put(CREDS, 'a.png', 'image/png', 60, { contentLength: 9 })
+    await expect(bucketAccepts(url, { 'content-type': 'image/png', 'content-length': '9' })).resolves.toBe(true)
+    await expect(bucketAccepts(url, { 'content-type': 'image/png', 'content-length': '10' })).resolves.toBe(false)
+  })
+
+  it.each(['content-length', 'if-none-match', 'content-type'])('makes no URL where %s can not be signed', async (header) => {
+    vi.stubGlobal('Headers', class extends Headers {
+      constructor(init?: HeadersInit) { super(init); this.delete(header) }
+    })
+    const options = { contentLength: 9, createOnly: true }
+    await expect(presignR2Put(CREDS, 'a.png', 'image/png', 60, options)).rejects.toMatchObject({ name: 'PresignHeaderError', header })
+    const storage = createR2Storage({ bucket: {} as R2StorageBucket, presign: CREDS })
+    await expect(storage.presignPut('a.png', { expiresIn: 60, contentType: 'image/png', ...options })).rejects.toMatchObject({ name: 'PresignHeaderError', header })
+    // Without the promise there is nothing to miss.
+    if (header !== 'content-type') await expect(presignR2Put(CREDS, 'a.png', 'image/png', 60)).resolves.toMatchObject({ method: 'PUT' })
   })
 
   it('signs that the key has to be empty, so the client can not leave the condition out', async () => {

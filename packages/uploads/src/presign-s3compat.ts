@@ -31,6 +31,15 @@ export class InvalidPresignKeyError extends Error {
   }
 }
 
+/** The runtime did not let a header be signed that the URL has to hold on to. No URL was made. */
+export class PresignHeaderError extends Error {
+  readonly name = 'PresignHeaderError'
+
+  constructor(readonly header: string) {
+    super(`The upload URL can not be bound to ${header}, because this runtime left it out of the signature`)
+  }
+}
+
 function assertExactKey(key: string): void {
   if (!key || key.includes('*') || key.includes('?') || key.endsWith('/')) {
     throw new InvalidPresignKeyError(key)
@@ -85,17 +94,15 @@ export async function presignR2Put(
   })
 
   const objectUrl = `${joinEndpoint(creds.endpoint, key)}?X-Amz-Expires=${expiresIn}`
-  const signed = await client.sign(
-    new Request(objectUrl, {
-      method: 'PUT',
-      headers: {
-        'Content-Type': contentType,
-        ...(contentLength === undefined ? {} : { 'Content-Length': String(contentLength) }),
-        ...(createOnly ? { 'If-None-Match': '*' } : {}),
-      },
-    }),
-    { aws: { signQuery: true, allHeaders: true } },
-  )
+  const bound: Record<string, string> = {
+    'content-type': contentType,
+    ...(contentLength === undefined ? {} : { 'content-length': String(contentLength) }),
+    ...(createOnly ? { 'if-none-match': '*' } : {}),
+  }
+  // Not as a Request: some runtimes drop content-length from one, and then it would not be signed.
+  const signed = await client.sign(objectUrl, { method: 'PUT', headers: bound, aws: { signQuery: true, allHeaders: true } })
+  const names = new URL(signed.url).searchParams.get('X-Amz-SignedHeaders')?.split(';') ?? []
+  for (const header of Object.keys(bound)) if (!names.includes(header)) throw new PresignHeaderError(header)
 
   const headers: Record<string, string> = {}
   signed.headers.forEach((value, name) => {
