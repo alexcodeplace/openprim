@@ -54,6 +54,18 @@ describe('the requests', () => {
     expect(calls[1]!.headers.get('authorization')).toBe('Bearer key')
   })
 
+  it('Brevo, with a key of the app: it cancels the email too, and a second try is no failure', async () => {
+    const { fetchImpl, calls } = provider(...accepted.brevo, () => json({ code: 'duplicate_request', message: 'words' }, 400), () => new Response(null, { status: 204 }))
+    const later = makeBrevoScheduler({ apiKey: 'key', fetchImpl })
+    const reminder = { ...message, headers: { 'X-Order': '7' }, tags: { kind: 'reminder' }, idempotencyKey: 'reminder-7' }
+    const first = await later.schedule(reminder, at)
+    expect(first).toEqual({ id: '<brevo-1@example.com>', provider: 'brevo', cancelId: expect.stringMatching(UUID) })
+    expect(calls[0]!.body).toMatchObject({ batchId: first.cancelId, headers: { 'X-Order': '7', idempotencyKey: first.cancelId }, tags: ['kind:reminder'] })
+    expect(await later.schedule(reminder, at)).toEqual({ id: first.cancelId, provider: 'brevo', cancelId: first.cancelId, duplicate: true })
+    await later.cancel(first.cancelId)
+    expect(calls[2]!.url).toBe('https://api.brevo.com/v3/smtp/email/' + first.cancelId)
+  })
+
   it('Brevo, which cancels by an ID that we choose, so its answer does not have to have one', async () => {
     const { fetchImpl, calls } = provider(() => json({}, 202), () => new Response(null, { status: 204 }))
     const later = makeBrevoScheduler({ apiKey: 'key', fetchImpl })
@@ -118,8 +130,8 @@ describe.each(providers)('%s refuses before anything is sent', (name) => {
 
   it('a message that is not right, without repeating the address', async () => {
     const error = await refused({ ...message, to: 'private address' }, at)
-    expect(error).toMatchObject({ name: 'MailValidationError', field: 'to', message: 'invalid to' })
-    expect(await refused({ ...message, to: undefined }, at)).toMatchObject({ field: 'to' })
+    expect(error).toMatchObject({ name: 'MailValidationError', field: 'to', message: 'invalid address in to' })
+    expect(await refused({ ...message, to: undefined }, at)).toMatchObject({ field: 'to', message: 'to is required' })
     expect(await refused({ ...message, to: [] }, at)).toMatchObject({ field: 'to' })
     expect(await refused({ ...message, attachments: [{ ...file, filename: 'a/b' }] }, at)).toMatchObject({ field: 'attachments[0].filename' })
   })
@@ -156,19 +168,32 @@ describe.each(providers)('when %s says no', (name) => {
   const quoted = () => json({ message: 'private to@example.com secret-key', errors: [{ message: 'private to@example.com secret-key' }] }, 422)
   const failure = async (run: Promise<unknown>) => {
     const error = await run.then(() => undefined, (reason: unknown) => reason) as Error & { cause?: unknown }
-    expect(JSON.stringify([error.message, error])).not.toMatch(/private|@|secret/)
+    expect(error.message).not.toMatch(/private|@|secret/)
     return error
   }
 
-  it('to an email, the error has the status and none of its words', async () => {
+  it('to an email, its words are in the cause and not in the message', async () => {
     const answers = name === 'sendgrid' ? [accepted.sendgrid[0]!, quoted] : [quoted]
     const { fetchImpl } = provider(...answers)
-    expect(await failure(schedulers(name, fetchImpl).schedule(message, at))).toMatchObject({ name: 'MailProviderError', provider: name, retryable: false, cause: { status: 422 } })
+    const error = await failure(schedulers(name, fetchImpl).schedule(message, at))
+    expect(error).toMatchObject({ name: 'MailProviderError', provider: name, retryable: false, cause: { status: 422 } })
+    // The adapter for Resend never reads them, and it is what schedules there.
+    if (name !== 'resend') expect(JSON.stringify(error.cause)).toContain('private')
   })
 
   it('to cancelling, the app hears it, because the email still goes out', async () => {
     const { fetchImpl } = provider(quoted)
-    expect(await failure(schedulers(name, fetchImpl).cancel('abc-1'))).toMatchObject({ name: 'MailProviderError', provider: name, retryable: false, cause: { status: 422 } })
+    const error = await failure(schedulers(name, fetchImpl).cancel('abc-1'))
+    expect(error).toMatchObject({ name: 'MailProviderError', provider: name, message: `${name} request failed (422)`, retryable: false, cause: { status: 422 } })
+    expect(JSON.stringify(error.cause)).toContain('private')
+  })
+
+  it('because of too many requests, the error says when to try again', async () => {
+    const waits = { resend: { 'retry-after': '30' }, brevo: { 'x-sib-ratelimit-reset': '30' }, sendgrid: { 'x-ratelimit-reset': String(NOW / 1000 + 30) } }
+    const busy = () => json({ message: 'slow down' }, 429, waits[name])
+    const { fetchImpl } = provider(busy, busy)
+    expect(await failure(schedulers(name, fetchImpl).schedule(message, at))).toMatchObject({ retryable: true, retryAfterMs: 30_000 })
+    expect(await failure(schedulers(name, fetchImpl).cancel('abc-1'))).toMatchObject({ retryable: true, retryAfterMs: 30_000 })
   })
 
   it('by not answering, trying again makes sense', async () => {

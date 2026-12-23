@@ -8,7 +8,7 @@ afterEach(() => { vi.unstubAllGlobals() })
 
 const message = (n: number) => ({ from: 'from@example.com', to: `to${n}@example.com`, subject: `Subject ${n}`, text: `Text ${n}` })
 const messages = (count: number) => Array.from({ length: count }, (_, n) => message(n))
-const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
+const json = (body: unknown, status = 200, headers = {}) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', ...headers } })
 type Call = { url: string; headers: Headers; body: Record<string, unknown>[] }
 /** A provider that answers each request with what `answer` makes of it. */
 function provider(answer: (call: Call, number: number) => Response) {
@@ -20,6 +20,7 @@ function provider(answer: (call: Call, number: number) => Response) {
   })
   return { fetchImpl, calls }
 }
+const errorTexts = (results: MailBatchResult[]) => results.map((result) => (result.ok ? '' : result.error.message)).join()
 const ids = (results: MailBatchResult[]) => results.map((result) => (result.ok ? result.id : result.error.name))
 
 describe('Resend', () => {
@@ -34,8 +35,7 @@ describe('Resend', () => {
     const batch = makeResendBatch({ apiKey: 'key', fetchImpl })
     const results = await batch.send([message(0), { ...message(1), text: 'refuse' }, { ...message(2), replyTo: 'reply@example.com', tags: { kind: 'digest' } }], { idempotencyKey: 'digest-1' })
     expect(ids(results)).toEqual(['Subject-0', 'MailProviderError', 'Subject-2'])
-    expect(results[1]).toMatchObject({ ok: false, error: { provider: 'resend', retryable: false, message: 'resend refused this email' } })
-    expect(JSON.stringify(results)).not.toMatch(/private|@/)
+    expect(results[1]).toMatchObject({ ok: false, error: { provider: 'resend', retryable: false, message: 'resend refused this email', cause: { message: 'private to@example.com' } } })
     expect(calls).toHaveLength(1)
     expect(calls[0]!.url).toBe('https://api.resend.com/emails/batch')
     expect(Object.fromEntries(['authorization', 'idempotency-key', 'x-batch-validation'].map((name) => [name, calls[0]!.headers.get(name)])))
@@ -60,6 +60,18 @@ describe('Resend', () => {
     expect(calls[4]!.body).toEqual(calls[1]!.body)
   })
 
+  it('stops when Resend has had too many requests, and says which emails to send again and when', async () => {
+    const { fetchImpl, calls } = provider((call, number) => (number === 2 ? json({ name: 'rate_limit_exceeded' }, 429, { 'retry-after': '2' }) : resend(call)))
+    const batch = makeResendBatch({ apiKey: 'key', fetchImpl })
+    const results = await batch.send(messages(350), { idempotencyKey: 'digest-1' })
+    expect(calls).toHaveLength(2)
+    expect(results.map(({ ok }) => ok)).toEqual([...Array(100).fill(true), ...Array(250).fill(false)])
+    for (const place of [100, 200, 349]) expect(results[place]).toMatchObject({ error: { retryable: true, retryAfterMs: 2000 } })
+    const again = await batch.send(messages(350), { idempotencyKey: 'digest-1' })
+    expect(again.every(({ ok }) => ok)).toBe(true)
+    expect(calls.slice(2).map(({ headers }) => headers.get('idempotency-key'))).toEqual(['digest-1', 'digest-1/2', 'digest-1/3', 'digest-1/4'])
+  })
+
   it('keeps back what is not right and sends the rest, each answer at the place of its message', async () => {
     const { fetchImpl, calls } = provider(resend)
     const file = { filename: 'a.pdf', content: new Uint8Array(1) }
@@ -69,7 +81,7 @@ describe('Resend', () => {
     expect(ids(results)).toEqual(['MailValidationError', 'Subject-1', 'MailValidationError', 'MailValidationError', 'MailValidationError', 'Subject-5'])
     expect(results.map((result) => (result.ok ? '' : (result.error as { field?: string }).field)))
       .toEqual(['messages[0].to', '', 'messages[2].idempotencyKey', 'messages[3].attachments', 'messages[4]', ''])
-    expect(JSON.stringify(results)).not.toContain('private')
+    expect(results[0]).toMatchObject({ error: { message: 'messages[0]: invalid address in to' } })
     expect(calls.map(({ body }) => body.length)).toEqual([2])
   })
 
@@ -82,8 +94,8 @@ describe('Resend', () => {
     const { fetchImpl } = provider(() => json({ message: 'private to@example.com' }, 422))
     const results = await makeResendBatch({ apiKey: 'key', fetchImpl }).send(messages(3))
     expect(results).toHaveLength(3)
-    for (const result of results) expect(result).toMatchObject({ ok: false, error: { name: 'MailProviderError', retryable: false, cause: { status: 422 } } })
-    expect(JSON.stringify(results)).not.toContain('private')
+    for (const result of results) expect(result).toMatchObject({ ok: false, error: { name: 'MailProviderError', retryable: false, cause: { status: 422, message: 'private to@example.com' } } })
+    expect(errorTexts(results)).not.toMatch(/private|@/)
   })
 
   it.each([
@@ -132,8 +144,7 @@ describe('Postmark, through its own SDK', () => {
     const calls = stubbed(postmark)
     const results = await makePostmarkBatch({ serverToken: 'token' }).send([message(0), { ...message(1), text: 'refuse' }, message(2)])
     expect(ids(results)).toEqual(['Subject-0', 'MailProviderError', 'Subject-2'])
-    expect(results[1]).toMatchObject({ error: { provider: 'postmark', retryable: false, message: 'postmark refused this email', cause: { code: 406 } } })
-    expect(JSON.stringify(results)).not.toMatch(/private|@/)
+    expect(results[1]).toMatchObject({ error: { provider: 'postmark', retryable: false, message: 'postmark refused this email', cause: { code: 406, message: 'Found inactive addresses: private@example.com' } } })
     expect(calls).toHaveLength(1)
     expect(calls[0]!.url).toBe('https://api.postmarkapp.com/email/batch')
     expect(calls[0]!.headers.get('x-postmark-server-token')).toBe('token')
@@ -160,15 +171,22 @@ describe('Postmark, through its own SDK', () => {
   it.each([[401, false], [429, true], [500, true]])('a %s for the whole request reaches every message', async (status, retryable) => {
     stubbed(() => json({ ErrorCode: 10, Message: 'private@example.com' }, status))
     const results = await makePostmarkBatch({ serverToken: 'token' }).send(messages(2))
-    for (const result of results) expect(result).toMatchObject({ ok: false, error: { message: 'postmark request failed', retryable, cause: { status } } })
-    expect(JSON.stringify(results)).not.toContain('private')
+    for (const result of results) expect(result).toMatchObject({ ok: false, error: { message: `postmark request failed (${status})`, retryable, cause: { statusCode: status } } })
   })
 
-  it('no answer can be tried again, and a wrong one is not guessed at', async () => {
+  it('stops when Postmark has had too many requests', async () => {
+    const calls = stubbed(() => json({ ErrorCode: 0, Message: 'slow down' }, 429))
+    const results = await makePostmarkBatch({ serverToken: 'token' }).send(messages(501))
+    expect(calls).toHaveLength(1)
+    expect(results.at(-1)).toMatchObject({ error: { retryable: true, retryAfterMs: undefined } })
+  })
+
+  // Postmark has no key against sending twice, and the emails of a request without a usable answer may be on their way.
+  it('no answer is not retried, as with a single email, and a wrong one is not guessed at', async () => {
     stubbed(() => { throw new Error('private socket') })
-    expect((await makePostmarkBatch({ serverToken: 'token' }).send(messages(1)))[0]).toMatchObject({ error: { message: 'postmark request failed', retryable: true } })
+    expect((await makePostmarkBatch({ serverToken: 'token' }).send(messages(1)))[0]).toMatchObject({ error: { message: 'postmark request failed', retryable: false } })
     stubbed(() => json([]))
-    expect((await makePostmarkBatch({ serverToken: 'token' }).send(messages(1)))[0]).toMatchObject({ error: { message: 'postmark invalid response', retryable: true } })
+    expect((await makePostmarkBatch({ serverToken: 'token' }).send(messages(1)))[0]).toMatchObject({ error: { message: 'postmark invalid response', retryable: false } })
   })
 
   it('has no idempotency key, so one is refused and not dropped', async () => {

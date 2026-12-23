@@ -1,16 +1,18 @@
 // Every field of a message, at every provider: it is in the request, or the message is refused. A field that is missing from the
 // table below is a type error, so a new one cannot be forgotten. SES and Postmark go through their real SDKs.
 import { SESv2Client } from '@aws-sdk/client-sesv2'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { brevoAttachments, postmarkAttachments, resendAttachments, sendgridAttachments, sesAttachments } from './attachments.js'
 import { makeBrevoAdapter } from './brevo.js'
-import { createMail, type MailAdapter, type MailMessage, type MailMessageWithAttachments } from './index.js'
+import { createMail, MailProviderError, type MailAdapter, type MailMessage, type MailMessageWithAttachments } from './index.js'
 import { makePostmarkAdapter } from './postmark.js'
 import { makeResendAdapter } from './resend.js'
 import { makeSendGridAdapter } from './sendgrid.js'
 import { makeSesAdapter } from './ses.js'
 
-afterEach(() => { vi.unstubAllGlobals() })
+const NOW = Date.parse('2026-12-24T12:00:00Z')
+beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'], now: NOW }) })
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals() })
 
 const UUID = 'a1b2c3d4-e5f6-4a1b-8c2d-3e4f5a6b7c8d'
 type Field = keyof MailMessageWithAttachments
@@ -50,7 +52,7 @@ const parts: Record<Field, string[]> = {
 /** These providers have no idempotency key. MailMessage says so, and the README. */
 const without: Record<Provider, Field[]> = { resend: [], ses: ['idempotencyKey'], postmark: ['idempotencyKey'], brevo: [], sendgrid: ['idempotencyKey'] }
 
-type Answer = { status: number; body: unknown } | Error
+type Answer = { status: number; body: unknown; headers?: Record<string, string> } | Error
 const accepted: Answer = { status: 200, body: { id: '1', messageId: '1', MessageID: '1', MessageId: '1', ErrorCode: 0 } }
 
 function providerWith(name: Provider, answer: Answer = accepted) {
@@ -58,7 +60,7 @@ function providerWith(name: Provider, answer: Answer = accepted) {
   const fetchImpl = (async (_url, init) => {
     sent.push({ headers: new Headers(init!.headers), body: JSON.parse(String(init!.body)) })
     if (answer instanceof Error) throw answer
-    return new Response(JSON.stringify(answer.body), { status: answer.status, headers: { 'content-type': 'application/json', 'x-message-id': '1' } })
+    return new Response(JSON.stringify(answer.body), { status: answer.status, headers: { 'content-type': 'application/json', 'x-message-id': '1', ...answer.headers } })
   }) as typeof fetch
   vi.stubGlobal('fetch', fetchImpl)
   const client = new SESv2Client({
@@ -68,7 +70,7 @@ function providerWith(name: Provider, answer: Answer = accepted) {
     requestHandler: { handle: async (request: { headers: Record<string, string>; body: Uint8Array }) => {
       sent.push({ headers: new Headers(request.headers), body: JSON.parse(new TextDecoder().decode(request.body)) })
       if (answer instanceof Error) throw answer
-      return { response: { statusCode: answer.status, headers: { 'content-type': 'application/json', 'x-amzn-errortype': 'MessageRejected' }, body: new TextEncoder().encode(JSON.stringify(answer.body)) } }
+      return { response: { statusCode: answer.status, headers: { 'content-type': 'application/json', 'x-amzn-errortype': 'MessageRejected', ...answer.headers }, body: new TextEncoder().encode(JSON.stringify(answer.body)) } }
     } } as never,
   })
   const adapter = {
@@ -117,6 +119,42 @@ describe.each(providers)('%s', (name) => {
     const error = await failure(providerWith(name, new Error('connect to ada@example.com failed')).mail.send(message))
     expect(error).toMatchObject({ name: 'MailProviderError', provider: name })
     expect(error.message).not.toMatch(/@|connect/)
+  })
+})
+
+describe('too many requests', () => {
+  // Where each provider says how long to wait, with an answer that says 30 seconds.
+  const waits: Record<Provider, Record<string, string> | undefined> = {
+    resend: { 'retry-after': '30' },
+    ses: undefined,
+    postmark: undefined,
+    brevo: { 'x-sib-ratelimit-reset': '30' },
+    sendgrid: { 'x-ratelimit-reset': String(NOW / 1000 + 30) },
+  }
+  const answered = (name: Provider, status: number, headers?: Record<string, string>) =>
+    failure(providerWith(name, { status, body: { message: 'slow down', Message: 'slow down', ErrorCode: 0 }, headers }).mail.send(message))
+
+  it.each(providers)('%s is worth trying again, after the time it names', async (name) => {
+    expect(await answered(name, 429, waits[name])).toMatchObject({ retryable: true, retryAfterMs: waits[name] && 30_000 })
+  })
+
+  it.each(['resend', 'brevo', 'sendgrid'] as const)('%s names no time, or none that makes sense', async (name) => {
+    const [header] = Object.keys(waits[name]!)
+    expect(await answered(name, 429)).toMatchObject({ retryable: true, retryAfterMs: undefined })
+    for (const wrong of ['', 'soon', '-5']) expect(await answered(name, 429, { [header!]: wrong })).toMatchObject({ retryable: true, retryAfterMs: undefined })
+  })
+
+  it('a time that has just passed is no wait', async () => {
+    expect(await answered('sendgrid', 429, { 'x-ratelimit-reset': String(NOW / 1000 - 1) })).toMatchObject({ retryAfterMs: 0 })
+  })
+
+  it.each(['resend', 'brevo', 'sendgrid'] as const)('%s sends the header with other answers too, where it means nothing', async (name) => {
+    expect(await answered(name, 422, waits[name])).toMatchObject({ retryable: false, retryAfterMs: undefined })
+  })
+
+  it('Amazon SES says it with a status of 400 too', async () => {
+    expect(await answered('ses', 400, { 'x-amzn-errortype': 'ThrottlingException' })).toMatchObject({ message: 'ses request failed (400)', retryable: true })
+    expect(await answered('ses', 400, { 'x-amzn-errortype': 'SendingPausedException' })).toMatchObject({ retryable: false })
   })
 })
 
@@ -227,12 +265,26 @@ describe('the idempotency key at Brevo', () => {
     expect(await sentWith({ idempotencyKey: undefined, headers: undefined })).toBeUndefined()
   })
 
+  // Both are in the list of errors at https://developers.brevo.com/reference/send-transac-email
+  const known = [{ code: 'duplicate_request', message: 'words' }, { code: 'Request already processed', message: 'words' }, { code: 'bad_request', message: 'Request already processed' }]
+  it.each(known)('that Brevo has had already is no failure: $code, $message', async (body) => {
+    const { mail, sent } = providerWith('brevo', { status: 400, body })
+    expect(await mail.send(message)).toEqual({ id: UUID, provider: 'brevo', duplicate: true })
+    expect(sent).toHaveLength(1)
+  })
+
+  it('has to be there for that, and other errors stay errors', async () => {
+    expect(await failure(providerWith('brevo', { status: 400, body: known[0] }).mail.send({ ...message, idempotencyKey: undefined }))).toBeInstanceOf(MailProviderError)
+    expect(await failure(providerWith('brevo', { status: 400, body: { code: 'duplicate_parameter' } }).mail.send(message))).toMatchObject({ retryable: false })
+  })
+
   it('is a UUID, as Brevo wants it, and the same one for the same key', async () => {
     const key = async (idempotencyKey: string) => (await sentWith({ idempotencyKey }))!.idempotencyKey
     const first = await key('receipt-1042')
     expect(first).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
     expect(await key('receipt-1042')).toBe(first)
     expect(await key('receipt-1043')).not.toBe(first)
+    expect(await key('0194a6c2-7b1e-7c3a-9d2f-3e4f5a6b7c8d')).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4/) // version 7
   })
 })
 
