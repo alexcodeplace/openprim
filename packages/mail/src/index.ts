@@ -47,9 +47,9 @@ export type MailMessageWithAttachments = MailMessage & { attachments?: MailAttac
 /** What an adapter without attachments sends. A message with files is a type error there, because the files would be lost. */
 export type PlainMailMessage = MailMessage & { attachments?: never }
 
-/** Turns a message's files into one provider's own fields. The provider's name keeps it out of another provider's adapter. */
+/** Turns a message's files into one provider's own fields. The adapter names its provider, so that another one's can refuse. */
 export type AttachmentSupport<Provider extends string, M extends MailMessage = MailMessageWithAttachments> =
-  ((msg: M) => Record<string, unknown> | undefined) & { readonly provider?: Provider }
+  (msg: M, provider?: Provider) => Record<string, unknown> | undefined
 
 export type MailResult = {
   id: string
@@ -94,12 +94,14 @@ const EMAIL_RE =
 const LINE_BREAK = /[\r\n]/
 
 /**
- * One address, alone or behind a name: `Ada <ada@example.com>`. A name with an address and a comma in it is refused, because
- * a provider that reads the text as a list would send to that address too.
+ * One address, alone or behind a name: `Ada <ada@example.com>`. A name with an @ could hold an address of its own, and a
+ * provider that reads the text as a list would send to it. A comma ends that address, and an open quote or parenthesis takes
+ * the real one away, so such a name has neither once its closed quotes and parentheses are gone.
  */
 function isValidAddress(raw: string): boolean {
   const [, name = '', address = raw] = raw.match(/^([^<]*)<([^<>]+)>\s*$/) ?? []
-  return EMAIL_RE.test(address.trim()) && !LINE_BREAK.test(raw) && !(name.includes('@') && /[,;]/.test(name))
+  return EMAIL_RE.test(address.trim()) && !LINE_BREAK.test(raw) &&
+    !(name.includes('@') && (/[,;\\]/.test(name) || /["(]/.test(name.replace(/"[^"]*"|\([^()]*\)/g, ''))))
 }
 
 function validateAddressField(
