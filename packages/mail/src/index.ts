@@ -144,13 +144,12 @@ export function validateMessage(msg: MailMessage): void {
   if (LINE_BREAK.test(msg.subject)) {
     throw new MailValidationError('subject has a line break', 'subject')
   }
-  for (const [name, value] of Object.entries(msg.headers ?? {})) {
-    if (value === null || !/^[!-9;-~]+$/.test(name) || LINE_BREAK.test(value)) {
-      throw new MailValidationError('invalid headers', 'headers')
+  for (const field of ['headers', 'tags'] as const) {
+    for (const [name, value] of Object.entries(msg[field] ?? {})) {
+      if (value === null || (field === 'headers' && (!/^[!-9;-~]+$/.test(name) || LINE_BREAK.test(value)))) {
+        throw new MailValidationError(`invalid ${field}`, field)
+      }
     }
-  }
-  if (Object.values<string | null>(msg.tags ?? {}).includes(null)) {
-    throw new MailValidationError('invalid tags', 'tags')
   }
 
   validateAddressField(msg.from, 'from')
