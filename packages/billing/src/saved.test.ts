@@ -7,7 +7,7 @@ import { paypalSaved } from './paypal/saved.js'
 import { type SavedChargeRef, type SavedProvider, type SaveRef, settleSavedCharge } from './saved.js'
 import { billingSchema, dbIntents, pushSchema } from './store-db/index.js'
 import { classifyStripeEvent } from './stripe.js'
-import { stripeSaved } from './stripe-saved.js'
+import { stripeSaved } from './saved/stripe.js'
 
 type Json = Record<string, unknown>
 /** What the provider does with the next charge. */

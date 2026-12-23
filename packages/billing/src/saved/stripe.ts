@@ -1,9 +1,9 @@
 import Stripe from 'stripe'
-import { InvalidRequestError } from './errors.js'
-import { money, plainAmount } from './holds.js'
-import type { ProviderEvent } from './index.js'
-import { assertSameCharge, type SavedCharge, SavedConflictError, type SavedMethod, type SavedProvider, savedProvider } from './saved.js'
-import { DEFAULT_API_VERSION } from './stripe-api-version.js'
+import { InvalidRequestError } from '../errors.js'
+import { money, plainAmount } from '../holds.js'
+import type { ProviderEvent } from '../index.js'
+import { assertSameCharge, type SavedCharge, SavedConflictError, type SavedMethod, type SavedProvider, savedProvider } from '../saved.js'
+import { DEFAULT_API_VERSION } from '../stripe-api-version.js'
 
 /** Marks what this file makes at Stripe. */
 const SAVED = { openprim: 'saved' } as const
