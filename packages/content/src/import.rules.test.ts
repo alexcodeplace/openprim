@@ -174,4 +174,23 @@ describe.each([['Postgres', postgres], ['D1', d1]] as const)('content import on 
     const plan = await site.plan(bundle, { types: ['book'] }), session = await site.start(bundle, plan)
     await expect(site.resume(bundle, plan, session, {} as never)).rejects.toMatchObject({ code: 'validation', field: 'sanitize' })
   }, 90_000)
+
+  it('exports that an entry has a password, and brings it back private where the password is not known', async () => {
+    const site = await open()
+    await importAll(site, await bundleOf({ types: [{ key: 'book' }], entries: [{ id: id(1), type: 'book' }, { id: id(2), type: 'book', slug: 'open' }] }), { types: ['book'] })
+    await site.query(sql`INSERT INTO content_password_credentials (entry_id, credential_version, credential, created_at, updated_at) VALUES (${id(1)}, 'v1', 'stored-hash', ${fixed}, ${fixed})`)
+    const exported = await site.export('book')
+    expect(exported.entries).toMatchObject([{ id: id(1), passwordProtected: true }, { id: id(2) }])
+    expect(exported.entries[1]).not.toHaveProperty('passwordProtected')
+    expect(JSON.stringify(exported)).not.toContain('stored-hash')
+
+    const other = await open(), plan = await importAll(other, exported, { types: ['book'] })
+    expect(plan.counts).toMatchObject({ entries: 2, locked: 1 })
+    expect((await entryRow(other, id(1)))!.visibility).toBe('private')
+    expect((await entryRow(other, id(2)))!.visibility).toBe('public')
+
+    await importAll(site, exported, { types: ['book'] })
+    expect((await entryRow(site, id(1)))!.visibility).toBe('public')
+    expect(await site.query(sql`SELECT entry_id FROM content_password_credentials`)).toHaveLength(1)
+  }, 90_000)
 })
