@@ -12,6 +12,9 @@ import { usePaymentElement } from './usePaymentElement'
 const stubStripeNull = Promise.resolve(null)
 
 /** Minimal Stripe shape that passes @stripe/react-stripe-js isStripe validation in jsdom. */
+// "Nobody paid" takes three seconds, because Stripe is asked twice.
+vi.setConfig({ testTimeout: 15_000 })
+
 /** Stripe's answer for a payment that nobody paid yet. */
 const OPEN = { paymentIntent: { status: 'requires_payment_method', next_action: null } }
 
@@ -125,7 +128,7 @@ describe('an error without the payment in it', () => {
   const DROPPED = { error: { type: 'api_connection_error', message: 'offline' } }
   async function pay(answer: unknown, now: () => Promise<unknown>) {
     const retrievePaymentIntent = vi.fn<(secret: string) => Promise<unknown>>().mockResolvedValueOnce(OPEN).mockImplementation(now)
-    const stripe = Promise.resolve(makeStripeStub(vi.fn().mockResolvedValue(answer), retrievePaymentIntent))
+    const stripe = Promise.resolve(makeStripeStub(vi.fn(async () => { if (answer instanceof Error) throw answer; return answer }), retrievePaymentIntent))
     let confirmFn: ReturnType<typeof useConfirmPayment>['confirm'] | undefined
     render(
       <StripePaymentProvider publishableKey="pk_test_X" clientSecret="pi_1_secret_x" stripeOverride={stripe}>
@@ -139,14 +142,21 @@ describe('an error without the payment in it', () => {
   }
   const failure = (code: string) => ({ kind: 'error', error: expect.objectContaining({ code }) })
 
-  it.each<[name: string, now: () => Promise<unknown>, expected: unknown]>([
-    ['the payment is processing', async () => ({ paymentIntent: { status: 'processing', next_action: null } }), { kind: 'processing' }],
-    ['the payment succeeded', async () => ({ paymentIntent: { status: 'succeeded', next_action: null } }), { kind: 'succeeded' }],
-    ['nobody paid', async () => OPEN, failure('api_connection_error')],
-    ['it has no answer', async () => DROPPED, failure('payment_unknown')],
-    ['the network is down', async () => { throw new Error('offline') }, failure('payment_unknown')],
-  ])('asks Stripe, and %s', async (_name, now, expected) => {
-    expect(await pay(DROPPED, now)).toEqual({ result: expected, asked: 1 })
+  const processing = async () => ({ paymentIntent: { status: 'processing', next_action: null } })
+
+  it.each<[name: string, now: () => Promise<unknown>, expected: unknown, asked: number]>([
+    ['the payment is processing', processing, { kind: 'processing' }, 1],
+    ['the payment succeeded', async () => ({ paymentIntent: { status: 'succeeded', next_action: null } }), { kind: 'succeeded' }, 1],
+    ['it was still working on the payment', vi.fn(processing).mockResolvedValueOnce(OPEN as never), { kind: 'processing' }, 2],
+    ['nobody paid', async () => OPEN, failure('api_connection_error'), 2],
+    ['it has no answer', async () => DROPPED, failure('payment_unknown'), 1],
+    ['the network is down', async () => { throw new Error('offline') }, failure('payment_unknown'), 1],
+  ])('asks Stripe, and %s', async (_name, now, expected, asked) => {
+    expect(await pay(DROPPED, now)).toEqual({ result: expected, asked })
+  })
+
+  it('asks Stripe when Stripe.js itself gives up', async () => {
+    expect(await pay(new Error('network'), processing)).toEqual({ result: { kind: 'processing' }, asked: 1 })
   })
 
   it('does not ask after a mistake in the form, because nothing was sent', async () => {

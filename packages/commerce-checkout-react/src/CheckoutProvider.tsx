@@ -42,18 +42,18 @@ export function CheckoutProvider(props: {
   /** Is a payment being sent, or is it unclear if there was one? A buyer who comes back from their bank's page may have paid. */
   const isBusy = useCallback(() => stateRef.current.phase === 'confirming' || stateRef.current.phase === 'settling', [])
 
-  /** The order that the buyer paid for, until the server knows how it ended. */
-  const onItsWay = useCallback((): string | null | undefined => {
-    if (stateRef.current.submitted) return stateRef.current.orderId
-    const rec = loadRecord(cartId)
-    return rec?.submitted ? rec.orderId : null
+  /** The order that the buyer paid for, or may have paid for, until somebody knows how it ended. */
+  const onItsWay = useCallback(() => {
+    const seen = stateRef.current
+    const { orderId, submitted, unclear } = seen.submitted || seen.unclear ? seen : (loadRecord(cartId) ?? seen)
+    return orderId && (submitted || unclear) ? { orderId, submitted: !!submitted, unclear: !!unclear } : null
   }, [cartId])
 
   // Resume on mount: a persisted record + a non-terminal order → re-enter settling.
   useEffect(() => {
     const rec = loadRecord(cartId)
     if (rec?.orderId) {
-      dispatch({ type: 'SETTLING', orderId: rec.orderId, submitted: rec.submitted })
+      dispatch({ type: 'SETTLING', orderId: rec.orderId, submitted: rec.submitted, unclear: rec.unclear })
     }
     // mount-only resume; cartId is stable per provider instance
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -75,7 +75,7 @@ export function CheckoutProvider(props: {
       // Also when the cart changed: a second order could be paid while the first payment is on its way.
       const paidOrder = onItsWay()
       if (paidOrder) {
-        dispatch({ type: 'SETTLING', orderId: paidOrder, submitted: true })
+        dispatch({ type: 'SETTLING', ...paidOrder })
         return
       }
       submitting.current = true
@@ -143,11 +143,12 @@ export function CheckoutProvider(props: {
   }, [cartId, state.phase])
 
   // Proactive cart-change guard (§0.1 layer a + a.1): unmount stale PaymentElement when cart diverges.
-  // awaiting_payment, or failed while the form still works — invalidating during confirming would CART_CHANGED while
-  // confirm() is in flight at the PSP (charge committed, un-abortable); SETTLING is then rejected → double charge.
+  // awaiting_payment, or failed while the form still works. Never during confirming, or while nobody knows if the buyer paid:
+  // the charge may be committed at the PSP, and a second order would be a double charge.
   useEffect(() => {
     if (
       state.clientSecret &&
+      !state.unclear &&
       (state.phase === 'awaiting_payment' || state.phase === 'failed') &&
       cartVersion !== undefined &&
       state.mintCartVersion !== null &&
@@ -156,7 +157,7 @@ export function CheckoutProvider(props: {
       clearRecord(cartId)
       dispatch({ type: 'CART_CHANGED' })
     }
-  }, [cartVersion, state.clientSecret, state.phase, state.mintCartVersion, cartId])
+  }, [cartVersion, state.clientSecret, state.unclear, state.phase, state.mintCartVersion, cartId])
 
   // THE single settle-poll effect — lives here, in the provider singleton, never in a hook.
   // Reacts to phase==='settling'; polls getStatus with backoff to a terminal status.

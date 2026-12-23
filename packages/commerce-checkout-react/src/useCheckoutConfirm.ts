@@ -2,7 +2,7 @@ import { useCallback, useContext, useEffect, useRef } from 'react'
 import { useConfirmPayment } from '@openprim/billing-react'
 import { CheckoutContext } from './context.js'
 import { CheckoutProviderError, isPaymentConfirmError } from './errors.js'
-import { markSubmitted } from './idempotency.js'
+import { markPayment } from './idempotency.js'
 
 export function useCheckoutConfirm(): {
   confirm: (opts: { returnUrl: string }) => Promise<void>
@@ -12,27 +12,36 @@ export function useCheckoutConfirm(): {
   if (!ctx) throw new CheckoutProviderError('useCheckoutConfirm')
   // Throws here (billing-react contract) if no PaymentUiContext — the intended guard
   // that this hook runs only inside the host's StripePaymentProvider subtree.
-  const { confirm: confirmPayment, status, returned } = useConfirmPayment()
+  const { confirm: confirmPayment, check, status, returned } = useConfirmPayment()
   const { cartId, dispatch, state } = ctx
   const confirming = useRef(false)
 
-  // The buyer comes back from their bank's page. `confirming` while the PSP is asked how the payment went, so that nobody can start
-  // a second order. If they paid, the server may not know yet, but the form isn't needed any more.
-  const checking = useRef(false)
-  const { phase, orderId: openOrder, clientSecret } = state
+  const { phase, orderId: openOrder, clientSecret, unclear } = state
+
+  // The buyer paid on their bank's page, for example. The server may not know yet, but the form isn't needed any more.
+  const paidOrder = clientSecret && returned && returned !== 'checking' ? openOrder : null
   useEffect(() => {
-    if (!openOrder || !clientSecret) return
-    if (returned === 'checking') {
-      checking.current = true
-      if (phase === 'awaiting_payment') dispatch({ type: 'CONFIRMING' })
-    } else if (returned) {
-      markSubmitted(cartId)
-      dispatch({ type: 'SETTLING', orderId: openOrder, submitted: true })
-    } else if (checking.current) {
-      checking.current = false
-      if (phase === 'confirming') dispatch({ type: 'AWAIT_PAYMENT', orderId: openOrder, clientSecret })
-    }
-  }, [cartId, clientSecret, dispatch, openOrder, phase, returned])
+    if (!paidOrder) return
+    markPayment(cartId, paidOrder, { submitted: true })
+    dispatch({ type: 'SETTLING', orderId: paidOrder, submitted: true, unclear: false })
+  }, [cartId, dispatch, paidOrder])
+
+  // A payment was sent, and then the buyer left the page or the connection dropped. Ask how it went before they can pay again.
+  const asking = useRef(false)
+  useEffect(() => {
+    if (phase !== 'awaiting_payment' || !unclear || !openOrder || asking.current) return
+    asking.current = true
+    dispatch({ type: 'CONFIRMING' })
+    void Promise.resolve(check?.() ?? null).then(
+      (paid) => {
+        markPayment(cartId, openOrder, paid ? { submitted: true } : {})
+        dispatch(paid ? { type: 'SETTLING', orderId: openOrder, submitted: true, unclear: false } : { type: 'NOT_PAID', orderId: openOrder })
+      },
+      (error: unknown) => {
+        dispatch({ type: 'FAILED', error: isPaymentConfirmError(error) ? error : null, orderId: openOrder, unclear: true })
+      },
+    ).finally(() => { asking.current = false })
+  }, [cartId, check, dispatch, openOrder, phase, unclear])
 
   const confirm = useCallback(async (opts: { returnUrl: string }): Promise<void> => {
     // Guard: only act while the form is there (§6). A confirm() before submit, after the phase
@@ -42,6 +51,8 @@ export function useCheckoutConfirm(): {
     if (confirming.current) return
     confirming.current = true
     const orderId = state.orderId
+    // Until there is an answer. When the browser goes to the bank's page, it never comes here.
+    markPayment(cartId, orderId, { unclear: true })
     dispatch({ type: 'CONFIRMING' })
     try {
       // billing-react's ConfirmPaymentOptions = { returnUrl }. The PSP clientSecret is NOT
@@ -50,12 +61,17 @@ export function useCheckoutConfirm(): {
       if (res.kind === 'succeeded' || res.kind === 'processing') {
         // Money-truth (§9): client success ≠ settlement. Go to settling; the provider poll
         // surfaces 'paid' only off a server-terminal status.
-        markSubmitted(cartId)
-        dispatch({ type: 'SETTLING', orderId, submitted: true })
+        markPayment(cartId, orderId, { submitted: true })
+        dispatch({ type: 'SETTLING', orderId, submitted: true, unclear: false })
       } else if (res.kind === 'error') {
         const error = isPaymentConfirmError(res.error) ? res.error : null
-        // Nobody knows if the buyer paid, so ask the server. When the form comes back, it asks the PSP again.
-        dispatch(error?.code === 'payment_unknown' ? { type: 'SETTLING', orderId } : { type: 'FAILED', error })
+        if (error?.code === 'payment_unknown') {
+          // Ask the server. When the form comes back, it asks the PSP again.
+          dispatch({ type: 'SETTLING', orderId, unclear: true })
+        } else {
+          markPayment(cartId, orderId, {})
+          dispatch({ type: 'FAILED', error, orderId })
+        }
       }
       // requires_redirect: leave phase 'confirming' — the browser is navigating away.
     } finally {
@@ -63,5 +79,5 @@ export function useCheckoutConfirm(): {
     }
   }, [cartId, confirmPayment, dispatch, state.clientSecret, state.orderId, state.phase])
 
-  return { confirm, status }
+  return { confirm, status: phase === 'confirming' && status === 'idle' ? 'confirming' : status }
 }
