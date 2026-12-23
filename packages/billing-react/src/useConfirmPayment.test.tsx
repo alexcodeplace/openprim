@@ -29,6 +29,18 @@ describe('useConfirmPayment', () => {
     expect(result.current.status).toBe('succeeded')
   })
 
+  it('a payment on its way → status processing, not confirming, succeeded or error', async () => {
+    const confirm = vi.fn(async (): Promise<PaymentConfirmResult> => ({ kind: 'processing' }))
+    const { result } = renderHook(() => useConfirmPayment(), {
+      wrapper: wrap({ ready: true, confirm, error: null }),
+    })
+    await act(async () => {
+      expect(await result.current.confirm({ returnUrl: 'https://x/return' })).toEqual({ kind: 'processing' })
+    })
+    expect(result.current.status).toBe('processing')
+    expect(result.current.error).toBeNull()
+  })
+
   it('declined → status error, returns { kind: error }, NO throw', async () => {
     const confirm = vi.fn(
       async (): Promise<PaymentConfirmResult> => ({ kind: 'error', error: new PaymentConfirmError('declined', 'card_declined') }),
