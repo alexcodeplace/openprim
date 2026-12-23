@@ -1,6 +1,7 @@
 import * as React from 'react'
 import * as RSelect from '@radix-ui/react-select'
 import { cn, surface } from './cva'
+import { useFieldControl } from './Field'
 
 export const Select = RSelect.Root
 export const SelectValue = RSelect.Value
@@ -39,9 +40,17 @@ function ChevronUpIcon() {
 export const SelectTrigger = React.forwardRef<
   React.ElementRef<typeof RSelect.Trigger>,
   React.ComponentPropsWithoutRef<typeof RSelect.Trigger>
->(({ className, children, ...props }, ref) => (
+>(({ className, children, ...props }, ref) => {
+  const field = useFieldControl()
+  return (
   <RSelect.Trigger
     ref={ref}
+    {...(field && {
+      id: field.id,
+      'aria-describedby': field.describedBy,
+      'aria-invalid': field.invalid || undefined,
+      ...(field.required && { 'aria-required': true }),
+    })}
     className={cn(
       surface({ tone: 'surface', radius: 'md' }),
       'flex min-h-[var(--openprim-touch-min)] items-center justify-between gap-2 border border-border aria-invalid:border-[var(--openprim-danger-9)] px-3 py-2 focus-visible:outline-[length:var(--openprim-focus-ring-width)] focus-visible:outline-[color:var(--openprim-focus-ring-color)] focus-visible:outline-offset-[var(--openprim-focus-ring-offset)] disabled:cursor-not-allowed disabled:opacity-[var(--openprim-opacity-disabled)]',
@@ -54,7 +63,8 @@ export const SelectTrigger = React.forwardRef<
       <ChevronDownIcon />
     </RSelect.Icon>
   </RSelect.Trigger>
-))
+  )
+})
 SelectTrigger.displayName = 'SelectTrigger'
 
 export const SelectScrollUpButton = React.forwardRef<

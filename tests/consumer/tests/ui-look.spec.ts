@@ -129,3 +129,15 @@ test('a grid fills its own width with columns', async ({ page }) => {
   }
   expect(await columns('own')).toBe(4)
 })
+
+test('a select and a radio group belong to their field', async ({ page }) => {
+  await open(page)
+  const country = page.getByRole('combobox', { name: 'Shipping country' })
+  await expect(country).toHaveAccessibleDescription('Where the parcel goes. Choose a country.')
+  await page.getByText('Shipping country').click()
+  await expect(page.getByRole('option', { name: 'France' })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(country).toBeFocused()
+  await expect(page.getByRole('radiogroup', { name: 'Plan' })).toHaveAccessibleDescription('You can change it later.')
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([])
+})
