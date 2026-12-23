@@ -2,6 +2,7 @@ import {
   StorageError,
   assertExactStorageKey,
   assertPresignExpiry,
+  assertPresignLength,
   type ListOptions,
   type ListResult,
   type PresignOptions,
@@ -104,6 +105,7 @@ export function createMemoryStorage(): StorageAdapter {
     async presignPut(key, opts: PresignOptions): Promise<PresignedUrl> {
       assertExactStorageKey(key)
       assertPresignExpiry(opts.expiresIn)
+      assertPresignLength(opts.contentLength)
       return { url: `memory://${key}?expires=${opts.expiresIn}`, method: 'PUT', headers: {}, expiresIn: opts.expiresIn }
     },
 

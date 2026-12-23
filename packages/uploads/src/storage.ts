@@ -47,6 +47,10 @@ export interface PresignOptions {
   /** REQUIRED, bounded — a presigned URL is a time-boxed capability, never standing. */
   expiresIn: number
   contentType?: string
+  /** For `presignPut`: the exact size of the file in bytes. The backend refuses a body of any other size. */
+  contentLength?: number
+  /** For `presignPut`: the URL can fill an empty key only. The client sends the returned headers, so a bucket needs CORS rules for them. */
+  createOnly?: boolean
 }
 
 export interface PresignedUrl {
@@ -115,6 +119,13 @@ export function assertExactStorageKey(key: string): void {
 export function assertPresignExpiry(expiresIn: number): void {
   if (!Number.isFinite(expiresIn) || expiresIn <= 0) {
     throw new RangeError('expiresIn must be a positive finite number of seconds')
+  }
+}
+
+/** Shared size guard. Throws RangeError when a size is given that is not a whole number of bytes. */
+export function assertPresignLength(contentLength: number | undefined): void {
+  if (contentLength !== undefined && (!Number.isSafeInteger(contentLength) || contentLength < 0)) {
+    throw new RangeError('contentLength must be a whole number of bytes')
   }
 }
 
