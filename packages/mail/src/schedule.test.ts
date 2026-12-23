@@ -203,6 +203,11 @@ describe.each(providers)('when %s says no', (name) => {
     expect(await failure(schedulers(name, fetchImpl).cancel('abc-1'))).toMatchObject({ name: 'MailProviderError', provider: name, retryable: true })
   })
 
+  it('is no reason to try again when the request can not be sent', async () => {
+    const fetchImpl = (async () => { throw new OutboundFetchError('invalid_request') }) as typeof fetch
+    await expect(schedulers('resend', fetchImpl).schedule(message, at)).rejects.toMatchObject({ name: 'MailProviderError', retryable: false })
+  })
+
   it('and a request that can not be sent is not tried again', async () => {
     const fetchImpl = (async () => { throw new OutboundFetchError('invalid_request') }) as typeof fetch
     expect(await failure(schedulers(name, fetchImpl).cancel('abc-1'))).toMatchObject({ name: 'MailProviderError', message: `${name} request failed`, retryable: false })
