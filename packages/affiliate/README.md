@@ -45,6 +45,29 @@ Authentication, server program configuration, visitor-session integrity, cookie 
 
 Persist the selected attribution snapshot atomically before payment commitment. It is not proof of a settled purchase and does not itself authorize a reward. Later reward processing must use that saved snapshot and the verified purchase facts, never select a different beneficiary from fresh traffic when a delayed webhook arrives. `ProgramError` and `isProgramError` carry bounded typed failures without raw provider, visitor or HTTP context. Native public-export proof lives in `tools/programs-smoke.mjs`; current actual verification status remains in the project plan.
 
+## Refunds, spending and corrections
+
+You booked a commission with `accrueCommission`. These calls change it later. Each runs in your transaction, and counts once when you
+repeat it:
+
+```ts
+import { adjustBalance, reverseCommission, spendBalance } from '@openprim/affiliate'
+
+// The buyer got money back, so the partner gives back their part of it. `purchaseId` is the `sourceId` of the commission.
+await reverseCommission(tx, { sourceType: 'purchase', sourceId: purchaseId, refundId, amountMinor })
+
+// The partner buys something with their balance. Take `paid` off the total.
+const paid = await spendBalance(tx, { userId, purchaseId, upTo: orderTotal })
+
+// Support corrects a balance. `user` is what your sign-in returns, and needs the permission `affiliate.manage`.
+await adjustBalance(tx, user, { userId, key: ticketId, amountMinor: -500n, memo: 'Paid twice in May' })
+```
+
+- **Call `reverseCommission` for every refund.** Without it the partner keeps the commission for a sale that didn't last. While the
+  commission is on hold, it comes off that. When the money is spent already, a debt stays, and the next commissions pay it first.
+- A refund of a part takes back what you say, and never more than is left of the commission.
+- What you add with `adjustBalance` can be spent, but not paid out.
+
 ## Reviewed payout setup
 
 Register `reviewedPayoutsDbSchema` with the host's PostgreSQL database adapter. It composes the existing affiliate and ledger account metadata; registering metadata does not apply migrations. Install the affiliate schema through the host's migration process, then call `migrateReviewedPayoutFunding(db)` as an explicit operator operation when upgrading an existing payout schema. Account-funded consumers additionally apply `pushAccountsSchema(db)` from `@openprim/ledger/accounts`.
