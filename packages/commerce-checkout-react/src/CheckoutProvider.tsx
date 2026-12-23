@@ -184,11 +184,8 @@ export function CheckoutProvider(props: {
   }, [isBusy, onItsWay, resetFailedPayment])
 
   const retry = useCallback(() => {
-    if (state.phase !== 'settle_timeout') return
-    const rec = loadRecord(cartId)
-    if (!rec?.orderId) return
-    dispatch({ type: 'SETTLING', orderId: rec.orderId })
-  }, [cartId, state.phase])
+    if (state.phase === 'settle_timeout') resume()
+  }, [resume, state.phase])
 
   // Proactive cart-change guard (§0.1 layer a + a.1): unmount stale PaymentElement when cart diverges.
   // awaiting_payment, or failed while the form still works. Never during confirming, or while nobody knows if the buyer paid:
@@ -214,6 +211,9 @@ export function CheckoutProvider(props: {
     let attempt = 0
     const started = Date.now()
     const orderId = state.orderId
+    // This tab goes on with the order, also when the tab that it comes from forgets it.
+    const remembered = loadRecord(cartId)
+    if (remembered?.orderId === orderId) persistRecord(cartId, remembered)
 
     const tick = async (): Promise<void> => {
       if (cancelled) return
@@ -257,7 +257,7 @@ export function CheckoutProvider(props: {
       cancelled = true
       clearTimeout(timer)
     }
-  }, [state.phase, state.orderId, state.submitted, client, forget])
+  }, [state.phase, state.orderId, state.submitted, client, cartId, forget])
 
   const value = useMemo<CheckoutContextValue>(
     () => ({ state, client, cartId, makeIdempotencyKey, dispatch, submit, reset, resetFailedPayment, retry }),
