@@ -385,6 +385,17 @@ describe('when it is unclear if the buyer paid', () => {
       expect(client.orders.size).toBe(1)
     })
 
+    it('keeps the order when the next try fails for another reason', async () => {
+      const { client } = await changeCartMeanwhile()
+      confirmPayment.mockResolvedValue({ error: { type: 'validation_error', code: 'incomplete_number', message: 'Your card number is incomplete.' } })
+      await press('Pay')
+      await wait(50)
+      expect(screen.getByTestId('error').textContent).toBe('Your card number is incomplete.')
+      await startOverWithAnotherCart(client)
+      expect(phase()).toBe('failed')
+      expect(client.orders.size).toBe(1)
+    })
+
     it('takes the changed cart once Stripe says that nobody paid', async () => {
       const { client } = await changeCartMeanwhile()
       client.changeCart()
