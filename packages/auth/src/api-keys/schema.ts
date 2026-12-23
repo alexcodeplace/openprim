@@ -25,6 +25,9 @@ export const apiKeysCreationSql = () =>
     expires_at timestamptz
   )`
 
+/** The table for D1, one statement each, for a migration file. `pushSchema` runs them for you. */
+export const apiKeysD1Sql = (): readonly string[] => [apiKeysCreationSql().replaceAll('timestamptz', 'text')]
+
 export const apiKeysSchema = {
   apiKeys,
 }
