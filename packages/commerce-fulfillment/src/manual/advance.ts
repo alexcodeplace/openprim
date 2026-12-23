@@ -75,6 +75,7 @@ export async function advanceManualShipment<S extends ManualFulfillmentDbSchema>
       }
     }
     const patch: Partial<typeof shipment.$inferInsert> = { status, updatedAt: now }
+    if (status === 'in_transit' || status === 'picked_up') patch.sentAt = row.parcel.sentAt ?? now
     if (command.kind === 'dispatch') {
       if (command.trackingNumber !== undefined) patch.trackingNumber = command.trackingNumber
       if (command.carrierName !== undefined) patch.carrierKind = command.carrierName

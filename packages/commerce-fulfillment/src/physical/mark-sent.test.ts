@@ -1,6 +1,6 @@
 import { eq } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { claimForCharge, createOrder, markPaid, order, recordStep, type Actor, type ProductKind } from '@openprim/commerce-orders'
+import { claimForCharge, createOrder, markPaid, order, recordStep, type Actor, type OrdersSchema, type ProductKind } from '@openprim/commerce-orders'
 import { executeRefund, type RefundPort } from '@openprim/commerce-orders/returns'
 import type { TransactionalDatabase } from '@openprim/db'
 import { fulfillOrder } from '../fulfill.js'
@@ -46,8 +46,8 @@ async function setup(lines: Line[] = [{}, {}], options: { pay?: boolean; deliver
   const status = async () => (await db.select().from(order).where(eq(order.id, created.id)))[0]?.status
   const parcel = async (index: number) => (await db.select().from(shipment).where(eq(shipment.orderId, created.id)))
     .find((item) => item.lineIds.includes(ids[index]!))
-  const refund = (index: number, amount = 1000n) =>
-    executeRefund(db, created.id, [{ orderLineId: ids[index]!, qty: 1, amount }], port, ADMIN)
+  const refund = (index: number, amount = 1000n, through = port) =>
+    executeRefund(db as unknown as TransactionalDatabase<OrdersSchema>, created.id, [{ orderLineId: ids[index]!, qty: 1, amount }], through, ADMIN)
   return { created, ids, send, status, parcel, refund }
 }
 
@@ -104,6 +104,14 @@ describe('markSent (real Postgres)', () => {
     expect(everythingSent).toBe(true)
     // The shop would lose sight of the refund otherwise.
     expect(await status()).toBe('partially_refunded')
+    expect(await parcel(0)).toMatchObject({ status: 'pending', sentAt: null })
+  })
+
+  it('does not call an order fulfilled when all of it is being refunded and nothing left', async () => {
+    const { send, refund, status, parcel } = await setup([{}])
+    await refund(0, 1000n, async () => ({ kind: 'pending' }))
+    expect(await send()).toEqual({ shipments: [], changed: false, everythingSent: false })
+    expect(await status()).toBe('paid')
     expect(await parcel(0)).toMatchObject({ status: 'pending', sentAt: null })
   })
 

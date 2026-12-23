@@ -20,7 +20,9 @@ export async function applyCarrierStatus(
     || (observed === 'labeled' && (current === 'in_transit' || current === 'failed'))
   const status = keep ? current : observed
   if (status !== current) {
-    const [changed] = await tx.execute<{ status: string }>(sql`UPDATE shipment SET status=${status}, updated_at=now()
+    const left = status === 'in_transit' || status === 'delivered'
+    const [changed] = await tx.execute<{ status: string }>(sql`UPDATE shipment SET status=${status}, updated_at=now(),
+      sent_at=${left ? sql`COALESCE(sent_at, now())` : sql`sent_at`}
       WHERE id=${shipmentId}::uuid AND handling='carrier' AND status=${current} RETURNING status`)
     if (!changed) throw new FulfillmentValidationError('shipment')
   }
