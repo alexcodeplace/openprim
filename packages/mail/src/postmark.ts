@@ -7,16 +7,12 @@ import {
   type MailResult,
   type PlainMailMessage,
 } from './index.js'
+import { toPostmarkMessage } from './postmark-message.js'
 
 export type PostmarkAdapterConfig<M extends MailMessage = PlainMailMessage> = {
   serverToken: string
   /** `postmarkAttachments` from `@openprim/mail/attachments`. */
   attachments?: AttachmentSupport<'postmark', M>
-}
-
-function toList(value: string | string[]): string {
-  const list = Array.isArray(value) ? value : [value]
-  return list.join(',')
 }
 
 export function makePostmarkAdapter<M extends MailMessage = PlainMailMessage>({
@@ -33,20 +29,7 @@ export function makePostmarkAdapter<M extends MailMessage = PlainMailMessage>({
         // API-level idempotency (verified 2026-06-14). The dropped field is
         // deliberate, never silent; cross-provider exactly-once is a jobs'
         // IdempotencyStore concern at dispatch, not the provider call.
-        const response = await client.sendEmail({
-          From: msg.from,
-          To: toList(msg.to),
-          Cc: msg.cc ? toList(msg.cc) : undefined,
-          Bcc: msg.bcc ? toList(msg.bcc) : undefined,
-          Subject: msg.subject,
-          HtmlBody: msg.html,
-          TextBody: msg.text,
-          ReplyTo: msg.replyTo,
-          Headers: msg.headers
-            ? Object.entries(msg.headers).map(([Name, Value]) => ({ Name, Value }))
-            : undefined,
-          ...files,
-        })
+        const response = await client.sendEmail({ ...toPostmarkMessage(msg), ...files })
 
         return { id: response.MessageID, provider: 'postmark' }
       } catch (err) {

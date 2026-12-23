@@ -15,6 +15,15 @@ async function outbound(request: Request): Promise<Response> {
   const url = new URL(request.url)
   // A followed redirect would land here and answer a valid acknowledgment, so following it would pass for success.
   if (url.hostname === 'redirect-target.test') return Response.json({ id: 'followed-redirect' })
+  // Scheduling, cancelling and batches.
+  if (url.href === 'https://api.resend.com/emails/workerd-message/cancel') return Response.json({ object: 'email', id: 'workerd-message' })
+  if (url.href === 'https://api.resend.com/emails/batch') {
+    const emails = await request.json() as unknown[]
+    return Response.json({ data: emails.slice(1).map((_, index) => ({ id: 'batch-' + index })), errors: [{ index: 0, message: 'refused' }] })
+  }
+  if (url.href === 'https://api.sendgrid.com/v3/mail/batch') return Response.json({ batch_id: 'WorkerdBatch' }, { status: 201 })
+  if (url.href === 'https://api.sendgrid.com/v3/user/scheduled_sends') return Response.json(await request.json(), { status: 201 })
+  if (request.method === 'DELETE' && url.href.startsWith('https://api.brevo.com/v3/smtp/email/')) return new Response(null, { status: 204 })
   if (url.href === 'https://api.brevo.com/v3/smtp/email') {
     return Response.json({ messageId: receipt((await request.json() as { attachment?: never[] }).attachment?.[0]) }, { status: 201 })
   }

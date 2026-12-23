@@ -1247,6 +1247,12 @@
           "name": "attachments"
         },
         {
+          "name": "batch/postmark"
+        },
+        {
+          "name": "batch/resend"
+        },
+        {
           "name": "brevo"
         },
         {
@@ -1257,6 +1263,9 @@
         },
         {
           "name": "resend"
+        },
+        {
+          "name": "schedule"
         },
         {
           "name": "sendgrid"

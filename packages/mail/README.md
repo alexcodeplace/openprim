@@ -74,6 +74,57 @@ await mail.send({
 
 Files grow by a third on their way out, so 30 MB of PDFs fill a 40 MB email. File names can come straight from your users: one with a line break, a path or a double quote in it is refused.
 
+## Send it later
+
+```ts
+import { makeResendScheduler } from '@openprim/mail/schedule'
+
+const later = makeResendScheduler({ apiKey: process.env.RESEND_API_KEY! })
+
+const { cancelId } = await later.schedule({
+  from: 'Example Clinic <hello@example.com>',
+  to: 'ada@example.com',
+  subject: 'See you tomorrow at nine',
+  text: 'Reply to this email if you can\'t make it.',
+}, new Date('2027-01-14T09:00:00Z'))
+
+await later.cancel(cancelId) // Ada moved her appointment
+```
+
+| Provider | Function | How far ahead | `idempotencyKey` |
+|---|---|---|---|
+| Resend | `makeResendScheduler` | 30 days | Yes |
+| Brevo | `makeBrevoScheduler` | 72 hours | A version 4 UUID |
+| SendGrid | `makeSendGridScheduler` | 72 hours | No |
+
+SendGrid stops cancelling 10 minutes before the email goes out. To send files later, pass the same `attachments` as above.
+
+## Send many at once
+
+```ts
+import { makeResendBatch } from '@openprim/mail/batch/resend'
+
+const batch = makeResendBatch({ apiKey: process.env.RESEND_API_KEY! })
+
+const results = await batch.send(
+  subscribers.map(({ email, name }) => ({
+    from: 'Example Shop <news@example.com>',
+    to: email,
+    subject: `${name}, your weekly digest`,
+    text: digestFor(name),
+  })),
+  { idempotencyKey: 'digest-2027-week-2' },
+)
+
+results.forEach((result, i) => {
+  if (!result.ok) console.log(`Email ${i} didn't go out:`, result.error.message)
+})
+```
+
+The results are in the order of your list. Make it as long as you like: Resend takes 100 emails per request and the rest goes in the next one. If something fails halfway, send the same list with the same key again, and Resend skips the emails it already has.
+
+`makePostmarkBatch({ serverToken })` from `@openprim/mail/batch/postmark` does the same, 500 per request and without a key.
+
 ## When a send fails
 
 ```ts

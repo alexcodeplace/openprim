@@ -1,3 +1,4 @@
+import { toBrevoBody } from './brevo-body.js'
 import {
   MailProviderError,
   type AttachmentSupport,
@@ -16,19 +17,6 @@ export type BrevoAdapterConfig<M extends MailMessage = PlainMailMessage> = {
 
 const BREVO_URL = 'https://api.brevo.com/v3/smtp/email'
 
-function toRecipients(value: string | string[]): { email: string }[] {
-  const list = Array.isArray(value) ? value : [value]
-  return list.map((email) => ({ email }))
-}
-
-function parseFrom(from: string): { email: string; name?: string } {
-  const angle = from.match(/^(.+?)\s*<([^>]+)>$/)
-  if (angle) {
-    return { name: angle[1]!.trim(), email: angle[2]!.trim() }
-  }
-  return { email: from.trim() }
-}
-
 export function makeBrevoAdapter<M extends MailMessage = PlainMailMessage>({
   apiKey,
   fetchImpl = fetch,
@@ -36,18 +24,7 @@ export function makeBrevoAdapter<M extends MailMessage = PlainMailMessage>({
 }: BrevoAdapterConfig<M>): MailAdapter<M> {
   return {
     async send(msg: M): Promise<MailResult> {
-      const body = {
-        sender: parseFrom(msg.from),
-        to: toRecipients(msg.to),
-        cc: msg.cc ? toRecipients(msg.cc) : undefined,
-        bcc: msg.bcc ? toRecipients(msg.bcc) : undefined,
-        replyTo: msg.replyTo ? { email: msg.replyTo } : undefined,
-        subject: msg.subject,
-        htmlContent: msg.html,
-        textContent: msg.text,
-        headers: msg.headers,
-        ...attachments?.(msg),
-      }
+      const body = { ...toBrevoBody(msg), ...attachments?.(msg) }
 
       let response: Response
       try {
