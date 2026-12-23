@@ -54,6 +54,11 @@
       "types": "./dist/isolation-rls.d.ts",
       "import": "./dist/isolation-rls.js",
       "default": "./dist/isolation-rls.js"
+    },
+    "./store-db": {
+      "types": "./dist/store-db/index.d.ts",
+      "import": "./dist/store-db/index.js",
+      "default": "./dist/store-db/index.js"
     }
   },
   "files": [

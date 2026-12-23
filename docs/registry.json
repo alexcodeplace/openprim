@@ -1582,6 +1582,9 @@
         },
         {
           "name": "rbac-triad"
+        },
+        {
+          "name": "store-db"
         }
       ]
     },
