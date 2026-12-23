@@ -43,11 +43,17 @@ export type SavedCharge =
   | { kind: 'declined'; code: string }
 
 export interface SavedProvider {
-  /** Asks the buyer to save a payment method. Pass the `customerRef` of a buyer who has one already. */
+  /**
+   * Asks the buyer to save a payment method. Pass the `customerRef` of a buyer who has one already. After a lost answer, the same
+   * `saveKey` gives the same saving, for three hours at PayPal and a day at Stripe.
+   */
   startSave(request: { saveKey: string; customerRef?: string | undefined }): Promise<{ providerRef: string; customerRef: string; clientSecret: string }>
   /** What is true now. Call it on the return page and from a timer: PayPal saves the method only then, within three days. */
   checkSave(ref: SaveRef): Promise<Saving>
-  /** Prepares a charge and takes nothing. The same `chargeKey` gives the same charge. */
+  /**
+   * Prepares a charge and takes nothing. After a lost answer, the same `chargeKey` gives the same charge, for six hours at PayPal and
+   * a day at Stripe. Save `providerRef` before you call `charge`, so that only one of them ever takes money.
+   */
   startCharge(request: SavedChargeRequest): Promise<{ providerRef: string }>
   /** What is true now. PayPal doesn't keep every refusal, so a declined charge can be `started` there. */
   checkCharge(ref: SavedChargeRef): Promise<SavedCharge>

@@ -3,8 +3,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import type { Querier } from '@openprim/db'
 import { createPgliteClient } from '../../db/src/postgres/pglite.js'
 import { createD1Client } from '../../db/src/sqlite/d1.js'
-import { formSubmissions, formsD1Sql, formsSchema, formsTableSql, type FormsDb, type FormsSchema } from './schema.js'
-import { createDbSubmissionStore, recordSubmission, type SubmissionStore } from './store.js'
+import { formSubmissions, formsSchema, type FormsDb, type FormsSchema } from './schema.js'
+import { createDbSubmissionStore, pushSchema, recordSubmission, type SubmissionStore } from './store.js'
 import { issueRenderToken } from './antispam.js'
 import type { FormDef } from './types.js'
 
@@ -17,11 +17,10 @@ const recForm: FormDef = {
 interface Opened { db: FormsDb; stop(): Promise<void> }
 async function postgres(): Promise<Opened> {
   const db = createPgliteClient({ schema: formsSchema })
-  await db.$client.exec(formsTableSql())
   return { db, stop: () => db.$client.close() }
 }
 async function d1(): Promise<Opened> {
-  const { binding, stop } = await startD1(formsD1Sql())
+  const { binding, stop } = await startD1()
   return { db: createD1Client(binding, { schema: formsSchema }), stop }
 }
 
@@ -34,6 +33,8 @@ describe.each([['PostgreSQL', postgres], ['D1', d1]] as const)('submissions on %
     const opened = await open()
     db = opened.db as Querier<FormsSchema>
     stop = opened.stop
+    await pushSchema(opened.db)
+    await pushSchema(opened.db) // can run again
     store = createDbSubmissionStore(opened.db)
   }, 60_000)
   beforeEach(async () => { await db.delete(formSubmissions) })

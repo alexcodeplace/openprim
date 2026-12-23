@@ -40,6 +40,18 @@ describe('native content export',()=>{
     const parsed=await parseContentImport(new TextEncoder().encode(serialized),limits);expect(parsed).toEqual(bundle)
   })
 
+  it('exports the versions of an entry only for a person who may edit it', async () => {
+    const db = await fixture()
+    await insertProtectedEntry(db)
+    await db.execute(sql`UPDATE content_entries SET status = 'published' WHERE id = ${entryId}`)
+    const run = (capabilities: string[], includeRevisions: boolean) => db.transaction((tx) => exportContent(tx, { id: 'other', capabilities: new Set(capabilities) },
+      { typeKeys: ['book'], includeRevisions, limits }, { audit }))
+    const read = ['read', 'read_protected']
+    expect((await run(read, false)).entries).toHaveLength(1)
+    await expect(run(read, true)).rejects.toMatchObject({ name: 'ContentAuthorizationError', operation: 'edit' })
+    expect((await run([...read, 'edit_others', 'edit_published'], true)).revisions).toHaveLength(1)
+  })
+
   it('rejects a credential in a stored revision even when valid protection state is present', async () => {
     const db = await fixture()
     await insertProtectedEntry(db)

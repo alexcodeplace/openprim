@@ -53,7 +53,8 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@openprim/db": "workspace:^"
+    "@openprim/db": "workspace:^",
+    "@openprim/i18n": "workspace:^"
   },
   "peerDependencies": {
     "drizzle-orm": "catalog:"

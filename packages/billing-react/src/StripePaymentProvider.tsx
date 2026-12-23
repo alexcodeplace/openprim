@@ -11,7 +11,7 @@ import type {
 import type { ChargeResult } from '@openprim/billing'
 import { useCallback, useEffect, useMemo, useState, type ReactElement, type ReactNode } from 'react'
 import { PaymentUiContext, type ConfirmPaymentOptions, type PaymentConfirmResult, type PaymentDone, type PaymentUiContextValue } from './context'
-import { PaymentConfirmError, PaymentProviderError } from './errors'
+import { PaymentConfirmError, PaymentProviderError, isPaymentConfirmError } from './errors'
 import { assertClientSecretShape, assertPublishableKey } from './guards'
 
 export interface StripePaymentProviderProps {
@@ -44,6 +44,11 @@ const PAYS_LATER = new Set([
   'verify_with_microdeposits',
 ])
 
+/** How long Stripe can take to say how a payment stands. After that it counts as no answer. */
+const ANSWER_MS = 15_000
+
+const notFinished = () => new PaymentConfirmError("The payment wasn't finished. Please try again.", 'payment_not_finished')
+
 /** `null` when the buyer still has to do something here, for example after closing a QR code that they didn't pay. */
 function doneWith({ status, next_action: action }: PaymentIntent): PaymentDone | null {
   if (status === 'succeeded') return { kind: 'succeeded' }
@@ -65,18 +70,31 @@ function StripePaymentUiBridge({
   const [initError, setInitError] = useState<PaymentProviderError | null>(null)
   const [returned, setReturned] = useState<PaymentUiContextValue['returned']>(null)
 
-  /** How the payment stands at Stripe. `null`: the buyer still has to pay. Rejects when there is no answer. */
+  /**
+   * How the payment stands at Stripe. `null`: nobody paid, and nobody can without this form. Rejects when there is no answer, and
+   * while the buyer can still finish the payment elsewhere: in their bank's app, or with a QR code that they scanned.
+   */
   const ask = useCallback(async (): Promise<PaymentDone | null> => {
-    const answer = await Promise.resolve(stripePromise).then((loaded) => loaded?.retrievePaymentIntent(clientSecret)).catch(() => undefined)
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const answer = await Promise.race([
+      Promise.resolve(stripePromise).then((loaded) => loaded?.retrievePaymentIntent(clientSecret)).catch(() => undefined),
+      new Promise<undefined>((resolve) => { timer = setTimeout(() => resolve(undefined), ANSWER_MS) }),
+    ])
+    clearTimeout(timer)
     if (!answer?.paymentIntent) {
       throw new PaymentConfirmError("We couldn't find out if the payment went through. Try again here: you won't pay twice.", 'payment_unknown')
     }
-    return doneWith(answer.paymentIntent)
+    const done = doneWith(answer.paymentIntent)
+    if (!done && answer.paymentIntent.status === 'requires_action') throw notFinished()
+    return done
   }, [stripePromise, clientSecret])
 
   /** After a payment was sent: Stripe may still be working on it, so "nobody paid" only counts when it says so twice. */
   const check = useCallback(async (): Promise<PaymentDone | null> => {
-    const now = await ask()
+    const now = await ask().catch((error: unknown) => {
+      if (isPaymentConfirmError(error) && error.code === 'payment_not_finished') return null
+      throw error
+    })
     if (now) return now
     await new Promise((resolve) => { setTimeout(resolve, 3000) })
     return ask()
@@ -148,7 +166,7 @@ function StripePaymentUiBridge({
       }
       if (!payment) return { kind: 'requires_redirect' }
       // The next try confirms the same payment, so it can't charge twice.
-      return { kind: 'error', error: new PaymentConfirmError("The payment wasn't finished. Please try again.", 'payment_not_finished') }
+      return { kind: 'error', error: notFinished() }
     },
     [stripe, elements, ask, check],
   )

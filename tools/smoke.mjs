@@ -1059,6 +1059,7 @@ import { stripe as makeStripeAdapter } from '@openprim/billing/stripe'
   // Real ledger seam over the SAME pglite db → proves billing/dist → ledger/dist → pglite
   // composition through the packaged exports maps (the L2 pilot's whole point), not a fake.
   const billingLedger = { appendEntry }
+  assert.equal(appendEntry.knowsSameAs, true) // billing refuses a ledger without it, so the build has to keep it
   const billingDb = ledgerDb
   const entriesByKey = (key) =>
     ledgerDb
@@ -1541,7 +1542,7 @@ import { createAutomation as createMarketingAutomation } from '@openprim/marketi
   )
   assert.equal(escaped.length, 0) // zero unlawful sends escaped the legal gate
 
-  // (d) capability authority split: self-managed has no automation → typed throw; brevo advertises it
+  // (d) capability authority split: self-managed has no automation → typed throw; brevo says why
   await assert.rejects(
     () => createMarketingAutomation(selfManaged, { name: 'drip', listId: 'l1' }),
     (err) => err?.name === 'UnsupportedOperation' && err.capability === 'automation',
@@ -1552,7 +1553,11 @@ import { createAutomation as createMarketingAutomation } from '@openprim/marketi
     senderEmail: 'news@example.com',
     complianceStore: createMarketingComplianceStore(),
   })
-  assert.equal(brevo.supports.automation, true)
+  assert.equal(brevo.supports.automation, false)
+  await assert.rejects(
+    () => createMarketingAutomation(brevo, { name: 'drip', listId: 'l1' }),
+    (err) => err?.name === 'UnsupportedOperation' && err.capability === 'automation' && err.message === brevo.unsupported.automation,
+  )
 
   // (e) syncSuppression flows through listSuppressed for a DB-shaped store with NO `suppressed` array
   const known = [

@@ -88,6 +88,7 @@ try {
 ```
 
 - When one of three vouchers was refunded, any two of them can still be used.
+- One that you issued with a line or item ID of your own ends when the whole order was refunded.
 - A small compensation ends nothing. A unit counts as refunded when at least nine tenths of what the buyer paid for it went back.
   Save `paidMinor` with your orders, so that this is exact when an order has a discount and several lines.
 - `pending` means that the refund is under way. If the payment provider refuses it, the voucher or download works again.

@@ -15,6 +15,7 @@ import {
   ingestWebhook,
   InvalidAmountError,
   isChargeConflictError,
+  isLedgerOutdatedError,
   reconcileCharge,
   RefundExceedsPaidError,
   refundCharge,
@@ -1234,6 +1235,56 @@ describe('refundCharge and confirmRefund', () => {
       .from(ledgerEntries)
       .where(eq(ledgerEntries.idempotencyKey, refundKey))
     expect(refundRows).toHaveLength(1)
+  })
+})
+
+describe('a ledger from before the other keys', () => {
+  /** It books whatever it gets, as an earlier version does. */
+  const outdated = (db: Awaited<ReturnType<typeof createTestDb>>): { ledger: LedgerSeam; db: typeof db } => ({
+    ledger: { appendEntry: (tx, { sameAs: _unknown, ...entry }) => appendEntry(tx, entry) }, db,
+  })
+  const books = async (db: Awaited<ReturnType<typeof createTestDb>>) => (await db.select().from(ledgerEntries)).map(({ idempotencyKey: key }) => key)
+  const refund = { chargeKey: 'ord-1', amount: 700, currency: 'USD', providerRef: 're_3PqLmN2eZvKYlo2C', providerChargeId: 'pi_1' }
+  const payment = { chargeKey: 'SALE1', providerRef: 'SALE1', amount: 1200, currency: 'USD', subscriptionId: 'I-1', period: '2026-07', paidAt: '2026-07-04T10:00:00.000Z' }
+
+  it('is refused for money that may be booked already, and nothing is booked twice', async () => {
+    const db = await createTestDb()
+    await db.insert(ledgerEntries).values([
+      { idempotencyKey: idempotencyKey(['refund', 'pi_1', refund.providerRef]), delta: -700n, currency: 'USD', reason: 'earlier' },
+      { idempotencyKey: idempotencyKey(['charge', 'I-1:2026-07']), delta: 1200n, currency: 'USD', reason: 'earlier' },
+    ])
+    const before = await books(db)
+    const refundKey = idempotencyKey(['refund', 'ord-1', refund.providerRef])
+    for (const book of [() => confirmRefund(refundKey, refund, outdated(db)), () => confirmSettlement('SALE1', payment, outdated(db))]) {
+      const error: unknown = await book().catch((reason: unknown) => reason)
+      expect(isLedgerOutdatedError(error)).toBe(true)
+      expect(String(error)).toContain('@openprim/ledger 0.1.9')
+    }
+    expect(await books(db)).toEqual(before)
+  })
+
+  it('still books money that has only one key', async () => {
+    const db = await createTestDb()
+    await confirmSettlement('ord-1', { amount: 500, currency: 'USD', providerRef: 'pi_1' }, outdated(db))
+    expect(await books(db)).toEqual(['charge:ord-1'])
+  })
+
+  it('makes a webhook say what to install, and the event counts once after the update', async () => {
+    const db = await createTestDb()
+    const dedupStore = memoryDedupStore()
+    const dispatch = vi.fn()
+    const said = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const deliver = ({ ledger }: { ledger: LedgerSeam }) => ingestWebhook(new Request('https://host/webhook', { method: 'POST', body: '{}' }), {
+      provider: makeProvider({ provider: 'paypal', parseWebhook: vi.fn(async (): Promise<ProviderEvent> => ({ eventId: 'WH-1', kind: 'settlement', ...payment })) }),
+      dedupStore, dispatch, ledger, db,
+    })
+    const refused = await deliver(outdated(db))
+    expect([refused.status, await refused.text()]).toEqual([500, expect.stringContaining('npm install @openprim/ledger@latest')])
+    expect(said).toHaveBeenCalledTimes(1)
+    said.mockRestore()
+    expect([dispatch.mock.calls.length, await books(db)]).toEqual([0, []])
+    expect((await deliver({ ledger: asLedgerSeam() })).status).toBe(200)
+    expect([dispatch.mock.calls.length, await books(db)]).toEqual([1, ['charge:SALE1']])
   })
 })
 

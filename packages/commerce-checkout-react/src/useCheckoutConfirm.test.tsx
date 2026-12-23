@@ -12,6 +12,7 @@ import { useCheckoutConfirm } from './useCheckoutConfirm.js'
 import { useCheckout } from './useCheckout.js'
 import { CheckoutProvider } from './CheckoutProvider.js'
 import type { CheckoutClient } from './client.js'
+import { loadRecord } from './idempotency.js'
 
 beforeEach(() => {
   sessionStorage.clear()
@@ -91,6 +92,13 @@ describe('useCheckoutConfirm', () => {
     await reachAwaitingPayment()
     screen.getByText('confirm').click()
     await waitFor(() => expect(screen.getByTestId('phase').textContent).toBe('confirming'))
+  })
+
+  it('an unclear payment stays unclear when the form can not ask the provider', async () => {
+    sessionStorage.setItem('checkout:c1', JSON.stringify({ idempotencyKey: 'k', orderId: 'o1', unclear: true }))
+    mount(cardClient(vi.fn().mockResolvedValue({ status: 'charging', clientSecret: 'cs_123' })))
+    await waitFor(() => expect(screen.getByTestId('phase').textContent).toBe('failed'))
+    expect(loadRecord('c1')?.unclear).toBe(true)
   })
 
   it('double confirm() rapidly calls billing-react confirm once', async () => {

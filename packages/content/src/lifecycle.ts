@@ -753,8 +753,11 @@ function authorizeCreateReplay(
     || entry.statusDefinitionRevision !== status.revision || (entry.visibility === 'members' && !principal.member)) {
     throw new ContentLifecycleError('access-denied', 'content is unavailable')
   }
+  // Only the person who made the entry gets here. As long as nobody has changed it, it holds just what they sent.
+  const unchanged = entry.updatedAt.getTime() === entry.createdAt.getTime()
+  const readable = unchanged ? { ...status, published: true, internal: false } : status
   try {
-    authorizeContentAction({ principal, type, status, entry, operation: entry.passwordProtected ? 'readProtected' : 'read' })
+    authorizeContentAction({ principal, type, status: readable, entry, operation: entry.passwordProtected ? 'readProtected' : 'read' })
   } catch {
     throw new ContentLifecycleError('access-denied', 'content is unavailable')
   }

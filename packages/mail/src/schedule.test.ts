@@ -228,7 +228,13 @@ it('SendGrid sends nothing when it gives no usable batch ID, because the email c
   }
 })
 
-it('SendGrid must confirm that it cancelled', async () => {
+it('SendGrid may confirm without a text that it cancelled', async () => {
+  const { fetchImpl, calls } = provider(() => new Response(null, { status: 201 }))
+  await expect(makeSendGridScheduler({ apiKey: 'key', fetchImpl }).cancel('BatchOne')).resolves.toBeUndefined()
+  expect(calls).toHaveLength(1)
+})
+
+it('SendGrid must not say that it did something else', async () => {
   const { fetchImpl } = provider(() => json({ batch_id: 'BatchOne', status: 'pause' }, 201))
   await expect(makeSendGridScheduler({ apiKey: 'key', fetchImpl }).cancel('BatchOne')).rejects.toMatchObject({ name: 'MailProviderError' })
 })

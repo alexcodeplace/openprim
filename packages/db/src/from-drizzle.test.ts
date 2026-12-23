@@ -78,6 +78,8 @@ describe('a client of the app', () => {
     expect(await ours.transaction(async (tx) => { kept = tx; return save(tx, 'a') })).toEqual(['a'])
     expect(() => getTransactionIdentity(kept!)).toThrowError(expect.objectContaining({ code: 'transaction-capability', reason: 'inactive' }))
     expect(await ours.select().from(notes)).toEqual([{ id: 'a', body: 'ours' }])
+    // Outside a transaction `execute` gives what the driver gives, as with the clients of this package.
+    expect(await ours.execute(sql`select id from notes`)).toMatchObject({ rows: [{ id: 'a' }] })
     await db.transaction(async (tx) => {
       expect(() => getTransactionIdentity(tx as never)).toThrow()
       expect((await tx.execute(sql`select 1 as one`)).rows).toEqual([{ one: 1 }])

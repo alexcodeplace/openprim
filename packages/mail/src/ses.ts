@@ -13,7 +13,7 @@ import {
   type MailResult,
   type PlainMailMessage,
 } from './index.js'
-import { encoded } from './names.js'
+import { encoded, quoted } from './names.js'
 import { pairs } from './pairs.js'
 
 export type SesAdapterConfig<M extends MailMessage = PlainMailMessage> = {
@@ -28,10 +28,15 @@ export type SesAdapterConfig<M extends MailMessage = PlainMailMessage> = {
   attachments?: AttachmentSupport<'ses', M>
 }
 
-/** SES wants a name with other letters than ASCII in encoded words: https://docs.aws.amazon.com/ses/latest/APIReference/API_SendEmail.html */
+/**
+ * SES wants a name with other letters than ASCII in encoded words: https://docs.aws.amazon.com/ses/latest/APIReference/API_SendEmail.html
+ * One with punctuation is in quotes, as in every email header (RFC 5322), because a comma would end the address.
+ */
+const written = (raw: string) => encoded(quoted(raw))
+
 function toList(value: string | string[] | undefined): string[] | undefined {
   if (value === undefined) return undefined
-  return (Array.isArray(value) ? value : [value]).map(encoded)
+  return (Array.isArray(value) ? value : [value]).map(written)
 }
 
 /** SES sets these itself: https://docs.aws.amazon.com/ses/latest/dg/header-fields.html */
@@ -63,13 +68,13 @@ function toCommandInput(msg: MailMessage, files: Record<string, unknown> | undef
   }
 
   return {
-    FromEmailAddress: encoded(msg.from),
+    FromEmailAddress: written(msg.from),
     Destination: {
       ToAddresses: toList(msg.to),
       CcAddresses: toList(msg.cc),
       BccAddresses: toList(msg.bcc),
     },
-    ReplyToAddresses: msg.replyTo ? [encoded(msg.replyTo)] : undefined,
+    ReplyToAddresses: msg.replyTo ? [written(msg.replyTo)] : undefined,
     Content: { Simple: { ...body, ...files } },
     EmailTags: msg.tags
       ? pairs(msg.tags).map(([Name, Value]) => ({ Name, Value }))

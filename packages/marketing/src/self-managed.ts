@@ -57,8 +57,12 @@ export type SelfManagedCreds = {
   replyTo?: string
 }
 
-function campaignSendKey(campaignId: string, email: string): string {
-  return `marketing:${encodeURIComponent(campaignId)}:${encodeURIComponent(email)}`
+/** Resend takes a key of 256 characters at most, and each Hebrew letter in the name of a campaign has six here. */
+async function campaignSendKey(campaignId: string, email: string): Promise<string> {
+  const key = `marketing:${encodeURIComponent(campaignId)}:${encodeURIComponent(email)}`
+  if (key.length <= 256) return key
+  const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(key)))
+  return `marketing:${Array.from(hash, (byte) => byte.toString(16).padStart(2, '0')).join('')}`
 }
 
 export function makeSelfManagedAdapter(creds: SelfManagedCreds): MarketingAdapter & {
@@ -131,7 +135,7 @@ export function makeSelfManagedAdapter(creds: SelfManagedCreds): MarketingAdapte
           recipients,
           trackingBaseUrl: opts.trackingBaseUrl,
         },
-        (message) =>
+        async (message) =>
           sender.send({
             from,
             to: message.email,
@@ -140,7 +144,7 @@ export function makeSelfManagedAdapter(creds: SelfManagedCreds): MarketingAdapte
             html: message.html,
             text: message.text,
             headers: message.headers,
-            idempotencyKey: campaignSendKey(campaignId, message.email),
+            idempotencyKey: await campaignSendKey(campaignId, message.email),
           }),
       )
     },
