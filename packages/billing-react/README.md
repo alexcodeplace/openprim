@@ -40,6 +40,10 @@ function PayButton() {
 
 You get the `clientSecret` from a charge your server started, for example with [`@openprim/billing`](https://www.npmjs.com/package/@openprim/billing). When `status` is `succeeded`, the browser is done. Wait for the payment webhook on your server before you deliver the order.
 
-`processing` means that the buyer is done, but you don't have the money yet. A bank debit can take days, a voucher has to be paid first, and money that you only reserved stays there until you take it. Your webhook tells you how it ends, so don't ask the buyer to pay again.
+`processing` means that the buyer is done, but you don't have the money yet. A bank debit can take days, a voucher has to be paid first, and money that you only reserved stays there until you take it. Stripe tells your server how it ends, so don't ask the buyer to pay again.
+
+A buyer who closes a QR code without paying gets an `error`, and the form stays. The next try confirms the same payment, so it can't charge twice.
+
+Put the same form on the page at `returnUrl`. When a buyer comes back from their bank, it asks Stripe how the payment went, and `status` tells you, without the form in between.
 
 The form takes payments (`pi_…`). It refuses the secret of a card that is only saved (`seti_…`).

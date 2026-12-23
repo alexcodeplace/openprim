@@ -8,17 +8,25 @@ capability and does not change that established API.
 
 ## What to show
 
-`useCheckout()` tells you the `phase`. Show the payment form in `awaiting_payment` and `confirming`.
+`useCheckout()` tells you the `phase`. Show the payment form whenever there is a `clientSecret`.
 
 | `phase` | What to show the buyer |
 | --- | --- |
-| `settling` | "Your payment is on its way." The checkout asks your server until the order is paid or failed. |
+| `settling` | "Your payment is on its way." The checkout asks your server how it went, for two minutes. |
 | `settle_timeout` | The same, and that you'll send an email. A bank debit can take days. `retry()` asks your server again. |
 | `paid` | Your server has the money. |
-| `failed` | The payment didn't go through. After a refused card, `submit` brings the form back for the same order. |
+| `unfulfillable` | You have the money, but can't deliver. Say that, and that you'll send it back. |
+| `failed` | Not paid. With a `clientSecret` the form still works, for example after a refused card. Without one, `submit` starts a new order. |
 
-Once the buyer paid, the form stays away, also after a reload. `reset()` starts a new order, so don't offer it in `settling` and
-`settle_timeout`: the buyer could pay twice.
+**While a payment is on its way, nobody can start a second one.** `submit` asks your server about the first order instead, also when
+the cart changed, and `reset` does nothing. That lasts until your server says that the order is paid, failed or cancelled, also after
+a reload. When you know that a payment failed and your server still waits for it, call `resetFailedPayment`. If you are wrong, the
+buyer can pay twice, so ask your payment provider first.
+
+**A bank debit can fail days later, and a voucher can run out.** Stripe then reports `payment_intent.payment_failed`, and your server
+has to mark the order: cancel the payment at Stripe, and call `failOrder` from `@openprim/commerce-orders`. `makeSettlementDispatch`
+doesn't do that yet. Stripe sends the same event for every refused card, and there the buyer can still try again, so leave those orders
+open.
 
 ## Complete purchase capability
 

@@ -1,4 +1,4 @@
-import { useCallback, useContext, useRef } from 'react'
+import { useCallback, useContext, useEffect, useRef } from 'react'
 import { useConfirmPayment } from '@openprim/billing-react'
 import { CheckoutContext } from './context.js'
 import { CheckoutProviderError, isPaymentConfirmError } from './errors.js'
@@ -12,14 +12,33 @@ export function useCheckoutConfirm(): {
   if (!ctx) throw new CheckoutProviderError('useCheckoutConfirm')
   // Throws here (billing-react contract) if no PaymentUiContext — the intended guard
   // that this hook runs only inside the host's StripePaymentProvider subtree.
-  const { confirm: confirmPayment, status } = useConfirmPayment()
+  const { confirm: confirmPayment, status, returned } = useConfirmPayment()
   const { cartId, dispatch, state } = ctx
   const confirming = useRef(false)
 
+  // The buyer comes back from their bank's page. `confirming` while the PSP is asked how the payment went, so that nobody can start
+  // a second order. If they paid, the server may not know yet, but the form isn't needed any more.
+  const checking = useRef(false)
+  const { phase, orderId: openOrder, clientSecret } = state
+  useEffect(() => {
+    if (!openOrder || !clientSecret) return
+    if (returned === 'checking') {
+      checking.current = true
+      if (phase === 'awaiting_payment') dispatch({ type: 'CONFIRMING' })
+    } else if (returned) {
+      markSubmitted(cartId)
+      dispatch({ type: 'SETTLING', orderId: openOrder, submitted: true })
+    } else if (checking.current) {
+      checking.current = false
+      if (phase === 'confirming') dispatch({ type: 'AWAIT_PAYMENT', orderId: openOrder, clientSecret })
+    }
+  }, [cartId, clientSecret, dispatch, openOrder, phase, returned])
+
   const confirm = useCallback(async (opts: { returnUrl: string }): Promise<void> => {
-    // Guard: only act in awaiting_payment (§6). A confirm() before submit, after the phase
+    // Guard: only act while the form is there (§6). A confirm() before submit, after the phase
     // moved on, or while another confirm is in flight is a no-op — never a stray/double charge.
-    if (!state.clientSecret || !state.orderId || state.phase !== 'awaiting_payment') return
+    // After a refused card the secret is still there, and the next try confirms the same payment.
+    if (!state.clientSecret || !state.orderId || (state.phase !== 'awaiting_payment' && state.phase !== 'failed')) return
     if (confirming.current) return
     confirming.current = true
     const orderId = state.orderId

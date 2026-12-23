@@ -7,6 +7,7 @@ export {
   type PaymentUiContextValue,
   type ConfirmPaymentOptions,
   type PaymentConfirmResult,
+  type PaymentDone,
 } from './context'
 export {
   PaymentProviderError,

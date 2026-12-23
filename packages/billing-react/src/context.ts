@@ -28,12 +28,20 @@ export interface ConfirmPaymentOptions {
   returnUrl: string
 }
 
+/** What a payment can be when the buyer is done with it. */
+export type PaymentDone = Extract<PaymentConfirmResult, { kind: 'succeeded' | 'processing' }>
+
 /** The neutral context a PSP provider populates. */
 export interface PaymentUiContextValue {
   /** True once the PSP element is mounted + ready to accept input. */
   ready: boolean
   /** Confirm the payment client-side. Neutral result; PSP-specific confirm lives in the provider. */
   confirm: (opts: ConfirmPaymentOptions) => Promise<PaymentConfirmResult>
+  /**
+   * For a buyer who comes back from their bank's page: `checking` until the PSP told how the payment went, then the result if the
+   * buyer is done. The form stays away as long as this is set.
+   */
+  returned?: 'checking' | PaymentDone | null
   /** Set if the PSP element failed to initialise (load/config error). */
   error: import('./errors').PaymentProviderError | null
 }

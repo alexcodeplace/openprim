@@ -16,8 +16,8 @@ import {
 const POLL_BACKOFF_MS = [1000, 2000, 4000, 8000] as const
 const POLL_BUDGET_MS = 120_000
 
-const TERMINAL_SUCCESS = new Set(['paid', 'fulfilled', 'completed'])
-const TERMINAL_FAILURE = new Set(['failed', 'cancelled', 'unfulfillable'])
+const TERMINAL_SUCCESS = new Set(['paid', 'fulfilled', 'completed', 'partially_refunded', 'refunded'])
+const TERMINAL_FAILURE = new Set(['failed', 'cancelled'])
 
 export function CheckoutProvider(props: {
   client: CheckoutClient
@@ -32,9 +32,22 @@ export function CheckoutProvider(props: {
   const cartVersionRef = useRef(cartVersion)
   const attemptEpoch = useRef(0)
 
+  const stateRef = useRef(state)
+  stateRef.current = state
+
   useEffect(() => {
     cartVersionRef.current = cartVersion
   })
+
+  /** Is a payment being sent, or is it unclear if there was one? A buyer who comes back from their bank's page may have paid. */
+  const isBusy = useCallback(() => stateRef.current.phase === 'confirming' || stateRef.current.phase === 'settling', [])
+
+  /** The order that the buyer paid for, until the server knows how it ended. */
+  const onItsWay = useCallback((): string | null | undefined => {
+    if (stateRef.current.submitted) return stateRef.current.orderId
+    const rec = loadRecord(cartId)
+    return rec?.submitted ? rec.orderId : null
+  }, [cartId])
 
   // Resume on mount: a persisted record + a non-terminal order → re-enter settling.
   useEffect(() => {
@@ -48,7 +61,13 @@ export function CheckoutProvider(props: {
 
   const submit = useCallback(
     async (input: Omit<CheckoutStartInput, 'idempotencyKey'>): Promise<void> => {
-      if (submitting.current) return
+      if (submitting.current || isBusy()) return
+      // Also when the cart changed: a second order could be paid while the first payment is on its way.
+      const paidOrder = onItsWay()
+      if (paidOrder) {
+        dispatch({ type: 'SETTLING', orderId: paidOrder, submitted: true })
+        return
+      }
       submitting.current = true
       const epoch = ++attemptEpoch.current
       const mintVersion = cartVersion
@@ -57,9 +76,7 @@ export function CheckoutProvider(props: {
         const idempotencyKey = ensureKey(cartId, makeIdempotencyKey)
         const res = await client.start({ ...input, idempotencyKey })
         if (attemptEpoch.current !== epoch) return
-        const saved = loadRecord(cartId)
-        const submitted = saved?.orderId === res.orderId && saved.submitted
-        if (res.clientSecret && !submitted) {
+        if (res.clientSecret) {
           if (
             cartVersionRef.current !== undefined &&
             cartVersionRef.current !== mintVersion
@@ -76,8 +93,8 @@ export function CheckoutProvider(props: {
             dispatch({ type: 'AWAIT_PAYMENT', orderId: res.orderId, clientSecret: res.clientSecret })
           }
         } else {
-          persistRecord(cartId, { idempotencyKey, orderId: res.orderId, mintCartVersion: mintVersion, submitted })
-          dispatch({ type: 'SETTLING', orderId: res.orderId, submitted })
+          persistRecord(cartId, { idempotencyKey, orderId: res.orderId, mintCartVersion: mintVersion })
+          dispatch({ type: 'SETTLING', orderId: res.orderId })
         }
       } catch (e) {
         if (attemptEpoch.current !== epoch) return
@@ -95,14 +112,18 @@ export function CheckoutProvider(props: {
         submitting.current = false
       }
     },
-    [client, cartId, cartVersion, makeIdempotencyKey],
+    [client, cartId, cartVersion, makeIdempotencyKey, isBusy, onItsWay],
   )
 
-  const reset = useCallback(() => {
+  const resetFailedPayment = useCallback(() => {
     attemptEpoch.current++
     clearRecord(cartId)
     dispatch({ type: 'RESET' })
   }, [cartId])
+
+  const reset = useCallback(() => {
+    if (!isBusy() && !onItsWay()) resetFailedPayment()
+  }, [isBusy, onItsWay, resetFailedPayment])
 
   const retry = useCallback(() => {
     if (state.phase !== 'settle_timeout') return
@@ -112,12 +133,12 @@ export function CheckoutProvider(props: {
   }, [cartId, state.phase])
 
   // Proactive cart-change guard (§0.1 layer a + a.1): unmount stale PaymentElement when cart diverges.
-  // awaiting_payment ONLY — invalidating during confirming would CART_CHANGED while confirm() is
-  // in flight at the PSP (charge committed, un-abortable); SETTLING is then rejected → double charge.
+  // awaiting_payment, or failed while the form still works — invalidating during confirming would CART_CHANGED while
+  // confirm() is in flight at the PSP (charge committed, un-abortable); SETTLING is then rejected → double charge.
   useEffect(() => {
     if (
       state.clientSecret &&
-      state.phase === 'awaiting_payment' &&
+      (state.phase === 'awaiting_payment' || state.phase === 'failed') &&
       cartVersion !== undefined &&
       state.mintCartVersion !== null &&
       state.mintCartVersion !== cartVersion
@@ -146,7 +167,13 @@ export function CheckoutProvider(props: {
           dispatch({ type: 'PAID' })
           return
         }
+        if (res.status === 'unfulfillable') {
+          clearRecord(cartId)
+          dispatch({ type: 'UNFULFILLABLE' })
+          return
+        }
         if (TERMINAL_FAILURE.has(res.status)) {
+          clearRecord(cartId) // nobody can pay this order any more → the next submit mints a fresh key
           dispatch({ type: 'FAILED', error: null })
           return
         }
@@ -175,8 +202,8 @@ export function CheckoutProvider(props: {
   }, [state.phase, state.orderId, state.submitted, client, cartId])
 
   const value = useMemo<CheckoutContextValue>(
-    () => ({ state, client, cartId, makeIdempotencyKey, dispatch, submit, reset, retry }),
-    [state, client, cartId, makeIdempotencyKey, submit, reset, retry],
+    () => ({ state, client, cartId, makeIdempotencyKey, dispatch, submit, reset, resetFailedPayment, retry }),
+    [state, client, cartId, makeIdempotencyKey, submit, reset, resetFailedPayment, retry],
   )
 
   return <CheckoutContext.Provider value={value}>{children}</CheckoutContext.Provider>
