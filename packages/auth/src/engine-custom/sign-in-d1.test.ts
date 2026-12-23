@@ -122,9 +122,9 @@ describe('custom auth sign-in on native D1', () => {
   it('manages users: finds, lists, invites, keeps the last administrator and enables again', async () => {
     const engine = connect()
     const ann = (await engine.createUser({ email: 'ann@example.test', password: 'pw', roles: ['admin'] })).userId
-    const bob = (await engine.createUser({ email: 'bob@example.test', roles: ['Admin'] })).userId
+    const bob = (await engine.createUser({ email: 'bob@example.test', roles: ['Admin', 'x"admin'] })).userId
     await expect(engine.createUser({ email: 'Ann@example.test', password: 'pw' })).rejects.toMatchObject({ code: 'AUTH_EMAIL_TAKEN' })
-    expect(await engine.getUser({ email: 'bob@example.test' })).toMatchObject({ id: bob, roles: ['Admin'], status: 'active' })
+    expect(await engine.getUser({ email: 'bob@example.test' })).toMatchObject({ id: bob, roles: ['Admin', 'x"admin'], status: 'active' })
     expect((await engine.listUsers({ role: 'admin' })).users.map(({ id }) => id)).toEqual([ann])
 
     await expect(engine.disableUser(ann, { keepOne: 'admin' })).rejects.toMatchObject({ code: 'AUTH_LAST_OF_ROLE' })
@@ -142,6 +142,16 @@ describe('custom auth sign-in on native D1', () => {
     expect(await sessionVersion(ann)).toBe(2)
     expect(await engine.refresh(session.refreshToken)).toBeNull()
     await expect(engine.enableUser('nobody')).rejects.toMatchObject({ code: 'AUTH_ACTIVATION_NOT_FOUND' })
+  })
+
+  it('keeps one of two administrators who remove each other at the same moment', async () => {
+    const engine = connect()
+    const ids: string[] = []
+    for (const name of ['ann', 'bob']) ids.push((await engine.createUser({ email: `${name}@example.test`, roles: ['admin'] })).userId)
+    const results = await Promise.allSettled(ids.map((id) => engine.disableUser(id, { keepOne: 'admin' })))
+    expect(results.map(({ status }) => status).sort()).toEqual(['fulfilled', 'rejected'])
+    expect(results.find(({ status }) => status === 'rejected')).toMatchObject({ reason: { code: 'AUTH_LAST_OF_ROLE' } })
+    expect((await engine.listUsers({ role: 'admin', status: 'active' })).total).toBe(1)
   })
 
   async function replayFixture() {
