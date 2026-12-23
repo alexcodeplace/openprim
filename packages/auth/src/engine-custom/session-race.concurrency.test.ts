@@ -238,3 +238,21 @@ describe('a refresh-token replay', () => {
     expect(await activeSessions(userId)).toHaveLength(1)
   })
 })
+
+describe('two administrators who remove each other', () => {
+  it.each([
+    ['disableUser', (userId: string) => engine().disableUser(userId, { keepOne: 'boss' })],
+    ['setUserRoles', (userId: string) => engine().setUserRoles(userId, [], { keepOne: 'boss' })],
+  ])('leave one of them, with %s at the same moment', async (_name, remove) => {
+    for (let round = 0; round < 10; round++) {
+      const bosses = [await user(), await user()]
+      for (const { userId } of bosses) await engine().setUserRoles(userId, ['boss'])
+      const results = await Promise.allSettled(bosses.map(({ userId }) => remove(userId)))
+      expect(results.map(({ status }) => status).sort()).toEqual(['fulfilled', 'rejected'])
+      expect(results.find(({ status }) => status === 'rejected')).toMatchObject({ reason: { code: 'AUTH_LAST_OF_ROLE' } })
+      const { users } = await engine().listUsers({ role: 'boss', status: 'active' })
+      expect(users).toHaveLength(1)
+      await engine().disableUser(users[0]!.id)
+    }
+  })
+})

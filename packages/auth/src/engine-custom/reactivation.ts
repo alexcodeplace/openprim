@@ -1,6 +1,7 @@
-import { and, eq } from 'drizzle-orm'
+import { and, eq, sql } from 'drizzle-orm'
 import { isTransactionCapabilityError, type PostgresTransaction, type TransactionalDatabase } from '@openprim/db'
 import { UserActivationError, isUserActivationError } from '../user-activation.js'
+import { hasD1Storage } from './d1-session-storage.js'
 import { revokeServiceTokensForUser } from './service-token.js'
 import { bumpSessionVersion } from './refresh.js'
 import type { CustomAuthSchema } from './schema.js'
@@ -13,6 +14,24 @@ export async function reactivateUser<S extends Record<string, unknown>>(
     || /[\x00-\x1f\x7f\ud800-\udfff]/u.test(userId)) throw new UserActivationError('AUTH_ACTIVATION_INVALID_INPUT')
   const id = userId
   try {
+    if (hasD1Storage(db)) {
+      const { authUsers, userSessions, serviceTokens } = tables
+      const disabled = and(eq(authUsers.id, id), eq(authUsers.status, 'disabled'))
+      const column = (field: { name: string }) => sql.identifier(field.name)
+      const revoke = (table: typeof userSessions | typeof serviceTokens) => db.prepare(sql`
+        update ${table} set ${column(table.status)} = 'revoked'
+        where ${eq(table.userId, id)} and exists (select 1 from ${authUsers} where ${disabled})
+      `)
+      // The account comes last, because the others ask whether it was disabled.
+      await db.batch([revoke(userSessions), revoke(serviceTokens), db.prepare(sql`
+        update ${authUsers} set ${column(authUsers.status)} = 'active', ${column(authUsers.sessionVersion)} = ${column(authUsers.sessionVersion)} + 1
+        where ${disabled}
+      `)])
+      const [user] = await db.select({ status: authUsers.status }).from(authUsers).where(eq(authUsers.id, id)).limit(1)
+      if (!user) throw new UserActivationError('AUTH_ACTIVATION_NOT_FOUND')
+      if (user.status !== 'active') throw new UserActivationError('AUTH_ACTIVATION_INTEGRITY')
+      return
+    }
     await db.transaction(async tx => {
       const [original] = await tx.select({ id: tables.authUsers.id, status: tables.authUsers.status })
         .from(tables.authUsers).where(eq(tables.authUsers.id, id)).limit(1).for('update')

@@ -1,6 +1,7 @@
 import * as React from 'react'
 import * as RRadio from '@radix-ui/react-radio-group'
 import { cn } from './cva'
+import { labelIdOf, useFieldControl } from './Field'
 
 export interface RadioGroupProps {
   value?: string
@@ -15,8 +16,19 @@ export interface RadioGroupProps {
 }
 
 export function RadioGroup({ className, children, ...props }: RadioGroupProps) {
+  const field = useFieldControl()
   return (
-    <RRadio.Root className={cn('flex flex-col gap-2', className)} {...props}>
+    <RRadio.Root
+      {...(field && {
+        // A `<label for>` can't name a group. The app's own `aria-label` goes first.
+        'aria-labelledby': props['aria-label'] ? undefined : labelIdOf(field.id),
+        'aria-describedby': field.describedBy,
+        'aria-invalid': field.invalid || undefined,
+        'aria-required': field.required,
+      })}
+      className={cn('flex flex-col gap-2', className)}
+      {...props}
+    >
       {children}
     </RRadio.Root>
   )

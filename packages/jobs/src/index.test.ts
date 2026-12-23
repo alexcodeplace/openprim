@@ -177,6 +177,19 @@ it('the key is made from what the schema made of the payload, and each skip is l
   info.mockRestore()
 })
 
+it('an async key function, from plain JavaScript, still gives each job its own key', async () => {
+  const registry = createJobRegistry<Env>()
+  const ran: number[] = []
+  registry.register('mail', { '~standard': { version: 1 as const, vendor: 'test', validate: (value: unknown) => ({ value: value as { n: number } }) } }, async (_env, { n }) => { ran.push(n) })
+  const keys = new Set<string>()
+  // A store that writes the key into a longer text, as most do.
+  const store: IdempotencyStore = { seen: async (key) => keys.has(`job:${key}`), mark: async (key) => { keys.add(`job:${key}`) } }
+  const key = (async ({ payload }: JobEnvelope) => `mail:${(payload as { n: number }).n}`) as never
+  for (const n of [1, 2, 1]) await registry.dispatch({ tag: 'env' }, { type: 'mail', payload: { n } }, { idempotency: { key, store } })
+  expect(ran).toEqual([1, 2])
+  expect([...keys]).toEqual(['job:mail:1', 'job:mail:2'])
+})
+
 it('the key is made only from a payload that the schema accepts', async () => {
   const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
   const registry = createJobRegistry<Env>()

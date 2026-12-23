@@ -192,6 +192,19 @@ describe('maintained Better Auth OIDC composition', () => {
     await expect(client.refresh(tokens.refreshToken!)).rejects.toMatchObject({ code: 'oidc_authentication_failed', operation: 'refresh' })
   })
 
+  it('endSessions ends offline access too, unless you keep the tokens', async () => {
+    const fixture = await setup()
+    const { client, registered } = await fixture.register()
+    const { tokens } = await fixture.login(client)
+    const stored = await fixture.opaqueToken(registered.client_id)
+    await fixture.runtime.engine.endSessions(fixture.userId, { keepTokens: true })
+    expect(await fixture.runtime.engine.verifySession(fixture.session.accessToken)).toBeNull()
+    expect(await stored()).toMatchObject({ revoked: null })
+    await fixture.runtime.engine.endSessions(fixture.userId)
+    expect(await stored()).toBeUndefined()
+    await expect(client.refresh(tokens.refreshToken!)).rejects.toMatchObject({ code: 'oidc_authentication_failed', operation: 'refresh' })
+  })
+
   it('a password reset ends the sessions even if the tokens cannot be ended', async () => {
     const fixture = await setup()
     await fixture.post('/request-password-reset', { email: fixture.credentials.email })

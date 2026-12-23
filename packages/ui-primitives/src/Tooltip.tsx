@@ -18,7 +18,7 @@ export function Tooltip({ content, children, side = 'top', className }: TooltipP
           <RTooltip.Content
             side={side}
             className={cn(
-              'rounded-md border border-border bg-[var(--openprim-neutral-3)] px-2 py-1 text-xs text-[var(--openprim-neutral-11)] shadow-[var(--openprim-shadow-sm)]',
+              'z-50 rounded-md border border-border bg-[var(--openprim-neutral-3)] px-2 py-1 text-xs text-[var(--openprim-neutral-11)] shadow-[var(--openprim-shadow-sm)]',
               className,
             )}
           >

@@ -64,7 +64,6 @@
     "@tooling/tsdown-config": "workspace:*",
     "@tooling/vitest-config": "workspace:^",
     "drizzle-orm": "catalog:",
-    "miniflare": "4.20260730.0",
     "tsdown": "catalog:",
     "typescript": "catalog:",
     "@types/node": "22.20.1",

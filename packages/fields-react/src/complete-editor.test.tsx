@@ -83,7 +83,7 @@ describe('CompleteFieldValuesEditor', () => {
     fireEvent.click(screen.getByRole('button',{name:'Add Items row'}))
     const titles = screen.getAllByLabelText('Title')
     fireEvent.change(titles[1]!,{target:{value:'Second'}})
-    const moveUp = screen.getByRole('button',{name:'Move Items row 2 up'})
+    const moveUp = screen.getByRole('button',{name:'Move up: Items row 2'})
     moveUp.focus()
     fireEvent.click(moveUp)
     expect(document.activeElement).toBe(moveUp)

@@ -53,7 +53,7 @@ describe('Select', () => {
       </Select>,
     )
     const trigger = screen.getByRole('combobox', { name: 'Fruit' })
-    expect(trigger.className).toContain('focus-visible:outline-[var(--openprim-focus-ring-color)]')
+    expect(trigger.className).toContain('focus-visible:outline-[color:var(--openprim-focus-ring-color)]')
     fireEvent.keyDown(trigger, { key: 'ArrowDown' })
     const option = await screen.findByRole('option', { name: 'Apple' })
     expect(option.parentElement?.parentElement?.className ?? '').toContain('shadow-[var(--openprim-shadow-md)]')

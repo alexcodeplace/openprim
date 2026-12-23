@@ -9,7 +9,7 @@ export interface ButtonProps
 }
 
 const buttonBaseClasses =
-  'inline-flex min-h-[var(--openprim-touch-min)] items-center justify-center gap-2 focus-visible:outline-[var(--openprim-focus-ring-width)] focus-visible:outline-[var(--openprim-focus-ring-color)] focus-visible:outline-offset-[var(--openprim-focus-ring-offset)] disabled:cursor-not-allowed disabled:opacity-[var(--openprim-opacity-disabled)] aria-[busy=true]:cursor-progress aria-[busy=true]:opacity-[var(--openprim-opacity-muted)]'
+  'inline-flex min-h-[var(--openprim-touch-min)] items-center justify-center gap-2 focus-visible:outline-[length:var(--openprim-focus-ring-width)] focus-visible:outline-[color:var(--openprim-focus-ring-color)] focus-visible:outline-offset-[var(--openprim-focus-ring-offset)] disabled:cursor-not-allowed disabled:opacity-[var(--openprim-opacity-disabled)] aria-[busy=true]:cursor-progress aria-[busy=true]:opacity-[var(--openprim-opacity-muted)]'
 
 const buttonRadiusClasses = {
   none: 'rounded-none',

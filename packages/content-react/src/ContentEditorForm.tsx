@@ -2,6 +2,7 @@ import { useCallback, useState } from 'react'
 import type { ContentEntry, ContentInput, ContentVisibility } from '@openprim/content'
 import { RichTextEditor } from '@openprim/ui-editor'
 import type { ContentClient } from './client.js'
+import { withDates } from './dates.js'
 
 export interface ContentEditorFormProps {
   client: ContentClient
@@ -35,7 +36,7 @@ export function ContentEditorForm({ client, entry, onSaved, className }: Content
     }
     try {
       const saved = await client.put(input)
-      onSaved?.(saved)
+      onSaved?.(withDates(saved))
     } catch (e: unknown) {
       setError(e instanceof Error ? e : new Error(String(e)))
     } finally {

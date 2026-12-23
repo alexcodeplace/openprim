@@ -1,5 +1,6 @@
-import { and, desc, eq, gte, ilike, lt, lte, or } from 'drizzle-orm'
+import { and, desc, eq, gte, lt, lte, or, sql, type SQLWrapper } from 'drizzle-orm'
 import type { Querier } from '@openprim/db'
+import type { PortableQuerier } from '@openprim/db/sqlite/d1'
 import { decodeCursor, encodeCursor } from './cursor.js'
 import { auditLog } from './schema.js'
 import type { AuditSchema } from './schema.js'
@@ -37,6 +38,11 @@ function assertValidDate(value: Date, field: string): void {
   }
 }
 
+/** Whether the text is part of the column, in upper or lower case. Postgres and D1 both have these functions. */
+function contains(column: SQLWrapper, text: string) {
+  return sql`replace(lower(${column}), lower(${text}), '') <> lower(${column})`
+}
+
 function buildFilterConditions(filter: ListAuditFilter) {
   const conditions = []
 
@@ -63,14 +69,9 @@ function buildFilterConditions(filter: ListAuditFilter) {
     assertValidDate(filter.to, 'to')
     conditions.push(lte(auditLog.createdAt, filter.to))
   }
-  if (filter.q !== undefined) {
-    const pattern = `%${filter.q}%`
+  if (filter.q) {
     conditions.push(
-      or(
-        ilike(auditLog.action, pattern),
-        ilike(auditLog.entityType, pattern),
-        ilike(auditLog.actorLabel, pattern),
-      )!,
+      or(contains(auditLog.action, filter.q), contains(auditLog.entityType, filter.q), contains(auditLog.actorLabel, filter.q))!,
     )
   }
   if (filter.cursor !== undefined) {
@@ -95,14 +96,14 @@ function buildFilterConditions(filter: ListAuditFilter) {
  * responsibility. On a multi-tenant audit surface, always pass `tenant` (fail-open default).
  */
 export async function listAudit<S extends AuditSchema>(
-  db: Querier<S>,
+  db: PortableQuerier<S>,
   filter: ListAuditFilter = {},
 ): Promise<ListAuditResult> {
   const limit = clampLimit(filter.limit)
   const conditions = buildFilterConditions(filter)
   const whereClause = conditions.length > 0 ? and(...conditions) : undefined
 
-  const rows = await db
+  const rows = await (db as Querier<S>)
     .select()
     .from(auditLog)
     .where(whereClause)

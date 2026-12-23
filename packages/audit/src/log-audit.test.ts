@@ -1,10 +1,10 @@
-import { describe, expect, it } from 'vitest'
+import { expect, it } from 'vitest'
 import type { Querier } from '@openprim/db'
 import { logAudit } from './log-audit.js'
 import type { AuditSchema } from './schema.js'
-import { countAudit, createTestDb, getAuditById } from './test-fixture.js'
+import { countAudit, getAuditById, onBothDatabases } from './test-fixture.js'
 
-describe('logAudit', () => {
+onBothDatabases('logAudit', (createTestDb) => {
   it('inserts a row and returns logged:true with id', async () => {
     const db = await createTestDb()
 

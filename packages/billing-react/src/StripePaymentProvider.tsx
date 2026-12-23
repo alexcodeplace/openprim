@@ -3,6 +3,7 @@ import { loadStripe } from '@stripe/stripe-js'
 import type {
   PaymentIntent,
   Stripe,
+  StripeError,
   StripeElementLocale,
   StripeElementsOptions,
   Appearance,
@@ -66,10 +67,20 @@ function StripePaymentUiBridge({
 
   /** How the payment stands at Stripe. `null`: the buyer still has to pay. Rejects when there is no answer. */
   const ask = useCallback(async (): Promise<PaymentDone | null> => {
-    const answer = await stripe?.retrievePaymentIntent(clientSecret).catch(() => null)
-    if (!answer?.paymentIntent) throw new PaymentConfirmError("We couldn't find out if the payment went through.", 'payment_unknown')
+    const answer = await Promise.resolve(stripePromise).then((loaded) => loaded?.retrievePaymentIntent(clientSecret)).catch(() => undefined)
+    if (!answer?.paymentIntent) {
+      throw new PaymentConfirmError("We couldn't find out if the payment went through. Try again here: you won't pay twice.", 'payment_unknown')
+    }
     return doneWith(answer.paymentIntent)
-  }, [stripe, clientSecret])
+  }, [stripePromise, clientSecret])
+
+  /** After a payment was sent: Stripe may still be working on it, so "nobody paid" only counts when it says so twice. */
+  const check = useCallback(async (): Promise<PaymentDone | null> => {
+    const now = await ask()
+    if (now) return now
+    await new Promise((resolve) => { setTimeout(resolve, 3000) })
+    return ask()
+  }, [ask])
 
   // Stripe adds the secret to the address when it sends the buyer back. The form waits for the answer then.
   useEffect(() => {
@@ -107,7 +118,9 @@ function StripePaymentUiBridge({
         elements,
         confirmParams: { return_url: opts.returnUrl },
         redirect: 'if_required',
-      })
+      }).catch((): { paymentIntent?: undefined; error: StripeError } => ({
+        error: { type: 'api_connection_error', message: "The payment couldn't be sent. Please try again." },
+      }))
       // Stripe refuses to confirm a payment twice. That is no failure, so read what became of the first one. An older voucher
       // doesn't count then: the buyer is trying to pay in another way.
       const payment = result.paymentIntent ?? result.error?.payment_intent
@@ -118,7 +131,8 @@ function StripePaymentUiBridge({
         // the form is found before anything is sent.
         if (!payment && result.error.type !== 'validation_error') {
           try {
-            const now = await ask()
+            const lost = result.error.type === 'api_connection_error' || result.error.type === 'api_error'
+            const now = await (lost ? check() : ask())
             if (now) return now
           } catch (error) {
             return { kind: 'error', error: error as PaymentConfirmError }
@@ -136,12 +150,12 @@ function StripePaymentUiBridge({
       // The next try confirms the same payment, so it can't charge twice.
       return { kind: 'error', error: new PaymentConfirmError("The payment wasn't finished. Please try again.", 'payment_not_finished') }
     },
-    [stripe, elements, ask],
+    [stripe, elements, ask, check],
   )
 
   const value = useMemo(
-    () => ({ ready, confirm, error: initError, returned }),
-    [ready, confirm, initError, returned],
+    () => ({ ready, confirm, check, error: initError, returned }),
+    [ready, confirm, check, initError, returned],
   )
 
   return <PaymentUiContext.Provider value={value}>{children}</PaymentUiContext.Provider>

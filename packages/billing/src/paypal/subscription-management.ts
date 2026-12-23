@@ -195,19 +195,24 @@ export async function subscriptionRequest<T>(operation: () => Promise<T>): Promi
     throw new PaypalSubscriptionError('PAYPAL_SUBSCRIPTION_REQUEST_FAILED', 'provider request')
   }
 }
+/**
+ * @openprim/util/outbound-fetch: redirect 'manual' (Workers refuse 'error'); a redirect is never followed with the token.
+ * The request's deadline ends when the answer arrives; the body is read here within the rest of the budget, so the client's
+ * own reads of it never wait on the network.
+ */
+export async function fetchInTime(input: string | URL | Request, init: RequestInit | undefined, fetcher: typeof fetch): Promise<Response> {
+  const started = Date.now()
+  const response = await outboundFetch(input, init, { fetch: fetcher, timeoutMs: 15_000 })
+  const body = NULL_BODY.has(response.status) ? null : await readBoundedBytes(response, { timeoutMs: remainingMs(started, 15_000) })
+  return new Response(body, { status: response.status, statusText: response.statusText, headers: response.headers })
+}
 export function subscriptionFetch(base: string, fetcher: typeof fetch): typeof fetch {
   if (!['https://api-m.paypal.com', 'https://api-m.sandbox.paypal.com'].includes(base)) return fail(INPUT, 'API origin')
   return async (input, init) => {
     const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url)
     if (url.origin !== base || url.username || url.password) return fail(INPUT, 'request origin')
-    // @openprim/util/outbound-fetch: redirect 'manual' (Workers refuse 'error'); a redirect is never followed with the token.
-    // The request's deadline ends when the answer arrives; the body is read here within the rest of the budget, so the client's
-    // own reads of it never wait on the network.
-    const started = Date.now()
     try {
-      const response = await outboundFetch(input, init, { fetch: fetcher, timeoutMs: 15_000 })
-      const body = NULL_BODY.has(response.status) ? null : await readBoundedBytes(response, { timeoutMs: remainingMs(started, 15_000) })
-      return new Response(body, { status: response.status, statusText: response.statusText, headers: response.headers })
+      return await fetchInTime(input, init, fetcher)
     } catch (error) {
       if (isOutboundFetchError(error) && error.code === 'redirect') return fail('PAYPAL_SUBSCRIPTION_REQUEST_FAILED', 'redirect')
       throw isOutboundFetchError(error) && error.cause !== undefined ? error.cause : error

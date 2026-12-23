@@ -4,9 +4,11 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": { "types": "./index.d.ts", "default": "./index.js" }
+    ".": { "types": "./index.d.ts", "default": "./index.js" },
+    "./d1": { "types": "./d1.d.ts", "default": "./d1.js" }
   },
   "devDependencies": {
+    "miniflare": "4.20260730.0",
     "vitest": "catalog:"
   }
 }
