@@ -1,3 +1,4 @@
+import { OutboundFetchError } from '@openprim/util/outbound-fetch'
 import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest'
 import { brevoAttachments, resendAttachments, sendgridAttachments } from './attachments.js'
 import type { MailMessage, MailMessageWithAttachments } from './index.js'
@@ -200,6 +201,11 @@ describe.each(providers)('when %s says no', (name) => {
     const { fetchImpl } = provider()
     expect(await failure(schedulers(name, fetchImpl).schedule(message, at))).toMatchObject({ name: 'MailProviderError', provider: name, retryable: true })
     expect(await failure(schedulers(name, fetchImpl).cancel('abc-1'))).toMatchObject({ name: 'MailProviderError', provider: name, retryable: true })
+  })
+
+  it('and a request that can not be sent is not tried again', async () => {
+    const fetchImpl = (async () => { throw new OutboundFetchError('invalid_request') }) as typeof fetch
+    expect(await failure(schedulers(name, fetchImpl).cancel('abc-1'))).toMatchObject({ name: 'MailProviderError', message: `${name} request failed`, retryable: false })
   })
 
   it('with a redirect, the key is not sent there', async () => {
