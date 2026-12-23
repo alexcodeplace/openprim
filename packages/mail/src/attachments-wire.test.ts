@@ -45,11 +45,11 @@ it('Resend, and the same request as its own SDK makes', async () => {
 })
 
 it('Amazon SES, which gets base64 once', async () => {
-  const requests: { path: string; body: string }[] = []
+  const requests: { path: string; body: Uint8Array }[] = []
   const client = new SESv2Client({
     region: 'eu-west-1',
     credentials: { accessKeyId: 'offline', secretAccessKey: 'offline' },
-    requestHandler: { handle: async (request: { path: string; body: string }) => {
+    requestHandler: { handle: async (request: { path: string; body: Uint8Array }) => {
       requests.push(request)
       return { response: { statusCode: 200, headers: { 'content-type': 'application/json' }, body: new TextEncoder().encode('{"MessageId":"ses-1"}') } }
     } } as never,
@@ -58,7 +58,7 @@ it('Amazon SES, which gets base64 once', async () => {
     .resolves.toEqual({ id: 'ses-1', provider: 'ses' })
   expect(requests).toHaveLength(1)
   expect(requests[0]!.path).toBe('/v2/email/outbound-emails')
-  expect(JSON.parse(requests[0]!.body).Content.Simple).toEqual({
+  expect(JSON.parse(new TextDecoder().decode(requests[0]!.body)).Content.Simple).toEqual({
     Subject: { Data: 'Your invoice', Charset: 'UTF-8' },
     Body: { Html: { Data: plain.html, Charset: 'UTF-8' }, Text: { Data: 'Attached', Charset: 'UTF-8' } },
     Attachments: [

@@ -65,7 +65,7 @@ async function acknowledgment(response: Response, timeoutMs: number): Promise<Ma
 
 /** Original message mapping over one explicit provider request, without SDK logging or ambient routing. */
 export function makeResendAdapter<M extends MailMessage = PlainMailMessage>(config: ResendAdapterConfig<M>): MailAdapter<M> {
-  const apiKey = config?.apiKey, attachments = config?.attachments, fetcher = config?.fetchImpl === undefined ? globalThis.fetch : config.fetchImpl
+  const { apiKey, attachments, fetchImpl: fetcher = globalThis.fetch } = config ?? {} as ResendAdapterConfig<M>
   if (typeof apiKey !== 'string' || !/^[\x21-\x7e]{1,512}$/.test(apiKey)) throw new MailValidationError('Invalid Resend configuration', 'apiKey')
   if (typeof fetcher !== 'function') throw new MailValidationError('Invalid Resend configuration', 'fetchImpl')
   return {

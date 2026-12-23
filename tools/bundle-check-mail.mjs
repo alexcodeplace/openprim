@@ -1,13 +1,13 @@
 import { gzipSync } from 'node:zlib'
 import { build } from 'esbuild'
 
-// The two email examples on openprim.net/compare, and the bytes they had there on 23 December 2026 after
-// `esbuild app.ts --bundle --minify --platform=node` and `gzip -9`. Whatever else @openprim/mail can do has an import path
+// The two email examples on openprim.net/compare, and the bytes each took before @openprim/mail could do more than send:
+// `esbuild app.ts --bundle --minify --platform=node` and `gzip -9`, on 23 December 2026. Everything else has an import path
 // of its own, so an app that sends a plain email stays at that size. The slack is for the few bytes that hook a capability in.
-const SLACK = 32
+const SLACK = 24
 const PROVIDERS = {
-  resend: { adapter: 'makeResendAdapter', key: 'RESEND_API_KEY', bytes: 3055, retryKey: '\n    idempotencyKey: `receipt-${order}`,' },
-  sendgrid: { adapter: 'makeSendGridAdapter', key: 'SENDGRID_API_KEY', bytes: 1510, retryKey: '' },
+  resend: { adapter: 'makeResendAdapter', key: 'RESEND_API_KEY', bytes: 3042, retryKey: '\n    idempotencyKey: `receipt-${order}`,' },
+  sendgrid: { adapter: 'makeSendGridAdapter', key: 'SENDGRID_API_KEY', bytes: 1507, retryKey: '' },
 }
 /** What turns each capability on, and the names in its code that belong to other providers. */
 const CAPABILITIES = {
