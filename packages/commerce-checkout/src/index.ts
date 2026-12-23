@@ -7,6 +7,8 @@ export {
   FulfillmentIncompleteError,
   OrderNotChargeableError,
   PaymentFailedError,
+  PaymentUnclearError,
+  isPaymentUnclearError,
   OrderChargeConflictError,
   OrderIdempotencyConflictError,
   OrderNotFoundError,
@@ -32,6 +34,7 @@ export { failCheckout } from './fail.js'
 export { getCheckoutStatus } from './status.js'
 export { reconcileStuckCharges } from './reconcile/index.js'
 export {
+  checkoutCart,
   checkoutSession,
   checkoutRequest,
   checkoutSchema,
@@ -50,6 +53,9 @@ export type {
   CheckoutDeps,
   CheckoutInput,
   IntentStore,
+  LatePayment,
+  OpenPayment,
+  OpenPayments,
   Order,
   OrdersSchema,
   PaymentProvider,

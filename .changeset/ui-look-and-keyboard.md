@@ -24,7 +24,7 @@ Dialogs open in the middle, the layout components have gaps, buttons take your a
 - `SelectTrigger` and `RadioGroup` take the label, hint, error and `required` of their `Field`.
 - `Calendar` gives `onSelect` the day that was clicked, also for a range or several days. It gave the end of the range or the last day, for example when somebody clicked before the start.
 - `toast()` returns the ID that `dismiss` takes.
-- The notification list says that loading failed and offers another try. It said that there was nothing. When "Mark read" fails, it says so. The bell follows the list when both get the same `client`.
+- The notification list says that loading failed and offers another try, and the keyboard stays there. It said that there was nothing. When "Mark read" fails, it says so. The bell follows the list when both get the same `client`.
 - Reviews keep their `purchaseId` when your server sends it. Its type is now optional, because a public list can leave it out.
 - Entries from `useContentList` and after saving have real dates, as their type says, also when your client passes on JSON.
 - Names for screen readers and voice control contain the text that people see: calendar days, "H2" in the editor, "Notifications, 1 unread", "Mark read", "Move up", "Move down", "Remove field", "Parent blocks", "Ancestor blocks" and "Block type".

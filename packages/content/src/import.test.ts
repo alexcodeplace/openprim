@@ -699,6 +699,24 @@ describe('native content import',()=>{
 
   it('rolls back journal-only staging without exposing canonical rows',async()=>{const {pg,manifest,journal,plan,session}=await prepare(),resumed=await pg.db.transaction((tx)=>resumeContentImport(tx,journal,authorization,admin,manifest,session.id,command(plan,session,'rollback:resume'))),rolled=await pg.db.transaction((tx)=>rollbackContentImport(tx,journal,authorization,effects,admin,resumed.id,command(plan,resumed,'rollback:apply')));expect(rolled.state).toBe('rolledBack');expect((await pg.db.transaction((tx)=>tx.execute<{count:number}>(sql`SELECT COUNT(*)::int AS count FROM content_entries`)))[0]).toMatchObject({count:0});expect((await pg.db.transaction((tx)=>tx.execute<{count:number}>(sql`SELECT COUNT(*)::int AS count FROM content_type_definitions`)))[0]).toMatchObject({count:0})})
 
+  it('waits for a change of a status that is under way, and does not publish on top of it',async()=>{
+    const pg=await fixture(),manifest=await bundle(),journal=createDbContentImportJournal()
+    await pg.db.execute(sql`INSERT INTO content_status_definitions (key,origin,version,active,current_revision,canonical_hash,definition,created_at,updated_at) VALUES ('old','db',1,true,1,${'a'.repeat(64)},'{}',${fixed},${fixed})`)
+    const plan=await pg.db.transaction((tx)=>planContentImport(tx,authorization,admin,manifest,{scope:{tenantKey:'tenant-1',typeKeys:['book']},conflictPolicy:'mappedReplacement'}))
+    const start=await pg.db.transaction((tx)=>startContentImport(tx,journal,authorization,admin,manifest,{plan,staging:{hostSessionId:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaab1',visibility:'hiddenUntilPublish'},operationId:'status:start'}))
+    const staged=await stageAll(pg,manifest,journal,plan,start)
+    let changed!:()=>void,commit!:()=>void
+    const isChanged=new Promise<void>((resolve)=>{changed=resolve}),mayCommit=new Promise<void>((resolve)=>{commit=resolve})
+    const change=pg.dbB.transaction(async(tx)=>{await tx.execute(sql`UPDATE content_status_definitions SET version=2,current_revision=2 WHERE key='old'`);changed();await mayCommit})
+    await isChanged
+    const publish=pg.db.transaction((tx)=>publishContentImport(tx,journal,authorization,effects,admin,staged.id,command(plan,staged,'status:publish')))
+    publish.catch(()=>{})
+    await new Promise((resolve)=>{setTimeout(resolve,300)})
+    commit();await change
+    await expect(publish).rejects.toMatchObject({code:'stale-plan'})
+    expect(firstRow<{count:number}>(await pg.db.execute(sql`SELECT COUNT(*)::int AS count FROM content_entries`))).toMatchObject({count:0})
+  })
+
   it('allows exactly one resume claimant at one journal coordinate',async()=>{const {pg,manifest,journal,plan,session}=await prepare(),results=await Promise.allSettled([pg.db.transaction((tx)=>resumeContentImport(tx,journal,authorization,admin,manifest,session.id,command(plan,session,'race:resume:a'))),pg.dbB.transaction((tx)=>resumeContentImport(tx,journal,authorization,admin,manifest,session.id,command(plan,session,'race:resume:b')))]);oneWinner(results)})
 
   it('allows resume rather than an invalid publish to commit at a non-staged coordinate',async()=>{const {pg,manifest,journal,plan,session}=await prepare(),results=await Promise.allSettled([pg.db.transaction((tx)=>resumeContentImport(tx,journal,authorization,admin,manifest,session.id,command(plan,session,'race:resume:publish:resume'))),pg.dbB.transaction((tx)=>publishContentImport(tx,journal,authorization,effects,admin,session.id,command(plan,session,'race:resume:publish:publish')))]);oneWinner(results);expect(results.some((result)=>result.status==='fulfilled'&&result.value.state==='applying')).toBe(true)})

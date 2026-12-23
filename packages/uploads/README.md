@@ -12,6 +12,42 @@ Validation leaves and thin R2 adapters for Workers hosts. Each capability is a s
 - `uploads/quota` — pure `checkStorageQuota(used, req, limit)`
 - `uploads/presign-s3compat` — `presignR2Put` via aws4fetch (peer)
 - `uploads/r2-binding` — `putObject` over native `R2Bucket`
+- `uploads/s3`, `uploads/folder`, `uploads/vercel-blob`, `uploads/storage-r2`, `uploads/storage-postgres` — where files are kept
+
+## Where files are kept
+
+Every store has the same calls, so an app can use a folder on one server and S3 on another:
+
+```ts
+import { folder } from '@openprim/uploads/folder'
+import { s3 } from '@openprim/uploads/s3'
+
+const storage = env.S3_ENDPOINT
+  ? s3({ endpoint: env.S3_ENDPOINT, region: 'eu-central-1', bucket: 'media', accessKeyId, secretAccessKey })
+  : folder('/data/media')
+
+await storage.put('logos/acme.png', bytes, { contentType: 'image/png' })
+const file = await storage.get('logos/acme.png') // { body, size, contentType, etag, … }, or null
+```
+
+| Import | Keeps files in | Install | A browser can send files straight to it |
+| --- | --- | --- | --- |
+| `s3` from `/s3` | Amazon S3, Cloudflare R2, MinIO, Backblaze B2, Hetzner and others that speak S3 | `npm install aws4fetch` | Yes |
+| `createR2Storage` from `/storage-r2` | R2, through the binding of a Worker | `npm install aws4fetch` | Yes, with `presign` |
+| `folder` from `/folder` | A folder of your own server | | No |
+| `vercelBlob` from `/vercel-blob` | A private store of Vercel Blob | `npm install @vercel/blob` | No |
+| `createPostgresStorage` from `/storage-postgres` | Your Postgres | `npm install drizzle-orm` | No |
+| `createMemoryStorage` from `/storage-memory` | Memory, for tests | | No |
+
+- **S3:** `endpoint` is the address without the bucket. R2 wants the region `auto`. S3 has to know the size of a file first, so a stream is
+  read into memory, up to `maxStreamBytes` (64 MiB). A `Blob` or bytes are sent as they are.
+- **A folder:** what is on the disk is a record with the type and size in front of the bytes, so read it with `get` and not with a web server.
+  Several servers can share the folder when they share the disk. `list` opens every file, which takes a while with many thousands.
+- **Vercel:** pass the package itself: `import * as blob from '@vercel/blob'`, then `vercelBlob(blob)`.
+- Without a `contentType`, these three save `application/octet-stream`. They never take the type from a `Blob`, because the browser wrote it.
+
+A store of your own needs `put`, `get`, `head`, `delete` and `list` (`ObjectStorageAdapter` from `/storage`). `readRange` and `copy` are optional,
+and save time with large files.
 
 ## Direct-PUT bypass contract
 
