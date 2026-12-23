@@ -1,4 +1,5 @@
 import { createMail, type MailMessage } from '@openprim/mail'
+import { normalizeEmail } from './compliance.js'
 import {
   MarketingProviderError,
   registerMarketingAdapter,
@@ -117,7 +118,9 @@ export function makeSelfManagedAdapter(creds: SelfManagedCreds): MarketingAdapte
         )
       }
 
-      const recipients = await store.getListRecipients(campaign.listIds)
+      const listed = await store.getListRecipients(campaign.listIds)
+      const only = opts.only && new Set(opts.only.map(normalizeEmail))
+      const recipients = only ? listed.filter((email) => only.has(normalizeEmail(email))) : listed
 
       return sendCampaignThroughCompliance(
         complianceStore,

@@ -85,10 +85,10 @@ supply and validate that actual source.
 
 Import `createMorningDocumentReader` from `@openprim/invoicing/morning/read` and
 supply an explicit HTTPS API base plus the supported currencies' minor-unit digits. Pass it
-as `InvoiceDocumentRuntime.provider.reader`. It authenticates the original issuer, searches
-its bounded original-key description and retrieves the one current matching document before
-returning the existing native reconciliation result. It never issues a document or picks a
-candidate from an incomplete/ambiguous search.
+as `InvoiceDocumentRuntime.provider.reader`. It authenticates the original issuer, searches for the
+document with the original key and retrieves it again before returning the existing native
+reconciliation result. It never issues a document or picks a candidate from an
+incomplete/ambiguous search.
 
 ```ts
 const reader = createMorningDocumentReader({
@@ -99,10 +99,13 @@ const reader = createMorningDocumentReader({
 })
 ```
 
-The current create adapter also includes its original key as searchable description; remarks
-still contain the same exact key. A historical document without that searchable marker may
-remain `unknown`, which the native protocol keeps reconciliation-required instead of issuing
-again. Numeric provider amounts are checked from their original JSON lexemes through native
+The key of a document is in its remarks, which Morning prints on the document. Morning can't search
+for remarks, so the reader looks through all documents of the same type from the day before the
+request to the day after. If you issue more than `pageSize` × `maxPages` of them in three days (200
+unless you set it), the answer stays `unknown`, and nothing is issued again. Set `pageSize: 100` and
+`maxPages: 20` for up to 2000. If you call `reader.read` yourself, pass `requestedAt`, the time you
+asked for the document. Documents of earlier versions have the key as their description too, and are
+found by it. Numeric provider amounts are checked from their original JSON lexemes through native
 parse-with-source and the existing exact decimal parser. Missing runtime support is an error,
 not a rounding fallback. This leaf declares its decimal dependency separately from the original
 issuance entry. Error codes are available through the structural `isMorningDocumentReadError`.

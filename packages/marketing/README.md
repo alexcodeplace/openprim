@@ -42,9 +42,27 @@ One bad address doesn't stop the others. `sendCampaign` gives you three lists:
 
 - `sent`: the provider took the email.
 - `refused`: nobody sent it. `code` says why: `suppressed`, `unconfirmed-consent`, or `not-accepted` when your mail setup or the provider refused the address.
-- `unconfirmed`: Brevo has had this email in the last 30 minutes and sent nothing now. The first try may have gone out or not.
+- `unconfirmed`: they may have the email or not. Brevo has had it in the last 30 minutes and sent nothing now.
 
-It throws when the problem is everybody's: a wrong key, no answer, or too many requests. Some people can have the email by then. Call it again with the same campaign, and who gets it twice depends on your provider. Resend skips them for 24 hours and Brevo for 30 minutes. Amazon SES, Postmark and SendGrid send it to them again.
+## When a campaign stops halfway
+
+It throws when the problem is everybody's: a wrong key, no answer, or too many requests. If anybody can have the email by then, you get a `CampaignStoppedError` with the same three lists and a fourth, `remaining`. Send the campaign to those people when the problem is gone:
+
+```ts
+import { CampaignStoppedError } from '@openprim/marketing'
+
+try {
+  await marketing.sendCampaign('spring', options)
+} catch (error) {
+  if (!(error instanceof CampaignStoppedError)) throw error // nobody has the email
+  const { remaining } = error.result
+  await tryAgainLater(() => marketing.sendCampaign('spring', { ...options, only: remaining }))
+}
+```
+
+Without `only`, everybody gets it again through Amazon SES, Postmark and SendGrid. Resend skips people for 24 hours and Brevo for 30 minutes. The person at whom it stopped is in `unconfirmed` when the provider didn't answer. `error.cause` says what went wrong.
+
+`@openprim/marketing/brevo` hands the whole campaign to Brevo, so it can't stop halfway and doesn't take `only`.
 
 The unsubscribe link can have up to 978 characters. It's checked for everybody before the first email goes out.
 

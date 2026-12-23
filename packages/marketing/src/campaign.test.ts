@@ -2,8 +2,11 @@
 import { createMail, type MailAdapter } from '@openprim/mail'
 import { makeBrevoAdapter } from '@openprim/mail/brevo'
 import { makeResendAdapter } from '@openprim/mail/resend'
+import { makeSendGridAdapter } from '@openprim/mail/sendgrid'
 import { describe, expect, it } from 'vitest'
-import { createMemoryComplianceStore, executeCompliantSend, type CampaignLegalContext, type CompliantRecipientMessage } from './compliance.js'
+import { makeBrevoAdapter as makeBrevoCampaigns } from './brevo.js'
+import { CampaignStoppedError, createMemoryComplianceStore, executeCompliantSend, type CampaignLegalContext, type CompliantRecipientMessage } from './compliance.js'
+import type { SendCampaignOpts } from './index.js'
 import { makeSelfManagedAdapter, type SelfManagedStore } from './self-managed.js'
 
 const people = ['a', 'b', 'c', 'd', 'e', 'f'].map((name) => `${name}@example.com`)
@@ -45,7 +48,7 @@ function campaignFor(adapter: MailAdapter, { withRetry = false, recipients = peo
   const store = { getCampaign: async () => campaign, getListRecipients: async () => recipients } as unknown as SelfManagedStore
   for (const name of ['createSegment', 'listSegments', 'scheduleCampaign', 'recordOpen', 'recordClick'] as const) store[name] = (async () => undefined) as never
   const marketing = makeSelfManagedAdapter({ from: 'news@example.com', mail: createMail(adapter, withRetry ? { retry } : undefined), store, complianceStore: createMemoryComplianceStore() })
-  return () => marketing.sendCampaign('spring', { legal, trackingBaseUrl: 'https://example.com/t' })
+  return (opts: Partial<SendCampaignOpts> = {}) => marketing.sendCampaign('spring', { legal, trackingBaseUrl: 'https://example.com/t', ...opts })
 }
 const outcome = (run: Promise<{ sent: string[]; refused: unknown[]; unconfirmed?: string[] }>) => run.then(
   ({ sent, refused, unconfirmed = [] }) => `sent ${sent.length}, unconfirmed ${unconfirmed.map((email) => email[0]).join('')}, refused ${refused.length}`,
@@ -55,9 +58,9 @@ describe('the connection is lost after the provider took the third email', () =>
   it.each([
     // provider, retry, first call, second call soon after, a call when the provider has forgotten the keys, and the emails per person after each
     ['brevo', true, 'sent 5, unconfirmed c, refused 0', '111111', 'sent 0, unconfirmed abcdef, refused 0', '111111', 'sent 6, unconfirmed , refused 0', '222222'],
-    ['brevo', false, 'throws brevo request failed', '111000', 'sent 3, unconfirmed abc, refused 0', '111111', 'sent 6, unconfirmed , refused 0', '222222'],
+    ['brevo', false, 'throws campaign stopped: 2 sent, 1 unconfirmed, 3 remaining', '111000', 'sent 3, unconfirmed abc, refused 0', '111111', 'sent 6, unconfirmed , refused 0', '222222'],
     ['resend', true, 'sent 6, unconfirmed , refused 0', '111111', 'sent 6, unconfirmed , refused 0', '111111', 'sent 6, unconfirmed , refused 0', '222222'],
-    ['resend', false, 'throws resend request unavailable', '111000', 'sent 6, unconfirmed , refused 0', '111111', 'sent 6, unconfirmed , refused 0', '222222'],
+    ['resend', false, 'throws campaign stopped: 2 sent, 1 unconfirmed, 3 remaining', '111000', 'sent 6, unconfirmed , refused 0', '111111', 'sent 6, unconfirmed , refused 0', '222222'],
   ] as const)('%s, mail with retry: %s', async (name, withRetry, first, emailsFirst, second, emailsSecond, later, emailsLater) => {
     const { adapter, emails, forget } = provider(name, { lostAt: 3 })
     const send = campaignFor(adapter, { withRetry })
@@ -91,7 +94,7 @@ describe('one address that is refused', () => {
 })
 
 describe('what is wrong for everybody still stops the campaign', () => {
-  it.each([401, 402, 403, 429, 503])('status %s, at the first email', async (status) => {
+  it.each([401, 402, 403, 429])('status %s, at the first email', async (status) => {
     const { adapter, requests } = provider('brevo', { answer: () => json({}, status) })
     await expect(campaignFor(adapter)()).rejects.toMatchObject({ name: 'MailProviderError', status })
     expect(requests()).toBe(1)
@@ -104,9 +107,120 @@ describe('what is wrong for everybody still stops the campaign', () => {
   })
 
   it('and an error that is not from mail', async () => {
+    const reason = new Error('out of disk')
     const run = executeCompliantSend(createMemoryComplianceStore(), { campaignId: 'spring', campaign, legal, recipients: people, trackingBaseUrl: 'https://example.com/t' },
-      async () => { throw new Error('out of disk') })
-    await expect(run).rejects.toThrow('out of disk')
+      async () => { throw reason })
+    await expect(run).rejects.toMatchObject({ name: 'CampaignStoppedError', cause: reason, result: { unconfirmed: ['a@example.com'] } })
+  })
+})
+
+describe('a campaign that stops halfway', () => {
+  const [a, b, c, d, e, f] = people as [string, string, string, string, string, string]
+  /** SendGrid has no key against sending twice. It answers the third email with `third`, or not at all. */
+  function sendgrid(third: number | 'no answer') {
+    const got: string[] = []
+    let requests = 0
+    const fetchImpl = (async (_url, init) => {
+      requests += 1
+      const to = (JSON.parse(String(init!.body)) as { personalizations: { to: { email: string }[] }[] }).personalizations[0]!.to[0]!.email
+      if (requests === 3 && typeof third === 'number') return json({ errors: [{ message: 'words' }] }, third)
+      got.push(to)
+      if (requests === 3) throw new TypeError('connection lost')
+      return new Response(null, { status: 202, headers: { 'x-message-id': String(requests) } })
+    }) as typeof fetch
+    return { send: campaignFor(makeSendGridAdapter({ apiKey: 'key', fetchImpl })), emails: () => people.map((person) => got.filter((to) => to === person).length).join('') }
+  }
+  const stopped = async (run: Promise<unknown>) => {
+    const error: unknown = await run.then(() => undefined, (reason: unknown) => reason)
+    expect(error).toBeInstanceOf(CampaignStoppedError)
+    return error as CampaignStoppedError
+  }
+
+  it('says who has the email, and goes on with the others, so that nobody gets it twice', async () => {
+    const { send, emails } = sendgrid('no answer')
+    const error = await stopped(send())
+    expect(error).toMatchObject({ message: 'campaign stopped: 2 sent, 1 unconfirmed, 3 remaining', cause: { name: 'MailProviderError', provider: 'sendgrid', retryable: true } })
+    expect(error.result).toEqual({ sent: [a, b], unconfirmed: [c], refused: [], remaining: [d, e, f] })
+    expect(emails()).toBe('111000')
+    expect(await send({ only: error.result.remaining })).toEqual({ sent: [d, e, f], unconfirmed: [], refused: [] })
+    expect(emails()).toBe('111111')
+  })
+
+  it.each([401, 402, 403, 429])('an answer with status %s means that this person does not have it', async (status) => {
+    const { send, emails } = sendgrid(status)
+    const error = await stopped(send())
+    expect(error.result).toEqual({ sent: [a, b], unconfirmed: [], refused: [], remaining: [c, d, e, f] })
+    expect(error.cause).toMatchObject({ status })
+    await send({ only: error.result.remaining })
+    expect(emails()).toBe('111111')
+  })
+
+  it.each([500, 503])('an answer with status %s does not say', async (status) => {
+    const { result } = await stopped(sendgrid(status).send())
+    expect(result).toEqual({ sent: [a, b], unconfirmed: [c], refused: [], remaining: [d, e, f] })
+  })
+
+  it('before the provider was asked, the person at whom it stopped is one of the remaining', async () => {
+    const store = createMemoryComplianceStore()
+    const isSuppressed = store.isSuppressed.bind(store)
+    store.isSuppressed = async (email) => { if (email === c) throw new Error('database is gone'); return isSuppressed(email) }
+    const input = { campaignId: 'spring', campaign, legal, recipients: people, trackingBaseUrl: 'https://example.com/t' }
+    const { result, cause } = await stopped(executeCompliantSend(store, input, async () => undefined))
+    expect(result).toEqual({ sent: [a, b], unconfirmed: [], refused: [], remaining: [c, d, e, f] })
+    expect(cause).toMatchObject({ message: 'database is gone' })
+  })
+
+  it('leaves out of the remaining who is in the list twice and has the email', async () => {
+    const input = { campaignId: 'spring', campaign, legal, recipients: [a, b, 'A@example.com ', c, c], trackingBaseUrl: 'https://example.com/t' }
+    const { result } = await stopped(executeCompliantSend(createMemoryComplianceStore(), input, async ({ email }) => {
+      if (email === b) throw Object.assign(new Error('slow down'), { name: 'MailProviderError', retryable: true, status: 429 })
+    }))
+    expect(result).toMatchObject({ sent: [a], remaining: [b, c] })
+  })
+
+  it('and another error than this one means that nobody has it', async () => {
+    const { adapter, got } = provider('brevo', { answer: () => json({}, 401) })
+    const error: unknown = await campaignFor(adapter)().catch((reason: unknown) => reason)
+    expect(error).not.toBeInstanceOf(CampaignStoppedError)
+    expect(got).toEqual([])
+  })
+})
+
+describe('only some of the people', () => {
+  it('are the ones who are still on the lists', async () => {
+    const { adapter, got } = provider('resend')
+    expect(await campaignFor(adapter)({ only: ['B@example.com', 'gone@example.com'] })).toMatchObject({ sent: ['b@example.com'] })
+    expect(await campaignFor(adapter)({ only: [] })).toMatchObject({ sent: [] })
+    expect(got).toEqual(['b@example.com'])
+  })
+
+  it('is refused by Brevo\'s own campaigns, which go to whole lists, and an error before the campaign is as it was', async () => {
+    const requests: string[] = []
+    const fetchImpl = (async (url, init) => {
+      requests.push(`${init!.method} ${new URL(String(url)).pathname}`)
+      return String(url).includes('/contacts') ? json({ contacts: people.map((email) => ({ email })) }) : json({ recipients: { lists: [1] } })
+    }) as typeof fetch
+    const complianceStore = createMemoryComplianceStore()
+    const brevo = makeBrevoCampaigns({ apiKey: 'key', fetchImpl, senderEmail: 'news@example.com', complianceStore })
+    const opts = { legal, trackingBaseUrl: 'https://example.com/t' }
+    await expect(brevo.sendCampaign('7', { ...opts, only: [people[0]!] })).rejects.toMatchObject({ name: 'MarketingProviderError', message: 'brevo sends a campaign to whole lists', retryable: false })
+    expect(requests).toEqual([])
+
+    complianceStore.getConsent = async (email) => { if (email === 'c@example.com') throw new Error('database is gone'); return null }
+    await expect(brevo.sendCampaign('7', opts)).rejects.toThrow('database is gone')
+    expect(requests.some((request) => request.endsWith('/sendNow'))).toBe(false)
+  })
+
+  it.each([['the campaign', '/v3/emailCampaigns/7'], ['a list', '/v3/contacts/lists/1/contacts']])('at Brevo, not being able to read %s is an error and not a campaign without people', async (_, broken) => {
+    const requests: string[] = []
+    const fetchImpl = (async (url) => {
+      const { pathname } = new URL(String(url))
+      requests.push(pathname)
+      return pathname === broken ? json({ message: 'slow down' }, 429) : json({ recipients: { lists: [1] } })
+    }) as typeof fetch
+    const brevo = makeBrevoCampaigns({ apiKey: 'key', fetchImpl, senderEmail: 'news@example.com', complianceStore: createMemoryComplianceStore() })
+    await expect(brevo.sendCampaign('7', { legal, trackingBaseUrl: 'https://example.com/t' })).rejects.toMatchObject({ name: 'MarketingProviderError', retryable: true, cause: { status: 429 } })
+    expect(requests.at(-1)).toBe(broken)
   })
 })
 

@@ -1,11 +1,11 @@
-const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
+const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 
 /**
- * Brevo takes a UUID as its key. An app's own key, such as `receipt-1042`, becomes one: the same key gives the same UUID, so
- * a second try is recognized. It has the form of version 4, like the ones in Brevo's documentation.
+ * Brevo takes a UUID as its key, and one of version 4 to cancel an email. An app's own key, such as `receipt-1042`, becomes
+ * one: the same key gives the same UUID, so a second try is recognized.
  */
 export async function brevoKey(key: string): Promise<string> {
-  if (UUID.test(key)) return key
+  if (UUID_V4.test(key)) return key
   const bytes = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(key))).subarray(0, 16)
   bytes[6] = (bytes[6]! & 0x0f) | 0x40
   bytes[8] = (bytes[8]! & 0x3f) | 0x80

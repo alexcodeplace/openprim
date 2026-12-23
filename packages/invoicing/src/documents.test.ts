@@ -116,6 +116,7 @@ describe('bound issuer documents', () => {
     expect(recovered.state).toBe('issued')
     expect(issue).toHaveBeenCalledTimes(1)
     expect(read).toHaveBeenCalledTimes(1)
+    expect(read.mock.calls[0]![1]).toMatchObject({ requestedAt: expect.any(Date) })
     expect((await issuePreparedInvoiceDocument(db, owner, rt, saved.id)).document).toEqual(recovered)
   })
 

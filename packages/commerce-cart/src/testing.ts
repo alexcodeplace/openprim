@@ -60,6 +60,13 @@ export function createMemoryCartStore(): CartStore {
       carts.set(cart.id, cloneCart(cart))
     },
 
+    async update(cartId, change) {
+      const cart = carts.get(cartId)
+      const next = change(cart ? cloneCart(cart) : null)
+      carts.set(cartId, cloneCart(next))
+      return next
+    },
+
     async merge(guestCartId, userId) {
       const guest = (await this.load(guestCartId)) ?? {
         id: guestCartId,

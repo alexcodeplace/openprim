@@ -217,7 +217,8 @@ export async function listProducts(
   const [totalRow] = await db.select({ value: count() }).from(product).where(where)
   const total = Number(totalRow?.value ?? 0)
 
-  const rows = await db.select().from(product).where(where).limit(pageSize).offset(offset)
+  // Without an order Postgres may put a product on two pages and leave another one out.
+  const rows = await db.select().from(product).where(where).orderBy(asc(product.createdAt), asc(product.id)).limit(pageSize).offset(offset)
 
   const items = await hydrateProducts(db, rows, filter.audience)
   return {
