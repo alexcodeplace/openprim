@@ -488,6 +488,9 @@
           "name": "testing"
         },
         {
+          "name": "stripe"
+        },
+        {
           "name": "webhook"
         }
       ]

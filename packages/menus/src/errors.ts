@@ -55,6 +55,16 @@ export class MenuCycleError extends Error {
   }
 }
 
+/** The menu is not the one that the editor started from. */
+export class MenuConflictError extends Error {
+  get publicError() { return { code: 'MENU_CHANGED', status: 409 } }
+  readonly _tag = 'MenuConflictError' as const
+  override readonly name = 'MenuConflictError'
+  constructor(readonly key: string) {
+    super(`menu ${key} has changed since it was read`)
+  }
+}
+
 export class MenuUrlSchemeError extends Error {
   get publicError() { return { code: 'MENU_URL_NOT_ALLOWED', status: 422 } }
   readonly _tag = 'MenuUrlSchemeError' as const
@@ -81,6 +91,9 @@ export const isMenuLimitExceededError = (e: unknown): e is MenuLimitExceededErro
 
 export const isMenuCycleError = (e: unknown): e is MenuCycleError =>
   hasTag(e, 'MenuCycleError') && 'itemId' in (e as object)
+
+export const isMenuConflictError = (e: unknown): e is MenuConflictError =>
+  hasTag(e, 'MenuConflictError') && 'key' in (e as object)
 
 export const isMenuUrlSchemeError = (e: unknown): e is MenuUrlSchemeError =>
   hasTag(e, 'MenuUrlSchemeError') && 'url' in (e as object)

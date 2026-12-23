@@ -9,6 +9,8 @@
   "homepage": "https://openprim.net/packages/commerce-checkout",
   "keywords": [
     "checkout",
+    "stripe",
+    "paypal",
     "stuck-payments",
     "payment-reconciliation",
     "payment-webhooks",
@@ -62,6 +64,11 @@
       "types": "./dist/paypal/purchase.d.ts",
       "import": "./dist/paypal/purchase.js",
       "default": "./dist/paypal/purchase.js"
+    },
+    "./stripe": {
+      "types": "./dist/stripe/index.d.ts",
+      "import": "./dist/stripe/index.js",
+      "default": "./dist/stripe/index.js"
     }
   },
   "files": [

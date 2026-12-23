@@ -26,7 +26,7 @@ function newId(): string {
   return crypto.randomUUID()
 }
 
-function validateTarget(target: MenuTarget): void {
+export function validateTarget(target: MenuTarget): void {
   if (target.kind === 'url') {
     if (!target.url) throw new MenuValidationError('url', 'url target requires url')
     target.url = assertAllowedMenuUrl(target.url)
@@ -37,7 +37,7 @@ function validateTarget(target: MenuTarget): void {
   }
 }
 
-function targetColumns(target: MenuTarget) {
+export function targetColumns(target: MenuTarget) {
   if (target.kind === 'url') {
     const url = assertAllowedMenuUrl(target.url!)
     return {

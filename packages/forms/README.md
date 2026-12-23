@@ -27,13 +27,14 @@ const contact = defineForm({
   antispam: { honeypot: 'website', minFillMs: 2000 },
 })
 if (!contact.ok) throw new Error(contact.error[0]?.message)
+const form = contact.value
 
 // When you render the form: write these as hidden fields.
-const hidden = await formToken(contact.value, secret) // { _renderToken: '…', _key: '…' }
+const hidden = await formToken(form, secret) // { _renderToken: '…', _key: '…' }
 
 // When the form comes back, as a normal post or as JSON:
 export async function POST(request: Request) {
-  const result = await receiveForm(request, { form: contact.value, store: createDbSubmissionStore(db), secret })
+  const result = await receiveForm(request, { form, store: createDbSubmissionStore(db), secret })
   if (!result.ok) return backWithErrors(request, result) // or answer with result.errors
   if (!result.repeated) console.log('new message', result.value.data)
   return Response.redirect(new URL('/thanks', request.url), 303)

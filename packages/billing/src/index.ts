@@ -4,6 +4,7 @@
 import type { Querier, Schema } from '@openprim/db'
 import type { AppendEntryInput, AppendEntryResult } from '@openprim/ledger'
 import { isOutboundFetchError, readBoundedBytes } from '@openprim/util/outbound-fetch'
+import { hashToken } from '@openprim/util/tokens'
 import { morning } from './morning.js'
 import {
   ChargeConflictError,
@@ -194,8 +195,8 @@ export interface PaymentProvider {
  * the claim another delivery holds by then.
  *
  * `event_id` is text. Besides the IDs of events it gets one for each payment and refund, which starts like
- * `stripe:refund:re_1:`, and one for each delivery that the provider names. A provider can report the
- * same payment or refund in several events, and only one of them reaches `dispatch`.
+ * `stripe:refund:` and has at most 64 characters, and one for each delivery that the provider names. A provider can
+ * report the same payment or refund in several events, and only one of them reaches `dispatch`.
  *
  * TTL corollary (host contract): the winner's post + dispatch MUST complete well
  * within the claim reclaim TTL — a `dispatch` running longer than the window lets
@@ -665,11 +666,13 @@ function forPreflight(provider: string, event: SettlementEvent): SettlementEvent
 
 /**
  * The claim for the money of an event. It has the key too, because `providerRef` can name something that is paid more than once, such
- * as a subscription. A failed try moved no money, and the next one has the same `providerRef`.
+ * as a subscription. A failed try moved no money, and the next one has the same `providerRef`. A charge key can be long, and the
+ * column of the store may not be, so a hash stands for a claim of more than 64 characters.
  */
-function moneyClaim(provider: string, event: ProviderEvent): string[] {
+async function moneyClaim(provider: string, event: ProviderEvent): Promise<string[]> {
   if (event.kind === 'other' || event.kind === 'payment_failed' || !event.providerRef) return []
-  return [idempotencyKey([provider, event.kind, event.providerRef, event.kind === 'settlement' ? event.chargeKey : event.refundKey])]
+  const claim = idempotencyKey([provider, event.kind, event.providerRef, event.kind === 'settlement' ? event.chargeKey : event.refundKey])
+  return [claim.length <= 64 ? claim : `${idempotencyKey([provider, event.kind])}:${(await hashToken(claim)).slice(0, 32)}`]
 }
 
 /** The messages of the providers have a few kilobytes. */
@@ -724,7 +727,7 @@ export async function ingestWebhook<S extends Schema>(
   // A payment or refund can come in several events, and a delivery belongs to one of them. So each has a claim of its own.
   const delivery = event.deliveryId === undefined ? undefined : `${provider.provider}:delivery:${event.deliveryId}`
   const message = delivery === undefined ? [event.eventId] : [event.eventId, delivery]
-  const money = moneyClaim(provider.provider, event)
+  const money = await moneyClaim(provider.provider, event)
 
   const held: string[] = []
   // Best effort: without it the claims expire by themselves.
@@ -807,7 +810,8 @@ export async function ingestWebhook<S extends Schema>(
   }
 
   try {
-    await markProcessed(held)
+    // The money first: after a stop in between, no other event about it is dispatched again.
+    await markProcessed([...money, ...message])
   } catch {
     // markProcessed runs AFTER post+dispatch already succeeded ⇒ the event WAS
     // fully processed, so 200 is truthful, and a 500 would only make the provider
