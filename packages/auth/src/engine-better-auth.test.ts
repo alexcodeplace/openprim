@@ -338,6 +338,36 @@ describe('the lifetime of a JWT', () => {
     await verifySyntheticJwt(token, runtime, principal.userId, 3600)
   })
 
+  it('ends early when its key is deleted, and the session goes on', async () => {
+    const db = await createDb()
+    const runtime = createBetterAuthRuntime({ ...options, db })
+    await runtime.engine.createUser(SYNTHETIC_LOGIN)
+    const { accessToken, principal } = await runtime.engine.signIn(SYNTHETIC_LOGIN)
+    const jwt = async () => (await (await runtime.handler(sessionRequest('token', accessToken))).json() as { token: string }).token
+    const before = await jwt()
+    // An expired key is still published, so only deleting it ends the JWTs that it signed.
+    await db.execute(sql`UPDATE jwks SET "expiresAt" = now() - interval '1 day'`)
+    await verifySyntheticJwt(before, runtime, principal.userId)
+    await db.execute(sql`DELETE FROM jwks`)
+    await verifySyntheticJwt(await jwt(), runtime, principal.userId)
+    await expect(verifySyntheticJwt(before, runtime, principal.userId)).rejects.toThrow()
+    await expect(runtime.engine.verifySession(accessToken)).resolves.toEqual(principal)
+  })
+
+  it('comes from /token, where a 401 can be an outage, and /get-session tells which', async () => {
+    const db = await createDb()
+    const runtime = createBetterAuthRuntime({ ...options, db })
+    await runtime.engine.createUser(SYNTHETIC_LOGIN)
+    const { accessToken, principal } = await runtime.engine.signIn(SYNTHETIC_LOGIN)
+    const status = async (path: string) => (await runtime.handler(sessionRequest(path, accessToken))).status
+    await db.execute(sql`ALTER TABLE session RENAME TO session_away`)
+    expect([await status('token'), await status('get-session')]).toEqual([401, 500])
+    await db.execute(sql`ALTER TABLE session_away RENAME TO session`)
+    await runtime.engine.signOut(principal.sessionId)
+    expect([await status('token'), await status('get-session')]).toEqual([401, 200])
+    expect(await (await runtime.handler(sessionRequest('get-session', accessToken))).json()).toBeNull()
+  })
+
   it.each([0, -1, 1.5, NaN, Infinity, '30d' as never])('can not be %s', async (jwtExpiresInSeconds) => {
     const db = await createDb()
     expect(() => createBetterAuthRuntime({ ...options, db, jwtExpiresInSeconds })).toThrow('jwtExpiresInSeconds must be')

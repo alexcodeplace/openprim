@@ -59,23 +59,42 @@ disturb each other.
 
 ## What a password reset ends
 
-With Better Auth, resetting or changing a password ends every session of the user and, with the OIDC provider, every token
-of connected clients. The browser that changed the password gets a new session.
+With Better Auth, resetting or changing a password ends every session of the user. The browser that changed the password gets a new
+session. With the OIDC provider, it also ends every refresh token and every opaque access token of connected clients.
 
-A JWT from `/token` or the `set-auth-jwt` header is not a session. A service that only checks its signature accepts it until
-it expires, 15 minutes after it was made. `jwtExpiresInSeconds` changes that:
+Signed tokens can be checked without asking you, and then they work until they expire:
 
-| What the service does | A JWT works after a reset or a sign-out | Cost |
+| Signed token | Works for | Changed by |
 | --- | --- | --- |
-| Checks the signature | For up to `jwtExpiresInSeconds`, 900 by default | No request |
-| Asks `/get-session` with the session cookie | Not at all | One request and its database read, each time |
+| JWT from `/token` or the `set-auth-jwt` header | 15 minutes | `jwtExpiresInSeconds` |
+| Access token of a connected client, when it asks for a `resource` | 1 hour | `provider.accessTokenExpiresIn` |
+| ID token of a connected client | 10 hours | `provider.idTokenExpiresIn` |
 
-The session itself lasts as long as before, so a client with a session gets its next JWT from `/token` without a new sign-in.
+A service that has to know whether the session still exists asks `/get-session` with the session cookie instead of checking the JWT.
+That costs a request and a database read each time.
+
+### Get the next JWT
+
+The session lasts longer than a JWT, so a client gets the next one from `/token` without a new sign-in. `/token` answers 401 when
+nobody is signed in, and also when the database does not answer. So after a 401, ask `/get-session` before you send anybody to the
+sign-in page:
+
+| `/get-session` answers | Meaning | What to do |
+| --- | --- | --- |
+| `null` or 401 | The visitor is signed out | Show the sign-in page |
+| 500 | An outage | Leave the visitor where they are and try again later |
+
+### End all JWTs at once
+
+Delete the rows of the table `jwks`, for example to end JWTs that you gave out with a longer time. The next JWT makes a new key, and
+nobody has to sign in again. A service that keeps the keys accepts the old JWTs until it loads `/jwks` again, so restart it or clear
+that cache. Setting `expiresAt` is not enough, because an expired key stays in `/jwks` for 30 more days. With the OIDC provider, this
+ends the signed tokens of connected clients, too.
 
 ## Limit the attempts to sign in
 
-Both engines take a `rateLimit` function. `signIn` asks it before it looks at the password, and throws `RateLimitedError` when the
-answer is no:
+Both engines take a `rateLimit` function. It is asked before the password is looked at, with `auth.login` and the email in lower case.
+When the answer is no, `signIn` throws `RateLimitedError`:
 
 ```ts
 const engine = createBetterAuthEngine({
@@ -84,8 +103,10 @@ const engine = createBetterAuthEngine({
 })
 ```
 
-Without it, `signIn` takes any number of attempts. The limiter that Better Auth has of its own counts only the requests that go
-through `handler`. Count by visitor in your route as well, because the engine does not know the address of the visitor.
+With Better Auth, a sign-in that comes in through `handler` asks the same function and gets a 429. This covers sign-ins with a password.
+For all requests to `handler`, sign-up and password reset included, Better Auth has a limiter of its own. It is on when `NODE_ENV` is
+`production`, and counts in the memory of one process. On Workers or with several servers, limit these requests in your route with a
+store that all of them share. Count by visitor there, because the engine does not know the address of the visitor.
 
 ## When the session can not be checked
 
