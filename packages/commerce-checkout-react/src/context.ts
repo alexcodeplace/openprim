@@ -20,6 +20,8 @@ export type CheckoutState = {
   orderId: string | null
   clientSecret: string | null
   mintCartVersion: string | number | null
+  /** The buyer paid. The server says `charging` and sends the secret until the webhook comes, but the form must not come back. */
+  submitted: boolean
   stale: StaleSplit | null
   error: CheckoutWireError | PaymentConfirmError | null
 }
@@ -29,6 +31,7 @@ export const initialState: CheckoutState = {
   orderId: null,
   clientSecret: null,
   mintCartVersion: null,
+  submitted: false,
   stale: null,
   error: null,
 }
@@ -36,7 +39,7 @@ export const initialState: CheckoutState = {
 export type CheckoutAction =
   | { type: 'SUBMIT_START'; cartVersion?: string | number }
   | { type: 'AWAIT_PAYMENT'; orderId: string; clientSecret: string }
-  | { type: 'SETTLING'; orderId: string }
+  | { type: 'SETTLING'; orderId: string; submitted?: boolean }
   | { type: 'STALE'; stale: StaleSplit }
   | { type: 'CART_CHANGED' }
   | { type: 'CONFIRMING' }
@@ -72,6 +75,7 @@ export function checkoutReducer(state: CheckoutState, action: CheckoutAction): C
         orderId: null,
         clientSecret: null,
         mintCartVersion: action.cartVersion ?? null,
+        submitted: false,
         error: null,
         stale: null,
       }
@@ -80,7 +84,13 @@ export function checkoutReducer(state: CheckoutState, action: CheckoutAction): C
       return { ...state, phase: 'awaiting_payment', orderId: action.orderId, clientSecret: action.clientSecret }
     case 'SETTLING':
       if (!SETTLING_PREDECESSORS.has(state.phase)) return state
-      return { ...state, phase: 'settling', orderId: action.orderId, clientSecret: null }
+      return {
+        ...state,
+        phase: 'settling',
+        orderId: action.orderId,
+        clientSecret: null,
+        submitted: action.submitted ?? state.submitted,
+      }
     case 'STALE':
       return { ...state, phase: 'stale', stale: action.stale, clientSecret: null, orderId: null }
     case 'CART_CHANGED':

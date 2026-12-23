@@ -40,7 +40,7 @@ export function CheckoutProvider(props: {
   useEffect(() => {
     const rec = loadRecord(cartId)
     if (rec?.orderId) {
-      dispatch({ type: 'SETTLING', orderId: rec.orderId })
+      dispatch({ type: 'SETTLING', orderId: rec.orderId, submitted: rec.submitted })
     }
     // mount-only resume; cartId is stable per provider instance
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -57,7 +57,9 @@ export function CheckoutProvider(props: {
         const idempotencyKey = ensureKey(cartId, makeIdempotencyKey)
         const res = await client.start({ ...input, idempotencyKey })
         if (attemptEpoch.current !== epoch) return
-        if (res.clientSecret) {
+        const saved = loadRecord(cartId)
+        const submitted = saved?.orderId === res.orderId && saved.submitted
+        if (res.clientSecret && !submitted) {
           if (
             cartVersionRef.current !== undefined &&
             cartVersionRef.current !== mintVersion
@@ -74,8 +76,8 @@ export function CheckoutProvider(props: {
             dispatch({ type: 'AWAIT_PAYMENT', orderId: res.orderId, clientSecret: res.clientSecret })
           }
         } else {
-          persistRecord(cartId, { idempotencyKey, orderId: res.orderId, mintCartVersion: mintVersion })
-          dispatch({ type: 'SETTLING', orderId: res.orderId })
+          persistRecord(cartId, { idempotencyKey, orderId: res.orderId, mintCartVersion: mintVersion, submitted })
+          dispatch({ type: 'SETTLING', orderId: res.orderId, submitted })
         }
       } catch (e) {
         if (attemptEpoch.current !== epoch) return
@@ -148,8 +150,8 @@ export function CheckoutProvider(props: {
           dispatch({ type: 'FAILED', error: null })
           return
         }
-        if (res.clientSecret) {
-          // requires_action surfaced again → back to awaiting_payment
+        if (res.clientSecret && !state.submitted) {
+          // The buyer reloaded the page before paying → back to awaiting_payment
           dispatch({ type: 'AWAIT_PAYMENT', orderId, clientSecret: res.clientSecret })
           return
         }
@@ -170,7 +172,7 @@ export function CheckoutProvider(props: {
       cancelled = true
       clearTimeout(timer)
     }
-  }, [state.phase, state.orderId, client, cartId])
+  }, [state.phase, state.orderId, state.submitted, client, cartId])
 
   const value = useMemo<CheckoutContextValue>(
     () => ({ state, client, cartId, makeIdempotencyKey, dispatch, submit, reset, retry }),

@@ -22,6 +22,11 @@ function makeStripeStub(confirmPayment: ReturnType<typeof vi.fn>): Stripe {
   } as unknown as Stripe
 }
 
+/** Stripe's answer when the buyer pays again for a payment that is no longer open. */
+const unexpectedState = (status: string) => ({
+  error: { type: 'invalid_request_error', code: 'payment_intent_unexpected_state', message: 'no', payment_intent: { status } },
+})
+
 function BridgeTestConsumer({
   onReady,
 }: {
@@ -259,10 +264,15 @@ describe('StripePaymentProvider', () => {
       }
     })
 
-    it('maps non-succeeded paymentIntent status (processing) to requires_redirect, NOT succeeded', async () => {
-      const confirmPayment = vi.fn().mockResolvedValue({
-        paymentIntent: { status: 'processing' },
-      })
+    it.each([
+      ['processing', { paymentIntent: { status: 'processing' } }, { kind: 'processing' }],
+      ['requires_capture', { paymentIntent: { status: 'requires_capture' } }, { kind: 'processing' }],
+      ['requires_action, a voucher to pay', { paymentIntent: { status: 'requires_action' } }, { kind: 'processing' }],
+      ['an error, but the payment is processing already', unexpectedState('processing'), { kind: 'processing' }],
+      ['an error, but the money is reserved already', unexpectedState('requires_capture'), { kind: 'processing' }],
+      ['an error, but the payment succeeded already', unexpectedState('succeeded'), { kind: 'succeeded' }],
+    ])('tells what became of the payment when Stripe answers %s', async (_name, answer, expected) => {
+      const confirmPayment = vi.fn().mockResolvedValue(answer)
       const stripeOverride = Promise.resolve(makeStripeStub(confirmPayment))
       let confirmFn: ReturnType<typeof useConfirmPayment>['confirm'] | undefined
 
@@ -283,7 +293,7 @@ describe('StripePaymentProvider', () => {
         res = await confirmFn!({ returnUrl: 'https://example.com/return' })
       })
 
-      expect(res).toEqual({ kind: 'requires_redirect' })
+      expect(res).toEqual(expected)
     })
 
     it('maps neither paymentIntent nor error to requires_redirect (browser redirecting)', async () => {

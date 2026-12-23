@@ -12,6 +12,14 @@ export type PaymentConfirmResult =
        */
       kind: 'succeeded'
     }
+  | {
+      /**
+       * The buyer is done, but the money isn't there yet: a bank debit can take days, a voucher has to be paid, or the money is
+       * reserved until you take it. Your server hears how it ends. Don't ask the buyer to pay again.
+       */
+      kind: 'processing'
+    }
+  /** The browser leaves the page, to come back at `returnUrl`. */
   | { kind: 'requires_redirect' }
   | { kind: 'error'; error: PaymentConfirmError }
 

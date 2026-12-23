@@ -6,6 +6,20 @@ The root exports retain the existing CheckoutProvider, confirmation and idempote
 for the legacy checkout client. The optional complete purchase binding is a separate
 capability and does not change that established API.
 
+## What to show
+
+`useCheckout()` tells you the `phase`. Show the payment form in `awaiting_payment` and `confirming`.
+
+| `phase` | What to show the buyer |
+| --- | --- |
+| `settling` | "Your payment is on its way." The checkout asks your server until the order is paid or failed. |
+| `settle_timeout` | The same, and that you'll send an email. A bank debit can take days. `retry()` asks your server again. |
+| `paid` | Your server has the money. |
+| `failed` | The payment didn't go through. After a refused card, `submit` brings the form back for the same order. |
+
+Once the buyer paid, the form stays away, also after a reload. `reset()` starts a new order, so don't offer it in `settling` and
+`settle_timeout`: the buyer could pay twice.
+
 ## Complete purchase capability
 
 Import PurchaseProvider, usePurchase, revivePurchaseResponse and the typed client from

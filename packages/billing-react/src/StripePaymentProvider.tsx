@@ -66,6 +66,10 @@ function StripePaymentUiBridge({
         confirmParams: { return_url: opts.returnUrl },
         redirect: 'if_required',
       })
+      // Stripe refuses to confirm a payment twice. That is no failure, so read what became of the first one.
+      const status = (result.paymentIntent ?? result.error?.payment_intent)?.status
+      if (status === 'succeeded') return { kind: 'succeeded' }
+      if (status === 'processing' || status === 'requires_capture') return { kind: 'processing' }
       if (result.error) {
         return {
           kind: 'error',
@@ -75,10 +79,8 @@ function StripePaymentUiBridge({
           ),
         }
       }
-      if (result.paymentIntent?.status === 'succeeded') {
-        return { kind: 'succeeded' }
-      }
-      return { kind: 'requires_redirect' }
+      // With a payment in the answer, the browser stays here. The buyer has a voucher to pay, for example.
+      return { kind: result.paymentIntent ? 'processing' : 'requires_redirect' }
     },
     [stripe, elements],
   )
