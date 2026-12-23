@@ -42,10 +42,12 @@ export type OtpEmailConfig = {
 export class OtpError extends Error {}
 
 export class OtpExpiredError extends OtpError {
+  get publicError() { return { code: 'OTP_EXPIRED', status: 400 } }
   override readonly name = 'OtpExpiredError'
 }
 
 export class OtpAttemptsExceededError extends OtpError {
+  get publicError() { return { code: 'OTP_ATTEMPTS_EXCEEDED', status: 429 } }
   override readonly name = 'OtpAttemptsExceededError'
 }
 

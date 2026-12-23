@@ -5,6 +5,43 @@ More on the package page: [openprim.net/packages/util](https://openprim.net/pack
 Import the named capability you need; the package export map and declaration files describe
 its independent typed leaves. Host/provider/framework adapters remain in their owning modules.
 
+## Errors your visitors may read
+
+`@openprim/util/errors` turns our errors into answers, in one place for all your routes:
+
+```ts
+import { errorResponse } from '@openprim/util/errors'
+
+const texts = {
+  ORDER_NOT_FOUND: 'We can not find this order.',
+  ORDER_VALIDATION: 'Please check the form.',
+  'ORDER_VALIDATION.email': 'Please enter your email.',
+  AUTH_SESSION_CHECK_FAILED: 'Please try again in a moment.', // the database did not answer, and nobody is signed out
+  INTERNAL: 'Something went wrong. Please try again.',
+}
+
+app.onError((error) => errorResponse(error, texts))
+// 422 { "error": { "code": "ORDER_VALIDATION", "message": "Please check the form.",
+//   "fields": [{ "field": "email", "code": "ORDER_VALIDATION", "message": "Please enter your email." }] } }
+```
+
+- **Visitors read your texts, never our messages.** A code without a text gets the one for `INTERNAL`.
+- Each error of our packages that a visitor may know about has its code and status in its class. Everything else is a 500 without
+  details.
+- Every error from 500 up goes to `console.error`, or to the function you pass as the third argument.
+- `publicError(error)` returns `{ code, status, fields }`, or null, if you want to write the answer yourself. Keep your own check
+  where you have more to say, such as how much is left.
+- Your own errors can do the same:
+
+```ts
+class TableTaken extends Error {
+  get publicError() { return { code: 'TABLE_TAKEN', status: 409 } }
+}
+```
+
+Errors of `content`, `comments` and `i18n-content` are not in yet. OAuth routes need the shape of the OAuth standard, so those errors
+are not in either.
+
 ## Rooted same-origin navigation
 
 `@openprim/util/relative-url` exports `normalizeRelativeUrl(value)` and structural

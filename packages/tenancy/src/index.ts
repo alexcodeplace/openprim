@@ -116,6 +116,7 @@ export type RbacAdapter = {
 export class TenancyError extends Error {}
 
 export class TenantNotFoundError extends TenancyError {
+  get publicError() { return { code: 'TENANT_NOT_FOUND', status: 404 } }
   override readonly name = 'TenantNotFoundError'
   constructor(
     message: string,
@@ -126,6 +127,7 @@ export class TenantNotFoundError extends TenancyError {
 }
 
 export class NotAMemberError extends TenancyError {
+  get publicError() { return { code: 'NOT_A_MEMBER', status: 404 } }
   override readonly name = 'NotAMemberError'
   constructor(
     message: string,
@@ -138,6 +140,7 @@ export class NotAMemberError extends TenancyError {
 
 /** This user is in the team already. Change the role with `setMemberRole`. */
 export class AlreadyMemberError extends TenancyError {
+  get publicError() { return { code: 'ALREADY_MEMBER', status: 409 } }
   override readonly name = 'AlreadyMemberError'
   constructor(
     message: string,
@@ -162,6 +165,7 @@ export class LastOwnerError extends TenancyError {
 
 /** Another team has this slug. */
 export class SlugTakenError extends TenancyError {
+  get publicError() { return { code: 'SLUG_TAKEN', status: 409 } }
   override readonly name = 'SlugTakenError'
   constructor(
     message: string,
@@ -172,6 +176,7 @@ export class SlugTakenError extends TenancyError {
 }
 
 export class MembershipFrozenError extends TenancyError {
+  get publicError() { return { code: 'MEMBERSHIP_FROZEN', status: 403 } }
   override readonly name = 'MembershipFrozenError'
   constructor(
     message: string,

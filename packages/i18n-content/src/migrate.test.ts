@@ -4,9 +4,12 @@ import { text, pgTable } from 'drizzle-orm/pg-core'
 import { createD1Client } from '@openprim/db/sqlite/d1'
 import { startD1 } from '@tooling/vitest-config/d1'
 import { createPgliteClient } from '../../db/src/postgres/pglite.js'
+import { upsertLanguage } from './languages.js'
 import { pushSchema } from './migrate.js'
 import { makePgHarness } from './pg-harness.js'
+import { getTranslations } from './query.js'
 import { i18nContentSchema, translationValue } from './schema.js'
+import { setTranslation } from './store.js'
 
 const h = await makePgHarness()
 beforeAll(async () => {
@@ -78,6 +81,9 @@ it('creates the tables on D1, with one default language at most', async () => {
     const db = createD1Client(binding, { schema: i18nContentSchema })
     await pushSchema(db)
     await pushSchema(db)
+    await upsertLanguage(db, { code: 'de', isActive: true })
+    await setTranslation(db, { entityType: 'deal', entityId: 'd1', fieldKey: 'title', locale: 'de', value: 'Hallo' })
+    expect(await getTranslations(db, { entityType: 'deal', entityId: 'd1', locale: 'de' })).toEqual({ title: 'Hallo' })
     const add = (code: string) => db.execute(sql`
       insert into languages (code, is_active, is_default, created_at, updated_at) values (${code}, 1, 1, '', '')`)
     await add('en')

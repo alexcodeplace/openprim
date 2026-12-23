@@ -1,4 +1,5 @@
 export class PromoValidationError extends Error {
+  get publicError() { return { code: 'PROMO_VALIDATION', status: 422 } }
   override readonly name = 'PromoValidationError'
   readonly code = 'PROMO_VALIDATION' as const
 
@@ -8,6 +9,7 @@ export class PromoValidationError extends Error {
 }
 
 export class PromoQuotaExhaustedError extends Error {
+  get publicError() { return { code: 'PROMO_QUOTA_EXHAUSTED', status: 409 } }
   override readonly name = 'PromoQuotaExhaustedError'
   readonly code = 'PROMO_QUOTA_EXHAUSTED' as const
 

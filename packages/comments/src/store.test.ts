@@ -26,7 +26,7 @@ const author: Actor = { id: 'u1' }
 const moderator: Actor = { id: 'moderatorView', canModerate: true }
 const stranger: Actor = { id: 'u2' }
 
-interface Opened { db: Db; stop(): Promise<void> }
+interface Opened { db: CommentsDb; stop(): Promise<void> }
 async function postgres(): Promise<Opened> {
   const client = new PGlite()
   await client.exec(commentsTableSql())
@@ -34,16 +34,15 @@ async function postgres(): Promise<Opened> {
 }
 async function d1(): Promise<Opened> {
   const { binding, stop } = await startD1(commentsD1Sql())
-  const db: CommentsDb = createD1Client<CommentsSchema>(binding, { schema: commentsSchema })
-  return { db: db as Db, stop }
+  return { db: createD1Client(binding, { schema: commentsSchema }), stop }
 }
 
 describe.each([['PostgreSQL', postgres], ['D1', d1]] as const)('comments on %s', (_name, open) => {
-  let db: Db
+  let db: CommentsDb
   let stop: Opened['stop']
 
   beforeAll(async () => { ({ db, stop } = await open()) }, 60_000)
-  beforeEach(async () => { await db.delete(comments) })
+  beforeEach(async () => { await (db as Db).delete(comments) })
   afterAll(() => stop())
 
   describe('store — full Gate-3 behavioral contract', () => {
@@ -203,7 +202,7 @@ describe.each([['PostgreSQL', postgres], ['D1', d1]] as const)('comments on %s',
         await expect(post(db, guest(url), null, sanitize)).rejects.toMatchObject({ field: 'author.url' })
       }
       const ref = await post(db, guest('https://bob.example'), null, sanitize)
-      await db.update(comments).set({ authorUrl: 'javascript:alert(1)' }).where(sql`id = ${ref.id}`)
+      await (db as Db).update(comments).set({ authorUrl: 'javascript:alert(1)' }).where(sql`id = ${ref.id}`)
       await setStatus(db, ref.id, 'published', moderator)
       expect((await getById(db, ref.id))!.author).toEqual({ kind: 'guest', name: 'Bob' })
     })

@@ -24,6 +24,7 @@ export interface PresignR2PutOptions {
 }
 
 export class InvalidPresignKeyError extends Error {
+  get publicError() { return { code: 'UPLOAD_INVALID_KEY', status: 400 } }
   readonly name = 'InvalidPresignKeyError'
 
   constructor(key: string) {

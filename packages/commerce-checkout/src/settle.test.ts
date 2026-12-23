@@ -8,6 +8,7 @@ import { isFulfillmentIncompleteError, isOrderNotChargeableError } from './error
 import { startPg } from './pg-harness.js'
 import type { CheckoutDbSchema } from './schema.js'
 import { settleCheckout } from './settle.js'
+import type { CheckoutDeps } from './types.js'
 import {
   buildCheckoutDeps,
   BUYER_ID,
@@ -333,5 +334,67 @@ describe('settleCheckout (real Postgres)', () => {
 
     const [row] = await db.select().from(order).where(eq(order.id, charging.id))
     expect(row?.status).toBe('charging')
+  })
+
+  describe('a payment that failed', () => {
+    const failed = (orderId: string, onItsWay = true) => ({
+      eventId: `evt_${crypto.randomUUID()}`, kind: 'payment_failed' as const, chargeKey: buildChargeKey(orderId),
+      providerRef: `pi_${orderId}`, onItsWay, reason: 'insufficient_funds', raw: null,
+    })
+    const read = async (orderId: string) => (await db.select().from(order).where(eq(order.id, orderId)))[0]
+    async function open(onFail: NonNullable<CheckoutDeps['onFail']> = async () => {}) {
+      const { id } = await createChargingOrder()
+      const deps = { ...buildCheckoutDeps(db), onFail: vi.fn(onFail) }
+      return { id, onFail: deps.onFail, dispatch: makeSettlementDispatch(deps) }
+    }
+
+    it('ends the order once when it was on its way, and lets the host give back what it held', async () => {
+      const { id, onFail, dispatch } = await open()
+      await Promise.all([dispatch(failed(id)), dispatch(failed(id))])
+      await dispatch(failed(id))
+      expect(await read(id)).toMatchObject({ status: 'failed', failureReason: 'insufficient_funds' })
+      expect(onFail).toHaveBeenCalledTimes(1)
+      expect(onFail.mock.calls[0]![1]).toMatchObject({ id, status: 'failed', lines: [{ variantId: VARIANT_DIGITAL, qty: 1 }] })
+    })
+
+    it('leaves the order open when the host could not give it back, so that the next delivery does both', async () => {
+      let tries = 0
+      const { id, dispatch } = await open(async () => { if (++tries === 1) throw new Error('stock is locked') })
+      await expect(dispatch(failed(id))).rejects.toThrow('stock is locked')
+      expect((await read(id))?.status).toBe('charging')
+      await dispatch(failed(id))
+      expect((await read(id))?.status).toBe('failed')
+    })
+
+    it('changes nothing while the buyer can try again, and the next try pays the order', async () => {
+      const { id, onFail, dispatch } = await open()
+      await dispatch(failed(id, false))
+      expect((await read(id))?.status).toBe('charging')
+      await dispatch({ eventId: 'evt_paid', kind: 'settlement', chargeKey: buildChargeKey(id), providerRef: `pi_${id}`, amount: 1000, currency: 'USD' })
+      expect((await read(id))?.status).toBe('paid')
+      expect(onFail).not.toHaveBeenCalled()
+    })
+
+    it.each(['paid', 'refunded', 'cancelled'])('changes nothing about an order that is %s', async (status) => {
+      const { id, onFail, dispatch } = await open()
+      await setOrderStatus(db, id, status)
+      await dispatch(failed(id))
+      expect((await read(id))?.status).toBe(status)
+      expect(onFail).not.toHaveBeenCalled()
+    })
+
+    it('leaves an order of a purchase to recordPurchaseOutcome', async () => {
+      const { id, onFail, dispatch } = await open()
+      await db.update(order).set({ financeManaged: true }).where(eq(order.id, id))
+      await dispatch(failed(id))
+      expect((await read(id))?.status).toBe('charging')
+      expect(onFail).not.toHaveBeenCalled()
+    })
+
+    it.each(['subscription-1', 'charge:not-an-order', buildChargeKey(crypto.randomUUID())])('is left alone when its charge key %s belongs to no order', async (chargeKey) => {
+      const { id, onFail, dispatch } = await open()
+      await expect(dispatch({ ...failed(id), chargeKey })).resolves.toBeUndefined()
+      expect(onFail).not.toHaveBeenCalled()
+    })
   })
 })

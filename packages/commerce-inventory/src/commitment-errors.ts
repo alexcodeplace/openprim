@@ -10,6 +10,7 @@ const status = {
 } as const
 export type StockReservationErrorCode = keyof typeof status
 export class StockReservationError extends Error {
+  get publicError() { return { code: this.code, status: this.httpStatus } }
   override readonly name = 'StockReservationError'
   readonly httpStatus: number
   constructor(readonly code: StockReservationErrorCode, readonly field?: string, options?: ErrorOptions) {

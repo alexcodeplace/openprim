@@ -46,6 +46,10 @@ export async function parseBrevoError(response: Response): Promise<MarketingProv
   )
 }
 
+export function invalidAnswer(): MarketingProviderError {
+  return new MarketingProviderError('brevo invalid response', 'brevo', true)
+}
+
 /** The longest that a request waits for its next try. When Brevo asks for more, the error says how long. */
 const LONGEST_WAIT_MS = 60_000
 const MOST_TRIES = 10

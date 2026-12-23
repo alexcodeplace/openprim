@@ -1,4 +1,5 @@
 export class OrderValidationError extends Error {
+  get publicError() { return { code: 'ORDER_VALIDATION', status: 400 } }
   override readonly name = 'OrderValidationError'
   readonly code = 'ORDER_VALIDATION' as const
   readonly httpStatus = 400 as const
@@ -21,6 +22,7 @@ export class OrderIntegrityError extends Error {
 }
 
 export class OrderNotFoundError extends Error {
+  get publicError() { return { code: 'ORDER_NOT_FOUND', status: 404 } }
   override readonly name = 'OrderNotFoundError'
   readonly code = 'ORDER_NOT_FOUND' as const
   readonly httpStatus = 404 as const
@@ -31,6 +33,7 @@ export class OrderNotFoundError extends Error {
 }
 
 export class OrderNotChargeableError extends Error {
+  get publicError() { return { code: 'ORDER_NOT_CHARGEABLE', status: 409 } }
   override readonly name = 'OrderNotChargeableError'
   readonly code = 'ORDER_NOT_CHARGEABLE' as const
   readonly httpStatus = 409 as const
@@ -41,6 +44,7 @@ export class OrderNotChargeableError extends Error {
 }
 
 export class OrderIdempotencyConflictError extends Error {
+  get publicError() { return { code: 'ORDER_IDEMPOTENCY_CONFLICT', status: 409 } }
   override readonly name = 'OrderIdempotencyConflictError'
   readonly code = 'ORDER_IDEMPOTENCY_CONFLICT' as const
   readonly httpStatus = 409 as const
@@ -51,6 +55,7 @@ export class OrderIdempotencyConflictError extends Error {
 }
 
 export class OrderChargeConflictError extends Error {
+  get publicError() { return { code: 'ORDER_CHARGE_CONFLICT', status: 409 } }
   override readonly name = 'OrderChargeConflictError'
   readonly code = 'ORDER_CHARGE_CONFLICT' as const
   readonly httpStatus = 409 as const
@@ -66,6 +71,7 @@ export class OrderChargeConflictError extends Error {
 
 /** The provider refused the refund for good, so its amount can be refunded again. */
 export class RefundRefusedError extends Error {
+  get publicError() { return { code: 'REFUND_FAILED', status: 502 } }
   override readonly name = 'RefundRefusedError'
   readonly code = 'REFUND_FAILED' as const
   readonly httpStatus = 502 as const
@@ -76,6 +82,7 @@ export class RefundRefusedError extends Error {
 }
 
 export class RefundExceedsPaidError extends Error {
+  get publicError() { return { code: 'REFUND_EXCEEDS_PAID', status: 422 } }
   override readonly name = 'RefundExceedsPaidError'
   readonly code = 'REFUND_EXCEEDS_PAID' as const
   readonly httpStatus = 422 as const
@@ -99,6 +106,7 @@ export class RefundExceedsPaidError extends Error {
 export type ImmutableField = 'orderId' | 'currency' | 'priceMode'
 
 export class ImmutableFieldError extends Error {
+  get publicError() { return { code: 'IMMUTABLE_FIELD', status: 409 } }
   override readonly name = 'ImmutableFieldError'
   readonly code = 'IMMUTABLE_FIELD' as const
 
@@ -117,6 +125,7 @@ export class OrderMigrateError extends Error {
 }
 
 export class ReturnTransitionError extends Error {
+  get publicError() { return { code: 'RETURN_TRANSITION', status: 409 } }
   override readonly name = 'ReturnTransitionError'
   readonly code = 'RETURN_TRANSITION' as const
 

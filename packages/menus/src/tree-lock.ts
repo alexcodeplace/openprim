@@ -1,5 +1,6 @@
 import type { Querier } from '@openprim/db'
 import { supportsPostgresTransactions, withAdvisoryLock } from '@openprim/db/locking'
+import { on, type MenusDb } from './db.js'
 import type { MenusSchema } from './schema.js'
 
 const encoder = new TextEncoder()
@@ -14,10 +15,11 @@ function menuTreeLockKey(menuId: string): bigint {
 }
 
 export async function withMenuTreeLock<T>(
-  db: Querier<MenusSchema>,
+  client: MenusDb,
   menuId: string,
   fn: (db: Querier<MenusSchema>) => Promise<T>,
 ): Promise<T> {
+  const db = on(client)
   if (!supportsPostgresTransactions(db)) return fn(db)
   return db.transaction(
     (tx) => withAdvisoryLock(tx, menuTreeLockKey(menuId), () => fn(tx), 'postgres'),

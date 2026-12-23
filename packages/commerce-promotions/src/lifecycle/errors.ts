@@ -13,6 +13,7 @@ const statuses = {
 } as const
 export type PromotionLifecycleErrorCode = keyof typeof statuses
 export class PromotionLifecycleError extends Error {
+  get publicError() { return { code: this.code, status: this.httpStatus } }
   override readonly name = 'PromotionLifecycleError'
   readonly httpStatus: number
   constructor(readonly code: PromotionLifecycleErrorCode, readonly field?: string, readonly reason?: PromotionRejectionReason) {

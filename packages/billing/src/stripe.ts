@@ -109,6 +109,23 @@ function isLiveKey(secretKey: unknown): boolean | undefined {
  * Tells what an event means for your own account. Events of connected accounts are `other`, because that money is theirs. So are
  * test events when `live` is true, and live ones when it is false.
  */
+/**
+ * Payment methods whose result comes after the buyer was done: bank debits, bank transfers, and vouchers that are paid in a shop.
+ * With any other one, also one that is new, the buyer counts as still there.
+ */
+const PAID_LATER = new Set([
+  'acss_debit', 'au_becs_debit', 'bacs_debit', 'nz_bank_account', 'sepa_debit', 'us_bank_account',
+  'customer_balance', 'boleto', 'konbini', 'multibanco', 'oxxo',
+])
+
+/** Whether the buyer was done when the payment failed. Stripe names a request in the event when somebody's request was refused. */
+async function failedOnItsWay(event: Stripe.Event, client: Stripe, intent: Stripe.PaymentIntent): Promise<boolean> {
+  if (event.request?.id || !PAID_LATER.has(intent.last_payment_error?.payment_method?.type ?? '')) return false
+  // The event may be late, and the buyer has paid in another way since, or is about to.
+  const { status } = await client.paymentIntents.retrieve(intent.id)
+  return status === 'requires_payment_method' || status === 'canceled'
+}
+
 export async function classifyStripeEvent(
   event: Stripe.Event,
   client: Stripe,
@@ -133,6 +150,22 @@ export async function classifyStripeEvent(
       providerRef: pi.id,
       amount: pi.amount_received,
       currency: pi.currency.toUpperCase(),
+    }
+  }
+
+  if (event.type === 'payment_intent.payment_failed') {
+    const pi = event.data.object as Stripe.PaymentIntent
+    const chargeKey = pi.metadata?.chargeKey
+    if (!chargeKey || isStripeHold(pi)) return { ...base, kind: 'other', raw: event }
+    const error = pi.last_payment_error
+    return {
+      ...base,
+      kind: 'payment_failed',
+      chargeKey,
+      providerRef: pi.id,
+      onItsWay: await failedOnItsWay(event, client, pi),
+      reason: error?.decline_code ?? error?.code ?? 'payment_failed',
+      raw: event,
     }
   }
 

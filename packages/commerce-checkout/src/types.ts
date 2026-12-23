@@ -28,6 +28,8 @@ export type CheckoutDeps<S extends OrdersSchema = OrdersSchema> = Omit<
   fulfillment: FulfillmentPorts
   /** Runs once per order, in the transaction that marks it paid. */
   onSettle?: (tx: Transaction<S>, order: Order) => Promise<void>
+  /** Runs once per order, in the transaction that marks it failed. Give back here what you held for it, such as stock or a voucher. */
+  onFail?: (tx: Transaction<S>, order: Order) => Promise<void>
 }
 
 export type PricedLine = {

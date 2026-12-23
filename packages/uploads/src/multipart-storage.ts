@@ -1,5 +1,13 @@
 import type { PutOptions, PutResult, StorageBody } from './storage'
 
+/** What a visitor may know. The other codes stay inside. */
+const PUBLIC_MULTIPART_STORAGE: Partial<Record<string, { code: string; status: number }>> = {
+  invalid_reference: { code: 'UPLOAD_INVALID_REFERENCE', status: 400 },
+  invalid_part: { code: 'UPLOAD_INVALID_PART', status: 400 },
+  invalid_completion: { code: 'UPLOAD_INVALID_COMPLETION', status: 400 },
+  capacity_exceeded: { code: 'UPLOAD_CAPACITY_EXCEEDED', status: 413 },
+}
+
 /** Durable host-owned reference, not proof that an upload still exists. */
 export interface MultipartUploadReference {
   readonly key: string
@@ -34,6 +42,7 @@ export interface MultipartStorageErrorShape {
 }
 
 export class MultipartStorageError extends Error implements MultipartStorageErrorShape {
+  get publicError() { return PUBLIC_MULTIPART_STORAGE[this.code] }
   readonly isMultipartStorageError = true as const
   constructor(
     readonly code: MultipartStorageErrorCode,

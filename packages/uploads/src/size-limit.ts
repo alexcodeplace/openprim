@@ -1,4 +1,5 @@
 export class SizeLimitExceededError extends Error {
+  get publicError() { return { code: 'UPLOAD_TOO_LARGE', status: 413 } }
   readonly name = 'SizeLimitExceededError'
 
   constructor(bytes: number, limit: number) {
