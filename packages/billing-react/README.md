@@ -46,6 +46,6 @@ A buyer who closes a QR code without paying gets an `error`, and the form stays.
 
 Put the same form on the page at `returnUrl`. When a buyer comes back from their bank, it asks Stripe how the payment went, and `status` tells you, without the form in between. It also asks when they come back in another way, for example with the Back button.
 
-When the connection drops while the buyer pays, the form asks Stripe, too. Without an answer, the error has the code `payment_unknown`. Keep the same form then, or ask your server, but don't start a new payment: the buyer may have paid.
+When the connection drops while the buyer pays, the form asks Stripe, too. Without an answer, the error has the code `payment_unknown`. Keep the same form then, or ask your server, but don't start a new payment: the buyer may have paid. The same goes for `payment_not_finished`: a QR code or the bank's app can still finish that payment.
 
 The form takes payments (`pi_…`). It refuses the secret of a card that is only saved (`seti_…`).

@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm'
 import { ordersSchema } from '@openprim/commerce-orders'
-import { check, pgTable, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core'
+import { check, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core'
 
 export const checkoutSession = pgTable('checkout_session', {
   orderId: uuid('order_id').primaryKey(),
@@ -21,9 +21,23 @@ export const checkoutRequest = pgTable('checkout_request', {
   check('checkout_request_hash_chk', sql`${table.requestHash} ~ '^[0-9a-f]{64}$'`),
 ])
 
+/** The order that a cart is being paid with. Only `onePerCart` uses it, and the next order of the cart replaces the row. */
+export const checkoutCart = pgTable('checkout_cart', {
+  buyerUserId: uuid('buyer_user_id').notNull(),
+  cartId: text('cart_id').notNull(),
+  orderId: uuid('order_id').notNull(),
+  /** What the provider calls the payment. Empty until it answered. */
+  providerRef: text('provider_ref'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, table => [
+  primaryKey({ name: 'checkout_cart_pk', columns: [table.buyerUserId, table.cartId] }),
+  uniqueIndex('checkout_cart_order_uq').on(table.orderId),
+])
+
 export const checkoutSchema = {
   checkoutSession,
   checkoutRequest,
+  checkoutCart,
 }
 
 export type CheckoutSchema = typeof checkoutSchema

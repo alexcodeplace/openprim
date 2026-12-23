@@ -39,6 +39,17 @@ const MIGRATION_STATEMENTS = [
       updated_at timestamptz NOT NULL DEFAULT NOW()
     )
   `,
+  sql`
+    CREATE TABLE IF NOT EXISTS checkout_cart (
+      buyer_user_id uuid NOT NULL,
+      cart_id text NOT NULL,
+      order_id uuid NOT NULL,
+      provider_ref text,
+      created_at timestamptz NOT NULL DEFAULT NOW(),
+      CONSTRAINT checkout_cart_pk PRIMARY KEY (buyer_user_id, cart_id)
+    )
+  `,
+  sql`CREATE UNIQUE INDEX IF NOT EXISTS checkout_cart_order_uq ON checkout_cart (order_id)`,
 ]
 
 export async function pushSchema(db: Querier<CheckoutSchema>): Promise<void> {

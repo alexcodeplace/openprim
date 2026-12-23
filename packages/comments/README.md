@@ -12,7 +12,7 @@ The decision bridge replaces the pre-1.0 `AiClassifyClient` and `aiModerator` ex
 
 ## Tables and databases
 
-Pass any PostgreSQL client of `@openprim/db`, a transaction of one, or a D1 client. On PostgreSQL, run `commentsTableSql()`. On D1, run the statements of `commentsD1Sql()` with `batch` or put them in a migration file.
+Pass any PostgreSQL client of `@openprim/db`, a transaction of one, or a D1 client. `pushSchema(db)` creates the table on both. For migration files, `commentsTableSql()` gives the SQL for PostgreSQL and `commentsD1Sql()` the statements for D1.
 
 To limit reads and changes to some comments, for example those of one tenant, pass `{ scope }` as the last argument: a trusted Drizzle SQL condition over the comments table. `post` applies it to the parent comment, so check the target of a new comment yourself.
 

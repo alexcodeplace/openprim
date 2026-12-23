@@ -43,7 +43,7 @@ function isValidDate(value: unknown): value is Date {
   return value instanceof Date && Number.isFinite(value.getTime())
 }
 
-function assertInput(input: ReserveInput): void {
+export function assertInput(input: ReserveInput): void {
   if (typeof input !== 'object' || input === null) {
     throw new MeteringValidationError('input', 'must be an object')
   }
@@ -117,10 +117,11 @@ function insertResultId(result: unknown): string | undefined {
   return id === undefined || id === null ? undefined : String(id)
 }
 
-export async function reserve<S extends Schema = Record<string, never>>(
+/** `created` is false when there was a reservation for the same request already. */
+export async function reserveOnce<S extends Schema = Record<string, never>>(
   deps: ReserveDeps<S>,
   input: ReserveInput,
-): Promise<Reservation> {
+): Promise<{ reservation: Reservation; created: boolean }> {
   assertInput(input)
 
   let at: Date
@@ -149,7 +150,7 @@ export async function reserve<S extends Schema = Record<string, never>>(
             idempotencyKey: input.idempotencyKey,
           })
         }
-        return publicReservation(existing)
+        return { reservation: publicReservation(existing), created: false }
       }
 
       const ceiling = effectiveCeiling(policy)
@@ -196,16 +197,23 @@ export async function reserve<S extends Schema = Record<string, never>>(
             idempotencyKey: input.idempotencyKey,
           })
         }
-        return publicReservation(winner)
+        return { reservation: publicReservation(winner), created: false }
       }
 
       await applyDelta(tx, key, { reserved: input.units })
       const stored = await findByIdempotencyKey(tx, input.subject.tenantId, input.idempotencyKey)
       if (!stored) throw new MeteringStorageError('reserve.insert', new Error('inserted row missing'))
-      return publicReservation(stored)
+      return { reservation: publicReservation(stored), created: true }
     })
   } catch (error) {
     if (isMeteringError(error)) throw error
     throw new MeteringStorageError('reserve', error)
   }
+}
+
+export async function reserve<S extends Schema = Record<string, never>>(
+  deps: ReserveDeps<S>,
+  input: ReserveInput,
+): Promise<Reservation> {
+  return (await reserveOnce(deps, input)).reservation
 }

@@ -38,8 +38,9 @@ export interface PaymentUiContextValue {
   /** Confirm the payment client-side. Neutral result; PSP-specific confirm lives in the provider. */
   confirm: (opts: ConfirmPaymentOptions) => Promise<PaymentConfirmResult>
   /**
-   * Asks the PSP what became of a payment that was sent, for example when the buyer left the page meanwhile. `null`: nobody paid.
-   * Rejects when there is no answer.
+   * Asks the PSP what became of a payment that was sent, for example when the buyer left the page meanwhile. `null`: nobody paid, and
+   * nobody can without a new `confirm`. Rejects when there is no answer, or when the buyer can still finish the payment elsewhere.
+   * Without `check`, only your server can say how such a payment ended.
    */
   check?: () => Promise<PaymentDone | null>
   /**

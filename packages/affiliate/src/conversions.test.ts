@@ -411,7 +411,7 @@ describe('affiliate/conversions', () => {
     const earned = await reconcile(frozen)
     await pushProgramConversionsSchema(db)
     await pushProgramConversionsSchema(db)
-    expect(await getProgramConversion(db, { userId: BENEFICIARY }, earned.id)).toEqual(earned)
+    expect(await getProgramConversion(db, { userId: ADMIN, isAdmin: true }, earned.id)).toEqual(earned)
     expect(await db.select().from(ledgerEntries)).toHaveLength(1)
     expect((await db.select().from(programBuyerUsage))[0]?.qualifyingOrders).toBe(1)
   })

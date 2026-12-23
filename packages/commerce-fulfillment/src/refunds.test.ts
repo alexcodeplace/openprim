@@ -1,14 +1,17 @@
 import { and, asc, eq } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { claimForCharge, createOrder, markPaid, order, refundIntent, type OrdersSchema, type ProductKind } from '@openprim/commerce-orders'
+import { claimForCharge, createOrder, markPaid, order, refundIntent, type Order, type OrdersSchema, type ProductKind } from '@openprim/commerce-orders'
 import { executeRefund, type RefundPort } from '@openprim/commerce-orders/returns'
 import type { TransactionalDatabase } from '@openprim/db'
+import { grantDigitalAccess } from './digital/grant.js'
 import { issueDownloadToken } from './digital/token.js'
 import { isDownloadNotFoundError, isDownloadRefundedError, isVoucherAlreadyRedeemedError, isVoucherRefundedError, isVoucherWrongVendorError } from './errors.js'
 import { fulfillOrder } from './fulfill.js'
 import { startPg } from './pg-harness.js'
 import { accessGrant, voucher, type FulfillmentDbSchema } from './schema.js'
 import { createMemoryFulfillmentPorts, createMemoryStorageAdapter } from './testing.js'
+import { ownerKeyOf } from './types.js'
+import { issueVoucher } from './voucher/issue.js'
 import { redeemVoucher } from './voucher/redeem.js'
 
 const BUYER = { userId: '33333333-3333-4333-8333-333333333333' }
@@ -24,8 +27,8 @@ beforeAll(async () => { ({ db, stop } = await startPg()) }, 120_000)
 afterAll(async () => { await stop?.() }, 30_000)
 
 type Line = { kind: ProductKind; qty?: number; variantId?: string }
-/** A paid order that was delivered. Each unit cost 10.00. */
-async function setup(lines: Line[]) {
+/** A paid order that was delivered, all of it or what `toDeliver` returns. Each unit cost 10.00. */
+async function setup(lines: Line[], toDeliver: (paid: Order) => Promise<Order> = async (paid) => paid) {
   const total = lines.reduce((sum, { qty = 1 }) => sum + 1000n * BigInt(qty), 0n)
   const created = await db.transaction((tx) => createOrder(tx, {
     idempotencyKey: crypto.randomUUID(), buyerRef: BUYER, currency: 'EUR', priceMode: 'exclusive',
@@ -36,7 +39,7 @@ async function setup(lines: Line[]) {
   }))
   await db.transaction((tx) => claimForCharge(tx, created.id))
   await db.transaction((tx) => markPaid(tx, created.id, `pi_${created.id}`))
-  expect(await fulfillOrder(createMemoryFulfillmentPorts({ db }), created)).toMatchObject({ overall: 'fulfilled' })
+  expect(await fulfillOrder(createMemoryFulfillmentPorts({ db }), await toDeliver(created))).toMatchObject({ overall: 'fulfilled' })
 
   const vouchers = await db.select().from(voucher).where(eq(voucher.orderId, created.id)).orderBy(asc(voucher.unitIndex))
   const [grant] = await db.select().from(accessGrant).where(eq(accessGrant.orderId, created.id))
@@ -72,6 +75,17 @@ describe('a voucher (real Postgres)', () => {
     const { refund, redeem } = await setup([{ kind: 'voucher', qty: 3 }, { kind: 'physical' }])
     await refund(1, 1000n)
     expect([await redeem(2), await redeem(0), await redeem(1)]).toEqual(['ok', 'ok', 'refunded'])
+  })
+
+  it('can be used when it was delivered after the refund of the others', async () => {
+    const { refund, redeem, vouchers } = await setup([{ kind: 'voucher', qty: 4 }, { kind: 'physical' }], async (paid) => {
+      await executeRefund(db as unknown as TransactionalDatabase<OrdersSchema>, paid.id, [{ orderLineId: paid.lines[0]!.id, qty: 1, amount: 1000n }], refunded, { isAdmin: true })
+      return { ...paid, lines: [{ ...paid.lines[0]!, qty: 3 }] }
+    })
+    expect(vouchers).toHaveLength(3)
+    expect([await redeem(0), await redeem(1)]).toEqual(['ok', 'ok'])
+    await refund(1, 1000n)
+    expect(await redeem(2)).toBe('refunded')
   })
 
   it('counts the ones that were used before the refund', async () => {
@@ -133,6 +147,20 @@ describe('a voucher (real Postgres)', () => {
     })
     expect(await answer).toBe('being refunded')
   })
+})
+
+it('a voucher and a download with IDs of the shop end when the whole order was refunded (real Postgres)', async () => {
+  const { id: orderId, refund } = await setup([{ kind: 'physical' }, { kind: 'physical' }])
+  const [first, second] = await db.transaction((tx) => issueVoucher(tx, { orderId, lineId: 'gift', qty: 2, vendorId: VENDOR, expiresAt: null }))
+  const grant = await db.transaction((tx) => grantDigitalAccess(tx, { orderId, itemId: 'bundle', ownerKey: ownerKeyOf(BUYER), blobKey: 'bundle.zip' }))
+  const redeem = (voucherId: string) => db.transaction((tx) => redeemVoucher(tx, { voucherId, scanningVendorId: VENDOR }))
+  const download = () => issueDownloadToken(db, grant.id, BUYER, createMemoryStorageAdapter())
+  await refund(1, 1000n)
+  await redeem(first!.id)
+  await download()
+  await refund(1, 1000n, refunded, 1)
+  await expect(redeem(second!.id)).rejects.toSatisfy(isVoucherRefundedError)
+  await expect(download()).rejects.toSatisfy(isDownloadRefundedError)
 })
 
 describe('a download (real Postgres)', () => {
