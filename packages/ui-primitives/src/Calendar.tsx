@@ -27,11 +27,11 @@ const calendarClassNames = {
   nav: 'flex items-center gap-1 [&_.rdp-chevron:dir(rtl)]:-scale-x-100',
   button_previous: cn(
     surface({ tone: 'surface', radius: 'md' }),
-    'inline-flex h-[var(--openprim-touch-min)] w-[var(--openprim-touch-min)] items-center justify-center border border-border hover:bg-[var(--openprim-accent-a3)] active:bg-[var(--openprim-accent-a4)] focus-visible:outline-[var(--openprim-focus-ring-width)] focus-visible:outline-[var(--openprim-focus-ring-color)] focus-visible:outline-offset-[var(--openprim-focus-ring-offset)]',
+    'inline-flex h-[var(--openprim-touch-min)] w-[var(--openprim-touch-min)] items-center justify-center border border-border hover:bg-[var(--openprim-accent-a3)] active:bg-[var(--openprim-accent-a4)] focus-visible:outline-[length:var(--openprim-focus-ring-width)] focus-visible:outline-[color:var(--openprim-focus-ring-color)] focus-visible:outline-offset-[var(--openprim-focus-ring-offset)]',
   ),
   button_next: cn(
     surface({ tone: 'surface', radius: 'md' }),
-    'inline-flex h-[var(--openprim-touch-min)] w-[var(--openprim-touch-min)] items-center justify-center border border-border hover:bg-[var(--openprim-accent-a3)] active:bg-[var(--openprim-accent-a4)] focus-visible:outline-[var(--openprim-focus-ring-width)] focus-visible:outline-[var(--openprim-focus-ring-color)] focus-visible:outline-offset-[var(--openprim-focus-ring-offset)]',
+    'inline-flex h-[var(--openprim-touch-min)] w-[var(--openprim-touch-min)] items-center justify-center border border-border hover:bg-[var(--openprim-accent-a3)] active:bg-[var(--openprim-accent-a4)] focus-visible:outline-[length:var(--openprim-focus-ring-width)] focus-visible:outline-[color:var(--openprim-focus-ring-color)] focus-visible:outline-offset-[var(--openprim-focus-ring-offset)]',
   ),
   month_grid: 'w-full border-collapse',
   weekdays: 'text-fg-muted',
@@ -39,7 +39,7 @@ const calendarClassNames = {
   week: '',
   day: 'p-0 text-center',
   day_button: cn(
-    'inline-flex h-[var(--openprim-touch-min)] w-[var(--openprim-touch-min)] items-center justify-center rounded-md text-sm text-fg hover:bg-[var(--openprim-accent-4)] hover:text-[var(--openprim-accent-contrast)] active:bg-[var(--openprim-accent-5)] active:text-[var(--openprim-accent-contrast)] focus-visible:outline-[var(--openprim-focus-ring-width)] focus-visible:outline-[var(--openprim-focus-ring-color)] focus-visible:outline-offset-[var(--openprim-focus-ring-offset)]',
+    'inline-flex h-[var(--openprim-touch-min)] w-[var(--openprim-touch-min)] items-center justify-center rounded-md text-sm text-fg hover:bg-[var(--openprim-accent-4)] hover:text-[var(--openprim-accent-contrast)] active:bg-[var(--openprim-accent-5)] active:text-[var(--openprim-accent-contrast)] focus-visible:outline-[length:var(--openprim-focus-ring-width)] focus-visible:outline-[color:var(--openprim-focus-ring-color)] focus-visible:outline-offset-[var(--openprim-focus-ring-offset)]',
   ),
   selected:
     'bg-[var(--openprim-accent-9)] text-[var(--openprim-accent-contrast)] hover:bg-[var(--openprim-accent-10)] hover:text-[var(--openprim-accent-contrast)] active:bg-[var(--openprim-accent-11)]',

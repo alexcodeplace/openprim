@@ -47,7 +47,7 @@ describe('Calendar', () => {
       'hover:bg-[var(--openprim-accent-a3)]',
     )
     expect(screen.getByRole('button', { name: /June 15/ }).className).toContain(
-      'focus-visible:outline-[var(--openprim-focus-ring-color)]',
+      'focus-visible:outline-[color:var(--openprim-focus-ring-color)]',
     )
     await expect(axe(container)).resolves.toHaveNoViolations()
   })

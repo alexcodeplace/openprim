@@ -44,7 +44,7 @@ export const SelectTrigger = React.forwardRef<
     ref={ref}
     className={cn(
       surface({ tone: 'surface', radius: 'md' }),
-      'flex min-h-[var(--openprim-touch-min)] items-center justify-between gap-2 border border-border px-3 py-2 focus-visible:outline-[var(--openprim-focus-ring-width)] focus-visible:outline-[var(--openprim-focus-ring-color)] focus-visible:outline-offset-[var(--openprim-focus-ring-offset)] disabled:cursor-not-allowed disabled:opacity-[var(--openprim-opacity-disabled)]',
+      'flex min-h-[var(--openprim-touch-min)] items-center justify-between gap-2 border border-border aria-invalid:border-[var(--openprim-danger-9)] px-3 py-2 focus-visible:outline-[length:var(--openprim-focus-ring-width)] focus-visible:outline-[color:var(--openprim-focus-ring-color)] focus-visible:outline-offset-[var(--openprim-focus-ring-offset)] disabled:cursor-not-allowed disabled:opacity-[var(--openprim-opacity-disabled)]',
       className,
     )}
     {...props}

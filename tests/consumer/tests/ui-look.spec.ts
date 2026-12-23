@@ -16,6 +16,22 @@ const paint = (page: Page, color: string) => page.evaluate((value) => {
 }, color)
 const MODES = [['light', '#0e5a52', '#ffffff'], ['dark', '#7fd6c2', '#000000']] as const
 
+for (const [scheme, accent] of MODES) {
+  test.describe(`the keyboard in ${scheme} mode`, () => {
+    test.use({ colorScheme: scheme })
+
+    test('shows where you are, in the accent', async ({ page }) => {
+      await open(page)
+      await page.keyboard.press('Tab')
+      await expect(button(page, 'Save')).toBeFocused()
+      expect(await button(page, 'Save').evaluate((element) => {
+        const { outlineStyle, outlineWidth, outlineOffset, outlineColor } = getComputedStyle(element)
+        return { outlineStyle, outlineWidth, outlineOffset, outlineColor }
+      })).toEqual({ outlineStyle: 'solid', outlineWidth: '2px', outlineOffset: '2px', outlineColor: await paint(page, accent) })
+    })
+  })
+}
+
 test('the layout components have their gaps', async ({ page }) => {
   await open(page)
   expect(await style(page.getByTestId('stack'), 'row-gap')).toBe('24px')
