@@ -8,6 +8,10 @@ More on the package page: [openprim.net/packages/billing](https://openprim.net/p
 `@openprim/ledger`, `@openprim/db` and `drizzle-orm` too, so install the ones you use, and update `ledger` together with `billing`. The type of the database you pass in
 comes from Drizzle: without `drizzle-orm`, TypeScript can't check it.
 
+**`LedgerOutdatedError`?** Your `ledger` is too old to see that a payment or refund is booked already, so nothing was booked. Update it
+with `npm install @openprim/ledger@latest`. If you pass a function of your own instead of `appendEntry`, let it hand over all fields
+and say so: `Object.assign(yours, { knowsSameAs: appendEntry.knowsSameAs })`.
+
 ## Remember charges and webhooks
 
 `settleCharge` needs a place to save each charge before the provider hears of it. So a crash neither loses a payment nor takes it
@@ -97,11 +101,10 @@ Keep `charge_intents` as long as the orders. When a settled charge is gone, its 
 A PayPal payment has two steps. The buyer approves it on PayPal's site, then you take the money with `captureOrder`.
 
 ```ts
-import type { LedgerSeam } from '@openprim/billing'
 import { PaypalProvider } from '@openprim/billing/paypal'
 import { appendEntry } from '@openprim/ledger'
 
-const ledger = { appendEntry: appendEntry as LedgerSeam['appendEntry'] }
+const ledger = { appendEntry }
 const paypal = new PaypalProvider({
   clientId, clientSecret, webhookId,
   merchantId, // Set this. Without it, a payment to another account can count as paid.
@@ -434,8 +437,8 @@ function pay(chargeKey: string, amount: bigint, currency: string, { customerRef,
 }
 ```
 
-`intentStore` is the one that `settleCharge` takes. It keeps the charge between two steps: `startCharge` prepares it and takes nothing,
-and `charge` takes the money. You can call both yourself and keep `providerRef` in a table of your own.
+`intentStore` is the one that `settleCharge` takes, such as `dbIntents(db)`. It keeps the charge between two steps: `startCharge`
+prepares it and takes nothing, and `charge` takes the money. You can call both yourself and keep `providerRef` in a table of your own.
 
 A charge returns one of these:
 
@@ -445,7 +448,7 @@ A charge returns one of these:
 | `settled` | An earlier call of `settleSavedCharge` has booked it. |
 | `pending` | The provider still works on it. A direct debit takes days. |
 | `waiting` | The bank wants the buyer. Send them a link to a page with `clientSecret`. |
-| `declined` | Nothing was taken, and `code` is the reason. Use a new `chargeKey` for the next try. |
+| `declined` | Nothing was taken, and `code` is the reason. Close it with `intentStore.markIntentFailed(chargeKey)`, and use a new `chargeKey` for the next try. |
 
 - **Ask first.** Tell the buyer what you'll charge and when, and keep their consent. Stripe and PayPal both want that.
 - **The provider hears that nobody is there.** Banks decline fewer charges that way. When the buyer is on your page, use a normal
@@ -454,6 +457,8 @@ A charge returns one of these:
 - **`label` is all you show:** "Visa 4242", or "PayPal j\*\*\*@example.com".
 - **To forget a method,** call `saved.removeMethod(method)`. Buyers can do it at PayPal, too: `saved.removedMethodOf(event)` tells which
   one is gone.
+- **The timer for charges that stayed open** works here, too. For PayPal, ask `saved.checkCharge` in it: a `captured` charge is settled, with
+  `captureRef` as the `providerRef`, and one that is still `started` after a day has failed.
 - **For a webhook event,** `saved.chargeRefOf(event)` returns the `providerRef` of the charge. Call `pay` for it again.
 
 For PayPal, everything stays the same but the setup:

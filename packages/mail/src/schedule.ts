@@ -110,6 +110,8 @@ export function makeSendGridScheduler<M extends MailMessage = PlainMailMessage>(
     })
     return { ...await adapter.send(msg), cancelId }
   }, async (cancelId) => {
-    if ((await post('user/scheduled_sends', { batch_id: cancelId, status: 'cancel' }))?.status !== 'cancel') throw invalidResponse('sendgrid')
+    // SendGrid's reference shows an answer with the status, and its guide says that there is none.
+    const { status = 'cancel' } = (await post('user/scheduled_sends', { batch_id: cancelId, status: 'cancel' })) ?? {}
+    if (status !== 'cancel') throw invalidResponse('sendgrid')
   })
 }

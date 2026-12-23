@@ -3,7 +3,7 @@
 "@openprim/ledger": patch
 ---
 
-Webhooks check more, and every payment and refund counts once. **Update `billing` and `ledger` together, and stop the old version before the new one takes webhooks.** `ledger` is an optional peer of `billing` now, so your package manager says when yours is too old. It doesn't install it for you.
+Webhooks check more, and every payment and refund counts once. **Update `billing` and `ledger` together, and stop the old version before the new one takes webhooks.** With an older `ledger`, a payment or refund that may be booked already throws `LedgerOutdatedError` and says which version to install. **If you pass a function of your own around `appendEntry`, pass `appendEntry.knowsSameAs` on, too:** `{ appendEntry: Object.assign(yours, { knowsSameAs: appendEntry.knowsSameAs }) }`. `{ appendEntry }` fits as it is now, without a cast.
 
 **PayPal subscriptions**
 

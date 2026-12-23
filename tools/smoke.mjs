@@ -1059,6 +1059,7 @@ import { stripe as makeStripeAdapter } from '@openprim/billing/stripe'
   // Real ledger seam over the SAME pglite db → proves billing/dist → ledger/dist → pglite
   // composition through the packaged exports maps (the L2 pilot's whole point), not a fake.
   const billingLedger = { appendEntry }
+  assert.equal(appendEntry.knowsSameAs, true) // billing refuses a ledger without it, so the build has to keep it
   const billingDb = ledgerDb
   const entriesByKey = (key) =>
     ledgerDb

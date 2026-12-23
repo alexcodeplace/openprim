@@ -191,11 +191,12 @@ async function d1Start(client: ConsumerD1Client, bundle: ContentExportBundle, pl
   await client.batch(contribution.items)
   return contribution.result
 }
+const clean = { sanitize: (html: string) => html }
 async function d1Stage(client: ConsumerD1Client, bundle: ContentExportBundle, plan: ContentImportPlan, initial: ContentImportSession): Promise<ContentImportSession> {
   let session = initial
   let batch = 0
   while (session.state !== 'staged') {
-    const contribution = await prepareResumeContentImportD1(client as never, d1Authorization, d1Principal, bundle, session.id, d1Command(plan, session, `main:resume:${++batch}`))
+    const contribution = await prepareResumeContentImportD1(client as never, d1Authorization, d1Principal, bundle, session.id, d1Command(plan, session, `main:resume:${++batch}`), clean)
     await client.batch(contribution.items)
     session = contribution.result
   }
@@ -216,8 +217,8 @@ describe('content D1 import public-seam acceptance', () => {
       const start = await d1Start(client, bundle, plan, '1')
       expect(await d1Count(client, 'content_entries')).toBe(0)
       const raceCommand = d1Command(plan, start, 'resume:race')
-      const raceA = await prepareResumeContentImportD1(client as never, d1Authorization, d1Principal, bundle, start.id, raceCommand)
-      const raceB = await prepareResumeContentImportD1(client as never, d1Authorization, d1Principal, bundle, start.id, raceCommand)
+      const raceA = await prepareResumeContentImportD1(client as never, d1Authorization, d1Principal, bundle, start.id, raceCommand, clean)
+      const raceB = await prepareResumeContentImportD1(client as never, d1Authorization, d1Principal, bundle, start.id, raceCommand, clean)
       const raced = await Promise.allSettled([client.batch(raceA.items), client.batch(raceB.items)])
       expect(raced.filter((result) => result.status === 'fulfilled')).toHaveLength(1)
       expect(raced.filter((result) => result.status === 'rejected')).toHaveLength(1)
@@ -350,7 +351,7 @@ describe('content D1 import public-seam acceptance', () => {
       const bundle = await d1Bundle()
       const plan = await d1Plan(client, bundle)
       const started = await d1Start(client, bundle, plan, '3')
-      const resumed = await prepareResumeContentImportD1(client as never, d1Authorization, d1Principal, bundle, started.id, d1Command(plan, started, 'rollback:resume'))
+      const resumed = await prepareResumeContentImportD1(client as never, d1Authorization, d1Principal, bundle, started.id, d1Command(plan, started, 'rollback:resume'), clean)
       await client.batch(resumed.items)
       await client.execute(sql`INSERT INTO content_status_definitions (key,origin,version,active,current_revision,canonical_hash,definition,created_at,updated_at) VALUES ('cleanup-drift','code',1,1,1,${'d'.repeat(64)},'{}',${d1Fixed},${d1Fixed})`)
       const rollback = await prepareRollbackContentImportD1(client as never, d1Authorization, d1Principal, resumed.result.id, d1Command(plan, resumed.result, 'rollback:cleanup-drift'))

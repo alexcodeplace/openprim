@@ -18,20 +18,26 @@ type Recipients = { lists: number[]; exclusionLists: number[]; segments: number[
 
 /** The most that Brevo gives at once: https://developers.brevo.com/reference/get-contacts-from-list */
 const PAGE = 500
-/** Brevo doesn't document how many it takes at once. */
+/** The most that Brevo takes at once: https://github.com/getbrevo/brevo-node/blob/v1.0.1/docs/AddContactToList.md */
 const ADDED_AT_ONCE = 150
 
 /** Everybody on a list, or an error. A list that was read in part would leave people unchecked. */
 async function readList(creds: BrevoApiCreds, listId: number): Promise<Contact[]> {
-  const contacts: Contact[] = []
-  for (;;) {
-    // The oldest come first, so somebody who joins meanwhile is at the end and moves nobody to another page.
+  const contacts = new Map<number, Contact>()
+  let first: number | undefined
+  for (let offset = 0; ;) {
+    // The oldest come first, so a new contact who joins meanwhile is at the end and moves nobody to another page.
     const answer = await askBrevo<{ contacts?: Contact[]; count?: number }>(
-      creds, 'GET', `/contacts/lists/${listId}/contacts?limit=${PAGE}&offset=${contacts.length}&sort=asc`)
+      creds, 'GET', `/contacts/lists/${listId}/contacts?limit=${PAGE}&offset=${offset}&sort=asc`)
     const { contacts: page = [], count } = answer ?? {}
     if (!Array.isArray(page) || typeof count !== 'number') throw invalidAnswer()
-    contacts.push(...page)
-    if (contacts.length >= count) return contacts
+    for (const contact of page) contacts.set(contact.id, contact)
+    first ??= count
+    offset += page.length
+    const finished = offset >= count
+    // Somebody who leaves meanwhile moves the others up, and then one of them was on no page.
+    if (count < first || (finished && contacts.size < first)) throw new MarketingProviderError('brevo changed while it was read', 'brevo', true)
+    if (finished) return [...contacts.values()]
     if (page.length === 0) throw invalidAnswer()
   }
 }
@@ -59,7 +65,7 @@ async function addToList(creds: BrevoApiCreds, listId: number, people: Contact[]
  * Checks everybody on the lists of a campaign, limits the campaign to the people who may get it, and starts it.
  *
  * Brevo sends to whole lists, so these people go on a new list, and the campaign goes to that one alone. Somebody who joins one
- * of the old lists after the check is not on it. When anything goes wrong before the start, the campaign gets its lists back.
+ * of the old lists after the check is not on it. When anything goes wrong before the start, a draft gets its lists back.
  * `sent` are the people whom Brevo was given. It leaves out those in segments that the campaign excludes, without naming them.
  */
 export async function startCheckedCampaign(
@@ -117,6 +123,19 @@ export async function startCheckedCampaign(
   const listId = (await askBrevo<{ id?: number }>(creds, 'POST', '/contacts/lists', { name: `Campaign ${campaignId}, people with consent`, folderId }))?.id
   if (typeof listId !== 'number') throw invalidAnswer()
 
+  /**
+   * Gives a draft its lists back and deletes the new one. Another call can have changed or started the campaign meanwhile. It
+   * then stays as it is, because with its old lists it would go to people whom nobody has checked.
+   */
+  const undo = async () => {
+    const now = await readCampaign(creds, path)
+    if (now.recipients.lists.includes(listId)) {
+      if (now.status !== 'draft') return
+      await askBrevo(creds, 'PUT', path, goesTo(recipients.lists))
+    }
+    await askBrevo(creds, 'DELETE', `/contacts/lists/${listId}`)
+  }
+
   let started = false
   try {
     // Its name says that it is ours, and that takes the ID.
@@ -131,7 +150,8 @@ export async function startCheckedCampaign(
 
     await askBrevo(creds, 'PUT', path, goesTo([listId]))
     const now = (await readCampaign(creds, path)).recipients
-    if (now.lists.length !== 1 || now.lists[0] !== listId || now.segments.length > 0) {
+    if (now.lists.length !== 1 || now.lists[0] !== listId || now.segments.length > 0 ||
+      recipients.excludedSegments.some((id) => !now.excludedSegments.includes(id))) {
       throw new MarketingProviderError('brevo did not limit the campaign to the people with consent', 'brevo')
     }
     started = true
@@ -140,11 +160,7 @@ export async function startCheckedCampaign(
   } catch (error) {
     const status = ((error as MarketingProviderError).cause as { status?: number } | undefined)?.status ?? 0
     // Without a clear no from Brevo the campaign may be on its way, and it needs its list.
-    if (!started || (status >= 400 && status < 500)) {
-      await askBrevo(creds, 'PUT', path, goesTo(recipients.lists))
-        .then(() => askBrevo(creds, 'DELETE', `/contacts/lists/${listId}`))
-        .catch(() => undefined) // The first error is the one that matters.
-    }
+    if (!started || (status >= 400 && status < 500)) await undo().catch(() => undefined) // The first error is the one that matters.
     throw error
   }
 }
