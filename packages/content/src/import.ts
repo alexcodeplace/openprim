@@ -221,7 +221,7 @@ function addBranch(branches:Map<string,Set<ContentImportCapabilityBranch>>,typeK
 async function assertImportAuthorized(tx:ContentImportReadDb,authorization:ContentImportAuthorization,principal:ContentPrincipal,action:'plan'|'start'|ContentImportCommandKind,input:ContentImportAuthorizationInput):Promise<string>{try{const result=await authorization.assert(tx,principal,action,input);if(!result||typeof result.policyVersion!=='string'||!result.policyVersion)fail('authorization','import scope is unavailable');return result.policyVersion}catch(error){if(error instanceof ContentImportError)throw error;return fail('authorization','import scope is unavailable')}}
 interface DefinitionCurrentRow extends Record<string,unknown>{key:string;origin:'code'|'db'|'import';version:number|string;active:boolean;currentRevision:number|string;canonicalHash:string;definition:unknown}
 interface DefinitionVersionRow extends Record<string,unknown>{kind:'type'|'status';key:string;revision:number|string;canonicalHash:string}
-interface TermConflictRow extends Record<string,unknown>{id:string;taxonomy:string;slug:string;parentId:string|null;depth:number|string}
+interface TermConflictRow extends Record<string,unknown>{id:string;taxonomy:string;slug:string;name:string;parentId:string|null;depth:number|string}
 interface EntryConflictRow extends Record<string,unknown>{id:string;type:string;slug:string;author:string;status:string;visibility:'public'|'private'|'members'}
 interface RevisionConflictRow extends Record<string,unknown>{id:string;entryId:string}
 function sqlList(values:readonly string[]):SQLWrapper{return sql.join(values.map((value)=>sql`${value}`),sql`, `)}
@@ -282,6 +282,28 @@ async function deterministicUuid(namespace:string,source:string,manifestHash:str
 
 function planMaterial(plan:Omit<ContentImportPlan,'planHash'>):ContentSchemaValue{return schemaValue(plan)}
 async function assertPlanHash(plan:ContentImportPlan):Promise<void>{const {planHash,...rest}=plan;if(await canonicalContentMigrationHash(planMaterial(rest))!==planHash)fail('integrity','import plan hash is invalid')}
+/** What an import changes that content outside its scope uses too. */
+async function readSharedUse(
+  tx: ContentImportReadDb,
+  { definitions, statuses, types }: { definitions: boolean; statuses: readonly string[]; types: readonly string[] },
+) {
+  const definitionRows = definitions || statuses.length > 0
+    ? await execRows<{ key: string; definition: unknown }>(tx, sql`SELECT key,definition FROM content_type_definitions ORDER BY key`)
+    : []
+  const entries = [
+    ...(statuses.length > 0 ? await execRowsByD1BindChunks<{ id: string; type: string; status: string }>(tx, statuses, (chunk) => sql`SELECT id,type,status FROM content_entries WHERE status IN (${sqlList(chunk)})`) : []),
+    ...(types.length > 0 ? await execRowsByD1BindChunks<{ id: string; type: string; status: string }>(tx, types, (chunk) => sql`SELECT id,type,status FROM content_entries WHERE type IN (${sqlList(chunk)})`) : []),
+  ]
+  const storedTypes = definitionRows.map((row) => {
+    try {
+      return normalizeContentTypeDefinition((typeof row.definition === 'string' ? JSON.parse(row.definition) : row.definition) as ContentTypeDefinition)
+    } catch {
+      return fail('integrity', 'destination type definition is malformed')
+    }
+  })
+  return { storedTypes, entries }
+}
+
 export async function planContentImport(tx:ContentImportReadDb,authorization:ContentImportAuthorization,principal:ContentPrincipal,bundle:ContentExportBundle,input:{scope:ContentImportScope;conflictPolicy:ContentImportConflictPolicy}):Promise<ContentImportPlan>{
   const scope=stableScope(input.scope)
   if(input.conflictPolicy!=='reject'&&input.conflictPolicy!=='preserve'&&input.conflictPolicy!=='mappedReplacement')fail('validation','invalid conflict policy','conflictPolicy')
@@ -323,30 +345,55 @@ export async function planContentImport(tx:ContentImportReadDb,authorization:Con
       else if(input.conflictPolicy==='mappedReplacement'&&current.origin!=='code'&&differs)for(const typeKey of scope.typeKeys)addBranch(branches,typeKey,'migrateAll')
     }
   }
-  const existingTerms=taxonomyKeys.length?[...(await execRowsByD1BindChunks<TermConflictRow>(tx,taxonomyKeys,(chunk)=>sql`SELECT id,taxonomy,slug,parent_id AS "parentId",depth FROM content_terms WHERE taxonomy IN (${sqlList(chunk)}) ORDER BY depth,id`))]:[]
+  const replaced=(kind:'type'|'status',items:readonly (TypeItem|StatusItem)[],currentByKey:ReadonlyMap<string,DefinitionCurrentRow>)=>input.conflictPolicy!=='mappedReplacement'?[]:items.filter((item)=>{const current=currentByKey.get(item.key);return current!==undefined&&current.origin!=='code'&&(current.canonicalHash!==item.canonicalHash||(kind==='status'&&boolValue(current.active)!==item.active))})
+  const changedStatuses=replaced('status',parsed.statuses,currentStatusByKey),changedTypes=replaced('type',parsed.types,currentTypeByKey)
+  const shared=await readSharedUse(tx,{definitions:taxonomyKeys.length>0,statuses:changedStatuses.map((item)=>item.key),types:changedTypes.map((item)=>item.key)})
+  const askFor=(typeKey:string,...items:ContentImportCapabilityBranch[])=>{branches.set(typeKey,new Set([...(branches.get(typeKey)??[]),...items]))}
+  for(const {key:statusKey} of changedStatuses){
+    for(const type of shared.storedTypes)if(type.statusKeys?.includes(statusKey))askFor(type.key,'manageType','migrateAll')
+    for(const entry of shared.entries)if(entry.status===statusKey)askFor(entry.type,'manageType','migrateAll')
+  }
+
+  const existingTerms=taxonomyKeys.length?[...(await execRowsByD1BindChunks<TermConflictRow>(tx,taxonomyKeys,(chunk)=>sql`SELECT id,taxonomy,slug,name,parent_id AS "parentId",depth FROM content_terms WHERE taxonomy IN (${sqlList(chunk)}) ORDER BY depth,id`))]:[]
   const termById=new Map(existingTerms.map((row)=>[row.id,row]))
+  // A term keeps its id when it moves to another taxonomy, so the ids are looked up everywhere.
+  const newTermIds=parsed.terms.map((item)=>item.id).filter((id)=>!termById.has(id)),movedTerms=newTermIds.length?new Set((await execRowsByD1BindChunks<{id:string}>(tx,newTermIds,(chunk)=>sql`SELECT id FROM content_terms WHERE id IN (${sqlList(chunk)})`)).map((row)=>row.id)):new Set<string>()
+  const inScope=[...parsed.types.flatMap((item)=>[item.definition,...item.versions.map((version)=>version.definition)]),...shared.storedTypes.filter((type)=>scope.typeKeys.includes(type.key))]
+  for(const taxonomy of new Set(parsed.terms.map((item)=>item.taxonomy)))if(!inScope.some((type)=>type.taxonomies.includes(taxonomy)))fail('validation','no content type of this import uses this taxonomy',`taxonomy:${taxonomy}`)
   const termByPath=new Map(existingTerms.map((row)=>[`${row.taxonomy}:${row.parentId??''}:${row.slug}`,row]))
   for(const item of [...parsed.terms].sort((a,b)=>a.depth-b.depth||a.id.localeCompare(b.id))){
     const mappedTax=mappings[`taxonomy:${item.taxonomy}`]??item.taxonomy
     const mappedParent=item.parentId===null?null:(mappings[`term:${item.parentId}`]??item.parentId)
     const byId=termById.get(item.id),byPath=termByPath.get(`${mappedTax}:${mappedParent??''}:${item.slug}`),existing=byId??byPath
+    if(movedTerms.has(item.id)||(byId&&byId.taxonomy!==mappedTax)){conflicts.push(conflict('term-conflict',`term ${item.id} belongs to another taxonomy here`,`term:${item.id}`));continue}
     if(byId&&byPath&&byId.id!==byPath.id){conflicts.push(conflict('term-conflict-ambiguous',`term ${item.id} collides by both id and sibling slug`,`term:${item.id}`));continue}
     if(existing){if(input.conflictPolicy==='reject')conflicts.push(conflict('term-conflict',`term ${item.id} conflicts with destination term ${existing.id}`,`term:${item.id}`));else mappings[`term:${item.id}`]=existing.id}
+    if(existing&&input.conflictPolicy==='mappedReplacement'&&(existing.name!==item.name||existing.slug!==item.slug||existing.parentId!==mappedParent||Number(existing.depth)!==item.depth)){
+      for(const type of shared.storedTypes)if(type.taxonomies.includes(mappedTax))askFor(type.key,'manageTerms')
+    }
   }
-  if(parsed.terms.length){for(const type of parsed.types)if(type.definition.taxonomies.some((taxonomy)=>taxonomyKeys.includes(taxonomy)))addBranch(branches,type.key,'manageTerms')}
+  if(parsed.terms.length){const used=new Set(parsed.terms.map((item)=>item.taxonomy));for(const type of inScope)if(type.taxonomies.some((taxonomy)=>used.has(taxonomy)))askFor(type.key,'manageTerms')}
 
   const existingEntries=typeKeys.length?[...(await execRowsByD1BindChunks<EntryConflictRow>(tx,typeKeys,(chunk)=>sql`SELECT id,type,slug,author,status,visibility FROM content_entries WHERE type IN (${sqlList(chunk)})`))]:[]
+  const listedIds=new Set(existingEntries.map((row)=>row.id)),newEntryIds=parsed.entries.map((item)=>item.id).filter((id)=>!listedIds.has(id))
+  if(newEntryIds.length)existingEntries.push(...await execRowsByD1BindChunks<EntryConflictRow>(tx,newEntryIds,(chunk)=>sql`SELECT id,type,slug,author,status,visibility FROM content_entries WHERE id IN (${sqlList(chunk)})`))
   const entryById=new Map(existingEntries.map((row)=>[row.id,row])),entryByPath=new Map(existingEntries.map((row)=>[`${row.type}:${row.slug}`,row]))
   const statusPublished=new Map<string,boolean>()
   for(const row of currentStatuses){try{statusPublished.set(row.key,normalizeContentStatusDefinition((typeof row.definition==='string'?JSON.parse(row.definition):row.definition) as ContentStatusDefinition).published)}catch{fail('integrity','destination status definition is malformed')}}
   const entryConflictSources=new Set<string>()
   for(const item of parsed.entries){
     const mappedType=mappings[`type:${item.type}`]??item.type,byId=entryById.get(item.id),byPath=entryByPath.get(`${mappedType}:${item.slug}`),existing=byId??byPath
+    if(byId&&!scope.typeKeys.includes(byId.type)){conflicts.push(conflict('entry-conflict',`entry ${item.id} belongs to a content type outside this import`,`entry:${item.id}`));continue}
     if(byId&&byPath&&byId.id!==byPath.id){conflicts.push(conflict('entry-conflict-ambiguous',`entry ${item.id} collides by both id and type/slug`,`entry:${item.id}`));continue}
     const importedStatus=parsed.statuses.find((status)=>status.key===item.status)!
-    if(existing){entryConflictSources.add(item.id);if(input.conflictPolicy==='reject')conflicts.push(conflict('entry-conflict',`entry ${item.id} conflicts with destination entry ${existing.id}`,`entry:${item.id}`));else mappings[`entry:${item.id}`]=existing.id;if(input.conflictPolicy==='mappedReplacement')addBranch(branches,item.type,...authorityForExistingEntry(existing,statusPublished.get(existing.status)===true,principal),...authorityForImportedEntry(item,importedStatus,principal,'replace'))}
+    if(existing){entryConflictSources.add(item.id);if(input.conflictPolicy==='reject')conflicts.push(conflict('entry-conflict',`entry ${item.id} conflicts with destination entry ${existing.id}`,`entry:${item.id}`));else mappings[`entry:${item.id}`]=existing.id;if(input.conflictPolicy==='mappedReplacement'){addBranch(branches,existing.type,...authorityForExistingEntry(existing,statusPublished.get(existing.status)===true,principal));addBranch(branches,item.type,...authorityForImportedEntry(item,importedStatus,principal,'replace'))}}
     else addBranch(branches,item.type,...authorityForImportedEntry(item,importedStatus,principal,'create'))
   }
+
+  // Entries are bound to one version of their type and status. A new version leaves every entry behind that the import does not write.
+  const rewritten=new Set(parsed.entries.map((item)=>mappings[`entry:${item.id}`]??item.id)),leftBehind=(entries:readonly {id:string}[])=>new Set(entries.filter((entry)=>!rewritten.has(entry.id)).map((entry)=>entry.id)).size
+  for(const item of changedStatuses){const count=currentStatusByKey.get(item.key)!.canonicalHash===item.canonicalHash?0:leftBehind(shared.entries.filter((entry)=>entry.status===item.key));if(count)conflicts.push(conflict('status-in-use',`status ${item.key} would change for ${count} entries that are not part of this import`,`status:${item.key}`))}
+  for(const item of changedTypes){const count=leftBehind(shared.entries.filter((entry)=>entry.type===item.key));if(count)conflicts.push(conflict('type-in-use',`type ${item.key} would change for ${count} entries that are not part of this import`,`type:${item.key}`))}
 
   const existingRevisions=parsed.revisions.length?await execRowsByD1BindChunks<RevisionConflictRow>(tx,parsed.revisions.map((item)=>item.id),(chunk)=>sql`SELECT id,entry_id AS "entryId" FROM content_revisions WHERE id IN (${sqlList(chunk)})`):[]
   const revisionIds=new Set(existingRevisions.map((row)=>row.id))
@@ -575,6 +622,7 @@ async function stageMutation(tx:ContentImportReadDb,session:ContentImportSession
   if(section==='term'){
     const item=raw as TermItem,destId=session.mappings[`term:${item.id}`]??item.id,destTaxonomy=session.mappings[`taxonomy:${item.taxonomy}`]??item.taxonomy,destParentId=item.parentId===null?null:(session.mappings[`term:${item.parentId}`]??item.parentId)
     const rows=await execRows<Record<string,unknown>>(tx,sql`SELECT id,taxonomy,slug,name,parent_id AS "parentId",depth,created_at AS "createdAt",host_session_id AS "hostSessionId" FROM content_terms WHERE id=${destId}`),before=rows[0]?schemaValue(rows[0]):null,action=before===null?'create':session.conflictPolicy==='preserve'?'preserve':'replace'
+    if(rows[0]&&String(rows[0].taxonomy)!==destTaxonomy)fail('conflict','a term of this import belongs to another taxonomy',`term:${item.id}`)
     return schemaValue({kind:'term',action,destId,after:{id:destId,taxonomy:destTaxonomy,slug:item.slug,name:item.name,parentId:destParentId,depth:item.depth,createdAt:item.createdAt},before})
   }
   if(section==='entry'){
@@ -701,7 +749,8 @@ async function applyTermMutation(tx:ContentTransaction,session:ContentImportSess
   if(mutation.kind!=='term')return false
   if(mutation.action==='preserve')return true
   const after=mutationAfter(mutation.record),id=uuid(after.id,'term.id'),taxonomy=key(after.taxonomy,'term.taxonomy'),slug=boundedString(after.slug,'term.slug',256),name=boundedString(after.name,'term.name',512),parentId=after.parentId===null?null:uuid(after.parentId,'term.parentId'),depth=nonnegative(Number(after.depth),'term.depth'),createdAt=iso(after.createdAt,'term.createdAt')
-  await tx.execute(sql`INSERT INTO content_terms (id,taxonomy,slug,name,parent_id,depth,created_at,host_session_id) VALUES (${id},${taxonomy},${slug},${name},${parentId},${depth},${createdAt},${session.staging.hostSessionId}) ON CONFLICT (id) DO UPDATE SET taxonomy=EXCLUDED.taxonomy,slug=EXCLUDED.slug,name=EXCLUDED.name,parent_id=EXCLUDED.parent_id,depth=EXCLUDED.depth,host_session_id=EXCLUDED.host_session_id`)
+  const written=await execRows<{id:string}>(tx,sql`INSERT INTO content_terms (id,taxonomy,slug,name,parent_id,depth,created_at,host_session_id) VALUES (${id},${taxonomy},${slug},${name},${parentId},${depth},${createdAt},${session.staging.hostSessionId}) ON CONFLICT (id) DO UPDATE SET slug=EXCLUDED.slug,name=EXCLUDED.name,parent_id=EXCLUDED.parent_id,depth=EXCLUDED.depth,host_session_id=EXCLUDED.host_session_id WHERE content_terms.taxonomy=EXCLUDED.taxonomy RETURNING id`)
+  if(written.length!==1)fail('conflict','a term of this import belongs to another taxonomy',`term:${id}`)
   return true
 }
 async function applyEntryMutation(tx:ContentTransaction,session:ContentImportSession,mutation:ParsedMutation):Promise<boolean>{
@@ -710,7 +759,8 @@ async function applyEntryMutation(tx:ContentTransaction,session:ContentImportSes
   const after=mutationAfter(mutation.record),id=uuid(after.id,'entry.id'),slug=boundedString(after.slug,'entry.slug',256),type=key(after.type,'entry.type'),title=typeof after.title==='string'?after.title:fail('integrity','staged entry title is invalid'),body=typeof after.body==='string'?after.body:fail('integrity','staged entry body is invalid'),status=key(after.status,'entry.status'),visibility=after.visibility,author=boundedString(after.author,'entry.author',512),createdAt=iso(after.createdAt,'entry.createdAt'),updatedAt=iso(after.updatedAt,'entry.updatedAt'),parentId=after.parentId===null?null:uuid(after.parentId,'entry.parentId'),menuOrder=nonnegative(Number(after.menuOrder),'entry.menuOrder'),templateKey=after.templateKey===null?null:boundedString(after.templateKey,'entry.templateKey',256),excerpt=typeof after.excerpt==='string'?after.excerpt:fail('integrity','staged entry excerpt is invalid'),commentStatus=after.commentStatus,pingStatus=after.pingStatus,sticky=after.sticky,lastEditedBy=boundedString(after.lastEditedBy,'entry.lastEditedBy',512),typeRevision=positive(Number(after.typeDefinitionRevision),'entry.typeDefinitionRevision'),statusRevision=positive(Number(after.statusDefinitionRevision),'entry.statusDefinitionRevision'),termIds=array(after.termIds,'entry.termIds',10000).map((value,index)=>uuid(value,`entry.termIds.${index}`))
   if(visibility!=='public'&&visibility!=='private'&&visibility!=='members')fail('integrity','staged entry visibility is invalid');if(commentStatus!=='open'&&commentStatus!=='closed')fail('integrity','staged entry comment status is invalid');if(pingStatus!=='open'&&pingStatus!=='closed')fail('integrity','staged entry ping status is invalid');if(typeof sticky!=='boolean')fail('integrity','staged entry sticky value is invalid')
   const publishedAt=after.publishedAt===null?null:iso(after.publishedAt,'entry.publishedAt'),deletedAt=after.deletedAt===null?null:iso(after.deletedAt,'entry.deletedAt'),format=after.format===null?null:boundedString(after.format,'entry.format',128),featuredMedia=nullableJson(after.featuredMedia)
-  await tx.execute(sql`INSERT INTO content_entries (id,slug,type,title,body,status,visibility,published_at,author,created_at,updated_at,parent_id,menu_order,template_key,excerpt,featured_media,comment_status,ping_status,sticky,format,deleted_at,last_edited_by,type_definition_revision,status_definition_revision,host_session_id) VALUES (${id},${slug},${type},${title},${body},${status},${visibility},${publishedAt},${author},${createdAt},${updatedAt},${parentId},${menuOrder},${templateKey},${excerpt},${featuredMedia},${commentStatus},${pingStatus},${sticky},${format},${deletedAt},${lastEditedBy},${typeRevision},${statusRevision},${session.staging.hostSessionId}) ON CONFLICT (id) DO UPDATE SET slug=EXCLUDED.slug,type=EXCLUDED.type,title=EXCLUDED.title,body=EXCLUDED.body,status=EXCLUDED.status,visibility=EXCLUDED.visibility,published_at=EXCLUDED.published_at,author=EXCLUDED.author,updated_at=EXCLUDED.updated_at,parent_id=EXCLUDED.parent_id,menu_order=EXCLUDED.menu_order,template_key=EXCLUDED.template_key,excerpt=EXCLUDED.excerpt,featured_media=EXCLUDED.featured_media,comment_status=EXCLUDED.comment_status,ping_status=EXCLUDED.ping_status,sticky=EXCLUDED.sticky,format=EXCLUDED.format,deleted_at=EXCLUDED.deleted_at,last_edited_by=EXCLUDED.last_edited_by,type_definition_revision=EXCLUDED.type_definition_revision,status_definition_revision=EXCLUDED.status_definition_revision,host_session_id=EXCLUDED.host_session_id`)
+  const written=await execRows<{id:string}>(tx,sql`INSERT INTO content_entries (id,slug,type,title,body,status,visibility,published_at,author,created_at,updated_at,parent_id,menu_order,template_key,excerpt,featured_media,comment_status,ping_status,sticky,format,deleted_at,last_edited_by,type_definition_revision,status_definition_revision,host_session_id) VALUES (${id},${slug},${type},${title},${body},${status},${visibility},${publishedAt},${author},${createdAt},${updatedAt},${parentId},${menuOrder},${templateKey},${excerpt},${featuredMedia},${commentStatus},${pingStatus},${sticky},${format},${deletedAt},${lastEditedBy},${typeRevision},${statusRevision},${session.staging.hostSessionId}) ON CONFLICT (id) DO UPDATE SET slug=EXCLUDED.slug,type=EXCLUDED.type,title=EXCLUDED.title,body=EXCLUDED.body,status=EXCLUDED.status,visibility=EXCLUDED.visibility,published_at=EXCLUDED.published_at,author=EXCLUDED.author,updated_at=EXCLUDED.updated_at,parent_id=EXCLUDED.parent_id,menu_order=EXCLUDED.menu_order,template_key=EXCLUDED.template_key,excerpt=EXCLUDED.excerpt,featured_media=EXCLUDED.featured_media,comment_status=EXCLUDED.comment_status,ping_status=EXCLUDED.ping_status,sticky=EXCLUDED.sticky,format=EXCLUDED.format,deleted_at=EXCLUDED.deleted_at,last_edited_by=EXCLUDED.last_edited_by,type_definition_revision=EXCLUDED.type_definition_revision,status_definition_revision=EXCLUDED.status_definition_revision,host_session_id=EXCLUDED.host_session_id WHERE content_entries.type IN (${sqlList(session.scope.typeKeys)}) RETURNING id`)
+  if(written.length!==1)fail('conflict','an entry of this import belongs to a content type outside its scope',`entry:${id}`)
   await tx.execute(sql`DELETE FROM content_entry_terms WHERE entry_id=${id}`)
   for(const termId of termIds)await tx.execute(sql`INSERT INTO content_entry_terms (entry_id,term_id) VALUES (${id},${termId}) ON CONFLICT (entry_id,term_id) DO NOTHING`)
   return true
@@ -867,7 +917,7 @@ function preparePublishMutation(items:D1BatchItem[],db:ContentImportD1Preparatio
     const id=uuid(after.id,'term.id'),taxonomy=key(after.taxonomy,'term.taxonomy'),slug=boundedString(after.slug,'term.slug',256),name=boundedString(after.name,'term.name',512),parent=after.parentId===null?null:uuid(after.parentId,'term.parentId'),depth=nonnegative(Number(after.depth),'term.depth'),created=iso(after.createdAt,'term.createdAt')
     if(mutation.action==='create')items.push(db.prepare(sql`INSERT INTO content_terms (id,taxonomy,slug,name,parent_id,depth,created_at,host_session_id) VALUES (${id},${taxonomy},${slug},${name},${parent},${depth},${created},${host})`))
     else {
-      const update = sql`UPDATE content_terms SET taxonomy=${taxonomy},slug=${slug},name=${name},parent_id=${parent},depth=${depth},host_session_id=${host} WHERE id=${id}`
+      const update = sql`UPDATE content_terms SET slug=${slug},name=${name},parent_id=${parent},depth=${depth},host_session_id=${host} WHERE id=${id} AND taxonomy=${taxonomy}`
       if (covered) items.push(db.prepare(update))
       else addChecked(items, db, update)
     }
@@ -877,7 +927,7 @@ function preparePublishMutation(items:D1BatchItem[],db:ContentImportD1Preparatio
     const id=uuid(after.id,'entry.id'),terms=array(after.termIds,'entry.termIds',10000).map((value,index)=>uuid(value,`entry.termIds.${index}`)),values=sql`${id},${String(after.slug)},${String(after.type)},${String(after.title)},${String(after.body)},${String(after.status)},${String(after.visibility)},${after.publishedAt===null?null:String(after.publishedAt)},${String(after.author)},${String(after.createdAt)},${String(after.updatedAt)},${after.parentId===null?null:String(after.parentId)},${Number(after.menuOrder)},${after.templateKey===null?null:String(after.templateKey)},${String(after.excerpt)},${nullableJson(after.featuredMedia)},${String(after.commentStatus)},${String(after.pingStatus)},${boolValue(after.sticky)},${after.format===null?null:String(after.format)},${after.deletedAt===null?null:String(after.deletedAt)},${String(after.lastEditedBy)},${Number(after.typeDefinitionRevision)},${Number(after.statusDefinitionRevision)},${host}`
     if(mutation.action==='create')items.push(db.prepare(sql`INSERT INTO content_entries (id,slug,type,title,body,status,visibility,published_at,author,created_at,updated_at,parent_id,menu_order,template_key,excerpt,featured_media,comment_status,ping_status,sticky,format,deleted_at,last_edited_by,type_definition_revision,status_definition_revision,host_session_id) VALUES (${values})`))
     else {
-      const update = sql`UPDATE content_entries SET slug=${String(after.slug)},type=${String(after.type)},title=${String(after.title)},body=${String(after.body)},status=${String(after.status)},visibility=${String(after.visibility)},published_at=${after.publishedAt===null?null:String(after.publishedAt)},author=${String(after.author)},updated_at=${String(after.updatedAt)},parent_id=${after.parentId===null?null:String(after.parentId)},menu_order=${Number(after.menuOrder)},template_key=${after.templateKey===null?null:String(after.templateKey)},excerpt=${String(after.excerpt)},featured_media=${nullableJson(after.featuredMedia)},comment_status=${String(after.commentStatus)},ping_status=${String(after.pingStatus)},sticky=${boolValue(after.sticky)},format=${after.format===null?null:String(after.format)},deleted_at=${after.deletedAt===null?null:String(after.deletedAt)},last_edited_by=${String(after.lastEditedBy)},type_definition_revision=${Number(after.typeDefinitionRevision)},status_definition_revision=${Number(after.statusDefinitionRevision)},host_session_id=${host} WHERE id=${id}`
+      const update = sql`UPDATE content_entries SET slug=${String(after.slug)},type=${String(after.type)},title=${String(after.title)},body=${String(after.body)},status=${String(after.status)},visibility=${String(after.visibility)},published_at=${after.publishedAt===null?null:String(after.publishedAt)},author=${String(after.author)},updated_at=${String(after.updatedAt)},parent_id=${after.parentId===null?null:String(after.parentId)},menu_order=${Number(after.menuOrder)},template_key=${after.templateKey===null?null:String(after.templateKey)},excerpt=${String(after.excerpt)},featured_media=${nullableJson(after.featuredMedia)},comment_status=${String(after.commentStatus)},ping_status=${String(after.pingStatus)},sticky=${boolValue(after.sticky)},format=${after.format===null?null:String(after.format)},deleted_at=${after.deletedAt===null?null:String(after.deletedAt)},last_edited_by=${String(after.lastEditedBy)},type_definition_revision=${Number(after.typeDefinitionRevision)},status_definition_revision=${Number(after.statusDefinitionRevision)},host_session_id=${host} WHERE id=${id} AND type IN (SELECT value FROM json_each(${JSON.stringify(session.scope.typeKeys)}))`
       if (covered) items.push(db.prepare(update))
       else addChecked(items, db, update)
     }

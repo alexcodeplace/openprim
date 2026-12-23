@@ -193,4 +193,65 @@ describe.each([['Postgres', postgres], ['D1', d1]] as const)('content import on 
     expect((await entryRow(site, id(1)))!.visibility).toBe('public')
     expect(await site.query(sql`SELECT entry_id FROM content_password_credentials`)).toHaveLength(1)
   }, 90_000)
+
+  it('leaves an entry of another content type alone', async () => {
+    const site = await open()
+    await importAll(site, await bundleOf({ types: [{ key: 'page' }], entries: [{ id: id(1), type: 'page' }] }), { types: ['page'] })
+    const bundle = await bundleOf({ types: [{ key: 'book' }], entries: [{ id: id(1), type: 'book', title: 'Other' }] })
+    const plan = await site.plan(bundle, { types: ['book'] })
+    expect(plan.conflicts).toMatchObject([{ code: 'entry-conflict', fieldPath: `entry:${id(1)}` }])
+    await expect(site.start(bundle, plan)).rejects.toMatchObject({ code: 'conflict' })
+    expect(await entryRow(site, id(1))).toMatchObject({ type: 'page', title: 'Title' })
+  }, 90_000)
+
+  it('leaves it alone too when it appears before the import is published', async () => {
+    const site = await open(), bundle = await bundleOf({ types: [{ key: 'book' }], entries: [{ id: id(1), type: 'book', title: 'Other' }] })
+    const { plan, session } = await stage(site, bundle, { types: ['book'] })
+    await site.query(sql`INSERT INTO content_entries (id, slug, type, title, body, status, visibility, author, created_at, updated_at, last_edited_by)
+      VALUES (${id(1)}, 'mine', 'page', 'Mine', '', 'live', 'public', 'writer', ${fixed}, ${fixed}, 'writer')`)
+    await expect(site.publish(plan, session)).rejects.toThrow()
+    expect(await entryRow(site, id(1))).toMatchObject({ type: 'page', title: 'Mine' })
+  }, 90_000)
+
+  it('leaves a term of another taxonomy alone', async () => {
+    const site = await open()
+    await importAll(site, await bundleOf({ types: [{ key: 'page', taxonomies: ['dept'] }], taxonomies: ['dept'], terms: [{ id: id(5), taxonomy: 'dept' }] }), { types: ['page'] })
+    const bundle = await bundleOf({ types: [{ key: 'book', taxonomies: ['topic'] }], taxonomies: ['topic'], terms: [{ id: id(5), taxonomy: 'topic', name: 'Changed' }] })
+    const plan = await site.plan(bundle, { types: ['book'] })
+    expect(plan.conflicts).toMatchObject([{ code: 'term-conflict', fieldPath: `term:${id(5)}` }])
+  }, 90_000)
+
+  it('refuses a taxonomy that no content type of the import uses', async () => {
+    const site = await open(), bundle = await bundleOf({ types: [{ key: 'book' }], taxonomies: ['dept'], terms: [{ id: id(5), taxonomy: 'dept' }] })
+    await expect(site.plan(bundle, { types: ['book'] })).rejects.toMatchObject({ code: 'validation', field: 'taxonomy:dept' })
+  }, 90_000)
+
+  it('does not change a status or a type that entries outside the import use', async () => {
+    const site = await open()
+    await importAll(site, await bundleOf({ types: [{ key: 'page' }], entries: [{ id: id(1), type: 'page' }] }), { types: ['page'] })
+    const status = await site.plan(await bundleOf({ types: [{ key: 'book' }], statuses: [{ key: 'live', label: 'Changed' }] }), { types: ['book'] })
+    expect(status.conflicts).toMatchObject([{ code: 'status-in-use', fieldPath: 'status:live' }])
+    const type = await site.plan(await bundleOf({ types: [{ key: 'page', name: 'Changed' }] }), { types: ['page'] })
+    expect(type.conflicts).toMatchObject([{ code: 'type-in-use', fieldPath: 'type:page' }])
+    const both = await site.plan(await bundleOf({ types: [{ key: 'page', name: 'Changed' }], entries: [{ id: id(1), type: 'page' }] }), { types: ['page'] })
+    expect(both.conflicts).toEqual([])
+  }, 90_000)
+
+  it('asks for the rights on every content type that a changed status or term belongs to', async () => {
+    const site = await open(), taxonomies = ['topic'], statuses = [{ key: 'live' }, { key: 'review' }], statusKeys = ['live', 'review']
+    await importAll(site, await bundleOf({ types: [{ key: 'page', taxonomies, statusKeys }], statuses, taxonomies, terms: [{ id: id(5), taxonomy: 'topic' }] }), { types: ['page'] })
+    const same = await site.plan(await bundleOf({ types: [{ key: 'book', taxonomies, statusKeys }], statuses, taxonomies, terms: [{ id: id(5), taxonomy: 'topic' }] }), { types: ['book'] })
+    expect(asked(same, 'page')).toEqual([])
+
+    const term = await bundleOf({ types: [{ key: 'book', taxonomies, statusKeys }], statuses, taxonomies, terms: [{ id: id(5), taxonomy: 'topic', name: 'Changed' }] })
+    expect(asked(await site.plan(term, { types: ['book'] }), 'page')).toEqual(['manageTerms'])
+    const status = await bundleOf({ types: [{ key: 'book', taxonomies, statusKeys }], statuses: [{ key: 'live' }, { key: 'review', label: 'Changed' }], taxonomies })
+    expect(asked(await site.plan(status, { types: ['book'] }), 'page')).toEqual(['manageType', 'migrateAll'])
+
+    const onlyBooks: ContentImportAuthorization = { assert: async (_db, _principal, _action, input) => {
+      if (input.requiredAuthority.some(({ typeKey }) => typeKey !== 'book')) throw new Error('not allowed')
+      return { policyVersion: 'policy-1' }
+    } }
+    for (const bundle of [term, status]) await expect(site.plan(bundle, { types: ['book'], authorization: onlyBooks })).rejects.toMatchObject({ code: 'authorization' })
+  }, 90_000)
 })
