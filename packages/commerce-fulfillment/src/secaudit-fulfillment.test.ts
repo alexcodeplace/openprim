@@ -47,6 +47,8 @@ import { redeemVoucher } from './voucher/redeem.js'
 const ORDER_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
 const USER_ID = '33333333-3333-4333-8333-333333333333'
 const OTHER_USER_ID = '44444444-4444-4444-8444-444444444444'
+/** Vouchers expire by the clock of the database, so a fixed date would fail one day. */
+const IN_A_MONTH = new Date(Date.now() + 30 * 24 * 60 * 60_000)
 
 async function freshDb() {
   const db = createPgliteClient({ schema: fulfillmentDbSchema })
@@ -89,7 +91,7 @@ describe('secaudit-fulfillment-* conformance', () => {
       lineId: 'line-voucher-1',
       qty: 3,
       vendorId: 'vendor-a',
-      expiresAt: new Date('2026-12-31T00:00:00.000Z'),
+      expiresAt: IN_A_MONTH,
     }
 
     const [first, second] = await Promise.all([
@@ -115,7 +117,7 @@ describe('secaudit-fulfillment-* conformance', () => {
         lineId: 'line-redeem',
         qty: 1,
         vendorId: 'vendor-a',
-        expiresAt: new Date('2026-12-31T00:00:00.000Z'),
+        expiresAt: IN_A_MONTH,
       }),
     )
     if (!voucher) {
@@ -440,7 +442,7 @@ describe('secaudit-fulfillment-* conformance', () => {
         lineId: 'line-typed',
         qty: 1,
         vendorId: 'vendor-a',
-        expiresAt: new Date('2026-12-31T00:00:00.000Z'),
+        expiresAt: IN_A_MONTH,
       }),
     )
     const voucher = issued[0]

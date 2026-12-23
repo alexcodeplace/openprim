@@ -59,10 +59,64 @@ disturb each other.
 
 ## What a password reset ends
 
-With Better Auth, resetting or changing a password ends every session of the user and, with the OIDC provider, every token
-of connected clients. The browser that changed the password gets a new session. JWTs from the token endpoint stay valid
-until they expire, up to 30 days, for services that only check their signature. Where that matters, call the session
-endpoint instead.
+With Better Auth, resetting or changing a password ends every session of the user. The browser that changed the password gets a new
+session. With the OIDC provider, it also ends every refresh token and every opaque access token of connected clients.
+
+Signed tokens can be checked without asking you, and then they work until they expire:
+
+| Signed token | Works for | Changed by |
+| --- | --- | --- |
+| JWT from `/token` or the `set-auth-jwt` header | 15 minutes | `jwtExpiresInSeconds` |
+| Access token of a connected client, when it asks for a `resource` | 1 hour | `provider.accessTokenExpiresIn` |
+| ID token of a connected client | 10 hours | `provider.idTokenExpiresIn` |
+
+A service that has to know whether the session still exists asks `/get-session` with the session cookie instead of checking the JWT.
+That costs a request and a database read each time.
+
+### Get the next JWT
+
+The session lasts longer than a JWT, so a client gets the next one from `/token` without a new sign-in. `/token` answers 401 when
+nobody is signed in, and also when the database does not answer. So after a 401, ask `/get-session` before you send anybody to the
+sign-in page:
+
+| `/get-session` answers | Meaning | What to do |
+| --- | --- | --- |
+| `null` or 401 | The visitor is signed out | Show the sign-in page |
+| 500 | An outage | Leave the visitor where they are and try again later |
+
+### End all JWTs at once
+
+Delete the rows of the table `jwks`, for example to end JWTs that you gave out with a longer time. The next JWT makes a new key, and
+nobody has to sign in again. A service that keeps the keys accepts the old JWTs until it loads `/jwks` again, so restart it or clear
+that cache. Setting `expiresAt` is not enough, because an expired key stays in `/jwks` for 30 more days. With the OIDC provider, this
+ends the signed tokens of connected clients, too.
+
+## Limit the attempts to sign in
+
+Both engines take a `rateLimit` function. It is asked before the password is looked at, with `auth.login` and the email in lower case.
+When the answer is no, `signIn` throws `RateLimitedError`:
+
+```ts
+const engine = createBetterAuthEngine({
+  db, secret, baseURL,
+  rateLimit: async (scope, email) => ({ allowed: await limiter.take(`${scope}:${email}`) }),
+})
+```
+
+With Better Auth, a sign-in that comes in through `handler` asks the same function and gets a 429. This covers sign-ins with a password.
+For all requests to `handler`, sign-up and password reset included, Better Auth has a limiter of its own. It is on when `NODE_ENV` is
+`production`, and counts in the memory of one process. On Workers or with several servers, limit these requests in your route with a
+store that all of them share. Count by visitor there, because the engine does not know the address of the visitor.
+
+## When the session can not be checked
+
+`getSession` returns null for a visitor who is not signed in. When the engine fails, for example because the database does not
+answer, it throws `SessionCheckError`, which `isSessionCheckError` recognizes. Answer it with a 503 and keep the cookies: the
+visitor is still signed in when the database is back. The message never says what went wrong. `cause` does, so log it and
+don't show it.
+
+In an engine of your own, `verifySession` returns null for a token that is wrong or has ended, and throws only when it could
+not find out.
 
 ## API keys
 
@@ -153,7 +207,7 @@ messages contain only the typed code, never a user identifier or backend diagnos
 
 `BetterAuthEngineConfig.disableSettingJwtHeader?: boolean` defaults to `false`.
 Set it to `true` for a cookie-only runtime that does not need automatic `set-auth-jwt`
-headers on `/get-session`. The JWT plugin remains enabled with a 30-day expiry;
+headers on `/get-session`. The JWT plugin remains enabled with the expiry in `jwtExpiresInSeconds`;
 authenticated `/token` and public `/jwks` retain their existing behavior. This setting is
 available through both `createBetterAuthRuntime` and `createBetterAuthEngine`.
 

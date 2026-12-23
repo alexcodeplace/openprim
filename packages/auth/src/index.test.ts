@@ -5,9 +5,11 @@ import {
   hasPermission,
   InvalidSessionError,
   isAtLeastRole,
+  isSessionCheckError,
   PermissionDeniedError,
   requirePermission,
   requireRole,
+  RevokedSessionError,
   RoleDeniedError,
   type AuthEngine,
   type Principal,
@@ -66,6 +68,39 @@ describe('getSession', () => {
     await expect(
       getSession(headers, engine, { accessCookieName: 'app_at' }),
     ).resolves.toEqual(principal)
+  })
+
+  it('reads the cookie the engine names, and the one in the options first', async () => {
+    const principal: Principal = { userId: 'u3', sessionId: 's3', roles: [] }
+    const engine = fakeEngine({
+      accessCookieName: 'app_at',
+      verifySession: async (token) => ({ ...principal, sessionId: token }),
+    })
+    const headers = new Headers({ cookie: 'access_token=default; app_at=engine; other_at=option' })
+    await expect(getSession(headers, engine)).resolves.toMatchObject({ sessionId: 'engine' })
+    await expect(createAuth(engine).getSession(headers)).resolves.toMatchObject({ sessionId: 'engine' })
+    await expect(getSession(headers, engine, { accessCookieName: 'other_at' })).resolves.toMatchObject({ sessionId: 'option' })
+    await expect(getSession(new Headers({ cookie: 'access_token=default' }), engine)).resolves.toBeNull()
+  })
+
+  it('says that the session could not be checked when the engine fails, and nothing about why', async () => {
+    const reason = new Error('connect ECONNREFUSED 10.0.0.7:5432')
+    const engine = fakeEngine({ verifySession: async () => { throw reason } })
+    const error = await getSession(new Headers({ authorization: 'Bearer x' }), engine).then(() => null, (thrown: unknown) => thrown)
+    expect(isSessionCheckError(error)).toBe(true)
+    expect(error).toMatchObject({ name: 'SessionCheckError', code: 'AUTH_SESSION_CHECK_FAILED', cause: reason })
+    expect(`${String(error)} ${JSON.stringify(error)}`).not.toContain('10.0.0.7')
+    // Without a token there is nothing to check.
+    await expect(getSession(new Headers(), engine)).resolves.toBeNull()
+  })
+
+  it.each([new InvalidSessionError('no session'), new RevokedSessionError('revoked')])('returns null when the engine throws $name', async (signedOut) => {
+    const engine = fakeEngine({ verifySession: async () => { throw signedOut } })
+    await expect(getSession(new Headers({ authorization: 'Bearer x' }), engine)).resolves.toBeNull()
+  })
+
+  it('returns null for headers that can not be read', async () => {
+    await expect(getSession({ cookie: 'a\nb' }, fakeEngine())).resolves.toBeNull()
   })
 })
 

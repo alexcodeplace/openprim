@@ -31,6 +31,8 @@ export interface InvoiceDocumentReadRequest {
   documentType: DocumentType
   currency: string
   totalMinor: bigint
+  /** When the provider was asked for the document. For a reader that has to look through the documents of those days. */
+  requestedAt?: Date
 }
 export interface InvoiceDocumentReader {
   read(credentials: Readonly<Record<string,string>>, request: InvoiceDocumentReadRequest): Promise<

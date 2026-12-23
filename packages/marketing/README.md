@@ -36,4 +36,16 @@ const result = await executeCompliantSend(
 
 `@openprim/marketing/brevo` sends through Brevo, and `@openprim/marketing/self-managed` sends through your own mail setup and lists. Check `adapter.supports` to see if an adapter does segments, scheduling or automation.
 
+## When an address is refused
+
+One bad address doesn't stop the others. `sendCampaign` gives you three lists:
+
+- `sent`: the provider took the email.
+- `refused`: nobody sent it. `code` says why: `suppressed`, `unconfirmed-consent`, or `not-accepted` when your mail setup or the provider refused the address.
+- `unconfirmed`: Brevo has had this email in the last 30 minutes and sent nothing now. The first try may have gone out or not.
+
+It throws when the problem is everybody's: a wrong key, no answer, or too many requests. Some people can have the email by then. Call it again with the same campaign, and who gets it twice depends on your provider. Resend skips them for 24 hours and Brevo for 30 minutes. Amazon SES, Postmark and SendGrid send it to them again.
+
+The unsubscribe link can have up to 978 characters. It's checked for everybody before the first email goes out.
+
 Keep contacts, consent and unsubscribes in your own database. Set up SPF, DKIM and DMARC for your domain, then declare them in `legal`.

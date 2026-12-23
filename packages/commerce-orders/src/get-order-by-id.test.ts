@@ -48,7 +48,7 @@ function baseOrder(buyerId: string, vendorId: string | null = null): NewOrder {
 }
 
 describe('getOrderById', () => {
-  it('returns a buyer-owned order with lines, splits, and projected steps', async () => {
+  it('returns a buyer-owned order with lines and projected steps', async () => {
     const db = await freshDb()
     const created = await db.transaction((tx) => createOrder(tx, baseOrder(BUYER_A, VENDOR_A)))
     await db.transaction((tx) =>
@@ -61,7 +61,6 @@ describe('getOrderById', () => {
     expect(result!.id).toBe(created.id)
     expect(result!.lines).toHaveLength(1)
     expect(result!.lines[0]?.vendorId).toBe(VENDOR_A)
-    expect(result!.splits).toHaveLength(1)
     expect(result!.fulfillmentState.steps).toEqual({ 'grant-license': { granted: true } })
   })
 
@@ -125,6 +124,25 @@ describe('getOrderById', () => {
     const { items: [bought] } = await listOrders(db, { vendorId: VENDOR_A, userId: BUYER_A })
     expect(bought!.lines).toHaveLength(3)
     expect(bought!.total).toBe(1120n)
+  })
+
+  it('shows how the money is shared out to an administrator, and to a buyer only their own share as a vendor', async () => {
+    const db = await freshDb()
+    const created = await db.transaction((tx) => createOrder(tx, {
+      ...baseOrder(BUYER_A, VENDOR_A),
+      splits: [{ vendorId: VENDOR_A, amount: 900n, funder: 'vendor' }, { vendorId: null, amount: 200n, funder: 'platform' }],
+    }))
+    const shares = async (actor: Actor) => {
+      const single = await getOrderById(db, created.id, actor)
+      const { items: [listed] } = await listOrders(db, actor)
+      expect(listed).toEqual(single)
+      expect(single).toMatchObject({ total: 1100n, lines: [{ vendorId: VENDOR_A }] })
+      return single!.splits.map((split) => split.amount).sort()
+    }
+    expect(await shares({ userId: BUYER_A })).toEqual([])
+    expect(await shares({ userId: BUYER_A, vendorId: VENDOR_A })).toEqual([900n])
+    expect(await shares({ userId: BUYER_A, vendorId: 'vendor-b' })).toEqual([])
+    expect(await shares({ userId: BUYER_A, isAdmin: true })).toEqual([200n, 900n])
   })
 
   it('returns null when vendor has no line on the order', async () => {

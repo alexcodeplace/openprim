@@ -153,6 +153,28 @@ describe('makeBrevoAdapter', () => {
     await expect(adapter.createList('Weekly')).rejects.toBeInstanceOf(MarketingProviderError)
   })
 
+  it('keeps the words of Brevo and of the network in the cause, and out of the message', async () => {
+    const words = 'Contact ada@example.com is blocked'
+    const create = (fetchImpl: typeof fetch) =>
+      makeBrevoAdapter({ apiKey: 'key', fetchImpl, senderEmail: 'news@example.com', complianceStore: createMemoryComplianceStore() })
+        .createList('Weekly')
+        .then(() => undefined, (reason: unknown) => reason as MarketingProviderError)
+
+    const refused = await create(createFetchMock({
+      '/contacts/lists': () => new Response(JSON.stringify({ code: 'invalid_parameter', message: words }), { status: 400 }),
+    }))
+    expect(refused).toMatchObject({ message: 'brevo request failed (400)', retryable: false, cause: { status: 400, code: 'invalid_parameter', message: words } })
+
+    const busy = await create(createFetchMock({ '/contacts/lists': () => new Response(JSON.stringify({ message: words }), { status: 429 }) }))
+    expect(busy).toMatchObject({ message: 'brevo request failed (429)', retryable: true, cause: { status: 429, message: words } })
+    const silent = await create(createFetchMock({ '/contacts/lists': () => new Response('no JSON', { status: 503 }) }))
+    expect(silent).toMatchObject({ retryable: true, cause: { status: 503 } })
+
+    const broken = new Error(words)
+    const failed = await create((async () => { throw broken }) as typeof fetch)
+    expect(failed).toMatchObject({ message: 'brevo request failed', retryable: true, cause: broken })
+  })
+
   it('enforces the compliance core before the Brevo sendCampaign API call', async () => {
     // Production recipient-resolution path: GET campaign -> GET each list's contacts -> POST sendNow.
     const fetchImpl = createFetchMock({

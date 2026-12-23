@@ -6,6 +6,9 @@ export default defineConfig(
     entry: [
       'src/index.ts',
       'src/attachments.ts',
+      'src/batch/postmark.ts',
+      'src/batch/resend.ts',
+      'src/schedule.ts',
       'src/resend.ts',
       'src/ses.ts',
       'src/postmark.ts',

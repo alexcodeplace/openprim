@@ -31,6 +31,13 @@ describe('createFlatRbac', () => {
     ).resolves.toEqual([])
   })
 
+  it('gives nothing for a name that every object has', async () => {
+    const rbac = createFlatRbac({ roleMap: { editor: ['write'] } })
+    for (const roleKey of ['constructor', 'toString', '__proto__']) {
+      await expect(rbac.resolveCapabilities({ userId: 'user-1', tenantId: 'tenant-1', roleKey })).resolves.toEqual([])
+    }
+  })
+
   it('resolveCapabilities works without triad tables when wired through createTenancy', async () => {
     const store = createMemoryTenancyStore()
     const tenancy = createTenancy({
