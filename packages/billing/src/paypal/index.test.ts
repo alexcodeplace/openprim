@@ -136,6 +136,16 @@ describe('billing/paypal', () => {
     else await expect(refund).resolves.toEqual({ kind: 'pending' })
   })
 
+  it.each(['', '../x', 'I-1/x', 'I-1?x=1', 'I-1#', '%2e%2e', 'x'.repeat(129)])('refuses the ID %j before calling PayPal', async (id) => {
+    const fetchMock = vi.fn()
+    const provider = createProvider(fetchMock as unknown as typeof fetch)
+    const invalid = { code: 'INVALID_REQUEST' }
+    await expect(provider.cancelSubscription(id)).rejects.toMatchObject(invalid)
+    await expect(provider.getSubscription(id)).rejects.toMatchObject(invalid)
+    if (id !== '') await expect(provider.refund({ refundKey: 'k', chargeKey: 'c', refundId: 'r', providerChargeId: id, amount: 100 })).rejects.toMatchObject(invalid)
+    expect(fetchMock.mock.calls.filter(([url]) => !String(url).endsWith('/v1/oauth2/token'))).toEqual([])
+  })
+
   describe('the payment of a refund', () => {
     const refund = async (capture: Record<string, unknown>, chargeKey: string) => {
       const sent: string[] = []

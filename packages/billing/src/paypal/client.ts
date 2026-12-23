@@ -72,7 +72,7 @@ export class PaypalClient {
   }
 
   async getOrder(id: string): Promise<PaypalOrder> {
-    return this.requestJson<PaypalOrder>(`/v2/checkout/orders/${encodeURIComponent(id)}`, { method: 'GET' })
+    return this.requestJson<PaypalOrder>(`/v2/checkout/orders/${pathId(id, 'order ID')}`, { method: 'GET' })
   }
 
   /**
@@ -81,7 +81,7 @@ export class PaypalClient {
    */
   async captureOrder(id: string): Promise<PaypalOrder | null> {
     return this.requestJson<PaypalOrder | null>(
-      `/v2/checkout/orders/${encodeURIComponent(id)}/capture`,
+      `/v2/checkout/orders/${pathId(id, 'order ID')}/capture`,
       {
         method: 'POST',
         headers: {
@@ -97,7 +97,7 @@ export class PaypalClient {
   }
 
   async getCapture(id: string): Promise<PaypalCapture> {
-    return this.requestJson<PaypalCapture>(`/v2/payments/captures/${id}`, {
+    return this.requestJson<PaypalCapture>(`/v2/payments/captures/${pathId(id, 'providerChargeId')}`, {
       method: 'GET',
     })
   }
@@ -152,7 +152,7 @@ export class PaypalClient {
   }
 
   async getRefund(id: string): Promise<PaypalRefund> {
-    return this.requestJson<PaypalRefund>(`/v2/payments/refunds/${encodeURIComponent(id)}`, { method: 'GET' })
+    return this.requestJson<PaypalRefund>(`/v2/payments/refunds/${pathId(id, 'refund ID')}`, { method: 'GET' })
   }
 
   async getSale(id: string): Promise<PaypalSale> {
@@ -192,7 +192,7 @@ export class PaypalClient {
 
   async cancelSubscription(id: string): Promise<void> {
     await this.requestJson<undefined>(
-      `/v1/billing/subscriptions/${id}/cancel`,
+      `/v1/billing/subscriptions/${pathId(id, 'subscription ID')}/cancel`,
       {
         method: 'POST',
         headers: {
@@ -206,7 +206,7 @@ export class PaypalClient {
 
   async getSubscription(id: string) {
     const record = await this.requestJson<PaypalSubscriptionRecord>(
-      `/v1/billing/subscriptions/${id}`,
+      `/v1/billing/subscriptions/${pathId(id, 'subscription ID')}`,
       {
         method: 'GET',
       },
