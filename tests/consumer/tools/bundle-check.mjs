@@ -42,12 +42,22 @@ if (jsFiles.length === 0) {
 // symbol stays forbidden there.
 const ENGINE_FIXTURE = /(^|\/)UiAstryx[^/]*\.js$/;
 
+// The ui-look page shows our Calendar. Its library, react-day-picker, writes the numbers of the days with
+// Intl.NumberFormat (DateLib.js). The two other symbols would come from @openprim/i18n, so they stay forbidden.
+const CALENDAR_FIXTURE = /(^|\/)UiLookHarness[^/]*\.js$/;
+
+function forbiddenIn(file) {
+  const name = file.split(path.sep).join('/');
+  if (ENGINE_FIXTURE.test(name)) return ['formatCurrency'];
+  if (CALENDAR_FIXTURE.test(name)) return FORBIDDEN.filter((id) => id !== 'Intl.NumberFormat');
+  return FORBIDDEN;
+}
+
 const violations = [];
 
 for (const file of jsFiles) {
   const content = fs.readFileSync(file, 'utf8');
-  const forbidden = ENGINE_FIXTURE.test(file.split(path.sep).join('/')) ? ['formatCurrency'] : FORBIDDEN;
-  for (const id of forbidden) {
+  for (const id of forbiddenIn(file)) {
     if (content.includes(id)) {
       violations.push({ file: path.relative(path.join(__dirname, '..'), file), id });
     }
