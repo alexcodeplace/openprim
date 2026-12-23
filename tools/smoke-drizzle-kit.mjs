@@ -120,6 +120,20 @@ const CASES = [
   },
   {
     name: 'auth',
+    schema: "export { authLinks } from '@openprim/auth/links'",
+    tables: ['auth_links'],
+    installer: 'pushSchema',
+    from: 'auth/links',
+  },
+  {
+    name: 'auth',
+    schema: "export { otpCodes } from '@openprim/auth/otp-email/db'",
+    tables: ['auth_otp_codes'],
+    installer: 'pushSchema',
+    from: 'auth/otp-email/db',
+  },
+  {
+    name: 'auth',
     schema: "export { oauthClients, oauthCodes, oauthTokens } from '@openprim/auth/oauth-provider'",
     tables: ['oauth_clients', 'oauth_codes', 'oauth_tokens'],
     installer: 'pushSchema',

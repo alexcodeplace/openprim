@@ -2,7 +2,7 @@ import { defineConfig } from 'tsdown'
 import { tsdownBase } from '@tooling/tsdown-config'
 
 const base = tsdownBase({
-  entry: ['src/index.ts', 'src/payouts.ts', 'src/morning.ts', 'src/stripe.ts', 'src/holds.ts', 'src/stripe-holds.ts', 'src/saved.ts', 'src/stripe-saved.ts', 'src/subscriptions/index.ts', 'src/store-db/index.ts'],
+  entry: ['src/index.ts', 'src/payouts.ts', 'src/morning.ts', 'src/stripe.ts', 'src/holds.ts', 'src/holds/stripe.ts', 'src/saved.ts', 'src/stripe-saved.ts', 'src/subscriptions/index.ts', 'src/store-db/index.ts'],
   neverBundle: ['drizzle-orm', 'stripe'],
 })
 

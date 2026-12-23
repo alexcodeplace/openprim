@@ -151,6 +151,18 @@ export class AlreadyMemberError extends TenancyError {
   }
 }
 
+/** This user is the only active owner of the team. Make somebody else an owner first. */
+export class LastOwnerError extends TenancyError {
+  override readonly name = 'LastOwnerError'
+  constructor(
+    message: string,
+    readonly tenantId: string,
+    readonly userId: string,
+  ) {
+    super(message)
+  }
+}
+
 /** Another team has this slug. */
 export class SlugTakenError extends TenancyError {
   get publicError() { return { code: 'SLUG_TAKEN', status: 409 } }
@@ -196,6 +208,7 @@ export type TenancyDeps<S extends Record<string, unknown> = Record<string, never
   | { rbac: RbacAdapter; roles?: never }
 )
 
+/** These calls don't ask who makes them. Check the permissions of the signed-in user with `resolveCapabilities` before you change a team. */
 export type Tenancy<S extends Record<string, unknown> = Record<string, never>> = {
   scopeQuerier?(q: Querier<S>, tenantId: string): ScopedQuerier<S>
   resolveCapabilities(userId: string, tenantId: string): Promise<string[]>

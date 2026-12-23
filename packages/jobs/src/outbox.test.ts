@@ -110,8 +110,14 @@ it('re-dispatch of an already-processed row is skipped', async () => {
 
 it('enqueueOutbox sends outboxId and never throws', async () => {
   const send = vi.fn(async () => {})
-  enqueueOutbox({ send }, outboxId('4'))
+  let arrived = () => {}
+  send.mockImplementationOnce(() => new Promise<void>((resolve) => { arrived = resolve }))
+  let done = false
+  const sending = enqueueOutbox({ send }, outboxId('4')).then(() => { done = true })
   await new Promise((r) => setTimeout(r, 0))
+  expect(done).toBe(false) // so `waitUntil` keeps the request open
+  arrived()
+  await sending
   expect(send).toHaveBeenCalledWith({ outboxId: outboxId('4') })
 
   const error = vi.spyOn(console, 'error').mockImplementation(() => {})
