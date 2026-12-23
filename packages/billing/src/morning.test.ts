@@ -162,6 +162,24 @@ describe('Morning billing provider', () => {
     },
   )
 
+  it.each([301, 302, 303, 307, 308])('fails when Morning answers %s, and sends its credentials nowhere else', async (status) => {
+    const charge: MorningChargeRequest = {
+      chargeKey: 'charge-42', amount: 1234, currency: 'ILS',
+      morning: {
+        notifyUrl: 'https://host.test/webhooks/morning', successUrl: 'https://host.test/paid', failureUrl: 'https://host.test/failed',
+        pluginId: 'openprim-test', client: { name: 'Ada Buyer', emails: ['ada@example.test'] },
+      },
+    }
+    const moved = () => new Response(null, { status, headers: { location: 'https://redirect-target.invalid/' } })
+    const signIn = vi.fn<typeof fetch>().mockImplementation(async () => moved())
+    await expect(morning(credentials(signIn)).charge(charge)).rejects.toThrow(`HTTP ${status}`)
+    const form = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json({ token: 'bearer-token' })).mockImplementation(async () => moved())
+    await expect(morning(credentials(form)).charge(charge)).rejects.toThrow(`HTTP ${status}`)
+    expect([...signIn.mock.calls, ...form.mock.calls].map(([url, init]) => [String(url).split('/v1')[1], init?.redirect])).toEqual([
+      ['/account/token', 'manual'], ['/account/token', 'manual'], ['/payments/form', 'manual'],
+    ])
+  })
+
   it('verifies payment/received and names the event after the payment, whatever its delivery is called', async () => {
     const provider = morning(credentials())
     const raw = JSON.stringify({

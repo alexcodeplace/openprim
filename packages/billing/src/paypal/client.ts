@@ -287,7 +287,7 @@ export class PaypalClient {
 
   /**
    * @openprim/util/outbound-fetch: redirect 'manual' (Workers refuse 'error'); a redirect is a PaypalApiError, never followed with
-   * the bearer token or for a certificate. Other transport failures rethrow the transport's own error, as before.
+   * the client secret, the bearer token or for a certificate. Other transport failures rethrow the transport's own error, as before.
    */
   private async send(url: string, init: RequestInit, path: string): Promise<Response> {
     try {
@@ -304,7 +304,7 @@ export class PaypalClient {
       return this.accessToken
     }
 
-    const response = await this.fetchImpl(`${this.apiBaseUrl}/v1/oauth2/token`, {
+    const response = await this.send(`${this.apiBaseUrl}/v1/oauth2/token`, {
       method: 'POST',
       headers: {
         Accept: 'application/json',
@@ -312,7 +312,7 @@ export class PaypalClient {
         'Content-Type': 'application/x-www-form-urlencoded',
       },
       body: new URLSearchParams({ grant_type: 'client_credentials' }).toString(),
-    })
+    }, '/v1/oauth2/token')
 
     const body = (await safeParseBody(response)) as AccessTokenResponse | string
     if (!response.ok) {

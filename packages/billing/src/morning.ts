@@ -127,8 +127,10 @@ async function exchangeToken(
   apiPass: string,
   fetchImpl: typeof fetch,
 ): Promise<string> {
+  // Morning answers here itself. A redirect is an error, and the secret goes nowhere else.
   const response = await fetchImpl(`${baseUrl}/account/token`, {
     method: 'POST',
+    redirect: 'manual',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
     body: JSON.stringify({ id: apiUser, secret: apiPass }),
   })
@@ -211,6 +213,7 @@ export const morning: ProviderFactory = (credentials: unknown): PaymentProvider 
       const vatType = extras.vatType ?? 0
       const response = await fetchImpl(`${baseUrl}/payments/form`, {
         method: 'POST',
+        redirect: 'manual',
         headers: {
           'Content-Type': 'application/json',
           Accept: 'application/json',

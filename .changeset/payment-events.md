@@ -27,6 +27,7 @@ Webhooks check more, and every payment and refund counts once. **Update `billing
 
 - `dispatch` runs once for a payment or refund, also when the provider reports it in several events. Your `DedupStore` gets more IDs for that, such as `stripe:refund:re_1`. Its ID column has to be text, as in the documentation.
 - A webhook message can have up to one mebibyte. PayPal's can be up to four days old.
+- Requests to PayPal and Morning don't follow redirects. One is an error like any other answer that isn't a success.
 - Morning: `eventId` of a payment is `payment:` and Morning's ID for it.
 - Stripe: events of connected accounts, and test events for a live key, have the kind `other`. If you take payments directly on connected accounts, handle them in `dispatch` with `event.raw`.
 - Stripe: a refund that fails after it succeeded has the new kind `refund_failed`. Until now it was `other`, and `raw` is still there. A `switch` over all kinds needs a case for it. `confirmRefundFailed` books the money back. Subscribe your webhook to `refund.failed`.
