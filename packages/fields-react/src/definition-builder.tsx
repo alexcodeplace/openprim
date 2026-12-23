@@ -195,7 +195,7 @@ function FieldDefinitionRow({ value, onChange, onMove, onRemove, index, length, 
       <div className="fields-definition-builder__actions">
         <button type="button" aria-label={`Move ${value.label} up`} aria-disabled={index===0} onClick={()=>{if(index>0)onMove(-1)}}>Move up</button>
         <button type="button" aria-label={`Move ${value.label} down`} aria-disabled={index===length-1} onClick={()=>{if(index<length-1)onMove(1)}}>Move down</button>
-        <button type="button" aria-label={`Remove ${value.label}`} onClick={onRemove}>Remove field</button>
+        <button type="button" aria-label={`Remove field: ${value.label}`} onClick={onRemove}>Remove field</button>
       </div>
     </fieldset>
   </li>

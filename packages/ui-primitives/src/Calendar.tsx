@@ -22,6 +22,12 @@ export interface CalendarProps {
   onMonthChange?(month: Date): void
 }
 
+const labels = {
+  // The day stands alone, "June 15, 2025" and not "June 15th": people say the number that they see on the button.
+  labelDayButton: (date: Date, chosen: { today?: boolean; selected?: boolean }) =>
+    [chosen.today && 'Today', date.toLocaleDateString('en-US', { dateStyle: 'full' }), chosen.selected && 'selected'].filter(Boolean).join(', '),
+}
+
 const calendarClassNames = {
   root: cn(surface({ tone: 'surface', radius: 'lg' }), 'p-3'),
   month_caption: 'flex items-center justify-center text-fg',
@@ -61,6 +67,7 @@ export function Calendar({ selected, onSelect, mode = 'single', month, onMonthCh
         onMonthChange={onMonthChange}
         onSelect={(dates, day) => onSelect?.(dates?.length ? day : undefined)}
         classNames={calendarClassNames}
+        labels={labels}
         showOutsideDays
       />
     )
@@ -77,6 +84,7 @@ export function Calendar({ selected, onSelect, mode = 'single', month, onMonthCh
         onMonthChange={onMonthChange}
         onSelect={(range, day) => onSelect?.(range?.from ? day : undefined)}
         classNames={calendarClassNames}
+        labels={labels}
         showOutsideDays
       />
     )
@@ -91,6 +99,7 @@ export function Calendar({ selected, onSelect, mode = 'single', month, onMonthCh
       onMonthChange={onMonthChange}
       onSelect={(date) => onSelect?.(date)}
       classNames={calendarClassNames}
+        labels={labels}
       showOutsideDays
     />
   )

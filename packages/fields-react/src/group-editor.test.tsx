@@ -76,6 +76,7 @@ describe('FieldGroupEditor', () => {
   it('keeps keyboard focus on move-up at the first-field boundary via aria-disabled', async () => {
     renderEditor()
     await waitFor(() => expect(screen.getByLabelText('Subtitle')).toBeTruthy())
+    expect(screen.getByRole('button', { name: 'Remove field: Subtitle' }).textContent).toBe('Remove field')
     const moveUp = screen.getByRole('button', { name: 'Move Subtitle up' }) as HTMLButtonElement
     moveUp.focus()
     fireEvent.click(moveUp)

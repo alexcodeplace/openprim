@@ -81,6 +81,7 @@ describe('modern field definition builders',()=>{
     keyInput.focus()
     fireEvent.change(keyInput,{target:{value:'headline'}})
     expect(document.activeElement).toBe(keyInput)
+    expect(screen.getByRole('button',{name:'Remove field: Summary'}).textContent).toBe('Remove field')
     const move=screen.getByRole('button',{name:'Move Summary up'})
     move.focus();fireEvent.click(move)
     expect(document.activeElement).toBe(move)

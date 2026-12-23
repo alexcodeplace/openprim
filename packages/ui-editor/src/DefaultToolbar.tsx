@@ -76,7 +76,7 @@ export function DefaultToolbar({
         I
       </ToolbarButton>
       <ToolbarButton
-        label="Heading 2"
+        label="Heading 2 (H2)"
         pressed={isH2}
         onClick={() => {
           if (editor?.can().toggleHeading({ level: 2 })) {

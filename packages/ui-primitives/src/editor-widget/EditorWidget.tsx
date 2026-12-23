@@ -40,7 +40,7 @@ const EDITOR_SURFACE_CLASSES =
 const FORMATTING_ITEMS = [
   { label: 'Bold', text: 'B', shortcut: 'Control+B Meta+B' },
   { label: 'Italic', text: 'I', shortcut: 'Control+I Meta+I' },
-  { label: 'Heading 2', text: 'H2' },
+  { label: 'Heading 2 (H2)', text: 'H2' },
   { label: 'Bullet list', text: 'List' },
 ] as const
 

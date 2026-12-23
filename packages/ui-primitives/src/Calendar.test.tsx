@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { act, render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import { axe } from 'vitest-axe'
 import { Calendar } from './Calendar'
 
@@ -38,6 +38,14 @@ describe('Calendar', () => {
     render(<Calendar mode={mode} month={day} selected={mode === 'range' ? { from: day, to: day } : [day]} onSelect={onSelect} />)
     fireEvent.click(screen.getByRole('button', { name: /June 10\D/ }))
     expect(onSelect).toHaveBeenCalledExactlyOnceWith(undefined)
+  })
+
+  it('names each day with the number that people see', () => {
+    render(<Calendar mode="single" month={new Date(2025, 5, 1)} selected={new Date(2025, 5, 15)} />)
+    const days = within(screen.getByRole('grid')).getAllByRole('button')
+    expect(days.length).toBeGreaterThanOrEqual(30)
+    for (const day of days) expect(day).toHaveAccessibleName(expect.stringMatching(new RegExp(`\\b${day.textContent}\\b`)))
+    expect(screen.getByRole('button', { name: 'Sunday, June 15, 2025, selected' })).toBeTruthy()
   })
 
   it('fires onMonthChange with the adjacent month when a nav button is clicked (controlled month)', () => {

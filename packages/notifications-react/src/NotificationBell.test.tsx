@@ -18,6 +18,12 @@ describe('NotificationBell', () => {
     })
   })
 
+  it.each([[0, 'Notifications'], [1, 'Notifications, 1 unread'], [12, 'Notifications, 12 unread']])('names itself with the text and number that people see: %i', async (unread, name) => {
+    render(<NotificationBell client={{ ...client, unreadCount: async () => unread }} />)
+    const bell = await screen.findByRole('button', { name })
+    expect(bell.textContent).toBe(`Notifications${unread || ''}`)
+  })
+
   it('calls onOpen on keyboard activation', async () => {
     const onOpen = vi.fn()
     render(<NotificationBell client={client} onOpen={onOpen} />)

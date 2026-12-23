@@ -18,7 +18,8 @@ describe('Block React surfaces',()=>{
     fireEvent.click(screen.getByLabelText('cta'))
     fireEvent.click(screen.getByLabelText('full'))
     fireEvent.click(screen.getByLabelText('anchor'))
-    fireEvent.change(screen.getByLabelText('Block parents'),{target:{value:'container, section'}})
+    fireEvent.change(screen.getByRole('textbox',{name:'Parent blocks'}),{target:{value:'container, section'}})
+    expect(screen.getByRole('textbox',{name:'Ancestor blocks'})).toBeTruthy()
     const stored=JSON.parse(screen.getByTestId('definition').textContent??'{}') as FieldBlockDefinition
     expect(stored.fieldGroupKeys).toEqual(['profile','cta'])
     expect(stored.align).toEqual(['wide','full'])
@@ -115,6 +116,7 @@ describe('Block React surfaces',()=>{
     render(<DocumentHost/>)
     fireEvent.click(screen.getByRole('button',{name:'Add Hero to document'}))
     fireEvent.click(screen.getByRole('button',{name:'Add Paragraph to document'}))
+    expect(screen.getByRole('combobox',{name:'Block type: node-1'})).toBeTruthy()
     const moveUp=screen.getByRole('button',{name:'Move block 1 up'})
     moveUp.focus();fireEvent.click(moveUp)
     expect(moveUp.getAttribute('aria-disabled')).toBe('true')

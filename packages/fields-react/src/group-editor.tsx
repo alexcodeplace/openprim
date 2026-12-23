@@ -212,7 +212,7 @@ function GroupEditorSection({
               >
                 Move down
               </button>
-              <button type="button" aria-label={`Remove ${field.label}`} onClick={() => removeField(index)}>
+              <button type="button" aria-label={`Remove field: ${field.label}`} onClick={() => removeField(index)}>
                 Remove field
               </button>
             </li>
