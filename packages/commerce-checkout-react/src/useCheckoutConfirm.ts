@@ -77,7 +77,7 @@ export function useCheckoutConfirm(): {
         dispatch({ type: 'SETTLING', orderId, submitted: true, unclear: false })
       } else if (res.kind === 'error') {
         const error = isPaymentConfirmError(res.error) ? res.error : null
-        if (error?.code === 'payment_unknown') {
+        if (error?.code === 'payment_unknown' || error?.code === 'payment_confirmation_failed') {
           // Ask the server. When the form comes back, it asks the PSP again.
           dispatch({ type: 'SETTLING', orderId, unclear: true })
         } else {

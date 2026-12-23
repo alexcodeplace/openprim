@@ -43,6 +43,11 @@ export type TenancyStore = {
   removeMember(tenantId: string, userId: string): Promise<void>
   setMemberRole(tenantId: string, userId: string, roleKey: string): Promise<Membership>
   freezeMember(tenantId: string, userId: string): Promise<Membership>
+  /**
+   * Makes a member active who has the status `from` at this moment, and leaves everybody else as they are. Returns the member as they
+   * are then. Without it, `approveMember` and `unfreezeMember` throw.
+   */
+  activateMember?(tenantId: string, userId: string, from: 'pending_approval' | 'frozen'): Promise<Membership>
   listMembers(tenantId: string): Promise<Membership[]>
   getMembership(tenantId: string, userId: string): Promise<Membership | null>
 }
@@ -221,7 +226,12 @@ export type Tenancy<S extends Record<string, unknown> = Record<string, never>> =
   addMember(membership: Membership): Promise<Membership>
   removeMember(tenantId: string, userId: string): Promise<void>
   setMemberRole(tenantId: string, userId: string, roleKey: string): Promise<Membership>
+  /** Keeps a member out until `unfreezeMember`. */
   freezeMember(tenantId: string, userId: string): Promise<Membership>
+  /** Lets an invited member in. It never brings back somebody who is frozen: that throws `MembershipFrozenError`. */
+  approveMember(tenantId: string, userId: string): Promise<Membership>
+  /** Lets a frozen member back in. An invited member still has to be approved. */
+  unfreezeMember(tenantId: string, userId: string): Promise<Membership>
   listMembers(tenantId: string): Promise<Membership[]>
 }
 
@@ -231,7 +241,7 @@ function randomId(): string {
 
 /**
  * Keeps teams and members in memory, for tests. Whoever creates a team is its first member, with `ownerRole`, which has to be a
- * role that your roles know.
+ * role that your roles know. The last active member with this role can't be removed, frozen or given another role.
  */
 export function createMemoryTenancyStore({ ownerRole = 'owner' }: { ownerRole?: string } = {}): TenancyStore {
   const tenants = new Map<string, Tenant>()
@@ -239,6 +249,10 @@ export function createMemoryTenancyStore({ ownerRole = 'owner' }: { ownerRole?: 
   const memberships = new Map<string, Membership>()
 
   const memberKey = (tenantId: string, userId: string) => `${tenantId}:${userId}`
+  const keepAnOwner = (tenantId: string, userId: string) => {
+    const owners = [...memberships.values()].filter((each) => each.tenantId === tenantId && each.roleKey === ownerRole && each.status === 'active')
+    if (owners.length === 1 && owners[0]?.userId === userId) throw new LastOwnerError('the last owner has to stay', tenantId, userId)
+  }
 
   return {
     async createTenant(input) {
@@ -278,12 +292,14 @@ export function createMemoryTenancyStore({ ownerRole = 'owner' }: { ownerRole?: 
       return membership
     },
     async removeMember(tenantId, userId) {
+      keepAnOwner(tenantId, userId)
       memberships.delete(memberKey(tenantId, userId))
     },
     async setMemberRole(tenantId, userId, roleKey) {
       const key = memberKey(tenantId, userId)
       const existing = memberships.get(key)
       if (!existing) throw new NotAMemberError('not a member', tenantId, userId)
+      if (roleKey !== ownerRole) keepAnOwner(tenantId, userId)
       const updated = { ...existing, roleKey }
       memberships.set(key, updated)
       return updated
@@ -292,7 +308,17 @@ export function createMemoryTenancyStore({ ownerRole = 'owner' }: { ownerRole?: 
       const key = memberKey(tenantId, userId)
       const existing = memberships.get(key)
       if (!existing) throw new NotAMemberError('not a member', tenantId, userId)
+      keepAnOwner(tenantId, userId)
       const updated = { ...existing, status: 'frozen' as const }
+      memberships.set(key, updated)
+      return updated
+    },
+    async activateMember(tenantId, userId, from) {
+      const key = memberKey(tenantId, userId)
+      const existing = memberships.get(key)
+      if (!existing) throw new NotAMemberError('not a member', tenantId, userId)
+      if (existing.status !== from) return existing
+      const updated = { ...existing, status: 'active' as const }
       memberships.set(key, updated)
       return updated
     },
@@ -336,6 +362,10 @@ export function createTenancy<S extends Record<string, unknown> = Record<string,
 ): Tenancy<S> {
   const { store, isolation } = deps
   const rbac = rolesOf(deps.roles ?? deps.rbac)
+  const activate = async (tenantId: string, userId: string, from: 'pending_approval' | 'frozen') => {
+    if (!store.activateMember) throw new TypeError('your TenancyStore has no activateMember, so nobody can be let in')
+    return store.activateMember(tenantId, userId, from)
+  }
 
   return {
     ...(isolation
@@ -356,6 +386,12 @@ export function createTenancy<S extends Record<string, unknown> = Record<string,
     setMemberRole: (tenantId, userId, roleKey) =>
       store.setMemberRole(tenantId, userId, roleKey),
     freezeMember: (tenantId, userId) => store.freezeMember(tenantId, userId),
+    approveMember: async (tenantId, userId) => {
+      const member = await activate(tenantId, userId, 'pending_approval')
+      if (member.status === 'frozen') throw new MembershipFrozenError('this member is frozen', tenantId, userId)
+      return member
+    },
+    unfreezeMember: (tenantId, userId) => activate(tenantId, userId, 'frozen'),
     listMembers: (tenantId) => store.listMembers(tenantId),
   }
 }

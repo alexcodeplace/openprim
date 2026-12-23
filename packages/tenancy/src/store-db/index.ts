@@ -65,6 +65,13 @@ export function dbTenants<S extends TenantSchema>(db: TransactionalDatabase<S>, 
       ? change(db, tenantId, userId, { roleKey })
       : withoutOwner(tenantId, userId, (tx) => change(tx, tenantId, userId, { roleKey })),
     freezeMember: (tenantId, userId) => withoutOwner(tenantId, userId, (tx) => change(tx, tenantId, userId, { status: 'frozen' })),
+    async activateMember(tenantId, userId, from) {
+      // The status is part of the statement, so somebody who is frozen at this moment stays frozen.
+      const activated = await first(db.update(members).set({ status: 'active' }).where(and(isMember(tenantId, userId), eq(members.status, from))).returning())
+      const member = activated ?? await first(db.select().from(members).where(isMember(tenantId, userId)))
+      if (!member) throw new NotAMemberError('not a member', tenantId, userId)
+      return member
+    },
     listMembers: async (tenantId) => db.select().from(members).where(eq(members.tenantId, tenantId)).orderBy(members.userId),
     getMembership: (tenantId, userId) => first(db.select().from(members).where(isMember(tenantId, userId))),
   }

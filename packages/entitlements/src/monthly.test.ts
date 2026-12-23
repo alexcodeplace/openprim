@@ -1,6 +1,6 @@
 import { createMetering, isEntitlementDeniedError, isQuotaExhaustedError, meteringSchema, pushSchema } from '@openprim/metering'
 import { createPgliteClient } from '@openprim/db/pglite'
-import { afterAll, describe, expect, it } from 'vitest'
+import { afterAll, describe, expect, it, vi } from 'vitest'
 import { createEntitlements } from './index.js'
 import { monthlyLimits } from './monthly.js'
 import { createTestDb, seedTierGrant, setTestNow } from './test-fixture.js'
@@ -78,6 +78,20 @@ describe('monthlyLimits', () => {
     const limit = await limits.resolve({ account: 'a' }, 'emails', new Date('2026-12-31T23:30:00-02:00'))
     expect(limit?.period).toEqual({ id: '2027-01', startsAt: new Date('2027-01-01T00:00:00Z'), endsAt: new Date('2027-02-01T00:00:00Z') })
     expect((await limits.resolve({ account: 'a' }, 'emails', new Date('2026-12-05T00:00:00Z')))?.period.endsAt).toEqual(new Date('2027-01-01T00:00:00Z'))
+  })
+
+  it.each([
+    ['Pacific/Kiritimati', '2026-12-31T12:00:00Z', { id: '2026-12', startsAt: new Date('2026-12-01T00:00:00Z'), endsAt: new Date('2027-01-01T00:00:00Z') }], // January there
+    ['Pacific/Pago_Pago', '2027-01-01T05:00:00Z', { id: '2027-01', startsAt: new Date('2027-01-01T00:00:00Z'), endsAt: new Date('2027-02-01T00:00:00Z') }], // still December there
+  ])('counts months in UTC on a server in %s', async (zone, moment, period) => {
+    vi.stubEnv('TZ', zone)
+    try {
+      const at = new Date(moment)
+      expect(at.getMonth(), 'the time zone has no effect here').not.toBe(at.getUTCMonth())
+      expect((await limits.resolve({ account: 'a' }, 'emails', at))?.period).toEqual(period)
+    } finally {
+      vi.unstubAllEnvs()
+    }
   })
 
   it('takes a meter with a colon, as quota does', async () => {

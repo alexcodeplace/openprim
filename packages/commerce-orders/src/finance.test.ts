@@ -329,6 +329,16 @@ describe('order finance', () => {
     expect(await refunded('last-cent', 1n)).toEqual({ qty: 2, refunded: 2, underWay: 0 })
   })
 
+  it('counts all units with the last of the price, also after a refund that named none', async () => {
+    const { created } = await funded()
+    const lineId = created.lines.find(line => line.variantId === SKU_A)!.id
+    await db.update(orderLine).set({ qty: 2 }).where(eq(orderLine.id, lineId))
+    await execute(await refundRequest(created.id, 'earlier', 'goods-a', 500n), 'earlier')
+    await db.update(refundIntent).set({ lines: { [lineId]: { qty: 0, amount: '500' } } })
+    await execute(await refundRequest(created.id, 'rest', 'goods-a', 500n), 'rest')
+    expect((await refundedUnits(db, created.id)).get(lineId)).toEqual({ qty: 2, refunded: 2, underWay: 0 })
+  })
+
   it('keeps managed orders out of legacy refund execution and pending-intent sweeps', async () => {
     const { created } = await funded()
     const provider = vi.fn(async () => ({ kind: 'pending' as const }))

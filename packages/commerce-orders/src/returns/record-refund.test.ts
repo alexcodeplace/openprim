@@ -69,6 +69,17 @@ describe('recordRefund', () => {
     expect(await status()).toBe('refunded')
   })
 
+  it('saves both when the provider sent the money of one refund twice', async () => {
+    const { db, record, refunds, status, orderId, line } = await setup()
+    await executeRefund(db, orderId, [{ orderLineId: line, qty: 1, amount: 500n }], async () => ({ kind: 'pending' }), { isAdmin: true })
+    const intentId = (await refunds())[0]!.id
+    const answers = []
+    for (const providerRef of ['re_1', 're_2', 're_2']) answers.push(await record({ providerRef, amount: 500n, intentId }))
+    expect(answers).toEqual([true, true, false])
+    expect(await refunds()).toMatchObject([{ id: intentId, status: 'executed', providerRef: 're_1' }, { status: 'executed', providerRef: 're_2', lines: null }])
+    expect(await status()).toBe('refunded')
+  })
+
   it('counts a refund once when the provider tells about it before it answers', async () => {
     const { db, record, refunds, status, orderId, line } = await setup()
     const lines = [{ orderLineId: line, qty: 1, amount: 300n }]
