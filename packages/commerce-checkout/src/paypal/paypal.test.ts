@@ -967,10 +967,12 @@ describe('a checkout paid with PayPal', () => {
     console.log(`${kind}: ${steps * 2} single stops`)
   }, 480_000)
 
-  it.each(kinds)('sends no more when the timer stops as well: %s', async (kind) => {
+  // Not for the event: PayPal sends it again, so the timer has nothing to do there.
+  it.each(['refund', 'refund after one by hand'] as const)('sends no more when the timer stops as well: %s', async (kind) => {
     const { steps, sending } = await stopped(kind, nowhere)
+    expect(sending).toBeGreaterThan(0)
     // The worst case: PayPal sent the money, its answer got lost, and then the timer stops at any step.
-    const worst = { at: sending > 0 ? sending : Math.ceil(steps / 2), after: true }
+    const worst = { at: sending, after: true }
     const { timerSteps } = await stopped(kind, worst, nowhere)
     expect(timerSteps).toBeGreaterThan(10)
     for (let at = 1; at <= timerSteps; at += 1) {
