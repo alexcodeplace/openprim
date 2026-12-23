@@ -594,13 +594,16 @@ async function mappedStatusItem(item:StatusItem,mappings:ContentImportMappings):
 
 
 export interface ContentImportDependencies {
-  /** Cleans the HTML of entries and their versions, as it does for createContentEntry. */
+  /** Cleans the HTML of entries and their versions, as it does for createContentEntry. Without it, a body with HTML is refused. */
   readonly sanitize: Sanitize
 }
-function requireSanitizer(deps: ContentImportDependencies): Sanitize {
-  if (typeof (deps as Partial<ContentImportDependencies> | undefined)?.sanitize !== 'function') fail('validation', 'an HTML sanitizer is required', 'sanitize')
+function sanitizerOf(deps: ContentImportDependencies | undefined): Sanitize {
+  const sanitize: Sanitize | undefined = deps?.sanitize
+  // Text without a single tag is safe as it is.
+  if (sanitize === undefined) return (text) => text.includes('<') ? fail('validation', 'an HTML sanitizer is required to import a body that has HTML', 'sanitize') : text
+  if (typeof sanitize !== 'function') fail('validation', 'an HTML sanitizer must be a function', 'sanitize')
   return (html) => {
-    const clean = deps.sanitize(html)
+    const clean = sanitize(html)
     return typeof clean === 'string' ? clean : fail('integrity', 'the HTML sanitizer must return a string', 'sanitize')
   }
 }
@@ -645,8 +648,8 @@ async function stageMutation(tx:ContentImportReadDb,session:ContentImportSession
 
 function stagedBatchFromValue(value:ContentSchemaValue):StagedBatch{const objectValue=plain(value,'stagedBatch'),rawSection=objectValue.section;if(rawSection!=='type'&&rawSection!=='status'&&rawSection!=='taxonomy'&&rawSection!=='term'&&rawSection!=='entry'&&rawSection!=='revision')throw new ContentImportError('integrity','staged batch section is invalid');const section:ContentImportSection=rawSection,offset=Number(objectValue.offset),rawMutations=objectValue.mutations;if(!Number.isSafeInteger(offset)||offset<0)fail('integrity','staged batch offset is invalid');if(!Array.isArray(rawMutations))throw new ContentImportError('integrity','staged batch mutations are invalid');return Object.freeze({section,offset,mutations:Object.freeze(rawMutations.map((item:unknown,index:number)=>schemaValue(item,`stagedBatch.mutations.${index}`)))})}
 
-export async function resumeContentImport(tx:ContentTransaction,journal:ContentImportJournal,authorization:ContentImportAuthorization,principal:ContentPrincipal,bundle:ContentExportBundle,sessionIdInput:string,command:ContentImportCommand,deps:ContentImportDependencies):Promise<ContentImportSession>{
-  const sanitize=requireSanitizer(deps)
+export async function resumeContentImport(tx:ContentTransaction,journal:ContentImportJournal,authorization:ContentImportAuthorization,principal:ContentPrincipal,bundle:ContentExportBundle,sessionIdInput:string,command:ContentImportCommand,deps?:ContentImportDependencies):Promise<ContentImportSession>{
+  const sanitize=sanitizerOf(deps)
   assertActiveContentTransaction(tx);const sessionId=boundedString(sessionIdInput,'sessionId',128),parsed=await parsedBundleObject(bundle);if(parsed.manifestHash!==command.expectedManifestHash)fail('stale-plan','bundle manifest differs from command');const commandHash=await canonicalCommandHash('resume',sessionId,principal,{command,bundleManifestHash:parsed.manifestHash}),claim=await journal.claimCommand(tx,sessionId,principal,'resume',command,commandHash,authorization)
   if(claim.kind==='conflict')throw new ContentImportError('conflict','operation id was already used for another import command');if(claim.kind==='replay')return claim.session
   const session=claim.session;if(!session)throw new ContentImportError('integrity','resume claim did not return session');if(session.state!=='validated'&&session.state!=='applying')fail('stale-journal','import is not resumable');if(session.nextSection===null)throw new ContentImportError('stale-journal','import is already staged');if(parsed.manifestHash!==session.manifestHash)fail('stale-plan','bundle manifest differs from session')
@@ -666,9 +669,9 @@ export async function prepareResumeContentImportD1(
   bundle:ContentExportBundle,
   sessionIdInput:string,
   command:ContentImportCommand,
-  deps:ContentImportDependencies,
+  deps?:ContentImportDependencies,
 ):Promise<D1PreparedContribution<ContentImportSession>>{
-  const sanitize=requireSanitizer(deps)
+  const sanitize=sanitizerOf(deps)
   assertD1Scope(command.scope)
   const sessionId=boundedString(sessionIdInput,'sessionId',128),operationId=boundedString(command.operationId,'operationId',256),parsed=await parsedBundleObject(bundle)
   if(parsed.manifestHash!==command.expectedManifestHash)fail('stale-plan','bundle manifest differs from command')
