@@ -221,19 +221,27 @@ function authorizedTypeStatusPredicate(context: ContentQueryContext, dialect: Di
         WHERE authorized_type.key = ${contentEntries.type}
           AND json_extract(authorized_type.value, '$.revision') = ${contentEntries.typeDefinitionRevision}
           AND (
-            ${contentEntries.visibility} IN (SELECT value FROM json_each(authorized_type.value, '$.visibility'))
-            OR (json_extract(authorized_type.value, '$.edits') = 'own' AND ${contentEntries.visibility} = 'members' AND ${contentEntries.author} = ${principal.id})
-          )
-          AND (
             json_type(authorized_type.value, '$.statuses') = 'null'
             OR ${contentEntries.status} IN (
               SELECT value FROM json_each(authorized_type.value, '$.statuses')
             )
           )
           AND (
-            json_extract(authorized_type.value, '$.edits') = 'all'
-            OR (json_extract(authorized_type.value, '$.edits') = 'own' AND ${contentEntries.author} = ${principal.id})
-            OR ${contentEntries.status} IN (SELECT value FROM json_each(${JSON.stringify(published)}))
+            (
+              ${contentEntries.visibility} IN (SELECT value FROM json_each(authorized_type.value, '$.visibility'))
+              AND (
+                json_extract(authorized_type.value, '$.edits') = 'all'
+                OR ${contentEntries.status} IN (SELECT value FROM json_each(${JSON.stringify(published)}))
+              )
+            )
+            OR (
+              json_extract(authorized_type.value, '$.edits') = 'own'
+              AND ${contentEntries.author} = ${principal.id}
+              AND (
+                ${contentEntries.visibility} = 'members'
+                OR ${contentEntries.visibility} IN (SELECT value FROM json_each(authorized_type.value, '$.visibility'))
+              )
+            )
           )
       )`
   }

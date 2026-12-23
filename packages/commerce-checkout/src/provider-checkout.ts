@@ -1,4 +1,4 @@
-import { and, eq, gt, isNotNull, like, lt, sql } from 'drizzle-orm'
+import { and, eq, gt, inArray, isNotNull, like, lt, sql } from 'drizzle-orm'
 import {
   type ChargeRequest, confirmRefund, confirmRefundFailed, confirmSettlement, ingestWebhook, type LedgerSeam, type PaymentProvider, type RefundRequest,
 } from '@openprim/billing'
@@ -6,7 +6,7 @@ import type { FulfillmentPorts, FulfillmentResult } from '@openprim/commerce-ful
 import {
   failOrder, getOrderById, isOrderIdempotencyConflictError, lineRefundStates, markPaid, order, type Order, OrderNotFoundError, type OrderStatus, OrderValidationError, refundIntent,
 } from '@openprim/commerce-orders'
-import { executeRefund, MADE_ELSEWHERE, recordRefund, type RefundLine } from '@openprim/commerce-orders/returns'
+import { executeRefund, MADE_ELSEWHERE, recordRefund, recordRefundFailed, type RefundLine } from '@openprim/commerce-orders/returns'
 import type { PostgresTransaction, Transaction, TransactionalDatabase } from '@openprim/db'
 import { appendEntry, ledgerEntries } from '@openprim/ledger'
 import { buildChargeKey, parseOrderId } from './charge-key.js'
@@ -448,9 +448,9 @@ export function providerCheckout<S extends PaymentsDbSchema, Payments>(setup: Pr
       throw new Error(`all of its money went back, but ${name} lists only ${inWords(known, money.currency)}`)
     }
     if (own.reversed) notes.push(`${name} took back the payment of order ${orderId}. Look at it in ${gateway.disputes}`)
-    for (const { status, seq, lines, operationId } of refunded) {
+    for (const { status, seq, lines, operationId, providerRef } of refunded) {
       const again = refunded.some((later) => later.seq > seq && (later.lines === null || Object.keys(later.lines).some((line) => lines?.[line])))
-      if (status === 'failed' && operationId?.startsWith(ASKED) && !again) {
+      if (status === 'failed' && !providerRef && operationId?.startsWith(ASKED) && !again) {
         notes.push(`Refund "${operationId.slice(ASKED.length)}" of order ${orderId} did not go through, and no money was sent. Ask for it again with a new ID`)
       }
     }
@@ -467,11 +467,13 @@ export function providerCheckout<S extends PaymentsDbSchema, Payments>(setup: Pr
     if (!now) throw new OrderNotFoundError(orderId)
     const states = await lineRefundStates(tx, orderId)
     const paid = now.status === 'paid' || now.status === 'partially_refunded'
+    // The bank sent their refund back. The buyer waits for money, so nobody delivers these by themselves.
+    const sentBack = (lineId: string) => refunded.some(({ status, providerRef, lines }) => status === 'failed' && providerRef && (lines === null || lines[lineId]))
     const undelivered = paid && !own.delivered ? now.lines.filter((line) => !delivered.includes(line.id)) : []
     // Nobody knows yet which lines a refund is for that the provider still works on.
-    const owed = openElsewhere || own.reversed ? [] : undelivered.filter((line) => states.get(line.id) === 'none')
+    const owed = openElsewhere || own.reversed ? [] : undelivered.filter((line) => states.get(line.id) === 'none' && !sentBack(line.id))
     // Refunded in part, or by a refund that names no line, or taken back: a person has to say what the buyer still gets.
-    const unclear = undelivered.filter((line) => own.reversed || states.get(line.id) === 'partial')
+    const unclear = undelivered.filter((line) => own.reversed || states.get(line.id) === 'partial' || (states.get(line.id) === 'none' && sentBack(line.id)))
     const undecided = undelivered.some((line) => openElsewhere || states.get(line.id) === 'pending')
     if (unclear.length > 0) notes.push(`Money of order ${orderId} went back before its delivery, so these lines are not delivered by themselves: ${unclear.map((line) => line.id).join(', ')}. Decide what the buyer still gets, then call markDelivered`)
 
@@ -499,9 +501,10 @@ export function providerCheckout<S extends PaymentsDbSchema, Payments>(setup: Pr
     const [made] = lost
       ? await tx.select({ key: ledgerEntries.idempotencyKey }).from(ledgerEntries).where(eq(ledgerEntries.idempotencyKey, `refund:${chargeKey}:${id}`))
       : await tx.select({ key: sql<string>`coalesce(${refundIntent.resultKey}, ${refundIntent.refundKey})` }).from(refundIntent)
-          .where(and(eq(refundIntent.orderId, orderId), eq(refundIntent.providerRef, id), eq(refundIntent.status, 'executed')))
+          .where(and(eq(refundIntent.orderId, orderId), eq(refundIntent.providerRef, id), inArray(refundIntent.status, ['executed', 'failed'])))
     if (!made) return false
     await confirmRefundFailed(made.key, { chargeKey, amount, currency }, { ledger, db: tx })
+    if (!lost) await recordRefundFailed(tx, { orderId, providerRef: id, amount: BigInt(amount) })
     return true
   }
 

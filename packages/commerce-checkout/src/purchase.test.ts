@@ -240,6 +240,10 @@ describe('complete physical purchase composition', () => {
     expect(quoted.totalMinor).toBe(1595n)
     const finance = await getOrderFinance(db, { isAdmin: true }, quoted.orderId)
     expect(finance!.items.filter(item => item.orderLineId !== null).map(item => item.vendorShareMinor)).toEqual([800n, 400n])
+    // Each line keeps what the buyer paid for it, so that a refund of all of it counts as one in full.
+    const paid = await db.select().from(orderLine).where(eq(orderLine.orderId, quoted.orderId))
+    const paidFor = new Map(finance!.items.map(item => [item.orderLineId, [item.originalNetMinor - item.discountNetMinor + item.taxMinor, item.taxMinor]]))
+    for (const line of paid) expect([line.paidMinor, line.taxMinor]).toEqual(paidFor.get(line.id))
     await db.transaction(tx => cancelReadyPurchase(tx, deps(), actor, quoted.id))
     const own = await campaign(VENDOR_A, 1000)
     const sellerQuote = await prepare(deps(), { ...request('seller-discount'), promotion: { code: own.promotion.code, vendorId: VENDOR_A } })
