@@ -32,7 +32,15 @@ export interface PaypalSubscriptionSnapshot {
 }
 export interface PaypalSubscriptionStateInput { readonly subscriptionId: string; readonly action: 'suspend' | 'activate' | 'cancel'; readonly reason: string; readonly idempotencyKey: string }
 export interface PaypalSubscriptionCheckout { readonly snapshot: PaypalSubscriptionSnapshot; readonly approvalUrl?: string }
-export interface PaypalSubscriptionRevision { readonly approvalUrl?: string }
+export interface PaypalSubscriptionRevision {
+  /** Send the buyer here. The subscription stays as it is until they agree. */
+  readonly approvalUrl?: string
+  /**
+   * PayPal accepted the change, but its answer about the buyer's approval was not understood, so there is no `approvalUrl`. It says
+   * which part. The change is not done: the subscription has the new plan only when `getSubscriptionSnapshot` says so.
+   */
+  readonly approvalProblem?: string
+}
 export interface PaypalSubscriptionTransaction {
   readonly id: string; readonly state: string; readonly at: string; readonly gross: PaypalSubscriptionMoney
 }
@@ -131,7 +139,9 @@ export function subscriptionSnapshot(value: unknown, expectedId?: string): Paypa
     ...(billing.outstanding_balance === undefined ? {} : { outstanding: money(billing.outstanding_balance, 'outstanding balance') }),
   }
 }
-export function subscriptionApproval(value: unknown, apiBase: string): PaypalSubscriptionRevision {
+/** PayPal's pages for the buyer's approval: of a new subscription, of a change, and an older one. */
+const APPROVAL_PAGES = ['/webapps/billing/subscriptions', '/webapps/billing/subscriptions/update', '/agreements/approve']
+export function subscriptionApproval(value: unknown, apiBase: string): { readonly approvalUrl?: string } {
   const row = object(value, 'approval response')
   if (row.links === undefined) return {}
   if (!Array.isArray(row.links) || row.links.length > 32) return fail(OUTPUT, 'approval links')
@@ -140,9 +150,18 @@ export function subscriptionApproval(value: unknown, apiBase: string): PaypalSub
   if (links.length !== 1 || (links[0]!.method !== undefined && links[0]!.method !== 'GET')) return fail(OUTPUT, 'approval link')
   const url = httpsUrl(links[0]!.href as string, 'approval URL', OUTPUT)
   const host = apiBase === 'https://api-m.sandbox.paypal.com' ? 'www.sandbox.paypal.com' : 'www.paypal.com'
-  if (url.host !== host || !['/webapps/billing/subscriptions','/agreements/approve'].includes(url.pathname)) return fail(OUTPUT, 'approval URL')
+  if (url.host !== host || !APPROVAL_PAGES.includes(url.pathname)) return fail(OUTPUT, 'approval URL')
   if (!url.searchParams.get('ba_token')) return fail(OUTPUT, 'approval token')
   return { approvalUrl: url.href }
+}
+/** PayPal has accepted the change by now, so an answer that can't be read is part of the result and no error. */
+export function subscriptionRevision(value: unknown, apiBase: string): PaypalSubscriptionRevision {
+  try {
+    return subscriptionApproval(value, apiBase)
+  } catch (error) {
+    if (!isPaypalSubscriptionError(error)) throw error
+    return { approvalProblem: error.field }
+  }
 }
 export function subscriptionTransactionPath(input: PaypalSubscriptionTransactionQuery): string {
   const id = subscriptionResourceId(input.subscriptionId, 'I')

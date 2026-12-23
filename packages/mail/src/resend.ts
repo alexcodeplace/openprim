@@ -1,5 +1,6 @@
 import { isOutboundFetchError, outboundFetch, readBoundedText, remainingMs } from '@openprim/util/outbound-fetch'
 import { refuseFiles } from './files.js'
+import { pairs } from './pairs.js'
 import {
   MailProviderError,
   MailValidationError,
@@ -31,7 +32,7 @@ function toResendPayload(msg: MailMessage) {
     headers: msg.headers,
     reply_to: msg.replyTo,
     tags: msg.tags
-      ? Object.entries(msg.tags).map(([name, value]) => ({ name, value }))
+      ? pairs(msg.tags).map(([name, value]) => ({ name, value }))
       : undefined,
   }
 
@@ -92,7 +93,7 @@ export function makeResendAdapter<M extends MailMessage = PlainMailMessage>(conf
       }
       if (response.redirected || !response.ok) {
         await response.body?.cancel().catch(() => undefined)
-        throw new MailProviderError('resend request failed', 'resend', response.status === 429 || response.status >= 500, { status: response.status })
+        throw new MailProviderError('resend request failed', 'resend', response.status === 429 || response.status >= 500, { status: response.status }, response.status)
       }
       return acknowledgment(response, remainingMs(started, budgetMs))
     },

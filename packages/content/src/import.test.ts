@@ -23,14 +23,14 @@ import {
   planContentImportD1,
   startContentImport,
   prepareStartContentImportD1,
-  prepareResumeContentImportD1,
+  prepareResumeContentImportD1 as prepareResumeWith,
   prepareStagedContentImportGuardD1,
   preparePublishContentImportD1,
   prepareRollbackContentImportD1,
   estimateRollbackContentImportD1,
   isContentImportError,
   prepareReversePublishedContentImportD1,
-  resumeContentImport,
+  resumeContentImport as resumeWith,
   publishContentImport,
   predictPublishedContentImportCorpus,
   rollbackContentImport,
@@ -45,6 +45,11 @@ import {
   type ContentImportPlan,
   type ContentImportSession,
 } from './index.js'
+
+type WithoutDeps<Args extends unknown[]> = Args extends [...infer Rest, unknown] ? Rest : never
+const deps = { sanitize: (html: string) => html }
+const resumeContentImport = (...args: WithoutDeps<Parameters<typeof resumeWith>>) => resumeWith(...args, deps)
+const prepareResumeContentImportD1 = (...args: WithoutDeps<Parameters<typeof prepareResumeWith>>) => prepareResumeWith(...args, deps)
 
 const LEGACY_PG_DDL = `CREATE TABLE content_entries (
   id uuid PRIMARY KEY, slug text NOT NULL, type text NOT NULL, title text NOT NULL,

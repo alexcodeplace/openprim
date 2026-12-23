@@ -1,6 +1,6 @@
 {
   "name": "@openprim/tenancy",
-  "version": "0.1.7",
+  "version": "0.2.0",
   "publishConfig": {
     "access": "public",
     "registry": "https://registry.npmjs.org/"
@@ -54,6 +54,11 @@
       "types": "./dist/isolation-rls.d.ts",
       "import": "./dist/isolation-rls.js",
       "default": "./dist/isolation-rls.js"
+    },
+    "./store-db": {
+      "types": "./dist/store-db/index.d.ts",
+      "import": "./dist/store-db/index.js",
+      "default": "./dist/store-db/index.js"
     }
   },
   "files": [

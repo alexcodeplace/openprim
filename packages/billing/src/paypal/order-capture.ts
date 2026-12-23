@@ -1,4 +1,4 @@
-import { ChargeFailedError, InvalidRequestError, type ChargeRequest, type ChargeResult } from '../index.js'
+import { ChargeFailedError, InvalidRequestError, type ChargeRequest, type ChargeResult, type ProviderEvent } from '../index.js'
 import type { PaypalClient } from './client.js'
 import {
   assertPositiveMinorUnits,
@@ -10,34 +10,48 @@ import {
   type PaypalOrder,
   PaypalPayloadError,
   type PaypalRefund,
+  type PaypalWebhookEvent,
 } from './types.js'
 
 /** The charge to collect: what you passed to `charge`, and the order ID you saved from its `providerRef`. */
 export type PaypalCaptureRequest = Pick<ChargeRequest, 'chargeKey' | 'amount' | 'currency'> & { providerRef: string }
 
+/** A refund that PayPal lists for an order, also one that was made at PayPal's own site. */
+export type PaypalListedRefund = {
+  id: string
+  /** The money went back when this is `COMPLETED`. */
+  status: string
+  amount: number
+  currency: string
+  /** What `paypalRefundReference` gives for the `refundKey` of a refund you made with this adapter. */
+  reference?: string
+}
+
 export type PaypalCaptureResult =
   | (Extract<ChargeResult, { kind: 'settled' }> & {
       /** The part of `amount` that was refunded since. It is an entry of its own in the books. */
       refundedAmount?: number
+      /** Set when PayPal lists refunds for the order. */
+      refunds?: PaypalListedRefund[]
     })
   | Extract<ChargeResult, { kind: 'requires_client_action' }>
   /** The buyer paid and got all of it back. The order is not paid. */
-  | { kind: 'refunded'; chargeKey: string; providerRef: string; amount: number; currency: string }
+  | { kind: 'refunded'; chargeKey: string; providerRef: string; amount: number; currency: string; refunds?: PaypalListedRefund[] }
   /** PayPal holds the payment, or its answer was lost. Ask again later with the same request. */
   | { kind: 'pending'; chargeKey: string; providerRef: string }
 
-const ORDER_ID = /^[A-Z0-9]{1,36}$/
-const TOOK_MONEY = new Set(['COMPLETED', 'PARTIALLY_REFUNDED', 'REFUNDED'])
+export const ORDER_ID = /^[A-Z0-9]{1,36}$/
+export const TOOK_MONEY = new Set(['COMPLETED', 'PARTIALLY_REFUNDED', 'REFUNDED'])
 const TOOK_NOTHING = new Set(['DECLINED', 'DENIED', 'FAILED'])
 /** The buyer can still pay this order, after another visit to PayPal. */
-const BUYER_MUST_ACT = new Set([
+export const BUYER_MUST_ACT = new Set([
   'ORDER_NOT_APPROVED',
   'PAYER_ACTION_REQUIRED',
   'INSTRUMENT_DECLINED',
   'REDIRECT_PAYER_FOR_ALTERNATE_FUNDING',
 ])
 /** PayPal takes no money for this order any more. An issue that is not listed stays a PaypalApiError. */
-const CANNOT_BE_PAID = new Set([
+export const CANNOT_BE_PAID = new Set([
   'COMPLIANCE_VIOLATION',
   'DOMESTIC_TRANSACTION_REQUIRED',
   'MAX_NUMBER_OF_PAYMENT_ATTEMPTS_EXCEEDED',
@@ -129,7 +143,7 @@ async function readAgain(client: PaypalClient, asked: PaypalCaptureRequest): Pro
 type Money = { amountMinor: bigint; currency: string }
 
 /** `charge` puts one purchase unit in an order and names it after the charge. Returns what that unit costs. */
-function orderTotal(order: PaypalOrder, asked: PaypalCaptureRequest, merchantId: string | undefined): Money {
+export function orderTotal(order: PaypalOrder, asked: Pick<PaypalCaptureRequest, 'chargeKey' | 'providerRef'>, merchantId: string | undefined): Money {
   const [unit, ...others] = order.purchase_units ?? []
   if (order.id !== asked.providerRef || !unit || others.length > 0 || unit.custom_id !== asked.chargeKey) {
     throw new PaypalPayloadError(`PayPal order ${asked.providerRef} was not made for charge "${asked.chargeKey}"`)
@@ -164,22 +178,38 @@ function settle(capture: PaypalCaptureRecord, refunds: PaypalRefund[], asked: Pa
   const captureId = capture.id?.trim()
   if (!captureId || !capture.amount) return pending(asked)
   const taken = parsePositivePaypalMoney(capture.amount)
+  const listed = refunds.flatMap(listRefund)
+  const seen = listed.length > 0 ? { refunds: listed } : {}
   // The money went back, so it does not matter any more whether it was the right amount.
   if (capture.status === 'REFUNDED') {
-    return { kind: 'refunded', chargeKey, providerRef: captureId, amount: normalizeMinorUnits(taken.amountMinor), currency: taken.currency }
+    return { kind: 'refunded', chargeKey, providerRef: captureId, amount: normalizeMinorUnits(taken.amountMinor), currency: taken.currency, ...seen }
   }
   if (!isAsked(taken, asked)) {
     throw new PaypalPayloadError(
       `PayPal took ${taken.amountMinor} ${taken.currency} in capture ${captureId}, charge "${chargeKey}" is for ${amount} ${currency}`,
     )
   }
-  const payment = { chargeKey, providerRef: captureId, amount, currency }
+  const payment = { chargeKey, providerRef: captureId, amount, currency, ...seen }
   if (capture.status !== 'PARTIALLY_REFUNDED') return { kind: 'settled', ...payment }
   const refunded = refunds
     .filter((refund) => refund.status !== 'CANCELLED' && refund.status !== 'FAILED')
     .reduce((sum, refund) => sum + parsePositivePaypalMoney(refund.amount).amountMinor, 0n)
   if (refunded === 0n) throw new PaypalPayloadError(`PayPal does not tell how much of capture ${captureId} was refunded`)
   return { kind: 'settled', ...payment, refundedAmount: normalizeMinorUnits(refunded) }
+}
+
+/** The refund that a `PAYMENT.CAPTURE.REFUNDED` event is about, or null. `paypalCaptureId` tells you which payment it came from. */
+export function paypalEventRefund(event: ProviderEvent): PaypalListedRefund | null {
+  if (event.kind !== 'other') return null
+  const { event_type: type, resource } = (event.raw ?? {}) as PaypalWebhookEvent
+  if (type !== 'PAYMENT.CAPTURE.REFUNDED' || !resource) return null
+  return listRefund(resource as PaypalRefund)[0] ?? null
+}
+
+function listRefund({ id, status, amount, custom_id: reference }: PaypalRefund): PaypalListedRefund[] {
+  if (!id || !amount) return []
+  const { amountMinor, currency } = parsePositivePaypalMoney(amount)
+  return [{ id, status: status ?? '', amount: normalizeMinorUnits(amountMinor), currency, ...(reference ? { reference } : {}) }]
 }
 
 function failed({ chargeKey, providerRef }: PaypalCaptureRequest, status: string, captureId = providerRef): ChargeFailedError {
@@ -194,13 +224,13 @@ function askBuyer({ chargeKey, providerRef }: PaypalCaptureRequest, approvalUrl:
   return { kind: 'requires_client_action', chargeKey, providerRef, clientSecret: approvalUrl }
 }
 
-function issuesOf(error: unknown): string[] {
+export function issuesOf(error: unknown): string[] {
   if (!(error instanceof PaypalApiError)) return []
   const details = (error.body as { details?: unknown } | null)?.details
   return Array.isArray(details) ? details.map((detail: { issue?: unknown } | null) => String(detail?.issue)) : []
 }
 
 /** PayPal refused the request and did nothing. 408 and 409 leave open what another request does. */
-function isRefusal(error: unknown): boolean {
+export function isRefusal(error: unknown): boolean {
   return error instanceof PaypalApiError && error.status >= 400 && error.status < 500 && error.status !== 408 && error.status !== 409
 }

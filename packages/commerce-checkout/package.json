@@ -1,6 +1,6 @@
 {
   "name": "@openprim/commerce-checkout",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "publishConfig": {
     "access": "public",
     "registry": "https://registry.npmjs.org/"
@@ -52,6 +52,16 @@
       "types": "./dist/purchase.d.ts",
       "import": "./dist/purchase.js",
       "default": "./dist/purchase.js"
+    },
+    "./paypal": {
+      "types": "./dist/paypal/index.d.ts",
+      "import": "./dist/paypal/index.js",
+      "default": "./dist/paypal/index.js"
+    },
+    "./paypal/purchase": {
+      "types": "./dist/paypal/purchase.d.ts",
+      "import": "./dist/paypal/purchase.js",
+      "default": "./dist/paypal/purchase.js"
     }
   },
   "files": [
