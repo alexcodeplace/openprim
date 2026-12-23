@@ -40,6 +40,8 @@ export type CreateUserInput = {
 }
 
 export type AuthEngine = {
+  /** The cookie with the access token. `getSession` reads it unless it is given another name. */
+  readonly accessCookieName?: string
   signIn(credentials: SignInCredentials): Promise<SignInResult>
   signOut(sessionId: string, refreshToken?: string): Promise<void>
   /** Who the token belongs to, or null when it is wrong or has ended. Throws only when that could not be found out. */
@@ -151,6 +153,7 @@ export class UserNotFoundError extends AuthError {
 }
 
 export type GetSessionOptions = {
+  /** Defaults to the name in the engine, and without one to `access_token`. */
   accessCookieName?: string
 }
 
@@ -186,7 +189,7 @@ export async function getSession(
   engine: AuthEngine,
   opts?: GetSessionOptions,
 ): Promise<Principal | null> {
-  const token = readToken(headers, opts?.accessCookieName ?? 'access_token')
+  const token = readToken(headers, opts?.accessCookieName ?? engine.accessCookieName ?? 'access_token')
   if (!token) return null
   try {
     return await engine.verifySession(token)

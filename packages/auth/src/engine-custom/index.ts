@@ -54,8 +54,8 @@ export type CustomEngineConfig<S extends Record<string, unknown> = typeof custom
   pepper?: PepperBinding
   /** Host-managed password hashing. */
   passwordHasher?: PasswordHasher
+  /** The cookie in which your app keeps the access token. `getSession` reads it. Defaults to `access_token`. */
   accessCookieName?: string
-  refreshCookieName?: string
   rateLimit?: RateLimitHook
 } & ({ pepper: PepperBinding } | { passwordHasher: PasswordHasher })
 
@@ -250,6 +250,8 @@ export function createCustomEngine<S extends Record<string, unknown> = typeof cu
   const passwords = createPasswords(port, pepper)
 
   return {
+    ...(config.accessCookieName === undefined ? {} : { accessCookieName: config.accessCookieName }),
+
     async signIn(credentials: SignInCredentials): Promise<SignInResult> {
       if (config.rateLimit) {
         const rl = await config.rateLimit('auth.login', credentials.email.toLowerCase())
