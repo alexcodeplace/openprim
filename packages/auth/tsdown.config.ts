@@ -9,6 +9,7 @@ export default defineConfig(
       'src/email-ownership.ts',
       'src/engine-custom/index.ts',
       'src/engine-better-auth.ts',
+      'src/links.ts',
       'src/oidc-client.ts',
       'src/oidc-provider-better-auth.ts',
       'src/otp-email.ts',

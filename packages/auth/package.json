@@ -60,6 +60,11 @@
       "import": "./dist/engine-better-auth.js",
       "default": "./dist/engine-better-auth.js"
     },
+    "./links": {
+      "types": "./dist/links.d.ts",
+      "import": "./dist/links.js",
+      "default": "./dist/links.js"
+    },
     "./otp-email": {
       "types": "./dist/otp-email.d.ts",
       "import": "./dist/otp-email.js",

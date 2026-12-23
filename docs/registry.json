@@ -161,6 +161,9 @@
           "name": "engine-custom"
         },
         {
+          "name": "links"
+        },
+        {
           "name": "oauth-provider"
         },
         {
