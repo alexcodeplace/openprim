@@ -1079,7 +1079,7 @@ export async function setContentDate(
   id: string,
   input: { readonly date: Date; readonly expectedUpdatedAt: Date; readonly operationId: string },
   principal: ContentPrincipal,
-  deps: { readonly hooks?: ContentHooks; readonly outbox: ContentOutbox },
+  deps: { readonly hooks?: ContentHooks; readonly outbox?: ContentOutbox },
 ): Promise<ContentEntry> {
   assertActiveContentTransaction(tx)
   const operationId = nonEmptyString(input.operationId, 'operationId', 256)

@@ -244,7 +244,8 @@ const deps: CheckoutDeps = {
   and the credit.
 - At Stripe the payment can still be tried again until it's cancelled. The timer in the
   [README of billing](https://openprim.net/packages/billing) cancels it when the charge is open for a day. Money that comes for a
-  failed order before that goes to `onLatePayment`. Without it, that's an error in your webhook: refund it, or make a new order for it.
+  failed order before that goes to `onLatePayment`. **Set it, also without `onePerCart`.** Without it your
+  webhook answers 500 until Stripe stops trying, and only your error log says that a buyer paid for nothing.
 - **That timer also finds buyers who never paid.** End their orders there, so that `onFail` gives back what you held:
 
   ```ts
