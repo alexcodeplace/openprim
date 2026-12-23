@@ -138,6 +138,7 @@ export {
 export {
   normalizeContentStatusDefinition,
   defineContentStatus,
+  defaultContentStatuses,
   resolveContentStatuses,
   resolveContentStatus,
   createContentStatus,
@@ -387,3 +388,5 @@ export {
   type ContentExportAudit,
   type ContentExportErrorCode,
 } from './export.js'
+export type { ContentTypeInput } from './define-type.js'
+export { slugFrom } from './slug.js'
