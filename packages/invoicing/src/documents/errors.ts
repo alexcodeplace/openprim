@@ -8,6 +8,7 @@ const statuses = {
 } as const
 export type InvoiceDocumentErrorCode = keyof typeof statuses
 export class InvoiceDocumentError extends Error {
+  get publicError() { return { code: this.code, status: this.httpStatus } }
   override readonly name = 'InvoiceDocumentError'
   readonly httpStatus: number
   constructor(readonly code: InvoiceDocumentErrorCode, readonly field?: string) {

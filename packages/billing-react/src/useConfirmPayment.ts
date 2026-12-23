@@ -15,6 +15,8 @@ export function useConfirmPayment(): {
   error: PaymentConfirmError | null
   /** For a buyer who comes back: `checking` after their bank's page, then the result if they paid. `status` says the same. */
   returned: NonNullable<PaymentUiContextValue['returned']> | null
+  /** Asks the PSP what became of a payment that was sent. `null`: nobody paid. Rejects when there is no answer. */
+  check: PaymentUiContextValue['check']
 } {
   const ctx = useContext(PaymentUiContext)
   if (!ctx) {
@@ -57,5 +59,5 @@ export function useConfirmPayment(): {
   }, [])
 
   const returned = ctx.returned ?? null
-  return { confirm, status: returned === 'checking' ? 'confirming' : (returned?.kind ?? status), error, returned }
+  return { confirm, status: returned === 'checking' ? 'confirming' : (returned?.kind ?? status), error, returned, check: ctx.check }
 }

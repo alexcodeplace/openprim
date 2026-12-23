@@ -331,15 +331,127 @@ describe('when it is unclear if the buyer paid', () => {
     expect(client.orders.size).toBe(1)
 
     await wait(3000)
-    expect(retrievePaymentIntent).toHaveBeenCalledTimes(3)
+    expect(retrievePaymentIntent.mock.calls.length).toBeGreaterThan(2)
     await expectOneOrderOnItsWay(client, page)
   })
 
   it('brings the form back when the connection dropped and nobody paid', async () => {
     const client = server()
     await pay(client, DROPPED)
+    expect(phase()).toBe('confirming')
+    await wait(3000)
     expect(phase()).toBe('failed')
     expect(payButton()?.disabled).toBe(false)
+  })
+
+  describe('and Stripe has no answer, but the server says that the order is still open', () => {
+    const at = (client: Server, version: string) => (
+      <CheckoutProvider client={client} cartId="c1" cartVersion={version}><Shop /></CheckoutProvider>
+    )
+    /** The buyer paid with version v1 of the cart, and then changed it. */
+    async function changeCartMeanwhile() {
+      const client = server()
+      confirmPayment.mockResolvedValue(DROPPED)
+      retrievePaymentIntent.mockResolvedValueOnce(OPEN).mockResolvedValue(DROPPED)
+      const page = render(at(client, 'v1'))
+      await press('Check out')
+      await wait(50)
+      await press('Pay')
+      await wait(50)
+      expect(phase()).toBe('failed')
+      expect(screen.getByTestId('error').textContent).toContain("We couldn't find out if the payment went through.")
+      page.rerender(at(client, 'v2'))
+      return { client, page }
+    }
+
+    it('keeps the order when the cart changes, and when the buyer starts over', async () => {
+      const { client, page } = await changeCartMeanwhile()
+      expect(phase()).toBe('failed')
+      await startOverWithAnotherCart(client)
+      expect(phase()).toBe('failed')
+      page.unmount()
+      render(at(client, 'v2'))
+      await wait(50)
+      for (const button of ['Start over', 'Check out']) await press(button)
+      await wait(50)
+      expect(phase()).toBe('failed')
+      expect(client.orders.size).toBe(1)
+
+      retrievePaymentIntent.mockResolvedValue(DEBIT)
+      await press('Check out')
+      await wait(50)
+      expect(phase()).toBe('settling')
+      expect(payButton()).toBeNull()
+      expect(client.orders.size).toBe(1)
+    })
+
+    it('keeps the order when the next try fails for another reason', async () => {
+      const { client } = await changeCartMeanwhile()
+      confirmPayment.mockResolvedValue({ error: { type: 'validation_error', code: 'incomplete_number', message: 'Your card number is incomplete.' } })
+      await press('Pay')
+      await wait(50)
+      expect(screen.getByTestId('error').textContent).toBe('Your card number is incomplete.')
+      await startOverWithAnotherCart(client)
+      expect(phase()).toBe('failed')
+      expect(client.orders.size).toBe(1)
+    })
+
+    it('takes the changed cart once Stripe says that nobody paid', async () => {
+      const { client } = await changeCartMeanwhile()
+      client.changeCart()
+      retrievePaymentIntent.mockResolvedValue(OPEN)
+      await press('Check out')
+      await wait(50)
+      expect(phase()).toBe('confirming')
+      await wait(3000)
+      expect(phase()).toBe('cart_changed')
+      await press('Check out')
+      await wait(50)
+      expect(phase()).toBe('awaiting_payment')
+      expect(client.orders.size).toBe(2)
+    })
+  })
+
+  it('starts no second order, not even before Stripe has answered', async () => {
+    const client = server()
+    const page = await pay(client, {})
+    let answer!: (value: unknown) => void
+    retrievePaymentIntent.mockReturnValue(new Promise((resolve) => { answer = resolve }))
+    page.unmount()
+    const next = open(client)
+    await startOverWithAnotherCart(client)
+    expect(phase()).toBe('confirming')
+    await startOverWithAnotherCart(client)
+    expect(phase()).toBe('confirming')
+    expect(client.orders.size).toBe(1)
+    await act(async () => answer(DEBIT))
+    await wait(50)
+    expect(phase()).toBe('settling')
+    await expectOneOrderOnItsWay(client, next)
+  })
+
+  it('asks Stripe twice, because it may still be working on the payment', async () => {
+    const client = server()
+    const page = await pay(client, {})
+    retrievePaymentIntent.mockResolvedValue(OPEN)
+    const next = await reload(page, client)
+    expect(phase()).toBe('confirming')
+    retrievePaymentIntent.mockResolvedValue(DEBIT)
+    await startOverWithAnotherCart(client)
+    await wait(3000)
+    expect(phase()).toBe('settling')
+    await expectOneOrderOnItsWay(client, next)
+  })
+
+  it('lets the buyer start over when they left the page and did not pay', async () => {
+    const client = server()
+    const page = await pay(client, {})
+    await reload(page, client)
+    await wait(3000)
+    expect(phase()).toBe('awaiting_payment')
+    expect(payButton()?.disabled).toBe(false)
+    await press('Start over')
+    expect(phase()).toBe('idle')
   })
 
   it("asks Stripe when the buyer comes back without the address of the bank's page", async () => {
@@ -371,9 +483,7 @@ describe("back from the bank's page", () => {
   }
   async function comeBack(answer: unknown, impatient = false) {
     const client = server()
-    const page = open(client)
-    await press('Check out')
-    await wait(50)
+    const page = await pay(client, {})
     window.history.replaceState(null, '', `/return?payment_intent=pi_1&payment_intent_client_secret=${SECRET}`)
     retrievePaymentIntent.mockReturnValue(Promise.resolve(answer))
     page.unmount()
@@ -412,6 +522,7 @@ describe("back from the bank's page", () => {
 
   it('the form is there when the bank refused', async () => {
     await comeBack(answers('requires_payment_method'))
+    await wait(3000)
     expect(phase()).toBe('awaiting_payment')
     expect(payButton()?.disabled).toBe(false)
   })

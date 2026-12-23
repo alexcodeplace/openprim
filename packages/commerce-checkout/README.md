@@ -124,6 +124,33 @@ const paymentWebhook = (request: Request) => ingestWebhook(request, {
 })
 ```
 
+### Payments that fail days later
+
+A bank debit can bounce days after the buyer was done, and a voucher can run out. `makeSettlementDispatch` marks the order `failed`
+then. After a refused card the order stays open, because the buyer is still there and can try again.
+
+Subscribe your Stripe webhook to `payment_intent.payment_failed` for this, and give back in `onFail` what you held for the order:
+
+```ts
+const deps: CheckoutDeps = {
+  provider, ledger, db, intentStore, fulfillment,
+  // Runs once per order, in the transaction that marks it failed.
+  onFail: async (tx, order) => {
+    await releaseStock(tx, order)
+    await releaseVoucher(tx, order)
+  },
+}
+```
+
+- **You have a `dispatch` of your own?** When `event.kind === 'payment_failed' && event.onItsWay`, call
+  `failCheckout(deps, parseOrderId(event.chargeKey), event.reason)`.
+- **The order is from `preparePurchase`?** Call `recordPurchaseOutcome` for its purchase instead, with
+  `{ kind: 'cancelled', source: 'provider', provider: 'stripe', code: 'PAYMENT_FAILED' }`. That gives back the stock, the promotion
+  and the credit.
+- At Stripe the payment can still be tried again until it's cancelled. The timer in the
+  [README of billing](https://openprim.net/packages/billing) cancels it when the charge is open for a day. Money that comes for a
+  failed order before that is an error in your webhook: refund it, or make a new order for it.
+
 ## Complete physical purchases
 
 Install the declared optional siblings and apply their owned migrations before

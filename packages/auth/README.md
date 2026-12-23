@@ -9,12 +9,12 @@ session state. Do not store or compare credentials in presentation code.
 ## What to install
 
 The core, `/otp-email` and `/oidc-client` work without a database. `/oidc-client` needs `openid-client`.
-These entries keep their data in your database through Drizzle, so your project needs `drizzle-orm` too. All but `/api-keys`
+These entries keep their data in your database through Drizzle, so your project needs `drizzle-orm` too. All but the first three
 also take a client of `@openprim/db`, because they need its transactions:
 
 | Import | Install |
 | --- | --- |
-| `@openprim/auth/api-keys` | `npm install drizzle-orm` |
+| `@openprim/auth/api-keys`, `/links`, `/otp-email/db` | `npm install drizzle-orm` |
 | `@openprim/auth/oauth-provider` | `npm install drizzle-orm @openprim/db` |
 | `@openprim/auth/engine-custom` | `npm install drizzle-orm @openprim/db` |
 | `@openprim/auth/email-ownership` | `npm install drizzle-orm @openprim/db` |
@@ -35,10 +35,19 @@ committed while it waited. If a caller's transaction uses a different isolation 
 revocation fails with `RefreshTransactionIsolationError` and code
 `AUTH_REFRESH_TRANSACTION_ISOLATION`.
 
-Existing D1 integrations issue sessions through a single guarded SQLite insert and handle replay
-revocation in one native binding batch. The batch rechecks the active session and advances the account
-version together with all session revocations. Password reset and account activation still require
-their documented PostgreSQL transaction.
+The engine and API keys also run on Cloudflare D1. Pass the client as it is:
+
+```ts
+import { createCustomEngine, customAuthSchema, pushSchema } from '@openprim/auth/engine-custom'
+import { createD1Client } from '@openprim/db/sqlite/d1'
+
+const db = createD1Client(env.DB, { schema: customAuthSchema })
+await pushSchema(db) // creates the three tables and adds what older ones lack
+const engine = createCustomEngine({ db, jwtSecrets, pepper })
+```
+
+D1 has no transactions, so the engine sends changes that belong together as one batch, which is saved as a whole or not at all. For
+migration files, `customAuthD1Sql()` and `apiKeysD1Sql()` give you the statements.
 
 ## Signing in through an identity provider
 
@@ -60,10 +69,45 @@ deleteCookie(name, { secure: true, path: '/' })
 The name starts with `__Host-`, which needs `Path=/` and no `Domain`. Each login has a name of its own, so two tabs do not
 disturb each other.
 
-## What a password reset ends
+## Sign a user out everywhere
 
-With Better Auth, resetting or changing a password ends every session of the user. The browser that changed the password gets a new
-session. With the OIDC provider, it also ends every refresh token and every opaque access token of connected clients.
+`endSessions(userId)` ends all sessions and tokens of a user, on all devices. Both engines have it, and it also runs when the password
+is reset or changed:
+
+```ts
+await engine.endSessions(userId)                       // an account that somebody else may have used
+await engine.endSessions(userId, { keepTokens: true }) // a button "sign out everywhere"
+```
+
+| Ends | Custom engine | Better Auth |
+| --- | --- | --- |
+| Sessions on all devices | Yes | Yes |
+| Tokens that work without a session | Service tokens | Refresh tokens and opaque access tokens of connected clients, with the OIDC provider |
+| Tokens that the engine does not know | With `endTokens` | With `endTokens` |
+| Also runs in | `setPassword`, `disableUser` | A password reset and a new password through `handler` |
+
+`keepTokens` leaves the tokens of the last two kinds alone. `setPassword(userId, password, { keepTokens: true })` takes it too, for
+somebody who only changes the password as a routine. Don't use it for a reset: whoever was in the account may have made a token.
+
+If you use `/oauth-provider` or `/api-keys`, end their tokens in `endTokens`:
+
+```ts
+import { revokeApiKeysForOwner } from '@openprim/auth/api-keys'
+import { revokeTokensForSubject } from '@openprim/auth/oauth-provider'
+
+const engine = createCustomEngine({
+  db, jwtSecrets, pepper,
+  endTokens: async (db, userId) => {
+    await revokeTokensForSubject(db, userId) // the subjectId that you gave to authorize()
+    await revokeApiKeysForOwner(db, userId)
+  },
+})
+```
+
+The custom engine calls it in the same transaction, so everything ends or nothing does. With Better Auth and on D1, the sessions have
+ended before it. If it throws there, call `endSessions` again.
+
+With Better Auth, the browser that changed the password gets a new session.
 
 Signed tokens can be checked without asking you, and then they work until they expire:
 
@@ -123,18 +167,59 @@ not find out.
 
 ## API keys
 
-`revokeApiKey(db, { id, owner })` ends one key, `revokeApiKeysForOwner(db, owner)` all of an account. The custom engine does
-not know which keys belong to a user, so call the second one next to `disableUser`, or pass `isOwnerActive` to
-`verifyApiKey`.
+`revokeApiKey(db, { id, owner })` ends one key, `revokeApiKeysForOwner(db, owner)` all of an account. The engines do not know which
+keys belong to a user, so call the second one in `endTokens`, or pass `isOwnerActive` to `verifyApiKey`.
 
 ## Indexes for sessions
 
 Run `userSessionsIndexesSql()` once on an existing PostgreSQL database, one statement at a time. On a large table, create the
 same indexes with `CREATE INDEX CONCURRENTLY` instead, which does not hold up sign-ins.
 
+## Links that work once
+
+`dbLinks` makes the links for an invite, a new password or a confirmed address. The email and the page stay yours:
+
+```ts
+import { dbLinks, pushSchema } from '@openprim/auth/links'
+
+await pushSchema(db) // creates the table, once
+const links = dbLinks(db)
+
+// Somebody forgot the password
+const user = await engine.getUser({ email })
+if (user) {
+  const secret = await links.issue(db, { purpose: 'reset', userId: user.id, minutes: 30 })
+  await sendResetEmail(user.email, `https://app.example.com/reset?secret=${secret}`)
+}
+
+// The page behind the link shows its form only for a link that works
+if (await links.works({ purpose: 'reset', secret })) showForm()
+
+// The form was sent
+const userId = await links.use(db, { purpose: 'reset', secret }) // null: used before, too old or unknown
+if (userId) await engine.setPassword(userId, password)
+```
+
+- **Answer the same whether the address exists or not,** or anybody can find out who has an account.
+- A user has one link per purpose. A new one ends the one before.
+- Pass a transaction instead of `db`, and the link counts as used only when your own change is saved.
+- The table keeps a hash and not the secret. `links.end(db, userId)` ends every link of a user. Call it in `endTokens`, so that a new
+  password also ends a link that is still open.
+- It runs on Postgres and on D1.
+
 ## Codes by email
 
-`createOtpEmail` from `@openprim/auth/otp-email` needs a store with four operations. `chargeAttempt` and `consume`
+`createOtpEmail` from `@openprim/auth/otp-email` sends the codes and checks them. `dbOtpStore` keeps them in your Postgres or D1:
+
+```ts
+import { createOtpEmail } from '@openprim/auth/otp-email'
+import { dbOtpStore, pushSchema } from '@openprim/auth/otp-email/db'
+
+await pushSchema(db) // creates the table, once
+const otp = createOtpEmail({ mail, store: dbOtpStore(db), from: 'login@example.com' })
+```
+
+A store of your own needs four operations. `chargeAttempt` and `consume`
 must each be a single atomic statement, and must report whether they changed a row:
 
 ```sql
@@ -157,7 +242,8 @@ matches the one that was verified.
 
 After rate limiting and before looking up the account, the first sign-in creates a
 sentinel using `hash` and a random password. Concurrent attempts share initialization
-and the next attempt retries a failed initialization. Unknown, disabled and passwordless
+and the next attempt retries a failed initialization. The hash is kept with your `passwordHasher` object, so make that once,
+outside the request. Then an engine for every request, as on Workers, costs no extra hash. Unknown, disabled and passwordless
 accounts run the verifier against the sentinel and return `bad_credentials`. A wrong
 password or a rejected verifier also returns `bad_credentials`.
 Hashing failures surface as `PasswordHasherError` with code `AUTH_PASSWORD_HASH_FAILED`.
@@ -189,6 +275,27 @@ Use `isPasswordHasherError` to recognize that error across package instances.
    password-reset flow. Remove `pepper` once the count reaches zero. The engine then
    runs just the port verifier. Deployments using only port-managed hashes can start
    with `passwordHasher` alone.
+
+## Manage users
+
+The custom engine has what a page for administrators needs. Check first that the visitor is one:
+
+```ts
+await engine.getUser({ email: 'ann@example.com' })                  // one user, or null
+await engine.listUsers({ role: 'admin', status: 'active' })         // { users, total }
+
+const { userId } = await engine.createUser({ email, roles: ['editor'] }) // an invite: no password yet
+await engine.startSession(userId)                                        // signed in without a password
+
+await engine.setUserRoles(userId, ['editor'], { keepOne: 'admin' })
+await engine.disableUser(userId, { keepOne: 'admin' })
+```
+
+- `createUser` throws `EmailTakenError` for an address that is taken. Whoever has no password can't sign in with one until
+  `setPassword`.
+- `startSession` asks no questions, so call it only after you know who it is, for example after a link by email.
+- With `keepOne`, the last active user with that role keeps it: the call throws `LastOfRoleError`. This also holds when two
+  administrators remove each other at the same moment.
 
 ## Re-enable an existing user
 

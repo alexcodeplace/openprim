@@ -132,6 +132,15 @@ describe.each([['Postgres', postgres], ['D1', d1]] as const)('fields import on %
     await expect(site.run(await site.plan(manifest, person()), person())).resolves.toMatchObject({ state: 'published' })
   }, 90_000)
 
+  it('needs that right too for versions that come without their definition', async () => {
+    const site = await open(), full = await manifestOf({ groups: [profile()] }), limited = person({ refuse: (action, ref) => action === 'manageDefinitions' && ref.entityType === 'fields-group-definition' })
+    const manifest = { ...full, definitions: { ...full.definitions, groups: [] } }
+    await expect(site.plan(manifest, limited)).rejects.toMatchObject({ code: 'access-denied' })
+    await expect(site.run(await site.plan(manifest, person()), limited)).rejects.toMatchObject({ code: 'access-denied' })
+    await site.run(await site.plan(full, person()), person())
+    await expect(site.plan(manifest, limited)).resolves.toMatchObject({ policy: 'replaceMapped' })
+  }, 90_000)
+
   it('changes an options page only for a person who may manage it', async () => {
     const site = await open(), owner = person()
     await site.run(await site.plan(await manifestOf({ pages: [page('Site')] }), owner), owner)
@@ -156,6 +165,14 @@ describe.each([['Postgres', postgres], ['D1', d1]] as const)('fields import on %
     await expect(site.plan(changed, limited)).rejects.toMatchObject({ code: 'access-denied' })
     await expect(site.plan(await manifestOf({ groups: [profile()] }), limited)).resolves.toBeDefined()
     await expect(site.plan(changed, owner)).resolves.toBeDefined()
+  }, 90_000)
+
+  it('changes a definition with a long key', async () => {
+    const site = await open(), key = 'profile_'.repeat(8)
+    for (const title of ['One', 'Two']) {
+      const plan = await site.plan(await manifestOf({ groups: [{ ...profile(title), key }] }), person())
+      await expect(site.run(plan, person())).resolves.toMatchObject({ state: 'published' })
+    }
   }, 90_000)
 
   it('stores clean HTML in values and versions', async () => {

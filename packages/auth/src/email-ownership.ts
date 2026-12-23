@@ -6,6 +6,14 @@ import { sql, type SQL, type SQLWrapper } from 'drizzle-orm'
 import { hashPassword, type PepperBinding } from './engine-custom/password.js'
 import { authUsers } from './engine-custom/schema.js'
 
+/** What a visitor may know. The other codes stay inside. */
+const PUBLIC_EMAIL_OWNERSHIP: Partial<Record<string, { code: string; status: number }>> = {
+  invalid: { code: 'EMAIL_OWNERSHIP_INVALID', status: 400 },
+  'not-current': { code: 'EMAIL_OWNERSHIP_NOT_CURRENT', status: 409 },
+  'rate-limited': { code: 'EMAIL_OWNERSHIP_RATE_LIMITED', status: 429 },
+  unavailable: { code: 'EMAIL_OWNERSHIP_UNAVAILABLE', status: 503 },
+}
+
 const challengeLifetimeMs = 10 * 60_000
 const resendIntervalMs = 60_000
 const emailPattern = /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/
@@ -23,6 +31,7 @@ export type VerifiedEmailOwner = Readonly<{
 export type EmailOwnershipErrorCode = 'invalid' | 'not-current' | 'rate-limited' | 'unavailable'
 
 export class EmailOwnershipError extends Error {
+  get publicError() { return PUBLIC_EMAIL_OWNERSHIP[this.code] }
   override readonly name = 'EmailOwnershipError'
   constructor(readonly code: EmailOwnershipErrorCode) {
     super('The email ownership claim could not be completed.')

@@ -27,6 +27,6 @@ if (!result.logged) console.error('audit write failed', result.error)
 const { items, nextCursor } = await listAudit(db, { tenant: 'acme', entityType: 'post' })
 ```
 
-With Drizzle Kit, export the tables from your schema file instead of calling `pushSchema`. The example runs on PGlite, a Postgres that lives inside your process. In production, use another client from `@openprim/db`.
+With Drizzle Kit, export the tables from your schema file instead of calling `pushSchema`. The example runs on PGlite, a Postgres that lives inside your process. In production, use another client from `@openprim/db`: a Postgres one, or `createD1Client` for Cloudflare D1. For D1 migration files, `auditD1Sql()` gives the statements.
 
 `logAudit` returns `{ logged: false, error }` if the write fails, so you can decide what to do about it. Call it after your transaction commits. To save the entry in the same transaction as your change, insert into `auditLog` yourself.

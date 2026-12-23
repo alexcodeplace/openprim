@@ -79,7 +79,10 @@ export function resolveRequiredContentCapabilities(
     case 'readProtected':
       capabilities.push('read')
       if (input.entry?.visibility === 'private') capabilities.push('readPrivate')
-      if (input.entry && status && !isPublishedStatus(status)) capabilities.push(own ? 'editOwn' : 'editOthers')
+      if (input.entry && status && !isPublishedStatus(status)) {
+        const editsAll = input.principal.capabilities.has(input.type.capabilities.editOthers)
+        capabilities.push(own && !editsAll ? 'editOwn' : 'editOthers')
+      }
       if (input.operation === 'readProtected') capabilities.push('readProtected')
       break
     case 'edit':

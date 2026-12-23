@@ -1,4 +1,5 @@
 export class RefundExceedsPaidError extends Error {
+  get publicError() { return { code: 'REFUND_EXCEEDS_PAID', status: 422 } }
   override readonly name = 'RefundExceedsPaidError'
   readonly code = 'REFUND_EXCEEDS_PAID' as const
   readonly httpStatus = 422 as const
@@ -19,6 +20,7 @@ export class RefundExceedsPaidError extends Error {
  * host's `listUnsettledIntents` sweep. 409 = the in-flight conflict.
  */
 export class ChargeIntentPendingError extends Error {
+  get publicError() { return { code: 'CHARGE_INTENT_PENDING', status: 409 } }
   override readonly name = 'ChargeIntentPendingError'
   readonly code = 'CHARGE_INTENT_PENDING' as const
   readonly httpStatus = 409 as const
@@ -36,6 +38,7 @@ export class ChargeIntentPendingError extends Error {
  * order that changed after its payment needs a new charge for the rest, or a refund.
  */
 export class ChargeConflictError extends Error {
+  get publicError() { return { code: 'CHARGE_CONFLICT', status: 409 } }
   override readonly name = 'ChargeConflictError'
   readonly code = 'CHARGE_CONFLICT' as const
   readonly httpStatus = 409 as const
@@ -87,6 +90,7 @@ export class InvalidRequestError extends Error {
 
 /** This charge cannot be paid any more. Charge again with a new `chargeKey`. */
 export class ChargeFailedError extends Error {
+  get publicError() { return { code: 'CHARGE_FAILED', status: 402 } }
   override readonly name = 'ChargeFailedError'
   readonly code = 'CHARGE_FAILED' as const
   readonly httpStatus = 402 as const
@@ -101,6 +105,7 @@ export function isChargeFailedError(error: unknown): error is ChargeFailedError 
 }
 
 export class RefundFailedError extends Error {
+  get publicError() { return { code: 'REFUND_FAILED', status: 502 } }
   override readonly name = 'RefundFailedError'
   readonly code = 'REFUND_FAILED' as const
   readonly httpStatus = 502 as const
@@ -112,7 +117,24 @@ export class RefundFailedError extends Error {
   }
 }
 
+/** The payment or refund may be booked already, and this ledger can't tell. Nothing was booked. */
+export class LedgerOutdatedError extends Error {
+  override readonly name = 'LedgerOutdatedError'
+  readonly code = 'LEDGER_OUTDATED' as const
+
+  constructor() {
+    super('Nothing was booked, because this ledger can not tell whether the money is booked already under another key. '
+      + 'Install @openprim/ledger 0.1.9 or later: npm install @openprim/ledger@latest. '
+      + 'If you pass your own function around appendEntry, give it appendEntry.knowsSameAs too, with Object.assign.')
+  }
+}
+
+export function isLedgerOutdatedError(error: unknown): error is LedgerOutdatedError {
+  return (error as { code?: unknown } | null | undefined)?.code === 'LEDGER_OUTDATED'
+}
+
 export class UnsupportedOperation extends Error {
+  get publicError() { return { code: 'UNSUPPORTED_OPERATION', status: 422 } }
   override readonly name = 'UnsupportedOperation'
   readonly code = 'UNSUPPORTED_OPERATION' as const
   readonly httpStatus = 422 as const

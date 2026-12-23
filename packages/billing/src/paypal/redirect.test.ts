@@ -56,3 +56,18 @@ describe('PayPal redirect answers', () => {
     expect(calls.some(call => call.url.startsWith(TARGET))).toBe(false)
   })
 })
+
+describe('PayPal that does not answer', () => {
+  it('has 15 seconds for a request', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    try {
+      const { client, calls } = provider(() => new Promise<Response>(() => {}) as unknown as Response)
+      const outcome = settle(client.getSubscription('I-ABCDEF123456'))
+      while (calls.length < 2) await new Promise((resolve) => setImmediate(resolve))
+      await vi.advanceTimersByTimeAsync(15_000)
+      expect(await outcome).toMatchObject({ error: { name: 'OutboundFetchError', code: 'deadline' } })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})

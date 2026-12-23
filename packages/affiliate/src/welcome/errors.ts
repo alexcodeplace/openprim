@@ -13,6 +13,7 @@ const statuses = {
 } as const
 export type ReferralWelcomeErrorCode = keyof typeof statuses
 export class ReferralWelcomeError extends Error {
+  get publicError() { return { code: this.code, status: this.httpStatus } }
   override readonly name = 'ReferralWelcomeError'
   readonly httpStatus: number
   constructor(readonly code: ReferralWelcomeErrorCode, readonly field?: string) {
