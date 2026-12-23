@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { TransactionalDatabase } from '@openprim/db'
 import { withTransactionIdentity } from '@openprim/db'
 import { appendEntry, ledgerEntries, ledgerSchema } from '@openprim/ledger'
+import { memoryDedupStore } from './dedup-store.test-support.js'
 import {
   ChargeIntentPendingError,
   confirmRefund,
@@ -540,16 +541,17 @@ describe('ingestWebhook settlement path', () => {
 describe('ingestWebhook M5 claim floor', () => {
   it('a delivery during the first one, or after its failure, never reports success before the payment is recorded', async () => {
     const db = await createTestDb()
-    const state = { holder: null as string | null, processed: false }
+    const holders = new Map<string, string>()
+    const processed = new Set<string>()
     const dedupStore: DedupStore = {
-      claim: async (_eventId, token) => {
-        if (state.processed) return 'processed'
-        if (state.holder) return 'in_flight'
-        state.holder = token
+      claim: async (id, token) => {
+        if (processed.has(id)) return 'processed'
+        if (holders.has(id)) return 'in_flight'
+        holders.set(id, token)
         return 'won'
       },
-      markProcessed: async () => { state.processed = true },
-      releaseClaim: async (_eventId, token) => { if (state.holder === token) state.holder = null },
+      markProcessed: async (id) => { processed.add(id) },
+      releaseClaim: async (id, token) => { if (holders.get(id) === token) holders.delete(id) },
     }
     const provider = makeProvider({
       provider: 'stripe',
@@ -570,13 +572,13 @@ describe('ingestWebhook M5 claim floor', () => {
     expect([during?.status, during?.headers.get('Retry-After'), failed.status]).toEqual([503, '60', 500])
     // One whose claim expired fails while another delivery holds the event: that claim stays.
     await deliver(async () => {
-      state.holder = 'a later delivery'
+      for (const id of holders.keys()) holders.set(id, 'a later delivery')
       throw new Error('too slow')
     })
-    expect(state.holder).toBe('a later delivery')
-    state.holder = null
+    expect([...holders]).toEqual([['evt_retry', 'a later delivery'], ['stripe:settlement:pi_retry', 'a later delivery']])
+    holders.clear()
     expect((await deliver()).status).toBe(200)
-    expect(state.processed).toBe(true)
+    expect([...processed]).toEqual(['evt_retry', 'stripe:settlement:pi_retry'])
     expect((await deliver(async () => { throw new Error('must not run again') })).status).toBe(200)
     expect(await db.select().from(ledgerEntries)).toHaveLength(1)
   })
@@ -633,6 +635,72 @@ describe('ingestWebhook M5 claim floor', () => {
 
     expect(dispatch).toHaveBeenCalledTimes(1)
     expect(dedup.marked).toEqual(['evt_win'])
+  })
+})
+
+describe('ingestWebhook with several events about the same money', () => {
+  const settlement = { kind: 'settlement' as const, chargeKey: 'ord-1', providerRef: 'pi_1', amount: 2500, currency: 'USD' }
+  const refund = { kind: 'refund' as const, refundKey: 'refund:ord-1:re_1', chargeKey: 'ord-1', providerChargeId: 'pi_1', providerRef: 're_1', amount: 700, currency: 'USD' }
+
+  /** Delivers events to an app that remembers what it has handled. */
+  async function open(settlementPreflight?: (event: { eventId: string }) => Promise<'accept' | 'reject'>) {
+    const db = await createTestDb()
+    const dedupStore = memoryDedupStore()
+    const seen: string[] = []
+    const deliver = async (event: ProviderEvent, during: () => Promise<void> = async () => {}) => (await ingestWebhook(
+      new Request('https://host/webhook', { method: 'POST', body: '{}' }),
+      {
+        provider: makeProvider({ provider: 'stripe', parseWebhook: vi.fn(async () => event) }),
+        dedupStore, ledger: asLedgerSeam(), db, ...(settlementPreflight ? { settlementPreflight } : {}),
+        dispatch: async ({ eventId }) => { await during(); seen.push(eventId) },
+      },
+    )).status
+    return { deliver, seen, dedupStore, booked: async () => (await db.select().from(ledgerEntries)).length }
+  }
+
+  it.each([['payment', settlement], ['refund', refund]])('dispatches a %s once', async (_name, money) => {
+    const { deliver, seen, dedupStore } = await open()
+    expect(await deliver({ eventId: 'evt_1', ...money })).toBe(200)
+    expect(await deliver({ eventId: 'evt_2', ...money })).toBe(200)
+    expect(seen).toEqual(['evt_1'])
+    expect(dedupStore.processed()).toContain('evt_2')
+  })
+
+  it('dispatches two refunds of one payment', async () => {
+    const { deliver, seen } = await open()
+    await deliver({ eventId: 'evt_1', ...refund })
+    await deliver({ eventId: 'evt_2', ...refund, refundKey: 'refund:ord-1:re_2', providerRef: 're_2' })
+    expect(seen).toEqual(['evt_1', 'evt_2'])
+  })
+
+  it('leaves it to the second event when the first one fails', async () => {
+    const { deliver, seen } = await open()
+    let second: number | undefined
+    expect(await deliver({ eventId: 'evt_1', ...settlement }, async () => {
+      second = await deliver({ eventId: 'evt_2', ...settlement })
+      throw new Error('fulfilment unavailable')
+    })).toBe(500)
+    expect(second).toBe(503)
+    expect(await deliver({ eventId: 'evt_2', ...settlement })).toBe(200)
+    expect(await deliver({ eventId: 'evt_1', ...settlement })).toBe(200)
+    expect(seen).toEqual(['evt_2'])
+  })
+
+  it('starts again when the claims of a stopped server run out', async () => {
+    const { deliver, seen, dedupStore } = await open()
+    for (const id of ['evt_1', 'stripe:settlement:pi_1']) await dedupStore.claim(id, 'stopped')
+    expect(await deliver({ eventId: 'evt_1', ...settlement })).toBe(503)
+    dedupStore.expire()
+    expect(await deliver({ eventId: 'evt_1', ...settlement })).toBe(200)
+    expect(seen).toEqual(['evt_1'])
+  })
+
+  it('books a payment that settlementPreflight accepts after it had rejected it', async () => {
+    const { deliver, seen, booked } = await open(async ({ eventId }) => eventId === 'evt_1' ? 'reject' : 'accept')
+    expect(await deliver({ eventId: 'evt_1', ...settlement })).toBe(200)
+    expect([seen, await booked()]).toEqual([[], 0])
+    expect(await deliver({ eventId: 'evt_2', ...settlement })).toBe(200)
+    expect([seen, await booked()]).toEqual([['evt_2'], 1])
   })
 })
 
@@ -736,7 +804,7 @@ describe('ingestWebhook owns-its-Response floor', () => {
     )
 
     expect(res.status).toBe(200)
-    expect(dedup.marked).toEqual(['evt_post_refund'])
+    expect(dedup.marked).toEqual(['evt_post_refund', 'stripe:refund:re_x'])
     expect(dispatch).toHaveBeenCalledTimes(1)
   })
 

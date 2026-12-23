@@ -34,7 +34,7 @@ export async function parsePaypalWebhook(
     throw new PaypalPayloadError('PayPal webhook payload is not valid JSON')
   }
 
-  const eventId = requireString(payload.id, 'webhook.id')
+  const message = { eventId: requireString(payload.id, 'webhook.id'), deliveryId: signatureHeaders.transmissionId }
   const eventType = requireString(payload.event_type, 'webhook.event_type')
   const resource = asRecord(payload.resource, 'webhook.resource')
 
@@ -42,7 +42,7 @@ export async function parsePaypalWebhook(
     const { id, state, amountMinor, currency, ...payment } = await readSale(client, requireString(resource.id, 'resource.id'), resource)
     if (TOOK_MONEY.has(state)) {
       return {
-        eventId,
+        ...message,
         kind: 'settlement',
         // PayPal's ID for the payment, because a subscription can be paid more than once a month.
         chargeKey: id,
@@ -65,7 +65,7 @@ export async function parsePaypalWebhook(
       const { id, subscriptionId, period } = await readSale(client, requireString(refund.sale_id, 'refund.sale_id'), resource)
       const { amountMinor, currency } = readRefundedMoney(refund.amount)
       return {
-        eventId,
+        ...message,
         kind: 'refund',
         refundKey: saleRefundKey(id, refundId),
         chargeKey: id,
@@ -82,7 +82,7 @@ export async function parsePaypalWebhook(
 
   // Captures come here too: `captureOrder` reads the order, and compares amount and currency before anything is booked.
   return {
-    eventId,
+    ...message,
     kind: 'other',
     raw: payload,
   }

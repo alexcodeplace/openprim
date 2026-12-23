@@ -458,7 +458,7 @@ describe('PayPal order webhooks', () => {
     ...['COMPLETED', 'DENIED', 'DECLINED', 'PENDING'].map((type) => captureEvent(type)),
   ])('passes the event on and names the order: %s', async (raw) => {
     const event = await parse(raw)
-    expect(event).toEqual({ eventId: JSON.parse(raw).id, kind: 'other', raw: JSON.parse(raw) })
+    expect(event).toEqual({ eventId: JSON.parse(raw).id, deliveryId: 't-1', kind: 'other', raw: JSON.parse(raw) })
     expect(paypalOrderId(event)).toBe('ORDER1')
   })
 

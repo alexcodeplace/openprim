@@ -89,6 +89,8 @@ export type RefundReconciliationResult =
 export type ProviderEvent =
   | {
       eventId: string
+      /** The provider's ID for sending this message. `ingestWebhook` takes one message for each. */
+      deliveryId?: string
       kind: 'settlement'
       chargeKey: string
       providerRef: string
@@ -103,6 +105,7 @@ export type ProviderEvent =
     }
   | {
       eventId: string
+      deliveryId?: string
       kind: 'refund'
       refundKey: string
       chargeKey: string
@@ -115,7 +118,7 @@ export type ProviderEvent =
       subscriptionId?: string
       period?: string
     }
-  | { eventId: string; kind: 'other'; raw: unknown }
+  | { eventId: string; deliveryId?: string; kind: 'other'; raw: unknown }
 
 export interface PaymentProvider {
   readonly provider: string
@@ -150,6 +153,10 @@ export interface PaymentProvider {
  * processed_at IS NULL`, so a delivery after a failure wins at once instead of waiting for
  * the TTL. The token is new for each delivery: one that outlived the TTL must not release
  * the claim another delivery holds by then.
+ *
+ * `event_id` is text. Besides the IDs of events it gets one for each payment and refund, such as
+ * `stripe:refund:re_1`, and one for each delivery that the provider names. A provider can report the
+ * same payment or refund in several events, and only one of them reaches `dispatch`.
  *
  * TTL corollary (host contract): the winner's post + dispatch MUST complete well
  * within the claim reclaim TTL — a `dispatch` running longer than the window lets
@@ -539,9 +546,10 @@ export async function refundCharge<S extends Schema>(
 
 /**
  * Host-implemented side-effects for a won, non-duplicate webhook event
- * (fulfilment / status / notify). HOST PRECONDITION — `dispatch` MUST be
- * IDEMPOTENT keyed by `event.eventId`: a `markProcessed` failure leaves the
- * claim's `processed_at` NULL, so a post-TTL redelivery re-wins the claim and
+ * (fulfilment / status / notify). A payment or refund gets here once, also when the
+ * provider reports it in several events. HOST PRECONDITION — `dispatch` MUST be
+ * IDEMPOTENT keyed by `event.eventId`, or by `event.providerRef` for a payment or
+ * refund: a `markProcessed` failure leaves the claim's `processed_at` NULL, so a post-TTL redelivery re-wins the claim and
  * re-fires `dispatch`. The "keep dispatch fast within the TTL window"
  * (`DedupStore`) contract covers only the CONCURRENT-redelivery double-fire; the
  * post-TTL re-fire is covered ONLY by eventId-keyed dispatch idempotency (enqueue
@@ -601,31 +609,58 @@ export async function ingestWebhook<S extends Schema>(
   }
 
   const claimToken = crypto.randomUUID()
-  let claim: WebhookClaim
-  try {
-    claim = await dedupStore.claim(event.eventId, claimToken)
-  } catch {
-    // Claim runs BEFORE any non-idempotent effect — a throw here means no effect
-    // ran, so 500 re-runs clean (same reasoning as the parseWebhook recovery path).
-    // ingestWebhook owns its Response: never let a claim throw escape (a host that
-    // maps an uncaught throw to a non-5xx → provider sees success → no retry → drop).
-    return new Response('webhook claim failed', { status: 500 })
-  }
-  if (claim === 'in_flight') {
-    // Another delivery is working on it and may still fail, so this one must not report success.
-    return new Response('webhook is being processed', { status: 503, headers: { 'Retry-After': '60' } })
-  }
-  if (claim !== 'won') {
-    // 'processed'. A store written for an earlier version answers 'lost', which was always acknowledged.
-    return new Response(null, { status: 200 })
-  }
-  // Best effort: without it the claim expires by itself.
-  const release = async () => {
-    try {
-      await dedupStore.releaseClaim?.(event.eventId, claimToken)
-    } catch {
-      /* the next delivery waits for the TTL */
+  // A payment or refund can come in several events, and a delivery belongs to one of them. So each has a claim of its own.
+  const delivery = event.deliveryId === undefined ? undefined : `${provider.provider}:delivery:${event.deliveryId}`
+  const message = delivery === undefined ? [event.eventId] : [event.eventId, delivery]
+  const money = event.kind === 'other' ? [] : [`${provider.provider}:${event.kind}:${event.providerRef}`]
+
+  const held: string[] = []
+  // Best effort: without it the claims expire by themselves.
+  const release = async (ids: readonly string[] = held) => {
+    for (const id of ids) {
+      try {
+        await dedupStore.releaseClaim?.(id, claimToken)
+      } catch {
+        /* the next delivery waits for the TTL */
+      }
     }
+  }
+  const markProcessed = async (ids: readonly string[]) => {
+    for (const id of ids) await dedupStore.markProcessed(id)
+  }
+
+  for (const id of [...message, ...money]) {
+    let claim: WebhookClaim
+    try {
+      claim = await dedupStore.claim(id, claimToken)
+    } catch {
+      // Claims run BEFORE any non-idempotent effect — a throw here means no effect
+      // ran, so 500 re-runs clean (same reasoning as the parseWebhook recovery path).
+      // ingestWebhook owns its Response: never let a claim throw escape (a host that
+      // maps an uncaught throw to a non-5xx → provider sees success → no retry → drop).
+      await release()
+      return new Response('webhook claim failed', { status: 500 })
+    }
+    if (claim === 'won') {
+      held.push(id)
+      continue
+    }
+    if (claim === 'in_flight') {
+      // Another delivery is working on it and may still fail, so this one must not report success.
+      await release()
+      return new Response('webhook is being processed', { status: 503, headers: { 'Retry-After': '60' } })
+    }
+    // 'processed'. A store written for an earlier version answers 'lost', which was always acknowledged.
+    if (id === delivery) {
+      await release()
+      return new Response('webhook delivery belongs to another event', { status: 400 })
+    }
+    try {
+      await markProcessed(held)
+    } catch {
+      /* the next delivery ends here again */
+    }
+    return new Response(null, { status: 200 })
   }
 
   try {
@@ -636,10 +671,11 @@ export async function ingestWebhook<S extends Schema>(
     if (event.kind === 'settlement') {
       if ((await settlementPreflight?.(event)) === 'reject') {
         try {
-          await dedupStore.markProcessed(event.eventId)
+          await markProcessed(message)
         } catch {
           return new Response('webhook rejection could not be recorded', { status: 500 })
         }
+        await release(money)
         return new Response(null, { status: 200 })
       }
       await confirmSettlement(event.chargeKey, event, { ledger, db })
@@ -659,7 +695,7 @@ export async function ingestWebhook<S extends Schema>(
   }
 
   try {
-    await dedupStore.markProcessed(event.eventId)
+    await markProcessed(held)
   } catch {
     // markProcessed runs AFTER post+dispatch already succeeded ⇒ the event WAS
     // fully processed, so 200 is truthful, and a 500 would only make the provider

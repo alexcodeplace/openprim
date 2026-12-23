@@ -5,7 +5,8 @@ import { drizzle } from 'drizzle-orm/pglite'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { type TransactionalDatabase, withTransactionIdentity } from '@openprim/db'
 import { appendEntry, ledgerEntries, type LedgerSchema, ledgerSchema } from '@openprim/ledger'
-import { confirmRefund, ingestWebhook, type DedupStore, type LedgerSeam, type ProviderEvent } from '../index.js'
+import { memoryDedupStore } from '../dedup-store.test-support.js'
+import { confirmRefund, ingestWebhook, type LedgerSeam, type ProviderEvent } from '../index.js'
 import { PaypalProvider } from './index.js'
 
 type Json = Record<string, unknown>
@@ -59,28 +60,12 @@ function paypal(resources: { sales?: Json[]; refunds?: Json[]; answer?: () => Re
   return { provider, parse, reads, resources }
 }
 
-/** Remembers IDs as the SQL in the documentation of `DedupStore` does. */
-function memoryStore(): DedupStore {
-  const claims = new Map<string, { token: string | null; processed: boolean }>()
-  return {
-    async claim(id, token) {
-      const row = claims.get(id)
-      if (row?.processed) return 'processed'
-      if (row?.token) return 'in_flight'
-      claims.set(id, { token, processed: false })
-      return 'won'
-    },
-    async markProcessed(id) { claims.set(id, { token: null, processed: true }) },
-    async releaseClaim(id, token) { if (claims.get(id)?.token === token) claims.delete(id) },
-  }
-}
-
 /** An app that takes webhooks. `booked` has the calls to the ledger, `seen` what `dispatch` got. */
 function app(provider: PaypalProvider) {
   const booked: Array<{ key: string; delta: bigint }> = []
   const seen: ProviderEvent[] = []
   const deps = {
-    provider, db: {} as never, dedupStore: memoryStore(),
+    provider, db: {} as never, dedupStore: memoryDedupStore(),
     ledger: { appendEntry: async (_db: unknown, { key, delta }: { key: string; delta: bigint }) => { booked.push({ key, delta }); return { inserted: true, id: key } } },
     dispatch: async (event: ProviderEvent) => { seen.push(event) },
   }
@@ -203,6 +188,22 @@ describe('a message', () => {
     expect(await app(provider).deliver(body, await sign(body, { certificate }))).toBe(400)
   })
 
+  it('is taken again after a failure, and once it was handled its delivery belongs to it', async () => {
+    const { provider, resources } = paypal({ answer: () => new Response('', { status: 503 }) })
+    const { deliver, seen } = app(provider)
+    const headers = await sign(body, { id: 'delivery-a' })
+    expect(await deliver(body, headers)).toBe(500)
+    delete resources.answer
+    expect(await deliver(body, headers)).toBe(200)
+    expect(await deliver(body, headers)).toBe(200)
+
+    const other = JSON.stringify({ id: 'WH-OTHER', event_type: 'BILLING.SUBSCRIPTION.ACTIVATED', resource: { id: SUBSCRIPTION } })
+    expect(await deliver(other, await sign(other, { id: 'delivery-a' }))).toBe(400)
+    expect(seen).toHaveLength(1)
+    expect(await deliver(other)).toBe(200)
+    expect(seen).toMatchObject([{ kind: 'settlement' }, { kind: 'other', eventId: 'WH-OTHER' }])
+  })
+
   it('is not taken when the address of its certificate leads to another one', async () => {
     const fetched: string[] = []
     const fetcher = async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -232,7 +233,7 @@ describe('the ledger', () => {
   const deltas = async () => (await db.select({ delta: ledgerEntries.delta }).from(ledgerEntries)).map(({ delta }) => delta).sort()
   /** Books what the messages report, as an app does. */
   const deliver = async (server: ReturnType<typeof paypal>, ...bodies: string[]) => {
-    const deps = { provider: server.provider, dedupStore: memoryStore(), ...bag, dispatch: async (event: ProviderEvent) => {
+    const deps = { provider: server.provider, dedupStore: memoryDedupStore(), ...bag, dispatch: async (event: ProviderEvent) => {
       if (event.kind === 'refund') await confirmRefund(event.refundKey, event, bag)
     } }
     for (const body of bodies) {
