@@ -44,7 +44,7 @@ const INSIDE = [
   ['metering', ['MeteringStorageError', 'MeteringMigrateError']],
   // An answer of another service to us. Its status and text are about our key, not about the visitor.
   ['ai', ['EvaluationError', 'AIError', 'RateLimitError', 'TransientError', 'QuotaExhaustedError', 'AuthError', 'FatalError', 'GenerationControlError', 'GenerationResponseError', 'ModelListTruncatedError', 'AllModelsFailedError']],
-  ['billing', ['PaypalSubscriptionError', 'PaypalApiError', 'PaypalPayloadError', 'StripeChargeReadError']],
+  ['billing', ['PaypalSubscriptionError', 'PaypalApiError', 'PaypalPayloadError', 'SavingNotAllowedError', 'StripeChargeReadError']],
   ['db', ['NeonOperationError', 'NeonOwnedClientError', 'NeonCleanupError']],
   ['i18n', ['BundleLoadError']],
   ['invoicing', ['MorningDocumentReadError']],
