@@ -11,3 +11,12 @@ export async function brevoKey(key: string): Promise<string> {
   bytes[8] = (bytes[8]! & 0x3f) | 0x80
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('').replace(/^(.{8})(.{4})(.{4})(.{4})/, '$1-$2-$3-$4-')
 }
+
+/**
+ * Whether Brevo refused a request because it has had its key. Both words are in the list of errors at
+ * https://developers.brevo.com/reference/send-transac-email, which doesn't say more about them.
+ */
+export function hasHadKey(answer: unknown): boolean {
+  const { code, message } = (answer ?? {}) as { code?: unknown; message?: unknown }
+  return [code, message].some((word) => word === 'duplicate_request' || word === 'Request already processed')
+}

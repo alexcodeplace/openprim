@@ -2,12 +2,12 @@ import { makeResendAdapter, type ResendAdapterConfig } from './resend.js'
 import { makeSendGridAdapter, type SendGridAdapterConfig } from './sendgrid.js'
 import type { BrevoAdapterConfig } from './brevo.js'
 import { toBrevoBody } from './brevo-body.js'
-import { brevoKey } from './brevo-key.js'
+import { brevoKey, hasHadKey } from './brevo-key.js'
 import { refuseFiles } from './files.js'
 import {
-  MailProviderError,
   MailValidationError,
   type AttachmentSupport,
+  type MailProviderError,
   type MailMessage,
   type MailResult,
   type PlainMailMessage,
@@ -79,7 +79,13 @@ export function makeBrevoScheduler<M extends MailMessage = PlainMailMessage>(
     const key = msg.idempotencyKey && await brevoKey(msg.idempotencyKey)
     const batchId = key || crypto.randomUUID()
     const body = { ...toBrevoBody(msg, key), ...files, scheduledAt: at.toISOString(), batchId }
-    const answer = await request('brevo', url, { method: 'POST', headers, body }, fetchImpl) as { messageId?: unknown } | null | undefined
+    let answer: { messageId?: unknown } | null | undefined
+    try {
+      answer = await request('brevo', url, { method: 'POST', headers, body }, fetchImpl) as typeof answer
+    } catch (error) {
+      if (!key || !hasHadKey((error as MailProviderError).cause)) throw error
+      return { id: key, provider: 'brevo', cancelId: key, duplicate: true }
+    }
     // The email is scheduled by now, and Brevo says that its answer may come without a message ID.
     return { id: typeof answer?.messageId === 'string' ? answer.messageId : batchId, provider: 'brevo', cancelId: batchId }
   }, async (cancelId) => {
@@ -101,14 +107,7 @@ export function makeSendGridScheduler<M extends MailMessage = PlainMailMessage>(
     const adapter = makeSendGridAdapter<M>({
       apiKey, fetchImpl, attachments: () => ({ ...files, send_at: Math.ceil(at.getTime() / 1000), batch_id: cancelId }),
     })
-    try {
-      return { ...await adapter.send(msg), cancelId }
-    } catch (error) {
-      // The adapter's own error repeats SendGrid's answer, which can quote the message.
-      const { retryable, cause } = error as MailProviderError
-      const status = (cause as { status?: unknown } | undefined)?.status
-      throw new MailProviderError('sendgrid request failed', 'sendgrid', retryable === true, typeof status === 'number' ? { status } : undefined)
-    }
+    return { ...await adapter.send(msg), cancelId }
   }, async (cancelId) => {
     if ((await post('user/scheduled_sends', { batch_id: cancelId, status: 'cancel' }))?.status !== 'cancel') throw invalidResponse('sendgrid')
   })

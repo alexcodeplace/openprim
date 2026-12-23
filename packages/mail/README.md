@@ -124,7 +124,7 @@ await later.cancel(cancelId) // Ada moved her appointment
 | Provider | Function | How far ahead | `idempotencyKey` |
 |---|---|---|---|
 | Resend | `makeResendScheduler` | 30 days | Yes |
-| Brevo | `makeBrevoScheduler` | 72 hours | A version 4 UUID |
+| Brevo | `makeBrevoScheduler` | 72 hours | Yes |
 | SendGrid | `makeSendGridScheduler` | 72 hours | No |
 
 SendGrid stops cancelling 10 minutes before the email goes out. To send files later, pass the same `attachments` as above.
@@ -151,9 +151,9 @@ results.forEach((result, i) => {
 })
 ```
 
-The results are in the order of your list. Make it as long as you like: Resend takes 100 emails per request and the rest goes in the next one. If something fails halfway, send the same list with the same key again, and Resend skips the emails it already has.
+The results are in the order of your list. Make it as long as you like: Resend takes 100 emails per request and the rest goes in the next one. If something fails halfway, send the same list with the same key again, and Resend skips the emails it already has. When Resend says you're too fast, the batch stops there: the emails that are left have an error with `retryable` and `retryAfterMs`.
 
-`makePostmarkBatch({ serverToken })` from `@openprim/mail/batch/postmark` does the same, 500 per request and without a key.
+`makePostmarkBatch({ serverToken })` from `@openprim/mail/batch/postmark` does the same, 500 per request and without a key. Send only the emails again whose error is `retryable`.
 
 ## When a send fails
 
@@ -164,16 +164,18 @@ try {
   await mail.send(message)
 } catch (error) {
   if (error instanceof MailValidationError) console.log('Fix this field:', error.field) // nothing was sent
-  if (error instanceof MailProviderError && error.retryable) await sendAgainLater(message)
+  if (error instanceof MailProviderError && error.retryable) await sendAgainLater(message, error.retryAfterMs)
 }
 ```
 
 `error.message` is safe to log or show: it has no addresses and none of the provider's words. Those are in `error.cause` for all providers except Resend, where you get the status.
 
+When you send faster than your provider allows, the error is `retryable`. Resend, Brevo and SendGrid say how long to wait, and you get that in `error.retryAfterMs`. Postmark and Amazon SES don't. Amazon [suggests up to 10 minutes](https://docs.aws.amazon.com/ses/latest/dg/manage-sending-quotas-errors.html).
+
 Set `idempotencyKey` on the message, and use the same key when you try again:
 
 - Resend remembers it for [24 hours](https://resend.com/docs/dashboard/emails/idempotency-keys) and won't send the email twice.
-- Brevo [ignores a key it has seen](https://developers.brevo.com/docs/heterogenous-versions-batch-emails) for a time it doesn't name. One of [its errors](https://developers.brevo.com/reference/send-transac-email) is `Request already processed`, so a second try may fail although the first email went out. Look for it in `error.cause`.
+- Brevo [ignores a key it has seen](https://developers.brevo.com/docs/heterogenous-versions-batch-emails) for a time it doesn't name. When it answers `Request already processed`, the first email went out, so `mail.send()` doesn't throw: you get `duplicate: true`, and `id` is your key as Brevo got it. We have this answer from [Brevo's list of errors](https://developers.brevo.com/reference/send-transac-email) and haven't seen it ourselves.
 - Amazon SES, Postmark and SendGrid have no such key. Send twice and the email arrives twice.
 
 ## Test your emails

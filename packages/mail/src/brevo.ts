@@ -1,5 +1,5 @@
 import { toBrevoBody } from './brevo-body.js'
-import { brevoKey } from './brevo-key.js'
+import { brevoKey, hasHadKey } from './brevo-key.js'
 import { refuseFiles } from './files.js'
 import {
   MailProviderError,
@@ -9,6 +9,7 @@ import {
   type MailResult,
   type PlainMailMessage,
 } from './index.js'
+import { waitMs } from './wait.js'
 
 export type BrevoAdapterConfig<M extends MailMessage = PlainMailMessage> = {
   apiKey: string
@@ -49,11 +50,14 @@ export function makeBrevoAdapter<M extends MailMessage = PlainMailMessage>({
         | null
 
       if (!response.ok) {
+        // The first email went out, so this is no failure. Brevo doesn't repeat its ID.
+        if (key && hasHadKey(payload)) return { id: key, provider: 'brevo', duplicate: true }
         throw new MailProviderError(
           `brevo request failed (${response.status})`,
           'brevo',
-          response.status >= 500,
+          response.status === 429 || response.status >= 500,
           { status: response.status, ...payload },
+          waitMs(response, 'x-sib-ratelimit-reset'),
         )
       }
 

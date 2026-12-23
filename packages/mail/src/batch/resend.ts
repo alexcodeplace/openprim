@@ -15,15 +15,15 @@ export type ResendBatchOptions = {
 
 /** Resend lists the IDs of the emails it took, and the places of the ones it refused. An answer that doesn't add up is not guessed at. */
 function readAnswer(answer: unknown, count: number): MailBatchResult[] {
-  const { data, errors = [] } = (answer ?? {}) as { data?: { id?: unknown }[]; errors?: { index?: unknown }[] }
+  const { data, errors = [] } = (answer ?? {}) as { data?: { id?: unknown }[]; errors?: { index?: unknown; message?: unknown }[] }
   if (!Array.isArray(data) || !Array.isArray(errors)) throw invalidResponse('resend')
-  const places = new Set(errors.map((error) => error?.index))
-  const known = [...places].every((place) => Number.isInteger(place) && (place as number) >= 0 && (place as number) < count)
+  const places = new Map(errors.map((error) => [error?.index, error?.message] as const))
+  const known = [...places.keys()].every((place) => Number.isInteger(place) && (place as number) >= 0 && (place as number) < count)
   const keepsPlaces = data.length === count
   if (!known || places.size !== errors.length || (!keepsPlaces && data.length !== count - errors.length)) throw invalidResponse('resend')
   let next = 0
   return Array.from({ length: count }, (_, place): MailBatchResult => {
-    if (places.has(place)) return refused('resend')
+    if (places.has(place)) return refused('resend', { message: places.get(place) })
     const id = data[keepsPlaces ? place : next++]?.id
     if (!isId(id)) throw invalidResponse('resend')
     return { ok: true, id, provider: 'resend' }

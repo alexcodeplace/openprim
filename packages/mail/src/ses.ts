@@ -119,7 +119,7 @@ export function makeSesAdapter<M extends MailMessage = PlainMailMessage>({
         throw new MailProviderError(
           'ses request failed' + (statusCode ? ` (${statusCode})` : ''),
           'ses',
-          statusCode !== undefined && statusCode >= 500,
+          statusCode === 429 || (statusCode ?? 0) >= 500 || (err as Error)?.name === 'ThrottlingException', // that one is a 400
           err,
         )
       }

@@ -9,6 +9,7 @@ import {
   type MailResult,
   type PlainMailMessage,
 } from './index.js'
+import { waitMs } from './wait.js'
 
 export type SendGridAdapterConfig<M extends MailMessage = PlainMailMessage> = {
   apiKey: string
@@ -79,6 +80,7 @@ export function makeSendGridAdapter<M extends MailMessage = PlainMailMessage>({
           'sendgrid',
           response.status === 429 || response.status >= 500,
           { status: response.status, body: await response.text().catch(() => '') },
+          waitMs(response, 'x-ratelimit-reset'),
         )
       }
 

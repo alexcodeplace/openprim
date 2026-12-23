@@ -1,7 +1,8 @@
 import { ServerClient } from 'postmark'
 import { refuseFiles } from '../files.js'
-import { MailProviderError, type MailMessage, type PlainMailMessage } from '../index.js'
+import type { MailMessage, PlainMailMessage } from '../index.js'
 import type { PostmarkAdapterConfig } from '../postmark.js'
+import { toPostmarkError } from '../postmark-error.js'
 import { toPostmarkMessage } from '../postmark-message.js'
 import { invalidResponse } from '../request.js'
 import { refused, sendBatch, type MailBatchResult } from './batch.js'
@@ -22,19 +23,11 @@ export function makePostmarkBatch<M extends MailMessage = PlainMailMessage>({ se
         mostBytes: 50_000_000,
         toWire: (msg) => ({ ...toPostmarkMessage(msg), ...(attachments ?? refuseFiles)(msg, 'postmark') }),
         send: async (piece) => {
-          let answers
-          try {
-            answers = await client.sendEmailBatch(piece)
-          } catch (error) {
-            // Postmark's own words can quote an address, so only the numbers go on. Without a status there was no answer.
-            const { statusCode, code } = error as { statusCode?: number; code?: number }
-            const retryable = !statusCode || statusCode === 429 || statusCode >= 500
-            throw new MailProviderError('postmark request failed', 'postmark', retryable, statusCode ? { status: statusCode, code } : undefined)
-          }
-          if (!Array.isArray(answers) || answers.length !== piece.length) throw invalidResponse('postmark')
+          const answers = await client.sendEmailBatch(piece).catch((error: unknown) => { throw toPostmarkError(error) })
+          if (!Array.isArray(answers) || answers.length !== piece.length) throw invalidResponse('postmark', false)
           return answers.map((answer): MailBatchResult => {
-            if (answer?.ErrorCode) return refused('postmark', { code: answer.ErrorCode })
-            if (typeof answer?.MessageID !== 'string') throw invalidResponse('postmark')
+            if (answer?.ErrorCode) return refused('postmark', { code: answer.ErrorCode, message: answer.Message })
+            if (typeof answer?.MessageID !== 'string') throw invalidResponse('postmark', false)
             return { ok: true, id: answer.MessageID, provider: 'postmark' }
           })
         },

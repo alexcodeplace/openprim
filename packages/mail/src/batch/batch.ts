@@ -22,7 +22,8 @@ function atMessage(error: unknown, at: string): MailValidationError {
 
 /**
  * Sends the messages that are right, in as many requests as the provider needs, one after the other. The results are in the
- * order of the messages. A request that fails doesn't throw, because the IDs of the ones before it would be lost.
+ * order of the messages. A request that fails doesn't throw, because the IDs of the ones before it would be lost. After too
+ * many requests the rest stays here, with the same error as the ones that were refused for it.
  */
 export async function sendBatch<M extends MailMessage, Wire>(messages: readonly M[], rules: BatchRules<M, Wire>): Promise<MailBatchResult[]> {
   if (!Array.isArray(messages)) throw new MailValidationError('messages is not a list', 'messages')
@@ -47,12 +48,16 @@ export async function sendBatch<M extends MailMessage, Wire>(messages: readonly 
       results[place] = { ok: false, error: atMessage(error, `messages[${place}]`) }
     }
   }
+  let busy: MailProviderError | undefined
   for (const [number, { wire, places }] of pieces.entries()) {
     let answers: MailBatchResult[]
     try {
+      if (busy) throw busy
       answers = await rules.send(wire, number)
     } catch (reason) {
-      const error = reason instanceof MailProviderError ? reason : new MailProviderError(`${rules.provider} request failed`, rules.provider)
+      const error = reason instanceof MailProviderError ? reason : new MailProviderError(`${rules.provider} request failed`, rules.provider, false, reason)
+      const { status, statusCode = status } = (error.cause ?? {}) as { status?: unknown; statusCode?: unknown }
+      if (statusCode === 429) busy = error
       answers = wire.map(() => ({ ok: false, error }))
     }
     places.forEach((place, index) => { results[place] = answers[index]! })

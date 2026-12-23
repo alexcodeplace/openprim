@@ -55,6 +55,8 @@ export type AttachmentSupport<Provider extends string, M extends MailMessage = M
 export type MailResult = {
   id: string
   provider: string
+  /** Brevo had this idempotencyKey already and sent nothing new. The first email went out, and `id` is the key as Brevo got it. */
+  duplicate?: true
 }
 
 export type MailAdapter<M extends MailMessage = MailMessage> = {
@@ -82,6 +84,8 @@ export class MailProviderError extends MailError {
     readonly provider: string,
     readonly retryable = false,
     readonly cause?: unknown,
+    /** How long the provider asks to wait before the next try, when it said so. */
+    readonly retryAfterMs?: number,
   ) {
     super(message)
   }
