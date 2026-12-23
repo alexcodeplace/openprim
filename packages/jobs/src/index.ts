@@ -99,9 +99,10 @@ export function createJobRegistry<E>(): JobRegistry<E> {
 
     async dispatch(env, msg, opts) {
       const reject = async (code: JobRejectionCode, detail: string, issues?: unknown): Promise<void> => {
+        // First of all the log: a queue can give the job up in the end, and then this is the only trace of it.
+        console.warn(detail, ...(issues ? [issues] : []))
         // Not a TerminalJobError: whoever is strict wants to have the job back.
         if (opts?.strict) throw new Error(detail, { cause: issues })
-        console.warn(detail, ...(issues ? [issues] : []))
         await opts?.onTerminalFailure?.(new TerminalJobError(detail, { code, cause: issues }), env, msg)
       }
 

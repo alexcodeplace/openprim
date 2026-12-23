@@ -56,8 +56,17 @@ await consume(registry, batch, env, {
 `error.code` is `JOB_TYPE_UNKNOWN` or `JOB_PAYLOAD_INVALID` for these jobs, and `error.cause` has what the schema said. Nobody has
 checked `job.payload` then. A `TerminalJobError` from your own handler arrives in the same place without a code.
 
-`strict: true` throws instead, so the queue tries the job again and an outbox row stays unprocessed. Choose it when a new job type
-can arrive before the code that handles it, and give the queue a limit of attempts and a dead-letter queue.
+`strict: true` logs the job and throws instead, so that it can be tried again. `onTerminalFailure` is not called. Choose it when a new
+job type can arrive before the code that handles it, and make sure that the attempts end:
+
+- **Cloudflare Queues:** give the queue a limit of attempts and a dead-letter queue. Without a dead-letter queue the job is deleted
+  at the limit, and the log is the only trace of it.
+- **The outbox:** `dispatchOutboxRow` throws and leaves the row as it is. Raise `retry_count` in your own code, after the transaction
+  that failed, set `failed_at` at your limit, and do not select rows that have it.
+- **`JobRunnerDO`:** the runner asks `pullNext()` again 1.5 s later. If that returns the same job, all others wait behind it. Count in
+  `pullNext()` how often you have handed a job out, and put it aside at your limit.
+
+The same goes for a handler that throws.
 
 ## Scheduled retries and transactional delivery
 

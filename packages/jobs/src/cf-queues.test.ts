@@ -153,6 +153,8 @@ it('a job that no handler can take is reported and acknowledged, or goes back to
   const strict = fakeBatch(...bodies.map((body) => fakeMessage(body)))
   await consume(registry, strict, {}, { strict: true, onTerminalFailure })
   expect(onTerminalFailure).toHaveBeenCalledTimes(2)
+  // Twice loose and twice strict: the queue may give a job up in the end, and then the log is the only trace of it.
+  expect(warn).toHaveBeenCalledTimes(4)
   for (const message of strict.messages) expect([message.ack, message.retry].map((called) => vi.mocked(called).mock.calls.length)).toEqual([0, 1])
   warn.mockRestore()
 })
