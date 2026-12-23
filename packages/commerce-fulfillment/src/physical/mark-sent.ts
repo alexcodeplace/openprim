@@ -15,10 +15,10 @@ export interface MarkSentInput {
   carrierName?: string
 }
 export interface MarkSentResult {
-  /** The parcels of this request, as they are now. */
+  /** The parcels that left with this call, for the mail to the buyer. Empty on a second click. */
+  sent: Shipment[]
+  /** All parcels of this request as they are now, also those that left earlier. */
   shipments: Shipment[]
-  /** False when nothing was waiting any more, for example on a second click. Use it to mail the buyer once. */
-  changed: boolean
   /** Whether the order has left and nothing of it is still to be sent. True as well for one that stays `partially_refunded`. */
   everythingSent: boolean
 }
@@ -26,6 +26,7 @@ export interface MarkSentResult {
 type Parcel = typeof shipment.$inferSelect
 
 const WAITING: ReadonlySet<ShipmentStatus> = new Set(['pending', 'labeled'])
+/** `failed` is a delivery that failed, so the parcel has left. */
 const LEFT: ReadonlySet<ShipmentStatus> = new Set(['in_transit', 'delivered', 'failed', 'picked_up', 'confirmed'])
 const PAID: ReadonlySet<OrderStatus> = new Set(['paid', 'partially_refunded', 'fulfilled', 'completed'])
 
@@ -76,8 +77,8 @@ export async function markSent<S extends FulfillmentDbSchema>(tx: PostgresTransa
   const parcels = await tx.select().from(shipment).where(eq(shipment.orderId, orderId)).orderBy(asc(shipment.createdAt), asc(shipment.id)).for('update')
   const own = parcels.filter((parcel) => parcel.handling === 'carrier' && parcel.lineIds.every((id) => visible.has(id)))
   const refunds = await lineRefundStates(tx, orderId)
-  const refunded = (id: string) => refunds.get(id) === 'full' || refunds.get(id) === 'pending'
-  const held = (parcel: Parcel) => WAITING.has(parcel.status) && parcel.lineIds.every(refunded)
+  // Goods stay here while their refund is under way.
+  const held = (parcel: Parcel) => WAITING.has(parcel.status) && parcel.lineIds.every((id) => ['full', 'pending'].includes(refunds.get(id) ?? 'none'))
 
   const asked = lineIds === undefined ? own : named(parcels, own, lineIds)
   if (asked.length === 0) throw new ManualShipmentError('SHIPMENT_NOT_FOUND')
@@ -104,9 +105,10 @@ export async function markSent<S extends FulfillmentDbSchema>(tx: PostgresTransa
   const steps = await tx.select({ stepId: orderStep.stepId }).from(orderStep).where(eq(orderStep.orderId, orderId))
   const delivered = new Set(steps.map((step) => step.stepId))
   const out = (line: (typeof lines)[number]) => line.kind === 'physical' ? left.has(line.id) : delivered.has(fulfillmentLineStepId(line.id))
-  // Something has to have left: an order whose lines are all being refunded is not a fulfilled one.
-  const everythingSent = lines.some(out) && lines.every((line) => out(line) || refunded(line.id))
+  // A refund that is under way does not count: when the provider refuses it, the item is owed again. And something has to have
+  // left, because an order that was refunded as a whole is not a fulfilled one.
+  const everythingSent = lines.some(out) && lines.every((line) => out(line) || refunds.get(line.id) === 'full')
   if (everythingSent && purchase.status === 'paid') await markFulfilled(tx, orderId)
 
-  return { shipments: chosen.map(current).map(view), changed: sent.length > 0, everythingSent }
+  return { sent: waiting.map(current).map(view), shipments: chosen.map(current).map(view), everythingSent }
 }
