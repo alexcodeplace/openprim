@@ -58,6 +58,18 @@ describe('createR2Storage specifics', () => {
     await expect(s.presignPut('media/x', { expiresIn: 60 })).rejects.toMatchObject({ code: 'backend' })
   })
 
+  it('presignPut signs the size and the empty key it was given', async () => {
+    const s = createR2Storage({ bucket: fakeR2Bucket(), presign: PRESIGN })
+    const signed = async (opts: object) => {
+      const { url, headers } = await s.presignPut('media/x', { expiresIn: 60, contentType: 'image/png', ...opts })
+      return { names: new URL(url).searchParams.get('X-Amz-SignedHeaders'), headers }
+    }
+    expect(await signed({ contentLength: 9, createOnly: true })).toEqual({
+      names: 'content-length;content-type;host;if-none-match', headers: { 'content-type': 'image/png', 'if-none-match': '*' },
+    })
+    expect(await signed({})).toEqual({ names: 'content-type;host', headers: { 'content-type': 'image/png' } })
+  })
+
   it('does not expose presignGet (public-bucket default)', () => {
     const s = createR2Storage({ bucket: fakeR2Bucket(), presign: PRESIGN })
     expect(s.presignGet).toBeUndefined()
