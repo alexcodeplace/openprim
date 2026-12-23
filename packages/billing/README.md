@@ -2,6 +2,311 @@
 
 More on the package page: [openprim.net/packages/billing](https://openprim.net/packages/billing)
 
+## What to install
+
+`npm install @openprim/billing` is enough to run it, and `/stripe` also needs `npm install stripe`. The examples below import
+`@openprim/ledger`, `@openprim/db` and `drizzle-orm` too, so install the ones you use. The type of the database you pass in
+comes from Drizzle: without `drizzle-orm`, TypeScript can't check it.
+
+## PayPal
+
+A PayPal payment has two steps. The buyer approves it on PayPal's site, then you take the money with `captureOrder`.
+
+```ts
+import type { LedgerSeam } from '@openprim/billing'
+import { PaypalProvider } from '@openprim/billing/paypal'
+import { appendEntry } from '@openprim/ledger'
+
+const ledger = { appendEntry: appendEntry as LedgerSeam['appendEntry'] }
+const paypal = new PaypalProvider({
+  clientId, clientSecret, webhookId,
+  merchantId, // Set this. Without it, a payment to another account can count as paid.
+})
+```
+
+Here's the whole flow with Drizzle, from the button to the paid order. Your `orders` table needs an `id`, a `total`
+(1250 is 12.50), a `currency` and a `status` that says `waiting` until the order is paid. `db` is your `@openprim/db`
+database, and `dedupStore` remembers the webhook events you've handled.
+
+```ts
+import { and, eq, getTableColumns, inArray, isNotNull, sql, type SQL } from 'drizzle-orm'
+import { integer, pgTable, text, timestamp, uniqueIndex } from 'drizzle-orm/pg-core'
+import { confirmRefund, confirmSettlement, ingestWebhook, isChargeFailedError } from '@openprim/billing'
+import { paypalOrderId, type PaypalWebhookEvent } from '@openprim/billing/paypal'
+
+// One row for each time a buyer starts to pay. `review` means that a person has to look at it: the money came for an order
+// that had changed, or was paid or cancelled already.
+export const payments = pgTable('payments', {
+  key: text('key').primaryKey(),
+  orderId: text('order_id').notNull().references(() => orders.id),
+  amount: integer('amount').notNull(),
+  currency: text('currency').notNull(),
+  paypalId: text('paypal_id').unique(),
+  status: text('status').notNull().default('waiting'), // later paid, failed, refunded or review
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [uniqueIndex('one_waiting_payment').on(table.orderId).where(sql`status = 'waiting'`)])
+
+// The order wants money: it's waiting, and no earlier payment of it needs a look.
+const wantsMoney = sql<boolean>`${orders.status} = 'waiting' AND NOT EXISTS (
+  SELECT 1 FROM payments AS other WHERE other.order_id = ${orders.id} AND other.status = 'review')`
+// Payments that can still get money. `wanted` says whether the order wants exactly this one.
+const findPayments = (where?: SQL) => db
+  .select({
+    ...getTableColumns(payments),
+    wanted: sql<boolean>`${wantsMoney} AND ${payments.status} = 'waiting' AND ${payments.amount} = ${orders.total} AND ${payments.currency} = ${orders.currency}`,
+  })
+  .from(payments)
+  .innerJoin(orders, eq(orders.id, payments.orderId))
+  .where(and(isNotNull(payments.paypalId), inArray(payments.status, ['waiting', 'failed']), where))
+type Payment = Awaited<ReturnType<typeof findPayments>>[number]
+
+// 1. The buyer clicks your button. Send them to `clientSecret`, the approval page at PayPal.
+async function startPayment(orderId: string) {
+  const earlier = await finishOrder(orderId)
+  if (earlier && earlier.kind !== 'failed' && earlier.kind !== 'refunded') return earlier
+
+  const [order] = await db.select().from(orders).where(and(eq(orders.id, orderId), wantsMoney))
+  if (!order) throw new Error('This order is not waiting for a payment')
+  // Save the payment before PayPal hears of it. After a double click or a lost answer, this finds the same row again.
+  await db.insert(payments).values({ key: crypto.randomUUID(), orderId, amount: order.total, currency: order.currency }).onConflictDoNothing()
+  const [payment] = await db.select().from(payments).where(and(eq(payments.orderId, orderId), eq(payments.status, 'waiting')))
+  if (!payment) throw new Error('This payment has just ended. Try again')
+  const result = await paypal.charge({
+    chargeKey: payment.key,
+    amount: payment.amount,
+    currency: payment.currency,
+    paypal: {
+      returnUrl: `https://shop.example/paypal/return?order=${orderId}`,
+      cancelUrl: 'https://shop.example/cart',
+    },
+  })
+  if (result.kind !== 'requires_client_action') throw new Error('PayPal returned no approval page')
+  await db.update(payments).set({ paypalId: result.providerRef }).where(eq(payments.key, payment.key))
+  return result
+}
+
+// 2. PayPal sends the buyer back to `returnUrl`. Call this, and send them to `clientSecret` if they have to approve first.
+//    Otherwise, also on null, show the order's status: money can come for an order that had changed.
+async function finishOrder(orderId: string) {
+  const [payment] = await findPayments(and(eq(payments.orderId, orderId), eq(payments.status, 'waiting')))
+  return payment ? finishPayment(payment) : null
+}
+
+// 3. The webhook does the same when the buyer closes the tab, or when PayPal completes the payment later. Money can come
+//    for a payment that had failed, so it looks at those too.
+const paypalWebhook = (request: Request) => ingestWebhook(request, {
+  provider: paypal, dedupStore, ledger, db,
+  dispatch: async (event) => {
+    const paypalId = paypalOrderId(event)
+    const [payment] = paypalId ? await findPayments(eq(payments.paypalId, paypalId)) : []
+    if (!payment) return
+    const { kind } = await finishPayment(payment)
+    // PayPal took the money, but its order doesn't show it yet. After an error PayPal sends the event again.
+    const took = event.kind === 'other' && (event.raw as PaypalWebhookEvent).event_type === 'PAYMENT.CAPTURE.COMPLETED'
+    if (took && kind !== 'settled' && kind !== 'refunded') throw new Error(`Payment ${payment.key} is ${kind}, but PayPal took the money`)
+  },
+})
+
+// 4. Run this every few minutes. It finishes what a crash or a lost answer left open, one payment at a time.
+async function finishOpenPayments() {
+  const monthAgo = new Date(Date.now() - 30 * 24 * 60 * 60_000)
+  for (const payment of await findPayments(eq(payments.status, 'waiting'))) {
+    const result = await finishPayment(payment).catch((error: unknown) => console.error(`Payment ${payment.key} is still open`, error))
+    const open = !result || result.kind === 'pending' || result.kind === 'requires_client_action'
+    if (!open || payment.createdAt > monthAgo) continue
+    console.error(`Look at payment ${payment.key}: PayPal hasn't finished it in a month`)
+    await db.update(payments).set({ status: 'failed' }).where(and(eq(payments.key, payment.key), eq(payments.status, 'waiting')))
+  }
+}
+
+async function finishPayment({ key, orderId, paypalId, amount, currency, wanted }: Payment) {
+  const request = { chargeKey: key, providerRef: paypalId!, amount, currency }
+  // When the order doesn't want the money, take none. Only look whether it came already.
+  const result = await (wanted ? paypal.captureOrder(request) : paypal.readCapture(request)).catch((error: unknown) => {
+    if (isChargeFailedError(error)) return null
+    throw error
+  }) ?? { kind: 'failed' as const }
+  if (result.kind === 'pending' || result.kind === 'requires_client_action') return result
+
+  // All of this is saved or none of it. After a crash the payment still waits, and the timer comes back to it.
+  await db.transaction(async (tx) => {
+    if (result.kind !== 'settled') {
+      await tx.update(payments).set({ status: result.kind }).where(and(eq(payments.key, key), eq(payments.status, 'waiting')))
+      return
+    }
+    const [news] = await tx.update(payments).set({ status: 'paid' })
+      .where(and(eq(payments.key, key), inArray(payments.status, ['waiting', 'failed']))).returning()
+    if (!news) return
+    await confirmSettlement(key, result, { ledger, db: tx })
+    if (result.refundedAmount) {
+      await confirmRefund(`refund:${key}`, { chargeKey: key, amount: result.refundedAmount, currency }, { ledger, db: tx })
+    }
+    const [paid] = await tx.update(orders).set({ status: 'paid' })
+      .where(and(eq(orders.id, orderId), eq(orders.status, 'waiting'), eq(orders.total, amount), eq(orders.currency, currency))).returning()
+    if (paid) return
+    await tx.update(payments).set({ status: 'review' }).where(eq(payments.key, key))
+    console.error(`Look at payment ${key}: its order was cancelled, changed or paid already`)
+  })
+  return result
+}
+```
+
+`captureOrder` compares the amount and currency with your order before it takes the money, and again before it reports
+`settled`. Call it as often as you like, from all these places at once. PayPal takes the money once, and every call returns
+that same payment:
+
+- `settled`: the money is yours, in the amount and currency you asked for. Keep `providerRef`, it's the
+  `providerChargeId` for a refund. If you've refunded a part in PayPal's dashboard already, `refundedAmount` says how much.
+- `refunded`: the buyer paid and got everything back, so the order isn't paid.
+- `requires_client_action`: the buyer hasn't approved yet, or has to pick another way to pay. Send them to `clientSecret`.
+- `pending`: PayPal is still checking the payment. The webhook tells you when it's done.
+
+It throws an error that `isChargeFailedError` recognizes when this payment can't succeed any more. The next click starts a
+new one with a new key. It throws other errors as they are, and the payment stays open.
+
+`readCapture` takes no money. It tells you what PayPal has taken for an order so far, or `null`.
+
+Before you cancel an order, call `finishOrder`. Go ahead unless it returns `settled` or `pending`, and only change an order
+that's still waiting: `UPDATE orders SET status = 'cancelled' WHERE id = … AND status = 'waiting'`.
+
+When you see "Look at payment" in your log, compare the payment with its order and decide:
+
+- You keep the money: set the payment to `paid`, and set the order to `paid` too.
+- You send it back: refund it, book the refund with `confirmRefund`, and set the payment to `refunded`.
+
+Until then, the flow takes no more money for that order.
+
+Subscribe your webhook to these events at PayPal. `paypalOrderId` finds the order in all of them:
+
+| Event | What it means |
+| --- | --- |
+| `CHECKOUT.ORDER.APPROVED` | The buyer approved. You have three hours to take the money, unless your PayPal account says otherwise. |
+| `PAYMENT.CAPTURE.COMPLETED` | PayPal took the money. `captureOrder` compares amount and currency before you mark the order paid. |
+| `PAYMENT.CAPTURE.DENIED` | PayPal refused a payment it was checking. |
+| `CHECKOUT.PAYMENT-APPROVAL.REVERSED` | The approval ran out. |
+
+### Payments of a subscription
+
+Subscribe your webhook to `PAYMENT.SALE.COMPLETED` and `PAYMENT.SALE.REFUNDED` too. `ingestWebhook` books each payment, and
+you book the refunds:
+
+```ts
+dispatch: async (event) => {
+  if (event.kind === 'settlement') await extendAccess(event.subscriptionId, event.paidAt)
+  if (event.kind === 'refund') await confirmRefund(event.refundKey, event, { ledger, db })
+}
+```
+
+- The message only says which payment or refund it is about. Everything else is read from PayPal's API, with the credentials of the
+  provider. When that isn't possible the answer is 500, nothing is booked, and PayPal sends the message again for three days. A
+  message from PayPal's webhook simulator always ends that way, because its payment doesn't exist.
+- `chargeKey` is PayPal's ID for the payment, like `providerRef`. A refund has the same ID in `providerChargeId`, so save it with
+  the payment.
+- `refundSale` returns the `refundKey` that the webhook has for the same refund. Book it there, in the webhook, or in both. It
+  counts once when you pass all of this:
+
+  ```ts
+  const result = await paypal.refundSale({ providerChargeId, amountMinor, currency, refundKey: requestKey })
+  if (result.kind === 'confirmed') {
+    await confirmRefund(result.refundKey!, {
+      chargeKey, amount: Number(result.amountMinor), currency: result.currency,
+      providerRef: result.providerRefundId, providerChargeId, requestKey,
+    }, { ledger, db })
+  }
+  ```
+- Any other event has the kind `other`, and `raw` is what the message says. Read the subscription with `getSubscriptionSnapshot`
+  before you give access.
+
+## What `ingestWebhook` takes
+
+- A payment or refund reaches `dispatch` once, also when the provider reports it in several events. Your dedup store keeps an ID
+  for the event and one for the payment or refund, such as `stripe:refund:re_1`, so its ID column has to be text.
+- PayPal's messages can be four days old, and one delivery belongs to one event.
+- Stripe events of connected accounts are `other`, and so are test events when your key is a live one. If you take payments
+  directly on connected accounts, look at `event.raw` in `dispatch` and book them yourself.
+- A message can have up to one mebibyte. A larger one is answered with 413.
+
+**A Stripe refund can fail weeks after it succeeded,** for example when the buyer's bank account is closed. You have the money back
+then, and the buyer still waits for it. Subscribe your webhook to `refund.failed`, book it back, and pay the buyer in another way:
+
+```ts
+if (event.kind === 'refund_failed') {
+  await db.transaction((tx) => confirmRefundFailed(event.refundKey, event, { ledger, db: tx }))
+}
+```
+
+## Hold now, take later
+
+Reserve the money when the buyer orders, and take it when you ship. You take all of it or a part, once, and the rest goes back to
+the buyer.
+
+```ts
+import { confirmSettlement, type ProviderEvent } from '@openprim/billing'
+import type { HoldRef } from '@openprim/billing/holds'
+import { stripeHolds } from '@openprim/billing/holds/stripe'
+
+const holds = stripeHolds(stripeSecretKey)
+
+// 1. The buyer orders. Save the result with the order, and give `clientSecret` to Stripe's form.
+async function hold(orderId: string, amount: bigint, currency: string): Promise<HoldRef & { clientSecret: string }> {
+  const { providerRef, clientSecret } = await holds.startHold({ chargeKey: orderId, amount, currency })
+  return { chargeKey: orderId, providerRef, amount, currency, clientSecret }
+}
+
+// 2. You ship. Hand the parcel over only when this returns true. Call it again after an error: it takes the money once.
+async function take(ref: HoldRef, amount: bigint): Promise<boolean> {
+  const taken = await holds.captureHold(ref, amount)
+  if (taken.kind !== 'captured') return false
+  await confirmSettlement(ref.chargeKey, { amount: Number(taken.amount), currency: taken.currency }, { ledger, db })
+  return true
+}
+
+// 3. Or you don't ship. This gives everything back.
+const cancel = (ref: HoldRef) => holds.releaseHold(ref)
+
+// 4. The return page, a timer and the webhook ask what is true now. `findRef` reads what you saved in step 1.
+async function onEvent(event: ProviderEvent) {
+  const providerRef = holds.holdRefOf(event)
+  const ref = providerRef && await findRef(providerRef)
+  return ref ? holds.checkHold(ref) : null
+}
+```
+
+`checkHold` returns one of these:
+
+| `kind` | What it means |
+| --- | --- |
+| `waiting` | The buyer has to approve it, with `clientSecret`. |
+| `pending` | The provider still works on it. Ask again later. |
+| `held` | The money is reserved, safely until `safeUntil`. The hold is over at `endsAt`. |
+| `captured` | You have the money: `amount` in `currency`. Save it with your order, and use `captureRef` as the `providerChargeId` of a refund. |
+| `released` | The buyer has the money again, because you released it or the time ran out. |
+
+Stripe tells the exact end for a card, usually seven days. The capture of a hold reaches your webhook as `other`, so book what
+`checkHold` says.
+
+For PayPal, everything stays the same but the setup:
+
+```ts
+import { paypalHolds } from '@openprim/billing/holds/paypal'
+
+const holds = paypalHolds({ clientId, clientSecret, webhookId, merchantId })
+const { providerRef, clientSecret } = await holds.startHold({ chargeKey: order.id, amount: 5000n, currency: 'EUR', paypal: { returnUrl, cancelUrl } })
+```
+
+Send the buyer to `clientSecret`. When they come back, `checkHold` reserves the money. PayPal keeps it safe for three days and ends the
+hold after 29. When you ship later than three days, `captureHold` renews the hold first. If PayPal refuses that, you get `held` with
+PayPal's reason in `renewalRefused`, and nothing is taken. Then release it, or try anyway:
+
+```ts
+await holds.captureHold(ref, 5000n, { withoutGuarantee: true })
+```
+
+Subscribe your PayPal webhook to `CHECKOUT.ORDER.APPROVED`, `PAYMENT.AUTHORIZATION.VOIDED` and `PAYMENT.CAPTURE.COMPLETED`.
+
+A mistake throws before any money moves: `HoldConflictError` for another amount or currency than before, and `HoldUnavailableError` when
+there's nothing to take.
+
 ## Morning
 
 Call `getProvider('morning', { apiUser, apiPass, webhookSecret, baseUrl })`; the core factory
@@ -14,6 +319,9 @@ On `requires_redirect`, navigate the buyer to `redirectUrl`; do not mark the ord
 Configure Morning's `payment/received` webhook to reach the host endpoint, preserving the
 raw body and all `x-webhook-*` headers. Feed it through `ingestWebhook`; the authenticated
 settlement webhook recovers `chargeKey` and is the only path that confirms settlement.
+Pass `settlementPreflight` to `ingestWebhook` and return `'reject'` when `event.amount` or
+`event.currency` differs from your order. It runs before anything is booked. Log the payment before
+you return `'reject'`, because Morning won't send it again.
 Morning creates the paid document automatically, so `emitsInvoiceOnCharge` is `true`.
 
 Morning has no documented refund API. Catch `isUnsupportedOperation(error)` and show a

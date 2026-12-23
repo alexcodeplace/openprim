@@ -1,5 +1,76 @@
 # @openprim/commerce-orders
 
+## 0.3.1
+
+### Patch Changes
+
+- 2d4db51: A Stripe refund is booked once in your ledger, also when your app books it after `executeRefund` and from the webhook. Until now it could be booked twice then, because the two used different keys. The refund itself went out once.
+  
+  **Update all three packages together, everywhere you book refunds.** `confirmRefund` recognises refunds that earlier versions booked, under either key, so an old webhook that arrives again or a repeated `executeRefund` adds nothing. Refunds that are open while you update are fine, too. But as long as an old version runs beside the new one, for example the shop beside a new webhook, a refund can still be booked twice.
+  
+  **If you did both, look for entries that are already wrong.** The README of `@openprim/commerce-orders` has [a query that finds them](https://github.com/openprim/openprim/tree/main/packages/commerce-orders#find-refunds-that-were-booked-twice) and shows how to correct them. Look at each one first, because a seller's share as high as the refund shows up, too.
+  
+  What you may need to change:
+  
+  - Pass the whole result or event to `confirmRefund`, not some of its fields. The new fields `providerChargeId` and `requestKey` help to find an earlier entry without reading the whole ledger.
+  - If you book in a transaction at `repeatable read` or `serializable`, it can fail when somebody else has just booked the same refund, instead of booking it twice. Run the whole transaction again when Postgres reports `40001`. `recordOrderRefundOutcome` reports `ORDER_FINANCE_INTEGRITY` then, and you can run it again as well.
+  - At these levels, `appendEntry` throws the new `LedgerIsolationError` when it doesn't know all keys of a refund. That happens with only some of the fields, or with the result of a refund that an earlier version finished. Running it again doesn't help, so book the refund outside that transaction.
+  - If you book sellers' shares under the same refund, use `appendEntry` for them. `confirmRefund` is for the refund itself, and takes a share as high as the whole refund for it.
+  - If your tests use their own stand-in for Stripe, it needs `paymentIntents.retrieve` now. `billing/stripe` reads the payment before it sends a refund. If your API key may not read payments, refunds work as before.
+  - If you write your own `ledger` for billing, support the new `sameAs` of `appendEntry`. It holds the other keys of an entry.
+  
+  A refund of a purchase, which `recordPurchaseRefundOutcome` or `recordOrderRefundOutcome` books, counts once together with the webhook, too.
+  
+  A refund can still be booked twice when the shop and the webhook both book it, and
+  
+  - your app sends refunds with a key of its own, or saved the entry under the key of the request,
+  - somebody changed the `chargeKey` in the payment's metadata at Stripe afterwards, or
+  - the shop's API key may not read payments and the webhook's may.
+- Updated dependencies [a20f776]
+- Updated dependencies [2d4db51]
+  - @openprim/billing@0.4.0
+
+## 0.3.0
+
+### Minor Changes
+
+- a405a2e: Orders keep more of what the buyer saw. `getOrderById`, `listOrders` and `createOrder` return `createdAt` and `paidAt`, and each line has `title`, `paidMinor` and `taxMinor`. Give them to `createOrder` when you have them. Everything is optional, and old orders have null there.
+  
+  **There are new columns, so run `pushSchema` or `drizzle-kit generate` and `drizzle-kit migrate` before you deploy this version.** It changes no existing data.
+  
+  - `createOrder` checks that the amounts of the lines and of shipping add up to the total and the tax, and refuses the order otherwise.
+  - `executeRefund` has an exact limit for lines with `paidMinor`. Other lines keep the limit they had.
+  - `taxEvidence`, `shippingTaxEvidence` and `taxRef` are saved with the order, for your invoices.
+  - `markFulfilled` moves a paid order to `fulfilled`. An order with a refund keeps its status.
+  - `commerce-orders-react` restores the new dates, names and amounts, and still works with a server that does not send them.
+
+### Patch Changes
+
+- Updated dependencies [fe3045e]
+  - @openprim/db@0.3.3
+
+## 0.2.2
+
+### Patch Changes
+
+- 3dd68e8: Every export now also has a `default` condition, which names the same file as `import`. Tools that load through `require` find the package now. `drizzle-kit generate` is one of them: it made no tables from a schema file that re-exports ours.
+- 858f6e4: Drizzle Kit makes the same indexes as `pushSchema` now. Five were missing from the tables:
+  
+  - `uq_active_holder` (unique) and `ix_active_sku` on `stock_reservation`
+  - `ix_order_line_order` on `order_line`, `ix_refund_intent_order` on `refund_intent`
+  - `uq_stock_location_default_per_tenant` (unique) on `stock_location`
+  
+  If you only use `pushSchema`, nothing changes. If you ran `drizzle-kit push` on tables that `pushSchema` made, it dropped these indexes: run `pushSchema` again after the update.
+  
+  If you use Drizzle Kit, run `drizzle-kit generate` and `drizzle-kit migrate` after the update. Two of the indexes are unique. If one holder has two open holds for one item, or one tenant has two default locations, the migration fails and changes nothing. The README of commerce-inventory shows how to find and release such holds.
+- 1ef2100: `executeRefund` has a limit per line now, also for administrators. Before, only the order total was checked, so 45.00 could go back on a line of 30.00. The limit is the line's own price, and the order's tax and shipping as far as other lines did not use them, so a refund of what the buyer paid is never refused. It throws `RefundExceedsPaidError` with the new `context.orderLineId`.
+  
+  If your app writes a refund for the whole order on its first line, spread it over the lines. The refund that gives back the last of the order may still be on any line. Nothing changes in the database.
+- Updated dependencies [3dd68e8]
+- Updated dependencies [afd3b5e]
+- Updated dependencies [afd3b5e]
+  - @openprim/billing@0.3.0
+
 ## 0.2.1
 
 ### Patch Changes

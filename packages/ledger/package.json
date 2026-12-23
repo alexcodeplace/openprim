@@ -1,6 +1,6 @@
 {
   "name": "@openprim/ledger",
-  "version": "0.1.6",
+  "version": "0.1.8",
   "publishConfig": {
     "access": "public",
     "registry": "https://registry.npmjs.org/"
@@ -69,11 +69,6 @@
   },
   "peerDependencies": {
     "drizzle-orm": "catalog:"
-  },
-  "peerDependenciesMeta": {
-    "drizzle-orm": {
-      "optional": true
-    }
   },
   "devDependencies": {
     "@openprim/db": "workspace:*",

@@ -1,5 +1,41 @@
 # @openprim/commerce-marketplace
 
+## 0.1.8
+
+### Patch Changes
+
+- Updated dependencies [bc88422]
+- Updated dependencies [2d4db51]
+  - @openprim/commerce-fulfillment@0.3.0
+  - @openprim/commerce-orders@0.3.1
+
+## 0.1.7
+
+### Patch Changes
+
+- Updated dependencies [122580c]
+- Updated dependencies [a405a2e]
+- Updated dependencies [4965022]
+- Updated dependencies [5e66418]
+- Updated dependencies [fe3045e]
+  - @openprim/commerce-fulfillment@0.2.0
+  - @openprim/commerce-orders@0.3.0
+  - @openprim/commerce-inventory@0.2.0
+  - @openprim/db@0.3.3
+
+## 0.1.6
+
+### Patch Changes
+
+- 3dd68e8: Every export now also has a `default` condition, which names the same file as `import`. Tools that load through `require` find the package now. `drizzle-kit generate` is one of them: it made no tables from a schema file that re-exports ours.
+- Updated dependencies [3dd68e8]
+- Updated dependencies [858f6e4]
+- Updated dependencies [1ef2100]
+  - @openprim/commerce-catalog@0.1.5
+  - @openprim/commerce-fulfillment@0.1.6
+  - @openprim/commerce-inventory@0.1.5
+  - @openprim/commerce-orders@0.2.2
+
 ## 0.1.5
 
 ### Patch Changes

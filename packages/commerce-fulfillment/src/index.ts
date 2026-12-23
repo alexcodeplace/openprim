@@ -22,6 +22,8 @@ export {
   VoucherAlreadyRedeemedError,
   VoucherExpiredError,
   VoucherWrongVendorError,
+  VoucherRefundedError,
+  DownloadRefundedError,
   LabelPurchaseError,
   UnfulfillableLineError,
   DownloadNotFoundError,
@@ -29,6 +31,8 @@ export {
   isVoucherAlreadyRedeemedError,
   isVoucherExpiredError,
   isVoucherWrongVendorError,
+  isVoucherRefundedError,
+  isDownloadRefundedError,
   isLabelPurchaseError,
   isUnfulfillableLineError,
   isDownloadNotFoundError,
@@ -70,5 +74,9 @@ export {
   createShipment,
   buyShippingLabel,
   handleCarrierWebhook,
+  markSent,
   trackShipment,
+  type MarkSentInput,
+  type MarkSentResult,
 } from './physical.js'
+export { ManualShipmentError, isManualShipmentError, type ManualShipmentErrorCode } from './manual/errors.js'

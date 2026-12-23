@@ -2,7 +2,7 @@ import { fulfillmentLineStepId } from './line-step.js'
 import { sql } from 'drizzle-orm'
 import type { Order, OrderLine } from '@openprim/commerce-orders'
 import { lineRefundStates, recordStep } from '@openprim/commerce-orders'
-import type { Transaction } from '@openprim/db'
+import type { PostgresTransaction, Transaction } from '@openprim/db'
 import { grantDigitalAccess } from './digital/grant.js'
 import {
   FulfillmentValidationError,
@@ -202,6 +202,7 @@ async function dispatchLine(
 }
 
 async function notifyForOutcome(
+  tx: PostgresTransaction<FulfillmentDbSchema>,
   ports: FulfillmentPorts,
   order: Order,
   line: OrderLine,
@@ -213,7 +214,7 @@ async function notifyForOutcome(
       orderId: order.id,
       grantId: outcome.grantId,
       itemId: line.variantId,
-    })
+    }, tx)
     return
   }
 
@@ -223,7 +224,7 @@ async function notifyForOutcome(
       orderId: order.id,
       lineId: line.id,
       codes: outcome.voucherIds,
-    })
+    }, tx)
   }
 }
 
@@ -251,9 +252,10 @@ async function deliverNotification(
       return
     }
 
-    await notifyForOutcome(ports, order, line, outcome)
+    // The step is recorded first, so a second caller waits here and then sends nothing.
     await ports.db.transaction(async (tx) => {
-      await recordStep(tx, order.id, stepId, { kind: outcome.kind, lineId: line.id })
+      const first = await recordStep(tx, order.id, stepId, { kind: outcome.kind, lineId: line.id })
+      if (first) await notifyForOutcome(tx, ports, order, line, outcome)
     })
   } catch {
     // best-effort: marker stays unset → re-attempted on next fulfillOrder

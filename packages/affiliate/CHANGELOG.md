@@ -1,5 +1,27 @@
 # @openprim/affiliate
 
+## 0.2.3
+
+### Patch Changes
+
+- 62793f9: `drizzle-orm` is now marked as a required peer, because the main entry cannot load without it. You do not have to do anything: `@openprim/db`, which this package installs, already required it.
+- Updated dependencies [a20f776]
+- Updated dependencies [62793f9]
+- Updated dependencies [2d4db51]
+  - @openprim/billing@0.4.0
+  - @openprim/ledger@0.1.8
+
+## 0.2.2
+
+### Patch Changes
+
+- 3dd68e8: Every export now also has a `default` condition, which names the same file as `import`. Tools that load through `require` find the package now. `drizzle-kit generate` is one of them: it made no tables from a schema file that re-exports ours.
+- Updated dependencies [3dd68e8]
+- Updated dependencies [afd3b5e]
+- Updated dependencies [afd3b5e]
+  - @openprim/billing@0.3.0
+  - @openprim/ledger@0.1.7
+
 ## 0.2.1
 
 ### Patch Changes

@@ -1,6 +1,6 @@
 {
   "name": "@openprim/notifications",
-  "version": "0.2.4",
+  "version": "0.3.0",
   "publishConfig": {
     "access": "public",
     "registry": "https://registry.npmjs.org/"
@@ -60,7 +60,6 @@
   },
   "dependencies": {
     "@openprim/util": "workspace:^",
-    "@openprim/db": "workspace:^",
     "@openprim/mail": "workspace:^"
   },
   "peerDependencies": {

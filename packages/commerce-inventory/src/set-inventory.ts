@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm'
 import type { Transaction } from '@openprim/db'
 import { InventoryValidationError } from './errors.js'
+import { orRetry } from './retry.js'
 import type { InventorySchema } from './schema.js'
 import { assertUuid } from './types.js'
 
@@ -11,10 +12,13 @@ function firstRow(res: unknown): SqlRow | undefined {
   return rows[0]
 }
 
-export async function setInventory(
-  tx: Transaction<InventorySchema>,
-  item: { skuId: string; vendorId?: string | null; quantityTotal: number | null },
-): Promise<void> {
+type SetInventoryInput = { skuId: string; vendorId?: string | null; quantityTotal: number | null }
+
+export function setInventory(tx: Transaction<InventorySchema>, item: SetInventoryInput): Promise<void> {
+  return orRetry(() => applyInventory(tx, item))
+}
+
+async function applyInventory(tx: Transaction<InventorySchema>, item: SetInventoryInput): Promise<void> {
   assertUuid(item.skuId, 'skuId')
   if (item.quantityTotal !== null) {
     if (!Number.isInteger(item.quantityTotal) || item.quantityTotal < 0) {

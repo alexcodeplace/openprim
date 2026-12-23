@@ -473,6 +473,7 @@ rmSync(tenancyCoreEntry)
 
 const tenancyCoreOut = tenancyCoreResult.outputFiles[0].text
 const tenancyForbidden = [
+  'tenancy_tenants',
   'tenancy_roles',
   'tenancy_permissions',
   'createFkIsolation',
@@ -979,6 +980,27 @@ for (const token of sumitMarkers) {
   }
 }
 console.log('TREE-SHAKE PASS: billing/stripe excludes the sumit adapter')
+
+// Holds have paths of their own, so a plain payment does not load them.
+const billingPlainEntry = 'tmp-billing-plain-entry.mjs'
+writeFileSync(
+  billingPlainEntry,
+  "import { stripe } from '@openprim/billing/stripe'; import { PaypalProvider } from '@openprim/billing/paypal'; globalThis.x = [stripe, PaypalProvider];",
+)
+const billingPlainResult = await build({
+  entryPoints: [billingPlainEntry],
+  bundle: true,
+  write: false,
+  format: 'esm',
+  logLevel: 'silent',
+  external: ['stripe'],
+})
+rmSync(billingPlainEntry)
+if (billingPlainResult.outputFiles[0].text.includes('HOLD_UNAVAILABLE')) {
+  console.error('TREE-SHAKE FAIL: the bundle of a plain payment contains the holds')
+  process.exit(1)
+}
+console.log(`TREE-SHAKE PASS: billing/stripe and billing/paypal exclude the holds (${billingPlainResult.outputFiles[0].text.length} bytes)`)
 
 // @openprim/marketing — neither adapter pulls in the other, and only the self-managed one brings @openprim/mail.
 await import('./bundle-check-marketing.mjs')
@@ -1568,6 +1590,10 @@ if (!checkoutCoreOut.includes('startCheckout')) {
 }
 if (checkoutCoreOut.includes('reconcileStuckCharges')) {
   console.error('TREE-SHAKE FAIL: commerce-checkout core bundle leaked reconcileStuckCharges')
+  process.exit(1)
+}
+if (checkoutCoreOut.includes('checkout_payment')) {
+  console.error('TREE-SHAKE FAIL: commerce-checkout core bundle contains the PayPal checkout')
   process.exit(1)
 }
 console.log('WORKERS-SAFE PASS: commerce-checkout core externalizes siblings/billing/tax, no Node builtins')

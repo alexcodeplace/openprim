@@ -1,16 +1,15 @@
-import { parseAddress, parseAddresses } from './address.js'
+import { toBrevoBody } from './brevo-body.js'
 import { brevoKey } from './brevo-key.js'
 import { refuseFiles } from './files.js'
 import {
   MailProviderError,
-  MailValidationError,
   type AttachmentSupport,
   type MailAdapter,
   type MailMessage,
   type MailResult,
   type PlainMailMessage,
 } from './index.js'
-import { pairs } from './pairs.js'
+import { waitMs } from './wait.js'
 
 export type BrevoAdapterConfig<M extends MailMessage = PlainMailMessage> = {
   apiKey: string
@@ -21,15 +20,6 @@ export type BrevoAdapterConfig<M extends MailMessage = PlainMailMessage> = {
 
 const BREVO_URL = 'https://api.brevo.com/v3/smtp/email'
 
-/** The limit is in https://developers.brevo.com/reference/send-transac-email, without what happens to a longer name. */
-function parserFor(field: string) {
-  return (raw: string) => {
-    const address = parseAddress(raw)
-    if ([...(address.name ?? '')].length > 70) throw new MailValidationError('brevo takes at most 70 characters in a name', field)
-    return address
-  }
-}
-
 export function makeBrevoAdapter<M extends MailMessage = PlainMailMessage>({
   apiKey,
   fetchImpl = fetch,
@@ -37,23 +27,8 @@ export function makeBrevoAdapter<M extends MailMessage = PlainMailMessage>({
 }: BrevoAdapterConfig<M>): MailAdapter<M> {
   return {
     async send(msg: M): Promise<MailResult> {
-      const tags = pairs(msg.tags).map(([name, value]) => `${name}:${value}`)
       const key = msg.idempotencyKey && await brevoKey(msg.idempotencyKey)
-      const body = {
-        sender: parserFor('from')(msg.from),
-        to: parseAddresses(msg.to, parserFor('to')),
-        cc: msg.cc ? parseAddresses(msg.cc, parserFor('cc')) : undefined,
-        bcc: msg.bcc ? parseAddresses(msg.bcc, parserFor('bcc')) : undefined,
-        replyTo: msg.replyTo ? parserFor('replyTo')(msg.replyTo) : undefined,
-        subject: msg.subject,
-        htmlContent: msg.html,
-        textContent: msg.text,
-        // Brevo reads the key from here, and not from the headers of the request:
-        // https://developers.brevo.com/docs/heterogenous-versions-batch-emails
-        headers: key ? { ...msg.headers, idempotencyKey: key } : msg.headers,
-        tags: tags.length > 0 ? tags : undefined,
-        ...(attachments ?? refuseFiles)(msg, 'brevo'),
-      }
+      const body = { ...toBrevoBody(msg, key), ...(attachments ?? refuseFiles)(msg, 'brevo') }
 
       let response: Response
       try {
@@ -75,7 +50,7 @@ export function makeBrevoAdapter<M extends MailMessage = PlainMailMessage>({
         | null
 
       if (!response.ok) {
-        // The answer to a key that was used within the last 30 minutes, says the same page. It doesn't process the request.
+        // The answer to a key that was used within the last 30 minutes, says https://developers.brevo.com/docs/heterogenous-versions-batch-emails. It doesn't process the request.
         if (key && payload?.code === 'duplicate_parameter') return { id: key, provider: 'brevo', duplicate: true }
         throw new MailProviderError(
           `brevo request failed (${response.status})`,
@@ -83,6 +58,7 @@ export function makeBrevoAdapter<M extends MailMessage = PlainMailMessage>({
           response.status === 429 || response.status >= 500,
           { ...payload, status: response.status },
           response.status,
+          waitMs(response, 'x-sib-ratelimit-reset'),
         )
       }
 

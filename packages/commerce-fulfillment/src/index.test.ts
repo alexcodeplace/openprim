@@ -22,6 +22,8 @@ describe('@openprim/commerce-fulfillment public barrels', () => {
       'VoucherAlreadyRedeemedError',
       'VoucherExpiredError',
       'VoucherWrongVendorError',
+      'VoucherRefundedError',
+      'DownloadRefundedError',
       'LabelPurchaseError',
       'UnfulfillableLineError',
       'DownloadNotFoundError',
@@ -29,6 +31,8 @@ describe('@openprim/commerce-fulfillment public barrels', () => {
       'isVoucherAlreadyRedeemedError',
       'isVoucherExpiredError',
       'isVoucherWrongVendorError',
+      'isVoucherRefundedError',
+      'isDownloadRefundedError',
       'isLabelPurchaseError',
       'isUnfulfillableLineError',
       'isDownloadNotFoundError',
@@ -47,6 +51,8 @@ describe('@openprim/commerce-fulfillment public barrels', () => {
       'createShipment',
       'buyShippingLabel',
       'handleCarrierWebhook',
+      'markSent',
+      'isManualShipmentError',
       'trackShipment',
     ]) {
       expect(fulfillment, `missing export: ${name}`).toHaveProperty(name)

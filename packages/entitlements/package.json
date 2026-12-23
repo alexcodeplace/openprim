@@ -1,6 +1,6 @@
 {
   "name": "@openprim/entitlements",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "publishConfig": {
     "access": "public",
     "registry": "https://registry.npmjs.org/"
@@ -29,6 +29,11 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js",
       "default": "./dist/index.js"
+    },
+    "./monthly": {
+      "types": "./dist/monthly.d.ts",
+      "import": "./dist/monthly.js",
+      "default": "./dist/monthly.js"
     }
   },
   "sideEffects": false,
@@ -45,6 +50,7 @@
   },
   "devDependencies": {
     "@openprim/db": "workspace:*",
+    "@openprim/metering": "workspace:*",
     "@electric-sql/pglite": "catalog:",
     "@tooling/tsdown-config": "workspace:*",
     "drizzle-orm": "catalog:",

@@ -274,6 +274,47 @@ describe('settleCheckout (real Postgres)', () => {
     expect(row?.status).toBe('paid')
   })
 
+  it.each([
+    ['another currency', { currency: 'EUR' }],
+    ['a smaller amount', { amount: 999 }],
+  ])('dispatch-compares-payment — %s leaves the order unpaid, the right payment settles it', async (_name, other) => {
+    const charging = await createChargingOrder()
+    const dispatch = makeSettlementDispatch(buildCheckoutDeps(db))
+    const fits = {
+      eventId: 'evt_fits', kind: 'settlement' as const, chargeKey: buildChargeKey(charging.id),
+      providerRef: `pi_fits_${charging.id}`, amount: 1000, currency: 'usd',
+    }
+
+    await expect(dispatch({ ...fits, currency: 'USD', ...other, providerRef: `pi_other_${charging.id}` })).rejects.toSatisfy(isOrderNotChargeableError)
+    const [unpaid] = await db.select().from(order).where(eq(order.id, charging.id))
+    expect(unpaid?.status).toBe('charging')
+
+    await dispatch(fits)
+    const [paid] = await db.select().from(order).where(eq(order.id, charging.id))
+    expect(paid?.status).toBe('paid')
+  })
+
+  it('dispatch-after-refund — the same settlement again leaves a refunded order refunded', async () => {
+    const charging = await createChargingOrder()
+    const deps = buildCheckoutDeps(db)
+    const onSettle = vi.fn(async () => undefined)
+    deps.onSettle = onSettle
+    const dispatch = makeSettlementDispatch(deps)
+    const event = {
+      eventId: 'evt_first', kind: 'settlement' as const, chargeKey: buildChargeKey(charging.id),
+      providerRef: `pi_refunded_${charging.id}`, amount: 1000, currency: 'USD',
+    }
+
+    await dispatch(event)
+    await setOrderStatus(db, charging.id, 'refunded', event.providerRef)
+    await dispatch({ ...event, eventId: 'evt_again' })
+
+    const [row] = await db.select().from(order).where(eq(order.id, charging.id))
+    expect(row?.status).toBe('refunded')
+    expect(onSettle).toHaveBeenCalledTimes(1)
+    expect(await countGrantsForOrder(db, charging.id)).toBe(1)
+  })
+
   it('dispatch-maps-settlement — refund event is a no-op', async () => {
     const charging = await createChargingOrder()
     const deps = buildCheckoutDeps(db)

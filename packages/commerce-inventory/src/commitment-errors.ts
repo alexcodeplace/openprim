@@ -4,14 +4,16 @@ const status = {
   STOCK_RESERVATION_CONFLICT: 409,
   STOCK_RESERVATION_INVALID_STATE: 409,
   STOCK_RESERVATION_COMMITMENT_REQUIRED: 409,
+  /** Another transaction was in the way and nothing was saved: run the whole transaction again. */
+  STOCK_RESERVATION_RETRY: 409,
   STOCK_RESERVATION_INTEGRITY: 500,
 } as const
 export type StockReservationErrorCode = keyof typeof status
 export class StockReservationError extends Error {
   override readonly name = 'StockReservationError'
   readonly httpStatus: number
-  constructor(readonly code: StockReservationErrorCode, readonly field?: string) {
-    super(code)
+  constructor(readonly code: StockReservationErrorCode, readonly field?: string, options?: ErrorOptions) {
+    super(code, options)
     this.httpStatus = status[code]
   }
 }

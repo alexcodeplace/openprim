@@ -1,5 +1,43 @@
 # @openprim/commerce-fulfillment
 
+## 0.3.0
+
+### Minor Changes
+
+- bc88422: `fulfillOrder` sends each delivery message once, also when several callers deliver the order at the same time. `notify` gets the open transaction as its second argument, so your queue in the same database saves the message together with the step.
+  
+  If your `notify` uses the database, do that with this transaction instead of your own pool: deliveries at the same time could otherwise wait for each other's connections for ever.
+
+### Patch Changes
+
+- Updated dependencies [2d4db51]
+  - @openprim/commerce-orders@0.3.1
+
+## 0.2.0
+
+### Minor Changes
+
+- 122580c: `markSent` records that parcels left, with a tracking number and carrier if you have them. It works for administrators and for the vendor of the lines, refuses lines that were refunded, and changes nothing on a second click. `sent` in its result has the parcels that left with this call, for the mail to the buyer. With the last parcel a paid order becomes `fulfilled`. An order with a refund stays `partially_refunded`, and `everythingSent` tells you that it is complete.
+  
+  **There is a new column, `shipment.sent_at`, so run `pushSchema` or `drizzle-kit generate` and `drizzle-kit migrate` before you deploy this version.** Update the tables of commerce-orders in the same step. Carrier webhooks, `trackShipment` and the calls for manual delivery fill the column too. Parcels that left before have null there.
+
+### Patch Changes
+
+- Updated dependencies [a405a2e]
+- Updated dependencies [fe3045e]
+  - @openprim/commerce-orders@0.3.0
+  - @openprim/db@0.3.3
+
+## 0.1.6
+
+### Patch Changes
+
+- 3dd68e8: Every export now also has a `default` condition, which names the same file as `import`. Tools that load through `require` find the package now. `drizzle-kit generate` is one of them: it made no tables from a schema file that re-exports ours.
+- Updated dependencies [3dd68e8]
+- Updated dependencies [858f6e4]
+- Updated dependencies [1ef2100]
+  - @openprim/commerce-orders@0.2.2
+
 ## 0.1.5
 
 ### Patch Changes

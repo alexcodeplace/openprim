@@ -8,7 +8,8 @@ export class OrderValidationError extends Error {
   }
 }
 
-export type OrderIntegrityDetail = 'lines' | 'total' | 'splits'
+/** `tax` and `paid`: the amounts of the lines and of shipping do not add up to the order's. */
+export type OrderIntegrityDetail = 'lines' | 'total' | 'splits' | 'tax' | 'paid'
 
 export class OrderIntegrityError extends Error {
   override readonly name = 'OrderIntegrityError'
@@ -82,13 +83,15 @@ export class RefundExceedsPaidError extends Error {
   constructor(
     readonly context: {
       orderId: string
+      /** Set when the limit of one line was passed. The amounts are then those of that line. */
+      orderLineId?: string
       requested: bigint
       alreadyRefunded: bigint
       paid: bigint
     },
   ) {
     super(
-      `refund exceeds paid: order ${context.orderId}, requested ${context.requested}, already ${context.alreadyRefunded}, paid ${context.paid}`,
+      `refund exceeds paid: order ${context.orderId}${context.orderLineId === undefined ? '' : `, line ${context.orderLineId}`}, requested ${context.requested}, already ${context.alreadyRefunded}, paid ${context.paid}`,
     )
   }
 }

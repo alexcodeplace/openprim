@@ -1,6 +1,6 @@
 {
   "name": "@openprim/mail",
-  "version": "0.2.4",
+  "version": "0.3.0",
   "publishConfig": {
     "access": "public",
     "registry": "https://registry.npmjs.org/"
@@ -14,6 +14,8 @@
     "email-attachments",
     "attachments",
     "inline-images",
+    "scheduled-email",
+    "batch-email",
     "email-testing",
     "resend",
     "amazon-ses",
@@ -40,6 +42,21 @@
       "types": "./dist/attachments.d.ts",
       "import": "./dist/attachments.js",
       "default": "./dist/attachments.js"
+    },
+    "./schedule": {
+      "types": "./dist/schedule.d.ts",
+      "import": "./dist/schedule.js",
+      "default": "./dist/schedule.js"
+    },
+    "./batch/resend": {
+      "types": "./dist/batch/resend.d.ts",
+      "import": "./dist/batch/resend.js",
+      "default": "./dist/batch/resend.js"
+    },
+    "./batch/postmark": {
+      "types": "./dist/batch/postmark.d.ts",
+      "import": "./dist/batch/postmark.js",
+      "default": "./dist/batch/postmark.js"
     },
     "./resend": {
       "types": "./dist/resend.d.ts",
