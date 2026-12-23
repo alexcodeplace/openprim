@@ -71,6 +71,25 @@ export class PaymentFailedError extends Error {
   }
 }
 
+/**
+ * The cart has an order already, and nobody can say yet whether its payment came. Nothing was started. Try again in a moment, with the
+ * same request.
+ */
+export class PaymentUnclearError extends Error {
+  get publicError() { return { code: 'PAYMENT_UNCLEAR', status: 503 } }
+  override readonly name = 'PaymentUnclearError'
+  readonly code = 'PAYMENT_UNCLEAR' as const
+  readonly httpStatus = 503 as const
+
+  constructor(readonly orderId: string | null, cause?: unknown) {
+    super('an earlier payment for this cart may be under way', { cause })
+  }
+}
+
+export function isPaymentUnclearError(error: unknown): error is PaymentUnclearError {
+  return (error as { code?: unknown } | null | undefined)?.code === 'PAYMENT_UNCLEAR'
+}
+
 export class FulfillmentIncompleteError extends Error {
   override readonly name = 'FulfillmentIncompleteError'
   readonly code = 'FULFILLMENT_INCOMPLETE' as const

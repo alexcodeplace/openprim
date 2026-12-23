@@ -4,11 +4,12 @@ export * from './schema.js'
 export { meteringSchema as schema } from './schema.js'
 export * from './migrate.js'
 export * from './resolve.js'
-export * from './reserve.js'
+export { reserve, type ReserveDeps } from './reserve.js'
 export * from './commit.js'
 export * from './release.js'
 export * from './sweep.js'
 export * from './usage.js'
+export * from './use.js'
 export * from './rate.js'
 
 import type { Schema } from '@openprim/db'
@@ -18,6 +19,7 @@ import { release as releaseOperation } from './release.js'
 import { reserve as reserveOperation } from './reserve.js'
 import { resolve as resolveOperation } from './resolve.js'
 import { usage as usageOperation } from './usage.js'
+import { use as useOperation } from './use.js'
 import type {
   Clock,
   MeteringDatabase,
@@ -52,5 +54,6 @@ export function createMetering<S extends Schema = Record<string, never>>(input: 
     release: (reservationId) => releaseOperation({ db: input.db }, reservationId),
     expireStale: (before, limit) => expireStaleOperation({ db: input.db }, before, limit),
     usage: (query) => usageOperation({ db: input.db, policies: input.policies }, query),
+    use: (useInput, work) => useOperation({ db: input.db, policies: input.policies, clock, rating: input.rating }, useInput, work),
   }
 }

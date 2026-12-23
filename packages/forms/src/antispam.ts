@@ -1,5 +1,6 @@
 import { hmacSign, hmacVerify } from '@openprim/util/crypto'
 import type { AntiSpamConfig, AntiSpamVerdict, ChallengeAdapter, FormDef } from './types.js'
+import { isFieldValue } from './validate.js'
 
 export type { AntiSpamConfig, AntiSpamVerdict, ChallengeAdapter }
 
@@ -52,7 +53,7 @@ export async function checkAntiSpam(
   // 1. honeypot — a trap field that must stay empty
   if (cfg.honeypot) {
     const v = raw[cfg.honeypot]
-    if (v !== undefined && v !== null && String(v) !== '') {
+    if (v !== undefined && v !== null && (!isFieldValue(v) || String(v) !== '')) {
       return { ok: false, reason: 'honeypot' }
     }
   }

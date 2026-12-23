@@ -52,6 +52,10 @@ describe('checkoutReducer', () => {
     expect(next.phase).toBe('cart_changed')
   })
 
+  it('CONFIRMING without an open form is a no-op', () => {
+    expect(checkoutReducer(initialState, { type: 'CONFIRMING' })).toBe(initialState)
+  })
+
   it('FAILED from confirming → failed', () => {
     const s = { ...initialState, phase: 'confirming' as const, orderId: 'o1', clientSecret: 'cs_1' }
     const next = checkoutReducer(s, { type: 'FAILED', error: null })

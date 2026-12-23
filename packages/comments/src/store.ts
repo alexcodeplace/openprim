@@ -1,5 +1,6 @@
 import { and, count as countRows, eq, gt, isNull, lt, or, sql } from 'drizzle-orm'
 import type { Querier } from '@openprim/db'
+import { supportsPostgresTransactions } from '@openprim/db/locking'
 import { assertCanModerate, assertCanModify, assertCanPostAs } from './authz.js'
 import { clampLimit, decodeCursor, encodeCursor, type Keyset } from './cursor.js'
 import { deriveCreatedAt } from './derive.js'
@@ -351,7 +352,9 @@ export async function edit(
   const editedAt = new Date().toISOString()
 
   const status = actor.canModerate ? undefined : sql`CASE WHEN ${comments.status} = 'published' THEN 'pending' ELSE ${comments.status} END`
-  await on(db).update(comments).set({ body, bodyHtml, editedAt, status }).where(eq(comments.id, id))
+  const [edited] = await on(db).update(comments).set({ body, bodyHtml, editedAt, status })
+    .where(and(eq(comments.id, id), inScope(opts))).returning({ id: comments.id })
+  if (!edited) throw new CommentNotFoundError(`id=${id}`)
 
   return { id, target: { type: row.targetType, id: row.targetId } }
 }
@@ -368,8 +371,8 @@ export async function setStatus(
   opts: StoreOpts = {},
 ): Promise<EntityRef> {
   assertCanModerate(actor, 'setStatus', id)
-  const row = await getRow(db, id, opts)
-  await on(db).update(comments).set({ status }).where(eq(comments.id, id))
+  const [row] = await on(db).update(comments).set({ status }).where(and(eq(comments.id, id), inScope(opts))).returning()
+  if (!row) throw new CommentNotFoundError(`id=${id}`)
   return { id, target: { type: row.targetType, id: row.targetId } }
 }
 
@@ -387,28 +390,32 @@ export async function remove(
   const owner = rowToAuthor(row)
   assertCanModify(actor, 'remove', owner, id)
 
-  // Check for children
-  const [child] = await on(db).select({ id: comments.id })
-    .from(comments)
-    .where(eq(comments.parentId, id))
-    .limit(1)
+  const q = on(db)
+  if (!supportsPostgresTransactions(q)) return removeRow(q, id, opts)
+  // PostgreSQL looks for replies before it waits for one that is being saved. So wait first, and then look.
+  await q.transaction(async (tx) => {
+    await tx.select({ id: comments.id }).from(comments).where(and(eq(comments.id, id), inScope(opts))).for('update')
+    await removeRow(tx, id, opts)
+  }, { isolationLevel: 'read committed' })
+}
 
-  if (child) {
-    // TOMBSTONE: keep row, blank body+bodyHtml, status=trashed, null PII
-    await on(db).update(comments)
-      .set({
-        body: '',
-        bodyHtml: '',
-        status: 'trashed',
-        authorName: null,
-        authorEmail: null,
-        authorUrl: null,
-      })
-      .where(eq(comments.id, id))
-  } else {
-    // Leaf — hard-delete
-    await on(db).delete(comments).where(eq(comments.id, id))
-  }
+async function removeRow(db: Querier<CommentsSchema>, id: string, opts: StoreOpts): Promise<void> {
+  // Leaf — hard-delete. The delete itself looks for replies, so that one that arrives now is not in its way.
+  const isLeaf = sql`NOT EXISTS (SELECT 1 FROM ${comments} AS reply WHERE reply.parent_id = ${id})`
+  const [deleted] = await db.delete(comments).where(and(eq(comments.id, id), inScope(opts), isLeaf)).returning({ id: comments.id })
+  if (deleted) return
+
+  // TOMBSTONE: keep row, blank body+bodyHtml, status=trashed, null PII
+  await db.update(comments)
+    .set({
+      body: '',
+      bodyHtml: '',
+      status: 'trashed',
+      authorName: null,
+      authorEmail: null,
+      authorUrl: null,
+    })
+    .where(and(eq(comments.id, id), inScope(opts)))
 }
 
 /**

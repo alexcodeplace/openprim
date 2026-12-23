@@ -18,7 +18,7 @@ type Contact = { id: number; email?: string; emailBlacklisted?: boolean; listUns
 type Recipients = { listIds: number[]; exclusionListIds?: number[]; segmentIds?: number[] }
 type Call = { method: string; path: string; body: any }
 
-function fakeBrevo(lists: Record<number, Contact[]>, recipients: Recipients = { listIds: [1] }, { status = 'draft', answer }: { status?: string; answer?: (call: Call) => Response | undefined | void } = {}) {
+function fakeBrevo(lists: Record<number, Contact[]>, recipients: Recipients = { listIds: [1] }, { status = 'draft', answer }: { status?: string; answer?: (call: Call) => Response | undefined | void | Promise<Response | undefined | void> } = {}) {
   const calls: Call[] = []
   const got: string[] = []
   const names: Record<number, string> = {}
@@ -26,7 +26,7 @@ function fakeBrevo(lists: Record<number, Contact[]>, recipients: Recipients = { 
   const deliver = () => {
     const { listIds, exclusionListIds = [] } = campaign.recipients
     const not = new Set(exclusionListIds.flatMap((id) => lists[id]!.map((contact) => contact.id)))
-    const people = new Map(listIds.flatMap((id) => lists[id]!).map((contact) => [contact.id, contact]))
+    const people = new Map(listIds.flatMap((id) => lists[id] ?? []).map((contact) => [contact.id, contact]))
     for (const { id, email, emailBlacklisted } of people.values()) if (email && !emailBlacklisted && !not.has(id)) got.push(email)
     campaign.status = 'sent'
   }
@@ -34,14 +34,16 @@ function fakeBrevo(lists: Record<number, Contact[]>, recipients: Recipients = { 
     const { pathname, searchParams } = new URL(String(url))
     const call = { method: init!.method!, path: pathname.replace('/v3', ''), body: init!.body ? JSON.parse(String(init!.body)) : undefined }
     calls.push(call)
-    const special = answer?.(call)
+    const special = await answer?.(call)
     if (special) return special
     const [, area, id, part, more] = /^\/(emailCampaigns|contacts\/lists)(?:\/(\d+))?(?:\/(\w+))?(?:\/(\w+))?$/.exec(call.path)!
     if (area === 'emailCampaigns') {
+      if (call.method !== 'GET' && campaign.status === 'sent') return json({ code: 'campaign_sent' }, 400)
       if (part === 'sendNow') { deliver(); return json(undefined, 204) }
+      if (part === 'status') { campaign.status = call.body.status; return json(undefined, 204) }
       if (call.method === 'PUT') {
         if (call.body.recipients) campaign.recipients = call.body.recipients
-        if (call.body.scheduledAt) campaign.scheduledAt = call.body.scheduledAt
+        if (call.body.scheduledAt) Object.assign(campaign, { status: 'queued', scheduledAt: call.body.scheduledAt })
         return json(undefined, 204)
       }
       const { listIds, exclusionListIds = [], segmentIds = [] } = campaign.recipients
@@ -53,7 +55,10 @@ function fakeBrevo(lists: Record<number, Contact[]>, recipients: Recipients = { 
       names[made] = call.body.name
       return json({ id: made }, 201)
     }
-    const list = lists[Number(id)]!
+    const name = (listId: number) => names[listId] ?? 'News'
+    if (!id) return json({ lists: Object.keys(lists).map((key) => ({ id: Number(key), name: name(Number(key)) })), count: Object.keys(lists).length })
+    const list = lists[Number(id)]
+    if (!list) return json({ code: 'document_not_found' }, 404)
     if (more === 'add') {
       const everybody = Object.values(lists).flat()
       list.push(...(call.body.ids as number[]).map((wanted) => everybody.find((contact) => contact.id === wanted)!))
@@ -61,7 +66,7 @@ function fakeBrevo(lists: Record<number, Contact[]>, recipients: Recipients = { 
     }
     if (call.method === 'DELETE') { delete lists[Number(id)]; return json(undefined, 204) }
     if (call.method === 'PUT') { names[Number(id)] = call.body.name; return json(undefined, 204) }
-    if (part !== 'contacts') return json({ id: Number(id), name: 'News', folderId: 5 })
+    if (part !== 'contacts') return json({ id: Number(id), name: name(Number(id)), folderId: 5 })
     const offset = Number(searchParams.get('offset')), limit = Number(searchParams.get('limit'))
     expect([limit <= 500, searchParams.get('sort')]).toEqual([true, 'asc'])
     return json({ contacts: list.slice(offset, offset + limit), count: list.length })
@@ -114,7 +119,7 @@ describe('only people with consent get a campaign', () => {
     const brevo = fakeBrevo({ 1: crowd(2) })
     const result = await adapterFor(brevo.fetchImpl, []).sendCampaign('7', opts)
     expect(result).toMatchObject({ sent: [], refused: [{ email: 'p1@example.com' }, { email: 'p2@example.com' }] })
-    expect(brevo.paths()).toEqual(['GET /emailCampaigns/7', 'GET /contacts/lists/1/contacts'])
+    expect(brevo.paths()).toEqual(['GET /emailCampaigns/7', 'GET /contacts/lists/1', 'GET /contacts/lists/1/contacts'])
   })
 })
 
@@ -122,12 +127,13 @@ it('the people are on a new list next to the old one, in steps of 150, and Brevo
   const brevo = fakeBrevo({ 1: crowd(301) })
   await adapterFor(brevo.fetchImpl, crowd(301).map(({ id }) => id)).sendCampaign('7', opts)
   expect(brevo.paths()).toEqual([
-    'GET /emailCampaigns/7', 'GET /contacts/lists/1/contacts', 'GET /contacts/lists/1', 'POST /contacts/lists', 'PUT /contacts/lists/101',
+    'GET /emailCampaigns/7', 'GET /contacts/lists/1', 'GET /contacts/lists/1/contacts', 'POST /contacts/lists', 'PUT /contacts/lists/101', 'GET /contacts/lists/101',
     ...Array(3).fill('POST /contacts/lists/101/contacts/add'), 'PUT /emailCampaigns/7', 'GET /emailCampaigns/7', 'POST /emailCampaigns/7/sendNow',
   ])
   expect(brevo.calls.map(({ body }) => body?.ids?.length).filter(Boolean)).toEqual([150, 150, 1])
   expect(brevo.calls[3]!.body).toEqual({ name: 'Campaign 7, people with consent', folderId: 5 })
-  expect(brevo.names).toEqual({ 101: await campaignListName('7', 101) })
+  expect(brevo.names).toEqual({ 101: await campaignListName('7', 101, [1]) })
+  expect(brevo.names[101]).toMatch(/^Campaign 7, people with consent from list 1 \([0-9a-f]{16}\)$/)
   expect(brevo.lists[1]).toHaveLength(301)
 })
 
@@ -148,9 +154,10 @@ describe('nothing is sent', () => {
   it.each([
     ['the campaign can not be read', 'GET /emailCampaigns/7'],
     ['a list can not be read', 'GET /contacts/lists/1/contacts'],
-    ['its folder can not be read', 'GET /contacts/lists/1'],
+    ['its name can not be read', 'GET /contacts/lists/1'],
     ['the new list can not be made', 'POST /contacts/lists'],
     ['the new list can not get its name', 'PUT /contacts/lists/101'],
+    ['nobody can say if it has its name', 'GET /contacts/lists/101'],
     ['people can not be added to it', 'POST /contacts/lists/101/contacts/add'],
     ['the campaign can not be changed', 'PUT /emailCampaigns/7'],
   ])('when %s, and the campaign keeps its lists', async (_, broken) => {
@@ -179,15 +186,39 @@ describe('nothing is sent', () => {
 
   it('when Brevo adds the new list to the old one', async () => {
     let first = true
-    const brevo = fakeBrevo({ 1: crowd(3) }, { listIds: [1] }, { answer: ({ method, body }) => {
-      if (method !== 'PUT' || !first) return
+    const brevo = fakeBrevo({ 1: crowd(3) }, { listIds: [1] }, { answer: ({ method, path, body }) => {
+      if (method !== 'PUT' || path !== '/emailCampaigns/7' || !first) return
       first = false
       brevo.campaign.recipients = { listIds: [1, ...body.recipients.listIds] }
       return json(undefined, 204)
     } })
     await expect(adapterFor(brevo.fetchImpl, [1, 2]).sendCampaign('7', opts)).rejects.toMatchObject({ message: 'brevo did not limit the campaign to the people with consent' })
     expect(brevo.got).toEqual([])
-    expect(brevo.campaign.recipients.listIds).toEqual([1])
+    expect(Object.keys(brevo.lists)).toEqual(['1', '101'])
+  })
+
+  it('when Brevo cuts the name of the new list, which says where its people came from', async () => {
+    const brevo = fakeBrevo({ 1: crowd(3) }, { listIds: [1] }, { answer: ({ method, path, body }) => {
+      if (method !== 'PUT' || path !== '/contacts/lists/101') return
+      brevo.names[101] = body.name.slice(0, 40)
+      return json(undefined, 204)
+    } })
+    await expect(adapterFor(brevo.fetchImpl, [1, 2, 3]).sendCampaign('7', opts)).rejects.toMatchObject({ message: 'brevo did not keep the name of the new list' })
+    expect([brevo.got, brevo.campaign.recipients.listIds, Object.keys(brevo.lists)]).toEqual([[], [1], ['1']])
+  })
+
+  it.each([
+    ['has no recipients', {}, 'brevo invalid response'],
+    ['has no lists', { recipients: {} }, 'brevo did not limit the campaign to the people with consent'],
+  ])('when the changed campaign %s in the answer of Brevo', async (_, answer, message) => {
+    let changed = false
+    const brevo = fakeBrevo({ 1: crowd(3) }, { listIds: [1] }, { answer: ({ method, path }) => {
+      if (path !== '/emailCampaigns/7') return
+      if (method === 'PUT') changed = true
+      else if (changed) return json({ id: 7, status: 'draft', ...answer })
+    } })
+    await expect(adapterFor(brevo.fetchImpl, [1, 2]).sendCampaign('7', opts)).rejects.toMatchObject({ name: 'MarketingProviderError', message })
+    expect(brevo.got).toEqual([])
   })
 
   it('when the campaign goes to a segment, whose people nobody has checked, or when it has been sent', async () => {
@@ -259,14 +290,103 @@ it('a campaign that would lose a segment that it leaves out is not sent', async 
   expect(brevo.got).toEqual([])
 })
 
-it('a campaign that Brevo refuses gets its lists back, and one that may be on its way does not', async () => {
+it('a campaign that Brevo refuses to start keeps the checked list, and so does one that may be on its way', async () => {
   const refused = fakeBrevo({ 1: crowd(2) }, { listIds: [1] }, { answer: ({ path }) => (path.endsWith('/sendNow') ? json({ message: 'no credit' }, 402) : undefined) })
-  await expect(adapterFor(refused.fetchImpl, [1, 2]).sendCampaign('7', opts)).rejects.toMatchObject({ cause: { status: 402 } })
-  expect([refused.campaign.recipients.listIds, Object.keys(refused.lists)]).toEqual([[1], ['1']])
+  await expect(adapterFor(refused.fetchImpl, [1]).sendCampaign('7', opts)).rejects.toMatchObject({ cause: { status: 402 } })
+  expect([refused.campaign.recipients.listIds, refused.lists[101]!.map(({ id }) => id)]).toEqual([[101], [1]])
 
   const lost = fakeBrevo({ 1: crowd(2) }, { listIds: [1] }, { answer: ({ path }) => { if (path.endsWith('/sendNow')) throw new TypeError('connection lost') } })
   await expect(adapterFor(lost.fetchImpl, [1]).sendCampaign('7', opts)).rejects.toMatchObject({ message: 'brevo request failed', retryable: true })
   expect([lost.campaign.recipients.listIds, lost.lists[101]!.length]).toEqual([[101], 1])
+})
+
+describe('a campaign that has its checked list already', () => {
+  const at = '2027-01-14T09:00:00.000Z'
+
+  it('is checked again from the lists that it had first, when it gets another time', async () => {
+    const brevo = fakeBrevo({ 1: crowd(4), 2: [person(5)] }, { listIds: [1, 2] })
+    const adapter = adapterFor(brevo.fetchImpl, [1, 2, 3, 5, 6, 7])
+    expect(await scheduleCampaign(adapter, '7', at, opts)).toMatchObject({ sent: emails([1, 2, 3, 5]) })
+    expect(brevo.names[102]).toBe(await campaignListName('7', 102, [1, 2]))
+
+    brevo.lists[1]![0]!.listUnsubscribed = [1]
+    brevo.lists[1]!.splice(1, 1)
+    brevo.lists[1]!.push(person(6), person(8))
+    brevo.lists[2]!.push(person(7))
+    expect(await scheduleCampaign(adapter, '7', at, opts)).toMatchObject({
+      sent: emails([3, 6, 5, 7]),
+      refused: [{ email: 'p1@example.com', code: 'suppressed' }, { email: 'p4@example.com', code: 'unconfirmed-consent' }, { email: 'p8@example.com', code: 'unconfirmed-consent' }],
+    })
+    expect(brevo.campaign).toMatchObject({ status: 'queued', recipients: { listIds: [202] } })
+    expect(brevo.lists[202]!.map(({ id }) => id)).toEqual([3, 6, 5, 7])
+    expect(brevo.names[202]).toBe(await campaignListName('7', 202, [1, 2]))
+  })
+
+  it('is checked again when Brevo has refused to start it', async () => {
+    let credit = false
+    const brevo = fakeBrevo({ 1: crowd(2) }, { listIds: [1] }, { answer: ({ path }) => (path.endsWith('/sendNow') && !credit ? json({ message: 'no credit' }, 402) : undefined) })
+    const adapter = adapterFor(brevo.fetchImpl, [1, 3])
+    await expect(adapter.sendCampaign('7', opts)).rejects.toMatchObject({ cause: { status: 402 } })
+    credit = true
+    brevo.lists[1]!.push(person(3))
+    expect((await adapter.sendCampaign('7', opts)).sent).toEqual(emails([1, 3]))
+    expect(brevo.got).toEqual(emails([1, 3]))
+  })
+
+  it('is checked the same way as a copy, and together with a list that somebody has added', async () => {
+    const brevo = fakeBrevo({ 1: crowd(2), 3: [person(4)], 101: [] }, { listIds: [101, 3] })
+    brevo.names[101] = await campaignListName('6', 101, [1])
+    expect((await adapterFor(brevo.fetchImpl, [1, 2, 4]).sendCampaign('7', opts)).sent).toEqual(emails([1, 2, 4]))
+    expect(brevo.names[201]).toBe(await campaignListName('7', 201, [1, 3]))
+  })
+
+  it('is not sent when one of the first lists is gone', async () => {
+    const brevo = fakeBrevo({ 101: [person(1)] }, { listIds: [101] })
+    brevo.names[101] = await campaignListName('7', 101, [1])
+    await expect(adapterFor(brevo.fetchImpl, [1]).sendCampaign('7', opts)).rejects.toMatchObject({ cause: { status: 404 } })
+    expect([brevo.got, Object.keys(brevo.lists)]).toEqual([[], ['101']])
+  })
+
+  it('is suspended when nobody may get it any more, and a draft stays a draft', async () => {
+    for (const [status, after] of [['queued', 'suspended'], ['draft', 'draft']] as const) {
+      const brevo = fakeBrevo({ 1: crowd(2), 101: crowd(2) }, { listIds: [101] }, { status })
+      brevo.names[101] = await campaignListName('7', 101, [1])
+      expect(await scheduleCampaign(adapterFor(brevo.fetchImpl, []), '7', at, opts)).toMatchObject({ sent: [] })
+      expect(brevo.campaign).toMatchObject({ status: after, scheduledAt: undefined })
+    }
+  })
+})
+
+it('somebody who has unsubscribed from the list of an earlier campaign gets no other one to the same people', async () => {
+  const brevo = fakeBrevo({ 1: [person(1), person(2, { listUnsubscribed: [101] }), person(3, { listUnsubscribed: [102] })], 101: [], 102: [] })
+  Object.assign(brevo.names, { 101: await campaignListName('6', 101, [1, 4]), 102: await campaignListName('5', 102, [4]) })
+  const result = await adapterFor(brevo.fetchImpl, [1, 2, 3]).sendCampaign('7', opts)
+  expect(result).toMatchObject({ sent: emails([1, 3]), refused: [{ email: 'p2@example.com', code: 'suppressed' }] })
+  expect(brevo.got).toEqual(emails([1, 3]))
+})
+
+describe('two calls for one campaign at once', () => {
+  const steps = Array.from({ length: 13 }, (_, step) => step)
+  it.each(steps)('reach only people who are checked, and those once: the second one comes at step %s', async (comesAt) => {
+    for (const fails of steps) {
+      let step = 0
+      let running = 'first'
+      let secondSent: boolean | undefined
+      const brevo = fakeBrevo({ 1: crowd(3) }, { listIds: [1] }, { answer: async () => {
+        if (running === 'second') return step++ === fails ? json({ message: 'words' }, 500) : undefined
+        if (secondSent !== undefined || step++ !== comesAt) return undefined
+        running = 'second'
+        step = 0
+        secondSent = await sends()
+        running = 'first'
+        return undefined
+      } })
+      const adapter = adapterFor(brevo.fetchImpl, [1, 2])
+      const sends = (): Promise<boolean> => adapter.sendCampaign('7', opts).then(() => true, () => false)
+      const firstSent = await sends()
+      expect(brevo.got, `the second one fails at step ${fails}`).toEqual(firstSent || secondSent ? emails([1, 2]) : [])
+    }
+  })
 })
 
 describe('too many requests', () => {
@@ -289,7 +409,7 @@ describe('too many requests', () => {
   it('and when Brevo asks for more than a minute, the error says so and nothing is sent', async () => {
     const brevo = fakeBrevo({ 1: crowd(2) }, { listIds: [1] }, { answer: ({ path }) => (path.endsWith('/contacts') ? busy(1800) : undefined) })
     await expect(adapterFor(brevo.fetchImpl, [1, 2]).sendCampaign('7', opts)).rejects.toMatchObject({ retryable: true, retryAfterMs: 1_800_000, cause: { status: 429 } })
-    expect(brevo.calls).toHaveLength(2)
+    expect(brevo.calls).toHaveLength(3)
     expect(waits).toEqual([])
   })
 

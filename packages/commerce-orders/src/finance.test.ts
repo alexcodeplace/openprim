@@ -9,9 +9,10 @@ import { pushAccountsSchema, openAccount, creditAccount, reserveAccountFunds, ge
 import { createOrder } from './create-order.js'
 import { claimForCharge } from './claim-for-charge.js'
 import { pushSchema } from './migrate.js'
-import { order, refundIntent } from './schema.js'
+import { order, orderLine, refundIntent } from './schema.js'
 import { executeRefund } from './returns/execute-refund.js'
 import { reconcileStuckRefunds } from './returns/reconcile-stuck-refunds.js'
+import { refundedUnits } from './returns/refunded-lines.js'
 import type { NewOrder } from './types.js'
 import {
   bindOrderFinance, recordOrderPayment, getOrderFinance, requestOrderRefund, claimOrderRefundDispatch,
@@ -312,6 +313,30 @@ describe('order finance', () => {
     }
     expect((await db.transaction(tx => recordOrderRefundOutcome(tx, refund.id, evidence))).state).toBe('executed')
     expect((await getAccountBalance(db, credit!)).maturedMinor).toBe(1761n)
+  })
+
+  it('counts as many units as the money pays back', async () => {
+    const { created } = await funded()
+    const lineId = created.lines.find(line => line.variantId === SKU_A)!.id
+    await db.update(orderLine).set({ qty: 2 }).where(eq(orderLine.id, lineId))
+    const refunded = async (operationId: string, amountMinor: bigint) => {
+      await execute(await refundRequest(created.id, operationId, 'goods-a', amountMinor), operationId)
+      return (await refundedUnits(db, created.id)).get(lineId)
+    }
+    expect(await refunded('compensation', 100n)).toEqual({ qty: 2, refunded: 0, underWay: 0 })
+    expect(await refunded('first-unit', 400n)).toEqual({ qty: 2, refunded: 1, underWay: 0 })
+    expect(await refunded('nearly-all', 499n)).toEqual({ qty: 2, refunded: 1, underWay: 0 })
+    expect(await refunded('last-cent', 1n)).toEqual({ qty: 2, refunded: 2, underWay: 0 })
+  })
+
+  it('counts all units with the last of the price, also after a refund that named none', async () => {
+    const { created } = await funded()
+    const lineId = created.lines.find(line => line.variantId === SKU_A)!.id
+    await db.update(orderLine).set({ qty: 2 }).where(eq(orderLine.id, lineId))
+    await execute(await refundRequest(created.id, 'earlier', 'goods-a', 500n), 'earlier')
+    await db.update(refundIntent).set({ lines: { [lineId]: { qty: 0, amount: '500' } } })
+    await execute(await refundRequest(created.id, 'rest', 'goods-a', 500n), 'rest')
+    expect((await refundedUnits(db, created.id)).get(lineId)).toEqual({ qty: 2, refunded: 2, underWay: 0 })
   })
 
   it('keeps managed orders out of legacy refund execution and pending-intent sweeps', async () => {

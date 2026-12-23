@@ -3,7 +3,7 @@ import { canonicalContentMigrationHash } from './migrations/content-model.js'
 import { CONTENT_HIERARCHY_MAX_DEPTH } from './hierarchy.js'
 import { assertActiveContentTransaction, type ContentSchemaValue, type ContentTransaction } from './schema.js'
 import { compileContentRoutes, ContentRouteError } from './routes.js'
-import { readRows } from './rows.js'
+import { lockContentDefinitions, readRows } from './rows.js'
 import type { ContentPrincipal } from './authz.js'
 export type { ContentPrincipal } from './authz.js'
 import {
@@ -718,6 +718,7 @@ export async function applyContentTypeChange(
   effects: ContentDefinitionEffects,
   opts: ContentTypeApplyOptions = {},
 ): Promise<ResolvedContentType | null> {
+  await lockContentDefinitions(db, 'type')
   const { result, mutation } = await planContentTypeChange(db, principal, input, authorization, opts)
   if (mutation) {
     for (const statement of mutation.strategies) await db.execute(statement)
@@ -868,6 +869,7 @@ export async function applyContentStatusChange(
   effects: ContentDefinitionEffects,
   opts: { codeStatuses?: readonly CodeContentStatus[] } = {},
 ): Promise<ResolvedContentStatus | null> {
+  await lockContentDefinitions(db, 'status')
   const { result, mutation } = await planContentStatusChange(db, principal, input, authorization, opts)
   if (mutation) {
     for (const statement of mutation.statements) await db.execute(statement)
@@ -1213,6 +1215,8 @@ export async function applyContentCodeReconciliation(
   opts: CodeReassignmentOptions = {},
 ): Promise<CodeContentRegistrySnapshot> {
   const { policyVersion } = await authorization.assert(db, principal, 'reconcileCode')
+  await lockContentDefinitions(db, 'type')
+  await lockContentDefinitions(db, 'status')
   const plan = await readCodePlan(db, input.planToken)
   if (plan.policyVersion !== policyVersion) throw new ContentDefinitionError('authorization-drift', 'authorization policy changed after code preview')
   const next = normalizedCodeSnapshot(input.next)

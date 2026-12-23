@@ -2,7 +2,7 @@ import { useCallback, useContext, useEffect, useRef } from 'react'
 import { useConfirmPayment } from '@openprim/billing-react'
 import { CheckoutContext } from './context.js'
 import { CheckoutProviderError, isPaymentConfirmError } from './errors.js'
-import { markPayment } from './idempotency.js'
+import { markPayment, paymentOnItsWay } from './idempotency.js'
 
 export function useCheckoutConfirm(): {
   confirm: (opts: { returnUrl: string }) => Promise<void>
@@ -15,6 +15,10 @@ export function useCheckoutConfirm(): {
   const { confirm: confirmPayment, check, status, returned } = useConfirmPayment()
   const { cartId, dispatch, state } = ctx
   const confirming = useRef(false)
+  // The newest state, also for an app that kept `confirm` while it waited for something else. `null` when the form is gone.
+  const latest = useRef<typeof state | null>(null)
+  useEffect(() => { latest.current = state })
+  useEffect(() => () => { latest.current = null }, [])
 
   const { phase, orderId: openOrder, clientSecret, unclear } = state
 
@@ -32,7 +36,8 @@ export function useCheckoutConfirm(): {
     if (phase !== 'awaiting_payment' || !unclear || !openOrder || asking.current) return
     asking.current = true
     dispatch({ type: 'CONFIRMING' })
-    void Promise.resolve(check?.() ?? null).then(
+    // A form that can't ask leaves it to the server.
+    void (check ? check() : Promise.reject(new Error('No check'))).then(
       (paid) => {
         markPayment(cartId, openOrder, paid ? { submitted: true } : {})
         dispatch(paid ? { type: 'SETTLING', orderId: openOrder, submitted: true, unclear: false } : { type: 'NOT_PAID', orderId: openOrder })
@@ -47,10 +52,17 @@ export function useCheckoutConfirm(): {
     // Guard: only act while the form is there (§6). A confirm() before submit, after the phase
     // moved on, or while another confirm is in flight is a no-op — never a stray/double charge.
     // After a refused card the secret is still there, and the next try confirms the same payment.
-    if (!state.clientSecret || !state.orderId || (state.phase !== 'awaiting_payment' && state.phase !== 'failed')) return
+    const now = latest.current
+    if (!now?.clientSecret || !now.orderId || (now.phase !== 'awaiting_payment' && now.phase !== 'failed')) return
     if (confirming.current) return
+    const { orderId, unclear: sentBefore } = now
+    // Another tab can be paying for another order of this cart.
+    const paying = paymentOnItsWay(cartId)
+    if (paying && paying.orderId !== orderId) {
+      dispatch({ type: 'SETTLING', ...paying })
+      return
+    }
     confirming.current = true
-    const orderId = state.orderId
     // Until there is an answer. When the browser goes to the bank's page, it never comes here.
     markPayment(cartId, orderId, { unclear: true })
     dispatch({ type: 'CONFIRMING' })
@@ -65,20 +77,31 @@ export function useCheckoutConfirm(): {
         dispatch({ type: 'SETTLING', orderId, submitted: true, unclear: false })
       } else if (res.kind === 'error') {
         const error = isPaymentConfirmError(res.error) ? res.error : null
-        if (error?.code === 'payment_unknown') {
+        if (error?.code === 'payment_unknown' || error?.code === 'payment_confirmation_failed') {
           // Ask the server. When the form comes back, it asks the PSP again.
           dispatch({ type: 'SETTLING', orderId, unclear: true })
         } else {
-          // If an earlier try is still unclear, this error doesn't answer that. "The card number is incomplete", for example.
-          markPayment(cartId, orderId, { unclear: state.unclear })
-          dispatch({ type: 'FAILED', error, orderId, unclear: state.unclear })
+          // An unfinished payment can still go through, in the app of a bank for example. If an earlier try is still unclear, this error
+          // doesn't answer that ("The card number is incomplete", for example), so ask.
+          const earlier = error?.code === 'payment_not_finished' ? 'open'
+            : !sentBefore ? null
+              : check ? await check().catch(() => 'open' as const) : 'open'
+          if (earlier === 'open') {
+            dispatch({ type: 'FAILED', error, orderId, unclear: true })
+          } else if (earlier) {
+            markPayment(cartId, orderId, { submitted: true })
+            dispatch({ type: 'SETTLING', orderId, submitted: true, unclear: false })
+          } else {
+            markPayment(cartId, orderId, {})
+            dispatch({ type: 'FAILED', error, orderId })
+          }
         }
       }
       // requires_redirect: leave phase 'confirming' — the browser is navigating away.
     } finally {
       confirming.current = false
     }
-  }, [cartId, confirmPayment, dispatch, state.clientSecret, state.orderId, state.phase, state.unclear])
+  }, [cartId, check, confirmPayment, dispatch])
 
   return { confirm, status: phase === 'confirming' && status === 'idle' ? 'confirming' : status }
 }

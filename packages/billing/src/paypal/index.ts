@@ -29,7 +29,7 @@ import {
   PaypalPayloadError,
   type PaypalRefund,
 } from './types.js'
-import { parsePaypalWebhook, saleRefundKey } from './webhook.js'
+import { parsePaypalWebhook, readRefundedMoney, saleRefundKey } from './webhook.js'
 
 export class PaypalProvider implements PaymentProvider, SubscriptionProvider, PayoutProvider {
   readonly provider = 'paypal'
@@ -249,7 +249,7 @@ export class PaypalProvider implements PaymentProvider, SubscriptionProvider, Pa
       if (state === 'failed' || state === 'FAILED' || state === 'denied' || state === 'DENIED')
         return { kind: 'definite_failure', code: state.toUpperCase() }
       if (state !== 'completed' && state !== 'COMPLETED') return { kind: 'pending_or_unknown' }
-      const { amountMinor, currency } = parsePositivePaypalMoney(refund.amount)
+      const { amountMinor, currency } = readRefundedMoney(refund.amount)
       if (amountMinor !== req.amountMinor || currency !== req.currency || !refund.id?.trim()
         || (refund.sale_id !== undefined && refund.sale_id !== req.providerChargeId))
         return { kind: 'pending_or_unknown' }

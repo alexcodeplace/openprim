@@ -18,7 +18,7 @@ function shipment(value: unknown): PurchaseShipmentView {
 }
 function purchase(value: unknown): PurchaseView {
   const row = v.object(v.copy(value)), orderValue = v.object(row.order)
-  v.array(orderValue.lines, 64, 1); v.array(orderValue.splits, 128, 1)
+  v.array(orderValue.lines, 64, 1); v.array(orderValue.splits, 128)
   const order = reviveOrder(orderValue)
   const result: PurchaseView = { id: v.uuid(row.id), orderId: v.uuid(row.orderId), buyerUserId: v.uuid(row.buyerUserId),
     market: v.text(row.market, 128), marketVersion: v.text(row.marketVersion, 128),
@@ -34,7 +34,7 @@ function purchase(value: unknown): PurchaseView {
   for (const money of [order.subtotal, order.shipping, order.tax, order.discount, order.total]) v.amount(money)
   if (order.subtotal + order.shipping + order.tax - order.discount !== order.total
     || order.lines.reduce((sum, item) => sum + v.amount(item.lineTotal), 0n) !== order.subtotal
-    || order.splits.reduce((sum, item) => sum + v.amount(item.amount), 0n) !== order.total
+    || (order.splits.length > 0 && order.splits.reduce((sum, item) => sum + v.amount(item.amount), 0n) !== order.total)
     || result.lines.length !== order.lines.length || new Set(order.lines.map(item => item.id)).size !== order.lines.length
     || new Set(order.splits.map(item => item.id)).size !== order.splits.length
     || new Set(result.lines.map(item => item.variantId)).size !== result.lines.length
