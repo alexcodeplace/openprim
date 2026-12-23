@@ -51,6 +51,11 @@
       "import": "./dist/canonical.js",
       "default": "./dist/canonical.js"
     },
+    "./head": {
+      "types": "./dist/head.d.ts",
+      "import": "./dist/head.js",
+      "default": "./dist/head.js"
+    },
     "./hreflang": {
       "types": "./dist/hreflang.d.ts",
       "import": "./dist/hreflang.js",

@@ -27,4 +27,21 @@ const robots = buildRobotsTxt({
 const script = renderJsonLdScript(buildOrganization({ name: 'Example', url: 'https://example.com' }))
 ```
 
+`renderHead` writes the head of a page: title, description, its address, its other languages, and what a shared link shows.
+
+```ts
+import { renderHead } from '@openprim/seo/head'
+
+const head = renderHead({
+  title: 'About us',
+  description: 'Who we are.',
+  urls: { en: 'https://example.com/about', he: 'https://example.com/he/about' }, // the first one is the default
+  locale: 'en', // the language of this page
+  siteName: 'Example',
+  image: 'https://example.com/team.jpg',
+})
+```
+
+Texts are escaped, so put the result into your `<head>` as it is.
+
 Import each part by its path. `/canonical` builds page addresses, `/hreflang` links the language versions of a page, and `/gate` decides whether a page can be indexed. The structured data covers organizations, websites and breadcrumbs.
