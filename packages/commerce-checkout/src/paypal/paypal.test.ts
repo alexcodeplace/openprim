@@ -10,7 +10,7 @@ import { fulfillOrder, type FulfillmentDbSchema } from '@openprim/commerce-fulfi
 import { stockReservation } from '@openprim/commerce-inventory'
 import { order, orderLine, refundIntent } from '@openprim/commerce-orders'
 import { claimOrderRefundDispatch, getOrderFinance, requestOrderRefund } from '@openprim/commerce-orders/finance'
-import { executeRefund } from '@openprim/commerce-orders/returns'
+import { executeRefund, resolvePendingRefund } from '@openprim/commerce-orders/returns'
 import { type Querier, type TransactionalDatabase, withTransactionIdentity } from '@openprim/db'
 import { ledgerEntries } from '@openprim/ledger'
 import { type AccountsDbSchema, pushAccountsSchema } from '@openprim/ledger/accounts'
@@ -22,7 +22,7 @@ import { startCheckout } from '../start.js'
 import { getCheckoutStatus } from '../status.js'
 import { baseCheckoutInput, buildCheckoutDeps, buildDigitalCart, BUYER_ID, countGrantsForOrder, seedDigitalVariant, VARIANT_DIGITAL, VARIANT_STALE } from '../test-fixtures.js'
 import { createFakePaymentProvider, fakeFulfillmentPorts } from '../testing/index.js'
-import { checkoutPayment, type PaymentsDbSchema, paymentsDbSchema, paypalCheckout, pushPaymentsSchema } from './index.js'
+import { checkoutPayment, type PaymentsDbSchema, paymentsDbSchema, paypalCheckout, type PaypalCheckoutSetup, pushPaymentsSchema } from './index.js'
 import { recordPaypalPurchase } from './purchase.js'
 
 type Json = Record<string, unknown>
@@ -62,10 +62,12 @@ function fakePaypal(prefix: string) {
     /** Somebody sends money back at PayPal's own site. */
     refundByHand(id: string, value: string, status = 'COMPLETED') { refund(`CAP${id}`, { amount: { currency_code: 'USD', value }, custom_id: '' }, status) },
     refuseRefund: (): Response | undefined => undefined,
+    /** Request IDs don't live for ever. */
+    forgetRequests() { known.clear() },
     /** What went back through the shop, in cents. */
     sentByShop: (id: string) => server.unit(id).payments!.refunds.filter((entry) => entry.custom_id).reduce((sum, entry) => sum + cents(entry.amount), 0),
     sentInAll: (id: string) => server.unit(id).payments!.refunds.reduce((sum, entry) => sum + cents(entry.amount), 0),
-    step: <T>(run: () => Promise<T>): Promise<T> => run(),
+    step: <T>(run: () => Promise<T>, _name?: string): Promise<T> => run(),
   }
   const refund = (captureId: string, body: { amount: Money; custom_id: string }, status = server.refundStatus) => {
     const { payments } = server.unit(captureId.replace(/^CAP/, ''))
@@ -115,7 +117,7 @@ function fakePaypal(prefix: string) {
       throw new TypeError('fetch failed')
     }
     return response
-  })
+  }, `${init?.method ?? 'GET'} ${new URL(String(input)).pathname}`)
   return { server, paypal: new PaypalProvider({ clientId: 'id', clientSecret: 'secret', webhookId: 'WH1', fetch: fetcher as typeof fetch }) }
 }
 
@@ -158,9 +160,9 @@ describe('a checkout paid with PayPal', () => {
     const ports = fakeFulfillmentPorts({ db: db as unknown as TransactionalDatabase<FulfillmentDbSchema> })
     const reports: string[] = []
     /** The same shop, on another database handle: another server process. */
-    const on = (database: Db) => paypalCheckout({
+    const on = (database: Db, over: Partial<Pick<PaypalCheckoutSetup, 'deliver' | 'report'>> = {}) => paypalCheckout({
       db: database, payments: paypal, deliver: (paid) => fulfillOrder(ports, paid, { automatic: true }),
-      returnUrl: 'https://shop.example/paypal/return?lang=en', cancelUrl: 'https://shop.example/cart', report: (message) => { reports.push(message) },
+      returnUrl: 'https://shop.example/paypal/return?lang=en', cancelUrl: 'https://shop.example/cart', report: (message) => { reports.push(message) }, ...over,
     })
     const shop = on(db)
     let events = 0
@@ -333,6 +335,69 @@ describe('a checkout paid with PayPal', () => {
     expect(shop.server.calls.filter((call) => call.endsWith('/capture'))).toHaveLength(4)
   })
 
+  it('goes on with the other orders when a delivery hangs and its run never ends', async () => {
+    const shop = open()
+    const made = [await shop.checkout(), await shop.checkout(), await shop.checkout()]
+    for (const [index, { orderId, paymentId }] of made.entries()) {
+      shop.server.approve(paymentId)
+      await wait(orderId, `${20 - index} minutes`)
+    }
+    let hangs = () => {}
+    const hanging = new Promise<void>((resolve) => { hangs = resolve })
+    void shop.on(db, { deliver: () => { hangs(); return new Promise(() => {}) } }).finishOpen()
+    await hanging
+    expect(await Promise.all(made.map(({ orderId }) => status(orderId)))).toEqual(['paid', 'charging', 'charging'])
+    expect(await shop.finishOpen()).toBe(2)
+    expect(await Promise.all(made.map(({ orderId }) => status(orderId)))).toEqual(['paid', 'paid', 'paid'])
+    await wait(made[0]!.orderId, '5 minutes')
+    expect([await shop.finishOpen(), await countGrantsForOrder(db, made[0]!.orderId)]).toEqual([1, 1])
+  })
+
+  it('gets to the paid orders when unpaid ones come first and each run is cut off after a few steps', async () => {
+    const shop = open()
+    const made = []
+    for (let index = 0; index < 8; index += 1) {
+      made.push(await shop.checkout())
+      await wait(made[index]!.orderId, `${40 - index} minutes`)
+    }
+    const approved = made.slice(-2)
+    for (const { paymentId } of approved) shop.server.approve(paymentId)
+    const states = () => Promise.all(approved.map(({ orderId }) => status(orderId)))
+    let runs = 0
+    for (; runs < 12 && (await states()).includes('charging'); runs += 1) {
+      const { database, end } = processThatStops(shop.server, { at: 60 })
+      await shop.on(database).finishOpen().catch(() => {})
+      end()
+      for (const { orderId } of made) await wait(orderId, '5 minutes')
+    }
+    expect([await states(), runs > 1]).toEqual([['paid', 'paid'], true])
+    expect(await shop.finishOpen()).toBeGreaterThan(5)
+    expect(await Promise.all(approved.map(({ orderId }) => countGrantsForOrder(db, orderId)))).toEqual([1, 1])
+  })
+
+  it.each([
+    ['throws', () => { throw new Error('mail is down') }],
+    ['fails later', async () => { throw new Error('mail is down') }],
+  ])('goes on when your report %s, and says it on the console', async (_name, report: () => void | Promise<void>) => {
+    const shop = open()
+    const said = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const broken = shop.on(db, { report })
+    const [first, second] = [await shop.checkout(), await shop.checkout()]
+    for (const { orderId, paymentId } of [first, second]) {
+      shop.server.approve(paymentId)
+      await wait(orderId, '10 minutes')
+    }
+    shop.server.onRead = (id) => id === first.paymentId ? new Response('', { status: 503 }) : undefined
+    expect(await broken.finish(first.orderId)).toEqual({ status: 'charging' })
+    expect(said).toHaveBeenCalledWith(expect.stringContaining(`Order ${first.orderId} could not be checked`), expect.objectContaining({ message: 'mail is down' }))
+    expect(await broken.finishOpen()).toBe(2)
+    expect([await status(second.orderId), (await row(first.orderId)).note]).toEqual(['paid', expect.stringContaining('could not be checked')])
+
+    await broken.finish(second.orderId)
+    shop.server.refundByHand(second.paymentId, '1.90')
+    expect(await broken.refund(staff, second.orderId, await all(second.orderId, 190n), 'one')).toEqual({ kind: 'refunded' })
+  })
+
   it('is paid in another way after a declined card', async () => {
     const shop = open()
     const { orderId, paymentId } = await shop.checkout()
@@ -468,6 +533,37 @@ describe('a checkout paid with PayPal', () => {
     expect(shop.server.sentInAll(paymentId)).toBe(190)
   })
 
+  it('saves who asked for a refund first, and refuses a user or a refund without an ID', async () => {
+    const shop = open()
+    const { orderId, paymentId } = await paid(shop)
+    const part = await all(orderId, 190n)
+    const calls = shop.server.calls.length
+    for (const userId of ['', '  ', undefined as unknown as string]) {
+      await expect(shop.refund({ ...staff, userId }, orderId, part, 'one')).rejects.toMatchObject({ code: 'ORDER_VALIDATION', field: 'userId' })
+    }
+    for (const id of ['', '  ', undefined as unknown as string]) {
+      await expect(shop.refund(staff, orderId, part, id)).rejects.toMatchObject({ code: 'ORDER_VALIDATION', field: 'operationId' })
+    }
+    expect([shop.server.calls.length, (await row(orderId)).refundedBy]).toEqual([calls, {}])
+
+    await shop.refund(staff, orderId, part, 'one')
+    await shop.refund({ ...staff, userId: 'staff-2' }, orderId, part, 'one')
+    await shop.refund({ ...staff, userId: 'staff-2' }, orderId, part, 'two')
+    expect([(await row(orderId)).refundedBy, shop.server.sentInAll(paymentId)]).toEqual([{ one: 'staff-1', two: 'staff-2' }, 380])
+    await expect(shop.refund(staff, orderId, await all(orderId, 1190n), 'three')).rejects.toMatchObject({ code: 'REFUND_EXCEEDS_PAID' })
+    await shop.refund({ ...staff, userId: 'staff-2' }, orderId, part, 'three')
+    expect((await row(orderId)).refundedBy).toMatchObject({ three: 'staff-2' })
+  })
+
+  it('knows an order ID in capital letters', async () => {
+    const shop = open()
+    const { orderId, paymentId } = await shop.checkout()
+    shop.server.approve(paymentId)
+    expect(await shop.finish(orderId.toUpperCase())).toEqual({ status: 'paid' })
+    expect(await shop.refund(staff, orderId.toUpperCase(), await all(orderId, 190n), 'one')).toEqual({ kind: 'refunded' })
+    expect([await booked(orderId), (await row(orderId)).note, shop.reports]).toEqual([[1190n, -190n], null, []])
+  })
+
   it('leaves orders of another provider in the same table alone', async () => {
     const shop = open()
     const { orderId, paymentId } = await shop.checkout()
@@ -551,6 +647,35 @@ describe('a checkout paid with PayPal', () => {
       expect(shop.reports).toEqual([expect.stringContaining('are not delivered by themselves')])
     })
 
+    it('leaves the decision to a user with orders.manage, who closes it with markDelivered', async () => {
+      const shop = open()
+      const { orderId, paymentId } = await shop.checkout()
+      await expect(shop.markDelivered(staff, orderId)).rejects.toMatchObject({ code: 'ORDER_NOT_FOUND' })
+      shop.server.approve(paymentId)
+      shop.server.capture(shop.server.orders.get(paymentId)!)
+      shop.server.refundByHand(paymentId, '1.90')
+      await shop.finish(orderId)
+      expect((await row(orderId)).note).toContain('then call markDelivered')
+      await expect(shop.markDelivered({ userId: BUYER_ID, capabilities: [] }, orderId)).rejects.toMatchObject({ code: 'ORDER_NOT_FOUND' })
+      await shop.markDelivered(staff, orderId)
+      await shop.markDelivered(staff, orderId)
+      expect(await row(orderId)).toMatchObject({ delivered: true, done: true, note: expect.stringContaining('1.90 USD') })
+      expect((await row(orderId)).note).not.toContain('delivered')
+      await wait(orderId, '2 hours')
+      expect([await shop.finishOpen(), await shop.finish(orderId), await countGrantsForOrder(db, orderId)]).toEqual([0, { status: 'partially_refunded' }, 0])
+    })
+
+    it('is booked at once when PayPal no longer knows the order, only the payment', async () => {
+      const shop = open()
+      const { orderId, paymentId } = await paid(shop)
+      shop.server.onRead = () => refusal('INVALID_RESOURCE_ID', 404)
+      expect(await shop.refund(staff, orderId, await all(orderId, 190n), 'one')).toEqual({ kind: 'refunded' })
+      expect([await status(orderId), await booked(orderId), await row(orderId)]).toEqual(['partially_refunded', [1190n, -190n], expect.objectContaining({ done: true, note: null })])
+      shop.server.refundByHand(paymentId, '1.00')
+      expect(await shop.event('PAYMENT.CAPTURE.REFUNDED', refundOf(shop, paymentId))).toBe(200)
+      expect([await booked(orderId), shop.server.sentInAll(paymentId)]).toEqual([[1190n, -190n, -100n], 290])
+    })
+
     it('ends an order that is paid, undelivered and refunded in full', async () => {
       const shop = open()
       const { orderId, paymentId } = await shop.checkout()
@@ -612,12 +737,45 @@ describe('a checkout paid with PayPal', () => {
       expect(await shop.refund(staff, orderId, await all(orderId, 1190n), 'all')).toEqual({ kind: 'pending' })
       await wait(orderId, '2 days')
       await shop.finishOpen()
-      expect([await status(orderId), await booked(orderId)]).toEqual(['paid', [1190n]])
-      expect(shop.reports).toEqual([expect.stringContaining('is open for a day')])
+      expect([await status(orderId), await booked(orderId), shop.reports]).toEqual(['paid', [1190n], []])
       shop.server.unit(paymentId).payments!.refunds[0]!.status = 'COMPLETED'
       await wait(orderId, '2 hours')
       await shop.finishOpen()
       expect([await status(orderId), await booked(orderId), shop.server.sentInAll(paymentId)]).toEqual(['refunded', [1190n, -1190n], 1190])
+    })
+
+    it('is not sent again while PayPal holds it, also when PayPal forgot the request', async () => {
+      const shop = open()
+      const { orderId, paymentId } = await paid(shop)
+      const part = await all(orderId, 190n)
+      shop.server.refundStatus = 'PENDING'
+      expect(await shop.refund(staff, orderId, part, 'one')).toEqual({ kind: 'pending' })
+      shop.server.forgetRequests()
+      await wait(orderId, '10 minutes')
+      await shop.finishOpen()
+      expect(await shop.refund(staff, orderId, part, 'one')).toEqual({ kind: 'pending' })
+      expect(shop.server.sentInAll(paymentId)).toBe(190)
+      shop.server.unit(paymentId).payments!.refunds[0]!.status = 'COMPLETED'
+      expect(await shop.refund(staff, orderId, part, 'one')).toEqual({ kind: 'refunded' })
+      expect([await booked(orderId), shop.server.sentInAll(paymentId), shop.reports]).toEqual([[1190n, -190n], 190, []])
+    })
+
+    it('is not sent any more after a day, and ends with what a person saw at PayPal', async () => {
+      const shop = open()
+      const { orderId, paymentId } = await paid(shop)
+      const part = await all(orderId, 190n)
+      shop.server.refuseRefund = () => new Response('', { status: 503 })
+      await expect(shop.refund(staff, orderId, part, 'one')).rejects.toMatchObject({ code: 'REFUND_OPEN' })
+      shop.server.refuseRefund = () => undefined
+      await wait(orderId, '25 hours')
+      await shop.finishOpen()
+      const intentId = (await db.select().from(refundIntent).where(eq(refundIntent.orderId, orderId)))[0]!.id
+      expect(shop.reports).toEqual([expect.stringContaining(`Refund ${intentId} of order ${orderId} is open for a day`)])
+      expect([await shop.refund(staff, orderId, part, 'one'), shop.server.sentInAll(paymentId)]).toEqual([{ kind: 'pending' }, 0])
+
+      expect(await resolvePendingRefund(db, { intentId, outcome: { status: 'not_sent' } })).toBe('resolved')
+      expect(await shop.refund(staff, orderId, part, 'two')).toEqual({ kind: 'refunded' })
+      expect([await booked(orderId), shop.server.sentInAll(paymentId), (await row(orderId)).note]).toEqual([[1190n, -190n], 190, null])
     })
 
     it('is over when PayPal could not make it, and can be asked for again', async () => {
@@ -714,19 +872,29 @@ describe('a checkout paid with PayPal', () => {
     })
   })
 
-  /** A server process with its own connections. Before step `at` it stops: nothing gets through any more, and PostgreSQL ends its connections. */
-  function processThatStops(server: Shop['server'], at: number) {
+  /** Before step `at`, or after it: then the step was done, by PostgreSQL or by PayPal, and only its answer gets lost. */
+  type Stop = { at: number; after?: boolean }
+  const nowhere: Stop = { at: Infinity }
+
+  /** A server process with its own connections. Once it stops, nothing gets through any more, and PostgreSQL ends its connections. */
+  function processThatStops(server: Shop['server'], { at, after = false }: Stop) {
     const name = `stops-${crypto.randomUUID()}`
     const own = new pg.Pool({ ...pool.options, max: 5, application_name: name })
-    const state = { steps: 0, stopped: false }
-    const step = async <T>(run: () => Promise<T>): Promise<T> => {
+    const state = { steps: 0, stopped: false, names: [''] }
+    const stop = async () => {
+      state.stopped = true
+      await pool.query('SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name = $1', [name])
+    }
+    const step = async <T>(run: () => Promise<T>, called = ''): Promise<T> => {
       state.steps += 1
-      if (state.steps === at) {
-        state.stopped = true
-        await pool.query('SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name = $1', [name])
-      }
+      state.names[state.steps] = called
+      const here = state.steps === at
+      if (here && !after) await stop()
       if (state.stopped) throw new Error('the server stopped')
-      return run()
+      const result = await run()
+      if (here) await stop()
+      if (state.stopped) throw new Error('the server stopped')
+      return result
     }
     own.on('error', () => {})
     own.on('connect', (client) => {
@@ -746,26 +914,35 @@ describe('a checkout paid with PayPal', () => {
     return { state, database, end: () => { server.step = (run) => run(); own.end().catch(() => {}) } }
   }
 
-  /** Stops one call before its step `at`, lets the timer run on another process, and compares the money. */
-  async function stopped(kind: 'refund' | 'refund after one by hand' | 'event of one by hand', at: number): Promise<number> {
+  const kinds = ['refund', 'refund after one by hand', 'event of one by hand'] as const
+
+  /** Stops one call, and the timer after it too if `second` is given. Then the timer runs undisturbed, and the money is compared. */
+  async function stopped(kind: typeof kinds[number], first: Stop, second?: Stop) {
     const shop = open()
     const { orderId, paymentId } = await paid(shop)
     const byHand = kind !== 'refund'
     const wanted = kind === 'refund' ? 190n : 1000n
     const part = await all(orderId, wanted)
     if (byHand) shop.server.refundByHand(paymentId, '1.90')
-    const { state, database, end } = processThatStops(shop.server, at)
-    const process = shop.on(database)
-    const result = kind === 'event of one by hand' ? process.finish(orderId) : process.refund(staff, orderId, part, 'one')
-    await result.catch(() => {})
-    end()
+    const called = processThatStops(shop.server, first)
+    const process = shop.on(called.database)
+    await (kind === 'event of one by hand' ? process.finish(orderId) : process.refund(staff, orderId, part, 'one')).catch(() => {})
+    called.end()
 
     const asked = await db.select().from(refundIntent).where(eq(refundIntent.operationId, 'checkout-refund:one')).then((found) => found.some((intent) => intent.orderId === orderId))
+    let timerSteps = 0
+    if (second) {
+      await wait(orderId, '10 minutes')
+      const timer = processThatStops(shop.server, second)
+      await shop.on(timer.database).finishOpen().catch(() => {})
+      timer.end()
+      timerSteps = timer.state.steps
+    }
     for (let run = 0; run < 2; run += 1) {
       await wait(orderId, '10 minutes')
       await shop.finishOpen()
     }
-    const where = `${kind}, stopped before step ${at}`
+    const where = `${kind}, stopped at ${JSON.stringify([first, second])}`
     expect([where, shop.server.sentByShop(paymentId)]).toEqual([where, asked ? Number(wanted) : 0])
 
     // Then the same is asked for again.
@@ -777,19 +954,38 @@ describe('a checkout paid with PayPal', () => {
     await wait(orderId, '10 minutes')
     await shop.finishOpen()
     expect([where, await status(orderId), (await row(orderId)).done]).toEqual([where, shop.server.sentInAll(paymentId) === 1190 ? 'refunded' : 'partially_refunded', true])
-    return state.steps
+    return { steps: called.state.steps, timerSteps, sending: called.state.names.findIndex((name) => name.startsWith('POST') && name.endsWith('/refund')) }
   }
 
-  it.each(['refund', 'refund after one by hand', 'event of one by hand'] as const)('sends what was asked for and no more, wherever the server stops: %s', async (kind) => {
-    const steps = await stopped(kind, Infinity)
+  it.each(kinds)('sends what was asked for and no more, wherever the server stops or an answer gets lost: %s', async (kind) => {
+    const { steps } = await stopped(kind, nowhere)
     expect(steps).toBeGreaterThan(15)
-    for (let at = 1; at <= steps; at += 1) await stopped(kind, at)
-  }, 240_000)
+    for (let at = 1; at <= steps; at += 1) {
+      await stopped(kind, { at })
+      await stopped(kind, { at, after: true })
+    }
+    console.log(`${kind}: ${steps * 2} single stops`)
+  }, 480_000)
+
+  it.each(kinds)('sends no more when the timer stops as well: %s', async (kind) => {
+    const { steps, sending } = await stopped(kind, nowhere)
+    // The worst case: PayPal sent the money, its answer got lost, and then the timer stops at any step.
+    const worst = { at: sending > 0 ? sending : Math.ceil(steps / 2), after: true }
+    const { timerSteps } = await stopped(kind, worst, nowhere)
+    expect(timerSteps).toBeGreaterThan(10)
+    for (let at = 1; at <= timerSteps; at += 1) {
+      await stopped(kind, worst, { at })
+      await stopped(kind, worst, { at, after: true })
+    }
+    // Any two stops: each step of the call once, together with another step of the timer.
+    for (let at = 1; at <= steps; at += 1) await stopped(kind, { at, after: at % 2 === 0 }, { at: 1 + (at * 7) % timerSteps, after: at % 3 === 0 })
+    console.log(`${kind}: ${timerSteps * 2 + steps} double stops`)
+  }, 480_000)
 
   it('sends one refund when two servers are asked for it and the timer runs', async () => {
     const shop = open()
     const { orderId, paymentId } = await paid(shop)
-    const [first, second] = [processThatStops(shop.server, Infinity), processThatStops(shop.server, Infinity)]
+    const [first, second] = [processThatStops(shop.server, nowhere), processThatStops(shop.server, nowhere)]
     const part = await all(orderId, 190n)
     await wait(orderId, '10 minutes')
     await Promise.all([shop.on(first.database).refund(staff, orderId, part, 'one'), shop.on(second.database).refund(staff, orderId, part, 'one'), shop.finishOpen(), shop.finish(orderId)])

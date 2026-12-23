@@ -20,9 +20,6 @@
       "peer": [
         "drizzle-orm"
       ],
-      "optional_peers": [
-        "drizzle-orm"
-      ],
       "subpaths": [
         {
           "name": "."
@@ -121,9 +118,6 @@
       "peer": [
         "drizzle-orm"
       ],
-      "optional_peers": [
-        "drizzle-orm"
-      ],
       "subpaths": [
         {
           "name": "."
@@ -131,11 +125,10 @@
       ]
     },
     "@openprim/auth": {
-      "version": "0.3.1",
+      "version": "0.3.2",
       "directory": "packages/auth",
       "description": "Authentication: sign-in, sessions, API keys and OAuth. Use the built-in engine or plug in Better Auth.",
       "deps": [
-        "@openprim/db",
         "@openprim/mail",
         "@openprim/util"
       ],
@@ -203,10 +196,6 @@
       "directory": "packages/billing",
       "description": "Take payments with Stripe, PayPal or Morning, and refund them through Stripe or PayPal.",
       "deps": [
-        "@openprim/db",
-        "@openprim/jobs",
-        "@openprim/ledger",
-        "@openprim/tax",
         "@openprim/util"
       ],
       "peer": [
@@ -438,7 +427,7 @@
       ]
     },
     "@openprim/commerce-checkout": {
-      "version": "0.2.2",
+      "version": "0.2.3",
       "directory": "packages/commerce-checkout",
       "description": "Turns a cart into a paid order, and finds payments that got stuck.",
       "deps": [
@@ -486,7 +475,7 @@
       ]
     },
     "@openprim/commerce-checkout-react": {
-      "version": "0.1.6",
+      "version": "0.1.7",
       "directory": "packages/commerce-checkout-react",
       "description": "React hooks for starting and confirming checkout.",
       "deps": [
@@ -513,7 +502,7 @@
       ]
     },
     "@openprim/commerce-fulfillment": {
-      "version": "0.1.6",
+      "version": "0.2.0",
       "directory": "packages/commerce-fulfillment",
       "description": "Digital access, vouchers and shipping. Connect your own carrier.",
       "deps": [
@@ -549,7 +538,7 @@
       ]
     },
     "@openprim/commerce-inventory": {
-      "version": "0.1.5",
+      "version": "0.2.0",
       "directory": "packages/commerce-inventory",
       "description": "Inventory for your store: reserves stock during checkout so you don't sell the same item twice.",
       "deps": [
@@ -571,7 +560,7 @@
       ]
     },
     "@openprim/commerce-marketplace": {
-      "version": "0.1.6",
+      "version": "0.1.7",
       "directory": "packages/commerce-marketplace",
       "description": "Seller sign-up, listings, commission and payouts.",
       "deps": [
@@ -615,7 +604,7 @@
       ]
     },
     "@openprim/commerce-marketplace-react": {
-      "version": "0.1.4",
+      "version": "0.1.5",
       "directory": "packages/commerce-marketplace-react",
       "description": "React hooks for a seller dashboard: products, orders and earnings.",
       "deps": [
@@ -644,7 +633,7 @@
       ]
     },
     "@openprim/commerce-orders": {
-      "version": "0.2.2",
+      "version": "0.3.0",
       "directory": "packages/commerce-orders",
       "description": "Orders with statuses, payments, returns, and full or partial refunds.",
       "deps": [
@@ -674,7 +663,7 @@
       ]
     },
     "@openprim/commerce-orders-react": {
-      "version": "0.1.4",
+      "version": "0.2.0",
       "directory": "packages/commerce-orders-react",
       "description": "React hooks for order lists and order pages.",
       "deps": [
@@ -817,7 +806,7 @@
       ]
     },
     "@openprim/db": {
-      "version": "0.3.2",
+      "version": "0.3.3",
       "directory": "packages/db",
       "description": "One typed database client for Postgres and Cloudflare D1, built on Drizzle.",
       "deps": [
@@ -945,7 +934,6 @@
       "directory": "packages/forms",
       "description": "Define a form, validate it, block spam and store the submissions.",
       "deps": [
-        "@openprim/db",
         "@openprim/util"
       ],
       "peer": [
@@ -992,9 +980,6 @@
         "@openprim/db"
       ],
       "peer": [
-        "drizzle-orm"
-      ],
-      "optional_peers": [
         "drizzle-orm"
       ],
       "subpaths": [
@@ -1142,9 +1127,6 @@
       "peer": [
         "drizzle-orm"
       ],
-      "optional_peers": [
-        "drizzle-orm"
-      ],
       "subpaths": [
         {
           "name": "."
@@ -1168,7 +1150,6 @@
       "directory": "packages/jobs",
       "description": "Background jobs with retries, on Postgres or Cloudflare Queues.",
       "deps": [
-        "@openprim/db",
         "@standard-schema/spec"
       ],
       "peer": [
@@ -1216,9 +1197,6 @@
       "peer": [
         "drizzle-orm"
       ],
-      "optional_peers": [
-        "drizzle-orm"
-      ],
       "subpaths": [
         {
           "name": "."
@@ -1238,7 +1216,7 @@
       ]
     },
     "@openprim/mail": {
-      "version": "0.2.4",
+      "version": "0.3.0",
       "directory": "packages/mail",
       "description": "Send transactional email through Resend, Amazon SES, Postmark, Brevo or SendGrid.",
       "deps": [
@@ -1285,7 +1263,7 @@
       ]
     },
     "@openprim/marketing": {
-      "version": "0.1.5",
+      "version": "0.1.6",
       "directory": "packages/marketing",
       "description": "Contact lists and campaigns that check consent and unsubscribes before anything is sent.",
       "deps": [
@@ -1357,8 +1335,7 @@
         "drizzle-orm"
       ],
       "optional_peers": [
-        "@cloudflare/workers-types",
-        "drizzle-orm"
+        "@cloudflare/workers-types"
       ],
       "subpaths": [
         {
@@ -1367,11 +1344,10 @@
       ]
     },
     "@openprim/notifications": {
-      "version": "0.2.4",
+      "version": "0.2.5",
       "directory": "packages/notifications",
       "description": "Reach people by email, web push or in-app inbox, whichever they've chosen.",
       "deps": [
-        "@openprim/db",
         "@openprim/mail",
         "@openprim/util"
       ],
@@ -1506,9 +1482,7 @@
       "version": "0.1.4",
       "directory": "packages/record-store",
       "description": "Append-only records you can page through, in memory, Postgres or D1.",
-      "deps": [
-        "@openprim/db"
-      ],
+      "deps": [],
       "peer": [
         "@cloudflare/workers-types",
         "drizzle-orm"
@@ -1601,9 +1575,7 @@
       "version": "0.1.7",
       "directory": "packages/tenancy",
       "description": "Teams, members, roles and permissions for multi-tenant apps.",
-      "deps": [
-        "@openprim/db"
-      ],
+      "deps": [],
       "peer": [
         "drizzle-orm"
       ],
@@ -1899,9 +1871,7 @@
       "version": "0.1.6",
       "directory": "packages/uploads",
       "description": "File uploads: checks what a file really is, then stores it in Cloudflare R2 or Postgres.",
-      "deps": [
-        "@openprim/db"
-      ],
+      "deps": [],
       "peer": [
         "@cloudflare/workers-types",
         "aws4fetch",

@@ -7,6 +7,17 @@ at `/cf-queues`, `/do-runner`, `/outbox` and `/db-poll`. Domain handlers own ide
 provider interactions; this package does not turn a retried external call into exactly-once
 delivery or authenticate HTTP requests.
 
+The root, `/cf-queues`, `/do-runner` and `/wake` work without a database. The other entries keep jobs in
+PostgreSQL through Drizzle, so your project needs `drizzle-orm` too. `/db-poll/leases` and `/retry` also take a client of
+`@openprim/db`, because they need its transactions:
+
+| Import | Install |
+| --- | --- |
+| `@openprim/jobs/db-poll` | `npm install drizzle-orm` |
+| `@openprim/jobs/outbox` | `npm install drizzle-orm` |
+| `@openprim/jobs/db-poll/leases` | `npm install drizzle-orm @openprim/db` |
+| `@openprim/jobs/retry` | `npm install drizzle-orm @openprim/db` |
+
 ## Scheduled retries and transactional delivery
 
 `@openprim/jobs/retry` stores each delivery as a native job. Use `insertRetryJob` in the

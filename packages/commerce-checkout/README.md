@@ -47,14 +47,29 @@ stops halfway leaves nothing behind: the next call goes on from there.
 **Set it up.** Run `pushPaymentsSchema(db)` after the installers of your orders, this checkout and the ledger
 (`pushAccountsSchema` from `@openprim/ledger/accounts`). It makes one table, `checkout_payment`. At PayPal, subscribe your webhook to
 `CHECKOUT.ORDER.APPROVED`, `CHECKOUT.PAYMENT-APPROVAL.REVERSED`, `PAYMENT.CAPTURE.COMPLETED`, `PAYMENT.CAPTURE.DENIED`,
-`PAYMENT.CAPTURE.REFUNDED` and `PAYMENT.CAPTURE.REVERSED`.
+`PAYMENT.CAPTURE.REFUNDED` and `PAYMENT.CAPTURE.REVERSED`. Events about subscriptions need a webhook of their own at PayPal, with its own
+address and `webhookId`: this one answers them with 200 and does nothing.
 
 **Refunds.** `user` needs `orders.manage` in `capabilities`. Anyone else is told that the order doesn't exist. The money, the order and
 the ledger change together. After a `RefundOpenError` the refund is saved and the timer finishes it, so don't send the money by hand
 as well. If PayPal refuses it in the end, `report` tells you. Every other error means that nothing was sent; ask again with a new ID.
+`checkout_payment.refunded_by` has the user who asked for each refund.
+
+PayPal can hold a refund for some days. Until then `refund` says `pending`, and the timer books it when PayPal is done.
+
+When PayPal doesn't have a refund after a day, it isn't sent again. `refund` keeps saying `pending`, and `report` gives you its ID.
+Look at the payment at PayPal. If the refund is on its way there, wait. Otherwise save what you see:
+
+```ts
+import { resolvePendingRefund } from '@openprim/commerce-orders/returns'
+
+await resolvePendingRefund(db, { intentId, outcome: { status: 'refunded', providerRef: paypalRefundId } })
+await resolvePendingRefund(db, { intentId, outcome: { status: 'not_sent' } }) // then refund again with a new ID
+```
 
 **Refunds you make at PayPal's own site** are read from PayPal and booked, for the whole order. The next `refund` counts them, so
-nobody gets more than they paid. If one comes before the delivery, you decide what the buyer still gets.
+nobody gets more than they paid. If one comes before the delivery, you decide what the buyer still gets. Deliver that yourself, then
+call `checkout.markDelivered(user, orderId)`. After that, nothing of the order is delivered by itself.
 
 **What needs a person** goes to `report`, which is `console.error` unless you pass your own, and stays in `checkout_payment.note`:
 

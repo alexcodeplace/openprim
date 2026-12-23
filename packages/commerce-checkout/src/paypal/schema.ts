@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm'
-import { boolean, index, pgTable, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core'
+import { boolean, index, jsonb, pgTable, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core'
 import type { Querier } from '@openprim/db'
 import { ledgerSchema } from '@openprim/ledger'
 import { CheckoutMigrateError } from '../migrate.js'
@@ -16,6 +16,8 @@ export const checkoutPayment = pgTable('checkout_payment', {
   delivered: boolean('delivered').notNull().default(false),
   /** The provider took the money back, for example after a dispute. */
   reversed: boolean('reversed').notNull().default(false),
+  /** Who asked for each refund: the user's ID under the ID of the refund. */
+  refundedBy: jsonb('refunded_by').$type<Record<string, string>>().notNull().default({}),
   /** Nothing is left to do, so the timer leaves the order alone. */
   done: boolean('done').notNull().default(false),
   /** What a person should know about the order. */
@@ -44,6 +46,7 @@ export async function pushPaymentsSchema<S extends typeof paymentsSchema>(db: Qu
       capture_id text,
       delivered boolean NOT NULL DEFAULT false,
       reversed boolean NOT NULL DEFAULT false,
+      refunded_by jsonb NOT NULL DEFAULT '{}',
       done boolean NOT NULL DEFAULT false,
       note text,
       created_at timestamptz NOT NULL DEFAULT now(),
