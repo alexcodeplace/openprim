@@ -1,4 +1,5 @@
-import type { JobEnvelope, JobRegistry, DispatchOpts } from './index.js'
+import type { JobEnvelope, JobRegistry, ManyJobsOpts } from './index.js'
+import { optsById } from './job-key.js'
 import type { QueueBatch } from './index.js'
 
 /** CF `Queue` binding — structural subset used by this adapter. */
@@ -19,17 +20,24 @@ export function resolveQueue(bindings: QueueBindings, name: string): QueueBindin
   return queue
 }
 
+/**
+ * Runs every message of the batch and acknowledges it, or asks the queue to send it again when its handler throws. The key of
+ * `idempotency` gets the job and the ID of the message.
+ */
 export async function consume<E>(
   registry: JobRegistry<E>,
   batch: QueueBatch<JobEnvelope>,
   env: E,
-  opts?: DispatchOpts<E>,
+  opts?: ManyJobsOpts<E, string>,
 ): Promise<void> {
+  const optsFor = optsById(opts, 'consume')
   for (const msg of batch.messages) {
     try {
-      await registry.dispatch(env, msg.body, opts)
+      await registry.dispatch(env, msg.body, optsFor(msg.id))
       msg.ack()
-    } catch {
+    } catch (err) {
+      // Not the message of the error, which can quote the payload. The queue may have sent anything, so the body can be empty.
+      console.error(`a job of type ${msg.body?.type} (${msg.id}) failed and goes back to the queue: ${err instanceof Error ? err.name : typeof err}`)
       msg.retry()
     }
   }
