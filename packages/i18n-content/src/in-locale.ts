@@ -58,7 +58,8 @@ export async function listInLocale<Field extends string>(
   }
 
   const rows = await on(db)
-    .select({ entityId: translationValue.entityId, field: translationValue.fieldKey, value: translationValue.value, status: translationValue.status })
+    .select({ entityId: translationValue.entityId, field: translationValue.fieldKey, value: translationValue.value, status: translationValue.status,
+      sourceHash: translationValue.sourceHash, manualOverride: translationValue.manualOverride })
     .from(translationValue)
     .where(and(
       eq(translationValue.entityType, entityType),
@@ -68,17 +69,23 @@ export async function listInLocale<Field extends string>(
     ))
   const stored = new Map(rows.map((row) => [`${row.field} ${row.entityId}`, row]))
 
-  return new Map([...originals].map(([id, texts]) => {
+  return new Map(await Promise.all([...originals].map(async ([id, texts]) => {
     const values: Record<string, string> = { ...texts }
     const original: Record<string, 'missing' | 'outdated'> = {}
     for (const field of Object.keys(texts)) {
       if (values[field] === '') continue // nothing to translate
       const row = stored.get(`${field} ${id}`)
-      if (row?.value && row.status === 'OK') values[field] = row.value
-      else original[field] = row?.value && row.status === 'STALE' ? 'outdated' : 'missing'
+      if (!row?.value || row.status === 'FAILED') original[field] = 'missing'
+      else if (row.status === 'STALE' || await isFromAnotherText(row, texts[field as Field])) original[field] = 'outdated'
+      else values[field] = row.value
     }
-    return [id, { values, original, translated: Object.keys(original).length === 0 } as InLocale<Field>]
-  }))
+    return [id, { values, original, translated: Object.keys(original).length === 0 } as InLocale<Field>] as const
+  })))
+}
+
+/** A translation can be finished after the original changed. What somebody wrote by hand counts for every text. */
+async function isFromAnotherText({ sourceHash, manualOverride }: { sourceHash: string; manualOverride: boolean }, text: string): Promise<boolean> {
+  return !manualOverride && sourceHash !== '' && sourceHash !== await hashSource(text)
 }
 
 async function defaultLanguage(db: I18nContentDb): Promise<string | undefined> {

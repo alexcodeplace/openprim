@@ -149,7 +149,7 @@ export async function markFailed(
     })
 }
 
-/** Deletes all translations of a record, for example because the record itself is deleted. */
+/** Deletes all translations of a record, for example because the record itself is deleted. It does not know who asks, so check that first. */
 export async function removeTranslations(q: I18nContentDb, { entityType, entityId }: { entityType: string; entityId: string }): Promise<void> {
   assertEntityType(entityType)
   assertEntityId(entityId)
