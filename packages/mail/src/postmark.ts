@@ -24,7 +24,7 @@ function toList(value: string | string[]): string {
 
 /** Postmark's metadata, which comes back in its webhooks. Its limits: https://postmarkapp.com/support/article/1125-custom-metadata-faq */
 function metadataFromTags(tags: Record<string, string> | undefined): Record<string, string> | undefined {
-  const entries = pairs(tags, 'tags')
+  const entries = pairs(tags)
   if (entries.length > 10 || entries.some(([name, value]) => name.length > 20 || value.length > 80)) {
     throw new MailValidationError('postmark takes at most 10 tags, with 20 characters in a name and 80 in a value', 'tags')
   }
@@ -56,7 +56,7 @@ export function makePostmarkAdapter<M extends MailMessage = PlainMailMessage>({
           TextBody: msg.text,
           ReplyTo: msg.replyTo,
           Headers: msg.headers
-            ? pairs(msg.headers, 'headers').map(([Name, Value]) => ({ Name, Value }))
+            ? pairs(msg.headers).map(([Name, Value]) => ({ Name, Value }))
             : undefined,
           ...(metadata && { Metadata: metadata }),
           ...files,

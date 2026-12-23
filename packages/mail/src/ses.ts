@@ -36,7 +36,7 @@ function toList(value: string | string[] | undefined): string[] | undefined {
 const OWN_HEADERS = /^(?:bcc|cc|content-disposition|content-type|date|from|message-id|mime-version|reply-to|return-path|subject|to)$/i
 
 function toHeaders(headers: Record<string, string> | undefined): { Name: string; Value: string }[] | undefined {
-  const list = pairs(headers, 'headers').map(([Name, Value]) => ({ Name, Value }))
+  const list = pairs(headers).map(([Name, Value]) => ({ Name, Value }))
   if (list.length > 15) throw new MailValidationError('ses takes at most 15 headers', 'headers')
   for (const { Name, Value } of list) {
     if (OWN_HEADERS.test(Name) || !/^[ -~]*$/.test(Value) || Name.length > 126 || Name.length + Value.length > 996) {
@@ -70,7 +70,7 @@ function toCommandInput(msg: MailMessage, files: Record<string, unknown> | undef
     ReplyToAddresses: msg.replyTo ? [msg.replyTo] : undefined,
     Content: { Simple: { ...body, ...files } },
     EmailTags: msg.tags
-      ? pairs(msg.tags, 'tags').map(([Name, Value]) => ({ Name, Value }))
+      ? pairs(msg.tags).map(([Name, Value]) => ({ Name, Value }))
       : undefined,
   }
 }

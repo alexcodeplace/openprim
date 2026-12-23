@@ -7,8 +7,8 @@ import { build } from 'esbuild'
 // second address in a name and headers or tags without a value.
 const SLACK = 24
 const PROVIDERS = {
-  resend: { adapter: 'makeResendAdapter', key: 'RESEND_API_KEY', bytes: 3249, retryKey: '\n    idempotencyKey: `receipt-${order}`,' },
-  sendgrid: { adapter: 'makeSendGridAdapter', key: 'SENDGRID_API_KEY', bytes: 1699, retryKey: '' },
+  resend: { adapter: 'makeResendAdapter', key: 'RESEND_API_KEY', bytes: 3305, retryKey: '\n    idempotencyKey: `receipt-${order}`,' },
+  sendgrid: { adapter: 'makeSendGridAdapter', key: 'SENDGRID_API_KEY', bytes: 1767, retryKey: '' },
 }
 /** What turns each capability on, and the names in its code that belong to other providers. */
 const CAPABILITIES = {

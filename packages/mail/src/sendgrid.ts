@@ -22,7 +22,7 @@ const SENDGRID_URL = 'https://api.sendgrid.com/v3/mail/send'
 
 function categoriesFromTags(tags: Record<string, string> | undefined): string[] | undefined {
   if (!tags) return undefined
-  const categories = pairs(tags, 'tags').map(([key, value]) => `${key}:${value}`)
+  const categories = pairs(tags).map(([key, value]) => `${key}:${value}`)
   if (categories.length > 10) throw new MailValidationError('sendgrid takes at most 10 tags', 'tags')
   return categories.length > 0 ? categories : undefined
 }
