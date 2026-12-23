@@ -67,6 +67,17 @@ describe('validateSubmission', () => {
     if (!r.ok) expect(r.error.some((e) => e.field === 'name' && e.code === 'max')).toBe(true)
   })
 
+  it.each([
+    ['email', 'a@b.co', 'someone@example.com'],
+    ['url', 'https://a.co', 'https://example.com/a/long/path'],
+    ['tel', '12345678', '+31 20 123 4567 890'],
+  ] as const)('enforces the length of %s fields', (type, good, long) => {
+    const limited: FormDef = { id: 'l', fields: [{ name: 'x', type, label: 'X', min: 6, max: 12 }] }
+    expect(validateSubmission(limited, { x: good })).toEqual({ ok: true, value: { x: good } })
+    expect(validateSubmission(limited, { x: long })).toMatchObject({ ok: false, error: [{ field: 'x', code: 'max' }] })
+    expect(validateSubmission(limited, { x: 'a@b.c' })).toMatchObject({ ok: false, error: [{ field: 'x', code: 'min' }] })
+  })
+
   it('rejects an out-of-set select option', () => {
     const r = validateSubmission(form, { email: 'a@b.co', plan: 'enterprise' })
     expect(r.ok).toBe(false)

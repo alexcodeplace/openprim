@@ -1,4 +1,5 @@
 import type { Querier } from '@openprim/db'
+import type { PortableQuerier } from '@openprim/db/sqlite/d1'
 import { auditLog } from './schema.js'
 import type { AuditSchema } from './schema.js'
 import type { AuditEvent, LogAuditResult } from './types.js'
@@ -15,11 +16,11 @@ import type { AuditEvent, LogAuditResult } from './types.js'
  * `auditLog` schema directly within your own tx (a throw there correctly rolls back).
  */
 export async function logAudit<S extends AuditSchema>(
-  db: Querier<S>,
+  db: PortableQuerier<S>,
   event: AuditEvent,
 ): Promise<LogAuditResult> {
   try {
-    const [row] = await db
+    const [row] = await (db as Querier<S>)
       .insert(auditLog)
       .values({
         actorId: event.actorId ?? null,

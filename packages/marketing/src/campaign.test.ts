@@ -241,6 +241,18 @@ describe('a campaign that stops halfway', () => {
     expect(result).toEqual({ sent: [a, b], unconfirmed: [c], refused: [], remaining: [d, e, f] })
   })
 
+  it('an email that could not be sent at all leaves its person with the remaining', async () => {
+    const input = { campaignId: 'spring', campaign, legal, recipients: people, trackingBaseUrl: 'https://example.com/t' }
+    for (const reason of [
+      Object.assign(new Error('resend request failed'), { name: 'MailProviderError', retryable: false, cause: { code: 'invalid_request' } }),
+      Object.assign(new Error('invalid API key'), { name: 'MailValidationError', field: 'apiKey' }),
+    ]) {
+      const from = (first: string) => executeCompliantSend(createMemoryComplianceStore(), input, async ({ email }) => { if (email === first) throw reason })
+      expect((await stopped(from(c))).result).toEqual({ sent: [a, b], unconfirmed: [], refused: [], remaining: [c, d, e, f] })
+      await expect(from(a)).rejects.toBe(reason)
+    }
+  })
+
   it('before the provider was asked, the person at whom it stopped is one of the remaining', async () => {
     const store = createMemoryComplianceStore()
     const isSuppressed = store.isSuppressed.bind(store)
@@ -279,7 +291,7 @@ describe('only some of the people', () => {
     const requests: string[] = []
     const fetchImpl = (async (url, init) => {
       requests.push(`${init!.method} ${new URL(String(url)).pathname}`)
-      return String(url).includes('/contacts') ? json({ contacts: people.map((email) => ({ email })) }) : json({ recipients: { lists: [1] } })
+      return String(url).includes('/contacts') ? json({ contacts: people.map((email, id) => ({ id, email })), count: people.length }) : json({ recipients: { lists: [1] } })
     }) as typeof fetch
     const complianceStore = createMemoryComplianceStore()
     const brevo = makeBrevoCampaigns({ apiKey: 'key', fetchImpl, senderEmail: 'news@example.com', complianceStore })
@@ -297,10 +309,11 @@ describe('only some of the people', () => {
     const fetchImpl = (async (url) => {
       const { pathname } = new URL(String(url))
       requests.push(pathname)
-      return pathname === broken ? json({ message: 'slow down' }, 429) : json({ recipients: { lists: [1] } })
+      if (pathname !== broken) return json({ recipients: { lists: [1] } })
+      return new Response(JSON.stringify({ message: 'slow down' }), { status: 429, headers: { 'x-sib-ratelimit-reset': '3600' } })
     }) as typeof fetch
     const brevo = makeBrevoCampaigns({ apiKey: 'key', fetchImpl, senderEmail: 'news@example.com', complianceStore: createMemoryComplianceStore() })
-    await expect(brevo.sendCampaign('7', { legal, trackingBaseUrl: 'https://example.com/t' })).rejects.toMatchObject({ name: 'MarketingProviderError', retryable: true, cause: { status: 429 } })
+    await expect(brevo.sendCampaign('7', { legal, trackingBaseUrl: 'https://example.com/t' })).rejects.toMatchObject({ name: 'MarketingProviderError', retryable: true, retryAfterMs: 3_600_000, cause: { status: 429 } })
     expect(requests.at(-1)).toBe(broken)
   })
 })

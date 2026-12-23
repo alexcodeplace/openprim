@@ -313,12 +313,15 @@ function hasHadKey(error: unknown): boolean {
 }
 
 /**
- * Whether this person may have the email although `sendOne` failed. Mail refuses a message before it sends it, and a provider
- * that answers with a status from 400 to 499 took nothing, unless it ran out of time (408). Anything else doesn't say.
+ * Whether this person may have the email although `sendOne` failed. Mail refuses a message before it sends it, a request with
+ * the code `invalid_request` never left, and a provider that answers with a status from 400 to 499 took nothing, unless it ran
+ * out of time (408). Anything else doesn't say. That goes for a refused connection too, since it can be the second try after
+ * one that arrived.
  */
 function mayHaveIt(error: unknown): boolean {
-  const { name, status } = (error ?? {}) as { name?: unknown; status?: unknown }
-  return name !== 'MailValidationError' && !(name === 'MailProviderError' && typeof status === 'number' && status >= 400 && status < 500 && status !== 408)
+  const { name, status, cause } = (error ?? {}) as { name?: unknown; status?: unknown; cause?: { code?: unknown } }
+  if (name === 'MailValidationError') return false
+  return !(name === 'MailProviderError' && (cause?.code === 'invalid_request' || (typeof status === 'number' && status >= 400 && status < 500 && status !== 408)))
 }
 
 /**

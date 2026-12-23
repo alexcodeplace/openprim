@@ -366,6 +366,63 @@ describe('stripe adapter', () => {
     })
   })
 
+  describe('a payment that failed', () => {
+    const intent = (type: string, over: Record<string, unknown> = {}) => ({
+      id: 'pi_1', metadata: { chargeKey: 'ord-1' },
+      last_payment_error: { code: 'payment_intent_payment_attempt_failed', decline_code: 'insufficient_funds', payment_method: { type } }, ...over,
+    })
+    /** `request` is the ID of the request that was refused, and null when Stripe noticed the failure by itself. */
+    const failure = (object: Record<string, unknown>, request: string | null = null) =>
+      ({ id: 'evt_1', type: 'payment_intent.payment_failed', request: { id: request, idempotency_key: null }, data: { object } }) as unknown as Stripe.Event
+    const now = (status: string) => {
+      const mock = makeMockStripe()
+      mock.paymentIntents.retrieve.mockResolvedValue({ id: 'pi_1', status })
+      return mock
+    }
+
+    it.each(['us_bank_account', 'sepa_debit', 'oxxo'])('was on its way when it is a %s that failed later', async (type) => {
+      const event = failure(intent(type))
+      await expect(classifyStripeEvent(event, now('requires_payment_method').client)).resolves.toEqual({
+        eventId: 'evt_1', kind: 'payment_failed', chargeKey: 'ord-1', providerRef: 'pi_1', onItsWay: true, reason: 'insufficient_funds', raw: event,
+      })
+    })
+
+    it.each([
+      ['a card is refused', 'card', 'req_1'],
+      ['a card fails after the check by its bank', 'card', null],
+      ['a bank debit is refused at once', 'sepa_debit', 'req_1'],
+      ['a payment method is not known here', 'a_future_method', null],
+    ])('can be tried again when %s', async (_name, type, request) => {
+      const { client, paymentIntents } = now('requires_payment_method')
+      await expect(classifyStripeEvent(failure(intent(type), request), client)).resolves.toMatchObject({ kind: 'payment_failed', onItsWay: false })
+      expect(paymentIntents.retrieve).not.toHaveBeenCalled()
+    })
+
+    it.each(['succeeded', 'processing', 'requires_action'])('is not the end when the payment is %s by now', async (status) => {
+      await expect(classifyStripeEvent(failure(intent('sepa_debit')), now(status).client)).resolves.toMatchObject({ kind: 'payment_failed', onItsWay: false })
+    })
+
+    it('has the code of the error as its reason when Stripe names no other', async () => {
+      const code = 'payment_intent_payment_attempt_expired'
+      const voucher = intent('oxxo', { last_payment_error: { code, payment_method: { type: 'oxxo' } } })
+      await expect(classifyStripeEvent(failure(voucher), now('requires_payment_method').client)).resolves.toMatchObject({ onItsWay: true, reason: code })
+      await expect(classifyStripeEvent(failure(intent('card', { last_payment_error: null })), now('requires_payment_method').client)).resolves.toMatchObject({ onItsWay: false, reason: 'payment_failed' })
+    })
+
+    it('is sent again when Stripe can not say how the payment is now', async () => {
+      const { client, paymentIntents } = makeMockStripe()
+      paymentIntents.retrieve.mockRejectedValue(new Error('no answer'))
+      await expect(classifyStripeEvent(failure(intent('sepa_debit')), client)).rejects.toThrow('no answer')
+    })
+
+    it.each([
+      ['has no charge key', { metadata: {} }],
+      ['is a hold', { capture_method: 'manual', metadata: { chargeKey: 'ord-1', openprim: 'hold' } }],
+    ])('is other when it %s', async (_name, over) => {
+      await expect(classifyStripeEvent(failure(intent('sepa_debit', over)), now('requires_payment_method').client)).resolves.toMatchObject({ kind: 'other' })
+    })
+  })
+
   it('converges sync refund result and refund.updated webhook on the re_ ledger key', async () => {
     const { client, paymentIntents, refunds } = makeMockStripe()
     const chargeKey = 'ord-converge'

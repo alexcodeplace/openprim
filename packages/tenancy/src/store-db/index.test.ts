@@ -1,7 +1,7 @@
 import { createPgliteClient } from '@openprim/db/pglite'
 import { eq, sql } from 'drizzle-orm'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { createTenancy, NotAMemberError, TenantNotFoundError } from '../index.js'
+import { createTenancy, LastOwnerError, NotAMemberError, TenantNotFoundError } from '../index.js'
 import { dbTenants, members, pushSchema, tenants, tenantSchema } from './index.js'
 
 const db = createPgliteClient({ schema: tenantSchema })
@@ -78,8 +78,9 @@ describe('a member', () => {
     const team = await acme()
     await teams.addMember({ tenantId: team.id, userId: 'bob', roleKey: 'owner', status: 'pending_approval' })
     expect(await teams.resolveCapabilities('bob', team.id)).toEqual([])
-    expect((await teams.freezeMember(team.id, 'ann')).status).toBe('frozen')
-    expect(await teams.resolveCapabilities('ann', team.id)).toEqual([])
+    await teams.addMember({ tenantId: team.id, userId: 'cat', roleKey: 'owner', status: 'active' })
+    expect((await teams.freezeMember(team.id, 'cat')).status).toBe('frozen')
+    expect(await teams.resolveCapabilities('cat', team.id)).toEqual([])
     await teams.removeMember(team.id, 'bob')
     expect(await store.getMembership(team.id, 'bob')).toBeNull()
     await expect(teams.setMemberRole(team.id, 'bob', 'owner')).rejects.toBeInstanceOf(NotAMemberError)
@@ -88,10 +89,33 @@ describe('a member', () => {
 
   it('is not added twice, so an invitation can not unfreeze somebody or take a role away', async () => {
     const team = await acme()
-    await teams.freezeMember(team.id, 'ann')
-    const again = teams.addMember({ tenantId: team.id, userId: 'ann', roleKey: 'viewer', status: 'active' })
-    await expect(again).rejects.toMatchObject({ name: 'AlreadyMemberError', userId: 'ann' })
-    expect(await store.getMembership(team.id, 'ann')).toMatchObject({ roleKey: 'owner', status: 'frozen' })
+    await teams.addMember({ tenantId: team.id, userId: 'bob', roleKey: 'owner', status: 'active' })
+    await teams.freezeMember(team.id, 'bob')
+    const again = teams.addMember({ tenantId: team.id, userId: 'bob', roleKey: 'viewer', status: 'active' })
+    await expect(again).rejects.toMatchObject({ name: 'AlreadyMemberError', userId: 'bob' })
+    expect(await store.getMembership(team.id, 'bob')).toMatchObject({ roleKey: 'owner', status: 'frozen' })
+  })
+
+  it('stays when they are the last active owner, whoever else was invited or frozen', async () => {
+    const team = await acme()
+    await teams.addMember({ tenantId: team.id, userId: 'bob', roleKey: 'owner', status: 'pending_approval' })
+    await teams.addMember({ tenantId: team.id, userId: 'cat', roleKey: 'viewer', status: 'active' })
+    for (const leave of [() => teams.removeMember(team.id, 'ann'), () => teams.freezeMember(team.id, 'ann'), () => teams.setMemberRole(team.id, 'ann', 'viewer')]) {
+      await expect(leave()).rejects.toBeInstanceOf(LastOwnerError)
+    }
+    expect((await teams.setMemberRole(team.id, 'ann', 'owner')).roleKey).toBe('owner')
+    expect(await store.getMembership(team.id, 'ann')).toMatchObject({ roleKey: 'owner', status: 'active' })
+    await teams.setMemberRole(team.id, 'cat', 'owner')
+    await teams.removeMember(team.id, 'ann')
+    expect(await store.getMembership(team.id, 'ann')).toBeNull()
+  })
+
+  it('stays when two owners leave at once: one of them', async () => {
+    const team = await acme()
+    await teams.addMember({ tenantId: team.id, userId: 'bob', roleKey: 'owner', status: 'active' })
+    const ends = await Promise.allSettled([teams.removeMember(team.id, 'ann'), teams.setMemberRole(team.id, 'bob', 'viewer')])
+    expect(ends.map((end) => end.status).sort()).toEqual(['fulfilled', 'rejected'])
+    expect((await teams.listMembers(team.id)).filter(({ roleKey }) => roleKey === 'owner')).toHaveLength(1)
   })
 
   it('needs a team that exists', async () => {

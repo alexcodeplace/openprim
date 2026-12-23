@@ -46,9 +46,9 @@
       "default": "./dist/paypal/holds.js"
     },
     "./holds/stripe": {
-      "types": "./dist/stripe-holds.d.ts",
-      "import": "./dist/stripe-holds.js",
-      "default": "./dist/stripe-holds.js"
+      "types": "./dist/holds/stripe.d.ts",
+      "import": "./dist/holds/stripe.js",
+      "default": "./dist/holds/stripe.js"
     },
     "./morning": {
       "types": "./dist/morning.d.ts",
@@ -59,6 +59,21 @@
       "types": "./dist/paypal/index.d.ts",
       "import": "./dist/paypal/index.js",
       "default": "./dist/paypal/index.js"
+    },
+    "./saved": {
+      "types": "./dist/saved.d.ts",
+      "import": "./dist/saved.js",
+      "default": "./dist/saved.js"
+    },
+    "./saved/paypal": {
+      "types": "./dist/paypal/saved.d.ts",
+      "import": "./dist/paypal/saved.js",
+      "default": "./dist/paypal/saved.js"
+    },
+    "./saved/stripe": {
+      "types": "./dist/stripe-saved.d.ts",
+      "import": "./dist/stripe-saved.js",
+      "default": "./dist/stripe-saved.js"
     },
     "./stripe": {
       "types": "./dist/stripe.d.ts",
@@ -95,10 +110,14 @@
     "@openprim/util": "workspace:^"
   },
   "peerDependencies": {
+    "@openprim/ledger": "workspace:^",
     "drizzle-orm": "catalog:",
     "stripe": "^22.1.1"
   },
   "peerDependenciesMeta": {
+    "@openprim/ledger": {
+      "optional": true
+    },
     "drizzle-orm": {
       "optional": true
     },

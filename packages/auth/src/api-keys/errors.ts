@@ -8,6 +8,7 @@ export class InvalidApiKeyOwnerError extends Error {
 }
 
 export class InvalidApiKeyScopesError extends Error {
+  get publicError() { return { code: 'INVALID_API_KEY_SCOPES', status: 422 } }
   override readonly name = 'InvalidApiKeyScopesError'
   readonly code = 'INVALID_API_KEY_SCOPES' as const
 
@@ -17,6 +18,7 @@ export class InvalidApiKeyScopesError extends Error {
 }
 
 export class ApiKeyOwnerMismatchError extends Error {
+  get publicError() { return { code: 'API_KEY_OWNER_MISMATCH', status: 403 } }
   override readonly name = 'ApiKeyOwnerMismatchError'
   readonly code = 'API_KEY_OWNER_MISMATCH' as const
 
@@ -29,6 +31,7 @@ export class ApiKeyOwnerMismatchError extends Error {
 }
 
 export class ApiKeyRevokedError extends Error {
+  get publicError() { return { code: 'API_KEY_REVOKED', status: 401 } }
   override readonly name = 'ApiKeyRevokedError'
   readonly code = 'API_KEY_REVOKED' as const
 
@@ -38,6 +41,7 @@ export class ApiKeyRevokedError extends Error {
 }
 
 export class ApiKeyExpiredError extends Error {
+  get publicError() { return { code: 'API_KEY_EXPIRED', status: 401 } }
   override readonly name = 'ApiKeyExpiredError'
   readonly code = 'API_KEY_EXPIRED' as const
 

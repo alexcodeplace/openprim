@@ -16,13 +16,15 @@ capability and does not change that established API.
 | `settle_timeout` | The same, and that you'll send an email. A bank debit can take days. `retry()` asks your server again. |
 | `paid` | Your server has the money. |
 | `unfulfillable` | You have the money, but can't deliver. Say that, and that you'll send it back. |
-| `failed` | Not paid. With a `clientSecret` the form still works, for example after a refused card. Without one, `submit` starts a new order. |
+| `failed` | Not paid, or nobody knows yet when the error has the code `payment_unknown`. With a `clientSecret` the form still works, for example after a refused card. Without one, `submit` starts a new order. |
 
 **While a payment is on its way, nobody can start a second one.** `submit` asks your server about the first order instead, also when
 the cart changed, and `reset` does nothing. That lasts until your server says that the order is paid, failed or cancelled, also after
-a reload. When the connection drops while the buyer pays, the checkout goes to `settling`, and the form asks Stripe how the payment
-stands. When you know that a payment failed and your server still waits for it, call `resetFailedPayment`. If you are wrong, the
-buyer can pay twice, so ask your payment provider first.
+a reload. The same holds as long as nobody knows if the buyer paid: the connection dropped, or they left the page while they paid.
+The form then asks Stripe before anything else.
+
+When you know that a payment failed and your server still waits for it, call `resetFailedPayment`. If you are wrong, the buyer can pay
+twice, so ask your payment provider first.
 
 The checkout remembers the order in `sessionStorage`, so a bank app that opens your shop in another browser starts without it.
 

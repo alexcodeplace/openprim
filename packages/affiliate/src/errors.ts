@@ -1,4 +1,5 @@
 export class InsufficientBalanceError extends Error {
+  get publicError() { return { code: 'INSUFFICIENT_BALANCE', status: 409 } }
   readonly code = 'INSUFFICIENT_BALANCE' as const
   readonly _affiliateError = 'InsufficientBalanceError' as const
 
@@ -24,6 +25,7 @@ export function isInsufficientBalanceError(e: unknown): e is InsufficientBalance
 }
 
 export class InvalidPayoutAmountError extends Error {
+  get publicError() { return { code: 'INVALID_PAYOUT_AMOUNT', status: 422 } }
   readonly code = 'INVALID_PAYOUT_AMOUNT' as const
   readonly _affiliateError = 'InvalidPayoutAmountError' as const
 

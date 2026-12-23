@@ -4,6 +4,7 @@ import type { VendorVariantInput } from './listings.js'
 import type { ProductPatch } from './types.js'
 
 export class VendorListingValidationError extends Error {
+  get publicError() { return { code: 'VENDOR_LISTING_VALIDATION', status: 422 } }
   override readonly name = 'VendorListingValidationError'
   readonly code = 'VENDOR_LISTING_VALIDATION' as const
   readonly httpStatus = 422 as const

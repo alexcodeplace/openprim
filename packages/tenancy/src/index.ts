@@ -116,6 +116,7 @@ export type RbacAdapter = {
 export class TenancyError extends Error {}
 
 export class TenantNotFoundError extends TenancyError {
+  get publicError() { return { code: 'TENANT_NOT_FOUND', status: 404 } }
   override readonly name = 'TenantNotFoundError'
   constructor(
     message: string,
@@ -126,6 +127,7 @@ export class TenantNotFoundError extends TenancyError {
 }
 
 export class NotAMemberError extends TenancyError {
+  get publicError() { return { code: 'NOT_A_MEMBER', status: 404 } }
   override readonly name = 'NotAMemberError'
   constructor(
     message: string,
@@ -138,7 +140,21 @@ export class NotAMemberError extends TenancyError {
 
 /** This user is in the team already. Change the role with `setMemberRole`. */
 export class AlreadyMemberError extends TenancyError {
+  get publicError() { return { code: 'ALREADY_MEMBER', status: 409 } }
   override readonly name = 'AlreadyMemberError'
+  constructor(
+    message: string,
+    readonly tenantId: string,
+    readonly userId: string,
+  ) {
+    super(message)
+  }
+}
+
+/** This user is the only active owner of the team. Make somebody else an owner first. */
+export class LastOwnerError extends TenancyError {
+  get publicError() { return { code: 'LAST_OWNER', status: 409 } }
+  override readonly name = 'LastOwnerError'
   constructor(
     message: string,
     readonly tenantId: string,
@@ -150,6 +166,7 @@ export class AlreadyMemberError extends TenancyError {
 
 /** Another team has this slug. */
 export class SlugTakenError extends TenancyError {
+  get publicError() { return { code: 'SLUG_TAKEN', status: 409 } }
   override readonly name = 'SlugTakenError'
   constructor(
     message: string,
@@ -160,6 +177,7 @@ export class SlugTakenError extends TenancyError {
 }
 
 export class MembershipFrozenError extends TenancyError {
+  get publicError() { return { code: 'MEMBERSHIP_FROZEN', status: 403 } }
   override readonly name = 'MembershipFrozenError'
   constructor(
     message: string,
@@ -191,6 +209,7 @@ export type TenancyDeps<S extends Record<string, unknown> = Record<string, never
   | { rbac: RbacAdapter; roles?: never }
 )
 
+/** These calls don't ask who makes them. Check the permissions of the signed-in user with `resolveCapabilities` before you change a team. */
 export type Tenancy<S extends Record<string, unknown> = Record<string, never>> = {
   scopeQuerier?(q: Querier<S>, tenantId: string): ScopedQuerier<S>
   resolveCapabilities(userId: string, tenantId: string): Promise<string[]>
