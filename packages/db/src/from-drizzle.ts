@@ -1,18 +1,6 @@
 import type { PgDatabase, PgTransaction } from 'drizzle-orm/pg-core'
 import type { PostgresTransaction, Schema, TransactionalDatabase } from './index.js'
-import { createFacade, isOwnHandle, withTransactionIdentity } from './transaction.js'
-
-/** The name that Drizzle gives its classes. Read by the symbol, so that this file needs no code of Drizzle. */
-const ENTITY_KIND = Symbol.for('drizzle:entityKind')
-
-function isDrizzleTransaction(handle: object): boolean {
-  let type: unknown = Object.getPrototypeOf(handle)?.constructor
-  while (typeof type === 'function') {
-    if (Reflect.get(type, ENTITY_KIND) === 'PgTransaction') return true
-    type = Object.getPrototypeOf(type)
-  }
-  return false
-}
+import { createFacade, isDrizzleTransaction, isOwnHandle, withTransactionIdentity } from './transaction.js'
 
 /** One handle per transaction, so that two calls in it are known to be in the same one. */
 const transactions = new WeakMap<object, object>()
