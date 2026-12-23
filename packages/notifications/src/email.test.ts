@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { MailProviderError } from '@openprim/mail'
+import { createMail, MailProviderError } from '@openprim/mail'
 import { createEmailChannel } from './email.js'
 import { HtmlTemplateContextError, notify, type RenderedMessage } from './index.js'
 
@@ -88,6 +88,26 @@ describe('createEmailChannel', () => {
     )).rejects.toThrow(HtmlTemplateContextError)
     expect(send).not.toHaveBeenCalled()
     expect(mark).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['a line break in the subject', { subject: 'Hello\nBcc: other@example.com' }, {}],
+    ['a second address in the name', {}, { to: 'other@example.com, Dana <user@example.com>' }],
+    ['no address', {}, { to: 'Dana' }],
+  ])('a message that can never be sent is not retried: %s', async (_, rendered, recipient) => {
+    const send = vi.fn(async () => ({ id: 'mail-1', provider: 'fake' }))
+    const result = await createEmailChannel(createMail({ send })).send(
+      { body: 'hi', ...rendered },
+      { to: 'user@example.com', from: 'noreply@example.com', ...recipient },
+    )
+    expect(result).toMatchObject({ ok: false, error: { retryable: false, code: 'MailValidationError' } })
+    expect(send).not.toHaveBeenCalled()
+  })
+
+  it('an error that says nothing about itself can be retried', async () => {
+    const send = async () => { throw new Error('socket closed') }
+    expect(await createEmailChannel({ send }).send({ body: 'hi' }, { to: 'user@example.com', from: 'noreply@example.com' }))
+      .toEqual({ ok: false, error: { message: 'socket closed', retryable: true } })
   })
 
   it('surfaces mail failure as channel Result (retryable)', async () => {

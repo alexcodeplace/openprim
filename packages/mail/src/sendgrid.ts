@@ -1,3 +1,4 @@
+import { refuseFiles } from './files.js'
 import {
   MailProviderError,
   type AttachmentSupport,
@@ -64,7 +65,7 @@ export function makeSendGridAdapter<M extends MailMessage = PlainMailMessage>({
         subject: msg.subject,
         content,
         ...(categoriesFromTags(msg.tags) ? { categories: categoriesFromTags(msg.tags) } : {}),
-        ...attachments?.(msg),
+        ...(attachments ?? refuseFiles)(msg, 'sendgrid'),
       }
 
       let response: Response

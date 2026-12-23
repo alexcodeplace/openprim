@@ -1,4 +1,4 @@
-import { MailProviderError, type MailMessage, type MailResult } from '@openprim/mail'
+import { MailProviderError, MailValidationError, type MailMessage, type MailResult } from '@openprim/mail'
 import type { ChannelAdapter, ChannelResult, NotifyEvent, RenderedMessage } from './index.js'
 
 export type EmailRecipient = {
@@ -51,12 +51,13 @@ export function createEmailChannel(
         const result = await mail.send(msg)
         return { ok: true, id: result.id }
       } catch (err) {
-        if (err instanceof MailProviderError) {
+        // A message that mail refuses is refused every time.
+        if (err instanceof MailProviderError || err instanceof MailValidationError) {
           return {
             ok: false,
             error: {
               message: err.message,
-              retryable: err.retryable,
+              retryable: err instanceof MailProviderError && err.retryable,
               code: err.name,
             },
           }
