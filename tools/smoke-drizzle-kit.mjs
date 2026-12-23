@@ -46,6 +46,14 @@ const CASES = [
     // Our installer leaves out items without a SKU. The unique constraint of the table does not count those either.
     alike: ['uq_stock_item_tenant_sku'],
   },
+  {
+    name: 'billing',
+    peers: ['drizzle-orm'],
+    schema: "export { chargeIntents, webhookEvents } from '@openprim/billing/store-db'",
+    tables: ['charge_intents', 'webhook_events'],
+    installer: 'pushSchema',
+    from: 'billing/store-db',
+  },
 ]
 
 const SCOPE = '@openprim/'
@@ -85,12 +93,12 @@ function install(name) {
 }
 
 /** The indexes in an empty database after our installer, and in another one after the migration of Drizzle Kit. */
-function compareIndexes(name, installer, alike = []) {
+function compareIndexes(name, installer, alike = [], from = name) {
   link('@electric-sql/pglite', packageDir(name))
   fs.writeFileSync(path.join(scratch, `${name}-indexes.mjs`), `
     import fs from 'node:fs'
     import { createPgliteClient } from '@openprim/db/pglite'
-    import { ${installer} } from '@openprim/${name}'
+    import { ${installer} } from '@openprim/${from}'
     const [ours, kits] = [createPgliteClient(), createPgliteClient()]
     await ${installer}(ours)
     for (const file of fs.readdirSync('./${name}').filter((file) => file.endsWith('.sql'))) await kits.$client.exec(fs.readFileSync('./${name}/' + file, 'utf8'))
@@ -104,7 +112,7 @@ function compareIndexes(name, installer, alike = []) {
 
 try {
   fs.writeFileSync(path.join(scratch, 'package.json'), JSON.stringify({ name: 'app', private: true, type: 'module' }))
-  for (const { name, peers = [], schema, tables, installer, alike } of CASES) {
+  for (const { name, peers = [], schema, tables, installer, alike, from } of CASES) {
     install(name)
     for (const peer of peers) link(peer, packageDir(name))
     fs.writeFileSync(path.join(scratch, `${name}.ts`), `${schema}\n`)
@@ -115,7 +123,7 @@ try {
     const sql = migrations.map((file) => fs.readFileSync(path.join(out, file), 'utf8')).join('\n')
     const made = [...sql.matchAll(/CREATE TABLE "([^"]+)"/g)].map((match) => match[1]).sort()
     assert.deepEqual(made, tables, `SMOKE DRIZZLE KIT FAIL: ${SCOPE}${name}\n${stdout}${stderr}`)
-    if (installer) compareIndexes(name, installer, alike)
+    if (installer) compareIndexes(name, installer, alike, from)
   }
   console.log(`SMOKE DRIZZLE KIT PASS: drizzle-kit generate made the tables of ${CASES.map(({ name }) => name).join(', ')} from their tarballs`)
 } finally {

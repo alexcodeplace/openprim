@@ -125,6 +125,8 @@ export interface PaymentProvider {
 // ── DedupStore — M5 atomic single-winner claim (host-implemented) ─────────────
 
 /**
+ * `dbWebhookEvents` from `@openprim/billing/store-db` is one for Postgres.
+ *
  * Host-implemented webhook event dedup. NOT a have-I-seen-it boolean — a
  * single-statement atomic single-winner claim over the provider event id.
  *
@@ -164,6 +166,8 @@ export interface DedupStore {
 // ── IntentStore — M1/M2 durable charge-intent claim (host-implemented) ────────
 
 /**
+ * `dbIntents` from `@openprim/billing/store-db` is one for Postgres.
+ *
  * Host-implemented durable charge-intent record that closes the sync
  * charge→ledger window (spec floor #6 rewrite). Without it `settleCharge` ran
  * `provider.charge()` then the ledger post — a crash in between left the card

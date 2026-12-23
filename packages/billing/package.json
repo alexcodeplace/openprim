@@ -59,6 +59,11 @@
       "types": "./dist/payouts.d.ts",
       "import": "./dist/payouts.js",
       "default": "./dist/payouts.js"
+    },
+    "./store-db": {
+      "types": "./dist/store-db/index.d.ts",
+      "import": "./dist/store-db/index.js",
+      "default": "./dist/store-db/index.js"
     }
   },
   "files": [
@@ -89,13 +94,17 @@
     "@electric-sql/pglite": "catalog:",
     "@openprim/db": "workspace:*",
     "@openprim/ledger": "workspace:*",
+    "@tooling/pg-template": "workspace:^",
     "@tooling/tsdown-config": "workspace:*",
     "@tooling/vitest-config": "workspace:^",
     "drizzle-orm": "catalog:",
+    "embedded-postgres": "18.4.0-beta.17",
+    "pg": "^8.23.0",
     "stripe": "^22.5.0",
     "tsdown": "catalog:",
     "typescript": "catalog:",
     "@types/node": "22.20.1",
+    "@types/pg": "^8.23.1",
     "vitest": "catalog:"
   }
 }

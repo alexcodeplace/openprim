@@ -8,6 +8,29 @@ More on the package page: [openprim.net/packages/billing](https://openprim.net/p
 `@openprim/ledger`, `@openprim/db` and `drizzle-orm` too, so install the ones you use. The type of the database you pass in
 comes from Drizzle: without `drizzle-orm`, TypeScript can't check it.
 
+## Remember charges and webhooks
+
+`settleCharge` needs a place to save each charge before the provider hears of it. So a crash neither loses a payment nor takes it
+twice. `ingestWebhook` needs a place to remember events, because providers send them more than once. Both can be your Postgres:
+
+```ts
+import { dbIntents, dbWebhookEvents, pushSchema } from '@openprim/billing/store-db'
+
+await pushSchema(db) // creates the two tables, once
+const intentStore = dbIntents(db)
+const dedupStore = dbWebhookEvents(db)
+```
+
+With Drizzle Kit, export `chargeIntents` and `webhookEvents` from your schema file instead of calling `pushSchema`.
+
+- Pass your database, not a transaction. What they save has to stay when something after it fails.
+- An event whose `dispatch` never finished can run again after five minutes. If yours can take longer, set more:
+  `dbWebhookEvents(db, { claimMs: 15 * 60_000 })`.
+- Every few minutes, call `reconcileCharge` for each charge in `intentStore.listUnsettledIntents(5 * 60_000)`.
+- A charge that the provider declines keeps its key and stays open. Use a new `chargeKey` when the buyer tries again.
+
+This path needs `npm install drizzle-orm`.
+
 ## PayPal
 
 A PayPal payment has two steps. The buyer approves it on PayPal's site, then you take the money with `captureOrder`.
@@ -26,7 +49,7 @@ const paypal = new PaypalProvider({
 
 Here's the whole flow with Drizzle, from the button to the paid order. Your `orders` table needs an `id`, a `total`
 (1250 is 12.50), a `currency` and a `status` that says `waiting` until the order is paid. `db` is your `@openprim/db`
-database, and `dedupStore` remembers the webhook events you've handled.
+database, and `dedupStore` is `dbWebhookEvents(db)` from above.
 
 ```ts
 import { and, eq, getTableColumns, inArray, isNotNull, sql, type SQL } from 'drizzle-orm'
