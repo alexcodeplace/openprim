@@ -305,6 +305,10 @@ async function readSharedUse(
 }
 
 export async function planContentImport(tx:ContentImportReadDb,authorization:ContentImportAuthorization,principal:ContentPrincipal,bundle:ContentExportBundle,input:{scope:ContentImportScope;conflictPolicy:ContentImportConflictPolicy}):Promise<ContentImportPlan>{
+  return (await derivePlan(tx,authorization,principal,bundle,input)).plan
+}
+/** The plan, and what it was made from. Both ways to start an import derive it again, because a plan can come from outside. */
+async function derivePlan(tx:ContentImportReadDb,authorization:ContentImportAuthorization,principal:ContentPrincipal,bundle:ContentExportBundle,input:{scope:ContentImportScope;conflictPolicy:ContentImportConflictPolicy}):Promise<{plan:ContentImportPlan;corpus:ContentDestinationCorpusSnapshot}>{
   const scope=stableScope(input.scope)
   if(input.conflictPolicy!=='reject'&&input.conflictPolicy!=='preserve'&&input.conflictPolicy!=='mappedReplacement')fail('validation','invalid conflict policy','conflictPolicy')
   const conservative=conservativeAuthority(scope)
@@ -402,14 +406,14 @@ export async function planContentImport(tx:ContentImportReadDb,authorization:Con
     if(input.conflictPolicy==='preserve'&&entryConflictSources.has(item.entryId))continue
   }
   const frozenMappings=Object.freeze({...mappings}) as ContentImportMappings
-  const destination=await destinationCorpusVersion(tx,scope)
+  const corpus=await readDestinationCorpus(tx,scope),destination=await hashDestinationCorpus(corpus)
   const requiredAuthority=stableAuthority([...branches].map(([typeKey,set])=>({typeKey,branches:[...set]})))
   const policy=await assertImportAuthorized(tx,authorization,principal,'plan',{scope,requiredAuthority})
   if(policy!==firstPolicy)fail('authorization','import scope is unavailable')
   const protectedEntries=parsed.entries.filter((item)=>item.passwordProtected).length
   const counts=Object.freeze({types:parsed.types.length,statuses:parsed.statuses.length,taxonomies:parsed.taxonomies.length,terms:parsed.terms.length,entries:parsed.entries.length,revisions:parsed.revisions.length,...(protectedEntries?{locked:protectedEntries}:{})})
   const rest:Omit<ContentImportPlan,'planHash'>={manifestHash:parsed.manifestHash,destinationCorpusVersion:destination,authorizationPolicyVersion:policy,scope,conflictPolicy:input.conflictPolicy,requiredAuthority,counts,mappings:frozenMappings,conflicts:Object.freeze(conflicts),estimatedBytes:bytes.byteLength}
-  return Object.freeze({planHash:await canonicalContentMigrationHash(planMaterial(rest)),...rest})
+  return {plan:Object.freeze({planHash:await canonicalContentMigrationHash(planMaterial(rest)),...rest}),corpus}
 }
 
 /** Plan a native D1 import after enforcing its single-statement scope ceiling before authorization or reads. */
@@ -452,9 +456,9 @@ export async function prepareStartContentImportD1(
   const authInput=authorizationInputFromPlan(input.plan)
   const policy=await assertImportAuthorized(db,authorization,principal,'start',authInput)
   if(policy!==input.plan.authorizationPolicyVersion)fail('authorization','import scope is unavailable')
-  const destinationSnapshot=await readDestinationCorpus(db,input.plan.scope)
-  const currentCorpus=await hashDestinationCorpus(destinationSnapshot)
+  const {plan:derived,corpus:destinationSnapshot}=await derivePlan(db,authorization,principal,bundle,{scope:input.plan.scope,conflictPolicy:input.plan.conflictPolicy}),currentCorpus=derived.destinationCorpusVersion
   if(currentCorpus!==input.plan.destinationCorpusVersion)fail('stale-plan','destination corpus changed after planning')
+  if(derived.planHash!==input.plan.planHash)fail('stale-plan','the plan is not the one for this bundle')
   const startHash=await canonicalCommandHash('start',null,principal,{manifestHash:parsed.manifestHash,plan:input.plan,staging:input.staging,authorizationInput:authInput,currentPolicyVersion:policy,destinationCorpusVersion:currentCorpus})
   const receiptEvidence=await readReceiptEvidence(db,operationId),receipt=receiptEvidence?.receipt
   if(receipt&&receiptEvidence){

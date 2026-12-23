@@ -194,6 +194,20 @@ describe.each([['Postgres', postgres], ['D1', d1]] as const)('content import on 
     expect(await site.query(sql`SELECT entry_id FROM content_password_credentials`)).toHaveLength(1)
   }, 90_000)
 
+  it('starts only with the plan for its bundle', async () => {
+    const site = await open(), bundle = await bundleOf({ types: [{ key: 'book' }], entries: [{ id: id(1), type: 'book' }] })
+    const plan = await site.plan(bundle, { types: ['book'] })
+    const changed = async (over: Partial<ContentImportPlan>) => {
+      const { planHash: _planHash, ...rest } = { ...plan, ...over }
+      return { ...rest, planHash: await canonicalContentMigrationHash(rest as never) }
+    }
+    expect((await changed({})).planHash).toBe(plan.planHash)
+    const other = await changed({ mappings: { ...plan.mappings, [`entry:${id(1)}`]: id(9) } })
+    const less = await changed({ requiredAuthority: [{ typeKey: 'book', branches: [] }] })
+    for (const each of [other, less]) await expect(site.start(bundle, each)).rejects.toMatchObject({ code: 'stale-plan' })
+    await expect(site.start(bundle, plan)).resolves.toMatchObject({ state: 'validated' })
+  }, 90_000)
+
   it('leaves an entry of another content type alone', async () => {
     const site = await open()
     await importAll(site, await bundleOf({ types: [{ key: 'page' }], entries: [{ id: id(1), type: 'page' }] }), { types: ['page'] })
