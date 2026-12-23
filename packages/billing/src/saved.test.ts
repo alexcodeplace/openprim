@@ -293,7 +293,8 @@ describe.each([['Stripe', stripeWorld], ['PayPal', paypalWorld]] as const)('a sa
     expect(await saved.charge(ref)).toEqual({ kind: 'waiting', clientSecret: stripe ? 'pi_secret' : 'https://www.paypal.com/checkoutnow?token=ORDER1' })
     expect(taken).toEqual([])
     approve()
-    expect(await saved.charge(ref)).toEqual(captured)
+    // The buyer agreed to this charge, also when they have saved another method since.
+    expect(await saved.charge({ ...ref, methodRef: 'another' })).toEqual(captured)
     expect(taken).toEqual(['5000 eur'])
   })
 
@@ -472,6 +473,21 @@ describe('charged and booked with dbIntents', () => {
     finish()
     expect(await settleSavedCharge(order, deps)).toMatchObject({ kind: 'captured', amount: 5000n })
     expect(await settleSavedCharge(order, deps)).toEqual({ kind: 'settled' })
+    expect(entries.size).toBe(1)
+  })
+
+  it('is over for the app when it closed a charge that waits, and books what the buyer pays at Stripe', async () => {
+    const { saved, order: first, mood, approve } = await withMethod(stripeWorld())
+    const order = { ...first, chargeKey: 'closed-waiting' }
+    const entries = new Set<string>()
+    const ledger = { appendEntry: async (_db: unknown, { key }: { key: string }) => { entries.add(key) } } as unknown as LedgerSeam
+    const deps = { saved, ledger, db, intentStore: dbIntents(db) }
+    mood('wants the buyer')
+    expect(await settleSavedCharge(order, deps)).toMatchObject({ kind: 'waiting' })
+    await deps.intentStore.markIntentFailed('closed-waiting')
+    expect(await settleSavedCharge(order, deps)).toEqual({ kind: 'declined', code: 'closed' })
+    approve()
+    expect(await settleSavedCharge(order, deps)).toMatchObject({ kind: 'captured', amount: 5000n })
     expect(entries.size).toBe(1)
   })
 

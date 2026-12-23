@@ -119,8 +119,11 @@ export function isSavingNotAllowedError(error: unknown): error is SavingNotAllow
   return (error as { code?: unknown } | null | undefined)?.code === 'SAVING_NOT_ALLOWED'
 }
 
+/** `approved` when the buyer has just agreed to this charge, maybe with another method. */
+type SavedState = { methodRef: string; approved?: boolean }
+
 /** What a provider can do. `state` is what it needs from its own reading. */
-export type SavedCalls<State extends { methodRef: string }> = Omit<SavedProvider, 'checkCharge' | 'charge' | 'removeMethod'> & {
+export type SavedCalls<State extends SavedState> = Omit<SavedProvider, 'checkCharge' | 'charge' | 'removeMethod'> & {
   read(ref: SavedChargeRef): Promise<{ charge: SavedCharge; state: State }>
   take(ref: SavedChargeRef, state: State): Promise<SavedCharge>
   /** Null when no customer has it. */
@@ -129,7 +132,7 @@ export type SavedCalls<State extends { methodRef: string }> = Omit<SavedProvider
 }
 
 /** The rules that are the same for every provider. */
-export function savedProvider<State extends { methodRef: string }>({ read, take, findMethod, remove, ...calls }: SavedCalls<State>): SavedProvider {
+export function savedProvider<State extends SavedState>({ read, take, findMethod, remove, ...calls }: SavedCalls<State>): SavedProvider {
   const belongs = async ({ customerRef, methodRef }: SavedMethodRef) => {
     const found = await findMethod(methodRef)
     return found !== null && found.customerRef === customerRef
@@ -145,7 +148,7 @@ export function savedProvider<State extends { methodRef: string }>({ read, take,
     async charge(ref) {
       const { charge, state } = await read(ref)
       if (charge.kind !== 'started') return charge
-      if (ref.methodRef !== undefined && ref.methodRef !== state.methodRef) {
+      if (!state.approved && ref.methodRef !== undefined && ref.methodRef !== state.methodRef) {
         throw new SavedConflictError({ key: ref.chargeKey, asked: ref.methodRef, found: state.methodRef })
       }
       return take(ref, state).catch(async (error: unknown) => {
@@ -214,7 +217,7 @@ export async function settleSavedCharge<S extends Schema>(
   if (!providerRef) return { kind: 'declined', code: 'closed' }
   const ref = { chargeKey, providerRef, amount, currency, methodRef }
   const charge = await (closed ? saved.checkCharge(ref) : saved.charge(ref))
-  if (closed && charge.kind === 'started') return { kind: 'declined', code: 'closed' }
+  if (closed && (charge.kind === 'started' || charge.kind === 'waiting')) return { kind: 'declined', code: 'closed' }
   if (charge.kind === 'captured') {
     await confirmSettlement(chargeKey, { amount: Number(charge.amount), currency: charge.currency, providerRef: charge.captureRef }, { ledger, db })
     await intentStore.markIntentSettled(chargeKey)
