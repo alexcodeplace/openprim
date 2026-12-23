@@ -8,8 +8,8 @@ import {
   failOrder, getOrderById, isOrderIdempotencyConflictError, lineRefundStates, markPaid, order, type Order, OrderNotFoundError, type OrderStatus, OrderValidationError, refundIntent,
 } from '@openprim/commerce-orders'
 import { executeRefund, MADE_ELSEWHERE, recordRefund, type RefundLine } from '@openprim/commerce-orders/returns'
-import type { Querier, TransactionalDatabase } from '@openprim/db'
-import { appendEntry, type LedgerSchema } from '@openprim/ledger'
+import type { TransactionalDatabase } from '@openprim/db'
+import { appendEntry } from '@openprim/ledger'
 import { buildChargeKey, parseOrderId } from '../charge-key.js'
 import { CheckoutRequestConflictError } from '../errors.js'
 import { RefundOpenError } from '../refund-open.js'
@@ -69,7 +69,7 @@ function orderFor(user: CheckoutUser, orderId: string): string {
   return orderId.toLowerCase()
 }
 
-const ledger: LedgerSeam = { appendEntry: (db, entry) => appendEntry(db as unknown as Querier<LedgerSchema>, entry) }
+const ledger: LedgerSeam = { appendEntry }
 
 /**
  * Takes PayPal payments for the orders of this package. Every call reads what PayPal has and brings the order, the ledger and the

@@ -1,4 +1,5 @@
 export class OversoldError extends Error {
+  get publicError() { return { code: 'OVERSOLD', status: 409 } }
   override readonly name = 'OversoldError'
   readonly code = 'OVERSOLD' as const
 
@@ -11,6 +12,7 @@ export class OversoldError extends Error {
 }
 
 export class InventoryValidationError extends Error {
+  get publicError() { return { code: 'INVENTORY_VALIDATION', status: 422 } }
   override readonly name = 'InventoryValidationError'
   readonly code = 'INVENTORY_VALIDATION' as const
 
@@ -20,6 +22,7 @@ export class InventoryValidationError extends Error {
 }
 
 export class InventoryItemNotFoundError extends Error {
+  get publicError() { return { code: 'INVENTORY_ITEM_NOT_FOUND', status: 404 } }
   override readonly name = 'InventoryItemNotFoundError'
   readonly code = 'INVENTORY_ITEM_NOT_FOUND' as const
 
@@ -30,6 +33,7 @@ export class InventoryItemNotFoundError extends Error {
 
 /** More would come back than was sold: on the hold or order line, or of the product at all. */
 export class ReturnExceedsSoldError extends Error {
+  get publicError() { return { code: 'RETURN_EXCEEDS_SOLD', status: 409 } }
   override readonly name = 'ReturnExceedsSoldError'
   readonly code = 'RETURN_EXCEEDS_SOLD' as const
   readonly skuId: string

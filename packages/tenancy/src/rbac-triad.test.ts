@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest'
 import {
   createTriadRbac,
   permissionsTable,
+  pushSchema,
   rolesTable,
   SYSTEM_ROLE_NAMES,
   SYSTEM_ROLE_PERMISSIONS,
@@ -19,23 +20,7 @@ const TENANT_ID = '00000000-0000-4000-8000-000000000010'
 async function createTriadDb() {
   const client = new PGlite()
   const db = drizzle(client, { schema: triadSchema })
-  await client.exec(`
-    CREATE TABLE tenancy_permissions (
-      id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-      key text NOT NULL UNIQUE
-    );
-    CREATE TABLE tenancy_roles (
-      id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-      tenant_id uuid NOT NULL,
-      name text NOT NULL,
-      is_system_role boolean NOT NULL DEFAULT false
-    );
-    CREATE TABLE tenancy_role_permissions (
-      role_id uuid NOT NULL REFERENCES tenancy_roles(id) ON DELETE CASCADE,
-      permission_id uuid NOT NULL REFERENCES tenancy_permissions(id) ON DELETE CASCADE,
-      PRIMARY KEY (role_id, permission_id)
-    );
-  `)
+  await pushSchema(db)
   return db
 }
 

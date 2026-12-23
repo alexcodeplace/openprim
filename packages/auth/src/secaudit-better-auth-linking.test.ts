@@ -1,11 +1,10 @@
-import { eq, sql } from 'drizzle-orm'
+import { eq } from 'drizzle-orm'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createPgliteClient } from '@openprim/db/pglite'
 import {
-  baAccount, baSession, betterAuthSchema, createBetterAuthRuntime, platformAccounts,
+  baAccount, baSession, betterAuthSchema, createBetterAuthRuntime, platformAccounts, pushSchema,
   type BetterAuthRuntime,
 } from './engine-better-auth.js'
-import { betterAuthBaseTestMigrations } from './test-better-auth-migrations.js'
 
 const origin = 'https://identity.example'
 const baseURL = origin + '/api/auth'
@@ -34,7 +33,7 @@ function githubTransport(identity: ProviderIdentity) {
 
 async function setup(disableImplicitLinking?: boolean) {
   const db = createPgliteClient({ schema: betterAuthSchema })
-  for (const migration of betterAuthBaseTestMigrations) await db.execute(sql.raw(migration))
+  await pushSchema(db)
   const runtime = createBetterAuthRuntime({
     db, baseURL, secret: 'isolated-github-linking-secret-1234567890',
     disableSettingJwtHeader: true,

@@ -243,6 +243,39 @@ describe('tags', () => {
   })
 })
 
+describe('names in one text with the address', () => {
+  const named = {
+    from: 'Acme, Inc. <shop@example.com>',
+    to: ['Lovelace, Ada <ada@example.com>', 'Bob <bob@example.com>'],
+    cc: 'לאבלייס, עדה <carol@example.com>',
+    bcc: ['dan@example.com'],
+    replyTo: 'תמיכה <support@example.com>',
+  }
+
+  it('have quotes at Postmark when there is punctuation in them, so that a list keeps its recipients', async () => {
+    const { mail, sent } = providerWith('postmark')
+    await mail.send({ ...message, ...named })
+    expect(sent[0]!.body).toMatchObject({
+      From: '"Acme, Inc." <shop@example.com>',
+      To: '"Lovelace, Ada" <ada@example.com>,Bob <bob@example.com>',
+      Cc: '"לאבלייס, עדה" <carol@example.com>',
+      Bcc: 'dan@example.com',
+      ReplyTo: 'תמיכה <support@example.com>',
+    })
+  })
+
+  it('are encoded at Amazon SES when they are not in ASCII, and in quotes when there is punctuation in them', async () => {
+    const { mail, sent } = providerWith('ses')
+    await mail.send({ ...message, ...named })
+    const { FromEmailAddress, Destination, ReplyToAddresses } = sent[0]!.body
+    expect([FromEmailAddress, Destination.ToAddresses, Destination.BccAddresses]).toEqual([
+      '"Acme, Inc." <shop@example.com>', ['"Lovelace, Ada" <ada@example.com>', 'Bob <bob@example.com>'], named.bcc,
+    ])
+    expect(Destination.CcAddresses).toEqual([expect.stringMatching(/^=\?UTF-8\?B\?[\w+/=]+\?= <carol@example\.com>$/)])
+    expect(ReplyToAddresses).toEqual(['=?UTF-8?B?16rXnteZ15vXlA==?= <support@example.com>'])
+  })
+})
+
 describe('names at Brevo and SendGrid', () => {
   it('are apart from the address', async () => {
     for (const [name, read] of [

@@ -14,6 +14,8 @@ export function useFieldControl(): FieldControlState | null {
   return React.useContext(FieldContext)
 }
 
+export const labelIdOf = (controlId: string): string => `${controlId}-label`
+
 export interface FieldProps {
   label: string
   htmlFor?: string
@@ -33,7 +35,7 @@ export function Field({ label, htmlFor, hint, error, required, children }: Field
   return (
     <FieldContext.Provider value={{ id: controlId, invalid: Boolean(error), required, describedBy }}>
       <div className="flex flex-col gap-1">
-        <label htmlFor={controlId} className="text-sm font-medium text-fg">
+        <label id={labelIdOf(controlId)} htmlFor={controlId} className="text-sm font-medium text-fg">
           {label}
           {required ? <span aria-hidden="true"> *</span> : null}
         </label>

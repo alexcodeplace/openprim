@@ -509,8 +509,8 @@ function InputBase({
 
 function RowActions({label,index,length,disabled,removeDisabled=false,onMove,onRemove}:{label:string;index:number;length:number;disabled:boolean;removeDisabled?:boolean;onMove:(direction:-1|1)=>void;onRemove:()=>void}) {
   return <div className="fields-react-complete__actions">
-    <button type="button" aria-label={`Move ${label} up`} aria-disabled={index===0||disabled} disabled={disabled} onClick={()=>{if(index>0)onMove(-1)}}>Move up</button>
-    <button type="button" aria-label={`Move ${label} down`} aria-disabled={index===length-1||disabled} disabled={disabled} onClick={()=>{if(index<length-1)onMove(1)}}>Move down</button>
+    <button type="button" aria-label={`Move up: ${label}`} aria-disabled={index===0||disabled} disabled={disabled} onClick={()=>{if(index>0)onMove(-1)}}>Move up</button>
+    <button type="button" aria-label={`Move down: ${label}`} aria-disabled={index===length-1||disabled} disabled={disabled} onClick={()=>{if(index<length-1)onMove(1)}}>Move down</button>
     <button type="button" aria-label={`Remove ${label}`} aria-disabled={disabled||removeDisabled} disabled={disabled||removeDisabled} onClick={onRemove}>Remove</button>
   </div>
 }

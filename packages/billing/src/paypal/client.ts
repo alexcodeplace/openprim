@@ -1,7 +1,7 @@
-import { PaypalSubscriptionError, subscriptionStateRequest, type PaypalSubscriptionStateInput, subscriptionCreateBody, subscriptionResourceId, subscriptionSnapshot, subscriptionApproval, subscriptionRevision, subscriptionTransactionPath, subscriptionTransactions, type PaypalSubscriptionCheckoutInput, type PaypalSubscriptionRevisionInput, type PaypalSubscriptionTransactionQuery, type PaypalSubscriptionCheckout, type PaypalSubscriptionSnapshot, type PaypalSubscriptionRevision, type PaypalSubscriptionTransaction } from './subscription-management.js'
+import { fetchInTime, PaypalSubscriptionError, subscriptionStateRequest, type PaypalSubscriptionStateInput, subscriptionCreateBody, subscriptionResourceId, subscriptionSnapshot, subscriptionApproval, subscriptionRevision, subscriptionTransactionPath, subscriptionTransactions, type PaypalSubscriptionCheckoutInput, type PaypalSubscriptionRevisionInput, type PaypalSubscriptionTransactionQuery, type PaypalSubscriptionCheckout, type PaypalSubscriptionSnapshot, type PaypalSubscriptionRevision, type PaypalSubscriptionTransaction } from './subscription-management.js'
 import type { RefundRequest, RefundReconciliationRequest } from '../index.js'
 import type { CreateSubscriptionInput } from '../subscriptions/index.js'
-import { isOutboundFetchError, outboundFetch } from '@openprim/util/outbound-fetch'
+import { isOutboundFetchError } from '@openprim/util/outbound-fetch'
 import { hashToken } from '@openprim/util/tokens'
 import {
   buildOrderCreateBody,
@@ -27,6 +27,9 @@ import {
 
 /** Names a refund in PayPal's custom_id, which is documented to hold only letters, digits and `-_.,` in a response. */
 export const refundReference = (refundKey: string): Promise<string> => hashToken(refundKey)
+
+/** The keys of `refundSale` that PayPal takes as an invoice number: letters and digits, and hyphens as in PayPal's example. */
+export const INVOICE_NUMBER = /^[A-Za-z0-9-]{1,38}$/
 
 function encodeBasicAuth(value: string): string {
   return btoa(value)
@@ -173,7 +176,11 @@ export class PaypalClient {
     return this.requestJson<PaypalRefund>(
       `/v1/payments/sale/${req.providerChargeId}/refund`,
       { method: 'POST', headers: { 'Content-Type': 'application/json', 'PayPal-Request-Id': req.refundKey },
-        body: JSON.stringify({ amount: { total: `${req.amountMinor / 100n}.${(req.amountMinor % 100n).toString().padStart(2, '0')}`, currency: req.currency } }) },
+        body: JSON.stringify({
+          amount: { total: `${req.amountMinor / 100n}.${(req.amountMinor % 100n).toString().padStart(2, '0')}`, currency: req.currency },
+          // PayPal has it in the refund that the webhook reads, so an app that books under this key has the refund once.
+          ...(INVOICE_NUMBER.test(req.refundKey) ? { invoice_number: req.refundKey } : {}),
+        }) },
       [200, 201, 202],
     )
   }
@@ -293,10 +300,11 @@ export class PaypalClient {
   /**
    * @openprim/util/outbound-fetch: redirect 'manual' (Workers refuse 'error'); a redirect is a PaypalApiError, never followed with
    * the client secret, the bearer token or for a certificate. Other transport failures rethrow the transport's own error, as before.
+   * A request and its answer have 15 seconds.
    */
   private async send(url: string, init: RequestInit, path: string): Promise<Response> {
     try {
-      return await outboundFetch(url, init, { fetch: this.fetchImpl })
+      return await fetchInTime(url, init, this.fetchImpl)
     } catch (error) {
       if (isOutboundFetchError(error) && error.code === 'redirect') throw new PaypalApiError(path, error.status ?? 0, null)
       throw isOutboundFetchError(error) && error.cause !== undefined ? error.cause : error

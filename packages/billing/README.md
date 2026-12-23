@@ -5,19 +5,106 @@ More on the package page: [openprim.net/packages/billing](https://openprim.net/p
 ## What to install
 
 `npm install @openprim/billing` is enough to run it, and `/stripe` also needs `npm install stripe`. The examples below import
-`@openprim/ledger`, `@openprim/db` and `drizzle-orm` too, so install the ones you use. The type of the database you pass in
+`@openprim/ledger`, `@openprim/db` and `drizzle-orm` too, so install the ones you use, and update `ledger` together with `billing`. The type of the database you pass in
 comes from Drizzle: without `drizzle-orm`, TypeScript can't check it.
+
+**`LedgerOutdatedError`?** Your `ledger` is too old to see that a payment or refund is booked already, so nothing was booked. Update it
+with `npm install @openprim/ledger@latest`. If you pass a function of your own instead of `appendEntry`, let it hand over all fields
+and say so: `Object.assign(yours, { knowsSameAs: appendEntry.knowsSameAs })`.
+
+## Remember charges and webhooks
+
+`settleCharge` needs a place to save each charge before the provider hears of it. So a crash neither loses a payment nor takes it
+twice. `ingestWebhook` needs a place to remember events, because providers send them more than once. Both can be your Postgres:
+
+```ts
+import { dbIntents, dbWebhookEvents, pushSchema } from '@openprim/billing/store-db'
+
+await pushSchema(db) // creates the two tables, once
+const intentStore = dbIntents(db)
+const dedupStore = dbWebhookEvents(db)
+```
+
+With Drizzle Kit, export `chargeIntents` and `webhookEvents` from your schema file instead of calling `pushSchema`. Pass your
+database to the stores, not a transaction: what they save has to stay when something after it fails. This path needs
+`npm install drizzle-orm`.
+
+### Charges that stayed open
+
+After a crash or a lost answer nobody knows whether a charge was paid, so it stays open. Some buyers also never finish. A timer asks
+the provider and settles it. With Stripe, for example, where `ledger` is `{ appendEntry }` from `@openprim/ledger`:
+
+```ts
+import { reconcileOpenCharges } from '@openprim/billing/store-db'
+
+const DAY = 24 * 60 * 60_000
+const UNPAID = ['requires_payment_method', 'requires_confirmation', 'requires_action']
+
+// Run this every few minutes.
+const finishOpenCharges = () => reconcileOpenCharges({
+  db, ledger,
+  async resolveChargeOutcome({ chargeKey, openSince }) {
+    const old = Date.now() - openSince.getTime() > DAY
+    let { data: [payment] } = await stripe.paymentIntents.search({ query: `metadata['chargeKey']:'${chargeKey}'` })
+    // Nobody paid for a day. Cancel it first, so that nobody can pay it later.
+    if (payment && old && UNPAID.includes(payment.status)) payment = await stripe.paymentIntents.cancel(payment.id)
+    if (payment ? payment.status === 'canceled' : old) return 'failed'
+    if (payment?.status !== 'succeeded') return null
+    return { settled: true, providerRef: payment.id, amount: payment.amount_received, currency: payment.currency.toUpperCase() }
+  },
+})
+```
+
+- **It takes up to 100 charges, one at a time.** The ones it never looked at come first, so a new crash doesn't wait for old
+  charges. The next run goes on with the ones it looked at longest ago. Change the number with `{ limit: 500 }` as the second
+  argument.
+- **`'failed'` closes a charge for good.** Say that only when nobody can pay it any more. On `null` the charge stays open.
+- An error goes to `console.error`, or to your `onError`. That charge stays open, and the others get their turn.
+
+**Keep the `chargeKey` until you know how the charge ended.** After a lost connection, or an error with the code
+`CHARGE_INTENT_PENDING`, the money may be on its way, so wait for the timer. Only when the provider clearly said no, close the
+charge with `intentStore.markIntentFailed(chargeKey)` and use a new key. `isChargeFailedError` recognizes that for PayPal.
+
+### Webhook events
+
+- **More than one webhook address?** Give each its own name: `dbWebhookEvents(db, { name: 'shop' })`. Stripe sends an event to all of
+  them with the same ID, and without a name the first one finishes it for all. Don't change a name later, or finished events run
+  again.
+- **A slow `dispatch`?** An event that never finished can run again after five minutes. If yours can take longer, set more:
+  `dbWebhookEvents(db, { claimMs: 15 * 60_000 })`.
+
+Look at the events that never finished now and then. After three days, Stripe and PayPal stop sending them, and you can send them
+again from their dashboards:
+
+```sql
+SELECT event_id FROM webhook_events
+WHERE processed_at IS NULL AND (claimed_at IS NULL OR claimed_at < now() - interval '5 minutes')
+  AND event_id !~ ':(settlement|refund|refund_failed|delivery):';
+```
+
+The last line leaves out the rows that aren't events. Each payment, refund and delivery has a row too, so that two events about the
+same payment reach your `dispatch` once.
+
+### What you may delete
+
+Finished events, once nobody can send them again. If one comes after that, it runs again. Stripe lets you send an event again for up
+to 30 days, so 90 days are safe:
+
+```sql
+DELETE FROM webhook_events WHERE processed_at < now() - interval '90 days';
+```
+
+Keep `charge_intents` as long as the orders. When a settled charge is gone, its key can charge again.
 
 ## PayPal
 
 A PayPal payment has two steps. The buyer approves it on PayPal's site, then you take the money with `captureOrder`.
 
 ```ts
-import type { LedgerSeam } from '@openprim/billing'
 import { PaypalProvider } from '@openprim/billing/paypal'
 import { appendEntry } from '@openprim/ledger'
 
-const ledger = { appendEntry: appendEntry as LedgerSeam['appendEntry'] }
+const ledger = { appendEntry }
 const paypal = new PaypalProvider({
   clientId, clientSecret, webhookId,
   merchantId, // Set this. Without it, a payment to another account can count as paid.
@@ -26,7 +113,7 @@ const paypal = new PaypalProvider({
 
 Here's the whole flow with Drizzle, from the button to the paid order. Your `orders` table needs an `id`, a `total`
 (1250 is 12.50), a `currency` and a `status` that says `waiting` until the order is paid. `db` is your `@openprim/db`
-database, and `dedupStore` remembers the webhook events you've handled.
+database, and `dedupStore` is `dbWebhookEvents(db)` from above.
 
 ```ts
 import { and, eq, getTableColumns, inArray, isNotNull, sql, type SQL } from 'drizzle-orm'
@@ -200,8 +287,9 @@ dispatch: async (event) => {
 - The message only says which payment or refund it is about. Everything else is read from PayPal's API, with the credentials of the
   provider. When that isn't possible the answer is 500, nothing is booked, and PayPal sends the message again for three days. A
   message from PayPal's webhook simulator always ends that way, because its payment doesn't exist.
-- `chargeKey` is PayPal's ID for the payment, like `providerRef`. A refund has the same ID in `providerChargeId`, so save it with
-  the payment.
+- `subscriptionId` says which subscription was paid. `chargeKey` is PayPal's ID for the payment, like `providerRef`. A refund has the
+  same ID in `providerChargeId`, so save it with the payment.
+- Do you compare payments in `settlementPreflight`? Find the subscription by `event.subscriptionId` there.
 - `refundSale` returns the `refundKey` that the webhook has for the same refund. Book it there, in the webhook, or in both. It
   counts once when you pass all of this:
 
@@ -214,13 +302,20 @@ dispatch: async (event) => {
     }, { ledger, db })
   }
   ```
+
+  Choose keys of letters, digits and hyphens, up to 38 of them. PayPal then keeps the key with the refund, and the event has it as
+  `requestKey`. So the refund counts once too when you book the answer under your own key.
 - Any other event has the kind `other`, and `raw` is what the message says. Read the subscription with `getSubscriptionSnapshot`
   before you give access.
 
 ## What `ingestWebhook` takes
 
-- A payment or refund reaches `dispatch` once, also when the provider reports it in several events. Your dedup store keeps an ID
-  for the event and one for the payment or refund, such as `stripe:refund:re_1`, so its ID column has to be text.
+- A payment or refund reaches `dispatch` once, also when the provider reports it in several events. Your dedup store gets two IDs
+  for such an event: the event's own, and one for the payment or refund that starts like `stripe:refund:re_1:`. For PayPal there is a
+  third one, for the delivery. So its ID column has to be text.
+- A payment that failed is a `payment_failed` event, and nothing is booked. When `event.onItsWay` is true, the buyer was done and the
+  money should have come later, such as a bank debit that bounced. End the order then. When it's false, as after a refused card, the
+  buyer can try again. For Stripe, subscribe your webhook to `payment_intent.payment_failed`.
 - PayPal's messages can be four days old, and one delivery belongs to one event.
 - Stripe events of connected accounts are `other`, and so are test events when your key is a live one. If you take payments
   directly on connected accounts, look at `event.raw` in `dispatch` and book them yourself.
@@ -261,16 +356,23 @@ async function take(ref: HoldRef, amount: bigint): Promise<boolean> {
   return true
 }
 
-// 3. Or you don't ship. This gives everything back.
+// 3. Or you don't ship. This gives everything back. Save first that the order is cancelled.
 const cancel = (ref: HoldRef) => holds.releaseHold(ref)
 
-// 4. The return page, a timer and the webhook ask what is true now. `findRef` reads what you saved in step 1.
+// 4. The return page, a timer and the webhook ask what is true now. `findOrder` reads what you saved.
 async function onEvent(event: ProviderEvent) {
   const providerRef = holds.holdRefOf(event)
-  const ref = providerRef && await findRef(providerRef)
-  return ref ? holds.checkHold(ref) : null
+  const order = providerRef ? await findOrder(providerRef) : null
+  if (!order) return null
+  return order.cancelled ? holds.releaseHold(order.ref) : holds.checkHold(order.ref)
 }
 ```
+
+A buyer can still approve a PayPal order that you have cancelled, and `checkHold` reserves the money then. So never call it for a
+cancelled order: `releaseHold` gives the money back.
+
+If the answer of `startHold` gets lost, call it again with the same `chargeKey`. PayPal remembers the key for six hours and Stripe for a
+day. After that it starts a second hold, so call only `checkHold` once you have saved `providerRef`.
 
 `checkHold` returns one of these:
 
@@ -280,10 +382,10 @@ async function onEvent(event: ProviderEvent) {
 | `pending` | The provider still works on it. Ask again later. |
 | `held` | The money is reserved, safely until `safeUntil`. The hold is over at `endsAt`. |
 | `captured` | You have the money: `amount` in `currency`. Save it with your order, and use `captureRef` as the `providerChargeId` of a refund. |
-| `released` | The buyer has the money again, because you released it or the time ran out. |
+| `released` | The buyer has the money again: you released it, the time ran out, or PayPal refused the capture. |
 
 Stripe tells the exact end for a card, usually seven days. The capture of a hold reaches your webhook as `other`, so book what
-`checkHold` says.
+`checkHold` says. Stripe also reports money that you didn't take as a refund. That is `other`, too, because you never had it.
 
 For PayPal, everything stays the same but the setup:
 
@@ -306,6 +408,79 @@ Subscribe your PayPal webhook to `CHECKOUT.ORDER.APPROVED`, `PAYMENT.AUTHORIZATI
 
 A mistake throws before any money moves: `HoldConflictError` for another amount or currency than before, and `HoldUnavailableError` when
 there's nothing to take.
+
+## Save a payment method, charge it later
+
+The buyer agrees once, and you charge them when it's time: for the next delivery, or for what they used this month. Card numbers go to
+Stripe or PayPal and never reach your server.
+
+```ts
+import { type SavedMethod, type SaveRef, settleSavedCharge } from '@openprim/billing/saved'
+import { stripeSaved } from '@openprim/billing/saved/stripe'
+
+const saved = stripeSaved(stripeSecretKey)
+
+// 1. The buyer wants to save a payment method. Keep the result, and give `clientSecret` to Stripe's form.
+async function start(saveKey: string, customerRef?: string): Promise<SaveRef & { clientSecret: string }> {
+  return { saveKey, ...await saved.startSave({ saveKey, customerRef }) }
+}
+
+// 2. The return page calls this, and a timer for buyers who closed it. Save the method with your user.
+async function finish(ref: SaveRef): Promise<SavedMethod | null> {
+  const saving = await saved.checkSave(ref)
+  return saving.kind === 'saved' ? saving : null
+}
+
+// 3. Later, without the buyer. Call it again after an error and while it's `pending`: it takes the money once and books it once.
+function pay(chargeKey: string, amount: bigint, currency: string, { customerRef, methodRef }: SavedMethod) {
+  return settleSavedCharge({ chargeKey, amount, currency, customerRef, methodRef }, { saved, intentStore, ledger, db })
+}
+```
+
+`intentStore` is the one that `settleCharge` takes, such as `dbIntents(db)`. It keeps the charge between two steps: `startCharge`
+prepares it and takes nothing, and `charge` takes the money. You can call both yourself and keep `providerRef` in a table of your own.
+
+A charge returns one of these:
+
+| `kind` | What it means |
+| --- | --- |
+| `captured` | You have the money: `amount` in `currency`. Use `captureRef` as the `providerChargeId` of a refund. |
+| `settled` | An earlier call of `settleSavedCharge` has booked it. |
+| `pending` | The provider still works on it. A direct debit takes days. |
+| `waiting` | The bank wants the buyer. Send them a link to a page with `clientSecret`. |
+| `declined` | Nothing was taken, and `code` is the reason. Close it with `intentStore.markIntentFailed(chargeKey)`, and use a new `chargeKey` for the next try. |
+
+- **Ask first.** Tell the buyer what you'll charge and when, and keep their consent. Stripe and PayPal both want that.
+- **The provider hears that nobody is there.** Banks decline fewer charges that way. When the buyer is on your page, use a normal
+  payment.
+- **After you gave a buyer `clientSecret`, don't start another charge for the same thing.** They can still pay the first one.
+- **`label` is all you show:** "Visa 4242", or "PayPal j\*\*\*@example.com".
+- **To forget a method,** call `saved.removeMethod(method)`. Buyers can do it at PayPal, too: `saved.removedMethodOf(event)` tells which
+  one is gone.
+- **The timer for charges that stayed open** works here, too. For PayPal, ask `saved.checkCharge` in it: a `captured` charge is settled, with
+  `captureRef` as the `providerRef`, and one that is still `started` after a day has failed.
+- **For a webhook event,** `saved.chargeRefOf(event)` returns the `providerRef` of the charge. Call `pay` for it again.
+
+For PayPal, everything stays the same but the setup:
+
+```ts
+import { paypalSaved } from '@openprim/billing/saved/paypal'
+
+const saved = paypalSaved({ clientId, clientSecret, webhookId, merchantId })
+const { providerRef, customerRef, clientSecret } = await saved.startSave({ saveKey: 'user-1-first', paypal: { returnUrl, cancelUrl } })
+```
+
+Send the buyer to `clientSecret`, and call `checkSave` within three days after they come back.
+
+PayPal has to approve your account first. Apply under Account Settings > Payment Preferences > Save PayPal and Venmo payment methods,
+and turn on Vault for your app in the developer dashboard. It works in 35 countries: the United States, Canada, Australia, China, Hong
+Kong, Japan, Singapore, and 28 in Europe. Until then you get a `SavingNotAllowedError`.
+
+Subscribe your PayPal webhook to `CHECKOUT.ORDER.APPROVED`, `PAYMENT.CAPTURE.COMPLETED`, `PAYMENT.CAPTURE.DENIED` and
+`VAULT.PAYMENT-TOKEN.DELETED`.
+
+A mistake throws before any money moves: `MethodGoneError` when the customer has no such method, and `SavedConflictError` for a key that
+you used with another amount or method.
 
 ## Morning
 

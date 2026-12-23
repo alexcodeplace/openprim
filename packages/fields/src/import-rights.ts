@@ -34,12 +34,13 @@ export async function authorizeImportedDefinitions(
 
   const usedBy = new Set<string>()
   const useIn = async (key: string, values: boolean) => {
-    const mention = `%"${key}"%`
+    // Not LIKE: D1 takes a pattern of fifty bytes at most, and a key can be longer.
+    const mentions = (column: string) => sql`replace(CAST(${sql.identifier(column)} AS text), ${`"${key}"`}, '') <> CAST(${sql.identifier(column)} AS text)`
     const rows = await readRows<{ entityType: string }>(db, sql`
       SELECT entity_type AS "entityType" FROM field_value_nodes WHERE ${values ? sql`group_key = ${key}` : sql`1 = 0`}
-      UNION SELECT entity_type FROM field_revisions WHERE CAST(definition_versions AS text) LIKE ${mention} OR CAST(block_document AS text) LIKE ${mention}
-      UNION SELECT entity_type FROM field_block_documents WHERE CAST(document AS text) LIKE ${mention}
-      UNION SELECT 'reusableBlock' FROM field_reusable_blocks WHERE CAST(document AS text) LIKE ${mention}`)
+      UNION SELECT entity_type FROM field_revisions WHERE ${mentions('definition_versions')} OR ${mentions('block_document')}
+      UNION SELECT entity_type FROM field_block_documents WHERE ${mentions('document')}
+      UNION SELECT 'reusableBlock' FROM field_reusable_blocks WHERE ${mentions('document')}`)
     for (const { entityType } of rows) usedBy.add(entityType)
   }
   for (const group of groups) {

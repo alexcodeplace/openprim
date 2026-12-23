@@ -331,7 +331,7 @@ export function toEntry(row: Row, terms: ContentEntry["terms"]): ContentEntry {
     commentStatus: row.commentStatus,
     pingStatus: row.pingStatus,
     passwordProtected: false,
-    sticky: row.sticky,
+    sticky: isTrue(row.sticky),
     format: row.format ?? null,
     deletedAt: row.deletedAt ?? null,
     lastEditedBy: row.lastEditedBy,

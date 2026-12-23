@@ -12,7 +12,10 @@ export function useCheckout(): {
   stale: StaleSplit | null
   error: CheckoutWireError | PaymentConfirmError | null
   submit: (input: Omit<CheckoutStartInput, 'idempotencyKey'>) => Promise<void>
+  /** Forgets the order and starts over. Does nothing while a payment is on its way or unclear: a second order could be paid, too. */
   reset: () => void
+  /** `reset` for a payment that you know has failed, although your server still waits for it. Otherwise the buyer can pay twice. */
+  resetFailedPayment: () => void
   retry: () => void
 } {
   const ctx = useContext(CheckoutContext)
@@ -26,6 +29,7 @@ export function useCheckout(): {
     error: s.error,
     submit: ctx.submit,
     reset: ctx.reset,
+    resetFailedPayment: ctx.resetFailedPayment,
     retry: ctx.retry,
   }
 }

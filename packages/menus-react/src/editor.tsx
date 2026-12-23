@@ -170,7 +170,7 @@ function MenuTreeItem({
       />
       <button
         type="button"
-        aria-label={`Move ${item.label} up`}
+        aria-label={`Move up: ${item.label}`}
         aria-disabled={index === 0}
         onClick={handleMoveUp}
       >
@@ -178,7 +178,7 @@ function MenuTreeItem({
       </button>
       <button
         type="button"
-        aria-label={`Move ${item.label} down`}
+        aria-label={`Move down: ${item.label}`}
         aria-disabled={index === siblings.length - 1}
         onClick={handleMoveDown}
       >

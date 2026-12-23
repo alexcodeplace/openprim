@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { OutboundFetchError } from '@openprim/util/outbound-fetch'
 import { classifyGoogleError, makeGoogleAdapter } from './google.js'
 import type { AIRequest } from './index.js'
 
@@ -35,6 +36,14 @@ describe('Google transport redirects (fetch with redirect manual, as Workers req
       expect(fetch).toHaveBeenCalledTimes(1)
       expect(cancel).toHaveBeenCalled()
     })
+})
+
+it.each((Object.keys(operations) as (keyof typeof operations)[]).flatMap(name => [
+  [name, 'invalid_request', { name: 'FatalError', retryable: false, failure: { reason: 'bad_request' } }],
+  [name, 'network', { name: 'TransientError', retryable: true, failure: { reason: 'network' } }],
+] as const))('%s: another try is only for a request that can be sent (%s)', async (name, code, expected) => {
+  vi.stubGlobal('fetch', vi.fn(async () => { throw new OutboundFetchError(code) }))
+  await expect(operations[name]()).rejects.toMatchObject(expected)
 })
 
 describe('Google invalid key answers', () => {

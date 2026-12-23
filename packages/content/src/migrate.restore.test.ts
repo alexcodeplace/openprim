@@ -86,6 +86,7 @@ describe.each([['Postgres', postgres], ['D1', d1]] as const)('restoring an archi
     const db = await open()
     await site(db)
     const archive = asFile(await exportContent(db, { actor: admin }))
+    expect(archive.entries.map(({ sticky }) => sticky)).toEqual([false, false, false, false])
     const empty = await open()
     expect(await importContent(empty, archive, { actor: admin, mode: 'merge', sanitize })).toEqual({ imported: 4, skipped: 0, conflicts: [] })
     const again = await exportContent(empty, { actor: admin })

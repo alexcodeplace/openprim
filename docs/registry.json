@@ -161,6 +161,9 @@
           "name": "engine-custom"
         },
         {
+          "name": "links"
+        },
+        {
           "name": "oauth-provider"
         },
         {
@@ -171,6 +174,9 @@
         },
         {
           "name": "otp-email"
+        },
+        {
+          "name": "otp-email/db"
         }
       ]
     },
@@ -227,6 +233,18 @@
         },
         {
           "name": "paypal"
+        },
+        {
+          "name": "saved"
+        },
+        {
+          "name": "saved/paypal"
+        },
+        {
+          "name": "saved/stripe"
+        },
+        {
+          "name": "store-db"
         },
         {
           "name": "stripe"
@@ -1983,6 +2001,9 @@
         },
         {
           "name": "error-reporter/testing"
+        },
+        {
+          "name": "errors"
         },
         {
           "name": "fts/rank"

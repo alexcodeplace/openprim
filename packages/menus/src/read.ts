@@ -1,7 +1,7 @@
 import { asc, eq } from 'drizzle-orm'
-import type { Querier } from '@openprim/db'
+import { on, type MenusDb } from './db.js'
 import type { MenuItemNode, MenuItemRow, MenuRow } from './model.js'
-import { menuItems, menus, type MenusSchema } from './schema.js'
+import { menuItems, menus } from './schema.js'
 
 /**
  * Menu metadata plus nested item nodes returned by {@link getMenuTree}.
@@ -26,7 +26,7 @@ function rowToMenu(row: typeof menus.$inferSelect): MenuRow {
   }
 }
 
-function rowToItem(row: typeof menuItems.$inferSelect): MenuItemRow {
+export function rowToItem(row: typeof menuItems.$inferSelect): MenuItemRow {
   return {
     id: row.id,
     menuId: row.menuId,
@@ -38,7 +38,7 @@ function rowToItem(row: typeof menuItems.$inferSelect): MenuItemRow {
     url: row.url,
     targetEntityType: row.targetEntityType,
     targetEntityId: row.targetEntityId,
-    openInNew: row.openInNew,
+    openInNew: Boolean(row.openInNew), // D1 stores 0 and 1
     createdAtMs: row.createdAtMs,
     updatedAtMs: row.updatedAtMs,
   }
@@ -90,8 +90,8 @@ function assembleTree(rows: MenuItemRow[]): MenuItemNode[] {
   return tree.sort((a, b) => a.position - b.position)
 }
 
-export async function listMenus(db: Querier<MenusSchema>): Promise<MenuRow[]> {
-  const rows = await db.select().from(menus).orderBy(asc(menus.key))
+export async function listMenus(db: MenusDb): Promise<MenuRow[]> {
+  const rows = await on(db).select().from(menus).orderBy(asc(menus.key))
   return rows.map(rowToMenu)
 }
 
@@ -104,10 +104,10 @@ export async function listMenus(db: Querier<MenusSchema>): Promise<MenuRow[]> {
  * each entity target through its own visibility/authorization filter at render time
  * and drop anything not publicly visible before exposing the tree to an end user.
  */
-export async function getMenuTree(db: Querier<MenusSchema>, key: string): Promise<MenuTree | null> {
-  const [menu] = await db.select().from(menus).where(eq(menus.key, key)).limit(1)
+export async function getMenuTree(db: MenusDb, key: string): Promise<MenuTree | null> {
+  const [menu] = await on(db).select().from(menus).where(eq(menus.key, key)).limit(1)
   if (!menu) return null
-  const rows = await db
+  const rows = await on(db)
     .select()
     .from(menuItems)
     .where(eq(menuItems.menuId, menu.id))

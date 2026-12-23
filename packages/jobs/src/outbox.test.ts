@@ -110,15 +110,31 @@ it('re-dispatch of an already-processed row is skipped', async () => {
 
 it('enqueueOutbox sends outboxId and never throws', async () => {
   const send = vi.fn(async () => {})
-  enqueueOutbox({ send }, outboxId('4'))
+  let arrived = () => {}
+  send.mockImplementationOnce(() => new Promise<void>((resolve) => { arrived = resolve }))
+  let done = false
+  const sending = enqueueOutbox({ send }, outboxId('4')).then(() => { done = true })
   await new Promise((r) => setTimeout(r, 0))
+  expect(done).toBe(false) // so `waitUntil` keeps the request open
+  arrived()
+  await sending
   expect(send).toHaveBeenCalledWith({ outboxId: outboxId('4') })
 
+  const error = vi.spyOn(console, 'error').mockImplementation(() => {})
   const failSend = vi.fn(async () => {
-    throw new Error('queue down')
+    throw new TypeError('queue down')
+  })
+  const throwSend = vi.fn((): Promise<void> => {
+    throw new RangeError('no queue')
   })
   expect(() => enqueueOutbox({ send: failSend }, outboxId('5'))).not.toThrow()
+  expect(() => enqueueOutbox({ send: throwSend }, outboxId('6'))).not.toThrow()
   await new Promise((r) => setTimeout(r, 0))
+  expect(error.mock.calls.map(([line]) => line).sort()).toEqual([
+    `the outbox row ${outboxId('5')} did not reach the queue: TypeError`,
+    `the outbox row ${outboxId('6')} did not reach the queue: RangeError`,
+  ])
+  error.mockRestore()
 })
 
 it('a row that no handler can take is reported and processed, or stays for the next run when strict', async () => {

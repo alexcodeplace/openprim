@@ -42,6 +42,12 @@ describe('requireCapability', () => {
     expect(() => requireCapability(adapter, 'segments')).toThrow(UnsupportedOperation)
     expect(() => requireCapability(adapter, 'segments')).toThrow(/segments/)
   })
+
+  it('says what to use instead when the adapter knows', () => {
+    const adapter = { ...fakeAdapter({ segments: false, scheduling: false, automation: false }), unsupported: { segments: 'use a list' } }
+    expect(() => requireCapability(adapter, 'segments')).toThrow(expect.objectContaining({ name: 'UnsupportedOperation', capability: 'segments', message: 'use a list' }))
+    expect(() => requireCapability(adapter, 'scheduling')).toThrow(/does not support capability: scheduling/)
+  })
 })
 
 describe('getAdapter', () => {

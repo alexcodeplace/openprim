@@ -1,5 +1,6 @@
 import { and, eq, isNull } from 'drizzle-orm'
 import type { Querier } from '@openprim/db'
+import type { PortableQuerier } from '@openprim/db/sqlite/d1'
 import { generateOpaqueToken, hashToken, verifyToken } from '@openprim/util/tokens'
 import {
   ApiKeyExpiredError,
@@ -9,13 +10,16 @@ import {
   InvalidApiKeyOwnerError,
   InvalidApiKeyScopesError,
 } from './errors.js'
-import { apiKeys, apiKeysCreationSql, apiKeysSchema } from './schema.js'
+import { apiKeys, apiKeysCreationSql, apiKeysD1Sql, apiKeysSchema } from './schema.js'
 import type {
   IssuedApiKey,
   IssueApiKeyInput,
   VerifiedApiKey,
   VerifyApiKeyOptions,
 } from './types.js'
+
+/** The queries mean the same on Postgres and D1, so they are written once, with the types of PostgreSQL. */
+const on = <S extends Record<string, unknown>>(db: PortableQuerier<S>) => db as Querier<S>
 
 const LAST_USED_THROTTLE_MS = 60 * 60 * 1000
 const PREFIX_BYTES = 9
@@ -83,7 +87,7 @@ function isUniqueConflict(error: unknown): boolean {
 }
 
 export async function issueApiKey<S extends Record<string, unknown>>(
-  db: Querier<S>,
+  db: PortableQuerier<S>,
   input: IssueApiKeyInput,
 ): Promise<IssuedApiKey> {
   const owner = normalizeOwner(input.owner)
@@ -102,7 +106,7 @@ export async function issueApiKey<S extends Record<string, unknown>>(
     const now = new Date()
 
     try {
-      await db.insert(apiKeys).values({
+      await on(db).insert(apiKeys).values({
         id,
         prefix,
         secretHash,
@@ -129,14 +133,14 @@ export async function issueApiKey<S extends Record<string, unknown>>(
 }
 
 export async function verifyApiKey<S extends Record<string, unknown>>(
-  db: Querier<S>,
+  db: PortableQuerier<S>,
   presented: string,
   options: VerifyApiKeyOptions = {},
 ): Promise<VerifiedApiKey | null> {
   const parsed = parsePresentedKey(presented)
   if (!parsed) return null
 
-  const [row] = await db
+  const [row] = await on(db)
     .select({
       id: apiKeys.id,
       owner: apiKeys.owner,
@@ -171,7 +175,7 @@ export async function verifyApiKey<S extends Record<string, unknown>>(
   const lastUsedAt = row.lastUsedAt ? new Date(row.lastUsedAt).getTime() : 0
   if (now.getTime() - lastUsedAt >= LAST_USED_THROTTLE_MS) {
     try {
-      await db
+      await on(db)
         .update(apiKeys)
         .set({ lastUsedAt: now })
         .where(eq(apiKeys.id, row.id))
@@ -189,10 +193,10 @@ export async function verifyApiKey<S extends Record<string, unknown>>(
 
 /** Ends one key of this owner. False if the owner has no such key, or it had been revoked before. */
 export async function revokeApiKey<S extends Record<string, unknown>>(
-  db: Querier<S>,
+  db: PortableQuerier<S>,
   input: { id: string; owner: string },
 ): Promise<boolean> {
-  const revoked = await db
+  const revoked = await on(db)
     .update(apiKeys)
     .set({ revokedAt: new Date() })
     .where(and(eq(apiKeys.id, input.id), eq(apiKeys.owner, normalizeOwner(input.owner)), isNull(apiKeys.revokedAt)))
@@ -202,10 +206,10 @@ export async function revokeApiKey<S extends Record<string, unknown>>(
 
 /** Ends every key of this owner, for example when the account is disabled. Returns how many there were. */
 export async function revokeApiKeysForOwner<S extends Record<string, unknown>>(
-  db: Querier<S>,
+  db: PortableQuerier<S>,
   owner: string,
 ): Promise<number> {
-  const revoked = await db
+  const revoked = await on(db)
     .update(apiKeys)
     .set({ revokedAt: new Date() })
     .where(and(eq(apiKeys.owner, normalizeOwner(owner)), isNull(apiKeys.revokedAt)))
@@ -222,6 +226,7 @@ export {
   InvalidApiKeyScopesError,
   apiKeys,
   apiKeysCreationSql,
+  apiKeysD1Sql,
   apiKeysSchema,
 }
 export type { ApiKeyError } from './errors.js'
@@ -234,5 +239,6 @@ export {
   isInvalidApiKeyOwnerError,
   isInvalidApiKeyScopesError,
 } from './errors.js'
+export { pushSchema } from './migrate.js'
 export type { ApiKeysSchema } from './schema.js'
 export type { IssuedApiKey, IssueApiKeyInput, VerifiedApiKey, VerifyApiKeyOptions } from './types.js'
