@@ -5,8 +5,9 @@ More on the package page: [openprim.net/packages/billing](https://openprim.net/p
 ## What to install
 
 `npm install @openprim/billing` is enough to run it, and `/stripe` also needs `npm install stripe`. The examples below import
-`@openprim/ledger`, `@openprim/db` and `drizzle-orm` too, so install the ones you use. TypeScript needs
-`npm install drizzle-orm` for the type of your database in every entry but `/payouts`.
+`@openprim/ledger`, `@openprim/db` and `drizzle-orm` too, so install the ones you use. In every entry
+but `/payouts`, the type of your database comes from Drizzle: without `drizzle-orm` it is `any`, and TypeScript reports an
+error if `skipLibCheck` is off.
 
 ## PayPal
 
