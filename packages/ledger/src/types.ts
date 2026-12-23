@@ -10,6 +10,17 @@ export type AppendEntryInput = {
   currency?: string | null
   reason: string
   ref?: LedgerRef
+  /** Set this when another caller may save the same entry under a different key. */
+  sameAs?: SameEntry
+}
+
+/** The other keys of an entry. When it is saved under one of them with the same `delta`, `appendEntry` saves nothing. */
+export type SameEntry = {
+  /** Names the entry whatever its key is. Callers with the same `id` wait for each other, unless `tx` can't run a transaction. */
+  id: string
+  keys: readonly string[]
+  /** Looks under every key that starts and ends like this, too. It reads the whole ledger, so only set it when a key is missing. */
+  search?: { start: string; end: string }
 }
 
 export type AppendEntryResult = {

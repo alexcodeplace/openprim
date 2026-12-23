@@ -390,6 +390,7 @@ export async function callRefundPort(
     return {
       kind: 'refunded', refundKey: found.refundKey ?? request.refundKey, chargeKey: request.chargeKey,
       providerRef: found.providerRefundId, amount: Number(found.amountMinor), currency: found.currency,
+      providerChargeId: request.chargeKey,
     }
   } catch (error) {
     if (refusedForGood(error)) {

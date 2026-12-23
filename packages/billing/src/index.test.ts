@@ -896,6 +896,44 @@ describe('refundCharge and confirmRefund', () => {
     ])
   })
 
+  describe('a refund that may be in the ledger under another key', () => {
+    const id = 're_3Nispe2eZvKYlo2C00000001'
+    const refund = { chargeKey: 'own-key', amount: 500, currency: 'USD', providerRef: id, providerChargeId: 'pi_1', requestKey: 'refund:request-1' }
+    const entries = async (db: TransactionalDatabase<TestSchema>) => (await db.select({ key: ledgerEntries.idempotencyKey }).from(ledgerEntries)).map(({ key }) => key)
+
+    it.each([`refund:own-key:${id}`, `refund:pi_1:${id}`, 'refund:request-1'])('is found under %s', async (key) => {
+      const db = await createTestDb()
+      const ledger = asLedgerSeam()
+      await ledger.appendEntry(db, { key, delta: -500n, currency: 'USD', reason: 'refund' })
+      await confirmRefund(`refund:charge-1:${id}`, refund, { ledger, db })
+      expect(await entries(db)).toEqual([key])
+    })
+
+    it('is found under a key that nobody passes', async () => {
+      const db = await createTestDb()
+      const ledger = asLedgerSeam()
+      await ledger.appendEntry(db, { key: `refund:charge-1:${id}`, delta: -500n, currency: 'USD', reason: 'refund' })
+      const { chargeKey, amount, currency } = refund
+      await confirmRefund(`refund:pi_1:${id}`, { chargeKey, amount, currency }, { ledger, db })
+      await confirmRefund('my-refund', { chargeKey, amount, currency, providerRef: id }, { ledger, db })
+      expect(await entries(db)).toEqual([`refund:charge-1:${id}`])
+    })
+
+    it('is not mixed up with another one that an app or a provider gives the same name', async () => {
+      const db = await createTestDb()
+      const ledger = asLedgerSeam()
+      const same = { amount: 500, currency: 'USD' }
+      const keys = [
+        ...['order-1', 'order-2'].map((order) => idempotencyKey(['refund', order, 'customerrequested'])),
+        ...['order-3', 'order-4'].map((order) => idempotencyKey(['refund', order, 're_1'])),
+        ...['order-5', 'order-6'].map((order) => idempotencyKey(['refund', order, 'x'])),
+      ]
+      for (const key of keys.slice(0, 4)) await confirmRefund(key, { chargeKey: key, ...same }, { ledger, db })
+      for (const key of keys.slice(4)) await confirmRefund(key, { chargeKey: key, ...same, providerRef: 'returned-by-post' }, { ledger, db })
+      expect((await entries(db)).sort()).toEqual(keys.sort())
+    })
+  })
+
   it('does not double-refund when the provider replays the same idempotency key', async () => {
     const db = await createTestDb()
     const ledger = asLedgerSeam()

@@ -82,6 +82,49 @@ describe('appendEntry', () => {
     expect(row?.currency).toBe('USD')
   })
 
+  describe('with sameAs', () => {
+    const refund = { key: 'refund:charge:re_1', delta: -60n, currency: 'USD', reason: 'refund' }
+    const search = { start: 'refund:', end: ':re_1' }
+
+    it('saves an entry that is under none of its keys', async () => {
+      const db = await createTestDb()
+      const result = await appendEntry(db, { ...refund, sameAs: { id: 're_1', keys: ['refund:pi_1:re_1'], search } })
+      expect(result).toEqual({ inserted: true, id: expect.any(String) })
+      expect(await ledgerRowForKey(db, refund.key)).toEqual({ delta: -60n })
+    })
+
+    it('saves nothing when the entry is under another key, and finds one it was not told', async () => {
+      const db = await createTestDb()
+      await appendEntry(db, { ...refund, key: 'refund:pi_1:re_1' })
+      const nothing = { inserted: false, id: null }
+
+      expect(await appendEntry(db, { ...refund, sameAs: { id: 're_1', keys: ['refund:pi_1:re_1'] } })).toEqual(nothing)
+      expect(await appendEntry(db, { ...refund, sameAs: { id: 're_1', keys: [], search } })).toEqual(nothing)
+      expect(await db.transaction((tx) => appendEntry(tx, { ...refund, sameAs: { id: 're_1', keys: [], search } }))).toEqual(nothing)
+      expect(await countLedgerRows(db)).toBe(1)
+    })
+
+    it('takes no other entry for it', async () => {
+      const db = await createTestDb()
+      for (const key of ['refund:pi_1:re_11', 'refund:pi_1:xre_1', 'refund:pi_1:re%1', 'charge:pi_1:re_1', 're_1']) {
+        await appendEntry(db, { ...refund, key })
+      }
+      await appendEntry(db, { ...refund, key: 'refund:pi_1:re_1', delta: -59n })
+
+      const { inserted } = await appendEntry(db, { ...refund, sameAs: { id: 're_1', keys: ['refund:pi_1:re_1'], search } })
+      expect(inserted).toBe(true)
+    })
+
+    it('undoes the entry with the transaction it is part of', async () => {
+      const db = await createTestDb()
+      await expect(db.transaction(async (tx) => {
+        await appendEntry(tx, { ...refund, sameAs: { id: 're_1', keys: [], search } })
+        throw new Error('undo')
+      })).rejects.toThrow('undo')
+      expect(await countLedgerRows(db)).toBe(0)
+    })
+  })
+
   it('different key appends a new row', async () => {
     const db = await createTestDb()
 

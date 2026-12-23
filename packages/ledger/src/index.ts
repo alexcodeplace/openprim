@@ -21,6 +21,7 @@ export type {
   DebitWithReadResult,
   LedgerEntry,
   LedgerRef,
+  SameEntry,
   WalletBalanceTarget,
 } from './types.js'
 export type { LedgerSchema } from './schema.js'
