@@ -150,7 +150,10 @@ export function createDbCartStore<S extends CartSchema>(db: TransactionalDatabas
     },
 
     async save(cartData) {
-      await db.transaction((tx) => saveCart(tx, cartData))
+      await db.transaction(async (tx) => {
+        await lockCart(tx, cartData.id)
+        await saveCart(tx, cartData)
+      })
     },
 
     async update(cartId, change) {
@@ -162,12 +165,15 @@ export function createDbCartStore<S extends CartSchema>(db: TransactionalDatabas
       })
     },
 
-    async merge(guestCartId, userId) {
+    async merge(givenCartId, userId) {
       return db.transaction(async (tx) => {
+        const guestCartId = givenCartId.toLowerCase()
         const userCartId = await findOrCreateUserCart(tx, userId)
         for (const id of [guestCartId, userCartId].sort()) await lockCart(tx, id)
-        // Somebody who signs in again brings their own cart.
-        if (guestCartId.toLowerCase() === userCartId) return (await loadCart(tx, userCartId))!
+        const [given] = await tx.select({ userId: cart.userId }).from(cart).where(eq(cart.id, guestCartId))
+        const isOthers = given !== undefined && given.userId !== null && given.userId !== userId
+        // Somebody who signs in again brings their own cart, or on a shared computer the one of somebody else, which stays theirs.
+        if (guestCartId === userCartId || isOthers) return (await loadCart(tx, userCartId))!
         const guest =
           (await loadCart(tx, guestCartId)) ?? {
             id: guestCartId,

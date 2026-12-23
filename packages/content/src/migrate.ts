@@ -216,7 +216,7 @@ function prepareEntry(entry: ContentArchiveEntry, ref: string, statuses: Readonl
       sticky: isTrue(readOptional(entry.sticky, 'sticky', false, isBoolean)),
       format: readOptional(entry.format, 'format', null, isString),
       deletedAt: readDate(entry.deletedAt, 'deletedAt') ?? null,
-      lastEditedBy: readText(entry.lastEditedBy ?? entry.author, 'lastEditedBy', 256),
+      lastEditedBy: readText(entry.lastEditedBy || entry.author, 'lastEditedBy', 256),
       typeDefinitionRevision: readOptional(entry.typeDefinitionRevision, 'typeDefinitionRevision', 1, isInt32),
       statusDefinitionRevision: readOptional(entry.statusDefinitionRevision, 'statusDefinitionRevision', 1, isInt32),
       body: sanitize(entry.body),

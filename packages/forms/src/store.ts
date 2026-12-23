@@ -11,6 +11,7 @@ import type { FieldError, FormDef, Result, StoredSubmission } from './types.js'
 // and the host deploy script (formsTableSql) need these.
 export { formSubmissions, formsD1Sql, formsSchema, formsTableSql } from './schema.js'
 export type { FormsDb, FormsSchema } from './schema.js'
+export { pushSchema } from './migrate.js'
 
 export interface SubmissionStore {
   record(s: Omit<StoredSubmission, 'id' | 'createdAt'>): Promise<StoredSubmission>
