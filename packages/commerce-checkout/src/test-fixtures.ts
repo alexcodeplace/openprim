@@ -119,9 +119,9 @@ export function buildCheckoutDeps(
   }
 }
 
-export function baseCheckoutInput(idempotencyKey = crypto.randomUUID()) {
+export function baseCheckoutInput(idempotencyKey: string = crypto.randomUUID()) {
   return {
-    cart: buildDigitalCart(VARIANT_DIGITAL, 1000n),
+    cart: { ...buildDigitalCart(VARIANT_DIGITAL, 1000n), id: `cart-${idempotencyKey}` },
     buyerRef: { userId: BUYER_ID },
     priceMode: 'exclusive' as const,
     currency: 'USD',
