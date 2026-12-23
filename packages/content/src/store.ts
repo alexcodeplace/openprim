@@ -25,6 +25,7 @@ import {
   type Sanitize,
 } from "./model.js";
 import { assertCanModify, assertCanPublish, type Actor } from "./authz.js";
+import { readRows } from "./rows.js";
 
 export type EntityRef = { id: string; slug: string; type: string };
 
@@ -150,7 +151,7 @@ export async function readFlatContentEntries(
     );
   }
 
-  const rows = await reader.execute(drizzle.sql`
+  const rows = await readRows(reader, drizzle.sql`
     SELECT id, slug, type, title, body, status, visibility,
       published_at AS "publishedAt", author,
       created_at AS "createdAt", updated_at AS "updatedAt"

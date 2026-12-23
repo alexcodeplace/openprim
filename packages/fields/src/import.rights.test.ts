@@ -173,3 +173,10 @@ describe.each([['Postgres', postgres], ['D1', d1]] as const)('fields import on %
       .toEqual({ profile: { text: '<p>Text</p>', rows: [{ rowId: 'row-1', values: { text: '<p>Text</p>' } }] } })
   }, 90_000)
 })
+
+it('reads flat values from a PostgreSQL client that wraps its rows', async () => {
+  const row = { id: 'value-1', entityType: 'content', entityId: 'entry-1', groupId: 'group-1', fieldKey: 'title', ordinal: 0, valueText: 'Title', valueNum: null, valueBool: null, valueDate: null, refType: null, refId: null, refMeta: null, createdAt: stamp, updatedAt: stamp }
+  const read = (result: unknown) => readFlatFieldValues({ adapter: 'postgres', execute: async () => result } as never)
+  expect(await read({ rows: [row] })).toEqual(await read([row]))
+  expect(await read({ rows: [row] })).toHaveLength(1)
+})
