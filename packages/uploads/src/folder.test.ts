@@ -23,7 +23,7 @@ describe('folder', () => {
     expect(await readdir(join(path, '..'))).toEqual(['media'])
     expect((await readdir(path)).every((name) => /^[0-9a-f]{64}\.blob$/.test(name))).toBe(true)
     expect((await store.list()).objects.map(({ key }) => key).sort()).toEqual([...keys].sort())
-    await expect(store.put('', new Uint8Array(1))).rejects.toMatchObject({ code: 'invalid_key' })
+    for (const key of ['', 'a\ud800']) await expect(store.put(key, new Uint8Array(1))).rejects.toMatchObject({ code: 'invalid_key' })
   })
 
   it('keeps everything over a restart, for its own user only', async () => {
