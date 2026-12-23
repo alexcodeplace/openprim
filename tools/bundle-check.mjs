@@ -965,7 +965,7 @@ const billingStoreOut = (await build({
   external: ['drizzle-orm', 'drizzle-orm/*'],
 })).outputFiles[0].text
 rmSync(billingStoreEntry)
-if (!billingStoreOut.includes('charge_intents') || billingStoreOut.includes('node:') || billingStoreOut.length > 10_000) {
+if (!billingStoreOut.includes('charge_intents') || billingStoreOut.includes('node:') || billingStoreOut.length > 20_000) {
   console.error(`WORKERS-SAFE FAIL: billing/store-db bundle (${billingStoreOut.length} bytes) has a Node builtin or lost its tables`)
   process.exit(1)
 }

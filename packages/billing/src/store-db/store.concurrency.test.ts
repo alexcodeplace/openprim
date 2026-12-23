@@ -1,8 +1,8 @@
 import { appendEntry, ledgerEntries } from '@openprim/ledger'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { ingestWebhook, reconcileCharge, settleCharge, type LedgerSeam, type PaymentProvider, type ProviderEvent } from '../index.js'
+import { ingestWebhook, settleCharge, type LedgerSeam, type PaymentProvider, type ProviderEvent } from '../index.js'
 import { startPg } from '../pg-harness.js'
-import { dbIntents, dbWebhookEvents } from './index.js'
+import { dbIntents, dbWebhookEvents, reconcileOpenCharges } from './index.js'
 
 let pg: Awaited<ReturnType<typeof startPg>>
 beforeAll(async () => { pg = await startPg() }, 120_000)
@@ -81,14 +81,22 @@ describe('one charge that is made many times at once', () => {
 
     await pg.pool.query("UPDATE charge_intents SET claimed_at = now() - interval '10 minutes'")
     const intentStore = dbIntents(pg.db)
-    const timer = async () => {
-      for (const { chargeKey, amount, currency } of await intentStore.listUnsettledIntents(5 * 60_000)) {
-        await reconcileCharge(chargeKey, { intentStore, ledger, db: pg.db, resolveChargeOutcome: async () => ({ settled: true, providerRef: 'pi_1', amount, currency }) })
-      }
-    }
+    const timer = () => reconcileOpenCharges({ db: pg.db, ledger, resolveChargeOutcome: async ({ amount, currency }) => ({ settled: true, providerRef: 'pi_1', amount, currency }) })
     await Promise.all(Array.from({ length: 10 }, timer))
     expect(await booked()).toEqual([{ key: 'charge:order-1', delta: 1250n }])
     expect(await intentStore.listUnsettledIntents(0)).toEqual([])
     expect(await settle()).toMatchObject({ kind: 'settled' })
+  })
+
+  it('is taken by one timer, and many timers at once share the work', async () => {
+    const intentStore = dbIntents(pg.db)
+    const keys = Array.from({ length: 30 }, (_, i) => `order-${i}`)
+    for (const chargeKey of keys) await intentStore.claimIntent(chargeKey, { amount: 1250, currency: 'EUR' })
+    await pg.pool.query("UPDATE charge_intents SET claimed_at = now() - interval '10 minutes'")
+    const asked: string[] = []
+    const timer = () => reconcileOpenCharges({ db: pg.db, ledger, resolveChargeOutcome: async ({ chargeKey }) => { asked.push(chargeKey); await pause(20); return null } })
+    const taken = await Promise.all(Array.from({ length: 8 }, timer))
+    expect(asked.sort()).toEqual(keys.sort())
+    expect(taken.reduce((sum, each) => sum + each, 0)).toBe(30)
   })
 })
