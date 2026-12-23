@@ -162,7 +162,25 @@ describe('Morning billing provider', () => {
     },
   )
 
-  it('verifies payment/received and recovers settlement facts and replay id', async () => {
+  it.each([301, 302, 303, 307, 308])('fails when Morning answers %s, and sends its credentials nowhere else', async (status) => {
+    const charge: MorningChargeRequest = {
+      chargeKey: 'charge-42', amount: 1234, currency: 'ILS',
+      morning: {
+        notifyUrl: 'https://host.test/webhooks/morning', successUrl: 'https://host.test/paid', failureUrl: 'https://host.test/failed',
+        pluginId: 'openprim-test', client: { name: 'Ada Buyer', emails: ['ada@example.test'] },
+      },
+    }
+    const moved = () => new Response(null, { status, headers: { location: 'https://redirect-target.invalid/' } })
+    const signIn = vi.fn<typeof fetch>().mockImplementation(async () => moved())
+    await expect(morning(credentials(signIn)).charge(charge)).rejects.toThrow(`HTTP ${status}`)
+    const form = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json({ token: 'bearer-token' })).mockImplementation(async () => moved())
+    await expect(morning(credentials(form)).charge(charge)).rejects.toThrow(`HTTP ${status}`)
+    expect([...signIn.mock.calls, ...form.mock.calls].map(([url, init]) => [String(url).split('/v1')[1], init?.redirect])).toEqual([
+      ['/account/token', 'manual'], ['/account/token', 'manual'], ['/payments/form', 'manual'],
+    ])
+  })
+
+  it('verifies payment/received and names the event after the payment, whatever its delivery is called', async () => {
     const provider = morning(credentials())
     const raw = JSON.stringify({
       id: 'payment-7',
@@ -178,9 +196,10 @@ describe('Morning billing provider', () => {
     })
 
     const first = await provider.parseWebhook(raw, headers)
+    headers.set('x-webhook-delivery-id', 'delivery-8')
     const replay = await provider.parseWebhook(raw, headers)
     expect(first).toEqual({
-      eventId: 'delivery-7',
+      eventId: 'payment:payment-7',
       kind: 'settlement',
       chargeKey: 'charge-7',
       providerRef: 'payment-7',
@@ -210,6 +229,16 @@ describe('Morning billing provider', () => {
       'x-webhook-delivery-id': 'delivery-other',
       'x-webhook-topic': 'document/created',
     }))).resolves.toEqual({ eventId: 'delivery-other', kind: 'other', raw: { id: 'document-1' } })
+  })
+
+  it.each(['payment/refunded', 'payment/canceled', 'document/created'])('reports no refund for the topic %s, so only the app can book one', async (topic) => {
+    const raw = JSON.stringify({ id: 'payment-7', custom: { chargeKey: 'charge-7' }, total: 1.25, transactions: [{ currency: 'ils' }] })
+    const event = await morning(credentials()).parseWebhook(raw, new Headers({
+      'x-webhook-signature': await signature(raw, 'webhook-secret'),
+      'x-webhook-delivery-id': 'delivery-7',
+      'x-webhook-topic': topic,
+    }))
+    expect(event.kind).toBe('other')
   })
 
   it('reports refunds as a typed unsupported operation', async () => {

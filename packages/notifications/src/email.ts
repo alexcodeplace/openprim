@@ -1,4 +1,4 @@
-import { MailProviderError, MailValidationError, type MailMessage, type MailResult } from '@openprim/mail'
+import type { MailMessage, MailProviderError, MailResult } from '@openprim/mail'
 import type { ChannelAdapter, ChannelResult, NotifyEvent, RenderedMessage } from './index.js'
 
 export type EmailRecipient = {
@@ -49,18 +49,13 @@ export function createEmailChannel(
 
       try {
         const result = await mail.send(msg)
-        return { ok: true, id: result.id }
+        return { ok: true, id: result.id, duplicate: result.duplicate }
       } catch (err) {
-        // A message that mail refuses is refused every time.
-        if (err instanceof MailProviderError || err instanceof MailValidationError) {
-          return {
-            ok: false,
-            error: {
-              message: err.message,
-              retryable: err instanceof MailProviderError && err.retryable,
-              code: err.name,
-            },
-          }
+        // By name and not by class: with two copies of @openprim/mail in an app, the other one's errors are of another class.
+        const { name, message, retryable } = (err ?? {}) as { name?: string } & Pick<MailProviderError, 'message' | 'retryable'>
+        if (name === 'MailProviderError' || name === 'MailValidationError') {
+          // A message that mail refuses is refused every time.
+          return { ok: false, error: { message, retryable: name === 'MailProviderError' && retryable === true, code: name } }
         }
         return {
           ok: false,

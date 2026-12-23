@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { checkoutRequestHash, copyCheckoutInput } from './request.js'
 import { CheckoutReplayUnavailableError, CheckoutRequestConflictError, isCheckoutReplayUnavailableError, isCheckoutRequestConflictError, isCheckoutValidationError } from './errors.js'
 import { baseCheckoutInput } from './test-fixtures.js'
+import type { CheckoutInput } from './types.js'
 
 describe('checkout request identity', () => {
   it('copies economic fields, canonicalizes UUID case and discards untrusted display/attribution fields', async () => {
@@ -45,6 +46,17 @@ describe('checkout request identity', () => {
       try { copyCheckoutInput(value as never); throw new Error('expected validation failure') }
       catch (error) { expect(isCheckoutValidationError(error)).toBe(true) }
     }
+  })
+
+  it('needs the cart itself, and does not call a cart empty that it was not given', () => {
+    const { cart, ...rest } = baseCheckoutInput()
+    const reason = (input: unknown) => { try { copyCheckoutInput(input as never); return 'accepted' } catch (error) { return (error as { reason?: string }).reason } }
+    expect(reason({ ...rest, cartId: 'cart-1' })).toBe('INVALID_INPUT')
+    expect(reason({ ...rest, cart: { ...cart, lines: [] } })).toBe('EMPTY_CART')
+    expect(reason({ ...rest, cart, cartId: 'cart-1' })).toBe('accepted')
+    // @ts-expect-error A cart ID alone was never enough.
+    const input: CheckoutInput = { ...rest, cartId: 'cart-1' }
+    expect(input).not.toHaveProperty('cart')
   })
 
   it('exposes structural error guards without sensitive conflict context', () => {

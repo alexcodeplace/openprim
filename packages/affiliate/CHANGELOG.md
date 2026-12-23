@@ -1,5 +1,16 @@
 # @openprim/affiliate
 
+## 0.2.3
+
+### Patch Changes
+
+- 62793f9: `drizzle-orm` is now marked as a required peer, because the main entry cannot load without it. You do not have to do anything: `@openprim/db`, which this package installs, already required it.
+- Updated dependencies [a20f776]
+- Updated dependencies [62793f9]
+- Updated dependencies [2d4db51]
+  - @openprim/billing@0.4.0
+  - @openprim/ledger@0.1.8
+
 ## 0.2.2
 
 ### Patch Changes

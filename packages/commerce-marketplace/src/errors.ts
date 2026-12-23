@@ -50,6 +50,22 @@ export class CommissionRateError extends Error {
   }
 }
 
+/** The rate of this seller is part of their settlement terms. Change it with `configureSellerTerms`. */
+export class VendorTermsError extends Error {
+  override readonly name = 'VendorTermsError'
+  readonly code = 'VENDOR_HAS_TERMS' as const
+  readonly httpStatus = 409 as const
+
+  constructor(readonly context: { vendorId: string }) {
+    super(`the commission rate of this vendor is in their settlement terms: ${context.vendorId}`)
+  }
+}
+
+export function isVendorTermsError(error: unknown): error is VendorTermsError {
+  return typeof error === 'object' && error !== null
+    && (error as { name?: unknown }).name === 'VendorTermsError' && (error as { code?: unknown }).code === 'VENDOR_HAS_TERMS'
+}
+
 export class VendorAlreadyExistsError extends Error {
   override readonly name = 'VendorAlreadyExistsError'
   readonly code = 'VENDOR_ALREADY_EXISTS' as const

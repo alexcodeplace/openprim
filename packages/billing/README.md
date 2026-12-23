@@ -185,6 +185,56 @@ Subscribe your webhook to these events at PayPal. `paypalOrderId` finds the orde
 | `PAYMENT.CAPTURE.DENIED` | PayPal refused a payment it was checking. |
 | `CHECKOUT.PAYMENT-APPROVAL.REVERSED` | The approval ran out. |
 
+### Payments of a subscription
+
+Subscribe your webhook to `PAYMENT.SALE.COMPLETED` and `PAYMENT.SALE.REFUNDED` too. `ingestWebhook` books each payment, and
+you book the refunds:
+
+```ts
+dispatch: async (event) => {
+  if (event.kind === 'settlement') await extendAccess(event.subscriptionId, event.paidAt)
+  if (event.kind === 'refund') await confirmRefund(event.refundKey, event, { ledger, db })
+}
+```
+
+- The message only says which payment or refund it is about. Everything else is read from PayPal's API, with the credentials of the
+  provider. When that isn't possible the answer is 500, nothing is booked, and PayPal sends the message again for three days. A
+  message from PayPal's webhook simulator always ends that way, because its payment doesn't exist.
+- `chargeKey` is PayPal's ID for the payment, like `providerRef`. A refund has the same ID in `providerChargeId`, so save it with
+  the payment.
+- `refundSale` returns the `refundKey` that the webhook has for the same refund. Book it there, in the webhook, or in both. It
+  counts once when you pass all of this:
+
+  ```ts
+  const result = await paypal.refundSale({ providerChargeId, amountMinor, currency, refundKey: requestKey })
+  if (result.kind === 'confirmed') {
+    await confirmRefund(result.refundKey!, {
+      chargeKey, amount: Number(result.amountMinor), currency: result.currency,
+      providerRef: result.providerRefundId, providerChargeId, requestKey,
+    }, { ledger, db })
+  }
+  ```
+- Any other event has the kind `other`, and `raw` is what the message says. Read the subscription with `getSubscriptionSnapshot`
+  before you give access.
+
+## What `ingestWebhook` takes
+
+- A payment or refund reaches `dispatch` once, also when the provider reports it in several events. Your dedup store keeps an ID
+  for the event and one for the payment or refund, such as `stripe:refund:re_1`, so its ID column has to be text.
+- PayPal's messages can be four days old, and one delivery belongs to one event.
+- Stripe events of connected accounts are `other`, and so are test events when your key is a live one. If you take payments
+  directly on connected accounts, look at `event.raw` in `dispatch` and book them yourself.
+- A message can have up to one mebibyte. A larger one is answered with 413.
+
+**A Stripe refund can fail weeks after it succeeded,** for example when the buyer's bank account is closed. You have the money back
+then, and the buyer still waits for it. Subscribe your webhook to `refund.failed`, book it back, and pay the buyer in another way:
+
+```ts
+if (event.kind === 'refund_failed') {
+  await db.transaction((tx) => confirmRefundFailed(event.refundKey, event, { ledger, db: tx }))
+}
+```
+
 ## Hold now, take later
 
 Reserve the money when the buyer orders, and take it when you ship. You take all of it or a part, once, and the rest goes back to

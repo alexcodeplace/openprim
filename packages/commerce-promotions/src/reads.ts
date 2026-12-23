@@ -68,5 +68,5 @@ export async function getPromoByCode(
     return null
   }
 
-  return rowToPromo(row)
+  return row.maxUses === null ? rowToPromo(row) : { ...rowToPromo(row), uses: row.uses }
 }

@@ -31,6 +31,24 @@ export class ChargeIntentPendingError extends Error {
   }
 }
 
+/**
+ * `settleCharge` was asked for another amount than the one that was paid under this `chargeKey`. `context` has what was paid. An
+ * order that changed after its payment needs a new charge for the rest, or a refund.
+ */
+export class ChargeConflictError extends Error {
+  override readonly name = 'ChargeConflictError'
+  readonly code = 'CHARGE_CONFLICT' as const
+  readonly httpStatus = 409 as const
+
+  constructor(readonly context: { chargeKey: string; amount: number; currency: string }) {
+    super(`charge "${context.chargeKey}" was paid with ${context.amount} ${context.currency}, and the request is for something else`)
+  }
+}
+
+export function isChargeConflictError(error: unknown): error is ChargeConflictError {
+  return typeof error === 'object' && error !== null && (error as { code?: unknown }).code === 'CHARGE_CONFLICT'
+}
+
 export class WebhookVerificationError extends Error {
   override readonly name = 'WebhookVerificationError'
   readonly code = 'WEBHOOK_VERIFICATION_FAILED' as const

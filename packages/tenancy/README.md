@@ -9,22 +9,43 @@ npm install @openprim/tenancy
 ```
 
 ```ts
-import { createMemoryTenancyStore, createTenancy } from '@openprim/tenancy'
-import { createFlatRbac } from '@openprim/tenancy/rbac-flat'
+import { createTenancy } from '@openprim/tenancy'
+import { dbTenants, pushSchema } from '@openprim/tenancy/store-db'
 
-const tenancy = createTenancy({ store: createMemoryTenancyStore(), rbac: createFlatRbac() })
+await pushSchema(db) // creates the two tables, once
+const teams = createTenancy({
+  store: dbTenants(db),
+  roles: { owner: ['projects:read', 'projects:write'], viewer: ['projects:read'] },
+})
 
-const acme = await tenancy.createTenant({ slug: 'acme', name: 'Acme', ownerId: 'user-1' })
-await tenancy.addMember({ tenantId: acme.id, userId: 'user-2', roleKey: 'moderator', status: 'active' })
+const acme = await teams.createTenant({ slug: 'acme', name: 'Acme', ownerId: 'ann' })
+await teams.addMember({ tenantId: acme.id, userId: 'bob', roleKey: 'viewer', status: 'active' })
 
-await tenancy.resolveCapabilities('user-2', acme.id) // ['moderate_posts', 'ban_users', 'read', 'create_post']
-await tenancy.resolveCapabilities('stranger', acme.id) // []
+await teams.resolveCapabilities('ann', acme.id) // ['projects:read', 'projects:write']
+await teams.resolveCapabilities('bob', acme.id) // ['projects:read']
+await teams.resolveCapabilities('eve', acme.id) // []
 ```
 
-`createMemoryTenancyStore` keeps everything in memory, which is handy for tests. In your app, implement `TenancyStore` over your own tables.
+`db` is your Postgres database from `@openprim/db`. Whoever creates a team is its first member, with the role `owner`. Call it
+something else with `dbTenants(db, { ownerRole: 'admin' })`. A slug that is taken throws `SlugTakenError`, and adding somebody twice
+throws `AlreadyMemberError`.
+
+An invited member with the status `pending_approval` can't do anything yet, and neither can a frozen one. `TenancyStore` has no call to
+let them in, so change your table:
+
+```ts
+import { members } from '@openprim/tenancy/store-db'
+
+await db.update(members).set({ status: 'active' }).where(and(eq(members.tenantId, acme.id), eq(members.userId, 'bob')))
+```
+
+With Drizzle Kit, export `tenants` and `members` from your schema file instead of calling `pushSchema`. Query them for lists of your
+own, such as the teams of a user. If you have team tables already, implement `TenancyStore` over them. For tests,
+`createMemoryTenancyStore` keeps everything in memory.
 
 | Import | What it has |
 | --- | --- |
+| `@openprim/tenancy/store-db` | `dbTenants`, teams and members in your Postgres. Needs `npm install drizzle-orm @openprim/db` |
 | `@openprim/tenancy/rbac-flat` | Roles from a map you pass in |
 | `@openprim/tenancy/rbac-triad` | Roles and permissions in your database. Needs `npm install drizzle-orm` |
 | `@openprim/tenancy/isolation-rls` | `runInTenant` and `tenantPolicyDDL`, for PostgreSQL row-level security. Needs `npm install drizzle-orm @openprim/db` |

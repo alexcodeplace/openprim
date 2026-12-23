@@ -61,9 +61,15 @@ export type ConsentRecord = {
 export type SendCampaignOpts = {
   trackingBaseUrl: string
   legal: CampaignLegalContext
+  /**
+   * Send to these people and to nobody else on the campaign's lists, such as `error.result.remaining` of a CampaignStoppedError.
+   * Not for `@openprim/marketing/brevo`, where Brevo sends to whole lists.
+   */
+  only?: string[]
 }
 
-export type SendCampaignResult = CompliantSendResult
+/** `unconfirmed` is there when the adapter sends the emails one by one. */
+export type SendCampaignResult = Pick<CompliantSendResult, 'sent' | 'refused'> & Partial<CompliantSendResult>
 
 export interface MarketingAdapter {
   readonly name: string
@@ -158,6 +164,7 @@ export async function sendCampaignThroughCompliance(
 }
 
 export {
+  CampaignStoppedError,
   ComplianceError,
   applyTracking,
   assertRecipientEligible,
@@ -175,5 +182,6 @@ export {
   type ComplianceStore,
   type SenderLegalDeclaration,
   type SendCampaignRefusal,
+  type StoppedCampaign,
   type TrackingOpts,
 } from './compliance.js'

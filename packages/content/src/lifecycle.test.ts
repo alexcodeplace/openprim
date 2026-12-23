@@ -61,6 +61,7 @@ describe('content lifecycle',()=>{
     const fx=await lifecycleFixture()
     try{
       const entry=await fx.db.transaction((tx)=>createContentEntry(tx,{operationId:'members:1',slug:'club',type:'book',title:'Club',body:'inside',author:'writer',visibility:'members'},admin,writeDeps()))
+      await fx.db.transaction((tx)=>tx.execute(sql`UPDATE content_entries SET status='published' WHERE id=${entry.id}`))
       const read=(principal:typeof admin)=>fx.db.transaction((tx)=>readProtectedContent(tx,entry.id,principal,passwordAdapter))
       expect(await read(reader)).toBeNull()
       expect(await read({id:'writer',capabilities:new Set(['read'])})).toBeNull()
@@ -189,6 +190,8 @@ describe('content lifecycle',()=>{
       expect(proof1).toBeTruthy()
       const second=await fx.db.transaction((tx)=>changeContentPassword(tx,created.id,{operation:'set',password:'two',expectedUpdatedAt:first.updatedAt,operationId:'proof:set:2'},admin,{passwords:rotating,outbox:deps.outbox}))
       expect(second.passwordProtected).toBe(true)
+      expect(await fx.db.transaction((tx)=>readProtectedContent(tx,created.id,reader,rotating,proof1!))).toBeNull()
+      await fx.db.transaction((tx)=>tx.execute(sql`UPDATE content_entries SET status='published' WHERE id=${created.id}`))
       expect(await fx.db.transaction((tx)=>readProtectedContent(tx,created.id,reader,rotating,proof1!))).toMatchObject({access:'passwordRequired'})
       const proof2=await fx.db.transaction((tx)=>verifyContentPassword(tx,created.id,'two',rotating))
       expect(await fx.db.transaction((tx)=>readProtectedContent(tx,created.id,reader,rotating,proof2!))).toMatchObject({access:'granted'})

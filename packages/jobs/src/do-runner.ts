@@ -1,4 +1,4 @@
-import type { JobEnvelope, JobRegistry, DispatchOpts } from './index.js'
+import type { JobEnvelope, JobRegistry, ManyJobsOpts } from './index.js'
 
 /** Minimal `DurableObjectState` alarm surface used by the runner. */
 export type DurableObjectAlarmContext = {
@@ -8,6 +8,18 @@ export type DurableObjectAlarmContext = {
 
 /** The delay before the next tick while backlog remains. A back-off set with `maxIdleDelayMs()` starts from it. */
 export const REARM_DELAY_MS = 1500
+
+/**
+ * The options last as long as the runner, so a text as the key would be the same for every job, and only the first would run.
+ * A job here has no ID to add to it. Running one twice is what handlers are ready for, and leaving one out is not.
+ */
+function forEveryJob<E>(opts: ManyJobsOpts<E> | undefined): ManyJobsOpts<E> | undefined {
+  // The types allow only a function, and plain JavaScript can still pass a text.
+  if (!opts?.idempotency || typeof opts.idempotency.key === 'function') return opts
+  console.warn('JobRunnerDO does not use an idempotency key that is the same for every job. Pass a function of the job.')
+  const { idempotency: _sameForAll, ...rest } = opts
+  return rest
+}
 
 /**
  * Alarm-driven job runner. `nudge()` ensures an alarm is pending. `alarm()` drains one unit per tick and re-arms in
@@ -32,12 +44,16 @@ export abstract class JobRunnerDO<E> {
   /** When the last tick ended. In memory only, so the first `nudge()` after an eviction is not held back. */
   #lastTickAt = -Infinity
 
+  protected readonly dispatchOpts?: ManyJobsOpts<E>
+
   constructor(
     protected readonly ctx: DurableObjectAlarmContext,
     protected readonly registry: JobRegistry<E>,
     protected readonly env: E,
-    protected readonly dispatchOpts?: DispatchOpts<E>,
-  ) {}
+    dispatchOpts?: ManyJobsOpts<E>,
+  ) {
+    this.dispatchOpts = forEveryJob(dispatchOpts)
+  }
 
   /**
    * With no argument, ensure an alarm is pending. With `at`, ensure it is pending by that time.

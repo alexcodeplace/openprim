@@ -2,18 +2,25 @@ import { and, asc, desc, eq, gt, inArray, lt, or } from 'drizzle-orm'
 import type { Querier } from '@openprim/db'
 import type { ProgramActor } from '../programs/types.js'
 import { ProgramConversionError, safely } from './errors.js'
-import { conversionView } from './rows.js'
+import { conversionView, type ConversionRow } from './rows.js'
 import { programConversion } from './tables.js'
 import type { ProgramConversionsSchema } from './schema.js'
 import type { ListProgramConversionsInput, ProgramConversion, ProgramConversionPage, ProgramConversionWorkInput, ProgramConversionWorkPage } from './types.js'
 import * as validate from './validate.js'
 
+/** Buyers and partners learn that a reward is held, and not which signals fired or how they were judged. */
+function viewFor(actor: ProgramActor, row: ConversionRow): ProgramConversion {
+  const view = conversionView(row)
+  if (actor.isAdmin) return view
+  const held = view.reason === 'FRAUD_BLOCK' || view.reason === 'FRAUD_CONFIG_MISSING'
+  return { ...view, signalCodes: [], reason: held ? 'FRAUD_HOLD' : view.reason }
+}
 export async function getProgramConversion<S extends ProgramConversionsSchema>(q: Querier<S>, actorInput: ProgramActor, conversionId: string): Promise<ProgramConversion | null> {
   const actor = validate.actor(actorInput), id = validate.uuid(conversionId, 'conversionId')
   return safely(async () => {
     const [row] = await q.select().from(programConversion).where(and(eq(programConversion.id, id), actor.isAdmin ? undefined
       : or(eq(programConversion.buyerUserId, actor.userId), eq(programConversion.beneficiaryUserId, actor.userId)))).limit(1)
-    return row ? conversionView(row) : null
+    return row ? viewFor(actor, row) : null
   })
 }
 export async function listProgramConversions<S extends ProgramConversionsSchema>(q: Querier<S>, actorInput: ProgramActor, input: ListProgramConversionsInput): Promise<ProgramConversionPage> {
@@ -28,7 +35,7 @@ export async function listProgramConversions<S extends ProgramConversionsSchema>
       programKey === undefined ? undefined : eq(programConversion.programKey, programKey),
       cursor === undefined ? undefined : or(lt(programConversion.createdAt, cursor.createdAt), and(eq(programConversion.createdAt, cursor.createdAt), lt(programConversion.id, cursor.id))),
     )).orderBy(desc(programConversion.createdAt), desc(programConversion.id)).limit(limit + 1)
-    const items = rows.slice(0, limit).map(conversionView), last = items.at(-1)
+    const items = rows.slice(0, limit).map(row => viewFor(actor, row)), last = items.at(-1)
     return { items, nextCursor: rows.length > limit && last ? { createdAt: new Date(last.createdAt), id: last.id } : null }
   })
 }
