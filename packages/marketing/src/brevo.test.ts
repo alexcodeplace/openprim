@@ -163,7 +163,12 @@ describe('makeBrevoAdapter', () => {
     const refused = await create(createFetchMock({
       '/contacts/lists': () => new Response(JSON.stringify({ code: 'invalid_parameter', message: words }), { status: 400 }),
     }))
-    expect(refused).toMatchObject({ message: 'brevo request failed (400)', retryable: false, cause: { code: 'invalid_parameter', message: words } })
+    expect(refused).toMatchObject({ message: 'brevo request failed (400)', retryable: false, cause: { status: 400, code: 'invalid_parameter', message: words } })
+
+    const busy = await create(createFetchMock({ '/contacts/lists': () => new Response(JSON.stringify({ message: words }), { status: 429 }) }))
+    expect(busy).toMatchObject({ message: 'brevo request failed (429)', retryable: true, cause: { status: 429, message: words } })
+    const silent = await create(createFetchMock({ '/contacts/lists': () => new Response('no JSON', { status: 503 }) }))
+    expect(silent).toMatchObject({ retryable: true, cause: { status: 503 } })
 
     const broken = new Error(words)
     const failed = await create((async () => { throw broken }) as typeof fetch)

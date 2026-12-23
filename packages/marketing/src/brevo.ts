@@ -91,8 +91,8 @@ async function parseBrevoError(response: Response): Promise<MarketingProviderErr
   return new MarketingProviderError(
     `brevo request failed (${response.status})`,
     'brevo',
-    response.status >= 500,
-    body,
+    response.status === 429 || response.status >= 500,
+    { ...body, status: response.status },
   )
 }
 
