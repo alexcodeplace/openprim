@@ -8,6 +8,7 @@ import { normalizeContentTypeDefinition, type ContentTypeCapabilities, type Cont
 import { normalizeContentStatusDefinition, type ContentStatusDefinition } from './status.js'
 import { assertActiveContentTransaction, type ContentSchema, type ContentSchemaValue, type ContentTransaction } from './schema.js'
 import type { ContentOperationError } from './headless.js'
+import type { Sanitize } from './model.js'
 
 export interface ContentExportBundle { readonly version:1; readonly generatedAt:string; readonly types:readonly ContentSchemaValue[]; readonly statuses:readonly ContentSchemaValue[]; readonly taxonomies:readonly ContentSchemaValue[]; readonly terms:readonly ContentSchemaValue[]; readonly entries:readonly ContentSchemaValue[]; readonly revisions:readonly ContentSchemaValue[] }
 export interface ContentImportLimits { readonly maxBytes:number;readonly maxDefinitions:number;readonly maxEntries:number;readonly maxRevisions:number;readonly batchSize:number }
@@ -540,7 +541,25 @@ async function mappedTypeItem(item:TypeItem,mappings:ContentImportMappings):Prom
 async function mappedStatusItem(item:StatusItem,mappings:ContentImportMappings):Promise<ContentSchemaValue>{const definition=mappedStatusDefinition(item,mappings),canonicalHash=await canonicalContentMigrationHash(definition),versions=[] as ContentSchemaValue[];for(const version of item.versions){const mapped=normalizeContentStatusDefinition({...version.definition,key:mappings[`status:${item.key}`]??item.key}),revision=mappedDefinitionRevision(mappings,'status',item.key,version.revision);versions.push(schemaValue({revision,canonicalHash:await canonicalContentMigrationHash(mapped),definition:mapped,origin:'import',createdAt:version.createdAt}))}return schemaValue({key:mappings[`status:${item.key}`]??item.key,origin:'import',version:item.version,revision:mappedDefinitionRevision(mappings,'status',item.key,item.revision),active:item.active,canonicalHash,definition,versions})}
 
 
-async function stageMutation(tx:ContentImportReadDb,session:ContentImportSession,section:ContentImportSection,raw:unknown,definitionBeforeImage?:ReadDefinitionBeforeImage):Promise<ContentSchemaValue>{
+export interface ContentImportDependencies {
+  /** Cleans the HTML of entries and their versions, as it does for createContentEntry. */
+  readonly sanitize: Sanitize
+}
+function requireSanitizer(deps: ContentImportDependencies): Sanitize {
+  if (typeof (deps as Partial<ContentImportDependencies> | undefined)?.sanitize !== 'function') fail('validation', 'an HTML sanitizer is required', 'sanitize')
+  return (html) => {
+    const clean = deps.sanitize(html)
+    return typeof clean === 'string' ? clean : fail('integrity', 'the HTML sanitizer must return a string', 'sanitize')
+  }
+}
+/** A version keeps the entry as it was, body included. */
+function cleanSnapshot(snapshot: ContentSchemaValue, sanitize: Sanitize): ContentSchemaValue {
+  if (typeof snapshot !== 'object' || snapshot === null || Array.isArray(snapshot)) return snapshot
+  const { body, ...rest } = snapshot as Readonly<Record<string, ContentSchemaValue>>
+  return typeof body === 'string' ? { ...rest, body: sanitize(body) } : snapshot
+}
+
+async function stageMutation(tx:ContentImportReadDb,session:ContentImportSession,section:ContentImportSection,raw:unknown,sanitize:Sanitize,definitionBeforeImage?:ReadDefinitionBeforeImage):Promise<ContentSchemaValue>{
   if(section==='type'){
     const item=raw as TypeItem,destKey=session.mappings[`type:${item.key}`]??item.key,before=definitionBeforeImage?.('type',destKey)??await currentDefinitionSnapshot(tx,'type',destKey),current=before.current===null?null:plain(before.current,'type.before.current'),mapped=plain(await mappedTypeItem(item,session.mappings),'type.after'),same=current!==null&&String(current.canonicalHash)===String(mapped.canonicalHash)&&boolValue(current.active)===boolValue(mapped.active),action:StagedAction=current===null?'create':session.conflictPolicy==='preserve'||same?'preserve':current.origin==='code'?'shadow':'replace',destinationVersion=current===null?1:action==='preserve'?Number(current.version):Number(current.version)+1
     return schemaValue({kind:'type',action,destKey,after:{...mapped,version:destinationVersion},before})
@@ -560,25 +579,26 @@ async function stageMutation(tx:ContentImportReadDb,session:ContentImportSession
   if(section==='entry'){
     const item=raw as EntryItem,destId=session.mappings[`entry:${item.id}`]??item.id,destType=session.mappings[`type:${item.type}`]??item.type,destStatus=session.mappings[`status:${item.status}`]??item.status,destParentId=item.parentId===null?null:(session.mappings[`entry:${item.parentId}`]??item.parentId),destTermIds=item.termIds.map((id)=>session.mappings[`term:${id}`]??id)
     const rows=await execRows<Record<string,unknown>>(tx,sql`SELECT id,slug,type,title,body,status,visibility,published_at AS "publishedAt",author,created_at AS "createdAt",updated_at AS "updatedAt",parent_id AS "parentId",menu_order AS "menuOrder",template_key AS "templateKey",excerpt,featured_media AS "featuredMedia",comment_status AS "commentStatus",ping_status AS "pingStatus",sticky,format,deleted_at AS "deletedAt",last_edited_by AS "lastEditedBy",type_definition_revision AS "typeDefinitionRevision",status_definition_revision AS "statusDefinitionRevision",host_session_id AS "hostSessionId" FROM content_entries WHERE id=${destId}`),before=rows[0]?schemaValue(rows[0]):null,beforeTerms=before===null?[]:await execRows<{termId:string}>(tx,sql`SELECT term_id AS "termId" FROM content_entry_terms WHERE entry_id=${destId} ORDER BY term_id`),action=before===null?'create':session.conflictPolicy==='preserve'?'preserve':'replace'
-    return schemaValue({kind:'entry',action,destId,after:{id:destId,slug:item.slug,type:destType,title:item.title,body:item.body,status:destStatus,visibility:item.visibility,publishedAt:item.publishedAt,author:item.author,createdAt:item.createdAt,updatedAt:item.updatedAt,parentId:destParentId,menuOrder:item.menuOrder,templateKey:item.templateKey,excerpt:item.excerpt,featuredMedia:item.featuredMedia,commentStatus:item.commentStatus,pingStatus:item.pingStatus,sticky:item.sticky,format:item.format,deletedAt:item.deletedAt,lastEditedBy:item.lastEditedBy,typeDefinitionRevision:mappedDefinitionRevision(session.mappings,'type',item.type,item.typeDefinitionRevision),statusDefinitionRevision:mappedDefinitionRevision(session.mappings,'status',item.status,item.statusDefinitionRevision),termIds:destTermIds},before,beforeTermIds:beforeTerms.map((row)=>row.termId)})
+    return schemaValue({kind:'entry',action,destId,after:{id:destId,slug:item.slug,type:destType,title:item.title,body:sanitize(item.body),status:destStatus,visibility:item.visibility,publishedAt:item.publishedAt,author:item.author,createdAt:item.createdAt,updatedAt:item.updatedAt,parentId:destParentId,menuOrder:item.menuOrder,templateKey:item.templateKey,excerpt:item.excerpt,featuredMedia:item.featuredMedia,commentStatus:item.commentStatus,pingStatus:item.pingStatus,sticky:item.sticky,format:item.format,deletedAt:item.deletedAt,lastEditedBy:item.lastEditedBy,typeDefinitionRevision:mappedDefinitionRevision(session.mappings,'type',item.type,item.typeDefinitionRevision),statusDefinitionRevision:mappedDefinitionRevision(session.mappings,'status',item.status,item.statusDefinitionRevision),termIds:destTermIds},before,beforeTermIds:beforeTerms.map((row)=>row.termId)})
   }
   const item=raw as RevisionItem,destId=session.mappings[`revision:${item.id}`]??item.id,destEntryId=session.mappings[`entry:${item.entryId}`]??item.entryId,destTermIds=item.termIds.map((id)=>session.mappings[`term:${id}`]??id)
   const entryExists=(await execRows<{id:string}>(tx,sql`SELECT id FROM content_entries WHERE id=${destEntryId}`))[0]!==undefined
   const rows=await execRows<Record<string,unknown>>(tx,sql`SELECT id,entry_id AS "entryId",seq,title,body,slug,type,term_ids AS "termIds",snapshot,editor,created_at AS "createdAt",host_session_id AS "hostSessionId" FROM content_revisions WHERE id=${destId}`),before=rows[0]?schemaValue(rows[0]):null
   const action=session.conflictPolicy==='preserve'&&entryExists?'preserve':before===null?'create':session.conflictPolicy==='preserve'?'preserve':'replace'
-  return schemaValue({kind:'revision',action,destId,after:{id:destId,entryId:destEntryId,seq:item.seq,title:item.title,body:item.body,slug:item.slug,type:session.mappings[`type:${item.type}`]??item.type,termIds:destTermIds,...(item.snapshot===undefined?{}:{snapshot:item.snapshot}),editor:item.editor,createdAt:item.createdAt},before})
+  return schemaValue({kind:'revision',action,destId,after:{id:destId,entryId:destEntryId,seq:item.seq,title:item.title,body:sanitize(item.body),slug:item.slug,type:session.mappings[`type:${item.type}`]??item.type,termIds:destTermIds,...(item.snapshot===undefined?{}:{snapshot:cleanSnapshot(item.snapshot,sanitize)}),editor:item.editor,createdAt:item.createdAt},before})
 }
 
 function stagedBatchFromValue(value:ContentSchemaValue):StagedBatch{const objectValue=plain(value,'stagedBatch'),rawSection=objectValue.section;if(rawSection!=='type'&&rawSection!=='status'&&rawSection!=='taxonomy'&&rawSection!=='term'&&rawSection!=='entry'&&rawSection!=='revision')throw new ContentImportError('integrity','staged batch section is invalid');const section:ContentImportSection=rawSection,offset=Number(objectValue.offset),rawMutations=objectValue.mutations;if(!Number.isSafeInteger(offset)||offset<0)fail('integrity','staged batch offset is invalid');if(!Array.isArray(rawMutations))throw new ContentImportError('integrity','staged batch mutations are invalid');return Object.freeze({section,offset,mutations:Object.freeze(rawMutations.map((item:unknown,index:number)=>schemaValue(item,`stagedBatch.mutations.${index}`)))})}
 
-export async function resumeContentImport(tx:ContentTransaction,journal:ContentImportJournal,authorization:ContentImportAuthorization,principal:ContentPrincipal,bundle:ContentExportBundle,sessionIdInput:string,command:ContentImportCommand):Promise<ContentImportSession>{
+export async function resumeContentImport(tx:ContentTransaction,journal:ContentImportJournal,authorization:ContentImportAuthorization,principal:ContentPrincipal,bundle:ContentExportBundle,sessionIdInput:string,command:ContentImportCommand,deps:ContentImportDependencies):Promise<ContentImportSession>{
+  const sanitize=requireSanitizer(deps)
   assertActiveContentTransaction(tx);const sessionId=boundedString(sessionIdInput,'sessionId',128),parsed=await parsedBundleObject(bundle);if(parsed.manifestHash!==command.expectedManifestHash)fail('stale-plan','bundle manifest differs from command');const commandHash=await canonicalCommandHash('resume',sessionId,principal,{command,bundleManifestHash:parsed.manifestHash}),claim=await journal.claimCommand(tx,sessionId,principal,'resume',command,commandHash,authorization)
   if(claim.kind==='conflict')throw new ContentImportError('conflict','operation id was already used for another import command');if(claim.kind==='replay')return claim.session
   const session=claim.session;if(!session)throw new ContentImportError('integrity','resume claim did not return session');if(session.state!=='validated'&&session.state!=='applying')fail('stale-journal','import is not resumable');if(session.nextSection===null)throw new ContentImportError('stale-journal','import is already staged');if(parsed.manifestHash!==session.manifestHash)fail('stale-plan','bundle manifest differs from session')
   const currentPlan=await planContentImport(tx,authorization,principal,bundle,{scope:session.scope,conflictPolicy:session.conflictPolicy});if(currentPlan.planHash!==session.planHash||currentPlan.destinationCorpusVersion!==session.destinationCorpusVersion)fail('stale-plan','destination corpus or plan evidence changed')
   if(await destinationCorpusVersion(tx,session.scope)!==session.destinationCorpusVersion)fail('stale-plan','destination corpus changed after planning')
   const section=session.nextSection,offset=session.nextOffset,batchSize=bundleLimits(bundle).batchSize,items=sectionItems(parsed,section),slice=items.slice(offset,offset+batchSize),mutations:ContentSchemaValue[]=[]
-  for(const item of slice)mutations.push(await stageMutation(tx,session,section,item))
+  for(const item of slice)mutations.push(await stageMutation(tx,session,section,item,sanitize))
   const next=nextCoordinate(parsed,section,offset+slice.length,batchSize),result:ContentImportSession=Object.freeze({...session,state:next.section===null?'staged':'applying',appliedBatches:session.appliedBatches+1,nextSection:next.section,nextOffset:next.offset})
   const batch:StagedBatch=Object.freeze({section,offset,mutations:Object.freeze(mutations)});await journal.recordBatch(sessionId,session.appliedBatches,schemaValue(batch),tx);await journal.completeCommand(tx,sessionId,'resume',command,commandHash,result);return result
 }
@@ -591,7 +611,9 @@ export async function prepareResumeContentImportD1(
   bundle:ContentExportBundle,
   sessionIdInput:string,
   command:ContentImportCommand,
+  deps:ContentImportDependencies,
 ):Promise<D1PreparedContribution<ContentImportSession>>{
+  const sanitize=requireSanitizer(deps)
   assertD1Scope(command.scope)
   const sessionId=boundedString(sessionIdInput,'sessionId',128),operationId=boundedString(command.operationId,'operationId',256),parsed=await parsedBundleObject(bundle)
   if(parsed.manifestHash!==command.expectedManifestHash)fail('stale-plan','bundle manifest differs from command')
@@ -621,7 +643,7 @@ export async function prepareResumeContentImportD1(
   if(await hashDestinationCorpus(destinationSnapshot)!==session.destinationCorpusVersion)fail('stale-plan','destination corpus changed after planning')
   const section=session.nextSection;if(section===null)throw new ContentImportError('stale-journal','import is already staged');const offset=session.nextOffset,items=sectionItems(parsed,section),slice=items.slice(offset,offset+bundleLimits(bundle).batchSize),mutations:ContentSchemaValue[]=[]
   const definitionBeforeImage = section === 'type' || section === 'status' ? capturedDefinitionBeforeImages(corpus) : undefined
-  for(const item of slice)mutations.push(await stageMutation(db,session,section,item,definitionBeforeImage))
+  for(const item of slice)mutations.push(await stageMutation(db,session,section,item,sanitize,definitionBeforeImage))
   const staged:StagedBatch=Object.freeze({section,offset,mutations:Object.freeze(mutations)}),ordinal=session.appliedBatches,next=nextCoordinate(parsed,section,offset+slice.length,bundleLimits(bundle).batchSize)
   const result:ContentImportSession=Object.freeze({...session,state:next.section===null?'staged':'applying',appliedBatches:ordinal+1,journalVersion:String(Number(session.journalVersion)+1),nextSection:next.section,nextOffset:next.offset})
   const nextPayload=JSON.stringify(schemaValue({...payload,preflightDestinationCorpusSnapshot:destinationSnapshot,session:result,batches:[...batches,{batch:ordinal,beforeImage:schemaValue(staged)}]})),pendingPayload=JSON.stringify(schemaValue({kind:'resume',commandHash,principalScope:scope})),committedPayload=JSON.stringify(schemaValue({kind:'resume',commandHash,principalScope:scope,session:result})),now=new Date().toISOString()
