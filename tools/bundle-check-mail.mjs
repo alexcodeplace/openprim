@@ -4,11 +4,12 @@ import { build } from 'esbuild'
 // The two email examples on openprim.net/compare, and the bytes each takes after `esbuild app.ts --bundle --minify
 // --platform=node` and `gzip -9`. Whatever else @openprim/mail can do has an import path of its own, so an app that sends a
 // plain email stays at that size. It was 3042 and 1507 before every email was checked for lost files, line breaks in headers, a
-// second address in a name and headers or tags without a value, and before errors said how long to wait.
+// second address in a name and headers or tags without a value, and before errors said how long to wait. It was 3338 and 1830
+// before a request that can never be sent, such as one with a broken key, was an error of its own that nobody tries again.
 const SLACK = 24
 const PROVIDERS = {
-  resend: { adapter: 'makeResendAdapter', key: 'RESEND_API_KEY', bytes: 3338, retryKey: '\n    idempotencyKey: `receipt-${order}`,' },
-  sendgrid: { adapter: 'makeSendGridAdapter', key: 'SENDGRID_API_KEY', bytes: 1830, retryKey: '' },
+  resend: { adapter: 'makeResendAdapter', key: 'RESEND_API_KEY', bytes: 3398, retryKey: '\n    idempotencyKey: `receipt-${order}`,' },
+  sendgrid: { adapter: 'makeSendGridAdapter', key: 'SENDGRID_API_KEY', bytes: 1857, retryKey: '' },
 }
 const attachments = (name, others) => ({ imports: `import { ${name} } from '@openprim/mail/attachments'`, config: `, attachments: ${name}`, others })
 const schedule = (name, key, others) => ({

@@ -7,12 +7,18 @@ import { toPostmarkMessage } from './postmark-message.js'
 
 export type PostmarkAdapterConfig<M extends MailMessage = PlainMailMessage> = {
   serverToken: string
+  /**
+   * The ID of the message stream, such as `broadcast` for newsletters. Without one, Postmark takes its stream for transactional
+   * email, `outbound`: https://postmarkapp.com/developer/api/email-api
+   */
+  messageStream?: string
   /** `postmarkAttachments` from `@openprim/mail/attachments`. */
   attachments?: AttachmentSupport<'postmark', M>
 }
 
 export function makePostmarkAdapter<M extends MailMessage = PlainMailMessage>({
   serverToken,
+  messageStream,
   attachments,
 }: PostmarkAdapterConfig<M>): MailAdapter<M> {
   const client = new ServerClient(serverToken)
@@ -20,7 +26,7 @@ export function makePostmarkAdapter<M extends MailMessage = PlainMailMessage>({
   return {
     async send(msg: M): Promise<MailResult> {
       checkApiKey(serverToken)
-      const message = { ...toPostmarkMessage(msg), ...(attachments ?? refuseFiles)(msg, 'postmark') }
+      const message = { ...toPostmarkMessage(msg, messageStream), ...(attachments ?? refuseFiles)(msg, 'postmark') }
       try {
         // msg.idempotencyKey is intentionally NOT forwarded — Postmark has no
         // API-level idempotency (verified 2026-06-14). The dropped field is

@@ -1,5 +1,6 @@
 import { askBrevo, invalidAnswer, type BrevoApiCreds } from './brevo-api.js'
 import { MarketingProviderError } from './index.js'
+import { sha256 } from './sha256.js'
 
 /**
  * The name of the list that a campaign gets, with the lists that its people come from. The mark at its end is made from the ID of
@@ -8,8 +9,7 @@ import { MarketingProviderError } from './index.js'
  */
 export async function campaignListName(campaignId: string, listId: number, from: number[]): Promise<string> {
   const lists = from.join(', ')
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`openprim: list ${listId} of campaign ${campaignId} from ${lists}`))
-  const mark = Array.from(new Uint8Array(digest).subarray(0, 8), (byte) => byte.toString(16).padStart(2, '0')).join('')
+  const mark = (await sha256(`openprim: list ${listId} of campaign ${campaignId} from ${lists}`)).slice(0, 16)
   return `Campaign ${campaignId}, people with consent from ${from.length === 1 ? 'list' : 'lists'} ${lists} (${mark})`
 }
 

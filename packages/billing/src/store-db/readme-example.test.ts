@@ -26,7 +26,7 @@ describe('the timer of the README', () => {
       paid: 'succeeded', 'paid long ago': 'succeeded', canceled: 'canceled', new: 'requires_payment_method', left: 'requires_payment_method',
       'bank transfer': 'processing', voucher: 'requires_action', 'left at the bank': 'requires_action',
     }
-    const action: Record<string, string> = { voucher: 'oxxo_display_details', 'left at the bank': 'redirect_to_url' }
+    const action: Record<string, string> = { voucher: 'oxxo_display_details', 'left at the bank': 'alipay_handle_redirect' }
     const payment = (id: string) => ({
       id, status: status[id], amount_received: 1250, currency: 'eur', next_action: status[id] === 'requires_action' ? { type: action[id] } : null,
     })
