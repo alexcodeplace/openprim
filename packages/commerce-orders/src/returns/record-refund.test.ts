@@ -53,9 +53,9 @@ describe('recordRefund', () => {
   it('ends a refund that was asked for', async () => {
     const { db, record, refunds, status, orderId, line } = await setup()
     await executeRefund(db, orderId, [{ orderLineId: line, qty: 1, amount: 1000n }], async () => ({ kind: 'pending' }), { isAdmin: true }, { operationId: 'one' })
-    const [{ id }] = await refunds() as [{ id: string }]
-    expect([await record({ providerRef: 're_1', amount: 1000n, intentId: id }), await record({ providerRef: 're_1', amount: 1000n, intentId: id })]).toEqual([true, false])
-    expect(await refunds()).toMatchObject([{ id, status: 'executed', providerRef: 're_1', operationId: 'one' }])
+    const intentId = (await refunds())[0]!.id
+    expect([await record({ providerRef: 're_1', amount: 1000n, intentId }), await record({ providerRef: 're_1', amount: 1000n, intentId })]).toEqual([true, false])
+    expect(await refunds()).toMatchObject([{ id: intentId, status: 'executed', providerRef: 're_1', operationId: 'one' }])
     expect(await status()).toBe('refunded')
   })
 
