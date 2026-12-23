@@ -153,6 +153,7 @@ export class AlreadyMemberError extends TenancyError {
 
 /** This user is the only active owner of the team. Make somebody else an owner first. */
 export class LastOwnerError extends TenancyError {
+  get publicError() { return { code: 'LAST_OWNER', status: 409 } }
   override readonly name = 'LastOwnerError'
   constructor(
     message: string,
