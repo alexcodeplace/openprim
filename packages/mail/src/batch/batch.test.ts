@@ -73,6 +73,11 @@ describe('Resend', () => {
     expect(calls.map(({ body }) => body.length)).toEqual([2])
   })
 
+  it('takes a message whose list of files is empty', async () => {
+    const { fetchImpl } = provider(resend)
+    expect(ids(await makeResendBatch({ apiKey: 'key', fetchImpl }).send([{ ...message(0), attachments: [] } as never]))).toEqual(['Subject-0'])
+  })
+
   it('when Resend refuses the whole request, every message of it says so', async () => {
     const { fetchImpl } = provider(() => json({ message: 'private to@example.com' }, 422))
     const results = await makeResendBatch({ apiKey: 'key', fetchImpl }).send(messages(3))
