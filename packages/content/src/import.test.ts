@@ -201,7 +201,7 @@ describe('native content import',()=>{
     await expect(planContentImport(client as never,authorization,admin,manifest,{scope:{tenantKey:'tenant-1',typeKeys:['book']},conflictPolicy:'mappedReplacement'})).rejects.toMatchObject({code:'integrity',detail:'definitionVersion.createdAt contains an invalid timestamp'})
   })
 
-  it('chunks every derived D1 status, definition-version, and taxonomy set at the provider bind ceiling',async()=>{
+  it('reads more than a hundred D1 statuses, definition versions and taxonomies',async()=>{
     const {client}=await d1Fixture(),base=await bundle(),statuses=[] as Record<string,unknown>[],taxonomies=[] as Record<string,unknown>[]
     for(let index=0;index<101;index++){const key=`status-${index}`,definition=normalizeContentStatusDefinition({...draftStatus(),key,label:`Status ${index}`}),canonicalHash=await canonicalContentMigrationHash(definition);statuses.push({key,origin:'db',version:1,revision:1,active:true,canonicalHash,definition,versions:[{revision:1,canonicalHash,definition,origin:'db',createdAt:fixed}]});taxonomies.push({key:`taxonomy-${index}`,version:'1'})}
     const definition=normalizeContentTypeDefinition({...bookType(),statusKeys:['status-0'],taxonomies:[]}),canonicalHash=await canonicalContentMigrationHash(definition),manifest=JSON.parse(JSON.stringify({...base,types:[{key:'book',origin:'db',version:1,revision:1,active:true,canonicalHash,definition,versions:[{revision:1,canonicalHash,definition,origin:'db',createdAt:fixed}]}],statuses,taxonomies,terms:[],entries:[],revisions:[]})) as ContentExportBundle

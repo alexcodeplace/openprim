@@ -129,6 +129,22 @@ describe('notify with a store that can claim', () => {
     expect((await notify(baseEvent(), context(dedup, send)))[0]).toMatchObject({ status: 'failed', error: { message: 'smtp away' } })
   })
 
+  it('keeps what another call has claimed when a send that took too long fails', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: 0 })
+    try {
+      const dedup = claimingStore()
+      const slow = async (): Promise<ChannelResult> => {
+        vi.setSystemTime(301_000)
+        expect(await dedup.claim('evt-1:email:a@example.com', 300)).toBe(true) // another call, which is sending now
+        throw new Error('smtp away')
+      }
+      expect((await notify(baseEvent(), context(dedup, slow)))[0]).toMatchObject({ status: 'failed' })
+      expect(await notify(baseEvent(), context(dedup, slow))).toEqual([inProgress])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('claims nothing for an event without a key', async () => {
     const dedup = claimingStore()
     const send = vi.fn(async (): Promise<ChannelResult> => ({ ok: true }))

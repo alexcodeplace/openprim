@@ -8,6 +8,10 @@ More on the package page: [openprim.net/packages/billing](https://openprim.net/p
 `@openprim/ledger`, `@openprim/db` and `drizzle-orm` too, so install the ones you use, and update `ledger` together with `billing`. The type of the database you pass in
 comes from Drizzle: without `drizzle-orm`, TypeScript can't check it.
 
+**`LedgerOutdatedError`?** Your `ledger` is too old to see that a payment or refund is booked already, so nothing was booked. Update it
+with `npm install @openprim/ledger@latest`. If you pass a function of your own instead of `appendEntry`, let it hand over all fields
+and say so: `Object.assign(yours, { knowsSameAs: appendEntry.knowsSameAs })`.
+
 ## Remember charges and webhooks
 
 `settleCharge` needs a place to save each charge before the provider hears of it. So a crash neither loses a payment nor takes it
@@ -97,11 +101,10 @@ Keep `charge_intents` as long as the orders. When a settled charge is gone, its 
 A PayPal payment has two steps. The buyer approves it on PayPal's site, then you take the money with `captureOrder`.
 
 ```ts
-import type { LedgerSeam } from '@openprim/billing'
 import { PaypalProvider } from '@openprim/billing/paypal'
 import { appendEntry } from '@openprim/ledger'
 
-const ledger = { appendEntry: appendEntry as LedgerSeam['appendEntry'] }
+const ledger = { appendEntry }
 const paypal = new PaypalProvider({
   clientId, clientSecret, webhookId,
   merchantId, // Set this. Without it, a payment to another account can count as paid.
@@ -498,6 +501,37 @@ Morning creates the paid document automatically, so `emitsInvoiceOnCharge` is `t
 
 Morning has no documented refund API. Catch `isUnsupportedOperation(error)` and show a
 refund-unavailable/manual-support state; never report a successful reversal.
+
+## Read, cancel and pay back a Stripe payment
+
+`stripe` from `@openprim/billing/stripe` has a call for each, so you need no Stripe client of your own. Save `providerRef` from `charge`
+with your order:
+
+```ts
+import { stripe } from '@openprim/billing/stripe'
+
+const payments = stripe({ secretKey, webhookSecret })
+const ref = { chargeKey: order.id, providerRef: order.paymentId, amount: order.total, currency: order.currency }
+
+const now = await payments.readCharge(ref)     // the return page, or to show the form again
+const end = await payments.cancelCharge(ref)   // nobody can pay it any more, if `end.kind` is 'cancelled'
+await payments.refund({ refundKey: 'return-7', providerChargeId: order.paymentId, amount: 500 })
+```
+
+`readCharge` and `cancelCharge` say how the payment is:
+
+| `kind` | What it means |
+| --- | --- |
+| `requires_client_action` | The buyer has to pay, or to try again. Give `clientSecret` to Stripe's form. |
+| `pending` | The buyer is done and the money comes later, as with a bank debit or a voucher. It's not cancelled. |
+| `settled` | You have the money. Pass the result to `confirmSettlement`. `refunds` has what went back. |
+| `refunded` | The buyer paid and got all of it back. |
+| `cancelled` | No money comes any more. |
+
+- **Close an order only on `cancelled`.** The buyer can be faster than you, and then it's `settled`. After an error you know nothing: try again.
+- `refund` looks for a refund with the same `refundKey` first, so a second try pays nothing twice, even days later. It takes a seller's
+  share back when the payment gave them one.
+- Another amount, currency or charge than the payment has is an error.
 
 ### Observe an original Stripe payment without creating one
 

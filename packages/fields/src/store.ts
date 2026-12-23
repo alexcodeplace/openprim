@@ -42,9 +42,7 @@ export type FieldsAdapterKind = "d1" | "postgres";
 /** Dialect-neutral flat-corpus reader, backed by the DB callback `execute()` seam. */
 export interface FieldsFlatCorpusReader {
   readonly adapter: FieldsAdapterKind;
-  execute<Row extends Record<string, unknown> = Record<string, unknown>>(
-    query: SQLWrapper
-  ): Promise<readonly Row[]>;
+  execute(query: SQLWrapper): Promise<unknown>;
 }
 
 export type FieldsStoreErrorCode =

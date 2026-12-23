@@ -1,7 +1,7 @@
 import Stripe from 'stripe'
 import { InvalidRequestError } from '../errors.js'
 import { money, plainAmount } from '../holds.js'
-import type { ProviderEvent } from '../index.js'
+import { idempotencyKey, type ProviderEvent } from '../index.js'
 import { assertSameCharge, type SavedCharge, SavedConflictError, type SavedMethod, type SavedProvider, savedProvider } from '../saved.js'
 import { DEFAULT_API_VERSION } from '../stripe-api-version.js'
 
@@ -25,10 +25,10 @@ export function stripeSaved(secretKey: string, options: { stripe?: Stripe; apiVe
   return savedProvider({
     async startSave({ saveKey, customerRef }) {
       if (!saveKey) throw new InvalidRequestError('startSave needs a saveKey', { field: 'saveKey' })
-      const customer = customerRef ?? (await client.customers.create({ metadata: SAVED }, { idempotencyKey: `customer:${saveKey}` })).id
+      const customer = customerRef ?? (await client.customers.create({ metadata: SAVED }, { idempotencyKey: idempotencyKey(['customer', saveKey]) })).id
       const intent = await client.setupIntents.create({
         customer, usage: 'off_session', automatic_payment_methods: { enabled: true }, metadata: { ...SAVED, saveKey },
-      }, { idempotencyKey: `save:${saveKey}` }).catch(conflict(saveKey, `customer ${customer}`))
+      }, { idempotencyKey: idempotencyKey(['save', saveKey]) }).catch(conflict(saveKey, `customer ${customer}`))
       return { providerRef: intent.id, customerRef: customer, clientSecret: secretOf(intent) }
     },
 
@@ -72,7 +72,8 @@ export function stripeSaved(secretKey: string, options: { stripe?: Stripe; apiVe
     },
 
     chargeRefOf(event) {
-      if (event.kind === 'settlement') return event.providerRef
+      // A direct debit can still fail days after `charge` said `pending`.
+      if (event.kind === 'settlement' || event.kind === 'payment_failed') return event.providerRef
       const { type, object } = stripeEvent(event)
       const intent = object as Stripe.PaymentIntent | undefined
       return type?.startsWith('payment_intent.') && intent?.metadata?.openprim === SAVED.openprim ? intent.id : undefined

@@ -3,7 +3,7 @@
 "@openprim/db": minor
 ---
 
-Comments work on D1. Create the table with the statements of `commentsD1Sql()` and pass the D1 client.
+Comments work on D1: pass the D1 client. `pushSchema(db)` creates the table, on Postgres and on D1, and `commentsD1Sql()` gives the statements for a D1 migration file.
 
 `getById` returns published comments. Pass the signed-in actor to also get that person's own comments, and a moderator to get any comment, as `list` already works. An edit by anyone but a moderator puts a published comment back to `pending`, so approve it again or run `moderate` on it.
 

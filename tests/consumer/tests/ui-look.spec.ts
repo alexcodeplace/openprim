@@ -32,6 +32,34 @@ for (const [scheme, accent] of MODES) {
   })
 }
 
+test('the page has a maximum width, and buttons have space at their sides', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await open(page)
+  expect((await page.getByTestId('page').boundingBox())!.width).toBe(896)
+  expect(await style(button(page, 'Save'), 'padding-left')).toBe('16px')
+  expect(await style(button(page, 'Save'), 'padding-right')).toBe('16px')
+})
+
+for (const [scheme] of MODES) {
+  test.describe(`in ${scheme} mode`, () => {
+    test.use({ colorScheme: scheme })
+
+    test('the page behind a dialog gets darker', async ({ page }) => {
+      await open(page)
+      await button(page, 'Open dialog').click()
+      expect(await page.evaluate(() => getComputedStyle(document.elementFromPoint(5, 5)!).backgroundColor)).toBe('rgba(0, 0, 0, 0.28)')
+    })
+
+    test('the days of a calendar are easy to read, also under the mouse', async ({ page }) => {
+      await open(page)
+      for (const date of [/February 12, 2026/, /February 10, 2026, selected/]) {
+        await page.getByRole('button', { name: date }).hover()
+        expect((await new AxeBuilder({ page }).include('#calendar').withRules(['color-contrast']).analyze()).violations).toEqual([])
+      }
+    })
+  })
+}
+
 test('the layout components have their gaps', async ({ page }) => {
   await open(page)
   expect(await style(page.getByTestId('stack'), 'row-gap')).toBe('24px')

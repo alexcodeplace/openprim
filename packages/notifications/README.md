@@ -53,7 +53,7 @@ The example runs on PGlite, a Postgres that lives inside your process. In produc
 
 ## Send an event once
 
-Before it sends, `notify` reserves the event with `claim`. A second call with the same event gets `status: 'failed'` with the error code `in_progress` until the first one is done, because the first one can still fail. Let your job try again, and it gets `deduped`. A process that dies while it sends keeps the event for 5 minutes. After that, another call can send it.
+Before it sends, `notify` reserves the event with `claim`. A second call with the same event gets `status: 'failed'` with the error code `in_progress` until the first one is done, because the first one can still fail. Let your job try again, and it gets `deduped`. A process that dies while it sends keeps the event for 5 minutes. After that, another call can send it. The same goes for a send that takes longer, so keep the waits in `retry` shorter than that.
 
 In Postgres, the store is one table:
 
