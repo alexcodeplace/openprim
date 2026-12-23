@@ -155,8 +155,14 @@ const checkout = stripeCheckout({
 ### One cart, one payment, with both providers
 
 A buyer who presses "pay" in two tabs pays once: before a cart gets a second order, the payment of the first one is ended, or the
-first order counts. `cart.id` has to be the ID of the buyer's cart. If your carts have none, set `onePerCart: false`. When the provider
-doesn't answer, `start` throws `PaymentUnclearError`: send the same request again in a moment.
+first order counts. `cart.id` has to be the ID of the buyer's cart. If your carts have none, set `onePerCart: false`. Empty the cart when
+its order is paid, because a paid order doesn't stop the next one.
+
+It needs the table `checkout_cart`, which `pushSchema(db)` of this package makes. Run that again if you had the checkout before. **Do you
+take PayPal and Stripe?** Make both checkouts with the same `db`, on every server that calls `start`. Then a buyer can change between
+them, and one ends the open payment of the other.
+
+When the provider doesn't answer, `start` throws `PaymentUnclearError`: send the same request again in a moment.
 
 ## Payment webhooks
 
@@ -201,15 +207,18 @@ const payments = stripe({ secretKey, webhookSecret })
 const deps: CheckoutDeps = {
   provider: payments, ledger, db, intentStore, fulfillment,
   onePerCart: payments,
-  // Money that pays for nothing: a second payment for an order, or one for an order that had ended. Send it back, or tell a person.
-  onProblem: async ({ providerRef, amount }) => {
-    await payments.refund({ refundKey: `back-${providerRef}`, providerChargeId: providerRef, amount })
+  // Money for an order that had ended. Nothing is delivered for it, so send it back.
+  onLatePayment: async ({ providerRef, amount }) => {
+    await payments.refund({ refundKey: `late-${providerRef}`, providerChargeId: providerRef, amount })
   },
+  // A second payment for an order. A person looks at both and sends one back.
+  onProblem: ({ message }) => tellStaff(message),
 }
 ```
 
 **Set `onProblem`, also without `onePerCart`,** and pass the same function to `ingestWebhook`. Without it, only your error log says that a
-buyer paid for nothing. For an order that had ended you can use `onLatePayment` instead, which also gets the order.
+buyer paid for nothing. It also gets money for an order that had ended when you leave out `onLatePayment`. One payment can have several IDs,
+such as `pi_1` and `ch_1`. Only two payment intents of Stripe count as two payments. Anything else is an `OrderChargeConflictError`.
 
 Before a cart gets a second order, `startCheckout` asks how the first payment is:
 

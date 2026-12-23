@@ -39,6 +39,7 @@ export async function pushPaymentsSchema<S extends typeof paymentsSchema>(db: Qu
   try {
     await db.execute(sql`SELECT idempotency_key FROM ledger_entries LIMIT 0`)
     await db.execute(sql`SELECT operation_id FROM refund_intent LIMIT 0`)
+    await db.execute(sql`SELECT provider_ref FROM checkout_cart LIMIT 0`)
     await db.execute(sql`CREATE TABLE IF NOT EXISTS checkout_payment (
       order_id uuid PRIMARY KEY,
       provider text NOT NULL,

@@ -44,20 +44,20 @@ async function paysForNothing<S extends OrdersSchema>(
   const payment = { chargeKey, providerRef, amount, currency }
   const text = `Payment ${providerRef} (${amount} ${currency} in the smallest unit)`
   if (now.chargeRef && now.chargeRef !== providerRef) {
-    // One payment can have two IDs, such as `pi_1` and `ch_1` at Stripe. So this isn't certain, and `settleCheckout` refuses it.
-    if (kindOfId(now.chargeRef) !== kindOfId(providerRef)) return false
-    await report({ ...payment, kind: 'second_payment', paidBy: now.chargeRef, message: `${text} is a second one for order ${orderId}, which ${now.chargeRef} had paid. Send it back` })
+    // One payment can have two IDs, such as `pi_1` and `ch_1` at Stripe, or an order and a capture at PayPal. Only two payment
+    // intents are two payments for certain. `settleCheckout` refuses anything else.
+    if (![now.chargeRef, providerRef].every((id) => /^pi_/.test(id))) return false
+    await report({ ...payment, kind: 'second_payment', paidBy: now.chargeRef, message: `${text} is a second one for order ${orderId}, which ${now.chargeRef} had paid. Look at both, and send one back` })
     return true
   }
   if (now.status !== 'failed' && now.status !== 'cancelled') return false
+  // This one had paid the order before it ended, so it isn't late. Whoever ended the order knows about it.
+  if (now.chargeRef) return true
   const ended = deps.onLatePayment && await getOrderById(db, orderId, { isAdmin: true })
   if (ended) await deps.onLatePayment?.({ order: ended, providerRef, amount, currency })
   else await report({ ...payment, kind: 'late_payment', message: `${text} came for order ${orderId}, which is ${now.status}. Send it back` })
   return true
 }
-
-/** `pi_` for `pi_123`, and nothing for an ID that doesn't say what it is. */
-const kindOfId = (id: string) => /^[a-z]+_/.exec(id)?.[0]
 
 /** Null for a charge that is not from a checkout. When such a payment fails, there is nothing to do here. */
 function orderIdOf(chargeKey: string): string | null {

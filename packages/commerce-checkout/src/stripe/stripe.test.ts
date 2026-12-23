@@ -26,6 +26,7 @@ function fakeStripe(prefix: string) {
   const server = {
     intents, refunds, calls: [] as string[], refundStatus: 'succeeded', loseAnswers: 0, down: false,
     whileCancelling: (_intent: Intent): void => {},
+    whileReading: async (_id: string): Promise<void> => {},
     pay: (id: string, status = 'succeeded') => { Object.assign(intents.get(id)!, { status, amount_received: status === 'succeeded' ? intents.get(id)!.amount : 0 }) },
     forgetKeys: () => { known.clear() },
   }
@@ -51,7 +52,10 @@ function fakeStripe(prefix: string) {
         intents.set(id, intent)
         return intent
       }),
-      retrieve: async (id: string) => ({ ...find(id) }),
+      retrieve: async (id: string) => {
+        await server.whileReading(id)
+        return { ...find(id) }
+      },
       cancel: async (id: string) => {
         server.calls.push(`cancel ${id}`)
         const intent = find(id)
@@ -206,6 +210,19 @@ describe('a checkout paid with Stripe', () => {
     expect(shop.onFail).not.toHaveBeenCalled()
   })
 
+  it('keeps an order that gets a day old while Stripe is asked, until its payment has ended', async () => {
+    const shop = open()
+    const { orderId, paymentId } = await shop.checkout()
+    shop.server.whileReading = async () => {
+      shop.server.whileReading = async () => {}
+      await wait(orderId, '25 hours')
+    }
+    expect(await shop.finish(orderId)).toMatchObject({ status: 'charging' })
+    expect(shop.server.intents.get(paymentId)!.status).toBe('requires_payment_method')
+    await shop.finishOpen()
+    expect([shop.server.intents.get(paymentId)!.status, (await orderOf(orderId))?.failureReason]).toEqual(['canceled', 'stripe: abandoned'])
+  })
+
   it('reports money for an order that has failed, and books its refund', async () => {
     const shop = open()
     const { orderId, paymentId } = await shop.checkout()
@@ -289,6 +306,22 @@ describe('a checkout paid with Stripe', () => {
     expect(await shop.event('payment_intent.succeeded', { id: 'pi_other', amount_received: 500, currency: 'usd', metadata: { chargeKey: 'other' } })).toBe(200)
     expect(await shop.event('customer.created', { id: 'cus_1' })).toBe(200)
     expect(shop.reports).toEqual([])
+  })
+
+  it('ends the payment of a call that was cut off before the cart knew it', async () => {
+    const shop = open()
+    const cart = { ...baseCheckoutInput().cart, id: `cart-${crypto.randomUUID()}` }
+    const input = { ...baseCheckoutInput(), cart }
+    await pool.query(`CREATE FUNCTION cut_off() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'cut off'; END $$`)
+    await pool.query('CREATE TRIGGER cut_off BEFORE UPDATE ON checkout_cart FOR EACH ROW EXECUTE FUNCTION cut_off()')
+    await expect(shop.start(input)).rejects.toThrow()
+    await pool.query('DROP FUNCTION cut_off CASCADE')
+    const first = await shop.start(input)
+    expect(first.clientSecret).toBeTruthy()
+    await pool.query(`UPDATE checkout_cart SET created_at = created_at - interval '2 minutes'`)
+    const second = await shop.start({ ...baseCheckoutInput(), cart })
+    expect([(await orderOf(first.orderId))?.status, second.status]).toEqual(['failed', 'charging'])
+    expect([...shop.server.intents.values()].map(({ status }) => status)).toEqual(['canceled', 'requires_payment_method'])
   })
 
   it('lets a cart be paid once from two tabs at the same moment', async () => {

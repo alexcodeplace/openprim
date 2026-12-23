@@ -478,6 +478,8 @@ export async function startCheckoutWith<S extends OrdersSchema>(
     )
   }
 
+  // The money is here. When the next lines are cut off, the cart still finds this payment.
+  await cartOf?.keep(order.id, result.providerRef)
   await settleCheckout(deps, order.id, result.providerRef, result.amount, result.currency)
   return { orderId: order.id }
 }

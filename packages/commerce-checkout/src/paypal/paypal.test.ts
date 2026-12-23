@@ -6,6 +6,7 @@ import pg from 'pg'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { isChargeFailedError } from '@openprim/billing'
 import { type PaypalCaptureResult, PaypalProvider } from '@openprim/billing/paypal'
+import type { StripeProvider } from '@openprim/billing/stripe'
 import { fulfillOrder, type FulfillmentDbSchema } from '@openprim/commerce-fulfillment'
 import { stockReservation } from '@openprim/commerce-inventory'
 import { order, orderLine, refundIntent } from '@openprim/commerce-orders'
@@ -19,6 +20,7 @@ import { claimPurchaseCharge, preparePurchase, purchaseSession, recordPurchaseOu
 import { attribution, BUYER, deps as purchaseDeps, makePurchaseFixture, type PurchaseFixtureDb, request as purchaseRequest, resetPurchaseFixture } from '../purchase-fixture.test-support.js'
 import { settleCheckout } from '../settle.js'
 import { startCheckout } from '../start.js'
+import { stripeCheckout } from '../stripe/index.js'
 import { getCheckoutStatus } from '../status.js'
 import { baseCheckoutInput, buildCheckoutDeps, buildDigitalCart, BUYER_ID, countGrantsForOrder, seedDigitalVariant, VARIANT_DIGITAL, VARIANT_STALE } from '../test-fixtures.js'
 import { createFakePaymentProvider, fakeFulfillmentPorts } from '../testing/index.js'
@@ -275,6 +277,48 @@ describe('a checkout paid with PayPal', () => {
     const input = baseCheckoutInput()
     expect(await shop.checkout(input)).toEqual(await shop.checkout(input))
     expect(shop.server.orders.size).toBe(1)
+  })
+
+  it('takes the approved payment of the first order when the buyer checks the cart out again in another tab', async () => {
+    const shop = open()
+    const cart = { ...baseCheckoutInput().cart, id: `cart-${crypto.randomUUID()}` }
+    const { orderId, paymentId } = await shop.checkout({ ...baseCheckoutInput(), cart })
+    shop.server.approve(paymentId)
+    expect(await shop.start({ ...baseCheckoutInput(), cart })).toEqual({ orderId, status: 'paid' })
+    expect([shop.server.orders.size, await booked(orderId)]).toEqual([1, [1190n]])
+  })
+
+  it('has one open payment per cart, also when the buyer changes between PayPal and Stripe', async () => {
+    const shop = open()
+    const intents = new Map<string, string>()
+    const readCharge = async (ref: { providerRef: string }) => ({ ...ref, kind: intents.get(ref.providerRef), clientSecret: 'secret' })
+    const card = stripeCheckout({
+      db, deliver: async () => {}, report: (message) => { shop.reports.push(message) },
+      payments: {
+        readCharge,
+        charge: async ({ chargeKey }: { chargeKey: string }) => {
+          const providerRef = `pi_both${shops}x${intents.size + 1}`
+          intents.set(providerRef, 'requires_client_action')
+          return { kind: 'requires_client_action', chargeKey, providerRef, clientSecret: 'secret' }
+        },
+        cancelCharge: async (ref: { providerRef: string }) => {
+          intents.set(ref.providerRef, 'cancelled')
+          return readCharge(ref)
+        },
+      } as unknown as StripeProvider,
+    })
+    const cart = { ...baseCheckoutInput().cart, id: `cart-${crypto.randomUUID()}` }
+    const click = () => ({ ...baseCheckoutInput(), cart })
+
+    const first = await shop.checkout(click())
+    const second = await card.start(click())
+    expect([await status(first.orderId), second.status, second.clientSecret]).toEqual(['failed', 'charging', 'secret'])
+    const third = await shop.checkout(click())
+    expect([await status(second.orderId), [...intents.values()]]).toEqual(['failed', ['cancelled']])
+    // The buyer has approved it at PayPal, so that order counts, and Stripe gets no payment.
+    shop.server.approve(third.paymentId)
+    expect(await card.start(click())).toEqual({ orderId: third.orderId, status: 'paid' })
+    expect([await booked(third.orderId), intents.size]).toEqual([[1190n], 1])
   })
 
   it('is finished by the webhook when the buyer closes the tab, also when PayPal holds the payment first', async () => {

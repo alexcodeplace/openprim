@@ -105,8 +105,8 @@ export async function keepPayment<S extends OrdersSchema>(deps: Deps<S>, payment
   const kept = await db.update(checkoutCart).set({ providerRef }).where(eq(checkoutCart.orderId, orderId)).returning({ orderId: checkoutCart.orderId })
   if (kept.length > 0) return
   const [now] = await db.select({ status: order.status, total: order.total, currency: order.currency }).from(order).where(eq(order.id, orderId))
-  // An order from before `onePerCart` was set has no cart.
-  if (now?.status === 'charging') return
+  // An order from before `onePerCart` was set has no cart, and one that is paid by now has left it.
+  if (now && now.status !== 'failed' && now.status !== 'cancelled') return
   // The buyer never got it. If money comes all the same, it is late money of a failed order, and that gets reported.
   if (now) await payments.cancelCharge({ chargeKey: buildChargeKey(orderId), providerRef, amount: Number(now.total), currency: now.currency }).catch(() => {})
   throw new OrderNotChargeableError(orderId)

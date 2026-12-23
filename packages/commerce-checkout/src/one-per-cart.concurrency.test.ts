@@ -46,11 +46,12 @@ describe('one order per cart', () => {
     }
     const provider = {
       provider: 'stripe', emitsInvoiceOnCharge: false,
-      async charge({ chargeKey }: ChargeRequest): Promise<ChargeResult> {
+      async charge({ chargeKey, amount, currency }: ChargeRequest): Promise<ChargeResult> {
         const providerRef = `pi_${shop}_${payments.size + 1}`
         const payment: Payment = { chargeKey, status: 'requires_client_action', asked: [] }
         payments.set(providerRef, payment)
         await server.during('charge', payment)
+        if (payment.status === 'settled') return { kind: 'settled', chargeKey, providerRef, amount, currency }
         return { kind: 'requires_client_action', chargeKey, providerRef, clientSecret: `${providerRef}_secret` }
       },
     } as unknown as PaymentProvider
@@ -177,6 +178,15 @@ describe('one order per cart', () => {
     expect([...second.clientSecret!].length).toBeGreaterThan(0)
   })
 
+  it('gives the order whose money came at once, also when its call was cut off before it was paid', async () => {
+    const { start, server, payments } = open({ onSettle: async () => { throw new Error('cut off') } })
+    server.during = async (call, payment) => { if (call === 'charge') payment.status = 'settled' }
+    await expect(start()).rejects.toThrow('cut off')
+    await pool.query(`UPDATE checkout_cart SET created_at = created_at - interval '2 minutes'`)
+    expect(await start()).toEqual({ orderId: parseOrderId([...payments.values()][0]!.chargeKey) })
+    expect(payments.size).toBe(1)
+  })
+
   it('leaves the carts of other buyers alone, and an order that is paid does not hold up the next one', async () => {
     const { start, click, deps, ofOrder } = open()
     const first = await start()
@@ -240,6 +250,29 @@ describe('one order per cart', () => {
       expect(said.mock.calls.flat().join()).toMatch(new RegExp(`pi_late.*${first.orderId}.*Send it back`))
       said.mockRestore()
     })
+  })
+
+  it.each([['ch_1', 'ch_2'], ['ORDER1', 'CAPTURE1']])('refuses %s and then %s for one order, because it can be one payment', async (one, two) => {
+    const onProblem = vi.fn(async () => {})
+    const { start, deps } = open({ onProblem })
+    const { orderId } = await start()
+    const dispatch = makeSettlementDispatch(deps)
+    const event = { eventId: 'evt_1', kind: 'settlement' as const, chargeKey: buildChargeKey(orderId), providerRef: one, amount: 1190, currency: 'USD' }
+    await dispatch(event)
+    await expect(dispatch({ ...event, providerRef: two })).rejects.toMatchObject({ code: 'ORDER_CHARGE_CONFLICT' })
+    expect(onProblem).not.toHaveBeenCalled()
+  })
+
+  it('does not call a payment late that paid an order which was cancelled since', async () => {
+    const onProblem = vi.fn(async () => {})
+    const onLatePayment = vi.fn(async () => {})
+    const { start, deps } = open({ onProblem, onLatePayment })
+    const { orderId } = await start()
+    const event = { eventId: 'evt_1', kind: 'settlement' as const, chargeKey: buildChargeKey(orderId), providerRef: 'pi_paid', amount: 1190, currency: 'USD' }
+    await makeSettlementDispatch(deps)(event)
+    await db.update(order).set({ status: 'cancelled' }).where(eq(order.id, orderId))
+    await makeSettlementDispatch(deps)(event)
+    expect([onProblem.mock.calls, onLatePayment.mock.calls, await statusOf(orderId)]).toEqual([[], [], 'cancelled'])
   })
 
   it('reports a second payment for an order that is paid, and the order stays as it is', async () => {

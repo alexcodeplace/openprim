@@ -14,6 +14,7 @@ import { CheckoutRequestConflictError } from './errors.js'
 import { keepPayment } from './one-per-cart.js'
 import { checkoutPayment, type PaymentsDbSchema } from './payments-schema.js'
 import { RefundOpenError } from './refund-open.js'
+import { checkoutCart } from './schema.js'
 import { startCheckoutWith } from './start.js'
 import type { CheckoutDeps, CheckoutInput, OpenPayment, OpenPayments } from './types.js'
 
@@ -123,6 +124,10 @@ function orderFor(user: CheckoutUser, orderId: string): string {
 
 const ledger: LedgerSeam = { appendEntry }
 
+/** The checkouts of each database. PayPal and Stripe share the carts of a shop, so one has to find a payment of the other. */
+const shops = new WeakMap<object, Map<string, Shop>>()
+type Shop = { gateway: Gateway; finish: (orderId: string) => Promise<CheckoutPaymentState | null> }
+
 /**
  * Takes payments for the orders of this package. Every call reads what the provider has and brings the order, the ledger and the
  * delivery in line with it, so calls may be repeated, run at the same time or stop halfway.
@@ -143,7 +148,11 @@ export function providerCheckout<S extends PaymentsDbSchema, Payments>(setup: Pr
     async charge(request) {
       const orderId = parseOrderId(request.chargeKey)
       const { paymentId, clientSecret } = await gateway.charge(request, orderId)
-      await db.update(checkoutPayment).set({ paymentId }).where(eq(checkoutPayment.orderId, orderId))
+      // Both or neither, before the buyer gets it: a cart that doesn't know its payment can't end it.
+      await db.transaction(async (tx) => {
+        if (setup.onePerCart !== false) await tx.update(checkoutCart).set({ providerRef: paymentId }).where(eq(checkoutCart.orderId, orderId))
+        await tx.update(checkoutPayment).set({ paymentId }).where(eq(checkoutPayment.orderId, orderId))
+      })
       return { kind: 'requires_client_action', chargeKey: request.chargeKey, providerRef: paymentId, clientSecret }
     },
     async parseWebhook(raw, headers) {
@@ -152,9 +161,18 @@ export function providerCheckout<S extends PaymentsDbSchema, Payments>(setup: Pr
       return { eventId, kind: 'other', raw: about }
     },
   }
+  /** The checkout that takes the payment of this order. */
+  async function shopOf(orderId: string): Promise<Shop> {
+    const [row] = await db.select({ provider: checkoutPayment.provider }).from(checkoutPayment).where(eq(checkoutPayment.orderId, orderId))
+    if (!row || row.provider === gateway.provider) return { gateway, finish }
+    const other = shops.get(setup.db)?.get(row.provider)
+    if (!other) throw new Error(`order ${orderId} is paid with ${row.provider}, so make that checkout on this server too, with the same db`)
+    return other
+  }
   const openPayments: OpenPayments = {
-    readCharge: async (payment) => ({ kind: kindOf(await gateway.read(payment, false)) }),
-    cancelCharge: async (payment) => ({ kind: kindOf(await gateway.giveUp(payment)) }),
+    // The first order still waits for its money. When the buyer has approved it at PayPal, this takes it, and that order counts.
+    readCharge: async (payment) => ({ kind: kindOf(await (await shopOf(parseOrderId(payment.chargeKey))).gateway.read(payment, true)) }),
+    cancelCharge: async (payment) => ({ kind: kindOf(await (await shopOf(parseOrderId(payment.chargeKey))).gateway.giveUp(payment)) }),
   }
   const startDeps: CheckoutDeps<PaymentsDbSchema> = {
     db, provider, ledger,
@@ -178,8 +196,10 @@ export function providerCheckout<S extends PaymentsDbSchema, Payments>(setup: Pr
     const { orderId, clientSecret } = started
     if (clientSecret && !(repeated && gateway.paysHere)) return { orderId, status: 'charging', clientSecret }
     // The buyer was here before. When the provider's answer got lost that time, ask again.
-    const [open] = await db.select({ paymentId: checkoutPayment.paymentId, status: order.status, total: order.total, currency: order.currency })
+    const [open] = await db.select({ provider: checkoutPayment.provider, paymentId: checkoutPayment.paymentId, status: order.status, total: order.total, currency: order.currency })
       .from(checkoutPayment).innerJoin(order, eq(order.id, checkoutPayment.orderId)).where(eq(order.id, orderId))
+    // The first order of the cart counts, and the buyer has paid it with the other provider.
+    if (open && open.provider !== gateway.provider) return { orderId, status: (await (await shopOf(orderId)).finish(orderId))?.status ?? open.status }
     if (open?.status === 'charging' && !open.paymentId) {
       const charged = await provider.charge({ chargeKey: buildChargeKey(orderId), amount: Number(open.total), currency: open.currency })
       if (startDeps.onePerCart && charged.providerRef) await keepPayment(startDeps, startDeps.onePerCart, orderId, charged.providerRef)
@@ -398,7 +418,8 @@ export function providerCheckout<S extends PaymentsDbSchema, Payments>(setup: Pr
         await tellHost(tx, orderId, onSettle)
       }
     } else if (before.status === 'charging') {
-      const abandoned = reading?.kind !== 'pending' && Date.now() - own.createdAt.getTime() > DAY
+      // An order with a payment fails only after that payment has ended, so that nobody can pay it later.
+      const abandoned = reading === null && !own.paymentId && Date.now() - own.createdAt.getTime() > DAY
       if (reading?.kind === 'failed' || abandoned) {
         await failOrder(tx, orderId, `${gateway.provider}: ${reading?.kind === 'failed' ? reading.reason ?? 'refused' : 'abandoned'}`)
         await tellHost(tx, orderId, onFail)
@@ -528,6 +549,7 @@ export function providerCheckout<S extends PaymentsDbSchema, Payments>(setup: Pr
     }
   }
 
+  shops.set(setup.db, (shops.get(setup.db) ?? new Map<string, Shop>()).set(gateway.provider, { gateway, finish }))
   return { start, finish, webhook, finishOpen, refund, markDelivered }
 }
 
