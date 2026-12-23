@@ -741,6 +741,8 @@ describe('a checkout paid with PayPal', () => {
     const sent = kind === 'event of one by hand' ? 0 : Number(wanted)
     expect([where, shop.server.sentByShop(paypalId), (await booked(orderId)).reduce((sum, delta) => sum + delta, 0n)])
       .toEqual([where, sent, 1190n - BigInt(shop.server.sentInAll(paypalId))])
+    await wait(orderId, '10 minutes')
+    await shop.finishOpen()
     expect([where, await status(orderId), (await row(orderId)).done]).toEqual([where, shop.server.sentInAll(paypalId) === 1190 ? 'refunded' : 'partially_refunded', true])
     return state.steps
   }
