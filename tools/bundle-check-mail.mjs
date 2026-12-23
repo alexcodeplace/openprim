@@ -1,17 +1,14 @@
 import { gzipSync } from 'node:zlib'
 import { build } from 'esbuild'
 
-// The two email examples on openprim.net/compare, and the bytes each took before @openprim/mail could do more than send:
-// `esbuild app.ts --bundle --minify --platform=node` and `gzip -9`, on 23 December 2026. Everything else has an import path
-// of its own, so an app that sends a plain email stays at that size. Three things may add to it: the few bytes that hook a
-// capability in, the refusal of files by an adapter that can't send them, so that an email never goes out without its files, and
-// the check that nothing in a message becomes a header or a recipient of its own.
-const HOOK = 24
-const REFUSAL = 60
-const ONE_ADDRESS = 150
+// The two email examples on openprim.net/compare, and the bytes each takes after `esbuild app.ts --bundle --minify
+// --platform=node` and `gzip -9`. Whatever else @openprim/mail can do has an import path of its own, so an app that sends a
+// plain email stays at that size. It was 3042 and 1507 before every email was checked for lost files, line breaks in headers and
+// a second address in a name.
+const SLACK = 24
 const PROVIDERS = {
-  resend: { adapter: 'makeResendAdapter', key: 'RESEND_API_KEY', bytes: 3042, retryKey: '\n    idempotencyKey: `receipt-${order}`,' },
-  sendgrid: { adapter: 'makeSendGridAdapter', key: 'SENDGRID_API_KEY', bytes: 1507, retryKey: '' },
+  resend: { adapter: 'makeResendAdapter', key: 'RESEND_API_KEY', bytes: 3199, retryKey: '\n    idempotencyKey: `receipt-${order}`,' },
+  sendgrid: { adapter: 'makeSendGridAdapter', key: 'SENDGRID_API_KEY', bytes: 1673, retryKey: '' },
 }
 const attachments = (name, others) => ({ imports: `import { ${name} } from '@openprim/mail/attachments'`, config: `, attachments: ${name}`, others })
 const schedule = (name, key, others) => ({
@@ -76,7 +73,7 @@ for (const [provider, setup] of Object.entries(PROVIDERS)) {
   const plain = await bundle(example(provider, setup))
   const extra = plain.modules.filter((path) => EXTRA.test(path))
   if (extra.length > 0) throw new Error(`MAIL SIZE FAIL: a plain email through ${provider} includes ${extra.join(', ')}`)
-  if (plain.bytes > setup.bytes + HOOK + REFUSAL + ONE_ADDRESS) {
+  if (plain.bytes > setup.bytes + SLACK) {
     throw new Error(`MAIL SIZE FAIL: a plain email through ${provider} takes ${plain.bytes} bytes, up from ${setup.bytes}. Give new code an import path of its own.`)
   }
   const added = []
