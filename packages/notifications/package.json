@@ -48,6 +48,11 @@
       "types": "./dist/inbox.d.ts",
       "import": "./dist/inbox.js",
       "default": "./dist/inbox.js"
+    },
+    "./http": {
+      "types": "./dist/http.d.ts",
+      "import": "./dist/http.js",
+      "default": "./dist/http.js"
     }
   },
   "files": [

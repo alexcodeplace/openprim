@@ -44,4 +44,6 @@ function SignIn() {
 }
 ```
 
+If your server already knows who is signed in, pass it along: `<AuthProvider client={client} initialUser={user}>`, with `null` for nobody. The page then shows the right thing at once and saves a request.
+
 You'll write the `AuthClient`, where each method calls a route on your server. [`@openprim/auth`](https://www.npmjs.com/package/@openprim/auth) handles the server side. `RequireRole` and `RequireCapability` decide what to show, so check the same permission in your routes too.

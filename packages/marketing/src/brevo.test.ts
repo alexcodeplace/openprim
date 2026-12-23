@@ -180,8 +180,9 @@ describe('makeBrevoAdapter', () => {
       '/emailCampaigns/99/sendNow': () => new Response(null, { status: 204 }),
       '/contacts/lists/3/contacts': () =>
         new Response(JSON.stringify({ contacts: [{ id: 1, email: 'new@example.com' }], count: 1 }), { status: 200 }),
+      '/contacts/lists/3': () => new Response(JSON.stringify({ id: 3, name: 'News', folderId: 1 }), { status: 200 }),
       '/emailCampaigns/99': () =>
-        new Response(JSON.stringify({ recipients: { lists: [3] } }), { status: 200 }),
+        new Response(JSON.stringify({ status: 'draft', recipients: { lists: [3] } }), { status: 200 }),
     })
 
     const complianceStore = createMemoryComplianceStore()
@@ -262,6 +263,7 @@ describe('makeBrevoAdapter', () => {
                 reason: { code: 'adminBlocked' },
               },
             ],
+            count: 3,
           }),
           { status: 200 },
         ),
@@ -283,6 +285,47 @@ describe('makeBrevoAdapter', () => {
       '2026-03-03T00:00:00.000Z',
     ])
     expect(entries.map((e) => e.reason)).toEqual(['bounce', 'unsubscribe', 'manual'])
+  })
+
+  describe('reads to the end', () => {
+    const pagesOf = (field: string, entries: object[], { most = 50, change = () => undefined }: { most?: number; change?: (offset: number) => void } = {}) => {
+      const offsets: number[] = []
+      const fetchImpl = (async (url) => {
+        const { searchParams } = new URL(String(url))
+        const [offset, limit] = [Number(searchParams.get('offset')), Number(searchParams.get('limit'))]
+        offsets.push(offset)
+        change(offset)
+        expect([limit <= most, searchParams.get('sort')]).toEqual([true, 'asc'])
+        return new Response(JSON.stringify({ [field]: entries.slice(offset, offset + limit), count: entries.length }), { status: 200 })
+      }) as typeof fetch
+      return { offsets, adapter: makeBrevoAdapter({ apiKey: 'key', fetchImpl, senderEmail: 'news@example.com', complianceStore: createMemoryComplianceStore() }) }
+    }
+    const lists = (count: number) => Array.from({ length: count }, (_, n) => ({ id: n + 1, name: `List ${n + 1}` }))
+    const blocked = (count: number) => Array.from({ length: count }, (_, n) => ({ email: `p${n + 1}@example.com`, blockedAt: '2026-03-01T12:00:00.000Z', reason: { code: 'hardBounce' } }))
+
+    it('all lists', async () => {
+      const { adapter, offsets } = pagesOf('lists', lists(101))
+      expect(await adapter.lists()).toEqual(lists(101).map(({ id, name }) => ({ id: String(id), name })))
+      expect(offsets).toEqual([0, 50, 100])
+    })
+
+    it('all blocked people, and those who come meanwhile', async () => {
+      const people = blocked(150)
+      const { adapter, offsets } = pagesOf('contacts', people, { most: 100, change: (offset) => { if (offset === 100) people.push({ ...people[0]!, email: 'new@example.com' }) } })
+      expect((await adapter.syncSuppression()).map(({ email }) => email)).toEqual([...blocked(150).map(({ email }) => email), 'new@example.com'])
+      expect(offsets).toEqual([0, 100])
+    })
+
+    it('or throws when somebody goes, because another one was on no page', async () => {
+      const people = blocked(150)
+      const { adapter } = pagesOf('contacts', people, { most: 100, change: (offset) => { if (offset === 100) people.shift() } })
+      await expect(adapter.syncSuppression()).rejects.toMatchObject({ message: 'brevo changed while it was read', retryable: true })
+    })
+
+    it('and an account without any gives none', async () => {
+      const adapter = makeBrevoAdapter({ apiKey: 'key', fetchImpl: createFetchMock({ '/v3/': () => new Response('{}', { status: 200 }) }), senderEmail: 'news@example.com', complianceStore: createMemoryComplianceStore() })
+      expect([await adapter.lists(), await adapter.syncSuppression()]).toEqual([[], []])
+    })
   })
 
   it('exposes supports flags that gate capability subpaths', () => {

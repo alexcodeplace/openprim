@@ -1,5 +1,6 @@
 import { and, count as countRows, eq, gt, isNull, lt, or, sql, type SQL } from 'drizzle-orm'
 import type { Querier } from '@openprim/db'
+import { supportsPostgresTransactions } from '@openprim/db/locking'
 import { assertCanModerate, assertCanModify, assertCanPostAs } from './authz.js'
 import { clampLimit, decodeCursor, encodeCursor, type Keyset } from './cursor.js'
 import { deriveCreatedAt } from './derive.js'
@@ -394,13 +395,23 @@ export async function remove(
   const owner = rowToAuthor(row)
   assertCanModify(actor, 'remove', owner, id)
 
+  const q = on(db)
+  if (!supportsPostgresTransactions(q)) return removeRow(q, id, opts)
+  // PostgreSQL looks for replies before it waits for one that is being saved. So wait first, and then look.
+  await q.transaction(async (tx) => {
+    await tx.select({ id: comments.id }).from(comments).where(and(eq(comments.id, id), inScope(opts))).for('update')
+    await removeRow(tx, id, opts)
+  }, { isolationLevel: 'read committed' })
+}
+
+async function removeRow(db: Querier<CommentsSchema>, id: string, opts: StoreOpts): Promise<void> {
   // Leaf — hard-delete. The delete itself looks for replies, so that one that arrives now is not in its way.
   const isLeaf = sql`NOT EXISTS (SELECT 1 FROM ${comments} AS reply WHERE reply.parent_id = ${id})`
-  const [deleted] = await on(db).delete(comments).where(and(eq(comments.id, id), inScope(opts), isLeaf)).returning({ id: comments.id })
+  const [deleted] = await db.delete(comments).where(and(eq(comments.id, id), inScope(opts), isLeaf)).returning({ id: comments.id })
   if (deleted) return
 
   // TOMBSTONE: keep row, blank body+bodyHtml, status=trashed, null PII
-  await on(db).update(comments)
+  await db.update(comments)
     .set({
       body: '',
       bodyHtml: '',

@@ -29,10 +29,21 @@ export function useAuthContext(hook: string): AuthContextValue {
   return ctx
 }
 
-/** Holds the current Principal snapshot and refreshes it on mount. */
-export function AuthProvider({ client, children }: { client: AuthClient; children: ReactNode }) {
-  const [user, setUser] = useState<Principal | null>(null)
-  const [loading, setLoading] = useState(true)
+export interface AuthProviderProps {
+  client: AuthClient
+  /**
+   * The user that your server found for this page, or null when nobody is signed in. The page then starts with it and asks nothing.
+   * Without it the provider asks `getCurrentUser` when it appears.
+   */
+  initialUser?: Principal | null
+  children: ReactNode
+}
+
+/** Holds the current user, and asks for it on mount unless the server knew it already. */
+export function AuthProvider({ client, initialUser, children }: AuthProviderProps) {
+  const [user, setUser] = useState<Principal | null>(initialUser ?? null)
+  const [known] = useState(initialUser !== undefined)
+  const [loading, setLoading] = useState(!known)
   const [error, setError] = useState<Error | null>(null)
   const [reloadToken, setReloadToken] = useState(0)
 
@@ -44,6 +55,7 @@ export function AuthProvider({ client, children }: { client: AuthClient; childre
   }, [])
 
   useEffect(() => {
+    if (known && reloadToken === 0) return
     let cancelled = false
     setLoading(true)
     setError(null)
@@ -66,7 +78,7 @@ export function AuthProvider({ client, children }: { client: AuthClient; childre
     return () => {
       cancelled = true
     }
-  }, [reloadToken])
+  }, [known, reloadToken])
 
   const value = useMemo(
     () => ({

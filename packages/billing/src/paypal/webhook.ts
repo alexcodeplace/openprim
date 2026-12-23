@@ -14,9 +14,10 @@ import {
 const TEXT_ENCODER = new TextEncoder()
 
 /**
- * Checks the signature, and looks up a payment or refund of a subscription at PayPal. The message only says which one it is:
+ * Checks the signature, and looks up a payment of a subscription, or any refund, at PayPal. The message only says which one it is:
  * amount, currency and subscription come from PayPal's API. When PayPal can't be reached this throws, and PayPal sends the
- * message again. The `raw` of any other event is what the message says, so look it up before you act on it.
+ * message again. `PAYMENT.CAPTURE.REFUNDED` has PayPal's answer as the `resource` in `raw`. The `raw` of any other event is what
+ * the message says, so look it up before you act on it.
  */
 export async function parsePaypalWebhook(
   client: PaypalClient,
@@ -82,6 +83,13 @@ export async function parsePaypalWebhook(
     if (state !== 'failed' && state !== 'cancelled') throw new PaypalPayloadError(`PayPal has not completed refund ${refundId} yet`)
   }
 
+  if (eventType === 'PAYMENT.CAPTURE.REFUNDED') {
+    const refundId = requireString(resource.id, 'resource.id')
+    const refund = await client.getRefund(refundId)
+    if (refund.id !== refundId) throw new PaypalPayloadError(`PayPal returned another refund than ${refundId}`)
+    return { ...message, kind: 'other', raw: { ...payload, resource: refund } }
+  }
+
   // Captures come here too: `captureOrder` reads the order, and compares amount and currency before anything is booked.
   return {
     ...message,
@@ -130,7 +138,7 @@ async function isPaymentOf(client: PaypalClient, subscriptionId: string, id: str
 }
 
 /** PayPal writes the amount of a refund with a minus in some answers, and without one in others. */
-function readRefundedMoney(money: PaypalMoney | undefined): { amountMinor: bigint; currency: string } {
+export function readRefundedMoney(money: PaypalMoney | undefined): { amountMinor: bigint; currency: string } {
   const value = money?.total ?? money?.value
   return parsePositivePaypalMoney(money && { ...money, value: typeof value === 'string' ? value.trim().replace(/^-/, '') : undefined })
 }

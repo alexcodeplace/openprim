@@ -1,5 +1,5 @@
 import { askBrevo, invalidAnswer, type BrevoApiCreds } from './brevo-api.js'
-import { campaignListName } from './brevo-lists.js'
+import { campaignListName, readAll, readCampaignListName } from './brevo-lists.js'
 import { normalizeEmail } from './compliance.js'
 import {
   CampaignStoppedError,
@@ -49,6 +49,32 @@ async function readCampaign(creds: BrevoApiCreds, path: string) {
   return { status: answer.status, splitRule: answer.splitRule, recipients: { lists, exclusionLists, segments, excludedSegments } }
 }
 
+/** The lists that a campaign was given. For one that an earlier call has made, these are the lists that its people came from. */
+async function readOriginalLists(creds: BrevoApiCreds, lists: number[]): Promise<{ from: number[]; folderId: number | undefined }> {
+  const from = new Set<number>()
+  let folderId: number | undefined
+  for (const id of lists) {
+    const list = await askBrevo<{ name?: string; folderId?: number }>(creds, 'GET', `/contacts/lists/${id}`)
+    if (typeof list?.name !== 'string') throw invalidAnswer()
+    folderId ??= list.folderId
+    for (const original of (await readCampaignListName(list.name, id))?.from ?? [id]) from.add(original)
+  }
+  return { from: [...from], folderId }
+}
+
+/**
+ * The lists that count as these ones when somebody has unsubscribed: they themselves, and the ones that earlier campaigns to them
+ * got. Brevo can have on record that somebody has unsubscribed from the list of such a campaign, and from no other.
+ */
+async function sameForUnsubscribing(creds: BrevoApiCreds, lists: Set<number>, people: Contact[]): Promise<Set<number>> {
+  if (people.every(({ listUnsubscribed = [] }) => listUnsubscribed.every((id) => lists.has(id)))) return lists
+  const same = new Set(lists)
+  for (const { id, name } of await readAll<{ id: number; name: string }>(creds, '/contacts/lists', 'lists')) {
+    if ((await readCampaignListName(name, id))?.from.some((original) => lists.has(original))) same.add(id)
+  }
+  return same
+}
+
 /** Puts people on a list, and returns the IDs and addresses of those whom Brevo didn't add. */
 async function addToList(creds: BrevoApiCreds, listId: number, people: Contact[]): Promise<Set<unknown>> {
   const failed = new Set<unknown>()
@@ -61,11 +87,18 @@ async function addToList(creds: BrevoApiCreds, listId: number, people: Contact[]
   return failed
 }
 
+/** The states in which a campaign doesn't go out by itself: https://developers.brevo.com/reference/get-email-campaigns */
+const AT_REST = new Set<unknown>(['draft', 'suspended', 'archive', 'cancelled'])
+
 /**
  * Checks everybody on the lists of a campaign, limits the campaign to the people who may get it, and starts it.
  *
  * Brevo sends to whole lists, so these people go on a new list, and the campaign goes to that one alone. Somebody who joins one
- * of the old lists after the check is not on it. When anything goes wrong before the start, a draft gets its lists back.
+ * of the old lists after the check is not on it. The name of the new list says where its people came from, and the next call for
+ * this campaign checks everybody there again.
+ *
+ * The campaign is changed only when the new list is complete, and it never gets its old lists back. So two calls at once can't
+ * send it to somebody whom nobody has checked: whatever list it goes to when it starts, one of the calls has filled that list.
  * `sent` are the people whom Brevo was given. It leaves out those in segments that the campaign excludes, without naming them.
  */
 export async function startCheckedCampaign(
@@ -82,19 +115,21 @@ export async function startCheckedCampaign(
   if (status === 'sent' || status === 'in_process') throw new MarketingProviderError('brevo has sent this campaign already', 'brevo')
   if (recipients.segments.length > 0) throw new MarketingProviderError('brevo campaign goes to a segment, and nobody can check its people', 'brevo')
 
+  const { from, folderId } = await readOriginalLists(creds, recipients.lists)
   const leftOut = new Set<number>()
   for (const listId of recipients.exclusionLists) for (const { id } of await readList(creds, listId)) leftOut.add(id)
   const people = new Map<string, Contact>()
-  for (const listId of recipients.lists) {
+  for (const listId of from) {
     for (const contact of await readList(creds, listId)) {
       if (contact.email && !leftOut.has(contact.id)) people.set(normalizeEmail(contact.email), contact)
     }
   }
 
   const refused: SendCampaignRefusal[] = []
+  const theirLists = await sameForUnsubscribing(creds, new Set([...from, ...recipients.lists]), [...people.values()])
   for (const [email, { emailBlacklisted, listUnsubscribed = [] }] of people) {
     // On a new list, Brevo would not know that somebody has unsubscribed from the old one.
-    if (!emailBlacklisted && !listUnsubscribed.some((listId) => recipients.lists.includes(listId))) continue
+    if (!emailBlacklisted && !listUnsubscribed.some((listId) => theirLists.has(listId))) continue
     refused.push({ email, code: 'suppressed', reason: 'recipient has unsubscribed or is blocked at Brevo' })
     people.delete(email)
   }
@@ -109,37 +144,22 @@ export async function startCheckedCampaign(
     throw error instanceof CampaignStoppedError ? error.cause : error
   })
   for (const refusal of checked.refused) refused.push(refusal) // one by one, since there can be more than a call takes
-  if (checked.sent.length === 0) return { sent: [], refused, unconfirmed: [] }
+  if (checked.sent.length === 0) {
+    // One that is scheduled would still go out, to the people of the check before this one.
+    if (!AT_REST.has(status)) await askBrevo(creds, 'PUT', `${path}/status`, { status: 'suspended' })
+    return { sent: [], refused, unconfirmed: [] }
+  }
 
-  const goesTo = (listIds: number[]) => ({
-    recipients: {
-      listIds,
-      ...(recipients.exclusionLists.length > 0 && { exclusionListIds: recipients.exclusionLists }),
-      ...(recipients.excludedSegments.length > 0 && { exclusionSegmentIds: recipients.excludedSegments }),
-    },
-    ...(splitRule !== undefined && { splitRule }), // Brevo wants it with the recipients of an A/B test.
-  })
-  const folderId = (await askBrevo<{ folderId?: number }>(creds, 'GET', `/contacts/lists/${recipients.lists[0]}`))?.folderId
   const listId = (await askBrevo<{ id?: number }>(creds, 'POST', '/contacts/lists', { name: `Campaign ${campaignId}, people with consent`, folderId }))?.id
   if (typeof listId !== 'number') throw invalidAnswer()
 
-  /**
-   * Gives a draft its lists back and deletes the new one. Another call can have changed or started the campaign meanwhile. It
-   * then stays as it is, because with its old lists it would go to people whom nobody has checked.
-   */
-  const undo = async () => {
-    const now = await readCampaign(creds, path)
-    if (now.recipients.lists.includes(listId)) {
-      if (now.status !== 'draft') return
-      await askBrevo(creds, 'PUT', path, goesTo(recipients.lists))
-    }
-    await askBrevo(creds, 'DELETE', `/contacts/lists/${listId}`)
-  }
-
-  let started = false
   try {
-    // Its name says that it is ours, and that takes the ID.
-    await askBrevo(creds, 'PUT', `/contacts/lists/${listId}`, { name: await campaignListName(campaignId, listId) })
+    // The name takes the ID. Brevo doesn't say how long it can be, and a part of it would not say where the people came from.
+    const name = await campaignListName(campaignId, listId, from)
+    await askBrevo(creds, 'PUT', `/contacts/lists/${listId}`, { name })
+    if ((await askBrevo<{ name?: string }>(creds, 'GET', `/contacts/lists/${listId}`))?.name !== name) {
+      throw new MarketingProviderError('brevo did not keep the name of the new list', 'brevo')
+    }
     const failed = await addToList(creds, listId, checked.sent.map((email) => people.get(email)!))
     const sent: string[] = []
     for (const email of checked.sent) {
@@ -148,19 +168,26 @@ export async function startCheckedCampaign(
     }
     if (sent.length === 0) throw new MarketingProviderError('brevo added nobody to the list of the campaign', 'brevo')
 
-    await askBrevo(creds, 'PUT', path, goesTo([listId]))
+    await askBrevo(creds, 'PUT', path, {
+      recipients: {
+        listIds: [listId],
+        ...(recipients.exclusionLists.length > 0 && { exclusionListIds: recipients.exclusionLists }),
+        ...(recipients.excludedSegments.length > 0 && { exclusionSegmentIds: recipients.excludedSegments }),
+      },
+      ...(splitRule !== undefined && { splitRule }), // Brevo wants it with the recipients of an A/B test.
+    })
     const now = (await readCampaign(creds, path)).recipients
     if (now.lists.length !== 1 || now.lists[0] !== listId || now.segments.length > 0 ||
       recipients.excludedSegments.some((id) => !now.excludedSegments.includes(id))) {
       throw new MarketingProviderError('brevo did not limit the campaign to the people with consent', 'brevo')
     }
-    started = true
     await start(path)
     return { sent, refused, unconfirmed: [] }
   } catch (error) {
-    const status = ((error as MarketingProviderError).cause as { status?: number } | undefined)?.status ?? 0
-    // Without a clear no from Brevo the campaign may be on its way, and it needs its list.
-    if (!started || (status >= 400 && status < 500)) await undo().catch(() => undefined) // The first error is the one that matters.
+    try {
+      // A campaign that goes to the new list by now needs it, whether it has been started or not.
+      if (!(await readCampaign(creds, path)).recipients.lists.includes(listId)) await askBrevo(creds, 'DELETE', `/contacts/lists/${listId}`)
+    } catch { /* The first error is the one that matters. */ }
     throw error
   }
 }

@@ -317,6 +317,14 @@ describe('billing/paypal', () => {
     expect(fetchMock).not.toHaveBeenCalledWith(expect.stringContaining('/v2/payments/captures/SALE-1'), expect.anything())
   })
 
+  it('confirms a refund of a recurring sale when PayPal writes its amount with a minus', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => String(input).endsWith('/v1/oauth2/token')
+      ? jsonResponse(200, { access_token: 'access-token' })
+      : jsonResponse(201, { id: 'REFUND-1', state: 'completed', amount: { total: '-3.25', currency: 'USD' } }))
+    await expect(createProvider(fetchMock as unknown as typeof fetch).refundSale({ providerChargeId: 'SALE-1', amountMinor: 325n, currency: 'USD', refundKey: 'staff-refund-1' }))
+      .resolves.toMatchObject({ kind: 'confirmed', providerRefundId: 'REFUND-1', amountMinor: 325n })
+  })
+
   it('keeps ambiguous or mismatched completed sale refunds unknown and refuses invalid input before I/O', async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       if (String(input).endsWith('/v1/oauth2/token')) return jsonResponse(200, { access_token: 'access-token' })
