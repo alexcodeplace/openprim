@@ -28,6 +28,7 @@ const CREATE_ENTRIES = sql`
     last_edited_by text NOT NULL,
     type_definition_revision integer NOT NULL DEFAULT 1,
     status_definition_revision integer NOT NULL DEFAULT 1,
+    host_session_id text,
     created_at timestamptz(3) NOT NULL DEFAULT NOW(),
     updated_at timestamptz(3) NOT NULL DEFAULT NOW()
   )

@@ -46,10 +46,11 @@ const calendarClassNames = {
   week: '',
   day: 'p-0 text-center',
   day_button: cn(
-    'inline-flex h-[var(--openprim-touch-min)] w-[var(--openprim-touch-min)] items-center justify-center rounded-md text-sm text-fg hover:bg-[var(--openprim-accent-4)] hover:text-[var(--openprim-accent-contrast)] active:bg-[var(--openprim-accent-5)] active:text-[var(--openprim-accent-contrast)] focus-visible:outline-[length:var(--openprim-focus-ring-width)] focus-visible:outline-[color:var(--openprim-focus-ring-color)] focus-visible:outline-offset-[var(--openprim-focus-ring-offset)]',
+    'inline-flex h-[var(--openprim-touch-min)] w-[var(--openprim-touch-min)] items-center justify-center rounded-md text-sm text-fg hover:bg-[var(--openprim-accent-4)] active:bg-[var(--openprim-accent-5)] focus-visible:outline-[length:var(--openprim-focus-ring-width)] focus-visible:outline-[color:var(--openprim-focus-ring-color)] focus-visible:outline-offset-[var(--openprim-focus-ring-offset)]',
   ),
+  // The classes go on the cell, and the button inside has colors of its own.
   selected:
-    'bg-[var(--openprim-accent-9)] text-[var(--openprim-accent-contrast)] hover:bg-[var(--openprim-accent-10)] hover:text-[var(--openprim-accent-contrast)] active:bg-[var(--openprim-accent-11)]',
+    'bg-[var(--openprim-accent-9)] hover:bg-[var(--openprim-accent-10)] [&>button]:text-[var(--openprim-accent-contrast)] [&>button:hover]:bg-transparent [&>button:active]:bg-transparent',
   today: 'border border-border',
   outside: 'text-fg-muted opacity-50',
   disabled: 'text-fg-muted opacity-[var(--openprim-opacity-disabled)]',
@@ -99,7 +100,7 @@ export function Calendar({ selected, onSelect, mode = 'single', month, onMonthCh
       onMonthChange={onMonthChange}
       onSelect={(date) => onSelect?.(date)}
       classNames={calendarClassNames}
-        labels={labels}
+      labels={labels}
       showOutsideDays
     />
   )

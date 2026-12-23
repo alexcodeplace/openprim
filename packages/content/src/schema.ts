@@ -333,6 +333,8 @@ export const contentEntries = pgTable(
     lastEditedBy: text("last_edited_by").notNull(),
     typeDefinitionRevision: integer("type_definition_revision").notNull().default(1),
     statusDefinitionRevision: integer("status_definition_revision").notNull().default(1),
+    /** The content import that wrote the entry. */
+    hostSessionId: text("host_session_id"),
   },
   (t) => [
     uniqueIndex("content_entries_type_slug_uq").on(t.type, t.slug),
@@ -368,6 +370,7 @@ export const contentTerms = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true, precision: 3 })
       .notNull()
       .$defaultFn(() => new Date()),
+    hostSessionId: text("host_session_id"),
   },
   (t) => [
     uniqueIndex("content_terms_sibling_slug_uq").on(
@@ -416,6 +419,7 @@ export const contentRevisions = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true, precision: 3 })
       .notNull()
       .$defaultFn(() => new Date()),
+    hostSessionId: text("host_session_id"),
   },
   (t) => [index("content_revisions_entry_seq_idx").on(t.entryId, desc(t.seq))]
 );
