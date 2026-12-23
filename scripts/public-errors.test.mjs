@@ -63,6 +63,8 @@ const INSIDE = [
   ['affiliate', ['FraudHoldError', 'FraudContextError']],
   // It would tell strangers who has an account.
   ['auth', ['EmailTakenError']],
+  // Caught in the file that throws it.
+  ['commerce-checkout', ['CartTaken']],
   // Only a base. The classes on top of it say what happened.
   ['auth', ['AuthError', 'OtpError']],
   ['mail', ['MailError']],

@@ -1,6 +1,7 @@
 import { EvaluationError } from '@openprim/ai/evaluation'
-import { InvalidSessionError, PermissionDeniedError, SessionCheckError } from '@openprim/auth'
+import { EmailTakenError, InvalidSessionError, PermissionDeniedError, SessionCheckError } from '@openprim/auth'
 import { ChargeIntentPendingError, InvalidRequestError } from '@openprim/billing'
+import { PayoutError } from '@openprim/billing/payouts'
 import { OrderIntegrityError, OrderValidationError } from '@openprim/commerce-orders'
 import { OrderFinanceError } from '@openprim/commerce-orders/finance'
 import { AccountError } from '@openprim/ledger/accounts'
@@ -27,6 +28,10 @@ describe('errors of our packages, as an app installs them', () => {
     new OrderFinanceError('ORDER_FINANCE_INTEGRITY'),
     new AccountError('ACCOUNT_INVARIANT'),
     new OrderIntegrityError('total'),
+    // It would tell strangers who has an account.
+    new EmailTakenError(),
+    // A setting of the shop.
+    new PayoutError('PAYOUT_AUTOMATION_DISABLED'),
   ])('%s stays inside', (error) => {
     expect(publicError(error)).toBeNull()
   })
