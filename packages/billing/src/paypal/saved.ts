@@ -100,7 +100,9 @@ export function paypalSaved(creds: PaypalCreds): Omit<SavedProvider, 'startSave'
       const saved = await send<Vaulted>('POST', `${VAULT}/payment-tokens`, `save:${providerRef}`, {
         payment_source: { token: { id: providerRef, type: 'SETUP_TOKEN' } },
       }).catch(async (error: unknown) => {
-        const found = isRefusal(error) ? await findSaved(token) : undefined
+        // Without an answer, nobody knows. Ask again later.
+        if (!isRefusal(error)) throw error
+        const found = await findSaved(token)
         if (!found && token.status === 'APPROVED') throw error
         return found
       })

@@ -1,6 +1,7 @@
 import Stripe from 'stripe'
 import { InvalidRequestError } from './errors.js'
 import { money, plainAmount } from './holds.js'
+import type { ProviderEvent } from './index.js'
 import { assertSameCharge, type SavedCharge, SavedConflictError, type SavedMethod, type SavedProvider, savedProvider } from './saved.js'
 import { DEFAULT_API_VERSION } from './stripe-api-version.js'
 
@@ -84,7 +85,7 @@ export function stripeSaved(secretKey: string, options: { stripe?: Stripe; apiVe
   })
 }
 
-function stripeEvent(event: Parameters<SavedProvider['chargeRefOf']>[0]): { type?: string; object?: unknown } {
+function stripeEvent(event: ProviderEvent): { type?: string; object?: unknown } {
   const { type, data } = (event.kind === 'other' ? event.raw ?? {} : {}) as Partial<Stripe.Event>
   return { type, object: data?.object }
 }
@@ -110,9 +111,10 @@ function reusable({ payment_method: method, latest_attempt: attempt }: Stripe.Se
 
 /** Brand and last four digits, and nothing else. */
 function labelOf(method: Stripe.PaymentMethod): string {
-  const { brand, last4 } = method[method.type as 'card'] ?? {}
-  const name = (brand && brand !== 'unknown' ? brand : method.type).replaceAll('_', ' ')
-  return `${name.charAt(0).toUpperCase()}${name.slice(1)}${/^\d{4}$/.test(last4 ?? '') ? ` ${last4}` : ''}`
+  const details = method[method.type as 'card']
+  const name = (details?.brand && details.brand !== 'unknown' ? details.brand : method.type).replaceAll('_', ' ')
+  const digits = /^\d{4}$/.test(details?.last4 ?? '') ? ` ${details?.last4}` : ''
+  return `${name.charAt(0).toUpperCase()}${name.slice(1)}${digits}`
 }
 
 /** The buyer can still pay after one of these. */

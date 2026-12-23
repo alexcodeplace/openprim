@@ -321,7 +321,7 @@ describe.each([['Stripe', stripeWorld], ['PayPal', paypalWorld]] as const)('a sa
 
   describe('charged and booked in one call', () => {
     /** Keeps what the store and the ledger save. After `stopAt` steps, everything that the call asks for fails. */
-    function books(world: World) {
+    function books({ saved: provider }: Pick<World, 'saved'>) {
       const intents = new Map<string, { chargeKey: string; amount: number; currency: string; providerRef?: string; settled?: boolean }>()
       const entries = new Map<string, { delta: bigint }>()
       const run = { steps: 0, stopAt: Infinity, after: false }
@@ -347,7 +347,7 @@ describe.each([['Stripe', stripeWorld], ['PayPal', paypalWorld]] as const)('a sa
           if (!entries.has(entry.key)) entries.set(entry.key, entry)
         }),
       } as unknown as LedgerSeam
-      const saved = { ...world.saved, startCharge: step(world.saved.startCharge), charge: step(world.saved.charge) }
+      const saved = { ...provider, startCharge: step(provider.startCharge), charge: step(provider.charge) }
       return { run, entries, intents, deps: { saved, intentStore, ledger, db: {} as never } }
     }
 
@@ -378,7 +378,7 @@ describe.each([['Stripe', stripeWorld], ['PayPal', paypalWorld]] as const)('a sa
 
     it('after the time that the payment needs', async () => {
       const { order, taken, mood, finish, ...world } = await withMethod(open())
-      const { entries, deps } = books({ ...world, taken, mood, finish })
+      const { entries, deps } = books(world)
       mood('needs time')
       expect(await settleSavedCharge(order, deps)).toMatchObject({ kind: 'pending' })
       expect(entries.size).toBe(0)
@@ -451,7 +451,13 @@ describe('at PayPal', () => {
       world.loseExchange()
       await expect(world.saved.checkSave({ saveKey: 'save-1', ...started })).rejects.toThrow('fetch failed')
       if (later) world.forgetKeys()
-      expect(await world.saved.checkSave({ saveKey: 'save-1', ...started })).toMatchObject({ kind: 'saved', methodRef: 'token-1' })
+      const ref = { saveKey: 'save-1', ...started }
+      if (!later) {
+        // The method is there by now, and another lost answer doesn't make it a failure.
+        world.loseExchange()
+        await expect(world.saved.checkSave(ref)).rejects.toThrow('fetch failed')
+      }
+      expect(await world.saved.checkSave(ref)).toMatchObject({ kind: 'saved', methodRef: 'token-1' })
       expect(world.tokens.size).toBe(2)
     }
   })
