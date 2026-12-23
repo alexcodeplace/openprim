@@ -292,8 +292,10 @@ describe('a checkout paid with PayPal', () => {
     const shop = open()
     const intents = new Map<string, string>()
     const readCharge = async (ref: { providerRef: string }) => ({ ...ref, kind: intents.get(ref.providerRef), clientSecret: 'secret' })
+    const failed: string[] = []
+    const paypal = shop.on(db, { onFail: async (_tx, { id }) => { failed.push(`paypal ${id}`) } })
     const card = stripeCheckout({
-      db, deliver: async () => {}, report: (message) => { shop.reports.push(message) },
+      db, deliver: async () => {}, onFail: async (_tx, { id }) => { failed.push(`stripe ${id}`) }, report: (message) => { shop.reports.push(message) },
       payments: {
         readCharge,
         charge: async ({ chargeKey }: { chargeKey: string }) => {
@@ -310,13 +312,15 @@ describe('a checkout paid with PayPal', () => {
     const cart = { ...baseCheckoutInput().cart, id: `cart-${crypto.randomUUID()}` }
     const click = () => ({ ...baseCheckoutInput(), cart })
 
-    const first = await shop.checkout(click())
+    const first = await paypal.start(click())
     const second = await card.start(click())
     expect([await status(first.orderId), second.status, second.clientSecret]).toEqual(['failed', 'charging', 'secret'])
-    const third = await shop.checkout(click())
+    const third = await paypal.start(click())
     expect([await status(second.orderId), [...intents.values()]]).toEqual(['failed', ['cancelled']])
+    // Each order was held by its own checkout, and is given back there.
+    expect(failed).toEqual([`paypal ${first.orderId}`, `stripe ${second.orderId}`])
     // The buyer has approved it at PayPal, so that order counts, and Stripe gets no payment.
-    shop.server.approve(third.paymentId)
+    shop.server.approve((await row(third.orderId)).paymentId!)
     expect(await card.start(click())).toEqual({ orderId: third.orderId, status: 'paid' })
     expect([await booked(third.orderId), intents.size]).toEqual([[1190n], 1])
   })
