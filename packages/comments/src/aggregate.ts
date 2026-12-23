@@ -1,7 +1,8 @@
-import { is, SQL, sql, type SQLWrapper } from 'drizzle-orm'
+import { sql, type SQL, type SQLWrapper } from 'drizzle-orm'
 import { CommentValidationError } from './errors.js'
 import { MAX_BODY_LEN, validateTarget } from './model.js'
 import { comments } from './schema.js'
+import { scopeCondition } from './scope.js'
 import type { Actor, CommentTarget, StoreOpts } from './types.js'
 
 export interface CommentAggregate {
@@ -59,15 +60,11 @@ export function commentAggregateKey(target: CommentTarget): string {
 }
 
 function aggregateVisibility(actor: Actor | null, opts: CommentAggregateOptions): SQL {
-  const scope = opts?.scope
-  if (!is(scope, SQL) || scope.queryChunks.length === 0) {
-    throw new CommentValidationError('scope', 'must be a trusted SQL predicate')
-  }
-
+  const scope = scopeCondition(opts?.scope)
   const statuses = actor?.canModerate === true
     ? sql`${comments.status} IN ('published', 'pending')`
     : sql`${comments.status} = 'published'`
-  return sql`(${scope}) AND ${statuses}`
+  return sql`${scope} AND ${statuses}`
 }
 
 function normalizeCount(value: unknown): number {
