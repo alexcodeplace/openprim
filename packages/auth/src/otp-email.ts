@@ -1,6 +1,7 @@
 import type { MailAdapter } from '@openprim/mail'
 import { createMail } from '@openprim/mail'
-import { hashToken, verifyToken } from '@openprim/util/tokens'
+import { timingSafeEqual } from '@openprim/util/crypto'
+import { hashToken } from '@openprim/util/tokens'
 
 export type OtpRecord = {
   codeHash: string
@@ -24,6 +25,11 @@ export type OtpStore = {
   chargeAttempt(key: string, codeHash: string, maxAttempts: number): Promise<boolean>
   /** `DELETE … WHERE key = $1 AND code_hash = $2`. True only if it deleted a row, so a code works once. */
   consume(key: string, codeHash: string): Promise<boolean>
+  /**
+   * Optional: makes the `codeHash` for a code. Use an HMAC with a secret that is not in the database, because whoever reads a plain
+   * hash can try all million codes. Without this method the hash is SHA-256.
+   */
+  hashOtp?(key: string, code: string): Promise<string>
 }
 
 export type OtpEmailConfig = {
@@ -86,6 +92,7 @@ export function createOtpEmail(config: OtpEmailConfig) {
   const mail = createMail(config.mail)
   const ttlMs = config.ttlMs ?? 10 * 60 * 1000
   const maxAttempts = config.maxAttempts ?? 5
+  const hashOf = (email: string, code: string) => (config.store.hashOtp ? config.store.hashOtp(email, code) : hashToken(code))
 
   return {
     async issueAndSend(
@@ -98,7 +105,7 @@ export function createOtpEmail(config: OtpEmailConfig) {
         throw new OtpRateLimitedError('rate limited')
       }
       const code = randomCode()
-      const codeHash = await hashToken(code)
+      const codeHash = await hashOf(email, code)
       const expiresAt = Date.now() + ttlMs
       await config.store.set(email, { codeHash, expiresAt, attempts: 0 })
       await mail.send({
@@ -125,7 +132,7 @@ export function createOtpEmail(config: OtpEmailConfig) {
         if (current?.codeHash !== record.codeHash) return false
         throw new OtpAttemptsExceededError('otp attempts exceeded')
       }
-      if (!(await verifyToken(code, record.codeHash))) return false
+      if (!timingSafeEqual(await hashOf(email, code), record.codeHash)) return false
       return config.store.consume(email, record.codeHash)
     },
   }
