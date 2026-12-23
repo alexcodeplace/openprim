@@ -87,8 +87,9 @@ function placeItems(items: readonly MenuEntry[], current: readonly ItemRecord[])
       const kept = entry.id === undefined ? undefined : known.get(entry.id)
       if (kept) known.delete(kept.id) // an id that is given twice is kept once
       const id = kept?.id ?? crypto.randomUUID()
-      const { openInNew, ...columns } = targetColumns(target)
-      placed.push({ id, parentId, position, depth, label: entry.label, ...columns, openInNew: openInNew ? '1' : '0', createdAtMs: kept?.createdAtMs })
+      placed.push({
+        id, parentId, position, depth, label: entry.label, ...targetColumns(target), openInNew: target.openInNew ? '1' : '0', createdAtMs: kept?.createdAtMs,
+      })
       place(entry.children ?? [], id, depth + 1)
     }
   }

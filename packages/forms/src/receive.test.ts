@@ -83,6 +83,7 @@ it('goes back to the form with what was typed', () => {
 
 it('goes back only to a page of this site', () => {
   expect(backWithErrors(posted({}, { referer: 'https://evil.example/' }), back).headers.get('location')).toBe('/')
+  expect(backWithErrors(posted({}, { referer: 'https://example.com//evil.example/a?b=1' }), back).headers.get('location')).toBe('/evil.example/a?b=1')
   expect(backWithErrors(posted({}), back, '/de/kontakt').headers.get('location')).toBe('/de/kontakt')
 })
 

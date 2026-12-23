@@ -453,6 +453,18 @@ describe.each(await bothDatabases())('translations on %s', (_name, h) => {
       expect(descRow?.status).toBe('OK')
     })
 
+    it('takes many fields at once, and changes none when one of the keys is invalid', async () => {
+      const at = { entityType: 'deal', entityId: 'd1' }
+      const keys = Array.from({ length: 60 }, (_, i) => `field_${i}`)
+      for (const fieldKey of keys) await setTranslation(db, { ...at, fieldKey, locale: 'en', value: 'x', sourceHash: `v1:${fieldKey}` })
+      const staleFields = async () => (await db.select().from(translationValue)).filter(({ status }) => status === 'STALE').map(({ fieldKey }) => fieldKey)
+
+      await expect(markStale(db, { ...at, fieldHashes: { field_0: 'v2', 'Bad-Key': 'v2' } })).rejects.toBeInstanceOf(InvalidFieldKeyError)
+      expect(await staleFields()).toEqual([])
+      await markStale(db, { ...at, fieldHashes: Object.fromEntries(keys.map((key, i) => [key, i === 7 ? `v1:${key}` : 'v2'])) })
+      expect((await staleFields()).sort()).toEqual(keys.filter((_, i) => i !== 7).sort())
+    })
+
     it('throws InvalidFieldKeyError for invalid entityType', async () => {
       await expect(
         markStale(db, {

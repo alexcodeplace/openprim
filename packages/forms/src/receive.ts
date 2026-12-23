@@ -127,7 +127,8 @@ function backCookie(request: Request, value: string, seconds: number): string {
 function pageBefore(request: Request): string {
   try {
     const page = new URL(request.headers.get('referer') ?? '')
-    return page.origin === new URL(request.url).origin ? page.pathname + page.search : '/'
+    // One slash at the start: with two, the browser would read the path as the name of another site.
+    return page.origin === new URL(request.url).origin ? page.pathname.replace(/^\/+/, '/') + page.search : '/'
   } catch {
     return '/'
   }

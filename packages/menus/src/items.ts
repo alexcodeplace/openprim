@@ -37,7 +37,7 @@ export function validateTarget(target: MenuTarget): void {
   }
 }
 
-export function targetColumns(target: MenuTarget, openInNew?: boolean) {
+export function targetColumns(target: MenuTarget) {
   if (target.kind === 'url') {
     const url = assertAllowedMenuUrl(target.url!)
     return {
@@ -45,7 +45,6 @@ export function targetColumns(target: MenuTarget, openInNew?: boolean) {
       url,
       targetEntityType: null,
       targetEntityId: null,
-      openInNew: target.openInNew ?? openInNew ?? false,
     }
   }
   return {
@@ -53,7 +52,6 @@ export function targetColumns(target: MenuTarget, openInNew?: boolean) {
     url: null,
     targetEntityType: target.entityType,
     targetEntityId: target.entityId,
-    openInNew: target.openInNew ?? openInNew ?? false,
   }
 }
 
@@ -144,6 +142,7 @@ export async function addMenuItem(
         depth,
         label: input.label,
         ...targetColumns(input.target),
+        openInNew: input.target.openInNew ?? false,
         createdAtMs: ts,
         updatedAtMs: ts,
       }
@@ -163,16 +162,19 @@ export async function updateMenuItem(
 ): Promise<MenuItemRow> {
   assertCanManageMenus(actor)
   if (patch.target) validateTarget(patch.target)
-  const existing = await getItem(db, itemId)
-  const updatedAtMs = nowMs()
-  const openInNew = patch.openInNew ?? Boolean(existing.openInNew)
-  const next = {
-    label: patch.label ?? existing.label,
-    ...(patch.target ? targetColumns(patch.target, openInNew) : { openInNew }),
-    updatedAtMs,
-  }
-  await on(db).update(menuItems).set(next).where(eq(menuItems.id, itemId))
-  return rowToItem({ ...existing, ...next })
+  // What the patch leaves out is undefined here and stays out of the statement, so it can't undo the edit of somebody else.
+  const [updated] = await on(db)
+    .update(menuItems)
+    .set({
+      label: patch.label ?? undefined,
+      ...(patch.target && targetColumns(patch.target)),
+      openInNew: patch.target?.openInNew ?? patch.openInNew ?? undefined,
+      updatedAtMs: nowMs(),
+    })
+    .where(eq(menuItems.id, itemId))
+    .returning()
+  if (!updated) throw new MenuNotFoundError('item', itemId)
+  return rowToItem(updated)
 }
 
 export async function removeMenuItem(db: MenusDb, actor: Actor, itemId: string): Promise<void> {
