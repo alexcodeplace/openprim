@@ -88,6 +88,7 @@ describe('a buyer who comes back from their bank', () => {
 
   it.each([
     ['the bank refused', { paymentIntent: { status: 'requires_payment_method', next_action: null } }],
+    ["the buyer left the bank's page early", waitsFor('redirect_to_url')],
     ['Stripe has no answer', { error: { type: 'api_error', message: 'no' } }],
     ['the network is down', new Error('offline')],
   ])('shows the form when %s', async (_name, answer) => {
@@ -149,6 +150,7 @@ describe('an error without the payment in it', () => {
     ['the payment succeeded', async () => ({ paymentIntent: { status: 'succeeded', next_action: null } }), { kind: 'succeeded' }, 1],
     ['it was still working on the payment', vi.fn(processing).mockResolvedValueOnce(OPEN as never), { kind: 'processing' }, 2],
     ['nobody paid', async () => OPEN, failure('api_connection_error'), 2],
+    ['the buyer can still finish it elsewhere', async () => waitsFor('promptpay_display_qr_code'), failure('payment_not_finished'), 2],
     ['it has no answer', async () => DROPPED, failure('payment_unknown'), 1],
     ['the network is down', async () => { throw new Error('offline') }, failure('payment_unknown'), 1],
   ])('asks Stripe, and %s', async (_name, now, expected, asked) => {

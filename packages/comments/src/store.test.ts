@@ -9,7 +9,8 @@ import { createD1Client } from '@openprim/db/sqlite/d1'
 import { CommentAuthzError, CommentNotFoundError, CommentSanitizationError, CommentValidationError } from './errors.js'
 import { post, list, listForModeration, getById, edit, setStatus, remove, count } from './store.js'
 import { moderate } from './moderation.js'
-import { comments, commentsD1Sql, commentsSchema, commentsTableSql, type CommentsDb, type CommentsSchema } from './schema.js'
+import { pushSchema } from './migrate.js'
+import { comments, commentsSchema, type CommentsDb, type CommentsSchema } from './schema.js'
 import type { Actor, Comment, CommentStatus, CommentTarget, Page } from './types.js'
 
 type Db = Querier<CommentsSchema>
@@ -30,11 +31,10 @@ const stranger: Actor = { id: 'u2' }
 interface Opened { db: CommentsDb; stop(): Promise<void> }
 async function postgres(): Promise<Opened> {
   const client = new PGlite()
-  await client.exec(commentsTableSql())
   return { db: drizzle(client, { schema: commentsSchema }) as unknown as Db, stop: () => client.close() }
 }
 async function d1(): Promise<Opened> {
-  const { binding, stop } = await startD1(commentsD1Sql())
+  const { binding, stop } = await startD1()
   // An app has one client, for the tables of all its packages.
   const schema = { ...commentsSchema, members: pgTable('members', { id: text('id').primaryKey() }) }
   return { db: createD1Client(binding, { schema }), stop }
@@ -44,7 +44,11 @@ describe.each([['PostgreSQL', postgres], ['D1', d1]] as const)('comments on %s',
   let db: CommentsDb
   let stop: Opened['stop']
 
-  beforeAll(async () => { ({ db, stop } = await open()) }, 60_000)
+  beforeAll(async () => {
+    ({ db, stop } = await open())
+    await pushSchema(db)
+    await pushSchema(db) // can run again
+  }, 60_000)
   beforeEach(async () => { await (db as Db).delete(comments) })
   afterAll(() => stop())
 

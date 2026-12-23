@@ -124,6 +124,35 @@ const paymentWebhook = (request: Request) => ingestWebhook(request, {
 })
 ```
 
+### One order per cart
+
+A buyer can press "pay" in two tabs, or on the phone and the laptop. Each click makes an order with a payment of its own, and both can
+be paid. The browser can't prevent that, so tell your server to:
+
+```ts
+const payments = stripe({ secretKey, webhookSecret })
+
+const deps: CheckoutDeps = {
+  provider: payments, ledger, db, intentStore, fulfillment,
+  onePerCart: payments,
+  // Money for an order that had ended. Send it back, or tell a person.
+  onLatePayment: async ({ providerRef, amount }) => {
+    await payments.refund({ refundKey: `late-${providerRef}`, providerChargeId: providerRef, amount })
+  },
+}
+```
+
+Before a cart gets a second order, `startCheckout` asks how the first payment is:
+
+- **Paid, or on its way:** you get the first order, without a `clientSecret`. Show its status.
+- **Still open:** it's cancelled at the provider and the first order fails, so `onFail` runs. Then the new one starts. The first tab gets
+  an error from Stripe's form and can start again.
+- **No answer:** `PaymentUnclearError`, code `PAYMENT_UNCLEAR`. Nothing was started. Send the same request again in a moment.
+
+It needs two things from you. `cart.id` has to be the ID of the buyer's cart, not a new one for each request. And run `pushSchema(db)`
+again, or your Drizzle migrations: they make the table `checkout_cart`. Empty the cart when its order is paid, because a paid order
+doesn't stop the next one.
+
 ### Payments that fail days later
 
 A bank debit can bounce days after the buyer was done, and a voucher can run out. `makeSettlementDispatch` marks the order `failed`

@@ -2,17 +2,17 @@ export { readOriginalStripeCharge, StripeChargeReadError, isStripeChargeReadErro
 export type { StripeChargeReadInput, StripeChargeObservation, StripeChargeStatus, StripeChargeReadErrorCode } from './stripe-charge-read.js'
 import { DEFAULT_API_VERSION } from './stripe-api-version.js'
 import { isReleasedHold, isStripeHold } from './stripe-hold-mark.js'
+import { cancelCharge, readCharge, refundPayment, refundResult, type StripeChargeReading, type StripeChargeRef, type StripePaymentRefund } from './stripe-payments.js'
 import { captureRefund, paymentIntentIdentifier } from './stripe-refund-input.js'
 import { readOriginalStripeRefund } from './stripe-refund-read.js'
 import Stripe from 'stripe'
-import { InvalidAmountError, InvalidRequestError, RefundFailedError, WebhookVerificationError } from './errors.js'
+import { InvalidAmountError, InvalidRequestError, WebhookVerificationError } from './errors.js'
 import {
   idempotencyKey,
   type ChargeRequest,
   type ChargeResult,
   type PaymentProvider,
   type ProviderEvent,
-  type ProviderFactory,
   type RefundRequest,
   type RefundReconciliationRequest,
   type RefundReconciliationResult,
@@ -23,7 +23,10 @@ export type StripeCreds = {
   secretKey: string
   webhookSecret: string
   stripe?: Stripe
-  /** Explicit platform charges have no automatic Connect transfer or application fee to reverse. */
+  /**
+   * Explicit platform charges have no automatic Connect transfer or application fee to reverse. Without it and without
+   * `resolvePaymentIntentId`, `refund` reads from the payment whether a seller has to give back a share.
+   */
   refundRouting?: 'legacy-connect' | 'platform'
   apiVersion?: string
   /** Host authority for a requested Connect destination + fee tuple. */
@@ -106,10 +109,6 @@ function isLiveKey(secretKey: unknown): boolean | undefined {
 }
 
 /**
- * Tells what an event means for your own account. Events of connected accounts are `other`, because that money is theirs. So are
- * test events when `live` is true, and live ones when it is false.
- */
-/**
  * Payment methods whose result comes after the buyer was done: bank debits, bank transfers, and vouchers that are paid in a shop.
  * With any other one, also one that is new, the buyer counts as still there.
  */
@@ -126,6 +125,10 @@ async function failedOnItsWay(event: Stripe.Event, client: Stripe, intent: Strip
   return status === 'requires_payment_method' || status === 'canceled'
 }
 
+/**
+ * Tells what an event means for your own account. Events of connected accounts are `other`, because that money is theirs. So are
+ * test events when `live` is true, and live ones when it is false.
+ */
 export async function classifyStripeEvent(
   event: Stripe.Event,
   client: Stripe,
@@ -222,7 +225,27 @@ async function savedChargeKey(client: Stripe, paymentIntentId: string): Promise<
   }
 }
 
-export const stripe: ProviderFactory = (creds: unknown): PaymentProvider => {
+export type { StripeChargeReading, StripeChargeRef, StripeListedRefund, StripePaymentRefund } from './stripe-payments.js'
+
+export type StripeProvider = Omit<PaymentProvider, 'refund'> & {
+  /**
+   * Sends money back, once per `refundKey`, also when you ask again after days. Without `resolvePaymentIntentId` in the options, pass
+   * `providerChargeId`, the payment from your own order.
+   */
+  refund(request: RefundRequest | StripePaymentRefund): Promise<RefundResult>
+  /** Tells how a payment is now, and changes nothing. Call it on the return page and from a timer, or to show the form again. */
+  readCharge(ref: StripeChargeRef): Promise<StripeChargeReading>
+  /**
+   * Ends a payment that nobody has paid, so that nobody can pay it later. It returns what is true afterwards: `settled` when the buyer
+   * was faster, and `pending` for a payment that is on its way. Only `cancelled` means that no money comes.
+   */
+  cancelCharge(ref: StripeChargeRef): Promise<StripeChargeReading>
+}
+
+/** With `StripeCreds` you get all of its calls. The second form is for code that has its options as `unknown`. */
+type StripeFactory = { (creds: StripeCreds): StripeProvider; (creds: unknown): PaymentProvider }
+
+export const stripe: StripeFactory = (creds: unknown): StripeProvider => {
   const {
     secretKey,
     webhookSecret,
@@ -230,8 +253,9 @@ export const stripe: ProviderFactory = (creds: unknown): PaymentProvider => {
     apiVersion = DEFAULT_API_VERSION,
     authorizeConnectSplit,
     resolvePaymentIntentId,
-    refundRouting = 'legacy-connect',
+    refundRouting: routing,
   } = creds as StripeCreds
+  const refundRouting = routing ?? 'legacy-connect'
 
   if ((refundRouting !== 'legacy-connect' && refundRouting !== 'platform')
     || (refundRouting === 'platform' && authorizeConnectSplit !== undefined)) {
@@ -317,9 +341,15 @@ export const stripe: ProviderFactory = (creds: unknown): PaymentProvider => {
       }
     },
 
-    async refund(req: RefundRequest): Promise<RefundResult> {
-      const original = captureRefund(req)
+    readCharge: (ref) => readCharge(client, ref),
+    cancelCharge: (ref) => cancelCharge(client, ref),
+
+    async refund(req: RefundRequest | StripePaymentRefund): Promise<RefundResult> {
+      const original = captureRefund(resolvePaymentIntentId ? req as RefundRequest
+        : { ...req, chargeKey: req.chargeKey ?? req.providerChargeId ?? '', refundId: req.refundId ?? req.refundKey })
       if (!resolvePaymentIntentId) {
+        const { providerChargeId } = original
+        if (providerChargeId !== undefined) return refundPayment(client, { ...original, providerChargeId }, routing)
         throw new Error('Stripe refund requires resolvePaymentIntentId authority in creds')
       }
       const paymentIntent = await resolvePaymentIntentId(original.chargeKey)
@@ -352,30 +382,7 @@ export const stripe: ProviderFactory = (creds: unknown): PaymentProvider => {
       // Mirror the webhook path (posts only on 'succeeded'): a 'refunded' result
       // drives a reversing ledger post, so a failed/canceled refund must throw —
       // it moved no money, and posting would understate received funds.
-      if (refund.status === 'succeeded') {
-        const currency = refund.currency?.toUpperCase()
-        if (!currency) {
-          throw new Error('Stripe refund response missing currency')
-        }
-        return {
-          kind: 'refunded',
-          refundKey: idempotencyKey(['refund', chargeKey, refund.id]),
-          chargeKey: original.chargeKey,
-          providerRef: refund.id,
-          amount: refund.amount ?? original.amount,
-          currency,
-          providerChargeId: paymentIntent,
-        }
-      }
-      // Only these two end a refund. A status added later may still move money, so it stays pending.
-      if (refund.status !== 'failed' && refund.status !== 'canceled') {
-        return { kind: 'pending' }
-      }
-      throw new RefundFailedError({
-        chargeKey: original.chargeKey,
-        providerRef: refund.id,
-        status: refund.status,
-      })
+      return refundResult(refund, { chargeKey: original.chargeKey, savedKey: chargeKey, providerChargeId: paymentIntent, amount: original.amount })
     },
 
     async reconcileRefund(req: RefundReconciliationRequest): Promise<RefundReconciliationResult> {

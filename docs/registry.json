@@ -1054,7 +1054,8 @@
       "directory": "packages/i18n-content",
       "description": "Translate your own records field by field, and see which translations are out of date.",
       "deps": [
-        "@openprim/db"
+        "@openprim/db",
+        "@openprim/i18n"
       ],
       "peer": [
         "drizzle-orm"
@@ -1917,6 +1918,9 @@
       ],
       "subpaths": [
         {
+          "name": "folder"
+        },
+        {
           "name": "image-dimensions"
         },
         {
@@ -1941,6 +1945,9 @@
           "name": "r2-binding"
         },
         {
+          "name": "s3"
+        },
+        {
           "name": "size-limit"
         },
         {
@@ -1954,6 +1961,9 @@
         },
         {
           "name": "storage-r2"
+        },
+        {
+          "name": "vercel-blob"
         }
       ]
     },

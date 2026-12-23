@@ -58,13 +58,17 @@ export async function requestOrderRefund<S extends OrderFinanceSchema>(tx: Postg
     const original = await claimRefundIntentInTx(scoped, input.orderId, amountMinor)
     const units = new Map((await scoped.select({ id: orderLine.id, qty: orderLine.qty }).from(orderLine)
       .where(eq(orderLine.orderId, input.orderId))).map(line => [line.id, line.qty]))
-    // The units count as refunded with the refund that returns the last of an item's price.
+    // As many units as the money for the item has paid back, and the last one only with the last of its price.
+    const paidBack = (minor: bigint, total: bigint, qty: number) => minor === 0n ? 0 : Math.min(qty - 1, Number((minor + 1n) * BigInt(qty) / total))
     const lines: Record<string, { qty: number; amount: string }> = {}
     for (const { itemId, amountMinor: amount } of allocated) {
       const item = byId.get(itemId)!
       if (item.orderLineId === null) continue
-      const whole = item.refundedMinor + amount === item.totalMinor
-      lines[item.orderLineId] = { qty: whole ? units.get(item.orderLineId) ?? 0 : 0, amount: amount.toString() }
+      const qty = units.get(item.orderLineId) ?? 1
+      const after = item.refundedMinor + amount
+      // The last one names all units, because refunds from before this version named none. More than the line has count as all.
+      const counted = after === item.totalMinor ? qty : paidBack(after, item.totalMinor, qty) - paidBack(item.refundedMinor, item.totalMinor, qty)
+      lines[item.orderLineId] = { qty: counted, amount: amount.toString() }
     }
     const [marked] = await scoped.update(refundIntent).set({ financeManaged: true, lines })
       .where(and(eq(refundIntent.id, original.intentId), eq(refundIntent.orderId, input.orderId), eq(refundIntent.status, 'pending'), eq(refundIntent.financeManaged, false)))

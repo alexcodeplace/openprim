@@ -2,7 +2,7 @@
 "@openprim/forms": minor
 ---
 
-Form submissions work on D1. Create the table with the statements of `formsD1Sql()` and pass the D1 client to `createDbSubmissionStore`.
+Form submissions work on D1: pass the D1 client to `createDbSubmissionStore`. `pushSchema(db)` creates the table, on Postgres and on D1, and `formsD1Sql()` gives the statements for a D1 migration file.
 
 `min` and `max` count characters on email, url and tel fields too, as they do on text fields.
 

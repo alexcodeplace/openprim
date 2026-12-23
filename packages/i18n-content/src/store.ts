@@ -1,8 +1,9 @@
 import { and, eq, ne, not, sql } from 'drizzle-orm'
-import { on, oneOf, type I18nContentDb } from './db.js'
+import { on, type I18nContentDb } from './db.js'
 import { UnknownLocaleError } from './errors.js'
 import { isLocaleActive } from './languages.js'
 import type { MarkFailedArgs, MarkStaleArgs, SetTranslationArgs } from './model.js'
+import { oneOf } from './query.js'
 import { translationValue } from './schema.js'
 import { assertEntityId, assertEntityType, assertFieldKey } from './validate.js'
 

@@ -139,6 +139,7 @@ describe('complete physical purchase composition', () => {
     expect(view).toMatchObject({ buyerUserId: BUYER, state: 'ready', currency: 'USD', market: 'default', marketVersion: 'market-v1',
       totalMinor: 1760n, externalMinor: 1760n, creditMinor: 0n, paidAt: null, providerRef: null })
     expect(view.order).toMatchObject({ status: 'pending', subtotal: 1500n, shipping: 100n, tax: 160n, discount: 0n, total: 1760n })
+    expect(view.order.splits).toEqual([{ id: view.orderId, orderId: view.orderId, vendorId: null, amount: 1760n, funder: 'platform' }])
     expect(view.lines.map(line => line.variantId)).toEqual([SKU_A, SKU_B])
     expect(await db.select().from(order)).toHaveLength(1)
     expect(await db.select().from(stockReservation)).toHaveLength(2)
