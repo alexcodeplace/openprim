@@ -70,7 +70,7 @@ export function makeResendAdapter<M extends MailMessage = PlainMailMessage>(conf
       }
       if (response.redirected || !response.ok) {
         await response.body?.cancel().catch(() => undefined)
-        throw new MailProviderError('resend request failed', 'resend', response.status === 429 || response.status >= 500, { status: response.status }, waitMs(response, 'retry-after'))
+        throw new MailProviderError('resend request failed', 'resend', response.status === 429 || response.status >= 500, { status: response.status }, response.status, waitMs(response, 'retry-after'))
       }
       return acknowledgment(response, remainingMs(started, budgetMs))
     },

@@ -2,7 +2,7 @@ import { makeResendAdapter, type ResendAdapterConfig } from './resend.js'
 import { makeSendGridAdapter, type SendGridAdapterConfig } from './sendgrid.js'
 import type { BrevoAdapterConfig } from './brevo.js'
 import { toBrevoBody } from './brevo-body.js'
-import { brevoKey, hasHadKey } from './brevo-key.js'
+import { brevoKey } from './brevo-key.js'
 import { refuseFiles } from './files.js'
 import {
   MailValidationError,
@@ -83,7 +83,8 @@ export function makeBrevoScheduler<M extends MailMessage = PlainMailMessage>(
     try {
       answer = await request('brevo', url, { method: 'POST', headers, body }, fetchImpl) as typeof answer
     } catch (error) {
-      if (!key || !hasHadKey((error as MailProviderError).cause)) throw error
+      // A key that Brevo has had in the last 30 minutes. It doesn't process the request, and the cancelId is the same.
+      if (!key || ((error as MailProviderError).cause as { code?: unknown } | undefined)?.code !== 'duplicate_parameter') throw error
       return { id: key, provider: 'brevo', cancelId: key, duplicate: true }
     }
     // The email is scheduled by now, and Brevo says that its answer may come without a message ID.

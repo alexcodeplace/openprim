@@ -1,4 +1,5 @@
 import type { MailMessage } from './index.js'
+import { pairs } from './pairs.js'
 
 function toList(value: string | string[]): string[] {
   return Array.isArray(value) ? value : [value]
@@ -14,7 +15,7 @@ export function toResendPayload(msg: MailMessage) {
     headers: msg.headers,
     reply_to: msg.replyTo,
     tags: msg.tags
-      ? Object.entries(msg.tags).map(([name, value]) => ({ name, value }))
+      ? pairs(msg.tags).map(([name, value]) => ({ name, value }))
       : undefined,
   }
 

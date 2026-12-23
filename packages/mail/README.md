@@ -61,7 +61,7 @@ Everything you set reaches your provider, or `mail.send()` throws and says which
 | Brevo | tags such as `campaign:spring` | |
 | SendGrid | categories such as `campaign:spring` | 10 |
 
-Amazon SES takes 15 headers per email, in plain ASCII. It sets `Subject`, `Reply-To` and the like itself, so use the fields of the message for those. Brevo [takes your own headers and no standard ones](https://developers.brevo.com/reference/send-transac-email), without a list of which those are. Send yourself an email through it to see whether `List-Unsubscribe` arrives.
+Amazon SES takes 15 headers per email, in plain ASCII. It sets `Subject`, `Reply-To` and the like itself, so use the fields of the message for those. Brevo [takes your own headers and no standard ones](https://developers.brevo.com/reference/send-transac-email), without a list of which those are. Send yourself an email through it to see whether `List-Unsubscribe` arrives. A name in front of an address has 70 characters there at most.
 
 ## Attach files
 
@@ -168,14 +168,14 @@ try {
 }
 ```
 
-`error.message` is safe to log or show: it has no addresses and none of the provider's words. Those are in `error.cause` for all providers except Resend, where you get the status.
+Log `error.message` and not the whole error. The message has no addresses and none of the provider's words. The words are in `error.cause`, except at Resend, and they can quote an address. `error.status` has the status of the provider's answer, such as 422.
 
 When you send faster than your provider allows, the error is `retryable`. Resend, Brevo and SendGrid say how long to wait, and you get that in `error.retryAfterMs`. Postmark and Amazon SES don't. Amazon [suggests up to 10 minutes](https://docs.aws.amazon.com/ses/latest/dg/manage-sending-quotas-errors.html).
 
 Set `idempotencyKey` on the message, and use the same key when you try again:
 
 - Resend remembers it for [24 hours](https://resend.com/docs/dashboard/emails/idempotency-keys) and won't send the email twice.
-- Brevo [ignores a key it has seen](https://developers.brevo.com/docs/heterogenous-versions-batch-emails) for a time it doesn't name. When it answers `Request already processed`, the first email went out, so `mail.send()` doesn't throw: you get `duplicate: true`, and `id` is your key as Brevo got it. We have this answer from [Brevo's list of errors](https://developers.brevo.com/reference/send-transac-email) and haven't seen it ourselves.
+- Brevo [ignores a key it has seen](https://developers.brevo.com/docs/heterogenous-versions-batch-emails) for 30 minutes. In that time a second try sends nothing, and `mail.send()` returns `duplicate: true`. Brevo has seen the key then, which doesn't tell you if the first email went out. After 30 minutes, a second try can send the email twice.
 - Amazon SES, Postmark and SendGrid have no such key. Send twice and the email arrives twice.
 
 ## Test your emails

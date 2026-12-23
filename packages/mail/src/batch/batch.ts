@@ -56,8 +56,7 @@ export async function sendBatch<M extends MailMessage, Wire>(messages: readonly 
       answers = await rules.send(wire, number)
     } catch (reason) {
       const error = reason instanceof MailProviderError ? reason : new MailProviderError(`${rules.provider} request failed`, rules.provider, false, reason)
-      const { status, statusCode = status } = (error.cause ?? {}) as { status?: unknown; statusCode?: unknown }
-      if (statusCode === 429) busy = error
+      if (error.status === 429) busy = error
       answers = wire.map(() => ({ ok: false, error }))
     }
     places.forEach((place, index) => { results[place] = answers[index]! })

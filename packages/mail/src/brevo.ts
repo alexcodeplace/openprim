@@ -1,5 +1,5 @@
 import { toBrevoBody } from './brevo-body.js'
-import { brevoKey, hasHadKey } from './brevo-key.js'
+import { brevoKey } from './brevo-key.js'
 import { refuseFiles } from './files.js'
 import {
   MailProviderError,
@@ -46,17 +46,18 @@ export function makeBrevoAdapter<M extends MailMessage = PlainMailMessage>({
       }
 
       const payload = (await response.json().catch(() => null)) as
-        | { messageId?: string; message?: string }
+        | { messageId?: string; code?: string; message?: string }
         | null
 
       if (!response.ok) {
-        // The first email went out, so this is no failure. Brevo doesn't repeat its ID.
-        if (key && hasHadKey(payload)) return { id: key, provider: 'brevo', duplicate: true }
+        // The answer to a key that was used within the last 30 minutes, says https://developers.brevo.com/docs/heterogenous-versions-batch-emails. It doesn't process the request.
+        if (key && payload?.code === 'duplicate_parameter') return { id: key, provider: 'brevo', duplicate: true }
         throw new MailProviderError(
           `brevo request failed (${response.status})`,
           'brevo',
           response.status === 429 || response.status >= 500,
-          { status: response.status, ...payload },
+          { ...payload, status: response.status },
+          response.status,
           waitMs(response, 'x-sib-ratelimit-reset'),
         )
       }

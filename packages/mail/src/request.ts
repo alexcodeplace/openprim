@@ -44,7 +44,7 @@ export async function request(
   }
   const { ok, status } = response
   if (!ok) {
-    throw new MailProviderError(`${provider} request failed (${status})`, provider, status === 429 || status >= 500, { ...(answer as object | undefined), status }, waitMs(response, WAIT[provider]))
+    throw new MailProviderError(`${provider} request failed (${status})`, provider, status === 429 || status >= 500, { ...(answer as object | undefined), status }, status, waitMs(response, WAIT[provider]))
   }
   return answer
 }

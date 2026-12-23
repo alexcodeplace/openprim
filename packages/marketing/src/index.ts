@@ -63,7 +63,8 @@ export type SendCampaignOpts = {
   legal: CampaignLegalContext
 }
 
-export type SendCampaignResult = CompliantSendResult
+/** `unconfirmed` is there when the adapter sends the emails one by one. */
+export type SendCampaignResult = Pick<CompliantSendResult, 'sent' | 'refused'> & Partial<CompliantSendResult>
 
 export interface MarketingAdapter {
   readonly name: string

@@ -55,7 +55,7 @@ describe('the requests', () => {
   })
 
   it('Brevo, with a key of the app: it cancels the email too, and a second try is no failure', async () => {
-    const { fetchImpl, calls } = provider(...accepted.brevo, () => json({ code: 'duplicate_request', message: 'words' }, 400), () => new Response(null, { status: 204 }))
+    const { fetchImpl, calls } = provider(...accepted.brevo, () => json({ code: 'duplicate_parameter', message: 'words' }, 400), () => new Response(null, { status: 204 }))
     const later = makeBrevoScheduler({ apiKey: 'key', fetchImpl })
     const reminder = { ...message, headers: { 'X-Order': '7' }, tags: { kind: 'reminder' }, idempotencyKey: 'reminder-7' }
     const first = await later.schedule(reminder, at)

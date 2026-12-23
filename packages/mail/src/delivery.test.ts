@@ -4,7 +4,7 @@ import { SESv2Client } from '@aws-sdk/client-sesv2'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { brevoAttachments, postmarkAttachments, resendAttachments, sendgridAttachments, sesAttachments } from './attachments.js'
 import { makeBrevoAdapter } from './brevo.js'
-import { createMail, MailProviderError, type MailAdapter, type MailMessage, type MailMessageWithAttachments } from './index.js'
+import { createMail, type MailAdapter, type MailMessage, type MailMessageWithAttachments } from './index.js'
 import { makePostmarkAdapter } from './postmark.js'
 import { makeResendAdapter } from './resend.js'
 import { makeSendGridAdapter } from './sendgrid.js'
@@ -108,7 +108,7 @@ describe.each(providers)('%s', (name) => {
   it('says no without its words in our message, and keeps them in the cause', async () => {
     const body = { message: words, Message: words, ErrorCode: 406, errors: [{ message: words }] }
     const error = await failure(providerWith(name, { status: 422, body }).mail.send(message))
-    expect(error).toMatchObject({ name: 'MailProviderError', provider: name, retryable: false })
+    expect(error).toMatchObject({ name: 'MailProviderError', provider: name, retryable: false, status: 422 })
     expect(error.message).toBe(name === 'resend' ? 'resend request failed' : `${name} request failed (422)`)
     const cause = JSON.stringify([error.cause, (error.cause as Error).message])
     if (name === 'resend') expect(error.cause).toEqual({ status: 422 }) // Its adapter never reads the words.
@@ -117,8 +117,24 @@ describe.each(providers)('%s', (name) => {
 
   it('does not answer, and the error of the network stays in the cause', async () => {
     const error = await failure(providerWith(name, new Error('connect to ada@example.com failed')).mail.send(message))
-    expect(error).toMatchObject({ name: 'MailProviderError', provider: name })
+    expect(error).toMatchObject({ name: 'MailProviderError', provider: name, status: undefined })
     expect(error.message).not.toMatch(/@|connect/)
+  })
+
+  it('has had too many requests, which is worth another try', async () => {
+    expect(await failure(providerWith(name, { status: 429, body: {} }).mail.send(message))).toMatchObject({ name: 'MailProviderError', retryable: true, status: 429 })
+  })
+
+  it('leaves out a header or a tag that is undefined, and refuses null', async () => {
+    const { mail, sent } = providerWith(name)
+    const some = { headers: { 'X-Order': 'order-1042', 'X-None': undefined }, tags: { campaign: 'welcome', none: undefined } }
+    await mail.send({ ...message, ...some } as never)
+    expect(texts(sent[0]!.body)).toEqual(expect.arrayContaining(['order-1042']))
+    expect(JSON.stringify(sent[0]!.body)).not.toMatch(/none|undefined/i)
+    for (const field of ['headers', 'tags']) {
+      expect(await failure(mail.send({ ...message, [field]: { 'X-Order': null } } as never))).toMatchObject({ name: 'MailValidationError', field, message: `invalid ${field}` })
+    }
+    expect(sent).toHaveLength(1)
   })
 })
 
@@ -152,10 +168,6 @@ describe('too many requests', () => {
     expect(await answered(name, 422, waits[name])).toMatchObject({ retryable: false, retryAfterMs: undefined })
   })
 
-  it('Amazon SES says it with a status of 400 too', async () => {
-    expect(await answered('ses', 400, { 'x-amzn-errortype': 'ThrottlingException' })).toMatchObject({ message: 'ses request failed (400)', retryable: true })
-    expect(await answered('ses', 400, { 'x-amzn-errortype': 'SendingPausedException' })).toMatchObject({ retryable: false })
-  })
 })
 
 describe('headers at Amazon SES', () => {
@@ -250,6 +262,22 @@ describe('names at Brevo and SendGrid', () => {
   })
 })
 
+it('a name of more than 70 characters is refused at Brevo, which takes no more', async () => {
+  for (const field of ['from', 'to', 'cc', 'bcc', 'replyTo'] as const) {
+    const { mail, sent } = providerWith('brevo')
+    await mail.send({ ...message, [field]: `${'n'.repeat(70)} <ada@example.com>` })
+    expect(await failure(mail.send({ ...message, [field]: `${'n'.repeat(71)} <ada@example.com>` })))
+      .toMatchObject({ name: 'MailValidationError', field, message: 'brevo takes at most 70 characters in a name' })
+    expect(sent).toHaveLength(1)
+  }
+})
+
+it('Amazon SES says that it has had too many requests with a status of 400 too', async () => {
+  const answered = (type: string) => failure(providerWith('ses', { status: 400, body: {}, headers: { 'x-amzn-errortype': type } }).mail.send(message))
+  expect(await answered('ThrottlingException')).toMatchObject({ retryable: true, status: 400 })
+  expect(await answered('SendingPausedException')).toMatchObject({ retryable: false, status: 400 })
+})
+
 describe('the idempotency key at Brevo', () => {
   const sentWith = async (changes: Partial<MailMessage>) => {
     const { mail, sent } = providerWith('brevo')
@@ -265,17 +293,18 @@ describe('the idempotency key at Brevo', () => {
     expect(await sentWith({ idempotencyKey: undefined, headers: undefined })).toBeUndefined()
   })
 
-  // Both are in the list of errors at https://developers.brevo.com/reference/send-transac-email
-  const known = [{ code: 'duplicate_request', message: 'words' }, { code: 'Request already processed', message: 'words' }, { code: 'bad_request', message: 'Request already processed' }]
-  it.each(known)('that Brevo has had already is no failure: $code, $message', async (body) => {
-    const { mail, sent } = providerWith('brevo', { status: 400, body })
+  // https://developers.brevo.com/docs/heterogenous-versions-batch-emails: "the API returns a `duplicate_parameter` error and
+  // does not process the request" for a key that was used within the last 30 minutes.
+  const repeated: Answer = { status: 400, body: { code: 'duplicate_parameter', message: 'words' } }
+  it('that Brevo has had in the last 30 minutes is no failure, and not sent either', async () => {
+    const { mail, sent } = providerWith('brevo', repeated)
     expect(await mail.send(message)).toEqual({ id: UUID, provider: 'brevo', duplicate: true })
     expect(sent).toHaveLength(1)
   })
 
-  it('has to be there for that, and other errors stay errors', async () => {
-    expect(await failure(providerWith('brevo', { status: 400, body: known[0] }).mail.send({ ...message, idempotencyKey: undefined }))).toBeInstanceOf(MailProviderError)
-    expect(await failure(providerWith('brevo', { status: 400, body: { code: 'duplicate_parameter' } }).mail.send(message))).toMatchObject({ retryable: false })
+  it('has to be there for that, and other refusals stay errors', async () => {
+    expect(await failure(providerWith('brevo', repeated).mail.send({ ...message, idempotencyKey: undefined }))).toMatchObject({ name: 'MailProviderError', retryable: false })
+    expect(await failure(providerWith('brevo', { status: 400, body: { code: 'invalid_parameter' } }).mail.send(message))).toMatchObject({ name: 'MailProviderError', retryable: false })
   })
 
   it('is a UUID, as Brevo wants it, and the same one for the same key', async () => {
