@@ -33,6 +33,11 @@
     "directory": "packages/uploads"
   },
   "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
     "./magic-bytes": {
       "types": "./dist/magic-bytes.d.ts",
       "import": "./dist/magic-bytes.js",
@@ -142,6 +147,7 @@
     "@cloudflare/vitest-pool-workers": "catalog:",
     "@cloudflare/workers-types": "catalog:",
     "@openprim/db": "workspace:*",
+    "@openprim/util": "workspace:*",
     "@tooling/tsdown-config": "workspace:*",
     "aws4fetch": "^1.0.20",
     "tsdown": "catalog:",

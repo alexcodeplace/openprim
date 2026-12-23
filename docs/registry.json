@@ -488,6 +488,9 @@
           "name": "testing"
         },
         {
+          "name": "stripe"
+        },
+        {
           "name": "webhook"
         }
       ]
@@ -1920,6 +1923,9 @@
         "drizzle-orm"
       ],
       "subpaths": [
+        {
+          "name": "."
+        },
         {
           "name": "folder"
         },
