@@ -4,7 +4,7 @@ import {
   assertSameCharge, MethodGoneError, type SavedCharge, SavedConflictError, type SavedMethod, type SavedProvider, savedProvider, SavingNotAllowedError,
 } from '../saved.js'
 import { PaypalClient } from './client.js'
-import { CANNOT_BE_PAID, isRefusal, issuesOf, ORDER_ID, orderTotal, TOOK_MONEY } from './order-capture.js'
+import { CANNOT_BE_PAID, isRefusal, issuesOf, ORDER_ID, orderTotal, TOOK_MONEY, TOOK_NOTHING } from './order-capture.js'
 import {
   buildOrderCreateBody, extractApproveUrl, parsePositivePaypalMoney, PaypalApiError, type PaypalChargeExtras, type PaypalCreds, type PaypalLink,
   type PaypalOrder, PaypalPayloadError, type PaypalWebhookEvent, webAddress,
@@ -155,7 +155,9 @@ export function paypalSaved(creds: PaypalCreds): Omit<SavedProvider, 'startSave'
         return charge.kind === 'started' ? { kind: 'pending' } : charge
       } catch (error) {
         const issues = issuesOf(error)
-        const clientSecret = issues.some((issue) => BUYER_MUST_ACT.has(issue)) ? extractApproveUrl((error as PaypalApiError).body as PaypalOrder) : null
+        // A buyer who has approved it can go back to PayPal and pay in another way.
+        const buyerCanPay = issues.some((issue) => BUYER_MUST_ACT.has(issue) || (approved && issue === 'INSTRUMENT_DECLINED'))
+        const clientSecret = buyerCanPay ? extractApproveUrl((error as PaypalApiError).body as PaypalOrder) : null
         if (clientSecret) return { kind: 'waiting', clientSecret }
         const code = issues.find((issue) => issue === 'INSTRUMENT_DECLINED' || BUYER_MUST_ACT.has(issue) || CANNOT_BE_PAID.has(issue))
         if (code) return { kind: 'declined', code }
@@ -199,7 +201,8 @@ function chargeOf(order: PaypalOrder): SavedCharge {
     const { amountMinor, currency } = parsePositivePaypalMoney(taken.amount)
     return { kind: 'captured', captureRef: taken.id, amount: amountMinor, currency }
   }
-  const checking = captures.find((capture) => capture.status === 'PENDING')
+  // PENDING, or a status added later: the money may still come.
+  const checking = captures.find((capture) => !TOOK_NOTHING.has(capture.status ?? ''))
   if (checking) return { kind: 'pending', ...(checking.amount ? { amount: parsePositivePaypalMoney(checking.amount).amountMinor } : {}) }
   if (captures.length > 0 || order.status === 'VOIDED') return { kind: 'declined', code: captures[0]?.status ?? 'VOIDED' }
   // Without its capture, a paid order shows it later.

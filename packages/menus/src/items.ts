@@ -16,6 +16,7 @@ import type { MenuItemRow, MenuTarget } from './model.js'
 import { rowToItem } from './read.js'
 import { menuItems, menus, type MenusSchema } from './schema.js'
 import { changeMenuTree, type ItemRecord } from './tree-change.js'
+import { withMenuTreeLock } from './tree-lock.js'
 import { assertAllowedMenuUrl } from './url-scheme.js'
 
 function nowMs(): number {
@@ -163,7 +164,9 @@ export async function updateMenuItem(
   assertCanManageMenus(actor)
   if (patch.target) validateTarget(patch.target)
   // What the patch leaves out is undefined here and stays out of the statement, so it can't undo the edit of somebody else.
-  const [updated] = await on(db)
+  // On PostgreSQL it waits for whoever saves the whole menu, because that writes every item again.
+  const { menuId } = await getItem(db, itemId)
+  const [updated] = await withMenuTreeLock(db, menuId, async (q) => q
     .update(menuItems)
     .set({
       label: patch.label ?? undefined,
@@ -172,7 +175,7 @@ export async function updateMenuItem(
       updatedAtMs: nowMs(),
     })
     .where(eq(menuItems.id, itemId))
-    .returning()
+    .returning())
   if (!updated) throw new MenuNotFoundError('item', itemId)
   return rowToItem(updated)
 }

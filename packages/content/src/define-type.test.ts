@@ -42,7 +42,7 @@ it('has the usual statuses', () => {
 })
 
 it.each([
-  ["What's new?", 'whats-new'], ['Crème brûlée & co', 'creme-brulee-co'], ['שולחן עץ', 'שולחן-עץ'], ['  --Hello,  World!--  ', 'hello-world'], ['!?', ''],
+  ["What's new?", 'whats-new'], ['Crème brûlée & co', 'creme-brulee-co'], ['שולחן עץ', 'שולחן-עץ'], ['  --Hello,  World!--  ', 'hello-world'], ['!?', ''], ['snake_case', 'snake-case'],
 ])('makes an address name from %s', (title, slug) => { expect(slugFrom(title)).toBe(slug) })
 
 it('keeps an address name short', () => {
