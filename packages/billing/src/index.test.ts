@@ -473,6 +473,31 @@ describe('ingestWebhook settlement path', () => {
     expect(dispatch).toHaveBeenCalledTimes(2)
   })
 
+  it.each([
+    ['amount', { amount: 100 }],
+    ['currency', { currency: 'EUR' }],
+  ])('books nothing when settlementPreflight finds another %s, and still books the payment that fits', async (_name, other) => {
+    const db = await createTestDb()
+    const fits = { eventId: 'evt_fits', kind: 'settlement' as const, chargeKey: 'ord-6', providerRef: 'pi_6', amount: 2500, currency: 'USD' }
+    const events: ProviderEvent[] = [{ ...fits, ...other, eventId: 'evt_other', providerRef: 'pi_other' }, fits]
+    const provider = makeProvider({ provider: 'stripe', parseWebhook: vi.fn(async () => events.shift()!) })
+    const dispatch = vi.fn(async () => {})
+    const deps = {
+      provider, dedupStore: createFakeDedupStore(), dispatch, ledger: asLedgerSeam(), db,
+      settlementPreflight: async (event: { amount: number; currency: string }) =>
+        event.amount === 2500 && event.currency === 'USD' ? 'accept' as const : 'reject' as const,
+    }
+    const deliver = () => ingestWebhook(new Request('https://host/webhook', { method: 'POST', body: '{}' }), deps)
+
+    expect((await deliver()).status).toBe(200)
+    expect(await db.select().from(ledgerEntries)).toHaveLength(0)
+    expect(dispatch).not.toHaveBeenCalled()
+
+    expect((await deliver()).status).toBe(200)
+    expect(await db.select().from(ledgerEntries)).toMatchObject([{ delta: 2500n, currency: 'USD' }])
+    expect(dispatch).toHaveBeenCalledTimes(1)
+  })
+
   it('converges sync settle and a late webhook to one ledger post', async () => {
     const db = await createTestDb()
     const ledger = asLedgerSeam()

@@ -62,6 +62,8 @@ export const shipment = pgTable(
     carrierKind: text('carrier_kind'),
     labelId: text('label_id'),
     trackingNumber: text('tracking_number'),
+    /** When the parcel left, or was collected. Null for parcels that left before this column existed: see their status. */
+    sentAt: timestamp('sent_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },

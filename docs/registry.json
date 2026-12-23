@@ -1556,14 +1556,23 @@
     "@openprim/tax": {
       "version": "0.1.4",
       "directory": "packages/tax",
-      "description": "VAT calculations with built-in rates for Israel, Germany and France. Add your own for anywhere else.",
+      "description": "Sales tax and VAT for a checkout: your own rates by country, state and category, or Stripe Tax.",
       "deps": [],
       "subpaths": [
+        {
+          "name": "calculator"
+        },
         {
           "name": "line-pricing"
         },
         {
+          "name": "own-rates"
+        },
+        {
           "name": "rates-table"
+        },
+        {
+          "name": "stripe"
         },
         {
           "name": "taxability"

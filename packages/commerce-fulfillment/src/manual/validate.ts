@@ -9,17 +9,23 @@ const CONTROL = /[\x00-\x1f\x7f]/
 export function requireInput(ok: boolean, field: string): void {
   if (!ok) throw new ManualShipmentError('SHIPMENT_INVALID_INPUT', field)
 }
-function record(value: unknown, field: string): Record<string, unknown> {
+export function record(value: unknown, field: string): Record<string, unknown> {
   requireInput(value !== null && typeof value === 'object' && !Array.isArray(value), field)
   return value as Record<string, unknown>
 }
-function text(value: unknown, field: string, max: number, allowEmpty = false): string {
+export function text(value: unknown, field: string, max: number, allowEmpty = false): string {
   requireInput(typeof value === 'string' && value.length <= max && (allowEmpty || value.trim().length > 0) && !CONTROL.test(value), field)
   return value as string
 }
 export function uuid(value: unknown, field: string): string {
   requireInput(typeof value === 'string' && UUID.test(value), field)
   return (value as string).toLowerCase()
+}
+export function uuids(value: unknown, field: string, max: number): string[] {
+  requireInput(Array.isArray(value) && value.length > 0 && value.length <= max, field)
+  const ids = (value as unknown[]).map(id => uuid(id, field))
+  requireInput(new Set(ids).size === ids.length, field)
+  return ids
 }
 export function operation(value: unknown): string {
   requireInput(typeof value === 'string' && ID.test(value), 'operationId')
@@ -66,9 +72,7 @@ export function snapshotCreate(input: CreateManualShipmentInput): CreateManualSh
   const source = record(input, 'input')
   const orderId = uuid(source.orderId, 'orderId'), operationId = operation(source.operationId)
   requireInput(source.method === 'delivery' || source.method === 'pickup', 'method')
-  requireInput(Array.isArray(source.lineIds) && source.lineIds.length > 0 && source.lineIds.length <= 128, 'lineIds')
-  const lineIds = (source.lineIds as unknown[]).map(id => uuid(id, 'lineIds')).sort()
-  requireInput(new Set(lineIds).size === lineIds.length, 'lineIds')
+  const lineIds = uuids(source.lineIds, 'lineIds', 128).sort()
   const result: CreateManualShipmentInput = { orderId, operationId, lineIds, method: source.method as 'delivery' | 'pickup', address: address(source.address) }
   if (result.method === 'pickup') {
     result.pickupLocationId = operation(source.pickupLocationId)

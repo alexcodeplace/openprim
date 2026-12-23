@@ -67,6 +67,21 @@ export class InvalidRequestError extends Error {
   }
 }
 
+/** This charge cannot be paid any more. Charge again with a new `chargeKey`. */
+export class ChargeFailedError extends Error {
+  override readonly name = 'ChargeFailedError'
+  readonly code = 'CHARGE_FAILED' as const
+  readonly httpStatus = 402 as const
+
+  constructor(readonly context: { chargeKey: string; providerRef: string; status: string }) {
+    super(`charge "${context.chargeKey}" failed: ${context.providerRef} status=${context.status}`)
+  }
+}
+
+export function isChargeFailedError(error: unknown): error is ChargeFailedError {
+  return typeof error === 'object' && error !== null && (error as { code?: unknown }).code === 'CHARGE_FAILED'
+}
+
 export class RefundFailedError extends Error {
   override readonly name = 'RefundFailedError'
   readonly code = 'REFUND_FAILED' as const

@@ -29,6 +29,7 @@ describe('@openprim/commerce-orders public barrel', () => {
       'assertOrderIntegrity',
       'listOrders',
       'markPaid',
+      'markFulfilled',
       'markUnfulfillable',
       'pushSchema',
       'recordStep',

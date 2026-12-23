@@ -476,6 +476,11 @@ export async function refundCharge<S extends Schema>(
  */
 export type WebhookDispatch = (event: ProviderEvent) => Promise<void>
 
+/**
+ * Runs before a settlement is booked. Compare `event.amount` and `event.currency` with the order that `event.chargeKey` names.
+ * `'reject'` books nothing and skips `dispatch`, and a later settlement of the same charge is booked as usual. Log the payment
+ * before you reject it: the provider gets a 200 and does not send it again.
+ */
 export type SettlementPreflight = (
   event: Extract<ProviderEvent, { kind: 'settlement' }>,
 ) => Promise<'accept' | 'reject'>
@@ -511,9 +516,11 @@ export async function ingestWebhook<S extends Schema>(
   try {
     event = await provider.parseWebhook(raw, req.headers)
   } catch (err) {
-    const status = err instanceof WebhookVerificationError ? 400 : 500
+    // By code: an entry that is built apart, such as PayPal, throws a class of its own.
+    const unverified = (err as Partial<WebhookVerificationError> | null | undefined)?.code === 'WEBHOOK_VERIFICATION_FAILED'
+    const status = unverified ? 400 : 500
     return new Response(
-      err instanceof WebhookVerificationError
+      unverified
         ? 'webhook verification failed'
         : 'webhook processing failed',
       { status },
@@ -626,6 +633,8 @@ export function getProvider(name: string, creds: unknown): PaymentProvider {
 }
 
 export {
+  ChargeFailedError,
+  isChargeFailedError,
   ChargeIntentPendingError,
   InvalidAmountError,
   InvalidRequestError,

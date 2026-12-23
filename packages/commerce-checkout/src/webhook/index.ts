@@ -12,6 +12,6 @@ export function makeSettlementDispatch<S extends OrdersSchema>(
       return
     }
     const orderId = parseOrderId(event.chargeKey)
-    await settleCheckout(deps, orderId, event.providerRef, event.amount)
+    await settleCheckout(deps, orderId, event.providerRef, event.amount, event.currency)
   }
 }

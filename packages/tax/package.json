@@ -5,17 +5,19 @@
     "access": "public",
     "registry": "https://registry.npmjs.org/"
   },
-  "description": "VAT calculations with built-in rates for Israel, Germany and France. Add your own for anywhere else.",
+  "description": "Sales tax and VAT for a checkout: your own rates by country, state and category, or Stripe Tax.",
   "homepage": "https://openprim.net/packages/tax",
   "keywords": [
     "vat",
+    "sales-tax",
+    "tax-calculation",
     "vat-calculation",
     "vat-rates",
-    "tax-calculation",
+    "stripe-tax",
+    "gst",
     "tax-inclusive-pricing",
-    "israel",
-    "germany",
-    "france",
+    "checkout",
+    "ecommerce",
     "typescript"
   ],
   "license": "Apache-2.0",
@@ -41,6 +43,21 @@
       "types": "./dist/line-pricing.d.ts",
       "import": "./dist/line-pricing.js",
       "default": "./dist/line-pricing.js"
+    },
+    "./calculator": {
+      "types": "./dist/calculator.d.ts",
+      "import": "./dist/calculator.js",
+      "default": "./dist/calculator.js"
+    },
+    "./own-rates": {
+      "types": "./dist/own-rates.d.ts",
+      "import": "./dist/own-rates.js",
+      "default": "./dist/own-rates.js"
+    },
+    "./stripe": {
+      "types": "./dist/stripe.d.ts",
+      "import": "./dist/stripe.js",
+      "default": "./dist/stripe.js"
     }
   },
   "files": [
