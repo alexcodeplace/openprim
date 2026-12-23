@@ -59,6 +59,8 @@ const INSIDE = [
   ['jobs', ['TerminalJobError', 'JobLeaseError', 'JobWakeError']],
   ['marketing', ['CampaignStoppedError']],
   ['util', ['IdempotencyContentionError']],
+  // Its own package catches it.
+  ['commerce-checkout', ['CartTaken']],
   // OAuth has its own shape for errors, so the route has to write them.
   ['auth', ['InvalidOAuthClientNameError', 'InvalidOAuthRedirectUrisError', 'InvalidOAuthScopesError', 'OAuthClientNotFoundError', 'OAuthRedirectUriMismatchError', 'InvalidOAuthScopeError', 'UnsupportedCodeChallengeMethodError', 'InvalidOAuthCodeChallengeError', 'OAuthCodeNotFoundError', 'OAuthCodeAlreadyUsedError', 'OAuthCodeExpiredError', 'OAuthCodePrincipalMissingError', 'OAuthCodeClientMismatchError', 'InvalidOAuthCodeVerifierError', 'MissingOAuthClientSecretError', 'InvalidOAuthClientSecretError']],
   // Whoever is held back would learn why.
