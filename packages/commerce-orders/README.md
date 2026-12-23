@@ -65,6 +65,28 @@ full checkout composition must call these owned finance operations and implement
 source/provider adapters. This module alone is not a live payment integration, seller
 payout engine or complete marketplace acceptance.
 
+## Refund limits
+
+`executeRefund` refuses with `REFUND_EXCEEDS_PAID` when a refund is more than the order has left, or more than the buyer can have
+paid for a line. `context.orderLineId` names that line.
+
+```ts
+// Two mugs for 30.00 in an order of 120.00. Their line keeps the price before tax, 25.22, and the order has 19.15 of tax.
+await executeRefund(db, orderId, [{ orderLineId: mugs, qty: 2, amount: 3000n }], refund, { isAdmin: true })
+// the mugs are paid back
+
+await executeRefund(db, orderId, [{ orderLineId: mugs, qty: 1, amount: 4500n }], refund, { isAdmin: true })
+// RefundExceedsPaidError
+```
+
+An order does not keep the tax or the discount of each line, so the limit is what can be said for certain: the line's own price,
+and the order's tax and shipping as far as other lines did not use them. It never refuses what the buyer paid, whatever the tax
+rates, but in a large order it can let through more than one small line cost. Work out the amount in your app.
+
+- Shipping goes on any line.
+- The refund that gives back the last of the order may be on any line.
+- A vendor who shares the order with others also stays within their share by value, without shipping.
+
 ### Pure browser contract
 
 Import `ORDER_STATUSES`, `isOrderStatus` and the structural order error guards from

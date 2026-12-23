@@ -7,6 +7,31 @@ operations. The optional `@openprim/commerce-checkout/purchase` entrypoint compo
 complete fixed-price physical purchases through the existing catalog, inventory commitments,
 promotions, order finance, ledger accounts, affiliate, manual fulfillment and jobs owners.
 
+## Payment webhooks
+
+`makeSettlementDispatch` marks an order paid when its payment covers the total in the order's currency. Pass
+`settlementPreflight` too, so the same comparison happens before `ingestWebhook` books the money:
+
+```ts
+import { ingestWebhook } from '@openprim/billing'
+import { parseOrderId } from '@openprim/commerce-checkout'
+import { makeSettlementDispatch } from '@openprim/commerce-checkout/webhook'
+import { getOrderById } from '@openprim/commerce-orders'
+
+const paymentWebhook = (request: Request) => ingestWebhook(request, {
+  provider: deps.provider, ledger: deps.ledger, db: deps.db, dedupStore,
+  dispatch: makeSettlementDispatch(deps),
+  settlementPreflight: async (event) => {
+    const order = await getOrderById(deps.db, parseOrderId(event.chargeKey), { isAdmin: true })
+    const covered = order && BigInt(event.amount) >= order.total && event.currency.toUpperCase() === order.currency.toUpperCase()
+    if (covered) return 'accept'
+    // The provider won't send it again, so this line is how you hear about the money.
+    console.error(`Look at payment ${event.providerRef}: it doesn't cover order ${parseOrderId(event.chargeKey)}`)
+    return 'reject'
+  },
+})
+```
+
 ## Complete physical purchases
 
 Install the declared optional siblings and apply their owned migrations before

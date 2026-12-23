@@ -457,6 +457,6 @@ export async function startCheckout<S extends OrdersSchema>(
     )
   }
 
-  await settleCheckout(deps, order.id, result.providerRef, result.amount)
+  await settleCheckout(deps, order.id, result.providerRef, result.amount, result.currency)
   return { orderId: order.id }
 }

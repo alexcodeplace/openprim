@@ -17,6 +17,7 @@ import {
   type OrderLine,
   type OrderStatus,
 } from '../types.js'
+import { assertWithinLinePrices } from './refund-limit.js'
 import type { RefundLine, RefundLookup, RefundPort } from './types.js'
 
 const REFUNDABLE_STATUSES: ReadonlySet<OrderStatus> = new Set([
@@ -188,25 +189,34 @@ async function findRepeatedRefund<S extends OrdersSchema>(
 }
 
 /**
- * A vendor may give back only what the buyer paid for that vendor's lines, across all refunds of the order. The vendor of a
- * whole order may refund all of it, shipping included.
+ * Nobody may give back more on a line than the buyer can have paid for it, across all refunds of the order. A vendor who shares
+ * the order with others gets a closer limit: their share by value, without shipping, because the rest is not their money.
  */
-async function assertWithinVendorLines<S extends OrdersSchema>(
+async function assertWithinLines<S extends OrdersSchema>(
   tx: PostgresTransaction<S>,
   orderId: string,
-  money: { subtotal: bigint; goods: bigint },
+  money: { subtotal: bigint; tax: bigint; shipping: bigint; total: bigint },
   covered: Coverage,
-  vendorId: string,
+  request: { vendorId?: string | undefined; endsOrder: boolean },
 ): Promise<void> {
-  const lines = await tx.select({ id: orderLine.id, vendorId: orderLine.vendorId, lineTotal: orderLine.lineTotal })
+  const { vendorId } = request
+  const lines = await tx.select({ id: orderLine.id, vendorId: orderLine.vendorId, qty: orderLine.qty, lineTotal: orderLine.lineTotal })
     .from(orderLine).where(eq(orderLine.orderId, orderId))
-  // Nobody else's money is in this order, so the order total is the only limit.
-  if (lines.every((line) => line.vendorId === vendorId)) return
-
   const earlier = await tx.select({ amount: refundIntent.amount, lines: refundIntent.lines }).from(refundIntent)
     .where(and(eq(refundIntent.orderId, orderId), inArray(refundIntent.status, ['pending', 'executed'])))
+  // Once everything goes back it does not matter which line it is written on: nothing is left to refund.
+  if (!request.endsOrder) {
+    assertWithinLinePrices({
+      orderId, lines, extras: money.tax + money.shipping,
+      refunded: (lineId) => earlier.reduce((sum, intent) => sum + BigInt(intent.lines?.[lineId]?.amount ?? '0'), 0n),
+      requested: (lineId) => BigInt(covered[lineId]?.amount ?? '0'),
+    })
+  }
+  if (vendorId === undefined || lines.every((line) => line.vendorId === vendorId)) return
+
+  const goods = money.total - money.shipping
   // Order-level tax and discount are shared out by line value, rounded up to a whole minor unit.
-  const share = (value: bigint) => money.subtotal === 0n ? 0n : (value * money.goods + money.subtotal - 1n) / money.subtotal
+  const share = (value: bigint) => money.subtotal === 0n ? 0n : (value * goods + money.subtotal - 1n) / money.subtotal
   // A refund without line amounts may have covered any line, so all of it counts.
   const refunded = (lineIds: string[]) => earlier.reduce((sum, intent) => sum + (intent.lines === null ? intent.amount
     : lineIds.reduce((part, lineId) => part + BigInt(intent.lines?.[lineId]?.amount ?? '0'), 0n)), 0n)
@@ -232,7 +242,7 @@ export async function claimRefundIntentInTx<S extends OrdersSchema>(
   request?: RefundClaimRequest,
 ): Promise<ClaimedRefundIntent> {
   const orderRes = await tx.execute(sql`
-    SELECT total, subtotal, shipping, charge_ref
+    SELECT total, subtotal, tax, shipping, charge_ref
     FROM "order"
     WHERE id = ${orderId}::uuid
     FOR UPDATE
@@ -283,9 +293,10 @@ export async function claimRefundIntentInTx<S extends OrdersSchema>(
     })
   }
 
-  if (request?.vendorId !== undefined) {
-    const money = { subtotal: BigInt(String(orderRow.subtotal)), goods: amountPaid - BigInt(String(orderRow.shipping)) }
-    await assertWithinVendorLines(tx, orderId, money, request.covered, request.vendorId)
+  if (request) {
+    const amount = (column: 'subtotal' | 'tax' | 'shipping') => BigInt(String(orderRow[column]))
+    await assertWithinLines(tx, orderId, { subtotal: amount('subtotal'), tax: amount('tax'), shipping: amount('shipping'), total: amountPaid },
+      request.covered, { vendorId: request.vendorId, endsOrder: prior + thisRefund === amountPaid })
   }
 
   const seqRes = await tx.execute(sql`
@@ -388,6 +399,9 @@ export async function callRefundPort(
  *
  * An unknown outcome from almost a day ago or more is not sent again. Pass the payment provider as `lookup` to settle it by
  * reading it then; without it the result stays `pending`. `resolvePendingRefund` ends one that the provider does not know.
+ *
+ * Each line has a limit: its own price, and the order's tax and shipping as far as other lines did not use them. Put shipping on
+ * any line. The refund that gives back the last of the order may be on any line too.
  */
 export async function executeRefund(
   db: TransactionalDatabase<OrdersSchema>,
