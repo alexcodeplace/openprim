@@ -2,6 +2,12 @@
 
 More on the package page: [openprim.net/packages/billing](https://openprim.net/packages/billing)
 
+## What to install
+
+`npm install @openprim/billing` is enough to run it. The examples below also import `@openprim/ledger`, `@openprim/db` and
+`drizzle-orm`, so install the ones you use. TypeScript needs `npm install drizzle-orm` for the type of your database in
+every entry but `/payouts`.
+
 ## PayPal
 
 A PayPal payment has two steps. The buyer approves it on PayPal's site, then you take the money with `captureOrder`.
