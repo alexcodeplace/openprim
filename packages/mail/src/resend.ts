@@ -88,6 +88,8 @@ export function makeResendAdapter<M extends MailMessage = PlainMailMessage>(conf
             ...(originalKey === undefined ? {} : { 'Idempotency-Key': originalKey }) }, body }, { fetch: fetcher, timeoutMs: budgetMs })
       } catch (error) {
         if (isOutboundFetchError(error) && error.code === 'redirect') throw new MailProviderError('resend request failed', 'resend', false, { status: error.status })
+        // Another try sends the same request, and it can not be sent.
+        if (isOutboundFetchError(error) && error.code === 'invalid_request') throw new MailProviderError('resend request failed', 'resend', false)
         throw new MailProviderError('resend request unavailable', 'resend', true)
       }
       if (response.redirected || !response.ok) {
