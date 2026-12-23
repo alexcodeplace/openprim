@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest'
+import { ledgerEntries } from '@openprim/ledger'
+import { describe, expect, it, vi } from 'vitest'
 import type { ProviderEvent } from '../index.js'
 import { idempotencyKey } from '../index.js'
 import { buildChargeKey, ingestWebhook } from './index.js'
@@ -85,6 +86,51 @@ describe('billing/subscriptions', () => {
     expect(rows).toHaveLength(1)
     expect(rows[0]?.idempotencyKey).toBe(idempotencyKey(['charge', 'sub_repeat:2026-07']))
     expect(rows[0]?.delta).toBe(9900n)
+  })
+
+  describe('several payments in one month', () => {
+    const payment = { type: 'subscription.settlement' as const, subscriptionId: 'sub_1', period: '2026-07', amountMinor: 900n, currency: 'USD' }
+    async function open() {
+      const db = await createSubscriptionsTestDb()
+      const deps = { provider: createTestSubscriptionProvider(), ledger: asLedgerSeam(), db }
+      return { db, take: (over: object) => ingestWebhook(deps, { ...payment, ...over }), keys: async () => (await listLedgerEntries(db)).map((row) => row.idempotencyKey).sort() }
+    }
+
+    it('books each one by itself, once', async () => {
+      const { take, keys } = await open()
+      const event = await take({ paymentId: 'pay_1', eventId: 'evt_1', paidAt: '2026-07-01T10:00:00.000Z' })
+      expect(event).toMatchObject({ chargeKey: 'pay_1', providerRef: 'pay_1', subscriptionId: 'sub_1', period: '2026-07', amountMinor: 900n })
+      await take({ paymentId: 'pay_2', eventId: 'evt_2', paidAt: '2026-07-15T10:00:00.000Z' })
+      await take({ paymentId: 'pay_2', eventId: 'evt_3', paidAt: '2026-07-15T10:00:00.000Z' })
+      expect(await keys()).toEqual(['charge:pay_1', 'charge:pay_2'])
+    })
+
+    it('knows the payment that an earlier version booked under the month, and books the next one', async () => {
+      const { db, take, keys } = await open()
+      const month = idempotencyKey(['charge', 'sub_1:2026-07'])
+      await db.insert(ledgerEntries).values({ idempotencyKey: month, delta: 900n, currency: 'USD', reason: 'earlier', createdAt: new Date('2026-07-01T10:00:30.000Z') })
+      await take({ paymentId: 'pay_1', paidAt: '2026-07-01T10:00:00.000Z' })
+      expect(await keys()).toEqual([month])
+      await take({ paymentId: 'pay_2', paidAt: '2026-07-15T10:00:00.000Z' })
+      expect(await keys()).toEqual([month, 'charge:pay_2'].sort())
+    })
+
+    it('says so when the provider names no payment and a second event comes', async () => {
+      const said = vi.spyOn(console, 'error').mockImplementation(() => {})
+      const { take, keys } = await open()
+      await take({ eventId: 'evt_1' })
+      await take({ eventId: 'evt_1' })
+      expect(said).not.toHaveBeenCalled()
+      await take({ eventId: 'evt_2' })
+      expect(said.mock.calls.flat().join()).toMatch(/evt_2.*not booked.*paymentId/)
+      said.mockRestore()
+      expect(await keys()).toHaveLength(1)
+    })
+
+    it('refuses an empty payment ID', async () => {
+      const { take } = await open()
+      await expect(take({ paymentId: '' })).rejects.toThrow(/paymentId/)
+    })
   })
 
   it('rejects subscription webhook amountMinor values with too many digits', async () => {
