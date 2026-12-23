@@ -1,9 +1,9 @@
 import { ChargeFailedError, InvalidRequestError } from '../errors.js'
-import { assertSameHold, type Hold, holdProvider, type HoldProvider, type HoldRef } from '../holds.js'
+import { assertSameHold, type Hold, holdAmount, holdProvider, type HoldProvider, type HoldRef, type HoldRequest } from '../holds.js'
 import { PaypalClient } from './client.js'
 import { BUYER_MUST_ACT, CANNOT_BE_PAID, isRefusal, issuesOf, ORDER_ID, orderTotal, TOOK_MONEY } from './order-capture.js'
 import {
-  buildOrderCreateBody, extractApproveUrl, minorUnitsToDecimal, normalizeMinorUnits, parsePositivePaypalMoney, type PaypalApiError, type PaypalAuthorization,
+  buildOrderCreateBody, extractApproveUrl, minorUnitsToDecimal, parsePositivePaypalMoney, type PaypalApiError, type PaypalAuthorization,
   type PaypalCaptureRecord, type PaypalChargeRequest, type PaypalCreds, type PaypalOrder, PaypalPayloadError, type PaypalWebhookEvent,
 } from './types.js'
 
@@ -15,7 +15,7 @@ const RENEWALS = 9
 
 /** Holds money at PayPal. Pass `paypal: { returnUrl, cancelUrl }` to `startHold`, as you do for a charge. */
 export function paypalHolds(creds: PaypalCreds): Omit<HoldProvider, 'startHold'> & {
-  startHold(request: PaypalChargeRequest): Promise<{ providerRef: string; clientSecret: string }>
+  startHold(request: HoldRequest & Pick<PaypalChargeRequest, 'paypal'>): Promise<{ providerRef: string; clientSecret: string }>
 } {
   const client = new PaypalClient(creds)
   const post = <T>(path: string, id: string, body: unknown, ok: readonly number[]) => client.requestJson<T>(path, {
@@ -58,7 +58,7 @@ export function paypalHolds(creds: PaypalCreds): Omit<HoldProvider, 'startHold'>
   async function renew(ref: HoldRef, { id }: PaypalAuthorization): Promise<PaypalAuthorization | string> {
     try {
       const renewed = await post<PaypalAuthorization>(`/v2/payments/authorizations/${id}/reauthorize`, `renew:${id}`, {
-        amount: { currency_code: ref.currency.toUpperCase(), value: minorUnitsToDecimal(ref.amount, ref.currency) },
+        amount: inPaypal(ref.amount, ref.currency),
       }, [200, 201])
       return renewed.id && renewed.status === 'CREATED' ? renewed : renewed.status ?? 'UNKNOWN'
     } catch (error) {
@@ -67,9 +67,12 @@ export function paypalHolds(creds: PaypalCreds): Omit<HoldProvider, 'startHold'>
     }
   }
 
+  const inPaypal = (amount: bigint, currency: string) => ({ currency_code: currency.toUpperCase(), value: minorUnitsToDecimal(Number(amount), currency) })
+
   return holdProvider<PaypalAuthorization | null>({
     async startHold(request) {
-      const order = await post<PaypalOrder>('/v2/checkout/orders', request.chargeKey, { ...buildOrderCreateBody(request), intent: 'AUTHORIZE' }, [200, 201])
+      const body = buildOrderCreateBody({ ...request, amount: holdAmount(request.amount) })
+      const order = await post<PaypalOrder>('/v2/checkout/orders', request.chargeKey, { ...body, intent: 'AUTHORIZE' }, [200, 201])
       const ref = { chargeKey: request.chargeKey, providerRef: order.id ?? '', amount: request.amount, currency: request.currency }
       // For a key it knows, PayPal answers with the order it has, whatever was asked for now.
       const total = orderTotal(order, ref, undefined)
@@ -95,13 +98,13 @@ export function paypalHolds(creds: PaypalCreds): Omit<HoldProvider, 'startHold'>
       if (!authorization?.id) throw new PaypalPayloadError(`PayPal does not name the hold of order ${ref.providerRef}`)
       // The same request gets the same answer, so a lost one can be asked for again. `final_capture` refuses any other one.
       const capture = await post<PaypalCaptureRecord>(`/v2/payments/authorizations/${authorization.id}/capture`, `hold:${authorization.id}:${amount}`, {
-        amount: { currency_code: ref.currency.toUpperCase(), value: minorUnitsToDecimal(amount, ref.currency) }, final_capture: true,
+        amount: inPaypal(amount, ref.currency), final_capture: true,
       }, [200, 201])
       if (TOOK_MONEY.has(capture.status ?? '')) return capturedAs(capture)
       if (capture.status === 'DECLINED' || capture.status === 'FAILED') {
         throw new ChargeFailedError({ chargeKey: ref.chargeKey, providerRef: capture.id ?? authorization.id, status: capture.status })
       }
-      return { kind: 'pending' }
+      return { kind: 'pending', amount }
     },
 
     async release(ref, authorization) {
@@ -134,14 +137,15 @@ function newest(order: PaypalOrder): PaypalAuthorization | null {
 function capturedAs({ id, amount }: PaypalCaptureRecord): Hold {
   if (!id || !amount) throw new PaypalPayloadError('PayPal does not tell what it captured')
   const { amountMinor, currency } = parsePositivePaypalMoney(amount)
-  return { kind: 'captured', captureRef: id, amount: normalizeMinorUnits(amountMinor), currency }
+  return { kind: 'captured', captureRef: id, amount: amountMinor, currency }
 }
 
 function holdOf(order: PaypalOrder): Hold {
   const captures = (order.purchase_units ?? []).flatMap((unit) => unit.payments?.captures ?? [])
   const taken = captures.find((capture) => TOOK_MONEY.has(capture.status ?? ''))
   if (taken) return capturedAs(taken)
-  if (captures.some((capture) => capture.status === 'PENDING')) return { kind: 'pending' }
+  const checking = captures.find((capture) => capture.status === 'PENDING')
+  if (checking) return { kind: 'pending', ...(checking.amount ? { amount: parsePositivePaypalMoney(checking.amount).amountMinor } : {}) }
 
   const authorization = newest(order)
   if (!authorization) {

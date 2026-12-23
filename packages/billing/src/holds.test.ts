@@ -9,7 +9,7 @@ import { stripeHolds } from './stripe-holds.js'
 
 const DAY = 24 * 60 * 60 * 1000
 const START = Date.parse('2026-12-01T10:00:00Z')
-const request = { chargeKey: 'order-1', amount: 5000, currency: 'EUR', paypal: { returnUrl: 'https://shop.example/return', cancelUrl: 'https://shop.example/cart' } }
+const request = { chargeKey: 'order-1', amount: 5000n, currency: 'EUR', paypal: { returnUrl: 'https://shop.example/return', cancelUrl: 'https://shop.example/cart' } }
 
 type World = {
   holds: HoldProvider
@@ -80,6 +80,7 @@ type PaypalWorld = World & {
   order: () => { status: string; purchase_units: [{ amount: Json; payments: { authorizations: Authorization[]; captures: Json[] } }] }
   renewal: { refuse?: string; listed: boolean; endsHold?: boolean }
   onAuthorize: { refuse?: string; pending?: boolean }
+  captureStatus: (status: string) => void
 }
 
 function paypalWorld(): PaypalWorld {
@@ -89,6 +90,7 @@ function paypalWorld(): PaypalWorld {
   const authorizations = new Map<string, Authorization>()
   let order: Order | undefined
   let lose = false
+  let captureStatus = 'COMPLETED'
   const approval = { rel: 'payer-action', href: 'https://www.paypal.com/checkoutnow?token=ORDER1' }
   const refusal = (issue: string, links: Json[] = []) => Response.json({ name: 'UNPROCESSABLE_ENTITY', details: [{ issue }], links }, { status: 422 })
   const authorize = (): Authorization => {
@@ -126,7 +128,7 @@ function paypalWorld(): PaypalWorld {
       return { ...hold }
     }
     moves.push(`capture ${Math.round(Number(body.amount!.value) * 100)}`)
-    const capture = { id: 'CAP1', status: 'COMPLETED', amount: body.amount }
+    const capture = { id: 'CAP1', status: captureStatus, amount: body.amount }
     payments.captures.push(capture)
     hold.status = 'CAPTURED'
     return { ...capture }
@@ -149,7 +151,7 @@ function paypalWorld(): PaypalWorld {
   }
   return {
     holds: paypalHolds({ clientId: 'id', clientSecret: 'secret', webhookId: 'WH1', fetch: fetcher }) as HoldProvider,
-    calls, renewal, onAuthorize, order: () => order!,
+    calls, renewal, onAuthorize, order: () => order!, captureStatus: (status) => { captureStatus = status },
     approve: () => { Object.assign(order!, { status: 'APPROVED', links: [] }) },
     moves: () => moves, loseAnswer: () => { lose = true },
     taken: () => (order!.purchase_units[0].payments?.captures ?? []).reduce((sum, capture) => sum + Math.round(Number((capture.amount as { value: string }).value) * 100), 0),
@@ -166,12 +168,12 @@ const unavailable = (hold: string) => ({ code: 'HOLD_UNAVAILABLE', httpStatus: 4
 
 describe.each([['Stripe', stripeWorld], ['PayPal', paypalWorld]] as const)('a hold at %s', (name, open) => {
   const captureRef = name === 'Stripe' ? 'pi_1' : 'CAP1'
-  const captured = (amount: number) => ({ kind: 'captured', captureRef, amount, currency: 'EUR' })
+  const captured = (amount: bigint) => ({ kind: 'captured', captureRef, amount, currency: 'EUR' })
 
   async function held() {
     const world = open()
     const { providerRef, clientSecret } = await world.holds.startHold(request)
-    const ref: HoldRef = { chargeKey: 'order-1', providerRef, amount: 5000, currency: 'EUR' }
+    const ref: HoldRef = { chargeKey: 'order-1', providerRef, amount: 5000n, currency: 'EUR' }
     expect(await world.holds.checkHold(ref)).toEqual({ kind: 'waiting', clientSecret })
     world.approve()
     expect(await world.holds.checkHold(ref)).toMatchObject({ kind: 'held' })
@@ -183,36 +185,36 @@ describe.each([['Stripe', stripeWorld], ['PayPal', paypalWorld]] as const)('a ho
     const hold = await holds.checkHold(ref)
     expect(hold).toEqual({ kind: 'held', ...(name === 'Stripe'
       ? { safeUntil: new Date(START + 7 * DAY), endsAt: new Date(START + 7 * DAY) } : { safeUntil: new Date(START + 3 * DAY), endsAt: new Date(START + 29 * DAY) }) })
-    expect(await holds.captureHold(ref, 3000)).toEqual(captured(3000))
-    expect(await holds.checkHold(ref)).toEqual(captured(3000))
+    expect(await holds.captureHold(ref, 3000n)).toEqual(captured(3000n))
+    expect(await holds.checkHold(ref)).toEqual(captured(3000n))
     expect([moves(), taken()]).toEqual([['capture 3000'], 3000])
   })
 
   it('is captured once, however often it is asked for, and never with another amount', async () => {
     const { holds, ref, moves } = await held()
-    expect(await Promise.all([holds.captureHold(ref, 3000), holds.captureHold(ref, 3000), holds.captureHold(ref, 3000)])).toEqual([captured(3000), captured(3000), captured(3000)])
-    expect(await holds.captureHold(ref, 3000)).toEqual(captured(3000))
-    await expect(holds.captureHold(ref, 2000)).rejects.toMatchObject({ ...conflict, context: { asked: '2000 EUR', found: '3000 EUR' } })
+    expect(await Promise.all([holds.captureHold(ref, 3000n), holds.captureHold(ref, 3000n), holds.captureHold(ref, 3000n)])).toEqual([captured(3000n), captured(3000n), captured(3000n)])
+    expect(await holds.captureHold(ref, 3000n)).toEqual(captured(3000n))
+    await expect(holds.captureHold(ref, 2000n)).rejects.toMatchObject({ ...conflict, context: { asked: '2000 EUR', found: '3000 EUR' } })
     expect(moves()).toEqual(['capture 3000'])
   })
 
   it('takes one of two amounts that are asked for at the same moment', async () => {
     const { holds, ref, moves, taken } = await held()
-    const ends = await Promise.allSettled([holds.captureHold(ref, 3000), holds.captureHold(ref, 2000)])
+    const ends = await Promise.allSettled([holds.captureHold(ref, 3000n), holds.captureHold(ref, 2000n)])
     expect(ends.map((end) => end.status).sort()).toEqual(['fulfilled', 'rejected'])
     expect(ends.find((end) => end.status === 'rejected')).toMatchObject({ reason: conflict })
-    expect([moves().length, ends.find((end) => end.status === 'fulfilled')]).toEqual([1, { status: 'fulfilled', value: captured(taken()) }])
+    expect([moves().length, ends.find((end) => end.status === 'fulfilled')]).toEqual([1, { status: 'fulfilled', value: captured(BigInt(taken())) }])
   })
 
   it('returns the first capture when its answer got lost', async () => {
     const { holds, ref, moves, loseAnswer } = await held()
     loseAnswer()
-    expect(await holds.captureHold(ref, 3000)).toEqual(captured(3000))
-    expect(await holds.captureHold(ref, 3000)).toEqual(captured(3000))
+    expect(await holds.captureHold(ref, 3000n)).toEqual(captured(3000n))
+    expect(await holds.captureHold(ref, 3000n)).toEqual(captured(3000n))
     expect(moves()).toEqual(['capture 3000'])
   })
 
-  it.each([0, -1, 5001, 10.5, Number.NaN])('refuses to capture %d of 5000 before it asks the provider', async (amount) => {
+  it.each([0n, -1n, 5001n, 3000 as unknown as bigint])('refuses to capture %s of 5000 before it asks the provider', async (amount) => {
     const { holds, ref, moves } = await held()
     await expect(holds.captureHold(ref, amount)).rejects.toMatchObject({ code: 'INVALID_AMOUNT' })
     expect(moves()).toEqual([])
@@ -220,11 +222,11 @@ describe.each([['Stripe', stripeWorld], ['PayPal', paypalWorld]] as const)('a ho
 
   it('refuses another amount or currency than the hold has', async () => {
     const { holds, ref, moves } = await held()
-    for (const other of [{ amount: 9000 }, { currency: 'USD' }]) {
-      await expect(holds.captureHold({ ...ref, ...other }, 3000)).rejects.toMatchObject(conflict)
+    for (const other of [{ amount: 9000n }, { currency: 'USD' }]) {
+      await expect(holds.captureHold({ ...ref, ...other }, 3000n)).rejects.toMatchObject(conflict)
       await expect(holds.releaseHold({ ...ref, ...other })).rejects.toMatchObject(conflict)
     }
-    await expect(holds.captureHold({ ...ref, chargeKey: 'order-2' }, 3000)).rejects.toThrow('order-2')
+    await expect(holds.captureHold({ ...ref, chargeKey: 'order-2' }, 3000n)).rejects.toThrow('order-2')
     expect(moves()).toEqual([])
   })
 
@@ -232,51 +234,51 @@ describe.each([['Stripe', stripeWorld], ['PayPal', paypalWorld]] as const)('a ho
     const { holds, ref, moves, loseAnswer } = await held()
     loseAnswer()
     expect([await holds.releaseHold(ref), await holds.releaseHold(ref), await holds.checkHold(ref)]).toEqual([{ kind: 'released' }, { kind: 'released' }, { kind: 'released' }])
-    await expect(holds.captureHold(ref, 3000)).rejects.toMatchObject(unavailable('released'))
+    await expect(holds.captureHold(ref, 3000n)).rejects.toMatchObject(unavailable('released'))
     expect(moves()).toEqual(['release'])
   })
 
   it('has one winner when it is captured and released at the same moment', async () => {
     const [first, second] = [await held(), await held()]
-    const captureFirst = await Promise.all([first.holds.captureHold(first.ref, 3000), first.holds.releaseHold(first.ref)])
-    const releaseFirst = await Promise.all([second.holds.releaseHold(second.ref), second.holds.captureHold(second.ref, 3000)])
-    expect([captureFirst, first.moves()]).toEqual([[captured(3000), captured(3000)], ['capture 3000']])
+    const captureFirst = await Promise.all([first.holds.captureHold(first.ref, 3000n), first.holds.releaseHold(first.ref)])
+    const releaseFirst = await Promise.all([second.holds.releaseHold(second.ref), second.holds.captureHold(second.ref, 3000n)])
+    expect([captureFirst, first.moves()]).toEqual([[captured(3000n), captured(3000n)], ['capture 3000']])
     expect([releaseFirst, second.moves()]).toEqual([[{ kind: 'released' }, { kind: 'released' }], ['release']])
   })
 
   it('stays captured when it is released later', async () => {
     const { holds, ref, moves } = await held()
-    await holds.captureHold(ref, 5000)
-    expect(await holds.releaseHold(ref)).toEqual(captured(5000))
+    await holds.captureHold(ref, 5000n)
+    expect(await holds.releaseHold(ref)).toEqual(captured(5000n))
     expect(moves()).toEqual(['capture 5000'])
   })
 
   it('is one hold per key, with one amount and currency', async () => {
     const { holds } = open()
     expect(await holds.startHold(request)).toEqual(await holds.startHold(request))
-    await expect(holds.startHold({ ...request, amount: 6000 })).rejects.toMatchObject(conflict)
+    await expect(holds.startHold({ ...request, amount: 6000n })).rejects.toMatchObject(conflict)
     await expect(holds.startHold({ ...request, currency: 'USD' })).rejects.toMatchObject(conflict)
-    await expect(open().holds.startHold({ ...request, amount: 0 })).rejects.toThrow()
+    for (const amount of [0n, -1n, 5000 as unknown as bigint, 2n ** 60n]) await expect(open().holds.startHold({ ...request, amount })).rejects.toMatchObject({ code: 'INVALID_AMOUNT' })
   })
 
   it('is released when its time ran out while nobody looked', async () => {
     const { holds, ref, runOut, moves } = await held()
     runOut()
     expect(await holds.checkHold(ref)).toEqual({ kind: 'released' })
-    await expect(holds.captureHold(ref, 3000)).rejects.toMatchObject(unavailable('released'))
+    await expect(holds.captureHold(ref, 3000n)).rejects.toMatchObject(unavailable('released'))
     expect(moves()).toEqual([])
   })
 
   it('has nothing to capture before the buyer approved it', async () => {
     const { holds, moves } = open()
     const { providerRef } = await holds.startHold(request)
-    await expect(holds.captureHold({ ...request, providerRef }, 3000)).rejects.toMatchObject(unavailable('waiting'))
+    await expect(holds.captureHold({ ...request, providerRef }, 3000n)).rejects.toMatchObject(unavailable('waiting'))
     expect(moves()).toEqual([])
   })
 
   it('is found by the event of its capture', async () => {
     const { holds, ref, event } = await held()
-    await holds.captureHold(ref, 3000)
+    await holds.captureHold(ref, 3000n)
     expect(holds.holdRefOf(event())).toBe(ref.providerRef)
     expect(holds.holdRefOf({ eventId: 'x', kind: 'other', raw: null })).toBeUndefined()
     expect(holds.holdRefOf({ eventId: 'x', kind: 'settlement', chargeKey: 'order-1', providerRef: 'pi_1', amount: 1, currency: 'EUR' })).toBeUndefined()
@@ -300,7 +302,7 @@ describe('Stripe holds and payments', () => {
   it('names no end when Stripe does not', async () => {
     const intent = { id: 'pi_1', status: 'requires_capture', amount: 5000, currency: 'eur', capture_method: 'manual', metadata: { chargeKey: 'order-1', openprim: 'hold' }, latest_charge: { payment_method_details: { type: 'klarna', klarna: {} } } }
     const holds = stripeHolds('sk_test', { stripe: { paymentIntents: { retrieve: async () => intent } } as unknown as Stripe })
-    expect(await holds.checkHold({ chargeKey: 'order-1', providerRef: 'pi_1', amount: 5000, currency: 'EUR' })).toEqual({ kind: 'held' })
+    expect(await holds.checkHold({ chargeKey: 'order-1', providerRef: 'pi_1', amount: 5000n, currency: 'EUR' })).toEqual({ kind: 'held' })
   })
 
   it('needs the secret key as text', () => {
@@ -309,7 +311,7 @@ describe('Stripe holds and payments', () => {
 })
 
 describe('PayPal holds', () => {
-  const ref = { chargeKey: 'order-1', providerRef: 'ORDER1', amount: 5000, currency: 'EUR' }
+  const ref = { chargeKey: 'order-1', providerRef: 'ORDER1', amount: 5000n, currency: 'EUR' }
   async function held() {
     const world = paypalWorld()
     await world.holds.startHold(request)
@@ -322,7 +324,7 @@ describe('PayPal holds', () => {
   it('are renewed before a capture when three days are over, under the same providerRef', async () => {
     const { holds, calls, moves } = await held()
     later(3.5)
-    expect(await holds.captureHold(ref, 3000)).toMatchObject({ kind: 'captured', amount: 3000 })
+    expect(await holds.captureHold(ref, 3000n)).toMatchObject({ kind: 'captured', amount: 3000n })
     expect(calls.slice(-2)).toEqual(['/v2/payments/authorizations/AUTH1/reauthorize', '/v2/payments/authorizations/AUTH2/capture'])
     expect(moves()).toEqual(['capture 3000'])
   })
@@ -330,7 +332,7 @@ describe('PayPal holds', () => {
   it('are not renewed within three days', async () => {
     const { holds, calls } = await held()
     later(2.9)
-    await holds.captureHold(ref, 3000)
+    await holds.captureHold(ref, 3000n)
     expect(calls.at(-1)).toBe('/v2/payments/authorizations/AUTH1/capture')
     expect(calls.some((path) => path.endsWith('/reauthorize'))).toBe(false)
   })
@@ -339,16 +341,16 @@ describe('PayPal holds', () => {
     const { holds, moves, renewal } = await held()
     renewal.refuse = 'REAUTHORIZATION_NOT_SUPPORTED'
     later(4)
-    expect(await holds.captureHold(ref, 3000)).toEqual({ kind: 'held', safeUntil: new Date(START + 3 * DAY), endsAt: new Date(START + 29 * DAY), renewalRefused: 'REAUTHORIZATION_NOT_SUPPORTED' })
+    expect(await holds.captureHold(ref, 3000n)).toEqual({ kind: 'held', safeUntil: new Date(START + 3 * DAY), endsAt: new Date(START + 29 * DAY), renewalRefused: 'REAUTHORIZATION_NOT_SUPPORTED' })
     expect(moves()).toEqual([])
-    expect(await holds.captureHold(ref, 3000, { withoutGuarantee: true })).toMatchObject({ kind: 'captured', amount: 3000 })
+    expect(await holds.captureHold(ref, 3000n, { withoutGuarantee: true })).toMatchObject({ kind: 'captured', amount: 3000n })
   })
 
   it('say released when they end just before the renewal', async () => {
     const { holds, moves, renewal } = await held()
     later(4)
     Object.assign(renewal, { refuse: 'AUTHORIZATION_VOIDED', endsHold: true })
-    expect(await holds.captureHold(ref, 3000)).toEqual({ kind: 'released' })
+    expect(await holds.captureHold(ref, 3000n)).toEqual({ kind: 'released' })
     expect(moves()).toEqual([])
   })
 
@@ -357,8 +359,8 @@ describe('PayPal holds', () => {
     renewal.listed = false
     later(4)
     loseAnswer()
-    await expect(holds.captureHold(ref, 3000)).rejects.toThrow('fetch failed')
-    expect(await holds.captureHold(ref, 3000)).toMatchObject({ kind: 'captured', amount: 3000 })
+    await expect(holds.captureHold(ref, 3000n)).rejects.toThrow('fetch failed')
+    expect(await holds.captureHold(ref, 3000n)).toMatchObject({ kind: 'captured', amount: 3000n })
     expect([calls.filter((path) => path.endsWith('/reauthorize')).length, calls.at(-1), moves()]).toEqual([2, '/v2/payments/authorizations/AUTH2/capture', ['capture 3000']])
   })
 
@@ -366,7 +368,7 @@ describe('PayPal holds', () => {
     const { holds } = await held()
     later(29)
     expect(await holds.checkHold(ref)).toEqual({ kind: 'released' })
-    await expect(holds.captureHold(ref, 3000)).rejects.toMatchObject(unavailable('released'))
+    await expect(holds.captureHold(ref, 3000n)).rejects.toMatchObject(unavailable('released'))
   })
 
   it('wait for the buyer again when the card is declined, and are over when PayPal refuses for good', async () => {
@@ -386,7 +388,17 @@ describe('PayPal holds', () => {
     await world.holds.startHold(request)
     world.approve()
     world.onAuthorize.pending = true
-    expect([await world.holds.checkHold(ref), await world.holds.captureHold(ref, 3000), world.moves()]).toEqual([{ kind: 'pending' }, { kind: 'pending' }, []])
+    expect([await world.holds.checkHold(ref), await world.holds.captureHold(ref, 3000n), world.moves()]).toEqual([{ kind: 'pending' }, { kind: 'pending' }, []])
+  })
+
+  it('are pending while PayPal checks a capture, and take no other amount', async () => {
+    const { holds, moves, captureStatus, order } = await held()
+    captureStatus('PENDING')
+    expect([await holds.captureHold(ref, 3000n), await holds.captureHold(ref, 3000n), await holds.checkHold(ref)]).toEqual(Array(3).fill({ kind: 'pending', amount: 3000n }))
+    await expect(holds.captureHold(ref, 2000n)).rejects.toMatchObject({ ...conflict, context: { asked: '2000 EUR', found: '3000 EUR' } })
+    order().purchase_units[0].payments.captures[0]!.status = 'COMPLETED'
+    expect(await holds.captureHold(ref, 3000n)).toMatchObject({ kind: 'captured', amount: 3000n })
+    expect(moves()).toEqual(['capture 3000'])
   })
 
   it('can be released before the buyer approves: nothing is reserved', async () => {

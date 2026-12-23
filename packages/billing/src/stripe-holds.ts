@@ -1,6 +1,6 @@
 import Stripe from 'stripe'
-import { InvalidAmountError, InvalidRequestError } from './errors.js'
-import { assertSameHold, type Hold, HoldConflictError, holdProvider, type HoldProvider, money } from './holds.js'
+import { InvalidRequestError } from './errors.js'
+import { assertSameHold, type Hold, holdAmount, HoldConflictError, holdProvider, type HoldProvider, money } from './holds.js'
 import { DEFAULT_API_VERSION } from './stripe-api-version.js'
 import { HOLD, isStripeHold } from './stripe-hold-mark.js'
 
@@ -11,12 +11,12 @@ export function stripeHolds(secretKey: string, options: { stripe?: Stripe; apiVe
 
   return holdProvider<undefined>({
     async startHold({ chargeKey, amount, currency, metadata }) {
-      if (!Number.isSafeInteger(amount) || amount <= 0) throw new InvalidAmountError('a hold needs a positive amount', { value: amount, field: 'amount' })
+      const minorUnits = holdAmount(amount)
       let intent: Stripe.PaymentIntent
       try {
         // The key is the one that `charge` uses, so a charge and a hold can't both exist for it.
         intent = await client.paymentIntents.create({
-          amount, currency: currency.toLowerCase(), capture_method: 'manual', automatic_payment_methods: { enabled: true },
+          amount: minorUnits, currency: currency.toLowerCase(), capture_method: 'manual', automatic_payment_methods: { enabled: true },
           metadata: { ...metadata, ...HOLD, chargeKey },
         }, { idempotencyKey: chargeKey })
       } catch (error) {
@@ -37,7 +37,7 @@ export function stripeHolds(secretKey: string, options: { stripe?: Stripe; apiVe
     },
 
     async capture(ref, amount) {
-      return holdOf(await client.paymentIntents.capture(ref.providerRef, { amount_to_capture: amount }))
+      return holdOf(await client.paymentIntents.capture(ref.providerRef, { amount_to_capture: Number(amount) }))
     },
 
     async release(ref) {
@@ -56,7 +56,7 @@ export function stripeHolds(secretKey: string, options: { stripe?: Stripe; apiVe
 function holdOf(intent: Stripe.PaymentIntent): Hold {
   switch (intent.status) {
     case 'succeeded':
-      return { kind: 'captured', captureRef: intent.id, amount: intent.amount_received, currency: intent.currency.toUpperCase() }
+      return { kind: 'captured', captureRef: intent.id, amount: BigInt(intent.amount_received), currency: intent.currency.toUpperCase() }
     case 'canceled':
       return { kind: 'released' }
     case 'requires_capture': {

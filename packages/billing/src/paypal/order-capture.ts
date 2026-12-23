@@ -143,7 +143,7 @@ async function readAgain(client: PaypalClient, asked: PaypalCaptureRequest): Pro
 type Money = { amountMinor: bigint; currency: string }
 
 /** `charge` puts one purchase unit in an order and names it after the charge. Returns what that unit costs. */
-export function orderTotal(order: PaypalOrder, asked: PaypalCaptureRequest, merchantId: string | undefined): Money {
+export function orderTotal(order: PaypalOrder, asked: Pick<PaypalCaptureRequest, 'chargeKey' | 'providerRef'>, merchantId: string | undefined): Money {
   const [unit, ...others] = order.purchase_units ?? []
   if (order.id !== asked.providerRef || !unit || others.length > 0 || unit.custom_id !== asked.chargeKey) {
     throw new PaypalPayloadError(`PayPal order ${asked.providerRef} was not made for charge "${asked.chargeKey}"`)
