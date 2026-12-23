@@ -160,7 +160,7 @@ its order is paid, because a paid order doesn't stop the next one.
 
 It needs the table `checkout_cart`, which `pushSchema(db)` of this package makes. Run that again if you had the checkout before. **Do you
 take PayPal and Stripe?** Make both checkouts with the same `db`, on every server that calls `start`. Then a buyer can change between
-them, and one ends the open payment of the other.
+them, and one ends the open payment of the other. `start` throws `CheckoutSetupError` when it needs the other one and doesn't find it.
 
 When the provider doesn't answer, `start` throws `PaymentUnclearError`: send the same request again in a moment.
 

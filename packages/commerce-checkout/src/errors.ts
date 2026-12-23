@@ -90,6 +90,12 @@ export function isPaymentUnclearError(error: unknown): error is PaymentUnclearEr
   return (error as { code?: unknown } | null | undefined)?.code === 'PAYMENT_UNCLEAR'
 }
 
+/** A checkout is missing on this server. That is for the developer: sending the request again does not help. */
+export class CheckoutSetupError extends Error {
+  override readonly name = 'CheckoutSetupError'
+  readonly code = 'CHECKOUT_SETUP' as const
+}
+
 export class FulfillmentIncompleteError extends Error {
   override readonly name = 'FulfillmentIncompleteError'
   readonly code = 'FULFILLMENT_INCOMPLETE' as const

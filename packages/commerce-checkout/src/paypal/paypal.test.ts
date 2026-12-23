@@ -12,7 +12,7 @@ import { stockReservation } from '@openprim/commerce-inventory'
 import { order, orderLine, refundIntent } from '@openprim/commerce-orders'
 import { claimOrderRefundDispatch, getOrderFinance, requestOrderRefund } from '@openprim/commerce-orders/finance'
 import { executeRefund, resolvePendingRefund } from '@openprim/commerce-orders/returns'
-import { type Querier, type TransactionalDatabase, withTransactionIdentity } from '@openprim/db'
+import { fromDrizzle, type Querier, type TransactionalDatabase, withTransactionIdentity } from '@openprim/db'
 import { ledgerEntries } from '@openprim/ledger'
 import { type AccountsDbSchema, pushAccountsSchema } from '@openprim/ledger/accounts'
 import { startPg } from '../pg-harness.js'
@@ -288,14 +288,15 @@ describe('a checkout paid with PayPal', () => {
     expect([shop.server.orders.size, await booked(orderId)]).toEqual([1, [1190n]])
   })
 
-  it('has one open payment per cart, also when the buyer changes between PayPal and Stripe', async () => {
+  /** PayPal and Stripe in one shop. Each gets its database from `handle`. */
+  function both(handle: () => Db, cardHandle = handle) {
     const shop = open()
     const intents = new Map<string, string>()
     const readCharge = async (ref: { providerRef: string }) => ({ ...ref, kind: intents.get(ref.providerRef), clientSecret: 'secret' })
     const failed: string[] = []
-    const paypal = shop.on(db, { onFail: async (_tx, { id }) => { failed.push(`paypal ${id}`) } })
+    const paypal = shop.on(handle(), { onFail: async (_tx, { id }) => { failed.push(`paypal ${id}`) } })
     const card = stripeCheckout({
-      db, deliver: async () => {}, onFail: async (_tx, { id }) => { failed.push(`stripe ${id}`) }, report: (message) => { shop.reports.push(message) },
+      db: cardHandle(), deliver: async () => {}, onFail: async (_tx, { id }) => { failed.push(`stripe ${id}`) }, report: (message) => { shop.reports.push(message) },
       payments: {
         readCharge,
         charge: async ({ chargeKey }: { chargeKey: string }) => {
@@ -304,13 +305,20 @@ describe('a checkout paid with PayPal', () => {
           return { kind: 'requires_client_action', chargeKey, providerRef, clientSecret: 'secret' }
         },
         cancelCharge: async (ref: { providerRef: string }) => {
-          intents.set(ref.providerRef, 'cancelled')
+          if (intents.get(ref.providerRef) === 'requires_client_action') intents.set(ref.providerRef, 'cancelled')
           return readCharge(ref)
         },
       } as unknown as StripeProvider,
     })
     const cart = { ...baseCheckoutInput().cart, id: `cart-${crypto.randomUUID()}` }
-    const click = () => ({ ...baseCheckoutInput(), cart })
+    return { shop, paypal, card, intents, failed, click: () => ({ ...baseCheckoutInput(), cart }) }
+  }
+  /** What an app has that made its Drizzle client itself. */
+  const ownClient = () => drizzle(pool, { schema: paymentsDbSchema })
+
+  it.each([['the same db', false], ['fromDrizzle(db) in each call', true]])('has one open payment per cart when the buyer changes between PayPal and Stripe, with %s', async (_name, inline) => {
+    const client = ownClient()
+    const { shop, paypal, card, intents, failed, click } = both(() => inline ? fromDrizzle(client) as unknown as Db : db)
 
     const first = await paypal.start(click())
     const second = await card.start(click())
@@ -323,6 +331,22 @@ describe('a checkout paid with PayPal', () => {
     shop.server.approve((await row(third.orderId)).paymentId!)
     expect(await card.start(click())).toEqual({ orderId: third.orderId, status: 'paid' })
     expect([await booked(third.orderId), intents.size]).toEqual([[1190n], 1])
+  })
+
+  it('gives the order that was paid at Stripe when the buyer then picks PayPal', async () => {
+    const { shop, paypal, card, intents, failed, click } = both(() => db)
+    const { orderId } = await card.start(click())
+    intents.set((await row(orderId)).paymentId!, 'settled')
+    expect(await paypal.start(click())).toEqual({ orderId, status: 'paid' })
+    expect([await booked(orderId), shop.server.orders.size, failed]).toEqual([[1190n], 0, []])
+  })
+
+  it('says that the other checkout is missing on this server, and leaves the open order as it is', async () => {
+    const elsewhere = ownClient()
+    const { paypal, card, intents, click } = both(() => db, () => fromDrizzle(elsewhere) as unknown as Db)
+    const { orderId } = await paypal.start(click())
+    await expect(card.start(click())).rejects.toMatchObject({ code: 'CHECKOUT_SETUP', message: expect.stringContaining('paypal') })
+    expect([await status(orderId), intents.size]).toEqual(['charging', 0])
   })
 
   it('is finished by the webhook when the buyer closes the tab, also when PayPal holds the payment first', async () => {

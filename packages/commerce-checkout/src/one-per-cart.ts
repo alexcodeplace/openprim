@@ -2,7 +2,7 @@ import { and, eq } from 'drizzle-orm'
 import { order, type OrdersSchema } from '@openprim/commerce-orders'
 import type { Querier, TransactionalDatabase } from '@openprim/db'
 import { buildChargeKey } from './charge-key.js'
-import { CheckoutValidationError, OrderNotChargeableError, PaymentUnclearError } from './errors.js'
+import { CheckoutSetupError, CheckoutValidationError, OrderNotChargeableError, PaymentUnclearError } from './errors.js'
 import { failInTransaction } from './fail.js'
 import { checkoutCart, checkoutRequest, type CheckoutDbSchema } from './schema.js'
 import type { CheckoutDeps, OpenPayments } from './types.js'
@@ -54,6 +54,7 @@ export function onePerCart<S extends OrdersSchema>(deps: Deps<S>, payments: Open
       ({ kind } = await payments.readCharge(ref))
       if (kind === 'requires_client_action') ({ kind } = await payments.cancelCharge(ref))
     } catch (error) {
+      if (error instanceof CheckoutSetupError) throw error
       throw new PaymentUnclearError(orderId, error)
     }
     if (COUNTS.has(kind)) return orderId
