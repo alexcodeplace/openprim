@@ -50,7 +50,8 @@ stops halfway leaves nothing behind: the next call goes on from there.
 `PAYMENT.CAPTURE.REFUNDED` and `PAYMENT.CAPTURE.REVERSED`.
 
 **Refunds.** The money, the order and the ledger change together. After a `PaypalRefundOpenError` the refund is saved and the timer
-finishes it, so don't send the money by hand as well. Every other error means that nothing was sent; ask again with a new ID.
+finishes it, so don't send the money by hand as well. If PayPal refuses it in the end, `report` tells you. Every other error means that
+nothing was sent; ask again with a new ID.
 
 **Refunds you make at PayPal's own site** are read from PayPal and booked, for the whole order. The next `refund` counts them, so
 nobody gets more than they paid. If one comes before the delivery, you decide what the buyer still gets.

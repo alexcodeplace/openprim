@@ -1,16 +1,17 @@
 import { and, eq, gt, like, lt, sql } from 'drizzle-orm'
 import { confirmRefund, confirmSettlement, ingestWebhook, isChargeFailedError, type LedgerSeam, type PaymentProvider } from '@openprim/billing'
 import {
-  paypalCaptureId, type PaypalCaptureResult, type PaypalListedRefund, paypalOrderId, type PaypalProvider, paypalRefundReference, type PaypalWebhookEvent,
+  paypalCaptureId, type PaypalCaptureResult, paypalEventRefund, type PaypalListedRefund, paypalOrderId, type PaypalProvider, paypalRefundReference, type PaypalWebhookEvent,
 } from '@openprim/billing/paypal'
 import type { FulfillmentPorts, FulfillmentResult } from '@openprim/commerce-fulfillment'
 import {
-  failOrder, getOrderById, lineRefundStates, markPaid, order, type Order, OrderNotFoundError, type OrderStatus, refundIntent,
+  failOrder, getOrderById, isOrderIdempotencyConflictError, lineRefundStates, markPaid, order, type Order, OrderNotFoundError, type OrderStatus, refundIntent,
 } from '@openprim/commerce-orders'
 import { executeRefund, MADE_ELSEWHERE, recordRefund, type RefundLine } from '@openprim/commerce-orders/returns'
 import type { Querier, TransactionalDatabase } from '@openprim/db'
 import { appendEntry, type LedgerSchema } from '@openprim/ledger'
 import { buildChargeKey, parseOrderId } from '../charge-key.js'
+import { CheckoutRequestConflictError } from '../errors.js'
 import { startCheckoutWith } from '../start.js'
 import type { CheckoutInput } from '../types.js'
 import { PaypalRefundOpenError } from './errors.js'
@@ -42,7 +43,7 @@ type Db = TransactionalDatabase<PaypalDbSchema>
 type Reading = PaypalCaptureResult | { kind: 'failed' } | null
 
 /** Only a refund that was asked for through `refund` has this mark, and only one with the mark is ever sent. */
-const ASKED = 'refund:'
+const ASKED = 'paypal-refund:'
 const MINUTE = 60_000
 const DAY = 24 * 60 * MINUTE
 /** As long as `executeRefund` sends a refund again. */
@@ -90,8 +91,10 @@ export function paypalCheckout<S extends PaypalDbSchema>(setup: PaypalCheckoutSe
 
   /** Makes the order and gives the page where the buyer approves the payment. Repeat it with the same `idempotencyKey`. */
   async function start(input: CheckoutInput): Promise<{ orderId: string } & PaypalCheckoutState> {
-    const started = await startCheckoutWith(startDeps, input, async (tx, orderId) => {
-      await tx.insert(paypalOrders).values({ orderId }).onConflictDoNothing()
+    const started = await startCheckoutWith(startDeps, input, async (tx, orderId, isNew) => {
+      if (isNew) await tx.insert(paypalOrders).values({ orderId })
+      // Another provider already has the order, and the buyer may have paid there.
+      else if ((await tx.select().from(paypalOrders).where(eq(paypalOrders.orderId, orderId))).length === 0) throw new CheckoutRequestConflictError()
     })
     const { orderId, clientSecret } = started
     if (clientSecret) return { orderId, status: 'charging', clientSecret }
@@ -127,12 +130,19 @@ export function paypalCheckout<S extends PaypalDbSchema>(setup: PaypalCheckoutSe
       const [known] = await db.select({ orderId: paypalOrders.orderId }).from(paypalOrders)
         .where(paypalId ? eq(paypalOrders.paypalId, paypalId) : eq(paypalOrders.captureId, captureId!))
       if (!known) return
-      const now = await sync(known.orderId)
-      if (now?.undelivered) throw now.undelivered
+      const { orderId } = known
       const type = event.kind === 'other' ? (event.raw as PaypalWebhookEvent).event_type : ''
-      // PayPal took the money, but its order doesn't show it yet.
-      if (type === 'PAYMENT.CAPTURE.COMPLETED' && !now?.money) throw new Error(`PayPal does not show the money for order ${known.orderId} yet`)
-      if (type === 'PAYMENT.CAPTURE.REVERSED') report(`PayPal took back the payment of order ${known.orderId}. Look at it in PayPal's Resolution Center`)
+      if (type === 'PAYMENT.CAPTURE.REVERSED') await db.update(paypalOrders).set({ reversed: true }).where(eq(paypalOrders.orderId, orderId))
+      let now: Awaited<ReturnType<typeof sync>>
+      try {
+        // The event brings the refund along, because PayPal's order may not list it yet.
+        now = await sync(orderId, paypalEventRefund(event) ?? undefined)
+        if ((type === 'PAYMENT.CAPTURE.COMPLETED' || type === 'PAYMENT.CAPTURE.REFUNDED') && !now?.money) throw new Error('its order does not show the money yet')
+      } catch (error) {
+        await tell(orderId, unchecked(orderId, error), error)
+        throw error
+      }
+      if (now?.undelivered) throw now.undelivered
     },
   })
 
@@ -159,7 +169,11 @@ export function paypalCheckout<S extends PaypalDbSchema>(setup: PaypalCheckoutSe
           eq(refundIntent.orderId, orderId), eq(refundIntent.status, 'pending'), like(refundIntent.operationId, `${ASKED}%`),
           lt(refundIntent.createdAt, new Date(Date.now() - 5 * MINUTE)), gt(refundIntent.createdAt, new Date(Date.now() - RESEND))))
         for (const { lines, operationId } of asked) {
-          await send(orderId, Object.entries(lines ?? {}).map(([orderLineId, { qty, amount }]) => ({ orderLineId, qty, amount: BigInt(amount) })), operationId!)
+          const again = Object.entries(lines ?? {}).map(([orderLineId, { qty, amount }]) => ({ orderLineId, qty, amount: BigInt(amount) }))
+          await send(orderId, again, operationId!).catch((error: unknown) => {
+            // PayPal refused it for good. The next run sees that, and says so.
+            if ((error as { code?: unknown } | null)?.code !== 'REFUND_FAILED') throw error
+          })
         }
       } catch (error) {
         await tell(orderId, unchecked(orderId, error), error).catch(() => report(unchecked(orderId, error), error))
@@ -180,8 +194,12 @@ export function paypalCheckout<S extends PaypalDbSchema>(setup: PaypalCheckoutSe
     try {
       // First see what went back at PayPal already, so nobody gets more than they paid.
       if (!ORDER_ID.test(orderId) || !await lookAndTell(orderId)) throw new OrderNotFoundError(orderId)
+      // Whatever happens from here on, the timer looks at the order again.
+      await db.update(paypalOrders).set({ done: false }).where(eq(paypalOrders.orderId, orderId))
       return await send(orderId, lines, operation)
     } catch (error) {
+      // The ID belongs to another refund, so nothing was sent for this one.
+      if (isOrderIdempotencyConflictError(error)) throw error
       const saved = db.select({ status: refundIntent.status }).from(refundIntent)
         .where(and(eq(refundIntent.orderId, orderId), eq(refundIntent.operationId, operation)))
       const open = await saved.then(([row]) => row !== undefined && row.status !== 'failed', () => true)
@@ -207,8 +225,8 @@ export function paypalCheckout<S extends PaypalDbSchema>(setup: PaypalCheckoutSe
   }
 
   /** Brings the order in line with PayPal and delivers what is owed. */
-  async function sync(orderId: string): Promise<{ state: PaypalCheckoutState; money: boolean; undelivered?: unknown } | null> {
-    const found = await lookAndTell(orderId)
+  async function sync(orderId: string, made?: PaypalListedRefund): Promise<{ state: PaypalCheckoutState; money: boolean; undelivered?: unknown } | null> {
+    const found = await lookAndTell(orderId, made)
     if (!found) return null
     const { state, money } = found
     if (found.owed.lines.length === 0) return { state, money }
@@ -261,6 +279,7 @@ export function paypalCheckout<S extends PaypalDbSchema>(setup: PaypalCheckoutSe
     const lost = before.status === 'failed' || before.status === 'cancelled'
     let refundsOpen = false
     let openElsewhere = false
+    let back = 0
 
     if (money) {
       await confirmSettlement(chargeKey, money, { ledger, db: tx })
@@ -271,7 +290,6 @@ export function paypalCheckout<S extends PaypalDbSchema>(setup: PaypalCheckoutSe
       const asked = new Map(await Promise.all(pending.map(async ({ id, refundKey }) => [await paypalRefundReference(refundKey), id] as const)))
       const listed = money.refunds ?? []
       const refunds = made && !listed.some(({ id }) => id === made.id) ? [...listed, made] : listed
-      let back = 0
       for (const refund of refunds) {
         const intentId = refund.reference ? asked.get(refund.reference) : undefined
         if (refund.status === 'FAILED' || refund.status === 'CANCELLED') {
@@ -288,7 +306,6 @@ export function paypalCheckout<S extends PaypalDbSchema>(setup: PaypalCheckoutSe
         if (lost) await confirmRefund(`refund:${chargeKey}:${refund.id}`, { chargeKey, amount: refund.amount, currency: refund.currency }, { ledger, db: tx })
         else await recordRefund(tx, { orderId, providerRef: refund.id, amount: BigInt(refund.amount), ...(intentId ? { intentId } : {}) })
       }
-      if (money.kind === 'refunded' && !refundsOpen && back < money.amount) throw new Error(`PayPal sent back all the money for order ${orderId}, but lists only ${inWords(back, money.currency)}`)
       if (lost && back < money.amount) notes.push(`Order ${orderId} failed, but PayPal has ${inWords(money.amount - back, money.currency)} for it. Refund it at PayPal, and it gets booked by itself`)
     } else if (before.status === 'charging') {
       const abandoned = reading?.kind !== 'pending' && Date.now() - own.createdAt.getTime() > DAY
@@ -296,8 +313,21 @@ export function paypalCheckout<S extends PaypalDbSchema>(setup: PaypalCheckoutSe
     }
 
     const refunded = await tx.select().from(refundIntent).where(eq(refundIntent.orderId, orderId))
+    let known = lost ? back : 0
     for (const { status, refundKey, resultKey, amount } of refunded) {
-      if (status === 'executed') await confirmRefund(resultKey ?? refundKey, { chargeKey, amount: Number(amount), currency: before.currency }, { ledger, db: tx })
+      if (status !== 'executed') continue
+      known += Number(amount)
+      await confirmRefund(resultKey ?? refundKey, { chargeKey, amount: Number(amount), currency: before.currency }, { ledger, db: tx })
+    }
+    if (money?.kind === 'refunded' && !refundsOpen && known < money.amount) {
+      throw new Error(`all of its money went back, but PayPal lists only ${inWords(known, money.currency)}`)
+    }
+    if (own.reversed) notes.push(`PayPal took back the payment of order ${orderId}. Look at it in PayPal's Resolution Center`)
+    for (const { status, seq, lines, operationId } of refunded) {
+      const again = refunded.some((later) => later.seq > seq && (later.lines === null || Object.keys(later.lines).some((line) => lines?.[line])))
+      if (status === 'failed' && operationId?.startsWith(ASKED) && !again) {
+        notes.push(`Refund "${operationId.slice(ASKED.length)}" of order ${orderId} did not go through, and no money was sent. Ask for it again with a new ID`)
+      }
     }
     const elsewhere = refunded.filter(({ operationId }) => operationId?.startsWith(MADE_ELSEWHERE)).reduce((sum, { amount }) => sum + Number(amount), 0)
     if (elsewhere > 0) notes.push(`${inWords(elsewhere, before.currency)} of order ${orderId} went back at PayPal and not through the shop. It is booked for the whole order, not for a line`)
@@ -312,11 +342,11 @@ export function paypalCheckout<S extends PaypalDbSchema>(setup: PaypalCheckoutSe
     const paid = now.status === 'paid' || now.status === 'partially_refunded'
     const undelivered = paid && !own.delivered ? now.lines.filter((line) => !delivered.includes(line.id)) : []
     // Nobody knows yet which lines a refund is for that PayPal still works on.
-    const owed = openElsewhere ? [] : undelivered.filter((line) => states.get(line.id) === 'none')
-    // A line that was refunded in part, or an order with a refund that names no line: a person has to say what the buyer still gets.
-    const unclear = undelivered.filter((line) => states.get(line.id) === 'partial')
+    const owed = openElsewhere || own.reversed ? [] : undelivered.filter((line) => states.get(line.id) === 'none')
+    // Refunded in part, or by a refund that names no line, or taken back: a person has to say what the buyer still gets.
+    const unclear = undelivered.filter((line) => own.reversed || states.get(line.id) === 'partial')
     const undecided = undelivered.some((line) => openElsewhere || states.get(line.id) === 'pending')
-    if (unclear.length > 0) notes.push(`Order ${orderId} had a refund before its delivery, so these lines are not delivered by themselves: ${unclear.map((line) => line.id).join(', ')}`)
+    if (unclear.length > 0) notes.push(`Money of order ${orderId} went back before its delivery, so these lines are not delivered by themselves: ${unclear.map((line) => line.id).join(', ')}`)
 
     const nothingLeft = owed.length === 0 && !undecided
     await tx.update(paypalOrders).set({

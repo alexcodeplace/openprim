@@ -1,4 +1,4 @@
-import { ChargeFailedError, InvalidRequestError, type ChargeRequest, type ChargeResult } from '../index.js'
+import { ChargeFailedError, InvalidRequestError, type ChargeRequest, type ChargeResult, type ProviderEvent } from '../index.js'
 import type { PaypalClient } from './client.js'
 import {
   assertPositiveMinorUnits,
@@ -10,6 +10,7 @@ import {
   type PaypalOrder,
   PaypalPayloadError,
   type PaypalRefund,
+  type PaypalWebhookEvent,
 } from './types.js'
 
 /** The charge to collect: what you passed to `charge`, and the order ID you saved from its `providerRef`. */
@@ -195,6 +196,14 @@ function settle(capture: PaypalCaptureRecord, refunds: PaypalRefund[], asked: Pa
     .reduce((sum, refund) => sum + parsePositivePaypalMoney(refund.amount).amountMinor, 0n)
   if (refunded === 0n) throw new PaypalPayloadError(`PayPal does not tell how much of capture ${captureId} was refunded`)
   return { kind: 'settled', ...payment, refundedAmount: normalizeMinorUnits(refunded) }
+}
+
+/** The refund that a `PAYMENT.CAPTURE.REFUNDED` event is about, or null. `paypalCaptureId` tells you which payment it came from. */
+export function paypalEventRefund(event: ProviderEvent): PaypalListedRefund | null {
+  if (event.kind !== 'other') return null
+  const { event_type: type, resource } = (event.raw ?? {}) as PaypalWebhookEvent
+  if (type !== 'PAYMENT.CAPTURE.REFUNDED' || !resource) return null
+  return listRefund(resource as PaypalRefund)[0] ?? null
 }
 
 function listRefund({ id, status, amount, custom_id: reference }: PaypalRefund): PaypalListedRefund[] {

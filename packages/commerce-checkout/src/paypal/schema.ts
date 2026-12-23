@@ -13,6 +13,8 @@ export const paypalOrders = pgTable('paypal_orders', {
   /** PayPal's ID for the payment. Empty until the money came. */
   captureId: text('capture_id'),
   delivered: boolean('delivered').notNull().default(false),
+  /** PayPal took the payment back, for example after a dispute. */
+  reversed: boolean('reversed').notNull().default(false),
   /** Nothing is left to do, so the timer leaves the order alone. */
   done: boolean('done').notNull().default(false),
   /** What a person should know about the order. */
@@ -39,6 +41,7 @@ export async function pushPaypalSchema<S extends typeof paypalSchema>(db: Querie
       paypal_id text,
       capture_id text,
       delivered boolean NOT NULL DEFAULT false,
+      reversed boolean NOT NULL DEFAULT false,
       done boolean NOT NULL DEFAULT false,
       note text,
       created_at timestamptz NOT NULL DEFAULT now(),

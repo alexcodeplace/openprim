@@ -286,6 +286,7 @@ export class PaypalProvider implements PaymentProvider, SubscriptionProvider, Pa
 }
 
 export { refundReference as paypalRefundReference } from './client.js'
+export { paypalEventRefund } from './order-capture.js'
 export { paypalCaptureId, paypalOrderId } from './webhook.js'
 export type { PaypalCaptureReading, PaypalCaptureRequest, PaypalCaptureResult, PaypalListedRefund } from './order-capture.js'
 export type {

@@ -2,7 +2,7 @@
 // Payments v2 specifications.
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { type ChargeRequest, isChargeFailedError } from '../index.js'
-import { PaypalApiError, paypalCaptureId, type PaypalChargeRequest, type PaypalCreds, paypalOrderId, PaypalPayloadError, PaypalProvider, paypalRefundReference } from './index.js'
+import { PaypalApiError, paypalCaptureId, paypalEventRefund, type PaypalChargeRequest, type PaypalCreds, paypalOrderId, PaypalPayloadError, PaypalProvider, paypalRefundReference } from './index.js'
 
 const APPROVAL = 'https://www.paypal.com/checkoutnow?token=ORDER1'
 const ORDER_PATH = '/v2/checkout/orders/ORDER1'
@@ -493,6 +493,13 @@ describe('PayPal order webhooks', () => {
 
   it.each(['REFUNDED', 'REVERSED'])('names the payment that money went back from: %s', async (type) => {
     expect(paypalCaptureId(await parse(webhook(`PAYMENT.CAPTURE.${type}`, refund)))).toBe('CAPTURE1')
+  })
+
+  it('reads the refund from its event, and from no other one', async () => {
+    const read = async (type: string, resource: Json) => paypalEventRefund(await parse(webhook(type, resource)))
+    expect(await read('PAYMENT.CAPTURE.REFUNDED', refund)).toEqual({ id: 'REFUND1', status: 'COMPLETED', amount: 500, currency: 'USD' })
+    expect(await read('PAYMENT.CAPTURE.REFUNDED', { ...refund, custom_id: 'mine' })).toMatchObject({ reference: 'mine' })
+    expect([await read('PAYMENT.CAPTURE.REVERSED', refund), await read('PAYMENT.CAPTURE.COMPLETED', captured('COMPLETED'))]).toEqual([null, null])
   })
 
   it.each([
