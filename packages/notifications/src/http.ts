@@ -1,6 +1,7 @@
 import type { PortableQuerier } from '@openprim/db/sqlite/d1'
 import { isSameOrigin } from '@openprim/util/csrf'
 import { errorResponse, type ErrorTexts } from '@openprim/util/errors'
+import { clampLimit } from './inbox-cursor.js'
 import type { NotificationsSchema } from './inbox-schema.js'
 import { createDbNotificationStore, InboxValidationError, type NotificationStore } from './inbox.js'
 
@@ -35,7 +36,7 @@ const TEXTS: ErrorTexts = {
 /** A thousand IDs, the most that can be marked at once, fit in well. */
 const MAX_BODY_BYTES = 64 * 1024
 /** Any text that a database can keep. */
-const ID = /^[^\u0000-\u001f]{1,200}$/
+const ID = /^[^\u0000-\u001f\p{Surrogate}]{1,200}$/u
 
 function refused(code: string, status: number): Error {
   return Object.assign(new Error(code), { publicError: { code, status } })
@@ -92,10 +93,12 @@ async function answerTo(request: Request, options: HandleInboxOptions, answer: H
     return new Response(null, { status: 204 })
   }
   const query = new URL(request.url).searchParams
+  const limit = query.get('limit')
   if (query.get('count') === 'unread') return Response.json({ unread: await store.unreadCount(user.userId) })
   return Response.json(await store.list(user.userId, {
     cursor: query.get('cursor') || undefined,
-    limit: Number(query.get('limit') ?? Number.NaN),
+    // A store of your own gets a sensible number too, whatever the visitor asked for.
+    limit: limit === null ? undefined : clampLimit(Number(limit)),
     unreadOnly: query.get('unreadOnly') === 'true',
   }))
 }
