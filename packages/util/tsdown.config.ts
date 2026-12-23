@@ -33,6 +33,7 @@ export default defineConfig({
       'src/outbound-fetch.ts',
       'src/visible-poll.ts',
       'src/budget.ts',
+      'src/errors.ts',
     ],
   }),
   // The HTML parser of src/template.ts ships inside dist. THIRD_PARTY_LICENSES.txt holds the licence of each package here.

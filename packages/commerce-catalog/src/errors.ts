@@ -1,4 +1,5 @@
 export class ProductValidationError extends Error {
+  get publicError() { return { code: 'PRODUCT_VALIDATION', status: 422 } }
   override readonly name = 'ProductValidationError'
   readonly code = 'PRODUCT_VALIDATION' as const
 
@@ -11,6 +12,7 @@ export class ProductValidationError extends Error {
 }
 
 export class NoPriceForCurrencyError extends Error {
+  get publicError() { return { code: 'NO_PRICE_FOR_CURRENCY', status: 422 } }
   override readonly name = 'NoPriceForCurrencyError'
   readonly code = 'NO_PRICE_FOR_CURRENCY' as const
 
@@ -32,6 +34,7 @@ export type ImmutableField = 'kind' | 'vendorId'
  * this exact shape + the single `isImmutableFieldError` guard for its own immutable FKs.
  */
 export class ImmutableFieldError extends Error {
+  get publicError() { return { code: 'IMMUTABLE_FIELD', status: 409 } }
   override readonly name = 'ImmutableFieldError'
   readonly code = 'IMMUTABLE_FIELD' as const
 

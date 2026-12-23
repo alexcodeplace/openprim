@@ -35,6 +35,7 @@ function httpStatusForCheckoutValidation(
 }
 
 export class CheckoutValidationError extends Error {
+  get publicError() { return { code: this.code, status: this.httpStatus } }
   override readonly name = 'CheckoutValidationError'
   readonly code = 'CHECKOUT_VALIDATION' as const
   readonly httpStatus: 400 | 409 | 422
@@ -49,6 +50,7 @@ export class CheckoutValidationError extends Error {
 }
 
 export class OrderNotChargeableError extends Error {
+  get publicError() { return { code: 'ORDER_NOT_CHARGEABLE', status: 409 } }
   override readonly name = 'OrderNotChargeableError'
   readonly code = 'ORDER_NOT_CHARGEABLE' as const
   readonly httpStatus = 409 as const
@@ -59,6 +61,7 @@ export class OrderNotChargeableError extends Error {
 }
 
 export class PaymentFailedError extends Error {
+  get publicError() { return { code: 'PAYMENT_FAILED', status: 402 } }
   override readonly name = 'PaymentFailedError'
   readonly code = 'PAYMENT_FAILED' as const
   readonly httpStatus = 402 as const
@@ -131,6 +134,7 @@ export function isFulfillmentIncompleteError(e: unknown): e is FulfillmentIncomp
 
 /** No resource ID or session detail is exposed for a mismatched request identity. */
 export class CheckoutRequestConflictError extends Error {
+  get publicError() { return { code: 'CHECKOUT_REQUEST_CONFLICT', status: 409 } }
   override readonly name = 'CheckoutRequestConflictError'
   readonly code = 'CHECKOUT_REQUEST_CONFLICT' as const
   readonly httpStatus = 409 as const
@@ -145,6 +149,7 @@ export function isCheckoutRequestConflictError(error: unknown): error is Checkou
 
 /** Only the verified owner receives the legacy order ID needed for status recovery. */
 export class CheckoutReplayUnavailableError extends Error {
+  get publicError() { return { code: 'CHECKOUT_REPLAY_UNAVAILABLE', status: 409 } }
   override readonly name = 'CheckoutReplayUnavailableError'
   readonly code = 'CHECKOUT_REPLAY_UNAVAILABLE' as const
   readonly httpStatus = 409 as const

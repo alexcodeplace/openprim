@@ -1,3 +1,9 @@
+/** What a visitor may know. The other codes stay inside. */
+const PUBLIC_STORAGE: Partial<Record<string, { code: string; status: number }>> = {
+  invalid_key: { code: 'UPLOAD_INVALID_KEY', status: 400 },
+  not_found: { code: 'UPLOAD_NOT_FOUND', status: 404 },
+}
+
 /** A stored object's metadata (no body). */
 export interface StorageObjectHead {
   key: string
@@ -87,6 +93,7 @@ export interface StorageErrorShape {
 }
 
 export class StorageError extends Error implements StorageErrorShape {
+  get publicError() { return PUBLIC_STORAGE[this.code] }
   readonly isStorageError = true as const
   readonly code: StorageErrorCode
   constructor(code: StorageErrorCode, message: string) {

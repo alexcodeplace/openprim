@@ -68,6 +68,7 @@ export interface UserAdminEngine {
 export class AuthError extends Error {}
 
 export class InvalidSessionError extends AuthError {
+  get publicError() { return { code: this.reason === 'bad_credentials' ? 'INVALID_CREDENTIALS' : 'INVALID_SESSION', status: 401 } }
   override readonly name = 'InvalidSessionError'
   constructor(
     message: string,
@@ -78,6 +79,7 @@ export class InvalidSessionError extends AuthError {
 }
 
 export class RevokedSessionError extends AuthError {
+  get publicError() { return { code: 'SESSION_REVOKED', status: 401 } }
   override readonly name = 'RevokedSessionError'
   constructor(
     message: string,
@@ -88,6 +90,7 @@ export class RevokedSessionError extends AuthError {
 }
 
 export class RateLimitedError extends AuthError {
+  get publicError() { return { code: 'RATE_LIMITED', status: 429 } }
   override readonly name = 'RateLimitedError'
   constructor(
     message: string,
@@ -105,6 +108,7 @@ export class EngineMismatchError extends AuthError {
 }
 
 export class PermissionDeniedError extends AuthError {
+  get publicError() { return { code: 'PERMISSION_DENIED', status: 403 } }
   override readonly name = 'PermissionDeniedError'
   constructor(
     message: string,
@@ -116,6 +120,7 @@ export class PermissionDeniedError extends AuthError {
 }
 
 export class RoleDeniedError extends AuthError {
+  get publicError() { return { code: 'ROLE_DENIED', status: 403 } }
   override readonly name = 'RoleDeniedError'
   constructor(
     message: string,
@@ -127,6 +132,7 @@ export class RoleDeniedError extends AuthError {
 }
 
 export class UserNotFoundError extends AuthError {
+  get publicError() { return { code: 'USER_NOT_FOUND', status: 404 } }
   override readonly name = 'UserNotFoundError'
   constructor(
     message: string,

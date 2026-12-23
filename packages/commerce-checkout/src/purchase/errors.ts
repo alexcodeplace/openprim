@@ -21,6 +21,7 @@ const statuses = {
 } as const
 export type PurchaseErrorCode = keyof typeof statuses
 export class PurchaseError extends Error {
+  get publicError() { return { code: this.code, status: this.httpStatus } }
   override readonly name = 'PurchaseError'
   readonly httpStatus: number
   constructor(readonly code: PurchaseErrorCode, readonly field?: string) {

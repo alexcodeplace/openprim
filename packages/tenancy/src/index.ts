@@ -115,6 +115,7 @@ export type RbacAdapter = {
 export class TenancyError extends Error {}
 
 export class TenantNotFoundError extends TenancyError {
+  get publicError() { return { code: 'TENANT_NOT_FOUND', status: 404 } }
   override readonly name = 'TenantNotFoundError'
   constructor(
     message: string,
@@ -125,6 +126,7 @@ export class TenantNotFoundError extends TenancyError {
 }
 
 export class NotAMemberError extends TenancyError {
+  get publicError() { return { code: 'NOT_A_MEMBER', status: 404 } }
   override readonly name = 'NotAMemberError'
   constructor(
     message: string,
@@ -136,6 +138,7 @@ export class NotAMemberError extends TenancyError {
 }
 
 export class MembershipFrozenError extends TenancyError {
+  get publicError() { return { code: 'MEMBERSHIP_FROZEN', status: 403 } }
   override readonly name = 'MembershipFrozenError'
   constructor(
     message: string,

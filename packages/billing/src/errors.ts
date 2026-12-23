@@ -1,4 +1,5 @@
 export class RefundExceedsPaidError extends Error {
+  get publicError() { return { code: 'REFUND_EXCEEDS_PAID', status: 422 } }
   override readonly name = 'RefundExceedsPaidError'
   readonly code = 'REFUND_EXCEEDS_PAID' as const
   readonly httpStatus = 422 as const
@@ -19,6 +20,7 @@ export class RefundExceedsPaidError extends Error {
  * host's `listUnsettledIntents` sweep. 409 = the in-flight conflict.
  */
 export class ChargeIntentPendingError extends Error {
+  get publicError() { return { code: 'CHARGE_INTENT_PENDING', status: 409 } }
   override readonly name = 'ChargeIntentPendingError'
   readonly code = 'CHARGE_INTENT_PENDING' as const
   readonly httpStatus = 409 as const
@@ -69,6 +71,7 @@ export class InvalidRequestError extends Error {
 
 /** This charge cannot be paid any more. Charge again with a new `chargeKey`. */
 export class ChargeFailedError extends Error {
+  get publicError() { return { code: 'CHARGE_FAILED', status: 402 } }
   override readonly name = 'ChargeFailedError'
   readonly code = 'CHARGE_FAILED' as const
   readonly httpStatus = 402 as const
@@ -83,6 +86,7 @@ export function isChargeFailedError(error: unknown): error is ChargeFailedError 
 }
 
 export class RefundFailedError extends Error {
+  get publicError() { return { code: 'REFUND_FAILED', status: 502 } }
   override readonly name = 'RefundFailedError'
   readonly code = 'REFUND_FAILED' as const
   readonly httpStatus = 502 as const
@@ -95,6 +99,7 @@ export class RefundFailedError extends Error {
 }
 
 export class UnsupportedOperation extends Error {
+  get publicError() { return { code: 'UNSUPPORTED_OPERATION', status: 422 } }
   override readonly name = 'UnsupportedOperation'
   readonly code = 'UNSUPPORTED_OPERATION' as const
   readonly httpStatus = 422 as const

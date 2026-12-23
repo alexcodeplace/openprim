@@ -50,6 +50,7 @@ export interface NotificationStore {
 }
 
 export class InboxValidationError extends Error {
+  get publicError() { return { code: 'INBOX_VALIDATION', status: 422 } }
   override readonly name = 'InboxValidationError'
   constructor(
     readonly field: string,
