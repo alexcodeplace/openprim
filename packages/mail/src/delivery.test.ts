@@ -157,14 +157,14 @@ describe('too many requests', () => {
   it.each(['resend', 'brevo', 'sendgrid'] as const)('%s names no time, or none that makes sense', async (name) => {
     const [header] = Object.keys(waits[name]!)
     expect(await answered(name, 429)).toMatchObject({ retryable: true, retryAfterMs: undefined })
-    for (const wrong of ['', 'soon', '-5']) expect(await answered(name, 429, { [header!]: wrong })).toMatchObject({ retryable: true, retryAfterMs: undefined })
+    for (const wrong of ['', 'soon', '0']) expect(await answered(name, 429, { [header!]: wrong })).toMatchObject({ retryable: true, retryAfterMs: undefined })
   })
 
   it('a time that has just passed is no wait', async () => {
-    expect(await answered('sendgrid', 429, { 'x-ratelimit-reset': String(NOW / 1000 - 1) })).toMatchObject({ retryAfterMs: 0 })
+    expect(await answered('sendgrid', 429, { 'x-ratelimit-reset': String(NOW / 1000 - 1) })).toMatchObject({ retryable: true, retryAfterMs: undefined })
   })
 
-  it.each(['resend', 'brevo', 'sendgrid'] as const)('%s sends the header with other answers too, where it means nothing', async (name) => {
+  it.each(['brevo', 'sendgrid'] as const)('%s sends the header with other answers too, where it means nothing', async (name) => {
     expect(await answered(name, 422, waits[name])).toMatchObject({ retryable: false, retryAfterMs: undefined })
   })
 

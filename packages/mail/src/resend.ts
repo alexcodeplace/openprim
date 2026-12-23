@@ -10,7 +10,6 @@ import {
   type PlainMailMessage,
 } from './index.js'
 import { toResendPayload } from './resend-payload.js'
-import { waitMs } from './wait.js'
 
 export type ResendAdapterConfig<M extends MailMessage = PlainMailMessage> = {
   apiKey: string
@@ -70,7 +69,7 @@ export function makeResendAdapter<M extends MailMessage = PlainMailMessage>(conf
       }
       if (response.redirected || !response.ok) {
         await response.body?.cancel().catch(() => undefined)
-        throw new MailProviderError('resend request failed', 'resend', response.status === 429 || response.status >= 500, { status: response.status }, response.status, waitMs(response, 'retry-after'))
+        throw new MailProviderError('resend request failed', 'resend', response.status === 429 || response.status >= 500, { status: response.status }, response.status, Number(response.headers.get('retry-after')) * 1000 || undefined)
       }
       return acknowledgment(response, remainingMs(started, budgetMs))
     },
