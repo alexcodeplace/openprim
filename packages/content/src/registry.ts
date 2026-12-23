@@ -7,6 +7,7 @@ import type {
   ContentDefinitionEvent,
 } from './definition-lifecycle.js'
 import type { ContentPrincipal } from './authz.js'
+import { completeContentType, type ContentTypeInput } from './define-type.js'
 import { readRows, type ContentSqlReader } from './rows.js'
 
 export type ContentFeature =
@@ -334,8 +335,9 @@ export function normalizeContentTypeDefinition(definition: ContentTypeDefinition
   })
 }
 
-export function defineContentType(definition: ContentTypeDefinition): CodeContentType {
-  return Object.freeze({ ...normalizeContentTypeDefinition(definition), origin: 'code' as const })
+/** Takes a full definition, or a short one: `defineContentType({ key: 'article', name: 'Article', plural: 'Articles', public: true })`. */
+export function defineContentType(definition: ContentTypeDefinition | ContentTypeInput): CodeContentType {
+  return Object.freeze({ ...normalizeContentTypeDefinition(completeContentType(definition)), origin: 'code' as const })
 }
 
 function parseDefinition(value: unknown): ContentTypeDefinition {
@@ -563,7 +565,7 @@ export async function executeContentDefinitionCreation<T>(
   if (plan.mutation) {
     for (const statement of plan.mutation.statements) await db.execute(statement)
     await effects.audit.record(db, plan.mutation.event)
-    await effects.outbox.enqueue(db, plan.mutation.event)
+    await effects.outbox?.enqueue(db, plan.mutation.event)
   }
   return plan.result
 }
