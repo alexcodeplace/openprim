@@ -13,7 +13,7 @@ export type { MailBatchResult } from './batch.js'
 export type PostmarkBatchMessage<M extends MailMessage = PlainMailMessage> = M & { idempotencyKey?: never }
 
 /** 500 emails or 50 MB per request; a longer list takes more requests. */
-export function makePostmarkBatch<M extends MailMessage = PlainMailMessage>({ serverToken, attachments }: PostmarkAdapterConfig<M>) {
+export function makePostmarkBatch<M extends MailMessage = PlainMailMessage>({ serverToken, messageStream, attachments }: PostmarkAdapterConfig<M>) {
   const client = new ServerClient(serverToken)
   return {
     async send(messages: readonly PostmarkBatchMessage<M>[]): Promise<MailBatchResult[]> {
@@ -21,7 +21,7 @@ export function makePostmarkBatch<M extends MailMessage = PlainMailMessage>({ se
         provider: 'postmark',
         most: 500,
         mostBytes: 50_000_000,
-        toWire: (msg) => ({ ...toPostmarkMessage(msg), ...(attachments ?? refuseFiles)(msg, 'postmark') }),
+        toWire: (msg) => ({ ...toPostmarkMessage(msg, messageStream), ...(attachments ?? refuseFiles)(msg, 'postmark') }),
         send: async (piece) => {
           const answers = await client.sendEmailBatch(piece).catch((error: unknown) => { throw toPostmarkError(error) })
           if (!Array.isArray(answers) || answers.length !== piece.length) throw invalidResponse('postmark', false)

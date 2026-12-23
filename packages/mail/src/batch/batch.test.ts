@@ -151,6 +151,12 @@ describe('Postmark, through its own SDK', () => {
     expect(calls[0]!.body[0]).toEqual({ From: 'from@example.com', To: 'to0@example.com', Subject: 'Subject 0', TextBody: 'Text 0' })
   })
 
+  it('sends each of them on the message stream that the app names', async () => {
+    const calls = stubbed(postmark)
+    await makePostmarkBatch({ serverToken: 'token', messageStream: 'broadcast' }).send(messages(2))
+    expect(calls[0]!.body.map(({ MessageStream }) => MessageStream)).toEqual(['broadcast', 'broadcast'])
+  })
+
   it('splits at 500', async () => {
     const calls = stubbed(postmark)
     const results = await makePostmarkBatch({ serverToken: 'token' }).send(messages(501))

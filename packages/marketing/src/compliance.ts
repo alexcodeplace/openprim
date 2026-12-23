@@ -18,8 +18,11 @@ export type SenderLegalDeclaration = {
 export type CampaignLegalContext = {
   region?: ComplianceRegion
   legal: SenderLegalDeclaration
-  /** HTTPS one-click unsubscribe URL (RFC 8058), optionally resolved per normalized recipient. */
-  oneClickUnsubscribeUrl: string | ((email: string) => string)
+  /**
+   * HTTPS one-click unsubscribe URL (RFC 8058), optionally resolved per normalized recipient. Whoever has the link can unsubscribe
+   * that person, so put a token in it that only your app can make, such as `hmacSign` from `@openprim/util/crypto`.
+   */
+  oneClickUnsubscribeUrl: string | ((email: string) => string | Promise<string>)
 }
 
 export type CompliantRecipientMessage = {
@@ -304,7 +307,7 @@ function isRefusedAddress(error: unknown): error is Error {
 }
 
 /**
- * Resend has had this person's key in the last 24 hours, with another text or in a request that is still going on
+ * Resend has had this person's key in the last 24 hours, with another link or in a request that is still going on
  * (https://resend.com/docs/dashboard/emails/idempotency-keys). It sent nothing now, and the first email may have gone out.
  */
 function hasHadKey(error: unknown): boolean {
@@ -370,7 +373,7 @@ export async function executeCompliantSend(
   } else {
     for (const recipient of recipients) {
       const person = await check(recipient)
-      if (person) people.push({ email: person.email, headers: buildRfc8058Headers(link(person.email)) })
+      if (person) people.push({ email: person.email, headers: buildRfc8058Headers(await link(person.email)) })
     }
   }
 
