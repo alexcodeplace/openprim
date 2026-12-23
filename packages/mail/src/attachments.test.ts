@@ -18,6 +18,8 @@ import { makeSendGridAdapter } from './sendgrid.js'
 import { makeSesAdapter } from './ses.js'
 import { makeFakeMailAdapter } from './testing.js'
 
+/** Node's Buffer, which this package's types leave out because it also runs where there is none. */
+const { Buffer } = globalThis as unknown as { Buffer: { from(data: ArrayLike<number>): Uint8Array & { toString(encoding: 'base64'): string } } }
 const MB = 1024 * 1024
 const pdf: MailAttachment = { filename: 'invoice.pdf', contentType: 'application/pdf', content: new TextEncoder().encode('%PDF-1.7') }
 const message = (...attachments: MailAttachment[]): MailMessageWithAttachments =>
