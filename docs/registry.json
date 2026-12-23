@@ -222,6 +222,15 @@
           "name": "."
         },
         {
+          "name": "holds"
+        },
+        {
+          "name": "holds/paypal"
+        },
+        {
+          "name": "holds/stripe"
+        },
+        {
           "name": "morning"
         },
         {
