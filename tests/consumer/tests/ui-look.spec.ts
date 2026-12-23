@@ -58,3 +58,63 @@ for (const [scheme, accent, label] of MODES) {
     })
   })
 }
+
+test.describe('dialog', () => {
+  for (const [name, viewport] of [['a laptop', { width: 1280, height: 800 }], ['a phone', { width: 360, height: 640 }]] as const) {
+    test(`opens in the middle of ${name}, with room around the text`, async ({ page }) => {
+      await page.setViewportSize(viewport)
+      await open(page)
+      await button(page, 'Open dialog').click()
+      const box = (await page.getByRole('dialog').boundingBox())!
+      expect(Math.abs(box.x + box.width / 2 - viewport.width / 2)).toBeLessThanOrEqual(1)
+      expect(Math.abs(box.y + box.height / 2 - viewport.height / 2)).toBeLessThanOrEqual(1)
+      expect(box.width).toBeCloseTo(Math.min(512, viewport.width - 32), 0)
+      expect(await style(page.getByRole('dialog'), 'padding-left')).toBe('24px')
+    })
+  }
+
+  test('takes clicks, and so does a menu and a list that opens over it', async ({ page }) => {
+    await open(page)
+    await button(page, 'Open dialog').click()
+    await button(page, 'More').click({ timeout: 3000 })
+    await page.getByRole('menuitem', { name: 'Copy the link' }).click({ timeout: 3000 })
+    await page.getByRole('combobox', { name: 'Country' }).click({ timeout: 3000 })
+    await page.getByRole('option', { name: 'Italy' }).click({ timeout: 3000 })
+    await expect(page.getByRole('combobox', { name: 'Country' })).toContainText('Italy')
+    await button(page, 'Send').click({ timeout: 3000 })
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    await expect(page.getByText('Picked: copy')).toBeVisible()
+  })
+
+  test('works with the keyboard', async ({ page }) => {
+    await open(page)
+    await button(page, 'Open dialog').focus()
+    await page.keyboard.press('Enter')
+    await expect(page.getByRole('textbox', { name: 'Email' })).toBeFocused()
+    await page.keyboard.press('Shift+Tab')
+    await expect(button(page, 'Send')).toBeFocused()
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    await expect(button(page, 'Open dialog')).toBeFocused()
+  })
+
+  test('stays where an app has put it with CSS of its own', async ({ page }) => {
+    await page.setViewportSize({ width: 1600, height: 900 })
+    await open(page)
+    await page.addStyleTag({ content: `[role='dialog'][data-state] {
+      position: fixed; left: 50%; top: 50%; translate: -50% -50%; width: min(40rem, calc(100vw - 2rem)); max-height: calc(100dvh - 2rem); padding: 1.75rem;
+    }` })
+    await button(page, 'Open dialog').click()
+    const box = (await page.getByRole('dialog').boundingBox())!
+    expect([box.x, box.width, Math.round(box.y + box.height / 2)]).toEqual([480, 640, 450])
+    expect(await style(page.getByRole('dialog'), 'padding-left')).toBe('28px')
+  })
+
+  test("lets the app's own classes place it", async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await open(page)
+    await button(page, 'Open side panel').click()
+    expect(await page.getByRole('dialog').boundingBox()).toEqual({ x: 1024, y: 0, width: 256, height: 800 })
+    expect(await style(page.getByRole('dialog'), 'padding-left')).toBe('8px')
+  })
+})
