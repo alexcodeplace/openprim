@@ -331,15 +331,16 @@ dispatch: async (event) => {
 - A message can have up to one mebibyte. A larger one is answered with 413.
 
 **A buyer can pay twice,** for example in two tabs. The first payment of a charge key counts. Pass `onProblem` to get the second one, and
-send it back:
+let a person decide what goes back:
 
 ```ts
 import type { PaymentProblem } from '@openprim/billing'
 
-const onProblem = async ({ message, providerRef, amount }: PaymentProblem) => {
-  await payments.refund({ refundKey: `back-${providerRef}`, providerChargeId: providerRef, amount })
-  await tellStaff(message)
-}
+const onProblem = ({ message }: PaymentProblem) => tellStaff(message)
+
+// Staff looked at both payments at Stripe. Call it when they press "send it back".
+const sendBack = ({ providerRef, amount }: PaymentProblem) =>
+  payments.refund({ refundKey: `back-${providerRef}`, providerChargeId: providerRef, amount })
 
 const webhook = (request: Request) => ingestWebhook(request, { provider: payments, dedupStore, ledger, db, dispatch, onProblem })
 ```
@@ -347,8 +348,10 @@ const webhook = (request: Request) => ingestWebhook(request, { provider: payment
 - `dispatch` doesn't get that payment then. Without `onProblem` it is written to `console.error`, and `dispatch` gets it like any other.
 - It is in your ledger under a key of its own, because you have the money until you send it back.
 - `onProblem` can run twice for one payment. When it throws, the provider sends the event again.
-- `confirmSettlement` takes `onProblem`, too. It knows Stripe's payments by their ID. For another provider, pass `provider` with the ID
-  from the provider's own message.
+- `confirmSettlement` takes `onProblem`, too.
+- Only two payment intents of Stripe (`pi_…`) are two payments for certain. Any other pair of IDs can be one payment with two names, such
+  as `pi_1` and `ch_1`. Such a payment is not booked again, and `console.error` tells you to look at both.
+- `onProblem` doesn't know why you got two payments. If you use one charge key for several payments on purpose, give each its own key.
 - A payment that was booked before you updated doesn't say which one it is, so a second one is not found there.
 
 **A Stripe refund can fail weeks after it succeeded,** for example when the buyer's bank account is closed. You have the money back

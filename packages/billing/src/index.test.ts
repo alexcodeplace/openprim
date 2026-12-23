@@ -1255,9 +1255,10 @@ describe('two payments for one charge key', () => {
     return { db, deliver, seen, booked }
   }
 
-  it.each([['stripe', 'pi_1', 'pi_2'], ['morning', 'a1', 'b2']])('books and reports the second one from %s, and its refund takes it off again', async (provider, one, two) => {
+  it('books and reports the second one, and its refund takes it off again', async () => {
     const onProblem = vi.fn()
-    const { db, deliver, seen, booked } = await open(provider, onProblem)
+    const [one, two] = ['pi_1', 'pi_2']
+    const { db, deliver, seen, booked } = await open('stripe', onProblem)
     expect(await deliver({ ...first, providerRef: one })).toBe(200)
     expect(await deliver({ ...second, providerRef: two })).toBe(200)
     expect(await booked()).toEqual({ 'charge:ord-1': 2500n, [`charge:ord-1:${two}`]: 2500n })
@@ -1267,6 +1268,19 @@ describe('two payments for one charge key', () => {
     expect(seen).toEqual(['evt_1'])
     await confirmRefund('refund:ord-1:re_1', { chargeKey: 'ord-1', providerChargeId: two, providerRef: 're_1', amount: 2500, currency: 'USD' }, { ledger: asLedgerSeam(), db })
     expect(Object.values(await booked()).reduce((sum, delta) => sum + delta, 0n)).toBe(2500n)
+  })
+
+  it.each([
+    ['stripe', 'pi_1', 'ch_1'], ['stripe', 'ch_1', 'pi_1'], ['stripe', 'cs_1', 'pi_1'], ['stripe', 'ch_1', 'ch_2'], ['morning', 'doc-a', 'doc-b'], ['paypal', 'ORDER1', 'CAPTURE1'],
+  ])('leaves it to a person when it can be the same payment: %s, %s and %s', async (provider, one, two) => {
+    const said = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const onProblem = vi.fn()
+    const { deliver, seen, booked } = await open(provider, onProblem)
+    expect([await deliver({ ...first, providerRef: one }), await deliver({ ...second, providerRef: two })]).toEqual([200, 200])
+    expect([await booked(), seen]).toEqual([{ 'charge:ord-1': 2500n }, ['evt_1', 'evt_2']])
+    expect(onProblem).not.toHaveBeenCalled()
+    expect(said.mock.calls.flat().join()).toContain(`Payment ${two} (2500 USD in the smallest unit) came for ord-1, which ${one} had paid. It is not booked`)
+    said.mockRestore()
   })
 
   it('reports it again when the report failed', async () => {

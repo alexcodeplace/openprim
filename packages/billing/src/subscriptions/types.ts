@@ -34,8 +34,9 @@ export type ParsedSubscriptionWebhook =
       currency: string
       eventId?: string
       /**
-       * The provider's ID for this payment. **Always return it.** Each payment gets an entry of its own in the ledger then. Without
-       * it, only one payment of a subscription is booked for each `period`.
+       * The provider's ID for this payment. **Always return it,** and the same one in every event about the payment: for Stripe the
+       * `pi_…`, never sometimes the invoice or the charge. Each ID gets an entry of its own in the ledger. Without it, only one payment
+       * of a subscription is booked for each `period`.
        */
       paymentId?: string
       /** When the buyer paid, as the provider says it. It tells this payment from an earlier one that was booked under the month. */

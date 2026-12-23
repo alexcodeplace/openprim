@@ -298,8 +298,8 @@ export type LedgerDbBag<S extends Schema = Schema> = {
 }
 
 /**
- * Money that came and pays for nothing. It is in your account and in the ledger. Send it back with `providerRef` and `amount`, or
- * tell a person.
+ * Money that came and pays for nothing. It is in your account and in the ledger. Tell a person, who looks at it and sends it back
+ * with `providerRef` and `amount`.
  */
 export type PaymentProblem = {
   /**
@@ -360,19 +360,25 @@ export type SettlementInput = {
   subscriptionId?: string
   period?: string
   paidAt?: string
-  /** Whose `providerRef` it is, such as `morning`, when the provider's own message has it. `ingestWebhook` fills this in. */
+  /** Whose `providerRef` it is, such as `morning`. `ingestWebhook` fills this in. */
   provider?: string
 }
 
 /**
- * Names a payment, so that a second one under the same charge key is found. An app can pass any ID it has as `providerRef`, and one
- * payment can have several. So this only takes IDs that name the payment for certain: Stripe's, and those of the provider's messages.
+ * Names a payment, so that another one under the same charge key is found. An app can pass any ID it has as `providerRef`, so this
+ * only takes Stripe's payment intents, and what the provider's own message has.
  */
 function paymentName({ provider, providerRef }: SettlementInput): string | undefined {
   if (!providerRef) return undefined
   if (/^pi_/.test(providerRef)) return `stripe:${providerRef}`
   return provider ? `${provider}:${providerRef}` : undefined
 }
+
+/**
+ * One payment can have several IDs, such as `pi_1` and `ch_1` at Stripe, an order and a capture at PayPal, or two documents at
+ * Morning. Stripe takes money once for a payment intent, so two of those are two payments. Nothing else is certain.
+ */
+const isPaymentIntent = (name: string) => name.startsWith('stripe:pi_')
 
 /** The provider's clock and the one of the database can differ. */
 const CLOCK_DIFFERENCE_MS = 5 * 60_000
@@ -393,8 +399,9 @@ function otherSettlement(key: string, { providerRef, subscriptionId, period, pai
  * Books a payment in the ledger, once. Pass the whole result or event as `settlement`: its other fields help to find a payment that
  * an earlier version booked under another key.
  *
- * When another payment is booked under `chargeKey` already, the buyer paid twice. This one gets an entry of its own, so that its
- * refund adds up to zero with it, and `onProblem` gets it.
+ * When another payment intent of Stripe is booked under `chargeKey` already, the buyer paid twice. This one gets an entry of its own,
+ * so that its refund adds up to zero with it, and `onProblem` gets it. Any other ID can be the same payment under another name, so
+ * that one is not booked, and `console.error` gets a note for a person.
  */
 export async function confirmSettlement<S extends Schema>(
   chargeKey: string,
@@ -424,11 +431,15 @@ export async function confirmSettlement<S extends Schema>(
   const { providerRef, amount, currency } = settlement
   // An entry of an earlier version doesn't say which payment it is, so it counts as this one.
   if (!payment || !providerRef || typeof first !== 'string' || first === payment) return
-  await append(ledger, db, { key: idempotencyKey(['charge', chargeKey, providerRef]), ...entry })
   const paidBy = first.slice(first.indexOf(':') + 1)
+  if (!isPaymentIntent(first) || !isPaymentIntent(payment)) {
+    console.error(`Payment ${providerRef} (${amount} ${currency} in the smallest unit) came for ${chargeKey}, which ${paidBy} had paid. It is not booked, because it can be the same payment under another ID. Look at both at the provider`)
+    return
+  }
+  await append(ledger, db, { key: idempotencyKey(['charge', chargeKey, providerRef]), ...entry })
   await onProblem({
     kind: 'second_payment', chargeKey, providerRef, amount, currency, paidBy,
-    message: `Payment ${providerRef} (${amount} ${currency} in the smallest unit) is a second one for ${chargeKey}, which ${paidBy} had paid. Send it back`,
+    message: `Payment ${providerRef} (${amount} ${currency} in the smallest unit) is a second one for ${chargeKey}, which ${paidBy} had paid. Look at both, and send one back`,
   })
 }
 
@@ -739,7 +750,7 @@ export type IngestWebhookDeps<S extends Schema = Schema> = LedgerDbBag<S> & {
   dispatch: WebhookDispatch
   settlementPreflight?: SettlementPreflight
   /**
-   * Gets a payment for something that another payment had paid already. `dispatch` doesn't get that one then. Without `onProblem`
+   * Gets a Stripe payment for something that another payment had paid already. `dispatch` doesn't get that one then. Without `onProblem`
    * it is written to `console.error`, and `dispatch` gets it like any other.
    */
   onProblem?: ReportPaymentProblem | undefined
