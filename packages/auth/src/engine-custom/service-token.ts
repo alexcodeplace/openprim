@@ -1,8 +1,12 @@
 import { and, eq, gt, isNull, or } from 'drizzle-orm'
 import type { Querier } from '@openprim/db'
+import type { PortableQuerier } from '@openprim/db/sqlite/d1'
 import type { Principal } from '../index.js'
 import { generateOpaqueToken, hashToken } from '@openprim/util/tokens'
 import { authUsers, serviceTokens } from './schema.js'
+
+/** The queries mean the same on Postgres and D1, so they are written once, with the types of PostgreSQL. */
+const on = <S extends Record<string, unknown>>(db: PortableQuerier<S>) => db as Querier<S>
 
 const LAST_USED_THROTTLE_MS = 60 * 60 * 1000 // ~hourly — avoid a write on every agent request
 
@@ -16,7 +20,7 @@ function parseRoles(raw: string): string[] {
 }
 
 export async function issueServiceToken<S extends Record<string, unknown>>(
-  db: Querier<S>,
+  db: PortableQuerier<S>,
   tables: { authUsers: typeof authUsers; serviceTokens: typeof serviceTokens },
   input: { userId: string; label: string; ttlMs?: number; now?: Date },
 ): Promise<{ id: string; token: string }> {
@@ -25,7 +29,7 @@ export async function issueServiceToken<S extends Record<string, unknown>>(
   const token = generateOpaqueToken()
   const tokenHash = await hashToken(token)
   const expiresAt = input.ttlMs != null ? new Date(now.getTime() + input.ttlMs) : null
-  await db.insert(tables.serviceTokens).values({
+  await on(db).insert(tables.serviceTokens).values({
     id,
     userId: input.userId,
     tokenHash,
@@ -39,7 +43,7 @@ export async function issueServiceToken<S extends Record<string, unknown>>(
 }
 
 export async function resolveServiceToken<S extends Record<string, unknown>>(
-  db: Querier<S>,
+  db: PortableQuerier<S>,
   tables: { authUsers: typeof authUsers; serviceTokens: typeof serviceTokens },
   rawToken: string,
   opts?: { now?: Date },
@@ -47,7 +51,7 @@ export async function resolveServiceToken<S extends Record<string, unknown>>(
   const now = opts?.now ?? new Date()
   const tokenHash = await hashToken(rawToken)
 
-  const [row] = await db
+  const [row] = await on(db)
     .select({
       id: tables.serviceTokens.id,
       userId: tables.serviceTokens.userId,
@@ -74,7 +78,7 @@ export async function resolveServiceToken<S extends Record<string, unknown>>(
   const last = row.lastUsedAt ? new Date(row.lastUsedAt).getTime() : 0
   if (now.getTime() - last >= LAST_USED_THROTTLE_MS) {
     try {
-      await db
+      await on(db)
         .update(tables.serviceTokens)
         .set({ lastUsedAt: now })
         .where(eq(tables.serviceTokens.id, row.id))
@@ -87,7 +91,7 @@ export async function resolveServiceToken<S extends Record<string, unknown>>(
 }
 
 export async function listServiceTokensForUser<S extends Record<string, unknown>>(
-  db: Querier<S>,
+  db: PortableQuerier<S>,
   tables: { serviceTokens: typeof serviceTokens },
   userId: string,
 ): Promise<Array<{
@@ -98,7 +102,7 @@ export async function listServiceTokensForUser<S extends Record<string, unknown>
   lastUsedAt: Date | null
   status: string
 }>> {
-  return db
+  return on(db)
     .select({
       id: tables.serviceTokens.id,
       label: tables.serviceTokens.label,
@@ -112,17 +116,17 @@ export async function listServiceTokensForUser<S extends Record<string, unknown>
 }
 
 export async function revokeServiceToken<S extends Record<string, unknown>>(
-  db: Querier<S>,
+  db: PortableQuerier<S>,
   serviceTokensTable: typeof serviceTokens,
   id: string,
 ): Promise<void> {
-  await db.update(serviceTokensTable).set({ status: 'revoked' }).where(eq(serviceTokensTable.id, id))
+  await on(db).update(serviceTokensTable).set({ status: 'revoked' }).where(eq(serviceTokensTable.id, id))
 }
 
 export async function revokeServiceTokensForUser<S extends Record<string, unknown>>(
-  db: Querier<S>,
+  db: PortableQuerier<S>,
   serviceTokensTable: typeof serviceTokens,
   userId: string,
 ): Promise<void> {
-  await db.update(serviceTokensTable).set({ status: 'revoked' }).where(eq(serviceTokensTable.userId, userId))
+  await on(db).update(serviceTokensTable).set({ status: 'revoked' }).where(eq(serviceTokensTable.userId, userId))
 }

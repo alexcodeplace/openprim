@@ -1,3 +1,5 @@
+import { createD1Client } from '@openprim/db/sqlite/d1'
+import { startD1 } from '@tooling/vitest-config/d1'
 import { describe, expect, it, vi } from 'vitest'
 import { eq, sql } from 'drizzle-orm'
 import {
@@ -6,7 +8,9 @@ import {
   ApiKeyOwnerMismatchError,
   ApiKeyRevokedError,
   apiKeys,
+  apiKeysSchema,
   issueApiKey,
+  pushSchema,
   revokeApiKey,
   revokeApiKeysForOwner,
   verifyApiKey,
@@ -182,4 +186,28 @@ describe('auth/api-keys', () => {
     })
     expect(onLastUsedAtUpdateError).toHaveBeenCalledWith(expect.any(ApiKeyLastUsedAtUpdateError))
   })
+})
+
+describe('auth/api-keys on D1', () => {
+  it('issues, verifies, expires and revokes keys', async () => {
+    const { binding, stop } = await startD1()
+    try {
+      const db = createD1Client(binding, { schema: apiKeysSchema })
+      await pushSchema(db)
+      await pushSchema(db) // can run again
+      const issue = (owner: string, expiresAt?: Date) => issueApiKey(db, { owner, issuedBy: { owner }, scopes: ['read'], expiresAt })
+      const [first, second, other] = [await issue('ann'), await issue('ann'), await issue('bob')]
+      expect(await verifyApiKey(db, first.key)).toEqual({ id: first.id, owner: 'ann', scopes: ['read'] })
+      expect(await verifyApiKey(db, `${first.key}x`)).toBeNull()
+      const old = await issue('ann', new Date(Date.now() - 1000))
+      await expect(verifyApiKey(db, old.key)).rejects.toBeInstanceOf(ApiKeyExpiredError)
+      expect(await revokeApiKey(db, { id: first.id, owner: 'bob' })).toBe(false)
+      expect(await revokeApiKey(db, { id: first.id, owner: 'ann' })).toBe(true)
+      expect(await revokeApiKeysForOwner(db, 'ann')).toBe(2)
+      await expect(verifyApiKey(db, second.key)).rejects.toBeInstanceOf(ApiKeyRevokedError)
+      expect(await verifyApiKey(db, other.key)).toMatchObject({ owner: 'bob' })
+    } finally {
+      await stop()
+    }
+  }, 60_000)
 })
