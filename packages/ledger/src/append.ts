@@ -1,6 +1,7 @@
 import type { Querier } from '@openprim/db'
 import { supportsPostgresTransactions } from '@openprim/db/locking'
 import { and, eq, inArray, or, sql } from 'drizzle-orm'
+import { LedgerIsolationError } from './errors.js'
 import { ledgerEntries } from './schema.js'
 import type { LedgerSchema } from './schema.js'
 import type { AppendEntryInput, AppendEntryResult, SameEntry } from './types.js'
@@ -12,14 +13,17 @@ export async function appendEntry<S extends LedgerSchema>(
   const { sameAs } = input
   if (!sameAs) return insertEntry(tx, input)
 
-  const insertNew = async (q: Querier<S>) =>
-    (await isSaved(q, sameAs, input.delta)) ? { inserted: false, id: null } : insertEntry(q, input)
-  if (!supportsPostgresTransactions(tx)) return insertNew(tx)
+  const saved = { inserted: false, id: null }
+  if (!supportsPostgresTransactions(tx)) return (await isSaved(tx, sameAs, input.delta)) ? saved : insertEntry(tx, input)
+
+  // On its own, this reads what others have saved, whatever level the database is set to. Inside a transaction its level stays.
   return tx.transaction(async (scoped) => {
     // The unique key can't stop two callers that use different keys, so the second one waits here and then finds the entry.
     await scoped.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${`ledger:${sameAs.id}`}, 0))`)
-    return insertNew(scoped)
-  })
+    if (await isSaved(scoped, sameAs, input.delta)) return saved
+    if (!(await seesNewEntries(scoped))) await refuseHiddenEntry(scoped, input, sameAs)
+    return insertEntry(scoped, input)
+  }, { isolationLevel: 'read committed' })
 }
 
 async function insertEntry<S extends LedgerSchema>(tx: Querier<S>, input: AppendEntryInput): Promise<AppendEntryResult> {
@@ -29,7 +33,7 @@ async function insertEntry<S extends LedgerSchema>(tx: Querier<S>, input: Append
       delta: input.delta,
       currency: input.currency ?? null,
       reason: input.reason,
-      ref: input.ref ?? null,
+      ref: input.sameAs ? { ...input.ref, sameAs: input.sameAs.id } : input.ref ?? null,
       idempotencyKey: input.key,
     })
     .onConflictDoNothing({ target: ledgerEntries.idempotencyKey })
@@ -38,13 +42,32 @@ async function insertEntry<S extends LedgerSchema>(tx: Querier<S>, input: Append
   return { inserted: rows.length > 0, id: rows[0]?.id ?? null }
 }
 
-async function isSaved<S extends LedgerSchema>(tx: Querier<S>, { keys, search }: SameEntry, delta: bigint): Promise<boolean> {
+async function seesNewEntries<S extends LedgerSchema>(tx: Querier<S>): Promise<boolean> {
+  const result: unknown = await tx.execute(sql`SELECT current_setting('transaction_isolation') AS level`)
+  const rows = (Array.isArray(result) ? result : (result as { rows: unknown[] }).rows) as { level: string }[]
+  return rows[0]?.level === 'read committed' || rows[0]?.level === 'read uncommitted'
+}
+
+/**
+ * At "repeatable read" and "serializable", a transaction doesn't see an entry that was saved after it began. Postgres still knows
+ * its key: saving under it fails with a serialization error (40001). So this tries the other keys, and undoes that.
+ */
+async function refuseHiddenEntry<S extends LedgerSchema>(tx: Querier<S>, input: AppendEntryInput, { keys, search }: SameEntry): Promise<void> {
+  if (search) throw new LedgerIsolationError()
+  await tx.execute(sql`SAVEPOINT other_keys`)
+  for (const key of keys) await insertEntry(tx, { ...input, key })
+  await tx.execute(sql`ROLLBACK TO SAVEPOINT other_keys`)
+}
+
+async function isSaved<S extends LedgerSchema>(tx: Querier<S>, { id, keys, search }: SameEntry, delta: bigint): Promise<boolean> {
   const key = ledgerEntries.idempotencyKey
   const rows = await tx
     .select({ id: ledgerEntries.id })
     .from(ledgerEntries)
     .where(and(
       eq(ledgerEntries.delta, delta),
+      // Earlier versions didn't save which entry it is.
+      sql`coalesce(${ledgerEntries.ref} ->> 'sameAs', ${id}) = ${id}`,
       or(
         inArray(key, [...keys]),
         search && sql`(starts_with(${key}, ${search.start}) AND right(${key}, ${search.end.length}) = ${search.end})`,

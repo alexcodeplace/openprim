@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { InsufficientBalanceError, isInsufficientBalanceError } from './errors.js'
+import { InsufficientBalanceError, isInsufficientBalanceError, isLedgerIsolationError, LedgerIsolationError } from './errors.js'
 
 describe('isInsufficientBalanceError', () => {
   // Structural discriminant, not instanceof: two deduped package copies must
@@ -16,5 +16,15 @@ describe('isInsufficientBalanceError', () => {
     expect(isInsufficientBalanceError(undefined)).toBe(false)
     expect(isInsufficientBalanceError({ _ledgerError: 'VestingInvariantError' })).toBe(false)
     expect(isInsufficientBalanceError('InsufficientBalanceError')).toBe(false)
+  })
+})
+
+describe('isLedgerIsolationError', () => {
+  it('knows its own error and no other', () => {
+    expect(isLedgerIsolationError(new LedgerIsolationError())).toBe(true)
+    expect(new LedgerIsolationError().code).toBe('LEDGER_ISOLATION')
+    for (const other of [new InsufficientBalanceError(), new Error('LEDGER_ISOLATION'), 'LedgerIsolationError', null, undefined]) {
+      expect(isLedgerIsolationError(other)).toBe(false)
+    }
   })
 })

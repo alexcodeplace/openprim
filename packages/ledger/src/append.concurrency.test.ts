@@ -1,7 +1,12 @@
+import { withTransactionIdentity } from '@openprim/db'
+import { sql } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import postgres from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { appendEntry } from './append.js'
+import { isLedgerIsolationError } from './errors.js'
 import { startPg } from './pg-harness.js'
-import { countLedgerRows } from './test-fixture.js'
+import { countLedgerRows, testSchema } from './test-fixture.js'
 
 let pg: Awaited<ReturnType<typeof startPg>>
 beforeAll(async () => { pg = await startPg() })
@@ -62,5 +67,55 @@ describe('one entry that two callers save under different keys at the same time'
     const results = await Promise.all(Array.from({ length: 20 }, (_, i) => appendEntry(pg.db, entry(keys[i % 2]!))))
     expect(results.filter(({ inserted }) => inserted)).toHaveLength(1)
     expect(await countLedgerRows(pg.db)).toBe(1)
+  })
+})
+
+/** The code of Postgres, which Drizzle puts in the cause of its own error. */
+const codeOf = (error: unknown): unknown => {
+  const { code, cause } = error as { code?: unknown; cause?: unknown }
+  return code ?? (cause && codeOf(cause))
+}
+
+describe('an entry that was saved after the transaction began', () => {
+  const book = (isolationLevel: 'read committed' | 'repeatable read' | 'serializable', input: Parameters<typeof appendEntry>[1]) =>
+    pg.db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT count(*) FROM ledger_entries`) // from here on, a higher level sees the ledger as it is now
+      await appendEntry(pg.db, entry(keys[0]!))
+      return appendEntry(tx, input)
+    }, { isolationLevel })
+  const unknownKey = { ...entry(keys[1]!), sameAs: { id: 're_1', keys: [], search: { start: 'refund:', end: ':re_1' } } }
+
+  it('is found at read committed', async () => {
+    expect((await book('read committed', entry(keys[1]!))).inserted).toBe(false)
+    await pg.pool.query('TRUNCATE ledger_entries CASCADE')
+    expect((await book('read committed', unknownKey)).inserted).toBe(false)
+    expect(await countLedgerRows(pg.db)).toBe(1)
+  })
+
+  describe.each(['repeatable read', 'serializable'] as const)('at %s', (level) => {
+    it.each([['the same key', entry(keys[0]!)], ['another key', entry(keys[1]!)], ['no sameAs', { ...entry(keys[0]!), sameAs: undefined }]])('ends in a serialization error with %s, and a new try finds it', async (_name, { sameAs, ...input }) => {
+      const again = { ...input, ...(sameAs ? { sameAs } : {}) }
+      expect(await book(level, again).then(() => 'no error', codeOf)).toBe('40001')
+      expect(await countLedgerRows(pg.db)).toBe(1)
+
+      expect((await pg.db.transaction((tx) => appendEntry(tx, again), { isolationLevel: level })).inserted).toBe(false)
+      expect(await countLedgerRows(pg.db)).toBe(1)
+    })
+
+    it('is refused when a key is missing', async () => {
+      expect(await book(level, unknownKey).then(() => false, isLedgerIsolationError)).toBe(true)
+      expect(await countLedgerRows(pg.db)).toBe(1)
+    })
+  })
+
+  it('is found by a caller without a transaction, also when the database uses serializable by default', async () => {
+    const pool = new postgres.Pool({ ...pg.pool.options, options: '-c default_transaction_isolation=serializable' })
+    try {
+      const strict = withTransactionIdentity(drizzle(pool, { schema: testSchema })) as unknown as typeof pg.db
+      await Promise.all(Array.from({ length: 10 }, (_, i) => appendEntry(strict, entry(keys[i % 2]!))))
+      expect(await countLedgerRows(pg.db)).toBe(1)
+    } finally {
+      await pool.end()
+    }
   })
 })

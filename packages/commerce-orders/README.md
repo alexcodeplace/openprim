@@ -137,39 +137,51 @@ if (event.kind === 'refund') await confirmRefund(event.refundKey, event, { ledge
 Pass the whole result and the whole event, as above. PayPal's webhook doesn't report refunds of orders this way, and Morning has no
 refunds, so there you book the result.
 
+If you book in a transaction at `repeatable read` or `serializable`, run the whole transaction again when Postgres reports `40001`.
+Somebody else has just booked the same refund then, and the new try finds it.
+
 ### Find refunds that were booked twice
 
 Earlier versions could book a Stripe refund twice when an app did both. The money went out once, but the ledger took it off twice.
-This query finds those refunds and changes nothing:
+This query finds refunds with more than one entry of the same amount, and changes nothing:
 
 ```sql
 WITH booked AS (
-  SELECT e.currency, e.delta, coalesce(r.provider_ref, split_part(e.idempotency_key, ':', 3)) AS refund
+  SELECT e.idempotency_key, e.currency, e.delta, coalesce(r.provider_ref, split_part(e.idempotency_key, ':', 3)) AS refund
   FROM ledger_entries e
   LEFT JOIN refund_intent r ON r.refund_key = e.idempotency_key
-  WHERE starts_with(e.idempotency_key, 'refund:')
+  WHERE starts_with(e.idempotency_key, 'refund:') AND e.delta < 0
 )
-SELECT refund, currency, (count(*) - 1) * -min(delta) AS too_much
+SELECT refund, currency, -delta AS amount, (count(*) - 1) * -delta AS too_much, array_agg(idempotency_key) AS keys
 FROM booked
 WHERE refund ~ '^(re|pyr)_'
-  AND NOT EXISTS (SELECT FROM ledger_entries c WHERE c.idempotency_key = 'correction:' || refund)
-GROUP BY refund, currency
+  AND NOT EXISTS (SELECT FROM ledger_entries c WHERE c.idempotency_key = 'correction:' || refund || ':' || (-booked.delta))
+GROUP BY refund, currency, delta
 HAVING count(*) > 1
 ```
 
-Update first. Then add the amount back for each row it returns, and leave out the ones you have corrected some other way. Don't
-delete entries, because a ledger has to show what happened:
+**Look at each row before you correct it.** `keys` tells you what was booked:
+
+- Twice the same refund: one key has the charge key of the payment, like `refund:charge%3A…:re_…`. The other has the payment's ID,
+  like `refund:pi_…:re_…`, or only the ID of the request, like `refund:1b9d6bcd-…`.
+- Two different things: your app also books a seller's share under a key of its own, like `refund:seller-a:re_…`. The query shows it
+  when the share is as high as the whole refund, or as another share. Such a row is right, so leave it.
+
+Book such shares with `appendEntry`. `confirmRefund` is for the refund itself, and takes a share as high as the whole refund for it.
+
+Update first. Then add the amount back for each row that is wrong and that you haven't corrected some other way. Don't delete
+entries, because a ledger has to show what happened:
 
 ```ts
 await appendEntry(db, {
-  key: `correction:${row.refund}`,
+  key: `correction:${row.refund}:${row.amount}`,
   delta: BigInt(row.too_much),
   currency: row.currency,
   reason: `Refund ${row.refund} was booked twice`,
 })
 ```
 
-The query leaves out a refund that has this entry, so you can run it again.
+The query leaves out a row that has this entry, so you can run it again.
 
 ### Pure browser contract
 

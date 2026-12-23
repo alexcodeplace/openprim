@@ -8,8 +8,14 @@ const calls = []
 let receipt
 const fetcher = async (input, init) => {
   const url = new URL(String(input)), method = init?.method ?? 'GET'
-  assert.equal(url.origin, 'https://api.stripe.com'); assert.equal(url.pathname, '/v1/refunds')
+  assert.equal(url.origin, 'https://api.stripe.com')
   calls.push({ method, path: url.pathname })
+  if (url.pathname === '/v1/payment_intents/pi_original') {
+    assert.equal(method, 'GET'); assert.equal(receipt, undefined, 'The payment is read before any money moves')
+    return new Response(JSON.stringify({ id: 'pi_original', object: 'payment_intent', metadata: { chargeKey: 'paid-charge' } }),
+      { headers: { 'content-type': 'application/json', 'request-id': 'req_offline_payment' } })
+  }
+  assert.equal(url.pathname, '/v1/refunds')
   if (method === 'POST') {
     const body = new URLSearchParams(init.body), headers = new Headers(init.headers)
     assert.equal(body.get('payment_intent'), 'pi_original')
@@ -35,9 +41,10 @@ assert.deepEqual(await provider.reconcileRefund(original), { kind: 'pending_or_u
 assert.equal(calls.filter(call => call.method === 'POST').length, 0)
 const submitted = await provider.refund({ chargeKey: 'original-charge', refundId: 'native-refund', refundKey: original.refundKey,
   providerChargeId: original.providerChargeId, amount: 700 })
-assert.equal(submitted.refundKey, idempotencyKey(['refund', 'original-charge', 're_original']))
+assert.equal(submitted.refundKey, idempotencyKey(['refund', 'paid-charge', 're_original']), 'the key that the webhook gives this refund')
 for (let attempt = 0; attempt < 3; attempt++) assert.deepEqual(await provider.reconcileRefund(original),
   { kind: 'confirmed', providerRefundId: 're_original', amountMinor: 700n, currency: 'USD' })
 assert.equal(calls.filter(call => call.method === 'POST').length, 1)
-assert.equal(calls.filter(call => call.method === 'GET').length, 4)
+assert.equal(calls.filter(call => call.method === 'GET' && call.path === '/v1/refunds').length, 4)
+assert.equal(calls.filter(call => call.path.startsWith('/v1/payment_intents/')).length, 1)
 console.log('SMOKE PASS: public Stripe adapter with actual SDK serialization, original refund correlation and canonical ledger key, four read-only recoveries and exactly one upstream submission; offline provider contract only')

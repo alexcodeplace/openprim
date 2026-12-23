@@ -161,7 +161,7 @@ export async function classifyStripeEvent(
 /**
  * The charge key that `charge` saved with a payment. The webhook books refunds under it, so `refund` has to use the same one.
  * It is undefined for a payment that was made elsewhere, and for an API key that may refund but not read payments. The webhook
- * can't report a refund in either case.
+ * reports no refund of such a payment, and with the same API key it can't report any.
  */
 async function savedChargeKey(client: Stripe, paymentIntentId: string): Promise<string | undefined> {
   try {

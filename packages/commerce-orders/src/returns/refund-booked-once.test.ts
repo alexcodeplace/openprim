@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { pushSchema } from '../migrate.js'
 import { refundIntent } from '../schema.js'
 import { createLedgerTable, ledger, paidOrder, schema } from './stripe-refunds.test-support.js'
+import type { RefundPort } from './types.js'
 
 const db = createPgliteClient({ schema })
 beforeAll(async () => {
@@ -33,6 +34,30 @@ describe('a new refund', () => {
     expect(await order.refundEntries()).toEqual([order.oldKeys.webhook()])
     expect(await order.balance()).toBe(4000n)
     expect(order.refunds).toHaveLength(1)
+  })
+
+  it('has the same result when executeRefund is repeated', async () => {
+    const order = await paidOrder(db)
+    const first = await order.refund(order.provider.refund)
+    expect(first).toMatchObject({ refundKey: order.oldKeys.webhook(), providerChargeId: order.payment.id })
+    expect(await order.refund(order.provider.refund)).toEqual(first)
+  })
+
+  it('is booked once when the app names it after its request and the webhook comes first', async () => {
+    const order = await paidOrder(db)
+    const own: RefundPort = async (request) => {
+      const result = await order.provider.refund(request)
+      if (result.kind !== 'refunded') return result
+      const { chargeKey, providerRef, amount, currency } = result
+      return { kind: 'refunded', refundKey: request.refundKey, chargeKey, providerRef, amount, currency }
+    }
+    await order.refund(own)
+    await order.callers.webhook()
+    const again = await order.refund(own)
+    if (again.kind !== 'refunded') throw new Error(again.kind)
+    await confirmRefund(again.refundKey, again, { ledger, db })
+    expect(await order.refundEntries()).toEqual([order.oldKeys.webhook()])
+    expect(await order.balance()).toBe(4000n)
   })
 
   it('of a payment that was made elsewhere is booked as before', async () => {
@@ -114,9 +139,15 @@ it('books a PayPal refund once, however often the shop does it', async () => {
 })
 
 describe('the query of the README', () => {
+  const add = (key: string, delta: bigint) => appendEntry(db, { key, delta, currency: 'EUR', reason: 'refund' })
+  /** As the README says. */
+  const correct = (row: Row) => appendEntry(db, {
+    key: `correction:${row.refund}:${row.amount}`, delta: BigInt(row.too_much), currency: row.currency, reason: `Refund ${row.refund} was booked twice`,
+  })
+
   const readme = readFileSync(new URL('../../README.md', import.meta.url), 'utf8')
   const query = /```sql\n(WITH booked[\s\S]*?)```/.exec(readme)![1]!
-  type Row = { refund: string; currency: string; too_much: string | number | bigint }
+  type Row = { refund: string; currency: string; amount: string | number | bigint; too_much: string | number | bigint; keys: string[] }
   const find = async () => (await db.execute(sql.raw(query)) as unknown as { rows: Row[] }).rows
 
   it('finds refunds that were booked twice, and the correction ends it', async () => {
@@ -135,17 +166,67 @@ describe('the query of the README', () => {
     expect(await twice.balance()).toBe(-2000n)
 
     const found = await find()
-    expect(found.map((row) => ({ ...row, too_much: Number(row.too_much) })).sort((a, b) => a.refund.localeCompare(b.refund))).toEqual(
-      [twice, purchase].map((order) => ({ refund: order.refundId(), currency: 'EUR', too_much: 6000 })).sort((a, b) => a.refund.localeCompare(b.refund)))
+    const byRefund = (a: { refund: string }, b: { refund: string }) => a.refund.localeCompare(b.refund)
+    expect(found.map((row) => ({ ...row, amount: Number(row.amount), too_much: Number(row.too_much), keys: [...row.keys].sort() })).sort(byRefund)).toEqual([
+      { refund: twice.refundId(), currency: 'EUR', amount: 6000, too_much: 6000, keys: [twice.oldKeys.shop(), twice.oldKeys.webhook()].sort() },
+      { refund: purchase.refundId(), currency: 'EUR', amount: 6000, too_much: 6000, keys: [intent!.refundKey, purchase.oldKeys.webhook()].sort() },
+    ].sort(byRefund))
 
-    for (const row of found) {
-      await appendEntry(db, { key: `correction:${row.refund}`, delta: BigInt(row.too_much), currency: row.currency, reason: `Refund ${row.refund} was booked twice` })
-    }
+    for (const row of found) await correct(row)
     expect(await twice.balance()).toBe(4000n)
     expect(await find()).toEqual([])
 
     // Whoever comes later still adds nothing.
     for (const [, book] of callers) await book(twice)
     expect(await twice.balance()).toBe(4000n)
+  })
+
+  it('finds nothing in a ledger that is right', async () => {
+    const [seller, failed, parts] = [await paidOrder(db), await paidOrder(db), await paidOrder(db)]
+    await seller.callers.shop()
+    await add(`refund:seller-a:${seller.refundId()}`, -5400n)
+    await failed.callers.shop()
+    await add(`refund:failed:${failed.refundId()}`, 6000n)
+    await parts.callers.shop()
+    await add(`refund:${encodeURIComponent(parts.chargeKey)}:re_3Nispe2eZvKYlo2C99999999`, -6000n) // another refund with the same amount
+    expect(await find()).toEqual([])
+  })
+
+  it('finds only the refund when it was booked twice beside a share', async () => {
+    const order = await paidOrder(db)
+    await order.earlierVersion.refunds()
+    for (const by of ['shop', 'webhook'] as const) await order.earlierVersion.books(by)
+    await add(`refund:seller-a:${order.refundId()}`, -5400n)
+    const [row, ...others] = await find()
+    expect(others).toEqual([])
+    expect(Number(row!.too_much)).toBe(6000)
+    expect([...row!.keys].sort()).toEqual([order.oldKeys.shop(), order.oldKeys.webhook()].sort())
+    await correct(row!)
+    expect(await find()).toEqual([])
+  })
+
+  it('keeps two rows of one refund apart, so that both can be corrected', async () => {
+    const order = await paidOrder(db)
+    await order.earlierVersion.refunds()
+    for (const by of ['shop', 'webhook'] as const) await order.earlierVersion.books(by)
+    for (const share of ['seller-a', 'seller-a-again']) await add(`refund:${share}:${order.refundId()}`, -5400n)
+    const rows = await find()
+    expect(rows.map(({ amount, too_much }) => [Number(amount), Number(too_much)]).sort()).toEqual([[5400, 5400], [6000, 6000]])
+
+    await correct(rows.find(({ amount }) => Number(amount) === 6000)!)
+    const left = await find()
+    expect(left.map(({ amount }) => Number(amount))).toEqual([5400])
+    expect((await correct(left[0]!)).inserted).toBe(true)
+    expect(await find()).toEqual([])
+    expect(await order.balance()).toBe(10000n - 6000n - 5400n)
+  })
+
+  it('also shows a share as high as the refund, and its key tells what it is', async () => {
+    const order = await paidOrder(db)
+    await order.callers.shop()
+    await add(`refund:seller-a:${order.refundId()}`, -6000n)
+    const [row, ...others] = await find()
+    expect(others).toEqual([])
+    expect([...row!.keys].sort()).toEqual([order.oldKeys.webhook(), `refund:seller-a:${order.refundId()}`].sort())
   })
 })

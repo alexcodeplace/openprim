@@ -898,10 +898,11 @@ describe('refundCharge and confirmRefund', () => {
 
   describe('a refund that may be in the ledger under another key', () => {
     const id = 're_3Nispe2eZvKYlo2C00000001'
-    const refund = { chargeKey: 'own-key', amount: 500, currency: 'USD', providerRef: id, providerChargeId: 'pi_1', requestKey: 'refund:request-1' }
+    const requestKey = 'refund:1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed'
+    const refund = { chargeKey: 'own-key', amount: 500, currency: 'USD', providerRef: id, providerChargeId: 'pi_1', requestKey }
     const entries = async (db: TransactionalDatabase<TestSchema>) => (await db.select({ key: ledgerEntries.idempotencyKey }).from(ledgerEntries)).map(({ key }) => key)
 
-    it.each([`refund:own-key:${id}`, `refund:pi_1:${id}`, 'refund:request-1'])('is found under %s', async (key) => {
+    it.each([`refund:own-key:${id}`, `refund:pi_1:${id}`, requestKey])('is found under %s', async (key) => {
       const db = await createTestDb()
       const ledger = asLedgerSeam()
       await ledger.appendEntry(db, { key, delta: -500n, currency: 'USD', reason: 'refund' })
@@ -909,14 +910,48 @@ describe('refundCharge and confirmRefund', () => {
       expect(await entries(db)).toEqual([key])
     })
 
-    it('is found under a key that nobody passes', async () => {
+    it.each([
+      ['a saved result', `refund:charge-1:${id}`, `refund:pi_1:${id}`, 'pi_1'],
+      ['a request', `refund:charge-1:${id}`, requestKey, 'pi_1'],
+      ['some fields of an event', `refund:pi_1:${id}`, `refund:charge-1:${id}`, 'charge-1'],
+    ])('is found by %s under a key that it does not know', async (_name, saved, refundKey, chargeKey) => {
       const db = await createTestDb()
       const ledger = asLedgerSeam()
-      await ledger.appendEntry(db, { key: `refund:charge-1:${id}`, delta: -500n, currency: 'USD', reason: 'refund' })
-      const { chargeKey, amount, currency } = refund
-      await confirmRefund(`refund:pi_1:${id}`, { chargeKey, amount, currency }, { ledger, db })
-      await confirmRefund('my-refund', { chargeKey, amount, currency, providerRef: id }, { ledger, db })
-      expect(await entries(db)).toEqual([`refund:charge-1:${id}`])
+      const { amount, currency } = refund
+      await ledger.appendEntry(db, { key: saved, delta: -500n, currency: 'USD', reason: 'refund' })
+      await confirmRefund(refundKey, { chargeKey, amount, currency, providerRef: id }, { ledger, db })
+      expect(await entries(db)).toEqual([saved])
+    })
+
+    it.each(['seller', 'charge'])('is not taken for the equal share of another seller, booked with the %s as charge key', async (which) => {
+      const db = await createTestDb()
+      const ledger = asLedgerSeam()
+      const { currency } = refund
+      const sellers = ['seller-a', 'seller-b']
+      await confirmRefund(`refund:charge-1:${id}`, { ...refund, chargeKey: 'charge-1', requestKey }, { ledger, db })
+      for (const seller of sellers) {
+        await confirmRefund(`refund:${seller}:${id}`, { chargeKey: which === 'seller' ? seller : 'charge-1', amount: 250, currency, providerRef: id }, { ledger, db })
+      }
+      expect((await entries(db)).sort()).toEqual(['charge-1', ...sellers].map((key) => `refund:${key}:${id}`).sort())
+    })
+
+    it.each(['refund:pi_2:re_3Nispe2eZvKYlo2C00000002', 'refund:seller-a', 'charge:own-key', 'refund:request-1'])('is booked although its metadata at Stripe names %s, which is taken', async (taken) => {
+      const db = await createTestDb()
+      const ledger = asLedgerSeam()
+      await ledger.appendEntry(db, { key: taken, delta: -500n, currency: 'USD', reason: 'refund' })
+      await confirmRefund(`refund:charge-1:${id}`, { ...refund, requestKey: taken }, { ledger, db })
+      expect((await entries(db)).sort()).toEqual([taken, `refund:charge-1:${id}`].sort())
+    })
+
+    it('is booked when another refund at Stripe was booked for the same request', async () => {
+      const db = await createTestDb()
+      const ledger = asLedgerSeam()
+      const first = 're_3Nispe2eZvKYlo2C00000002'
+      await confirmRefund(requestKey, { chargeKey: 'own-key', amount: 500, currency: 'USD', providerRef: first, providerChargeId: 'pi_1' }, { ledger, db })
+      await confirmRefund(`refund:charge-1:${first}`, { ...refund, providerRef: first }, { ledger, db })
+      expect(await entries(db)).toEqual([requestKey])
+      await confirmRefund(`refund:charge-1:${id}`, refund, { ledger, db })
+      expect((await entries(db)).sort()).toEqual([requestKey, `refund:charge-1:${id}`].sort())
     })
 
     it('is not mixed up with another one that an app or a provider gives the same name', async () => {

@@ -296,6 +296,10 @@ export type RefundConfirmInput = {
 
 /** Stripe's ID for a refund. No other refund has it, so it tells that two keys mean the same one. */
 const STRIPE_REFUND_ID = /^(?:re|pyr)_[A-Za-z0-9]{14,}$/
+/** The key `@openprim/commerce-orders` gives a refund. Anybody can write another one into the metadata at Stripe. */
+const REQUEST_KEY = /^refund:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
+/** What Stripe calls a payment. `executeRefund` passes it as the charge key. */
+const STRIPE_PAYMENT_ID = /^(?:pi|ch|cs)_/
 
 /**
  * Where else a Stripe refund may be in the ledger. Earlier versions booked it under the payment's ID after `executeRefund` and
@@ -307,13 +311,19 @@ function otherBookings(refundKey: string, refund: RefundConfirmInput): AppendEnt
   if (id === undefined || !STRIPE_REFUND_ID.test(id)) return undefined
 
   const { chargeKey, providerChargeId, requestKey } = refund
+  const keyOfCharge = idempotencyKey(['refund', chargeKey, id])
   const keys = [
-    idempotencyKey(['refund', chargeKey, id]),
+    keyOfCharge,
     ...(providerChargeId === undefined ? [] : [idempotencyKey(['refund', providerChargeId, id])]),
-    ...(requestKey === undefined ? [] : [requestKey]),
+    ...(requestKey !== undefined && REQUEST_KEY.test(requestKey) ? [requestKey] : []),
   ].filter((key) => key !== refundKey)
   // Without the payment's ID one of the keys is unknown: the caller passed some of the fields, or a result from an earlier version.
-  if (providerChargeId === undefined) return { id, keys, search: { start: 'refund:', end: `:${id}` } }
+  // An app may book the shares of sellers under the same refund, so this only looks where the refund itself can be.
+  const isOwnKey = refundKey === keyOfCharge
+  if (providerChargeId === undefined && (isOwnKey || REQUEST_KEY.test(refundKey))) {
+    const start = isOwnKey && !STRIPE_PAYMENT_ID.test(chargeKey) ? 'refund:pi_' : 'refund:'
+    return { id, keys, search: { start, end: `:${id}` } }
+  }
   return keys.length > 0 ? { id, keys } : undefined
 }
 

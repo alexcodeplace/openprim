@@ -5,7 +5,7 @@ export { appendEntry } from './append.js'
 export { getBalance } from './balance.js'
 export { debit } from './debit.js'
 export { debitWithRead } from './debit-with-read.js'
-export { InsufficientBalanceError, isInsufficientBalanceError } from './errors.js'
+export { InsufficientBalanceError, isInsufficientBalanceError, isLedgerIsolationError, LedgerIsolationError } from './errors.js'
 export { ledgerEntries, walletBalances, ledgerSchema } from './schema.js'
 export type {
   AppendEntryInput,

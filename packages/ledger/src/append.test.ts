@@ -1,6 +1,7 @@
 import { eq } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
 import { appendEntry } from './append.js'
+import { isLedgerIsolationError } from './errors.js'
 import { ledgerEntries } from './schema.js'
 import {
   countLedgerRows,
@@ -113,6 +114,41 @@ describe('appendEntry', () => {
 
       const { inserted } = await appendEntry(db, { ...refund, sameAs: { id: 're_1', keys: ['refund:pi_1:re_1'], search } })
       expect(inserted).toBe(true)
+    })
+
+    it.each(['repeatable read', 'serializable'] as const)('saves only the new entry in a transaction at %s', async (isolationLevel) => {
+      const db = await createTestDb()
+      const other = { ...refund, key: 'refund:pi_2:re_2' }
+      await db.transaction(async (tx) => {
+        const keys = ['refund:pi_1:re_1', 'refund:request']
+        expect((await appendEntry(tx, { ...refund, sameAs: { id: 're_1', keys } })).inserted).toBe(true)
+        expect((await appendEntry(tx, { ...refund, key: keys[0]!, sameAs: { id: 're_1', keys: [refund.key] } })).inserted).toBe(false)
+        await appendEntry(tx, other)
+      }, { isolationLevel })
+      expect(await countLedgerRows(db)).toBe(2)
+      expect(await ledgerRowForKey(db, refund.key)).toEqual({ delta: -60n })
+    })
+
+    it.each(['repeatable read', 'serializable'] as const)('refuses at %s when a key is missing and it finds nothing', async (isolationLevel) => {
+      const db = await createTestDb()
+      const book = () => db.transaction((tx) => appendEntry(tx, { ...refund, sameAs: { id: 're_1', keys: [], search } }), { isolationLevel })
+      const error: unknown = await book().catch((reason: unknown) => reason)
+      expect(isLedgerIsolationError(error)).toBe(true)
+      expect(await countLedgerRows(db)).toBe(0)
+
+      await appendEntry(db, { ...refund, key: 'refund:pi_1:re_1' })
+      expect(await book()).toEqual({ inserted: false, id: null })
+    })
+
+    it('saves which entry it is, and takes no other one for it', async () => {
+      const db = await createTestDb()
+      const request = 'refund:request'
+      await appendEntry(db, { ...refund, key: request, ref: { order: 1 }, sameAs: { id: 're_1', keys: ['refund:pi_1:re_1'] } })
+      expect(await db.select({ ref: ledgerEntries.ref }).from(ledgerEntries)).toEqual([{ ref: { order: 1, sameAs: 're_1' } }])
+
+      expect((await appendEntry(db, { ...refund, sameAs: { id: 're_1', keys: [request] } })).inserted).toBe(false)
+      expect((await appendEntry(db, { ...refund, key: 'refund:charge:re_2', sameAs: { id: 're_2', keys: [request] } })).inserted).toBe(true)
+      expect(await countLedgerRows(db)).toBe(2)
     })
 
     it('undoes the entry with the transaction it is part of', async () => {
