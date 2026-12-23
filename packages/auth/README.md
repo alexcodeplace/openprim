@@ -21,6 +21,9 @@ also take a client of `@openprim/db`, because they need its transactions:
 | `@openprim/auth/engine-better-auth` | `npm install drizzle-orm @openprim/db better-auth` |
 | `@openprim/auth/oidc-provider-better-auth` | `npm install drizzle-orm @openprim/db better-auth@1.7.4 @better-auth/oauth-provider@1.7.4 @better-auth/core@1.7.4` |
 
+`pushSchema(db)` from each of these entries creates its tables, once. With Drizzle Kit, export the tables from your schema file
+instead. The exception is `/email-ownership`: run the SQL from `emailOwnershipCreationSql()`, on Postgres or D1.
+
 ## Custom engine database
 
 `rotateRefreshToken` requires an interactive PostgreSQL transaction. Pass a transactional

@@ -2,6 +2,7 @@ import { PGlite } from '@electric-sql/pglite'
 import { and, asc, eq } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/pglite'
 import type { TransactionalDatabase } from '@openprim/db'
+import { pushSchema } from './migrate.js'
 import { entitlementTierGrants, entitlements, entitlementsSchema } from './schema.js'
 
 type TestClockDb = { __entitlementsNow?: () => Date }
@@ -12,23 +13,7 @@ export async function createTestDb(): Promise<TestDb> {
   const client = new PGlite()
   const db = drizzle(client, { schema: entitlementsSchema }) as unknown as TestDb
 
-  await client.exec(`
-    CREATE TABLE entitlements (
-      account text NOT NULL,
-      capability text NOT NULL,
-      tier text NOT NULL,
-      granted_at timestamptz NOT NULL,
-      expires_at timestamptz,
-      PRIMARY KEY (account, capability)
-    );
-    CREATE TABLE entitlement_tier_grants (
-      capability text NOT NULL,
-      tier text NOT NULL,
-      quota_key text NOT NULL DEFAULT '',
-      quota_value integer,
-      PRIMARY KEY (capability, tier, quota_key)
-    );
-  `)
+  await pushSchema(db)
 
   return db
 }

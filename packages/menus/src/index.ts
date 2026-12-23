@@ -19,6 +19,7 @@ export {
 } from './errors.js'
 
 export { MAX_ITEMS_PER_MENU, MAX_MENU_DEPTH } from './limits.js'
+export { pushSchema } from './migrate.js'
 
 export type { MenuItemNode, MenuItemRow, MenuRow, MenuTarget } from './model.js'
 export type { MenuTree } from './read.js'

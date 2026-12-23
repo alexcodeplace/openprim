@@ -586,6 +586,7 @@ export {
 }
 export type { PepperBinding } from './password.js'
 export { shouldUpgradeHash } from './password.js'
+export { pushSchema } from './migrate.js'
 export type { AccessClaims } from './session.js'
 export { RefreshTransactionIsolationError } from './refresh.js'
 

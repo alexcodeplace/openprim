@@ -1,20 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import { sql } from 'drizzle-orm'
 import { createPgliteClient } from '@openprim/db/postgres/pglite'
-import { createEntitlements } from './index.js'
+import { createEntitlements, pushSchema } from './index.js'
 import { entitlementsSchema, entitlementTierGrants } from './schema.js'
 
 async function fixture() {
   const db = createPgliteClient({ schema: entitlementsSchema })
-  await db.$client.exec(`
-    CREATE TABLE entitlements (account text NOT NULL, capability text NOT NULL,
-      tier text NOT NULL, granted_at timestamptz NOT NULL, expires_at timestamptz,
-      PRIMARY KEY(account, capability));
-    CREATE TABLE entitlement_tier_grants (capability text NOT NULL, tier text NOT NULL,
-      quota_key text NOT NULL DEFAULT '', quota_value integer,
-      PRIMARY KEY(capability,tier,quota_key));
-    CREATE TABLE host_source (account text PRIMARY KEY, active boolean NOT NULL);
-  `)
+  await pushSchema(db)
+  await db.execute(sql`CREATE TABLE host_source (account text PRIMARY KEY, active boolean NOT NULL)`)
   await db.insert(entitlementTierGrants).values({
     capability: 'plugin:example', tier: 'free', quotaKey: 'example:projects', quotaValue: 1,
   })
