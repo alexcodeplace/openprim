@@ -1,4 +1,3 @@
-import type { CreateEmailOptions } from 'resend'
 import { isOutboundFetchError, outboundFetch, readBoundedText, remainingMs } from '@openprim/util/outbound-fetch'
 import {
   MailProviderError,
@@ -21,7 +20,7 @@ function toList(value: string | string[]): string[] {
   return Array.isArray(value) ? value : [value]
 }
 
-function toResendPayload(msg: MailMessage): CreateEmailOptions {
+function toResendPayload(msg: MailMessage) {
   const base = {
     from: msg.from,
     to: toList(msg.to),
@@ -29,7 +28,7 @@ function toResendPayload(msg: MailMessage): CreateEmailOptions {
     bcc: msg.bcc ? toList(msg.bcc) : undefined,
     subject: msg.subject,
     headers: msg.headers,
-    replyTo: msg.replyTo,
+    reply_to: msg.replyTo,
     tags: msg.tags
       ? Object.entries(msg.tags).map(([name, value]) => ({ name, value }))
       : undefined,
@@ -38,7 +37,7 @@ function toResendPayload(msg: MailMessage): CreateEmailOptions {
   if (msg.html) {
     return { ...base, html: msg.html, text: msg.text }
   }
-  return { ...base, text: msg.text! }
+  return { ...base, text: msg.text }
 }
 
 const MAX_RESPONSE_BYTES = 65536
@@ -73,8 +72,7 @@ export function makeResendAdapter<M extends MailMessage = PlainMailMessage>(conf
       const files = attachments?.(msg), budgetMs = files ? FILES_BUDGET_MS : SEND_BUDGET_MS
       let body: string, originalKey: unknown
       try {
-        const { replyTo, ...payload } = toResendPayload(msg)
-        body = JSON.stringify({ ...payload, reply_to: replyTo, ...files })
+        body = JSON.stringify({ ...toResendPayload(msg), ...files })
         originalKey = msg.idempotencyKey
       } catch { throw new MailValidationError('Invalid mail message', 'message') }
       if (originalKey !== undefined && (typeof originalKey !== 'string' || !/^[\x21-\x7e]{1,256}$/.test(originalKey))) {
