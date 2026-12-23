@@ -69,11 +69,6 @@
   "peerDependencies": {
     "drizzle-orm": "catalog:"
   },
-  "peerDependenciesMeta": {
-    "drizzle-orm": {
-      "optional": true
-    }
-  },
   "devDependencies": {
     "@openprim/db": "workspace:*",
     "@electric-sql/pglite": "catalog:",
