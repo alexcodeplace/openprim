@@ -17,7 +17,7 @@ function metadataFromTags(tags: Record<string, string> | undefined): Record<stri
   return entries.length > 0 ? Object.fromEntries(entries) : undefined
 }
 
-export function toPostmarkMessage(msg: MailMessage) {
+export function toPostmarkMessage(msg: MailMessage, messageStream?: string) {
   const metadata = metadataFromTags(msg.tags)
   return {
     From: quoted(msg.from),
@@ -32,5 +32,6 @@ export function toPostmarkMessage(msg: MailMessage) {
       ? pairs(msg.headers).map(([Name, Value]) => ({ Name, Value }))
       : undefined,
     ...(metadata && { Metadata: metadata }),
+    ...(messageStream !== undefined && { MessageStream: messageStream }),
   }
 }
