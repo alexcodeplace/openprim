@@ -255,7 +255,8 @@ export const stripe: StripeFactory = (creds: unknown): StripeProvider => {
     resolvePaymentIntentId,
     refundRouting: routing,
   } = creds as StripeCreds
-  const refundRouting = routing ?? 'legacy-connect'
+  // Only a setting that is left out has a default. Null is a mistake, and is refused below.
+  const refundRouting = routing === undefined ? 'legacy-connect' : routing
 
   if ((refundRouting !== 'legacy-connect' && refundRouting !== 'platform')
     || (refundRouting === 'platform' && authorizeConnectSplit !== undefined)) {

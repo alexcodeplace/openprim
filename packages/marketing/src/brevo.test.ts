@@ -6,6 +6,7 @@ import {
 import { MarketingProviderError } from './index.js'
 import { createAutomation } from './automation.js'
 import { createBrevoDoubleOptInContact, makeBrevoAdapter } from './brevo.js'
+import { campaignListName } from './brevo-lists.js'
 
 const legal: CampaignLegalContext = {
   region: 'EU',
@@ -151,6 +152,16 @@ describe('makeBrevoAdapter', () => {
     })
 
     await expect(adapter.createList('Weekly')).rejects.toBeInstanceOf(MarketingProviderError)
+  })
+
+  it('makes no list with a name that is kept for the lists of campaigns, whatever its mark is', async () => {
+    const fetchImpl = vi.fn(async () => new Response(JSON.stringify({ id: 12 }), { status: 201 }))
+    const adapter = makeBrevoAdapter({ apiKey: 'key', fetchImpl, senderEmail: 'news@example.com', complianceStore: createMemoryComplianceStore() })
+    for (const name of [await campaignListName('7', 12, [1]), ' campaign 7,  People with consent from lists 1, 2 (0000000000000000)']) {
+      await expect(adapter.createList(name)).rejects.toMatchObject({ name: 'MarketingProviderError', retryable: false })
+    }
+    expect(fetchImpl).not.toHaveBeenCalled()
+    expect(await adapter.createList('People with consent')).toEqual({ id: '12', name: 'People with consent' })
   })
 
   it('keeps the words of Brevo and of the network in the cause, and out of the message', async () => {

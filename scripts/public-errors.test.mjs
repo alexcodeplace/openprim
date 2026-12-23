@@ -9,6 +9,8 @@ const INSIDE = [
   ['affiliate', ['InvalidSourceIdError', 'UnsupportedAccrualEntryTypeError', 'SecurityConfigurationError']],
   ['auth', ['InvalidApiKeyOwnerError', 'InvalidEngineConfigError', 'RefreshTransactionIsolationError']],
   ['billing', ['InvalidAmountError', 'InvalidRequestError', 'InvalidKeyComponentError', 'LedgerOutdatedError']],
+  // Only inside the package: it undoes a transaction, and is caught there.
+  ['commerce-checkout', ['CartTaken']],
   ['commerce-reviews', ['ReviewsConfigError']],
   ['db', ['NeonServerlessConfigurationError', 'NodePgConfigurationError', 'SetBasedError']],
   ['entitlements', ['EntitlementTierError', 'EntitlementFeatureError', 'EntitlementExpiryError']],
@@ -57,6 +59,8 @@ const INSIDE = [
   ['jobs', ['TerminalJobError', 'JobLeaseError', 'JobWakeError']],
   ['marketing', ['CampaignStoppedError']],
   ['util', ['IdempotencyContentionError']],
+  // Its own package catches it.
+  ['commerce-checkout', ['CartTaken']],
   // OAuth has its own shape for errors, so the route has to write them.
   ['auth', ['InvalidOAuthClientNameError', 'InvalidOAuthRedirectUrisError', 'InvalidOAuthScopesError', 'OAuthClientNotFoundError', 'OAuthRedirectUriMismatchError', 'InvalidOAuthScopeError', 'UnsupportedCodeChallengeMethodError', 'InvalidOAuthCodeChallengeError', 'OAuthCodeNotFoundError', 'OAuthCodeAlreadyUsedError', 'OAuthCodeExpiredError', 'OAuthCodePrincipalMissingError', 'OAuthCodeClientMismatchError', 'InvalidOAuthCodeVerifierError', 'MissingOAuthClientSecretError', 'InvalidOAuthClientSecretError']],
   // Whoever is held back would learn why.

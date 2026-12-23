@@ -390,10 +390,18 @@ describe('when it is unclear if the buyer paid', () => {
     retrievePaymentIntent.mockResolvedValueOnce(OPEN).mockReturnValue(new Promise(() => {}))
     await pay(client, DROPPED)
     expect(phase()).toBe('confirming')
-    await wait(31_000)
+    // One step at a time: React shows nothing new until a `wait` is over.
+    await wait(15_000)
+    expect(phase()).toBe('settling') // The server is asked,
+    await wait(50)
+    expect(phase()).toBe('confirming') // then Stripe again,
+    await wait(15_000)
+    expect(phase()).toBe('failed') // and then the buyer can pay the same order again.
+    await press('Start over')
     expect(phase()).toBe('failed')
     expect(payButton()?.disabled).toBe(false)
-    await startOverWithAnotherCart(client)
+    await press('Pay')
+    expect(confirmPayment).toHaveBeenCalledTimes(2)
     expect(client.orders.size).toBe(1)
   })
 

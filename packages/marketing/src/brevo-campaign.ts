@@ -87,8 +87,10 @@ async function addToList(creds: BrevoApiCreds, listId: number, people: Contact[]
   return failed
 }
 
-/** The states in which a campaign doesn't go out by itself: https://developers.brevo.com/reference/get-email-campaigns */
-const AT_REST = new Set<unknown>(['draft', 'suspended', 'archive', 'cancelled'])
+/** The states of a campaign: https://developers.brevo.com/reference/get-email-campaigns. In these ones it has gone out, or may have. */
+const OUT = new Set<unknown>(['sent', 'in_process', 'archive'])
+/** And in these ones it doesn't go out by itself. */
+const AT_REST = new Set<unknown>(['draft', 'suspended', 'cancelled'])
 
 /**
  * Checks everybody on the lists of a campaign, limits the campaign to the people who may get it, and starts it.
@@ -112,7 +114,7 @@ export async function startCheckedCampaign(
 
   const path = `/emailCampaigns/${encodeURIComponent(campaignId)}`
   const { status, splitRule, recipients } = await readCampaign(creds, path)
-  if (status === 'sent' || status === 'in_process') throw new MarketingProviderError('brevo has sent this campaign already', 'brevo')
+  if (OUT.has(status)) throw new MarketingProviderError(`brevo has ${status === 'archive' ? 'archived' : 'sent'} this campaign already`, 'brevo')
   if (recipients.segments.length > 0) throw new MarketingProviderError('brevo campaign goes to a segment, and nobody can check its people', 'brevo')
 
   const { from, folderId } = await readOriginalLists(creds, recipients.lists)
@@ -145,8 +147,9 @@ export async function startCheckedCampaign(
   })
   for (const refusal of checked.refused) refused.push(refusal) // one by one, since there can be more than a call takes
   if (checked.sent.length === 0) {
-    // One that is scheduled would still go out, to the people of the check before this one.
-    if (!AT_REST.has(status)) await askBrevo(creds, 'PUT', `${path}/status`, { status: 'suspended' })
+    // One that is scheduled would still go out, to the people of another check. That can have happened since this one began.
+    const { status: now } = await readCampaign(creds, path)
+    if (!AT_REST.has(now) && !OUT.has(now)) await askBrevo(creds, 'PUT', `${path}/status`, { status: 'suspended' })
     return { sent: [], refused, unconfirmed: [] }
   }
 

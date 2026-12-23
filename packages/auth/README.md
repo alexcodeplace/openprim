@@ -200,12 +200,24 @@ const userId = await links.use(db, { purpose: 'reset', secret }) // null: used b
 if (userId) await engine.setPassword(userId, password)
 ```
 
-- **Answer the same whether the address exists or not,** or anybody can find out who has an account.
+- **Answer the same whether the address exists or not,** or anybody can find out who has an account. Look the user up, make
+  the link and send the email after the answer, for example with `ctx.waitUntil`, because the time it takes tells the same. Limit how
+  often a link can be asked for, per address and per visitor.
 - A user has one link per purpose. A new one ends the one before.
-- Pass a transaction instead of `db`, and the link counts as used only when your own change is saved.
+- A link knows the user and not the address it was sent to. To confirm an address, use the purpose `confirm:${email}` for `issue` and
+  `use`, and put the address in the link too. Then mark it as confirmed only if the user still has this address.
+- Pass a transaction instead of `db`, and the link counts as used only when your own change is saved. Make the engine for that transaction
+  too, as below. An engine on `db` uses another connection, and the two can wait for each other forever.
 - The table keeps a hash and not the secret. `links.end(db, userId)` ends every link of a user. Call it in `endTokens`, so that a new
   password also ends a link that is still open.
-- It runs on Postgres and on D1.
+- It runs on Postgres and on D1. D1 has no transactions, so check the new password before you call `use`.
+
+```ts
+await db.transaction(async (tx) => {
+  const userId = await links.use(tx, { purpose: 'reset', secret })
+  if (userId) await createCustomEngine({ ...config, db: tx }).setPassword(userId, password)
+})
+```
 
 ## Codes by email
 
@@ -216,7 +228,10 @@ import { createOtpEmail } from '@openprim/auth/otp-email'
 import { dbOtpStore, pushSchema } from '@openprim/auth/otp-email/db'
 
 await pushSchema(db) // creates the table, once
-const otp = createOtpEmail({ mail, store: dbOtpStore(db), from: 'login@example.com' })
+const otp = createOtpEmail({
+  mail, store: dbOtpStore(db), from: 'login@example.com',
+  rateLimit: (email) => limiter.take(`code:${email}`), // true when this address may have another code
+})
 ```
 
 A store of your own needs four operations. `chargeAttempt` and `consume`
@@ -232,8 +247,8 @@ DELETE FROM otp_codes WHERE key = $1 AND code_hash = $2;
 This keeps the attempt limit exact when guesses arrive at the same moment, and lets a code work once. A new code comes
 with a full set of attempts, so supply `rateLimit` to bound how many codes an address can request.
 
-Send a code to every address that asks, also to one without an account. A code that is too old or was tried too often has an answer
-of its own, so sending codes only to your users would tell strangers who has an account.
+`verify` returns false for a wrong code, and throws for one that is too old or was tried too often. If only people with an account get
+codes, show visitors the same text for all three, or it tells who has one.
 
 ## Custom password hashing
 

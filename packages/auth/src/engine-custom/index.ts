@@ -47,7 +47,7 @@ export type PasswordHasher = {
 }
 
 export type CustomEngineConfig<S extends Record<string, unknown> = typeof customAuthSchema> = {
-  /** A Postgres client with transactions, a transaction of one, or a D1 client. */
+  /** A Postgres client with transactions, a transaction of one at read committed, or a D1 client. */
   db: TransactionalDatabase<S> | PostgresTransaction<S> | D1Client<S>
   schema?: S
   jwtSecrets: string[]
@@ -480,7 +480,8 @@ export function createCustomEngine<S extends Record<string, unknown> = typeof cu
         roles: JSON.stringify(roles),
         status: 'active',
         createdAt: new Date(),
-      }).onConflictDoNothing({ target: tables.authUsers.email }).returning({ id: tables.authUsers.id })
+        // Without a target, because an app may have its own unique index, such as one on lower(email). The ID is always new.
+      }).onConflictDoNothing().returning({ id: tables.authUsers.id })
       if (!created) throw new EmailTakenError()
       return { userId }
     },
