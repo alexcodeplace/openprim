@@ -111,6 +111,25 @@ describe('createBetterAuthEngine', () => {
     await expect(engine.signIn({ email: 'limit@example.com', password: 'Password1!' })).rejects.toThrow('limiter is away')
   })
 
+  it('asks the limiter once for each sign-in through the handler, too', async () => {
+    let allowed = true
+    const rateLimit = vi.fn(async () => ({ allowed }))
+    const runtime = createBetterAuthRuntime({ db: await createDb(), secret: 'better-auth-test-secret', baseURL: 'http://localhost', rateLimit })
+    await runtime.engine.createUser({ email: 'limit@example.com', password: 'Password1!' })
+    const signIn = async (body: unknown) => {
+      const response = await runtime.handler(new Request('http://localhost/api/auth/sign-in/email', {
+        method: 'POST', headers: { origin: 'http://localhost', 'content-type': 'application/json' }, body: JSON.stringify(body),
+      }))
+      return [response.status, response.headers.has('set-cookie')]
+    }
+    expect(await signIn({ email: 'Limit@Example.com', password: 'Password1!' })).toEqual([200, true])
+    expect(rateLimit.mock.calls).toEqual([['auth.login', 'limit@example.com']])
+    allowed = false
+    expect(await signIn({ email: 'limit@example.com', password: 'Password1!' })).toEqual([429, false])
+    expect(await signIn({ email: ['limit@example.com'], password: 'Password1!' })).toEqual([400, false])
+    expect(rateLimit).toHaveBeenCalledTimes(2)
+  })
+
   it('has no session when it ends while Better Auth extends it', async () => {
     const { db, engine } = await setupBetterAuth()
     await engine.createUser({ email: 'ends@example.com', password: 'Password1!' })

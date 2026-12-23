@@ -4,7 +4,7 @@ import { betterAuth, type BetterAuthOptions } from 'better-auth'
 import { parseSetCookieHeader } from 'better-auth/cookies'
 import { makeSignature } from 'better-auth/crypto'
 import { drizzleAdapter } from 'better-auth/adapters/drizzle'
-import { createAuthMiddleware, isAPIError } from 'better-auth/api'
+import { APIError, createAuthMiddleware, isAPIError } from 'better-auth/api'
 import { jwt } from 'better-auth/plugins'
 import type { PostgresTransaction, TransactionalDatabase } from '@openprim/db'
 import { EngineMismatchError, RateLimitedError, type AuthEngine, type Principal, type RateLimitHook, type SignInResult } from './index.js'
@@ -108,8 +108,8 @@ export type BetterAuthEngineConfig<S extends typeof betterAuthSchema = typeof be
   sendVerificationEmail?: (input: BetterAuthVerificationEmailInput) => Promise<void>
   verificationCallbackURL?: string
   /**
-   * Asked before every `engine.signIn`, with `auth.login` and the email in lower case. Without it that function takes any
-   * number of attempts: Better Auth's own limiter counts only the requests to `handler`.
+   * Asked before every sign-in with a password, through `engine.signIn` or `handler`, with `auth.login` and the email in lower
+   * case. Better Auth's own limiter counts only the requests to `handler`.
    */
   rateLimit?: RateLimitHook
   /**
@@ -235,8 +235,13 @@ export function createBetterAuthRuntimeWithContributions<S extends typeof better
         }
       : {}),
     hooks: {
-      // Whoever changes a password expects everybody else to be signed out. Better Auth leaves that to the client.
       before: createAuthMiddleware(async (ctx) => {
+        // Better Auth runs this for `signIn` and for requests to `handler`, before it looks at the password.
+        const email: unknown = ctx.path === '/sign-in/email' ? ctx.body?.email : undefined
+        if (config.rateLimit && typeof email === 'string' && !(await config.rateLimit('auth.login', email.toLowerCase())).allowed) {
+          throw new APIError('TOO_MANY_REQUESTS', { message: 'Too many requests. Please try again later.' })
+        }
+        // Whoever changes a password expects everybody else to be signed out. Better Auth leaves that to the client.
         if (ctx.path === '/change-password') return { context: { body: { ...ctx.body, revokeOtherSessions: true } } }
       }),
       after: createAuthMiddleware(async (ctx) => {
@@ -277,12 +282,12 @@ export function createBetterAuthRuntimeWithContributions<S extends typeof better
 
   const engine: AuthEngine = {
     async signIn({ email, password }): Promise<SignInResult> {
-      if (config.rateLimit && !(await config.rateLimit('auth.login', email.toLowerCase())).allowed) {
-        throw new RateLimitedError('rate limited', 'auth.login')
-      }
       const res = await auth.api.signInEmail({
         body: { email, password },
         returnHeaders: true,
+      }).catch((error: unknown) => {
+        if (isAPIError(error) && error.status === 'TOO_MANY_REQUESTS') throw new RateLimitedError('rate limited', 'auth.login')
+        throw error
       })
       const setCookie = res.headers.get('set-cookie')
       const cookieValue = readSessionCookieValue(setCookie, sessionCookieName)
