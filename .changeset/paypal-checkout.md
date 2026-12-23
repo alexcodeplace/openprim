@@ -1,6 +1,7 @@
 ---
-"@openprim/billing": patch
-"@openprim/commerce-checkout": patch
+"@openprim/commerce-checkout": minor
 ---
 
-Use PayPal with `@openprim/commerce-checkout`. The PayPal adapter accepts the charge keys that checkout makes, and the checkout README has the complete flow: approval, capture, delivery, refunds and orders that nobody pays. It also shows how to record a `/purchase` that's paid with PayPal: as `unknown` until the money is there. When you record it as `pending`, `recordPurchaseOutcome` tells you so. A charge key with more than the 108 characters that PayPal takes gets a clear error before the request.
+Take PayPal payments with the new `@openprim/commerce-checkout/paypal`. `paypalCheckout` starts the payment, takes the money when the buyer comes back, answers PayPal's webhook, finishes what stayed open and sends refunds. It has a table of its own, `paypal_orders`, which `pushPaypalSchema` makes, and it books payments and refunds in your ledger. The README shows the wiring.
+
+`@openprim/commerce-checkout/paypal/purchase` records a `/purchase` that's paid with PayPal: as `unknown` until the money is there. When you record it as `pending`, `recordPurchaseOutcome` tells you so.

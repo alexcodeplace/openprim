@@ -281,6 +281,34 @@ describe('billing/paypal', () => {
     expect(sent.custom_id).toMatch(/^[A-Za-z0-9_.,-]{1,127}$/)
   })
 
+  describe('a refund that PayPal answers with 422', () => {
+    const ask = { refundKey: 'refund:1', chargeKey: 'c', refundId: 'x', providerChargeId: 'CAPTURE-1', amount: 1200 }
+    function refusing(refunds: unknown[] | null, status = 422) {
+      return createProvider(vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input)
+        if (url.endsWith('/v1/oauth2/token')) return jsonResponse(200, { access_token: 'access-token' })
+        if (init?.method === 'POST') return jsonResponse(status, { name: 'REFUSED', details: [{ issue: 'REFUND_AMOUNT_EXCEEDED' }] })
+        if (url.endsWith('/v2/checkout/orders/ORDER-1')) return jsonResponse(200, { id: 'ORDER-1', purchase_units: [{ payments: { refunds } }] })
+        return jsonResponse(200, { id: 'CAPTURE-1', amount: { currency_code: 'USD', value: '12.00' }, ...(refunds ? { supplementary_data: { related_ids: { order_id: 'ORDER-1' } } } : {}) })
+      }) as unknown as typeof fetch)
+    }
+
+    it('is over, because PayPal sent nothing', async () => {
+      await expect(refusing([{ id: 'OTHER', status: 'COMPLETED', amount: { currency_code: 'USD', value: '1.00' } }]).refund(ask))
+        .rejects.toMatchObject({ code: 'REFUND_FAILED', context: { chargeKey: 'c', providerRef: 'CAPTURE-1', status: 'REFUND_AMOUNT_EXCEEDED' } })
+    })
+
+    it('is the refund that an earlier request made', async () => {
+      const made = { id: 'RFND-1', status: 'COMPLETED', custom_id: reference('refund:1'), amount: { currency_code: 'USD', value: '12.00' } }
+      await expect(refusing([made]).refund(ask)).resolves.toMatchObject({ kind: 'refunded', providerRef: 'RFND-1', amount: 1200, currency: 'USD' })
+    })
+
+    it('stays open when PayPal does not say what it made, and after any other status', async () => {
+      await expect(refusing(null).refund(ask)).rejects.toMatchObject({ name: 'PaypalApiError', status: 422 })
+      await expect(refusing([], 409).refund(ask)).rejects.toMatchObject({ name: 'PaypalApiError', status: 409 })
+    })
+  })
+
   describe('reconcileRefund', () => {
     const request = { providerChargeId: 'CAPTURE-1', amountMinor: 1200n, currency: 'ILS', refundKey: 'staff-refund:1' }
     const refund = (over: Record<string, unknown> = {}) =>

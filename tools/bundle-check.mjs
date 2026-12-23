@@ -1626,6 +1626,10 @@ if (checkoutCoreOut.includes('reconcileStuckCharges')) {
   console.error('TREE-SHAKE FAIL: commerce-checkout core bundle leaked reconcileStuckCharges')
   process.exit(1)
 }
+if (checkoutCoreOut.includes('paypal')) {
+  console.error('TREE-SHAKE FAIL: commerce-checkout core bundle contains the PayPal checkout')
+  process.exit(1)
+}
 console.log('WORKERS-SAFE PASS: commerce-checkout core externalizes siblings/billing/tax, no Node builtins')
 
 // @openprim/commerce-checkout/webhook — narrow settlement dispatch subpath

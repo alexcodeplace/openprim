@@ -1,0 +1,5 @@
+---
+"@openprim/commerce-orders": minor
+---
+
+`recordRefund` from `@openprim/commerce-orders/returns` saves a refund that your payment provider has made already, for example on its own site. It sends no money, and saves the same refund once.

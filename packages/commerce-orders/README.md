@@ -96,6 +96,17 @@ These are new columns. Run `pushSchema` or your Drizzle migration before you dep
 `markFulfilled(tx, orderId)` moves a `paid` order to `fulfilled` once everything was sent. An order with a refund keeps its status and
 the call returns false, so you do not lose sight of the refund.
 
+## Refunds made elsewhere
+
+When you send money back on your payment provider's own site, save it with its ID there. It counts for the limits below, and nothing
+is sent:
+
+```ts
+import { recordRefund } from '@openprim/commerce-orders/returns'
+
+await db.transaction((tx) => recordRefund(tx, { orderId, providerRef: 're_123', amount: 1500n }))
+```
+
 ## Refund limits
 
 `executeRefund` refuses with `REFUND_EXCEEDS_PAID` when a refund is more than the order has left, or more than the buyer can have
