@@ -19,6 +19,8 @@ type World = {
   agree: () => void
   /** The buyer pays a charge that waits for it. */
   approve: () => void
+  /** The buyer tries to pay a charge that waits for it, and the payment is refused. */
+  refuse: () => void
   /** The time that a `pending` charge needs is over. */
   finish: () => void
   mood: (mood: Mood) => void
@@ -72,11 +74,19 @@ function stripeWorld(method: Json = { type: 'card', card: { brand: 'visa', last4
     setupIntents: { create: intent('seti', 'requires_payment_method'), retrieve },
     paymentMethods: {
       retrieve: async (id: string) => structuredClone(methods.get(id) ?? refuse('StripeInvalidRequestError', 'resource_missing')),
-      detach: async (id: string) => Object.assign(methods.get(id)!, { customer: null }),
+      detach: async (id: string) => {
+        if (!methods.get(id)!.customer) refuse('StripeInvalidRequestError', 'payment_method_not_attached')
+        return Object.assign(methods.get(id)!, { customer: null })
+      },
     },
     paymentIntents: {
       create: intent('pi', 'requires_confirmation'),
       retrieve,
+      // Stripe clears the last error with every update.
+      update: async (id: string, { metadata }: { metadata: Json }) => {
+        const charge = intents.get(id)!
+        return structuredClone(Object.assign(charge, { metadata: { ...charge.metadata, ...metadata }, last_payment_error: undefined }))
+      },
       confirm: async (id: string, params: Json) => {
         const charge = intents.get(id)!
         last = params
@@ -101,6 +111,9 @@ function stripeWorld(method: Json = { type: 'card', card: { brand: 'visa', last4
       for (const each of intents.values()) if (each.id.startsWith('seti_')) Object.assign(each, { status: 'succeeded', payment_method: 'pm_1' })
     },
     approve: () => charges().forEach(pay), finish: () => charges().forEach(pay), mood: (next) => { mood = next }, loseAnswer: () => { lose = true },
+    refuse: () => charges().forEach((charge) => {
+      Object.assign(charge, { status: 'requires_payment_method', last_payment_error: { code: 'card_declined', decline_code: 'generic_decline' } })
+    }),
     forgetKeys: () => known.clear(), removeMethod: () => { methods.get('pm_1')!.customer = null }, taken, told: () => last,
   }
 }
@@ -111,6 +124,8 @@ type PaypalWorld = World & {
   forbidden: string[]
   setup: Json & { status: string }
   tokens: Map<string, Json>
+  /** What PayPal says about every payment it has. */
+  captureStatus: (status: string) => void
   loseExchange: () => void
 }
 
@@ -155,9 +170,9 @@ function paypalWorld(email = 'jane.doe@example.com'): PaypalWorld {
     if (order.status !== 'APPROVED') {
       if (!token) return refusal(422, 'ORDER_NOT_APPROVED')
       if (mood === 'forbids' || !tokens.has(token)) return refusal(403)
-      if (mood === 'declines') return refusal(422, 'INSTRUMENT_DECLINED', [{ rel: 'redirect', href: 'https://www.paypal.com/checkoutnow?token=ORDER1' }])
       if (mood === 'wants the buyer') return refusal(422, 'PAYER_ACTION_REQUIRED', [{ rel: 'payer-action', href: 'https://www.paypal.com/checkoutnow?token=ORDER1' }])
     }
+    if (mood === 'declines') return refusal(422, 'INSTRUMENT_DECLINED', [{ rel: 'redirect', href: 'https://www.paypal.com/checkoutnow?token=ORDER1' }])
     capture(order, mood === 'needs time' ? 'PENDING' : 'COMPLETED')
     return structuredClone(order)
   }
@@ -189,6 +204,8 @@ function paypalWorld(email = 'jane.doe@example.com'): PaypalWorld {
     saved: paypalSaved({ clientId: 'id', clientSecret: 'secret', webhookId: 'WH1', fetch: fetcher }) as SavedProvider,
     agree: () => { setup.status = 'APPROVED' }, approve: () => orders.forEach((order) => { order.status = 'APPROVED' }),
     finish: () => orders.forEach((order) => capture(order, 'COMPLETED')), mood: (next) => { mood = next }, loseAnswer: () => { lose = true },
+    refuse: () => { orders.forEach((order) => { order.status = 'APPROVED' }); mood = 'declines' },
+    captureStatus: (status) => orders.forEach((order) => order.purchase_units[0].payments?.captures.forEach((each) => { each.status = status })),
     forgetKeys: () => known.clear(), removeMethod: () => { tokens.delete('token-1') }, taken,
     told: () => calls.filter(({ path }) => path.endsWith('/capture')).at(-1)!.body, calls, forbidden, setup, tokens, loseExchange: () => { loseExchange = true },
   }
@@ -280,6 +297,19 @@ describe.each([['Stripe', stripeWorld], ['PayPal', paypalWorld]] as const)('a sa
     expect(taken).toEqual(['5000 eur'])
   })
 
+  it('still waits for the buyer after their payment was refused', async () => {
+    const { saved, ref, taken, mood, approve, refuse } = await withCharge(open())
+    mood('wants the buyer')
+    const waiting = await saved.charge(ref)
+    expect(waiting.kind).toBe('waiting')
+    refuse()
+    expect(await saved.charge(ref)).toEqual(waiting)
+    mood('pays')
+    approve()
+    expect(await saved.charge(ref)).toEqual(captured)
+    expect(taken).toEqual(['5000 eur'])
+  })
+
   it('waits for a payment that needs time', async () => {
     const { saved, ref, taken, mood, finish } = await withCharge(open())
     mood('needs time')
@@ -293,7 +323,8 @@ describe.each([['Stripe', stripeWorld], ['PayPal', paypalWorld]] as const)('a sa
   it('charges nobody else', async () => {
     const { saved, order, taken } = await withMethod(open())
     const others = stripe ? { customerRef: 'cus_other', methodRef: 'pm_other' } : { customerRef: 'customer_other', methodRef: 'other-token' }
-    for (const wrong of [{ methodRef: others.methodRef }, { customerRef: others.customerRef }, { methodRef: '../orders' }]) {
+    const nobody = { customerRef: undefined as unknown as string, methodRef: 'removed' }
+    for (const wrong of [{ methodRef: others.methodRef }, { customerRef: others.customerRef }, { methodRef: '../orders' }, nobody]) {
       await expect(saved.startCharge({ ...order, ...wrong })).rejects.toMatchObject({ code: 'METHOD_GONE', httpStatus: 410 })
     }
     await saved.removeMethod({ customerRef: order.customerRef, methodRef: others.methodRef })
@@ -303,7 +334,7 @@ describe.each([['Stripe', stripeWorld], ['PayPal', paypalWorld]] as const)('a sa
 
   it('is gone after it was removed, however often', async () => {
     const { saved, ref, method, order, taken } = await withCharge(open())
-    await saved.removeMethod(method)
+    await Promise.all([saved.removeMethod(method), saved.removeMethod(method)])
     await saved.removeMethod(method)
     await expect(saved.startCharge({ ...order, chargeKey: 'order-2' })).rejects.toMatchObject({ code: 'METHOD_GONE' })
     await expect(saved.charge(ref)).rejects.toMatchObject({ code: 'METHOD_GONE', context: { methodRef: method.methodRef } })
@@ -317,6 +348,7 @@ describe.each([['Stripe', stripeWorld], ['PayPal', paypalWorld]] as const)('a sa
       await expect(saved.charge({ ...ref, ...other })).rejects.toMatchObject({ code: 'SAVED_CONFLICT' })
     }
     await expect(saved.charge({ ...ref, chargeKey: 'order-2' })).rejects.toThrow('order-2')
+    await expect(saved.charge({ ...ref, methodRef: 'another' })).rejects.toMatchObject({ code: 'SAVED_CONFLICT', context: { asked: 'another', found: order.methodRef } })
     await expect(saved.startCharge({ ...order, amount: 0n })).rejects.toMatchObject({ code: 'INVALID_AMOUNT' })
     expect(taken).toEqual([])
   })
@@ -354,7 +386,7 @@ describe.each([['Stripe', stripeWorld], ['PayPal', paypalWorld]] as const)('a sa
     }
 
     it.each([false, true])('once, wherever the server stops (after a step: %s)', async (after) => {
-      const total = 7
+      const total = 9
       for (let stopAt = 1; stopAt <= total; stopAt += 1) {
         const { order, taken, forgetKeys, ...world } = await withMethod(open())
         const { run, entries, deps } = books(world)
@@ -363,7 +395,7 @@ describe.each([['Stripe', stripeWorld], ['PayPal', paypalWorld]] as const)('a sa
         forgetKeys()
         Object.assign(run, { stopAt: Infinity })
         const again = await settleSavedCharge(order, deps)
-        expect([stopAt, first === 'stopped' || stopAt > 6, ['captured', 'settled'].includes(again.kind)]).toEqual([stopAt, true, true])
+        expect([stopAt, first === 'stopped' || stopAt > 8, ['captured', 'settled'].includes(again.kind)]).toEqual([stopAt, true, true])
         expect(await settleSavedCharge(order, deps)).toEqual({ kind: 'settled' })
         expect([stopAt, taken, [...entries.values()].map(({ delta }) => delta)]).toEqual([stopAt, ['5000 eur'], [5000n]])
       }
@@ -406,13 +438,63 @@ describe('charged and booked with dbIntents', () => {
     const stopping: SavedProvider = { ...saved, charge: async () => { throw new Error('the server stopped') } }
 
     await expect(settleSavedCharge(order, { ...deps, saved: stopping })).rejects.toThrow('the server stopped')
-    await new Promise((resolve) => { setTimeout(resolve, 20) })
     await expect(settleSavedCharge(more, deps)).rejects.toMatchObject(conflict)
     expect(taken).toEqual([])
     expect(await settleSavedCharge(order, deps)).toMatchObject({ kind: 'captured', amount: 5000n })
     expect(await settleSavedCharge(order, deps)).toEqual({ kind: 'settled' })
     await expect(settleSavedCharge(more, deps)).rejects.toMatchObject(conflict)
     expect([taken, entries.size]).toEqual([['5000 eur'], 1])
+  })
+
+  const shop = async (chargeKey: string) => {
+    const world = await withMethod(paypalWorld())
+    const entries = new Set<string>()
+    const ledger = { appendEntry: async (_db: unknown, { key }: { key: string }) => { entries.add(key) } } as unknown as LedgerSeam
+    return { ...world, entries, order: { ...world.order, chargeKey }, deps: { saved: world.saved, ledger, db, intentStore: dbIntents(db) } }
+  }
+
+  it('takes nothing from another method than the one that was asked for', async () => {
+    const { saved, order, deps, taken } = await shop('other-method')
+    const stopping: SavedProvider = { ...saved, charge: async () => { throw new Error('the server stopped') } }
+    await expect(settleSavedCharge(order, { ...deps, saved: stopping })).rejects.toThrow('the server stopped')
+    await expect(settleSavedCharge({ ...order, methodRef: 'token-2' }, deps)).rejects.toMatchObject({ code: 'SAVED_CONFLICT', context: { asked: 'token-2', found: 'token-1' } })
+    expect(taken).toEqual([])
+  })
+
+  it('takes nothing for a charge that was closed, and books what the buyer paid anyway', async () => {
+    const { order, deps, taken, entries, mood, finish } = await shop('closed')
+    mood('declines')
+    expect(await settleSavedCharge(order, deps)).toEqual({ kind: 'declined', code: 'INSTRUMENT_DECLINED' })
+    await deps.intentStore.markIntentFailed('closed')
+    mood('pays')
+    expect(await settleSavedCharge(order, deps)).toEqual({ kind: 'declined', code: 'closed' })
+    expect([taken, entries.size]).toEqual([[], 0])
+    finish()
+    expect(await settleSavedCharge(order, deps)).toMatchObject({ kind: 'captured', amount: 5000n })
+    expect(await settleSavedCharge(order, deps)).toEqual({ kind: 'settled' })
+    expect(entries.size).toBe(1)
+  })
+
+  it('takes nothing for a charge that was closed before it started', async () => {
+    const { order, deps, calls } = await shop('closed-early')
+    await deps.intentStore.claimIntent('closed-early', { amount: 5000, currency: 'EUR' })
+    await deps.intentStore.markIntentFailed('closed-early')
+    expect(await settleSavedCharge(order, deps)).toEqual({ kind: 'declined', code: 'closed' })
+    expect(calls.filter(({ path }) => path.startsWith('/v2/checkout'))).toEqual([])
+  })
+
+  it('takes the money of the charge that the store has when two calls started one each', async () => {
+    const { saved, order, deps, taken, forgetKeys } = await shop('two')
+    const startCharge: SavedProvider['startCharge'] = async (asked) => {
+      const { providerRef } = await saved.startCharge(asked)
+      await deps.intentStore.recordProviderRef('two', providerRef)
+      forgetKeys()
+      return saved.startCharge(asked)
+    }
+    expect(await settleSavedCharge(order, { ...deps, saved: { ...saved, startCharge } })).toMatchObject({ kind: 'captured' })
+    const kinds = ['ORDER1', 'ORDER2'].map(async (providerRef) => (await saved.checkCharge({ ...request, chargeKey: 'two', providerRef })).kind)
+    expect(await Promise.all(kinds)).toEqual(['captured', 'started'])
+    expect(taken).toEqual(['5000 eur'])
   })
 })
 
@@ -425,6 +507,12 @@ describe('at Stripe', () => {
     ['Card', { type: 'card', card: { brand: 'unknown', last4: '4242424242424242' } }],
   ])('the label is %s', async (label, method) => {
     expect((await withMethod(stripeWorld(method))).method.label).toBe(label)
+  })
+
+  it('says nothing about other details while another call uses the key', async () => {
+    const busy = Object.assign(new Error('another request uses this key'), { type: 'StripeIdempotencyError', code: 'idempotency_key_in_use' })
+    const stripe = { setupIntents: { create: async () => { throw busy } } } as unknown as Stripe
+    await expect(stripeSaved('sk_test', { stripe }).startSave({ saveKey: 'save-1', customerRef: 'cus_1' })).rejects.toBe(busy)
   })
 
   it('charges the SEPA mandate that iDEAL leaves', async () => {
@@ -489,6 +577,14 @@ describe('at PayPal', () => {
       expect(await world.saved.checkSave(ref)).toMatchObject({ kind: 'saved', methodRef: 'token-1' })
       expect(world.tokens.size).toBe(2)
     }
+  })
+
+  it.each([['UNDER_REVIEW', 'pending'], ['DECLINED', 'declined'], ['DENIED', 'declined'], ['REFUNDED', 'captured']])('a payment that is %s is %s', async (status, kind) => {
+    const { saved, ref, mood, captureStatus } = await withCharge(paypalWorld())
+    mood('needs time')
+    await saved.charge(ref)
+    captureStatus(status)
+    expect((await saved.checkCharge(ref)).kind).toBe(kind)
   })
 
   it('failed to save when the buyer never came back', async () => {
