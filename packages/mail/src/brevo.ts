@@ -1,13 +1,17 @@
 import {
   MailProviderError,
+  type AttachmentSupport,
   type MailAdapter,
   type MailMessage,
   type MailResult,
+  type PlainMailMessage,
 } from './index.js'
 
-export type BrevoAdapterConfig = {
+export type BrevoAdapterConfig<M extends MailMessage = PlainMailMessage> = {
   apiKey: string
   fetchImpl?: typeof fetch
+  /** `brevoAttachments` from `@openprim/mail/attachments`. */
+  attachments?: AttachmentSupport<'brevo', M>
 }
 
 const BREVO_URL = 'https://api.brevo.com/v3/smtp/email'
@@ -25,12 +29,13 @@ function parseFrom(from: string): { email: string; name?: string } {
   return { email: from.trim() }
 }
 
-export function makeBrevoAdapter({
+export function makeBrevoAdapter<M extends MailMessage = PlainMailMessage>({
   apiKey,
   fetchImpl = fetch,
-}: BrevoAdapterConfig): MailAdapter {
+  attachments,
+}: BrevoAdapterConfig<M>): MailAdapter<M> {
   return {
-    async send(msg: MailMessage): Promise<MailResult> {
+    async send(msg: M): Promise<MailResult> {
       const body = {
         sender: parseFrom(msg.from),
         to: toRecipients(msg.to),
@@ -41,6 +46,7 @@ export function makeBrevoAdapter({
         htmlContent: msg.html,
         textContent: msg.text,
         headers: msg.headers,
+        ...attachments?.(msg),
       }
 
       let response: Response

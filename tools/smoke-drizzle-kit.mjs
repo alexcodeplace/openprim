@@ -34,8 +34,8 @@ const CASES = [
   },
   {
     name: 'commerce-inventory',
-    schema: "export { inventoryItem, stockReservation } from '@openprim/commerce-inventory'",
-    tables: ['inventory_item', 'stock_reservation'],
+    schema: "export { inventoryItem, stockReservation, stockReturn } from '@openprim/commerce-inventory'",
+    tables: ['inventory_item', 'stock_reservation', 'stock_return'],
     installer: 'pushSchema',
   },
   {
