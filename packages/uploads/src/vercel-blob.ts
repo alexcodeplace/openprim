@@ -18,7 +18,7 @@ export interface VercelBlobSdk {
     cacheControlMaxAge?: number
     token?: string
   }): Promise<{ etag: string }>
-  get(pathname: string, options: { access: 'private'; useCache: false; token?: string }): Promise<{ stream: ReadableStream<Uint8Array> | null; blob: BlobInfo } | null>
+  get(pathname: string, options: { access: 'private'; useCache: false; headers: Record<string, string>; token?: string }): Promise<{ stream: ReadableStream<Uint8Array> | null; blob: BlobInfo } | null>
   head(pathname: string, options: { token?: string }): Promise<BlobInfo>
   del(pathname: string, options: { token?: string }): Promise<void>
   list(options: { prefix?: string; cursor?: string; limit?: number; token?: string }): Promise<{ blobs: BlobInfo[]; cursor?: string; hasMore: boolean }>
@@ -49,8 +49,12 @@ export function vercelBlob(sdk: VercelBlobSdk, { token }: VercelBlobOptions = {}
     }
   }
 
+  /** `get` puts the key into an address as it is, so only a key that an address leaves alone names the same file in every call. */
   function assertKey(key: string): void {
-    if (!key || key.split('/').some((part) => part === '.' || part === '..')) {
+    const path = `/${key}`
+    let same = false
+    try { same = decodeURIComponent(new URL(`https://blob${path}`).pathname) === path } catch { /* a percent sign of its own */ }
+    if (!key || !same || path.includes('//')) {
       throw new StorageError('invalid_key', `Vercel Blob can not keep a file under this key: ${key}`)
     }
   }
@@ -78,7 +82,8 @@ export function vercelBlob(sdk: VercelBlobSdk, { token }: VercelBlobOptions = {}
       const { data, size } = counted(body)
       const written = await ask('save', () => sdk.put(key, data, {
         ...auth, access: 'private', addRandomSuffix: false, allowOverwrite: true, contentType,
-        ...(seconds === undefined ? {} : { cacheControlMaxAge: Number(seconds) }),
+        // Vercel takes no less than a minute.
+        ...(seconds === undefined ? {} : { cacheControlMaxAge: Math.max(60, Number(seconds)) }),
       }))
       if (!written) throw new StorageError('backend', 'Vercel Blob did not save a file')
       return { key, size: size(), etag: written.etag }
@@ -86,7 +91,8 @@ export function vercelBlob(sdk: VercelBlobSdk, { token }: VercelBlobOptions = {}
 
     async get(key) {
       assertKey(key)
-      const found = await ask('read', () => sdk.get(key, { ...auth, access: 'private', useCache: false }))
+      // An answer that is compressed on the way does not say how long the file is.
+      const found = await ask('read', () => sdk.get(key, { ...auth, access: 'private', useCache: false, headers: { 'accept-encoding': 'identity' } }))
       return found?.stream ? { ...headOf(found.blob), body: found.stream } : null
     },
 

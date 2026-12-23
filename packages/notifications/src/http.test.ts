@@ -33,6 +33,13 @@ describe('handleInbox', () => {
     expect(await (await ask('?count=unread')).json()).toEqual({ unread: 3 })
   })
 
+  it('asks a store of your own for a page of a sensible size', async () => {
+    const list = vi.fn(store.list)
+    const own: HandleInboxOptions = { store: { ...store, list }, origin: SITE, actor: ann.actor }
+    for (const query of ['?limit=1000000', '?limit=-1', '?limit=x', '?limit=2.9', '']) expect((await ask(query, own)).status).toBe(200)
+    expect(list.mock.calls.map(([, query]) => query?.limit)).toEqual([200, 20, 20, 2, undefined])
+  })
+
   it('marks what you name, or all, and only your own', async () => {
     const [mine, , theirs] = [await store.put({ userId: 'ann', title: 'a' }), await store.put({ userId: 'ann', title: 'b' }), await store.put({ userId: 'bob', title: 'c' })]
     const response = await mark({ ids: [mine.id, theirs.id] })
@@ -76,7 +83,7 @@ describe('handleInbox', () => {
   })
 
   it('says what is wrong with a request, in your words', async () => {
-    for (const body of ['', '{', 'null', '[]', {}, { ids: 'some' }, { ids: [1] }, { ids: [''] }, { ids: ['a\u0000'] }, { ids: ['x'.repeat(70_000)] }, { ids: Array.from({ length: 1001 }, String) }]) {
+    for (const body of ['', '{', 'null', '[]', {}, { ids: 'some' }, { ids: [1] }, { ids: [''] }, { ids: ['a\u0000'] }, { ids: ['a\ud800'] }, { ids: ['x'.repeat(70_000)] }, { ids: Array.from({ length: 1001 }, String) }]) {
       expect(await errorOf(await mark(body)), JSON.stringify(body).slice(0, 40)).toEqual([422, 'INBOX_VALIDATION'])
     }
     expect(await errorOf(await ask('?cursor=x'))).toEqual([400, 'INVALID_CURSOR'])
