@@ -14,7 +14,7 @@ const legal: CampaignLegalContext = {
 const opts: SendCampaignOpts = { legal, trackingBaseUrl: 'https://example.com/t' }
 const json = (body: unknown, status = 200, headers = {}) => new Response(body === undefined ? null : JSON.stringify(body), { status, headers: { 'content-type': 'application/json', ...headers } })
 
-type Contact = { id: number; email?: string; emailBlacklisted?: boolean; listUnsubscribed?: number[] }
+type Contact = { id: number; email?: string; emailBlacklisted?: boolean; listUnsubscribed?: number[] | null }
 type Recipients = { listIds: number[]; exclusionListIds?: number[]; segmentIds?: number[] }
 type Call = { method: string; path: string; body: any }
 
@@ -101,7 +101,7 @@ describe('only people with consent get a campaign', () => {
   })
 
   it('and not somebody who has unsubscribed at Brevo, from everything or from one of the lists', async () => {
-    const brevo = fakeBrevo({ 1: [person(1), person(2, { emailBlacklisted: true }), person(3, { listUnsubscribed: [1] }), person(4, { listUnsubscribed: [8] }), { id: 5 }] })
+    const brevo = fakeBrevo({ 1: [person(1, { listUnsubscribed: null }), person(2, { emailBlacklisted: true }), person(3, { listUnsubscribed: [1] }), person(4, { listUnsubscribed: [8] }), { id: 5 }] })
     const result = await adapterFor(brevo.fetchImpl, [1, 2, 3, 4]).sendCampaign('7', opts)
     expect(brevo.got).toEqual(emails([1, 4]))
     expect(result.sent).toEqual(emails([1, 4]))

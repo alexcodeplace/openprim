@@ -69,7 +69,7 @@ try {
 
 Without `only`, everybody gets it again through Amazon SES, Postmark and SendGrid. Resend skips people for 24 hours and Brevo for 30 minutes, as long as the texts stay the same. When you correct one, pass `only` too. The person at whom it stopped is in `unconfirmed` when the provider didn't answer. `error.cause` says what went wrong.
 
-Two calls for one campaign at the same time send everybody two emails through Amazon SES, Postmark and SendGrid. Mark the campaign in your database first, as in `UPDATE campaigns SET sending = true WHERE id = $1 AND NOT sending`, and send it only if that changed a row.
+Two calls for one campaign at the same time send everybody two emails through Amazon SES, Postmark and SendGrid. Mark the campaign in your database first, as in `UPDATE campaigns SET sending = true WHERE id = $1 AND NOT sending`, and send it only if that changed a row. Going on with `only` after a stop is part of the same run, so keep the mark until then.
 
 A campaign with the same name and the same texts as one before counts as that one, at Resend for 24 hours and at Brevo for 30 minutes. To send it again that soon, give it another name.
 
@@ -84,7 +84,7 @@ If something can't be read or changed on the way, the call throws and doesn't st
 - The new lists stay in your account, with names such as `Campaign 7, people with consent from lists 1, 2 (a8d6819a7c320584)`. Don't change a name while its campaign is still to go out, because it says where to check again. `adapter.deleteFinishedCampaignLists()` deletes the lists that are done.
 - When you delete one of the first lists, the campaign can't be checked again, and the call throws. Choose its lists in Brevo again then.
 - A campaign to a segment is refused, because the people in it can't be checked.
-- To schedule one, pass the same options as to `sendCampaign`: `scheduleCampaign(adapter, id, time, options)`. Consent is checked when you call it. If somebody unsubscribes in your app before the campaign goes out, call `adapter.removeContact(email)`. When you schedule it again and nobody may get it any more, it's suspended.
+- To schedule one, pass the same options as to `sendCampaign`: `scheduleCampaign(adapter, id, time, options)`. Consent is checked when you call it. If somebody unsubscribes in your app before the campaign goes out, call `adapter.removeContact(email)`. When you schedule it again and nobody may get it any more, it's suspended. Make it a draft again in Brevo before you schedule it once more.
 
 ### Delete the lists of finished campaigns
 
