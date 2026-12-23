@@ -18,6 +18,70 @@ PostgreSQL through Drizzle, so your project needs `drizzle-orm` too. `/db-poll/l
 | `@openprim/jobs/db-poll/leases` | `npm install drizzle-orm @openprim/db` |
 | `@openprim/jobs/retry` | `npm install drizzle-orm @openprim/db` |
 
+## Run a job once
+
+A queue can deliver the same job twice. `idempotency` skips the second one and logs that. Its `key` is a function of the job, and
+`store` keeps the keys of the jobs that have run:
+
+```ts
+import { consume } from '@openprim/jobs/cf-queues'
+
+await consume(registry, batch, env, {
+  idempotency: { key: (job) => `${job.type}:${(job.payload as { orderId: string }).orderId}`, store },
+})
+```
+
+The function gets the payload as the schema returns it, with its new names and defaults, and is not asked when the schema refuses the
+payload. When it returns nothing, the job is not skipped. The key has to be different for each job, or only the first one runs.
+
+With `consume` and `dispatchOutboxRow` the function also gets the ID of the message or the row. `key: (_job, id) => id` skips a
+message that comes again, but not the same job in a second message. The jobs of `JobRunnerDO` have no ID. `dispatch` runs one job
+per call, so there the key can be a text too.
+
+Keep a key for as long as its job can come back. The registry calls `store.mark(key)` without a time, so the store decides:
+
+| Where the job comes from | Keep its key for at least |
+| --- | --- |
+| Cloudflare Queues | The message retention period of the queue, which can be up to 14 days. Add the one of the dead-letter queue if you send its messages back |
+| The outbox | Until `processed_at` is set. From then on the row itself says that it has run |
+| Your own code sends the same job again | The longest time after which it can do so |
+
+A key that goes earlier lets the job run a second time. Two deliveries at the same moment can both run too, so handlers still have
+to bear a second run.
+
+## Jobs that nobody can run
+
+A job whose type is not registered, or whose payload its schema refuses, never reaches a handler. By default it is over: the
+registry logs it, calls `onTerminalFailure` and lets the queue forget it. More attempts would not repair the payload, and in a
+queue that runs one job at a time it would hold up all the others.
+
+```ts
+await consume(registry, batch, env, {
+  onTerminalFailure: async (error, env, job) => {
+    await saveFailedJob(env, { job, reason: error.code ?? error.message })
+  },
+})
+```
+
+`error.code` is `JOB_TYPE_UNKNOWN` or `JOB_PAYLOAD_INVALID` for these jobs, and `error.cause` has what the schema said. Nobody has
+checked `job.payload` then. A `TerminalJobError` from your own handler arrives in the same place without a code.
+
+`strict: true` logs the job and throws instead, so that it can be tried again. `onTerminalFailure` is not called. Choose it when a new
+job type can arrive before the code that handles it, and make sure that the attempts end:
+
+- **Cloudflare Queues:** give the queue a limit of attempts and a dead-letter queue. Without a dead-letter queue the job is deleted
+  at the limit, and the log is the only trace of it.
+- **The outbox:** `dispatchOutboxRow` throws and leaves the row as it is. Raise `retry_count` in your own code, after the transaction
+  that failed, set `failed_at` at your limit, and do not select rows that have it.
+- **`JobRunnerDO`:** the runner asks `pullNext()` again 1.5 s later. If that returns the same job, all others wait behind it. Count in
+  `pullNext()` how often you have handed a job out, and put it aside at your limit.
+
+The same goes for a handler that throws. `consume` logs that and asks the queue to send the message again.
+
+The log lines name a job by its type and the ID of the message or the row. With `dispatch`, give the ID in `id`. A payload that the
+schema refuses is logged with the names of its top fields, and an error in `consume` with its name. Values, keys and error messages
+stay out of these lines, because they can hold personal data. If you need more, log it in your handler or in `onTerminalFailure`.
+
 ## Scheduled retries and transactional delivery
 
 `@openprim/jobs/retry` stores each delivery as a native job. Use `insertRetryJob` in the
@@ -280,10 +344,9 @@ bounded uppercase identifiers; raw errors, payloads and credentials are never co
 lease error messages. Unknown persistence failures become `JOB_LEASE_INTEGRITY`; do not
 catch a failed nested effect inside an outer transaction and attempt to commit other work.
 
-The root registry retains its documented malformed-message acknowledgement semantics.
-A worker requiring durable failure visibility should validate its known envelope before
-registry dispatch, rather than infer success solely because a malformed dispatch returned.
-The lease capability does not silently change that existing registry contract.
+A malformed job that goes through the root registry is over, and `dispatch` returns. Pass
+`onTerminalFailure` to record it, or `strict: true` to get an error, rather than infer success
+from the return. The lease functions do not use the registry.
 
 ## Explicit review of a terminal failure
 

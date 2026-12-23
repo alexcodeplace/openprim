@@ -30,6 +30,7 @@ describe('canonical content query',()=>{
       const priv=await fx.db.transaction((tx)=>createContentEntry(tx,{operationId:'q:private',slug:'private',type:'book',title:'Alpha',body:'x',visibility:'private'},admin,deps))
       const mem=await fx.db.transaction((tx)=>createContentEntry(tx,{operationId:'q:members',slug:'members',type:'book',title:'Middle',body:'x',visibility:'members'},admin,deps))
 
+      await fx.db.transaction((tx)=>tx.execute(sql`UPDATE content_entries SET status='published'`))
       const readerCtx=await context(fx,reader)
       const memberCtx=await context(fx,member)
       const privateCtx=await context(fx,privateReader)
@@ -65,7 +66,7 @@ describe('canonical content query',()=>{
     const fx=await lifecycleFixture()
     try{
       const deps=writeDeps()
-      const principal={id:'admin',capabilities:new Set(['create','read','read_private'])}
+      const principal={id:'admin',capabilities:new Set(['create','read','read_private','edit_own'])}
       await fx.db.transaction((tx)=>createContentEntry(tx,{operationId:'q:lane',slug:'lane',type:'book',title:'Lane',body:'x'},principal,deps))
       const ctx=await context(fx,principal)
       const counts=await fx.db.transaction((tx)=>countByStatus(tx,{types:['book']},ctx))
@@ -78,7 +79,7 @@ describe('canonical content query',()=>{
     const fx=await lifecycleFixture()
     try{
       const deps=writeDeps()
-      const principal={id:'admin',capabilities:new Set(['create','read'])}
+      const principal={id:'admin',capabilities:new Set(['create','read','edit_own'])}
       const first=await fx.db.transaction((tx)=>createContentEntry(tx,{operationId:'q:s1',slug:'s1',type:'book',title:'Search One',body:'x'},principal,deps))
       await fx.db.transaction((tx)=>createContentEntry(tx,{operationId:'q:s2',slug:'s2',type:'book',title:'Search Two',body:'x'},principal,deps))
       const base=await context(fx,principal)
@@ -108,7 +109,7 @@ describe('canonical content query',()=>{
     const fx=await lifecycleFixture()
     try{
       const deps=writeDeps()
-      const principal={id:'admin',capabilities:new Set(['create','read'])}
+      const principal={id:'admin',capabilities:new Set(['create','read','edit_own'])}
       await fx.db.transaction((tx)=>createContentEntry(tx,{operationId:'q:p1',slug:'first-needle',type:'book',title:'One',body:'plain',excerpt:'x'},principal,deps))
       await fx.db.transaction((tx)=>createContentEntry(tx,{operationId:'q:p2',slug:'second',type:'book',title:'Needle Two',body:'plain',excerpt:'x'},principal,deps))
       await fx.db.transaction((tx)=>createContentEntry(tx,{operationId:'q:p3',slug:'third',type:'book',title:'Three',body:'<p>needle body</p>',excerpt:'x'},principal,deps))
@@ -131,6 +132,7 @@ describe('canonical content query',()=>{
       const writer={id:'admin',capabilities:new Set(['create','read'])}
       const entry=await fx.db.transaction((tx)=>createContentEntry(tx,{operationId:'q:protected',slug:'protected',type:'book',title:'Title',body:'hidden needle'},writer,deps))
       await fx.db.transaction((tx)=>tx.execute(sql`INSERT INTO content_password_credentials (entry_id,credential_version,credential,created_at,updated_at) VALUES (${entry.id},'v1','x',NOW(),NOW())`))
+      await fx.db.transaction((tx)=>tx.execute(sql`UPDATE content_entries SET status='published'`))
       const read=async(principal:ContentPrincipal)=>{
         const ctx={...await context(fx,principal),capabilities:{search:createContentPostgresSearchAdapter()}}
         const listed=await fx.db.transaction((tx)=>listPage(tx,{},ctx)),found=await fx.db.transaction((tx)=>listPage(tx,{search:'needle'},ctx))

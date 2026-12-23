@@ -57,7 +57,8 @@ async function fixture() {
            (${hiddenId}, 'private', 'book', 'A Private', '', 'draft', 'private', 'writer', ${fixed}, ${fixed}, ${typeRevision}, ${statusRevision})`)
   await db.execute(sql`INSERT INTO content_terms VALUES (${termId}, 'book-topic', 'one', 'One', NULL, 0)`)
   await db.execute(sql`INSERT INTO content_entry_terms VALUES (${visibleId}, ${termId}), (${hiddenId}, ${termId})`)
-  return { db, context: { principal: reader, types, statuses } }
+  const editor = { ...reader, capabilities: new Set(['read', 'edit_others']) }
+  return { db, context: { principal: editor, types, statuses } }
 }
 
 describe('D1 counted content pages', () => {
@@ -115,7 +116,7 @@ describe('D1 counted content pages', () => {
         { ...book, key: 'restricted', capabilities: { ...book.capabilities, read: 'restricted_read' } },
         ...Array.from({ length: 12 }, (_, index) => ({ ...book, key: `kind_${index}`, statusKeys: undefined })),
       ]
-      const principal = { ...reader, member: true, capabilities: new Set(['read', 'custom_private']) }
+      const principal = { ...reader, member: true, capabilities: new Set(['read', 'custom_private', 'edit_others']) }
       const largeContext = { principal, types, statuses }
       const rows = [
         { type: 'book', typeRevision: 1, status: lastStatus.key, statusRevision: 2, visibility: 'public' },
@@ -156,7 +157,7 @@ describe('D1 counted content pages', () => {
       const nonemptyCounts = Object.fromEntries(Object.entries(native.statusCounts).filter(([, total]) => total > 0))
       expect(nonemptyCounts).toEqual(callback.statusCounts)
       const nativeScope = buildContentQueryPredicate({}, largeContext, 'sqlite')
-      expect(new SQLiteSyncDialect().sqlToQuery(nativeScope).params).toHaveLength(2)
+      expect(new SQLiteSyncDialect().sqlToQuery(nativeScope).params).toHaveLength(4)
       expect(native.page.items.map(item => item.id)).toEqual(rows.slice(0, 3).map(row => row.id))
       expect(native.page.totalItems).toBe(3)
       expect(native.statusCounts[lastStatus.key]).toBe(3)

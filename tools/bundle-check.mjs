@@ -473,6 +473,7 @@ rmSync(tenancyCoreEntry)
 
 const tenancyCoreOut = tenancyCoreResult.outputFiles[0].text
 const tenancyForbidden = [
+  'tenancy_tenants',
   'tenancy_roles',
   'tenancy_permissions',
   'createFkIsolation',
