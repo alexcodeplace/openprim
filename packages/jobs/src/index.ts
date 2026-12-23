@@ -63,9 +63,11 @@ export type DispatchOpts<E> = {
    * Without it such a job is over: it is logged, and `onTerminalFailure` gets it.
    */
   strict?: boolean
+  /** Names the job in the log, next to its type. `consume` and `dispatchOutboxRow` give the ID of the message or the row. */
+  id?: string
   /**
    * Skips a job that has already run, which is when `store` has its `key`. A text is the key of the one job in this call. Each
-   * skip is logged with the key.
+   * skip is logged.
    */
   idempotency?: { key: string | JobKey; store: IdempotencyStore }
   /**
@@ -81,7 +83,7 @@ export type DispatchOpts<E> = {
 }
 
 /** The options where one call runs many jobs. The key is a function, because a text would be the same for all of them. */
-export type ManyJobsOpts<E, Id extends string | undefined = undefined> = Omit<DispatchOpts<E>, 'idempotency'> & {
+export type ManyJobsOpts<E, Id extends string | undefined = undefined> = Omit<DispatchOpts<E>, 'idempotency' | 'id'> & {
   idempotency?: { key: JobKey<Id>; store: IdempotencyStore }
 }
 
@@ -99,6 +101,12 @@ export type JobRegistry<E> = {
   dispatch(env: E, msg: JobEnvelope, opts?: DispatchOpts<E>): Promise<void>
 }
 
+/** The top fields that a schema refused. What it says about them stays out of the log, because that can quote the payload. */
+function refusedFields(issues: readonly StandardSchemaV1.Issue[] = []): string {
+  const fields = issues.flatMap(({ path }) => path?.slice(0, 1).map((part) => String(typeof part === 'object' ? part.key : part)) ?? [])
+  return fields.length > 0 ? `: ${[...new Set(fields)].join(', ')}` : ''
+}
+
 export function createJobRegistry<E>(): JobRegistry<E> {
   const handlers = new Map<string, HandlerEntry<E>>()
 
@@ -111,9 +119,11 @@ export function createJobRegistry<E>(): JobRegistry<E> {
     },
 
     async dispatch(env, msg, opts) {
-      const reject = async (code: JobRejectionCode, detail: string, issues?: unknown): Promise<void> => {
+      // The log names a job by its type and ID. The payload, the key and the message of an error can hold personal data.
+      const id = opts?.id ? ` (${opts.id})` : ''
+      const reject = async (code: JobRejectionCode, detail: string, issues?: readonly StandardSchemaV1.Issue[]): Promise<void> => {
         // First of all the log: a queue can give the job up in the end, and then this is the only trace of it.
-        console.warn(detail, ...(issues ? [issues] : []))
+        console.warn(`${detail}${id}${refusedFields(issues)}`)
         // Not a TerminalJobError: whoever is strict wants to have the job back.
         if (opts?.strict) throw new Error(detail, { cause: issues })
         await opts?.onTerminalFailure?.(new TerminalJobError(detail, { code, cause: issues }), env, msg)
@@ -129,7 +139,7 @@ export function createJobRegistry<E>(): JobRegistry<E> {
       const given = opts?.idempotency?.key
       const key = typeof given === 'function' ? given({ type: msg.type, payload: validated.value }, undefined) : given
       if (store && key && (await store.seen(key))) {
-        console.info(`skipped a job of type ${msg.type}: ${key} has run`)
+        console.info(`skipped a job of type ${msg.type}${id}: it has already run`)
         return
       }
 
@@ -138,6 +148,7 @@ export function createJobRegistry<E>(): JobRegistry<E> {
         if (store && key) await store.mark(key)
       } catch (err) {
         if (err instanceof TerminalJobError) {
+          console.warn(`a job of type ${msg.type}${id} failed and is not tried again`)
           await opts?.onTerminalFailure?.(err, env, msg)
           return
         }

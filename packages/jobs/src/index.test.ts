@@ -173,7 +173,7 @@ it('the key is made from what the schema made of the payload, and each skip is l
   const key = ({ type, payload }: JobEnvelope) => `${type}:${(payload as { orderId: string }).orderId}`
   for (const order_id of ['a', 'b', 'a']) await registry.dispatch({ tag: 'env' }, { type: 'mail', payload: { order_id } }, { idempotency: { key, store } })
   expect(ran).toEqual(['a', 'b'])
-  expect(info).toHaveBeenCalledExactlyOnceWith('skipped a job of type mail: mail:a has run')
+  expect(info).toHaveBeenCalledExactlyOnceWith('skipped a job of type mail: it has already run')
   info.mockRestore()
 })
 

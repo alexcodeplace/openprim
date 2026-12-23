@@ -20,7 +20,7 @@ PostgreSQL through Drizzle, so your project needs `drizzle-orm` too. `/db-poll/l
 
 ## Run a job once
 
-A queue can deliver the same job twice. `idempotency` skips the second one and logs its key. The `key` is a function of the job, and
+A queue can deliver the same job twice. `idempotency` skips the second one and logs that. Its `key` is a function of the job, and
 `store` keeps the keys of the jobs that have run:
 
 ```ts
@@ -32,8 +32,7 @@ await consume(registry, batch, env, {
 ```
 
 The function gets the payload as the schema returns it, with its new names and defaults, and is not asked when the schema refuses the
-payload. When it returns nothing, the job is not skipped. The key has to be different for each job, or only the first one runs. It
-appears in the log, so make it from IDs.
+payload. When it returns nothing, the job is not skipped. The key has to be different for each job, or only the first one runs.
 
 With `consume` and `dispatchOutboxRow` the function also gets the ID of the message or the row. `key: (_job, id) => id` skips a
 message that comes again, but not the same job in a second message. The jobs of `JobRunnerDO` have no ID. `dispatch` runs one job
@@ -77,7 +76,11 @@ job type can arrive before the code that handles it, and make sure that the atte
 - **`JobRunnerDO`:** the runner asks `pullNext()` again 1.5 s later. If that returns the same job, all others wait behind it. Count in
   `pullNext()` how often you have handed a job out, and put it aside at your limit.
 
-The same goes for a handler that throws.
+The same goes for a handler that throws. `consume` logs that and asks the queue to send the message again.
+
+The log lines name a job by its type and the ID of the message or the row. With `dispatch`, give the ID in `id`. A payload that the
+schema refuses is logged with the names of its top fields, and an error in `consume` with its name. Values, keys and error messages
+stay out of these lines, because they can hold personal data. If you need more, log it in your handler or in `onTerminalFailure`.
 
 ## Scheduled retries and transactional delivery
 

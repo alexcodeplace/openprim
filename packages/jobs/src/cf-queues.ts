@@ -35,7 +35,9 @@ export async function consume<E>(
     try {
       await registry.dispatch(env, msg.body, optsFor(msg.id))
       msg.ack()
-    } catch {
+    } catch (err) {
+      // Not the message of the error, which can quote the payload. The queue may have sent anything, so the body can be empty.
+      console.error(`a job of type ${msg.body?.type} (${msg.id}) failed and goes back to the queue: ${err instanceof Error ? err.name : typeof err}`)
       msg.retry()
     }
   }

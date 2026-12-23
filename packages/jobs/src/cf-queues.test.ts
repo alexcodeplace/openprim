@@ -149,10 +149,33 @@ it('the key gets the ID of the message', async () => {
   expect([...store.keys]).toEqual(['mail/m-1'])
 })
 
-it('a job that no handler can take is reported and acknowledged, or goes back to the queue when strict', async () => {
+it('a job that fails is logged with its type and ID, and without what the error says', async () => {
+  const error = vi.spyOn(console, 'error').mockImplementation(() => {})
   const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
   const registry = createJobRegistry<Env>()
-  registry.register('bad', { '~standard': { version: 1 as const, vendor: 'test', validate: () => ({ issues: [{ message: 'bad' }] }) } }, async () => {})
+  registry.register('mail', okSchema(), async () => { throw new TypeError('no mail to ann@example.com') })
+  registry.register('call', okSchema(), async () => { throw new TerminalJobError('ann@example.com is gone') })
+  const batch = fakeBatch(
+    fakeMessage({ type: 'mail', payload: { n: 1 } }, 'm-1'),
+    fakeMessage({ type: 'call', payload: { n: 2 } }, 'm-2'),
+    fakeMessage(null as never, 'm-3'),
+  )
+  await consume(registry, batch, {})
+  expect(error.mock.calls).toEqual([
+    ['a job of type mail (m-1) failed and goes back to the queue: TypeError'],
+    ['a job of type undefined (m-3) failed and goes back to the queue: TypeError'],
+  ])
+  expect(warn.mock.calls).toEqual([['a job of type call (m-2) failed and is not tried again']])
+  expect(batch.messages.map(({ ack }) => vi.mocked(ack).mock.calls.length)).toEqual([0, 1, 0])
+  error.mockRestore()
+  warn.mockRestore()
+})
+
+it('a job that no handler can take is reported and acknowledged, or goes back to the queue when strict', async () => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+  const registry = createJobRegistry<Env>()
+  registry.register('bad', { '~standard': { version: 1 as const, vendor: 'test', validate: () => ({ issues: [{ message: 'got "ann@example.com"', path: ['to', 'ann@example.com'] }] }) } }, async () => {})
   const bodies: JobEnvelope[] = [{ type: 'bad', payload: { n: 'x' } }, { type: 'nobody', payload: {} }]
 
   const onTerminalFailure = vi.fn()
@@ -163,11 +186,13 @@ it('a job that no handler can take is reported and acknowledged, or goes back to
   ])
   for (const message of loose.messages) expect([message.ack, message.retry].map((called) => vi.mocked(called).mock.calls.length)).toEqual([1, 0])
 
-  const strict = fakeBatch(...bodies.map((body) => fakeMessage(body)))
+  const strict = fakeBatch(...bodies.map((body, i) => fakeMessage(body, `m-${i}`)))
   await consume(registry, strict, {}, { strict: true, onTerminalFailure })
   expect(onTerminalFailure).toHaveBeenCalledTimes(2)
   // Twice loose and twice strict: the queue may give a job up in the end, and then the log is the only trace of it.
   expect(warn).toHaveBeenCalledTimes(4)
+  expect(warn.mock.calls.slice(2)).toEqual([['malformed job payload for type bad (m-0): to'], ['unknown job type: nobody (m-1)']])
+  error.mockRestore()
   for (const message of strict.messages) expect([message.ack, message.retry].map((called) => vi.mocked(called).mock.calls.length)).toEqual([0, 1])
   warn.mockRestore()
 })
