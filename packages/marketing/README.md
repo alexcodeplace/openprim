@@ -68,7 +68,7 @@ Without `only`, everybody gets it again through Amazon SES, Postmark and SendGri
 
 `@openprim/marketing/brevo` hands the whole campaign to Brevo, so it can't stop halfway and doesn't take `only`. Everybody on the campaign's lists is checked first. The people who may have it go on a new list in Brevo, and the campaign goes to that list alone. The others are in `refused`, and so is everybody who has unsubscribed at Brevo.
 
-If something can't be read or changed on the way, nothing is sent and the campaign keeps its lists. When Brevo asks for a pause, `sendCampaign` waits up to a minute and goes on. For a longer pause it throws, and `error.retryAfterMs` says how long.
+If something can't be read or changed on the way, nothing is sent and a draft keeps its lists. If Brevo doesn't answer the last request, the campaign may be on its way, so look there before you send it again. When Brevo asks for a pause, `sendCampaign` waits up to a minute and goes on. For a longer pause it throws, and `error.retryAfterMs` says how long.
 
 - The new lists stay in your account, with names such as `Campaign 7, people with consent (9f2c41d07ab35e68)`. `adapter.deleteFinishedCampaignLists()` deletes the ones that are done.
 - A campaign to a segment is refused, because the people in it can't be checked.
@@ -87,6 +87,8 @@ Automations and forms in Brevo are not looked at. If you use one of these lists 
 ### Automations
 
 Brevo starts an automation on a list for everybody who joins that list, so `createAutomation` refuses to make one. Make it in Brevo with a [custom event](https://developers.brevo.com/reference/create-event) as the trigger. Your app then sends the event for each person who may get the emails, right after checking their consent.
+
+## Unsubscribe links
 
 The unsubscribe link has to start with `https://` and can have up to 978 characters. Put a token in it that only your app can make, because whoever has the link can unsubscribe that person. It's checked for everybody before the first email goes out.
 
