@@ -411,7 +411,9 @@ describe('a purchase paid with PayPal', () => {
       orderId: paid.orderId, operationId: 'one-item', items: [{ itemId: items[0]!.id, amountMinor: items[0]!.totalMinor }],
     }))
     const refund = (await db.transaction((tx) => claimOrderRefundDispatch(tx, refundId)))!
-    const returned = await paypal.refund({ refundKey: refund.refundKey, chargeKey: refund.chargeKey, providerChargeId: refund.providerChargeRef!, amount: Number(refund.externalMinor) })
+    const returned = await paypal.refund({
+      refundId, refundKey: refund.refundKey, chargeKey: refund.chargeKey, providerChargeId: refund.providerChargeRef!, amount: Number(refund.externalMinor),
+    })
     if (returned.kind !== 'refunded') throw new Error(`Expected a refund, got ${returned.kind}`)
     await expect(db.transaction((tx) => recordPurchaseRefundOutcome(tx, config, id, refundId, {
       kind: 'refunded', provider: 'paypal', providerRef: returned.providerRef, amountMinor: BigInt(returned.amount), currency: returned.currency,
