@@ -4,7 +4,7 @@ import { betterAuth, type BetterAuthOptions } from 'better-auth'
 import { parseSetCookieHeader } from 'better-auth/cookies'
 import { makeSignature } from 'better-auth/crypto'
 import { drizzleAdapter } from 'better-auth/adapters/drizzle'
-import { createAuthMiddleware } from 'better-auth/api'
+import { createAuthMiddleware, isAPIError } from 'better-auth/api'
 import { jwt } from 'better-auth/plugins'
 import type { PostgresTransaction, TransactionalDatabase } from '@openprim/db'
 import { EngineMismatchError, RateLimitedError, type AuthEngine, type Principal, type RateLimitHook, type SignInResult } from './index.js'
@@ -264,6 +264,17 @@ export function createBetterAuthRuntimeWithContributions<S extends typeof better
     return { userId, sessionId, roles }
   }
 
+  /** The session of this cookie, or null when it has none. Throws when that could not be found out. */
+  async function readSession(cookieValue: string) {
+    try {
+      return await auth.api.getSession({ headers: new Headers({ cookie: `${sessionCookieName}=${cookieValue}` }) })
+    } catch (error) {
+      // The session ended while Better Auth was extending it. A failure of the database has another status.
+      if (isAPIError(error) && error.status === 'UNAUTHORIZED') return null
+      throw error
+    }
+  }
+
   const engine: AuthEngine = {
     async signIn({ email, password }): Promise<SignInResult> {
       if (config.rateLimit && !(await config.rateLimit('auth.login', email.toLowerCase())).allowed) {
@@ -277,9 +288,7 @@ export function createBetterAuthRuntimeWithContributions<S extends typeof better
       const cookieValue = readSessionCookieValue(setCookie, sessionCookieName)
       if (!cookieValue) throw new Error('invalid credentials')
 
-      const session = await auth.api.getSession({
-        headers: new Headers({ cookie: `${sessionCookieName}=${cookieValue}` }),
-      })
+      const session = await readSession(cookieValue)
       if (!session?.user) throw new Error('invalid credentials')
 
       const principal = toPrincipal(session.user.id, session.session.id)
@@ -303,17 +312,13 @@ export function createBetterAuthRuntimeWithContributions<S extends typeof better
     },
 
     async verifySession(token: string): Promise<Principal | null> {
-      const session = await auth.api.getSession({
-        headers: new Headers({ cookie: `${sessionCookieName}=${token}` }),
-      })
+      const session = await readSession(token)
       if (!session?.user) return null
       return toPrincipal(session.user.id, session.session.id)
     },
 
     async refresh(refreshToken: string) {
-      const session = await auth.api.getSession({
-        headers: new Headers({ cookie: `${sessionCookieName}=${refreshToken}` }),
-      })
+      const session = await readSession(refreshToken)
       if (!session?.user) return null
       return {
         principal: toPrincipal(session.user.id, session.session.id),

@@ -111,6 +111,18 @@ describe('createBetterAuthEngine', () => {
     await expect(engine.signIn({ email: 'limit@example.com', password: 'Password1!' })).rejects.toThrow('limiter is away')
   })
 
+  it('has no session when it ends while Better Auth extends it', async () => {
+    const { db, engine } = await setupBetterAuth()
+    await engine.createUser({ email: 'ends@example.com', password: 'Password1!' })
+    const { accessToken } = await engine.signIn({ email: 'ends@example.com', password: 'Password1!' })
+    // Old enough to be extended, and the update finds no row, as when a sign-out was faster.
+    await db.execute(sql`UPDATE session SET "expiresAt" = now() + interval '3 days'`)
+    await db.execute(sql.raw('CREATE FUNCTION ended() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NULL; END $$'))
+    await db.execute(sql.raw('CREATE TRIGGER ended BEFORE UPDATE ON session FOR EACH ROW EXECUTE FUNCTION ended()'))
+    await expect(getSession({ authorization: `Bearer ${accessToken}` }, engine)).resolves.toBeNull()
+    await expect(engine.refresh(accessToken)).resolves.toBeNull()
+  })
+
   it('getSession tells a database that fails from a visitor who is not signed in', async () => {
     const { db, engine } = await setupBetterAuth()
     await engine.createUser({ email: 'outage@example.com', password: 'Password1!' })
