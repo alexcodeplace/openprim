@@ -161,6 +161,38 @@ describe('createBetterAuthEngine', () => {
     await expect(engine.signIn({ email: 'reset@example.com', password: 'Recovered1!' })).resolves.toMatchObject({ principal: { userId: before.principal.userId } })
   })
 
+  it('ends every session of one user, and hands the rest to endTokens, also on a reset and a new password', async () => {
+    const db = await createDb()
+    let token = ''
+    const endTokens = vi.fn(async () => {})
+    const { engine, handler } = createBetterAuthRuntime({
+      db, secret: 'better-auth-test-secret', baseURL: 'http://localhost', endTokens,
+      sendResetPassword: async (input) => { token = input.token },
+    })
+    const post = async (path: string, body: unknown, session = '') => (await handler(new Request(`http://localhost/api/auth${path}`, {
+      method: 'POST', headers: { 'content-type': 'application/json', origin: 'http://localhost', cookie: `platform.session_token=${session}` }, body: JSON.stringify(body),
+    }))).status
+    const signIn = (email: string, password = 'Password1!') => engine.signIn({ email, password })
+    for (const email of ['ann@example.com', 'bob@example.com']) await engine.createUser({ email, password: 'Password1!' })
+    const devices = [await signIn('ann@example.com'), await signIn('ann@example.com')]
+    const bob = await signIn('bob@example.com')
+    const { userId } = devices[0]!.principal
+
+    await engine.endSessions(userId, { keepTokens: true })
+    for (const { accessToken } of devices) expect(await engine.verifySession(accessToken)).toBeNull()
+    expect(endTokens).not.toHaveBeenCalled()
+    await engine.endSessions(userId)
+    expect(endTokens.mock.calls).toEqual([[db, userId]])
+
+    const again = await signIn('ann@example.com')
+    expect(await post('/change-password', { currentPassword: 'Password1!', newPassword: 'Changed1!' }, again.accessToken)).toBe(200)
+    expect(endTokens).toHaveBeenCalledTimes(2)
+    expect(await post('/request-password-reset', { email: 'ann@example.com' })).toBe(200)
+    expect(await post('/reset-password', { token, newPassword: 'Recovered1!' })).toBe(200)
+    expect(endTokens).toHaveBeenCalledTimes(3)
+    expect(await engine.verifySession(bob.accessToken)).toEqual(bob.principal)
+  })
+
   it('signOut actually revokes the session; createUser rejects roles instead of silently dropping them', async () => {
     const { engine } = await setupBetterAuth()
     await engine.createUser({ email: 'so@example.com', password: 'Password1!' })

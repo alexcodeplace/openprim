@@ -33,7 +33,7 @@ export async function request(
   } catch (error) {
     // Neither a redirect nor a request that can not be sent ends differently the next time.
     if (isOutboundFetchError(error) && !error.retryable) {
-      throw new MailProviderError(`${provider} request failed`, provider, false, { status: error.status })
+      throw new MailProviderError(`${provider} request failed`, provider, false, error)
     }
     throw new MailProviderError(`${provider} request unavailable`, provider, true, error)
   }

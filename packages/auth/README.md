@@ -60,10 +60,45 @@ deleteCookie(name, { secure: true, path: '/' })
 The name starts with `__Host-`, which needs `Path=/` and no `Domain`. Each login has a name of its own, so two tabs do not
 disturb each other.
 
-## What a password reset ends
+## Sign a user out everywhere
 
-With Better Auth, resetting or changing a password ends every session of the user. The browser that changed the password gets a new
-session. With the OIDC provider, it also ends every refresh token and every opaque access token of connected clients.
+`endSessions(userId)` ends all sessions and tokens of a user, on all devices. Both engines have it, and it also runs when the password
+is reset or changed:
+
+```ts
+await engine.endSessions(userId)                       // an account that somebody else may have used
+await engine.endSessions(userId, { keepTokens: true }) // a button "sign out everywhere"
+```
+
+| Ends | Custom engine | Better Auth |
+| --- | --- | --- |
+| Sessions on all devices | Yes | Yes |
+| Tokens that work without a session | Service tokens | Refresh tokens and opaque access tokens of connected clients, with the OIDC provider |
+| Tokens that the engine does not know | With `endTokens` | With `endTokens` |
+| Also runs in | `setPassword`, `disableUser` | A password reset and a new password through `handler` |
+
+`keepTokens` leaves the tokens of the last two kinds alone. `setPassword(userId, password, { keepTokens: true })` takes it too, for
+somebody who only changes the password as a routine. Don't use it for a reset: whoever was in the account may have made a token.
+
+If you use `/oauth-provider` or `/api-keys`, end their tokens in `endTokens`:
+
+```ts
+import { revokeApiKeysForOwner } from '@openprim/auth/api-keys'
+import { revokeTokensForSubject } from '@openprim/auth/oauth-provider'
+
+const engine = createCustomEngine({
+  db, jwtSecrets, pepper,
+  endTokens: async (db, userId) => {
+    await revokeTokensForSubject(db, userId) // the subjectId that you gave to authorize()
+    await revokeApiKeysForOwner(db, userId)
+  },
+})
+```
+
+The custom engine calls it in the same transaction, so everything ends or nothing does. With Better Auth and on D1, the sessions have
+ended before it. If it throws there, call `endSessions` again.
+
+With Better Auth, the browser that changed the password gets a new session.
 
 Signed tokens can be checked without asking you, and then they work until they expire:
 
@@ -123,9 +158,8 @@ not find out.
 
 ## API keys
 
-`revokeApiKey(db, { id, owner })` ends one key, `revokeApiKeysForOwner(db, owner)` all of an account. The custom engine does
-not know which keys belong to a user, so call the second one next to `disableUser`, or pass `isOwnerActive` to
-`verifyApiKey`.
+`revokeApiKey(db, { id, owner })` ends one key, `revokeApiKeysForOwner(db, owner)` all of an account. The engines do not know which
+keys belong to a user, so call the second one in `endTokens`, or pass `isOwnerActive` to `verifyApiKey`.
 
 ## Indexes for sessions
 

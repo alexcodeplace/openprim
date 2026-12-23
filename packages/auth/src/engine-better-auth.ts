@@ -1,4 +1,4 @@
-import type { AuthEngine } from './index.js'
+import type { AuthEngine, SessionEnder } from './index.js'
 import {
   createBetterAuthRuntimeWithContributions,
   type BetterAuthEngineConfig,
@@ -24,6 +24,6 @@ export function createBetterAuthRuntime<S extends typeof betterAuthSchema>(
 
 export function createBetterAuthEngine<S extends typeof betterAuthSchema>(
   config: BetterAuthEngineConfig<S>,
-): AuthEngine {
+): AuthEngine & SessionEnder {
   return createBetterAuthRuntime(config).engine
 }

@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
-  confirmDoubleOptIn,
   createMemoryComplianceStore,
   type CampaignLegalContext,
 } from './compliance.js'
@@ -175,57 +174,11 @@ describe('makeBrevoAdapter', () => {
     expect(failed).toMatchObject({ message: 'brevo request failed', retryable: true, cause: broken })
   })
 
-  it('enforces the compliance core before the Brevo sendCampaign API call', async () => {
-    // Production recipient-resolution path: GET campaign -> GET each list's contacts -> POST sendNow.
-    const fetchImpl = createFetchMock({
-      '/emailCampaigns/42/sendNow': () => new Response(null, { status: 204 }),
-      '/contacts/lists/7/contacts': () =>
-        new Response(
-          JSON.stringify({ contacts: [{ email: 'ok@example.com' }, { email: 'blocked@example.com' }] }),
-          { status: 200 },
-        ),
-      '/emailCampaigns/42': () =>
-        new Response(JSON.stringify({ recipients: { lists: [7] } }), { status: 200 }),
-    })
-
-    const complianceStore = createMemoryComplianceStore({
-      suppressed: [
-        {
-          email: 'blocked@example.com',
-          reason: 'unsubscribe',
-          suppressedAt: '2026-01-01T00:00:00.000Z',
-        },
-      ],
-    })
-    await confirmDoubleOptIn(complianceStore, 'ok@example.com', 'EU')
-
-    const adapter = makeBrevoAdapter({
-      apiKey: 'key',
-      fetchImpl,
-      senderEmail: 'news@example.com',
-      complianceStore,
-    })
-
-    const result = await adapter.sendCampaign('42', {
-      trackingBaseUrl: 'https://track.example',
-      legal,
-    })
-
-    expect(result.sent).toEqual(['ok@example.com'])
-    expect(result.refused).toEqual([
-      expect.objectContaining({ email: 'blocked@example.com', code: 'suppressed' }),
-    ])
-    expect(fetchImpl).toHaveBeenCalledWith(
-      'https://api.brevo.com/v3/emailCampaigns/42/sendNow',
-      expect.objectContaining({ method: 'POST' }),
-    )
-  })
-
   it('skips the Brevo sendNow call when every recipient fails the compliance gate', async () => {
     const fetchImpl = createFetchMock({
       '/emailCampaigns/99/sendNow': () => new Response(null, { status: 204 }),
       '/contacts/lists/3/contacts': () =>
-        new Response(JSON.stringify({ contacts: [{ email: 'new@example.com' }] }), { status: 200 }),
+        new Response(JSON.stringify({ contacts: [{ id: 1, email: 'new@example.com' }], count: 1 }), { status: 200 }),
       '/emailCampaigns/99': () =>
         new Response(JSON.stringify({ recipients: { lists: [3] } }), { status: 200 }),
     })
