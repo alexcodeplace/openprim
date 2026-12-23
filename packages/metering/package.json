@@ -53,9 +53,6 @@
   "peerDependenciesMeta": {
     "@cloudflare/workers-types": {
       "optional": true
-    },
-    "drizzle-orm": {
-      "optional": true
     }
   },
   "devDependencies": {

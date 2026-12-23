@@ -1,5 +1,23 @@
 # @openprim/commerce-inventory
 
+## 0.2.0
+
+### Minor Changes
+
+- 4965022: `putBack` puts returned goods back on sale. It only runs when your app calls it, because a returned item may be broken. Tell it the hold or the order line the item was sold from, and it refuses to put back more than was sold there. A retry with the same key counts once.
+  
+  **There is a new table, `stock_return`, so run `pushSchema` before you call it.** With Drizzle Kit, add `stockReturn` to your schema file if you list the tables one by one, then run `drizzle-kit generate` and `drizzle-kit migrate`.
+
+### Patch Changes
+
+- 5e66418: `reserve` no longer sells the last item twice when your transactions run at "repeatable read" or "serializable". At "read committed", the default of PostgreSQL, it was right already.
+  
+  At the two higher levels, the functions of this package now throw `StockReservationError` with the new code `STOCK_RESERVATION_RETRY` when another transaction was in the way, instead of the bare error of PostgreSQL. Run the whole transaction again then. The new `isRetryableStockError` recognises it, and also a conflict that PostgreSQL only reports at commit. A deadlock gives the same error at every level. If you have a retry loop that looks for the code of PostgreSQL in `error.cause.code`, it keeps working.
+  
+  A cart that asks for its hold again no longer gets one that is being released or swept at that moment. `updated_at` of the stock row now changes when stock is held. There is no migration.
+- Updated dependencies [fe3045e]
+  - @openprim/db@0.3.3
+
 ## 0.1.5
 
 ### Patch Changes

@@ -122,6 +122,7 @@
   },
   "devDependencies": {
     "@cloudflare/workers-types": "catalog:",
+    "@openprim/db": "workspace:*",
     "@tooling/tsdown-config": "workspace:*",
     "aws4fetch": "^1.0.20",
     "tsdown": "catalog:",
@@ -130,8 +131,5 @@
     "vitest": "catalog:",
     "drizzle-orm": "catalog:",
     "@tooling/vitest-config": "workspace:^"
-  },
-  "dependencies": {
-    "@openprim/db": "workspace:^"
   }
 }

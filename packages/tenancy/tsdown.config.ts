@@ -10,8 +10,9 @@ export default defineConfig({
       'src/isolation-fk.ts',
       'src/isolation-rls.ts',
     ],
+    // The build copies the types out of @openprim/db, a dev dependency,
+    // so installing tenancy does not install a database.
     neverBundle: [
-      '@openprim/db',
       'drizzle-orm',
       'drizzle-orm/pg-core',
       'drizzle-orm/pglite',
