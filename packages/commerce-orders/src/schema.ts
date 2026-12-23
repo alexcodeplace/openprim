@@ -3,6 +3,7 @@ import {
   bigint,
   boolean,
   check,
+  index,
   integer,
   jsonb,
   pgTable,
@@ -52,7 +53,7 @@ export const orderLine = pgTable('order_line', {
   lineTotal: bigint('line_total', { mode: 'bigint' }).notNull(),
   vendorId: text('vendor_id'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
-})
+}, (t) => [index('ix_order_line_order').on(t.orderId)])
 
 export const vendorSplit = pgTable('vendor_split', {
   id: uuid('id').primaryKey().defaultRandom(),
@@ -97,6 +98,7 @@ export const refundIntent = pgTable(
   (t) => [
     uniqueIndex('uq_refund_intent_seq').on(t.orderId, t.seq),
     uniqueIndex('uq_refund_intent_operation').on(t.orderId, t.operationId),
+    index('ix_refund_intent_order').on(t.orderId).where(sql`${t.status} IN ('pending', 'executed')`),
     check('refund_intent_amount_chk', sql`${t.amount} > 0`),
   ],
 )

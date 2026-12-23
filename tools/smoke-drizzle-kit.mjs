@@ -1,5 +1,6 @@
 // Packs a few packages, installs the tarballs in an empty project and runs drizzle-kit generate on their tables.
-// Drizzle Kit exits with 0 when it cannot load a schema file, so this looks for the tables it made.
+// Drizzle Kit exits with 0 when it cannot load a schema file, so this looks for the tables it made. With `installer`, it also
+// checks that its migration makes the same indexes as our own installer: a unique one that is missing lets wrong rows in.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
@@ -22,6 +23,26 @@ const CASES = [
     name: 'commerce-marketplace',
     schema: "import { marketplaceDbSchema } from '@openprim/commerce-marketplace'\nexport const { orderLine, order, product, vendor } = marketplaceDbSchema",
     tables: ['order', 'order_line', 'product', 'vendor'],
+  },
+  {
+    name: 'commerce-orders',
+    schema: "export { order, orderLine, orderStep, refundIntent, vendorSplit } from '@openprim/commerce-orders'",
+    tables: ['order', 'order_line', 'order_step', 'refund_intent', 'vendor_split'],
+    installer: 'pushSchema',
+  },
+  {
+    name: 'commerce-inventory',
+    schema: "export { inventoryItem, stockReservation } from '@openprim/commerce-inventory'",
+    tables: ['inventory_item', 'stock_reservation'],
+    installer: 'pushSchema',
+  },
+  {
+    name: 'inventory',
+    schema: "import { inventorySchema } from '@openprim/inventory'\nexport const { stockCostLayer, stockItem, stockLocation, stockMovement, stockPosition } = inventorySchema",
+    tables: ['stock_cost_layer', 'stock_item', 'stock_location', 'stock_movement', 'stock_position'],
+    installer: 'pushSchema',
+    // Our installer leaves out items without a SKU. The unique constraint of the table does not count those either.
+    alike: ['uq_stock_item_tenant_sku'],
   },
 ]
 
@@ -61,9 +82,27 @@ function install(name) {
   }
 }
 
+/** The indexes in an empty database after our installer, and in another one after the migration of Drizzle Kit. */
+function compareIndexes(name, installer, alike = []) {
+  link('@electric-sql/pglite', packageDir(name))
+  fs.writeFileSync(path.join(scratch, `${name}-indexes.mjs`), `
+    import fs from 'node:fs'
+    import { createPgliteClient } from '@openprim/db/pglite'
+    import { ${installer} } from '@openprim/${name}'
+    const [ours, kits] = [createPgliteClient(), createPgliteClient()]
+    await ${installer}(ours)
+    for (const file of fs.readdirSync('./${name}').filter((file) => file.endsWith('.sql'))) await kits.$client.exec(fs.readFileSync('./${name}/' + file, 'utf8'))
+    const indexes = async (db) => (await db.$client.query("SELECT indexdef FROM pg_indexes WHERE schemaname = 'public' ORDER BY indexdef")).rows.map((row) => row.indexdef)
+    console.log(JSON.stringify([await indexes(ours), await indexes(kits)]))
+    process.exit()`)
+  const [ours, kits] = JSON.parse(run(process.execPath, [`${name}-indexes.mjs`], scratch).stdout)
+    .map((indexes) => indexes.filter((index) => !alike.some((each) => index.includes(` ${each} ON `))))
+  assert.deepEqual(kits, ours, `SMOKE DRIZZLE KIT FAIL: ${SCOPE}${name} makes other indexes with Drizzle Kit than with ${installer}`)
+}
+
 try {
   fs.writeFileSync(path.join(scratch, 'package.json'), JSON.stringify({ name: 'app', private: true, type: 'module' }))
-  for (const { name, schema, tables } of CASES) {
+  for (const { name, schema, tables, installer, alike } of CASES) {
     install(name)
     fs.writeFileSync(path.join(scratch, `${name}.ts`), `${schema}\n`)
     const kit = path.join(root, 'node_modules/drizzle-kit/bin.cjs')
@@ -73,6 +112,7 @@ try {
     const sql = migrations.map((file) => fs.readFileSync(path.join(out, file), 'utf8')).join('\n')
     const made = [...sql.matchAll(/CREATE TABLE "([^"]+)"/g)].map((match) => match[1]).sort()
     assert.deepEqual(made, tables, `SMOKE DRIZZLE KIT FAIL: ${SCOPE}${name}\n${stdout}${stderr}`)
+    if (installer) compareIndexes(name, installer, alike)
   }
   console.log(`SMOKE DRIZZLE KIT PASS: drizzle-kit generate made the tables of ${CASES.map(({ name }) => name).join(', ')} from their tarballs`)
 } finally {
