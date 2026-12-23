@@ -11,7 +11,7 @@ export type ContentTypeInput = Partial<Omit<ContentTypeDefinition, 'key' | 'publ
   public: boolean
   /** Your own words for some of the labels. The rest is in English, made from the names. */
   labels?: Partial<ContentTypeLabels>
-  /** The names of the rights are `<key>.create`, `<key>.editOwn` and so on. Nobody has them until you give them. */
+  /** The names of the rights are `<key>.create`, `<key>.editOwn` and so on. Nobody has them until you give them. Visitors need `<key>.read`. */
   capabilities?: Partial<ContentTypeCapabilities>
 }
 

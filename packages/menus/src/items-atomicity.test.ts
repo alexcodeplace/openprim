@@ -3,7 +3,9 @@ import { asc, eq, sql } from 'drizzle-orm'
 import { makePgHarness } from './pg-harness.js'
 import { menuItems, menusMigrationSql } from './schema.js'
 import { createMenu, deleteMenu } from './menus.js'
-import { addMenuItem, moveMenuItem, removeMenuItem, reorderMenuItems } from './items.js'
+import { addMenuItem, moveMenuItem, removeMenuItem, reorderMenuItems, updateMenuItem } from './items.js'
+import { getMenuTree } from './read.js'
+import { saveMenu } from './save.js'
 
 const admin = { id: 'admin', canManageMenus: true }
 // poolMax > 1: concurrent calls get their own connections, so the pool does not serialize them.
@@ -107,6 +109,20 @@ describe('concurrent reorders', () => {
       expect([forward, backward]).toContainEqual(order)
     }
   })
+})
+
+it('keeps an edit of an item that arrives while the whole menu is being saved', async () => {
+  const menu = await createMenu(h.db, admin, { key: 'save-and-edit', label: 'Save and edit' })
+  const [id] = await addRoots(menu.id, ['a'])
+  const edit = await h.db.transaction(async (tx) => {
+    await saveMenu(tx, admin, { key: 'save-and-edit', items: [{ id, label: 'Saved', target: { kind: 'url', url: '/saved' } }] })
+    const waiting = updateMenuItem(h.db, admin, id!, { openInNew: true })
+    waiting.catch(() => undefined) // checked below
+    await new Promise((resolve) => { setTimeout(resolve, 300) })
+    return { waiting }
+  })
+  await edit.waiting
+  expect((await getMenuTree(h.db, 'save-and-edit'))?.items).toMatchObject([{ id, label: 'Saved', url: '/saved', openInNew: true }])
 })
 
 it('allocates distinct positions when connections append siblings concurrently', async () => {

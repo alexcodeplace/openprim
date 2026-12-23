@@ -37,16 +37,18 @@ const status = (key: string, published: boolean, internal = false): ResolvedCont
   dateLabel: 'lastModified', transitionInput: 'none', origin: 'db', version: 1, revision: 1, active: true, canonicalHash: 'b'.repeat(64),
 })
 const statuses = [status('published', true), status('draft', false), status('scheduled', false), status('trashed', false, true), status('archived', true, true)]
-const entries = statuses.flatMap(({ key }) => ['writer', 'other'].flatMap((author) => (['public', 'members'] as const).map((visibility) =>
+const entries = statuses.flatMap(({ key }) => ['writer', 'other'].flatMap((author) => (['public', 'members', 'private'] as const).map((visibility) =>
   ({ id: crypto.randomUUID(), slug: `${key}-${author}-${visibility}`, author, status: key, visibility }))))
 const isPublic = (entry: (typeof entries)[number]) => entry.status === 'published' && entry.visibility === 'public'
 const principals: [string, ContentPrincipal, (entry: (typeof entries)[number]) => boolean][] = [
   ['a reader', { id: 'reader', capabilities: new Set(['read']) }, isPublic],
-  ['a member', { id: 'reader', member: true, capabilities: new Set(['read']) }, (entry) => entry.status === 'published'],
+  ['a member', { id: 'reader', member: true, capabilities: new Set(['read']) }, (entry) => entry.status === 'published' && entry.visibility !== 'private'],
   ['an author who may not edit', { id: 'writer', capabilities: new Set(['read']) }, isPublic],
-  ['an author', { id: 'writer', capabilities: new Set(['read', 'edit_own']) }, (entry) => isPublic(entry) || entry.author === 'writer'],
-  ['an editor', { id: 'editor', capabilities: new Set(['read', 'edit_others']) }, () => true],
-  ['an editor who also writes', { id: 'writer', capabilities: new Set(['read', 'edit_others']) }, () => true],
+  ['an author', { id: 'writer', capabilities: new Set(['read', 'edit_own']) }, (entry) => isPublic(entry) || (entry.author === 'writer' && entry.visibility !== 'private')],
+  ['an author who may read private entries', { id: 'writer', capabilities: new Set(['read', 'edit_own', 'read_private']) },
+    (entry) => entry.author === 'writer' || (entry.status === 'published' && entry.visibility !== 'members')],
+  ['an editor', { id: 'editor', capabilities: new Set(['read', 'edit_others']) }, (entry) => entry.visibility !== 'private'],
+  ['an editor who also writes', { id: 'writer', capabilities: new Set(['read', 'edit_others']) }, (entry) => entry.visibility !== 'private'],
 ]
 
 describe.each([['Postgres', postgres], ['D1', d1]] as const)('entries that are not published, or for members, on %s', (_name, open) => {
@@ -66,6 +68,6 @@ it('a single read follows the same rule', () => {
   for (const [who, principal, mayRead] of principals) for (const entry of entries) {
     const read = () => authorizeContentAction({ principal, type, operation: 'read', entry, status: statuses.find(({ key }) => key === entry.status)! })
     if (mayRead(entry)) expect(read, `${who}: ${entry.slug}`).not.toThrow()
-    else expect(read, `${who}: ${entry.slug}`).toThrow(/edit|membership/)
+    else expect(read, `${who}: ${entry.slug}`).toThrow(/edit|membership|readPrivate/)
   }
 })

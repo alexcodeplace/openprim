@@ -112,8 +112,13 @@ export function createDbSubmissionStore(client: FormsDb): SubmissionStore {
         const [row] = await db.insert(formSubmissions).values({ id: s.id, ...values }).onConflictDoNothing().returning()
         if (row) return rowToSubmission(row)
         const saved = await get(s.formId, s.id)
-        // A message that was taken for spam does not stand in the way of the same one when it is not.
-        if (saved && sameData(saved.data, s.data) && (values.spam || !saved.spam)) return { ...saved, repeated: true }
+        if (saved && sameData(saved.data, s.data)) {
+          if (values.spam || !saved.spam) return { ...saved, repeated: true }
+          // It was taken for spam at first, and now it is not. When it comes twice at the same moment, one of them is the first.
+          const [cleared] = await db.update(formSubmissions).set({ spam: false, meta: s.meta, createdAt: new Date() })
+            .where(and(eq(formSubmissions.id, s.id), eq(formSubmissions.spam, true))).returning()
+          return cleared ? rowToSubmission(cleared) : { ...saved, spam: false, repeated: true }
+        }
       }
       const rows = await db.insert(formSubmissions).values(values).returning()
       return rowToSubmission(rows[0]!)

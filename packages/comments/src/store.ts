@@ -515,7 +515,16 @@ export async function listForModeration(
 /** Deletes all comments on a record, for example because the record itself is deleted. For moderators. */
 export async function removeTarget(db: CommentsDb, target: CommentTarget, actor: Actor, opts: StoreOpts = {}): Promise<void> {
   assertCanModerate(actor, 'removeTarget', target.id)
-  await on(db).delete(comments).where(and(eq(comments.targetType, target.type), eq(comments.targetId, target.id), inScope(opts)))
+  const q = on(db), onTarget = and(eq(comments.targetType, target.type), eq(comments.targetId, target.id), inScope(opts))
+  if (!supportsPostgresTransactions(q)) {
+    await on(db).delete(comments).where(onTarget)
+    return
+  }
+  // As in `remove`: first wait for the replies that are being saved, and then delete them too.
+  await q.transaction(async (tx) => {
+    await tx.select({ id: comments.id }).from(comments).where(onTarget).for('update')
+    await tx.delete(comments).where(onTarget)
+  }, { isolationLevel: 'read committed' })
 }
 
 // Helper: extract CommentAuthor from a row (used for authz checks)
