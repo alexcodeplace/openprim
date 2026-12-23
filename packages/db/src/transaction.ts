@@ -31,6 +31,12 @@ export function isTransactionCapabilityError(error: unknown): error is Transacti
 
 const transactionAuthenticatorKey = Symbol.for('@openprim/db.transaction-authenticator')
 const transactionIdentityValidatorKey = Symbol.for('@openprim/db.transaction-identity-validator')
+const clientKey = Symbol.for('@openprim/db.client')
+
+/** Whether this client or transaction came from `@openprim/db`, from any copy of it. */
+export function isOwnHandle(handle: object): boolean {
+  return Reflect.get(handle, clientKey) === true || Reflect.get(handle, transactionAuthenticatorKey) !== undefined
+}
 
 type TransactionIdentityAuthenticator = (
   candidate: object,
@@ -221,6 +227,140 @@ function guardValue<T>(
   }) as T
 }
 
+type TrackOperation = <Result>(operation: PromiseLike<Result>) => Promise<Result>
+
+/** The handle that our packages work with: it knows its identity, gives plain rows on every driver, and stops when `isActive` does. */
+export function createFacade<T extends object>(
+  raw: T,
+  isActive: () => boolean,
+  trackOperation: TrackOperation,
+): T & TransactionCapability {
+  let facade: T & TransactionCapability
+  let identity: TransactionIdentity
+  const validateIdentity: TransactionIdentityValidator =
+    (candidate) => isActive() && candidate === facade
+  const authenticate: TransactionIdentityAuthenticator =
+    (candidate) => validateIdentity(candidate) ? identity : undefined
+  const assertActive = () => {
+    getActiveTransactionIdentity(facade)
+  }
+  facade = new Proxy({}, {
+    get(_target, property) {
+      if (property === transactionAuthenticatorKey) return authenticate
+      if (typeof property === 'number' || !transactionProperties.has(property)) return undefined
+      const handle = raw as T & TransactionalHandle
+      if (property === 'execute') {
+        return (...args: unknown[]) => {
+          try {
+            assertActive()
+            const execute = handle.execute ?? handle.all
+            if (execute === undefined) {
+              throw new TransactionCapabilityError('inactive')
+            }
+            return trackOperation(
+              Promise.resolve(execute.apply(raw, args)).then(normalizeRows),
+            )
+          } catch (error) {
+            const rejection = Promise.reject(error)
+            void rejection.catch(() => undefined)
+            return rejection
+          }
+        }
+      }
+      if (property === 'transaction' && handle.transaction !== undefined) {
+        return async <NestedResult>(
+          nestedCallback: (nested: T & TransactionCapability) => Promise<NestedResult>,
+          nestedConfig?: unknown,
+        ) => {
+          assertActive()
+          return trackOperation(
+            runTransaction(raw, handle.transaction!, nestedCallback, nestedConfig),
+          )
+        }
+      }
+
+      const member = Reflect.get(raw, property, raw)
+      if (typeof member === 'function') {
+        return (...args: unknown[]) => {
+          assertActive()
+          const result = Reflect.apply(member, raw, args)
+          if (
+            (terminalOperationProperties.has(property) || property === 'values') &&
+            isPromiseLike(result)
+          ) {
+            return guardValue(
+              trackOperation(result),
+              assertActive,
+              trackOperation,
+            )
+          }
+          return guardValue(result, assertActive, trackOperation)
+        }
+      }
+      assertActive()
+      return guardValue(member, assertActive, trackOperation)
+    },
+    getOwnPropertyDescriptor(_target, property) {
+      if (
+        typeof property === 'number' ||
+        !transactionProperties.has(property) ||
+        !hasTransactionProperty(raw as T & TransactionalHandle, property)
+      ) return undefined
+      assertActive()
+      return {
+        configurable: true,
+        enumerable: false,
+        value: Reflect.get(facade, property),
+        writable: false,
+      }
+    },
+    getPrototypeOf() {
+      assertActive()
+      return Reflect.getPrototypeOf(raw)
+    },
+    has(_target, property) {
+      assertActive()
+      return (
+        typeof property !== 'number' &&
+        transactionProperties.has(property) &&
+        hasTransactionProperty(raw as T & TransactionalHandle, property)
+      )
+    },
+    ownKeys() {
+      assertActive()
+      return [...transactionProperties].filter((property) =>
+        hasTransactionProperty(raw as T & TransactionalHandle, property),
+      )
+    },
+    set() {
+      return false
+    },
+    defineProperty() {
+      return false
+    },
+    deleteProperty() {
+      return false
+    },
+    setPrototypeOf() {
+      return false
+    },
+    preventExtensions() {
+      return false
+    },
+    isExtensible() {
+      assertActive()
+      return true
+    },
+  }) as T & TransactionCapability
+
+  identity = Object.freeze(Object.defineProperty(
+    { $platformTransactionIdentity: 'v1' } as const,
+    transactionIdentityValidatorKey,
+    { value: validateIdentity },
+  ))
+  return facade
+}
+
 async function runTransaction<T extends object, R>(
   owner: object,
   transaction: (...args: unknown[]) => unknown,
@@ -231,10 +371,8 @@ async function runTransaction<T extends object, R>(
     owner,
     async (raw: T) => {
       let active = true
-      let facade: T & TransactionCapability
-      let identity: TransactionIdentity
       const operations: Promise<unknown>[] = []
-      const trackOperation = <Result>(operation: PromiseLike<Result>): Promise<Result> => {
+      const trackOperation: TrackOperation = <Result>(operation: PromiseLike<Result>): Promise<Result> => {
         const promise = Promise.resolve(operation)
         operations.push(promise)
         void promise.catch(() => undefined)
@@ -257,127 +395,7 @@ async function runTransaction<T extends object, R>(
         }
         if (rejected) throw rejection
       }
-      const validateIdentity: TransactionIdentityValidator =
-        (candidate) => active && candidate === facade
-      const authenticate: TransactionIdentityAuthenticator =
-        (candidate) => validateIdentity(candidate) ? identity : undefined
-      const assertActive = () => {
-        getActiveTransactionIdentity(facade)
-      }
-      facade = new Proxy({}, {
-        get(_target, property) {
-          if (property === transactionAuthenticatorKey) return authenticate
-          if (typeof property === 'number' || !transactionProperties.has(property)) return undefined
-          const handle = raw as T & TransactionalHandle
-          if (property === 'execute') {
-            return (...args: unknown[]) => {
-              try {
-                assertActive()
-                const execute = handle.execute ?? handle.all
-                if (execute === undefined) {
-                  throw new TransactionCapabilityError('inactive')
-                }
-                return trackOperation(
-                  Promise.resolve(execute.apply(raw, args)).then(normalizeRows),
-                )
-              } catch (error) {
-                const rejection = Promise.reject(error)
-                void rejection.catch(() => undefined)
-                return rejection
-              }
-            }
-          }
-          if (property === 'transaction' && handle.transaction !== undefined) {
-            return async <NestedResult>(
-              nestedCallback: (nested: T & TransactionCapability) => Promise<NestedResult>,
-              nestedConfig?: unknown,
-            ) => {
-              assertActive()
-              return trackOperation(
-                runTransaction(raw, handle.transaction!, nestedCallback, nestedConfig),
-              )
-            }
-          }
-
-          const member = Reflect.get(raw, property, raw)
-          if (typeof member === 'function') {
-            return (...args: unknown[]) => {
-              assertActive()
-              const result = Reflect.apply(member, raw, args)
-              if (
-                (terminalOperationProperties.has(property) || property === 'values') &&
-                isPromiseLike(result)
-              ) {
-                return guardValue(
-                  trackOperation(result),
-                  assertActive,
-                  trackOperation,
-                )
-              }
-              return guardValue(result, assertActive, trackOperation)
-            }
-          }
-          assertActive()
-          return guardValue(member, assertActive, trackOperation)
-        },
-        getOwnPropertyDescriptor(_target, property) {
-          if (
-            typeof property === 'number' ||
-            !transactionProperties.has(property) ||
-            !hasTransactionProperty(raw as T & TransactionalHandle, property)
-          ) return undefined
-          assertActive()
-          return {
-            configurable: true,
-            enumerable: false,
-            value: Reflect.get(facade, property),
-            writable: false,
-          }
-        },
-        getPrototypeOf() {
-          assertActive()
-          return Reflect.getPrototypeOf(raw)
-        },
-        has(_target, property) {
-          assertActive()
-          return (
-            typeof property !== 'number' &&
-            transactionProperties.has(property) &&
-            hasTransactionProperty(raw as T & TransactionalHandle, property)
-          )
-        },
-        ownKeys() {
-          assertActive()
-          return [...transactionProperties].filter((property) =>
-            hasTransactionProperty(raw as T & TransactionalHandle, property),
-          )
-        },
-        set() {
-          return false
-        },
-        defineProperty() {
-          return false
-        },
-        deleteProperty() {
-          return false
-        },
-        setPrototypeOf() {
-          return false
-        },
-        preventExtensions() {
-          return false
-        },
-        isExtensible() {
-          assertActive()
-          return true
-        },
-      }) as T & TransactionCapability
-
-      identity = Object.freeze(Object.defineProperty(
-        { $platformTransactionIdentity: 'v1' } as const,
-        transactionIdentityValidatorKey,
-        { value: validateIdentity },
-      ))
+      const facade = createFacade(raw, () => active, trackOperation)
       try {
         const result = await callback(facade)
         await settleOperations()
@@ -404,6 +422,7 @@ export function withTransactionIdentity<T extends object>(database: T): T {
   const transaction = (database as T & TransactionalHandle).transaction
   if (transaction === undefined) return database
 
+  Object.defineProperty(database, clientKey, { configurable: true, value: true })
   Object.defineProperty(database, 'transaction', {
     configurable: true,
     value: <R>(

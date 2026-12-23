@@ -21,9 +21,11 @@ const teams = createTenancy({
 const acme = await teams.createTenant({ slug: 'acme', name: 'Acme', ownerId: 'ann' })
 await teams.addMember({ tenantId: acme.id, userId: 'bob', roleKey: 'viewer', status: 'active' })
 
-await teams.resolveCapabilities('ann', acme.id) // ['projects:read', 'projects:write']
-await teams.resolveCapabilities('bob', acme.id) // ['projects:read']
-await teams.resolveCapabilities('eve', acme.id) // []
+await teams.can(acme.id, 'ann', 'projects:write') // true
+await teams.can(acme.id, 'bob', 'projects:write') // false
+await teams.can(acme.id, 'eve', 'projects:read') // false
+
+await teams.resolveCapabilities('ann', acme.id) // all of them: ['projects:read', 'projects:write']
 ```
 
 `db` is your Postgres database from `@openprim/db`. Whoever creates a team is its first member, with the role `owner`. Call it
