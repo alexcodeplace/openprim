@@ -27,8 +27,10 @@ export async function reconcilePreparedInvoiceDocument<S extends InvoiceDocument
     if (!reader) throw new InvoiceDocumentError('INVOICE_DOCUMENT_RECONCILIATION_UNAVAILABLE')
     const credentials = await credentialsForDocument(db, scope, runtime, row, false)
     const key = documentKey(id)
+    const requestedAt = (await protocol(db, id))?.providerCalledAt
     let found: unknown
-    try { found = await reader.read({ ...credentials }, { idempotencyKey: key, documentType: row.documentType, currency: row.currency, totalMinor: row.totalMinor }) }
+    try { found = await reader.read({ ...credentials }, { idempotencyKey: key, documentType: row.documentType, currency: row.currency, totalMinor: row.totalMinor,
+      ...(requestedAt ? { requestedAt } : {}) }) }
     catch { throw new InvoiceDocumentError('INVOICE_DOCUMENT_INTEGRITY') }
     v.object(found, 'providerResult')
     if (found.status === 'unknown') return original
