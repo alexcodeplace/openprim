@@ -199,10 +199,12 @@
         "@openprim/util"
       ],
       "peer": [
+        "@openprim/ledger",
         "drizzle-orm",
         "stripe"
       ],
       "optional_peers": [
+        "@openprim/ledger",
         "drizzle-orm",
         "stripe"
       ],

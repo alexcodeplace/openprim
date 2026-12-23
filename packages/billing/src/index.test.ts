@@ -386,6 +386,10 @@ describe('settleCharge for a charge that was paid', () => {
     expect(error).toMatchObject({ code: 'CHARGE_CONFLICT', context: { chargeKey: 'ord-1', amount: 800, currency: 'USD' } })
   })
 
+  it('does not take the row of an open charge for a payment', async () => {
+    await expect(again({}, { ...paid, status: 'pending' } as never)).rejects.toBeInstanceOf(ChargeIntentPendingError)
+  })
+
   it('still works with a store that only says that it was settled', async () => {
     await expect(again({}, 'settled')).resolves.toEqual({ kind: 'settled', chargeKey: 'ord-1', providerRef: '', amount: 800, currency: 'usd' })
   })
@@ -622,10 +626,10 @@ describe('ingestWebhook M5 claim floor', () => {
       for (const id of holders.keys()) holders.set(id, 'a later delivery')
       throw new Error('too slow')
     })
-    expect([...holders]).toEqual([['evt_retry', 'a later delivery'], ['stripe:settlement:pi_retry', 'a later delivery']])
+    expect([...holders]).toEqual([['evt_retry', 'a later delivery'], ['stripe:settlement:pi_retry:ord-retry', 'a later delivery']])
     holders.clear()
     expect((await deliver()).status).toBe(200)
-    expect([...processed]).toEqual(['evt_retry', 'stripe:settlement:pi_retry'])
+    expect([...processed]).toEqual(['evt_retry', 'stripe:settlement:pi_retry:ord-retry'])
     expect((await deliver(async () => { throw new Error('must not run again') })).status).toBe(200)
     expect(await db.select().from(ledgerEntries)).toHaveLength(1)
   })
@@ -694,6 +698,7 @@ describe('ingestWebhook with several events about the same money', () => {
     const db = await createTestDb()
     const dedupStore = memoryDedupStore()
     const seen: string[] = []
+    const book = () => confirmSettlement(settlement.chargeKey, settlement, { ledger: asLedgerSeam(), db })
     const deliver = async (event: ProviderEvent, during: () => Promise<void> = async () => {}) => (await ingestWebhook(
       new Request('https://host/webhook', { method: 'POST', body: '{}' }),
       {
@@ -702,7 +707,7 @@ describe('ingestWebhook with several events about the same money', () => {
         dispatch: async ({ eventId }) => { await during(); seen.push(eventId) },
       },
     )).status
-    return { deliver, seen, dedupStore, booked: async () => (await db.select().from(ledgerEntries)).length }
+    return { deliver, seen, dedupStore, book, booked: async () => (await db.select().from(ledgerEntries)).length }
   }
 
   it.each([['payment', settlement], ['refund', refund]])('dispatches a %s once', async (_name, money) => {
@@ -720,6 +725,42 @@ describe('ingestWebhook with several events about the same money', () => {
     expect(seen).toEqual(['evt_1', 'evt_2'])
   })
 
+  it('dispatches once when two events about a payment come at the same time', async () => {
+    const { deliver, seen, booked } = await open()
+    const deliverBoth = () => Promise.all(['evt_1', 'evt_2'].map((eventId) => deliver({ eventId, ...settlement })))
+    expect((await deliverBoth()).sort()).toEqual([200, 503])
+    expect(await deliverBoth()).toEqual([200, 200])
+    expect([seen.length, await booked()]).toEqual([1, 1])
+  })
+
+  it('dispatches every payment of a provider whose providerRef is the subscription', async () => {
+    const { deliver, seen, booked } = await open()
+    const paidFor = (month: string) => ({ ...settlement, chargeKey: `I-1:${month}`, providerRef: 'I-1' })
+    for (const [index, month] of ['2026-07', '2026-08', '2026-08'].entries()) {
+      expect(await deliver({ eventId: `evt_${index}`, ...paidFor(month) })).toBe(200)
+    }
+    expect([seen, await booked()]).toEqual([['evt_0', 'evt_1'], 2])
+  })
+
+  it('remembers only the event when the provider has no ID for the payment', async () => {
+    const { deliver, seen, dedupStore } = await open()
+    for (const eventId of ['evt_1', 'evt_2']) await deliver({ eventId, ...settlement, providerRef: '' })
+    expect(seen).toEqual(['evt_1', 'evt_2'])
+    expect(dedupStore.processed()).toEqual(['evt_1', 'evt_2'])
+  })
+
+  it('goes on with a store that has only the events an earlier version handled', async () => {
+    const { deliver, seen, dedupStore, book, booked } = await open()
+    await book()
+    await dedupStore.markProcessed('evt_1')
+    expect(await deliver({ eventId: 'evt_1', ...settlement })).toBe(200)
+    expect(seen).toEqual([])
+    // The payment has no ID of its own there, so its next event is dispatched. The ledger has it once.
+    expect(await deliver({ eventId: 'evt_2', ...settlement })).toBe(200)
+    expect(await deliver({ eventId: 'evt_3', ...settlement })).toBe(200)
+    expect([seen, await booked()]).toEqual([['evt_2'], 1])
+  })
+
   it('leaves it to the second event when the first one fails', async () => {
     const { deliver, seen } = await open()
     let second: number | undefined
@@ -735,7 +776,7 @@ describe('ingestWebhook with several events about the same money', () => {
 
   it('starts again when the claims of a stopped server run out', async () => {
     const { deliver, seen, dedupStore } = await open()
-    for (const id of ['evt_1', 'stripe:settlement:pi_1']) await dedupStore.claim(id, 'stopped')
+    for (const id of ['evt_1', 'stripe:settlement:pi_1:ord-1']) await dedupStore.claim(id, 'stopped')
     expect(await deliver({ eventId: 'evt_1', ...settlement })).toBe(503)
     dedupStore.expire()
     expect(await deliver({ eventId: 'evt_1', ...settlement })).toBe(200)
@@ -851,7 +892,7 @@ describe('ingestWebhook owns-its-Response floor', () => {
     )
 
     expect(res.status).toBe(200)
-    expect(dedup.marked).toEqual(['evt_post_refund', 'stripe:refund:re_x'])
+    expect(dedup.marked).toEqual(['evt_post_refund', idempotencyKey(['stripe', 'refund', 're_x', 'refund:ord-post-2:re_x'])])
     expect(dispatch).toHaveBeenCalledTimes(1)
   })
 

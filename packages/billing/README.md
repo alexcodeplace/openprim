@@ -5,7 +5,7 @@ More on the package page: [openprim.net/packages/billing](https://openprim.net/p
 ## What to install
 
 `npm install @openprim/billing` is enough to run it, and `/stripe` also needs `npm install stripe`. The examples below import
-`@openprim/ledger`, `@openprim/db` and `drizzle-orm` too, so install the ones you use. The type of the database you pass in
+`@openprim/ledger`, `@openprim/db` and `drizzle-orm` too, so install the ones you use, and update `ledger` together with `billing`. The type of the database you pass in
 comes from Drizzle: without `drizzle-orm`, TypeScript can't check it.
 
 ## PayPal
@@ -200,8 +200,9 @@ dispatch: async (event) => {
 - The message only says which payment or refund it is about. Everything else is read from PayPal's API, with the credentials of the
   provider. When that isn't possible the answer is 500, nothing is booked, and PayPal sends the message again for three days. A
   message from PayPal's webhook simulator always ends that way, because its payment doesn't exist.
-- `chargeKey` is PayPal's ID for the payment, like `providerRef`. A refund has the same ID in `providerChargeId`, so save it with
-  the payment.
+- `subscriptionId` says which subscription was paid. `chargeKey` is PayPal's ID for the payment, like `providerRef`. A refund has the
+  same ID in `providerChargeId`, so save it with the payment.
+- Do you compare payments in `settlementPreflight`? Find the subscription by `event.subscriptionId` there.
 - `refundSale` returns the `refundKey` that the webhook has for the same refund. Book it there, in the webhook, or in both. It
   counts once when you pass all of this:
 
@@ -214,13 +215,17 @@ dispatch: async (event) => {
     }, { ledger, db })
   }
   ```
+
+  Choose keys of letters, digits and hyphens, up to 38 of them. PayPal then keeps the key with the refund, and the event has it as
+  `requestKey`. So the refund counts once too when you book the answer under your own key.
 - Any other event has the kind `other`, and `raw` is what the message says. Read the subscription with `getSubscriptionSnapshot`
   before you give access.
 
 ## What `ingestWebhook` takes
 
-- A payment or refund reaches `dispatch` once, also when the provider reports it in several events. Your dedup store keeps an ID
-  for the event and one for the payment or refund, such as `stripe:refund:re_1`, so its ID column has to be text.
+- A payment or refund reaches `dispatch` once, also when the provider reports it in several events. Your dedup store gets two IDs
+  for such an event: the event's own, and one for the payment or refund that starts like `stripe:refund:re_1:`. For PayPal there is a
+  third one, for the delivery. So its ID column has to be text.
 - PayPal's messages can be four days old, and one delivery belongs to one event.
 - Stripe events of connected accounts are `other`, and so are test events when your key is a live one. If you take payments
   directly on connected accounts, look at `event.raw` in `dispatch` and book them yourself.

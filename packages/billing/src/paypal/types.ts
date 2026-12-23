@@ -92,8 +92,10 @@ export type PaypalRefund = {
   status?: string
   state?: string
   sale_id?: string
-  /** The refund key, for refunds this package created. */
+  /** The refund key, for refunds of captures that this package created. */
   custom_id?: string
+  /** The key that `refundSale` was called with, for refunds of subscription payments. */
+  invoice_number?: string
   amount?: PaypalMoney
 }
 

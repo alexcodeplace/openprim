@@ -274,6 +274,7 @@ export const morning: ProviderFactory = (credentials: unknown): PaymentProvider 
       // The signature covers the body and not the headers, so a payment is named after its ID in the body.
       const deliveryId = headers.get('x-webhook-delivery-id')
       if (!deliveryId) throw new WebhookVerificationError('missing Morning x-webhook-delivery-id')
+      const eventId = `delivery:${deliveryId}`
       let payload: unknown
       try {
         payload = JSON.parse(raw) as unknown
@@ -281,10 +282,10 @@ export const morning: ProviderFactory = (credentials: unknown): PaymentProvider 
         throw new WebhookVerificationError('invalid Morning webhook JSON')
       }
       if (headers.get('x-webhook-topic') !== 'payment/received') {
-        return { eventId: deliveryId, kind: 'other', raw: payload }
+        return { eventId, kind: 'other', raw: payload }
       }
       if (typeof payload !== 'object' || payload === null) {
-        return { eventId: deliveryId, kind: 'other', raw: payload }
+        return { eventId, kind: 'other', raw: payload }
       }
       const object = payload as Record<string, unknown>
       const chargeKey = recoverChargeKey(object)
@@ -295,7 +296,7 @@ export const morning: ProviderFactory = (credentials: unknown): PaymentProvider 
       const providerRef = object.id
       if (!chargeKey || amount === null || typeof currency !== 'string' || OTHER_DECIMALS.has(currency.toUpperCase())
         || typeof providerRef !== 'string' || providerRef === '') {
-        return { eventId: deliveryId, kind: 'other', raw: payload }
+        return { eventId, kind: 'other', raw: payload }
       }
       return {
         eventId: `payment:${providerRef}`,
