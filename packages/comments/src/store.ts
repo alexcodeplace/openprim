@@ -164,8 +164,8 @@ export async function list(
 }
 
 /**
- * getById — returns Comment or null; same guest-email redaction as list.
- * Returns tombstoned rows (trashed rows are still valid Comment shapes).
+ * getById — one published comment, or null; same guest-email redaction as list.
+ * A signed-in author also gets their own comment and a moderator any comment, whatever its status.
  */
 export async function getById(
   db: Querier<CommentsSchema>,
@@ -173,9 +173,11 @@ export async function getById(
   actor?: Actor,
   _opts: StoreOpts = {},
 ): Promise<Comment | null> {
-  const [row] = await db.select().from(comments).where(eq(comments.id, id)).limit(1)
-  if (!row) return null
-  return toComment(row, actor?.canModerate ?? false)
+  const canModerate = actor?.canModerate ?? false
+  const own = actor ? and(eq(comments.authorKind, 'user'), eq(comments.authorUserId, actor.id)) : undefined
+  const readable = canModerate ? undefined : or(eq(comments.status, 'published'), own)
+  const [row] = await db.select().from(comments).where(and(eq(comments.id, id), readable)).limit(1)
+  return row ? toComment(row, canModerate) : null
 }
 
 async function getRow(db: Querier<CommentsSchema>, id: string): Promise<Row> {
@@ -317,6 +319,7 @@ export async function post(
 
 /**
  * edit — update body + re-sanitize bodyHtml + bump editedAt.
+ * A published comment waits for review again, unless a moderator edited it. Other statuses stay as they are.
  * sanitize REQUIRED (hard-floor #1).
  * authz: author or canModerate (hard-floor #2).
  */
@@ -344,7 +347,8 @@ export async function edit(
   const bodyHtml = sanitize(body)
   const editedAt = new Date().toISOString()
 
-  await db.update(comments).set({ body, bodyHtml, editedAt }).where(eq(comments.id, id))
+  const status = actor.canModerate ? undefined : sql`CASE WHEN ${comments.status} = 'published' THEN 'pending' ELSE ${comments.status} END`
+  await db.update(comments).set({ body, bodyHtml, editedAt, status }).where(eq(comments.id, id))
 
   return { id, target: { type: row.targetType, id: row.targetId } }
 }

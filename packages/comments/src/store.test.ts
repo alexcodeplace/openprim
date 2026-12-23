@@ -5,7 +5,7 @@ import type { Querier } from '@openprim/db'
 import { CommentAuthzError, CommentSanitizationError, CommentValidationError } from './errors.js'
 import { post, list, listForModeration, getById, edit, setStatus, remove, count } from './store.js'
 import { commentsSchema, commentsTableSql, type CommentsSchema } from './schema.js'
-import type { Actor, Comment, CommentTarget, Page } from './types.js'
+import type { Actor, Comment, CommentStatus, CommentTarget, Page } from './types.js'
 
 type Db = Querier<CommentsSchema>
 
@@ -81,7 +81,7 @@ describe('store — full Gate-3 behavioral contract', () => {
   // ── moderation default = pending ───────────────────────────────────────
   it('new comment defaults to pending even without initialStatus', async () => {
     const ref = await post(db, { target, author: { kind: 'user', userId: 'u1' }, body: 'hi' }, author, sanitize)
-    const c = await getById(db, ref.id)
+    const c = await getById(db, ref.id, moderator)
     expect(c!.status).toBe('pending')
   })
 
@@ -103,7 +103,7 @@ describe('store — full Gate-3 behavioral contract', () => {
       moderator,
       sanitize,
     )
-    const c = await getById(db, ref.id)
+    const c = await getById(db, ref.id, moderator)
     expect(c!.status).toBe('published')
   })
 
@@ -112,7 +112,7 @@ describe('store — full Gate-3 behavioral contract', () => {
     const ref = await post(db, { target, author: { kind: 'user', userId: 'u1' }, body: 'hi' }, author, sanitize)
     await expect(setStatus(db, ref.id, 'published', author)).rejects.toThrow(CommentAuthzError)
     await setStatus(db, ref.id, 'published', moderator)
-    const c = await getById(db, ref.id)
+    const c = await getById(db, ref.id, moderator)
     expect(c!.status).toBe('published')
   })
 
@@ -149,7 +149,7 @@ describe('store — full Gate-3 behavioral contract', () => {
       author,
       sanitize,
     )
-    const c = await getById(db, ref.id)
+    const c = await getById(db, ref.id, moderator)
     expect(c!.bodyHtml).not.toContain('<script>')
     expect(c!.body).toContain('<script>') // raw body preserved for re-edit
   })
@@ -169,11 +169,11 @@ describe('store — full Gate-3 behavioral contract', () => {
   // ── edit re-sanitizes + bumps editedAt ────────────────────────────────
   it('edit re-sanitizes bodyHtml and bumps editedAt', async () => {
     const ref = await post(db, { target, author: { kind: 'user', userId: 'u1' }, body: 'original' }, author, sanitize)
-    const before = await getById(db, ref.id)
+    const before = await getById(db, ref.id, moderator)
     expect(before!.editedAt).toBeNull()
 
     await edit(db, ref.id, 'updated<script>evil</script>', author, sanitize)
-    const after = await getById(db, ref.id)
+    const after = await getById(db, ref.id, moderator)
     expect(after!.body).toBe('updated<script>evil</script>')
     expect(after!.bodyHtml).not.toContain('<script>')
     expect(after!.editedAt).not.toBeNull()
@@ -194,6 +194,7 @@ describe('store — full Gate-3 behavioral contract', () => {
     }
     const ref = await post(db, guest('https://bob.example'), null, sanitize)
     await client.query("UPDATE comments SET author_url = 'javascript:alert(1)' WHERE id = $1", [ref.id])
+    await setStatus(db, ref.id, 'published', moderator)
     expect((await getById(db, ref.id))!.author).toEqual({ kind: 'guest', name: 'Bob' })
   })
 
@@ -209,6 +210,7 @@ describe('store — full Gate-3 behavioral contract', () => {
       sanitize,
     )
     // Public read (no actor)
+    await setStatus(db, ref.id, 'published', moderator)
     const pub = await getById(db, ref.id)
     expect(pub!.author).toEqual({ kind: 'guest', name: 'Bob', url: 'https://bob.example' })
     expect(JSON.stringify(pub!.author)).not.toContain('bob@secret.com')
@@ -238,7 +240,7 @@ describe('store — full Gate-3 behavioral contract', () => {
     await remove(db, parent.id, author)
 
     // Parent tombstoned
-    const tombstone = await getById(db, parent.id)
+    const tombstone = await getById(db, parent.id, moderator)
     expect(tombstone).not.toBeNull()
     expect(tombstone!.body).toBe('')
     expect(tombstone!.bodyHtml).toBe('')
@@ -255,7 +257,7 @@ describe('store — full Gate-3 behavioral contract', () => {
     const ref = await post(db, { target, author: { kind: 'user', userId: 'u1' }, body: 'leaf' }, author, sanitize)
     await setStatus(db, ref.id, 'published', moderator)
     await remove(db, ref.id, author)
-    const c = await getById(db, ref.id)
+    const c = await getById(db, ref.id, moderator)
     expect(c).toBeNull()
   })
 
@@ -323,6 +325,33 @@ describe('store — full Gate-3 behavioral contract', () => {
   // ── getById returns null for missing ──────────────────────────────────
   it('getById returns null for non-existent id', async () => {
     expect(await getById(db, 'no-such-id')).toBeNull()
+  })
+
+  it('getById gives everybody published comments, authors their own and moderators all', async () => {
+    const own = await post(db, { target, author: { kind: 'user', userId: 'u1' }, body: 'mine' }, author, sanitize)
+    const guest = await post(db, { target, author: { kind: 'guest', name: 'Bob' }, body: 'hey' }, null, sanitize)
+    for (const status of ['pending', 'published', 'spam', 'trashed'] as const) {
+      const seenBy = async (id: string, actor?: Actor) => (await getById(db, id, actor))?.status ?? null
+      for (const { id } of [own, guest]) {
+        await setStatus(db, id, status, moderator)
+        for (const actor of [undefined, stranger]) expect(await seenBy(id, actor)).toBe(status === 'published' ? status : null)
+        expect(await seenBy(id, moderator)).toBe(status)
+      }
+      expect(await seenBy(own.id, author)).toBe(status)
+      expect(await seenBy(guest.id, author)).toBe(status === 'published' ? status : null)
+    }
+  })
+
+  it('an edited comment waits for review again, unless a moderator edited it', async () => {
+    const ref = await post(db, { target, author: { kind: 'user', userId: 'u1' }, body: 'first' }, author, sanitize)
+    const after = async (status: CommentStatus, actor: Actor) => {
+      await setStatus(db, ref.id, status, moderator)
+      await edit(db, ref.id, 'changed', actor, sanitize)
+      return (await getById(db, ref.id, moderator))!.status
+    }
+    expect(await after('published', author)).toBe('pending')
+    expect(await after('published', moderator)).toBe('published')
+    for (const status of ['pending', 'spam', 'trashed'] as const) expect(await after(status, author)).toBe(status)
   })
 
   // ── list: default path returns published-only; guest-email redaction in list ──
