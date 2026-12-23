@@ -1,4 +1,5 @@
 import { bigint, bigserial, index, integer, pgTable, text } from 'drizzle-orm/pg-core'
+import type { PortableQuerier } from '@openprim/db/sqlite/d1'
 import type { CommentStatus } from './types.js'
 
 /**
@@ -39,6 +40,8 @@ export const comments = pgTable(
 
 export const commentsSchema = { comments }
 export type CommentsSchema = typeof commentsSchema
+/** A PostgreSQL client or transaction, or a D1 client. */
+export type CommentsDb = PortableQuerier<CommentsSchema>
 
 /**
  * Pure DDL helper — returns a CREATE TABLE SQL string the host applies once.
@@ -71,4 +74,32 @@ CREATE INDEX IF NOT EXISTS ${table}_parent_id_idx ON ${table} (parent_id) WHERE 
 CREATE INDEX IF NOT EXISTS ${table}_status_idx ON ${table} (status);
 CREATE INDEX IF NOT EXISTS ${table}_moderation_idx ON ${table} (status, created_at_ms, seq);
 `.trim()
+}
+
+/** The same table for D1, one statement each. Run them with `batch`, or put them in a migration file. */
+export function commentsD1Sql(): readonly string[] {
+  return [
+    `CREATE TABLE IF NOT EXISTS comments (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  id TEXT NOT NULL UNIQUE,
+  target_type TEXT NOT NULL,
+  target_id TEXT NOT NULL,
+  parent_id TEXT REFERENCES comments(id),
+  depth INTEGER NOT NULL DEFAULT 0,
+  author_kind TEXT NOT NULL,
+  author_user_id TEXT,
+  author_name TEXT,
+  author_email TEXT,
+  author_url TEXT,
+  body TEXT NOT NULL DEFAULT '',
+  body_html TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'pending',
+  created_at_ms INTEGER NOT NULL,
+  created_at TEXT NOT NULL,
+  edited_at TEXT
+)`,
+    'CREATE INDEX IF NOT EXISTS comments_target_keyset_idx ON comments (target_type, target_id, created_at_ms, seq)',
+    'CREATE INDEX IF NOT EXISTS comments_parent_id_idx ON comments (parent_id) WHERE parent_id IS NOT NULL',
+    'CREATE INDEX IF NOT EXISTS comments_moderation_idx ON comments (status, created_at_ms, seq)',
+  ]
 }
