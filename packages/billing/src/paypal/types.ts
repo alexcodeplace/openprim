@@ -68,6 +68,8 @@ export type PaypalOrder = {
 export type PaypalCapture = {
   id?: string
   amount?: PaypalMoney
+  custom_id?: string
+  invoice_id?: string
   supplementary_data?: { related_ids?: { order_id?: string } }
 }
 
@@ -319,6 +321,16 @@ export function requireString(value: unknown, field: string): string {
     throw new PaypalPayloadError(`missing PayPal field "${field}"`)
   }
   return value
+}
+
+/**
+ * `charge` puts its key into both names of an order, and PayPal keeps them on the payment. A payment that was made in another way,
+ * or a caller who only knows the payment and passes its ID as the charge key, leaves nothing to compare.
+ */
+export function assertPaymentOfCharge(capture: PaypalCapture, captureId: string, chargeKey: string): void {
+  const { custom_id: name, invoice_id: invoice } = capture
+  if (name === undefined || name !== invoice || name === chargeKey || chargeKey === captureId) return
+  throw new InvalidRequestError('providerChargeId is the payment of another charge', { field: 'providerChargeId' })
 }
 
 /** An ID that goes into an address of PayPal's API. Other characters could make it another address. */

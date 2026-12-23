@@ -6,6 +6,7 @@ import { hashToken } from '@openprim/util/tokens'
 import {
   buildOrderCreateBody,
   buildSubscriptionCreateBody,
+  assertPaymentOfCharge,
   assertPositiveMinorUnits,
   extractCaptureId,
   getPaypalApiBaseUrl,
@@ -105,6 +106,7 @@ export class PaypalClient {
     assertPositiveMinorUnits(req.amount, 'refund amount')
     const captureId = extractCaptureId(req)
     const capture = await this.getCapture(captureId)
+    assertPaymentOfCharge(capture, captureId, req.chargeKey)
     const currency =
       capture.amount?.currency_code ?? capture.amount?.currency ?? undefined
     if (!currency) throw new PaypalPayloadError('PayPal capture refund requires a currency')

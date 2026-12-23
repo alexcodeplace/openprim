@@ -136,6 +136,36 @@ describe('billing/paypal', () => {
     else await expect(refund).resolves.toEqual({ kind: 'pending' })
   })
 
+  describe('the payment of a refund', () => {
+    const refund = async (capture: Record<string, unknown>, chargeKey: string) => {
+      const sent: string[] = []
+      const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input)
+        if (url.endsWith('/v1/oauth2/token')) return jsonResponse(200, { access_token: 'access-token' })
+        if (init?.method !== 'POST') return jsonResponse(200, { id: 'CAPTURE-1', amount: { currency_code: 'USD', value: '12.00' }, ...capture })
+        sent.push(url)
+        return jsonResponse(201, { id: 'RFND-1', status: 'COMPLETED', amount: { currency_code: 'USD', value: '12.00' } })
+      }) as unknown as typeof fetch
+      const request = { refundKey: 'k', chargeKey, refundId: 'r', providerChargeId: 'CAPTURE-1', amount: 1200 }
+      const kind = await createProvider(fetchMock).refund(request).then((result) => result.kind, (error: { code?: string }) => error.code)
+      return [kind, sent.length]
+    }
+    const named = (key: string) => ({ custom_id: key, invoice_id: key })
+
+    it.each([
+      ['of the charge', named('order-1'), 'order-1'],
+      ['that the caller names instead of the charge', named('order-1'), 'CAPTURE-1'],
+      ['that was not made by charge', {}, 'order-1'],
+      ['that another system named', { custom_id: 'cart-5', invoice_id: 'INV-7' }, 'order-1'],
+    ])('can be one %s', async (_name, capture, chargeKey) => {
+      expect(await refund(capture, chargeKey)).toEqual(['refunded', 1])
+    })
+
+    it('is refused when it belongs to another charge, and nothing is sent', async () => {
+      expect(await refund(named('order-2'), 'order-1')).toEqual(['INVALID_REQUEST', 0])
+    })
+  })
+
   it('confirms a completed refund when PayPal answers without the amount', async () => {
     let asked: Headers | undefined
     let sent: { custom_id?: string } = {}
