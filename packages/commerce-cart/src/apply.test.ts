@@ -27,6 +27,19 @@ describe('applyToCart', () => {
     expect(loaded?.subtotal).toBe(3000n)
   })
 
+  it('keeps two changes at the same time, and still works with a store that has no update', async () => {
+    const add = (variantId: string) => ({ type: 'addLine' as const, variantId, qty: 1, price: usdPrice(1000n) })
+    const store = createMemoryCartStore()
+    await Promise.all([applyToCart(store, 'cart', add('variant-a')), applyToCart(store, 'cart', add('variant-b'))])
+    expect((await store.load('cart'))?.lines).toHaveLength(2)
+
+    const { load, save, merge } = createMemoryCartStore()
+    const older = { load, save, merge }
+    await applyToCart(older, 'cart', add('variant-a'))
+    expect((await applyToCart(older, 'cart', add('variant-b'))).lines).toHaveLength(2)
+    expect((await older.load('cart'))?.lines).toHaveLength(2)
+  })
+
   it('creates a missing cart on first apply', async () => {
     const store = createMemoryCartStore()
     const cartId = 'cart-new'

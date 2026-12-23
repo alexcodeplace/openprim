@@ -3,7 +3,9 @@ import { describe, expect, it } from 'vitest'
 import { createPgliteClient } from '../../db/src/postgres/pglite.js'
 import { pushSchema } from './migrate.js'
 import { getPromoByCode } from './reads.js'
+import { recordRedemption } from './record-redemption.js'
 import { promo, promotionsSchema } from './schema.js'
+import { validatePromo } from './validate.js'
 
 const PLATFORM_PROMO_ID = '11111111-1111-4111-8111-111111111111'
 const VENDOR_PROMO_ID = '22222222-2222-4222-8222-222222222222'
@@ -74,6 +76,23 @@ describe('getPromoByCode', () => {
       funder: 'vendor',
       eligibility: { membersOnly: true },
     })
+  })
+
+  it('says how often a limited promo was used, so that validatePromo knows when it is used up', async () => {
+    const db = await freshDb()
+    await db.insert(promo).values({
+      id: CAPPED_PROMO_ID, code: 'FIRST2', kind: 'percentage', valueBps: 1000, maxUses: 2,
+      scope: { kind: 'all' }, eligibility: {}, funder: 'platform', active: true,
+    })
+    const check = async (context: { globalUses?: number } = {}) => validatePromo((await getPromoByCode(db, 'FIRST2'))!, {
+      now: new Date(), userId: null, cartSubtotal: 1000n, cartCurrency: 'USD', ...context,
+      lines: [{ lineId: 'line', unitPrice: 1000n, qty: 1, vendorId: null }],
+    })
+    await db.transaction((tx) => recordRedemption(tx, CAPPED_PROMO_ID, null))
+    expect(await check()).toMatchObject({ ok: true })
+    await db.transaction((tx) => recordRedemption(tx, CAPPED_PROMO_ID, null))
+    expect(await check()).toEqual({ ok: false, reason: 'quota_exhausted' })
+    expect(await check({ globalUses: 1 })).toMatchObject({ ok: true })
   })
 
   it('returns null when no matching promo exists', async () => {

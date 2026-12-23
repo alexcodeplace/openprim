@@ -1,4 +1,5 @@
 import {
+  CampaignStoppedError,
   MarketingProviderError,
   registerMarketingAdapter,
   sendCampaignThroughCompliance,
@@ -82,22 +83,17 @@ async function brevoFetch(
       },
     })
   } catch (err) {
-    throw new MarketingProviderError(
-      err instanceof Error ? err.message : 'brevo fetch failed',
-      'brevo',
-      true,
-      err,
-    )
+    throw new MarketingProviderError('brevo request failed', 'brevo', true, err)
   }
 }
 
 async function parseBrevoError(response: Response): Promise<MarketingProviderError> {
   const body = (await response.json().catch(() => null)) as BrevoErrorBody | null
   return new MarketingProviderError(
-    body?.message ?? `brevo request failed (${response.status})`,
+    `brevo request failed (${response.status})`,
     'brevo',
-    response.status >= 500,
-    body,
+    response.status === 429 || response.status >= 500,
+    { ...body, status: response.status },
   )
 }
 
@@ -203,6 +199,7 @@ export function makeBrevoAdapter(creds: BrevoCreds): BrevoAdapter {
     },
 
     async sendCampaign(campaignId: string, opts: SendCampaignOpts): Promise<SendCampaignResult> {
+      if (opts.only) throw new MarketingProviderError('brevo sends a campaign to whole lists', 'brevo')
       const recipients = campaignRecipients.get(campaignId) ?? []
       if (recipients.length === 0) {
         const listResponse = await brevoFetch(
@@ -210,28 +207,28 @@ export function makeBrevoAdapter(creds: BrevoCreds): BrevoAdapter {
           `/emailCampaigns/${encodeURIComponent(campaignId)}`,
           { method: 'GET' },
         )
-        if (listResponse.ok) {
-          const payload = (await listResponse.json()) as {
-            recipients?: { lists?: number[] }
-          }
-          const listIds = payload.recipients?.lists ?? []
-          const collected: string[] = []
-          for (const listId of listIds) {
-            const contactsResponse = await brevoFetch(
-              creds,
-              `/contacts/lists/${listId}/contacts?limit=50`,
-              { method: 'GET' },
-            )
-            if (!contactsResponse.ok) continue
-            const contactsPayload = (await contactsResponse.json()) as {
-              contacts?: Array<{ email: string }>
-            }
-            for (const contact of contactsPayload.contacts ?? []) {
-              collected.push(contact.email)
-            }
-          }
-          campaignRecipients.set(campaignId, collected)
+        // Without an answer nobody is checked, and an empty result would read as a campaign that is done.
+        if (!listResponse.ok) throw await parseBrevoError(listResponse)
+        const payload = (await listResponse.json()) as {
+          recipients?: { lists?: number[] }
         }
+        const listIds = payload.recipients?.lists ?? []
+        const collected: string[] = []
+        for (const listId of listIds) {
+          const contactsResponse = await brevoFetch(
+            creds,
+            `/contacts/lists/${listId}/contacts?limit=50`,
+            { method: 'GET' },
+          )
+          if (!contactsResponse.ok) throw await parseBrevoError(contactsResponse)
+          const contactsPayload = (await contactsResponse.json()) as {
+            contacts?: Array<{ email: string }>
+          }
+          for (const contact of contactsPayload.contacts ?? []) {
+            collected.push(contact.email)
+          }
+        }
+        campaignRecipients.set(campaignId, collected)
       }
 
       const resolvedRecipients = campaignRecipients.get(campaignId) ?? []
@@ -256,7 +253,10 @@ export function makeBrevoAdapter(creds: BrevoCreds): BrevoAdapter {
         async () => {
           // Defense-in-depth pre-filter only — Brevo enforces at its send boundary.
         },
-      )
+      ).catch((error: unknown) => {
+        // Nothing has been sent yet, whatever the pre-filter had got to.
+        throw error instanceof CampaignStoppedError ? error.cause : error
+      })
 
       if (complianceResult.sent.length === 0) {
         return complianceResult

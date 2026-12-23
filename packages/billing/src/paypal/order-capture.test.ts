@@ -53,6 +53,7 @@ function paypal(first: Json, capture: (server: { order: Json; captures: number }
     const { pathname, origin } = new URL(String(input))
     if (pathname === '/v1/oauth2/token') return Response.json({ access_token: 'token', expires_in: 3600 })
     if (pathname.includes('/certs/')) return new Response('-----BEGIN PUBLIC KEY-----\nAA==\n-----END PUBLIC KEY-----')
+    if (pathname === '/v1/payments/sale/SALE1') return Response.json({ id: 'SALE1', state: 'completed', billing_agreement_id: 'I-SUB', create_time: '2026-12-01T00:00:00Z', amount: { total: '12.50', currency: 'USD' } })
     const method = init?.method ?? 'GET'
     calls.push({ method, path: pathname, headers: new Headers(init?.headers), body: String(init?.body ?? '') })
     if (origin !== 'https://api-m.paypal.com') throw new Error(`unexpected origin ${origin}`)
@@ -441,7 +442,7 @@ describe('PaypalProvider.captureOrder', () => {
 
 const signed = {
   'paypal-auth-algo': 'SHA256withRSA', 'paypal-cert-url': 'https://api-m.paypal.com/v1/notifications/certs/CERT-1',
-  'paypal-transmission-id': 't-1', 'paypal-transmission-sig': 'c2ln', 'paypal-transmission-time': '2026-12-23T10:00:00Z',
+  'paypal-transmission-id': 't-1', 'paypal-transmission-sig': 'c2ln', 'paypal-transmission-time': new Date().toISOString(),
 }
 
 /** The signature has its own tests. */
@@ -471,7 +472,7 @@ describe('PayPal order webhooks', () => {
     ...['COMPLETED', 'DENIED', 'DECLINED', 'PENDING'].map((type) => captureEvent(type)),
   ])('passes the event on and names the order: %s', async (raw) => {
     const event = await parse(raw)
-    expect(event).toEqual({ eventId: JSON.parse(raw).id, kind: 'other', raw: JSON.parse(raw) })
+    expect(event).toEqual({ eventId: JSON.parse(raw).id, deliveryId: 't-1', kind: 'other', raw: JSON.parse(raw) })
     expect(paypalOrderId(event)).toBe('ORDER1')
   })
 

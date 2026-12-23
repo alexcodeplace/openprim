@@ -77,7 +77,6 @@ describe('invoicing/morning', () => {
       type: 305,
       lang: 'en',
       remarks: 'morning-bearer',
-      description: 'morning-bearer',
       currency: 'USD',
       vatType: 0,
       client: {
