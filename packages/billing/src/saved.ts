@@ -122,27 +122,32 @@ export function isSavingNotAllowedError(error: unknown): error is SavingNotAllow
 /** `approved` when the buyer has just agreed to this charge, maybe with another method. */
 type SavedState = { methodRef: string; approved?: boolean }
 
-/** What a provider can do. `state` is what it needs from its own reading. */
-export type SavedCalls<State extends SavedState> = Omit<SavedProvider, 'checkCharge' | 'charge' | 'removeMethod'> & {
+/** What a provider can do. `state` is what it needs from its own reading, and `method` is what `findMethod` found. */
+export type SavedCalls<State extends SavedState, Method extends SavedMethod = SavedMethod> = Omit<SavedProvider, 'startCharge' | 'checkCharge' | 'charge' | 'removeMethod'> & {
+  startCharge(request: SavedChargeRequest, method: Method): Promise<{ providerRef: string }>
   read(ref: SavedChargeRef): Promise<{ charge: SavedCharge; state: State }>
   take(ref: SavedChargeRef, state: State): Promise<SavedCharge>
   /** Null when no customer has it. */
-  findMethod(methodRef: string): Promise<SavedMethod | null>
+  findMethod(methodRef: string): Promise<Method | null>
   remove(methodRef: string): Promise<void>
 }
 
 /** The rules that are the same for every provider. */
-export function savedProvider<State extends SavedState>({ read, take, findMethod, remove, ...calls }: SavedCalls<State>): SavedProvider {
-  const belongs = async ({ customerRef, methodRef }: SavedMethodRef) => {
+export function savedProvider<State extends SavedState, Method extends SavedMethod = SavedMethod>(
+  { startCharge, read, take, findMethod, remove, ...calls }: SavedCalls<State, Method>,
+): SavedProvider {
+  /** Null also when it belongs to somebody else. */
+  const ownMethod = async ({ customerRef, methodRef }: SavedMethodRef) => {
     const found = await findMethod(methodRef)
-    return found !== null && found.customerRef === customerRef
+    return found !== null && found.customerRef === customerRef ? found : null
   }
   return {
     ...calls,
     async startCharge(request) {
       plainAmount(request.amount, 'a charge')
-      if (!await belongs(request)) throw new MethodGoneError({ methodRef: request.methodRef })
-      return calls.startCharge(request)
+      const method = await ownMethod(request)
+      if (!method) throw new MethodGoneError({ methodRef: request.methodRef })
+      return startCharge(request, method)
     },
     checkCharge: async (ref) => (await read(ref)).charge,
     async charge(ref) {
@@ -159,10 +164,10 @@ export function savedProvider<State extends SavedState>({ read, take, findMethod
       })
     },
     async removeMethod(method) {
-      if (!await belongs(method)) return
+      if (!await ownMethod(method)) return
       await remove(method.methodRef).catch(async (error: unknown) => {
         // Another call may have been faster, or the answer got lost.
-        if (await belongs(method)) throw error
+        if (await ownMethod(method)) throw error
       })
     },
   }

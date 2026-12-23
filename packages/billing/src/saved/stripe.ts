@@ -12,18 +12,21 @@ const SAVED = { openprim: 'saved' } as const
 /** Marks a charge that the buyer may pay at Stripe's form. */
 const ASKED = 'openprim_buyer'
 
+/** `type` is Stripe's word for the kind of method, such as `card`. */
+type StripeMethod = SavedMethod & { type: string }
+
 /** Saves cards and other payment methods at Stripe, and charges them later. */
 export function stripeSaved(secretKey: string, options: { stripe?: Stripe; apiVersion?: string } = {}): SavedProvider {
   if (typeof secretKey !== 'string' || !secretKey.trim()) throw new InvalidRequestError('stripeSaved needs your Stripe secret key', { field: 'secretKey' })
   const client = options.stripe ?? new Stripe(secretKey, { apiVersion: (options.apiVersion ?? DEFAULT_API_VERSION) as never })
 
-  async function findMethod(methodRef: string): Promise<SavedMethod | null> {
+  async function findMethod(methodRef: string): Promise<StripeMethod | null> {
     const method = await client.paymentMethods.retrieve(methodRef).catch((error: unknown) => {
       if ((error as { code?: unknown } | null)?.code === 'resource_missing') return null
       throw error
     })
     const customerRef = idOf(method?.customer)
-    return method && customerRef ? { customerRef, methodRef: method.id, label: labelOf(method) } : null
+    return method && customerRef ? { customerRef, methodRef: method.id, label: labelOf(method), type: method.type } : null
   }
 
   async function read(ref: SavedChargeRef): Promise<{ charge: SavedCharge; state: { methodRef: string } }> {
@@ -38,7 +41,7 @@ export function stripeSaved(secretKey: string, options: { stripe?: Stripe; apiVe
     return { charge, state: { methodRef: idOf(intent.payment_method) ?? '' } }
   }
 
-  return savedProvider({
+  return savedProvider<{ methodRef: string }, StripeMethod>({
     async startSave({ saveKey, customerRef }) {
       if (!saveKey) throw new InvalidRequestError('startSave needs a saveKey', { field: 'saveKey' })
       const customer = customerRef ?? (await client.customers.create({ metadata: SAVED }, { idempotencyKey: idempotencyKey(['customer', saveKey]) })).id
@@ -57,14 +60,17 @@ export function stripeSaved(secretKey: string, options: { stripe?: Stripe; apiVe
       if (intent.status === 'canceled') return { kind: 'failed' }
       if (intent.status !== 'succeeded') return { kind: 'waiting', clientSecret: secretOf(intent) }
       const method = await findMethod(reusable(intent))
-      return method?.customerRef === ref.customerRef ? { kind: 'saved', ...method } : { kind: 'failed' }
+      if (!method || method.customerRef !== ref.customerRef) return { kind: 'failed' }
+      return { kind: 'saved', customerRef: method.customerRef, methodRef: method.methodRef, label: method.label }
     },
 
-    async startCharge({ chargeKey, amount, currency, metadata, customerRef, methodRef }) {
+    async startCharge({ chargeKey, amount, currency, metadata, customerRef, methodRef }, { type }) {
       // The key is the one that `charge` of the plain provider uses, so two payments can't exist for it.
       const intent = await client.paymentIntents.create({
         amount: plainAmount(amount, 'a charge'), currency: currency.toLowerCase(), customer: customerRef, payment_method: methodRef,
-        automatic_payment_methods: { enabled: true }, metadata: { ...metadata, ...SAVED, chargeKey },
+        // With automatic payment methods, Stripe can ask for a `return_url` when it confirms, and nobody is there to return. When the
+        // bank wants the buyer, Stripe's form offers these, and a card beside Link.
+        payment_method_types: type === 'link' ? ['link', 'card'] : [type], metadata: { ...metadata, ...SAVED, chargeKey },
       }, { idempotencyKey: chargeKey }).catch(conflict(chargeKey, `${money(amount, currency)} from ${methodRef}`))
       return { providerRef: intent.id }
     },

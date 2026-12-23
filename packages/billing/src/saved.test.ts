@@ -38,7 +38,12 @@ type World = {
 
 const lost = () => { throw Object.assign(new TypeError('fetch failed'), { type: 'StripeConnectionError' }) }
 
-function stripeWorld(method: Json = { type: 'card', card: { brand: 'visa', last4: '4242' } }, attempt: Json | null = null): World {
+type StripeWorld = World & {
+  /** The payment methods that the last charge can be paid with. */
+  types: () => unknown
+}
+
+function stripeWorld(method: Json = { type: 'card', card: { brand: 'visa', last4: '4242' } }, attempt: Json | null = null): StripeWorld {
   type Intent = Json & { id: string; status: string; metadata: Json; amount: number; last_payment_error?: Json }
   const known = new Map<string, { asked: string; answer: Json }>()
   const intents = new Map<string, Intent>()
@@ -49,7 +54,7 @@ function stripeWorld(method: Json = { type: 'card', card: { brand: 'visa', last4
   ])
   const taken: string[] = []
   let [mood, lose, count, last] = ['pays' as Mood, false, 0, {} as Json]
-  const refuse = (type: string, code: string) => { throw Object.assign(new Error(code), { type, code }) }
+  const refuse = (type: string, code: string | undefined, message = code) => { throw Object.assign(new Error(message), { type, code }) }
   const once = (make: (params: Json) => Json) => async (params: Json, { idempotencyKey: key }: { idempotencyKey: string }) => {
     const before = known.get(key)
     if (before && before.asked !== JSON.stringify(params)) refuse('StripeIdempotencyError', 'idempotency_error')
@@ -91,7 +96,17 @@ function stripeWorld(method: Json = { type: 'card', card: { brand: 'visa', last4
         const charge = intents.get(id)!
         last = params
         if (charge.status !== 'requires_confirmation') refuse('StripeInvalidRequestError', 'payment_intent_unexpected_state')
-        if (!methods.get(charge.payment_method as string)?.customer) refuse('StripeInvalidRequestError', 'resource_missing')
+        const method = methods.get(charge.payment_method as string)
+        if (!method?.customer) refuse('StripeInvalidRequestError', 'resource_missing')
+        const types = charge.payment_method_types as string[] | undefined
+        const automatic = charge.automatic_payment_methods as { allow_redirects?: string } | undefined
+        // Stripe takes automatic payment methods, too, when a charge names none.
+        if ((automatic || !types) && automatic?.allow_redirects !== 'never' && !params.return_url) {
+          refuse('StripeInvalidRequestError', undefined, 'This PaymentIntent is configured to accept payment methods enabled in your Dashboard. Because some of these payment methods might redirect your customer off of your page, you must provide a `return_url`.')
+        }
+        if (types && !types.includes(method!.type as string)) {
+          refuse('StripeInvalidRequestError', undefined, `The PaymentMethod provided (${method!.type}) is not allowed for this PaymentIntent.`)
+        }
         const error = mood === 'declines' ? { code: 'card_declined', decline_code: 'insufficient_funds' } : { code: 'authentication_required', decline_code: 'authentication_required' }
         if (mood === 'needs time') charge.status = 'processing'
         else if (mood === 'pays') pay(charge)
@@ -115,6 +130,7 @@ function stripeWorld(method: Json = { type: 'card', card: { brand: 'visa', last4
       Object.assign(charge, { status: 'requires_payment_method', last_payment_error: { code: 'card_declined', decline_code: 'generic_decline' } })
     }),
     forgetKeys: () => known.clear(), removeMethod: () => { methods.get('pm_1')!.customer = null }, taken, told: () => last,
+    types: () => charges().at(-1)?.payment_method_types,
   }
 }
 
@@ -538,6 +554,21 @@ describe('at Stripe', () => {
     const busy = Object.assign(new Error('another request uses this key'), { type: 'StripeIdempotencyError', code: 'idempotency_key_in_use' })
     const stripe = { setupIntents: { create: async () => { throw busy } } } as unknown as Stripe
     await expect(stripeSaved('sk_test', { stripe }).startSave({ saveKey: 'save-1', customerRef: 'cus_1' })).rejects.toBe(busy)
+  })
+
+  const mandate = (type: string) => ({ payment_method_details: { type, [type]: { generated_sepa_debit: 'pm_sepa' } } })
+  it.each([
+    ['a card', ['card'], undefined, null],
+    ['a card from Link', ['card'], { type: 'card', card: { brand: 'visa', last4: '4242', wallet: { type: 'link' } } }, null],
+    ['Link', ['link', 'card'], { type: 'link', link: { email: 'jane@example.com' } }, null],
+    ['PayPal', ['paypal'], { type: 'paypal', paypal: { payer_email: 'jane@example.com' } }, null],
+    ['the mandate of iDEAL', ['sepa_debit'], { type: 'ideal', ideal: {} }, mandate('ideal')],
+    ['the mandate of Bancontact', ['sepa_debit'], { type: 'bancontact', bancontact: {} }, mandate('bancontact')],
+  ])('charges %s without a page to return to', async (_name, types, method, attempt) => {
+    const world = await withCharge(stripeWorld(method, attempt))
+    expect(await world.saved.charge(world.ref)).toMatchObject({ kind: 'captured', amount: 5000n })
+    expect(world.types()).toEqual(types)
+    expect(world.taken).toEqual(['5000 eur'])
   })
 
   it('charges the SEPA mandate that iDEAL leaves', async () => {

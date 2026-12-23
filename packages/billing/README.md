@@ -485,6 +485,7 @@ A charge returns one of these:
   payment.
 - **After you gave a buyer `clientSecret`, don't start another charge for the same thing.** They can still pay the first one, also after
   a card was refused, so it stays `waiting`. To end it at Stripe, call `cancelCharge` of `@openprim/billing/stripe` for it.
+- **Stripe's form for a `waiting` charge** offers the kind of payment method that was saved, such as a card. With Link it offers a card, too.
 - **Take `customerRef` from your own user, never from the request.** Then nobody can pay with the card of somebody else.
 - **`label` is all you show:** "Visa 4242", or "PayPal j\*\*\*@example.com".
 - **To forget a method,** call `saved.removeMethod(method)`. Buyers can do it at PayPal, too: `saved.removedMethodOf(event)` tells which
