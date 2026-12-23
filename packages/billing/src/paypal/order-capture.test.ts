@@ -471,4 +471,8 @@ describe('PayPal order webhooks', () => {
   ])('names no order for %s', async (_name, raw) => {
     expect(paypalOrderId(await parse(raw))).toBeNull()
   })
+
+  it('does not report the refund of an order as a refund, so only the app books it', async () => {
+    expect((await parse(captureEvent('REFUNDED'))).kind).toBe('other')
+  })
 })
