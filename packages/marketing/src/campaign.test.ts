@@ -210,6 +210,18 @@ describe('only some of the people', () => {
     await expect(brevo.sendCampaign('7', opts)).rejects.toThrow('database is gone')
     expect(requests.some((request) => request.endsWith('/sendNow'))).toBe(false)
   })
+
+  it.each([['the campaign', '/v3/emailCampaigns/7'], ['a list', '/v3/contacts/lists/1/contacts']])('at Brevo, not being able to read %s is an error and not a campaign without people', async (_, broken) => {
+    const requests: string[] = []
+    const fetchImpl = (async (url) => {
+      const { pathname } = new URL(String(url))
+      requests.push(pathname)
+      return pathname === broken ? json({ message: 'slow down' }, 429) : json({ recipients: { lists: [1] } })
+    }) as typeof fetch
+    const brevo = makeBrevoCampaigns({ apiKey: 'key', fetchImpl, senderEmail: 'news@example.com', complianceStore: createMemoryComplianceStore() })
+    await expect(brevo.sendCampaign('7', { legal, trackingBaseUrl: 'https://example.com/t' })).rejects.toMatchObject({ name: 'MarketingProviderError', retryable: true, cause: { status: 429 } })
+    expect(requests.at(-1)).toBe(broken)
+  })
 })
 
 describe('the unsubscribe link', () => {
