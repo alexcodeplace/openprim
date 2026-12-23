@@ -160,6 +160,7 @@ export async function notify(
       results.push({ channel: adapter.channel, status: 'deduped' })
       continue
     }
+    const claimedAt = Date.now()
     if (dedupKey !== null && ctx.dedup.claim && !(await ctx.dedup.claim(dedupKey, CLAIM_SECONDS))) {
       // The other call may have sent it since the first look. If not, it can still fail, so this event is not done yet.
       results.push(
@@ -216,8 +217,8 @@ export async function notify(
       })
     }
 
-    // When this fails, too, the key is free again after CLAIM_SECONDS.
-    if (dedupKey !== null && !delivered) await ctx.dedup.release?.(dedupKey).catch(() => undefined)
+    // When this fails, too, the key is free again after CLAIM_SECONDS. By then another call may have it, and it stays with that one.
+    if (dedupKey !== null && !delivered && Date.now() - claimedAt < CLAIM_SECONDS * 1000) await ctx.dedup.release?.(dedupKey).catch(() => undefined)
   }
 
   return results

@@ -10,6 +10,8 @@ import {
   ChargeIntentPendingError,
   InvalidAmountError,
   InvalidRequestError,
+  isLedgerOutdatedError,
+  LedgerOutdatedError,
   RefundExceedsPaidError,
   WebhookVerificationError,
 } from './errors.js'
@@ -274,16 +276,28 @@ export interface IntentStore {
 
 // ── Ledger bag ───────────────────────────────────────────────────────────────
 
+/** Pass `{ appendEntry }` from `@openprim/ledger`. */
 export type LedgerSeam = {
-  appendEntry: <S extends Schema = Schema>(
-    tx: Querier<S>,
-    input: AppendEntryInput,
-  ) => Promise<AppendEntryResult>
+  appendEntry: {
+    // Your database has more tables than the ledger's, and each package names only its own. So this takes any.
+    (tx: Querier<any>, input: AppendEntryInput): Promise<AppendEntryResult>
+    /**
+     * `appendEntry` of `@openprim/ledger` has it. Without it, a payment or refund that may be booked under another key throws
+     * `LedgerOutdatedError`. A function of your own around `appendEntry` has to pass it on.
+     */
+    readonly knowsSameAs?: boolean
+  }
 }
 
 export type LedgerDbBag<S extends Schema = Schema> = {
   ledger: LedgerSeam
   db: Querier<S>
+}
+
+/** An earlier ledger ignores the fields of `sameAs` that it doesn't know, and would book the money a second time. So this asks first. */
+async function append<S extends Schema>(ledger: LedgerSeam, db: Querier<S>, entry: AppendEntryInput): Promise<void> {
+  if (entry.sameAs && ledger.appendEntry.knowsSameAs !== true) throw new LedgerOutdatedError()
+  await ledger.appendEntry(db, entry)
 }
 
 // ── Money helpers ────────────────────────────────────────────────────────────
@@ -355,7 +369,7 @@ export async function confirmSettlement<S extends Schema>(
   }
   const key = idempotencyKey(['charge', chargeKey])
   const sameAs = otherSettlement(key, settlement)
-  await ledger.appendEntry(db, {
+  await append(ledger, db, {
     key,
     delta: toMinorUnits(settlement.amount),
     currency: settlement.currency,
@@ -448,7 +462,7 @@ export async function confirmRefund<S extends Schema>(
   }
 
   const sameAs = otherBookings(refundKey, refund)
-  await ledger.appendEntry(db, {
+  await append(ledger, db, {
     key: refundKey,
     delta: -toMinorUnits(refund.amount),
     currency: refund.currency,
@@ -778,18 +792,18 @@ export async function ingestWebhook<S extends Schema>(
       }
       await confirmSettlement(event.chargeKey, event, { ledger, db })
     }
-  } catch {
+  } catch (error) {
     // Any throw from the module-owned post ⇒ 500, the safe retryable default.
     await release()
-    return new Response('webhook post failed', { status: 500 })
+    return failed(error, 'webhook post failed')
   }
 
   try {
     await dispatch(event)
-  } catch {
+  } catch (error) {
     // M6: dispatch threw after its effect — leave the event unprocessed, so the next delivery runs it again.
     await release()
-    return new Response('webhook handler failed after dispatch', { status: 500 })
+    return failed(error, 'webhook handler failed after dispatch')
   }
 
   try {
@@ -804,6 +818,13 @@ export async function ingestWebhook<S extends Schema>(
     return new Response(null, { status: 200 })
   }
   return new Response(null, { status: 200 })
+}
+
+/** An outdated ledger fails every time until somebody updates it, so this one says why. */
+function failed(error: unknown, text: string): Response {
+  if (!isLedgerOutdatedError(error)) return new Response(text, { status: 500 })
+  console.error(error)
+  return new Response(error.message, { status: 500 })
 }
 
 // ── Provider factory ─────────────────────────────────────────────────────────
@@ -838,6 +859,8 @@ export {
   ChargeIntentPendingError,
   InvalidAmountError,
   InvalidRequestError,
+  isLedgerOutdatedError,
+  LedgerOutdatedError,
   RefundExceedsPaidError,
   RefundFailedError,
   WebhookVerificationError,

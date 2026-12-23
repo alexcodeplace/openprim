@@ -174,10 +174,19 @@ describe.each([['Postgres', postgres], ['D1', d1]] as const)('content import on 
     expect(typeof version!.snapshot === 'string' ? JSON.parse(version!.snapshot) : version!.snapshot).toEqual({ title: 'Before', body: '<p>Text</p>' })
   }, 90_000)
 
-  it('needs a sanitizer', async () => {
-    const site = await open(), bundle = await bundleOf({ types: [{ key: 'book' }], entries: [{ id: id(1), type: 'book' }] })
-    const plan = await site.plan(bundle, { types: ['book'] }), session = await site.start(bundle, plan)
-    await expect(site.resume(bundle, plan, session, {} as never)).rejects.toMatchObject({ code: 'validation', field: 'sanitize' })
+  it('imports text without a sanitizer, and no HTML', async () => {
+    for (const [body, refused] of [['Tom & Jerry', false], ['<b>Text</b>', true]] as const) {
+      const site = await open(), bundle = await bundleOf({ types: [{ key: 'book' }], entries: [{ id: id(1), type: 'book', body }] })
+      const plan = await site.plan(bundle, { types: ['book'] })
+      const stageAll = async () => {
+        let session = await site.start(bundle, plan)
+        while (session.state !== 'staged') session = await site.resume(bundle, plan, session, {} as never)
+        return site.publish(plan, session)
+      }
+      if (refused) await expect(stageAll()).rejects.toMatchObject({ code: 'validation', field: 'sanitize' })
+      else await stageAll()
+      expect((await entryRow(site, id(1)))?.body).toBe(refused ? undefined : body)
+    }
   }, 90_000)
 
   it('checks the picture of an entry as other writes do', async () => {

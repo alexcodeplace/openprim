@@ -8,6 +8,10 @@ More on the package page: [openprim.net/packages/billing](https://openprim.net/p
 `@openprim/ledger`, `@openprim/db` and `drizzle-orm` too, so install the ones you use, and update `ledger` together with `billing`. The type of the database you pass in
 comes from Drizzle: without `drizzle-orm`, TypeScript can't check it.
 
+**`LedgerOutdatedError`?** Your `ledger` is too old to see that a payment or refund is booked already, so nothing was booked. Update it
+with `npm install @openprim/ledger@latest`. If you pass a function of your own instead of `appendEntry`, let it hand over all fields
+and say so: `Object.assign(yours, { knowsSameAs: appendEntry.knowsSameAs })`.
+
 ## Remember charges and webhooks
 
 `settleCharge` needs a place to save each charge before the provider hears of it. So a crash neither loses a payment nor takes it
@@ -97,11 +101,10 @@ Keep `charge_intents` as long as the orders. When a settled charge is gone, its 
 A PayPal payment has two steps. The buyer approves it on PayPal's site, then you take the money with `captureOrder`.
 
 ```ts
-import type { LedgerSeam } from '@openprim/billing'
 import { PaypalProvider } from '@openprim/billing/paypal'
 import { appendEntry } from '@openprim/ledger'
 
-const ledger = { appendEntry: appendEntry as LedgerSeam['appendEntry'] }
+const ledger = { appendEntry }
 const paypal = new PaypalProvider({
   clientId, clientSecret, webhookId,
   merchantId, // Set this. Without it, a payment to another account can count as paid.

@@ -6,7 +6,7 @@ import { ledgerEntries } from './schema.js'
 import type { LedgerSchema } from './schema.js'
 import type { AppendEntryInput, AppendEntryResult, SameEntry } from './types.js'
 
-export async function appendEntry<S extends LedgerSchema>(
+async function append<S extends LedgerSchema>(
   tx: Querier<S>,
   input: AppendEntryInput,
 ): Promise<AppendEntryResult> {
@@ -25,6 +25,12 @@ export async function appendEntry<S extends LedgerSchema>(
     return insertEntry(scoped, input)
   }, { isolationLevel: 'read committed' })
 }
+
+/**
+ * Saves an entry once per key. `knowsSameAs` tells `@openprim/billing` that this version looks at every field of `sameAs`. An earlier
+ * one ignores what it doesn't know, so billing doesn't book with it.
+ */
+export const appendEntry = /* @__PURE__ */ Object.assign(append, { knowsSameAs: true as const })
 
 async function insertEntry<S extends LedgerSchema>(tx: Querier<S>, input: AppendEntryInput): Promise<AppendEntryResult> {
   const rows = await tx

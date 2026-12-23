@@ -22,7 +22,8 @@ export function accountFunding(row: FinanceRow): OrderAccountFunding | null {
 }
 /** Keeps billing and ledger on the same transaction and preserves the actual append result. */
 export function ledgerSeam<S extends OrderFinanceSchema>(tx: PostgresTransaction<S>): LedgerSeam {
-  return { appendEntry(_database, entry) { return appendEntry(tx, entry) } }
+  const append: LedgerSeam['appendEntry'] = (_database, entry) => appendEntry(tx, entry)
+  return { appendEntry: Object.assign(append, { knowsSameAs: appendEntry.knowsSameAs }) }
 }
 
 /** Consumes original account principal and confirms actual cash in the same order transaction. */
