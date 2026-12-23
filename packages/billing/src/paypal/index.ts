@@ -255,7 +255,7 @@ export class PaypalProvider implements PaymentProvider, SubscriptionProvider, Pa
     if (typeof rawBody !== 'string' || !(headers instanceof Headers)) {
       throw new PaypalPayloadError('PayPal parseWebhook requires a raw body string and Headers')
     }
-    return parsePaypalWebhook(this.creds, rawBody, headers)
+    return parsePaypalWebhook(this.client, this.creds.webhookId, rawBody, headers)
   }
 
   async createSubscription(input: CreateSubscriptionInput): Promise<Subscription> {

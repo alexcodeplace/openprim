@@ -81,6 +81,15 @@ export type PaypalRefund = {
   amount?: PaypalMoney
 }
 
+/** A payment of a subscription, which PayPal calls a sale. */
+export type PaypalSale = {
+  id?: string
+  state?: string
+  amount?: PaypalMoney
+  billing_agreement_id?: string
+  create_time?: string
+}
+
 export type PaypalSubscriptionRecord = {
   id?: string
   status?: string
@@ -308,6 +317,14 @@ export function buildOrderCreateBody(req: PaypalChargeRequest) {
 export function requireString(value: unknown, field: string): string {
   if (typeof value !== 'string' || value.trim() === '') {
     throw new PaypalPayloadError(`missing PayPal field "${field}"`)
+  }
+  return value
+}
+
+/** An ID that goes into an address of PayPal's API. Other characters could make it another address. */
+export function pathId(value: unknown, field: string): string {
+  if (typeof value !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(value)) {
+    throw new InvalidRequestError(`${field} is not a PayPal ID`, { field })
   }
   return value
 }

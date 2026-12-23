@@ -53,6 +53,7 @@ function paypal(first: Json, capture: (server: { order: Json; captures: number }
     const { pathname, origin } = new URL(String(input))
     if (pathname === '/v1/oauth2/token') return Response.json({ access_token: 'token', expires_in: 3600 })
     if (pathname.includes('/certs/')) return new Response('-----BEGIN PUBLIC KEY-----\nAA==\n-----END PUBLIC KEY-----')
+    if (pathname === '/v1/payments/sale/SALE1') return Response.json({ id: 'SALE1', state: 'completed', billing_agreement_id: 'I-SUB', create_time: '2026-12-01T00:00:00Z', amount: { total: '12.50', currency: 'USD' } })
     const method = init?.method ?? 'GET'
     calls.push({ method, path: pathname, headers: new Headers(init?.headers), body: String(init?.body ?? '') })
     if (origin !== 'https://api-m.paypal.com') throw new Error(`unexpected origin ${origin}`)

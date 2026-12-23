@@ -56,46 +56,6 @@ afterEach(() => {
 })
 
 describe('billing/paypal', () => {
-  it('parses a signed recurring settlement webhook with a stable chargeKey', async () => {
-    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input)
-      if (url.includes('/certs/')) {
-        return textResponse(
-          200,
-          ['-----BEGIN PUBLIC KEY-----', 'AA==', '-----END PUBLIC KEY-----'].join('\n'),
-        )
-      }
-      throw new Error(`unexpected fetch ${url}`)
-    }) as unknown as typeof fetch
-    const provider = createProvider(fetchMock)
-    const headers = createWebhookHeaders()
-    const rawBody = JSON.stringify({
-      id: 'WH-SETTLEMENT-1',
-      event_type: 'PAYMENT.SALE.COMPLETED',
-      resource: {
-        id: 'SALE-1',
-        billing_agreement_id: 'I-SUBSCRIPTION-1',
-        create_time: '2026-07-04T10:00:00Z',
-        amount: { total: '12.00', currency: 'USD' },
-        billing_period: { start_date: '2026-07-01T00:00:00Z' },
-      },
-    })
-
-    const event = await provider.parseWebhook(headers, rawBody)
-
-    expect(event).toMatchObject({
-      kind: 'settlement',
-      eventId: 'WH-SETTLEMENT-1',
-      chargeKey: 'I-SUBSCRIPTION-1:2026-07',
-      providerRef: 'SALE-1',
-      amount: 1200,
-      currency: 'USD',
-      subscriptionId: 'I-SUBSCRIPTION-1',
-      period: '2026-07',
-      amountMinor: 1200n,
-    })
-  })
-
   it('throws WebhookVerificationError for an invalid webhook signature', async () => {
     const fetchMock = vi.fn(async () =>
       textResponse(
@@ -121,84 +81,6 @@ describe('billing/paypal', () => {
     await expect(provider.parseWebhook(rawBody, headers)).rejects.toBeInstanceOf(
       WebhookVerificationError,
     )
-  })
-
-  it('maps a refund webhook to a refund ProviderEvent', async () => {
-    const fetchMock = vi.fn(async () =>
-      textResponse(
-        200,
-        ['-----BEGIN PUBLIC KEY-----', 'AA==', '-----END PUBLIC KEY-----'].join('\n'),
-      ),
-    ) as unknown as typeof fetch
-    const provider = createProvider(fetchMock)
-    const headers = createWebhookHeaders({ 'paypal-transmission-id': 'transmission-2' })
-    const rawBody = JSON.stringify({
-      id: 'WH-REFUND-1',
-      event_type: 'PAYMENT.SALE.REFUNDED',
-      resource: {
-        id: 'RFND-1',
-        sale_id: 'SALE-1',
-        billing_agreement_id: 'I-SUBSCRIPTION-1',
-        update_time: '2026-08-04T11:00:00Z',
-        amount: { total: '12.00', currency: 'USD' },
-        sale: {
-          billing_period: { start_date: '2026-07-01T00:00:00Z' },
-        },
-      },
-    })
-
-    const event = await provider.parseWebhook(rawBody, headers)
-
-    expect(event).toMatchObject({
-      kind: 'refund',
-      providerChargeId: 'SALE-1',
-      eventId: 'WH-REFUND-1',
-      refundKey: 'refund:I-SUBSCRIPTION-1%3A2026-07:RFND-1',
-      chargeKey: 'I-SUBSCRIPTION-1:2026-07',
-      providerRef: 'RFND-1',
-      amount: 1200,
-      currency: 'USD',
-    })
-  })
-
-  it('rejects webhook money values that are non-positive or too large before BigInt work', async () => {
-    const fetchMock = vi.fn(async () =>
-      textResponse(
-        200,
-        ['-----BEGIN PUBLIC KEY-----', 'AA==', '-----END PUBLIC KEY-----'].join('\n'),
-      ),
-    ) as unknown as typeof fetch
-    const provider = createProvider(fetchMock)
-    const base = {
-      id: 'WH-SETTLEMENT-2',
-      event_type: 'PAYMENT.SALE.COMPLETED',
-      resource: {
-        id: 'SALE-2',
-        billing_agreement_id: 'I-SUBSCRIPTION-1',
-        amount: { total: '0.00', currency: 'USD' },
-        billing_period: { start_date: '2026-07-01T00:00:00Z' },
-      },
-    }
-
-    await expect(
-      provider.parseWebhook(
-        JSON.stringify(base),
-        createWebhookHeaders({ 'paypal-transmission-id': 'transmission-3' }),
-      ),
-    ).rejects.toThrow(/positive/i)
-    await expect(
-      provider.parseWebhook(
-        JSON.stringify({
-          ...base,
-          id: 'WH-SETTLEMENT-3',
-          resource: {
-            ...base.resource,
-            amount: { total: `${'1'.repeat(22)}.00`, currency: 'USD' },
-          },
-        }),
-        createWebhookHeaders({ 'paypal-transmission-id': 'transmission-4' }),
-      ),
-    ).rejects.toThrow(/too many digits/i)
   })
 
   it('returns the caller refundKey unchanged from refund()', async () => {

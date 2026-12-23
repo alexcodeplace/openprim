@@ -110,6 +110,8 @@ export type ProviderEvent =
       currency: string
       /** The `refundKey` that the refund was requested with, if the provider knows it. */
       requestKey?: string
+      subscriptionId?: string
+      period?: string
     }
   | { eventId: string; kind: 'other'; raw: unknown }
 

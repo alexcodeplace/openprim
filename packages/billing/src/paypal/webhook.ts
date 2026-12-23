@@ -1,5 +1,5 @@
 import { idempotencyKey, WebhookVerificationError, type ProviderEvent } from '../index.js'
-import { PaypalClient } from './client.js'
+import type { PaypalClient } from './client.js'
 import {
   normalizeMinorUnits,
   normalizePeriod,
@@ -7,21 +7,26 @@ import {
   PaypalPayloadError,
   requireString,
   resolveChargeKey,
-  type PaypalCreds,
+  type PaypalMoney,
   type PaypalWebhookEvent,
   type PaypalWebhookHeaders,
 } from './types.js'
 
 const TEXT_ENCODER = new TextEncoder()
 
+/**
+ * Checks the signature, and looks up a payment or refund of a subscription at PayPal. The message only says which one it is:
+ * amount, currency and subscription come from PayPal's API. When PayPal can't be reached this throws, and PayPal sends the
+ * message again. The `raw` of any other event is what the message says, so look it up before you act on it.
+ */
 export async function parsePaypalWebhook(
-  creds: PaypalCreds,
+  client: PaypalClient,
+  webhookId: string,
   rawBody: string,
   headers: Headers,
 ): Promise<ProviderEvent> {
-  const client = new PaypalClient(creds)
   const signatureHeaders = readWebhookHeaders(headers)
-  await verifyWebhookSignature(client, creds.webhookId, signatureHeaders, rawBody)
+  await verifyWebhookSignature(client, webhookId, signatureHeaders, rawBody)
 
   let payload: PaypalWebhookEvent
   try {
@@ -35,58 +40,46 @@ export async function parsePaypalWebhook(
   const resource = asRecord(payload.resource, 'webhook.resource')
 
   if (eventType === 'PAYMENT.SALE.COMPLETED') {
-    const providerRef = requireString(resource.id, 'resource.id')
-    const subscriptionId = readFirstString(
-      resource,
-      'billing_agreement_id',
-      'subscription_id',
-      'agreement_id',
-    )
-    const period = resolveWebhookPeriod(resource)
-    const chargeKey = resolveChargeKey(subscriptionId, period, providerRef)
-    const { amountMinor, currency } = parsePositivePaypalMoney(readMoney(resource))
-
-    return {
-      eventId,
-      kind: 'settlement',
-      chargeKey,
-      providerRef,
-      amount: normalizeMinorUnits(amountMinor),
-      currency,
-      subscriptionId: subscriptionId ?? undefined,
-      period: period ?? undefined,
-      amountMinor,
+    const { id, state, amountMinor, currency, subscriptionId, period } = await readSale(client, requireString(resource.id, 'resource.id'), resource)
+    if (TOOK_MONEY.has(state)) {
+      return {
+        eventId,
+        kind: 'settlement',
+        chargeKey: resolveChargeKey(subscriptionId ?? null, period ?? null, id),
+        providerRef: id,
+        amount: normalizeMinorUnits(amountMinor),
+        currency,
+        subscriptionId,
+        period,
+        amountMinor,
+      }
     }
+    if (state !== 'denied') throw new PaypalPayloadError(`PayPal has not completed payment ${id} yet`)
   }
 
   if (eventType === 'PAYMENT.SALE.REFUNDED') {
     const refundId = requireString(resource.id, 'resource.id')
-    const subscriptionId = readFirstString(
-      resource,
-      'billing_agreement_id',
-      'subscription_id',
-      'agreement_id',
-    )
-    const period = resolveRefundChargePeriod(resource)
-    const fallbackChargeKey =
-      readFirstString(resource, 'sale_id', 'parent_payment') ?? refundId
-    const providerChargeId = requireString(
-      readFirstString(resource, 'sale_id', 'parent_payment'),
-      'resource.sale_id',
-    )
-    const chargeKey = resolveChargeKey(subscriptionId, period, fallbackChargeKey)
-    const { amountMinor, currency } = parsePositivePaypalMoney(readMoney(resource))
-
-    return {
-      eventId,
-      kind: 'refund',
-      refundKey: idempotencyKey(['refund', chargeKey, refundId]),
-      chargeKey,
-      providerChargeId,
-      providerRef: refundId,
-      amount: normalizeMinorUnits(amountMinor),
-      currency,
+    const refund = await client.getSaleRefund(refundId)
+    if (refund.id !== refundId) throw new PaypalPayloadError(`PayPal returned another refund than ${refundId}`)
+    const state = String(refund.state ?? refund.status).toLowerCase()
+    if (state === 'completed') {
+      const payment = await readSale(client, requireString(refund.sale_id, 'refund.sale_id'), resource)
+      const chargeKey = resolveChargeKey(payment.subscriptionId ?? null, payment.period ?? null, payment.id)
+      const { amountMinor, currency } = readRefundedMoney(refund.amount)
+      return {
+        eventId,
+        kind: 'refund',
+        refundKey: idempotencyKey(['refund', chargeKey, refundId]),
+        chargeKey,
+        providerChargeId: payment.id,
+        providerRef: refundId,
+        amount: normalizeMinorUnits(amountMinor),
+        currency,
+        subscriptionId: payment.subscriptionId,
+        period: payment.period,
+      }
     }
+    if (state !== 'failed' && state !== 'cancelled') throw new PaypalPayloadError(`PayPal has not completed refund ${refundId} yet`)
   }
 
   // Captures come here too: `captureOrder` reads the order, and compares amount and currency before anything is booked.
@@ -95,6 +88,32 @@ export async function parsePaypalWebhook(
     kind: 'other',
     raw: payload,
   }
+}
+
+/** The payment happened, even if some or all of it went back since. The refund is an event of its own. */
+const TOOK_MONEY = new Set(['completed', 'partially_refunded', 'refunded'])
+
+type Sale = { id: string; state: string; amountMinor: bigint; currency: string; subscriptionId?: string; period?: string }
+
+async function readSale(client: PaypalClient, id: string, message: Record<string, unknown>): Promise<Sale> {
+  const sale = await client.getSale(id)
+  if (sale.id !== id) throw new PaypalPayloadError(`PayPal returned another payment than ${id}`)
+  const subscriptionId = readFirstString(sale, 'billing_agreement_id') ?? undefined
+  const named = readFirstString(message, 'billing_agreement_id', 'subscription_id', 'agreement_id')
+  if (named && named !== subscriptionId) throw new PaypalPayloadError(`PayPal payment ${id} is not for the subscription in the message`)
+  return {
+    id,
+    state: String(sale.state).toLowerCase(),
+    ...parsePositivePaypalMoney(sale.amount),
+    subscriptionId,
+    period: normalizePeriod(sale.create_time) ?? undefined,
+  }
+}
+
+/** PayPal writes the amount of a refund with a minus in some answers, and without one in others. */
+function readRefundedMoney(money: PaypalMoney | undefined): { amountMinor: bigint; currency: string } {
+  const value = money?.total ?? money?.value
+  return parsePositivePaypalMoney(money && { ...money, value: typeof value === 'string' ? value.trim().replace(/^-/, '') : undefined })
 }
 
 /** The events that say how the payment of an order went. A refund or a reversal is not one of them. */
@@ -358,66 +377,5 @@ function readFirstString(record: Record<string, unknown>, ...keys: string[]): st
       return value
     }
   }
-  return null
-}
-
-function readMoney(resource: Record<string, unknown>) {
-  const amount = resource.amount
-  if (!amount || typeof amount !== 'object') {
-    throw new PaypalPayloadError('missing PayPal resource amount')
-  }
-  return amount as {
-    currency?: string
-    currency_code?: string
-    total?: string
-    value?: string
-  }
-}
-
-function resolveWebhookPeriod(resource: Record<string, unknown>): string | null {
-  const billingPeriod = resource.billing_period
-  if (billingPeriod && typeof billingPeriod === 'object') {
-    const record = billingPeriod as Record<string, unknown>
-    const normalized =
-      normalizePeriod(record.start_date) ??
-      normalizePeriod(record.period_start) ??
-      normalizePeriod(record.end_date) ??
-      normalizePeriod(record.period_end)
-    if (normalized) return normalized
-  }
-
-  return (
-    normalizePeriod(resource.create_time) ??
-    normalizePeriod(resource.update_time) ??
-    normalizePeriod(resource.time) ??
-    normalizePeriod(resource.sale_time)
-  )
-}
-
-function resolveRefundChargePeriod(resource: Record<string, unknown>): string | null {
-  for (const key of ['sale', 'capture', 'parent_sale', 'parent_capture']) {
-    const nested = resource[key]
-    if (nested && typeof nested === 'object') {
-      const period = resolveWebhookPeriod(nested as Record<string, unknown>)
-      if (period) return period
-    }
-  }
-
-  const billingPeriod = resource.billing_period
-  if (billingPeriod && typeof billingPeriod === 'object') {
-    const period = resolveWebhookPeriod({ billing_period: billingPeriod })
-    if (period) return period
-  }
-
-  const subscriptionId = readFirstString(
-    resource,
-    'billing_agreement_id',
-    'subscription_id',
-    'agreement_id',
-  )
-  if (subscriptionId) {
-    throw new PaypalPayloadError('missing PayPal original charge period for subscription refund')
-  }
-
   return null
 }

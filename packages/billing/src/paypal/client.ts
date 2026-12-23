@@ -12,6 +12,7 @@ import {
   getPaypalFetch,
   mapSubscriptionRecord,
   minorUnitsToDecimal,
+  pathId,
   type PaypalCapture,
   type PaypalChargeRequest,
   type PaypalCreds,
@@ -19,6 +20,7 @@ import {
   PaypalPayloadError,
   type PaypalOrder,
   type PaypalRefund,
+  type PaypalSale,
   type PaypalSubscriptionRecord,
 } from './types.js'
 
@@ -149,6 +151,14 @@ export class PaypalClient {
 
   async getRefund(id: string): Promise<PaypalRefund> {
     return this.requestJson<PaypalRefund>(`/v2/payments/refunds/${encodeURIComponent(id)}`, { method: 'GET' })
+  }
+
+  async getSale(id: string): Promise<PaypalSale> {
+    return this.requestJson<PaypalSale>(`/v1/payments/sale/${pathId(id, 'sale ID')}`, { method: 'GET' })
+  }
+
+  async getSaleRefund(id: string): Promise<PaypalRefund> {
+    return this.requestJson<PaypalRefund>(`/v1/payments/refund/${pathId(id, 'refund ID')}`, { method: 'GET' })
   }
 
   /** Subscription webhook sale IDs use PayPal's v1 sale refund resource. */
