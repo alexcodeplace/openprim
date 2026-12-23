@@ -1,4 +1,6 @@
+import { PGlite } from '@electric-sql/pglite'
 import { eq, sql } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/pglite'
 import { describe, expect, it } from 'vitest'
 import { createPgliteClient } from '@openprim/db/pglite'
 import { createOidcClient, type OidcAuthorizationTransaction } from './oidc-client.js'
@@ -12,8 +14,10 @@ const issuer = 'https://identity.example/oidc'
 const resource = 'https://identity.example/product-access'
 const redirectUri = 'https://product.example/auth/callback'
 
-async function setup(reuseInterval = 0, operatorEnabled = false) {
-  const db = createPgliteClient({ schema: betterAuthOidcSchema })
+/** A client of Drizzle itself, without the transactions of `@openprim/db`. */
+const plainClient = () => drizzle(new PGlite(), { schema: betterAuthOidcSchema }) as unknown as ReturnType<typeof createPgliteClient<typeof betterAuthOidcSchema>>
+
+async function setup(reuseInterval = 0, operatorEnabled = false, db = createPgliteClient({ schema: betterAuthOidcSchema })) {
   // Twice, because hosts may run the statements again.
   for (const migration of [...betterAuthBaseTestMigrations, ...betterAuthOidcMigrations, ...betterAuthOidcMigrations]) {
     await db.execute(sql.raw(migration))
@@ -324,8 +328,10 @@ describe('maintained Better Auth OIDC composition', () => {
       .rejects.toThrow('Synthetic operator failure')
   })
 
-  it('rolls everything back when the operator session can not be deleted inside a host transaction', async () => {
-    const fixture = await setup()
+  it.each([
+    ['@openprim/db', () => createPgliteClient({ schema: betterAuthOidcSchema })], ['Drizzle', plainClient],
+  ])('rolls everything back when the operator session can not be deleted inside a host transaction of %s', async (_name, client) => {
+    const fixture = await setup(0, false, client())
     await keepSessions(fixture.db)
     await expect(fixture.db.transaction(async (tx) => {
       const runtime = createBetterAuthOidcRuntime({
