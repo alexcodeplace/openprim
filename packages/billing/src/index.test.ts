@@ -1,7 +1,7 @@
 import { PGlite } from '@electric-sql/pglite'
 import { eq } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/pglite'
-import { describe, expect, it, vi } from 'vitest'
+import { afterAll, describe, expect, it, vi } from 'vitest'
 import type { TransactionalDatabase } from '@openprim/db'
 import { withTransactionIdentity } from '@openprim/db'
 import { appendEntry, ledgerEntries, ledgerSchema } from '@openprim/ledger'
@@ -38,7 +38,18 @@ function asLedgerSeam(): LedgerSeam {
   return { appendEntry: appendEntry as LedgerSeam['appendEntry'] }
 }
 
+let shared: Promise<{ client: PGlite; db: TransactionalDatabase<TestSchema> }> | undefined
+
+/** The database of this file, emptied for each test. One for every test takes several gigabytes. */
 async function createTestDb(): Promise<TransactionalDatabase<TestSchema>> {
+  shared ??= openTestDb()
+  const { client, db } = await shared
+  await client.exec('TRUNCATE ledger_entries')
+  return db
+}
+afterAll(async () => { await (await shared)?.client.close() })
+
+async function openTestDb() {
   const client = new PGlite()
   const db = withTransactionIdentity(drizzle(client, { schema: ledgerSchema })) as unknown as TransactionalDatabase<TestSchema>
   await client.exec(`
@@ -53,7 +64,7 @@ async function createTestDb(): Promise<TransactionalDatabase<TestSchema>> {
     );
     CREATE UNIQUE INDEX ledger_entries_idempotency_key_uq ON ledger_entries (idempotency_key);
   `)
-  return db
+  return { client, db }
 }
 
 function createFakeDedupStore(
