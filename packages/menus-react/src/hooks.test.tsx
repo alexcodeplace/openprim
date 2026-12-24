@@ -231,6 +231,27 @@ describe('useMenuTree', () => {
     expect(result.current.error?.message).toBe('net')
   })
 
+  it('loses no entry when a change fails that another one was made on top of', async () => {
+    const refuse: ((reason: Error) => void)[] = []
+    const moveItem = vi.fn(() => new Promise<never>((_resolve, reject) => { refuse.push(reject) }))
+    const fixture = { ...treeFixture('primary'), items: [itemRow('home', 'Home', { children: [itemRow('team', 'Team', { parentId: 'home', depth: 1 })] }), itemRow('about', 'About', { position: 1 })] }
+    const client = { getMenuTree: async () => fixture, moveItem } as unknown as MenuClient
+    const { result } = renderHook(() => useMenuTree(client, 'primary'))
+    const shape = (items: MenuItemNode[] = []): unknown[] => items.map(({ id, children }) => [id, ...shape(children)])
+    const shown = () => shape(result.current.tree?.items)
+    await waitFor(() => expect(shown()).toEqual([['home', ['team']], ['about']]))
+    expect(result.current.error).toBeNull()
+    act(() => { void result.current.moveItem('team', { newParentId: null, newPosition: 0 }) })
+    act(() => { void result.current.moveItem('home', { newParentId: 'team', newPosition: 0 }) })
+    expect(shown()).toEqual([['team', ['home']], ['about']])
+
+    await act(async () => refuse[0]!(new Error('net')))
+    expect(shown()).toEqual([['home', ['team']], ['about']])
+    expect(result.current.pending).toBe(true)
+    await act(async () => refuse[1]!(new Error('net')))
+    expect(shown()).toEqual([['home', ['team']], ['about']])
+  })
+
   it('keeps showing a change that is still running when the menu loads again', async () => {
     let saved!: () => void
     const fixture = treeFixture('primary'), getMenuTree = vi.fn(async () => ({ ...fixture }))

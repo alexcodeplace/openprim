@@ -62,6 +62,8 @@ function applyMoveToTree(
   if (!node) return items
 
   const without = removeNodeFromTree(items, itemId)
+  // The place can be gone, when a change before this one was taken back.
+  if (newParentId !== null && !findNodeInTree(without, newParentId)) return items
 
   if (newParentId === null) {
     const roots = [...without]
