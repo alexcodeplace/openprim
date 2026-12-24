@@ -19,6 +19,10 @@ export type FieldsLifecycleErrorCode =
   | 'access-denied'
   | 'not-found'
   | 'stale-version'
+  /** An import or another change was not ready in time. Nothing is wrong with this one, so it can be tried again. */
+  | 'busy'
+  /** D1 takes no more than 2 MB in one row. */
+  | 'too-large'
   | 'operation-conflict'
   | 'integrity'
   | 'capability-unavailable'
@@ -32,6 +36,8 @@ const FOR_VISITORS: Partial<Record<FieldsLifecycleErrorCode, { code: string; sta
   'not-found': { code: 'FIELDS_NOT_FOUND', status: 404 },
   'stale-version': { code: 'FIELDS_CHANGED', status: 409 },
   'corpus-drift': { code: 'FIELDS_CHANGED', status: 409 },
+  busy: { code: 'FIELDS_BUSY', status: 503 },
+  'too-large': { code: 'FIELDS_TOO_BIG', status: 413 },
   'operation-conflict': { code: 'FIELDS_OPERATION_REUSED', status: 409 },
 }
 

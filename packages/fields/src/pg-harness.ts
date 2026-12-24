@@ -66,7 +66,7 @@ async function waitForPg(conn: { host: string; port: number }, timeoutMs = 30_00
   throw new Error('postgres did not become ready in time')
 }
 
-export async function startPg(): Promise<{
+export async function startPg(connections = 1): Promise<{
   db: TransactionalDatabase<FieldsSchema>
   stop: () => Promise<void>
 }> {
@@ -130,7 +130,7 @@ export async function startPg(): Promise<{
 
     await waitForPg({ host: dataDir, port })
 
-    const pool = new pg.Pool({ host: dataDir, port, user: 'test', database: 'postgres', max: 1 })
+    const pool = new pg.Pool({ host: dataDir, port, user: 'test', database: 'postgres', max: connections })
     closePools.push(trackPostgresPool(pool))
     const db = drizzle(pool, { schema: fieldsSchema })
 
@@ -145,10 +145,10 @@ export async function startPg(): Promise<{
 }
 
 /** Test helper — spins embedded PG and returns db + teardown. */
-export async function makePgHarness(): Promise<{
+export async function makePgHarness(connections = 1): Promise<{
   db: TransactionalDatabase<FieldsSchema>
   teardown: () => Promise<void>
 }> {
-  const { db, stop } = await startPg()
+  const { db, stop } = await startPg(connections)
   return { db, teardown: stop }
 }

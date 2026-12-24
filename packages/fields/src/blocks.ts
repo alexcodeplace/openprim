@@ -1001,7 +1001,7 @@ function writeBlockDocument(row: DocumentRow) {
 /** D1 takes 1 MB for one value here. PostgreSQL has no such limit. */
 function d1Value(value: string): string {
   if (new TextEncoder().encode(value).byteLength > 1_000_000) {
-    throw new FieldsLifecycleError('validation', 'block document exceeds the D1 bound-value limit', 'd1BoundValueBytes')
+    throw new FieldsLifecycleError('too-large', 'block document exceeds the D1 bound-value limit', 'd1BoundValueBytes')
   }
   return value
 }

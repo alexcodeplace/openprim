@@ -62,6 +62,10 @@ await setOptionsValues(db, actor, { key: 'site', values: { footer: { text: 'Hell
 
 For an entry of `@openprim/content`, `saveEntry` of `@openprim/content/fields` saves the entry, its fields and its blocks in one go. For a record of your own, put the calls in [`together`](https://www.npmjs.com/package/@openprim/db).
 
+On Postgres, two saves of the same record take turns, and a save waits for an import or a change of a definition. After ten seconds, or the `lock_timeout` of your transaction, it throws `busy` (`FIELDS_BUSY`, 503), and you can try it again. In a transaction of your own with several changes, always use the same order, or two of them can wait for each other until Postgres stops one: first the content entry or other rows of yours, then definitions and imports of fields, then the values of records, sorted by id.
+
+On D1, a version of a record is one row of at most 2 MB. A larger record can be read and changed with `setValues`, but keeping a version of it throws `too-large` (`FIELDS_TOO_BIG`, 413).
+
 ## Fields in the browser
 
 One route is the whole server side, in Astro, Hono or a Worker:

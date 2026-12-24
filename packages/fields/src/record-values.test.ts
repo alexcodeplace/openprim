@@ -7,7 +7,8 @@ import { isFieldValidationError, isFieldValuesChangedError } from './errors.js'
 import { registerFieldGroups } from './groups.js'
 import { pushSchema } from './migrate.js'
 import type { SimpleFieldGroup } from './model.js'
-import { rowsOf } from './one-write.js'
+import { inTurn, rowsOf } from './one-write.js'
+import { makePgHarness } from './pg-harness.js'
 import { queryEntities } from './query.js'
 import { getValues, removeValues, setValues } from './record-values.js'
 import { fieldGroups, fieldsSchema, fieldValues, type FieldGroup } from './schema.js'
@@ -279,6 +280,57 @@ describe.each(await bothDatabases())('values of a record on %s', (_name, { db, t
       await expect(find({ field: 'material', op: 'in', value: Array.from({ length: 300 }, (_, i) => `v${i}`) })).rejects.toSatisfy(isFieldValidationError)
     })
   })
+})
+
+describe('several people on PostgreSQL', () => {
+  let pg: Awaited<ReturnType<typeof makePgHarness>>
+  beforeAll(async () => {
+    pg = await makePgHarness(4)
+    await pushSchema(pg.db)
+    await registerFieldGroups(pg.db, [product])
+  }, 60_000)
+  afterAll(() => pg.teardown())
+  const save = (id: string, price: number) => setValues(pg.db, editor, { type: 'product', id }, { attrs: { price } })
+
+  it('says that something else is running, instead of waiting for an import until it is ready', async () => {
+    let finish!: () => void, begin!: () => void
+    const finished = new Promise<void>((resolve) => { finish = resolve }), begun = new Promise<void>((resolve) => { begin = resolve })
+    const importing = pg.db.transaction(async (tx) => {
+      await inTurn(tx, 'definitions')
+      begin()
+      await finished
+    })
+    await begun
+    const impatient = pg.db.transaction(async (tx) => {
+      await tx.execute(sql`SET LOCAL lock_timeout = '200ms'`)
+      await setValues(tx, editor, { type: 'product', id: 'p1' }, { attrs: { price: 1 } })
+    })
+    await expect(impatient).rejects.toMatchObject({ code: 'busy', publicError: { code: 'FIELDS_BUSY', status: 503 } })
+    const patient = save('p1', 2)
+    finish()
+    await importing
+    expect((await patient).values).toEqual({ attrs: { price: 2 } })
+  }, 30_000)
+
+  it('leaves the lock_timeout of the app as it was', async () => {
+    for (const waits of ['0', '3s']) {
+      const after = await pg.db.transaction(async (tx) => {
+        await tx.execute(sql`SELECT set_config('lock_timeout', ${waits}, true)`)
+        await setValues(tx, editor, { type: 'product', id: 'p2' }, { attrs: { price: 1 } })
+        return rowsOf<{ waits: string }>(await tx.execute(sql`SELECT current_setting('lock_timeout') AS waits`))
+      })
+      expect(after).toEqual([{ waits }])
+    }
+  }, 30_000)
+
+  it('lets saves and changes of definitions go on next to each other', async () => {
+    const definitions = () => pg.db.transaction((tx) => inTurn(tx, 'definitions'))
+    const both = (price: number) => pg.db.transaction(async (tx) => {
+      for (const id of ['p1', 'p2']) await setValues(tx, editor, { type: 'product', id }, { attrs: { price } })
+    })
+    await Promise.all([both(1), definitions(), save('p1', 3), both(2), save('p2', 3), definitions(), both(4)])
+    expect((await save('p1', 5)).values).toEqual({ attrs: { price: 5 } })
+  }, 30_000)
 })
 
 it('refuses a client without transactions', async () => {

@@ -241,11 +241,14 @@ describe.each([['Postgres', postgres], ['D1', d1]] as const)('fields import on %
     const withRows = (...texts: string[]) => manifestOf({ groups: [profile()], entities: [{ sourceRef, definitionVersions: { profile: 1 },
       values: { profile: { text: texts[0]!, rows: texts.map((text, index) => ({ rowId: `row-${index}`, values: { text } })) } } }] as never })
     const stored = async () => (await site.query<{ text: string }>(sql`SELECT value_text AS text FROM field_value_nodes WHERE value_text IS NOT NULL AND path LIKE '%row%' ORDER BY value_text`)).map(({ text }) => text)
-    const first = await importAs(site, await withRows('a', 'b'), owner)
-    const second = await importAs(site, await withRows('c', 'd', 'e'), owner)
-    expect(await stored()).toEqual(['c', 'd', 'e'])
+    const everything = () => site.query(sql`SELECT * FROM field_value_nodes ORDER BY node_id`)
+    // Twelve, because the path of row-10 comes before that of row-2.
+    const letters = [...'lkjihgfedcba'], first = await importAs(site, await withRows(...letters), owner), before = await everything()
+    const second = await importAs(site, await withRows('x', 'y', 'z'), owner)
+    expect(await stored()).toEqual(['x', 'y', 'z'])
     await expect(site.undo(second, await site.planUndo(second, owner), owner)).resolves.toMatchObject({ state: 'reversed' })
-    expect(await stored()).toEqual(['a', 'b'])
+    expect(await everything()).toEqual(before)
+    expect(await stored()).toEqual([...letters].sort())
     await expect(site.undo(first, await site.planUndo(first, owner), owner)).resolves.toMatchObject({ state: 'reversed' })
     expect(await site.query(sql`SELECT node_id FROM field_value_nodes`)).toHaveLength(0)
   }, 90_000)
