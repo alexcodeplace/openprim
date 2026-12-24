@@ -1,12 +1,13 @@
 import type { TransactionalDatabase } from '@openprim/db'
 import { d1 as openprimD1, type PortableQuerier } from '@openprim/db/d1'
+import { lock } from '@openprim/db/locking'
 import { pglite } from '@openprim/db/pglite'
 import { system } from '@openprim/util/actor'
 import { startD1 } from '@tooling/vitest-config/d1'
-import { sql } from 'drizzle-orm'
+import { eq, sql } from 'drizzle-orm'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createTenancy, type TenancyStore } from '../index.js'
-import { dbTenants, tenantSchema } from '../store-db/index.js'
+import { dbTenants, members, tenantSchema } from '../store-db/index.js'
 import {
   createInvitations, invitations, invitationsSchema, isInvitationAddressError, isInvitationOverError, pushSchema,
   type Actor, type InvitationEmail, type Invitations, type InvitationsOptions,
@@ -321,7 +322,8 @@ describe.each([['Postgres', postgres], ['D1', d1]] as const)('invitations on %s'
     await invite()
     const { secret } = sent[0]!, nina = { userId: 'nina', email: 'new@example.com' }
     await expect(full.accept(secret, nina)).rejects.toBeInstanceOf(FullError)
-    expect(beforeJoin).toHaveBeenLastCalledWith(expect.anything(), { tenantId: id, userId: 'nina', roleKey: 'viewer', members: 3 })
+    // Not with toHaveBeenLastCalledWith: it looks into the transaction, and that has ended.
+    expect(beforeJoin.mock.lastCall![1]).toEqual({ tenantId: id, userId: 'nina', roleKey: 'viewer', members: 3 })
     expect(await store.getMembership(id, 'nina')).toBeNull()
     seats = 4
     expect(await full.accept(secret, nina)).toMatchObject({ status: 'active' })
@@ -378,6 +380,33 @@ it('are saved in the transaction of the app, and the email goes out after it', a
     await inOne(false)
     expect(await invited.sendWaiting()).toBe(1)
     expect(send).toHaveBeenCalledTimes(1)
+  } finally {
+    await stop()
+  }
+}, 60_000)
+
+it('give beforeJoin the open transaction, also in one of the app', async () => {
+  const { db, stop } = await postgres()
+  try {
+    await pushSchema(db)
+    const { id } = await dbTenants(db).createTenant({ slug: 'acme', name: 'Acme', ownerId: 'olga' })
+    const olga = { userId: 'olga', tenantId: id, capabilities: roles.owner }
+    const secrets: string[] = []
+    const seen: unknown[] = []
+    const options: Omit<InvitationsOptions<typeof schema>, 'db'> = {
+      roles, manage: 'members:manage', rateLimit: { limit: async () => ({ success: true }) }, send: async ({ secret }) => { secrets.push(secret) },
+      // What `plans.assertRoom` of @openprim/entitlements does with it: a lock works only in an open transaction.
+      async beforeJoin(tx, { tenantId, members: active }) {
+        await lock(tx, `seats:${tenantId}`)
+        seen.push([active, (await tx.select().from(members).where(eq(members.tenantId, tenantId))).length])
+      },
+    }
+    const invited = createInvitations({ ...options, db })
+    for (const name of ['a', 'b']) await invited.invite(olga, { email: `${name}@example.com`, roleKey: 'viewer' })
+    await invited.accept(secrets[0]!, { userId: 'a', email: 'a@example.com' })
+    await db.transaction((tx) => createInvitations({ ...options, db: tx }).accept(secrets[1]!, { userId: 'b', email: 'b@example.com' }))
+    expect(seen).toEqual([[1, 1], [2, 2]])
+    expect(await dbTenants(db).listMembers(id)).toHaveLength(3)
   } finally {
     await stop()
   }

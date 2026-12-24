@@ -1,12 +1,13 @@
-import type { TransactionalDatabase } from '@openprim/db'
+import type { PostgresTransaction, TransactionalDatabase } from '@openprim/db'
 import { d1 as openprimD1, type PortableQuerier } from '@openprim/db/d1'
+import { lock } from '@openprim/db/locking'
 import { pglite } from '@openprim/db/pglite'
 import { startD1 } from '@tooling/vitest-config/d1'
-import { sql } from 'drizzle-orm'
+import { eq, sql } from 'drizzle-orm'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createMemoryTenancyStore, createTenancy, type TenancyStore } from '../index.js'
 import { createMembers, type Actor, type MembersOptions } from '../members.js'
-import { dbTenants, pushSchema, tenantSchema, type TenantSchema } from './index.js'
+import { dbTenants, members, pushSchema, tenantSchema, type TenantSchema } from './index.js'
 
 type Db = TransactionalDatabase<TenantSchema>
 async function postgres() {
@@ -80,7 +81,8 @@ describe.each([['Postgres', postgres], ['D1', d1]] as const)('a change of a memb
     const members = make({ beforeJoin, alsoSave: note }), olga = await as('olga')
     await expect(members.add(olga, { userId: 'dan', roleKey: 'viewer' })).rejects.toThrow('the team is full')
     await expect(members.approve(olga, 'pia')).rejects.toThrow('the team is full')
-    expect(beforeJoin).toHaveBeenLastCalledWith(expect.anything(), { tenantId: id, userId: 'pia', roleKey: 'viewer', members: 2 })
+    // Not with toHaveBeenLastCalledWith: it looks into the transaction, and that has ended.
+    expect(beforeJoin.mock.lastCall![1]).toEqual({ tenantId: id, userId: 'pia', roleKey: 'viewer', members: 2 })
     expect(await notes()).toEqual([])
 
     beforeJoin.mockClear()
@@ -119,6 +121,39 @@ describe.each([['Postgres', postgres], ['D1', d1]] as const)('a change of a memb
     expect(await store.getMembership(id, 'vic')).toMatchObject({ roleKey: 'viewer', status: 'active' })
   })
 })
+
+it('gives beforeJoin and alsoSave the open transaction, also in one of the app', async () => {
+  const { db, stop } = await postgres()
+  try {
+    await pushSchema(db)
+    await db.execute(sql`CREATE TABLE notes (line text NOT NULL)`)
+    const { id } = await dbTenants(db).createTenant({ slug: 'acme', name: 'Acme', ownerId: 'olga' })
+    const olga: Actor = { userId: 'olga', tenantId: id, capabilities: roles.owner }
+    const seen: unknown[] = []
+    const membersOn = (on: Db | PostgresTransaction<TenantSchema>) => createMembers({
+      store: dbTenants(on), roles, manage: 'members:manage',
+      // What `plans.assertRoom` of @openprim/entitlements does with it: a lock works only in an open transaction.
+      async beforeJoin(tx, { tenantId, members: active }) {
+        await lock(tx, `seats:${tenantId}`)
+        seen.push([active, (await tx.select().from(members).where(eq(members.tenantId, tenantId))).length])
+      },
+      alsoSave: ({ kind, member }) => [sql`INSERT INTO notes (line) VALUES (${`${kind} ${member.userId}`})`],
+    })
+    await membersOn(db).add(olga, { userId: 'a', roleKey: 'viewer' })
+    const inOne = (userId: string, breaks: boolean) => db.transaction(async (tx) => {
+      await membersOn(tx).add(olga, { userId, roleKey: 'viewer' })
+      if (breaks) throw new Error('something else went wrong')
+    })
+    await inOne('b', false)
+    await expect(inOne('c', true)).rejects.toThrow('something else went wrong')
+    expect(seen).toEqual([[1, 1], [2, 2], [3, 3]])
+    // The transaction of the app takes the member and the entry with it.
+    expect((await dbTenants(db).listMembers(id)).map(({ userId }) => userId)).toEqual(['a', 'b', 'olga'])
+    expect(await db.execute(sql`SELECT line FROM notes`)).toEqual([{ line: 'added a' }, { line: 'added b' }])
+  } finally {
+    await stop()
+  }
+}, 60_000)
 
 it('needs a store that can do it', () => {
   const store = createMemoryTenancyStore()
