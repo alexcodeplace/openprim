@@ -34,6 +34,7 @@ import {
   type FieldsDestructiveEvent,
 } from './definition-lifecycle.js'
 import { toEntity, type EntityRef, type RecordRef } from './model.js'
+import { D1_STATEMENTS } from './d1-size.js'
 import { nextRevision } from './next-revision.js'
 import type { FieldsDb } from './one-write.js'
 import { assertReadOnlyBlocks } from './read-only.js'
@@ -593,7 +594,7 @@ interface D1BlockDefinitionCommand {
 async function blockAuthorityD1(db: D1BlockDb, blockKey: string, input: Pick<D1FieldBlockCreateInput, 'prepareAuthority'>,
   evidence: D1FieldBlockDefinitionAuthority): Promise<readonly D1BatchItem[]> {
   const items = await input.prepareAuthority?.(Object.freeze({ prepare: db.prepare.bind(db) }), blockKey, Object.freeze(evidence))
-  if (!Array.isArray(items) || items.length < 1 || items.length > 42) {
+  if (!Array.isArray(items) || items.length < 1 || items.length > D1_STATEMENTS - 8) {
     throw new FieldsLifecycleError('capability-unavailable', 'D1 block definitions require bounded prepared authority')
   }
   return Object.freeze([...items])
@@ -690,7 +691,7 @@ export async function prepareCreateFieldBlockD1(db: D1BlockDb, definition: Field
   const immutable = db.prepare(insertBlockVersion(normalized, revision, canonicalHash, now))
   const record = blockDefinitionReceiptWriteD1(db, command, result, revision, canonicalHash)
   const items = Object.freeze([guard, ...evidence, ...authority, write, immutable, record] as const)
-  if (items.length > 900) throw new FieldsLifecycleError('too-large', 'block creation exceeds D1 batch capacity')
+  if (items.length > D1_STATEMENTS) throw new FieldsLifecycleError('too-large', 'block creation exceeds D1 batch capacity')
   return Object.freeze({ items, result })
 }
 
@@ -1646,7 +1647,7 @@ export async function prepareApplyFieldBlockChangeD1(db: D1BlockDb, context: Fie
     const record = db.prepare(fieldsReceiptWrite({ operationId, kind: command.kind, context: authorized, requestHash,
       result: { deleted: true, key: blockKey } }))
     const items = Object.freeze([guard, ...evidence, ...authority, ...purgeItems, remove, db.prepare(d1AssertPreviousChanges(1)), record] as const)
-    if (items.length > 50) throw new FieldsLifecycleError('too-large', 'block purge exceeds D1 batch capacity')
+    if (items.length > D1_STATEMENTS) throw new FieldsLifecycleError('too-large', 'block purge exceeds D1 batch capacity')
     return Object.freeze({ items, result: null })
   }
   const now = new Date().toISOString()
@@ -1659,7 +1660,7 @@ export async function prepareApplyFieldBlockChangeD1(db: D1BlockDb, context: Fie
   const receiptWrite = blockDefinitionReceiptWriteD1(db, command, result, revision, candidate.canonicalHash)
   const items = Object.freeze([guard, ...evidence, ...authority, ...purgeItems, ...mappingWrites.map(statement => db.prepare(statement)),
     update, wrote, ...retain, receiptWrite] as const)
-  if (items.length > 900) throw new FieldsLifecycleError('too-large', 'block change exceeds D1 batch capacity')
+  if (items.length > D1_STATEMENTS) throw new FieldsLifecycleError('too-large', 'block change exceeds D1 batch capacity')
   return Object.freeze({ items, result })
 }
 

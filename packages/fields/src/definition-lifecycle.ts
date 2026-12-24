@@ -2,6 +2,7 @@ import { sql, type SQL, type SQLWrapper } from 'drizzle-orm'
 import { SQLiteSyncDialect } from 'drizzle-orm/sqlite-core'
 import { d1AssertPreviousChanges, type D1BatchItem, type D1Client, type D1PreparedContribution } from '@openprim/db/d1'
 import { getTransactionIdentity, isTransactionCapabilityError, type TransactionIdentity } from '@openprim/db'
+import { D1_READS, D1_STATEMENTS } from './d1-size.js'
 import { canonicalFieldsMigrationHash } from './migrations/recursive-eav.js'
 import { fieldsImportSessionIsVisible, resolveFieldDefinitionVersion } from './definitions.js'
 import { isFieldValidationError } from './errors.js'
@@ -668,7 +669,7 @@ export async function prepareCreateFieldGroupD1(
     throw new FieldsLifecycleError('capability-unavailable', 'D1 group creation requires prepared host authority')
   }
   const authority = input.prepareAuthority(Object.freeze({ prepare: db.prepare.bind(db) }), key)
-  if (!Array.isArray(authority) || authority.length === 0 || authority.length > 42) {
+  if (!Array.isArray(authority) || authority.length === 0 || authority.length > D1_STATEMENTS - 8) {
     throw new FieldsLifecycleError('capability-unavailable', 'D1 group creation requires bounded host authority')
   }
 
@@ -1407,7 +1408,7 @@ export async function prepareApplyFieldGroupChangeD1(
       const identity = JSON.stringify([query.sql, query.params])
       const observed = observations.get(identity)
       if (observed) return observed as readonly Row[]
-      if ((strategy.kind === 'migrateValues' || strategy.kind === 'purgeValues') && guards.length >= 24) {
+      if ((strategy.kind === 'migrateValues' || strategy.kind === 'purgeValues') && guards.length >= D1_READS) {
         throw new FieldsLifecycleError('too-large', 'field group change exceeds the D1 query limit')
       }
       const rows = await db.execute<Row>(statement)
@@ -1419,7 +1420,7 @@ export async function prepareApplyFieldGroupChangeD1(
   let authority: readonly D1BatchItem[] = []
   const plan = await planFieldGroupChange(reader, impactToken, strategy, operationId, context, dependencies, async key => {
     authority = await dependencies.prepareAuthority(preparation, key)
-    if (!Array.isArray(authority) || authority.length === 0 || authority.length > 50) {
+    if (!Array.isArray(authority) || authority.length === 0 || authority.length > D1_STATEMENTS) {
       throw new FieldsLifecycleError('capability-unavailable', 'D1 field-group edit requires bounded host authority')
     }
   })
@@ -1456,8 +1457,8 @@ export async function prepareApplyFieldGroupChangeD1(
     items.push(preparation.prepare(groupChangeCurrentWrite(plan)), preparation.prepare(d1AssertPreviousChanges()),
       preparation.prepare(fieldsReceiptWrite(groupChangeReceipt(operationId, plan))))
   }
-  if (items.length + (strategy.kind === 'migrateValues' || strategy.kind === 'purgeValues' ? guards.length : 0) > 50) {
-    throw new FieldsLifecycleError('validation', 'field-group edit exceeds the D1 query limit', 'd1Statements')
+  if (items.length > D1_STATEMENTS) {
+    throw new FieldsLifecycleError('validation', 'field-group edit exceeds the statements of a D1 batch', 'd1Statements')
   }
   return Object.freeze({ items: Object.freeze(items), result: plan.result })
 }
@@ -1939,7 +1940,7 @@ export function observeBackupRestoreD1(db: Pick<D1Client, 'execute' | 'prepare'>
       const identity = JSON.stringify([compiled.sql, compiled.params])
       const cached = observations.get(identity)
       if (cached) return cached.rows as readonly Row[]
-      if (observations.size >= 24) throw new FieldsLifecycleError('too-large', 'backup restore exceeds the D1 query limit')
+      if (observations.size >= D1_READS) throw new FieldsLifecycleError('too-large', 'backup restore exceeds the D1 query limit')
       assertGroupD1StatementBounds(query)
       const rows = await db.execute<Row>(query)
       const guard = exactGroupRows(query, rows)
@@ -1957,8 +1958,8 @@ export function observeBackupRestoreD1(db: Pick<D1Client, 'execute' | 'prepare'>
   const prepareGuards = () => [...observations.values()].map(({ guard }) => db.prepare(guard))
   const contribute = (result: FieldsBackupRestoreResult, authority: readonly D1BatchItem[], writes: readonly SQL[],
     effects: readonly D1BatchItem[] = []): D1PreparedContribution<FieldsBackupRestoreResult> => {
-    if (observations.size * 2 + authority.length + effects.length + writes.length > 50) {
-      throw new FieldsLifecycleError('too-large', 'backup restore exceeds the D1 query limit')
+    if (observations.size + authority.length + effects.length + writes.length > D1_STATEMENTS) {
+      throw new FieldsLifecycleError('too-large', 'backup restore exceeds the statements of a D1 batch')
     }
     for (const write of writes) assertGroupD1StatementBounds(write)
     const statements = prepareGuards()

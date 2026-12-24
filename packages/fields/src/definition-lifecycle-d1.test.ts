@@ -80,6 +80,13 @@ describe('native D1 field group creation', () => {
       .rejects.toMatchObject({ code: 'operation-conflict' })
   })
 
+  it('takes many checks of the app into the same batch', async () => {
+    const many: typeof input = { ...input, operationId: 'create-with-many-checks', prepareAuthority: (client) => Array.from({ length: 120 }, () => client.prepare(sql`SELECT 1 AS ok`)) }
+    const created = await prepareCreateFieldGroupD1(db, group, admin, many)
+    await db.batch(created.items)
+    expect(await db.execute(sql`SELECT key FROM field_group_definitions`)).toEqual([{ key: 'profile' }])
+  })
+
   it('denies before accessing definition or receipt evidence and refuses code collisions', async () => {
     const execute = vi.fn()
     const client: Pick<D1Client, 'prepare' | 'execute'> = {
