@@ -16,8 +16,8 @@ import { _resetVelocityMap } from '@openprim/affiliate/security'
 import { resetAdaptersForTest, resetFraudAdapterRegistrationForTest } from '@openprim/affiliate/fraud'
 import { advanceManualShipment, manualShipment, manualShipmentEvent, issuePickupProof } from './manual.js'
 import { shipment } from '@openprim/commerce-fulfillment'
-import { createJobRegistry } from '@openprim/jobs'
-import { outboxTable, dispatchOutboxRow } from '@openprim/jobs/outbox'
+import { createJobs, pushSchema as pushJobs } from '@openprim/jobs'
+import { outboxTable } from '@openprim/jobs/outbox'
 import { system } from '@openprim/util/actor'
 import {
   preparePurchase, claimPurchaseCharge, recordPurchaseOutcome, recordPurchaseRefundOutcome, advancePurchaseShipment, cancelReadyPurchase, getPurchase, getBuyerPurchaseByOperation, listBuyerPurchases,
@@ -426,7 +426,7 @@ describe('complete physical purchase composition', () => {
     expect(await db.select().from(programConversion)).toHaveLength(0)
   })
 
-  it('publishes one verified source event and processes real program earnings through the existing outbox registry', async () => {
+  it('publishes one verified source event and processes real program earnings through the existing outbox', async () => {
     const { config, proof: evidence } = await partners()
     const view = await prepare(config, request(), evidence)
     expect(await db.select().from(programConversion)).toHaveLength(1)
@@ -436,12 +436,11 @@ describe('complete physical purchase composition', () => {
     const events = await db.select().from(outboxTable)
     expect(events).toHaveLength(1); expect(events[0]?.id).toBe(eventId)
     expect(events[0]?.payload).toEqual({ purchaseId: view.id, orderId: view.orderId, event: { kind: 'paid' } })
-    const registry = createJobRegistry<Record<string, never>>()
-    registry.register(PURCHASE_CHANGED_EVENT, purchaseChangedEventSchema, async (_env, payload) => {
-      await db.transaction(tx => reconcilePurchasePrograms(tx, config, payload.purchaseId))
-    })
-    await dispatchOutboxRow(registry, db, events[0]!, {})
-    await dispatchOutboxRow(registry, db, events[0]!, {})
+    await pushJobs(db)
+    const jobs = createJobs({ db, outbox: true, handlers: { [PURCHASE_CHANGED_EVENT]: { schema: purchaseChangedEventSchema,
+      run: async (payload) => { await db.transaction(tx => reconcilePurchasePrograms(tx, config, payload.purchaseId)) } } } })
+    expect(await jobs.run()).toEqual({ done: 1, failed: 0 })
+    expect(await jobs.run()).toEqual({ done: 0, failed: 0 })
     const resultViews = await getPurchaseProgramResults(db, actor, view.id)
     expect(resultViews?.conversions[0]).toMatchObject({ state: 'credited', creditedMinor: 30n, withdrawableAt: null })
     const accountId = resultViews!.conversions[0]!.accountId!

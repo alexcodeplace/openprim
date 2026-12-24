@@ -72,7 +72,7 @@ Issue/reconcile through the administrator/service wrappers outside any enclosing
 transaction. They verify original source and then delegate to the existing issuer-bound
 protocol. Unknown provider responses retain their claim. Reconciliation uses the original
 provider's read-only adapter; no implicit create retry or credential rotation is performed.
-The host's existing outbox worker registers these functions separately from reward/seller
+The host runs these functions as jobs of their own, separately from reward/seller
 handlers and retains unresolved document failures for operator attention.
 
 Buyer, original seller and administrator reads filter visibility in SQL. Returned document
@@ -143,8 +143,8 @@ be cancelled by its buyer. A committed purchase may be cancelled only from defin
 provider evidence, or explicit account mode when no external tender exists.
 
 Settlement consumes original funding and holds, creates actual manual shipments,
-and records an existing jobs/outbox event atomically. Register `PURCHASE_CHANGED_EVENT`
-with `purchaseChangedEventSchema` in the existing jobs registry. Its handler invokes
+and records an event in the `outbox` table of `@openprim/jobs` atomically. Give `PURCHASE_CHANGED_EVENT`
+a handler in `createJobs({ …, outbox: true })`, with `purchaseChangedEventSchema`. The handler invokes
 `reconcilePurchasePrograms` and the marketplace's separately owned seller reconciliation.
 Provider adapters and job delivery remain host integrations, not fake payment or earning
 implementations inside routes.

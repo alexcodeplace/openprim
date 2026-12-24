@@ -2041,7 +2041,7 @@ const invoiceRootBundle = await build({
   external: ['drizzle-orm', '@openprim/db'],
 })
 const invoiceRootOutput = invoiceRootBundle.outputFiles[0].text
-for (const token of ['invoice_issuer_connection', 'connectInvoiceIssuer', 'encryptSecret', 'decryptSecret']) {
+for (const token of ['invoice_issuer_connection', 'connectInvoiceIssuer', 'createSecretBox']) {
   if (invoiceRootOutput.includes(token)) throw new Error(`Root invoice entrypoint imported issuer credential runtime: ${token}`)
 }
 console.log(`TREE-SHAKE PASS: invoice issuance ${Buffer.byteLength(invoiceRootOutput, 'utf8')} bytes, no optional issuer credential runtime`)
@@ -2055,7 +2055,7 @@ const invoiceCoreBundle = await build({
   bundle: true, write: false, format: 'esm', platform: 'browser', logLevel: 'silent', external: ['drizzle-orm'],
 })
 const invoiceCoreOutput = invoiceCoreBundle.outputFiles[0].text
-for (const token of ['invoice_prepared_document', 'invoice_issuer_connection', 'decryptSecret', 'extractVat']) {
+for (const token of ['invoice_prepared_document', 'invoice_issuer_connection', 'createSecretBox', 'extractVat']) {
   if (invoiceCoreOutput.includes(token)) throw new Error(`Root invoice protocol imported optional bound-document runtime: ${token}`)
 }
 console.log(`TREE-SHAKE PASS: invoice core ${Buffer.byteLength(invoiceCoreOutput, 'utf8')} bytes, no bound-document/credential runtime`)
