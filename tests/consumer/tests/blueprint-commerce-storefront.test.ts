@@ -2,11 +2,11 @@
  * A shop with one seller, from the product to the paid order and the mail: catalog → cart → stock → checkout → mail.
  * The packages have tests of their own. This one is about how an app puts them together.
  */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { applyToCart } from '@openprim/commerce-cart'
 import { getProductBySlug, upsertProduct } from '@openprim/commerce-catalog'
 import { replaceProductVariants } from '@openprim/commerce-catalog/variants'
-import { buildChargeKey, failCheckout, isPaymentFailedError, PaymentFailedError, quoteCheckout, settleCheckout, startCheckout } from '@openprim/commerce-checkout'
+import { buildChargeKey, failCheckout, isPaymentFailedError, PaymentFailedError, quoteCheckout, settleCheckout } from '@openprim/commerce-checkout'
 import { getAvailability, inventoryItem, isOversoldError, setInventory } from '@openprim/commerce-inventory'
 import { getOrderById, order } from '@openprim/commerce-orders'
 import { createPromotion } from '@openprim/commerce-promotions'
@@ -79,9 +79,12 @@ describe('blueprint: commerce-storefront — catalog → cart → stock → chec
     expect([shipping, total]).toEqual([2_500n, 13_120n])
 
     const idempotencyKey = crypto.randomUUID()
-    await shop.hold(cart, idempotencyKey)
-    expect([await getAvailability(shop.db, variantId), await sold()]).toEqual([9, 0])
-    const { orderId } = await startCheckout(shop.checkout, { ...chosen, total, idempotencyKey })
+    // The sums changed since the buyer saw them, so nothing is sold and nothing stays held.
+    await expect(shop.pay({ ...chosen, total: total - 1n, idempotencyKey })).rejects.toMatchObject({ reason: 'TOTAL_CHANGED' })
+    expect([await getAvailability(shop.db, variantId), await sold()]).toEqual([10, 0])
+    const { orderId } = await shop.pay({ ...chosen, total, idempotencyKey })
+    // The answer got lost, and the browser asks again.
+    expect((await shop.pay({ ...chosen, total, idempotencyKey })).orderId).toBe(orderId)
     expect(payment.charges).toMatchObject([{ amount: 13_120n, currency: 'ILS' }])
 
     // The webhook of a provider can come twice.
@@ -133,13 +136,11 @@ describe('blueprint: commerce-storefront — catalog → cart → stock → chec
   it('leaves the order open when the card is refused, and gives back the goods and the code when the buyer gives up', async () => {
     const { variantId } = await addKeyboard(2)
     const cart = await addToCart(variantId)
-    const refuses = { ...shop.checkout, provider: { ...payment.provider, charge: async () => { throw new PaymentFailedError('CARD_DECLINED') } } }
+    vi.spyOn(payment.provider, 'charge').mockRejectedValue(new PaymentFailedError('CARD_DECLINED'))
 
     await addWelcomeCode()
     const input = { cart, buyerRef: { userId: buyer.userId }, currency: 'ILS', buyerCountry: 'IL', promoCode: 'WELCOME', delivery: { service: 'post' } }
-    const idempotencyKey = crypto.randomUUID()
-    await shop.hold(cart, idempotencyKey)
-    await expect(startCheckout(refuses, { ...input, idempotencyKey })).rejects.toSatisfy(isPaymentFailedError)
+    await expect(shop.pay({ ...input, idempotencyKey: crypto.randomUUID() })).rejects.toSatisfy(isPaymentFailedError)
 
     const [open] = await shop.db.select().from(order)
     expect(open?.status).toBe('charging')
@@ -154,6 +155,9 @@ describe('blueprint: commerce-storefront — catalog → cart → stock → chec
 
   it('does not sell what is not there', async () => {
     const { variantId } = await addKeyboard(0)
-    await expect(shop.hold(await addToCart(variantId), crypto.randomUUID())).rejects.toSatisfy(isOversoldError)
+    const cart = await addToCart(variantId)
+    await expect(shop.pay({
+      cart, buyerRef: { userId: buyer.userId }, currency: 'ILS', buyerCountry: 'IL', delivery: { service: 'post' }, idempotencyKey: crypto.randomUUID(),
+    })).rejects.toSatisfy(isOversoldError)
   })
 })
