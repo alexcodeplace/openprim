@@ -1,5 +1,13 @@
 # @openprim/marketing
 
+## 0.3.4
+
+### Patch Changes
+
+- Updated dependencies [82d904d]
+  - @openprim/util@0.8.0
+  - @openprim/mail@0.5.4
+
 ## 0.3.3
 
 ### Patch Changes
