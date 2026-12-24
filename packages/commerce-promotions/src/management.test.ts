@@ -3,6 +3,7 @@ import { sql } from 'drizzle-orm'
 import { createPgliteClient } from '@openprim/db/pglite'
 import { isTransactionCapabilityError, type PostgresTransaction } from '@openprim/db'
 import { isPromotionError, PromotionError } from './errors.js'
+import { hash } from './input.js'
 import { createPromotion, replacePromotion, sealPromotionPolicy, setPromotionActive } from './management.js'
 import { pushSchema } from './migrate.js'
 import { getPromotion, listPromotions } from './reads.js'
@@ -17,7 +18,7 @@ const buyer = 'buyer-a'
 const otherBuyer = 'buyer-b'
 let db: ReturnType<typeof createPgliteClient<Schema>>
 function definition(code = 'WELCOME'): PromotionDefinition {
-  return { code, kind: 'percentage', valueBps: 1000, scope: { kind: 'all' }, eligibility: {}, active: true, maxUses: 10, perUserCap: 2 }
+  return { code, kind: 'percentage', percent: 10, scope: { kind: 'all' }, eligibility: {}, active: true, maxUses: 10, perUserCap: 2 }
 }
 async function create(patch: Partial<PromotionDefinition> = {}, recipients: string[] = [], scope = platform as { vendorId: string | null }, operationId = 'create-one') {
   return db.transaction(tx => createPromotion(tx, scope, { operationId, definition: { ...definition(), ...patch }, recipientUserIds: recipients }))
@@ -42,12 +43,31 @@ describe('promotions in the database', () => {
     expect(a.promotion.id).not.toBe(b.promotion.id)
   })
 
+  it('takes a percentage as a number or as text, with two decimals', async () => {
+    for (const [index, percent] of [12.5, '12.5', '12.50', 0.01, 33.33, 100].entries()) {
+      const { promotion } = await create({ code: `P${index}`, percent }, [], platform, `percent-${index}`)
+      expect(promotion.percent).toBe(Number(percent))
+      expect((await db.select().from(promo)).find(({ id }) => id === promotion.id)?.valueBps).toBe(Math.round(Number(percent) * 100))
+    }
+  })
+
+  it('finds a promotion again that an earlier version made with the same operation', async () => {
+    const { promotion } = await create()
+    // What the earlier version saved: its definition had the percentage in hundredths.
+    const creationHash = await hash({
+      owner: platform, operationId: 'create-one', recipients: [],
+      definition: { code: 'WELCOME', kind: 'percentage', scope: { kind: 'all' }, eligibility: {}, active: true, valueBps: 1000, maxUses: 10, perUserCap: 2 },
+    })
+    expect((await db.select().from(promo))[0]).toMatchObject({ creationHash })
+    expect((await create({ percent: '10.0' })).promotion.id).toBe(promotion.id)
+  })
+
   it('replays original create identity without reactivating and rejects changed payloads or code collisions', async () => {
     const created = await create()
     const scoped = { ...platform, promoId: created.promotion.id }
     await db.transaction(tx => setPromotionActive(tx, scoped, false))
     expect((await create()).promotion.active).toBe(false)
-    await expect(create({ valueBps: 2000 })).rejects.toMatchObject({ code: 'PROMOTION_CONFLICT' })
+    await expect(create({ percent: 20 })).rejects.toMatchObject({ code: 'PROMOTION_CONFLICT' })
     await expect(create({}, [], platform, 'other-operation')).rejects.toMatchObject({ code: 'PROMOTION_CONFLICT' })
     expect(await db.select().from(promo)).toHaveLength(1)
   })
@@ -72,10 +92,10 @@ describe('promotions in the database', () => {
     const created = await create({ eligibility: { allowlistOnly: true } }, [buyer])
     const scoped = { ...platform, promoId: created.promotion.id }
     const changed = await db.transaction(tx => replacePromotion(tx, scoped, {
-      definition: { ...definition(), valueBps: 2000, eligibility: { allowlistOnly: true } }, recipientUserIds: [otherBuyer],
+      definition: { ...definition(), percent: 20, eligibility: { allowlistOnly: true } }, recipientUserIds: [otherBuyer],
     }))
     expect(changed.recipientUserIds).toEqual([otherBuyer])
-    expect(changed.promotion.valueBps).toBe(2000)
+    expect(changed.promotion.percent).toBe(20)
     await expect(db.transaction(tx => replacePromotion(tx, scoped, { definition: definition('CHANGED'), recipientUserIds: [] })))
       .rejects.toMatchObject({ code: 'PROMOTION_CONFLICT' })
     expect((await getPromotion(db, scoped))?.recipientUserIds).toEqual([otherBuyer])
@@ -90,7 +110,7 @@ describe('promotions in the database', () => {
     expect(sealed.uses).toBe(0)
     expect(await db.transaction(tx => sealPromotionPolicy(tx, scoped))).toEqual(sealed)
     await expect(db.transaction(tx => replacePromotion(tx, scoped, {
-      definition: { ...definition(), valueBps: 2000, eligibility: { allowlistOnly: true } }, recipientUserIds: [otherBuyer],
+      definition: { ...definition(), percent: 20, eligibility: { allowlistOnly: true } }, recipientUserIds: [otherBuyer],
     }))).rejects.toMatchObject({ code: 'PROMOTION_POLICY_LOCKED' })
     const disabled = await db.transaction(tx => setPromotionActive(tx, scoped, false))
     expect(disabled.promotion.active).toBe(false)
@@ -161,16 +181,16 @@ describe('promotions in the database', () => {
     const input = { operationId: 'copied', definition: { ...definition(), eligibility: { allowlistOnly: true } }, recipientUserIds: [buyer] }
     const result = await db.transaction(async tx => {
       const pending = createPromotion(tx, platform, input)
-      input.definition.valueBps = 9999
+      input.definition.percent = 99
       input.recipientUserIds[0] = otherBuyer
       return pending
     })
-    expect(result.promotion.valueBps).toBe(1000)
+    expect(result.promotion.percent).toBe(10)
     expect(result.recipientUserIds).toEqual([buyer])
   })
 
   it.each([
-    { kind: 'unknown' }, { valueBps: 1.5 }, { valueBps: NaN }, { valueAmount: -1n },
+    { kind: 'unknown' }, { percent: 0.015 }, { percent: NaN }, { percent: '10%' }, { percent: '' }, { percent: 100.01 }, { percent: 0 }, { valueBps: 1000, percent: undefined }, { valueAmount: -1n },
     { startsAt: new Date(NaN) }, { eligibility: { firstPurchaseOnly: true }, perUserCap: 2 },
     { maxUses: 2_147_483_648 }, { code: 'lowercase' },
   ])('rejects malformed definition without partial storage: %o', async patch => {

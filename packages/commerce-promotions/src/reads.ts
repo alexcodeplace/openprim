@@ -21,7 +21,7 @@ export function rowToPromo(row: typeof promo.$inferSelect): Promo {
   }
 
   if (row.valueBps != null) {
-    result.valueBps = row.valueBps
+    result.percent = row.valueBps / 100
   }
   if (row.valueAmount != null) {
     result.valueAmount = row.valueAmount

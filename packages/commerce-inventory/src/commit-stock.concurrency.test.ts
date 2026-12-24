@@ -30,7 +30,7 @@ describe('commitStock concurrency (real Postgres)', () => {
   }, 30_000)
 
   it('deterministic interleave: reserve wins, commitStock → OversoldError, never oversold', async () => {
-    await db.transaction((tx) => setInventory(tx, { skuId: INTERLEAVE_SKU, quantityTotal: 1 }))
+    await db.transaction((tx) => setInventory(tx, { variantId: INTERLEAVE_SKU, quantityTotal: 1 }))
 
     let resolveHold!: () => void
     const hold = new Promise<void>((resolve) => {
@@ -43,7 +43,7 @@ describe('commitStock concurrency (real Postgres)', () => {
     })
 
     const txA = db.transaction(async (txA) => {
-      await reserve(txA, { skuId: INTERLEAVE_SKU, qty: 1, holderRef: 'A', now: NOW })
+      await reserve(txA, { variantId: INTERLEAVE_SKU, qty: 1, holderRef: 'A', now: NOW })
       txALocked()
       await hold
     })

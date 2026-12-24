@@ -1,5 +1,6 @@
 import { invalid, isPromoValidationError } from './errors.js'
 import type { CheckPromoInput, DiscountableCart, DiscountLine, PromoEligibility, PromoScope, PromotionDefinition, PromotionOwner, PromotionTarget } from './types.js'
+import { hundredths } from './percent.js'
 import { assertPromoShape } from './validate.js'
 
 export const MAX_MINOR = 9_223_372_036_854_775_807n
@@ -82,12 +83,16 @@ function eligibility(value: unknown): PromoEligibility {
   }
   return result
 }
-export function definition(value: PromotionDefinition): PromotionDefinition {
+/** As the table has it. These names are in the saved hash of a promotion, too, so that a repeated `createPromotion` finds it. */
+export type SavedDefinition = Omit<PromotionDefinition, 'percent'> & { valueBps?: number }
+
+export function definition(value: PromotionDefinition): SavedDefinition {
   object(value, 'definition')
+  const { percent } = value
   if (!['percentage', 'fixed', 'bogo'].includes(value.kind)) invalid('kind')
-  const result: PromotionDefinition = { code: code(value.code), kind: value.kind, scope: scope(value.scope),
+  const result: SavedDefinition = { code: code(value.code), kind: value.kind, scope: scope(value.scope),
     eligibility: eligibility(value.eligibility), active: flag(value.active, 'active') }
-  if (value.valueBps !== undefined) result.valueBps = integer(value.valueBps, 'valueBps', 10000)
+  if (percent !== undefined) result.valueBps = hundredths(percent) ?? invalid('percent')
   for (const key of ['valueAmount', 'maxDiscountAmount', 'minOrderAmount', 'maxOrderAmount'] as const) {
     if (value[key] !== undefined) result[key] = amount(value[key], key)
   }
@@ -104,11 +109,11 @@ export function definition(value: PromotionDefinition): PromotionDefinition {
   }
   if (result.startsAt && result.endsAt && result.endsAt <= result.startsAt) invalid('endsAt')
   if (result.eligibility.firstPurchaseOnly && result.perUserCap !== 1) invalid('perUserCap')
-  try { assertPromoShape(result) }
+  try { assertPromoShape({ ...result, percent }) }
   catch (error) { if (isPromoValidationError(error)) invalid(error.field); throw error }
   return result
 }
-export function recipients(value: readonly string[] = [], policy: PromotionDefinition): string[] {
+export function recipients(value: readonly string[] = [], policy: SavedDefinition): string[] {
   const result = strings(value, 'recipientUserIds')
   if (result.length && !policy.eligibility.allowlistOnly) invalid('recipientUserIds')
   return result

@@ -3,14 +3,14 @@ import { InventoryValidationError } from './errors.js'
 export const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 export interface InventoryItem {
-  skuId: string
+  variantId: string
   vendorId: string | null
   quantityTotal: number | null
   quantitySold: number
 }
 
 export interface ReserveArgs {
-  skuId: string
+  variantId: string
   qty: number
   holderRef: string
   now: Date

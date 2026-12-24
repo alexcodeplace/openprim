@@ -234,7 +234,7 @@ describe('independent complete marketplace blueprint', () => {
     expect(refundDocs[0]?.document.originalDocumentId).not.toBeNull()
     await expect(db.transaction(tx => requestOrderRefund(tx, fx.admin, { orderId: paid.orderId, operationId: 'over-refund', items: [{ itemId: originalItem.id, amountMinor: 1n }] })))
       .rejects.toMatchObject({ code: 'ORDER_FINANCE_REFUND_EXCEEDS_ITEM' })
-    expect((await db.select().from(inventoryItem).where(eq(inventoryItem.skuId, fx.sellerA.selected.id)))[0]?.quantitySold).toBe(2)
+    expect((await db.select().from(inventoryItem).where(eq(inventoryItem.variantId, fx.sellerA.selected.id)))[0]?.quantitySold).toBe(2)
 
     const verifiedAt = await databaseTime(db)
     const destination = await db.transaction(tx => recordVerifiedSellerDestination(tx, { vendorId: fx.sellerB.vendorId,

@@ -18,9 +18,9 @@ async function freshDb() {
   return db
 }
 
-async function readSold(db: Awaited<ReturnType<typeof freshDb>>, skuId: string) {
+async function readSold(db: Awaited<ReturnType<typeof freshDb>>, variantId: string) {
   const rows = await db.execute<{ quantity_sold: number }>(sql`
-    SELECT quantity_sold FROM inventory_item WHERE sku_id = ${skuId}::uuid
+    SELECT quantity_sold FROM inventory_item WHERE sku_id = ${variantId}::uuid
   `)
   return Number(rows[0]?.quantity_sold ?? 0)
 }
@@ -28,10 +28,10 @@ async function readSold(db: Awaited<ReturnType<typeof freshDb>>, skuId: string) 
 describe('consume', () => {
   it('marks consumed, increments quantity_sold, and returns true', async () => {
     const db = await freshDb()
-    await db.transaction((tx) => setInventory(tx, { skuId: SKU_ID, quantityTotal: 10 }))
+    await db.transaction((tx) => setInventory(tx, { variantId: SKU_ID, quantityTotal: 10 }))
 
     const { reservationId } = await db.transaction((tx) =>
-      reserve(tx, { skuId: SKU_ID, qty: 3, holderRef: 'h1', now: NOW }),
+      reserve(tx, { variantId: SKU_ID, qty: 3, holderRef: 'h1', now: NOW }),
     )
 
     const consumed = await db.transaction((tx) => consume(tx, reservationId))
@@ -46,10 +46,10 @@ describe('consume', () => {
 
   it('returns false on second consume without double-incrementing sold', async () => {
     const db = await freshDb()
-    await db.transaction((tx) => setInventory(tx, { skuId: SKU_ID, quantityTotal: 10 }))
+    await db.transaction((tx) => setInventory(tx, { variantId: SKU_ID, quantityTotal: 10 }))
 
     const { reservationId } = await db.transaction((tx) =>
-      reserve(tx, { skuId: SKU_ID, qty: 2, holderRef: 'h1', now: NOW }),
+      reserve(tx, { variantId: SKU_ID, qty: 2, holderRef: 'h1', now: NOW }),
     )
 
     expect(await db.transaction((tx) => consume(tx, reservationId))).toBe(true)
@@ -59,10 +59,10 @@ describe('consume', () => {
 
   it('returns false when the reservation was already released', async () => {
     const db = await freshDb()
-    await db.transaction((tx) => setInventory(tx, { skuId: SKU_ID, quantityTotal: 10 }))
+    await db.transaction((tx) => setInventory(tx, { variantId: SKU_ID, quantityTotal: 10 }))
 
     const { reservationId } = await db.transaction((tx) =>
-      reserve(tx, { skuId: SKU_ID, qty: 2, holderRef: 'h1', now: NOW }),
+      reserve(tx, { variantId: SKU_ID, qty: 2, holderRef: 'h1', now: NOW }),
     )
 
     await db.transaction((tx) => release(tx, reservationId))
@@ -81,11 +81,11 @@ describe('consume', () => {
     // Guard against the table-split bug: reserve() must write to stock_reservation
     // so a webhook-style SELECT … WHERE holder_ref = X finds the row.
     const db = await freshDb()
-    await db.transaction((tx) => setInventory(tx, { skuId: SKU_ID, quantityTotal: 10 }))
+    await db.transaction((tx) => setInventory(tx, { variantId: SKU_ID, quantityTotal: 10 }))
 
     const HOLDER = 'pi_test_holderref_discriminator'
     await db.transaction((tx) =>
-      reserve(tx, { skuId: SKU_ID, qty: 3, holderRef: HOLDER, now: NOW }),
+      reserve(tx, { variantId: SKU_ID, qty: 3, holderRef: HOLDER, now: NOW }),
     )
 
     const rows = await db.execute<{

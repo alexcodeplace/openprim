@@ -1,6 +1,7 @@
 import { copyNewOrder, text } from './copy-new-order.js'
-import { and, eq, ne, sql } from 'drizzle-orm'
+import { and, eq, ne } from 'drizzle-orm'
 import type { PostgresTransaction } from '@openprim/db'
+import { lock } from '@openprim/db/locking'
 import {
   OrderChargeConflictError,
   OrderIdempotencyConflictError,
@@ -109,7 +110,7 @@ function computeRequestHash(input: Omit<NewOrder, 'idempotencyKey'>, amounts: bo
 
 /** One payment pays for one order. Two calls with the same payment wait for each other here. */
 async function assertPaysOnce<S extends OrdersSchema>(tx: PostgresTransaction<S>, chargeRef: string, idempotencyKey: string): Promise<void> {
-  await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${`order-charge:${chargeRef}`}, 0))`)
+  await lock(tx, `@openprim/commerce-orders:charge ${chargeRef}`)
   const [other] = await tx.select({ id: order.id }).from(order).where(and(eq(order.chargeRef, chargeRef), ne(order.idempotencyKey, idempotencyKey))).limit(1)
   if (other) throw new OrderChargeConflictError({ orderId: other.id, existingChargeRef: chargeRef, attemptedChargeRef: chargeRef })
 }

@@ -7,7 +7,7 @@ import { setInventory } from './set-inventory.js'
 import { assertUuid } from './types.js'
 
 export interface OwnedInventoryInput {
-  skuId: string
+  variantId: string
   vendorId: string
   quantityTotal: number | null
 }
@@ -24,10 +24,10 @@ async function applyOwnedInventory<S extends InventorySchema>(
 ): Promise<void> {
   getTransactionIdentity(tx)
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new InventoryValidationError('input')
-  const { skuId: rawSkuId, vendorId, quantityTotal } = input
-  if (typeof rawSkuId !== 'string') throw new InventoryValidationError('skuId')
-  assertUuid(rawSkuId, 'skuId')
-  const skuId = rawSkuId.toLowerCase()
+  const { variantId: given, vendorId, quantityTotal } = input
+  if (typeof given !== 'string') throw new InventoryValidationError('variantId')
+  assertUuid(given, 'variantId')
+  const variantId = given.toLowerCase()
   if (typeof vendorId !== 'string' || vendorId.length < 1 || vendorId.length > 512
     || vendorId !== vendorId.trim() || /[\u0000\uD800-\uDFFF]/u.test(vendorId)) {
     throw new InventoryValidationError('vendorId')
@@ -38,13 +38,13 @@ async function applyOwnedInventory<S extends InventorySchema>(
   // Ensure first: a plain SELECT cannot lock a row which a competing creator has not committed.
   await tx.execute(sql`
     INSERT INTO inventory_item (sku_id, vendor_id, quantity_total, quantity_sold)
-    VALUES (${skuId}::uuid, ${vendorId}, ${quantityTotal}, 0)
+    VALUES (${variantId}::uuid, ${vendorId}, ${quantityTotal}, 0)
     ON CONFLICT (sku_id) DO NOTHING
   `)
   const rows = await tx.execute<{ vendor_id: string | null }>(sql`
-    SELECT vendor_id FROM inventory_item WHERE sku_id=${skuId}::uuid FOR UPDATE
+    SELECT vendor_id FROM inventory_item WHERE sku_id=${variantId}::uuid FOR UPDATE
   `)
   if (!rows[0] || rows[0].vendor_id !== vendorId) throw new InventoryValidationError('vendorId')
   // Existing reservation-aware accounting remains the only stock mutation algorithm.
-  await setInventory(tx, { skuId, vendorId, quantityTotal })
+  await setInventory(tx, { variantId, vendorId, quantityTotal })
 }

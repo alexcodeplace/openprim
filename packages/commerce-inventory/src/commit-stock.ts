@@ -10,34 +10,34 @@ import { assertPositiveInt, assertUuid } from './types.js'
 
 export function commitStock(
   tx: Transaction<InventorySchema>,
-  skuId: string,
+  variantId: string,
   qty: number,
 ): Promise<void> {
-  return orRetry(() => sellDirectly(tx, skuId, qty))
+  return orRetry(() => sellDirectly(tx, variantId, qty))
 }
 
 async function sellDirectly(
   tx: Transaction<InventorySchema>,
-  skuId: string,
+  variantId: string,
   qty: number,
 ): Promise<void> {
   assertPositiveInt(qty, 'qty')
-  assertUuid(skuId, 'skuId')
+  assertUuid(variantId, 'variantId')
 
   const [item] = await tx.execute(sql`
     SELECT quantity_total, quantity_sold
     FROM inventory_item
-    WHERE sku_id = ${skuId}::uuid
+    WHERE sku_id = ${variantId}::uuid
     FOR UPDATE
   `)
   if (!item) {
-    throw new InventoryItemNotFoundError(skuId)
+    throw new InventoryItemNotFoundError(variantId)
   }
 
   const [sumRow] = await tx.execute(sql`
     SELECT COALESCE(SUM(qty), 0)::int AS reserved
     FROM stock_reservation
-    WHERE sku_id = ${skuId}::uuid
+    WHERE sku_id = ${variantId}::uuid
       AND consumed_at IS NULL
       AND released_at IS NULL
   `)
@@ -48,12 +48,12 @@ async function sellDirectly(
   const sold = Number(item.quantity_sold ?? 0)
 
   if (total !== null && total - sold - reserved < qty) {
-    throw new OversoldError(skuId, qty)
+    throw new OversoldError(variantId, qty)
   }
 
   await tx.execute(sql`
     UPDATE inventory_item
     SET quantity_sold = quantity_sold + ${qty}, updated_at = now()
-    WHERE sku_id = ${skuId}::uuid
+    WHERE sku_id = ${variantId}::uuid
   `)
 }

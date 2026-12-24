@@ -1,4 +1,5 @@
 import { PromoValidationError } from './errors.js'
+import { hundredths } from './percent.js'
 import { anyLineMatchesScope } from './scope.js'
 import { assertPositiveInt, type DiscountableCart, type Promo, type PromoBuyer, type PromoUsage, type PromoValidation } from './types.js'
 
@@ -26,11 +27,8 @@ export function assertPromoShape(promo: Omit<Promo, 'id' | 'vendorId' | 'funder'
 
   switch (promo.kind) {
     case 'percentage': {
-      if (promo.valueBps === undefined) {
-        throw new PromoValidationError('valueBps')
-      }
-      if (promo.valueBps <= 0 || promo.valueBps > 10000) {
-        throw new PromoValidationError('valueBps')
+      if (hundredths(promo.percent) === null) {
+        throw new PromoValidationError('percent')
       }
       if (promo.valueAmount !== undefined) {
         throw new PromoValidationError('valueAmount')
@@ -50,8 +48,8 @@ export function assertPromoShape(promo: Omit<Promo, 'id' | 'vendorId' | 'funder'
       if (promo.valueAmount <= 0n) {
         throw new PromoValidationError('valueAmount')
       }
-      if (promo.valueBps !== undefined) {
-        throw new PromoValidationError('valueBps')
+      if (promo.percent !== undefined) {
+        throw new PromoValidationError('percent')
       }
       if (promo.bogo !== undefined) {
         throw new PromoValidationError('bogo')
@@ -70,8 +68,8 @@ export function assertPromoShape(promo: Omit<Promo, 'id' | 'vendorId' | 'funder'
       }
       assertPositiveInt(promo.bogo.buyQty, 'bogo.buyQty')
       assertPositiveInt(promo.bogo.getQty, 'bogo.getQty')
-      if (promo.valueBps !== undefined) {
-        throw new PromoValidationError('valueBps')
+      if (promo.percent !== undefined) {
+        throw new PromoValidationError('percent')
       }
       if (promo.valueAmount !== undefined) {
         throw new PromoValidationError('valueAmount')

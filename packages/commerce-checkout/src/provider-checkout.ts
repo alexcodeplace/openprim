@@ -121,7 +121,7 @@ const ORDER_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 
 /** The order's ID as PostgreSQL writes it, if this user may change the order. For anyone else it doesn't exist. */
 function orderFor(user: Actor, orderId: string): string {
-  if (!Array.isArray(user.capabilities) || !can(user, 'orders.manage') || !ORDER_ID.test(orderId)) throw new OrderNotFoundError(orderId)
+  if (!can(user, 'orders.manage') || !ORDER_ID.test(orderId)) throw new OrderNotFoundError(orderId)
   if (typeof user.userId !== 'string' || !user.userId.trim()) throw new OrderValidationError('userId')
   return orderId.toLowerCase()
 }

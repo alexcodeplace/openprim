@@ -19,11 +19,11 @@ try {
     variants: [{ sku: 'ONE', status: 'active', attributes: { size: 'M' }, quantityTotal: 5,
       prices: [{ currency: 'JPY', amount: 1400n, priceMode: 'inclusive' }] }],
   }))
-  const skuId = product.product.variants[0].id
+  const variantId = product.product.variants[0].id
   assert.equal(product.inventory[0].quantityTotal, 5)
   await assert.rejects(getVendorListing(db, other, product.product.id), { code: 'VENDOR_PRODUCT_NOT_FOUND' })
   await assert.rejects(db.transaction(tx => updateVendorListing(tx, other, product.product.id, { patch: { title: 'Foreign' } })), { code: 'VENDOR_PRODUCT_NOT_FOUND' })
-  await db.transaction(tx => reserve(tx, { skuId, qty: 3, holderRef: 'smoke-buyer', now: new Date() }))
+  await db.transaction(tx => reserve(tx, { variantId, qty: 3, holderRef: 'smoke-buyer', now: new Date() }))
   await assert.rejects(db.transaction(tx => updateVendorListing(tx, owner, product.product.id, {
     patch: { title: 'Must roll back' }, variants: [{ ...product.product.variants[0], quantityTotal: 2 }],
   })), { code: 'INVENTORY_VALIDATION' })
@@ -31,7 +31,7 @@ try {
   const archived = await db.transaction(tx => updateVendorListing(tx, owner, product.product.id, {
     patch: { status: 'archived' }, variants: [],
   }))
-  assert.equal(archived.product.variants[0].id, skuId)
+  assert.equal(archived.product.variants[0].id, variantId)
   assert.equal(archived.product.variants[0].status, 'archived')
   assert.deepEqual(archived.inventory, product.inventory)
   assert.equal(await getProductById(db, product.product.id, { audience: 'public' }), null)

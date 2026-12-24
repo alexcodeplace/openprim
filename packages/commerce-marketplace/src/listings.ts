@@ -64,10 +64,10 @@ async function listingResult<S extends MarketplaceListingDbSchema>(q: Querier<S>
   if (!value.vendorId) throw new VendorProductNotFoundError()
   const ids = value.variants.map(item => item.id)
   const inventory = ids.length === 0 ? [] : await q.select({
-    skuId: inventoryItem.skuId, vendorId: inventoryItem.vendorId,
+    variantId: inventoryItem.variantId, vendorId: inventoryItem.vendorId,
     quantityTotal: inventoryItem.quantityTotal, quantitySold: inventoryItem.quantitySold,
-  }).from(inventoryItem).where(and(inArray(inventoryItem.skuId, ids), eq(inventoryItem.vendorId, value.vendorId)))
-    .orderBy(asc(inventoryItem.skuId))
+  }).from(inventoryItem).where(and(inArray(inventoryItem.variantId, ids), eq(inventoryItem.vendorId, value.vendorId)))
+    .orderBy(asc(inventoryItem.variantId))
   return { product: value, inventory }
 }
 function assertPublication(value: Product): void {
@@ -85,7 +85,7 @@ async function replaceListingVariants<S extends MarketplaceListingDbSchema>(
   for (const item of updates) {
     const quantityTotal = supplied.get(item.sku)
     if (quantityTotal === undefined) throw new VendorListingValidationError('quantityTotal')
-    try { await setOwnedInventory(tx, { skuId: item.id, vendorId: value.vendorId, quantityTotal }) }
+    try { await setOwnedInventory(tx, { variantId: item.id, vendorId: value.vendorId, quantityTotal }) }
     catch (error) {
       if (isInventoryValidationError(error) && error.field === 'vendorId') throw new VendorListingValidationError('inventory.vendorId')
       throw error

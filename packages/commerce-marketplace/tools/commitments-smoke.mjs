@@ -10,7 +10,7 @@ import { commitStockReservation, reconcileStockReservation, getStockReservation 
 import { startNativeProofDatabase } from '../../../tools/native-financial-proof-db.mjs'
 
 const checkouts = pgTable('stock_proof_checkout', { id: text('id').primaryKey(), state: text('state').notNull(), everCommitted: boolean('ever_committed').notNull() })
-const lines = pgTable('stock_proof_line', { reservationId: uuid('reservation_id').primaryKey(), holderRef: text('holder_ref').notNull(), skuId: uuid('sku_id').notNull(), qty: integer('qty').notNull() })
+const lines = pgTable('stock_proof_line', { reservationId: uuid('reservation_id').primaryKey(), holderRef: text('holder_ref').notNull(), variantId: uuid('sku_id').notNull(), qty: integer('qty').notNull() })
 const outcomes = pgTable('stock_proof_payment', { holderRef: text('holder_ref').primaryKey(), proofRef: text('proof_ref').notNull(), state: text('state').notNull() })
 const schema = { ...inventorySchema, checkouts, lines, outcomes }
 const legacySku = crypto.randomUUID()
@@ -43,13 +43,13 @@ const reader = {
   },
 }
 async function held(name, total = 1, qty = 1) {
-  const skuId = crypto.randomUUID()
+  const variantId = crypto.randomUUID()
   return db.transaction(async tx => {
-    await setInventory(tx, { skuId, quantityTotal: total })
-    const { reservationId } = await reserve(tx, { skuId, qty, holderRef: name, ttlMs: 300000, now: new Date() })
+    await setInventory(tx, { variantId, quantityTotal: total })
+    const { reservationId } = await reserve(tx, { variantId, qty, holderRef: name, ttlMs: 300000, now: new Date() })
     await tx.insert(checkouts).values({ id: name, state: 'draft', everCommitted: false })
-    await tx.insert(lines).values({ reservationId, holderRef: name, skuId, qty })
-    return { reservationId, holderRef: name, skuId }
+    await tx.insert(lines).values({ reservationId, holderRef: name, variantId, qty })
+    return { reservationId, holderRef: name, variantId }
   })
 }
 async function commit(database, target) {
@@ -116,7 +116,7 @@ const sourceLock = 'SELECT id FROM stock_proof_checkout WHERE id=$1 FOR UPDATE'
 async function invariant(target) {
   const { rows: [row] } = await pool.query(`SELECT quantity_total,quantity_sold,
     (SELECT coalesce(sum(qty),0)::integer FROM stock_reservation r WHERE r.sku_id=i.sku_id AND consumed_at IS NULL AND released_at IS NULL) AS active
-    FROM inventory_item i WHERE sku_id=$1`, [target.skuId])
+    FROM inventory_item i WHERE sku_id=$1`, [target.variantId])
   assert.ok(row.quantity_sold >= 0 && row.active >= 0)
   assert.ok(row.quantity_total === null || row.quantity_sold + row.active <= row.quantity_total)
   return row
@@ -129,7 +129,7 @@ try {
     assert.deepEqual(await getStockReservation(db, legacy), legacy)
     assert.equal(await db.transaction(tx => consume(tx, legacyReservation)), true)
     assert.equal(await db.transaction(tx => consume(tx, legacyReservation)), false)
-    assert.equal((await invariant({ skuId: legacySku })).quantity_sold, 3)
+    assert.equal((await invariant({ variantId: legacySku })).quantity_sold, 3)
   }
   {
     const target = await held('duplicate')
@@ -152,7 +152,7 @@ try {
     })
     await sweepStaleReservations(db, future)
     assert.equal((await db.transaction(tx => reconcileStockReservation(tx, reader, target))).releasedAt, null)
-    assert.equal(await getAvailability(db, target.skuId), 0)
+    assert.equal(await getAvailability(db, target.variantId), 0)
   }
   {
     const target = await held('sweep-first')
@@ -168,8 +168,8 @@ try {
   {
     const target = await held('paid-capacity')
     await commit(db, target)
-    const result = await contend(parentLock, [target.skuId], [q => settle(q, target, 'paid'),
-      q => q.transaction(tx => reserve(tx, { skuId: target.skuId, qty: 1, holderRef: 'competing-buyer', now: new Date() }))])
+    const result = await contend(parentLock, [target.variantId], [q => settle(q, target, 'paid'),
+      q => q.transaction(tx => reserve(tx, { variantId: target.variantId, qty: 1, holderRef: 'competing-buyer', now: new Date() }))])
     assert.equal(result[0].ok, true, result[0].error)
     assert.equal(result[1].ok, false); assert.equal(result[1].error.code, 'OVERSOLD')
     assert.equal((await invariant(target)).quantity_sold, 1)
@@ -178,8 +178,8 @@ try {
   {
     const target = await held('paid-correction', 2, 2)
     await commit(db, target)
-    const result = await contend(parentLock, [target.skuId], [q => settle(q, target, 'paid'),
-      q => q.transaction(tx => setInventory(tx, { skuId: target.skuId, quantityTotal: 1 }))])
+    const result = await contend(parentLock, [target.variantId], [q => settle(q, target, 'paid'),
+      q => q.transaction(tx => setInventory(tx, { variantId: target.variantId, quantityTotal: 1 }))])
     assert.equal(result[0].ok, true, result[0].error)
     assert.equal(result[1].ok, false); assert.equal(result[1].error.code, 'INVENTORY_VALIDATION')
     const row = await invariant(target)
@@ -198,7 +198,7 @@ try {
   {
     const target = await held('legacy-bypass')
     await commit(db, target)
-    const result = await contend(parentLock, [target.skuId], [q => q.transaction(tx => consume(tx, target.reservationId)),
+    const result = await contend(parentLock, [target.variantId], [q => q.transaction(tx => consume(tx, target.reservationId)),
       q => q.transaction(tx => release(tx, target.reservationId))])
     assert.ok(result.every(row => !row.ok && row.error.code === 'STOCK_RESERVATION_COMMITMENT_REQUIRED'))
     assert.equal((await invariant(target)).active, 1)

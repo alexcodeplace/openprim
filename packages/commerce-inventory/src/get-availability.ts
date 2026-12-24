@@ -7,9 +7,9 @@ import { assertUuid } from './types.js'
 
 export async function getAvailability(
   q: Querier<InventorySchema>,
-  skuId: string,
+  variantId: string,
 ): Promise<number | null> {
-  assertUuid(skuId, 'skuId')
+  assertUuid(variantId, 'variantId')
 
   const [row] = await orRetry(() => q.execute(sql`
     SELECT
@@ -18,16 +18,16 @@ export async function getAvailability(
       (
         SELECT COALESCE(SUM(qty), 0)::int
         FROM stock_reservation
-        WHERE sku_id = ${skuId}::uuid
+        WHERE sku_id = ${variantId}::uuid
           AND consumed_at IS NULL
           AND released_at IS NULL
       ) AS reserved
     FROM inventory_item
-    WHERE sku_id = ${skuId}::uuid
+    WHERE sku_id = ${variantId}::uuid
   `))
 
   if (!row) {
-    throw new InventoryItemNotFoundError(skuId)
+    throw new InventoryItemNotFoundError(variantId)
   }
 
   if (row.quantity_total === null || row.quantity_total === undefined) {

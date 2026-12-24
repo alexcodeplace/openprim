@@ -2008,20 +2008,20 @@ import {
 const INVENTORY_SKU = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
 const inventoryDb = createPgliteClient({ schema: inventorySchema })
 await pushInventorySchema(inventoryDb)
-await inventoryDb.transaction((tx) => setInventory(tx, { skuId: INVENTORY_SKU, quantityTotal: 3 }))
+await inventoryDb.transaction((tx) => setInventory(tx, { variantId: INVENTORY_SKU, quantityTotal: 3 }))
 
 const smokeNow = new Date()
 await inventoryDb.transaction((tx) =>
-  inventoryReserve(tx, { skuId: INVENTORY_SKU, qty: 1, holderRef: 'smoke-1', now: smokeNow }),
+  inventoryReserve(tx, { variantId: INVENTORY_SKU, qty: 1, holderRef: 'smoke-1', now: smokeNow }),
 )
 await inventoryDb.transaction((tx) =>
-  inventoryReserve(tx, { skuId: INVENTORY_SKU, qty: 1, holderRef: 'smoke-2', now: smokeNow }),
+  inventoryReserve(tx, { variantId: INVENTORY_SKU, qty: 1, holderRef: 'smoke-2', now: smokeNow }),
 )
 
 let smokeInventoryOversold = false
 try {
   await inventoryDb.transaction((tx) =>
-    inventoryReserve(tx, { skuId: INVENTORY_SKU, qty: 2, holderRef: 'smoke-3', now: smokeNow }),
+    inventoryReserve(tx, { variantId: INVENTORY_SKU, qty: 2, holderRef: 'smoke-3', now: smokeNow }),
   )
 } catch (e) {
   smokeInventoryOversold = isOversoldError(e)
@@ -2030,7 +2030,7 @@ assert.equal(smokeInventoryOversold, true)
 assert.equal(await getAvailability(inventoryDb, INVENTORY_SKU), 1)
 
 const smokeReservation = await inventoryDb.transaction((tx) =>
-  inventoryReserve(tx, { skuId: INVENTORY_SKU, qty: 1, holderRef: 'smoke-consume', now: smokeNow }),
+  inventoryReserve(tx, { variantId: INVENTORY_SKU, qty: 1, holderRef: 'smoke-consume', now: smokeNow }),
 )
 assert.equal(await getAvailability(inventoryDb, INVENTORY_SKU), 0)
 
@@ -2044,9 +2044,9 @@ assert.equal(smokeConsumedOnce, true)
 assert.equal(smokeConsumedTwice, false)
 
 const UNLIMITED_SKU = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
-await inventoryDb.transaction((tx) => setInventory(tx, { skuId: UNLIMITED_SKU, quantityTotal: null }))
+await inventoryDb.transaction((tx) => setInventory(tx, { variantId: UNLIMITED_SKU, quantityTotal: null }))
 await inventoryDb.transaction((tx) =>
-  inventoryReserve(tx, { skuId: UNLIMITED_SKU, qty: 999, holderRef: 'smoke-unlimited', now: smokeNow }),
+  inventoryReserve(tx, { variantId: UNLIMITED_SKU, qty: 999, holderRef: 'smoke-unlimited', now: smokeNow }),
 )
 assert.equal(await getAvailability(inventoryDb, UNLIMITED_SKU), null)
 
@@ -2173,7 +2173,7 @@ const promotionsDb = createPgliteClient({ schema: promotionsSchema })
 await pushPromotionsSchema(promotionsDb)
 const { promotion: smokePromo } = await promotionsDb.transaction((tx) => createPromotion(tx, { vendorId: null }, {
   operationId: 'smoke',
-  definition: { code: 'SMOKE10', kind: 'percentage', valueBps: 1000, scope: { kind: 'all' }, eligibility: {}, active: true, maxUses: 1 },
+  definition: { code: 'SMOKE10', kind: 'percentage', percent: 10, scope: { kind: 'all' }, eligibility: {}, active: true, maxUses: 1 },
 }))
 const smokePromoQuestion = { code: 'smoke10', userId: 'user-smoke-promotions', cart: { currency: 'USD', lines: [{ lineId: 'line-1', unitPrice: 1000n, qty: 1, vendorId: null }] } }
 const smokePromoUses = async () => (await getPromotion(promotionsDb, { vendorId: null, promoId: smokePromo.id })).uses

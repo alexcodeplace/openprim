@@ -28,28 +28,28 @@ async function freshDb() {
 describe('reserve', () => {
   it('rejects oversell at cap (5 total, 2+2 ok, third reserve of 2 → OversoldError)', async () => {
     const db = await freshDb()
-    await db.transaction((tx) => setInventory(tx, { skuId: SKU_ID, quantityTotal: 5 }))
+    await db.transaction((tx) => setInventory(tx, { variantId: SKU_ID, quantityTotal: 5 }))
 
     await db.transaction((tx) =>
-      reserve(tx, { skuId: SKU_ID, qty: 2, holderRef: 'h1', now: NOW }),
+      reserve(tx, { variantId: SKU_ID, qty: 2, holderRef: 'h1', now: NOW }),
     )
     await db.transaction((tx) =>
-      reserve(tx, { skuId: SKU_ID, qty: 2, holderRef: 'h2', now: NOW }),
+      reserve(tx, { variantId: SKU_ID, qty: 2, holderRef: 'h2', now: NOW }),
     )
 
     await expect(
       db.transaction((tx) =>
-        reserve(tx, { skuId: SKU_ID, qty: 2, holderRef: 'h3', now: NOW }),
+        reserve(tx, { variantId: SKU_ID, qty: 2, holderRef: 'h3', now: NOW }),
       ),
     ).rejects.toSatisfy((e) => isOversoldError(e))
 
     try {
       await db.transaction((tx) =>
-        reserve(tx, { skuId: SKU_ID, qty: 2, holderRef: 'h3', now: NOW }),
+        reserve(tx, { variantId: SKU_ID, qty: 2, holderRef: 'h3', now: NOW }),
       )
     } catch (e) {
       expect(e).toBeInstanceOf(OversoldError)
-      expect((e as OversoldError).skuId).toBe(SKU_ID)
+      expect((e as OversoldError).variantId).toBe(SKU_ID)
       expect((e as OversoldError).requested).toBe(2)
     }
   })
@@ -59,28 +59,28 @@ describe('reserve', () => {
 
     await expect(
       db.transaction((tx) =>
-        reserve(tx, { skuId: ABSENT_SKU, qty: 1, holderRef: 'h1', now: NOW }),
+        reserve(tx, { variantId: ABSENT_SKU, qty: 1, holderRef: 'h1', now: NOW }),
       ),
     ).rejects.toSatisfy((e) => isInventoryItemNotFoundError(e))
 
     try {
       await db.transaction((tx) =>
-        reserve(tx, { skuId: ABSENT_SKU, qty: 1, holderRef: 'h1', now: NOW }),
+        reserve(tx, { variantId: ABSENT_SKU, qty: 1, holderRef: 'h1', now: NOW }),
       )
     } catch (e) {
       expect(e).toBeInstanceOf(InventoryItemNotFoundError)
-      expect((e as InventoryItemNotFoundError).skuId).toBe(ABSENT_SKU)
+      expect((e as InventoryItemNotFoundError).variantId).toBe(ABSENT_SKU)
     }
   })
 
   it('rejects non-positive and non-integer qty with InventoryValidationError', async () => {
     const db = await freshDb()
-    await db.transaction((tx) => setInventory(tx, { skuId: SKU_ID, quantityTotal: 10 }))
+    await db.transaction((tx) => setInventory(tx, { variantId: SKU_ID, quantityTotal: 10 }))
 
     for (const qty of [0, -1, 1.5]) {
       await expect(
         db.transaction((tx) =>
-          reserve(tx, { skuId: SKU_ID, qty, holderRef: 'h1', now: NOW }),
+          reserve(tx, { variantId: SKU_ID, qty, holderRef: 'h1', now: NOW }),
         ),
       ).rejects.toSatisfy((e) => isInventoryValidationError(e))
     }
@@ -88,12 +88,12 @@ describe('reserve', () => {
 
   it('rejects an empty or whitespace-only holderRef with InventoryValidationError', async () => {
     const db = await freshDb()
-    await db.transaction((tx) => setInventory(tx, { skuId: SKU_ID, quantityTotal: 10 }))
+    await db.transaction((tx) => setInventory(tx, { variantId: SKU_ID, quantityTotal: 10 }))
 
     for (const holderRef of ['', '   ']) {
       await expect(
         db.transaction((tx) =>
-          reserve(tx, { skuId: SKU_ID, qty: 1, holderRef, now: NOW }),
+          reserve(tx, { variantId: SKU_ID, qty: 1, holderRef, now: NOW }),
         ),
       ).rejects.toSatisfy((e) => isInventoryValidationError(e))
     }
@@ -104,15 +104,15 @@ describe('reserve', () => {
     expect(Number(rows[0]?.count)).toBe(0)
   })
 
-  it('is idempotent on (skuId, holderRef) retry — same reservationId, one row', async () => {
+  it('is idempotent on (variantId, holderRef) retry — same reservationId, one row', async () => {
     const db = await freshDb()
-    await db.transaction((tx) => setInventory(tx, { skuId: SKU_ID, quantityTotal: 10 }))
+    await db.transaction((tx) => setInventory(tx, { variantId: SKU_ID, quantityTotal: 10 }))
 
     const first = await db.transaction((tx) =>
-      reserve(tx, { skuId: SKU_ID, qty: 2, holderRef: 'checkout-1', now: NOW }),
+      reserve(tx, { variantId: SKU_ID, qty: 2, holderRef: 'checkout-1', now: NOW }),
     )
     const second = await db.transaction((tx) =>
-      reserve(tx, { skuId: SKU_ID, qty: 2, holderRef: 'checkout-1', now: NOW }),
+      reserve(tx, { variantId: SKU_ID, qty: 2, holderRef: 'checkout-1', now: NOW }),
     )
 
     expect(second.reservationId).toBe(first.reservationId)
@@ -130,10 +130,10 @@ describe('reserve', () => {
 
   it('succeeds for unlimited stock (quantity_total = null) at any qty', async () => {
     const db = await freshDb()
-    await db.transaction((tx) => setInventory(tx, { skuId: SKU_ID, quantityTotal: null }))
+    await db.transaction((tx) => setInventory(tx, { variantId: SKU_ID, quantityTotal: null }))
 
     const { reservationId } = await db.transaction((tx) =>
-      reserve(tx, { skuId: SKU_ID, qty: 999, holderRef: 'h1', now: NOW }),
+      reserve(tx, { variantId: SKU_ID, qty: 999, holderRef: 'h1', now: NOW }),
     )
 
     expect(reservationId).toMatch(/^[0-9a-f-]{36}$/i)
@@ -146,11 +146,11 @@ describe('reserve', () => {
 
   it('writes expires_at from injected now + ttlMs (never DB now())', async () => {
     const db = await freshDb()
-    await db.transaction((tx) => setInventory(tx, { skuId: SKU_ID, quantityTotal: 10 }))
+    await db.transaction((tx) => setInventory(tx, { variantId: SKU_ID, quantityTotal: 10 }))
 
     const { reservationId } = await db.transaction((tx) =>
       reserve(tx, {
-        skuId: SKU_ID,
+        variantId: SKU_ID,
         qty: 1,
         holderRef: 'ttl-hold',
         now: NOW,
