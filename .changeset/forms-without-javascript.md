@@ -5,7 +5,7 @@
 
 A form works before JavaScript is there, and without it. `FormRenderer` uses the controls of the browser, sends the form to `action` when there is no script, and shows what `readBack` brings back. `handleForms` takes such a form at the same address and goes to `thanks`, or back to the form.
 
-A message that is sent twice is saved once, and the answer of a captcha arrives with the form. Errors keep their `code`, `status` and `fields`, and show at their field.
+A message that is sent twice is saved once, and the answer of a captcha arrives with the form. Errors keep their `code`, `status` and `fields`, and show at their field. What `readBack` gives names its `form`, so `FormRenderer` shows it only there when a page has several.
 
 | Before | After |
 |---|---|
