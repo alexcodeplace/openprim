@@ -121,13 +121,15 @@ const onePage = (items: MenuRow[]) => ({ items, nextCursor: null })
 function useChange() {
   const { run, pending } = useCall((work: () => Promise<unknown>) => work())
   const [error, setError] = useState<Error | null>(null)
+  const last = useRef(0)
   const change = useCallback(<T>(work: () => Promise<T>) => run(async () => {
+    const turn = ++last.current
     setError(null)
     try {
       return await work()
     } catch (reason) {
       const failure = reason instanceof Error ? reason : new Error(String(reason))
-      setError(failure)
+      if (turn === last.current) setError(failure)
       throw failure
     }
   }) as Promise<T>, [run])
@@ -162,15 +164,18 @@ export function useMenus(client: MenuClient, { initialData }: LoadOptions<MenuRo
         return row
       }),
       deleteMenu: (menuId: string) => change(async () => {
-        let before: MenuRow[] = []
+        let at = -1, gone: MenuRow | undefined
         setItems((menus) => {
-          before = menus
+          at = menus.findIndex((menu) => menu.id === menuId)
+          gone = menus[at]
           return menus.filter((menu) => menu.id !== menuId)
         })
         try {
           await latest.current.deleteMenu(menuId)
         } catch (reason) {
-          setItems(() => before)
+          // Only this one comes back: the others can have changed meanwhile.
+          const row = gone
+          if (row) setItems((menus) => (menus.some((menu) => menu.id === menuId) ? menus : [...menus.slice(0, at), row, ...menus.slice(at)]))
           throw reason
         }
       }),

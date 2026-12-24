@@ -210,7 +210,7 @@ describe('fields revisions', () => {
 
   it('refuses to keep a version that is too large for D1', async () => {
     const { client, expectedVersion } = await d1RevisionFixture(10, 200_000)
-    await expect(captureFieldsRevision(client, actor, { ref: entry, expectedVersion, operationId: 'revision:d1-oversized', parentRevisionId: 'content-revision-oversized' }, options)).rejects.toMatchObject({ code:'validation', field:'d1BoundValueBytes' })
+    await expect(captureFieldsRevision(client, actor, { ref: entry, expectedVersion, operationId: 'revision:d1-oversized', parentRevisionId: 'content-revision-oversized' }, options)).rejects.toMatchObject({ code: 'too-large', publicError: { code: 'FIELDS_TOO_BIG', status: 413 } })
   }, 30_000)
 
   it('recognizes lifecycle errors structurally across duplicate installs', () => {

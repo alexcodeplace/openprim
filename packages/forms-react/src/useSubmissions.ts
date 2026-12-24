@@ -1,4 +1,5 @@
 import { useCall, useList } from '@openprim/util/react'
+import { useState } from 'react'
 import type { SubmissionClient, SubmissionPage } from './seams.js'
 
 export interface UseSubmissionsOptions {
@@ -11,9 +12,20 @@ export interface UseSubmissionsOptions {
 
 /** The messages of a form, page by page. `error` is what your client threw, with the `code` and `status` of an `HttpError`. */
 export function useSubmissions(client: SubmissionClient, formId: string, { limit, includeSpam, initialData }: UseSubmissionsOptions = {}) {
-  const { setItems, error, ...list } = useList(({ cursor }) => client.list(formId, { limit, includeSpam, cursor }), [formId, limit, includeSpam], { initialData })
-  const { run: remove, error: notRemoved } = useCall(async (id: string) => {
-    await client.delete(formId, id)
+  const [notRemoved, setNotRemoved] = useState<Error | null>(null)
+  const { setItems, error, ...list } = useList(({ cursor }) => {
+    setNotRemoved(null)
+    return client.list(formId, { limit, includeSpam, cursor })
+  }, [formId, limit, includeSpam], { initialData })
+  const { run: remove } = useCall(async (id: string) => {
+    setNotRemoved(null)
+    try {
+      await client.delete(formId, id)
+    } catch (reason: unknown) {
+      const failure = reason instanceof Error ? reason : new Error(String(reason))
+      setNotRemoved(failure)
+      throw failure
+    }
     setItems((items) => items.filter((item) => item.id !== id))
   })
   return { ...list, error: error ?? notRemoved, remove }

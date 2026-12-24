@@ -37,6 +37,16 @@ describe('useSubmissions', () => {
     expect(result.current.items.map((i) => i.id)).toEqual(['b'])
     expect(result.current.error).toBeNull()
   })
+  it('forgets a failed delete when the list loads again', async () => {
+    const client = fakeClient({ delete: async () => { throw new Error('net') } })
+    const { result } = renderHook(() => useSubmissions(client, 'f1'))
+    await waitFor(() => expect(result.current.items.length).toBe(2))
+    await act(async () => { void result.current.remove('a') })
+    expect(result.current.error?.message).toBe('net')
+    act(() => result.current.reload())
+    await waitFor(() => expect(result.current).toMatchObject({ error: null, loading: false }))
+    expect(result.current.items.length).toBe(2)
+  })
   it('starts with what the server has loaded', async () => {
     const list = vi.fn(async () => ({ items: [sub('b')], nextCursor: null }))
     const { result } = renderHook(() => useSubmissions(fakeClient({ list }), 'f1', { initialData: { items: [sub('a')], nextCursor: 'c1' } }))

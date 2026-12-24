@@ -179,7 +179,8 @@ await together(db, async (db) => {
 - On Postgres it is a transaction, or a part of yours.
 - On D1 all of them write in one batch at the end, each with its own checks. When something changed meanwhile, everything in it runs again,
   so do nothing else there, such as sending an email.
-- On D1 a call sees what was there before, and not what the calls before it are about to write.
+- On D1 a call sees what was there before, and not what the calls before it are about to write. So two calls that change the same thing do not fit
+  together there. Then nothing is saved, and the error says which write it was, such as `write 2 of 3 in together`.
 - Only what goes through `writeOnce` waits for the batch. A query that you run yourself on D1 runs at once.
 
 ## A health page

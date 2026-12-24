@@ -24,3 +24,13 @@ it('keeps the error as it came, with its code, status and fields', async () => {
   expect(result.current).toMatchObject({ pending: false, fieldErrors: wrong })
   expect(result.current.error).toBe(refused)
 })
+
+it('leaves out a late answer to what was sent before', async () => {
+  const answers: ((result: Awaited<ReturnType<SubmitFn>>) => void)[] = []
+  const result = start(() => new Promise((resolve) => { answers.push(resolve) }))
+  act(() => { void result.current.submit('f1', {}) })
+  act(() => { void result.current.submit('f1', { email: 'a' }) })
+  await act(async () => answers[1]!({ ok: true, id: 's1' }))
+  await act(async () => answers[0]!({ ok: false, errors: wrong }))
+  expect(result.current).toMatchObject({ pending: false, fieldErrors: [] })
+})

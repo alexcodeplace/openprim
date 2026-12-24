@@ -89,6 +89,17 @@ describe('FormRenderer', () => {
     expect(screen.queryByText('We know this one.')).toBeNull()
   })
 
+  it('shows what came back only in the form that it belongs to', () => {
+    const back = { form: 'newsletter', errors: [{ field: 'email', code: 'type' as const, message: 'Not an address' }], values: { email: 'nobody' } }
+    const submit = vi.fn<SubmitFn>(async () => ({ ok: true, id: '1' }))
+    const { container, unmount } = render(<FormRenderer form={form} submit={submit} back={back} />)
+    expect(screen.queryByText('Not an address')).toBeNull()
+    expect(container.querySelector<HTMLInputElement>('[name="email"]')!.value).toBe('')
+    unmount()
+    render(<FormRenderer form={{ ...form, id: 'newsletter' }} submit={submit} back={back} />)
+    expect(screen.getByText('Not an address')).toBeTruthy()
+  })
+
   it('shows an error that belongs to no field', async () => {
     render(<FormRenderer form={form} submit={async () => { throw new HttpError('That was too often.', 'RATE_LIMITED', 429) }} />)
     fireEvent.click(screen.getByRole('button', { name: /submit/i }))

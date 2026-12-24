@@ -1,6 +1,7 @@
 import { eq, sql } from 'drizzle-orm'
 import { pgTable, text } from 'drizzle-orm/pg-core'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { together } from '@openprim/db/one-write'
 import { isPermissionDeniedError } from '@openprim/util/actor'
 import { bothDatabases } from './d1-harness.js'
 import { isMenuDepthExceededError, isMenuLimitExceededError, isMenuNotFoundError, isMenuUrlSchemeError } from './errors.js'
@@ -43,6 +44,15 @@ describe.each(await bothDatabases())('whole menus on %s', (_name, h) => {
     expect(second.items.slice(1).map(({ id }) => id)).not.toContain(blog!.id)
     expect(second.items.map(({ id }) => id)).not.toContain(shop!.id)
     expect(await getMenuTree(h.db, 'main')).toEqual(second)
+  })
+
+  it('saves several menus as one, new ones too', async () => {
+    const [footer, legal] = await together(h.db, async (db) => [
+      await saveMenu(db, admin, { key: 'footer', items: [link('imprint')] }), await saveMenu(db, admin, { key: 'legal', items: [] }),
+    ])
+    expect(await getMenuTree(h.db, 'footer')).toEqual(footer)
+    expect(await getMenuTree(h.db, 'legal')).toEqual(legal)
+    await expect(createMenu(h.db, admin, { key: 'a'.repeat(201), label: 'x' })).rejects.toMatchObject({ field: 'key' })
   })
 
   it('does not overwrite what somebody else changed', async () => {

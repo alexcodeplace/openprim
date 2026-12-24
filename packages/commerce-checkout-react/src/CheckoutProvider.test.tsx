@@ -9,6 +9,7 @@ vi.mock('@openprim/billing-react', () => ({
     typeof e === 'object' && e !== null && (e as { name?: string }).name === 'PaymentConfirmError',
 }))
 
+import { CheckoutRequestConflictError } from '@openprim/commerce-checkout'
 import { CheckoutProvider } from './CheckoutProvider.js'
 import { CheckoutContext } from './context.js'
 import { CheckoutWireError, OrderIdempotencyConflictError } from './errors.js'
@@ -108,6 +109,20 @@ describe('CheckoutProvider.submit branching', () => {
     await waitFor(() => expect(screen.getByTestId('phase').textContent).toBe('cart_changed'))
     // record cleared → the conflicting key is never reused; the next submit's ensureKey mints fresh
     expect(sessionStorage.getItem('checkout:c1')).toBeNull()
+  })
+})
+
+describe('an order whose sums changed since', () => {
+  it('goes when the server says that its key is for another request, and the next submit takes a new key', async () => {
+    sessionStorage.setItem('checkout:c1', JSON.stringify({ idempotencyKey: 'old-key' }))
+    const start = vi.fn<CheckoutClient['start']>().mockRejectedValueOnce(new CheckoutRequestConflictError()).mockResolvedValue({ orderId: 'o2', clientSecret: 'cs_2' })
+    mountWith({ start, getStatus: vi.fn() })
+    screen.getByText('go').click()
+    await waitFor(() => expect(screen.getByTestId('phase').textContent).toBe('cart_changed'))
+    screen.getByText('go').click()
+    await waitFor(() => expect(screen.getByTestId('order').textContent).toBe('o2'))
+    expect(start.mock.calls[0]![0].idempotencyKey).toBe('old-key')
+    expect(start.mock.calls[1]![0].idempotencyKey).not.toBe('old-key')
   })
 })
 

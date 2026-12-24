@@ -34,6 +34,9 @@ Fields have one system now. Every field type works on every record, on Postgres 
 | types `TextField`, `TextAreaField`, `NumberField`, `BooleanField`, `SelectField`, `DateField`, `ColorField`, `UrlField`, `EmailField`, `MediaField`, `RelationshipField`, `BaseField` | `Extract<SimpleFieldDefinition, { type: 'text' }>` and so on |
 | types `LocationRule`, `FieldOrigin` | `SimpleFieldGroup['location']`, `'code' \| 'db'` |
 | types `MediaRef`, `RelRef`, `ScalarValue` | `MediaFieldRef`, `EntityFieldRef`, `unknown` |
+| type `EntityId` | `string` |
+| `isFieldGroupConflictError(error)`, `isFieldStoreError(error)` | `isFieldValuesChangedError(error)` for a save that came too late |
+| `canonicalFieldsMigrationHash`, `escapeFieldPathSegment`, `fieldPath` from `@openprim/fields/migrate` | from `@openprim/fields` |
 | type `RelRefResolver` | `SetValuesOptions['mayLink']` |
 | type `FieldValueMap` (values of one record), `FieldValue`, `ResolvedFieldGroup` of the older kind | `RuntimeFieldValueMap` for one group, `GroupedValues` for a record |
 | `Actor` is `{ id, canEditFields, canManageGroups }` | `{ userId, capabilities }` with `fields.edit` |
@@ -52,6 +55,7 @@ In `@openprim/fields-react`:
 |---|---|
 | `<FieldValuesForm groups onSubmit />` | `<CompleteFieldValuesEditor fields={group.fields} value onChange />`, once per group |
 | `<FieldGroupEditor />`, `useFieldGroupBuilder` | `<FieldGroupDefinitionBuilder value onChange />` |
+| types `EntityRef`, `EntityType`, `FieldValueMap`, `FieldGroup`, `ResolvedFieldGroup`, `FieldDefinition`, `FieldValue` from `@openprim/fields-react` | `EntityRef`, `EntityType`, `RuntimeFieldValueMap`, `FieldGroup`, `ResolvedFieldGroup`, `AnyFieldDefinition` from `@openprim/fields`, and `unknown` for one value |
 | `FieldsProvider`, `useFieldsClient`, `FieldsClient`, `useEntityFields`, `useFieldValues`, `referenceInputs` | gone: load and save the values yourself, and pass them as `value` |
 
 **What you have to do:** stop the older version of your app, run `pushSchema` (or generate a migration with Drizzle Kit), then `moveOldFields` with the groups from your code, until `done` is true. Until then, every call that reads or saves values throws and says so.

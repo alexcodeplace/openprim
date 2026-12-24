@@ -19,6 +19,10 @@ export type FieldsLifecycleErrorCode =
   | 'access-denied'
   | 'not-found'
   | 'stale-version'
+  /** An import or another change was not ready in time. Nothing is wrong with this one, so it can be tried again. */
+  | 'busy'
+  /** D1 takes no more than 2 MB in one row. */
+  | 'too-large'
   | 'operation-conflict'
   | 'integrity'
   | 'capability-unavailable'
@@ -32,6 +36,8 @@ const FOR_VISITORS: Partial<Record<FieldsLifecycleErrorCode, { code: string; sta
   'not-found': { code: 'FIELDS_NOT_FOUND', status: 404 },
   'stale-version': { code: 'FIELDS_CHANGED', status: 409 },
   'corpus-drift': { code: 'FIELDS_CHANGED', status: 409 },
+  busy: { code: 'FIELDS_BUSY', status: 503 },
+  'too-large': { code: 'FIELDS_TOO_BIG', status: 413 },
   'operation-conflict': { code: 'FIELDS_OPERATION_REUSED', status: 409 },
 }
 
@@ -758,7 +764,9 @@ async function previewGroupChange(
   if (!patch || typeof patch !== 'object' || Array.isArray(patch)) {
     throw new FieldsLifecycleError('validation', 'field-group patch must be an object', 'patch')
   }
-  const next=normalizeSubmittedFieldGroup({...codeGroupDefinition(current),...patch,key:groupKey,active:strategy.kind==='deactivate'?false:(patch.active??current.active)})
+  const merged={...codeGroupDefinition(current),...patch,key:groupKey,active:strategy.kind==='deactivate'?false:(patch.active??current.active)}
+  // What is `undefined` in a patch is taken away.
+  const next=normalizeSubmittedFieldGroup(Object.fromEntries(Object.entries(merged).filter(([,value])=>value!==undefined)))
   const corpus=await groupCorpus(db,groupKey,d1,strategy.kind==='purgeValues')
   const migration=await assertDefinitionMigration(context,corpus.entityTypes.length?corpus.entityTypes:['fields-definition'])
   if (d1 && strategy.kind === 'purgeValues') await assertD1GroupPurgeSafety(db, groupKey, corpus)

@@ -13,7 +13,7 @@ export interface FormRendererProps {
   /** The address of `handleForms`. The browser sends the form there itself when there is no JavaScript. */
   action?: string
   /** What `readBack` gave on your server: what a visitor without JavaScript typed, and what was wrong with it. */
-  back?: { errors: readonly FieldError[]; values: Readonly<Record<string, string | string[]>> } | null
+  back?: { form?: string; errors: readonly FieldError[]; values: Readonly<Record<string, string | string[]>> } | null
   /** Comes above the button and is sent with the form, such as a captcha. Its input is `challengeField` in the `antispam` of the form. */
   children?: ReactNode
   onSuccess?(id: string): void
@@ -32,7 +32,9 @@ function read(form: FormDef, sent: FormData): Record<string, unknown> {
 }
 
 /** A form with its labels and errors. It also works before JavaScript is there, and without it when you give it `action`. */
-export function FormRenderer({ form, submit, token = {}, action, back, children, onSuccess }: FormRendererProps) {
+export function FormRenderer({ form, submit, token = {}, action, back: given, children, onSuccess }: FormRendererProps) {
+  // A page can have several forms, and only one of them came back.
+  const back = given?.form === undefined || given.form === form.id ? given : null
   const { submit: send, pending, error, fieldErrors } = useFormSubmit(submit)
   const [sent, setSent] = useState(false)
   /** Fields that somebody changed since then, so what was said about them is over. */
