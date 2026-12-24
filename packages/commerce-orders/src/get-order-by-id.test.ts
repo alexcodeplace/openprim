@@ -143,7 +143,7 @@ describe('getOrderById', () => {
     expect(await shares({ userId: BUYER_A, capabilities: [] })).toEqual([])
     expect(await shares({ userId: BUYER_A, capabilities: [], vendorId: VENDOR_A })).toEqual([900n])
     expect(await shares({ userId: BUYER_A, capabilities: [], vendorId: 'vendor-b' })).toEqual([])
-    expect(await shares({ userId: BUYER_A, capabilities: ['orders.manage'] })).toEqual([200n, 900n])
+    for (const capabilities of [['orders.manage'], new Set(['orders.manage'])]) expect(await shares({ userId: BUYER_A, capabilities })).toEqual([200n, 900n])
   })
 
   it('returns null when vendor has no line on the order', async () => {

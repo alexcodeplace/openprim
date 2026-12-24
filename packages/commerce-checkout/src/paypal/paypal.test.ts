@@ -622,7 +622,7 @@ describe('a checkout paid with PayPal', () => {
       await expect(shop.refund({ userId: BUYER_ID, capabilities }, orderId, part, 'one')).rejects.toMatchObject({ code: 'ORDER_NOT_FOUND' })
     }
     expect([shop.server.calls.length, await booked(orderId)]).toEqual([calls, [1190n]])
-    expect(await shop.refund({ userId: 'staff-1', capabilities: ['orders.manage'] }, orderId, part, 'one')).toEqual({ kind: 'refunded' })
+    expect(await shop.refund({ userId: 'staff-1', capabilities: new Set(['orders.manage']) }, orderId, part, 'one')).toEqual({ kind: 'refunded' })
     expect(shop.server.sentInAll(paymentId)).toBe(190)
   })
 
