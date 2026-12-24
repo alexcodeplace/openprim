@@ -1,5 +1,92 @@
 # @openprim/affiliate
 
+## 0.3.0
+
+### Minor Changes
+
+- 5539693: Three calls for the balance of a partner, which apps had to write themselves:
+  
+  - `reverseCommission` takes a commission back after a refund, all of it or a part, once per refund. It works while the commission is on hold and after that, and leaves a debt when the money is spent. **Call it for every refund. Without it, partners keep the commission for sales that didn't last.**
+  - `spendBalance` pays for a purchase with the balance, and returns how much it took.
+  - `adjustBalance` corrects a balance by hand, for users with the permission `affiliate.manage`. It saves who did it.
+  
+  If you wrote entries of the type `refund_clawback` yourself, they count: `reverseCommission` takes back only what is left.
+- b30196f: Every package that keeps tables in Postgres can create them now, as the shop packages do:
+  
+  ```ts
+  import { pushSchema } from '@openprim/audit'
+  
+  await pushSchema(db) // creates what is missing, and can run again
+  ```
+  
+  | Import | Tables |
+  | --- | --- |
+  | `@openprim/affiliate` | links, referrals, entries, enrollments, payouts, transfers, fraud events |
+  | `@openprim/audit` | `audit_log` |
+  | `@openprim/auth/engine-custom` | `auth_users`, `user_sessions`, `service_tokens` |
+  | `@openprim/auth/api-keys` | `api_keys` |
+  | `@openprim/auth/oauth-provider` | `oauth_clients`, `oauth_codes`, `oauth_tokens` |
+  | `@openprim/auth/engine-better-auth` | `platform_accounts`, `session`, `account`, `verification`, `jwks` |
+  | `@openprim/auth/oidc-provider-better-auth` | the ones of the engine, and the seven for `oauth_…` |
+  | `@openprim/entitlements` | `entitlements`, `entitlement_tier_grants` |
+  | `@openprim/helpdesk` | `support_messages`, `support_state_transitions`, `support_attachments`, `sla_policies` |
+  | `@openprim/jobs/db-poll`, `@openprim/jobs/outbox` | `jobs`, `outbox` |
+  | `@openprim/ledger`, `@openprim/ledger/vesting` | `ledger_entries`, `wallet_balances`, `ledger_entry_vesting`, `wallet_vesting` |
+  | `@openprim/menus` | `menus`, `menu_items` |
+  | `@openprim/notifications/inbox` | `notifications` |
+  | `@openprim/record-store/querier` | `record_store` |
+  | `@openprim/tenancy/rbac-triad` | `tenancy_roles`, `tenancy_permissions`, `tenancy_role_permissions` |
+  
+  Several servers can call it at the same moment. It stops with an error before it changes anything in an `auth_users` or `oauth_codes` table that isn't ours.
+  
+  With Drizzle Kit you don't need it. The functions that return SQL text stay.
+
+### Patch Changes
+
+- 79e8fef: Carts keep every change, and small fixes for lists, stock, promotions and seller terms.
+  
+  - **Cart:** two changes at the same time both count, and a buyer who signs in on two devices at once has one cart. If you have your own `CartStore`, add `update` for that. Without it your store works as before.
+  - **Cart:** `merge` of `createDbCartStore` takes over products that the buyer didn't have in their cart. It failed with a duplicate key. When buyers sign in again with their own cart, it stays as it is, and a cart that belongs to another user stays with them. Forget the cart ID in the browser when a buyer signs out.
+  - **Catalog:** `listProducts` returns products in the order they were made. Before, one could be on two pages and another on none.
+  - **Checkout:** `cart` is required in `CheckoutInput`. `cartId` was never read, and is deprecated. Load the cart on your server and pass it.
+  - **Inventory:** `setInventory` without `vendorId` keeps the vendor of the item. **Pass `vendorId: null` if you want to remove it.**
+  - **Promotions:** `getPromoByCode` returns `uses` for a promotion with `maxUses`, and `validatePromo` rejects one that is used up, also when you don't pass `globalUses`. For `perUserCap` you still need `userRedemptionCount`.
+  - **Marketplace:** `setVendorCommissionRate` throws `VendorTermsError` for a seller with settlement terms. **Change their rate with `configureSellerTerms`.** If a seller's profile fails with `SELLER_INTEGRITY` because their rate was changed alone, set it back to the rate in the terms.
+  - **Affiliate:** `getProgramConversion` and `listProgramConversions` give buyers and partners no `signalCodes`, and `FRAUD_HOLD` for everything that a fraud check holds. Administrators see all of it.
+- 37b7830: One place turns our errors into answers for your visitors:
+  
+  ```ts
+  import { errorResponse } from '@openprim/util/errors'
+  
+  app.onError((error) => errorResponse(error, texts))
+  ```
+  
+  - Every answer has the same shape: `{ error: { code, message, fields: [{ field, code, message }] } }`.
+  - `texts` is your own list from code to text. Visitors never read our messages.
+  - Each error that a visitor may know about has its status now. Everything else is a 500 without details.
+  - `publicError(error)` gives you the code, the status and the fields if you write the answer yourself.
+  
+  Your own checks, such as `isOrderNotFoundError`, work as before.
+- Updated dependencies [2458cf4]
+- Updated dependencies [e79eab1]
+- Updated dependencies [71f90fd]
+- Updated dependencies [3eabd21]
+- Updated dependencies [02d5be3]
+- Updated dependencies [4a081aa]
+- Updated dependencies [64b5a99]
+- Updated dependencies [1074e18]
+- Updated dependencies [8fb9ccd]
+- Updated dependencies [e06f56a]
+- Updated dependencies [37b7830]
+- Updated dependencies [b30196f]
+- Updated dependencies [767e478]
+- Updated dependencies [2866930]
+- Updated dependencies [62d6097]
+  - @openprim/db@0.4.0
+  - @openprim/util@0.5.0
+  - @openprim/billing@0.5.0
+  - @openprim/ledger@0.2.0
+
 ## 0.2.3
 
 ### Patch Changes

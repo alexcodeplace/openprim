@@ -1,5 +1,39 @@
 # @openprim/invoicing
 
+## 0.2.0
+
+### Minor Changes
+
+- 607f7fa: Morning documents no longer have your idempotency key as their description. It's only in the remarks now, as before.
+  
+  `createMorningDocumentReader` still finds a document whose answer was lost. For new documents it looks through the ones of the same type from the days around the request, and for earlier ones it searches the description. **If you issue more than 200 documents of one type in three days, set `pageSize: 100` and `maxPages: 20`.** Otherwise such a document stays `unknown`, and nothing is issued again.
+  
+  Requests to Morning don't follow redirects. One is an error, like any other answer that isn't a success.
+  
+  If you call `reader.read` yourself, pass `requestedAt`, the time you asked for the document. `reconcilePreparedInvoiceDocument` does it for you, and passes it to your own readers too.
+
+### Patch Changes
+
+- 37b7830: One place turns our errors into answers for your visitors:
+  
+  ```ts
+  import { errorResponse } from '@openprim/util/errors'
+  
+  app.onError((error) => errorResponse(error, texts))
+  ```
+  
+  - Every answer has the same shape: `{ error: { code, message, fields: [{ field, code, message }] } }`.
+  - `texts` is your own list from code to text. Visitors never read our messages.
+  - Each error that a visitor may know about has its status now. Everything else is a 500 without details.
+  - `publicError(error)` gives you the code, the status and the fields if you write the answer yourself.
+  
+  Your own checks, such as `isOrderNotFoundError`, work as before.
+- Updated dependencies [2458cf4]
+- Updated dependencies [71f90fd]
+- Updated dependencies [3eabd21]
+- Updated dependencies [62d6097]
+  - @openprim/db@0.4.0
+
 ## 0.1.7
 
 ### Patch Changes
