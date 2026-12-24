@@ -12,7 +12,8 @@ import { cartReduce, type Cart } from '@openprim/commerce-cart'
 import { cartSchema, dbCart, pushSchema as pushCart } from '@openprim/commerce-cart/store-db'
 import { catalogSchema, pushSchema as pushCatalog } from '@openprim/commerce-catalog'
 import {
-  checkoutDbSchema, checkoutRequest, pushSchema as pushCheckout, startCheckout, type CheckoutDeps, type CheckoutInput, type Order,
+  checkoutDbSchema, checkoutRequest, pushSchema as pushCheckout, startCheckout, type CheckoutDeps, type CheckoutInput, type OpenPayments,
+  type Order,
 } from '@openprim/commerce-checkout'
 import { fulfillmentDbSchema, pushSchema as pushFulfillment } from '@openprim/commerce-fulfillment'
 import { consume, inventorySchema, pushSchema as pushInventory, release, reserve, stockReservation } from '@openprim/commerce-inventory'
@@ -34,6 +35,8 @@ const schema = {
 
 type Tx = PostgresTransaction<typeof schema>
 
+const UNPAID: ReadonlySet<Order['status']> = new Set(['pending', 'charging', 'failed', 'cancelled'])
+
 /** What is held for an order. `hold` below uses the `idempotencyKey` of the checkout, because there is no order yet. */
 const heldFor = (tx: Tx, order: Order) =>
   tx.select({ id: stockReservation.id }).from(stockReservation)
@@ -41,14 +44,15 @@ const heldFor = (tx: Tx, order: Order) =>
     .where(and(eq(checkoutRequest.orderId, order.id), isNull(stockReservation.consumedAt), isNull(stockReservation.releasedAt)))
     .orderBy(asc(stockReservation.variantId))
 
-/** How the order of a request is. Nothing when it has none. */
-async function statusOf(tx: Tx, idempotencyKey: string): Promise<Order['status'] | undefined> {
-  const [made] = await tx.select({ status: orders.status }).from(checkoutRequest).innerJoin(orders, eq(orders.id, checkoutRequest.orderId))
-    .where(eq(checkoutRequest.idempotencyKey, idempotencyKey))
-  return made?.status
+/** The order of a request. Nothing when it has none. */
+async function orderFor(tx: Tx, idempotencyKey: string) {
+  const [made] = await tx.select({ id: orders.id, status: orders.status, buyerUserId: orders.buyerUserId }).from(checkoutRequest)
+    .innerJoin(orders, eq(orders.id, checkoutRequest.orderId)).where(eq(checkoutRequest.idempotencyKey, idempotencyKey))
+  return made
 }
 
-export async function createShop(provider: PaymentProvider) {
+/** `stripe(…)` from `@openprim/billing/stripe` is such a provider. */
+export async function createShop(provider: PaymentProvider & OpenPayments) {
   const db = pglite(schema)
   await pushAuth(db)
   await pushLinks(db)
@@ -68,6 +72,8 @@ export async function createShop(provider: PaymentProvider) {
   const checkout: CheckoutDeps<typeof schema> = {
     db,
     provider,
+    // Somebody who presses "pay" in two tabs pays once.
+    onePerCart: provider,
     intentStore: dbIntents(db),
     fulfillment: createFakeFulfillmentPorts(db),
     // 25.00, or nothing from 200.00 on. Null: the buyer has to choose first.
@@ -89,7 +95,7 @@ export async function createShop(provider: PaymentProvider) {
   /** It throws `OversoldError` when something isn't there any more, and holds nothing then. */
   const hold = (cart: Cart, idempotencyKey: string) => db.transaction(async (tx) => {
     // The same request again has its goods, or has sold them already.
-    if (await statusOf(tx, idempotencyKey)) return
+    if (await orderFor(tx, idempotencyKey)) return
     // Everybody in the same order, so that two buyers never wait for each other.
     for (const { variantId, qty } of [...cart.lines].sort((a, b) => (a.variantId < b.variantId ? -1 : 1))) {
       await reserve(tx, { variantId, qty, holderRef: idempotencyKey, now: new Date() })
@@ -98,7 +104,7 @@ export async function createShop(provider: PaymentProvider) {
 
   /** Only an order that waits for its money keeps what was held for it. */
   const giveBack = (idempotencyKey: string) => db.transaction(async (tx) => {
-    const status = await statusOf(tx, idempotencyKey)
+    const status = (await orderFor(tx, idempotencyKey))?.status
     if (status === 'pending' || status === 'charging') return
     const held = await tx.select({ id: stockReservation.id }).from(stockReservation)
       .where(and(eq(stockReservation.holderRef, idempotencyKey), isNull(stockReservation.consumedAt), isNull(stockReservation.releasedAt)))
@@ -110,7 +116,10 @@ export async function createShop(provider: PaymentProvider) {
    * The buyer pays. `onFail` runs only for an order, and `startCheckout` can refuse before there is one, such as with `TOTAL_CHANGED`.
    * It can also answer with the first order of the cart, which has goods of its own. So look afterwards what is still needed.
    */
-  const pay = async (input: CheckoutInput) => {
+  const pay = async (input: CheckoutInput): Promise<{ orderId: string; clientSecret?: string }> => {
+    // The answer got lost, and the browser asks again. What was paid has left the cart, so the cart can't say any more what it was.
+    const made = await db.transaction((tx) => orderFor(tx, input.idempotencyKey))
+    if (made?.buyerUserId === input.buyerRef.userId && !UNPAID.has(made.status)) return { orderId: made.id }
     await hold(input.cart, input.idempotencyKey)
     try {
       return await startCheckout(checkout, input)

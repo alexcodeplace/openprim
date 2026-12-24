@@ -340,6 +340,8 @@ describe('independent complete marketplace blueprint', () => {
     const paid = await carts.recordPaid(purchase.id, evidence)
     expect([paid.state, paid.lines.length, paid.shipments.length]).toEqual(['paid', 2, 2])
     expect((await carts.load(buyer))?.lines).toEqual([])
+    // The page sends its request again, and the buyer still gets the purchase that they paid.
+    expect(await carts.prepare(buyer, chosen, visitor)).toMatchObject({ id: purchase.id, state: 'paid' })
 
     // The buyer wants one more, and the provider says again that the first one is paid.
     await add(sellerA)

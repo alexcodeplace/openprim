@@ -5,7 +5,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { applyToCart } from '@openprim/commerce-cart'
-import { getProductBySlug, upsertProduct } from '@openprim/commerce-catalog'
+import { getProductBySlug, upsertProduct, variantPrice } from '@openprim/commerce-catalog'
 import { replaceProductVariants } from '@openprim/commerce-catalog/variants'
 import { buildChargeKey, failCheckout, isPaymentFailedError, PaymentFailedError, quoteCheckout, settleCheckout } from '@openprim/commerce-checkout'
 import { getAvailability, inventoryItem, isOversoldError, setInventory } from '@openprim/commerce-inventory'
@@ -103,6 +103,8 @@ describe('blueprint: commerce-storefront — catalog → cart → stock → chec
     const { product, variantId } = await addKeyboard(3)
     const page = openBrowser()
     expect(await page.read('cart')).toEqual({ status: 200, answer: { cart: null } })
+    // Looking makes no cart, so it can't take the place of the one that another request makes at the same moment.
+    expect(page.cookies.has('guest_cart')).toBe(false)
     const added = await page.write('addToCart', { productId: product.id, variantId, qty: 1 })
     expect(added.answer?.addToCart).toMatchObject({ lines: [{ variantId, qty: 1, price: { amount: '11800' } }], subtotal: '11800' })
     expect(await page.write('setQty', { variantId, qty: 2 })).toMatchObject({ status: 200, answer: { setQty: { subtotal: '23600' } } })
@@ -125,9 +127,18 @@ describe('blueprint: commerce-storefront — catalog → cart → stock → chec
     expect((await shop.carts.load({ userId }))?.lines).toHaveLength(1)
 
     const choice = { service: 'post' }
+    // The price changes and changes back. Each time the buyer is told once, and finds the new one in the cart.
+    for (const [amount, subtotal] of [[12_000n, '24000'], [11_800n, '23600']] as const) {
+      await shop.db.update(variantPrice).set({ amount })
+      expect(await page.read('quote', choice)).toMatchObject({ status: 409, answer: { error: { code: 'CHECKOUT_VALIDATION' } } })
+      expect(await page.read('cart')).toMatchObject({ answer: { cart: { lines: [{ variantId, qty: 2 }], subtotal } } })
+    }
     const { answer: quoted } = await page.read('quote', choice)
     expect(quoted?.quote).toMatchObject({ subtotal: '23600', shipping: '0', total: '23600' })
-    const { answer: paid } = await page.write('pay', { ...choice, total: quoted?.quote.total, idempotencyKey: crypto.randomUUID() })
+    const order = { ...choice, total: quoted?.quote.total, idempotencyKey: crypto.randomUUID() }
+    const { answer: paid } = await page.write('pay', order)
+    // The answer got lost, and the browser asks again.
+    expect(await page.write('pay', order)).toEqual({ status: 200, answer: paid })
     expect(payment.charges).toMatchObject([{ amount: 23_600n, currency: 'ILS' }])
     expect([await getAvailability(shop.db, variantId), await sold()]).toEqual([1, 2])
 
@@ -228,6 +239,18 @@ describe('blueprint: commerce-storefront — catalog → cart → stock → chec
     expect([await getAvailability(shop.db, variantId), await sold()]).toEqual([2, 0])
     expect((await quoteCheckout(shop.checkout, input)).promo).toEqual({ ok: true })
     expect((await shop.carts.load({ userId: buyer.userId }))?.lines).toHaveLength(1)
+  })
+
+  it('takes the money once when the buyer presses "pay" in two tabs at the same moment', async () => {
+    const { variantId } = await addKeyboard(3)
+    const cart = await addToCart(variantId)
+    const input = { cart, buyerRef: { userId: buyer.userId }, currency: 'ILS', buyerCountry: 'IL', delivery: { service: 'post' } }
+    const tabs = await Promise.allSettled([1, 2].map(() => shop.pay({ ...input, idempotencyKey: crypto.randomUUID() })))
+    // The other tab gets the same order, or has to ask again in a moment.
+    expect(tabs.some(({ status }) => status === 'fulfilled')).toBe(true)
+    for (const tab of tabs) if (tab.status === 'rejected') expect(tab.reason).toMatchObject({ code: 'PAYMENT_UNCLEAR' })
+    expect(payment.charges).toHaveLength(1)
+    expect([await getAvailability(shop.db, variantId), await sold()]).toEqual([2, 1])
   })
 
   it('does not sell what is not there', async () => {
