@@ -31,11 +31,16 @@ export function composition<S extends PurchaseDbSchema>(value: PurchaseCompositi
   const markets = v.array(value.markets, 'markets', 32).map(item => market(item as PurchaseMarket))
   const programs = v.array(value.programs, 'programs', 32).map(item => program(item as PurchaseRewardProgram))
   v.unique(markets.map(item => item.key), 'market.key'); v.unique(programs.map(item => item.programKey), 'programKey')
+  const payments = v.array(value.payments ?? [], 'payments', 32).map(item => {
+    const payment = item as NonNullable<PurchaseComposition<S>['payments']>[number]
+    v.object(payment, 'payments')
+    return { provider: v.id(payment.provider, 'payments.provider', 80), checkAmount: payment.checkAmount?.bind(payment) }
+  })
   if (programs.length > 0 && typeof value.fraudHost !== 'function') invalid('fraudHost')
   if (programs.length > 0 && !value.fraudConfig) invalid('fraudConfig')
   return { customers: { lockCustomer: value.customers.lockCustomer.bind(value.customers) },
     vendors: { lockVendors: value.vendors.lockVendors.bind(value.vendors) }, tax: { resolve: value.tax.resolve.bind(value.tax) },
-    commission: { resolve: value.commission.resolve.bind(value.commission) }, fraudHost: value.fraudHost?.bind(value), fraudConfig: value.fraudConfig, markets, programs }
+    commission: { resolve: value.commission.resolve.bind(value.commission) }, fraudHost: value.fraudHost?.bind(value), fraudConfig: value.fraudConfig, markets, programs, payments }
 }
 export function selectMarket<S extends PurchaseDbSchema>(deps: PurchaseComposition<S>, key: string, country: string): { market: PurchaseMarket; programs: PurchaseRewardProgram[] } {
   const market = deps.markets.find(item => item.key === key)

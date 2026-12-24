@@ -1,6 +1,6 @@
 {
   "name": "@openprim/invoicing",
-  "version": "0.1.7",
+  "version": "0.2.0",
   "publishConfig": {
     "access": "public",
     "registry": "https://registry.npmjs.org/"

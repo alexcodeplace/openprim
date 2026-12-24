@@ -1,6 +1,6 @@
 {
   "name": "@openprim/fields",
-  "version": "0.2.5",
+  "version": "0.3.0",
   "publishConfig": {
     "access": "public",
     "registry": "https://registry.npmjs.org/"
@@ -42,6 +42,11 @@
       "types": "./dist/migrate.d.ts",
       "import": "./dist/migrate.js",
       "default": "./dist/migrate.js"
+    },
+    "./http": {
+      "types": "./dist/http.d.ts",
+      "import": "./dist/http.js",
+      "default": "./dist/http.js"
     }
   },
   "files": [

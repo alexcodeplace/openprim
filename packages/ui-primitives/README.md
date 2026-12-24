@@ -38,6 +38,21 @@ Set them in your CSS. The buttons, lists and tabs make their shades from them, a
 
 Pages follow the light or dark setting of the system. `<html data-mode="light">` or `<html data-mode="dark">` decides it. For a color that differs between the two, write `light-dark(#0e5a52, #7fd6c2)`. All names are in the README of [`@openprim/ui-tokens`](https://www.npmjs.com/package/@openprim/ui-tokens).
 
+To let people choose, put `<ColorModeToggle />` on the page, and `colorModeScript` into the head. The browser remembers it, and the page never flashes in the other colors:
+
+```astro
+---
+import { ColorModeToggle } from '@openprim/ui-primitives'
+import { colorModeScript } from '@openprim/ui-tokens'
+---
+<head>
+  <script is:inline set:html={colorModeScript}></script>
+</head>
+<body>
+  <ColorModeToggle client:load />
+</body>
+```
+
 A `className` on a `Button` or a `DialogContent` wins over its own looks: `<Button className="rounded-full">`.
 
 ## Fields
@@ -79,6 +94,124 @@ export function Settings() {
 - A value can be a text, also an empty one, or a number. You get back the type of your `options`.
 - Give a control a `name`, and a form sends its value.
 - `Field` puts the same texts around an `Input`, a `Textarea` or a control of your own. In your control, `useFieldControl()` has the ID and the rest.
+
+## Pick from a long list
+
+People type, and a `Combobox` finds. Pass all `options`, or a function that asks your server:
+
+```tsx
+const [authors, setAuthors] = useState<ComboboxOption[]>([])
+
+<Combobox
+  label="Authors"
+  multiple
+  load={({ query, cursor, signal }) => api.get('/authors', { query: { query, cursor }, signal })}
+  value={authors}
+  onValueChange={setAuthors}
+/>
+```
+
+- An option is `{ value, label, description? }`, and your server sends pages of `{ items, nextCursor }`. You get back the whole option, with everything that you put into it.
+- Without `multiple` you get one option, or `null`.
+- It asks once somebody stops typing, and drops late answers. The next page comes with "Show more" or with the arrow key at the end.
+
+## A form that saves
+
+```tsx
+import { Button, Field, Form, Input } from '@openprim/ui-primitives'
+
+export function Profile() {
+  return (
+    <Form done="Profile saved" onSubmit={(data) => api.put('/profile', { name: data.get('name') })}>
+      <Field label="Name" name="name">
+        <Input />
+      </Field>
+      <Button type="submit" tone="accent">Save</Button>
+    </Form>
+  )
+}
+```
+
+- `data` has the values by their names. If you hold them in state, leave it out.
+- While it saves, the button waits, and nothing is sent twice.
+- What your `onSubmit` throws stands in the form. An error with `fields: [{ field, message }]`, as `httpJson` of `@openprim/util` throws it, goes to the field with that name, and the first one gets the focus.
+
+## Buttons that wait or ask
+
+Give a `Button` a function that returns a promise. It is busy until that ends, and ignores more clicks. `done` is the message when it has worked, and an error shows as a message, too. Put a `ToastProvider` around your app for them.
+
+```tsx
+<Button done="Entry moved to the trash" onClick={() => api.post(`/entries/${id}/trash`)}>
+  Move to the trash
+</Button>
+
+<ConfirmButton
+  question="Delete this entry for good?"
+  description="You can't get it back."
+  done="Entry deleted"
+  onConfirm={() => api.delete(`/entries/${id}`)}
+>
+  Delete
+</ConfirmButton>
+```
+
+`ConfirmButton` asks first. Its dialog stays open with the error when it fails.
+
+## Load something and show it
+
+`QueryBoundary` shows a gray block while something loads, the error with "Try again", and then your data. It takes what `useLoad` and `useList` of [`@openprim/util/react`](https://www.npmjs.com/package/@openprim/util) give back, the list hooks of our packages, and `useQuery` of TanStack Query.
+
+```tsx
+import { useList } from '@openprim/util/react'
+import { QueryBoundary } from '@openprim/ui-primitives'
+
+export function Orders() {
+  const orders = useList(({ cursor }) => api.get('/orders', { query: { cursor } }))
+  return (
+    <QueryBoundary query={orders} title="Orders" empty="No orders yet.">
+      {(items) => <ul>{items.map((order) => <li key={order.id}>{order.number}</li>)}</ul>}
+    </QueryBoundary>
+  )
+}
+```
+
+A list with a next page gets the button "Show more". Old data stays while it loads again, also when that fails. `texts` has the words for another language.
+
+## Tables
+
+```tsx
+import { DataTable } from '@openprim/ui-primitives'
+
+<DataTable
+  caption="Errors"
+  rows={errors}
+  rowId="code"
+  columns={[
+    { id: 'code', header: 'Code' },
+    { id: 'status', header: 'HTTP status', cell: ({ status }) => status ?? 'None' },
+    { id: 'when', header: 'What happened' },
+  ]}
+  sortable
+  search="Search errors"
+  pageSize={20}
+/>
+```
+
+- A column shows the property with its name. `cell` shows something else.
+- `rowId` is the property that is different in every row. Without it, that is `id`.
+- Pass `query={orders}` instead of `rows`, and the table shows waiting, errors and the next page itself.
+- `selection={{ onSelectionChange }}` puts a box in front of every row, and `resizable` lets people change the width of columns.
+- When your server sorts, searches or cuts the pages, say so: `sortable={{ manual: true, sort, onSortChange }}`, `search={{ manual: true, onSubmit }}`, `pagination={{ page, pageCount, onPageChange }}`.
+
+## Calendar
+
+```tsx
+const [range, setRange] = useState<DateRange>()
+
+<Calendar mode="range" value={range} onValueChange={setRange} />
+```
+
+The first click starts the range, the second ends it, and the next one starts again. `mode="multiple"` gives a list of days, and without a `mode` you get one.
 
 ## Reading direction
 

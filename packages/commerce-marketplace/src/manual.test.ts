@@ -129,7 +129,7 @@ describe('manual fulfillment over actual paid orders', () => {
   it('allows pre-handoff cancellation, does not confuse delivery with pickup, and refuses unowned commands', async () => {
     const { value } = await create('pickup')
     await rejected(advance(value.shipment.id, { kind: 'dispatch' }), 'SHIPMENT_INVALID_STATE')
-    await rejected(advance(value.shipment.id, { kind: 'pickup-ready' }, { vendorId: otherVendor }), 'SHIPMENT_NOT_FOUND')
+    await rejected(advance(value.shipment.id, { kind: 'pickup-ready' }, { ...seller, vendorId: otherVendor }), 'SHIPMENT_NOT_FOUND')
     await advance(value.shipment.id, { kind: 'pickup-ready' })
     expect((await advance(value.shipment.id, { kind: 'cancel' })).shipment.status).toBe('cancelled')
     await rejected(advance(value.shipment.id, { kind: 'pickup-ready' }), 'SHIPMENT_INVALID_STATE')

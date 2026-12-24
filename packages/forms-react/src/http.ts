@@ -10,6 +10,6 @@ export function httpForms(url: string, options?: HttpOptions): SubmissionClient 
   return {
     list: (formId, query) => read('list', { ...query, formId }),
     async delete(formId, id) { await write('delete', { formId, id }) },
-    submit: (formId, data, renderToken) => write('submit', { formId, data, renderToken }),
+    submit: (formId, data) => write('submit', { formId, data }),
   }
 }

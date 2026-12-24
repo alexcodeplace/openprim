@@ -1,11 +1,4 @@
-export {
-  AsyncOptionSearch,
-  type AsyncFieldOption,
-  type AsyncFieldOptionPage,
-  type AsyncFieldOptionRequest,
-  type AsyncFieldOptionSource,
-  type AsyncOptionSearchProps,
-} from './async-options.js'
+export { httpFields, type EditableBlocks, type EditableOptionsPage, type EditableValues, type FieldsClient } from './http.js'
 export {
   CompleteFieldValuesEditor,
   type FieldValidationIssue,

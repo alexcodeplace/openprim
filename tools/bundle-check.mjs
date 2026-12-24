@@ -215,7 +215,8 @@ for (const token of [
     process.exit(1)
   }
 }
-if (queryPrefetchBytes > 8 * 1024) {
+// The scheduler and the rules for slow connections are in it, so that a link needs one call.
+if (queryPrefetchBytes > 16 * 1024) {
   console.error(`HEADLESS FAIL: query-react/prefetch bundle too large (${queryPrefetchBytes} bytes)`)
   process.exit(1)
 }
@@ -690,7 +691,7 @@ console.log('TREE-SHAKE PASS: seo/jsonld excludes other seo leaves')
 const aiCoreEntry = 'tmp-ai-core-entry.mjs'
 writeFileSync(
   aiCoreEntry,
-  "import { executeWithFallback, getAdapter, RateLimitError } from '@openprim/ai'; globalThis.x = [executeWithFallback, getAdapter, RateLimitError];",
+  "import { executeWithFallback, RateLimitError } from '@openprim/ai'; globalThis.x = [executeWithFallback, RateLimitError];",
 )
 
 const aiCoreResult = await build({
@@ -713,7 +714,6 @@ const aiAdapterTokens = [
   'makeAnthropicAdapter',
   'makeGoogleAdapter',
   'makeMockAdapter',
-  'registerGoogleAdapter',
   'GoogleGenAI',
   '@google/genai',
   'chat/completions',

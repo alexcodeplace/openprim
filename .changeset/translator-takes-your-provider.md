@@ -16,3 +16,9 @@ The translator uses the AI providers you pass, and it finds by itself what is ou
 | `hashSource`, `getEntityTranslationStatus`, `getEntityTranslationStatusFor`, and the types `EntityTranslationStatus`, `GetEntityTranslationStatusArgs`, `GetEntityTranslationStatusForArgs` from `@openprim/i18n-translator` | from `@openprim/i18n-content` |
 
 Saved translations and their hashes stay as they are.
+
+When a provider fails, the older translation stays: `markFailed` no longer empties it, and `getTranslations` and `getTranslationsFor` give it like any outdated one. `inLocale` shows the original in its place, as for every outdated text. A failed row without a text counts as no translation.
+
+`translateOutdated` tries a failed translation again after five minutes and then with growing gaps, at least once a day. It ends early when all providers are down or three records in a row fail. An answer that can't be read, such as HTML or broken JSON, counts as a failure of that provider, and the next one in `fallbackChain` is asked.
+
+The column `translated_at` of a failed row says since when it fails. Update `@openprim/i18n-content` and `@openprim/i18n-translator` together.

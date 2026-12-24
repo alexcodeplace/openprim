@@ -44,7 +44,8 @@ export function stripePayouts(client: Stripe): Required<Omit<PayoutProvider, 'pr
         return outcome(transfer, request)
       } catch (error) {
         const { type, code } = (error ?? {}) as { type?: unknown; code?: unknown }
-        if (typeof type !== 'string' || !REFUSED.has(type)) return { status: 'unknown', code: 'STRIPE_TRANSFER_UNCERTAIN' }
+        // The first request with this key is still running, and may move the money.
+        if (typeof type !== 'string' || !REFUSED.has(type) || code === 'idempotency_key_in_use') return { status: 'unknown', code: 'STRIPE_TRANSFER_UNCERTAIN' }
         return { status: 'failed', code: `STRIPE_${typeof code === 'string' ? code.toUpperCase().replace(/[^A-Z0-9_]/g, '_').slice(0, 80) : 'REFUSED'}` }
       }
     },

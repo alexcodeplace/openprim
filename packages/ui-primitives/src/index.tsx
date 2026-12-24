@@ -1,4 +1,8 @@
 export { Button, type ButtonProps } from './Button'
+export { ColorModeToggle, type ColorModeToggleProps } from './ColorModeToggle'
+export { Combobox, type ComboboxOption, type ComboboxProps, type ComboboxRequest, type ComboboxTexts } from './Combobox'
+export { ConfirmButton, type ConfirmButtonProps } from './ConfirmButton'
+export { Form, type FormProps } from './Form'
 export {
   Dialog,
   DialogTrigger,
@@ -17,8 +21,11 @@ export { Field, useFieldControl, type FieldProps } from './Field'
 export { Input, type InputProps } from './Input'
 export {
   QueryBoundary,
+  type ListLike,
+  type LoadLike,
   type QueryBoundaryProps,
   type QueryLike,
+  type QueryTexts,
 } from './QueryBoundary'
 export { RefreshSignal, type RefreshSignalProps } from './RefreshSignal'
 export { SkeletonGuard, type SkeletonGuardProps } from './SkeletonGuard'
@@ -32,22 +39,14 @@ export { Switch, type SwitchProps } from './Switch'
 export { DataList, type DataListProps } from './DataList'
 export {
   DataTable,
-  withSorting,
-  withSearch,
-  withColumnResizing,
-  withPagination,
-  withSelection,
-  type DataTableCapability,
   type DataTableColumn,
   type DataTableColumnResizingOptions,
   type DataTablePaginationOptions,
   type DataTableProps,
   type DataTableSearchOptions,
-  type DataTableSelectionCapability,
   type DataTableSelectionOptions,
   type DataTableSort,
   type DataTableSortingOptions,
-  type DataTableStaticCapability,
 } from './DataTable'
 export { Pagination, type PaginationProps } from './Pagination'
 export { DashboardShell, DASHBOARD_MAIN_ID, DASHBOARD_SIDEBAR_ID, type DashboardShellProps } from './DashboardShell'

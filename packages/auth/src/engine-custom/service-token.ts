@@ -51,6 +51,8 @@ export function serviceKeys<S extends Record<string, unknown>>(
     },
 
     async verify(key) {
+      // A request can leave it out.
+      if (typeof key !== 'string') return null
       const now = new Date()
       const [row] = await db
         .select({ id: tokens.id, userId: tokens.userId, expiresAt: tokens.expiresAt, lastUsedAt: tokens.lastUsedAt, roles: users.roles })

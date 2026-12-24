@@ -69,12 +69,12 @@ export interface TermChange {
   readonly after: TermRef | null
 }
 export interface TermChangeOptions {
-  /** Returns queries of yours, for example for an audit log. They are saved together with the change, or not at all. */
+  /** Returns queries of yours, and does nothing else, as in `ChangeOptions`. They are saved together with the change, or not at all. */
   onChange?(change: TermChange): readonly SQLWrapper[]
 }
 
 async function readTerms(db: ContentSqlReader, taxonomy: string): Promise<TermRef[]> {
-  const rows = await readRows<TermRef & { depth: number | string }>(db, sql`SELECT id, taxonomy, slug, name, parent_id AS "parentId", depth
+  const rows = await readRows<Pick<TermRef, keyof TermRef>>(db, sql`SELECT id, taxonomy, slug, name, parent_id AS "parentId", depth
     FROM content_terms WHERE taxonomy = ${taxonomy} AND ${finishedImport('content_terms')} ORDER BY depth, name, id`)
   return rows.map(({ id, slug, name, parentId, depth }) => ({ id, taxonomy, slug, name, parentId, depth: Number(depth) }))
 }

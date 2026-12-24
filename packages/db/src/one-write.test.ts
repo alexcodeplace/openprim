@@ -3,7 +3,7 @@ import { startD1 } from '@tooling/vitest-config/d1'
 import { sql, type SQLWrapper } from 'drizzle-orm'
 import { drizzle as drizzleNeonHttp } from 'drizzle-orm/neon-http'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { batchOnce, writeOnce } from './one-write.js'
+import { batchOnce, together, writeOnce } from './one-write.js'
 import { createPgliteClient } from './postgres/pglite.js'
 import { createD1Client, isD1BatchError, type D1Client } from './sqlite/d1.js'
 
@@ -13,6 +13,12 @@ const piecesOf = async (db: Reads): Promise<number> => {
   const rows = await db.execute(sql`SELECT pieces FROM stock WHERE id = 'cup'`) as { pieces: number }[]
   return rows[0]!.pieces
 }
+/** Puts another thing on the shelf, when there is none with this name. */
+const put = (id: string) => async (db: Reads) => {
+  await db.execute(sql`SELECT 1`)
+  return { checks: [sql`NOT EXISTS (SELECT 1 FROM stock WHERE id = ${id})`], writes: [sql`INSERT INTO stock VALUES (${id}, 1)`], result: id }
+}
+const names = async (db: Reads) => (await db.execute(sql`SELECT id FROM stock ORDER BY id`) as { id: string }[]).map(({ id }) => id)
 /** Takes one piece away. `meanwhile` is what others do after the plan has read. */
 const take = (meanwhile: () => Promise<unknown> = async () => undefined) => async (db: Reads) => {
   const pieces = await piecesOf(db)
@@ -47,6 +53,13 @@ describe('writeOnce on PostgreSQL', () => {
       throw new Error('yours went wrong')
     })).rejects.toThrow('yours went wrong')
     expect(await left()).toBe(3)
+  })
+
+  it('saves several changes, or none of them', async () => {
+    expect(await together(db, async (tx) => [await writeOnce(tx, {}, take()), await writeOnce(tx, {}, put('plate'))])).toEqual([2, 'plate'])
+    await expect(together(db, async (tx) => { await writeOnce(tx, {}, take()); await writeOnce(tx, {}, put('plate')) })).rejects.toThrow()
+    expect(await left()).toBe(2)
+    await db.execute(sql`DELETE FROM stock WHERE id = 'plate'`)
   })
 
   it('refuses a client that has no transactions, before anything is read', async () => {
@@ -88,6 +101,26 @@ describe('writeOnce on D1', () => {
     await expect(writeOnce(db, {}, plan)).rejects.toThrow('UNIQUE')
     expect(plan).toHaveBeenCalledOnce()
     expect(await piecesOf(db)).toBe(3)
+  })
+
+  it('saves several changes in one batch, or none of them', async () => {
+    const batch = vi.spyOn(db, 'batch')
+    const both = (meanwhile?: () => Promise<unknown>) => together(db, async (joined) => [await writeOnce(joined, {}, take(meanwhile)), await together(joined, (inner) => writeOnce(inner, {}, put('plate')))])
+    expect(await both()).toEqual([2, 'plate'])
+    expect(batch).toHaveBeenCalledOnce()
+    await db.execute(sql`DELETE FROM stock WHERE id = 'plate'`)
+
+    // Somebody else is faster once, and both changes are made again.
+    const meanwhile = vi.fn(sellOne).mockImplementation(async () => []).mockImplementationOnce(sellOne)
+    expect(await both(meanwhile)).toEqual([0, 'plate'])
+    expect(meanwhile).toHaveBeenCalledTimes(2)
+
+    // The second one never fits again, so the first one is not saved either.
+    await db.execute(sql`UPDATE stock SET pieces = 3 WHERE id = 'cup'`)
+    await expect(both()).rejects.toThrow('malformed JSON')
+    expect([await piecesOf(db), await names(db)]).toEqual([3, ['cup', 'plate']])
+    await db.execute(sql`DELETE FROM stock WHERE id = 'plate'`)
+    batch.mockRestore()
   })
 
   it('sends nothing when there is nothing to write', async () => {

@@ -45,7 +45,7 @@ The second argument is who does it: `{ userId, capabilities }`, which `@openprim
 | `createAutosave`, `getAutosave` | What somebody is writing, kept next to the entry until they save it |
 | `setEntryPassword`, `openEntry` | An entry that opens with a password |
 
-Every change takes `onChange`. It hears what happened, and returns the queries that must be saved together with it:
+Every change takes `onChange`. It hears what happens, and returns the queries that must be saved together with it. Do nothing else in it: it runs before anything is saved, and on D1 again when somebody else was faster.
 
 ```ts
 await publish(db, editor, draft.id, {
@@ -58,6 +58,19 @@ A call that can come twice, from a queue or a double click, takes an `operationI
 ## Finding entries
 
 `listEntries` filters by type, status, author, term, date and parent, and `search: 'some words'` finds entries that have all of the words. For a search page with the best match first, run `pushSearch(db)` once and give `createContentSearchProvider()` to [`@openprim/search`](https://www.npmjs.com/package/@openprim/search).
+
+## The content screens
+
+One route is the whole server side of [`@openprim/content-react`](https://www.npmjs.com/package/@openprim/content-react), in Astro, Hono or a Worker:
+
+```ts
+import { handleContent } from '@openprim/content/http'
+
+export const ALL = ({ request }: { request: Request }) =>
+  handleContent(request, { db, origin: 'https://app.example.com', actor: (answer) => auth.require(request, 'editor', answer), sanitize })
+```
+
+`httpContent('/api/admin/content')` speaks to it from the browser. It asks for the same rights as the calls above, and a change that comes from another website is refused. It takes `templates`, `mayAssign`, `mayUseMedia` and `onChange`, too, and `texts` for your words for errors, by their code.
 
 ## Types that change while the app runs
 
@@ -86,4 +99,4 @@ await applyContentTypeChange(db, actor, { impactToken: impact.token, operationId
 
 When something is refused, you get a `ContentLifecycleError` with a `code`, and its `publicError` says what to answer: 403, 404, 409 or 400.
 
-Entries from a version before content types were registered show up again after `await moveOldContent(db, { types })`. Run it once, after `pushSchema`, with all types of your code. A type that you leave out becomes public.
+Entries from a version before content types were registered show up again after `await moveOldContent(db, { types })`. Run it once, after `pushSchema`, with all types of your code. When older entries have a type that is not among them, it changes nothing and names the type in an error. Add it, and say whether it is `public`.

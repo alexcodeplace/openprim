@@ -46,7 +46,7 @@ export type ReturnEvent =
  */
 export type RefundPort = (req: RefundRequest) => Promise<RefundResult>
 
-/** Reads a refund at the provider without sending one. The payment provider itself fits. */
-export type RefundLookup = Pick<PaymentProvider, 'reconcileRefund'>
+/** Reads a refund at the provider without sending one, and knows the amounts that it can never send. The payment provider itself fits. */
+export type RefundLookup = Pick<PaymentProvider, 'reconcileRefund' | 'checkAmount'>
 
 export type { RefundRequest, RefundResult }

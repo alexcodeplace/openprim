@@ -13,7 +13,7 @@ import { startNativeProofDatabase } from '../../../tools/native-financial-proof-
 const schema = manualFulfillmentDbSchema
 const admin = { userId: 'test-administrator', capabilities: ['orders.manage', 'vendors.manage', 'affiliate.manage'] }
 const buyer = { userId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', capabilities: [] }
-const seller = { userId: 'seller-user', vendorId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' }
+const seller = { userId: 'seller-user', capabilities: [], vendorId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' }
 const address = { line1: '1 Test Street', city: 'Test City', country: 'US', postalCode: '00000' }
 const harness = await startNativeProofDatabase(schema, async db => { await pushOrders(db); await pushFulfillment(db); await pushManualSchema(db) })
 const { db, pool } = harness

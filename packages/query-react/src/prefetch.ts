@@ -1,7 +1,7 @@
-import { useEffect, useMemo } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import { useQueryClient, type QueryClient, type FetchQueryOptions, type QueryFunctionContext, type QueryKey, type DefaultError } from '@tanstack/react-query'
 import { createPreloader, PreloadError, type Preloader, type PreloadTask } from '@openprim/util/preload'
-import { createPreloadIntent, type PreloadIntentOptions } from '@openprim/util/preload/browser'
+import { createPreloadIntent, installPreloadPolicy, type PreloadIntentOptions } from '@openprim/util/preload/browser'
 
 export interface PrefetchIntentHandlers {
   onPointerEnter(): void
@@ -9,29 +9,43 @@ export interface PrefetchIntentHandlers {
   onFocus(): void
   onTouchStart(): void
 }
-export interface PrefetchIntentOptions extends PreloadIntentOptions { preloader?: Preloader }
-export interface PrefetchContext { signal: AbortSignal }
-export type PrefetchCallback = (queryClient: QueryClient, context: PrefetchContext) => unknown | PromiseLike<unknown>
+export interface PrefetchIntentOptions extends PreloadIntentOptions {
+  /** One of your own, for example with a limit. Without it, all links of a `QueryClient` share one. */
+  preloader?: Preloader
+}
 
-// Intent-only defaults are scoped to the actual client and retain no completed key/value cache.
-// Applications with explicit identity lifecycles pass their own coordinator instead.
+/** What `queryOptions` gives back. */
+export type PrefetchQuery = FetchQueryOptions<any, any, any, any>
+
+// One for each client, so that an app with another client for another account never mixes them.
 const defaults = new WeakMap<QueryClient, Preloader>()
 function forClient(client: QueryClient): Preloader {
   let preloader = defaults.get(client)
-  if (!preloader) { preloader = createPreloader({ ready: true }); defaults.set(client, preloader) }
+  if (!preloader) {
+    preloader = createPreloader({ ready: true })
+    installPreloadPolicy(preloader)
+    defaults.set(client, preloader)
+  }
   return preloader
 }
 
-export function usePrefetchOnIntent(key: string, prefetch: PrefetchCallback, options: PrefetchIntentOptions = {}): PrefetchIntentHandlers {
+/**
+ * Loads what the next page needs when somebody points at its link: `<Link to="/orders" {...usePrefetchOnIntent(ordersQuery())}>`.
+ * Pass the same queries that the page uses, and it finds them in the cache. What is still fresh is not loaded again. Nothing is
+ * loaded without a connection, on a very slow one, and for people who save data.
+ */
+export function usePrefetchOnIntent(queries: PrefetchQuery | readonly PrefetchQuery[], options: PrefetchIntentOptions = {}): PrefetchIntentHandlers {
   const client = useQueryClient()
   const preloader = options.preloader ?? forClient(client)
-  const callback = useMemo(() => ({ current: prefetch }), [client, key, preloader])
-  callback.current = prefetch
-  const handlers = useMemo(() => createPreloadIntent(preloader, {
-    key, run: (signal) => callback.current(client, { signal }),
-  }, { hoverDelayMs: options.hoverDelayMs }), [client, key, preloader, callback, options.hoverDelayMs])
-  useEffect(() => () => handlers.dispose(), [handlers])
-  return handlers
+  const latest = useRef<PreloadTask[]>([])
+  latest.current = (Array.isArray(queries) ? (queries as readonly PrefetchQuery[]) : [queries as PrefetchQuery]).map((query) => createQueryPreloadTask(client, query))
+  const keys = latest.current.map((task) => task.key).join('\n')
+  // A screen that draws again makes new options with the same key. The link then keeps its state, and runs the new ones.
+  const tasks = useMemo(
+    () => latest.current.map(({ key }, index) => ({ key, run: (signal: AbortSignal) => latest.current[index]!.run(signal) })),
+    [client, keys],
+  )
+  return usePreloadIntent(preloader, tasks, options)
 }
 
 /** Bind independent module/query tasks to a link without nested scheduler jobs. */

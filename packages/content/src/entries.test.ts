@@ -8,7 +8,7 @@ import { exportContent } from './migrate.js'
 import { moveOldContent } from './move-old-content.js'
 import type { ContentPasswordAdapter } from './model.js'
 import { registerContentTypes, saveDefinitions } from './register.js'
-import { defineContentType, normalizeContentTypeDefinition, resolveContentType } from './registry.js'
+import { defineContentType, resolveContentType } from './registry.js'
 import { readRows } from './rows.js'
 import { contentSchema } from './schema.js'
 import { defaultContentStatuses, normalizeContentStatusDefinition } from './status.js'
@@ -33,7 +33,7 @@ const later = () => new Date(Date.now() + 86_400_000)
 let count = 0
 const slug = () => `entry-${++count}`
 
-describe.each(await bothDatabases())('entries on %s', (_name, { db, other, stop }) => {
+describe.each(await bothDatabases())('entries on %s', (database, { db, other, stop }) => {
   beforeAll(async () => {
     await pushSchema(db)
     await pushSchema(db) // can run again
@@ -120,7 +120,7 @@ describe.each(await bothDatabases())('entries on %s', (_name, { db, other, stop 
 
   it('publishes at a time', async () => {
     const entry = await draft(), at = later()
-    await expect(schedule(db, editor, entry.id, new Date(0))).rejects.toMatchObject({ code: 'validation' })
+    for (const odd of [new Date(0), new Date('+012026-01-01T00:00:00.000Z')]) await expect(schedule(db, editor, entry.id, odd)).rejects.toMatchObject({ code: 'validation' })
     await expect(publish(db, editor, entry.id, { at })).rejects.toMatchObject({ code: 'validation' })
     expect(await schedule(db, editor, entry.id, at)).toMatchObject({ status: 'scheduled', publishedAt: at })
     const evenLater = new Date(at.getTime() + 1000)
@@ -242,6 +242,36 @@ describe.each(await bothDatabases())('entries on %s', (_name, { db, other, stop 
     await expect(setEntryPassword(db, customer, entry.id, 'x', { passwords })).rejects.toMatchObject(denied)
   })
 
+  it('gives the text of a protected entry back only to those who may read it, and keeps it', async () => {
+    const entry = await draft(editor, { body: '<p>secret words</p>' })
+    await publish(db, editor, entry.id)
+    const colleague: Actor = { userId: 'colleague', capabilities: rights('read', 'editOthers', 'editPublished', 'publish', 'manageTerms', 'deleteOthers') }
+    expect((await publish(db, colleague, entry.id)).body).toBe('<p>secret words</p>')
+    expect(await setEntryPassword(db, colleague, entry.id, 'sesame', { passwords })).toMatchObject({ passwordProtected: true, body: '' })
+    const changes: ContentChange[] = [], onChange = (change: ContentChange) => { changes.push(change); return [] }
+    for (const change of [
+      () => updateEntry(db, colleague, entry.id, { title: 'New' }, { ...options, onChange }),
+      () => publish(db, colleague, entry.id), // nothing to do
+      () => unpublish(db, colleague, entry.id), () => trash(db, colleague, entry.id), () => restore(db, colleague, entry.id),
+    ]) expect(await change()).toMatchObject({ title: 'New', body: '' })
+    expect(changes[0]!.after!.body).toBe('<p>secret words</p>')
+    const before = (await listRevisions(db, editor, entry.id)).items[0]!.id
+    expect((await restoreRevision(db, colleague, entry.id, before, { ...options, mayAssign: () => true })).body).toBe('')
+    expect((await updateEntry(db, editor, entry.id, { title: 'Newer' }, options)).body).toBe('<p>secret words</p>')
+  })
+
+  it('takes no text that it could not change again', async () => {
+    const long = `<p class="a">${'"'.repeat(400_000)}</p>`, entry = await draft()
+    if (database === 'PostgreSQL') {
+      expect((await updateEntry(db, editor, entry.id, { body: long }, options)).body).toBe(long)
+      return
+    }
+    await expect(updateEntry(db, editor, entry.id, { body: long }, options)).rejects.toMatchObject({ code: 'validation', field: 'body' })
+    await expect(draft(editor, { body: long })).rejects.toMatchObject({ code: 'validation', field: 'body' })
+    await updateEntry(db, editor, entry.id, { body: 'a'.repeat(900_000) }, options)
+    expect((await trash(db, editor, entry.id)).status).toBe('trashed')
+  })
+
   it('keeps what was there before', async () => {
     const entry = await draft()
     await updateEntry(db, editor, entry.id, { title: 'Two' }, options)
@@ -280,6 +310,10 @@ describe.each(await bothDatabases())('entries on %s', (_name, { db, other, stop 
     await expect(remove(db, editor, entry.id)).rejects.toMatchObject(denied)
     await expect(listRevisions(db, editor, entry.id)).rejects.toMatchObject(denied)
     expect((await exportContent(db, system)).entries.map(({ id }) => id)).not.toContain(entry.id)
+    const [folder, below] = [await draft(editor, { type: 'page' }), await draft(editor, { type: 'page' })]
+    await db.execute(sql`UPDATE content_entries SET host_session_id = ${session} WHERE id = ${folder.id}`)
+    await expect(draft(editor, { type: 'page', parentId: folder.id })).rejects.toMatchObject({ field: 'parentId' })
+    await expect(updateEntry(db, editor, below.id, { parentId: folder.id }, options)).rejects.toMatchObject({ field: 'parentId' })
     // Its statuses do not stand in the way of new entries.
     await saveDefinitions(db, [{ kind: 'status', origin: 'code', definition: normalizeContentStatusDefinition({ ...review, key: 'imported' }) }])
     await db.execute(sql`UPDATE content_status_definitions SET host_session_id = ${session} WHERE key = 'imported'`)
@@ -302,25 +336,64 @@ describe.each(await bothDatabases())('entries on %s', (_name, { db, other, stop 
     expect((await getEntry(db, editor, { id: child.id }))?.title).toBe('Child')
   })
 
-  it('makes entries of an earlier version readable', async () => {
-    const insert = (type: string, status: string, name: string) => db.execute(sql`INSERT INTO content_entries (id, slug, type, title, body, status, author, last_edited_by, published_at)
-      VALUES (${crypto.randomUUID()}, ${name}, ${type}, ${name}, 'old', ${status}, 'writer', 'writer', '2025-01-01T00:00:00.000Z')`)
-    await insert('news', 'published', 'old-news')
-    await insert('news', 'waiting', 'old-waiting')
-    await insert('Big News', 'published', 'old-big')
-    await expect(listEntries(db, null, { types: ['news'] })).rejects.toMatchObject({ field: 'types' })
-    const types = [{ ...article, name: 'Post' }, { key: 'report', name: 'Report', public: true, rewrite: { slug: 'news' } }]
-    const moved = await moveOldContent(db, { types })
-    expect(moved).toEqual({ types: ['news'], statuses: ['waiting'], skipped: ['Big News'] })
-    expect((await listEntries(db, null, { types: ['news'] })).items.map((entry) => entry.slug)).toEqual(['old-news'])
-    const newsEditor: Actor = { userId: 'e', capabilities: Object.values((await resolveContentType(db, 'news')).capabilities) }
-    const waiting = (await getEntry(db, newsEditor, { type: 'news', slug: 'old-waiting' }))!
-    expect((await publish(db, newsEditor, waiting.id)).status).toBe('published')
-    expect(await moveOldContent(db, { types })).toEqual({ types: [], statuses: [], skipped: ['Big News'] })
+  describe('entries of an earlier version', () => {
+    const insert = async (type: string, status: string, name: string) => {
+      const id = crypto.randomUUID()
+      await db.execute(sql`INSERT INTO content_entries (id, slug, type, title, body, status, author, last_edited_by, published_at)
+        VALUES (${id}, ${name}, ${type}, ${name}, 'old', ${status}, 'writer', 'writer', '2025-01-01T00:00:00.000Z')`)
+      return id
+    }
+    const news = { key: 'news', name: 'News', public: true, rewrite: false } as const, memo = { key: 'memo', name: 'Memo', public: false }
+    const known = async () => ({
+      types: await readRows<{ key: string }>(db, sql`SELECT key, version FROM content_type_definitions ORDER BY key`),
+      statuses: await readRows<{ key: string }>(db, sql`SELECT key, version FROM content_status_definitions ORDER BY key`),
+    })
 
-    const { origin: _origin, ...invented } = defineContentType({ key: 'article', name: 'Invented', public: true })
-    await saveDefinitions(db, [{ kind: 'type', origin: 'db', definition: normalizeContentTypeDefinition(invented) }])
-    expect(await resolveContentType(db, 'article')).toMatchObject({ origin: 'code', labels: { singularName: 'Post' } })
+    it('stay as they are until you said for each type whether it is public', async () => {
+      const tagged = await insert('news', 'published', 'old-news')
+      await insert('news', 'waiting', 'old-waiting')
+      await insert('memo', 'published', 'old-memo')
+      await insert("Editor's pick", 'published', 'old-pick')
+      const term = crypto.randomUUID()
+      await db.execute(sql`INSERT INTO content_terms (id, taxonomy, slug, name) VALUES (${term}, 'region', 'north', 'North')`)
+      await db.execute(sql`INSERT INTO content_entry_terms (entry_id, term_id) VALUES (${tagged}, ${term})`)
+      await expect(listEntries(db, null, { types: ['news'] })).rejects.toMatchObject({ field: 'types' })
+
+      const before = await known(), report = { key: 'report', name: 'Report', public: true }
+      const error: unknown = await moveOldContent(db, { types: [report, { ...memo, public: undefined as never }] }).catch((thrown: unknown) => thrown)
+      expect(error).toMatchObject({ code: 'integrity', publicError: null })
+      const { message } = error as Error
+      expect(message).toContain("{ key: 'memo', name: 'Memo', public: … }")
+      expect(message).toContain("{ key: 'news', name: 'News', public: …, taxonomies: ['region'] }")
+      expect(message).toContain("WHERE type = 'Editor''s pick'")
+      expect(message).not.toMatch(/article|page/)
+      await expect(moveOldContent(db, { types: [news, report] })).rejects.toThrow("'memo'")
+      expect(await known()).toEqual(before)
+    })
+
+    it('can be read after that, by those who may', async () => {
+      await db.execute(sql`UPDATE content_entries SET type = 'news' WHERE type = 'Editor''s pick'`)
+      await insert('news', 'On hold', 'old-hold')
+      expect(await moveOldContent(db, { types: [news, memo] })).toEqual({ statuses: ['waiting'], skipped: ['On hold'] })
+      const seen = async (actor: Actor | null, type: string) => (await listEntries(db, actor, { types: [type], orderBy: 'title', direction: 'asc' })).items.map((entry) => entry.slug)
+      expect(await seen(null, 'news')).toEqual(['old-news', 'old-pick'])
+      expect(await seen(null, 'memo')).toEqual([])
+      expect(await seen({ userId: 'reader', capabilities: ['memo.read'] }, 'memo')).toEqual(['old-memo'])
+      const newsEditor: Actor = { userId: 'e', capabilities: Object.values((await resolveContentType(db, 'news')).capabilities) }
+      expect(await seen(newsEditor, 'news')).toEqual(['old-news', 'old-pick', 'old-waiting'])
+      const again = await known()
+      expect(await moveOldContent(db, { types: [news, memo] })).toEqual({ statuses: [], skipped: ['On hold'] })
+      expect(await moveOldContent(db)).toEqual({ statuses: [], skipped: ['On hold'] })
+      expect(await known()).toEqual(again)
+
+      // The code can still say what the status means.
+      const waiting = { ...defaultContentStatuses().find(({ key }) => key === 'published')!, key: 'waiting', label: 'Waiting' }
+      await registerContentTypes(db, [news], { statuses: [...defaultContentStatuses(), review, waiting] })
+      expect(await seen(null, 'news')).toEqual(['old-news', 'old-pick', 'old-waiting'])
+      await expect(registerContentTypes(db, [news], { statuses: [...defaultContentStatuses(), { ...waiting, published: false, publiclyQueryable: false, transitionInput: 'none' }] })).rejects.toMatchObject({ code: 'strategy-conflict' })
+      await saveDefinitions(db, [{ kind: 'status', origin: 'db', definition: { ...review, key: 'waiting' } }])
+      expect(await seen(null, 'news')).toContain('old-waiting')
+    })
   })
 
   it('keeps what somebody is writing, next to the entry', async () => {

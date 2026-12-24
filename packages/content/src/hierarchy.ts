@@ -5,6 +5,7 @@ import type { Actor } from '@openprim/util/actor'
 import { canonicalContentMigrationHash } from './canonical-hash.js'
 import { resolveContentType, resolveContentTypes, type ContentDefinitionExecutor, type ResolvedContentType } from './registry.js'
 import { resolveContentStatus, resolveContentStatuses, type ResolvedContentStatus } from './status.js'
+import { finishedImport } from './rows.js'
 import { assertActiveContentTransaction, type ContentTransaction } from './schema.js'
 import { UUID_RE, type ContentVisibility } from './model.js'
 
@@ -40,7 +41,7 @@ async function row(tx: ContentDefinitionExecutor, id: string, lock = false): Pro
   const rows = await tx.execute<HierarchyRow>(sql`SELECT id, type, status, visibility, author,
     parent_id AS "parentId", updated_at AS "updatedAt", deleted_at AS "deletedAt",
     type_definition_revision AS "typeDefinitionRevision", status_definition_revision AS "statusDefinitionRevision"
-    FROM content_entries WHERE id = ${id} ${lock ? sql`FOR SHARE` : sql.empty()}`)
+    FROM content_entries WHERE id = ${id} AND ${finishedImport('content_entries')} ${lock ? sql`FOR SHARE` : sql.empty()}`)
   return rows[0]
 }
 

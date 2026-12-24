@@ -432,6 +432,7 @@ export async function callRefundPort(
  *
  * An unknown outcome from almost a day ago or more is not sent again. Pass the payment provider as `lookup` to settle it by
  * reading it then; without it the result stays `pending`. `resolvePendingRefund` ends one that the provider does not know.
+ * With `lookup`, an amount that the provider can never send is refused before the refund is saved, too.
  *
  * Each line has a limit: what the buyer paid for it, and shipping as far as other lines did not use it. Lines saved without
  * `paidMinor` have a looser one: their own price, and the order's tax and shipping as far as other lines did not use them. Put
@@ -486,6 +487,8 @@ export async function executeRefund(
   }
 
   const thisRefund = sumRefundLines(lines)
+  // Before it is saved, because a refund that the provider can never send would stay open.
+  if (!known) options.lookup?.checkAmount?.(thisRefund, orderRow.currency)
 
   const claimed = await db.transaction((tx) => claimRefundIntentInTx(tx, orderId, thisRefund, {
     covered: coverage(lines),

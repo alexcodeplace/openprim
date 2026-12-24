@@ -3,30 +3,17 @@ import * as RadixToast from '@radix-ui/react-toast'
 import { cva, type VariantProps } from 'class-variance-authority'
 import { cn } from './cva'
 import { useDirection } from './direction'
+import { ToastContext, type ToastContextValue, type ToastOptions } from './toast-context'
 
-export interface ToastOptions {
-  title: string
-  description?: string
-  tone?: 'neutral' | 'success' | 'warning' | 'danger'
-  durationMs?: number
-}
+export type { ToastOptions } from './toast-context'
 
 interface ToastRecord extends ToastOptions {
   id: string
   open: boolean
 }
 
-interface ToastContextValue {
-  /** Returns the ID for `dismiss`. */
-  toast: (options: ToastOptions) => string
-  /** Closes one toast. Without an ID it closes all of them. */
-  dismiss: (id?: string) => void
-}
-
-const ToastContext = React.createContext<ToastContextValue | null>(null)
-
 const toastVariants = cva(
-  'pointer-events-auto flex w-full max-w-sm flex-col gap-1 rounded-md border border-border p-4 shadow-[var(--openprim-shadow-sm)]',
+  'pointer-events-auto relative flex w-full max-w-sm flex-col gap-1 rounded-md border border-border p-4 pe-10 shadow-[var(--openprim-shadow-sm)]',
   {
     variants: {
       tone: {
@@ -66,8 +53,9 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
     }
   }, [])
 
+  const value = React.useMemo(() => ({ toast, dismiss }), [toast, dismiss])
   return (
-    <ToastContext.Provider value={{ toast, dismiss }}>
+    <ToastContext.Provider value={value}>
       <RadixToast.Provider swipeDirection={direction === 'rtl' ? 'left' : 'right'}>
         {children}
         {toasts.map((item) => (

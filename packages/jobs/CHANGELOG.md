@@ -1,5 +1,49 @@
 # @openprim/jobs
 
+## 0.5.0
+
+### Minor Changes
+
+- 90e39ce: Every job runs, and jobs that are skipped or that nobody can run can be seen.
+  
+  - **If you pass a text as the `key` of `idempotency` to `consume`, `dispatchOutboxRow` or `JobRunnerDO`, change it to a function of the job**, such as `(job) => 'mail:' + (job.payload as Mail).orderId`. TypeScript asks for it. The text was one key for all jobs, so only the first one ran and the others were taken as done. If you made a different text for each call, return the same text from the function, and the keys in your store stay valid.
+  - Plain JavaScript can still pass a text and gets a warning in the log. `consume` and `dispatchOutboxRow` add the ID of the message or the row to it: each one runs, and one that comes again is skipped, but the same job with another ID is not. `JobRunnerDO` has no ID to add and runs every job.
+  - The function gets the payload as the schema returns it. With `consume` and `dispatchOutboxRow` it gets the ID as its second argument. `dispatch` runs one job per call and takes a text or a function.
+  - The log names each job that is skipped or fails, by its type and the ID of the message or the row. With `dispatch`, give the ID in the new option `id`. `consume` also logs a handler that throws, and `enqueueOutbox` a row that did not reach the queue. Payloads, keys and error messages stay out of these lines, because they can hold personal data. What the schema said about a payload is in `error.cause` of `onTerminalFailure`, and no longer in the log.
+  - `onTerminalFailure` also gets the jobs with an unknown type or a payload that the schema refuses. `error.code` is `JOB_TYPE_UNKNOWN` or `JOB_PAYLOAD_INVALID`. If you have such a function, make sure that it can bear a payload that nobody has checked. These jobs are still acknowledged.
+  - `strict: true` also throws for a payload that the schema refuses. It did so only for an unknown type. The job is logged before. The README says how to end the attempts in a queue, in the outbox and in `JobRunnerDO`.
+  - `enqueueOutbox` returns a promise that never rejects. On Workers, pass it to `waitUntil`, because the sending can be cut off when the request ends.
+  - A schema that answers `{ value, issues: undefined }` accepts the payload.
+- b30196f: Every package that keeps tables in Postgres can create them now, as the shop packages do:
+  
+  ```ts
+  import { pushSchema } from '@openprim/audit'
+  
+  await pushSchema(db) // creates what is missing, and can run again
+  ```
+  
+  | Import | Tables |
+  | --- | --- |
+  | `@openprim/affiliate` | links, referrals, entries, enrollments, payouts, transfers, fraud events |
+  | `@openprim/audit` | `audit_log` |
+  | `@openprim/auth/engine-custom` | `auth_users`, `user_sessions`, `service_tokens` |
+  | `@openprim/auth/api-keys` | `api_keys` |
+  | `@openprim/auth/oauth-provider` | `oauth_clients`, `oauth_codes`, `oauth_tokens` |
+  | `@openprim/auth/engine-better-auth` | `platform_accounts`, `session`, `account`, `verification`, `jwks` |
+  | `@openprim/auth/oidc-provider-better-auth` | the ones of the engine, and the seven for `oauth_…` |
+  | `@openprim/entitlements` | `entitlements`, `entitlement_tier_grants` |
+  | `@openprim/helpdesk` | `support_messages`, `support_state_transitions`, `support_attachments`, `sla_policies` |
+  | `@openprim/jobs/db-poll`, `@openprim/jobs/outbox` | `jobs`, `outbox` |
+  | `@openprim/ledger`, `@openprim/ledger/vesting` | `ledger_entries`, `wallet_balances`, `ledger_entry_vesting`, `wallet_vesting` |
+  | `@openprim/menus` | `menus`, `menu_items` |
+  | `@openprim/notifications/inbox` | `notifications` |
+  | `@openprim/record-store/querier` | `record_store` |
+  | `@openprim/tenancy/rbac-triad` | `tenancy_roles`, `tenancy_permissions`, `tenancy_role_permissions` |
+  
+  Several servers can call it at the same moment. It stops with an error before it changes anything in an `auth_users` or `oauth_codes` table that isn't ours.
+  
+  With Drizzle Kit you don't need it. The functions that return SQL text stay.
+
 ## 0.4.0
 
 ### Minor Changes

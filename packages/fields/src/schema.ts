@@ -492,9 +492,10 @@ export const fieldValueNodes = pgTable(
     ),
     index("field_value_nodes_entity_idx").on(t.entityType, t.entityId, t.groupKey),
     index("field_value_nodes_definition_idx").on(t.groupKey, t.definitionRevision),
-    index("field_value_nodes_text_idx").on(t.entityType, t.fieldKey, t.valueText),
+    // PostgreSQL refuses a long value in an index, so these take the start of it.
+    index("field_value_nodes_text_start_idx").on(t.entityType, t.fieldKey, sql`left(${t.valueText}, 200)`),
     index("field_value_nodes_number_idx").on(t.entityType, t.fieldKey, t.valueNumber),
-    index("field_value_nodes_ref_idx").on(t.entityType, t.fieldKey, t.valueRef),
+    index("field_value_nodes_ref_start_idx").on(t.entityType, t.fieldKey, sql`left(${t.valueRef}, 200)`),
     check("field_value_nodes_ordinal_nonnegative", sql`${t.ordinal} >= 0`),
     check("field_value_nodes_revision_positive", sql`${t.definitionRevision} > 0`),
     check("field_value_nodes_row_shape", sql`

@@ -1,3 +1,31 @@
+import { sql } from 'drizzle-orm'
+import { FieldsLifecycleError } from '../definition-lifecycle.js'
+import type { Reader } from '../one-write.js'
+import { FIELDS_RECURSIVE_EAV_MIGRATION_ID } from './recursive-eav.js'
+
+/** Whether this database has the older tables and nobody has finished moving them. */
+export async function hasOldTables(db: Reader, d1: boolean): Promise<boolean> {
+  const exists = (name: string) => d1
+    ? sql`EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ${name})`
+    : sql`to_regclass(${name}) IS NOT NULL`
+  const result = await db.execute(sql`SELECT 1 AS found WHERE ${exists('field_values')} AND ${exists('field_groups')} AND NOT EXISTS
+    (SELECT 1 FROM fields_migration_checkpoints WHERE migration_id = ${FIELDS_RECURSIVE_EAV_MIGRATION_ID} AND phase = 'complete')`)
+  return rowCount(result) > 0
+}
+
+const moved = new WeakSet<object>()
+
+/** Without this, the values of an app that has not called `moveOldFields` yet would look empty, and a change would lose the others. */
+export async function assertOldFieldsMoved(db: Reader, client: object, d1: boolean): Promise<void> {
+  if (moved.has(client)) return
+  if (await hasOldTables(db, d1) && rowCount(await db.execute(sql`SELECT 1 AS found FROM field_values LIMIT 1`)) > 0) {
+    throw new FieldsLifecycleError('capability-unavailable', 'the values of an older version are not moved yet. Call moveOldFields(db, { groups }) from @openprim/fields until it is done')
+  }
+  moved.add(client)
+}
+
+const rowCount = (result: unknown): number => (Array.isArray(result) ? result : (result as { rows: unknown[] }).rows).length
+
 /** The two tables of the older fields. Nothing writes to them any more; `moveOldFields` reads them. */
 export const oldFieldsTablesSql = (): string =>
   `

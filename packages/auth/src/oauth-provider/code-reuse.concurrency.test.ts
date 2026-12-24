@@ -1,4 +1,4 @@
-import { count, eq } from 'drizzle-orm'
+import { count, eq, sql } from 'drizzle-orm'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { startNativeProofDatabase } from '../../../../tools/native-financial-proof-db.mjs'
 import { authorize, exchangeToken, registerClient, revokeTokensForSubject } from './index.js'
@@ -8,7 +8,12 @@ import { oauthClients, oauthCodes, oauthProviderCreationSql, oauthProviderSchema
 type Harness = Awaited<ReturnType<typeof startNativeProofDatabase<typeof oauthProviderSchema>>>
 let pg: Harness
 beforeAll(async () => {
-  pg = await startNativeProofDatabase(oauthProviderSchema, async () => {})
+  // The calls ask for the level that they need, also in a database that is set to another one.
+  pg = await startNativeProofDatabase(oauthProviderSchema, async (db) => {
+    // The first line is for new connections, the second for the one that is open.
+    await db.execute(sql`alter database postgres set default_transaction_isolation = 'repeatable read'`)
+    await db.execute(sql`set default_transaction_isolation = 'repeatable read'`)
+  })
   await pg.pool.query(oauthProviderCreationSql())
 }, 120_000)
 afterAll(async () => { await pg?.stop() }, 30_000)

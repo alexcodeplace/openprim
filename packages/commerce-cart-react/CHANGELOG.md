@@ -1,5 +1,13 @@
 # @openprim/commerce-cart-react
 
+## 0.1.4
+
+### Patch Changes
+
+- Updated dependencies [79e8fef]
+- Updated dependencies [37b7830]
+  - @openprim/commerce-cart@0.2.0
+
 ## 0.1.3
 
 ### Patch Changes

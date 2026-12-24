@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url'
 import { eq } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
 import { getProductById, product } from '@openprim/commerce-catalog'
-import { assertOrderIntegrity } from '@openprim/commerce-orders'
+import { assertOrderIntegrity, type OrderActor } from '@openprim/commerce-orders'
 import {
   VendorAuthorizationError,
   VendorNotFoundError,
@@ -121,7 +121,7 @@ describe('Gate 4 — secaudit-marketplace-* conformance', () => {
     await seedApprovedVendor(db, USER_B, 'Shop B')
 
     await expect(
-      assertVendorOwnership(db, { userId: USER_B, capabilities: [], vendorId: vendorA.id }, vendorA.id),
+      assertVendorOwnership(db, { userId: USER_B, capabilities: [], vendorId: vendorA.id } as OrderActor, vendorA.id),
     ).rejects.toSatisfy((e) => isVendorNotFoundError(e))
 
     const productA = await db.transaction((tx) =>
@@ -132,7 +132,7 @@ describe('Gate 4 — secaudit-marketplace-* conformance', () => {
       db.transaction((tx) =>
         updateVendorProduct(
           tx,
-          { userId: USER_B, capabilities: [], vendorId: vendorA.id },
+          { userId: USER_B, capabilities: [], vendorId: vendorA.id } as OrderActor,
           productA.id,
           { title: 'Forged vendorId' },
         ),
@@ -286,7 +286,7 @@ describe('Gate 4 — secaudit-marketplace-* conformance', () => {
     const orderA = await seedVendorOrder(db, BUYER, vendorA.id)
     await seedVendorOrder(db, BUYER, vendorB.id)
 
-    const page = await getVendorOrders(db, { userId: USER_A, capabilities: [], vendorId: vendorB.id })
+    const page = await getVendorOrders(db, { userId: USER_A, capabilities: [], vendorId: vendorB.id } as OrderActor)
 
     expect(page.items).toHaveLength(1)
     expect(page.items[0]?.id).toBe(orderA.id)

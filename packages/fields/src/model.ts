@@ -2,6 +2,13 @@ export type EntityType = string
 export type EntityId = string
 export interface EntityRef { entityType: EntityType; entityId: EntityId }
 
+/** Any record of yours: a product, a page, a customer. */
+export interface RecordRef {
+  readonly type: string
+  readonly id: string
+}
+export const toEntity = ({ type, id }: RecordRef): EntityRef => ({ entityType: type, entityId: id })
+
 /*
  * Field groups in their short form, for the usual fields. `defineFieldGroup` makes full definitions of them. The older tables hold
  * this form too.

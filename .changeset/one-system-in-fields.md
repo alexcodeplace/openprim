@@ -8,6 +8,8 @@ Fields have one system now. Every field type works on every record, on Postgres 
 - `registerFieldGroups(db, groups)` tells the database about the groups in your code, once when the app starts. After that you only name a group by its key.
 - `setValues` keeps the fields that you leave out. It can check that nobody else saved in the meantime, does a repeated change once, and saves your own queries together with the values (`onChange`).
 - `pushSchema(db)` creates the tables, and `moveOldFields(db, { groups })` copies what earlier versions stored.
+- `setValues` changes a field with `readOnly` only when `actor` has the right `fields.editReadOnly`, or is `system`.
+- On Postgres, a long text or a file with a lot of `meta` fits. `pushSchema` replaces two indexes for it, and so does the migration of Drizzle Kit.
 - Rich text and files inside a repeater or a group get the same checks as those at the top.
 
 | Before | After |
@@ -28,14 +30,20 @@ Fields have one system now. Every field type works on every record, on Postgres 
 | `defineFinalFieldGroup`, `resolveFinalFieldGroups` | `defineFieldGroup`, which also takes the short form, and `resolveFieldGroups` |
 | types `CodeFinalFieldGroup`, `ResolvedFinalFieldGroup` | `CodeFieldGroup`, `ResolvedFieldGroup` |
 | types `LegacyFieldGroup`, `LegacyFieldDefinition`, `LegacyFieldType` | `SimpleFieldGroup`, `SimpleFieldDefinition`, `SimpleFieldDefinition['type']` |
+| types `TextField`, `TextAreaField`, `NumberField`, `BooleanField`, `SelectField`, `DateField`, `ColorField`, `UrlField`, `EmailField`, `MediaField`, `RelationshipField`, `BaseField` | `Extract<SimpleFieldDefinition, { type: 'text' }>` and so on |
+| types `LocationRule`, `FieldOrigin` | `SimpleFieldGroup['location']`, `'code' \| 'db'` |
+| types `MediaRef`, `RelRef`, `ScalarValue` | `MediaFieldRef`, `EntityFieldRef`, `unknown` |
+| type `RelRefResolver` | `SetValuesOptions['mayLink']` |
 | type `FieldValueMap` (values of one record), `FieldValue`, `ResolvedFieldGroup` of the older kind | `RuntimeFieldValueMap` for one group, `GroupedValues` for a record |
 | `Actor` is `{ id, canEditFields, canManageGroups }` | `{ userId, capabilities }` with `fields.edit` |
 | `previewFieldsCodeReconciliation`, `applyFieldsCodeReconciliation` | `registerFieldGroups` for groups. Blocks and options pages: `createFieldBlock`, `createOptionsPage` |
 | `FieldGroupConflictError`, `FieldStoreError` and their `is…` functions | gone. A save that came too late throws `FieldValuesChangedError` (409) |
 | a file field gives `{ key, url, mime, meta }` | `{ id, kind: 'file', mimeType }`, where `id` is the key. Ask your storage for the address |
-| a relation gives `{ entityType, entityId }`, a date gives a `Date` | a list of `{ entityType, id }`, and `'2026-12-24'` |
+| a relation gives `{ entityType, entityId }`, a date gives a `Date` | a list of `{ entityType, id }`, and `'2026-12-24'`, which is the day in UTC |
+| a file field with `accept` | the same, and `setValues(…, { media })`, which tells the type and size of a file |
+| groups for two kinds of records with the same key, for example `specs` for `product` and for `brand` | a key belongs to one group: `product_specs` and `brand_specs`. Give `moveOldFields` the groups with the key that they had, and it changes the key. Everywhere else, use the new keys |
 
-No longer exported, because no app used them: `FIELD_TYPES`, `FIELD_KEY_RE`, `isMultipleCapable`, `validateValues`, `typedValues`, `InferValues`, `assertNoCrossGroupFieldKeyConflict`, `assertNoCodeKeyShadow`, `assertCanEditFields`, `assertCanManageGroups`, `FieldDefinitionVersionError`, `FieldsStoreContractError`, `isFieldsStoreContractError`, `legacyFieldToFinalDefinition`, `legacyFieldGroupToFinalDefinition`, `materializeLegacyFieldDefinitionVersion`, `referencedFieldDefinitionVersions`, `FieldDefinitionIntegrityError`, `isSanitizedFieldHtml`, `sanitizeFieldHtml`, `assertSerializableFieldPresentation`, `FIELD_DEFINITION_LIMITS`, `FIELD_VALUE_LIMITS`, `serializeFieldValue`, `deserializeFieldValue`, `isCanonicalFieldValuePath`, `repeaterRows`, `flexibleRows`, `resolveConditionalPath`, `evaluateConditionalRule`, `validateConditionalDependencies`, `queryFieldEntities`, `validateFieldsEntityQuery`, `resolveQueryFieldPath`, `validateBlockPublication`, `createFieldsAutosave`, `pruneFieldsAutosaves`, `FieldsImportError` (use `isFieldsImportError`), `predictPublishedFieldsImportCorpus`, `fieldsExportManifestHash`, `FieldsHeadlessError`, `isFieldsHeadlessError`, and the types `FieldsDefinitionEffects`, `FieldsCodeReconciliationPlan`, `FieldsAutosaveRetentionPolicy`, `FieldPredicate`, `FieldsEntityQuery`, `FieldsAuthorizedQueryScope`, `FieldsEntityQueryAdapter`.
+No longer exported, because no app used them: `FIELD_TYPES`, `FIELD_KEY_RE`, `isMultipleCapable`, `validateValues`, `typedValues`, `InferValues`, `assertNoCrossGroupFieldKeyConflict`, `assertNoCodeKeyShadow`, `assertCanEditFields`, `assertCanManageGroups`, `FieldDefinitionVersionError`, `FieldsStoreContractError`, `isFieldsStoreContractError`, `legacyFieldToFinalDefinition`, `legacyFieldGroupToFinalDefinition`, `materializeLegacyFieldDefinitionVersion`, `referencedFieldDefinitionVersions`, `FieldDefinitionIntegrityError`, `isSanitizedFieldHtml`, `sanitizeFieldHtml`, `assertSerializableFieldPresentation`, `FIELD_DEFINITION_LIMITS`, `FIELD_VALUE_LIMITS`, `serializeFieldValue`, `deserializeFieldValue`, `isCanonicalFieldValuePath`, `repeaterRows`, `flexibleRows`, `resolveConditionalPath`, `evaluateConditionalRule`, `validateConditionalDependencies`, `queryFieldEntities`, `validateFieldsEntityQuery`, `resolveQueryFieldPath`, `validateBlockPublication`, `createFieldsAutosave`, `pruneFieldsAutosaves`, `FieldsImportError` (use `isFieldsImportError`), `predictPublishedFieldsImportCorpus`, `fieldsExportManifestHash`, `FieldsHeadlessError`, `isFieldsHeadlessError`, `FieldInputProps` and `FieldInputRegistry` of `@openprim/fields-react`, and the types `ScalarChoice` from `@openprim/fields/schema`, `FieldsMigrationCorpusCheckpoint`, `MigratedFieldValueNode`, `FieldsRecursiveEavMigrationPlan`, `FieldsAdapterKind`, `FieldsFlatCorpusReader`, `FieldsStoreErrorCode`, `FieldsAutosaveMutation`, `FieldsDefinitionEffects`, `FieldsCodeReconciliationPlan`, `FieldsAutosaveRetentionPolicy`, `FieldPredicate`, `FieldsEntityQuery`, `FieldsAuthorizedQueryScope`, `FieldsEntityQueryAdapter`.
 
 In `@openprim/fields-react`:
 
@@ -45,4 +53,8 @@ In `@openprim/fields-react`:
 | `<FieldGroupEditor />`, `useFieldGroupBuilder` | `<FieldGroupDefinitionBuilder value onChange />` |
 | `FieldsProvider`, `useFieldsClient`, `FieldsClient`, `useEntityFields`, `useFieldValues`, `referenceInputs` | gone: load and save the values yourself, and pass them as `value` |
 
-**What you have to do:** run `pushSchema` (or generate a migration with Drizzle Kit), then `moveOldFields` once with the groups from your code. The tables `field_values` and `field_groups` stay as they are, so nothing is lost if you have to go back.
+**What you have to do:** stop the older version of your app, run `pushSchema` (or generate a migration with Drizzle Kit), then `moveOldFields` with the groups from your code, until `done` is true. Until then, every call that reads or saves values throws and says so.
+
+`moveOldFields` throws, before it copies anything, when a value belongs to a group or field that it can't find. Add the group, or name what you don't need any more: `moveOldFields(db, { groups, leave: ['old_group.title'] })`.
+
+The tables `field_values` and `field_groups` stay as they are, so nothing is lost if you have to go back. What the older version saves after that is not copied again.

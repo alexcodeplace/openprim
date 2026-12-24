@@ -1,5 +1,129 @@
 # @openprim/billing
 
+## 0.5.0
+
+### Minor Changes
+
+- e79eab1: The two stores that `settleCharge` and `ingestWebhook` need are in the package now, for Postgres with Drizzle. You don't have to write them from the SQL in our comments:
+  
+  ```ts
+  import { dbIntents, dbWebhookEvents, pushSchema, reconcileOpenCharges } from '@openprim/billing/store-db'
+  ```
+  
+  `dbIntents(db)` saves each charge before the provider hears of it, so a crash neither loses a payment nor takes it twice. `dbWebhookEvents(db)` keeps a webhook event from running twice. `pushSchema(db)` creates their tables, `charge_intents` and `webhook_events`. `reconcileOpenCharges` is for your timer: it asks the provider about charges that stayed open, books the ones that were paid and closes the ones that failed. It saves the amount that was paid and the provider's ID for the payment.
+  
+  - Stores of your own work as before. If your tables have the names and columns from our comments, you can switch and keep the data. `pushSchema` adds the columns `provider_ref` and `checked_at` to `charge_intents` if they are missing. It throws and changes nothing in a table that has the same name and doesn't fit.
+  - A status of your own in `charge_intents` counts as open, so it never leads to a second charge. Only `settled` means paid, and only `settled` and `failed` are closed.
+  - With more than one webhook address, give each store a name: `dbWebhookEvents(db, { name: 'shop' })`. Without one, the events you saved so far stay known.
+  - `dbIntents` tells `settleCharge` what was paid under a charge key, so a request for another amount or currency throws `ChargeConflictError`.
+- 02d5be3: Money that pays for nothing reaches your app, through the new `onProblem`. It gets the payment's ID, amount and currency, so a person can look at it and send it back.
+  
+  - **Pass `onProblem` to `ingestWebhook` of `@openprim/billing` and to your checkout.** One function fits both. Without it, such a payment is written to `console.error`.
+  - `second_payment`: a buyer paid twice for one charge key with Stripe. The second payment has an entry of its own in the ledger, so the ledger is right before and after you send it back. `dispatch` doesn't get it when `onProblem` is set. This needs the new `@openprim/ledger`, and finds payments whose first one was booked with this version.
+  - `late_payment`: money came for an order that had failed or was cancelled, and there is no `onLatePayment`. The webhook of `makeSettlementDispatch` answers 200 for both kinds now, once your app has them. It was a 500 until the provider gave up. When `onProblem` throws, the event comes again.
+  - Only two payment intents of Stripe are two payments for certain. With other IDs it can be one payment under two names, such as `pi_1` and `ch_1`. Such a payment is not booked again, and `console.error` tells you to look at both.
+  
+  **`@openprim/billing/subscriptions`: return `paymentId` from `parseWebhook`, the provider's ID for the payment, the same one in every event about it, and `paidAt`.** Each payment is booked by itself then, also when there are several in a month. Payments that are booked under the month are recognised. The event you get back has the payment as `chargeKey` and `providerRef`; find the subscription by `subscriptionId`. Without `paymentId`, one payment per month is booked as before, and another event for that month is written to `console.error`. If you had plans that charge more than once a month, compare your ledger with the provider's list of payments.
+  
+  In `@openprim/ledger`, `appendEntry` takes `returnExisting`, and says in `existing` what is saved under a key that is taken.
+- 64b5a99: Webhooks check more, and every payment and refund counts once. **Update `billing` and `ledger` together, and stop the old version before the new one takes webhooks.** With an older `ledger`, a payment or refund that may be booked already throws `LedgerOutdatedError` and says which version to install. **If you pass a function of your own around `appendEntry`, pass `appendEntry.knowsSameAs` on, too:** `{ appendEntry: Object.assign(yours, { knowsSameAs: appendEntry.knowsSameAs }) }`. `{ appendEntry }` fits as it is now, without a cast.
+  
+  **PayPal subscriptions**
+  
+  - **Try one payment and one refund in PayPal's sandbox before you go live.** This part follows PayPal's documentation and was tested against a copy of its API, not with a real account yet.
+  - `PAYMENT.SALE.COMPLETED` and `PAYMENT.SALE.REFUNDED` are looked up in PayPal's API, and the event has what PayPal says there. When that isn't possible nothing is booked, and PayPal sends the message again. The provider that takes your webhooks needs the real `clientId` and `clientSecret`, and `apiBaseUrl` for the sandbox.
+  - `chargeKey` of such a payment is PayPal's ID for it, the same as `providerRef`. It was the subscription and the month. **If `dispatch` looks something up by `chargeKey`, use `event.subscriptionId` for the subscription, and `event.providerRef` for the payments you have already.** `settlementPreflight` still gets the subscription and the month as `chargeKey`, so a lookup there works as before. `event.subscriptionId` is the better way there, too. Each payment has an entry of its own in the ledger, also when there are several in a month. Entries of earlier versions are recognised and not booked again.
+  - **If your plans charge more than once a month, compare your ledger with PayPal's list of payments.** This books the missing ones, and leaves out what is there, also under the month:
+  
+    ```ts
+    for (const { id, state, at, gross } of await paypal.listSubscriptionTransactions({ subscriptionId, startAt, endAt })) {
+      if (state !== 'COMPLETED') continue // Look at refunded ones yourself.
+      const amount = Number(gross.amountMinor)
+      await confirmSettlement(id, { amount, currency: gross.currency, providerRef: id, subscriptionId, period: at.slice(0, 7), paidAt: at }, { ledger, db })
+    }
+    ```
+  - A refund event names the payment in `providerChargeId`, and the subscription.
+  - `PAYMENT.CAPTURE.REFUNDED` is looked up, too. It still has the kind `other`, and `raw.resource` is the refund as PayPal's API has it.
+  - `refundSale` returns `refundKey`, the one that the webhook has for the same refund. **If you book the answer, book it under that key** and pass `providerRef`, `providerChargeId` and `requestKey`, the key you sent. The README has an example. Then it counts once, also when you book the event, and with an entry that an earlier version made under the month or under the key you sent.
+  - **Do you keep booking the answer of `refundSale` under a key of your own?** `refundSale` sends the key to PayPal as the invoice number when it has only letters, digits and hyphens. The event has it as `requestKey`, so pass the whole event to `confirmRefund` and the refund counts once. PayPal's message doesn't know your key in these two cases. Skip its event in `dispatch` when you have booked the refund:
+  
+    - in the first four days after the update, for refunds you sent before it
+    - for as long as your keys have other characters, such as `:`
+  
+    You have booked it when a refund of yours has `event.providerRef` as PayPal's ID. If you didn't save that ID, compare the payment (`event.providerChargeId`), the amount and the day.
+  - **Did you book both the answer of `refundSale` and PayPal's message until now?** Then a refund can be in your ledger twice, under your key and under the subscription and the month. This lists the pairs. Compare them with PayPal before you correct anything, because two refunds of the same amount look alike:
+  
+    ```sql
+    SELECT theirs.idempotency_key, yours.idempotency_key, theirs.delta, theirs.currency, theirs.created_at
+    FROM ledger_entries theirs
+    JOIN ledger_entries yours ON yours.delta = theirs.delta AND yours.currency IS NOT DISTINCT FROM theirs.currency
+      AND yours.created_at BETWEEN theirs.created_at - INTERVAL '4 days' AND theirs.created_at + INTERVAL '4 days'
+    WHERE theirs.delta < 0 AND theirs.idempotency_key LIKE 'refund:I-%' AND yours.idempotency_key NOT LIKE 'refund:I-%';
+    ```
+  - When PayPal describes a payment without its subscription, the list of the subscription's payments says whether it belongs there.
+  - `reviseSubscription` returns the approval page of a plan change. When PayPal accepted the change but its link is an unknown one, the result has `approvalProblem`. Treat such a change as waiting.
+  
+  **All providers**
+  
+  - `dispatch` runs once for a payment or refund, also when the provider reports it in several events. **Your `DedupStore` gets two IDs for such an event now:** the event's own, and one for the payment or refund, which starts like `stripe:refund:` and has at most 64 characters. PayPal's events have a third one, for the delivery. The ID column has to be text, for 64 characters or more. If you test which IDs your store has, add these.
+  - The payments and refunds you handled before the update have no such ID. When the provider sends another event about one of them, `dispatch` runs once more for it. The ledger still has it once.
+  - A webhook message can have up to one mebibyte. PayPal's can be up to four days old.
+  - Requests to PayPal and Morning don't follow redirects. One is an error like any other answer that isn't a success. Every request to PayPal has 15 seconds.
+  - PayPal's certificates are read from its API hosts only.
+  - Morning: `eventId` of a payment is `payment:` and Morning's ID for it. Any other event has `delivery:` and the ID of the delivery.
+  - Stripe: events of connected accounts, and test events for a live key, have the kind `other`. If you take payments directly on connected accounts, handle them in `dispatch` with `event.raw`.
+  - Stripe: a refund that fails after it succeeded has the new kind `refund_failed`. Until now it was `other`, and `raw` is still there. A `switch` over all kinds needs a case for it. `confirmRefundFailed` books the money back. Subscribe your webhook to `refund.failed`.
+  - `claimIntent` of your `IntentStore` can return `{ status: 'settled', amount, currency, providerRef }` instead of `'settled'`. **Change it, so that `settleCharge` can compare a repeated charge with what was paid.** It throws `ChargeConflictError` when they differ. A row with the status `pending` counts as `'pending'`.
+  - PayPal: `refund` compares the payment with `chargeKey`, and IDs are checked before a request. Both are an `InvalidRequestError`.
+- 1074e18: An order ends when its bank debit bounces or its voucher runs out, days after the buyer was done.
+  
+  **billing**
+  
+  - A payment that fails at Stripe is an event of the kind `payment_failed`. It says which charge it is, and why it failed. `onItsWay` is true when the buyer was done and the money should have come later. After a refused card it's false, and the buyer can try again.
+  - **Does your `dispatch` look for `payment_intent.payment_failed` in events of the kind `other`?** Look for `event.kind === 'payment_failed'` now. `event.raw` is still Stripe's event. A `switch` over all kinds needs a case for it.
+  
+  **commerce-checkout**
+  
+  - `makeSettlementDispatch` marks the order `failed` when its payment was on its way. Subscribe your Stripe webhook to `payment_intent.payment_failed` for this.
+  - **Do you reserve stock or a voucher for an order?** Give it back in the new `onFail`. It runs once per order, in the transaction that marks it failed.
+  - Call `failCheckout` in your timer too, for orders that nobody paid. The README shows where.
+  - With a `dispatch` of your own, call `failCheckout`. For an order from `preparePurchase`, call `recordPurchaseOutcome` with a cancelled outcome. The README shows both.
+- 8fb9ccd: Reserve money now and take it later, with Stripe or PayPal. `stripeHolds` from `@openprim/billing/holds/stripe` and `paypalHolds` from `@openprim/billing/holds/paypal` have the same calls: `startHold`, `checkHold`, `captureHold` for all of it or a part, and `releaseHold`. A PayPal hold that is older than three days is renewed when you take the money.
+- e06f56a: The PayPal adapter tells you more about refunds, and accepts the charge keys that `@openprim/commerce-checkout` makes.
+  
+  - `captureOrder` and `readCapture` return the `refunds` that PayPal lists for the order, also those made at PayPal's own site. `paypalRefundReference` tells you which of them are yours, `paypalEventRefund` reads the refund from its webhook event, and `paypalCaptureId` which payment it came from.
+  - When PayPal refuses a refund and sent nothing, `refund` throws `RefundFailedError` with PayPal's reason. It was a `PaypalApiError` with status 422.
+  - A charge key with more than the 108 characters that PayPal takes gets a clear error before the request.
+- 767e478: Save a payment method and charge it later, with Stripe or PayPal. `stripeSaved` from `@openprim/billing/saved/stripe` and `paypalSaved` from `@openprim/billing/saved/paypal` have the same calls: `startSave` and `checkSave` for the buyer, `startCharge` and `charge` for you, and `removeMethod`. `settleSavedCharge` charges and books a payment in one call, and a repeated call takes the money once.
+  
+  `claimIntent` of your own `IntentStore` can return the row of an open charge, `{ status: 'pending' | 'failed', amount, currency, providerRef }`, instead of `'pending'`. `dbIntents` does. `settleCharge` treats it like `'pending'`, and `settleSavedCharge` knows with it which charges you closed. Your `recordProviderRef` should keep a `providerRef` that is there already.
+- 2866930: Read, cancel and pay back a Stripe payment without a Stripe client of your own.
+  
+  - `stripe(…)` has `readCharge` and `cancelCharge`. Both say how the payment is, with the same kinds as PayPal's `captureOrder`. Close an order only when `cancelCharge` says `cancelled`, because the buyer can be faster.
+  - `refund` takes `{ refundKey, providerChargeId, amount }` when you leave out `resolvePaymentIntentId`. It finds a refund it sent before under the same key, also after Stripe has forgotten it, and takes a seller's share back when the payment gave them one. With `resolvePaymentIntentId` nothing changes.
+  - The options of `stripe` have types now. An option with a wrong name still compiles, but the result has only the calls that every provider has.
+
+### Patch Changes
+
+- 37b7830: One place turns our errors into answers for your visitors:
+  
+  ```ts
+  import { errorResponse } from '@openprim/util/errors'
+  
+  app.onError((error) => errorResponse(error, texts))
+  ```
+  
+  - Every answer has the same shape: `{ error: { code, message, fields: [{ field, code, message }] } }`.
+  - `texts` is your own list from code to text. Visitors never read our messages.
+  - Each error that a visitor may know about has its status now. Everything else is a 500 without details.
+  - `publicError(error)` gives you the code, the status and the fields if you write the answer yourself.
+  
+  Your own checks, such as `isOrderNotFoundError`, work as before.
+- Updated dependencies [2458cf4]
+- Updated dependencies [4a081aa]
+- Updated dependencies [37b7830]
+  - @openprim/util@0.5.0
+
 ## 0.4.0
 
 ### Minor Changes

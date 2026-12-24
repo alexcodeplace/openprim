@@ -75,8 +75,8 @@ export async function listInLocale<Field extends string>(
     for (const field of Object.keys(texts)) {
       if (values[field] === '') continue // nothing to translate
       const row = stored.get(`${field} ${id}`)
-      if (!row?.value || row.status === 'FAILED') original[field] = 'missing'
-      else if (row.status === 'STALE' || await isFromAnotherText(row, texts[field as Field])) original[field] = 'outdated'
+      if (!row?.value) original[field] = 'missing'
+      else if (row.status !== 'OK' || await isFromAnotherText(row, texts[field as Field])) original[field] = 'outdated'
       else values[field] = row.value
     }
     return [id, { values, original, translated: Object.keys(original).length === 0 } as InLocale<Field>] as const
