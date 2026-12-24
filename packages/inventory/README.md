@@ -36,7 +36,7 @@ const { qty } = await getOnHand(db, { tenantId, itemId }) // '7'
 
 **Pass a `holderRef` to `postAdjustment`, an ID of your own for each adjustment.** Without it, `reason` is the ID: a second broken mug with the same reason, item, location and quantity is taken for the first one, so nothing is booked and no error tells you. With a `holderRef`, `reason` is only text and isn't saved, so keep it with your ID. The same `holderRef` with another item, location or quantity throws an `InventoryValidationError`.
 
-**Did you use version 0.1.7 or earlier, and sell goods before they arrived?** Wrong costs that it booked for those sales stay in `getCogs`, and the FIFO stock value for days between several such sales can be off.
+**Did you use version 0.1.8 or earlier, and sell goods before they arrived?** Wrong costs that it booked for those sales stay in `getCogs`, and the FIFO stock value for days between several such sales can be off.
 
 The example runs on PGlite, a Postgres that lives inside your process. In production, use another client from `@openprim/db`.
 
