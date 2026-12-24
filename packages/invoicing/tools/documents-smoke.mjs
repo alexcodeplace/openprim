@@ -5,19 +5,19 @@ import { drizzle } from 'drizzle-orm/node-postgres'
 import { sql } from 'drizzle-orm'
 import { withTransactionIdentity } from '@openprim/db'
 import { issueInvoice } from '@openprim/invoicing'
-import { connectInvoiceIssuer, setInvoiceIssuerActive, pushInvoiceIssuersSchema } from '@openprim/invoicing/issuers'
+import { connectInvoiceIssuer, setInvoiceIssuerActive, pushSchema } from '@openprim/invoicing/issuers'
 import { prepareInvoiceDocument, getInvoiceDocument, listInvoiceDocuments, issuePreparedInvoiceDocument,
-  reconcilePreparedInvoiceDocument, pushInvoiceDocumentsSchema, invoiceDocumentsSchema } from '@openprim/invoicing/documents'
+  reconcilePreparedInvoiceDocument, pushSchema as pushDocuments, invoiceDocumentsSchema } from '@openprim/invoicing/documents'
 import { startNativeProofDatabase } from '../../../tools/native-financial-proof-db.mjs'
 
 const harness = await startNativeProofDatabase(invoiceDocumentsSchema, async db => {
-  await pushInvoiceIssuersSchema(db)
+  await pushSchema(db)
   // An actual populated old issuance table, before claim/read-recovery metadata was added.
   await db.execute(sql`CREATE TABLE invoice_document (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), idempotency_key text NOT NULL UNIQUE,
     document_id text NOT NULL, document_number text NOT NULL, document_url text NOT NULL, created_at timestamptz NOT NULL DEFAULT now())`)
   await db.execute(sql`INSERT INTO invoice_document(idempotency_key,document_id,document_number,document_url)
     VALUES('legacy-document','legacy-id','LEGACY-1','https://documents.example/legacy')`)
-  await pushInvoiceDocumentsSchema(db)
+  await pushDocuments(db)
   await db.execute(sql`CREATE TABLE document_provider_receipt (request_key text PRIMARY KEY, document_type text NOT NULL,
     currency text NOT NULL, total_minor bigint NOT NULL, document_id text NOT NULL, document_number text NOT NULL, document_url text NOT NULL)`)
 })
@@ -31,7 +31,7 @@ const input = (sourceId, amount = 2200n, originalDocumentId = null) => ({ issuer
   sourceId, originalDocumentId, expectedTotalMinor: amount,
   document: { docType: originalDocumentId === null ? 'invoice_receipt' : 'credit_note', currency: 'EUR', lang: 'de',
     customer: { name: 'Independent Buyer', email: 'buyer@example.test' },
-    lineItems: [{ description: 'Actual original merchandise', quantity: 1, unitAmountMinor: amount, taxTreatment: 'inclusive', vatRateBasisPoints: 1000 }],
+    lineItems: [{ description: 'Actual original merchandise', qty: 1, unitAmountMinor: amount, taxTreatment: 'inclusive', vatRateBasisPoints: 1000 }],
     payments: originalDocumentId === null ? [{ method: 'bank_transfer', amountMinor: amount, currency: 'EUR', date: '2026-09-24', reference: 'verified-bank-receipt' }] : [] },
 })
 let observed = 0, submissions = 0, lookups = 0
@@ -49,7 +49,7 @@ function runtime(connection) {
     submissions++
     const result = { documentId: `native-${crypto.randomUUID()}`, documentNumber: 'NATIVE-1', documentUrl: 'https://documents.example/original' }
     await pool.query('INSERT INTO document_provider_receipt VALUES($1,$2,$3,$4,$5,$6,$7)', [spec.idempotencyKey, spec.docType, spec.currency,
-      spec.lineItems.reduce((sum, line) => sum + line.unitAmountMinor * BigInt(line.quantity), 0n).toString(), result.documentId, result.documentNumber, result.documentUrl])
+      spec.lineItems.reduce((sum, line) => sum + line.unitAmountMinor * BigInt(line.qty), 0n).toString(), result.documentId, result.documentNumber, result.documentUrl])
     return result
   } }, reader: { async read(credentials, request) {
     connection.assertOutside(); lookups++
@@ -173,10 +173,10 @@ try {
 
   const currentCalls = submissions
   const legacySpec = { customer: { name: 'Old Buyer' }, docType: 'invoice', currency: 'EUR', idempotencyKey: 'legacy-document',
-    lineItems: [{ description: 'Old item', quantity: 1, unitAmountMinor: 1n, taxTreatment: 'exempt', vatRateBasisPoints: 0 }] }
+    lineItems: [{ description: 'Old item', qty: 1, unitAmountMinor: 1n, taxTreatment: 'exempt', vatRateBasisPoints: 0 }] }
   const legacy = await issueInvoice(db, { async issue() { throw new Error('Must not issue original historical receipt again') } }, {}, legacySpec)
   assert.equal(legacy.ok, true); assert.equal(legacy.result.documentId, 'legacy-id')
-  await pushInvoiceDocumentsSchema(db)
+  await pushDocuments(db)
   assert.equal((await pool.query("SELECT id FROM invoice_document WHERE idempotency_key='legacy-document'")).rows[0].id, originalLegacy.id)
   assert.equal(submissions, currentCalls); assert.ok(lookups >= 3)
   const page = await listInvoiceDocuments(db, owner, { limit: 1 })

@@ -1,7 +1,7 @@
 import { eq } from 'drizzle-orm'
 import { beforeEach, describe, expect, it } from 'vitest'
 import type { TransactionalDatabase } from '@openprim/db'
-import { createPgliteClient } from '@openprim/db/pglite'
+import { pglite } from '@openprim/db/pglite'
 import { applyToCart } from '../apply.js'
 import { MixedCurrencyError } from '../errors.js'
 import type { CartStore } from '../store.js'
@@ -16,7 +16,7 @@ describe('dbCart', () => {
   let db: TransactionalDatabase<CartSchema>
   let carts: CartStore
   beforeEach(async () => {
-    db = createPgliteClient({ schema: cartSchema })
+    db = pglite(cartSchema)
     await pushSchema(db)
     carts = dbCart(db)
   })

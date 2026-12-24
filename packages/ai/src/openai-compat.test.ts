@@ -8,7 +8,7 @@ import {
 } from './index.js'
 import {
   classifyOpenAiCompatError,
-  makeOpenAiCompatAdapter,
+  openaiCompat,
   mapContentToOpenAi,
   mapMessagesToOpenAi,
   mapOpenAiResponse,
@@ -59,7 +59,7 @@ describe('openai-compat adapter', () => {
         { status: 200, headers: { 'Content-Type': 'application/json' } },
       )
 
-    const adapter = makeOpenAiCompatAdapter({ apiKey: 'k', fetch: fakeFetch })
+    const adapter = openaiCompat('k', { fetch: fakeFetch })
     const result = await adapter.call(req)
     expect(result.content).toBe('hello')
     expect(result.usage).toEqual({ promptTokens: 11, completionTokens: 7 })

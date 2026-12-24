@@ -1,6 +1,6 @@
 import { sql, type SQL, type SQLWrapper } from 'drizzle-orm'
 import { parseTransferRevisionSourceVersion } from './transfer-revision.js'
-import { d1AssertPreviousChanges, type D1BatchItem, type D1PreparedContribution } from '@openprim/db/sqlite/d1'
+import { d1AssertPreviousChanges, type D1BatchItem, type D1PreparedContribution } from '@openprim/db/d1'
 import {
   canonicalFieldGroupHash,
   parseFieldGroupDefinition,

@@ -19,7 +19,7 @@ import {
   VARIANT_DIGITAL,
 } from './test-fixtures.js'
 import { fakeFulfillmentPorts } from './testing/index.js'
-import { makeSettlementDispatch } from './webhook/index.js'
+import { createSettlementDispatch } from './webhook/index.js'
 
 describe('settleCheckout (real Postgres)', () => {
   let db: TransactionalDatabase<CheckoutDbSchema>
@@ -73,7 +73,7 @@ describe('settleCheckout (real Postgres)', () => {
     expect(ended.sort()).toEqual([false, true])
     expect(onFail).toHaveBeenCalledOnce()
 
-    await makeSettlementDispatch(deps)({
+    await createSettlementDispatch(deps)({
       eventId: 'evt_late', kind: 'settlement', chargeKey: buildChargeKey(waiting.id), providerRef: `pi_late_${waiting.id}`, amount: 1000n, currency: 'USD',
     })
     expect(onLatePayment).toHaveBeenCalledExactlyOnceWith({
@@ -267,7 +267,7 @@ describe('settleCheckout (real Postgres)', () => {
   it('dispatch-maps-settlement — settlement event settles order', async () => {
     const charging = await createChargingOrder()
     const deps = buildCheckoutDeps(db)
-    const dispatch = makeSettlementDispatch(deps)
+    const dispatch = createSettlementDispatch(deps)
 
     await dispatch({
       eventId: 'evt_1',
@@ -287,7 +287,7 @@ describe('settleCheckout (real Postgres)', () => {
     ['a smaller amount', { amount: 999n }],
   ])('dispatch-compares-payment — %s leaves the order unpaid, the right payment settles it', async (_name, other) => {
     const charging = await createChargingOrder()
-    const dispatch = makeSettlementDispatch(buildCheckoutDeps(db))
+    const dispatch = createSettlementDispatch(buildCheckoutDeps(db))
     const fits = {
       eventId: 'evt_fits', kind: 'settlement' as const, chargeKey: buildChargeKey(charging.id),
       providerRef: `pi_fits_${charging.id}`, amount: 1000n, currency: 'usd',
@@ -307,7 +307,7 @@ describe('settleCheckout (real Postgres)', () => {
     const deps = buildCheckoutDeps(db)
     const onSettle = vi.fn(async () => undefined)
     deps.onSettle = onSettle
-    const dispatch = makeSettlementDispatch(deps)
+    const dispatch = createSettlementDispatch(deps)
     const event = {
       eventId: 'evt_first', kind: 'settlement' as const, chargeKey: buildChargeKey(charging.id),
       providerRef: `pi_refunded_${charging.id}`, amount: 1000n, currency: 'USD',
@@ -326,7 +326,7 @@ describe('settleCheckout (real Postgres)', () => {
   it('dispatch-maps-settlement — refund event is a no-op', async () => {
     const charging = await createChargingOrder()
     const deps = buildCheckoutDeps(db)
-    const dispatch = makeSettlementDispatch(deps)
+    const dispatch = createSettlementDispatch(deps)
 
     await dispatch({
       eventId: 'evt_refund',
@@ -352,7 +352,7 @@ describe('settleCheckout (real Postgres)', () => {
     async function open(onFail: NonNullable<CheckoutDeps['onFail']> = async () => {}) {
       const { id } = await createChargingOrder()
       const deps = { ...buildCheckoutDeps(db), onFail: vi.fn(onFail) }
-      return { id, onFail: deps.onFail, dispatch: makeSettlementDispatch(deps) }
+      return { id, onFail: deps.onFail, dispatch: createSettlementDispatch(deps) }
     }
 
     it('ends the order once when it was on its way, and lets the host give back what it held', async () => {

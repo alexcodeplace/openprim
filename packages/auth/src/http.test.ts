@@ -1,4 +1,4 @@
-import { createPgliteClient } from '@openprim/db/pglite'
+import { pglite } from '@openprim/db/pglite'
 import { limitVisitors } from '@openprim/util/rate-limit'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createCustomAuth, customAuthSchema, pushSchema } from './engine-custom/index.js'
@@ -10,7 +10,7 @@ const url = `${origin}/api/auth`
 
 /** What an app writes for its emails, as in the README. */
 async function setup(more: Partial<HandleAuthOptions> = {}) {
-  const db = createPgliteClient({ schema: { ...customAuthSchema, ...linksSchema } })
+  const db = pglite({ ...customAuthSchema, ...linksSchema })
   await pushSchema(db)
   await pushLinks(db)
   const auth = createCustomAuth({ db, origin, roles: { user: ['content.read'], editor: ['content.publish'] }, jwtSecrets: ['fixture-only signing key'], pepper: 'fixture-only pepper' })

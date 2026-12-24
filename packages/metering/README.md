@@ -10,9 +10,9 @@ npm install @openprim/metering @openprim/db drizzle-orm @electric-sql/pglite
 
 ```ts
 import { createMetering, meteringSchema, pushSchema, type PolicyStore } from '@openprim/metering'
-import { createPgliteClient } from '@openprim/db/postgres/pglite'
+import { pglite } from '@openprim/db/pglite'
 
-const db = createPgliteClient({ schema: meteringSchema })
+const db = pglite(meteringSchema)
 await pushSchema(db)
 
 const policies: PolicyStore = {

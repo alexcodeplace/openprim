@@ -4,7 +4,7 @@ import { drizzle } from 'drizzle-orm/node-postgres'
 import { getTableConfig } from 'drizzle-orm/pg-core'
 import pg from 'pg'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { PaypalProvider } from '@openprim/billing/paypal'
+import { paypal as openprimPaypal } from '@openprim/billing/paypal'
 import type { StripeProvider } from '@openprim/billing/stripe'
 import { fulfillOrder, type FulfillmentDbSchema } from '@openprim/commerce-fulfillment'
 import { order, orderLine, refundIntent } from '@openprim/commerce-orders'
@@ -122,7 +122,7 @@ function fakePaypal(prefix: string) {
     }
     return response
   }, `${init?.method ?? 'GET'} ${new URL(String(input)).pathname}`)
-  return { server, paypal: new PaypalProvider({ clientId: 'id', clientSecret: 'secret', webhookId: 'WH1', fetch: fetcher as typeof fetch }) }
+  return { server, paypal: openprimPaypal({ clientId: 'id', clientSecret: 'secret', webhookId: 'WH1', fetch: fetcher as typeof fetch }) }
 }
 
 

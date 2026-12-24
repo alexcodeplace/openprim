@@ -320,7 +320,7 @@ function pushEndpoint(value: unknown): URL | null {
   return url
 }
 
-export function createWebPushChannel(opts: WebPushChannelOpts): ChannelAdapter {
+export function webPushChannel(opts: WebPushChannelOpts): ChannelAdapter {
   const http = opts.fetch ?? fetch
   const ttl = opts.ttl ?? 2419200
 

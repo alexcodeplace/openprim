@@ -2,7 +2,7 @@
 import { sql } from 'drizzle-orm'
 import type { Querier, Schema } from '@openprim/db'
 import { createInTurn, isD1Client } from '@openprim/db/locking'
-import type { PortableQuerier } from '@openprim/db/sqlite/d1'
+import type { PortableQuerier } from '@openprim/db/d1'
 
 export const i18nContentMigrationSql = `
 CREATE TABLE IF NOT EXISTS languages (

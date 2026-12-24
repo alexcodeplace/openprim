@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Miniflare } from 'miniflare'
 import { sql, type SQLWrapper } from 'drizzle-orm'
-import { createD1Client, isD1BatchError, type D1Client } from '@openprim/db/sqlite/d1'
+import { d1 as openprimD1, isD1BatchError, type D1Client } from '@openprim/db/d1'
 import { makePgHarness } from './pg-harness.js'
 import { fieldsRecursiveEavForwardMigrationSql } from './migrations/recursive-eav.js'
 import { fieldsRuntimeMigrationSql } from './revisions.js'
@@ -70,7 +70,7 @@ async function d1Fixture() {
   for (let index = 0; index < statements.length; index += 50) {
     await binding.batch(statements.slice(index, index + 50).map((statement) => binding.prepare(statement)))
   }
-  return createD1Client<FieldsSchema>(binding)
+  return openprimD1<FieldsSchema>(binding)
 }
 
 describe.each(['D1', 'PostgreSQL'] as const)('native fields values on %s', (engine) => {
@@ -496,7 +496,7 @@ describe('fields staged import',()=>{
       const now='2026-08-23T00:00:00.000Z',resultBytes=JSON.stringify(committed),payloadBytes=JSON.stringify({plan})
       await binding.prepare(`INSERT INTO fields_operation_receipts (operation_id,kind,principal_scope,request_hash,result,created_at) VALUES (?,?,?,?,?,?)`).bind(startCommand.operationId,'fields:import-start','principal:admin-1',storedReceipt.requestHash,resultBytes,now).run()
       await binding.prepare(`INSERT INTO fields_import_journal (import_id,host_session_id,manifest_hash,plan_hash,state,version,next_section,next_offset,high_water_mark,payload,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`).bind(committed.importId,committed.staging.hostSessionId,committed.manifestHash,committed.planId,committed.state,Number(committed.version),committed.nextSection,committed.nextOffset,null,payloadBytes,now,now).run()
-      const d1=createD1Client(binding as never,{schema:fieldsSchema}) as D1Client<FieldsSchema>
+      const d1=openprimD1(binding as never, fieldsSchema) as D1Client<FieldsSchema>
       const corpusIndependent=await prepareStartFieldsImportD1(d1,plan,staging,startCommand,registry,code,context())
       await binding.prepare(`INSERT INTO later_corpus (value) VALUES (?)`).bind('changed after commit').run()
       await expect(d1.batch(corpusIndependent.items)).resolves.toBeDefined()

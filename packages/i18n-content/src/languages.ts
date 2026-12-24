@@ -1,7 +1,7 @@
 import { and, asc, eq, ne } from 'drizzle-orm'
 import type { Querier, TransactionalDatabase } from '@openprim/db'
 import { isD1Client, supportsPostgresTransactions } from '@openprim/db/locking'
-import type { D1Client } from '@openprim/db/sqlite/d1'
+import type { D1Client } from '@openprim/db/d1'
 import { on, type I18nContentDb } from './db.js'
 import { I18nContentError } from './errors.js'
 import type { Language, LocaleDirection, NewLanguage } from './model.js'

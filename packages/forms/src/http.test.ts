@@ -1,6 +1,6 @@
 import { limitVisitors } from '@openprim/util/rate-limit'
 import { afterAll, beforeAll, beforeEach, expect, it } from 'vitest'
-import { createPgliteClient } from '../../db/src/postgres/pglite.js'
+import { pglite } from '../../db/src/postgres/pglite.js'
 import { handleForms, type HandleFormsOptions } from './http.js'
 import { formToken, readBack } from './receive.js'
 import { formSubmissions, formsSchema } from './schema.js'
@@ -9,7 +9,7 @@ import type { FormDef, StoredSubmission } from './types.js'
 
 // The calls of `httpForms` are tested in forms-react, against the client itself. These are the forms that a browser sends without JavaScript.
 const SITE = 'https://example.com', secret = 'a-long-secret-for-tests'
-const db = createPgliteClient({ schema: formsSchema })
+const db = pglite(formsSchema)
 const contact: FormDef = {
   id: 'contact', antispam: { challenge: { verify: async (answer) => answer === 'a human' }, challengeField: 'captcha-answer' },
   fields: [

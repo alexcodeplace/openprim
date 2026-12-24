@@ -1,6 +1,6 @@
-import { makeResendAdapter, type ResendAdapterConfig } from './resend.js'
-import { makeSendGridAdapter, type SendGridAdapterConfig } from './sendgrid.js'
-import type { BrevoAdapterConfig } from './brevo.js'
+import { resend, type ResendOptions } from './resend.js'
+import { sendgrid, type SendGridOptions } from './sendgrid.js'
+import type { BrevoOptions } from './brevo.js'
 import { toBrevoBody } from './brevo-body.js'
 import { brevoKey } from './brevo-key.js'
 import { refuseFiles } from './files.js'
@@ -53,24 +53,24 @@ function makeScheduler<Provider extends string, M extends MailMessage>(
 }
 
 /** Up to 30 days ahead. */
-export function makeResendScheduler<M extends MailMessage = PlainMailMessage>(
-  { apiKey, fetchImpl, attachments }: ResendAdapterConfig<M>,
+export function resendScheduler<M extends MailMessage = PlainMailMessage>(
+  apiKey: string, { fetch, attachments }: Pick<ResendOptions<M>, 'fetch' | 'attachments'> = {},
 ): MailScheduler<M> {
   checkApiKey('resend', apiKey)
   return makeScheduler({ provider: 'resend', days: 30, attachments }, async (msg, at, files) => {
-    const adapter = makeResendAdapter<M>({ apiKey, fetchImpl, attachments: () => ({ ...files, scheduled_at: at.toISOString() }) })
+    const adapter = resend<M>(apiKey, { fetch, attachments: () => ({ ...files, scheduled_at: at.toISOString() }) })
     const sent = await adapter.send(msg)
     return { ...sent, cancelId: sent.id }
   }, async (cancelId) => {
-    await request('resend', `https://api.resend.com/emails/${cancelId}/cancel`, { method: 'POST', headers: { authorization: `Bearer ${apiKey}` } }, fetchImpl)
+    await request('resend', `https://api.resend.com/emails/${cancelId}/cancel`, { method: 'POST', headers: { authorization: `Bearer ${apiKey}` } }, fetch)
   })
 }
 
 /**
  * Up to 72 hours ahead. The cancelId is the idempotencyKey as Brevo gets it, so a second try gives the same one back.
  */
-export function makeBrevoScheduler<M extends MailMessage = PlainMailMessage>(
-  { apiKey, fetchImpl, attachments }: BrevoAdapterConfig<M>,
+export function brevoScheduler<M extends MailMessage = PlainMailMessage>(
+  apiKey: string, { fetch, attachments }: Pick<BrevoOptions<M>, 'fetch' | 'attachments'> = {},
 ): MailScheduler<M> {
   checkApiKey('brevo', apiKey)
   const url = 'https://api.brevo.com/v3/smtp/email'
@@ -81,7 +81,7 @@ export function makeBrevoScheduler<M extends MailMessage = PlainMailMessage>(
     const body = { ...toBrevoBody(msg, key), ...files, scheduledAt: at.toISOString(), batchId }
     let answer: { messageId?: unknown } | null | undefined
     try {
-      answer = await request('brevo', url, { method: 'POST', headers, body }, fetchImpl) as typeof answer
+      answer = await request('brevo', url, { method: 'POST', headers, body }, fetch) as typeof answer
     } catch (error) {
       // A key that Brevo has had in the last 30 minutes. It doesn't process the request, and the cancelId is the same.
       if (!key || ((error as MailProviderError).cause as { code?: unknown } | undefined)?.code !== 'duplicate_parameter') throw error
@@ -90,23 +90,24 @@ export function makeBrevoScheduler<M extends MailMessage = PlainMailMessage>(
     // The email is scheduled by now, and Brevo says that its answer may come without a message ID.
     return { id: typeof answer?.messageId === 'string' ? answer.messageId : batchId, provider: 'brevo', cancelId: batchId }
   }, async (cancelId) => {
-    await request('brevo', `${url}/${cancelId}`, { method: 'DELETE', headers }, fetchImpl)
+    await request('brevo', `${url}/${cancelId}`, { method: 'DELETE', headers }, fetch)
   })
 }
 
 /** Up to 72 hours ahead, and cancelling works until 10 minutes before. */
-export function makeSendGridScheduler<M extends MailMessage = PlainMailMessage>(
-  { apiKey, fetchImpl, attachments }: SendGridAdapterConfig<M>,
+export function sendgridScheduler<M extends MailMessage = PlainMailMessage>(
+  apiKey: string, { fetch, attachments }: Pick<SendGridOptions<M>, 'fetch' | 'attachments'> = {},
 ): MailScheduler<M> {
   checkApiKey('sendgrid', apiKey)
   const post = async (path: string, body?: unknown) =>
-    await request('sendgrid', `https://api.sendgrid.com/v3/${path}`, { method: 'POST', headers: { authorization: `Bearer ${apiKey}` }, body }, fetchImpl) as
+    await request('sendgrid', `https://api.sendgrid.com/v3/${path}`, { method: 'POST', headers: { authorization: `Bearer ${apiKey}` }, body }, fetch) as
       { batch_id?: unknown; status?: unknown } | null | undefined
   return makeScheduler({ provider: 'sendgrid', days: 3, attachments }, async (msg, at, files) => {
     const cancelId = (await post('mail/batch'))?.batch_id
     if (!isId(cancelId)) throw invalidResponse('sendgrid')
-    const adapter = makeSendGridAdapter<M>({
-      apiKey, fetchImpl, attachments: () => ({ ...files, send_at: Math.ceil(at.getTime() / 1000), batch_id: cancelId }),
+    const adapter = sendgrid<M>(apiKey, {
+      fetch,
+      attachments: () => ({ ...files, send_at: Math.ceil(at.getTime() / 1000), batch_id: cancelId }),
     })
     return { ...await adapter.send(msg), cancelId }
   }, async (cancelId) => {

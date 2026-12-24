@@ -8,15 +8,15 @@ import {
   sesAttachments,
   type MailWithAttachments,
 } from './attachments.js'
-import { makeBrevoAdapter } from './brevo.js'
-import { makeInMemoryRecordStore } from '@openprim/record-store'
-import { makeCaptureAdapter } from './capture.js'
+import { brevo as brevoMail } from './brevo.js'
+import { createMemoryRecords } from '@openprim/record-store'
+import { createMailCapture } from './capture.js'
 import { createMail, type MailAdapter, type MailAttachment, type MailMessage, type MailMessageWithAttachments } from './index.js'
-import { makePostmarkAdapter } from './postmark.js'
-import { makeResendAdapter } from './resend.js'
-import { makeSendGridAdapter } from './sendgrid.js'
-import { makeSesAdapter } from './ses.js'
-import { makeFakeMailAdapter } from './testing.js'
+import { postmark } from './postmark.js'
+import { resend } from './resend.js'
+import { sendgrid } from './sendgrid.js'
+import { ses } from './ses.js'
+import { createFakeMail } from './testing.js'
 
 /** Node's Buffer, which this package's types leave out because it also runs where there is none. */
 const { Buffer } = globalThis as unknown as { Buffer: { from(data: ArrayLike<number>): Uint8Array & { toString(encoding: 'base64'): string } } }
@@ -151,7 +151,7 @@ describe.each(each.filter(([provider]) => provider !== 'brevo'))('pictures in th
 
 it('Brevo has no field for a picture in the HTML, so one is refused before anything is sent', async () => {
   const fetchImpl = vi.fn<typeof fetch>()
-  const mail = createMail(makeBrevoAdapter({ apiKey: 'key', fetchImpl, attachments: brevoAttachments }))
+  const mail = brevoMail('key', { fetch: fetchImpl, attachments: brevoAttachments })
   await expect(mail.send(withFile({ contentId: 'logo', contentType: 'image/png' }) as never))
     .rejects.toMatchObject({ name: 'MailValidationError', field: 'attachments[1].contentId' })
   expect(fetchImpl).not.toHaveBeenCalled()
@@ -204,14 +204,14 @@ it('encodes every size and a view into a larger buffer the way Node does', () =>
 })
 
 describe('an adapter that was not given attachments', () => {
-  const adapters = (fetchImpl: typeof fetch, client: unknown, store = makeInMemoryRecordStore<never>()): Record<string, MailAdapter> => ({
-    resend: makeResendAdapter({ apiKey: 'key', fetchImpl }),
-    ses: makeSesAdapter({ region: 'eu-west-1', client: client as never }),
-    postmark: makePostmarkAdapter({ serverToken: 'token' }),
-    brevo: makeBrevoAdapter({ apiKey: 'key', fetchImpl }),
-    sendgrid: makeSendGridAdapter({ apiKey: 'key', fetchImpl }),
-    capture: makeCaptureAdapter({ store: store as never }),
-    fake: makeFakeMailAdapter(),
+  const adapters = (fetchImpl: typeof fetch, client: unknown, store = createMemoryRecords<never>()): Record<string, MailAdapter> => ({
+    resend: resend('key', { fetch: fetchImpl }),
+    ses: ses({ region: 'eu-west-1', client: client as never }),
+    postmark: postmark('token'),
+    brevo: brevoMail('key', { fetch: fetchImpl }),
+    sendgrid: sendgrid('key', { fetch: fetchImpl }),
+    capture: createMailCapture(store as never),
+    fake: createFakeMail(),
   })
 
   it.each(Object.keys(adapters(fetch, {})))('%s refuses files, so an email never goes out without them', async (name) => {
@@ -230,7 +230,7 @@ describe('an adapter that was not given attachments', () => {
   })
 
   it.each([[[]], [undefined], [null]])('sends a message whose attachments are %j', async (attachments) => {
-    const adapter = makeFakeMailAdapter()
+    const adapter = createFakeMail()
     await createMail(adapter).send({ ...message(), attachments } as never)
     expect((await adapter.store.list()).items).toHaveLength(1)
   })
@@ -240,12 +240,12 @@ describe('an adapter in plain JavaScript', () => {
   const adapters = (attachments: unknown, fetchImpl: typeof fetch, client: unknown) => {
     const option = { attachments } as never as object
     return {
-      resend: makeResendAdapter({ apiKey: 'key', fetchImpl, ...option }),
-      ses: makeSesAdapter({ region: 'eu-west-1', client: client as never, ...option }),
-      postmark: makePostmarkAdapter({ serverToken: 'token', ...option }),
-      brevo: makeBrevoAdapter({ apiKey: 'key', fetchImpl, ...option }),
-      sendgrid: makeSendGridAdapter({ apiKey: 'key', fetchImpl, ...option }),
-      capture: makeCaptureAdapter({ store: makeInMemoryRecordStore(), ...option }),
+      resend: resend('key', { fetch: fetchImpl, ...option }),
+      ses: ses({ region: 'eu-west-1', client: client as never, ...option }),
+      postmark: postmark('token', { ...option }),
+      brevo: brevoMail('key', { fetch: fetchImpl, ...option }),
+      sendgrid: sendgrid('key', { fetch: fetchImpl, ...option }),
+      capture: createMailCapture(createMemoryRecords(), { ...option }),
     } as Record<string, MailAdapter>
   }
   const parts = { ...everyProvider, capture: captureAttachments } as Record<string, unknown>
@@ -288,11 +288,11 @@ describe('refusals reach the app as they are, and nothing is sent', () => {
     const client = { send: vi.fn() }
     try {
       for (const adapter of [
-        makeResendAdapter({ apiKey: 'key', attachments: resendAttachments }),
-        makeSesAdapter({ region: 'eu-west-1', client: client as never, attachments: sesAttachments }),
-        makePostmarkAdapter({ serverToken: 'token', attachments: postmarkAttachments }),
-        makeBrevoAdapter({ apiKey: 'key', fetchImpl, attachments: brevoAttachments }),
-        makeSendGridAdapter({ apiKey: 'key', fetchImpl, attachments: sendgridAttachments }),
+        resend('key', { attachments: resendAttachments }),
+        ses({ region: 'eu-west-1', client: client as never, attachments: sesAttachments }),
+        postmark('token', { attachments: postmarkAttachments }),
+        brevoMail('key', { fetch: fetchImpl, attachments: brevoAttachments }),
+        sendgrid('key', { fetch: fetchImpl, attachments: sendgridAttachments }),
       ] as MailAdapter<MailMessageWithAttachments>[]) {
         await expect(createMail(adapter).send(bad)).rejects.toMatchObject({ name: 'MailValidationError', field: 'attachments[1].filename' })
       }
@@ -303,16 +303,16 @@ describe('refusals reach the app as they are, and nothing is sent', () => {
 })
 
 it('a fake adapter records the files as base64, so a test can compare them', async () => {
-  const adapter = makeFakeMailAdapter({ attachments: captureAttachments })
+  const adapter = createFakeMail({ attachments: captureAttachments })
   await createMail(adapter).send(message({ ...pdf, contentType: 'image/png', contentId: 'scan' }))
   expect((await adapter.store.list()).items[0]!.record.attachments)
     .toEqual([{ filename: 'invoice.pdf', contentType: 'image/png', contentId: 'scan', content: btoa('%PDF-1.7') }])
 })
 
 describe('types', () => {
-  const plain = createMail(makeResendAdapter({ apiKey: 'key' }))
-  const able = createMail(makeResendAdapter({ apiKey: 'key', attachments: resendAttachments }))
-  const brevo = createMail(makeBrevoAdapter({ apiKey: 'key', attachments: brevoAttachments }))
+  const plain = resend('key')
+  const able = resend('key', { attachments: resendAttachments })
+  const brevo = brevoMail('key', { attachments: brevoAttachments })
   type Accepts<T extends { send(msg: never): unknown }> = Parameters<T['send']>[0]
 
   it('an adapter without the capability does not take a message with files, not even from a variable', () => {
@@ -332,16 +332,16 @@ describe('types', () => {
   })
 
   it('one provider\'s attachments do not fit the adapter of another', () => {
-    type Slot<F extends (config: never) => unknown> = NonNullable<Parameters<F>[0] extends { attachments?: infer A } ? A : never>
-    expectTypeOf(sendgridAttachments).not.toExtend<Slot<typeof makeResendAdapter<MailMessageWithAttachments>>>()
-    expectTypeOf(resendAttachments).toExtend<Slot<typeof makeResendAdapter<MailMessageWithAttachments>>>()
+    type Slot<F extends (key: string, options: never) => unknown> = NonNullable<NonNullable<Parameters<F>[1]> extends { attachments?: infer A } ? A : never>
+    expectTypeOf(sendgridAttachments).not.toExtend<Slot<typeof resend<MailMessageWithAttachments>>>()
+    expectTypeOf(resendAttachments).toExtend<Slot<typeof resend<MailMessageWithAttachments>>>()
   })
 
   it('adapters and mail objects typed the way they were still fit', () => {
-    expectTypeOf(makeResendAdapter({ apiKey: 'key' })).toExtend<MailAdapter>()
-    expectTypeOf(makeResendAdapter({ apiKey: 'key', attachments: resendAttachments })).toExtend<MailAdapter>()
+    expectTypeOf(resend('key')).toExtend<MailAdapter>()
+    expectTypeOf(resend('key', { attachments: resendAttachments })).toExtend<MailAdapter>()
     expectTypeOf(plain).toExtend<ReturnType<typeof createMail>>()
     expectTypeOf(plain).toExtend<{ send: (msg: MailMessage) => Promise<{ id: string }> }>()
-    expectTypeOf(makeCaptureAdapter).returns.toExtend<MailAdapter>()
+    expectTypeOf(createMailCapture).returns.toExtend<MailAdapter>()
   })
 })

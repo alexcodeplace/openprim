@@ -38,6 +38,6 @@ TypeScript shows the code that has to change, except where a cast hides it. So a
 - **Update all `@openprim` packages together with this one,** because they now count on it.
 - **Give the packages a client of `@openprim/db`, or your own through `fromDrizzle(db)`.** A plain Drizzle client no longer fits, because its `execute` gives what its driver gives.
 - Your own Drizzle client stays as it is.
-- New types: `Executes` for a function that only runs SQL, `PgliteClient` for what `createPgliteClient` gives, and `PostgresJsClient` for what `createPostgresJsClient` gives. So you can export a function that returns one of these clients.
+- New types: `Executes` for a function that only runs SQL, `PgliteClient` for what `pglite` gives, and `PostgresJsClient` for what `postgresJs` gives. So you can export a function that returns one of these clients.
 - A query of Drizzle, such as `db.update(…)` without `returning()`, still gives what the driver gives.
 - `db.$client.query(…)` belongs to the driver and still gives `rows`.

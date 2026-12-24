@@ -21,7 +21,7 @@ export function prepareInput(value: PreparePurchaseInput): PreparePurchaseInput 
   const credit = row.credit === null ? null : v.object(row.credit)
   const result: PreparePurchaseInput = { operationId: v.text(row.operationId, 128), market: v.text(row.market, 128),
     destinationCountry: v.text(row.destinationCountry, 2), address: row.address === null ? null : address(row.address),
-    lines: v.array(row.lines, 64, 1).map(value => { const item = v.object(value); return { variantId: v.uuid(item.variantId), quantity: v.integer(item.quantity) } }),
+    lines: v.array(row.lines, 64, 1).map(value => { const item = v.object(value); return { variantId: v.uuid(item.variantId), qty: v.integer(item.qty) } }),
     deliveries: v.array(row.deliveries, 64, 1).map(value => { const item = v.object(value); return { vendorId: v.uuid(item.vendorId), serviceId: v.text(item.serviceId, 128) } }),
     promotion: promotion === null ? null : { code: v.text(promotion.code, 128), vendorId: promotion.vendorId === null ? null : v.uuid(promotion.vendorId) },
     credit: credit === null ? null : { accountId: v.uuid(credit.accountId), amountMinor: v.amount(credit.amountMinor) } }

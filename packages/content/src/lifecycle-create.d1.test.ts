@@ -1,7 +1,7 @@
 import { Miniflare } from 'miniflare'
 import { sql, type SQLWrapper } from 'drizzle-orm'
 import { afterEach, describe, expect, it } from 'vitest'
-import { createD1Client, isD1BatchError } from '@openprim/db/sqlite/d1'
+import { d1, isD1BatchError } from '@openprim/db/d1'
 import { createContentEntry, prepareCreateContentEntryD1, type ContentCreateEntryInput, type ContentD1CreateDependencies } from './lifecycle.js'
 import type { ContentEntry } from './model.js'
 import { defineContentType } from './registry.js'
@@ -32,7 +32,7 @@ async function fixture(initial = 'draft') {
     d1Databases: ['DB'],
   })
   workers.push(worker)
-  const client = createD1Client(await worker.getD1Database('DB'))
+  const client = d1(await worker.getD1Database('DB'))
   const base = [
     'CREATE TABLE setup_outbox (id TEXT PRIMARY KEY, operation_id TEXT NOT NULL, kind TEXT NOT NULL, entry_id TEXT NOT NULL)',
     'CREATE TABLE active_creators (id TEXT PRIMARY KEY)',

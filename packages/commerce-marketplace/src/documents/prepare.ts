@@ -32,7 +32,10 @@ export async function expectedRefundInput<S extends MarketplaceDocumentsSchema>(
   return refundInput(source, plan, refund, issued.id)
 }
 export function sourceDocumentHash(plan: PlanRow, input: PrepareInvoiceDocumentInput): Promise<string> {
-  return v.hash({ planHash: plan.sourceHash, input })
+  // Documents from earlier have the word quantity in this hash, so it stays in it.
+  const lineItems = input.document.lineItems.map(line => ({ description: line.description, quantity: line.qty, unitAmountMinor: line.unitAmountMinor,
+    taxTreatment: line.taxTreatment, vatRateBasisPoints: line.vatRateBasisPoints }))
+  return v.hash({ planHash: plan.sourceHash, input: { ...input, document: { ...input.document, lineItems } } })
 }
 async function bindDocument<S extends MarketplaceDocumentsSchema>(tx: PostgresTransaction<S>, plan: PlanRow,
   input: PrepareInvoiceDocumentInput, refundId: string | null): Promise<MarketplaceDocument> {

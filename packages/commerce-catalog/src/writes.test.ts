@@ -1,6 +1,6 @@
 import { eq } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
-import { createPgliteClient } from '../../db/src/postgres/pglite.js'
+import { pglite } from '../../db/src/postgres/pglite.js'
 import {
   ImmutableFieldError,
   isImmutableFieldError,
@@ -13,7 +13,7 @@ import { catalogSchema, product, variant, variantPrice } from './schema.js'
 import { setProductStatus, setVariantPrices, upsertProduct } from './writes.js'
 
 async function freshDb() {
-  const db = createPgliteClient({ schema: catalogSchema })
+  const db = pglite(catalogSchema)
   await pushSchema(db)
   return db
 }

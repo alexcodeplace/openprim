@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { eq, sql } from 'drizzle-orm'
-import { createPgliteClient } from '@openprim/db/pglite'
+import { pglite } from '@openprim/db/pglite'
 import { isTransactionCapabilityError, type PostgresTransaction } from '@openprim/db'
 import { idempotencyKey } from '@openprim/billing'
 import { ledgerEntries } from '@openprim/ledger'
@@ -29,7 +29,7 @@ const SKU_B = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd'
 const admin = { userId: OTHER, capabilities: ['orders.manage'] }
 const vendorA = { userId: OTHER, capabilities: [], vendorId: 'seller-a' }
 const rate = { basisPoints: 1000, jurisdiction: 'configured-test-region', ruleRef: 'fixture-rule-v1' }
-let db: ReturnType<typeof createPgliteClient<typeof orderFinanceSchema>>
+let db: ReturnType<typeof pglite<typeof orderFinanceSchema>>
 function request(key = 'funded-order'): NewOrder {
   return { idempotencyKey: key, buyerRef: { userId: BUYER }, currency: 'USD', priceMode: 'exclusive',
     subtotal: 1500n, shipping: 100n, tax: 160n, discount: 100n, total: 1660n,
@@ -83,7 +83,7 @@ async function execute(refund: OrderFinanceRefund, ref = 'refund-proof') {
 }
 
 beforeAll(async () => {
-  db = createPgliteClient({ schema: orderFinanceSchema })
+  db = pglite(orderFinanceSchema)
   await pushSchema(db)
   await pushAccountsSchema(db)
   await pushOrderFinanceSchema(db)

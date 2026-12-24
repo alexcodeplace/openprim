@@ -1,6 +1,6 @@
 // Runs the timer of the README on a database, against a Stripe that knows some payments.
 import { readFileSync } from 'node:fs'
-import { createPgliteClient } from '@openprim/db/pglite'
+import { pglite } from '@openprim/db/pglite'
 import type { Ledger } from '@openprim/ledger'
 import { sql } from 'drizzle-orm'
 import type Stripe from 'stripe'
@@ -9,7 +9,7 @@ import { stripe as stripePayments } from '../stripe.js'
 import { billingSchema, chargeIntents, dbIntents, dbWebhookEvents, pushSchema } from './index.js'
 import { stripeShop } from './readme-example.js'
 
-const db = createPgliteClient({ schema: billingSchema })
+const db = pglite(billingSchema)
 beforeAll(async () => { await pushSchema(db) })
 beforeEach(async () => { await db.execute(sql`TRUNCATE webhook_events, charge_intents`) })
 afterAll(async () => { await db.$client.close() })

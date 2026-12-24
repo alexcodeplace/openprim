@@ -5,7 +5,7 @@ import type { FieldValidationIssue } from './complete-editor.js'
 export interface ReactFieldSurfaceProps {
   readonly definition: ResolvedAnyFieldDefinition
   readonly value: unknown
-  readonly onChange: (value: unknown) => void
+  readonly onValueChange: (value: unknown) => void
   readonly path: FieldPath
   readonly inputId: string
   readonly describedBy?: string
@@ -57,7 +57,7 @@ export function createReactFieldSurfaceRegistry(input:{extensions?:readonly Reac
 export interface CustomFieldSurfaceProps {
   readonly definition: ResolvedAnyFieldDefinition
   readonly value: unknown
-  readonly onChange: (value: unknown) => void
+  readonly onValueChange: (value: unknown) => void
   readonly path: FieldPath
   readonly errors: readonly FieldValidationIssue[]
   readonly registry?: ReactFieldSurfaceRegistry
@@ -65,13 +65,13 @@ export interface CustomFieldSurfaceProps {
   readonly disabled: boolean
   readonly readOnly: boolean
 }
-export function CustomFieldSurface({definition,value,onChange,path,errors,registry,inputId,disabled,readOnly}:CustomFieldSurfaceProps){
+export function CustomFieldSurface({definition,value,onValueChange,path,errors,registry,inputId,disabled,readOnly}:CustomFieldSurfaceProps){
   const resolution=registry?.resolve(definition.type)??{kind:'unsupported' as const,code:'unsupported-surface' as const,type:definition.type}
   if(resolution.kind==='unsupported')return <div role="alert" tabIndex={0} data-field-surface-error={resolution.code}>Unsupported React surface for {resolution.type}</div>
   const adapter=resolution.adapter,fieldErrors=errors.filter((issue)=>JSON.stringify(issue.path)===JSON.stringify(path)),errorId=fieldErrors.length?`${inputId}-error`:undefined,Editor=adapter.editor,ReadOnly=adapter.readOnlyDisplay
   return <div data-custom-field-type={definition.type} data-responsive-width={adapter.responsive.fullWidth?'full':'auto'} style={{containerType:'inline-size'}}>
     {adapter.a11y.labelStrategy==='field'?<label htmlFor={inputId}>{definition.label}{definition.required?' *':''}</label>:null}
-    {readOnly?<ReadOnly definition={definition} value={value} path={path}/>:<Editor definition={definition} value={value} onChange={onChange} path={path} inputId={inputId} describedBy={errorId} invalid={fieldErrors.length>0} disabled={disabled} readOnly={readOnly}/>}
+    {readOnly?<ReadOnly definition={definition} value={value} path={path}/>:<Editor definition={definition} value={value} onValueChange={onValueChange} path={path} inputId={inputId} describedBy={errorId} invalid={fieldErrors.length>0} disabled={disabled} readOnly={readOnly}/>}
     {fieldErrors.length?<div id={errorId} role="alert" tabIndex={0}>{fieldErrors.map((issue)=><div key={`${issue.code??'validation'}:${issue.message}`}>{issue.message}</div>)}</div>:null}
   </div>
 }

@@ -35,18 +35,18 @@ const harness = await startNativeProofDatabase(ordersSchema, async db => {
 const { db, pool } = harness
 function pricedInput(mode, key) {
   const priced = priceTaxedLines({ currency: 'USD', lines: [
-    { id: skuA, currency: 'USD', unitAmountMinor: 119n, quantity: 3, priceMode: mode, discountMinor: 1n,
+    { id: skuA, currency: 'USD', unitAmountMinor: 119n, qty: 3, priceMode: mode, discountMinor: 1n,
       rate: { basisPoints: 1900, jurisdiction: 'fixture-region-a', ruleRef: 'merch-rule-v1' } },
-    { id: skuB, currency: 'USD', unitAmountMinor: 105n, quantity: 2, priceMode: mode, discountMinor: 3n,
+    { id: skuB, currency: 'USD', unitAmountMinor: 105n, qty: 2, priceMode: mode, discountMinor: 3n,
       rate: { basisPoints: 500, jurisdiction: 'fixture-region-b', ruleRef: 'reduced-rule-v1' } },
-    { id: 'shipping-a', currency: 'USD', unitAmountMinor: 25n, quantity: 1, priceMode: mode, discountMinor: 0n,
+    { id: 'shipping-a', currency: 'USD', unitAmountMinor: 25n, qty: 1, priceMode: mode, discountMinor: 0n,
       rate: { basisPoints: 1900, jurisdiction: 'fixture-region-a', ruleRef: 'shipping-rule-v1' } },
   ] })
   const [first, second, shipping] = priced.lines
   return { idempotencyKey: key, buyerRef: { userId: buyer }, currency: 'USD', priceMode: mode,
     subtotal: first.originalNetMinor + second.originalNetMinor, shipping: shipping.originalNetMinor,
     tax: priced.taxMinor, discount: priced.discountNetMinor, total: priced.totalMinor,
-    lines: [first, second].map((item, index) => ({ variantId: item.id, kind: 'physical', qty: item.quantity,
+    lines: [first, second].map((item, index) => ({ variantId: item.id, kind: 'physical', qty: item.qty,
       unitPrice: item.unitNetMinor, lineTotal: item.originalNetMinor, currency: item.currency, vendorId: index === 0 ? sellerA : sellerB })),
     // These are the complete buyer-charge allocation, not a claim about withdrawable seller proceeds.
     splits: [{ vendorId: sellerA, amount: first.totalMinor, funder: 'vendor' },
@@ -129,7 +129,7 @@ try {
   }
   const huge = 9007199254740993n
   const priced = priceTaxedLines({ currency: 'USD', lines: [{ id: skuA, currency: 'USD', unitAmountMinor: huge,
-    quantity: 1, priceMode: 'exclusive', discountMinor: 0n, rate: { basisPoints: 0, jurisdiction: 'fixture', ruleRef: 'zero' } }] })
+    qty: 1, priceMode: 'exclusive', discountMinor: 0n, rate: { basisPoints: 0, jurisdiction: 'fixture', ruleRef: 'zero' } }] })
   const high = await db.transaction(tx => createOrder(tx, { idempotencyKey: 'exact-high-value', buyerRef: { userId: buyer }, currency: 'USD', priceMode: 'exclusive',
     subtotal: priced.originalNetMinor, shipping: 1n, tax: priced.taxMinor, discount: priced.discountNetMinor, total: priced.totalMinor + 1n,
     lines: [{ variantId: skuA, kind: 'physical', qty: 1, unitPrice: priced.lines[0].unitNetMinor, lineTotal: priced.originalNetMinor, currency: 'USD' }],

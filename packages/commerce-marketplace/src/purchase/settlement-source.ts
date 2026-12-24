@@ -4,7 +4,7 @@ import { eq } from 'drizzle-orm'
 import { getManualShipment } from '../manual.js'
 import { system } from '@openprim/util/actor'
 import type { PurchaseDbSchema } from './schema.js'
-import type { PurchaseComposition, PurchaseSellerFacts, PurchaseSettlementFacts } from './types.js'
+import type { PurchaseComposition, PurchaseVendorFacts, PurchaseSettlementFacts } from './types.js'
 import { integrity, safely } from './errors.js'
 import { lockSession, snapshot } from './rows.js'
 import { confirmationReference } from './keys.js'
@@ -20,7 +20,7 @@ export async function readPurchaseSettlementSource<S extends PurchaseDbSchema>(t
     const source = await snapshot(scoped, row)
     const [originalOrder] = await scoped.select({ chargeRef: order.chargeRef }).from(order).where(eq(order.id, row.orderId)).limit(1)
     integrity(originalOrder !== undefined)
-    const sellers: PurchaseSellerFacts[] = []
+    const vendors: PurchaseVendorFacts[] = []
     for (const vendorId of [...new Set(source.lines.map(line => line.vendorId))].sort()) {
       const lines = source.lines.filter(line => line.vendorId === vendorId), first = lines[0]!
       integrity(lines.every(line => line.vendorOwnerUserId === first.vendorOwnerUserId && line.settlementPolicyRef === first.settlementPolicyRef))
@@ -41,11 +41,11 @@ export async function readPurchaseSettlementSource<S extends PurchaseDbSchema>(t
         amountMinor: item.vendorShareMinor, refundedMinor: item.refundedVendorMinor }))
       integrity(components.length > 0 && components.every(item => item.refundedMinor >= 0n && item.refundedMinor <= item.amountMinor))
       if (row.state === 'paid') integrity(delivery.shipmentId !== null)
-      sellers.push({ vendorId, ownerUserId: first.vendorOwnerUserId, settlementPolicyRef: first.settlementPolicyRef,
+      vendors.push({ vendorId, ownerUserId: first.vendorOwnerUserId, settlementPolicyRef: first.settlementPolicyRef,
         shipmentId: delivery.shipmentId, confirmedAt, confirmationRef, components })
     }
     return { purchaseId: row.id, orderId: row.orderId, buyerUserId: row.buyerUserId, currency: row.currency, state: row.state,
       paidAt: source.finance.paidAt === null ? null : new Date(source.finance.paidAt),
-      paymentRef: source.finance.status === 'paid' ? originalOrder.chargeRef : null, sellers }
+      paymentRef: source.finance.status === 'paid' ? originalOrder.chargeRef : null, vendors: vendors }
   }))
 }

@@ -3,7 +3,7 @@ import { evictDurableObject, runInDurableObject } from 'cloudflare:test'
 import { env } from 'cloudflare:workers'
 import { describe, expect, expectTypeOf, it } from 'vitest'
 import { createSnapshots, type SnapshotEntry, type SnapshotStore } from '../snapshot.js'
-import { createDurableObjectSnapshotStore } from './durable-object.js'
+import { durableObjectSnapshots } from './durable-object.js'
 import { testSnapshotStore } from './store-contract.js'
 
 /** The documented maximum for one get() or put(). Local workerd does not enforce it, so these tests do. */
@@ -75,7 +75,7 @@ describe.each([
     ['older first', [1, 2]],
   ])('two writers racing inside the object leave the newer snapshot (%s)', async (_order, times) => {
     const stored = await runInDurableObject(createStub(), async (_object, state) => {
-      const store = createDurableObjectSnapshotStore(state.storage)
+      const store = durableObjectSnapshots(state.storage)
       await Promise.all(times.map((at) => store.keep(pages(200, at))))
       return store.read(pages(200, 0).map(({ name }) => name))
     })
@@ -85,7 +85,7 @@ describe.each([
 
   it('a read during a keep sees all of it or nothing', async () => {
     const seen = await runInDurableObject(createStub(), async (_object, state) => {
-      const store = createDurableObjectSnapshotStore(state.storage)
+      const store = durableObjectSnapshots(state.storage)
       const names = pages(300, 0).map(({ name }) => name)
       await store.keep(pages(300, 1))
       const [before, , after] = await Promise.all([store.read(names), store.keep(pages(300, 2)), store.read(names)])
@@ -113,7 +113,7 @@ describe.each([
         calls.push(keys)
         if (keys > DOCUMENTED_KEYS_PER_CALL) throw new RangeError('too many keys')
       }
-      const store = createDurableObjectSnapshotStore({
+      const store = durableObjectSnapshots({
         transaction: (closure) => {
           transactions++
           return state.storage.transaction((txn) =>
@@ -140,7 +140,7 @@ describe.each([
   it('never touches the other keys of the object', async () => {
     const keys = await runInDurableObject(createStub(), async (_object, state) => {
       await state.storage.put({ home: 'mine', 'snapshot:home': 'mine' })
-      const store = createDurableObjectSnapshotStore(state.storage)
+      const store = durableObjectSnapshots(state.storage)
       const before = await store.read(['home'])
       await store.keep([entry('home', 1)])
       return { before, all: Object.fromEntries(await state.storage.list()) }

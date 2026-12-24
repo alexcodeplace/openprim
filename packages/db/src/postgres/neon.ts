@@ -7,7 +7,7 @@ import type { PgRaw } from 'drizzle-orm/pg-core/query-builders/raw'
 import { logBatch } from '../batch-log.js'
 import type { Schema, TransactionalDatabase } from '../index.js'
 import { markTransactional, withPlainRows } from '../transaction.js'
-import { createNeonServerlessClient } from './neon-serverless.js'
+import { neonServerless } from './neon-serverless.js'
 
 export type NeonOptions = {
   /** For the queries over HTTP, such as a `signal`. You end its timers yourself. A transaction does not use them. */
@@ -42,7 +42,7 @@ export function neon<S extends Schema>(url: string, schema?: S, { fetchOptions, 
   }
   const transaction: TransactionalDatabase<S>['transaction'] = async (run, config) => {
     // On Workers, a connection belongs to one request, so none is kept for the next transaction.
-    const connection = createNeonServerlessClient({ connectionString: url, schema, logger })
+    const connection = neonServerless(url, schema, { logger })
     // Without a listener, a connection that breaks between two queries would end a Node process. The next query fails anyway.
     connection.$client.on('error', () => undefined)
     const opened: PoolClient[] = []

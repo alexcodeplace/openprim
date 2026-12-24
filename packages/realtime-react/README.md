@@ -9,10 +9,10 @@ npm install @openprim/realtime-react @openprim/realtime react
 ```
 
 ```tsx
-import { createRealtimeClient } from '@openprim/realtime/client'
+import { createRealtime } from '@openprim/realtime/client'
 import { RealtimeProvider, useChannel, usePresence } from '@openprim/realtime-react'
 
-const client = createRealtimeClient({ url: 'wss://example.com/live' })
+const client = createRealtime('wss://example.com/live')
 
 export function Room() {
   return (

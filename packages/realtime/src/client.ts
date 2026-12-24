@@ -15,8 +15,7 @@ export interface ReconnectPolicy {
   jitter?: number
 }
 
-export interface RealtimeClientOptions<F extends ServerFrame> {
-  url: string
+export interface RealtimeOptions<F extends ServerFrame> {
   protocols?: string | string[]
   reconnect?: false | ReconnectPolicy
   parse?: (data: unknown) => F | null
@@ -28,6 +27,11 @@ export interface RealtimeClientOptions<F extends ServerFrame> {
 export type RealtimeSendData = string | ArrayBuffer | ArrayBufferView<ArrayBuffer> | Blob
 
 export interface RealtimeClient<F extends ServerFrame> {
+  /**
+   * Hears every frame of one type, and connects for it. What it gives back stops that, and closes the connection when nobody
+   * else needs it.
+   */
+  on<T extends F['type']>(type: T, listener: (frame: F & { type: T }) => void): () => void
   /** Acquire connection ownership. First owner connects; returned release is idempotent. */
   retain(): () => void
   /** Local frame fan-out subscription. Does not define any wire-level subscription protocol. */
@@ -76,14 +80,17 @@ function normalizeReconnect(policy: ReconnectPolicy | undefined) {
   return { initialDelayMs, maxDelayMs, factor, jitter }
 }
 
-export function createRealtimeClient(
-  options: RealtimeClientOptions<ServerFrame> & { parse?: undefined },
+export function createRealtime(
+  url: string,
+  options?: RealtimeOptions<ServerFrame> & { parse?: undefined },
 ): RealtimeClient<ServerFrame>
-export function createRealtimeClient<F extends ServerFrame>(
-  options: RealtimeClientOptions<F> & { parse: (data: unknown) => F | null },
+export function createRealtime<F extends ServerFrame>(
+  url: string,
+  options: RealtimeOptions<F> & { parse: (data: unknown) => F | null },
 ): RealtimeClient<F>
-export function createRealtimeClient<F extends ServerFrame = ServerFrame>(
-  options: RealtimeClientOptions<F>,
+export function createRealtime<F extends ServerFrame = ServerFrame>(
+  url: string,
+  options: RealtimeOptions<F> = {},
 ): RealtimeClient<F> {
   const parse: (data: unknown) => F | null = options.parse
     ?? ((data: unknown) => defaultParse(data) as F | null)
@@ -159,7 +166,7 @@ export function createRealtimeClient<F extends ServerFrame = ServerFrame>(
     transition(isReconnect ? 'reconnecting' : 'connecting')
 
     const currentGeneration = ++generation
-    const ws = createSocket(options.url, options.protocols)
+    const ws = createSocket(url, options.protocols)
     socket = ws
 
     ws.onopen = () => {
@@ -199,7 +206,18 @@ export function createRealtimeClient<F extends ServerFrame = ServerFrame>(
     ws.onerror = () => {}
   }
 
-  return {
+  const client: RealtimeClient<F> = {
+    on(type, listener) {
+      const stop = client.subscribe((frame) => {
+        if (frame.type === type) listener(frame as F & { type: typeof type })
+      })
+      const release = client.retain()
+      return () => {
+        stop()
+        release()
+      }
+    },
+
     retain() {
       if (terminal) return () => {}
       retainCount += 1
@@ -253,4 +271,5 @@ export function createRealtimeClient<F extends ServerFrame = ServerFrame>(
       statusListeners.clear()
     },
   }
+  return client
 }

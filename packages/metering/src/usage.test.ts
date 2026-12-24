@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm'
 import { describe, expect, it, vi } from 'vitest'
-import { createPgliteClient } from '../../db/src/postgres/pglite.js'
+import { pglite } from '../../db/src/postgres/pglite.js'
 import { pushSchema } from './migrate.js'
 import { meteringSchema } from './schema.js'
 import { usage } from './usage.js'
@@ -29,7 +29,7 @@ function policy(overrides: Partial<EntitlementPolicy> = {}): EntitlementPolicy {
 }
 
 async function database() {
-  const db = createPgliteClient({ schema: meteringSchema })
+  const db = pglite(meteringSchema)
   await pushSchema(db)
   return db
 }

@@ -27,7 +27,7 @@ async function marketingBundle(label, code) {
 
 const marketingCoreOut = await marketingBundle(
   'core',
-  "import { validatePreSendLegalGate, getAdapter } from '@openprim/marketing'; globalThis.x = [validatePreSendLegalGate, getAdapter];",
+  "import { validatePreSendLegalGate, requireCapability } from '@openprim/marketing'; globalThis.x = [validatePreSendLegalGate, requireCapability];",
 )
 if (marketingCoreOut.text.includes('api.brevo.com')) {
   console.error('TREE-SHAKE FAIL: marketing core bundle pulled the brevo ESP adapter wire')
@@ -41,7 +41,7 @@ console.log('TREE-SHAKE PASS: marketing core excludes both adapters (no brevo wi
 
 const marketingSelfManagedOut = await marketingBundle(
   'self-managed',
-  "import { makeSelfManagedAdapter } from '@openprim/marketing/self-managed'; globalThis.x = makeSelfManagedAdapter;",
+  "import { createSelfManaged } from '@openprim/marketing/self-managed'; globalThis.x = createSelfManaged;",
 )
 // Both signs have to be here, or they prove nothing where they are missing.
 if (!marketingSelfManagedOut.text.includes(MAIL_ONLY_TEXT) || mailModules(marketingSelfManagedOut).length === 0) {
@@ -56,7 +56,7 @@ console.log(`TREE-SHAKE PASS: marketing self-managed composes mail (${mailModule
 
 const marketingBrevoOut = await marketingBundle(
   'brevo',
-  "import { makeBrevoAdapter } from '@openprim/marketing/brevo'; globalThis.x = makeBrevoAdapter;",
+  "import { brevo } from '@openprim/marketing/brevo'; globalThis.x = brevo;",
 )
 if (!marketingBrevoOut.text.includes('api.brevo.com')) {
   console.error('TREE-SHAKE FAIL: marketing brevo bundle is missing its own ESP wire')

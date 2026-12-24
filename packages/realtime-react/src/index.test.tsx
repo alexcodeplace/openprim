@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, render, renderHook } from '@testing-library/react'
 import type { ReactNode } from 'react'
-import { createRealtimeClient } from '@openprim/realtime/client'
+import { createRealtime } from '@openprim/realtime/client'
 import {
   Channel,
   RealtimeProvider,
@@ -54,8 +54,7 @@ class MockWebSocket {
 const last = () => MockWebSocket.instances[MockWebSocket.instances.length - 1]!
 
 function makeClient(url = 'wss://x/realtime') {
-  return createRealtimeClient({
-    url,
+  return createRealtime(url, {
     reconnect: false,
     createWebSocket: (nextUrl) => new MockWebSocket(nextUrl) as unknown as WebSocket,
   })

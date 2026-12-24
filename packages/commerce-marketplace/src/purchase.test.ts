@@ -175,7 +175,7 @@ describe('complete physical purchase composition', () => {
     await db.update(product).set({ status: 'archived' }).where(eq(product.id, PRODUCT_A))
     config.markets = []
     expect(await prepare(config, input, { visitorRef: 'another_authenticated_visitor_entropy_001', receipts: [] })).toEqual(first)
-    await expect(prepare(deps(), { ...input, lines: [{ variantId: SKU_A, quantity: 2 }, input.lines[1]!] }))
+    await expect(prepare(deps(), { ...input, lines: [{ variantId: SKU_A, qty: 2 }, input.lines[1]!] }))
       .rejects.toMatchObject({ code: 'PURCHASE_CONFLICT' })
     expect(await db.select().from(stockReservation)).toHaveLength(2)
   })
@@ -185,7 +185,7 @@ describe('complete physical purchase composition', () => {
     const original = structuredClone(input)
     const view = await db.transaction(tx => {
       const pending = preparePurchase(tx, config, actor, input, attribution)
-      input.lines[0]!.quantity = 8
+      input.lines[0]!.qty = 8
       input.address!.line1 = 'Mutated address'
       config.markets[0]!.provider = 'wrong-provider'
       config.markets[0]!.holdSeconds = 1

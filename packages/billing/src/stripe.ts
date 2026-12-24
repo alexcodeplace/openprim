@@ -246,10 +246,7 @@ export type StripeProvider = Omit<PaymentProvider, 'refund'> & PayoutProvider & 
   cancelCharge(ref: StripeChargeRef): Promise<StripeChargeReading>
 }
 
-/** With `StripeCreds` you get all of its calls. The second form is for code that has its options as `unknown`. */
-type StripeFactory = { (creds: StripeCreds): StripeProvider; (creds: unknown): PaymentProvider }
-
-export const stripe: StripeFactory = (creds: unknown): StripeProvider => {
+export const stripe = (creds: StripeCreds): StripeProvider => {
   const {
     secretKey,
     webhookSecret,
@@ -258,7 +255,7 @@ export const stripe: StripeFactory = (creds: unknown): StripeProvider => {
     authorizeConnectSplit,
     resolvePaymentIntentId,
     refundRouting: routing,
-  } = creds as StripeCreds
+  } = creds
   // Only a setting that is left out has a default. Null is a mistake, and is refused below.
   const refundRouting = routing === undefined ? 'legacy-connect' : routing
 

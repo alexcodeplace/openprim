@@ -11,14 +11,14 @@ A shop with several sellers uses the purchases of `@openprim/commerce-marketplac
 `@openprim/commerce-checkout/paypal` takes PayPal payments from the first click to the last refund. You wire up five calls:
 
 ```ts
-import { PaypalProvider } from '@openprim/billing/paypal'
+import { paypal } from '@openprim/billing/paypal'
 import { paypalCheckout } from '@openprim/commerce-checkout/paypal'
 import { fulfillOrder } from '@openprim/commerce-fulfillment'
 import type { Actor } from '@openprim/util/actor'
 
 const checkout = paypalCheckout({
   db,
-  payments: new PaypalProvider({ clientId, clientSecret, webhookId, merchantId }),
+  payments: paypal({ clientId, clientSecret, webhookId, merchantId }),
   deliver: (order) => fulfillOrder(ports, order, { automatic: true }),
   returnUrl: 'https://shop.example/paypal/return',
   cancelUrl: 'https://shop.example/cart',
@@ -219,13 +219,13 @@ When the provider doesn't answer, `start` throws `PaymentUnclearError`: send the
 This part is for a checkout you wire yourself, with `startCheckout`.
 
 
-`makeSettlementDispatch` marks an order paid when its payment covers the total in the order's currency. Pass
+`createSettlementDispatch` marks an order paid when its payment covers the total in the order's currency. Pass
 `settlementPreflight` too, so the same comparison happens before `ingestWebhook` books the money:
 
 ```ts
 import { confirmRefund, confirmRefundFailed, ingestWebhook } from '@openprim/billing'
 import { parseOrderId } from '@openprim/commerce-checkout'
-import { makeSettlementDispatch } from '@openprim/commerce-checkout/webhook'
+import { createSettlementDispatch } from '@openprim/commerce-checkout/webhook'
 import { getOrderById } from '@openprim/commerce-orders'
 import { recordRefundFailed } from '@openprim/commerce-orders/returns'
 import { dbLedger } from '@openprim/ledger'
@@ -235,7 +235,7 @@ const ledger = dbLedger(deps.db)
 const paymentWebhook = (request: Request) => ingestWebhook(request, {
   provider: deps.provider, ledger, dedupStore,
   dispatch: async (event) => {
-    await makeSettlementDispatch(deps)(event)
+    await createSettlementDispatch(deps)(event)
     // Books what went back, also of a payment that came too late. A refund that you book after `executeRefund` counts once.
     if (event.kind === 'refund') await confirmRefund(event.refundKey, event, { ledger })
     // The bank sent a refund back, maybe weeks later. You have the money again, so pay the buyer in another way.
@@ -297,7 +297,7 @@ again, or your Drizzle migrations: they make the table `checkout_cart`. Take wha
 
 ### Payments that fail days later
 
-A bank debit can bounce days after the buyer was done, and a voucher can run out. `makeSettlementDispatch` marks the order `failed`
+A bank debit can bounce days after the buyer was done, and a voucher can run out. `createSettlementDispatch` marks the order `failed`
 then. After a refused card the order stays open, because the buyer is still there and can try again.
 
 Subscribe your Stripe webhook to `payment_intent.payment_failed` for this, and give back in `onFail` what you held for the order:

@@ -5,7 +5,7 @@ import { runNeonNativeProfile, runNeonNativeNegative } from '../../test-support/
 import { startNeonNativeFixture } from '../../test-support/neon-native-fixture.mjs'
 import { Pool } from '@neondatabase/serverless'
 import { createOwnedNeonLifecycle } from './neon-owned-lifecycle.js'
-import { createNeonServerlessClient } from './neon-serverless.js'
+import { neonServerless } from './neon-serverless.js'
 
 const context = vi.hoisted(() => ({ fixture: undefined as Awaited<ReturnType<typeof startNeonNativeFixture>> | undefined }))
 vi.mock('@neondatabase/serverless', async (original) => {
@@ -40,9 +40,7 @@ async function closeSettled(db: { close(): Promise<void> }): Promise<void> {
   })
 }
 function handle(poolConfig = { connectionTimeoutMillis: 300, query_timeout: 700, statement_timeout: 500 }) {
-  const db = createNeonServerlessClient({
-    connectionString: 'postgresql://test@fixture.invalid/postgres', poolConfig,
-  })
+  const db = neonServerless('postgresql://test@fixture.invalid/postgres', undefined, { poolConfig })
   handles.push(db)
   return db
 }
@@ -252,9 +250,8 @@ it('settles a rejected signaling guard finitely using actual later child exit', 
 
 it('terminates before first connect and seals direct, deferred, prepared and captured pool entrypoints', async () => {
   const table = pgTable('neon_deadline_proof', { id: integer('id') })
-  const db = createNeonServerlessClient({
-    connectionString: 'postgresql://test@fixture.invalid/postgres',
-    schema: { table }, poolConfig: { connectionTimeoutMillis: 300 },
+  const db = neonServerless('postgresql://test@fixture.invalid/postgres', { table }, {
+    poolConfig: { connectionTimeoutMillis: 300 },
   })
   handles.push(db)
   const before = context.fixture!.state.allocations
@@ -520,8 +517,7 @@ it.each(['raw', 'late'] as const)(
 
 it('operation pre-expiry allocates no actual native transport', () => {
   const before = context.fixture!.state.allocations
-  expect(() => createNeonServerlessClient({
-    connectionString: 'postgresql://test@fixture.invalid/postgres',
+  expect(() => neonServerless('postgresql://test@fixture.invalid/postgres', undefined, {
     operation: { signal: new AbortController().signal, remainingMs: () => 0 },
   })).toThrow(expect.objectContaining({ code: 'NEON_OPERATION', reason: 'expired' }))
   expect(context.fixture!.state.allocations).toBe(before)
@@ -530,8 +526,7 @@ it('operation pre-expiry allocates no actual native transport', () => {
 it('operation abort seals an actual pending transaction and leaves another handle usable', async () => {
   const controller = new AbortController()
   const start = performance.now()
-  const db = createNeonServerlessClient({
-    connectionString: 'postgresql://test@fixture.invalid/postgres',
+  const db = neonServerless('postgresql://test@fixture.invalid/postgres', undefined, {
     poolConfig: { connectionTimeoutMillis: 300, query_timeout: 2000, statement_timeout: 1500 },
     operation: { signal: controller.signal, remainingMs: () => 5000 - (performance.now() - start) },
   })
@@ -563,8 +558,7 @@ it('operation abort seals an actual pending transaction and leaves another handl
 
 it('earlier remaining-time admission actively terminates a real pending native statement', async () => {
   let remaining = 5000
-  const db = createNeonServerlessClient({
-    connectionString: 'postgresql://test@fixture.invalid/postgres',
+  const db = neonServerless('postgresql://test@fixture.invalid/postgres', undefined, {
     poolConfig: { connectionTimeoutMillis: 300, query_timeout: 2000, statement_timeout: 1500 },
     operation: { signal: new AbortController().signal, remainingMs: () => remaining },
   })

@@ -1,6 +1,6 @@
 import { it, expect } from 'vitest'
-import { makeInMemoryRecordStore } from '@openprim/record-store'
-import { makeCaptureAdapter, type CapturedMail } from './capture.js'
+import { createMemoryRecords } from '@openprim/record-store'
+import { createMailCapture, type CapturedMail } from './capture.js'
 import type { MailMessage } from './index.js'
 
 const sampleMessage: MailMessage = {
@@ -18,8 +18,8 @@ const sampleMessage: MailMessage = {
 }
 
 it('captures the message verbatim and returns the stored id with default provider', async () => {
-  const store = makeInMemoryRecordStore<CapturedMail>()
-  const adapter = makeCaptureAdapter({ store })
+  const store = createMemoryRecords<CapturedMail>()
+  const adapter = createMailCapture(store)
 
   const result = await adapter.send(sampleMessage)
   const page = await store.list()
@@ -29,8 +29,8 @@ it('captures the message verbatim and returns the stored id with default provide
 })
 
 it('uses the provider label override', async () => {
-  const store = makeInMemoryRecordStore<CapturedMail>()
-  const adapter = makeCaptureAdapter({ store, provider: 'preview' })
+  const store = createMemoryRecords<CapturedMail>()
+  const adapter = createMailCapture(store, { provider: 'preview' })
 
   const result = await adapter.send(sampleMessage)
 
@@ -38,8 +38,8 @@ it('uses the provider label override', async () => {
 })
 
 it('appends multiple messages newest-first', async () => {
-  const store = makeInMemoryRecordStore<CapturedMail>()
-  const adapter = makeCaptureAdapter({ store })
+  const store = createMemoryRecords<CapturedMail>()
+  const adapter = createMailCapture(store)
 
   const first = { ...sampleMessage, subject: 'First' }
   const second = { ...sampleMessage, subject: 'Second' }

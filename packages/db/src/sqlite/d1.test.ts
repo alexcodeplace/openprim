@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { sql } from 'drizzle-orm'
 import { Miniflare } from 'miniflare'
-import { createD1Client, d1AssertPreviousChanges, isD1BatchError } from './d1.js'
+import { d1, d1AssertPreviousChanges, isD1BatchError } from './d1.js'
 
 async function d1Binding() {
   const miniflare = new Miniflare({
@@ -12,11 +12,11 @@ async function d1Binding() {
   return { miniflare, binding: await miniflare.getD1Database('DB') }
 }
 
-describe('createD1Client', () => {
+describe('d1', () => {
   it('has query and atomic batch capabilities, but no transaction', async () => {
     const { miniflare, binding } = await d1Binding()
     try {
-      const db = createD1Client(binding)
+      const db = d1(binding)
       expect(typeof db.execute).toBe('function')
       expect(typeof db.batch).toBe('function')
       expect('transaction' in db).toBe(false)
@@ -39,7 +39,7 @@ describe('createD1Client', () => {
         { success: true, results: [{ id: 'one', value: 'first' }], meta: {} },
       ]),
     }
-    const db = createD1Client(binding)
+    const db = d1(binding)
     const result = await db.batch([
       db.prepare(sql`INSERT INTO entries VALUES ('one', 'first')`),
       db.prepare<{ id: string; value: string }>(sql`SELECT * FROM entries`),
@@ -52,7 +52,7 @@ describe('createD1Client', () => {
     const statement = { bind: vi.fn(() => statement), all: vi.fn(), run: vi.fn() }
     const binding = { prepare: vi.fn(() => statement), batch: vi.fn().mockRejectedValue(new Error('refused')) }
     const logQuery = vi.fn()
-    const db = createD1Client(binding, { logger: { logQuery } })
+    const db = d1(binding, undefined, { logger: { logQuery } })
     const first = db.prepare(sql`UPDATE entries SET value = ${'a'} WHERE id = ${1}`)
     const second = db.prepare(sql`DELETE FROM entries WHERE id = ${2}`)
     expect(logQuery).not.toHaveBeenCalled()
@@ -68,7 +68,7 @@ describe('createD1Client', () => {
     const { miniflare, binding } = await d1Binding()
     try {
       await binding.exec('CREATE TABLE entries (id text primary key, value text not null)')
-      const db = createD1Client(binding)
+      const db = d1(binding)
       const id = 'parameterized-one'
       const value = 'bound value'
       const result = await db.batch([
@@ -88,7 +88,7 @@ describe('createD1Client', () => {
 
   it('rejects an empty atomic batch before calling the binding', async () => {
     const binding = { prepare: vi.fn(), batch: vi.fn() }
-    const db = createD1Client(binding)
+    const db = d1(binding)
     await expect(db.batch([] as unknown as [never])).rejects.toSatisfy(isD1BatchError)
     expect(binding.batch).not.toHaveBeenCalled()
   })
@@ -97,7 +97,7 @@ describe('createD1Client', () => {
     const { miniflare, binding } = await d1Binding()
     try {
       await binding.exec('CREATE TABLE entries (id text primary key, version integer not null, value text not null); INSERT INTO entries VALUES (\'one\', 1, \'before\')')
-      const db = createD1Client(binding)
+      const db = d1(binding)
 
       await expect(db.batch([
         db.prepare(sql`UPDATE entries SET version = 2, value = 'after' WHERE id = 'one' AND version = 1`),
@@ -127,7 +127,7 @@ describe('createD1Client', () => {
     const { miniflare, binding } = await d1Binding()
     try {
       await binding.exec('CREATE TABLE entries (id text primary key, value text not null)')
-      const db = createD1Client(binding)
+      const db = d1(binding)
       await expect(db.batch([
         db.prepare(sql`INSERT INTO entries VALUES ('rolled-back', 'nope')`),
         db.prepare(sql`INSERT INTO missing_table VALUES ('fails')`),

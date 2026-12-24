@@ -33,7 +33,7 @@ describe('explicit server-owned Stripe refund routing', () => {
   it('rejects malformed or contradictory factory routing without invoking a provider or authorizer', () => {
     for (const value of ['', 'automatic', null, true, {}]) {
       const f = fixture()
-      expect(() => stripe({ ...f.creds, refundRouting: value })).toThrow(expect.objectContaining({ name: 'InvalidRequestError', context: { field: 'refundRouting' } }))
+      expect(() => stripe({ ...f.creds, refundRouting: value as never })).toThrow(expect.objectContaining({ name: 'InvalidRequestError', context: { field: 'refundRouting' } }))
       expect(f.create).not.toHaveBeenCalled()
     }
     const f = fixture('platform'), authorizeConnectSplit = vi.fn().mockResolvedValue(true)

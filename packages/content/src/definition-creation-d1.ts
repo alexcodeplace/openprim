@@ -1,4 +1,4 @@
-import type { D1PreparedContribution } from '@openprim/db/sqlite/d1'
+import type { D1PreparedContribution } from '@openprim/db/d1'
 import type { Actor } from '@openprim/util/actor'
 import { definitionD1Reads, prepareDefinitionMutationD1, type D1DefinitionDb, type DefinitionD1Dependencies } from './definition-change-d1.js'
 import { planCreateContentType, type CodeContentType, type ContentTypeDefinition, type ResolvedContentType } from './registry.js'

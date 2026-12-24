@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { UnsupportedOperation, type MarketingAdapter } from './index.js'
 import { createSegment } from './segments.js'
-import { makeSelfManagedAdapter } from './self-managed.js'
+import { createSelfManaged } from './self-managed.js'
 import { createMemoryComplianceStore } from './compliance.js'
 
 function fakeAdapter(supports: MarketingAdapter['supports']): MarketingAdapter {
@@ -57,7 +57,7 @@ describe('segments capability', () => {
   })
 
   it('throws UnsupportedOperation on a non-supporting adapter', async () => {
-    const adapter = makeSelfManagedAdapter({
+    const adapter = createSelfManaged({
       from: 'news@example.com',
       mail: { send: async () => ({ id: '1', provider: 'fake' }) },
       store: {

@@ -6,7 +6,7 @@ export interface TaxPriceLine {
   id: string
   currency: string
   unitAmountMinor: bigint
-  quantity: number
+  qty: number
   priceMode: 'inclusive' | 'exclusive'
   discountMinor: bigint
   rate: TaxRateEvidence
@@ -71,12 +71,12 @@ function copyLine(input: TaxPriceLine, expectedCurrency: string): TaxPriceLine {
   if (lineCurrency !== expectedCurrency) invalid('currency')
   const unitAmountMinor = inputAmount(input.unitAmountMinor, 'unitAmountMinor')
   const discountMinor = inputAmount(input.discountMinor, 'discountMinor')
-  const quantity = input.quantity, priceMode = input.priceMode, basisPoints = input.rate.basisPoints
-  if (!Number.isSafeInteger(quantity) || quantity < 1 || quantity > 2_147_483_647) invalid('quantity')
+  const qty = input.qty, priceMode = input.priceMode, basisPoints = input.rate.basisPoints
+  if (!Number.isSafeInteger(qty) || qty < 1 || qty > 2_147_483_647) invalid('qty')
   if (priceMode !== 'inclusive' && priceMode !== 'exclusive') invalid('priceMode')
   if (!Number.isSafeInteger(basisPoints) || basisPoints < 0 || basisPoints > 1_000_000) invalid('basisPoints')
-  if (discountMinor > bounded(unitAmountMinor * BigInt(quantity), 'enteredLineTotal')) invalid('discountMinor')
-  return { id, currency: lineCurrency, unitAmountMinor, quantity, priceMode, discountMinor,
+  if (discountMinor > bounded(unitAmountMinor * BigInt(qty), 'enteredLineTotal')) invalid('discountMinor')
+  return { id, currency: lineCurrency, unitAmountMinor, qty, priceMode, discountMinor,
     rate: { basisPoints, jurisdiction: text(input.rate.jurisdiction, 'jurisdiction'), ruleRef: text(input.rate.ruleRef, 'ruleRef') } }
 }
 function split(amount: bigint, mode: TaxPriceLine['priceMode'], rate: VatRate): { net: bigint; tax: bigint; gross: bigint } {
@@ -88,7 +88,7 @@ function split(amount: bigint, mode: TaxPriceLine['priceMode'], rate: VatRate): 
   return { net: amount, tax: result.vat, gross: result.gross }
 }
 function priceLine(input: TaxPriceLine): TaxPricedLine {
-  const rate = fromBasisPoints(input.rate.basisPoints), quantity = BigInt(input.quantity)
+  const rate = fromBasisPoints(input.rate.basisPoints), quantity = BigInt(input.qty)
   const original = split(input.unitAmountMinor, input.priceMode, rate)
   const originalNetMinor = bounded(original.net * quantity, 'originalNetMinor')
   const originalGross = bounded(original.gross * quantity, 'originalGrossMinor')

@@ -1,6 +1,6 @@
 import { eq, sql } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
-import { createPgliteClient } from '@openprim/db/pglite'
+import { pglite } from '@openprim/db/pglite'
 import { system } from '@openprim/util/actor'
 import { createOrder } from './create-order.js'
 import { isOrderValidationError } from './errors.js'
@@ -17,7 +17,7 @@ const VENDOR_A = 'vendor-a'
 const VENDOR_B = 'vendor-b'
 
 async function freshDb() {
-  const db = createPgliteClient({ schema: ordersSchema })
+  const db = pglite(ordersSchema)
   await pushSchema(db)
   return db
 }

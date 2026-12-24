@@ -50,17 +50,17 @@ export async function quote<S extends PurchaseDbSchema>(tx: PostgresTransaction<
     const discountMinor = discounts.get(line.variantId) ?? 0n
     const resolved = copyTax(await deps.tax.resolve(tx, { currency: market.currency, destinationCountry: delivery.address.country,
       vendorCountry: delivery.origin.country, vendorId: line.vendorId, productId: line.productId, kind: 'merchandise',
-      unitAmountMinor: line.unitAmountMinor, quantity: line.quantity, priceMode: line.priceMode, discountMinor, discountFunder: discount?.funder ?? null }))
+      unitAmountMinor: line.unitAmountMinor, qty: line.quantity, priceMode: line.priceMode, discountMinor, discountFunder: discount?.funder ?? null }))
     pricedInput.push({ id: line.variantId, currency: market.currency, unitAmountMinor: line.unitAmountMinor,
-      quantity: line.quantity, priceMode: line.priceMode, discountMinor, rate: resolved.rate })
+      qty: line.quantity, priceMode: line.priceMode, discountMinor, rate: resolved.rate })
     collectors.set(line.variantId, resolved.collector)
   }
   for (const delivery of deliveries) {
     const id = deliveryItemId(delivery.vendorId)
     const resolved = copyTax(await deps.tax.resolve(tx, { currency: market.currency, destinationCountry: delivery.address.country,
       vendorCountry: delivery.origin.country, vendorId: delivery.vendorId, productId: null, kind: 'shipping',
-      unitAmountMinor: delivery.selectedAmountMinor, quantity: 1, priceMode: delivery.priceMode, discountMinor: 0n, discountFunder: null }))
-    pricedInput.push({ id, currency: market.currency, unitAmountMinor: delivery.selectedAmountMinor, quantity: 1,
+      unitAmountMinor: delivery.selectedAmountMinor, qty: 1, priceMode: delivery.priceMode, discountMinor: 0n, discountFunder: null }))
+    pricedInput.push({ id, currency: market.currency, unitAmountMinor: delivery.selectedAmountMinor, qty: 1,
       priceMode: delivery.priceMode, discountMinor: 0n, rate: resolved.rate })
     collectors.set(id, resolved.collector)
   }

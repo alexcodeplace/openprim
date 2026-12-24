@@ -215,7 +215,7 @@ async function loadStoredResult<S extends Schema>(
 
 export { isInvoiceError, toInvoiceError } from './errors.js'
 export { invoiceDocumentRecord, invoicingSchema, pushSchema } from './table.js'
-export { MockInvoiceProvider } from './mock-provider.js'
+export { createMockInvoicing, type MockInvoiceProvider } from './mock-provider.js'
 export { validatePaymentEvidence } from './payment-evidence.js'
 export type { InvoiceError, InvoiceErrorCode } from './errors.js'
 export type { InvoiceProvider } from './port.js'

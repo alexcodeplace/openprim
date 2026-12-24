@@ -30,7 +30,7 @@ const calculator = ownRates([
 const { lines, shipping } = await calculateTax(calculator, {
   currency: 'EUR', priceMode: 'inclusive', date: '2026-12-23',
   shipTo: { country: 'NL' },
-  lines: [{ id: 'cheese', amountMinor: 1090n, quantity: 2, taxCategory: 'food' }],
+  lines: [{ id: 'cheese', amountMinor: 1090n, qty: 2, taxCategory: 'food' }],
   shipping: { amountMinor: 545n },
 })
 lines[0].taxMinor // 90n

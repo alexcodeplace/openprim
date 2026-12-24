@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { executeWithFallback, type AIRequest } from './index.js'
-import { makeGoogleAdapter } from './google.js'
+import { google } from './google.js'
 
 const request: AIRequest = { model: 'fixture', messages: [{ role: 'user', content: 'Return JSON' }], responseFormat: 'json' }
 function response(text: string) {
@@ -17,7 +17,7 @@ describe('explicit JSON generation', () => {
       return Response.json(response(content))
     })
     vi.stubGlobal('fetch', fetch)
-    const adapter = makeGoogleAdapter({ apiKey: 'synthetic-key' })
+    const adapter = google('synthetic-key')
     expect(adapter.supportsJsonOutput).toBe(true)
     expect((await adapter.callWithMetadata(request)).content).toBe(content)
     expect(fetch).toHaveBeenCalledTimes(1)
@@ -28,7 +28,7 @@ describe('explicit JSON generation', () => {
       candidates: [{ finishReason, content: { parts: [{ text: '' }] } }],
       usageMetadata: { promptTokenCount: 1, candidatesTokenCount: 0 },
     })))
-    const result = await makeGoogleAdapter({ apiKey: 'synthetic-key' }).callWithMetadata(request)
+    const result = await google('synthetic-key').callWithMetadata(request)
     expect(result.metadata.finishReason).toBe(finishReason)
     expect(result.content).toBe('')
   })
@@ -40,14 +40,14 @@ describe('explicit JSON generation', () => {
     })
     vi.stubGlobal('fetch', fetch)
     const plain: AIRequest = { model: request.model, messages: request.messages }
-    expect((await makeGoogleAdapter({ apiKey: 'synthetic-key' }).call(plain)).content).toBe('ordinary text')
+    expect((await google('synthetic-key').call(plain)).content).toBe('ordinary text')
     expect(fetch).toHaveBeenCalledTimes(1)
   })
 
   it.each(['', '{broken', '```json\n{}\n```'])('rejects invalid JSON without leaking candidate text', async text => {
     const fetch = vi.fn(async () => Response.json(response(text)))
     vi.stubGlobal('fetch', fetch)
-    await expect(makeGoogleAdapter({ apiKey: 'synthetic-key' }).call(request)).rejects.toMatchObject({
+    await expect(google('synthetic-key').call(request)).rejects.toMatchObject({
       name: 'GenerationResponseError', code: 'invalid_response', message: 'Invalid generation response',
     })
     expect(fetch).toHaveBeenCalledTimes(1)
@@ -56,7 +56,7 @@ describe('explicit JSON generation', () => {
   it.each([null, false, '', 'json_object', {}, []].map(format => ({ format })))('rejects malformed requested format before creating a client: %j', async ({ format }) => {
     const createClient = vi.fn(() => ({ models: { generateContent: vi.fn(async () => response('{}')) } }))
     const malformed = { ...request, responseFormat: format } as unknown as AIRequest
-    await expect(makeGoogleAdapter({ apiKey: 'synthetic-key', createClient }).call(malformed)).rejects.toMatchObject({
+    await expect(google('synthetic-key', { createClient }).call(malformed)).rejects.toMatchObject({
       name: 'GenerationControlError', code: 'invalid_request',
     })
     expect(createClient).not.toHaveBeenCalled()
@@ -73,7 +73,7 @@ describe('explicit JSON generation', () => {
 
   it('passes JSON MIME through the existing injected-client seam', async () => {
     const generateContent = vi.fn(async () => response('{}'))
-    const adapter = makeGoogleAdapter({ apiKey: 'synthetic-key', createClient: () => ({ models: { generateContent } }) })
+    const adapter = google('synthetic-key', { createClient: () => ({ models: { generateContent } }) })
     await adapter.call(request)
     expect(generateContent).toHaveBeenCalledTimes(1)
     expect(generateContent).toHaveBeenCalledWith(expect.objectContaining({

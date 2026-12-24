@@ -1,9 +1,11 @@
 import { isOutboundFetchError, outboundFetch, readBoundedText, remainingMs } from '@openprim/util/outbound-fetch'
 import { refuseFiles } from './files.js'
 import {
+  createMail,
   MailProviderError,
   MailValidationError,
   type AttachmentSupport,
+  type CreateMailOpts,
   type MailAdapter,
   type MailMessage,
   type MailResult,
@@ -11,9 +13,8 @@ import {
 } from './index.js'
 import { toResendPayload } from './resend-payload.js'
 
-export type ResendAdapterConfig<M extends MailMessage = PlainMailMessage> = {
-  apiKey: string
-  fetchImpl?: typeof fetch
+export type ResendOptions<M extends MailMessage = PlainMailMessage> = CreateMailOpts & {
+  fetch?: typeof fetch
   /** `resendAttachments` from `@openprim/mail/attachments`. */
   attachments?: AttachmentSupport<'resend', M>
 }
@@ -40,12 +41,12 @@ async function acknowledgment(response: Response, timeoutMs: number): Promise<Ma
   } catch { return invalidResponse() }
 }
 
-/** Original message mapping over one explicit provider request, without SDK logging or ambient routing. */
-export function makeResendAdapter<M extends MailMessage = PlainMailMessage>(config: ResendAdapterConfig<M>): MailAdapter<M> {
-  const { apiKey, attachments, fetchImpl: fetcher = globalThis.fetch } = config ?? {} as ResendAdapterConfig<M>
+/** Email through Resend. One request per email, to Resend and nowhere else, and nothing is logged. */
+export function resend<M extends MailMessage = PlainMailMessage>(apiKey: string, options: ResendOptions<M> = {}): MailAdapter<M> {
+  const { attachments, fetch: fetcher = globalThis.fetch } = options
   if (typeof apiKey !== 'string' || !/^[\x21-\x7e]{1,512}$/.test(apiKey)) throw new MailValidationError('Invalid Resend configuration', 'apiKey')
-  if (typeof fetcher !== 'function') throw new MailValidationError('Invalid Resend configuration', 'fetchImpl')
-  return {
+  if (typeof fetcher !== 'function') throw new MailValidationError('Invalid Resend configuration', 'fetch')
+  return createMail<M>({
     async send(msg: M): Promise<MailResult> {
       const files = (attachments ?? refuseFiles)(msg, 'resend'), budgetMs = files ? FILES_BUDGET_MS : SEND_BUDGET_MS
       let body: string, originalKey: unknown
@@ -74,5 +75,5 @@ export function makeResendAdapter<M extends MailMessage = PlainMailMessage>(conf
       }
       return acknowledgment(response, remainingMs(started, budgetMs))
     },
-  }
+  }, options)
 }

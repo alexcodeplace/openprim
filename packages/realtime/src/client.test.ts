@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ServerFrame } from './index.js'
-import { createRealtimeClient } from './client.js'
+import { createRealtime } from './client.js'
 
 interface TestFrame extends ServerFrame<'ping'> {
   v: 1
@@ -21,7 +21,7 @@ const parseTestFrame = (data: unknown): TestFrame | null => {
 
 if (false) {
   // @ts-expect-error A narrowed frame type must be backed by an explicit runtime parser.
-  createRealtimeClient<TestFrame>({ url: 'wss://example.test/realtime' })
+  createRealtime<TestFrame>('wss://example.test/realtime')
 }
 
 class FakeWebSocket {
@@ -64,8 +64,7 @@ class FakeWebSocket {
 
 function harness(options: { reconnect?: false | { initialDelayMs: number; maxDelayMs: number; factor: number; jitter: number }; random?: () => number } = {}) {
   const sockets: FakeWebSocket[] = []
-  const client = createRealtimeClient<TestFrame>({
-    url: 'wss://example.test/realtime',
+  const client = createRealtime<TestFrame>('wss://example.test/realtime', {
     reconnect: options.reconnect,
     random: options.random,
     parse: parseTestFrame,
@@ -80,7 +79,7 @@ function harness(options: { reconnect?: false | { initialDelayMs: number; maxDel
 
 afterEach(() => vi.useRealTimers())
 
-describe('createRealtimeClient', () => {
+describe('createRealtime', () => {
   it('shares one socket across retains and closes on the last idempotent release', () => {
     const { client, sockets } = harness()
     const releaseA = client.retain()
@@ -133,8 +132,7 @@ describe('createRealtimeClient', () => {
 
   it('default parser validates the full ServerFrame trust-boundary floor', () => {
     const sockets: FakeWebSocket[] = []
-    const client = createRealtimeClient({
-      url: 'wss://example.test/realtime',
+    const client = createRealtime('wss://example.test/realtime', {
       reconnect: false,
       createWebSocket: () => {
         const socket = new FakeWebSocket()

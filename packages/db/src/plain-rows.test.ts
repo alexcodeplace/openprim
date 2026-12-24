@@ -5,13 +5,13 @@ import { drizzle } from 'drizzle-orm/pglite'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { fromDrizzle, withTransactionIdentity } from './index.js'
 import { neon } from './postgres/neon.js'
-import { createPgliteClient } from './postgres/pglite.js'
+import { pglite } from './postgres/pglite.js'
 
 const url = 'postgresql://fixture:fixture@fixture.invalid/db'
 const one = sql`SELECT 1 AS one`
 
 describe.each([
-  ['the client for PGlite', () => { const db = createPgliteClient(); return { db, stop: () => db.$client.close() } }],
+  ['the client for PGlite', () => { const db = pglite(); return { db, stop: () => db.$client.close() } }],
   ['fromDrizzle', () => { const client = new PGlite(); return { db: fromDrizzle(drizzle(client)), stop: () => client.close() } }],
   ['a client of your own that you branded', () => { const client = new PGlite(); return { db: withTransactionIdentity(drizzle(client)), stop: () => client.close() } }],
 ] as const)('execute of %s', (_name, open) => {
@@ -31,7 +31,7 @@ describe.each([
   })
 
   it('gives the same in a transaction, and passes an error on', async () => {
-    await (opened.db as ReturnType<typeof createPgliteClient>).transaction(async (tx) => {
+    await (opened.db as ReturnType<typeof pglite>).transaction(async (tx) => {
       expect(await tx.execute(one)).toStrictEqual([{ one: 1 }])
       await tx.transaction(async (inner) => { expect(await inner.execute(one)).toStrictEqual([{ one: 1 }]) })
     })

@@ -1,11 +1,11 @@
 import type { Database } from '@openprim/db'
-import { createPgliteClient } from '@openprim/db/pglite'
+import { pglite } from '@openprim/db/pglite'
 import { eq, sql } from 'drizzle-orm'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { settleCharge, type PaymentProvider } from '../index.js'
 import { billingSchema, chargeIntents, dbIntents, dbWebhookEvents, pushSchema, reconcileOpenCharges, webhookEvents, type ReconcileOpenChargesDeps } from './index.js'
 
-const db = createPgliteClient({ schema: billingSchema })
+const db = pglite(billingSchema)
 beforeAll(async () => {
   await pushSchema(db)
   await pushSchema(db) // a second time changes nothing

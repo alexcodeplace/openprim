@@ -1,5 +1,5 @@
 import { createInTurn, isD1Client } from '@openprim/db/locking'
-import { isD1BatchError } from '@openprim/db/sqlite/d1'
+import { isD1BatchError } from '@openprim/db/d1'
 import { sql } from 'drizzle-orm'
 import type { ContentDb } from './query.js'
 import { readRows, type ContentSqlReader } from './rows.js'

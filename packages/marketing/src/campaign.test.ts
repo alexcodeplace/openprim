@@ -1,13 +1,13 @@
 // A campaign through the real mail adapters, against providers that behave as their documentation says.
 import { createMail, MailProviderError, type MailAdapter } from '@openprim/mail'
-import { makeBrevoAdapter } from '@openprim/mail/brevo'
-import { makeResendAdapter } from '@openprim/mail/resend'
-import { makeSendGridAdapter } from '@openprim/mail/sendgrid'
+import { brevo as brevoMail } from '@openprim/mail/brevo'
+import { resend } from '@openprim/mail/resend'
+import { sendgrid as sendgridMail } from '@openprim/mail/sendgrid'
 import { describe, expect, it } from 'vitest'
-import { makeBrevoAdapter as makeBrevoCampaigns } from './brevo.js'
+import { brevo as makeBrevoCampaigns } from './brevo.js'
 import { CampaignStoppedError, createMemoryComplianceStore, executeCompliantSend, type CampaignLegalContext, type CompliantRecipientMessage } from './compliance.js'
 import type { SendCampaignOpts } from './index.js'
-import { makeSelfManagedAdapter, type SelfManagedStore } from './self-managed.js'
+import { createSelfManaged, type SelfManagedStore } from './self-managed.js'
 
 const people = ['a', 'b', 'c', 'd', 'e', 'f'].map((name) => `${name}@example.com`)
 const legal: CampaignLegalContext = {
@@ -36,7 +36,7 @@ function provider(name: Name, { lostAt, answer }: { lostAt?: number; answer?: (t
     if (got.length === lostAt) throw new TypeError('connection lost')
     return json({ id: `id-${got.length}`, messageId: `id-${got.length}` }, 201)
   }) as typeof fetch
-  const adapter: MailAdapter = name === 'brevo' ? makeBrevoAdapter({ apiKey: 'key', fetchImpl }) : makeResendAdapter({ apiKey: 'key', fetchImpl })
+  const adapter: MailAdapter = name === 'brevo' ? brevoMail('key', { fetch: fetchImpl }) : resend('key', { fetch: fetchImpl })
   return { adapter, got, requests: () => requests, forget: () => { keys.clear() }, emails: () => people.map((person) => got.filter((to) => to === person).length).join('') }
 }
 const retry = async <T>(attempt: () => Promise<T>): Promise<T> => {
@@ -47,7 +47,7 @@ const retry = async <T>(attempt: () => Promise<T>): Promise<T> => {
 function campaignFor(adapter: MailAdapter, { withRetry = false, recipients = people, id = 'spring', change = {} } = {}) {
   const store = { getCampaign: async () => ({ ...campaign, ...change }), getListRecipients: async () => recipients } as unknown as SelfManagedStore
   for (const name of ['createSegment', 'listSegments', 'scheduleCampaign', 'recordOpen', 'recordClick'] as const) store[name] = (async () => undefined) as never
-  const marketing = makeSelfManagedAdapter({ from: 'news@example.com', mail: createMail(adapter, withRetry ? { retry } : undefined), store, complianceStore: createMemoryComplianceStore() })
+  const marketing = createSelfManaged({ from: 'news@example.com', mail: createMail(adapter, withRetry ? { retry } : undefined), store, complianceStore: createMemoryComplianceStore() })
   return (opts: Partial<SendCampaignOpts> = {}) => marketing.sendCampaign(id, { legal, trackingBaseUrl: 'https://example.com/t', ...opts })
 }
 const outcome = (run: Promise<{ sent: string[]; refused: unknown[]; unconfirmed?: string[] }>) => run.then(
@@ -218,7 +218,7 @@ describe('a campaign that stops halfway', () => {
       if (requests === 3) throw new TypeError('connection lost')
       return new Response(null, { status: 202, headers: { 'x-message-id': String(requests) } })
     }) as typeof fetch
-    return { send: campaignFor(makeSendGridAdapter({ apiKey: 'key', fetchImpl })), emails: () => people.map((person) => got.filter((to) => to === person).length).join('') }
+    return { send: campaignFor(sendgridMail('key', { fetch: fetchImpl })), emails: () => people.map((person) => got.filter((to) => to === person).length).join('') }
   }
   const stopped = async (run: Promise<unknown>) => {
     const error: unknown = await run.then(() => undefined, (reason: unknown) => reason)
@@ -303,7 +303,7 @@ describe('only some of the people', () => {
       return String(url).includes('/contacts') ? json({ name: 'News', contacts: people.map((email, id) => ({ id, email })), count: people.length }) : json({ recipients: { lists: [1] } })
     }) as typeof fetch
     const complianceStore = createMemoryComplianceStore()
-    const brevo = makeBrevoCampaigns({ apiKey: 'key', fetchImpl, senderEmail: 'news@example.com', complianceStore })
+    const brevo = makeBrevoCampaigns({ apiKey: 'key', fetch: fetchImpl, senderEmail: 'news@example.com', complianceStore })
     const opts = { legal, trackingBaseUrl: 'https://example.com/t' }
     await expect(brevo.sendCampaign('7', { ...opts, only: [people[0]!] })).rejects.toMatchObject({ name: 'MarketingProviderError', message: 'brevo sends a campaign to whole lists', retryable: false })
     expect(requests).toEqual([])
@@ -321,7 +321,7 @@ describe('only some of the people', () => {
       if (pathname !== broken) return json({ name: 'News', recipients: { lists: [1] } })
       return new Response(JSON.stringify({ message: 'slow down' }), { status: 429, headers: { 'x-sib-ratelimit-reset': '3600' } })
     }) as typeof fetch
-    const brevo = makeBrevoCampaigns({ apiKey: 'key', fetchImpl, senderEmail: 'news@example.com', complianceStore: createMemoryComplianceStore() })
+    const brevo = makeBrevoCampaigns({ apiKey: 'key', fetch: fetchImpl, senderEmail: 'news@example.com', complianceStore: createMemoryComplianceStore() })
     await expect(brevo.sendCampaign('7', { legal, trackingBaseUrl: 'https://example.com/t' })).rejects.toMatchObject({ name: 'MarketingProviderError', retryable: true, retryAfterMs: 3_600_000, cause: { status: 429 } })
     expect(requests.at(-1)).toBe(broken)
   })

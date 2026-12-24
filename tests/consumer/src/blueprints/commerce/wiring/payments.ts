@@ -3,11 +3,11 @@
  * database, which is `neon(url, schema)` from `@openprim/db/neon` in an app, for example.
  */
 import { billingSchema, dbIntents, pushSchema as pushBilling } from '@openprim/billing/store-db'
-import { createPgliteClient } from '@openprim/db/pglite'
+import { pglite } from '@openprim/db/pglite'
 import { dbLedger, ledgerEntries, ledgerSchema, pushSchema as pushLedger } from '@openprim/ledger'
 
 export async function createPayments() {
-  const db = createPgliteClient({ schema: { ...ledgerSchema, ...billingSchema } })
+  const db = pglite({ ...ledgerSchema, ...billingSchema })
   await pushLedger(db)
   await pushBilling(db)
   return {

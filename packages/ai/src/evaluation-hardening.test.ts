@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { ModelOption } from './index.js'
 import { prepareEvaluationQuestions, prepareEvaluationRequest, type EvaluationQuestions } from './evaluation.js'
-import { makeMockEvaluationAdapter } from './mock.js'
-import { makeSystemOneEvaluationAdapter } from './systemone-evaluation.js'
+import { createMockEvaluation } from './mock.js'
+import { systemOneEvaluation } from './systemone-evaluation.js'
 
 const model: ModelOption = { id: 'fixture-model', label: 'Synthetic evaluator', capabilities: {
   evaluate: { protocol: 'systemone-evaluation', primitives: ['boolean', 'choice', 'score'], semantics: 'probability-distributions-v1' },
@@ -11,7 +11,7 @@ const model: ModelOption = { id: 'fixture-model', label: 'Synthetic evaluator', 
 describe('required meaningful evaluation policy', () => {
   it.each([undefined, '', '   ', {}, []].map(instructions => ({ instructions })))('rejects empty instructions $instructions before transport', async ({ instructions }) => {
     const fetcher = vi.fn<typeof fetch>(async () => Response.json({ model: model.id, answers: { spam: { type: 'noul', noul: 0.1 } } }))
-    const adapter = makeSystemOneEvaluationAdapter({ provider: 'fixture', endpoint: 'https://fixture.invalid/v1/systemone', apiKey: 'synthetic-key', models: [model] }, fetcher)
+    const adapter = systemOneEvaluation({ provider: 'fixture', endpoint: 'https://fixture.invalid/v1/systemone', apiKey: 'synthetic-key', models: [model] }, fetcher)
     await expect(adapter.evaluate({ model: model.id, state: 'Text', questions: { spam: { type: 'boolean', instructions } }, timeoutMs: 1000 } as never))
       .rejects.toMatchObject({ code: 'invalid_request', submission: 'not_sent' })
     expect(fetcher).not.toHaveBeenCalled()
@@ -46,10 +46,10 @@ it('prepares a detached policy without model admission or provider dispatch', ()
 it('makes script exhaustion and mismatched question answers fail instead of repeating a success', async () => {
   const questions = { spam: { type: 'boolean', instructions: 'Is this spam?' } } as const
   const script: unknown[] = [{ spam: { type: 'boolean', probability: 0.1 } }]
-  const adapter = makeMockEvaluationAdapter({ models: [model], respond: () => script.shift() })
+  const adapter = createMockEvaluation({ models: [model], respond: () => script.shift() })
   const request = { model: model.id, state: 'Synthetic text', questions, timeoutMs: 1000 }
   expect((await adapter.evaluate(request)).answers.spam.probability).toBe(0.1)
   await expect(adapter.evaluate(request)).rejects.toMatchObject({ code: 'invalid_response' })
-  const mismatch = makeMockEvaluationAdapter({ models: [model], respond: () => ({ other: { type: 'boolean', probability: 0.1 } }) })
+  const mismatch = createMockEvaluation({ models: [model], respond: () => ({ other: { type: 'boolean', probability: 0.1 } }) })
   await expect(mismatch.evaluate(request)).rejects.toMatchObject({ code: 'invalid_response' })
 })

@@ -23,7 +23,7 @@ export function App({ locale, setLocale }: { locale: string; setLocale: (locale:
     <I18nProvider i18n={i18n} locale={locale}>
       <DirectionProvider>
         <nav aria-label="Language">
-          <LanguageSwitcher locales={i18n.locales} onChange={setLocale} />
+          <LanguageSwitcher locales={i18n.locales} onValueChange={setLocale} />
         </nav>
         <Cart />
       </DirectionProvider>

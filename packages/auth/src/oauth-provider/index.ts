@@ -2,7 +2,7 @@ import { and, eq, inArray, isNull, sql } from 'drizzle-orm'
 import type { PostgresTransaction, Querier, TransactionalDatabase } from '@openprim/db'
 import { isD1Client } from '@openprim/db/locking'
 import { changedMeanwhile, mustHold } from '@openprim/db/one-write'
-import type { D1Client, PortableQuerier } from '@openprim/db/sqlite/d1'
+import type { D1Client, PortableQuerier } from '@openprim/db/d1'
 import { sha256 } from '@openprim/util/crypto'
 import { generateOpaqueToken, verifyToken } from '@openprim/util/tokens'
 import {

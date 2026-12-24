@@ -9,10 +9,10 @@ const custom:ResolvedAnyFieldDefinition={key:'rating',name:'rating',label:'Ratin
 const adapter:ReactFieldSurfaceAdapter={
   type:'vendor:rating',contractVersion:'1',responsive:{fullWidth:false,minimumInlineSize:160},a11y:{labelStrategy:'field',description:'Numeric rating control'},
   focusTarget:(container)=>container.querySelector('input'),
-  editor:({value,onChange,inputId,describedBy,invalid,disabled})=><input id={inputId} aria-label="Custom rating" aria-describedby={describedBy} aria-invalid={invalid||undefined} disabled={disabled} type="number" value={typeof value==='number'?value:''} onChange={(event)=>onChange(Number(event.currentTarget.value))}/>,
+  editor:({value,onValueChange,inputId,describedBy,invalid,disabled})=><input id={inputId} aria-label="Custom rating" aria-describedby={describedBy} aria-invalid={invalid||undefined} disabled={disabled} type="number" value={typeof value==='number'?value:''} onChange={(event)=>onValueChange(Number(event.currentTarget.value))}/>,
   readOnlyDisplay:({value})=><output>{String(value??'')}</output>,
 }
-function Host({registry,readOnly=false}:{registry?:ReturnType<typeof createReactFieldSurfaceRegistry>;readOnly?:boolean}){const [value,setValue]=useState<RuntimeFieldValueMap>({rating:2});return <><CompleteFieldValuesEditor fields={[custom]} value={value} onChange={setValue} readOnly={readOnly} adapters={{surfaceRegistry:registry}}/><output data-testid="value">{JSON.stringify(value)}</output></>}
+function Host({registry,readOnly=false}:{registry?:ReturnType<typeof createReactFieldSurfaceRegistry>;readOnly?:boolean}){const [value,setValue]=useState<RuntimeFieldValueMap>({rating:2});return <><CompleteFieldValuesEditor fields={[custom]} value={value} onValueChange={setValue} readOnly={readOnly} adapters={{surfaceRegistry:registry}}/><output data-testid="value">{JSON.stringify(value)}</output></>}
 
 describe('React field surface registry',()=>{
   it('is immutable, ordered, and rejects duplicate/non-namespaced adapters',()=>{

@@ -1,7 +1,7 @@
 import { asc, eq } from 'drizzle-orm'
 import type { PostgresTransaction } from '@openprim/db'
 import { getPurchase, readPurchaseSettlementSource, purchaseDelivery,
-  type PurchaseView, type PurchaseSellerFacts } from '../purchase.js'
+  type PurchaseView, type PurchaseVendorFacts } from '../purchase.js'
 import { getOrderFinance, type OrderFinance, type OrderFinanceItem } from '@openprim/commerce-orders/finance'
 import type { CustomerParty } from '@openprim/invoicing'
 import { system } from '@openprim/util/actor'
@@ -12,7 +12,7 @@ import { integrity, MarketplaceDocumentError, stored } from './errors.js'
 import * as v from './validate.js'
 
 export type PlanRow = typeof purchaseInvoicePlan.$inferSelect
-export interface Source { purchase: PurchaseView; finance: OrderFinance; sellers: PurchaseSellerFacts[]; descriptions: Map<string, string> }
+export interface Source { purchase: PurchaseView; finance: OrderFinance; vendors: PurchaseVendorFacts[]; descriptions: Map<string, string> }
 export interface PlanComponent { item: OrderFinanceItem; description: string }
 export function planParty(row: PlanRow): CustomerParty {
   return stored(() => v.party({ name: row.customerName, ...(row.customerEmail === null ? {} : { email: row.customerEmail }),
@@ -48,8 +48,8 @@ export async function loadSource<S extends MarketplaceDocumentsSchema>(tx: Postg
       descriptions.set(item.id, `Shipping: ${original.serviceId}`)
     }
   }
-  integrity(descriptions.size === finance.items.length && facts.sellers.length > 0 && facts.sellers.length <= 64)
-  return { purchase, finance, sellers: facts.sellers, descriptions }
+  integrity(descriptions.size === finance.items.length && facts.vendors.length > 0 && facts.vendors.length <= 64)
+  return { purchase, finance, vendors: facts.vendors, descriptions }
 }
 export function components(source: Source, vendorId: string | null): PlanComponent[] {
   const items = source.finance.items.filter(item => vendorId === null || item.vendorId === vendorId)
@@ -82,7 +82,7 @@ export async function checkedPlans<S extends MarketplaceDocumentsSchema>(tx: Pos
     && row.language === first.language && row.documentType === first.documentType && row.externalPaymentMethod === first.externalPaymentMethod
     && row.customerName === first.customerName && row.customerEmail === first.customerEmail && row.customerTaxId === first.customerTaxId))
   if (first.ruleMode === 'platform') integrity(rows.length === 1 && first.vendorId === null && first.scopeKey === 'platform' && first.sellerOwnerUserId === null)
-  else integrity(rows.length === source.sellers.length && source.sellers.every(seller => rows.some(row => row.vendorId === seller.vendorId && row.sellerOwnerUserId === seller.ownerUserId && row.scopeKey === seller.vendorId)))
+  else integrity(rows.length === source.vendors.length && source.vendors.every(seller => rows.some(row => row.vendorId === seller.vendorId && row.sellerOwnerUserId === seller.ownerUserId && row.scopeKey === seller.vendorId)))
   for (const row of rows) {
     stored(() => { v.uuid(row.id, 'planId'); v.uuid(row.issuerId, 'issuerId'); v.date(row.createdAt, 'createdAt'); v.id(row.policyVersion, 'policyVersion') })
     integrity(row.orderId === source.purchase.orderId && row.buyerUserId === source.purchase.buyerUserId && row.currency === source.purchase.currency)

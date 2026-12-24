@@ -18,7 +18,7 @@ import { order as orders, pushSchema as pushOrders } from '@openprim/commerce-or
 import { promotionsSchema, pushSchema as pushPromotions } from '@openprim/commerce-promotions'
 import { pushReviewsSchema, reviewsSchema } from '@openprim/commerce-reviews'
 import type { PostgresTransaction } from '@openprim/db'
-import { createPgliteClient } from '@openprim/db/pglite'
+import { pglite } from '@openprim/db/pglite'
 import { jobsSchema, pushSchema as pushJobs } from '@openprim/jobs'
 import { ledgerSchema, pushSchema as pushLedger } from '@openprim/ledger'
 import { createFakeFulfillmentPorts } from './fulfillment.js'
@@ -45,7 +45,7 @@ async function statusOf(tx: Tx, idempotencyKey: string): Promise<Order['status']
 }
 
 export async function createShop(provider: PaymentProvider) {
-  const db = createPgliteClient({ schema })
+  const db = pglite(schema)
   await pushCatalog(db)
   await pushCart(db)
   await pushInventory(db)

@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { sql } from 'drizzle-orm'
-import { createPgliteClient } from '@openprim/db/pglite'
+import { pglite } from '@openprim/db/pglite'
 import { isTransactionCapabilityError, type PostgresTransaction } from '@openprim/db'
 import { isPromotionError, PromotionError } from './errors.js'
 import { createPromotion, replacePromotion, sealPromotionPolicy, setPromotionActive } from './management.js'
@@ -15,7 +15,7 @@ const vendor = { vendorId: 'seller-a' }
 const otherVendor = { vendorId: 'seller-b' }
 const buyer = 'buyer-a'
 const otherBuyer = 'buyer-b'
-let db: ReturnType<typeof createPgliteClient<Schema>>
+let db: ReturnType<typeof pglite<Schema>>
 function definition(code = 'WELCOME'): PromotionDefinition {
   return { code, kind: 'percentage', percent: 10, scope: { kind: 'all' }, eligibility: {}, active: true, maxUses: 10, perUserCap: 2 }
 }
@@ -23,7 +23,7 @@ async function create(patch: Partial<PromotionDefinition> = {}, recipients: stri
   return db.transaction(tx => createPromotion(tx, scope, { operationId, definition: { ...definition(), ...patch }, recipientUserIds: recipients }))
 }
 beforeAll(async () => {
-  db = createPgliteClient({ schema })
+  db = pglite(schema)
   await pushSchema(db)
 })
 beforeEach(async () => {

@@ -65,5 +65,5 @@ The checkout remembers the order in `sessionStorage`, and a payment on its way i
 ID of its own. A bank app that opens your shop in another browser starts without it.
 
 **A bank debit can fail days later, and a voucher can run out.** Stripe then reports `payment_intent.payment_failed`, and your server
-has to mark the order. `makeSettlementDispatch` from `@openprim/commerce-checkout/webhook` does that when your webhook gets this event.
+has to mark the order. `createSettlementDispatch` from `@openprim/commerce-checkout/webhook` does that when your webhook gets this event.
 Stripe sends the same event for every refused card. Those orders stay open, because the buyer can still try again.

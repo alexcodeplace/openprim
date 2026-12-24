@@ -8,8 +8,8 @@ import type { Sql } from 'postgres'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Querier, TransactionalDatabase } from './index.js'
 import { neon } from './postgres/neon.js'
-import { createNeonServerlessClient } from './postgres/neon-serverless.js'
-import { createNodePgClient } from './postgres/node-pg.js'
+import { neonServerless } from './postgres/neon-serverless.js'
+import { nodePg } from './postgres/node-pg.js'
 import { anyOf, insertMany, tuplesIn, upsertMany, type ArrayElementType, type SetValue } from './set-based.js'
 
 // The real client of each network driver, talking the wire protocol to an in-process PGlite. It shows what each client
@@ -150,7 +150,7 @@ async function exerciseNested(db: TransactionalDatabase<typeof schema>, conditio
 describe('plain rows, set-based writes and conditions through each network driver', () => {
   it('node-postgres', async () => {
     const pool = new pg.Pool({ host: '127.0.0.1', port, user: 'postgres', database: 'postgres', max: 1 })
-    const db = createNodePgClient({ pool, schema })
+    const db = nodePg(pool, schema)
     try {
       await exercise(db)
       await exerciseTransaction(db)
@@ -164,8 +164,8 @@ describe('plain rows, set-based writes and conditions through each network drive
     const driver: object = await import(name)
     vi.doMock('postgres', () => driver)
     vi.resetModules()
-    const { createPostgresJsClient } = await import('./postgres/postgres-js.js')
-    const db = createPostgresJsClient({ connectionString: `postgres://postgres@127.0.0.1:${port}/postgres?max=1`, schema })
+    const { postgresJs } = await import('./postgres/postgres-js.js')
+    const db = postgresJs(`postgres://postgres@127.0.0.1:${port}/postgres?max=1`, schema)
     try {
       // Only version 4 has `batch`, so this shows which of the two is running.
       expect('batch' in (Reflect.get(db, '$client') as Sql)).toBe(name === 'postgres-v4')
@@ -181,7 +181,7 @@ describe('plain rows, set-based writes and conditions through each network drive
   it('neon-serverless', async () => {
     const { webSocketConstructor, pipelineConnect, useSecureWebSocket } = neonConfig
     Object.assign(neonConfig, { webSocketConstructor: LocalSocket, pipelineConnect: false, useSecureWebSocket: false })
-    const db = createNeonServerlessClient({ connectionString: 'postgresql://postgres:fixture@db.example.test/postgres', schema })
+    const db = neonServerless('postgresql://postgres:fixture@db.example.test/postgres', schema)
     try {
       await exercise(db)
       await exerciseTransaction(db)

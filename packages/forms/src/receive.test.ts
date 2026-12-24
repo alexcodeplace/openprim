@@ -1,11 +1,11 @@
 import { afterAll, beforeAll, beforeEach, expect, it } from 'vitest'
-import { createPgliteClient } from '../../db/src/postgres/pglite.js'
+import { pglite } from '../../db/src/postgres/pglite.js'
 import { backWithErrors, formToken, readBack, receiveForm, type ReceivedForm } from './receive.js'
 import { formSubmissions, formsSchema } from './schema.js'
-import { createDbSubmissionStore, listSubmissions, pushSchema } from './store.js'
+import { dbSubmissions, listSubmissions, pushSchema } from './store.js'
 import type { FormDef } from './types.js'
 
-const db = createPgliteClient({ schema: formsSchema }), store = createDbSubmissionStore(db), secret = 'a-long-secret-for-tests'
+const db = pglite(formsSchema), store = dbSubmissions(db), secret = 'a-long-secret-for-tests'
 const form: FormDef = {
   id: 'contact', antispam: { honeypot: 'website', minFillMs: 2000 },
   fields: [

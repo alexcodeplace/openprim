@@ -2,7 +2,7 @@ import { PGlite } from '@electric-sql/pglite'
 import { eq, sql } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/pglite'
 import { describe, expect, it } from 'vitest'
-import { createPgliteClient } from '@openprim/db/pglite'
+import { pglite } from '@openprim/db/pglite'
 import { createOidcClient, type OidcAuthorizationTransaction } from './oidc-client.js'
 import {
   betterAuthOidcMigrations, betterAuthOidcSchema, createBetterAuthOidc, oauthAccessToken, oauthClient, oauthConsent, oauthRefreshToken,
@@ -18,9 +18,9 @@ const redirectUri = 'https://product.example/auth/callback'
 const roles = { user: [] }
 
 /** A client of Drizzle itself, without the transactions of `@openprim/db`. */
-const plainClient = () => drizzle(new PGlite(), { schema: betterAuthOidcSchema }) as unknown as ReturnType<typeof createPgliteClient<typeof betterAuthOidcSchema>>
+const plainClient = () => drizzle(new PGlite(), { schema: betterAuthOidcSchema }) as unknown as ReturnType<typeof pglite<typeof betterAuthOidcSchema>>
 
-async function setup(reuseInterval = 0, operatorEnabled = false, db = createPgliteClient({ schema: betterAuthOidcSchema })) {
+async function setup(reuseInterval = 0, operatorEnabled = false, db = pglite(betterAuthOidcSchema)) {
   // Twice, because hosts may run it again.
   await pushSchema(db)
   await pushSchema(db)
@@ -245,7 +245,7 @@ describe('maintained Better Auth OIDC composition', () => {
   })
 
   it('upgrades tables of an earlier version, whose references kept a client from being deleted', async () => {
-    const db = createPgliteClient({ schema: betterAuthOidcSchema })
+    const db = pglite(betterAuthOidcSchema)
     const earlier = betterAuthOidcMigrations.filter((statement) => statement.startsWith('CREATE'))
       .map((statement) => statement.includes('"oauth_client_resource"') ? statement : statement.replaceAll(' ON DELETE CASCADE', ''))
     await pushEngineSchema(db)
@@ -259,7 +259,7 @@ describe('maintained Better Auth OIDC composition', () => {
   })
 
   it('adds no second reference when Drizzle Kit gave the first one its own name', async () => {
-    const db = createPgliteClient({ schema: betterAuthOidcSchema })
+    const db = pglite(betterAuthOidcSchema)
     await pushSchema(db)
     await db.execute(sql`ALTER TABLE oauth_consent RENAME CONSTRAINT "oauth_consent_userId_fkey" TO "oauth_consent_userId_platform_accounts_id_fk"`)
     await pushSchema(db)
@@ -282,7 +282,7 @@ describe('maintained Better Auth OIDC composition', () => {
   })
 
   it('refuses to start when nothing decides who may manage clients', async () => {
-    const db = createPgliteClient({ schema: betterAuthOidcSchema })
+    const db = pglite(betterAuthOidcSchema)
     expect(() => createBetterAuthOidc({
       db, baseURL: issuer, secret: 'isolated-oidc-provider-secret-1234567890abcdef', roles,
       provider: { loginPage: '/login', consentPage: '/consent', scopes: ['openid'] } as never,
@@ -357,7 +357,7 @@ describe('maintained Better Auth OIDC composition', () => {
   })
 
   it.each([
-    ['@openprim/db', () => createPgliteClient({ schema: betterAuthOidcSchema })], ['Drizzle', plainClient],
+    ['@openprim/db', () => pglite(betterAuthOidcSchema)], ['Drizzle', plainClient],
   ])('rolls everything back when the operator session can not be deleted inside a host transaction of %s', async (_name, client) => {
     const fixture = await setup(0, false, client())
     await keepSessions(fixture.db)

@@ -38,5 +38,5 @@ import { system, type Actor } from '@openprim/util/actor'
 | `affiliate.manage` | the balances of partners, and the partner programs of a marketplace |
 
 - `cancelReadyPurchase` takes `system`, so your timer doesn't need the ID of the buyer.
-- `configureSellerTerms`, `reviewSeller`, `sendSellerPayout` and `reviewReferralWelcome` save who decided. They need a person with a UUID, and refuse `system`.
+- `configureVendorTerms`, `reviewVendor`, `sendVendorPayout` and `reviewReferralWelcome` save who decided. They need a person with a UUID, and refuse `system`.
 - What is saved stays the same, and a call that was made before the update can be repeated after it.

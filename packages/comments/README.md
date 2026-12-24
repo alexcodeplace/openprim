@@ -10,11 +10,11 @@ npm install @openprim/comments @openprim/db drizzle-orm @electric-sql/pglite
 
 ```ts
 import { commentsSchema, list, post, pushSchema, setStatus, type Sanitize } from '@openprim/comments'
-import { createPgliteClient } from '@openprim/db/postgres/pglite'
+import { pglite } from '@openprim/db/pglite'
 
 declare const sanitize: Sanitize // your HTML sanitizer: (text: string) => string
 
-const db = createPgliteClient({ schema: commentsSchema })
+const db = pglite(commentsSchema)
 await pushSchema(db) // creates the table, once
 const target = { type: 'post', id: '42' } // any record of yours
 
@@ -31,7 +31,7 @@ const { items, nextCursor, total } = await list(db, null, { target, withTotal: t
 
 A new comment waits as `pending` until a moderator publishes it. Its author can `edit` and `remove` it, and an edited one waits again. A comment that has answers keeps its place when it is removed, without its text and without the name and address of a guest. Only moderators see the email address of a guest. Show `bodyHtml`, which went through your `sanitize`.
 
-The example runs on PGlite, a Postgres that lives inside your process. In production, use another client from `@openprim/db`: a Postgres one, or `createD1Client` for Cloudflare D1. For migration files, `commentsTableSql()` and `commentsD1Sql()` give the SQL.
+The example runs on PGlite, a Postgres that lives inside your process. In production, use another client from `@openprim/db`: a Postgres one, or `d1` for Cloudflare D1. For migration files, `commentsTableSql()` and `commentsD1Sql()` give the SQL.
 
 ## Calls
 

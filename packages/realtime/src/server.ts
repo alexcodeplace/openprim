@@ -60,7 +60,7 @@ export function broadcastFrame(
 }
 
 /** Drain a queue batch → dispatch each event → ack on success, retry on throw. */
-export function makeQueueConsumer<E extends RealtimeEvent>(
+export function createQueueConsumer<E extends RealtimeEvent>(
   dispatch: (event: E, env: unknown) => Promise<void>,
 ): (batch: MessageBatch<E>, env: unknown) => Promise<void> {
   return async (batch, env) => {

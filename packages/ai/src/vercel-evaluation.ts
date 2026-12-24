@@ -101,7 +101,7 @@ function usage(raw: unknown): AIUsage | null {
 }
 
 /** Model-independent Vercel evaluation protocol. Credentials are supplied by the host. */
-export function makeVercelEvaluationAdapter(options: unknown, fetchImpl: typeof fetch = fetch): AIEvaluationAdapter {
+export function vercelEvaluation(options: unknown, fetchImpl: typeof fetch = fetch): AIEvaluationAdapter {
   const config = configuration(options)
   if (typeof fetchImpl !== 'function') throw new EvaluationError('invalid_request', { provider })
   const models = new Map(config.models.map(model => [model.id, model]))

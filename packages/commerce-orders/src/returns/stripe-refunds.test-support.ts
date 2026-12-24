@@ -64,7 +64,7 @@ export async function paidOrder(db: Db, options: { chargeKey?: null } = {}) {
   }))
   const chargeKey = `charge:${order.id}`, ledger = dbLedger(db)
   const { client, payment, refunds, network } = stripeWith(options.chargeKey === null ? undefined : chargeKey)
-  const provider = stripe({ secretKey: 'sk_test', webhookSecret: 'whsec_test', stripe: client, refundRouting: 'platform', resolvePaymentIntentId: (id: string) => id })
+  const provider = stripe({ secretKey: 'sk_test', webhookSecret: 'whsec_test', stripe: client as never, refundRouting: 'platform', resolvePaymentIntentId: (id: string) => id })
   await db.transaction((tx) => claimForCharge(tx, order.id))
   await db.transaction((tx) => markPaid(tx, order.id, payment.id))
   await confirmSettlement(chargeKey, { amount: 10000n, currency: 'EUR' }, { ledger })

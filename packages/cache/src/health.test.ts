@@ -1,10 +1,10 @@
 import { expect, it, vi } from 'vitest'
 import { aggregateHealth } from '@openprim/util/health'
 import { cacheHealth } from './health.js'
-import type { CacheBackend } from './index.js'
+import { createCache, type CacheBackend } from './index.js'
 import { createMemoryBackend } from './memory.js'
 
-const probe = (backend: CacheBackend) => aggregateHealth([cacheHealth(backend)])
+const probe = (backend: CacheBackend) => aggregateHealth([cacheHealth(createCache(backend))])
 
 it('is ok on a backend that works, also for two at once, and leaves nothing behind', async () => {
   const backend = createMemoryBackend()

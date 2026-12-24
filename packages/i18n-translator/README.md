@@ -9,7 +9,7 @@ npm install @openprim/i18n-translator @openprim/ai drizzle-orm
 ```
 
 ```ts
-import { makeGoogleAdapter } from '@openprim/ai/google'
+import { google } from '@openprim/ai/google'
 import { translateTexts } from '@openprim/i18n-translator'
 
 declare const apiKey: string // from your secret store
@@ -18,7 +18,7 @@ const { fields } = await translateTexts({
   sourceLocale: 'en',
   targetLocale: 'de',
   fields: { title: 'Oak table', body: 'Seats six.' },
-  fallbackChain: [{ adapter: makeGoogleAdapter({ apiKey }), model: 'your-model-id' }],
+  fallbackChain: [{ adapter: google(apiKey), model: 'your-model-id' }],
   instructions: 'A furniture shop. Address the reader as "du".',
 })
 ```

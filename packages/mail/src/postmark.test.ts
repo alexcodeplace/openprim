@@ -8,7 +8,7 @@ vi.mock('postmark', () => ({
   }),
 }))
 
-import { makePostmarkAdapter } from './postmark.js'
+import { postmark } from './postmark.js'
 import { MailProviderError } from './index.js'
 
 beforeEach(() => {
@@ -18,7 +18,7 @@ beforeEach(() => {
 it('maps MailMessage to Postmark sendEmail fields', async () => {
   sendEmailMock.mockResolvedValue({ MessageID: 'pm-1', ErrorCode: 0 })
 
-  const adapter = makePostmarkAdapter({ serverToken: 'token' })
+  const adapter = postmark('token')
   await adapter.send({
     from: 'from@example.com',
     to: ['a@example.com', 'b@example.com'],
@@ -43,7 +43,7 @@ it('maps MailMessage to Postmark sendEmail fields', async () => {
 
 it('sends on the message stream that the app names', async () => {
   sendEmailMock.mockResolvedValue({ MessageID: 'pm-1', ErrorCode: 0 })
-  await makePostmarkAdapter({ serverToken: 'token', messageStream: 'broadcast' }).send({ from: 'from@example.com', to: 'to@example.com', subject: 'Subject', text: 'Hi' })
+  await postmark('token', { messageStream: 'broadcast' }).send({ from: 'from@example.com', to: 'to@example.com', subject: 'Subject', text: 'Hi' })
   expect(sendEmailMock).toHaveBeenCalledWith(expect.objectContaining({ To: 'to@example.com', MessageStream: 'broadcast' }))
 })
 
@@ -51,7 +51,7 @@ it('maps provider errors to MailProviderError', async () => {
   const err = Object.assign(new Error('inactive'), { statusCode: 422 })
   sendEmailMock.mockRejectedValue(err)
 
-  const adapter = makePostmarkAdapter({ serverToken: 'token' })
+  const adapter = postmark('token')
   await expect(
     adapter.send({
       from: 'from@example.com',
@@ -65,7 +65,7 @@ it('maps provider errors to MailProviderError', async () => {
 it('returns MailResult on success', async () => {
   sendEmailMock.mockResolvedValue({ MessageID: 'pm-ok', ErrorCode: 0 })
 
-  const adapter = makePostmarkAdapter({ serverToken: 'token' })
+  const adapter = postmark('token')
   const result = await adapter.send({
     from: 'from@example.com',
     to: 'to@example.com',

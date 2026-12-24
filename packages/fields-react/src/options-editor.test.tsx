@@ -6,8 +6,8 @@ import { OptionsPageDefinitionEditor, OptionsPageValuesEditor } from './options-
 
 const page:OptionsPageDefinition={key:'site',title:'Site Settings',readCapability:'options.read',writeCapability:'options.write',manageCapability:'options.manage'}
 const group:FieldGroup={key:'site_fields',title:'Site fields',active:true,location:[[{parameter:'optionsPage',operator:'eq',value:'site'}]],fields:[{key:'headline',name:'headline',label:'Headline',type:'text',settings:{}}]}
-function DefinitionHost(){const [value,setValue]=useState(page);return <><OptionsPageDefinitionEditor value={value} onChange={setValue} availableParents={[{key:'site',title:'Site Settings'},{key:'general',title:'General'}]}/><output data-testid="definition">{JSON.stringify(value)}</output></>}
-function ValuesHost(){const [value,setValue]=useState<Readonly<Record<string,RuntimeFieldValueMap>>>({site_fields:{headline:'Initial'}});return <><OptionsPageValuesEditor page={page} groups={[group]} value={value} onChange={setValue}/><output data-testid="values">{JSON.stringify(value)}</output></>}
+function DefinitionHost(){const [value,setValue]=useState(page);return <><OptionsPageDefinitionEditor value={value} onValueChange={setValue} availableParents={[{key:'site',title:'Site Settings'},{key:'general',title:'General'}]}/><output data-testid="definition">{JSON.stringify(value)}</output></>}
+function ValuesHost(){const [value,setValue]=useState<Readonly<Record<string,RuntimeFieldValueMap>>>({site_fields:{headline:'Initial'}});return <><OptionsPageValuesEditor page={page} groups={[group]} value={value} onValueChange={setValue}/><output data-testid="values">{JSON.stringify(value)}</output></>}
 
 describe('Options Page React surfaces',()=>{
   it('edits complete options metadata and excludes self from parent choices',()=>{
@@ -23,7 +23,7 @@ describe('Options Page React surfaces',()=>{
   })
 
   it('surfaces definition validation errors accessibly',()=>{
-    render(<OptionsPageDefinitionEditor value={{...page,key:'2bad',readCapability:''}} onChange={vi.fn()}/>)
+    render(<OptionsPageDefinitionEditor value={{...page,key:'2bad',readCapability:''}} onValueChange={vi.fn()}/>)
     const alert=screen.getByRole('alert')
     expect(alert.textContent).toMatch(/normalized/i)
     expect(alert.textContent).toMatch(/read capability/i)

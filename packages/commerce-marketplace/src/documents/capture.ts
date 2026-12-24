@@ -77,7 +77,7 @@ export function purchaseInput(value: PreparePurchaseInput): PreparePurchaseInput
   if (!Array.isArray(value.lines) || value.lines.length > 64 || !Array.isArray(value.deliveries) || value.deliveries.length > 64) invalid('purchase')
   const lines = Array.from(value.lines, line => {
     v.object(line, 'lines')
-    return { variantId: v.uuid(line.variantId, 'variantId'), quantity: shared.integer(line.quantity, 'quantity', 2147483647, 1) }
+    return { variantId: v.uuid(line.variantId, 'variantId'), qty: shared.integer(line.qty, 'qty', 2147483647, 1) }
   })
   const deliveries = Array.from(value.deliveries, item => {
     v.object(item, 'deliveries')

@@ -1,9 +1,9 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { sql } from 'drizzle-orm'
 import { text, pgTable } from 'drizzle-orm/pg-core'
-import { createD1Client } from '@openprim/db/sqlite/d1'
+import { d1 } from '@openprim/db/d1'
 import { startD1 } from '@tooling/vitest-config/d1'
-import { createPgliteClient } from '../../db/src/postgres/pglite.js'
+import { pglite } from '../../db/src/postgres/pglite.js'
 import { upsertLanguage } from './languages.js'
 import { pushSchema } from './migrate.js'
 import { makePgHarness } from './pg-harness.js'
@@ -30,11 +30,9 @@ describe('i18n-content migrate', () => {
     const catalogProbe = pgTable('catalog_probe', {
       id: text('id').primaryKey(),
     })
-    const db = createPgliteClient({
-      schema: {
-        ...i18nContentSchema,
-        catalogProbe,
-      },
+    const db = pglite({
+      ...i18nContentSchema,
+      catalogProbe,
     })
 
     await expect(pushSchema(db)).resolves.toBeUndefined()
@@ -78,7 +76,7 @@ describe('i18n-content migrate', () => {
 it('creates the tables on D1, with one default language at most', async () => {
   const { binding, stop } = await startD1()
   try {
-    const db = createD1Client(binding, { schema: i18nContentSchema })
+    const db = d1(binding, i18nContentSchema)
     await pushSchema(db)
     await pushSchema(db)
     await upsertLanguage(db, { code: 'de', isActive: true })

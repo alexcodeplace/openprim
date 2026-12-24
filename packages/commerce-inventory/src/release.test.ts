@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { createPgliteClient } from '@openprim/db/pglite'
+import { pglite } from '@openprim/db/pglite'
 import { isInventoryValidationError } from './errors.js'
 import { getAvailability } from './get-availability.js'
 import { pushSchema } from './migrate.js'
@@ -12,7 +12,7 @@ const SKU_ID = '44444444-4444-4444-8444-444444444444'
 const NOW = new Date('2026-06-19T12:00:00.000Z')
 
 async function freshDb() {
-  const db = createPgliteClient({ schema: inventorySchema })
+  const db = pglite(inventorySchema)
   await pushSchema(db)
   return db
 }

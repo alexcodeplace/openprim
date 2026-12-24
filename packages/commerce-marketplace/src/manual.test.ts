@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { eq, sql } from 'drizzle-orm'
 import { isTransactionCapabilityError, type PostgresTransaction } from '@openprim/db'
-import { createPgliteClient } from '@openprim/db/pglite'
+import { pglite } from '@openprim/db/pglite'
 import { createOrder, claimForCharge, markPaid, pushSchema as pushOrdersSchema, recordStep, order, orderStep, refundIntent, type OrderActor, type BuyerRef, type NewOrder } from '@openprim/commerce-orders'
 import { createManualShipment, advanceManualShipment, getManualShipment, issuePickupProof, pushManualSchema, manualFulfillmentDbSchema, manualShipment, manualShipmentEvent, ManualShipmentError, isManualShipmentError, type CreateManualShipmentInput, type ManualShipmentCommand, type ShipmentRequester } from './manual.js'
 import { buyShippingLabel, carrierWebhookEvent, createShipment, fulfillmentLineStepId, handleCarrierWebhook, pushSchema, shipment, trackShipment } from '@openprim/commerce-fulfillment'
@@ -14,9 +14,9 @@ const admin: OrderActor = { userId: 'operator', capabilities: ['orders.manage', 
 const buyer: OrderActor = { userId: buyerId, capabilities: [] }
 const seller: OrderActor = { userId: 'seller-user', capabilities: [], vendorId }
 const address = { name: 'Fixture Recipient', line1: '1 Test Street', city: 'Test City', postalCode: '00000', country: 'US' }
-let db: ReturnType<typeof createPgliteClient<typeof manualFulfillmentDbSchema>>
+let db: ReturnType<typeof pglite<typeof manualFulfillmentDbSchema>>
 beforeEach(async () => {
-  db = createPgliteClient({ schema: manualFulfillmentDbSchema })
+  db = pglite(manualFulfillmentDbSchema)
   await pushOrdersSchema(db); await pushSchema(db); await pushManualSchema(db)
 })
 afterEach(async () => { await db?.$client.close() })

@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { createPgliteClient } from '@openprim/db/pglite'
+import { pglite } from '@openprim/db/pglite'
 import type { TransactionalDatabase } from '@openprim/db'
 import { isOversoldError } from '../errors.js'
 import { pushSchema } from '../migrate.js'
@@ -20,7 +20,7 @@ function sleep(ms: number): Promise<void> {
 }
 
 async function freshDb() {
-  const db = createPgliteClient({ schema: inventorySchema })
+  const db = pglite(inventorySchema)
   await pushSchema(db)
   return db
 }

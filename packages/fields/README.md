@@ -10,9 +10,9 @@ npm install @openprim/fields @openprim/db drizzle-orm @electric-sql/pglite
 
 ```ts
 import { fieldsSchema, getValues, pushSchema, queryEntities, registerFieldGroups, setValues } from '@openprim/fields'
-import { createPgliteClient } from '@openprim/db/postgres/pglite'
+import { pglite } from '@openprim/db/pglite'
 
-const db = createPgliteClient({ schema: fieldsSchema })
+const db = pglite(fieldsSchema)
 await pushSchema(db)
 
 // Once, when the app starts:

@@ -104,8 +104,8 @@ export function createProviders(db: BlueprintDb): FixtureProviders {
       const result: InvoiceDocumentResult = { documentId: ref, documentNumber: `DOC-${ref}`, documentUrl: `https://invoice.example/documents/${ref}` }
       // The source-bound module sends inclusive gross lines. Record what this provider actually received.
       if (document.lineItems.some(line => !['inclusive', 'exempt', 'zero_rated'].includes(line.taxTreatment)
-        || !Number.isSafeInteger(line.quantity) || line.quantity <= 0)) throw new Error('FIXTURE_DOCUMENT_UNSUPPORTED')
-      const totalMinor = document.lineItems.reduce((sum, line) => sum + line.unitAmountMinor * BigInt(line.quantity), 0n)
+        || !Number.isSafeInteger(line.qty) || line.qty <= 0)) throw new Error('FIXTURE_DOCUMENT_UNSUPPORTED')
+      const totalMinor = document.lineItems.reduce((sum, line) => sum + line.unitAmountMinor * BigInt(line.qty), 0n)
       await db.insert(invoiceReceipt).values({ key: document.idempotencyKey, accountKey: key, originalSpec,
         currency: document.currency, documentType: document.docType, totalMinor, result }).onConflictDoNothing()
       const [row] = await db.select().from(invoiceReceipt).where(eq(invoiceReceipt.key, document.idempotencyKey)).limit(1)

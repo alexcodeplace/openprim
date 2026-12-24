@@ -12,7 +12,7 @@ import { checkoutCart, type CheckoutDbSchema } from './schema.js'
 import { startCheckout } from './start.js'
 import { baseCheckoutInput, buildCheckoutDeps, OTHER_USER_ID, seedDigitalVariant, VARIANT_DIGITAL } from './test-fixtures.js'
 import type { CheckoutDeps, CheckoutInput, OpenPayment } from './types.js'
-import { makeSettlementDispatch } from './webhook/index.js'
+import { createSettlementDispatch } from './webhook/index.js'
 
 type Payment = { chargeKey: string; status: 'requires_client_action' | 'pending' | 'settled' | 'cancelled'; asked: OpenPayment[] }
 
@@ -192,7 +192,7 @@ describe('one order per cart', () => {
     const first = await start()
     await start(click({ buyerRef: { userId: OTHER_USER_ID } }))
     expect(await statusOf(first.orderId)).toBe('charging')
-    await makeSettlementDispatch(deps)({ eventId: 'evt_1', kind: 'settlement', chargeKey: buildChargeKey(first.orderId), providerRef: 'pi_paid', amount: 1190n, currency: 'USD' })
+    await createSettlementDispatch(deps)({ eventId: 'evt_1', kind: 'settlement', chargeKey: buildChargeKey(first.orderId), providerRef: 'pi_paid', amount: 1190n, currency: 'USD' })
     const next = await start()
     expect(next.orderId).not.toBe(first.orderId)
     expect(await statusOf(first.orderId)).toBe('paid')
@@ -215,7 +215,7 @@ describe('one order per cart', () => {
       const { start, deps } = open({ onLatePayment })
       const first = await start()
       await start()
-      await makeSettlementDispatch(deps)(late(first.orderId))
+      await createSettlementDispatch(deps)(late(first.orderId))
       expect(onLatePayment.mock.calls).toEqual([[{ order: expect.objectContaining({ id: first.orderId, status: 'failed' }), providerRef: 'pi_late', amount: 1000n, currency: 'USD' }]])
       expect(await statusOf(first.orderId)).toBe('failed')
     })
@@ -224,7 +224,7 @@ describe('one order per cart', () => {
       const { start, deps } = open({ onLatePayment: async () => { throw new Error('refund failed') } })
       const first = await start()
       await start()
-      await expect(makeSettlementDispatch(deps)(late(first.orderId))).rejects.toThrow('refund failed')
+      await expect(createSettlementDispatch(deps)(late(first.orderId))).rejects.toThrow('refund failed')
     })
 
     it('goes to onProblem without onLatePayment, and comes again when that fails', async () => {
@@ -233,8 +233,8 @@ describe('one order per cart', () => {
       const first = await start()
       await start()
       const event = late(first.orderId)
-      await expect(makeSettlementDispatch(deps)(event)).rejects.toThrow('no mail')
-      await makeSettlementDispatch(deps)(event)
+      await expect(createSettlementDispatch(deps)(event)).rejects.toThrow('no mail')
+      await createSettlementDispatch(deps)(event)
       expect(onProblem).toHaveBeenLastCalledWith({
         kind: 'late_payment', chargeKey: event.chargeKey, providerRef: 'pi_late', amount: 1000n, currency: 'USD', message: expect.stringContaining(first.orderId),
       })
@@ -246,7 +246,7 @@ describe('one order per cart', () => {
       const { start, deps } = open()
       const first = await start()
       await start()
-      await makeSettlementDispatch(deps)(late(first.orderId))
+      await createSettlementDispatch(deps)(late(first.orderId))
       expect(said.mock.calls.flat().join()).toMatch(new RegExp(`pi_late.*${first.orderId}.*Send it back`))
       said.mockRestore()
     })
@@ -256,7 +256,7 @@ describe('one order per cart', () => {
     const onProblem = vi.fn(async () => {})
     const { start, deps } = open({ onProblem })
     const { orderId } = await start()
-    const dispatch = makeSettlementDispatch(deps)
+    const dispatch = createSettlementDispatch(deps)
     const event = { eventId: 'evt_1', kind: 'settlement' as const, chargeKey: buildChargeKey(orderId), providerRef: one, amount: 1190n, currency: 'USD' }
     await dispatch(event)
     await expect(dispatch({ ...event, providerRef: two })).rejects.toMatchObject({ code: 'ORDER_CHARGE_CONFLICT' })
@@ -269,9 +269,9 @@ describe('one order per cart', () => {
     const { start, deps } = open({ onProblem, onLatePayment })
     const { orderId } = await start()
     const event = { eventId: 'evt_1', kind: 'settlement' as const, chargeKey: buildChargeKey(orderId), providerRef: 'pi_paid', amount: 1190n, currency: 'USD' }
-    await makeSettlementDispatch(deps)(event)
+    await createSettlementDispatch(deps)(event)
     await db.update(order).set({ status: 'cancelled' }).where(eq(order.id, orderId))
-    await makeSettlementDispatch(deps)(event)
+    await createSettlementDispatch(deps)(event)
     expect([onProblem.mock.calls, onLatePayment.mock.calls, await statusOf(orderId)]).toEqual([[], [], 'cancelled'])
   })
 
@@ -280,7 +280,7 @@ describe('one order per cart', () => {
     const { start, deps } = open({ onProblem })
     const { orderId } = await start()
     const paid = { eventId: 'evt_1', kind: 'settlement' as const, chargeKey: buildChargeKey(orderId), providerRef: 'pi_first', amount: 1190n, currency: 'USD' }
-    const dispatch = makeSettlementDispatch(deps)
+    const dispatch = createSettlementDispatch(deps)
     await dispatch(paid)
     await dispatch(paid)
     expect(onProblem).not.toHaveBeenCalled()

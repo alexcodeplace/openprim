@@ -3,14 +3,14 @@ import type { Querier, PostgresTransaction } from '@openprim/db'
 import type { Address } from '@openprim/commerce-fulfillment'
 import type { ShippingService } from '@openprim/commerce-fulfillment/shipping'
 import { vendor } from '../schema.js'
-import { sellerProfile, sellerService, sellerTermRule, sellerTerms, type MarketplaceSettlementSchema } from './schema.js'
-import type { SellerProfile, SellerTerms } from './types.js'
-import { integrity, isSellerSettlementError, SellerSettlementError } from './errors.js'
+import { vendorProfile, vendorService, vendorTermRule, vendorTerms, type MarketplaceSettlementSchema } from './schema.js'
+import type { VendorProfile, VendorTerms } from './types.js'
+import { integrity, isVendorSettlementError, VendorSettlementError } from './errors.js'
 import * as v from './validate.js'
 
 export type VendorRow = typeof vendor.$inferSelect
-export type ProfileRow = typeof sellerProfile.$inferSelect
-export type TermsRow = typeof sellerTerms.$inferSelect
+export type ProfileRow = typeof vendorProfile.$inferSelect
+export type TermsRow = typeof vendorTerms.$inferSelect
 export async function now<S extends MarketplaceSettlementSchema>(q: Querier<S>): Promise<Date> {
   const rows = await q.execute(sql`SELECT floor(extract(epoch FROM clock_timestamp()) * 1000)::text AS now`)
   const [raw] = rows
@@ -28,22 +28,22 @@ export async function vendorById<S extends MarketplaceSettlementSchema>(q: Queri
   return (await (lock ? query.for('update') : query))[0] ?? null
 }
 export async function ensureProfile<S extends MarketplaceSettlementSchema>(tx: PostgresTransaction<S>, row: VendorRow): Promise<ProfileRow> {
-  await tx.insert(sellerProfile).values({ vendorId: row.id, createdAt: await now(tx) }).onConflictDoNothing({ target: sellerProfile.vendorId })
-  const [profile] = await tx.select().from(sellerProfile).where(eq(sellerProfile.vendorId, row.id)).for('update')
+  await tx.insert(vendorProfile).values({ vendorId: row.id, createdAt: await now(tx) }).onConflictDoNothing({ target: vendorProfile.vendorId })
+  const [profile] = await tx.select().from(vendorProfile).where(eq(vendorProfile.vendorId, row.id)).for('update')
   integrity(profile !== undefined)
   return profile
 }
 export function fromStorage<T>(read: () => T): T {
   try { return read() }
   catch (error) {
-    if (isSellerSettlementError(error)) throw new SellerSettlementError('SELLER_INTEGRITY')
+    if (isVendorSettlementError(error)) throw new VendorSettlementError('SELLER_INTEGRITY')
     throw error
   }
 }
-export async function loadTerms<S extends MarketplaceSettlementSchema>(q: Querier<S>, vendorId: string, termsId: string): Promise<{ row: TermsRow; value: SellerTerms }> {
-  const [row] = await q.select().from(sellerTerms).where(and(eq(sellerTerms.id, termsId), eq(sellerTerms.vendorId, vendorId))).limit(1)
+export async function loadTerms<S extends MarketplaceSettlementSchema>(q: Querier<S>, vendorId: string, termsId: string): Promise<{ row: TermsRow; value: VendorTerms }> {
+  const [row] = await q.select().from(vendorTerms).where(and(eq(vendorTerms.id, termsId), eq(vendorTerms.vendorId, vendorId))).limit(1)
   integrity(row !== undefined)
-  const rules = await q.select().from(sellerTermRule).where(eq(sellerTermRule.termsId, termsId)).orderBy(asc(sellerTermRule.currency))
+  const rules = await q.select().from(vendorTermRule).where(eq(vendorTermRule.termsId, termsId)).orderBy(asc(vendorTermRule.currency))
   const validated = fromStorage(() => {
     v.uuid(row.actorUserId, 'actorUserId'); v.uuid(row.id, 'termsId')
     integrity(/^[a-f0-9]{64}$/.test(row.requestHash))
@@ -55,9 +55,9 @@ export async function loadTerms<S extends MarketplaceSettlementSchema>(q: Querie
     createdAt: fromStorage(() => v.date(row.createdAt, 'createdAt')) }
   return { row, value }
 }
-export async function profileView<S extends MarketplaceSettlementSchema>(q: Querier<S>, row: VendorRow): Promise<SellerProfile> {
-  const [profile] = await q.select().from(sellerProfile).where(eq(sellerProfile.vendorId, row.id)).limit(1)
-  const serviceRows = await q.select().from(sellerService).where(eq(sellerService.vendorId, row.id)).orderBy(asc(sellerService.serviceId))
+export async function profileView<S extends MarketplaceSettlementSchema>(q: Querier<S>, row: VendorRow): Promise<VendorProfile> {
+  const [profile] = await q.select().from(vendorProfile).where(eq(vendorProfile.vendorId, row.id)).limit(1)
+  const serviceRows = await q.select().from(vendorService).where(eq(vendorService.vendorId, row.id)).orderBy(asc(vendorService.serviceId))
   const result = fromStorage(() => {
     v.uuid(row.id, 'vendorId'); v.uuid(row.ownerUserId, 'ownerUserId')
     integrity(['pending', 'approved', 'suspended'].includes(row.status))
@@ -88,9 +88,9 @@ export async function profileView<S extends MarketplaceSettlementSchema>(q: Quer
   }
   return result
 }
-export async function requireConfiguration<S extends MarketplaceSettlementSchema>(q: Querier<S>, profile: SellerProfile): Promise<SellerTerms> {
-  if (profile.origin === null || profile.services.length === 0 || profile.shippingFeeBasisPoints === null || profile.settlementPolicyRef === null) throw new SellerSettlementError('SELLER_UNCONFIGURED')
+export async function requireConfiguration<S extends MarketplaceSettlementSchema>(q: Querier<S>, profile: VendorProfile): Promise<VendorTerms> {
+  if (profile.origin === null || profile.services.length === 0 || profile.shippingFeeBasisPoints === null || profile.settlementPolicyRef === null) throw new VendorSettlementError('SELLER_UNCONFIGURED')
   const terms = await loadTerms(q, profile.vendorId, profile.settlementPolicyRef)
-  if (profile.services.some(service => !terms.value.rules.some(rule => rule.currency === service.currency))) throw new SellerSettlementError('SELLER_UNCONFIGURED')
+  if (profile.services.some(service => !terms.value.rules.some(rule => rule.currency === service.currency))) throw new VendorSettlementError('SELLER_UNCONFIGURED')
   return terms.value
 }

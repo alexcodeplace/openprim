@@ -10,9 +10,9 @@ npm install @openprim/i18n-content @openprim/db drizzle-orm @electric-sql/pglite
 
 ```ts
 import { hashSource, i18nContentSchema, inLocale, pushSchema, setTranslation, sourceChanged, upsertLanguage } from '@openprim/i18n-content'
-import { createPgliteClient } from '@openprim/db/postgres/pglite'
+import { pglite } from '@openprim/db/pglite'
 
-const db = createPgliteClient({ schema: i18nContentSchema })
+const db = pglite(i18nContentSchema)
 await pushSchema(db)
 await upsertLanguage(db, { code: 'en', isActive: true, isDefault: true })
 await upsertLanguage(db, { code: 'de', isActive: true })
@@ -30,6 +30,6 @@ await sourceChanged(db, product, { title: 'Oak dining table' })
 
 `inLocale` gives the text to show for each field. Where a translation is missing or out of date it gives the original, and `original` says which fields those are and why, so your page can mark them or set their `lang`. `listInLocale` does the same for a whole list in one read, and `visitorLocale(db, request)` finds the visitor's language. A translation that was finished after the original changed counts as out of date too, so give `inLocale` the same texts whose hash you save. To read stored translations as they are, also outdated ones and those that could not be renewed, use `getTranslations`. For a list in your admin, `getEntityTranslationStatusFor` says which records are `complete`, `stale`, `partial`, `failed` or `missing`. When you delete a record, `removeTranslations(db, product)` deletes its translations. These functions do not know who asks, so check that before you call the ones that write.
 
-The example runs on PGlite, a Postgres that lives inside your process. In production, use another client from `@openprim/db`: a Postgres one, or `createD1Client` for Cloudflare D1. For D1 migration files, `i18nContentD1Sql()` gives the statements.
+The example runs on PGlite, a Postgres that lives inside your process. In production, use another client from `@openprim/db`: a Postgres one, or `d1` for Cloudflare D1. For D1 migration files, `i18nContentD1Sql()` gives the statements.
 
 When someone fixes a translation by hand, save it with `manualOverride: true` and later automatic writes leave it alone. To translate with an AI model, add [`@openprim/i18n-translator`](https://www.npmjs.com/package/@openprim/i18n-translator).

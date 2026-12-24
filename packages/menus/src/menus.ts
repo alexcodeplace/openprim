@@ -1,5 +1,5 @@
 import { eq, type SQLWrapper } from 'drizzle-orm'
-import { isD1BatchError } from '@openprim/db/sqlite/d1'
+import { isD1BatchError } from '@openprim/db/d1'
 import { assertCan, type Actor } from '@openprim/util/actor'
 import { on, type MenusDb } from './db.js'
 import { MenuNotFoundError, MenuValidationError } from './errors.js'

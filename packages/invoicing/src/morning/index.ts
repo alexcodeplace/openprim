@@ -2,7 +2,7 @@ import type { InvoiceProvider } from '../port.js'
 import { validatePaymentEvidence } from '../payment-evidence.js'
 import type { DocumentSpec, InvoiceDocumentResult } from '../types.js'
 import {
-  createMorningClient,
+  morningClient,
   validateMorningDocumentSpec,
   type MorningClient,
 } from './client.js'
@@ -11,12 +11,19 @@ import {
   type MorningClientOptions,
 } from './types.js'
 
-export class MorningProvider implements InvoiceProvider {
+/** Invoices through Morning. */
+export function morning(options: MorningClientOptions = {}): MorningProvider {
+  return new MorningProvider(options)
+}
+
+export type { MorningProvider }
+
+class MorningProvider implements InvoiceProvider {
   readonly kind = 'morning'
   readonly client: MorningClient
 
   constructor(options: MorningClientOptions = {}) {
-    this.client = createMorningClient(options)
+    this.client = morningClient(options)
   }
 
   async validateCredentials(
@@ -47,7 +54,7 @@ export class MorningProvider implements InvoiceProvider {
   }
 }
 
-export { createMorningClient } from './client.js'
+export { morningClient } from './client.js'
 export {
   invalidMorningCredentialsError,
   isMorningCredentials,
@@ -61,4 +68,4 @@ export type {
   MorningTokenResponse,
 } from './types.js'
 
-export { createMorningIssuerVerifier } from './issuer-verifier.js'
+export { morningVerifier } from './issuer-verifier.js'

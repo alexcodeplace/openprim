@@ -20,7 +20,7 @@ export interface MorningClient {
   ): Promise<InvoiceDocumentResult>
 }
 
-export function createMorningClient(options: MorningClientOptions = {}): MorningClient {
+export function morningClient(options: MorningClientOptions = {}): MorningClient {
   const fetchImpl = options.fetch ?? fetch
   const baseUrl = trimTrailingSlash(options.baseUrl ?? DEFAULT_BASE_URL)
   const tokenPath = ensureLeadingSlash(options.tokenPath ?? DEFAULT_TOKEN_PATH)
@@ -109,7 +109,7 @@ function buildDocumentPayload(spec: DocumentSpec): Record<string, unknown> {
     },
     income: spec.lineItems.map((item) => ({
       description: item.description,
-      quantity: item.quantity,
+      quantity: item.qty,
       price: Number(formatMinorUnits(item.unitAmountMinor)),
       currency: spec.currency,
       vatType: incomeVatType(item.taxTreatment),

@@ -29,7 +29,14 @@ import {
 } from './types.js'
 import { parsePaypalWebhook, readRefundedMoney, saleRefundKey } from './webhook.js'
 
-export class PaypalProvider implements PaymentProvider, PayoutProvider {
+/** Payments, refunds, subscriptions and payouts through PayPal. */
+export function paypal({ sandbox, ...creds }: PaypalCreds): PaypalProvider {
+  return new PaypalProvider(sandbox ? { ...creds, apiBaseUrl: creds.apiBaseUrl ?? 'https://api-m.sandbox.paypal.com' } : creds)
+}
+
+export type { PaypalProvider }
+
+class PaypalProvider implements PaymentProvider, PayoutProvider {
   readonly provider = 'paypal'
   readonly emitsInvoiceOnCharge = false
   private readonly client: PaypalClient

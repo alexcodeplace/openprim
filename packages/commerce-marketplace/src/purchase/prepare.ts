@@ -24,7 +24,8 @@ export async function preparePurchase<S extends PurchaseDbSchema>(tx: PostgresTr
   inputValue: PreparePurchaseInput, attributionValue: PurchaseAttributionFacts): Promise<PurchaseView> {
   getTransactionIdentity(tx)
   const actor = v.buyer(actorValue), input = v.request(inputValue), attribution = v.attribution(attributionValue), deps = composition(depsValue)
-  const requestHash = await v.hash({ buyerUserId: actor.userId, input })
+  // Purchases from earlier have the word quantity in this hash, so it stays in it.
+  const requestHash = await v.hash({ buyerUserId: actor.userId, input: { ...input, lines: input.lines.map(line => ({ variantId: line.variantId, quantity: line.qty })) } })
   return safely(() => tx.transaction(async scoped => {
     const buyer = await lockCustomer(scoped, deps, actor.userId)
     const [existing] = await scoped.select().from(purchaseSession).where(and(eq(purchaseSession.buyerUserId, actor.userId),

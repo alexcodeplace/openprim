@@ -1,14 +1,14 @@
 import type { StandardSchemaV1 } from '@standard-schema/spec'
 import { eq, sql } from 'drizzle-orm'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createPgliteClient } from '@openprim/db/pglite'
-import { createD1Client, type PortableQuerier } from '@openprim/db/sqlite/d1'
+import { pglite } from '@openprim/db/pglite'
+import { d1 as openprimD1, type PortableQuerier } from '@openprim/db/d1'
 import { startD1 } from '@tooling/vitest-config/d1'
 import { createJobs, jobsSchema, jobsTable, pushSchema, TerminalJobError, type JobResult } from './index.js'
 import { insertOutboxRow, outboxSchema, outboxTable, pushSchema as pushOutbox } from './outbox.js'
 
 const schema = { ...jobsSchema, ...outboxSchema }
-type Db = ReturnType<typeof createPgliteClient<typeof schema>>
+type Db = ReturnType<typeof pglite<typeof schema>>
 
 /** Takes `{ n }`, and answers with the double, so a test sees whether it ran once. */
 const doubled: StandardSchemaV1<{ n: number }, number> = {
@@ -32,12 +32,12 @@ const MINUTE = 60_000
 const later = (ms: number) => vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + ms })
 
 async function postgres() {
-  const db = createPgliteClient({ schema })
+  const db = pglite(schema)
   return { db, stop: () => db.$client.close() }
 }
 async function d1() {
   const { binding, stop } = await startD1()
-  return { db: createD1Client(binding, { schema }) as unknown as Db, stop }
+  return { db: openprimD1(binding, schema) as unknown as Db, stop }
 }
 
 describe.each([['Postgres', postgres], ['D1', d1]] as const)('jobs on %s', (name, open) => {
@@ -316,7 +316,7 @@ describe.each([['Postgres', postgres], ['D1', d1]] as const)('jobs on %s', (name
   })
 
   if (name === 'D1') it('is saved in a batch with your own data, or not at all', async () => {
-    const client = db as unknown as ReturnType<typeof createD1Client<typeof schema>>
+    const client = db as unknown as ReturnType<typeof openprimD1<typeof schema>>
     const jobs = create()
     const { id, sql: insert } = await jobs.statement('double', { n: 1 })
     await expect(client.batch([client.prepare(insert), client.prepare(sql`SELECT json_extract('no', '$')`)])).rejects.toThrow()
@@ -341,7 +341,7 @@ describe.each([['Postgres', postgres], ['D1', d1]] as const)('jobs on %s', (name
 describe('what waits in the tables of an earlier version', () => {
   let db: Db
   beforeEach(async () => {
-    db = createPgliteClient({ schema })
+    db = pglite(schema)
     // Tables and rows as they are there, without the new index.
     await db.execute(sql.raw(`CREATE TABLE jobs (
       id uuid PRIMARY KEY DEFAULT gen_random_uuid(), type text NOT NULL, payload jsonb NOT NULL, status text NOT NULL DEFAULT 'pending',

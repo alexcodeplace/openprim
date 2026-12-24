@@ -32,7 +32,7 @@ export async function originalInput<S extends InvoiceDocumentsSchema>(q: Querier
       originalDocumentId: row.originalDocumentId, expectedTotalMinor: row.totalMinor,
       document: { docType: row.documentType, currency: row.currency, lang: row.language,
         customer: { name: row.customerName, ...(row.customerEmail === null ? {} : { email: row.customerEmail }), ...(row.customerTaxId === null ? {} : { taxId: row.customerTaxId }) },
-        lineItems: lines.map(line => ({ description: line.description, quantity: line.quantity, unitAmountMinor: line.unitAmountMinor,
+        lineItems: lines.map(line => ({ description: line.description, qty: line.quantity, unitAmountMinor: line.unitAmountMinor,
           taxTreatment: line.taxTreatment, vatRateBasisPoints: line.vatRateBasisPoints })),
         payments: payments.map(payment => ({ method: payment.method, amountMinor: payment.amountMinor, date: payment.date, currency: payment.currency,
           ...(payment.reference === null ? {} : { reference: payment.reference }), ...(payment.bankName === null ? {} : { bankName: payment.bankName }),
@@ -41,9 +41,9 @@ export async function originalInput<S extends InvoiceDocumentsSchema>(q: Querier
     integrity(input.document.lineItems.reduce((sum, line, index) => {
       const tax = v.lineTax(line)
       integrity(tax === lines[index]!.unitTaxMinor)
-      return sum + tax * BigInt(line.quantity)
+      return sum + tax * BigInt(line.qty)
     }, 0n) === row.taxMinor)
-    integrity(await v.hash({ ownerRef: row.ownerRef, input }) === row.requestHash)
+    integrity(await v.requestHash(row.ownerRef, input) === row.requestHash)
     return input
   } catch { throw new InvoiceDocumentError('INVOICE_DOCUMENT_INTEGRITY') }
 }

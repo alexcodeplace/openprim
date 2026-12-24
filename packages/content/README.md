@@ -10,11 +10,11 @@ npm install @openprim/content @openprim/db drizzle-orm @electric-sql/pglite
 
 ```ts
 import { createEntry, defineContentType, getEntry, listEntries, publish, pushSchema, registerContentTypes, type Sanitize } from '@openprim/content'
-import { createPgliteClient } from '@openprim/db/postgres/pglite'
+import { pglite } from '@openprim/db/pglite'
 
 declare const sanitize: Sanitize // your HTML sanitizer: (html: string) => string
 
-const db = createPgliteClient()
+const db = pglite()
 await pushSchema(db)
 await registerContentTypes(db, [defineContentType({ key: 'post', name: 'Post', public: true })])
 
@@ -78,7 +78,7 @@ await restoreEntryVersion(db, editor, id, revisionId, { version: saved.version, 
 
 ## Finding entries
 
-`listEntries` filters by type, status, author, term, date and parent, and `search: 'some words'` finds entries that have all of the words. For a search page with the best match first, run `pushSearch(db)` once and give `createContentSearchProvider()` to [`@openprim/search`](https://www.npmjs.com/package/@openprim/search).
+`listEntries` filters by type, status, author, term, date and parent, and `search: 'some words'` finds entries that have all of the words. For a search page with the best match first, run `pushSearch(db)` once and give `createContentSearch()` to [`@openprim/search`](https://www.npmjs.com/package/@openprim/search).
 
 ## The content screens
 

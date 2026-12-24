@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { Miniflare } from 'miniflare'
 import { sql } from 'drizzle-orm'
-import { createD1Client } from '@openprim/db/sqlite/d1'
+import { d1 } from '@openprim/db/d1'
 import { makePgHarness } from './pg-harness.js'
 import { canonicalFieldGroupHash, type FieldGroup } from './schema.js'
 import { fieldsRecursiveEavForwardMigrationSql } from './migrations/recursive-eav.js'
@@ -118,7 +118,7 @@ async function d1RevisionFixture(nodeCount: number, valueBytes = 0) {
   for (let offset = 0; offset < inserts.length; offset += 50) {
     await binding.batch(inserts.slice(offset, offset + 50))
   }
-  const client = createD1Client<FieldsSchema>(binding as never)
+  const client = d1<FieldsSchema>(binding as never)
   const expectedVersion = await fieldsRequestHash({ definitionVersions: { large: 1 }, values: { large: values }, blockDocument: null })
   return { binding, client, expectedVersion }
 }

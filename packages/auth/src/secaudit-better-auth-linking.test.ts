@@ -1,6 +1,6 @@
 import { eq } from 'drizzle-orm'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createPgliteClient } from '@openprim/db/pglite'
+import { pglite } from '@openprim/db/pglite'
 import { visitorOf } from './better-auth.test-kit.js'
 import { baAccount, baSession, betterAuthSchema, createBetterAuth, platformAccounts, pushSchema, type BetterAuth } from './engine-better-auth.js'
 
@@ -30,7 +30,7 @@ function githubTransport(identity: ProviderIdentity) {
 }
 
 async function setup(disableImplicitLinking?: boolean) {
-  const db = createPgliteClient({ schema: betterAuthSchema })
+  const db = pglite(betterAuthSchema)
   await pushSchema(db)
   const auth = createBetterAuth({
     db, baseURL, roles: { user: [] }, secret: 'isolated-github-linking-secret-1234567890',

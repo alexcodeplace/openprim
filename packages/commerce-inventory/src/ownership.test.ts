@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { createPgliteClient } from '@openprim/db/pglite'
+import { pglite } from '@openprim/db/pglite'
 import type { Transaction } from '@openprim/db'
 import { inventorySchema, type InventorySchema } from './schema.js'
 import { pushSchema } from './migrate.js'
@@ -10,8 +10,8 @@ import { commitStock } from './commit-stock.js'
 import { setOwnedInventory } from './ownership.js'
 
 describe('owner-bound inventory writes', () => {
-  let db: ReturnType<typeof createPgliteClient<InventorySchema>>
-  beforeAll(async () => { db = createPgliteClient({ schema: inventorySchema }); await pushSchema(db) })
+  let db: ReturnType<typeof pglite<InventorySchema>>
+  beforeAll(async () => { db = pglite(inventorySchema); await pushSchema(db) })
   afterAll(async () => { await db?.$client.close() })
   async function row(variantId: string) {
     const result = await db.execute(sql`SELECT vendor_id, quantity_total, quantity_sold FROM inventory_item WHERE sku_id=${variantId}::uuid`)

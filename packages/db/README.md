@@ -4,25 +4,24 @@ A Drizzle client for Postgres, Neon and Cloudflare D1. On Neon, `db.transaction`
 
 More on the package page: [openprim.net/packages/db](https://openprim.net/packages/db)
 
-## Host-owned node-postgres Pool
+## Postgres with pg
 
 ```ts
-import pg from 'pg'
-import { createNodePgClient } from '@openprim/db/postgres/node-pg'
+import { nodePg } from '@openprim/db/node-pg'
 
-const pool = new pg.Pool({ connectionString: databaseUrl })
-const db = createNodePgClient({ pool, schema })
+const db = nodePg(databaseUrl, schema)
 await db.transaction(async tx => {
   // The adapter that opened the transaction supplies and invalidates this callback handle.
   await tx.insert(schema.example).values({ id: 'example' })
 })
-await pool.end()
+await db.close()
 ```
 
-Install the optional `pg` peer only when selecting this adapter. The host owns pool settings,
-lifecycle and error reporting. The adapter performs no migration, eager query or automatic
-connection closure. It keeps the relational queries of NodePgDatabase, and its transaction callback is assignable to
-`PostgresTransaction`.
+Install `pg` for it. The address opens a pool, so make `db` once per process on Node, and once per request on
+Workers. When a connection breaks while nobody uses it, `onError` hears of it, or `console.error` without one.
+
+Pass your own pool instead of the address to set how many connections it opens. Then you listen for its errors and end it
+yourself, because `db.close()` leaves it open.
 
 Do not cast arbitrary database/client objects into `PostgresTransaction`. The capability
 exists only inside the original adapter callback, is different in nested savepoints and is
@@ -34,8 +33,7 @@ Invalid constructor pool/schema shapes throw `NodePgConfigurationError`; its str
 `isNodePgConfigurationError` guard distinguishes known configuration failures without exposing
 connection secrets. Network/query errors remain the driver's actual failures.
 
-Use the public driver subpath matching your deployment. Core query/transaction types are
-schema-generic; no domain table or provider-specific database connection is created by core.
+Every database has a path of its own, so you only load the driver that you use.
 
 ## Neon
 
@@ -54,7 +52,7 @@ fit into `db.batch([…])`: they succeed or fail together, in one request over H
 
 - `neon(url, schema, { fetchOptions: { signal } })` ends the queries over HTTP. It has no effect on a transaction.
 - Node needs version 22 for the connection.
-- To keep connections open, or for time limits in a transaction, there is `createNeonServerlessClient` in `@openprim/db/neon-serverless`.
+- To keep connections open, or for time limits in a transaction, there is `neonServerless` in `@openprim/db/neon-serverless`.
 
 ## SQL that you write yourself
 
@@ -95,7 +93,7 @@ await db.transaction(async (tx) => {
 - No cast is needed, and calling it again for the same client or transaction gives the same handle.
 - In a transaction that you opened, two checks are missing: that it is still open, and that no error of ours was caught inside it. So
   let our errors through. `fromDrizzle(db).transaction(…)` has both checks.
-- It is for Postgres. For D1, use `createD1Client`.
+- It is for Postgres. For D1, use `d1`.
 
 ## Lists with a next page
 
@@ -278,11 +276,11 @@ multi-row writes would need a different design, and SQLite has no array paramete
 of rows. Every client factory of this package accepts Drizzle's `logger`, and the counter is one:
 
 ```ts
-import { createPgliteClient } from '@openprim/db/postgres/pglite'
+import { pglite } from '@openprim/db/pglite'
 import { createQueryCounter, expectQueriesIndependentOf, expectQueryBudget } from '@openprim/db/testing'
 
 const counter = createQueryCounter()
-const db = createPgliteClient({ schema, logger: counter })
+const db = pglite(schema, { logger: counter })
 
 await expectQueriesIndependentOf(counter, {
   seed: size => seedAuthors(db, size), // leaves exactly `size` rows; not counted

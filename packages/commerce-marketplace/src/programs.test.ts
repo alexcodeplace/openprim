@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { eq, sql } from 'drizzle-orm'
-import { createPgliteClient } from '@openprim/db/pglite'
+import { pglite } from '@openprim/db/pglite'
 import { isTransactionCapabilityError, type PostgresTransaction } from '@openprim/db'
 import { affiliateEnrollmentsTable, referralLinksTable } from '@openprim/affiliate/schema'
 import { _resetVelocityMap, type ConfiguredSecurityPipelineInput } from '@openprim/affiliate/security'
@@ -32,7 +32,7 @@ function security(): ConfiguredSecurityPipelineInput {
 const clickInput = (code: string, operationId = 'click-one') => ({
   code, operationId, visitorRef: visitor, windowSeconds: 3600, security: security(),
 })
-let db: ReturnType<typeof createPgliteClient<ProgramsDbSchema>>
+let db: ReturnType<typeof pglite<ProgramsDbSchema>>
 const enroll = (actor = owner, termsVersion = 'terms-v1') => db.transaction(tx => enrollAffiliate(tx, actor, { accepted: true, termsVersion }))
 const create = (operationId = 'link-one', kind: 'affiliate' | 'referral' = 'affiliate', actor = owner) =>
   db.transaction(tx => createProgramLink(tx, actor, linkInput(operationId, kind)))
@@ -47,7 +47,7 @@ const select = (receiptId: string, model: 'first-click' | 'last-click' = 'last-c
   db.transaction(tx => resolveProgramAttribution(tx, { receiptId, visitorRef, programKey, model }))
 
 beforeAll(async () => {
-  db = createPgliteClient({ schema: programsDbSchema })
+  db = pglite(programsDbSchema)
   // Original affiliate-owned tables deliberately contain no modern metadata.
   // The public capability upgrade must preserve and extend this base.
   await db.execute(sql`CREATE TABLE affiliate_enrollments (

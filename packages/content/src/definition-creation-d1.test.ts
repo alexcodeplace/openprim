@@ -1,4 +1,4 @@
-import { createD1Client, isD1BatchError } from '@openprim/db/sqlite/d1'
+import { d1, isD1BatchError } from '@openprim/db/d1'
 import { sql } from 'drizzle-orm'
 import { Miniflare } from 'miniflare'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -37,7 +37,7 @@ async function fixture() {
     script: 'export default { fetch() { return new Response(null); } }',
   })
   workers.push(worker)
-  const db = createD1Client(await worker.getD1Database('DB'))
+  const db = d1(await worker.getD1Database('DB'))
   const foundation = [
     'CREATE TABLE authority (id TEXT PRIMARY KEY, policy TEXT NOT NULL)',
     'CREATE TABLE audit (id TEXT PRIMARY KEY, event TEXT NOT NULL)',

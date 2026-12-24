@@ -115,40 +115,6 @@ export class MarketingProviderError extends MarketingError {
   }
 }
 
-export type MarketingAdapterName = 'self-managed' | 'brevo'
-
-export type MarketingAdapterFactory = (
-  creds: unknown,
-  deps?: MarketingAdapterDeps,
-) => MarketingAdapter
-
-export type MarketingAdapterDeps = {
-  complianceStore?: ComplianceStore
-}
-
-const adapterFactories: Partial<Record<MarketingAdapterName, MarketingAdapterFactory>> = {}
-
-export function registerMarketingAdapter(
-  name: MarketingAdapterName,
-  factory: MarketingAdapterFactory,
-): void {
-  adapterFactories[name] = factory
-}
-
-export function getAdapter(
-  name: string,
-  creds: unknown,
-  deps?: MarketingAdapterDeps,
-): MarketingAdapter {
-  const factory = adapterFactories[name as MarketingAdapterName]
-  if (!factory) {
-    throw new Error(
-      `No marketing adapter factory registered for "${name}". Import @openprim/marketing/${name} to register it.`,
-    )
-  }
-  return factory(creds, deps)
-}
-
 export function requireCapability(
   adapter: MarketingAdapter,
   capability: keyof MarketingSupports,

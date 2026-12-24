@@ -2,7 +2,7 @@ import { sql } from 'drizzle-orm'
 import type { Actor } from '@openprim/util/actor'
 import { Miniflare } from 'miniflare'
 import { describe, expect, it } from 'vitest'
-import { createD1Client, type D1Client } from '@openprim/db/sqlite/d1'
+import { d1 as openprimD1, type D1Client } from '@openprim/db/d1'
 import type { DefinitionD1Dependencies } from './definition-change-d1.js'
 import {
   prepareApplyContentCodeReconciliationD1,
@@ -74,7 +74,7 @@ async function d1Fixture(): Promise<Fixture & { db: D1Client<typeof contentSchem
     d1Databases: { DB: '00000000-0000-4000-8000-000000000031' },
   })
   const binding = await mf.getD1Database('DB') as unknown as TestD1Binding
-  const db = createD1Client(binding, { schema: contentSchema })
+  const db = openprimD1(binding, contentSchema)
   await pushSchema(db)
   return { name: 'd1', db, close: () => mf.dispose() }
 }

@@ -5,8 +5,8 @@ import { drizzle as drizzleNeonHttp } from 'drizzle-orm/neon-http'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fromDrizzle } from './index.js'
 import { batchOnce, ChangedWhileReadingError, readTogether, together, writeOnce } from './one-write.js'
-import { createPgliteClient } from './postgres/pglite.js'
-import { createD1Client, isD1BatchError, type D1Client } from './sqlite/d1.js'
+import { pglite } from './postgres/pglite.js'
+import { d1, isD1BatchError, type D1Client } from './sqlite/d1.js'
 
 const TABLE = 'CREATE TABLE stock (id text PRIMARY KEY, pieces integer NOT NULL)'
 type Reads = { execute(query: SQLWrapper): Promise<unknown> }
@@ -32,7 +32,7 @@ const take = (meanwhile: () => Promise<unknown> = async () => undefined) => asyn
 }
 
 describe('writeOnce on PostgreSQL', () => {
-  const db = createPgliteClient()
+  const db = pglite()
   beforeAll(async () => { await db.execute(sql.raw(TABLE)) })
   beforeEach(async () => { await db.execute(sql`INSERT INTO stock VALUES ('cup', 3) ON CONFLICT (id) DO UPDATE SET pieces = 3`) })
   afterAll(() => db.$client.close())
@@ -74,7 +74,7 @@ describe('writeOnce on D1', () => {
   let db: D1Client, stop: () => Promise<void>
   beforeAll(async () => {
     const started = await startD1([TABLE])
-    db = createD1Client(started.binding as Parameters<typeof createD1Client>[0])
+    db = d1(started.binding as Parameters<typeof d1>[0])
     stop = started.stop
   })
   beforeEach(async () => { await db.execute(sql`INSERT INTO stock VALUES ('cup', 3) ON CONFLICT (id) DO UPDATE SET pieces = 3`) })

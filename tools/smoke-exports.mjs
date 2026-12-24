@@ -16,7 +16,7 @@ const REQUIRED_PUBLIC_EXPORTS = new Map([
     '@openprim/db',
     {
       './sqlite/d1': {
-        runtime: ['createD1Client', 'D1BatchError', 'd1AssertPreviousChanges', 'isD1BatchError'],
+        runtime: ['d1', 'D1BatchError', 'd1AssertPreviousChanges', 'isD1BatchError'],
         types: ['D1BatchItem', 'D1PreparedContribution', 'D1BatchResult', 'D1Client'],
       },
     },

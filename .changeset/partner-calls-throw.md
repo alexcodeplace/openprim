@@ -5,7 +5,7 @@
 
 The calls for purchases, sellers and partners throw when they fail, and `error` has the reason, too. So a button that waits for the call knows that it has not worked. You don't have to catch the error when your screen uses `error`. When it does not, your `Button` shows it, or the browser reports it. An answer for somebody who has signed out in the meantime ends as an `AbortError`, which `Button` and `Form` of `@openprim/ui-primitives` leave out.
 
-This is for `usePurchase` and `useSellerSettlement` of `@openprim/commerce-marketplace-react`, and `usePrograms` of `@openprim/affiliate-react`.
+This is for `usePurchase` and `useVendorSettlement` of `@openprim/commerce-marketplace-react`, and `usePrograms` of `@openprim/affiliate-react`.
 
 | Before | After |
 |---|---|

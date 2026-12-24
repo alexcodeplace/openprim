@@ -1,5 +1,5 @@
 import type { Executes, TransactionalDatabase } from '@openprim/db'
-import { createD1Client } from '@openprim/db/sqlite/d1'
+import { d1 } from '@openprim/db/d1'
 import type { MailMessage } from '@openprim/mail'
 import { sha256 } from '@openprim/util/crypto'
 import { generateOpaqueToken } from '@openprim/util/tokens'
@@ -33,7 +33,7 @@ function proofFrom(message: MailMessage): string {
 describe.each(['sqlite', 'postgres'] as const)('the first admin on %s', dialect => {
   let db: Executes
   let postgres: Awaited<ReturnType<typeof startNativeProofDatabase<Schema>>> | undefined
-  let sqlite: ReturnType<typeof createD1Client<Schema>> | undefined
+  let sqlite: ReturnType<typeof d1<Schema>> | undefined
   let runtime: Miniflare | undefined
   const messages: MailMessage[] = []
   const mail = { async send(message: MailMessage) {
@@ -48,8 +48,8 @@ describe.each(['sqlite', 'postgres'] as const)('the first admin on %s', dialect 
 
   async function setup(target: Executes) {
     for (const ddl of [authUsersCreationSql(), userSessionsCreationSql()]) await target.execute(sql.raw(ddl))
-    await pushSchema(target as ReturnType<typeof createD1Client<Schema>>)
-    await pushSchema(target as ReturnType<typeof createD1Client<Schema>>) // can run again
+    await pushSchema(target as ReturnType<typeof d1<Schema>>)
+    await pushSchema(target as ReturnType<typeof d1<Schema>>) // can run again
   }
 
   beforeAll(async () => {
@@ -62,7 +62,7 @@ describe.each(['sqlite', 'postgres'] as const)('the first admin on %s', dialect 
         script: 'export default { fetch: () => new Response(null) }',
         d1Databases: ['DB'],
       })
-      sqlite = createD1Client(await runtime.getD1Database('DB'), { schema: customAuthSchema })
+      sqlite = d1(await runtime.getD1Database('DB'), customAuthSchema)
       db = sqlite
       await setup(db)
     }

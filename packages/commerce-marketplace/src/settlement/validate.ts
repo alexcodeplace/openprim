@@ -4,8 +4,8 @@ import { quoteShipping, isShippingQuoteError, type ShippingService } from '@open
 import { type Caller, callerOf } from '../caller.js'
 import { readCursor } from '../cursor.js'
 import { UUID_RE } from '../types.js'
-import { invalid, SellerSettlementError } from './errors.js'
-import type { ConfigureSellerTermsInput, ReviewSellerInput, SellerShippingInput, SellerSettlementRule } from './types.js'
+import { invalid, VendorSettlementError } from './errors.js'
+import type { ConfigureVendorTermsInput, ReviewVendorInput, VendorShippingInput, VendorSettlementRule } from './types.js'
 
 const MAX_MINOR = 9_223_372_036_854_775_807n
 const encoder = new TextEncoder()
@@ -53,7 +53,7 @@ export function actor(value: Actor): Caller {
 export function admin(value: Actor): Caller {
   object(value, 'actor')
   const result = callerOf(value, 'vendors.manage', uuid)
-  if (!result.isAdmin) throw new SellerSettlementError('SELLER_FORBIDDEN')
+  if (!result.isAdmin) throw new VendorSettlementError('SELLER_FORBIDDEN')
   return result
 }
 /** A person with `vendors.manage`, whose ID is saved with what they decide. */
@@ -97,7 +97,7 @@ function service(value: unknown): Omit<ShippingService, 'vendorId'> {
   else if (value.pickupLocationId !== undefined) invalid('service.pickupLocationId')
   return result
 }
-export function shipping(value: SellerShippingInput): SellerShippingInput {
+export function shipping(value: VendorShippingInput): VendorShippingInput {
   object(value, 'shipping')
   if (!Array.isArray(value.services) || !value.services.length || value.services.length > 64) invalid('services')
   const services = Array.from(value.services, service).sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
@@ -107,7 +107,7 @@ export function shipping(value: SellerShippingInput): SellerShippingInput {
   return { origin, services }
 }
 /** The existing shipping owner remains the authority for supported native service behavior. */
-export function ownedServices(input: SellerShippingInput, vendorId: string): ShippingService[] {
+export function ownedServices(input: VendorShippingInput, vendorId: string): ShippingService[] {
   const services = input.services.map(item => ({ ...item, countries: [...item.countries], vendorId }))
   try {
     for (const selected of services) quoteShipping({ currency: selected.currency, groups: [{ id: 'profile-check', vendorId,
@@ -118,14 +118,14 @@ export function ownedServices(input: SellerShippingInput, vendorId: string): Shi
   }
   return services
 }
-export function rule(value: SellerSettlementRule): SellerSettlementRule {
+export function rule(value: VendorSettlementRule): VendorSettlementRule {
   object(value, 'rules')
   if (value.withdrawalAnchor !== 'paid' && value.withdrawalAnchor !== 'confirmed') invalid('rules.withdrawalAnchor')
   return { currency: currency(value.currency), holdSeconds: integer(value.holdSeconds, 'rules.holdSeconds', 315360000),
     withdrawalAnchor: value.withdrawalAnchor, withdrawalDelaySeconds: integer(value.withdrawalDelaySeconds, 'rules.withdrawalDelaySeconds', 315360000),
     minimumPayoutMinor: money(value.minimumPayoutMinor, 'rules.minimumPayoutMinor', true) }
 }
-export function terms(value: ConfigureSellerTermsInput): ConfigureSellerTermsInput {
+export function terms(value: ConfigureVendorTermsInput): ConfigureVendorTermsInput {
   object(value, 'input')
   if (!Array.isArray(value.rules) || !value.rules.length || value.rules.length > 32) invalid('rules')
   const rules = Array.from(value.rules, rule).sort((a, b) => a.currency.localeCompare(b.currency))
@@ -134,7 +134,7 @@ export function terms(value: ConfigureSellerTermsInput): ConfigureSellerTermsInp
     merchandiseFeeBasisPoints: integer(value.merchandiseFeeBasisPoints, 'merchandiseFeeBasisPoints', 10000),
     shippingFeeBasisPoints: integer(value.shippingFeeBasisPoints, 'shippingFeeBasisPoints', 10000), rules }
 }
-export function review(value: ReviewSellerInput): ReviewSellerInput {
+export function review(value: ReviewVendorInput): ReviewVendorInput {
   object(value, 'input')
   if (value.action !== 'approve' && value.action !== 'suspend') invalid('action')
   return { vendorId: uuid(value.vendorId, 'vendorId'), operationId: id(value.operationId, 'operationId'), action: value.action, reason: text(value.reason, 'reason', 500) }

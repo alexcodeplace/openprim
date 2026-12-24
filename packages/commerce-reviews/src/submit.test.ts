@@ -1,6 +1,6 @@
 import { eq } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
-import { createPgliteClient } from '../../db/src/postgres/pglite.js'
+import { pglite } from '../../db/src/postgres/pglite.js'
 import {
   isImmutableFieldError,
   isNotPurchasedError,
@@ -22,7 +22,7 @@ const PURCHASE_ID_1 = 'purch-0000-0000-0000-000000000001'
 const PURCHASE_ID_2 = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
 
 async function freshDb() {
-  const db = createPgliteClient({ schema: reviewsSchema })
+  const db = pglite(reviewsSchema)
   await pushReviewsSchema(db)
   return db
 }

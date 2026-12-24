@@ -27,9 +27,7 @@ export type NeonServerlessTerminatingDatabase<S extends Schema> = NeonServerless
   terminate(): Promise<void>
 }
 
-type NeonServerlessClientOptions<S extends Schema> = {
-  connectionString: string
-  schema?: S
+export type NeonServerlessOptions = {
   /** Opts into validated timeouts, WebSocket transport and owned transaction/client settlement. */
   poolConfig?: NeonServerlessTimeoutOptions
   operation?: NeonOperationOptions
@@ -37,16 +35,14 @@ type NeonServerlessClientOptions<S extends Schema> = {
   logger?: Logger | undefined
 }
 
-export function createNeonServerlessClient<S extends Schema>(opts: NeonServerlessClientOptions<S> & {
+export function neonServerless<S extends Schema>(url: string, schema: S | undefined, opts: NeonServerlessOptions & {
   operation: NeonOperationOptions
 }): NeonServerlessTerminatingDatabase<S>
-export function createNeonServerlessClient<S extends Schema>(opts: NeonServerlessClientOptions<S> & {
+export function neonServerless<S extends Schema>(url: string, schema: S | undefined, opts: NeonServerlessOptions & {
   poolConfig: NeonServerlessTimeoutOptions
 }): NeonServerlessTerminatingDatabase<S>
-export function createNeonServerlessClient<S extends Schema>(opts: NeonServerlessClientOptions<S>): NeonServerlessTransactionalDatabase<S>
-export function createNeonServerlessClient<S extends Schema>(opts: NeonServerlessClientOptions<S>): NeonServerlessTransactionalDatabase<S> {
-  const connectionString = opts.connectionString
-  const schema = opts.schema
+export function neonServerless<S extends Schema>(url: string, schema?: S, opts?: NeonServerlessOptions): NeonServerlessTransactionalDatabase<S>
+export function neonServerless<S extends Schema>(connectionString: string, schema?: S, opts: NeonServerlessOptions = {}): NeonServerlessTransactionalDatabase<S> {
   const logger = opts.logger
   const poolConfig = opts.poolConfig
   const operationOptions = opts.operation

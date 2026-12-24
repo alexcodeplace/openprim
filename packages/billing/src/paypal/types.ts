@@ -14,6 +14,8 @@ export type PaypalCreds = {
   webhookId: string
   /** Your merchant ID at PayPal. When it is set, `captureOrder` takes money only for orders that pay this account. */
   merchantId?: string
+  /** PayPal's test site, with the keys of a sandbox app. No money moves there. */
+  sandbox?: boolean
   apiBaseUrl?: string
   fetch?: typeof fetch
 }

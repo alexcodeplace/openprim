@@ -13,7 +13,7 @@ export async function prepareInvoiceDocument<S extends InvoiceDocumentsSchema>(t
   inputValue: PrepareInvoiceDocumentInput): Promise<PreparedInvoiceDocument> {
   getTransactionIdentity(tx)
   const scope = copyScope(scopeValue), input = v.input(inputValue)
-  const requestHash = await v.hash({ ownerRef: scope.ownerRef, input })
+  const requestHash = await v.requestHash(scope.ownerRef, input)
   const source = and(eq(preparedInvoiceDocument.ownerRef, scope.ownerRef), eq(preparedInvoiceDocument.sourceType, input.sourceType),
     eq(preparedInvoiceDocument.sourceId, input.sourceId), eq(preparedInvoiceDocument.documentType, input.document.docType))
   return safely(() => tx.transaction(async scoped => {
@@ -51,13 +51,14 @@ export async function prepareInvoiceDocument<S extends InvoiceDocumentsSchema>(t
     const [created] = await scoped.insert(preparedInvoiceDocument).values({ id, issuerId: input.issuerId, ownerRef: scope.ownerRef,
       sourceType: input.sourceType, sourceId: input.sourceId, documentType: input.document.docType,
       currency: input.document.currency, language: input.document.lang, totalMinor: input.expectedTotalMinor,
-      taxMinor: input.document.lineItems.reduce((sum, line) => sum + v.lineTax(line) * BigInt(line.quantity), 0n),
+      taxMinor: input.document.lineItems.reduce((sum, line) => sum + v.lineTax(line) * BigInt(line.qty), 0n),
       originalDocumentId: input.originalDocumentId, requestHash, customerName: input.document.customer.name,
       customerEmail: input.document.customer.email ?? null, customerTaxId: input.document.customer.taxId ?? null,
       createdAt: await databaseNow(scoped),
     }).onConflictDoNothing({ target: [preparedInvoiceDocument.ownerRef, preparedInvoiceDocument.sourceType, preparedInvoiceDocument.sourceId, preparedInvoiceDocument.documentType] }).returning()
     if (!created) throw new InvoiceDocumentError('INVOICE_DOCUMENT_CONFLICT')
-    await scoped.insert(preparedInvoiceLine).values(input.document.lineItems.map((line, position) => ({ preparedId: id, position, ...line, unitTaxMinor: v.lineTax(line) })))
+    await scoped.insert(preparedInvoiceLine).values(input.document.lineItems.map((line, position) => ({ preparedId: id, position, description: line.description, quantity: line.qty,
+      unitAmountMinor: line.unitAmountMinor, taxTreatment: line.taxTreatment, vatRateBasisPoints: line.vatRateBasisPoints, unitTaxMinor: v.lineTax(line) })))
     if (input.document.payments?.length) await scoped.insert(preparedInvoicePayment).values(input.document.payments.map((payment, position) => ({ preparedId: id, position,
       method: payment.method, amountMinor: payment.amountMinor, date: payment.date, currency: payment.currency,
       reference: payment.reference ?? null, bankName: payment.bankName ?? null, bankBranch: payment.bankBranch ?? null, bankAccount: payment.bankAccount ?? null })))

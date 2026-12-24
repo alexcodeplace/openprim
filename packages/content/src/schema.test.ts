@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
-import { createPgliteClient } from '../../db/src/postgres/pglite.js'
+import { pglite } from '../../db/src/postgres/pglite.js'
 import { listEntries } from './entries.js'
 import { moveOldContent } from './move-old-content.js'
 import { contentEntries, contentEntryTerms, contentSchema, contentTerms } from './schema.js'
@@ -10,7 +10,7 @@ const first = { slug: 'a', type: 'post', title: 'T', author: 'u1', lastEditedBy:
 
 describe('content schema', () => {
   it('fills in the defaults, and gives an address once per type', async () => {
-    const db = createPgliteClient({ schema: contentSchema })
+    const db = pglite(contentSchema)
     await pushSchema(db as never)
     const [entry] = await db.insert(contentEntries).values(first).returning()
     expect(entry).toMatchObject({ status: 'draft', visibility: 'public', body: '', publishedAt: null })
@@ -22,7 +22,7 @@ describe('content schema', () => {
   })
 
   it('adds what a table of an earlier version does not have', async () => {
-    const db = createPgliteClient({ schema: contentSchema })
+    const db = pglite(contentSchema)
     await db.$client.exec(`CREATE TABLE content_entries (id uuid PRIMARY KEY, slug text NOT NULL, type text NOT NULL, title text NOT NULL, body text NOT NULL DEFAULT '',
       status text NOT NULL DEFAULT 'draft', published_at timestamptz(3), author text NOT NULL, created_at timestamptz(3) NOT NULL DEFAULT now(), updated_at timestamptz(3) NOT NULL DEFAULT now());
       INSERT INTO content_entries (id, slug, type, title, author) VALUES ('00000000-0000-4000-8000-000000000001', 'old', 'post', 'Old', 'writer')`)

@@ -2,7 +2,6 @@ import { createMail, type MailMessage } from '@openprim/mail'
 import { normalizeEmail } from './compliance.js'
 import {
   MarketingProviderError,
-  registerMarketingAdapter,
   sendCampaignThroughCompliance,
   type Campaign,
   type CampaignStats,
@@ -68,7 +67,7 @@ async function sendKeys({ subject, html, text }: Campaign, campaignId: string): 
   return async (email) => `marketing:${await sha256(JSON.stringify([content, email]))}`
 }
 
-export function makeSelfManagedAdapter(creds: SelfManagedCreds): MarketingAdapter & {
+export function createSelfManaged(creds: SelfManagedCreds): MarketingAdapter & {
   createSegment: SelfManagedStore['createSegment']
   listSegments: SelfManagedStore['listSegments']
   scheduleCampaign: SelfManagedStore['scheduleCampaign']
@@ -170,5 +169,3 @@ export function makeSelfManagedAdapter(creds: SelfManagedCreds): MarketingAdapte
 
   return adapter
 }
-
-registerMarketingAdapter('self-managed', (creds) => makeSelfManagedAdapter(creds as SelfManagedCreds))

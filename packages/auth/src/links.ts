@@ -1,6 +1,6 @@
 import type { Querier } from '@openprim/db'
 import { createInTurn, isD1Client } from '@openprim/db/locking'
-import type { PortableQuerier } from '@openprim/db/sqlite/d1'
+import type { PortableQuerier } from '@openprim/db/d1'
 import { sha256 } from '@openprim/util/crypto'
 import { generateOpaqueToken } from '@openprim/util/tokens'
 import { and, eq, gt, sql } from 'drizzle-orm'

@@ -8,7 +8,7 @@ import * as v from './value.js'
 function line(value: unknown): PurchaseLineView {
   const row = v.object(value)
   return { variantId: v.uuid(row.variantId), productId: v.uuid(row.productId), vendorId: v.uuid(row.vendorId),
-    title: v.text(row.title, 1000), sku: v.text(row.sku, 256), quantity: v.integer(row.quantity),
+    title: v.text(row.title, 1000), sku: v.text(row.sku, 256), qty: v.integer(row.qty),
     unitAmountMinor: v.amount(row.unitAmountMinor), priceMode: v.choice(row.priceMode, ['inclusive', 'exclusive'] as const), orderLineId: v.uuid(row.orderLineId) }
 }
 function shipment(value: unknown): PurchaseShipmentView {
@@ -48,7 +48,7 @@ function purchase(value: unknown): PurchaseView {
   for (const split of order.splits) { v.uuid(split.id); if (split.orderId !== order.id) invalid() }
   for (const visible of result.lines) {
     const original = order.lines.find(item => item.id === visible.orderLineId)
-    if (!original || original.variantId !== visible.variantId || original.vendorId !== visible.vendorId || original.qty !== visible.quantity) invalid()
+    if (!original || original.variantId !== visible.variantId || original.vendorId !== visible.vendorId || original.qty !== visible.qty) invalid()
   }
   const vendors = new Set(result.lines.map(item => item.vendorId))
   if (new Set(result.shipments.map(item => item.shipmentId)).size !== result.shipments.length

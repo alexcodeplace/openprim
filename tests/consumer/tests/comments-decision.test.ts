@@ -4,8 +4,8 @@ import { expect, expectTypeOf, it, onTestFinished, vi } from 'vitest'
 import type { Querier } from '@openprim/db'
 import { commentsSchema, commentsTableSql, getById, moderate, post, type CommentsSchema } from '@openprim/comments'
 import { decisionModerator, type CommentDecisionModeratorOptions } from '@openprim/comments/moderation/decision'
-import { makeSystemOneEvaluationAdapter } from '@openprim/ai/systemone-evaluation'
-import { makeMockEvaluationAdapter } from '@openprim/ai/mock'
+import { systemOneEvaluation } from '@openprim/ai/systemone-evaluation'
+import { createMockEvaluation } from '@openprim/ai/mock'
 import { prepareEvaluationQuestions, type AIEvaluationAdapter } from '@openprim/ai/evaluation'
 
 const model = { id: 'fixture-evaluator', label: 'Fixture evaluator', capabilities: { evaluate: {
@@ -34,7 +34,7 @@ it('composes the same public moderator over native HTTP and Cloudflare REST with
     })
     const endpoint = transport === 'native' ? 'https://native.invalid/v1/systemone'
       : `https://api.cloudflare.com/client/v4/accounts/${'a'.repeat(32)}/ai/run/@fixture/test/${model.id}`
-    const adapter = makeSystemOneEvaluationAdapter({ provider: 'fixture', transport, endpoint, apiKey: 'synthetic-key', models: [model] }, fetcher)
+    const adapter = systemOneEvaluation({ provider: 'fixture', transport, endpoint, apiKey: 'synthetic-key', models: [model] }, fetcher)
     const moderator = decisionModerator(adapter, options)
     const result = await post(db, null, input, { sanitize: body => body.replace(/</g, '&lt;'), moderator })
     expect(result.status).toBe('spam')
@@ -48,7 +48,7 @@ it('composes the same public moderator over native HTTP and Cloudflare REST with
 
 it('uses the shared zero-network adapter and keeps queue status unchanged after malformed reclassification', async () => {
   const db = await database(), actor = { userId: 'moderator', capabilities: ['comments.moderate'] }
-  const adapter = makeMockEvaluationAdapter({ models: [model], respond: () => ({ spam: { type: 'boolean', probability: 0.1 } }) })
+  const adapter = createMockEvaluation({ models: [model], respond: () => ({ spam: { type: 'boolean', probability: 0.1 } }) })
   const comment = await post(db, null, input, { sanitize: text => text, moderator: decisionModerator(adapter, options) })
   expect(comment.status).toBe('published')
   const malformed: AIEvaluationAdapter = { provider: 'fixture', evaluate: async () => ({ model: model.id, answers: {} }) as never }
@@ -58,7 +58,7 @@ it('uses the shared zero-network adapter and keeps queue status unchanged after 
 
 it('preserves mapped question and choice types through built public declarations', async () => {
   const questions = prepareEvaluationQuestions({ route: { type: 'choice', instructions: 'Choose a route', criteria: { review: 'Review', archive: null } } })
-  const adapter = makeMockEvaluationAdapter({ models: [model], respond: () => ({ route: { type: 'choice', choice: 'review', probabilities: { review: 1, archive: 0 } } }) })
+  const adapter = createMockEvaluation({ models: [model], respond: () => ({ route: { type: 'choice', choice: 'review', probabilities: { review: 1, archive: 0 } } }) })
   const result = await adapter.evaluate({ model: model.id, state: {}, questions, timeoutMs: 1000 })
   expectTypeOf(result.answers.route.choice).toEqualTypeOf<'review' | 'archive'>()
   expect(result.answers.route.choice).toBe('review')

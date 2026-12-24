@@ -1,14 +1,14 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { sql } from 'drizzle-orm'
-import { createPgliteClient } from '@openprim/db/pglite'
+import { pglite } from '@openprim/db/pglite'
 import { catalogSchema, product, variant, variantPrice } from './schema.js'
 import { pushSchema } from './migrate.js'
 import { getProductsByIds, getProductById } from './index.js'
 import { isProductValidationError } from './errors.js'
 
-let db: ReturnType<typeof createPgliteClient<typeof catalogSchema>>
+let db: ReturnType<typeof pglite<typeof catalogSchema>>
 const NOW = new Date('2026-09-27T12:00:00.000Z')
-beforeAll(async () => { db = createPgliteClient({ schema: catalogSchema }); await pushSchema(db) })
+beforeAll(async () => { db = pglite(catalogSchema); await pushSchema(db) })
 beforeEach(async () => { await db.execute(sql`TRUNCATE product CASCADE`) })
 afterAll(async () => { await db?.$client.close() })
 async function make(status: 'active' | 'draft' = 'active', vendorId: string | null = null) {

@@ -14,7 +14,7 @@ const aCart = (over: Partial<Cart> = {}): Cart => ({ id: 'c1', currency: 'USD', 
 // Render both hooks under one provider so we can drive actions and observe cart state.
 function setup(client: CartClient, initialCart?: Cart) {
   return renderHook(() => ({ cart: useCart(), act: useCartActions() }), {
-    wrapper: ({ children }) => <CartProvider client={client} initialCart={initialCart}>{children}</CartProvider>,
+    wrapper: ({ children }) => <CartProvider client={client} initialData={initialCart}>{children}</CartProvider>,
   })
 }
 

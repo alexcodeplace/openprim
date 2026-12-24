@@ -11,7 +11,6 @@ import type {
   ChargeResult,
   PaymentProvider,
   ProviderEvent,
-  ProviderFactory,
   RefundReconciliationRequest,
   RefundReconciliationResult,
   RefundRequest,
@@ -189,8 +188,8 @@ function recoverChargeKey(payload: Record<string, unknown>): string | null {
  */
 const NOT_A_PAYMENT = ['type', 'number', 'businessId', 'businessType', 'documentType'] as const
 
-export const morning: ProviderFactory = (credentials: unknown): PaymentProvider => {
-  const candidate = credentials as Partial<MorningCreds>
+export const morning = (credentials: MorningCreds): PaymentProvider => {
+  const candidate: Partial<MorningCreds> = credentials
   const apiUser = requireNonEmpty(candidate?.apiUser, 'apiUser')
   const apiPass = requireNonEmpty(candidate?.apiPass, 'apiPass')
   const webhookSecret = requireNonEmpty(candidate?.webhookSecret, 'webhookSecret')

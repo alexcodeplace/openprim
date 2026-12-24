@@ -12,10 +12,10 @@ concurrent loads.
 | `@openprim/cache/shared` | `createSharedCache`: one refresh shared by many server instances, with stale serving; the `RefreshLock` interface |
 | `@openprim/cache/snapshot` | `createSnapshots`: answers derived ahead of time and kept, where an older result never replaces a newer one; the stores are `/snapshot/durable-object` and `/snapshot/memory` |
 | `@openprim/cache/edge` | `createEdgeCache`: whole pages under a key that holds the content version; stores in `/edge/cloudflare` (Workers Cache API) and `/edge/memory` |
-| `@openprim/cache/redis` | `createRedisBackend`, `createRedisRefreshLock` (peer: `ioredis`) |
-| `@openprim/cache/kv` | `createKvBackend` for Cloudflare KV |
+| `@openprim/cache/redis` | `redisCache(redis)`, a finished cache, and `sharedRedis(redis)` for `createSharedCache` (peer: `ioredis`) |
+| `@openprim/cache/kv` | `kvCache(env.KV)`, a finished cache in Cloudflare KV |
 | `@openprim/cache/memory` | `createMemoryBackend`, `createMemoryRefreshLock`, for one process: tests and development |
-| `@openprim/cache/health` | `cacheHealth(backend)` for your [health page](https://openprim.net/packages/util): writes a value, reads it and deletes it |
+| `@openprim/cache/health` | `cacheHealth(cache)` for your [health page](https://openprim.net/packages/util): writes a value, reads it and deletes it |
 
 ## Values inside one process
 
@@ -68,11 +68,10 @@ upstream. `createSharedCache` adds a lock that all instances share, so one of th
 
 ```ts
 import { createSharedCache } from '@openprim/cache/shared'
-import { createRedisBackend, createRedisRefreshLock } from '@openprim/cache/redis'
+import { sharedRedis } from '@openprim/cache/redis'
 
 const cache = createSharedCache({
-  backend: createRedisBackend(redis),
-  lock: createRedisRefreshLock(redis),
+  ...sharedRedis(redis),
   namespace: 'reports:v1',
   onFailure: ({ operation, key, error }) => logger.warn({ operation, key, error }, 'shared cache'),
 })
@@ -197,16 +196,16 @@ milliseconds is later than any small number, so to change over, use a new name.
 
 ### Snapshots in a Durable Object
 
-`createDurableObjectSnapshotStore(ctx.storage)` is the store inside the object. Expose its two methods, and the object's stub is
+`durableObjectSnapshots(ctx.storage)` is the store inside the object. Expose its two methods, and the object's stub is
 a store for your Worker:
 
 ```ts
 import { DurableObject } from 'cloudflare:workers'
 import { createSnapshots, type SnapshotEntry, type SnapshotStore } from '@openprim/cache/snapshot'
-import { createDurableObjectSnapshotStore } from '@openprim/cache/snapshot/durable-object'
+import { durableObjectSnapshots } from '@openprim/cache/snapshot/durable-object'
 
 export class SnapshotObject extends DurableObject<Env> implements SnapshotStore {
-  private readonly snapshots = createDurableObjectSnapshotStore(this.ctx.storage)
+  private readonly snapshots = durableObjectSnapshots(this.ctx.storage)
 
   keep(entries: readonly SnapshotEntry[]) {
     return this.snapshots.keep(entries)

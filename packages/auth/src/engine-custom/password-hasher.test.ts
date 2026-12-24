@@ -1,6 +1,6 @@
 import { eq } from 'drizzle-orm'
 import { describe, expect, it, vi } from 'vitest'
-import { createPgliteClient } from '@openprim/db/pglite'
+import { pglite } from '@openprim/db/pglite'
 
 // Spy on the engine's built-in hashing so the tests can prove the port replaces it entirely.
 vi.mock('./password.js', async (importOriginal) => {
@@ -37,7 +37,7 @@ function fakeHasher(opts: { rehashNeeded?: boolean } = {}) {
 }
 
 async function setup(passwordHasher: PasswordHasher, pepper?: PepperBinding) {
-  const db = createPgliteClient({ schema: customAuthSchema })
+  const db = pglite(customAuthSchema)
   await db.execute(CREATE_AUTH_USERS)
   await db.execute(CREATE_USER_SESSIONS)
   await db.execute(CREATE_SERVICE_TOKENS)
@@ -63,7 +63,7 @@ describe('createCustomEngine with passwordHasher', () => {
   })
 
   it('still throws InvalidEngineConfigError without a pepper when passwordHasher is not set', () => {
-    const db = createPgliteClient({ schema: customAuthSchema })
+    const db = pglite(customAuthSchema)
     let caught: unknown
     try {
       Reflect.apply(createCustomEngine, undefined, [{ db, jwtSecrets: [JWT_SECRET] }])

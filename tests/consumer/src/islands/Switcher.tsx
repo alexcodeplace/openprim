@@ -15,7 +15,7 @@ function SwitcherNav({
     <nav aria-label={t('switch_label')} data-hydrated={hydrated ? 'true' : 'false'}>
       <LanguageSwitcher
         locales={['he', 'en']}
-        onChange={onChange}
+        onValueChange={onChange}
         render={({ locale: l, name, active, select }) => (
           <button
             key={l}

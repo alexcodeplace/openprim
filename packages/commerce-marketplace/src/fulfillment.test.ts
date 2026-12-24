@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { createPgliteClient } from '@openprim/db/pglite'
+import { pglite } from '@openprim/db/pglite'
 import { createOrder, claimForCharge, markPaid, pushSchema as pushOrders } from '@openprim/commerce-orders'
 import { pushSchema as pushFulfillment } from '@openprim/commerce-fulfillment'
 import { system } from '@openprim/util/actor'
@@ -8,13 +8,13 @@ import { applyAsVendor, approveVendor, suspendVendor } from './vendor.js'
 import { pushSchema as pushMarketplace } from './migrate.js'
 import { marketplaceFulfillmentDbSchema, getVendorManualShipment, advanceVendorManualShipment, type VendorShipmentCommand } from './fulfillment.js'
 
-let db: ReturnType<typeof createPgliteClient<typeof marketplaceFulfillmentDbSchema>>
+let db: ReturnType<typeof pglite<typeof marketplaceFulfillmentDbSchema>>
 const ownerA = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
 const ownerB = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
 const admin = system
 let vendorA: string, vendorB: string
 beforeEach(async () => {
-  db = createPgliteClient({ schema: marketplaceFulfillmentDbSchema })
+  db = pglite(marketplaceFulfillmentDbSchema)
   await pushMarketplace(db); await pushOrders(db); await pushFulfillment(db); await pushManualSchema(db)
   const vendors = await db.transaction(async tx => {
     const a = await applyAsVendor(tx, { ownerUserId: ownerA, name: 'Seller A' })

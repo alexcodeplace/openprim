@@ -6,7 +6,7 @@ import { plural } from '@openprim/i18n/plural'
 import { createSecretBox, isSecretBoxError, sha256 } from '@openprim/util/crypto'
 import { generateOpaqueToken, verifyToken } from '@openprim/util/tokens'
 import { hashPassword, verifyPassword } from '@openprim/auth/engine-custom'
-import { createPgliteClient } from '@openprim/db/pglite'
+import { pglite } from '@openprim/db/pglite'
 import assert from 'node:assert'
 import {
   validatePaletteSet,
@@ -53,7 +53,7 @@ console.log(
 )
 
 // @openprim/db — cross-package subpath import resolves through exports → dist
-const db = createPgliteClient()
+const db = pglite()
 await db.$client.exec(
   'CREATE TABLE smoke_items (id integer PRIMARY KEY GENERATED ALWAYS AS IDENTITY, name text NOT NULL)',
 )
@@ -66,7 +66,7 @@ console.log('SMOKE PASS: db/pglite round-trip via package import')
 import { createJobs, defineJobs, pushSchema as pushJobsSchema } from '@openprim/jobs'
 import { consume } from '@openprim/jobs/cf-queues'
 
-const jobsDb = createPgliteClient()
+const jobsDb = pglite()
 await pushJobsSchema(jobsDb)
 const jobsRan = []
 const jobHandlers = defineJobs({
@@ -151,7 +151,7 @@ console.log('SMOKE PASS: mail createMail fake adapter captures MailMessage round
 // @openprim/auth — sign-in, renewal, a forged token, another website, sign-out
 import { createCustomAuth, pushSchema as pushAuthSchema } from '@openprim/auth/engine-custom'
 
-const authDb = createPgliteClient()
+const authDb = pglite()
 await pushAuthSchema(authDb)
 const authOrigin = 'https://app.example.com'
 const auth = createCustomAuth({
@@ -190,7 +190,7 @@ console.log('SMOKE PASS: auth signs in, renews, refuses a forged token and anoth
 import { createTenancy, createMemoryTenancyStore } from '@openprim/tenancy'
 import { createFkIsolation } from '@openprim/tenancy/isolation-fk'
 import { runInTenant, tenantPolicyDDL } from '@openprim/tenancy/isolation-rls'
-import { createTriadRbac, triadSchema } from '@openprim/tenancy/rbac-triad'
+import { dbRoles, triadSchema } from '@openprim/tenancy/rbac-triad'
 import { eq, sql } from 'drizzle-orm'
 import { bigint, pgTable, text, uuid } from 'drizzle-orm/pg-core'
 
@@ -210,7 +210,7 @@ const tenancyUnregistered = pgTable('smoke_tenancy_public', {
 
 const tenancyDbSchema = { ...triadSchema, smokeItems: tenancyItems, smokePublic: tenancyUnregistered }
 
-const tenancyClient = createPgliteClient({ schema: tenancyDbSchema })
+const tenancyClient = pglite(tenancyDbSchema)
 await tenancyClient.$client.exec(`
   CREATE TABLE smoke_tenancy_items (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -300,7 +300,7 @@ assert.throws(
   (err) => err != null && err.name === 'ScopeViolationError',
 )
 
-const triadRbac = createTriadRbac(tenancyClient)
+const triadRbac = dbRoles(tenancyClient)
 await triadRbac.seedPermissionCatalog()
 
 const store = createMemoryTenancyStore()
@@ -360,7 +360,7 @@ const ledgerSmokeSchema = {
   smokeWalletBuckets,
 }
 
-const ledgerDb = createPgliteClient({ schema: ledgerSmokeSchema })
+const ledgerDb = pglite(ledgerSmokeSchema)
 await ledgerDb.$client.exec(`
   CREATE TABLE ledger_entries (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -511,8 +511,8 @@ console.log(
 
 // @openprim/notifications — fan-out, preferences, dedup, fail-safe (offline fakes)
 import { notify } from '@openprim/notifications'
-import { createEmailChannel } from '@openprim/notifications/email'
-import { createWebPushChannel } from '@openprim/notifications/webpush'
+import { emailChannel } from '@openprim/notifications/email'
+import { webPushChannel } from '@openprim/notifications/webpush'
 
 const smokeVapid = {
   subject: 'mailto:smoke@example.com',
@@ -533,10 +533,10 @@ const smokeMail = createMail({
     return { id: 'smoke-mail-1', provider: 'fake' }
   },
 })
-const smokeEmailChannel = createEmailChannel(smokeMail)
+const smokeEmailChannel = emailChannel(smokeMail)
 
 let smokeWebpushPosts = 0
-const smokeWebpushChannel = createWebPushChannel({
+const smokeWebpushChannel = webPushChannel({
   vapid: smokeVapid,
   ttl: 10,
   fetch: async () => {
@@ -638,10 +638,10 @@ console.log(
 )
 
 // @openprim/notifications/inbox — persisted record store + inbox CHANNEL over the notify() pipeline (db-backed, IDOR-floored)
-import { createDbNotificationStore, createInboxChannel, notificationsTableSql, notificationsSchema } from '@openprim/notifications/inbox'
-const inboxDb = createPgliteClient({ schema: notificationsSchema })
+import { dbInbox, notificationsTableSql, notificationsSchema } from '@openprim/notifications/inbox'
+const inboxDb = pglite(notificationsSchema)
 await inboxDb.$client.exec(notificationsTableSql())
-const inboxStore = createDbNotificationStore(inboxDb)
+const inboxStore = dbInbox(inboxDb)
 const inboxRec = await inboxStore.put({ userId: 'u-A', title: 'Welcome', body: 'hi', href: '/x' })
 assert.equal(inboxRec.readAt, null)
 assert.equal(await inboxStore.unreadCount('u-A'), 1)
@@ -652,7 +652,7 @@ await inboxStore.markRead('u-A', [inboxRec.id])
 assert.equal(await inboxStore.unreadCount('u-A'), 0)
 assert.equal(await inboxStore.unreadCount('u-B'), 1) // u-A's markRead never touched u-B
 // inbox CHANNEL persists via the store (single send path)
-const inboxChannel = createInboxChannel(inboxStore)
+const inboxChannel = inboxStore
 const inboxSend = await inboxChannel.send({ subject: 'Reply', body: 'someone replied' }, { userId: 'u-A', href: '/t/1' })
 assert.equal(inboxSend.ok, true)
 assert.equal(await inboxStore.unreadCount('u-A'), 1) // channel created a fresh unread record
@@ -814,8 +814,8 @@ import {
   RateLimitError,
   executeWithFallback,
 } from '@openprim/ai'
-import { makeOpenAiCompatAdapter } from '@openprim/ai/openai-compat'
-import { makeAnthropicAdapter } from '@openprim/ai/anthropic'
+import { openaiCompat } from '@openprim/ai/openai-compat'
+import { anthropic } from '@openprim/ai/anthropic'
 
 const smokeAiReq = {
   model: 'smoke-model',
@@ -852,8 +852,8 @@ for (const costKey of ['cost', 'price', 'credits', 'costUsd', 'neurons']) {
   assert.equal(costKey in smokeAiResult.usage, false)
 }
 
-assert.equal(typeof makeOpenAiCompatAdapter, 'function')
-assert.equal(typeof makeAnthropicAdapter, 'function')
+assert.equal(typeof openaiCompat, 'function')
+assert.equal(typeof anthropic, 'function')
 
 console.log('SMOKE PASS: ai executeWithFallback fall-through + usage has no cost field')
 
@@ -870,7 +870,7 @@ import { Buffer } from 'node:buffer'
     acceptHibernatable,
     broadcastFrame,
     computeOffline,
-    makeQueueConsumer,
+    createQueueConsumer,
     publishEvent,
     verifyInternalSecret,
   } = await import('@openprim/realtime/server')
@@ -932,7 +932,7 @@ import { Buffer } from 'node:buffer'
   assert.equal(verifyInternalSecret('short', secret), false)
 
   let dispatchCount = 0
-  const consumer = makeQueueConsumer(async () => {
+  const consumer = createQueueConsumer(async () => {
     dispatchCount++
   })
   const okMsg = {
@@ -955,7 +955,7 @@ import { Buffer } from 'node:buffer'
   assert.equal(okMsg._retried, false)
 
   let failDispatchCount = 0
-  const failConsumer = makeQueueConsumer(async () => {
+  const failConsumer = createQueueConsumer(async () => {
     failDispatchCount++
     throw new Error('unreachable')
   })
@@ -1309,8 +1309,8 @@ import {
   recordTrackingConsent,
   validatePreSendLegalGate,
 } from '@openprim/marketing'
-import { makeSelfManagedAdapter } from '@openprim/marketing/self-managed'
-import { makeBrevoAdapter as makeMarketingBrevoAdapter } from '@openprim/marketing/brevo'
+import { createSelfManaged } from '@openprim/marketing/self-managed'
+import { brevo as makeMarketingBrevoAdapter } from '@openprim/marketing/brevo'
 import { createAutomation as createMarketingAutomation } from '@openprim/marketing/automation'
 
 {
@@ -1401,7 +1401,7 @@ import { createAutomation as createMarketingAutomation } from '@openprim/marketi
   }
 
   const capturedMarketingMail = []
-  const selfManaged = makeSelfManagedAdapter({
+  const selfManaged = createSelfManaged({
     from: 'news@example.com',
     mail: {
       async send(msg) {
@@ -1451,7 +1451,7 @@ import { createAutomation as createMarketingAutomation } from '@openprim/marketi
   // FIRST (whole campaign aborts), not that recipients were individually refused. This is the property
   // the unit matrix + the valid-send path each can't prove alone: that the gate is WIRED into sendCampaign.
   const escaped = []
-  const legalFloorAdapter = makeSelfManagedAdapter({
+  const legalFloorAdapter = createSelfManaged({
     from: 'news@example.com',
     mail: {
       async send(msg) {
@@ -1504,7 +1504,7 @@ import { createAutomation as createMarketingAutomation } from '@openprim/marketi
     async listSuppressed() { return known },
   }
   assert.equal('suppressed' in dbShapedStore, false) // not the memory store — the enumerate seam, not a duck-type
-  const selfManagedDb = makeSelfManagedAdapter({
+  const selfManagedDb = createSelfManaged({
     from: 'news@example.com',
     mail: { async send() { return { id: 'x', provider: 'fake' } } },
     store: selfManagedStore,
@@ -1610,7 +1610,7 @@ console.log(
 // ── @openprim/forms — define/validate (drop undeclared) + antispam + store round-trip via packaged dist ──
 import { defineForm, validateSubmission } from '@openprim/forms'
 import { checkAntiSpam, issueRenderToken } from '@openprim/forms/antispam'
-import { createDbSubmissionStore, listSubmissions, recordSubmission, formsSchema } from '@openprim/forms/store'
+import { dbSubmissions, listSubmissions, recordSubmission, formsSchema } from '@openprim/forms/store'
 
 const smokeFormDef = {
   id: 'contact',
@@ -1622,7 +1622,7 @@ const smokeFormDef = {
 }
 
 const smokeDefined = defineForm(smokeFormDef)
-assert.equal(smokeDefined.ok, true)
+assert.equal(smokeDefined, smokeFormDef)
 
 // validation drops undeclared keys (never echoes raw input)
 const smokeGood = validateSubmission(smokeFormDef, { email: 'a@b.co', msg: 'hi', evil: 'DROP TABLE' })
@@ -1655,7 +1655,7 @@ const smokeSlow = await checkAntiSpam(
 assert.equal(smokeSlow.ok, true)
 
 // store round-trip over the packaged dist → db/dist → pglite (proves ./store composes the db contract)
-const formsDb = createPgliteClient({ schema: formsSchema })
+const formsDb = pglite(formsSchema)
 await formsDb.$client.exec(`
   CREATE TABLE form_submissions (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -1666,7 +1666,7 @@ await formsDb.$client.exec(`
     created_at timestamptz(3) NOT NULL DEFAULT NOW()
   )
 `)
-const formsStore = createDbSubmissionStore(formsDb)
+const formsStore = dbSubmissions(formsDb)
 
 const smokeRecClean = await recordSubmission({
   form: smokeFormDef,
@@ -1729,11 +1729,11 @@ import { handleHealth } from '@openprim/util/health'
 import { dbHealth } from '@openprim/db/health'
 import { cacheHealth } from '@openprim/cache/health'
 
-const smokePglite = createPgliteClient()
+const smokePglite = pglite()
 const smokeCacheBackend = createMemoryBackend()
 const smokeProbes = await aggregateHealth([
   dbHealth(smokePglite),
-  cacheHealth(smokeCacheBackend),
+  cacheHealth(createCache(smokeCacheBackend)),
 ])
 assert.equal(smokeProbes.status, 'ok') // both reachable
 assert.equal(smokeProbes.checks.find((c) => c.name === 'db')?.status, 'ok')
@@ -1773,16 +1773,16 @@ console.log('SMOKE PASS: menus are made and read at one address, only from our o
 
 
 // @openprim/content W2 capability extensions — settings KV, privacy consent, migrate backup/restore (admin-gated at the seam)
-import { createDbSettingsStore, settingsTableSql, settingsSchema, SettingsValidationError } from '@openprim/content/settings'
+import { dbSettings, settingsTableSql, settingsSchema, SettingsValidationError } from '@openprim/content/settings'
 import { parseConsent } from '@openprim/content/privacy'
 import { exportContent, importContent, ContentMigrateError } from '@openprim/content/migrate'
 import { contentSchema, pushSchema as pushContentSchema } from '@openprim/content'
 import { isPermissionDeniedError, system } from '@openprim/util/actor'
 
 // settings — typed KV round-trip + prototype-pollution key floor (security)
-const contentSettingsDb = createPgliteClient({ schema: settingsSchema })
+const contentSettingsDb = pglite(settingsSchema)
 await contentSettingsDb.$client.exec(settingsTableSql())
-const settingsStore = createDbSettingsStore(contentSettingsDb)
+const settingsStore = dbSettings(contentSettingsDb)
 await settingsStore.set('site.name', 'Acme')
 assert.equal(await settingsStore.get('site.name'), 'Acme')
 let settingsRejected = false
@@ -1796,7 +1796,7 @@ assert.ok(smokeConsent && smokeConsent.categories.necessary === true)
 assert.equal(smokeConsent.categories.analytics, true) // non-necessary categories preserved as-set
 
 // migrate — admin-gated full dump + restore round-trip over packaged dist → db/dist → pglite
-const contentMigrateDb = createPgliteClient({ schema: contentSchema })
+const contentMigrateDb = pglite(contentSchema)
 await pushContentSchema(contentMigrateDb)
 const contentAdmin = { userId: 'admin-1', capabilities: ['content.export', 'content.import'] }
 const contentSanitize = (raw) => raw.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
@@ -1858,7 +1858,7 @@ import {
   variantPrice,
 } from '@openprim/commerce-catalog'
 
-const catalogDb = createPgliteClient({ schema: catalogSchema })
+const catalogDb = pglite(catalogSchema)
 await pushSchema(catalogDb)
 
 const smokeMultiPrices = [
@@ -1969,7 +1969,7 @@ import {
 const SMOKE_VARIANT_A = '11111111-1111-4111-8111-111111111111'
 const SMOKE_VARIANT_B = '22222222-2222-4222-8222-222222222222'
 
-const cartSmokeDb = createPgliteClient({ schema: cartSchema })
+const cartSmokeDb = pglite(cartSchema)
 await pushCartSchema(cartSmokeDb)
 const cartSmokeStore = dbCart(cartSmokeDb)
 const smokeCartId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
@@ -2026,7 +2026,7 @@ import {
 } from '@openprim/commerce-inventory'
 
 const INVENTORY_SKU = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
-const inventoryDb = createPgliteClient({ schema: inventorySchema })
+const inventoryDb = pglite(inventorySchema)
 await pushInventorySchema(inventoryDb)
 await inventoryDb.transaction((tx) => setInventory(tx, { variantId: INVENTORY_SKU, quantityTotal: 3 }))
 
@@ -2093,7 +2093,7 @@ import { executeRefund as executeOrderRefund } from '@openprim/commerce-orders/r
 const ORDERS_VARIANT = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd'
 const ORDERS_BUYER = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee'
 const ORDERS_CHARGE = 'ch_smoke_orders'
-const ordersDb = createPgliteClient({ schema: ordersSchema })
+const ordersDb = pglite(ordersSchema)
 await pushOrdersSchema(ordersDb)
 
 const smokeOrderInput = {
@@ -2189,7 +2189,7 @@ import {
   checkPromo, createPromotion, getPromotion, promotionsSchema, pushSchema as pushPromotionsSchema, redeemPromo, releasePromo,
 } from '@openprim/commerce-promotions'
 
-const promotionsDb = createPgliteClient({ schema: promotionsSchema })
+const promotionsDb = pglite(promotionsSchema)
 await pushPromotionsSchema(promotionsDb)
 const { promotion: smokePromo } = await promotionsDb.transaction((tx) => createPromotion(tx, { vendorId: null }, {
   operationId: 'smoke',
@@ -2219,7 +2219,7 @@ import { createMemoryStorageAdapter } from '@openprim/commerce-fulfillment/testi
 
 const FULFILLMENT_ORDER_ID = '99999999-9999-4999-8999-999999999999'
 const FULFILLMENT_BUYER = '88888888-8888-4888-8888-888888888888'
-const fulfillmentDb = createPgliteClient({ schema: fulfillmentDbSchema })
+const fulfillmentDb = pglite(fulfillmentDbSchema)
 await pushOrdersSchema(fulfillmentDb)
 await pushFulfillmentSchema(fulfillmentDb)
 
@@ -2286,7 +2286,7 @@ const REVIEWS_USER_ID = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
 const REVIEWS_PURCHASE_ID = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
 const REVIEWS_VENDOR_ID = 'vendor-smoke'
 
-const reviewsDb = createPgliteClient({ schema: reviewsSchema })
+const reviewsDb = pglite(reviewsSchema)
 await pushReviewsSchema(reviewsDb)
 
 const reviewsPurchaserPort = createFakeVerifiedPurchasePort({ purchased: true })
@@ -2325,7 +2325,7 @@ console.log(
   'SMOKE PASS: commerce-reviews pushReviewsSchema + submitReview + getRatingAggregate + moderateReview + replyToReview + listReviews',
 )
 
-// ── @openprim/commerce-checkout — full digital spine: startCheckout → ingestWebhook → makeSettlementDispatch ──
+// ── @openprim/commerce-checkout — full digital spine: startCheckout → ingestWebhook → createSettlementDispatch ──
 import { execFile, spawn } from 'node:child_process'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { createServer } from 'node:net'
@@ -2333,14 +2333,14 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 import { createRequire } from 'node:module'
-import { createNodePgClient } from '@openprim/db/postgres/node-pg'
+import { nodePg } from '@openprim/db/node-pg'
 import pg from 'pg'
 import {
   checkoutDbSchema,
   pushSchema as pushCheckoutSchema,
   startCheckout,
 } from '@openprim/commerce-checkout'
-import { makeSettlementDispatch } from '@openprim/commerce-checkout/webhook'
+import { createSettlementDispatch } from '@openprim/commerce-checkout/webhook'
 import {
   createFakeIntentStore,
   createFakePaymentProvider,
@@ -2428,7 +2428,7 @@ async function checkoutStartPg() {
     pool = new pg.Pool({ host: '127.0.0.1', port, user, database: 'postgres' })
     closePool = trackPostgresPool(pool)
     await checkoutWaitForPostgres(pool)
-    const db = createNodePgClient({ pool, schema: checkoutDbSchema })
+    const db = nodePg(pool, checkoutDbSchema)
     await pushOrdersSchema(db)
     await pushCheckoutSchema(db)
     await pushFulfillmentSchema(db)
@@ -2519,7 +2519,7 @@ async function checkoutStartPg() {
     assert.equal(started.clientSecret, 'sec_smoke_checkout')
 
     const dedup = createPgDedupStore(pool)
-    const dispatch = makeSettlementDispatch(checkoutDeps)
+    const dispatch = createSettlementDispatch(checkoutDeps)
     const eventId = 'smoke-checkout-settlement-1'
     const [startedOrderRow] = await db.select().from(order).where(eq(order.id, started.orderId))
     const settlementEvent = {
@@ -2579,7 +2579,7 @@ async function checkoutStartPg() {
 }
 
 console.log(
-  'SMOKE PASS: @openprim/commerce-checkout digital spine startCheckout→ingestWebhook→makeSettlementDispatch exactly-once',
+  'SMOKE PASS: @openprim/commerce-checkout digital spine startCheckout→ingestWebhook→createSettlementDispatch exactly-once',
 )
 
 // @openprim/commerce-marketplace — multi-vendor spine over pglite + single-seller additive proof
@@ -2608,7 +2608,7 @@ const MP_VARIANT_A = '11111111-1111-4111-8111-111111111111'
 const MP_VARIANT_B = '22222222-2222-4222-8222-222222222222'
 const MP_ADMIN = system
 
-const mpDb = createPgliteClient({ schema: marketplaceDbSchema })
+const mpDb = pglite(marketplaceDbSchema)
 await pushMarketplaceSchema(mpDb)
 await pushCatalogSchema(mpDb)
 await pushOrdersSchema(mpDb)
@@ -2763,7 +2763,7 @@ try {
 }
 assert.equal(mpSuspendedBlocked, true)
 
-const mpOrdersOnlyDb = createPgliteClient({ schema: ordersSchema })
+const mpOrdersOnlyDb = pglite(ordersSchema)
 await pushOrdersSchema(mpOrdersOnlyDb)
 const mpSingleSeller = await mpOrdersOnlyDb.transaction((tx) =>
   createOrder(tx, {

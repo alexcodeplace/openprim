@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ModelOption } from './index.js'
-import { makeSystemOneEvaluationAdapter } from './systemone-evaluation.js'
+import { systemOneEvaluation } from './systemone-evaluation.js'
 
 const account = 'a'.repeat(32)
 const model = (id = 'fixture-one'): ModelOption => ({ id, label: id, capabilities: { evaluate: {
@@ -28,7 +28,7 @@ describe('System One through explicit Cloudflare REST transport', () => {
   it('uses the same questions and normalized answers across two endpoint/model configurations', async () => {
     for (const id of ['fixture-one', 'fixture-two']) {
       const transport = vi.fn<typeof fetch>(async () => Response.json(envelope(id)))
-      const response = await makeSystemOneEvaluationAdapter(config(id), transport).evaluate(request(id))
+      const response = await systemOneEvaluation(config(id), transport).evaluate(request(id))
       expect(response.answers.spam).toEqual({ type: 'boolean', probability: 0.2 })
       expect(response.answers.route.choice).toBe('review')
       expect(response.answers.rank.score).toBe(0.7)
@@ -49,7 +49,7 @@ describe('System One through explicit Cloudflare REST transport', () => {
     output(),
   ])('refuses failed or malformed outer envelopes %# without trusting inner answers', async body => {
     const transport = vi.fn<typeof fetch>(async () => Response.json(body))
-    const pending = makeSystemOneEvaluationAdapter(config(), transport).evaluate(request())
+    const pending = systemOneEvaluation(config(), transport).evaluate(request())
     await expect(pending).rejects.toMatchObject({ submission: 'responded' })
     await pending.catch(error => expect(JSON.stringify(error)).not.toContain('private failure'))
     expect(transport).toHaveBeenCalledTimes(1)
@@ -58,7 +58,7 @@ describe('System One through explicit Cloudflare REST transport', () => {
   it('never guesses envelope mode for the native protocol', async () => {
     const transport = vi.fn<typeof fetch>(async () => Response.json(envelope()))
     const native = { provider: 'fixture-native', endpoint: 'https://native.invalid/v1/systemone', apiKey: 'synthetic-key', models: [model()] }
-    await expect(makeSystemOneEvaluationAdapter(native, transport).evaluate(request())).rejects.toMatchObject({ code: 'model_mismatch' })
+    await expect(systemOneEvaluation(native, transport).evaluate(request())).rejects.toMatchObject({ code: 'model_mismatch' })
   })
 
   it('rejects a model not bound to the REST path at construction', () => {
@@ -68,12 +68,12 @@ describe('System One through explicit Cloudflare REST transport', () => {
       { ...config(), endpoint: 'https://api.cloudflare.com/v1/systemone' },
       { ...config(), endpoint: config().endpoint + '?query=private' },
       { ...config(), transport: 'guess' },
-    ]) expect(() => makeSystemOneEvaluationAdapter(options)).toThrow()
+    ]) expect(() => systemOneEvaluation(options)).toThrow()
   })
 
   it('rejects REST-incompatible question IDs and count before I/O', async () => {
     const transport = vi.fn<typeof fetch>()
-    const adapter = makeSystemOneEvaluationAdapter(config(), transport)
+    const adapter = systemOneEvaluation(config(), transport)
     for (const invalid of [
       { 'not a wire ID': questions.spam },
       Object.fromEntries(Array.from({ length: 65 }, (_, i) => [`q${i}`, questions.spam])),
@@ -90,7 +90,7 @@ it('aborts a stalled REST envelope body and releases the reader on deadline', as
   const body = new ReadableStream<Uint8Array>({ start(controller) { controller.enqueue(new TextEncoder().encode('{')) }, cancel })
   const response = new Response(body)
   const fetcher = vi.fn<typeof fetch>(async () => response)
-  const pending = makeSystemOneEvaluationAdapter(config(), fetcher).evaluate({ ...request(), timeoutMs: 20 })
+  const pending = systemOneEvaluation(config(), fetcher).evaluate({ ...request(), timeoutMs: 20 })
   const rejected = expect(pending).rejects.toMatchObject({ code: 'timeout', submission: 'responded' })
   await vi.advanceTimersByTimeAsync(21); await rejected
   expect(cancel).toHaveBeenCalledTimes(1)
@@ -101,7 +101,7 @@ it('aborts a stalled REST envelope body and releases the reader on deadline', as
 it('normalizes only complete token usage inside a successful REST envelope', async () => {
   for (const usage of [undefined, { input_tokens: 10 }, { input_tokens: 10, output_tokens: 2 }]) {
     const fetcher = vi.fn<typeof fetch>(async () => Response.json({ ...envelope(), result: { ...output(), usage } }))
-    const response = await makeSystemOneEvaluationAdapter(config(), fetcher).evaluate(request())
+    const response = await systemOneEvaluation(config(), fetcher).evaluate(request())
     expect(response.usage).toEqual(usage && 'output_tokens' in usage ? { promptTokens: 10, completionTokens: 2 } : null)
   }
 })

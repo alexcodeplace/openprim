@@ -3,10 +3,10 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { drizzle } from 'drizzle-orm/node-postgres'
 import { withTransactionIdentity } from '@openprim/db'
 import { connectInvoiceIssuer, getInvoiceIssuer, listInvoiceIssuers, setInvoiceIssuerActive,
-  pushInvoiceIssuersSchema, invoiceIssuersSchema } from '@openprim/invoicing/issuers'
+  pushSchema, invoiceIssuersSchema } from '@openprim/invoicing/issuers'
 import { startNativeProofDatabase } from '../../../tools/native-financial-proof-db.mjs'
 
-const harness = await startNativeProofDatabase(invoiceIssuersSchema, pushInvoiceIssuersSchema)
+const harness = await startNativeProofDatabase(invoiceIssuersSchema, pushSchema)
 const { db, pool } = harness
 const key = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))))
 const key2 = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))))
@@ -112,7 +112,7 @@ try {
   const cipherA = (await pool.query('SELECT credential_envelope FROM invoice_issuer_connection WHERE id=$1', [rowA.id])).rows[0].credential_envelope
   await pool.query('UPDATE invoice_issuer_connection SET credential_envelope=$1 WHERE id=$2', [cipherA, rowB.id])
   await assert.rejects(connectInvoiceIssuer(db, { ownerRef: 'owner-b' }, ring, provider, input('separate')), error => error.code === 'ISSUER_INTEGRITY')
-  await pushInvoiceIssuersSchema(db)
+  await pushSchema(db)
   const page = await listInvoiceIssuers(db, owner, { limit: 1 })
   assert.ok(page.nextCursor)
   const next = await listInvoiceIssuers(db, owner, { limit: 1, cursor: page.nextCursor })

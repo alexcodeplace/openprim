@@ -1,13 +1,13 @@
 import { eq, sql } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
-import { createPgliteClient } from '@openprim/db/pglite'
+import { pglite } from '@openprim/db/pglite'
 import { pushSchema } from './migrate.js'
 import { catalogSchema, variant, variantPrice } from './schema.js'
 
 // Real old schema fixture: no status column, stable variant and relational price identities.
 describe('variant lifecycle forward migration', () => {
   it('adds active status to old variants without changing identity or precise prices', async () => {
-    const db = createPgliteClient({ schema: catalogSchema })
+    const db = pglite(catalogSchema)
     try {
       const id = crypto.randomUUID(), productId = crypto.randomUUID()
       await db.execute(sql`CREATE TABLE variant (

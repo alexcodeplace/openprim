@@ -31,8 +31,8 @@ export type AuditRecord = {
 }
 
 export type ListAuditFilter = {
-  tenant?: string
-  actor?: string
+  tenantId?: string
+  actorId?: string
   entityType?: string
   entityId?: string
   action?: string

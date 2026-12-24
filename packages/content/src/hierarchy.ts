@@ -1,5 +1,5 @@
 import { sql, type SQL } from 'drizzle-orm'
-import type { D1Client } from '@openprim/db/sqlite/d1'
+import type { D1Client } from '@openprim/db/d1'
 import { authorizeContentAction } from './authz.js'
 import type { Actor } from '@openprim/util/actor'
 import { canonicalContentMigrationHash } from './canonical-hash.js'

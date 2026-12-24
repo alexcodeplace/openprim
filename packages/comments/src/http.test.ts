@@ -1,5 +1,5 @@
 import type { Querier } from '@openprim/db'
-import { createD1Client } from '@openprim/db/sqlite/d1'
+import { d1 } from '@openprim/db/d1'
 import { limitVisitors } from '@openprim/util/rate-limit'
 import { startD1 } from '@tooling/vitest-config/d1'
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
@@ -16,7 +16,7 @@ let user: { userId: string; capabilities: string[] } | null, allowed: boolean, o
 beforeAll(async () => {
   const started = await startD1(commentsD1Sql())
   stop = started.stop
-  db = createD1Client(started.binding as Parameters<typeof createD1Client>[0], { schema: commentsSchema })
+  db = d1(started.binding as Parameters<typeof d1>[0], commentsSchema)
 }, 120_000)
 afterAll(() => stop?.())
 beforeEach(async () => {

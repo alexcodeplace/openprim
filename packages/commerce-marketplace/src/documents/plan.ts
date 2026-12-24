@@ -20,7 +20,7 @@ async function selectedIssuers<S extends MarketplaceDocumentsSchema>(tx: Postgre
     integrity(rule.platformIssuerId !== null)
     result.push({ vendorId: null, sellerOwnerUserId: null, issuerId: rule.platformIssuerId })
   } else {
-    for (const original of [...source.sellers].sort((a, b) => a.vendorId < b.vendorId ? -1 : a.vendorId > b.vendorId ? 1 : 0)) {
+    for (const original of [...source.vendors].sort((a, b) => a.vendorId < b.vendorId ? -1 : a.vendorId > b.vendorId ? 1 : 0)) {
       const vendor = await vendorById(tx, original.vendorId, true)
       integrity(vendor !== null && vendor.ownerUserId === original.ownerUserId)
       const [current] = await tx.select({ selection: marketplaceInvoiceSelection }).from(marketplaceInvoiceCurrent)

@@ -2,16 +2,16 @@ import { and, eq } from 'drizzle-orm'
 import type { Querier } from '@openprim/db'
 import { getReviewedPayout } from '@openprim/affiliate/payouts'
 import type { ReviewedPayoutFunding } from '@openprim/affiliate/payouts'
-import { sellerPayout, type MarketplaceSettlementSchema } from './schema.js'
-import type { SellerPayout, RequestSellerPayoutInput } from './financial-types.js'
+import { vendorPayout, type MarketplaceSettlementSchema } from './schema.js'
+import type { VendorPayout, RequestVendorPayoutInput } from './financial-types.js'
 import { checkedAccount } from './financial-rows.js'
 import { destinationView, loadDestination } from './destinations.js'
 import { fromStorage, loadTerms } from './rows.js'
-import { integrity, SellerSettlementError } from './errors.js'
+import { integrity, VendorSettlementError } from './errors.js'
 import * as v from './validate.js'
 
-export type SellerPayoutRow = typeof sellerPayout.$inferSelect
-export function copyPayoutInput(value: RequestSellerPayoutInput): RequestSellerPayoutInput {
+export type SellerPayoutRow = typeof vendorPayout.$inferSelect
+export function copyPayoutInput(value: RequestVendorPayoutInput): RequestVendorPayoutInput {
   v.object(value, 'input')
   return { operationId: v.id(value.operationId, 'operationId'), currency: v.currency(value.currency), amountMinor: v.money(value.amountMinor, 'amountMinor', true) }
 }
@@ -19,11 +19,11 @@ export function nativeFunding(row: SellerPayoutRow): ReviewedPayoutFunding {
   return { kind: 'account', accountId: row.accountId, ownerRef: row.ownerUserId }
 }
 export async function loadSellerPayout<S extends MarketplaceSettlementSchema>(q: Querier<S>, id: string, vendorId?: string): Promise<SellerPayoutRow | null> {
-  const [row] = await q.select().from(sellerPayout).where(and(eq(sellerPayout.payoutId, id),
-    vendorId === undefined ? undefined : eq(sellerPayout.vendorId, vendorId))).limit(1)
+  const [row] = await q.select().from(vendorPayout).where(and(eq(vendorPayout.payoutId, id),
+    vendorId === undefined ? undefined : eq(vendorPayout.vendorId, vendorId))).limit(1)
   return row ?? null
 }
-export async function payoutView<S extends MarketplaceSettlementSchema>(q: Querier<S>, row: SellerPayoutRow): Promise<SellerPayout> {
+export async function payoutView<S extends MarketplaceSettlementSchema>(q: Querier<S>, row: SellerPayoutRow): Promise<VendorPayout> {
   const input = fromStorage(() => {
     v.uuid(row.payoutId, 'payoutId'); v.uuid(row.vendorId, 'vendorId'); v.uuid(row.ownerUserId, 'ownerUserId')
     v.uuid(row.accountId, 'accountId'); v.uuid(row.destinationId, 'destinationId'); v.uuid(row.settlementPolicyRef, 'settlementPolicyRef')
@@ -45,5 +45,5 @@ export async function payoutView<S extends MarketplaceSettlementSchema>(q: Queri
     settlementPolicyRef: row.settlementPolicyRef, operationId: row.operationId, createdAt: fromStorage(() => v.date(row.createdAt, 'createdAt')) }
 }
 export function requirePayout(row: SellerPayoutRow | null): asserts row is SellerPayoutRow {
-  if (!row) throw new SellerSettlementError('SELLER_NOT_FOUND')
+  if (!row) throw new VendorSettlementError('SELLER_NOT_FOUND')
 }

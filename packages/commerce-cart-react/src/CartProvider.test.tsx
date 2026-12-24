@@ -36,7 +36,7 @@ describe('CartProvider', () => {
 
   it('seeded: no mount-fetch, loading:false immediately', async () => {
     const client = clientWith(aCart({ id: 'fetched' }))
-    render(<CartProvider client={client} initialCart={aCart({ id: 'seed' })}><Probe /></CartProvider>)
+    render(<CartProvider client={client} initialData={aCart({ id: 'seed' })}><Probe /></CartProvider>)
     expect(screen.getByTestId('probe').textContent).toBe('cart:seed')
     // give any erroneous mount effect a tick to fire
     await new Promise((r) => setTimeout(r, 0))
@@ -47,7 +47,7 @@ describe('CartProvider', () => {
     const client = clientWith(aCart({ id: 'fetched' }))
     render(
       <StrictMode>
-        <CartProvider client={client} initialCart={aCart({ id: 'seed' })}><Probe /></CartProvider>
+        <CartProvider client={client} initialData={aCart({ id: 'seed' })}><Probe /></CartProvider>
       </StrictMode>,
     )
     expect(screen.getByTestId('probe').textContent).toBe('cart:seed')
@@ -58,7 +58,7 @@ describe('CartProvider', () => {
   it('reload() refetches even when seeded', async () => {
     const client = clientWith(aCart({ id: 'fetched' }))
     const { result } = renderHook(() => useCartContext('t'), {
-      wrapper: ({ children }) => <CartProvider client={client} initialCart={aCart({ id: 'seed' })}>{children}</CartProvider>,
+      wrapper: ({ children }) => <CartProvider client={client} initialData={aCart({ id: 'seed' })}>{children}</CartProvider>,
     })
     expect(result.current.cart?.id).toBe('seed')
     result.current.reload()

@@ -1,6 +1,6 @@
 import { isD1Client } from '@openprim/db/locking'
 import { batchOnce, readTogether } from '@openprim/db/one-write'
-import type { D1Client, D1PreparedContribution } from '@openprim/db/sqlite/d1'
+import type { D1Client, D1PreparedContribution } from '@openprim/db/d1'
 import type { Actor } from '@openprim/util/actor'
 import { sql } from 'drizzle-orm'
 import { createReusableBlockResolver } from './blocks.js'

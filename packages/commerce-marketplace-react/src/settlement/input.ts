@@ -1,31 +1,31 @@
-import type { SellerApplicationInput, SellerShippingInput, RequestSellerPayoutInput, SellerListInput } from '@openprim/commerce-marketplace/settlement'
-import type { SellerWorkspaceRequest } from './types.js'
+import type { VendorApplicationInput, VendorShippingInput, RequestVendorPayoutInput, VendorListInput } from '@openprim/commerce-marketplace/settlement'
+import type { VendorWorkspaceRequest } from './types.js'
 import { address, cursor } from './revive.js'
 import { invalid } from './errors.js'
 import * as v from './value.js'
 
-function page(value: unknown): SellerListInput {
+function page(value: unknown): VendorListInput {
   const row = v.object(value)
   return { limit: v.integer(row.limit, 100, 1), ...(row.cursor === undefined ? {} : { cursor: cursor(row.cursor) }) }
 }
-export function readInput(value: SellerWorkspaceRequest): SellerWorkspaceRequest {
+export function readInput(value: VendorWorkspaceRequest): VendorWorkspaceRequest {
   const row = v.object(v.copied(value))
   return { ...(row.earnings === undefined ? {} : { earnings: page(row.earnings) }), ...(row.payouts === undefined ? {} : { payouts: page(row.payouts) }) }
 }
-export function application(value: SellerApplicationInput): SellerApplicationInput {
+export function application(value: VendorApplicationInput): VendorApplicationInput {
   const row = v.object(v.copied(value))
   return { operationId: v.text(row.operationId, 128), name: v.text(row.name, 512) }
 }
-export function payout(value: RequestSellerPayoutInput): RequestSellerPayoutInput {
+export function payout(value: RequestVendorPayoutInput): RequestVendorPayoutInput {
   const row = v.object(v.copied(value)), amountMinor = v.money(row.amountMinor)
   if (amountMinor === 0n) invalid()
   return { operationId: v.text(row.operationId, 128), currency: v.currency(row.currency), amountMinor }
 }
-export function shipping(value: SellerShippingInput): SellerShippingInput {
+export function shipping(value: VendorShippingInput): VendorShippingInput {
   const row = v.object(v.copied(value))
   const services = v.array(row.services, 64).map(value => {
     const item = v.object(value)
-    const result: SellerShippingInput['services'][number] = { id: v.text(item.id, 128),
+    const result: VendorShippingInput['services'][number] = { id: v.text(item.id, 128),
       method: v.choice(item.method, ['delivery', 'pickup'] as const), currency: v.currency(item.currency),
       priceMode: v.choice(item.priceMode, ['inclusive', 'exclusive'] as const), amountMinor: v.money(item.amountMinor),
       freeThresholdMinor: v.nullable(item.freeThresholdMinor, v.money), countries: v.array(item.countries, 64).map(country => v.text(country, 2)) }

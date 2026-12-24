@@ -1,6 +1,6 @@
 import { isD1Client, lock } from '@openprim/db/locking'
 import { batchOnce, changedMeanwhile, writeOnce } from '@openprim/db/one-write'
-import { isD1BatchError, type D1BatchItem, type D1Client } from '@openprim/db/sqlite/d1'
+import { isD1BatchError, type D1BatchItem, type D1Client } from '@openprim/db/d1'
 import { sql, type SQLWrapper } from 'drizzle-orm'
 import type { Actor } from '@openprim/util/actor'
 import { authorizeContentAction, ContentAuthorizationError, visitor, type ContentAuthorizationOperation } from './authz.js'

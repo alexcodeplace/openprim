@@ -47,7 +47,7 @@ function snapshotStored<T>(stored: Stored<T>): Stored<T> {
   }
 }
 
-export function makeD1RecordStore<T>(
+export function d1Records<T>(
   d1: D1Database,
   table: string,
   opts: D1RecordStoreOptions = {},
@@ -65,7 +65,7 @@ export function makeD1RecordStore<T>(
         .run()
 
       if (result.meta.last_row_id === undefined || result.meta.last_row_id === null) {
-        throw new Error('makeD1RecordStore.append: insert returned no last_row_id')
+        throw new Error('d1Records.append: insert returned no last_row_id')
       }
 
       return snapshotStored({

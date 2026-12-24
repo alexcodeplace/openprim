@@ -5,7 +5,7 @@ import { eq } from 'drizzle-orm'
 import { pgTable, text, uuid } from 'drizzle-orm/pg-core'
 import { describe, expect, it } from 'vitest'
 import {
-  createTriadRbac,
+  dbRoles,
   permissionsTable,
   pushSchema,
   rolesTable,
@@ -25,10 +25,10 @@ async function createTriadDb() {
   return db
 }
 
-describe('createTriadRbac', () => {
+describe('dbRoles', () => {
   it('resolves seeded ADMIN permissions for an active membership roleKey', async () => {
     const db = await createTriadDb()
-    const rbac = createTriadRbac(db)
+    const rbac = dbRoles(db)
     await rbac.seedPermissionCatalog()
     await rbac.seedSystemRoles(TENANT_ID)
 
@@ -44,7 +44,7 @@ describe('createTriadRbac', () => {
 
   it('returns [] for unknown roleKey (fail-closed)', async () => {
     const db = await createTriadDb()
-    const rbac = createTriadRbac(db)
+    const rbac = dbRoles(db)
     await rbac.seedPermissionCatalog()
     await rbac.seedSystemRoles(TENANT_ID)
 
@@ -59,7 +59,7 @@ describe('createTriadRbac', () => {
 
   it('resolves a custom per-tenant role permission set', async () => {
     const db = await createTriadDb()
-    const rbac = createTriadRbac(db)
+    const rbac = dbRoles(db)
     await rbac.seedPermissionCatalog()
 
     const [role] = await db

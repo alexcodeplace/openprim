@@ -33,12 +33,12 @@ try {
   assert.deepEqual(result.items.map(item => item.product.id), products.map(item => item.id).sort())
   assert.equal(result.nextCursor, null)
   for (const item of result.items) {
-    assert.deepEqual(Object.keys(item.seller).sort(), ['id', 'name'])
+    assert.deepEqual(Object.keys(item.vendor).sort(), ['id', 'name'])
     assert.equal(item.product.variants.length, 1)
     assert.equal(item.product.variants[0].prices.length, 1)
     assert.equal(item.product.variants[0].prices[0].currency, 'USD')
     assert.equal('inventory' in item, false)
-    assert.ok(!JSON.stringify(item, (_key, value) => typeof value === 'bigint' ? value.toString() : value).includes(sellers.find(seller => seller.vendor.id === item.seller.id).actor.userId))
+    assert.ok(!JSON.stringify(item, (_key, value) => typeof value === 'bigint' ? value.toString() : value).includes(sellers.find(seller => seller.vendor.id === item.vendor.id).actor.userId))
   }
   assert.deepEqual(await db.transaction(tx => listPublicMarketplaceProducts(tx, { ...market, limit: 64 })), result)
   const direct = await getPublicMarketplaceProduct(db, { ...market, productId: products[0].id })
@@ -59,7 +59,7 @@ try {
   await db.transaction(async tx => {
     await suspendVendor(tx, system, sellers[0].vendor.id)
     assert.equal(await getPublicMarketplaceProduct(tx, { ...market, productId: products[0].id }), null)
-    assert.equal((await listPublicMarketplaceProducts(tx, { ...market, limit: 64 })).items.some(item => item.seller.id === sellers[0].vendor.id), false)
+    assert.equal((await listPublicMarketplaceProducts(tx, { ...market, limit: 64 })).items.some(item => item.vendor.id === sellers[0].vendor.id), false)
   })
   assert.equal(await getPublicMarketplaceProduct(db, { ...market, productId: products[0].id }), null)
   await db.update(product).set({ status: 'draft' }).where(eq(product.id, products[1].id))

@@ -1,4 +1,4 @@
-import { createD1Client } from '@openprim/db/sqlite/d1'
+import { d1 } from '@openprim/db/d1'
 import { startD1 } from '@tooling/vitest-config/d1'
 import { sql } from 'drizzle-orm'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -10,7 +10,7 @@ import { GRACE_WINDOW_MS } from './refresh.js'
 it('pushSchema leaves a table on D1 alone that has the same name and is not ours', async () => {
   const worker = await startD1(['CREATE TABLE auth_users (id text PRIMARY KEY, status text)'])
   try {
-    const db = createD1Client(worker.binding, { schema: customAuthSchema })
+    const db = d1(worker.binding, customAuthSchema)
     await expect(pushSchema(db)).rejects.toThrow()
     expect(await db.execute(sql`SELECT name FROM sqlite_master WHERE name IN ('user_sessions', 'service_tokens')`)).toEqual([])
   } finally {
@@ -21,7 +21,7 @@ it('pushSchema leaves a table on D1 alone that has the same name and is not ours
 describe('custom auth sign-in on native D1', () => {
   const credentials = { email: 'editor@example.test', password: 'fixture-only password' }
   let worker: Awaited<ReturnType<typeof startD1>> | undefined
-  let db: ReturnType<typeof createD1Client<typeof customAuthSchema>>
+  let db: ReturnType<typeof d1<typeof customAuthSchema>>
 
   beforeAll(async () => {
     // The table of users as it was before accounts could be disabled.
@@ -30,7 +30,7 @@ describe('custom auth sign-in on native D1', () => {
     // And the one of sessions, before it said whether the answer of a renewal arrived.
     `CREATE TABLE user_sessions (id text PRIMARY KEY, user_id text NOT NULL REFERENCES auth_users(id), refresh_token_hash text NOT NULL,
       previous_refresh_token_hash text, last_refreshed_at text, expires_at text NOT NULL, status text NOT NULL DEFAULT 'active')`])
-    db = createD1Client(worker.binding, { schema: customAuthSchema })
+    db = d1(worker.binding, customAuthSchema)
     await pushSchema(db)
     await pushSchema(db) // can run again
   }, 60_000)

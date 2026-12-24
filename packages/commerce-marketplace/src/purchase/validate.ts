@@ -82,7 +82,7 @@ export function request(value: PreparePurchaseInput): PreparePurchaseInput {
   object(value, 'input')
   const lines = array(value.lines, 'lines', 64, 1).map(item => {
     object(item, 'line')
-    return { variantId: uuid(item.variantId, 'variantId'), quantity: integer(item.quantity, 'quantity', 2_147_483_647) }
+    return { variantId: uuid(item.variantId, 'variantId'), qty: integer(item.qty, 'qty', 2_147_483_647) }
   })
   unique(lines.map(line => line.variantId), 'variantId')
   const deliveries = array(value.deliveries, 'deliveries', 64, 1).map(item => {

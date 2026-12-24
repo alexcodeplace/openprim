@@ -1,6 +1,6 @@
 import { eq } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { createPgliteClient } from '@openprim/db/pglite'
+import { pglite } from '@openprim/db/pglite'
 import type { PostgresTransaction } from '@openprim/db'
 import { pushSchema } from './migrate.js'
 import { catalogSchema, variant, variantPrice, type CatalogSchema } from './schema.js'
@@ -8,8 +8,8 @@ import { setVariantPrices, upsertProduct } from './writes.js'
 import type { VariantPrice } from './types.js'
 
 describe('catalog atomic price replacement', () => {
-  let db: ReturnType<typeof createPgliteClient<CatalogSchema>>
-  beforeAll(async () => { db = createPgliteClient({ schema: catalogSchema }); await pushSchema(db) })
+  let db: ReturnType<typeof pglite<CatalogSchema>>
+  beforeAll(async () => { db = pglite(catalogSchema); await pushSchema(db) })
   afterAll(async () => { await db?.$client.close() })
   const price: VariantPrice = { currency: 'USD', amount: 1000n, priceMode: 'exclusive' }
   async function seed() {

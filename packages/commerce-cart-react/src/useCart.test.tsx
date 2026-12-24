@@ -10,7 +10,7 @@ const ln = (over: Partial<CartLine> = {}): CartLine => ({
 })
 const aCart = (over: Partial<Cart> = {}): Cart => ({ id: 'c1', currency: 'USD', lines: [], subtotal: 0n, ...over })
 const wrapper = (cart: Cart) => ({ children }: { children: React.ReactNode }) =>
-  <CartProvider client={{ getCart: vi.fn(async () => cart), apply: vi.fn(async () => cart), merge: vi.fn(async () => cart) }} initialCart={cart}>{children}</CartProvider>
+  <CartProvider client={{ getCart: vi.fn(async () => cart), apply: vi.fn(async () => cart), merge: vi.fn(async () => cart) }} initialData={cart}>{children}</CartProvider>
 
 describe('useCart', () => {
   it('itemCount = Σ qty', () => {

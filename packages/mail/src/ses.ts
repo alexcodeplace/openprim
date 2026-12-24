@@ -5,9 +5,11 @@ import {
 } from '@aws-sdk/client-sesv2'
 import { refuseFiles } from './files.js'
 import {
+  createMail,
   MailProviderError,
   MailValidationError,
   type AttachmentSupport,
+  type CreateMailOpts,
   type MailAdapter,
   type MailMessage,
   type MailResult,
@@ -16,7 +18,7 @@ import {
 import { encoded, quoted } from './names.js'
 import { pairs } from './pairs.js'
 
-export type SesAdapterConfig<M extends MailMessage = PlainMailMessage> = {
+export type SesOptions<M extends MailMessage = PlainMailMessage> = CreateMailOpts & {
   region: string
   credentials?: {
     accessKeyId: string
@@ -82,20 +84,17 @@ function toCommandInput(msg: MailMessage, files: Record<string, unknown> | undef
   }
 }
 
-export function makeSesAdapter<M extends MailMessage = PlainMailMessage>({
-  region,
-  credentials,
-  client,
-  attachments,
-}: SesAdapterConfig<M>): MailAdapter<M> {
-  const ses =
+/** Email through Amazon SES. */
+export function ses<M extends MailMessage = PlainMailMessage>(options: SesOptions<M>): MailAdapter<M> {
+  const { region, credentials, client, attachments } = options
+  const connection =
     client ??
     new SESv2Client({
       region,
       credentials,
     })
 
-  return {
+  return createMail<M>({
     async send(msg: M): Promise<MailResult> {
       const input = toCommandInput(msg, (attachments ?? refuseFiles)(msg, 'ses'))
       try {
@@ -103,7 +102,7 @@ export function makeSesAdapter<M extends MailMessage = PlainMailMessage>({
         // no idempotency/client-token in the API model (verified 2026-06-14). The
         // dropped field is deliberate, never silent; cross-provider exactly-once is
         // a jobs' IdempotencyStore concern at dispatch, not the provider call.
-        const response = await ses.send(new SendEmailCommand(input))
+        const response = await connection.send(new SendEmailCommand(input))
 
         if (!response.MessageId) {
           throw new MailProviderError('ses returned no message id', 'ses', false, response)
@@ -133,5 +132,5 @@ export function makeSesAdapter<M extends MailMessage = PlainMailMessage>({
         )
       }
     },
-  }
+  }, options)
 }

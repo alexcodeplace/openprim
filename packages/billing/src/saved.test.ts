@@ -1,6 +1,6 @@
 // The same rules against a Stripe and a PayPal that keep their payment methods and charges.
 import type Stripe from 'stripe'
-import { createPgliteClient } from '@openprim/db/pglite'
+import { pglite } from '@openprim/db/pglite'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { IntentStore, PaymentProblem, ProviderEvent } from './index.js'
 import { paypalSaved } from './paypal/saved.js'
@@ -443,7 +443,7 @@ describe.each([['Stripe', stripeWorld], ['PayPal', paypalWorld]] as const)('a sa
 })
 
 describe('charged and booked with dbIntents', () => {
-  const db = createPgliteClient({ schema: billingSchema })
+  const db = pglite(billingSchema)
   beforeAll(async () => { await pushSchema(db) })
   afterAll(async () => { await db.$client.close() })
 

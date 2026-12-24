@@ -2,13 +2,13 @@ import { asc, desc, sql } from 'drizzle-orm'
 import { pgTable, timestamp, uuid } from 'drizzle-orm/pg-core'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { cursorAfter, exactTime, olderThan, readCursor } from './index.js'
-import { createPgliteClient } from './postgres/pglite.js'
+import { pglite } from './postgres/pglite.js'
 
 const ID = '11111111-1111-4111-8111-111111111111'
 const cups = pgTable('cups', { id: uuid('id').primaryKey(), createdAt: timestamp('created_at', { withTimezone: true }).notNull() })
 
 describe('the cursor of a list', () => {
-  const db = createPgliteClient({ schema: { cups } })
+  const db = pglite({ cups })
   beforeAll(async () => { await db.execute(sql`CREATE TABLE cups (id uuid PRIMARY KEY, created_at timestamptz NOT NULL)`) })
   afterAll(() => db.$client.close())
 

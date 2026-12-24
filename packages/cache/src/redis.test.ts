@@ -1,5 +1,5 @@
 import { it, expect, vi } from 'vitest'
-import { createRedisBackend, createRedisRefreshLock } from './redis.js'
+import { redisCache, sharedRedis } from './redis.js'
 
 function createFakeRedis() {
   const store = new Map<string, { value: string; ex?: number }>()
@@ -23,38 +23,38 @@ function createFakeRedis() {
 }
 
 it('redis.get null → undefined', async () => {
-  const backend = createRedisBackend(createFakeRedis() as never)
-  await expect(backend.get('missing')).resolves.toBeUndefined()
+  const cache = redisCache(createFakeRedis() as never)
+  await expect(cache.get('missing')).resolves.toBeUndefined()
 })
 
 it('set + get round-trip without ttl', async () => {
   const redis = createFakeRedis()
   const set = vi.spyOn(redis, 'set')
-  const backend = createRedisBackend(redis as never)
-  await backend.set('k', 'v')
-  expect(set).toHaveBeenCalledWith('k', 'v')
-  await expect(backend.get('k')).resolves.toBe('v')
+  const cache = redisCache(redis as never)
+  await cache.set('k', 'v')
+  expect(set).toHaveBeenCalledWith('k', '"v"')
+  await expect(cache.get('k')).resolves.toBe('v')
 })
 
 it('ttl → client.set with EX', async () => {
   const redis = createFakeRedis()
   const set = vi.spyOn(redis, 'set')
-  const backend = createRedisBackend(redis as never)
-  await backend.set('k', 'v', 60)
-  expect(set).toHaveBeenCalledWith('k', 'v', 'EX', 60)
+  const cache = redisCache(redis as never)
+  await cache.set('k', 'v', { ttl: 60 })
+  expect(set).toHaveBeenCalledWith('k', '"v"', 'EX', 60)
 })
 
 it('del → client.del', async () => {
   const redis = createFakeRedis()
   const del = vi.spyOn(redis, 'del')
-  const backend = createRedisBackend(redis as never)
-  await backend.del('k')
+  const cache = redisCache(redis as never)
+  await cache.del('k')
   expect(del).toHaveBeenCalledWith('k')
 })
 
 it('acquire → SET key token PX ttl NX, true only for OK', async () => {
   const set = vi.fn().mockResolvedValueOnce('OK').mockResolvedValueOnce(null)
-  const lock = createRedisRefreshLock({ set } as never)
+  const { lock } = sharedRedis({ set } as never)
   await expect(lock.acquire('k', 'token-a', 1_500)).resolves.toBe(true)
   await expect(lock.acquire('k', 'token-b', 1_500)).resolves.toBe(false)
   expect(set.mock.calls).toEqual([
@@ -65,7 +65,7 @@ it('acquire → SET key token PX ttl NX, true only for OK', async () => {
 
 it('release → one script that compares the token and deletes, with the key as KEYS[1]', async () => {
   const evalScript = vi.fn(async (_script: string, _numkeys: number, _key: string, _token: string) => 0)
-  const lock = createRedisRefreshLock({ eval: evalScript } as never)
+  const { lock } = sharedRedis({ eval: evalScript } as never)
   await expect(lock.release('k', 'token-a')).resolves.toBeUndefined()
   expect(evalScript).toHaveBeenCalledTimes(1)
   const [script, ...args] = evalScript.mock.calls[0]!
@@ -75,7 +75,7 @@ it('release → one script that compares the token and deletes, with the key as 
 
 it('a failing client rejects acquire and release', async () => {
   const down = async () => { throw new Error('connection refused') }
-  const lock = createRedisRefreshLock({ set: down, eval: down } as never)
+  const { lock } = sharedRedis({ set: down, eval: down } as never)
   await expect(lock.acquire('k', 'token-a', 1_500)).rejects.toThrow('connection refused')
   await expect(lock.release('k', 'token-a')).rejects.toThrow('connection refused')
 })

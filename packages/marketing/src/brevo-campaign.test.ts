@@ -1,6 +1,6 @@
 // Campaigns against a small Brevo that keeps lists and works out who gets the email, as its documentation describes it.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { makeBrevoAdapter } from './brevo.js'
+import { brevo as brevoMarketing } from './brevo.js'
 import { campaignListName } from './brevo-lists.js'
 import { createMemoryComplianceStore, type CampaignLegalContext } from './compliance.js'
 import type { SendCampaignOpts } from './index.js'
@@ -79,7 +79,7 @@ const crowd = (count: number) => Array.from({ length: count }, (_, n) => person(
 const withConsent = (ids: number[]) => createMemoryComplianceStore({
   consents: ids.map((id) => ({ email: `p${id}@example.com`, doubleOptInConfirmed: true, trackingConsent: false })),
 })
-const adapterFor = (fetchImpl: typeof fetch, ids: number[]) => makeBrevoAdapter({ apiKey: 'key', fetchImpl, senderEmail: 'news@example.com', complianceStore: withConsent(ids) })
+const adapterFor = (fetchImpl: typeof fetch, ids: number[]) => brevoMarketing({ apiKey: 'key', fetch: fetchImpl, senderEmail: 'news@example.com', complianceStore: withConsent(ids) })
 const emails = (ids: number[]) => ids.map((id) => `p${id}@example.com`)
 
 describe('only people with consent get a campaign', () => {

@@ -26,13 +26,13 @@ await db.transaction(async (tx) => {
 Each account delegates balance changes to the existing journal and `wallet_vesting` projection. Account metadata identifies original earnings, capped reversals and spending reservations. It does not maintain another competing account-balance column.
 
 ```ts
-import { createPgliteClient } from '@openprim/db/pglite'
+import { pglite } from '@openprim/db/pglite'
 import {
   accountsDbSchema, pushAccountsSchema, openAccount, creditAccount,
   getAccountBalance, reserveAccountFunds, consumeAccountReservation,
 } from '@openprim/ledger/accounts'
 
-const db = createPgliteClient({ schema: accountsDbSchema })
+const db = pglite(accountsDbSchema)
 await pushAccountsSchema(db) // Explicit setup, never an import-time side effect.
 
 const account = await db.transaction(tx => openAccount(tx, {

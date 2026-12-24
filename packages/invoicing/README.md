@@ -48,10 +48,10 @@ another owner/version. There is no public plaintext credential getter.
 `getInvoiceIssuer` and `listInvoiceIssuers` return owner-scoped connection facts.
 `setInvoiceIssuerActive` requires an active `@openprim/db` transaction and changes only
 that connection's availability, not its credential version or verification history.
-Run `pushInvoiceIssuersSchema` with the exported `invoiceIssuersSchema` in the host's normal
+Run `pushSchema` with the exported `invoiceIssuersSchema` in the host's normal
 migration process. Repeated setup preserves every original version.
 
-`createMorningIssuerVerifier` from `@openprim/invoicing/morning` performs the existing
+`morningVerifier` from `@openprim/invoicing/morning` performs the existing
 Morning token exchange and discards its token. It never creates a test invoice. Its safe
 credential reference identifies the authenticated API user without publishing the user or
 token. This verifies credential access only, not legal business identity, tax registration,
@@ -68,7 +68,7 @@ credentials, key material and unfiltered provider failures out of logs and API r
 The optional `@openprim/invoicing/documents` entrypoint prepares an immutable
 source document against an exact verified issuer version, then delegates issuance to the
 existing `issueInvoice` protocol. Register `invoiceDocumentsSchema` and apply the issuer
-migration before `pushInvoiceDocumentsSchema`. Existing issued IDs and claims are preserved.
+migration before `pushSchema`. Existing issued IDs and claims are preserved.
 
 Authenticated order/marketplace composition derives `InvoiceIssuerScope` and validates the
 actual sale/refund source before `prepareInvoiceDocument`. The generic document module does
@@ -105,7 +105,7 @@ supply and validate that actual source.
 
 ## Read an original Morning document after a lost response
 
-Import `createMorningDocumentReader` from `@openprim/invoicing/morning/read` and
+Import `morningReader` from `@openprim/invoicing/morning/read` and
 supply an explicit HTTPS API base plus the supported currencies' minor-unit digits. Pass it
 as `InvoiceDocumentRuntime.provider.reader`. It authenticates the original issuer, searches for the
 document with the original key and retrieves it again before returning the existing native

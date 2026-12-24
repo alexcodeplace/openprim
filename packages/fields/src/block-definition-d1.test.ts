@@ -1,4 +1,4 @@
-import { createD1Client, isD1BatchError, type D1Client } from '@openprim/db/sqlite/d1'
+import { d1, isD1BatchError, type D1Client } from '@openprim/db/d1'
 import { sql, type SQLWrapper } from 'drizzle-orm'
 import { Miniflare } from 'miniflare'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -58,7 +58,7 @@ afterEach(async () => { await worker?.dispose(); worker = undefined })
 async function fixture() {
   worker = new Miniflare({ modules: true, d1Databases: ['DB'],
     script: 'export default { fetch() { return new Response(null); } }' })
-  const db = createD1Client(await worker.getD1Database('DB'))
+  const db = d1(await worker.getD1Database('DB'))
   const baseline = [
     `CREATE TABLE field_values (id TEXT PRIMARY KEY, entity_type TEXT NOT NULL, entity_id TEXT NOT NULL,
       group_id TEXT NOT NULL, field_key TEXT NOT NULL, ordinal INTEGER NOT NULL, value_text TEXT, value_num REAL,

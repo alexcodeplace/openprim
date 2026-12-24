@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest'
 import type { ModelOption } from '@openprim/ai'
-import { makeVercelEvaluationAdapter } from '@openprim/ai/vercel-evaluation'
-import { makeMockEvaluationAdapter } from '@openprim/ai/mock'
+import { vercelEvaluation } from '@openprim/ai/vercel-evaluation'
+import { createMockEvaluation } from '@openprim/ai/mock'
 import { isEvaluationError, type AIEvaluationAdapter, type EvaluationQuestions } from '@openprim/ai/evaluation'
 
 const consumerTimeoutMs = 5_000
@@ -23,7 +23,7 @@ it('supports two consumer shapes through one public protocol adapter, with no mo
     }))
     return Response.json({ model: input.model, answers })
   }
-  const evaluator: AIEvaluationAdapter = makeVercelEvaluationAdapter({ apiKey: 'synthetic-only', models: descriptors }, transport)
+  const evaluator: AIEvaluationAdapter = vercelEvaluation({ apiKey: 'synthetic-only', models: descriptors }, transport)
   const news = await evaluator.evaluate({
     model: descriptors[0]!.id, state: { sources: ['Synthetic source'] }, timeoutMs: consumerTimeoutMs,
     questions: {
@@ -44,7 +44,7 @@ it('supports two consumer shapes through one public protocol adapter, with no mo
 })
 
 it('exposes a strict evaluation double and structural errors through public exports', async () => {
-  const evaluator = makeMockEvaluationAdapter({ models: descriptors, respond: () => ({}) })
+  const evaluator = createMockEvaluation({ models: descriptors, respond: () => ({}) })
   try {
     await evaluator.evaluate({ model: descriptors[0]!.id, state: 'fixture', questions: { flag: { type: 'boolean', instructions: 'Flag?' } }, timeoutMs: consumerTimeoutMs })
     throw new Error('Expected invalid response')

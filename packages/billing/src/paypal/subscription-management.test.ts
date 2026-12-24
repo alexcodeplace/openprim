@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { PaypalProvider, isPaypalSubscriptionError } from './index.js'
+import { paypal, isPaypalSubscriptionError } from './index.js'
 
 const plan = 'P-' + 'A'.repeat(24)
 const subscription = 'I-ABCDEF123456'
@@ -13,7 +13,7 @@ function setup(body: unknown, status = 200) {
       ? Response.json({ access_token: 'test-token', expires_in: 300 })
       : status === 204 ? new Response(null, { status }) : Response.json(body, { status })
   }) as unknown as typeof fetch
-  const provider = new PaypalProvider({ clientId: 'test-id', clientSecret: 'test-secret', webhookId: 'test-webhook', apiBaseUrl: 'https://api-m.sandbox.paypal.com', fetch: fetcher })
+  const provider = paypal({ clientId: 'test-id', clientSecret: 'test-secret', webhookId: 'test-webhook', apiBaseUrl: 'https://api-m.sandbox.paypal.com', fetch: fetcher })
   return { provider, requests }
 }
 

@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm'
-import { createPgliteClient } from '@openprim/db/pglite'
+import { pglite } from '@openprim/db/pglite'
 import { describe, expect, it } from 'vitest'
 import {
   IdempotencyConflictError,
@@ -34,7 +34,7 @@ function policy(overrides: Partial<EntitlementPolicy> = {}): EntitlementPolicy {
 }
 
 async function freshDb() {
-  const db = createPgliteClient({ schema: meteringSchema })
+  const db = pglite(meteringSchema)
   await pushSchema(db)
   return db
 }

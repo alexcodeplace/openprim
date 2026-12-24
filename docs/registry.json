@@ -858,16 +858,7 @@
           "name": "postgres-js"
         },
         {
-          "name": "postgres/neon-serverless"
-        },
-        {
-          "name": "postgres/node-pg"
-        },
-        {
-          "name": "postgres/pglite"
-        },
-        {
-          "name": "postgres/postgres-js"
+          "name": "node-pg"
         },
         {
           "name": "rate-limit"
@@ -876,7 +867,7 @@
           "name": "set-based"
         },
         {
-          "name": "sqlite/d1"
+          "name": "d1"
         },
         {
           "name": "testing"

@@ -1,14 +1,14 @@
 import assert from 'node:assert/strict'
 import { setTimeout as delay } from 'node:timers/promises'
 import { drizzle } from 'drizzle-orm/node-postgres'
-import { createPostgresStorage, postgresStorageSchema, pushPostgresStorageSchema } from '@openprim/uploads/storage-postgres'
+import { postgresStorage, postgresStorageSchema, pushPostgresStorageSchema } from '@openprim/uploads/storage-postgres'
 import { isStorageError } from '@openprim/uploads/storage'
 import { startNativeProofDatabase } from '../../../tools/native-financial-proof-db.mjs'
 
 const harness = await startNativeProofDatabase(postgresStorageSchema, pushPostgresStorageSchema)
 const { db, pool } = harness
 const options = { namespace: 'public-proof', maxObjectBytes: 2048 }
-const store = createPostgresStorage(db, options)
+const store = postgresStorage(db, options)
 const data = async (storage, key) => {
   const object = await storage.get(key)
   return object === null ? null : new Uint8Array(await new Response(object.body).arrayBuffer())
@@ -17,10 +17,10 @@ try {
   const original = new Uint8Array([0, 1, 127, 128, 254, 255])
   const saved = await store.put('durable/image', original, { contentType: 'image/png', customMetadata: { source: 'first' } })
   assert.equal(saved.size, original.length)
-  assert.deepEqual(await data(createPostgresStorage(db, options), 'durable/image'), original)
-  assert.equal(await createPostgresStorage(db, { ...options, namespace: 'foreign' }).get('durable/image'), null)
+  assert.deepEqual(await data(postgresStorage(db, options), 'durable/image'), original)
+  assert.equal(await postgresStorage(db, { ...options, namespace: 'foreign' }).get('durable/image'), null)
   await assert.rejects(db.transaction(async tx => {
-    const atomic = createPostgresStorage(tx, options)
+    const atomic = postgresStorage(tx, options)
     await atomic.put('rolled-back', original)
     assert.deepEqual(await data(atomic, 'rolled-back'), original)
     assert.equal(await store.get('rolled-back'), null)
@@ -38,7 +38,7 @@ try {
     for (const [label, bytes] of [['A', new Uint8Array([3,4,5])], ['B', new Uint8Array([6,7,8,9])]]) {
       const client = await pool.connect(); connections.push(client)
       pids.push((await client.query('SELECT pg_backend_pid() AS pid')).rows[0].pid)
-      const competing = createPostgresStorage(drizzle(client, { schema: postgresStorageSchema }), options)
+      const competing = postgresStorage(drizzle(client, { schema: postgresStorageSchema }), options)
       pending.push(competing.put('durable/image', bytes, { customMetadata: { source: label } }).then(value => ({ value }), error => ({ error })))
     }
     assert.equal(new Set([blockerPid, ...pids]).size, 3)

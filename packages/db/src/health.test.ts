@@ -3,14 +3,14 @@ import { aggregateHealth } from '@openprim/util/health'
 import { startD1 } from '@tooling/vitest-config/d1'
 import { dbHealth } from './health.js'
 import type { Querier } from './index.js'
-import { createPgliteClient } from './postgres/pglite.js'
-import { createD1Client } from './sqlite/d1.js'
+import { pglite } from './postgres/pglite.js'
+import { d1 } from './sqlite/d1.js'
 
 it('is ok when Postgres or D1 answers', async () => {
-  const db = createPgliteClient()
+  const db = pglite()
   const { binding, stop } = await startD1()
   try {
-    await expect(aggregateHealth([dbHealth(db), dbHealth(createD1Client(binding), 'd1')])).resolves.toMatchObject({
+    await expect(aggregateHealth([dbHealth(db), dbHealth(d1(binding), 'd1')])).resolves.toMatchObject({
       status: 'ok', checks: [{ name: 'db', status: 'ok' }, { name: 'd1', status: 'ok' }],
     })
   } finally {

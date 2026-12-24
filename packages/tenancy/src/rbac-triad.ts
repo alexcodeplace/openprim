@@ -83,7 +83,7 @@ export type TriadRbac = RbacAdapter & {
   seedPermissionCatalog(): Promise<void>
 }
 
-export function createTriadRbac<S extends TriadSchema>(
+export function dbRoles<S extends TriadSchema>(
   db: Querier<S>,
 ): TriadRbac {
   async function seedPermissionCatalog() {

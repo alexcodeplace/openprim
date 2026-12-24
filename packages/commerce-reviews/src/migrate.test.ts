@@ -1,13 +1,13 @@
 import { sql } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
-import { createPgliteClient } from '../../db/src/postgres/pglite.js'
+import { pglite } from '../../db/src/postgres/pglite.js'
 import { isReviewsMigrateError, ReviewsMigrateError } from './errors.js'
 import { pushReviewsSchema } from './migrate.js'
 import { review, reviewsSchema } from './schema.js'
 
 describe('pushReviewsSchema', () => {
   it('throws incompatible-existing-table and leaves an unrelated review table, its rows and dependents intact', async () => {
-    const db = createPgliteClient({ schema: reviewsSchema })
+    const db = pglite(reviewsSchema)
     await db.execute(sql`CREATE TABLE review (id serial PRIMARY KEY, body text NOT NULL)`)
     await db.execute(sql`INSERT INTO review (body) VALUES ('great flat'), ('noisy street')`)
     await db.execute(sql`CREATE VIEW review_bodies AS SELECT body FROM review`)
@@ -29,7 +29,7 @@ describe('pushReviewsSchema', () => {
   })
 
   it('creates the table on an empty database and is idempotent', async () => {
-    const db = createPgliteClient({ schema: reviewsSchema })
+    const db = pglite(reviewsSchema)
     await pushReviewsSchema(db)
     await db.execute(sql`CREATE UNIQUE INDEX review_user_product_uq ON review (user_id, product_id)`)
     await pushReviewsSchema(db)
@@ -39,7 +39,7 @@ describe('pushReviewsSchema', () => {
   })
 
   it('ignores a review table in another schema', async () => {
-    const db = createPgliteClient({ schema: reviewsSchema })
+    const db = pglite(reviewsSchema)
     await db.execute(sql`CREATE SCHEMA legacy`)
     await db.execute(sql`CREATE TABLE legacy.review (id serial PRIMARY KEY, body text)`)
     await db.execute(sql`CREATE UNIQUE INDEX review_user_product_uq ON legacy.review (id)`)

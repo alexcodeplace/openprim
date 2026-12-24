@@ -93,7 +93,7 @@ describe('AuthProvider', () => {
       seen.push(current.user?.userId)
       return current
     }, {
-      wrapper: ({ children }) => <StrictMode><AuthProvider client={client} initialUser={initialUser}>{children}</AuthProvider></StrictMode>,
+      wrapper: ({ children }) => <StrictMode><AuthProvider client={client} initialData={initialUser}>{children}</AuthProvider></StrictMode>,
     })
     expect(result.current).toMatchObject({ loading: false, error: null })
     expect(new Set(seen)).toEqual(new Set([userId]))
@@ -276,7 +276,7 @@ describe('RequireRole', () => {
   it('shows what the role of the user allows, and the fallback for the rest', () => {
     render(
       // The server lists a role together with all lower ones.
-      <AuthProvider client={createFakeClient()} initialUser={makePrincipal({ roles: ['viewer', 'editor'] })}>
+      <AuthProvider client={createFakeClient()} initialData={makePrincipal({ roles: ['viewer', 'editor'] })}>
         {['viewer', 'editor', 'admin'].map((role) => (
           <RequireRole key={role} role={role} fallback={<span>not {role}</span>}><span>{role}</span></RequireRole>
         ))}
@@ -287,7 +287,7 @@ describe('RequireRole', () => {
 
   it('shows the fallback when nobody is signed in', () => {
     render(
-      <AuthProvider client={createFakeClient()} initialUser={null}>
+      <AuthProvider client={createFakeClient()} initialData={null}>
         <RequireRole role="viewer" fallback={<span>denied</span>}><span>secret</span></RequireRole>
       </AuthProvider>,
     )

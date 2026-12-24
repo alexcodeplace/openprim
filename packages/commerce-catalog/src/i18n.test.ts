@@ -8,7 +8,7 @@ import {
   UnknownLocaleError,
   upsertLanguage,
 } from '@openprim/i18n-content'
-import { createPgliteClient } from '../../db/src/postgres/pglite.js'
+import { pglite } from '../../db/src/postgres/pglite.js'
 import { pushSchema as pushCatalogSchema } from './migrate.js'
 import { localizeProducts, filterVisibleInLocale, productVisibleInLocale } from './i18n.js'
 import { catalogSchema, product } from './schema.js'
@@ -16,9 +16,7 @@ import { catalogSchema, product } from './schema.js'
 type Harness = Awaited<ReturnType<typeof makeHarness>>
 
 async function makeHarness() {
-  const db = createPgliteClient({
-    schema: { ...catalogSchema, ...i18nContent.i18nContentSchema },
-  })
+  const db = pglite({ ...catalogSchema, ...i18nContent.i18nContentSchema })
   await pushCatalogSchema(db as never)
   await pushI18nSchema(db)
   await upsertLanguage(db, {

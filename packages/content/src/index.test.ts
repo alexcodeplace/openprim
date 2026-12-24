@@ -6,7 +6,7 @@ it('has what the README and the guides use', () => {
     'pushSchema', 'contentMigrationSql', 'registerContentTypes', 'moveOldContent', 'contentSchema', 'contentEntries',
     'createEntry', 'updateEntry', 'publish', 'schedule', 'unpublish', 'trash', 'restore', 'setStatus', 'remove', 'publishDue', 'getEntry', 'listEntries',
     'setEntryPassword', 'openEntry', 'listRevisions', 'getRevision', 'restoreRevision', 'createAutosave', 'getAutosave',
-    'createContentSearchProvider', 'contentSearchSql', 'pushSearch', 'slugFrom', 'ContentLifecycleError', 'ContentQueryError', 'ContentAuthorizationError',
+    'createContentSearch', 'contentSearchSql', 'pushSearch', 'slugFrom', 'ContentLifecycleError', 'ContentQueryError', 'ContentAuthorizationError',
     'defineContentType', 'defineContentStatus', 'defaultContentStatuses', 'resolveContentTypes', 'resolveContentStatuses', 'createContentType', 'createContentStatus',
     'compileContentRoutes', 'resolveContentRoute', 'resolveContentTemplate', 'generateContentSchema',
   ]) expect(content, name).toHaveProperty(name)

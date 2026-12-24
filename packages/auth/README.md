@@ -186,9 +186,9 @@ It also runs on Cloudflare D1, and so do `/api-keys`, `/links`, `/otp-email/db`,
 
 ```ts
 import { createCustomAuth, customAuthSchema, pushSchema } from '@openprim/auth/engine-custom'
-import { createD1Client } from '@openprim/db/sqlite/d1'
+import { d1 } from '@openprim/db/d1'
 
-const db = createD1Client(env.DB, { schema: customAuthSchema })
+const db = d1(env.DB, customAuthSchema)
 await pushSchema(db) // creates the three tables and adds what older ones lack
 ```
 

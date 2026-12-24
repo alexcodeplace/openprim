@@ -47,7 +47,7 @@ export interface CompleteFieldEditorAdapters {
 export interface CompleteFieldValuesEditorProps {
   readonly fields: readonly ReactFieldDefinition[]
   readonly value: RuntimeFieldValueMap
-  readonly onChange: (value: RuntimeFieldValueMap) => void
+  readonly onValueChange: (value: RuntimeFieldValueMap) => void
   readonly errors?: readonly FieldValidationIssue[]
   readonly disabled?: boolean
   readonly readOnly?: boolean
@@ -552,7 +552,7 @@ function FieldsGrid({fields,value,onChange,errors,disabled,readOnly,adapters,pat
   return <div className="fields-react-complete__grid">
     {fields.map((definition)=>{
       const nextPath=childPath(path,definition.key)
-      if(!BUILTIN_FIELD_TYPES.has(definition.type as FieldType))return <div key={definition.key} className="fields-react-complete__field" data-width="full"><CustomFieldSurface definition={definition as ResolvedAnyFieldDefinition} value={value[definition.key]} onChange={(next)=>setField(definition.key,next)} path={nextPath} errors={errors} registry={adapters.surfaceRegistry} inputId={pathId(prefix,nextPath)} disabled={disabled} readOnly={readOnly||definition.readOnly===true}/></div>
+      if(!BUILTIN_FIELD_TYPES.has(definition.type as FieldType))return <div key={definition.key} className="fields-react-complete__field" data-width="full"><CustomFieldSurface definition={definition as ResolvedAnyFieldDefinition} value={value[definition.key]} onValueChange={(next)=>setField(definition.key,next)} path={nextPath} errors={errors} registry={adapters.surfaceRegistry} inputId={pathId(prefix,nextPath)} disabled={disabled} readOnly={readOnly||definition.readOnly===true}/></div>
       const field=definition as AnyFieldDefinition
       if (field.disabled === true) return null
       if (!evaluateConditionalLogic(field.conditionalLogic, rootValues)) return null
@@ -563,10 +563,10 @@ function FieldsGrid({fields,value,onChange,errors,disabled,readOnly,adapters,pat
   </div>
 }
 
-export function CompleteFieldValuesEditor({fields,value,onChange,errors=[],disabled=false,readOnly=false,adapters={},legend,path=[],idPrefix='fields-react'}:CompleteFieldValuesEditorProps) {
+export function CompleteFieldValuesEditor({fields,value,onValueChange,errors=[],disabled=false,readOnly=false,adapters={},legend,path=[],idPrefix='fields-react'}:CompleteFieldValuesEditorProps) {
   const [announcement,setAnnouncement]=useState('')
   const stableAdapters=useMemo(()=>adapters,[adapters])
-  const body=<FieldsGrid fields={fields} value={value} onChange={onChange} errors={errors} disabled={disabled} readOnly={readOnly} adapters={stableAdapters} path={path} prefix={idPrefix} rootValues={value} announce={setAnnouncement}/>
+  const body=<FieldsGrid fields={fields} value={value} onChange={onValueChange} errors={errors} disabled={disabled} readOnly={readOnly} adapters={stableAdapters} path={path} prefix={idPrefix} rootValues={value} announce={setAnnouncement}/>
   return <div className="fields-react-complete">
     <style>{RESPONSIVE_CSS}</style>
     <div role="status" aria-live="polite" aria-atomic="true" style={{position:'absolute',width:1,height:1,overflow:'hidden',clip:'rect(0 0 0 0)'}}>{announcement}</div>

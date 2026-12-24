@@ -40,7 +40,7 @@ export interface CheckoutTaxRequest {
   productId: string | null
   kind: 'merchandise' | 'shipping'
   unitAmountMinor: bigint
-  quantity: number
+  qty: number
   priceMode: PriceMode
   discountMinor: bigint
   discountFunder: PromoFunder | null
@@ -81,7 +81,7 @@ export interface PurchaseComposition<S extends PurchaseDbSchema> {
 export interface PreparePurchaseInput {
   operationId: string
   market: string
-  lines: readonly { variantId: string; quantity: number }[]
+  lines: readonly { variantId: string; qty: number }[]
   destinationCountry: string
   address: Address | null
   deliveries: readonly { vendorId: string; serviceId: string }[]
@@ -93,7 +93,7 @@ export interface PurchaseAttributionFacts { visitorRef: string; receipts: readon
 export type PurchaseState = 'ready' | 'committed' | 'unknown' | 'paid' | 'cancelled'
 export interface PurchaseLineView {
   variantId: string; productId: string; vendorId: string; title: string; sku: string
-  quantity: number; unitAmountMinor: bigint; priceMode: PriceMode; orderLineId: string
+  qty: number; unitAmountMinor: bigint; priceMode: PriceMode; orderLineId: string
 }
 export interface PurchaseShipmentView { vendorId: string; shipmentId: string; serviceId: string; method: 'delivery' | 'pickup' }
 export interface PurchaseView {
@@ -134,15 +134,15 @@ export interface PurchaseProgramResultsView { purchaseId: string; conversions: P
 export interface AdvancePurchaseShipmentInput { purchaseId: string; shipmentId: string; operationId: string; command: ManualShipmentCommand }
 
 /** Service-owned original seller obligation, independent of the mutable current vendor profile. */
-export interface PurchaseSellerComponent { itemId: string; amountMinor: bigint; refundedMinor: bigint }
-export interface PurchaseSellerFacts {
+export interface PurchaseVendorComponent { itemId: string; amountMinor: bigint; refundedMinor: bigint }
+export interface PurchaseVendorFacts {
   vendorId: string
   ownerUserId: string
   settlementPolicyRef: string | null
   shipmentId: string | null
   confirmedAt: Date | null
   confirmationRef: string | null
-  components: PurchaseSellerComponent[]
+  components: PurchaseVendorComponent[]
 }
 export interface PurchaseSettlementFacts {
   purchaseId: string
@@ -152,5 +152,5 @@ export interface PurchaseSettlementFacts {
   state: PurchaseState
   paidAt: Date | null
   paymentRef: string | null
-  sellers: PurchaseSellerFacts[]
+  vendors: PurchaseVendorFacts[]
 }

@@ -5,10 +5,10 @@
 Teams and their members can live in Cloudflare D1, too:
 
 ```ts
-import { createD1Client } from '@openprim/db/sqlite/d1'
+import { d1 } from '@openprim/db/d1'
 import { dbTenants, pushSchema, tenantSchema } from '@openprim/tenancy/store-db'
 
-const db = createD1Client(env.DB, { schema: tenantSchema })
+const db = d1(env.DB, tenantSchema)
 await pushSchema(db)
 const teams = createTenancy({ store: dbTenants(db), roles })
 ```

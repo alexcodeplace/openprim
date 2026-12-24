@@ -4,7 +4,7 @@ import { eq } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/pglite'
 import { afterAll, beforeAll, describe } from 'vitest'
 import type { Querier } from '@openprim/db'
-import { createD1Client, type PortableQuerier } from '@openprim/db/sqlite/d1'
+import { d1 as openprimD1, type PortableQuerier } from '@openprim/db/d1'
 import { pushSchema } from './migrate.js'
 import { auditLog, auditSchema } from './schema.js'
 import type { AuditEvent } from './types.js'
@@ -27,7 +27,7 @@ async function postgres(): Promise<Opened> {
 
 async function d1(): Promise<Opened> {
   const { binding, stop } = await startD1()
-  return open(createD1Client(binding, { schema: auditSchema }), stop)
+  return open(openprimD1(binding, auditSchema), stop)
 }
 
 /** Runs the tests on both databases. `createTestDb` gives them an empty table. */

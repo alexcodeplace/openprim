@@ -1,6 +1,6 @@
 import type { Querier, TransactionalDatabase } from '@openprim/db'
 import { isD1Client } from '@openprim/db/locking'
-import type { D1Client } from '@openprim/db/sqlite/d1'
+import type { D1Client } from '@openprim/db/d1'
 import { and, eq, sql, type SQL } from 'drizzle-orm'
 import type { PgUpdateSetSource } from 'drizzle-orm/pg-core'
 import { AlreadyMemberError, LastOwnerError, NotAMemberError, SlugTakenError, TenantNotFoundError, type Membership, type TenancyStore, type Tenant } from '../index.js'

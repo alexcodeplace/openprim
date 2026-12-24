@@ -1,6 +1,6 @@
 import { eq, sql } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
-import { createPgliteClient } from '@openprim/db/pglite'
+import { pglite } from '@openprim/db/pglite'
 import { createCustomEngine, type PasswordHasher } from './engine.js'
 import { authUsers, customAuthSchema, userSessions } from './schema.js'
 import { CREATE_AUTH_USERS, CREATE_SERVICE_TOKENS, CREATE_USER_SESSIONS } from './test-ddl.js'
@@ -9,10 +9,10 @@ import { CREATE_AUTH_USERS, CREATE_SERVICE_TOKENS, CREATE_USER_SESSIONS } from '
 // sign-out everywhere, a role change, a disable) must win: the session row is written only if the user's session
 // version, password hash and status are still the ones the password was checked against.
 
-type Db = ReturnType<typeof createPgliteClient>
+type Db = ReturnType<typeof pglite>
 
 async function setup(duringVerify: (db: Db, userId: string) => Promise<void>) {
-  const db = createPgliteClient({ schema: customAuthSchema })
+  const db = pglite(customAuthSchema)
   await db.execute(CREATE_AUTH_USERS)
   await db.execute(CREATE_USER_SESSIONS)
   await db.execute(CREATE_SERVICE_TOKENS)

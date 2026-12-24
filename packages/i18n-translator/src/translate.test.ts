@@ -7,7 +7,7 @@ import {
 } from '@openprim/ai'
 import {
   extractMessageText,
-  makeMockAdapter,
+  createMock,
   resolveMockDirective,
   throwForMockDirective,
 } from '@openprim/ai/mock'
@@ -23,7 +23,7 @@ import { makePgHarness } from './pg-harness.js'
 import { translateEntity } from './translate.js'
 
 function createTranslationMockAdapter() {
-  const inner = makeMockAdapter()
+  const inner = createMock()
   return {
     ...inner,
     async call(req: AIRequest) {

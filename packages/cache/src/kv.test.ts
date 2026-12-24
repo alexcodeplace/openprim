@@ -1,5 +1,5 @@
 import { it, expect, vi, beforeEach, afterEach, describe } from 'vitest'
-import { createKvBackend } from './kv.js'
+import { kvCache } from './kv.js'
 
 function createFakeKv() {
   const store = new Map<string, { value: string; expirationTtl?: number }>()
@@ -22,32 +22,32 @@ function createFakeKv() {
   }
 }
 
-describe('createKvBackend', () => {
+describe('kvCache', () => {
   it('kv.get null → undefined', async () => {
-    const backend = createKvBackend(createFakeKv() as never)
-    await expect(backend.get('missing')).resolves.toBeUndefined()
+    const cache = kvCache(createFakeKv() as never)
+    await expect(cache.get('missing')).resolves.toBeUndefined()
   })
 
   it('set + get round-trip', async () => {
     const kv = createFakeKv()
-    const backend = createKvBackend(kv as never)
-    await backend.set('k', 'v')
-    await expect(backend.get('k')).resolves.toBe('v')
+    const cache = kvCache(kv as never)
+    await cache.set('k', 'v')
+    await expect(cache.get('k')).resolves.toBe('v')
   })
 
   it('ttl → expirationTtl on put', async () => {
     const kv = createFakeKv()
     const put = vi.spyOn(kv, 'put')
-    const backend = createKvBackend(kv as never)
-    await backend.set('k', 'v', 120)
-    expect(put).toHaveBeenCalledWith('k', 'v', { expirationTtl: 120 })
+    const cache = kvCache(kv as never)
+    await cache.set('k', 'v', { ttl: 120 })
+    expect(put).toHaveBeenCalledWith('k', '"v"', { expirationTtl: 120 })
   })
 
   it('del → kv.delete', async () => {
     const kv = createFakeKv()
     const del = vi.spyOn(kv, 'delete')
-    const backend = createKvBackend(kv as never)
-    await backend.del('k')
+    const cache = kvCache(kv as never)
+    await cache.del('k')
     expect(del).toHaveBeenCalledWith('k')
   })
 })

@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { MockInvoiceProvider, issueInvoice, pushSchema, type DocumentSpec, type InvoiceDocumentResult } from './index.js'
+import { createMockInvoicing, issueInvoice, pushSchema, type DocumentSpec, type InvoiceDocumentResult } from './index.js'
 import {
   countInvoiceDocuments,
   createDocumentSpec,
@@ -17,7 +17,7 @@ describe('@openprim/invoicing', () => {
   afterAll(async () => { await fixture?.close() })
 
   it('rejects a receipt without payments before claiming or calling the provider', async () => {
-    const provider = new MockInvoiceProvider()
+    const provider = createMockInvoicing()
     const spec = { ...createDocumentSpec('receipt-no-payments'), docType: 'receipt' as const }
 
     const result = await issueInvoice(db, provider, { apiKey: 'secret' }, spec)
@@ -35,7 +35,7 @@ describe('@openprim/invoicing', () => {
   })
 
   it('rejects payment totals that do not equal the line-item total', async () => {
-    const provider = new MockInvoiceProvider()
+    const provider = createMockInvoicing()
     const spec = createReceiptDocumentSpec('receipt-total-mismatch')
     spec.payments![0]!.amountMinor = 4_999n
 
@@ -53,7 +53,7 @@ describe('@openprim/invoicing', () => {
   })
 
   it('rejects an invoice carrying payment evidence', async () => {
-    const provider = new MockInvoiceProvider()
+    const provider = createMockInvoicing()
     const spec = { ...createDocumentSpec('invoice-with-payments'), payments: createReceiptDocumentSpec().payments }
 
     const result = await issueInvoice(db, provider, {}, spec)
@@ -66,7 +66,7 @@ describe('@openprim/invoicing', () => {
   })
 
   it('issues a receipt with one valid bank-transfer payment exactly once', async () => {
-    const provider = new MockInvoiceProvider()
+    const provider = createMockInvoicing()
     const spec = createReceiptDocumentSpec('receipt-bank-transfer')
 
     const result = await issueInvoice(db, provider, {}, spec)
@@ -78,10 +78,8 @@ describe('@openprim/invoicing', () => {
   it('issues via the mock provider and replays the stored result for the same idempotencyKey', async () => {
     const spec = createDocumentSpec('idem-invoice-success')
     const expected = createInvoiceResult(spec.idempotencyKey)
-    const provider = new MockInvoiceProvider(
-      async (_credential: unknown, callSpec: DocumentSpec): Promise<InvoiceDocumentResult> =>
-        createInvoiceResult(callSpec.idempotencyKey),
-    )
+    const provider = createMockInvoicing(async (_credential: unknown, callSpec: DocumentSpec): Promise<InvoiceDocumentResult> =>
+      createInvoiceResult(callSpec.idempotencyKey))
 
     const first = await issueInvoice(db, provider, { apiKey: 'secret' }, spec)
     const second = await issueInvoice(db, provider, { apiKey: 'secret' }, spec)
@@ -95,7 +93,7 @@ describe('@openprim/invoicing', () => {
   it('releases a definitively rejected claim so a retry calls the provider again', async () => {
     const spec = createDocumentSpec('idem-invoice-error')
     let reject = true
-    const provider = new MockInvoiceProvider(async () => {
+    const provider = createMockInvoicing(async () => {
       if (reject) throw new Error('provider exploded')
       return createInvoiceResult(spec.idempotencyKey)
     })
@@ -116,12 +114,10 @@ describe('@openprim/invoicing', () => {
   it('calls the provider exactly once when two concurrent issueInvoice calls race the same idempotencyKey', async () => {
     const spec = createDocumentSpec('idem-invoice-race')
     const expected = createInvoiceResult(spec.idempotencyKey)
-    const provider = new MockInvoiceProvider(
-      async (_credential: unknown, callSpec: DocumentSpec): Promise<InvoiceDocumentResult> => {
-        await new Promise((resolve) => setTimeout(resolve, 10))
-        return createInvoiceResult(callSpec.idempotencyKey)
-      },
-    )
+    const provider = createMockInvoicing(async (_credential: unknown, callSpec: DocumentSpec): Promise<InvoiceDocumentResult> => {
+      await new Promise((resolve) => setTimeout(resolve, 10))
+      return createInvoiceResult(callSpec.idempotencyKey)
+    })
 
     const [first, second] = await Promise.all([
       issueInvoice(db, provider, { apiKey: 'secret' }, spec),
@@ -137,10 +133,8 @@ describe('@openprim/invoicing', () => {
   it('reclaims a stale pending row with a fresh token that fences the prior claimant', async () => {
     const spec = createDocumentSpec('idem-invoice-stale-claim')
     const expected = createInvoiceResult(spec.idempotencyKey)
-    const provider = new MockInvoiceProvider(
-      async (_credential: unknown, callSpec: DocumentSpec): Promise<InvoiceDocumentResult> =>
-        createInvoiceResult(callSpec.idempotencyKey),
-    )
+    const provider = createMockInvoicing(async (_credential: unknown, callSpec: DocumentSpec): Promise<InvoiceDocumentResult> =>
+      createInvoiceResult(callSpec.idempotencyKey))
 
     await db.execute(sql`
       INSERT INTO invoice_document (
@@ -195,7 +189,7 @@ describe('@openprim/invoicing', () => {
 
   it('requires reconciliation for a stale pending row after the provider was called', async () => {
     const spec = createDocumentSpec('idem-invoice-stale-provider-called')
-    const provider = new MockInvoiceProvider()
+    const provider = createMockInvoicing()
 
     await db.execute(sql`
       INSERT INTO invoice_document (
@@ -235,7 +229,7 @@ it('keeps the rows of a table that an app made itself, and refuses one that coul
     await pushSchema(db)
     await pushSchema(db)
     expect(await countInvoiceDocuments(db)).toBe(1)
-    const provider = new MockInvoiceProvider()
+    const provider = createMockInvoicing()
     expect(await issueInvoice(db, provider, {}, createDocumentSpec('old'))).toMatchObject({ ok: true, result: { documentId: 'doc-1' } })
     expect(await issueInvoice(db, provider, {}, createDocumentSpec('new'))).toMatchObject({ ok: true })
     expect(provider.calls).toHaveLength(1)

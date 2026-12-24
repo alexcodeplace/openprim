@@ -1,10 +1,10 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { R2Bucket } from '@cloudflare/workers-types'
-import { createR2MultipartStorage, type R2MultipartBucket, type R2MultipartHandle } from './multipart-r2'
+import { type R2MultipartBucket, type R2MultipartHandle, r2Multipart } from './multipart-r2'
 import type { MultipartUploadReference, MultipartUploadedPart } from './multipart-storage'
 
 // Type-level compatibility with the real provider binding, not just our fake.
-function acceptsNativeBinding(bucket: R2Bucket): Parameters<typeof createR2MultipartStorage>[0]['bucket'] { return bucket }
+function acceptsNativeBinding(bucket: R2Bucket): Parameters<typeof r2Multipart>[0] { return bucket }
 void acceptsNativeBinding
 
 function fixture() {
@@ -20,7 +20,7 @@ function fixture() {
     createMultipartUpload: vi.fn<R2MultipartBucket['createMultipartUpload']>().mockResolvedValue(handle),
     resumeMultipartUpload: vi.fn<R2MultipartBucket['resumeMultipartUpload']>().mockReturnValue(handle),
   }
-  return { reference, part, handle, bucket, storage: createR2MultipartStorage({ bucket }) }
+  return { reference, part, handle, bucket, storage: r2Multipart(bucket) }
 }
 
 describe('native multipart R2 storage', () => {
@@ -173,7 +173,7 @@ describe('native multipart R2 storage', () => {
   })
 
   it('rejects an incomplete binding at factory construction', () => {
-    expect(() => createR2MultipartStorage({ bucket: {} as R2MultipartBucket })).toThrowError('Native multipart storage binding is required')
+    expect(() => r2Multipart({} as R2MultipartBucket)).toThrowError('Native multipart storage binding is required')
   })
 })
 

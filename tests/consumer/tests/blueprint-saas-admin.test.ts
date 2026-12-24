@@ -98,7 +98,7 @@ describe('blueprint: saas-admin — tenant-scoped admin action composes auth →
     })
     expect(res.logged.logged).toBe(true)
 
-    const page = await listAudit(deps.auditDb, { tenant: seeded.tenantA.id })
+    const page = await listAudit(deps.auditDb, { tenantId: seeded.tenantA.id })
     expect(page.items).toHaveLength(1)
     expect(page.items[0]?.action).toBe('member.suspend')
     expect(page.items[0]?.actorId).toBe(seeded.adminUserId)
@@ -120,7 +120,7 @@ describe('blueprint: saas-admin — tenant-scoped admin action composes auth →
     ).rejects.toBeInstanceOf(PermissionDeniedError)
 
     // fail-closed — nothing was logged, mailed, or enqueued because the gate ran first
-    const page = await listAudit(deps.auditDb, { tenant: seeded.tenantB.id })
+    const page = await listAudit(deps.auditDb, { tenantId: seeded.tenantB.id })
     expect(page.items).toHaveLength(0)
     expect(capture.sent).toHaveLength(0)
     expect(cleaned).toHaveLength(0)
@@ -135,7 +135,7 @@ describe('blueprint: saas-admin — tenant-scoped admin action composes auth →
       }),
     ).rejects.toBeInstanceOf(InvalidSessionError)
 
-    const page = await listAudit(deps.auditDb, { tenant: seeded.tenantA.id })
+    const page = await listAudit(deps.auditDb, { tenantId: seeded.tenantA.id })
     expect(page.items).toHaveLength(0)
     expect(capture.sent).toHaveLength(0)
   })

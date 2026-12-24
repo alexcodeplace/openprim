@@ -1,5 +1,5 @@
 import { getTransactionIdentity, type Transaction } from '@openprim/db'
-import { createPgliteClient } from '@openprim/db/pglite'
+import { pglite } from '@openprim/db/pglite'
 import { describe, expect, it } from 'vitest'
 
 type ContentSchema = { content: unknown }
@@ -11,7 +11,7 @@ function acceptsFieldsTransaction(_tx: Transaction<FieldsSchema>): void {}
 
 describe('db callback transaction identity', () => {
   it('passes one combined callback transaction unchanged to narrow package seams', async () => {
-    const db = createPgliteClient<ContentModelSchema>()
+    const db = pglite<ContentModelSchema>()
 
     await db.transaction(async (tx) => {
       acceptsContentTransaction(tx)

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { WebhookVerificationError } from '../errors.js'
-import { PaypalProvider, type PaypalCreds } from './index.js'
+import { type PaypalProvider, type PaypalCreds, paypal } from './index.js'
 import { decimalToMinorUnits, minorUnitsToDecimal, PaypalPayloadError } from './types.js'
 
 function jsonResponse(status: number, body: unknown): Response {
@@ -42,7 +42,7 @@ function createProvider(
     } satisfies Partial<SubtleCrypto>,
   })
 
-  return new PaypalProvider({
+  return paypal({
     clientId: 'client-id',
     clientSecret: 'client-secret',
     webhookId: 'wh_123',

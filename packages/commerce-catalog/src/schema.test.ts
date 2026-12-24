@@ -1,12 +1,12 @@
 import { eq } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
-import { createPgliteClient } from '../../db/src/postgres/pglite.js'
+import { pglite } from '../../db/src/postgres/pglite.js'
 import { pushSchema } from './migrate.js'
 import { catalogSchema, product, variant, variantPrice } from './schema.js'
 
 describe('commerce-catalog schema', () => {
   it('round-trips product, variant, and variant_price with bigint amount', async () => {
-    const db = createPgliteClient({ schema: catalogSchema })
+    const db = pglite(catalogSchema)
     await pushSchema(db)
 
     const [p] = await db

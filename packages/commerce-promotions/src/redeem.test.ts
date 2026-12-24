@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { createPgliteClient } from '@openprim/db/pglite'
+import { pglite } from '@openprim/db/pglite'
 import { hash } from './input.js'
 import { createPromotion } from './management.js'
 import { pushSchema } from './migrate.js'
@@ -16,9 +16,9 @@ const lines: DiscountLine[] = [
 const question = (over: Partial<CheckPromoInput> = {}): CheckPromoInput => ({ code: 'WELCOME', userId: 'ada', cart: { currency: 'USD', lines }, ...over })
 
 describe('a promotion code', () => {
-  let db: ReturnType<typeof createPgliteClient<typeof promotionsSchema>>
+  let db: ReturnType<typeof pglite<typeof promotionsSchema>>
   beforeAll(async () => {
-    db = createPgliteClient({ schema: promotionsSchema })
+    db = pglite(promotionsSchema)
     await pushSchema(db)
   })
   beforeEach(async () => { await db.execute(sql`TRUNCATE promo_reservation_line, promo_reservation, promo_recipient, promo_user_usage, promo CASCADE`) })

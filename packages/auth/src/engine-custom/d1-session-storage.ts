@@ -1,4 +1,4 @@
-import type { D1Client } from '@openprim/db/sqlite/d1'
+import type { D1Client } from '@openprim/db/d1'
 import { and, eq, ne, sql } from 'drizzle-orm'
 import type { RotateRefreshResult } from './refresh.js'
 import type { CustomAuthSchema } from './schema.js'

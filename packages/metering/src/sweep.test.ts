@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
-import { createPgliteClient } from '../../db/src/postgres/pglite.js'
+import { pglite } from '../../db/src/postgres/pglite.js'
 import { expireStale } from './sweep.js'
 import { pushSchema } from './migrate.js'
 import { meteringSchema } from './schema.js'
@@ -13,7 +13,7 @@ const PERIOD_END = new Date('2026-08-01T00:00:00.000Z')
 type Database = Awaited<ReturnType<typeof database>>
 
 async function database() {
-  const db = createPgliteClient({ schema: meteringSchema })
+  const db = pglite(meteringSchema)
   await pushSchema(db)
   return db
 }

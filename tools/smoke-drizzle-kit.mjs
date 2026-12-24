@@ -224,9 +224,9 @@ function compareTables(name, installer, alike = [], from = name) {
   const id = from.replaceAll('/', '-')
   fs.writeFileSync(path.join(scratch, `${id}-tables.mjs`), `
     import fs from 'node:fs'
-    import { createPgliteClient } from '@openprim/db/pglite'
+    import { pglite } from '@openprim/db/pglite'
     import { ${installer} } from '@openprim/${from}'
-    const [ours, kits] = [createPgliteClient(), createPgliteClient()]
+    const [ours, kits] = [pglite(), pglite()]
     await ${installer}(ours)
     await ${installer}(ours) // a second time changes nothing
     for (const file of fs.readdirSync('./${id}').filter((file) => file.endsWith('.sql'))) await kits.$client.exec(fs.readFileSync('./${id}/' + file, 'utf8'))

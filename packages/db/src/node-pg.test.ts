@@ -3,15 +3,15 @@ import { eq, sql } from 'drizzle-orm'
 import { integer, pgTable, text } from 'drizzle-orm/pg-core'
 import { startNativeProofDatabase } from '../../../tools/native-financial-proof-db.mjs'
 import { getTransactionIdentity, type PostgresTransaction, type TransactionalDatabase } from './index.js'
-import { createNodePgClient, NodePgConfigurationError, isNodePgConfigurationError } from './postgres/node-pg.js'
+import { nodePg, NodePgConfigurationError, isNodePgConfigurationError } from './postgres/node-pg.js'
 
 const probe = pgTable('node_pg_probe', { id: text('id').primaryKey(), value: integer('value').notNull() })
 const schema = { probe }
 let harness: Awaited<ReturnType<typeof startNativeProofDatabase<typeof schema>>>
-let database: ReturnType<typeof createNodePgClient<typeof schema>>
+let database: ReturnType<typeof nodePg<typeof schema>>
 beforeAll(async () => {
   harness = await startNativeProofDatabase(schema, async db => { await db.execute(sql`CREATE TABLE node_pg_probe (id text PRIMARY KEY, value integer NOT NULL)`) })
-  database = createNodePgClient({ pool: harness.pool, schema })
+  database = nodePg(harness.pool, schema)
 })
 afterAll(async () => { if (harness) await harness.stop() })
 describe('native node-postgres adapter', () => {
@@ -52,8 +52,8 @@ describe('native node-postgres adapter', () => {
     expect((await harness.pool.query('SELECT 1::integer AS value')).rows[0]?.value).toBe(1)
   })
   it('rejects invalid configuration and recognizes only its safe structural error identity', () => {
-    expect(() => createNodePgClient({ pool: null as unknown as typeof harness.pool, schema })).toThrow(NodePgConfigurationError)
-    expect(() => createNodePgClient({ pool: harness.pool, schema: null as unknown as typeof schema })).toThrow(NodePgConfigurationError)
+    expect(() => nodePg(null as unknown as typeof harness.pool, schema)).toThrow(NodePgConfigurationError)
+    expect(() => nodePg(harness.pool, null as unknown as typeof schema)).toThrow(NodePgConfigurationError)
     const error = new NodePgConfigurationError('pool')
     expect(isNodePgConfigurationError(error)).toBe(true)
     expect(isNodePgConfigurationError({ name: error.name, code: error.code, message: error.message, field: 'pool' })).toBe(true)

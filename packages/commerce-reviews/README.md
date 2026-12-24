@@ -12,9 +12,9 @@ npm install @openprim/commerce-reviews @openprim/db drizzle-orm @electric-sql/pg
 import {
   getRatingAggregate, listReviews, moderateReview, pushReviewsSchema, reviewsSchema, submitReview,
 } from '@openprim/commerce-reviews'
-import { createPgliteClient } from '@openprim/db/postgres/pglite'
+import { pglite } from '@openprim/db/pglite'
 
-const db = createPgliteClient({ schema: reviewsSchema })
+const db = pglite(reviewsSchema)
 await pushReviewsSchema(db)
 
 const productId = '11111111-1111-4111-8111-111111111111'

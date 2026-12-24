@@ -115,7 +115,7 @@ describe('@openprim/entitlements', () => {
     })
 
     await entitlements.setTier(
-      { account: 'acct_apply', tenancy: 'tenant_1' },
+      { account: 'acct_apply', tenantId: 'tenant_1' },
       { capability: 'plugin:translate', tier: 'enterprise' },
     )
 

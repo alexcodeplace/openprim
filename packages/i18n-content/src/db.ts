@@ -1,5 +1,5 @@
 import type { Querier } from '@openprim/db'
-import type { PortableQuerier } from '@openprim/db/sqlite/d1'
+import type { PortableQuerier } from '@openprim/db/d1'
 import type { I18nContentSchema } from './schema.js'
 
 /** A PostgreSQL client or transaction, or a D1 client. */

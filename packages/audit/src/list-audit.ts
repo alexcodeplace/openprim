@@ -1,6 +1,6 @@
 import { and, desc, eq, gte, lt, lte, or, sql, type SQLWrapper } from 'drizzle-orm'
 import type { Querier } from '@openprim/db'
-import type { PortableQuerier } from '@openprim/db/sqlite/d1'
+import type { PortableQuerier } from '@openprim/db/d1'
 import { decodeCursor, encodeCursor } from './cursor.js'
 import { auditLog } from './schema.js'
 import type { AuditSchema } from './schema.js'
@@ -46,11 +46,11 @@ function contains(column: SQLWrapper, text: string) {
 function buildFilterConditions(filter: ListAuditFilter) {
   const conditions = []
 
-  if (filter.tenant !== undefined) {
-    conditions.push(eq(auditLog.tenantId, filter.tenant))
+  if (filter.tenantId !== undefined) {
+    conditions.push(eq(auditLog.tenantId, filter.tenantId))
   }
-  if (filter.actor !== undefined) {
-    conditions.push(eq(auditLog.actorId, filter.actor))
+  if (filter.actorId !== undefined) {
+    conditions.push(eq(auditLog.actorId, filter.actorId))
   }
   if (filter.entityType !== undefined) {
     conditions.push(eq(auditLog.entityType, filter.entityType))

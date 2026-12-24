@@ -3,12 +3,12 @@
 import { SESv2Client } from '@aws-sdk/client-sesv2'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { brevoAttachments, postmarkAttachments, resendAttachments, sendgridAttachments, sesAttachments } from './attachments.js'
-import { makeBrevoAdapter } from './brevo.js'
+import { brevo } from './brevo.js'
 import { createMail, type MailAdapter, type MailMessage, type MailMessageWithAttachments } from './index.js'
-import { makePostmarkAdapter } from './postmark.js'
-import { makeResendAdapter } from './resend.js'
-import { makeSendGridAdapter } from './sendgrid.js'
-import { makeSesAdapter } from './ses.js'
+import { postmark } from './postmark.js'
+import { resend } from './resend.js'
+import { sendgrid } from './sendgrid.js'
+import { ses } from './ses.js'
 
 const NOW = Date.parse('2026-12-24T12:00:00Z')
 beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'], now: NOW }) })
@@ -74,11 +74,11 @@ function providerWith(name: Provider, answer: Answer = accepted) {
     } } as never,
   })
   const adapter = {
-    resend: () => makeResendAdapter({ apiKey: 'key', fetchImpl, attachments: resendAttachments }),
-    ses: () => makeSesAdapter({ region: 'eu-west-1', client, attachments: sesAttachments }),
-    postmark: () => makePostmarkAdapter({ serverToken: 'token', attachments: postmarkAttachments }),
-    brevo: () => makeBrevoAdapter({ apiKey: 'key', fetchImpl, attachments: brevoAttachments }),
-    sendgrid: () => makeSendGridAdapter({ apiKey: 'key', fetchImpl, attachments: sendgridAttachments }),
+    resend: () => resend('key', { fetch: fetchImpl, attachments: resendAttachments }),
+    ses: () => ses({ region: 'eu-west-1', client, attachments: sesAttachments }),
+    postmark: () => postmark('token', { attachments: postmarkAttachments }),
+    brevo: () => brevo('key', { fetch: fetchImpl, attachments: brevoAttachments }),
+    sendgrid: () => sendgrid('key', { fetch: fetchImpl, attachments: sendgridAttachments }),
   }[name]() as MailAdapter
   return { mail: createMail(adapter), sent }
 }

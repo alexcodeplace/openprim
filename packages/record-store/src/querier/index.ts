@@ -32,7 +32,7 @@ function snapshotStored<T>(stored: Stored<T>): Stored<T> {
   }
 }
 
-export function makeQuerierRecordStore<T, S extends Schema>(
+export function dbRecords<T, S extends Schema>(
   db: Querier<S>,
   table: typeof recordStoreTable = recordStoreTable,
   opts: QuerierRecordStoreOptions = {},
@@ -54,7 +54,7 @@ export function makeQuerierRecordStore<T, S extends Schema>(
         .returning()
 
       if (!row) {
-        throw new Error('makeQuerierRecordStore.append: insert returned no row')
+        throw new Error('dbRecords.append: insert returned no row')
       }
 
       return snapshotStored({

@@ -29,7 +29,7 @@ export function createDocumentSpec(idempotencyKey: string = crypto.randomUUID())
     lineItems: [
       {
         description: 'Plugin backend core invoice',
-        quantity: 2,
+        qty: 2,
         unitAmountMinor: 2_500n,
         taxTreatment: 'exclusive',
         vatRateBasisPoints: 1800,

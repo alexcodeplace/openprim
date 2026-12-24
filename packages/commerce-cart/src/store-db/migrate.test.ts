@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import type { Querier } from '@openprim/db'
 import { CartMigrateError, isCartMigrateError, pushSchema } from './migrate.js'
-import { createPgliteClient } from '@openprim/db/pglite'
+import { pglite } from '@openprim/db/pglite'
 import { cartSchema } from './schema.js'
 
 describe('commerce-cart store-db migrate', () => {
   it('pushSchema is idempotent (CREATE … IF NOT EXISTS) on a fresh and re-run DB', async () => {
-    const db = createPgliteClient({ schema: cartSchema })
+    const db = pglite(cartSchema)
     await pushSchema(db)
     await expect(pushSchema(db)).resolves.toBeUndefined()
   })

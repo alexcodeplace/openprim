@@ -15,4 +15,4 @@ export type { CheckoutCustomerFacts, CheckoutCustomerReader, CheckoutVendorFacts
   CheckoutTaxPolicy, PurchaseMarket, PurchaseRewardProgram, PurchaseComposition, PreparePurchaseInput,
   PurchaseAttributionFacts, PurchaseState, PurchaseLineView, PurchaseShipmentView, PurchaseView, PurchaseChargeDispatch,
   PurchaseOutcome, PurchaseListInput, PurchasePage, PurchaseWorkPage, PurchaseChange, PurchaseChangedEvent,
-  PurchaseProgramResults, PurchaseProgramResultsView, AdvancePurchaseShipmentInput, PurchaseSellerComponent, PurchaseSellerFacts, PurchaseSettlementFacts } from './purchase/types.js'
+  PurchaseProgramResults, PurchaseProgramResultsView, AdvancePurchaseShipmentInput, PurchaseVendorComponent, PurchaseVendorFacts, PurchaseSettlementFacts } from './purchase/types.js'

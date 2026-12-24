@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { makeGoogleAdapter, type GoogleGenAIClient } from './google.js'
+import { google, type GoogleGenAIClient } from './google.js'
 import {
   AuthError, FatalError, GenerationControlError, GenerationResponseError, isModelListTruncatedError, ModelListTruncatedError,
   QuotaExhaustedError, RateLimitError, TransientError,
@@ -31,7 +31,7 @@ describe('google adapter listModels', () => {
       return Response.json({ models: [model('fixture-text-b', ['generateContent']), model('fixture-text-a', ['generateContent'], 'Again')] })
     })
     vi.stubGlobal('fetch', fetch)
-    const models = await makeGoogleAdapter({ apiKey: 'synthetic-key' }).listModels()
+    const models = await google('synthetic-key').listModels()
     expect(fetch).toHaveBeenCalledTimes(2)
     expect(models).toEqual([
       { id: 'fixture-text-a', label: 'Fixture A', capabilities: { generate: true }, output: 'unknown', systemInstruction: 'unknown' },
@@ -46,7 +46,7 @@ describe('google adapter listModels', () => {
       { name: 'models/fixture-ok', supportedGenerationMethods: 'generateContent' },
       model('fixture-good', ['generateContent'], ' '),
     ] })))
-    expect(await makeGoogleAdapter({ apiKey: 'synthetic-key' }).listModels()).toEqual([
+    expect(await google('synthetic-key').listModels()).toEqual([
       { id: 'fixture-good', label: 'fixture-good', capabilities: { generate: true }, output: 'unknown', systemInstruction: 'unknown' },
     ])
   })
@@ -54,7 +54,7 @@ describe('google adapter listModels', () => {
   it('rejects with ModelListTruncatedError, never a partial list, when page 20 still names a next page', async () => {
     const fetch = vi.fn(async () => Response.json({ models: [model('fixture-text', ['generateContent'])], nextPageToken: 'again' }))
     vi.stubGlobal('fetch', fetch)
-    const failure = await makeGoogleAdapter({ apiKey: 'synthetic-key' }).listModels().catch((error: unknown) => error)
+    const failure = await google('synthetic-key').listModels().catch((error: unknown) => error)
     expect(failure).toBeInstanceOf(ModelListTruncatedError)
     expect(failure).toMatchObject({ name: 'ModelListTruncatedError', code: 'model_list_truncated', retryable: false, provider: 'google', pagesRead: 20 })
     expect(isModelListTruncatedError(failure)).toBe(true)
@@ -68,7 +68,7 @@ describe('google adapter listModels', () => {
       return Response.json({ models: [model('fixture-' + page, ['generateContent'])], ...(page < 20 ? { nextPageToken: 'p' + page } : {}) })
     })
     vi.stubGlobal('fetch', fetch)
-    const models = await makeGoogleAdapter({ apiKey: 'synthetic-key' }).listModels()
+    const models = await google('synthetic-key').listModels()
     expect(fetch).toHaveBeenCalledTimes(20)
     expect(models.map((option) => option.id)).toEqual(Array.from({ length: 20 }, (_, index) => 'fixture-' + (index + 1)))
   })
@@ -76,7 +76,7 @@ describe('google adapter listModels', () => {
   it('an injected client that keeps naming a next page is truncated the same way', async () => {
     const list = vi.fn(async () => ({ models: [], nextPageToken: 'again' }))
     const client: GoogleGenAIClient = { models: { list, generateContent: vi.fn() } }
-    await expect(makeGoogleAdapter({ apiKey: 'k', createClient: () => client }).listModels()).rejects.toBeInstanceOf(ModelListTruncatedError)
+    await expect(google('k', { createClient: () => client }).listModels()).rejects.toBeInstanceOf(ModelListTruncatedError)
     expect(list).toHaveBeenCalledTimes(20)
   })
 
@@ -100,55 +100,55 @@ describe('google adapter listModels', () => {
     [404, {}, FatalError],
   ] as const)('types a %s answer, with no provider text in the message', async (status, body, Type) => {
     vi.stubGlobal('fetch', vi.fn(async () => Response.json({ ...body, error: { message: 'provider says secret-detail', ...('error' in body ? body.error : {}) } }, { status })))
-    const failure = await makeGoogleAdapter({ apiKey: 'synthetic-key' }).listModels().catch((error: unknown) => error)
+    const failure = await google('synthetic-key').listModels().catch((error: unknown) => error)
     expect(failure).toBeInstanceOf(Type)
     expect(String((failure as Error).message)).not.toContain('secret-detail')
   })
 
   it('a network failure is transient and a malformed page is an invalid response', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('offline') }))
-    await expect(makeGoogleAdapter({ apiKey: 'synthetic-key' }).listModels()).rejects.toBeInstanceOf(TransientError)
+    await expect(google('synthetic-key').listModels()).rejects.toBeInstanceOf(TransientError)
     vi.stubGlobal('fetch', vi.fn(async () => Response.json({ models: 'nope' })))
-    await expect(makeGoogleAdapter({ apiKey: 'synthetic-key' }).listModels()).rejects.toBeInstanceOf(GenerationResponseError)
+    await expect(google('synthetic-key').listModels()).rejects.toBeInstanceOf(GenerationResponseError)
     vi.stubGlobal('fetch', vi.fn(async () => Response.json([])))
-    await expect(makeGoogleAdapter({ apiKey: 'synthetic-key' }).listModels()).rejects.toBeInstanceOf(GenerationResponseError)
+    await expect(google('synthetic-key').listModels()).rejects.toBeInstanceOf(GenerationResponseError)
   })
 
   it('a next-page token that is present but not a string is an invalid response, never the end of the list', async () => {
     for (const nextPageToken of [7, 0, null, false, true, {}, ['p2']]) {
       const fetch = vi.fn(async () => Response.json({ models: [model('fixture-text', ['generateContent'])], nextPageToken }))
       vi.stubGlobal('fetch', fetch)
-      await expect(makeGoogleAdapter({ apiKey: 'synthetic-key' }).listModels()).rejects.toBeInstanceOf(GenerationResponseError)
+      await expect(google('synthetic-key').listModels()).rejects.toBeInstanceOf(GenerationResponseError)
       expect(fetch).toHaveBeenCalledTimes(1)
     }
     const list = vi.fn(async () => ({ models: [model('fixture-injected', ['generateContent'])], nextPageToken: 42 }))
     const client: GoogleGenAIClient = { models: { list, generateContent: vi.fn() } }
-    await expect(makeGoogleAdapter({ apiKey: 'k', createClient: () => client }).listModels()).rejects.toBeInstanceOf(GenerationResponseError)
+    await expect(google('k', { createClient: () => client }).listModels()).rejects.toBeInstanceOf(GenerationResponseError)
   })
 
   it('an absent or empty next-page token ends the list', async () => {
     for (const page of [{}, { nextPageToken: '' }]) {
       vi.stubGlobal('fetch', vi.fn(async () => Response.json({ models: [model('fixture-text', ['generateContent'])], ...page })))
-      expect((await makeGoogleAdapter({ apiKey: 'synthetic-key' }).listModels()).map((option) => option.id)).toEqual(['fixture-text'])
+      expect((await google('synthetic-key').listModels()).map((option) => option.id)).toEqual(['fixture-text'])
     }
   })
 
   it('refuses a malformed key before any request', async () => {
     const fetch = vi.fn()
     vi.stubGlobal('fetch', fetch)
-    await expect(makeGoogleAdapter({ apiKey: 'bad key\n' }).listModels()).rejects.toBeInstanceOf(AuthError)
+    await expect(google('bad key\n').listModels()).rejects.toBeInstanceOf(AuthError)
     expect(fetch).not.toHaveBeenCalled()
   })
 
   it('uses an injected client\'s models.list, and an injected client without one is unsupported', async () => {
     const list = vi.fn(async () => ({ models: [model('fixture-injected', ['generateContent'], 'Injected')] }))
     const client: GoogleGenAIClient = { models: { list, generateContent: vi.fn() } }
-    expect(await makeGoogleAdapter({ apiKey: 'k', createClient: () => client }).listModels()).toEqual([
+    expect(await google('k', { createClient: () => client }).listModels()).toEqual([
       { id: 'fixture-injected', label: 'Injected', capabilities: { generate: true }, output: 'unknown', systemInstruction: 'unknown' },
     ])
     expect(list).toHaveBeenCalledWith({ pageSize: 1000 })
     const bare: GoogleGenAIClient = { models: { generateContent: vi.fn() } }
-    const failure = await makeGoogleAdapter({ apiKey: 'k', createClient: () => bare }).listModels().catch((error: unknown) => error)
+    const failure = await google('k', { createClient: () => bare }).listModels().catch((error: unknown) => error)
     expect(failure).toBeInstanceOf(GenerationControlError)
     expect((failure as GenerationControlError).code).toBe('unsupported_capability')
   })

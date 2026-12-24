@@ -17,7 +17,7 @@ A check of your own only has to throw when something is wrong. One that takes lo
 | `import { healthCheck } from '@openprim/db/health'` | `import { dbHealth } from '@openprim/db/health'` |
 | `healthCheck(db, { name: 'primary' })` | `dbHealth(db, 'primary')` |
 | `import { healthCheck } from '@openprim/cache/health'` | `import { cacheHealth } from '@openprim/cache/health'` |
-| `healthCheck(backend, { name, key, ttlSeconds })` | `cacheHealth(backend, name)`. It takes a new key each time and keeps it for 60 seconds at most |
+| `healthCheck(backend, { name, key, ttlSeconds })` | `cacheHealth(cache, name)`, with the finished cache. It takes a new key each time and keeps it for 60 seconds at most |
 | `await healthCheck(db).check()`, which gave the result | `(await aggregateHealth([dbHealth(db)])).checks[0]` |
 | `{ name: 'mail', check: async () => ({ name: 'mail', status: 'ok' }) }` | `{ name: 'mail', check: async () => { await ping() } }`, or return `{ status, detail }` |
 | Your own `Response` around `aggregateHealth` | `handleHealth(checks)` |

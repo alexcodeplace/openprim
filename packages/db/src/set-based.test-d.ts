@@ -4,12 +4,12 @@ import type { PgliteDatabase, PgliteQueryResultHKT } from 'drizzle-orm/pglite'
 import type { Pool } from 'pg'
 import type { Database, PostgresTransaction, Querier, TransactionalDatabase } from './index.js'
 import { neon } from './postgres/neon.js'
-import { createNeonServerlessClient } from './postgres/neon-serverless.js'
-import { createNodePgClient } from './postgres/node-pg.js'
-import { createPgliteClient } from './postgres/pglite.js'
-import { createPostgresJsClient } from './postgres/postgres-js.js'
+import { neonServerless as openprimNeonServerless } from './postgres/neon-serverless.js'
+import { nodePg as openprimNodePg } from './postgres/node-pg.js'
+import { pglite as openprimPglite } from './postgres/pglite.js'
+import { postgresJs as openprimPostgresJs } from './postgres/postgres-js.js'
 import { insertMany, upsertMany, type ArrayElementType, type SetBasedHandle, type SetValue, type UpsertManyOptions } from './set-based.js'
-import { createD1Client } from './sqlite/d1.js'
+import { d1 as openprimD1 } from './sqlite/d1.js'
 
 const table = pgTable('fixture', { id: text('id').primaryKey(), total: integer('total').notNull() })
 type S = { table: typeof table }
@@ -18,12 +18,12 @@ declare const pool: Pool
 
 // (a) every Postgres handle of the package is accepted, in and out of a transaction
 const neonHttp: SetBasedHandle = neon('')
-const neonServerless: SetBasedHandle = createNeonServerlessClient({ connectionString: '' })
-const postgresJs: SetBasedHandle = createPostgresJsClient({ connectionString: '' })
-const pglite: SetBasedHandle = createPgliteClient()
-const nodePg: SetBasedHandle = createNodePgClient({ pool, schema: { table } })
+const neonServerless: SetBasedHandle = openprimNeonServerless('')
+const postgresJs: SetBasedHandle = openprimPostgresJs('')
+const pglite: SetBasedHandle = openprimPglite()
+const nodePg: SetBasedHandle = openprimNodePg(pool, { table })
 void [neonHttp, neonServerless, postgresJs, pglite, nodePg]
-void createNodePgClient({ pool, schema: { table } }).transaction(async (tx) => {
+void openprimNodePg(pool, { table }).transaction(async (tx) => {
   const written: number = await insertMany(tx, table, [{ id: 'a', total: 1 }])
   return written
 })
@@ -35,7 +35,7 @@ const nativeHandle: SetBasedHandle = native
 void [agnosticHandle, nativeHandle]
 
 // (b) D1 is not
-const d1 = createD1Client(undefined as unknown)
+const d1 = openprimD1(undefined as unknown)
 const d1Rejected: Rejects<typeof d1, SetBasedHandle> = true
 void d1Rejected
 

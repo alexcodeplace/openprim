@@ -1,6 +1,6 @@
 import { and, eq, sql, type SQL } from 'drizzle-orm'
 import type { PostgresTransaction, TransactionalDatabase } from '@openprim/db'
-import type { D1BatchItem } from '@openprim/db/sqlite/d1'
+import type { D1BatchItem } from '@openprim/db/d1'
 import { LastOfRoleError, UserNotFoundError } from '../errors.js'
 import { hasD1Storage } from './d1-session-storage.js'
 import type { AuthUsersTable, CustomAuthSchema } from './schema.js'

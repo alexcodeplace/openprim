@@ -13,7 +13,7 @@ import { createOrder } from '@openprim/commerce-orders'
 import { pushSchema as pushOrdersSchema } from '@openprim/commerce-orders'
 import type { Order, ProductKind } from '@openprim/commerce-orders'
 import type { TransactionalDatabase } from '@openprim/db'
-import { createPgliteClient } from '@openprim/db/pglite'
+import { pglite } from '@openprim/db/pglite'
 import { grantDigitalAccess } from './digital/grant.js'
 import { issueDownloadToken } from './digital/token.js'
 import {
@@ -51,7 +51,7 @@ const OTHER_USER_ID = '44444444-4444-4444-8444-444444444444'
 const IN_A_MONTH = new Date(Date.now() + 30 * 24 * 60 * 60_000)
 
 async function freshDb() {
-  const db = createPgliteClient({ schema: fulfillmentDbSchema })
+  const db = pglite(fulfillmentDbSchema)
   await pushOrdersSchema(db)
   await pushSchema(db)
   return db

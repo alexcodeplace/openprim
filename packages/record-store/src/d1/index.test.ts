@@ -3,7 +3,7 @@ import type { D1Database } from '@cloudflare/workers-types'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { runRecordStoreConformance } from '../conformance.js'
 import type { RecordStore } from '../types.js'
-import { makeD1RecordStore, recordStoreD1TableSql } from './index.js'
+import { d1Records, recordStoreD1TableSql } from './index.js'
 
 const TABLE = 'record_store'
 const D1_BINDING = 'DB'
@@ -44,10 +44,10 @@ async function setupStore(opts?: {
 }): Promise<RecordStore<JsonRecord>> {
   const d1 = await getTestD1()
   await resetTable(d1)
-  return makeD1RecordStore<JsonRecord>(d1, TABLE, opts)
+  return d1Records<JsonRecord>(d1, TABLE, opts)
 }
 
-describe('makeD1RecordStore', () => {
+describe('d1Records', () => {
   beforeAll(async () => {
     await getTestD1()
   }, 30_000)

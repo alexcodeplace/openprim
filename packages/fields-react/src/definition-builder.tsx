@@ -215,11 +215,11 @@ export function FieldDefinitionListBuilder({ value, onChange, disabled, label='F
   </section>
 }
 
-export interface FieldGroupDefinitionBuilderProps { readonly value: FieldGroup; readonly onChange: (value: FieldGroup) => void; readonly disabled?: boolean }
-export function FieldGroupDefinitionBuilder({ value, onChange, disabled }: FieldGroupDefinitionBuilderProps) {
+export interface FieldGroupDefinitionBuilderProps { readonly value: FieldGroup; readonly onValueChange: (value: FieldGroup) => void; readonly disabled?: boolean }
+export function FieldGroupDefinitionBuilder({ value, onValueChange, disabled }: FieldGroupDefinitionBuilderProps) {
   let validationError:string|null=null
   try{parseFieldGroupDefinition(value)}catch(cause){validationError=cause instanceof Error?cause.message:String(cause)}
-  const update=(patch:Partial<FieldGroup>)=>onChange({...value,...patch})
+  const update=(patch:Partial<FieldGroup>)=>onValueChange({...value,...patch})
   return <section className="fields-definition-builder" style={{containerType:'inline-size',containerName:'fields-definition-builder'}} aria-label={`Field group ${value.title}`}>
     <style>{`.fields-definition-builder__grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.65rem}.fields-definition-builder__wide{grid-column:1/-1}.fields-definition-builder__field-row{display:grid;gap:.5rem}.fields-definition-builder__actions{display:flex;gap:.4rem;flex-wrap:wrap}@container fields-definition-builder (max-width:36rem){.fields-definition-builder__grid{grid-template-columns:minmax(0,1fr)}.fields-definition-builder__wide{grid-column:1}}`}</style>
     <fieldset disabled={disabled}><legend>Group definition</legend>

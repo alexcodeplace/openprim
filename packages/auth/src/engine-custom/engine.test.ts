@@ -4,7 +4,7 @@ import { sql, and, eq } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/pglite'
 import { PGlite } from '@electric-sql/pglite'
 import { describe, expect, it, vi } from 'vitest'
-import { createPgliteClient } from '@openprim/db/pglite'
+import { pglite } from '@openprim/db/pglite'
 import { fromDrizzle, getTransactionIdentity, withTransactionIdentity, type PostgresTransaction, type TransactionalDatabase } from '@openprim/db'
 import { EmailTakenError, UserNotFoundError } from '../errors.js'
 import type { EndSessionsOptions, SignInLimits } from '../types.js'
@@ -22,7 +22,7 @@ const JWT_SECRET = 'engine-test-secret'
 const pepper = { currentVersion: 'v1', secrets: { v1: 'pepper-binding' } }
 
 async function setupEngine(limits?: SignInLimits) {
-  const db = createPgliteClient({ schema: customAuthSchema })
+  const db = pglite(customAuthSchema)
   await db.execute(CREATE_AUTH_USERS)
   await db.execute(CREATE_USER_SESSIONS)
   await db.execute(CREATE_SERVICE_TOKENS)
@@ -378,7 +378,7 @@ describe('users', () => {
 
 describe('pepper rotation', () => {
   async function setupRotationDb() {
-    const db = createPgliteClient({ schema: customAuthSchema })
+    const db = pglite(customAuthSchema)
     await db.execute(CREATE_AUTH_USERS)
     await db.execute(CREATE_USER_SESSIONS)
     await db.execute(CREATE_SERVICE_TOKENS)
@@ -658,7 +658,7 @@ describe('credential rotation + fail-closed config (spec amendment 2026-07-02)',
   })
 
   it('createCustomEngine fails closed on empty jwtSecrets / empty secret / missing current pepper secret', async () => {
-    const db = createPgliteClient({ schema: customAuthSchema })
+    const db = pglite(customAuthSchema)
     expect(() => createCustomEngine({ db, jwtSecrets: [], pepper })).toThrow(
       InvalidEngineConfigError,
     )

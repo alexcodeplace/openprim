@@ -2,15 +2,15 @@ import type { Address } from '@openprim/commerce-fulfillment'
 import type { ShippingService } from '@openprim/commerce-fulfillment/shipping'
 import type { VendorStatus } from '../types.js'
 
-export interface SellerSettlementRule {
+export interface VendorSettlementRule {
   currency: string
   holdSeconds: number
   withdrawalAnchor: 'paid' | 'confirmed'
   withdrawalDelaySeconds: number
   minimumPayoutMinor: bigint
 }
-export interface SellerTerms { id: string; vendorId: string; operationId: string; rules: SellerSettlementRule[]; createdAt: Date }
-export interface SellerProfile {
+export interface VendorTerms { id: string; vendorId: string; operationId: string; rules: VendorSettlementRule[]; createdAt: Date }
+export interface VendorProfile {
   vendorId: string
   ownerUserId: string
   name: string
@@ -22,19 +22,19 @@ export interface SellerProfile {
   services: ShippingService[]
   createdAt: Date
 }
-export interface SellerApplicationInput { operationId: string; name: string }
-export interface SellerShippingInput { origin: Address; services: readonly Omit<ShippingService, 'vendorId'>[] }
-export interface ConfigureSellerTermsInput {
+export interface VendorApplicationInput { operationId: string; name: string }
+export interface VendorShippingInput { origin: Address; services: readonly Omit<ShippingService, 'vendorId'>[] }
+export interface ConfigureVendorTermsInput {
   vendorId: string
   operationId: string
   merchandiseFeeBasisPoints: number
   shippingFeeBasisPoints: number
-  rules: readonly SellerSettlementRule[]
+  rules: readonly VendorSettlementRule[]
 }
-export interface ReviewSellerInput { vendorId: string; operationId: string; action: 'approve' | 'suspend'; reason: string }
-export interface SellerReview {
+export interface ReviewVendorInput { vendorId: string; operationId: string; action: 'approve' | 'suspend'; reason: string }
+export interface VendorReview {
   id: string; vendorId: string; operationId: string; actorUserId: string
   action: 'approve' | 'suspend'; reason: string; status: VendorStatus; reviewedAt: Date
 }
-export interface SellerListInput { limit: number; cursor?: string | null }
-export interface SellerPage { items: SellerProfile[]; nextCursor: string | null }
+export interface VendorListInput { limit: number; cursor?: string | null }
+export interface VendorPage { items: VendorProfile[]; nextCursor: string | null }
