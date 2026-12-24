@@ -8,7 +8,7 @@ import { customAuthSchema, pushSchema as pushAuth } from '@openprim/auth/engine-
 import { linksSchema, pushSchema as pushLinks } from '@openprim/auth/links'
 import type { PaymentProvider } from '@openprim/billing'
 import { billingSchema, dbIntents, pushSchema as pushBilling } from '@openprim/billing/store-db'
-import { cartReduce, type Cart } from '@openprim/commerce-cart'
+import type { Cart } from '@openprim/commerce-cart'
 import { cartSchema, dbCart, pushSchema as pushCart } from '@openprim/commerce-cart/store-db'
 import { catalogSchema, pushSchema as pushCatalog } from '@openprim/commerce-catalog'
 import {
@@ -25,6 +25,7 @@ import { pglite } from '@openprim/db/pglite'
 import { pushSchema as pushRateLimits, rateLimitSchema } from '@openprim/db/rate-limit'
 import { jobsSchema, pushSchema as pushJobs } from '@openprim/jobs'
 import { ledgerSchema, pushSchema as pushLedger } from '@openprim/ledger'
+import { takeOut } from '../../commerce/wiring/cart.js'
 import { createFakeFulfillmentPorts } from './fulfillment.js'
 
 const schema = {
@@ -83,11 +84,8 @@ export async function createShop(provider: PaymentProvider & OpenPayments) {
     },
     onSettle: async (tx, order) => {
       for (const { id } of await heldFor(tx, order)) await consume(tx, id)
-      // What the buyer put into the cart while they paid stays there.
       const { buyerRef, lines } = order
-      if ('userId' in buyerRef) {
-        await dbCart(tx).update(buyerRef, (cart) => lines.reduce((left, { variantId }) => cartReduce(left, { type: 'removeLine', variantId }), cart))
-      }
+      if ('userId' in buyerRef) await dbCart(tx).update(buyerRef, (cart) => takeOut(cart, lines))
     },
     onFail: async (tx, order) => { for (const { id } of await heldFor(tx, order)) await release(tx, id) },
   }

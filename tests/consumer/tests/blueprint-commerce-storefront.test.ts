@@ -147,6 +147,10 @@ describe('blueprint: commerce-storefront — catalog → cart → stock → chec
       items: [{ id: paid?.pay.orderId, status: 'paid', total: '23600', lines: [{ title: 'Mechanical Keyboard', qty: 2 }] }], nextCursor: null,
     })
     expect(await page.read('cart')).toMatchObject({ answer: { cart: { lines: [] } } })
+    // Another tab still shows the cart as it was.
+    for (const late of [await page.write('pay', { ...order, idempotencyKey: crypto.randomUUID() }), await page.read('quote', choice)]) {
+      expect(late).toMatchObject({ status: 409, answer: { error: { code: 'EMPTY_CART', message: expect.stringContaining('My orders') } } })
+    }
 
     expect((await page.account('DELETE')).status).toBe(204)
     expect((await page.read('myOrders')).status).toBe(401)
@@ -239,6 +243,21 @@ describe('blueprint: commerce-storefront — catalog → cart → stock → chec
     expect([await getAvailability(shop.db, variantId), await sold()]).toEqual([2, 0])
     expect((await quoteCheckout(shop.checkout, input)).promo).toEqual({ ok: true })
     expect((await shop.carts.load({ userId: buyer.userId }))?.lines).toHaveLength(1)
+  })
+
+  it('takes only what was bought out of the cart when the buyer raises the number while they pay', async () => {
+    const { variantId } = await addKeyboard(5)
+    const cart = await addToCart(variantId)
+    vi.spyOn(payment.provider, 'charge').mockRejectedValue(new PaymentFailedError('no answer yet'))
+    await expect(shop.pay({
+      cart, buyerRef: { userId: buyer.userId }, currency: 'ILS', buyerCountry: 'IL', delivery: { service: 'post' }, idempotencyKey: crypto.randomUUID(),
+    })).rejects.toSatisfy(isPaymentFailedError)
+    await applyToCart(shop.carts, { userId: buyer.userId }, { type: 'setQty', variantId, qty: 3 })
+
+    // The money came all the same.
+    const [open] = await shop.db.select().from(order)
+    await settleCheckout(shop.checkout, open!.id, `ref-${buildChargeKey(open!.id)}`)
+    expect((await shop.carts.load({ userId: buyer.userId }))?.lines).toMatchObject([{ variantId, qty: 2 }])
   })
 
   it('takes the money once when the buyer presses "pay" in two tabs at the same moment', async () => {

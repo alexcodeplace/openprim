@@ -196,7 +196,8 @@ A row can have an empty one: that request had to wait for the first order. If th
 A buyer who presses "pay" in two tabs pays once: before a cart gets a second order, the payment of the first one is ended, or the
 first order counts. `cart.id` has to be the ID of the buyer's cart. If your carts have none, set `onePerCart: false`.
 
-A paid order doesn't stop the next one, so take what was bought out of the cart. What the buyer added while they paid stays:
+A paid order doesn't stop the next one, so take what was bought out of the cart. What the buyer added while they paid stays, also more of the
+same product:
 
 ```ts
 import { cartReduce } from '@openprim/commerce-cart'
@@ -204,7 +205,10 @@ import { dbCart } from '@openprim/commerce-cart/store-db'
 
 const onSettle: CheckoutDeps<typeof schema>['onSettle'] = async (tx, { buyerRef, lines }) => {
   if (!('userId' in buyerRef)) return
-  await dbCart(tx).update(buyerRef, (cart) => lines.reduce((left, { variantId }) => cartReduce(left, { type: 'removeLine', variantId }), cart))
+  await dbCart(tx).update(buyerRef, (cart) => lines.reduce((left, { variantId, qty }) => {
+    const rest = (left.lines.find((line) => line.variantId === variantId)?.qty ?? 0) - qty
+    return cartReduce(left, rest > 0 ? { type: 'setQty', variantId, qty: rest } : { type: 'removeLine', variantId })
+  }, cart))
 }
 ```
 
