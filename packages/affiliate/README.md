@@ -79,7 +79,8 @@ const { ready, unknown, cancelled, left } = await adoptOldPayouts(db, { currency
 - `ready`: were requested or approved. Send each one with `sendReviewedPayout`, or cancel it.
 - `unknown`: were under way. Look for the transfer at Stripe by the partner's account, the amount and the date, because your own code made it and it
   may have no transfer group. If there is one, pass it on: `reconcileReviewedPayout(db, payments, { payoutId, providerRef: 'tr_…' })`. It has to be a
-  transfer to the account that the partner has now. If there is none, call `releaseUnsentPayout`.
+  transfer to the account that the partner has now. **Did it go to an earlier account of the partner? Then leave the payout as it is,** because the
+  money is out, and `releaseUnsentPayout` would give it back to the balance. Call that only when there is no transfer at all.
 - `cancelled`: nobody can send them, because the partner has no Stripe account or the balance is too low. The money is in the balance.
 - `left`: nothing was changed, so look at them yourself. They were under way without having come off the balance or without a Stripe account of the
   partner, or another amount came off the balance. When you have saved the account, run it again.
