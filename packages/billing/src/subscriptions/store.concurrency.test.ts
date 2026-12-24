@@ -130,7 +130,7 @@ it('counts parts of a refund that come at the same moment', async () => {
   expect(await booked()).toEqual([...Array.from({ length: 5 }, () => -PRICE / 5n), PRICE])
 })
 
-it('gives an owner the longer time when two payments come at once', async () => {
+it('gives an owner what goes on when two payments come at once', async () => {
   const paypal = paypalWorld()
   const stripe = stripeWorld(daysFromNow(-10))
   const first = shop(paypal)
@@ -142,7 +142,7 @@ it('gives an owner the longer time when two payments come at once', async () => 
   const two = stripe.agree((await second.subscriptions.start({ owner: 'team-1', plan: 'team', ...pages })).url)
   const paidTwo = stripe.paid(stripe.pay(two))
   await Promise.all([...Array.from({ length: 5 }, () => first.subscriptions.handle(paidOne)), ...Array.from({ length: 5 }, () => second.subscriptions.handle(paidTwo))])
-  expect(await appPlan()).toEqual(['pro'])
+  expect(await appPlan()).toEqual(['team'])
   expect(await booked()).toEqual([PRICE, PRICE])
 })
 

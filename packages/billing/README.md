@@ -463,8 +463,9 @@ The example runs on PGlite, a Postgres that lives inside your process. In produc
 Kit, export `billingSubscriptions` and `billingSubscriptionOwners` from your schema file instead of calling `pushSchema`.
 
 Subscribe your webhook at Stripe to `checkout.session.completed`, `customer.subscription.created`, `customer.subscription.updated`,
-`customer.subscription.deleted`, `customer.subscription.paused`, `customer.subscription.resumed`, `invoice.paid`,
-`invoice.payment_failed`, `invoice.payment_action_required`, `refund.created`, `refund.updated` and `refund.failed`.
+`customer.subscription.deleted`, `customer.subscription.paused`, `customer.subscription.resumed`,
+`customer.subscription.pending_update_applied`, `invoice.paid`, `invoice.payment_failed`, `invoice.payment_action_required`,
+`invoice.voided`, `invoice.marked_uncollectible`, `refund.created`, `refund.updated` and `refund.failed`.
 
 ### What your app hears
 
@@ -485,6 +486,9 @@ Subscribe your webhook at Stripe to `checkout.session.completed`, `customer.subs
 - `subscriptions.get(owner)` gives the same for a page.
 - An event only says which subscription to look at. The state comes from the provider each time, so events can come twice, late or in any
   order.
+- Whoever cancels and buys another plan has the new one at once. When that ends first, the rest of the old one comes back.
+- A month that you give away in Stripe's dashboard, with a pause or a voided invoice, counts as paid. One that you mark there as paid counts, too,
+  and isn't in your ledger, because no payment came through Stripe.
 - A bank debit at Stripe takes days. The first one has to arrive before the plan begins. A later one counts as paid while it is on its way.
 - A late payment changes nothing for `graceDays`, which are 3 if you don't say otherwise. Then `active` is false, and it is true again when the money comes.
 
@@ -522,6 +526,7 @@ The two providers differ in this:
 | `resume` | Yes | No, PayPal can't. It throws `UnsupportedOperation`, and the buyer starts again. |
 | `cardPage` | A page of Stripe. Turn on the customer portal in the dashboard first. | In their PayPal account. It throws `UnsupportedOperation`. |
 | Seats | Yes | The plan needs `quantity_supported` at PayPal. |
+| Plans | Any prices in the same currency | They belong to the same product at PayPal. Otherwise it refuses `change`. |
 
 For PayPal, only the provider is another one, and `paypal` is the one that you give to `ingestWebhook`:
 
@@ -547,7 +552,12 @@ Send the money back in the dashboard, with `payments.refund`, or with `paypal.re
 
 - When everything that was paid for the running period went back, the plan ends, also after several parts. The subscription at the
   provider ends too, so that the next payment doesn't bring the plan back.
-- A part, or a refund of an earlier payment, changes nothing.
+- A part, or a refund of an earlier payment, changes nothing. Nothing ends either when a credit, or money outside Stripe, had paid a part of
+  the period.
+- **Do you want to give a month back, and the subscription goes on?** Send back a little less than everything, such as all but one cent, or
+  give a credit at Stripe. To end it after a refund that changed nothing, call `subscriptions.cancel({ owner, now: true })`.
+- A dispute books nothing and changes nothing. Listen to `charge.dispute.created` at Stripe and `CUSTOMER.DISPUTE.CREATED` at PayPal, and let
+  a person decide.
 
 ### The timer
 
@@ -557,7 +567,8 @@ Run this every hour. It ends plans that were not paid, finds what a lost webhook
 await subscriptions.check()
 ```
 
-It asks for each subscription once a day, and more often when a payment is late or expected.
+It asks for each subscription once a day, and more often when a payment is late or expected. One call looks at 100 of them at most. With more
+than 2000 subscriptions, call it more often, or with a higher `limit`.
 
 ### What a person has to look at
 
@@ -583,9 +594,9 @@ It asks for each subscription once a day, and more often when a payment is late 
    }
    ```
 
-   The state comes from the provider. Payments from before that moment are not booked, because they are in your books already. Put
-   every price that somebody still pays into `plans` first. An owner with two running subscriptions throws `ALREADY_SUBSCRIBED`: decide which one
-   stays.
+   The state comes from the provider. Payments from before that moment are not booked, because they are in your books already, and what you
+   had sent back by then ends nothing. Put every price that somebody still pays into `plans` first. An owner with two running subscriptions
+   throws `ALREADY_SUBSCRIBED`: decide which one stays.
 4. Start new ones with `subscriptions.start`, and read with `get`, or from the plans. Then your own table can go.
 
 ## Hold now, take later

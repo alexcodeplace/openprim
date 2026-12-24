@@ -375,6 +375,34 @@ describe.each([['Stripe', stripeWorld], ['PayPal', paypalWorld]] as const)('subs
     expect(booked()).toEqual([PRICE])
   })
 
+  it('goes on with one whose last payment the app had sent back before', async () => {
+    const world = worldFrom(daysFromNow(-10))
+    const ref = world.agree((await world.provider.start({ key: 'account-7', owner: 'team-7', priceRef: world.prices.pro, seats: 1, ...pages })).url)
+    world.sendBack(world.pay(ref), PRICE)
+    const { subscriptions, check, problems, booked } = shop(world)
+    expect(await subscriptions.adopt({ owner: 'team-7', plan: 'pro', providerRef: ref })).toMatchObject({ active: true })
+    await check()
+    expect(world.hasEnded(ref)).toBe(false)
+    expect([problems, booked()]).toEqual([[], []])
+
+    // A payment that comes later is one of ours.
+    const next = world.pay(ref)
+    await subscriptions.handle(world.paid(next))
+    await subscriptions.handle(world.sendBack(next, PRICE))
+    expect(world.hasEnded(ref)).toBe(true)
+  })
+
+  it('ends first at the provider what the buyer still pays for', async () => {
+    const world = worldFrom()
+    const { subscriptions, subscribe } = shop(world)
+    await subscribe('team-1')
+    const { ref } = await subscribe('team-2')
+    await db.execute(sql`UPDATE billing_subscriptions SET checked_at = now() - interval '3 days'`)
+    await db.execute(sql`UPDATE billing_subscriptions SET checked_at = now() - interval '1 hour', end_wanted = 'cut', cut_at = now(), closed_at = now() WHERE owner = 'team-2'`)
+    expect(await subscriptions.check({ limit: 1 })).toBe(1)
+    expect(world.hasEnded(ref)).toBe(true)
+  })
+
   it('checks what it is given', async () => {
     const { subscriptions } = shop(worldFrom())
     await expect(subscriptions.start({ owner: ' ', plan: 'pro', ...pages })).rejects.toThrow('owner')
@@ -436,26 +464,118 @@ it('finds with the timer that the rest of a canceled time was refunded', async (
   expect(last()).toMatchObject({ active: false })
 })
 
-it('reports what an owner has over all subscriptions, and the longest one counts', async () => {
-  // Paid at PayPal for 30 days from now, and canceled. Then a new one at Stripe, whose month ends 10 days earlier.
+it('gives what the owner pays for now, and after it the rest of what was paid before', async () => {
+  // Paid at PayPal for 30 days from now, and canceled. Then another plan at Stripe, whose month ends 10 days earlier.
   const paypal = paypalWorld()
   const stripe = stripeWorld(daysFromNow(-10))
   const first = shop(paypal)
   await first.subscribe('team-1', 'pro')
   await first.subscriptions.cancel({ owner: 'team-1' })
   const second = shop(stripe)
-  const { ref, payment } = await second.subscribe('team-1', 'team')
-  expect(await second.subscriptions.get('team-1')).toMatchObject({ plan: 'pro', active: true, provider: 'paypal' })
-  expect(second.changes).toEqual([])
-
-  const renewal = stripe.pay(ref)
-  await second.subscriptions.handle(stripe.paid(renewal))
+  const { payment } = await second.subscribe('team-1', 'team')
   expect(second.last()).toMatchObject({ plan: 'team', active: true, provider: 'stripe' })
+  expect(await first.subscriptions.get('team-1')).toEqual(second.last())
 
   // The end of one is not the end of what the owner has.
   await second.subscriptions.handle(stripe.sendBack(payment, PRICE))
-  await second.subscriptions.handle(stripe.sendBack(renewal, PRICE))
   expect(second.last()).toMatchObject({ plan: 'pro', active: true, provider: 'paypal' })
+})
+
+it('keeps a month that was paid a moment before the cancellation', async () => {
+  const world = stripeWorld(daysFromNow(-31))
+  const { subscriptions, subscribe } = shop(world)
+  const { ref } = await subscribe()
+  world.fail(ref)
+  await subscriptions.handle(world.news(ref))
+  expect(await subscriptions.get('team-1')).toMatchObject({ status: 'late' })
+  world.pay(ref) // and no message comes
+  const canceled = await subscriptions.cancel({ owner: 'team-1' })
+  expect(canceled).toMatchObject({ status: 'active', active: true })
+  near(canceled!.endsAt, 29)
+  expect(world.hasEnded(ref)).toBe(false)
+})
+
+it('has days of grace before an end that is months away, and a cancellation comes before that end', async () => {
+  const world = stripeWorld(daysFromNow(-31))
+  const { subscriptions, subscribe, last } = shop(world)
+  const { ref } = await subscribe()
+  world.subs.get(ref)!.cancel_at = Math.floor(daysFromNow(90).getTime() / 1000)
+  world.fail(ref)
+  await subscriptions.handle(world.news(ref))
+  expect(last()).toMatchObject({ status: 'late', active: true })
+  near(last()!.activeUntil, 2)
+  near(last()!.endsAt, 90)
+  world.pay(ref)
+  const canceled = await subscriptions.cancel({ owner: 'team-1' })
+  near(canceled!.endsAt, 29)
+  near(canceled!.activeUntil, 29)
+})
+
+it('goes on when the only payment of the period went back, and a credit had paid the rest', async () => {
+  const world = stripeWorld()
+  const { subscriptions, subscribe, problems } = shop(world)
+  const { ref } = await subscribe()
+  const month = world.invoices[0]!
+  month.by_credit = true
+  world.invoices.unshift({ ...month, id: 'in_seats', intent: world.pay(ref), billing_reason: 'subscription_update', by_credit: false })
+  // The seats are in the same month, so the invoice that the payment made for the next one goes.
+  world.invoices.splice(1, 1)
+  Object.assign(world.subs.get(ref)!.items.data[0]!, { current_period_start: month.lines.data[0]!.period.start, current_period_end: month.lines.data[0]!.period.end })
+  await subscriptions.handle(world.sendBack(world.invoices[0]!.intent, PRICE))
+  expect(await subscriptions.get('team-1')).toMatchObject({ status: 'active', active: true })
+  expect(world.hasEnded(ref)).toBe(false)
+  expect(problems).toEqual([])
+})
+
+it('tells somebody about a bank debit that arrives after the cancellation', async () => {
+  const world = stripeWorld()
+  const { subscriptions, problems, booked } = shop(world)
+  const ref = world.agree((await subscriptions.start({ owner: 'team-1', plan: 'pro', ...pages })).url)
+  await subscriptions.handle(world.news(ref))
+  expect(await subscriptions.cancel({ owner: 'team-1' })).toMatchObject({ status: 'ended', active: false })
+  const payment = world.pay(ref)
+  world.invoices[0]!.paid_at = Math.floor(Date.now() / 1000) + 60
+  await subscriptions.handle(world.paid(payment))
+  expect(booked()).toEqual([PRICE])
+  expect(problems.map(({ kind, paymentRef }) => [kind, paymentRef])).toEqual([['payment_after_end', payment]])
+})
+
+it('closes the page at Stripe when the owner goes to PayPal instead', async () => {
+  const stripe = stripeWorld()
+  const first = shop(stripe)
+  const { url } = await first.subscriptions.start({ owner: 'team-1', plan: 'pro', ...pages })
+  await shop(paypalWorld()).subscriptions.start({ owner: 'team-1', plan: 'pro', ...pages })
+  expect(await first.check()).toBe(1)
+  expect(() => stripe.agree(url)).toThrow('this page is closed')
+  // There is nothing more to ask about it.
+  expect(await first.check()).toBe(0)
+})
+
+it('stops asking for a page that PayPal has forgotten', async () => {
+  const world = paypalWorld()
+  const { subscriptions, check } = shop(world)
+  await subscriptions.start({ owner: 'team-1', plan: 'pro', ...pages })
+  world.subs.clear()
+  await expect(check()).rejects.toThrow('PAYPAL_SUBSCRIPTION_REQUEST_FAILED')
+  await db.execute(sql`UPDATE billing_subscriptions SET created_at = now() - interval '5 days'`)
+  await expect(check()).rejects.toThrow('PAYPAL_SUBSCRIPTION_REQUEST_FAILED')
+  expect(await check()).toBe(0)
+})
+
+it('does not go back when PayPal answers with how it was before the last payment', async () => {
+  const world = paypalWorld(daysFromNow(-30))
+  const { subscriptions, subscribe, last } = shop(world)
+  const { ref, payment } = await subscribe()
+  const sub = world.subs.get(ref)!
+  const before = { lastPaidAt: sub.lastPaidAt, nextBillingAt: sub.nextBillingAt }
+  const renewal = world.pay(ref)
+  await subscriptions.handle(world.paid(renewal))
+  await subscriptions.handle(world.sendBack(payment, PRICE))
+  Object.assign(sub, before)
+  await subscriptions.handle(world.news(ref))
+  expect(await subscriptions.get('team-1')).toMatchObject({ active: true, paymentRef: renewal })
+  near(last()!.paidUntil, 30)
+  expect(world.hasEnded(ref)).toBe(false)
 })
 
 it('ends one too many when a page is used that was replaced', async () => {
