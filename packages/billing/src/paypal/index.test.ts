@@ -558,13 +558,13 @@ describe('billing/paypal', () => {
     expect(new Set(asked)).toEqual(new Set(['https://api-m.sandbox.paypal.com']))
   })
 
-  it('refuses sandbox and apiBaseUrl when one says test site and the other one live', () => {
+  it('refuses the live address beside sandbox: true, and nothing else', () => {
     const start = (sandbox: boolean | undefined, apiBaseUrl: string) => () => paypal({ clientId: 'id', clientSecret: 'secret', webhookId: 'WH1', sandbox, apiBaseUrl })
-    for (const [sandbox, address] of [[true, 'https://api-m.paypal.com'], [true, 'https://api.paypal.com/'], [false, 'https://api-m.sandbox.paypal.com']] as const) {
+    for (const [sandbox, address] of [[true, 'https://api-m.paypal.com'], [true, 'https://api.paypal.com/']] as const) {
       expect(start(sandbox, address)).toThrow(`sandbox: ${sandbox} and the apiBaseUrl`)
     }
     for (const [sandbox, address] of [
-      [true, 'https://api-m.sandbox.paypal.com'], [false, 'https://api-m.paypal.com'], [undefined, 'https://api-m.sandbox.paypal.com'], [true, 'http://localhost:8080'],
+      [true, 'https://api-m.sandbox.paypal.com'], [false, 'https://api-m.sandbox.paypal.com'], [false, 'https://api-m.paypal.com'], [undefined, 'https://api-m.sandbox.paypal.com'], [true, 'http://localhost:8080'],
     ] as const) expect(start(sandbox, address)).not.toThrow()
   })
 

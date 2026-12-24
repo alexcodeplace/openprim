@@ -33,6 +33,7 @@ export function CheckoutPage({ cart, publishableKey }: { cart: { id: string; ver
 function Checkout({ cartId, currency, publishableKey }: { cartId: string; currency: string; publishableKey: string }) {
   const { phase, clientSecret, error, submit } = useCheckout()
   if (phase === 'paid') return <p role="status">Thank you! Your order is paid.</p>
+  if (phase === 'unfulfillable') return <p role="alert">We have your money, but we can't deliver. You get it back.</p>
   if (phase === 'settling' || phase === 'settle_timeout') return <p role="status">Your payment is on its way.</p>
   return (
     <>

@@ -256,7 +256,7 @@ describe('blueprint: commerce-storefront — catalog → cart → stock → chec
 
     // The money came all the same.
     const [open] = await shop.db.select().from(order)
-    await settleCheckout(shop.checkout, open!.id, `ref-${buildChargeKey(open!.id)}`)
+    for (let i = 0; i < 2; i++) await settleCheckout(shop.checkout, open!.id, `ref-${buildChargeKey(open!.id)}`)
     expect((await shop.carts.load({ userId: buyer.userId }))?.lines).toMatchObject([{ variantId, qty: 2 }])
   })
 
