@@ -77,7 +77,7 @@ try {
         firstPurchaseOnly: false, maxOrdersPerBuyer: 2, earningWindowSeconds: 86400, accountPurpose: 'affiliate-cash',
         accountKind: 'cash', maturityAnchor: 'paid', holdSeconds: 0, withdrawalAnchor: 'confirmed', withdrawalDelaySeconds: 0 } }))
   await setPaid(db, 'native-browser-purchase'); await setConfirmed(db, 'native-browser-purchase')
-  const conversion = await db.transaction(tx => reconcileProgramConversion(tx, { source: reader, fraudHost },
+  const conversion = await db.transaction(tx => reconcileProgramConversion(tx, { source: reader, fraudHost, fraudConfig: {} },
     { conversionId: frozen.id, checkoutId: frozen.checkoutId, buyerUserId: registration.userId }))
   assert.equal(conversion.creditedMinor, 199n)
   const account = { accountId: conversion.accountId, ownerRef: referrer }
