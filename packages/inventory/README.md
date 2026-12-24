@@ -41,3 +41,5 @@ const { qty } = await getOnHand(db, { tenantId, itemId }) // '7'
 The example runs on PGlite, a Postgres that lives inside your process. In production, use another client from `@openprim/db`.
 
 `transferStock`, `recordCount`, `getValuation` and `getCogs` handle transfers, counts, stock value and cost of goods. `getCogs` counts sales and goods that a count found missing, but no transfers or adjustments. Extra goods that a count finds raise the stock value, and don't lower the cost. With the weighted average they are booked at cost 0 when the count finds them at zero stock, while FIFO takes the last known cost. Pick weighted average or FIFO when you create an item, and read `tenantId` from the session. To hold items during checkout, use [`@openprim/commerce-inventory`](https://www.npmjs.com/package/@openprim/commerce-inventory).
+
+[Inventory database design: stock levels, movements and FIFO cost](https://openprim.net/guides/inventory-database-design-postgres) has the calls for a delivery, a sale, a transfer and a count.

@@ -178,6 +178,8 @@ Our packages take it as `visitorLimit` wherever anybody can ask for something: `
 - **Requests without an address that can be read count together,** as one visitor. So a wrong header refuses too many, and does not switch the limit off.
 - **Give it a higher number than a limit for one email or account.** A whole office can share one address, and an email belongs to one person.
 
+[Rate limiting without Redis, for Next.js and Hono](https://openprim.net/guides/rate-limiting-without-redis-nextjs-hono) has one limit for each visitor and one for each account.
+
 ## A health page
 
 ```ts

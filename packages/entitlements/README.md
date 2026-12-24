@@ -104,6 +104,8 @@ const needsMore = (error: unknown) => isPlanRequiredError(error) || isPlanLimitE
 
 The first two have the status 402, and the third has 429.
 
+[Usage limits per plan with Postgres and Drizzle](https://openprim.net/guides/usage-limits-per-plan-postgres-drizzle) stops a campaign when the emails of the month are used up, and sends it after the upgrade.
+
 ## More for one customer
 
 ```ts

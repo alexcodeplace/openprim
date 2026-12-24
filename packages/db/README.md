@@ -169,6 +169,8 @@ const left = await writeOnce(db, { lock: `stock:${id}` }, async (reader) => {
   again, up to ten times. So a plan only reads.
 - Give both, and the change is safe on both databases.
 
+[Transactions with Drizzle on Neon and Cloudflare D1](https://openprim.net/guides/drizzle-transactions-neon-cloudflare-d1) books the last seat of a workshop on both.
+
 ## Several changes as one
 
 `together` saves everything that is called in it, or nothing, on Postgres and on D1. Give each call the `db` that you get:
@@ -233,6 +235,8 @@ To count visitors who are not signed in, give it to `limitVisitors` of `@openpri
 It has the shape of Cloudflare's rate limiter, so both fit wherever one of our packages asks for a `rateLimit`. This one counts in your
 Postgres or D1, together for all servers, for as long as you say. The time starts with the first attempt, and attempts that are refused do not
 make it longer. The table keeps a hash of each key and cleans itself. When the database does not answer, `limit` throws, so nobody gets past it.
+
+[Rate limiting without Redis, for Next.js and Hono](https://openprim.net/guides/rate-limiting-without-redis-nextjs-hono) has one limit for logins and one for the whole API.
 
 ## Set-based reads and writes
 

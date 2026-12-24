@@ -63,3 +63,5 @@ The example runs on PGlite, a Postgres that lives inside your process. In produc
 
 You'll write the `PolicyStore`, which looks up the customer's plan. If your plans are in `@openprim/entitlements` and the limits
 are per calendar month, pass `plans.monthlyLimits(db)` of `definePlans` from `@openprim/entitlements/plans` instead. A reservation counts toward the limit until you commit or release it. Call `expireStale` from a scheduled job to clear old ones.
+
+[Usage limits per plan with Postgres and Drizzle](https://openprim.net/guides/usage-limits-per-plan-postgres-drizzle) counts the emails of a campaign, and stops at what the plan has.

@@ -45,6 +45,8 @@ The same calls work on Postgres and on Cloudflare D1. The example runs on PGlite
 - Going back to a version with `restoreFieldsRevision` keeps today's value of read-only fields for somebody without that right. In a block or row that was gone, they get their default, or nothing. `kept` in the answer names them, for example `['sale.price']`, so your page can say so. It also names a value of the version that has no place any more, because its field is gone or has another type now.
 - Rich text needs `sanitize`, a function that cleans HTML.
 
+[Custom fields in Postgres that you can filter by, with Drizzle](https://openprim.net/guides/custom-fields-postgres-drizzle-eav) saves fields with a product, and filters a list of products by them.
+
 You check whether someone may see or change a record. `setValues` and `removeValues` only ask for the right `fields.edit`, and `getValues` asks for nothing.
 
 You also get repeaters, groups in groups, content blocks, options pages, revisions, and import and export. For these, write a group as a full definition, with `title`, `active` and `settings` for each field.

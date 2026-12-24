@@ -48,3 +48,5 @@ It throws when it can't save, and that undoes the transaction. D1 has no transac
 With Drizzle Kit, export the tables from your schema file instead of calling `pushSchema`. The example runs on PGlite, a Postgres that lives inside your process. In production, use another client from `@openprim/db`: a Postgres one, or `d1` for Cloudflare D1. For D1 migration files, `auditD1Sql()` gives the statements.
 
 `logAudit` returns `{ logged: false, error }` if the write fails, so you can decide what to do about it. Call it after your transaction, and never inside of it: there, a failed write would undo your change without an error.
+
+[An audit log with Drizzle and Postgres](https://openprim.net/guides/audit-log-drizzle-postgres) saves a change with its entry, and gives each team its own log.

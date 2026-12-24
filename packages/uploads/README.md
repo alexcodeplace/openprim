@@ -51,6 +51,8 @@ size and the type of the copy, and then calls `keep`. When a check or `keep` fai
 
 `storage` is `s3`, or `r2` with `presign`. They are described under "Where files are kept".
 
+[Upload images straight to S3 or R2 with a size limit](https://openprim.net/guides/upload-images-to-s3-r2-size-limit) has the table, the routes and the code for the browser.
+
 ## A picture through your own server
 
 Simpler, for small files, and it works with every store:
