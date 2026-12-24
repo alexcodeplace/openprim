@@ -100,6 +100,28 @@ await db.transaction((tx) => createOrder(tx, {
   `createOrder` doesn't ask the provider, so compare its amount and currency with `total` first. One payment pays for one order: another
   order with the same `chargeRef` is an `OrderChargeConflictError`.
 
+## When the money comes, or doesn't
+
+```ts
+// The provider says that it is paid. Compare the amount and the currency with the order first.
+const isNew = await db.transaction((tx) => markPaid(tx, orderId, paymentId))
+
+// Nobody paid. Give back what you held for the order in the same transaction.
+await db.transaction(async (tx) => {
+  if (await failOrder(tx, orderId, 'abandoned')) await giveBackStock(tx, orderId)
+})
+```
+
+- Both work on an order that waits for its payment, also when nobody has started to pay. Both return true once: when this call changed
+  the order.
+- `failOrder` returns false for an order that is paid or has ended before, and changes nothing.
+- `markPaid` returns false when the same payment had paid the order before. Money that has to go back throws: `OrderNotChargeableError` when
+  the order has ended, and `OrderChargeConflictError` when another payment had paid it.
+- End the payment at your provider before you end the order. Otherwise the buyer can still pay.
+- `claimForCharge` marks that a payment starts. Only one call gets the order, so ask your provider for the payment after it.
+
+`@openprim/commerce-checkout` does all of this for you.
+
 ## What an order keeps
 
 `splits`, how the money of an order is shared out, is for people with `orders.manage`. A vendor gets their own splits, and a

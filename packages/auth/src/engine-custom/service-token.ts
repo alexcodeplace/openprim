@@ -1,4 +1,4 @@
-import { and, eq, gt, isNull, or } from 'drizzle-orm'
+import { and, eq } from 'drizzle-orm'
 import type { Querier } from '@openprim/db'
 import type { PortableQuerier } from '@openprim/db/sqlite/d1'
 import { sha256 } from '@openprim/util/crypto'
@@ -53,7 +53,7 @@ export function serviceKeys<S extends Record<string, unknown>>(
     async verify(key) {
       const now = new Date()
       const [row] = await db
-        .select({ id: tokens.id, userId: tokens.userId, lastUsedAt: tokens.lastUsedAt, roles: users.roles })
+        .select({ id: tokens.id, userId: tokens.userId, expiresAt: tokens.expiresAt, lastUsedAt: tokens.lastUsedAt, roles: users.roles })
         .from(tokens)
         .innerJoin(users, eq(tokens.userId, users.id))
         .where(and(
@@ -61,10 +61,10 @@ export function serviceKeys<S extends Record<string, unknown>>(
           eq(tokens.status, 'active'),
           // A key of somebody who was disabled does not work, even before it is revoked.
           eq(users.status, 'active'),
-          or(isNull(tokens.expiresAt), gt(tokens.expiresAt, now)),
         ))
         .limit(1)
-      if (!row) return null
+      // Written so that a date that can't be read counts as over. D1 keeps dates as text.
+      if (!row || (row.expiresAt && !(row.expiresAt > now))) return null
 
       if (now.getTime() - (row.lastUsedAt ? new Date(row.lastUsedAt).getTime() : 0) >= LAST_USED_THROTTLE_MS) {
         try {

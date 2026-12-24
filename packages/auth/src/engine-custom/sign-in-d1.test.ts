@@ -169,6 +169,15 @@ describe('custom auth sign-in on native D1', () => {
     expect((await engine.listUsers({ role: 'admin', status: 'active' })).items).toHaveLength(1)
   })
 
+  it('takes a key with a date that can not be read for one that is over', async () => {
+    const engine = connect()
+    const { userId } = await engine.createUser(credentials)
+    const { key } = await engine.keys.issue({ userId, label: 'ci', expiresAt: new Date(Date.now() + 60_000) })
+    expect(await engine.keys.verify(key)).toMatchObject({ userId })
+    await db.execute(sql`UPDATE service_tokens SET expires_at = 'tomorrow'`)
+    expect(await engine.keys.verify(key)).toBeNull()
+  })
+
   async function replayFixture() {
     const engine = connect()
     const { userId } = await engine.createUser({ ...credentials, roles: ['editor'] })

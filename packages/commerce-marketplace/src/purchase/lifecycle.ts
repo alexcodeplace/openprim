@@ -60,8 +60,7 @@ async function cancel<S extends PurchaseDbSchema>(tx: PostgresTransaction<S>, de
   await reconcileHolds(tx, deps, { ...source, row })
   const funding = creditFunding(source)
   if (funding) await restoreAccountFunds(tx, { ...funding, operationId: creditCancellationKey(row.id), amountMinor: funding.amountMinor, currency: row.currency })
-  if (source.row.state === 'ready') await claimForCharge(tx, row.orderId!)
-  await failOrder(tx, row.orderId!, code)
+  integrity(await failOrder(tx, row.orderId!, code))
   return view(tx, row)
 }
 /**
