@@ -44,8 +44,9 @@ export type Members<P extends { userId: string } = { userId: string }> = {
   /** Throws unless this person may change that member, and give them `roleKey` if you say one. Nobody may change themselves. */
   assertMayChange(actor: Actor, userId: string, roleKey?: string): Promise<void>
   /**
-   * Makes somebody a member without asking them, for a user ID that your app knows, such as a colleague's. Everybody else gets an invitation. Throws
-   * `AlreadyMemberError` for a member, also for one who is frozen.
+   * Makes somebody a member without asking them. Take the ID from your own data, such as the directory of a company, and never from the request: the
+   * team sees the name and email of whoever is added. Everybody else gets an invitation. Throws `AlreadyMemberError` for a member, also for one who
+   * is frozen.
    */
   add(actor: Actor, input: { userId: string; roleKey: string }): Promise<Membership>
   setRole(actor: Actor, userId: string, roleKey: string): Promise<Membership>

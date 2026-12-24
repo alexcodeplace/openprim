@@ -104,6 +104,7 @@ Every call takes an actor and needs the right `webhooks.manage`. A webhook belon
 | `WebhookInputError`, with `field` | `WEBHOOK_INVALID`, 422 |
 | `WebhookLimitError` | `WEBHOOK_LIMIT`, 409 |
 | `WebhookNotFoundError` | `WEBHOOK_NOT_FOUND`, 404 |
+| `WebhookTenantError`: the actor has no `tenantId`, and `appWebhooks` is not set | `WEBHOOK_TENANT_MISSING`, 403 |
 | `WebhookBusyError`: another delivery is on its way | `WEBHOOK_BUSY`, 409 |
 
 A server that doesn't answer is not an error. `resend` and `test` return `{ ok, status, answer }`, and the log has the same. Without an answer, `status` is null and `answer` is `not-public`, `timeout` or `unreachable`. After a redirect, `answer` is empty.
