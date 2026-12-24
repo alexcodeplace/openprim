@@ -7,7 +7,6 @@ import { pushOrderFinanceSchema, getOrderFinance, requestOrderRefund, claimOrder
 import { pushSchema as fulfillmentSchema } from '@openprim/commerce-fulfillment'
 import { pushManualSchema } from '@openprim/commerce-fulfillment/manual'
 import { pushSchema as promotionsSchema } from '@openprim/commerce-promotions'
-import { pushPromotionLifecycleSchema } from '@openprim/commerce-promotions/lifecycle'
 import { pushAccountsSchema } from '@openprim/ledger/accounts'
 import { pushProgramsSchema } from '@openprim/affiliate/programs'
 import { pushProgramConversionsSchema } from '@openprim/affiliate/conversions'
@@ -45,7 +44,7 @@ export function composition() {
 export async function setup(db) {
   await catalogSchema(db); await inventorySchema(db); await ordersSchema(db); await pushAccountsSchema(db)
   await pushOrderFinanceSchema(db); await fulfillmentSchema(db); await pushManualSchema(db)
-  await promotionsSchema(db); await pushPromotionLifecycleSchema(db); await marketplaceSchema(db)
+  await promotionsSchema(db); await marketplaceSchema(db)
   const statements = [
     sql`CREATE TABLE settlement_fixture_customer (id uuid PRIMARY KEY, status text NOT NULL DEFAULT 'active', member boolean NOT NULL DEFAULT false)`,
     sql`CREATE TABLE settlement_fixture_payment (order_id uuid PRIMARY KEY, provider text NOT NULL, ref text NOT NULL UNIQUE,

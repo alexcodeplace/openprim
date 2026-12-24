@@ -2,80 +2,73 @@
 
 More on the package page: [openprim.net/packages/commerce-promotions](https://openprim.net/packages/commerce-promotions)
 
-Exact discount calculation and quota enforcement, with opt-in recipient-bound management and durable checkout promises.
+Discount codes: a percentage, a fixed amount, or buy one and get one. They can have an end, a limit for everybody, a limit for each buyer, and a list of buyers.
 
-## Pure computation
-
-Import `validatePromo` and `applyPromo` from `@openprim/commerce-promotions`. Discount amounts are bigint minor units, with explicit currency and funding. Classification comes from the consumer's authoritative catalog/cart mapping. Missing scope data does not match. The core does not import a cart, catalog, authentication, payment provider or framework.
-
-## Managed promotions and checkout lifecycle
+## Check, use, give back
 
 ```ts
-import {
-  createPromotion, reservePromotion, commitPromotion, reconcilePromotion,
-  promotionLifecycleSchema, pushPromotionLifecycleSchema,
-  type PromotionCheckoutReader,
-} from '@openprim/commerce-promotions/lifecycle'
+import { checkPromo, redeemPromo, releasePromo } from '@openprim/commerce-promotions'
 
-// Register the module's schema in the host's combined schema and migrations.
-// The host authenticates the caller and derives this namespace; do not accept it from JSON.
-const owner = { vendorId: null }
-const campaign = await db.transaction(tx => createPromotion(tx, owner, {
-  operationId: 'referral-welcome-2026',
-  definition: {
-    code: 'WELCOME', kind: 'percentage', valueBps: 1000,
-    scope: { kind: 'all' }, eligibility: { allowlistOnly: true, firstPurchaseOnly: true },
-    active: true, perUserCap: 1,
-  },
-  recipientUserIds: [authenticatedBuyerId],
-}))
+const cart = {
+  currency: 'USD',
+  lines: [{ lineId: 'mug', unitPrice: 1500n, qty: 2, vendorId: null, productId: 'mug' }],
+}
 
-// reader is a transaction-scoped SQL adapter over YOUR checkout/buyer tables.
-// It must lock the buyer eligibility identity, then the original checkout snapshot.
-const reservation = await db.transaction(tx => reservePromotion(tx, reader, {
-  checkoutId, userId: authenticatedBuyerId, vendorId: null,
-  code: campaign.promotion.code, holdSeconds: 900,
-}))
+// While the buyer looks at the cart. It saves nothing.
+const offer = await checkPromo(db, { code: 'SAVE10', userId, cart })
+if (offer.ok) show(offer.discount.total) // 300n
+else explain(offer.reason) // 'expired', for example
 
-// Before calling the payment provider, persist source commitment AND this transition
-// in the same outer transaction. Do not use a frontend 'paid' or 'committed' flag.
-await db.transaction(async tx => {
-  await hostCommitCheckout(tx, checkoutId)
-  await commitPromotion(tx, reader, reservation)
+// When you save the order, in the same transaction.
+await db.transaction(async (tx) => {
+  const used = await redeemPromo(tx, { code: 'SAVE10', userId, cart, checkoutId: orderId })
+  if (!used.ok) throw new CodeNoLongerWorks(used.reason)
+  // … save the order with used.discount
 })
 
-// Provider I/O happens outside that transaction. Later verified payment/cancellation
-// updates source state and reconciles the same immutable promise in one transaction.
-await db.transaction(async tx => {
-  await hostPersistVerifiedPaymentOutcome(tx, checkoutId, outcome)
-  await reconcilePromotion(tx, reader, reservation)
-})
+// When the order fails or is canceled.
+await db.transaction((tx) => releasePromo(tx, orderId))
 ```
 
-`PromotionCheckoutReader<S>` reads through the supplied active transaction. It returns the original pre-discount cart, the owning buyer, actual source state and eligibility. It never performs provider I/O. All operations that change buyer-first-purchase eligibility must share its buyer lock. When checking first purchase, exclude this checkout and count other committed or paid purchases, including refunded purchases. Existing committed reservations do not lose their original discount on a later replay.
+- **The last use goes to one buyer.** `redeemPromo` counts, and two buyers at the same moment wait for each other. So call it also when `checkPromo` said yes before.
+- **You can call each of them again.** For the same `checkoutId` a code counts once, and it is given back once.
+- **A checkout uses one code.** For another code or a changed cart, call `releasePromo` first. Without it, `redeemPromo` throws a `PROMOTION_CONFLICT`.
+- **Only you know some things.** Pass `isFirstPurchase` for `firstPurchaseOnly`, and `isMember` for `membersOnly`. Without them, the answer is no.
+- **A code of a vendor** needs `vendorId`, and takes something off their products only.
+- **What the lines need:** `productId`, `categoryIds` and `tags` are for promotions that are not for everything. A line without them doesn't match.
 
-One checkout reserves one quota unit, even across several sellers. Vendor-owned promotions can discount only that vendor's lines and cannot select platform funding. Allowed recipients are stored and checked by this module; request-supplied allowlist flags cannot grant eligibility. Reusing a create operation or checkout identity with changed economics is a typed conflict. Same-intent retry returns the original reservation without repricing, renewal or extra quota.
+`discount` is `{ total, perLine: [{ lineId, amount }], funder }`. The lines add up to the total exactly.
 
-State transitions distinguish `reserved`, `committed`, `consumed` and `released`. An expired quote may be released only while its source is still uncommitted, or after definitive cancellation. An unknown or committed payment outcome retains quota. A paid purchase consumes the original claim, not a second one. Refunds do not replenish consumed promotions. `listExpiredPromotionReservations` is a bounded read-only work selector; use the existing jobs system to reconcile each returned identity and report failures.
+The reasons are `not_found`, `inactive`, `not_started`, `expired`, `currency_mismatch`, `min_order_not_met`, `max_order_exceeded`, `out_of_scope`, `authentication_required`, `not_first_purchase`, `not_member`, `not_on_allowlist`, `quota_exhausted`, `per_user_cap_reached` and `no_discount`.
 
-Creation and policy replacement use complete validated definitions. Once any reservation has existed, policy and recipients are frozen; a new benefit requires a new promotion. `setPromotionActive` independently controls future reservations without invalidating old promises. Owner-scoped administrative reads return recipients only in the authorized namespace.
+## Make promotions
 
-Every mutation requires an authentic `@openprim/db` transaction. Nested savepoints roll back partial quota or recipient writes. That transaction also refuses the entire outer commit after any rejected nested operation, even if caught. Propagate the capability error from the transaction callback and handle it outside; catching a mutation failure does not authorize committing other work. Consumers branch on `isPromotionLifecycleError`, not cross-package `instanceof`. Errors omit raw SQL and customer/provider payloads.
+```ts
+import { createPromotion } from '@openprim/commerce-promotions'
 
-## Existing installations
+await db.transaction((tx) => createPromotion(tx, { vendorId: null }, {
+  operationId: 'welcome-2026',
+  definition: {
+    code: 'WELCOME', kind: 'percentage', valueBps: 1000, active: true,
+    scope: { kind: 'all' }, eligibility: { allowlistOnly: true }, perUserCap: 1,
+  },
+  recipientUserIds: [userId],
+}))
+```
 
-Run the core schema upgrade before the optional lifecycle migration, or register both owned schemas with the host migration pipeline. Legacy promotions retain their IDs, codes and counters; their operation metadata is null. The old `recordRedemption` remains for those legacy records. It rejects managed promotions because using it there would bypass recipient and checkout-promise enforcement. No legacy rows are silently adopted as a modern campaign.
+The second argument says whose promotion it is: `{ vendorId: null }` for the shop, or a vendor, who then pays for it. Take it from the user who is signed in, not from the request. The same `operationId` gives you the same promotion again.
 
-The optional capability does not verify a live tax provider, charge a buyer, approve a seller, authenticate a guest or run a scheduler. Those boundaries are supplied by the consuming application and must be tested through the actual checkout integration. The native public-export proof in `tools/promotion-lifecycle-smoke.mjs` exercises real PostgreSQL lock contention and an authoritative fixture source; it is not a production marketplace acceptance test.
+- `listPromotions(db, owner, { limit, cursor })` and `getPromotion(db, { vendorId, promoId })` say how often each was used.
+- `replacePromotion` changes everything but the code, until somebody has used it.
+- `setPromotionActive` switches one on or off.
+- `sealPromotionPolicy` makes sure that nobody changes one any more, for example because you have promised it to somebody.
 
-### Sealing an incentive promise
+These calls throw a `PromotionError`. Ask with `isPromotionError(error)` and look at `error.code`.
 
-The optional lifecycle entrypoint exports `sealPromotionPolicy(tx, { vendorId, promoId })`.
-Call it in the same transaction as `createPromotion` when another module promises a
-recipient an incentive before any checkout exists. The returned `ManagedPromotion`
-includes `sealedAt: Date | null`. A first seal fixes the current economic policy and
-recipient list; repeated calls keep the original timestamp. `replacePromotion` refuses
-sealed campaigns even with no reservations or usage. `setPromotionActive` still controls
-future use without changing that policy or invalidating an already committed reservation.
-There is no unseal operation. Apply the owning schema upgrade before the new runtime;
-legacy campaigns remain unsealed and retain their original quotas and creation identity.
+## Promotions of your own
+
+Do you keep promotions somewhere else? `validatePromo(promo, cart, buyer)` says whether one fits, and `applyPromo(promo, cart)` computes the discount. Both read nothing. For a promotion with `maxUses` or `perUserCap`, `buyer` needs `uses` or `usesByBuyer`, and `validatePromo` throws when it is missing.
+
+## Tables
+
+`pushSchema(db)` makes the tables. If you use Drizzle's migrations, add `promotionsSchema` to your schema.

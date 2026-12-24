@@ -708,9 +708,6 @@
       "subpaths": [
         {
           "name": "."
-        },
-        {
-          "name": "lifecycle"
         }
       ]
     },

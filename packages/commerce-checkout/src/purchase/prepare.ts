@@ -4,7 +4,7 @@ import { createOrder, type NewOrderLine } from '@openprim/commerce-orders'
 import { bindOrderFinance, type OrderAccountFunding } from '@openprim/commerce-orders/finance'
 import { reserve } from '@openprim/commerce-inventory'
 import { getStockReservation } from '@openprim/commerce-inventory/commitments'
-import { reservePromotion, type PromotionReservation } from '@openprim/commerce-promotions/lifecycle'
+import { redeemPromo, type PromoRedemption } from '@openprim/commerce-promotions'
 import { ledgerAccounts, reserveAccountFunds } from '@openprim/ledger/accounts'
 import { purchaseSession, purchaseLine, purchaseDelivery, purchaseProgram, purchaseProgramBudget, type PurchaseDbSchema } from './schema.js'
 import type { PreparePurchaseInput, PurchaseActor, PurchaseAttributionFacts, PurchaseComposition, PurchaseView } from './types.js'
@@ -12,7 +12,7 @@ import { catalog } from './catalog.js'
 import { quote } from './quote.js'
 import { composition, selectMarket } from './config.js'
 import { clock, lockCustomer, promiseHash, snapshot, view, type SessionRow } from './rows.js'
-import { promotionReader } from './sources.js'
+import { promotionQuestion } from './sources.js'
 import { freezePrograms } from './programs.js'
 import { buildChargeKey, creditReservationKey, purchaseOrderKey, stockHolder } from './keys.js'
 import { PurchaseError, integrity, safely } from './errors.js'
@@ -45,10 +45,11 @@ export async function preparePurchase<S extends PurchaseDbSchema>(tx: PostgresTr
     integrity(created !== undefined)
     let row: SessionRow = created
     await scoped.insert(purchaseLine).values(selected.lines.map(line => ({ purchaseId: row.id, ...line })))
-    let promotion: PromotionReservation | null = null
+    let promotion: Extract<PromoRedemption, { ok: true }> | null = null
     if (input.promotion !== null) {
-      promotion = await reservePromotion(scoped, promotionReader(deps), { checkoutId: row.id, userId: row.buyerUserId,
-        vendorId: input.promotion.vendorId, code: input.promotion.code, holdSeconds: market.holdSeconds })
+      const used = await redeemPromo(scoped, { ...(await promotionQuestion(scoped, row, buyer.isMember)), ...input.promotion, checkoutId: row.id })
+      if (!used.ok) throw new PurchaseError('PURCHASE_UNAVAILABLE', 'promotion', used.reason)
+      promotion = used
     }
     const quoted = await quote(scoped, deps, input, market, selected.lines, selected.vendors, programs, promotion?.discount ?? null)
     const orderLines: NewOrderLine[] = selected.lines.map(line => {
@@ -63,7 +64,7 @@ export async function preparePurchase<S extends PurchaseDbSchema>(tx: PostgresTr
     const root = await createOrder(scoped, { idempotencyKey: purchaseOrderKey(row.id), buyerRef: { userId: row.buyerUserId },
       currency: market.currency, priceMode: market.priceMode, subtotal, shipping, shippingTaxMinor, tax: quoted.pricing.taxMinor,
       discount: quoted.pricing.discountNetMinor, total: quoted.pricing.totalMinor, lines: orderLines, splits: quoted.splits }, { onConflict: 'reject' })
-    let expires = Math.min(row.expiresAt.getTime(), promotion?.expiresAt.getTime() ?? Infinity)
+    let expires = row.expiresAt.getTime()
     for (const line of selected.lines.slice().sort((a, b) => a.variantId.localeCompare(b.variantId))) {
       const held = await reserve(scoped, { skuId: line.variantId, qty: line.quantity, holderRef: stockHolder(row.id), now, ttlMs: market.holdSeconds * 1000 })
       const original = await getStockReservation(scoped, { reservationId: held.reservationId, holderRef: stockHolder(row.id) })
@@ -96,7 +97,7 @@ export async function preparePurchase<S extends PurchaseDbSchema>(tx: PostgresTr
       await scoped.insert(purchaseProgram).values(programs.map((program, position) => ({ purchaseId: row.id, position, ...program })))
       await scoped.insert(purchaseProgramBudget).values(quoted.budgets.map(item => ({ purchaseId: row.id, ...item })))
     }
-    const [linked] = await scoped.update(purchaseSession).set({ orderId: root.id, expiresAt: new Date(expires), promotionReservationId: promotion?.reservationId ?? null })
+    const [linked] = await scoped.update(purchaseSession).set({ orderId: root.id, expiresAt: new Date(expires), promotionReservationId: promotion?.redemptionId ?? null })
       .where(and(eq(purchaseSession.id, row.id), eq(purchaseSession.state, 'preparing'))).returning()
     integrity(linked !== undefined && linked.orderId === root.id)
     row = linked

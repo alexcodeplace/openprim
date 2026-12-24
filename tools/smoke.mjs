@@ -2254,58 +2254,26 @@ console.log(
   'SMOKE PASS: commerce-orders createOrder + integrity + claimForCharge + markPaid + recordStep + executeRefund + over-refund guard',
 )
 
-// @openprim/commerce-promotions — pushSchema + getPromoByCode + validatePromo + applyPromo + recordRedemption
+// @openprim/commerce-promotions: save a promotion, check a code, use it, give it back
 import {
-  applyPromo,
-  getPromoByCode,
-  promo,
-  promotionsSchema,
-  pushSchema as pushPromotionsSchema,
-  recordRedemption,
-  validatePromo,
+  checkPromo, createPromotion, getPromotion, promotionsSchema, pushSchema as pushPromotionsSchema, redeemPromo, releasePromo,
 } from '@openprim/commerce-promotions'
 
-const PROMO_SMOKE_ID = 'ffffffff-ffff-4fff-8fff-ffffffffffff'
-const PROMO_SMOKE_USER = 'user-smoke-promotions'
 const promotionsDb = createPgliteClient({ schema: promotionsSchema })
 await pushPromotionsSchema(promotionsDb)
-
-await promotionsDb.insert(promo).values({
-  id: PROMO_SMOKE_ID,
-  code: 'SMOKE10',
-  kind: 'percentage',
-  valueBps: 1000,
-  scope: { kind: 'all' },
-  eligibility: {},
-  funder: 'platform',
-  vendorId: null,
-  active: true,
-})
-
-const smokePromo = await getPromoByCode(promotionsDb, 'SMOKE10')
-assert.ok(smokePromo)
-
-const smokeValidation = validatePromo(smokePromo, {
-  now: new Date(),
-  userId: PROMO_SMOKE_USER,
-  cartSubtotal: 1000n,
-  cartCurrency: 'USD',
-  lines: [{ lineId: 'line-1', unitPrice: 1000n, qty: 1, vendorId: null }],
-})
-assert.equal(smokeValidation.ok, true)
-
-const smokeDiscount = applyPromo(smokePromo, {
-  currency: 'USD',
-  lines: [{ lineId: 'line-1', unitPrice: 1000n, qty: 1, vendorId: null }],
-})
-const smokeDiscountSum = smokeDiscount.perLine.reduce((acc, entry) => acc + entry.amount, 0n)
-assert.equal(smokeDiscountSum, smokeDiscount.total)
-
-await promotionsDb.transaction((tx) => recordRedemption(tx, PROMO_SMOKE_ID, PROMO_SMOKE_USER))
-
-console.log(
-  'SMOKE PASS: commerce-promotions getPromoByCode + validatePromo + applyPromo Σ==total + recordRedemption',
-)
+const { promotion: smokePromo } = await promotionsDb.transaction((tx) => createPromotion(tx, { vendorId: null }, {
+  operationId: 'smoke',
+  definition: { code: 'SMOKE10', kind: 'percentage', valueBps: 1000, scope: { kind: 'all' }, eligibility: {}, active: true, maxUses: 1 },
+}))
+const smokePromoQuestion = { code: 'smoke10', userId: 'user-smoke-promotions', cart: { currency: 'USD', lines: [{ lineId: 'line-1', unitPrice: 1000n, qty: 1, vendorId: null }] } }
+const smokePromoUses = async () => (await getPromotion(promotionsDb, { vendorId: null, promoId: smokePromo.id })).uses
+assert.equal((await checkPromo(promotionsDb, smokePromoQuestion)).discount.total, 100n)
+assert.equal((await promotionsDb.transaction((tx) => redeemPromo(tx, { ...smokePromoQuestion, checkoutId: 'order-1' }))).ok, true)
+assert.deepEqual(await checkPromo(promotionsDb, smokePromoQuestion), { ok: false, reason: 'quota_exhausted' })
+assert.equal(await smokePromoUses(), 1)
+assert.equal(await promotionsDb.transaction((tx) => releasePromo(tx, 'order-1')), true)
+assert.equal(await smokePromoUses(), 0)
+console.log('SMOKE PASS: commerce-promotions checkPromo + redeemPromo + releasePromo')
 
 // @openprim/commerce-fulfillment — pushSchema (orders + fulfillment) + digital grant + voucher issue + createShipment
 import {
@@ -2988,8 +2956,6 @@ await import('../packages/affiliate/tools/payout-accounts-smoke.mjs')
 // Independent physical delivery/pickup proof through published entrypoints and real PostgreSQL locks.
 await import('../packages/commerce-fulfillment/tools/manual-smoke.mjs')
 await import('../packages/affiliate/tools/programs-smoke.mjs')
-
-await import('../packages/commerce-promotions/tools/promotion-lifecycle-smoke.mjs')
 
 await import('../packages/affiliate/tools/conversions-smoke.mjs')
 

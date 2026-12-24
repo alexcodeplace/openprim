@@ -1,7 +1,7 @@
 import { isProgramConversionError } from '../conversions/errors.js'
 import { isTransactionCapabilityError } from '@openprim/db'
 import { isAccountError } from '@openprim/ledger/accounts'
-import { isPromotionLifecycleError } from '@openprim/commerce-promotions/lifecycle'
+import { isPromotionError } from '@openprim/commerce-promotions'
 import { isReferralSettingsNotFoundError } from '../signup-screening.js'
 
 const statuses = {
@@ -33,7 +33,7 @@ export async function safely<T>(work: () => Promise<T>): Promise<T> {
   try { return await work() }
   catch (error) {
     if (isReferralWelcomeError(error) || isTransactionCapabilityError(error) || isAccountError(error)
-      || isPromotionLifecycleError(error) || isReferralSettingsNotFoundError(error) || isProgramConversionError(error)) throw error
+      || isPromotionError(error) || isReferralSettingsNotFoundError(error) || isProgramConversionError(error)) throw error
     throw new ReferralWelcomeError('WELCOME_INTEGRITY')
   }
 }
