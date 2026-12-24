@@ -24,7 +24,7 @@ function SwitchControl({
       ref={switchRef}
       id={field?.id}
       name={field?.name}
-      required={field?.required}
+      aria-required={field?.required || undefined}
       aria-describedby={describedBy ?? field?.describedBy}
       aria-invalid={field?.invalid || undefined}
       className={cn(

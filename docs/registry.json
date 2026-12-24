@@ -1805,7 +1805,9 @@
       "version": "0.1.3",
       "directory": "packages/uploads-react",
       "description": "Upload hooks and a media library for React.",
-      "deps": [],
+      "deps": [
+        "@openprim/util"
+      ],
       "peer": [
         "react",
         "react-dom"

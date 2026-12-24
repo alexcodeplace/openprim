@@ -55,4 +55,14 @@ describe('@openprim/perf-react', () => {
     await new Promise((resolve) => setTimeout(resolve, 0))
     for (const observer of Object.values(observers)) expect(observer).toHaveBeenCalledTimes(1)
   })
+
+  it('stays quiet when the numbers can not be measured', async () => {
+    // An error that nobody catches makes the whole run fail.
+    observers.onCLS.mockImplementationOnce(() => { throw new Error('blocked') })
+    const { WebVitalsBeacon } = await import('./index')
+    render(React.createElement(WebVitalsBeacon, { to: '/api/vitals' }))
+    await waitFor(() => expect(observers.onCLS).toHaveBeenCalledOnce())
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(observers.onFCP).not.toHaveBeenCalled()
+  })
 })

@@ -5,33 +5,49 @@ Upload hooks and a media library for React.
 More on the package page: [openprim.net/packages/uploads-react](https://openprim.net/packages/uploads-react)
 
 ```sh
-npm install @openprim/uploads-react react react-dom
+npm install @openprim/uploads-react @openprim/util react react-dom
 ```
 
 ```tsx
 import { MediaLibrary, useUpload, type MediaClient } from '@openprim/uploads-react'
+import { httpJson } from '@openprim/util/calls/browser'
 
-export function Avatar({ client, onPick }: { client: MediaClient; onPick: (url: string) => void }) {
-  const { upload, uploading, progress, error } = useUpload(client)
+const api = httpJson('/api/media')
+
+/** Your routes. */
+const media: MediaClient = {
+  upload(file, { signal } = {}) {
+    const form = new FormData()
+    form.set('file', file)
+    return api.post('', form, { signal })
+  },
+  list: ({ cursor, limit } = {}) => api.get('', { query: { cursor, limit } }), // { items, nextCursor }
+  remove: (key) => api.delete(`/${encodeURIComponent(key)}`),
+}
+
+export function Pictures({ onPick }: { onPick: (url: string) => void }) {
+  return <MediaLibrary client={media} onSelect={(item) => onPick(item.url)} />
+}
+
+export function Avatar() {
+  const { upload, pending, item, error } = useUpload(media)
   return (
     <>
       <input
         type="file"
         accept="image/*"
         aria-label="Upload a picture"
-        disabled={uploading}
+        disabled={pending}
         onChange={(event) => {
           const file = event.target.files?.[0]
-          // A failure is also in `error`, so the rejection needs no second handler.
-          if (file) upload(file).then((item) => onPick(item.url), () => {})
+          if (file) upload(file)
         }}
       />
-      {uploading && <progress value={progress} />}
+      {item && <img src={item.url} alt="Your new picture" />}
       {error && <p role="alert">{error.message}</p>}
-      <MediaLibrary client={client} onSelect={(item) => onPick(item.url)} allowDelete={false} />
     </>
   )
 }
 ```
 
-You'll write the `MediaClient`, where `upload`, `list` and `remove` call routes on your server. Check the file's size and type there, for example with [`@openprim/uploads`](https://www.npmjs.com/package/@openprim/uploads). `useUpload` sends one file at a time.
+`useMediaLibrary(media)` has the same list for a screen of your own. Check the file's size and type there, for example with [`@openprim/uploads`](https://www.npmjs.com/package/@openprim/uploads). `useUpload` sends one file at a time. For a progress bar, have your `upload` call `onProgress` with a number from 0 to 1, and show `progress`.

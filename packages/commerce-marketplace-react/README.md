@@ -5,11 +5,12 @@ React hooks for a seller dashboard: products, orders and earnings.
 More on the package page: [openprim.net/packages/commerce-marketplace-react](https://openprim.net/packages/commerce-marketplace-react)
 
 ```sh
-npm install @openprim/commerce-marketplace-react @openprim/util react react-dom
+npm install @openprim/commerce-marketplace-react @openprim/ui-primitives @openprim/util react react-dom
 ```
 
 ```tsx
 import { useApplyAsVendor, useVendorOrders, useVendorProfile, type MarketplaceClient } from '@openprim/commerce-marketplace-react'
+import { Button } from '@openprim/ui-primitives'
 import { httpJson } from '@openprim/util/calls/browser'
 
 const api = httpJson('/api/shop')
@@ -25,15 +26,10 @@ const market: MarketplaceClient = {
 
 export function Shop() {
   const { data: shop, loading, reload } = useVendorProfile(market)
-  const { apply, pending, error } = useApplyAsVendor(market)
+  const { apply } = useApplyAsVendor(market)
   if (loading) return <p>Loading</p>
   if (shop) return <Sales />
-  return (
-    <>
-      <button disabled={pending} onClick={() => apply({ name: 'My shop' }).then(reload)}>Open a shop</button>
-      {error && <p role="alert">{error.message}</p>}
-    </>
-  )
+  return <Button onClick={() => apply({ name: 'My shop' }).then(reload)}>Open a shop</Button>
 }
 
 function Sales() {
@@ -48,7 +44,8 @@ function Sales() {
 ```
 
 `useCreateVendorProduct` and `useUpdateVendorProduct` work like `useApplyAsVendor`: the call gives back what your server saved. When it fails, it
-throws, and `error` says why. Send amounts as text, because JSON has no bigint. The hooks turn them back, and the dates, too.
+throws, and `error` says why. A `Button` of `@openprim/ui-primitives` waits for the call, and with a `ToastProvider` it shows the error. With a button of
+your own, use `pending` and `error` of the hook. Send amounts as text, because JSON has no bigint. The hooks turn them back, and the dates, too.
 
 ## Seller settlement workspace
 

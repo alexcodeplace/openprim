@@ -79,13 +79,14 @@ const isEmpty = (value: unknown): boolean => value === undefined || value === nu
 /** `mounted` comes from `useMounted`. The cache of TanStack Query can have data in the first render that the server doesn't. */
 export function readQuery<T>(query: AnyQuery<T>, mounted: boolean): QueryState<T> {
   const own = 'loading' in query
+  const retry = () => (own ? query.reload?.() : query.refetch())
+  if (!own && !mounted) return { status: 'waiting', data: undefined, busy: true, refreshing: false, paused: false, error: null, retry }
   const busy = own ? query.loading : query.isPending || query.isFetching === true
   const failed = own ? Boolean(query.error) : query.isError
   const data = ('items' in query ? query.items : query.data) ?? undefined
   // An empty list says nothing until it has loaded.
   const unknown = 'items' in query ? isEmpty(data) : data === undefined
-  const status = !own && !mounted ? 'waiting'
-    : unknown && (busy || (data === undefined && !own && !failed)) ? 'waiting'
+  const status = unknown && (busy || (!own && query.data === undefined && !failed)) ? 'waiting'
     : unknown && failed ? 'failed'
     : isEmpty(data) ? 'empty'
     : 'ready'
@@ -97,7 +98,7 @@ export function readQuery<T>(query: AnyQuery<T>, mounted: boolean): QueryState<T
     refreshing: busy && status !== 'waiting' && !paused && (own || query.isStale !== false),
     paused,
     error: failed ? (query.error ?? true) : null,
-    retry: () => (own ? query.reload?.() : query.refetch()),
+    retry,
   }
 }
 

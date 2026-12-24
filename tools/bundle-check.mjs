@@ -1818,11 +1818,12 @@ const uiPrimResult = await build({
 })
 rmSync(uiPrimEntry)
 const uiPrimOut = uiPrimResult.outputFiles[0].text
-for (const token of ['react-day-picker', '@tanstack/react-virtual', '@radix-ui/react-dialog', '@radix-ui/react-select']) {
-  if (uiPrimOut.includes(token)) {
-    console.error(`TREE-SHAKE FAIL: one Button from ui-primitives brings ${token}`)
-    process.exit(1)
-  }
+// `nextCursor` stands for the hooks of @openprim/util/react.
+const uiPrimBrought = [...uiPrimOut.matchAll(/["'](@radix-ui\/[\w-]+|react-day-picker|@tanstack\/react-virtual)["']/g)].map(([, name]) => name).filter((name) => name !== '@radix-ui/react-slot')
+if (uiPrimOut.includes('nextCursor')) uiPrimBrought.push('@openprim/util/react')
+if (uiPrimBrought.length > 0) {
+  console.error(`TREE-SHAKE FAIL: one Button from ui-primitives brings ${uiPrimBrought.join(', ')}`)
+  process.exit(1)
 }
 console.log('TREE-SHAKE PASS: one Button from ui-primitives brings no other control')
 

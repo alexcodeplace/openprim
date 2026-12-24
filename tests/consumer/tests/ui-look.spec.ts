@@ -229,7 +229,7 @@ for (const [scheme] of MODES) {
       expect((await new AxeBuilder({ page }).include('form[aria-label="Newsletter"]').analyze()).violations).toEqual([])
       await subject.fill('Autumn')
       await page.keyboard.press('Enter')
-      await expect(page.getByText('Newsletter sent')).toBeVisible()
+      await expect(page.getByText('Newsletter sent', { exact: true })).toBeVisible()
       await expect(subject).toHaveAccessibleDescription('')
     })
   })
@@ -243,7 +243,7 @@ test('a button that asks first', async ({ page }) => {
   expect((await new AxeBuilder({ page }).include('[role="alertdialog"]').analyze()).violations).toEqual([])
   await question.getByRole('button', { name: 'Delete' }).click()
   await expect(question).toHaveCount(0)
-  await expect(page.getByText('Newsletter deleted')).toBeVisible()
+  await expect(page.getByText('Newsletter deleted', { exact: true })).toBeVisible()
   await expect(button(page, 'Delete')).toBeFocused()
 })
 

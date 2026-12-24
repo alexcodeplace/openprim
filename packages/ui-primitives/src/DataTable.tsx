@@ -137,7 +137,8 @@ function sortKey<T>(row: T, column: DataTableColumn<T>): string | number | null 
   if (column.sortValue) return column.sortValue(row)
   const value = accessorValue(row, column)
   if (value === null || value === undefined) return null
-  return typeof value === 'number' ? value : String(value)
+  if (typeof value === 'number' || typeof value === 'bigint') return Number(value)
+  return value instanceof Date ? value.getTime() : String(value)
 }
 
 function searchKey<T>(row: T, column: DataTableColumn<T>): string {
@@ -432,16 +433,16 @@ export function DataTable<T>({
                       className={resizeEnabled ? 'relative' : undefined}
                       sort={sortEnabled ? (isSorted && sort ? sort.direction : 'none') : undefined}
                       onSort={sortEnabled ? () => cycleSort(column.id) : undefined}
-                    >
-                      {column.header}
-                      {resizeEnabled ? (
+                      beside={resizeEnabled ? (
                         <ResizeHandle
                           columnLabel={columnLabel(column)}
                           width={width || (column.minWidth ?? MIN_WIDTH_DEFAULT)}
                           minWidth={column.minWidth ?? MIN_WIDTH_DEFAULT}
                           onResize={(next) => setWidths({ ...widths, [column.id]: next })}
                         />
-                      ) : null}
+                      ) : undefined}
+                    >
+                      {column.header}
                     </Table.Th>
                   )
                 })}

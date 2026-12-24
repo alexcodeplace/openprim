@@ -47,8 +47,7 @@ export function NotificationList({ client, emptyState }: NotificationListProps) 
                 <button
                   type="button"
                   aria-label={`Mark read: ${item.title}`}
-                  // `error` has the reason when it fails.
-                  onClick={() => void markRead([item.id]).catch(() => {})}
+                  onClick={() => markRead([item.id])}
                 >
                   Mark read
                 </button>
@@ -57,7 +56,7 @@ export function NotificationList({ client, emptyState }: NotificationListProps) 
           }))}
         />
         {hasMore ? (
-          <button type="button" onClick={() => void loadMore()}>
+          <button type="button" onClick={() => loadMore()}>
             Load more
           </button>
         ) : null}

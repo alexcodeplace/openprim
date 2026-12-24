@@ -117,7 +117,7 @@ await api.put('/settings', { key, value })
 ## Load something in React
 
 ```tsx
-import { useCall, useList, useLoad } from '@openprim/util/react'
+import { useCall, useList, useLoad, type Page } from '@openprim/util/react'
 
 function Order({ id }: { id: string }) {
   const { data: order, loading, error, reload } = useLoad((signal) => api.get<Order>(`/orders/${id}`, { signal }), [id])
@@ -128,7 +128,7 @@ function Order({ id }: { id: string }) {
 }
 
 function Orders() {
-  const { items, hasMore, loadMore, loadingMore } = useList(({ cursor, signal }) => api.get('/orders', { query: { cursor }, signal }))
+  const { items, hasMore, loadMore, loadingMore } = useList(({ cursor, signal }) => api.get<Page<Order>>('/orders', { query: { cursor }, signal }))
   return (
     <>
       <ul>{items.map((order) => <li key={order.id}>{order.number}</li>)}</ul>
@@ -141,7 +141,7 @@ function Orders() {
 - **`useLoad(load, deps)`** loads again when one of `deps` changes, and drops a late answer for the old ones. `data` stays while it loads again.
 - **`useList(load, deps)`** wants pages of `{ items, nextCursor }`, with `null` at the end. `setItems` changes them in the browser, for example
   after a delete.
-- **`useCall(call)`** runs something, and says that it runs and what went wrong. The error is also thrown, for code that waits. If you don't
+- **`useCall(call)`** runs something, and says that it runs and what went wrong. When it runs twice at once, that is the last one. The error is also thrown, for code that waits. If you don't
   wait, there is nothing to catch.
 - **`{ initialData }`** is what your server has loaded already. Then the browser asks only after `reload()`.
 

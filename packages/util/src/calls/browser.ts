@@ -105,7 +105,9 @@ export function httpJson(base: string, options: AskOptions = {}): HttpJson {
       for (const each of Array.isArray(value) ? value : [value]) if (each !== undefined && each !== null) search.append(name, String(each))
     }
     const url = base.replace(/\/$/, '') + path
-    const { answer } = await askJson(search.size > 0 ? `${url}${url.includes('?') ? '&' : '?'}${search}` : url, {
+    // Not `size`, which Safari has only since version 17.
+    const asked = search.toString()
+    const { answer } = await askJson(asked ? `${url}${url.includes('?') ? '&' : '?'}${asked}` : url, {
       method,
       signal,
       // The browser says itself what a form with files is.

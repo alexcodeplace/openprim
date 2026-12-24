@@ -20,7 +20,6 @@ export function ColorModeToggle({ label = 'Light or dark', texts, className }: C
   return (
     <RRadio.Root
       aria-label={label}
-      orientation="horizontal"
       value={mode}
       onValueChange={(next) => setColorMode(next as ColorMode)}
       className={cn('inline-flex w-fit gap-1 rounded-md bg-surface-raised p-1', className)}

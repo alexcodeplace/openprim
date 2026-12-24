@@ -1,7 +1,8 @@
 ---
 import '../styles/palette-picker.css'
-import { Button, Checkbox, ColorModeToggle } from '@openprim/ui-primitives'
+import { Button, Checkbox } from '@openprim/ui-primitives'
 import { colorModeScript } from '@openprim/ui-tokens'
+import ColorMode from '../islands/ColorMode'
 ---
 <html lang="en">
   <head>
@@ -19,7 +20,7 @@ import { colorModeScript } from '@openprim/ui-tokens'
       <Button tone="accent" className="rounded-full px-8">Round</Button>
       <Button tone="danger">Delete</Button>
       <Checkbox label="News" defaultChecked />
-      <ColorModeToggle client:load />
+      <ColorMode client:load />
     </main>
   </body>
 </html>

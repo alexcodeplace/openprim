@@ -40,6 +40,9 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },
+  "dependencies": {
+    "@openprim/util": "workspace:^"
+  },
   "peerDependencies": {
     "react": ">=18",
     "react-dom": ">=18"

@@ -1,4 +1,5 @@
 import type { NotificationRecord } from '@openprim/notifications/inbox'
+import type { Page } from '@openprim/util/react'
 
 export type { NotificationRecord }
 
@@ -8,11 +9,8 @@ export type { NotificationRecord }
  * (a browser-asserted userId would be an IDOR footgun).
  */
 export interface NotificationClient {
-  list(opts?: { limit?: number; cursor?: string; unreadOnly?: boolean }): Promise<{
-    items: NotificationRecord[]
-    /** Null or left out after the last page. */
-    nextCursor?: string | null
-  }>
+  /** One page. `nextCursor` says where the next one starts, and is `null` at the end. */
+  list(opts?: { limit?: number; cursor?: string; unreadOnly?: boolean }): Promise<Page<NotificationRecord>>
   unreadCount(): Promise<number>
   markRead(ids: string[] | 'all'): Promise<void>
 }
