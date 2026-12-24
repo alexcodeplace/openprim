@@ -21,7 +21,7 @@ import {
 } from './definition-lifecycle.js'
 import type { FieldsDb } from './one-write.js'
 import { changeRecord, type FieldsRecordOptions } from './record-change.js'
-import { contextOf, createFieldTypeRegistry, type AuthorizedFieldsContext, type FieldsCallOptions, type FieldsContext } from './types.js'
+import { contextOf, createFieldTypeRegistry, STORED_VALUE_LIMITS, type AuthorizedFieldsContext, type FieldsCallOptions, type FieldsContext } from './types.js'
 import {
   decodeFieldValueNodes,
   encodeFieldValueNodes,
@@ -171,7 +171,7 @@ function parseJson(value: unknown, field: string): unknown {
   catch { throw new FieldsLifecycleError('integrity', `${field} contains invalid JSON`) }
 }
 function storage(value: unknown, depth = 0): FieldStorageValue {
-  if (depth > 24) throw new FieldsLifecycleError('integrity', 'snapshot exceeds maximum depth')
+  if (depth > STORED_VALUE_LIMITS.maxDepth) throw new FieldsLifecycleError('integrity', 'snapshot exceeds maximum depth')
   if (value === null || typeof value === 'string' || typeof value === 'boolean') return value
   if (typeof value === 'number') {
     if (!Number.isFinite(value)) throw new FieldsLifecycleError('integrity', 'snapshot contains a non-finite number')
@@ -206,7 +206,7 @@ function numericRecord(value: unknown, field: string): Readonly<Record<string, n
 function storedBlock(value: unknown): StoredBlockDocument {
   const input = record(value, 'blockDocument')
   if (input.version !== 1 || !Array.isArray(input.roots)) throw new FieldsLifecycleError('integrity', 'block document is malformed')
-  return Object.freeze({ version: 1, roots: Object.freeze(input.roots.map(storage)) })
+  return Object.freeze({ version: 1, roots: Object.freeze(input.roots.map((node) => storage(node))) })
 }
 function nodeFromRow(row: NodeRow): FieldValueNodeRow {
   return Object.freeze({
