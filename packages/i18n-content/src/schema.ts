@@ -38,6 +38,7 @@ export const translationValue = pgTable(
     manualOverride: boolean('manual_override').notNull().default(false),
     modelId: text('model_id'),
     status: text('status').notNull().default('OK'),
+    /** When the text was saved. With the status `FAILED`: since when it fails, and `updatedAt` is the last try. */
     translatedAt: timestamp('translated_at', { withTimezone: true, precision: 3 }),
     createdAt: timestamp('created_at', { withTimezone: true, precision: 3 }).notNull().$defaultFn(() => new Date()),
     updatedAt: timestamp('updated_at', { withTimezone: true, precision: 3 }).notNull().$defaultFn(() => new Date()),

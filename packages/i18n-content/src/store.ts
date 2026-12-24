@@ -93,6 +93,7 @@ export async function setTranslation(
     })
 }
 
+/** A text that is there already stays, and counts as outdated. */
 export async function markFailed(
   q: I18nContentDb,
   args: MarkFailedArgs,
@@ -129,17 +130,15 @@ export async function markFailed(
       modelId,
       manualOverride: false,
       status: 'FAILED',
-      translatedAt: null,
+      translatedAt: now,
       updatedAt: now,
     })
     .onConflictDoUpdate({
       target: conflictTarget,
       set: {
-        value: sql`''`,
-        sourceHash: sql`excluded.source_hash`,
-        modelId: sql`excluded.model_id`,
         status: sql`'FAILED'`,
-        translatedAt: sql`null`,
+        // Since when it fails. Only the first failure sets it.
+        translatedAt: sql`CASE WHEN ${translationValue.status} = 'FAILED' THEN coalesce(${translationValue.translatedAt}, excluded.translated_at) ELSE excluded.translated_at END`,
         updatedAt: now,
       },
       // MUST NOT downgrade an existing OK row: a transient error must

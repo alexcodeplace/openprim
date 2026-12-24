@@ -7,7 +7,7 @@ import type {
   PaymentProvider,
   SettleChargeDeps,
 } from '@openprim/billing'
-import type { Transaction, TransactionalDatabase } from '@openprim/db'
+import type { PostgresTransaction, TransactionalDatabase } from '@openprim/db'
 
 export type CheckoutInput = {
   /** Load it on your server. Its prices say whether they include tax. */
@@ -23,9 +23,9 @@ export type CheckoutDeps<S extends OrdersSchema = OrdersSchema> = Omit<SettleCha
   db: TransactionalDatabase<S>
   fulfillment: FulfillmentPorts
   /** Runs once per order, in the transaction that marks it paid. */
-  onSettle?: (tx: Transaction<S>, order: Order) => Promise<void>
+  onSettle?: (tx: PostgresTransaction<S>, order: Order) => Promise<void>
   /** Runs once per order, in the transaction that marks it failed. Give back here what you held for it, such as stock or a voucher. */
-  onFail?: (tx: Transaction<S>, order: Order) => Promise<void>
+  onFail?: (tx: PostgresTransaction<S>, order: Order) => Promise<void>
   /**
    * Keeps a buyer from paying for one cart twice, in two tabs or on two devices. Pass your payments, such as `stripe(…)` from
    * `@openprim/billing/stripe`. Before a cart gets a second order, `startCheckout` asks how the payment of the first one is:

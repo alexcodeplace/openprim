@@ -159,6 +159,12 @@ describe('cartReduce', () => {
     expect(next.currency).toBe('')
   })
 
+  it('removeLine leaves no currency when an older cart had the variant in two lines', () => {
+    const one = cartReduce(emptyCart(), { type: 'addLine', variantId: 'variant-a', qty: 1, price: usdPrice(1000n) })
+    const twice = { ...one, lines: [...one.lines, { ...one.lines[0]!, lineId: 'line-2' }] }
+    expect(cartReduce(twice, { type: 'removeLine', variantId: 'variant-a' })).toEqual(emptyCart())
+  })
+
   it('clear empties lines and zeroes subtotal', () => {
     const cart = cartReduce(emptyCart(), {
       type: 'addLine',

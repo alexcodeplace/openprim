@@ -131,11 +131,24 @@ const checkout = stripeCheckout({
 })
 ```
 
+`tx` is the open transaction, so you can pass it to `consume`, `release`, `releasePromo` or `dbCart`.
+
 ### One cart, one payment, with both providers
 
 A buyer who presses "pay" in two tabs pays once: before a cart gets a second order, the payment of the first one is ended, or the
-first order counts. `cart.id` has to be the ID of the buyer's cart. If your carts have none, set `onePerCart: false`. Empty the cart when
-its order is paid, because a paid order doesn't stop the next one.
+first order counts. `cart.id` has to be the ID of the buyer's cart. If your carts have none, set `onePerCart: false`.
+
+A paid order doesn't stop the next one, so take what was bought out of the cart. What the buyer added while they paid stays:
+
+```ts
+import { cartReduce } from '@openprim/commerce-cart'
+import { dbCart } from '@openprim/commerce-cart/store-db'
+
+const onSettle: CheckoutDeps<typeof schema>['onSettle'] = async (tx, { buyerRef, lines }) => {
+  if (!('userId' in buyerRef)) return
+  await dbCart(tx).update(buyerRef, (cart) => lines.reduce((left, { variantId }) => cartReduce(left, { type: 'removeLine', variantId }), cart))
+}
+```
 
 It needs the table `checkout_cart`, which `pushSchema(db)` of this package makes. Run that again if you had the checkout before. **Do you
 take PayPal and Stripe?** Make both checkouts with the same `db`, on every server that calls `start`. Then a buyer can change between
@@ -210,8 +223,8 @@ Before a cart gets a second order, `startCheckout` asks how the first payment is
 - **No answer:** `PaymentUnclearError`, code `PAYMENT_UNCLEAR`. Nothing was started. Send the same request again in a moment.
 
 It needs two things from you. `cart.id` has to be the ID of the buyer's cart, not a new one for each request. And run `pushSchema(db)`
-again, or your Drizzle migrations: they make the table `checkout_cart`. Empty the cart when its order is paid, because a paid order
-doesn't stop the next one.
+again, or your Drizzle migrations: they make the table `checkout_cart`. Take what was bought out of the cart in `onSettle`, as
+[above](#one-cart-one-payment-with-both-providers), because a paid order doesn't stop the next one.
 
 ### Payments that fail days later
 

@@ -16,7 +16,7 @@ beforeAll(async () => { db = createPgliteClient({ schema: marketplaceListingDbSc
 beforeEach(async () => { await db.execute(sql`TRUNCATE vendor, product, inventory_item CASCADE`) })
 afterAll(async () => { await db?.$client.close() })
 async function seller() {
-  const actor = { userId: crypto.randomUUID() }, created = await db.transaction(tx => applyAsVendor(tx, { ownerUserId: actor.userId, name: 'Public Seller' }))
+  const actor = { userId: crypto.randomUUID(), capabilities: [] }, created = await db.transaction(tx => applyAsVendor(tx, { ownerUserId: actor.userId, name: 'Public Seller' }))
   await db.transaction(tx => approveVendor(tx, system, created.id))
   return { actor, id: created.id }
 }

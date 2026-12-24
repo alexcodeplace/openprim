@@ -48,6 +48,25 @@ describe('dbCart', () => {
     expect(await inCart('ada')).toEqual([[MUG, 1]])
   })
 
+  it('saves into the cart it was asked for, whatever ID comes back', async () => {
+    const bob = await applyToCart(carts, { userId: 'bob' }, add(SHIRT))
+    const { id } = await applyToCart(carts, { userId: 'ada' }, add(MUG))
+    const lines = [{ ...bob.lines[0]!, lineId: crypto.randomUUID(), qty: 5 }]
+    for (const other of [bob.id, crypto.randomUUID()]) {
+      expect((await carts.update({ userId: 'ada' }, () => ({ ...bob, id: other, lines }))).id).toBe(id)
+      expect([(await carts.load({ userId: 'ada' }))?.id, await inCart('ada'), await inCart('bob')]).toEqual([id, [[SHIRT, 5]], [[SHIRT, 1]]])
+    }
+  })
+
+  it('takes a broken cookie for a guest without a cart', async () => {
+    const own = await applyToCart(carts, { userId: 'ada' }, add(MUG))
+    for (const cartId of ['', 'cart-1']) {
+      expect(await carts.load({ cartId })).toBeNull()
+      expect(await carts.merge(cartId, 'ada')).toEqual(own)
+      await expect(applyToCart(carts, { cartId }, add(MUG))).rejects.toMatchObject({ code: 'CART_VALIDATION', field: 'cartId' })
+    }
+  })
+
   it('changes the cart together with something else, or not at all', async () => {
     await expect(db.transaction(async (tx) => {
       await applyToCart(dbCart(tx), { userId: 'ada' }, add(MUG))

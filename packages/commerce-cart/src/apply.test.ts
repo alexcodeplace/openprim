@@ -36,6 +36,13 @@ describe('merge', () => {
     expect([await carts.load({ cartId: 'guest' }), await carts.load({ userId: 'ada' })]).toEqual([null, merged])
   })
 
+  it('takes over a guest cart once when the same sign-in arrives twice', async () => {
+    const carts = createMemoryCartStore()
+    await applyToCart(carts, { cartId: 'guest' }, add('mug', 2))
+    await Promise.all([carts.merge('guest', 'ada'), carts.merge('guest', 'ada')])
+    expect(await carts.load({ userId: 'ada' })).toMatchObject({ lines: [{ variantId: 'mug', qty: 2 }] })
+  })
+
   it('leaves both carts as they are when their currencies differ', async () => {
     const carts = createMemoryCartStore()
     await applyToCart(carts, { cartId: 'guest' }, add('mug', 1, 1000n, 'EUR'))

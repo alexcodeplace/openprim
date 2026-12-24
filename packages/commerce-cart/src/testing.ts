@@ -7,22 +7,27 @@ export function createMemoryCartStore(): CartStore {
   const carts = new Map<string, Cart>()
   const keyOf = (owner: CartOwner) => 'userId' in owner ? `user:${owner.userId}` : `guest:${owner.cartId}`
 
-  const store: CartStore = {
+  const read = (owner: CartOwner) => structuredClone(carts.get(keyOf(owner)) ?? null)
+  /** Nothing waits between reading and saving, so two changes at the same time both count. */
+  function save(owner: CartOwner, change: (cart: Cart) => Cart): Cart {
+    const id = read(owner)?.id ?? ('userId' in owner ? crypto.randomUUID() : owner.cartId)
+    const next = { ...change(read(owner) ?? emptyCart(id)), id }
+    carts.set(keyOf(owner), structuredClone(next))
+    return next
+  }
+
+  return {
     async load(owner) {
-      return structuredClone(carts.get(keyOf(owner)) ?? null)
+      return read(owner)
     },
     async update(owner, change) {
-      const cart = await store.load(owner) ?? emptyCart('cartId' in owner ? owner.cartId : crypto.randomUUID())
-      const next = change(cart)
-      carts.set(keyOf(owner), structuredClone(next))
-      return next
+      return save(owner, change)
     },
     async merge(cartId, userId) {
-      const guest = await store.load({ cartId }) ?? emptyCart(cartId)
-      const merged = await store.update({ userId }, (user) => mergeCarts(user, guest))
+      const guest = read({ cartId }) ?? emptyCart(cartId)
+      const merged = save({ userId }, (user) => mergeCarts(user, guest))
       carts.delete(keyOf({ cartId }))
       return merged
     },
   }
-  return store
 }
