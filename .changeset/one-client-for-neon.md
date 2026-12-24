@@ -1,9 +1,13 @@
 ---
 "@openprim/db": minor
 "@openprim/auth": patch
+"@openprim/billing": patch
+"@openprim/forms": patch
 "@openprim/jobs": patch
 "@openprim/notifications": patch
+"@openprim/record-store": patch
 "@openprim/tenancy": patch
+"@openprim/uploads": patch
 ---
 
 One client for Neon that can also do transactions: `neon(url, schema)` from `@openprim/db/neon`. A query goes over HTTP, and a transaction opens a connection for itself and closes it at the end. So you no longer need one client for reading and another one for writing, and it fits every package that asks for transactions.

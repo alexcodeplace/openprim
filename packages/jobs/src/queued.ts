@@ -1,4 +1,4 @@
-import { checkJob, codeOf, isFinal, report, type Job, type JobHandlers, type JobResult, type OnJobError } from './handlers.js'
+import { checkJob, codeOf, isFinal, report, runJob, type Job, type JobHandlers, type JobResult, type OnJobError } from './handlers.js'
 
 /** A job as it travels through a queue. */
 export type JobEnvelope<T = unknown> = {
@@ -36,7 +36,7 @@ export async function runQueued(
       console.info(`skipped the job ${job.type} (${job.id}): it has already run`)
       return { next: 'done', result: undefined }
     }
-    const result = await handler.run(data, job)
+    const result = await runJob(handler, data, job)
     if (result) return { next: 'again', result }
     if (idempotency && key) await idempotency.store.mark(key)
     return { next: 'done', result: undefined }

@@ -70,6 +70,25 @@ describe.each([['Postgres', postgres], ['D1', d1]] as const)('dbRateLimit on %s'
     expect(await db.select().from(rateLimits)).toHaveLength(1)
   })
 
+  it('lets nobody wait for a time that a wrong clock has set', async () => {
+    const limit = dbRateLimit(db, { name: 'sign-in', limit: 1, seconds: 60 })
+    const now = Date.now()
+    later(24 * 60 * 60)
+    expect(await answers(limit, 'ann', 'ann')).toEqual([true, false])
+    vi.useFakeTimers({ toFake: ['Date'], now })
+    expect(await answers(limit, 'ann', 'ann')).toEqual([true, false])
+  })
+
+  it('counts an attempt also when the cleaning fails, and throws when the counting does', async () => {
+    const options = { name: 'sign-in', limit: 1, seconds: 60 }
+    const away = async () => { throw new Error('away') }
+    vi.mocked(Math.random).mockReturnValue(0)
+    const cannotDelete = Object.create(db, { delete: { value: () => ({ where: away }) } }) as Db
+    expect(await answers(dbRateLimit(cannotDelete, options), 'ann', 'ann')).toEqual([true, false])
+    const cannotInsert = Object.create(db, { insert: { value: () => ({ values: () => ({ onConflictDoUpdate: () => ({ returning: away }) }) }) } }) as Db
+    await expect(dbRateLimit(cannotInsert, options).limit({ key: 'bob' })).rejects.toThrow('away')
+  })
+
   it.each([{ name: ' ' }, { limit: 0 }, { limit: 1.5 }, { limit: Number.NaN }, { seconds: 0 }, { seconds: Number.NaN }])('refuses %j', (wrong) => {
     expect(() => dbRateLimit(db, { name: 'sign-in', limit: 1, seconds: 60, ...wrong })).toThrow(TypeError)
   })

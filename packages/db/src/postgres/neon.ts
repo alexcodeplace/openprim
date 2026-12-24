@@ -1,5 +1,5 @@
 import { neon as connect } from '@neondatabase/serverless'
-import type { HTTPTransactionOptions } from '@neondatabase/serverless'
+import type { HTTPTransactionOptions, PoolClient } from '@neondatabase/serverless'
 import type { Logger } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/neon-http'
 import type { NeonHttpDatabase } from 'drizzle-orm/neon-http'
@@ -42,10 +42,18 @@ export function neon<S extends Schema>(url: string, schema?: S, { fetchOptions, 
     const connection = createNeonServerlessClient({ connectionString: url, schema, logger })
     // Without a listener, a connection that breaks between two queries would end a Node process. The next query fails anyway.
     connection.$client.on('error', () => undefined)
-    connection.$client.on('connect', (client) => { client.on('error', () => undefined) })
+    const opened: PoolClient[] = []
+    connection.$client.on('connect', (client: PoolClient) => {
+      client.on('error', () => undefined)
+      opened.push(client)
+    })
     try {
       return await connection.transaction(run, config)
     } finally {
+      // Drizzle keeps a connection on which `begin` failed, and closing would wait for it for ever.
+      for (const client of opened) {
+        try { client.release(true) } catch { /* It was given back already. */ }
+      }
       // What was committed stays so, also when closing fails.
       await connection.close().catch(() => undefined)
     }
