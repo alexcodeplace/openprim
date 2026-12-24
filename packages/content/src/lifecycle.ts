@@ -1979,7 +1979,7 @@ function revisionFromRow(row: Record<string, unknown>): ContentRevision {
 }
 
 /** As in a list, the text of an entry with a password is only for who may read it. */
-const hidesText = (actor: Actor, type: ResolvedContentType, entry: ContentEntry) => entry.passwordProtected && !can(actor, type.capabilities.readProtected)
+export const hidesText = (actor: Actor, type: ResolvedContentType, entry: ContentEntry) => entry.passwordProtected && !can(actor, type.capabilities.readProtected)
 
 function withoutText(revision: ContentRevision): ContentRevision {
   return Object.freeze({ ...revision, body: '', ...(revision.snapshot ? { snapshot: Object.freeze({ ...revision.snapshot, body: '' }) } : {}), textHidden: true })

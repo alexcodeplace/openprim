@@ -2,7 +2,7 @@ import * as drizzle from 'drizzle-orm'
 import type { Querier, TransactionalDatabase } from '@openprim/db'
 import { supportsPostgresTransactions } from '@openprim/db/locking'
 import { planTerms, readArchiveTerm, writeTerms, type ArchiveMode } from './archive-terms.js'
-import { assertCan, type Actor } from '@openprim/util/actor'
+import { assertCan, can, type Actor } from '@openprim/util/actor'
 import {
   UUID_RE,
   type ContentEntry,
@@ -12,6 +12,7 @@ import {
   type Sanitize,
   type TermRef,
 } from './model.js'
+import { resolveContentTypes } from './registry.js'
 import { finishedImport, followDefinition, holdContentDefinitions } from './rows.js'
 import { contentEntries, contentEntryTerms, contentStatusDefinitions, contentTerms, contentTypeDefinitions, type ContentSchema } from './schema.js'
 
@@ -420,7 +421,15 @@ async function runImport(
     }
   }
   const termPlan = planTerms(wanted, wanted.size === 0 ? [] : await db.select(TERM_COLS).from(contentTerms), mode)
-  const writes = plan.writes.filter(({ entry }) => {
+  // The versions of an entry move with it to another type, and the rights of that type count for them from then on.
+  const changesType = ({ entry, stored }: Write) => stored?.passwordProtected === true && stored.type !== entry.type
+  const readable = new Set(plan.writes.some(changesType) ? (await resolveContentTypes(db)).filter((type) => can(actor, type.capabilities.readProtected)).map(({ key }) => key) : [])
+  const writes = plan.writes.filter((write) => {
+    const { entry, stored } = write
+    if (changesType(write) && !readable.has(stored!.type)) {
+      conflicts.push(`${entry.ref}: type — the entry has a password here, and needs \`readProtected\` of ${stored!.type} to get another type`)
+      return false
+    }
     const problem = entry.termIds.find((id) => termPlan.problems.has(id))
     if (problem === undefined) return true
     const { taxonomy, slug } = terms.get(problem)!
