@@ -1,8 +1,8 @@
+import { writeOnce } from '@openprim/db/one-write'
 import { sql, type SQL } from 'drizzle-orm'
 import type { ContentTypeInput } from './define-type.js'
 import { __contentCodeReconciliationInternals as code } from './definition-lifecycle.js'
 import { canonicalContentMigrationHash } from './canonical-hash.js'
-import { writeOnce } from './one-write.js'
 import type { ContentDb } from './query.js'
 import { __contentRegistryInternals, ContentDefinitionError, definitionVersionInsert, type ContentTypeDefinition } from './registry.js'
 import { followDefinition, lockContentDefinitions, readRows, type ContentSqlReader } from './rows.js'
@@ -34,7 +34,7 @@ export async function registerContentTypes(
 export async function saveDefinitions(db: ContentDb, wanted: readonly Wanted[]): Promise<void> {
   const hashed = await Promise.all(wanted.map(async (item) => ({ ...item, hash: await canonicalContentMigrationHash(item.definition) })))
   if ((await plan(db, hashed)).length === 0) return
-  await writeOnce(db, 'definitions', async (reader) => {
+  await writeOnce(db, { lock: '@openprim/content:definitions' }, async (reader) => {
     await lockContentDefinitions(reader, 'type')
     await lockContentDefinitions(reader, 'status')
     const changes = await plan(reader, hashed)

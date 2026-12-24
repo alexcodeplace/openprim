@@ -1,4 +1,5 @@
 import { isD1Client, lock } from '@openprim/db/locking'
+import { batchOnce, changedMeanwhile, writeOnce } from '@openprim/db/one-write'
 import { isD1BatchError, type D1BatchItem, type D1Client } from '@openprim/db/sqlite/d1'
 import { sql, type SQLWrapper } from 'drizzle-orm'
 import type { Actor } from '@openprim/util/actor'
@@ -11,7 +12,7 @@ import {
   type ContentAutosave, type ContentEntryTransitionInput, type ContentHooks, type ContentWriteDependencies,
 } from './lifecycle.js'
 import { UUID_RE, type ContentEntry, type ContentMediaRef, type ContentPasswordAdapter, type ContentRevision, type ContentTemplateRegistry, type ContentUpdatePatch, type ContentWriteInput, type Sanitize } from './model.js'
-import { changedMeanwhile, D1_ATTEMPTS, postgres, writeOnce, type Reader } from './one-write.js'
+import { inTransaction, type Reader } from './one-write.js'
 import { ContentQueryError, readEntries, type ContentDb, type ContentListQuery } from './query.js'
 import { resolveContentTypes } from './registry.js'
 import { finishedImport, holdContentDefinitions, readRows } from './rows.js'
@@ -180,7 +181,7 @@ export async function publishDue(db: ContentDb, { now = new Date(), onChange }: 
       throw error
     }
   }
-  return postgres(db).transaction(async (tx) => {
+  return inTransaction(db, async (tx) => {
     await holdContentDefinitions(tx)
     const { rows, writes } = await read(tx, sql`FOR UPDATE SKIP LOCKED`)
     for (const query of writes) await tx.execute(query)
@@ -250,7 +251,7 @@ export interface EntryPasswordOptions extends Omit<EntryChangeOptions, 'operatio
 /** Visitors need this password for the text of the entry. `null` takes it away. */
 export async function setEntryPassword(db: ContentDb, actor: Actor, id: string, password: string | null, { passwords, version, onChange }: EntryPasswordOptions): Promise<ContentEntry> {
   const hashed = password === null ? null : await passwords.hash(nonEmptyString(password, 'password', 4096))
-  return withOneError(() => writeOnce(db, `entry ${id}`, async (reader) => {
+  return withOneError(() => writeOnce(db, { lock: `@openprim/content:entry ${id}` }, async (reader) => {
     if (!isD1Client(db)) await lockEntry(reader, id)
     const before = await readEntry(reader, id)
     if (!before) throw unavailable()
@@ -325,7 +326,7 @@ export async function restoreRevision(db: ContentDb, actor: Actor, id: string, r
 
 const reading = <T>(db: ContentDb, id: string, read: (reader: Reader) => Promise<T>): Promise<T> => withOneError(async () => {
   if (!UUID_RE.test(id)) throw unavailable()
-  return isD1Client(db) ? read(db) : postgres(db).transaction(read)
+  return isD1Client(db) ? read(db) : inTransaction(db, read)
 })
 
 interface Step {
@@ -397,7 +398,7 @@ interface Write<T> {
 }
 
 /** One transaction on PostgreSQL. D1 has none: there it is one batch that checks what was read, and starts again when that changed. */
-function write<T>(db: ContentDb, actor: Actor, { onChange }: ChangeOptions, { postgres: inTransaction, d1 }: Write<T>): Promise<T> {
+function write<T>(db: ContentDb, actor: Actor, { onChange }: ChangeOptions, { postgres, d1 }: Write<T>): Promise<T> {
   const listen = () => {
     const queries: SQLWrapper[] = []
     const hooks: ContentHooks = onChange
@@ -407,26 +408,22 @@ function write<T>(db: ContentDb, actor: Actor, { onChange }: ChangeOptions, { po
   }
   return withOneError(async () => {
     if (!isD1Client(db)) {
-      return postgres(db).transaction(async (tx) => {
+      return inTransaction(db, async (tx) => {
         await holdContentDefinitions(tx)
         const { hooks, queries } = listen()
-        const result = await inTransaction(tx, hooks)
+        const result = await postgres(tx, hooks)
         for (const query of queries) await tx.execute(query)
         return result
       })
     }
-    for (let attempt = 1; ; attempt++) {
-      const { hooks, queries } = listen()
-      const { items: [first, ...rest], result } = await d1(db, { hooks, prepareEffects: () => queries.map((query) => db.prepare(query)) })
-      if (!first) return result
-      try {
-        await db.batch([first, ...rest])
-        return result
-      } catch (error) {
-        if (isD1BatchError(error) && error.detail.includes('content_entries.slug')) throw new ContentLifecycleError('conflict', 'slug already exists for this content type', 'slug')
-        if (!changedMeanwhile(error)) throw error
-        if (attempt === D1_ATTEMPTS) throw changedSince()
-      }
+    try {
+      return await batchOnce(db, () => {
+        const { hooks, queries } = listen()
+        return d1(db, { hooks, prepareEffects: () => queries.map((query) => db.prepare(query)) })
+      })
+    } catch (error) {
+      if (isD1BatchError(error) && error.detail.includes('content_entries.slug')) throw new ContentLifecycleError('conflict', 'slug already exists for this content type', 'slug')
+      throw error
     }
   })
 }
@@ -441,7 +438,7 @@ export async function createAutosave(db: ContentDb, actor: Actor, id: string, pa
   const input = { snapshot: patch, parentRevisionId: options.parentRevisionId, operationId: options.operationId ?? crypto.randomUUID() }
   return withOneError(async () => {
     if (!UUID_RE.test(id)) throw unavailable()
-    return writeOnce(db, `entry ${id}`, (reader) => planContentAutosave(reader, id, input, actor, writeDependencies(options)))
+    return writeOnce(db, { lock: `@openprim/content:entry ${id}` }, (reader) => planContentAutosave(reader, id, input, actor, writeDependencies(options)))
   })
 }
 
