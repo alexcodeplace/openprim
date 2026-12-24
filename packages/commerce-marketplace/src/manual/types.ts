@@ -1,5 +1,5 @@
 import type { Actor } from '@openprim/commerce-orders'
-import type { Address, Shipment } from '../types.js'
+import type { Address, Shipment } from '@openprim/commerce-fulfillment'
 
 export type ShipmentRequester = Actor | { guestEmail: string }
 export interface CreateManualShipmentInput {

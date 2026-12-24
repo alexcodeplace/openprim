@@ -1,7 +1,7 @@
 import { and, eq } from 'drizzle-orm'
 import { getTransactionIdentity, type PostgresTransaction } from '@openprim/db'
 import { getOrderRefund, recordOrderRefundOutcome, type OrderFinanceRefund, type OrderRefundEvidence } from '@openprim/commerce-orders/finance'
-import { advanceManualShipment, getManualShipment, isManualShipmentError, type ManualShipment, type ShipmentRequester } from '@openprim/commerce-fulfillment/manual'
+import { advanceManualShipment, getManualShipment, isManualShipmentError, type ManualShipment, type ShipmentRequester } from '../manual.js'
 import { purchaseSession, type PurchaseDbSchema } from './schema.js'
 import type { AdvancePurchaseShipmentInput, PurchaseComposition } from './types.js'
 import { lockSession, snapshot } from './rows.js'

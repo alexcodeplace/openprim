@@ -1,7 +1,6 @@
 import { sql } from 'drizzle-orm'
 import { check, jsonb, pgTable, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core'
-import { shipment, fulfillmentDbSchema } from '../schema.js'
-import type { ShipmentStatus } from '../types.js'
+import { fulfillmentDbSchema, shipment, type ShipmentStatus } from '@openprim/commerce-fulfillment'
 import type { CreateManualShipmentInput } from './types.js'
 
 export const manualShipment = pgTable('manual_shipment', {

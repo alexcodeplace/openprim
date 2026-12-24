@@ -6,7 +6,7 @@ import { orderFinanceSchema, type OrderFinanceSchema } from '@openprim/commerce-
 import { order, type PriceMode } from '@openprim/commerce-orders'
 import { welcomeDbSchema, type WelcomeDbSchema } from '@openprim/affiliate/welcome'
 import type { ProgramRewardPolicy } from '@openprim/affiliate/conversions'
-import { manualFulfillmentDbSchema, type ManualFulfillmentDbSchema } from '@openprim/commerce-fulfillment/manual'
+import { manualFulfillmentDbSchema, type ManualFulfillmentDbSchema } from '../manual.js'
 import type { Address } from '@openprim/commerce-fulfillment'
 import { outboxSchema } from '@openprim/jobs/outbox'
 import type { PurchaseMarket, PurchaseState } from './types.js'

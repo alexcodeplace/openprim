@@ -2903,7 +2903,7 @@ await import('./ledger-accounts-smoke.mjs')
 await import('../packages/affiliate/tools/payout-accounts-smoke.mjs')
 
 // Independent physical delivery/pickup proof through published entrypoints and real PostgreSQL locks.
-await import('../packages/commerce-fulfillment/tools/manual-smoke.mjs')
+await import('../packages/commerce-marketplace/tools/manual-smoke.mjs')
 await import('../packages/affiliate/tools/programs-smoke.mjs')
 
 await import('../packages/affiliate/tools/conversions-smoke.mjs')

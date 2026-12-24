@@ -6,7 +6,7 @@ import { pushSchema as inventoryMigration, setInventory } from '@openprim/commer
 import { pushSchema as ordersMigration, order } from '@openprim/commerce-orders'
 import { pushOrderFinanceSchema } from '@openprim/commerce-orders/finance'
 import { pushSchema as fulfillmentMigration } from '@openprim/commerce-fulfillment'
-import { pushManualSchema } from '@openprim/commerce-fulfillment/manual'
+import { pushManualSchema } from '@openprim/commerce-marketplace/manual'
 import { pushSchema as promotionsMigration } from '@openprim/commerce-promotions'
 import { pushAccountsSchema } from '@openprim/ledger/accounts'
 import { pushProgramsSchema, createProgramLink, recordProgramClick } from '@openprim/affiliate/programs'

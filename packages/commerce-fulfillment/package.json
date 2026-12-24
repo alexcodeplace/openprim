@@ -58,11 +58,6 @@
       "types": "./dist/shipping.d.ts",
       "import": "./dist/shipping.js",
       "default": "./dist/shipping.js"
-    },
-    "./manual": {
-      "types": "./dist/manual.d.ts",
-      "import": "./dist/manual.js",
-      "default": "./dist/manual.js"
     }
   },
   "files": [
@@ -75,8 +70,7 @@
   },
   "dependencies": {
     "@openprim/commerce-orders": "workspace:^",
-    "@openprim/db": "workspace:^",
-    "@openprim/util": "workspace:^"
+    "@openprim/db": "workspace:^"
   },
   "peerDependencies": {
     "drizzle-orm": "catalog:"

@@ -14,7 +14,7 @@ import { getProgramConversion, programConversion } from '@openprim/affiliate/con
 import { issueReferralWelcome } from '@openprim/affiliate/welcome'
 import { _resetVelocityMap } from '@openprim/affiliate/security'
 import { resetAdaptersForTest, resetFraudAdapterRegistrationForTest } from '@openprim/affiliate/fraud'
-import { advanceManualShipment, manualShipment, manualShipmentEvent, issuePickupProof } from '@openprim/commerce-fulfillment/manual'
+import { advanceManualShipment, manualShipment, manualShipmentEvent, issuePickupProof } from './manual.js'
 import { shipment } from '@openprim/commerce-fulfillment'
 import { createJobRegistry } from '@openprim/jobs'
 import { outboxTable, dispatchOutboxRow } from '@openprim/jobs/outbox'

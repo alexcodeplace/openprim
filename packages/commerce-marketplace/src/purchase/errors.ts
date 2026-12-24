@@ -6,7 +6,7 @@ import { isPromotionError } from '@openprim/commerce-promotions'
 import { isAccountError } from '@openprim/ledger/accounts'
 import { isProgramConversionError } from '@openprim/affiliate/conversions'
 import { isReferralWelcomeError } from '@openprim/affiliate/welcome'
-import { isManualShipmentError } from '@openprim/commerce-fulfillment/manual'
+import { isManualShipmentError } from '../manual.js'
 import { isShippingQuoteError } from '@openprim/commerce-fulfillment/shipping'
 import { isTaxPricingError } from '@openprim/tax/line-pricing'
 

@@ -181,6 +181,14 @@ sources remain their actual states; reading one cannot authorize a second charge
 `reconcileStockReservation` ends it: a paid order takes the stock, and a cancelled one frees it. Both ask your `StockCommitmentReader`,
 which locks the order and says how it is. As long as nobody knows how the payment ended, the stock stays held.
 
+### Delivery that the buyer confirms, and pickup
+
+`@openprim/commerce-marketplace/manual` has `createManualShipment`, `getManualShipment`, `advanceManualShipment` and
+`issuePickupProof`, and `/purchase` creates the shipments for you. A delivery is sent, reported as delivered and then confirmed by the
+buyer. For a pickup the buyer shows a proof that works once and runs out. A report alone releases no money to the seller, and a
+cancelled shipment refunds nothing. Sellers use the calls of `/fulfillment`, which take the seller from the signed-in user. Run
+`pushManualSchema` after the tables of commerce-orders and commerce-fulfillment.
+
 ### Purchases that nobody pays
 
 A purchase that is `ready` keeps its promotion code and the buyer's credit until somebody cancels it, also after `expiresAt`. So run a

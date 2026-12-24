@@ -1,7 +1,7 @@
 import { and, eq, inArray, or, sql, type SQL } from 'drizzle-orm'
 import type { PostgresTransaction, Querier } from '@openprim/db'
 import { order, orderLine } from '@openprim/commerce-orders'
-import { shipment } from '../schema.js'
+import { shipment } from '@openprim/commerce-fulfillment'
 import { ManualShipmentError, manualResult } from './errors.js'
 import { manualShipment, type ManualFulfillmentDbSchema } from './schema.js'
 import type { ManualShipment, ShipmentRequester } from './types.js'

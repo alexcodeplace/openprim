@@ -79,4 +79,5 @@ export {
   type MarkSentInput,
   type MarkSentResult,
 } from './physical.js'
-export { ManualShipmentError, isManualShipmentError, type ManualShipmentErrorCode } from './manual/errors.js'
+export { ManualShipmentError, isManualShipmentError, type ManualShipmentErrorCode } from './physical/errors.js'
+export { fulfillmentLineStepId } from './line-step.js'

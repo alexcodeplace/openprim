@@ -1,4 +1,4 @@
-import type { Address } from '../types.js'
+import type { Address } from '@openprim/commerce-fulfillment'
 import { ManualShipmentError } from './errors.js'
 import type { CreateManualShipmentInput, ManualShipmentCommand, ShipmentRequester } from './types.js'
 

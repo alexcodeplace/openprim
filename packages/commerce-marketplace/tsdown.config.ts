@@ -13,6 +13,7 @@ export default defineConfig(
       'src/purchase.ts',
       'src/paypal.ts',
       'src/commitments.ts',
+      'src/manual.ts',
     ],
     neverBundle: [
       '@openprim/commerce-catalog',
@@ -28,6 +29,7 @@ export default defineConfig(
       'drizzle-orm',
       '@openprim/commerce-promotions',
       '@openprim/jobs',
+      '@openprim/util',
     ],
   }),
 )

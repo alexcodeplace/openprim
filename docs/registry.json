@@ -505,8 +505,7 @@
       "description": "Digital access, vouchers and shipping. Connect your own carrier.",
       "deps": [
         "@openprim/commerce-orders",
-        "@openprim/db",
-        "@openprim/util"
+        "@openprim/db"
       ],
       "peer": [
         "drizzle-orm"
@@ -517,9 +516,6 @@
         },
         {
           "name": "digital"
-        },
-        {
-          "name": "manual"
         },
         {
           "name": "physical"
@@ -566,7 +562,8 @@
         "@openprim/commerce-fulfillment",
         "@openprim/commerce-inventory",
         "@openprim/commerce-orders",
-        "@openprim/db"
+        "@openprim/db",
+        "@openprim/util"
       ],
       "optional_deps": [
         "@openprim/affiliate",
@@ -599,6 +596,9 @@
         },
         {
           "name": "listings"
+        },
+        {
+          "name": "manual"
         },
         {
           "name": "paypal"

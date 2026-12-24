@@ -72,6 +72,11 @@
       "types": "./dist/commitments.d.ts",
       "import": "./dist/commitments.js",
       "default": "./dist/commitments.js"
+    },
+    "./manual": {
+      "types": "./dist/manual.d.ts",
+      "import": "./dist/manual.js",
+      "default": "./dist/manual.js"
     }
   },
   "files": [
@@ -87,7 +92,8 @@
     "@openprim/commerce-orders": "workspace:^",
     "@openprim/db": "workspace:^",
     "@openprim/commerce-inventory": "workspace:^",
-    "@openprim/commerce-fulfillment": "workspace:^"
+    "@openprim/commerce-fulfillment": "workspace:^",
+    "@openprim/util": "workspace:^"
   },
   "peerDependencies": {
     "@cloudflare/workers-types": ">=4 <6",

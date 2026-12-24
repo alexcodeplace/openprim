@@ -1031,9 +1031,6 @@ importers:
       '@openprim/db':
         specifier: workspace:^
         version: link:../db
-      '@openprim/util':
-        specifier: workspace:^
-        version: link:../util
     devDependencies:
       '@electric-sql/pglite':
         specifier: 'catalog:'
@@ -1135,6 +1132,9 @@ importers:
       '@openprim/db':
         specifier: workspace:^
         version: link:../db
+      '@openprim/util':
+        specifier: workspace:^
+        version: link:../util
     devDependencies:
       '@electric-sql/pglite':
         specifier: 'catalog:'

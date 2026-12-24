@@ -6,7 +6,7 @@ import { pushSchema as pushInventory, setInventory } from '@openprim/commerce-in
 import { pushSchema as pushOrders, order } from '@openprim/commerce-orders'
 import { pushOrderFinanceSchema } from '@openprim/commerce-orders/finance'
 import { pushSchema as pushFulfillment, type Address } from '@openprim/commerce-fulfillment'
-import { pushManualSchema } from '@openprim/commerce-fulfillment/manual'
+import { pushManualSchema } from './manual.js'
 import { pushSchema as pushPromotions } from '@openprim/commerce-promotions'
 import { pushAccountsSchema } from '@openprim/ledger/accounts'
 import { pushProgramsSchema } from '@openprim/affiliate/programs'

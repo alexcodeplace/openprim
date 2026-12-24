@@ -6,7 +6,7 @@ import { createOrder, claimForCharge, markPaid, recordStep, pushSchema as pushOr
 import { pushSchema as pushFulfillment } from '@openprim/commerce-fulfillment'
 import { createShipment } from '@openprim/commerce-fulfillment/physical'
 import { createManualShipment, advanceManualShipment, getManualShipment, issuePickupProof,
-  manualFulfillmentDbSchema, pushManualSchema } from '@openprim/commerce-fulfillment/manual'
+  manualFulfillmentDbSchema, pushManualSchema } from '@openprim/commerce-marketplace/manual'
 import { quoteShipping, isShippingQuoteError } from '@openprim/commerce-fulfillment/shipping'
 import { startNativeProofDatabase } from '../../../tools/native-financial-proof-db.mjs'
 

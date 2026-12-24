@@ -10,11 +10,9 @@ export default defineConfig(
       'src/physical.ts',
       'src/testing.ts',
       'src/shipping.ts',
-      'src/manual.ts',
     ],
     neverBundle: [
       '@openprim/db',
-      '@openprim/util',
       '@openprim/commerce-orders',
       'drizzle-orm',
     ],

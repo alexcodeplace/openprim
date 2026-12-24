@@ -1,4 +1,3 @@
-import { isTransactionCapabilityError } from '@openprim/db'
 const statuses = {
   SHIPMENT_INVALID_INPUT: 422,
   SHIPMENT_NOT_FOUND: 404,
@@ -25,13 +24,4 @@ export function isManualShipmentError(error: unknown): error is ManualShipmentEr
   return candidate.name === 'ManualShipmentError' && typeof candidate.code === 'string'
     && Object.hasOwn(statuses, candidate.code) && candidate.httpStatus === statuses[candidate.code]
     && typeof candidate.message === 'string'
-}
-
-/** Keep unexpected persistence failures typed and free of query parameters and recipient/proof data. */
-export async function manualResult<T>(perform: () => Promise<T>): Promise<T> {
-  try { return await perform() }
-  catch (error) {
-    if (isManualShipmentError(error) || isTransactionCapabilityError(error)) throw error
-    throw new ManualShipmentError('SHIPMENT_INTEGRITY')
-  }
 }
