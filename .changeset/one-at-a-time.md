@@ -8,6 +8,7 @@
 | --- | --- |
 | `await withAdvisoryLock(tx, 7040123n, async () => { … }, 'postgres')` | ``await lock(tx, `invoice-number:${shopId}`)``, and then your own code |
 | ``await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${name}, 0))`)`` | `await lock(tx, name)`, the same lock |
+| `withAdvisoryLock` outside of a transaction, where it ended at once | `lock` throws `TransactionCapabilityError`. Call it inside `db.transaction` and pass `tx` |
 
 `withAdvisoryLock` is removed. On SQLite it did nothing, so there you only leave it out.
 
