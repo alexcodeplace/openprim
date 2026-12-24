@@ -1,6 +1,7 @@
 import type { AccountTarget } from '@openprim/ledger/accounts'
-import type { TaxRateEvidence } from '@openprim/tax/line-pricing'
 
+/** The tax rate of a line, and where it comes from. `TaxRateEvidence` of `@openprim/tax` is the same type. */
+export interface OrderTaxRate { basisPoints: number; jurisdiction: string; ruleRef: string }
 export interface OrderFinanceItemInput {
   id: string
   orderLineId: string | null
@@ -11,7 +12,7 @@ export interface OrderFinanceItemInput {
   platformTaxMinor: bigint
   vendorShareMinor: bigint
   rewardBudgetMinor: bigint
-  rate: TaxRateEvidence
+  rate: OrderTaxRate
 }
 export interface OrderAccountFunding extends AccountTarget { reservationId: string; amountMinor: bigint }
 export interface BindOrderFinanceInput {

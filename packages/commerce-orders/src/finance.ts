@@ -10,6 +10,6 @@ export { OrderFinanceError, isOrderFinanceError } from './finance/errors.js'
 export type { OrderFinanceErrorCode } from './finance/errors.js'
 export { orderFinance, orderFinanceItem, orderFinanceRefund, orderFinanceRefundItem, orderFinanceSchema } from './finance/schema.js'
 export type { OrderFinanceSchema } from './finance/schema.js'
-export type { OrderFinanceItemInput, OrderAccountFunding, BindOrderFinanceInput, OrderFinanceItem, OrderFinance,
+export type { OrderTaxRate, OrderFinanceItemInput, OrderAccountFunding, BindOrderFinanceInput, OrderFinanceItem, OrderFinance,
   OrderPaymentEvidence, RequestOrderRefundInput, OrderFinanceRefundState, OrderFinanceRefundItem, OrderFinanceRefund,
   OrderRefundDispatch, OrderRefundEvidence, ListUnresolvedOrderRefundsInput, UnresolvedOrderRefundsPage } from './finance/types.js'

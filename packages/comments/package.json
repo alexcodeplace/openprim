@@ -58,7 +58,6 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@openprim/ai": "workspace:^",
     "@openprim/db": "workspace:^",
     "@openprim/util": "workspace:^"
   },
@@ -66,6 +65,7 @@
     "drizzle-orm": "catalog:"
   },
   "devDependencies": {
+    "@openprim/ai": "workspace:*",
     "@openprim/db": "workspace:*",
     "@electric-sql/pglite": "catalog:",
     "@tooling/tsdown-config": "workspace:*",

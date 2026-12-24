@@ -1,6 +1,5 @@
-import type { AccountBalance } from '@openprim/ledger/accounts'
 import type { VendorProfile, VendorEarning, VendorPayout, VendorDestinationView } from '@openprim/commerce-marketplace/settlement'
-import type { VendorWorkspace } from './types.js'
+import type { VendorBalance, VendorWorkspace } from './types.js'
 import { VendorBindingError, invalid } from './errors.js'
 import * as v from './value.js'
 
@@ -40,7 +39,7 @@ function profile(value: unknown): VendorProfile | null {
   if (result.status === 'approved' && (!result.origin || !result.services.length || !result.settlementPolicyRef || result.shippingFeeBasisPoints === null)) invalid()
   return result
 }
-function balance(value: unknown): AccountBalance {
+function balance(value: unknown): VendorBalance {
   const row = v.object(value), native = v.object(row.account)
   return { account: { id: v.uuid(native.id), ownerRef: v.uuid(native.ownerRef), purpose: v.text(native.purpose, 128), currency: v.currency(native.currency),
     kind: v.choice(native.kind, ['cash'] as const), status: v.choice(native.status, ['active', 'frozen'] as const), createdAt: v.date(native.createdAt) },

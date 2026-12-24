@@ -40,9 +40,6 @@
       "directory": "packages/affiliate-react",
       "description": "React hooks for an affiliate or referral dashboard: links, earnings and payout requests.",
       "deps": [
-        "@openprim/affiliate",
-        "@openprim/commerce-marketplace",
-        "@openprim/ledger",
         "@openprim/util"
       ],
       "peer": [
@@ -327,7 +324,6 @@
       "directory": "packages/comments",
       "description": "Comment system for any page or record: threaded comments with moderation. Drizzle on Postgres or Cloudflare D1.",
       "deps": [
-        "@openprim/ai",
         "@openprim/db",
         "@openprim/util"
       ],
@@ -437,7 +433,6 @@
       "description": "Checkout for ecommerce apps in TypeScript: from cart to paid order with Stripe or PayPal, on Drizzle and Postgres.",
       "deps": [
         "@openprim/billing",
-        "@openprim/commerce-cart",
         "@openprim/commerce-catalog",
         "@openprim/commerce-fulfillment",
         "@openprim/commerce-orders",
@@ -475,8 +470,7 @@
       "description": "React hooks for starting and confirming checkout.",
       "deps": [
         "@openprim/billing-react",
-        "@openprim/commerce-checkout",
-        "@openprim/commerce-orders-react"
+        "@openprim/commerce-checkout"
       ],
       "peer": [
         "react",
@@ -615,7 +609,6 @@
         "@openprim/commerce-marketplace",
         "@openprim/commerce-orders",
         "@openprim/commerce-orders-react",
-        "@openprim/ledger",
         "@openprim/util"
       ],
       "peer": [
@@ -648,8 +641,7 @@
         "@openprim/util"
       ],
       "optional_deps": [
-        "@openprim/ledger",
-        "@openprim/tax"
+        "@openprim/ledger"
       ],
       "peer": [
         "drizzle-orm"
@@ -756,7 +748,6 @@
       "deps": [
         "@openprim/db",
         "@openprim/fields",
-        "@openprim/search",
         "@openprim/util"
       ],
       "peer": [
@@ -1111,8 +1102,7 @@
       "directory": "packages/inventory",
       "description": "Stock across several locations: receipts, transfers, counts and cost of goods.",
       "deps": [
-        "@openprim/db",
-        "@openprim/ledger"
+        "@openprim/db"
       ],
       "peer": [
         "drizzle-orm"
@@ -1366,7 +1356,6 @@
       "directory": "packages/notifications",
       "description": "In-app notifications, email and web push for TypeScript apps, with the inbox in your own Postgres or Cloudflare D1.",
       "deps": [
-        "@openprim/mail",
         "@openprim/util"
       ],
       "peer": [

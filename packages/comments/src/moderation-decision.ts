@@ -1,15 +1,14 @@
-import {
-  isEvaluationError, prepareEvaluationQuestions, validateEvaluationAnswers,
-  type AIEvaluationAdapter, type EvaluationQuestion,
-} from '@openprim/ai/evaluation'
+import { copySpamQuestion, isDecisionError, readSpamProbability, type CommentDecisionAdapter, type SpamQuestion } from './decision-model.js'
 import { CommentModerationError } from './errors.js'
 import { MAX_BODY_LEN, normalizeComment } from './model.js'
 import { runModeration } from './moderation-control.js'
 import type { CommentModerator } from './moderation.js'
 
+export type { CommentDecisionAdapter, DecisionJson, DecisionText, SpamQuestion } from './decision-model.js'
+
 export type CommentDecisionModeratorOptions = {
   model: string
-  question: Extract<EvaluationQuestion, { type: 'boolean' }>
+  question: SpamQuestion
   threshold?: number
   timeoutMs: number
   /** Required trusted host anonymization. The bridge never falls back to the raw body. */
@@ -18,8 +17,8 @@ export type CommentDecisionModeratorOptions = {
 
 function invalid(detail: string): never { throw new CommentModerationError(detail) }
 
-/** Bind explicit spam policy to shared evaluation, without forwarding private comment metadata. */
-export function decisionModerator(adapter: AIEvaluationAdapter, options: CommentDecisionModeratorOptions): CommentModerator {
+/** Asks a decision model whether a comment is spam, without telling it who wrote it or where. */
+export function decisionModerator(adapter: CommentDecisionAdapter, options: CommentDecisionModeratorOptions): CommentModerator {
   if (!options || typeof options !== 'object' || ![Object.prototype, null].includes(Object.getPrototypeOf(options))) {
     invalid('invalid decision configuration')
   }
@@ -38,12 +37,8 @@ export function decisionModerator(adapter: AIEvaluationAdapter, options: Comment
     || typeof redactBody !== 'function' || typeof adapter?.evaluate !== 'function') {
     invalid('invalid decision configuration')
   }
-  const policy = (() => {
-    try {
-      const questions = prepareEvaluationQuestions({ spam: options.question })
-      if (questions.spam.type !== 'boolean') invalid('decision policy must ask whether the body is spam')
-      return questions
-    } catch { return invalid('invalid decision policy') }
+  const question = (() => {
+    try { return copySpamQuestion(options.question) } catch { return invalid('invalid decision policy') }
   })()
   const evaluate = adapter.evaluate.bind(adapter)
   return {
@@ -62,23 +57,17 @@ export function decisionModerator(adapter: AIEvaluationAdapter, options: Comment
           if (privateValues.some(value => typeof value === 'string' && value.length > 0 && comparable.includes(value.toLowerCase()))) {
             invalid('comment redaction left known private data')
           }
-          // Do not expose the validation rubric's private snapshot to a custom adapter.
-          const questions = prepareEvaluationQuestions(policy)
           const remaining = Math.ceil(control.timeoutMs - (performance.now() - started))
           if (remaining <= 0 || control.signal.aborted) invalid('classification deadline expired')
+          // An adapter gets a copy of its own, so that it can't change the question for the next comment.
+          const questions = { spam: copySpamQuestion(question) }
           const response: unknown = await evaluate({ model, state: { body }, questions, timeoutMs: remaining, signal: control.signal })
-          try {
-            if (typeof response !== 'object' || response === null) invalid('invalid decision verdict')
-            const modelField = Object.getOwnPropertyDescriptor(response, 'model')
-            const answersField = Object.getOwnPropertyDescriptor(response, 'answers')
-            if (!modelField || !('value' in modelField) || modelField.value !== model
-              || !answersField || !('value' in answersField)) invalid('invalid decision verdict')
-            const answers = validateEvaluationAnswers(policy, answersField.value)
-            return { status: answers.spam.probability >= threshold ? 'spam' as const : 'published' as const }
-          } catch { return invalid('invalid decision verdict') }
+          const probability = readSpamProbability(response, model)
+          if (probability === null) return invalid('invalid decision verdict')
+          return { status: probability >= threshold ? 'spam' as const : 'published' as const }
         })
       } catch (error) {
-        if (isEvaluationError(error)) throw error
+        if (isDecisionError(error)) throw error
         return invalid('decision moderation failed')
       }
     },

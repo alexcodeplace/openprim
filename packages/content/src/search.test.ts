@@ -1,16 +1,18 @@
-import { searchEntities } from '@openprim/search'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { searchEntities, type Hit } from '@openprim/search'
+import { afterAll, beforeAll, describe, expect, expectTypeOf, it } from 'vitest'
 import { system, type Actor } from '@openprim/util/actor'
 import { bothDatabases } from './d1-harness.js'
 import { createEntry, publish, setEntryPassword, updateEntry } from './entries.js'
 import { registerContentTypes } from './register.js'
-import { createContentSearch, pushSearch } from './search.js'
+import { createContentSearch, pushSearch, type ContentSearchHit } from './search.js'
 import { safeSnippet } from './search-snippet.js'
 import { pushSchema } from './tables.js'
 
 const editor: Actor = { ...system, userId: 'editor' }
 const options = { sanitize: (html: string) => html }
 const passwords = { hash: async () => ({ credential: 'x', version: 'v1' }), verify: async () => true, issueProof: async () => 'p', verifyProof: async () => true }
+
+it('gives the hits that @openprim/search takes', () => { expectTypeOf<ContentSearchHit>().toEqualTypeOf<Hit>() })
 
 describe.each(await bothDatabases())('search on %s', (_name, { db, stop }) => {
   const add = async (slug: string, title: string, body: string, more: object = {}) => {

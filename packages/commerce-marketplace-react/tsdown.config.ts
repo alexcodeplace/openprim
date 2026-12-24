@@ -16,7 +16,6 @@ export default defineConfig(
       '@openprim/commerce-orders',
       '@openprim/commerce-orders-react',
       '@openprim/commerce-catalog-react',
-      '@openprim/ledger',
       '@openprim/util',
     ],
   }),

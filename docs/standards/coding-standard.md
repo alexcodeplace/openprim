@@ -15,7 +15,8 @@ Prefer language and platform primitives, then existing library helpers. Write a 
 - Keep deployment settings, market assumptions, and application policy in the host.
 - Define typed adapter interfaces for providers and runtime-specific primitives. Register or inject implementations at the integration boundary.
 - Publish ESM with `types`, `import` and `default` conditions, in that order. `default` names the same file as `import`, so that tools that load through `require` find it. Use capability subpaths with accurate side-effect metadata. Keep distribution files under `dist`.
-- Use `workspace:^` dependencies for sibling modules. Use optional dependencies for opt-in siblings and peers for host-supplied frameworks or provider SDKs.
+- Depend on a sibling module (`workspace:^`) only when the package can't do its main job without it. For a type, or for a feature that not every app uses, declare what you need as a type of your own and let the app pass the implementation in. Keep the sibling in `devDependencies`, with a test that the two still fit. Optional dependencies are installed by default, so they don't make a sibling optional.
+- Use peers for host-supplied frameworks or provider SDKs.
 - Keep package manifests, generated declarations, and the module registry current.
 - Include a co-located behavioral test for each export. Cover invalid inputs, fallbacks, and retry behavior where applicable.
 

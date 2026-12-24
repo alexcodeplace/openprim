@@ -58,7 +58,6 @@
     "@openprim/commerce-orders": "workspace:^",
     "@openprim/commerce-orders-react": "workspace:^",
     "@openprim/commerce-catalog-react": "workspace:^",
-    "@openprim/ledger": "workspace:^",
     "@openprim/util": "workspace:^"
   },
   "peerDependencies": {
@@ -74,6 +73,7 @@
     }
   },
   "devDependencies": {
+    "@openprim/ledger": "workspace:*",
     "@testing-library/react": "catalog:",
     "@tooling/tsdown-config": "workspace:*",
     "@tooling/vitest-config": "workspace:^",

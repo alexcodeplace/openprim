@@ -6,6 +6,6 @@ export default defineConfig(
     entry: ['src/index.ts', 'src/email.ts', 'src/webpush.ts', 'src/inbox.ts', 'src/http.ts'],
     // The build copies the database types and isD1Client out of @openprim/db, a dev dependency,
     // so installing notifications does not install a database.
-    neverBundle: ['@openprim/mail', '@openprim/util', 'drizzle-orm'],
+    neverBundle: ['@openprim/util', 'drizzle-orm'],
   }),
 )

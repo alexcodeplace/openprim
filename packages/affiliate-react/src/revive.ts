@@ -1,9 +1,6 @@
-import type { ProgramEnrollment, ProgramLink, ProgramLinkPage } from '@openprim/commerce-marketplace/programs'
-import type { ProgramConversion, ProgramConversionPage } from '@openprim/commerce-marketplace/conversions'
-import type { ReferralWelcome } from '@openprim/commerce-marketplace/welcome'
-import type { ReviewedPayout } from '@openprim/affiliate/payouts'
-import type { AccountBalance } from '@openprim/ledger/accounts'
 import type { ProgramDisplayPolicy, ProgramWorkspace } from './types.js'
+import type { AccountBalance, ProgramConversion, ProgramConversionPage, ProgramEnrollment, ProgramLink, ProgramLinkPage, ReferralWelcome,
+  ReviewedPayout } from './wire.js'
 import { invalid } from './errors.js'
 import * as v from './value.js'
 
