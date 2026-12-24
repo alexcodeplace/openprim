@@ -24,6 +24,7 @@ export const phoneLinetypeAdapter: FraudAdapter<SignupCtx> = {
     try {
       const url = `https://lookups.twilio.com/v2/PhoneNumbers/${encodeURIComponent(phone)}?Fields=line_type_intelligence`
       const res = await fetch(url, {
+        redirect: 'manual',
         headers: { Authorization: `Basic ${btoa(`${accountSid}:${authToken}`)}` },
       })
       if (!res.ok) return null

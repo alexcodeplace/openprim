@@ -5,7 +5,7 @@
   },
   "modules": {
     "@openprim/affiliate": {
-      "version": "0.4.0",
+      "version": "0.4.1",
       "directory": "packages/affiliate",
       "description": "Affiliate and referral program for TypeScript apps: links, commissions and payouts with Stripe or PayPal. Drizzle and Postgres.",
       "deps": [
@@ -60,7 +60,7 @@
       ]
     },
     "@openprim/ai": {
-      "version": "0.3.0",
+      "version": "0.3.1",
       "directory": "packages/ai",
       "description": "One API for generating text with different AI providers, plus structured evaluation.",
       "deps": [],
@@ -432,7 +432,7 @@
       ]
     },
     "@openprim/commerce-checkout": {
-      "version": "0.4.0",
+      "version": "0.4.1",
       "directory": "packages/commerce-checkout",
       "description": "Checkout for ecommerce apps in TypeScript: from cart to paid order with Stripe or PayPal, on Drizzle and Postgres.",
       "deps": [
@@ -1219,7 +1219,7 @@
       ]
     },
     "@openprim/mail": {
-      "version": "0.5.0",
+      "version": "0.5.1",
       "directory": "packages/mail",
       "description": "One email API for TypeScript: send with Resend, Postmark, Amazon SES, Brevo or SendGrid, and switch providers in one file.",
       "deps": [
@@ -1275,7 +1275,7 @@
       ]
     },
     "@openprim/marketing": {
-      "version": "0.3.0",
+      "version": "0.3.1",
       "directory": "packages/marketing",
       "description": "Contact lists and campaigns that check consent and unsubscribes before anything is sent.",
       "deps": [
