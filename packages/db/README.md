@@ -77,6 +77,22 @@ await db.transaction(async (tx) => {
 - Take two locks in the same order everywhere, or two transactions wait for each other, and Postgres ends one of them.
 - It needs a transaction of Postgres. A client without transactions, such as Neon over HTTP, does not fit, and D1 runs a `batch` as one step anyway.
 
+## Limit how often somebody can try
+
+```ts
+import { dbRateLimit, pushSchema } from '@openprim/db/rate-limit'
+
+await pushSchema(db) // creates the table, once
+const limit = dbRateLimit(db, { name: 'contact', limit: 5, seconds: 60 })
+
+const { success } = await limit.limit({ key: visitorAddress })
+if (!success) return new Response('Please wait a moment.', { status: 429 })
+```
+
+It has the shape of Cloudflare's rate limiter, so both fit wherever one of our packages asks for a `rateLimit`. This one counts in your
+Postgres or D1, together for all servers, for as long as you say. The time starts with the first attempt, and attempts that are refused do not
+make it longer. The table keeps a hash of each key and cleans itself.
+
 ## Set-based reads and writes
 
 `@openprim/db/set-based` handles a whole set of keys or rows in one statement instead of one round trip per item.

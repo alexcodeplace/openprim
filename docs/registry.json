@@ -854,6 +854,9 @@
           "name": "postgres/postgres-js"
         },
         {
+          "name": "rate-limit"
+        },
+        {
           "name": "set-based"
         },
         {

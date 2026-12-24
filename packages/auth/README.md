@@ -248,7 +248,7 @@ ends the signed tokens of connected clients, too.
 ```ts
 createCustomAuth({
   …,
-  rateLimit: env.LOGIN_LIMITER, // Cloudflare's rate limiter as it is, or { limit: async ({ key }) => ({ success }) }
+  rateLimit: env.LOGIN_LIMITER, // Cloudflare's rate limiter as it is, or dbRateLimit from @openprim/db/rate-limit
   getIp: (request) => request.headers.get('cf-connecting-ip'),
 })
 ```
@@ -352,7 +352,7 @@ await pushSchema(db) // creates the table, once
 const otp = createOtpEmail({
   mail, from: 'login@example.com',
   store: dbOtpStore(db, { secret: env.OTP_SECRET }), // openssl rand -hex 32
-  rateLimit: (email) => limiter.take(`code:${email}`), // true when this address may have another code
+  rateLimit: dbRateLimit(db, { name: 'code', limit: 3, seconds: 600 }), // from @openprim/db/rate-limit, or Cloudflare's rate limiter
 })
 ```
 

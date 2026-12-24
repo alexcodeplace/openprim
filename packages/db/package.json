@@ -70,6 +70,11 @@
       "import": "./dist/postgres/pglite.js",
       "default": "./dist/postgres/pglite.js"
     },
+    "./rate-limit": {
+      "types": "./dist/rate-limit.d.ts",
+      "import": "./dist/rate-limit.js",
+      "default": "./dist/rate-limit.js"
+    },
     "./set-based": {
       "types": "./dist/set-based.d.ts",
       "import": "./dist/set-based.js",
