@@ -4,7 +4,7 @@
 export { decodeCursor, encodeCursor } from './cursor.js'
 export { InvalidCursorError } from './errors.js'
 export { listAudit } from './list-audit.js'
-export { logAudit } from './log-audit.js'
+export { auditStatement, logAudit, recordAudit } from './log-audit.js'
 export { auditD1Sql, pushSchema } from './migrate.js'
 export { auditLog, auditSchema } from './schema.js'
 export type {

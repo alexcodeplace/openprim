@@ -26,13 +26,14 @@ import type {
   MeteringDatabase,
   MeteringLedgerPort,
   MeteringService,
+  NamedMeters,
   PolicyStore,
   RatingStore,
 } from './types.js'
 
 export function createMetering<S extends Schema = Record<string, never>, Meter extends MeterKey = MeterKey>(input: {
   db: MeteringDatabase<S>
-  policies: PolicyStore<Meter>
+  policies: PolicyStore & NamedMeters<Meter>
   clock?: Clock
   rating?: RatingStore
   ledger?: MeteringLedgerPort

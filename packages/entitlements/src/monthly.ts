@@ -23,7 +23,6 @@ export function monthlyLimits(plans: Pick<EntitlementsService, 'can' | 'quota'>)
     async resolve({ account }, meter, at) {
       if (!(await plans.can(account, `plugin:${meter.split(':', 1)[0]}`))) return null
       const included = await plans.quota(account, `${meter}:month`)
-      const [year, month] = [at.getUTCFullYear(), at.getUTCMonth()]
       return {
         meter,
         includedUnits: BigInt(included),

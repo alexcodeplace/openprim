@@ -156,7 +156,7 @@ export function createEntitlements<S extends Schema>(input: { db: EntitlementDat
           })
       }
       // One statement, so a client without transactions can do it, too.
-      const inTransaction: boolean = supportsPostgresTransactions(db)
+      const inTransaction: boolean = supportsPostgresTransactions<S & EntitlementsSchema>(db)
       await (inTransaction ? db.transaction((tx) => save(tx)) : save(db))
     },
   }

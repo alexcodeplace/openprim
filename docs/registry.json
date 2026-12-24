@@ -1686,10 +1686,16 @@
           "name": "."
         },
         {
+          "name": "invitations"
+        },
+        {
           "name": "isolation-fk"
         },
         {
           "name": "isolation-rls"
+        },
+        {
+          "name": "members"
         },
         {
           "name": "rbac-triad"

@@ -62,10 +62,12 @@ export type UsageView = {
 
 export type Clock = () => Date
 
-/** Name your meters, as in `PolicyStore<'emails' | 'reports'>`, and a wrong name doesn't compile. */
-export interface PolicyStore<Meter extends MeterKey = MeterKey> {
-  resolve(subject: SubjectRef, meter: Meter, at: Date): Promise<EntitlementPolicy | null>
+export interface PolicyStore {
+  resolve(subject: SubjectRef, meter: MeterKey, at: Date): Promise<EntitlementPolicy | null>
 }
+
+/** `plans.monthlyLimits` of `@openprim/entitlements/plans` says which meters there are. Policies without this take any text. */
+export type NamedMeters<Meter extends MeterKey> = { readonly '~meters'?: readonly Meter[] }
 
 export interface RatingStore {
   rule(meter: MeterKey, at: Date): Promise<RatingRule | null>

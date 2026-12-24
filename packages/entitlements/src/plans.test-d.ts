@@ -17,6 +17,10 @@ const plans = definePlans({
   pro: { features: { api: true }, monthly: { reports: 500 }, limits: { seats: 10 } },
 }, { default: 'free' })
 
+// The page with the prices reads the same object as the checks.
+const contents = { free: {}, pro: { features: { api: true }, limits: { seats: 10 } } }
+export const seatsOf = (on: Querier<typeof schema>): Promise<number> => definePlans(contents, { default: 'free' }).limit(on, 'team', 'seats')
+
 // Every plan names the same things.
 // @ts-expect-error 'seets' is missing in one plan, and 'seats' in the other
 definePlans({ free: { limits: { seats: 1 } }, pro: { limits: { seets: 10 } } }, { default: 'free' })

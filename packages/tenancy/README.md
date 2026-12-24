@@ -13,10 +13,9 @@ import { createTenancy } from '@openprim/tenancy'
 import { dbTenants, pushSchema } from '@openprim/tenancy/store-db'
 
 await pushSchema(db) // creates the two tables, once
-const teams = createTenancy({
-  store: dbTenants(db),
-  roles: { owner: ['projects:read', 'projects:write'], viewer: ['projects:read'] },
-})
+const store = dbTenants(db)
+const roles = { owner: ['members:manage', 'projects:read', 'projects:write'], viewer: ['projects:read'] }
+const teams = createTenancy({ store, roles })
 
 const acme = await teams.createTenant({ slug: 'acme', name: 'Acme', ownerId: 'ann' })
 await teams.addMember({ tenantId: acme.id, userId: 'bob', roleKey: 'viewer', status: 'active' })
@@ -25,7 +24,7 @@ await teams.can(acme.id, 'ann', 'projects:write') // true
 await teams.can(acme.id, 'bob', 'projects:write') // false
 await teams.can(acme.id, 'eve', 'projects:read') // false
 
-const actor = await teams.actor(acme.id, 'ann') // { userId: 'ann', tenantId: acme.id, capabilities: ['projects:read', 'projects:write'] }
+const actor = await teams.actor(acme.id, 'ann') // { userId: 'ann', tenantId: acme.id, capabilities: ['members:manage', 'projects:read', 'projects:write'] }
 ```
 
 Every other package takes `actor` as the one who does something. With [`@openprim/auth`](https://www.npmjs.com/package/@openprim/auth), the
@@ -42,28 +41,85 @@ const actor = await teams.actor(teamId, userId) // nothing for strangers, frozen
 something else with `dbTenants(db, { ownerRole: 'admin' })`. A slug that is taken throws `SlugTakenError`, and adding somebody twice
 throws `AlreadyMemberError`. The last active owner can't be removed, frozen or given another role: that throws `LastOwnerError`.
 
-These calls don't ask who makes them, so check that first. Nobody should give a role that can do more than they can themselves, or
-change somebody who can do more. Nobody changes themselves:
+These calls don't ask who makes them. For the page on which people change their team, take the ones below, which do.
+
+In a transaction of yours, `dbTenants(tx)` saves its changes together with yours, or none of them. Leave it at `read committed`, which is what Postgres does by
+itself: at another level, two owners could leave at once, so most changes of members throw there. D1 has no transactions.
+
+## The page of a team
 
 ```ts
-const roles: Record<string, string[]> = { owner: ['members:manage', 'projects:read', 'projects:write'], viewer: ['projects:read'] }
+import { createMembers } from '@openprim/tenancy/members'
 
-async function checkMayChange(signedInUserId: string, teamId: string, userId: string, newRole?: string) {
-  const { capabilities: may } = await teams.actor(teamId, signedInUserId)
-  const member = (await teams.listMembers(teamId)).find((each) => each.userId === userId)
-  const needed = ['members:manage', ...(roles[member?.roleKey ?? ''] ?? []), ...(roles[newRole ?? ''] ?? [])]
-  const unknownRole = newRole !== undefined && !roles[newRole]
-  if (!member || userId === signedInUserId || unknownRole || !needed.every((each) => may.includes(each))) throw new Error('Not allowed')
-}
+const members = createMembers({
+  store, roles, // the same as above
+  manage: 'members:manage', // what somebody needs to change the members
+  people: (ids) => Promise.all(ids.map((userId) => auth.getUser({ userId }))), // names and emails, from wherever you keep them
+})
 
-async function setRole(signedInUserId: string, teamId: string, userId: string, roleKey: string) {
-  await checkMayChange(signedInUserId, teamId, userId, roleKey)
-  await teams.setMemberRole(teamId, userId, roleKey)
-}
+const actor = await teams.actor(teamId, signedInUserId)
+await members.list(actor) // [{ userId, roleKey, status, person }]
+await members.setRole(actor, 'bob', 'viewer')
+await members.remove(actor, 'bob')
+await members.handOver(actor, 'cat', { leave: true }) // cat is the owner now, and the one before is gone
+
+await members.teamsOf(signedInUserId) // [{ id, slug, name, ownerId, roleKey }], for a menu
 ```
 
-Call `checkMayChange` before `removeMember`, `freezeMember`, `approveMember` and `unfreezeMember` too. For `addMember` there is no member yet, so check
-`members:manage` and the new role. Give `suspendTenant` a permission of its own.
+- Nobody gives a role that can do more than they can themselves, or changes a member who can. Nobody changes themselves. Both throw
+  `PermissionDeniedError`, and a role that you don't have throws `UnknownRoleError`. When somebody else changes the member at the same moment, it is
+  a `MemberChangedError`, a 409.
+- `freeze`, `unfreeze` and `approve` follow the same rules. `leave(actor)` is for everybody, except the last owner and members who are frozen.
+- With `handOver`, the owner gets another role, `{ roleKey: 'viewer' }`, or leaves. It is one step, so the team always has an owner. The new one
+  has to be an active member.
+- `assertMayGive(actor, roleKey)` and `assertMayChange(actor, userId, roleKey)` are the rules alone, for calls of your own.
+- Give `suspendTenant` a permission of its own.
+
+## Invitations
+
+```ts
+import { dbRateLimit, pushSchema as pushRateLimits } from '@openprim/db/rate-limit'
+import { createInvitations, pushSchema as pushInvitations } from '@openprim/tenancy/invitations'
+
+await pushInvitations(db) // creates the table, once
+await pushRateLimits(db)
+const invitations = createInvitations({
+  db, roles, manage: 'members:manage',
+  rateLimit: dbRateLimit(db, { name: 'invitations', limit: 20, seconds: 86_400 }), // for each person
+  send: ({ invitation, team, secret }) => sendEmail({
+    to: invitation.email,
+    subject: `Join ${team.name}`,
+    text: `https://app.example.com/invitation#${secret}`,
+  }),
+})
+
+await invitations.invite(actor, { email: 'dan@example.com', roleKey: 'viewer' })
+await invitations.list(actor) // the open ones
+
+// The page behind the link:
+await invitations.find(secret) // { email, roleKey, team, expiresAt }, or null
+await invitations.accept(secret, { userId, email }) // the user who is signed in, and dan is in the team
+```
+
+- **The link signs nobody in,** because somebody can have passed it on. Whoever has an account signs in as always. Whoever has none signs up as
+  always, and confirms the address. Then call `accept`.
+- **`email` is the confirmed address of the account that is signed in.** Don't take the one from `find`: it would always fit. For another address, `accept`
+  throws `InvitationAddressError`, and the link still works. With `{ userId, anyAddress: true }`, everybody who has the link can come in.
+- A link works once and for 7 days, or as many `days` as you say. The database keeps only its hash. The `#` keeps it out of the logs of your server.
+- `takeBack(actor, id)` ends it. `sendAgain(actor, id)` sends a new link and ends the one before.
+- For an address with an open invitation, `invite` changes the role and sends no second email.
+- **An invitation works as long as the one who made it is an active member who may give this role.** When they leave, are frozen or get a lower role, it opens
+  nothing. It stays in the list, and works again when another member calls `sendAgain`, or `invite` with the same address.
+- Your own code can invite with `{ ...system, tenantId }`, with `system` from `@openprim/util/actor`. Those rest on nobody and are not counted
+  by `rateLimit`. Anybody else who is no active member of the team can't invite, and neither can an API key.
+- Nobody can find out who has an account. With `people`, as above but with an `email` for each, `invite` throws `AlreadyMemberError` for a member of this
+  team, whom everybody who may invite can see anyway.
+- `send` has failed when it throws, takes longer than a minute, or gives back an `error` or a `Response` that is not ok. The invitation stays, with
+  `sentAt: null`. Call `invitations.sendWaiting()` from a timer, and it tries again.
+- `alsoSave: (change, db) => [auditStatement(db, …)]` saves an entry in your log together with every change, or neither. `auditStatement` is from `@openprim/audit`.
+- It needs the tables of `dbTenants`. With Drizzle Kit, export `invitations` beside `tenants` and `members`. For D1, `invitationsD1Sql()` gives the statements.
+
+## Members who wait or are kept out
 
 A member with the status `pending_approval` is invited and can't do anything yet. Neither can a frozen one:
 
@@ -79,7 +135,7 @@ does no harm. `unfreezeMember` gives back the status from before: whoever was on
 
 With Drizzle Kit, export `tenants` and `members` from your schema file instead of calling `pushSchema`. For the migration files of D1, `tenantsD1Sql()` gives
 the statements. Query the tables for lists of your
-own, such as the teams of a user.
+own.
 
 If you have team tables already, implement `TenancyStore` over them:
 
@@ -88,6 +144,10 @@ If you have team tables already, implement `TenancyStore` over them:
   changes it, so that nobody who was frozen in between gets in.
 - Let `freezeMember` save the status from before, and `activateMember` give it back when `from` is `frozen`. Otherwise somebody who was only
   invited gets in without an approval.
+- `listTeamsOf` and `handOver` are optional, too. Without them, `teamsOf` and `handOver` of `createMembers` throw. Let `handOver` change both members and
+  `ownerId` in one transaction, and look there whether the one who hands over is still an owner.
+- `removeMember`, `setMemberRole`, `freezeMember` and `activateMember` get what the member was as `was`. For `activateMember`, only its role counts. Make it a part of the statement, and throw `MemberChangedError` when
+  it does not fit any more, so that nobody changes a member who got a higher role a moment ago.
 - Put a unique index on the slug. Without one, a second team with the same slug can be the answer of `getTenantBySlug`.
 
 For tests, `createMemoryTenancyStore` keeps everything in memory. It takes `ownerRole` and keeps the last owner, too, but doesn't
@@ -96,6 +156,8 @@ throw `SlugTakenError` or `AlreadyMemberError`: adding somebody twice replaces t
 | Import | What it has |
 | --- | --- |
 | `@openprim/tenancy/store-db` | `dbTenants`, teams and members in your Postgres or D1. Needs `npm install drizzle-orm @openprim/db` |
+| `@openprim/tenancy/members` | `createMembers`, the page of a team, with the rules about who may change whom |
+| `@openprim/tenancy/invitations` | `createInvitations`, invitations by email in your Postgres or D1. Needs `npm install drizzle-orm @openprim/db` |
 | `@openprim/tenancy/rbac-triad` | `roles: dbRoles(db)` keeps roles and permissions in your Postgres. `pushSchema(db)` creates the tables. Needs `npm install drizzle-orm` |
 | `@openprim/tenancy/isolation-rls` | `runInTenant` and `tenantPolicyDDL`, for PostgreSQL row-level security. Needs `npm install drizzle-orm @openprim/db` |
 | `@openprim/tenancy/isolation-fk` | For Postgres: `createFkIsolation`, a query wrapper that adds the tenant filter to the main table of a statement. Needs `npm install drizzle-orm` |
