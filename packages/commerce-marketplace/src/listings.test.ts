@@ -4,6 +4,7 @@ import { createPgliteClient } from '@openprim/db/pglite'
 import type { Actor } from '@openprim/util/actor'
 import { product, pushSchema as pushCatalog } from '@openprim/commerce-catalog'
 import { commitStock, inventoryItem, inventorySchema, pushSchema as pushInventory, reserve } from '@openprim/commerce-inventory'
+import type { OrderActor } from '@openprim/commerce-orders'
 import { system } from '@openprim/util/actor'
 import { marketplaceDbSchema } from './schema.js'
 import { pushSchema } from './migrate.js'
@@ -53,7 +54,7 @@ describe('seller listing composition', () => {
   it('ignores forged seller and create IDs rather than adopting another listing', async () => {
     const a = await seller(), b = await seller(), victim = await create(b.actor), spec = input()
     const malicious = { ...spec, product: { ...spec.product, id: victim.product.id, vendorId: b.vendorId } }
-    const own = await create({ ...a.actor, vendorId: b.vendorId }, malicious)
+    const own = await create({ ...a.actor, vendorId: b.vendorId } as OrderActor, malicious)
     expect(own.product.id).not.toBe(victim.product.id)
     expect(own.product.vendorId).toBe(a.vendorId)
     expect(own.inventory.every(row => row.vendorId === a.vendorId)).toBe(true)
@@ -63,7 +64,7 @@ describe('seller listing composition', () => {
   it('denies cross-seller reads and writes with the same missing-resource contract', async () => {
     const a = await seller(), b = await seller(), owned = await create(a.actor)
     for (const id of [owned.product.id, crypto.randomUUID(), 'malformed']) {
-      await expect(getVendorListing(db, { ...b.actor, vendorId: a.vendorId }, id))
+      await expect(getVendorListing(db, { ...b.actor, vendorId: a.vendorId } as OrderActor, id))
         .rejects.toMatchObject({ code: 'VENDOR_PRODUCT_NOT_FOUND', httpStatus: 404, message: 'vendor product not found' })
       await expect(db.transaction(tx => updateVendorListing(tx, b.actor, id, { patch: { title: 'Stolen' } })))
         .rejects.toMatchObject({ code: 'VENDOR_PRODUCT_NOT_FOUND', httpStatus: 404, message: 'vendor product not found' })
