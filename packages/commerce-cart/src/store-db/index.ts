@@ -24,11 +24,14 @@ function lineFromRow(row: typeof cartLine.$inferSelect): CartLine {
   }
 }
 
+/** Always the same, because Postgres gives rows back in any order. New lines have IDs that say when they were added. */
+const inOrder = (cart: Cart): Cart => ({ ...cart, lines: [...cart.lines].sort((a, b) => (a.lineId < b.lineId ? -1 : 1)) })
+
 async function loadCart<S extends CartSchema>(tx: Querier<S>, cartId: string): Promise<Cart | null> {
   const [row] = await tx.select().from(cart).where(eq(cart.id, cartId)).limit(1)
   if (!row) return null
   const lines = (await tx.select().from(cartLine).where(eq(cartLine.cartId, cartId))).map(lineFromRow)
-  return { id: row.id, currency: row.currency, lines, subtotal: subtotalOf(lines) }
+  return inOrder({ id: row.id, currency: row.currency, lines, subtotal: subtotalOf(lines) })
 }
 
 async function saveCart<S extends CartSchema>(tx: PostgresTransaction<S>, { id, currency, lines }: Cart): Promise<void> {
@@ -91,7 +94,7 @@ export function dbCart<S extends CartSchema>(db: TransactionalDatabase<S> | Post
           cartId = await lockGuestCart(tx, owner.cartId.toLowerCase())
         }
         // Always the cart that is locked, whatever ID `change` gives back.
-        const next = { ...change(await loadCart(tx, cartId) ?? emptyCart(cartId)), id: cartId }
+        const next = inOrder({ ...change(await loadCart(tx, cartId) ?? emptyCart(cartId)), id: cartId })
         await saveCart(tx, next)
         return next
       })
@@ -108,7 +111,7 @@ export function dbCart<S extends CartSchema>(db: TransactionalDatabase<S> | Post
         const [given] = await tx.select({ userId: cart.userId }).from(cart).where(eq(cart.id, guestCartId))
         // Somebody who signs in again brings their own cart, or on a shared computer the one of somebody else, which stays theirs.
         if (!given || guestCartId === userCartId || (given.userId !== null && given.userId !== userId)) return user
-        const merged = mergeCarts(user, (await loadCart(tx, guestCartId))!)
+        const merged = inOrder(mergeCarts(user, (await loadCart(tx, guestCartId))!))
         // First, because the lines keep their IDs.
         await tx.delete(cartLine).where(eq(cartLine.cartId, guestCartId))
         await tx.delete(cart).where(eq(cart.id, guestCartId))
