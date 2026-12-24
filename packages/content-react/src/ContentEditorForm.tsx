@@ -26,9 +26,11 @@ export function ContentEditorForm({ client, entry, onSaved, className }: Content
   const handleSave = useCallback(async () => {
     setSaving(true)
     setError(null)
-    const values = { slug, title, body, visibility }
+    const values = { slug, title, visibility }
+    // The text of an entry with a password arrives empty for whoever may not read it. Then it stays as it is.
+    const hidden = entry?.passwordProtected && entry.body === '' && body === ''
     try {
-      const saved = await (entry ? client.update(entry.id, values, { version: entry.updatedAt }) : client.create({ type, ...values }))
+      const saved = await (entry ? client.update(entry.id, hidden ? values : { ...values, body }, { version: entry.updatedAt }) : client.create({ type, ...values, body }))
       onSaved?.(withDates(saved))
     } catch (e: unknown) {
       setError(e instanceof Error ? e : new Error(String(e)))

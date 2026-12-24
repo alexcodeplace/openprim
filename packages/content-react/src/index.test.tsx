@@ -251,6 +251,15 @@ describe('ContentEditorForm', () => {
     })
   })
 
+  it('leaves the text of an entry with a password alone when it was not shown', async () => {
+    const seed = makeEntry({ passwordProtected: true, body: '' }), client = createFakeClient([seed])
+    const update = vi.spyOn(client, 'update')
+    render(<ContentEditorForm client={client} entry={seed} />)
+    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'New title' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(update).toHaveBeenCalledWith('entry-1', { slug: 'hello-world', title: 'New title', visibility: 'public' }, { version: FIXED }))
+  })
+
   it('creates an entry and tells the page', async () => {
     const client = createFakeClient()
     const createSpy = vi.spyOn(client, 'create')
