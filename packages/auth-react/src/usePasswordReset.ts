@@ -5,7 +5,7 @@ import { offered } from './client.js'
 
 export function usePasswordReset() {
   const { client } = useAuthContext('usePasswordReset')
-  const { run, pending, error } = useCall(async (step: 'request' | 'reset', first: string, password = ''): Promise<void> => {
+  const { run, pending, error } = useCall(async (step: 'request' | 'reset', first: string, password: string = ''): Promise<void> => {
     if (step === 'request') await offered(client.requestPasswordReset, 'requestPasswordReset').call(client, first)
     else await offered(client.resetPassword, 'resetPassword').call(client, first, password)
   })
