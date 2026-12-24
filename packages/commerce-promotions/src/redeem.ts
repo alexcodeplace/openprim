@@ -55,7 +55,8 @@ export async function redeemPromo<S extends PromotionsSchema>(tx: PostgresTransa
     await tx.delete(promoReservation).where(eq(promoReservation.id, before.id))
   }
   const now = await clock(tx)
-  const chargedUser = question.userId !== null && row.perUserCap !== null
+  // An order that waits for its money uses up the first purchase, too. Otherwise the buyer could pay for two carts with the code.
+  const chargedUser = question.userId !== null && (row.perUserCap !== null || row.eligibility.firstPurchaseOnly === true)
   const use = { codeSnapshot: row.code, holdSeconds: HOLD_SECONDS }
   const [saved] = await tx.insert(promoReservation).values({
     ...use, promoId: row.id, checkoutId, userId: question.userId, vendorId: question.vendorId, requestHash: await requestHash(question, checkoutId, use),
@@ -111,9 +112,10 @@ async function offer<S extends PromotionsSchema>(
   const promotion = rowToPromo(row)
   // A vendor's promotion takes something off what they sell themselves. A minimum or maximum is about the whole cart.
   const theirs = vendorId === null ? cart : { ...cart, lines: cart.lines.filter((line) => line.vendorId === vendorId) }
+  const usesByBuyer = (usage?.uses ?? 0) - (own?.chargedUser && own.userId === userId ? 1 : 0)
   const answer = validatePromo(promotion, cart, {
-    userId, isFirstPurchase, isMember, isAllowlisted: recipient !== undefined, now: await clock(q),
-    uses: row.uses - (own ? 1 : 0), usesByBuyer: (usage?.uses ?? 0) - (own?.chargedUser && own.userId === userId ? 1 : 0),
+    userId, isFirstPurchase: isFirstPurchase && usesByBuyer === 0, isMember, isAllowlisted: recipient !== undefined, now: await clock(q),
+    uses: row.uses - (own ? 1 : 0), usesByBuyer,
   })
   if (!answer.ok) return answer
   if (theirs.lines.length === 0) return { ok: false, reason: 'out_of_scope' }
