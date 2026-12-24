@@ -837,6 +837,9 @@
           "name": "."
         },
         {
+          "name": "d1"
+        },
+        {
           "name": "health"
         },
         {
@@ -849,6 +852,9 @@
           "name": "neon-serverless"
         },
         {
+          "name": "node-pg"
+        },
+        {
           "name": "one-write"
         },
         {
@@ -858,16 +864,10 @@
           "name": "postgres-js"
         },
         {
-          "name": "node-pg"
-        },
-        {
           "name": "rate-limit"
         },
         {
           "name": "set-based"
-        },
-        {
-          "name": "d1"
         },
         {
           "name": "testing"
