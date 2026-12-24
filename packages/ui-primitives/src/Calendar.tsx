@@ -3,6 +3,7 @@ import { DayPicker, Nav, type NavProps } from 'react-day-picker'
 import { useHeld } from './choice'
 import { cn, surface } from './cva'
 import { useDirection } from './direction'
+import { useLocale } from './locale'
 
 export interface DateRange {
   from?: Date
@@ -16,16 +17,64 @@ type Choice =
   /** The first click starts a range, and `to` is missing. The second ends it, also when it is an earlier day. The next one starts again. */
   | { mode: 'range'; value?: DateRange | null; defaultValue?: DateRange; onValueChange?(value: DateRange | undefined): void }
 
+/** The words of a calendar. Days and months come from the browser, in the language of the page. */
+export interface CalendarTexts {
+  today: string
+  selected: string
+  previousMonth: string
+  nextMonth: string
+}
+
+const TEXTS: CalendarTexts = {
+  today: 'Today',
+  selected: 'selected',
+  previousMonth: 'Go to the Previous Month',
+  nextMonth: 'Go to the Next Month',
+}
+
 export type CalendarProps = Choice & {
   /** The month that shows. Without it, people start at the day that is chosen, or today. */
   month?: Date
   onMonthChange?(month: Date): void
+  /** Such as `de` or `ar-EG`. The language of the page, from `<html lang>`, unless you say otherwise. */
+  locale?: string
+  /** Your own words, for example in another language. */
+  texts?: Partial<CalendarTexts>
 }
 
-const labels = {
-  // The day stands alone, "June 15, 2025" and not "June 15th": people say the number that they see on the button.
-  labelDayButton: (date: Date, chosen: { today?: boolean; selected?: boolean }) =>
-    [chosen.today && 'Today', date.toLocaleDateString('en-US', { dateStyle: 'full' }), chosen.selected && 'selected'].filter(Boolean).join(', '),
+/** 0 is Sunday. Not every browser knows it. */
+function firstWeekday(locale: string): 0 | 1 | 2 | 3 | 4 | 5 | 6 | undefined {
+  const info = new Intl.Locale(locale) as { getWeekInfo?(): { firstDay: number }; weekInfo?: { firstDay: number } }
+  const day = (info.getWeekInfo?.() ?? info.weekInfo)?.firstDay
+  return day === undefined ? undefined : ((day % 7) as 0 | 1 | 2 | 3 | 4 | 5 | 6)
+}
+
+function wordsFor(locale: string, { today, selected, previousMonth, nextMonth }: CalendarTexts) {
+  const format = (options: Intl.DateTimeFormatOptions) => {
+    // The boxes are the days of this calendar, also where people use another one.
+    const formatter = new Intl.DateTimeFormat(locale, { ...options, calendar: 'gregory' })
+    return (date: Date) => formatter.format(date)
+  }
+  const month = format({ month: 'long', year: 'numeric' })
+  const day = format({ dateStyle: 'full' })
+  const number = new Intl.NumberFormat(locale)
+  return {
+    weekStartsOn: firstWeekday(locale),
+    formatters: {
+      formatCaption: month,
+      formatWeekdayName: format({ weekday: 'short' }),
+      formatDay: (date: Date) => number.format(date.getDate()),
+    },
+    labels: {
+      labelGrid: month,
+      labelWeekday: format({ weekday: 'long' }),
+      labelPrevious: () => previousMonth,
+      labelNext: () => nextMonth,
+      // The day stands alone, "June 15, 2025" and not "June 15th": people say the number that they see on the button.
+      labelDayButton: (date: Date, chosen: { today?: boolean; selected?: boolean }) =>
+        [chosen.today && today, day(date), chosen.selected && selected].filter(Boolean).join(', '),
+    },
+  }
 }
 
 // Two buttons that say what they do. As a landmark, each calendar on a page would need a name of its own for them.
@@ -69,7 +118,10 @@ function useOwn<V>(value: V | null | undefined, start: V | undefined, onValueCha
   return [useHeld<V | null>(value, own) ?? undefined, change] as const
 }
 
-export function Calendar({ month, onMonthChange, ...choice }: CalendarProps) {
+export function Calendar({ month, onMonthChange, locale: ownLocale, texts, ...choice }: CalendarProps) {
+  const locale = useLocale(ownLocale)
+  const { today, selected, previousMonth, nextMonth } = { ...TEXTS, ...texts }
+  const words = React.useMemo(() => wordsFor(locale, { today, selected, previousMonth, nextMonth }), [locale, today, selected, previousMonth, nextMonth])
   const [value, change] = useOwn<unknown>(choice.value, choice.defaultValue, choice.onValueChange as ((value: unknown) => void) | undefined)
   const first = value instanceof Date ? value : Array.isArray(value) ? (value as Date[])[0] : (value as DateRange | undefined)?.from
   const shared = {
@@ -78,7 +130,7 @@ export function Calendar({ month, onMonthChange, ...choice }: CalendarProps) {
     defaultMonth: first,
     onMonthChange,
     classNames: calendarClassNames,
-    labels,
+    ...words,
     components,
     showOutsideDays: true,
   }

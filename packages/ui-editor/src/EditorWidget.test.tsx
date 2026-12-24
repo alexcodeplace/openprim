@@ -644,6 +644,15 @@ describe('EditorWidget', () => {
     )
   })
 
+  it('takes your words', async () => {
+    render(<EditorWidget value="" onValueChange={vi.fn()} aria-label="Text" texts={{ bold: 'Fett', write: 'Schreiben', preview: 'Vorschau', formatting: (field) => `${field} gestalten`, shortcuts: 'Strg+B und Strg+I' }} />)
+    await editor('Text')
+    expect(screen.getByRole('toolbar', { name: 'Text gestalten' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Fett' })).toBeTruthy()
+    expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['Schreiben', 'Vorschau'])
+    expect(screen.getByText('Strg+B und Strg+I')).toBeTruthy()
+  })
+
   it('has no axe violations in its interactive Write state', async () => {
     const { container } = render(
       <EditorWidget

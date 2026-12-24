@@ -27,6 +27,12 @@ describe('Pagination', () => {
     expect(screen.getByRole('button', { name: 'Next' })).toBeDisabled()
   })
 
+  it('takes your words', () => {
+    render(<Pagination page={2} pageCount={3} onPageChange={() => {}} showBoundaryControls label="Seiten" texts={{ previous: 'Zurück', next: 'Weiter', first: 'Erste', firstPage: 'Erste Seite', last: 'Letzte', lastPage: 'Letzte Seite', page: (page, count) => `Seite ${page} von ${count}` }} />)
+    expect(screen.getAllByRole('button').map((button) => button.getAttribute('aria-label') ?? button.textContent)).toEqual(['Erste Seite', 'Zurück', 'Weiter', 'Letzte Seite'])
+    expect(screen.getByRole('status')).toHaveTextContent('Seite 2 von 3')
+  })
+
   it('supports opting into first and last controls and announces the new current page', () => {
     const onPageChange = vi.fn()
     const { rerender } = render(<Pagination page={2} pageCount={3} onPageChange={onPageChange} showBoundaryControls />)

@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import type { Editor } from '@tiptap/react'
 import { FORMAT_BUTTON_CLASSES } from './classes'
+import { textsFor, type EditorTexts } from './texts'
 
 export interface RichTextEditorToolbarState {
   editor: Editor | null
@@ -10,7 +11,12 @@ export interface RichTextEditorToolbarState {
   isBullet: boolean
 }
 
-export interface DefaultToolbarProps extends RichTextEditorToolbarState {}
+export interface DefaultToolbarProps extends RichTextEditorToolbarState {
+  /** Your own name for the row with the buttons. */
+  'aria-label'?: string
+  /** Your own words, for example in another language. */
+  texts?: Partial<EditorTexts>
+}
 
 function ToolbarButton({
   label,
@@ -43,11 +49,14 @@ export function DefaultToolbar({
   isItalic,
   isH2,
   isBullet,
+  'aria-label': ariaLabel = 'Formatting',
+  texts: ownTexts,
 }: DefaultToolbarProps) {
+  const texts = textsFor(ownTexts)
   return (
-    <div role="toolbar" aria-label="Formatting" className="flex max-w-full overflow-x-auto">
+    <div role="toolbar" aria-label={ariaLabel} className="flex max-w-full overflow-x-auto">
       <ToolbarButton
-        label="Bold"
+        label={texts.bold}
         pressed={isBold}
         onClick={() => {
           if (editor?.can().toggleBold()) {
@@ -58,7 +67,7 @@ export function DefaultToolbar({
         B
       </ToolbarButton>
       <ToolbarButton
-        label="Italic"
+        label={texts.italic}
         pressed={isItalic}
         onClick={() => {
           if (editor?.can().toggleItalic()) {
@@ -69,7 +78,7 @@ export function DefaultToolbar({
         I
       </ToolbarButton>
       <ToolbarButton
-        label="Heading 2 (H2)"
+        label={texts.heading}
         pressed={isH2}
         onClick={() => {
           if (editor?.can().toggleHeading({ level: 2 })) {
@@ -80,7 +89,7 @@ export function DefaultToolbar({
         H2
       </ToolbarButton>
       <ToolbarButton
-        label="Bullet list"
+        label={texts.list}
         pressed={isBullet}
         onClick={() => {
           if (editor?.can().toggleBulletList()) {

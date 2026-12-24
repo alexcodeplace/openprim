@@ -1,4 +1,4 @@
-import type { TransactionalDatabase } from '@openprim/db'
+import type { Executes, TransactionalDatabase } from '@openprim/db'
 import { createD1Client } from '@openprim/db/sqlite/d1'
 import type { MailMessage } from '@openprim/mail'
 import { sha256 } from '@openprim/util/crypto'
@@ -19,7 +19,6 @@ const config = {
 }
 
 type Schema = typeof customAuthSchema
-type QueryDb = { execute(query: SQLWrapper): PromiseLike<unknown> }
 
 function proofFrom(message: MailMessage): string {
   const href = message.text?.split('\n').at(-1)
@@ -32,7 +31,7 @@ function proofFrom(message: MailMessage): string {
 }
 
 describe.each(['sqlite', 'postgres'] as const)('the first admin on %s', dialect => {
-  let db: QueryDb
+  let db: Executes
   let postgres: Awaited<ReturnType<typeof startNativeProofDatabase<Schema>>> | undefined
   let sqlite: ReturnType<typeof createD1Client<Schema>> | undefined
   let runtime: Miniflare | undefined
@@ -45,9 +44,9 @@ describe.each(['sqlite', 'postgres'] as const)('the first admin on %s', dialect 
     ...config, db, dialect, scope, mail, rateLimit: { limit: async ({ key }) => ({ success: !key.endsWith('too-often@example.test') }) },
   })
 
-  const rows = async (query: SQLWrapper) => await db.execute(query) as readonly Record<string, unknown>[]
+  const rows = (query: SQLWrapper) => db.execute(query)
 
-  async function setup(target: QueryDb) {
+  async function setup(target: Executes) {
     for (const ddl of [authUsersCreationSql(), userSessionsCreationSql()]) await target.execute(sql.raw(ddl))
     await pushSchema(target as ReturnType<typeof createD1Client<Schema>>)
     await pushSchema(target as ReturnType<typeof createD1Client<Schema>>) // can run again

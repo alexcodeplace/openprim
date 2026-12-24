@@ -1,4 +1,5 @@
-import type { Querier, TransactionalDatabase } from './index.js'
+import type { Executes, Querier, Schema, TransactionalDatabase } from './index.js'
+import { lock, supportsPostgresTransactions } from './locking.js'
 import { neon } from './postgres/neon.js'
 import { createNeonServerlessClient } from './postgres/neon-serverless.js'
 import { createPgliteClient } from './postgres/pglite.js'
@@ -27,6 +28,16 @@ type RowShape = { x: number }
   const batched: Promise<readonly [readonly RowShape[]]> = neonHttp.batch([neonHttp.execute<RowShape>('')])
   void batched
 }
+
+// Every client fits a function that only runs SQL.
+const runners: readonly Executes[] = [neon(''), createNeonServerlessClient({ connectionString: '' }), createPostgresJsClient({ connectionString: '' }), createPgliteClient(), createD1Client(undefined)]
+void runners
+
+// A client that was asked with `supportsPostgresTransactions` opens transactions that fit `lock`.
+async function inTurn<Own extends Schema>(db: Querier<Own>): Promise<void> {
+  if (supportsPostgresTransactions(db)) await db.transaction((tx) => lock(tx, 'a'))
+}
+void inTurn
 
 // (b) concrete-assignable-to-agnostic — swap-survival on consumer params
 const q: Querier<S> = neon('')

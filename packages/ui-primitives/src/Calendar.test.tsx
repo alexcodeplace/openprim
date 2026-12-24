@@ -115,4 +115,26 @@ describe('Calendar', () => {
     )
     await expect(axe(container)).resolves.toHaveNoViolations()
   })
+
+  it('speaks the language of the page, and takes your words', () => {
+    document.documentElement.lang = 'de'
+    try {
+      render(<Calendar month={new Date(2025, 5, 1)} value={new Date(2025, 5, 15)} texts={{ selected: 'ausgewählt', previousMonth: 'Voriger Monat', nextMonth: 'Nächster Monat' }} />)
+      expect(screen.getByRole('grid', { name: 'Juni 2025' })).toBeTruthy()
+      expect(screen.getByRole('button', { name: 'Sonntag, 15. Juni 2025, ausgewählt' })).toBeTruthy()
+      expect(screen.getByRole('button', { name: 'Voriger Monat' })).toBeTruthy()
+      expect(screen.getByRole('button', { name: 'Nächster Monat' })).toBeTruthy()
+      expect(document.body.textContent).toContain('Mo')
+      expect(document.body.textContent).not.toMatch(/June|Mon/)
+    } finally {
+      document.documentElement.lang = ''
+    }
+  })
+
+  it('takes a locale of your own, and keeps the days of this calendar', () => {
+    render(<Calendar locale="th-TH-u-nu-latn" month={new Date(2025, 5, 1)} />)
+    // Not 2568, the year of the Thai calendar.
+    expect(screen.getByRole('grid').getAttribute('aria-label')).toContain('2025')
+    expect(screen.getByRole('grid')).toHaveAccessibleName(expect.stringContaining('มิถุนายน'))
+  })
 })

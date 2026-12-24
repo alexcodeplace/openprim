@@ -104,7 +104,7 @@ function ComboboxControl<T extends ComboboxOption>({
   }, [query, asked])
 
   const asks = open && load !== undefined
-  const found = useList<T>(({ cursor, signal }) => (asks ? load({ query: asked, cursor, signal }) : Promise.resolve(NOTHING)), [asks, asked])
+  const found = useList<T>(({ cursor, signal }) => (asks ? load({ query: asked, cursor, signal }) : Promise.resolve(NOTHING)), [asks, asked], { keepData: true })
   const fitting = (options ?? []).filter(({ label, description = '' }) => `${label} ${description}`.toLowerCase().includes(query.toLowerCase()))
   const items = load ? found.items : fitting.slice(0, count)
   const hasMore = load ? found.hasMore : fitting.length > count

@@ -9,14 +9,16 @@ export interface BreadcrumbItem {
 export interface BreadcrumbsProps {
   items: BreadcrumbItem[]
   separator?: React.ReactNode
+  /** For screen readers. */
+  label?: string
   className?: string
 }
 
-export function Breadcrumbs({ items, separator = '/', className }: BreadcrumbsProps) {
+export function Breadcrumbs({ items, separator = '/', label = 'Breadcrumb', className }: BreadcrumbsProps) {
   if (items.length === 0) return null
 
   return (
-    <nav aria-label="Breadcrumb" className={cn('flex items-center gap-1 text-sm', className)}>
+    <nav aria-label={label} className={cn('flex items-center gap-1 text-sm', className)}>
       <ol className="flex items-center gap-1 list-none m-0 p-0">
         {items.map((item, index) => {
           const isLast = index === items.length - 1

@@ -183,16 +183,15 @@ export function useMenus(client: MenuClient, { initialData }: LoadOptions<MenuRo
 /** One menu with its entries, and what can be done with them. A change shows at once. When it fails, the call throws, `error` says why, and the menu is as before. */
 export function useMenuTree(client: MenuClient, key: string, { initialData }: LoadOptions<MenuTree | null> = {}) {
   const { change, pending, error: notChanged, forget } = useChange()
-  const { data, loading, error, reload } = useLoad(
+  const { data: loaded, loading, error, reload } = useLoad(
     async () => {
       forget()
-      return { key, tree: await client.getMenuTree(key) }
+      // In an object of its own, so that every answer is a new one.
+      return { tree: await client.getMenuTree(key) }
     },
     [key],
-    { initialData: initialData === undefined ? undefined : { key, tree: initialData } },
+    { initialData: initialData === undefined ? undefined : { tree: initialData } },
   )
-  // With another `key`, the old menu is gone at once. Nobody should change it by mistake.
-  const loaded = data?.key === key ? data : undefined
   // A change here belongs to what the server sent before it. With another answer it is gone by itself.
   const [changed, setChanged] = useState<{ loaded: typeof loaded; tree: MenuTree | null } | null>(null)
   const tree = changed && changed.loaded === loaded ? changed.tree : (loaded?.tree ?? null)
@@ -233,5 +232,5 @@ export function useMenuTree(client: MenuClient, key: string, { initialData }: Lo
     }
   }, [change, reload])
 
-  return { tree, loading: loading || (data !== undefined && !loaded && !error), error: error ?? notChanged, reload, pending, ...actions }
+  return { tree, loading, error: error ?? notChanged, reload, pending, ...actions }
 }

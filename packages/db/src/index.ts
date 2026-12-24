@@ -9,7 +9,7 @@ export {
   TransactionCapabilityError,
   withTransactionIdentity,
 } from './transaction.js'
-export type { TransactionIdentity } from './transaction.js'
+export type { Executes, TransactionIdentity } from './transaction.js'
 export { fromDrizzle } from './from-drizzle.js'
 
 /** The host's drizzle schema (pgTables + relations). db core defines none — it is generic over this. */
