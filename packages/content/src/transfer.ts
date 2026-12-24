@@ -20,7 +20,7 @@ import type { ContentSchema, ContentTransaction } from './schema.js'
 
 /** The same options for every step of an import. */
 export interface ImportOptions {
-  /** Cleans the HTML of entries and their versions. Without it, a text that has HTML is refused. */
+  /** Cleans the HTML of entries and their versions, and the rich text of fields. Without it, a text that has HTML is refused. */
   sanitize?: Sanitize
   /** Whether an entry may have this picture here. Needed when an entry has one. */
   mayUseMedia?(media: ContentMediaRef): boolean | Promise<boolean>
@@ -35,7 +35,7 @@ export interface ImportOptions {
   fields?: ImportFieldsOptions
 }
 
-export interface ImportFieldsOptions extends FieldsImportOptions {
+export interface ImportFieldsOptions extends Omit<FieldsImportOptions, 'sanitize'> {
   /** The type of record that the fields of entries are saved under. `content` when you leave it out. */
   recordType?: string
   /** Finds what fields refer to here, apart from the entries and terms of the file. */
@@ -67,7 +67,7 @@ export interface ImportPreview {
   conflicts: readonly ContentOperationError[]
   /** Why D1 cannot take the file, with the size or the number of statements. It is there when nothing else stops the import. */
   tooBig?: string
-  /** The same for fields. Here, `exists` is only a note. */
+  /** The same for fields. Here, `exists` stops the import only with `refuse`. */
   fields?: FieldsImportPreview
 }
 
@@ -88,7 +88,7 @@ export async function previewImport(db: ContentDb, actor: Actor, file: ContentAr
     : { plan: await inTransaction(db, (reader) => engine.planContentImport(reader, actor, authorization, bundle, input)), tooBig: undefined }
   const content = { counts, conflicts, ...(tooBig ? { tooBig } : {}) }
   if (!fields) return content
-  return { ...content, fields: await previewFieldsImport(fieldsOf(db), actor, { file: fields.file, types: [fields.recordType], remap: remapOf(mappings, fields) }, fields.options) }
+  return { ...content, fields: await previewFieldsImport(fieldsOf(db), actor, { file: fields.file, onConflict, types: [fields.recordType], remap: remapOf(mappings, fields) }, fields.options) }
 }
 
 /**
@@ -260,10 +260,10 @@ async function open({ fields: file, ...rest }: ContentArchive, options: ImportOp
   return { bundle, fields, scope: { tenantKey: fields ? SCOPES.withFields : SCOPES.content, typeKeys: bundle.types.map((type) => (type as { key: string }).key) } }
 }
 
-function fieldsOptionsOf({ fields }: ImportOptions): FieldsImportOptions | undefined {
+function fieldsOptionsOf({ fields, sanitize }: ImportOptions): FieldsImportOptions | undefined {
   if (!fields) return undefined
   const { recordType: _recordType, remap: _remap, ...options } = fields
-  return options
+  return { ...options, ...(sanitize ? { sanitize } : {}) }
 }
 
 /** Both packages have their tables in the same database. */

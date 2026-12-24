@@ -122,7 +122,7 @@ describe.each((await bothDatabases()).map(([name, from], index) => [name, from, 
     const file = await read(), [record] = file.entities!, [version] = file.revisions!
     const long = { ...file, entities: ['entry-1', 'entry-2'].map((entityId) => ({ ...record!, sourceRef: { entityType: 'content', entityId }, values: { about: { headline: 'x'.repeat(600_000) } } })) }
     const many = { ...file, revisions: Array.from({ length: 460 }, (_, index) => ({ ...version!, sourceRevisionKey: `version-${index}`, createdAt: new Date(index).toISOString() })) }
-    for (const [large, why] of [[long, /the field values take 1\.2\d? MB of 1 MB/], [many, /undoing it takes 9\d\d of 900 statements/]] as const) {
+    for (const [large, why] of [[long, /all its parts together take 1\.2\d? MB of 1 MB/], [many, /undoing it takes 9\d\d of 900 statements/]] as const) {
       const { tooBig } = await previewFieldsImport(to.db, admin, { file: large }, options)
       if (name === 'PostgreSQL') {
         expect(tooBig).toBeUndefined()
@@ -133,5 +133,12 @@ describe.each((await bothDatabases()).map(([name, from], index) => [name, from, 
       await expect(startFieldsImport(to.db, admin, { file: large, id }, options)).rejects.toMatchObject({ code: 'limit', message: tooBig, publicError: { status: 413 } })
       expect(await getFieldsImport(to.db, admin, { id }, options)).toBeNull()
     }
+  }, 90_000)
+
+  it('says before it starts that a group is different here, when it should be kept', async () => {
+    const file = await read(), input = { file, onConflict: 'keep' } as const
+    await registerFieldGroups(to.db, [{ ...about, title: 'Another one' }])
+    expect((await previewFieldsImport(to.db, admin, input, options)).conflicts).toContainEqual({ section: 'definitions', sourceKey: 'about@1', kind: 'incompatibleVersion' })
+    await expect(startFieldsImport(to.db, admin, input, options)).rejects.toMatchObject({ code: 'validation', field: 'file' })
   }, 90_000)
 })

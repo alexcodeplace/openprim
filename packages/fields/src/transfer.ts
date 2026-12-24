@@ -13,6 +13,7 @@ import type {
 } from './import.js'
 import { toEntity, type RecordRef } from './model.js'
 import { inTransaction, orSayChanged, type FieldsDb, type Reader } from './one-write.js'
+import type { SetValuesOptions } from './record-values.js'
 import type { FieldsSchema, FieldsTransaction } from './schema.js'
 import { contextOf, createFieldTypeRegistry, type FieldTypeRegistry } from './types.js'
 
@@ -44,7 +45,9 @@ export interface FieldsImportInput {
 }
 
 /** The same options for every step of an import. */
-export interface FieldsImportOptions extends FieldsDefinitionOptions {
+export interface FieldsImportOptions extends Omit<FieldsDefinitionOptions, 'sanitizer'> {
+  /** Cleans the HTML of rich text, as in `setValues`. Without it, a file with rich text is refused. */
+  readonly sanitize?: SetValuesOptions['sanitize']
   /** Returns queries of yours, for example for an audit log. They are saved together with the step, or not at all. */
   readonly onChange?: OnFieldsImportChange
 }
@@ -78,14 +81,17 @@ export function exportFields(db: FieldsDb, actor: Actor, { groups, records = [],
   return readTogether<FieldsSchema, FieldsExportManifest>(db, (reader) => (isD1Client(reader) ? files.exportFieldsD1 : files.exportFields)(reader, selection, contextOf(actor, options)))
 }
 
-/** What `startFieldsImport` would do. `tooBig` stops it, and every conflict but `exists`, because something would be left out. */
+/**
+ * What `startFieldsImport` would do with the same `onConflict`. `tooBig` stops it, and every conflict but `exists`, because something would be
+ * left out. `exists` stops it with `refuse`.
+ */
 export async function previewFieldsImport(db: FieldsDb, actor: Actor, input: FieldsImportInput, options: FieldsImportOptions): Promise<FieldsImportPreview> {
-  const file = await open(actor, input, options)
+  const file = await open(actor, input, options), policy = input.onConflict === 'keep' ? POLICIES.keep : POLICIES.replace
   if (!isD1Client(db)) {
-    const { counts, conflicts } = await inTransaction(db, (tx) => file.plan(tx))
+    const { counts, conflicts } = await inTransaction(db, (tx) => file.plan(tx, policy))
     return { counts, conflicts }
   }
-  const plan = await file.plan(db), tooBig = blocking(plan).length ? undefined : await file.tooBig(db, plan)
+  const plan = await file.plan(db, policy), tooBig = blocking(plan).length ? undefined : await file.tooBig(db, plan)
   return { counts: plan.counts, conflicts: plan.conflicts, ...(tooBig ? { tooBig } : {}) }
 }
 
@@ -219,10 +225,10 @@ const commandFor = ({ planId, manifestHash, scope }: FieldsImportPlan, journal: 
 })
 
 /** What every step needs. An import that is running keeps the name that its code definitions had when it started. */
-async function bindings(actor: Actor, options: FieldsImportOptions, version = 'code') {
+async function bindings(actor: Actor, { sanitize, ...options }: FieldsImportOptions, version = 'code') {
   const definitions = { version, groups: options.codeGroups ?? [], optionsPages: options.codePages ?? [], blocks: options.codeBlocks ?? [] }
   const code: CodeFieldsRegistrySnapshot = { ...definitions, canonicalHash: await fieldsRequestHash(definitions) }
-  return { registry: options.fieldTypeRegistry ?? createFieldTypeRegistry(), code, context: contextOf(actor, options) }
+  return { registry: options.fieldTypeRegistry ?? createFieldTypeRegistry(), code, context: contextOf(actor, { ...options, ...(sanitize ? { sanitizer: { sanitizeHtml: sanitize } } : {}) }) }
 }
 
 const parse = (file: FieldsExportManifest, registry: FieldTypeRegistry) => engine.parseFieldsImport(new TextEncoder().encode(JSON.stringify(file)), LIMITS, registry)
@@ -234,7 +240,7 @@ async function open(actor: Actor, { file, types, remap }: FieldsImportInput, opt
   const entityTypes = types ?? [...new Set([...entities, ...revisions, ...blockDocuments].map(({ sourceRef }) => sourceRef.entityType))]
   if (entityTypes.length === 0) refuse('validation', 'the file has no records, so `types` has to say which types of records its definitions are for', 'types')
   const same = async <T>(value: T) => value
-  const plan = (reader: Reader, policy: engine.FieldsImportConflictPolicy = 'replaceMapped') => {
+  const plan = (reader: Reader, policy: engine.FieldsImportConflictPolicy) => {
     // The text of a shared block is not in the file, so it has to be here.
     const shared = createReusableBlockResolver(reader), reusableBlock = async (id: string) => await shared.resolve(id, context) ? id : null
     const remappers: FieldsImportRemappers = { entity: same, user: same, media: same, term: same, reusableBlock, ...remap }

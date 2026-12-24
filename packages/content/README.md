@@ -143,7 +143,7 @@ import { continueImport, exportContent, previewImport, publishImport, startImpor
 const file = await exportContent(db, actor, { types: ['post'], revisions: true, fields: { authorization, codeBlocks } })
 
 const options = { sanitize, fields: { authorization, codeBlocks } } // the same for every step
-const { conflicts, tooBig } = await previewImport(otherDb, actor, file, { ...options, onConflict: 'keep' }) // writes nothing
+const { conflicts, tooBig, fields } = await previewImport(otherDb, actor, file, { ...options, onConflict: 'keep' }) // writes nothing. `fields` has its own `conflicts` and `tooBig`
 let job = await startImport(otherDb, actor, file, { ...options, onConflict: 'keep' })
 while (job.state === 'applying') job = await continueImport(otherDb, actor, job.id, file, options)
 
@@ -151,14 +151,14 @@ do job = await publishImport(otherDb, actor, job.id, options)
 while (job.state === 'publishing')
 ```
 
-- `onConflict` says what happens to a type, status, field group, term or entry that is here already: `refuse` stops the import, also when it is the same, `keep` leaves it as it is, and `replace` takes what the file has. For a site with the same types, use `keep` or `replace`.
+- `onConflict` says what happens to a type, status, field group, term or entry that is here already: `refuse` stops the import, also when it is the same, `keep` leaves it as it is, and `replace` takes what the file has. With `keep`, an entry that has no fields or no blocks here still gets the ones of the file. For a site with the same types, use `keep` or `replace`.
 - `undoImport` takes everything back, before or after you published it. Call it until the state is `undone`. It refuses when somebody changed something of it since.
 - The person needs `content.import` and the rights of the types for what the file does, such as creating and publishing entries. `authorization` is the one that changes of field definitions ask, too. See `@openprim/fields`.
 - Give `startImport` an `id` of yours, a UUID, and the same call gives the import that exists. `getImport` tells where it is.
 - An entry with a picture needs `mayUseMedia`, which says whether it may be used here. Pictures themselves, shared blocks and people are not in the file. `fields.remap` finds them when they have other ids here.
 - `onChange` returns queries of yours that are saved together with publishing or undoing, for example for an audit log.
 
-On D1, an import can have up to 1.95 MB and 900 statements, which is about 200 short entries, and all field values of the site together up to 1 MB. `previewImport` and `startImport` say at once when it is more. Postgres has no such limit.
+On D1, an import can have up to 1.95 MB and 900 statements, which is about 200 short entries, and all field values of the site together at most 1 MB. `previewImport` and `startImport` say at once when it is more. With many small values, the 30 seconds that D1 gives a batch can be over earlier. Then nothing is changed. Postgres has no such limit.
 
 When something is refused, the `publicError` of the error says what to answer, with a `code` and a `status` such as 404, 409 or 422. Most are a `ContentLifecycleError`. `exportContent` and `importContent` throw a `ContentMigrateError`, the calls for an import a `ContentImportError`, a missing right such as `content.export` or `fields.edit` is a `PermissionDeniedError`, and what is wrong with fields or blocks comes from `@openprim/fields`.
 

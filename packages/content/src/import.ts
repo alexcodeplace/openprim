@@ -515,13 +515,14 @@ async function tooBigForD1(parsed: ParsedBundle, plan: ContentImportPlan, corpus
     if (mutations.length) ledger.push({ batch: ledger.length, staged: { section, offset: 0, mutations } })
   }
   const payload = { session, batches: ledger.map(({ batch, staged }) => ({ batch, beforeImage: staged })), plan, authorizationInput: authorizationInputFromPlan(plan), preflightDestinationCorpusSnapshot: corpus.snapshot }
-  const bytes = d1Encoder.encode(JSON.stringify(payload)).byteLength, found: string[] = [], megabytes = (size: number) => `${Math.ceil(size / 10_000) / 100} MB`
-  if (bytes > D1_ROW_BYTES) found.push(`it takes ${megabytes(bytes)} of ${megabytes(D1_ROW_BYTES)} in one row`)
+  const bytes = d1Encoder.encode(JSON.stringify(payload)).byteLength, megabytes = (size: number) => `${Math.ceil(size / 10_000) / 100} MB`
+  if (bytes > D1_ROW_BYTES) return `this import is too big for D1: it takes ${megabytes(bytes)} of ${megabytes(D1_ROW_BYTES)} in one row`
 
+  const tooMany = (what: string, count: number) => count > D1_STATEMENTS ? `this import is too big for D1: ${what} it takes ${count} of ${D1_STATEMENTS} statements` : undefined
+  const alone = tooMany('undoing', reverseStatementCount(ledger))
+  if (alone) return alone
   const published = predictPostPublishSnapshot(corpus.snapshot, ledger, session), compared = planD1CorpusGuards(corpus.snapshot).count + planD1CorpusGuards(published).count
-  const publish = compared + publishStatementCount(ledger, published), undo = compared + reverseStatementCount(ledger), statements = Math.max(publish, undo)
-  if (statements > D1_STATEMENTS) found.push(`${publish > undo ? 'publishing' : 'undoing'} it takes ${statements} of ${D1_STATEMENTS} statements`)
-  return found.length ? `this import is too big for D1: ${found.join(', ')}` : undefined
+  return tooMany('publishing', compared + publishStatementCount(ledger, published)) ?? tooMany('undoing', compared + reverseStatementCount(ledger))
 }
 
 /** Prepare a content-import start for one host-owned atomic D1 batch. */

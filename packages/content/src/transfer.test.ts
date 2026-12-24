@@ -13,7 +13,7 @@ import { loadEntry, restoreEntryVersion, saveEntry } from './with-fields.js'
 
 const about: FieldGroup = {
   key: 'about', title: 'About', active: true, location: [[{ parameter: 'entityType', operator: 'eq', value: 'content' }]],
-  fields: [{ key: 'lead', name: 'lead', label: 'Lead', type: 'text', settings: {} }],
+  fields: [{ key: 'lead', name: 'lead', label: 'Lead', type: 'text', settings: {} }, { key: 'text', name: 'text', label: 'Text', type: 'richText', settings: {} }],
 }
 const teaser: FieldGroup = {
   key: 'teaser', title: 'Teaser', active: true, location: [[{ parameter: 'surface', operator: 'eq', value: 'block' }]],
@@ -40,7 +40,7 @@ describe.each((await bothDatabases()).map(([name, from], index) => [name, from, 
     }
     await registerContentTypes(from.db, types)
     await registerFieldGroups(from.db as unknown as FieldsDb, [about, teaser])
-    const first = await saveEntry(from.db, admin, null, { type: 'article', slug: 'first', title: 'One', body: '<p>Text</p>', fields: { about: { lead: 'Before' } }, blocks }, editing)
+    const first = await saveEntry(from.db, admin, null, { type: 'article', slug: 'first', title: 'One', body: '<p>Text</p>', fields: { about: { lead: 'Before', text: '<p>Rich</p>' } }, blocks }, editing)
     id = first.entry.id
     await saveEntry(from.db, admin, id, { title: 'Two', fields: { about: { lead: 'After' } } }, { ...editing, version: first.version })
   })
@@ -69,7 +69,7 @@ describe.each((await bothDatabases()).map(([name, from], index) => [name, from, 
 
     for (let time = 1; time <= 2; time++) expect(await publishImport(to.db, admin, own, options)).toEqual({ id: own, state: 'published' })
     const moved = (await loadEntry(to.db, admin, id, { codeBlocks: [hero] }))!
-    expect(moved).toMatchObject({ entry: { title: 'Two', body: '<p>Text</p>' }, fields: { about: { lead: 'After' } }, blocks })
+    expect(moved).toMatchObject({ entry: { title: 'Two', body: '<p>Text</p>' }, fields: { about: { lead: 'After', text: '<p>Rich</p>' } }, blocks })
     expect((await listRevisions(to.db, admin, id)).items).toMatchObject([{ title: 'One' }])
 
     for (let time = 1; time <= 2; time++) expect(await undoImport(to.db, admin, own, options)).toEqual({ id: own, state: 'undone' })

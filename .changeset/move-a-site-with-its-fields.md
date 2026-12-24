@@ -39,7 +39,7 @@ Fields that do not belong to content have the same calls in `@openprim/fields/mi
 | `publishFieldsImport(tx, importId, command, …)`, `preparePublishFieldsImportD1` | `publishFieldsImport(db, actor, { id }, options)` |
 | `rollbackFieldsImport`, `prepareRollbackFieldsImportD1`, `planPublishedFieldsImportReverse`, `planPublishedFieldsImportReverseD1`, `reversePublishedFieldsImport`, `prepareReversePublishedFieldsImportD1` | `undoFieldsImport(db, actor, { id }, options)` |
 | `codeRegistry: { version, groups, optionsPages, blocks, canonicalHash }` | `codeGroups`, `codePages` and `codeBlocks` in `options` |
-| `registry` and `context` as arguments | `fieldTypeRegistry`, `authorization`, `sanitizer` and the rest of the context in `options`, and the person as `actor` |
+| `registry` and `context` as arguments | `fieldTypeRegistry`, `authorization` and the rest of the context in `options`, with `sanitize` for `sanitizer: { sanitizeHtml }`, and the person as `actor` |
 | `isFieldsImportError` and the types `FieldsExportManifest`, `FieldsImportConflict`, `FieldsImportErrorCode`, `FieldsImportEvent`, `FieldsImportRemappers`, `OnFieldsImportChange` from `@openprim/fields` | the same names from `@openprim/fields/migrate` |
 
 An import takes block documents with their blocks: the ones that people made come along, and for the ones in your code, give `codeBlocks`. Documents can be as large as the `blockPolicy` of the other site allowed, and blocks that are switched off stay as they are. What the file needs and the site does not have, such as a shared block, is a conflict before anything starts.

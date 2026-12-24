@@ -2015,6 +2015,7 @@ export async function tooBigForD1(
   }
   check('all its parts together', bytesOf(staged.map(({ item, ...at }) => ({ ...at, canonicalHash: plan.planId, payload: JSON.stringify(item) }))))
   check('the values that it replaces', bytesOf(staged.filter(({ section, item }) => (section === 'entities' || section === 'options') && item.action !== 'skip').map(({ item }) => item.before)))
+  if (found.size) return answer()
 
   const journal = { staging: { hostSessionId: crypto.randomUUID(), visibility: 'hiddenUntilPublish' } } as const
   checkCorpus(await publishedFieldsCorpus(before, journal, plan, staged))

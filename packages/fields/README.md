@@ -130,9 +130,9 @@ do job = await publishFieldsImport(otherDb, actor, { id: job.id }, options)
 while (job.state === 'publishing')
 ```
 
-`options` are the ones of the part above. The file has the groups with all their versions, and on request `revisions`, `blocks` and `optionsPages`. Passwords are never in it. Blocks in your code are not in it either, so give `codeBlocks`. `remap` finds records, people, files, terms and shared blocks that have another id here. `previewFieldsImport` says what is here already and what is missing, and `undoFieldsImport` takes everything back: call it until the state is `undone`.
+`options` are the ones of the part above, and `sanitize` for rich text. The file has the groups with all their versions, and on request `revisions`, `blocks` and `optionsPages`. Passwords are never in it. Blocks in your code are not in it either, so give `codeBlocks`. `remap` finds records, people, files, terms and shared blocks that have another id here. `previewFieldsImport` says what is here already and what is missing, and `undoFieldsImport` takes everything back: call it until the state is `undone`.
 
-On D1, all values of these types of records together can have up to 1 MB, with the ones that are there already. `previewFieldsImport` and `startFieldsImport` say at once when it is more. Postgres has no such limit.
+On D1, all values of these types of records together can have at most 1 MB, with the ones that are there already. `previewFieldsImport` and `startFieldsImport` say at once when it is more. With many small values, the 30 seconds that D1 gives a batch can be over earlier. Then nothing is changed. Postgres has no such limit.
 
 ## From an older version
 
