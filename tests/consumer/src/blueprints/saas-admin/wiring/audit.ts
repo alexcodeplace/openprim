@@ -1,5 +1,5 @@
 /** Who did what in a team. An entry is saved in the transaction of the change, so there is none without the other. */
-import { listAudit, recordAudit } from '@openprim/audit'
+import { listAudit, recordAudit, type AuditEvent } from '@openprim/audit'
 import { assertCan, type Actor } from '@openprim/util/actor'
 import { refusal } from '@openprim/util/calls'
 import type { Db, On } from './db.js'
@@ -10,8 +10,11 @@ export function teamOf({ tenantId }: Actor): string {
   return tenantId
 }
 
-export async function record(on: On, actor: Actor, action: string, [entityType, entityId]: readonly [type: string, id: string], metadata?: Record<string, unknown>): Promise<void> {
-  await recordAudit(on, { actorId: actor.userId, action, entityType, entityId, tenantId: teamOf(actor), metadata })
+export const entry = (actor: Actor, action: string, [entityType, entityId]: readonly [type: string, id: string], metadata?: Record<string, unknown>): AuditEvent =>
+  ({ actorId: actor.userId, action, entityType, entityId, tenantId: teamOf(actor), metadata })
+
+export async function record(on: On, ...about: Parameters<typeof entry>): Promise<void> {
+  await recordAudit(on, entry(...about))
 }
 
 export async function listLog(db: Db, actor: Actor, cursor?: string) {

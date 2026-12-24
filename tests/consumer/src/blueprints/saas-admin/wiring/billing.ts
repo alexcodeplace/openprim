@@ -2,6 +2,7 @@
  * The Pro plan is a subscription at Stripe. `dbSubscriptions` keeps it, and says in one transaction with it which plan the team has now: after a
  * payment, when a card is refused for days, after a refund, and at the end. It needs `npm install stripe`, too.
  */
+import { auditStatement } from '@openprim/audit'
 import { ingestWebhook, type PaymentProvider } from '@openprim/billing'
 import { dbWebhookEvents } from '@openprim/billing/store-db'
 import { stripe } from '@openprim/billing/stripe'
@@ -10,7 +11,7 @@ import { stripeSubscriptions } from '@openprim/billing/subscriptions/stripe'
 import { dbLedger } from '@openprim/ledger'
 import { assertCan, system, type Actor } from '@openprim/util/actor'
 import { refusal } from '@openprim/util/calls'
-import { record, teamOf } from './audit.js'
+import { entry, record, teamOf } from './audit.js'
 import type { Db } from './db.js'
 import type { AppJobs } from './jobs.js'
 import { plans } from './plans.js'
@@ -32,12 +33,11 @@ export function createBilling(db: Db, { payments, jobs, origin }: { payments: Pa
   const subscriptions = dbSubscriptions(db, {
     provider: payments.subscriptions,
     ledger,
-    async onChange(tx, { owner, plan, active, activeUntil, status }) {
-      const { plan: before } = await plans.planOf(tx, owner)
+    async onChange(tx, { owner, plan, active, activeUntil, status }, before) {
       await plans.setPlan(tx, owner, active ? plan : null, { until: activeUntil })
       await record(tx, { ...system, tenantId: owner }, 'plan.changed', ['team', owner], { plan, active, status })
       // Stripe sends the receipts, if you turn that on. This is for the first payment, and not for every month.
-      if (active && plan !== before) await jobs.add(tx, 'planStarted', { teamId: owner })
+      if (active && !before.active) await jobs.add(tx, 'planStarted', { teamId: owner })
     },
   })
 
@@ -59,13 +59,9 @@ export function createBilling(db: Db, { payments, jobs, origin }: { payments: Pa
     /** They keep the plan for what they have paid. */
     async cancel(actor: Actor): Promise<void> {
       const owner = payingTeam(actor)
-      const before = await subscriptions.get(owner)
-      const after = await subscriptions.cancel({ owner })
-      if (!after) throw refusal('NO_SUBSCRIPTION', 404)
-      // A second click, or one that is over already.
-      if (before?.status === after.status && before.endsAt?.getTime() === after.endsAt?.getTime()) return
       // `plan.changed` says that it ends, and this says who wanted it.
-      await record(db, actor, 'plan.cancelled', ['team', owner])
+      const { subscription } = await subscriptions.cancel({ owner, alsoSave: (_subscription, tx) => [auditStatement(tx, entry(actor, 'plan.cancelled', ['team', owner]))] })
+      if (!subscription) throw refusal('NO_SUBSCRIPTION', 404)
     },
 
     /** Finds what a lost message would have said, and ends what was not paid. */

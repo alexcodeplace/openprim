@@ -47,7 +47,7 @@ function createFakeStripe() {
       read: async (ref) => ({ ...find(ref) }),
       change: outside,
       async end(ref) { find(ref).status = 'ended' },
-      async endLater(ref) { find(ref).endsAt = find(ref).paidUntil },
+      async endLater(ref) { Object.assign(find(ref), { endsAt: find(ref).paidUntil, canceled: true }) },
       newsOf: async (event) => (event.kind === 'other' ? event.raw as SubscriptionNews : undefined),
     },
   }
