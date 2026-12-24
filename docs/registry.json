@@ -903,7 +903,7 @@
       ]
     },
     "@openprim/fields": {
-      "version": "0.3.0",
+      "version": "0.4.0",
       "directory": "packages/fields",
       "description": "Add custom fields and content blocks to any record, and filter records by field.",
       "deps": [
@@ -929,7 +929,7 @@
       ]
     },
     "@openprim/fields-react": {
-      "version": "0.1.5",
+      "version": "0.1.6",
       "directory": "packages/fields-react",
       "description": "React editors for custom fields and content blocks.",
       "deps": [
