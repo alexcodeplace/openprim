@@ -4,12 +4,11 @@
  * Proves queryEntities → entityIds → listProducts wiring with capped propagation.
  */
 import { beforeEach, describe, expect, it } from 'vitest'
-import { resolveGroups, setEntityValues } from '@openprim/fields'
+import { setValues } from '@openprim/fields'
 import { seedProduct, type CatalogDb } from '../src/blueprints/commerce/wiring/catalog'
 import {
   createCommerceFacetingDb,
   facetedProductList,
-  productAttrsGroup,
   type FieldsDb,
   type SeededCommerceFaceting,
 } from '../src/blueprints/commerce/wiring/fields-faceting'
@@ -20,18 +19,7 @@ async function setProductColor(
   productId: string,
   color: string,
 ) {
-  const resolved = (
-    await resolveGroups(fieldsDb, {
-      entityType: 'product',
-      codeGroups: [productAttrsGroup],
-    })
-  ).find((g) => g.key === 'product_attrs')!
-  await setEntityValues(fieldsDb, seeded.fieldsEditor, {
-    ref: { entityType: 'product', entityId: productId },
-    groupId: 'product_attrs',
-    resolved,
-    values: { color },
-  })
+  await setValues(fieldsDb, seeded.fieldsEditor, { type: 'product', id: productId }, { product_attrs: { color } })
 }
 
 describe('commerce faceting wiring (fields queryEntities → catalog listProducts)', () => {

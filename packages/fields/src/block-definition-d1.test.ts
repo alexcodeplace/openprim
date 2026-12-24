@@ -14,7 +14,7 @@ import {
   previewFieldBlockChangeD1,
   resolveFieldBlocks,
   resolveFieldDefinitionVersion,
-  resolveFinalFieldGroups,
+  resolveFieldGroups,
   type D1FieldBlockCreateInput,
   type D1FieldBlockChangeInput,
   type EntityRef,
@@ -26,7 +26,7 @@ import {
   type FieldGroup,
   type FieldsContext,
 } from './index.js'
-import { fieldsRecursiveEavForwardMigrationSql } from './migrate.js'
+import { fieldsRecursiveEavForwardMigrationSql } from './migrations/recursive-eav.js'
 import { fieldsRuntimeMigrationSql } from './revisions.js'
 
 const group: FieldGroup = {
@@ -117,7 +117,7 @@ describe('native Block definition creation', () => {
     expect(hidden.blocks.has(hero.key)).toBe(false)
     expect(hidden.currentRevisions.has(hero.key)).toBe(false)
     expect(await hidden.definitions.resolve(hero.key, 1)).toBeNull()
-    expect(await resolveFinalFieldGroups(db, { publishedOnly: true })).toEqual([])
+    expect(await resolveFieldGroups(db, { publishedOnly: true })).toEqual([])
     await expect(resolveFieldDefinitionVersion(db, group.key, 1, { publishedOnly: true }))
       .rejects.toMatchObject({ code: 'definition-not-found' })
 
@@ -125,7 +125,7 @@ describe('native Block definition creation', () => {
     const visible = await resolveFieldBlocks(db)
     expect(visible.currentRevisions.get(hero.key)).toBe(1)
     expect(await visible.definitions.resolve(hero.key, 1)).toMatchObject({ definition: hero })
-    expect(await resolveFinalFieldGroups(db, { publishedOnly: true })).toMatchObject([{ key: group.key, revision: 1 }])
+    expect(await resolveFieldGroups(db, { publishedOnly: true })).toMatchObject([{ key: group.key, revision: 1 }])
     expect(await resolveFieldDefinitionVersion(db, group.key, 1, { publishedOnly: true }))
       .toMatchObject({ definition: group })
   })

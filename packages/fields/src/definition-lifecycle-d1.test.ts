@@ -2,8 +2,8 @@ import { createD1Client, type D1Client } from '@openprim/db/sqlite/d1'
 import { sql } from 'drizzle-orm'
 import { Miniflare } from 'miniflare'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { defineFinalFieldGroup, prepareCreateFieldGroupD1 } from './index.js'
-import { fieldsRecursiveEavForwardMigrationSql } from './migrate.js'
+import { defineFieldGroup, prepareCreateFieldGroupD1 } from './index.js'
+import { fieldsRecursiveEavForwardMigrationSql } from './migrations/recursive-eav.js'
 import { fieldsRuntimeMigrationSql } from './revisions.js'
 import type { FieldGroup } from './schema.js'
 import type { FieldsContext } from './types.js'
@@ -96,7 +96,7 @@ describe('native D1 field group creation', () => {
       },
     }
     await expect(prepareCreateFieldGroupD1(client, group, denied, input)).rejects.toMatchObject({ code: 'access-denied' })
-    await expect(prepareCreateFieldGroupD1(client, group, admin, { ...input, codeGroups: [defineFinalFieldGroup(group)] }))
+    await expect(prepareCreateFieldGroupD1(client, group, admin, { ...input, codeGroups: [defineFieldGroup(group)] }))
       .rejects.toMatchObject({ code: 'validation' })
     await expect(prepareCreateFieldGroupD1(client, group, admin, { ...input, prepareAuthority: () => [] }))
       .rejects.toMatchObject({ code: 'capability-unavailable' })

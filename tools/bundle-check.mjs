@@ -1704,7 +1704,7 @@ console.log('WORKERS-SAFE PASS: commerce-marketplace core externalizes drizzle/d
 const fieldsCoreEntry = 'tmp-fields-core-entry.mjs'
 writeFileSync(
   fieldsCoreEntry,
-  "import { defineFieldGroup, validateValues, fieldsMigrationSql } from '@openprim/fields'; globalThis.x = [defineFieldGroup, validateValues, fieldsMigrationSql];",
+  "import { defineFieldGroup, setValues, fieldsMigrationSql } from '@openprim/fields'; globalThis.x = [defineFieldGroup, setValues, fieldsMigrationSql];",
 )
 
 const fieldsCoreResult = await build({

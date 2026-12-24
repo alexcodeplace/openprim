@@ -1,7 +1,7 @@
 import type {
-  FieldDefinition as LegacyFieldDefinition,
-  FieldGroup as LegacyFieldGroup,
-  FieldValue as LegacyFieldValue,
+  SimpleFieldDefinition,
+  SimpleFieldGroup,
+  SimpleFieldValue,
 } from './model.js'
 import {
   canonicalFieldGroupHash,
@@ -13,10 +13,10 @@ import {
   type FieldValueNodeRow,
 } from './schema.js'
 
-function plainDefault(value: LegacyFieldValue | undefined): unknown {
+function plainDefault(value: SimpleFieldValue | undefined): unknown {
   if (value === undefined) return undefined
   if (value instanceof Date) return value.toISOString()
-  if (Array.isArray(value)) return value.map((item) => plainDefault(item as LegacyFieldValue))
+  if (Array.isArray(value)) return value.map((item) => plainDefault(item as SimpleFieldValue))
   if (typeof value === 'object' && value !== null) {
     const output: Record<string, unknown> = {}
     for (const [key, child] of Object.entries(value)) {
@@ -28,7 +28,7 @@ function plainDefault(value: LegacyFieldValue | undefined): unknown {
 }
 
 function sharedField(
-  field: LegacyFieldDefinition,
+  field: SimpleFieldDefinition,
 ): {
   key: string
   name: string
@@ -48,7 +48,7 @@ function sharedField(
   }
 }
 
-export function legacyFieldToFinalDefinition(field: LegacyFieldDefinition): AnyFieldDefinition {
+export function legacyFieldToFinalDefinition(field: SimpleFieldDefinition): AnyFieldDefinition {
   const shared = sharedField(field)
   switch (field.type) {
     case 'text':
@@ -134,7 +134,7 @@ export function legacyFieldToFinalDefinition(field: LegacyFieldDefinition): AnyF
   }
 }
 
-export function legacyFieldGroupToFinalDefinition(group: LegacyFieldGroup): FieldGroup {
+export function legacyFieldGroupToFinalDefinition(group: SimpleFieldGroup): FieldGroup {
   const location = [[
     { parameter: 'entityType', operator: 'eq' as const, value: group.location.entityType },
     ...(group.location.subType === undefined
@@ -153,7 +153,7 @@ export function legacyFieldGroupToFinalDefinition(group: LegacyFieldGroup): Fiel
 }
 
 export async function materializeLegacyFieldDefinitionVersion(
-  group: LegacyFieldGroup,
+  group: SimpleFieldGroup,
   origin: FieldsDefinitionOrigin = 'db',
 ): Promise<FieldDefinitionVersion> {
   const definition = legacyFieldGroupToFinalDefinition(group)

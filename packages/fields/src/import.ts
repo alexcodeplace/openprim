@@ -685,7 +685,6 @@ function sectionItems(plan:FieldsImportPlan,section:FieldsImportSection):readonl
   if(section==='options')return Object.freeze((m.options??[]).map((data)=>({kind:'optionsValues',data,key:data.pageKey})))
   return Object.freeze((m.blockDocuments??[]).map((data)=>({kind:'blockDocument',data,key:sourceKey(data.sourceRef)})))
 }
-function conflictExists(plan:FieldsImportPlan,section:FieldsImportConflict['section'],key:string):boolean{return plan.conflicts.some((conflict)=>conflict.section===section&&conflict.sourceKey===key&&conflict.kind==='exists')}
 function codeCollision(plan:FieldsImportPlan,kind:'group'|'options'|'block',key:string):boolean{return plan.mappings[mappingKey(kind==='group'?'code-group':kind==='options'?'code-options':'code-block',key)]==='1'}
 async function emitImportEvent(tx:FieldsTransaction,effects:FieldsImportEffects|undefined,event:FieldsImportEvent):Promise<void>{if(!effects)return;await effects.audit(tx,event);await effects.enqueue(tx,event)}
 function importEvent(kind:FieldsImportEvent['kind'],operationId:string,journal:FieldsImportJournal,plan:FieldsImportPlan,principalId:string):FieldsImportEvent{return Object.freeze({kind,operationId,importId:journal.importId,principalId,planId:plan.planId,manifestHash:plan.manifestHash,state:journal.state,version:journal.version,nextSection:journal.nextSection,nextOffset:journal.nextOffset,counts:plan.counts})}
@@ -1378,14 +1377,6 @@ async function predictFieldsCorpusFromSnapshot(initial:FieldsValueCorpusSnapshot
   return hashValueCorpus(sortedCorpus(snapshot))
 }
 
-/** Predicts the exact semantic high-water mark a staged D1 publication will commit. */
-export async function predictPublishedFieldsImportCorpus(db:Pick<D1Client<FieldsSchema>,'execute'>,journal:FieldsImportJournal):Promise<string>{
-  const current=await readJournal(db,journal.importId)
-  if(!current||current.journal.version!==journal.version||current.journal.state!==journal.state||current.journal.nextSection!==journal.nextSection||current.journal.nextOffset!==journal.nextOffset)fail('stale-journal','import journal coordinate changed')
-  if(current.journal.state!=='staged'||current.journal.nextSection!==null||current.journal.nextOffset!==0)fail('stale-journal','import is not staged for publication')
-  const staged=await readVerifiedStaging(db,current.journal,current.payload.plan)
-  return predictFieldsCorpusFromSnapshot(await readValueCorpus(db,current.payload.plan.scope),current.journal,current.payload.plan,staged)
-}
 
 function d1StagedNodeBeforePredicate(staged:readonly {item:StagedItem}[]):SQLWrapper{
   const expected:FieldStorageValue[]=[],scopes:{entityType:string;entityId:string;groupKey:string}[]=[]

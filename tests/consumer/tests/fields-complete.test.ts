@@ -5,16 +5,14 @@ import {
   canonicalFieldGroupHash,
   createFieldTypeRegistry,
   decodeFieldValueNodes,
-  defineFinalFieldGroup,
+  defineFieldGroup,
   encodeFieldValueNodes,
   generateFieldsHeadlessSchema,
-  fieldsRecursiveEavForwardMigrationSql,
-  fieldsRuntimeMigrationSql,
+  fieldsMigrationSql,
   isFieldsImportError,
   parseFieldsImport,
   planFieldsImport,
   planPublishedFieldsImportReverse,
-  predictPublishedFieldsImportCorpus,
   preparePublishFieldsImportD1,
   prepareResumeFieldsImportD1,
   prepareReversePublishedFieldsImportD1,
@@ -58,27 +56,9 @@ const group: FieldGroup = {
 }
 
 describe('fields complete public consumer acceptance', () => {
-  it('publishes every frozen D1 import builder and predictor from the package barrel', () => {
-    expect([
-      prepareStartFieldsImportD1,
-      prepareResumeFieldsImportD1,
-      predictPublishedFieldsImportCorpus,
-      preparePublishFieldsImportD1,
-      prepareRollbackFieldsImportD1,
-      prepareReversePublishedFieldsImportD1,
-    ]).toEqual([
-      expect.any(Function),
-      expect.any(Function),
-      expect.any(Function),
-      expect.any(Function),
-      expect.any(Function),
-      expect.any(Function),
-    ])
-  })
-
   it('drives registry validation and the recursive value codec through the public barrel only', async () => {
     const registry = createFieldTypeRegistry()
-    const code = defineFinalFieldGroup(group)
+    const code = defineFieldGroup(group)
     expect(code.origin).toBe('code')
     expect(await canonicalFieldGroupHash(group)).toMatch(/^[0-9a-f]{64}$/)
 
@@ -174,8 +154,7 @@ async function createCompositeD1Fixture() {
     CREATE TABLE field_groups (id TEXT PRIMARY KEY,key TEXT NOT NULL,definition TEXT,created_at TEXT,updated_at TEXT);
     CREATE TABLE host_effects (id TEXT PRIMARY KEY);
   `)
-  for (const statement of fieldsRecursiveEavForwardMigrationSql('d1')) await binding.prepare(statement).run()
-  for (const statement of fieldsRuntimeMigrationSql('d1')) await binding.prepare(statement).run()
+  for (const statement of fieldsMigrationSql('d1')) await binding.prepare(statement).run()
   const typeDefinition=defineContentType(d1ContentType()),statusDefinition=defineContentStatus(d1DraftStatus()),entryId='11111111-1111-4111-8111-111111111111',termId='22222222-2222-4222-8222-222222222222',now='2026-08-23T06:00:00.000Z'
   const type:ResolvedContentType=Object.freeze({...typeDefinition,origin:'code',version:1,revision:1,canonicalHash:'a'.repeat(64)})
   const status:ResolvedContentStatus=Object.freeze({...statusDefinition,origin:'code',version:1,revision:1,active:true,canonicalHash:'b'.repeat(64)})
@@ -259,7 +238,7 @@ describe('content + fields D1 prepared composition',()=>{
 
 async function d1CodeRegistry(): Promise<CodeFieldsRegistrySnapshot> {
   const version = 'consumer-code-v1'
-  const groups = Object.freeze([defineFinalFieldGroup(group)])
+  const groups = Object.freeze([defineFieldGroup(group)])
   const optionsPages = Object.freeze([])
   const blocks = Object.freeze([])
   const canonicalHash = await canonicalFieldsMigrationHash({ version, groups, optionsPages, blocks })
@@ -346,7 +325,6 @@ describe('fields D1 import public-seam acceptance', () => {
       }
       expect(await client.execute(sql`SELECT node_id FROM field_value_nodes WHERE host_session_id=${journal.importId}`)).toEqual([])
 
-      const predicted = await predictPublishedFieldsImportCorpus(client, journal)
       const publishCommand = d1ImportCommand('consumer:publish', plan, journal)
       const publish = await preparePublishFieldsImportD1(client, journal.importId, publishCommand, registry, code, fixture.fieldsContext)
       const countsBeforeFailure = await Promise.all(['field_group_definitions', 'field_value_nodes', 'fields_operation_receipts'].map((table) => d1Count(client, table)))
@@ -379,7 +357,7 @@ describe('fields D1 import public-seam acceptance', () => {
       expect(settled.filter((result) => result.status === 'rejected')).toHaveLength(1)
       const published = competingA.result
       expect(published).toEqual(publish.result)
-      expect((await client.execute<{ highWaterMark: string }>(sql`SELECT high_water_mark AS "highWaterMark" FROM fields_import_journal WHERE import_id=${journal.importId}`))[0]?.highWaterMark).toBe(predicted)
+      expect((await client.execute<{ highWaterMark: string }>(sql`SELECT high_water_mark AS "highWaterMark" FROM fields_import_journal WHERE import_id=${journal.importId}`))[0]?.highWaterMark).toMatch(/^[0-9a-f]{64}$/)
       const valueRows = await client.execute<{ valueText: string | null; valueJson: string | null }>(sql`SELECT value_text AS "valueText",value_json AS "valueJson" FROM field_value_nodes WHERE entity_type='content' AND entity_id=${fixture.entryId}`)
       expect(valueRows).toEqual([expect.objectContaining({ valueText: 'Imported' })])
       expect(valueRows.every((row) => row.valueJson === null || row.valueJson !== 'null')).toBe(true)

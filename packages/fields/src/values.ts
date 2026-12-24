@@ -1,5 +1,5 @@
 import { FieldValidationError } from './errors.js'
-import { escapeFieldPathSegment } from './migrate.js'
+import { escapeFieldPathSegment } from './migrations/recursive-eav.js'
 import { parseFieldDefinition } from './schema.js'
 import { assertSerializableFieldPresentation, sanitizeFieldHtml } from './types.js'
 import type {
@@ -155,7 +155,8 @@ export function createBuiltinFieldTypeDescriptors():readonly RuntimeFieldTypeDes
 function descriptorFor(definition:ResolvedFieldDefinition,registry:FieldTypeRegistry):RuntimeFieldTypeDescriptor{const descriptor=registry.resolve(definition.type);if(!descriptor)fail('definition.type',`unregistered field type ${definition.type}`);return descriptor}
 function fieldSettings(definition:ResolvedFieldDefinition):unknown{return definition.settings}
 function refsFromValue(definition:ResolvedFieldDefinition,value:unknown):EntityFieldRef[]{if(definition.type==='entity'||definition.type==='entityLink'){return value===null?[]:[value as EntityFieldRef]}if(definition.type==='relationship')return value as EntityFieldRef[];return []}
-async function validateMedia(definition:ResolvedFieldDefinition,value:unknown,resolver:FieldMediaMetadataResolver|undefined):Promise<void>{if(!['image','file','gallery'].includes(definition.type)||value===null)return;if(!resolver)fail('mediaMetadata','is required to validate media values');const s=settings(definition.settings),refs=(definition.type==='gallery'?value as MediaFieldRef[]:[value as MediaFieldRef]);for(const r of refs){const meta=await resolver.resolve(r);if(!meta)fail('mediaMetadata','is unavailable for a referenced item');const mimes=Array.isArray(s.mimeTypes)?s.mimeTypes.map(String):[];if(mimes.length&&!mimes.some((allowed)=>allowed.endsWith('/*')?meta.mimeType.startsWith(allowed.slice(0,-1)):meta.mimeType===allowed))fail('value','uses disallowed media MIME type');if(typeof s.minBytes==='number'&&meta.bytes<s.minBytes)fail('value','media is below minimum byte size');if(typeof s.maxBytes==='number'&&meta.bytes>s.maxBytes)fail('value','media exceeds maximum byte size');if(definition.type!=='file'){for(const [key,actual] of [['minWidth',meta.width],['maxWidth',meta.width],['minHeight',meta.height],['maxHeight',meta.height]] as const){const bound=s[key];if(typeof bound==='number'&&actual===undefined)fail('mediaMetadata',`missing ${key.includes('Width')?'width':'height'}`);if(typeof bound==='number'&&key.startsWith('min')&&actual!<bound)fail('value',`media violates ${key}`);if(typeof bound==='number'&&key.startsWith('max')&&actual!>bound)fail('value',`media violates ${key}`)}}}}
+const MEDIA_LIMITS=['mimeTypes','minBytes','maxBytes','minWidth','maxWidth','minHeight','maxHeight']
+async function validateMedia(definition:ResolvedFieldDefinition,value:unknown,resolver:FieldMediaMetadataResolver|undefined):Promise<void>{if(!['image','file','gallery'].includes(definition.type)||value===null)return;const s=settings(definition.settings);if(!resolver){if(MEDIA_LIMITS.some((key)=>s[key]!==undefined))fail('mediaMetadata','is required, because the field limits which files fit');return}const refs=(definition.type==='gallery'?value as MediaFieldRef[]:[value as MediaFieldRef]);for(const r of refs){const meta=await resolver.resolve(r);if(!meta)fail('mediaMetadata','is unavailable for a referenced item');const mimes=Array.isArray(s.mimeTypes)?s.mimeTypes.map(String):[];if(mimes.length&&!mimes.some((allowed)=>allowed.endsWith('/*')?meta.mimeType.startsWith(allowed.slice(0,-1)):meta.mimeType===allowed))fail('value','uses disallowed media MIME type');if(typeof s.minBytes==='number'&&meta.bytes<s.minBytes)fail('value','media is below minimum byte size');if(typeof s.maxBytes==='number'&&meta.bytes>s.maxBytes)fail('value','media exceeds maximum byte size');if(definition.type!=='file'){for(const [key,actual] of [['minWidth',meta.width],['maxWidth',meta.width],['minHeight',meta.height],['maxHeight',meta.height]] as const){const bound=s[key];if(typeof bound==='number'&&actual===undefined)fail('mediaMetadata',`missing ${key.includes('Width')?'width':'height'}`);if(typeof bound==='number'&&key.startsWith('min')&&actual!<bound)fail('value',`media violates ${key}`);if(typeof bound==='number'&&key.startsWith('max')&&actual!>bound)fail('value',`media violates ${key}`)}}}}
 
 export async function validateFieldValue(definition:ResolvedFieldDefinition,input:unknown,registry:FieldTypeRegistry,context:FieldValueContext={},limits:ValueLimits=DEFAULT_LIMITS):Promise<unknown>{
   let value:unknown
@@ -169,7 +170,27 @@ export async function validateFieldValue(definition:ResolvedFieldDefinition,inpu
   await validateMedia(definition,value,context.mediaMetadata)
   const auth=context.authorization
   if(auth)for(const r of refsFromValue(definition,value))await auth.assertTarget(r,'readTarget')
-  return value
+  return validateInside(definition,value,registry,context,limits)
+}
+
+/** The fields in a group, a repeater, a layout or a clone get the same checks and the same cleaning as those at the top. */
+async function validateInside(definition:ResolvedFieldDefinition,value:unknown,registry:FieldTypeRegistry,context:FieldValueContext,limits:ValueLimits):Promise<unknown>{
+  const validateAll=async(fields:readonly AnyFieldDefinition[],values:FieldValueMap,at:string)=>{
+    const out:Record<string,unknown>={}
+    for(const field of fields){
+      if(values[field.key]===undefined)continue
+      try{out[field.key]=await validateFieldValue(field,values[field.key],registry,context,limits)}
+      catch(error){if(!(error instanceof FieldValidationError)||!error.field.startsWith('value'))throw error;fail(`${at}.${field.key}${error.field.slice('value'.length)}`,error.detail)}
+    }
+    return Object.freeze(out)
+  }
+  const fieldsOf=(settingsValue:unknown)=>(settingsValue as {fields?:readonly AnyFieldDefinition[]}|undefined)?.fields??[]
+  if(definition.type==='group')return validateAll(fieldsOf(definition.settings),value as FieldValueMap,'value')
+  if(definition.type==='clone'&&context.cloneResolver)return validateAll(context.cloneResolver.resolve(definition as FieldDefinition<'clone'>),value as FieldValueMap,'value')
+  if(definition.type!=='repeater'&&definition.type!=='flexible')return value
+  const layouts=(definition.settings as {layouts?:readonly FlexibleLayout[]}|undefined)?.layouts??[]
+  return Object.freeze(await Promise.all((value as readonly (RepeaterRow&{layoutKey?:string})[]).map(async(row,index)=>Object.freeze({...row,
+    values:await validateAll(definition.type==='repeater'?fieldsOf(definition.settings):layouts.find((layout)=>layout.key===row.layoutKey)?.fields??[],row.values,`value.${index}`)}))))
 }
 
 function projectMode(definition:ResolvedFieldDefinition):string|undefined{return typeof definition.settings==='object'&&definition.settings!==null?'return' in definition.settings?String((definition.settings as {return?:unknown}).return):undefined:undefined}
@@ -182,12 +203,8 @@ export async function formatFieldValue(definition:ResolvedFieldDefinition,value:
   return assertSerializableFieldPresentation(presentation)
 }
 
-export function serializeFieldValue(definition:ResolvedFieldDefinition,value:unknown,registry:FieldTypeRegistry):FieldStorageValue{return descriptorFor(definition,registry).serialize(value,fieldSettings(definition))}
-export function deserializeFieldValue(definition:ResolvedFieldDefinition,value:FieldStorageValue,registry:FieldTypeRegistry):unknown{return descriptorFor(definition,registry).deserialize(value,fieldSettings(definition))}
 export function redactFieldValueForRevision(definition:ResolvedFieldDefinition,value:unknown,registry:FieldTypeRegistry):RevisionFieldValue|'omit'{return descriptorFor(definition,registry).redactForRevision(value,fieldSettings(definition))}
 
-export function* repeaterRows(value:readonly RepeaterRow[]):IterableIterator<RepeaterRow>{for(const row of value)yield row}
-export function* flexibleRows(value:readonly FlexibleRow[],layoutKey?:string):IterableIterator<FlexibleRow>{for(const row of value)if(layoutKey===undefined||row.layoutKey===layoutKey)yield row}
 
 function pathField(parent:string,key:string):string{return `${parent}/f:${escapeFieldPathSegment(key)}`}
 function pathRow(parent:string,rowId:string):string{return `${parent}/r:${escapeFieldPathSegment(rowId)}`}
@@ -225,6 +242,22 @@ function decodeLane(node:FieldValueNodeRow):unknown{
   if(node.valueRef!==null){try{return JSON.parse(node.valueRef) as unknown}catch{return node.valueRef}}
   try{return JSON.parse(node.valueJson!) as unknown}catch{fail(node.path,'contains invalid JSON lane')}
 }
+/** Values that came from the older tables are stored in the shape they had there. They read like all others. */
+function movedValue(definition:AnyFieldDefinition,value:unknown):unknown{
+  type Old={lane?:unknown;value?:unknown;entityType?:unknown;entityId?:unknown;meta?:{mime?:unknown}|null}
+  const isOld=(item:unknown,key:'lane'|'entityId'):item is Old=>typeof item==='object'&&item!==null&&key in item
+  const items=()=>(Array.isArray(value)?value:[value]).map((item:unknown)=>isOld(item,'lane')?(item.lane==='ref'?JSON.parse(String(item.value)) as unknown:item.value):item)
+  const media=(item:unknown,kind:'image'|'file')=>isOld(item,'entityId')?{id:String(item.entityId),kind,...(typeof item.meta?.mime==='string'?{mimeType:item.meta.mime}:{})}:item
+  if(value===null)return null
+  switch(definition.type){
+    case 'select':case 'checkbox':return Array.isArray(value)?Object.freeze(items()):value
+    case 'image':case 'file':return media(value,definition.type)
+    case 'gallery':return Object.freeze(items().map((item)=>media(item,'image')))
+    case 'relationship':return Object.freeze(items().map((item)=>isOld(item,'entityId')?{entityType:String(item.entityType),id:String(item.entityId)}:item))
+    case 'date':return typeof value==='string'?value.slice(0,10):value
+    default:return value
+  }
+}
 function assertNodeShape(node:FieldValueNodeRow,group:FieldGroup,revision:number):void{if(node.groupKey!==group.key)fail(node.path,'belongs to another field group');if(node.definitionRevision!==revision)fail(node.path,'mixes immutable definition revisions');if(node.ordinal<0||!Number.isSafeInteger(node.ordinal))fail(node.path,'has invalid ordinal');if(node.nodeKind==='flexibleRow'&&(!node.rowId||!node.layoutKey))fail(node.path,'flexible row requires row/layout identity');if(node.nodeKind==='repeaterRow'&&!node.rowId)fail(node.path,'repeater row requires row identity');if((node.nodeKind==='leaf'||node.nodeKind==='group')&&(node.rowId!==null||node.layoutKey!==null))fail(node.path,'non-row node carries row/layout identity')}
 export function isCanonicalFieldValuePath(path:string):boolean{return path.length>0&&/^(?:\/(?:f|r|l):(?:[^~/]|~[01])+)+$/.test(path)}
 export interface DecodeFieldNodesOptions { definitionRevision:number; cloneResolver?:CloneDefinitionResolver }
@@ -240,7 +273,7 @@ export function decodeFieldValueNodes(group:FieldGroup,nodes:readonly FieldValue
       if(definition.type==='repeater'){if(node.nodeKind!=='group'||node.path!==expected)fail(node.path,'has invalid repeater root');const rows:RepeaterRow[]=[];for(const rowNode of children.get(node.nodeId)??[]){if(rowNode.nodeKind!=='repeaterRow'||!rowNode.rowId||rowNode.path!==pathRow(node.path,rowNode.rowId))fail(rowNode.path,'has invalid repeater row path');rows.push(Object.freeze({rowId:rowNode.rowId,values:readFields((definition.settings as {fields:readonly AnyFieldDefinition[]}).fields,rowNode.nodeId,rowNode.path)}))}out[definition.key]=Object.freeze(rows);continue}
       if(definition.type==='flexible'){if(node.nodeKind!=='group'||node.path!==expected)fail(node.path,'has invalid flexible root');const rows:FlexibleRow[]=[];for(const rowNode of children.get(node.nodeId)??[]){if(rowNode.nodeKind!=='flexibleRow'||!rowNode.rowId||!rowNode.layoutKey||rowNode.path!==pathLayout(pathRow(node.path,rowNode.rowId),rowNode.layoutKey))fail(rowNode.path,'has invalid flexible row path');const layout=(definition.settings as {layouts:readonly FlexibleLayout[]}).layouts.find((item)=>item.key===rowNode.layoutKey);if(!layout)fail(rowNode.path,'references unknown flexible layout');rows.push(Object.freeze({rowId:rowNode.rowId,layoutKey:rowNode.layoutKey,values:readFields(layout.fields,rowNode.nodeId,rowNode.path)}))}out[definition.key]=Object.freeze(rows);continue}
       if(definition.type==='clone'){if(node.nodeKind!=='group'||node.path!==expected)fail(node.path,'has invalid clone root');if(!options.cloneResolver)fail(node.path,'clone resolver is required');out[definition.key]=readFields(options.cloneResolver.resolve(definition),node.nodeId,node.path);continue}
-      if(node.nodeKind!=='leaf'||node.path!==expected)fail(node.path,'has invalid leaf path/kind');out[definition.key]=decodeLane(node)}
+      if(node.nodeKind!=='leaf'||node.path!==expected)fail(node.path,'has invalid leaf path/kind');out[definition.key]=movedValue(definition,decodeLane(node))}
     return Object.freeze(out)
   }
   const result=readFields(group.fields,null,'')

@@ -19,7 +19,7 @@ import {
   type FieldsImportPlan,
   type FieldsImportRemappers,
 } from './import.js'
-import { fieldsMigrationSql, fieldsRecursiveEavForwardMigrationSql } from './migrate.js'
+import { fieldsRecursiveEavForwardMigrationSql } from './migrations/recursive-eav.js'
 import { makePgHarness } from './pg-harness.js'
 import { fieldsRuntimeMigrationSql } from './revisions.js'
 import { canonicalFieldGroupHash, type FieldGroup, type FieldsSchema } from './schema.js'
@@ -70,7 +70,6 @@ const staging = () => ({ hostSessionId: crypto.randomUUID(), visibility: 'hidden
 async function postgres(): Promise<Site> {
   const { db, teardown } = await makePgHarness()
   cleanups.push(teardown)
-  for (const statement of fieldsMigrationSql().split(';').map((each) => each.trim()).filter(Boolean)) await db.execute(sql.raw(statement))
   for (const statement of [...fieldsRecursiveEavForwardMigrationSql('postgres'), ...fieldsRuntimeMigrationSql('postgres')]) await db.execute(sql.raw(statement))
   const snapshot = await code()
   return {
