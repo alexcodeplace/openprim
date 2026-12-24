@@ -1,7 +1,6 @@
 import { idempotencyKey, WebhookVerificationError, type ProviderEvent } from '../index.js'
 import { INVOICE_NUMBER, type PaypalClient } from './client.js'
 import {
-  normalizeMinorUnits,
   normalizePeriod,
   parsePositivePaypalMoney,
   PaypalPayloadError,
@@ -48,10 +47,9 @@ export async function parsePaypalWebhook(
         // PayPal's ID for the payment, because a subscription can be paid more than once a month.
         chargeKey: id,
         providerRef: id,
-        amount: normalizeMinorUnits(amountMinor),
+        amount: amountMinor,
         currency,
         ...payment,
-        amountMinor,
       }
     }
     if (state !== 'denied') throw new PaypalPayloadError(`PayPal has not completed payment ${id} yet`)
@@ -73,7 +71,7 @@ export async function parsePaypalWebhook(
         chargeKey: id,
         providerChargeId: id,
         providerRef: refundId,
-        amount: normalizeMinorUnits(amountMinor),
+        amount: amountMinor,
         currency,
         ...(requestKey && INVOICE_NUMBER.test(requestKey) ? { requestKey } : {}),
         subscriptionId,

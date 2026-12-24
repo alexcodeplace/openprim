@@ -53,7 +53,7 @@ export function dbIntents<S extends BillingSchema>(db: StoreDatabase<S>): DbInte
   }
 }
 
-export type OpenCharge = { chargeKey: string; amount: number; currency: string; providerRef?: string; openSince: Date }
+export type OpenCharge = { chargeKey: string; amount: bigint; currency: string; providerRef?: string; openSince: Date }
 
 export type ReconcileOpenChargesDeps<S extends BillingSchema> = {
   db: StoreDatabase<S>

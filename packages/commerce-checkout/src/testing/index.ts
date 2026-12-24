@@ -98,7 +98,7 @@ export function createFakePaymentProvider(
 type FakeIntent = {
   status: 'pending' | 'settled'
   providerRef?: string
-  amount: number
+  amount: bigint
   currency: string
 }
 
@@ -120,9 +120,9 @@ export function createFakeIntentStore(opts?: { forcePending?: boolean }): FakeIn
     setClaimResult(chargeKey, result) {
       forced.set(chargeKey, result)
       if (result === 'settled') {
-        intents.set(chargeKey, { status: 'settled', amount: 0, currency: 'usd' })
+        intents.set(chargeKey, { status: 'settled', amount: 0n, currency: 'usd' })
       } else if (result === 'pending') {
-        intents.set(chargeKey, { status: 'pending', amount: 0, currency: 'usd' })
+        intents.set(chargeKey, { status: 'pending', amount: 0n, currency: 'usd' })
       }
     },
     async claimIntent(chargeKey, intent) {

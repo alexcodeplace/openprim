@@ -88,14 +88,14 @@ describe('a payment of a subscription', () => {
     const { parse, reads } = paypal()
     const event = await parse(paid({ id: 'SALE1', state: 'completed', amount: { total: '99.00', currency: 'EUR' } }))
     expect(event).toMatchObject({
-      eventId: 'WH-PAID', kind: 'settlement', chargeKey: 'SALE1', providerRef: 'SALE1', amount: 1200, amountMinor: 1200n, currency: 'USD',
+      eventId: 'WH-PAID', kind: 'settlement', chargeKey: 'SALE1', providerRef: 'SALE1', amount: 1200n, currency: 'USD',
       subscriptionId: SUBSCRIPTION, period: '2026-07', paidAt: '2026-07-04T10:00:00.000Z',
     })
     expect(reads).toEqual(['/v1/payments/sale/SALE1'])
   })
 
   it.each(['partially_refunded', 'refunded'])('is still reported in full when it is %s by now', async (state) => {
-    await expect(paypal({ sales: [sale({ state })] }).parse(paid())).resolves.toMatchObject({ kind: 'settlement', amount: 1200 })
+    await expect(paypal({ sales: [sale({ state })] }).parse(paid())).resolves.toMatchObject({ kind: 'settlement', amount: 1200n })
   })
 
   it.each([
@@ -154,7 +154,7 @@ describe('a payment of a subscription', () => {
 })
 
 describe('a refund of a subscription payment', () => {
-  const expected = { eventId: 'WH-REFUNDED', kind: 'refund', chargeKey: 'SALE1', refundKey: 'refund:SALE1:REFUND1', providerChargeId: 'SALE1', providerRef: 'REFUND1', amount: 325, currency: 'USD', subscriptionId: SUBSCRIPTION }
+  const expected = { eventId: 'WH-REFUNDED', kind: 'refund', chargeKey: 'SALE1', refundKey: 'refund:SALE1:REFUND1', providerChargeId: 'SALE1', providerRef: 'REFUND1', amount: 325n, currency: 'USD', subscriptionId: SUBSCRIPTION }
 
   it.each([
     ['names only the payment', refund()],
@@ -326,7 +326,7 @@ describe('the ledger', () => {
       const payments = await provider.listSubscriptionTransactions({ subscriptionId: SUBSCRIPTION, startAt: time('01'), endAt: time('31') })
       for (const { id, at, gross } of payments) {
         await confirmSettlement(id, {
-          amount: Number(gross.amountMinor), currency: gross.currency,
+          amount: gross.amountMinor, currency: gross.currency,
           providerRef: id, subscriptionId: SUBSCRIPTION, period: at.slice(0, 7), paidAt: at,
         }, bag)
       }
@@ -344,7 +344,7 @@ describe('the ledger', () => {
       const result = await paypal({ answer: response }).provider.refundSale(request)
       if (result.kind !== 'confirmed') throw new Error(result.kind)
       await confirmRefund((own ? undefined : result.refundKey) ?? request.refundKey, {
-        chargeKey, amount: Number(result.amountMinor), currency: result.currency,
+        chargeKey, amount: result.amountMinor, currency: result.currency,
         providerRef: result.providerRefundId, providerChargeId: request.providerChargeId, requestKey: request.refundKey,
       }, bag)
     }

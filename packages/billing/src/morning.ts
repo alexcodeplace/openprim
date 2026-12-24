@@ -1,3 +1,4 @@
+import { assertAmount } from './amount.js'
 import {
   InvalidAmountError,
   InvalidRequestError,
@@ -78,15 +79,12 @@ function trimTrailingSlash(value: string): string {
   return value.endsWith('/') ? value.slice(0, -1) : value
 }
 
-function minorToMajor(amount: number): number {
-  if (!Number.isSafeInteger(amount) || amount <= 0) {
-    throw new InvalidAmountError('Morning charge amount must be a positive safe integer in minor units', {
-      value: amount,
-      field: 'amount',
-    })
-  }
-  const whole = Math.trunc(amount / 100)
-  return Number(`${whole}.${String(amount % 100).padStart(2, '0')}`)
+/** Morning wants a number, such as 12.05. */
+function minorToMajor(amount: bigint): number {
+  assertAmount(amount, 'a charge')
+  const major = `${amount / 100n}.${String(amount % 100n).padStart(2, '0')}`
+  if (amount > BigInt(Number.MAX_SAFE_INTEGER)) throw new InvalidAmountError('Morning takes no amount as large as this', { value: major, field: 'amount' })
+  return Number(major)
 }
 
 /** ISO 4217 currencies without two decimals. This adapter counts in hundredths, so their amounts would be off by a factor. */
@@ -102,13 +100,13 @@ function requireChargeExtra<T>(value: T | null | undefined, field: string): T {
   return value
 }
 
-function majorToMinor(value: unknown): number | null {
+function majorToMinor(value: unknown): bigint | null {
   if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return null
   const raw = String(value)
   if (!/^\d+(?:\.\d{1,2})?$/.test(raw)) return null
   const [whole, fraction = ''] = raw.split('.')
-  const minor = Number(whole) * 100 + Number((fraction + '00').slice(0, 2))
-  return Number.isSafeInteger(minor) ? minor : null
+  const minor = BigInt(whole + (fraction + '00').slice(0, 2))
+  return minor <= BigInt(Number.MAX_SAFE_INTEGER) ? minor : null
 }
 
 async function readJson(response: Response): Promise<unknown> {

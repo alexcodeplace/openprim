@@ -274,7 +274,7 @@ describe('complete physical purchase composition', () => {
   it('claims payment once, commits original stock and prevents caller cancellation of an unknown outcome', async () => {
     const view = await prepare()
     const dispatch = await claim(view)
-    expect(dispatch).toMatchObject({ orderId: view.orderId, provider: 'fixture', request: { amount: 1760, currency: 'USD' } })
+    expect(dispatch).toMatchObject({ orderId: view.orderId, provider: 'fixture', request: { amount: 1760n, currency: 'USD' } })
     expect(await claim(view)).toBeNull()
     expect((await db.select().from(stockReservation)).every(row => row.committedAt !== null)).toBe(true)
     const pending = await db.transaction(tx => recordPurchaseOutcome(tx, deps(), view.id, { kind: 'unknown' }))

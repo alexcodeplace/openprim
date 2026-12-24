@@ -40,7 +40,7 @@ const original = { providerChargeId: 'pi_original', amountMinor: 700n, currency:
 assert.deepEqual(await provider.reconcileRefund(original), { kind: 'pending_or_unknown' })
 assert.equal(calls.filter(call => call.method === 'POST').length, 0)
 const submitted = await provider.refund({ chargeKey: 'original-charge', refundId: 'native-refund', refundKey: original.refundKey,
-  providerChargeId: original.providerChargeId, amount: 700 })
+  providerChargeId: original.providerChargeId, amount: 700n, currency: 'USD' })
 assert.equal(submitted.refundKey, idempotencyKey(['refund', 'paid-charge', 're_original']), 'the key that the webhook gives this refund')
 for (let attempt = 0; attempt < 3; attempt++) assert.deepEqual(await provider.reconcileRefund(original),
   { kind: 'confirmed', providerRefundId: 're_original', amountMinor: 700n, currency: 'USD' })

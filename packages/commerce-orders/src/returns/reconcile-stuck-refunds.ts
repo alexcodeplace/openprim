@@ -1,6 +1,6 @@
 import { and, eq, lt, sql } from 'drizzle-orm'
 import type { TransactionalDatabase } from '@openprim/db'
-import { OrderNotChargeableError, OrderValidationError } from '../errors.js'
+import { OrderNotChargeableError } from '../errors.js'
 import { order, refundIntent, type OrdersSchema } from '../schema.js'
 import { assertUuid } from '../types.js'
 import { callRefundPort, settleRefundIntentInTx } from './execute-refund.js'
@@ -98,21 +98,13 @@ export async function reconcileStuckRefunds(
         continue
       }
 
-      if (intent.amount > BigInt(Number.MAX_SAFE_INTEGER)) {
-        failures.push({
-          intentId: intent.id,
-          orderId: intent.orderId,
-          error: new OrderValidationError('amount'),
-        })
-        continue
-      }
-
       const res = await callRefundPort(db, { refund, lookup: opts?.lookup }, {
         refundKey: intent.refundKey,
         chargeKey: orderRow.chargeRef,
         refundId: intent.id,
-        amount: Number(intent.amount),
-      }, { claimedAt: intent.createdAt, currency: orderRow.currency })
+        amount: intent.amount,
+        currency: orderRow.currency,
+      }, intent.createdAt)
 
       if (res.kind === 'pending') {
         stillPending++

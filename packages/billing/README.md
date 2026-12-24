@@ -12,6 +12,16 @@ comes from Drizzle: without `drizzle-orm`, TypeScript can't check it.
 with `npm install @openprim/ledger@latest`. If you pass a function of your own instead of `appendEntry`, let it hand over all fields
 and say so: `Object.assign(yours, { knowsSameAs: appendEntry.knowsSameAs })`.
 
+## Amounts
+
+An amount is a bigint in the smallest unit of its currency: `5000n` is 50.00 EUR, 5000 JPY or 5.000 KWD. That is so in every call, event
+and package.
+
+- **Stripe counts ISK and UGX with two decimals, which they don't have.** For 5000 ISK it wants 500000. The calls here do that for you, also
+  for what Stripe answers, so `5000n` is 5000 ISK. Don't multiply yourself.
+- Stripe takes BHD, JOD, KWD, OMR and TND only when the last digit is 0. Another amount is an `InvalidAmountError`, and nothing is sent.
+- **`JSON.stringify` refuses a bigint.** Write `event.amount.toString()` into a job or a log, and read it with `BigInt()`.
+
 ## Remember charges and webhooks
 
 `settleCharge` needs a place to save each charge before the provider hears of it. So a crash neither loses a payment nor takes it
@@ -38,25 +48,20 @@ the provider and settles it. With Stripe, for example, where `ledger` is `{ appe
 import { reconcileOpenCharges } from '@openprim/billing/store-db'
 
 const DAY = 24 * 60 * 60_000
-const UNPAID = ['requires_payment_method', 'requires_confirmation', 'requires_action']
-// With these the buyer has a voucher, an account number or a small deposit to check, and has days for it.
-const TAKES_DAYS = [
-  'boleto_display_details', 'display_bank_transfer_instructions', 'konbini_display_details', 'multibanco_display_details',
-  'oxxo_display_details', 'verify_with_microdeposits',
-]
 
-// Run this every few minutes.
+// Run this every few minutes. `payments` is your Stripe provider, and `stripe` is Stripe's own client, which can search.
 const finishOpenCharges = () => reconcileOpenCharges({
   db, ledger,
   async resolveChargeOutcome({ chargeKey, openSince }) {
     const old = Date.now() - openSince.getTime() > DAY
-    let { data: [payment] } = await stripe.paymentIntents.search({ query: `metadata['chargeKey']:'${chargeKey}'` })
-    const unpaid = payment && UNPAID.includes(payment.status) && !TAKES_DAYS.includes(payment.next_action?.type ?? '')
-    // Nobody paid for a day. Cancel it first, so that nobody can pay it later.
-    if (payment && old && unpaid) payment = await stripe.paymentIntents.cancel(payment.id)
-    if (payment ? payment.status === 'canceled' : old) return 'failed'
-    if (payment?.status !== 'succeeded') return null
-    return { settled: true, providerRef: payment.id, amount: payment.amount_received, currency: payment.currency.toUpperCase() }
+    const { data: [found] } = await stripe.paymentIntents.search({ query: `metadata['chargeKey']:'${chargeKey}'` })
+    if (!found) return old ? 'failed' : null
+    const payment = { chargeKey, providerRef: found.id }
+    let now = await payments.readCharge(payment)
+    // Nobody paid for a day. Cancel it first, so that nobody can pay it later. A voucher or a bank transfer is `pending`, and has days.
+    if (old && now.kind === 'requires_client_action') now = await payments.cancelCharge(payment)
+    if (now.kind === 'cancelled') return 'failed'
+    return now.kind === 'settled' || now.kind === 'refunded' ? { settled: true, ...now } : null
   },
 })
 ```
@@ -125,7 +130,7 @@ database, and `dedupStore` is `dbWebhookEvents(db)` from above.
 
 ```ts
 import { and, eq, getTableColumns, inArray, isNotNull, sql, type SQL } from 'drizzle-orm'
-import { integer, pgTable, text, timestamp, uniqueIndex } from 'drizzle-orm/pg-core'
+import { bigint, pgTable, text, timestamp, uniqueIndex } from 'drizzle-orm/pg-core'
 import { confirmRefund, confirmSettlement, ingestWebhook, isChargeFailedError } from '@openprim/billing'
 import { paypalOrderId, type PaypalWebhookEvent } from '@openprim/billing/paypal'
 
@@ -134,7 +139,7 @@ import { paypalOrderId, type PaypalWebhookEvent } from '@openprim/billing/paypal
 export const payments = pgTable('payments', {
   key: text('key').primaryKey(),
   orderId: text('order_id').notNull().references(() => orders.id),
-  amount: integer('amount').notNull(),
+  amount: bigint('amount', { mode: 'bigint' }).notNull(), // 1250n is 12.50
   currency: text('currency').notNull(),
   paypalId: text('paypal_id').unique(),
   status: text('status').notNull().default('waiting'), // later paid, failed, refunded or review
@@ -321,7 +326,7 @@ dispatch: async (event) => {
   const result = await paypal.refundSale({ providerChargeId, amountMinor, currency, refundKey: requestKey })
   if (result.kind === 'confirmed') {
     await confirmRefund(result.refundKey!, {
-      chargeKey, amount: Number(result.amountMinor), currency: result.currency,
+      chargeKey, amount: result.amountMinor, currency: result.currency,
       providerRef: result.providerRefundId, providerChargeId, requestKey,
     }, { ledger, db })
   }
@@ -355,8 +360,8 @@ import type { PaymentProblem } from '@openprim/billing'
 const onProblem = ({ message }: PaymentProblem) => tellStaff(message)
 
 // Staff looked at both payments at Stripe. Call it when they press "send it back".
-const sendBack = ({ providerRef, amount }: PaymentProblem) =>
-  payments.refund({ refundKey: `back-${providerRef}`, providerChargeId: providerRef, amount })
+const sendBack = ({ providerRef, amount, currency }: PaymentProblem) =>
+  payments.refund({ refundKey: `back-${providerRef}`, providerChargeId: providerRef, amount, currency })
 
 const webhook = (request: Request) => ingestWebhook(request, { provider: payments, dedupStore, ledger, db, dispatch, onProblem })
 ```
@@ -401,7 +406,7 @@ async function hold(orderId: string, amount: bigint, currency: string): Promise<
 async function take(ref: HoldRef, amount: bigint): Promise<boolean> {
   const taken = await holds.captureHold(ref, amount)
   if (taken.kind !== 'captured') return false
-  await confirmSettlement(ref.chargeKey, { amount: Number(taken.amount), currency: taken.currency }, { ledger, db })
+  await confirmSettlement(ref.chargeKey, { amount: taken.amount, currency: taken.currency }, { ledger, db })
   return true
 }
 
@@ -568,7 +573,7 @@ const ref = { chargeKey: order.id, providerRef: order.paymentId, amount: order.t
 
 const now = await payments.readCharge(ref)     // the return page, or to show the form again
 const end = await payments.cancelCharge(ref)   // nobody can pay it any more, if `end.kind` is 'cancelled'
-await payments.refund({ refundKey: 'return-7', providerChargeId: order.paymentId, amount: 500 })
+await payments.refund({ refundKey: 'return-7', providerChargeId: order.paymentId, amount: 500n, currency: order.currency })
 ```
 
 `readCharge` and `cancelCharge` say how the payment is:

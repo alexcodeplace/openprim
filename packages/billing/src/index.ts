@@ -21,7 +21,8 @@ import {
 
 export type ChargeRequest = {
   chargeKey: string
-  amount: number
+  /** In the smallest unit: `5000n` is 50.00 EUR, or 5000 JPY. */
+  amount: bigint
   currency: string
   metadata?: Record<string, string>
 }
@@ -43,7 +44,7 @@ export type ChargeResult =
       kind: 'settled'
       chargeKey: string
       providerRef: string
-      amount: number
+      amount: bigint
       currency: string
       documentUrls?: string[]
     }
@@ -53,7 +54,9 @@ export type RefundRequest = {
   chargeKey: string
   refundId: string
   providerChargeId?: string
-  amount: number
+  amount: bigint
+  /** The one of the payment. */
+  currency: string
 }
 
 export type RefundResult =
@@ -63,7 +66,7 @@ export type RefundResult =
       refundKey: string
       chargeKey: string
       providerRef: string
-      amount: number
+      amount: bigint
       currency: string
       /** The provider's ID for the payment, if it's not in the request already. */
       providerChargeId?: string
@@ -99,14 +102,13 @@ export type ProviderEvent =
       kind: 'settlement'
       chargeKey: string
       providerRef: string
-      amount: number
+      amount: bigint
       currency: string
       documentUrls?: string[]
       subscriptionId?: string
       period?: string
       /** When the buyer paid, as the provider says it. */
       paidAt?: string
-      amountMinor?: bigint
     }
   | {
       eventId: string
@@ -116,7 +118,7 @@ export type ProviderEvent =
       chargeKey: string
       providerChargeId: string
       providerRef: string
-      amount: number
+      amount: bigint
       currency: string
       /** The `refundKey` that the refund was requested with, if the provider knows it. */
       requestKey?: string
@@ -133,7 +135,7 @@ export type ProviderEvent =
       chargeKey: string
       providerChargeId: string
       providerRef: string
-      amount: number
+      amount: bigint
       currency: string
       requestKey?: string
       /** The provider's event. */
@@ -214,11 +216,11 @@ export interface DedupStore {
 
 // ── IntentStore — M1/M2 durable charge-intent claim (host-implemented) ────────
 
-/** What was paid, from the row of the intent. `amount` can be the text that a database driver returns for BIGINT. */
-export type SettledIntent = { status: 'settled'; amount: number | bigint | string; currency: string; providerRef?: string | null }
+/** What was paid, from the row of the intent. */
+export type SettledIntent = { status: 'settled'; amount: bigint; currency: string; providerRef?: string | null }
 
 /** A charge that isn't settled, from its row. `failed` is closed for good. `providerRef` is null when the provider has given none so far. */
-export type OpenIntent = { status: 'pending' | 'failed'; amount: number | bigint | string; currency: string; providerRef?: string | null }
+export type OpenIntent = { status: 'pending' | 'failed'; amount: bigint; currency: string; providerRef?: string | null }
 
 /**
  * `dbIntents` from `@openprim/billing/store-db` is one for Postgres.
@@ -269,7 +271,7 @@ export interface IntentStore {
    */
   claimIntent(
     chargeKey: string,
-    intent: { amount: number; currency: string },
+    intent: { amount: bigint; currency: string },
   ): Promise<'won' | 'pending' | 'settled' | SettledIntent | OpenIntent>
   /** Persist the provider id the instant `charge()` returns → M4 local settle from stored ref. When there is one already, keep it. */
   recordProviderRef(chargeKey: string, providerRef: string): Promise<void>
@@ -278,7 +280,7 @@ export interface IntentStore {
   /** The ACTIVE-sweep enumerator (the discriminator vs `DedupStore`). */
   listUnsettledIntents(
     olderThanMs: number,
-  ): Promise<Array<{ chargeKey: string; providerRef?: string; amount: number; currency: string }>>
+  ): Promise<Array<{ chargeKey: string; providerRef?: string; amount: bigint; currency: string }>>
 }
 
 // ── Ledger bag ───────────────────────────────────────────────────────────────
@@ -318,8 +320,8 @@ export type PaymentProblem = {
   chargeKey: string
   /** The provider's ID for this payment. It is the `providerChargeId` of its refund. */
   providerRef: string
-  /** In the smallest unit: 5000 is 50.00 EUR. */
-  amount: number
+  /** In the smallest unit: `5000n` is 50.00 EUR. */
+  amount: bigint
   currency: string
   /** The payment that counts, for `second_payment`. */
   paidBy?: string
@@ -348,18 +350,10 @@ export function idempotencyKey(parts: readonly string[]): string {
   return parts.map(encodeURIComponent).join(':')
 }
 
-/** Integer minor-units → bigint (M7). Unit normalization is the adapter's job. */
-export function toMinorUnits(amount: number): bigint {
-  if (!Number.isInteger(amount)) {
-    throw new Error(`toMinorUnits: amount must be an integer minor-units value, got ${amount}`)
-  }
-  return BigInt(amount)
-}
-
 // ── Settlement funnel ────────────────────────────────────────────────────────
 
 export type SettlementInput = {
-  amount: number
+  amount: bigint
   currency: string
   providerRef?: string
   documentUrls?: string[]
@@ -414,20 +408,15 @@ export async function confirmSettlement<S extends Schema>(
   settlement: SettlementInput,
   { ledger, db, onProblem = logProblem }: LedgerDbBag<S>,
 ): Promise<void> {
-  // A settlement credits the ledger; a negative delta through this funnel would
-  // be a silent debit (refunds go through confirmRefund). toMinorUnits already
-  // rejects non-integers.
-  if (settlement.amount < 0) {
-    throw new InvalidAmountError(
-      `confirmSettlement: settlement amount must be non-negative, got ${settlement.amount}`,
-      { value: settlement.amount, field: 'settlement.amount' },
-    )
+  // A negative one would take money out of the ledger without a word. Refunds go through `confirmRefund`.
+  if (typeof settlement.amount !== 'bigint' || settlement.amount < 0n) {
+    throw new InvalidAmountError(`a settlement needs a bigint that is not negative, got ${settlement.amount}`, { value: String(settlement.amount), field: 'settlement.amount' })
   }
   const key = idempotencyKey(['charge', chargeKey])
   const sameAs = otherSettlement(key, settlement)
   const payment = paymentName(settlement)
   const entry = {
-    delta: toMinorUnits(settlement.amount),
+    delta: settlement.amount,
     currency: settlement.currency,
     reason: `settlement:${chargeKey}`,
     ...(payment ? { ref: { payment } } : {}),
@@ -455,7 +444,7 @@ const logProblem: ReportPaymentProblem = ({ message }) => { console.error(messag
 
 export type RefundConfirmInput = {
   chargeKey: string
-  amount: number
+  amount: bigint
   currency: string
   providerRef?: string
   providerChargeId?: string
@@ -523,12 +512,12 @@ export async function confirmRefund<S extends Schema>(
   { ledger, db }: LedgerDbBag<S>,
 ): Promise<void> {
   // M8: reject only the violation billing can see WITHOUT reading ledger state —
-  // a non-positive / non-integer amount. Settled-charge existence + the amount cap
+  // an amount that is not positive, or no bigint. Settled-charge existence + the amount cap
   // are HOST preconditions (the host is the refundable-amount authority; it owns the
   // order record). Billing does NOT query ledger tables — reaching around the
   // `appendEntry` seam to read `ledgerEntries` is a swap-survival break (spec floor #8).
-  if (!Number.isInteger(refund.amount) || refund.amount <= 0) {
-    throw new RefundExceedsPaidError('refund amount must be a positive integer minor-units value', {
+  if (typeof refund.amount !== 'bigint' || refund.amount <= 0n) {
+    throw new RefundExceedsPaidError('a refund needs a positive bigint', {
       chargeKey: refund.chargeKey,
       amount: refund.amount,
     })
@@ -537,7 +526,7 @@ export async function confirmRefund<S extends Schema>(
   const sameAs = otherBookings(refundKey, refund)
   await append(ledger, db, {
     key: refundKey,
-    delta: -toMinorUnits(refund.amount),
+    delta: -refund.amount,
     currency: refund.currency,
     reason: `refund:${refund.chargeKey}:${refundKey}`,
     ...(sameAs ? { sameAs } : {}),
@@ -556,7 +545,7 @@ export async function confirmRefundFailed<S extends Schema>(
   await confirmRefund(refundKey, refund, { ledger, db })
   await ledger.appendEntry(db, {
     key: idempotencyKey(['refund_failed', refundKey]),
-    delta: toMinorUnits(refund.amount),
+    delta: refund.amount,
     currency: refund.currency,
     reason: `refund_failed:${refund.chargeKey}:${refundKey}`,
   })
@@ -589,6 +578,8 @@ export async function settleCharge<S extends Schema>(
   req: ChargeRequest,
   { provider, ledger, db, intentStore, onProblem }: SettleChargeDeps<S>,
 ): Promise<ChargeResult> {
+  // Before anything is saved, because no provider could take it, and the charge would stay open.
+  if (typeof req.amount !== 'bigint') throw new InvalidAmountError('amounts are bigint, such as 5000n', { value: String(req.amount), field: 'amount' })
   // Phase 1 — durable claim BEFORE any provider effect.
   const claim = await intentStore.claimIntent(req.chargeKey, {
     amount: req.amount,
@@ -597,7 +588,7 @@ export async function settleCharge<S extends Schema>(
   if (claim === 'settled' || (typeof claim === 'object' && claim.status === 'settled')) {
     // M2 resolution short-circuit: already settled → idempotent no-op, with what was paid.
     const { currency, providerRef, ...paid } = typeof claim === 'object' ? claim : { ...req, providerRef: '' }
-    const amount = Number(paid.amount)
+    const amount = BigInt(paid.amount)
     if (amount !== req.amount || currency.toUpperCase() !== req.currency.toUpperCase()) {
       throw new ChargeConflictError({ chargeKey: req.chargeKey, amount, currency })
     }
@@ -654,7 +645,7 @@ export async function settleCharge<S extends Schema>(
  */
 export type ResolveChargeOutcome = (
   chargeKey: string,
-) => Promise<{ settled: boolean; providerRef: string; amount: number; currency: string } | null>
+) => Promise<{ settled: boolean; providerRef: string; amount: bigint; currency: string } | null>
 
 export type ReconcileChargeDeps<S extends Schema = Schema> = LedgerDbBag<S> & {
   intentStore: IntentStore
@@ -714,7 +705,8 @@ export async function refundCharge<S extends Schema>(
  * re-fires `dispatch`. The "keep dispatch fast within the TTL window"
  * (`DedupStore`) contract covers only the CONCURRENT-redelivery double-fire; the
  * post-TTL re-fire is covered ONLY by eventId-keyed dispatch idempotency (enqueue
- * to jobs/outbox keyed on `event.eventId`, never do non-idempotent work inline).
+ * to jobs/outbox keyed on `event.eventId`, never do non-idempotent work inline). `JSON.stringify` refuses a bigint, so write
+ * `event.amount.toString()` into a job.
  */
 export type WebhookDispatch = (event: ProviderEvent) => Promise<void>
 

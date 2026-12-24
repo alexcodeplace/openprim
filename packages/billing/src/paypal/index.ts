@@ -19,7 +19,6 @@ import {
   extractApproveUrl,
   extractCaptureId,
   extractSettledCapture,
-  normalizeMinorUnits,
   parsePositivePaypalMoney,
   PaypalApiError,
   type PaypalChargeRequest,
@@ -114,7 +113,7 @@ export class PaypalProvider implements PaymentProvider, PayoutProvider {
         kind: 'settled',
         chargeKey: req.chargeKey,
         providerRef: settledCapture.captureId,
-        amount: normalizeMinorUnits(settledCapture.amountMinor),
+        amount: settledCapture.amountMinor,
         currency: settledCapture.currency,
       }
     }
@@ -178,8 +177,7 @@ export class PaypalProvider implements PaymentProvider, PayoutProvider {
         status: refund.status,
       })
     }
-    const { amountMinor, currency } = parsePositivePaypalMoney(refund.amount)
-    const amount = normalizeMinorUnits(amountMinor)
+    const { amountMinor: amount, currency } = parsePositivePaypalMoney(refund.amount)
 
     return {
       kind: 'refunded',
@@ -206,7 +204,7 @@ export class PaypalProvider implements PaymentProvider, PayoutProvider {
   async reconcileRefund(
     req: RefundReconciliationRequest,
   ): Promise<RefundReconciliationResult> {
-    if (req.amountMinor <= 0n || req.amountMinor > BigInt(Number.MAX_SAFE_INTEGER)) {
+    if (req.amountMinor <= 0n) {
       return { kind: 'definite_failure', code: 'INVALID_AMOUNT' }
     }
 
@@ -244,7 +242,7 @@ export class PaypalProvider implements PaymentProvider, PayoutProvider {
   async refundSale(req: RefundReconciliationRequest): Promise<RefundReconciliationResult> {
     if (!/^[A-Za-z0-9_-]{1,128}$/.test(req.providerChargeId) || !/^[A-Za-z0-9._:-]{1,38}$/.test(req.refundKey)
       || !['USD', 'EUR', 'GBP', 'ILS', 'AUD', 'CAD'].includes(req.currency)
-      || req.amountMinor <= 0n || req.amountMinor > BigInt(Number.MAX_SAFE_INTEGER))
+      || req.amountMinor <= 0n)
       return { kind: 'definite_failure', code: 'INVALID_INPUT' }
     try {
       const refund = await this.client.refundSale(req)

@@ -72,9 +72,9 @@ export type Gateway = {
 }
 
 /** `status` is COMPLETED, FAILED or CANCELLED. Any other one means that the provider still works on it. */
-export type ListedRefund = { id: string; status: string; amount: number; currency: string; reference?: string }
+export type ListedRefund = { id: string; status: string; amount: bigint; currency: string; reference?: string }
 
-type Money = { providerRef: string; amount: number; currency: string; refundedAmount?: number; refunds?: ListedRefund[] }
+type Money = { providerRef: string; amount: bigint; currency: string; refundedAmount?: bigint; refunds?: ListedRefund[] }
 export type Reading =
   | ({ kind: 'settled' | 'refunded' } & Money)
   | { kind: 'requires_client_action'; clientSecret: string }
@@ -202,7 +202,7 @@ export function providerCheckout<S extends PaymentsDbSchema, Payments>(setup: Pr
     // The first order of the cart counts, and the buyer has paid it with the other provider.
     if (open && open.provider !== gateway.provider) return { orderId, status: (await (await shopOf(orderId)).finish(orderId))?.status ?? open.status }
     if (open?.status === 'charging' && !open.paymentId) {
-      const charged = await provider.charge({ chargeKey: buildChargeKey(orderId), amount: Number(open.total), currency: open.currency })
+      const charged = await provider.charge({ chargeKey: buildChargeKey(orderId), amount: open.total, currency: open.currency })
       if (startDeps.onePerCart && charged.providerRef) await keepPayment(startDeps, startDeps.onePerCart, orderId, charged.providerRef)
     }
     return { orderId, ...(await finish(orderId) ?? { status: 'charging' }) }
@@ -385,7 +385,7 @@ export function providerCheckout<S extends PaymentsDbSchema, Payments>(setup: Pr
     if (!row) return null
     let reading: Reading = null
     if (row.paymentId) {
-      const request = { chargeKey: buildChargeKey(orderId), providerRef: row.paymentId, amount: Number(row.total), currency: row.currency }
+      const request = { chargeKey: buildChargeKey(orderId), providerRef: row.paymentId, amount: row.total, currency: row.currency }
       const waits = row.status === 'charging'
       reading = await gateway.read(request, waits)
       // End the payment before the order, so that nobody can pay for an order that has failed.
@@ -410,7 +410,7 @@ export function providerCheckout<S extends PaymentsDbSchema, Payments>(setup: Pr
     let openElsewhere = false
     /** Our refunds that the provider has and still works on. */
     const held = new Set<string>()
-    let back = 0
+    let back = 0n
 
     if (money) {
       await confirmSettlement(chargeKey, money, { ledger, db: tx })
@@ -452,7 +452,7 @@ export function providerCheckout<S extends PaymentsDbSchema, Payments>(setup: Pr
         back += refund.amount
         // The refunds of an order that was never paid are only in the ledger.
         if (lost) await confirmRefund(`refund:${chargeKey}:${refund.id}`, { chargeKey, amount: refund.amount, currency: refund.currency }, { ledger, db: tx })
-        else await recordRefund(tx, { orderId, providerRef: refund.id, amount: BigInt(refund.amount), ...(intentId ? { intentId } : {}) })
+        else await recordRefund(tx, { orderId, providerRef: refund.id, amount: refund.amount, ...(intentId ? { intentId } : {}) })
       }
     }
     if (money && lost && back < money.amount) {
@@ -460,11 +460,11 @@ export function providerCheckout<S extends PaymentsDbSchema, Payments>(setup: Pr
     }
 
     const refunded = await tx.select().from(refundIntent).where(eq(refundIntent.orderId, orderId))
-    let known = lost ? back : 0
+    let known = lost ? back : 0n
     for (const { status, refundKey, resultKey, amount } of refunded) {
       if (status !== 'executed') continue
-      known += Number(amount)
-      await confirmRefund(resultKey ?? refundKey, { chargeKey, amount: Number(amount), currency: before.currency }, { ledger, db: tx })
+      known += amount
+      await confirmRefund(resultKey ?? refundKey, { chargeKey, amount, currency: before.currency }, { ledger, db: tx })
     }
     if (money?.kind === 'refunded' && !refundsOpen && known < money.amount) {
       throw new Error(`all of its money went back, but ${name} lists only ${inWords(known, money.currency)}`)
@@ -476,8 +476,8 @@ export function providerCheckout<S extends PaymentsDbSchema, Payments>(setup: Pr
         notes.push(`Refund "${operationId.slice(ASKED.length)}" of order ${orderId} did not go through, and no money was sent. Ask for it again with a new ID`)
       }
     }
-    const elsewhere = refunded.filter(({ operationId }) => operationId?.startsWith(MADE_ELSEWHERE)).reduce((sum, { amount }) => sum + Number(amount), 0)
-    if (elsewhere > 0) notes.push(`${inWords(elsewhere, before.currency)} of order ${orderId} went back at ${name} and not through the shop. It is booked for the whole order, not for a line`)
+    const elsewhere = refunded.filter(({ operationId }) => operationId?.startsWith(MADE_ELSEWHERE)).reduce((sum, { amount }) => sum + amount, 0n)
+    if (elsewhere > 0n) notes.push(`${inWords(elsewhere, before.currency)} of order ${orderId} went back at ${name} and not through the shop. It is booked for the whole order, not for a line`)
     const waiting = refunded.filter(({ status }) => status === 'pending')
     for (const { id, createdAt } of waiting) {
       if (!held.has(id) && Date.now() - createdAt.getTime() > RESEND) {
@@ -526,7 +526,7 @@ export function providerCheckout<S extends PaymentsDbSchema, Payments>(setup: Pr
           .where(and(eq(refundIntent.orderId, orderId), eq(refundIntent.providerRef, id), inArray(refundIntent.status, ['executed', 'failed'])))
     if (!made) return false
     await confirmRefundFailed(made.key, { chargeKey, amount, currency }, { ledger, db: tx })
-    if (!lost) await recordRefundFailed(tx, { orderId, providerRef: id, amount: BigInt(amount) })
+    if (!lost) await recordRefundFailed(tx, { orderId, providerRef: id, amount })
     return true
   }
 
@@ -561,8 +561,10 @@ function kindOf(reading: Reading): string {
   return reading.kind === 'failed' ? 'cancelled' : reading.kind
 }
 
-/** 190 and USD are `1.90 USD`. */
-function inWords(amount: number, currency: string): string {
+/** 190n and USD are `1.90 USD`. */
+function inWords(amount: bigint, currency: string): string {
   const digits = new Intl.NumberFormat('en', { style: 'currency', currency }).resolvedOptions().maximumFractionDigits ?? 2
-  return `${(amount / 10 ** digits).toFixed(digits)} ${currency}`
+  if (digits === 0) return `${amount} ${currency}`
+  const text = amount.toString().padStart(digits + 1, '0')
+  return `${text.slice(0, -digits)}.${text.slice(-digits)} ${currency}`
 }

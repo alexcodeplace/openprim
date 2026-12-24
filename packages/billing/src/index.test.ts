@@ -20,7 +20,6 @@ import {
   RefundExceedsPaidError,
   refundCharge,
   settleCharge,
-  toMinorUnits,
   WebhookVerificationError,
   type ChargeRequest,
   type ChargeResult,
@@ -87,7 +86,7 @@ function createFakeDedupStore(
   }
 }
 
-type FakeIntent = { status: 'pending' | 'settled'; providerRef?: string; amount: number; currency: string }
+type FakeIntent = { status: 'pending' | 'settled'; providerRef?: string; amount: bigint; currency: string }
 
 function createFakeIntentStore(): IntentStore & {
   intents: Map<string, FakeIntent>
@@ -177,16 +176,6 @@ describe('idempotencyKey', () => {
   })
 })
 
-describe('toMinorUnits', () => {
-  it('coerces integer minor-units to bigint', () => {
-    expect(toMinorUnits(1999)).toBe(1999n)
-  })
-
-  it('throws on a non-integer amount', () => {
-    expect(() => toMinorUnits(19.99)).toThrow(/integer/)
-  })
-})
-
 describe('settleCharge', () => {
   it('returns clientSecret without posting when requires_client_action', async () => {
     const db = await createTestDb()
@@ -202,7 +191,7 @@ describe('settleCharge', () => {
     })
 
     const result = await settleCharge(
-      { chargeKey: 'ord-1', amount: 5000, currency: 'usd' },
+      { chargeKey: 'ord-1', amount: 5000n, currency: 'usd' },
       { provider, ledger, db, intentStore: createFakeIntentStore() },
     )
 
@@ -225,11 +214,11 @@ describe('settleCharge', () => {
     })
 
     const intentStore = createFakeIntentStore()
-    await settleCharge({ chargeKey: 'ord-2', amount: 1200, currency: 'ils' }, { provider, ledger, db, intentStore })
+    await settleCharge({ chargeKey: 'ord-2', amount: 1200n, currency: 'ils' }, { provider, ledger, db, intentStore })
     // Second call replays the SAME chargeKey: the intent is already 'settled', so
     // it short-circuits WITHOUT re-calling the provider (no double-charge) and the
     // ledger still holds exactly one entry.
-    await settleCharge({ chargeKey: 'ord-2', amount: 1200, currency: 'ils' }, { provider, ledger, db, intentStore })
+    await settleCharge({ chargeKey: 'ord-2', amount: 1200n, currency: 'ils' }, { provider, ledger, db, intentStore })
 
     expect(provider.charge).toHaveBeenCalledTimes(1)
     const rows = await db.select().from(ledgerEntries)
@@ -266,7 +255,7 @@ describe('settleCharge durable charge-intent (floor #6 — closes the charge→l
     }
 
     await settleCharge(
-      { chargeKey: 'ord-int-1', amount: 5000, currency: 'ils' },
+      { chargeKey: 'ord-int-1', amount: 5000n, currency: 'ils' },
       { provider, ledger, db, intentStore },
     )
 
@@ -298,7 +287,7 @@ describe('settleCharge durable charge-intent (floor #6 — closes the charge→l
 
     await expect(
       settleCharge(
-        { chargeKey: 'ord-crash', amount: 4200, currency: 'ils' },
+        { chargeKey: 'ord-crash', amount: 4200n, currency: 'ils' },
         { provider, ledger: crashingLedger, db, intentStore },
       ),
     ).rejects.toThrow(/ledger post/)
@@ -318,7 +307,7 @@ describe('settleCharge durable charge-intent (floor #6 — closes the charge→l
     const ledger = asLedgerSeam()
     const intentStore = createFakeIntentStore()
     // Seed a stuck pending intent (a prior crash before settle).
-    await intentStore.claimIntent('ord-stuck', { amount: 1000, currency: 'ils' })
+    await intentStore.claimIntent('ord-stuck', { amount: 1000n, currency: 'ils' })
 
     const provider = makeProvider({
       provider: 'stripe',
@@ -333,7 +322,7 @@ describe('settleCharge durable charge-intent (floor #6 — closes the charge→l
 
     await expect(
       settleCharge(
-        { chargeKey: 'ord-stuck', amount: 1000, currency: 'ils' },
+        { chargeKey: 'ord-stuck', amount: 1000n, currency: 'ils' },
         { provider, ledger, db, intentStore },
       ),
     ).rejects.toBeInstanceOf(ChargeIntentPendingError)
@@ -345,12 +334,12 @@ describe('settleCharge durable charge-intent (floor #6 — closes the charge→l
     const db = await createTestDb()
     const ledger = asLedgerSeam()
     const intentStore = createFakeIntentStore()
-    await intentStore.claimIntent('ord-done', { amount: 800, currency: 'ils' })
+    await intentStore.claimIntent('ord-done', { amount: 800n, currency: 'ils' })
     await intentStore.markIntentSettled('ord-done')
 
     const provider = makeProvider({ provider: 'stripe', charge: vi.fn() })
     const result = await settleCharge(
-      { chargeKey: 'ord-done', amount: 800, currency: 'ils' },
+      { chargeKey: 'ord-done', amount: 800n, currency: 'ils' },
       { provider, ledger, db, intentStore },
     )
 
@@ -364,28 +353,28 @@ describe('settleCharge for a charge that was paid', () => {
     const provider = makeProvider({ provider: 'stripe', charge: vi.fn() })
     const { ledger, calls } = createTrackingLedger()
     const intentStore = { ...createFakeIntentStore(), claimIntent: async () => claim }
-    const result = settleCharge({ chargeKey: 'ord-1', amount: 800, currency: 'usd', ...request }, { provider, ledger, db: {} as never, intentStore })
+    const result = settleCharge({ chargeKey: 'ord-1', amount: 800n, currency: 'usd', ...request }, { provider, ledger, db: {} as never, intentStore })
     await result.catch(() => {})
     expect(provider.charge).not.toHaveBeenCalled()
     expect(calls).toEqual([])
     return result
   }
-  const paid = { status: 'settled' as const, amount: 800, currency: 'USD', providerRef: 'pi_1' }
+  const paid = { status: 'settled' as const, amount: 800n, currency: 'USD', providerRef: 'pi_1' }
 
   it('returns what was paid', async () => {
-    await expect(again({}, paid)).resolves.toEqual({ kind: 'settled', chargeKey: 'ord-1', providerRef: 'pi_1', amount: 800, currency: 'USD' })
+    await expect(again({}, paid)).resolves.toEqual({ kind: 'settled', chargeKey: 'ord-1', providerRef: 'pi_1', amount: 800n, currency: 'USD' })
     await expect(again({}, { ...paid, providerRef: null })).resolves.toMatchObject({ providerRef: '' })
   })
 
   it.each([['text', '800'], ['a bigint', 800n]])('takes the amount as %s', async (_name, amount) => {
-    await expect(again({}, { ...paid, amount })).resolves.toMatchObject({ kind: 'settled', amount: 800 })
-    await expect(again({ amount: 900 }, { ...paid, amount })).rejects.toMatchObject({ code: 'CHARGE_CONFLICT' })
+    await expect(again({}, { ...paid, amount })).resolves.toMatchObject({ kind: 'settled', amount: 800n })
+    await expect(again({ amount: 900n }, { ...paid, amount })).rejects.toMatchObject({ code: 'CHARGE_CONFLICT' })
   })
 
-  it.each([['amount', { amount: 900 }], ['currency', { currency: 'EUR' }]])('refuses another %s and says what was paid', async (_name, request) => {
+  it.each([['amount', { amount: 900n }], ['currency', { currency: 'EUR' }]])('refuses another %s and says what was paid', async (_name, request) => {
     const error: unknown = await again(request, paid).catch((reason: unknown) => reason)
     expect(isChargeConflictError(error)).toBe(true)
-    expect(error).toMatchObject({ code: 'CHARGE_CONFLICT', context: { chargeKey: 'ord-1', amount: 800, currency: 'USD' } })
+    expect(error).toMatchObject({ code: 'CHARGE_CONFLICT', context: { chargeKey: 'ord-1', amount: 800n, currency: 'USD' } })
   })
 
   it('does not take the row of an open charge for a payment', async () => {
@@ -393,7 +382,7 @@ describe('settleCharge for a charge that was paid', () => {
   })
 
   it('still works with a store that only says that it was settled', async () => {
-    await expect(again({}, 'settled')).resolves.toEqual({ kind: 'settled', chargeKey: 'ord-1', providerRef: '', amount: 800, currency: 'usd' })
+    await expect(again({}, 'settled')).resolves.toEqual({ kind: 'settled', chargeKey: 'ord-1', providerRef: '', amount: 800n, currency: 'usd' })
   })
 })
 
@@ -403,13 +392,13 @@ describe('reconcileCharge (M4 active-sweep recovery — never re-charges)', () =
     const ledger = asLedgerSeam()
     const intentStore = createFakeIntentStore()
     // A crashed charge: pending intent with a recorded provider ref.
-    await intentStore.claimIntent('ord-recover', { amount: 3300, currency: 'ils' })
+    await intentStore.claimIntent('ord-recover', { amount: 3300n, currency: 'ils' })
     await intentStore.recordProviderRef('ord-recover', 'pi_recovered')
 
     // The host resolver reads the provider/order: the charge DID settle.
     const resolveChargeOutcome = vi.fn(async (chargeKey: string) =>
       chargeKey === 'ord-recover'
-        ? { settled: true, providerRef: 'pi_recovered', amount: 3300, currency: 'USD' }
+        ? { settled: true, providerRef: 'pi_recovered', amount: 3300n, currency: 'USD' }
         : null,
     )
 
@@ -437,7 +426,7 @@ describe('reconcileCharge (M4 active-sweep recovery — never re-charges)', () =
     const db = await createTestDb()
     const { ledger, calls } = createTrackingLedger()
     const intentStore = createFakeIntentStore()
-    await intentStore.claimIntent('ord-unknown', { amount: 500, currency: 'ils' })
+    await intentStore.claimIntent('ord-unknown', { amount: 500n, currency: 'ils' })
 
     // Resolver returns null (outcome not yet knowable) or unsettled.
     const action = await reconcileCharge('ord-unknown', {
@@ -457,7 +446,7 @@ describe('confirmSettlement replay', () => {
   it('no-ops on a replayed settlement for the same chargeKey', async () => {
     const db = await createTestDb()
     const ledger = asLedgerSeam()
-    const settlement = { amount: 900, currency: 'USD', providerRef: 'pi_x' }
+    const settlement = { amount: 900n, currency: 'USD', providerRef: 'pi_x' }
 
     await confirmSettlement('ord-3', settlement, { ledger, db })
     await confirmSettlement('ord-3', settlement, { ledger, db })
@@ -470,7 +459,7 @@ describe('confirmSettlement replay', () => {
     const db = await createTestDb()
     const { ledger, calls } = createTrackingLedger()
 
-    await confirmSettlement('ord-3-currency', { amount: 900, currency: 'USD', providerRef: 'pi_x' }, { ledger, db })
+    await confirmSettlement('ord-3-currency', { amount: 900n, currency: 'USD', providerRef: 'pi_x' }, { ledger, db })
 
     expect(calls).toEqual([
       expect.objectContaining({
@@ -486,10 +475,10 @@ describe('confirmSettlement replay', () => {
     const ledger = asLedgerSeam()
 
     await expect(
-      confirmSettlement('ord-neg', { amount: -100, currency: 'USD', providerRef: 'pi_neg' }, { ledger, db }),
+      confirmSettlement('ord-neg', { amount: -100n, currency: 'USD', providerRef: 'pi_neg' }, { ledger, db }),
     ).rejects.toThrow(/non-negative/)
     await expect(
-      confirmSettlement('ord-neg', { amount: -100, currency: 'USD', providerRef: 'pi_neg' }, { ledger, db }),
+      confirmSettlement('ord-neg', { amount: -100n, currency: 'USD', providerRef: 'pi_neg' }, { ledger, db }),
     ).rejects.toThrow(InvalidAmountError)
 
     const rows = await db.select().from(ledgerEntries)
@@ -508,7 +497,7 @@ describe('ingestWebhook settlement path', () => {
       kind: 'settlement',
       chargeKey: 'ord-4',
       providerRef: 'pi_4',
-      amount: 2500,
+      amount: 2500n,
       currency: 'USD',
     }
     const provider = makeProvider({
@@ -528,18 +517,18 @@ describe('ingestWebhook settlement path', () => {
   })
 
   it.each([
-    ['amount', { amount: 100 }],
+    ['amount', { amount: 100n }],
     ['currency', { currency: 'EUR' }],
   ])('books nothing when settlementPreflight finds another %s, and still books the payment that fits', async (_name, other) => {
     const db = await createTestDb()
-    const fits = { eventId: 'evt_fits', kind: 'settlement' as const, chargeKey: 'ord-6', providerRef: 'pi_6', amount: 2500, currency: 'USD' }
+    const fits = { eventId: 'evt_fits', kind: 'settlement' as const, chargeKey: 'ord-6', providerRef: 'pi_6', amount: 2500n, currency: 'USD' }
     const events: ProviderEvent[] = [{ ...fits, ...other, eventId: 'evt_other', providerRef: 'pi_other' }, fits]
     const provider = makeProvider({ provider: 'stripe', parseWebhook: vi.fn(async () => events.shift()!) })
     const dispatch = vi.fn(async () => {})
     const deps = {
       provider, dedupStore: createFakeDedupStore(), dispatch, ledger: asLedgerSeam(), db,
-      settlementPreflight: async (event: { amount: number; currency: string }) =>
-        event.amount === 2500 && event.currency === 'USD' ? 'accept' as const : 'reject' as const,
+      settlementPreflight: async (event: { amount: bigint; currency: string }) =>
+        event.amount === 2500n && event.currency === 'USD' ? 'accept' as const : 'reject' as const,
     }
     const deliver = () => ingestWebhook(new Request('https://host/webhook', { method: 'POST', body: '{}' }), deps)
 
@@ -561,7 +550,7 @@ describe('ingestWebhook settlement path', () => {
         kind: 'settled',
         chargeKey: 'ord-5',
         providerRef: 's5',
-        amount: 3000,
+        amount: 3000n,
         currency: 'USD',
       })),
       parseWebhook: vi.fn(
@@ -570,14 +559,14 @@ describe('ingestWebhook settlement path', () => {
           kind: 'settlement',
           chargeKey: 'ord-5',
           providerRef: 'pi_5',
-          amount: 3000,
+          amount: 3000n,
           currency: 'USD',
         }),
       ),
     })
 
     await settleCharge(
-      { chargeKey: 'ord-5', amount: 3000, currency: 'ils' },
+      { chargeKey: 'ord-5', amount: 3000n, currency: 'ils' },
       { provider, ledger, db, intentStore: createFakeIntentStore() },
     )
 
@@ -609,7 +598,7 @@ describe('ingestWebhook M5 claim floor', () => {
     const provider = makeProvider({
       provider: 'stripe',
       parseWebhook: vi.fn(async (): Promise<ProviderEvent> => ({
-        eventId: 'evt_retry', kind: 'settlement', chargeKey: 'ord-retry', providerRef: 'pi_retry', amount: 1000, currency: 'USD',
+        eventId: 'evt_retry', kind: 'settlement', chargeKey: 'ord-retry', providerRef: 'pi_retry', amount: 1000n, currency: 'USD',
       })),
     })
     const deliver = (dispatch: () => Promise<void> = async () => {}) => ingestWebhook(
@@ -649,7 +638,7 @@ describe('ingestWebhook M5 claim floor', () => {
           kind: 'settlement',
           chargeKey: 'ord-6',
           providerRef: 'pi_6',
-          amount: 1000,
+          amount: 1000n,
           currency: 'USD',
         }),
       ),
@@ -692,8 +681,8 @@ describe('ingestWebhook M5 claim floor', () => {
 })
 
 describe('ingestWebhook with several events about the same money', () => {
-  const settlement = { kind: 'settlement' as const, chargeKey: 'ord-1', providerRef: 'pi_1', amount: 2500, currency: 'USD' }
-  const refund = { kind: 'refund' as const, refundKey: 'refund:ord-1:re_1', chargeKey: 'ord-1', providerChargeId: 'pi_1', providerRef: 're_1', amount: 700, currency: 'USD' }
+  const settlement = { kind: 'settlement' as const, chargeKey: 'ord-1', providerRef: 'pi_1', amount: 2500n, currency: 'USD' }
+  const refund = { kind: 'refund' as const, refundKey: 'refund:ord-1:re_1', chargeKey: 'ord-1', providerChargeId: 'pi_1', providerRef: 're_1', amount: 700n, currency: 'USD' }
 
   /** Delivers events to an app that remembers what it has handled. */
   async function open(settlementPreflight?: (event: { eventId: string }) => Promise<'accept' | 'reject'>) {
@@ -878,7 +867,7 @@ describe('ingestWebhook owns-its-Response floor', () => {
           kind: 'settlement',
           chargeKey: 'ord-post-1',
           providerRef: 'pi_post_1',
-          amount: 1500,
+          amount: 1500n,
           currency: 'USD',
         }),
       ),
@@ -911,7 +900,7 @@ describe('ingestWebhook owns-its-Response floor', () => {
           chargeKey: 'ord-post-2',
           providerChargeId: 'pi_post_2',
           providerRef: 're_x',
-          amount: 700,
+          amount: 700n,
           currency: 'USD',
         }),
       ),
@@ -948,7 +937,7 @@ describe('ingestWebhook owns-its-Response floor', () => {
           kind: 'settlement',
           chargeKey: 'ord-post-3',
           providerRef: 'pi_post_3',
-          amount: 1000,
+          amount: 1000n,
           currency: 'USD',
         }),
       ),
@@ -989,7 +978,7 @@ describe('ingestWebhook owns-its-Response floor', () => {
           kind: 'settlement',
           chargeKey: 'ord-mark-1',
           providerRef: 'pi_mark_1',
-          amount: 2200,
+          amount: 2200n,
           currency: 'USD',
         }),
       ),
@@ -1020,7 +1009,7 @@ describe('namespacing floor', () => {
 
     await appendEntry(db, { key: 'ord-7', delta: 1n, reason: 'foreign-writer' })
 
-    await confirmSettlement('ord-7', { amount: 500, currency: 'USD', providerRef: 'pi_7' }, { ledger, db })
+    await confirmSettlement('ord-7', { amount: 500n, currency: 'USD', providerRef: 'pi_7' }, { ledger, db })
 
     const rows = await db.select().from(ledgerEntries)
     const billingRow = rows.find((r) => r.idempotencyKey === idempotencyKey(['charge', 'ord-7']))
@@ -1036,7 +1025,7 @@ describe('refundCharge and confirmRefund', () => {
     const ledger = asLedgerSeam()
     const refundKey = idempotencyKey(['refund', 'ord-8', 'r1'])
 
-    await confirmSettlement('ord-8', { amount: 2000, currency: 'USD', providerRef: 'pi_8' }, { ledger, db })
+    await confirmSettlement('ord-8', { amount: 2000n, currency: 'USD', providerRef: 'pi_8' }, { ledger, db })
 
     const provider = makeProvider({
       provider: 'stripe',
@@ -1045,17 +1034,17 @@ describe('refundCharge and confirmRefund', () => {
         refundKey,
         chargeKey: 'ord-8',
         providerRef: 'ref_1',
-        amount: 500,
+        amount: 500n,
         currency: 'USD',
       })),
     })
 
     await refundCharge(
-      { refundKey, chargeKey: 'ord-8', refundId: 'r1', amount: 500 },
+      { refundKey, chargeKey: 'ord-8', refundId: 'r1', amount: 500n, currency: 'USD' },
       { provider, ledger, db },
     )
     await refundCharge(
-      { refundKey, chargeKey: 'ord-8', refundId: 'r1', amount: 500 },
+      { refundKey, chargeKey: 'ord-8', refundId: 'r1', amount: 500n, currency: 'USD' },
       { provider, ledger, db },
     )
 
@@ -1072,7 +1061,7 @@ describe('refundCharge and confirmRefund', () => {
     const { ledger, calls } = createTrackingLedger()
     const refundKey = idempotencyKey(['refund', 'ord-8', 'r-currency'])
 
-    await confirmRefund(refundKey, { chargeKey: 'ord-8', amount: 500, currency: 'USD' }, { ledger, db })
+    await confirmRefund(refundKey, { chargeKey: 'ord-8', amount: 500n, currency: 'USD' }, { ledger, db })
 
     expect(calls).toEqual([
       expect.objectContaining({
@@ -1086,7 +1075,7 @@ describe('refundCharge and confirmRefund', () => {
   describe('a refund that may be in the ledger under another key', () => {
     const id = 're_3Nispe2eZvKYlo2C00000001'
     const requestKey = 'refund:1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed'
-    const refund = { chargeKey: 'own-key', amount: 500, currency: 'USD', providerRef: id, providerChargeId: 'pi_1', requestKey }
+    const refund = { chargeKey: 'own-key', amount: 500n, currency: 'USD', providerRef: id, providerChargeId: 'pi_1', requestKey }
     const entries = async (db: TransactionalDatabase<TestSchema>) => (await db.select({ key: ledgerEntries.idempotencyKey }).from(ledgerEntries)).map(({ key }) => key)
 
     it.each([`refund:own-key:${id}`, `refund:pi_1:${id}`, requestKey])('is found under %s', async (key) => {
@@ -1117,7 +1106,7 @@ describe('refundCharge and confirmRefund', () => {
       const sellers = ['seller-a', 'seller-b']
       await confirmRefund(`refund:charge-1:${id}`, { ...refund, chargeKey: 'charge-1', requestKey }, { ledger, db })
       for (const seller of sellers) {
-        await confirmRefund(`refund:${seller}:${id}`, { chargeKey: which === 'seller' ? seller : 'charge-1', amount: 250, currency, providerRef: id }, { ledger, db })
+        await confirmRefund(`refund:${seller}:${id}`, { chargeKey: which === 'seller' ? seller : 'charge-1', amount: 250n, currency, providerRef: id }, { ledger, db })
       }
       expect((await entries(db)).sort()).toEqual(['charge-1', ...sellers].map((key) => `refund:${key}:${id}`).sort())
     })
@@ -1134,7 +1123,7 @@ describe('refundCharge and confirmRefund', () => {
       const db = await createTestDb()
       const ledger = asLedgerSeam()
       const first = 're_3Nispe2eZvKYlo2C00000002'
-      await confirmRefund(requestKey, { chargeKey: 'own-key', amount: 500, currency: 'USD', providerRef: first, providerChargeId: 'pi_1' }, { ledger, db })
+      await confirmRefund(requestKey, { chargeKey: 'own-key', amount: 500n, currency: 'USD', providerRef: first, providerChargeId: 'pi_1' }, { ledger, db })
       await confirmRefund(`refund:charge-1:${first}`, { ...refund, providerRef: first }, { ledger, db })
       expect(await entries(db)).toEqual([requestKey])
       await confirmRefund(`refund:charge-1:${id}`, refund, { ledger, db })
@@ -1144,7 +1133,7 @@ describe('refundCharge and confirmRefund', () => {
     it('is not mixed up with another one that an app or a provider gives the same name', async () => {
       const db = await createTestDb()
       const ledger = asLedgerSeam()
-      const same = { amount: 500, currency: 'USD' }
+      const same = { amount: 500n, currency: 'USD' }
       const keys = [
         ...['order-1', 'order-2'].map((order) => idempotencyKey(['refund', order, 'customerrequested'])),
         ...['order-3', 'order-4'].map((order) => idempotencyKey(['refund', order, 're_1'])),
@@ -1157,7 +1146,7 @@ describe('refundCharge and confirmRefund', () => {
   })
 
   describe('a refund that fails after it succeeded', () => {
-    const refund = { chargeKey: 'ord-1', amount: 700, currency: 'USD', providerRef: 're_1', providerChargeId: 'pi_1' }
+    const refund = { chargeKey: 'ord-1', amount: 700n, currency: 'USD', providerRef: 're_1', providerChargeId: 'pi_1' }
     const key = 'refund:ord-1:re_1'
     const open = async () => {
       const db = await createTestDb()
@@ -1203,7 +1192,7 @@ describe('refundCharge and confirmRefund', () => {
     const db = await createTestDb()
     const ledger = asLedgerSeam()
     const refundKey = idempotencyKey(['refund', 'ord-9', 'r1'])
-    await confirmSettlement('ord-9', { amount: 1000, currency: 'USD', providerRef: 'pi_9' }, { ledger, db })
+    await confirmSettlement('ord-9', { amount: 1000n, currency: 'USD', providerRef: 'pi_9' }, { ledger, db })
 
     let providerCalls = 0
     const provider = makeProvider({
@@ -1215,18 +1204,18 @@ describe('refundCharge and confirmRefund', () => {
           refundKey,
           chargeKey: 'ord-9',
           providerRef: 'ref_9',
-          amount: 200,
+          amount: 200n,
           currency: 'USD',
         }
       }),
     })
 
     await refundCharge(
-      { refundKey, chargeKey: 'ord-9', refundId: 'r1', amount: 200 },
+      { refundKey, chargeKey: 'ord-9', refundId: 'r1', amount: 200n, currency: 'USD' },
       { provider, ledger, db },
     )
     await refundCharge(
-      { refundKey, chargeKey: 'ord-9', refundId: 'r1', amount: 200 },
+      { refundKey, chargeKey: 'ord-9', refundId: 'r1', amount: 200n, currency: 'USD' },
       { provider, ledger, db },
     )
 
@@ -1240,7 +1229,7 @@ describe('refundCharge and confirmRefund', () => {
 })
 
 describe('two payments for one charge key', () => {
-  const first = { eventId: 'evt_1', kind: 'settlement' as const, chargeKey: 'ord-1', providerRef: 'pi_1', amount: 2500, currency: 'USD' }
+  const first = { eventId: 'evt_1', kind: 'settlement' as const, chargeKey: 'ord-1', providerRef: 'pi_1', amount: 2500n, currency: 'USD' }
   const second = { ...first, eventId: 'evt_2', providerRef: 'pi_2' }
 
   async function open(provider = 'stripe', onProblem?: ReportPaymentProblem) {
@@ -1263,10 +1252,10 @@ describe('two payments for one charge key', () => {
     expect(await deliver({ ...second, providerRef: two })).toBe(200)
     expect(await booked()).toEqual({ 'charge:ord-1': 2500n, [`charge:ord-1:${two}`]: 2500n })
     expect(onProblem.mock.calls).toEqual([[{
-      kind: 'second_payment', chargeKey: 'ord-1', providerRef: two, paidBy: one, amount: 2500, currency: 'USD', message: expect.stringContaining(two),
+      kind: 'second_payment', chargeKey: 'ord-1', providerRef: two, paidBy: one, amount: 2500n, currency: 'USD', message: expect.stringContaining(two),
     }]])
     expect(seen).toEqual(['evt_1'])
-    await confirmRefund('refund:ord-1:re_1', { chargeKey: 'ord-1', providerChargeId: two, providerRef: 're_1', amount: 2500, currency: 'USD' }, { ledger: asLedgerSeam(), db })
+    await confirmRefund('refund:ord-1:re_1', { chargeKey: 'ord-1', providerChargeId: two, providerRef: 're_1', amount: 2500n, currency: 'USD' }, { ledger: asLedgerSeam(), db })
     expect(Object.values(await booked()).reduce((sum, delta) => sum + delta, 0n)).toBe(2500n)
   })
 
@@ -1306,10 +1295,10 @@ describe('two payments for one charge key', () => {
     const onProblem = vi.fn()
     const { db, booked } = await open()
     const bag = { ledger: asLedgerSeam(), db, onProblem }
-    for (const providerRef of ['pi_1', 'pi_1', 'ch_1', 'own-id', undefined]) await confirmSettlement('ord-1', { amount: 2500, currency: 'USD', ...(providerRef ? { providerRef } : {}) }, bag)
+    for (const providerRef of ['pi_1', 'pi_1', 'ch_1', 'own-id', undefined]) await confirmSettlement('ord-1', { amount: 2500n, currency: 'USD', ...(providerRef ? { providerRef } : {}) }, bag)
     // An earlier version did not save which payment it was.
     await db.insert(ledgerEntries).values({ idempotencyKey: 'charge:ord-2', delta: 2500n, currency: 'USD', reason: 'earlier' })
-    await confirmSettlement('ord-2', { amount: 2500, currency: 'USD', providerRef: 'pi_9' }, bag)
+    await confirmSettlement('ord-2', { amount: 2500n, currency: 'USD', providerRef: 'pi_9' }, bag)
     expect(await booked()).toEqual({ 'charge:ord-1': 2500n, 'charge:ord-2': 2500n })
     expect(onProblem).not.toHaveBeenCalled()
   })
@@ -1321,8 +1310,8 @@ describe('a ledger from before the other keys', () => {
     ledger: { appendEntry: (tx, { sameAs: _unknown, ...entry }) => appendEntry(tx, entry) }, db,
   })
   const books = async (db: Awaited<ReturnType<typeof createTestDb>>) => (await db.select().from(ledgerEntries)).map(({ idempotencyKey: key }) => key)
-  const refund = { chargeKey: 'ord-1', amount: 700, currency: 'USD', providerRef: 're_3PqLmN2eZvKYlo2C', providerChargeId: 'pi_1' }
-  const payment = { chargeKey: 'SALE1', providerRef: 'SALE1', amount: 1200, currency: 'USD', subscriptionId: 'I-1', period: '2026-07', paidAt: '2026-07-04T10:00:00.000Z' }
+  const refund = { chargeKey: 'ord-1', amount: 700n, currency: 'USD', providerRef: 're_3PqLmN2eZvKYlo2C', providerChargeId: 'pi_1' }
+  const payment = { chargeKey: 'SALE1', providerRef: 'SALE1', amount: 1200n, currency: 'USD', subscriptionId: 'I-1', period: '2026-07', paidAt: '2026-07-04T10:00:00.000Z' }
 
   it('is refused for money that may be booked already, and nothing is booked twice', async () => {
     const db = await createTestDb()
@@ -1342,7 +1331,7 @@ describe('a ledger from before the other keys', () => {
 
   it('still books money that has only one key', async () => {
     const db = await createTestDb()
-    await confirmSettlement('ord-1', { amount: 500, currency: 'USD', providerRef: 'pi_1' }, outdated(db))
+    await confirmSettlement('ord-1', { amount: 500n, currency: 'USD', providerRef: 'pi_1' }, outdated(db))
     expect(await books(db)).toEqual(['charge:ord-1'])
   })
 
@@ -1375,20 +1364,20 @@ describe('RefundExceedsPaidError (M8)', () => {
     const refundKey = idempotencyKey(['refund', 'ord-10', 'r1'])
 
     await expect(
-      confirmRefund(refundKey, { chargeKey: 'ord-10', amount: 0, currency: 'USD' }, { ledger, db }),
+      confirmRefund(refundKey, { chargeKey: 'ord-10', amount: 0n, currency: 'USD' }, { ledger, db }),
     ).rejects.toMatchObject({
       code: 'REFUND_EXCEEDS_PAID',
       httpStatus: 422,
     })
   })
 
-  it('rejects a non-integer refund amount', async () => {
+  it('refuses an amount that is no bigint', async () => {
     const db = await createTestDb()
     const ledger = asLedgerSeam()
     const refundKey = idempotencyKey(['refund', 'ord-11', 'r1'])
 
     await expect(
-      confirmRefund(refundKey, { chargeKey: 'ord-11', amount: 1.5, currency: 'USD' }, { ledger, db }),
+      confirmRefund(refundKey, { chargeKey: 'ord-11', amount: 15 as unknown as bigint, currency: 'USD' }, { ledger, db }),
     ).rejects.toBeInstanceOf(RefundExceedsPaidError)
   })
 })

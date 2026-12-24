@@ -143,17 +143,9 @@ export function getPaypalApiBaseUrl(creds: PaypalCreds): string {
   return creds.apiBaseUrl ?? 'https://api-m.paypal.com'
 }
 
-export function normalizeMinorUnits(value: bigint): number {
-  const amount = Number(value)
-  if (!Number.isSafeInteger(amount)) {
-    throw new PaypalPayloadError(`PayPal amount exceeds Number safe integer range: ${value}`)
-  }
-  return amount
-}
-
-export function assertPositiveMinorUnits(amount: number, field: string): void {
-  if (!Number.isSafeInteger(amount) || amount <= 0) {
-    throw new PaypalPayloadError(`PayPal ${field} must be a positive safe integer minor-unit amount`)
+export function assertPositiveMinorUnits(amount: unknown, field: string): asserts amount is bigint {
+  if (typeof amount !== 'bigint' || amount <= 0n) {
+    throw new PaypalPayloadError(`PayPal ${field} must be a positive amount, such as 5000n`)
   }
 }
 
@@ -187,23 +179,13 @@ export function decimalToMinorUnits(value: string, currency: string | null): big
   return negative ? -minorUnits : minorUnits
 }
 
-export function minorUnitsToDecimal(amount: number, currency: string): string {
-  if (!Number.isInteger(amount)) {
-    throw new PaypalPayloadError(`PayPal amount must be integer minor units, got ${amount}`)
-  }
-
+export function minorUnitsToDecimal(amount: bigint, currency: string): string {
   if (decimalPlaces(currency) === 0) return String(amount)
-
-  const negative = amount < 0
-  const absolute = Math.abs(amount)
   if (WHOLE_AMOUNTS_ONLY.has(currency.toUpperCase())) {
-    if (absolute % 100 !== 0) throw new PaypalPayloadError(`PayPal takes only whole ${currency} amounts`)
-    return String(amount / 100)
+    if (amount % 100n !== 0n) throw new PaypalPayloadError(`PayPal takes only whole ${currency} amounts`)
+    return String(amount / 100n)
   }
-  const whole = Math.trunc(absolute / 100)
-  const fraction = absolute % 100
-  const sign = negative ? '-' : ''
-  return `${sign}${whole}.${String(fraction).padStart(2, '0')}`
+  return `${amount / 100n}.${String(amount % 100n).padStart(2, '0')}`
 }
 
 export function parsePaypalMoney(money: PaypalMoney | undefined): {

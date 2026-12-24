@@ -5,7 +5,7 @@ import { createPgliteClient } from '@openprim/db/pglite'
 import { system } from '@openprim/util/actor'
 import { claimForCharge } from '../claim-for-charge.js'
 import { createOrder } from '../create-order.js'
-import { isOrderNotChargeableError, isOrderValidationError } from '../errors.js'
+import { isOrderNotChargeableError } from '../errors.js'
 import { markPaid } from '../mark-paid.js'
 import { pushSchema } from '../migrate.js'
 import { order, ordersSchema, refundIntent } from '../schema.js'
@@ -197,40 +197,6 @@ describe('reconcileStuckRefunds', () => {
       .where(eq(refundIntent.orderId, created.id))
     expect(result.failures[0]?.intentId).toBe(intent!.id)
     expect(intent?.status).toBe('pending')
-  })
-
-  it('unsafe intent amount never reaches the port as a truncated Number', async () => {
-    const db = await freshDb()
-    const created = await paidOrder(db)
-    const unsafe = BigInt(Number.MAX_SAFE_INTEGER) + 1n
-
-    await db.insert(refundIntent).values({
-      id: crypto.randomUUID(),
-      orderId: created.id,
-      seq: 1,
-      amount: unsafe,
-      status: 'pending',
-      refundKey: 'refund:unsafe-amount-fixture',
-    })
-
-    const calls: number[] = []
-    const port: RefundPort = async (req) => {
-      calls.push(req.amount)
-      return {
-        kind: 'refunded',
-        refundKey: req.refundKey,
-        chargeKey: req.chargeKey,
-        providerRef: 're_never',
-        amount: req.amount,
-        currency: 'USD',
-      }
-    }
-
-    const result = await reconcileStuckRefunds(db, port)
-    expect(calls).toHaveLength(0)
-    expect(result.settled).toBe(0)
-    expect(result.failures).toHaveLength(1)
-    expect(isOrderValidationError(result.failures[0]?.error)).toBe(true)
   })
 
   it('pending intent on an order without chargeRef is a failure, not a silent skip', async () => {

@@ -13,7 +13,7 @@ if (!clientId || !clientSecret) {
 const paypal = new PaypalProvider({
   clientId, clientSecret, webhookId: 'not-used', apiBaseUrl: 'https://api-m.sandbox.paypal.com', ...(merchantId ? { merchantId } : {}),
 })
-const charge = { chargeKey: `charge:${crypto.randomUUID()}`, amount: 1250, currency: 'USD' }
+const charge = { chargeKey: `charge:${crypto.randomUUID()}`, amount: 1250n, currency: 'USD' }
 
 /** Asks every five seconds until the answer is the expected one, and returns the last answer. */
 async function until(expected, ask, seconds = 30) {
@@ -26,12 +26,12 @@ async function until(expected, ask, seconds = 30) {
 }
 
 async function refund(name, amount, providerChargeId) {
-  const request = { refundKey: `refund:${crypto.randomUUID()}`, refundId: crypto.randomUUID(), chargeKey: charge.chargeKey, providerChargeId, amount }
+  const request = { refundKey: `refund:${crypto.randomUUID()}`, refundId: crypto.randomUUID(), chargeKey: charge.chargeKey, providerChargeId, amount, currency: 'USD' }
   const result = await paypal.refund(request)
   console.log(name, result)
   assert.deepEqual([result.kind, result.amount, result.currency], ['refunded', amount, charge.currency], name)
   assert.deepEqual(await paypal.refund(request), result, `${name}, asked for again, is the same refund`)
-  const lookup = { providerChargeId, refundKey: request.refundKey, amountMinor: BigInt(amount), currency: charge.currency }
+  const lookup = { providerChargeId, refundKey: request.refundKey, amountMinor: amount, currency: charge.currency }
   const found = await until((answer) => answer.kind === 'confirmed', () => paypal.reconcileRefund(lookup))
   assert.deepEqual([found.kind, found.providerRefundId], ['confirmed', result.providerRef], `${name}, looked up`)
 }
@@ -60,11 +60,11 @@ try {
   assert.deepEqual(await paypal.captureOrder(request), paid, 'a second capture returns the same payment')
   assert.deepEqual(await paypal.readCapture(request), paid, 'reading returns the same payment')
 
-  await refund('partial refund', 250, paid.providerRef)
-  const partly = await until((answer) => answer.refundedAmount === 250, () => paypal.readCapture(request))
-  assert.deepEqual(partly, { ...paid, refundedAmount: 250 }, 'the payment after the partial refund')
+  await refund('partial refund', 250n, paid.providerRef)
+  const partly = await until((answer) => answer.refundedAmount === 250n, () => paypal.readCapture(request))
+  assert.deepEqual(partly, { ...paid, refundedAmount: 250n }, 'the payment after the partial refund')
 
-  await refund('refund of the rest', 1000, paid.providerRef)
+  await refund('refund of the rest', 1000n, paid.providerRef)
   const refunded = await until((answer) => answer.kind === 'refunded', () => paypal.readCapture(request))
   console.log('after both refunds', refunded)
   assert.equal(refunded.kind, 'refunded')

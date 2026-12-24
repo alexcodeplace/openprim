@@ -670,7 +670,7 @@ describe('a checkout paid with PayPal', () => {
   it('books no payment that is not from this checkout', async () => {
     const shop = open()
     const sale = `SALE${crypto.randomUUID()}`
-    vi.spyOn(shop.paypal, 'parseWebhook').mockResolvedValue({ eventId: 'WH-sale', kind: 'settlement', chargeKey: sale, providerRef: sale, amount: 500, currency: 'USD' })
+    vi.spyOn(shop.paypal, 'parseWebhook').mockResolvedValue({ eventId: 'WH-sale', kind: 'settlement', chargeKey: sale, providerRef: sale, amount: 500n, currency: 'USD' })
     expect(await shop.event('PAYMENT.SALE.COMPLETED', { id: sale })).toBe(200)
     expect(await booked(sale)).toEqual([])
   })

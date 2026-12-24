@@ -180,7 +180,7 @@ describe('Gate 4 — secaudit-checkout-* conformance (real Postgres)', () => {
       kind: 'settlement' as const,
       chargeKey,
       providerRef: 'pi_retry_settle',
-      amount: Number(row!.total),
+      amount: row!.total,
       currency: 'USD',
     }
 
@@ -278,7 +278,7 @@ describe('Gate 4 — secaudit-checkout-* conformance (real Postgres)', () => {
       kind: 'settlement' as const,
       chargeKey: buildChargeKey(charging.id),
       providerRef: 'pi_concurrent',
-      amount: 1000,
+      amount: 1000n,
       currency: 'USD',
     }
     const provider = {
@@ -358,7 +358,7 @@ describe('Gate 4 — secaudit-checkout-* conformance (real Postgres)', () => {
       kind: 'settlement' as const,
       chargeKey: buildChargeKey(charging.id),
       providerRef: 'pi_partial_heal',
-      amount: 1000,
+      amount: 1000n,
       currency: 'USD',
     }
     const provider = {

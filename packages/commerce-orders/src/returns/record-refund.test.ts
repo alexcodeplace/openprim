@@ -88,7 +88,7 @@ describe('recordRefund', () => {
     const lines = [{ orderLineId: line, qty: 1, amount: 300n }]
     await executeRefund(db, system, orderId, lines, async ({ refundKey, chargeKey }) => {
       await record({ providerRef: 're_1', amount: 300n })
-      return { kind: 'refunded', refundKey, chargeKey, providerRef: 're_1', amount: 300, currency: 'EUR' }
+      return { kind: 'refunded', refundKey, chargeKey, providerRef: 're_1', amount: 300n, currency: 'EUR' }
     }, { operationId: 'one' })
     expect(await refunds()).toMatchObject([{ amount: 300n, status: 'executed', providerRef: 're_1', operationId: 'one', lines: { [line]: { qty: 1 } } }])
     expect(await status()).toBe('partially_refunded')
@@ -138,7 +138,7 @@ describe('recordRefund', () => {
 describe('recordRefundFailed', () => {
   const whole = (line: string) => [{ orderLineId: line, qty: 1, amount: 1000n }]
   /** The provider answers at once. */
-  const sent = async ({ refundKey, chargeKey, amount }: { refundKey: string; chargeKey: string; amount: number }) =>
+  const sent = async ({ refundKey, chargeKey, amount }: { refundKey: string; chargeKey: string; amount: bigint }) =>
     ({ kind: 'refunded' as const, refundKey, chargeKey, providerRef: 're_1', amount, currency: 'EUR' })
 
   it.each(['paid', 'fulfilled', 'unfulfillable'] as const)('puts an order back that was %s, once', async (before) => {

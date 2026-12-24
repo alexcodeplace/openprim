@@ -1,10 +1,11 @@
 import Stripe from 'stripe'
 import { InvalidRequestError } from '../errors.js'
-import { money, plainAmount } from '../holds.js'
+import { money } from '../amount.js'
 import { idempotencyKey, type ProviderEvent } from '../index.js'
 import {
   assertSameCharge, type SavedCharge, type SavedChargeRef, SavedConflictError, type SavedMethod, type SavedProvider, savedProvider,
 } from '../saved.js'
+import { fromStripeAmount, toStripeAmount } from '../stripe-amount.js'
 import { DEFAULT_API_VERSION } from '../stripe-api-version.js'
 
 /** Marks what this file makes at Stripe. */
@@ -34,7 +35,7 @@ export function stripeSaved(secretKey: string, options: { stripe?: Stripe; apiVe
     if (intent.metadata.openprim !== SAVED.openprim || intent.metadata.chargeKey !== ref.chargeKey) {
       throw new InvalidRequestError(`${ref.providerRef} is not the charge of "${ref.chargeKey}"`, { field: 'providerRef' })
     }
-    assertSameCharge(ref, intent.amount, intent.currency)
+    assertSameCharge(ref, fromStripeAmount(intent.amount, intent.currency), intent.currency)
     const charge = chargeOf(intent)
     // The buyer gets the form now. When a card is refused there, they can take another one, so the charge isn't over.
     if (charge.kind === 'waiting' && !intent.metadata[ASKED]) await client.paymentIntents.update(intent.id, { metadata: { [ASKED]: 'asked' } })
@@ -67,7 +68,7 @@ export function stripeSaved(secretKey: string, options: { stripe?: Stripe; apiVe
     async startCharge({ chargeKey, amount, currency, metadata, customerRef, methodRef }, { type }) {
       // The key is the one that `charge` of the plain provider uses, so two payments can't exist for it.
       const intent = await client.paymentIntents.create({
-        amount: plainAmount(amount, 'a charge'), currency: currency.toLowerCase(), customer: customerRef, payment_method: methodRef,
+        amount: toStripeAmount(amount, currency), currency: currency.toLowerCase(), customer: customerRef, payment_method: methodRef,
         // With automatic payment methods, Stripe can ask for a `return_url` when it confirms, and nobody is there to return. When the
         // bank wants the buyer, Stripe's form offers these, and a card beside Link.
         payment_method_types: type === 'link' ? ['link', 'card'] : [type], metadata: { ...metadata, ...SAVED, chargeKey },
@@ -145,9 +146,9 @@ function chargeOf(intent: Stripe.PaymentIntent): SavedCharge {
   const code = error?.decline_code ?? error?.code
   switch (intent.status) {
     case 'succeeded':
-      return { kind: 'captured', captureRef: intent.id, amount: BigInt(intent.amount_received), currency: intent.currency.toUpperCase() }
+      return { kind: 'captured', captureRef: intent.id, amount: fromStripeAmount(intent.amount_received, intent.currency), currency: intent.currency.toUpperCase() }
     case 'processing':
-      return { kind: 'pending', amount: BigInt(intent.amount) }
+      return { kind: 'pending', amount: fromStripeAmount(intent.amount, intent.currency) }
     case 'requires_confirmation':
       return { kind: 'started' }
     case 'canceled':

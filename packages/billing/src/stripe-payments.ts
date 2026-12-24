@@ -1,21 +1,22 @@
 import type Stripe from 'stripe'
 import { ChargeConflictError, InvalidRequestError, RefundFailedError } from './errors.js'
 import { idempotencyKey, type RefundResult } from './index.js'
+import { fromStripeAmount, toStripeAmount } from './stripe-amount.js'
 import { isStripeHold } from './stripe-hold-mark.js'
 import { paymentIntentIdentifier } from './stripe-refund-input.js'
 
 /** A payment that `charge` started. Keep its `providerRef` with your order. When you pass the amount too, another one is an error. */
-export type StripeChargeRef = { chargeKey: string; providerRef: string; amount?: number; currency?: string }
+export type StripeChargeRef = { chargeKey: string; providerRef: string; amount?: bigint; currency?: string }
 
 /** `refundKey` is the key the refund was asked for with. A refund from Stripe's dashboard has none. */
-export type StripeListedRefund = { id: string; status: string; amount: number; currency: string; refundKey?: string }
+export type StripeListedRefund = { id: string; status: string; amount: bigint; currency: string; refundKey?: string }
 
 type Named = { chargeKey: string; providerRef: string }
-type Paid = Named & { amount: number; currency: string; refunds?: StripeListedRefund[] }
+type Paid = Named & { amount: bigint; currency: string; refunds?: StripeListedRefund[] }
 
 export type StripeChargeReading =
   /** The buyer paid. `refundedAmount` is there when a part of it went back since. */
-  | ({ kind: 'settled'; refundedAmount?: number } & Paid)
+  | ({ kind: 'settled'; refundedAmount?: bigint } & Paid)
   /** The buyer paid and got all of it back. */
   | ({ kind: 'refunded' } & Paid)
   /** The buyer is done, and the money comes later or not at all: a bank debit, or a voucher that is paid in a shop. */
@@ -26,7 +27,7 @@ export type StripeChargeReading =
   | ({ kind: 'cancelled' } & Named)
 
 /** `providerChargeId` is the payment, from your own order. With `chargeKey`, a payment of another charge is refused. */
-export type StripePaymentRefund = { refundKey: string; providerChargeId: string; amount: number; chargeKey?: string; refundId?: string }
+export type StripePaymentRefund = { refundKey: string; providerChargeId: string; amount: bigint; currency: string; chargeKey?: string; refundId?: string }
 
 /** With these the buyer has a voucher, an account number or a small deposit to check, and is done with the form. */
 const BUYER_IS_DONE = new Set([
@@ -56,18 +57,18 @@ async function readingOf(client: Stripe, intent: Stripe.PaymentIntent, { chargeK
     throw new InvalidRequestError(`${providerRef} is not the payment of "${chargeKey}"`, { field: 'providerRef' })
   }
   if (isStripeHold(intent)) throw new InvalidRequestError(`${providerRef} is a hold. Read it with checkHold`, { field: 'providerRef' })
-  const found = intent.currency.toUpperCase()
-  if ((amount !== undefined && amount !== intent.amount) || (currency !== undefined && currency.toUpperCase() !== found)) {
-    throw new ChargeConflictError({ chargeKey, amount: intent.amount, currency: found })
+  const found = intent.currency.toUpperCase(), asked = fromStripeAmount(intent.amount, found)
+  if ((amount !== undefined && amount !== asked) || (currency !== undefined && currency.toUpperCase() !== found)) {
+    throw new ChargeConflictError({ chargeKey, amount: asked, currency: found })
   }
   const named = { chargeKey, providerRef }
   switch (intent.status) {
     case 'succeeded': {
       const refunds = await listRefunds(client, providerRef)
-      const paid = { ...named, amount: intent.amount_received, currency: found, ...(refunds.length > 0 ? { refunds } : {}) }
-      const back = refunds.reduce((sum, refund) => refund.status === 'succeeded' ? sum + refund.amount : sum, 0)
+      const paid = { ...named, amount: fromStripeAmount(intent.amount_received, found), currency: found, ...(refunds.length > 0 ? { refunds } : {}) }
+      const back = refunds.reduce((sum, refund) => refund.status === 'succeeded' ? sum + refund.amount : sum, 0n)
       if (back >= paid.amount) return { kind: 'refunded', ...paid }
-      return { kind: 'settled', ...paid, ...(back > 0 ? { refundedAmount: back } : {}) }
+      return { kind: 'settled', ...paid, ...(back > 0n ? { refundedAmount: back } : {}) }
     }
     case 'canceled':
       return { kind: 'cancelled', ...named }
@@ -87,7 +88,7 @@ async function listRefunds(client: Stripe, paymentIntentId: string): Promise<Str
     const { data, has_more: more } = await client.refunds.list({ payment_intent: paymentIntentId, limit: 100, ...(after ? { starting_after: after } : {}) })
     for (const { id, status, amount, currency, metadata } of data) {
       const refundKey = metadata?.platformRefundKey
-      refunds.push({ id, status: status ?? '', amount, currency: currency.toUpperCase(), ...(refundKey ? { refundKey } : {}) })
+      refunds.push({ id, status: status ?? '', amount: fromStripeAmount(amount, currency), currency: currency.toUpperCase(), ...(refundKey ? { refundKey } : {}) })
     }
     after = data.at(-1)?.id
     if (!more || !after) return refunds
@@ -97,7 +98,7 @@ async function listRefunds(client: Stripe, paymentIntentId: string): Promise<Str
 /** Refunds the payment that the request names, once per `refundKey`. */
 export async function refundPayment(
   client: Stripe,
-  { chargeKey, refundKey, providerChargeId, amount }: Required<Omit<StripePaymentRefund, 'refundId'>>,
+  { chargeKey, refundKey, providerChargeId, amount, currency }: Required<Omit<StripePaymentRefund, 'refundId'>>,
   routing: 'legacy-connect' | 'platform' | undefined,
 ): Promise<RefundResult> {
   const payment = await client.paymentIntents.retrieve(providerChargeId)
@@ -105,6 +106,9 @@ export async function refundPayment(
   // `executeRefund` has only the payment's ID, and passes it as the charge key.
   if (payment.id !== providerChargeId || (chargeKey !== providerChargeId && chargeKey !== saved)) {
     throw new InvalidRequestError(`${providerChargeId} is not the payment of "${chargeKey}"`, { field: 'providerChargeId' })
+  }
+  if (payment.currency.toUpperCase() !== currency) {
+    throw new InvalidRequestError(`${providerChargeId} was paid in ${payment.currency.toUpperCase()}, and not in ${currency}`, { field: 'currency' })
   }
   // Stripe forgets a key after a day. A later try must find the first refund and not send the money again.
   const known = (await listRefunds(client, providerChargeId)).find((refund) => refund.refundKey === refundKey)
@@ -116,15 +120,19 @@ export async function refundPayment(
     ...(routing === 'legacy-connect' || payment.transfer_data ? { reverse_transfer: true } : {}),
     ...(routing === 'legacy-connect' || payment.application_fee_amount ? { refund_application_fee: true } : {}),
   }
-  const refund = known ?? await client.refunds.create(
-    { payment_intent: providerChargeId, amount, ...shares, metadata: { platformRefundKey: refundKey } }, { idempotencyKey: refundKey })
+  const refund = known ?? readRefund(await client.refunds.create(
+    { payment_intent: providerChargeId, amount: toStripeAmount(amount, currency), ...shares, metadata: { platformRefundKey: refundKey } }, { idempotencyKey: refundKey }))
   return refundResult(refund, { chargeKey, savedKey: saved || chargeKey, providerChargeId, amount })
 }
 
+/** The refund in Stripe's answer, with our amount. Stripe can leave out both, and then the caller knows what was asked for. */
+export const readRefund = ({ id, status, amount, currency }: Stripe.Refund): { id: string; status: string | null; amount: bigint | null; currency: string | null } =>
+  ({ id, status, amount: typeof amount !== 'number' || !currency ? null : fromStripeAmount(amount, currency), currency })
+
 /** The money moved only on `succeeded`. A status that Stripe adds later may still move it, so that one stays pending. */
 export function refundResult(
-  refund: { id: string; status: string | null; amount: number | null; currency: string | null },
-  { chargeKey, savedKey, providerChargeId, amount }: { chargeKey: string; savedKey: string; providerChargeId: string; amount: number },
+  refund: { id: string; status: string | null; amount: bigint | null; currency: string | null },
+  { chargeKey, savedKey, providerChargeId, amount }: { chargeKey: string; savedKey: string; providerChargeId: string; amount: bigint },
 ): RefundResult {
   if (refund.status === 'failed' || refund.status === 'canceled') {
     throw new RefundFailedError({ chargeKey, providerRef: refund.id, status: refund.status })

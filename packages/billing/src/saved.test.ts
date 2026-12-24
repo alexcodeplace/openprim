@@ -373,7 +373,7 @@ describe.each([['Stripe', stripeWorld], ['PayPal', paypalWorld]] as const)('a sa
   describe('charged and booked in one call', () => {
     /** Keeps what the store and the ledger save. After `stopAt` steps, everything that the call asks for fails. */
     function books({ saved: provider }: Pick<World, 'saved'>) {
-      const intents = new Map<string, { chargeKey: string; amount: number; currency: string; providerRef?: string; settled?: boolean }>()
+      const intents = new Map<string, { chargeKey: string; amount: bigint; currency: string; providerRef?: string; settled?: boolean }>()
       const entries = new Map<string, { delta: bigint }>()
       const run = { steps: 0, stopAt: Infinity, after: false }
       const step = <A extends unknown[], T>(act: (...args: A) => Promise<T>) => async (...args: A): Promise<T> => {
@@ -518,7 +518,7 @@ describe('charged and booked with dbIntents', () => {
 
   it('takes nothing for a charge that was closed before it started', async () => {
     const { order, deps, calls } = await shop('closed-early')
-    await deps.intentStore.claimIntent('closed-early', { amount: 5000, currency: 'EUR' })
+    await deps.intentStore.claimIntent('closed-early', { amount: 5000n, currency: 'EUR' })
     await deps.intentStore.markIntentFailed('closed-early')
     expect(await settleSavedCharge(order, deps)).toEqual({ kind: 'declined', code: 'closed' })
     expect(calls.filter(({ path }) => path.startsWith('/v2/checkout'))).toEqual([])
@@ -581,7 +581,7 @@ describe('at Stripe', () => {
     const read = (type: string, object: Json) => classifyStripeEvent({ id: 'evt_1', type, data: { object } } as unknown as Stripe.Event, {} as Stripe)
     const intent = { id: ref.providerRef, metadata: { openprim: 'saved', chargeKey: 'order-1' }, amount_received: 5000, currency: 'eur', capture_method: 'automatic' }
     const paid = await read('payment_intent.succeeded', intent)
-    expect(paid).toMatchObject({ kind: 'settlement', chargeKey: 'order-1', providerRef: ref.providerRef, amount: 5000, currency: 'EUR' })
+    expect(paid).toMatchObject({ kind: 'settlement', chargeKey: 'order-1', providerRef: ref.providerRef, amount: 5000n, currency: 'EUR' })
     expect(saved.chargeRefOf(paid)).toBe(ref.providerRef)
     const failed = await read('payment_intent.payment_failed', intent)
     expect([failed.kind, saved.chargeRefOf(failed)]).toEqual(['payment_failed', ref.providerRef])

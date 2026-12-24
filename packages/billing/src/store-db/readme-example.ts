@@ -1,33 +1,29 @@
 // The timer of the README. The tests run it, and readme-example.test.ts keeps the two the same.
 import type Stripe from 'stripe'
 import type { LedgerSeam } from '../index.js'
+import type { StripeProvider } from '../stripe.js'
 import type { StoreDatabase } from './index.js'
 // README
 import { reconcileOpenCharges } from './index.js'
 // README end
 
-export function stripeShop({ db, ledger, stripe }: { db: StoreDatabase; ledger: LedgerSeam; stripe: Stripe }) {
+export function stripeShop({ db, ledger, stripe, payments }: { db: StoreDatabase; ledger: LedgerSeam; stripe: Stripe; payments: StripeProvider }) {
   // README
   const DAY = 24 * 60 * 60_000
-  const UNPAID = ['requires_payment_method', 'requires_confirmation', 'requires_action']
-  // With these the buyer has a voucher, an account number or a small deposit to check, and has days for it.
-  const TAKES_DAYS = [
-    'boleto_display_details', 'display_bank_transfer_instructions', 'konbini_display_details', 'multibanco_display_details',
-    'oxxo_display_details', 'verify_with_microdeposits',
-  ]
 
-  // Run this every few minutes.
+  // Run this every few minutes. `payments` is your Stripe provider, and `stripe` is Stripe's own client, which can search.
   const finishOpenCharges = () => reconcileOpenCharges({
     db, ledger,
     async resolveChargeOutcome({ chargeKey, openSince }) {
       const old = Date.now() - openSince.getTime() > DAY
-      let { data: [payment] } = await stripe.paymentIntents.search({ query: `metadata['chargeKey']:'${chargeKey}'` })
-      const unpaid = payment && UNPAID.includes(payment.status) && !TAKES_DAYS.includes(payment.next_action?.type ?? '')
-      // Nobody paid for a day. Cancel it first, so that nobody can pay it later.
-      if (payment && old && unpaid) payment = await stripe.paymentIntents.cancel(payment.id)
-      if (payment ? payment.status === 'canceled' : old) return 'failed'
-      if (payment?.status !== 'succeeded') return null
-      return { settled: true, providerRef: payment.id, amount: payment.amount_received, currency: payment.currency.toUpperCase() }
+      const { data: [found] } = await stripe.paymentIntents.search({ query: `metadata['chargeKey']:'${chargeKey}'` })
+      if (!found) return old ? 'failed' : null
+      const payment = { chargeKey, providerRef: found.id }
+      let now = await payments.readCharge(payment)
+      // Nobody paid for a day. Cancel it first, so that nobody can pay it later. A voucher or a bank transfer is `pending`, and has days.
+      if (old && now.kind === 'requires_client_action') now = await payments.cancelCharge(payment)
+      if (now.kind === 'cancelled') return 'failed'
+      return now.kind === 'settled' || now.kind === 'refunded' ? { settled: true, ...now } : null
     },
   })
   // README end

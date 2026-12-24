@@ -1,5 +1,5 @@
 import { InvalidRequestError } from '../errors.js'
-import { money, plainAmount } from '../holds.js'
+import { money } from '../amount.js'
 import {
   assertSameCharge, MethodGoneError, type SavedCharge, SavedConflictError, type SavedMethod, type SavedProvider, savedProvider, SavingNotAllowedError,
 } from '../saved.js'
@@ -111,7 +111,7 @@ export function paypalSaved(creds: PaypalCreds): Omit<SavedProvider, 'startSave'
     },
 
     async startCharge({ chargeKey, amount, currency, methodRef }) {
-      const { purchase_units: [unit], ...body } = buildOrderCreateBody({ chargeKey, amount: plainAmount(amount, 'a charge'), currency })
+      const { purchase_units: [unit], ...body } = buildOrderCreateBody({ chargeKey, amount, currency })
       const order = await client.requestJson<PaypalOrder>('/v2/checkout/orders', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'PayPal-Request-Id': chargeKey, Prefer: 'return=representation' },

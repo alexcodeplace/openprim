@@ -56,7 +56,7 @@ export async function recordOrderPayment<S extends OrderFinanceSchema>(tx: Postg
     }
     if (finance.externalMinor > 0n) {
       integrity(finance.externalMinor <= validate.MAX_CASH && providerRef !== null)
-      await confirmSettlement(finance.chargeKey, { amount: Number(finance.externalMinor), currency: finance.currency, providerRef },
+      await confirmSettlement(finance.chargeKey, { amount: finance.externalMinor, currency: finance.currency, providerRef },
         { db: scoped, ledger: ledgerSeam(scoped) })
       await verifyCashJournal(scoped, idempotencyKey(['charge', finance.chargeKey]), finance.externalMinor, finance.currency)
     }

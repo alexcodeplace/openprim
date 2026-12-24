@@ -32,7 +32,7 @@ const provider = morning({
 })
 const result = await provider.charge({
   chargeKey: `billing-live-smoke-${Date.now()}`,
-  amount: 100,
+  amount: 100n,
   currency: 'ILS',
   morning: {
     description: 'Billing adapter sandbox smoke',

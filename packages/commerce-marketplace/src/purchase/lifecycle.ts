@@ -49,7 +49,7 @@ export async function claimPurchaseCharge<S extends PurchaseDbSchema>(tx: Postgr
     await assertPromotionStillFits(scoped, row)
     integrity(source.finance.externalMinor <= v.MAX_CASH)
     return { purchaseId: id, orderId: row.orderId!, provider: source.finance.provider,
-      request: source.finance.externalMinor === 0n ? null : { chargeKey: source.finance.chargeKey, amount: Number(source.finance.externalMinor), currency: source.finance.currency } }
+      request: source.finance.externalMinor === 0n ? null : { chargeKey: source.finance.chargeKey, amount: source.finance.externalMinor, currency: source.finance.currency } }
   }))
 }
 async function cancel<S extends PurchaseDbSchema>(tx: PostgresTransaction<S>, deps: PurchaseComposition<S>, source: PurchaseSnapshot,

@@ -67,7 +67,7 @@ describe('a purchase paid with PayPal', () => {
   it('says how to record it when it is recorded as pending, and is paid after that', async () => {
     const { id, charge, record, settled } = await open()
     await expect(db.transaction((tx) => recordPurchaseOutcome(tx, config, id, {
-      kind: 'pending', provider: 'paypal', providerRef: 'ORDER1', amountMinor: BigInt(charge.amount), currency: charge.currency,
+      kind: 'pending', provider: 'paypal', providerRef: 'ORDER1', amountMinor: charge.amount, currency: charge.currency,
     }))).rejects.toMatchObject({
       code: 'PURCHASE_INVALID_INPUT', field: 'outcome.kind', message: expect.stringContaining("'unknown' until PayPal has the money"),
     })
@@ -79,14 +79,14 @@ describe('a purchase paid with PayPal', () => {
     const { providerRef } = settled
     await db.update(purchaseSession).set({ providerRef }).where(eq(purchaseSession.id, id))
     await expect(db.transaction((tx) => recordPurchaseOutcome(tx, config, id, {
-      kind: 'pending', provider: 'paypal', providerRef, amountMinor: BigInt(charge.amount), currency: charge.currency,
+      kind: 'pending', provider: 'paypal', providerRef, amountMinor: charge.amount, currency: charge.currency,
     }))).resolves.toMatchObject({ state: 'committed', providerRef })
     expect(await record(settled)).toMatchObject({ state: 'paid', providerRef })
   })
 
   it('says so once when PayPal had sent part of the money back before it was recorded', async () => {
     const { id, charge, record, settled } = await open()
-    const partly = { ...settled, refundedAmount: 190 }
+    const partly = { ...settled, refundedAmount: 190n }
     expect((await record(partly)).state).toBe('paid')
     const { orderId, state } = await record(partly)
     expect(state).toBe('paid')

@@ -1058,7 +1058,7 @@ import { stripe as makeStripeAdapter } from '@openprim/billing/stripe'
 
   // (a) client-action charge surfaces clientSecret and posts NOTHING to the ledger
   const caResult = await settleCharge(
-    { chargeKey: 'smoke-ord-ca', amount: 1000, currency: 'usd' },
+    { chargeKey: 'smoke-ord-ca', amount: 1000n, currency: 'usd' },
     {
       provider: fakeProvider({
         async charge() {
@@ -1083,14 +1083,14 @@ import { stripe as makeStripeAdapter } from '@openprim/billing/stripe'
   const settleDeps = {
     provider: fakeProvider({
       async charge() {
-        return { kind: 'settled', chargeKey: 'smoke-ord-1', providerRef: 'p1', amount: 10000 }
+        return { kind: 'settled', chargeKey: 'smoke-ord-1', providerRef: 'p1', amount: 10000n }
       },
     }),
     ledger: billingLedger,
     db: billingDb,
     intentStore: makeIntentStore(), // ONE durable store across settle + replay (floor #6)
   }
-  const chargeReq = { chargeKey: 'smoke-ord-1', amount: 10000, currency: 'ils' }
+  const chargeReq = { chargeKey: 'smoke-ord-1', amount: 10000n, currency: 'ils' }
   const sResult = await settleCharge(chargeReq, settleDeps)
   assert.equal(sResult.kind, 'settled')
   const chargeKey1 = idempotencyKey(['charge', 'smoke-ord-1'])
@@ -1111,7 +1111,7 @@ import { stripe as makeStripeAdapter } from '@openprim/billing/stripe'
           kind: 'settlement',
           chargeKey: 'smoke-ord-wh',
           providerRef: 'pi_wh',
-          amount: 7000,
+          amount: 7000n,
         }
       },
     }),
@@ -1147,7 +1147,7 @@ import { stripe as makeStripeAdapter } from '@openprim/billing/stripe'
           kind: 'settlement',
           chargeKey: 'smoke-ord-1',
           providerRef: 'pi_crosspath',
-          amount: 10000,
+          amount: 10000n,
         }
       },
     }),
@@ -1179,7 +1179,7 @@ import { stripe as makeStripeAdapter } from '@openprim/billing/stripe'
           kind: 'settlement',
           chargeKey: 'smoke-ord-lost',
           providerRef: 'pi_lost',
-          amount: 7000,
+          amount: 7000n,
         }
       },
     }),
@@ -1227,7 +1227,7 @@ import { stripe as makeStripeAdapter } from '@openprim/billing/stripe'
           refundKey: idempotencyKey(['refund', req.chargeKey, 're_smoke']),
           chargeKey: req.chargeKey,
           providerRef: 're_smoke',
-          amount: 3000,
+          amount: 3000n,
         }
       },
     }),
@@ -1238,7 +1238,7 @@ import { stripe as makeStripeAdapter } from '@openprim/billing/stripe'
     refundKey: 'smoke-provcall-key',
     chargeKey: 'smoke-ord-1',
     refundId: 're_smoke',
-    amount: 3000,
+    amount: 3000n, currency: 'USD',
   }
   const rResult = await refundCharge(refundReq, refundDeps)
   assert.equal(rResult.kind, 'refunded')
@@ -1262,7 +1262,7 @@ import { stripe as makeStripeAdapter } from '@openprim/billing/stripe'
           refundKey,
           chargeKey: 'smoke-ord-1',
           providerRef: 're_smoke',
-          amount: 3000,
+          amount: 3000n,
         }
       },
     }),
@@ -1286,7 +1286,7 @@ import { stripe as makeStripeAdapter } from '@openprim/billing/stripe'
   try {
     await confirmRefund(
       idempotencyKey(['refund', 'smoke-ord-1', 're_bad']),
-      { chargeKey: 'smoke-ord-1', amount: 0 },
+      { chargeKey: 'smoke-ord-1', amount: 0n },
       { ledger: billingLedger, db: billingDb },
     )
   } catch (err) {
@@ -2518,7 +2518,7 @@ async function checkoutStartPg() {
       kind: 'settlement',
       chargeKey: `charge:${encodeURIComponent(started.orderId)}`,
       providerRef: 'pi_smoke_settled',
-      amount: Number(startedOrderRow.total),
+      amount: startedOrderRow.total,
     }
     const webhookProvider = {
       provider: 'fake',

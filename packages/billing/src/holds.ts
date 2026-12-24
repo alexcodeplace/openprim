@@ -1,11 +1,11 @@
+import { assertAmount, money } from './amount.js'
 import { InvalidAmountError } from './errors.js'
 import type { ChargeRequest, ProviderEvent } from './index.js'
 
 /** Which hold you mean. Save `providerRef` when you start it, and keep it: it stays the same when a hold is renewed. */
 export type HoldRef = { chargeKey: string; providerRef: string; amount: bigint; currency: string }
 
-/** Amounts are in the smallest unit: 5000n is 50.00 EUR. */
-export type HoldRequest = Omit<ChargeRequest, 'amount'> & { amount: bigint }
+export type HoldRequest = ChargeRequest
 
 export type Hold =
   /** The buyer has to approve it: give `clientSecret` to Stripe's form, or send the buyer there for PayPal. */
@@ -108,7 +108,10 @@ export function holdProvider<State>({ startHold, read, capture, release, holdRef
     return hold
   }
   return {
-    startHold,
+    async startHold(request) {
+      assertAmount(request.amount, 'a hold')
+      return startHold(request)
+    },
     holdRefOf,
     checkHold: async (ref) => (await read(ref)).hold,
     async captureHold(ref, amount, { withoutGuarantee = false } = {}) {
@@ -128,18 +131,8 @@ export function holdProvider<State>({ startHold, read, capture, release, holdRef
   }
 }
 
-/** The providers take plain numbers. */
-export function plainAmount(amount: bigint, what: string): number {
-  if (typeof amount !== 'bigint' || amount <= 0n || amount > BigInt(Number.MAX_SAFE_INTEGER)) {
-    throw new InvalidAmountError(`${what} needs a positive amount, such as 5000n`, { value: String(amount), field: 'amount' })
-  }
-  return Number(amount)
-}
-
-export const money = (amount: number | bigint, currency: string): string => `${amount} ${currency.toUpperCase()}`
-
 /** Compares what the provider has with what was asked for. */
-export function assertSameHold(ref: Omit<HoldRef, 'providerRef'>, amount: number | bigint, currency: string): void {
+export function assertSameHold(ref: Omit<HoldRef, 'providerRef'>, amount: bigint, currency: string): void {
   const [asked, found] = [money(ref.amount, ref.currency), money(amount, currency)]
   if (asked !== found) throw new HoldConflictError({ chargeKey: ref.chargeKey, asked, found })
 }
