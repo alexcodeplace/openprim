@@ -80,8 +80,15 @@ describe('PayPal subscription management', () => {
     expect((await setup(body).provider.listSubscriptionTransactions(query))[0]?.gross.amountMinor).toBe(2001n)
     await expect(setup({ ...body, total_pages: 2 }).provider.listSubscriptionTransactions(query)).rejects.toMatchObject({ code: 'PAYPAL_SUBSCRIPTION_INVALID_RESPONSE' })
   })
+  it.each([['JPY', 2500n, '2500'], ['HUF', 120000n, '1200'], ['TWD', 30000n, '300']])('sends and reads a price in %s, which PayPal takes without decimals', async (currency, amountMinor, value) => {
+    const { provider, requests } = setup({ ...snapshot, billing_info: { last_payment: { time: '2026-09-09T00:00:00Z', amount: { currency_code: currency, value } } } })
+    const created = await provider.createSubscription({ ...input, recurring: { currency, amountMinor, sequence: 1 } })
+    expect(JSON.parse(String(requests.at(-1)?.init?.body))).toMatchObject({ plan: { billing_cycles: [{ pricing_scheme: { fixed_price: { currency_code: currency, value } } }] } })
+    expect(created.lastPayment?.amount).toEqual({ currency, amountMinor })
+    expect((await provider.getSubscription(subscription)).lastPayment?.amount).toEqual({ currency, amountMinor })
+  })
   it('rejects bad IDs/URLs/currency/amount before any network call', async () => {
-    for (const patch of [{ planId: '../other' }, { returnUrl: 'http://app.example/' }, { cancelUrl: 'https://user:secret@app.example/' }, { recurring: { ...input.recurring, amountMinor: 0n } }, { recurring: { ...input.recurring, currency: 'JPY' } }]) {
+    for (const patch of [{ planId: '../other' }, { returnUrl: 'http://app.example/' }, { cancelUrl: 'https://user:secret@app.example/' }, { recurring: { ...input.recurring, amountMinor: 0n } }, { recurring: { ...input.recurring, currency: 'ISK' } }, { recurring: { ...input.recurring, currency: 'HUF', amountMinor: 120001n } }]) {
       const { provider, requests } = setup(snapshot)
       await expect(provider.createSubscription({ ...input, ...patch })).rejects.toMatchObject({ code: 'PAYPAL_SUBSCRIPTION_INVALID_INPUT' })
       expect(requests).toHaveLength(0)

@@ -472,6 +472,14 @@ describe('charged and booked with dbIntents', () => {
     return { ...world, entries, order: { ...world.order, chargeKey }, deps: { saved: world.saved, ledger, intentStore: dbIntents(db) } }
   }
 
+  it('saves nothing for an amount that the provider can never take', async () => {
+    const { order, deps, calls } = await shop('odd-amount')
+    const before = calls.length
+    await expect(settleSavedCharge({ ...order, amount: 120001n, currency: 'HUF' }, deps)).rejects.toThrow('whole HUF amounts')
+    expect(calls).toHaveLength(before)
+    expect((await deps.intentStore.listUnsettledIntents(0)).map(({ chargeKey }) => chargeKey)).not.toContain('odd-amount')
+  })
+
   it('takes nothing from another method than the one that was asked for', async () => {
     const { saved, order, deps, taken } = await shop('other-method')
     const stopping: SavedProvider = { ...saved, charge: async () => { throw new Error('the server stopped') } }

@@ -337,6 +337,12 @@
           "name": "."
         },
         {
+          "name": "browser"
+        },
+        {
+          "name": "http"
+        },
+        {
           "name": "moderation/decision"
         }
       ]
@@ -946,6 +952,9 @@
           "name": "antispam"
         },
         {
+          "name": "http"
+        },
+        {
           "name": "receive"
         },
         {
@@ -959,7 +968,8 @@
       "description": "Show a form and its submissions in React.",
       "deps": [
         "@openprim/forms",
-        "@openprim/ui-primitives"
+        "@openprim/ui-primitives",
+        "@openprim/util"
       ],
       "peer": [
         "react",
@@ -1298,6 +1308,9 @@
       "subpaths": [
         {
           "name": "."
+        },
+        {
+          "name": "http"
         }
       ]
     },
@@ -1306,7 +1319,8 @@
       "directory": "packages/menus-react",
       "description": "A menu editor for React.",
       "deps": [
-        "@openprim/menus"
+        "@openprim/menus",
+        "@openprim/util"
       ],
       "peer": [
         "react",

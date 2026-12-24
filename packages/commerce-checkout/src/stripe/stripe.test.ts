@@ -3,6 +3,7 @@ import { eq, like } from 'drizzle-orm'
 import type pg from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { stripe, type StripeCreds } from '@openprim/billing/stripe'
+import { variantPrice } from '@openprim/commerce-catalog'
 import { fulfillOrder, type FulfillmentDbSchema } from '@openprim/commerce-fulfillment'
 import { order, orderLine } from '@openprim/commerce-orders'
 import type { Querier, TransactionalDatabase } from '@openprim/db'
@@ -10,7 +11,7 @@ import { ledgerEntries } from '@openprim/ledger'
 import { type AccountsDbSchema, pushAccountsSchema } from '@openprim/ledger/accounts'
 import { isPaymentUnclearError } from '../errors.js'
 import { startPg } from '../pg-harness.js'
-import { baseCheckoutInput, countGrantsForOrder, seedDigitalVariant, VARIANT_DIGITAL } from '../test-fixtures.js'
+import { baseCheckoutInput, buildDigitalCart, countGrantsForOrder, seedDigitalVariant, VARIANT_DIGITAL } from '../test-fixtures.js'
 import { fakeFulfillmentPorts } from '../testing/index.js'
 import { checkoutPayment, type PaymentsDbSchema, pushPaymentsSchema, stripeCheckout, type StripeCheckoutSetup } from './index.js'
 
@@ -147,6 +148,17 @@ describe('a checkout paid with Stripe', () => {
     expect([await booked(orderId), await countGrantsForOrder(db as never, orderId)]).toEqual([[1190n], 1])
     expect(shop.onSettle).toHaveBeenCalledTimes(1)
     expect(await shop.finishOpen()).toBe(0)
+  })
+
+  it('makes no order for a total that Stripe can never take', async () => {
+    const shop = open()
+    // 1.001 KWD and 19 % tax are 1.191 KWD, and Stripe wants a 0 at the end.
+    await db.insert(variantPrice).values({ variantId: VARIANT_DIGITAL, currency: 'KWD', amount: 1001n, priceMode: 'exclusive' })
+    const input = baseCheckoutInput()
+    const cart = { ...buildDigitalCart(VARIANT_DIGITAL, 1001n, 'KWD'), id: input.cart.id }
+    await expect(shop.start({ ...input, cart, currency: 'KWD' })).rejects.toMatchObject({ code: 'INVALID_AMOUNT', context: { value: '1191' } })
+    expect(await db.select().from(order).where(eq(order.idempotencyKey, input.idempotencyKey))).toEqual([])
+    expect(shop.server.intents.size).toBe(0)
   })
 
   it('says that a repeated start is paid, and shows no form again', async () => {

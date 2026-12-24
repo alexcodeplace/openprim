@@ -45,6 +45,21 @@ await saveMenu(db, editor, input, {
 })
 ```
 
+## The menu editor
+
+One route is the whole server side of `MenuEditor` from [`@openprim/menus-react`](https://www.npmjs.com/package/@openprim/menus-react), in Astro, Hono or a Worker:
+
+```ts
+import { handleMenus } from '@openprim/menus/http'
+
+export const ALL = ({ request }: { request: Request }) =>
+  handleMenus(request, { db, origin: 'https://app.example.com', actor: (answer) => auth.require(request, 'editor', answer) })
+```
+
+`httpMenus('/api/admin/menus')` speaks to it from the browser. Reading and writing need the right `menus.manage`, and a change that comes from another website is refused. It takes `onChange`, too. `texts` has your words for errors, by their code.
+
+## Databases and limits
+
 The example runs on PGlite, a Postgres that lives inside your process. In production, use another client from `@openprim/db`: a Postgres one, or `createD1Client` for Cloudflare D1. For D1 migration files, `menusD1Sql()` gives the statements.
 
 Links can be `http`, `https`, `mailto` or a path that starts with `/`. A menu holds up to 200 items, 5 levels deep.

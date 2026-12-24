@@ -19,7 +19,8 @@ function shop() {
     paymentIntents: {
       create: async (body: { amount: number; currency: string; metadata: Record<string, string> }) => {
         sent.push(body.amount, ...('application_fee_amount' in body ? [body.application_fee_amount] : []))
-        intent = { id: 'pi_1', status: 'requires_payment_method', amount_received: 0, client_secret: 'pi_1_secret', latest_charge: null, ...body }
+        const status = 'payment_method' in body ? 'requires_confirmation' : 'requires_payment_method'
+        intent = { id: 'pi_1', status, amount_received: 0, client_secret: 'pi_1_secret', latest_charge: null, ...body }
         return { ...intent }
       },
       retrieve: async () => ({ ...intent! }),
@@ -100,6 +101,8 @@ describe('an amount that Stripe has no way to say', () => {
     await expect(stripeHolds('sk_test_1', { stripe: client }).startHold(odd)).rejects.toMatchObject({ code: 'INVALID_AMOUNT' })
     await expect(payments.charge({ ...odd, amount: 2n ** 60n, currency: 'EUR' })).rejects.toMatchObject({ code: 'INVALID_AMOUNT' })
     await expect(payments.charge({ ...odd, amount: 50 as unknown as bigint, currency: 'EUR' })).rejects.toMatchObject({ code: 'INVALID_AMOUNT' })
+    for (const wrong of [5001n, 0n]) expect(() => payments.checkAmount!(wrong, 'KWD')).toThrow(expect.objectContaining({ code: 'INVALID_AMOUNT' }))
+    expect(() => payments.checkAmount!(5000n, 'KWD')).not.toThrow()
     expect(sent).toEqual([])
   })
 

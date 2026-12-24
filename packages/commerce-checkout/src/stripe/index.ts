@@ -13,7 +13,10 @@ export function stripeCheckout<S extends PaymentsDbSchema>(setup: StripeCheckout
   const { payments } = setup
   const gateway: Gateway = {
     provider: 'stripe', name: 'Stripe', disputes: "Stripe's dashboard", paysHere: true,
-    payments: { refund: (request) => payments.refund(request), reconcileRefund: (request) => payments.reconcileRefund(request) },
+    payments: {
+      refund: (request) => payments.refund(request), reconcileRefund: (request) => payments.reconcileRefund(request),
+      checkAmount: (amount, currency) => payments.checkAmount?.(amount, currency),
+    },
     async charge(request, orderId) {
       const ask = () => payments.charge(request)
       // The same key gets the same payment, so a lost answer can be asked for again.

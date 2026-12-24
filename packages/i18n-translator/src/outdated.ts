@@ -42,11 +42,17 @@ export async function translateOutdated(db: I18nContentDb, { source, fallbackCha
     const { entityType, entityId, locale } = rows[0]!
     const fields = rows.map(({ fieldKey }) => fieldKey)
     try {
-      const { results } = await translateEntity(db, { entityType, entityId, fields, targetLocales: [locale], source, fallbackChain })
+      let read: Record<string, string> = {}
+      const remembered: typeof source = { getSourceText: async (args) => {
+        const original = await source.getSourceText(args)
+        read = { ...original.fields }
+        return original
+      } }
+      const { results } = await translateEntity(db, { entityType, entityId, fields, targetLocales: [locale], source: remembered, fallbackChain })
       const outcomes = results.flatMap((result) => result.fields.map(({ outcome }) => outcome))
       count.translated += outcomes.filter((outcome) => outcome === 'OK').length
       count.failed += outcomes.filter((outcome) => outcome === 'FAILED').length
-      if (outcomes.includes('OK')) await markIfChanged(db, source, { entityType, entityId }, fields)
+      if (outcomes.includes('OK')) await markIfChanged(db, source, { entityType, entityId }, fields, read)
     } catch (error) {
       // The original could not be read, or the language was switched off just now. Everything else is for you to know.
       if (!['SOURCE_UNAVAILABLE', 'UNKNOWN_LOCALE'].includes(String((error as { code?: unknown } | null)?.code))) throw error
@@ -63,7 +69,10 @@ export async function translateOutdated(db: I18nContentDb, { source, fallbackCha
 }
 
 /** The original can change while the model works. Then the new translation is out of date already, and the next call finds it. */
-async function markIfChanged(db: I18nContentDb, source: TranslateEntityArgs['source'], record: { entityType: string; entityId: string }, fields: readonly string[]): Promise<void> {
+async function markIfChanged(db: I18nContentDb, source: TranslateEntityArgs['source'], record: { entityType: string; entityId: string }, fields: readonly string[], read: Readonly<Record<string, string>>): Promise<void> {
   const now = await source.getSourceText({ ...record, fields }).catch(() => undefined)
-  if (now) await sourceChanged(db, record, Object.fromEntries(Object.entries(now.fields).filter(([field]) => fields.includes(field))))
+  const before = new Map(Object.entries(read))
+  // Only these, because `sourceChanged` also marks translations in other languages that were saved without a hash.
+  const changed = Object.entries(now?.fields ?? {}).filter(([field, text]) => fields.includes(field) && typeof text === 'string' && text !== before.get(field))
+  if (changed.length > 0) await sourceChanged(db, record, Object.fromEntries(changed))
 }

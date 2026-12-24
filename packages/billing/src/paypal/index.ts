@@ -15,6 +15,7 @@ import {
 import { PaypalClient } from './client.js'
 import { captureApprovedOrder, readCapturedOrder, type PaypalCaptureReading, type PaypalCaptureRequest, type PaypalCaptureResult } from './order-capture.js'
 import {
+  checkPaypalAmount,
   extractApproveUrl,
   extractCaptureId,
   extractSettledCapture,
@@ -41,6 +42,10 @@ export class PaypalProvider implements PaymentProvider, PayoutProvider {
   private payoutClient(): PaypalClient {
     const base = this.creds.apiBaseUrl ?? 'https://api-m.paypal.com'
     return this.outgoingClient ??= new PaypalClient({ ...this.creds, fetch: payoutFetch(base, this.creds.fetch ?? fetch) })
+  }
+
+  checkAmount(amount: bigint, currency: string): void {
+    checkPaypalAmount(amount, currency)
   }
 
   checkPayout(input: PayoutRequest): void {
