@@ -125,22 +125,21 @@ export async function getValuation(
     value: agg.value,
   }))
 
+  // From the movements and not from the layers, which only know what is there today.
   const fifoRows = await db.execute(sql`
     SELECT item_id,
-           COALESCE(SUM(qty_remaining), 0)::numeric AS qty,
-           CASE WHEN COALESCE(SUM(qty_remaining), 0) = 0 THEN 0
-             ELSE COALESCE(SUM(qty_remaining * unit_cost), 0) / NULLIF(SUM(qty_remaining), 0)
-           END::numeric AS unit_cost,
-           COALESCE(SUM(qty_remaining * unit_cost), 0)::numeric AS value
-    FROM stock_cost_layer
+           SUM(qty_delta)::numeric AS qty,
+           COALESCE(SUM(COALESCE(-cogs_amount, qty_delta * unit_cost)), 0)::numeric AS value
+    FROM stock_movement
     WHERE tenant_id = ${input.tenantId}::uuid
       ${itemFilter}
       ${locationFilter}
-      AND created_at <= ${input.asOf.toISOString()}::timestamptz
+      AND occurred_at <= ${input.asOf.toISOString()}::timestamptz
       AND item_id IN (
         SELECT id FROM stock_item WHERE tenant_id = ${input.tenantId}::uuid AND method = 'fifo'
       )
-    GROUP BY item_id
+    GROUP BY item_id, location_id
+    HAVING SUM(qty_delta) > 0
   `)
 
   const rows = [...weightedRows, ...fifoRows]

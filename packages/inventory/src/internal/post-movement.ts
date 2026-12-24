@@ -299,6 +299,7 @@ export async function postMovement(
   let pendingCost = false
   let unitCost = typeof input.unitCost === 'undefined' ? null : input.unitCost
   let cogsAmount: number | null = null
+  let currentOnHand: number
 
   if (method === 'weighted_average') {
     await lockPosition(tx, input)
@@ -318,7 +319,7 @@ export async function postMovement(
       }
     }
 
-    const currentOnHand = await readOnHand(tx, input)
+    currentOnHand = await readOnHand(tx, input)
     const nextOnHand = currentOnHand + input.qtyDelta
     const currentQty = numericField(position, 'qty_on_hand')
     const currentAvgCost = numericField(position, 'avg_unit_cost')
@@ -400,11 +401,13 @@ export async function postMovement(
       }
     }
 
-    const currentOnHand = await readOnHand(tx, input)
+    currentOnHand = await readOnHand(tx, input)
     const nextOnHand = currentOnHand + input.qtyDelta
 
     if (input.qtyDelta > 0) {
       const inboundUnitCost = unitCost ?? 0
+      // Below zero, a part of what comes in has gone out already.
+      const stillThere = Math.max(0, Math.min(absQty, nextOnHand))
       await tx.execute(sql`
         INSERT INTO stock_cost_layer (
           id,
@@ -423,7 +426,7 @@ export async function postMovement(
           ${input.locationId}::uuid,
           ${movementId}::uuid,
           ${inboundUnitCost},
-          ${absQty},
+          ${stillThere},
           ${input.occurredAt.toISOString()}::timestamptz
         )
       `)
@@ -452,7 +455,10 @@ export async function postMovement(
       } else {
         pendingCost = true
         const lastKnownUnitCost = await getLastKnownUnitCost(tx, input)
-        cogsAmount = absQty * lastKnownUnitCost
+        // What is there has a cost. Only for the rest it is a guess.
+        const inLayers = fifoLayers.reduce((sum, layer) => sum + layer.quantityRemaining, 0)
+        const there = Math.min(Math.max(0, currentOnHand), inLayers)
+        cogsAmount = consumeFifo(fifoLayers, there).cogs + (absQty - there) * lastKnownUnitCost
         unitCost = lastKnownUnitCost
         for (const layer of fifoLayers) {
           await tx.execute(sql`
@@ -505,5 +511,68 @@ export async function postMovement(
   }
 
   const movement = mapMovement(row)
+  if (input.qtyDelta > 0 && currentOnHand < 0) {
+    await correctEarlierCosts(tx, movement, -currentOnHand)
+  }
   return { movement, pendingCost }
+}
+
+/**
+ * Goods that went out before they were there have a guessed cost. What comes in
+ * covers them first and says what they really cost, so each of them gets a
+ * correction. `getCogs` counts the correction of a sale with the sale.
+ * `missing` is how many are not covered yet.
+ */
+async function correctEarlierCosts(
+  tx: PostgresTransaction<InventorySchema>,
+  incoming: Movement,
+  missing: number,
+): Promise<void> {
+  const pending = await tx.execute(sql`
+    SELECT *
+    FROM stock_movement
+    WHERE tenant_id = ${incoming.tenantId}::uuid
+      AND item_id = ${incoming.itemId}::uuid
+      AND location_id = ${incoming.locationId}::uuid
+      AND pending_cost = true
+    ORDER BY created_at DESC, occurred_at DESC
+  `)
+
+  // The last ones that went out are the ones that are not covered yet.
+  const uncovered: { movement: Movement; qty: number }[] = []
+  for (const row of pending) {
+    if (missing <= 0) break
+    const movement = mapMovement(row)
+    const qty = Math.min(-Number(movement.qtyDelta), missing)
+    uncovered.unshift({ movement, qty })
+    missing -= qty
+  }
+
+  let left = Number(incoming.qtyDelta)
+  for (const { movement, qty } of uncovered) {
+    const covered = Math.min(left, qty)
+    if (covered <= 0) break
+    left -= covered
+    const cost = covered * (Number(incoming.unitCost ?? 0) - Number(movement.unitCost ?? 0))
+    if (cost === 0) continue
+    await tx.execute(sql`
+      INSERT INTO stock_movement (
+        id, tenant_id, item_id, location_id, kind, qty_delta, unit_cost, cogs_amount, pending_cost, holder_ref, transfer_group, occurred_at
+      )
+      VALUES (
+        ${crypto.randomUUID()}::uuid,
+        ${movement.tenantId}::uuid,
+        ${movement.itemId}::uuid,
+        ${movement.locationId}::uuid,
+        'adjust',
+        0,
+        ${incoming.unitCost},
+        ${cost},
+        false,
+        ${`${movement.holderRef ?? movement.id}:trueup:${incoming.id}:q:${covered}`},
+        null,
+        ${incoming.occurredAt.toISOString()}::timestamptz
+      )
+    `)
+  }
 }

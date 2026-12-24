@@ -4,7 +4,7 @@ import { MovementNotFoundError } from './errors.js'
 import type { InventorySchema } from './schema.js'
 import type { Movement, MovementResult } from './types.js'
 import { postMovement } from './internal/post-movement.js'
-import { mapMovement, withInventoryTransaction } from './internal/public-helpers.js'
+import { mapMovement, numericValue, withInventoryTransaction } from './internal/public-helpers.js'
 
 export interface ReverseMovementInput {
   readonly tenantId: string
@@ -22,6 +22,29 @@ function reversalKindFor(movement: Movement): Movement['kind'] {
     default:
       return 'adjust'
   }
+}
+
+/** What one unit cost when it went out, with the corrections since then if the cost was a guess. */
+async function unitCostOf(
+  tx: PostgresTransaction<InventorySchema>,
+  movement: Movement,
+): Promise<number> {
+  if (!movement.pendingCost) {
+    return Number(movement.unitCost ?? 0)
+  }
+
+  const [corrections] = await tx.execute(sql`
+    SELECT COALESCE(SUM(cogs_amount), 0)::numeric AS total
+    FROM stock_movement
+    WHERE tenant_id = ${movement.tenantId}::uuid
+      AND item_id = ${movement.itemId}::uuid
+      AND location_id = ${movement.locationId}::uuid
+      AND kind = 'adjust'
+      AND qty_delta = 0
+      AND starts_with(holder_ref, ${`${movement.holderRef}:trueup:`})
+  `)
+  const cost = Number(movement.cogsAmount ?? 0) + numericValue(corrections?.total)
+  return cost / Math.abs(Number(movement.qtyDelta))
 }
 
 export async function reverseMovement(
@@ -58,22 +81,32 @@ export async function reverseMovement(
 
     const occurredAt = new Date()
     const reversed: MovementResult[] = []
-    for (const movement of matching) {
+    // What goes out comes first: a transfer takes back what the goods cost where they are now.
+    const outgoingFirst = [...matching].sort((a, b) => Number(b.qtyDelta) - Number(a.qtyDelta))
+    let sentBack: Movement | undefined
+    for (const movement of outgoingFirst) {
       const qtyDelta = -Number(movement.qtyDelta)
-      const unitCost = qtyDelta > 0 ? Number(movement.unitCost ?? 0) : undefined
-      reversed.push(
-        await postMovement(tx, {
-          tenantId: movement.tenantId,
-          itemId: movement.itemId,
-          locationId: movement.locationId,
-          kind: reversalKindFor(movement),
-          qtyDelta,
-          unitCost,
-          holderRef: reversedHolderRef,
-          transferGroup: movement.transferGroup ?? undefined,
-          occurredAt,
-        }),
-      )
+      let unitCost: number | undefined
+      if (qtyDelta > 0) {
+        unitCost = movement.kind === 'transfer_out' && sentBack
+          ? Number(sentBack.unitCost ?? 0)
+          : await unitCostOf(tx, movement)
+      }
+      const result = await postMovement(tx, {
+        tenantId: movement.tenantId,
+        itemId: movement.itemId,
+        locationId: movement.locationId,
+        kind: reversalKindFor(movement),
+        qtyDelta,
+        unitCost,
+        holderRef: reversedHolderRef,
+        transferGroup: movement.transferGroup ?? undefined,
+        occurredAt,
+      })
+      if (movement.kind === 'transfer_in') {
+        sentBack = result.movement
+      }
+      reversed.push(result)
     }
 
     return reversed
