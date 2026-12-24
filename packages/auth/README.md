@@ -360,6 +360,8 @@ await keys.revokeAll(team.id)
   back to one afterwards, either. Keys without a name work with every version.
 - The engines do not know which keys belong to a user, so call `revokeAll` in `endTokens`, or pass `isOwnerActive` to `dbApiKeys`.
 
+[Generate and store API keys for your customers, in Node.js](https://openprim.net/guides/generate-store-api-keys-nodejs) has the routes for a settings page, and one that takes a key.
+
 ### A session or a key
 
 `requestActor` says who sent a request, whether it was a person in the browser or a program with one of these keys:

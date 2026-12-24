@@ -24,6 +24,8 @@ else await db.transaction((tx) => release(tx, reservationId))
 
 `db` is a client of `@openprim/db`, and `variantId` is a UUID, such as the one of a variant in `@openprim/commerce-catalog`.
 
+[Stock that never oversells, with Drizzle and Postgres](https://openprim.net/guides/stock-that-never-oversells-drizzle-postgres) has the route that holds an item, the timer that frees old holds, and the return.
+
 ## Isolation levels
 
 Two buyers never get the same item, whatever isolation level your transactions run at. At "read committed", the default of

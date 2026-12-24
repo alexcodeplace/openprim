@@ -377,6 +377,8 @@ dispatch: async (event) => {
   directly on connected accounts, look at `event.raw` in `dispatch` and book them yourself.
 - A message can have up to one mebibyte. A larger one is answered with 413.
 
+**Does the check of Stripe's signature fail?** [Stripe webhook: "No signatures found matching the expected signature"](https://openprim.net/guides/stripe-webhook-no-signatures-found-nextjs-hono) has the reasons, and the webhook for Next.js, Hono and Express.
+
 **A buyer can pay twice,** for example in two tabs. The first payment of a charge key counts. Pass `onProblem` to get the second one, and
 let a person decide what goes back:
 

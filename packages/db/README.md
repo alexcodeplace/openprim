@@ -169,6 +169,8 @@ const left = await writeOnce(db, { lock: `stock:${id}` }, async (reader) => {
   again, up to ten times. So a plan only reads.
 - Give both, and the change is safe on both databases.
 
+[Transactions with Drizzle on Neon and Cloudflare D1](https://openprim.net/guides/drizzle-transactions-neon-cloudflare-d1) books the last seat of a workshop on both.
+
 ## Several changes as one
 
 `together` saves everything that is called in it, or nothing, on Postgres and on D1. Give each call the `db` that you get:

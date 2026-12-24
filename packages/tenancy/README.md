@@ -37,6 +37,8 @@ const actor = await teams.actor(teamId, userId) // nothing for strangers, frozen
 
 `roles` lists everything that each role may do. The `roles` of `@openprim/auth` are different: there each role says what it adds to the ones before it.
 
+[Teams, roles and permissions with Hono and Drizzle](https://openprim.net/guides/teams-roles-permissions-hono-drizzle) puts the check in front of the routes of an app.
+
 `db` is your Postgres database from `@openprim/db`, or a client for Cloudflare D1: `d1(env.DB, tenantSchema)`. Whoever creates a team is its first member, with the role `owner`. Call it
 something else with `dbTenants(db, { ownerRole: 'admin' })`. A slug that is taken throws `SlugTakenError`, and adding somebody twice
 throws `AlreadyMemberError`. The last active owner can't be removed, frozen or given another role: that throws `LastOwnerError`.
@@ -195,3 +197,5 @@ Use `createFkIsolation` for queries built with Drizzle's query builder. Use `run
 
 - `createFkIsolation` adds the tenant filter to the main table of each statement. Joins, set operations like `union`, and `update … from` throw `ScopeViolationError`.
 - `runInTenant` sets the tenant for one transaction, and Postgres applies your policies. Create a restricted database role and run the statements from `tenantPolicyDDL` first. If the role is a superuser or can bypass the policies, `runInTenant` throws.
+
+[Multi-tenant Postgres with Drizzle: keep each customer's rows apart](https://openprim.net/guides/multi-tenant-postgres-row-level-security-drizzle) has the role, the policies and the queries for `runInTenant`.

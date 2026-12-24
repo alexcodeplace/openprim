@@ -130,6 +130,8 @@ export const refundLine = (user: Actor, orderId: string, orderLineId: string, am
 - **A bank debit that bounces** ends its order. After a refused card the buyer can try again.
 - **A refund that fails at the bank** later is booked back, and `report` tells you to pay the buyer in another way.
 
+[Order statuses and order history in TypeScript](https://openprim.net/guides/order-statuses-and-history-typescript) has the tables for this checkout and the routes for the buyer's orders. [Full and partial refunds with Stripe and Drizzle](https://openprim.net/guides/full-and-partial-refunds-stripe-drizzle) adds the route for refunds.
+
 ### Promo codes and shipping, with both providers
 
 Your server works out what the buyer pays. From the browser come only the code that they typed and how they want it shipped:

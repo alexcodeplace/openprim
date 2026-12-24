@@ -50,6 +50,8 @@ export default {
 
 Several servers can run jobs at the same time. Each job goes to one of them.
 
+[Use Postgres as a job queue in Node.js, with Drizzle](https://openprim.net/guides/postgres-job-queue-nodejs-drizzle) sends a receipt for an order, and asks for a review a week later.
+
 ## What happens to a job
 
 | | |

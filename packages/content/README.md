@@ -121,6 +121,8 @@ export const ALL = ({ request }: { request: Request }) =>
 
 `httpContent('/api/admin/content')` speaks to it from the browser. It asks for the same rights as the calls above, and a change that comes from another website is refused. It takes `templates`, `mayAssign`, `mayUseMedia` and `onChange`, too, and `texts` for your words for errors, by their code.
 
+[Add a CMS to an existing Astro project on Cloudflare D1](https://openprim.net/guides/add-cms-to-existing-astro-project-cloudflare-d1) has the tables, this route, the page for the editor and the page for the reader.
+
 ## Types that change while the app runs
 
 `registerContentTypes` is enough for the types in your code. When people make types in your admin page, `createContentType` and `createContentStatus` save them. For a change that touches entries, ask first what it would do, then do it:

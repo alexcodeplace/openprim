@@ -49,6 +49,8 @@ Only `/store` and `/receive` need a database: `npm install drizzle-orm`. The for
 
 Suspicious submissions, like one sent sooner than `minFillMs` after you rendered the form, are saved with `spam: true`. Lists leave them out unless you ask for them. To add a captcha, put a `ChallengeAdapter` in `antispam.challenge` on your server, and in `antispam.challengeField` the name of the input that the captcha adds to your form, such as `cf-turnstile-response`. Pass the visitor's address as `ip` if you want it saved, and run `forgetSenders(db, { olderThanDays: 30 })` from `/store` once a day to remove addresses and browsers of older messages.
 
+[Contact form without spam, saved in your own database](https://openprim.net/guides/contact-form-without-spam-astro-nextjs) has the form, the route and the email to you.
+
 ## Reading what came in
 
 ```ts

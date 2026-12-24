@@ -69,6 +69,8 @@ await db.transaction(async (tx) => {
 
 `@openprim/commerce-checkout` does all of this for you.
 
+[Order statuses and order history in TypeScript](https://openprim.net/guides/order-statuses-and-history-typescript) follows an order from the cart to the parcel, and says which call sets which status.
+
 ## What an order keeps
 
 Who asks decides what `getOrderById` and `listOrders` give:
