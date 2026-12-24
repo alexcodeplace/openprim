@@ -1,5 +1,4 @@
-import { useCall, useList } from '@openprim/util/react'
-import { useState } from 'react'
+import { useCall, useList, useListWithCall } from '@openprim/util/react'
 import type { SubmissionClient, SubmissionPage } from './seams.js'
 
 export interface UseSubmissionsOptions {
@@ -12,21 +11,11 @@ export interface UseSubmissionsOptions {
 
 /** The messages of a form, page by page. `error` is what your client threw, with the `code` and `status` of an `HttpError`. */
 export function useSubmissions(client: SubmissionClient, formId: string, { limit, includeSpam, initialData }: UseSubmissionsOptions = {}) {
-  const [notRemoved, setNotRemoved] = useState<Error | null>(null)
-  const { setItems, error, ...list } = useList(({ cursor }) => {
-    setNotRemoved(null)
-    return client.list(formId, { limit, includeSpam, cursor })
-  }, [formId, limit, includeSpam], { initialData })
-  const { run: remove } = useCall(async (id: string) => {
-    setNotRemoved(null)
-    try {
-      await client.delete(formId, id)
-    } catch (reason: unknown) {
-      const failure = reason instanceof Error ? reason : new Error(String(reason))
-      setNotRemoved(failure)
-      throw failure
-    }
+  const list = useList(({ cursor }) => client.list(formId, { limit, includeSpam, cursor }), [formId, limit, includeSpam], { client, initialData })
+  const { setItems } = list
+  const removal = useCall(async (id: string) => {
+    await client.delete(formId, id)
     setItems((items) => items.filter((item) => item.id !== id))
-  })
-  return { ...list, error: error ?? notRemoved, remove }
+  }, [client, formId])
+  return Object.assign(useListWithCall(list, removal), { remove: removal.run })
 }

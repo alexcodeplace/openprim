@@ -108,7 +108,8 @@ describe('httpAuth and handleAuth', () => {
       current: useCurrentUser(), signIn: useSignIn(), signOut: useSignOut(), signUp: useSignUp(), password: usePasswordReset(),
     }), { wrapper })
     await waitFor(() => expect(result.current.current.loading).toBe(false))
-    // Nobody waits for this one. It ends in `error`, and not as an unhandled rejection.
+    expect(result.current.signIn.error).toBeNull()
+    // Nobody waits for this one. The screen uses `error`, so it ends there, and not as an unhandled rejection.
     act(() => { void result.current.signIn.signIn({ email: 'ann@example.com', password: 'wrong' }) })
     await waitFor(() => expect(result.current.signIn.error?.message).toBe('The email or the password is wrong.'))
     await act(async () => { await result.current.signIn.signIn({ email: 'ann@example.com', password: 'right password' }) })

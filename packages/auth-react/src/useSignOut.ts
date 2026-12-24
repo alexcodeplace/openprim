@@ -3,9 +3,9 @@ import { useAuthContext } from './AuthProvider.js'
 
 export function useSignOut() {
   const { client, setUser } = useAuthContext('useSignOut')
-  const { run: signOut, pending, error } = useCall(async (): Promise<void> => {
+  const call = useCall(async (): Promise<void> => {
     await client.signOut()
     setUser(null)
   })
-  return { signOut, pending, error }
+  return { signOut: call.run, pending: call.pending, get error() { return call.error } }
 }
