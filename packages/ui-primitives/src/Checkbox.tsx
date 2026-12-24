@@ -47,7 +47,7 @@ function CheckboxControl({
       ref={boxRef}
       id={field?.id}
       name={field?.name}
-      required={field?.required}
+      aria-required={field?.required || undefined}
       aria-describedby={describedBy ?? field?.describedBy}
       aria-invalid={field?.invalid || undefined}
       onCheckedChange={(next) => onCheckedChange?.(next === true)}
@@ -90,6 +90,13 @@ function CheckboxGroupControl<V extends string | number>({
   const field = useFieldControl()
   const ids = React.useId()
   const [current = [], change] = useValue<readonly V[]>(value, defaultValue, (next) => onValueChange?.([...next]))
+  // When the form is reset, all boxes change in one go.
+  const latest = React.useRef(current)
+  latest.current = current
+  const turn = (option: V, on: boolean) => {
+    latest.current = on ? [...latest.current, option] : latest.current.filter((other) => other !== option)
+    change(latest.current)
+  }
   return (
     <div
       role="group"
@@ -109,7 +116,7 @@ function CheckboxGroupControl<V extends string | number>({
               checked={current.includes(option.value)}
               disabled={disabled || option.disabled}
               aria-describedby={option.description ? descriptionIdOf(id) : undefined}
-              onCheckedChange={(on) => change(on === true ? [...current, option.value] : current.filter((other) => other !== option.value))}
+              onCheckedChange={(on) => turn(option.value, on === true)}
             />
           </Beside>
         )

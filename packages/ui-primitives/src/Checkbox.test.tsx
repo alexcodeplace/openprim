@@ -62,6 +62,15 @@ describe('CheckboxGroup', () => {
     await expect(axe(container)).resolves.toHaveNoViolations()
   })
 
+  it('goes back to its first values when the form is reset', () => {
+    render(<form data-testid="form"><CheckboxGroup name="role" label="Roles" options={ROLES.slice(0, 2)} defaultValue={['admin']} /></form>)
+    fireEvent.click(screen.getByText('Editor'))
+    fireEvent.click(screen.getByText('Admin'))
+    fireEvent.reset(screen.getByTestId('form'))
+    expect(screen.getByRole('checkbox', { name: 'Admin' })).toBeChecked()
+    expect(screen.getByRole('checkbox', { name: 'Editor' })).not.toBeChecked()
+  })
+
   it('keeps values that are not in the list', () => {
     const onValueChange = vi.fn()
     render(<CheckboxGroup label="Roles" options={ROLES} value={['owner']} onValueChange={onValueChange} />)

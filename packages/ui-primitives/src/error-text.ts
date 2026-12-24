@@ -5,4 +5,4 @@ export function errorText(error: unknown, otherwise = 'Something went wrong. Ple
 }
 
 /** Somebody stopped it, so there is nothing to say. */
-export const wasStopped = (error: unknown): boolean => error instanceof Error && error.name === 'AbortError'
+export const wasStopped = (error: unknown): boolean => (error as { name?: unknown } | null | undefined)?.name === 'AbortError'
