@@ -98,7 +98,6 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@openprim/mail": "workspace:^",
     "@openprim/util": "workspace:^"
   },
   "peerDependencies": {

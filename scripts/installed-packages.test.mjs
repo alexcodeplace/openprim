@@ -53,6 +53,8 @@ test('@openprim/jobs installs @openprim/db and drizzle-orm', () => {
   assert.deepEqual(installedPackages('packages/jobs').filter((installed) => DATABASE.includes(installed)), ['@openprim/db', 'drizzle-orm'])
 })
 
-test('@openprim/billing installs only @openprim/util', () => {
-  assert.deepEqual(installedPackages('packages/billing'), ['@openprim/util'])
-})
+for (const name of ['auth', 'billing']) {
+  test(`@openprim/${name} installs only @openprim/util`, () => {
+    assert.deepEqual(installedPackages(`packages/${name}`), ['@openprim/util'])
+  })
+}

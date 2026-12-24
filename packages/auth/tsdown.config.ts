@@ -27,7 +27,6 @@ export default defineConfig(
       '@openprim/util/outbound-fetch',
       '@openprim/util/rate-limit',
       '@openprim/util/tokens',
-      '@openprim/mail',
       'better-auth',
       '@better-auth/oauth-provider',
       'openid-client',

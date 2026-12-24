@@ -178,6 +178,10 @@ also take a client of `@openprim/db`, because they need its transactions:
 `pushSchema(db)` from each of these entries creates its tables, once. With Drizzle Kit, export the tables from your schema file
 instead. `/first-admin` exports no table, so put the SQL of `firstAdminCreationSql()` into a migration.
 
+`/otp-email` and `/first-admin` send emails with the `mail` that you pass. That is `createMail` or an adapter of
+[`@openprim/mail`](https://www.npmjs.com/package/@openprim/mail), after `npm install @openprim/mail`, or an object of your own with a `send` that takes
+`{ from, to, subject, text }`. Before they call it, they refuse a wrong address, an empty subject or text, and a line break in the subject.
+
 ## The database
 
 On Postgres, `createCustomAuth` needs transactions: a client such as `neon` from `@openprim/db/neon`, or a transaction of yours at

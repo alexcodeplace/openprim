@@ -89,13 +89,26 @@ describe('createOtpEmail', () => {
     await expect(otp.verify('VICTIM@example.com', code)).resolves.toBe(true)
   })
 
-  it.each(['x <victim@example.com>', 'a@example.com, b@example.com', 'a@b@example.com', 'nobody', ''])('refuses %j as an address', async (email) => {
-    const { otp, issue, sent } = setup()
+  it.each(['x <victim@example.com>', 'a@example.com, b@example.com', 'a@b@example.com', 'a@b..c', 'a@b_c.com', 'nobody', ''])('refuses %j as an address', async (email) => {
+    const { otp, issue, sent, store } = setup()
     await expect(issue(email)).rejects.toMatchObject({
       message: 'invalid email address', field: 'email', publicError: { code: 'OTP_EMAIL_INVALID', status: 422 },
     })
     await expect(otp.verify(email, '000000')).resolves.toBe(false)
+    expect(store._map.size).toBe(0)
     expect(sent).toHaveLength(0)
+  })
+
+  it.each([
+    ['from', 'noreply@example.com\r\nBcc: other@example.com', 'Your code'],
+    ['subject', 'noreply@example.com', 'Your code\r\nBcc: other@example.com'],
+  ])('refuses a line break in %s before a code is stored or sent', async (field, from, subject) => {
+    const sent: unknown[] = []
+    const store = memoryStore()
+    const otp = createOtpEmail({ mail: { async send(message) { sent.push(message) } }, store, from })
+    await expect(otp.issueAndSend('ann@example.com', { subject, text: '{{code}}' })).rejects.toMatchObject({ name: 'MailValidationError', field })
+    expect(store._map.size).toBe(0)
+    expect(sent).toEqual([])
   })
 
   it('verifies a code once within TTL', async () => {
