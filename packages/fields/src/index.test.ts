@@ -13,7 +13,7 @@ describe('public surface', () => {
   it('has what the README and the guides use', () => {
     for (const name of [
       'pushSchema', 'fieldsMigrationSql', 'moveOldFields', 'fieldsSchema',
-      'defineFieldGroup', 'registerFieldGroups', 'resolveFieldGroups', 'getValues', 'setValues', 'removeValues', 'queryEntities',
+      'defineFieldGroup', 'registerFieldGroups', 'resolveFieldGroups', 'getValues', 'setValues', 'removeValues', 'recordFields', 'queryEntities',
       'isFieldValidationError', 'isFieldValuesChangedError',
       'createFieldTypeRegistry', 'defineCustomField', 'validateFieldValue', 'formatFieldValue', 'evaluateConditionalLogic',
       'defineOptionsPage', 'createOptionsPage', 'getOptionsValues', 'setOptionsValues',

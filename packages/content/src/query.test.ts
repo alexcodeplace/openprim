@@ -1,12 +1,12 @@
 import { sql } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { createTerm, type TaxonomyDb } from '@openprim/taxonomy'
 import { system, type Actor } from '@openprim/util/actor'
 import { bothDatabases } from './d1-harness.js'
 import { createEntry, listEntries, publish, type EntryQuery } from './entries.js'
 import type { ContentEntry } from './model.js'
 import { registerContentTypes } from './register.js'
 import { pushSchema } from './tables.js'
-import { createTerm } from './taxonomy.js'
 
 const editor: Actor = { ...system, userId: 'editor' }
 
@@ -20,7 +20,7 @@ describe.each(await bothDatabases())('filters of a list on %s', (_name, { db, st
       { key: 'page', name: 'Page', public: true, hierarchical: true },
       { key: 'note', name: 'Note', public: false },
     ])
-    for (const slug of ['news', 'sport']) terms[slug] = (await createTerm(db, editor, { taxonomy: 'topic', slug, name: slug })).id
+    for (const slug of ['news', 'sport']) terms[slug] = (await createTerm(db as unknown as TaxonomyDb, editor, { taxonomy: 'topic', slug, name: slug })).id
     const add = async (type: string, slug: string, day: number, more: object = {}) => {
       const entry = await createEntry(db, editor, { type, slug, title: slug, body: '', ...more }, { sanitize: (html) => html, mayAssign: () => true })
       made[slug] = await publish(db, editor, entry.id, { at: new Date(`2026-02-0${day}T12:00:00.000Z`) })

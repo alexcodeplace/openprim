@@ -50,7 +50,7 @@ async function fixture(initial = 'draft') {
     (key, origin, version, active, current_revision, canonical_hash, definition, created_at, updated_at)
     VALUES ('book', 'code', 1, 1, 1, 'book-hash', ${JSON.stringify(definition)}, ${stamp}, ${stamp})`)
   await addStatus(initial)
-  await client.execute(sql`INSERT INTO content_terms (id, taxonomy, slug, name, parent_id, depth) VALUES ('topic-1', 'topic', 'news', 'News', NULL, 0)`)
+  await client.execute(sql`INSERT INTO taxonomy_terms (id, taxonomy, slug, name, parent_id, depth, created_at) VALUES ('topic-1', 'topic', 'news', 'News', NULL, 0, ${stamp})`)
   await client.execute(sql`INSERT INTO active_creators VALUES (${admin.userId})`)
   return { client, addStatus }
 }
@@ -100,8 +100,8 @@ describe('prepareCreateContentEntryD1', () => {
       await client.batch(contribution.items)
       expect(await client.execute(sql`SELECT id, title, body, status, author, template_key FROM content_entries`))
         .toEqual([{ id: entry.id, title: entry.title, body: entry.body, status: entry.status, author: admin.userId, template_key: 'default' }])
-      expect(await client.execute(sql`SELECT entry_id, term_id FROM content_entry_terms`))
-        .toEqual([{ entry_id: entry.id, term_id: 'topic-1' }])
+      expect(await client.execute(sql`SELECT entity_type, entity_id, term_id FROM taxonomy_assignments`))
+        .toEqual([{ entity_type: 'content', entity_id: entry.id, term_id: 'topic-1' }])
       expect(await client.execute(sql`SELECT operation_id, kind, entry_id FROM setup_outbox`))
         .toEqual([{ operation_id: input.operationId, kind: 'written', entry_id: entry.id }])
       expect(await client.execute(sql`SELECT operation_id, kind, entry_id FROM content_lifecycle_journal`))
@@ -219,7 +219,7 @@ describe('prepareCreateContentEntryD1', () => {
       },
     })
     await expect(client.batch(lateFailure.items)).rejects.toSatisfy(isD1BatchError)
-    for (const table of ['content_entries', 'content_entry_terms', 'setup_outbox', 'content_lifecycle_journal']) {
+    for (const table of ['content_entries', 'taxonomy_assignments', 'setup_outbox', 'content_lifecycle_journal']) {
       expect(await client.execute(sql`SELECT * FROM ${sql.identifier(table)}`)).toEqual([])
     }
   })

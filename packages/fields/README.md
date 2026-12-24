@@ -61,7 +61,18 @@ await setOptionsValues(db, actor, { key: 'site', values: { footer: { text: 'Hell
 
 `saveBlocks(db, actor, { ref, document, version, parentRevisionId }, { codeBlocks, sanitize })` checks the blocks that somebody entered and saves them. A required field needs something in it, except in a stored block that nobody touched. Like `setValues`, it needs the right `fields.edit`, and you check whether this person may change the record. A page can have older and newer versions of the same block, and each is checked with its own definition. `recordOptions({ sanitize, mayLink })` gives the `options` for the other calls on the same terms.
 
-For an entry of `@openprim/content`, `saveEntry` of `@openprim/content/fields` saves the entry, its fields and its blocks in one go. For a record of your own, put the calls in [`together`](https://www.npmjs.com/package/@openprim/db).
+For an entry of `@openprim/content`, pass `recordFields(options)` to `saveEntry` of `@openprim/content/fields`. It saves the entry, its fields and its blocks in one go:
+
+```ts
+import { loadEntry, saveEntry } from '@openprim/content/fields'
+import { recordFields } from '@openprim/fields'
+
+const fields = recordFields({ sanitize, mayLink, codeBlocks }) // the options of setValues and saveBlocks
+const post = await loadEntry(db, editor, id, { fields })
+await saveEntry(db, editor, id, { fields: { about: { place: 'Rome' } } }, { version: post.version, sanitize, fields })
+```
+
+For a record of your own, put the calls in [`together`](https://www.npmjs.com/package/@openprim/db). `recordFields` works there as well: `read` gives fields and blocks with one `version`, `save` saves them, and with `keepAs` it first keeps what was there, which `restore` brings back. You check whether this person may see and change the record.
 
 On Postgres, two saves of the same record take turns, and a save waits for an import or a change of a definition. After ten seconds, or the `lock_timeout` of your transaction, it throws `busy` (`FIELDS_BUSY`, 503), and you can try it again. In a transaction of your own with several changes, always use the same order, or two of them can wait for each other until Postgres stops one: first the content entry or other rows of yours, then definitions and imports of fields, then the values of records, sorted by id.
 
@@ -118,7 +129,7 @@ To delete the values as well, make a backup with `exportFieldsBackup` and pass `
 
 ## Move values to another site
 
-For the fields of content, use `exportContent` and `startImport` of `@openprim/content/migrate`, which bring the entries, too. For other records there are the same steps here:
+For the fields of content, pass `recordFieldsTransfer(options)` of `@openprim/fields/migrate` as `fields` to `exportContent` and `startImport` of `@openprim/content/migrate`, which bring the entries, too. Its options are the ones of the steps below, and `remap`. For other records there are the same steps here:
 
 ```ts
 import { continueFieldsImport, exportFields, publishFieldsImport, startFieldsImport } from '@openprim/fields/migrate'

@@ -14,9 +14,11 @@ import {
 import type { Dialect, Querier } from '@openprim/db'
 import { isD1Client } from '@openprim/db/locking'
 import type { PortableQuerier } from '@openprim/db/d1'
+import type { TermRef } from '@openprim/taxonomy'
+import { assignedTerms } from '@openprim/taxonomy/sql'
 import { isPublishedStatus } from './authz.js'
 import { can, type Actor } from '@openprim/util/actor'
-import { isYearKept, UUID_RE, type ContentEntry, type ContentMediaRef, type ContentVisibility, type TermRef } from './model.js'
+import { ENTITY_TYPE, isYearKept, UUID_RE, type ContentEntry, type ContentMediaRef, type ContentVisibility } from './model.js'
 import type { ResolvedContentType } from './registry.js'
 import { finishedImport, readRows } from './rows.js'
 import { contentEntries, type ContentSchema } from './schema.js'
@@ -297,8 +299,8 @@ export function buildContentQueryPredicate(
     }
   }
   for (const filter of query.taxonomy ?? []) {
-    const having = sql`FROM content_entry_terms cet JOIN content_terms ct ON ct.id = cet.term_id
-      WHERE cet.entry_id = ${contentEntries.id} AND ct.taxonomy = ${filter.taxonomy} AND ${oneOf(sql`ct.id`, filter.termIds, dialect)}`
+    const having = sql`FROM ${assignedTerms(ENTITY_TYPE)} AS ct
+      WHERE ct.record_id = CAST(${contentEntries.id} AS text) AND ct.taxonomy = ${filter.taxonomy} AND ${oneOf(sql`ct.id`, filter.termIds, dialect)}`
     conditions.push(filter.operator === 'or' ? sql`EXISTS (SELECT 1 ${having})` : sql`(SELECT COUNT(*) ${having}) = ${filter.termIds.length}`)
   }
   // Otherwise a search would tell which words a protected body contains.
@@ -412,10 +414,10 @@ type QueryTermRow = {
 }
 
 function termsQuery(matchingIds: SQL): SQL {
-  return sql`SELECT et.entry_id AS "entryId", t.id, t.taxonomy, t.slug, t.name, t.parent_id AS "parentId", t.depth
-    FROM content_entry_terms et JOIN content_terms t ON t.id = et.term_id
-    WHERE et.entry_id IN (${matchingIds})
-    ORDER BY et.entry_id, t.depth, t.name, t.id`
+  return sql`WITH matching(id) AS (${matchingIds})
+    SELECT t.record_id AS "entryId", t.id, t.taxonomy, t.slug, t.name, t.parent_id AS "parentId", t.depth
+    FROM ${assignedTerms(ENTITY_TYPE)} AS t WHERE t.record_id IN (SELECT CAST(matching.id AS text) FROM matching)
+    ORDER BY t.record_id, t.depth, t.name, t.id`
 }
 
 function termsByEntries(ids: readonly string[], rows: readonly QueryTermRow[]): Map<string, TermRef[]> {

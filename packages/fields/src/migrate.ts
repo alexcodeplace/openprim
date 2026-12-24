@@ -22,6 +22,7 @@ export {
   exportFields, previewFieldsImport, startFieldsImport, getFieldsImport, continueFieldsImport, publishFieldsImport, undoFieldsImport,
   type FieldsExportInput, type FieldsImportInput, type FieldsImportOptions, type FieldsImportJob, type FieldsImportPreview,
 } from './transfer.js'
+export { recordFieldsTransfer, type RecordFieldsTransfer, type RecordFieldsTransferInput, type RecordFieldsTransferOptions } from './record-fields-transfer.js'
 export {
   FieldsImportError, isFieldsImportError,
   type FieldsExportManifest, type FieldsImportConflict, type FieldsImportErrorCode, type FieldsImportEvent, type FieldsImportRemappers, type OnFieldsImportChange,

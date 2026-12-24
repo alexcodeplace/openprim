@@ -38,8 +38,8 @@ async function fixture() {
   await binding.prepare(`INSERT INTO content_entries (id,slug,type,title,body,status,visibility,published_at,author,created_at,updated_at,
     parent_id,menu_order,template_key,excerpt,featured_media,comment_status,ping_status,sticky,format,deleted_at,last_edited_by,type_definition_revision,status_definition_revision)
     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).bind('entry-1','book','book','Title','Body','draft','public',null,'author-1',now,now,null,0,null,'',null,'open','open',0,null,null,'author-1',1,1).run()
-  await binding.prepare('INSERT INTO content_terms (id,taxonomy,slug,name,parent_id,depth) VALUES (?,?,?,?,?,?)').bind('term-1','topic','one','One',null,0).run()
-  await binding.prepare('INSERT INTO content_entry_terms (entry_id,term_id) VALUES (?,?)').bind('entry-1','term-1').run()
+  await binding.prepare('INSERT INTO taxonomy_terms (id,taxonomy,slug,name,parent_id,depth,created_at) VALUES (?,?,?,?,?,?,?)').bind('term-1','topic','one','One',null,0,now).run()
+  await binding.prepare('INSERT INTO taxonomy_assignments (entity_type,entity_id,term_id) VALUES (?,?,?)').bind('content','entry-1','term-1').run()
   const [type, status] = await Promise.all([resolveContentType(client, 'book'), resolveContentStatus(client, 'draft')])
   const entry: ContentEntry = Object.freeze({ id:'entry-1', slug:'book', type:'book', title:'Title', body:'Body', status:'draft', visibility:'public', publishedAt:null, author:'author-1', terms:[Object.freeze({id:'term-1',taxonomy:'topic',slug:'one',name:'One',parentId:null,depth:0})], createdAt:new Date(now), updatedAt:new Date(now), parentId:null, menuOrder:0, templateKey:null, excerpt:'', featuredMedia:null, commentStatus:'open', pingStatus:'open', passwordProtected:false, sticky:false, format:null, deletedAt:null, lastEditedBy:'author-1', typeDefinitionRevision:1, statusDefinitionRevision:1 })
   const actor: Actor = Object.freeze({ userId:'author-1', capabilities:['edit_own'] })

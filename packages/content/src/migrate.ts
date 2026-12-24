@@ -1,27 +1,30 @@
 import * as drizzle from 'drizzle-orm'
 import type { Querier, TransactionalDatabase } from '@openprim/db'
-import { supportsPostgresTransactions } from '@openprim/db/locking'
-import { planTerms, readArchiveTerm, writeTerms, type ArchiveMode } from './archive-terms.js'
+import { isD1Client, lock, supportsPostgresTransactions } from '@openprim/db/locking'
+import { planTerms, readArchiveTerm, termWrites, type ArchiveMode, type TermRef } from '@openprim/taxonomy/migrate'
+import { taxonomyTerms } from '@openprim/taxonomy/schema'
+import { assignmentWrites, removeAssignments, termsLock } from '@openprim/taxonomy/sql'
 import { assertCan, can, type Actor } from '@openprim/util/actor'
 import { ContentMigrateError, isTrue, readCols, TERM_COLS, type ContentArchive, type ContentArchiveEntry } from './export.js'
 import {
+  ENTITY_TYPE,
   UUID_RE,
   type ContentStatus,
   type ContentVisibility,
   type Sanitize,
-  type TermRef,
 } from './model.js'
 import { resolveContentTypes } from './registry.js'
 import { followDefinition, holdContentDefinitions } from './rows.js'
-import { contentEntries, contentEntryTerms, contentStatusDefinitions, contentTerms, contentTypeDefinitions, type ContentSchema } from './schema.js'
+import { contentEntries, contentStatusDefinitions, contentTypeDefinitions, type ContentSchema, type ContentTransaction } from './schema.js'
 
 export type { Actor } from '@openprim/util/actor'
 export type { Sanitize } from './model.js'
-export { ContentMigrateError, exportContent, type ContentArchive, type ContentArchiveEntry, type ContentExportOptions, type ContentMigrateErrorCode, type ExportFieldsOptions } from './export.js'
+export { ContentMigrateError, exportContent, type ContentArchive, type ContentArchiveEntry, type ContentExportOptions, type ContentMigrateErrorCode } from './export.js'
 export {
   previewImport, startImport, getImport, continueImport, publishImport, undoImport,
-  type ImportFieldsOptions, type ImportJob, type ImportOptions, type ImportPreview, type StartImportOptions,
+  type ImportJob, type ImportOptions, type ImportPreview, type StartImportOptions,
 } from './transfer.js'
+export type { EntryPartsImport, EntryPartsJob, EntryPartsPreview, EntryPartsTransfer, EntryRecord } from './entry-parts.js'
 export {
   ContentImportError, type ContentImportAuthorization, type ContentImportAuthorizationInput, type ContentImportErrorCode, type ContentImportLifecycleEvent, type OnContentImportChange,
 } from './import.js'
@@ -265,13 +268,6 @@ function* chunks<T>(items: readonly T[]): Generator<T[]> {
   for (let start = 0; start < items.length; start += CHUNK) yield items.slice(start, start + CHUNK)
 }
 
-async function writeLinks(db: Querier<ContentSchema>, entryId: string, termIds: readonly string[], replaces: boolean): Promise<void> {
-  if (replaces) await db.delete(contentEntryTerms).where(drizzle.eq(contentEntryTerms.entryId, entryId))
-  for (const part of chunks([...new Set(termIds)])) {
-    await db.insert(contentEntryTerms).values(part.map((termId) => ({ entryId, termId })))
-  }
-}
-
 /**
  * Writes one entry and its terms. A merge can run without a transaction, so there the date comes last: when it stops
  * halfway, the next one does not take the entry for a finished one. False when somebody else was faster.
@@ -296,7 +292,7 @@ async function writeEntry(
       throw error
     }
   }
-  await writeLinks(db, id, termIds, stored !== undefined)
+  for (const query of assignmentWrites(isD1Client(db) ? 'sqlite' : 'postgres', ENTITY_TYPE, [{ id, termIds }])) await db.execute(query)
   if (merge) await db.update(contentEntries).set({ updatedAt: values.updatedAt }).where(drizzle.eq(contentEntries.id, id))
   return true
 }
@@ -305,7 +301,9 @@ async function writeEntry(
 async function makeRoom(db: Querier<ContentSchema>, writes: readonly Write[], storedEntries: readonly StoredEntry[]): Promise<void> {
   const kept = new Map(writes.map(({ id, entry }) => [id, place(entry)]))
   for (const part of chunks(storedEntries.filter(({ id }) => !kept.has(id)))) {
-    await db.delete(contentEntries).where(drizzle.inArray(contentEntries.id, part.map(({ id }) => id)))
+    const ids = part.map(({ id }) => id)
+    await db.execute(removeAssignments(ENTITY_TYPE, ids))
+    await db.delete(contentEntries).where(drizzle.inArray(contentEntries.id, ids))
   }
   // Two entries can have swapped addresses since the archive was made.
   for (const { id, ...at } of storedEntries) {
@@ -341,7 +339,9 @@ async function runImport(
       }
     }
   }
-  const termPlan = planTerms(wanted, wanted.size === 0 ? [] : await db.select(TERM_COLS).from(contentTerms), mode)
+  // Only `replace` has a transaction, and changes terms that are here.
+  if (mode === 'replace') for (const taxonomy of [...new Set([...wanted.values()].map((term) => term.taxonomy))].sort()) await lock(db as ContentTransaction, termsLock(taxonomy))
+  const termPlan = planTerms(wanted, wanted.size === 0 ? [] : await db.select({ ...TERM_COLS, pending: taxonomyTerms.pending }).from(taxonomyTerms), mode)
   // Nobody replaces a text that they may not see, as when they save the entry. Its versions move with it when it gets another type.
   const hasPassword = ({ stored }: Write) => stored?.passwordProtected === true
   const types = new Map(plan.writes.some(hasPassword) ? (await resolveContentTypes(db)).map((type) => [type.key, type.capabilities.readProtected]) : [])
@@ -366,13 +366,13 @@ async function runImport(
       throw new ContentMigrateError(`replace aborted, nothing was deleted: ${conflicts.slice(0, 5).join('; ')}${more}`)
     }
   }
-  if (termPlan.create.length + termPlan.change.length + termPlan.moved.length > 0) assertCan(actor, 'content.manageTerms')
+  if (termPlan.create.length + termPlan.change.length + termPlan.moved.length > 0) assertCan(actor, 'taxonomy.manage')
 
   const closed: string[] = []
   let imported = 0
   try {
     if (mode === 'replace') await makeRoom(db, writes, storedEntries)
-    await writeTerms(db, termPlan)
+    for (const query of termWrites(termPlan)) await db.execute(query)
     for (const { entry, id, stored } of writes) {
       const { parentId, status = 'draft', typeDefinitionRevision, statusDefinitionRevision } = entry.values
       const values = {

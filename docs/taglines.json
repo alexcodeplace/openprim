@@ -62,6 +62,7 @@
     "search": "One search across everything in your app, with results grouped by type.",
     "seo": "Sitemaps, robots.txt, canonical URLs, hreflang and structured data.",
     "tax": "Sales tax and VAT in TypeScript: your own rates by country, state and category, or Stripe Tax.",
+    "taxonomy": "Categories, tags and other terms for any record: posts, products or customers. Drizzle on Postgres or Cloudflare D1.",
     "tenancy": "Teams, roles and permissions (RBAC) for multi-tenant TypeScript apps. Drizzle on Postgres or Cloudflare D1.",
     "ui-astryx": "The React components of Astryx, such as buttons, inputs and menus, for apps that also have visitors with an older Firefox or Safari.",
     "ui-editor": "Rich text (WYSIWYG) editor component for React, built on Tiptap.",

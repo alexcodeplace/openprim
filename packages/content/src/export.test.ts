@@ -28,7 +28,7 @@ describe.each(await bothDatabases())('the file with all content on %s', (name, {
     await pushSchema(db)
     await registerContentTypes(db, types)
     for (const [id, slug, above, depth] of [[parent, 'music', null, 0], [tag, 'live', parent, 1], [old, 'earlier', null, 0]] as const) {
-      await db.execute(sql`INSERT INTO content_terms (id, taxonomy, slug, name, parent_id, depth, created_at) VALUES (${id}, 'tag', ${slug}, ${slug}, ${above}, ${depth}, '2026-03-01T10:00:00.000Z')`)
+      await db.execute(sql`INSERT INTO taxonomy_terms (id, taxonomy, slug, name, parent_id, depth, created_at) VALUES (${id}, 'tag', ${slug}, ${slug}, ${above}, ${depth}, '2026-03-01T10:00:00.000Z')`)
     }
   })
   afterAll(() => stop())

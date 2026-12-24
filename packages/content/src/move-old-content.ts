@@ -1,7 +1,9 @@
 import { sql } from 'drizzle-orm'
 import { isD1Client } from '@openprim/db/locking'
+import { assignedTerms } from '@openprim/taxonomy/sql'
 import type { ContentTypeInput } from './define-type.js'
 import { ContentLifecycleError } from './lifecycle.js'
+import { ENTITY_TYPE } from './model.js'
 import type { ContentDb } from './query.js'
 import { registerContentTypes, saveDefinitions } from './register.js'
 import type { ContentTypeDefinition } from './registry.js'
@@ -54,7 +56,7 @@ async function withoutDefinition(db: ContentDb, kind: ContentDefinitionKind): Pr
 /** Says what to add to `types`, with the taxonomies that the entries have terms of. */
 async function undecided(db: ContentDb, missing: readonly string[]): Promise<ContentLifecycleError> {
   const used = await readRows<{ type: string; taxonomy: string }>(db, sql`SELECT DISTINCT e.type, t.taxonomy FROM content_entries e
-    JOIN content_entry_terms et ON et.entry_id = e.id JOIN content_terms t ON t.id = et.term_id ORDER BY 1, 2`)
+    JOIN ${assignedTerms(ENTITY_TYPE)} AS t ON t.record_id = CAST(e.id AS text) ORDER BY 1, 2`)
   const lines = missing.map((key) => {
     if (!KEY.test(key)) return `${JSON.stringify(key)} can't be a key. Give its entries another type first: UPDATE content_entries SET type = '…' WHERE type = '${key.replaceAll("'", "''")}'`
     const taxonomies = used.filter(({ type }) => type === key).map(({ taxonomy }) => `'${taxonomy}'`)

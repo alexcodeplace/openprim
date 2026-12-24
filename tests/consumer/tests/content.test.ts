@@ -1,8 +1,8 @@
 import { sql } from 'drizzle-orm'
 import { beforeEach, describe, expect, it } from 'vitest'
-import { createEntry, getEntry, listEntries, publish, remove, schedule, unpublish, updateEntry, type Actor, type ContentVisibility } from '@openprim/content'
+import { createEntry, getEntry, listEntries, publish, registerContentTypes, remove, schedule, unpublish, updateEntry, type Actor, type ContentVisibility } from '@openprim/content'
 import { feedFrom } from '@openprim/content/feed'
-import { createTerm, listTerms } from '@openprim/content/taxonomy'
+import { countTerms, createTerm, deleteTerm, listTerms, type TaxonomyDb } from '@openprim/taxonomy'
 import { createContentDb, post, ROLES, type ContentDb } from '../src/blueprints/cms/wiring/content'
 
 const options = { sanitize: (html: string) => html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '') }
@@ -57,11 +57,25 @@ describe('content through the public package', () => {
     expect(rss).not.toMatch(/\/post\/(private|members|draft)/)
   })
 
-  it('keeps categories in a tree', async () => {
-    const manager: Actor = { userId: 'm', capabilities: ['content.manageTerms'] }
-    const music = await createTerm(db, manager, { taxonomy: 'category', slug: 'music', name: 'Music' })
-    await createTerm(db, manager, { taxonomy: 'category', slug: 'jazz', name: 'Jazz', parentId: music.id })
-    expect((await listTerms(db, 'category')).map(({ slug, depth }) => [slug, depth])).toEqual([['music', 0], ['jazz', 1]])
+  it('gives entries the terms of the taxonomy package', async () => {
+    const terms = db as unknown as TaxonomyDb, manager: Actor = { userId: 'm', capabilities: ['taxonomy.manage'] }
+    await registerContentTypes(db, [{ ...post, taxonomies: ['category'] }])
+    const music = await createTerm(terms, manager, { taxonomy: 'category', slug: 'music', name: 'Music' })
+    const jazz = await createTerm(terms, manager, { taxonomy: 'category', slug: 'jazz', name: 'Jazz', parentId: music.id })
+    expect((await listTerms(terms, 'category')).map(({ slug, depth }) => [slug, depth])).toEqual([['music', 0], ['jazz', 1]])
+
+    // Whoever may write the entry and has `manageTerms` of its type chooses its terms.
+    const tagger: Actor = { ...author, capabilities: [...ROLES.author, post.capabilities.manageTerms] }
+    const entry = await createEntry(db, tagger, { type: 'post', slug: 'concert', title: 'Concert', body: '', termIds: [music.id, jazz.id] }, options)
+    await publish(db, editor, entry.id)
+    const found = async () => (await listEntries(db, null, { taxonomy: [{ taxonomy: 'category', termIds: [jazz.id], operator: 'or' }] })).items.map(({ slug }) => slug)
+    expect(await found()).toEqual(['concert'])
+    await deleteTerm(terms, manager, jazz.id)
+    expect(await found()).toEqual([])
+    expect((await getEntry(db, null, { id: entry.id }))?.terms).toEqual([music])
+
+    await remove(db, editor, entry.id)
+    expect(await countTerms(terms, { taxonomy: 'category', entityType: 'content' })).toEqual(new Map([[music.id, 0]]))
   })
 
   it('works in a transaction of the app', async () => {

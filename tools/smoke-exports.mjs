@@ -26,11 +26,11 @@ const REQUIRED_PUBLIC_EXPORTS = new Map([
     {
       './migrate': {
         runtime: ['exportContent', 'importContent', 'previewImport', 'startImport', 'getImport', 'continueImport', 'publishImport', 'undoImport'],
-        types: ['ContentArchive', 'ImportJob', 'StartImportOptions'],
+        types: ['ContentArchive', 'EntryPartsTransfer', 'ImportJob', 'StartImportOptions'],
       },
       './fields': {
         runtime: ['loadEntry', 'saveEntry', 'restoreEntryVersion'],
-        types: ['LoadedEntry', 'SaveEntryOptions'],
+        types: ['EntryParts', 'LoadedEntry', 'SaveEntryOptions'],
       },
       './schema': {
         runtime: ['contentSchema'],
@@ -41,9 +41,13 @@ const REQUIRED_PUBLIC_EXPORTS = new Map([
   [
     '@openprim/fields',
     {
+      '.': {
+        runtime: ['recordFields'],
+        types: ['RecordFields', 'RecordFieldsOptions'],
+      },
       './migrate': {
-        runtime: ['exportFields', 'previewFieldsImport', 'startFieldsImport', 'getFieldsImport', 'continueFieldsImport', 'publishFieldsImport', 'undoFieldsImport'],
-        types: ['FieldsExportManifest', 'FieldsImportJob', 'FieldsImportInput'],
+        runtime: ['recordFieldsTransfer', 'exportFields', 'previewFieldsImport', 'startFieldsImport', 'getFieldsImport', 'continueFieldsImport', 'publishFieldsImport', 'undoFieldsImport'],
+        types: ['FieldsExportManifest', 'FieldsImportJob', 'FieldsImportInput', 'RecordFieldsTransfer'],
       },
     },
   ],

@@ -58,6 +58,7 @@
     "@openprim/search": "workspace:*",
     "@openprim/seo": "workspace:*",
     "@openprim/tax": "workspace:*",
+    "@openprim/taxonomy": "workspace:*",
     "@openprim/tenancy": "workspace:*",
     "@openprim/ui-primitives": "workspace:*",
     "@openprim/ui-tokens": "workspace:*",

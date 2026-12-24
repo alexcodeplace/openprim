@@ -254,19 +254,19 @@ describe('native content import',()=>{
 
     const exactFixture=await d1Fixture({worker:budgetWorker,database:'EXACT'}),exactManifest=await budgetBundle(12,0)
     const retainedTerm = uuidFor(89)
-    await exactFixture.client.execute(sql`INSERT INTO content_terms (id,taxonomy,slug,name,depth,created_at)
+    await exactFixture.client.execute(sql`INSERT INTO taxonomy_terms (id,taxonomy,slug,name,depth,created_at)
       VALUES (${retainedTerm},'topic','retained','Retained',0,${fixed})`)
     await exactFixture.client.execute(sql`INSERT INTO content_entries
       (id,slug,type,title,body,status,visibility,author,last_edited_by,created_at,updated_at)
       VALUES (${entryId},'first-book','book','Before','Before','draft','public','admin','admin',${fixed},${fixed})`)
-    await exactFixture.client.execute(sql`INSERT INTO content_entry_terms (entry_id,term_id) VALUES (${entryId},${retainedTerm})`)
+    await exactFixture.client.execute(sql`INSERT INTO taxonomy_assignments (entity_type,entity_id,term_id) VALUES ('content',${entryId},${retainedTerm})`)
     const exactPlan=await d1Plan(exactFixture.client,exactManifest),exactStaged=await d1StartAndStage(exactFixture.client,exactManifest,exactPlan,'42'),exactPublish=await preparePublishContentImportD1(exactFixture.client as never,admin,authorization,exactStaged.id,command(exactPlan,exactStaged,'budget:reverse:publish:50'))
     await exactFixture.client.batch(exactPublish.items)
     const exactReversePlan=await planPublishedContentImportReverseD1(exactFixture.client as never,admin,authorization,exactPublish.result.id,{scope:exactPlan.scope,requiredAuthority:exactPlan.requiredAuthority,expectedPolicyVersion:exactPlan.authorizationPolicyVersion}),exactCounter={prepared:0},exactReverseCommand={...command(exactPlan,exactPublish.result,'budget:reverse:50'),expectedReversePlanHash:exactReversePlan.reversePlanHash,expectedPublishedCorpusVersion:exactReversePlan.publishedCorpusVersion}
     const exactReverse=await prepareReversePublishedContentImportD1(countingD1(exactFixture.client,exactCounter),admin,authorization,exactReversePlan,exactReverseCommand)
     expect(exactReverse.items.length).toBeLessThan(35);expect(exactCounter.prepared).toBe(exactReverse.items.length)
     await exactFixture.client.batch(exactReverse.items)
-    expect(await exactFixture.client.execute(sql`SELECT term_id FROM content_entry_terms WHERE entry_id = ${entryId}`))
+    expect(await exactFixture.client.execute(sql`SELECT term_id FROM taxonomy_assignments WHERE entity_id = ${entryId}`))
       .toEqual([{ term_id: retainedTerm }])
   },60_000)
 
@@ -291,20 +291,20 @@ describe('native content import',()=>{
     const { client } = await d1Fixture()
     const manifest = await budgetBundle(1, 0)
     const updatedTerm = uuidFor(1), priorTerm = uuidFor(89)
-    await client.execute(sql`INSERT INTO content_terms (id,taxonomy,slug,name,depth,created_at)
+    await client.execute(sql`INSERT INTO taxonomy_terms (id,taxonomy,slug,name,depth,created_at)
       VALUES (${updatedTerm},'topic','topic-1','Before',0,${fixed}),
         (${priorTerm},'topic','retained','Retained',0,${fixed})`)
     await client.execute(sql`INSERT INTO content_entries
       (id,slug,type,title,body,status,visibility,author,last_edited_by,created_at,updated_at)
       VALUES (${entryId},'first-book','book','Before','Before','draft','public','admin','admin',${fixed},${fixed})`)
-    await client.execute(sql`INSERT INTO content_entry_terms (entry_id,term_id) VALUES (${entryId},${priorTerm})`)
+    await client.execute(sql`INSERT INTO taxonomy_assignments (entity_type,entity_id,term_id) VALUES ('content',${entryId},${priorTerm})`)
     const plan = await d1Plan(client, manifest)
     const staged = await d1StartAndStage(client, manifest, plan, '49')
     const input = command(plan, staged, 'replace:publication')
     const contribution = await preparePublishContentImportD1(client as never, admin, authorization, staged.id, input)
 
     const batch = [...contribution.items, client.prepare(sql`INSERT INTO import_test_effects (id) VALUES ('publish')`)] as [D1BatchItem, ...D1BatchItem[]]
-    for (const [operation, table] of [['UPDATE', 'content_terms'], ['UPDATE', 'content_entries'], ['DELETE', 'content_entry_terms']]) {
+    for (const [operation, table] of [['UPDATE', 'taxonomy_terms'], ['UPDATE', 'content_entries'], ['DELETE', 'taxonomy_assignments']]) {
       await client.execute(sql.raw(`CREATE TRIGGER suppress_write BEFORE ${operation} ON ${table}
         BEGIN SELECT RAISE(IGNORE); END`))
       await expect(client.batch(batch)).rejects.toSatisfy(isD1BatchError)
@@ -312,9 +312,9 @@ describe('native content import',()=>{
         .toEqual([{ state: 'staged' }])
       expect(await client.execute(sql`SELECT title FROM content_entries WHERE id = ${entryId}`))
         .toEqual([{ title: 'Before' }])
-      expect(await client.execute(sql`SELECT term_id AS "termId" FROM content_entry_terms WHERE entry_id = ${entryId}`))
+      expect(await client.execute(sql`SELECT term_id AS "termId" FROM taxonomy_assignments WHERE entity_id = ${entryId}`))
         .toEqual([{ termId: priorTerm }])
-      expect(await client.execute(sql`SELECT name FROM content_terms WHERE id = ${updatedTerm}`))
+      expect(await client.execute(sql`SELECT name FROM taxonomy_terms WHERE id = ${updatedTerm}`))
         .toEqual([{ name: 'Before' }])
       expect(await client.execute(sql`SELECT state FROM content_lifecycle_journal WHERE operation_id = ${input.operationId}`))
         .toEqual([])
@@ -325,9 +325,9 @@ describe('native content import',()=>{
     await client.batch(batch)
     expect(await client.execute(sql`SELECT title FROM content_entries WHERE id = ${entryId}`))
       .toEqual([{ title: 'First Book' }])
-    expect(await client.execute(sql`SELECT name FROM content_terms WHERE id = ${updatedTerm}`))
+    expect(await client.execute(sql`SELECT name FROM taxonomy_terms WHERE id = ${updatedTerm}`))
       .toEqual([{ name: 'Topic 1' }])
-    expect(await client.execute(sql`SELECT term_id AS "termId" FROM content_entry_terms WHERE entry_id = ${entryId}`))
+    expect(await client.execute(sql`SELECT term_id AS "termId" FROM taxonomy_assignments WHERE entity_id = ${entryId}`))
       .toEqual([{ termId: updatedTerm }])
     expect(await d1Count(client, 'import_test_effects')).toBe(1)
   }, 30_000)
@@ -345,14 +345,14 @@ describe('native content import',()=>{
     await client.execute(sql`INSERT INTO content_definition_versions
       (definition_kind,definition_key,revision,canonical_hash,definition,origin,created_at)
       VALUES ('type','book',1,${hash},${JSON.stringify(definition)},'code',${fixed})`)
-    await client.execute(sql`INSERT INTO content_terms (id,taxonomy,slug,name,depth,created_at)
+    await client.execute(sql`INSERT INTO taxonomy_terms (id,taxonomy,slug,name,depth,created_at)
       VALUES (${term},'topic','topic-1','Before',0,${fixed})`)
     const plan = await d1Plan(client, manifest)
     const staged = await d1StartAndStage(client, manifest, plan, '50')
     const publish = await preparePublishContentImportD1(client as never, admin, authorization, staged.id,
       command(plan, staged, 'replace:term:outside-projection'))
 
-    await client.execute(sql`CREATE TRIGGER suppress_term_update BEFORE UPDATE ON content_terms
+    await client.execute(sql`CREATE TRIGGER suppress_term_update BEFORE UPDATE ON taxonomy_terms
       BEGIN SELECT RAISE(IGNORE); END`)
     await expect(client.batch(publish.items)).rejects.toSatisfy(isD1BatchError)
     expect(await client.execute(sql`SELECT state FROM content_import_journal WHERE import_id = ${staged.id}`))
@@ -360,7 +360,7 @@ describe('native content import',()=>{
 
     await client.execute(sql`DROP TRIGGER suppress_term_update`)
     await client.batch(publish.items)
-    expect(await client.execute(sql`SELECT name FROM content_terms WHERE id = ${term}`))
+    expect(await client.execute(sql`SELECT name FROM taxonomy_terms WHERE id = ${term}`))
       .toEqual([{ name: 'Topic 1' }])
   }, 30_000)
 
@@ -419,20 +419,20 @@ describe('native content import',()=>{
     const {client}=await d1Fixture(),base=await bundle(),oldDefinition=normalizeContentTypeDefinition({...bookType(),statusKeys:['draft'],taxonomies:['topic']}),oldHash=await canonicalContentMigrationHash(oldDefinition),manifest=JSON.parse(JSON.stringify({...base,entries:[],revisions:[]})) as ContentExportBundle
     await client.execute(sql`INSERT INTO content_type_definitions (key,origin,version,active,current_revision,canonical_hash,definition,created_at,updated_at) VALUES ('book','db',1,1,1,${oldHash},${JSON.stringify(oldDefinition)},${fixed},${fixed})`)
     await client.execute(sql`INSERT INTO content_definition_versions (definition_kind,definition_key,revision,canonical_hash,definition,origin,created_at) VALUES ('type','book',1,${oldHash},${JSON.stringify(oldDefinition)},'db',${fixed})`)
-    await client.execute(sql`INSERT INTO content_terms (id,taxonomy,slug,name,parent_id,depth,created_at) VALUES (${uuidFor(201)},'topic','existing','Existing',NULL,0,${fixed})`)
+    await client.execute(sql`INSERT INTO taxonomy_terms (id,taxonomy,slug,name,parent_id,depth,created_at) VALUES (${uuidFor(201)},'topic','existing','Existing',NULL,0,${fixed})`)
     const plan=await d1Plan(client,manifest),staged=await d1StartAndStage(client,manifest,plan,'47'),publish=await preparePublishContentImportD1(client as never,admin,authorization,staged.id,command(plan,staged,'taxonomy-removal:publish'))
     await expect(client.batch(publish.items)).resolves.toBeDefined()
-    expect(await d1Count(client,'content_terms')).toBe(1)
+    expect(await d1Count(client,'taxonomy_terms')).toBe(1)
   },30_000)
 
   it('reverses a new D1 type without retaining pre-existing terms from its taxonomy',async()=>{
     const {client}=await d1Fixture(),withTopic=await budgetBundle(0,0),manifest=JSON.parse(JSON.stringify({...withTopic,terms:[],entries:[],revisions:[]})) as ContentExportBundle
-    await client.execute(sql`INSERT INTO content_terms (id,taxonomy,slug,name,parent_id,depth,created_at) VALUES (${uuidFor(202)},'topic','existing','Existing',NULL,0,${fixed})`)
+    await client.execute(sql`INSERT INTO taxonomy_terms (id,taxonomy,slug,name,parent_id,depth,created_at) VALUES (${uuidFor(202)},'topic','existing','Existing',NULL,0,${fixed})`)
     const plan=await d1Plan(client,manifest),staged=await d1StartAndStage(client,manifest,plan,'48'),publish=await preparePublishContentImportD1(client as never,admin,authorization,staged.id,command(plan,staged,'taxonomy-new:publish'))
     await client.batch(publish.items)
     const reversePlan=await planPublishedContentImportReverseD1(client as never,admin,authorization,publish.result.id,{scope:plan.scope,requiredAuthority:plan.requiredAuthority,expectedPolicyVersion:plan.authorizationPolicyVersion}),reverseCommand={...command(plan,publish.result,'taxonomy-new:reverse'),expectedReversePlanHash:reversePlan.reversePlanHash,expectedPublishedCorpusVersion:reversePlan.publishedCorpusVersion},reverse=await prepareReversePublishedContentImportD1(client as never,admin,authorization,reversePlan,reverseCommand)
     await expect(client.batch(reverse.items)).resolves.toBeDefined()
-    expect(await d1Count(client,'content_terms')).toBe(1);expect(await d1Count(client,'content_type_definitions')).toBe(0)
+    expect(await d1Count(client,'taxonomy_terms')).toBe(1);expect(await d1Count(client,'content_type_definitions')).toBe(0)
   },30_000)
 
   it('parses bounded bytes and rejects password material or incomplete definition dependencies',async()=>{const manifest=await bundle(),bytes=new TextEncoder().encode(JSON.stringify(manifest));await expect(parseContentImport(bytes,limits)).resolves.toEqual(manifest);const hostile={...manifest,entries:[{...(manifest.entries[0] as Record<string,unknown>),passwordHash:'secret'}]};await expect(parseContentImport(new TextEncoder().encode(JSON.stringify(hostile)),limits)).rejects.toMatchObject({code:'validation'});await expect(parseContentImport(new TextEncoder().encode(JSON.stringify({...manifest,statuses:[]})),limits)).rejects.toMatchObject({code:'validation'});await expect(parseContentImport(bytes,{...limits,maxBytes:bytes.byteLength-1})).rejects.toMatchObject({code:'limit'})})

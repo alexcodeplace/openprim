@@ -1,15 +1,11 @@
+import type { TermRef } from '@openprim/taxonomy'
+
+/** What entries are called in the tables of `@openprim/taxonomy`. */
+export const ENTITY_TYPE = 'content'
+
 export type ContentStatus = string
 
 export type ContentVisibility = 'public' | 'private' | 'members'
-
-export interface TermRef {
-  id: string
-  taxonomy: string
-  slug: string
-  name: string
-  parentId: string | null
-  depth: number
-}
 
 export interface ContentMediaRef {
   id: string

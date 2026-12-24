@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { sql } from 'drizzle-orm'
-import { defineFieldBlock, getValues, listFieldsRevisions, pushSchema as pushFields, recordOptions, registerFieldGroups, type BlockDocument, type FieldGroup, type FieldsDb } from '@openprim/fields'
+import { defineFieldBlock, getValues, listFieldsRevisions, pushSchema as pushFields, recordFields, recordOptions, registerFieldGroups, type BlockDocument, type FieldGroup, type FieldsDb } from '@openprim/fields'
+import { recordFieldsTransfer, type FieldsExportManifest } from '@openprim/fields/migrate'
 import type { Actor } from '@openprim/util/actor'
 import { bothDatabases } from './d1-harness.js'
 import { createEntry, getEntry, listEntries, listRevisions } from './entries.js'
@@ -27,8 +28,10 @@ const types = [defineContentType({ key: 'article', name: 'Article', public: true
 const news = defineContentType({ key: 'news', name: 'News', public: true, capabilities: { create: 'editorial.create' } })
 const admin: Actor = { userId: 'admin', capabilities: [...types.flatMap(({ capabilities }) => Object.values(capabilities)), 'content.export', 'content.import', 'fields.edit'] }
 const sanitize = (html: string) => html
-const editing = { sanitize, codeBlocks: [hero] }
-const fields = { authorization: { assert: () => undefined, assertDefinitionMigration: () => ({ policyVersion: 'v1' }) }, codeBlocks: [hero] }
+const editing = { sanitize, fields: recordFields({ sanitize, codeBlocks: [hero] }) }
+const authorization = { assert: () => undefined, assertDefinitionMigration: () => ({ policyVersion: 'v1' }) }
+const fields = recordFieldsTransfer({ sanitize, authorization, codeBlocks: [hero] })
+type SiteFile = ContentArchive<FieldsExportManifest>
 const options: StartImportOptions = { sanitize, fields }
 const targets = await bothDatabases()
 
@@ -48,7 +51,7 @@ describe.each((await bothDatabases()).map(([name, from], index) => [name, from, 
   })
   afterAll(async () => { for (const { stop } of [from, to]) await stop() })
 
-  const read = async (): Promise<ContentArchive> => JSON.parse(JSON.stringify(await exportContent(from.db, admin, { types: ['article'], revisions: true, fields })))
+  const read = async (): Promise<SiteFile> => JSON.parse(JSON.stringify(await exportContent(from.db, admin, { types: ['article'], revisions: true, fields })))
   const stage = async (file: ContentArchive, more: StartImportOptions = {}) => {
     let job = await startImport(to.db, admin, file, { ...options, ...more })
     while (job.state === 'applying') job = await continueImport(to.db, admin, job.id, file, options)
@@ -57,7 +60,7 @@ describe.each((await bothDatabases()).map(([name, from], index) => [name, from, 
   const seen = async () => ({ entry: await getEntry(to.db, admin, { id }), fields: (await getValues(there, { type: 'content', id })).values })
 
   /** The file with one of its entries. */
-  const partOf = ({ fields: own, ...file }: ContentArchive, ref: string): ContentArchive => {
+  const partOf = ({ fields: own, ...file }: SiteFile, ref: string): SiteFile => {
     const only = <Item extends { sourceRef: { entityId: string } }>(items: readonly Item[] | undefined) => (items ?? []).filter(({ sourceRef }) => sourceRef.entityId === ref)
     return {
       ...file, terms: [], revisions: [], entries: file.entries.filter((entry) => entry.id === ref),
@@ -79,7 +82,7 @@ describe.each((await bothDatabases()).map(([name, from], index) => [name, from, 
     expect(await seen()).toEqual({ entry: null, fields: {} })
 
     for (let time = 1; time <= 2; time++) expect(await publishImport(to.db, admin, own, options)).toEqual({ id: own, state: 'published' })
-    const moved = (await loadEntry(to.db, admin, id, { codeBlocks: [hero] }))!
+    const moved = (await loadEntry(to.db, admin, id, editing))!
     expect(moved).toMatchObject({ entry: { title: 'Two', body: '<p>Text</p>' }, fields: { about: { lead: 'After', text: '<p>Rich</p>' } }, blocks })
     expect((await listRevisions(to.db, admin, id)).items).toMatchObject([{ title: 'One' }])
 
@@ -148,7 +151,7 @@ describe.each((await bothDatabases()).map(([name, from], index) => [name, from, 
 
   it('takes new entries to a site with the same types and groups without a conflict, and adds no fields to an entry that is kept', async () => {
     const third = await saveEntry(from.db, admin, null, { type: 'article', slug: 'third', title: 'Third', body: '' }, editing), ref = third.entry.id
-    const whole = await read(), part = (file: ContentArchive) => partOf(file, ref)
+    const whole = await read(), part = (file: SiteFile) => partOf(file, ref)
     expect(await previewImport(to.db, admin, part(whole), options)).toMatchObject({ conflicts: [], fields: { conflicts: [] } })
     await publishImport(to.db, admin, (await stage(part(whole))).id, options)
     const moved = await loadEntry(to.db, admin, ref, editing)
@@ -160,8 +163,10 @@ describe.each((await bothDatabases()).map(([name, from], index) => [name, from, 
     await publishImport(to.db, admin, (await stage(later, { onConflict: 'keep' })).id, options)
     expect(await loadEntry(to.db, admin, ref, editing)).toEqual(moved)
 
-    const foreign = { ...later, fields: { ...later.fields!, entities: later.fields!.entities!.map((entity) => ({ ...entity, sourceRef: { ...entity.sourceRef, entityId: id } })) } }
-    await expect(startImport(to.db, admin, foreign, { ...options, onConflict: 'replace' })).rejects.toMatchObject({ code: 'validation', field: 'fields' })
+    for (const other of [{ entityId: id }, { entityType: 'product' }]) {
+      const foreign = { ...later, fields: { ...later.fields!, entities: later.fields!.entities!.map((entity) => ({ ...entity, sourceRef: { ...entity.sourceRef, ...other } })) } }
+      await expect(startImport(to.db, admin, foreign, { ...options, onConflict: 'replace' })).rejects.toMatchObject({ code: 'validation', field: 'fields' })
+    }
   }, 90_000)
 
   it('gives an entry that it replaces the fields and blocks of the file, also when there are none', async () => {

@@ -9,6 +9,9 @@ export {
 } from './record-values.js'
 export type { FieldsChange, FieldsRecordOptions } from './record-change.js'
 export { recordOptions, saveBlocks, type RecordSettings, type SaveBlocksOptions } from './record-options.js'
+export {
+  recordFields, type RecordFields, type RecordFieldsChange, type RecordFieldsInput, type RecordFieldsOptions, type RecordFieldsRestore,
+} from './record-fields.js'
 export { queryEntities } from './query.js'
 export { pushSchema, fieldsMigrationSql, moveOldFields, type MovedFields, type MoveOldFieldsOptions } from './migrate.js'
 export { canonicalFieldsMigrationHash, escapeFieldPathSegment, fieldPath } from './migrations/recursive-eav.js'

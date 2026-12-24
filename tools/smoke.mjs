@@ -2852,7 +2852,13 @@ console.log(
 import {
   defineFieldGroup as defineFieldsGroup,
   fieldsMigrationSql,
+  pushSchema as pushFieldsSchema,
+  recordFields,
+  registerFieldGroups,
 } from '@openprim/fields'
+import { registerContentTypes, remove as removeEntry } from '@openprim/content'
+import { loadEntry, saveEntry } from '@openprim/content/fields'
+import { countTerms, createTerm } from '@openprim/taxonomy'
 
 const fieldsSmokeGroup = defineFieldsGroup({
   key: 'attrs',
@@ -2866,6 +2872,32 @@ assert.ok(fieldsMigrationSql('postgres').length > 0)
 console.log(
   'SMOKE PASS: fields defineFieldGroup + fieldsMigrationSql non-empty via package import',
 )
+
+// content and fields next to each other: neither knows the other, and the app puts them together
+await pushFieldsSchema(contentMigrateDb)
+await registerContentTypes(contentMigrateDb, [{ key: 'lamp', name: 'Lamp', public: true }])
+await registerFieldGroups(contentMigrateDb, [{ key: 'lamp_attrs', label: 'Lamp', location: { entityType: 'content' }, fields: [{ type: 'text', key: 'material', label: 'Material' }] }])
+const lampEditor = { userId: 'lamp-editor', capabilities: ['lamp.create', 'lamp.read', 'lamp.editOwn', 'fields.edit'] }
+const lampOptions = { sanitize: contentSanitize, fields: recordFields({ sanitize: contentSanitize }) }
+const lamp = await saveEntry(contentMigrateDb, lampEditor, null, { type: 'lamp', slug: 'desk', title: 'Desk lamp', body: '', fields: { lamp_attrs: { material: 'Oak' } } }, lampOptions)
+const lampSaved = await saveEntry(contentMigrateDb, lampEditor, lamp.entry.id, { fields: { lamp_attrs: { material: 'Ash' } } }, { ...lampOptions, version: lamp.version })
+assert.deepEqual(lampSaved.fields, { lamp_attrs: { material: 'Ash' } })
+assert.deepEqual(await loadEntry(contentMigrateDb, lampEditor, lamp.entry.id, lampOptions), lampSaved)
+await assert.rejects(saveEntry(contentMigrateDb, lampEditor, lamp.entry.id, { title: 'Late' }, { ...lampOptions, version: lamp.version }), { code: 'stale-version' })
+await assert.rejects(loadEntry(contentMigrateDb, lampEditor, lamp.entry.id), TypeError)
+console.log('SMOKE PASS: content loads and saves entries with recordFields of fields, and names the option when it is missing')
+
+// content and taxonomy: pushSchema of content made the tables, an entry takes terms, and deleting it leaves none behind
+await registerContentTypes(contentMigrateDb, [{ key: 'chair', name: 'Chair', public: true, taxonomies: ['room'] }])
+const kitchen = await createTerm(contentMigrateDb, { userId: 'manager', capabilities: ['taxonomy.manage'] }, { taxonomy: 'room', slug: 'kitchen', name: 'Kitchen' })
+const chairEditor = { userId: 'chair-editor', capabilities: ['chair.create', 'chair.read', 'chair.editOwn', 'chair.manageTerms', 'chair.deleteOwn'] }
+const chair = await saveEntry(contentMigrateDb, chairEditor, null, { type: 'chair', slug: 'stool', title: 'Stool', body: '', termIds: [kitchen.id] }, lampOptions)
+assert.deepEqual(chair.entry.terms, [kitchen])
+const chairsInKitchen = async () => (await countTerms(contentMigrateDb, { taxonomy: 'room', entityType: 'content' })).get(kitchen.id)
+assert.equal(await chairsInKitchen(), 1)
+await removeEntry(contentMigrateDb, chairEditor, chair.entry.id)
+assert.equal(await chairsInKitchen(), 0)
+console.log('SMOKE PASS: entries of content have terms of taxonomy, and lose them when they are deleted')
 
 // @openprim/i18n-content — headless EAV content store smoke
 import {

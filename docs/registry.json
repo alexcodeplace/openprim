@@ -777,7 +777,7 @@
       "description": "An embedded headless CMS for Astro, Hono and Cloudflare Workers apps: drafts, scheduling and versions on D1 or Postgres.",
       "deps": [
         "@openprim/db",
-        "@openprim/fields",
+        "@openprim/taxonomy",
         "@openprim/util"
       ],
       "peer": [
@@ -804,9 +804,6 @@
         },
         {
           "name": "settings"
-        },
-        {
-          "name": "taxonomy"
         }
       ]
     },
@@ -1601,6 +1598,32 @@
         },
         {
           "name": "stripe"
+        }
+      ]
+    },
+    "@openprim/taxonomy": {
+      "version": "0.0.0",
+      "directory": "packages/taxonomy",
+      "description": "Categories, tags and other terms for any record: posts, products or customers. Drizzle on Postgres or Cloudflare D1.",
+      "deps": [
+        "@openprim/db",
+        "@openprim/util"
+      ],
+      "peer": [
+        "drizzle-orm"
+      ],
+      "subpaths": [
+        {
+          "name": "."
+        },
+        {
+          "name": "migrate"
+        },
+        {
+          "name": "schema"
+        },
+        {
+          "name": "sql"
         }
       ]
     },

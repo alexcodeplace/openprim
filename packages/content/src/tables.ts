@@ -1,5 +1,6 @@
 import { createInTurn, isD1Client } from '@openprim/db/locking'
 import { isD1BatchError } from '@openprim/db/d1'
+import { pushSchema as pushTaxonomySchema, type TaxonomyDb } from '@openprim/taxonomy'
 import { sql } from 'drizzle-orm'
 import type { ContentDb } from './query.js'
 import { readRows, type ContentSqlReader } from './rows.js'
@@ -32,10 +33,12 @@ const ADDED: Record<string, readonly (readonly [name: string, kind: Kind, rest?:
     ['host_session_id', 'text'],
   ],
   content_revisions: [['term_ids', 'json', "NOT NULL DEFAULT '[]'"], ['snapshot', 'json'], ['host_session_id', 'text']],
-  content_terms: [['host_session_id', 'text']],
 }
 
-/** The tables and indexes, one statement each, for a migration file of yours. `pushSchema` runs them for you. */
+/**
+ * The tables and indexes, one statement each, for a migration file of yours. `pushSchema` runs them for you. Categories and tags are in the
+ * tables of `@openprim/taxonomy`, so your migration needs those too.
+ */
 export function contentMigrationSql(adapter: ContentMigrationAdapter): readonly string[] {
   const { id, text, int, flag, json, time, now } = TYPES[adapter]
   const added = (table: string) => ADDED[table]!.map(([name, kind, rest = '']) => `${name} ${TYPES[adapter][kind]} ${rest}`.trimEnd()).join(', ')
@@ -49,12 +52,6 @@ export function contentMigrationSql(adapter: ContentMigrationAdapter): readonly 
     `CREATE TABLE IF NOT EXISTS content_entries (
       id ${ownId}, slug ${text} NOT NULL, type ${text} NOT NULL, title ${text} NOT NULL, body ${text} NOT NULL DEFAULT '',
       status ${text} NOT NULL DEFAULT 'draft', published_at ${time}, author ${text} NOT NULL, created_at ${now}, updated_at ${now}, ${added('content_entries')})`,
-    `CREATE TABLE IF NOT EXISTS content_terms (
-      id ${ownId}, taxonomy ${text} NOT NULL, slug ${text} NOT NULL, name ${text} NOT NULL,
-      parent_id ${id} REFERENCES content_terms(id) ON DELETE RESTRICT, depth ${int} NOT NULL DEFAULT 0, created_at ${now}, ${added('content_terms')})`,
-    `CREATE TABLE IF NOT EXISTS content_entry_terms (
-      entry_id ${id} NOT NULL REFERENCES content_entries(id) ON DELETE CASCADE,
-      term_id ${id} NOT NULL REFERENCES content_terms(id) ON DELETE CASCADE, PRIMARY KEY (entry_id, term_id))`,
     `CREATE TABLE IF NOT EXISTS content_revisions (
       ${adapter === 'postgres' ? `id ${ownId}, seq bigserial NOT NULL` : 'seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE'},
       entry_id ${id} NOT NULL REFERENCES content_entries(id) ON DELETE CASCADE, title ${text} NOT NULL, body ${text} NOT NULL, slug ${text} NOT NULL,
@@ -97,9 +94,6 @@ const INDEXES = [
   'CREATE INDEX IF NOT EXISTS content_entries_deleted_idx ON content_entries (deleted_at)',
   'CREATE INDEX IF NOT EXISTS content_entries_type_definition_idx ON content_entries (type, type_definition_revision)',
   'CREATE INDEX IF NOT EXISTS content_entries_status_definition_idx ON content_entries (status, status_definition_revision)',
-  "CREATE UNIQUE INDEX IF NOT EXISTS content_terms_sibling_slug_uq ON content_terms (taxonomy, COALESCE(parent_id, '00000000-0000-0000-0000-000000000000'), slug)",
-  'CREATE INDEX IF NOT EXISTS content_terms_taxonomy_parent_idx ON content_terms (taxonomy, parent_id)',
-  'CREATE INDEX IF NOT EXISTS content_entry_terms_term_idx ON content_entry_terms (term_id)',
   'CREATE INDEX IF NOT EXISTS content_revisions_entry_seq_idx ON content_revisions (entry_id, seq DESC)',
   'CREATE INDEX IF NOT EXISTS content_type_definitions_active_idx ON content_type_definitions (active, key)',
   'CREATE INDEX IF NOT EXISTS content_status_definitions_active_idx ON content_status_definitions (active, key)',
@@ -111,10 +105,11 @@ const INDEXES = [
 ] as const
 
 /**
- * Creates the tables if they don't exist, on Postgres or D1, and adds the columns that a table of an earlier version doesn't have.
- * With Drizzle Kit, export `contentSchema` from your schema file instead.
+ * Creates the tables if they don't exist, and those of `@openprim/taxonomy`, on Postgres or D1. It adds the columns that a table of an
+ * earlier version doesn't have. With Drizzle Kit, export `contentSchema` and `taxonomySchema` from your schema file instead.
  */
 export async function pushSchema(db: ContentDb): Promise<void> {
+  await pushTaxonomySchema(db as unknown as TaxonomyDb)
   const adapter = isD1Client(db) ? 'd1' : 'postgres'
   const any: ContentSqlReader = db
   const run = async (statement: string) => { await any.execute(adapter === 'd1' ? sql.raw(statement) : createInTurn(statement)) }

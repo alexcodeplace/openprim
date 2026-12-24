@@ -70,6 +70,7 @@
     "@openprim/commerce-reviews": "workspace:*",
     "@openprim/content": "workspace:*",
     "@openprim/fields": "workspace:*",
+    "@openprim/taxonomy": "workspace:*",
     "@openprim/uploads": "workspace:*",
     "@openprim/search": "workspace:*",
     "@openprim/seo": "workspace:*",

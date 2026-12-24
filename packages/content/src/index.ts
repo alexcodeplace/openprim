@@ -52,7 +52,6 @@ export type {
   ContentSchemaSnapshot,
   ContentRevision,
   Sanitize,
-  TermRef,
 } from './model.js'
 export {
   contentEntries,
