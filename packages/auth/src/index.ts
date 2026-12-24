@@ -15,6 +15,9 @@ export {
   UserNotFoundError,
   WrongOriginError,
 } from './errors.js'
+export { normalizeEmail } from './email-address.js'
+export { keyActor, requestActor } from './request-actor.js'
+export type { KeyLookup, RequestActorOptions } from './request-actor.js'
 export type { Roles } from './roles.js'
 export type {
   AuthEngine,

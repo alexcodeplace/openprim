@@ -48,9 +48,9 @@ export type CommitResult = {
   releasedUnits: bigint
 }
 
-export type UsageQuery =
-  | { subject: SubjectRef; meter: MeterKey; at: Date }
-  | { subject: SubjectRef; meter: MeterKey; periodId: string }
+export type UsageQuery<Meter extends MeterKey = MeterKey> =
+  | { subject: SubjectRef; meter: Meter; at: Date }
+  | { subject: SubjectRef; meter: Meter; periodId: string }
 
 export type UsageView = {
   period: Period
@@ -65,6 +65,9 @@ export type Clock = () => Date
 export interface PolicyStore {
   resolve(subject: SubjectRef, meter: MeterKey, at: Date): Promise<EntitlementPolicy | null>
 }
+
+/** `plans.monthlyLimits` of `@openprim/entitlements/plans` says which meters there are. Policies without this take any text. */
+export type NamedMeters<Meter extends MeterKey> = { readonly '~meters'?: readonly Meter[] }
 
 export interface RatingStore {
   rule(meter: MeterKey, at: Date): Promise<RatingRule | null>
@@ -94,12 +97,12 @@ export type MeteringQuerier<S extends Schema = Record<string, never>> = Querier<
 
 export type MeteringDatabase<S extends Schema = Record<string, never>> = TransactionalDatabase<S>
 
-export type UseInput = {
+export type UseInput<Meter extends MeterKey = MeterKey> = {
   /** What you count for, such as a customer. */
   account: string
   /** Leave it out when it is the same as `account`. */
   tenantId?: string
-  meter: MeterKey
+  meter: Meter
   /** The most that the work can use. */
   units: bigint
   /** The same for every try of the same work. Once it has succeeded, the work never runs again under this key. */
@@ -108,12 +111,12 @@ export type UseInput = {
   maxMs?: number
 }
 
-export interface MeteringService {
-  resolve(subject: SubjectRef, meter: MeterKey, at: Date): Promise<EntitlementPolicy | null>
+export interface MeteringService<Meter extends MeterKey = MeterKey> {
+  resolve(subject: SubjectRef, meter: Meter, at: Date): Promise<EntitlementPolicy | null>
 
   reserve(input: {
     subject: SubjectRef
-    meter: MeterKey
+    meter: Meter
     units: bigint
     idempotencyKey: string
     expiresAt: Date
@@ -125,12 +128,12 @@ export interface MeteringService {
 
   expireStale(before: Date, limit: number): Promise<number>
 
-  usage(query: UsageQuery): Promise<UsageView>
+  usage(query: UsageQuery<Meter>): Promise<UsageView>
 
   /**
    * Holds the units, does the work and counts what it used: the number that `work` returns, or all of them when it returns nothing.
    * When the work throws, the units are free again, and you can try once more with the same key. For work that outlives a request, use
    * `reserve` and `commit`.
    */
-  use(input: UseInput, work: () => Promise<bigint | void>): Promise<CommitResult>
+  use(input: UseInput<Meter>, work: () => Promise<bigint | void>): Promise<CommitResult>
 }

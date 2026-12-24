@@ -18,18 +18,30 @@ export interface PaypalRecurringPrice { readonly currency: string; readonly amou
 export interface PaypalSubscriptionInput {
   readonly planId: string; readonly customId: string; readonly idempotencyKey: string
   readonly returnUrl: string; readonly cancelUrl: string; readonly recurring?: PaypalRecurringPrice
+  /** How many of the plan, such as seats. The plan needs `quantity_supported` at PayPal. */
+  readonly quantity?: number
+  /** When PayPal takes the first payment, for example after a trial. It is an ISO date in the future. */
+  readonly startAt?: string
 }
 export interface PaypalSubscriptionRevisionInput {
   readonly subscriptionId: string; readonly planId: string; readonly idempotencyKey: string
   readonly returnUrl: string; readonly cancelUrl: string; readonly recurring?: PaypalRecurringPrice
+  readonly quantity?: number
 }
 export interface PaypalSubscriptionMoney { readonly currency: string; readonly amountMinor: bigint }
+/** How often a plan is paid. `total` is 0 when it has no end. */
+export interface PaypalBillingCycle {
+  readonly tenure: 'TRIAL' | 'REGULAR'; readonly sequence: number; readonly unit: 'DAY' | 'WEEK' | 'MONTH' | 'YEAR'; readonly count: number; readonly total: number
+}
 export interface PaypalSubscription {
   readonly id: string; readonly planId: string; readonly state: string
   readonly customId?: string; readonly quantity?: string; readonly startAt?: string; readonly nextBillingAt?: string
   readonly lastPayment?: { readonly at: string; readonly amount: PaypalSubscriptionMoney }
   readonly outstanding?: PaypalSubscriptionMoney
   readonly recurringPrices?: readonly { readonly sequence: number; readonly price: PaypalSubscriptionMoney }[]
+  /** The rhythm of the plan, if PayPal says it. */
+  readonly cycles?: readonly PaypalBillingCycle[]
+  readonly createdAt?: string
   /** Where the buyer agrees, as long as they have not. */
   readonly approvalUrl?: string
 }
@@ -94,6 +106,11 @@ export function subscriptionCreateBody(input: PaypalSubscriptionInput | PaypalSu
     shipping_preference: 'NO_SHIPPING',
   } }
   if ('customId' in input) body.custom_id = text(input.customId, 'customId')
+  if ('startAt' in input && input.startAt !== undefined) body.start_time = instant(input.startAt, 'startAt', INPUT)
+  if (input.quantity !== undefined) {
+    if (!Number.isInteger(input.quantity) || input.quantity < 1 || input.quantity > 999_999_999) return fail(INPUT, 'quantity')
+    body.quantity = String(input.quantity)
+  }
   if (input.recurring) {
     const { currency, amountMinor, sequence } = input.recurring
     if (!SUBSCRIPTION_CURRENCIES.has(currency) || typeof amountMinor !== 'bigint' || amountMinor <= 0n || amountMinor > 999_999_999_999_999_999n
@@ -103,6 +120,16 @@ export function subscriptionCreateBody(input: PaypalSubscriptionInput | PaypalSu
     body.plan = { billing_cycles: [{ sequence, pricing_scheme: { fixed_price: { currency_code: currency, value } } }] }
   }
   return body
+}
+/** Only what is understood, because nothing else depends on it. */
+function billingCycles(plan: Record<string, unknown>): PaypalBillingCycle[] {
+  return (plan.billing_cycles as unknown[]).flatMap((value): PaypalBillingCycle[] => {
+    const { tenure_type: tenure, sequence, frequency, total_cycles: total = 0 } = value as Record<string, unknown>
+    const { interval_unit: unit, interval_count: count = 1 } = (frequency ?? {}) as Record<string, unknown>
+    if ((tenure !== 'TRIAL' && tenure !== 'REGULAR') || !(unit === 'DAY' || unit === 'WEEK' || unit === 'MONTH' || unit === 'YEAR')) return []
+    if (!Number.isInteger(sequence) || !Number.isInteger(count) || Number(count) < 1 || !Number.isInteger(total)) return []
+    return [{ tenure, sequence: Number(sequence), unit, count: Number(count), total: Number(total) }]
+  }).sort((a, b) => a.sequence - b.sequence)
 }
 export function subscriptionSnapshot(value: unknown, expectedId?: string): PaypalSubscription {
   const row = object(value, 'subscription')
@@ -122,6 +149,7 @@ export function subscriptionSnapshot(value: unknown, expectedId?: string): Paypa
   const billing = row.billing_info === undefined ? {} : object(row.billing_info, 'billing info')
   const last = billing.last_payment === undefined ? undefined : object(billing.last_payment, 'last payment')
   let recurringPrices: Array<{ sequence: number; price: PaypalSubscriptionMoney }> | undefined
+  let cycles: PaypalBillingCycle[] = []
   if (row.plan !== undefined) {
     const plan = object(row.plan, 'expanded plan')
     if (!Array.isArray(plan.billing_cycles) || plan.billing_cycles.length > 12) return fail(OUTPUT, 'billing cycles')
@@ -134,9 +162,12 @@ export function subscriptionSnapshot(value: unknown, expectedId?: string): Paypa
       sequences.add(Number(cycle.sequence))
       return { sequence: Number(cycle.sequence), price: money(object(cycle.pricing_scheme, 'pricing scheme').fixed_price, 'recurring price') }
     })
+    cycles = billingCycles(plan)
   }
   return { ...result,
     ...(recurringPrices === undefined ? {} : { recurringPrices }),
+    ...(cycles.length === 0 ? {} : { cycles }),
+    ...(typeof row.create_time !== 'string' || Number.isNaN(Date.parse(row.create_time)) ? {} : { createdAt: new Date(row.create_time).toISOString() }),
     ...(quantity === undefined ? {} : { quantity }),
     ...(billing.next_billing_time === undefined ? {} : { nextBillingAt: instant(billing.next_billing_time, 'next billing time') }),
     ...(last === undefined ? {} : { lastPayment: { at: instant(last.time, 'last payment time'), amount: money(last.amount, 'last payment amount') } }),

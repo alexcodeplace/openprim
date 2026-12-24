@@ -48,6 +48,10 @@ function buildFilterConditions(filter: ListAuditFilter) {
   // A filter that nobody reads would give the entries of everybody.
   if ('tenant' in filter || 'actor' in filter) throw new TypeError('listAudit: the filters are called tenantId and actorId')
 
+  if (filter.allTenants !== undefined && (filter.allTenants !== true || filter.tenantId !== undefined)) {
+    throw new TypeError('listAudit: allTenants is true or left out, and does not go together with tenantId')
+  }
+
   if (filter.tenantId !== undefined) {
     conditions.push(eq(auditLog.tenantId, filter.tenantId))
   }
@@ -91,12 +95,18 @@ function buildFilterConditions(filter: ListAuditFilter) {
 }
 
 /**
- * List audit records, newest first, with keyset pagination (cursor = `(created_at_ms, id)`).
- *
- * `tenantId` is OPTIONAL (single-tenant hosts store `tenant_id` null). When provided it
- * constrains correctly; when omitted the query spans ALL tenants — scoping is the host's
- * responsibility. On a multi-tenant audit surface, always pass `tenantId` (fail-open default).
+ * The entries of one customer or team, newest first, page by page. Say whose they are with `tenantId`, or `allTenants: true` for those of
+ * everybody.
  */
+export async function listAudit<S extends AuditSchema>(
+  db: PortableQuerier<S>,
+  filter: ListAuditFilter & ({ tenantId: string } | { allTenants: true }),
+): Promise<ListAuditResult>
+/**
+ * @deprecated **This gives the entries of ALL your customers when `filter` has no `tenantId`,** also when it is `undefined` by mistake. Pass
+ * `tenantId`, or `allTenants: true` when you mean it. It still works as before.
+ */
+export async function listAudit<S extends AuditSchema>(db: PortableQuerier<S>, filter?: ListAuditFilter): Promise<ListAuditResult>
 export async function listAudit<S extends AuditSchema>(
   db: PortableQuerier<S>,
   filter: ListAuditFilter = {},

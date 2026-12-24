@@ -136,7 +136,7 @@ const MIGRATION_STATEMENTS = [
   `,
 ]
 
-export async function pushSchema(db: Querier<MeteringSchema>): Promise<void> {
+export async function pushSchema<S extends MeteringSchema>(db: Querier<S>): Promise<void> {
   try {
     for (const statement of MIGRATION_STATEMENTS) {
       await db.execute(createInTurn(statement))

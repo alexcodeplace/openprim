@@ -1,11 +1,14 @@
 import { and, eq, gt, isNull, or } from 'drizzle-orm'
-import type { Schema } from '@openprim/db'
+import type { Querier, Schema } from '@openprim/db'
+import { supportsPostgresTransactions } from '@openprim/db/locking'
 import { EntitlementExpiryError, EntitlementFeatureError, EntitlementTierError } from './errors.js'
 import { entitlementTierGrants, entitlements } from './schema.js'
 import type {
+  EntitlementClock,
   EntitlementDatabase,
   EntitlementQuerier,
   EntitlementSubject,
+  EntitlementsSchema,
   EntitlementsService,
   TierRef,
 } from './types.js'
@@ -79,9 +82,10 @@ async function requireTierGrant<S extends Schema>(
   }
 }
 
-export function createEntitlements<S extends Schema>(input: {
-  db: EntitlementDatabase<S>
-}): EntitlementsService {
+/** Takes the one client of your app, or a transaction of it, whatever other tables they know. */
+export function createEntitlements<S extends EntitlementsSchema>(input: { db: Querier<S> & EntitlementClock }): EntitlementsService
+export function createEntitlements<S extends Schema>(input: { db: EntitlementDatabase<S> }): EntitlementsService
+export function createEntitlements<S extends Schema>(input: { db: EntitlementDatabase<S> }): EntitlementsService {
   const { db } = input
 
   return {
@@ -133,8 +137,8 @@ export function createEntitlements<S extends Schema>(input: {
       const account = accountFromSubject(subject)
       await requireTierGrant(db, tierRef)
 
-      await db.transaction(async (tx) => {
-        await tx
+      const save = async (on: EntitlementQuerier<S>): Promise<void> => {
+        await on
           .insert(entitlements)
           .values({
             account,
@@ -150,7 +154,10 @@ export function createEntitlements<S extends Schema>(input: {
               expiresAt,
             },
           })
-      })
+      }
+      // One statement, so a client without transactions can do it, too.
+      const inTransaction: boolean = supportsPostgresTransactions<S & EntitlementsSchema>(db)
+      await (inTransaction ? db.transaction((tx) => save(tx)) : save(db))
     },
   }
 }
