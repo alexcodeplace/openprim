@@ -88,7 +88,6 @@ export async function updateEntry(db: ContentDb, actor: Actor, id: string, patch
     },
     d1: async (client, batch) => {
       const { items, result } = await prepareContentCommandD1(client, id, command, actor, { ...deps, ...batch, prepareAuthority: () => [checkedBefore(client)] })
-      assertD1EntryBound(result.entry)
       return { items, result: result.entry }
     },
   }))
@@ -299,7 +298,10 @@ export async function openEntry(
   return { entry: { ...entry, body: row.body }, proof: known ? proof! : await passwords.issueProof(entry.id, row.version) }
 }
 
-/** What an entry was before each change, the newest first. */
+/**
+ * What an entry was before each change, the newest first. When it has a password and this person has no `readProtected`, the texts are
+ * empty and `textHidden` is set.
+ */
 export async function listRevisions(db: ContentDb, actor: Actor, id: string, { limit, cursor }: { limit?: number; cursor?: string | null } = {}): Promise<{ items: readonly ContentRevision[]; nextCursor: string | null }> {
   const { items, nextCursor } = await reading(db, id, (reader) => listContentRevisions(reader, id, actor, { limit, ...(cursor == null ? {} : { before: Number(cursor) }) }))
   return { items, nextCursor: nextCursor === null ? null : String(nextCursor) }
@@ -312,7 +314,10 @@ export function getRevision(db: ContentDb, actor: Actor, id: string, revisionId:
   })
 }
 
-/** Makes the entry what it was in this revision. What it is now becomes a revision, so you can go back. */
+/**
+ * Makes the entry what it was in this revision. What it is now becomes a revision, so you can go back. Whoever may not read a protected
+ * text can do it too, and gets the entry back without it.
+ */
 export async function restoreRevision(db: ContentDb, actor: Actor, id: string, revisionId: string, options: EntryContentOptions & EntryChangeOptions): Promise<ContentEntry> {
   if (!isId(db, revisionId)) throw unavailable()
   const deps = writeDependencies(options)

@@ -119,6 +119,8 @@ export async function refundContext<S extends OrderFinanceSchema>(q: Querier<S>,
   integrity(intent.amount === refund.amountMinor && refund.currency === finance.currency
     && (refund.externalMinor === 0n ? refund.provider === null : refund.provider === finance.provider))
   integrity(intent.status === (refund.state === 'executed' ? 'executed' : refund.state === 'failed' ? 'failed' : 'pending'))
-  integrity(refund.state === 'executed' ? intent.providerRef === (refund.providerRef ?? internalAccountRefundRef(refund.id)) : intent.providerRef === null)
+  // A refund that failed keeps the provider's ID in its intent, so that a late message about it is recognized.
+  integrity(refund.state === 'executed' ? intent.providerRef === (refund.providerRef ?? internalAccountRefundRef(refund.id))
+    : refund.state === 'failed' || intent.providerRef === null)
   return { purchase, finance, refund, intent }
 }

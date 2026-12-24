@@ -1,3 +1,4 @@
+import { sha256 } from '@openprim/util/crypto'
 import { assertAmount, OTHER_DECIMALS } from './amount.js'
 import {
   InvalidAmountError,
@@ -182,6 +183,12 @@ function recoverChargeKey(payload: Record<string, unknown>): string | null {
   return null
 }
 
+/**
+ * Fields of Morning's messages about documents, expenses and sale pages. A document has a total, a currency and `custom` like a payment,
+ * also a credit note, but the message about a payment has none of these.
+ */
+const NOT_A_PAYMENT = ['type', 'number', 'businessId', 'businessType', 'documentType'] as const
+
 export const morning: ProviderFactory = (credentials: unknown): PaymentProvider => {
   const candidate = credentials as Partial<MorningCreds>
   const apiUser = requireNonEmpty(candidate?.apiUser, 'apiUser')
@@ -269,10 +276,9 @@ export const morning: ProviderFactory = (credentials: unknown): PaymentProvider 
       if (!signature || !(await verifySignature(raw, signature, webhookSecret))) {
         throw new WebhookVerificationError('invalid Morning x-webhook-signature')
       }
-      // The signature covers the body and not the headers, so a payment is named after its ID in the body.
-      const deliveryId = headers.get('x-webhook-delivery-id')
-      if (!deliveryId) throw new WebhookVerificationError('missing Morning x-webhook-delivery-id')
-      const eventId = `delivery:${deliveryId}`
+      // The signature covers the body and not the headers. So the body says what an event is about, and names it: a payment by its ID,
+      // and anything else by a hash, so that the same body counts once.
+      const eventId = `body:${await sha256(raw)}`
       let payload: unknown
       try {
         payload = JSON.parse(raw) as unknown
@@ -286,6 +292,7 @@ export const morning: ProviderFactory = (credentials: unknown): PaymentProvider 
         return { eventId, kind: 'other', raw: payload }
       }
       const object = payload as Record<string, unknown>
+      if (NOT_A_PAYMENT.some((field) => object[field] !== undefined)) return { eventId, kind: 'other', raw: payload }
       const chargeKey = recoverChargeKey(object)
       const amount = majorToMinor(object.total)
       const transactions = Array.isArray(object.transactions) ? object.transactions : []

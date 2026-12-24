@@ -1,4 +1,4 @@
-import { confirmRefund } from '@openprim/billing'
+import { confirmRefund, confirmRefundFailed } from '@openprim/billing'
 import { classifyStripeEvent } from '@openprim/billing/stripe'
 import { createPgliteClient } from '@openprim/db/pglite'
 import { dbLedger, ledgerEntries } from '@openprim/ledger'
@@ -44,19 +44,24 @@ async function refundedPurchase() {
   const { id } = await db.transaction((tx) => requestOrderRefund(tx, admin, { orderId: order.id, operationId: 'form-1', items: [{ itemId: 'goods-a', amountMinor: 1100n }] }))
   const request = (await db.transaction((tx) => claimOrderRefundDispatch(tx, id)))!
 
-  const event = async () => {
-    const payload = { id: 'evt_1', type: 'refund.updated', data: { object: { id: REFUND, status: 'succeeded', amount: 1100, currency: 'eur', payment_intent: PAYMENT,
+  const event = async (status: 'succeeded' | 'failed') => {
+    const payload = { id: 'evt_1', type: 'refund.updated', data: { object: { id: REFUND, status, amount: 1100, currency: 'eur', payment_intent: PAYMENT,
       metadata: { platformRefundKey: request.refundKey } } } }
     const client = { paymentIntents: { retrieve: async () => ({ id: PAYMENT, currency: 'eur', metadata: { chargeKey } }) } }
     const event = await classifyStripeEvent(payload as never, client as never)
-    if (event.kind !== 'refund') throw new Error(event.kind)
+    if (event.kind !== 'refund' && event.kind !== 'refund_failed') throw new Error(event.kind)
     return event
   }
   return {
     purchase: () => db.transaction((tx) => recordOrderRefundOutcome(tx, id, { kind: 'refunded', provider: 'stripe', providerRef: REFUND, amountMinor: 1100n, currency: 'EUR' })),
     async webhook() {
-      const refund = await event()
+      const refund = await event('succeeded')
       await confirmRefund(refund.refundKey, refund, { ledger: dbLedger(db) })
+    },
+    purchaseFails: () => db.transaction((tx) => recordOrderRefundOutcome(tx, id, { kind: 'definite_failure', provider: 'stripe', providerRef: REFUND, code: 'SENT_BACK' })),
+    async webhookFails() {
+      const refund = await event('failed')
+      await confirmRefundFailed(refund.refundKey, refund, { ledger: dbLedger(db) })
     },
   }
 }
@@ -71,5 +76,20 @@ describe('a refund of a purchase that is also booked from the webhook', () => {
     for (const name of order) await callers[name]()
     expect(await refunds()).toEqual([{ delta: -1100n }])
     expect(await callers.purchase()).toMatchObject({ state: 'executed', providerRef: REFUND })
+  })
+})
+
+describe('a refund of a purchase that fails after it succeeded', () => {
+  it.each([
+    [['purchase', 'purchaseFails', 'webhookFails', 'purchaseFails', 'webhookFails']],
+    [['webhook', 'purchase', 'webhookFails', 'purchaseFails']],
+    [['purchase', 'webhookFails', 'purchaseFails', 'purchase', 'webhook']],
+    [['purchaseFails', 'webhookFails', 'purchase', 'webhook']],
+  ] as const)('leaves nothing in the ledger: %s', async (order) => {
+    const callers = await refundedPurchase()
+    for (const name of order) await callers[name]()
+    const entries = await db.select({ delta: ledgerEntries.delta }).from(ledgerEntries).where(like(ledgerEntries.idempotencyKey, 'refund%'))
+    expect(entries.map(({ delta }) => delta).sort()).toEqual([-1100n, 1100n])
+    expect(await callers.purchase()).toMatchObject({ state: 'failed', providerRef: null, errorCode: 'SENT_BACK' })
   })
 })

@@ -54,10 +54,10 @@ const isObject = (value: unknown): value is Record<string, unknown> => typeof va
 export const text: Reads<string> = (value, field) => typeof value === 'string' ? value : wrong(field)
 export const number: Reads<number> = (value, field) => typeof value === 'number' ? value : wrong(field)
 export const flag: Reads<boolean> = (value, field) => typeof value === 'boolean' ? value : wrong(field)
-/** JSON has no dates, so they come as text. */
+/** JSON has no dates, so they come as text. Years have four digits, as in the databases: one with five is a slip of the finger. */
 export const date: Reads<Date> = (value, field) => {
   const at = typeof value === 'string' ? new Date(value) : new Date(Number.NaN)
-  return Number.isNaN(at.getTime()) ? wrong(field) : at
+  return Number.isNaN(at.getTime()) || !/^(?!0000)\d{4}-/.test(at.toISOString()) ? wrong(field) : at
 }
 /** Any object. Only for a function that checks what is in it. */
 export const object: Reads<Record<string, unknown>> = (value, field) => isObject(value) ? value : wrong(field)

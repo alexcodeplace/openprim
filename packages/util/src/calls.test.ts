@@ -41,6 +41,7 @@ describe('handleCalls', () => {
       expect(await refused.json(), name).toMatchObject({ error: { code: 'INVALID_INPUT', fields: [{ field: name }] } })
       expect(refused.status).toBe(422)
     }
+    for (const late of ['+010000-01-01T00:00:00.000Z', '0000-01-01T00:00:00.000Z']) expect(await errorOf(await ask('POST', 'call=save', { body: JSON.stringify({ ...full, date: late }) })), late).toEqual([422, 'INVALID_INPUT'])
     expect((await (await ask('POST', 'call=save', { body: JSON.stringify({ ...full, inner: {} }) })).json() as { error: { fields: unknown } }).error.fields).toMatchObject([{ field: 'inner.id' }])
     expect(run).toHaveBeenCalledTimes(1)
   })
