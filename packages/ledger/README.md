@@ -4,6 +4,10 @@ It keeps what a customer, a seller or a partner has, in any currency, with every
 
 More on the package page: [openprim.net/packages/ledger](https://openprim.net/packages/ledger)
 
+```sh
+npm install @openprim/ledger @openprim/db drizzle-orm
+```
+
 `pushSchema(db)` creates the tables, once: the journal and the balances from the root, vesting from `@openprim/ledger/vesting`. With
 Drizzle Kit, export the tables from your schema file instead. `pushAccountsSchema` below creates all of them, and its own.
 
@@ -13,6 +17,9 @@ own changes or not at all. The client has to be able to do transactions: for Neo
 Drizzle's own client for Neon over HTTP you get a `LedgerTransactionError`:
 
 ```ts
+import { confirmSettlement } from '@openprim/billing'
+import { dbLedger } from '@openprim/ledger'
+
 await db.transaction(async (tx) => {
   await confirmSettlement(orderId, payment, { ledger: dbLedger(tx) })
   await tx.update(orders).set({ status: 'paid' }).where(eq(orders.id, orderId))

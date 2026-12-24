@@ -4,6 +4,22 @@ More on the package page: [openprim.net/packages/ai](https://openprim.net/packag
 
 Provider-normalized generation and opt-in structured evaluation.
 
+```sh
+npm install @openprim/ai
+```
+
+```ts
+import { anthropic } from '@openprim/ai/anthropic'
+
+const ai = anthropic(process.env.ANTHROPIC_API_KEY!)
+const { content, usage } = await ai.call({
+  model: process.env.AI_MODEL!, // the ID of a model that your account can use
+  messages: [{ role: 'user', content: 'Write a title for a page about lamps.' }],
+})
+```
+
+`google(apiKey)` from `@openprim/ai/google` and `openaiCompat(apiKey, { baseUrl })` from `@openprim/ai/openai-compat` have the same `call`.
+
 ## Generation and evaluation are different operations
 
 Each provider has its own function that takes your credentials and gives an adapter: `openaiCompat`, `anthropic` and `google` for generation (`AIAdapter`, with `call`), and `vercelEvaluation` and `systemOneEvaluation` for evaluation (`AIEvaluationAdapter`, with `evaluate`). There is no global list of providers: pass the adapter to what uses it.

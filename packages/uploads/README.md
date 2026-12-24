@@ -4,13 +4,21 @@ Browsers send pictures straight to your S3 or Cloudflare R2 bucket, up to the si
 
 More on the package page: [openprim.net/packages/uploads](https://openprim.net/packages/uploads)
 
+```sh
+npm install @openprim/uploads aws4fetch
+```
+
+`aws4fetch` signs the requests to S3 and R2. The other places for your files don't need it, see "Where files are kept".
+
 ## Uploads from the browser
 
 The browser sends the file straight to your storage, so it does not pass through your server:
 
 ```ts
 import { createUploads } from '@openprim/uploads'
+import { s3 } from '@openprim/uploads/s3'
 
+const storage = s3({ endpoint: env.S3_ENDPOINT, region: 'eu-central-1', bucket: 'media', accessKeyId, secretAccessKey })
 const uploads = createUploads({ storage, secret: env.UPLOAD_SECRET }) // openssl rand -hex 32
 
 // 1. The browser asks for a place. It sends file.type and file.size.
