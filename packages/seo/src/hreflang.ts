@@ -17,14 +17,9 @@ export interface BuildHrefLangsOptions<L extends string> {
   xDefault?: L
 }
 
-/**
- * Alternates for one page. The result does not depend on `_current`, so every locale's copy of a
- * page declares the same set, including the same `x-default`. `_current` is kept for API
- * compatibility.
- */
+/** The addresses of one page in all of its languages. Write the same list on each of them. */
 export function buildHrefLangs<L extends string>(
   locales: readonly L[],
-  _current: L,
   urlFn: (locale: L) => string,
   options: BuildHrefLangsOptions<L> = {},
 ): HrefLangAlternate[] {

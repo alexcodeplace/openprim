@@ -799,7 +799,7 @@ assert.equal(
   'https://c.example.com',
 )
 
-const smokeHreflangs = buildHrefLangs(['en', 'he'], 'en', (l) => `https://example.com/${l}`)
+const smokeHreflangs = buildHrefLangs(['en', 'he'], (l) => `https://example.com/${l}`)
 assert.ok(smokeHreflangs.some((l) => l.hreflang === 'x-default'))
 
 const smokeRobots = buildRobotsTxt({

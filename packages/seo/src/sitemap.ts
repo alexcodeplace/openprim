@@ -33,18 +33,6 @@ function escapeXml(value: string): string {
     .replace(/'/g, '&apos;')
 }
 
-export function buildUrlEntry(
-  loc: string,
-  options: { hrefLangs?: HrefLangLink[]; lastmod?: string; images?: SitemapImage[] } = {},
-): UrlEntry {
-  return {
-    loc,
-    ...(options.lastmod ? { lastmod: options.lastmod } : {}),
-    ...(options.hrefLangs?.length ? { hrefLangs: options.hrefLangs } : {}),
-    ...(options.images?.length ? { images: options.images } : {}),
-  }
-}
-
 function renderHrefLangAlternates(links: HrefLangLink[]): string {
   return links
     .map(
