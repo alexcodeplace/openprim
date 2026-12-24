@@ -1,7 +1,8 @@
 import { and, getTableColumns, inArray, sql } from 'drizzle-orm'
 import type { Querier } from '@openprim/db'
-import { isD1Client } from '@openprim/db/locking'
-import { transactional } from '@openprim/db/one-write'
+import { ChangedWhileReadingError, readTogether } from '@openprim/db/one-write'
+import type { FieldsDb, FieldsDefinitionOptions } from '@openprim/fields'
+import { exportFields, type FieldsExportManifest } from '@openprim/fields/migrate'
 import { assertCan, can, type Actor } from '@openprim/util/actor'
 import { authorizeContentAction } from './authz.js'
 import type { ContentEntry, ContentEntryCompletion, TermRef } from './model.js'
@@ -26,6 +27,8 @@ export interface ContentArchive {
   /** What the entries were before each change, when it was asked for. */
   revisions?: readonly ContentSchemaValue[]
   settings?: Record<string, unknown>
+  /** The fields and blocks of the entries, when they were asked for. `startImport` brings them to another site. */
+  fields?: FieldsExportManifest
 }
 
 export type ContentMigrateErrorCode = 'invalid' | 'forbidden' | 'changed'
@@ -45,28 +48,40 @@ export interface ContentExportOptions {
   types?: readonly string[]
   /** Also what the entries were before each change. It needs the right to change them, as `listRevisions` does. */
   revisions?: boolean
+  /** Also the fields and blocks of the entries. With `revisions`, those of their versions, too. The options are the ones of `exportFields`. */
+  fields?: ExportFieldsOptions
 }
 
-const D1_ATTEMPTS = 5
+export interface ExportFieldsOptions extends FieldsDefinitionOptions {
+  /** The type of record that the fields of entries are saved under. `content` when you leave it out. */
+  recordType?: string
+}
 
 /**
  * One file with all entries, to back up or to move. It needs the right `content.export`, and `readProtected` of every type that has
  * entries with a password. Without it, nothing is exported, because putting such a file back would take their texts away. Passwords are
- * never in it, and autosaves neither. Fields and blocks are records of `@openprim/fields`: take them with its `exportFields`.
+ * never in it, and autosaves neither.
  */
-export async function exportContent(db: ContentDb, actor: Actor, { types, revisions = false }: ContentExportOptions = {}): Promise<ContentArchive> {
+export async function exportContent(db: ContentDb, actor: Actor, { types, revisions = false, fields }: ContentExportOptions = {}): Promise<ContentArchive> {
   assertCan(actor, 'content.export')
   if (types?.length === 0) throw new ContentMigrateError('types is empty. Leave it out to export every type')
-  const read = (reader: Querier<ContentSchema>) => readArchive(reader, actor, types, revisions)
-  if (!isD1Client(db)) return transactional(db as Querier<ContentSchema>).transaction((tx) => read(tx as unknown as Querier<ContentSchema>), { isolationLevel: 'repeatable read' })
-  // D1 has no transaction for reading. What two readings agree on was like that in between.
-  let before = ''
-  for (let attempt = 0; attempt < D1_ATTEMPTS; attempt++) {
-    const archive = await read(db as unknown as Querier<ContentSchema>), now = JSON.stringify({ ...archive, exportedAt: '' })
-    if (now === before) return archive
-    before = now
+  try {
+    const archive = await readTogether<ContentSchema, Omit<ContentArchive, 'exportedAt'>>(db, async (reader) => {
+      const content = await readArchive(reader as unknown as Querier<ContentSchema>, actor, types, revisions)
+      return fields ? { ...content, fields: await readFields(reader, actor, content, revisions, fields) } : content
+    })
+    return { ...archive, exportedAt: new Date().toISOString() }
+  } catch (error) {
+    if (!(error instanceof ChangedWhileReadingError)) throw error
+    throw new ContentMigrateError('the content changed all the time, so there is no file. Try again', 'changed')
   }
-  throw new ContentMigrateError('the content changed all the time, so there is no file. Try again', 'changed')
+}
+
+async function readFields(db: ContentDb, actor: Actor, { entries }: Pick<ContentArchive, 'entries'>, revisions: boolean, { recordType = 'content', ...options }: ExportFieldsOptions): Promise<FieldsExportManifest> {
+  // Both packages have their tables in the same database.
+  const file = await exportFields(db as unknown as FieldsDb, actor, { records: entries.map(({ id }) => ({ type: recordType, id })), revisions, blocks: true }, options)
+  if (file.omissions.some(({ reason }) => reason === 'unauthorized')) throw new ContentMigrateError('needs the right to read the fields of all these entries', 'forbidden')
+  return { ...file, entities: file.entities?.filter(({ values }) => Object.keys(values).length > 0) ?? [] }
 }
 
 export const TERM_COLS = {
@@ -88,7 +103,7 @@ export const isTrue = (value: unknown): boolean => value === true || value === 1
 
 type Row = typeof contentEntries.$inferSelect
 
-async function readArchive(db: Querier<ContentSchema>, actor: Actor, types: readonly string[] | undefined, withRevisions: boolean): Promise<ContentArchive> {
+async function readArchive(db: Querier<ContentSchema>, actor: Actor, types: readonly string[] | undefined, withRevisions: boolean): Promise<Omit<ContentArchive, 'exportedAt'>> {
   const rows = await db
     .select(readCols())
     .from(contentEntries)
@@ -125,7 +140,6 @@ async function readArchive(db: Querier<ContentSchema>, actor: Actor, types: read
   const statusKeys = new Set([...rows.map(({ status }) => status), ...kept.flatMap(({ snapshot }) => snapshot?.status ?? []), ...chosen.flatMap(({ definition, versions }) => [definition, ...versions.map((version) => version.definition)]).flatMap(({ statusKeys: keys }) => keys ?? [])])
   return {
     version: 1,
-    exportedAt: new Date().toISOString(),
     entries,
     terms: types ? terms.filter((term) => used.has(term.id)) : terms,
     types: chosen.map((type) => fileValue(type, 'types')),

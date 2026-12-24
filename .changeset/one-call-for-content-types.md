@@ -18,7 +18,7 @@ The calls that create and change content types and statuses work the same on Pos
 | `applyContentCodeReconciliation(tx, actor, input, authorization, effects, destructive, { reassignment })`, `prepareApplyContentCodeReconciliationD1` | `applyContentCodeReconciliation(db, actor, input, { authorization, onChange, destructive, reassignment })` |
 | `contentBackupDestinationHash(tx, payload)`, `preparePreviewContentBackupRestoreD1` | `previewContentBackupRestore(db, actor, manifest, { authorization, destructive })`, which gives `{ manifest, destinationCorpusHash }` |
 | `restoreContentBackup(tx, actor, input, authorization, effects, { backups })`, `prepareRestoreContentBackupD1` | `restoreContentBackup(db, actor, input, { authorization, onChange, destructive: { backups } })` |
-| `effects: { audit: { record(tx, event) }, outbox: { enqueue(tx, event) } }` | `onChange: (event) => [sql\`…\`]`, also as the argument of `publishContentImport`, `rollbackContentImport` and `reversePublishedContentImport` where `effects` was |
+| `effects: { audit: { record(tx, event) }, outbox: { enqueue(tx, event) } }` | `onChange: (event) => [sql\`…\`]` |
 | `authorize(db, actor, key)` for D1, which gives `{ policyVersion, items }` | `authorization.assert(db, actor, action, key)`, which gives `{ policyVersion }`. What it reads with this `db` is checked again by itself |
 | `prepareAudit(db, event)`, `prepareOutbox(db, event)` | `onChange` |
 | `event.principalId` of a change or an import | `event.userId` |

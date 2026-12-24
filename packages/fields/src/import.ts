@@ -21,7 +21,7 @@ import type { EntityRef } from './model.js'
 import type { EntityFieldValueMap, OptionsPageDefinition, FieldsReader } from './options.js'
 import { __optionsLifecycleInternals } from './options.js'
 import type { BlockDocument, BlockNode, FieldBlockDefinition, FieldBlockDefinitionVersion, ResolvedFieldBlockRegistry } from './blocks.js'
-import { DEFAULT_BLOCK_POLICY, __fieldBlockLifecycleInternals, createReusableBlockResolver, parseBlockDocument, resolveFieldBlocks, serializeBlockDocument, validateBlockDocument, withImportedVersions } from './blocks.js'
+import { STORED_BLOCK_POLICY, __fieldBlockLifecycleInternals, createReusableBlockResolver, parseBlockDocument, resolveFieldBlocks, serializeBlockDocument, validateBlockDocument, withImportedVersions } from './blocks.js'
 import { encodeFieldValueNodes, type MediaFieldRef, type TermFieldRef } from './values.js'
 import { authorizeImportedDefinitions, authorizeReversedDefinitions } from './import-rights.js'
 import { findUseOutside, type VersionName } from './import-undo.js'
@@ -182,7 +182,8 @@ function revisionSourceVersion(value: unknown, field: string): number | string {
 function bool(value:unknown,field:string):boolean{if(typeof value!=='boolean')fail('validation',`${field} must be boolean`);return value}
 function array(value:unknown,field:string,max:number):readonly unknown[]{if(!Array.isArray(value)||value.length>max)fail('validation',`${field} must be a bounded array`);return value}
 function jsonStorage(value:unknown,field='value',depth=0,budget={nodes:0,bytes:0}):FieldStorageValue{
-  if(depth>64||++budget.nodes>100000)fail('validation',`${field} exceeds structural bounds`)
+  // A policy can allow 128 blocks in each other, and each one takes two levels.
+  if(depth>300||++budget.nodes>2_000_000)fail('validation',`${field} exceeds structural bounds`)
   if(value===null||typeof value==='boolean')return value
   if(typeof value==='number'){if(!Number.isFinite(value))fail('validation',`${field} contains non-finite number`);budget.bytes+=8;return value}
   if(typeof value==='string'){budget.bytes+=new TextEncoder().encode(value).byteLength;if(budget.bytes>16*1024*1024)fail('validation',`${field} exceeds byte bounds`);return value}
@@ -255,10 +256,11 @@ function entityValues(value:unknown,field:string,groups:ReadonlyMap<string,Field
   }
   return Object.freeze(out)
 }
-function countBlockNodes(document:BlockDocument):number{let count=0;const walk=(nodes:BlockDocument['roots'],depth=0)=>{if(depth>64)fail('validation','block document exceeds parser depth');for(const node of nodes){count++;if(node.kind==='inline'&&node.children)walk(node.children,depth+1)}};walk(document.roots);return count}
-function blockDocument(value:unknown,limits:FieldsImportLimits,field:string):BlockDocument{
-  const serialized=JSON.stringify(jsonStorage(value,field));const document=parseBlockDocument(serialized,{...DEFAULT_BLOCK_POLICY,maxBytes:Math.min(DEFAULT_BLOCK_POLICY.maxBytes,limits.maxBytes),maxNodes:limits.maxBlockNodes,maxDepth:Math.min(DEFAULT_BLOCK_POLICY.maxDepth,limits.maxDepth)})
-  if(countBlockNodes(document)>limits.maxBlockNodes)fail('validation',`${field} exceeds block node limit`)
+function countBlockNodes(document:BlockDocument):number{let count=0;const walk=(nodes:BlockDocument['roots'])=>{for(const node of nodes){count++;if(node.kind==='inline'&&node.children)walk(node.children)}};walk(document.roots);return count}
+/** The app checked the document with its own policy when it was saved, so this takes all that a policy can allow. */
+function blockDocument(value:unknown,field:string,maxNodes=STORED_BLOCK_POLICY.maxNodes):BlockDocument{
+  const document=parseBlockDocument(JSON.stringify(jsonStorage(value,field)),STORED_BLOCK_POLICY)
+  if(countBlockNodes(document)>maxNodes)fail('validation',`${field} exceeds block node limit`)
   return document
 }
 function sourceKey(refValue:EntityRef):string{return `${refValue.entityType}:${refValue.entityId}`}
@@ -324,7 +326,7 @@ export async function parseFieldsImport(input:Uint8Array,limitsInput:FieldsImpor
     const row=plain(item,`revisions.${index}`),sourceRevisionKey=boundedString(row.sourceRevisionKey,`revisions.${index}.sourceRevisionKey`,512),sourceRef=ref(row.sourceRef,`revisions.${index}.sourceRef`),definitionVersions=revisionsMap(row.definitionVersions,`revisions.${index}.definitionVersions`),pinned=new Map<string,FieldGroup>()
     if(revisionKeys.has(sourceRevisionKey))fail('validation',`duplicate revision ${sourceRevisionKey}`);revisionKeys.add(sourceRevisionKey)
     for(const [groupKey,revision] of Object.entries(definitionVersions)){const version=versions.find((candidate)=>candidate.groupKey===groupKey&&candidate.revision===revision);if(!version)fail('validation',`revision references missing definition ${groupKey}@${revision}`);pinned.set(groupKey,projectClones(version.definition))}
-    const block= row.blockDocument===undefined?undefined:blockDocument(row.blockDocument,limits,`revisions.${index}.blockDocument`)
+    const block= row.blockDocument===undefined?undefined:blockDocument(row.blockDocument,`revisions.${index}.blockDocument`,limits.maxBlockNodes)
     revisions.push(Object.freeze({sourceRevisionKey,sourceRef,parentRevisionKey:boundedString(row.parentRevisionKey,`revisions.${index}.parentRevisionKey`,512),definitionVersions,values:entityValues(row.values,`revisions.${index}.values`,pinned),...(block?{blockDocument:block}:{}),createdAt:dateString(row.createdAt,`revisions.${index}.createdAt`),createdBySourceId:boundedString(row.createdBySourceId,`revisions.${index}.createdBySourceId`,512),sourceVersion:revisionSourceVersion(row.sourceVersion,`revisions.${index}.sourceVersion`)}))
   }
 
@@ -338,7 +340,7 @@ export async function parseFieldsImport(input:Uint8Array,limitsInput:FieldsImpor
 
   const blockDocumentRows=array(root.blockDocuments??[],'manifest.blockDocuments',limits.maxEntities),blockDocuments:NonNullable<FieldsExportManifest['blockDocuments']>[number][]=[],blockDocumentKeys=new Set<string>(),blockBudget={nodes:0}
   for(const [index,item] of blockDocumentRows.entries()){
-    const row=plain(item,`blockDocuments.${index}`),sourceRef=ref(row.sourceRef,`blockDocuments.${index}.sourceRef`),document=blockDocument(row.document,limits,`blockDocuments.${index}.document`),definitionVersions=revisionsMap(row.definitionVersions,`blockDocuments.${index}.definitionVersions`),key=sourceKey(sourceRef)
+    const row=plain(item,`blockDocuments.${index}`),sourceRef=ref(row.sourceRef,`blockDocuments.${index}.sourceRef`),document=blockDocument(row.document,`blockDocuments.${index}.document`,limits.maxBlockNodes),definitionVersions=revisionsMap(row.definitionVersions,`blockDocuments.${index}.definitionVersions`),key=sourceKey(sourceRef)
     if(blockDocumentKeys.has(key))fail('validation',`duplicate block document ${key}`);blockDocumentKeys.add(key);blockBudget.nodes+=countBlockNodes(document);if(blockBudget.nodes>limits.maxBlockNodes)fail('validation','manifest exceeds total block node limit')
     blockDocuments.push(Object.freeze({sourceRef,document,version:boundedString(row.version,`blockDocuments.${index}.version`,128),definitionVersions}))
   }
@@ -419,6 +421,7 @@ async function remapEntityValues(values:EntityFieldValueMap,versions:Readonly<Re
   for(const [groupKey,map] of Object.entries(values)){const revision=versions[groupKey];if(!revision)fail('validation',`missing pinned version for ${groupKey}`);const definition=manifest.definitions.versions.find((item)=>item.groupKey===groupKey&&item.revision===revision)?.definition;if(!definition)fail('integrity',`missing manifest definition ${groupKey}@${revision}`);out[groupKey]=await remapFieldMap(projectClones(definition),map,remappers,mappings,conflicts,sourceKeyValue,preserveEmptyLeaves)}
   return Object.freeze(out)
 }
+export const describeConflicts = (conflicts: readonly FieldsImportConflict[]) => conflicts.slice(0, 5).map(({ sourceKey, kind }) => `${sourceKey} (${kind})`).join(', ') + (conflicts.length > 5 ? ` and ${conflicts.length - 5} more` : '')
 type VersionInUse = { readonly key: string; readonly revision: number }
 /** The versions of blocks and groups that these blocks name. */
 function versionsInUse(roots: readonly BlockNode[]) {
@@ -687,7 +690,7 @@ export async function planFieldsImport(db:FieldsReader,scopeInput:FieldsImportSc
   for(const block of parsed.manifest.definitions.blocks)if(destBlocks.has(block.key)||codeBlockKeys.has(block.key))conflicts.push(Object.freeze({section:'definitions',sourceKey:`block:${block.key}`,kind:'exists'}))
   for(const item of entityOut){const found=await execRows<Record<string,unknown>>(db,sql`SELECT 1 AS present FROM field_value_nodes WHERE entity_type=${item.sourceRef.entityType} AND entity_id=${item.sourceRef.entityId} LIMIT 1`);if(found.length)conflicts.push(Object.freeze({section:'entities',sourceKey:sourceKey(item.sourceRef),kind:'exists'}))}
   for(const item of blockOut){const found=await execRows<Record<string,unknown>>(db,sql`SELECT 1 AS present FROM field_block_documents WHERE entity_type=${item.sourceRef.entityType} AND entity_id=${item.sourceRef.entityId} LIMIT 1`);if(found.length)conflicts.push(Object.freeze({section:'blockDocuments',sourceKey:sourceKey(item.sourceRef),kind:'exists'}))}
-  if(policy==='reject'&&conflicts.length)fail('validation','import conflicts require an explicit non-reject policy')
+  if(policy==='reject'&&conflicts.length)fail('validation',`something of the file is here already, or needs something that is not here: ${describeConflicts(conflicts)}`,'file')
   const transformed:FieldsExportManifest=Object.freeze({...parsed.manifest,definitions:Object.freeze({...parsed.manifest.definitions,blockVersions:Object.freeze(blockVersions)}),...(entityOut.length?{entities:Object.freeze(entityOut)}:{entities:undefined}),...(revisionOut.length?{revisions:Object.freeze(revisionOut)}:{revisions:undefined}),...(optionOut.length?{options:Object.freeze(optionOut)}:{options:undefined}),...(blockOut.length?{blockDocuments:Object.freeze(blockOut)}:{blockDocuments:undefined})})
   const valueCorpus=await valueCorpusVersion(db,scope)
   for(const item of revisionOut)mappings[mappingKey('revision',item.sourceRevisionKey)]=await deterministicRevisionId(await fieldsRequestHash({manifestHash:parsed.manifestHash,valueCorpus,scope}),item.sourceRevisionKey)
@@ -1272,7 +1275,7 @@ function blocksOfImport(tx: FieldsReader, plan: FieldsImportPlan, codeRegistry: 
 }
 /** A document can have a block that is switched off by now. It stays as it is. */
 async function validateImportedBlockDocument(tx:FieldsReader,document:BlockDocument,registry:FieldTypeRegistry,blocks:BlocksOfImport,context:FieldsContext):Promise<string>{
-  const runtimeContext=Object.freeze({...context,fieldTypeRegistry:registry}),validated=await validateBlockDocument(document,await blocks(),createReusableBlockResolver(tx),runtimeContext,{...DEFAULT_BLOCK_POLICY,allowUnknownPreserved:true})
+  const runtimeContext=Object.freeze({...context,fieldTypeRegistry:registry}),validated=await validateBlockDocument(document,await blocks(),createReusableBlockResolver(tx),runtimeContext,{...STORED_BLOCK_POLICY,allowUnknownPreserved:true})
   return serializeBlockDocument(validated)
 }
 async function normalizeStagedForPublish(tx:FieldsReader,plan:FieldsImportPlan,item:StagedItem,registry:FieldTypeRegistry,blocks:BlocksOfImport,context:FieldsContext,pinsMapped=false):Promise<StagedItem>{
@@ -1288,9 +1291,9 @@ async function normalizeStagedForPublish(tx:FieldsReader,plan:FieldsImportPlan,i
     const projectClones=createPortableCloneProjector(plan.manifest.definitions.versions),versions=revisionsMap(after.definitionVersions,'staged.revision.definitionVersions'),values:Record<string,unknown>={...plain(after.values,'staged.revision.values')}
     for(const [groupKey,value] of Object.entries(values)){const source=plan.manifest.definitions.versions.find((entry)=>entry.groupKey===groupKey&&entry.revision===versions[groupKey]);if(!source)fail('integrity',`missing source group definition ${groupKey}`);values[groupKey]=await cleanRichText(projectClones(source.definition).fields,plain(value,`staged.revision.values.${groupKey}`),context.sanitizer)}
     if(after.blockDocument===undefined)return Object.freeze({...item,after:snapshotStorage({...after,values},'staged.normalized')})
-    const parsed=blockDocument(after.blockDocument,DEFAULT_IMPORT_LIMITS,'staged.revision.blockDocument'),document=pinsMapped?parsed:remapBlockPins(plan,parsed),serialized=await validateImportedBlockDocument(tx,document,registry,blocks,context);return Object.freeze({...item,after:snapshotStorage({...after,values,blockDocument:JSON.parse(serialized)},'staged.normalized')})
+    const parsed=blockDocument(after.blockDocument,'staged.revision.blockDocument'),document=pinsMapped?parsed:remapBlockPins(plan,parsed),serialized=await validateImportedBlockDocument(tx,document,registry,blocks,context);return Object.freeze({...item,after:snapshotStorage({...after,values,blockDocument:JSON.parse(serialized)},'staged.normalized')})
   }
-  if(item.kind==='blockDocument'){const parsed=blockDocument(after.document,DEFAULT_IMPORT_LIMITS,'staged.blockDocument.document'),document=pinsMapped?parsed:remapBlockPins(plan,parsed),serialized=await validateImportedBlockDocument(tx,document,registry,blocks,context);return Object.freeze({...item,after:snapshotStorage({...after,document:JSON.parse(serialized)},'staged.normalized')})}
+  if(item.kind==='blockDocument'){const parsed=blockDocument(after.document,'staged.blockDocument.document'),document=pinsMapped?parsed:remapBlockPins(plan,parsed),serialized=await validateImportedBlockDocument(tx,document,registry,blocks,context);return Object.freeze({...item,after:snapshotStorage({...after,document:JSON.parse(serialized)},'staged.normalized')})}
   return item
 }
 async function applyValueStagedItem(tx:FieldsTransaction,plan:FieldsImportPlan,sessionId:string,staged:StagedItem,registry:FieldTypeRegistry,context:FieldsContext):Promise<boolean>{
@@ -1316,12 +1319,12 @@ async function applySnapshotStagedItem(tx:FieldsTransaction,plan:FieldsImportPla
     const destinationRevisionId=boundedString(after.destinationRevisionId,'staged.revision.destinationRevisionId',128),sourceRef=ref(after.sourceRef,'staged.revision.sourceRef'),sourceRevisionKey=boundedString(after.sourceRevisionKey,'staged.revision.sourceRevisionKey',512),definitionVersions=destinationDefinitionVersions(plan,revisionsMap(after.definitionVersions,'staged.revision.definitionVersions')),values=jsonStorage(after.values,'staged.revision.values')
     if(mappedRevisionId(plan,sourceRevisionKey)!==destinationRevisionId)fail('integrity','revision destination identity differs from plan')
     let serializedBlock:string|null=null
-    if(after.blockDocument!==undefined){const document=blockDocument(after.blockDocument,DEFAULT_IMPORT_LIMITS,'staged.revision.blockDocument');serializedBlock=await validateImportedBlockDocument(tx,document,registry,blocks,context)}
+    if(after.blockDocument!==undefined){const document=blockDocument(after.blockDocument,'staged.revision.blockDocument');serializedBlock=await validateImportedBlockDocument(tx,document,registry,blocks,context)}
     await tx.execute(sql`INSERT INTO field_revisions (id,entity_type,entity_id,parent_revision_id,parent_autosave_id,kind,retention_class,definition_versions,"values",block_document,created_at,created_by,source_version,host_session_id) VALUES (${destinationRevisionId},${sourceRef.entityType},${sourceRef.entityId},${boundedString(after.parentRevisionKey,'staged.revision.parentRevisionKey',512)},NULL,'revision',NULL,${JSON.stringify(definitionVersions)},${JSON.stringify(values)},${serializedBlock},${dateString(after.createdAt,'staged.revision.createdAt')},${boundedString(after.createdBySourceId,'staged.revision.createdBySourceId',512)},${String(revisionSourceVersion(after.sourceVersion,'staged.revision.sourceVersion'))},${sessionId})`)
     return true
   }
   if(staged.kind==='blockDocument'){
-    const sourceRef=ref(after.sourceRef,'staged.blockDocument.sourceRef'),document=blockDocument(after.document,DEFAULT_IMPORT_LIMITS,'staged.blockDocument.document'),serialized=await validateImportedBlockDocument(tx,document,registry,blocks,context),definitionVersions=destinationDefinitionVersions(plan,revisionsMap(after.definitionVersions,'staged.blockDocument.definitionVersions')),before=staged.before===null?null:plain(staged.before,'staged.blockDocument.before'),numericVersion=Number(before?.version??0)+1,parentRevisionId=`fields-import:${plan.manifestHash.slice(0,32)}:${(await fieldsRequestHash(sourceRef)).slice(0,24)}`,now=new Date().toISOString()
+    const sourceRef=ref(after.sourceRef,'staged.blockDocument.sourceRef'),document=blockDocument(after.document,'staged.blockDocument.document'),serialized=await validateImportedBlockDocument(tx,document,registry,blocks,context),definitionVersions=destinationDefinitionVersions(plan,revisionsMap(after.definitionVersions,'staged.blockDocument.definitionVersions')),before=staged.before===null?null:plain(staged.before,'staged.blockDocument.before'),numericVersion=Number(before?.version??0)+1,parentRevisionId=`fields-import:${plan.manifestHash.slice(0,32)}:${(await fieldsRequestHash(sourceRef)).slice(0,24)}`,now=new Date().toISOString()
     if(!Number.isSafeInteger(numericVersion)||numericVersion<1)fail('integrity','block document before-image version is invalid')
     await tx.execute(sql`INSERT INTO field_block_documents (entity_type,entity_id,version,document,definition_versions,parent_revision_id,host_session_id,updated_by,updated_at) VALUES (${sourceRef.entityType},${sourceRef.entityId},${numericVersion},${serialized},${JSON.stringify(definitionVersions)},${parentRevisionId},${sessionId},${principalId},${now}) ON CONFLICT (entity_type,entity_id) DO UPDATE SET version=EXCLUDED.version,document=EXCLUDED.document,definition_versions=EXCLUDED.definition_versions,parent_revision_id=EXCLUDED.parent_revision_id,host_session_id=EXCLUDED.host_session_id,updated_by=EXCLUDED.updated_by,updated_at=EXCLUDED.updated_at`)
     return true
@@ -1372,8 +1375,8 @@ async function publishedFieldsCorpus(initial:FieldsValueCorpusSnapshot,journal:P
       }
       continue
     }
-    if(item.kind==='revision'){const sourceRef=ref(after.sourceRef,'staged.revision.sourceRef'),sourceRevisionKey=boundedString(after.sourceRevisionKey,'staged.revision.sourceRevisionKey',512),row=canonicalRevisionRow({id:boundedString(after.destinationRevisionId,'staged.revision.destinationRevisionId',128),entityType:sourceRef.entityType,entityId:sourceRef.entityId,parentRevisionId:boundedString(after.parentRevisionKey,'staged.revision.parentRevisionKey',512),parentAutosaveId:null,kind:'revision',retentionClass:null,definitionVersions:destinationDefinitionVersions(plan,revisionsMap(after.definitionVersions,'staged.revision.definitionVersions')),values:after.values,blockDocument:after.blockDocument===undefined?null:blockDocument(after.blockDocument,DEFAULT_IMPORT_LIMITS,'staged.revision.blockDocument'),createdAt:dateString(after.createdAt,'staged.revision.createdAt'),createdBy:boundedString(after.createdBySourceId,'staged.revision.createdBySourceId',512),sourceVersion:String(revisionSourceVersion(after.sourceVersion,'staged.revision.sourceVersion')),hostSessionId:sessionId});snapshot={...snapshot,revisions:replaceCorpusRow(snapshot.revisions,(r)=>String(r.id),row)};continue}
-    if(item.kind==='blockDocument'){const sourceRef=ref(after.sourceRef,'staged.blockDocument.sourceRef'),before=item.before===null?null:plain(item.before,'staged.blockDocument.before'),row=canonicalDocumentRow({entityType:sourceRef.entityType,entityId:sourceRef.entityId,version:Number(before?.version??0)+1,document:blockDocument(after.document,DEFAULT_IMPORT_LIMITS,'staged.blockDocument.document'),definitionVersions:destinationDefinitionVersions(plan,revisionsMap(after.definitionVersions,'staged.blockDocument.definitionVersions')),hostSessionId:sessionId});snapshot={...snapshot,documents:replaceCorpusRow(snapshot.documents,(r)=>`${r.entityType}\0${r.entityId}`,row)};continue}
+    if(item.kind==='revision'){const sourceRef=ref(after.sourceRef,'staged.revision.sourceRef'),sourceRevisionKey=boundedString(after.sourceRevisionKey,'staged.revision.sourceRevisionKey',512),row=canonicalRevisionRow({id:boundedString(after.destinationRevisionId,'staged.revision.destinationRevisionId',128),entityType:sourceRef.entityType,entityId:sourceRef.entityId,parentRevisionId:boundedString(after.parentRevisionKey,'staged.revision.parentRevisionKey',512),parentAutosaveId:null,kind:'revision',retentionClass:null,definitionVersions:destinationDefinitionVersions(plan,revisionsMap(after.definitionVersions,'staged.revision.definitionVersions')),values:after.values,blockDocument:after.blockDocument===undefined?null:blockDocument(after.blockDocument,'staged.revision.blockDocument'),createdAt:dateString(after.createdAt,'staged.revision.createdAt'),createdBy:boundedString(after.createdBySourceId,'staged.revision.createdBySourceId',512),sourceVersion:String(revisionSourceVersion(after.sourceVersion,'staged.revision.sourceVersion')),hostSessionId:sessionId});snapshot={...snapshot,revisions:replaceCorpusRow(snapshot.revisions,(r)=>String(r.id),row)};continue}
+    if(item.kind==='blockDocument'){const sourceRef=ref(after.sourceRef,'staged.blockDocument.sourceRef'),before=item.before===null?null:plain(item.before,'staged.blockDocument.before'),row=canonicalDocumentRow({entityType:sourceRef.entityType,entityId:sourceRef.entityId,version:Number(before?.version??0)+1,document:blockDocument(after.document,'staged.blockDocument.document'),definitionVersions:destinationDefinitionVersions(plan,revisionsMap(after.definitionVersions,'staged.blockDocument.definitionVersions')),hostSessionId:sessionId});snapshot={...snapshot,documents:replaceCorpusRow(snapshot.documents,(r)=>`${r.entityType}\0${r.entityId}`,row)};continue}
     fail('integrity',`unknown staged item kind ${item.kind}`)
   }
   return sortedCorpus(snapshot)
@@ -1574,7 +1577,7 @@ async function preparePublishedStagedItems(
       const target = ref(after.sourceRef, 'staged.revision.sourceRef')
       const versions = destinationDefinitionVersions(plan, revisionsMap(after.definitionVersions, 'staged.revision.definitionVersions'))
       const document = after.blockDocument === undefined ? null
-        : JSON.stringify(blockDocument(after.blockDocument, DEFAULT_IMPORT_LIMITS, 'staged.revision.blockDocument'))
+        : JSON.stringify(blockDocument(after.blockDocument,'staged.revision.blockDocument'))
       queue('field_revisions', [boundedString(after.destinationRevisionId,'staged.revision.destinationRevisionId',128), target.entityType,
         target.entityId,boundedString(after.parentRevisionKey,'staged.revision.parentRevisionKey',512),null,'revision',null,JSON.stringify(versions),
         JSON.stringify(after.values),document,dateString(after.createdAt,'staged.revision.createdAt'),
@@ -1586,7 +1589,7 @@ async function preparePublishedStagedItems(
       const target = ref(after.sourceRef, 'staged.blockDocument.sourceRef')
       const before = item.before === null ? null : plain(item.before, 'staged.before')
       const version = Number(before?.version ?? 0) + 1
-      const document = blockDocument(after.document, DEFAULT_IMPORT_LIMITS, 'staged.blockDocument.document')
+      const document = blockDocument(after.document,'staged.blockDocument.document')
       const versions = destinationDefinitionVersions(plan, revisionsMap(after.definitionVersions, 'staged.blockDocument.definitionVersions'))
       const parent = `fields-import:${plan.manifestHash.slice(0,32)}:${(await fieldsRequestHash(target)).slice(0,24)}`
       queue('field_block_documents', [target.entityType,target.entityId,version,JSON.stringify(document),JSON.stringify(versions),

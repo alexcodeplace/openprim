@@ -111,11 +111,11 @@ await applyContentTypeChange(db, actor, { impactToken: impact.token, operationId
 
 | Import | What it has |
 | --- | --- |
-| `@openprim/content` | Everything above, routes, and an import that stays hidden until you publish it |
+| `@openprim/content` | Everything above, and routes |
 | `@openprim/content/feed` | RSS and JSON feeds: `feedFrom(db, { types: ['post'] }, 'rss', meta)` |
 | `@openprim/content/taxonomy` | Categories and tags. An entry gets them with `termIds` |
 | `@openprim/content/fields` | An entry with its fields and blocks |
-| `@openprim/content/migrate` | One file with all entries, to back up or to move |
+| `@openprim/content/migrate` | One file with all entries, to back up or to move, also with their fields |
 | `@openprim/content/settings` | A key-value store for site settings |
 | `@openprim/content/privacy` | Cookie consent state and a draft privacy policy |
 
@@ -126,13 +126,40 @@ const file = await exportContent(db, actor, { types: ['post'], revisions: true }
 await importContent(otherDb, actor, JSON.parse(JSON.stringify(file)), { mode: 'merge', sanitize })
 ```
 
-The file has the entries, their categories and tags, and the types and statuses that they use. `revisions` adds their versions. `importContent` takes the entries with their categories and tags. Autosaves are not in the file, and neither are fields and blocks: take those with `exportFields` of `@openprim/fields`, or `exportFieldsD1` on D1. A type that does not exist is an error. `exportContent` needs these rights, and names the types when one is missing:
+The file has the entries, their categories and tags, and the types and statuses that they use. `revisions` adds their versions. `importContent` takes the entries with their categories and tags. Autosaves are not in the file. A type that does not exist is an error. `exportContent` needs these rights, and names the types when one is missing:
 
 - `content.export`, always
 - `readProtected` of each type that has entries with a password. The file has their texts, and never a password
 - `manageType` of each type with `canExport: false`
 - the right to change the entries, when you ask for `revisions`
 
-When something is refused, the `publicError` of the error says what to answer, with a `code` and a `status` such as 404, 409 or 422. Most are a `ContentLifecycleError`. These two calls throw a `ContentMigrateError`, a missing right such as `content.export` or `fields.edit` is a `PermissionDeniedError`, and what is wrong with fields or blocks comes from `@openprim/fields`.
+### Move a site with its fields
+
+With `fields`, the file also has the fields and blocks of the entries. `startImport` brings all of it to another site, where nobody sees it until you publish it:
+
+```ts
+import { continueImport, exportContent, previewImport, publishImport, startImport, undoImport } from '@openprim/content/migrate'
+
+const file = await exportContent(db, actor, { types: ['post'], revisions: true, fields: { authorization, codeBlocks } })
+
+const options = { sanitize, fields: { authorization, codeBlocks } } // the same for every step
+const { conflicts, tooBig } = await previewImport(otherDb, actor, file, { ...options, onConflict: 'keep' }) // writes nothing
+let job = await startImport(otherDb, actor, file, { ...options, onConflict: 'keep' })
+while (job.state === 'applying') job = await continueImport(otherDb, actor, job.id, file, options)
+
+do job = await publishImport(otherDb, actor, job.id, options)
+while (job.state === 'publishing')
+```
+
+- `onConflict` says what happens to a type, status, field group, term or entry that is here already: `refuse` stops the import, also when it is the same, `keep` leaves it as it is, and `replace` takes what the file has. For a site with the same types, use `keep` or `replace`.
+- `undoImport` takes everything back, before or after you published it. Call it until the state is `undone`. It refuses when somebody changed something of it since.
+- The person needs `content.import` and the rights of the types for what the file does, such as creating and publishing entries. `authorization` is the one that changes of field definitions ask, too. See `@openprim/fields`.
+- Give `startImport` an `id` of yours, a UUID, and the same call gives the import that exists. `getImport` tells where it is.
+- An entry with a picture needs `mayUseMedia`, which says whether it may be used here. Pictures themselves, shared blocks and people are not in the file. `fields.remap` finds them when they have other ids here.
+- `onChange` returns queries of yours that are saved together with publishing or undoing, for example for an audit log.
+
+On D1, an import can have up to 1.95 MB and 900 statements, which is about 200 short entries, and all field values of the site together up to 1 MB. `previewImport` and `startImport` say at once when it is more. Postgres has no such limit.
+
+When something is refused, the `publicError` of the error says what to answer, with a `code` and a `status` such as 404, 409 or 422. Most are a `ContentLifecycleError`. `exportContent` and `importContent` throw a `ContentMigrateError`, the calls for an import a `ContentImportError`, a missing right such as `content.export` or `fields.edit` is a `PermissionDeniedError`, and what is wrong with fields or blocks comes from `@openprim/fields`.
 
 Entries from a version before content types were registered show up again after `await moveOldContent(db, { types })`. Run it once, after `pushSchema`, with all types of your code. When older entries have a type that is not among them, it changes nothing and names the type in an error. Add it, and say whether it is `public`.

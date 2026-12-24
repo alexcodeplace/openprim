@@ -59,11 +59,11 @@ export interface FieldsImportJob {
 }
 
 export interface FieldsImportPreview extends Pick<FieldsImportPlan, 'counts' | 'conflicts'> {
-  /** Why D1 cannot take the file, with the size and the number of statements. */
+  /** Why D1 cannot take the file, with the size or the number of statements. It is there when nothing else stops the import. */
   tooBig?: string
 }
 
-const LIMITS = { maxBytes: 100_000_000, maxDefinitions: 1_000, maxEntities: 10_000, maxRevisions: 100_000, maxBlockNodes: 100_000, maxDepth: 24 }
+const LIMITS = { maxBytes: 100_000_000, maxDefinitions: 1_000, maxEntities: 10_000, maxRevisions: 100_000, maxBlockNodes: 100_000, maxDepth: 300 }
 const POLICIES = { refuse: 'reject', keep: 'preserveDestination', replace: 'replaceMapped' } as const
 const PER_STEP = 100
 const JOB_STATES: Record<FieldsImportJournal['state'], FieldsImportJob['state']> = {
@@ -85,7 +85,7 @@ export async function previewFieldsImport(db: FieldsDb, actor: Actor, input: Fie
     const { counts, conflicts } = await inTransaction(db, (tx) => file.plan(tx))
     return { counts, conflicts }
   }
-  const plan = await file.plan(db), tooBig = await file.tooBig(db, plan)
+  const plan = await file.plan(db), tooBig = blocking(plan).length ? undefined : await file.tooBig(db, plan)
   return { counts: plan.counts, conflicts: plan.conflicts, ...(tooBig ? { tooBig } : {}) }
 }
 
@@ -98,8 +98,8 @@ export async function startFieldsImport(db: FieldsDb, actor: Actor, { id = crypt
   return step(db, actor, options, operationId, async (reader) => {
     const known = await journalOf(reader, actor, id, options)
     if (known) return known.journal.manifestHash === file.manifestHash ? known.journal : refuse('operation-conflict', 'this id belongs to the import of another file', 'id')
-    const plan = await file.plan(reader, POLICIES[onConflict]), missing = plan.conflicts.filter(({ kind }) => kind !== 'exists')
-    if (missing.length > 0) refuse('validation', `the import would leave something out: ${describe(missing)}`, 'file')
+    const plan = await file.plan(reader, POLICIES[onConflict]), missing = blocking(plan)
+    if (missing.length > 0) refuse('validation', `the import would leave something out: ${engine.describeConflicts(missing)}`, 'file')
     const tooBig = isD1Client(db) ? await file.tooBig(db, plan) : undefined
     if (tooBig) refuse('limit', tooBig, 'file')
     const staging = { hostSessionId: id, visibility: 'hiddenUntilPublish' } as const, command = commandFor(plan, null, operationId)
@@ -244,4 +244,4 @@ async function open(actor: Actor, { file, types, remap }: FieldsImportInput, opt
   return { registry, code, context, manifestHash: parsed.manifestHash, plan, tooBig }
 }
 
-const describe = (conflicts: readonly FieldsImportConflict[]) => conflicts.slice(0, 5).map(({ sourceKey, kind }) => `${sourceKey} (${kind})`).join(', ') + (conflicts.length > 5 ? ` and ${conflicts.length - 5} more` : '')
+const blocking = ({ conflicts }: FieldsImportPlan) => conflicts.filter(({ kind }) => kind !== 'exists')

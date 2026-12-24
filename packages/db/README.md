@@ -183,6 +183,19 @@ await together(db, async (db) => {
   together there. Then nothing is saved, and the error says which write it was, such as `write 2 of 3 in together`.
 - Only what goes through `writeOnce` waits for the batch. A query that you run yourself on D1 runs at once.
 
+## Several readings as one
+
+`readTogether` reads several things as they were at one moment, for example for a file with everything:
+
+```ts
+import { readTogether } from '@openprim/db/one-write'
+
+const file = await readTogether(db, async (db) => ({ orders: await listOrders(db), customers: await listCustomers(db) }))
+```
+
+On Postgres it is a transaction. D1 has none for reading, so there it reads until two readings are the same. When others change something every
+time, it gives up after six with a `ChangedWhileReadingError` (`CHANGED_MEANWHILE`, 409).
+
 ## A health page
 
 `dbHealth(db)` from `@openprim/db/health` asks your Postgres or D1 for `SELECT 1`. Give it to `handleHealth`:

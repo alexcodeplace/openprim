@@ -9,6 +9,5 @@ it('has what the README and the guides use', () => {
     'createContentSearchProvider', 'contentSearchSql', 'pushSearch', 'slugFrom', 'ContentLifecycleError', 'ContentQueryError', 'ContentAuthorizationError',
     'defineContentType', 'defineContentStatus', 'defaultContentStatuses', 'resolveContentTypes', 'resolveContentStatuses', 'createContentType', 'createContentStatus',
     'compileContentRoutes', 'resolveContentRoute', 'resolveContentTemplate', 'generateContentSchema',
-    'parseContentImport', 'planContentImport', 'startContentImport', 'resumeContentImport', 'publishContentImport', 'rollbackContentImport',
   ]) expect(content, name).toHaveProperty(name)
 })

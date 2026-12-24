@@ -19,7 +19,6 @@ describe('public surface', () => {
       'defineOptionsPage', 'createOptionsPage', 'getOptionsValues', 'setOptionsValues',
       'defineFieldBlock', 'createFieldBlock', 'validateBlockDocument', 'renderBlockDocument', 'getBlockDocument', 'setBlockDocument', 'deleteBlockDocument',
       'captureFieldsRevision', 'listFieldsRevisions', 'diffFieldsRevisions', 'restoreFieldsRevision',
-      'exportFields', 'parseFieldsImport', 'planFieldsImport', 'startFieldsImport', 'resumeFieldsImport', 'publishFieldsImport', 'rollbackFieldsImport',
     ]) expect(api).toHaveProperty(name)
   })
 

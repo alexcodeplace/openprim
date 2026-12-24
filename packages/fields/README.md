@@ -115,6 +115,24 @@ await applyFieldGroupChange(db, actor, { key: 'specs', impactToken: token, strat
 
 To delete the values as well, make a backup with `exportFieldsBackup` and pass `backups`, which says where it is. `restoreFieldsBackup` brings them back. On D1, the backup has to be in a table, and `backups.verify` and `backups.read` have to read it with the `db` they get.
 
+## Move values to another site
+
+For the fields of content, use `exportContent` and `startImport` of `@openprim/content/migrate`, which bring the entries, too. For other records there are the same steps here:
+
+```ts
+import { continueFieldsImport, exportFields, publishFieldsImport, startFieldsImport } from '@openprim/fields/migrate'
+
+const file = await exportFields(db, actor, { records: [{ type: 'product', id: 'p1' }], blocks: true }, options)
+let job = await startFieldsImport(otherDb, actor, { file, onConflict: 'keep' }, options)
+while (job.state === 'applying') job = await continueFieldsImport(otherDb, actor, { id: job.id }, options)
+do job = await publishFieldsImport(otherDb, actor, { id: job.id }, options)
+while (job.state === 'publishing')
+```
+
+`options` are the ones of the part above. The file has the groups with all their versions, and on request `revisions`, `blocks` and `optionsPages`. Passwords are never in it. Blocks in your code are not in it either, so give `codeBlocks`. `remap` finds records, people, files, terms and shared blocks that have another id here. `previewFieldsImport` says what is here already and what is missing, and `undoFieldsImport` takes everything back: call it until the state is `undone`.
+
+On D1, all values of these types of records together can have up to 1 MB, with the ones that are there already. `previewFieldsImport` and `startFieldsImport` say at once when it is more. Postgres has no such limit.
+
 ## From an older version
 
 Stop the older version of your app. Then run `moveOldFields(db, { groups })` after `pushSchema`, with the groups from your code. It copies what is in `field_values` and `field_groups`, and leaves those tables as they are. On D1, call it again until `done` is true. Until then, reading and saving values throws.

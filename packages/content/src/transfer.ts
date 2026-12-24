@@ -4,7 +4,7 @@ import type { D1Client, D1PreparedContribution } from '@openprim/db/sqlite/d1'
 import type { FieldsDb } from '@openprim/fields'
 import {
   continueFieldsImport, getFieldsImport, previewFieldsImport, publishFieldsImport, startFieldsImport, undoFieldsImport,
-  type FieldsImportConflict, type FieldsImportOptions, type FieldsImportRemappers,
+  type FieldsImportOptions, type FieldsImportPreview, type FieldsImportRemappers,
 } from '@openprim/fields/migrate'
 import { assertCan, can, type Actor } from '@openprim/util/actor'
 import { sql } from 'drizzle-orm'
@@ -54,22 +54,27 @@ export interface StartImportOptions extends ImportOptions {
 
 export interface ImportJob {
   id: string
-  /** `applying`: continue it. `staged`: everything is here, and nobody sees it until it is published. */
-  state: 'applying' | 'staged' | 'published' | 'undone'
+  /**
+   * `applying`: continue it. `staged`: everything is here, and nobody sees it until it is published. `publishing` and `undoing`: make the
+   * same call again until it is `published` or `undone`.
+   */
+  state: 'applying' | 'staged' | 'publishing' | 'published' | 'undoing' | 'undone'
 }
 
 export interface ImportPreview {
   counts: Readonly<Record<string, number>>
   /** What stops the import. */
   conflicts: readonly ContentOperationError[]
+  /** Why D1 cannot take the file, with the size or the number of statements. It is there when nothing else stops the import. */
+  tooBig?: string
   /** The same for fields. Here, `exists` is only a note. */
-  fields?: { counts: Readonly<Record<string, number>>; conflicts: readonly FieldsImportConflict[] }
+  fields?: FieldsImportPreview
 }
 
 const LIMITS = { maxBytes: 100_000_000, maxDefinitions: 1_000, maxEntries: 100_000, maxRevisions: 1_000_000, batchSize: 100 }
 const POLICIES = { refuse: 'reject', keep: 'preserve', replace: 'mappedReplacement' } as const
 const JOB_STATES: Record<ContentImportSession['state'], ImportJob['state']> = {
-  validated: 'applying', applying: 'applying', staged: 'staged', published: 'published', failed: 'undone', rolledBack: 'undone', reversing: 'undone', reversed: 'undone',
+  validated: 'applying', applying: 'applying', staged: 'staged', published: 'published', failed: 'undone', rolledBack: 'undone', reversing: 'undoing', reversed: 'undone',
 }
 /** Is stored with the import, so that no step can forget the fields. */
 const SCOPES = { content: 'content', withFields: 'content with fields' } as const
@@ -78,10 +83,12 @@ const journal = engine.createDbContentImportJournal()
 /** What `startImport` would do, and what stops it. */
 export async function previewImport(db: ContentDb, actor: Actor, file: ContentArchive, options: StartImportOptions = {}): Promise<ImportPreview> {
   const { bundle, scope, fields } = await open(file, options), { onConflict = 'refuse' } = options
-  const read = (reader: Reader) => engine.planContentImport(reader, actor, authorizationOf(options), bundle, { scope, conflictPolicy: POLICIES[onConflict] })
-  const { counts, conflicts, mappings } = await (isD1Client(db) ? read(db) : inTransaction(db, read))
-  if (!fields) return { counts, conflicts }
-  return { counts, conflicts, fields: await previewFieldsImport(fieldsOf(db), actor, { file: fields.file, types: [fields.recordType], remap: remapOf(mappings, fields) }, fields.options) }
+  const authorization = authorizationOf(options), input = { scope, conflictPolicy: POLICIES[onConflict] }
+  const { plan: { counts, conflicts, mappings }, tooBig } = isD1Client(db) ? await engine.previewContentImportD1(db, actor, authorization, bundle, input)
+    : { plan: await inTransaction(db, (reader) => engine.planContentImport(reader, actor, authorization, bundle, input)), tooBig: undefined }
+  const content = { counts, conflicts, ...(tooBig ? { tooBig } : {}) }
+  if (!fields) return content
+  return { ...content, fields: await previewFieldsImport(fieldsOf(db), actor, { file: fields.file, types: [fields.recordType], remap: remapOf(mappings, fields) }, fields.options) }
 }
 
 /**

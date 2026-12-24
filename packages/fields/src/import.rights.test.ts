@@ -9,7 +9,6 @@ import {
   planFieldsImport,
   planFieldsImportD1,
   planPublishedFieldsImportReverse,
-  planPublishedFieldsImportReverseD1,
   preparePublishFieldsImportD1,
   prepareResumeFieldsImportD1,
   prepareReversePublishedFieldsImportD1,
@@ -117,7 +116,7 @@ async function d1(): Promise<Site> {
       while (journal.state !== 'staged') journal = await commit(await prepareResumeFieldsImportD1(db, journal.importId, 50, command(plan, journal), registry, snapshot, context))
       return commit(await preparePublishFieldsImportD1(db, journal.importId, command(plan, journal), registry, snapshot, context))
     },
-    planUndo: ({ plan, journal }, context) => planPublishedFieldsImportReverseD1(db, journal.importId, plan.scope, registry, snapshot, context),
+    planUndo: ({ plan, journal }, context) => planPublishedFieldsImportReverse(db, journal.importId, plan.scope, registry, snapshot, context),
     undo: async (done, undoPlan, context) => commit(await prepareReversePublishedFieldsImportD1(db, undoPlan, undoCommand(done, undoPlan), registry, snapshot, context)),
   }
 }
