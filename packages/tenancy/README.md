@@ -74,6 +74,8 @@ await members.teamsOf(signedInUserId) // [{ id, slug, name, ownerId, roleKey }],
 - With `handOver`, the owner gets another role, `{ roleKey: 'viewer' }`, or leaves. It is one step, so the team always has an owner. The new one
   has to be an active member.
 - `assertMayGive(actor, roleKey)` and `assertMayChange(actor, userId, roleKey)` are the rules alone, for calls of your own.
+- **`add` asks nobody, and the team then sees the name and email of that person.** So take the user ID from your own data, such as the directory of a company, and
+  never from the request. Everybody else gets an invitation.
 - Give `suspendTenant` a permission of its own.
 - `alsoSave: (change, db) => [auditStatement(db, …)]` saves an entry in your log together with every change, or neither. `change` is `{ kind, member, userId }`, and
   `auditStatement` is from `@openprim/audit`. A call that changes nothing saves no entry.
