@@ -100,7 +100,7 @@ describe('lock', () => {
   it('refuses what is no open transaction, and an empty name', async () => {
     const db = createPgliteClient()
     try {
-      let ended!: Transaction
+      let ended: unknown
       await db.transaction(async (tx) => {
         ended = tx
         for (const empty of ['', ' ', undefined]) await expect(lock(tx, empty as string)).rejects.toThrow('must not be empty')
