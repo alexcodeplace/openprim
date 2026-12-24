@@ -1,20 +1,18 @@
 import { sql } from 'drizzle-orm'
-import type { Querier } from '@openprim/db'
 import { isD1Client } from '@openprim/db/locking'
-import { completeContentType, type ContentTypeInput } from './define-type.js'
+import type { ContentTypeInput } from './define-type.js'
+import { ContentLifecycleError } from './lifecycle.js'
 import type { ContentDb } from './query.js'
 import { registerContentTypes, saveDefinitions } from './register.js'
-import { normalizeContentTypeDefinition, type ContentTypeDefinition } from './registry.js'
-import { finishedImport, followDefinition, readRows } from './rows.js'
+import type { ContentTypeDefinition } from './registry.js'
+import { finishedImport, followDefinition, readRows, type ContentSqlReader } from './rows.js'
 import type { ContentDefinitionKind } from './schema.js'
-import { defaultContentStatuses, type ContentStatusDefinition } from './status.js'
+import { defaultContentStatuses, plainStatus, wordsOf, type ContentStatusDefinition } from './status.js'
 
 export interface MovedContent {
-  /** Types that entries have and your code doesn't. Each got a definition, named after its key. */
-  readonly types: readonly string[]
-  /** The same for statuses. */
+  /** Statuses that entries have and your code doesn't. Visitors don't see these entries. People who may edit them do. */
   readonly statuses: readonly string[]
-  /** Types and statuses whose name can't be a key. Nobody sees these entries until you give them another one. */
+  /** Statuses whose name can't be a key. Nobody sees these entries until you give them another one. */
   readonly skipped: readonly string[]
 }
 
@@ -23,33 +21,28 @@ const KEY = /^[a-z][a-z0-9_-]{0,63}$/
 /**
  * Makes entries that an earlier version saved readable for this one, which wants a definition for each type and status. Run it
  * once, after `pushSchema`, with the types from your code. The entries themselves stay as they are, and running it again does
- * no harm. A type that is not in your code becomes public and gets no address of its own, so pass the ones that are not public.
+ * no harm. When entries have a type that is neither in `types` nor registered, it changes nothing and throws an error that names
+ * all of these types, because only you know which of them are public.
  */
 export async function moveOldContent(
   db: ContentDb,
   { types = [], statuses = defaultContentStatuses() }: { types?: readonly (ContentTypeDefinition | ContentTypeInput)[]; statuses?: readonly ContentStatusDefinition[] } = {},
 ): Promise<MovedContent> {
+  const decided = new Set(types.filter((type) => typeof type.public === 'boolean').map(({ key }) => key))
+  const missing = (await withoutDefinition(db, 'type')).filter((key) => !decided.has(key))
+  if (missing.length > 0) throw await undecided(db, missing)
   await registerContentTypes(db, types, { statuses })
-  const [otherTypes, otherStatuses] = [await withoutDefinition(db, 'type'), await withoutDefinition(db, 'status')]
-  const used = await readRows<{ type: string; taxonomy: string }>(db, sql`SELECT DISTINCT e.type, t.taxonomy FROM content_entries e
-    JOIN content_entry_terms et ON et.entry_id = e.id JOIN content_terms t ON t.id = et.term_id`)
-  const taxonomiesOf = (key: string) => used.filter(({ type }) => type === key).map(({ taxonomy }) => taxonomy)
-  await saveDefinitions(db, [
-    ...otherStatuses.filter((key) => KEY.test(key)).map((key) => ({ kind: 'status' as const, origin: 'db' as const, definition: plainStatus(key) })),
-    ...otherTypes.filter((key) => KEY.test(key)).map((key) => ({
-      kind: 'type' as const, origin: 'db' as const, definition: normalizeContentTypeDefinition(completeContentType({ key, name: words(key), public: true, rewrite: false, taxonomies: taxonomiesOf(key) })),
-    })),
-  ])
+  const others = await withoutDefinition(db, 'status'), hidden = others.filter((key) => KEY.test(key))
+  await saveDefinitions(db, hidden.map((key) => ({ kind: 'status' as const, origin: 'db' as const, definition: plainStatus(key) })))
   for (const kind of ['type', 'status'] as const) await run(db, followDefinition(kind))
   // An earlier migration wrote down every change of an entry, for as long as it took.
   const triggers = isD1Client(db) ? ['insert', 'update', 'delete'].map((change) => `DROP TRIGGER IF EXISTS content_model_migration_write_${change}`)
     : ['DROP TRIGGER IF EXISTS content_model_migration_write_trigger ON content_entries', 'DROP FUNCTION IF EXISTS content_model_migration_journal_fn()']
   for (const statement of triggers) await run(db, sql.raw(statement))
-  const fits = (key: string) => KEY.test(key)
-  return { types: otherTypes.filter(fits), statuses: otherStatuses.filter(fits), skipped: [...otherTypes, ...otherStatuses].filter((key) => !fits(key)) }
+  return { statuses: hidden, skipped: others.filter((key) => !KEY.test(key)) }
 }
 
-const run = (db: ContentDb, query: ReturnType<typeof sql.raw>) => (db as Querier).execute(query)
+const run = (db: ContentSqlReader, query: ReturnType<typeof sql.raw>) => db.execute(query)
 
 async function withoutDefinition(db: ContentDb, kind: ContentDefinitionKind): Promise<string[]> {
   const column = sql.identifier(kind)
@@ -58,9 +51,14 @@ async function withoutDefinition(db: ContentDb, kind: ContentDefinitionKind): Pr
   return rows.map(({ key }) => key)
 }
 
-const words = (key: string) => key.replaceAll(/[-_]+/g, ' ').trim().replace(/\b\p{L}/gu, (letter) => letter.toUpperCase())
-
-const plainStatus = (key: string): ContentStatusDefinition => ({
-  key, label: words(key), published: false, internal: false, excludeFromSearch: true, publiclyQueryable: false,
-  showInAdminAll: true, showInAdminStatusFilter: true, dateLabel: 'lastModified', transitionInput: 'none',
-})
+/** Says what to add to `types`, with the taxonomies that the entries have terms of. */
+async function undecided(db: ContentDb, missing: readonly string[]): Promise<ContentLifecycleError> {
+  const used = await readRows<{ type: string; taxonomy: string }>(db, sql`SELECT DISTINCT e.type, t.taxonomy FROM content_entries e
+    JOIN content_entry_terms et ON et.entry_id = e.id JOIN content_terms t ON t.id = et.term_id ORDER BY 1, 2`)
+  const lines = missing.map((key) => {
+    if (!KEY.test(key)) return `${JSON.stringify(key)} can't be a key. Give its entries another type first: UPDATE content_entries SET type = '…' WHERE type = '${key.replaceAll("'", "''")}'`
+    const taxonomies = used.filter(({ type }) => type === key).map(({ taxonomy }) => `'${taxonomy}'`)
+    return `{ key: '${key}', name: '${wordsOf(key)}', public: …${taxonomies.length > 0 ? `, taxonomies: [${taxonomies.join(', ')}]` : ''} }`
+  })
+  return new ContentLifecycleError('integrity', `entries have types that are not in "types", so nothing was changed. Add each of them, with public: true when visitors may see its entries and public: false when not:\n${lines.join('\n')}`)
+}

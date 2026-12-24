@@ -31,7 +31,9 @@ describe('content schema', () => {
 
     // Until the types are there, the content does not just look empty.
     await expect(listEntries(db as never, null)).rejects.toThrow('moveOldContent')
-    await moveOldContent(db as never)
+    await expect(moveOldContent(db as never)).rejects.toThrow("key: 'post'")
+    await expect(listEntries(db as never, null)).rejects.toThrow('moveOldContent')
+    await moveOldContent(db as never, { types: [{ key: 'post', name: 'Post', public: true }] })
     await db.execute(sql`UPDATE content_entries SET status = 'published'`)
     expect((await listEntries(db as never, null)).items).toMatchObject([{ slug: 'old', type: 'post' }])
   })

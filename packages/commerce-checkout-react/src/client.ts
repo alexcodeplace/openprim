@@ -13,6 +13,9 @@ export type CheckoutStartInput = {
   cartId: string
   currency: string
   buyerCountry: string
+  /** The code that the buyer typed, and how they want it shipped. Your server works out what that costs. */
+  promoCode?: string
+  delivery?: Record<string, string>
   idempotencyKey: string
 }
 

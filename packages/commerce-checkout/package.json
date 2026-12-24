@@ -73,7 +73,8 @@
     "@openprim/db": "workspace:^",
     "@openprim/tax": "workspace:^",
     "@openprim/util": "workspace:^",
-    "@openprim/ledger": "workspace:^"
+    "@openprim/ledger": "workspace:^",
+    "@openprim/commerce-promotions": "workspace:^"
   },
   "peerDependencies": {
     "@cloudflare/workers-types": ">=4 <6",

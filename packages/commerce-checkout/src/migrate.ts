@@ -27,9 +27,11 @@ const MIGRATION_STATEMENTS = [
       buyer_user_id uuid NOT NULL,
       request_hash text NOT NULL CONSTRAINT checkout_request_hash_chk CHECK (request_hash ~ '^[0-9a-f]{64}$'),
       order_id uuid,
+      promo_code text,
       created_at timestamptz NOT NULL DEFAULT NOW()
     )
   `,
+  sql`ALTER TABLE checkout_request ADD COLUMN IF NOT EXISTS promo_code text`,
   sql`CREATE UNIQUE INDEX IF NOT EXISTS checkout_request_order_uq ON checkout_request (order_id)`,
   sql`
     CREATE TABLE IF NOT EXISTS checkout_session (
