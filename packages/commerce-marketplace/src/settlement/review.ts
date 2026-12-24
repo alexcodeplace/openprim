@@ -42,10 +42,10 @@ export async function reviewSeller<S extends MarketplaceSettlementSchema>(tx: Po
     if (input.action === 'approve') {
       if (seller.status !== 'pending') throw new SellerSettlementError('SELLER_INVALID_STATE')
       await requireConfiguration(scoped, await profileView(scoped, seller))
-      await approveVendor(scoped, seller.id, actor)
+      await approveVendor(scoped, actor, seller.id)
     } else {
       if (seller.status !== 'pending' && seller.status !== 'approved') throw new SellerSettlementError('SELLER_INVALID_STATE')
-      await suspendVendor(scoped, seller.id, actor)
+      await suspendVendor(scoped, actor, seller.id)
       await freezeAccounts(scoped, seller)
     }
     const current = await vendorById(scoped, seller.id)

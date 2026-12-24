@@ -438,6 +438,7 @@
         "@openprim/commerce-catalog",
         "@openprim/commerce-fulfillment",
         "@openprim/commerce-orders",
+        "@openprim/commerce-promotions",
         "@openprim/db",
         "@openprim/ledger",
         "@openprim/tax",
@@ -926,7 +927,6 @@
       "description": "React editors for custom fields and content blocks.",
       "deps": [
         "@openprim/fields",
-        "@openprim/ui-primitives",
         "@openprim/util"
       ],
       "peer": [
@@ -1672,6 +1672,7 @@
       "description": "Accessible React components you can theme, from buttons to data tables.",
       "deps": [
         "@openprim/ui-tokens",
+        "@openprim/util",
         "@radix-ui/react-avatar",
         "@radix-ui/react-checkbox",
         "@radix-ui/react-dialog",

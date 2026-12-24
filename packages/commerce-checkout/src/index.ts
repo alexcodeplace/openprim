@@ -28,6 +28,7 @@ export {
   type ValidateCheckoutInput,
   type ValidateCheckoutResult,
 } from './validate.js'
+export { quoteCheckout } from './quote.js'
 export { startCheckout } from './start.js'
 export { settleCheckout } from './settle.js'
 export { failCheckout } from './fail.js'
@@ -52,6 +53,7 @@ export type {
   ChargeResult,
   CheckoutDeps,
   CheckoutInput,
+  CheckoutQuote,
   IntentStore,
   LatePayment,
   OpenPayment,
@@ -60,6 +62,6 @@ export type {
   OrdersSchema,
   PaymentProvider,
   PriceSnapshot,
-  PricedLine,
+  ShippingRequest,
   StaleSplit,
 } from './types.js'

@@ -9,10 +9,10 @@
  */
 
 /**
- * Why an outbound request failed before a usable answer: a redirect, the network, the deadline, the caller, a body over the cap,
- * or a request that can not be sent at all because of its address or a header.
+ * Why there is no usable answer: a redirect, the network, the deadline, the caller, a body over the cap, a body that is no
+ * UTF-8 text, or a request that can not be sent at all because of its address or a header.
  */
-export type OutboundFetchErrorCode = 'redirect' | 'network' | 'deadline' | 'canceled' | 'too_large' | 'invalid_request'
+export type OutboundFetchErrorCode = 'redirect' | 'network' | 'deadline' | 'canceled' | 'too_large' | 'invalid_text' | 'invalid_request'
 
 /** The default cap of a bounded body read: 16 MiB. */
 export const OUTBOUND_MAX_BYTES = 16 * 1024 * 1024
@@ -43,6 +43,7 @@ const MESSAGES: Readonly<Record<OutboundFetchErrorCode, string>> = {
   deadline: 'outbound request deadline exceeded',
   canceled: 'outbound request canceled',
   too_large: 'outbound response exceeds its size limit',
+  invalid_text: 'outbound response is not UTF-8 text',
   invalid_request: 'outbound request is invalid',
 }
 
@@ -53,6 +54,9 @@ export function isOutboundFetchError(value: unknown): value is OutboundFetchErro
   return value instanceof OutboundFetchError || (typeof value === 'object' && value !== null &&
     (value as { name?: unknown }).name === 'OutboundFetchError' && CODES.has((value as { code?: unknown }).code))
 }
+
+/** The caller's signal of each response, which a read of its body follows too. */
+const callers = /* @__PURE__ */ new WeakMap<Response, AbortSignal>()
 
 /** A request's init without the two fields this module owns. */
 export type OutboundRequestInit = Omit<RequestInit, 'redirect' | 'signal'>
@@ -156,13 +160,17 @@ export async function outboundFetch(input: string | URL | Request, init: Outboun
     cancelBody(response)
     throw new OutboundFetchError('redirect', { status: response.status })
   }
+  if (caller) callers.set(response, caller)
   return response
 }
 
 export interface BoundedReadOptions {
   /** The most bytes read; OUTBOUND_MAX_BYTES (16 MiB) when omitted. */
   maxBytes?: number
-  /** Cancels the read: the body is cancelled and the read rejects with OutboundFetchError('canceled'). */
+  /**
+   * Cancels the read: the body is cancelled and the read rejects with OutboundFetchError('canceled'). The signal that
+   * outboundFetch got for this response does the same, so it need not be given again.
+   */
   signal?: AbortSignal | null
   /**
    * A deadline for the whole read, in milliseconds (any positive finite number, rounded up): past it the body is cancelled and
@@ -174,12 +182,14 @@ export interface BoundedReadOptions {
 /**
  * Reads a whole body up to `maxBytes`, within `timeoutMs` when given. A declared Content-Length over the cap, or more bytes
  * streamed than the cap, cancels the body and rejects with OutboundFetchError('too_large'); the deadline cancels it and
- * rejects with 'deadline'; a missing body reads as zero bytes.
+ * rejects with 'deadline'; a connection that breaks off is 'network', with the stream's own error as the cause; a missing body
+ * reads as zero bytes.
  */
 export async function readBoundedBytes(response: Response, options: BoundedReadOptions = {}): Promise<Uint8Array<ArrayBuffer>> {
   const maxBytes = options.maxBytes ?? OUTBOUND_MAX_BYTES
   if (!Number.isSafeInteger(maxBytes) || maxBytes < 0) throw new RangeError('maxBytes must be a non-negative integer')
-  const signal = options.signal ?? undefined
+  const signals = [options.signal, callers.get(response)].filter((signal) => signal != null)
+  const aborted = () => signals.some((signal) => signal.aborted)
   const length = response.headers.get('content-length')
   if (length !== null && /^\d+$/.test(length) && Number(length) > maxBytes) {
     cancelBody(response)
@@ -196,17 +206,17 @@ export async function readBoundedBytes(response: Response, options: BoundedReadO
   const deadline = new Promise<never>((_, reject) => {
     if (timeoutMs !== undefined) timer = setTimeout(() => { expired = true; cancel(); reject(new OutboundFetchError('deadline')) }, timeoutMs)
     onAbort = () => { cancel(); reject(new OutboundFetchError('canceled')) }
-    signal?.addEventListener('abort', onAbort, { once: true })
+    for (const signal of signals) signal.addEventListener('abort', onAbort, { once: true })
   })
   deadline.catch(() => undefined)
   const chunks: Uint8Array[] = []
   let size = 0
   try {
-    if (signal?.aborted) { cancel(); throw new OutboundFetchError('canceled') }
+    if (aborted()) { cancel(); throw new OutboundFetchError('canceled') }
     while (true) {
       const { done, value } = await Promise.race([reader.read(), deadline])
       if (expired) throw new OutboundFetchError('deadline')
-      if (signal?.aborted) { cancel(); throw new OutboundFetchError('canceled') }
+      if (aborted()) { cancel(); throw new OutboundFetchError('canceled') }
       if (done) break
       size += value.byteLength
       if (size > maxBytes) {
@@ -216,12 +226,14 @@ export async function readBoundedBytes(response: Response, options: BoundedReadO
       chunks.push(value)
     }
   } catch (error) {
-    // The same signal can also end the response itself, and then the stream's own error arrives first.
-    if (signal?.aborted && !isOutboundFetchError(error)) throw new OutboundFetchError('canceled', { cause: error })
-    throw error
+    if (isOutboundFetchError(error)) throw error
+    // An abort can also end the response itself, and then the stream's own error arrives first. A signal that is not known here
+    // shows by the name of that error.
+    const canceled = aborted() || (error as { name?: unknown } | null | undefined)?.name === 'AbortError'
+    throw new OutboundFetchError(canceled ? 'canceled' : 'network', { cause: error })
   } finally {
     clearTimeout(timer)
-    if (onAbort) signal?.removeEventListener('abort', onAbort)
+    for (const signal of signals) signal.removeEventListener('abort', onAbort!)
     // A read left pending by the deadline race: releasing may throw where the runtime predates releasing with a pending read.
     try { reader.releaseLock() } catch { /* the stream is cancelled; the lock goes with it */ }
   }
@@ -234,7 +246,9 @@ export async function readBoundedBytes(response: Response, options: BoundedReadO
   return bytes
 }
 
-/** Reads a whole body as strict UTF-8 text up to `maxBytes` (readBoundedBytes); invalid UTF-8 rejects with a TypeError. */
+/** Reads a whole body as strict UTF-8 text up to `maxBytes` (readBoundedBytes); anything else is OutboundFetchError('invalid_text'). */
 export async function readBoundedText(response: Response, options: BoundedReadOptions = {}): Promise<string> {
-  return new TextDecoder('utf-8', { fatal: true }).decode(await readBoundedBytes(response, options))
+  const bytes = await readBoundedBytes(response, options)
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(bytes) }
+  catch (error) { throw new OutboundFetchError('invalid_text', { cause: error }) }
 }

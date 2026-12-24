@@ -1,40 +1,22 @@
-import { useCallback, useRef, useState } from 'react'
-import type { FieldError } from '@openprim/forms'
-import { FormsClientError, isFormsClientError } from './errors.js'
-import type { SubmitFn, SubmitResult } from './seams.js'
+import { isHttpError, type HttpError } from '@openprim/util/calls/browser'
+import { useCall } from '@openprim/util/react'
+import { useState } from 'react'
+import type { SubmitFn } from './seams.js'
 
-function toError(e: unknown): FormsClientError {
-  if (isFormsClientError(e)) return e
-  if (e instanceof Error) return new FormsClientError(e.message)
-  return new FormsClientError(String(e))
-}
+/** What was wrong, with the name of the field and a text for the person. */
+export type FieldErrors = HttpError['fields']
 
+/**
+ * Sends a form, and says how it stands. `fieldErrors` has what the server said about single fields, whether it answered with `errors` or
+ * refused with an `HttpError`. `error` is the error itself, with its `code` and `status`.
+ */
 export function useFormSubmit(submit: SubmitFn) {
-  const [pending, setPending] = useState(false)
-  const [fieldErrors, setFieldErrors] = useState<FieldError[]>([])
-
-  const submitRef = useRef(submit)
-  submitRef.current = submit
-
-  const submitFn = useCallback(
-    async (formId: string, data: Record<string, unknown>, renderToken?: string): Promise<SubmitResult> => {
-      setPending(true)
-      try {
-        const result = await submitRef.current(formId, data, renderToken)
-        if (!result.ok) {
-          setFieldErrors(result.errors)
-        } else {
-          setFieldErrors([])
-        }
-        return result
-      } catch (e: unknown) {
-        throw toError(e)
-      } finally {
-        setPending(false)
-      }
-    },
-    [],
-  )
-
-  return { submit: submitFn, pending, fieldErrors }
+  const [wrong, setWrong] = useState<FieldErrors>([])
+  const { run, pending, error } = useCall(async (...form: Parameters<SubmitFn>) => {
+    setWrong([])
+    const result = await submit(...form)
+    if (!result.ok) setWrong(result.errors)
+    return result
+  })
+  return { submit: run, pending, error, fieldErrors: isHttpError(error) ? error.fields : wrong }
 }

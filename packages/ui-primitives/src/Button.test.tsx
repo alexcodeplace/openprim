@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
-import { render, screen, fireEvent } from '@testing-library/react'
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { axe } from 'vitest-axe'
 import { Button } from './Button'
+import { ToastProvider } from './Toast'
 
 describe('Button', () => {
   it('renders its children as a button', () => {
@@ -65,6 +66,43 @@ describe('Button', () => {
     render(<Button asChild><a href="/x">Link</a></Button>)
     const link = screen.getByRole('link', { name: 'Link' })
     expect(link.className).toContain('rounded')
+  })
+
+  it('waits for a promise, ignores more clicks and says when it has worked', async () => {
+    let finish!: () => void
+    const onClick = vi.fn(() => new Promise<void>((resolve) => { finish = resolve }))
+    render(<ToastProvider><Button done="Entry moved to the trash" onClick={onClick}>Trash</Button></ToastProvider>)
+    const button = screen.getByRole('button', { name: 'Trash' })
+    button.focus()
+    fireEvent.click(button)
+    fireEvent.click(button)
+    expect(onClick).toHaveBeenCalledOnce()
+    expect(button).toHaveAttribute('aria-busy', 'true')
+    expect(button).toHaveAttribute('aria-disabled', 'true')
+    expect(button).toHaveFocus()
+
+    await act(async () => finish())
+    expect(await screen.findByText('Entry moved to the trash')).toBeTruthy()
+    expect(button).not.toHaveAttribute('aria-busy')
+    fireEvent.click(button)
+    expect(onClick).toHaveBeenCalledTimes(2)
+    await act(async () => finish())
+  })
+
+  it('says what went wrong, and nothing when somebody stopped it', async () => {
+    const onClick = vi.fn<() => Promise<void>>().mockRejectedValueOnce(new DOMException('stopped', 'AbortError')).mockRejectedValueOnce(new Error('You may not do this.'))
+    render(<ToastProvider><Button done="Deleted" onClick={onClick}>Delete</Button></ToastProvider>)
+    const button = screen.getByRole('button', { name: 'Delete' })
+    await act(async () => { fireEvent.click(button) })
+    expect(screen.queryByText('stopped')).toBeNull()
+    await act(async () => { fireEvent.click(button) })
+    expect(await screen.findByText('You may not do this.')).toBeTruthy()
+    expect(screen.queryByText('Deleted')).toBeNull()
+    await waitFor(() => expect(button).not.toHaveAttribute('aria-busy'))
+  })
+
+  it('says at once that `done` needs a place for its message', () => {
+    expect(() => render(<Button done="Saved">Save</Button>)).toThrow(/needs a <ToastProvider>/)
   })
 
   it('stays axe-clean for button markup', async () => {

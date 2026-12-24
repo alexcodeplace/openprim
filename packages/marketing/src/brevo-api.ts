@@ -18,6 +18,8 @@ export async function brevoFetch(
   init?: RequestInit,
 ): Promise<Response> {
   const fetchImpl = creds.fetchImpl ?? fetch
+  // A key with a letter that no request can carry stays wrong, so the error says not to try again. It doesn't repeat the key.
+  try { new Headers({ key: creds.apiKey }) } catch { throw new MarketingProviderError('brevo invalid API key', 'brevo') }
   try {
     return await fetchImpl(`${BREVO_BASE}${path}`, {
       ...init,

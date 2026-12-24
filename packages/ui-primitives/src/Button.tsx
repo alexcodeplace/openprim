@@ -1,8 +1,15 @@
 import * as React from 'react'
 import { Slot } from '@radix-ui/react-slot'
 import { cn } from './cva'
+import { errorText, wasStopped } from './error-text'
+import { FormContext } from './form-context'
+import { useDoneToast } from './toast-context'
 
-export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
+export interface ButtonProps extends Omit<React.ButtonHTMLAttributes<HTMLButtonElement>, 'onClick'> {
+  /** When it gives back a promise, the button waits for it: it is busy, and ignores more clicks. A failure shows as a message. */
+  onClick?(event: React.MouseEvent<HTMLButtonElement>): unknown
+  /** The message when it has worked, such as "Entry moved to the trash". */
+  done?: string
   tone?: keyof typeof toneClasses
   size?: keyof typeof sizeClasses
   /** Gives the looks to the child, for example a link. */
@@ -31,13 +38,46 @@ const toneClasses = {
 } as const
 
 export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
-  ({ asChild, tone = 'surface', size = 'md', type, className, ...props }, ref) => {
+  ({ asChild, tone = 'surface', size = 'md', type, className, onClick, done, ...props }, ref) => {
     const Comp = asChild ? Slot : 'button'
+    const toasts = useDoneToast(done, 'Button')
+    const form = React.useContext(FormContext)
+    const [waiting, setWaiting] = React.useState(false)
+    const running = React.useRef(false)
+    const busy = waiting || (type === 'submit' && form?.pending === true)
+
+    async function wait(work: PromiseLike<unknown>) {
+      running.current = true
+      setWaiting(true)
+      try {
+        await work
+        if (done !== undefined) toasts?.toast({ title: done, tone: 'success' })
+      } catch (error) {
+        if (wasStopped(error)) return
+        // Nobody would see it. So the browser reports it, as it does without a button.
+        if (!toasts) throw error
+        toasts.toast({ title: errorText(error), tone: 'danger' })
+      } finally {
+        running.current = false
+        setWaiting(false)
+      }
+    }
+
+    function click(event: React.MouseEvent<HTMLButtonElement>) {
+      if (busy || running.current) return event.preventDefault()
+      const work = onClick?.(event)
+      if (typeof (work as PromiseLike<unknown> | undefined)?.then === 'function') void wait(work as PromiseLike<unknown>)
+      else if (done !== undefined && !event.defaultPrevented) toasts?.toast({ title: done, tone: 'success' })
+    }
+
     return (
       <Comp
         ref={ref}
         type={asChild ? type : (type ?? 'button')}
+        aria-busy={busy || undefined}
+        aria-disabled={busy || undefined}
         className={cn(baseClasses, sizeClasses[size], toneClasses[tone], className)}
+        onClick={click}
         {...props}
       />
     )

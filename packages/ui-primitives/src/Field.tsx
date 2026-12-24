@@ -1,4 +1,5 @@
 import * as React from 'react'
+import { FormContext } from './form-context'
 
 export interface FieldControlState {
   id: string
@@ -25,7 +26,7 @@ export interface LabelProps {
   hint?: string
   error?: string
   required?: boolean
-  /** The name of the value in a form. */
+  /** The name of the value in a form. What the server says about this name shows up here. */
   name?: string
 }
 
@@ -33,8 +34,10 @@ export interface LabelProps {
  * The hint and the error around a control, and its label above. What it doesn't have comes from a `Field` around it.
  * It is always there, so an error that comes and goes doesn't build the control again.
  */
-export function FieldFrame({ id, label, hint, error, required, name, children }: LabelProps & { id?: string; children: React.ReactNode }) {
+export function FieldFrame({ id, label, hint, error: given, required, name, children }: LabelProps & { id?: string; children: React.ReactNode }) {
   const outer = useFieldControl()
+  const form = React.useContext(FormContext)
+  const error = given ?? (name ? form?.errors[name] : undefined)
   const own = React.useId()
   const controlId = id ?? (label ? own : (outer?.id ?? own))
   const hintId = hint ? `${own}-hint` : undefined
@@ -52,7 +55,7 @@ export function FieldFrame({ id, label, hint, error, required, name, children }:
         name: name ?? outer?.name,
       }}
     >
-      <div className="flex min-w-0 flex-col gap-1">
+      <div data-field={name} className="flex min-w-0 flex-col gap-1">
         {label ? (
           <label id={labelIdOf(controlId)} htmlFor={controlId} className="text-sm font-medium text-fg">
             {label}

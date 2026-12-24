@@ -252,7 +252,7 @@ function movedValue(definition:AnyFieldDefinition,value:unknown):unknown{
   if(value===null)return null
   switch(definition.type){
     case 'checkbox':return Array.isArray(value)?Object.freeze(items()):value
-    case 'select':return (definition.settings as {multiple?:boolean}).multiple===true&&Array.isArray(value)?Object.freeze(items()):one()
+    case 'select':return (definition.settings as {multiple?:boolean}).multiple===true&&Array.isArray(value)?Object.freeze(items().filter((item)=>item!=='')):one()===''?null:one()
     case 'image':case 'file':return media(one(),definition.type)
     case 'gallery':return Object.freeze(items().map((item)=>media(item,'image')))
     case 'relationship':return Object.freeze(items().map((item)=>isOld(item,'entityId')?{entityType:String(item.entityType),id:String(item.entityId)}:item))

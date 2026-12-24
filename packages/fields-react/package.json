@@ -42,7 +42,6 @@
   },
   "dependencies": {
     "@openprim/fields": "workspace:^",
-    "@openprim/ui-primitives": "workspace:^",
     "@openprim/util": "workspace:^"
   },
   "peerDependencies": {

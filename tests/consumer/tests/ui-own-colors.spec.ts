@@ -38,3 +38,20 @@ test('a class of the app wins', async ({ page }) => {
   expect(await style(page, 'button:text("Save")', 'padding-left')).toBe('16px')
   expect(parseFloat(await style(page, 'button:text("Round")', 'border-top-left-radius'))).toBeGreaterThan(100)
 })
+
+test('light or dark is remembered', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'light' })
+  await page.goto('/ui-own-colors')
+  await expect(page.locator('astro-island')).not.toHaveAttribute('ssr', '')
+  await expect(page.getByRole('radio', { name: 'System' })).toBeChecked()
+  await page.getByRole('radio', { name: 'Dark' }).click()
+  expect(await style(page, 'body', 'background-color')).toBe('rgb(17, 17, 19)')
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([])
+
+  await page.reload({ waitUntil: 'commit' })
+  await page.waitForSelector('body')
+  expect(await style(page, 'body', 'background-color')).toBe('rgb(17, 17, 19)')
+  await expect(page.getByRole('radio', { name: 'Dark' })).toBeChecked()
+  await page.getByRole('radio', { name: 'System' }).click()
+  expect(await style(page, 'body', 'background-color')).toBe('rgb(252, 252, 253)')
+})

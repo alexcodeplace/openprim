@@ -543,7 +543,7 @@ async function exerciseNativeCodeReconciliation() {
     const original = await state()
     await db.execute(sql`UPDATE content_entries SET status_definition_revision = 99 WHERE slug = 'child-book'`)
     await expect(db.batch(stale.items)).rejects.toThrow()
-    await db.execute(sql`UPDATE content_entries SET status_definition_revision = 1 WHERE slug = 'child-book'`)
+    await db.execute(sql`UPDATE content_entries SET status_definition_revision = 2 WHERE slug = 'child-book'`)
     expect(await state()).toEqual(original)
 
     failOutbox = true

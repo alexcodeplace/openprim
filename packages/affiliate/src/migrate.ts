@@ -24,6 +24,7 @@ const tables = () => [
     operation_id text,
     target_path text,
     active boolean NOT NULL DEFAULT true,
+    disabled_by_admin_at timestamptz,
     created_at timestamptz NOT NULL DEFAULT now(),
     CONSTRAINT referral_links_program_metadata_check CHECK (
       (program_key IS NULL AND operation_id IS NULL AND target_path IS NULL)
@@ -36,6 +37,7 @@ const tables = () => [
         AND code ~ '^[A-F0-9]{32}$')
     )
   )`,
+  sql`ALTER TABLE referral_links ADD COLUMN IF NOT EXISTS disabled_by_admin_at timestamptz`,
   sql`CREATE INDEX IF NOT EXISTS referral_links_owner_idx ON referral_links (owner_user_id)`,
   sql`CREATE UNIQUE INDEX IF NOT EXISTS referral_links_program_operation_uq ON referral_links (owner_user_id, operation_id)`,
   sql`CREATE INDEX IF NOT EXISTS referral_links_program_owner_idx ON referral_links (owner_user_id, program_key, created_at, id)`,

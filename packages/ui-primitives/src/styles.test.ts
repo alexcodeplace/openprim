@@ -20,7 +20,7 @@ describe('styles.css', () => {
     const css = (await app()).build(['ui:px-4', 'hover:ui:bg-surface', 'px-8'])
     expect(css).toMatch(/\.px-8\s*\{/)
     // The whole selector is in `:where`, also the part for the mouse.
-    expect(css).toMatch(/\.ui\\:px-4\s*\{\s*:where\(&\)/)
-    expect(css).toMatch(/\.hover\\:ui\\:bg-surface\s*\{\s*&:hover\s*\{[\s\S]*?:where\(&\)/)
+    expect(css).toMatch(/^\s*:where\(\.ui\\:px-4\)\s*\{/m)
+    expect(css).toMatch(/^\s*:where\(\.hover\\:ui\\:bg-surface:hover\)\s*\{/m)
   })
 })

@@ -2,10 +2,11 @@ import * as React from 'react'
 import { Button } from './Button'
 import { cn } from './cva'
 import { getPageRows, SelectionCheckbox, usePageSelection, type DataTableSelectionOptions } from './data-table/selection'
+import { errorText } from './error-text'
 import { ErrorState } from './ErrorState'
 import { Input } from './Input'
 import { Pagination } from './Pagination'
-import { errorText, MoreButton, readQuery, textsFor, useKeepFocus, useMounted, type AnyQuery, type ListLike, type QueryTexts } from './query'
+import { MoreButton, readQuery, textsFor, useKeepFocus, useMounted, type AnyQuery, type ListLike, type QueryTexts } from './query'
 import { Skeleton } from './Skeleton'
 import { Table } from './Table'
 
@@ -71,7 +72,8 @@ export interface DataTablePaginationOptions {
 export interface DataTableProps<T> {
   /** What the table shows. It stands above it, and a screen reader says it. */
   caption: string
-  columns: readonly DataTableColumn<T>[]
+  /** The rows say what a row is, so `cell` knows its properties. */
+  columns: readonly DataTableColumn<NoInfer<T>>[]
   rows?: readonly T[]
   /** Instead of `rows`: what a list hook, `useLoad` or `useQuery` gives back. The table then shows waiting, errors and the next page. */
   query?: AnyQuery<readonly T[]>

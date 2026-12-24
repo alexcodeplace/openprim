@@ -6,6 +6,7 @@ import { isTransactionCapabilityError, type PostgresTransaction } from '@openpri
 import { ledgerEntries } from '@openprim/ledger'
 import { getAccountBalance, reserveAccountFunds, consumeAccountReservation, setAccountStatus, accountCredits, accountReversals } from '@openprim/ledger/accounts'
 import { affiliateEnrollmentsTable, affiliatePayoutsTable, affiliatePayoutTransfersTable } from '@openprim/affiliate/schema'
+import type { OrderActor } from '@openprim/commerce-orders'
 import type { PayoutProvider, PayoutOutcome } from '@openprim/billing/payouts'
 import { advancePurchaseShipment, recordPurchaseOutcome } from './purchase.js'
 import { vendor } from './schema.js'
@@ -268,7 +269,7 @@ describe('seller original earnings and reviewed payouts', () => {
     const originalA = (await reconcile(a.purchase)).items[0]!, originalB = (await reconcile(b.purchase)).items[0]!
     const second = await pay(db, await prepare(db, [a.seller]))
     const again = (await reconcile(second)).items[0]!
-    expect((await getSellerBalances(db, { ...a.seller.actor, vendorId: b.seller.vendorId })).map(item => item.account.id)).toEqual([originalA.accountId])
+    expect((await getSellerBalances(db, { ...a.seller.actor, vendorId: b.seller.vendorId } as OrderActor)).map(item => item.account.id)).toEqual([originalA.accountId])
     const page = await listSellerEarnings(db, a.seller.actor, { limit: 1 })
     const next = await listSellerEarnings(db, a.seller.actor, { limit: 1, cursor: page.nextCursor! })
     expect(new Set([...page.items, ...next.items].map(item => item.id))).toEqual(new Set([originalA.id, again.id]))

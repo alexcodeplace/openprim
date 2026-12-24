@@ -12,7 +12,7 @@ import { after } from '../conversions/validate.js'
 import { readSignup, screening } from './evidence.js'
 import { ReferralWelcomeError, safely } from './errors.js'
 import { issueGift } from './promotion.js'
-import { grantView, type GrantRow } from './rows.js'
+import { grantView, viewFor, type GrantRow } from './rows.js'
 import { welcomeGrant } from './tables.js'
 import type { WelcomeDbSchema } from './schema.js'
 import type { IssueReferralWelcomeInput, ReferralWelcome, WelcomeDependencies, WelcomeReason } from './types.js'
@@ -40,7 +40,7 @@ export async function issueReferralWelcome<S extends WelcomeDbSchema>(tx: Postgr
       .where(eq(welcomeGrant.userId, input.userId)).limit(1))[0]
     const replay = (row: GrantRow): ReferralWelcome => {
       if (row.sourceHash !== identity.sourceHash || row.requestHash !== requestHash || row.programKey !== input.policy.programKey) throw new ReferralWelcomeError('WELCOME_CONFLICT')
-      return grantView(row)
+      return viewFor(actor, grantView(row))
     }
     const existing = await findExisting()
     if (existing) return replay(existing)
@@ -53,7 +53,7 @@ export async function issueReferralWelcome<S extends WelcomeDbSchema>(tx: Postgr
     const insert = async (values: typeof welcomeGrant.$inferInsert): Promise<ReferralWelcome> => {
       const [row] = await scoped.insert(welcomeGrant).values(values).onConflictDoNothing({ target: welcomeGrant.userId }).returning()
       if (!row) throw new ReferralWelcomeError('WELCOME_CONFLICT')
-      return grantView(row)
+      return viewFor(actor, grantView(row))
     }
     const exclude = (reason: WelcomeReason, proof: SelectedProof = noAttribution, referralId: string | null = null) => insert({ ...base, ...proof,
       referralId, bindingState: 'excluded', incentiveState: 'none', reason, promotionId: null, promotionCode: null, promotionSealedAt: null })

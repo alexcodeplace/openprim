@@ -1,6 +1,6 @@
 import { date, flag, handleCalls, listOf, maybe, number, object, oneOf, orNull, read, refusal, shape, text, write, type CallOptions, type Reads } from '@openprim/util/calls'
 import { createEntry, listEntries, publish, remove, restore, schedule, trash, unpublish, updateEntry, type ChangeOptions, type EntryContentOptions } from './entries.js'
-import { UUID_RE, type ContentUpdatePatch, type ContentWriteInput } from './model.js'
+import { isYearKept, UUID_RE, type ContentUpdatePatch, type ContentWriteInput } from './model.js'
 import type { ContentDb } from './query.js'
 
 export type HandleContentOptions = CallOptions & EntryContentOptions & ChangeOptions & { db: ContentDb }
@@ -9,6 +9,8 @@ const TEXTS = {
   CONTENT_INVALID: 'Please check what you entered.',
   'CONTENT_INVALID.title': 'Please enter a title.',
   'CONTENT_INVALID.slug': 'Please enter an address without spaces, slashes or quotes.',
+  'CONTENT_INVALID.body': 'This text can not be saved. It is probably too long.',
+  'CONTENT_INVALID.at': 'Please choose a time in the future.',
   CONTENT_ADDRESS_TAKEN: 'Something else has this address already. Please choose another one.',
   CONTENT_NOT_FOUND: 'This is not there any more, or you may not do this.',
   CONTENT_FORBIDDEN: 'You may not do this.',
@@ -22,6 +24,11 @@ const MAX_BYTES = 8 * 1024 * 1024
 const id: Reads<string> = (value, field) => {
   if (typeof value !== 'string' || !UUID_RE.test(value)) throw refusal('INVALID_INPUT', 422, field)
   return value
+}
+const future: Reads<Date> = (value, field) => {
+  const at = date(value, field)
+  if (at.getTime() <= Date.now() || !isYearKept(at)) throw refusal('CONTENT_INVALID', 422, field)
+  return at
 }
 const texts = maybe(listOf(text))
 
@@ -46,7 +53,7 @@ export async function handleContent(request: Request, options: HandleContentOpti
     create: write({ input: object }, ({ input }, actor) => createEntry(db, actor, input as unknown as ContentWriteInput, saving)),
     update: write({ id, patch: object, version: date }, ({ id, patch, version }, actor) => updateEntry(db, actor, id, patch as ContentUpdatePatch, { ...saving, version })),
     publish: write({ id }, ({ id }, actor) => publish(db, actor, id, change)),
-    schedule: write({ id, at: date }, ({ id, at }, actor) => schedule(db, actor, id, at, change)),
+    schedule: write({ id, at: future }, ({ id, at }, actor) => schedule(db, actor, id, at, change)),
     unpublish: write({ id }, ({ id }, actor) => unpublish(db, actor, id, change)),
     trash: write({ id }, ({ id }, actor) => trash(db, actor, id, change)),
     restore: write({ id }, ({ id }, actor) => restore(db, actor, id, change)),

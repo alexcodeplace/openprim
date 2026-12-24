@@ -136,6 +136,26 @@ const left = await writeOnce(db, { lock: `stock:${id}` }, async (reader) => {
   again, up to ten times. So a plan only reads.
 - Give both, and the change is safe on both databases.
 
+## Several changes as one
+
+`together` saves everything that is called in it, or nothing, on Postgres and on D1. Give each call the `db` that you get:
+
+```ts
+import { together } from '@openprim/db/one-write'
+
+await together(db, async (db) => {
+  await remove(db, actor, entryId)                                      // @openprim/content
+  await removeValues(db, actor, { type: 'content', id: entryId })       // @openprim/fields
+  await removeTarget(db, actor, { type: 'content', id: entryId })       // @openprim/comments
+})
+```
+
+- On Postgres it is a transaction, or a part of yours.
+- On D1 all of them write in one batch at the end, each with its own checks. When something changed meanwhile, everything in it runs again,
+  so do nothing else there, such as sending an email.
+- On D1 a call sees what was there before, and not what the calls before it are about to write.
+- Only what goes through `writeOnce` waits for the batch. A query that you run yourself on D1 runs at once.
+
 ## A health page
 
 `dbHealth(db)` from `@openprim/db/health` asks your Postgres or D1 for `SELECT 1`. Give it to `handleHealth`:

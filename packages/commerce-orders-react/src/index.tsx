@@ -8,7 +8,7 @@ export { useOrder } from './useOrder.js'
 export { useOrderList } from './useOrderList.js'
 
 // Seam (§2)
-export type { OrderLineView, OrdersClient, OrderView } from './client.js'
+export type { OrderLineView, OrdersClient, OrderView, VendorOrderView } from './client.js'
 
 // Errors + guards (§4)
 export {
