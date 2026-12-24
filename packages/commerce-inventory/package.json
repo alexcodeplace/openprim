@@ -38,10 +38,10 @@
       "import": "./dist/ownership.js",
       "default": "./dist/ownership.js"
     },
-    "./commitments": {
-      "types": "./dist/commitments.d.ts",
-      "import": "./dist/commitments.js",
-      "default": "./dist/commitments.js"
+    "./holds": {
+      "types": "./dist/holds.d.ts",
+      "import": "./dist/holds.js",
+      "default": "./dist/holds.js"
     }
   },
   "files": [

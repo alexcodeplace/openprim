@@ -2915,7 +2915,7 @@ await import('../packages/affiliate/tools/welcome-smoke.mjs')
 
 await import('../packages/affiliate/tools/signup-conversions-smoke.mjs')
 
-await import('../packages/commerce-inventory/tools/commitments-smoke.mjs')
+await import('../packages/commerce-marketplace/tools/commitments-smoke.mjs')
 
 await import('./order-pricing-smoke.mjs')
 

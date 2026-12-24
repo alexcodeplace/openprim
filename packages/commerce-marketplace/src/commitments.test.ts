@@ -3,14 +3,8 @@ import { and, eq, sql } from 'drizzle-orm'
 import { integer, pgTable, text, uuid } from 'drizzle-orm/pg-core'
 import { createPgliteClient } from '@openprim/db/pglite'
 import { isTransactionCapabilityError, type PostgresTransaction } from '@openprim/db'
-import { inventorySchema, inventoryItem, stockReservation } from './schema.js'
-import { pushSchema } from './migrate.js'
-import { setInventory } from './set-inventory.js'
-import { reserve } from './reserve.js'
-import { consume } from './consume.js'
-import { release } from './release.js'
-import { getAvailability } from './get-availability.js'
-import { sweepStaleReservations } from './sweep.js'
+import { consume, getAvailability, inventoryItem, inventorySchema, pushSchema, release, reserve, setInventory, stockReservation,
+  sweepStaleReservations } from '@openprim/commerce-inventory'
 import { commitStockReservation, reconcileStockReservation, getStockReservation,
   StockReservationError, isStockReservationError, type StockCommitmentReader, type StockReservationTarget,
 } from './commitments.js'

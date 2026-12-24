@@ -12,6 +12,7 @@ export default defineConfig(
       'src/catalog.ts',
       'src/purchase.ts',
       'src/paypal.ts',
+      'src/commitments.ts',
     ],
     neverBundle: [
       '@openprim/commerce-catalog',

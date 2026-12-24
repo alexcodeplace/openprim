@@ -1,16 +1,23 @@
 import { and, eq, isNull, sql } from 'drizzle-orm'
 import { getTransactionIdentity, isTransactionCapabilityError, type PostgresTransaction, type Querier } from '@openprim/db'
-import { isInventoryItemNotFoundError, isInventoryValidationError, isOversoldError } from './errors.js'
-import { retryError } from './retry.js'
-import { stockReservation, type InventorySchema } from './schema.js'
-import { StockReservationError, isStockReservationError } from './commitment-errors.js'
-import { lockReservation, reservationView, type LockedReservation } from './reservation-lock.js'
-import { applyConsumption, applyRelease } from './reservation-effects.js'
-import type { StockCommitmentFacts, StockCommitmentReader, StockReservation, StockReservationTarget } from './commitment-types.js'
+import { isInventoryItemNotFoundError, isInventoryValidationError, isOversoldError, isStockReservationError, StockReservationError,
+  stockReservation, type InventorySchema } from '@openprim/commerce-inventory'
+import { applyConsumption, applyRelease, lockReservation, reservationView, retryError, type LockedReservation,
+  type StockReservation, type StockReservationTarget } from '@openprim/commerce-inventory/holds'
 
-export { StockReservationError, isStockReservationError } from './commitment-errors.js'
-export type { StockReservationErrorCode } from './commitment-errors.js'
-export type { StockCommitmentFacts, StockCommitmentReader, StockCommitmentState, StockReservation, StockReservationTarget } from './commitment-types.js'
+export { isStockReservationError, StockReservationError, type StockReservationErrorCode } from '@openprim/commerce-inventory'
+export type { StockReservation, StockReservationTarget } from '@openprim/commerce-inventory/holds'
+
+export type StockCommitmentState = 'draft' | 'committed' | 'paid' | 'cancelled' | 'unknown'
+export interface StockCommitmentFacts extends StockReservationTarget {
+  skuId: string
+  qty: number
+  state: StockCommitmentState
+}
+/** Locks the authoritative source in this transaction. No provider I/O or client-supplied payment verdict. */
+export interface StockCommitmentReader<S extends InventorySchema> {
+  readCommitment(tx: PostgresTransaction<S>, target: StockReservationTarget): Promise<StockCommitmentFacts | null>
+}
 
 function uuid(value: unknown, field: string): string {
   if (typeof value !== 'string' || !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(value)) throw new StockReservationError('STOCK_RESERVATION_INVALID_INPUT', field)

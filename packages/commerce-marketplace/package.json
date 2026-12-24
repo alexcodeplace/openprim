@@ -67,6 +67,11 @@
       "types": "./dist/paypal.d.ts",
       "import": "./dist/paypal.js",
       "default": "./dist/paypal.js"
+    },
+    "./commitments": {
+      "types": "./dist/commitments.d.ts",
+      "import": "./dist/commitments.js",
+      "default": "./dist/commitments.js"
     }
   },
   "files": [

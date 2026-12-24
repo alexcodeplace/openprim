@@ -78,70 +78,8 @@ GROUP BY sku_id, holder_ref HAVING count(*) > 1;
 Release the ones that no open checkout refers to with `release(tx, id)`, then run the migration again. `release` refuses a hold that
 is committed to a payment. Nothing is released for you, because only your app knows which hold a checkout uses.
 
-## Payment commitments
+## Holds with rules of your own
 
-The optional `@openprim/commerce-inventory/commitments` entrypoint adds
-`commitStockReservation`, `reconcileStockReservation` and holder-scoped `getStockReservation`.
-Register the root inventory schema and run its additive upgrade before using this runtime.
-Existing uncommitted holds keep their original deadlines and IDs.
-
-```ts
-import { reserve } from '@openprim/commerce-inventory'
-import { commitStockReservation, reconcileStockReservation,
-  type StockCommitmentReader,
-} from '@openprim/commerce-inventory/commitments'
-
-// reserve and source-line linkage belong to one authoritative checkout transaction.
-const reservation = await db.transaction(async tx => {
-  const held = await reserve(tx, { skuId, qty, holderRef: checkoutId, now: serverNow })
-  await recordOriginalCheckoutStock(tx, checkoutId, held.reservationId, skuId, qty)
-  return { reservationId: held.reservationId, holderRef: checkoutId }
-})
-
-// Before provider I/O, commit both the source and its stock promise in one transaction.
-await db.transaction(async tx => {
-  await commitOriginalCheckoutIntent(tx, checkoutId)
-  await commitStockReservation(tx, source, reservation)
-})
-
-// A verified outcome is persisted and reconciled later, without recharging the provider.
-await db.transaction(async tx => {
-  await recordVerifiedCheckoutOutcome(tx, checkoutId, outcome)
-  await reconcileStockReservation(tx, source, reservation)
-})
-```
-
-The example host functions are source-domain adapters, not missing stock algorithms.
-`StockCommitmentReader<S>` locks the actual owned checkout and reads its original
-reservation/SKU/quantity linkage using the supplied active transaction. It must derive paid
-or definitive cancellation from real source records, not request flags. Authentication
-happens at the caller's buyer/seller/admin boundary; holderRef is derived from that owned
-checkout, not freely selected client JSON. No provider I/O occurs inside the adapter.
-
-After commitment, the ordinary expiry sweep skips the hold and legacy consume/release
-refuse it. Unknown outcomes retain capacity, even after the original quote deadline. Paid
-resolution consumes the original hold exactly once; definitive cancellation releases it
-exactly once. A cancelled source cannot later be treated as paid without an integrity
-conflict. A new commitment on an already expired/released hold fails and must roll back the
-source's own commit transition. It never silently renews a quote or mints replacement stock.
-
-The older delayed-payment strategy remains available when explicitly chosen: allocate at
-settlement using the reservation-aware direct stock operation, and handle a failed claim
-as unfulfillable/refund/backorder through the order workflow. Do not mix that strategy with
-a protected commitment or assume consume-false means a paid order has stock backing.
-
-All consuming paths now lock the inventory parent before the reservation and reuse the
-original consumption/release SQL. The active sum, stock-counter arithmetic and oversell
-checks are unchanged. Exact postconditions detect suppressed or altered database effects;
-a failed nested mutation prevents the outer transaction from partially committing.
-
-Errors are structural (`isStockReservationError` and the existing stock/transaction guards).
-Unknown source/persistence failures through the new capability have safe error codes, not
-raw provider/SQL payloads. Public snapshots preserve original IDs, deadlines and commitment
-history. Schedule recovery through the existing checkout/outbox jobs; this module does not
-introduce a payment provider, customer table, scheduler or another inventory counter.
-
-Co-located tests and the mandatory native public-export proof cover both sweep/commit lock
-orders, payment-versus-cancellation, competing stock use, legacy bypass and failed effects.
-Those fixture proofs do not establish a working marketplace adapter until the actual
-checkout composition is separately verified.
+`reserve`, `consume` and `release` are what a shop needs. A package that ties a hold to a payment, as the purchases of
+`@openprim/commerce-marketplace` do, finds the steps they are made of in `@openprim/commerce-inventory/holds`: `lockReservation` first, then
+`applyConsumption` or `applyRelease` in the same transaction.

@@ -174,6 +174,13 @@ is the existing validated PurchaseView, or null if that buyer has no matching so
 Administrator roles do not broaden this buyer-only read. Ready, committed and terminal
 sources remain their actual states; reading one cannot authorize a second charge.
 
+### Stock that waits for a payment
+
+`@openprim/commerce-marketplace/commitments` ties a hold from `reserve` to a payment, and `/purchase` uses it for you.
+`commitStockReservation` runs in the transaction that starts the payment. From then on the hold doesn't expire, and only
+`reconcileStockReservation` ends it: a paid order takes the stock, and a cancelled one frees it. Both ask your `StockCommitmentReader`,
+which locks the order and says how it is. As long as nobody knows how the payment ended, the stock stays held.
+
 ### Purchases that nobody pays
 
 A purchase that is `ready` keeps its promotion code and the buyer's credit until somebody cancels it, also after `expiresAt`. So run a

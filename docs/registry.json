@@ -550,7 +550,7 @@
           "name": "."
         },
         {
-          "name": "commitments"
+          "name": "holds"
         },
         {
           "name": "ownership"
@@ -587,6 +587,9 @@
         },
         {
           "name": "catalog"
+        },
+        {
+          "name": "commitments"
         },
         {
           "name": "documents"
