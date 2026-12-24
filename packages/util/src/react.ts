@@ -10,7 +10,7 @@ function handled<T>(work: Promise<T>): Promise<T> {
 }
 
 export interface Loaded<T> {
-  /** `undefined` until the first answer. It stays while you load again. */
+  /** `undefined` until the first answer. It stays while you load the same again, also when that fails, and goes at once for other `deps`. */
   data: T | undefined
   loading: boolean
   /** Why the last try failed. */
@@ -21,6 +21,8 @@ export interface Loaded<T> {
 export interface LoadOptions<T> {
   /** What your server has loaded already. Then nothing is asked until `reload` or a change of `deps`. */
   initialData?: T
+  /** Keeps the old data while it loads for other `deps`, too. For example a list below a search field. */
+  keepData?: boolean
 }
 
 /**
@@ -28,11 +30,14 @@ export interface LoadOptions<T> {
  * uses: when one of them changes, it loads again, and a late answer for the old ones is dropped. `QueryBoundary` of
  * `@openprim/ui-primitives` shows the result, with waiting and errors.
  */
-export function useLoad<T>(load: (signal: AbortSignal) => Promise<T>, deps: readonly unknown[] = [], { initialData }: LoadOptions<T> = {}): Loaded<T> {
+export function useLoad<T>(load: (signal: AbortSignal) => Promise<T>, deps: readonly unknown[] = [], { initialData, keepData = false }: LoadOptions<T> = {}): Loaded<T> {
   const seeded = initialData !== undefined
   const [round, setRound] = useState(0)
   const all = [...deps, round]
-  const [{ values, ...state }, setState] = useState<Omit<Loaded<T>, 'reload'> & { values: readonly unknown[] }>({ data: initialData, loading: !seeded, error: null, values: all })
+  // `values` are what it asks for, and `owner` the `deps` that `data` belongs to.
+  const [{ values, owner, ...state }, setState] = useState<Omit<Loaded<T>, 'reload'> & { values: readonly unknown[]; owner: readonly unknown[] }>({
+    data: initialData, loading: !seeded, error: null, values: all, owner: deps,
+  })
   // React draws once with the new values before the effect asks for them.
   const changed = !same(values, all)
 
@@ -47,20 +52,23 @@ export function useLoad<T>(load: (signal: AbortSignal) => Promise<T>, deps: read
     const controller = new AbortController()
     const { signal } = controller
     setState((before) => ({ ...before, loading: true, error: null, values: all }))
-    const settle = (result: Partial<Loaded<T>>) => {
+    const settle = (result: { data: T; owner: readonly unknown[] } | { error: Error }) => {
       if (signal.aborted) return
       settled.current = all
       setState((before) => ({ ...before, loading: false, ...result }))
     }
     void (async () => latest.current(signal))().then(
-      (data) => settle({ data }),
+      (data) => settle({ data, owner: deps }),
       (reason: unknown) => settle({ error: asError(reason) }),
     )
     return () => controller.abort()
   }, all)
 
   const reload = useCallback(() => setRound((before) => before + 1), [])
-  return { ...state, loading: state.loading || changed, error: changed ? null : state.error, reload }
+  const loading = state.loading || changed
+  // Never the old record beside the error of another one.
+  const data = same(owner, deps) || (keepData && loading) ? state.data : undefined
+  return { data, loading, error: changed ? null : state.error, reload }
 }
 
 /** One page of a list. `nextCursor` says where the next one starts, and is `null` at the end. */
@@ -70,7 +78,7 @@ export interface Page<T> {
 }
 
 export interface List<T> {
-  /** All pages so far. Empty until the first answer. */
+  /** All pages so far. Empty until the first answer, and at once for other `deps`. */
   items: T[]
   loading: boolean
   /** Why the last try failed: the first page, or the next one. */
@@ -119,13 +127,16 @@ export function useList<T>(load: (request: ListRequest) => Promise<Page<T>>, dep
     const { signal } = (stop.current = new AbortController())
     // React shows a new first page a moment before it stops this call.
     const late = () => signal.aborted || latest.current.list?.first !== before.first
+    // The old list can come back, when somebody changes a filter and changes it back.
+    const leave = () => setLater((now) => (now?.first === before.first && now.loadingMore ? { ...now, loadingMore: false } : now))
     change({ loadingMore: true, error: null })
     return handled((async () => {
       try {
         const page = await latest.current.load({ cursor: before.nextCursor!, signal })
-        if (!late()) change({ items: [...latest.current.list!.items, ...page.items], nextCursor: page.nextCursor, loadingMore: false })
+        if (late()) leave()
+        else change({ items: [...latest.current.list!.items, ...page.items], nextCursor: page.nextCursor, loadingMore: false })
       } catch (reason: unknown) {
-        if (late()) return
+        if (late()) return leave()
         const failure = asError(reason)
         change({ error: failure, loadingMore: false })
         throw failure

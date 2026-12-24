@@ -7,6 +7,7 @@ import {
   type EditorExtensionConfig,
 } from './extensions'
 import { useStableExtensionConfig } from './stable-extensions'
+import { textsFor, type EditorTexts } from './texts'
 
 export interface RichTextEditorProps {
   value: string
@@ -18,6 +19,8 @@ export interface RichTextEditorProps {
   readOnly?: boolean
   className?: string
   renderToolbar?: (state: RichTextEditorToolbarState) => ReactNode
+  /** Your own words for the buttons, for example in another language. */
+  texts?: Partial<EditorTexts>
 }
 
 function useToolbarState(editor: Editor | null): RichTextEditorToolbarState {
@@ -53,6 +56,7 @@ export function RichTextEditor({
   readOnly = false,
   className,
   renderToolbar,
+  texts,
 }: RichTextEditorProps) {
   const stableExtensions = useStableExtensionConfig(extensions)
   const resolvedExtensions = useMemo(
@@ -138,7 +142,7 @@ export function RichTextEditor({
 
   return (
     <div className={className ? `${EDITOR_SURFACE_CLASSES} ${className}` : EDITOR_SURFACE_CLASSES}>
-      {renderToolbar ? renderToolbar(toolbarState) : <DefaultToolbar {...toolbarState} />}
+      {renderToolbar ? renderToolbar(toolbarState) : <DefaultToolbar {...toolbarState} aria-label={textsFor(texts).formatting(ariaLabel)} texts={texts} />}
       <EditorContent editor={editor} />
     </div>
   )

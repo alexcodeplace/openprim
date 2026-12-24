@@ -138,8 +138,10 @@ function Orders() {
 }
 ```
 
-- **`useLoad(load, deps)`** loads again when one of `deps` changes, and drops a late answer for the old ones. `data` stays while it loads again.
-- **`useList(load, deps)`** wants pages of `{ items, nextCursor }`, with `null` at the end. `setItems` changes them in the browser, for example
+- **`useLoad(load, deps)`** loads again when one of `deps` changes, and drops a late answer for the old ones. `data` stays while you
+  `reload()`, also when that fails. For other `deps` it goes at once, so nobody sees the old order below the new number. `{ keepData: true }` keeps
+  it while the new one loads, for example for a list below a search field.
+- **`useList(load, deps)`** wants pages of `{ items, nextCursor }`, with `null` at the end. Other `deps` start with an empty list. `setItems` changes them in the browser, for example
   after a delete.
 - **`useCall(call)`** runs something, and says that it runs and what went wrong. When it runs twice at once, that is the last one. The error is also thrown, for code that waits. If you don't
   wait, there is nothing to catch.

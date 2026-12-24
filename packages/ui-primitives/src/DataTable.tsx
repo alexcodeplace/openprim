@@ -5,7 +5,7 @@ import { getPageRows, SelectionCheckbox, usePageSelection, type DataTableSelecti
 import { errorText } from './error-text'
 import { ErrorState } from './ErrorState'
 import { Input } from './Input'
-import { Pagination } from './Pagination'
+import { Pagination, type PaginationTexts } from './Pagination'
 import { MoreButton, readQuery, textsFor, useKeepFocus, useMounted, type AnyQuery, type ListLike, type QueryTexts } from './query'
 import { Skeleton } from './Skeleton'
 import { Table } from './Table'
@@ -66,7 +66,25 @@ export interface DataTablePaginationOptions {
   /** How many pages your server has. Then `rows` is one page. */
   pageCount?: number
   label?: string
+  /** Your own words for the buttons, for example in another language. */
+  texts?: Partial<PaginationTexts>
   showBoundaryControls?: boolean
+}
+
+export interface DataTableTexts extends QueryTexts {
+  /** For screen readers, how many rows a search has found. */
+  results(count: number): string
+  /** For screen readers, while your server searches. */
+  searching: string
+  /** The name of the handle that makes a column wider. */
+  resize(column: string): string
+}
+
+const TEXTS: Pick<DataTableTexts, 'results' | 'searching' | 'resize' | 'empty'> = {
+  results: (count) => `${count} results`,
+  searching: 'Loading results…',
+  resize: (column) => `Resize ${column} column`,
+  empty: 'No results.',
 }
 
 export interface DataTableProps<T> {
@@ -91,8 +109,8 @@ export interface DataTableProps<T> {
   /** People change the width of the columns. */
   resizable?: boolean | DataTableColumnResizingOptions
   emptyState?: React.ReactNode
-  /** Your own words for waiting, an error and the next page. */
-  texts?: Partial<QueryTexts>
+  /** Your own words, for example in another language. */
+  texts?: Partial<DataTableTexts>
   className?: string
 }
 
@@ -153,7 +171,7 @@ function compareKeys(a: string | number | null, b: string | number | null): numb
 }
 
 interface ResizeHandleProps {
-  columnLabel: string
+  label: string
   width: number
   minWidth: number
   onResize(width: number): void
@@ -164,14 +182,14 @@ function inlineEndSign(element: HTMLElement): number {
   return direction === 'rtl' ? -1 : 1
 }
 
-function ResizeHandle({ columnLabel, width, minWidth, onResize }: ResizeHandleProps) {
+function ResizeHandle({ label, width, minWidth, onResize }: ResizeHandleProps) {
   const dragOrigin = React.useRef<{ pointerX: number; startWidth: number; inlineSign: number } | null>(null)
 
   return (
     <span
       role="separator"
       aria-orientation="vertical"
-      aria-label={`Resize ${columnLabel} column`}
+      aria-label={label}
       aria-valuenow={Math.round(width)}
       aria-valuemin={minWidth}
       tabIndex={0}
@@ -219,7 +237,7 @@ export function DataTable<T>({
   pagination,
   selection,
   resizable,
-  emptyState = 'No results.',
+  emptyState,
   texts: ownTexts,
   className,
 }: DataTableProps<T>) {
@@ -228,7 +246,7 @@ export function DataTable<T>({
   const resizing = optionsOf(resizable)
   const search = optionsOf<DataTableSearchOptions>(typeof givenSearch === 'string' ? { label: givenSearch } : givenSearch)
 
-  const texts = textsFor(caption, ownTexts)
+  const texts: DataTableTexts = { ...textsFor(caption), ...TEXTS, ...ownTexts }
   const source: AnyQuery<readonly T[]> = givenQuery ?? ({ items: givenRows ?? NO_ROWS, loading: false, error: null } satisfies ListLike<readonly T[]>)
   const { status, data, busy, error, retry } = readQuery(source, useMounted())
   const rows = data ?? NO_ROWS
@@ -350,9 +368,9 @@ export function DataTable<T>({
     </div>
   ) : null
 
-  let searchAnnouncement = `${serverResultCount ?? sorted.length} results`
+  let searchAnnouncement = texts.results(serverResultCount ?? sorted.length)
   if (error) searchAnnouncement = announceAsyncSearch ? errorText(error, texts.failed) : ''
-  else if (busy) searchAnnouncement = announceAsyncSearch ? 'Loading results…' : ''
+  else if (busy) searchAnnouncement = announceAsyncSearch ? texts.searching : ''
 
   return (
     <div ref={region} tabIndex={-1} className={cn('flex min-w-0 flex-col gap-3 outline-none', className)} aria-busy={(busy && !announceAsyncSearch) || undefined}>
@@ -396,7 +414,7 @@ export function DataTable<T>({
           <Skeleton variant="block" />
         </div>
       ) : paginated.length === 0 ? (
-        <div className="text-sm text-fg-muted">{emptyState}</div>
+        <div className="text-sm text-fg-muted">{emptyState ?? texts.empty}</div>
       ) : (
         <div className="min-w-0 overflow-x-auto">
           <Table caption={caption} className={anyWidth ? 'table-fixed' : undefined}>
@@ -435,7 +453,7 @@ export function DataTable<T>({
                       onSort={sortEnabled ? () => cycleSort(column.id) : undefined}
                       beside={resizeEnabled ? (
                         <ResizeHandle
-                          columnLabel={columnLabel(column)}
+                          label={texts.resize(columnLabel(column))}
                           width={width || (column.minWidth ?? MIN_WIDTH_DEFAULT)}
                           minWidth={column.minWidth ?? MIN_WIDTH_DEFAULT}
                           onResize={(next) => setWidths({ ...widths, [column.id]: next })}
@@ -489,6 +507,7 @@ export function DataTable<T>({
           onPageChange={setPage}
           showBoundaryControls={pagination?.showBoundaryControls}
           label={pagination?.label ?? `${caption} pagination`}
+          texts={pagination?.texts}
         />
       ) : null}
     </div>

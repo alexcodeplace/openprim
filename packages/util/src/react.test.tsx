@@ -45,6 +45,31 @@ describe('useLoad', () => {
     expect(signals).toHaveLength(2)
   })
 
+  it('never shows the old record beside another one that fails', async () => {
+    const load = vi.fn(async (id: string) => { if (id === 'b') throw new Error('not yours'); return `order ${id}` })
+    const seen: string[] = []
+    const { result, rerender } = renderHook(({ id }) => {
+      const loaded = useLoad(() => load(id), [id])
+      seen.push(`${id}: ${loaded.data}`)
+      return loaded
+    }, { initialProps: { id: 'a' } })
+    await waitFor(() => expect(result.current.data).toBe('order a'))
+    rerender({ id: 'b' })
+    await waitFor(() => expect(result.current.error?.message).toBe('not yours'))
+    expect(result.current).toMatchObject({ data: undefined, loading: false })
+    expect(seen).not.toContain('b: order a')
+  })
+
+  it('keeps the old data while it loads for other values when the app says so', async () => {
+    const { result, rerender } = renderHook(({ word }) => useLoad(async () => { if (word === 'x') throw new Error('offline'); return `found ${word}` }, [word], { keepData: true }), { initialProps: { word: 'a' } })
+    await waitFor(() => expect(result.current.data).toBe('found a'))
+    rerender({ word: 'ab' })
+    expect(result.current).toMatchObject({ data: 'found a', loading: true })
+    await waitFor(() => expect(result.current).toMatchObject({ data: 'found ab', loading: false }))
+    rerender({ word: 'x' })
+    await waitFor(() => expect(result.current).toMatchObject({ data: undefined, loading: false, error: { message: 'offline' } }))
+  })
+
   it('says that it loads as soon as the values change, and loads again when they change back before the answer', async () => {
     const load = vi.fn((id: string) => (id === 'b' ? new Promise<string>(() => {}) : Promise.resolve(`order ${id}`)))
     const seen: Array<[string, boolean]> = []
@@ -123,6 +148,19 @@ describe('useList', () => {
     await waitFor(() => expect(load).toHaveBeenCalledTimes(3))
     await act(async () => waiting[0]!({ items: ['late'], nextCursor: null }))
     expect(result.current).toMatchObject({ items: ['a', 'b'], hasMore: true, loadingMore: false, error: null })
+  })
+
+  it('is empty at once for another filter, and goes on where it was when the filter comes back', async () => {
+    const waiting: Array<(page: Page<string>) => void> = []
+    const load = vi.fn((status: string, cursor?: string) => (cursor || status === 'closed' ? new Promise<Page<string>>((resolve) => waiting.push(resolve)) : Promise.resolve({ ...PAGES['first']! })))
+    const { result, rerender } = renderHook(({ status }) => useList(({ cursor }) => load(status, cursor), [status]), { initialProps: { status: 'open' } })
+    await waitFor(() => expect(result.current.hasMore).toBe(true))
+    act(() => void result.current.loadMore())
+    rerender({ status: 'closed' })
+    expect(result.current).toMatchObject({ items: [], loading: true, hasMore: false, loadingMore: false })
+    await act(async () => waiting[0]!({ items: ['late'], nextCursor: null }))
+    rerender({ status: 'open' })
+    await waitFor(() => expect(result.current).toMatchObject({ items: ['a', 'b'], loading: false, loadingMore: false, hasMore: true }))
   })
 
   it('waits with the next page until the first one is there', async () => {
