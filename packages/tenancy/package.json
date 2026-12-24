@@ -40,11 +40,6 @@
       "import": "./dist/rbac-triad.js",
       "default": "./dist/rbac-triad.js"
     },
-    "./rbac-flat": {
-      "types": "./dist/rbac-flat.d.ts",
-      "import": "./dist/rbac-flat.js",
-      "default": "./dist/rbac-flat.js"
-    },
     "./isolation-fk": {
       "types": "./dist/isolation-fk.d.ts",
       "import": "./dist/isolation-fk.js",

@@ -316,7 +316,7 @@ const store = createMemoryTenancyStore()
 const tenancy = createTenancy({
   store,
   isolation: createFkIsolation({ tables: [tenancyItems] }),
-  rbac: triadRbac,
+  roles: triadRbac,
 })
 
 const tenant = await store.createTenant({
@@ -332,12 +332,11 @@ await store.addMember({
   status: 'active',
 })
 
-const adminCaps = await tenancy.resolveCapabilities('admin-user', tenant.id)
+const { capabilities: adminCaps } = await tenancy.actor(tenant.id, 'admin-user')
 assert.ok(adminCaps.includes('tasks:read'))
 assert.ok(!adminCaps.includes('billing:manage'))
 
-const missingCaps = await tenancy.resolveCapabilities('nobody', tenant.id)
-assert.deepEqual(missingCaps, [])
+assert.deepEqual(await tenancy.actor(tenant.id, 'nobody'), { userId: 'nobody', tenantId: tenant.id, capabilities: [] })
 
 console.log('SMOKE PASS: tenancy RLS structural floor + fk fail-closed + triad caps + missing membership deny')
 

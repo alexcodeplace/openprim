@@ -6,7 +6,6 @@ export default defineConfig({
     entry: [
       'src/index.ts',
       'src/rbac-triad.ts',
-      'src/rbac-flat.ts',
       'src/isolation-fk.ts',
       'src/isolation-rls.ts',
       'src/store-db/index.ts',
