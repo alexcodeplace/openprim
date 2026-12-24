@@ -7,7 +7,7 @@
  */
 import type { MailAdapter } from '@openprim/mail'
 import { assertCan } from '@openprim/util/actor'
-import { flag, handleCalls, listOf, maybe, openWrite, read, text, write } from '@openprim/util/calls'
+import { flag, handleCalls, listOf, maybe, oneOf, openWrite, read, text, write } from '@openprim/util/calls'
 import { createApiKeys } from './api-keys.js'
 import { listLog, record, teamOf } from './audit.js'
 import { createSignIn } from './auth.js'
@@ -27,6 +27,7 @@ const TEXTS = {
   SLUG_TAKEN: 'Another team has this address already.',
   ALREADY_MEMBER: 'This person is in your team already.',
   NOT_A_MEMBER: 'This person is not in your team.',
+  NOT_THE_OWNER: 'Only the owner can do this.',
   LAST_OWNER: 'A team needs an owner. Please hand it over first.',
   INVALID_EMAIL: 'Please check the email address.',
   INVITATION_OVER: 'This link does not work any more. Please ask for a new one.',
@@ -96,7 +97,8 @@ export function createApp(db: Db, { origin, mail, payments, webhooks: webhookOpt
       handOver: write({ userId: text, leave: flag }, ({ userId, leave }, actor) => team.handOver(actor, userId, leave)),
 
       invitations: read({}, (_input, actor) => team.invitations.list(actor)),
-      invite: write({ email: text, role: text }, ({ email, role }, actor) => team.invitations.invite(actor, { email, roleKey: role })),
+      invite: write({ email: text, role: oneOf('member', 'admin') }, ({ email, role }, actor) => team.invitations.invite(actor, { email, roleKey: role })),
+      sendInvitationAgain: write({ id: text }, ({ id }, actor) => team.invitations.sendAgain(actor, id)),
       takeBackInvitation: write({ id: text }, ({ id }, actor) => team.invitations.takeBack(actor, id)),
       // For the page behind the link. It is no `read`, because the secret would be in the address then, and in the logs.
       findInvitation: openWrite({ secret: text }, ({ secret }) => team.invitations.find(secret)),

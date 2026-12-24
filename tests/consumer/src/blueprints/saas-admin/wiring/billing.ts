@@ -1,6 +1,6 @@
 /**
  * The Pro plan is a subscription at Stripe. `dbSubscriptions` keeps it, and says in one transaction with it which plan the team has now: after a
- * payment, when a card is refused for days, after a refund, and at the end.
+ * payment, when a card is refused for days, after a refund, and at the end. It needs `npm install stripe`, too.
  */
 import { ingestWebhook, type PaymentProvider } from '@openprim/billing'
 import { dbWebhookEvents } from '@openprim/billing/store-db'
@@ -59,7 +59,11 @@ export function createBilling(db: Db, { payments, jobs, origin }: { payments: Pa
     /** They keep the plan for what they have paid. */
     async cancel(actor: Actor): Promise<void> {
       const owner = payingTeam(actor)
-      if (!(await subscriptions.cancel({ owner }))) throw refusal('NO_SUBSCRIPTION', 404)
+      const before = await subscriptions.get(owner)
+      const after = await subscriptions.cancel({ owner })
+      if (!after) throw refusal('NO_SUBSCRIPTION', 404)
+      // A second click, or one that is over already.
+      if (before?.status === after.status && before.endsAt?.getTime() === after.endsAt?.getTime()) return
       // `plan.changed` says that it ends, and this says who wanted it.
       await record(db, actor, 'plan.cancelled', ['team', owner])
     },

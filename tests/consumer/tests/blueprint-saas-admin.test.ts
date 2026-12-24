@@ -187,7 +187,11 @@ describe('blueprint: saas-admin — sign-in → teams → plan → limits → AP
     const email = 'bob@example.com'
     expect((await page.write('invite', team, { email, role: 'member' })).status).toBe(200)
     expect((await page.read('invitations', team)).answer?.invitations).toMatchObject([{ email, roleKey: 'member' }])
+    const lost = linkTo(email)
+    const { id } = (await page.read('invitations', team)).answer?.invitations[0]
+    expect((await page.write('sendInvitationAgain', team, { id })).status).toBe(200)
     const secret = linkTo(email)
+    expect((await openBrowser().write('findInvitation', undefined, { secret: lost })).answer).toEqual({ findInvitation: null })
     expect((await openBrowser().write('findInvitation', undefined, { secret })).answer?.findInvitation).toMatchObject({ email, team: { name: 'acme' } })
 
     const bob = await signUp(email)
@@ -333,10 +337,11 @@ describe('blueprint: saas-admin — sign-in → teams → plan → limits → AP
     expect(await plan()).toEqual(first)
     expect(await acme.page.write('subscribe', acme.team)).toMatchObject({ status: 409, answer: { error: { code: 'ALREADY_SUBSCRIBED' } } })
 
-    expect((await acme.page.write('cancelPlan', acme.team)).status).toBe(200)
+    // They click twice.
+    for (let i = 0; i < 2; i++) expect((await acme.page.write('cancelPlan', acme.team)).status).toBe(200)
     // They have paid for this month.
     expect((await acme.page.read('plan', acme.team)).answer?.plan.plan).toBe('pro')
-    expect(await actionsOf(acme.page, acme.team)).toContain('plan.cancelled')
+    expect((await actionsOf(acme.page, acme.team)).filter((action) => action === 'plan.cancelled')).toHaveLength(1)
 
     await app.timer()
     expect(mails.filter(({ subject }) => subject === 'Thank you for your payment').map(({ to }) => to)).toEqual(['acme@example.com'])
