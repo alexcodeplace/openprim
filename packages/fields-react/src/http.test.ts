@@ -27,6 +27,8 @@ beforeAll(async () => {
   await registerFieldGroups(db, [
     { key: 'specs', label: 'Specifications', location: { entityType: 'product' }, fields: [{ key: 'weight', label: 'Weight', type: 'number', min: 0 }] },
     { ...care, key: 'sofas', title: 'Sofas', location: [[{ parameter: 'subType', operator: 'eq', value: 'sofa' }]] },
+    // `where` does not tell the status, so nobody could save this one.
+    { ...care, key: 'unsold', title: 'Unsold', location: [[{ parameter: 'entityType', operator: 'eq', value: 'product' }, { parameter: 'status', operator: 'neq', value: 'sold' }]] },
     { ...care, key: 'chairs', title: 'Chairs', location: [[{ parameter: 'subType', operator: 'eq', value: 'chair' }]] },
   ])
 }, 120_000)

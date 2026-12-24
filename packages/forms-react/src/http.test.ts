@@ -11,6 +11,7 @@ import { httpForms } from './http.js'
 
 const SITE = 'https://app.example.com', secret = 'a secret for the tests'
 const contact: FormDef = { id: 'contact', fields: [{ name: 'email', type: 'email', label: 'Email', required: true }], antispam: { honeypot: 'website', minFillMs: 0 } }
+const guarded: FormDef = { ...contact, id: 'guarded', antispam: { challenge: { verify: async (answer) => answer === 'a human' } } }
 let db: FormsDb, stop: () => Promise<void>
 let user: { userId: string; capabilities: string[] } | null, allowed: boolean, more: Partial<HandleFormsOptions>, messages: StoredSubmission[]
 
@@ -31,7 +32,7 @@ beforeEach(() => {
     if (init.method === 'POST') headers.set('origin', SITE)
     headers.set('user-agent', 'a browser')
     return handleForms(new Request(new URL(url, SITE), { ...init, headers }), {
-      db, origin: SITE, actor: () => user, forms: [contact], secret, getIp: () => '192.0.2.1',
+      db, origin: SITE, actor: () => user, forms: [contact, guarded], secret, getIp: () => '192.0.2.1',
       visitorLimit: limitVisitors({ limit: async () => ({ success: allowed }) }, () => '192.0.2.1'), onMessage: (message) => { messages.push(message) }, ...more,
     } as HandleFormsOptions)
   })
@@ -54,6 +55,17 @@ it('take in a message, show it and delete it', async () => {
   expect([...first.items, ...second.items].map(({ spam }) => spam).sort()).toEqual([false, true])
   await client.delete('contact', sent.id)
   expect((await client.list('contact')).items).toEqual([])
+})
+
+it('save a message once that was sent twice, and believe a captcha', async () => {
+  const { _key, _renderToken } = await formToken(contact, secret), data = { email: 'twice@example.com', _key }
+  const [first, second] = [await client.submit('contact', data, _renderToken), await client.submit('contact', data, _renderToken)]
+  expect(first).toMatchObject({ ok: true })
+  expect(second).toEqual(first)
+  expect(messages).toHaveLength(1)
+  await client.submit('guarded', { email: 'ann@example.com' }, undefined, 'a human')
+  await client.submit('guarded', { email: 'bot@example.com' })
+  expect(messages.slice(1).map(({ spam }) => spam)).toEqual([false, true])
 })
 
 it('say which field was wrong, and save nothing', async () => {
