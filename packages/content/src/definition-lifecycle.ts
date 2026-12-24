@@ -1,9 +1,9 @@
-import { sql, type SQL } from 'drizzle-orm'
+import { sql, type SQL, type SQLWrapper } from 'drizzle-orm'
 import { canonicalContentMigrationHash } from './canonical-hash.js'
 import { CONTENT_HIERARCHY_MAX_DEPTH } from './hierarchy.js'
 import { assertActiveContentTransaction, type ContentSchemaValue, type ContentTransaction } from './schema.js'
 import { compileContentRoutes, ContentRouteError } from './routes.js'
-import { followDefinition, lockContentDefinitions, readRows } from './rows.js'
+import { followDefinition, lockContentDefinitions, readRows, saveAlong } from './rows.js'
 import type { Actor } from '@openprim/util/actor'
 import {
   ContentDefinitionError,
@@ -133,16 +133,8 @@ export type ContentDefinitionEvent =
       authorizationPolicyVersion: string
     }
 
-export interface ContentDefinitionAudit {
-  record(tx: ContentDefinitionExecutor, event: ContentDefinitionEvent): Promise<void>
-}
-export interface ContentDefinitionOutbox {
-  enqueue(tx: ContentDefinitionExecutor, event: ContentDefinitionEvent): Promise<void>
-}
-export interface ContentDefinitionEffects {
-  audit: ContentDefinitionAudit
-  outbox?: ContentDefinitionOutbox
-}
+/** Hears of every change of a content type or status. The queries it returns are saved together with the change, or not at all. */
+export type OnDefinitionChange = (event: ContentDefinitionEvent) => readonly SQLWrapper[]
 
 export interface ContentBackupManifest {
   id: string
@@ -717,7 +709,7 @@ export async function applyContentTypeChange(
   actor: Actor,
   input: ContentTypeApplyInput,
   authorization: ContentDefinitionAuthorization,
-  effects: ContentDefinitionEffects,
+  onChange: OnDefinitionChange | undefined,
   opts: ContentTypeApplyOptions = {},
 ): Promise<ResolvedContentType | null> {
   const { result, mutation } = await planContentTypeChange(db, actor, input, authorization, opts, () => lockContentDefinitions(db, 'type'))
@@ -730,8 +722,7 @@ export async function applyContentTypeChange(
       }
     }
     for (const statement of mutation.statements) await db.execute(statement)
-    await effects.audit.record(db, mutation.event)
-    await effects.outbox?.enqueue(db, mutation.event)
+    await saveAlong(db, onChange?.(mutation.event))
   }
   return result
 }
@@ -869,14 +860,13 @@ export async function applyContentStatusChange(
   actor: Actor,
   input: ContentStatusApplyInput,
   authorization: ContentDefinitionAuthorization,
-  effects: ContentDefinitionEffects,
+  onChange: OnDefinitionChange | undefined,
   opts: { codeStatuses?: readonly CodeContentStatus[] } = {},
 ): Promise<ResolvedContentStatus | null> {
   const { result, mutation } = await planContentStatusChange(db, actor, input, authorization, opts, () => lockContentDefinitions(db, 'status'))
   if (mutation) {
     for (const statement of mutation.statements) await db.execute(statement)
-    await effects.audit.record(db, mutation.event)
-    await effects.outbox?.enqueue(db, mutation.event)
+    await saveAlong(db, onChange?.(mutation.event))
   }
   return result
 }
@@ -1212,7 +1202,7 @@ export async function applyContentCodeReconciliation(
     statusStrategies: Readonly<Record<string, ContentStatusChangeStrategy>>
   },
   authorization: ContentDefinitionAuthorization,
-  effects: ContentDefinitionEffects,
+  onChange: OnDefinitionChange | undefined,
   destructive?: ContentDestructiveDependencies,
   opts: CodeReassignmentOptions = {},
 ): Promise<CodeContentRegistrySnapshot> {
@@ -1347,8 +1337,7 @@ export async function applyContentCodeReconciliation(
     authorizationPolicyVersion: policyVersion, corpusHashes: Object.freeze([...new Set(corpusHashes)].sort()),
     affectedCounts: Object.freeze(affectedCounts), backupIds: Object.freeze([...new Set(verifiedBackups)].sort()),
   }
-  await effects.audit.record(db, event)
-  await effects.outbox?.enqueue(db, event)
+  await saveAlong(db, onChange?.(event))
   return result
 }
 
@@ -1957,7 +1946,7 @@ export async function restoreContentBackup(
   actor: Actor,
   input: ContentBackupRestoreInput,
   authorization: ContentDefinitionAuthorization,
-  effects: ContentDefinitionEffects,
+  onChange: OnDefinitionChange | undefined,
   deps: ContentDestructiveDependencies,
 ): Promise<ContentBackupRestoreResult> {
   const { result, mutation } = await planRestoreContentBackup(db, actor, input, authorization, deps, { lockParentRows: true })
@@ -1968,8 +1957,7 @@ export async function restoreContentBackup(
         throw new ContentDefinitionError('stale-impact', 'restore destination changed during the write')
       }
     }
-    await effects.audit.record(db, mutation.event)
-    await effects.outbox?.enqueue(db, mutation.event)
+    await saveAlong(db, onChange?.(mutation.event))
   }
   return result
 }

@@ -60,7 +60,6 @@ function obj(value:unknown, field:string):Record<string,unknown>{ if(typeof valu
 function str(value:unknown,field:string,max=8192):string{if(typeof value!=='string'||value.length>max)fail(field,`must be a string up to ${max} characters`);return value}
 function nonempty(value:unknown,field:string,max=4096):string{const s=str(value,field,max);if(!s.length)fail(field,'must not be empty');return s}
 function finite(value:unknown,field:string):number{if(typeof value!=='number'||!Number.isFinite(value))fail(field,'must be a finite number');return value}
-function safeInteger(value:unknown,field:string):number{const n=finite(value,field);if(!Number.isSafeInteger(n))fail(field,'must be a safe integer');return n}
 function serializable(value:unknown, limits=DEFAULT_LIMITS, field='value', depth=0, budget={nodes:0,bytes:0}):FieldStorageValue{
   if(depth>limits.maxDepth)fail(field,`exceeds maximum depth ${limits.maxDepth}`)
   if(value===null||typeof value==='boolean')return value

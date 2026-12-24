@@ -31,7 +31,7 @@ await pushSchema(db) // creates what is missing, and can run again
 | `@openprim/auth/oidc-provider-better-auth` | the ones of the engine, and the seven for `oauth_…` |
 | `@openprim/entitlements` | `entitlements`, `entitlement_tier_grants` |
 | `@openprim/helpdesk` | `support_messages`, `support_state_transitions`, `support_attachments`, `sla_policies` |
-| `@openprim/jobs/db-poll`, `@openprim/jobs/outbox` | `jobs`, `outbox` |
+| `@openprim/jobs`, `@openprim/jobs/outbox` | `jobs`, `outbox` |
 | `@openprim/ledger`, `@openprim/ledger/vesting` | `ledger_entries`, `wallet_balances`, `ledger_entry_vesting`, `wallet_vesting` |
 | `@openprim/menus` | `menus`, `menu_items` |
 | `@openprim/notifications/inbox` | `notifications` |

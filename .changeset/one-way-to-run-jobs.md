@@ -18,7 +18,7 @@ New are `jobs.cancel`, `jobs.failed`, `jobs.retry` and `jobs.nextDue`, a time fo
 
 ## What waits in your tables still runs
 
-- **The table `jobs`:** `jobs.run()` takes what waits there, with the tries that are left. Jobs that an old server was running get 15 more minutes, and then start again. Call `pushSchema(db)` once, or with Drizzle Kit make a migration: the table gets the index `jobs_due_idx` and no other change.
+- **The table `jobs`:** `jobs.run()` takes what waits there, with the tries that are left. Jobs that an old server was running get 15 more minutes to come to their end there, and then start again. Call `pushSchema(db)` once, or with Drizzle Kit make a migration: the table gets the index `jobs_due_idx` and no other change.
 - **The table `outbox`:** pass `outbox: true` to `createJobs`. It runs every row whose `processed_at` is empty and whose event type has a handler, also when `failed_at` is set. **If you gave a row up yourself, set its `processed_at` before the update.** The job keeps the ID of the row, and the row stays there as processed. Leave the setting on for as long as something still writes there.
 - **Cloudflare Queues:** the messages stay `{ type, payload }`. If you sent `{ outboxId }`, call `jobs.run()` when such a message comes.
 - **The table `job_lease`** is not used any more. You can drop it.
@@ -43,7 +43,7 @@ Stop the old servers before you start the new ones, if a job must not run twice.
 | Before | After |
 | --- | --- |
 | `pushSchema`, `jobsTable`, `jobsSchema` from `@openprim/jobs/db-poll` | the same from `@openprim/jobs` |
-| `db.insert(jobsTable).values({ type, payload, scheduledFor, maxAttempts })` | `jobs.add(tx, type, data, { at })`, and `tries` beside `run` |
+| `db.insert(jobsTable).values({ type, payload, scheduledFor, maxAttempts })` | `jobs.add(tx, type, data, { at })`, and `tries: maxAttempts` beside `run`. With that, jobs that wait also keep their waiting times, up to a day |
 | `insertRetryJob(tx, { id, type, payload, scheduledFor, maxAttempts })` | `jobs.add(tx, type, data, { id, at })`, which gives you the ID and not the row |
 | `claim(db, { limit })`, your handler, `markJobCompleted(db, id)` or `requeueAfterFailure(db, id, error)` | `jobs.run({ limit })` |
 | `runRetryJob(db, { workerId, leaseSeconds }, handler)` | `jobs.run({ limit: 1 })`, with `maxSeconds` in `createJobs`. Without `limit`, it runs everything that is due |
@@ -71,7 +71,7 @@ Stop the old servers before you start the new ones, if a job must not run twice.
 | `consume(registry, batch, env, options)` | `consume(handlers, batch, options)` |
 | A message whose type nobody knows or whose data does not fit was acknowledged | It goes back to the queue, and at the limit into the dead-letter queue. Give your queue one |
 | `onTerminalFailure`, `strict` | `onError`, as above |
-| `idempotency.key` as one text for all | a function of the job and its ID |
+| `idempotency.key` as one text for all | a function of the job and its ID, such as `(job, id) => id`. If you made a different text for each call, return the same text, and the keys in your store stay valid |
 | `enqueue(queue, body)` | `queue.send(body)` |
 | `resolveQueue(bindings, name)`, `QueueBinding`, `QueueBindings` | `bindings[name]` |
 

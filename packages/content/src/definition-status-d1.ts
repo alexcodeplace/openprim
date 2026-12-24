@@ -10,13 +10,11 @@ import {
   definitionD1Reads,
   prepareDefinitionImpactD1,
   prepareDefinitionMutationD1,
-  type ContentDefinitionD1ChangeDependencies,
+  type DefinitionD1Dependencies,
   type D1DefinitionDb,
 } from './definition-change-d1.js'
 import { ContentDefinitionError } from './registry.js'
 import type { CodeContentStatus, ContentStatusChangeStrategy, ResolvedContentStatus } from './status.js'
-
-export type ContentStatusD1Dependencies = ContentDefinitionD1ChangeDependencies
 
 function assertStrategy(strategy: ContentStatusChangeStrategy): void {
   if (strategy?.kind === 'reject') return
@@ -28,7 +26,7 @@ export async function preparePreviewContentStatusChangeD1(
   db: D1DefinitionDb,
   actor: Actor,
   input: ContentStatusPreviewInput,
-  deps: ContentStatusD1Dependencies,
+  deps: DefinitionD1Dependencies,
   opts: { codeStatuses?: readonly CodeContentStatus[] } = {},
 ): Promise<D1PreparedContribution<ContentDefinitionImpact>> {
   assertStrategy(input.strategy)
@@ -46,7 +44,7 @@ export async function prepareApplyContentStatusChangeD1(
   db: D1DefinitionDb,
   actor: Actor,
   input: ContentStatusApplyInput,
-  deps: ContentStatusD1Dependencies,
+  deps: DefinitionD1Dependencies,
   opts: { codeStatuses?: readonly CodeContentStatus[] } = {},
 ): Promise<D1PreparedContribution<ResolvedContentStatus | null>> {
   assertStrategy(input.strategy)

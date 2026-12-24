@@ -73,6 +73,12 @@ it('ends a job when its handler says that another try can not help', async () =>
   expect(onError).toHaveBeenCalledWith(expect.any(TerminalJobError), { id: sent.id, type: 'mail', attempt: 1, final: true })
 })
 
+it('ends a job whose handler returns something else, such as the answer of a provider', async () => {
+  const sent = message({ type: 'mail', payload: { n: 1 } })
+  await consume(defineJobs({ mail: { schema, run: () => ({ id: 'mail-1' }) as never } }), batch(sent))
+  expect(answers([sent])).toEqual([['done']])
+})
+
 it('sends a job later when its handler asks for it, within what the queue can do', async () => {
   const at = [30_000, -5_000, 40 * 60 * 60_000]
   const sent = at.map((_, n) => message({ type: 'mail', payload: { n } }))

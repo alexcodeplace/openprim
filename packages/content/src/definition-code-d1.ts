@@ -16,7 +16,7 @@ import {
   definitionD1Contribution,
   definitionD1Reads,
   prepareDefinitionMutationD1,
-  type ContentDefinitionD1ChangeDependencies,
+  type DefinitionD1Dependencies,
   type D1DefinitionDb,
 } from './definition-change-d1.js'
 import { canonicalContentMigrationHash as hash } from './canonical-hash.js'
@@ -36,11 +36,7 @@ type PreviewInput = Parameters<typeof previewContentCodeReconciliation>[2]
 type ApplyInput = Parameters<typeof applyContentCodeReconciliation>[2]
 type Proposed = Pick<PreviewInput, 'next' | 'typeStrategies' | 'statusStrategies'>
 
-/**
- * Authorize the deployment when no key is provided. For a type key, assert current
- * definition management and audited type-wide migration authority.
- */
-export type ContentCodeReconciliationD1Dependencies = ContentDefinitionD1ChangeDependencies & {
+type CodeD1Dependencies = DefinitionD1Dependencies & {
   readonly reassignment?: ContentTypeReassignmentCompatibility
 }
 
@@ -144,7 +140,7 @@ async function observe(
   scope: Awaited<ReturnType<typeof authority>>,
   input: Proposed,
   expectedCurrentVersion: string,
-  opts: Pick<ContentCodeReconciliationD1Dependencies, 'reassignment'>,
+  opts: Pick<CodeD1Dependencies, 'reassignment'>,
   staleCode: 'stale-definition' | 'stale-impact' = 'stale-definition',
 ) {
   const registry = await readRegistry(db)
@@ -252,7 +248,7 @@ async function definitionImpacts(impacts: readonly StoredImpactPlan[]) {
 }
 
 export async function prepareReadContentCodeRegistryVersionD1(
-  db: D1DefinitionDb, actor: Actor, deps: ContentCodeReconciliationD1Dependencies,
+  db: D1DefinitionDb, actor: Actor, deps: CodeD1Dependencies,
 ): Promise<D1PreparedContribution<string>> {
   const evidence = definitionD1Reads(db, deps)
   await authority(evidence, actor)
@@ -261,7 +257,7 @@ export async function prepareReadContentCodeRegistryVersionD1(
 }
 
 export async function preparePreviewContentCodeReconciliationD1(
-  db: D1DefinitionDb, actor: Actor, input: PreviewInput, deps: ContentCodeReconciliationD1Dependencies,
+  db: D1DefinitionDb, actor: Actor, input: PreviewInput, deps: CodeD1Dependencies,
 ): Promise<D1PreparedContribution<ContentCodeReconciliationPlan>> {
   if (typeof input.expectedCurrentVersion !== 'string' || !hashPattern.test(input.expectedCurrentVersion)) {
     throw new ContentDefinitionError('invalid-definition', 'expected a valid current code registry version')
@@ -375,7 +371,7 @@ async function migrationStatements(
 }
 
 export async function prepareApplyContentCodeReconciliationD1(
-  db: D1DefinitionDb, actor: Actor, input: ApplyInput, deps: ContentCodeReconciliationD1Dependencies,
+  db: D1DefinitionDb, actor: Actor, input: ApplyInput, deps: CodeD1Dependencies,
   destructive?: ContentDestructiveDependencies,
 ): Promise<D1PreparedContribution<CodeContentRegistrySnapshot>> {
   if (typeof input.planToken !== 'string' || !hashPattern.test(input.planToken) ||

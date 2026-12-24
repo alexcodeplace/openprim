@@ -153,7 +153,8 @@ export interface FieldsPublishedReversePlan {
 }
 export interface FieldsPublishedReverseCommand extends FieldsImportCommand { readonly expectedReversePlanId: string; readonly expectedPublishedValueCorpusVersion: string }
 export interface FieldsImportEvent { readonly kind: 'started'|'batchStaged'|'published'|'rolledBack'|'reversed'; readonly operationId: string; readonly importId: string; readonly principalId: string; readonly planId: string; readonly manifestHash: string; readonly state: FieldsImportJournal['state']; readonly version: string; readonly nextSection: FieldsImportSection|null; readonly nextOffset: number; readonly counts: FieldsImportPlan['counts'] }
-export interface FieldsImportEffects { audit(tx: FieldsTransaction,event: FieldsImportEvent):Promise<void>; enqueue(tx: FieldsTransaction,event: FieldsImportEvent):Promise<void> }
+/** Hears of every step of an import. The queries it returns are saved together with it, or not at all. */
+export type OnFieldsImportChange = (event: FieldsImportEvent) => readonly SQLWrapper[]
 
 export type FieldsImportErrorCode = 'validation'|'limit'|'access-denied'|'stale-plan'|'stale-journal'|'operation-conflict'|'integrity'|'not-found'
 export class FieldsImportError extends Error { override readonly name='FieldsImportError'; constructor(readonly code:FieldsImportErrorCode,message:string,readonly field?:string){super(message)} }
@@ -686,7 +687,7 @@ function sectionItems(plan:FieldsImportPlan,section:FieldsImportSection):readonl
   return Object.freeze((m.blockDocuments??[]).map((data)=>({kind:'blockDocument',data,key:sourceKey(data.sourceRef)})))
 }
 function codeCollision(plan:FieldsImportPlan,kind:'group'|'options'|'block',key:string):boolean{return plan.mappings[mappingKey(kind==='group'?'code-group':kind==='options'?'code-options':'code-block',key)]==='1'}
-async function emitImportEvent(tx:FieldsTransaction,effects:FieldsImportEffects|undefined,event:FieldsImportEvent):Promise<void>{if(!effects)return;await effects.audit(tx,event);await effects.enqueue(tx,event)}
+async function emitImportEvent(tx:FieldsTransaction,onChange:OnFieldsImportChange|undefined,event:FieldsImportEvent):Promise<void>{for(const query of onChange?.(event)??[])await tx.execute(query)}
 function importEvent(kind:FieldsImportEvent['kind'],operationId:string,journal:FieldsImportJournal,plan:FieldsImportPlan,principalId:string):FieldsImportEvent{return Object.freeze({kind,operationId,importId:journal.importId,principalId,planId:plan.planId,manifestHash:plan.manifestHash,state:journal.state,version:journal.version,nextSection:journal.nextSection,nextOffset:journal.nextOffset,counts:plan.counts})}
 function journalStorage(journal:FieldsImportJournal):FieldStorageValue{return jsonStorage(journal,'journal')}
 function receiptJournal(receiptResult:FieldStorageValue):FieldsImportJournal{const row=plain(receiptResult,'receipt.result');return Object.freeze({importId:boundedString(row.importId,'receipt.importId',128),version:boundedString(row.version,'receipt.version',64),planId:boundedString(row.planId,'receipt.planId',128),manifestHash:boundedString(row.manifestHash,'receipt.manifestHash',128),codeRegistryVersion:boundedString(row.codeRegistryVersion,'receipt.codeRegistryVersion',256),codeRegistryHash:boundedString(row.codeRegistryHash,'receipt.codeRegistryHash',128),staging:Object.freeze({hostSessionId:boundedString(plain(row.staging,'receipt.staging').hostSessionId,'receipt.staging.hostSessionId',512),visibility:'hiddenUntilPublish'}),scope:normalizeScope(row.scope as FieldsImportScope),authorizationPolicyVersion:boundedString(row.authorizationPolicyVersion,'receipt.authorizationPolicyVersion',256),state:boundedString(row.state,'receipt.state',32) as FieldsImportJournal['state'],nextSection:row.nextSection===null?null:boundedString(row.nextSection,'receipt.nextSection',32) as FieldsImportSection,nextOffset:Number(row.nextOffset)})}
@@ -695,7 +696,7 @@ function retainedPayloadBytes(value:unknown,field='import journal payload'):stri
   try{return JSON.stringify(value)}catch{fail('integrity',`${field} is not serializable`)}
 }
 
-export async function startFieldsImport(tx:FieldsTransaction,plan:FieldsImportPlan,staging:FieldsImportStaging,command:FieldsImportCommand,registry:FieldTypeRegistry,codeRegistry:CodeFieldsRegistrySnapshot,context:FieldsContext,effects?:FieldsImportEffects):Promise<FieldsImportJournal>{
+export async function startFieldsImport(tx:FieldsTransaction,plan:FieldsImportPlan,staging:FieldsImportStaging,command:FieldsImportCommand,registry:FieldTypeRegistry,codeRegistry:CodeFieldsRegistrySnapshot,context:FieldsContext,onChange?:OnFieldsImportChange):Promise<FieldsImportJournal>{
   assertActiveFieldsTransaction(tx);await assertPlanIdentity(plan);const commandScope=validateCommand(command,true);if(!sameScope(commandScope,plan.scope)||command.expectedPlanId!==plan.planId||command.expectedManifestHash!==plan.manifestHash)fail('operation-conflict','start command identity differs from plan');if(staging.visibility!=='hiddenUntilPublish')fail('validation','staging visibility must be hiddenUntilPublish');const hostSessionId=importSessionId(staging.hostSessionId)
   const authorized=requireAuthorizedFieldsContext(context),policy=await authorizePlan(context,plan);if(policy!==plan.authorizationPolicyVersion)fail('access-denied','import scope is unavailable');await assertRuntimeBindings(tx,plan,registry,codeRegistry,false)
   const requestHash=await fieldsRequestHash({kind:'start',planId:plan.planId,manifestHash:plan.manifestHash,scope:plan.scope,staging:{hostSessionId,visibility:'hiddenUntilPublish'},registryVersion:registry.version,codeRegistryVersion:codeRegistry.version,codeRegistryHash:codeRegistry.canonicalHash,command})
@@ -707,7 +708,7 @@ export async function startFieldsImport(tx:FieldsTransaction,plan:FieldsImportPl
   try{await tx.execute(sql`INSERT INTO fields_import_journal (import_id,host_session_id,manifest_hash,plan_hash,state,version,next_section,next_offset,payload,created_at,updated_at) VALUES (${importId},${hostSessionId},${plan.manifestHash},${plan.planId},'planned',0,${nextSection},0,${JSON.stringify(payload)},${now},${now})`)}catch(error){if(isImportUniqueViolation(error))fail('operation-conflict','staging session already exists');throw error}
   const journal:FieldsImportJournal=Object.freeze({importId,version:'0',planId:plan.planId,manifestHash:plan.manifestHash,codeRegistryVersion:plan.codeRegistryVersion,codeRegistryHash:plan.codeRegistryHash,staging:Object.freeze({hostSessionId,visibility:'hiddenUntilPublish'}),scope:plan.scope,authorizationPolicyVersion:plan.authorizationPolicyVersion,state:nextSection?'planned':'staged',nextSection,nextOffset:0})
   if(!nextSection)await tx.execute(sql`UPDATE fields_import_journal SET state='staged' WHERE import_id=${importId}`)
-  await emitImportEvent(tx,effects,importEvent('started',command.operationId,journal,plan,authorized.actor.userId));await writeFieldsReceipt(tx,{operationId:command.operationId,kind:'fields:import-start',context:authorized,requestHash,result:journalStorage(journal)});return journal
+  await emitImportEvent(tx,onChange,importEvent('started',command.operationId,journal,plan,authorized.actor.userId));await writeFieldsReceipt(tx,{operationId:command.operationId,kind:'fields:import-start',context:authorized,requestHash,result:journalStorage(journal)});return journal
 }
 
 function d1JsonValueEqual(left:SQLWrapper,right:SQLWrapper):SQLWrapper{
@@ -963,7 +964,7 @@ export async function resumeFieldsImport(
   registry:FieldTypeRegistry,
   codeRegistry:CodeFieldsRegistrySnapshot,
   context:FieldsContext,
-  effects?:FieldsImportEffects,
+  onChange?:OnFieldsImportChange,
 ):Promise<FieldsImportJournal>{
   assertActiveFieldsTransaction(tx)
   boundedString(importId,'importId',128)
@@ -999,7 +1000,7 @@ export async function resumeFieldsImport(
     await tx.execute(sql`INSERT INTO fields_import_staging (host_session_id,section,ordinal,canonical_hash,payload,created_at) VALUES (${current.journal.staging.hostSessionId},${section},${ordinal},${canonicalHash},${JSON.stringify(payload)},${new Date().toISOString()})`)
   }
   const journal:FieldsImportJournal=Object.freeze({...current.journal,version:String(nextVersion),state:nextState,nextSection,nextOffset})
-  await emitImportEvent(tx,effects,importEvent('batchStaged',command.operationId,journal,plan,authorized.actor.userId))
+  await emitImportEvent(tx,onChange,importEvent('batchStaged',command.operationId,journal,plan,authorized.actor.userId))
   await writeFieldsReceipt(tx,{operationId:command.operationId,kind:'fields:import-resume',context:authorized,requestHash,result:journalStorage(journal)})
   return journal
 }
@@ -1643,7 +1644,7 @@ export async function publishFieldsImport(
   registry:FieldTypeRegistry,
   codeRegistry:CodeFieldsRegistrySnapshot,
   context:FieldsContext,
-  effects?:FieldsImportEffects,
+  onChange?:OnFieldsImportChange,
 ):Promise<FieldsImportJournal>{
   assertActiveFieldsTransaction(tx)
   boundedString(importId,'importId',128)
@@ -1670,7 +1671,7 @@ export async function publishFieldsImport(
   const publishedValueCorpusVersion=await valueCorpusVersion(tx,plan.scope),payload:PersistedImportPayload=Object.freeze({plan,publishedValueCorpusVersion})
   await tx.execute(sql`UPDATE fields_import_journal SET payload=${JSON.stringify(payload)},high_water_mark=${publishedValueCorpusVersion},updated_at=${new Date().toISOString()} WHERE import_id=${importId} AND version=${nextVersion}`)
   const journal:FieldsImportJournal=Object.freeze({...current.journal,version:String(nextVersion),state:'published',nextSection:null,nextOffset:0})
-  await emitImportEvent(tx,effects,importEvent('published',command.operationId,journal,plan,authorized.actor.userId))
+  await emitImportEvent(tx,onChange,importEvent('published',command.operationId,journal,plan,authorized.actor.userId))
   await writeFieldsReceipt(tx,{operationId:command.operationId,kind:'fields:import-publish',context:authorized,requestHash,result:journalStorage(journal)})
   return journal
 }
@@ -1761,7 +1762,7 @@ export async function rollbackFieldsImport(
   registry:FieldTypeRegistry,
   codeRegistry:CodeFieldsRegistrySnapshot,
   context:FieldsContext,
-  effects?:FieldsImportEffects,
+  onChange?:OnFieldsImportChange,
 ):Promise<FieldsImportJournal>{
   assertActiveFieldsTransaction(tx)
   boundedString(importId,'importId',128)
@@ -1782,7 +1783,7 @@ export async function rollbackFieldsImport(
   const nextVersion=await casJournal(tx,current,command,{state:'rolledBack',section:null,offset:0})
   await tx.execute(sql`DELETE FROM fields_import_staging WHERE host_session_id=${current.journal.staging.hostSessionId}`)
   const journal:FieldsImportJournal=Object.freeze({...current.journal,version:String(nextVersion),state:'rolledBack',nextSection:null,nextOffset:0})
-  await emitImportEvent(tx,effects,importEvent('rolledBack',command.operationId,journal,plan,authorized.actor.userId))
+  await emitImportEvent(tx,onChange,importEvent('rolledBack',command.operationId,journal,plan,authorized.actor.userId))
   await writeFieldsReceipt(tx,{operationId:command.operationId,kind:'fields:import-rollback',context:authorized,requestHash,result:journalStorage(journal)})
   return journal
 }
@@ -1986,7 +1987,7 @@ export async function reversePublishedFieldsImport(
   registry:FieldTypeRegistry,
   codeRegistry:CodeFieldsRegistrySnapshot,
   context:FieldsContext,
-  effects?:FieldsImportEffects,
+  onChange?:OnFieldsImportChange,
 ):Promise<FieldsImportJournal>{
   assertActiveFieldsTransaction(tx)
   boundedString(reversePlan.importId,'reversePlan.importId',128)
@@ -2019,7 +2020,7 @@ export async function reversePublishedFieldsImport(
   const restoredCorpus=await valueCorpusVersion(tx,scope)
   if(restoredCorpus!==plan.valueCorpusVersion)fail('integrity','published reverse did not restore the original corpus')
   const journal:FieldsImportJournal=Object.freeze({...current.journal,version:String(nextVersion),state:'reversed',nextSection:null,nextOffset:0})
-  await emitImportEvent(tx,effects,importEvent('reversed',command.operationId,journal,plan,authorized.actor.userId))
+  await emitImportEvent(tx,onChange,importEvent('reversed',command.operationId,journal,plan,authorized.actor.userId))
   await writeFieldsReceipt(tx,{operationId:command.operationId,kind:'fields:import-reverse',context:authorized,requestHash,result:journalStorage(journal)})
   return journal
 }

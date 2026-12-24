@@ -891,7 +891,7 @@ function registryFieldResolver(registry: ResolvedFieldBlockRegistry): BlockRegis
   return resolve
 }
 function attachRegistryReader(registry: ResolvedFieldBlockRegistry, reader: FieldsReader): ResolvedFieldBlockRegistry {
-  registryFieldResolvers.set(registry, (groupKey, revision) => resolveFieldDefinitionVersion(reader, groupKey, revision, { publishedOnly: true }))
+  registryFieldResolvers.set(registry, (groupKey, revision) => resolveFieldDefinitionVersion(reader, groupKey, revision))
   return registry
 }
 

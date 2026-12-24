@@ -54,10 +54,10 @@ Several servers can run jobs at the same time. Each job goes to one of them.
 | | |
 | --- | --- |
 | `run` comes to its end | The job is done. The row stays in the table `jobs` as `completed` |
-| `run` throws | It is tried again after 2, 4, 8 and 16 minutes. After the 5th try, it stays in the table as `failed`. Another number: `tries` beside `run` |
+| `run` throws | It is tried again after 2, 4, 8 and 16 minutes. After the 5th try, it stays in the table as `failed`. Another number: `tries` beside `run`. The wait doubles each time and is never longer than a day |
 | `run` throws a `TerminalJobError` | It has failed at once, because another try can't help |
 | `run` returns `{ again: date }` | It runs again at that time, as often as you like. This is no failure |
-| The data does not fit the schema | It has failed at once, with the code `JOB_PAYLOAD_INVALID`. `jobs.add` checks the data too, so this only happens after you changed the schema |
+| The data does not fit the schema | It has failed at once, with the code `JOB_PAYLOAD_INVALID`. `jobs.add` checks the data too, as JSON, so this only happens after you changed the schema. For a time, take a text and not a `Date` |
 | Nobody knows the type | It is tried like every other job, because the server with the new code may still be starting. The code is `JOB_TYPE_UNKNOWN` |
 | The server stops in the middle | It starts again after 15 minutes. If a job of yours takes longer than that, say so with `maxSeconds` |
 
@@ -121,6 +121,8 @@ await env.QUEUE.send({ type: 'order.receipt', payload: { orderId } })
 
 A message whose job failed goes back to the queue, also when nobody knows its type or its data does not fit. **Give the queue a dead-letter
 queue:** at the limit of attempts, the job lands there. Without one, it is deleted.
+
+`{ again: date }` brings the message back at that time, but after 12 hours at the latest, and it uses up one of the attempts of the queue.
 
 A queue can deliver a message twice. `idempotency` skips a job that has run already:
 

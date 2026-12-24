@@ -42,6 +42,28 @@ it('does not call a transaction failed because closing failed', async () => {
   await expect(neon(url).transaction(async () => 'result')).resolves.toEqual(['result', undefined])
 })
 
+it.each(['when the transaction did not', 'and again after the transaction did'])('gives the connection back %s, because closing waits for it', async (how) => {
+  let givenBack!: () => void
+  mocks.close.mockReturnValue(new Promise<void>((resolve) => { givenBack = resolve }))
+  let given = false
+  const release = vi.fn(() => {
+    if (given) throw new Error('Release called on client which has already been released to the pool.')
+    given = true
+    givenBack()
+  })
+  const failed = new Error('begin failed')
+  mocks.connect.mockReturnValue({
+    $client: { on: mocks.on }, close: mocks.close,
+    transaction: async () => {
+      for (const [event, listener] of mocks.on.mock.calls) if (event === 'connect') listener({ on: vi.fn(), release })
+      if (how.startsWith('and')) release()
+      throw failed
+    },
+  })
+  await expect(neon(url).transaction(async () => 'result')).rejects.toBe(failed)
+  expect(release).toHaveBeenLastCalledWith(true)
+})
+
 it('counts as a client with transactions, and Drizzle\'s own client over HTTP does not', () => {
   const db = neon(url)
   expect(supportsPostgresTransactions(db)).toBe(true)

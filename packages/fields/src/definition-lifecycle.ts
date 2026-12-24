@@ -48,14 +48,14 @@ export interface FieldsBackupSnapshot {
 }
 export interface FieldsBackupStore {
   verify(
-    tx: FieldsTransaction,
+    db: FieldsLifecycleReader,
     backupId: string,
     scopeHash: string,
     corpusVersion: string,
     corpusHash: string,
     expectedCounts: Readonly<Record<string, number>>,
   ): Promise<FieldsBackupManifest>
-  read(tx: FieldsTransaction, manifest: FieldsBackupManifest): Promise<FieldsBackupSnapshot>
+  read(db: FieldsLifecycleReader, manifest: FieldsBackupManifest): Promise<FieldsBackupSnapshot>
 }
 export interface FieldsDestructiveEvent {
   readonly operationId: string
@@ -375,10 +375,10 @@ function resolvedFinalGroup(row: FinalGroupRow): ResolvedFieldGroup {
     ...(row.shadowedDbVersion === null ? {} : { shadowedDbVersion: Number(row.shadowedDbVersion) }),
   })
 }
-async function finalGroupRows(db: FieldsLifecycleReader, publishedOnly = false): Promise<readonly FinalGroupRow[]> {
+async function finalGroupRows(db: FieldsLifecycleReader): Promise<readonly FinalGroupRow[]> {
   return lifecycleExecute<FinalGroupRow>(db, sql`SELECT key,origin,version,active,current_revision AS "currentRevision",canonical_hash AS "canonicalHash",definition,shadowed_db_version AS "shadowedDbVersion"
     FROM field_group_definitions
-    ${publishedOnly ? sql`WHERE ${fieldsImportSessionIsVisible(sql`field_group_definitions.host_session_id`)}` : sql.empty()}
+    WHERE ${fieldsImportSessionIsVisible(sql`field_group_definitions.host_session_id`)}
     ORDER BY key`)
 }
 async function finalGroupRow(db: FieldsLifecycleReader, key: string): Promise<FinalGroupRow | null> {
@@ -402,8 +402,8 @@ function codeGroupDefinition(value: FieldGroup | CodeFieldGroup | ResolvedFieldG
 export function defineFieldGroup(group: SimpleFieldGroup | FieldGroup): CodeFieldGroup {
   return Object.freeze({ ...codeGroupDefinition('title' in group ? group : legacyFieldGroupToFinalDefinition(group)), origin: 'code' })
 }
-export async function resolveFieldGroups(db: FieldsLifecycleReader, input: { codeGroups?: readonly CodeFieldGroup[]; publishedOnly?: boolean } = {}): Promise<ResolvedFieldGroup[]> {
-  const rows = await finalGroupRows(db, input.publishedOnly), output = new Map<string, ResolvedFieldGroup>()
+export async function resolveFieldGroups(db: FieldsLifecycleReader, input: { codeGroups?: readonly CodeFieldGroup[] } = {}): Promise<ResolvedFieldGroup[]> {
+  const rows = await finalGroupRows(db), output = new Map<string, ResolvedFieldGroup>()
   for (const row of rows) output.set(row.key, resolvedFinalGroup(row))
   const seen = new Set<string>()
   for (const raw of input.codeGroups ?? []) {
@@ -2153,6 +2153,17 @@ export async function prepareRestoreFieldGroupBackupD1(db: Pick<D1Client, 'execu
   }
   const record = fieldsReceiptWrite({ operationId, kind, context: authorized, requestHash, result: freezeStorage({ result, revision }) })
   return contribute(result, authority, [immutable, update, d1AssertPreviousChanges(1).getSQL(), ...data, record], [...audit, ...outbox])
+}
+
+export async function previewBackupRestoreOnPostgres(
+  tx: FieldsTransaction, manifest: FieldsBackupManifest, context: FieldsContext, backups: FieldsBackupStore,
+): Promise<Omit<FieldsBackupRestoreResult, 'operationId'>> {
+  await assertFieldsAuthorized(context, 'manageDefinitions', { entityType: 'fields-definition', entityId: manifest.id })
+  const snapshot = await backups.read(tx, manifest)
+  if (!manifestsEqual(snapshot.manifest, manifest)) throw new FieldsLifecycleError('backup-invalid', 'backup payload manifest does not match the manifest')
+  const payload = await parseFieldsBackupPayload(snapshot.payload)
+  await assertDefinitionMigration(context, backupPayloadEntityTypes(payload))
+  return Object.freeze({ manifestId: manifest.id, destinationCorpusHash: await fieldsBackupDestinationHash(tx, payload), restoredCounts: restoredPayloadCounts(payload) })
 }
 
 export async function restoreFieldsBackup(

@@ -16,7 +16,7 @@ export interface PlannedWrite<T> {
   readonly result: T
 }
 
-const D1_ATTEMPTS = 5
+export const D1_ATTEMPTS = 5
 
 /** A D1 statement that stops the whole batch, unless the condition holds. */
 export const mustHold = (condition: SQL): SQL => sql`SELECT CASE WHEN ${condition} THEN 1 ELSE json_extract('not-json', '$') END AS ok`

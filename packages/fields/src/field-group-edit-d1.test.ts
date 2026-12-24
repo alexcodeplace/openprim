@@ -5,7 +5,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   applyFieldGroupChange,
   createFieldGroup,
-  defineFieldGroup,
   exportFieldGroupBackup,
   exportFieldGroupBackupD1,
   fieldsBackupDestinationHash,
@@ -15,10 +14,13 @@ import {
   previewFieldGroupBackupRestoreD1,
   previewFieldGroupChange,
   previewFieldGroupChangeD1,
-  resolveFieldGroups,
   restoreFieldsBackup,
   type D1FieldGroupChangeDependencies,
   type D1FieldGroupBackupRestoreInput,
+} from './definition-lifecycle.js'
+import {
+  defineFieldGroup,
+  resolveFieldGroups,
   type FieldsBackupSnapshot,
   type FieldStorageValue,
   type FieldGroup,

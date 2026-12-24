@@ -10,7 +10,8 @@ import { createFieldTypeRegistry, type FieldsAction, type FieldsAuthorization, t
 import type { Actor } from '@openprim/util/actor'
 import type { EntityRef } from './model.js'
 import { encodeFieldValueNodes, type FieldValueMap } from './values.js'
-import { exportFields, exportFieldsD1, exportOptionsPageBackup } from './index.js'
+import { exportFields, exportFieldsD1 } from './index.js'
+import { exportOptionsPageBackup } from './export.js'
 import type { FieldsReader } from './options.js'
 import { parseFieldsImport, type FieldsImportLimits } from './import.js'
 

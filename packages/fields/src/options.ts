@@ -142,7 +142,7 @@ function resolvedDb(row: OptionsRow): ResolvedOptionsPage {
   return Object.freeze({ ...definition, origin: row.origin === 'code' ? 'code' : 'db', version: Number(row.version), active: bool(row.active), ...(row.shadowedDbVersion === null ? {} : { shadowedDbVersion: Number(row.shadowedDbVersion) }) })
 }
 async function readOptionRows(db: FieldsReader): Promise<readonly OptionsRow[]> {
-  return executeRows<OptionsRow>(db, sql`SELECT key, origin, version, active, current_revision AS "currentRevision", canonical_hash AS "canonicalHash", definition, shadowed_db_version AS "shadowedDbVersion" FROM field_options_definitions ORDER BY key`)
+  return executeRows<OptionsRow>(db, sql`SELECT key, origin, version, active, current_revision AS "currentRevision", canonical_hash AS "canonicalHash", definition, shadowed_db_version AS "shadowedDbVersion" FROM field_options_definitions WHERE ${optionsSessionIsVisible(sql`field_options_definitions.host_session_id`)} ORDER BY key`)
 }
 function mergePages(rows: readonly OptionsRow[], codePages: readonly CodeOptionsPage[]): readonly ResolvedOptionsPage[] {
   const db = new Map(rows.map((row) => [row.key, resolvedDb(row)]))
