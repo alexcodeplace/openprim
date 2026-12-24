@@ -1,7 +1,6 @@
-import { sql, type SQLWrapper } from 'drizzle-orm'
+import { sql, type SQL, type SQLWrapper } from 'drizzle-orm'
 import { parseTransferRevisionSourceVersion } from './transfer-revision.js'
-import type { TransactionIdentity } from '@openprim/db'
-import { d1AssertPreviousChanges, type D1BatchItem, type D1Client, type D1PreparedContribution } from '@openprim/db/sqlite/d1'
+import { d1AssertPreviousChanges, type D1BatchItem, type D1PreparedContribution } from '@openprim/db/sqlite/d1'
 import {
   canonicalFieldGroupHash,
   parseFieldGroupDefinition,
@@ -10,7 +9,6 @@ import {
   type FieldPath,
   type FieldStorageValue,
   type FieldsTransaction,
-  type FieldsSchema,
 } from './schema.js'
 import {
   FIELD_DEFINITION_LIMITS,
@@ -26,6 +24,8 @@ import type { BlockDocument, FieldBlockDefinition, FieldBlockDefinitionVersion }
 import { DEFAULT_BLOCK_POLICY, __fieldBlockLifecycleInternals, createReusableBlockResolver, parseBlockDocument, resolveFieldBlocks, serializeBlockDocument, validateBlockDocument } from './blocks.js'
 import { encodeFieldValueNodes, type MediaFieldRef, type TermFieldRef } from './values.js'
 import { authorizeImportedDefinitions, authorizeReversedDefinitions } from './import-rights.js'
+import { findUseOutside, type VersionName } from './import-undo.js'
+import { inTurn } from './one-write.js'
 import { cloneSourceKey, createPortableCloneProjector, portableClonePins } from './portable-clones.js'
 import { cleanRichText } from './rich-text.js'
 import {
@@ -1648,6 +1648,8 @@ export async function publishFieldsImport(
   onChange?:OnFieldsImportChange,
 ):Promise<FieldsImportJournal>{
   assertActiveFieldsTransaction(tx)
+  // Saving a value and changing a definition wait here, as they do for each other.
+  await inTurn(tx,'definitions')
   boundedString(importId,'importId',128)
   const scope=validateCommand(command,false),authorized=requireAuthorizedFieldsContext(context),scopePolicy=await assertScopeAuthorized(context,scope)
   const requestHash=await fieldsRequestHash({kind:'publish',importId,command,registryVersion:registry.version,codeRegistryVersion:codeRegistry.version,codeRegistryHash:codeRegistry.canonicalHash})
@@ -1817,6 +1819,7 @@ export async function planPublishedFieldsImportReverse(
   const staged=await readVerifiedStaging(tx,current.journal,plan),beforeImageHash=await stagingBeforeImageHash(staged)
   await authorizeReversedDefinitions(tx,staged,current.journal.staging.hostSessionId,codeRegistry.optionsPages,context)
   assertPortableCloneSourcesRetained(published, restoredFieldsCorpusSnapshot(published, staged), registry)
+  await assertUnusedOutside(tx,staged,scope)
   const material={importId,originalPlanId:plan.planId,manifestHash:plan.manifestHash,publishedValueCorpusVersion,beforeImageHash,counts:plan.counts,scope,requiredAuthority:plan.requiredAuthority,authorizationPolicyVersion,registryVersion:registry.version,codeRegistryVersion:codeRegistry.version,codeRegistryHash:codeRegistry.canonicalHash}
   return Object.freeze({reversePlanId:await fieldsRequestHash(material),importId,originalPlanId:plan.planId,manifestHash:plan.manifestHash,publishedValueCorpusVersion,beforeImageHash,counts:plan.counts,scope,requiredAuthority:plan.requiredAuthority,authorizationPolicyVersion})
 }
@@ -1926,6 +1929,18 @@ function assertPortableCloneSourcesRetained(before: FieldsValueCorpusSnapshot, a
   }
 }
 
+async function assertUnusedOutside(db:FieldsReader,staged:readonly {item:StagedItem}[],scope:FieldsImportScope):Promise<SQL>{
+  const versions=staged.flatMap(({item}):VersionName[]=>{
+    if(item.action==='skip')return []
+    const after=plain(item.after,'staged.after')
+    if(item.kind==='groupVersion')return [`group:${boundedString(after.groupKey,'staged.groupVersion.groupKey',128)}@${positive(after.revision,'staged.groupVersion.revision')}`]
+    return item.kind==='blockVersion'?[`block:${boundedString(after.blockKey,'staged.blockVersion.blockKey',128)}@${positive(after.revision,'staged.blockVersion.revision')}`]:[]
+  })
+  const {use,unchanged}=await findUseOutside(db,versions,scope.entityTypes)
+  if(use)fail('stale-plan',`${use.version} came with this import, and ${use.by} was saved with it since`)
+  return unchanged
+}
+
 async function prepareReversedStagedItems(db:FieldsImportD1PreparationDb,journal:FieldsImportJournal,staged:readonly {item:StagedItem}[]):Promise<readonly D1BatchItem[]>{
   const items:D1BatchItem[]=[],sessionId=journal.staging.hostSessionId,push=(statement:SQLWrapper,expected=1)=>{items.push(db.prepare(statement),db.prepare(d1AssertPreviousChanges(expected)))}
   for(const {item} of [...staged].reverse()){
@@ -1947,7 +1962,9 @@ async function prepareReversedStagedItems(db:FieldsImportD1PreparationDb,journal
     }
     if(item.kind==='entity'||item.kind==='optionsValues'){
       const target=item.kind==='entity'?ref(after.sourceRef,'staged.sourceRef'):{entityType:'options',entityId:boundedString(after.pageKey,'staged.pageKey',128)},groups=Object.keys(plain(after.values,'staged.values')),before=Array.isArray(item.before)?item.before.map((raw)=>plain(raw,'staged.before.node')):[]
-      if(groups.length){const groupList=sql.join(groups.map((group)=>sql`${group}`),sql`, `),currentCount=(await execRows<{count:number}>(db,sql`SELECT COUNT(*) AS count FROM field_value_nodes WHERE entity_type=${target.entityType} AND entity_id=${target.entityId} AND group_key IN (${groupList})`))[0]?.count??0;push(sql`DELETE FROM field_value_nodes WHERE entity_type=${target.entityType} AND entity_id=${target.entityId} AND group_key IN (${groupList})`,Number(currentCount))}
+      if(groups.length){const groupList=sql.join(groups.map((group)=>sql`${group}`),sql`, `),nodes=sql`field_value_nodes WHERE entity_type=${target.entityType} AND entity_id=${target.entityId} AND group_key IN (${groupList})`
+        // SQLite does not count the rows that go together with their parent, so this looks at what is left.
+        items.push(db.prepare(sql`DELETE FROM ${nodes}`),db.prepare(sql`SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM ${nodes}) THEN 1 ELSE json_extract('not-json','$') END AS ok`))}
       for(const row of before)push(sql`INSERT INTO field_value_nodes (node_id,entity_type,entity_id,group_key,definition_revision,field_key,path,parent_node_id,row_id,layout_key,node_kind,ordinal,is_null,value_text,value_number,value_boolean,value_date_time,value_ref,value_json,legacy_source_ids,legacy_source_hash,host_session_id,created_at,updated_at) VALUES (${String(row.nodeId)},${String(row.entityType)},${String(row.entityId)},${String(row.groupKey)},${Number(row.definitionRevision)},${String(row.fieldKey)},${String(row.path)},${row.parentNodeId==null?null:String(row.parentNodeId)},${row.rowId==null?null:String(row.rowId)},${row.layoutKey==null?null:String(row.layoutKey)},${String(row.nodeKind)},${Number(row.ordinal)},${Boolean(row.isNull)},${row.valueText==null?null:String(row.valueText)},${row.valueNumber==null?null:String(row.valueNumber)},${row.valueBoolean==null?null:Boolean(row.valueBoolean)},${row.valueDateTime==null?null:String(row.valueDateTime)},${row.valueRef==null?null:String(row.valueRef)},${row.valueJson==null?null:storedJsonText(row.valueJson,'before.valueJson')},${row.legacySourceIds==null?null:storedJsonText(row.legacySourceIds,'before.legacySourceIds')},${row.legacySourceHash==null?null:String(row.legacySourceHash)},${row.hostSessionId==null?null:String(row.hostSessionId)},${dateString(row.createdAt,'before.createdAt')},${dateString(row.updatedAt,'before.updatedAt')})`)
       continue
     }
@@ -1978,7 +1995,8 @@ export async function prepareReversePublishedFieldsImportD1(db:FieldsImportD1Pre
   const current=await readJournal(db,reversePlan.importId);if(!current)fail('access-denied','import session is unavailable');const plan=current.payload.plan
   await assertPlanIdentity(plan);if(!sameScope(scope,plan.scope)||!sameScope(scope,reverseScope)||command.expectedPlanId!==plan.planId||command.expectedManifestHash!==plan.manifestHash||reversePlan.originalPlanId!==plan.planId||reversePlan.manifestHash!==plan.manifestHash)fail('operation-conflict','reverse command identity differs from import plan');if(scopePolicy!==reversePlan.authorizationPolicyVersion)fail('access-denied','import session is unavailable');if(current.journal.state!=='published'||current.journal.nextSection!==null||current.journal.nextOffset!==0)fail('stale-journal','import is not published');const policy=await authorizePlan(context,plan);if(policy!==reversePlan.authorizationPolicyVersion)fail('access-denied','import session is unavailable');await assertRuntimeBindings(db,plan,registry,codeRegistry,false)
   const expectedVersion=commandVersion(command.expectedJournalVersion,'command.expectedJournalVersion');if(expectedVersion===null||command.expectedSection!==null||command.expectedOffset!==0||current.journal.version!==command.expectedJournalVersion)fail('stale-journal','import journal coordinate changed');const published=await readValueCorpus(db,scope);if(current.payload.publishedValueCorpusVersion!==reversePlan.publishedValueCorpusVersion||await hashValueCorpus(published)!==reversePlan.publishedValueCorpusVersion)fail('stale-plan','published corpus changed after reverse planning');const staged=await readVerifiedStaging(db,current.journal,plan);if(await stagingBeforeImageHash(staged)!==reversePlan.beforeImageHash)fail('stale-plan','retained before-image ledger changed');await authorizeReversedDefinitions(db,staged,current.journal.staging.hostSessionId,codeRegistry.optionsPages,context);const restored=restoredFieldsCorpusSnapshot(published,staged);assertPortableCloneSourcesRetained(published,restored,registry);if(await hashValueCorpus(restored)!==plan.valueCorpusVersion)fail('integrity','published reverse would not restore the original corpus')
-  const nextVersion=expectedVersion+1,result:FieldsImportJournal=Object.freeze({...current.journal,version:String(nextVersion),state:'reversed',nextSection:null,nextOffset:0}),now=new Date().toISOString(),stagingIdentities=await readVerifiedStagingPrefix(db,current.journal,plan),pending=db.prepare(sql`INSERT INTO fields_operation_receipts (operation_id,kind,principal_scope,request_hash,result,created_at) SELECT ${command.operationId},'fields:import-reverse',${principal},${requestHash},${JSON.stringify({pending:true})},${now} WHERE ${d1ValueCorpusPredicate(published)} AND ${d1StagingPrefixPredicate(current.journal,stagingIdentities)}`),pendingGuard=db.prepare(d1AssertPreviousChanges(1)),reversing=db.prepare(sql`UPDATE fields_import_journal SET version=version+1,state='reversing',updated_at=${now} WHERE import_id=${reversePlan.importId} AND host_session_id=${current.journal.staging.hostSessionId} AND version=${expectedVersion} AND state='published' AND next_section IS NULL AND next_offset=0 AND plan_hash=${plan.planId} AND manifest_hash=${plan.manifestHash} AND high_water_mark=${reversePlan.publishedValueCorpusVersion}`),reversingGuard=db.prepare(d1AssertPreviousChanges(1)),mutations=await prepareReversedStagedItems(db,current.journal,staged),restoredGuard=db.prepare(sql`SELECT CASE WHEN ${d1ValueCorpusPredicate(restored)} THEN 1 ELSE json_extract('not-json','$') END AS ok`),reversed=db.prepare(sql`UPDATE fields_import_journal SET state='reversed',next_section=NULL,next_offset=0,high_water_mark=${plan.valueCorpusVersion},updated_at=${now} WHERE import_id=${reversePlan.importId} AND version=${nextVersion} AND state='reversing'`),reversedGuard=db.prepare(d1AssertPreviousChanges(1)),complete=db.prepare(sql`UPDATE fields_operation_receipts SET result=${JSON.stringify(result)} WHERE operation_id=${command.operationId} AND kind='fields:import-reverse' AND principal_scope=${principal} AND request_hash=${requestHash} AND json(result)=json(${JSON.stringify({pending:true})})`),completeGuard=db.prepare(d1AssertPreviousChanges(1))
+  const unusedOutside=await assertUnusedOutside(db,staged,scope)
+  const nextVersion=expectedVersion+1,result:FieldsImportJournal=Object.freeze({...current.journal,version:String(nextVersion),state:'reversed',nextSection:null,nextOffset:0}),now=new Date().toISOString(),stagingIdentities=await readVerifiedStagingPrefix(db,current.journal,plan),pending=db.prepare(sql`INSERT INTO fields_operation_receipts (operation_id,kind,principal_scope,request_hash,result,created_at) SELECT ${command.operationId},'fields:import-reverse',${principal},${requestHash},${JSON.stringify({pending:true})},${now} WHERE ${d1ValueCorpusPredicate(published)} AND ${d1StagingPrefixPredicate(current.journal,stagingIdentities)} AND ${unusedOutside}`),pendingGuard=db.prepare(d1AssertPreviousChanges(1)),reversing=db.prepare(sql`UPDATE fields_import_journal SET version=version+1,state='reversing',updated_at=${now} WHERE import_id=${reversePlan.importId} AND host_session_id=${current.journal.staging.hostSessionId} AND version=${expectedVersion} AND state='published' AND next_section IS NULL AND next_offset=0 AND plan_hash=${plan.planId} AND manifest_hash=${plan.manifestHash} AND high_water_mark=${reversePlan.publishedValueCorpusVersion}`),reversingGuard=db.prepare(d1AssertPreviousChanges(1)),mutations=await prepareReversedStagedItems(db,current.journal,staged),restoredGuard=db.prepare(sql`SELECT CASE WHEN ${d1ValueCorpusPredicate(restored)} THEN 1 ELSE json_extract('not-json','$') END AS ok`),reversed=db.prepare(sql`UPDATE fields_import_journal SET state='reversed',next_section=NULL,next_offset=0,high_water_mark=${plan.valueCorpusVersion},updated_at=${now} WHERE import_id=${reversePlan.importId} AND version=${nextVersion} AND state='reversing'`),reversedGuard=db.prepare(d1AssertPreviousChanges(1)),complete=db.prepare(sql`UPDATE fields_operation_receipts SET result=${JSON.stringify(result)} WHERE operation_id=${command.operationId} AND kind='fields:import-reverse' AND principal_scope=${principal} AND request_hash=${requestHash} AND json(result)=json(${JSON.stringify({pending:true})})`),completeGuard=db.prepare(d1AssertPreviousChanges(1))
   return boundedD1Contribution(d1Items(pending,pendingGuard,reversing,reversingGuard,...mutations,restoredGuard,reversed,reversedGuard,complete,completeGuard),result)
 }
 
@@ -1992,6 +2010,8 @@ export async function reversePublishedFieldsImport(
   onChange?:OnFieldsImportChange,
 ):Promise<FieldsImportJournal>{
   assertActiveFieldsTransaction(tx)
+  // Saving a value and changing a definition wait here, as they do for each other.
+  await inTurn(tx,'definitions')
   boundedString(reversePlan.importId,'reversePlan.importId',128)
   const scope=validateCommand(command,false),authorized=requireAuthorizedFieldsContext(context),scopePolicy=await assertScopeAuthorized(context,scope)
   if(command.expectedReversePlanId!==reversePlan.reversePlanId||command.expectedPublishedValueCorpusVersion!==reversePlan.publishedValueCorpusVersion)fail('operation-conflict','reverse command identity differs from reverse plan')
@@ -2017,6 +2037,7 @@ export async function reversePublishedFieldsImport(
   if(await stagingBeforeImageHash(staged)!==reversePlan.beforeImageHash)fail('stale-plan','retained before-image ledger changed')
   await authorizeReversedDefinitions(tx,staged,current.journal.staging.hostSessionId,codeRegistry.optionsPages,context)
   assertPortableCloneSourcesRetained(published, restoredFieldsCorpusSnapshot(published, staged), registry)
+  await assertUnusedOutside(tx,staged,scope)
 
   const nextVersion=await casJournal(tx,current,command,{state:'reversed',section:null,offset:0})
   for(const entry of [...staged].reverse())await reverseStagedItem(tx,current.journal.staging.hostSessionId,entry.item)
