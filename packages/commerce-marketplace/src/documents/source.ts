@@ -1,7 +1,7 @@
 import { asc, eq } from 'drizzle-orm'
 import type { PostgresTransaction } from '@openprim/db'
 import { getPurchase, readPurchaseSettlementSource, purchaseDelivery,
-  type PurchaseView, type PurchaseSellerFacts } from '@openprim/commerce-checkout/purchase'
+  type PurchaseView, type PurchaseSellerFacts } from '../purchase.js'
 import { getOrderFinance, type OrderFinance, type OrderFinanceItem } from '@openprim/commerce-orders/finance'
 import type { CustomerParty } from '@openprim/invoicing'
 import { purchaseInvoicePlan, type MarketplaceDocumentsSchema } from './schema.js'

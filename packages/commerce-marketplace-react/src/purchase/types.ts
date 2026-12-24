@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import type { PreparePurchaseInput, PurchaseView } from '@openprim/commerce-checkout/purchase'
+import type { PreparePurchaseInput, PurchaseView } from '@openprim/commerce-marketplace/purchase'
 import type { PurchaseBindingError } from './errors.js'
 
 export type PurchasePaymentAction = { kind: 'redirect'; url: string }

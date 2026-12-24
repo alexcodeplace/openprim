@@ -46,9 +46,11 @@ export async function promotionQuestion<S extends PurchaseDbSchema>(tx: Postgres
 /** The buyer may have bought something else since the discount for a first purchase was given. */
 export async function assertPromotionStillFits<S extends PurchaseDbSchema>(tx: PostgresTransaction<S>, row: SessionRow): Promise<void> {
   if (row.promotionReservationId === null) return
-  const [campaign] = await tx.select({ eligibility: promo.eligibility }).from(promoReservation).innerJoin(promo, eq(promo.id, promoReservation.promoId))
-    .where(eq(promoReservation.id, row.promotionReservationId))
+  const [campaign] = await tx.select({ eligibility: promo.eligibility, state: promoReservation.state }).from(promoReservation)
+    .innerJoin(promo, eq(promo.id, promoReservation.promoId)).where(eq(promoReservation.id, row.promotionReservationId))
   integrity(campaign !== undefined)
+  // Somebody else may have the use by now.
+  if (campaign.state === 'released') throw new PurchaseError('PURCHASE_UNAVAILABLE', 'promotion', 'quota_exhausted')
   if (campaign.eligibility.firstPurchaseOnly && await hasOtherPurchase(tx, row)) throw new PurchaseError('PURCHASE_UNAVAILABLE', 'promotion', 'not_first_purchase')
 }
 export function stockReader<S extends PurchaseDbSchema>(deps: PurchaseComposition<S>, purchaseId: string): StockCommitmentReader<S> {

@@ -3,7 +3,7 @@ import { bigint, check, foreignKey, index, integer, jsonb, pgTable, primaryKey, 
 import type { Address } from '@openprim/commerce-fulfillment'
 import type { VendorStatus } from '../types.js'
 import { vendor, marketplaceDbSchema, type MarketplaceDbSchema } from '../schema.js'
-import { purchaseDbSchema, type PurchaseDbSchema } from '@openprim/commerce-checkout/purchase'
+import { purchaseDbSchema, type PurchaseDbSchema } from '../purchase.js'
 import { reviewedPayoutsDbSchema, type ReviewedPayoutsDbSchema } from '@openprim/affiliate/payouts'
 
 export const sellerTerms = pgTable('seller_terms', {

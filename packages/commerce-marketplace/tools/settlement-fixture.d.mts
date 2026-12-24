@@ -1,5 +1,5 @@
 import type { TransactionalDatabase } from '@openprim/db'
-import type { PurchaseComposition, PurchaseView, PurchaseAttributionFacts } from '@openprim/commerce-checkout/purchase'
+import type { PurchaseComposition, PurchaseView, PurchaseAttributionFacts } from '@openprim/commerce-marketplace/purchase'
 import type { OrderFinanceRefund, OrderPaymentEvidence } from '@openprim/commerce-orders/finance'
 import type { Address } from '@openprim/commerce-fulfillment'
 import type { MarketplaceSettlementSchema, SellerTerms, SellerSettlementRule, ConfigureSellerTermsInput } from '@openprim/commerce-marketplace/settlement'

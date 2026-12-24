@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
-import type { PreparePurchaseInput, PurchaseView } from '@openprim/commerce-checkout/purchase'
+import type { PreparePurchaseInput, PurchaseView } from '@openprim/commerce-marketplace/purchase'
 import type { PurchaseBindingState, PurchaseBrowserResponse, PurchaseProviderProps } from './types.js'
 import { PurchaseBindingError, safeError, invalid } from './errors.js'
 import { revivePurchaseResponse } from './revive.js'

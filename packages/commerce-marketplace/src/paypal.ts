@@ -1,6 +1,6 @@
 import type { PaypalCaptureResult } from '@openprim/billing/paypal'
 import type { TransactionalDatabase } from '@openprim/db'
-import { type PurchaseComposition, type PurchaseDbSchema, type PurchaseView, recordPurchaseOutcome } from '../purchase.js'
+import { type PurchaseComposition, type PurchaseDbSchema, type PurchaseView, recordPurchaseOutcome } from './purchase.js'
 
 /**
  * Saves what `captureOrder` returned for a purchase that is paid with PayPal. Pass `null` after an error that `isChargeFailedError`

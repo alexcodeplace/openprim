@@ -13,7 +13,7 @@ import { pushProgramConversionsSchema } from '@openprim/affiliate/conversions'
 import { pushWelcomeSchema } from '@openprim/affiliate/welcome'
 import { migrateReviewedPayoutFunding } from '@openprim/affiliate/payouts'
 import { pushPurchaseSchema, preparePurchase, claimPurchaseCharge, recordPurchaseOutcome,
-  advancePurchaseShipment, recordPurchaseRefundOutcome } from '@openprim/commerce-checkout/purchase'
+  advancePurchaseShipment, recordPurchaseRefundOutcome } from '@openprim/commerce-marketplace/purchase'
 import { pushSchema as marketplaceSchema } from '@openprim/commerce-marketplace'
 import { createVendorListing } from '@openprim/commerce-marketplace/listings'
 import { applySeller, configureSellerShipping, configureSellerTerms, reviewSeller,

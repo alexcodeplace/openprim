@@ -14,7 +14,7 @@ import { createJobRegistry } from '@openprim/jobs'
 import { outboxTable, dispatchOutboxRow } from '@openprim/jobs/outbox'
 import { preparePurchase, claimPurchaseCharge, recordPurchaseOutcome, cancelReadyPurchase, getPurchase, getBuyerPurchaseByOperation,
   recordPurchaseRefundOutcome, advancePurchaseShipment, queuePurchaseReconciliation, reconcilePurchasePrograms,
-  getPurchaseProgramResults, purchaseSession, PURCHASE_CHANGED_EVENT, purchaseChangedEventSchema, pushPurchaseSchema } from '@openprim/commerce-checkout/purchase'
+  getPurchaseProgramResults, purchaseSession, PURCHASE_CHANGED_EVENT, purchaseChangedEventSchema, pushPurchaseSchema } from '@openprim/commerce-marketplace/purchase'
 import { nativeSchema, nativePurchaseFixture, composition, client, listing, input, visitor, registeredFriend } from './purchase-proof-fixture.mjs'
 
 const harness = await nativePurchaseFixture()

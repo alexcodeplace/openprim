@@ -2,7 +2,7 @@ import { StrictMode, useLayoutEffect, type ReactNode } from 'react'
 import { renderToString } from 'react-dom/server'
 import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
-import type { PreparePurchaseInput, PurchaseView } from '@openprim/commerce-checkout/purchase'
+import type { PreparePurchaseInput, PurchaseView } from '@openprim/commerce-marketplace/purchase'
 import { PurchaseProvider, usePurchase, revivePurchaseView, revivePurchaseResponse,
   PurchaseBindingError, isPurchaseBindingError, type PurchaseBrowserClient, type PurchaseBrowserResponse } from './purchase.js'
 

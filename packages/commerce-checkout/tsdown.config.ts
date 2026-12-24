@@ -5,9 +5,7 @@ export default defineConfig(
   tsdownBase({
     entry: [
       'src/index.ts',
-      'src/purchase.ts',
       'src/paypal/index.ts',
-      'src/paypal/purchase.ts',
       'src/stripe/index.ts',
       'src/webhook/index.ts',
       'src/reconcile/index.ts',
@@ -17,10 +15,6 @@ export default defineConfig(
       '@openprim/billing',
       '@openprim/billing/paypal',
       '@openprim/billing/stripe',
-      '@openprim/affiliate',
-      '@openprim/commerce-inventory',
-      '@openprim/commerce-promotions',
-      '@openprim/jobs',
       '@openprim/ledger',
       '@openprim/commerce-cart',
       '@openprim/commerce-catalog',

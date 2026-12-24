@@ -2,9 +2,9 @@ import { normalizeRelativeUrl, isRelativeUrlError } from '@openprim/util/relativ
 import assert from 'node:assert/strict'
 import { createElement } from 'react'
 import { renderToString } from 'react-dom/server'
-import { PurchaseProvider, usePurchase, revivePurchaseResponse, isPurchaseBindingError } from '@openprim/commerce-checkout-react/purchase'
-import { preparePurchase, claimPurchaseCharge, recordPurchaseOutcome, getPurchase } from '@openprim/commerce-checkout/purchase'
-import { nativePurchaseFixture, client, listing, composition, input, visitor } from '../../commerce-checkout/tools/purchase-proof-fixture.mjs'
+import { PurchaseProvider, usePurchase, revivePurchaseResponse, isPurchaseBindingError } from '@openprim/commerce-marketplace-react/purchase'
+import { preparePurchase, claimPurchaseCharge, recordPurchaseOutcome, getPurchase } from '@openprim/commerce-marketplace/purchase'
+import { nativePurchaseFixture, client, listing, composition, input, visitor } from '../../commerce-marketplace/tools/purchase-proof-fixture.mjs'
 
 const harness = await nativePurchaseFixture(), { db, pool } = harness
 const toWire = value => JSON.parse(JSON.stringify(value, (_key, item) => typeof item === 'bigint' ? item.toString() : item))

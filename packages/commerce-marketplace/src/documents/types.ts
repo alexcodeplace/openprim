@@ -1,7 +1,7 @@
 import type { PostgresTransaction } from '@openprim/db'
 import type { CustomerParty, DocumentType, InvoiceDocumentResult, InvoiceError } from '@openprim/invoicing'
 import type { InvoiceDocumentCursor, PreparedInvoiceDocument } from '@openprim/invoicing/documents'
-import type { PurchaseComposition } from '@openprim/commerce-checkout/purchase'
+import type { PurchaseComposition } from '../purchase.js'
 import type { MarketplaceDocumentsSchema } from './schema.js'
 
 export interface MarketplaceInvoiceScope { marketplaceKey: string }

@@ -2032,19 +2032,6 @@ for (const token of ['order_finance_refund', 'bindOrderFinance', 'consumeAccount
 }
 console.log(`TREE-SHAKE PASS: order reader ${Buffer.byteLength(orderReadOutput, 'utf8')} bytes, no optional funding/account settlement`)
 
-// Reading the legacy checkout status must not import the opt-in purchase orchestration.
-const legacyStatusBundle = await build({
-  stdin: { contents: "import { getCheckoutStatus } from '@openprim/commerce-checkout'; globalThis.checkoutStatus = getCheckoutStatus;",
-    resolveDir: fileURLToPath(new URL('../packages/commerce-checkout/', import.meta.url)), sourcefile: 'legacy-checkout-status-proof.mjs' },
-  bundle: true, write: false, format: 'esm', platform: 'browser', logLevel: 'silent',
-  external: ['drizzle-orm', '@openprim/db', '@openprim/billing'],
-})
-const legacyStatusOutput = legacyStatusBundle.outputFiles[0].text
-for (const name of ['purchase_session', 'freezeProgramConversion', 'recordOrderPayment', 'redeemPromo', 'purchase.changed']) {
-  if (legacyStatusOutput.includes(name)) throw new Error(`Legacy status reader imports optional purchase runtime: ${name}`)
-}
-console.log(`TREE-SHAKE PASS: legacy checkout status ${Buffer.byteLength(legacyStatusOutput, 'utf8')} bytes, no optional purchase/reward orchestration`)
-
 // Root marketplace identity/commission consumers do not pull optional seller-account orchestration.
 const marketplaceCoreBundle = await build({
   stdin: {
@@ -2089,8 +2076,8 @@ for (const token of ['invoice_prepared_document', 'invoice_issuer_connection', '
 console.log(`TREE-SHAKE PASS: invoice core ${Buffer.byteLength(invoiceCoreOutput, 'utf8')} bytes, no bound-document/credential runtime`)
 
 const completePurchaseBrowser = await build({
-  stdin: { contents: "import { PurchaseProvider, usePurchase, revivePurchaseResponse } from '@openprim/commerce-checkout-react/purchase'; globalThis.purchaseBindings = [PurchaseProvider,usePurchase,revivePurchaseResponse];",
-    resolveDir: fileURLToPath(new URL('../packages/commerce-checkout-react/', import.meta.url)), sourcefile: 'purchase-browser-bundle.mjs' },
+  stdin: { contents: "import { PurchaseProvider, usePurchase, revivePurchaseResponse } from '@openprim/commerce-marketplace-react/purchase'; globalThis.purchaseBindings = [PurchaseProvider,usePurchase,revivePurchaseResponse];",
+    resolveDir: fileURLToPath(new URL('../packages/commerce-marketplace-react/', import.meta.url)), sourcefile: 'purchase-browser-bundle.mjs' },
   bundle: true, write: false, platform: 'browser', format: 'esm', logLevel: 'silent',
   external: ['react', 'react-dom'],
 })

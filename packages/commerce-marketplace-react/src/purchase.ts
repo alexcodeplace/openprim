@@ -3,4 +3,4 @@ export { revivePurchaseView, revivePurchaseResponse } from './purchase/revive.js
 export { PurchaseBindingError, isPurchaseBindingError } from './purchase/errors.js'
 export type { PurchaseBindingErrorCode } from './purchase/errors.js'
 export type { PurchaseBrowserClient, PurchaseBrowserResponse, PurchasePaymentAction, PurchaseProviderProps, PurchaseBindingState } from './purchase/types.js'
-export type { PreparePurchaseInput, PurchaseView, PurchaseState } from '@openprim/commerce-checkout/purchase'
+export type { PreparePurchaseInput, PurchaseView, PurchaseState } from '@openprim/commerce-marketplace/purchase'

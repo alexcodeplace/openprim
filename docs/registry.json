@@ -449,10 +449,6 @@
         "@openprim/tax"
       ],
       "optional_deps": [
-        "@openprim/affiliate",
-        "@openprim/commerce-inventory",
-        "@openprim/commerce-promotions",
-        "@openprim/jobs",
         "@openprim/ledger"
       ],
       "peer": [
@@ -465,12 +461,6 @@
         },
         {
           "name": "paypal"
-        },
-        {
-          "name": "paypal/purchase"
-        },
-        {
-          "name": "purchase"
         },
         {
           "name": "reconcile"
@@ -493,8 +483,7 @@
       "deps": [
         "@openprim/billing-react",
         "@openprim/commerce-checkout",
-        "@openprim/commerce-orders-react",
-        "@openprim/util"
+        "@openprim/commerce-orders-react"
       ],
       "peer": [
         "react",
@@ -507,9 +496,6 @@
       "subpaths": [
         {
           "name": "."
-        },
-        {
-          "name": "purchase"
         }
       ]
     },
@@ -585,8 +571,9 @@
       "optional_deps": [
         "@openprim/affiliate",
         "@openprim/billing",
-        "@openprim/commerce-checkout",
+        "@openprim/commerce-promotions",
         "@openprim/invoicing",
+        "@openprim/jobs",
         "@openprim/ledger",
         "@openprim/tax"
       ],
@@ -611,6 +598,12 @@
           "name": "listings"
         },
         {
+          "name": "paypal"
+        },
+        {
+          "name": "purchase"
+        },
+        {
           "name": "settlement"
         }
       ]
@@ -625,7 +618,8 @@
         "@openprim/commerce-marketplace",
         "@openprim/commerce-orders",
         "@openprim/commerce-orders-react",
-        "@openprim/ledger"
+        "@openprim/ledger",
+        "@openprim/util"
       ],
       "peer": [
         "react",
@@ -638,6 +632,9 @@
       "subpaths": [
         {
           "name": "."
+        },
+        {
+          "name": "purchase"
         },
         {
           "name": "settlement"

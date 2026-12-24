@@ -1,4 +1,4 @@
-import type { PreparePurchaseInput } from '@openprim/commerce-checkout/purchase'
+import type { PreparePurchaseInput } from '@openprim/commerce-marketplace/purchase'
 import { invalid } from './errors.js'
 import * as v from './value.js'
 
