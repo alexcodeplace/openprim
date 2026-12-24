@@ -34,6 +34,7 @@ import {
 } from './definition-lifecycle.js'
 import type { EntityRef } from './model.js'
 import { parseFieldDefinitionVersion, type FieldBlockDefinitionSnapshot, type FieldDefinitionVersion, type FieldGroup, type FieldStorageValue, type FieldsTransaction } from './schema.js'
+import { assertReadOnlyBlocks } from './read-only.js'
 import { createFieldTypeRegistry, type AuthorizedFieldsContext, type FieldsContext } from './types.js'
 import { validateFieldValue, type FieldValueMap } from './values.js'
 import type { FieldsReader, FieldsValueVersion } from './options.js'
@@ -997,6 +998,10 @@ function writeBlockDocument(row: DocumentRow) {
       updated_by = EXCLUDED.updated_by, updated_at = EXCLUDED.updated_at`
 }
 
+/**
+ * Saves the blocks of a record. A read-only field changes only when the principal has the capability `fields.editReadOnly`, or is `system`.
+ * Otherwise this throws `FieldValidationError` with the place in `field`.
+ */
 export async function setBlockDocument(tx: FieldsTransaction, ref: EntityRef, document: ValidatedBlockDocument, mutation: BlockDocumentMutationOptions, registry: ResolvedFieldBlockRegistry, context: FieldsContext): Promise<CurrentBlockDocument> {
   assertActiveFieldsTransaction(tx, mutation.expectedTransactionIdentity)
   const authorized = await assertFieldsAuthorized(context, 'write', ref)
@@ -1012,6 +1017,7 @@ export async function setBlockDocument(tx: FieldsTransaction, ref: EntityRef, do
   const existing = existingRow ? await currentDocumentFromRow(existingRow) : null
   const currentVersion = existing?.version ?? EMPTY_BLOCK_DOCUMENT_VERSION
   if (currentVersion !== mutation.expectedVersion) throw new FieldsLifecycleError('stale-version', 'block document changed')
+  await assertReadOnlyBlocks(tx, tx, authorized, existing?.document, JSON.parse(serialized) as BlockDocument)
   const numericVersion = Number(existingRow?.version ?? 0) + 1
   const now = new Date().toISOString()
   const row: DocumentRow = { entityType: ref.entityType, entityId: ref.entityId, version: numericVersion, document: serialized, definitionVersions, parentRevisionId: mutation.parentRevisionId, updatedBy: authorized.principal.id, updatedAt: now }
@@ -1068,8 +1074,9 @@ export async function prepareSetBlockDocumentD1(
   }
 
   const current = await readDocumentRow(db, ref)
-  const version = current ? (await currentDocumentFromRow(current)).version : EMPTY_BLOCK_DOCUMENT_VERSION
-  if (version !== mutation.expectedVersion) throw new FieldsLifecycleError('stale-version', 'block document changed')
+  const before = current ? await currentDocumentFromRow(current) : undefined
+  if ((before?.version ?? EMPTY_BLOCK_DOCUMENT_VERSION) !== mutation.expectedVersion) throw new FieldsLifecycleError('stale-version', 'block document changed')
+  await assertReadOnlyBlocks(db, db, authorized, before?.document, JSON.parse(serialized) as BlockDocument)
   const identity = sql`entity_type = ${ref.entityType} AND entity_id = ${ref.entityId}`
   const currentGuard = current
     ? sql`EXISTS (SELECT 1 FROM field_block_documents WHERE ${identity} AND version = ${Number(current.version)}

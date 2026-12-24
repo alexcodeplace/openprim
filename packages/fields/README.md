@@ -36,4 +36,6 @@ Create the tables from `fieldsSchema` with your migration tool. The example runs
 
 You also get content blocks, options pages, revisions, filtering by field, and import and export.
 
+In a block or on an options page, a field with `readOnly: true` changes only when the principal has the capability `fields.editReadOnly`, or is `system`. That goes for going back to an older version, too. A new block or row can have the `defaultValue` of the field.
+
 The actor says what someone can do, for example `canEditFields`. Check that the record is theirs before you call `setEntityValues` or `deleteEntityValues`.
