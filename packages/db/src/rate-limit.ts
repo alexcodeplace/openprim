@@ -1,4 +1,4 @@
-import { lt, lte, or, sql } from 'drizzle-orm'
+import { gt, lt, lte, or, sql } from 'drizzle-orm'
 import { index, integer, pgTable, text, timestamp } from 'drizzle-orm/pg-core'
 import { sha256 } from '@openprim/util/crypto'
 import type { Querier, Schema } from './index.js'
@@ -35,7 +35,7 @@ export type RateLimit = {
 }
 
 export type RateLimitOptions = {
-  /** What is counted, such as `sign-in`. Two limits with the same name count together. */
+  /** What is counted, such as `sign-in`. Two limits with the same name count together, so give them the same numbers. */
   name: string
   /** How many attempts each key has. */
   limit: number
@@ -46,7 +46,7 @@ export type RateLimitOptions = {
 /** One call in a hundred deletes what is over, so that the table stays small without a timer. */
 const CLEANS = 0.01
 
-/** Counts attempts in your Postgres or D1, together for all servers. */
+/** Counts attempts in your Postgres or D1, together for all servers. When the database fails, `limit` throws, and nobody gets past it. */
 export function dbRateLimit<S extends Schema>(client: PortableQuerier<S>, { name, limit, seconds }: RateLimitOptions): RateLimit {
   if (!name.trim()) throw new TypeError('the name of a limit must not be empty')
   if (!Number.isSafeInteger(limit) || limit < 1) throw new TypeError('limit has to be a whole number of at least 1')
@@ -57,7 +57,8 @@ export function dbRateLimit<S extends Schema>(client: PortableQuerier<S>, { name
     async limit({ key }) {
       const id = await sha256(JSON.stringify([name, key]))
       const now = new Date()
-      const over = lte(rateLimits.resetsAt, now)
+      // A time that is far away comes from a clock that was wrong, and would lock this key out until then.
+      const over = or(lte(rateLimits.resetsAt, now), gt(rateLimits.resetsAt, new Date(now.getTime() + 2 * seconds * 1000)))!
       // One statement, so that attempts at the same moment are counted one after the other. When all are used up, it changes nothing.
       const counted = await db.insert(rateLimits).values({ id, count: 1, resetsAt: new Date(now.getTime() + seconds * 1000) }).onConflictDoUpdate({
         target: rateLimits.id,
@@ -67,7 +68,8 @@ export function dbRateLimit<S extends Schema>(client: PortableQuerier<S>, { name
         },
         setWhere: or(over, lt(rateLimits.count, limit)),
       }).returning({ id: rateLimits.id })
-      if (Math.random() < CLEANS) await db.delete(rateLimits).where(over)
+      // This attempt is counted. When the cleaning fails, a later call does it.
+      if (Math.random() < CLEANS) await db.delete(rateLimits).where(lte(rateLimits.resetsAt, now)).catch(() => undefined)
       return { success: counted.length > 0 }
     },
   }
