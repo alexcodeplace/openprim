@@ -1,7 +1,7 @@
 import { fetchInTime, PaypalSubscriptionError, subscriptionStateRequest, type PaypalSubscriptionStateInput, subscriptionCreateBody, subscriptionResourceId, subscriptionSnapshot, subscriptionApproval, subscriptionRevision, subscriptionTransactionPath, subscriptionTransactions, type PaypalSubscription, type PaypalSubscriptionInput, type PaypalSubscriptionRevisionInput, type PaypalSubscriptionTransactionQuery, type PaypalSubscriptionRevision, type PaypalSubscriptionTransaction } from './subscription-management.js'
 import type { RefundRequest, RefundReconciliationRequest } from '../index.js'
 import { isOutboundFetchError } from '@openprim/util/outbound-fetch'
-import { hashToken } from '@openprim/util/tokens'
+import { sha256 } from '@openprim/util/crypto'
 import {
   buildOrderCreateBody,
   assertPaymentOfCharge,
@@ -22,7 +22,7 @@ import {
 } from './types.js'
 
 /** Names a refund in PayPal's custom_id, which is documented to hold only letters, digits and `-_.,` in a response. */
-export const refundReference = (refundKey: string): Promise<string> => hashToken(refundKey)
+export const refundReference = (refundKey: string): Promise<string> => sha256(refundKey)
 
 /** The keys of `refundSale` that PayPal takes as an invoice number: letters and digits, and hyphens as in PayPal's example. */
 export const INVOICE_NUMBER = /^[A-Za-z0-9-]{1,38}$/

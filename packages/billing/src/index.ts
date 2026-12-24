@@ -4,7 +4,7 @@
 import type { Querier, Schema } from '@openprim/db'
 import type { AppendEntryInput, AppendEntryResult } from '@openprim/ledger'
 import { isOutboundFetchError, readBoundedBytes } from '@openprim/util/outbound-fetch'
-import { hashToken } from '@openprim/util/tokens'
+import { sha256 } from '@openprim/util/crypto'
 import { morning } from './morning.js'
 import {
   ChargeConflictError,
@@ -737,7 +737,7 @@ type SettlementEvent = Extract<ProviderEvent, { kind: 'settlement' }>
 async function moneyClaim(provider: string, event: ProviderEvent): Promise<string[]> {
   if (event.kind === 'other' || event.kind === 'payment_failed' || !event.providerRef) return []
   const claim = idempotencyKey([provider, event.kind, event.providerRef, event.kind === 'settlement' ? event.chargeKey : event.refundKey])
-  return [claim.length <= 64 ? claim : `${idempotencyKey([provider, event.kind])}:${(await hashToken(claim)).slice(0, 32)}`]
+  return [claim.length <= 64 ? claim : `${idempotencyKey([provider, event.kind])}:${(await sha256(claim)).slice(0, 32)}`]
 }
 
 /** The messages of the providers have a few kilobytes. */
