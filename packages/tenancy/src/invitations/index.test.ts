@@ -313,6 +313,39 @@ describe.each([['Postgres', postgres], ['D1', d1]] as const)('invitations on %s'
     ])
   })
 
+  it('let nobody in when the app has no room, and the link works again when there is', async () => {
+    class FullError extends Error { get publicError() { return { code: 'TEAM_FULL', status: 402 } } }
+    let seats = 3
+    const beforeJoin = vi.fn(async (_tx: unknown, { members: active }: { members: number }) => { if (active >= seats) throw new FullError() })
+    const full = make({ beforeJoin })
+    await invite()
+    const { secret } = sent[0]!, nina = { userId: 'nina', email: 'new@example.com' }
+    await expect(full.accept(secret, nina)).rejects.toBeInstanceOf(FullError)
+    expect(beforeJoin).toHaveBeenLastCalledWith(expect.anything(), { tenantId: id, userId: 'nina', roleKey: 'viewer', members: 3 })
+    expect(await store.getMembership(id, 'nina')).toBeNull()
+    seats = 4
+    expect(await full.accept(secret, nina)).toMatchObject({ status: 'active' })
+
+    // Somebody who is in already takes no other seat, and somebody who waits does.
+    beforeJoin.mockClear()
+    await invite('vic@example.com')
+    expect(await full.accept(sent[1]!.secret, { userId: 'vic', email: 'vic@example.com' })).toMatchObject({ status: 'active' })
+    expect(beforeJoin).not.toHaveBeenCalled()
+    await store.addMember({ tenantId: id, userId: 'pia', roleKey: 'viewer', status: 'pending_approval' })
+    await invite('pia@example.com')
+    await expect(full.accept(sent[2]!.secret, { userId: 'pia', email: 'pia@example.com' })).rejects.toBeInstanceOf(FullError)
+    expect(await store.getMembership(id, 'pia')).toMatchObject({ status: 'pending_approval' })
+  })
+
+  it('give the last seat to only one of two people', async () => {
+    const full = make({ beforeJoin: (_tx, { members: active }) => { if (active >= 4) throw new Error('full') } })
+    await invite('a@example.com')
+    await invite('b@example.com')
+    const both = await Promise.allSettled(['a', 'b'].map((name, at) => full.accept(sent[at]!.secret, { userId: name, email: `${name}@example.com` })))
+    expect(both.map(({ status }) => status).sort()).toEqual(['fulfilled', 'rejected'])
+    expect(await store.listMembers(id)).toHaveLength(4)
+  })
+
   it('work with roles that are in the same database', async () => {
     await invite()
     const inDatabase = make({ roles: { resolveCapabilities: async ({ roleKey }) => {
