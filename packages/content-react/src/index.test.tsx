@@ -112,7 +112,8 @@ describe('useContentList', () => {
   it('takes the first page from the server', () => {
     const list = vi.fn()
     const first = JSON.parse(JSON.stringify({ items: [makeEntry()], nextCursor: '1', total: 9 })) as EntryList
-    const { result } = renderHook(() => useContentList({ ...createFakeClient(), list }, {}, { initialData: first }))
+    const api = { ...createFakeClient(), list }
+    const { result } = renderHook(() => useContentList(api, {}, { initialData: first }))
     expect(result.current).toMatchObject({ items: [makeEntry()], hasMore: true, total: 9, loading: false })
     expect(list).not.toHaveBeenCalled()
   })
@@ -163,8 +164,35 @@ describe('useContentEntry', () => {
     expect(client.store.size).toBe(0)
   })
 
+  it('saves twice in a row as one entry, the second time with the version of the first', async () => {
+    const client = createFakeClient()
+    const { result } = renderHook(() => useContentEntry(client, null))
+    const values = { slug: 'draft-post', type: 'post', title: 'Draft', body: '' }
+    await act(async () => { await Promise.all([result.current.save(values), result.current.save({ ...values, title: 'Second' })]) })
+    expect([...client.store.values()].map(({ title }) => title)).toEqual(['Second'])
+    expect(result.current).toMatchObject({ entry: { title: 'Second' }, pending: false, error: null })
+  })
+
+  it('leaves a late answer to the entry that it belongs to', async () => {
+    const one = makeEntry(), two = makeEntry({ id: 'entry-2', title: 'Two' }), client = createFakeClient([one, two])
+    let answer!: () => void
+    const publish = client.publish
+    client.publish = async (id) => { await new Promise<void>((resolve) => { answer = resolve }); return publish(id) }
+    const { result, rerender } = renderHook(({ entry }) => useContentEntry(client, entry), { initialProps: { entry: one } })
+    let late!: Promise<ContentEntry>
+    await act(async () => { late = result.current.publish() })
+    rerender({ entry: two })
+    expect(result.current).toMatchObject({ entry: { id: 'entry-2' }, pending: false })
+    await act(async () => { answer(); await late })
+    expect(result.current.entry).toMatchObject({ id: 'entry-2', status: 'draft' })
+    await act(async () => { await result.current.save({ ...two, title: 'Changed' }) })
+    expect(client.store.get('entry-1')).toMatchObject({ title: 'Hello', status: 'published' })
+    expect(client.store.get('entry-2')?.title).toBe('Changed')
+  })
+
   it('says so when there is nothing to publish yet', async () => {
-    const { result } = renderHook(() => useContentEntry(createFakeClient(), null))
+    const api = createFakeClient()
+    const { result } = renderHook(() => useContentEntry(api, null))
     let caught: unknown
     await act(async () => { await result.current.publish().catch((error: unknown) => { caught = error }) })
     expect(isContentEntryNotSavedError(caught)).toBe(true)
@@ -322,6 +350,30 @@ describe('ContentEditorForm', () => {
 
     await waitFor(() => expect(createSpy).toHaveBeenCalled())
     expect(createSpy.mock.calls[0]?.[0]?.body).toBe('')
+  })
+
+  it('shows the text of another entry, and saves nothing of the first into it', async () => {
+    const one = makeEntry(), two = makeEntry({ id: 'entry-2', title: 'Two', slug: 'two' }), client = createFakeClient([one, two])
+    const { rerender } = render(<ContentEditorForm client={client} entry={one} />)
+    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Not saved' } })
+    rerender(<ContentEditorForm client={client} entry={two} />)
+    expect((screen.getByLabelText('Title') as HTMLInputElement).value).toBe('Two')
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(client.store.get('entry-2')?.updatedAt).not.toEqual(FIXED))
+    expect(client.store.get('entry-2')).toMatchObject({ title: 'Two', slug: 'two' })
+    expect(client.store.get('entry-1')?.title).toBe('Hello')
+  })
+
+  it('goes on with the entry that it has created', async () => {
+    const client = createFakeClient(), onSaved = vi.fn()
+    render(<ContentEditorForm client={client} entry={null} onSaved={onSaved} />)
+    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'First' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1))
+    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Second' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(2))
+    expect([...client.store.values()].map(({ title }) => title)).toEqual(['Second'])
   })
 
   it('changes the entry that was opened, but not its type', async () => {
