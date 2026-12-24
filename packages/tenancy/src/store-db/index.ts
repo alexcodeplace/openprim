@@ -1,9 +1,10 @@
-import type { Querier, TransactionalDatabase } from '@openprim/db'
+import type { PostgresTransaction, Querier, TransactionalDatabase } from '@openprim/db'
 import { isD1Client } from '@openprim/db/locking'
-import type { D1Client } from '@openprim/db/d1'
-import { and, eq, sql, type SQL } from 'drizzle-orm'
+import { writeOnce } from '@openprim/db/one-write'
+import type { D1Client, PortableQuerier } from '@openprim/db/d1'
+import { and, asc, eq, sql, type SQL } from 'drizzle-orm'
 import type { PgUpdateSetSource } from 'drizzle-orm/pg-core'
-import { AlreadyMemberError, LastOwnerError, NotAMemberError, SlugTakenError, TenantNotFoundError, type Membership, type TenancyStore, type Tenant } from '../index.js'
+import { AlreadyMemberError, LastOwnerError, NotAMemberError, NotTheOwnerError, SlugTakenError, TenantNotFoundError, type Membership, type TenancyStore, type Tenant } from '../index.js'
 import { members, tenants, type TenantSchema } from './schema.js'
 
 export { pushSchema } from './migrate.js'
@@ -17,8 +18,11 @@ const first = async <T>(rows: PromiseLike<T[]>): Promise<T | null> => (await row
 /**
  * Keeps teams and their members in your Postgres or D1. Whoever creates a team is its first member, with `ownerRole`. The last active
  * member with this role can't be removed, frozen or given another role.
+ *
+ * On Postgres, give it a transaction of yours, and every change is saved together with yours, or none: `dbTenants(tx)`. Leave the transaction
+ * at `read committed`, which is what Postgres does by itself.
  */
-export function dbTenants<S extends TenantSchema>(client: TransactionalDatabase<S> | D1Client<S>, { ownerRole = 'owner' }: { ownerRole?: string } = {}): TenancyStore {
+export function dbTenants<S extends TenantSchema>(client: TransactionalDatabase<S> | PostgresTransaction<S> | D1Client<S>, { ownerRole = 'owner' }: { ownerRole?: string } = {}): TenancyStore {
   // The queries mean the same on both databases, so they are written once, with the types of PostgreSQL.
   const db = client as TransactionalDatabase<S>
   const isMember = (tenantId: string, userId: string) => and(eq(members.tenantId, tenantId), eq(members.userId, userId))!
@@ -31,12 +35,20 @@ export function dbTenants<S extends TenantSchema>(client: TransactionalDatabase<
   const inTurn = <T>(work: (on: Querier<S>) => Promise<T>): Promise<T> =>
     isD1Client(client) ? work(db) : db.transaction(work, { isolationLevel: 'read committed' })
 
+  /**
+   * Two owners who leave at the same moment wait for each other here, so the second one finds out that they are the last. In a transaction of
+   * the app at `repeatable read`, the second one would not see it. At `serializable`, Postgres stops one of them.
+   */
+  async function waitForOthers(on: Querier<S>, tenantId: string): Promise<void> {
+    const [team] = await on.select({ level: sql<string>`current_setting('transaction_isolation')` }).from(tenants).where(eq(tenants.id, tenantId)).for('no key update')
+    if (team?.level === 'repeatable read') throw new TypeError('a change of members needs a transaction at read committed, and yours is at repeatable read')
+  }
+
   /** Runs a statement after which this member may be no owner any more. Null when there is no such member. */
   const unlessLastOwner = <T>(tenantId: string, userId: string, act: (on: Querier<S>, where: SQL) => PromiseLike<T[]>): Promise<T | null> =>
     inTurn(async (on) => {
-      // Two owners who leave at the same moment wait for each other here, so the second one finds out that they are the last. On D1, the
-      // check is a part of the statement.
-      if (!isD1Client(client)) await on.select({ id: tenants.id }).from(tenants).where(eq(tenants.id, tenantId)).for('no key update')
+      // On D1, the check is a part of the statement.
+      if (!isD1Client(client)) await waitForOthers(on, tenantId)
       const done = await first(act(on, and(isMember(tenantId, userId), isReplaceable(tenantId, userId))!))
       if (!done && await first(on.select(membership).from(members).where(isMember(tenantId, userId)))) {
         throw new LastOwnerError('the last owner has to stay', tenantId, userId)
@@ -104,5 +116,25 @@ export function dbTenants<S extends TenantSchema>(client: TransactionalDatabase<
     },
     listMembers: async (tenantId) => db.select(membership).from(members).where(eq(members.tenantId, tenantId)).orderBy(members.userId),
     getMembership: (tenantId, userId) => first(db.select(membership).from(members).where(isMember(tenantId, userId))),
+    listTeamsOf: async (userId) => db.select({ id: tenants.id, slug: tenants.slug, name: tenants.name, ownerId: tenants.ownerId, roleKey: members.roleKey })
+      .from(members).innerJoin(tenants, eq(tenants.id, members.tenantId))
+      .where(and(eq(members.userId, userId), eq(members.status, 'active'), eq(tenants.status, 'active'))).orderBy(asc(tenants.name), asc(tenants.id)),
+    handOver: (tenantId, from, to, then) => writeOnce(client as PortableQuerier<S>, {}, async (reader) => {
+      const on = reader as unknown as Querier<S>
+      if (!isD1Client(client)) await waitForOthers(on, tenantId)
+      const [owner, next] = [await first(on.select(membership).from(members).where(isMember(tenantId, from))), await first(on.select(membership).from(members).where(isMember(tenantId, to)))]
+      if (owner?.status !== 'active' || owner.roleKey !== ownerRole) throw new NotTheOwnerError('not an owner of this team', tenantId, from)
+      if (from === to || next?.status !== 'active') throw new NotAMemberError('not an active member', tenantId, to)
+      const is = (userId: string, more = sql`true`) => sql`exists (select 1 from ${members} where tenant_id = ${tenantId} and user_id = ${userId} and status = 'active' and ${more})`
+      return {
+        checks: [is(from, sql`role_key = ${ownerRole}`), is(to)],
+        writes: [
+          on.update(members).set({ roleKey: ownerRole }).where(isMember(tenantId, to)),
+          'leave' in then ? on.delete(members).where(isMember(tenantId, from)) : on.update(members).set({ roleKey: then.roleKey }).where(isMember(tenantId, from)),
+          on.update(tenants).set({ ownerId: to }).where(eq(tenants.id, tenantId)),
+        ],
+        result: undefined,
+      }
+    }),
   }
 }
