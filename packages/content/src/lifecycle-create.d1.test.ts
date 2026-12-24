@@ -2,15 +2,10 @@ import { Miniflare } from 'miniflare'
 import { sql, type SQLWrapper } from 'drizzle-orm'
 import { afterEach, describe, expect, it } from 'vitest'
 import { createD1Client, isD1BatchError } from '@openprim/db/sqlite/d1'
-import {
-  defineContentStatus,
-  defineContentType,
-  prepareCreateContentEntryD1,
-  type ContentCreateEntryInput,
-  type ContentD1CreateDependencies,
-  type ContentEntry,
-} from './index.js'
-import { createContentEntry } from './lifecycle.js'
+import { createContentEntry, prepareCreateContentEntryD1, type ContentCreateEntryInput, type ContentD1CreateDependencies } from './lifecycle.js'
+import type { ContentEntry } from './model.js'
+import { defineContentType } from './registry.js'
+import { defineContentStatus } from './status.js'
 import { admin, bookType, lifecycleFixture, writeDeps } from './lifecycle.test-helpers.js'
 import { pushSchema } from './tables.js'
 

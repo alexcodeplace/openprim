@@ -121,6 +121,20 @@ function ComboboxControl<T extends ComboboxOption>({
     setCount(PART)
   }, [])
 
+  const start = React.useRef(chosen)
+  const restart = React.useRef(() => {})
+  restart.current = () => {
+    close()
+    if (chosen.length !== start.current.length || !chosen.every((option) => has(start.current, option))) change(start.current)
+  }
+  React.useEffect(() => {
+    const form = root.current?.closest('form')
+    if (!form) return
+    const reset = () => restart.current()
+    form.addEventListener('reset', reset)
+    return () => form.removeEventListener('reset', reset)
+  }, [])
+
   React.useEffect(() => {
     if (!open) return
     // Before a dialog around it hears the key, which would close, too.

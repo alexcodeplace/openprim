@@ -753,6 +753,7 @@
       "description": "Posts and pages with drafts, scheduling, revision history and feeds.",
       "deps": [
         "@openprim/db",
+        "@openprim/fields",
         "@openprim/search",
         "@openprim/util"
       ],
@@ -765,6 +766,9 @@
         },
         {
           "name": "feed"
+        },
+        {
+          "name": "fields"
         },
         {
           "name": "http"

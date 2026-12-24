@@ -1,7 +1,7 @@
 import { assertCan, can, type Actor } from '@openprim/util/actor'
 import { flag, handleCalls, maybe, number, object, orNull, read, refusal, shape, text, write, type CallOptions, type Reads } from '@openprim/util/calls'
 import {
-  createReusableBlockResolver, DEFAULT_BLOCK_POLICY, deleteBlockDocument, EMPTY_BLOCK_DOCUMENT_VERSION, getBlockDocument, resolveFieldBlocks, setBlockDocument, validateBlockDocument,
+  deleteBlockDocument, EMPTY_BLOCK_DOCUMENT_VERSION, getBlockDocument, resolveFieldBlocks,
   type BlockDocument, type BlockPolicy, type CodeFieldBlock, type FieldBlockChangeStrategy, type FieldBlockDefinition, type FieldBlockDefinitionPatch,
 } from './blocks.js'
 import {
@@ -17,7 +17,7 @@ import {
   getOptionsValues, resolveOptionsPages, setOptionsValues,
   type CodeOptionsPage, type OptionsPageDeactivateStrategy, type OptionsPageDefinition, type OptionsPagePatch, type ResolvedOptionsPage,
 } from './options.js'
-import type { FieldsRecordOptions } from './record-change.js'
+import { recordOptions, saveBlocks } from './record-options.js'
 import { getValues, setValues, type GroupedValues, type SetValuesOptions, type StoredValues } from './record-values.js'
 import { captureFieldsRevision, diffFieldsRevisions, listFieldsRevisions, restoreFieldsRevision, type FieldsRevision, type FieldsRevisionCursor } from './revisions.js'
 import type { FieldGroup } from './schema.js'
@@ -124,18 +124,8 @@ export async function handleFields(request: Request, options: HandleFieldsOption
     }
     return found
   }
-  /** `mayEdit` was asked before, and an options page names its own rights. What is left to ask is where a relation points to. */
-  const calling: FieldsRecordOptions = {
-    ...(sanitize ? { sanitizer: { sanitizeHtml: sanitize } } : {}),
-    mediaMetadata: media, fieldTypeRegistry: fieldTypes, cloneResolver, onChange,
-    authorization: {
-      async assert(_actor, action, { entityType, entityId }) {
-        const links = action === 'readTarget' || action === 'writeReverseTarget'
-        if (links && mayLink && !await mayLink({ type: entityType, id: entityId })) throw refusal('FIELDS_FORBIDDEN', 403)
-      },
-      assertDefinitionMigration() { throw refusal('FIELDS_FORBIDDEN', 403) },
-    },
-  }
+  // `mayEdit` is asked before each call, and an options page names its own rights.
+  const calling = recordOptions(options)
   const change = async (ref: RecordRef, version: string) =>
     ({ ref, expectedVersion: version, operationId: crypto.randomUUID(), parentRevisionId: await options.parentRevision?.(ref) ?? crypto.randomUUID() })
 
@@ -174,9 +164,8 @@ export async function handleFields(request: Request, options: HandleFieldsOption
     }),
     setBlocks: write({ record, document: object, version: text }, async ({ record: ref, document, version }, actor) => {
       await assertMayEdit(ref, actor)
-      const registry = await resolveFieldBlocks(db, { codeBlocks })
-      const checked = await validateBlockDocument(document as unknown as BlockDocument, registry, createReusableBlockResolver(db), { ...calling, actor }, options.blockPolicy ?? DEFAULT_BLOCK_POLICY)
-      const saved = await setBlockDocument(db, actor, { ...await change(ref, version), document: checked, registry }, calling)
+      const { parentRevisionId } = await change(ref, version)
+      const saved = await saveBlocks(db, actor, { ref, document: document as unknown as BlockDocument, version, parentRevisionId }, options)
       return { document: saved.document, version: saved.version }
     }),
     removeBlocks: write({ record, version: text }, async ({ record: ref, version }, actor) => {

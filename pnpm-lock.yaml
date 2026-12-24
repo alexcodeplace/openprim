@@ -1493,6 +1493,9 @@ importers:
       '@openprim/db':
         specifier: workspace:^
         version: link:../db
+      '@openprim/fields':
+        specifier: workspace:^
+        version: link:../fields
       '@openprim/search':
         specifier: workspace:^
         version: link:../search

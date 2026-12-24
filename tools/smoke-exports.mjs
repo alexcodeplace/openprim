@@ -27,7 +27,6 @@ const REQUIRED_PUBLIC_EXPORTS = new Map([
       '.': {
         runtime: [
           'prepareStagedContentImportGuardD1',
-          'prepareContentRevisionD1',
           'prepareStartContentImportD1',
           'prepareResumeContentImportD1',
           'preparePublishContentImportD1',
@@ -35,6 +34,10 @@ const REQUIRED_PUBLIC_EXPORTS = new Map([
           'prepareReversePublishedContentImportD1',
         ],
         types: [],
+      },
+      './fields': {
+        runtime: ['loadEntry', 'saveEntry', 'restoreEntryVersion'],
+        types: ['LoadedEntry', 'SaveEntryOptions'],
       },
       './schema': {
         runtime: ['contentSchema'],
@@ -48,7 +51,6 @@ const REQUIRED_PUBLIC_EXPORTS = new Map([
       '.': {
         runtime: [
           'prepareStagedFieldsImportGuardD1',
-          'prepareCaptureFieldsRevisionD1',
           'prepareStartFieldsImportD1',
           'prepareResumeFieldsImportD1',
           'preparePublishFieldsImportD1',

@@ -6,7 +6,6 @@ import type {
   AnyFieldDefinition,
   FieldDefinition,
   FieldGroup,
-  FieldPath,
   FieldStorageValue,
   FieldType,
   FieldValueNodeRow,

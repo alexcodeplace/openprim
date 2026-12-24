@@ -10,7 +10,7 @@ import { escapeFieldPathSegment } from './migrations/recursive-eav.js'
 import { toEntity, type EntityRef, type RecordRef } from './model.js'
 import { rowsOf, writeOnce, type FieldsDb, type Reader } from './one-write.js'
 import { isUnused, type ChangeOptions } from './record-change.js'
-import { insertNode, insertRestoredNodes, snapshotAfter, snapshotEntity, snapshotStillHolds, type EntitySnapshot } from './revisions.js'
+import { insertNode, insertNodesOnD1, snapshotAfter, snapshotEntity, snapshotStillHolds, type EntitySnapshot } from './revisions.js'
 import { parseFieldGroupDefinition, type AnyFieldDefinition, type FieldGroup, type FieldValueNodeRow, type FlexibleLayout } from './schema.js'
 import { createFieldTypeRegistry, type AuthorizedFieldsContext, type FieldTypeRegistry } from './types.js'
 import {
@@ -160,7 +160,7 @@ export async function planValues(
     for (const node of nodes) if (changed.some((path) => `${node.path}/`.startsWith(path))) assertFitsLimits(node, `${key}.${node.fieldKey}`)
     written.push(...nodes)
     writes.push(sql`DELETE FROM field_value_nodes WHERE entity_type = ${entity.entityType} AND entity_id = ${entity.entityId} AND group_key = ${key}`)
-    if (nodes.length > 0) writes.push(...(d1 ? [insertRestoredNodes(nodes)] : nodes.map(insertNode)))
+    if (nodes.length > 0) writes.push(...(d1 ? insertNodesOnD1(nodes) : nodes.map(insertNode)))
   }
   return {
     // On PostgreSQL the locks do this, and D1's limit for one value does not count.
