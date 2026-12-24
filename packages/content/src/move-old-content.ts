@@ -23,7 +23,7 @@ const KEY = /^[a-z][a-z0-9_-]{0,63}$/
 /**
  * Makes entries that an earlier version saved readable for this one, which wants a definition for each type and status. Run it
  * once, after `pushSchema`, with the types from your code. The entries themselves stay as they are, and running it again does
- * no harm.
+ * no harm. A type that is not in your code becomes public and gets no address of its own, so pass the ones that are not public.
  */
 export async function moveOldContent(
   db: ContentDb,
@@ -37,7 +37,7 @@ export async function moveOldContent(
   await saveDefinitions(db, [
     ...otherStatuses.filter((key) => KEY.test(key)).map((key) => ({ kind: 'status' as const, origin: 'db' as const, definition: plainStatus(key) })),
     ...otherTypes.filter((key) => KEY.test(key)).map((key) => ({
-      kind: 'type' as const, origin: 'db' as const, definition: normalizeContentTypeDefinition(completeContentType({ key, name: words(key), public: true, taxonomies: taxonomiesOf(key) })),
+      kind: 'type' as const, origin: 'db' as const, definition: normalizeContentTypeDefinition(completeContentType({ key, name: words(key), public: true, rewrite: false, taxonomies: taxonomiesOf(key) })),
     })),
   ])
   for (const kind of ['type', 'status'] as const) await run(db, followDefinition(kind))

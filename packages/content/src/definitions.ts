@@ -59,7 +59,8 @@ async function onBoth<T>(
       await db.batch(items)
       return result
     } catch (error) {
-      if (!changedMeanwhile(error) || attempt === D1_ATTEMPTS) throw error
+      if (!changedMeanwhile(error)) throw error
+      if (attempt === D1_ATTEMPTS) throw new types.ContentDefinitionError('stale-definition', 'somebody else changes the content types at the same time')
     }
   }
 }
@@ -144,5 +145,5 @@ export function restoreContentBackup(
   db: ContentDb, actor: Actor, input: ContentBackupRestoreInput, options: DefinitionChangeOptions & Required<BackupOption>,
 ): Promise<ContentBackupRestoreResult> {
   return onBoth(db, (d1) => prepareRestoreContentBackupD1(d1, actor, input, options, options.destructive, options),
-    (tx) => onPostgres.restoreContentBackup(tx, actor, input, options.authorization, options.onChange, options.destructive))
+    (tx) => onPostgres.restoreContentBackup(tx, actor, input, options.authorization, options.onChange, options.destructive, options))
 }

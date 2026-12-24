@@ -53,13 +53,18 @@ async function plan(db: ContentSqlReader, wanted: readonly (Wanted & { hash: str
     const stored = (kind === 'type' ? typeRows : statusRows).find((row) => row.key === key)
     const version = (revision: number) => definitionVersionInsert({ kind, key, revision, canonicalHash: hash, definition: definition as unknown as ContentSchemaValue, origin })
     if (!stored) {
+      // A type that was deleted keeps its versions, so one with the same key goes on after them.
+      const [last] = await readRows<{ revision: number | string | null }>(db, sql`SELECT MAX(revision) AS revision FROM content_definition_versions WHERE definition_kind = ${kind} AND definition_key = ${key}`)
+      const revision = Number(last?.revision ?? 0) + 1
       changes.push({
         check: sql`NOT EXISTS (SELECT 1 FROM ${table} WHERE key = ${key})`,
-        writes: [version(1), sql`INSERT INTO ${table} (key, origin, version, active, current_revision, canonical_hash, definition, created_at, updated_at)
-          VALUES (${key}, ${origin}, 1, true, 1, ${hash}, ${json}, ${now}, ${now})`, followDefinition(kind, key)],
+        writes: [version(revision), sql`INSERT INTO ${table} (key, origin, version, active, current_revision, canonical_hash, definition, created_at, updated_at)
+          VALUES (${key}, ${origin}, 1, true, ${revision}, ${hash}, ${json}, ${now}, ${now})`, followDefinition(kind, key)],
       })
       continue
     }
+    // moveOldContent makes a definition only for what has none. The app can have registered it in the meantime.
+    if (origin === 'db') continue
     if (stored.canonicalHash === hash && stored.origin === origin && __contentRegistryInternals.bool(stored.active)) continue
     if (stored.canonicalHash !== hash) await assertStillFits(db, kind, stored, definition)
     const revision = Number(stored.currentRevision) + Number(stored.canonicalHash !== hash)
