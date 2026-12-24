@@ -63,11 +63,16 @@ export async function checkJob(handlers: JobHandlers, type: string, payload: unk
   return { handler, data: checked.value }
 }
 
-/** Runs a job. A time that is no time is a mistake of the handler, and counts as a failed try. */
+/**
+ * Runs a job. A handler can return anything else than `{ again }`, such as the answer of an email provider, and is done then. A time that
+ * is no time is a mistake of the handler, and counts as a failed try.
+ */
 export async function runJob(handler: JobHandler, data: unknown, job: Job): Promise<JobResult> {
-  const result = await handler.run(data, job)
-  if (result && !(result.again instanceof Date && !Number.isNaN(result.again.getTime()))) throw new TypeError('again has to be a valid Date')
-  return result
+  const result: unknown = await handler.run(data, job)
+  if (typeof result !== 'object' || result === null || !('again' in result)) return undefined
+  const { again } = result
+  if (!(again instanceof Date) || Number.isNaN(again.getTime())) throw new TypeError('again has to be a valid Date')
+  return { again }
 }
 
 /** Data that does not fit will not fit next time. A type that nobody knows can, because a new version may be on its way. */

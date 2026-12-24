@@ -263,6 +263,14 @@ describe.each([['Postgres', postgres], ['D1', d1]] as const)('jobs on %s', (name
     expect(errors).toEqual([])
   })
 
+  it('is done when the handler returns something else, such as the answer of a provider', async () => {
+    const jobs = create()
+    const id = await jobs.add(db, 'double', { n: 1 })
+    work = () => ({ id: 'mail-1' }) as never
+    expect(await jobs.run()).toEqual({ done: 1, failed: 0 })
+    expect(await row(id)).toMatchObject({ status: 'completed' })
+  })
+
   it('counts a try as failed when it wants to run again at a time that is none', async () => {
     const jobs = create()
     const id = await jobs.add(db, 'double', { n: 1 })
@@ -370,7 +378,7 @@ describe('what waits in the tables of an earlier version', () => {
     const { jobs, ran } = recorder()
     expect((await jobs.nextDue())!.getTime()).toBeLessThan(Date.now())
     expect(await jobs.run()).toEqual({ done: 0, failed: 0 })
-    expect(await jobs.cancel(db, await plain)).toBe(false) // it may be running
+    expect(await jobs.cancel(db, (await plain)!)).toBe(false) // it may be running
     // The old server comes to its end meanwhile. With a lease, it completes a job only when that still says `processing`.
     const { rows } = await db.execute(sql`UPDATE jobs SET status = 'completed', processed_at = now() WHERE id = ${await finished} AND status = 'processing' RETURNING id`)
     expect(rows).toHaveLength(1)
