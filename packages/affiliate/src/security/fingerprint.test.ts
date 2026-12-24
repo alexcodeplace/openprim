@@ -14,6 +14,15 @@ describe('hashIp', () => {
     const b = await hashIp('203.0.113.7', '2026-06-17', 'secret-b')
     expect(a).not.toBe(b)
   })
+
+  it('counts an IPv6 address by its network, and an IPv4 address as it is', async () => {
+    const hash = (ip: string) => hashIp(ip, '2026-06-17', 'test-pii-key')
+    const home = await hash('2001:db8:1:2::1')
+    expect(await hash('2001:0DB8:1:2:aaaa:bbbb:cccc:dddd')).toBe(home)
+    expect(await hash('2001:db8:1:3::1')).not.toBe(home)
+    expect(await hash('203.0.113.8')).not.toBe(await hash('203.0.113.7'))
+    expect(await hash('::ffff:203.0.113.7')).toBe(await hash('203.0.113.7'))
+  })
 })
 
 describe('evaluateFingerprint', () => {

@@ -17,11 +17,14 @@
  *     knowing date+ip still cannot reproduce the hash without PII_KEY.
  */
 
+import { networkOf } from '@openprim/util/rate-limit'
 import { bytesToHex } from './bytes-to-hex.js'
 import type { GuardResult } from './brand-keyword.js'
 
 /**
  * Compute a daily-keyed HMAC of the visitor's IP address.
+ *
+ * An IPv6 address counts by its /64 network, because a visitor can take a new address in it for every request.
  *
  * PII_KEY is the existing pgcrypto encryption secret — reused here so we
  * don't need a new CF secret binding.
@@ -45,7 +48,7 @@ export async function hashIp(ip: string, dateStr: string, secretKey: string): Pr
   const sig = await crypto.subtle.sign(
     'HMAC',
     cryptoKey,
-    new TextEncoder().encode(`referrals/ip-hash/v1:${dateStr}:${ip}`),
+    new TextEncoder().encode(`referrals/ip-hash/v1:${dateStr}:${networkOf(ip) ?? ip}`),
   )
   return bytesToHex(new Uint8Array(sig).slice(0, 8))
 }

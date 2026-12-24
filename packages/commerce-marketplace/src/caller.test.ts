@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { system } from '@openprim/util/actor'
+import { managesVendors } from './authz.js'
 import * as documents from './documents/validate.js'
 import * as manual from './manual/validate.js'
 import * as programs from './programs/validate.js'
@@ -17,8 +18,19 @@ describe('who may do what', () => {
   it('counts a permission only in its own area', () => {
     for (const [area, checks] of Object.entries(areas)) {
       for (const permission of Object.keys(areas)) {
-        for (const check of checks) expect(check({ userId, capabilities: [permission] }).isAdmin).toBe(permission === area)
+        for (const capabilities of [[permission], new Set([permission])]) {
+          for (const check of checks) expect(check({ userId, capabilities }).isAdmin).toBe(permission === area)
+          expect(managesVendors({ userId, capabilities })).toBe(permission === 'vendors.manage')
+        }
       }
+    }
+  })
+
+  it('gives no right for anything but a list or a set', () => {
+    for (const capabilities of ['orders.manage vendors.manage affiliate.manage', { has: () => true }, undefined]) {
+      const who = { userId, capabilities } as never
+      for (const check of Object.values(areas).flat()) expect(check(who).isAdmin).toBe(false)
+      expect(managesVendors(who)).toBe(false)
     }
   })
 

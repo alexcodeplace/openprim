@@ -62,12 +62,13 @@ await reconcileReviewedPayout(db, payments, { payoutId })
 - **Stripe can say no,** for example because your own balance there is too low. The payout is `failed` then, with a code such as
   `STRIPE_BALANCE_INSUFFICIENT`. The partner can ask again.
 - **PayPal** works the same: `provider: 'paypal'`, `new PaypalProvider(…)`, and an email address as the recipient.
-- **No transfer to be found after a day?** Look at Stripe for the transfer group `payout:` with the payout's ID. If there is none, call
+- **No transfer to be found after a day?** Look at Stripe for the transfer group `payout:` with the payout's ID, such as `payout:6a29…`. If there is none, call
   `releaseUnsentPayout(db, { payoutId })`, which gives the money back.
 
 ### Payouts from before
 
-Did you pay partners with `settlePayout`? Then run this once after the update, before anything sends payouts:
+Did you pay partners with `settlePayout`? Then run this once after the update, when no server of the earlier version runs any more and before anything
+sends payouts:
 
 ```ts
 import { adoptOldPayouts } from '@openprim/affiliate/payouts'
@@ -76,10 +77,15 @@ const { ready, unknown, cancelled, left } = await adoptOldPayouts(db, { currency
 ```
 
 - `ready`: were requested or approved. Send each one with `sendReviewedPayout`, or cancel it.
-- `unknown`: were under way. Look for the transfer at Stripe. If there is one, pass it on:
-  `reconcileReviewedPayout(db, payments, { payoutId, providerRef: 'tr_…' })`. If not, call `releaseUnsentPayout`.
+- `unknown`: were under way. Look for the transfer at Stripe by the partner's account, the amount and the date, because your own code made it and it
+  may have no transfer group. If there is one, pass it on: `reconcileReviewedPayout(db, payments, { payoutId, providerRef: 'tr_…' })`. It has to be a
+  transfer to the account that the partner has now. If there is none, call `releaseUnsentPayout`.
 - `cancelled`: nobody can send them, because the partner has no Stripe account or the balance is too low. The money is in the balance.
-- `left`: were under way without having come off the balance. Nothing was changed. Look at them yourself.
+- `left`: nothing was changed, so look at them yourself. They were under way without having come off the balance or without a Stripe account of the
+  partner, or another amount came off the balance. When you have saved the account, run it again.
+
+Each payout is saved on its own. If it stops halfway, run it again: it returns only the rest. All that it took over are in
+`affiliate_payout_transfers`, with `ready` or `unknown` as their `state`.
 
 ## Reviewed payout setup
 
@@ -176,6 +182,10 @@ A check is on until `fraudConfig` switches it off. Some of them need one more fu
 | `bot-signup`, `ip-reputation`, `email-disposable`, `phone-linetype` | sign-up | nothing more |
 
 - **Store the address as `canonicalizeEmail` writes it,** or a hash of that. Then `an.na+shop@gmail.com` and `anna@gmail.com` are one person.
+- **Call `processReferralEarn` in a transaction of its own, after the payment is saved,** for example in a job. It throws when your app can't answer a
+  check. Then the payment stays, and the next try books the commission.
+- **Was the order refunded before its commission is booked?** `reverseCommission` finds nothing to take back then. So pass what the buyer has still paid as
+  `amountPaidMinor`, and don't call it for an order that is refunded in full.
 - **Call `registerFraudAdapters()` once when your server starts.** `processReferralEarn` holds a commission
   when there is nothing to check it with.
 - `isSelfReferral(await fraudParties(host, { referrerUserId, refereeUserId }))` says whether two accounts are the same person.

@@ -623,4 +623,19 @@ describe('executeRefund', () => {
     const active = intents.filter((i) => i.status !== 'failed')
     expect(active[0]?.seq).toBe(2)
   })
+
+  it('saves no refund of an amount that the provider can never send', async () => {
+    const db = await freshDb()
+    const created = await paidOrder(db)
+    const refund = (amount: bigint) => executeRefund(db, ADMIN, created.id, [{ orderLineId: created.lines[0]!.id, qty: 1, amount }], refundedPort(), {
+      operationId: `refund-${amount}`,
+      lookup: {
+        reconcileRefund: async () => ({ kind: 'pending_or_unknown' }),
+        checkAmount: (asked, currency) => { if (asked % 10n !== 0n) throw new Error(`never ${asked} ${currency}`) },
+      },
+    })
+    await expect(refund(55n)).rejects.toThrow('never 55 USD')
+    expect(await db.select().from(refundIntent)).toEqual([])
+    expect((await refund(50n)).kind).toBe('refunded')
+  })
 })

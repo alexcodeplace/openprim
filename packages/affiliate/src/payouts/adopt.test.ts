@@ -69,6 +69,38 @@ describe('payouts from before', () => {
     expect([await homeless.balance(), await uncovered.balance()]).toEqual([10_000n, 10_000n])
   })
 
+  it('are left alone when it is not clear what to do with them', async () => {
+    const homeless = await old('processing', { account: null, processingAt: new Date(0) })
+    const changed = await old('approved')
+    await db.update(affiliatePayoutsTable).set({ amountAgorot: 5000n }).where(eq(affiliatePayoutsTable.id, changed.payoutId))
+    const result = await adopt()
+    expect(result.left.sort()).toEqual([homeless.payoutId, changed.payoutId].sort())
+    expect(result).toMatchObject({ ready: [], unknown: [], cancelled: [] })
+    expect([await homeless.balance(), await changed.balance()]).toEqual([4000n, 4000n])
+    // With an account, the next run takes it.
+    await db.update(affiliateEnrollmentsTable).set({ stripeAccountId: 'acct_later' }).where(eq(affiliateEnrollmentsTable.id, homeless.funding.enrollmentId))
+    expect((await adopt()).unknown).toEqual([homeless.payoutId])
+  })
+
+  it('come off the balance once, also when the payout does not say which entry of the ledger it is', async () => {
+    const [sendable, homeless] = [await old('approved'), await old('approved', { account: null })]
+    await db.update(affiliatePayoutsTable).set({ ledgerEntryId: null })
+    expect(await adopt()).toEqual({ ready: [sendable.payoutId], unknown: [], cancelled: [homeless.payoutId], left: [] })
+    expect([await sendable.balance(), await homeless.balance()]).toEqual([4000n, 10_000n])
+    expect((await sendReviewedPayout(db, payments, { payoutId: sendable.payoutId, approval })).state).toBe('paid')
+  })
+
+  it('end with the transfer that an earlier version saved, and never with the one of another payout', async () => {
+    const [ended, saved, lost] = [await old('paid'), await old('processing', { processingAt: new Date(0) }), await old('processing', { processingAt: new Date(0) })]
+    await adopt()
+    const transfer = (payoutId: string, stripeTransferId: string) => db.update(affiliatePayoutsTable).set({ stripeTransferId }).where(eq(affiliatePayoutsTable.id, payoutId))
+    await transfer(ended.payoutId, 'tr_ended'); await transfer(saved.payoutId, 'tr_saved')
+    await expect(releaseUnsentPayout(db, { payoutId: saved.payoutId })).rejects.toMatchObject({ code: 'PAYOUT_INVALID_STATE' })
+    expect(await reconcileReviewedPayout(db, payments, { payoutId: saved.payoutId })).toMatchObject({ state: 'paid', providerRef: 'tr_saved' })
+    await expect(reconcileReviewedPayout(db, payments, { payoutId: lost.payoutId, providerRef: 'tr_ended' })).rejects.toMatchObject({ code: 'PAYOUT_INVALID_STATE' })
+    expect((await reconcileReviewedPayout(db, payments, { payoutId: lost.payoutId })).state).toBe('unknown')
+  })
+
   it('that have ended stay as they are, and one that was never taken off the balance waits for a person', async () => {
     await old('paid'); await old('failed', { debited: false })
     const odd = await old('processing', { debited: false })

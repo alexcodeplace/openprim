@@ -47,6 +47,7 @@ describe('createOtpEmail', () => {
     const plain = setup()
     const code = await plain.issue('ann@example.com')
     expect(plain.store._map.get('ann@example.com')?.codeHash).toBe(await sha256(code))
+    for (const missing of [undefined, null]) await expect(plain.otp.verify('ann@example.com', missing as never)).resolves.toBe(false)
     await expect(plain.otp.verify('ann@example.com', code)).resolves.toBe(true)
 
     const own = setup()

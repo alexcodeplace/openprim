@@ -691,7 +691,7 @@ console.log('TREE-SHAKE PASS: seo/jsonld excludes other seo leaves')
 const aiCoreEntry = 'tmp-ai-core-entry.mjs'
 writeFileSync(
   aiCoreEntry,
-  "import { executeWithFallback, getAdapter, RateLimitError } from '@openprim/ai'; globalThis.x = [executeWithFallback, getAdapter, RateLimitError];",
+  "import { executeWithFallback, RateLimitError } from '@openprim/ai'; globalThis.x = [executeWithFallback, RateLimitError];",
 )
 
 const aiCoreResult = await build({
@@ -714,7 +714,6 @@ const aiAdapterTokens = [
   'makeAnthropicAdapter',
   'makeGoogleAdapter',
   'makeMockAdapter',
-  'registerGoogleAdapter',
   'GoogleGenAI',
   '@google/genai',
   'chat/completions',

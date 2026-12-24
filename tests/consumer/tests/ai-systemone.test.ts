@@ -1,5 +1,5 @@
 import { expect, expectTypeOf, it } from 'vitest'
-import { getAdapter, setAdapterFactories, type ModelOption } from '@openprim/ai'
+import type { ModelOption } from '@openprim/ai'
 import { makeSystemOneEvaluationAdapter } from '@openprim/ai/systemone-evaluation'
 
 it('serves classification and moderation through the public native-protocol export', async () => {
@@ -13,8 +13,7 @@ it('serves classification and moderation through the public native-protocol expo
     return Response.json({model:body.model,answers:Object.fromEntries(Object.entries(body.questions).map(([key,q]) =>
       [key,q.type === 'noul' ? {type:'noul',noul:0.02} : {type:'choice',choice:'include',probabilities:{include:0.8,exclude:0.2}}]))})
   }
-  setAdapterFactories({'systemone-evaluation':options => makeSystemOneEvaluationAdapter(options,transport)},'evaluate')
-  const adapter = getAdapter('systemone-evaluation',{provider:'native-fixture',endpoint:'https://native.example/v1/systemone',apiKey:'synthetic-only',models},'evaluate')
+  const adapter = makeSystemOneEvaluationAdapter({provider:'native-fixture',endpoint:'https://native.example/v1/systemone',apiKey:'synthetic-only',models},transport)
   const classification = await adapter.evaluate({model:models[0]!.id,state:'Synthetic evidence',timeoutMs:5000,
     questions:{relevance:{type:'choice',instructions:'Which category?',criteria:{include:'Relevant',exclude:'Unrelated'}}}})
   const moderation = await adapter.evaluate({model:models[1]!.id,state:'Synthetic message',timeoutMs:5000,
@@ -25,5 +24,4 @@ it('serves classification and moderation through the public native-protocol expo
   expect(calls).toBe(2)
   expect(moderation.usage).toBeNull()
   expectTypeOf(adapter).not.toHaveProperty('call')
-  setAdapterFactories({'systemone-evaluation':undefined},'evaluate')
 })

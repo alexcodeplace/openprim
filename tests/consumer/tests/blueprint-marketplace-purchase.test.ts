@@ -278,6 +278,15 @@ describe('independent complete marketplace blueprint', () => {
     expect(await jobs.run()).toEqual(failed)
     expect(lastError).toMatchObject({ code: 'MARKETPLACE_DOCUMENT_NOT_FOUND' })
     expect(await db.select().from(ledgerEntries)).toHaveLength(booked.length)
+    // The calls read the order and its parcels themselves, so a wrong order or a step that no parcel took books nothing either.
+    const invoiced = await db.select().from(invoiceReceipt), earned = await db.select().from(sellerEarning).orderBy(sellerEarning.id)
+    await jobs.add(db, PURCHASE_CHANGED_EVENT, { purchaseId: paid.id, orderId: crypto.randomUUID(), event: { kind: 'paid' } })
+    await jobs.add(db, PURCHASE_CHANGED_EVENT, { purchaseId: paid.id, orderId: paid.orderId,
+      event: { kind: 'shipment', shipmentId: paid.shipments[0]!.shipmentId, operationId: 'invented-operation' } })
+    expect(await jobs.run()).toEqual({ done: 2, failed: 0 })
+    expect(await db.select().from(ledgerEntries)).toHaveLength(booked.length)
+    expect(await db.select().from(sellerEarning).orderBy(sellerEarning.id)).toEqual(earned)
+    expect(await db.select().from(invoiceReceipt)).toHaveLength(invoiced.length)
 
     // Compiled browser entrypoints consume the same real data; SSR must not call a transport.
     let browserCalls = 0
