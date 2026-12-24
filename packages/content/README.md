@@ -72,7 +72,7 @@ await restoreEntryVersion(db, editor, id, revisionId, { version: saved.version, 
 - A field that you leave out keeps its value, and `null` removes it. `blocks` are always all blocks.
 - What it was until now is kept as one version in `listRevisions`, with fields and blocks. `restoreEntryVersion` brings all of it back.
 - It asks for the rights of the entry, and for `fields.edit` when there are fields or blocks. Going back to a version also needs `manageTerms`, because a version has the categories and tags.
-- When the entry has a password and this person has no `readProtected`, body, fields and blocks come back empty, with `textHidden: true`. Leave out `body` and `blocks` then: `saveEntry` refuses them, so nobody erases what they can't see.
+- When the entry has a password and this person has no `readProtected`, body, fields and blocks come back empty, with `textHidden: true`. They can fill in what is empty: the text, a field, or the blocks. What has something in it already stays as it is, because a field is saved whole and they can't see what they would replace: a change of it is refused with `code: 'text-hidden'` and its place in `field`, for `updateEntry` too. So send only what they filled in, and leave out the rest.
 - The same call with the same `operationId` changes nothing the second time. With other fields or blocks it is refused.
 - `mayLink`, `media`, `fieldTypes` and `codeBlocks` are the same as in `@openprim/fields`. Run `pushSchema` of both packages.
 

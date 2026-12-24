@@ -27,7 +27,8 @@ export interface LoadedEntry {
   version: string
   /**
    * The entry has a password, and this person may change it but not read its text. So the body, fields and blocks are empty here.
-   * `saveEntry` refuses a body or blocks from them, so leave both out. A field that they fill in is saved, and the others stay.
+   * `saveEntry` refuses to replace what they can't see: send only what they filled in. An empty text, field or list of blocks can be
+   * filled in, and one that has something in it already is `text-hidden`.
    */
   textHidden?: true
 }
@@ -89,7 +90,7 @@ export async function saveEntry(
     } else {
       const before = await startChange(client, actor, id, operationId)
       done = before.done
-      if (!done && (input.body !== undefined || blocks) && await textIsHidden(client, actor, before.entry)) throw textNotSeen(blocks ? 'blocks' : 'body')
+      if (!done && (fields || blocks) && await textIsHidden(client, actor, before.entry)) await assertNothingHidden(record, actor, recordOf(id, options), { fields, blocks }, seen.fields, rules)
       const onlyFields = Object.keys(input).length === 0 && Boolean(fields ?? blocks)
       // Fields alone make a new version of the entry, too.
       entry = onlyFields && before.done ? before.entry
@@ -118,14 +119,17 @@ export async function saveEntry(
 export async function restoreEntryVersion(db: ContentDb, actor: Actor, id: string, revisionId: string, options: ChangeEntryOptions): Promise<LoadedEntry> {
   const seen = versionsOf(options.version), { operationId } = options, kept = await idFor(operationId)
 
-  const restored = await oneChange(db, async (client) => {
+  const now = await oneChange(db, async (client) => {
     const { done } = await startChange(client, actor, id, operationId)
     const entry = await restoreRevision(client, actor, id, revisionId, { ...contentOptions(options), operationId, version: seen.entry, revisionId: kept })
-    if (done) return entry
+    if (done) {
+      await assertSavedBefore(client as Reader, [operationId && restored(operationId)])
+      return entry
+    }
 
     const record = fieldsOf(client), ref = recordOf(id, options), calling = recordOptions(recordRules(options))
     const { items: [then] } = await listFieldsRevisions(record, actor, { ref, limit: 1, parentRevisionId: revisionId }, calling)
-    const command = { ref, expectedVersion: seen.fields, operationId: crypto.randomUUID(), parentRevisionId: kept }
+    const command = { ref, expectedVersion: seen.fields, operationId: operationId === undefined ? crypto.randomUUID() : restored(operationId), parentRevisionId: kept }
     await captureFieldsRevision(record, actor, command, calling)
     if (then) {
       assertCan(actor, 'fields.edit')
@@ -134,8 +138,11 @@ export async function restoreEntryVersion(db: ContentDb, actor: Actor, id: strin
     }
     return entry
   })
-  return withFields(db, actor, restored, options)
+  return withFields(db, actor, now, options)
 }
+
+/** By this, a repeated call knows that the fields came back too, and not only the entry with `restoreRevision`. */
+const restored = (operationId: string) => `${operationId} restored`
 
 /** Whoever saves gets the same error, whether the entry, its fields or its blocks changed in the meantime. */
 const oneChange = <T>(db: ContentDb, run: (client: ContentDb) => Promise<T>): Promise<T> => withOneError(async () => {
@@ -177,6 +184,22 @@ async function assertSavedBefore(reader: Reader, parts: readonly (string | false
     const rows = await reader.execute(sql`SELECT operation_id FROM fields_operation_receipts WHERE operation_id = ${operationId}`)
     if (rows.length === 0) throw new ContentLifecycleError('operation-conflict', 'operation id was already used for another change')
   }
+}
+
+/** A field is saved whole, and `blocks` are all blocks. So whoever can't see them may only fill in what is empty. */
+async function assertNothingHidden(
+  record: FieldsDb, actor: Actor, ref: RecordRef, { fields = {}, blocks }: EntryFields, version: string, rules: ReturnType<typeof recordRules>,
+): Promise<void> {
+  assertCan(actor, 'fields.edit')
+  const stored = await getValues(record, ref, rules)
+  if (stored.version !== version) throw changedSince()
+  for (const [group, given] of Object.entries(fields)) {
+    for (const [field, value] of Object.entries(given)) {
+      const there = stored.values[group]?.[field]
+      if (value !== undefined && there !== undefined && there !== '') throw textNotSeen(`${group}.${field}`)
+    }
+  }
+  if (blocks && (await getBlockDocument(record, actor, { ref }, recordOptions(rules)))?.document.roots.length) throw textNotSeen('blocks')
 }
 
 async function assertMayEdit(reader: Reader, actor: Actor, entry: ContentEntry) {

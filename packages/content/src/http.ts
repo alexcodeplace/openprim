@@ -10,6 +10,7 @@ const TEXTS = {
   'CONTENT_INVALID.title': 'Please enter a title.',
   'CONTENT_INVALID.slug': 'Please enter an address without spaces, slashes or quotes.',
   'CONTENT_INVALID.body': 'This text can not be saved. It is probably too long.',
+  CONTENT_TEXT_HIDDEN: 'This entry has a password. You may not see its text, so you can not replace it either.',
   'CONTENT_INVALID.at': 'Please choose a time in the future.',
   CONTENT_ADDRESS_TAKEN: 'Something else has this address already. Please choose another one.',
   CONTENT_NOT_FOUND: 'This is not there any more, or you may not do this.',
