@@ -65,12 +65,12 @@ describe('promo codes and shipping in the checkout', () => {
     }
   }
 
-  /** Lets both calls come as far as the promo code before one of them gets it, as two clicks at the same moment can. */
-  async function together<T>(code: string, calls: Array<() => Promise<T>>): Promise<PromiseSettledResult<T>[]> {
+  /** Lets both calls come as far as their promo code before one of them gets it, as two clicks at the same moment can. */
+  async function together<T>(codes: string | string[], calls: Array<() => Promise<T>>): Promise<PromiseSettledResult<T>[]> {
     const holder = await pool.connect()
     try {
       await holder.query('BEGIN')
-      await holder.query('SELECT 1 FROM promo WHERE code = $1 FOR UPDATE', [code])
+      await holder.query('SELECT 1 FROM promo WHERE code = ANY($1) FOR UPDATE', [[codes].flat()])
       const running = Promise.allSettled(calls.map((call) => call()))
       try {
         await vi.waitFor(async () => {
@@ -135,7 +135,7 @@ describe('promo codes and shipping in the checkout', () => {
     const promoCode = await makeCode({ endsAt: new Date(Date.now() - 1000) })
     expect(await shop.quote(shop.click({ promoCode }))).toMatchObject({ discount: 0n, total: 1190n, promo: { ok: false, reason: 'expired' } })
     await expect(shop.start({ promoCode })).rejects.toMatchObject({ reason: 'PROMO_REJECTED', promo: 'expired', field: 'promoCode' })
-    await expect(shop.start({ total: 1189n })).rejects.toMatchObject({ reason: 'TOTAL_CHANGED', httpStatus: 409 })
+    await expect(shop.start({ total: 1189n })).rejects.toMatchObject({ reason: 'TOTAL_CHANGED', total: 1190n, httpStatus: 409 })
     expect([await shop.orders(), shop.provider.chargeCallCount]).toEqual([[], 0])
     expect((await shop.start({ promoCode: ' ', total: 1190n })).orderId).toBeTruthy()
   })
@@ -164,6 +164,44 @@ describe('promo codes and shipping in the checkout', () => {
     expect(await shop.quote(other)).toMatchObject({ promo: { ok: false, reason: 'not_first_purchase' } })
     expect(await failCheckout(shop.deps, kept!.id, 'abandoned')).toBe(true)
     expect(await shop.quote(other)).toMatchObject({ discount: 100n, promo: { ok: true } })
+  })
+
+  it('gives one of two codes for a first purchase to a buyer with two carts, and the page of a cart knows that', async () => {
+    const once = { eligibility: { firstPurchaseOnly: true }, perUserCap: 1 }
+    const codes = [await makeCode(once), await makeCode(once)]
+    const shop = open([await sell(1000n)])
+    const carts = codes.map((promoCode) => shop.click({ promoCode, cart: { ...shop.click().cart, id: crypto.randomUUID() } }))
+    const tabs = await together(codes, carts.map((input) => () => startCheckout(shop.deps, input)))
+    expect(tabs.flatMap((tab) => tab.status === 'rejected' ? [tab.reason] : [])).toMatchObject([{ reason: 'PROMO_REJECTED', promo: 'not_first_purchase' }])
+    const [kept, ...more] = await shop.orders()
+    expect([kept!.discount, more, await uses(codes[0]!) + await uses(codes[1]!)]).toEqual([100n, [], 1])
+
+    const lost = tabs.findIndex(({ status }) => status === 'rejected')
+    expect(await shop.quote(carts[lost]!)).toMatchObject({ promo: { ok: false, reason: 'not_first_purchase' } })
+    // The buyer types the other code in the cart that has the order. A new order ends that one, so the code works.
+    const changed = { ...carts[1 - lost]!, promoCode: codes[lost]!, idempotencyKey: crypto.randomUUID() }
+    expect(await shop.quote(changed)).toMatchObject({ discount: 100n, promo: { ok: true } })
+    const { orderId } = await startCheckout(shop.deps, changed)
+    expect([(await orderOf(kept!.id)).status, await uses(codes[lost]!), await uses(codes[1 - lost]!)]).toEqual(['failed', 1, 0])
+
+    // Paid or not, it is the first purchase. When it fails, the other cart gets a code.
+    expect(await failCheckout(shop.deps, orderId, 'abandoned')).toBe(true)
+    expect(await shop.quote(carts[lost]!)).toMatchObject({ discount: 100n, promo: { ok: true } })
+  })
+
+  it('says the new total when it is not the one that the buyer saw', async () => {
+    const promoCode = await makeCode()
+    // Somebody changes the promotion after the checkout has read it.
+    const change = vi.fn(async () => {}).mockImplementationOnce(async () => { await db.update(promo).set({ valueBps: 2000 }).where(eq(promo.code, promoCode)) })
+    const shop = open([await sell(1000n)], { shipping: async () => { await change(); return 490n } })
+    await expect(shop.start({ promoCode, total: 1654n })).rejects.toMatchObject({ reason: 'TOTAL_CHANGED', total: 1535n })
+    expect([await shop.orders(), await uses(promoCode), shop.provider.chargeCallCount]).toEqual([[], 0, 0])
+
+    // The buyer agrees. Nothing was saved, so the same key works.
+    const input = shop.click({ promoCode, total: 1654n })
+    await expect(startCheckout(shop.deps, input)).rejects.toMatchObject({ reason: 'TOTAL_CHANGED', total: 1535n })
+    const { orderId } = await startCheckout(shop.deps, { ...input, total: 1535n })
+    expect((await orderOf(orderId)).total).toBe(1535n)
   })
 
   it('does not take the earlier total when the same request comes again with a new one', async () => {

@@ -161,6 +161,8 @@ export function CheckoutProvider(props: {
           dispatch({ type: 'STALE', stale: e.stale })
         } else if (isCheckoutValidationError(e) && e.reason === 'STALE_ITEMS' && e.stale) {
           dispatch({ type: 'STALE', stale: e.stale })
+        } else if ((isCheckoutWireError(e) || isCheckoutValidationError(e)) && e.total !== undefined) {
+          dispatch({ type: 'TOTAL_CHANGED', total: e.total }) // there is no order, so the next submit keeps the key
         } else if (isOrderIdempotencyConflictError(e) || isCheckoutRequestConflictError(e)) {
           dropOrder() // cart diverged under a live key → next submit's ensureKey mints fresh
         } else {
