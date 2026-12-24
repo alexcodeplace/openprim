@@ -1,6 +1,6 @@
 # @openprim/notifications-react
 
-A notification bell and list for React.
+A notification bell and a list for React. They read the inbox of `@openprim/notifications` through one route on your server.
 
 More on the package page: [openprim.net/packages/notifications-react](https://openprim.net/packages/notifications-react)
 

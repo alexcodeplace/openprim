@@ -1,6 +1,6 @@
 # @openprim/forms-react
 
-Show a form and its submissions in React.
+Show a form from `@openprim/forms` in React, with the errors of your server at the fields they belong to. `SubmissionsTable` lists what came in, for your admin page.
 
 More on the package page: [openprim.net/packages/forms-react](https://openprim.net/packages/forms-react)
 

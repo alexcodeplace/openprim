@@ -4,8 +4,7 @@
 // JavaScript as inline styles (`anchor-name` on the trigger; `position-anchor`, `position-area`
 // and `position-try-fallbacks` on the popover) and sizes some layers with `anchor-size()`.
 // Browsers without anchor positioning (Firefox before 147, Safari before 26) drop all of it, and
-// the popover opens at the top-left corner of the window (owner report, Firefox 140.16.0esr,
-// 2026-09-27). Build-time CSS checks cannot see inline styles set by scripts.
+// the popover opens at the top-left corner of the window. Build-time CSS checks cannot see inline styles set by scripts.
 //
 // What: when the browser lacks the feature, this watches popovers open and places them next to
 // their anchor from the same inline values Astryx wrote, including the flips listed in

@@ -5,19 +5,19 @@
     "access": "public",
     "registry": "https://registry.npmjs.org/"
   },
-  "description": "Translate your own records field by field, and see which translations are out of date.",
+  "description": "Translations for database records: product and post texts in several languages. Drizzle on Postgres or Cloudflare D1.",
   "homepage": "https://openprim.net/packages/i18n-content",
   "keywords": [
-    "content-translation",
-    "database-translations",
-    "outdated-translations",
-    "multilingual",
-    "localization",
     "translations",
+    "multilingual",
+    "database-translations",
+    "content-translation",
+    "localization",
     "i18n",
-    "typescript",
+    "cloudflare-d1",
     "drizzle",
-    "postgres"
+    "postgres",
+    "typescript"
   ],
   "license": "Apache-2.0",
   "type": "module",

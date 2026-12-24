@@ -5,16 +5,15 @@
     "access": "public",
     "registry": "https://registry.npmjs.org/"
   },
-  "description": "Usage metering and limits: counts what each customer uses and stops it at the plan's limit.",
+  "description": "Usage metering and limits for SaaS plans in TypeScript: count what each customer uses and stop at the limit. Drizzle and Postgres.",
   "homepage": "https://openprim.net/packages/metering",
   "keywords": [
     "usage-limits",
-    "quota",
     "usage-metering",
+    "quota",
     "plan-limits",
     "usage-based-billing",
     "metering",
-    "idempotency",
     "saas",
     "typescript",
     "drizzle",

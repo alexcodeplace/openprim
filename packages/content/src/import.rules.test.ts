@@ -13,6 +13,7 @@ import {
   prepareResumeContentImportD1,
   prepareReversePublishedContentImportD1,
   prepareStartContentImportD1,
+  previewContentImportD1,
   publishContentImport,
   resumeContentImport,
   reversePublishedContentImport,
@@ -57,6 +58,8 @@ interface Site {
   export(type: string): Promise<ContentExportBundle>
   /** How many statements D1 has run for the import. */
   statements?(): number
+  /** Why D1 cannot take it. */
+  tooBig?(bundle: ContentExportBundle, request: Request): Promise<string | undefined>
 }
 
 const planInput = ({ types, policy = 'mappedReplacement' }: Request) => ({ scope: { tenantKey: 'site', typeKeys: types }, conflictPolicy: policy })
@@ -120,6 +123,7 @@ async function d1(): Promise<Site> {
     },
     export: (type) => exported(client, type),
     statements: () => sent,
+    tooBig: async (bundle, request) => (await previewContentImportD1(db, admin, allow, bundle, planInput(request))).tooBig,
   }
 }
 
@@ -404,16 +408,23 @@ describe.each([['Postgres', postgres], ['D1', d1]] as const)('content import on 
   }, 90_000)
 })
 
-it('starts a large import on D1 within the fifty statements of one request', async () => {
-  const site = await d1(), many = Array.from({ length: 1200 }, (_, index) => index)
-  const bundle = await bundleOf({
+it('starts a large import on D1 with few statements, and says the size of one that does not fit', async () => {
+  const site = await d1(), request = { types: ['book'] }, some = (count: number) => Array.from({ length: count }, (_, index) => index)
+  const file = (terms: number, entries: number, revisions: number) => bundleOf({
     types: [{ key: 'book', taxonomies: ['topic'] }], taxonomies: ['topic'],
-    terms: many.map((n) => ({ id: id(10_000 + n), taxonomy: 'topic', slug: `term-${n}` })),
-    entries: many.map((n) => ({ id: id(20_000 + n), type: 'book', slug: `book-${n}` })),
-    revisions: many.map((n) => ({ id: id(30_000 + n), entryId: id(20_000 + n), type: 'book' })),
+    terms: some(terms).map((n) => ({ id: id(10_000 + n), taxonomy: 'topic', slug: `term-${n}` })),
+    entries: some(entries).map((n) => ({ id: id(20_000 + n), type: 'book', slug: `book-${n}` })),
+    revisions: some(revisions).map((n) => ({ id: id(30_000 + n), entryId: id(20_000 + n), type: 'book' })),
   })
-  const plan = await site.plan(bundle, { types: ['book'] }), before = site.statements!()
-  expect(before).toBeLessThan(50)
+  const large = await file(1200, 1200, 1200), size = /it takes 2\.\d+ MB of 1\.95 MB in one row/
+  const tooBig = await site.tooBig!(large, request)
+  expect(tooBig).toMatch(size)
+  await expect(site.start(large, await site.plan(large, request))).rejects.toMatchObject({ code: 'limit', detail: tooBig })
+
+  const bundle = await file(101, 110, 20), first = site.statements!()
+  expect(await site.tooBig!(bundle, request)).toBeUndefined()
+  const plan = await site.plan(bundle, request), before = site.statements!()
+  expect(before - first).toBeLessThan(100)
   expect(await site.start(bundle, plan)).toMatchObject({ state: 'validated' })
   expect(site.statements!() - before).toBeLessThan(50)
 }, 120_000)

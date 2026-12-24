@@ -5,18 +5,19 @@
     "access": "public",
     "registry": "https://registry.npmjs.org/"
   },
-  "description": "An append-only audit log of who did what.",
+  "description": "Audit log for TypeScript apps: who changed what, and when. Drizzle on Postgres or Cloudflare D1.",
   "homepage": "https://openprim.net/packages/audit",
   "keywords": [
     "audit-log",
     "audit-trail",
-    "audit-logging",
     "activity-log",
+    "change-history",
     "append-only",
     "saas",
-    "typescript",
+    "cloudflare-d1",
     "drizzle",
-    "postgres"
+    "postgres",
+    "typescript"
   ],
   "license": "Apache-2.0",
   "type": "module",

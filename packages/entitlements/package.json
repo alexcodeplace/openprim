@@ -5,13 +5,13 @@
     "access": "public",
     "registry": "https://registry.npmjs.org/"
   },
-  "description": "Entitlements for your plans: who's on which plan, until when, and what it includes.",
+  "description": "Subscription plans and feature gating for TypeScript apps: who has which plan, and what it includes. Drizzle and Postgres.",
   "homepage": "https://openprim.net/packages/entitlements",
   "keywords": [
     "entitlements",
     "feature-gating",
-    "plan-limits",
     "subscription-plans",
+    "plan-limits",
     "pricing-plans",
     "quota",
     "saas",

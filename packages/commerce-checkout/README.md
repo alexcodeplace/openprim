@@ -1,9 +1,10 @@
 # Commerce checkout
 
+It turns a cart into a paid order, with [Stripe](#stripe), [PayPal](#paypal) or a payment provider of your own. A double click or a repeated webhook still gives one order and one payment, and a timer finishes payments that got stuck.
+
 More on the package page: [openprim.net/packages/commerce-checkout](https://openprim.net/packages/commerce-checkout)
 
-It turns a cart into a paid order: with [PayPal](#paypal), with [Stripe](#stripe), or with a payment provider of your own. A shop with
-several sellers uses the purchases of `@openprim/commerce-marketplace` instead.
+A shop with several sellers uses the purchases of `@openprim/commerce-marketplace` instead.
 
 ## PayPal
 

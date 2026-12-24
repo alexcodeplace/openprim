@@ -1,6 +1,6 @@
 # @openprim/i18n-translator
 
-Translates your content with AI and keeps track of what needs redoing.
+It translates the texts of your products, posts or other records with an AI model that you pick. When an original changes, it does that translation again, and what a person wrote by hand stays.
 
 More on the package page: [openprim.net/packages/i18n-translator](https://openprim.net/packages/i18n-translator)
 

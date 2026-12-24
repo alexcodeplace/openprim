@@ -5,15 +5,15 @@
     "access": "public",
     "registry": "https://registry.npmjs.org/"
   },
-  "description": "Seller sign-up, listings, commission and payouts.",
+  "description": "Multi-vendor marketplace in TypeScript: sellers, split orders, commission and payouts with Stripe Connect. Drizzle and Postgres.",
   "homepage": "https://openprim.net/packages/commerce-marketplace",
   "keywords": [
     "marketplace",
     "multi-vendor",
-    "seller-onboarding",
+    "multi-vendor-marketplace",
+    "stripe-connect",
     "seller-payouts",
     "commission",
-    "vendors",
     "ecommerce",
     "typescript",
     "drizzle",

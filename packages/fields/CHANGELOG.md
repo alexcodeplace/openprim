@@ -1,5 +1,18 @@
 # @openprim/fields
 
+## 0.4.0
+
+### Minor Changes
+
+- 8e570ae: People who fill in fields with `readOnly: true` now need the capability `fields.editReadOnly`, and your own code passes `system: true` in the principal. Without that, some saves that worked in 0.3 are refused.
+  
+  `setOptionsValues`, `setBlockDocument`, `prepareSetBlockDocumentD1`, `restoreFieldsRevision` and `prepareRestoreFieldsRevisionD1` throw `FieldValidationError` when a read-only field would get another value. `field` names the place.
+  
+  - Leaving a read-only field out of a block or an options page would remove its value, so that is refused as well. Send the value that it has.
+  - A new block or row can leave a read-only field empty, or give it the `defaultValue` of the field.
+  - Going back to an older version is refused when a read-only field had another value then.
+  - The current definition of a field group says which fields are read-only, also for a block that was saved with an older one.
+
 ## 0.3.0
 
 ### Minor Changes

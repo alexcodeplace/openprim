@@ -1,9 +1,8 @@
 # Affiliate
 
-More on the package page: [openprim.net/packages/affiliate](https://openprim.net/packages/affiliate)
+Partners send you buyers, and get a part of what those buyers pay. It remembers who sent whom, books the commissions, takes them back after a refund, and pays partners through Stripe or PayPal once you approve.
 
-Partners send you buyers, and get a part of what those buyers pay. This package remembers who sent whom, books the commissions with
-[`@openprim/ledger`](https://www.npmjs.com/package/@openprim/ledger), looks for fraud, and pays the partners out when a person says so.
+More on the package page: [openprim.net/packages/affiliate](https://openprim.net/packages/affiliate)
 
 Programs with links of their own, for purchases from several sellers, are in `@openprim/commerce-marketplace`.
 

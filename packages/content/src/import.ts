@@ -2,7 +2,7 @@ import { sql, type SQL, type SQLWrapper } from 'drizzle-orm'
 import { SQLiteSyncDialect } from 'drizzle-orm/sqlite-core'
 import { isForbiddenTransferCredential } from './transfer-credentials.js'
 import { d1AssertPreviousChanges, type D1BatchItem, type D1Client, type D1PreparedContribution } from '@openprim/db/sqlite/d1'
-import type { Actor } from '@openprim/util/actor'
+import { isPermissionDeniedError, type Actor } from '@openprim/util/actor'
 import { canonicalContentMigrationHash } from './canonical-hash.js'
 import { normalizeContentTypeDefinition, type ContentTypeCapabilities, type ContentTypeDefinition } from './registry.js'
 import { normalizeContentStatusDefinition, type ContentStatusDefinition } from './status.js'
@@ -214,6 +214,9 @@ async function readPublishEvidence(db: ContentImportD1PreparationDb, sessionId: 
     receiptEvidence: row?.receiptOperationId == null ? undefined : parseReceiptEvidence(row.receiptPayload),
   }
 }
+/** Which of these entries are here already. */
+export const entriesHere = async (tx: ContentImportReadDb, ids: readonly string[]): Promise<ReadonlySet<string>> => new Set(ids.length === 0 ? []
+  : (await execRowsForList<{ id: string }>(tx, ids, (list) => sql`SELECT id FROM content_entries WHERE id IN (${list})`)).map(({ id }) => id))
 /** The import with this id, as it is stored. */
 export async function readContentImport(tx: ContentImportReadDb, id: string): Promise<ContentImportSession | undefined> {
   const row = await readJournalRow(tx, id)
@@ -273,7 +276,7 @@ function mappedDefinitionRevision(mappings:ContentImportMappings,kind:'type'|'st
 function conservativeAuthority(scope:ContentImportScope):readonly ContentImportRequiredAuthority[]{return Object.freeze(scope.typeKeys.map((typeKey)=>Object.freeze({typeKey,branches:ALL_BRANCHES})))}
 function conflict(code:string,message:string,fieldPath?:string):ContentOperationError{return Object.freeze({code,category:'conflict',message,...(fieldPath?{fieldPath}:{})})}
 function addBranch(branches:Map<string,Set<ContentImportCapabilityBranch>>,typeKey:string,...items:ContentImportCapabilityBranch[]):void{const set=branches.get(typeKey);if(!set)fail('authorization','import scope is unavailable');for(const item of items)set!.add(item)}
-export async function assertImportAuthorized(tx:ContentImportReadDb,actor:Actor,authorization:ContentImportAuthorization,action:'plan'|'start'|ContentImportCommandKind,input:ContentImportAuthorizationInput):Promise<string>{try{const result=await authorization.assert(tx,actor,action,input);if(!result||typeof result.policyVersion!=='string'||!result.policyVersion)fail('authorization','import scope is unavailable');return result.policyVersion}catch(error){if(error instanceof ContentImportError)throw error;return fail('authorization','import scope is unavailable')}}
+export async function assertImportAuthorized(tx:ContentImportReadDb,actor:Actor,authorization:ContentImportAuthorization,action:'plan'|'start'|ContentImportCommandKind,input:ContentImportAuthorizationInput):Promise<string>{try{const result=await authorization.assert(tx,actor,action,input);if(!result||typeof result.policyVersion!=='string'||!result.policyVersion)fail('authorization','import scope is unavailable');return result.policyVersion}catch(error){if(error instanceof ContentImportError)throw error;return fail('authorization',isPermissionDeniedError(error)?error.message:'import scope is unavailable')}}
 interface DefinitionCurrentRow extends Record<string,unknown>{key:string;origin:'code'|'db'|'import';version:number|string;active:boolean;currentRevision:number|string;canonicalHash:string;definition:unknown}
 interface DefinitionVersionRow extends Record<string,unknown>{kind:'type'|'status';key:string;revision:number|string;canonicalHash:string}
 interface TermConflictRow extends Record<string,unknown>{id:string;taxonomy:string;slug:string;name:string;parentId:string|null;depth:number|string}
@@ -386,7 +389,7 @@ async function derivePlan(tx:ContentImportReadDb,actor:Actor,authorization:Conte
     for(const version of item.versions){const match=latestVersion(destVersions,version.canonicalHash);mappings[definitionRevisionMappingKey('type',item.key,version.revision)]=String(match?Number(match.revision):maxRevision+(++allocated))}
     if(current){
       const differs=current.canonicalHash!==item.canonicalHash||boolValue(current.active)!==item.active
-      if(input.conflictPolicy==='reject')conflicts.push(conflict('type-conflict',`type ${item.key} already exists`,`type:${item.key}`))
+      if(input.conflictPolicy==='reject'&&differs)conflicts.push(conflict('type-conflict',`type ${item.key} is here already, and it is another one`,`type:${item.key}`))
       else if(input.conflictPolicy==='preserve'&&differs)conflicts.push(conflict('type-definition-mismatch',`type ${item.key} differs from preserved destination`,`type:${item.key}`))
       else if(input.conflictPolicy==='mappedReplacement'&&current.origin==='code'&&differs&&parsed.entries.some((entry)=>entry.type===item.key))conflicts.push(conflict('code-type-owned',`type ${item.key} is code-owned and cannot be replaced for imported entries`,`type:${item.key}`))
       else if(input.conflictPolicy==='mappedReplacement'&&current.origin!=='code'&&differs)addBranch(branches,item.key,'migrateAll')
@@ -398,7 +401,7 @@ async function derivePlan(tx:ContentImportReadDb,actor:Actor,authorization:Conte
     for(const version of item.versions){const match=latestVersion(destVersions,version.canonicalHash);mappings[definitionRevisionMappingKey('status',item.key,version.revision)]=String(match?Number(match.revision):maxRevision+(++allocated))}
     if(current){
       const differs=current.canonicalHash!==item.canonicalHash||boolValue(current.active)!==item.active
-      if(input.conflictPolicy==='reject')conflicts.push(conflict('status-conflict',`status ${item.key} already exists`,`status:${item.key}`))
+      if(input.conflictPolicy==='reject'&&differs)conflicts.push(conflict('status-conflict',`status ${item.key} is here already, and it is another one`,`status:${item.key}`))
       else if(input.conflictPolicy==='preserve'&&differs)conflicts.push(conflict('status-definition-mismatch',`status ${item.key} differs from preserved destination`,`status:${item.key}`))
       else if(input.conflictPolicy==='mappedReplacement'&&current.origin==='code'&&differs&&parsed.entries.some((entry)=>entry.status===item.key))conflicts.push(conflict('code-status-owned',`status ${item.key} is code-owned and cannot be replaced for imported entries`,`status:${item.key}`))
       else if(input.conflictPolicy==='mappedReplacement'&&current.origin!=='code'&&differs)for(const typeKey of scope.typeKeys)addBranch(branches,typeKey,'migrateAll')

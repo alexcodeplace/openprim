@@ -1,9 +1,8 @@
 # Database query and transaction contracts
 
-More on the package page: [openprim.net/packages/db](https://openprim.net/packages/db)
+A Drizzle client for Postgres, Neon and Cloudflare D1. On Neon, `db.transaction` works next to queries over HTTP, and on D1, `writeOnce` and `together` save several changes as one.
 
-Use the public driver subpath matching your deployment. Core query/transaction types are
-schema-generic; no domain table or provider-specific database connection is created by core.
+More on the package page: [openprim.net/packages/db](https://openprim.net/packages/db)
 
 ## Host-owned node-postgres Pool
 
@@ -34,6 +33,9 @@ and operation-tracking algorithms are shared unchanged by all native driver adap
 Invalid constructor pool/schema shapes throw `NodePgConfigurationError`; its structural
 `isNodePgConfigurationError` guard distinguishes known configuration failures without exposing
 connection secrets. Network/query errors remain the driver's actual failures.
+
+Use the public driver subpath matching your deployment. Core query/transaction types are
+schema-generic; no domain table or provider-specific database connection is created by core.
 
 ## Neon
 

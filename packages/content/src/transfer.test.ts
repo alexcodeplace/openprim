@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { sql } from 'drizzle-orm'
-import { defineFieldBlock, getValues, pushSchema as pushFields, registerFieldGroups, type BlockDocument, type FieldGroup, type FieldsDb } from '@openprim/fields'
+import { defineFieldBlock, getValues, listFieldsRevisions, pushSchema as pushFields, recordOptions, registerFieldGroups, type BlockDocument, type FieldGroup, type FieldsDb } from '@openprim/fields'
 import type { Actor } from '@openprim/util/actor'
 import { bothDatabases } from './d1-harness.js'
 import { createEntry, getEntry, listEntries, listRevisions } from './entries.js'
@@ -23,6 +23,8 @@ const hero = defineFieldBlock({ key: 'hero', title: 'Hero', fieldGroupKeys: ['te
 const blocks: BlockDocument = { version: 1, roots: [{ kind: 'inline', id: 'top', type: 'hero', blockDefinitionRevision: 1, fieldGroups: [{ groupKey: 'teaser', definitionRevision: 1, values: { heading: 'Hello' } }] }] }
 
 const types = [defineContentType({ key: 'article', name: 'Article', public: true }), defineContentType({ key: 'note', name: 'Note', public: true })]
+/** Its rights have names of their own. */
+const news = defineContentType({ key: 'news', name: 'News', public: true, capabilities: { create: 'editorial.create' } })
 const admin: Actor = { userId: 'admin', capabilities: [...types.flatMap(({ capabilities }) => Object.values(capabilities)), 'content.export', 'content.import', 'fields.edit'] }
 const sanitize = (html: string) => html
 const editing = { sanitize, codeBlocks: [hero] }
@@ -115,6 +117,8 @@ describe.each((await bothDatabases()).map(([name, from], index) => [name, from, 
     const denied = { publicError: { code: 'CONTENT_FORBIDDEN', status: 403 } }
     await expect(previewImport(to.db, stranger, file, options)).rejects.toMatchObject(denied)
     await expect(startImport(to.db, helper, file, { ...options, onConflict: 'replace' })).rejects.toMatchObject(denied)
+    await expect(startImport(to.db, helper, file, { ...options, onConflict: 'replace' })).rejects.toMatchObject({ detail: expect.stringMatching(/not allowed without article\./) })
+    await expect(previewImport(to.db, stranger, file, options)).rejects.toMatchObject({ detail: 'not allowed without content.import' })
     for (const person of [stranger, helper]) {
       await expect(getImport(to.db, person, job, options)).rejects.toMatchObject(denied)
       await expect(undoImport(to.db, person, job, options)).rejects.toMatchObject(denied)
@@ -125,10 +129,46 @@ describe.each((await bothDatabases()).map(([name, from], index) => [name, from, 
 
   it('adds what is new to a site that has the same types and groups, and keeps what is there', async () => {
     const second = await saveEntry(from.db, admin, null, { type: 'article', slug: 'second', title: 'Second', body: '', fields: { about: { lead: 'New' } }, blocks }, editing)
-    const before = await loadEntry(to.db, admin, id, editing), job = await stage(await read(), { onConflict: 'keep' })
+    const history = async () => [(await listRevisions(to.db, admin, id)).items, (await listFieldsRevisions(there, admin, { ref: { type: 'content', id }, limit: 50 }, recordOptions())).items]
+    const before = await loadEntry(to.db, admin, id, editing), versions = await history(), job = await stage(await read(), { onConflict: 'keep' })
     await publishImport(to.db, admin, job.id, options)
     expect(await loadEntry(to.db, admin, id, editing)).toEqual(before)
+    expect(await history()).toEqual(versions)
     expect(await loadEntry(to.db, admin, second.entry.id, editing)).toMatchObject({ entry: { title: 'Second' }, fields: { about: { lead: 'New' } }, blocks })
+  }, 90_000)
+
+  it('takes new entries to a site with the same types and groups without a conflict, and adds no fields to an entry that is kept', async () => {
+    const third = await saveEntry(from.db, admin, null, { type: 'article', slug: 'third', title: 'Third', body: '' }, editing), ref = third.entry.id
+    const whole = await read(), only = <Item extends { sourceRef: { entityId: string } }>(items: readonly Item[] | undefined) => (items ?? []).filter(({ sourceRef }) => sourceRef.entityId === ref)
+    const part = ({ fields: own, ...file }: ContentArchive): ContentArchive => ({
+      ...file, terms: [], revisions: [], entries: file.entries.filter((entry) => entry.id === ref),
+      fields: { ...own!, entities: only(own!.entities), revisions: only(own!.revisions), blockDocuments: only(own!.blockDocuments) },
+    })
+    expect(await previewImport(to.db, admin, part(whole), options)).toMatchObject({ conflicts: [], fields: { conflicts: [] } })
+    await publishImport(to.db, admin, (await stage(part(whole))).id, options)
+    const moved = await loadEntry(to.db, admin, ref, editing)
+    expect(moved).toMatchObject({ entry: { title: 'Third' }, fields: {} })
+
+    await saveEntry(from.db, admin, ref, { fields: { about: { lead: 'Later' } }, blocks }, { ...editing, version: third.version })
+    const later = part(await read())
+    expect(later.fields!.entities).toHaveLength(1)
+    await publishImport(to.db, admin, (await stage(later, { onConflict: 'keep' })).id, options)
+    expect(await loadEntry(to.db, admin, ref, editing)).toEqual(moved)
+
+    const foreign = { ...later, fields: { ...later.fields!, entities: later.fields!.entities!.map((entity) => ({ ...entity, sourceRef: { ...entity.sourceRef, entityId: id } })) } }
+    await expect(startImport(to.db, admin, foreign, { ...options, onConflict: 'replace' })).rejects.toMatchObject({ code: 'validation', field: 'fields' })
+  }, 90_000)
+
+  it('asks for the rights by the names that a type gives them', async () => {
+    const byDefault: Actor = { userId: 'other', capabilities: [...Object.keys(news.capabilities).map((right) => `news.${right}`), 'content.export', 'content.import'] }
+    const editor: Actor = { ...byDefault, capabilities: [...byDefault.capabilities, 'editorial.create'] }
+    for (const { db } of [from, to]) await registerContentTypes(db, [news])
+    await createEntry(from.db, editor, { type: 'news', slug: 'news', title: 'News', body: '' }, { sanitize })
+    const file = JSON.parse(JSON.stringify(await exportContent(from.db, editor, { types: ['news'] }))) as ContentArchive
+    await expect(startImport(to.db, byDefault, file, { sanitize })).rejects.toMatchObject({ code: 'authorization', detail: 'not allowed without editorial.create', publicError: { status: 403 } })
+    const { id: job } = await startImport(to.db, editor, file, { sanitize })
+    await expect(undoImport(to.db, byDefault, job, { sanitize })).rejects.toMatchObject({ code: 'authorization' })
+    expect(await undoImport(to.db, editor, job, { sanitize })).toEqual({ id: job, state: 'undone' })
   }, 90_000)
 
   it('moves a site of sixty entries, and says at once when a file is too big for D1', async () => {

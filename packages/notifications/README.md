@@ -1,6 +1,6 @@
 # @openprim/notifications
 
-Reach people by email, web push or in-app inbox, whichever they've chosen.
+One call reaches people by email, web push or an inbox in your app, whichever they've chosen. The inbox lives in your own database, and `@openprim/notifications-react` has the bell and the list.
 
 More on the package page: [openprim.net/packages/notifications](https://openprim.net/packages/notifications)
 

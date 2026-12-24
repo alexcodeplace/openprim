@@ -1,6 +1,6 @@
 # @openprim/commerce-marketplace-react
 
-React hooks for a seller dashboard: products, orders and earnings.
+Hooks for the pages of a seller: open a shop, add products, and see orders and earnings. They call routes of your own, which know who's signed in.
 
 More on the package page: [openprim.net/packages/commerce-marketplace-react](https://openprim.net/packages/commerce-marketplace-react)
 

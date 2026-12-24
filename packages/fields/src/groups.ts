@@ -30,7 +30,9 @@ export async function registerFieldGroups(db: FieldsDb, groups: readonly (Simple
       const stored = (await storedGroups(reader)).get(group.key)
       if (isCurrent(stored, hash)) return { checks: [], writes: [], result: undefined }
       const definition = JSON.stringify(withoutOrigin(group)), now = new Date().toISOString()
-      const revision = !stored ? 1 : Number(stored.revision) + (stored.hash === hash ? 0 : 1)
+      // An import can have brought versions of this group that are not the current one.
+      const [last] = rowsOf<{ revision: number | string | null }>(await reader.execute(sql`SELECT MAX(revision) AS revision FROM field_definition_versions WHERE group_key = ${group.key}`))
+      const revision = stored?.hash === hash ? Number(stored.revision) : Number(last?.revision ?? 0) + 1
       const version = sql`INSERT INTO field_definition_versions (group_key, revision, canonical_hash, definition, origin, created_at)
         VALUES (${group.key}, ${revision}, ${hash}, ${definition}, 'code', ${now})`
       if (!stored) {
@@ -38,7 +40,7 @@ export async function registerFieldGroups(db: FieldsDb, groups: readonly (Simple
           checks: [sql`NOT EXISTS (SELECT 1 FROM field_group_definitions WHERE key = ${group.key})`],
           writes: [version, sql`INSERT INTO field_group_definitions
             (key, origin, version, active, current_revision, canonical_hash, definition, created_at, updated_at)
-            VALUES (${group.key}, 'code', 1, true, 1, ${hash}, ${definition}, ${now}, ${now})`],
+            VALUES (${group.key}, 'code', 1, true, ${revision}, ${hash}, ${definition}, ${now}, ${now})`],
           result: undefined,
         }
       }

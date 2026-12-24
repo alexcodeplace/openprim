@@ -5,14 +5,16 @@
     "access": "public",
     "registry": "https://registry.npmjs.org/"
   },
-  "description": "A content editor for React with autosave, plus a consent banner.",
+  "description": "React editor and hooks for an embedded CMS: write, autosave, schedule and publish posts from your own admin page.",
   "homepage": "https://openprim.net/packages/content-react",
   "keywords": [
+    "cms",
+    "headless-cms",
+    "embedded-cms",
     "content-editor",
     "autosave",
+    "admin",
     "cookie-consent",
-    "consent-banner",
-    "cms",
     "react",
     "react-hooks",
     "typescript"
