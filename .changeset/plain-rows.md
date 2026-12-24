@@ -10,6 +10,7 @@
 "@openprim/commerce-orders": patch
 "@openprim/commerce-promotions": patch
 "@openprim/forms": patch
+"@openprim/inventory": patch
 "@openprim/invoicing": patch
 "@openprim/ledger": patch
 "@openprim/metering": patch

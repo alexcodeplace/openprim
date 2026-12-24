@@ -8,7 +8,6 @@ import {
   LOCATION_A,
   NOW,
   TENANT_ID,
-  firstRows,
   freshDb,
   seedItem,
   seedLocation,
@@ -49,13 +48,13 @@ describe('reverseMovement', () => {
     expect(first).toHaveLength(1)
     expect(second[0]?.movement.id).toBe(first[0]?.movement.id)
 
-    const qty = firstRows(await db.execute(sql`
+    const qty = await db.execute(sql`
       SELECT COALESCE(SUM(qty_delta), 0)::numeric AS qty
       FROM stock_movement
       WHERE tenant_id = ${TENANT_ID}::uuid
         AND item_id = ${FIFO_ITEM_ID}::uuid
         AND location_id = ${LOCATION_A}::uuid
-    `))
+    `)
     expect(Number(qty[0]?.qty ?? 0)).toBe(0)
   })
 })
