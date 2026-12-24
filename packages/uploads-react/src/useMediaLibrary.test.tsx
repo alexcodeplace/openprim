@@ -45,6 +45,8 @@ describe('useMediaLibrary', () => {
     await act(async () => { await expect(result.current.remove('media/1')).rejects.toThrow('in use') })
     expect(result.current.error?.message).toBe('This picture is in use.')
     expect(result.current.items).toHaveLength(1)
+    act(() => result.current.reload())
+    await waitFor(() => expect(result.current).toMatchObject({ error: null, loading: false }))
   })
 
   it('takes the first page from the server, and asks for as many as you say', async () => {

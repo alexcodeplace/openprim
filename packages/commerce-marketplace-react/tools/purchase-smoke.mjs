@@ -78,5 +78,5 @@ try {
   assert.throws(() => renderToString(createElement(PurchaseProvider, { client: server, buyerUserId: foreign.userId,
     scopeKey: 'foreign-session', initialData: paid }, createElement(Surface))), isPurchaseBindingError)
   assert.equal((await pool.query('SELECT count(*)::int AS n FROM purchase_proof_receipt')).rows[0].n, 1)
-  console.log('SMOKE PASS: checkout-react/purchase compiled public exports, actual two-seller PostgreSQL purchase/payment wire, exact bigint and SSR state, no mount effects or browser payment authority')
+  console.log('SMOKE PASS: marketplace-react/purchase compiled public exports, actual two-seller PostgreSQL purchase/payment wire, exact bigint and SSR state, no mount effects or browser payment authority')
 } finally { await harness.stop() }

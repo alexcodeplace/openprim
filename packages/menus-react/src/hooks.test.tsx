@@ -153,6 +153,8 @@ describe('useMenus', () => {
     await act(async () => { void result.current.createMenu({ key: 'primary', label: 'Primary' }) })
     expect(result.current).toMatchObject({ pending: false, items: [menuRow('m1', 'primary')] })
     expect(result.current.error?.message).toBe('There is one with this name.')
+    act(() => result.current.reload())
+    await waitFor(() => expect(result.current).toMatchObject({ error: null, loading: false, items: [] }))
   })
 })
 
@@ -309,6 +311,29 @@ describe('useMenuTree', () => {
     expect(rejected).toBe(true)
     expect(result.current.error).not.toBeNull()
     expect(result.current.tree!.items.map((i) => i.id)).toEqual(beforeIds)
+  })
+
+  it('forgets a failed change when the menu loads again', async () => {
+    const client = { getMenuTree: async () => treeFixture('primary'), removeItem: async () => { throw new Error('net') } } as unknown as MenuClient
+    const { result } = renderHook(() => useMenuTree(client, 'primary'))
+    await waitFor(() => expect(result.current.tree).not.toBeNull())
+    await act(async () => { void result.current.removeItem('i1') })
+    expect(result.current.error?.message).toBe('net')
+    act(() => result.current.reload())
+    await waitFor(() => expect(result.current).toMatchObject({ error: null, loading: false }))
+    expect(result.current.tree?.items.length).toBe(2)
+  })
+
+  it('shows nothing of the old menu while another one loads', async () => {
+    let answer!: (tree: MenuTree) => void
+    const getMenuTree = vi.fn((key: string) => (key === 'primary' ? Promise.resolve(treeFixture(key)) : new Promise<MenuTree>((resolve) => { answer = resolve })))
+    const client = { getMenuTree } as unknown as MenuClient
+    const { result, rerender } = renderHook(({ key }) => useMenuTree(client, key), { initialProps: { key: 'primary' } })
+    await waitFor(() => expect(result.current.tree?.menu.key).toBe('primary'))
+    rerender({ key: 'footer' })
+    expect(result.current).toMatchObject({ tree: null, loading: true, error: null })
+    await act(async () => answer(treeFixture('footer')))
+    expect(result.current).toMatchObject({ tree: { menu: { key: 'footer' } }, loading: false })
   })
 
   it('clears a prior error when a later optimistic mutation starts', async () => {
