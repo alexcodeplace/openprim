@@ -60,3 +60,25 @@ await deleteSubmission(db, admin, 'contact', items[0].id)
 ```
 
 `getSubmission` gives one of them. Without the right, each of them throws `PermissionDeniedError`. `deleteSubmission` takes `onChange`, which returns queries of yours that are saved together with it, for example for an audit log. For the page itself there is `SubmissionsTable` in [`@openprim/forms-react`](https://www.npmjs.com/package/@openprim/forms-react).
+
+## The forms and the messages in React
+
+One route is the whole server side of `FormRenderer` and `SubmissionsTable`, in Astro, Hono or a Worker:
+
+```ts
+import { handleForms } from '@openprim/forms/http'
+import { limitVisitors } from '@openprim/util/rate-limit'
+
+export const ALL = ({ request }: { request: Request }) =>
+  handleForms(request, {
+    db,
+    origin: 'https://app.example.com',
+    actor: (answer) => auth.getSession(request, answer), // null for a visitor
+    forms: [form],
+    secret, // the one you gave formToken
+    visitorLimit: limitVisitors(env.VISITOR_LIMITER, (request) => request.headers.get('cf-connecting-ip')),
+    onMessage: async (message) => { if (!message.spam) await sendEmail(message) },
+  })
+```
+
+`httpForms('/api/forms')` from `@openprim/forms-react` speaks to it from the browser. Visitors can only send a form that is in `forms`. Reading needs the right `forms.read`, and deleting `forms.delete`. `onMessage` hears of a message once, also when it was sent twice. `getIp` saves the visitor's address with it. Without `forms`, nobody can send anything there.

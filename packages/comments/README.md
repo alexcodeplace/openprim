@@ -56,6 +56,37 @@ await setStatus(db, editor, comment.id, 'spam', {
 })
 ```
 
+## The route and the browser
+
+One route is the whole server side, for visitors and for moderators, in Astro, Hono or a Worker:
+
+```ts
+import { handleComments } from '@openprim/comments/http'
+import { limitVisitors } from '@openprim/util/rate-limit'
+
+export const ALL = ({ request }: { request: Request }) =>
+  handleComments(request, {
+    db,
+    origin: 'https://app.example.com',
+    actor: (answer) => auth.getSession(request, answer), // null for a visitor
+    sanitize,
+    mayRead: ({ type, id }, actor) => type === 'post' && canSeePost(id, actor),
+    visitorLimit: limitVisitors(env.VISITOR_LIMITER, (request) => request.headers.get('cf-connecting-ip')),
+  })
+```
+
+```ts
+import { httpComments } from '@openprim/comments/browser' // no React, and nothing of the server
+
+const comments = httpComments('/api/comments')
+const { items, nextCursor } = await comments.list({ target: { type: 'post', id: '42' } })
+await comments.post({ target: { type: 'post', id: '42' }, body: 'Nice table!', guest: { name: 'Bob' } })
+```
+
+- `mayRead` says whether this person may see the record. Nobody reads or writes comments on one that is hidden, or that is not there.
+- `edit`, `setStatus` and `remove` are for people who are signed in, and ask for the same rights as the calls above.
+- It takes `moderator`, `scope` and `onChange` as the calls above do, and `texts` for your words for errors, by their code.
+
 ## Let a model or your own rules decide
 
 A moderator says what should happen to a comment: `published`, `pending` or `spam`.

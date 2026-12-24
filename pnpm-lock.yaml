@@ -1794,7 +1794,13 @@ importers:
       '@openprim/ui-primitives':
         specifier: workspace:^
         version: link:../ui-primitives
+      '@openprim/util':
+        specifier: workspace:^
+        version: link:../util
     devDependencies:
+      '@openprim/db':
+        specifier: workspace:*
+        version: link:../db
       '@testing-library/react':
         specifier: 'catalog:'
         version: 16.3.2(@testing-library/dom@10.4.1)(@types/react-dom@19.2.4(@types/react@19.2.18))(@types/react@19.2.18)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)
@@ -2309,7 +2315,13 @@ importers:
       '@openprim/menus':
         specifier: workspace:^
         version: link:../menus
+      '@openprim/util':
+        specifier: workspace:^
+        version: link:../util
     devDependencies:
+      '@openprim/db':
+        specifier: workspace:*
+        version: link:../db
       '@testing-library/react':
         specifier: 'catalog:'
         version: 16.3.2(@testing-library/dom@10.4.1)(@types/react-dom@19.2.4(@types/react@19.2.18))(@types/react@19.2.18)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)
