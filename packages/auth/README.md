@@ -343,7 +343,7 @@ import { dbApiKeys, pushSchema } from '@openprim/auth/api-keys'
 await pushSchema(db) // creates the table, once
 const keys = dbApiKeys(db)
 
-const { id, key } = await keys.issue({ owner: team.id, capabilities: ['orders.read'], expiresAt: null }) // show `key` once
+const { id, key } = await keys.issue({ owner: team.id, name: 'Backup', capabilities: ['orders.read'], expiresAt: null }) // show `key` once
 const found = await keys.verify(key)       // { id, owner, capabilities }, or null when it is wrong, revoked or too old
 await keys.list({ owner: team.id })        // { items, nextCursor }
 await keys.revoke({ id, owner: team.id })  // false when this owner has no such key
@@ -351,7 +351,27 @@ await keys.revokeAll(team.id)
 ```
 
 - Check before `issue` that the signed-in user may do all of this themselves.
+- `name` is for the list, so that people know which key to revoke. You can leave it out. It needs no migration. Versions before this one refuse
+  a key with a name, so update every server before you give the first one.
 - The engines do not know which keys belong to a user, so call `revokeAll` in `endTokens`, or pass `isOwnerActive` to `dbApiKeys`.
+
+### A session or a key
+
+`requestActor` says who sent a request, whether it was a person in the browser or a program with one of these keys:
+
+```ts
+import { requestActor } from '@openprim/auth'
+
+const actor = await requestActor(request, answer, {
+  auth, keys,
+  user: (user) => teams.actor(teamId, user.userId), // what a person may do in this team, from @openprim/tenancy
+})
+if (!actor) return new Response(null, { status: 401 })
+```
+
+- For a key, `actor` is `{ userId: 'key:…', tenantId: owner, capabilities }`. So a key needs no `teamId` from the address, and gets only its own team.
+- A key counts alone: when it's wrong, the answer is null, whatever cookies the request has.
+- With `handleCalls` of `@openprim/util/calls`, pass `key: (key) => keyActor(keys, key)`, because a program sends no `Origin`.
 
 ## A database from an earlier version
 
@@ -526,6 +546,8 @@ await auth.disableUser(userId, { keepOne: 'admin' })
 await auth.enableUser(userId)
 ```
 
+- `createUser` saves the address that you give it. For one that somebody typed, ask `normalizeEmail(email)` from `@openprim/auth` first: it gives
+  the address in small letters, or null when it is none.
 - `createUser` throws `EmailTakenError` for an address that is taken. Catch it with `isEmailTakenError` and tell your administrator.
   `errorResponse` answers it with a 500, because on a page for everybody it would tell who has an account. Whoever has no
   password can't sign in with one until `setPassword`.

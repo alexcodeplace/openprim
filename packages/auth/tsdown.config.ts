@@ -21,6 +21,7 @@ export default defineConfig(
     // so installing auth does not install a database.
     neverBundle: [
       '@openprim/util',
+      '@openprim/util/actor',
       '@openprim/util/crypto',
       '@openprim/util/csrf',
       '@openprim/util/errors',
