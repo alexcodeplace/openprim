@@ -150,7 +150,7 @@ describe('types compile', () => {
       kind: 'voucher-issued',
       orderId: grant.orderId,
       lineId: voucher.lineId,
-      codes: ['CODE-1'],
+      voucherIds: [voucher.id],
     }
 
     const result: FulfillmentResult = {

@@ -74,6 +74,35 @@ When `notify` throws, nothing is saved, and the next `fulfillOrder` for that ord
 keep it quick. The server can stop after the message went out and before it's saved, and then it goes out again. When once is a
 must, send it with a key that stays the same, such as `grantId` or `lineId`.
 
+## Vouchers
+
+`fulfillOrder` makes one voucher for each unit of a line with `kind: 'voucher'`. Say how long they are good, and sign a code for the QR code
+that the buyer shows:
+
+```ts
+import { createVoucherCodes, redeemVoucher, type FulfillmentPorts } from '@openprim/commerce-fulfillment'
+
+const inThreeMonths: FulfillmentPorts['voucherExpiresAt'] = () => new Date(Date.now() + 90 * 24 * 60 * 60_000)
+await fulfillOrder({ db, storage, notify, resolveBlobKey, resolveShippingAddress, voucherExpiresAt: inThreeMonths }, order)
+
+const codes = createVoucherCodes(env.VOUCHER_SECRET) // openssl rand -hex 32
+
+// The page of the buyer. Check first that the voucher is theirs.
+const qr = await codes.sign(voucherId, { validFor: '5m' })
+
+// The till. The vendor comes from the session.
+const voucherId = await codes.read(scanned)
+await db.transaction((tx) => redeemVoucher(tx, { voucherId, scanningVendorId }))
+```
+
+- A voucher is used once, also when two tills scan it at the same moment. The second one gets `VoucherAlreadyRedeemedError`.
+- On a screen, ask for a new code every few minutes, so that a photo of it is soon of no use. For paper or an email leave out `validFor`.
+  Then the code works as long as the voucher.
+- `codes.read` throws `VoucherCodeError` for a code that isn't yours (`VOUCHER_CODE_INVALID`) or is too old (`VOUCHER_CODE_EXPIRED`). The other
+  answers are `VoucherExpiredError`, `VoucherWrongVendorError` and `VoucherRefundedError`.
+- The end is saved when the vouchers are made. To move it, update `expires_at` in the table `voucher`.
+- `notify` gets the IDs in `voucherIds`. An ID is no code: anybody who sees it could copy it, so show only what `codes.sign` returns.
+
 ## Vouchers and downloads after a refund
 
 A refund ends the voucher or the download it was for. `redeemVoucher` throws `VoucherRefundedError`, and `issueDownloadToken`

@@ -46,5 +46,7 @@ export interface FulfillmentPorts {
   notify(notification: FulfillmentNotification, tx: PostgresTransaction<FulfillmentDbSchema>): Promise<void>
   resolveBlobKey(line: OrderLine): Promise<string>
   resolveShippingAddress(order: Order): Promise<Address>
+  /** The last moment to use the vouchers of a line. It is saved with them when they are made. Without it, or for null, they have no end. */
+  voucherExpiresAt?(line: OrderLine, order: Order): Date | null | Promise<Date | null>
   carriers?(kind: string): CarrierAdapter | undefined
 }
