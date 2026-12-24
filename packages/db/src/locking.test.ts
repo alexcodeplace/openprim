@@ -1,5 +1,5 @@
 import { PGlite } from '@electric-sql/pglite'
-import { sql } from 'drizzle-orm'
+import { sql, type SQL } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/pglite'
 import { describe, it, expect } from 'vitest'
 import { fromDrizzle, type Transaction } from './index.js'
@@ -39,7 +39,7 @@ describe('createInTurn', () => {
         await tx.execute(createInTurn('CREATE INDEX IF NOT EXISTS thing_note_idx ON thing (note)'))
       })
       await db.execute(sql`INSERT INTO thing (id) VALUES ('a'), ('b')`)
-      expect((await db.execute(sql`SELECT indexname FROM pg_indexes WHERE tablename = 'thing' ORDER BY 1`)).rows)
+      expect(await db.execute(sql`SELECT indexname FROM pg_indexes WHERE tablename = 'thing' ORDER BY 1`))
         .toEqual([{ indexname: 'thing_note_idx' }, { indexname: 'thing_pkey' }])
       // Two rows have the same note.
       await expect(db.execute(createInTurn('CREATE UNIQUE INDEX IF NOT EXISTS thing_note_uq ON thing (note)')))
@@ -65,11 +65,8 @@ describe('isD1Client', () => {
 })
 
 describe('lock', () => {
-  type Executes = { execute(query: ReturnType<typeof sql>): PromiseLike<unknown> }
-  const keys = async (db: Executes, query: ReturnType<typeof sql>) => {
-    const result = await db.execute(query)
-    return (Array.isArray(result) ? result : (result as { rows: unknown[] }).rows).map((row) => (row as { key: string }).key)
-  }
+  type Executes = { execute<Row extends Record<string, unknown>>(query: SQL): PromiseLike<readonly Row[]> }
+  const keys = async (db: Executes, query: SQL) => (await db.execute<{ key: string }>(query)).map(({ key }) => key)
   /** The numbers of the locks that are held, as the server lists them. */
   const held = (db: Executes) => keys(db, sql`SELECT ((classid::bigint << 32) | objid::bigint)::text AS key FROM pg_locks WHERE locktype = 'advisory' ORDER BY 1`)
 
@@ -100,7 +97,7 @@ describe('lock', () => {
   it('refuses what is no open transaction, and an empty name', async () => {
     const db = createPgliteClient()
     try {
-      let ended!: Transaction
+      let ended: unknown
       await db.transaction(async (tx) => {
         ended = tx
         for (const empty of ['', ' ', undefined]) await expect(lock(tx, empty as string)).rejects.toThrow('must not be empty')

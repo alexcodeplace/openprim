@@ -51,7 +51,7 @@ describe('commerce-promotions migrate', () => {
       ORDER BY column_name
     `)
 
-    expect(columns.rows).toEqual([
+    expect(columns).toEqual([
       { column_name: 'max_discount_amount' },
       { column_name: 'max_order_amount' },
     ])

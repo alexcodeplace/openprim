@@ -27,24 +27,22 @@ export function dbTenants<S extends TenantSchema>(client: TransactionalDatabase<
     select 1 from ${members} as other
     where other.tenant_id = ${tenantId} and other.user_id <> ${userId} and other.role_key = ${ownerRole} and other.status = 'active'))`
 
+  /** Whoever waited for somebody else sees what they did, also in a database that is set to another level. D1 runs one statement at a time. */
+  const inTurn = <T>(work: (on: Querier<S>) => Promise<T>): Promise<T> =>
+    isD1Client(client) ? work(db) : db.transaction(work, { isolationLevel: 'read committed' })
+
   /** Runs a statement after which this member may be no owner any more. Null when there is no such member. */
-  async function unlessLastOwner<T>(tenantId: string, userId: string, act: (on: Querier<S>, where: SQL) => PromiseLike<T[]>): Promise<T | null> {
-    const run = async (on: Querier<S>) => {
+  const unlessLastOwner = <T>(tenantId: string, userId: string, act: (on: Querier<S>, where: SQL) => PromiseLike<T[]>): Promise<T | null> =>
+    inTurn(async (on) => {
+      // Two owners who leave at the same moment wait for each other here, so the second one finds out that they are the last. On D1, the
+      // check is a part of the statement.
+      if (!isD1Client(client)) await on.select({ id: tenants.id }).from(tenants).where(eq(tenants.id, tenantId)).for('no key update')
       const done = await first(act(on, and(isMember(tenantId, userId), isReplaceable(tenantId, userId))!))
       if (!done && await first(on.select(membership).from(members).where(isMember(tenantId, userId)))) {
         throw new LastOwnerError('the last owner has to stay', tenantId, userId)
       }
       return done
-    }
-    // The check is a part of the statement, and D1 runs one statement at a time.
-    if (isD1Client(client)) return run(db)
-    return db.transaction(async (tx) => {
-      // Two owners who leave at the same moment wait for each other here, so the second one finds out that they are the last.
-      await tx.select({ id: tenants.id }).from(tenants).where(eq(tenants.id, tenantId)).for('no key update')
-      return run(tx)
-      // Whoever waited has to see what the other one did, also in a database that is set to another level.
-    }, { isolationLevel: 'read committed' })
-  }
+    })
 
   async function change(tenantId: string, userId: string, set: PgUpdateSetSource<typeof members>, { mayLeaveOwners }: { mayLeaveOwners: boolean }): Promise<Membership> {
     const update = (on: Querier<S>, where: SQL) => on.update(members).set(set).where(where).returning(membership)
@@ -76,14 +74,16 @@ export function dbTenants<S extends TenantSchema>(client: TransactionalDatabase<
       if (!tenant) throw new TenantNotFoundError('tenant not found', tenantId)
       return tenant
     },
-    async addMember({ tenantId, userId, roleKey, status }) {
-      const tenant = await first(db.select({ id: tenants.id }).from(tenants).where(eq(tenants.id, tenantId)))
-      if (!tenant) throw new TenantNotFoundError('tenant not found', tenantId)
-      // When the team is deleted in between, the foreign key refuses this.
-      const added = await first(db.insert(members).values({ tenantId, userId, roleKey, status }).onConflictDoNothing().returning(membership))
-      if (!added) throw new AlreadyMemberError('already a member', tenantId, userId)
-      return added
-    },
+    addMember: ({ tenantId, userId, roleKey, status }) => inTurn(async (on) => {
+      // Finds the team and adds the member in one statement, so that nobody is added to a team that is deleted at this moment.
+      const added = await on.execute(sql`insert into ${members} (tenant_id, user_id, role_key, status)
+        select id, cast(${userId} as text), cast(${roleKey} as text), cast(${status} as text) from ${tenants}
+        where id = ${tenantId} ${sql.raw(isD1Client(client) ? '' : 'for key share')}
+        on conflict do nothing returning user_id`)
+      if (added.length > 0) return { tenantId, userId, roleKey, status }
+      const tenant = await first(on.select({ id: tenants.id }).from(tenants).where(eq(tenants.id, tenantId)))
+      throw tenant ? new AlreadyMemberError('already a member', tenantId, userId) : new TenantNotFoundError('tenant not found', tenantId)
+    }),
     async removeMember(tenantId, userId) {
       await unlessLastOwner(tenantId, userId, (on, where) => on.delete(members).where(where).returning(membership))
     },

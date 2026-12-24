@@ -251,7 +251,7 @@ describe('maintained Better Auth OIDC composition', () => {
     await pushEngineSchema(db)
     for (const statement of earlier) await db.execute(sql.raw(statement))
     const blocking = async () => (await db.execute(sql`SELECT count(*)::int AS n FROM pg_constraint
-      WHERE contype = 'f' AND confdeltype = 'a' AND conrelid::regclass::text IN ('oauth_refresh_token', 'oauth_access_token', 'oauth_consent')`)).rows[0]?.n
+      WHERE contype = 'f' AND confdeltype = 'a' AND conrelid::regclass::text IN ('oauth_refresh_token', 'oauth_access_token', 'oauth_consent')`))[0]?.n
     expect(await blocking()).toBe(7)
     await pushSchema(db)
     await pushSchema(db)
@@ -263,7 +263,7 @@ describe('maintained Better Auth OIDC composition', () => {
     await pushSchema(db)
     await db.execute(sql`ALTER TABLE oauth_consent RENAME CONSTRAINT "oauth_consent_userId_fkey" TO "oauth_consent_userId_platform_accounts_id_fk"`)
     await pushSchema(db)
-    const { rows } = await db.execute(sql`SELECT conname FROM pg_constraint WHERE contype = 'f' AND conrelid = 'oauth_consent'::regclass ORDER BY 1`)
+    const rows = await db.execute(sql`SELECT conname FROM pg_constraint WHERE contype = 'f' AND conrelid = 'oauth_consent'::regclass ORDER BY 1`)
     expect(rows.map((row) => row.conname)).toEqual(['oauth_consent_clientId_fkey', 'oauth_consent_userId_platform_accounts_id_fk'])
   })
 

@@ -15,7 +15,7 @@ describe('owner-bound inventory writes', () => {
   afterAll(async () => { await db?.$client.close() })
   async function row(variantId: string) {
     const result = await db.execute(sql`SELECT vendor_id, quantity_total, quantity_sold FROM inventory_item WHERE sku_id=${variantId}::uuid`)
-    return (Array.isArray(result) ? result : result.rows)[0]
+    return result[0]
   }
   it('initializes and updates only the declared owner while supporting explicit unlimited stock', async () => {
     const variantId = crypto.randomUUID()

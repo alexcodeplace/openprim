@@ -58,9 +58,8 @@ async function insertEntry<S extends LedgerSchema>(tx: Querier<S>, input: Append
 }
 
 async function seesNewEntries<S extends LedgerSchema>(tx: Querier<S>): Promise<boolean> {
-  const result: unknown = await tx.execute(sql`SELECT current_setting('transaction_isolation') AS level`)
-  const rows = (Array.isArray(result) ? result : (result as { rows: unknown[] }).rows) as { level: string }[]
-  return rows[0]?.level === 'read committed' || rows[0]?.level === 'read uncommitted'
+  const [row] = await tx.execute<{ level: string }>(sql`SELECT current_setting('transaction_isolation') AS level`)
+  return row?.level === 'read committed' || row?.level === 'read uncommitted'
 }
 
 /**

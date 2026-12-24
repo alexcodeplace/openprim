@@ -48,12 +48,12 @@ async function seedEligibleMaturedCredit(
     }),
   )
 
-  const entryResult = (await db.execute(sql`
+  const entryResult = await db.execute<{ entry_id: string }>(sql`
     SELECT entry_id FROM affiliate_entries
     WHERE owner_id = ${userId} AND source_id = ${sourceId}
     LIMIT 1
-  `)) as { rows: Array<{ entry_id: string }> }
-  const entryId = entryResult.rows[0]!.entry_id
+  `)
+  const entryId = entryResult[0]!.entry_id
 
   await db.execute(sql`
     UPDATE ledger_entry_vesting

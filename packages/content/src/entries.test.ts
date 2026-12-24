@@ -270,6 +270,8 @@ describe.each(await bothDatabases())('entries on %s', (database, { db, other, st
     await expect(draft(editor, { body: long })).rejects.toMatchObject({ code: 'validation', field: 'body' })
     await updateEntry(db, editor, entry.id, { body: 'a'.repeat(900_000) }, options)
     expect((await trash(db, editor, entry.id)).status).toBe('trashed')
+    await remove(db, editor, entry.id)
+    expect(await getEntry(db, editor, { id: entry.id })).toBeNull()
   })
 
   it('keeps what was there before', async () => {

@@ -1,13 +1,13 @@
-import type { Order, OrderListFilter, Page } from '@openprim/commerce-orders'
-import { reviveOrderPage } from '@openprim/commerce-orders-react'
+import type { OrderListFilter, Page } from '@openprim/commerce-orders'
+import { reviveOrderPage, type VendorOrderView } from '@openprim/commerce-orders-react'
 import { useMarketplaceContext } from './MarketplaceProvider.js'
 import { useAsyncResource } from './useAsyncResource.js'
 
 export function useVendorOrders(
   filter?: OrderListFilter,
-  seed?: { initialData?: Page<Order> },
+  seed?: { initialData?: Page<VendorOrderView> },
 ): {
-  page: Page<Order> | null
+  page: Page<VendorOrderView> | null
   loading: boolean
   error: Error | null
   reload: () => void
@@ -15,6 +15,6 @@ export function useVendorOrders(
   const { client } = useMarketplaceContext('useVendorOrders')
   const key = `list:${JSON.stringify(filter ?? {})}`
   const fetcher = async () => reviveOrderPage(await client.getVendorOrders(filter))
-  const { data, loading, error, reload } = useAsyncResource<Page<Order>>(fetcher, key, seed)
+  const { data, loading, error, reload } = useAsyncResource<Page<VendorOrderView>>(fetcher, key, seed)
   return { page: data, loading, error, reload }
 }

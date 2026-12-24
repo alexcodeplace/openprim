@@ -6,10 +6,6 @@ import { assertPositiveInt, assertUuid, type Voucher } from '../types.js'
 
 type SqlRow = Record<string, unknown>
 
-function allRows(res: unknown): SqlRow[] {
-  return (Array.isArray(res) ? res : (res as { rows?: SqlRow[] }).rows) ?? []
-}
-
 function rowToVoucher(row: SqlRow): Voucher {
   const expiresAt = row.expires_at
   const redeemedAt = row.redeemed_at
@@ -77,7 +73,7 @@ export async function issueVoucher(
     RETURNING id, order_id, line_id, unit_index, vendor_id, state, expires_at, redeemed_at, created_at
   `)
 
-  const selectRes = await tx.execute(sql`
+  const saved = await tx.execute(sql`
     SELECT id, order_id, line_id, unit_index, vendor_id, state, expires_at, redeemed_at, created_at
     FROM voucher
     WHERE order_id = ${input.orderId}::uuid
@@ -85,6 +81,6 @@ export async function issueVoucher(
     ORDER BY unit_index ASC
   `)
 
-  const vouchers = allRows(selectRes).map(rowToVoucher)
+  const vouchers = saved.map(rowToVoucher)
   return vouchers.filter((v) => v.unitIndex >= 0 && v.unitIndex < input.qty)
 }

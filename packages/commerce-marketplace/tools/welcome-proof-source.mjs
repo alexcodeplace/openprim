@@ -44,7 +44,7 @@ export function signupHost(tx) {
   const original = fraudHost(tx)
   return { ...original,
     async userIdsWithEmail(email) {
-      const settings = rows(await tx.execute(sql`SELECT unavailable FROM welcome_proof_settings WHERE id=1`))[0]
+      const settings = (await tx.execute(sql`SELECT unavailable FROM welcome_proof_settings WHERE id=1`))[0]
       if (settings?.unavailable) throw new Error('private-native-welcome-source')
       return original.userIdsWithEmail(email)
     },

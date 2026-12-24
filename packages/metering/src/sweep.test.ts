@@ -58,12 +58,12 @@ async function readState(db: Database) {
       AND period_id = 'period-1'
   `)
   return {
-    reservations: reservations.rows.map((row) => ({
+    reservations: reservations.map((row) => ({
       id: row.id,
       status: row.status,
       reservedUnits: BigInt(String(row.reserved_units)),
     })),
-    reserved: BigInt(String(counter.rows[0]?.reserved)),
+    reserved: BigInt(String(counter[0]?.reserved)),
   }
 }
 

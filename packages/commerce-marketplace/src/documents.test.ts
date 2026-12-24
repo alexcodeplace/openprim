@@ -22,21 +22,14 @@ const ring = { activeKeyId: 'v1', keys: { v1: btoa(String.fromCharCode(...crypto
 const verifier = { provider: 'fixture-docs', async verify() { return { credentialRef: 'fixture-verified-account' } } }
 let db: ReturnType<typeof createPgliteClient<MarketplaceDocumentsSchema>>
 const serialize = (value: unknown) => JSON.stringify(value, (_key, item: unknown) => typeof item === 'bigint' ? item.toString() : item)
-async function readRows(query: SQL): Promise<Record<string, unknown>[]> {
-  const result: unknown = await db.execute(query)
-  const rows = Array.isArray(result) ? result : result && typeof result === 'object' ? (result as { rows?: unknown }).rows : undefined
-  if (!Array.isArray(rows) || rows.some(row => !row || typeof row !== 'object')) throw new Error('Unexpected fixture query response')
-  return rows
-}
+const readRows = (query: SQL) => db.execute(query)
 function policy(): MarketplaceDocumentPolicy {
   return { ...scope, version: 'documents-v1', rules: [{ currency: 'EUR', language: 'de', mode: 'seller', documentType: 'invoice_receipt',
     platformIssuerId: null, externalPaymentMethod: 'credit_card' }] }
 }
 function dependencies(): MarketplaceDocumentDependencies<MarketplaceDocumentsSchema> {
   return { purchase: composition<MarketplaceDocumentsSchema>(), policy: policy(), parties: { async readBuyerParty(tx, userId) {
-    const raw: unknown = await tx.execute(sql`SELECT name,email FROM invoice_fixture_party WHERE user_id=${userId}::uuid`)
-    const rows = Array.isArray(raw) ? raw : (raw as { rows?: unknown[] })?.rows
-    const row = rows?.[0] as { name: string; email: string } | undefined
+    const [row] = await tx.execute<{ name: string; email: string }>(sql`SELECT name,email FROM invoice_fixture_party WHERE user_id=${userId}::uuid`)
     return row ? { name: row.name, email: row.email } : null
   } } }
 }

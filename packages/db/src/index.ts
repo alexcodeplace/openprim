@@ -1,6 +1,6 @@
 import type { PgDatabase, PgQueryResultHKT, PgTransaction, PgTransactionConfig } from 'drizzle-orm/pg-core'
-import type { ExtractTablesWithRelations, SQLWrapper } from 'drizzle-orm'
-import type { TransactionCapability } from './transaction.js'
+import type { ExtractTablesWithRelations } from 'drizzle-orm'
+import type { Executes, TransactionCapability } from './transaction.js'
 
 export {
   assertTransactionIdentity,
@@ -17,15 +17,11 @@ export type Schema = Record<string, unknown>
 
 /** A client for queries, without `transaction`. */
 export type Database<S extends Schema = Record<string, never>> =
-  Omit<PgDatabase<PgQueryResultHKT, S, ExtractTablesWithRelations<S>>, 'transaction'>
+  Omit<PgDatabase<PgQueryResultHKT, S, ExtractTablesWithRelations<S>>, 'transaction' | 'execute'> & Executes
 
 /** Dialect-neutral callback-only mutation handle. */
 export type Transaction<S extends Schema = Record<string, never>> =
-  TransactionCapability<S> & {
-    execute<Row extends Record<string, unknown> = Record<string, unknown>>(
-      query: SQLWrapper,
-    ): Promise<readonly Row[]>
-  }
+  TransactionCapability<S> & Executes
 
 type PgTransactionHandle<S extends Schema> = Pick<
   PgTransaction<PgQueryResultHKT, S, ExtractTablesWithRelations<S>>,

@@ -37,8 +37,7 @@ async function rejection(operation: Promise<unknown>): Promise<string> {
 }
 
 async function unitsOf(db: Awaited<ReturnType<typeof database>>): Promise<string | undefined> {
-  const result = await db.execute(sql`SELECT units FROM metering_usage_event WHERE id = 'event-1'`)
-  const rows = (Array.isArray(result) ? result : (result as { rows?: unknown[] }).rows) ?? []
+  const rows = await db.execute(sql`SELECT units FROM metering_usage_event WHERE id = 'event-1'`)
   const row = rows[0] as { units?: unknown } | undefined
   return row?.units === undefined ? undefined : String(row.units)
 }

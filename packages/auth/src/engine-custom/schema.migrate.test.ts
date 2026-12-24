@@ -24,7 +24,7 @@ const LEGACY_AUTH_USERS = sql`
 
 describe('pushSchema', () => {
   const columns = async (db: ReturnType<typeof createPgliteClient<typeof customAuthSchema>>) =>
-    (await db.execute(sql`SELECT column_name FROM information_schema.columns WHERE table_name = 'auth_users' ORDER BY 1`)).rows.map((row) => row.column_name)
+    (await db.execute(sql`SELECT column_name FROM information_schema.columns WHERE table_name = 'auth_users' ORDER BY 1`)).map((row) => row.column_name)
 
   it('adds what an older table lacks', async () => {
     const db = createPgliteClient({ schema: customAuthSchema })
@@ -78,7 +78,7 @@ describe('userSessionsIndexesSql', () => {
     for (const ddl of [authUsersCreationSql(), userSessionsCreationSql(), ...userSessionsIndexesSql(), ...userSessionsIndexesSql()]) {
       await db.execute(ddl)
     }
-    const { rows } = await db.execute(sql`SELECT indexdef FROM pg_indexes WHERE tablename = 'user_sessions' AND indexname LIKE '%_idx' ORDER BY 1`)
+    const rows = await db.execute(sql`SELECT indexdef FROM pg_indexes WHERE tablename = 'user_sessions' AND indexname LIKE '%_idx' ORDER BY 1`)
     expect(rows.map((row) => /\((\w+)\)$/.exec(String(row.indexdef))?.[1]).sort())
       .toEqual(['previous_refresh_token_hash', 'refresh_token_hash', 'user_id'])
   })

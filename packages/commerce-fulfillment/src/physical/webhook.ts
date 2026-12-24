@@ -3,7 +3,6 @@ import { sql } from 'drizzle-orm'
 import { FulfillmentValidationError } from '../errors.js'
 import type { CarrierAdapter, FulfillmentPorts } from '../seams.js'
 import { assertUuid } from '../types.js'
-import { firstRow } from './shipment.js'
 
 export async function handleCarrierWebhook(
   ports: FulfillmentPorts,
@@ -22,14 +21,14 @@ export async function handleCarrierWebhook(
 
   const observed = carrierStatus(ev.status)
 
-  const claimRes = await ports.db.execute(sql`
+  const [claim] = await ports.db.execute(sql`
     INSERT INTO carrier_webhook_event (event_id, shipment_id)
     VALUES (${ev.eventId}, ${shipmentId ?? null}::uuid)
     ON CONFLICT (event_id) DO NOTHING
     RETURNING event_id
   `)
 
-  if (!firstRow(claimRes)) {
+  if (!claim) {
     return
   }
 

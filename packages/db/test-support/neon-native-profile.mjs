@@ -20,9 +20,9 @@ try {
     poolConfig: { connectionTimeoutMillis: 300, query_timeout: 700, statement_timeout: 500 },
   })
   handles.push(db)
-  const result = await db.execute(sql`select 1 as value, pg_backend_pid() as pid`)
-  assert.equal(result.rows[0].value, 1)
-  fixture.state.backendPids.add(Number(result.rows[0].pid))
+  const [row] = await db.execute(sql`select 1 as value, pg_backend_pid() as pid`)
+  assert.equal(row.value, 1)
+  fixture.state.backendPids.add(Number(row.pid))
   await db.transaction(async (tx) => { await tx.execute(sql`select 1`) })
   assert.equal(fetchCalls, 0)
   assert.ok(fixture.state.opens > 0)

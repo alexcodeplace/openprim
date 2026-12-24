@@ -202,7 +202,7 @@ try {
     const [event] = await db.select().from(outboxTable).where(eq(outboxTable.id, results[0].value))
     assert.ok(event.processedAt)
     assert.deepEqual(await jobs.run(), { done: 0, failed: 0 })
-    const rewards = await getPurchaseProgramResults(db, buyer, view.id)
+    const rewards = await getPurchaseProgramResults(db, system, view.id)
     assert.equal(rewards.conversions[0].creditedMinor, 20n)
     assert.equal(rewards.conversions[0].withdrawableAt, null)
   }
@@ -250,7 +250,7 @@ try {
     } }
     const purchase = await prepare(db, signup.buyer, input([sale]), configured,
       { visitorRef: 'different_browser_no_signup_cookie_001', receipts: [] })
-    const before = await getPurchaseProgramResults(db, signup.buyer, purchase.id)
+    const before = await getPurchaseProgramResults(db, system, purchase.id)
     assert.equal(before.conversions[0].beneficiaryUserId, referrer.userId)
     assert.equal(before.conversions[0].nominalMinor, 10n)
     await claim(db, signup.buyer, purchase, configured)

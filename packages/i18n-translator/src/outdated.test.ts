@@ -46,8 +46,8 @@ describe.each([['PostgreSQL', await makePgHarness()], ['D1', await makeD1()]] as
     await sourceChanged(db, record, { title: originals[entityId] ?? 'gone' })
   }
   const rows = async () => {
-    const list = await db.execute<{ id: string; value: string; status: string }>(sql`SELECT entity_id AS id, value, status FROM translation_value ORDER BY entity_id`) as unknown
-    return (Array.isArray(list) ? list : (list as { rows: unknown[] }).rows).map((row) => Object.values(row as object).join(' '))
+    const list = await db.execute<{ id: string; value: string; status: string }>(sql`SELECT entity_id AS id, value, status FROM translation_value ORDER BY entity_id`)
+    return list.map((row) => Object.values(row).join(' '))
   }
 
   beforeAll(async () => {

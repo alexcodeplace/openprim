@@ -23,6 +23,7 @@ describe('getVendorOrders', () => {
 
     expect(page.items).toHaveLength(1)
     expect(page.items[0]?.id).toBe(orderA.id)
+    expect(page.items[0]).not.toHaveProperty('buyerRef')
     expect(page.items.every((o) =>
       o.lines.some((line) => line.vendorId === vendorA.id),
     )).toBe(true)

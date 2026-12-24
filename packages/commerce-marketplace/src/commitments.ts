@@ -39,9 +39,7 @@ async function safely<T>(work: () => Promise<T>): Promise<T> {
   }
 }
 async function clock<S extends InventorySchema>(q: Querier<S>): Promise<Date> {
-  const result: unknown = await q.execute(sql`SELECT floor(extract(epoch FROM clock_timestamp()) * 1000)::text AS now`)
-  const rows = Array.isArray(result) ? result : (result as { rows?: unknown[] })?.rows
-  const raw = rows?.[0] as { now?: unknown } | undefined
+  const [raw] = await q.execute(sql`SELECT floor(extract(epoch FROM clock_timestamp()) * 1000)::text AS now`)
   if (typeof raw?.now !== 'string' || !/^-?\d{1,16}$/.test(raw.now)) throw new StockReservationError('STOCK_RESERVATION_INTEGRITY')
   const millis = Number(raw.now), now = new Date(millis)
   if (!Number.isSafeInteger(millis) || !Number.isFinite(now.getTime())) throw new StockReservationError('STOCK_RESERVATION_INTEGRITY')

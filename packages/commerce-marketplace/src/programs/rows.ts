@@ -8,9 +8,7 @@ import type { ProgramEnrollment, ProgramLink } from './types.js'
 export type LinkRow = typeof referralLinksTable.$inferSelect
 export type EnrollmentRow = typeof affiliateEnrollmentsTable.$inferSelect
 export async function databaseNow<S extends ProgramsDbSchema>(q: Querier<S>): Promise<Date> {
-  const result = await q.execute(sql`SELECT date_trunc('milliseconds', clock_timestamp())::text AS value`)
-  const rows = Array.isArray(result) ? result : (result as { rows?: unknown[] })?.rows
-  const row = rows?.[0] as { value?: unknown } | undefined
+  const [row] = await q.execute(sql`SELECT date_trunc('milliseconds', clock_timestamp())::text AS value`)
   const now = typeof row?.value === 'string' ? new Date(row.value) : new Date(NaN)
   if (!Number.isFinite(now.getTime())) throw new ProgramError('PROGRAM_INTEGRITY')
   return now

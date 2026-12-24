@@ -19,10 +19,9 @@ async function freshDb() {
 }
 
 async function readSold(db: Awaited<ReturnType<typeof freshDb>>, variantId: string) {
-  const res = await db.execute(sql`
+  const rows = await db.execute<{ quantity_sold: number }>(sql`
     SELECT quantity_sold FROM inventory_item WHERE sku_id = ${variantId}::uuid
   `)
-  const rows = (Array.isArray(res) ? res : res.rows) as Array<{ quantity_sold: number }>
   return Number(rows[0]?.quantity_sold ?? 0)
 }
 
@@ -39,10 +38,9 @@ describe('consume', () => {
     expect(consumed).toBe(true)
     expect(await readSold(db, SKU_ID)).toBe(3)
 
-    const rowRes = await db.execute(sql`
+    const rows = await db.execute<{ consumed_at: unknown }>(sql`
       SELECT consumed_at FROM stock_reservation WHERE id = ${reservationId}::uuid
     `)
-    const rows = (Array.isArray(rowRes) ? rowRes : rowRes.rows) as Array<{ consumed_at: unknown }>
     expect(rows[0]?.consumed_at).not.toBeNull()
   })
 
@@ -90,14 +88,13 @@ describe('consume', () => {
       reserve(tx, { variantId: SKU_ID, qty: 3, holderRef: HOLDER, now: NOW }),
     )
 
-    const discoveryRes = await db.execute(sql`
-      SELECT id, sku_id, qty FROM stock_reservation WHERE holder_ref = ${HOLDER}
-    `)
-    const rows = (Array.isArray(discoveryRes) ? discoveryRes : discoveryRes.rows) as Array<{
+    const rows = await db.execute<{
       id: string
       sku_id: string
       qty: number
-    }>
+    }>(sql`
+      SELECT id, sku_id, qty FROM stock_reservation WHERE holder_ref = ${HOLDER}
+    `)
 
     expect(rows).toHaveLength(1)
     expect(Number(rows[0]?.qty)).toBe(3)

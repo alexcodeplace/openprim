@@ -5,20 +5,13 @@ import { orRetry } from './retry.js'
 import type { InventorySchema } from './schema.js'
 import { assertUuid } from './types.js'
 
-type SqlRow = Record<string, unknown>
-
-function firstRow(res: unknown): SqlRow | undefined {
-  const rows = (Array.isArray(res) ? res : (res as { rows?: SqlRow[] }).rows) ?? []
-  return rows[0]
-}
-
 export async function getAvailability(
   q: Querier<InventorySchema>,
   variantId: string,
 ): Promise<number | null> {
   assertUuid(variantId, 'variantId')
 
-  const row = await orRetry(async () => firstRow(await q.execute(sql`
+  const [row] = await orRetry(() => q.execute(sql`
     SELECT
       quantity_total,
       quantity_sold,
@@ -31,7 +24,7 @@ export async function getAvailability(
       ) AS reserved
     FROM inventory_item
     WHERE sku_id = ${variantId}::uuid
-  `)))
+  `))
 
   if (!row) {
     throw new InventoryItemNotFoundError(variantId)
