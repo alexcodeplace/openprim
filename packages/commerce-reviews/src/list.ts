@@ -18,7 +18,7 @@ export const REVIEW_CURSOR_MAX = 256
 export interface ListReviewsOptions {
   audience: 'public' | 'admin'
   vendorId?: string
-  cursor?: string
+  cursor?: string | null
   limit?: number
 }
 
@@ -78,7 +78,7 @@ export async function listReviews(
     predicates.push(eq(review.vendorId, opts.vendorId))
   }
 
-  if (opts.cursor !== undefined) {
+  if (opts.cursor !== undefined && opts.cursor !== null) {
     predicates.push(buildCursorPredicate(opts.cursor))
   }
 
@@ -105,7 +105,7 @@ export async function listReviews(
 export interface ListReviewsByVendorOptions {
   audience: 'public' | 'admin'
   productId?: string
-  cursor?: string
+  cursor?: string | null
   limit?: number
 }
 
@@ -125,7 +125,7 @@ export async function listReviewsByVendor(
     predicates.push(eq(review.status, 'approved'))
   }
 
-  if (opts.cursor !== undefined) {
+  if (opts.cursor !== undefined && opts.cursor !== null) {
     predicates.push(buildCursorPredicate(opts.cursor))
   }
 

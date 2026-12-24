@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
-import type { ContentEntry, EntryQuery } from '@openprim/content'
+import type { ContentEntry, EntryList, EntryQuery } from '@openprim/content'
 import {
   ContentEditorForm,
   ContentEntryNotSavedError,
@@ -87,11 +87,34 @@ describe('useContentList', () => {
     const { result } = renderHook(() => useContentList(client, { types: ['post'] }))
     expect(result.current.loading).toBe(true)
     await waitFor(() => expect(result.current.loading).toBe(false))
-    expect(result.current).toMatchObject({ items: [{ id: 'entry-1' }, { id: 'entry-2' }], nextCursor: null, error: null })
+    expect(result.current).toMatchObject({ items: [{ id: 'entry-1' }, { id: 'entry-2' }], hasMore: false, error: null })
 
     await client.create({ slug: 'added', type: 'post', title: 'Added', body: '' })
     act(() => result.current.reload())
     await waitFor(() => expect(result.current.items).toHaveLength(3))
+  })
+
+  it('loads the next page, counts once, and starts again with another query', async () => {
+    const list = vi.fn(async ({ cursor, withTotal, types }: EntryQuery = {}) => ({
+      items: [makeEntry({ id: cursor ? 'second' : 'first', type: types?.[0] ?? 'post' })], nextCursor: cursor ? null : '1', ...(withTotal ? { total: 2, statusCounts: { draft: 2 } } : {}),
+    }))
+    const client: ContentClient = { ...createFakeClient(), list }
+    const { result, rerender } = renderHook(({ types }) => useContentList(client, { types, withTotal: true }), { initialProps: { types: ['post'] } })
+    await waitFor(() => expect(result.current).toMatchObject({ hasMore: true, total: 2, statusCounts: { draft: 2 } }))
+    await act(() => result.current.loadMore())
+    expect(result.current.items.map(({ id }) => id)).toEqual(['first', 'second'])
+    expect(result.current).toMatchObject({ hasMore: false, total: 2 })
+    expect(list.mock.calls).toEqual([[{ types: ['post'], withTotal: true }], [{ types: ['post'], cursor: '1' }]])
+    rerender({ types: ['page'] })
+    await waitFor(() => expect(result.current.items).toMatchObject([{ id: 'first', type: 'page' }]))
+  })
+
+  it('takes the first page from the server', () => {
+    const list = vi.fn()
+    const first = JSON.parse(JSON.stringify({ items: [makeEntry()], nextCursor: '1', total: 9 })) as EntryList
+    const { result } = renderHook(() => useContentList({ ...createFakeClient(), list }, {}, { initialData: first }))
+    expect(result.current).toMatchObject({ items: [makeEntry()], hasMore: true, total: 9, loading: false })
+    expect(list).not.toHaveBeenCalled()
   })
 
   it('keeps an error instead of throwing', async () => {
@@ -121,7 +144,9 @@ describe('useContentEntry', () => {
     const { result } = renderHook(() => useContentEntry(client, seed))
     await client.publish(seed.id)
     await act(async () => { await expect(result.current.save({ ...seed, title: 'Late' })).rejects.toThrow('somebody else') })
-    expect(result.current.error?.message).toBe('somebody else saved it')
+    expect(result.current).toMatchObject({ pending: false, error: { message: 'somebody else saved it' } })
+    // Without a handler. An error that stays unhandled makes the whole test run fail.
+    await act(async () => { void result.current.save({ ...seed, title: 'Late' }) })
   })
 
   it('shows the entry as it is after each action', async () => {

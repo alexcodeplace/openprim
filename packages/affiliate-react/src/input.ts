@@ -6,8 +6,8 @@ import * as v from './value.js'
 export function read(value: ProgramReadInput = {}): ProgramReadInput {
   const row = v.object(v.copied(value)), result: ProgramReadInput = {}
   if (row.programKey !== undefined) result.programKey = v.id(row.programKey, 64)
-  if (row.linksCursor !== undefined) { const cursor = v.cursor(row.linksCursor); if (cursor === null) invalid(); result.linksCursor = cursor }
-  if (row.conversionsCursor !== undefined) { const cursor = v.cursor(row.conversionsCursor); if (cursor === null) invalid(); result.conversionsCursor = cursor }
+  if (row.linksCursor !== undefined) result.linksCursor = v.cursor(row.linksCursor)
+  if (row.conversionsCursor !== undefined) result.conversionsCursor = v.cursor(row.conversionsCursor)
   return result
 }
 export function enroll(value: EnrollAffiliateInput): EnrollAffiliateInput {
