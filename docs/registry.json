@@ -830,6 +830,9 @@
           "name": "neon-serverless"
         },
         {
+          "name": "one-write"
+        },
+        {
           "name": "pglite"
         },
         {
