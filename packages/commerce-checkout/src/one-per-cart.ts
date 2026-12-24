@@ -109,11 +109,12 @@ export function onePerCart<S extends OrdersSchema>(deps: Deps<S>, payments: Open
       const [row] = await (tx as unknown as Querier<CheckoutDbSchema>).select({ orderId: checkoutCart.orderId }).from(checkoutCart).where(ours)
       return row && new CartTaken()
     },
-    /** The order that a new one would end. */
+    /** The key of the request whose order a new one would end. */
     async open(tx: Querier<OrdersSchema>): Promise<string | undefined> {
-      const [row] = await (tx as unknown as Querier<CheckoutDbSchema>).select({ orderId: checkoutCart.orderId }).from(checkoutCart)
-        .innerJoin(order, eq(order.id, checkoutCart.orderId)).where(and(ours, eq(order.status, 'charging')))
-      return row?.orderId
+      const [row] = await (tx as unknown as Querier<CheckoutDbSchema>).select({ key: checkoutRequest.idempotencyKey }).from(checkoutCart)
+        .innerJoin(order, eq(order.id, checkoutCart.orderId)).innerJoin(checkoutRequest, eq(checkoutRequest.orderId, checkoutCart.orderId))
+        .where(and(ours, eq(order.status, 'charging')))
+      return row?.key
     },
     keep: (orderId: string, providerRef: string) => keepPayment(deps, payments, orderId, providerRef),
   }

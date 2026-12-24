@@ -13,7 +13,7 @@ const page = (n: number): Page<Product> => ({
     id: `p${i}`, kind: 'physical', vendorId: null, slug: `s${i}`, title: 'T', status: 'active',
     media: [], tags: [], createdAt: new Date(), updatedAt: new Date(), variants: [],
   })),
-  total: n, page: 1, pageSize: 20,
+  nextCursor: n > 0 ? 'after-the-last' : null,
 })
 
 function mk(client: Partial<CatalogClient>) {

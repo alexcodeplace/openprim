@@ -2,6 +2,7 @@ import { and, asc, desc, eq, lt, or } from 'drizzle-orm'
 import { getTransactionIdentity, type Querier, type PostgresTransaction } from '@openprim/db'
 import { getAccountBalance, matureAccountCredits, type AccountBalance, type AccountMaturityResult } from '@openprim/ledger/accounts'
 import type { Actor } from '@openprim/util/actor'
+import { cursorAfter } from '../cursor.js'
 import { sellerAccountLink, sellerEarning, type MarketplaceSettlementSchema } from './schema.js'
 import type { SellerListInput } from './types.js'
 import type { SellerEarningPage } from './financial-types.js'
@@ -37,7 +38,7 @@ export async function listSellerEarnings<S extends MarketplaceSettlementSchema>(
       cursor === undefined ? undefined : or(lt(sellerEarning.createdAt, cursor.createdAt), and(eq(sellerEarning.createdAt, cursor.createdAt), lt(sellerEarning.id, cursor.id)))))
       .orderBy(desc(sellerEarning.createdAt), desc(sellerEarning.id)).limit(limit + 1)
     const selected = rows.slice(0, limit), last = selected.at(-1)
-    return { items: selected.map(earningView), nextCursor: rows.length > limit && last ? { createdAt: new Date(last.createdAt), id: last.id } : null }
+    return { items: selected.map(earningView), nextCursor: rows.length > limit && last ? cursorAfter(last) : null }
   })
 }
 /** Promote only due original credits using the existing account operation; dates/policy are not changed. */

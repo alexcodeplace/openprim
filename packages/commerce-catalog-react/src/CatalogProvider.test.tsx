@@ -9,7 +9,7 @@ import type { CatalogClient } from './client.js'
 const mockClient: CatalogClient = {
   getProductBySlug: async () => null,
   getProductById: async () => null,
-  listProducts: async () => ({ items: [], total: 0, page: 1, pageSize: 20 }),
+  listProducts: async () => ({ items: [], nextCursor: null }),
 }
 
 describe('CatalogProvider / useCatalogContext', () => {

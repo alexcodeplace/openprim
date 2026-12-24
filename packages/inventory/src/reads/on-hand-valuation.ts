@@ -2,7 +2,6 @@ import { sql } from 'drizzle-orm'
 import type { Database, PostgresTransaction } from '@openprim/db'
 import type { InventorySchema } from '../schema.js'
 import type { OnHand, Valuation } from '../types.js'
-import { firstRows } from '../internal/public-helpers.js'
 import { blendReceipt, consumeAvg, type AvgValuation } from '../valuation/weighted-average.js'
 
 export interface GetOnHandInput {
@@ -23,14 +22,13 @@ export async function getOnHand(
   input: GetOnHandInput,
 ): Promise<OnHand> {
   if (input.locationId) {
-    const result = await db.execute(sql`
+    const [row] = await db.execute(sql`
       SELECT COALESCE(SUM(qty_delta), 0)::numeric AS qty
       FROM stock_movement
       WHERE tenant_id = ${input.tenantId}::uuid
         AND item_id = ${input.itemId}::uuid
         AND location_id = ${input.locationId}::uuid
     `)
-    const row = firstRows(result)[0]
     return {
       itemId: input.itemId,
       locationId: input.locationId,
@@ -38,14 +36,14 @@ export async function getOnHand(
     }
   }
 
-  const byLocation = firstRows(await db.execute(sql`
+  const byLocation = await db.execute(sql`
     SELECT location_id, COALESCE(SUM(qty_delta), 0)::numeric AS qty
     FROM stock_movement
     WHERE tenant_id = ${input.tenantId}::uuid
       AND item_id = ${input.itemId}::uuid
     GROUP BY location_id
     ORDER BY location_id ASC
-  `))
+  `)
 
   const total = byLocation.reduce((sum, row) => sum + Number(row.qty ?? 0), 0)
   return {
@@ -69,7 +67,7 @@ export async function getValuation(
     ? sql`AND location_id = ${input.locationId}::uuid`
     : sql``
 
-  const weightedMovementRows = firstRows(await db.execute(sql`
+  const weightedMovementRows = await db.execute(sql`
     SELECT item_id, location_id, qty_delta, unit_cost
     FROM stock_movement
     WHERE tenant_id = ${input.tenantId}::uuid
@@ -80,7 +78,7 @@ export async function getValuation(
         SELECT id FROM stock_item WHERE tenant_id = ${input.tenantId}::uuid AND method = 'weighted_average'
       )
     ORDER BY item_id ASC, location_id ASC, occurred_at ASC, created_at ASC
-  `))
+  `)
 
   const perLocation = new Map<string, AvgValuation>()
   for (const row of weightedMovementRows) {
@@ -127,7 +125,7 @@ export async function getValuation(
     value: agg.value,
   }))
 
-  const fifoRows = firstRows(await db.execute(sql`
+  const fifoRows = await db.execute(sql`
     SELECT item_id,
            COALESCE(SUM(qty_remaining), 0)::numeric AS qty,
            CASE WHEN COALESCE(SUM(qty_remaining), 0) = 0 THEN 0
@@ -143,7 +141,7 @@ export async function getValuation(
         SELECT id FROM stock_item WHERE tenant_id = ${input.tenantId}::uuid AND method = 'fifo'
       )
     GROUP BY item_id
-  `))
+  `)
 
   const rows = [...weightedRows, ...fifoRows]
   const totalQty = rows.reduce((sum, row) => sum + Number(row.qty ?? 0), 0)

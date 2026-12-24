@@ -2,12 +2,20 @@ import { normalizeRelativeUrl } from '@openprim/util/relative-url'
 import type { ConfiguredSecurityPipelineInput } from '@openprim/affiliate/security'
 import type { Actor } from '@openprim/util/actor'
 import { type Caller, callerOf } from '../caller.js'
+import { readCursor } from '../cursor.js'
 import type { ProgramKind } from './types.js'
 import { ProgramError } from './errors.js'
 
 export const CODE = /^[A-F0-9]{32}$/
 export function object(value: unknown, field: string): asserts value is Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new ProgramError('PROGRAM_INVALID_INPUT', field)
+}
+/** Null and nothing are the first page. */
+export function cursor(value: string | null | undefined): { createdAt: Date; id: string } | undefined {
+  if (value === undefined || value === null) return undefined
+  const found = readCursor(value)
+  if (!found) throw new ProgramError('PROGRAM_INVALID_INPUT', 'cursor')
+  return found
 }
 export function text(value: unknown, field: string, max: number, empty = false): string {
   if (typeof value !== 'string' || value.length > max || (!empty && !value.length) || /[\x00-\x1f\x7f]/.test(value)) {

@@ -43,11 +43,6 @@ interface PostMovementResult {
 
 type SqlRow = Record<string, unknown>
 
-function firstRow(res: unknown): SqlRow | undefined {
-  const rows = (Array.isArray(res) ? res : (res as { rows?: SqlRow[] }).rows) ?? []
-  return rows[0]
-}
-
 function numericField(row: SqlRow | undefined, field: string): number {
   const value = row?.[field]
   return Number(value ?? 0)
@@ -81,7 +76,7 @@ async function findExistingByHolderRef(
   tx: PostgresTransaction<InventorySchema>,
   input: PostMovementInput,
 ): Promise<PostMovementResult | undefined> {
-  const existing = await tx.execute(sql`
+  const [row] = await tx.execute(sql`
     SELECT *
     FROM stock_movement
     WHERE tenant_id = ${input.tenantId}::uuid
@@ -89,7 +84,6 @@ async function findExistingByHolderRef(
       AND kind = ${input.kind}
     LIMIT 1
   `)
-  const row = firstRow(existing)
   if (!row) {
     return undefined
   }
@@ -196,7 +190,7 @@ async function getLastKnownUnitCost(
   tx: PostgresTransaction<InventorySchema>,
   input: PostMovementInput,
 ): Promise<number> {
-  const result = await tx.execute(sql`
+  const [row] = await tx.execute(sql`
     SELECT unit_cost
     FROM stock_movement
     WHERE tenant_id = ${input.tenantId}::uuid
@@ -207,7 +201,7 @@ async function getLastKnownUnitCost(
     LIMIT 1
   `)
 
-  return numericField(firstRow(result), 'unit_cost')
+  return numericField(row, 'unit_cost')
 }
 
 async function requireItemAndLocation(
@@ -243,7 +237,7 @@ async function readOnHand(
   tx: PostgresTransaction<InventorySchema>,
   input: PostMovementInput,
 ): Promise<number> {
-  const result = await tx.execute(sql`
+  const [row] = await tx.execute(sql`
     SELECT COALESCE(SUM(qty_delta), 0)::numeric AS qty
     FROM stock_movement
     WHERE tenant_id = ${input.tenantId}::uuid
@@ -251,7 +245,7 @@ async function readOnHand(
       AND location_id = ${input.locationId}::uuid
   `)
 
-  return numericField(firstRow(result), 'qty')
+  return numericField(row, 'qty')
 }
 
 export async function lockPosition(
@@ -309,7 +303,7 @@ export async function postMovement(
   if (method === 'weighted_average') {
     await lockPosition(tx, input)
 
-    const positionRes = await tx.execute(sql`
+    const [position] = await tx.execute(sql`
       SELECT qty_on_hand, avg_unit_cost
       FROM stock_position
       WHERE tenant_id = ${input.tenantId}::uuid
@@ -324,7 +318,6 @@ export async function postMovement(
       }
     }
 
-    const position = firstRow(positionRes)
     const currentOnHand = await readOnHand(tx, input)
     const nextOnHand = currentOnHand + input.qtyDelta
     const currentQty = numericField(position, 'qty_on_hand')
@@ -391,7 +384,7 @@ export async function postMovement(
   } else {
     await lockPosition(tx, input)
 
-    const layerRes = await tx.execute(sql`
+    const layers = await tx.execute(sql`
       SELECT id, unit_cost, qty_remaining, created_at
       FROM stock_cost_layer
       WHERE tenant_id = ${input.tenantId}::uuid
@@ -407,9 +400,6 @@ export async function postMovement(
       }
     }
 
-    const layers = (Array.isArray(layerRes)
-      ? layerRes
-      : (layerRes as { rows?: SqlRow[] }).rows) ?? []
     const currentOnHand = await readOnHand(tx, input)
     const nextOnHand = currentOnHand + input.qtyDelta
 
@@ -475,7 +465,7 @@ export async function postMovement(
     }
   }
 
-  const inserted = await tx.execute(sql`
+  const [row] = await tx.execute(sql`
     INSERT INTO stock_movement (
       id,
       tenant_id,
@@ -508,7 +498,6 @@ export async function postMovement(
     RETURNING *
   `)
 
-  const row = firstRow(inserted)
   if (!row) {
     // holder_ref sits in the conflict target, so DO NOTHING only fires when it
     // was set — a replayed request racing/repeating the same insert.

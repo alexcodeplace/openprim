@@ -3,6 +3,7 @@ import type { CustomerParty } from '@openprim/invoicing'
 import type { MarketplaceDocumentPolicy, MarketplaceDocumentRule, MarketplaceInvoiceScope,
   MarketplaceIssuerAudience, SelectSellerInvoiceIssuerInput } from './types.js'
 import { type Caller, callerOf } from '../caller.js'
+import { readCursor } from '../cursor.js'
 import * as native from '../settlement/validate.js'
 import { copied, invalid, MarketplaceDocumentError } from './errors.js'
 
@@ -15,6 +16,10 @@ export const hash = native.hash
 export function object(value: unknown, field: string): asserts value is Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)
     || (Object.getPrototypeOf(value) !== Object.prototype && Object.getPrototypeOf(value) !== null)) invalid(field)
+}
+/** Null and nothing are the first page. */
+export function cursor(value: string | null | undefined): { createdAt: Date; id: string } | undefined {
+  return value === undefined || value === null ? undefined : readCursor(value) ?? invalid('cursor')
 }
 export function actor(value: Actor): Caller {
   object(value, 'actor')

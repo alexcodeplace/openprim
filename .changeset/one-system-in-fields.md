@@ -9,6 +9,7 @@ Fields have one system now. Every field type works on every record, on Postgres 
 - `setValues` keeps the fields that you leave out. It can check that nobody else saved in the meantime, does a repeated change once, and saves your own queries together with the values (`onChange`).
 - `pushSchema(db)` creates the tables, and `moveOldFields(db, { groups })` copies what earlier versions stored.
 - `setValues` changes a field with `readOnly` only when `actor` has the right `fields.editReadOnly`, or is `system`.
+- What is stored can always be read, however long it is. The limit of 1 MB for one value counts when you save it, and the error names the field.
 - On Postgres, a long text or a file with a lot of `meta` fits. `pushSchema` replaces two indexes for it, and so does the migration of Drizzle Kit.
 - Rich text and files inside a repeater or a group get the same checks as those at the top.
 

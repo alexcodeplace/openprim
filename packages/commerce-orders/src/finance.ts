@@ -12,4 +12,4 @@ export { orderFinance, orderFinanceItem, orderFinanceRefund, orderFinanceRefundI
 export type { OrderFinanceSchema } from './finance/schema.js'
 export type { OrderFinanceItemInput, OrderAccountFunding, BindOrderFinanceInput, OrderFinanceItem, OrderFinance,
   OrderPaymentEvidence, RequestOrderRefundInput, OrderFinanceRefundState, OrderFinanceRefundItem, OrderFinanceRefund,
-  OrderRefundDispatch, OrderRefundEvidence, OrderRefundCursor, ListUnresolvedOrderRefundsInput, UnresolvedOrderRefundsPage } from './finance/types.js'
+  OrderRefundDispatch, OrderRefundEvidence, ListUnresolvedOrderRefundsInput, UnresolvedOrderRefundsPage } from './finance/types.js'
