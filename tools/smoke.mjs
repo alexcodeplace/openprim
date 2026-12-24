@@ -2234,9 +2234,6 @@ import {
   ownerKeyOf,
   pushSchema as pushFulfillmentSchema,
 } from '@openprim/commerce-fulfillment'
-import { grantDigitalAccess as digitalGrant } from '@openprim/commerce-fulfillment/digital'
-import { issueVoucher as voucherIssue } from '@openprim/commerce-fulfillment/voucher'
-import { createShipment as physicalCreateShipment } from '@openprim/commerce-fulfillment/physical'
 import { createMemoryStorageAdapter } from '@openprim/commerce-fulfillment/testing'
 
 const FULFILLMENT_ORDER_ID = '99999999-9999-4999-8999-999999999999'
@@ -2280,9 +2277,6 @@ const smokeShipment = await fulfillmentDb.transaction((tx) =>
 )
 assert.equal(smokeShipment.status, 'pending')
 
-assert.equal(typeof digitalGrant, 'function')
-assert.equal(typeof voucherIssue, 'function')
-assert.equal(typeof physicalCreateShipment, 'function')
 assert.equal(typeof createMemoryStorageAdapter, 'function')
 
 console.log(
@@ -2903,19 +2897,19 @@ await import('./ledger-accounts-smoke.mjs')
 await import('../packages/affiliate/tools/payout-accounts-smoke.mjs')
 
 // Independent physical delivery/pickup proof through published entrypoints and real PostgreSQL locks.
-await import('../packages/commerce-fulfillment/tools/manual-smoke.mjs')
-await import('../packages/affiliate/tools/programs-smoke.mjs')
+await import('../packages/commerce-marketplace/tools/manual-smoke.mjs')
+await import('../packages/commerce-marketplace/tools/programs-smoke.mjs')
 
-await import('../packages/affiliate/tools/conversions-smoke.mjs')
+await import('../packages/commerce-marketplace/tools/conversions-smoke.mjs')
 
-await import('../packages/affiliate/tools/signup-screening-smoke.mjs')
+await import('../packages/commerce-marketplace/tools/signup-screening-smoke.mjs')
 
-await import('../packages/affiliate/tools/welcome-smoke.mjs')
+await import('../packages/commerce-marketplace/tools/welcome-smoke.mjs')
 
 
-await import('../packages/affiliate/tools/signup-conversions-smoke.mjs')
+await import('../packages/commerce-marketplace/tools/signup-conversions-smoke.mjs')
 
-await import('../packages/commerce-inventory/tools/commitments-smoke.mjs')
+await import('../packages/commerce-marketplace/tools/commitments-smoke.mjs')
 
 await import('./order-pricing-smoke.mjs')
 

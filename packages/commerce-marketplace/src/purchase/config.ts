@@ -1,4 +1,4 @@
-import { copyProgramRewardPolicy } from '@openprim/affiliate/conversions'
+import { copyProgramRewardPolicy } from '../conversions.js'
 import type { ShippingService } from '@openprim/commerce-fulfillment/shipping'
 import type { TaxRateEvidence } from '@openprim/tax/line-pricing'
 import type { PurchaseDbSchema } from './schema.js'

@@ -140,8 +140,9 @@ describe('billing/paypal', () => {
     const fetchMock = vi.fn()
     const provider = createProvider(fetchMock as unknown as typeof fetch)
     const invalid = { code: 'INVALID_REQUEST' }
-    await expect(provider.cancelSubscription(id)).rejects.toMatchObject(invalid)
-    await expect(provider.getSubscription(id)).rejects.toMatchObject(invalid)
+    const badSubscription = { code: 'PAYPAL_SUBSCRIPTION_INVALID_INPUT' }
+    await expect(provider.cancelSubscription({ subscriptionId: id, reason: 'Moved away', idempotencyKey: 'k' })).rejects.toMatchObject(badSubscription)
+    await expect(provider.getSubscription(id)).rejects.toMatchObject(badSubscription)
     if (id !== '') await expect(provider.refund({ refundKey: 'k', chargeKey: 'c', refundId: 'r', providerChargeId: id, amount: 100 })).rejects.toMatchObject(invalid)
     expect(fetchMock.mock.calls.filter(([url]) => !String(url).endsWith('/v1/oauth2/token'))).toEqual([])
   })
@@ -497,82 +498,5 @@ describe('billing/paypal', () => {
       return jsonResponse(201, { id: 'ORDER1', links: [{ rel: 'approve', href: 'https://www.paypal.com/checkoutnow?token=ORDER1' }] })
     }) as unknown as typeof fetch
     await expect(createProvider(fetchMock).charge({ chargeKey, amount: 1000, currency: 'USD' })).resolves.toMatchObject({ chargeKey, providerRef: 'ORDER1' })
-  })
-
-  it('round-trips subscription create and get calls through PayPal APIs', async () => {
-    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input)
-      if (url.endsWith('/v1/oauth2/token')) {
-        return jsonResponse(200, { access_token: 'access-token' })
-      }
-      if (url.endsWith('/v1/billing/subscriptions') && init?.method === 'POST') {
-        return jsonResponse(201, {
-          id: 'I-SUBSCRIPTION-1',
-          status: 'APPROVAL_PENDING',
-          plan_id: 'plan-pro',
-          custom_id: '2026-07',
-        })
-      }
-      if (url.endsWith('/v1/billing/subscriptions/I-SUBSCRIPTION-1')) {
-        return jsonResponse(200, {
-          id: 'I-SUBSCRIPTION-1',
-          status: 'ACTIVE',
-          plan_id: 'plan-pro',
-          custom_id: '2026-07',
-        })
-      }
-      throw new Error(`unexpected fetch ${url}`)
-    }) as unknown as typeof fetch
-    const provider = createProvider(fetchMock)
-
-    const created = await provider.createSubscription({
-      idempotencyKey: 'idem-1',
-      planId: 'plan-pro',
-      currentPeriod: '2026-07',
-    })
-    const loaded = await provider.getSubscription(created.id)
-
-    expect(created).toEqual({
-      id: 'I-SUBSCRIPTION-1',
-      status: 'APPROVAL_PENDING',
-      currentPeriod: '2026-07',
-      planId: 'plan-pro',
-    })
-    expect(loaded).toEqual({
-      id: 'I-SUBSCRIPTION-1',
-      status: 'ACTIVE',
-      currentPeriod: '2026-07',
-      planId: 'plan-pro',
-    })
-  })
-
-  it('rejects invalid PayPal subscription periods and unknown statuses', async () => {
-    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input)
-      if (url.endsWith('/v1/oauth2/token')) {
-        return jsonResponse(200, { access_token: 'access-token' })
-      }
-      if (url.endsWith('/v1/billing/subscriptions/I-BAD-PERIOD')) {
-        return jsonResponse(200, {
-          id: 'I-BAD-PERIOD',
-          status: 'ACTIVE',
-          plan_id: 'plan-pro',
-          custom_id: 'tenant:2026-07',
-        })
-      }
-      if (url.endsWith('/v1/billing/subscriptions/I-BAD-STATUS')) {
-        return jsonResponse(200, {
-          id: 'I-BAD-STATUS',
-          status: 'SOMETHING_NEW',
-          plan_id: 'plan-pro',
-          custom_id: '2026-07',
-        })
-      }
-      throw new Error(`unexpected fetch ${url}`)
-    }) as unknown as typeof fetch
-    const provider = createProvider(fetchMock)
-
-    await expect(provider.getSubscription('I-BAD-PERIOD')).rejects.toThrow(/period/i)
-    await expect(provider.getSubscription('I-BAD-STATUS')).rejects.toThrow(/status/i)
   })
 })

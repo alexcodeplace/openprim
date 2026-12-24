@@ -3,7 +3,6 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { PostgresTransaction, TransactionalDatabase } from '@openprim/db'
 import type pg from 'pg'
 import { commitStock } from './commit-stock.js'
-import { commitStockReservation, reconcileStockReservation, type StockCommitmentFacts, type StockCommitmentReader } from './commitments.js'
 import { consume } from './consume.js'
 import { setOwnedInventory } from './ownership.js'
 import { startPg } from './pg-harness.js'
@@ -186,20 +185,5 @@ describe.each([
       .toBe(level === 'read committed' ? 'done' : 'OVERSOLD')
     expect(await outcome(at((tx) => hold(tx, skuId, 'second')))).toBe('done')
     expect(await stock(skuId)).toEqual({ total: 1, sold: 0, held: 1 })
-  })
-
-  it('reports another buyer of the same item to a payment as a retry, not as broken data', async () => {
-    const skuId = await item(3)
-    const target = { ...await at((tx) => hold(tx, skuId, 'paying')), holderRef: 'paying' }
-    const source = (state: StockCommitmentFacts['state']): StockCommitmentReader<InventorySchema> =>
-      ({ readCommitment: async () => ({ ...target, skuId, qty: 1, state }) })
-    const commit = (tx: Tx) => commitStockReservation<InventorySchema>(tx, source('committed'), target)
-    const pay = (tx: Tx) => reconcileStockReservation<InventorySchema>(tx, source('paid'), target)
-
-    expect(await outcome(overtaken((tx) => hold(tx, skuId, 'other-1'), commit))).toBe(stale)
-    await at(commit)
-    expect(await outcome(overtaken((tx) => hold(tx, skuId, 'other-2'), pay))).toBe(stale)
-    await at(pay)
-    expect(await stock(skuId)).toEqual({ total: 3, sold: 1, held: 2 })
   })
 })

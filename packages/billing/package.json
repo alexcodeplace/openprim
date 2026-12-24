@@ -80,11 +80,6 @@
       "import": "./dist/stripe.js",
       "default": "./dist/stripe.js"
     },
-    "./subscriptions": {
-      "types": "./dist/subscriptions/index.d.ts",
-      "import": "./dist/subscriptions/index.js",
-      "default": "./dist/subscriptions/index.js"
-    },
     "./payouts": {
       "types": "./dist/payouts.d.ts",
       "import": "./dist/payouts.js",

@@ -9,7 +9,7 @@ import { order } from '@openprim/commerce-orders'
 import { getOrderFinance, requestOrderRefund, claimOrderRefundDispatch } from '@openprim/commerce-orders/finance'
 import { createPromotion, promo } from '@openprim/commerce-promotions'
 import { openAccount, creditAccount, getAccountBalance } from '@openprim/ledger/accounts'
-import { enrollAffiliate, createProgramLink, recordProgramClick } from '@openprim/affiliate/programs'
+import { enrollAffiliate, createProgramLink, recordProgramClick } from '@openprim/commerce-marketplace/programs'
 import { createJobRegistry } from '@openprim/jobs'
 import { outboxTable, dispatchOutboxRow } from '@openprim/jobs/outbox'
 import { preparePurchase, claimPurchaseCharge, recordPurchaseOutcome, cancelReadyPurchase, getPurchase, getBuyerPurchaseByOperation,

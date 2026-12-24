@@ -723,18 +723,11 @@ export type WebhookDispatch = (event: ProviderEvent) => Promise<void>
  * `'reject'` books nothing and skips `dispatch`, and a later settlement of the same charge is booked as usual. Log the payment
  * before you reject it: the provider gets a 200 and does not send it again.
  *
- * Find a payment of a subscription by `event.subscriptionId`. For PayPal, `event.chargeKey` is the subscription and the month here,
- * such as `I-BW452GLLEP1G:2026-07`, as in earlier versions. `dispatch` gets PayPal's ID for the payment there.
+ * Find a payment of a subscription by `event.subscriptionId`.
  */
 export type SettlementPreflight = (event: SettlementEvent) => Promise<'accept' | 'reject'>
 
 type SettlementEvent = Extract<ProviderEvent, { kind: 'settlement' }>
-
-/** Apps that look up a subscription by the charge key of earlier versions must not turn its payments away. */
-function forPreflight(provider: string, event: SettlementEvent): SettlementEvent {
-  const { subscriptionId, period } = event
-  return provider === 'paypal' && subscriptionId && period ? { ...event, chargeKey: `${subscriptionId}:${period}` } : event
-}
 
 /**
  * The claim for the money of an event. It has the key too, because `providerRef` can name something that is paid more than once, such
@@ -862,7 +855,7 @@ export async function ingestWebhook<S extends Schema>(
     // (TTL-heals; the post is idempotent on its key → a post-TTL redelivery reposts).
     // ingestWebhook NEVER propagates an unmapped throw — host-framework-independent.
     if (event.kind === 'settlement') {
-      if ((await settlementPreflight?.(forPreflight(provider.provider, event))) === 'reject') {
+      if ((await settlementPreflight?.(event)) === 'reject') {
         try {
           await markProcessed(message)
         } catch {

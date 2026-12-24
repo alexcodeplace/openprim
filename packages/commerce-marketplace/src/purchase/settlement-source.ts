@@ -1,7 +1,7 @@
 import { getTransactionIdentity, type PostgresTransaction } from '@openprim/db'
 import { order } from '@openprim/commerce-orders'
 import { eq } from 'drizzle-orm'
-import { getManualShipment } from '@openprim/commerce-fulfillment/manual'
+import { getManualShipment } from '../manual.js'
 import type { PurchaseDbSchema } from './schema.js'
 import type { PurchaseComposition, PurchaseSellerFacts, PurchaseSettlementFacts } from './types.js'
 import { integrity, safely } from './errors.js'

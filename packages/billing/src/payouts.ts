@@ -53,6 +53,8 @@ export interface PayoutProvider {
   submitPayout(request: PayoutRequest): Promise<PayoutOutcome>
   /** Read-only reconciliation; MUST NOT create a payout on any branch. */
   readPayout(request: PayoutRequest, providerRef: string): Promise<PayoutOutcome>
+  /** Looks a payout up by its own ID, for one whose answer never came. Null when there is none. MUST NOT create one either. */
+  findPayout?(request: PayoutRequest): Promise<PayoutOutcome | null>
 }
 
 const MAX_MINOR = 9_223_372_036_854_775_807n

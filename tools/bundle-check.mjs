@@ -1976,32 +1976,17 @@ console.log(`TREE-SHAKE PASS: commission math ${Buffer.byteLength(commissionMath
 // A receipt-only conversion consumer must not acquire the optional promotion implementation.
 const conversionOnlyBundle = await build({
   stdin: {
-    contents: "import { freezeProgramConversion, reconcileProgramConversion } from '@openprim/affiliate/conversions'; globalThis.conversions = [freezeProgramConversion, reconcileProgramConversion];",
-    resolveDir: fileURLToPath(new URL('../packages/affiliate/', import.meta.url)), sourcefile: 'conversion-only-proof.mjs',
+    contents: "import { freezeProgramConversion, reconcileProgramConversion } from '@openprim/commerce-marketplace/conversions'; globalThis.conversions = [freezeProgramConversion, reconcileProgramConversion];",
+    resolveDir: fileURLToPath(new URL('../packages/commerce-marketplace/', import.meta.url)), sourcefile: 'conversion-only-proof.mjs',
   },
   bundle: true, write: false, format: 'esm', platform: 'browser', logLevel: 'silent', metafile: true,
-  external: ['drizzle-orm', 'drizzle-orm/*', '@openprim/db', '@openprim/ledger', '@openprim/ledger/*'],
+  external: ['drizzle-orm', 'drizzle-orm/*', '@openprim/db', '@openprim/ledger', '@openprim/ledger/*', '@openprim/affiliate', '@openprim/affiliate/*'],
 })
 const conversionOnlyOutput = conversionOnlyBundle.outputFiles[0].text
 for (const token of ['@openprim/commerce-promotions', 'createPromotion', 'sealPromotionPolicy', 'promo_recipient', 'promo_reservation']) {
   if (conversionOnlyOutput.includes(token)) throw new Error(`Conversion-only import acquired optional promotion runtime: ${token}`)
 }
 console.log(`TREE-SHAKE PASS: conversion-only import ${Buffer.byteLength(conversionOnlyOutput, 'utf8')} bytes, no optional promotion runtime`)
-
-// Ordinary inventory reservation callers do not acquire the optional source-reconciliation workflow.
-const stockCoreBundle = await build({
-  stdin: {
-    contents: "import { reserve, getAvailability } from '@openprim/commerce-inventory'; globalThis.stockCore = [reserve, getAvailability];",
-    resolveDir: fileURLToPath(new URL('../packages/commerce-inventory/', import.meta.url)), sourcefile: 'stock-core-proof.mjs',
-  },
-  bundle: true, write: false, format: 'esm', platform: 'browser', logLevel: 'silent',
-  external: ['drizzle-orm', 'drizzle-orm/*', '@openprim/db'],
-})
-const stockCoreOutput = stockCoreBundle.outputFiles[0].text
-for (const token of ['readCommitment', 'commitStockReservation', 'reconcileStockReservation']) {
-  if (stockCoreOutput.includes(token)) throw new Error(`Stock core imported optional commitment workflow: ${token}`)
-}
-console.log(`TREE-SHAKE PASS: stock core ${Buffer.byteLength(stockCoreOutput, 'utf8')} bytes, no optional commitment workflow`)
 
 // Tax line pricing is deterministic arithmetic, not a provider/database runtime.
 const taxLineBundle = await build({

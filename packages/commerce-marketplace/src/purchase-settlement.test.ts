@@ -3,7 +3,7 @@ import { eq } from 'drizzle-orm'
 import { createPgliteClient } from '@openprim/db/pglite'
 import { isTransactionCapabilityError, type PostgresTransaction } from '@openprim/db'
 import { getOrderFinance, requestOrderRefund, claimOrderRefundDispatch } from '@openprim/commerce-orders/finance'
-import { advanceManualShipment } from '@openprim/commerce-fulfillment/manual'
+import { advanceManualShipment } from './manual.js'
 import { sql } from 'drizzle-orm'
 import { preparePurchase, claimPurchaseCharge, recordPurchaseOutcome, getPurchase, pushPurchaseSchema,
   recordPurchaseRefundOutcome, readPurchaseSettlementSource, purchaseLine, purchaseSession } from './purchase.js'

@@ -3,12 +3,17 @@ import { tsdownBase } from '@tooling/tsdown-config'
 
 export default defineConfig(
   tsdownBase({
-    entry: ['src/index.ts', 'src/payouts.ts', 'src/programs.ts', 'src/conversions.ts', 'src/welcome.ts', 'src/schema.ts', 'src/fraud/index.ts', 'src/security/index.ts'],
+    entry: [
+      'src/index.ts',
+      'src/payouts.ts',
+      'src/schema.ts',
+      'src/fraud/index.ts',
+      'src/security/index.ts',
+    ],
     neverBundle: [
       'drizzle-orm',
       'react',
       '@openprim/db',
-      '@openprim/util',
       '@openprim/ledger',
       '@openprim/billing',
     ],

@@ -123,11 +123,8 @@ describe('a payment of a subscription', () => {
     expect(seen).toMatchObject([{ kind: 'settlement', chargeKey: 'SALE1', subscriptionId: SUBSCRIPTION }])
   })
 
-  it.each<[string, (event: Parameters<SettlementPreflight>[0]) => boolean]>([
-    ['chargeKey, which has the subscription and the month there', ({ chargeKey }) => chargeKey === `${SUBSCRIPTION}:2026-07`],
-    ['subscriptionId', ({ subscriptionId }) => subscriptionId === SUBSCRIPTION],
-  ])('is settled when settlementPreflight finds the subscription by %s', async (_name, isKnown) => {
-    const { deliver, booked, seen } = app(paypal().provider, async (event) => isKnown(event) ? 'accept' : 'reject')
+  it('is settled when settlementPreflight finds the subscription, and has the same event there', async () => {
+    const { deliver, booked, seen } = app(paypal().provider, async (event) => event.subscriptionId === SUBSCRIPTION && event.chargeKey === 'SALE1' ? 'accept' : 'reject')
     expect(await deliver(paid())).toBe(200)
     expect(booked).toEqual([{ key: 'charge:SALE1', delta: 1200n }])
     expect(seen).toMatchObject([{ kind: 'settlement', chargeKey: 'SALE1' }])

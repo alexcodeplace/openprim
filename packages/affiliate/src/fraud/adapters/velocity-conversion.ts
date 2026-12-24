@@ -1,7 +1,6 @@
 import type { FraudAdapter, EarnCtx, FraudSignal, AdapterConfig } from '../types.js'
 import { eq } from 'drizzle-orm'
 import { referralsTable } from '../../schema.js'
-import { readProgramEarnEvidence } from '../program-evidence.js'
 
 export const velocityConversionAdapter: FraudAdapter<EarnCtx> = {
   key: 'velocity-conversion',
@@ -15,7 +14,7 @@ export const velocityConversionAdapter: FraudAdapter<EarnCtx> = {
     // Both variants use real persisted attribution; no synthetic referral row.
     let ref: { createdAt: Date } | undefined
     if (ctx.programConversionId !== undefined) {
-      ref = { createdAt: (await readProgramEarnEvidence(ctx)).attributedAt }
+      ref = { createdAt: (await ctx.evidence()).attributedAt }
     } else {
       const [legacy] = await ctx.db
         .select({ createdAt: referralsTable.createdAt })
