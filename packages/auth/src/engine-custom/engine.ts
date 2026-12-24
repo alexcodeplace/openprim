@@ -2,7 +2,8 @@ import { reactivateUser } from './reactivation.js'
 import { and, count, eq, isNotNull, gt, like, ne, not, or, sql } from 'drizzle-orm'
 import type { PostgresTransaction, Querier, TransactionalDatabase } from '@openprim/db'
 import type { D1Client, PortableQuerier } from '@openprim/db/sqlite/d1'
-import { generateOpaqueToken, hashToken } from '@openprim/util/tokens'
+import { sha256 } from '@openprim/util/crypto'
+import { generateOpaqueToken } from '@openprim/util/tokens'
 import { AuthError, EmailTakenError, InvalidSessionError, RateLimitedError, UserNotFoundError } from '../errors.js'
 import type {
   AuthEngine,
@@ -18,7 +19,7 @@ import type {
 import { afterRow } from '../after-row.js'
 import { hasD1Storage } from './d1-session-storage.js'
 import { changeUser, hasRole, type EndTokens } from './change-user.js'
-import { buildVerificationSentinel, hashPassword, SCHEME, shouldUpgradeHash, verifyPassword, type PepperBinding } from './password.js'
+import { buildVerificationSentinel, hashPassword, pepperBinding, SCHEME, shouldUpgradeHash, verifyPassword, type PepperBinding } from './password.js'
 import { rotateRefreshToken, SESSION_TTL_MS } from './refresh.js'
 import { issueRefreshToken, refreshTokenSession } from './refresh-token.js'
 import { serviceKeys, type ServiceKeys } from './service-token.js'
@@ -220,7 +221,7 @@ export function createCustomEngine<S extends Record<string, unknown> = typeof cu
       'jwtSecrets',
     )
   }
-  const pepper = typeof config.pepper === 'string' ? { currentVersion: 'v1', secrets: { v1: config.pepper } } : config.pepper
+  const pepper = config.pepper === undefined ? undefined : pepperBinding(config.pepper)
   const port = config.passwordHasher
   if (port !== undefined && (typeof port?.hash !== 'function' || typeof port?.verify !== 'function')) {
     throw new InvalidEngineConfigError('createCustomEngine: passwordHasher must provide hash and verify', 'passwordHasher')
@@ -262,7 +263,7 @@ export function createCustomEngine<S extends Record<string, unknown> = typeof cu
   async function issueSession(user: typeof authUsers.$inferSelect, checkedHash?: string): Promise<Required<SessionTokens>> {
     const sessionId = crypto.randomUUID()
     const refreshToken = await issueRefreshToken(sessionId, jwtSecrets[0]!)
-    const refreshTokenHash = await hashToken(refreshToken)
+    const refreshTokenHash = await sha256(refreshToken)
     const expiresAt = new Date(Date.now() + SESSION_TTL_MS).toISOString()
 
     const users = tables.authUsers
@@ -381,7 +382,7 @@ export function createCustomEngine<S extends Record<string, unknown> = typeof cu
       const session = or(
         access ? eq(tables.userSessions.id, access.sid) : undefined,
         named ? eq(tables.userSessions.id, named) : undefined,
-        refreshToken && !named ? eq(tables.userSessions.refreshTokenHash, await hashToken(refreshToken)) : undefined,
+        refreshToken && !named ? eq(tables.userSessions.refreshTokenHash, await sha256(refreshToken)) : undefined,
       )
       if (session) await db.update(tables.userSessions).set({ status: 'revoked' }).where(session)
     },

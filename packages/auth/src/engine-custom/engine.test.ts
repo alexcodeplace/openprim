@@ -1,3 +1,4 @@
+import { sha256 } from '@openprim/util/crypto'
 import { sql, and, eq } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/pglite'
 import { PGlite } from '@electric-sql/pglite'
@@ -12,9 +13,9 @@ import { pushSchema } from './migrate.js'
 import { hashPassword } from './password.js'
 import { authUsers, customAuthSchema, serviceTokens, userSessions } from './schema.js'
 import { rotateRefreshToken, GRACE_WINDOW_MS } from './refresh.js'
-import { hashToken } from '@openprim/util/tokens'
 import { signSession } from './session.js'
 import { CREATE_AUTH_USERS, CREATE_USER_SESSIONS, CREATE_SERVICE_TOKENS } from './test-ddl.js'
+import { hashedEarlier } from './test-hash.js'
 
 const JWT_SECRET = 'engine-test-secret'
 const pepper = { currentVersion: 'v1', secrets: { v1: 'pepper-binding' } }
@@ -72,7 +73,7 @@ describe('createCustomEngine', () => {
     await db.insert(userSessions).values({
       id: sessionB,
       userId,
-      refreshTokenHash: await hashToken(refreshB),
+      refreshTokenHash: await sha256(refreshB),
       expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
       status: 'active',
     })
@@ -96,7 +97,7 @@ describe('createCustomEngine', () => {
     ]
     const older = 'refresh-token-of-the-older-format'
     await db.insert(userSessions).values({
-      id: 'older', userId, refreshTokenHash: await hashToken(older), expiresAt: new Date(Date.now() + 60_000), status: 'active',
+      id: 'older', userId, refreshTokenHash: await sha256(older), expiresAt: new Date(Date.now() + 60_000), status: 'active',
     })
 
     await engine.signOut({ refreshToken: first.refreshToken })
@@ -403,6 +404,20 @@ describe('pepper rotation', () => {
     const pepperV2Only = { currentVersion: 'v2', secrets: { v2: 'pv2' } }
     const engineV2Only = createCustomEngine({ db, jwtSecrets: [JWT_SECRET], pepper: pepperV2Only })
     await expect(engineV2Only.signIn({ email: 'upgrade@example.com', password: 'hunter2' })).resolves.toBeDefined()
+  })
+
+  it('signs in with a password that was stored without a pepper, and gives it one', async () => {
+    const { db, engine } = await setupEngine()
+    const { userId } = await engine.createUser({ email: 'earlier@example.com' })
+    await db.update(authUsers).set({ passwordHash: await hashedEarlier('hunter2') }).where(eq(authUsers.id, userId))
+    expect(await countStalePasswordHashes(db, 'v1')).toBe(1)
+    const signIn = (password: string) => engine.signIn({ email: 'earlier@example.com', password })
+    await expect(signIn('wrong')).rejects.toMatchObject({ reason: 'bad_credentials' })
+    await expect(signIn('hunter2')).resolves.toMatchObject({ principal: { userId } })
+    const [after] = await db.select({ hash: authUsers.passwordHash }).from(authUsers).where(eq(authUsers.id, userId))
+    expect(after!.hash).toMatch(/^pbkdf2sha512-pep\$v1\$/)
+    expect(await countStalePasswordHashes(db, 'v1')).toBe(0)
+    await expect(signIn('hunter2')).resolves.toBeDefined()
   })
 
   it('lazy pepper upgrade CAS: WHERE password_hash = <read-value> is a no-op when hash changed (concurrent setPassword wins)', async () => {

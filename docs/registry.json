@@ -1955,7 +1955,7 @@
     "@openprim/util": {
       "version": "0.4.2",
       "directory": "packages/util",
-      "description": "Small helpers for tokens, passwords, encryption, CSRF, logging and config.",
+      "description": "Small helpers for tokens, secrets, CSRF, health checks, logging and config.",
       "deps": [],
       "subpaths": [
         {
@@ -2020,9 +2020,6 @@
         },
         {
           "name": "outbound-fetch"
-        },
-        {
-          "name": "password"
         },
         {
           "name": "preload"

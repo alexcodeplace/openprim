@@ -1,8 +1,8 @@
+import { sha256 } from '@openprim/util/crypto'
 import { PGlite } from '@electric-sql/pglite'
 import { eq } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/pglite'
 import type { TransactionalDatabase } from '@openprim/db'
-import { hashToken } from '@openprim/util/tokens'
 import { oauthClients, oauthCodes, oauthProviderCreationSql, oauthProviderMigrationSql, oauthProviderSchema, oauthTokens } from './schema.js'
 import { registerClient } from './index.js'
 
@@ -69,7 +69,7 @@ export async function registerTestClient(db: TestDb) {
 }
 
 export async function getOAuthCodeRecord(db: TestDb, code: string) {
-  const codeHash = await hashToken(code)
+  const codeHash = await sha256(code)
   const [row] = await db.select().from(oauthCodes).where(eq(oauthCodes.codeHash, codeHash)).limit(1)
   return row
 }
@@ -77,7 +77,7 @@ export async function getOAuthCodeRecord(db: TestDb, code: string) {
 export async function getOAuthTokenRecord(db: TestDb, accessToken: string) {
   const secret = accessToken.split('.')[1]
   if (!secret) return null
-  const accessTokenHash = await hashToken(secret)
+  const accessTokenHash = await sha256(secret)
   const [row] = await db
     .select()
     .from(oauthTokens)

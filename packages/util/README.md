@@ -98,7 +98,7 @@ const apiKey = await box.open(stored, { for: `connection:${id}` })
 - **A new key:** add it, and make it the current one: `{ current: 'v2', keys: { v1, v2 } }`. The old one still opens what it sealed. Seal those again
   when you can. `box.keyOf(stored)` tells you the key, and so does the text in front of the dot.
 - `open` throws a `SecretBoxError` with the code `SECRET_KEY_MISSING` or `SECRET_UNREADABLE`.
-- For passwords and tokens of your own, store a hash instead: `sha256`, or `@openprim/auth`.
+- Of a token that you gave out, store only the hash: `sha256(token)`. For the passwords of your users, there is `@openprim/auth`.
 
 ## Bytes as text, and hashes
 
@@ -306,8 +306,8 @@ const ok = await verifySessionCsrfToken(request.headers.get('x-csrf-token'), ses
 ```
 
 The token works for this session only. Before there is a session, as on a sign-in form, use `isSameOrigin(request.headers,
-['https://app.example.com'])`. `issueCsrfToken` and `verifyDoubleSubmit` compare a cookie with a field. They need `isSameOrigin`
-next to them and a cookie whose name starts with `__Host-`, because another subdomain can set a cookie for your domain.
+['https://app.example.com'])`. `verifyDoubleSubmit` compares a random token in a cookie with the one in a field. It needs `isSameOrigin`
+next to it and a cookie whose name starts with `__Host-`, because another subdomain can set a cookie for your domain.
 
 ## Budget of costly actions per request
 

@@ -377,6 +377,21 @@ is kept as a plain SHA-256, and there are only a million codes to try for somebo
 `verify` returns false for a wrong code, and throws for one that is too old or was tried too often. If only people with an account get
 codes, catch both errors and answer exactly as you do for false, with the same status and code. Otherwise the answer tells who has one.
 
+## Passwords
+
+`createCustomAuth` stores a hash of each password, mixed with your `pepper`. A copy of the table is of little use without it. For a password outside
+of the user table, there are the same two calls:
+
+```ts
+import { hashPassword, verifyPassword } from '@openprim/auth/engine-custom'
+
+const stored = await hashPassword(password, env.PASSWORD_PEPPER)
+await verifyPassword(password, stored, env.PASSWORD_PEPPER) // true or false
+```
+
+`verifyPassword` also knows the hashes that `@openprim/util/password` stored in earlier versions. Whoever has one signs in as before, and
+`auth.signIn` stores a new one with the pepper.
+
 ## Custom password hashing
 
 Supply `passwordHasher` to `createCustomAuth` to use a host-managed password hasher.

@@ -3,9 +3,9 @@ import { createI18n, t } from '@openprim/i18n'
 import { dir } from '@openprim/i18n/rtl'
 import { formatCurrency } from '@openprim/i18n/format'
 import { plural } from '@openprim/i18n/plural'
-import { createSecretBox, isSecretBoxError } from '@openprim/util/crypto'
-import { generateOpaqueToken, hashToken, verifyToken } from '@openprim/util/tokens'
-import { hashPassword, verifyPassword } from '@openprim/util/password'
+import { createSecretBox, isSecretBoxError, sha256 } from '@openprim/util/crypto'
+import { generateOpaqueToken, verifyToken } from '@openprim/util/tokens'
+import { hashPassword, verifyPassword } from '@openprim/auth/engine-custom'
 import { createPgliteClient } from '@openprim/db/pglite'
 import assert from 'node:assert'
 import {
@@ -42,11 +42,11 @@ await assert.rejects(() => secretBox.open(cipher, { for: 'other' }), isSecretBox
 await assert.rejects(() => createSecretBox({ current: 'v1', keys: { v1: wrongKeyB64 } }).open(cipher, { for: 'smoke' }), isSecretBoxError)
 
 const token = generateOpaqueToken()
-const tokenHash = await hashToken(token)
+const tokenHash = await sha256(token)
 assert.equal(await verifyToken(token, tokenHash), true)
 
-const stored = await hashPassword('harness-password')
-assert.equal(await verifyPassword('harness-password', stored), true)
+const stored = await hashPassword('harness-password', 'harness-pepper')
+assert.equal(await verifyPassword('harness-password', stored, 'harness-pepper'), true)
 
 console.log(
   'SMOKE PASS: util crypto round-trip, wrong-key reject, tokens verify, password verify',

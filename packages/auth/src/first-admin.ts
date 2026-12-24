@@ -2,9 +2,10 @@ import { getTransactionIdentity, type Dialect, type PostgresTransaction, type Qu
 import { createInTurn, isD1Client } from '@openprim/db/locking'
 import { d1AssertPreviousChanges, type D1BatchItem, type D1Client, type PortableQuerier } from '@openprim/db/sqlite/d1'
 import { createMail, type MailAdapter } from '@openprim/mail'
-import { generateOpaqueToken, hashToken } from '@openprim/util/tokens'
+import { sha256 } from '@openprim/util/crypto'
+import { generateOpaqueToken } from '@openprim/util/tokens'
 import { sql, type SQL, type SQLWrapper } from 'drizzle-orm'
-import { hashPassword, type PepperBinding } from './engine-custom/password.js'
+import { hashPassword, pepperBinding, type PepperBinding } from './engine-custom/password.js'
 import { authUsers } from './engine-custom/schema.js'
 import type { RateLimit } from './types.js'
 
@@ -126,7 +127,7 @@ function singleRow(result: readonly unknown[]): void {
  */
 export function createFirstAdmin(config: FirstAdminConfig): FirstAdmin {
   const { db, dialect, scope, role, from, rateLimit } = config
-  const pepper = typeof config.pepper === 'string' ? { currentVersion: 'v1', secrets: { v1: config.pepper } } : config.pepper
+  const pepper = pepperBinding(config.pepper)
   if ((dialect !== 'postgres' && dialect !== 'sqlite') || !scopePattern.test(scope) ||
     !scopePattern.test(role) || typeof rateLimit?.limit !== 'function') throw new FirstAdminConfigError()
   const page = pageOf(config.page)
@@ -180,7 +181,7 @@ export function createFirstAdmin(config: FirstAdminConfig): FirstAdmin {
       try {
         if (!(await rateLimit.limit({ key: `auth:first-admin:${email}` })).success) throw new FirstAdminError('rate-limited')
         const proof = generateOpaqueToken()
-        const digest = await hashToken(proof)
+        const digest = await sha256(proof)
         const [row] = resultRows<{ expires_at_ms: number | string }>(await db.execute(sql`
           INSERT INTO ${claims} (scope, email, digest, owner_id, issued_at_ms, expires_at_ms)
           SELECT ${scope}, ${email}, ${digest}, ${crypto.randomUUID()}, ${now}, ${now} + ${challengeLifetimeMs}
@@ -203,7 +204,7 @@ export function createFirstAdmin(config: FirstAdminConfig): FirstAdmin {
 
     async verify(proof) {
       if (typeof proof !== 'string' || !proofPattern.test(proof)) return null
-      const digest = await hashToken(proof)
+      const digest = await sha256(proof)
       const [row] = resultRows<{ owner_id: string; expires_at_ms: number | string }>(await db.execute(sql`
         SELECT owner_id, expires_at_ms FROM ${claims}
         WHERE scope = ${scope} AND digest = ${digest} AND expires_at_ms > ${now}`))

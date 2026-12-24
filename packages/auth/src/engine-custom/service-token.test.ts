@@ -1,7 +1,7 @@
+import { sha256 } from '@openprim/util/crypto'
 import { eq, sql } from 'drizzle-orm'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { createPgliteClient } from '@openprim/db/pglite'
-import { hashToken } from '@openprim/util/tokens'
 import { pushSchema } from './migrate.js'
 import { customAuthSchema } from './schema.js'
 import { serviceKeys, type ServiceKeys } from './service-token.js'
@@ -25,7 +25,7 @@ describe('keys for scripts', () => {
   it('shows a key once and keeps only its hash', async () => {
     const { id, key } = await keys.issue({ userId: 'ann', label: 'agent' })
     expect(key).toMatch(/^[\w-]{40,}$/) // without dots, so it is never taken for a session token
-    expect(await row(id)).toMatchObject({ userId: 'ann', label: 'agent', tokenHash: await hashToken(key), status: 'active', expiresAt: null })
+    expect(await row(id)).toMatchObject({ userId: 'ann', label: 'agent', tokenHash: await sha256(key), status: 'active', expiresAt: null })
     const expiresAt = new Date('2999-01-01T00:00:00Z')
     expect(await row((await keys.issue({ userId: 'ann', label: 'ci', expiresAt })).id)).toMatchObject({ expiresAt })
   })

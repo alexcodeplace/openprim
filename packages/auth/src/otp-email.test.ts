@@ -1,6 +1,6 @@
+import { sha256 } from '@openprim/util/crypto'
 import { describe, expect, it } from 'vitest'
 import type { MailMessage } from '@openprim/mail'
-import { hashToken } from '@openprim/util/tokens'
 import { createOtpEmail, OtpAttemptsExceededError, OtpExpiredError, type OtpRecord } from './otp-email.js'
 import type { RateLimit } from './types.js'
 
@@ -46,7 +46,7 @@ describe('createOtpEmail', () => {
   it('gives a store the SHA-256 of a code, or the hash that the store makes', async () => {
     const plain = setup()
     const code = await plain.issue('ann@example.com')
-    expect(plain.store._map.get('ann@example.com')?.codeHash).toBe(await hashToken(code))
+    expect(plain.store._map.get('ann@example.com')?.codeHash).toBe(await sha256(code))
     await expect(plain.otp.verify('ann@example.com', code)).resolves.toBe(true)
 
     const own = setup()
