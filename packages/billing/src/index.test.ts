@@ -1127,6 +1127,15 @@ describe('refundCharge and confirmRefund', () => {
         expect(await entries(db)).toHaveLength(2)
       })
 
+      it('is found without the ID of the payment, too', async () => {
+        const db = await createTestDb()
+        const ledger = dbLedger(db)
+        const key = `refund:pi_1:${id}`
+        await ledger.append({ key, delta: -500_000n, currency, reason: 'refund' })
+        await confirmRefund(`refund:charge-1:${id}`, { chargeKey: 'charge-1', amount: 5000n, currency, providerRef: id }, { ledger })
+        expect(await entries(db)).toEqual([key])
+      })
+
       it('is not taken for the share of a seller that is a hundredth of it', async () => {
         const db = await createTestDb()
         const ledger = dbLedger(db)

@@ -476,19 +476,18 @@ function otherBookings(refundKey: string, refund: RefundConfirmInput, delta: big
     ...names,
     ...(requestKey !== undefined && REQUEST_KEY.test(requestKey) ? [requestKey] : []),
   ].filter((key) => key !== refundKey)
+  // Versions up to 0.5.0 booked these currencies as Stripe counts them. The share of a seller has a key of its own, and can be a
+  // hundredth of the refund, so this is only for the refund itself.
+  const inHundredths = TWO_DECIMALS_AT_STRIPE.has(refund.currency.toUpperCase()) && (names.includes(refundKey) || REQUEST_KEY.test(refundKey))
+  const asBooked = inHundredths ? { otherDeltas: [delta * 100n] } : {}
   // Without the payment's ID one of the keys is unknown: the caller passed some of the fields, or a result from an earlier version.
   // An app may book the shares of sellers under the same refund, so this only looks where the refund itself can be.
   const isOwnKey = refundKey === keyOfCharge
   if (providerChargeId === undefined && (isOwnKey || REQUEST_KEY.test(refundKey))) {
     const start = isOwnKey && !STRIPE_PAYMENT_ID.test(chargeKey) ? 'refund:pi_' : 'refund:'
-    return { id, keys, search: { start, end: `:${id}` } }
+    return { id, keys, search: { start, end: `:${id}` }, ...asBooked }
   }
-  if (keys.length === 0) return undefined
-  // Versions up to 0.5.0 booked these currencies as Stripe counts them. The share of a seller has a key of its own, and can be a
-  // hundredth of the refund, so this is only for the refund itself.
-  const inHundredths = TWO_DECIMALS_AT_STRIPE.has(refund.currency.toUpperCase()) && providerChargeId !== undefined
-    && (names.includes(refundKey) || REQUEST_KEY.test(refundKey))
-  return { id, keys, ...(inHundredths ? { otherDeltas: [delta * 100n] } : {}) }
+  return keys.length > 0 ? { id, keys, ...asBooked } : undefined
 }
 
 /**
