@@ -1,12 +1,12 @@
 import { isD1Client } from '@openprim/db/locking'
 import { sql, type SQL, type SQLWrapper } from 'drizzle-orm'
-import { assertRight, type Actor } from './actor.js'
+import { assertCan, type Actor } from '@openprim/util/actor'
 import { UUID_RE, type TermRef } from './model.js'
 import { writeOnce, type Reader } from './one-write.js'
 import type { ContentDb } from './query.js'
 import { finishedImport, readRows, type ContentSqlReader } from './rows.js'
 
-export type { Actor } from './actor.js'
+export type { Actor } from '@openprim/util/actor'
 export type { TermRef } from './model.js'
 
 export const MAX_TERM_DEPTH = 6
@@ -86,7 +86,7 @@ export function listTerms(db: ContentDb, taxonomy: string): Promise<TermRef[]> {
 export async function createTerm(
   db: ContentDb, actor: Actor, input: { taxonomy: string; slug: string; name: string; parentId?: string | null }, options: TermChangeOptions = {},
 ): Promise<TermRef> {
-  assertRight(actor, 'content.manageTerms')
+  assertCan(actor, 'content.manageTerms')
   const taxonomy = required(input.taxonomy, 'taxonomy'), parentId = input.parentId ?? null
   const wanted = { id: crypto.randomUUID(), taxonomy, slug: required(input.slug, 'slug'), name: required(input.name, 'name'), parentId }
   return change(db, taxonomy, (terms) => {
@@ -106,7 +106,7 @@ export async function createTerm(
 export async function updateTerm(
   db: ContentDb, actor: Actor, id: string, patch: { slug?: string; name?: string; parentId?: string | null }, options: TermChangeOptions = {},
 ): Promise<TermRef> {
-  assertRight(actor, 'content.manageTerms')
+  assertCan(actor, 'content.manageTerms')
   return change(db, await taxonomyOf(db, id), (terms) => {
     const before = termIn(terms, id)
     const wanted = {
@@ -133,7 +133,7 @@ export async function updateTerm(
 
 /** Deletes a term that has no others below it, and takes it off its entries. */
 export async function deleteTerm(db: ContentDb, actor: Actor, id: string, options: TermChangeOptions = {}): Promise<void> {
-  assertRight(actor, 'content.manageTerms')
+  assertCan(actor, 'content.manageTerms')
   await change(db, await taxonomyOf(db, id), (terms) => {
     const before = termIn(terms, id)
     if (terms.some(({ parentId }) => parentId === id)) throw new TermHasChildrenError(id)

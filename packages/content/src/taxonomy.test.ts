@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { sql } from 'drizzle-orm'
-import type { Actor } from './actor.js'
+import type { Actor } from '@openprim/util/actor'
 import { bothDatabases } from './d1-harness.js'
 import { createEntry, getEntry } from './entries.js'
 import { registerContentTypes } from './register.js'

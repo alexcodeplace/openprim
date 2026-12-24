@@ -39,10 +39,10 @@ function person({ capabilities = ['owner', 'write'], refuse = () => false, refus
 } = {}): FieldsContext {
   return {
     sanitizer: { sanitizeHtml: (html) => html.replace(/<script>.*?<\/script>/g, '') },
-    principal: { id: 'importer', capabilities: new Set(capabilities) },
+    actor: { userId: 'importer', capabilities: capabilities },
     authorization: {
-      assert: (_principal: unknown, action: FieldsAction, ref: { entityType: string; entityId: string }) => { if (refuse(action, ref)) throw new Error('not allowed') },
-      assertDefinitionMigration: (_principal: unknown, types: readonly string[]) => {
+      assert: (_actor: unknown, action: FieldsAction, ref: { entityType: string; entityId: string }) => { if (refuse(action, ref)) throw new Error('not allowed') },
+      assertDefinitionMigration: (_actor: unknown, types: readonly string[]) => {
         if (types.some((type) => refuseTypes.includes(type))) throw new Error('not allowed')
         return { policyVersion: 'policy-1' }
       },

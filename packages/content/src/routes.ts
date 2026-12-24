@@ -1,4 +1,4 @@
-import type { ContentPrincipal } from './authz.js'
+import type { Actor } from '@openprim/util/actor'
 import type {
   ContentEntry,
   ContentTemplateDescriptor,
@@ -25,8 +25,8 @@ export interface CompiledContentRoutes {
   canonical(typeKey:string,entryPath?:readonly string[]):{pathname:string;search?:string}
 }
 export interface ContentPathLookup {
-  resolve(typeKey:string,pathSegments:readonly string[],principal:ContentPrincipal,passwordProof?:string):Promise<ProtectedContentRead|null>
-  canonicalPath(entryId:string,principal:ContentPrincipal):Promise<readonly string[]|null>
+  resolve(typeKey:string,pathSegments:readonly string[],actor:Actor,passwordProof?:string):Promise<ProtectedContentRead|null>
+  canonicalPath(entryId:string,actor:Actor):Promise<readonly string[]|null>
 }
 export type ContentTemplateResolution = {templateKey:ContentTemplateKey;lockedBlocks?:readonly ContentTemplateBlock[]}
 export type ContentRouteErrorCode = 'invalid-route'|'route-conflict'|'unknown-type'|'template-resolution'
@@ -185,7 +185,7 @@ export function compileContentRoutes(types:readonly RouteType[]):CompiledContent
   return Object.freeze(compiled)
 }
 
-export async function resolveContentRoute(compiled:CompiledContentRoutes,lookup:ContentPathLookup,url:URL,principal:ContentPrincipal,passwordProof?:string):Promise<ContentRouteResolution>{
+export async function resolveContentRoute(compiled:CompiledContentRoutes,lookup:ContentPathLookup,url:URL,actor:Actor,passwordProof?:string):Promise<ContentRouteResolution>{
   const match=compiled.match(url);if(!match)return {kind:'notFound'}
   const internal=compiled as InternalCompiled
   const expected=internal.pathFor(match)
@@ -194,10 +194,10 @@ export async function resolveContentRoute(compiled:CompiledContentRoutes,lookup:
     if(actualPath!==expected.pathname)return {kind:'redirect',status:308,location:expected.pathname}
     return Object.freeze({kind:match.kind,match})
   }
-  const content=await lookup.resolve(match.typeKey,match.pathSegments,principal,passwordProof)
+  const content=await lookup.resolve(match.typeKey,match.pathSegments,actor,passwordProof)
   if(!content)return {kind:'notFound'}
   const entryId=content.entry.id
-  const canonicalPath=await lookup.canonicalPath(entryId,principal)
+  const canonicalPath=await lookup.canonicalPath(entryId,actor)
   if(!canonicalPath)return {kind:'notFound'}
   const canonical=compiled.canonical(match.typeKey,canonicalPath)
   const queryCanonical=canonical.search??''

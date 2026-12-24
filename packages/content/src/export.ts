@@ -1,6 +1,7 @@
 import { sql, type SQLWrapper } from 'drizzle-orm'
 import { isForbiddenTransferCredential } from './transfer-credentials.js'
-import { authorizeContentAction, type ContentPrincipal } from './authz.js'
+import { authorizeContentAction } from './authz.js'
+import type { Actor } from '@openprim/util/actor'
 import { canonicalContentMigrationHash } from './canonical-hash.js'
 import { finishedImport } from './rows.js'
 import { normalizeContentTypeDefinition, type ContentTypeDefinition, type ResolvedContentType } from './registry.js'
@@ -9,7 +10,7 @@ import { normalizeContentStatusDefinition, type ContentStatusDefinition, type Re
 import type { ContentExportBundle, ContentImportLimits } from './import.js'
 
 export interface ContentExportOverride { readonly reason:string; readonly operationId:string }
-export interface ContentExportAudit { recordOverride(tx:ContentTransaction,principal:ContentPrincipal,typeKeys:readonly string[],override:ContentExportOverride):Promise<void> }
+export interface ContentExportAudit { recordOverride(tx:ContentTransaction,actor:Actor,typeKeys:readonly string[],override:ContentExportOverride):Promise<void> }
 export type ContentExportErrorCode='validation'|'not-found'|'forbidden'|'integrity'|'limit'
 export class ContentExportError extends Error { override readonly name='ContentExportError'; constructor(readonly code:ContentExportErrorCode,readonly detail:string,readonly field?:string){super(`content export ${code}: ${detail}${field?` (${field})`:''}`)} }
 const fail=(code:ContentExportErrorCode,detail:string,field?:string):never=>{throw new ContentExportError(code,detail,field)}
@@ -53,28 +54,28 @@ export interface ContentExportSnapshotReader {
 
 export async function exportContent(
   tx: ContentTransaction,
-  principal: ContentPrincipal,
+  actor: Actor,
   input: ContentExportSelection & { overrideCanExport?: ContentExportOverride },
   deps: { audit: ContentExportAudit },
 ): Promise<ContentExportBundle> {
   assertActiveContentTransaction(tx)
-  const result = await readContent(tx, principal, input, false)
-  if (result.override) await deps.audit.recordOverride(tx, principal, result.overridden, result.override)
+  const result = await readContent(tx, actor, input, false)
+  if (result.override) await deps.audit.recordOverride(tx, actor, result.overridden, result.override)
   return result.bundle
 }
 
 /** Format an official D1 corpus from a host-owned, verified read snapshot. */
 export async function exportContentD1(
   db: ContentExportSnapshotReader,
-  principal: ContentPrincipal,
+  actor: Actor,
   input: ContentExportSelection,
 ): Promise<ContentExportBundle> {
-  return (await readContent(db, principal, input, true)).bundle
+  return (await readContent(db, actor, input, true)).bundle
 }
 
 async function readContent(
   db: ContentExportSnapshotReader,
-  principal: ContentPrincipal,
+  actor: Actor,
   input: ContentExportSelection & { overrideCanExport?: ContentExportOverride },
   d1: boolean,
 ) {
@@ -93,7 +94,7 @@ async function readContent(
   const typeRows=await execute<CurrentDefinitionRow>(db,sql`SELECT key,origin,version,active,current_revision AS "currentRevision",canonical_hash AS "canonicalHash",definition,shadowed_db_version AS "shadowedDbVersion" FROM content_type_definitions WHERE key IN (${boundList(requested)}) AND ${finishedImport('content_type_definitions')} ORDER BY key`)
   if(typeRows.length!==requested.length){const found=new Set(typeRows.map((row)=>row.key)),missing=requested.find((key)=>!found.has(key));fail('not-found',`content type ${missing??'unknown'} is unavailable`,'typeKeys')}
   const currentTypes=new Map(typeRows.map((row)=>[row.key,resolvedType(row)])),overridden:string[]=[]
-  for(const key of requested){const type=currentTypes.get(key)!;if(d1&&!type.active)fail('not-found','content type is unavailable for export');authorizeContentAction({principal,type,operation:'read'});if(type.canExport)continue;if(d1||!input.overrideCanExport)fail('forbidden',`content type ${key} does not allow export`);authorizeContentAction({principal,type,operation:'manageType'});overridden.push(key)}
+  for(const key of requested){const type=currentTypes.get(key)!;if(d1&&!type.active)fail('not-found','content type is unavailable for export');authorizeContentAction({actor,type,operation:'read'});if(type.canExport)continue;if(d1||!input.overrideCanExport)fail('forbidden',`content type ${key} does not allow export`);authorizeContentAction({actor,type,operation:'manageType'});overridden.push(key)}
   let override:ContentExportOverride|undefined
   if(overridden.length){const reason=bounded(input.overrideCanExport!.reason,'overrideCanExport.reason',512),operationId=bounded(input.overrideCanExport!.operationId,'overrideCanExport.operationId',256);override=Object.freeze({reason,operationId})}
 
@@ -112,7 +113,7 @@ async function readContent(
   const versionRows=Object.freeze([...typeVersionRows,...statusVersionRows]),versionMap=new Map(versionRows.map((row)=>[`${row.kind}:${row.key}:${Number(row.revision)}`,row]))
   for(const row of statusRows)if(!versionMap.has(`status:${row.key}:${Number(row.currentRevision)}`))fail('integrity',`current status ${row.key} has no immutable revision`)
 
-  for(const entry of entryRows){const typeRow=typeRows.find((row)=>row.key===entry.type),statusRow=currentStatuses.get(entry.status),typeVersion=versionMap.get(`type:${entry.type}:${Number(entry.typeDefinitionRevision)}`),statusVersion=versionMap.get(`status:${entry.status}:${Number(entry.statusDefinitionRevision)}`);if(!typeRow||!statusRow||!typeVersion||!statusVersion)throw new ContentExportError('integrity',`entry ${entry.id} has unresolved definition pins`);const type=resolvedType(typeRow,typeVersion),status=resolvedStatus(statusRow,statusVersion),target={principal,type,entry:{id:entry.id,author:entry.author,status:entry.status,visibility:entry.visibility},status};authorizeContentAction({...target,operation:bool(entry.passwordProtected)?'readProtected':'read'})
+  for(const entry of entryRows){const typeRow=typeRows.find((row)=>row.key===entry.type),statusRow=currentStatuses.get(entry.status),typeVersion=versionMap.get(`type:${entry.type}:${Number(entry.typeDefinitionRevision)}`),statusVersion=versionMap.get(`status:${entry.status}:${Number(entry.statusDefinitionRevision)}`);if(!typeRow||!statusRow||!typeVersion||!statusVersion)throw new ContentExportError('integrity',`entry ${entry.id} has unresolved definition pins`);const type=resolvedType(typeRow,typeVersion),status=resolvedStatus(statusRow,statusVersion),target={actor,type,entry:{id:entry.id,author:entry.author,status:entry.status,visibility:entry.visibility},status};authorizeContentAction({...target,operation:bool(entry.passwordProtected)?'readProtected':'read'})
     // Versions hold text from before it was published, so they need the same right as listContentRevisions.
     if(input.includeRevisions)authorizeContentAction({...target,operation:'edit'})}
 

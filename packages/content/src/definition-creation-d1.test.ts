@@ -61,12 +61,12 @@ async function fixture() {
 }
 
 const deps: ContentDefinitionD1CreationDependencies = {
-  async authorize(db, principal, action, key) {
+  async authorize(db, actor, action, key) {
     expect(['createStatus:review', 'createType:book', 'createType:library']).toContain(`${action}:${key}`)
-    const [grant] = await db.execute<{ policy: string }>(sql`SELECT policy FROM authority WHERE id = ${principal.id}`)
+    const [grant] = await db.execute<{ policy: string }>(sql`SELECT policy FROM authority WHERE id = ${actor.userId}`)
     if (!grant) throw new ContentDefinitionError('authorization-drift', 'unavailable')
     return { policyVersion: grant.policy, items: [db.prepare(sql`
-      SELECT CASE WHEN EXISTS (SELECT 1 FROM authority WHERE id = ${principal.id} AND policy = ${grant.policy})
+      SELECT CASE WHEN EXISTS (SELECT 1 FROM authority WHERE id = ${actor.userId} AND policy = ${grant.policy})
         THEN 1 ELSE json_extract('not-json', '$') END`)] }
   },
   prepareAudit: (db, event) => db.prepare(sql`INSERT INTO audit VALUES (${event.id}, ${JSON.stringify(event)})`),
@@ -102,10 +102,10 @@ describe('native D1 definition creation', () => {
     expect(await db.execute(sql`SELECT event FROM outbox ORDER BY json_extract(event, '$.definitionKind')`)).toEqual(audit)
     expect(audit.map(row => JSON.parse(row.event))).toEqual([
       { id: expect.any(String), version: 1, kind: 'dbDefinitionCreated', operationId: statusInput.operationId,
-        principalId: admin.id, definitionKind: 'status', definitionKey: 'review', definitionHash: workflow.result.canonicalHash,
+        principalId: admin.userId, definitionKind: 'status', definitionKey: 'review', definitionHash: workflow.result.canonicalHash,
         revision: 1, authorizationPolicyVersion: 'p1' },
       { id: expect.any(String), version: 1, kind: 'dbDefinitionCreated', operationId: typeInput.operationId,
-        principalId: admin.id, definitionKind: 'type', definitionKey: 'book', definitionHash: type.result.canonicalHash,
+        principalId: admin.userId, definitionKind: 'type', definitionKey: 'book', definitionHash: type.result.canonicalHash,
         revision: 1, authorizationPolicyVersion: 'p1' },
     ])
     await expect(prepareCreateContentStatusD1(db, admin, { ...statusInput, definition: { ...status, label: 'Other' } }, deps))
@@ -169,8 +169,8 @@ describe('native D1 definition creation', () => {
 
 const changeDeps: ContentStatusD1Dependencies = {
   ...deps,
-  authorize(db, principal) {
-    return deps.authorize(db, principal, 'createStatus', 'review')
+  authorize(db, actor) {
+    return deps.authorize(db, actor, 'createStatus', 'review')
   },
 }
 
@@ -256,10 +256,10 @@ describe('native D1 status preview and change', () => {
 
 const typeChangeDeps: ContentTypeD1Dependencies = {
   ...deps,
-  authorize(db, principal, key) {
+  authorize(db, actor, key) {
     expect(db).not.toHaveProperty('batch')
     expect([undefined, 'book', 'library']).toContain(key)
-    return deps.authorize(db, principal, 'createType', 'book')
+    return deps.authorize(db, actor, 'createType', 'book')
   },
 }
 
@@ -337,9 +337,9 @@ describe('native D1 compatible content type changes', () => {
     expect(replay.result).toBeNull()
     await expect(prepareApplyContentTypeChangeD1(db, admin, apply, {
       ...typeChangeDeps,
-      async authorize(reader, principal, key) {
+      async authorize(reader, actor, key) {
         if (key === 'library') throw new ContentDefinitionError('authorization-drift', 'unavailable')
-        return typeChangeDeps.authorize(reader, principal, key)
+        return typeChangeDeps.authorize(reader, actor, key)
       },
     }, options)).rejects.toMatchObject({ code: 'authorization-drift' })
   })
@@ -472,7 +472,7 @@ describe('native type data migration', () => {
     for (const key of ['draft', 'review', 'archive']) {
       const created = await prepareCreateContentStatusD1(db, admin, {
         operationId: `status:${key}`, definition: { ...status, key, label: key },
-      }, { ...deps, authorize: (reader, principal) => deps.authorize(reader, principal, 'createStatus', 'review') })
+      }, { ...deps, authorize: (reader, actor) => deps.authorize(reader, actor, 'createStatus', 'review') })
       await db.batch(created.items)
     }
     await db.execute(sql`INSERT INTO content_entries
@@ -730,9 +730,9 @@ describe('native D1 Content backup restore', () => {
     expect(await db.execute(sql`SELECT id FROM audit WHERE json_extract(event, '$.kind') = 'backupRestored'`)).toHaveLength(1)
     await expect(prepareRestoreContentBackupD1(db, admin, input, {
       ...typeChangeDeps,
-      authorize(reader, principal, key) {
+      authorize(reader, actor, key) {
         if (key === 'book') throw new ContentDefinitionError('authorization-drift', 'restore grant denied')
-        return typeChangeDeps.authorize(reader, principal, key)
+        return typeChangeDeps.authorize(reader, actor, key)
       },
     }, destructive)).rejects.toMatchObject({ code: 'authorization-drift' })
   })

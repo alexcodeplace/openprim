@@ -11,10 +11,10 @@ describe('content authz', () => {
       deleteOwn:'delete_own',deleteOthers:'delete_others',deletePrivate:'delete_private',deletePublished:'delete_published',
     }} as ResolvedContentType
     const status={key:'published',published:true} as ResolvedContentStatus
-    const principal={id:'u1',capabilities:new Set(['edit_own','edit_private','edit_published'])}
+    const actor={userId:'u1',capabilities:['edit_own','edit_private','edit_published']}
     const entry={id:'e1',author:'u1',status:'published',visibility:'private' as const}
-    expect(resolveRequiredContentCapabilities({principal,type,status,operation:'edit',entry})).toEqual(['editOwn','editPrivate','editPublished'])
-    expect(()=>authorizeContentAction({principal,type,status,operation:'edit',entry})).not.toThrow()
+    expect(resolveRequiredContentCapabilities({actor,type,status,operation:'edit',entry})).toEqual(['editOwn','editPrivate','editPublished'])
+    expect(()=>authorizeContentAction({actor,type,status,operation:'edit',entry})).not.toThrow()
   })
 
   it('fails closed when status metadata is missing/mismatched or mapped capability is absent', () => {
@@ -23,9 +23,9 @@ describe('content authz', () => {
       editOwn:'edit_own',editOthers:'edit_others',editPrivate:'edit_private',editPublished:'edit_published',publish:'publish',
       deleteOwn:'delete_own',deleteOthers:'delete_others',deletePrivate:'delete_private',deletePublished:'delete_published',
     }} as ResolvedContentType
-    const principal={id:'u1',capabilities:new Set<string>()}
+    const actor={userId:'u1',capabilities:[]}
     const entry={id:'e1',author:'u1',status:'published',visibility:'public' as const}
-    expect(()=>authorizeContentAction({principal,type,operation:'edit',entry})).toThrow(ContentAuthorizationError)
-    expect(()=>authorizeContentAction({principal,type,status:{key:'draft'} as ResolvedContentStatus,operation:'edit',entry})).toThrow(ContentAuthorizationError)
+    expect(()=>authorizeContentAction({actor,type,operation:'edit',entry})).toThrow(ContentAuthorizationError)
+    expect(()=>authorizeContentAction({actor,type,status:{key:'draft'} as ResolvedContentStatus,operation:'edit',entry})).toThrow(ContentAuthorizationError)
   })
 })

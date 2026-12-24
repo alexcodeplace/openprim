@@ -1,5 +1,5 @@
 import type { D1PreparedContribution } from '@openprim/db/sqlite/d1'
-import type { ContentPrincipal } from './authz.js'
+import type { Actor } from '@openprim/util/actor'
 import {
   __contentStatusChangeInternals,
   type ContentDefinitionImpact,
@@ -26,7 +26,7 @@ function assertStrategy(strategy: ContentStatusChangeStrategy): void {
 
 export async function preparePreviewContentStatusChangeD1(
   db: D1DefinitionDb,
-  principal: ContentPrincipal,
+  actor: Actor,
   input: ContentStatusPreviewInput,
   deps: ContentStatusD1Dependencies,
   opts: { codeStatuses?: readonly CodeContentStatus[] } = {},
@@ -38,13 +38,13 @@ export async function preparePreviewContentStatusChangeD1(
     throw new ContentDefinitionError('invalid-definition', 'expected a valid status key, version and patch')
   }
   const evidence = definitionD1Reads(db, deps)
-  const plan = await __contentStatusChangeInternals.planStatusImpact(evidence.reader, principal, input, evidence.authorization, opts)
+  const plan = await __contentStatusChangeInternals.planStatusImpact(evidence.reader, actor, input, evidence.authorization, opts)
   return prepareDefinitionImpactD1(evidence, plan)
 }
 
 export async function prepareApplyContentStatusChangeD1(
   db: D1DefinitionDb,
-  principal: ContentPrincipal,
+  actor: Actor,
   input: ContentStatusApplyInput,
   deps: ContentStatusD1Dependencies,
   opts: { codeStatuses?: readonly CodeContentStatus[] } = {},
@@ -55,6 +55,6 @@ export async function prepareApplyContentStatusChangeD1(
     throw new ContentDefinitionError('invalid-definition', 'expected a valid impact token and operation ID')
   }
   const evidence = definitionD1Reads(db, deps)
-  const plan = await __contentStatusChangeInternals.planContentStatusChange(evidence.reader, principal, input, evidence.authorization, opts)
+  const plan = await __contentStatusChangeInternals.planContentStatusChange(evidence.reader, actor, input, evidence.authorization, opts)
   return prepareDefinitionMutationD1(evidence, deps, plan)
 }

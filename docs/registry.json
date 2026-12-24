@@ -744,7 +744,8 @@
       "description": "Posts and pages with drafts, scheduling, revision history and feeds.",
       "deps": [
         "@openprim/db",
-        "@openprim/search"
+        "@openprim/search",
+        "@openprim/util"
       ],
       "peer": [
         "drizzle-orm"
@@ -886,7 +887,8 @@
       "directory": "packages/fields",
       "description": "Add custom fields and content blocks to any record, and filter records by field.",
       "deps": [
-        "@openprim/db"
+        "@openprim/db",
+        "@openprim/util"
       ],
       "peer": [
         "drizzle-orm"

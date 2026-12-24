@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import type { Actor } from './actor.js'
+import { system, type Actor } from '@openprim/util/actor'
 import { bothDatabases } from './d1-harness.js'
 import { createEntry, listEntries, publish, type EntryQuery } from './entries.js'
 import type { ContentEntry } from './model.js'
@@ -8,7 +8,7 @@ import { registerContentTypes } from './register.js'
 import { pushSchema } from './tables.js'
 import { createTerm } from './taxonomy.js'
 
-const editor: Actor = { userId: 'editor', capabilities: { has: () => true } }
+const editor: Actor = { ...system, userId: 'editor' }
 
 describe.each(await bothDatabases())('filters of a list on %s', (_name, { db, stop }) => {
   const made: Record<string, ContentEntry> = {}

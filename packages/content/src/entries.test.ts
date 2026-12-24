@@ -1,7 +1,7 @@
 import { sql } from 'drizzle-orm'
 import { getTableConfig, type PgTable } from 'drizzle-orm/pg-core'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import type { Actor } from './actor.js'
+import { system, type Actor } from '@openprim/util/actor'
 import { bothDatabases } from './d1-harness.js'
 import {
   createEntry, getEntry, getRevision, listEntries, listRevisions, openEntry, publish, publishDue, remove, restore, restoreRevision, schedule, setEntryPassword,
@@ -207,7 +207,7 @@ describe.each(await bothDatabases())('entries on %s', (_name, { db, stop }) => {
     expect(await read(null)).toBeNull()
     expect(await read({ userId: 'm', capabilities: ['article.read'] })).toBeNull()
     expect((await read({ userId: 'm', capabilities: ['article.read', 'content.members'] }))?.id).toBe(entry.id)
-    expect((await read({ userId: 'm', capabilities: { has: () => true } }))?.id).toBe(entry.id)
+    expect((await read({ ...system, userId: 'm' }))?.id).toBe(entry.id)
   })
 
   it('keeps the text of a protected entry for those who know the password', async () => {

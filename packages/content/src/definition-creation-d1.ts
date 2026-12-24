@@ -1,7 +1,7 @@
 import { sql, type SQLWrapper } from 'drizzle-orm'
 import { SQLiteSyncDialect } from 'drizzle-orm/sqlite-core'
 import type { D1BatchItem, D1Client, D1PreparedContribution } from '@openprim/db/sqlite/d1'
-import type { ContentPrincipal } from './authz.js'
+import type { Actor } from '@openprim/util/actor'
 import type { ContentDefinitionAuthorization, ContentDefinitionEvent } from './definition-lifecycle.js'
 import {
   ContentDefinitionError,
@@ -25,7 +25,7 @@ export interface ContentDefinitionD1CreationDependencies {
   /** Authorize before registry or receipt reads and fence every mutable policy fact in the batch. */
   authorize(
     db: PreparationDb,
-    principal: ContentPrincipal,
+    actor: Actor,
     action: 'createType' | 'createStatus',
     key: string,
   ): Promise<{ policyVersion: string; items: readonly [D1BatchItem, ...D1BatchItem[]] }>
@@ -64,11 +64,11 @@ async function prepareCreation<T>(
   })
   let authority: readonly D1BatchItem[] = []
   const plan = await planCreation(reader, {
-    async assert(_db, principal, action, key) {
+    async assert(_db, actor, action, key) {
       if ((action !== 'createType' && action !== 'createStatus') || key === undefined) {
         throw new ContentDefinitionError('authorization-drift', 'definition creation authority is unavailable')
       }
-      const current = await deps.authorize(reader, principal, action, key)
+      const current = await deps.authorize(reader, actor, action, key)
       if (!current?.policyVersion || !Array.isArray(current.items) || current.items.length === 0) {
         throw new ContentDefinitionError('authorization-drift', 'definition creation authority is unavailable')
       }
@@ -91,20 +91,20 @@ async function prepareCreation<T>(
 
 export function prepareCreateContentTypeD1(
   db: PreparationDb,
-  principal: ContentPrincipal,
+  actor: Actor,
   input: { definition: ContentTypeDefinition; operationId: string },
   deps: ContentDefinitionD1CreationDependencies,
   opts: { codeTypes?: readonly CodeContentType[] } = {},
 ): Promise<D1PreparedContribution<ResolvedContentType>> {
-  return prepareCreation(db, deps, (reader, auth) => planCreateContentType(reader, principal, input, auth, opts))
+  return prepareCreation(db, deps, (reader, auth) => planCreateContentType(reader, actor, input, auth, opts))
 }
 
 export function prepareCreateContentStatusD1(
   db: PreparationDb,
-  principal: ContentPrincipal,
+  actor: Actor,
   input: { definition: ContentStatusDefinition; operationId: string },
   deps: ContentDefinitionD1CreationDependencies,
   opts: { codeStatuses?: readonly CodeContentStatus[] } = {},
 ): Promise<D1PreparedContribution<ResolvedContentStatus>> {
-  return prepareCreation(db, deps, (reader, auth) => planCreateContentStatus(reader, principal, input, auth, opts))
+  return prepareCreation(db, deps, (reader, auth) => planCreateContentStatus(reader, actor, input, auth, opts))
 }

@@ -21,12 +21,12 @@ import {
   prepareRollbackContentImportD1,
   prepareStartContentImportD1,
   pushSchema,
+  type Actor,
   type ContentExportBundle,
   type ContentImportAuthorization,
   type ContentImportCommand,
   type ContentImportPlan,
   type ContentImportSession,
-  type ContentPrincipal,
   type ContentSchemaSources,
   type ContentStatusDefinition,
   type ContentTypeCapabilities,
@@ -123,7 +123,7 @@ describe('content complete public consumer acceptance', () => {
 const d1Fixed = '2026-08-23T00:00:00.000Z'
 const d1EntryId = '11111111-1111-4111-8111-111111111111'
 const d1RevisionId = '22222222-2222-4222-8222-222222222222'
-const d1Principal: ContentPrincipal = Object.freeze({ id: 'admin', capabilities: new Set(Object.values(capabilities())) })
+const d1Actor: Actor = { userId: 'admin', capabilities: Object.values(capabilities()) }
 const d1Authorization: ContentImportAuthorization = Object.freeze({ assert: async () => ({ policyVersion: 'policy-1' }) })
 
 async function d1Bundle(): Promise<ContentExportBundle> {
@@ -156,12 +156,12 @@ async function createContentD1Fixture() {
 
 type ConsumerD1Client = ReturnType<typeof createD1Client>
 async function d1Plan(client: ConsumerD1Client, bundle: ContentExportBundle): Promise<ContentImportPlan> {
-  const plan = await planContentImport(client as never, d1Authorization, d1Principal, bundle, { scope: { tenantKey: 'tenant-1', typeKeys: ['book'] }, conflictPolicy: 'mappedReplacement' })
+  const plan = await planContentImport(client as never, d1Actor, d1Authorization, bundle, { scope: { tenantKey: 'tenant-1', typeKeys: ['book'] }, conflictPolicy: 'mappedReplacement' })
   expect(plan.conflicts).toEqual([])
   return plan
 }
 async function d1Start(client: ConsumerD1Client, bundle: ContentExportBundle, plan: ContentImportPlan, suffix: string): Promise<ContentImportSession> {
-  const contribution = await prepareStartContentImportD1(client as never, d1Authorization, d1Principal, bundle, { plan, staging: { hostSessionId: `aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa${suffix}`, visibility: 'hiddenUntilPublish' }, operationId: `start:${suffix}` })
+  const contribution = await prepareStartContentImportD1(client as never, d1Actor, d1Authorization, bundle, { plan, staging: { hostSessionId: `aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa${suffix}`, visibility: 'hiddenUntilPublish' }, operationId: `start:${suffix}` })
   await client.batch(contribution.items)
   return contribution.result
 }
@@ -170,7 +170,7 @@ async function d1Stage(client: ConsumerD1Client, bundle: ContentExportBundle, pl
   let session = initial
   let batch = 0
   while (session.state !== 'staged') {
-    const contribution = await prepareResumeContentImportD1(client as never, d1Authorization, d1Principal, bundle, session.id, d1Command(plan, session, `main:resume:${++batch}`), clean)
+    const contribution = await prepareResumeContentImportD1(client as never, d1Actor, d1Authorization, bundle, session.id, d1Command(plan, session, `main:resume:${++batch}`), clean)
     await client.batch(contribution.items)
     session = contribution.result
   }
@@ -191,8 +191,8 @@ describe('content D1 import public-seam acceptance', () => {
       const start = await d1Start(client, bundle, plan, '1')
       expect(await d1Count(client, 'content_entries')).toBe(0)
       const raceCommand = d1Command(plan, start, 'resume:race')
-      const raceA = await prepareResumeContentImportD1(client as never, d1Authorization, d1Principal, bundle, start.id, raceCommand, clean)
-      const raceB = await prepareResumeContentImportD1(client as never, d1Authorization, d1Principal, bundle, start.id, raceCommand, clean)
+      const raceA = await prepareResumeContentImportD1(client as never, d1Actor, d1Authorization, bundle, start.id, raceCommand, clean)
+      const raceB = await prepareResumeContentImportD1(client as never, d1Actor, d1Authorization, bundle, start.id, raceCommand, clean)
       const raced = await Promise.allSettled([client.batch(raceA.items), client.batch(raceB.items)])
       expect(raced.filter((result) => result.status === 'fulfilled')).toHaveLength(1)
       expect(raced.filter((result) => result.status === 'rejected')).toHaveLength(1)
@@ -201,21 +201,21 @@ describe('content D1 import public-seam acceptance', () => {
       expect(await d1Count(client, 'content_entries')).toBe(0)
       const journal = createDbContentImportJournal()
 
-      const stalePublish = await preparePublishContentImportD1(client as never, d1Authorization, d1Principal, staged.id, d1Command(plan, staged, 'publish:stale'))
+      const stalePublish = await preparePublishContentImportD1(client as never, d1Actor, d1Authorization, staged.id, d1Command(plan, staged, 'publish:stale'))
       await client.execute(sql`UPDATE content_import_journal SET next_offset=1 WHERE import_id=${staged.id}`)
       await expect(client.batch(stalePublish.items)).rejects.toSatisfy(isD1BatchError)
       expect(await d1Count(client, 'content_entries')).toBe(0)
       expect(await d1Count(client, 'content_definition_versions')).toBe(0)
       await client.execute(sql`UPDATE content_import_journal SET next_offset=0 WHERE import_id=${staged.id}`)
 
-      const corpusPublish = await preparePublishContentImportD1(client as never, d1Authorization, d1Principal, staged.id, d1Command(plan, staged, 'publish:corpus-stale'))
+      const corpusPublish = await preparePublishContentImportD1(client as never, d1Actor, d1Authorization, staged.id, d1Command(plan, staged, 'publish:corpus-stale'))
       await client.execute(sql`INSERT INTO content_status_definitions (key,origin,version,active,current_revision,canonical_hash,definition,created_at,updated_at) VALUES ('intruder','code',1,1,1,${'f'.repeat(64)},'{}',${d1Fixed},${d1Fixed})`)
       await expect(client.batch(corpusPublish.items)).rejects.toSatisfy(isD1BatchError)
       expect(await d1Count(client, 'content_definition_versions')).toBe(0)
       await client.execute(sql`DELETE FROM content_status_definitions WHERE key='intruder'`)
 
       const publishCommand = d1Command(plan, staged, 'publish:main')
-      const publish = await preparePublishContentImportD1(client as never, d1Authorization, d1Principal, staged.id, publishCommand)
+      const publish = await preparePublishContentImportD1(client as never, d1Actor, d1Authorization, staged.id, publishCommand)
       await expect(client.batch([...publish.items, client.prepare(sql`INSERT INTO missing_final_participant VALUES (1)`)] as [D1BatchItem, ...D1BatchItem[]])).rejects.toSatisfy(isD1BatchError)
       expect(await d1Count(client, 'content_entries')).toBe(0)
       expect(await d1Count(client, 'content_definition_versions')).toBe(0)
@@ -223,12 +223,12 @@ describe('content D1 import public-seam acceptance', () => {
       await client.batch(publish.items)
       expect(publish.result.publishedCorpusVersion).toMatch(/^[0-9a-f]{64}$/)
       expect(await d1Count(client, 'content_entries')).toBe(1)
-      const replay = await preparePublishContentImportD1(client as never, d1Authorization, d1Principal, staged.id, publishCommand)
+      const replay = await preparePublishContentImportD1(client as never, d1Actor, d1Authorization, staged.id, publishCommand)
       expect(replay.result).toEqual(publish.result)
       await client.batch(replay.items)
       expect(await d1Count(client, 'content_entries')).toBe(1)
 
-      await expect(planPublishedContentImportReverse(client as never, journal, d1Authorization, d1Principal, publish.result.id, {
+      await expect(planPublishedContentImportReverse(client as never, d1Actor, journal, d1Authorization, publish.result.id, {
         scope: plan.scope,
         requiredAuthority: plan.requiredAuthority,
         expectedPolicyVersion: plan.authorizationPolicyVersion,
@@ -237,8 +237,8 @@ describe('content D1 import public-seam acceptance', () => {
 
       const reversePlan = await planPublishedContentImportReverseD1(
         client,
+        d1Actor,
         d1Authorization,
-        d1Principal,
         publish.result.id,
         {
           scope: plan.scope,
@@ -253,8 +253,8 @@ describe('content D1 import public-seam acceptance', () => {
       }
       const reverse = await prepareReversePublishedContentImportD1(
         client as never,
+        d1Actor,
         d1Authorization,
-        d1Principal,
         reversePlan,
         reverseCommand,
       )
@@ -281,8 +281,8 @@ describe('content D1 import public-seam acceptance', () => {
 
       const reverseReplay = await prepareReversePublishedContentImportD1(
         client as never,
+        d1Actor,
         d1Authorization,
-        d1Principal,
         reversePlan,
         reverseCommand,
       )
@@ -309,7 +309,7 @@ describe('content D1 import public-seam acceptance', () => {
       await client.execute(sql`INSERT INTO content_definition_versions (definition_kind,definition_key,revision,canonical_hash,definition,origin,created_at) VALUES ('type',${typeKey},${version.revision},${version.canonicalHash},${JSON.stringify(version.definition)},${version.origin},${version.createdAt})`)
       const plan = await d1Plan(client, bundle)
       const staged = await d1Stage(client, bundle, plan, await d1Start(client, bundle, plan, '2'))
-      const publish = await preparePublishContentImportD1(client as never, d1Authorization, d1Principal, staged.id, d1Command(plan, staged, 'publish:identical-version'))
+      const publish = await preparePublishContentImportD1(client as never, d1Actor, d1Authorization, staged.id, d1Command(plan, staged, 'publish:identical-version'))
       await client.batch(publish.items)
       expect(publish.result.state).toBe('published')
       expect(await d1Count(client, 'content_definition_versions')).toBe(2)
@@ -324,10 +324,10 @@ describe('content D1 import public-seam acceptance', () => {
       const bundle = await d1Bundle()
       const plan = await d1Plan(client, bundle)
       const started = await d1Start(client, bundle, plan, '3')
-      const resumed = await prepareResumeContentImportD1(client as never, d1Authorization, d1Principal, bundle, started.id, d1Command(plan, started, 'rollback:resume'), clean)
+      const resumed = await prepareResumeContentImportD1(client as never, d1Actor, d1Authorization, bundle, started.id, d1Command(plan, started, 'rollback:resume'), clean)
       await client.batch(resumed.items)
       await client.execute(sql`INSERT INTO content_status_definitions (key,origin,version,active,current_revision,canonical_hash,definition,created_at,updated_at) VALUES ('cleanup-drift','code',1,1,1,${'d'.repeat(64)},'{}',${d1Fixed},${d1Fixed})`)
-      const rollback = await prepareRollbackContentImportD1(client as never, d1Authorization, d1Principal, resumed.result.id, d1Command(plan, resumed.result, 'rollback:cleanup-drift'))
+      const rollback = await prepareRollbackContentImportD1(client as never, d1Actor, d1Authorization, resumed.result.id, d1Command(plan, resumed.result, 'rollback:cleanup-drift'))
       await client.batch(rollback.items)
       expect(rollback.result.state).toBe('rolledBack')
       expect(await d1Count(client, 'content_entries')).toBe(0)

@@ -20,12 +20,12 @@ import {
   type EntityRef,
   type FieldsAction,
   type FieldsBackupManifest,
-  type FieldsPrincipal,
   type FieldStorageValue,
   type FieldBlockDefinition,
   type FieldGroup,
   type FieldsContext,
 } from './index.js'
+import type { Actor } from '@openprim/util/actor'
 import { fieldsRecursiveEavForwardMigrationSql } from './migrations/recursive-eav.js'
 import { fieldsRuntimeMigrationSql } from './revisions.js'
 
@@ -41,7 +41,7 @@ const section: FieldBlockDefinition = {
     fieldGroups: [{ groupKey: group.key, definitionRevision: 1, values: { headline: 'Example' } }] }],
 }
 const context: FieldsContext = {
-  principal: { id: 'editor', capabilities: new Set(['fields.manage']) },
+  actor: { userId: 'editor', capabilities: ['fields.manage'] },
   authorization: { assert: () => undefined, assertDefinitionMigration: () => ({ policyVersion: 'policy-1' }) },
 }
 const input = (operationId: string): D1FieldBlockCreateInput => ({
@@ -97,7 +97,7 @@ describe('native Block definition creation', () => {
     expect(replay.result).toEqual(creation.result)
     await expect(prepareCreateFieldBlockD1(db, { ...section, title: 'Changed' }, context, input('section-create')))
       .rejects.toMatchObject({ code: 'operation-conflict' })
-    const another = { ...context, principal: { ...context.principal!, id: 'another-editor' } }
+    const another = { ...context, actor: { ...context.actor!, userId: 'another-editor' } }
     await expect(prepareCreateFieldBlockD1(db, section, another, input('section-create')))
       .rejects.toMatchObject({ code: 'operation-conflict' })
   })
@@ -206,7 +206,7 @@ describe('native compatible Block changes', () => {
     const scoped = { ...context, authorization: { ...context.authorization!, assertDefinitionMigration: migration } }
     const impact = await previewFieldBlockChangeD1(db, scoped, command)
     expect(impact).toMatchObject({ affectedDocuments: 3, affectedDefinitionVersions: 1, incompatibilities: [] })
-    expect(migration).toHaveBeenCalledWith(scoped.principal, ['content', 'reusableBlock'])
+    expect(migration).toHaveBeenCalledWith(scoped.actor, ['content', 'reusableBlock'])
     const apply = { impactToken: impact.token, operationId: 'update-hero', strategy }
     const prepared = await prepareApplyFieldBlockChangeD1(db, scoped, apply, options)
     const raced = await prepareApplyFieldBlockChangeD1(db, scoped, { ...apply, operationId: 'raced-update' }, options)
@@ -336,7 +336,7 @@ describe('native compatible Block changes', () => {
     const strategy = { kind: 'purgeWithBackup', backupId: 'hero-backup' } as const
     const request = { key: hero.key, expectedVersion: 1, delete: true, strategy }
     const forbidden: FieldsContext = { ...context, authorization: { ...context.authorization!,
-      assert(_actor: FieldsPrincipal, action: FieldsAction, ref: EntityRef) {
+      assert(_actor: Actor, action: FieldsAction, ref: EntityRef) {
         if (action === 'delete' && ref.entityId === 'entry') throw new Error('unavailable')
       },
     } }

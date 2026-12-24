@@ -6,7 +6,7 @@ import {
   assertActiveFieldsTransaction,
   assertDefinitionMigration,
   assertFieldsAuthorized,
-  assertPrincipalCapability,
+  assertCapability,
   assertReceiptReplay,
   fieldsReceiptWrite,
   fieldsRequestHash,
@@ -204,7 +204,7 @@ export async function createOptionsPage(tx: FieldsTransaction, definition: Optio
   assertActiveFieldsTransaction(tx)
   const normalized = normalizeOptionsPage(definition)
   const authorized = await assertFieldsAuthorized(context, 'manageDefinitions', definitionRef(normalized.key))
-  assertPrincipalCapability(authorized, normalized.manageCapability)
+  assertCapability(authorized, normalized.manageCapability)
   const codePages = input.codePages ?? []
   if (codePages.some((page) => page.key === normalized.key)) throw new FieldsLifecycleError('validation', 'effective key is owned by code', normalized.key)
   const canonicalHash = await fieldsRequestHash(normalized)
@@ -233,7 +233,7 @@ export async function updateOptionsPage(tx: FieldsTransaction, key: string, patc
   const current = await readDbPage(tx, normalizedKeyValue)
   if (!current) throw new FieldsLifecycleError('not-found', 'options page is unavailable')
   const authorized = await assertFieldsAuthorized(context, 'manageDefinitions', definitionRef(normalizedKeyValue))
-  assertPrincipalCapability(authorized, current.page.manageCapability)
+  assertCapability(authorized, current.page.manageCapability)
   if (current.page.origin === 'code' || (input.codePages ?? []).some((page) => page.key === normalizedKeyValue)) throw new FieldsLifecycleError('validation', 'effective key is owned by code', normalizedKeyValue)
   const clearableFields = ['autoload', 'icon', 'menuTitle', 'parentKey', 'position', 'redirectToFirstChild'] as const
   const clearedFields = clearableFields.filter(field => Object.prototype.propertyIsEnumerable.call(patch, field) && patch[field] === undefined)
@@ -293,7 +293,7 @@ async function authorizeOptionsMutationD1(db: D1OptionsDb, key: string, context:
   input: D1OptionsPageMutationInput, proposedCapability?: string) {
   const operationId = boundedString(input.operationId, 'operationId', 256)
   const authorized = await assertFieldsAuthorized(context, 'manageDefinitions', definitionRef(key))
-  if (proposedCapability !== undefined) assertPrincipalCapability(authorized, proposedCapability)
+  if (proposedCapability !== undefined) assertCapability(authorized, proposedCapability)
   const codePages = Object.freeze((input.codePages ?? []).map(defineOptionsPage))
   if (codePages.some(page => page.key === key)) throw new FieldsLifecycleError('validation', 'effective key is owned by code', key)
   const authority = await input.prepareAuthority?.(Object.freeze({ prepare: db.prepare.bind(db) }), key)
@@ -326,7 +326,7 @@ async function readCurrentOptionsD1(db: D1OptionsReader, key: string, context: A
   if (!result?.snapshot) return null
   const row = parseJson(result.snapshot, 'current options evidence') as OptionsRow
   const page = resolvedDb(row)
-  assertPrincipalCapability(context, page.manageCapability)
+  assertCapability(context, page.manageCapability)
   if (page.origin === 'code') throw new FieldsLifecycleError('validation', 'effective key is owned by code', key)
   return { row, page, snapshot: result.snapshot }
 }
@@ -548,7 +548,7 @@ export async function previewOptionsPageDeactivation(db: FieldsReader, key: stri
   const current = await readDbPage(db, normalized)
   if (!current) throw new FieldsLifecycleError('not-found', 'options page is unavailable')
   const authorized = await assertFieldsAuthorized(context, 'manageDefinitions', definitionRef(normalized))
-  assertPrincipalCapability(authorized, current.page.manageCapability)
+  assertCapability(authorized, current.page.manageCapability)
   if (current.page.origin === 'code') throw new FieldsLifecycleError('validation', 'code-owned options page changes require registry reconciliation')
   if (current.page.version !== expectedVersion) throw new FieldsLifecycleError('stale-version', 'options page version changed')
   const migration = await assertDefinitionMigration(context, ['options'])
@@ -570,7 +570,7 @@ export async function applyOptionsPageDeactivation(tx: FieldsTransaction, impact
   const current = await readDbPage(tx, key)
   if (!current) throw new FieldsLifecycleError('not-found', 'options page is unavailable')
   const authorized = await assertFieldsAuthorized(context, 'manageDefinitions', definitionRef(key))
-  assertPrincipalCapability(authorized, current.page.manageCapability)
+  assertCapability(authorized, current.page.manageCapability)
   if (current.page.origin === 'code') throw new FieldsLifecycleError('validation', 'code-owned options page changes require registry reconciliation')
   if (strategy.kind !== 'retain' && strategy.kind !== 'purge') throw new FieldsLifecycleError('validation', 'unknown options deactivation strategy')
   const migration = await assertDefinitionMigration(context, ['options'])
@@ -586,7 +586,7 @@ export async function applyOptionsPageDeactivation(tx: FieldsTransaction, impact
     if (!destructive) throw new FieldsLifecycleError('backup-invalid', 'destructive dependencies are required')
     const scopeHash = await fieldsRequestHash({ definitionKind: 'optionsPage', definitionKey: key, strategy, authorizationPolicyVersion: migration.policyVersion, corpusVersion: corpus.version, corpusHash: corpus.hash, previewToken: impactToken, affectedCounts: corpus.counts })
     const backup = await verifyFieldsBackup(tx, { backupId: strategy.backupId, expectedScopeHash: scopeHash, corpusVersion: corpus.version, corpusHash: corpus.hash, counts: corpus.counts }, destructive.backups)
-    const event = Object.freeze({ operationId, principalId: authorized.principal.id, definitionKind: 'optionsPage' as const, definitionKey: key, strategy: Object.freeze({ ...strategy }) as unknown as FieldStorageValue, authorizationPolicyVersion: migration.policyVersion, corpusVersion: corpus.version, corpusHash: corpus.hash, previewToken: impactToken, affectedCounts: corpus.counts, backup })
+    const event = Object.freeze({ operationId, principalId: authorized.actor.userId, definitionKind: 'optionsPage' as const, definitionKey: key, strategy: Object.freeze({ ...strategy }) as unknown as FieldStorageValue, authorizationPolicyVersion: migration.policyVersion, corpusVersion: corpus.version, corpusHash: corpus.hash, previewToken: impactToken, affectedCounts: corpus.counts, backup })
     await destructive.effects.audit.record(tx, event)
     await destructive.effects.outbox.enqueue(tx, event)
     await tx.execute(sql`DELETE FROM field_value_nodes WHERE entity_type = 'options' AND entity_id = ${key}`)
@@ -699,7 +699,7 @@ async function prepareOptionsPurgeD1(db: D1OptionsDb, key: string, command: D1Op
   const backup = verifyFieldsBackupManifest(verification, prepared?.manifest)
   if (!Array.isArray(prepared.items) || prepared.items.length === 0) throw new FieldsLifecycleError('backup-invalid', 'prepared backup evidence is required')
   const event: FieldsDestructiveEvent = Object.freeze({ ...scope, operationId: command.operationId,
-    principalId: command.authorized.principal.id, backup })
+    principalId: command.authorized.actor.userId, backup })
   const [audit, outbox] = await Promise.all([destructive.prepareAudit(preparer, event), destructive.prepareOutbox(preparer, event)])
   if (!Array.isArray(audit) || audit.length < 1 || !Array.isArray(outbox) || outbox.length < 1) {
     throw new FieldsLifecycleError('capability-unavailable', 'options purge requires bounded prepared audit and outbox effects')
@@ -790,7 +790,7 @@ export async function getOptionsValues(db: FieldsReader, key: string, context: F
   const normalized = normalizedKey(key, 'key')
   const page = await readDbPage(db, normalized)
   if (!page || !page.page.active) throw new FieldsLifecycleError('not-found', 'options page is unavailable')
-  const authorized = await assertFieldsAuthorized(context, 'read', valueRef(normalized)); assertPrincipalCapability(authorized, page.page.readCapability)
+  const authorized = await assertFieldsAuthorized(context, 'read', valueRef(normalized)); assertCapability(authorized, page.page.readCapability)
   return readOptionValuesSnapshot(db, normalized, context)
 }
 
@@ -830,7 +830,7 @@ export async function setOptionsValues(tx: FieldsTransaction, key: string, value
   const normalized = normalizedKey(key, 'key')
   const page = await readDbPage(tx, normalized)
   if (!page || !page.page.active) throw new FieldsLifecycleError('not-found', 'options page is unavailable')
-  const authorized = await assertFieldsAuthorized(context, 'write', valueRef(normalized)); assertPrincipalCapability(authorized, page.page.writeCapability)
+  const authorized = await assertFieldsAuthorized(context, 'write', valueRef(normalized)); assertCapability(authorized, page.page.writeCapability)
   const requestHash = await fieldsRequestHash({ key: normalized, expectedVersion: mutation.expectedVersion, values })
   const receipt = await readFieldsReceipt(tx, mutation.operationId)
   if (receipt) { assertReceiptReplay(receipt, { kind: 'fields:set-options-values', context: authorized, requestHash }); const replay = receipt.result as Record<string, unknown>; return Object.freeze({ version: String(replay.version), changedPaths: Object.freeze([]) }) }

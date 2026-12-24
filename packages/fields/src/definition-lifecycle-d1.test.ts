@@ -16,7 +16,7 @@ const group: FieldGroup = {
   fields: [{ key: 'title', name: 'title', label: 'Title', type: 'text', settings: { maxLength: 100 } }],
 }
 const admin: FieldsContext = {
-  principal: { id: 'editorial-admin', capabilities: new Set(['fields.manage']) },
+  actor: { userId: 'editorial-admin', capabilities: ['fields.manage'] },
   authorization: {
     assert: () => undefined,
     assertDefinitionMigration: () => ({ policyVersion: 'fixture-policy' }),
@@ -74,7 +74,7 @@ describe('native D1 field group creation', () => {
     expect(await db.execute(sql`SELECT group_key, revision FROM field_definition_versions`))
       .toEqual([{ group_key: 'profile', revision: 1 }])
     expect(await db.execute(sql`SELECT principal_scope FROM fields_operation_receipts`))
-      .toEqual([{ principal_scope: 'principal:editorial-admin' }])
+      .toEqual([{ principal_scope: 'actor:editorial-admin' }])
     await expect(prepareCreateFieldGroupD1(db, { ...group, title: 'Changed' }, admin, input))
       .rejects.toMatchObject({ code: 'operation-conflict' })
   })

@@ -14,7 +14,7 @@ describe('public surface', () => {
     for (const name of [
       'pushSchema', 'fieldsMigrationSql', 'moveOldFields', 'fieldsSchema',
       'defineFieldGroup', 'registerFieldGroups', 'resolveFieldGroups', 'getValues', 'setValues', 'removeValues', 'queryEntities',
-      'isFieldValidationError', 'isFieldAuthorizationError', 'isFieldValuesChangedError',
+      'isFieldValidationError', 'isFieldValuesChangedError',
       'createFieldTypeRegistry', 'defineCustomField', 'validateFieldValue', 'formatFieldValue', 'evaluateConditionalLogic',
       'defineOptionsPage', 'createOptionsPage', 'getOptionsValues', 'setOptionsValues',
       'defineFieldBlock', 'createFieldBlock', 'validateBlockDocument', 'renderBlockDocument', 'getBlockDocument', 'setBlockDocument', 'deleteBlockDocument',

@@ -1482,6 +1482,9 @@ importers:
       '@openprim/search':
         specifier: workspace:^
         version: link:../search
+      '@openprim/util':
+        specifier: workspace:^
+        version: link:../util
     devDependencies:
       '@electric-sql/pglite':
         specifier: 'catalog:'
@@ -1489,9 +1492,6 @@ importers:
       '@embedded-postgres/linux-x64':
         specifier: 18.4.0-beta.17
         version: 18.4.0-beta.17
-      '@openprim/util':
-        specifier: workspace:*
-        version: link:../util
       '@tooling/pg-template':
         specifier: workspace:^
         version: link:../../tooling/pg-template
@@ -1660,6 +1660,9 @@ importers:
       '@openprim/db':
         specifier: workspace:^
         version: link:../db
+      '@openprim/util':
+        specifier: workspace:^
+        version: link:../util
     devDependencies:
       '@electric-sql/pglite':
         specifier: 'catalog:'

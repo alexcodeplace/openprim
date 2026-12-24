@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm'
-import { assertDefinitionMigration, assertFieldsAuthorized, assertPrincipalCapability, fieldsRequestHash, groupDefinitionRef } from './definition-lifecycle.js'
+import { assertDefinitionMigration, assertFieldsAuthorized, assertCapability, fieldsRequestHash, groupDefinitionRef } from './definition-lifecycle.js'
 import { __fieldBlockLifecycleInternals } from './blocks.js'
 import type { FieldsImportPlan } from './import.js'
 import { __optionsLifecycleInternals, type FieldsReader, type OptionsPageDefinition } from './options.js'
@@ -67,12 +67,12 @@ export async function authorizeImportedDefinitions(
     const page = __optionsLifecycleInternals.normalizeOptionsPage(imported), row = find('options', page.key)
     if (!isWritten(row, await fieldsRequestHash(page))) continue
     await assertFieldsAuthorized(context, 'manageDefinitions', { entityType: 'fields-options-definition', entityId: page.key })
-    assertPrincipalCapability(authorized, (codePages.find(({ key }) => key === page.key) ?? (row ? parsePage(row) : page)).manageCapability)
+    assertCapability(authorized, (codePages.find(({ key }) => key === page.key) ?? (row ? parsePage(row) : page)).manageCapability)
   }
   for (const { pageKey } of pageValues) {
     const row = find('options', pageKey)
     const page = codePages.find(({ key }) => key === pageKey) ?? (isKept(row) ? undefined : optionsPages.find(({ key }) => key === pageKey)) ?? (row && parsePage(row))
-    if (page) assertPrincipalCapability(authorized, page.writeCapability)
+    if (page) assertCapability(authorized, page.writeCapability)
   }
 }
 

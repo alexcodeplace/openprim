@@ -1,7 +1,7 @@
 import { sql, type SQLWrapper } from 'drizzle-orm'
 import { SQLiteSyncDialect } from 'drizzle-orm/sqlite-core'
 import type { D1BatchItem, D1Client, D1PreparedContribution } from '@openprim/db/sqlite/d1'
-import type { ContentPrincipal } from './authz.js'
+import type { Actor } from '@openprim/util/actor'
 import {
   definitionImpactInsert,
   definitionImpactResult,
@@ -17,7 +17,7 @@ export type D1DefinitionDb = Pick<D1Client, 'prepare' | 'execute'>
 type Prepare = Pick<D1Client, 'prepare'>
 
 export interface ContentDefinitionD1ChangeDependencies {
-  authorize(db: D1DefinitionDb, principal: ContentPrincipal, key?: string): Promise<{
+  authorize(db: D1DefinitionDb, actor: Actor, key?: string): Promise<{
     policyVersion: string
     items: readonly [D1BatchItem, ...D1BatchItem[]]
   }>
@@ -83,8 +83,8 @@ export function definitionD1Reads(db: D1DefinitionDb, deps: ContentDefinitionD1C
     },
   }
   const authorization: ContentDefinitionAuthorization = {
-    async assert(_reader, principal, _action, key) {
-      const authority = await deps.authorize(hostDb, principal, key)
+    async assert(_reader, actor, _action, key) {
+      const authority = await deps.authorize(hostDb, actor, key)
       if (!authority?.policyVersion || !Array.isArray(authority.items) || authority.items.length === 0) {
         throw new ContentDefinitionError('authorization-drift', 'definition change authority is unavailable')
       }

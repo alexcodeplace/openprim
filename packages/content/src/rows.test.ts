@@ -1,4 +1,5 @@
 import { sql } from 'drizzle-orm'
+import { system } from '@openprim/util/actor'
 import { expect, it } from 'vitest'
 import { createPgliteClient } from '../../db/src/postgres/pglite.js'
 import { getEntry } from './entries.js'
@@ -26,7 +27,7 @@ it('reads definitions and entries with a PostgreSQL client and in a transaction 
     const read = async (reader: Parameters<typeof readRows>[0]) => ({
       types: await resolveContentTypes(reader), type: await resolveContentType(reader, 'book'),
       statuses: await resolveContentStatuses(reader), status: await resolveContentStatus(reader, 'draft'),
-      entry: await getEntry(reader as never, { userId: 'e', capabilities: { has: () => true } }, { type: 'book', slug: 'first' }),
+      entry: await getEntry(reader as never, { ...system, userId: 'e' }, { type: 'book', slug: 'first' }),
     })
     const direct = await read(db)
     expect(direct).toMatchObject({ types: [{ key: 'book' }], type: { key: 'book' }, statuses: [{ key: 'draft' }], status: { key: 'draft' }, entry: { slug: 'first' } })

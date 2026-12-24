@@ -1,6 +1,6 @@
 import { sql, type SQL, type SQLWrapper } from 'drizzle-orm'
 import { isD1Client } from '@openprim/db/locking'
-import { assertRight, type Actor } from './actor.js'
+import { assertCan, type Actor } from '@openprim/util/actor'
 import { assertReceiptReplay, fieldsReceiptWrite, fieldsRequestHash, readFieldsReceipt } from './definition-lifecycle.js'
 import { fieldsImportSessionIsVisible } from './definitions.js'
 import { FieldValidationError, FieldValuesChangedError } from './errors.js'
@@ -84,7 +84,7 @@ const stored = ({ decoded, version }: EntitySnapshot): StoredValues => ({
  * you leave out keeps its value, and `null` removes it.
  */
 export async function setValues(db: FieldsDb, actor: Actor, ref: RecordRef, values: GroupedValues, options: SetValuesOptions = {}): Promise<StoredValues> {
-  assertRight(actor, 'fields.edit')
+  assertCan(actor, 'fields.edit')
   const entity = toEntity(ref)
   const context: FieldValueContext = {
     ...(options.cloneResolver ? { cloneResolver: options.cloneResolver } : {}),
@@ -93,7 +93,7 @@ export async function setValues(db: FieldsDb, actor: Actor, ref: RecordRef, valu
     ...(options.mayLink ? { authorization: { assertTarget: (target) => assertMayLink(options.mayLink!, target) } } : {}),
   }
   const requestHash = await fieldsRequestHash({ entity, values, version: options.version ?? null })
-  const receipt = { kind: 'fields:set-values', context: { principal: { id: actor.userId } } as AuthorizedFieldsContext, requestHash }
+  const receipt = { kind: 'fields:set-values', context: { actor } as AuthorizedFieldsContext, requestHash }
 
   return writeOnce(db, `values:${ref.type}:${ref.id}`, async (reader) => {
     const before = await snapshotEntity(reader, entity, context)
@@ -139,7 +139,7 @@ export async function setValues(db: FieldsDb, actor: Actor, ref: RecordRef, valu
 
 /** Deletes the values, the block document and the history of a record, for example because the record itself is deleted. */
 export async function removeValues(db: FieldsDb, actor: Actor, ref: RecordRef, options: ChangeOptions = {}): Promise<void> {
-  assertRight(actor, 'fields.edit')
+  assertCan(actor, 'fields.edit')
   const ofRecord = sql`entity_type = ${ref.type} AND entity_id = ${ref.id}`
   await writeOnce(db, `values:${ref.type}:${ref.id}`, async () => ({
     checks: [],
