@@ -371,9 +371,6 @@ export async function startCheckoutWith<S extends OrdersSchema>(
     }
 
     const cart = input.cart
-    if (cart.lines.some(line => line.price.priceMode !== input.priceMode)) {
-      throw new CheckoutValidationError('INVALID_INPUT')
-    }
     const vatRate = resolveVatRate(resolveVatSchedule(input.buyerCountry), hostTodayIso())
     const catalog = await buildCatalogSnapshot(ordersTx, cart, input.currency)
     const validation = validateCheckout({ cart, catalog, currency: input.currency, priceMode: input.priceMode, vatRate })

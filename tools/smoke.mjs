@@ -2191,6 +2191,7 @@ console.log('SMOKE PASS: commerce-promotions checkPromo + redeemPromo + releaseP
 // @openprim/commerce-fulfillment — pushSchema (orders + fulfillment) + digital grant + voucher issue + createShipment
 import {
   createShipment,
+  createVoucherCodes,
   fulfillmentDbSchema,
   grantDigitalAccess,
   issueVoucher,
@@ -2225,6 +2226,8 @@ const smokeVouchers = await fulfillmentDb.transaction((tx) =>
   }),
 )
 assert.equal(smokeVouchers.length, 2)
+const smokeVoucherCodes = createVoucherCodes('smoke-secret-smoke-secret-smoke-')
+assert.equal(await smokeVoucherCodes.read(await smokeVoucherCodes.sign(smokeVouchers[0].id, { validFor: '5m' })), smokeVouchers[0].id)
 
 const smokeShipment = await fulfillmentDb.transaction((tx) =>
   createShipment(tx, {
@@ -2492,7 +2495,6 @@ async function checkoutStartPg() {
     const started = await startCheckout(checkoutDeps, {
       cart,
       buyerRef: { userId: CHECKOUT_BUYER },
-      priceMode: 'exclusive',
       currency: 'USD',
       buyerCountry: 'DE',
       idempotencyKey: crypto.randomUUID(),

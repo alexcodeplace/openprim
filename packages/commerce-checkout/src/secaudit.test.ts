@@ -443,7 +443,6 @@ describe('Gate 4 — secaudit-checkout-* conformance (real Postgres)', () => {
     const empty = await startCheckout(deps, {
       cart: { id: 'c', currency: 'USD', lines: [], subtotal: 0n },
       buyerRef: { userId: BUYER_ID },
-      priceMode: 'exclusive',
       currency: 'USD',
       buyerCountry: 'DE',
       idempotencyKey: crypto.randomUUID(),
@@ -453,7 +452,6 @@ describe('Gate 4 — secaudit-checkout-* conformance (real Postgres)', () => {
     const stale = await startCheckout(deps, {
       cart: buildDigitalCart('99999999-9999-4999-8999-999999999999', 1000n),
       buyerRef: { userId: BUYER_ID },
-      priceMode: 'exclusive',
       currency: 'USD',
       buyerCountry: 'DE',
       idempotencyKey: crypto.randomUUID(),
@@ -465,7 +463,6 @@ describe('Gate 4 — secaudit-checkout-* conformance (real Postgres)', () => {
     const currency = await startCheckout(deps, {
       cart: buildDigitalCart(VARIANT_DIGITAL, 1000n, 'EUR'),
       buyerRef: { userId: BUYER_ID },
-      priceMode: 'exclusive',
       currency: 'USD',
       buyerCountry: 'DE',
       idempotencyKey: crypto.randomUUID(),
@@ -517,7 +514,6 @@ describe('Gate 4 — secaudit-checkout-* conformance (real Postgres)', () => {
     const intruder = await startCheckout(deps, {
       cart: buildDigitalCart(VARIANT_DIGITAL, 1000n),
       buyerRef: { userId: OTHER_USER_ID },
-      priceMode: 'exclusive',
       currency: 'USD',
       buyerCountry: 'DE',
       idempotencyKey,
@@ -578,7 +574,6 @@ describe('Gate 4 — secaudit-checkout-* conformance (real Postgres)', () => {
     await startCheckout(deps, {
       cart: buildDigitalCart(VARIANT_DIGITAL, 1000n),
       buyerRef: { userId: OTHER_USER_ID },
-      priceMode: 'exclusive',
       currency: 'USD',
       buyerCountry: 'DE',
       idempotencyKey,

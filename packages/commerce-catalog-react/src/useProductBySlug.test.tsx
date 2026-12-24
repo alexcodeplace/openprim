@@ -36,6 +36,16 @@ describe('useProductBySlug', () => {
     expect(getProductBySlug).toHaveBeenCalledWith('tee', expect.objectContaining({ audience: 'public' }))
   })
 
+  it('turns the JSON of the server into dates and prices', async () => {
+    const product: Product = { ...prod('tee'), availableUntil: new Date('2026-12-31T23:00:00Z'), variants: [
+      { id: 'v1', productId: 'p1', sku: 'tee-m', status: 'active', attributes: {}, prices: [{ currency: 'EUR', amount: 1999n, priceMode: 'inclusive' }] },
+    ] }
+    const { wrapper } = mk({ getProductBySlug: async () => JSON.parse(JSON.stringify(product, (_key, item: unknown) => typeof item === 'bigint' ? item.toString() : item)) as unknown })
+    const { result } = renderHook(() => useProductBySlug('tee'), { wrapper })
+    await waitFor(() => expect(result.current.loading).toBe(false))
+    expect(result.current.product).toEqual(product)
+  })
+
   it('null product (not found) is not an error', async () => {
     const { wrapper } = mk({ getProductBySlug: async () => null })
     const { result } = renderHook(() => useProductBySlug('ghost'), { wrapper })

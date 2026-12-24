@@ -30,6 +30,26 @@ export class VoucherExpiredError extends Error {
   }
 }
 
+const VOUCHER_CODES = {
+  VOUCHER_CODE_INVALID: 'this is no code of a voucher',
+  VOUCHER_CODE_EXPIRED: 'this code is too old, so show a new one',
+}
+
+/** What was scanned is no code of yours, or it was shown too long ago. The voucher itself can still be good. */
+export class VoucherCodeError extends Error {
+  get publicError() { return { code: this.code, status: 422 } }
+  override readonly name = 'VoucherCodeError'
+  readonly httpStatus = 422 as const
+
+  constructor(readonly code: keyof typeof VOUCHER_CODES) {
+    super(VOUCHER_CODES[code])
+  }
+}
+
+export function isVoucherCodeError(e: unknown): e is VoucherCodeError {
+  return e instanceof Error && e.name === 'VoucherCodeError' && Object.hasOwn(VOUCHER_CODES, (e as { code?: string }).code ?? '')
+}
+
 export class VoucherWrongVendorError extends Error {
   get publicError() { return { code: 'VOUCHER_WRONG_VENDOR', status: 403 } }
   override readonly name = 'VoucherWrongVendorError'

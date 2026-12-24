@@ -20,6 +20,7 @@ export type {
 export {
   FulfillmentValidationError,
   VoucherAlreadyRedeemedError,
+  VoucherCodeError,
   VoucherExpiredError,
   VoucherWrongVendorError,
   VoucherRefundedError,
@@ -29,6 +30,7 @@ export {
   DownloadNotFoundError,
   isFulfillmentValidationError,
   isVoucherAlreadyRedeemedError,
+  isVoucherCodeError,
   isVoucherExpiredError,
   isVoucherWrongVendorError,
   isVoucherRefundedError,
@@ -69,6 +71,7 @@ export {
 export { grantDigitalAccess } from './digital/grant.js'
 export { issueDownloadToken } from './digital/token.js'
 export { decideRedemption, type RedeemDecision, type RedeemEvent } from './voucher/decide.js'
+export { createVoucherCodes, type VoucherCodes, type VoucherCodeTime } from './voucher/codes.js'
 export { issueVoucher } from './voucher/issue.js'
 export { redeemVoucher } from './voucher/redeem.js'
 export { createShipment } from './physical/shipment.js'

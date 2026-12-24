@@ -33,7 +33,7 @@ describe('useCheckout', () => {
     }
     const { result } = renderHook(() => useCheckout(), { wrapper: wrapper(client) })
     expect(result.current.phase).toBe('idle')
-    await result.current.submit({ cartId: 'c1', priceMode: 'inclusive', currency: 'usd', buyerCountry: 'US' })
+    await result.current.submit({ cartId: 'c1', currency: 'usd', buyerCountry: 'US' })
     await waitFor(() => expect(result.current.phase).toBe('paid'))
   })
 })
