@@ -216,7 +216,7 @@ export async function createOptionsPage(tx: FieldsTransaction, definition: Optio
   }
   if (await readDbPage(tx, normalized.key)) throw new FieldsLifecycleError('validation', 'options page key already exists', normalized.key)
   const existing = await readOptionRows(tx)
-  validatePageTree([...mergePages(existing, codePages), Object.freeze({ ...normalized, origin: 'db' as const, version: 1, active: true })])
+  validatePageTree([...mergePages(existing, codePages).filter((page) => page.active), Object.freeze({ ...normalized, origin: 'db' as const, version: 1, active: true })])
   const now = new Date().toISOString()
   await tx.execute(insertOptionsDefinition(normalized, canonicalHash, now))
   await tx.execute(insertOptionsRevision(normalized, 1, canonicalHash, now))
