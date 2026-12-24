@@ -41,6 +41,24 @@ describe.each([['Postgres', postgres], ['D1', d1]])('API keys on %s', (name, ope
     expect(await keys.verify(key)).toEqual({ id, owner: 'acme', capabilities: ['orders.read', 'orders.write'] })
   })
 
+  it('has a name if its owner wants one, so that they know later which one to revoke', async () => {
+    const { id, key } = await keys.issue({ owner: 'acme', name: ' Backup ', capabilities: ['orders.read'] })
+    await issue('acme')
+    expect((await keys.list({ owner: 'acme' })).items.find((each) => each.id === id)).toMatchObject({ name: 'Backup', capabilities: ['orders.read'] })
+    expect((await keys.list({ owner: 'acme' })).items.filter((each) => 'name' in each)).toHaveLength(1)
+    expect(await keys.verify(key)).toEqual({ id, owner: 'acme', capabilities: ['orders.read'] })
+    for (const name of ['', '  ', 'x'.repeat(101)]) await expect(keys.issue({ owner: 'acme', name, capabilities: [] })).rejects.toThrow('the name of a key')
+  })
+
+  it('may do nothing when its capabilities can not be read', async () => {
+    const { key } = await issue('acme')
+    for (const broken of ['{"name":"x"}', '{"name":"x","capabilities":"orders.read"}', '["orders.read",1]', 'null', '1', '']) {
+      await opened.db.update(apiKeys).set({ scopes: broken })
+      expect(await keys.verify(key), broken).toBeNull()
+      expect((await keys.list()).items[0]!.capabilities, broken).toEqual([])
+    }
+  })
+
   it('takes a key that an earlier version saved', async () => {
     await opened.db.insert(apiKeys).values({
       id: 'old', prefix: 'prefix', secretHash: await sha256('secret'), owner: 'acme', scopes: '["orders.read"]', createdAt: new Date(), lastUsedAt: null, revokedAt: null, expiresAt: null,

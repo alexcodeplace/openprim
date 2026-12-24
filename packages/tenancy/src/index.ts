@@ -6,6 +6,7 @@ import type {
   TransactionalDatabase,
 } from '@openprim/db'
 import type { InferInsertModel, SQL, Table } from 'drizzle-orm'
+import { rolesOf } from './roles.js'
 
 export type TenantStatus = 'active' | 'suspended' | 'pending'
 export type MembershipStatus = 'active' | 'frozen' | 'pending_approval'
@@ -25,6 +26,15 @@ export type Membership = {
   roleKey: string
   status: MembershipStatus
 }
+
+/** A team that somebody is in. */
+export type TeamOfUser = Pick<Tenant, 'id' | 'slug' | 'name' | 'ownerId'> & {
+  /** What they are in this team. */
+  roleKey: string
+}
+
+/** What becomes of an owner who hands the team over: another role, or they leave. */
+export type AfterHandOver = { roleKey: string } | { leave: true }
 
 export type CreateTenantInput = {
   slug: string
@@ -52,6 +62,14 @@ export type TenancyStore = {
   activateMember?(tenantId: string, userId: string, from: 'pending_approval' | 'frozen'): Promise<Membership>
   listMembers(tenantId: string): Promise<Membership[]>
   getMembership(tenantId: string, userId: string): Promise<Membership | null>
+  /** The active teams in which this user is an active member, by name. Without it, `teamsOf` of `@openprim/tenancy/members` throws. */
+  listTeamsOf?(userId: string): Promise<TeamOfUser[]>
+  /**
+   * Makes an active member the owner instead of an owner, in one step: the team never has none in between. Throws `NotTheOwnerError` when
+   * `from` is no active owner, and `NotAMemberError` when `to` is no active member. Without it, `handOver` of
+   * `@openprim/tenancy/members` throws.
+   */
+  handOver?(tenantId: string, from: string, to: string, then: AfterHandOver): Promise<void>
 }
 
 export type RunInTenantFn<S extends Record<string, unknown> = Record<string, never>> = <
@@ -168,6 +186,29 @@ export class LastOwnerError extends TenancyError {
     readonly userId: string,
   ) {
     super(message)
+  }
+}
+
+/** Only an owner can hand a team over. */
+export class NotTheOwnerError extends TenancyError {
+  get publicError() { return { code: 'NOT_THE_OWNER', status: 403 } }
+  override readonly name = 'NotTheOwnerError'
+  constructor(
+    message: string,
+    readonly tenantId: string,
+    readonly userId: string,
+  ) {
+    super(message)
+  }
+}
+
+/** Your list of roles does not have this one. */
+export class UnknownRoleError extends TenancyError {
+  get publicError() { return { code: 'UNKNOWN_ROLE', status: 422 } }
+  override readonly name = 'UnknownRoleError'
+  readonly field = 'roleKey'
+  constructor(readonly roleKey: string) {
+    super(`${JSON.stringify(roleKey)} is not one of your roles`)
   }
 }
 
@@ -339,6 +380,21 @@ export function createMemoryTenancyStore({ ownerRole = 'owner' }: { ownerRole?: 
     async getMembership(tenantId, userId) {
       return memberships.get(memberKey(tenantId, userId)) ?? null
     },
+    async listTeamsOf(userId) {
+      return [...memberships.values()].filter((each) => each.userId === userId && each.status === 'active').flatMap(({ tenantId, roleKey }) => {
+        const tenant = tenants.get(tenantId)
+        return tenant?.status === 'active' ? [{ id: tenant.id, slug: tenant.slug, name: tenant.name, ownerId: tenant.ownerId, roleKey }] : []
+      }).sort((a, b) => a.name.localeCompare(b.name))
+    },
+    async handOver(tenantId, from, to, then) {
+      const [owner, next, tenant] = [memberships.get(memberKey(tenantId, from)), memberships.get(memberKey(tenantId, to)), tenants.get(tenantId)]
+      if (!tenant || owner?.status !== 'active' || owner.roleKey !== ownerRole) throw new NotTheOwnerError('not an owner of this team', tenantId, from)
+      if (from === to || next?.status !== 'active') throw new NotAMemberError('not an active member', tenantId, to)
+      memberships.set(memberKey(tenantId, to), { ...next, roleKey: ownerRole })
+      if ('leave' in then) memberships.delete(memberKey(tenantId, from))
+      else memberships.set(memberKey(tenantId, from), { ...owner, roleKey: then.roleKey })
+      tenants.set(tenantId, { ...tenant, ownerId: to })
+    },
   }
 }
 
@@ -354,13 +410,6 @@ async function capabilitiesOf(store: TenancyStore, rbac: RbacAdapter, tenantId: 
     tenantId,
     roleKey: membership.roleKey,
   })
-}
-
-function rolesOf(roles: RoleMap | RbacAdapter): RbacAdapter {
-  if (typeof roles.resolveCapabilities === 'function') return roles as RbacAdapter
-  const map = roles as RoleMap
-  // Only the roles in the map: every object also has a `constructor`.
-  return { resolveCapabilities: async ({ roleKey }) => Object.hasOwn(map, roleKey) ? [...map[roleKey]!] : [] }
 }
 
 export function createTenancy<S extends Record<string, unknown> = Record<string, never>>(

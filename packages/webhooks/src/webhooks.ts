@@ -1,4 +1,5 @@
 import type { Querier } from '@openprim/db'
+import type { PortableQuerier } from '@openprim/db/d1'
 import { isD1Client } from '@openprim/db/locking'
 import { writeOnce } from '@openprim/db/one-write'
 import { assertCan, type Actor } from '@openprim/util/actor'
@@ -13,9 +14,9 @@ import { webhooksDeliveries as deliveries, webhooksEndpoints as endpoints, type 
 import { createSender, type DeliverOptions } from './sender.js'
 import { webhookSecret } from './signature.js'
 
-export interface WebhooksOptions<Event extends string = string> {
-  /** Your Postgres client, or a D1 client. */
-  db: WebhooksDb
+export interface WebhooksOptions<Event extends string = string, S extends Record<string, unknown> = WebhooksSchema> {
+  /** Your Postgres client, or a D1 client. It can know the other tables of your app, too. */
+  db: PortableQuerier<S>
   /** At least 32 characters. The secret of every webhook is made from it, so a new one gives all of them a new secret. */
   secret: string
   /**
@@ -94,9 +95,10 @@ function checkOptions({ secret, fetch, events, userAgent, maxWebhooks, timeoutMs
 }
 
 /** Sends the events of your app to addresses that its users choose. Creating it reads nothing and starts nothing. */
-export function createWebhooks<const Event extends string>(options: WebhooksOptions<Event>): Webhooks<Event> {
-  const { db: client, secret, fetch, events: known, userAgent, maxWebhooks = 20, timeoutMs = 10_000, now = () => new Date(), onStopped } = options
+export function createWebhooks<const Event extends string, S extends Record<string, unknown> = WebhooksSchema>(options: WebhooksOptions<Event, S>): Webhooks<Event> {
+  const { secret, fetch, events: known, userAgent, maxWebhooks = 20, timeoutMs = 10_000, now = () => new Date(), onStopped } = options
   checkOptions({ secret, fetch, events: known, userAgent, maxWebhooks, timeoutMs })
+  const client = options.db as unknown as WebhooksDb
   const db = on(client)
   const isD1 = isD1Client(client)
   const isKnown = (type: string) => (known as readonly string[]).includes(type)

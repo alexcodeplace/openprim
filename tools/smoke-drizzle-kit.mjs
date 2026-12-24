@@ -202,6 +202,13 @@ const CASES = [
     installer: 'pushSchema',
     from: 'tenancy/store-db',
   },
+  {
+    name: 'tenancy',
+    schema: "export { members, tenants } from '@openprim/tenancy/store-db'\nexport { invitations } from '@openprim/tenancy/invitations'",
+    tables: ['tenancy_invitations', 'tenancy_members', 'tenancy_tenants'],
+    installer: 'pushSchema',
+    from: 'tenancy/invitations',
+  },
 ]
 
 const SCOPE = '@openprim/'

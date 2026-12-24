@@ -16,6 +16,8 @@ export type ApiKey = {
   id: string
   /** Whose key it is: a user, a team or a website. You decide. */
   owner: string
+  /** What its owner calls it, such as `Backup`. Left out when it was made without a name. */
+  name?: string
   /** What the key may do. */
   capabilities: string[]
   createdAt: Date
@@ -27,8 +29,11 @@ export type ApiKey = {
 
 /** Keys with permissions of their own. For a key that can do what a user can do, take `auth.keys` of `createCustomAuth`. */
 export type ApiKeys = {
-  /** Show `key` once: the database keeps only its hash. Check first that the signed-in user may do all of this themselves. */
-  issue(input: { owner: string; capabilities: readonly string[]; expiresAt?: Date | null }): Promise<{ id: string; key: string }>
+  /**
+   * Show `key` once: the database keeps only its hash. Check first that the signed-in user may do all of this themselves. With a `name` of up
+   * to 100 characters, people know later which key they can revoke.
+   */
+  issue(input: { owner: string; name?: string; capabilities: readonly string[]; expiresAt?: Date | null }): Promise<{ id: string; key: string }>
   /** Whose key this is and what it may do. Null when it is wrong, revoked or too old. */
   verify(key: string): Promise<Pick<ApiKey, 'id' | 'owner' | 'capabilities'> | null>
   /** The keys of one owner, or of everybody, without those that were revoked. Oldest first. */
@@ -44,10 +49,18 @@ export type ApiKeysOptions = {
   isOwnerActive?(owner: string): boolean | Promise<boolean>
 }
 
-function parseCapabilities(raw: string): string[] | null {
+type Scopes = { capabilities: string[]; name?: string }
+
+/**
+ * What the column `scopes` has: a list of capabilities, or `{ name, capabilities }` for a key with a name. A column for the name would be a
+ * migration for every app, also for those that name no key. An earlier version of this package refuses a key with a name.
+ */
+function parseScopes(raw: string): Scopes | null {
   try {
     const parsed = JSON.parse(raw) as unknown
-    return Array.isArray(parsed) && parsed.every((each) => typeof each === 'string') ? parsed : null
+    const { name, capabilities } = (Array.isArray(parsed) ? { capabilities: parsed } : parsed) as { name?: unknown; capabilities?: unknown }
+    if (!Array.isArray(capabilities) || !capabilities.every((each): each is string => typeof each === 'string')) return null
+    return { capabilities, ...(typeof name === 'string' ? { name } : {}) }
   } catch {
     return null
   }
@@ -58,13 +71,15 @@ export function dbApiKeys<S extends Record<string, unknown>>(client: PortableQue
   // The queries mean the same on Postgres and D1, so they are written once, with the types of PostgreSQL.
   const db = client as Querier<S>
   return {
-    async issue({ owner, capabilities, expiresAt = null }) {
+    async issue({ owner, name, capabilities, expiresAt = null }) {
       // The key of nobody would belong to everybody who has no ID.
       if (typeof owner !== 'string' || !owner.trim()) throw new TypeError('owner must not be empty')
       if (capabilities.some((each) => typeof each !== 'string' || !each.trim())) throw new TypeError('a capability must not be empty')
+      const label = name?.trim()
+      if (name !== undefined && (!label || label.length > 100)) throw new TypeError('the name of a key has 1 to 100 characters')
       const [id, prefix, secret] = [crypto.randomUUID(), generateOpaqueToken(9), generateOpaqueToken()]
       await db.insert(apiKeys).values({
-        id, prefix, secretHash: await sha256(secret), owner, scopes: JSON.stringify(capabilities), createdAt: new Date(), lastUsedAt: null, revokedAt: null, expiresAt,
+        id, prefix, secretHash: await sha256(secret), owner, scopes: JSON.stringify(label ? { name: label, capabilities } : capabilities), createdAt: new Date(), lastUsedAt: null, revokedAt: null, expiresAt,
       })
       return { id, key: `${prefix}.${secret}` }
     },
@@ -80,7 +95,7 @@ export function dbApiKeys<S extends Record<string, unknown>>(client: PortableQue
       if (!row || !(await verifyToken(secret, row.secretHash))) return null
       // Written so that a date that can't be read counts as over. D1 keeps dates as text.
       if (row.expiresAt && !(row.expiresAt > now)) return null
-      const capabilities = parseCapabilities(row.scopes)
+      const capabilities = parseScopes(row.scopes)?.capabilities
       if (!capabilities || (isOwnerActive && (await isOwnerActive(row.owner)) !== true)) return null
 
       if (now.getTime() - (row.lastUsedAt?.getTime() ?? 0) >= LAST_USED_THROTTLE_MS) {
@@ -99,7 +114,7 @@ export function dbApiKeys<S extends Record<string, unknown>>(client: PortableQue
         .where(and(isNull(apiKeys.revokedAt), owner === undefined ? undefined : eq(apiKeys.owner, owner), afterRow(apiKeys, cursor)))
         .orderBy(apiKeys.createdAt, apiKeys.id).limit(size + 1)
       const items = rows.slice(0, size).map(({ id, owner, scopes, createdAt, expiresAt, lastUsedAt }) =>
-        ({ id, owner, capabilities: parseCapabilities(scopes) ?? [], createdAt, expiresAt, lastUsedAt }))
+        ({ id, owner, ...(parseScopes(scopes) ?? { capabilities: [] }), createdAt, expiresAt, lastUsedAt }))
       return { items, nextCursor: rows.length > size ? items.at(-1)!.id : null }
     },
 
