@@ -3,7 +3,7 @@ import {
   type AIEvaluationAdapter, type EvaluationQuestion,
 } from '@openprim/ai/evaluation'
 import { CommentModerationError } from './errors.js'
-import { MAX_BODY_LEN, normalizeCommentInput } from './model.js'
+import { MAX_BODY_LEN, normalizeComment } from './model.js'
 import { runModeration } from './moderation-control.js'
 import type { CommentModerator } from './moderation.js'
 
@@ -49,7 +49,7 @@ export function decisionModerator(adapter: AIEvaluationAdapter, options: Comment
   return {
     async classify(input, outerControl) {
       try {
-        const normalized = normalizeCommentInput(input)
+        const normalized = normalizeComment(input)
         const deadline = outerControl === undefined ? timeoutMs : Math.min(timeoutMs, outerControl.timeoutMs)
         return await runModeration(deadline, outerControl?.signal, async control => {
           const started = performance.now()

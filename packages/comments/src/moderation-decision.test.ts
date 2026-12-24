@@ -5,8 +5,7 @@ import type { Querier } from '@openprim/db'
 import { EvaluationError, type AIEvaluationAdapter } from '@openprim/ai/evaluation'
 import { makeMockEvaluationAdapter } from '@openprim/ai/mock'
 import { decisionModerator, type CommentDecisionModeratorOptions } from './moderation-decision.js'
-import { moderate, postModerated } from './moderation.js'
-import { getById, post } from './store.js'
+import { getById, moderate, post } from './store.js'
 import { commentsSchema, commentsTableSql, type CommentsSchema } from './schema.js'
 
 const model = { id: 'fixture-evaluator', label: 'Synthetic evaluator', capabilities: { evaluate: {
@@ -173,15 +172,16 @@ describe('untrusted answers and classifier control', () => {
 
 describe('decision failures preserve generic moderation semantics', () => {
   it('holds malformed provider answers pending at post time and rejects queue reclassification unchanged', async () => {
-    const db = await database(), actor = { id: 'moderator', canModerate: true }
+    const db = await database(), actor = { userId: 'moderator', capabilities: ['comments.moderate'] }, sanitize = (text: string) => text
+    const { body, target, author: { kind: _kind, ...guest } } = input()
     vi.spyOn(console, 'warn').mockImplementation(() => {})
     for (const response of [undefined, {}, answer(undefined), answer(null), answer(NaN), answer(-1), answer(2)]) {
       const moderator = decisionModerator(adapterReturning(response), options())
-      const posted = await postModerated(db, input(), null, (text: string) => text, moderator)
+      const posted = await post(db, null, { body, target, guest }, { sanitize, moderator })
       expect(posted.status).toBe('pending')
-      const ref = await post(db, { ...input(), initialStatus: 'published' }, actor, (text: string) => text)
-      await expect(moderate(db, ref.id, moderator, actor)).rejects.toMatchObject({ code: 'COMMENT_MODERATION' })
-      expect((await getById(db, ref.id, actor))?.status).toBe('published')
+      const ref = await post(db, actor, { body, target, status: 'published' }, { sanitize })
+      await expect(moderate(db, actor, ref.id, moderator)).rejects.toMatchObject({ code: 'COMMENT_MODERATION' })
+      expect((await getById(db, actor, ref.id))?.status).toBe('published')
     }
   })
 })

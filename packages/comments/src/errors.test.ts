@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
 import {
-  CommentAuthzError,
   CommentNotFoundError,
   CommentSanitizationError,
   CommentValidationError,
@@ -13,7 +12,6 @@ describe('isCommentError — structural guard, instanceof-free', () => {
     const errors = [
       new CommentValidationError('body', 'empty'),
       new CommentNotFoundError('id=1'),
-      new CommentAuthzError('edit', 'u1', 'c1', 'not owner'),
       new CommentSanitizationError('missing sanitize fn'),
       new InvalidCursorError(),
     ]
@@ -41,11 +39,6 @@ describe('isCommentError — structural guard, instanceof-free', () => {
     expect(v.field).toBe('body')
     expect(v.detail).toBe('exceeds max')
     expect(v.code).toBe('COMMENT_VALIDATION')
-
-    const authz = new CommentAuthzError('remove', 'u2', 'c9', 'not moderator')
-    expect(authz.action).toBe('remove')
-    expect(authz.actorId).toBe('u2')
-    expect(authz.commentId).toBe('c9')
   })
 })
 

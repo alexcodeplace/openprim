@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
 import { clampLimit, decodeCursor, encodeCursor, type Keyset } from './cursor.js'
-import { deriveCreatedAt } from './derive.js'
 import { InvalidCursorError } from './errors.js'
 
 describe('encodeCursor / decodeCursor', () => {
@@ -60,18 +59,5 @@ describe('clampLimit', () => {
 
   it('truncates fractional values', () => {
     expect(clampLimit(5.9)).toBe(5)
-  })
-})
-
-describe('deriveCreatedAt', () => {
-  it('derives createdAtMs and re-derives createdAt ISO from it', () => {
-    const fixed = '2024-01-15T12:00:00.000Z'
-    const result = deriveCreatedAt(() => fixed)
-    expect(result.createdAtMs).toBe(Date.parse(fixed))
-    expect(result.createdAt).toBe(new Date(Date.parse(fixed)).toISOString())
-  })
-
-  it('throws on unparseable timestamp', () => {
-    expect(() => deriveCreatedAt(() => 'not-a-date')).toThrow(RangeError)
   })
 })
