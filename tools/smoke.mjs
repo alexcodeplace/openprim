@@ -1810,6 +1810,7 @@ const smokeWebhooks = createWebhooks({
   },
   events: ['order.paid'],
   userAgent: 'Smoke-Webhooks',
+  appWebhooks: true,
 })
 const webhookAdmin = { userId: 'admin-1', capabilities: ['webhooks.manage'] }
 await assert.rejects(smokeWebhooks.add(webhookAdmin, { name: 'Metadata', url: 'https://169.254.169.254/latest', events: ['order.paid'] }))
