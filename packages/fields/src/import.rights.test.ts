@@ -265,6 +265,8 @@ describe.each([['Postgres', postgres], ['D1', d1]] as const)('fields import on %
         VALUES (${id}, 'user', 'user-1', 'profile', 1, 'text', '/f:text', 'leaf', 0, false, 'Hello', ${stamp}, ${stamp})`],
       ['field_block_documents', sql`INSERT INTO field_block_documents (entity_type, entity_id, version, document, definition_versions, parent_revision_id, updated_by, updated_at)
         VALUES ('user', 'user-1', 1, ${document}, ${pins}, 'parent', 'someone', ${stamp})`],
+      ['field_block_documents', sql`INSERT INTO field_block_documents (entity_type, entity_id, version, document, definition_versions, parent_revision_id, updated_by, updated_at)
+        VALUES ('user', 'user-1', 1, ${document}, ${JSON.stringify({ 'block:hero': 2, 'group:profile': 2 })}, 'parent', 'someone', ${stamp})`], // it also has a newer one
       ['field_reusable_blocks', sql`INSERT INTO field_reusable_blocks (id, version, document, definition_versions, updated_by, updated_at) VALUES ('shared', 1, ${document}, ${pins}, 'someone', ${stamp})`],
       ['field_revisions', revision('{"profile":1}', null)],
       ['field_revisions', revision('{}', document)],

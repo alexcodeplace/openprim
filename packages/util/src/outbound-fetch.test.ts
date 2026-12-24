@@ -246,6 +246,7 @@ describe('deadlines over a real HTTP server (Node): the request deadline ends at
   it.each([
     ['an abort', undefined],
     ['an abort with a reason of its own', new TypeError('changed my mind')],
+    ['an abort with another failure as its reason', new OutboundFetchError('network')],
   ])('the signal of the request cancels a late body although the read was given none: %s', async (_name, reason) => {
     const controller = new AbortController()
     const response = await outboundFetch(origin + '/late', {}, { signal: controller.signal, timeoutMs: 5_000 })

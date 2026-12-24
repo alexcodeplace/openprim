@@ -14,6 +14,7 @@ The calls that prepared a part of a D1 batch are gone. Use these, or put several
 | `prepareRestoreContentRevisionD1` with `prepareRestoreFieldsRevisionD1` | `restoreEntryVersion(db, actor, id, revisionId, { version, sanitize })` |
 | `prepareCreateContentEntryD1(db, input, actor, deps)` alone | `createEntry(db, actor, input, options)` |
 | `prepareContentCommandD1(db, id, { patch, transition }, actor, deps)` alone | `updateEntry`, `publish`, `unpublish`, `schedule`, `setStatus`, `trash` and `restore`, several of them in `together` |
+| `prepareContentRevisionD1(db, { entry, type, status }, actor)` alone, before a change of your own | leave it out: `updateEntry` and `saveEntry` keep what was there as a version, and `updateEntry` takes your `revisionId` for it |
 | `prepareRestoreContentRevisionD1(db, id, revisionId, input, actor, deps)` alone | `restoreRevision(db, actor, id, revisionId, options)` |
 | `preparePermanentContentDeleteD1` and `prepareApplyPermanentContentDeleteD1` | `remove(db, actor, id)` |
 | `prepareSetBlockDocumentD1(db, ref, document, mutation, registry, context)` | `setBlockDocument(db, actor, { ref, document, registry, expectedVersion, operationId, parentRevisionId }, options)`, or `saveBlocks`, which also checks the document |
@@ -25,5 +26,7 @@ The calls that prepared a part of a D1 batch are gone. Use these, or put several
 - Gone from `@openprim/fields`: the types `D1BlockDocumentMutationOptions`, `D1FieldsRestoreMutation` and `D1FieldsRestoreResult`.
 - New in `@openprim/fields`: `saveBlocks`, `recordOptions`, and `parentRevisionId` for `listFieldsRevisions`, which finds the fields that belong to one version of yours.
 - New in `@openprim/content`: `updateEntry` and `restoreRevision` take a `revisionId` of yours for the version that they keep.
+
+Somebody who may change an entry with a password, but has no `readProtected`, gets it with empty body, fields and blocks, and `textHidden: true`. They can fill in a text, a field or blocks that are empty. A change of one that has something in it already is refused with `code: 'text-hidden'` (`CONTENT_TEXT_HIDDEN`, 422), also a list with rows, and also the `body` in `updateEntry`. Send only what they filled in.
 
 On D1, `saveEntry` keeps the fields and blocks as one version, which can have about 1.9 MB. For an entry with more, it refuses. Shorten a field with `setValues` first, which keeps no version.

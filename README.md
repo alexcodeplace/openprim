@@ -129,7 +129,7 @@ await executeRefund(db, actor, orderId, lines, refund)
 - [@openprim/realtime-react](https://openprim.net/packages/realtime-react): React hooks for live events and who's online.
 - [@openprim/record-store](https://openprim.net/packages/record-store): Append-only records you can page through, in memory, Postgres or D1.
 - [@openprim/search](https://openprim.net/packages/search): One search across everything in your app, with results grouped by type.
-- [@openprim/uploads](https://openprim.net/packages/uploads): File uploads: checks what a file really is, then stores it in Cloudflare R2 or Postgres.
+- [@openprim/uploads](https://openprim.net/packages/uploads): File uploads: checks what a file really is, then stores it in S3, R2, Vercel Blob or Postgres.
 - [@openprim/uploads-react](https://openprim.net/packages/uploads-react): Upload hooks and a media library for React.
 - [@openprim/util](https://openprim.net/packages/util): Small helpers for tokens, secrets, CSRF, health checks, logging and config.
 

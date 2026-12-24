@@ -70,8 +70,10 @@ await restoreEntryVersion(db, editor, id, revisionId, { version: saved.version, 
 - For a new entry, pass `null` as the id. Then there is no `version`.
 - `version` stands for the entry, its fields and its blocks. When somebody else saved any of them since, nothing changes and you get a `ContentLifecycleError` with `code: 'stale-version'`.
 - A field that you leave out keeps its value, and `null` removes it. `blocks` are always all blocks.
-- What it was until now is kept as one version in `listRevisions`, with fields and blocks. `restoreEntryVersion` brings all of it back.
+- What it was until now is kept as one version in `listRevisions`, with fields and blocks. `restoreEntryVersion` brings all of it back. For somebody without the right `fields.editReadOnly`, read-only fields keep the value of today, and `kept` in the answer names them, for example `['about.rank']`.
 - It asks for the rights of the entry, and for `fields.edit` when there are fields or blocks. Going back to a version also needs `manageTerms`, because a version has the categories and tags.
+- When the entry has a password and this person has no `readProtected`, body, fields and blocks come back empty, with `textHidden: true`. They can fill in what is empty: the text, a field, or the blocks. What has something in it already stays as it is, because a field is saved whole and they can't see what they would replace: a change of it is refused with `code: 'text-hidden'` and its place in `field`, for `updateEntry` too. So send only what they filled in, and leave out the rest.
+- The same call with the same `operationId` changes nothing the second time. With other fields or blocks it is refused.
 - `mayLink`, `media`, `fieldTypes` and `codeBlocks` are the same as in `@openprim/fields`. Run `pushSchema` of both packages.
 
 ## Finding entries
@@ -124,13 +126,13 @@ const file = await exportContent(db, actor, { types: ['post'], revisions: true }
 await importContent(otherDb, actor, JSON.parse(JSON.stringify(file)), { mode: 'merge', sanitize })
 ```
 
-The file has the entries, their categories and tags, and the types and statuses that they use. `revisions` adds their versions. `importContent` takes the entries with their categories and tags. `exportContent` needs these rights, and names the types when one is missing:
+The file has the entries, their categories and tags, and the types and statuses that they use. `revisions` adds their versions. `importContent` takes the entries with their categories and tags. Autosaves are not in the file, and neither are fields and blocks: take those with `exportFields` of `@openprim/fields`, or `exportFieldsD1` on D1. A type that does not exist is an error. `exportContent` needs these rights, and names the types when one is missing:
 
 - `content.export`, always
 - `readProtected` of each type that has entries with a password. The file has their texts, and never a password
 - `manageType` of each type with `canExport: false`
 - the right to change the entries, when you ask for `revisions`
 
-When something is refused, you get a `ContentLifecycleError` with a `code`, and its `publicError` says what to answer: 403, 404, 409 or 400.
+When something is refused, the `publicError` of the error says what to answer, with a `code` and a `status` such as 404, 409 or 422. Most are a `ContentLifecycleError`. These two calls throw a `ContentMigrateError`, a missing right such as `content.export` or `fields.edit` is a `PermissionDeniedError`, and what is wrong with fields or blocks comes from `@openprim/fields`.
 
 Entries from a version before content types were registered show up again after `await moveOldContent(db, { types })`. Run it once, after `pushSchema`, with all types of your code. When older entries have a type that is not among them, it changes nothing and names the type in an error. Add it, and say whether it is `public`.

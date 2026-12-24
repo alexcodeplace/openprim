@@ -6,10 +6,11 @@ import { registerFieldGroups } from './groups.js'
 import { pushSchema } from './migrate.js'
 import { makePgHarness } from './pg-harness.js'
 import type { FieldsChange } from './record-change.js'
-import { saveBlocks } from './record-options.js'
+import { recordOptions, saveBlocks } from './record-options.js'
+import { getValues } from './record-values.js'
 import { canonicalFieldGroupHash, type FieldGroup } from './schema.js'
 import { fieldsRecursiveEavForwardMigrationSql } from './migrations/recursive-eav.js'
-import { fieldsRuntimeMigrationSql } from './revisions.js'
+import { captureFieldsRevision, fieldsRuntimeMigrationSql, restoreFieldsRevision } from './revisions.js'
 import {
   DEFAULT_BLOCK_POLICY,
   EMPTY_BLOCK_DOCUMENT_VERSION,
@@ -28,7 +29,8 @@ import {
   type ReusableBlockResolver,
 } from './blocks.js'
 import type { FieldsAuthorization, FieldsContext } from './types.js'
-import type { Actor } from '@openprim/util/actor'
+import { system, type Actor } from '@openprim/util/actor'
+import { fieldsRequestHash } from './definition-lifecycle.js'
 
 const group: FieldGroup = Object.freeze({
   key: 'block_fields',
@@ -128,6 +130,69 @@ describe.each(await bothDatabases())('the blocks of a record on %s', (_name, { d
     await expect(save(more.version, block('a', '', { children: [block('c', '')] }))).rejects.toMatchObject(refused('roots.0.children.0.fieldGroups.block_fields.heading'))
     await expect(save(more.version, block('b', ''), block('a', ''))).rejects.toMatchObject(refused('roots.0.fieldGroups.block_fields.heading'))
     expect((await save(more.version, block('a', 'Now'))).document.roots).toHaveLength(1)
+  })
+
+  it('has an old and a new version of a block on one page, and changes a read-only field only for your own code', async () => {
+    const writer = { userId: 'writer', capabilities: ['fields.edit'] }, ref = { type: 'content', id: 'entry-3' }, now = new Date().toISOString()
+    const prices = (readOnly: boolean): FieldGroup => {
+      const price = { key: 'price', name: 'price', label: 'Price', type: 'number', defaultValue: 10, ...(readOnly ? { readOnly } : {}), settings: {} } as const
+      const note = { key: 'note', name: 'note', label: 'Note', type: 'text', settings: {} } as const
+      return { ...group, key: 'block_prices', title: 'Prices', fields: [price, note, { key: 'rows', name: 'rows', label: 'Rows', type: 'repeater', settings: { fields: [price, note] } }] }
+    }
+    const offer = (id: string, revision: number, values: object, ...children: InlineBlockNode[]): InlineBlockNode =>
+      ({ kind: 'inline', id, type: 'offer', blockDefinitionRevision: revision, fieldGroups: [{ groupKey: 'block_prices', definitionRevision: revision, values: { ...values } }], children })
+    const save = (version: string, roots: InlineBlockNode[], actor: Actor = writer) => saveBlocks(db, actor, { ref, document: { version: 1, roots }, version, parentRevisionId: 'r' })
+    const refused = (field: string) => ({ field, detail: 'is read-only' })
+
+    await registerFieldGroups(db, [prices(false)])
+    for (const [revision, title] of [[1, 'Offer'], [2, 'New offer']] as const) {
+      const definition = { key: 'offer', title, fieldGroupKeys: ['block_prices'], supports: { innerBlocks: true } }, hash = await fieldsRequestHash(definition)
+      await db.execute(sql`INSERT INTO field_block_definition_versions (block_key, revision, canonical_hash, definition, origin, created_at)
+        VALUES ('offer', ${revision}, ${hash}, ${JSON.stringify(definition)}, 'db', ${now})`)
+      if (revision === 2) await db.execute(sql`INSERT INTO field_block_definitions (key, origin, version, active, current_revision, canonical_hash, definition, created_at, updated_at)
+        VALUES ('offer', 'db', 2, true, 2, ${hash}, ${JSON.stringify(definition)}, ${now}, ${now})`)
+    }
+    const old = offer('a', 1, { price: 5, rows: [{ rowId: 'x', values: { price: 5 } }] }), first = await save(EMPTY_BLOCK_DOCUMENT_VERSION, [old])
+    await registerFieldGroups(db, [prices(true)])
+
+    const added = offer('b', 2, { price: 10, note: 'New' }), page = await save(first.version, [old, added])
+    expect(page).toMatchObject({ document: { roots: [old, added] }, definitionVersions: { 'block:offer': 2, 'group:block_prices': 2 } })
+    const at = 'fieldGroups.block_prices'
+    await expect(save(page.version, [offer('a', 1, { price: 6 }), added])).rejects.toMatchObject(refused(`roots.0.${at}.price`))
+    await expect(save(page.version, [offer('a', 1, { note: 'No price' }), added])).rejects.toMatchObject(refused(`roots.0.${at}.price`))
+    await expect(save(page.version, [offer('a', 1, { price: 5, rows: [{ rowId: 'x', values: { price: 6 } }] }), added])).rejects.toMatchObject(refused(`roots.0.${at}.rows.0.price`))
+    await expect(save(page.version, [old, offer('b', 1, { price: 11 })])).rejects.toMatchObject(refused(`roots.1.${at}.price`))
+    await expect(save(page.version, [old, offer('b', 2, { price: 10 }, offer('c', 2, { price: 99 }))])).rejects.toMatchObject(refused(`roots.1.children.0.${at}.price`))
+
+    const changed = await save(page.version, [offer('b', 2, { price: 10, note: 'Moved' }, offer('c', 2, {})), offer('a', 2, { price: 5, note: 'Up to date' })])
+    expect((await save(changed.version, [offer('a', 2, { price: 6 })], system)).document.roots).toMatchObject([{ id: 'a', fieldGroups: [{ values: { price: 6 } }] }])
+  })
+
+  it('goes back to blocks with the read-only values of today, or with their defaults when a block or row is gone', async () => {
+    const writer = { userId: 'writer', capabilities: ['fields.edit'] }, ref = { type: 'content', id: 'entry-4' }
+    const rating = { key: 'rating', name: 'rating', label: 'Rating', type: 'number', readOnly: true, defaultValue: 3, settings: {} } as const
+    const note = { key: 'note', name: 'note', label: 'Note', type: 'text', settings: {} } as const
+    await registerFieldGroups(db, [{ ...group, key: 'block_reviews', title: 'Reviews', fields: [rating, note, { key: 'rows', name: 'rows', label: 'Rows', type: 'repeater', settings: { fields: [rating, note] } }] }])
+    const codeBlocks = [defineFieldBlock({ key: 'review', title: 'Review', fieldGroupKeys: ['block_reviews'], supports: { innerBlocks: true } })]
+    const review = (id: string, values: object, ...children: InlineBlockNode[]): InlineBlockNode =>
+      ({ kind: 'inline', id, type: 'review', blockDefinitionRevision: 1, fieldGroups: [{ groupKey: 'block_reviews', definitionRevision: 1, values: { ...values } }], children })
+    const row = (rowId: string, rating: number) => ({ rowId, values: { rating } })
+    const next = async () => ({ ref, expectedVersion: (await getValues(db, ref)).version, operationId: crypto.randomUUID(), parentRevisionId: 'r' })
+    const page = async () => (await getBlockDocument(db, writer, { ref }, recordOptions()))!.document.roots
+    const save = (version: string, roots: InlineBlockNode[]) => saveBlocks(db, system, { ref, document: { version: 1, roots }, version, parentRevisionId: 'r' }, { codeBlocks })
+
+    const before = [review('a', { rating: 5, note: 'Old', rows: [row('x', 5), row('y', 4)] }, review('b', { rating: 5 })), review('c', { rating: 5, note: 'Back' })]
+    const first = await save(EMPTY_BLOCK_DOCUMENT_VERSION, before)
+    const { id: revisionId } = await captureFieldsRevision(db, writer, await next(), recordOptions())
+    await save(first.version, [review('b', { rating: 6 }), review('a', { rating: 8, note: 'New', rows: [row('x', 9)] })])
+
+    const command = { ...await next(), revisionId }, restored = await restoreFieldsRevision(db, writer, command, recordOptions()), at = 'fieldGroups.block_reviews'
+    expect(restored.kept).toEqual([`roots.0.${at}.rating`, `roots.0.${at}.rows.0.rating`, `roots.0.${at}.rows.1.rating`, `roots.0.children.0.${at}.rating`, `roots.1.${at}.rating`])
+    expect(await page()).toEqual([review('a', { rating: 8, note: 'Old', rows: [row('x', 9), row('y', 3)] }, review('b', { rating: 6 })), review('c', { rating: 3, note: 'Back' })])
+    expect(await restoreFieldsRevision(db, writer, command, recordOptions())).toEqual(restored)
+
+    expect(await restoreFieldsRevision(db, system, { ...await next(), revisionId }, recordOptions())).toMatchObject({ kept: [] })
+    expect(await page()).toEqual(before)
   })
 })
 

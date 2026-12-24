@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent, type MouseEvent } from 'react'
+import { useCallback, useState, type FormEvent, type MouseEvent } from 'react'
 import type { EntityTarget, MenuClient, MenuItemNode, MenuTarget } from './client.js'
 import { useMenuTree } from './hooks.js'
 
@@ -79,14 +79,19 @@ function MenuTreeItem({
   const [targetChoice, setTargetChoice] = useState(targetFromNode(item))
   const [customUrl, setCustomUrl] = useState(item.url ?? '')
 
-  // What the server has now. Without this, leaving a field would write an older text over it.
-  useEffect(() => setLabel(item.label), [item.label])
+  // The fields follow the server, or leaving one would write an older text over the new one. Here and not in an effect, which runs only
+  // after the row has shown its new name beside the old text.
   const savedChoice = targetFromNode(item)
   const savedUrl = item.url ?? ''
-  useEffect(() => {
-    setTargetChoice(savedChoice)
-    setCustomUrl(savedUrl)
-  }, [savedChoice, savedUrl])
+  const [saved, setSaved] = useState({ label: item.label, choice: savedChoice, url: savedUrl })
+  if (saved.label !== item.label || saved.choice !== savedChoice || saved.url !== savedUrl) {
+    setSaved({ label: item.label, choice: savedChoice, url: savedUrl })
+    if (saved.label !== item.label) setLabel(item.label)
+    if (saved.choice !== savedChoice || saved.url !== savedUrl) {
+      setTargetChoice(savedChoice)
+      setCustomUrl(savedUrl)
+    }
+  }
 
   const commitLabel = useCallback(() => {
     if (label !== item.label) void actions.updateItem(item.id, { label })

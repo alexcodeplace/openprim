@@ -82,17 +82,22 @@ export async function createEntry(db: ContentDb, actor: Actor, input: ContentWri
   })
 }
 
-/** Changes the fields that are in `patch`. The rest stays. */
+/** Changes the fields that are in `patch`. The rest stays. Whoever may not see the text of an entry with a password can't replace it. */
 export async function updateEntry(db: ContentDb, actor: Actor, id: string, patch: ContentUpdatePatch, options: EntryContentOptions & EntryChangeOptions & EntryRevisionOptions): Promise<ContentEntry> {
   const deps = { ...writeDependencies(options), revisionId: revisionIdOf(options) }
   const command = { patch, expectedUpdatedAt: options.version, operationId: options.operationId ?? crypto.randomUUID() }
   return shownTo(db, actor, await write(db, actor, options, {
     postgres: async (tx, hooks) => {
       await lockEntry(tx, id)
-      return updateContentEntry(tx, id, command, actor, { ...deps, hooks })
+      const before = patch?.body === undefined ? undefined : await readEntry(tx, id)
+      const entry = await updateContentEntry(tx, id, command, actor, { ...deps, hooks })
+      await assertTextSeen(tx, actor, before, entry)
+      return entry
     },
     d1: async (client, batch) => {
+      const before = patch?.body === undefined ? undefined : await readEntry(client, id)
       const { items, result } = await prepareContentCommandD1(client, id, command, actor, { ...deps, ...batch, prepareAuthority: () => [checkedBefore(client)] })
+      await assertTextSeen(client, actor, before, result.entry)
       return { items, result: result.entry }
     },
   }))
@@ -407,11 +412,18 @@ async function changeStatus(db: ContentDb, actor: Actor, id: string, to: string,
 }
 
 /** The text of an entry with a password is only for who may read it, as in a list. */
-export async function textIsHidden(db: ContentDb, actor: Actor, entry: ContentEntry): Promise<boolean> {
+export async function textIsHidden(db: Parameters<typeof resolveContentTypes>[0], actor: Actor, entry: ContentEntry): Promise<boolean> {
   if (!entry.passwordProtected) return false
   const type = (await resolveContentTypes(db)).find(({ key }) => key === entry.type)
   return !type || hidesText(actor, type, entry)
 }
+
+/** Nobody replaces a text that they may not see. The same call a second time changes nothing, so then it is fine. */
+async function assertTextSeen(reader: Reader, actor: Actor, before: ContentEntry | undefined, after: ContentEntry): Promise<void> {
+  if (!before?.body || after.updatedAt.getTime() === before.updatedAt.getTime()) return
+  if (await textIsHidden(reader, actor, before)) throw textNotSeen('body')
+}
+export const textNotSeen = (field: string) => new ContentLifecycleError('text-hidden', 'has something in it that you may not see, because the entry has a password. Leave it out, and it stays as it is', field)
 
 /** So whoever changes it without that right gets it back without its text. */
 const shownTo = async (db: ContentDb, actor: Actor, entry: ContentEntry): Promise<ContentEntry> => await textIsHidden(db, actor, entry) ? { ...entry, body: '' } : entry

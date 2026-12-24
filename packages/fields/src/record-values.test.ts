@@ -10,7 +10,9 @@ import type { SimpleFieldGroup } from './model.js'
 import { inTurn, rowsOf } from './one-write.js'
 import { makePgHarness } from './pg-harness.js'
 import { queryEntities } from './query.js'
+import { recordOptions } from './record-options.js'
 import { getValues, removeValues, setValues } from './record-values.js'
+import { captureFieldsRevision, restoreFieldsRevision } from './revisions.js'
 import { fieldGroups, fieldsSchema, fieldValues, type FieldGroup } from './schema.js'
 
 const editor: Actor = { userId: 'u1', capabilities: ['fields.edit'] }
@@ -224,6 +226,58 @@ describe.each(await bothDatabases())('values of a record on %s', (_name, { db, t
     await expect(setValues(db, editor, ref, { sale: { lines: [{ rowId: 'a', values: { price: 1 } }] } })).rejects.toMatchObject({ field: 'sale.lines.0.price' })
     const next = { ...sale, lines: [{ rowId: 'a', values: { price: 5, note: 'y' } }] }
     expect((await setValues(db, editor, ref, { sale: next })).values).toEqual({ sale: next })
+  })
+
+  it('goes back to a version with the read-only values of today', async () => {
+    const ref = { type: 'order', id: 'o2' }, next = async () => ({ ref, expectedVersion: (await getValues(db, ref)).version, operationId: crypto.randomUUID(), parentRevisionId: 'p' })
+    const keep = async () => (await captureFieldsRevision(db, editor, await next(), recordOptions())).id
+    const back = async (revisionId: string, actor = editor) => restoreFieldsRevision(db, actor, { ...await next(), revisionId }, recordOptions())
+    const line = (values: object) => ({ lines: [{ rowId: 'a', values }] }), values = async () => (await getValues(db, ref)).values
+    const nothing = await keep()
+    await setValues(db, editor, ref, { sale: line({ note: 'x' }) })
+    const unpriced = await keep()
+    await setValues(db, system, ref, { sale: { price: 5, ...line({ note: 'x', price: 5 }) } })
+    const priced = await keep()
+
+    await setValues(db, editor, ref, { sale: line({ note: 'y', price: 5 }) })
+    expect(await back(priced)).toMatchObject({ kept: [] })
+    expect(await values()).toEqual({ sale: { price: 5, ...line({ note: 'x', price: 5 }) } })
+    await setValues(db, system, ref, { sale: { price: 7, ...line({ note: 'y', price: 8 }) } })
+    const command = { ...await next(), revisionId: priced }, restored = await restoreFieldsRevision(db, editor, command, recordOptions())
+    expect(restored).toMatchObject({ kept: ['sale.price', 'sale.lines.0.price'] })
+    expect(await restoreFieldsRevision(db, editor, command, recordOptions())).toEqual(restored)
+    expect(await values()).toEqual({ sale: { price: 7, ...line({ note: 'x', price: 8 }) } })
+    expect(await back(priced, system)).toMatchObject({ kept: [] })
+    expect(await values()).toEqual({ sale: { price: 5, ...line({ note: 'x', price: 5 }) } })
+    await setValues(db, editor, ref, { sale: line({ note: 'z', price: 5 }) })
+    expect(await back(unpriced)).toMatchObject({ kept: ['sale.price', 'sale.lines.0.price'] })
+    expect(await values()).toEqual({ sale: { price: 5, ...line({ note: 'x', price: 5 }) } })
+    expect(await back(nothing)).toMatchObject({ kept: ['sale.price'] })
+    expect(await values()).toEqual({ sale: { price: 5 } })
+    // The row is gone, and its price has no default.
+    expect(await back(priced)).toMatchObject({ kept: ['sale.lines.0.price'] })
+    expect(await values()).toEqual({ sale: { price: 5, ...line({ note: 'x' }) } })
+    await back(nothing, system)
+    expect(await values()).toEqual({})
+    expect(await back(priced)).toMatchObject({ kept: ['sale.price', 'sale.lines.0.price'] })
+    expect(await values()).toEqual({ sale: line({ note: 'x' }) })
+  })
+
+  it('goes back to a version from before a read-only field was there, and keeps that field', async () => {
+    const ref = { type: 'shelf', id: 'b1' }, next = async () => ({ ref, expectedVersion: (await getValues(db, ref)).version, operationId: crypto.randomUUID(), parentRevisionId: 'p' })
+    const text = (key: string, more: object = {}) => ({ key, name: key, label: key, type: 'text' as const, settings: {}, ...more })
+    const shelf = (...fields: FieldGroup['fields']): FieldGroup =>
+      ({ key: 'shelf', title: 'Shelf', active: true, location: [[{ parameter: 'entityType', operator: 'eq', value: 'shelf' }]], fields })
+    await registerFieldGroups(db, [shelf(text('note'))])
+    await setValues(db, editor, ref, { shelf: { note: 'Old' } })
+    const { id: revisionId } = await captureFieldsRevision(db, editor, await next(), recordOptions())
+    await registerFieldGroups(db, [shelf(text('note'), text('place', { readOnly: true }))])
+    await setValues(db, system, ref, { shelf: { note: 'New', place: 'A1' } })
+
+    expect(await restoreFieldsRevision(db, editor, { ...await next(), revisionId }, recordOptions())).toMatchObject({ kept: ['shelf.place'] })
+    expect((await getValues(db, ref)).values).toEqual({ shelf: { note: 'Old', place: 'A1' } })
+    expect(await restoreFieldsRevision(db, system, { ...await next(), revisionId }, recordOptions())).toMatchObject({ kept: [] })
+    expect((await getValues(db, ref)).values).toEqual({ shelf: { note: 'Old' } })
   })
 
   it('hides what an unfinished import brought in, and does not mix with it', async () => {

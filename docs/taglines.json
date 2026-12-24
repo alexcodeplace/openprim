@@ -65,7 +65,7 @@
     "ui-editor": "A rich text editor for React, built on Tiptap.",
     "ui-primitives": "Accessible React components you can theme, from buttons to data tables.",
     "ui-tokens": "Colors, corners, shadows and type for your whole app, as CSS variables.",
-    "uploads": "File uploads: checks what a file really is, then stores it in Cloudflare R2 or Postgres.",
+    "uploads": "File uploads: checks what a file really is, then stores it in S3, R2, Vercel Blob or Postgres.",
     "uploads-react": "Upload hooks and a media library for React.",
     "util": "Small helpers for tokens, passwords, encryption, CSRF, logging and config."
   }

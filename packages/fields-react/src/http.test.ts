@@ -111,7 +111,9 @@ it('edit the blocks of a record, also those of an older definition', async () =>
   expect((await client.getBlocks(page)).groups).toMatchObject([
     { group: { title: 'A new title' }, revision: 2 }, { group: { title: 'Heading' }, revision: 1, insertable: false },
   ])
-  await client.removeBlocks(page, { version: saved.version })
+  const both = await client.setBlocks(page, { version: 1, roots: [...saved.document.roots, { ...hero('New', 2).roots[0]!, id: 'b2' }] }, { version: saved.version })
+  expect(await client.getBlocks(page)).toMatchObject({ document: both.document, groups: [{ revision: 2 }, { revision: 1, insertable: false }] })
+  await client.removeBlocks(page, { version: both.version })
   expect((await client.getBlocks(page)).document.roots).toEqual([])
 })
 
@@ -130,7 +132,8 @@ it('keep what a record was, compare it and bring it back', async () => {
   await expect(client.listRevisions(table, { cursor: 'x' })).rejects.toMatchObject({ code: 'INVALID_INPUT', fields: [{ field: 'cursor' }] })
   await expect(client.listRevisions(table, { cursor: `+275760-01-01T00:00:00.000Z ${kept.id}` })).rejects.toMatchObject({ code: 'INVALID_INPUT', fields: [{ field: 'cursor' }] })
 
-  const { version } = await client.restoreRevision(table, kept.id, { version: second.version })
+  const { version, kept: stayed } = await client.restoreRevision(table, kept.id, { version: second.version })
+  expect(stayed).toEqual([])
   expect(await client.getValues(table)).toMatchObject({ values: { specs: { weight: 1 } }, version })
 })
 

@@ -32,6 +32,7 @@ import { resolveContentStatus, resolveContentStatuses, type ResolvedContentStatu
 
 const FOR_VISITORS: Partial<Record<ContentLifecycleErrorCode, { code: string; status: number }>> = {
   validation: { code: 'CONTENT_INVALID', status: 422 },
+  'text-hidden': { code: 'CONTENT_TEXT_HIDDEN', status: 422 },
   'access-denied': { code: 'CONTENT_NOT_FOUND', status: 404 },
   'not-found': { code: 'CONTENT_NOT_FOUND', status: 404 },
   conflict: { code: 'CONTENT_ADDRESS_TAKEN', status: 409 },
@@ -41,6 +42,8 @@ const FOR_VISITORS: Partial<Record<ContentLifecycleErrorCode, { code: string; st
 
 export type ContentLifecycleErrorCode =
   | 'validation'
+  /** The entry has a password, and this would replace something that the person may not see. */
+  | 'text-hidden'
   | 'access-denied'
   | 'not-found'
   | 'conflict'

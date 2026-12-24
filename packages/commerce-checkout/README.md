@@ -163,8 +163,8 @@ await checkout.start({ ...input, total: quote.total, idempotencyKey })
 - **When that delivery fails,** `stripeCheckout` and `paypalCheckout` try it again with `finishOpen`. With `startCheckout` you get a
   `FulfillmentIncompleteError`: call `settleCheckout(deps, error.context.orderId, '')` to try it again.
 - **Another code or another way of shipping is another order,** so it needs a new `idempotencyKey`, as a changed cart does.
-- Pass `isMember` for codes with `membersOnly`. The checkout knows itself whether it is the first purchase. A buyer gets a
-  code with `firstPurchaseOnly` for one order, also while that one still waits for its money.
+- Pass `isMember` for codes with `membersOnly`. The checkout knows itself whether it is the first purchase. A buyer uses
+  one code with `firstPurchaseOnly`, for one order. That order counts also while it still waits for its money.
 - **With several sellers,** a code counts for the products of the shop only, also for its minimum and maximum, and shipping is the shop's.
   For codes and shipping of sellers, use the purchases of `@openprim/commerce-marketplace`.
 - **In KWD, BHD, JOD, OMR and TND, and in HUF and TWD with PayPal,** a provider refuses some totals. A percentage is rounded for that. It works

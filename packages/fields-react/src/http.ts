@@ -25,8 +25,11 @@ export interface FieldsClient {
   diffRevisions(record: RecordRef, leftRevisionId: string, rightRevisionId: string): Promise<FieldsRevisionDiff>
   /** Keeps what the record is now. `version` is the one of `getValues`, also for a record with blocks. */
   saveRevision(record: RecordRef, options: { version: string }): Promise<FieldsRevision>
-  /** Makes the record what it was. The `revision` in the answer is what it was until now, so you can go back. */
-  restoreRevision(record: RecordRef, revisionId: string, options: { version: string }): Promise<{ version: string; revision: FieldsRevision }>
+  /**
+   * Makes the record what it was. The `revision` in the answer is what it was until now, so you can go back. `kept` names the read-only
+   * fields that did not go back, because this person may not change them.
+   */
+  restoreRevision(record: RecordRef, revisionId: string, options: { version: string }): Promise<{ version: string; revision: FieldsRevision; kept: readonly string[] }>
 
   /** The options pages that this person may read or change. */
   listOptionsPages(): Promise<ResolvedOptionsPage[]>
