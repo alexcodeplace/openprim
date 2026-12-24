@@ -46,3 +46,12 @@ it('deletes a reply too that is being saved while everything on its record is de
   const left = await list(pg.db, moderator, { target: record, status: ['pending', 'published', 'spam', 'trashed'] })
   expect(left.items).toEqual([])
 })
+
+it('refuses a client without transactions, and changes nothing', async () => {
+  const kept = await post(pg.db, ann, { target: { type: 'post', id: 'kept' }, body: 'kept' }, text)
+  const queryOnly = new Proxy(pg.db, { get: (db, name) => name === 'transaction' ? undefined : Reflect.get(db, name) })
+  for (const change of [() => remove(queryOnly, ann, kept.id), () => removeTarget(queryOnly, moderator, kept.target), () => post(queryOnly, ann, { target, body: 'x' }, text)]) {
+    await expect(change()).rejects.toThrow('neon(url, schema)')
+  }
+  expect(await getById(pg.db, moderator, kept.id)).toEqual(kept)
+})

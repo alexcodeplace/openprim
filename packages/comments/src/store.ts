@@ -310,7 +310,6 @@ async function change<T>(db: CommentsDb, actor: Actor | null, { onChange }: Chan
     return result
   }
   const q = on(db)
-  if (supportsPostgresTransactions(q)) return q.transaction(run, { isolationLevel: 'read committed' })
-  if (onChange) throw new TypeError('onChange needs a database client with transactions')
-  return run(q)
+  if (!supportsPostgresTransactions(q)) throw new TypeError('this database client has no transactions. For Neon, use neon(url, schema) from @openprim/db/neon. For another Drizzle client that has them, use fromDrizzle(client) from @openprim/db')
+  return q.transaction(run, { isolationLevel: 'read committed' })
 }
