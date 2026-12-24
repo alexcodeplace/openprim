@@ -5,7 +5,7 @@
     "access": "public",
     "registry": "https://registry.npmjs.org/"
   },
-  "description": "A menu editor for React.",
+  "description": "React editor for nested navigation menus, for the admin page of your own CMS.",
   "homepage": "https://openprim.net/packages/menus-react",
   "keywords": [
     "menu-editor",
@@ -13,6 +13,7 @@
     "navigation-menu",
     "nested-menu",
     "cms",
+    "admin",
     "react",
     "react-hooks",
     "typescript"

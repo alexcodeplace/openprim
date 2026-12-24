@@ -194,6 +194,50 @@ describe.each(await bothDatabases())('the blocks of a record on %s', (_name, { d
     expect(await restoreFieldsRevision(db, system, { ...await next(), revisionId }, recordOptions())).toMatchObject({ kept: [] })
     expect(await page()).toEqual(before)
   })
+
+  it('asks for a cloneResolver when a clone field in a block changed, and leaves one that stayed the same alone', async () => {
+    const writer = { userId: 'writer', capabilities: ['fields.edit'] }, ref = { type: 'content', id: 'entry-5' }
+    const price = { key: 'price', name: 'price', label: 'Price', type: 'number', readOnly: true, settings: {} } as const
+    const note = { key: 'note', name: 'note', label: 'Note', type: 'text', settings: {} } as const
+    const copy = { key: 'copy', name: 'copy', label: 'Copy', type: 'clone', settings: { sourceGroupKeys: ['block_prices'] } } as const
+    await registerFieldGroups(db, [{ ...group, key: 'block_copies', title: 'Copies', fields: [note, copy, { key: 'rows', name: 'rows', label: 'Rows', type: 'repeater', settings: { fields: [copy] } }] }])
+    const codeBlocks = [defineFieldBlock({ key: 'copies', title: 'Copies', fieldGroupKeys: ['block_copies'], supports: { innerBlocks: true } })]
+    const looking = recordOptions({ cloneResolver: { resolve: () => [price, note] } }), without = recordOptions()
+    const copies = (id: string, values: object, ...children: InlineBlockNode[]): InlineBlockNode =>
+      ({ kind: 'inline', id, type: 'copies', blockDefinitionRevision: 1, fieldGroups: [{ groupKey: 'block_copies', definitionRevision: 1, values: { ...values } }], children })
+    const page = (text: string, own = 5, inRow = 5, inside = 5) =>
+      copies('a', { note: text, copy: { price: own }, rows: [{ rowId: 'x', values: { copy: { price: inRow } } }] }, copies('b', { copy: { price: inside } }))
+    const stored = () => getBlockDocument(db, writer, { ref }, without), saved = async () => (await stored())!.document.roots
+    const save = async (roots: InlineBlockNode[], options = without, actor: Actor = writer) => {
+      const registry = await resolveFieldBlocks(db, { codeBlocks }), expectedVersion = (await stored())?.version ?? EMPTY_BLOCK_DOCUMENT_VERSION
+      const document = await validateBlockDocument({ version: 1, roots }, registry, noReusable, { ...looking, actor }, DEFAULT_BLOCK_POLICY)
+      return setBlockDocument(db, actor, { ref, document, registry, expectedVersion, operationId: crypto.randomUUID(), parentRevisionId: 'r' }, options)
+    }
+    const next = async () => ({ ref, expectedVersion: (await getValues(db, ref)).version, operationId: crypto.randomUUID(), parentRevisionId: 'r' })
+    const at = 'fieldGroups.block_copies', asks = (field: string) => ({ code: 'capability-unavailable', field })
+
+    await save([page('Old')], without, system)
+    const { id: revisionId } = await captureFieldsRevision(db, writer, await next(), without)
+    const back = async (options = without) => restoreFieldsRevision(db, writer, { ...await next(), revisionId }, options)
+    await save([page('New')])
+    await expect(save([page('New', 6)])).rejects.toMatchObject(asks(`roots.0.${at}.copy`))
+    await expect(save([page('New', 5, 6)])).rejects.toMatchObject(asks(`roots.0.${at}.rows.0.copy`))
+    await expect(save([page('New', 5, 5, 6)])).rejects.toMatchObject(asks(`roots.0.children.0.${at}.copy`))
+    await expect(save([page('New'), copies('c', { copy: { price: 5 } })])).rejects.toMatchObject(asks(`roots.1.${at}.copy`))
+    await expect(save([page('New', 6)], looking)).rejects.toMatchObject({ field: `roots.0.${at}.copy.price`, detail: 'is read-only' })
+    expect(await saved()).toEqual([page('New')])
+
+    expect(await back()).toMatchObject({ kept: [] })
+    expect(await saved()).toEqual([page('Old')])
+    await save([page('New', 5, 5, 7)], without, system)
+    await expect(back()).rejects.toMatchObject(asks(`roots.0.children.0.${at}.copy`))
+    expect(await back(looking)).toMatchObject({ kept: [`roots.0.children.0.${at}.copy.price`] })
+    expect(await saved()).toEqual([page('Old', 5, 5, 7)])
+    // The blocks are gone, so their read-only fields would start again.
+    await save([], without, system)
+    await expect(back()).rejects.toMatchObject(asks(`roots.0.${at}.copy`))
+    expect(await saved()).toEqual([])
+  })
 })
 
 describe('native field blocks', () => {

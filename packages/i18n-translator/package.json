@@ -5,18 +5,19 @@
     "access": "public",
     "registry": "https://registry.npmjs.org/"
   },
-  "description": "Translates your content with AI and keeps track of what needs redoing.",
+  "description": "Translate database content with AI in TypeScript, and keep translations up to date when the original changes.",
   "homepage": "https://openprim.net/packages/i18n-translator",
   "keywords": [
     "ai-translation",
     "machine-translation",
     "content-translation",
-    "outdated-translations",
-    "llm",
+    "translations",
+    "multilingual",
     "localization",
     "i18n",
-    "typescript",
-    "drizzle"
+    "llm",
+    "drizzle",
+    "typescript"
   ],
   "license": "Apache-2.0",
   "type": "module",

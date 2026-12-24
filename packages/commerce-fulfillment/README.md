@@ -1,5 +1,7 @@
 # Commerce fulfillment
 
+What happens after an order is paid: parcels with tracking numbers, downloads, and vouchers with a signed code. It works with the orders of `@openprim/commerce-orders` in your Postgres, and you connect your own carrier.
+
 More on the package page: [openprim.net/packages/commerce-fulfillment](https://openprim.net/packages/commerce-fulfillment)
 
 ## Marking parcels as sent

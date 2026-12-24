@@ -1,6 +1,6 @@
 # @openprim/entitlements
 
-Entitlements for your plans: who's on which plan, until when, and what it includes.
+It knows which plan a customer has, until when, and what the plan includes. Ask `can` before you show a feature, and `quota` for a number, such as how many seats they get.
 
 More on the package page: [openprim.net/packages/entitlements](https://openprim.net/packages/entitlements)
 

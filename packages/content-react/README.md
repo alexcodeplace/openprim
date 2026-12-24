@@ -1,6 +1,6 @@
 # @openprim/content-react
 
-A content editor for React with autosave, plus a consent banner.
+The writing side of `@openprim/content` for React: a form for a post, plus hooks to list, autosave, schedule and publish. It goes into an admin page of your own and talks to one route on your server.
 
 More on the package page: [openprim.net/packages/content-react](https://openprim.net/packages/content-react)
 

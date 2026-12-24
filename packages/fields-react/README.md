@@ -1,6 +1,6 @@
 # @openprim/fields-react
 
-React editors for custom fields and content blocks.
+React forms for the custom fields and content blocks of `@openprim/fields`. There's also a builder with which people define the fields themselves.
 
 More on the package page: [openprim.net/packages/fields-react](https://openprim.net/packages/fields-react)
 

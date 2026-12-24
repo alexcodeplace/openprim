@@ -5,21 +5,19 @@
     "access": "public",
     "registry": "https://registry.npmjs.org/"
   },
-  "description": "Authentication: sign-in, sessions, API keys and OAuth. Use the built-in engine or plug in Better Auth.",
+  "description": "Authentication for TypeScript apps in your own database: sign-in, sessions, password reset and API keys. Drizzle on Postgres or Cloudflare D1.",
   "homepage": "https://openprim.net/packages/auth",
   "keywords": [
     "authentication",
     "login",
     "sessions",
+    "password-reset",
     "api-keys",
-    "oauth",
-    "oidc",
-    "otp",
-    "permissions",
     "better-auth",
-    "typescript",
+    "cloudflare-d1",
     "drizzle",
-    "postgres"
+    "postgres",
+    "typescript"
   ],
   "license": "Apache-2.0",
   "type": "module",

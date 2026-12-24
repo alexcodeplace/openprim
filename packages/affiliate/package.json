@@ -5,17 +5,16 @@
     "access": "public",
     "registry": "https://registry.npmjs.org/"
   },
-  "description": "Referral links, commissions, fraud checks and payouts for a partner program.",
+  "description": "Affiliate and referral program for TypeScript apps: links, commissions and payouts with Stripe or PayPal. Drizzle and Postgres.",
   "homepage": "https://openprim.net/packages/affiliate",
   "keywords": [
-    "affiliate-program",
-    "referral-program",
-    "referral-links",
     "affiliate",
+    "affiliate-program",
     "referral",
+    "referral-program",
     "commission",
     "payouts",
-    "fraud-detection",
+    "stripe",
     "typescript",
     "drizzle",
     "postgres"

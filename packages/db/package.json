@@ -5,21 +5,19 @@
     "access": "public",
     "registry": "https://registry.npmjs.org/"
   },
-  "description": "One typed database client for Postgres and Cloudflare D1, built on Drizzle.",
+  "description": "Typed Drizzle client for Postgres, Neon and Cloudflare D1, with transactions, locks and a rate limiter.",
   "homepage": "https://openprim.net/packages/db",
   "keywords": [
-    "database-client",
-    "transactions",
-    "advisory-lock",
-    "bulk-insert",
-    "upsert",
-    "database",
-    "typescript",
     "drizzle",
+    "drizzle-orm",
     "postgres",
     "neon",
+    "cloudflare-d1",
+    "transactions",
+    "rate-limiting",
+    "advisory-lock",
     "pglite",
-    "d1"
+    "typescript"
   ],
   "license": "Apache-2.0",
   "type": "module",

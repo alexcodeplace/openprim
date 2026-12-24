@@ -5,18 +5,17 @@
     "access": "public",
     "registry": "https://registry.npmjs.org/"
   },
-  "description": "Sales tax and VAT for a checkout: your own rates by country, state and category, or Stripe Tax.",
+  "description": "Sales tax and VAT in TypeScript: your own rates by country, state and category, or Stripe Tax.",
   "homepage": "https://openprim.net/packages/tax",
   "keywords": [
+    "tax",
     "vat",
     "sales-tax",
+    "gst",
     "tax-calculation",
     "vat-calculation",
     "vat-rates",
     "stripe-tax",
-    "gst",
-    "tax-inclusive-pricing",
-    "checkout",
     "ecommerce",
     "typescript"
   ],

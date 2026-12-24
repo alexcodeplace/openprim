@@ -5,19 +5,17 @@
     "access": "public",
     "registry": "https://registry.npmjs.org/"
   },
-  "description": "Small helpers for tokens, secrets, CSRF, health checks, logging and config.",
+  "description": "Small TypeScript helpers for web apps: encryption, CSRF, rate limits per visitor, health checks and config.",
   "homepage": "https://openprim.net/packages/util",
   "keywords": [
     "csrf",
-    "password-hashing",
     "encryption",
     "hmac",
     "secure-tokens",
-    "idempotency",
-    "logger",
+    "rate-limiting",
+    "health-check",
+    "fetch",
     "config",
-    "http-cache",
-    "memoize",
     "utilities",
     "typescript"
   ],

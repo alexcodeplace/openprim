@@ -5,20 +5,19 @@
     "access": "public",
     "registry": "https://registry.npmjs.org/"
   },
-  "description": "Reach people by email, web push or in-app inbox, whichever they've chosen.",
+  "description": "In-app notifications, email and web push for TypeScript apps, with the inbox in your own Postgres or Cloudflare D1.",
   "homepage": "https://openprim.net/packages/notifications",
   "keywords": [
-    "web-push",
-    "push-notifications",
+    "notifications",
     "in-app-notifications",
     "notification-inbox",
-    "notification-preferences",
+    "notification-center",
+    "web-push",
+    "push-notifications",
     "email-notifications",
-    "notifications",
-    "vapid",
-    "typescript",
     "drizzle",
-    "postgres"
+    "postgres",
+    "typescript"
   ],
   "license": "Apache-2.0",
   "type": "module",

@@ -1,8 +1,8 @@
 # Commerce cart
 
-More on the package page: [openprim.net/packages/commerce-cart](https://openprim.net/packages/commerce-cart)
+A shopping cart for an ecommerce app in TypeScript, saved in your own Postgres with Drizzle. Guests have a cart before they sign in, and `merge` moves it to their account afterwards.
 
-A shopping cart in your Postgres, for guests and for users who are signed in.
+More on the package page: [openprim.net/packages/commerce-cart](https://openprim.net/packages/commerce-cart)
 
 ```ts
 import { applyToCart, type CartOwner, type CartRequest } from '@openprim/commerce-cart'

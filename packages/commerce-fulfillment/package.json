@@ -5,19 +5,18 @@
     "access": "public",
     "registry": "https://registry.npmjs.org/"
   },
-  "description": "Digital access, vouchers and shipping. Connect your own carrier.",
+  "description": "Order fulfillment in TypeScript: parcels with tracking numbers, digital downloads and vouchers, on Drizzle and Postgres.",
   "homepage": "https://openprim.net/packages/commerce-fulfillment",
   "keywords": [
+    "ecommerce",
     "order-fulfillment",
     "shipping",
-    "shipping-labels",
     "shipment-tracking",
-    "shipping-rates",
-    "vouchers",
     "digital-downloads",
-    "ecommerce",
+    "vouchers",
     "typescript",
     "drizzle",
+    "drizzle-orm",
     "postgres"
   ],
   "license": "Apache-2.0",

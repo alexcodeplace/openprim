@@ -5,21 +5,19 @@
     "access": "public",
     "registry": "https://registry.npmjs.org/"
   },
-  "description": "Posts and pages with drafts, scheduling, revision history and feeds.",
+  "description": "An embedded headless CMS for Astro, Hono and Cloudflare Workers apps: drafts, scheduling and versions on D1 or Postgres.",
   "homepage": "https://openprim.net/packages/content",
   "keywords": [
     "cms",
     "headless-cms",
+    "embedded-cms",
+    "astro",
+    "cloudflare-d1",
+    "cloudflare-workers",
     "blog",
-    "drafts",
-    "scheduled-publishing",
-    "revision-history",
-    "rss",
-    "full-text-search",
-    "typescript",
     "drizzle",
     "postgres",
-    "d1"
+    "typescript"
   ],
   "license": "Apache-2.0",
   "type": "module",

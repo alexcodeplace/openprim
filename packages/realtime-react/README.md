@@ -1,6 +1,6 @@
 # @openprim/realtime-react
 
-React hooks for live events and who's online.
+React hooks for live events over a WebSocket that reconnects by itself. All hooks under one provider share a connection.
 
 More on the package page: [openprim.net/packages/realtime-react](https://openprim.net/packages/realtime-react)
 

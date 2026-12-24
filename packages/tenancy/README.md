@@ -1,6 +1,6 @@
 # @openprim/tenancy
 
-Teams, members, roles and permissions for multi-tenant apps.
+Teams, their members and what each role may do, in your own Postgres or Cloudflare D1. `teams.can(teamId, userId, 'projects:write')` answers in front of a route, and for Postgres there's row-level security to keep the rows of each customer apart.
 
 More on the package page: [openprim.net/packages/tenancy](https://openprim.net/packages/tenancy)
 

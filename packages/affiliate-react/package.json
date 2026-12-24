@@ -5,13 +5,14 @@
     "access": "public",
     "registry": "https://registry.npmjs.org/"
   },
-  "description": "React hooks for a partner dashboard: links, earnings and payout requests.",
+  "description": "React hooks for an affiliate or referral dashboard: links, earnings and payout requests.",
   "homepage": "https://openprim.net/packages/affiliate-react",
   "keywords": [
+    "affiliate",
     "affiliate-dashboard",
     "partner-dashboard",
+    "referral-program",
     "referral-links",
-    "affiliate",
     "commission",
     "payouts",
     "react",

@@ -1,9 +1,8 @@
 # Affiliate and referral React workspace
 
-More on the package page: [openprim.net/packages/affiliate-react](https://openprim.net/packages/affiliate-react)
+React hooks for the page where your partners see their links and earnings and ask for a payout. `@openprim/affiliate` keeps the numbers on your server.
 
-Headless, owner-scoped program participation over injected authenticated server methods.
-No browser earnings, account funding, destination verification or payout approval logic.
+More on the package page: [openprim.net/packages/affiliate-react](https://openprim.net/packages/affiliate-react)
 
 ```tsx
 import { ProgramProvider, usePrograms } from '@openprim/affiliate-react'
@@ -21,6 +20,9 @@ function ProgramControls() {
   <ProgramControls />
 </ProgramProvider>
 ```
+
+Headless, owner-scoped program participation over injected authenticated server methods.
+No browser earnings, account funding, destination verification or payout approval logic.
 
 The host's server authenticates the real actor, resolves allowed program versions and
 original account purpose/currency, and invokes `/programs`, `/conversions` and

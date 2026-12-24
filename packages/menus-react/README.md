@@ -1,6 +1,6 @@
 # @openprim/menus-react
 
-A menu editor for React.
+A menu editor for React that shows a change at once and takes it back when saving fails. `@openprim/menus` stores the menus and has the route behind it.
 
 More on the package page: [openprim.net/packages/menus-react](https://openprim.net/packages/menus-react)
 
