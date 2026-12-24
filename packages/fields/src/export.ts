@@ -224,7 +224,7 @@ async function readDocuments(db: FieldsReader, scope: SQLWrapper): Promise<reado
     )) ORDER BY entity_type,entity_id`)
 }
 
-async function exportEntityValues(
+export async function exportEntityValues(
   rows: readonly NodeRow[],
   ref: EntityRef,
   registry: FieldTypeRegistry,
