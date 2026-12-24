@@ -10,7 +10,7 @@ export type { StockReservation, StockReservationTarget } from '@openprim/commerc
 
 export type StockCommitmentState = 'draft' | 'committed' | 'paid' | 'cancelled' | 'unknown'
 export interface StockCommitmentFacts extends StockReservationTarget {
-  skuId: string
+  variantId: string
   qty: number
   state: StockCommitmentState
 }
@@ -54,14 +54,14 @@ async function context<S extends InventorySchema>(tx: PostgresTransaction<S>, so
   let facts: StockCommitmentFacts
   try {
     const identity = copyTarget(result)
-    const skuId = uuid(result.skuId, 'skuId'), qty = result.qty, state = result.state
+    const variantId = uuid(result.variantId, 'variantId'), qty = result.qty, state = result.state
     if (!Number.isSafeInteger(qty) || qty < 1 || qty > 2147483647 || !['draft', 'committed', 'paid', 'cancelled', 'unknown'].includes(state)) throw new StockReservationError('STOCK_RESERVATION_INTEGRITY')
-    facts = { ...identity, skuId, qty, state }
+    facts = { ...identity, variantId, qty, state }
   } catch { throw new StockReservationError('STOCK_RESERVATION_INTEGRITY') }
   if (facts.reservationId !== target.reservationId || facts.holderRef !== target.holderRef) throw new StockReservationError('STOCK_RESERVATION_NOT_FOUND')
   const locked = await lockReservation(tx, target.reservationId, target.holderRef)
   if (!locked) throw new StockReservationError('STOCK_RESERVATION_NOT_FOUND')
-  if (facts.skuId !== locked.row.skuId || facts.qty !== locked.row.qty) throw new StockReservationError('STOCK_RESERVATION_CONFLICT')
+  if (facts.variantId !== locked.row.variantId || facts.qty !== locked.row.qty) throw new StockReservationError('STOCK_RESERVATION_CONFLICT')
   return { facts, locked, now: await clock(tx) }
 }
 
@@ -90,7 +90,7 @@ export async function commitStockReservation<S extends InventorySchema>(tx: Post
       eq(stockReservation.id, target.reservationId), eq(stockReservation.holderRef, target.holderRef),
       isNull(stockReservation.committedAt), isNull(stockReservation.consumedAt), isNull(stockReservation.releasedAt),
     )).returning()
-    if (!committed || committed.id !== row.id || committed.skuId !== row.skuId || committed.holderRef !== row.holderRef
+    if (!committed || committed.id !== row.id || committed.variantId !== row.variantId || committed.holderRef !== row.holderRef
       || committed.qty !== row.qty || committed.expiresAt.getTime() !== row.expiresAt.getTime()
       || committed.committedAt?.getTime() !== now.getTime() || committed.consumedAt !== null || committed.releasedAt !== null) {
       throw new StockReservationError('STOCK_RESERVATION_INTEGRITY')

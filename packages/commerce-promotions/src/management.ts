@@ -4,9 +4,9 @@ import { PromotionError } from './errors.js'
 import * as input from './input.js'
 import { clock, loadPromotion, ownedBy, withRecipients } from './reads.js'
 import { promo, promoRecipient, promoReservation, type PromotionsSchema } from './schema.js'
-import type { CreatePromotionInput, ManagedPromotion, PromotionDefinition, PromotionOwner, PromotionTarget, ReplacePromotionInput } from './types.js'
+import type { CreatePromotionInput, ManagedPromotion, PromotionOwner, PromotionTarget, ReplacePromotionInput } from './types.js'
 
-function values(definition: PromotionDefinition, owner: PromotionOwner): typeof promo.$inferInsert {
+function values(definition: input.SavedDefinition, owner: PromotionOwner): typeof promo.$inferInsert {
   return {
     code: definition.code, kind: definition.kind, valueBps: definition.valueBps ?? null,
     valueAmount: definition.valueAmount ?? null, currency: definition.currency ?? null,

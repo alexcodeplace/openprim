@@ -30,7 +30,7 @@ describe('reserve concurrency (real Postgres)', () => {
   }, 30_000)
 
   it('deterministic interleave: one winner, loser → OversoldError, exactly one row', async () => {
-    await db.transaction((tx) => setInventory(tx, { skuId: INTERLEAVE_SKU, quantityTotal: 1 }))
+    await db.transaction((tx) => setInventory(tx, { variantId: INTERLEAVE_SKU, quantityTotal: 1 }))
 
     let resolveHold!: () => void
     const hold = new Promise<void>((resolve) => {
@@ -43,7 +43,7 @@ describe('reserve concurrency (real Postgres)', () => {
     })
 
     const txA = db.transaction(async (txA) => {
-      await reserve(txA, { skuId: INTERLEAVE_SKU, qty: 1, holderRef: 'A', now: NOW })
+      await reserve(txA, { variantId: INTERLEAVE_SKU, qty: 1, holderRef: 'A', now: NOW })
       txALocked()
       await hold
     })
@@ -51,7 +51,7 @@ describe('reserve concurrency (real Postgres)', () => {
     await txAHasLock
 
     const txB = db.transaction(async (txB) => {
-      await reserve(txB, { skuId: INTERLEAVE_SKU, qty: 1, holderRef: 'B', now: NOW })
+      await reserve(txB, { variantId: INTERLEAVE_SKU, qty: 1, holderRef: 'B', now: NOW })
     })
 
     await sleep(400)
@@ -73,12 +73,12 @@ describe('reserve concurrency (real Postgres)', () => {
   })
 
   it('stress fan-out N=30 on stock=1 → 1 success, 29 OversoldError', async () => {
-    await db.transaction((tx) => setInventory(tx, { skuId: STRESS_SKU, quantityTotal: 1 }))
+    await db.transaction((tx) => setInventory(tx, { variantId: STRESS_SKU, quantityTotal: 1 }))
 
     const results = await Promise.allSettled(
       Array.from({ length: 30 }, (_, i) =>
         db.transaction((tx) =>
-          reserve(tx, { skuId: STRESS_SKU, qty: 1, holderRef: `h${i}`, now: NOW }),
+          reserve(tx, { variantId: STRESS_SKU, qty: 1, holderRef: `h${i}`, now: NOW }),
         ),
       ),
     )

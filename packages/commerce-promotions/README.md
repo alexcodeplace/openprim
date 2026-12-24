@@ -58,12 +58,15 @@ import { createPromotion } from '@openprim/commerce-promotions'
 await db.transaction((tx) => createPromotion(tx, { vendorId: null }, {
   operationId: 'welcome-2026',
   definition: {
-    code: 'WELCOME', kind: 'percentage', valueBps: 1000, active: true,
+    code: 'WELCOME', kind: 'percentage', percent: 10, active: true,
     scope: { kind: 'all' }, eligibility: { allowlistOnly: true }, perUserCap: 1,
   },
   recipientUserIds: [userId],
 }))
 ```
+
+`percent` is a number or a text with at most two decimals, such as `12.5` or `'12.5'`. In HUF and TWD the discount is rounded to whole forints and dollars,
+and in BHD, JOD, KWD, OMR and TND to 10 of the smallest unit, because nobody can pay less.
 
 The second argument says whose promotion it is: `{ vendorId: null }` for the shop, or a vendor, who then pays for it. Take it from the user who is signed in, not from the request. The same `operationId` gives you the same promotion again.
 

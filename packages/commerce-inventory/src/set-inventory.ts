@@ -13,7 +13,7 @@ function firstRow(res: unknown): SqlRow | undefined {
 }
 
 type SetInventoryInput = {
-  skuId: string
+  variantId: string
   /** Leave it out to keep the vendor the item has. Null means that no vendor owns it. */
   vendorId?: string | null
   quantityTotal: number | null
@@ -24,7 +24,7 @@ export function setInventory(tx: Transaction<InventorySchema>, item: SetInventor
 }
 
 async function applyInventory(tx: Transaction<InventorySchema>, item: SetInventoryInput): Promise<void> {
-  assertUuid(item.skuId, 'skuId')
+  assertUuid(item.variantId, 'variantId')
   if (item.quantityTotal !== null) {
     if (!Number.isInteger(item.quantityTotal) || item.quantityTotal < 0) {
       throw new InventoryValidationError('quantityTotal')
@@ -37,7 +37,7 @@ async function applyInventory(tx: Transaction<InventorySchema>, item: SetInvento
   //    at the requested total is always safe; avoids a create-path race hole.
   await tx.execute(sql`
     INSERT INTO inventory_item (sku_id, vendor_id, quantity_total, quantity_sold)
-    VALUES (${item.skuId}::uuid, ${vendorId}, ${quantityTotal}, 0)
+    VALUES (${item.variantId}::uuid, ${vendorId}, ${quantityTotal}, 0)
     ON CONFLICT (sku_id) DO NOTHING
   `)
 
@@ -45,7 +45,7 @@ async function applyInventory(tx: Transaction<InventorySchema>, item: SetInvento
   const itemRes = await tx.execute(sql`
     SELECT quantity_sold
     FROM inventory_item
-    WHERE sku_id = ${item.skuId}::uuid
+    WHERE sku_id = ${item.variantId}::uuid
     FOR UPDATE
   `)
   const sold = Number(firstRow(itemRes)?.quantity_sold ?? 0)
@@ -54,7 +54,7 @@ async function applyInventory(tx: Transaction<InventorySchema>, item: SetInvento
   const sumRes = await tx.execute(sql`
     SELECT COALESCE(SUM(qty), 0)::int AS reserved
     FROM stock_reservation
-    WHERE sku_id = ${item.skuId}::uuid
+    WHERE sku_id = ${item.variantId}::uuid
       AND consumed_at IS NULL
       AND released_at IS NULL
   `)
@@ -70,6 +70,6 @@ async function applyInventory(tx: Transaction<InventorySchema>, item: SetInvento
   await tx.execute(sql`
     UPDATE inventory_item
     SET ${item.vendorId === undefined ? sql`` : sql`vendor_id = ${vendorId}, `}quantity_total = ${quantityTotal}, updated_at = now()
-    WHERE sku_id = ${item.skuId}::uuid
+    WHERE sku_id = ${item.variantId}::uuid
   `)
 }

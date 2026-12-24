@@ -8,7 +8,7 @@ import { reservationView, type LockedReservation, type ReservationRow } from './
 
 async function reload<S extends InventorySchema>(tx: PostgresTransaction<S>, before: ReservationRow): Promise<ReservationRow> {
   const [row] = await tx.select().from(stockReservation).where(and(eq(stockReservation.id, before.id),
-    eq(stockReservation.skuId, before.skuId), eq(stockReservation.holderRef, before.holderRef))).limit(1)
+    eq(stockReservation.variantId, before.variantId), eq(stockReservation.holderRef, before.holderRef))).limit(1)
   if (!row || row.qty !== before.qty || row.expiresAt.getTime() !== before.expiresAt.getTime()
     || row.committedAt?.getTime() !== before.committedAt?.getTime()) throw new StockReservationError('STOCK_RESERVATION_INTEGRITY')
   reservationView(row)
@@ -19,7 +19,7 @@ export async function applyConsumption<S extends InventorySchema>(tx: PostgresTr
   if (locked.row.consumedAt !== null || locked.row.releasedAt !== null) return { row: locked.row, consumed: false }
   const consumed = await consumeReservationBody(tx, locked.row.id)
   const row = await reload(tx, locked.row)
-  const [item] = await tx.select({ sold: inventoryItem.quantitySold }).from(inventoryItem).where(eq(inventoryItem.skuId, row.skuId)).limit(1)
+  const [item] = await tx.select({ sold: inventoryItem.quantitySold }).from(inventoryItem).where(eq(inventoryItem.variantId, row.variantId)).limit(1)
   if (!consumed || row.consumedAt === null || row.releasedAt !== null || !item
     || item.sold !== locked.item.quantitySold + row.qty) throw new StockReservationError('STOCK_RESERVATION_INTEGRITY')
   return { row, consumed }

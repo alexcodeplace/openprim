@@ -20,10 +20,10 @@ async function freshDb() {
 describe('release', () => {
   it('frees a hold so getAvailability rises and is idempotent on retry', async () => {
     const db = await freshDb()
-    await db.transaction((tx) => setInventory(tx, { skuId: SKU_ID, quantityTotal: 10 }))
+    await db.transaction((tx) => setInventory(tx, { variantId: SKU_ID, quantityTotal: 10 }))
 
     const { reservationId } = await db.transaction((tx) =>
-      reserve(tx, { skuId: SKU_ID, qty: 4, holderRef: 'h1', now: NOW }),
+      reserve(tx, { variantId: SKU_ID, qty: 4, holderRef: 'h1', now: NOW }),
     )
 
     expect(await getAvailability(db, SKU_ID)).toBe(6)

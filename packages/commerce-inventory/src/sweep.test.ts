@@ -23,11 +23,11 @@ async function freshDb() {
 describe('sweepStaleReservations', () => {
   it('releases expired holds, leaves active and consumed untouched, and is idempotent', async () => {
     const db = await freshDb()
-    await db.transaction((tx) => setInventory(tx, { skuId: SKU_ID, quantityTotal: 10 }))
+    await db.transaction((tx) => setInventory(tx, { variantId: SKU_ID, quantityTotal: 10 }))
 
     await db.transaction((tx) =>
       reserve(tx, {
-        skuId: SKU_ID,
+        variantId: SKU_ID,
         qty: 2,
         holderRef: 'expired',
         now: PAST_NOW,
@@ -36,11 +36,11 @@ describe('sweepStaleReservations', () => {
     )
 
     const { reservationId: activeId } = await db.transaction((tx) =>
-      reserve(tx, { skuId: SKU_ID, qty: 1, holderRef: 'active', now: NOW }),
+      reserve(tx, { variantId: SKU_ID, qty: 1, holderRef: 'active', now: NOW }),
     )
 
     const { reservationId: consumedId } = await db.transaction((tx) =>
-      reserve(tx, { skuId: SKU_ID, qty: 1, holderRef: 'consumed', now: NOW }),
+      reserve(tx, { variantId: SKU_ID, qty: 1, holderRef: 'consumed', now: NOW }),
     )
     await db.transaction((tx) => consume(tx, consumedId))
 

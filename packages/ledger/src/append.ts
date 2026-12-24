@@ -1,5 +1,5 @@
 import type { Querier, Schema } from '@openprim/db'
-import { supportsPostgresTransactions } from '@openprim/db/locking'
+import { lock, supportsPostgresTransactions } from '@openprim/db/locking'
 import { and, eq, gte, inArray, or, sql } from 'drizzle-orm'
 import { LedgerIsolationError, LedgerTransactionError } from './errors.js'
 import { ledgerEntries } from './schema.js'
@@ -20,7 +20,7 @@ export async function appendEntry<S extends LedgerSchema>(
   // On its own, this reads what others have saved, whatever level the database is set to. Inside a transaction its level stays.
   return tx.transaction(async (scoped) => {
     // The unique key can't stop two callers that use different keys, so the second one waits here and then finds the entry.
-    await scoped.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${`ledger:${sameAs.id}`}, 0))`)
+    await lock(scoped, `@openprim/ledger:entry ${sameAs.id}`)
     if (await isSaved(scoped, sameAs, input.delta)) return saved
     if (!(await seesNewEntries(scoped))) await refuseHiddenEntry(scoped, input, sameAs)
     return insertEntry(scoped, input)

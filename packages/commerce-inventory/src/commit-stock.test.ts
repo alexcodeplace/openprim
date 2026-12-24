@@ -27,7 +27,7 @@ async function freshDb() {
 describe('commitStock', () => {
   it('increments quantity_sold within cap', async () => {
     const db = await freshDb()
-    await db.transaction((tx) => setInventory(tx, { skuId: SKU_ID, quantityTotal: 5 }))
+    await db.transaction((tx) => setInventory(tx, { variantId: SKU_ID, quantityTotal: 5 }))
 
     await db.transaction((tx) => commitStock(tx, SKU_ID, 3))
     expect(await getAvailability(db, SKU_ID)).toBe(2)
@@ -35,7 +35,7 @@ describe('commitStock', () => {
 
   it('throws OversoldError when qty exceeds remaining cap', async () => {
     const db = await freshDb()
-    await db.transaction((tx) => setInventory(tx, { skuId: SKU_ID, quantityTotal: 2 }))
+    await db.transaction((tx) => setInventory(tx, { variantId: SKU_ID, quantityTotal: 2 }))
 
     await expect(
       db.transaction((tx) => commitStock(tx, SKU_ID, 3)),
@@ -45,7 +45,7 @@ describe('commitStock', () => {
       await db.transaction((tx) => commitStock(tx, SKU_ID, 3))
     } catch (e) {
       expect(e).toBeInstanceOf(OversoldError)
-      expect((e as OversoldError).skuId).toBe(SKU_ID)
+      expect((e as OversoldError).variantId).toBe(SKU_ID)
       expect((e as OversoldError).requested).toBe(3)
     }
   })
@@ -61,13 +61,13 @@ describe('commitStock', () => {
       await db.transaction((tx) => commitStock(tx, ABSENT_SKU, 1))
     } catch (e) {
       expect(e).toBeInstanceOf(InventoryItemNotFoundError)
-      expect((e as InventoryItemNotFoundError).skuId).toBe(ABSENT_SKU)
+      expect((e as InventoryItemNotFoundError).variantId).toBe(ABSENT_SKU)
     }
   })
 
   it('always commits for unlimited stock (quantity_total = null)', async () => {
     const db = await freshDb()
-    await db.transaction((tx) => setInventory(tx, { skuId: SKU_ID, quantityTotal: null }))
+    await db.transaction((tx) => setInventory(tx, { variantId: SKU_ID, quantityTotal: null }))
 
     await db.transaction((tx) => commitStock(tx, SKU_ID, 1000))
     expect(await getAvailability(db, SKU_ID)).toBeNull()
@@ -75,7 +75,7 @@ describe('commitStock', () => {
 
   it('rejects non-positive and non-integer qty with InventoryValidationError', async () => {
     const db = await freshDb()
-    await db.transaction((tx) => setInventory(tx, { skuId: SKU_ID, quantityTotal: 10 }))
+    await db.transaction((tx) => setInventory(tx, { variantId: SKU_ID, quantityTotal: 10 }))
 
     for (const qty of [0, -1, 1.5]) {
       await expect(
@@ -87,10 +87,10 @@ describe('commitStock', () => {
   it('throws OversoldError when an active reservation consumes remaining cap', async () => {
     const db = await freshDb()
     const now = new Date('2026-06-19T12:00:00.000Z')
-    await db.transaction((tx) => setInventory(tx, { skuId: SKU_ID, quantityTotal: 1 }))
+    await db.transaction((tx) => setInventory(tx, { variantId: SKU_ID, quantityTotal: 1 }))
 
     const { reservationId } = await db.transaction((tx) =>
-      reserve(tx, { skuId: SKU_ID, qty: 1, holderRef: 'A', now }),
+      reserve(tx, { variantId: SKU_ID, qty: 1, holderRef: 'A', now }),
     )
 
     await expect(
@@ -105,10 +105,10 @@ describe('commitStock', () => {
   it('commits for unlimited stock even when active reservations exist', async () => {
     const db = await freshDb()
     const now = new Date('2026-06-19T12:00:00.000Z')
-    await db.transaction((tx) => setInventory(tx, { skuId: SKU_ID, quantityTotal: null }))
+    await db.transaction((tx) => setInventory(tx, { variantId: SKU_ID, quantityTotal: null }))
 
     await db.transaction((tx) =>
-      reserve(tx, { skuId: SKU_ID, qty: 1, holderRef: 'A', now }),
+      reserve(tx, { variantId: SKU_ID, qty: 1, holderRef: 'A', now }),
     )
 
     await db.transaction((tx) => commitStock(tx, SKU_ID, 1))

@@ -6,7 +6,7 @@ import { validatePromo } from './validate.js'
 const now = new Date('2026-06-20T12:00:00.000Z')
 const later = new Date('2026-06-21T00:00:00.000Z')
 const save10: Promo = {
-  id: 'promo-1', code: 'SAVE10', kind: 'percentage', valueBps: 1000, scope: { kind: 'all' }, eligibility: {}, funder: 'platform', active: true, vendorId: null,
+  id: 'promo-1', code: 'SAVE10', kind: 'percentage', percent: 10, scope: { kind: 'all' }, eligibility: {}, funder: 'platform', active: true, vendorId: null,
 }
 const item = (over: Partial<DiscountLine> = {}): DiscountLine => ({ lineId: 'line-a', unitPrice: 10_000n, qty: 1, vendorId: null, ...over })
 const check = (promo: Partial<Promo> = {}, buyer: Partial<PromoBuyer & PromoUsage> = {}, line = item()) =>
@@ -51,11 +51,11 @@ describe('validatePromo', () => {
   })
 
   it.each<[string, Partial<Promo>]>([
-    ['valueBps', { valueBps: undefined }], ['valueBps', { valueBps: 12_000 }], ['valueAmount', { valueAmount: 5n, currency: 'USD' }],
+    ['percent', { percent: undefined }], ['percent', { percent: 120 }], ['percent', { percent: '8.875' }], ['valueAmount', { valueAmount: 5n, currency: 'USD' }],
     ['currency', { minOrderAmount: 1n }], ['currency', { maxOrderAmount: 9_000n }], ['maxOrderAmount', { currency: 'USD', maxOrderAmount: 0n }],
     ['maxOrderAmount', { currency: 'USD', minOrderAmount: 5_000n, maxOrderAmount: 5_000n }], ['maxDiscountAmount', { currency: 'USD', maxDiscountAmount: 0n }],
-    ['currency', { kind: 'fixed', valueBps: undefined, valueAmount: 500n }], ['valueAmount', { kind: 'fixed', valueBps: undefined }],
-    ['bogo', { kind: 'bogo', valueBps: undefined }], ['bogo.buyQty', { kind: 'bogo', valueBps: undefined, bogo: { buyQty: 0, getQty: 1 } }],
+    ['currency', { kind: 'fixed', percent: undefined, valueAmount: 500n }], ['valueAmount', { kind: 'fixed', percent: undefined }],
+    ['bogo', { kind: 'bogo', percent: undefined }], ['bogo.buyQty', { kind: 'bogo', percent: undefined, bogo: { buyQty: 0, getQty: 1 } }],
   ])('throws for a promotion that makes no sense: %s', (field, promo) => {
     let error: unknown
     try { check(promo) } catch (reason) { error = reason }

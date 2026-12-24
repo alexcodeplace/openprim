@@ -34,7 +34,7 @@ describe('setInventory concurrency (real Postgres)', () => {
 
   it('deterministic interleave: reserve wins, setInventory → InventoryValidationError, total preserved', async () => {
     await db.transaction((tx) =>
-      setInventory(tx, { skuId: INTERLEAVE_SKU, quantityTotal: 10 }),
+      setInventory(tx, { variantId: INTERLEAVE_SKU, quantityTotal: 10 }),
     )
 
     let resolveHold!: () => void
@@ -48,7 +48,7 @@ describe('setInventory concurrency (real Postgres)', () => {
     })
 
     const txA = db.transaction(async (txA) => {
-      await reserve(txA, { skuId: INTERLEAVE_SKU, qty: 5, holderRef: 'A', now: NOW })
+      await reserve(txA, { variantId: INTERLEAVE_SKU, qty: 5, holderRef: 'A', now: NOW })
       txALocked()
       await hold
     })
@@ -56,7 +56,7 @@ describe('setInventory concurrency (real Postgres)', () => {
     await txAHasLock
 
     const txB = db.transaction(async (txB) => {
-      await setInventory(txB, { skuId: INTERLEAVE_SKU, quantityTotal: 4 })
+      await setInventory(txB, { variantId: INTERLEAVE_SKU, quantityTotal: 4 })
     })
 
     await sleep(400)

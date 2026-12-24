@@ -93,7 +93,7 @@ try {
     assert.ok(results.every(result => result.ok), results.find(result => !result.ok)?.error)
     assert.deepEqual(results[0].value, results[1].value)
     assert.equal(results[0].value.totalMinor, 1309n)
-    assert.equal((await db.select().from(stockReservation).where(eq(stockReservation.skuId, item.variantId))).length, 1)
+    assert.equal((await db.select().from(stockReservation).where(eq(stockReservation.variantId, item.variantId))).length, 1)
     assert.equal(await getPurchase(db, await client(db), results[0].value.id), null)
   }
   {
@@ -104,12 +104,12 @@ try {
     ])
     assert.equal(results.filter(result => result.ok).length, 1)
     assert.equal((await db.select().from(order)).length, before + 1)
-    assert.equal((await db.select().from(stockReservation).where(eq(stockReservation.skuId, last.variantId))).length, 1)
+    assert.equal((await db.select().from(stockReservation).where(eq(stockReservation.variantId, last.variantId))).length, 1)
   }
   {
     const one = await client(db), two = await client(db), item = await listing(db)
     const campaign = await db.transaction(tx => createPromotion(tx, { vendorId: null }, { operationId: 'native-last-coupon',
-      definition: { code: 'NATIVE_LAST', kind: 'percentage', valueBps: 1000, scope: { kind: 'all' }, eligibility: {}, active: true, maxUses: 1 }, recipientUserIds: [] }))
+      definition: { code: 'NATIVE_LAST', kind: 'percentage', percent: 10, scope: { kind: 'all' }, eligibility: {}, active: true, maxUses: 1 }, recipientUserIds: [] }))
     const candidate = () => ({ ...input([item]), promotion: { code: campaign.promotion.code, vendorId: null } })
     const before = (await db.select().from(order)).length
     const results = await contend('SELECT id FROM promo WHERE id=$1 FOR UPDATE', [campaign.promotion.id], [
@@ -124,7 +124,7 @@ try {
     const results = await contend(lockBuyer, [buyer.userId], [q => claim(q, buyer, view), q => claim(q, buyer, view)])
     assert.ok(results.every(result => result.ok), results.find(result => !result.ok)?.error)
     assert.equal(results.filter(result => result.value !== null).length, 1)
-    assert.equal((await db.select().from(stockReservation).where(eq(stockReservation.skuId, item.variantId)))[0].committedAt instanceof Date, true)
+    assert.equal((await db.select().from(stockReservation).where(eq(stockReservation.variantId, item.variantId)))[0].committedAt instanceof Date, true)
     await db.transaction(tx => recordPurchaseOutcome(tx, composition(), view.id, { kind: 'unknown' }))
     await assert.rejects(db.transaction(tx => cancelReadyPurchase(tx, composition(), buyer, view.id)), error => error.code === 'PURCHASE_INVALID_STATE')
     assert.equal(await claim(db, buyer, view), null)
@@ -184,7 +184,7 @@ try {
     assert.equal(paid.lines[0].title, 'Original native item'); assert.equal(paid.totalMinor, 2618n)
     assert.equal(paid.shipments.length, 2)
     assert.equal((await getAccountBalance(db, account)).maturedMinor, 1299n)
-    for (const item of [first, second]) assert.equal((await db.select().from(inventoryItem).where(eq(inventoryItem.skuId, item.variantId)))[0].quantitySold, 1)
+    for (const item of [first, second]) assert.equal((await db.select().from(inventoryItem).where(eq(inventoryItem.variantId, item.variantId)))[0].quantitySold, 1)
   }
   {
     const before = (await db.select().from(outboxTable)).length
