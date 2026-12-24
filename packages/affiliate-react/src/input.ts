@@ -1,4 +1,4 @@
-import type { EnrollAffiliateInput, CreateProgramLinkInput, SetProgramLinkActiveInput } from '@openprim/commerce-marketplace/programs'
+import type { EnrollAffiliateInput, CreateProgramLinkInput, SetProgramLinkActiveInput } from './wire.js'
 import type { ProgramReadInput, ProgramPayoutInput } from './types.js'
 import { invalid } from './errors.js'
 import * as v from './value.js'

@@ -1,4 +1,3 @@
-import type { SearchProvider } from '@openprim/search'
 import { createInTurn, isD1Client } from '@openprim/db/locking'
 import { sql } from 'drizzle-orm'
 import type { Actor } from '@openprim/util/actor'
@@ -57,13 +56,25 @@ export interface ContentSearchCtx {
   readonly actor: Actor | null
 }
 
+export interface ContentSearchHit {
+  entityType: string
+  id: string
+  rank: number
+  title?: string
+  /** Safe HTML with the found words in `<mark>`. */
+  snippetHtml?: string
+}
+
+/** Fits `searchEntities` of `@openprim/search`, and you can call it without that package. */
+export type ContentSearch = (query: string, ctx: ContentSearchCtx, window: { limit: number; offset: number }) => Promise<{ hits: ContentSearchHit[]; total: number }>
+
 interface Found extends Record<string, unknown> { id: string; title: string; rank: number; snippet: string; total: number | string }
 
 /** Finds entries for `searchEntities` of `@openprim/search`, on PostgreSQL and D1. It gives only what this person may read. */
 export function createContentSearch({ types, language = 'english' }: ContentSearchOptions & {
   /** Only these content types. All of them when you leave it out. */
   types?: readonly string[]
-} = {}): SearchProvider<ContentSearchCtx> {
+} = {}): ContentSearch {
   return async (query, { db, actor }, { limit, offset }) => {
     const words = query.match(/[\p{L}\p{M}\p{N}]+/gu)
     if (!words) return { hits: [], total: 0 }

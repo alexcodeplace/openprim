@@ -1,4 +1,4 @@
-import type { Cart, CartLine, PriceSnapshot } from '@openprim/commerce-cart'
+import type { Cart, CartLine, PriceSnapshot } from './cart.js'
 import type { ProductKind } from '@openprim/commerce-orders'
 import { describe, expect, it } from 'vitest'
 import type { CatalogSnapshot } from './types.js'

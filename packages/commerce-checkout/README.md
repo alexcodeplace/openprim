@@ -206,7 +206,7 @@ A buyer who presses "pay" in two tabs pays once: before a cart gets a second ord
 first order counts. `cart.id` has to be the ID of the buyer's cart. If your carts have none, set `onePerCart: false`.
 
 A paid order doesn't stop the next one, so take what was bought out of the cart. What the buyer added while they paid stays, also more of the
-same product:
+same product. This is for the cart of `@openprim/commerce-cart`, which you install yourself:
 
 ```ts
 import { cartReduce } from '@openprim/commerce-cart'

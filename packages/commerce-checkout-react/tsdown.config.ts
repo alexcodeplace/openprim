@@ -11,7 +11,6 @@ export default defineConfig(
       'react-dom',
       '@openprim/commerce-checkout',
       '@openprim/billing-react',
-      '@openprim/commerce-orders-react',
     ],
   }),
 )
