@@ -1,7 +1,7 @@
 import { and, desc, eq, lt, sql, type SQLWrapper } from 'drizzle-orm'
 import type { Querier } from '@openprim/db'
-import { isD1Client, supportsPostgresTransactions } from '@openprim/db/locking'
-import { isD1BatchError } from '@openprim/db/sqlite/d1'
+import { isD1Client } from '@openprim/db/locking'
+import { writeOnce } from '@openprim/db/one-write'
 import { assertCan, type Actor } from '@openprim/util/actor'
 import { validateSubmission, toRecord } from './validate.js'
 import { checkAntiSpam } from './antispam.js'
@@ -82,6 +82,7 @@ const on = (client: FormsDb) => client as Querier<FormsSchema>
 const isMessage = (formId: string, id: string) => and(eq(formSubmissions.id, id), eq(formSubmissions.formId, formId))
 
 async function find(client: FormsDb, formId: string, id: string): Promise<StoredSubmission | null> {
+  if (!UUID_RE.test(id)) return null // PostgreSQL would fail, because the column only takes ids
   const [row] = await on(client).select().from(formSubmissions).where(isMessage(formId, id)).limit(1)
   return row ? rowToSubmission(row) : null
 }
@@ -123,7 +124,7 @@ export async function listSubmissions(
   client: FormsDb, actor: Actor, formId: string, { limit = 50, cursor, includeSpam }: ListSubmissionsQuery = {},
 ): Promise<{ items: StoredSubmission[]; nextCursor: string | null }> {
   assertCan(actor, 'forms.read')
-  const size = Math.min(Math.max(limit, 1), 200)
+  const size = Number.isFinite(limit) ? Math.min(Math.max(Math.trunc(limit), 1), 200) : 50
   const after = cursor == null ? undefined : decodeCursor(cursor)
   const rows = await on(client)
     .select()
@@ -154,36 +155,33 @@ export interface SubmissionChange {
 }
 
 export interface DeleteSubmissionOptions {
-  /** Returns queries of yours, for example for an audit log. They are saved together with the change, or not at all. */
+  /**
+   * Returns queries of yours, for example for an audit log. They are saved together with the change, or not at all. Do nothing else
+   * in it: D1 asks again when something changed meanwhile.
+   */
   onChange?(change: SubmissionChange): readonly SQLWrapper[]
 }
 
 /** Deletes one message of a form. Needs the right `forms.delete`. */
 export async function deleteSubmission(client: FormsDb, actor: Actor, formId: string, id: string, { onChange }: DeleteSubmissionOptions = {}): Promise<void> {
   assertCan(actor, 'forms.delete')
-  const db = on(client), remove = (q: Querier<FormsSchema>) => q.delete(formSubmissions).where(isMessage(formId, id))
+  if (!UUID_RE.test(id)) return
+  const remove = (q: Querier<FormsSchema>) => q.delete(formSubmissions).where(isMessage(formId, id))
   if (!onChange) {
-    await remove(db)
+    await remove(on(client))
     return
   }
-  const queries = () => onChange({ action: 'submission.removed', formId, id, userId: actor.userId, at: new Date() })
-  if (isD1Client(client)) {
-    if (!await find(client, formId, id)) return
-    try {
-      await client.batch([
-        client.prepare(sql`SELECT CASE WHEN EXISTS (SELECT 1 FROM form_submissions WHERE id = ${id} AND form_id = ${formId}) THEN 1 ELSE json_extract('not-json', '$') END AS ok`),
-        client.prepare(remove(db)), ...queries().map((query) => client.prepare(query)),
-      ])
-    } catch (error) {
-      // Somebody else was faster, and theirs is the change to tell.
-      if (!isD1BatchError(error) || !error.detail.includes('malformed JSON') || await find(client, formId, id)) throw error
+  await writeOnce(client, {}, async (reader) => {
+    const q = reader as unknown as Querier<FormsSchema>
+    const query = q.select({ id: formSubmissions.id }).from(formSubmissions).where(isMessage(formId, id)).limit(1)
+    const found = await (isD1Client(client) ? query : query.for('update'))
+    // When somebody else was faster, theirs is the change to tell.
+    if (found.length === 0) return { checks: [], writes: [], result: undefined }
+    return {
+      checks: [sql`EXISTS (SELECT 1 FROM form_submissions WHERE id = ${id} AND form_id = ${formId})`],
+      writes: [remove(q), ...onChange({ action: 'submission.removed', formId, id, userId: actor.userId, at: new Date() })],
+      result: undefined,
     }
-    return
-  }
-  if (!supportsPostgresTransactions(db)) throw new TypeError('this database client has no transactions. For Neon, use neon(url, schema) from @openprim/db/neon. For another Drizzle client that has them, use fromDrizzle(client) from @openprim/db')
-  await db.transaction(async (tx) => {
-    const removed = await remove(tx).returning({ id: formSubmissions.id })
-    if (removed.length > 0) for (const query of queries()) await tx.execute(query)
   })
 }
 

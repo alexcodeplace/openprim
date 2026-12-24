@@ -32,6 +32,8 @@ export default defineConfig({
       'src/template/text.ts',
       'src/outbound-fetch.ts',
       'src/visible-poll.ts',
+      'src/calls.ts',
+      'src/calls/browser.ts',
       'src/budget.ts',
       'src/rate-limit.ts',
       'src/errors.ts',

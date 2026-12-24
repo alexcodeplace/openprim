@@ -1,8 +1,9 @@
 import { handleInbox } from '@openprim/notifications/http'
 import type { NotificationRecord, NotificationStore } from '@openprim/notifications/inbox'
+import { isHttpError } from '@openprim/util/calls/browser'
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { httpInbox, isNotificationClientError, useNotifications } from './index.js'
+import { httpInbox, useNotifications } from './index.js'
 
 const SITE = 'https://app.example.com'
 
@@ -62,14 +63,14 @@ describe('httpInbox and handleInbox', () => {
   it('tell the visitor what the server said', async () => {
     server.signOut()
     const error = await httpInbox('/api/inbox').list().catch((reason: unknown) => reason)
-    expect(isNotificationClientError(error)).toBe(true)
+    expect(isHttpError(error)).toBe(true)
     expect(error).toMatchObject({ code: 'INVALID_SESSION', message: 'Please sign in.' })
   })
 
   it('keeps the query of your address, and copes with an answer that is not ours', async () => {
     await httpInbox('/api/inbox?team=7').unreadCount()
-    expect(server.fetch).toHaveBeenLastCalledWith('/api/inbox?team=7&count=unread', { credentials: 'same-origin' })
+    expect(server.fetch).toHaveBeenLastCalledWith(expect.stringMatching(/^\/api\/inbox\?team=7&call=unreadCount&/), { credentials: 'same-origin' })
     vi.stubGlobal('fetch', async () => new Response('<h1>Bad gateway</h1>', { status: 502 }))
-    await expect(httpInbox('/api/inbox').markRead('all')).rejects.toMatchObject({ code: 'NOTIFICATION_CLIENT_ERROR', message: expect.stringContaining('502') })
+    await expect(httpInbox('/api/inbox').markRead('all')).rejects.toMatchObject({ code: 'NOT_OURS', status: 502 })
   })
 })

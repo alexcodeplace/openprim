@@ -1375,7 +1375,8 @@
       "description": "A notification bell and list for React.",
       "deps": [
         "@openprim/notifications",
-        "@openprim/ui-primitives"
+        "@openprim/ui-primitives",
+        "@openprim/util"
       ],
       "peer": [
         "react",
@@ -1803,6 +1804,12 @@
         },
         {
           "name": "budget"
+        },
+        {
+          "name": "calls"
+        },
+        {
+          "name": "calls/browser"
         },
         {
           "name": "config"

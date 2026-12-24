@@ -29,7 +29,7 @@ await setStatus(db, editor, comment.id, 'published')
 const { items, nextCursor, total } = await list(db, null, { target, withTotal: true }) // null is a visitor
 ```
 
-A new comment waits as `pending` until a moderator publishes it. Its author can `edit` and `remove` it, and an edited one waits again. A comment that has answers keeps its place when it is removed, without its text and its author. Only moderators see the email address of a guest. Show `bodyHtml`, which went through your `sanitize`.
+A new comment waits as `pending` until a moderator publishes it. Its author can `edit` and `remove` it, and an edited one waits again. A comment that has answers keeps its place when it is removed, without its text and without the name and address of a guest. Only moderators see the email address of a guest. Show `bodyHtml`, which went through your `sanitize`.
 
 The example runs on PGlite, a Postgres that lives inside your process. In production, use another client from `@openprim/db`: a Postgres one, or `createD1Client` for Cloudflare D1. For migration files, `commentsTableSql()` and `commentsD1Sql()` give the SQL.
 
@@ -48,7 +48,7 @@ To sort records by their comments, join `buildCommentAggregateSubquery(targetTyp
 
 Every call takes `scope`, a condition of yours over the comments table that limits what it reads and changes, for example to one tenant. A new comment is not checked by it, so check its record yourself.
 
-Every call that writes takes `onChange`. It hears what happened, and returns the queries that must be saved together with it:
+Every call that writes takes `onChange`. It hears what happened, and returns the queries that must be saved together with it. Only return queries in it, because D1 asks again when somebody else was faster:
 
 ```ts
 await setStatus(db, editor, comment.id, 'spam', {
