@@ -1,5 +1,12 @@
 # @openprim/fields-react
 
+## 0.1.6
+
+### Patch Changes
+
+- Updated dependencies [8e570ae]
+  - @openprim/fields@0.4.0
+
 ## 0.1.5
 
 ### Patch Changes
