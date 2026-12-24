@@ -94,13 +94,13 @@ describe.each(await bothDatabases())('reading translations on %s', (_name, h) =>
       ).resolves.toEqual({ title: 'Stale title' })
     })
 
-    it('FAILED row is excluded', async () => {
+    it('the older text of a FAILED row is served', async () => {
       await insertRow({
         entityType: 'deal',
         entityId: 'd1',
         fieldKey: 'title',
         locale: 'en',
-        value: 'Failed title',
+        value: 'Older title',
         status: 'FAILED',
       })
 
@@ -110,7 +110,7 @@ describe.each(await bothDatabases())('reading translations on %s', (_name, h) =>
           entityId: 'd1',
           locale: 'en',
         }),
-      ).resolves.toEqual({})
+      ).resolves.toEqual({ title: 'Older title' })
     })
 
     it('empty-value row is excluded', async () => {
@@ -278,7 +278,7 @@ describe.each(await bothDatabases())('reading translations on %s', (_name, h) =>
       expect(map.get('d2')).toEqual({ title: 'Deal 2' })
     })
 
-    it('STALE served, FAILED excluded', async () => {
+    it('STALE served, FAILED without a text excluded', async () => {
       await insertRow({
         entityType: 'deal',
         entityId: 'd1',
@@ -292,7 +292,7 @@ describe.each(await bothDatabases())('reading translations on %s', (_name, h) =>
         entityId: 'd2',
         fieldKey: 'title',
         locale: 'en',
-        value: 'Failed',
+        value: '',
         status: 'FAILED',
       })
 

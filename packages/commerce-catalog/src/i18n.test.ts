@@ -66,7 +66,7 @@ describe('commerce-catalog i18n', () => {
     }
   })
 
-  it('localizeProducts resolves translated fields in one batch, coalesces missing or FAILED fields, serves STALE, and short-circuits for the default locale', async () => {
+  it('localizeProducts resolves translated fields in one batch, coalesces missing fields and FAILED ones without a text, serves STALE, and short-circuits for the default locale', async () => {
     harness = await makeHarness()
     const { db } = harness
     const ok = await seedProduct(db, { slug: 'ok', title: 'Base title 1', description: 'Base description 1' })
@@ -95,7 +95,7 @@ describe('commerce-catalog i18n', () => {
       entityId: stale.id,
       fieldKey: 'description',
       locale: 'he',
-      value: 'Should fail closed',
+      value: 'Will be empty',
     })
     await db
       .update(translationValue)
@@ -103,7 +103,7 @@ describe('commerce-catalog i18n', () => {
       .where(and(eq(translationValue.entityId, stale.id), eq(translationValue.fieldKey, 'title')))
     await db
       .update(translationValue)
-      .set({ status: 'FAILED' })
+      .set({ status: 'FAILED', value: '' })
       .where(and(eq(translationValue.entityId, stale.id), eq(translationValue.fieldKey, 'description')))
 
     const getTranslationsForSpy = vi.spyOn(i18nContent, 'getTranslationsFor')
