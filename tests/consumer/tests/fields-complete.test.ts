@@ -3,7 +3,7 @@
  */
 import { Miniflare } from 'miniflare'
 import { afterEach, expect, it } from 'vitest'
-import { createD1Client } from '@openprim/db/sqlite/d1'
+import { d1 } from '@openprim/db/d1'
 import { createEntry, listRevisions, pushSchema as pushContent, registerContentTypes, type Actor, type ContentDb } from '@openprim/content'
 import { loadEntry, restoreEntryVersion, saveEntry } from '@openprim/content/fields'
 import {
@@ -24,7 +24,7 @@ let worker: Miniflare | undefined
 afterEach(async () => { await worker?.dispose() })
 async function site() {
   worker = new Miniflare({ modules: true, script: 'export default { fetch() { return new Response() } }', d1Databases: ['DB'] })
-  const client = createD1Client<FieldsSchema>(await worker.getD1Database('DB') as never)
+  const client = d1<FieldsSchema>(await worker.getD1Database('DB') as never)
   const db = client as unknown as ContentDb & FieldsDb
   await pushContent(db)
   await pushFields(db)

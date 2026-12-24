@@ -1,5 +1,5 @@
-import { createD1Client } from '@openprim/db/sqlite/d1'
-import { createPgliteClient } from '@openprim/db/pglite'
+import { d1 as openprimD1 } from '@openprim/db/d1'
+import { pglite } from '@openprim/db/pglite'
 import { startD1 } from '@tooling/vitest-config/d1'
 import { eq, sql } from 'drizzle-orm'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
@@ -8,17 +8,17 @@ import { pushSchema } from './migrate.js'
 import { GRACE_WINDOW_MS } from './refresh.js'
 import { authUsers, customAuthSchema, userSessions } from './schema.js'
 
-type Db = ReturnType<typeof createPgliteClient<typeof customAuthSchema>>
+type Db = ReturnType<typeof pglite<typeof customAuthSchema>>
 /** What a browser keeps in its two cookies. */
 type Browser = { access: string; refresh: string }
 
 async function postgres() {
-  const db = createPgliteClient({ schema: customAuthSchema })
+  const db = pglite(customAuthSchema)
   return { db, stop: () => db.$client.close() }
 }
 async function d1() {
   const { binding, stop } = await startD1()
-  return { db: createD1Client(binding, { schema: customAuthSchema }) as unknown as Db, stop }
+  return { db: openprimD1(binding, customAuthSchema) as unknown as Db, stop }
 }
 
 describe.each([['Postgres', postgres], ['D1', d1]] as const)('a renewal on %s', (name, open) => {

@@ -1,6 +1,6 @@
 import type { Product, PriceMode, ProductKind } from '@openprim/commerce-catalog'
 export interface MarketplaceCatalogMarket { currency: string; priceMode: PriceMode }
-export interface MarketplaceCatalogItem { product: Product; seller: { id: string; name: string } }
+export interface MarketplaceCatalogItem { product: Product; vendor: { id: string; name: string } }
 export interface MarketplaceCatalogInput extends MarketplaceCatalogMarket {
   limit: number
   cursor?: string | null

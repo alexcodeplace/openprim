@@ -1,7 +1,7 @@
 import { eq } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
 import { RefundFailedError, type RefundReconciliationResult } from '@openprim/billing'
-import { createPgliteClient } from '@openprim/db/pglite'
+import { pglite } from '@openprim/db/pglite'
 import { system } from '@openprim/util/actor'
 import { claimForCharge } from '../claim-for-charge.js'
 import { createOrder } from '../create-order.js'
@@ -20,7 +20,7 @@ const CHARGE_REF = 'ch_test_reconcile'
 const ADMIN = system
 
 async function freshDb() {
-  const db = createPgliteClient({ schema: ordersSchema })
+  const db = pglite(ordersSchema)
   await pushSchema(db)
   return db
 }

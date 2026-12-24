@@ -4,7 +4,7 @@ import { isInvoiceIssuerError } from '@openprim/invoicing/issuers'
 import { isInvoiceDocumentError } from '@openprim/invoicing/documents'
 import { isPurchaseError } from '../purchase.js'
 import { isOrderFinanceError } from '@openprim/commerce-orders/finance'
-import { isSellerSettlementError } from '../settlement/errors.js'
+import { isVendorSettlementError } from '../settlement/errors.js'
 
 const statuses = {
   MARKETPLACE_DOCUMENT_INVALID_INPUT: 422, MARKETPLACE_DOCUMENT_NOT_FOUND: 404,
@@ -33,7 +33,7 @@ export async function safely<T>(work: () => Promise<T>): Promise<T> {
   try { return await work() }
   catch (error) {
     if (isMarketplaceDocumentError(error) || isTransactionCapabilityError(error) || isInvoiceIssuerError(error)
-      || isInvoiceDocumentError(error) || isPurchaseError(error) || isOrderFinanceError(error) || isSellerSettlementError(error)
+      || isInvoiceDocumentError(error) || isPurchaseError(error) || isOrderFinanceError(error) || isVendorSettlementError(error)
       || isPromotionError(error)) throw error
     throw new MarketplaceDocumentError('MARKETPLACE_DOCUMENT_INTEGRITY')
   }
@@ -41,7 +41,7 @@ export async function safely<T>(work: () => Promise<T>): Promise<T> {
 export function copied<T>(work: () => T): T {
   try { return work() }
   catch (error) {
-    if (isSellerSettlementError(error) && error.code === 'SELLER_INVALID_INPUT') invalid(error.field ?? 'input')
+    if (isVendorSettlementError(error) && error.code === 'SELLER_INVALID_INPUT') invalid(error.field ?? 'input')
     throw error
   }
 }

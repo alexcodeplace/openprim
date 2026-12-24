@@ -6,7 +6,7 @@ import {
   TransientError,
   type AIRequest,
 } from './index.js'
-import { makeMockAdapter, resolveMockDirective, throwForMockDirective } from './mock.js'
+import { createMock, resolveMockDirective, throwForMockDirective } from './mock.js'
 
 describe('mock adapter', () => {
   const baseReq: AIRequest = {
@@ -30,7 +30,7 @@ describe('mock adapter', () => {
   })
 
   it('returns OK response by default with token-only usage', async () => {
-    const adapter = makeMockAdapter()
+    const adapter = createMock()
     const result = await adapter.call(baseReq)
     expect(result.content).toBe('[TEST] mock ok')
     expect(result.usage).toEqual({ promptTokens: 1, completionTokens: 1 })
@@ -41,7 +41,7 @@ describe('mock adapter', () => {
   })
 
   it('simulates retryable and non-retryable errors on command', async () => {
-    const adapter = makeMockAdapter()
+    const adapter = createMock()
     await expect(
       adapter.call({ ...baseReq, model: 'TEST-RATELIMIT' }),
     ).rejects.toBeInstanceOf(RateLimitError)

@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from 'v
 import { brevoAttachments, resendAttachments, sendgridAttachments } from './attachments.js'
 import type { MailMessage, MailMessageWithAttachments } from './index.js'
 import * as schedule from './schedule.js'
-import { makeBrevoScheduler, makeResendScheduler, makeSendGridScheduler, type MailScheduler } from './schedule.js'
+import { type MailScheduler, brevoScheduler, resendScheduler, sendgridScheduler } from './schedule.js'
 
 const NOW = Date.parse('2026-12-23T12:00:00Z')
 const DAY = 86_400_000
@@ -30,9 +30,9 @@ const accepted = {
   sendgrid: [() => json({ batch_id: 'BatchOne' }, 201), () => new Response(null, { status: 202, headers: { 'x-message-id': 'sg-1' } })],
 }
 const make = {
-  resend: (fetchImpl: typeof fetch) => makeResendScheduler({ apiKey: 'secret-key', fetchImpl, attachments: resendAttachments }),
-  brevo: (fetchImpl: typeof fetch) => makeBrevoScheduler({ apiKey: 'secret-key', fetchImpl, attachments: brevoAttachments }),
-  sendgrid: (fetchImpl: typeof fetch) => makeSendGridScheduler({ apiKey: 'secret-key', fetchImpl, attachments: sendgridAttachments }),
+  resend: (fetchImpl: typeof fetch) => resendScheduler('secret-key', { fetch: fetchImpl, attachments: resendAttachments }),
+  brevo: (fetchImpl: typeof fetch) => brevoScheduler('secret-key', { fetch: fetchImpl, attachments: brevoAttachments }),
+  sendgrid: (fetchImpl: typeof fetch) => sendgridScheduler('secret-key', { fetch: fetchImpl, attachments: sendgridAttachments }),
 }
 const providers = ['resend', 'brevo', 'sendgrid'] as const
 const schedulers = (name: (typeof providers)[number], fetchImpl: typeof fetch) => make[name](fetchImpl) as MailScheduler<MailMessageWithAttachments>
@@ -43,7 +43,7 @@ afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals() })
 describe('the requests', () => {
   it('Resend', async () => {
     const { fetchImpl, calls } = provider(...accepted.resend, () => json({ object: 'email', id: 'resend-1' }))
-    const later = makeResendScheduler({ apiKey: 'key', fetchImpl })
+    const later = resendScheduler('key', { fetch: fetchImpl })
     const scheduled = await later.schedule({ ...message, idempotencyKey: 'reminder-7' }, at)
     expect(scheduled).toEqual({ id: 'resend-1', provider: 'resend', cancelId: 'resend-1' })
     await later.cancel(scheduled.cancelId)
@@ -57,7 +57,7 @@ describe('the requests', () => {
 
   it('Brevo, with a key of the app: it cancels the email too, and a second try is no failure', async () => {
     const { fetchImpl, calls } = provider(...accepted.brevo, () => json({ code: 'duplicate_parameter', message: 'words' }, 400), () => new Response(null, { status: 204 }))
-    const later = makeBrevoScheduler({ apiKey: 'key', fetchImpl })
+    const later = brevoScheduler('key', { fetch: fetchImpl })
     const reminder = { ...message, headers: { 'X-Order': '7' }, tags: { kind: 'reminder' }, idempotencyKey: 'reminder-7' }
     const first = await later.schedule(reminder, at)
     expect(first).toEqual({ id: '<brevo-1@example.com>', provider: 'brevo', cancelId: expect.stringMatching(UUID) })
@@ -69,7 +69,7 @@ describe('the requests', () => {
 
   it('Brevo, which cancels by an ID that we choose, so its answer does not have to have one', async () => {
     const { fetchImpl, calls } = provider(() => json({}, 202), () => new Response(null, { status: 204 }))
-    const later = makeBrevoScheduler({ apiKey: 'key', fetchImpl })
+    const later = brevoScheduler('key', { fetch: fetchImpl })
     const { id, cancelId } = await later.schedule(message, at)
     expect(cancelId).toMatch(UUID)
     expect(id).toBe(cancelId)
@@ -85,7 +85,7 @@ describe('the requests', () => {
 
   it('SendGrid, which needs a batch ID first and counts in whole seconds, rounded up so the email is never early', async () => {
     const { fetchImpl, calls } = provider(...accepted.sendgrid, () => json({ batch_id: 'BatchOne', status: 'cancel' }, 201))
-    const later = makeSendGridScheduler({ apiKey: 'key', fetchImpl })
+    const later = sendgridScheduler('key', { fetch: fetchImpl })
     const scheduled = await later.schedule(message, at)
     expect(scheduled).toEqual({ id: 'sg-1', provider: 'sendgrid', cancelId: 'BatchOne' })
     await later.cancel(scheduled.cancelId)
@@ -148,21 +148,21 @@ describe.each(providers)('%s refuses before anything is sent', (name) => {
 
 it('files without the attachments option are refused, not left out', async () => {
   const { fetchImpl, calls } = provider()
-  await expect(makeResendScheduler({ apiKey: 'key', fetchImpl }).schedule({ ...message, attachments: [file] } as never, at))
+  await expect(resendScheduler('key', { fetch: fetchImpl }).schedule({ ...message, attachments: [file] } as never, at))
     .rejects.toMatchObject({ name: 'MailValidationError', field: 'attachments' })
   expect(calls).toEqual([])
 })
 
 it.each(providers)('%s refuses the attachments of another provider, and takes null for none', async (name) => {
-  const factory = { resend: makeResendScheduler, brevo: makeBrevoScheduler, sendgrid: makeSendGridScheduler }[name] as (config: unknown) => MailScheduler<MailMessageWithAttachments>
+  const factory = { resend: resendScheduler, brevo: brevoScheduler, sendgrid: sendgridScheduler }[name] as (apiKey: string, options: unknown) => MailScheduler<MailMessageWithAttachments>
   const { fetchImpl, calls } = provider(...accepted[name])
   const wrong = name === 'resend' ? sendgridAttachments : resendAttachments
-  await expect(factory({ apiKey: 'key', fetchImpl, attachments: wrong }).schedule({ ...message, attachments: [file] }, at))
+  await expect(factory('key', { fetch: fetchImpl, attachments: wrong }).schedule({ ...message, attachments: [file] }, at))
     .rejects.toMatchObject({ name: 'MailValidationError', field: 'attachments' })
-  await expect(factory({ apiKey: 'key', fetchImpl, attachments: null }).schedule({ ...message, attachments: [file] }, at))
+  await expect(factory('key', { fetch: fetchImpl, attachments: null }).schedule({ ...message, attachments: [file] }, at))
     .rejects.toMatchObject({ name: 'MailValidationError', field: 'attachments' })
   expect(calls).toEqual([])
-  await expect(factory({ apiKey: 'key', fetchImpl, attachments: null }).schedule(message, at)).resolves.toMatchObject({ provider: name })
+  await expect(factory('key', { fetch: fetchImpl, attachments: null }).schedule(message, at)).resolves.toMatchObject({ provider: name })
 })
 
 describe.each(providers)('when %s says no', (name) => {
@@ -223,38 +223,38 @@ describe.each(providers)('when %s says no', (name) => {
 it('SendGrid sends nothing when it gives no usable batch ID, because the email could not be cancelled', async () => {
   for (const answer of [() => json({}, 201), () => json({ batch_id: 'a/b' }, 201), () => new Response('no', { status: 201 })]) {
     const { fetchImpl, calls } = provider(answer)
-    await expect(makeSendGridScheduler({ apiKey: 'key', fetchImpl }).schedule(message, at)).rejects.toMatchObject({ name: 'MailProviderError', retryable: true })
+    await expect(sendgridScheduler('key', { fetch: fetchImpl }).schedule(message, at)).rejects.toMatchObject({ name: 'MailProviderError', retryable: true })
     expect(calls).toHaveLength(1)
   }
 })
 
 it('SendGrid may confirm without a text that it cancelled', async () => {
   const { fetchImpl, calls } = provider(() => new Response(null, { status: 201 }))
-  await expect(makeSendGridScheduler({ apiKey: 'key', fetchImpl }).cancel('BatchOne')).resolves.toBeUndefined()
+  await expect(sendgridScheduler('key', { fetch: fetchImpl }).cancel('BatchOne')).resolves.toBeUndefined()
   expect(calls).toHaveLength(1)
 })
 
 it('SendGrid must not say that it did something else', async () => {
   const { fetchImpl } = provider(() => json({ batch_id: 'BatchOne', status: 'pause' }, 201))
-  await expect(makeSendGridScheduler({ apiKey: 'key', fetchImpl }).cancel('BatchOne')).rejects.toMatchObject({ name: 'MailProviderError' })
+  await expect(sendgridScheduler('key', { fetch: fetchImpl }).cancel('BatchOne')).rejects.toMatchObject({ name: 'MailProviderError' })
 })
 
 it.each(providers)('%s wants a key', (name) => {
   const { fetchImpl } = provider()
-  const factory = { resend: makeResendScheduler, brevo: makeBrevoScheduler, sendgrid: makeSendGridScheduler }[name] as (config: unknown) => unknown
-  for (const apiKey of ['', undefined, 'a\nb']) expect(() => factory({ apiKey, fetchImpl })).toThrow(expect.objectContaining({ name: 'MailValidationError', field: 'apiKey' }))
+  const factory = { resend: resendScheduler, brevo: brevoScheduler, sendgrid: sendgridScheduler }[name] as (apiKey: unknown, options: unknown) => unknown
+  for (const apiKey of ['', undefined, 'a\nb']) expect(() => factory(apiKey, { fetch: fetchImpl })).toThrow(expect.objectContaining({ name: 'MailValidationError', field: 'apiKey' }))
 })
 
 describe('types', () => {
   it('only the providers that can schedule are here', () => {
-    expect(Object.keys(schedule).sort()).toEqual(['makeBrevoScheduler', 'makeResendScheduler', 'makeSendGridScheduler'])
+    expect(Object.keys(schedule).sort()).toEqual(['brevoScheduler', 'resendScheduler', 'sendgridScheduler'])
   })
 
   it('files need the attachments option', () => {
-    const plain = makeResendScheduler({ apiKey: 'key' })
+    const plain = resendScheduler('key')
     expectTypeOf<MailMessage>().toExtend<Parameters<typeof plain.schedule>[0]>()
     expectTypeOf<MailMessageWithAttachments>().not.toExtend<Parameters<typeof plain.schedule>[0]>()
-    const able = makeResendScheduler({ apiKey: 'key', attachments: resendAttachments })
+    const able = resendScheduler('key', { attachments: resendAttachments })
     expectTypeOf<MailMessageWithAttachments>().toExtend<Parameters<typeof able.schedule>[0]>()
   })
 })

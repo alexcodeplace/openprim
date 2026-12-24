@@ -1,8 +1,8 @@
 import { sql, type SQL } from 'drizzle-orm'
 import { Miniflare } from 'miniflare'
 import { afterEach, describe, expect, it } from 'vitest'
-import { createD1Client } from '@openprim/db/sqlite/d1'
-import { createPgliteClient } from '../../db/src/postgres/pglite.js'
+import { d1 as openprimD1 } from '@openprim/db/d1'
+import { pglite } from '../../db/src/postgres/pglite.js'
 import type { Actor } from '@openprim/util/actor'
 import { authorizeContentAction } from './authz.js'
 import { bookType } from './lifecycle.test-helpers.js'
@@ -16,7 +16,7 @@ const cleanups: (() => Promise<unknown>)[] = []
 afterEach(async () => { await Promise.all(cleanups.splice(0).map((cleanup) => cleanup())) })
 
 async function postgres() {
-  const db = createPgliteClient({ schema: contentSchema })
+  const db = pglite(contentSchema)
   cleanups.push(() => db.$client.close())
   await pushSchema(db as never)
   return { dialect: 'postgres' as const, run: (query: SQL) => db.execute(query) }
@@ -24,7 +24,7 @@ async function postgres() {
 async function d1() {
   const worker = new Miniflare({ modules: true, script: 'export default { fetch() { return new Response("ok") } }', d1Databases: ['DB'] })
   cleanups.push(() => worker.dispose())
-  const db = createD1Client(await worker.getD1Database('DB'))
+  const db = openprimD1(await worker.getD1Database('DB'))
   await pushSchema(db as never)
   return { dialect: 'sqlite' as const, run: (query: SQL) => db.execute(query) }
 }

@@ -38,15 +38,15 @@ export function useCartContext(hook: string): CartContextValue {
 
 export function CartProvider({
   client,
-  initialCart,
+  initialData,
   children,
 }: {
   client: CartClient
-  initialCart?: Cart
+  initialData?: Cart
   children: ReactNode
 }) {
-  const hasSeed = initialCart !== undefined
-  const [cart, setCart] = useState<Cart | null>(hasSeed ? initialCart : null)
+  const hasSeed = initialData !== undefined
+  const [cart, setCart] = useState<Cart | null>(hasSeed ? initialData : null)
   const [loading, setLoading] = useState<boolean>(!hasSeed)
   const [error, setError] = useState<Error | null>(null)
   const [reloadToken, setReloadToken] = useState(0)

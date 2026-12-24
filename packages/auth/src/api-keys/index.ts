@@ -1,6 +1,6 @@
 import { and, eq, isNull } from 'drizzle-orm'
 import type { Querier } from '@openprim/db'
-import type { PortableQuerier } from '@openprim/db/sqlite/d1'
+import type { PortableQuerier } from '@openprim/db/d1'
 import { sha256 } from '@openprim/util/crypto'
 import { generateOpaqueToken, verifyToken } from '@openprim/util/tokens'
 import { afterRow } from '../after-row.js'

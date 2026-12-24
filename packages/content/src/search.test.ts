@@ -4,7 +4,7 @@ import { system, type Actor } from '@openprim/util/actor'
 import { bothDatabases } from './d1-harness.js'
 import { createEntry, publish, setEntryPassword, updateEntry } from './entries.js'
 import { registerContentTypes } from './register.js'
-import { createContentSearchProvider, pushSearch } from './search.js'
+import { createContentSearch, pushSearch } from './search.js'
 import { safeSnippet } from './search-snippet.js'
 import { pushSchema } from './tables.js'
 
@@ -31,7 +31,7 @@ describe.each(await bothDatabases())('search on %s', (_name, { db, stop }) => {
   }, 90_000)
   afterAll(() => stop())
   const find = async (query: string, actor: Actor | null = null, types?: string[]) => {
-    const { groups } = await searchEntities({ content: createContentSearchProvider({ types }) }, { query, ctx: { db, actor }, limit: 10 })
+    const { groups } = await searchEntities({ content: createContentSearch({ types }) }, { query, ctx: { db, actor }, limit: 10 })
     return groups[0] ?? { hits: [], total: 0 }
   }
   const titles = async (...args: Parameters<typeof find>) => (await find(...args)).hits.map(({ title }) => title)

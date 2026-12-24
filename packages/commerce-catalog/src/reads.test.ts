@@ -1,6 +1,6 @@
 import { eq } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
-import { createPgliteClient } from '../../db/src/postgres/pglite.js'
+import { pglite } from '../../db/src/postgres/pglite.js'
 import { pushSchema } from './migrate.js'
 import { getProductById, getProductBySlug, listProducts } from './reads.js'
 import type { Page, Product } from './types.js'
@@ -18,7 +18,7 @@ import {
 const FIXED_NOW = new Date('2026-06-15T12:00:00.000Z')
 
 async function freshDb() {
-  const db = createPgliteClient({ schema: catalogSchema })
+  const db = pglite(catalogSchema)
   await pushSchema(db)
   return db
 }

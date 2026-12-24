@@ -6,7 +6,6 @@ import {
   UnsupportedOperation,
   WebhookVerificationError,
 } from './errors.js'
-import { getProvider } from './index.js'
 import { morning, type MorningChargeRequest } from './morning.js'
 
 const encoder = new TextEncoder()
@@ -35,7 +34,7 @@ function credentials(fetchImpl: typeof fetch = fetch) {
 
 describe('Morning billing provider', () => {
   it('registers with the billing provider factory', () => {
-    expect(getProvider('morning', credentials()).provider).toBe('morning')
+    expect(morning(credentials()).provider).toBe('morning')
   })
 
   it('exchanges a token and creates a hosted payment form correlated by chargeKey', async () => {

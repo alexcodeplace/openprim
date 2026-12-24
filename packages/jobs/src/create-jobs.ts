@@ -1,7 +1,7 @@
 import type { StandardSchemaV1 } from '@standard-schema/spec'
 import type { Querier } from '@openprim/db'
 import { isD1Client } from '@openprim/db/locking'
-import type { PortableQuerier } from '@openprim/db/sqlite/d1'
+import type { PortableQuerier } from '@openprim/db/d1'
 import { and, desc, eq, inArray, isNull, lt, sql, type SQL } from 'drizzle-orm'
 import { checkJob, codeOf, isFinal, JobRejectedError, report, runJob, type JobHandlers, type JobResult, type OnJobError } from './handlers.js'
 import { outboxTable } from './outbox.js'

@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { and, eq, sql } from 'drizzle-orm'
 import { integer, pgTable, text, uuid } from 'drizzle-orm/pg-core'
-import { createPgliteClient } from '@openprim/db/pglite'
+import { pglite } from '@openprim/db/pglite'
 import { isTransactionCapabilityError, type PostgresTransaction } from '@openprim/db'
 import { consume, getAvailability, inventoryItem, inventorySchema, pushSchema, release, reserve, setInventory, stockReservation,
   sweepStaleReservations } from '@openprim/commerce-inventory'
@@ -13,7 +13,7 @@ const checkout = pgTable('stock_test_checkout', { id: text('id').primaryKey(), s
 const sourceLine = pgTable('stock_test_line', { reservationId: uuid('reservation_id').primaryKey(), holderRef: text('holder_ref').notNull(), variantId: uuid('sku_id').notNull(), qty: integer('qty').notNull() })
 const schema = { ...inventorySchema, checkout, sourceLine }
 type Schema = typeof schema
-let db: ReturnType<typeof createPgliteClient<Schema>>
+let db: ReturnType<typeof pglite<Schema>>
 const source: StockCommitmentReader<Schema> = {
   async readCommitment(tx, target) {
     const [parent] = await tx.select().from(checkout).where(eq(checkout.id, target.holderRef)).for('update')
@@ -45,7 +45,7 @@ const resolve = (target: StockReservationTarget, state: string) => db.transactio
 async function sold(variantId: string) { return (await db.select().from(inventoryItem).where(eq(inventoryItem.variantId, variantId)))[0]?.quantitySold }
 
 beforeAll(async () => {
-  db = createPgliteClient({ schema })
+  db = pglite(schema)
   await pushSchema(db)
   await db.execute(sql`CREATE TABLE stock_test_checkout(id text PRIMARY KEY, state text NOT NULL)`)
   await db.execute(sql`CREATE TABLE stock_test_line(reservation_id uuid PRIMARY KEY, holder_ref text NOT NULL, sku_id uuid NOT NULL, qty integer NOT NULL)`)

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { neonConfig } from '@neondatabase/serverless'
 import { sql } from 'drizzle-orm'
-import { createNeonServerlessClient, isNeonOwnedClientError, isNeonCleanupError } from '../dist/postgres/neon-serverless.js'
+import { isNeonOwnedClientError, isNeonCleanupError } from '../dist/postgres/neon-serverless.js'
 import { startNeonNativeFixture } from './neon-native-fixture.mjs'
 
 // This process alone owns fixture global configuration. Production code never
@@ -15,8 +15,7 @@ neonConfig.poolQueryViaFetch = true
 assert.equal(neonConfig.poolQueryViaFetch, true)
 let primary
 try {
-  const db = createNeonServerlessClient({
-    connectionString: 'postgresql://test@fixture.invalid/postgres',
+  const db = neonServerless('postgresql://test@fixture.invalid/postgres', undefined, {
     poolConfig: { connectionTimeoutMillis: 300, query_timeout: 700, statement_timeout: 500 },
   })
   handles.push(db)
@@ -33,9 +32,7 @@ try {
   neonConfig.webSocketConstructor = undefined
   globalThis.WebSocket = undefined
   const before = fixture.state.allocations
-  const unsupported = createNeonServerlessClient({
-    connectionString: 'postgresql://test@fixture.invalid/postgres', poolConfig: {},
-  })
+  const unsupported = neonServerless('postgresql://test@fixture.invalid/postgres', undefined, { poolConfig: {} })
   await assert.rejects(unsupported.transaction(async () => undefined),
     (error) => isNeonOwnedClientError(error) && error.reason === 'unsupported-transport')
   await assert.rejects(unsupported.close(), isNeonCleanupError)

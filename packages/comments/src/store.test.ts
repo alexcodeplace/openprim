@@ -3,8 +3,8 @@ import { eq, sql } from 'drizzle-orm'
 import { pgTable, text } from 'drizzle-orm/pg-core'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import type { Querier } from '@openprim/db'
-import { createPgliteClient } from '@openprim/db/pglite'
-import { createD1Client } from '@openprim/db/sqlite/d1'
+import { pglite } from '@openprim/db/pglite'
+import { d1 as openprimD1 } from '@openprim/db/d1'
 import { isPermissionDeniedError, system, type Actor } from '@openprim/util/actor'
 import { CommentNotFoundError, CommentSanitizationError, CommentValidationError } from './errors.js'
 import { pushSchema } from './migrate.js'
@@ -27,14 +27,14 @@ const commentLog = pgTable('comment_log', { action: text('action').notNull() })
 
 interface Opened { db: CommentsDb; stop(): Promise<void> }
 async function postgres(): Promise<Opened> {
-  const db = createPgliteClient({ schema: commentsSchema })
+  const db = pglite(commentsSchema)
   return { db, stop: () => db.$client.close() }
 }
 async function d1(): Promise<Opened> {
   const { binding, stop } = await startD1()
   // An app has one client, for the tables of all its packages.
   const schema = { ...commentsSchema, members: pgTable('members', { id: text('id').primaryKey() }) }
-  return { db: createD1Client(binding, { schema }), stop }
+  return { db: openprimD1(binding, schema), stop }
 }
 
 describe.each([['PostgreSQL', postgres], ['D1', d1]] as const)('comments on %s', (_name, open) => {

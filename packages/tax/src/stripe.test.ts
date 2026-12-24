@@ -5,7 +5,7 @@ import { stripeTax, type StripeTaxOptions } from './stripe.js'
 const seattle: TaxRequest = {
   currency: 'USD', priceMode: 'exclusive', date: '2026-12-23',
   shipTo: { country: 'US', state: 'WA', city: 'Seattle', postalCode: '98104', line1: '920 5th Ave' },
-  lines: [{ id: 'L1', amountMinor: 1000n, quantity: 2, taxCategory: 'books' }], shipping: { amountMinor: 500n },
+  lines: [{ id: 'L1', amountMinor: 1000n, qty: 2, taxCategory: 'books' }], shipping: { amountMinor: 500n },
 }
 /** The answer in Stripe's documentation for this address: https://docs.stripe.com/tax/custom */
 const breakdown = [
@@ -34,7 +34,7 @@ function stand(answers: (object | [number, object] | Error)[], options: Partial<
     const [status, body] = Array.isArray(answer) ? answer as [number, object] : [200, answer]
     return Response.json(body, { status })
   }) as typeof fetch
-  return { calls, tax: stripeTax({ secretKey: 'sk_test_secret', taxCodes: { books: 'txcd_35010000' }, fetchImpl, ...options }) }
+  return { calls, tax: stripeTax({ secretKey: 'sk_test_secret', taxCodes: { books: 'txcd_35010000' }, fetch: fetchImpl, ...options }) }
 }
 const failure = (work: Promise<unknown>) => work.then(() => { throw new Error('it did not fail') }, (error: unknown) => {
   if (!isTaxCalculationError(error)) throw error
@@ -72,7 +72,7 @@ describe('stripeTax', () => {
   it('takes the tax out of a price that has it in', async () => {
     const answer = calculation({ amount_total: 10000, shipping_cost: { amount: 0, amount_tax: 0, tax_breakdown: [] }, line_items: { data: [{ id: 'x', amount: 10000, amount_tax: 1870, reference: 'L1',
       tax_breakdown: [{ amount: 1870, jurisdiction: { country: 'IE', state: null, display_name: 'Ireland', level: 'country' }, tax_rate_details: { display_name: 'VAT', percentage_decimal: '23.0', tax_type: 'vat' }, taxability_reason: 'standard_rated' }] }] } })
-    const result = await calculateTax(stand([answer]).tax.calculate, { ...seattle, currency: 'EUR', priceMode: 'inclusive', shipTo: { country: 'IE' }, lines: [{ id: 'L1', amountMinor: 10000n, quantity: 1 }], shipping: null })
+    const result = await calculateTax(stand([answer]).tax.calculate, { ...seattle, currency: 'EUR', priceMode: 'inclusive', shipTo: { country: 'IE' }, lines: [{ id: 'L1', amountMinor: 10000n, qty: 1 }], shipping: null })
     expect(result.lines[0]).toMatchObject({ netMinor: 8130n, taxMinor: 1870n, evidence: [{ jurisdiction: 'IE', percent: '23.0' }] })
     expect(result.shipping).toBeNull()
   })
@@ -117,7 +117,7 @@ describe('stripeTax', () => {
 
   it('stops waiting', async () => {
     const never = ((_url: string, init: RequestInit) => new Promise((_resolve, reject) => init.signal!.addEventListener('abort', () => reject(init.signal!.reason)))) as typeof fetch
-    expect(await failure(calculateTax(stripeTax({ secretKey: 'sk', fetchImpl: never, timeoutMs: 20 }).calculate, { ...seattle, lines: [{ id: 'L1', amountMinor: 1n, quantity: 1 }] })))
+    expect(await failure(calculateTax(stripeTax({ secretKey: 'sk', fetch: never, timeoutMs: 20 }).calculate, { ...seattle, lines: [{ id: 'L1', amountMinor: 1n, qty: 1 }] })))
       .toMatchObject({ code: 'TAX_UNAVAILABLE' })
   })
 

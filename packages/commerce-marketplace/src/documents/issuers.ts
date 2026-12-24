@@ -7,7 +7,7 @@ import { connectInvoiceIssuer, getInvoiceIssuer, listInvoiceIssuers, invoiceIssu
   type InvoiceIssuerListInput, type InvoiceIssuerPage } from '@openprim/invoicing/issuers'
 import { ownedVendor, now } from '../settlement/rows.js'
 import { marketplaceInvoiceSelection, marketplaceInvoiceCurrent, type MarketplaceDocumentsSchema } from './schema.js'
-import type { MarketplaceInvoiceScope, MarketplaceIssuerAudience, SelectSellerInvoiceIssuerInput, SellerInvoiceSelection } from './types.js'
+import type { MarketplaceInvoiceScope, MarketplaceIssuerAudience, SelectVendorInvoiceIssuerInput, VendorInvoiceSelection } from './types.js'
 import { MarketplaceDocumentError, safely, integrity, stored } from './errors.js'
 import { issuerScope } from './keys.js'
 import * as v from './validate.js'
@@ -50,14 +50,14 @@ export async function listMarketplaceInvoiceIssuers<S extends MarketplaceDocumen
   v.cursor(cursor)
   return safely(async () => listInvoiceIssuers(q, await ownerScope(q, scope, caller, audience), { limit, cursor }))
 }
-export async function selectionView(row: SelectionRow): Promise<SellerInvoiceSelection> {
+export async function selectionView(row: SelectionRow): Promise<VendorInvoiceSelection> {
   const source = stored(() => ({ marketplaceKey: v.scope(row).marketplaceKey, vendorId: v.uuid(row.vendorId, 'vendorId'),
     ownerUserId: v.uuid(row.ownerUserId, 'ownerUserId'), input: v.selection(row) }))
   integrity(row.requestHash === await v.hash(source))
   return { id: v.uuid(row.id, 'id'), vendorId: row.vendorId, issuerId: row.issuerId, currency: row.currency, language: row.language, createdAt: v.date(row.createdAt, 'createdAt') }
 }
-export async function selectSellerInvoiceIssuer<S extends MarketplaceDocumentsSchema>(tx: PostgresTransaction<S>, scopeValue: MarketplaceInvoiceScope,
-  actor: Actor, value: SelectSellerInvoiceIssuerInput): Promise<SellerInvoiceSelection> {
+export async function selectVendorInvoiceIssuer<S extends MarketplaceDocumentsSchema>(tx: PostgresTransaction<S>, scopeValue: MarketplaceInvoiceScope,
+  actor: Actor, value: SelectVendorInvoiceIssuerInput): Promise<VendorInvoiceSelection> {
   getTransactionIdentity(tx)
   const scope = v.scope(scopeValue), caller = v.person(actor), input = v.selection(value)
   return safely(() => tx.transaction(async scoped => {
@@ -81,7 +81,7 @@ export async function selectSellerInvoiceIssuer<S extends MarketplaceDocumentsSc
     return selectionView(created)
   }))
 }
-export async function getSellerInvoiceSelections<S extends MarketplaceDocumentsSchema>(q: Querier<S>, scopeValue: MarketplaceInvoiceScope, actor: Actor): Promise<SellerInvoiceSelection[]> {
+export async function getVendorInvoiceSelections<S extends MarketplaceDocumentsSchema>(q: Querier<S>, scopeValue: MarketplaceInvoiceScope, actor: Actor): Promise<VendorInvoiceSelection[]> {
   const scope = v.scope(scopeValue), caller = v.person(actor)
   return safely(async () => {
     const seller = await ownedVendor(q, caller.userId)
@@ -91,7 +91,7 @@ export async function getSellerInvoiceSelections<S extends MarketplaceDocumentsS
       .where(and(eq(marketplaceInvoiceCurrent.vendorId, seller.id), eq(marketplaceInvoiceCurrent.marketplaceKey, scope.marketplaceKey)))
       .orderBy(asc(marketplaceInvoiceCurrent.currency)).limit(33)
     integrity(rows.length <= 32)
-    const result: SellerInvoiceSelection[] = []
+    const result: VendorInvoiceSelection[] = []
     for (const row of rows) {
       integrity(row.selection.currency === row.currency && row.selection.vendorId === seller.id && row.selection.ownerUserId === caller.userId && row.selection.marketplaceKey === scope.marketplaceKey)
       result.push(await selectionView(row.selection))

@@ -23,7 +23,7 @@ export interface CustomerParty {
 
 export interface DocumentLineItem {
   description: string
-  quantity: number
+  qty: number
   unitAmountMinor: bigint
   taxTreatment: DocumentTaxTreatment
   vatRateBasisPoints: number

@@ -44,7 +44,7 @@ describe('i18n-react', () => {
     const onChange = vi.fn()
     render(
       <I18nProvider i18n={i18n} locale="he">
-        <LanguageSwitcher locales={['he', 'en']} onChange={onChange} />
+        <LanguageSwitcher locales={['he', 'en']} onValueChange={onChange} />
       </I18nProvider>,
     )
     const buttons = screen.getAllByRole('button')
@@ -62,7 +62,7 @@ describe('i18n-react', () => {
     expect(() =>
       render(
         <I18nProvider i18n={i18n} locale="he">
-          <LanguageSwitcher locales={['en_US']} onChange={vi.fn()} />
+          <LanguageSwitcher locales={['en_US']} onValueChange={vi.fn()} />
         </I18nProvider>,
       ),
     ).not.toThrow()

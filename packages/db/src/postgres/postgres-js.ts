@@ -9,12 +9,11 @@ export type PostgresJsClient<S extends Schema> = Omit<PostgresJsDatabase<S>, 'tr
   transaction: TransactionalDatabase<S>['transaction']
 }
 
-export function createPostgresJsClient<S extends Schema>(opts: {
-  connectionString: string
-  schema?: S
+/** Your Postgres through the driver postgres. */
+export function postgresJs<S extends Schema>(url: string, schema?: S, { logger }: {
   /** Drizzle's query logger. It also receives the bound parameter values. */
   logger?: Logger | undefined
-}): PostgresJsClient<S> {
-  const client = postgres(opts.connectionString)
-  return withTransactionIdentity(drizzle(client, { schema: opts.schema, logger: opts.logger })) as unknown as PostgresJsClient<S>
+} = {}): PostgresJsClient<S> {
+  const client = postgres(url)
+  return withTransactionIdentity(drizzle(client, { schema, logger })) as unknown as PostgresJsClient<S>
 }

@@ -3,7 +3,7 @@
 "@openprim/billing": minor
 ---
 
-One way to pay partners, and it works with Stripe: `requestReviewedPayout`, `sendReviewedPayout` and `reconcileReviewedPayout` from `@openprim/affiliate/payouts`. A person approves each payout, and nothing is sent twice when an answer gets lost. `stripe(…)` and `PaypalProvider` both know how to send.
+One way to pay partners, and it works with Stripe: `requestReviewedPayout`, `sendReviewedPayout` and `reconcileReviewedPayout` from `@openprim/affiliate/payouts`. A person approves each payout, and nothing is sent twice when an answer gets lost. `stripe(…)` and `paypal` both know how to send.
 
 **Before you send payouts with this version, stop the servers of the earlier one and run `adoptOldPayouts(db, { currency })` once.** It gives the payouts that are still open their place here. The README says what to do with each group that it returns. Payouts that have ended stay as they are, and no table changes.
 

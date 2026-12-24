@@ -1,8 +1,8 @@
 import { sql, type SQLWrapper } from 'drizzle-orm'
 import { Miniflare } from 'miniflare'
 import { afterEach, describe, expect, it } from 'vitest'
-import { createD1Client } from '@openprim/db/sqlite/d1'
-import { createPgliteClient } from '../../db/src/postgres/pglite.js'
+import { d1 as openprimD1 } from '@openprim/db/d1'
+import { pglite } from '../../db/src/postgres/pglite.js'
 import { exportContent } from './export.js'
 import {
   createDbContentImportJournal,
@@ -74,7 +74,7 @@ const reverseCommand = (plan: ContentImportPlan, session: ContentImportSession, 
   ({ ...command(plan, session), expectedReversePlanHash: back.reversePlanHash, expectedPublishedCorpusVersion: back.publishedCorpusVersion })
 
 async function postgres(): Promise<Site> {
-  const db = createPgliteClient({ schema: contentSchema })
+  const db = pglite(contentSchema)
   cleanups.push(() => db.$client.close())
   await pushSchema(db as never)
   const journal = createDbContentImportJournal()
@@ -96,7 +96,7 @@ async function d1(): Promise<Site> {
   const worker = new Miniflare({ modules: true, script: 'export default { fetch() { return new Response("ok") } }', d1Databases: ['DB'] })
   cleanups.push(() => worker.dispose())
   const binding = await worker.getD1Database('DB')
-  const client = createD1Client(binding as never)
+  const client = openprimD1(binding as never)
   await pushSchema(client as never)
   let sent = 0
   const db = { execute: (query: SQLWrapper) => { sent++; return client.execute(query) }, prepare: client.prepare } as never

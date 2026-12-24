@@ -3,13 +3,13 @@ import { CompleteFieldValuesEditor, type CompleteFieldEditorAdapters, type Field
 
 export interface OptionsPageDefinitionEditorProps {
   readonly value: OptionsPageDefinition
-  readonly onChange: (value: OptionsPageDefinition) => void
+  readonly onValueChange: (value: OptionsPageDefinition) => void
   readonly availableParents?: readonly Pick<OptionsPageDefinition,'key'|'title'>[]
   readonly disabled?: boolean
 }
 
-export function OptionsPageDefinitionEditor({value,onChange,availableParents=[],disabled}:OptionsPageDefinitionEditorProps){
-  const update=(patch:Partial<OptionsPageDefinition>)=>onChange({...value,...patch})
+export function OptionsPageDefinitionEditor({value,onValueChange,availableParents=[],disabled}:OptionsPageDefinitionEditorProps){
+  const update=(patch:Partial<OptionsPageDefinition>)=>onValueChange({...value,...patch})
   const issues:string[]=[]
   if(!/^[a-z][a-z0-9_-]*$/.test(value.key))issues.push('Key must be normalized')
   if(!value.title.trim())issues.push('Title is required')
@@ -39,17 +39,17 @@ export interface OptionsPageValuesEditorProps {
   readonly page: Pick<OptionsPageDefinition,'key'|'title'>
   readonly groups: readonly FieldGroup[]
   readonly value: Readonly<Record<string,RuntimeFieldValueMap>>
-  readonly onChange: (value: Readonly<Record<string,RuntimeFieldValueMap>>) => void
+  readonly onValueChange: (value: Readonly<Record<string,RuntimeFieldValueMap>>) => void
   readonly errors?: Readonly<Record<string,readonly FieldValidationIssue[]>>
   readonly disabled?: boolean
   readonly readOnly?: boolean
   readonly adapters?: CompleteFieldEditorAdapters
 }
 
-export function OptionsPageValuesEditor({page,groups,value,onChange,errors={},disabled,readOnly,adapters}:OptionsPageValuesEditorProps){
+export function OptionsPageValuesEditor({page,groups,value,onValueChange,errors={},disabled,readOnly,adapters}:OptionsPageValuesEditorProps){
   return <section className="fields-options-values" style={{containerType:'inline-size'}} aria-label={`${page.title} values`}>
     {groups.map((group)=><fieldset key={group.key} disabled={disabled}><legend>{group.title}</legend>
-      <CompleteFieldValuesEditor fields={group.fields} value={value[group.key]??{}} onChange={(next)=>onChange({...value,[group.key]:next})} errors={errors[group.key]??[]} disabled={disabled} readOnly={readOnly} adapters={adapters} path={[group.key]} idPrefix={`options-${page.key}-${group.key}`}/>
+      <CompleteFieldValuesEditor fields={group.fields} value={value[group.key]??{}} onValueChange={(next)=>onValueChange({...value,[group.key]:next})} errors={errors[group.key]??[]} disabled={disabled} readOnly={readOnly} adapters={adapters} path={[group.key]} idPrefix={`options-${page.key}-${group.key}`}/>
     </fieldset>)}
   </section>
 }

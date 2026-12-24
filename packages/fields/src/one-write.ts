@@ -2,7 +2,7 @@ import { sql, type SQLWrapper } from 'drizzle-orm'
 import type { Querier } from '@openprim/db'
 import { isD1Client } from '@openprim/db/locking'
 import { changedMeanwhile, transactional, writeOnce as writeOnceIn, type PlannedWrite } from '@openprim/db/one-write'
-import type { PortableQuerier } from '@openprim/db/sqlite/d1'
+import type { PortableQuerier } from '@openprim/db/d1'
 import { FieldsLifecycleError } from './definition-lifecycle.js'
 import type { FieldsSchema, FieldsTransaction } from './schema.js'
 

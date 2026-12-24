@@ -5,7 +5,7 @@ import { pgTable, text } from 'drizzle-orm/pg-core'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { fromDrizzle, getTransactionIdentity, type PostgresTransaction, type TransactionalDatabase } from './index.js'
 import { lock } from './locking.js'
-import { createPgliteClient } from './postgres/pglite.js'
+import { pglite } from './postgres/pglite.js'
 
 const notes = pgTable('notes', { id: text('id').primaryKey(), body: text('body').notNull() })
 const schema = { notes }
@@ -89,7 +89,7 @@ describe('a client of the app', () => {
   })
 
   it('of this package comes back unchanged', async () => {
-    const own = createPgliteClient({ schema })
+    const own = pglite(schema)
     expect(fromDrizzle(own as never)).toBe(own)
     await own.$client.close()
   })

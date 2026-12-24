@@ -1,18 +1,20 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { makeResendAdapter } from '@openprim/mail/resend'
+import { resend } from '@openprim/mail/resend'
 
 const captured = [], key = 'offline-public-fixture'
 let rejected = false
-const adapter = makeResendAdapter({ apiKey: key, fetchImpl: async (url, init) => {
-  assert.equal(url, 'https://api.resend.com/emails')
-  assert.equal(init.method, 'POST'); assert.equal(init.redirect, 'manual'); assert.equal(init.cache, 'no-store'); assert.equal(init.credentials, 'omit')
-  assert.ok(init.signal instanceof AbortSignal)
-  assert.equal(new Headers(init.headers).get('authorization'), 'Bearer ' + key)
-  captured.push({ body: JSON.parse(init.body), key: new Headers(init.headers).get('idempotency-key') })
-  return new Response(JSON.stringify(rejected ? { message: 'untrusted-provider-diagnostic' } : { id: 'message-original' }),
-    { status: rejected ? 503 : 200, headers: { 'content-type': 'application/json' } })
-} })
+const adapter = resend(key, {
+  fetch: async (url, init) => {
+    assert.equal(url, 'https://api.resend.com/emails')
+    assert.equal(init.method, 'POST'); assert.equal(init.redirect, 'manual'); assert.equal(init.cache, 'no-store'); assert.equal(init.credentials, 'omit')
+    assert.ok(init.signal instanceof AbortSignal)
+    assert.equal(new Headers(init.headers).get('authorization'), 'Bearer ' + key)
+    captured.push({ body: JSON.parse(init.body), key: new Headers(init.headers).get('idempotency-key') })
+    return new Response(JSON.stringify(rejected ? { message: 'untrusted-provider-diagnostic' } : { id: 'message-original' }),
+      { status: rejected ? 503 : 200, headers: { 'content-type': 'application/json' } })
+  },
+})
 const message = { from: 'from@example.com', to: 'to@example.com', subject: 'Original', text: 'Original body',
   replyTo: 'reply@example.com', idempotencyKey: 'original-public-send' }
 assert.deepEqual(await adapter.send(message), { id: 'message-original', provider: 'resend' })

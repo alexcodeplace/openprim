@@ -49,8 +49,7 @@ export interface R2StorageBucket extends R2PutBucket {
   list(opts?: { prefix?: string; cursor?: string; limit?: number }): Promise<R2ListLike>
 }
 
-export interface CreateR2StorageOptions {
-  bucket: R2StorageBucket
+export interface R2Options {
   /** S3-API creds for presign — R2 native binding cannot presign. Omit on public-bucket hosts. */
   presign?: PresignR2Creds
 }
@@ -72,8 +71,7 @@ function headOf(o: R2ObjectLike): StorageObjectHead {
 }
 
 /** Cloudflare R2 storage adapter. Wraps the existing putObject/presignR2Put leaves. */
-export function createR2Storage(options: CreateR2StorageOptions): StorageAdapter {
-  const { bucket, presign } = options
+export function r2(bucket: R2StorageBucket, { presign }: R2Options = {}): StorageAdapter {
 
   async function put(key: string, body: StorageBody, opts?: PutOptions): Promise<PutResult> {
     const result = await putObject(bucket, key, body, {
@@ -146,7 +144,7 @@ export function createR2Storage(options: CreateR2StorageOptions): StorageAdapter
 
     async presignPut(key, opts: PresignOptions): Promise<PresignedUrl> {
       if (!presign) {
-        throw new StorageError('backend', 'presignPut requires S3-API creds (createR2Storage was given no `presign`)')
+        throw new StorageError('backend', 'presignPut requires S3-API creds (r2 was given no `presign`)')
       }
       assertExactStorageKey(key)
       assertPresignExpiry(opts.expiresIn)

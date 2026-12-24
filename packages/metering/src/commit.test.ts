@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
-import { createPgliteClient } from '../../db/src/postgres/pglite.js'
+import { pglite } from '../../db/src/postgres/pglite.js'
 import { commit } from './commit.js'
 import {
   isMeteringValidationError,
@@ -29,7 +29,7 @@ type Seed = {
 }
 
 async function freshDb(seed: Seed = {}) {
-  const db = createPgliteClient({ schema: meteringSchema })
+  const db = pglite(meteringSchema)
   await pushSchema(db)
 
   const reservationId = seed.reservationId ?? 'reservation-1'

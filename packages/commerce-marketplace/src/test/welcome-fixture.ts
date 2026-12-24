@@ -1,6 +1,6 @@
 import { eq, sql } from 'drizzle-orm'
 import { integer, pgTable, text, uuid } from 'drizzle-orm/pg-core'
-import { createPgliteClient } from '@openprim/db/pglite'
+import { pglite } from '@openprim/db/pglite'
 import type { PostgresTransaction } from '@openprim/db'
 import type { FraudHostStore } from '@openprim/affiliate/fraud'
 import { pushSchema as pushPromotionsSchema } from '@openprim/commerce-promotions'
@@ -15,7 +15,7 @@ export const signupProof = pgTable('welcome_test_signup', {
 })
 export const welcomeFixtureSchema = { ...conversionFixtureSchema, ...welcomeDbSchema, signupProof }
 export type WelcomeFixtureSchema = typeof welcomeFixtureSchema
-export type WelcomeFixtureDb = ReturnType<typeof createPgliteClient<WelcomeFixtureSchema>>
+export type WelcomeFixtureDb = ReturnType<typeof pglite<WelcomeFixtureSchema>>
 
 export const signupReader: WelcomeSignupReader<WelcomeFixtureSchema> = {
   async readSignup(tx, userId) {
@@ -45,7 +45,7 @@ export function welcomePolicy(): ReferralWelcomePolicy {
       withdrawalAnchor: 'never', withdrawalDelaySeconds: 0 } }
 }
 export async function makeWelcomeFixture(): Promise<WelcomeFixtureDb> {
-  const db = createPgliteClient({ schema: welcomeFixtureSchema })
+  const db = pglite(welcomeFixtureSchema)
   await prepareConversionFixture(db)
   await db.execute(sql`CREATE TABLE fraud_events (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(), user_id uuid NOT NULL, referral_id uuid REFERENCES referrals(id),

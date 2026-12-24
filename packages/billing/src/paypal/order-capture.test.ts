@@ -2,7 +2,7 @@
 // Payments v2 specifications.
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { type ChargeRequest, isChargeFailedError } from '../index.js'
-import { PaypalApiError, paypalCaptureId, paypalEventRefund, type PaypalChargeRequest, type PaypalCreds, paypalOrderId, PaypalPayloadError, PaypalProvider, paypalRefundReference } from './index.js'
+import { PaypalApiError, paypalCaptureId, paypalEventRefund, type PaypalChargeRequest, type PaypalCreds, paypalOrderId, PaypalPayloadError, paypal as openprimPaypal, paypalRefundReference } from './index.js'
 
 const APPROVAL = 'https://www.paypal.com/checkoutnow?token=ORDER1'
 const ORDER_PATH = '/v2/checkout/orders/ORDER1'
@@ -70,7 +70,7 @@ function paypal(first: Json, capture: (server: { order: Json; captures: number }
     if (method === 'POST' && pathname === '/v2/checkout/orders') return Response.json(server.order, { status: 201 })
     throw new Error(`unexpected ${method} ${pathname}`)
   }) as unknown as typeof fetch
-  const provider = new PaypalProvider({ clientId: 'id', clientSecret: 'secret', webhookId: 'WH1', fetch: fetcher, ...creds } satisfies PaypalCreds)
+  const provider = openprimPaypal({ clientId: 'id', clientSecret: 'secret', webhookId: 'WH1', fetch: fetcher, ...creds } satisfies PaypalCreds)
   return { provider, calls, server, posts: () => calls.filter((call) => call.method === 'POST') }
 }
 
@@ -126,7 +126,7 @@ describe('PayPal return and cancel addresses', () => {
   })
 })
 
-describe('PaypalProvider.captureOrder', () => {
+describe('paypal.captureOrder', () => {
   it('takes the money of an approved order', async () => {
     const { provider, posts } = paypal(order('APPROVED'), (server) => take(server))
     await expect(provider.captureOrder(asked)).resolves.toEqual(settled)

@@ -10,7 +10,7 @@ import {
 import {
   classifyGoogleError,
   extractGeminiSystem,
-  makeGoogleAdapter,
+  google,
   mapContentToGemini,
   mapGeminiResponse,
   mapMessagesToGemini,
@@ -68,10 +68,7 @@ describe('google adapter', () => {
       },
     }
 
-    const adapter = makeGoogleAdapter({
-      apiKey: 'k',
-      createClient: () => client,
-    })
+    const adapter = google('k', { createClient: () => client })
     const result = await adapter.call(req)
     expect(result.content).toBe('done')
     expect(result.usage).toEqual({ promptTokens: 9, completionTokens: 4 })
@@ -107,7 +104,7 @@ describe('google adapter', () => {
   })
 
   it('is an AIAdapter that takes images', () => {
-    const adapter: AIAdapter = makeGoogleAdapter({ apiKey: 'k' })
+    const adapter: AIAdapter = google('k')
     expect(adapter.provider).toBe('google')
     expect(adapter.supportsImage).toBe(true)
   })
@@ -122,7 +119,7 @@ describe('google adapter', () => {
         },
       },
     }
-    const adapter = makeGoogleAdapter({ apiKey: 'k', createClient: () => client })
+    const adapter = google('k', { createClient: () => client })
     await expect(adapter.call(req)).rejects.toBeInstanceOf(QuotaExhaustedError)
   })
 })

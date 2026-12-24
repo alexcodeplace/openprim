@@ -9,8 +9,7 @@ import type { Schema } from './types.js'
 /** D1Database binding from the Workers runtime; hosts provide its concrete type. */
 export type D1Binding = unknown
 
-export interface D1ClientOptions<S extends Schema> {
-  schema?: S
+export interface D1Options {
   /** Drizzle's query logger; a batch is reported as one query. It also receives the bound parameter values. */
   logger?: Logger | undefined
 }
@@ -73,11 +72,10 @@ export type PortableQuerier<S extends Schema = Record<string, never>> = Querier<
  * Creates D1's truthful capability surface: ordinary queries plus one-shot atomic batches.
  * D1 has no interactive callback transaction API.
  */
-export function createD1Client<S extends Schema = Record<string, never>>(
-  binding: D1Binding,
-  opts: D1ClientOptions<S> = {},
-): D1Client<S> {
-  const db = drizzle(binding as Parameters<typeof drizzle>[0], { schema: opts.schema, logger: opts.logger })
+export function d1(binding: D1Binding, schema?: undefined, opts?: D1Options): D1Client
+export function d1<S extends Schema>(binding: D1Binding, schema?: S, opts?: D1Options): D1Client<S>
+export function d1<S extends Schema>(binding: D1Binding, schema?: S, opts: D1Options = {}): D1Client<S> {
+  const db = drizzle(binding as Parameters<typeof drizzle>[0], { schema, logger: opts.logger })
   type BuiltQuery = { readonly sql: string; readonly params: readonly unknown[] }
   type NativePrepared = { bind(...params: unknown[]): NativePrepared }
   type NativeBatchResult = { readonly results?: readonly unknown[] }

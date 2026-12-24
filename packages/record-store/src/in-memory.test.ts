@@ -2,11 +2,11 @@ import { describe, expect, it } from 'vitest'
 import { clampLimit, decodeCursor } from './cursor.js'
 import { runRecordStoreConformance } from './conformance.js'
 import { InvalidCursorError } from './errors.js'
-import { makeInMemoryRecordStore } from './in-memory.js'
+import { createMemoryRecords } from './in-memory.js'
 
-describe('makeInMemoryRecordStore', () => {
+describe('createMemoryRecords', () => {
   it('conforms', async () => {
-    await runRecordStoreConformance(makeInMemoryRecordStore)
+    await runRecordStoreConformance(createMemoryRecords)
   })
 })
 

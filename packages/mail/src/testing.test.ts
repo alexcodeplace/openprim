@@ -1,5 +1,5 @@
 import { it, expect } from 'vitest'
-import { makeFakeMailAdapter } from './testing.js'
+import { createFakeMail } from './testing.js'
 import type { MailMessage } from './index.js'
 
 const sampleMessage: MailMessage = {
@@ -10,7 +10,7 @@ const sampleMessage: MailMessage = {
 }
 
 it('surfaces the in-memory store for assertions', async () => {
-  const adapter = makeFakeMailAdapter()
+  const adapter = createFakeMail()
 
   await adapter.send(sampleMessage)
 
@@ -20,8 +20,8 @@ it('surfaces the in-memory store for assertions', async () => {
 })
 
 it('returns a fresh in-memory store per call', async () => {
-  const first = makeFakeMailAdapter()
-  const second = makeFakeMailAdapter()
+  const first = createFakeMail()
+  const second = createFakeMail()
 
   await first.send(sampleMessage)
 

@@ -88,7 +88,7 @@ async function find(client: FormsDb, formId: string, id: string): Promise<Stored
 }
 
 /** Saves messages in your database. */
-export function createDbSubmissionStore(client: FormsDb): SubmissionStore {
+export function dbSubmissions(client: FormsDb): SubmissionStore {
   const db = on(client)
   return {
     async record(s) {

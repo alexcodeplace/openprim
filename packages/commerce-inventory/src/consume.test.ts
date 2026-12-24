@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
-import { createPgliteClient } from '@openprim/db/pglite'
+import { pglite } from '@openprim/db/pglite'
 import { isInventoryValidationError } from './errors.js'
 import { consume } from './consume.js'
 import { pushSchema } from './migrate.js'
@@ -13,7 +13,7 @@ const SKU_ID = '33333333-3333-4333-8333-333333333333'
 const NOW = new Date('2026-06-19T12:00:00.000Z')
 
 async function freshDb() {
-  const db = createPgliteClient({ schema: inventorySchema })
+  const db = pglite(inventorySchema)
   await pushSchema(db)
   return db
 }

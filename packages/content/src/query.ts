@@ -13,7 +13,7 @@ import {
 } from 'drizzle-orm'
 import type { Dialect, Querier } from '@openprim/db'
 import { isD1Client } from '@openprim/db/locking'
-import type { PortableQuerier } from '@openprim/db/sqlite/d1'
+import type { PortableQuerier } from '@openprim/db/d1'
 import { isPublishedStatus } from './authz.js'
 import { can, type Actor } from '@openprim/util/actor'
 import { isYearKept, UUID_RE, type ContentEntry, type ContentMediaRef, type ContentVisibility, type TermRef } from './model.js'

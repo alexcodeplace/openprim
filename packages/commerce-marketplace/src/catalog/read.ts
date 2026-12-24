@@ -30,7 +30,7 @@ async function hydrate<S extends MarketplaceDbSchema>(q: Querier<S>, candidates:
       return prices.length ? [{ ...item, prices }] : []
     })
     // Concurrent publication or price withdrawal yields no public price, never a synthesized zero.
-    if (variants.length) result.push({ product: { ...value, variants }, seller: { id: source.sellerId, name: source.sellerName } })
+    if (variants.length) result.push({ product: { ...value, variants }, vendor: { id: source.sellerId, name: source.sellerName } })
   }
   return result
 }

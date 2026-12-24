@@ -6,9 +6,9 @@ import { withTransactionIdentity } from '@openprim/db'
 import { getAccountBalance, reserveAccountFunds, consumeAccountReservation } from '@openprim/ledger/accounts'
 import { getOrderFinance, requestOrderRefund, claimOrderRefundDispatch } from '@openprim/commerce-orders/finance'
 import { recordPurchaseRefundOutcome } from '@openprim/commerce-marketplace/purchase'
-import { marketplaceSettlementSchema, reconcileMarketplaceEarnings, recordVerifiedSellerDestination, getSellerDestinations,
-  requestSellerPayout, cancelSellerPayout, sendSellerPayout, reconcileSellerPayout, getSellerPayout,
-  reviewSeller, configureSellerTerms, pushMarketplaceSettlementSchema } from '@openprim/commerce-marketplace/settlement'
+import { marketplaceSettlementSchema, reconcileMarketplaceEarnings, recordVerifiedVendorDestination, getVendorDestinations,
+  requestVendorPayout, cancelVendorPayout, sendVendorPayout, reconcileVendorPayout, getVendorPayout,
+  reviewVendor, configureVendorTerms, pushMarketplaceSettlementSchema } from '@openprim/commerce-marketplace/settlement'
 import { startNativeProofDatabase } from '../../../tools/native-financial-proof-db.mjs'
 import { setup, listing, prepare, pay, confirm, refund, terms, admin } from './settlement-fixture.mjs'
 
@@ -84,7 +84,7 @@ const sourceLock = 'SELECT id FROM settlement_fixture_customer WHERE id=$1 FOR U
 const vendorLock = 'SELECT id FROM vendor WHERE id=$1 FOR UPDATE'
 const accountLock = 'SELECT id FROM ledger_account WHERE id=$1 FOR UPDATE'
 async function verified(seller, operationId = 'destination-v1', recipient = 'native_destination') {
-  return db.transaction(tx => recordVerifiedSellerDestination(tx, { vendorId: seller.vendorId, operationId,
+  return db.transaction(tx => recordVerifiedVendorDestination(tx, { vendorId: seller.vendorId, operationId,
     provider: 'native-payout', currency: 'EUR', recipient: { kind: 'account', id: recipient }, verifiedOwnerUserId: seller.actor.userId,
     verificationRef: `provider-${operationId}`, verifiedAt: new Date('2026-01-01T00:00:00Z') }))
 }
@@ -133,7 +133,7 @@ try {
       recipient: { kind: 'account', id: 'native_destination' }, verifiedOwnerUserId: seller.actor.userId,
       verificationRef: 'provider-destination-v1', verifiedAt: new Date('2026-01-01T00:00:00Z') }
     const results = await contend(vendorLock, [seller.vendorId], [
-      q => q.transaction(tx => recordVerifiedSellerDestination(tx, input)), q => q.transaction(tx => recordVerifiedSellerDestination(tx, input)),
+      q => q.transaction(tx => recordVerifiedVendorDestination(tx, input)), q => q.transaction(tx => recordVerifiedVendorDestination(tx, input)),
     ])
     assert.ok(results.every(item => item.ok), results.find(item => !item.ok)?.error)
     assert.deepEqual(results[0].value, results[1].value); destination = results[0].value
@@ -142,8 +142,8 @@ try {
   {
     const request = { operationId: 'request-one', currency: 'EUR', amountMinor: 100n }
     const results = await contend(vendorLock, [seller.vendorId], [
-      q => q.transaction(tx => requestSellerPayout(tx, seller.actor, request)),
-      q => q.transaction(tx => requestSellerPayout(tx, seller.actor, request)),
+      q => q.transaction(tx => requestVendorPayout(tx, seller.actor, request)),
+      q => q.transaction(tx => requestVendorPayout(tx, seller.actor, request)),
     ])
     assert.ok(results.every(item => item.ok), results.find(item => !item.ok)?.error)
     assert.deepEqual(results[0].value, results[1].value); payout = results[0].value
@@ -163,37 +163,37 @@ try {
         { kind: 'refunded', provider: 'fixture-rail', providerRef: 'native_partial_refund', amountMinor: claim.externalMinor, currency: 'EUR' })
       await tx.execute(sql`SELECT id FROM ledger_account WHERE id=${earning.accountId}::uuid FOR UPDATE`)
       return result
-    }, q => sendSellerPayout(q, provider.value, admin, payout.payoutId))
+    }, q => sendVendorPayout(q, provider.value, admin, payout.payoutId))
     assert.equal(result.ok, false)
     assert.equal(result.error.code, 'PAYOUT_FUNDS_CHANGED')
     assert.equal(provider.counts().submissions, 0)
-    assert.equal((await getSellerPayout(db, seller.actor, payout.payoutId)).state, 'ready')
+    assert.equal((await getVendorPayout(db, seller.actor, payout.payoutId)).state, 'ready')
     assert.equal((await getAccountBalance(db, owned(earning))).withdrawableMinor, 800n)
     await reconcile(db, purchase)
     const replacement = await verified(seller, 'destination-v2', 'future_destination')
-    assert.equal((await getSellerDestinations(db, seller.actor))[0].id, replacement.id)
-    assert.equal((await getSellerPayout(db, seller.actor, payout.payoutId)).destinationId, destination.id)
+    assert.equal((await getVendorDestinations(db, seller.actor))[0].id, replacement.id)
+    assert.equal((await getVendorPayout(db, seller.actor, payout.payoutId)).destinationId, destination.id)
   }
   {
     const provider = rail({ status: 'unknown', code: 'UNCERTAIN_SUBMISSION' })
     const results = await contend(accountLock, [earning.accountId], [
-      q => sendSellerPayout(q, provider.value, admin, payout.payoutId), q => sendSellerPayout(q, provider.value, admin, payout.payoutId),
+      q => sendVendorPayout(q, provider.value, admin, payout.payoutId), q => sendVendorPayout(q, provider.value, admin, payout.payoutId),
     ])
     assert.ok(results.every(item => item.ok), results.find(item => !item.ok)?.error)
     assert.equal(provider.counts().submissions, 1)
     assert.equal(provider.requests[0].recipient.id, 'native_destination')
-    assert.equal((await getSellerPayout(db, seller.actor, payout.payoutId)).state, 'unknown')
-    assert.equal((await reconcileSellerPayout(db, provider.value, admin, payout.payoutId)).state, 'unknown')
+    assert.equal((await getVendorPayout(db, seller.actor, payout.payoutId)).state, 'unknown')
+    assert.equal((await reconcileVendorPayout(db, provider.value, admin, payout.payoutId)).state, 'unknown')
     assert.equal(provider.counts().reads, 0)
-    assert.equal((await reconcileSellerPayout(db, provider.value, admin, payout.payoutId, 'actual_original_transfer')).state, 'paid')
+    assert.equal((await reconcileVendorPayout(db, provider.value, admin, payout.payoutId, 'actual_original_transfer')).state, 'paid')
     assert.equal(provider.counts().reads, 1)
     assert.equal(provider.counts().submissions, 1)
   }
   {
-    const request = await db.transaction(tx => requestSellerPayout(tx, seller.actor, { operationId: 'cancel-race', currency: 'EUR', amountMinor: 100n }))
+    const request = await db.transaction(tx => requestVendorPayout(tx, seller.actor, { operationId: 'cancel-race', currency: 'EUR', amountMinor: 100n }))
     const results = await contend(vendorLock, [seller.vendorId], [
-      q => q.transaction(tx => cancelSellerPayout(tx, seller.actor, request.payoutId)),
-      q => q.transaction(tx => cancelSellerPayout(tx, seller.actor, request.payoutId)),
+      q => q.transaction(tx => cancelVendorPayout(tx, seller.actor, request.payoutId)),
+      q => q.transaction(tx => cancelVendorPayout(tx, seller.actor, request.payoutId)),
     ])
     assert.ok(results.every(item => item.ok), results.find(item => !item.ok)?.error)
     assert.deepEqual(results[0].value, results[1].value)
@@ -203,7 +203,7 @@ try {
   {
     const lateSeller = await listing(db, { holdSeconds: 3600 })
     const late = await pay(db, await prepare(db, [lateSeller]))
-    await db.transaction(tx => configureSellerTerms(tx, admin, terms(lateSeller.vendorId, 'new-terms', { holdSeconds: 0, withdrawalAnchor: 'paid' })))
+    await db.transaction(tx => configureVendorTerms(tx, admin, terms(lateSeller.vendorId, 'new-terms', { holdSeconds: 0, withdrawalAnchor: 'paid' })))
     const results = await contend(vendorLock, [lateSeller.vendorId], [q => reconcile(q, late)], client =>
       client.query("UPDATE vendor SET status='suspended' WHERE id=$1", [lateSeller.vendorId]))
     assert.equal(results[0].ok, true, results[0].error)
@@ -220,7 +220,7 @@ try {
     const source = (await reconcile(db, spent)).items[0]
     const reserved = await db.transaction(tx => reserveAccountFunds(tx, { ...owned(source), operationId: 'spent', amountMinor: 900n, currency: 'EUR', use: 'payout' }))
     await db.transaction(tx => consumeAccountReservation(tx, owned(source), reserved.id))
-    await db.transaction(tx => reviewSeller(tx, admin, { vendorId: spentSeller.vendorId, operationId: 'suspended', action: 'suspend', reason: 'Actual source review' }))
+    await db.transaction(tx => reviewVendor(tx, admin, { vendorId: spentSeller.vendorId, operationId: 'suspended', action: 'suspend', reason: 'Actual source review' }))
     await refund(db, spent, spentSeller.vendorId)
     assert.equal((await reconcile(db, spent)).items[0].reversedMinor, 900n)
     const balance = await getAccountBalance(db, owned(source))

@@ -1,15 +1,15 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { eq, sql } from 'drizzle-orm'
-import { createPgliteClient } from '@openprim/db/pglite'
+import { pglite } from '@openprim/db/pglite'
 import { isTransactionCapabilityError } from '@openprim/db'
 import { UserActivationError, isUserActivationError } from '../index.js'
 import { createCustomEngine } from './engine.js'
 import { customAuthSchema, authUsers, userSessions, serviceTokens, authUsersCreationSql, userSessionsCreationSql, serviceTokensCreationSql } from './schema.js'
 
 const settings = { schema: customAuthSchema, jwtSecrets: ['native-reactivation-fixture'], pepper: { currentVersion: 'v1', secrets: { v1: 'original-reactivation-pepper' } } }
-let db: ReturnType<typeof createPgliteClient<typeof customAuthSchema>>
+let db: ReturnType<typeof pglite<typeof customAuthSchema>>
 beforeAll(async () => {
-  db = createPgliteClient({ schema: customAuthSchema })
+  db = pglite(customAuthSchema)
   for (const statement of [authUsersCreationSql(), userSessionsCreationSql(), serviceTokensCreationSql()]) await db.execute(sql.raw(statement))
 })
 beforeEach(async () => { await db.execute(sql`TRUNCATE auth_users,user_sessions,service_tokens CASCADE`) })

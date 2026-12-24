@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict'
 import { crc32 } from 'node:zlib'
 import { ingestWebhook } from '@openprim/billing'
-import { PaypalProvider } from '@openprim/billing/paypal'
+import { paypal as openprimPaypal } from '@openprim/billing/paypal'
 
 // The PayPal entry is built apart from the main one, so only the built files show whether the two still understand each other.
 const { privateKey, publicKey } = await crypto.subtle.generateKey(
   { name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' }, true, ['sign', 'verify'])
 const pem = `-----BEGIN PUBLIC KEY-----\n${Buffer.from(await crypto.subtle.exportKey('spki', publicKey)).toString('base64')}\n-----END PUBLIC KEY-----`
-const paypal = new PaypalProvider({ clientId: 'id', clientSecret: 'secret', webhookId: 'WH-OFFLINE', fetch: async () => new Response(pem) })
+const paypal = openprimPaypal({ clientId: 'id', clientSecret: 'secret', webhookId: 'WH-OFFLINE', fetch: async () => new Response(pem) })
 
 const body = JSON.stringify({ id: 'WH-1', event_type: 'CHECKOUT.ORDER.APPROVED', resource: { id: 'ORDER1' } })
 const time = new Date().toISOString()

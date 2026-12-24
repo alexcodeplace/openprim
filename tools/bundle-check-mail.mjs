@@ -8,13 +8,13 @@ import { build } from 'esbuild'
 // before a request that can never be sent, such as one with a broken key, was an error of its own that nobody tries again.
 const SLACK = 24
 const PROVIDERS = {
-  resend: { adapter: 'makeResendAdapter', key: 'RESEND_API_KEY', bytes: 3278, retryKey: '\n    idempotencyKey: `receipt-${order}`,' },
-  sendgrid: { adapter: 'makeSendGridAdapter', key: 'SENDGRID_API_KEY', bytes: 1857, retryKey: '' },
+  resend: { adapter: 'resend', key: 'RESEND_API_KEY', bytes: 3278, retryKey: '\n    idempotencyKey: `receipt-${order}`,' },
+  sendgrid: { adapter: 'sendgrid', key: 'SENDGRID_API_KEY', bytes: 1857, retryKey: '' },
 }
-const attachments = (name, others) => ({ imports: `import { ${name} } from '@openprim/mail/attachments'`, config: `, attachments: ${name}`, others })
+const attachments = (name, others) => ({ imports: `import { ${name} } from '@openprim/mail/attachments'`, config: `, { attachments: ${name} }`, others })
 const schedule = (name, key, others) => ({
   imports: `import { ${name} } from '@openprim/mail/schedule'`,
-  code: `const later = ${name}({ apiKey: process.env.${key}! })
+  code: `const later = ${name}(process.env.${key}!)
 export const remind = (to: string, at: Date) => later.schedule({ from: 'orders@example.com', to, subject: 'Tomorrow at nine', text: 'See you then.' }, at)
 export const forget = (cancelId: string) => later.cancel(cancelId)`,
   others,
@@ -26,13 +26,13 @@ const CAPABILITIES = {
     sendgrid: attachments('sendgridAttachments', ['RawContent', 'ContentID', 'content_type']),
   },
   schedule: {
-    resend: schedule('makeResendScheduler', 'RESEND_API_KEY', ['scheduledAt', 'scheduled_sends']),
-    sendgrid: schedule('makeSendGridScheduler', 'SENDGRID_API_KEY', ['scheduledAt', 'scheduled_at']),
+    resend: schedule('resendScheduler', 'RESEND_API_KEY', ['scheduledAt', 'scheduled_sends']),
+    sendgrid: schedule('sendgridScheduler', 'SENDGRID_API_KEY', ['scheduledAt', 'scheduled_at']),
   },
   batch: {
     resend: {
-      imports: "import { makeResendBatch, type ResendBatchMessage } from '@openprim/mail/batch/resend'",
-      code: 'const batch = makeResendBatch({ apiKey: process.env.RESEND_API_KEY! })\nexport const sendAll = (messages: ResendBatchMessage[]) => batch.send(messages)',
+      imports: "import { resendBatch, type ResendBatchMessage } from '@openprim/mail/batch/resend'",
+      code: 'const batch = resendBatch(process.env.RESEND_API_KEY!)\nexport const sendAll = (messages: ResendBatchMessage[]) => batch.send(messages)',
       others: ['TextBody', 'sendEmailBatch'],
     },
   },
@@ -40,11 +40,9 @@ const CAPABILITIES = {
 /** Files in dist that a plain email must not include: the capabilities and the code they share. */
 const EXTRA = /mail\/dist\/(?:attachments|schedule|batch|request)/
 
-const example = (provider, { adapter, key, retryKey }, { imports = '', config = '', code = '' } = {}) => `import { createMail } from '@openprim/mail'
-import { ${adapter} } from '@openprim/mail/${provider}'
+const example = (provider, { adapter, key, retryKey }, { imports = '', config = '', code = '' } = {}) => `import { ${adapter} } from '@openprim/mail/${provider}'
 ${imports}
-const ${provider} = ${adapter}({ apiKey: process.env.${key}!${config} })
-const mail = createMail(${provider})
+const mail = ${adapter}(process.env.${key}!${config})
 
 export async function sendReceipt(to: string, order: string) {
   const { id } = await mail.send({

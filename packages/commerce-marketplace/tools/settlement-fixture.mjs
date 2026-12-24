@@ -16,7 +16,7 @@ import { pushPurchaseSchema, preparePurchase, claimPurchaseCharge, recordPurchas
   advancePurchaseShipment, recordPurchaseRefundOutcome } from '@openprim/commerce-marketplace/purchase'
 import { pushSchema as marketplaceSchema } from '@openprim/commerce-marketplace'
 import { createVendorListing } from '@openprim/commerce-marketplace/listings'
-import { applySeller, configureSellerShipping, configureSellerTerms, reviewSeller,
+import { applyVendor, configureVendorShipping, configureVendorTerms, reviewVendor,
   createMarketplaceVendorReader, pushMarketplaceSettlementSchema } from '@openprim/commerce-marketplace/settlement'
 
 export const ADMIN = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee'
@@ -99,12 +99,12 @@ export function terms(vendorId, operationId = 'terms-v1', override = {}) {
 }
 export async function listing(db, ruleOverride = {}) {
   const actor = await customer(db)
-  const profile = await db.transaction(tx => applySeller(tx, actor, { operationId: 'application', name: 'Actual marketplace seller' }))
-  await db.transaction(tx => configureSellerShipping(tx, actor, { origin, services: [
+  const profile = await db.transaction(tx => applyVendor(tx, actor, { operationId: 'application', name: 'Actual marketplace seller' }))
+  await db.transaction(tx => configureVendorShipping(tx, actor, { origin, services: [
     { id: 'delivery', method: 'delivery', currency: 'EUR', priceMode: 'inclusive', amountMinor: 119n, freeThresholdMinor: null, countries: ['DE'] },
   ] }))
-  const version = await db.transaction(tx => configureSellerTerms(tx, admin, terms(profile.vendorId, 'terms-v1', ruleOverride)))
-  await db.transaction(tx => reviewSeller(tx, admin, { vendorId: profile.vendorId, operationId: 'approved', action: 'approve', reason: 'Fixture verified source' }))
+  const version = await db.transaction(tx => configureVendorTerms(tx, admin, terms(profile.vendorId, 'terms-v1', ruleOverride)))
+  await db.transaction(tx => reviewVendor(tx, admin, { vendorId: profile.vendorId, operationId: 'approved', action: 'approve', reason: 'Fixture verified source' }))
   const slug = `seller-${profile.vendorId}`
   const item = await db.transaction(tx => createVendorListing(tx, actor, { product: { kind: 'physical', slug, title: 'Original seller product', status: 'active' },
     variants: [{ sku: slug, status: 'active', attributes: {}, prices: [{ currency: 'EUR', amount: 1190n, priceMode: 'inclusive' }], quantityTotal: 100 }] }))
@@ -113,7 +113,7 @@ export async function listing(db, ruleOverride = {}) {
 export async function prepare(db, listings, buyer, config = composition()) {
   const actor = buyer ?? await customer(db)
   const purchase = await db.transaction(tx => preparePurchase(tx, config, actor, {
-    operationId: crypto.randomUUID(), market: 'market', lines: listings.map(item => ({ variantId: item.variantId, quantity: 1 })),
+    operationId: crypto.randomUUID(), market: 'market', lines: listings.map(item => ({ variantId: item.variantId, qty: 1 })),
     destinationCountry: 'DE', address: { ...origin, name: 'Actual Buyer' },
     deliveries: listings.map(item => ({ vendorId: item.vendorId, serviceId: 'delivery' })), promotion: null, credit: null,
   }, attribution))

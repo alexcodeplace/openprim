@@ -1,10 +1,10 @@
 import { sql } from 'drizzle-orm'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { TransientError, type AIRequest } from '@openprim/ai'
-import { extractMessageText, makeMockAdapter } from '@openprim/ai/mock'
-import { makeOpenAiCompatAdapter } from '@openprim/ai/openai-compat'
+import { extractMessageText, createMock } from '@openprim/ai/mock'
+import { openaiCompat } from '@openprim/ai/openai-compat'
 import type { TransactionalDatabase } from '@openprim/db'
-import { createD1Client } from '@openprim/db/sqlite/d1'
+import { d1 } from '@openprim/db/d1'
 import { NoAdaptersConfiguredError } from './errors.js'
 import { i18nContentSchema, markFailed, pushSchema, setTranslation, sourceChanged, upsertLanguage, type I18nContentSchema } from '@openprim/i18n-content'
 import { startD1 } from '@tooling/vitest-config/d1'
@@ -13,7 +13,7 @@ import { makePgHarness } from './pg-harness.js'
 
 async function makeD1() {
   const { binding, stop } = await startD1()
-  return { db: createD1Client(binding, { schema: i18nContentSchema }), teardown: stop }
+  return { db: d1(binding, i18nContentSchema), teardown: stop }
 }
 
 describe.each([['PostgreSQL', await makePgHarness()], ['D1', await makeD1()]] as const)('translateOutdated on %s', (_name, h) => {
@@ -22,7 +22,7 @@ describe.each([['PostgreSQL', await makePgHarness()], ['D1', await makeD1()]] as
   let asked: string[] = []
   let originals: Record<string, string> = {}
   let meanwhile = () => {}
-  const adapter = { ...makeMockAdapter(), call: async (req: AIRequest) => {
+  const adapter = { ...createMock(), call: async (req: AIRequest) => {
     const text = extractMessageText(req.messages)
     asked.push(text)
     meanwhile()
@@ -123,7 +123,7 @@ describe.each([['PostgreSQL', await makePgHarness()], ['D1', await makeD1()]] as
     await translated('a')
     await translated('b')
     let requests = 0
-    const unreachable = makeOpenAiCompatAdapter({ apiKey: 'synthetic-key', fetch: async () => { requests++; throw new TypeError('fetch failed') } })
+    const unreachable = openaiCompat('synthetic-key', { fetch: async () => { requests++; throw new TypeError('fetch failed') } })
     expect(await translateOutdated(db, { ...options, fallbackChain: [{ adapter: unreachable, model: 'x' }] })).toEqual({ translated: 0, failed: 1 })
     expect(requests).toBe(1)
     expect(await translateOutdated(db, { ...options, fallbackChain: [{ adapter: unreachable, model: 'x' }, ...options.fallbackChain] })).toEqual({ translated: 1, failed: 0 })

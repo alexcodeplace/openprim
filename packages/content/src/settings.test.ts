@@ -1,26 +1,26 @@
 import { sql } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Querier } from '@openprim/db'
-import { createD1Client } from '@openprim/db/sqlite/d1'
+import { d1 as openprimD1 } from '@openprim/db/d1'
 import { startD1 } from '@tooling/vitest-config/d1'
-import { createPgliteClient } from '../../db/src/postgres/pglite.js'
+import { pglite } from '../../db/src/postgres/pglite.js'
 import { settingsSchema, type SettingsSchema } from './settings-schema.js'
 import {
   SETTINGS_KEYS,
   SettingsValidationError,
-  createDbSettingsStore,
+  dbSettings,
   pushSchema,
   settingsTableSql,
   type SettingsStore,
 } from './settings.js'
 
 async function postgres() {
-  const db = createPgliteClient({ schema: settingsSchema })
+  const db = pglite(settingsSchema)
   return { db: db as unknown as Querier<SettingsSchema>, stop: () => db.$client.close() }
 }
 async function d1() {
   const { binding, stop } = await startD1()
-  return { db: createD1Client(binding, { schema: settingsSchema }) as unknown as Querier<SettingsSchema>, stop }
+  return { db: openprimD1(binding, settingsSchema) as unknown as Querier<SettingsSchema>, stop }
 }
 
 describe('settingsTableSql', () => {
@@ -40,7 +40,7 @@ describe('SETTINGS_KEYS', () => {
   })
 })
 
-describe.each([['PostgreSQL', postgres], ['D1', d1]] as const)('createDbSettingsStore on %s', (_name, open) => {
+describe.each([['PostgreSQL', postgres], ['D1', d1]] as const)('dbSettings on %s', (_name, open) => {
   let handle: Querier<SettingsSchema>
   let store: SettingsStore
   let stop: () => Promise<void>
@@ -49,7 +49,7 @@ describe.each([['PostgreSQL', postgres], ['D1', d1]] as const)('createDbSettings
     ({ db: handle, stop } = await open())
     await pushSchema(handle)
     await pushSchema(handle) // can run again
-    store = createDbSettingsStore(handle)
+    store = dbSettings(handle)
   })
   afterEach(() => stop())
 

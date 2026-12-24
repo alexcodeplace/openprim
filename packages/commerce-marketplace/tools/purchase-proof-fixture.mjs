@@ -119,7 +119,7 @@ export async function listing(db, stock = 8, amount = 1190n) {
   return { vendorId, productId, variantId, owner }
 }
 export function input(listings, operationId = crypto.randomUUID()) {
-  return { operationId, market: 'native', lines: listings.map(item => ({ variantId: item.variantId, quantity: 1 })),
+  return { operationId, market: 'native', lines: listings.map(item => ({ variantId: item.variantId, qty: 1 })),
     destinationCountry: 'DE', address: { ...origin, name: 'Native Buyer' },
     deliveries: listings.map(item => ({ vendorId: item.vendorId, serviceId: 'delivery' })), promotion: null, credit: null }
 }

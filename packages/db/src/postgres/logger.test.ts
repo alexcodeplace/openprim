@@ -5,9 +5,9 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { countQueries, createQueryCounter } from '../testing.js'
 import { neon } from './neon.js'
 import { createOwnedNeonLifecycle } from './neon-owned-lifecycle.js'
-import { createNeonServerlessClient } from './neon-serverless.js'
-import { createNodePgClient } from './node-pg.js'
-import { createPostgresJsClient } from './postgres-js.js'
+import { neonServerless } from './neon-serverless.js'
+import { nodePg } from './node-pg.js'
+import { postgresJs } from './postgres-js.js'
 
 const mocks = vi.hoisted(() => ({ postgres: vi.fn() }))
 vi.mock('postgres', () => ({ default: mocks.postgres }))
@@ -21,7 +21,7 @@ afterEach(() => { vi.unstubAllGlobals() })
 it('reports BEGIN, savepoints and COMMIT of a node-postgres transaction', async () => {
   const pool = { query: async () => ({ rows: [] }), connect: async () => pool, end: async () => undefined, release: () => undefined }
   const counter = createQueryCounter()
-  const db = createNodePgClient({ pool: pool as unknown as Pool, schema: {}, logger: counter })
+  const db = nodePg(pool as unknown as Pool, {}, { logger: counter })
   const counted = await countQueries(counter, () => db.transaction(async (tx) => {
     await tx.transaction(async (inner) => { await inner.execute(sql`select 1`) })
   }))
@@ -30,7 +30,7 @@ it('reports BEGIN, savepoints and COMMIT of a node-postgres transaction', async 
 
 it('reports BEGIN and COMMIT of a Neon serverless transaction', async () => {
   const counter = createQueryCounter()
-  const db = createNeonServerlessClient({ connectionString, logger: counter })
+  const db = neonServerless(connectionString, undefined, { logger: counter })
   const client = { query: async () => ({ rows: [] }), release: () => undefined }
   Object.assign(db.$client, { connect: async () => client })
   const counted = await countQueries(counter, () => db.transaction(async (tx) => { await tx.execute(sql`select 1`) }))
@@ -40,7 +40,7 @@ it('reports BEGIN and COMMIT of a Neon serverless transaction', async () => {
 
 it('hands the logger to the owned transactions of a bounded Neon serverless client', async () => {
   const counter = createQueryCounter()
-  const db = createNeonServerlessClient({ connectionString, poolConfig: {}, logger: counter })
+  const db = neonServerless(connectionString, undefined, { poolConfig: {}, logger: counter })
   expect(vi.mocked(createOwnedNeonLifecycle).mock.lastCall?.[3]).toBe(counter)
   await db.terminate()
 })
@@ -54,7 +54,7 @@ it('reports only the statements inside a postgres-js transaction', async () => {
   }
   mocks.postgres.mockReturnValue(client)
   const counter = createQueryCounter()
-  const db = createPostgresJsClient({ connectionString, logger: counter })
+  const db = postgresJs(connectionString, undefined, { logger: counter })
   const counted = await countQueries(counter, () => db.transaction(async (tx) => {
     await tx.transaction(async (inner) => { await inner.execute(sql`select 1`) })
   }))

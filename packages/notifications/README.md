@@ -11,11 +11,11 @@ npm install @openprim/notifications @openprim/db drizzle-orm @electric-sql/pglit
 ```ts
 import { notify, type DedupStore, type PreferenceStore } from '@openprim/notifications'
 import {
-  createDbNotificationStore, createInboxChannel, notificationsSchema, pushSchema,
+  dbInbox, notificationsSchema, pushSchema,
 } from '@openprim/notifications/inbox'
-import { createPgliteClient } from '@openprim/db/postgres/pglite'
+import { pglite } from '@openprim/db/pglite'
 
-const db = createPgliteClient({ schema: notificationsSchema })
+const db = pglite(notificationsSchema)
 await pushSchema(db) // creates the table, once
 
 // Keep both of these in your database. This is the smallest version that works in one process.
@@ -29,7 +29,7 @@ const dedup: DedupStore = {
 }
 const preferences: PreferenceStore = { getEnabledChannels: async () => ['inbox', 'email'] }
 
-const inbox = createDbNotificationStore(db)
+const inbox = dbInbox(db)
 const results = await notify(
   {
     id: 'order-7-shipped',
@@ -39,7 +39,7 @@ const results = await notify(
     data: { number: '7' },
     recipients: { inbox: { userId: 'user-1' } },
   },
-  { adapters: [createInboxChannel(inbox)], preferences, dedup },
+  { adapters: [inbox], preferences, dedup },
 )
 
 const unread = await inbox.unreadCount('user-1') // 1
@@ -47,7 +47,7 @@ const unread = await inbox.unreadCount('user-1') // 1
 
 Only `/inbox` and `/http` need a database: `npm install drizzle-orm`. `notify`, `/email` and `/webpush` work without it.
 
-The example runs on PGlite, a Postgres that lives inside your process. In production, use another client from `@openprim/db`: a Postgres one, or `createD1Client` for Cloudflare D1. For D1 migration files, `notificationsD1Sql()` gives the statements. Add email with `createEmailChannel` from `/email`, and web push with `createWebPushChannel` from `/webpush`.
+The example runs on PGlite, a Postgres that lives inside your process. In production, use another client from `@openprim/db`: a Postgres one, or `d1` for Cloudflare D1. For D1 migration files, `notificationsD1Sql()` gives the statements. Add email with `emailChannel` from `/email`, and web push with `webPushChannel` from `/webpush`.
 
 `notify` gives you one result per channel, so you can see what failed. Call it from a background job to keep your requests fast, and give every event an `id` so repeats are skipped.
 

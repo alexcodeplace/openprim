@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
-import { createPgliteClient } from '../../db/src/postgres/pglite.js'
+import { pglite } from '../../db/src/postgres/pglite.js'
 import { commit } from './commit.js'
 import {
   isReservationConflictError,
@@ -17,7 +17,7 @@ async function freshDb(
   reservationId: string,
   status: 'reserved' | 'committed' | 'released' | 'expired' = 'reserved',
 ) {
-  const db = createPgliteClient({ schema: meteringSchema })
+  const db = pglite(meteringSchema)
   await pushSchema(db)
   await db.execute(sql`
     INSERT INTO metering_counter (tenant_id, account, meter, period_id, committed, reserved)

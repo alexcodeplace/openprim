@@ -126,9 +126,9 @@ Keep `charge_intents` as long as the orders. When a settled charge is gone, its 
 A PayPal payment has two steps. The buyer approves it on PayPal's site, then you take the money with `captureOrder`.
 
 ```ts
-import { PaypalProvider } from '@openprim/billing/paypal'
+import { paypal as openprimPaypal } from '@openprim/billing/paypal'
 
-const paypal = new PaypalProvider({
+const paypal = openprimPaypal({
   clientId, clientSecret, webhookId,
   merchantId, // Set this. Without it, a payment to another account can count as paid.
 })
@@ -563,8 +563,7 @@ you used with another amount or method. After a `MethodGoneError`, close the cha
 
 ## Morning
 
-Call `getProvider('morning', { apiUser, apiPass, webhookSecret, baseUrl })`; the core factory
-registers the built-in adapter. Production uses
+Call `morning({ apiUser, apiPass, webhookSecret, baseUrl })` from `@openprim/billing/morning`. Production uses
 `https://api.greeninvoice.co.il/api/v1`; sandbox uses
 `https://sandbox.d.greeninvoice.co.il/api/v1`.
 

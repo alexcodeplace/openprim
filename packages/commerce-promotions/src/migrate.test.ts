@@ -1,19 +1,19 @@
 import { sql } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
 import type { Querier } from '@openprim/db'
-import { createPgliteClient } from '../../db/src/postgres/pglite.js'
+import { pglite } from '../../db/src/postgres/pglite.js'
 import { PromoMigrateError, isPromoMigrateError, pushSchema } from './migrate.js'
 import { promotionsSchema } from './schema.js'
 
 describe('commerce-promotions migrate', () => {
   it('pushSchema is idempotent on a fresh and re-run DB', async () => {
-    const db = createPgliteClient({ schema: promotionsSchema })
+    const db = pglite(promotionsSchema)
     await pushSchema(db)
     await expect(pushSchema(db)).resolves.toBeUndefined()
   })
 
   it('adds max discount and max order columns to an existing promo table', async () => {
-    const db = createPgliteClient({ schema: promotionsSchema })
+    const db = pglite(promotionsSchema)
     await db.execute(sql`
       CREATE TABLE promo (
         id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -100,7 +100,7 @@ describe('commerce-promotions migrate', () => {
   })
 
   it('takes the limits off that older tables had for a code and for who pays', async () => {
-    const db = createPgliteClient({ schema: promotionsSchema })
+    const db = pglite(promotionsSchema)
     await pushSchema(db)
     await db.execute(sql`ALTER TABLE promo_reservation DROP CONSTRAINT promo_reservation_checkout_check,
       ADD CONSTRAINT promo_reservation_identity_check CHECK (code_snapshot ~ '^[A-Z0-9_-]{1,64}$'),

@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict'
-import { createPgliteClient } from '@openprim/db/pglite'
+import { pglite } from '@openprim/db/pglite'
 import { pushSchema as catalogSchema, getProductById } from '@openprim/commerce-catalog'
 import { pushSchema as inventorySchema, reserve } from '@openprim/commerce-inventory'
 import { applyAsVendor, approveVendor, pushSchema as marketplaceSchema } from '@openprim/commerce-marketplace'
 import { createVendorListing, getVendorListing, updateVendorListing, marketplaceListingDbSchema } from '@openprim/commerce-marketplace/listings'
 import { system } from '@openprim/util/actor'
 
-const db = createPgliteClient({ schema: marketplaceListingDbSchema })
+const db = pglite(marketplaceListingDbSchema)
 try {
   await catalogSchema(db); await inventorySchema(db); await marketplaceSchema(db)
   const owner = { userId: crypto.randomUUID(), capabilities: [] }, other = { userId: crypto.randomUUID(), capabilities: [] }

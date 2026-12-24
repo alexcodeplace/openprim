@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { sql, type SQLWrapper } from 'drizzle-orm'
 import { Miniflare } from 'miniflare'
-import { createD1Client } from '@openprim/db/sqlite/d1'
+import { d1 } from '@openprim/db/d1'
 import { makePgHarness } from './pg-harness.js'
 import { fieldsRecursiveEavForwardMigrationSql } from './migrations/recursive-eav.js'
 import { fieldsRuntimeMigrationSql } from './revisions.js'
@@ -43,7 +43,7 @@ async function backupFixture(dialect: 'd1' | 'postgres'): Promise<FieldsReader> 
   teardown = () => worker.dispose()
   const binding = await worker.getD1Database('DB')
   await binding.exec('CREATE TABLE field_values (id TEXT PRIMARY KEY); CREATE TABLE field_groups (id TEXT PRIMARY KEY);')
-  const db = createD1Client(binding as never)
+  const db = d1(binding as never)
   for (const statement of [...fieldsRecursiveEavForwardMigrationSql('d1'), ...fieldsRuntimeMigrationSql('d1')]) {
     await db.execute(sql.raw(statement))
   }
@@ -234,7 +234,7 @@ describe('native fields export',()=>{
     for (let index = 0; index < statements.length; index += 50) {
       await binding.batch(statements.slice(index, index + 50).map((statement) => binding.prepare(statement)))
     }
-    const db = createD1Client(binding as never)
+    const db = d1(binding as never)
     const child = { key: 'text', name: 'text', label: 'Text', type: 'text', settings: { maxLength: 100 } } as const
     const definition: FieldGroup = { ...group, fields: [
       { key: 'profile', name: 'profile', label: 'Profile', type: 'group', settings: { fields: [child] } },

@@ -23,8 +23,8 @@ export interface MarketplaceDocumentDependencies<S extends MarketplaceDocumentsS
   policy: MarketplaceDocumentPolicy
   parties: MarketplaceBuyerPartyReader<S>
 }
-export interface SelectSellerInvoiceIssuerInput { operationId: string; issuerId: string; currency: string; language: string }
-export interface SellerInvoiceSelection { id: string; vendorId: string; issuerId: string; currency: string; language: string; createdAt: Date }
+export interface SelectVendorInvoiceIssuerInput { operationId: string; issuerId: string; currency: string; language: string }
+export interface VendorInvoiceSelection { id: string; vendorId: string; issuerId: string; currency: string; language: string; createdAt: Date }
 export interface MarketplaceDocumentReceipt {
   id: string
   issuerId: string

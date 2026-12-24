@@ -21,7 +21,7 @@ test('native fixture keeps both real binding representations and the negative in
   assert.match(source, /declare const globalBinding: R2Bucket/)
   assert.match(source, /declare const importedBinding: ImportedR2Bucket/)
   for (const name of ['globalBinding', 'importedBinding', 'incompleteBinding']) {
-    assert.ok(source.includes(`createR2MultipartStorage({ bucket: ${name} })`))
+    assert.ok(source.includes(`r2Multipart(${name})`))
   }
   assert.match(source, /@ts-expect-error.*native completion\/abort boundary must remain required/)
   assert.doesNotMatch(source, /@ts-ignore|as unknown|as any/)

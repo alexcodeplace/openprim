@@ -1,4 +1,4 @@
-import { createD1Client } from '@openprim/db/sqlite/d1'
+import { d1 } from '@openprim/db/d1'
 import { startD1 } from '@tooling/vitest-config/d1'
 import { sql, type SQL } from 'drizzle-orm'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
@@ -8,7 +8,7 @@ import { oauthProviderSchema } from './schema.js'
 
 const open = async () => {
   const { binding, stop } = await startD1()
-  return { db: createD1Client(binding, { schema: oauthProviderSchema }), stop }
+  return { db: d1(binding, oauthProviderSchema), stop }
 }
 let db: Awaited<ReturnType<typeof open>>['db'], stop: () => Promise<void>
 beforeAll(async () => {

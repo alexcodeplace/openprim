@@ -1,6 +1,6 @@
 import { eq } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
-import { createPgliteClient } from '@openprim/db/pglite'
+import { pglite } from '@openprim/db/pglite'
 import { claimForCharge } from './claim-for-charge.js'
 import { createOrder } from './create-order.js'
 import { isOrderNotChargeableError } from './errors.js'
@@ -15,7 +15,7 @@ const BUYER_ID = '33333333-3333-4333-8333-333333333333'
 const CHARGE_REF = 'ch_test_abc123'
 
 async function freshDb() {
-  const db = createPgliteClient({ schema: ordersSchema })
+  const db = pglite(ordersSchema)
   await pushSchema(db)
   return db
 }

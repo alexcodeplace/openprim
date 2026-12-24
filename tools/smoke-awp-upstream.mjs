@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { createRealtimeClient } from '@openprim/realtime/client'
+import { createRealtime } from '@openprim/realtime/client'
 import { configField, defineConfig, readConfig } from '@openprim/util/config'
 import { createLogger } from '@openprim/util/logger'
 import { createErrorReporter } from '@openprim/util/error-reporter'
@@ -34,8 +34,7 @@ class SmokeSocket {
 }
 
 const sockets = []
-const realtime = createRealtimeClient({
-  url: 'wss://smoke.invalid/realtime',
+const realtime = createRealtime('wss://smoke.invalid/realtime', {
   reconnect: false,
   createWebSocket() {
     const socket = new SmokeSocket()

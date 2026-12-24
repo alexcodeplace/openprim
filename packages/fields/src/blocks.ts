@@ -1,7 +1,7 @@
 import { sql, type SQLWrapper } from 'drizzle-orm'
 import { isD1Client } from '@openprim/db/locking'
 import type { Actor } from '@openprim/util/actor'
-import { d1AssertPreviousChanges, type D1BatchItem, type D1Client, type D1PreparedContribution } from '@openprim/db/sqlite/d1'
+import { d1AssertPreviousChanges, type D1BatchItem, type D1Client, type D1PreparedContribution } from '@openprim/db/d1'
 import { fieldsImportSessionIsVisible as blockSessionIsVisible, isFieldDefinitionIntegrityError, resolveFieldDefinitionVersion } from './definitions.js'
 import {
   assertActiveFieldsTransaction,

@@ -2,16 +2,16 @@ import { Miniflare } from 'miniflare'
 import type { D1Database } from '@cloudflare/workers-types'
 import { describe, expect, it } from 'vitest'
 import {
-  makeInMemoryRecordStore,
+  createMemoryRecords,
   type RecordStore,
   type Stored,
 } from '@openprim/record-store'
 import {
-  makeD1RecordStore,
+  d1Records,
   recordStoreD1TableSql,
 } from '@openprim/record-store/d1'
-import { makeCaptureAdapter } from '@openprim/mail/capture'
-import { makeFakeMailAdapter } from '@openprim/mail/testing'
+import { createMailCapture } from '@openprim/mail/capture'
+import { createFakeMail } from '@openprim/mail/testing'
 import type { CapturedMail } from '@openprim/mail/capture'
 import type { MailMessage } from '@openprim/mail'
 
@@ -174,15 +174,15 @@ function assertNewestFirst<T>(items: Stored<T>[]): void {
 
 describe('record-store consumer fixture (Gate 3 — swap-parity harness)', () => {
   it('broken-export smoke: consumer subpaths import and makers are callable', () => {
-    expect(typeof makeInMemoryRecordStore).toBe('function')
-    expect(typeof makeD1RecordStore).toBe('function')
+    expect(typeof createMemoryRecords).toBe('function')
+    expect(typeof d1Records).toBe('function')
     expect(typeof recordStoreD1TableSql).toBe('function')
-    expect(typeof makeCaptureAdapter).toBe('function')
-    expect(typeof makeFakeMailAdapter).toBe('function')
+    expect(typeof createMailCapture).toBe('function')
+    expect(typeof createFakeMail).toBe('function')
   })
 
-  it('makeFakeMailAdapter round-trip via store.list()', async () => {
-    const adapter = makeFakeMailAdapter()
+  it('createFakeMail round-trip via store.list()', async () => {
+    const adapter = createFakeMail()
     const msg: MailMessage = {
       from: 'from@example.com',
       to: 'to@example.com',
@@ -199,14 +199,14 @@ describe('record-store consumer fixture (Gate 3 — swap-parity harness)', () =>
 
   it('mail/capture over in-memory ≡ local-D1 (paginate-to-exhaustion deep-equal)', async () => {
     const inMemGens = createDeterministicGenerators()
-    const inMemStore = makeInMemoryRecordStore<CapturedMail>(inMemGens)
-    const inMemAdapter = makeCaptureAdapter({ store: inMemStore, provider: 'capture-test' })
+    const inMemStore = createMemoryRecords<CapturedMail>(inMemGens)
+    const inMemAdapter = createMailCapture(inMemStore, { provider: 'capture-test' })
 
     const d1Gens = createDeterministicGenerators()
     const d1 = await getTestD1()
     await resetD1Table(d1)
-    const d1Store = makeD1RecordStore<CapturedMail>(d1, TABLE, d1Gens)
-    const d1Adapter = makeCaptureAdapter({ store: d1Store, provider: 'capture-test' })
+    const d1Store = d1Records<CapturedMail>(d1, TABLE, d1Gens)
+    const d1Adapter = createMailCapture(d1Store, { provider: 'capture-test' })
 
     for (const msg of parityMessages) {
       await inMemAdapter.send(msg)

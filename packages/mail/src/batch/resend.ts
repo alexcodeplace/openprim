@@ -31,7 +31,7 @@ function readAnswer(answer: unknown, count: number): MailBatchResult[] {
 }
 
 /** 100 emails per request; a longer list takes more requests. */
-export function makeResendBatch({ apiKey, fetchImpl }: { apiKey: string; fetchImpl?: typeof fetch }) {
+export function resendBatch(apiKey: string, { fetch: fetchImpl }: { fetch?: typeof fetch } = {}) {
   checkApiKey('resend', apiKey)
   return {
     async send(messages: readonly ResendBatchMessage[], { idempotencyKey }: ResendBatchOptions = {}): Promise<MailBatchResult[]> {

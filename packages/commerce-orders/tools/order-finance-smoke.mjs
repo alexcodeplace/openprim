@@ -30,11 +30,11 @@ async function fixture(key, creditMinor = 600n, reused = null) {
   const buyer = reused?.ownerRef ?? crypto.randomUUID()
   const variants = [crypto.randomUUID(), crypto.randomUUID()]
   const price = priceTaxedLines({ currency: 'USD', lines: [
-    { id: 'a', currency: 'USD', unitAmountMinor: 1000n, quantity: 1, priceMode: 'exclusive', discountMinor: 100n,
+    { id: 'a', currency: 'USD', unitAmountMinor: 1000n, qty: 1, priceMode: 'exclusive', discountMinor: 100n,
       rate: { basisPoints: 1111, jurisdiction: 'configured-fixture', ruleRef: 'goods-a-v1' } },
-    { id: 'b', currency: 'USD', unitAmountMinor: 500n, quantity: 1, priceMode: 'exclusive', discountMinor: 0n,
+    { id: 'b', currency: 'USD', unitAmountMinor: 500n, qty: 1, priceMode: 'exclusive', discountMinor: 0n,
       rate: { basisPoints: 1000, jurisdiction: 'configured-fixture', ruleRef: 'goods-b-v1' } },
-    { id: 'shipping', currency: 'USD', unitAmountMinor: 100n, quantity: 1, priceMode: 'exclusive', discountMinor: 0n,
+    { id: 'shipping', currency: 'USD', unitAmountMinor: 100n, qty: 1, priceMode: 'exclusive', discountMinor: 0n,
       rate: { basisPoints: 1000, jurisdiction: 'configured-fixture', ruleRef: 'shipping-v1' } },
   ] })
   assert.equal(price.totalMinor, 1660n)

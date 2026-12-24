@@ -1,6 +1,6 @@
 import { eq } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { createPgliteClient } from '@openprim/db/pglite'
+import { pglite } from '@openprim/db/pglite'
 import type { Actor } from '@openprim/util/actor'
 import { product, pushSchema as pushCatalog } from '@openprim/commerce-catalog'
 import { commitStock, inventoryItem, inventorySchema, pushSchema as pushInventory, reserve } from '@openprim/commerce-inventory'
@@ -16,9 +16,9 @@ const schema = { ...marketplaceDbSchema, ...inventorySchema }
 const admin: Actor = system
 
 describe('seller listing composition', () => {
-  let db: ReturnType<typeof createPgliteClient<typeof schema>>
+  let db: ReturnType<typeof pglite<typeof schema>>
   beforeAll(async () => {
-    db = createPgliteClient({ schema })
+    db = pglite(schema)
     await pushSchema(db); await pushCatalog(db); await pushInventory(db)
   })
   afterAll(async () => { await db?.$client.close() })

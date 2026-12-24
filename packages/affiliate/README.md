@@ -60,7 +60,7 @@ await reconcileReviewedPayout(db, payments, { payoutId })
   says no does the money go back into the balance.
 - **Stripe can say no,** for example because your own balance there is too low. The payout is `failed` then, with a code such as
   `STRIPE_BALANCE_INSUFFICIENT`. The partner can ask again.
-- **PayPal** works the same: `provider: 'paypal'`, `new PaypalProvider(…)`, and an email address as the recipient.
+- **PayPal** works the same: `provider: 'paypal'`, `paypal(…)`, and an email address as the recipient.
 - **No transfer to be found after a day?** Look at Stripe for the transfer group `payout:` with the payout's ID, such as `payout:6a29…`. If there is none, call
   `releaseUnsentPayout(db, { payoutId })`, which gives the money back.
 

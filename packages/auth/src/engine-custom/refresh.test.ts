@@ -1,7 +1,7 @@
 import { sha256 } from '@openprim/util/crypto'
 import { sql, eq } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
-import { createPgliteClient } from '@openprim/db/pglite'
+import { pglite } from '@openprim/db/pglite'
 import { rotateRefreshToken, bumpSessionVersion, GRACE_WINDOW_MS } from './refresh.js'
 import { issueRefreshToken } from './refresh-token.js'
 import { customAuthSchema } from './schema.js'
@@ -11,7 +11,7 @@ import { CREATE_AUTH_USERS, CREATE_USER_SESSIONS } from './test-ddl.js'
 const JWT_SECRET = 'refresh-test-secret'
 
 async function setupDb() {
-  const db = createPgliteClient({ schema: customAuthSchema })
+  const db = pglite(customAuthSchema)
   await db.execute(CREATE_AUTH_USERS)
   await db.execute(CREATE_USER_SESSIONS)
   return db

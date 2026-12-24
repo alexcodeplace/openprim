@@ -1,22 +1,22 @@
 import { sha256 } from '@openprim/util/crypto'
 import { eq, sql } from 'drizzle-orm'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { createPgliteClient } from '@openprim/db/pglite'
-import { createD1Client, type PortableQuerier } from '@openprim/db/sqlite/d1'
+import { pglite } from '@openprim/db/pglite'
+import { d1 as openprimD1, type PortableQuerier } from '@openprim/db/d1'
 import { startD1 } from '@tooling/vitest-config/d1'
 import { apiKeys, apiKeysSchema, dbApiKeys, pushSchema, type ApiKeys } from './index.js'
 
-type Db = ReturnType<typeof createPgliteClient<typeof apiKeysSchema>>
+type Db = ReturnType<typeof pglite<typeof apiKeysSchema>>
 type Opened = { db: Db; stop: () => Promise<void> }
 
 async function postgres(): Promise<Opened> {
-  const db = createPgliteClient({ schema: apiKeysSchema })
+  const db = pglite(apiKeysSchema)
   return { db, stop: () => db.$client.close() }
 }
 
 async function d1(): Promise<Opened> {
   const { binding, stop } = await startD1()
-  return { db: createD1Client(binding, { schema: apiKeysSchema }) as unknown as Db, stop }
+  return { db: openprimD1(binding, apiKeysSchema) as unknown as Db, stop }
 }
 
 describe.each([['Postgres', postgres], ['D1', d1]])('API keys on %s', (name, open) => {

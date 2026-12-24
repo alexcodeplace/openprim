@@ -22,4 +22,4 @@ One client for Neon that can also do transactions: `neon(url, schema)` from `@op
 
 **Update all `@openprim` packages together with this one.** A package from before this change takes `neon` for a client without transactions, and may then write without one.
 
-`createNeonServerlessClient` stays, for connections that you keep open or prepare yourself.
+`neonServerless` stays, for connections that you keep open or prepare yourself.

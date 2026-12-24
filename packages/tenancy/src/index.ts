@@ -211,7 +211,7 @@ export type RoleMap = Record<string, readonly string[]>
 export type TenancyDeps<S extends Record<string, unknown> = Record<string, never>> = {
   store: TenancyStore
   isolation?: IsolationAdapter<S>
-  /** Everything that each role may do, or an adapter such as `createTriadRbac`, which keeps the roles in your database. */
+  /** Everything that each role may do, or an adapter such as `dbRoles`, which keeps the roles in your database. */
   roles: RoleMap | RbacAdapter
 }
 

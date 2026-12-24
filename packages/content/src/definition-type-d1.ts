@@ -1,4 +1,4 @@
-import type { D1PreparedContribution } from '@openprim/db/sqlite/d1'
+import type { D1PreparedContribution } from '@openprim/db/d1'
 import type { Actor } from '@openprim/util/actor'
 import {
   __contentTypeChangeInternals,

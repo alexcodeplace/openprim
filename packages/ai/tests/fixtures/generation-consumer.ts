@@ -1,6 +1,6 @@
 import { assertGenerationCapabilities, isGenerationControlError, isGenerationResponseError,
   type AIAdapter, type AIRequest, type AIResponse, type AIGenerationResponse } from '@openprim/ai'
-import { makeGoogleAdapter } from '@openprim/ai/google'
+import { google } from '@openprim/ai/google'
 
 const request: AIRequest = { model: 'fixture', messages: [{ role: 'user', content: 'synthetic' }] }
 const legacyResponse: AIResponse = { model: request.model, provider: 'legacy', content: 'legacy',
@@ -15,7 +15,7 @@ try {
   if (!isGenerationControlError(error)) throw error
 }
 let calls = 0
-const richAdapter: AIAdapter = makeGoogleAdapter({ apiKey: 'synthetic',
+const richAdapter: AIAdapter = google('synthetic', {
   createClient: () => ({ models: { async generateContent() {
     calls++
     return { candidates: [{ finishReason: 'STOP', content: { parts: [{ text: '{"outcome":"PASS"}' }] } }],
@@ -41,9 +41,11 @@ for (const malformed of [
   { candidates: [{ finishReason: 'STOP' }], promptFeedback: { safetyRatings: [[]] } },
   { candidates: [{ finishReason: 'STOP' }], promptFeedback: { safetyRatings: [{ blocked: true }] } },
 ]) {
-  const adapter = makeGoogleAdapter({ apiKey: 'synthetic', createClient: () => ({
-    models: { generateContent: async () => malformed },
-  }) })
+  const adapter = google('synthetic', {
+    createClient: () => ({
+      models: { generateContent: async () => malformed },
+    }),
+  })
   try {
     await adapter.callWithMetadata(request)
     throw new Error('malformed or blocked prompt safety was admitted')
@@ -67,7 +69,7 @@ globalThis.fetch = async (input, init) => {
   })
 }
 try {
-  const result = await makeGoogleAdapter({ apiKey: 'synthetic' }).callWithMetadata(request)
+  const result = await google('synthetic').callWithMetadata(request)
   if (httpCalls !== 1 || result.content !== 'SDK-free result' || result.usage?.promptTokens !== 1) {
     throw new Error('packed SDK-free default transport mismatch')
   }

@@ -1,18 +1,18 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { startD1 } from '@tooling/vitest-config/d1'
-import { createPgliteClient } from './postgres/pglite.js'
+import { pglite } from './postgres/pglite.js'
 import { dbRateLimit, pushSchema, rateLimits, rateLimitSchema } from './rate-limit.js'
-import { createD1Client, type PortableQuerier } from './sqlite/d1.js'
+import { d1 as openprimD1, type PortableQuerier } from './sqlite/d1.js'
 
-type Db = ReturnType<typeof createPgliteClient<typeof rateLimitSchema>>
+type Db = ReturnType<typeof pglite<typeof rateLimitSchema>>
 
 async function postgres() {
-  const db = createPgliteClient({ schema: rateLimitSchema })
+  const db = pglite(rateLimitSchema)
   return { db, stop: () => db.$client.close() }
 }
 async function d1() {
   const { binding, stop } = await startD1()
-  return { db: createD1Client(binding, { schema: rateLimitSchema }) as unknown as Db, stop }
+  return { db: openprimD1(binding, rateLimitSchema) as unknown as Db, stop }
 }
 
 describe.each([['Postgres', postgres], ['D1', d1]] as const)('dbRateLimit on %s', (_name, open) => {

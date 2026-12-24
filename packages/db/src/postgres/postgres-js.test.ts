@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest'
 import { getTransactionIdentity, type PostgresTransaction } from '../index.js'
-import { createPostgresJsClient } from './postgres-js.js'
+import { postgresJs } from './postgres-js.js'
 
 const mocks = vi.hoisted(() => ({
   drizzle: vi.fn(),
@@ -18,7 +18,7 @@ it('wraps postgres-js transactions with normalized callback capabilities', async
     transaction: async <T>(callback: (tx: typeof raw) => Promise<T>) => callback(raw),
   })
 
-  const db = createPostgresJsClient({ connectionString: 'postgres://test' })
+  const db = postgresJs('postgres://test')
   let escaped: PostgresTransaction<Record<string, unknown>> | undefined
 
   await db.transaction(async (tx) => {

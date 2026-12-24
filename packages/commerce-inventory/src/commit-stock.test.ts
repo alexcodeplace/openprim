@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { createPgliteClient } from '@openprim/db/pglite'
+import { pglite } from '@openprim/db/pglite'
 import {
   InventoryItemNotFoundError,
   OversoldError,
@@ -19,7 +19,7 @@ const SKU_ID = '66666666-6666-4666-8666-666666666666'
 const ABSENT_SKU = '77777777-7777-4777-8777-777777777777'
 
 async function freshDb() {
-  const db = createPgliteClient({ schema: inventorySchema })
+  const db = pglite(inventorySchema)
   await pushSchema(db)
   return db
 }

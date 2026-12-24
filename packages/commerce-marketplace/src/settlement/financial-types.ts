@@ -1,8 +1,8 @@
 import type { PayoutRecipient } from '@openprim/billing/payouts'
 import type { ReviewedPayout } from '@openprim/affiliate/payouts'
-import type { SellerListInput } from './types.js'
+import type { VendorListInput } from './types.js'
 
-export interface SellerEarning {
+export interface VendorEarning {
   id: string
   purchaseId: string
   orderId: string
@@ -20,9 +20,9 @@ export interface SellerEarning {
   withdrawableAt: Date | null
   confirmationRef: string | null
 }
-export interface SellerEarningsResult { purchaseId: string; items: SellerEarning[] }
-export interface SellerEarningPage { items: SellerEarning[]; nextCursor: string | null }
-export interface VerifiedSellerDestination {
+export interface VendorEarningsResult { purchaseId: string; items: VendorEarning[] }
+export interface VendorEarningPage { items: VendorEarning[]; nextCursor: string | null }
+export interface VerifiedVendorDestination {
   vendorId: string
   operationId: string
   provider: string
@@ -32,7 +32,7 @@ export interface VerifiedSellerDestination {
   verificationRef: string
   verifiedAt: Date
 }
-export interface SellerDestinationView {
+export interface VendorDestinationView {
   id: string
   vendorId: string
   provider: string
@@ -40,14 +40,14 @@ export interface SellerDestinationView {
   recipient: PayoutRecipient
   verifiedAt: Date
 }
-export interface RequestSellerPayoutInput { operationId: string; currency: string; amountMinor: bigint }
-export interface SellerPayout extends ReviewedPayout {
+export interface RequestVendorPayoutInput { operationId: string; currency: string; amountMinor: bigint }
+export interface VendorPayout extends ReviewedPayout {
   vendorId: string
   destinationId: string
   settlementPolicyRef: string
   operationId: string
   createdAt: Date
 }
-export interface SellerPayoutPage { items: SellerPayout[]; nextCursor: string | null }
+export interface VendorPayoutPage { items: VendorPayout[]; nextCursor: string | null }
 
-export interface SellerPayoutReviewInput extends SellerListInput { vendorId?: string; state?: SellerPayout['state'] }
+export interface VendorPayoutReviewInput extends VendorListInput { vendorId?: string; state?: VendorPayout['state'] }

@@ -2,8 +2,8 @@ import { sql } from 'drizzle-orm'
 import { Miniflare } from 'miniflare'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { Querier, TransactionalDatabase } from '@openprim/db'
-import { createD1Client } from '@openprim/db/sqlite/d1'
-import { createPgliteClient } from '../../db/src/postgres/pglite.js'
+import { d1 as openprimD1 } from '@openprim/db/d1'
+import { pglite } from '../../db/src/postgres/pglite.js'
 import { system, type Actor } from '@openprim/util/actor'
 import { getEntry } from './entries.js'
 import { exportContent, importContent, ContentMigrateError, type ContentArchive } from './migrate.js'
@@ -21,7 +21,7 @@ const cleanups: (() => Promise<unknown>)[] = []
 afterEach(async () => { await Promise.all(cleanups.splice(0).map((cleanup) => cleanup())) })
 
 async function postgres(): Promise<Db> {
-  const db = createPgliteClient({ schema: contentSchema })
+  const db = pglite(contentSchema)
   cleanups.push(() => db.$client.close())
   await pushSchema(db)
   return db as unknown as Db
@@ -30,7 +30,7 @@ async function postgres(): Promise<Db> {
 async function d1(): Promise<Db> {
   const worker = new Miniflare({ modules: true, script: 'export default { fetch() { return new Response("ok") } }', d1Databases: ['DB'] })
   cleanups.push(() => worker.dispose())
-  const db = createD1Client<ContentSchema>(await worker.getD1Database('DB'), { schema: contentSchema })
+  const db = openprimD1<ContentSchema>(await worker.getD1Database('DB'), contentSchema)
   await pushSchema(db)
   return db as unknown as Db
 }

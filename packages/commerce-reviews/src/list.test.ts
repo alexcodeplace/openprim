@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { createPgliteClient } from '../../db/src/postgres/pglite.js'
+import { pglite } from '../../db/src/postgres/pglite.js'
 import { isReviewValidationError } from './errors.js'
 import { listReviews, listReviewsByVendor } from './list.js'
 import { pushReviewsSchema } from './migrate.js'
@@ -12,7 +12,7 @@ const VENDOR_A = 'vendor-a'
 const VENDOR_B = 'vendor-b'
 
 async function freshDb() {
-  const db = createPgliteClient({ schema: reviewsSchema })
+  const db = pglite(reviewsSchema)
   await pushReviewsSchema(db)
   return db
 }

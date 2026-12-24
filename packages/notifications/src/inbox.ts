@@ -1,6 +1,6 @@
 import { and, count, desc, eq, isNull, lt, or, sql } from 'drizzle-orm'
 import type { Querier } from '@openprim/db'
-import type { PortableQuerier } from '@openprim/db/sqlite/d1'
+import type { PortableQuerier } from '@openprim/db/d1'
 import type { ChannelAdapter, ChannelResult, RenderedMessage } from './index.js'
 import { clampLimit, decodeCursor, encodeCursor } from './inbox-cursor.js'
 import { notifications, type NotificationsSchema } from './inbox-schema.js'
@@ -91,9 +91,13 @@ function toRecord(row: Row): NotificationRecord {
   }
 }
 
-export function createDbNotificationStore(
-  client: PortableQuerier<NotificationsSchema>,
-): NotificationStore {
+/** The inbox in your database. It is also the channel that `notify` takes among its adapters. */
+export function dbInbox(client: PortableQuerier<NotificationsSchema>): NotificationStore & ChannelAdapter {
+  const store = storeOf(client)
+  return { ...store, ...channelOf(store) }
+}
+
+function storeOf(client: PortableQuerier<NotificationsSchema>): NotificationStore {
   // The queries mean the same on both databases, so they are written once, with the types of PostgreSQL.
   const db = client as Querier<NotificationsSchema>
   return {
@@ -206,8 +210,7 @@ export type InboxRecipient = {
   kind?: string
 }
 
-/** Persists to NotificationStore — the inbox delivery channel over the shipped notify() pipeline. */
-export function createInboxChannel(store: NotificationStore): ChannelAdapter {
+function channelOf(store: NotificationStore): ChannelAdapter {
   return {
     channel: 'inbox',
     async send(rendered: RenderedMessage, recipient: unknown): Promise<ChannelResult> {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { makeBrevoAdapter } from './brevo.js'
+import { brevo as brevoMarketing } from './brevo.js'
 import { campaignListName } from './brevo-lists.js'
 import { createMemoryComplianceStore } from './compliance.js'
 
@@ -28,7 +28,7 @@ function fakeBrevo(
     const { lists: includedLists, excluded: excludedLists } = whatsapp.find(({ id }) => path === `/whatsappCampaigns/${id}`)!
     return json({ recipients: { includedLists, excludedLists } })
   }) as typeof fetch
-  const adapter = makeBrevoAdapter({ apiKey: 'key', fetchImpl, senderEmail: 'news@example.com', complianceStore: createMemoryComplianceStore() })
+  const adapter = brevoMarketing({ apiKey: 'key', fetch: fetchImpl, senderEmail: 'news@example.com', complianceStore: createMemoryComplianceStore() })
   return { clean: () => adapter.deleteFinishedCampaignLists(), calls, left: () => lists.map(({ id }) => id) }
 }
 const ours = async (id: number, campaignId: number, from = [1]): Promise<List> => ({ id, name: await campaignListName(String(campaignId), id, from) })

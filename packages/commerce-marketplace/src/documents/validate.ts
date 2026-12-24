@@ -1,7 +1,7 @@
 import type { Actor } from '@openprim/util/actor'
 import type { CustomerParty } from '@openprim/invoicing'
 import type { MarketplaceDocumentPolicy, MarketplaceDocumentRule, MarketplaceInvoiceScope,
-  MarketplaceIssuerAudience, SelectSellerInvoiceIssuerInput } from './types.js'
+  MarketplaceIssuerAudience, SelectVendorInvoiceIssuerInput } from './types.js'
 import { type Caller, callerOf } from '../caller.js'
 import { readCursor } from '../cursor.js'
 import * as native from '../settlement/validate.js'
@@ -65,7 +65,7 @@ export function policy(value: MarketplaceDocumentPolicy): MarketplaceDocumentPol
   if (new Set(rules.map(item => item.currency)).size !== rules.length) invalid('rules')
   return { ...scope(value), version: id(value.version, 'version'), rules }
 }
-export function selection(value: SelectSellerInvoiceIssuerInput): SelectSellerInvoiceIssuerInput {
+export function selection(value: SelectVendorInvoiceIssuerInput): SelectVendorInvoiceIssuerInput {
   object(value, 'input')
   return { operationId: id(value.operationId, 'operationId'), issuerId: uuid(value.issuerId, 'issuerId'),
     currency: currency(value.currency), language: language(value.language) }

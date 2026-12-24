@@ -7,7 +7,7 @@ import { type TransactionalDatabase, withTransactionIdentity } from '@openprim/d
 import { dbLedger, ledgerEntries, type LedgerSchema, ledgerSchema } from '@openprim/ledger'
 import { memoryDedupStore } from '../dedup-store.test-support.js'
 import { confirmRefund, confirmSettlement, ingestWebhook, type ProviderEvent, type SettlementPreflight } from '../index.js'
-import { PaypalProvider } from './index.js'
+import { type PaypalProvider, paypal as openprimPaypal } from './index.js'
 
 type Json = Record<string, unknown>
 
@@ -60,7 +60,7 @@ function paypal(resources: { sales?: Json[]; refunds?: Json[]; listed?: string[]
     const found = (kind === 'sale' ? sales : kind === 'refund' ? refunds : []).find((each) => each.id === id)
     return found ? Response.json(found) : Response.json({ name: 'INVALID_RESOURCE_ID' }, { status: 404 })
   })
-  const provider = new PaypalProvider({ clientId: 'id', clientSecret: 'secret', webhookId: 'WH1', fetch: fetcher as typeof fetch })
+  const provider = openprimPaypal({ clientId: 'id', clientSecret: 'secret', webhookId: 'WH1', fetch: fetcher as typeof fetch })
   const parse = async (body: string) => provider.parseWebhook(body, await sign(body))
   return { provider, parse, reads, resources }
 }
@@ -243,7 +243,7 @@ describe('a message', () => {
       if (init?.redirect !== 'manual') return new Response(certificate)
       return new Response(null, { status: 302, headers: { location: 'https://certs.example/CERT-1' } })
     }
-    const provider = new PaypalProvider({ clientId: 'id', clientSecret: 'secret', webhookId: 'WH1', fetch: fetcher as typeof fetch })
+    const provider = openprimPaypal({ clientId: 'id', clientSecret: 'secret', webhookId: 'WH1', fetch: fetcher as typeof fetch })
     expect(await app(provider).deliver(body)).toBe(500)
     expect(fetched).toEqual(['https://api.paypal.com/v1/notifications/certs/CERT-1'])
   })
@@ -318,7 +318,7 @@ describe('the ledger', () => {
       : Response.json({ transactions: ['04', '11'].map((day) => ({
         id: `SALE${day}`, status: 'COMPLETED', time: time(day), amount_with_breakdown: { gross_amount: { currency_code: 'USD', value: '12.00' } },
       })) })
-    const provider = new PaypalProvider({ clientId: 'id', clientSecret: 'secret', webhookId: 'WH1', fetch: fetcher as typeof fetch })
+    const provider = openprimPaypal({ clientId: 'id', clientSecret: 'secret', webhookId: 'WH1', fetch: fetcher as typeof fetch })
     const bookMissing = async () => {
       const payments = await provider.listSubscriptionTransactions({ subscriptionId: SUBSCRIPTION, startAt: time('01'), endAt: time('31') })
       for (const { id, at, gross } of payments) {

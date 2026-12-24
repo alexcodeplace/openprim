@@ -1,5 +1,5 @@
 export * from './types.js'
-export { defineForm } from './define.js'
+export { defineForm, FormDefinitionError, parseForm } from './define.js'
 export { validateSubmission } from './validate.js'
 // NOTE: the drizzle schema + DDL (formSubmissions / formsSchema / FormsSchema / formsTableSql)
 // is deliberately NOT re-exported here — the import-light `.` barrel must stay drizzle-free

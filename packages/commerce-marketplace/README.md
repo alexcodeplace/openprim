@@ -158,8 +158,8 @@ Both calls together book the money back once, in any order of the messages. The 
 ## Seller configuration and original settlement sources
 
 The optional `@openprim/commerce-marketplace/settlement` entrypoint provides
-`applySeller`, owner/admin profile reads, `configureSellerShipping`, `configureSellerTerms`,
-`reviewSeller` and `createMarketplaceVendorReader`. Install the owning marketplace schema
+`applyVendor`, owner/admin profile reads, `configureVendorShipping`, `configureVendorTerms`,
+`reviewVendor` and `createMarketplaceVendorReader`. Install the owning marketplace schema
 and run `pushMarketplaceSettlementSchema` through the host migration process. The reader
 returns real locked vendor configuration for `/purchase`; it is not a
 caller-supplied approval flag or another shipping/tax calculator.
@@ -187,9 +187,9 @@ marketplace program. No affiliate enrollment or private seller balance is fabric
 
 The optional settlement entrypoint exposes `reconcileMarketplaceEarnings`. Its service caller supplies the actual checkout composition and purchase ID, not a proposed seller amount. The module reads original financed seller components, immutable terms, actual paid receipt and buyer-confirmation proof. It credits and reverses the existing cash account with original per-item amounts; current fees never reprice history. Refunds after spending use the native carried-debt mechanism. A suspended seller's genuine late obligation is recorded into a frozen account, not discarded or silently unfrozen.
 
-`getSellerBalances`, `listSellerEarnings` and `matureSellerAccount` derive ownership from the authenticated user. Balance values come directly from the existing account module; account status and native payout readiness control spending. No purpose/currency alias makes referral credit or another seller's funds available. Old sources missing a captured terms version must be explicitly resolved, not assigned today's policy.
+`getVendorBalances`, `listVendorEarnings` and `matureVendorAccount` derive ownership from the authenticated user. Balance values come directly from the existing account module; account status and native payout readiness control spending. No purpose/currency alias makes referral credit or another seller's funds available. Old sources missing a captured terms version must be explicitly resolved, not assigned today's policy.
 
-Provider integration calls `recordVerifiedSellerDestination` only after obtaining actual owner/currency verification. The returned routing ID is not a bank credential. New versions change future selection only. Owner requests use `requestSellerPayout` and cancellation; real admin/service operators use `sendSellerPayout` and `reconcileSellerPayout`. Native reviewed payout operations own reservation, submission, uncertain outcomes and restoration. A repeated or unknown submission never triggers another provider call. Read-only provider reconciliation must establish the original transfer identity before settling it.
+Provider integration calls `recordVerifiedVendorDestination` only after obtaining actual owner/currency verification. The returned routing ID is not a bank credential. New versions change future selection only. Owner requests use `requestVendorPayout` and cancellation; real admin/service operators use `sendVendorPayout` and `reconcileVendorPayout`. Native reviewed payout operations own reservation, submission, uncertain outcomes and restoration. A repeated or unknown submission never triggers another provider call. Read-only provider reconciliation must establish the original transfer identity before settling it.
 
 Before submission, a mandatory account-locked source check compares credited seller items with actual committed refund totals and original native credits. An unapplied refund blocks sending even while the older balance appears sufficient. The check does not acquire upstream purchase/customer locks and cannot be replaced with an app-supplied pass callback. A later refund remains a genuine obligation handled through the same original-credit engine.
 
@@ -252,13 +252,13 @@ and validates its actual seller/catalog/price/stock source before authorizing pa
 
 ### Original seller-payout review
 
-The existing `/settlement` entrypoint exposes `getSellerPayoutForReview(q, actor, payoutId)`
-and `listSellerPayoutsForReview(q, actor, {limit, cursor?, vendorId?, state?})`. These require
+The existing `/settlement` entrypoint exposes `getVendorPayoutForReview(q, actor, payoutId)`
+and `listVendorPayoutsForReview(q, actor, {limit, cursor?, vendorId?, state?})`. These require
 the permission `vendors.manage` and reuse the original verified payout
 projection. The normal seller-owned getters are unchanged and do not broaden for an admin.
 The list filters before pagination; it neither reserves funds nor calls a payout provider.
 
-`sendSellerPayout` optionally accepts the existing `ReviewedPayoutPreflight` callback last.
+`sendVendorPayout` optionally accepts the existing `ReviewedPayoutPreflight` callback last.
 The callback is captured before awaiting and runs after the original seller/source check,
 inside the native ready-state claim. A host can recheck current account/recipient policy
 without moving funds itself. Throwing aborts that claim before any external submission.

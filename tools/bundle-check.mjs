@@ -258,7 +258,7 @@ console.log(`HEADLESS PASS: perf-react ${perfReactBytes} bytes, no query/ui deps
 const cacheKvEntry = 'tmp-cache-kv-entry.mjs'
 writeFileSync(
   cacheKvEntry,
-  "import { createKvBackend } from '@openprim/cache/kv'; globalThis.x = createKvBackend;",
+  "import { kvCache } from '@openprim/cache/kv'; globalThis.x = kvCache;",
 )
 
 const cacheKvResult = await build({
@@ -273,8 +273,8 @@ rmSync(cacheKvEntry)
 
 const cacheKvOut = cacheKvResult.outputFiles[0].text
 const cacheKvBytes = Buffer.byteLength(cacheKvOut, 'utf8')
-if (!cacheKvOut.includes('createKvBackend')) {
-  console.error('TREE-SHAKE FAIL: cache/kv bundle missing createKvBackend')
+if (!cacheKvOut.includes('function kvCache(')) {
+  console.error('TREE-SHAKE FAIL: cache/kv bundle missing kvCache')
   process.exit(1)
 }
 if (cacheKvOut.includes('ioredis')) {
@@ -298,7 +298,7 @@ console.log(`TREE-SHAKE PASS: cache/kv ${cacheKvBytes} bytes, kv adapter only; n
 const cacheRedisEntry = 'tmp-cache-redis-entry.mjs'
 writeFileSync(
   cacheRedisEntry,
-  "import { createRedisBackend } from '@openprim/cache/redis'; globalThis.x = createRedisBackend;",
+  "import { redisCache } from '@openprim/cache/redis'; globalThis.x = redisCache;",
 )
 
 const cacheRedisResult = await build({
@@ -313,8 +313,8 @@ rmSync(cacheRedisEntry)
 
 const cacheRedisOut = cacheRedisResult.outputFiles[0].text
 const cacheRedisBytes = Buffer.byteLength(cacheRedisOut, 'utf8')
-if (!cacheRedisOut.includes('createRedisBackend')) {
-  console.error('TREE-SHAKE FAIL: cache/redis bundle missing createRedisBackend')
+if (!cacheRedisOut.includes('function redisCache(')) {
+  console.error('TREE-SHAKE FAIL: cache/redis bundle missing redisCache')
   process.exit(1)
 }
 if (cacheRedisOut.includes('@cloudflare/workers-types') || cacheRedisOut.includes('cloudflare:workers')) {
@@ -453,7 +453,7 @@ const tenancyForbidden = [
   'tenancy_roles',
   'tenancy_permissions',
   'createFkIsolation',
-  'createTriadRbac',
+  'dbRoles',
   'runInTenant',
   'tenantPolicyDDL',
 ]
@@ -482,7 +482,7 @@ const tenancyRlsResult = await build({
 rmSync(tenancyRlsEntry)
 
 const tenancyRlsOut = tenancyRlsResult.outputFiles[0].text
-for (const token of ['createTriadRbac', 'createFkIsolation']) {
+for (const token of ['dbRoles', 'createFkIsolation']) {
   if (tenancyRlsOut.includes(token)) {
     console.error(`TREE-SHAKE FAIL: isolation-rls bundle contains adapter token: ${token}`)
     process.exit(1)
@@ -586,8 +586,8 @@ rmSync(notificationsCoreEntry)
 
 const notificationsCoreOut = notificationsCoreResult.outputFiles[0].text
 const notificationsForbidden = [
-  'createEmailChannel',
-  'createWebPushChannel',
+  'emailChannel',
+  'webPushChannel',
   'encryptWebPushPayload',
   'MailProviderError',
   '@openprim/mail',
@@ -705,15 +705,15 @@ rmSync(aiCoreEntry)
 
 const aiCoreOut = aiCoreResult.outputFiles[0].text
 const aiAdapterTokens = [
-  'makeSystemOneEvaluationAdapter',
+  'function systemOneEvaluation(',
   '/v1/systemone',
   'cloudflare-rest',
-  'makeVercelEvaluationAdapter',
+  'function vercelEvaluation(',
   'ai-gateway.vercel.sh',
-  'makeOpenAiCompatAdapter',
-  'makeAnthropicAdapter',
-  'makeGoogleAdapter',
-  'makeMockAdapter',
+  'function openaiCompat(',
+  'function anthropic(',
+  'function google(',
+  'function createMock(',
   'GoogleGenAI',
   '@google/genai',
   'chat/completions',
@@ -734,7 +734,7 @@ console.log('TREE-SHAKE PASS: ai core excludes openai-compat and anthropic adapt
 const aiOpenAiEntry = 'tmp-ai-openai-entry.mjs'
 writeFileSync(
   aiOpenAiEntry,
-  "import { makeOpenAiCompatAdapter } from '@openprim/ai/openai-compat'; globalThis.x = makeOpenAiCompatAdapter;",
+  "import { openaiCompat } from '@openprim/ai/openai-compat'; globalThis.x = openaiCompat;",
 )
 
 const aiOpenAiResult = await build({
@@ -747,7 +747,7 @@ const aiOpenAiResult = await build({
 rmSync(aiOpenAiEntry)
 
 const aiOpenAiOut = aiOpenAiResult.outputFiles[0].text
-const anthropicOnlyTokens = ['makeAnthropicAdapter', 'anthropic-version', 'extractAnthropicSystem']
+const anthropicOnlyTokens = ['function anthropic(', 'anthropic-version', 'extractAnthropicSystem']
 for (const token of anthropicOnlyTokens) {
   if (aiOpenAiOut.includes(token)) {
     console.error(`TREE-SHAKE FAIL: ai/openai-compat bundle contains anthropic token: ${token}`)
@@ -760,7 +760,7 @@ console.log('TREE-SHAKE PASS: ai/openai-compat excludes anthropic adapter code')
 const aiAnthropicEntry = 'tmp-ai-anthropic-entry.mjs'
 writeFileSync(
   aiAnthropicEntry,
-  "import { makeAnthropicAdapter } from '@openprim/ai/anthropic'; globalThis.x = makeAnthropicAdapter;",
+  "import { anthropic } from '@openprim/ai/anthropic'; globalThis.x = anthropic;",
 )
 
 const aiAnthropicResult = await build({
@@ -773,7 +773,7 @@ const aiAnthropicResult = await build({
 rmSync(aiAnthropicEntry)
 
 const aiAnthropicOut = aiAnthropicResult.outputFiles[0].text
-const openAiOnlyTokens = ['makeOpenAiCompatAdapter', 'chat/completions', 'image_url']
+const openAiOnlyTokens = ['function openaiCompat(', 'chat/completions', 'image_url']
 for (const token of openAiOnlyTokens) {
   if (aiAnthropicOut.includes(token)) {
     console.error(`TREE-SHAKE FAIL: ai/anthropic bundle contains openai-compat token: ${token}`)
@@ -799,7 +799,7 @@ const aiPricingResult = await build({
 rmSync(aiPricingEntry)
 
 const aiPricingOut = aiPricingResult.outputFiles[0].text
-const aiPricingForbidden = ['@google/genai', 'makeGoogleAdapter', 'makeOpenAiCompatAdapter', 'makeAnthropicAdapter']
+const aiPricingForbidden = ['@google/genai', 'function google(', 'function openaiCompat(', 'function anthropic(']
 for (const token of aiPricingForbidden) {
   if (aiPricingOut.includes(token)) {
     console.error(`ZERO-SDK FAIL: ai/pricing bundle contains forbidden token: ${token}`)
@@ -812,7 +812,7 @@ console.log('ZERO-SDK PASS: ai/pricing excludes provider SDKs and adapters')
 const aiGoogleEntry = 'tmp-ai-google-entry.mjs'
 writeFileSync(
   aiGoogleEntry,
-  "import { makeGoogleAdapter } from '@openprim/ai/google'; globalThis.x = makeGoogleAdapter;",
+  "import { google } from '@openprim/ai/google'; globalThis.x = google;",
 )
 
 const aiGoogleResult = await build({
@@ -848,7 +848,7 @@ const serverLeakTokens = [
   'publishEvent',
   'getWebSockets',
   'acceptWebSocket',
-  'makeQueueConsumer',
+  'createQueueConsumer',
   'verifyInternalSecret',
   'computeOffline',
 ]
@@ -981,7 +981,7 @@ console.log('TREE-SHAKE PASS: billing/stripe excludes the sumit adapter')
 const billingPlainEntry = 'tmp-billing-plain-entry.mjs'
 writeFileSync(
   billingPlainEntry,
-  "import { stripe } from '@openprim/billing/stripe'; import { PaypalProvider } from '@openprim/billing/paypal'; globalThis.x = [stripe, PaypalProvider];",
+  "import { stripe } from '@openprim/billing/stripe'; import { paypal } from '@openprim/billing/paypal'; globalThis.x = [stripe, paypal];",
 )
 const billingPlainResult = await build({
   entryPoints: [billingPlainEntry],
@@ -1142,7 +1142,7 @@ const cacheSharedResult = await build({
   bundle: true, write: false, format: 'esm', platform: 'browser', logLevel: 'silent',
 })
 const cacheSharedOut = cacheSharedResult.outputFiles[0].text
-for (const token of [...cacheCoreForbidden, 'createRedisRefreshLock', 'createMemoryRefreshLock', 'redis.call']) {
+for (const token of [...cacheCoreForbidden, 'function lockOf(', 'createMemoryRefreshLock', 'redis.call']) {
   if (cacheSharedOut.includes(token)) throw new Error(`TREE-SHAKE FAIL: cache/shared pulled an adapter token: ${token}`)
 }
 console.log(`TREE-SHAKE PASS: cache/shared ${Buffer.byteLength(cacheSharedOut, 'utf8')} bytes, no lock or backend adapter`)
@@ -1170,7 +1170,7 @@ const cacheSnapshotResult = await build({
   bundle: true, write: false, format: 'esm', platform: 'browser', logLevel: 'silent',
 })
 const cacheSnapshotOut = cacheSnapshotResult.outputFiles[0].text
-for (const token of [...cacheCoreForbidden, 'cloudflare:', 'createDurableObjectSnapshotStore', 'createMemorySnapshotStore', '.transaction(']) {
+for (const token of [...cacheCoreForbidden, 'cloudflare:', 'durableObjectSnapshots', 'createMemorySnapshotStore', '.transaction(']) {
   if (cacheSnapshotOut.includes(token)) throw new Error(`TREE-SHAKE FAIL: cache/snapshot pulled a store token: ${token}`)
 }
 console.log(`TREE-SHAKE PASS: cache/snapshot ${Buffer.byteLength(cacheSnapshotOut, 'utf8')} bytes, no store`)
@@ -1598,7 +1598,7 @@ console.log('WORKERS-SAFE PASS: commerce-checkout core externalizes siblings/bil
 const checkoutWebhookEntry = 'tmp-commerce-checkout-webhook-entry.mjs'
 writeFileSync(
   checkoutWebhookEntry,
-  "import { makeSettlementDispatch } from '@openprim/commerce-checkout/webhook'; globalThis.x = makeSettlementDispatch;",
+  "import { createSettlementDispatch } from '@openprim/commerce-checkout/webhook'; globalThis.x = createSettlementDispatch;",
 )
 
 const checkoutWebhookResult = await build({
@@ -1628,8 +1628,8 @@ for (const token of inventoryCoreForbidden) {
     process.exit(1)
   }
 }
-if (!checkoutWebhookOut.includes('makeSettlementDispatch')) {
-  console.error('TREE-SHAKE FAIL: commerce-checkout/webhook bundle missing makeSettlementDispatch')
+if (!checkoutWebhookOut.includes('createSettlementDispatch')) {
+  console.error('TREE-SHAKE FAIL: commerce-checkout/webhook bundle missing createSettlementDispatch')
   process.exit(1)
 }
 console.log('WORKERS-SAFE PASS: commerce-checkout/webhook bundles clean')
@@ -2051,12 +2051,12 @@ for (const token of ['drizzle-orm', 'pgTable', 'PgColumn', 'order_line', 'vendor
 console.log(`TREE-SHAKE PASS: original order contract ${Buffer.byteLength(pureOrderOutput, 'utf8')} bytes, no persistence or server dependencies`)
 
 const sellerWorkspaceBundle = await build({
-  stdin: { contents: "import { SellerSettlementProvider, useSellerSettlement, reviveSellerWorkspace } from '@openprim/commerce-marketplace-react/settlement'; globalThis.sellerWorkspace = [SellerSettlementProvider,useSellerSettlement,reviveSellerWorkspace];",
+  stdin: { contents: "import { VendorSettlementProvider, useVendorSettlement, reviveVendorWorkspace } from '@openprim/commerce-marketplace-react/settlement'; globalThis.sellerWorkspace = [VendorSettlementProvider,useVendorSettlement,reviveVendorWorkspace];",
     resolveDir: fileURLToPath(new URL('../packages/commerce-marketplace-react/', import.meta.url)), sourcefile: 'seller-browser-bundle.mjs' },
   bundle: true, write: false, platform: 'browser', format: 'esm', logLevel: 'silent', external: ['react', 'react-dom'],
 })
 const sellerWorkspaceOutput = sellerWorkspaceBundle.outputFiles[0].text
-for (const forbidden of ['ledger_account_credit', 'seller_earning', 'sendReviewedPayout', 'recordVerifiedSellerDestination', 'drizzle-orm']) {
+for (const forbidden of ['ledger_account_credit', 'seller_earning', 'sendReviewedPayout', 'recordVerifiedVendorDestination', 'drizzle-orm']) {
   if (sellerWorkspaceOutput.includes(forbidden)) throw new Error(`Seller browser binding imported a server engine: ${forbidden}`)
 }
 console.log(`TREE-SHAKE PASS: seller workspace React ${Buffer.byteLength(sellerWorkspaceOutput, 'utf8')} bytes, no database/payout server engine`)
@@ -2085,8 +2085,8 @@ console.log(`TREE-SHAKE PASS: cart core ${Buffer.byteLength(cartReducerOutput, '
 
 // Evaluation is an opt-in capability. No model defaults or unrelated transports.
 for (const [label, source, forbidden] of [
-  ['ai/evaluation', "import { prepareEvaluationRequest, validateEvaluationAnswers, EvaluationError } from '@openprim/ai/evaluation'; globalThis.x = [prepareEvaluationRequest, validateEvaluationAnswers, EvaluationError];", ['ai-gateway.vercel.sh', 'makeVercelEvaluationAdapter', 'GoogleGenAI', 'chat/completions']],
-  ['ai/vercel-evaluation', "import { makeVercelEvaluationAdapter } from '@openprim/ai/vercel-evaluation'; globalThis.x = makeVercelEvaluationAdapter;", ['typesafe-ai/jev', 'GoogleGenAI', 'chat/completions', 'anthropic-version']],
+  ['ai/evaluation', "import { prepareEvaluationRequest, validateEvaluationAnswers, EvaluationError } from '@openprim/ai/evaluation'; globalThis.x = [prepareEvaluationRequest, validateEvaluationAnswers, EvaluationError];", ['ai-gateway.vercel.sh', 'function vercelEvaluation(', 'GoogleGenAI', 'chat/completions']],
+  ['ai/vercel-evaluation', "import { vercelEvaluation } from '@openprim/ai/vercel-evaluation'; globalThis.x = vercelEvaluation;", ['typesafe-ai/jev', 'GoogleGenAI', 'chat/completions', 'anthropic-version']],
 ]) {
   const result = await build({ stdin: { contents: source, resolveDir: process.cwd() }, bundle: true, write: false, format: 'esm', logLevel: 'silent' })
   const output = result.outputFiles[0].text

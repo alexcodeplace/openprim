@@ -2,11 +2,21 @@ import type { FormDef, FormError, Result } from './types.js'
 
 const OPTION_TYPES = new Set(['select', 'multiselect', 'radio'])
 
-/**
- * Structural validation of a form DEFINITION (not a submission). Pure.
- * Catches dup field names, option-types without options, bad pattern source, empty id/fields.
- */
-export function defineForm(def: FormDef): Result<FormDef, FormError[]> {
+/** A form that has a mistake in it. `errors` has all of them. */
+export class FormDefinitionError extends Error {
+  override readonly name = 'FormDefinitionError'
+  constructor(readonly errors: readonly FormError[]) { super(errors.map(({ message }) => message).join('; ')) }
+}
+
+/** A form in your code. It throws a `FormDefinitionError` when there is a mistake in it. */
+export function defineForm(def: FormDef): FormDef {
+  const result = parseForm(def)
+  if (!result.ok) throw new FormDefinitionError(result.error)
+  return result.value
+}
+
+/** A form that comes from somewhere else, such as your database: the form, or what is wrong with it. */
+export function parseForm(def: FormDef): Result<FormDef, FormError[]> {
   const errors: FormError[] = []
 
   if (!def.id || def.id.trim() === '') {

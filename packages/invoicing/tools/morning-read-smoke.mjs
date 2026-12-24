@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { connectInvoiceIssuer } from '@openprim/invoicing/issuers'
-import { createMorningIssuerVerifier, MorningProvider } from '@openprim/invoicing/morning'
-import { createMorningDocumentReader } from '@openprim/invoicing/morning/read'
+import { morningVerifier, morning } from '@openprim/invoicing/morning'
+import { morningReader } from '@openprim/invoicing/morning/read'
 import { prepareInvoiceDocument, issuePreparedInvoiceDocument, reconcilePreparedInvoiceDocument, getInvoiceDocument } from '@openprim/invoicing/documents'
 
 /** Actual native issuer/document protocol, with external facts held independently by this offline HTTP source. */
@@ -48,16 +48,16 @@ export async function verifyOriginalMorningDocumentRecovery(db) {
     assert.ok(item)
     return response(item)
   }
-  const issuer = await connectInvoiceIssuer(db, owner, keyring, createMorningIssuerVerifier({ baseUrl, fetch: fetcher }), {
+  const issuer = await connectInvoiceIssuer(db, owner, keyring, morningVerifier({ baseUrl, fetch: fetcher }), {
     operationId: 'original-verified-morning', provider: 'morning', credentials, currencies: ['EUR'], languages: ['en'],
   })
   const prepared = await db.transaction(tx => prepareInvoiceDocument(tx, owner, { issuerId: issuer.id, sourceType: 'actual-offline-bank-payment',
     sourceId: crypto.randomUUID(), originalDocumentId: null, expectedTotalMinor: 2400n,
     document: { docType: 'invoice_receipt', lang: 'en', currency: 'EUR', customer: { name: 'Independent fixture buyer' },
-      lineItems: [{ description: 'Original native purchase', quantity: 1, unitAmountMinor: 2400n, taxTreatment: 'exempt', vatRateBasisPoints: 0 }],
+      lineItems: [{ description: 'Original native purchase', qty: 1, unitAmountMinor: 2400n, taxTreatment: 'exempt', vatRateBasisPoints: 0 }],
       payments: [{ method: 'bank_transfer', amountMinor: 2400n, currency: 'EUR', date: '2026-09-29', reference: 'independent-offline-payment-1' }] } }))
-  const runtime = { keyring, provider: { name: 'morning', adapter: new MorningProvider({ baseUrl, fetch: fetcher }),
-    reader: createMorningDocumentReader({ baseUrl, minorUnitDigits: { EUR: 2 }, fetch: fetcher }) } }
+  const runtime = { keyring, provider: { name: 'morning', adapter: morning({ baseUrl, fetch: fetcher }),
+    reader: morningReader({ baseUrl, minorUnitDigits: { EUR: 2 }, fetch: fetcher }) } }
   const issued = await issuePreparedInvoiceDocument(db, owner, runtime, prepared.id)
   assert.equal(issued.document.state, 'reconciliation_required')
   assert.equal(external.size, 1)

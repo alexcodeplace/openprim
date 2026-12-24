@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { PaypalProvider } from '@openprim/billing/paypal'
+import { paypal } from '@openprim/billing/paypal'
 import { formatPayoutAmount, payoutRequestKey, type PayoutProvider } from '@openprim/billing/payouts'
 import { requestReviewedPayout, sendReviewedPayout, reconcileReviewedPayout, cancelReviewedPayout } from '@openprim/affiliate/payouts'
 import { affiliatePayoutTransfersTable } from '@openprim/affiliate/schema'
@@ -8,8 +8,9 @@ describe('reviewed payout consumer exports', () => {
   it('exposes the published optional capabilities without source-path imports', () => {
     for (const operation of [requestReviewedPayout, sendReviewedPayout, reconcileReviewedPayout, cancelReviewedPayout]) expect(typeof operation).toBe('function')
     expect(affiliatePayoutTransfersTable.provider).toBeDefined()
-    expect(typeof PaypalProvider.prototype.submitPayout).toBe('function')
-    expect(typeof PaypalProvider.prototype.readPayout).toBe('function')
+    const payouts: PayoutProvider = paypal({ clientId: 'id', clientSecret: 'secret', webhookId: 'WH1' })
+    expect(typeof payouts.submitPayout).toBe('function')
+    expect(typeof payouts.readPayout).toBe('function')
     expect(formatPayoutAmount(12345n, 2)).toBe('123.45')
     expect(payoutRequestKey('consumer')).toBe('payout:consumer')
   })

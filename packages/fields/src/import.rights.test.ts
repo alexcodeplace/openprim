@@ -1,7 +1,7 @@
 import { sql, type SQLWrapper } from 'drizzle-orm'
 import { Miniflare } from 'miniflare'
 import { afterEach, describe, expect, it } from 'vitest'
-import { createD1Client } from '@openprim/db/sqlite/d1'
+import { d1 as openprimD1 } from '@openprim/db/d1'
 import type { FieldBlockDefinition } from './blocks.js'
 import { fieldsRequestHash, type CodeFieldsRegistrySnapshot } from './definition-lifecycle.js'
 import {
@@ -106,7 +106,7 @@ async function d1(): Promise<Site> {
   await binding.exec('CREATE TABLE field_values (id TEXT PRIMARY KEY); CREATE TABLE field_groups (id TEXT PRIMARY KEY);')
   const statements = [...fieldsRecursiveEavForwardMigrationSql('d1'), ...fieldsRuntimeMigrationSql('d1')]
   for (let at = 0; at < statements.length; at += 50) await binding.batch(statements.slice(at, at + 50).map((statement) => binding.prepare(statement)))
-  const db = createD1Client<FieldsSchema>(binding), snapshot = await code()
+  const db = openprimD1<FieldsSchema>(binding), snapshot = await code()
   const commit = async ({ items, result }: { items: Parameters<typeof db.batch>[0]; result: FieldsImportJournal }) => { await db.batch(items); return result }
   return {
     query: (query) => db.execute(query) as never,

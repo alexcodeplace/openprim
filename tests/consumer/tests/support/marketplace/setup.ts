@@ -1,8 +1,8 @@
 import { eq } from 'drizzle-orm'
 import { startNativeProofDatabase } from '../../../../../tools/native-financial-proof-db.mjs'
-import { applySeller, configureSellerShipping, configureSellerTerms, reviewSeller } from '@openprim/commerce-marketplace/settlement'
+import { applyVendor, configureVendorShipping, configureVendorTerms, reviewVendor } from '@openprim/commerce-marketplace/settlement'
 import { createVendorListing } from '@openprim/commerce-marketplace/listings'
-import { connectMarketplaceInvoiceIssuer, selectSellerInvoiceIssuer } from '@openprim/commerce-marketplace/documents'
+import { connectMarketplaceInvoiceIssuer, selectVendorInvoiceIssuer } from '@openprim/commerce-marketplace/documents'
 import { createProgramLink, enrollAffiliate, recordProgramClick, type ProgramLink } from '@openprim/commerce-marketplace/programs'
 import { issueReferralWelcome } from '@openprim/commerce-marketplace/welcome'
 import type { PreparePurchaseInput } from '@openprim/commerce-marketplace/purchase'
@@ -32,18 +32,18 @@ export async function setupMarketplace() {
     const admin: Actor = { userId: adminId, capabilities: ['orders.manage', 'vendors.manage', 'affiliate.manage'] }, providers = createProviders(db), documents = documentDependencies()
     const createSeller = async (userId: string, suffix: string, prices: Array<{ usd: bigint; eur: bigint }>) => {
       const actor = person(userId)
-      const profile = await db.transaction(tx => applySeller(tx, actor, { operationId: 'application', name: `Seller ${suffix}` }))
-      await db.transaction(tx => configureSellerTerms(tx, admin, { vendorId: profile.vendorId, operationId: 'initial-terms',
+      const profile = await db.transaction(tx => applyVendor(tx, actor, { operationId: 'application', name: `Seller ${suffix}` }))
+      await db.transaction(tx => configureVendorTerms(tx, admin, { vendorId: profile.vendorId, operationId: 'initial-terms',
         merchandiseFeeBasisPoints: 2000, shippingFeeBasisPoints: 0,
         rules: ['USD', 'EUR'].map(currency => ({ currency, holdSeconds: 0, withdrawalAnchor: 'confirmed' as const, withdrawalDelaySeconds: 0, minimumPayoutMinor: 10n })) }))
-      await db.transaction(tx => configureSellerShipping(tx, actor, {
+      await db.transaction(tx => configureVendorShipping(tx, actor, {
         origin: { name: `Seller ${suffix}`, line1: '10 Origin Road', city: 'Origin City', postalCode: '10000', country: 'US' },
         services: [
           { id: 'us-standard', method: 'delivery', currency: 'USD', priceMode: 'exclusive', amountMinor: suffix === 'A' ? 100n : 0n, freeThresholdMinor: null, countries: ['US'] },
           { id: 'eu-standard', method: 'delivery', currency: 'EUR', priceMode: 'inclusive', amountMinor: suffix === 'A' ? 120n : 0n, freeThresholdMinor: null, countries: ['DE'] },
         ],
       }))
-      await db.transaction(tx => reviewSeller(tx, admin, { vendorId: profile.vendorId, operationId: 'approve', action: 'approve', reason: 'Fixture verification complete' }))
+      await db.transaction(tx => reviewVendor(tx, admin, { vendorId: profile.vendorId, operationId: 'approve', action: 'approve', reason: 'Fixture verification complete' }))
       const listing = await db.transaction(tx => createVendorListing(tx, actor, {
         product: { kind: 'physical', slug: `seller-${suffix.toLowerCase()}-product`, title: `Original product ${suffix}`, description: 'Independent catalog source', status: 'active', tags: [], media: [] },
         variants: prices.map((amount, index) => ({ sku: `SKU-${suffix}-${index}`, status: 'active', attributes: { size: index ? 'large' : 'standard' }, quantityTotal: 20,
@@ -54,7 +54,7 @@ export async function setupMarketplace() {
       const issuer = await connectMarketplaceInvoiceIssuer(db, documents.policy, actor, 'seller', providers.keyring, providers.verifier,
         { operationId: 'issuer', provider: providers.verifier.provider, credentials: { key: credential }, currencies: ['USD', 'EUR'], languages: ['en', 'de'] })
       for (const [currency, language] of [['USD', 'en'], ['EUR', 'de']] as const) {
-        await db.transaction(tx => selectSellerInvoiceIssuer(tx, documents.policy, actor, { operationId: `select-${currency}`, issuerId: issuer.id, currency, language }))
+        await db.transaction(tx => selectVendorInvoiceIssuer(tx, documents.policy, actor, { operationId: `select-${currency}`, issuerId: issuer.id, currency, language }))
       }
       const selected = listing.product.variants.find(item => item.sku === `SKU-${suffix}-0`)
       if (!selected) throw new Error('FIXTURE_MISSING_CREATED_VARIANT')
@@ -71,7 +71,7 @@ export async function setupMarketplace() {
     const partnerReceipt = await protectedClick(db, partnerLink, visitorRef, 'original-partner-click')
     const attribution = { visitorRef, receipts: [{ programKey: 'partners', receiptId: partnerReceipt }] }
     const input = (operationId: string, market: 'us-fixture' | 'eu-fixture' = 'us-fixture'): PreparePurchaseInput => ({
-      operationId, market, lines: [{ variantId: sellerA.selected.id, quantity: 1 }, { variantId: sellerB.selected.id, quantity: 1 }],
+      operationId, market, lines: [{ variantId: sellerA.selected.id, qty: 1 }, { variantId: sellerB.selected.id, qty: 1 }],
       destinationCountry: market === 'us-fixture' ? 'US' : 'DE',
       address: { name: 'Receiving customer', line1: '20 Destination Road', city: 'Destination City', postalCode: '20000', country: market === 'us-fixture' ? 'US' : 'DE' },
       deliveries: [sellerA, sellerB].map(seller => ({ vendorId: seller.vendorId, serviceId: market === 'us-fixture' ? 'us-standard' : 'eu-standard' })),

@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
-import { createPgliteClient } from '@openprim/db/pglite'
+import { pglite } from '@openprim/db/pglite'
 import { createCustomAuth, customAuthSchema, pushSchema } from './index.js'
 
 const origin = 'https://app.example.com'
@@ -25,7 +25,7 @@ function browser() {
 }
 
 async function setup() {
-  const db = createPgliteClient({ schema: customAuthSchema })
+  const db = pglite(customAuthSchema)
   await pushSchema(db)
   const auth = createCustomAuth({ db, origin, roles, jwtSecrets: ['fixture-only signing key'], pepper: 'fixture-only pepper' })
   const { userId } = await auth.createUser({ email: 'ann@example.com', password: 'pw', roles: ['editor'] })

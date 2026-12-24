@@ -1,11 +1,11 @@
 import type { AccountBalance } from '@openprim/ledger/accounts'
-import type { SellerProfile, SellerEarning, SellerPayout, SellerDestinationView } from '@openprim/commerce-marketplace/settlement'
-import type { SellerWorkspace } from './types.js'
-import { SellerBindingError, invalid } from './errors.js'
+import type { VendorProfile, VendorEarning, VendorPayout, VendorDestinationView } from '@openprim/commerce-marketplace/settlement'
+import type { VendorWorkspace } from './types.js'
+import { VendorBindingError, invalid } from './errors.js'
 import * as v from './value.js'
 
-export function address(value: unknown): NonNullable<SellerProfile['origin']> {
-  const row = v.object(value), result: NonNullable<SellerProfile['origin']> = { line1: v.text(row.line1, 512), city: v.text(row.city, 256),
+export function address(value: unknown): NonNullable<VendorProfile['origin']> {
+  const row = v.object(value), result: NonNullable<VendorProfile['origin']> = { line1: v.text(row.line1, 512), city: v.text(row.city, 256),
     postalCode: v.text(row.postalCode, 64, true), country: v.text(row.country, 2) }
   if (!/^[A-Z]{2}$/.test(result.country)) invalid()
   for (const key of ['name', 'line2', 'region'] as const) if (row[key] !== undefined) result[key] = v.text(row[key], 512, true)
@@ -16,9 +16,9 @@ export function address(value: unknown): NonNullable<SellerProfile['origin']> {
   }
   return result
 }
-function service(value: unknown): SellerProfile['services'][number] {
+function service(value: unknown): VendorProfile['services'][number] {
   const row = v.object(value)
-  const result: SellerProfile['services'][number] = { id: v.text(row.id, 128), vendorId: v.uuid(row.vendorId),
+  const result: VendorProfile['services'][number] = { id: v.text(row.id, 128), vendorId: v.uuid(row.vendorId),
     method: v.choice(row.method, ['delivery', 'pickup'] as const), currency: v.currency(row.currency),
     priceMode: v.choice(row.priceMode, ['inclusive', 'exclusive'] as const), amountMinor: v.money(row.amountMinor),
     freeThresholdMinor: v.nullable(row.freeThresholdMinor, v.money), countries: v.array(row.countries, 64).map(item => v.text(item, 2)) }
@@ -28,9 +28,9 @@ function service(value: unknown): SellerProfile['services'][number] {
   if (result.method === 'pickup' && (!result.pickupLocationId || result.amountMinor !== 0n)) invalid()
   return result
 }
-function profile(value: unknown): SellerProfile | null {
+function profile(value: unknown): VendorProfile | null {
   if (value === null) return null
-  const row = v.object(value), result: SellerProfile = { vendorId: v.uuid(row.vendorId), ownerUserId: v.uuid(row.ownerUserId),
+  const row = v.object(value), result: VendorProfile = { vendorId: v.uuid(row.vendorId), ownerUserId: v.uuid(row.ownerUserId),
     name: v.text(row.name, 512), status: v.choice(row.status, ['pending', 'approved', 'suspended'] as const),
     origin: v.nullable(row.origin, address), merchandiseFeeBasisPoints: v.integer(row.merchandiseFeeBasisPoints),
     shippingFeeBasisPoints: v.nullable(row.shippingFeeBasisPoints, value => v.integer(value)),
@@ -47,8 +47,8 @@ function balance(value: unknown): AccountBalance {
     pendingMinor: v.money(row.pendingMinor), maturedMinor: v.money(row.maturedMinor), carriedDebtMinor: v.money(row.carriedDebtMinor),
     withdrawableMinor: v.money(row.withdrawableMinor), lifetimeEarnedMinor: v.money(row.lifetimeEarnedMinor) }
 }
-function earning(value: unknown): SellerEarning {
-  const row = v.object(value), result: SellerEarning = { id: v.uuid(row.id), purchaseId: v.uuid(row.purchaseId), orderId: v.uuid(row.orderId),
+function earning(value: unknown): VendorEarning {
+  const row = v.object(value), result: VendorEarning = { id: v.uuid(row.id), purchaseId: v.uuid(row.purchaseId), orderId: v.uuid(row.orderId),
     vendorId: v.uuid(row.vendorId), ownerUserId: v.uuid(row.ownerUserId), accountId: v.uuid(row.accountId), currency: v.currency(row.currency),
     settlementPolicyRef: v.uuid(row.settlementPolicyRef), originalMinor: v.money(row.originalMinor), reversedMinor: v.money(row.reversedMinor),
     creditId: v.nullable(row.creditId, v.uuid), paidAt: v.date(row.paidAt), matureAt: v.date(row.matureAt),
@@ -59,19 +59,19 @@ function earning(value: unknown): SellerEarning {
     || (result.withdrawableAt !== null && (result.creditId === null || result.withdrawableAt < result.matureAt))) invalid()
   return result
 }
-function recipient(value: unknown): SellerDestinationView['recipient'] {
+function recipient(value: unknown): VendorDestinationView['recipient'] {
   const row = v.object(value)
   return { kind: v.choice(row.kind, ['account', 'email'] as const), id: v.text(row.id, 254) }
 }
-function destination(value: unknown): SellerDestinationView {
+function destination(value: unknown): VendorDestinationView {
   const row = v.object(value)
   return { id: v.uuid(row.id), vendorId: v.uuid(row.vendorId), provider: v.text(row.provider, 40), currency: v.currency(row.currency),
     recipient: recipient(row.recipient), verifiedAt: v.date(row.verifiedAt) }
 }
-function payout(value: unknown): SellerPayout {
+function payout(value: unknown): VendorPayout {
   const row = v.object(value), funding = v.object(row.funding)
   if (funding.kind !== 'account') invalid()
-  const result: SellerPayout = { payoutId: v.uuid(row.payoutId), vendorId: v.uuid(row.vendorId), destinationId: v.uuid(row.destinationId),
+  const result: VendorPayout = { payoutId: v.uuid(row.payoutId), vendorId: v.uuid(row.vendorId), destinationId: v.uuid(row.destinationId),
     settlementPolicyRef: v.uuid(row.settlementPolicyRef), operationId: v.text(row.operationId, 128), createdAt: v.date(row.createdAt),
     funding: { kind: 'account', accountId: v.uuid(funding.accountId), ownerRef: v.uuid(funding.ownerRef) },
     amountMinor: v.money(row.amountMinor), currency: v.currency(row.currency), provider: v.text(row.provider, 40), recipient: recipient(row.recipient),
@@ -84,9 +84,9 @@ function payout(value: unknown): SellerPayout {
 export function cursor(value: unknown): string | null {
   return v.nullable(value, (text) => v.text(text, 200))
 }
-function workspace(value: unknown): SellerWorkspace {
+function workspace(value: unknown): VendorWorkspace {
   const row = v.object(v.copied(value)), earnings = v.object(row.earnings), payouts = v.object(row.payouts)
-  const result: SellerWorkspace = { profile: profile(row.profile), balances: v.array(row.balances, 32).map(balance),
+  const result: VendorWorkspace = { profile: profile(row.profile), balances: v.array(row.balances, 32).map(balance),
     earnings: { items: v.array(earnings.items, 100).map(earning), nextCursor: cursor(earnings.nextCursor) },
     payouts: { items: v.array(payouts.items, 100).map(payout), nextCursor: cursor(payouts.nextCursor) },
     destinations: v.array(row.destinations, 32).map(destination) }
@@ -108,6 +108,6 @@ function workspace(value: unknown): SellerWorkspace {
   for (const { items, nextCursor } of [result.earnings, result.payouts]) if (nextCursor !== null && items.length === 0) invalid()
   return result
 }
-export function reviveSellerWorkspace(value: unknown): SellerWorkspace {
-  try { return workspace(value) } catch { throw new SellerBindingError('SELLER_BINDING_INVALID_WIRE') }
+export function reviveVendorWorkspace(value: unknown): VendorWorkspace {
+  try { return workspace(value) } catch { throw new VendorBindingError('SELLER_BINDING_INVALID_WIRE') }
 }

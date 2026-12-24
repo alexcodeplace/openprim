@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
-import { createPgliteClient } from '@openprim/db/pglite'
+import { pglite } from '@openprim/db/pglite'
 import { pushSchema } from './migrate.js'
 import { getPromotion, listPromotions } from './reads.js'
 import { promo, promotionsSchema } from './schema.js'
@@ -8,7 +8,7 @@ import { promo, promotionsSchema } from './schema.js'
 const row = { code: 'SAVE10', kind: 'percentage', valueBps: 1000, scope: { kind: 'all' }, eligibility: {}, funder: 'platform', vendorId: null } as const
 
 async function open() {
-  const db = createPgliteClient({ schema: promotionsSchema })
+  const db = pglite(promotionsSchema)
   await pushSchema(db)
   const add = async (over: Partial<typeof promo.$inferInsert> = {}) => (await db.insert(promo).values({ ...row, ...over }).returning())[0]!
   return { db, add }

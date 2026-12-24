@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { eq, sql } from 'drizzle-orm'
-import { createPgliteClient } from '@openprim/db/pglite'
+import { pglite } from '@openprim/db/pglite'
 import { createOrder } from './create-order.js'
 import { claimForCharge } from './claim-for-charge.js'
 import { assertOrderIntegrity } from './integrity.js'
@@ -10,7 +10,7 @@ import { pushSchema } from './migrate.js'
 import { order, orderLine, ordersSchema } from './schema.js'
 import type { NewOrder } from './types.js'
 
-let db: ReturnType<typeof createPgliteClient<typeof ordersSchema>>
+let db: ReturnType<typeof pglite<typeof ordersSchema>>
 const buyer = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
 const sku = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
 function input(shipping = 0n) {
@@ -19,7 +19,7 @@ function input(shipping = 0n) {
     lines: [{ variantId: sku, kind: 'physical' as const, qty: 2, unitPrice: 500n, lineTotal: 1000n, currency: 'USD', vendorId: null }],
     splits: [{ vendorId: null, amount: 1100n + shipping, funder: 'platform' as const }] }
 }
-beforeAll(async () => { db = createPgliteClient({ schema: ordersSchema }); await pushSchema(db) })
+beforeAll(async () => { db = pglite(ordersSchema); await pushSchema(db) })
 beforeEach(async () => { await db.execute(sql`TRUNCATE "order",order_line,vendor_split,order_step,refund_intent`) })
 afterAll(async () => { await db?.$client.close() })
 

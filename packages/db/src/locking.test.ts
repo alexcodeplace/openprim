@@ -5,13 +5,13 @@ import { describe, it, expect } from 'vitest'
 import { fromDrizzle, type Executes, type Transaction } from './index.js'
 import { createInTurn, isD1Client, lock, supportsPostgresTransactions } from './locking.js'
 import { neon } from './postgres/neon.js'
-import { createPgliteClient } from './postgres/pglite.js'
-import { createD1Client } from './sqlite/d1.js'
+import { pglite } from './postgres/pglite.js'
+import { d1 } from './sqlite/d1.js'
 import { isTransactionCapabilityError } from './transaction.js'
 
 describe('supportsPostgresTransactions', () => {
   it('detects a transaction-capable adapter and its callback handle', async () => {
-    const db = createPgliteClient()
+    const db = pglite()
     try {
       expect(supportsPostgresTransactions(db)).toBe(true)
       await db.transaction(async (tx) => {
@@ -30,7 +30,7 @@ describe('supportsPostgresTransactions', () => {
 
 describe('createInTurn', () => {
   it('creates what is missing, in and outside of a transaction, and says what went wrong', async () => {
-    const db = createPgliteClient()
+    const db = pglite()
     try {
       const table = sql`CREATE TABLE IF NOT EXISTS thing (id text PRIMARY KEY, note text DEFAULT '$$;')`
       await db.execute(createInTurn(table))
@@ -52,9 +52,9 @@ describe('createInTurn', () => {
 
 describe('isD1Client', () => {
   it('tells a D1 client from the PostgreSQL clients', async () => {
-    expect(isD1Client(createD1Client({}))).toBe(true)
+    expect(isD1Client(d1({}))).toBe(true)
     expect(isD1Client(neon('postgresql://user:pass@db.example.test/app'))).toBe(false)
-    const db = createPgliteClient()
+    const db = pglite()
     try {
       expect(isD1Client(db)).toBe(false)
       await db.transaction(async (tx) => expect(isD1Client(tx)).toBe(false))
@@ -70,7 +70,7 @@ describe('lock', () => {
   const held = (db: Executes) => keys(db, sql`SELECT ((classid::bigint << 32) | objid::bigint)::text AS key FROM pg_locks WHERE locktype = 'advisory' ORDER BY 1`)
 
   it('holds a name until the transaction ends, on every kind of transaction', async () => {
-    const db = createPgliteClient()
+    const db = pglite()
     const client = new PGlite()
     const plain = drizzle(client)
     try {
@@ -95,7 +95,7 @@ describe('lock', () => {
   })
 
   it('refuses what is no open transaction, and an empty name', async () => {
-    const db = createPgliteClient()
+    const db = pglite()
     try {
       let ended: unknown
       await db.transaction(async (tx) => {
@@ -103,7 +103,7 @@ describe('lock', () => {
         for (const empty of ['', ' ', undefined]) await expect(lock(tx, empty as string)).rejects.toThrow('must not be empty')
       })
       const http = neon('postgresql://user:pass@db.example.test/app')
-      for (const outside of [db, http, ended, createD1Client({})]) {
+      for (const outside of [db, http, ended, d1({})]) {
         await expect(lock(outside as unknown as Transaction, 'number:a')).rejects.toSatisfy(isTransactionCapabilityError)
       }
     } finally {

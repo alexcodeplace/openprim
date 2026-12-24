@@ -1,6 +1,6 @@
 import type { TransactionalDatabase } from '@openprim/db'
-import { createPgliteClient } from '@openprim/db/pglite'
-import { createD1Client, type PortableQuerier } from '@openprim/db/sqlite/d1'
+import { pglite } from '@openprim/db/pglite'
+import { d1 as openprimD1, type PortableQuerier } from '@openprim/db/d1'
 import { startD1 } from '@tooling/vitest-config/d1'
 import { eq, sql } from 'drizzle-orm'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
@@ -10,12 +10,12 @@ import { dbTenants, members, pushSchema, tenants, tenantSchema, type TenantSchem
 type Db = TransactionalDatabase<TenantSchema>
 
 async function postgres() {
-  const db = createPgliteClient({ schema: tenantSchema })
+  const db = pglite(tenantSchema)
   return { db: db as Db, stop: () => db.$client.close() }
 }
 async function d1() {
   const { binding, stop } = await startD1()
-  return { db: createD1Client(binding, { schema: tenantSchema }) as unknown as Db, stop }
+  return { db: openprimD1(binding, tenantSchema) as unknown as Db, stop }
 }
 
 const roles = { owner: ['projects:read', 'members:manage'], viewer: ['projects:read'] }

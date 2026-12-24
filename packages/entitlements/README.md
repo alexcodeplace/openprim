@@ -10,9 +10,9 @@ npm install @openprim/entitlements @openprim/db drizzle-orm @electric-sql/pglite
 
 ```ts
 import { createEntitlements, entitlementsSchema, entitlementTierGrants, pushSchema } from '@openprim/entitlements'
-import { createPgliteClient } from '@openprim/db/postgres/pglite'
+import { pglite } from '@openprim/db/pglite'
 
-const db = createPgliteClient({ schema: entitlementsSchema })
+const db = pglite(entitlementsSchema)
 await pushSchema(db) // creates the tables, once
 const entitlements = createEntitlements({ db })
 

@@ -16,7 +16,7 @@ import type { CheckoutDeps } from '../types.js'
  * Money that pays for nothing changes no order: a second payment for one that is paid goes to `onProblem`, and money for one that
  * has ended to `onLatePayment`, or to `onProblem` without that.
  */
-export function makeSettlementDispatch<S extends OrdersSchema>(
+export function createSettlementDispatch<S extends OrdersSchema>(
   deps: CheckoutDeps<S>,
 ): WebhookDispatch {
   return async (event) => {

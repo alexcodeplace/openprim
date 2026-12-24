@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { createD1Client } from '@openprim/db/sqlite/d1'
+import { d1 } from '@openprim/db/d1'
 import {
   defineFieldBlock, fieldsSchema, pushSchema, registerFieldGroups, type BlockDocument, type FieldGroup, type FieldsDb, type FieldsDefinitionOptions,
 } from '@openprim/fields'
@@ -28,7 +28,7 @@ let user: { userId: string; capabilities: string[] } | null, more: Partial<Handl
 beforeAll(async () => {
   const started = await startD1()
   stop = started.stop
-  db = createD1Client(started.binding as Parameters<typeof createD1Client>[0], { schema: fieldsSchema })
+  db = d1(started.binding as Parameters<typeof d1>[0], fieldsSchema)
   await pushSchema(db)
   await registerFieldGroups(db, [
     { key: 'specs', label: 'Specifications', location: { entityType: 'product' }, fields: [{ key: 'weight', label: 'Weight', type: 'number', min: 0 }] },

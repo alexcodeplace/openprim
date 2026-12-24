@@ -4,7 +4,6 @@
 import type { AppendEntryInput, Ledger } from '@openprim/ledger'
 import { isOutboundFetchError, readBoundedBytes } from '@openprim/util/outbound-fetch'
 import { sha256 } from '@openprim/util/crypto'
-import { morning } from './morning.js'
 import {
   assertClaimHasRow,
   ChargeConflictError,
@@ -877,30 +876,6 @@ export async function ingestWebhook(
     return new Response(null, { status: 200 })
   }
   return new Response(null, { status: 200 })
-}
-
-// ── Provider factory ─────────────────────────────────────────────────────────
-
-export type BillingProviderName = 'morning' | 'stripe'
-
-export type ProviderFactory = (creds: unknown) => PaymentProvider
-
-export type ProviderFactories = Partial<Record<BillingProviderName, ProviderFactory>>
-
-let providerFactories: ProviderFactories = { morning }
-
-export function setProviderFactories(factories: ProviderFactories): void {
-  providerFactories = { ...providerFactories, ...factories }
-}
-
-export function getProvider(name: string, creds: unknown): PaymentProvider {
-  const factory = providerFactories[name as BillingProviderName]
-  if (!factory) {
-    throw new Error(
-      `No provider factory registered for "${name}". Import @openprim/billing/${name} and register via setProviderFactories.`,
-    )
-  }
-  return factory(creds)
 }
 
 export {

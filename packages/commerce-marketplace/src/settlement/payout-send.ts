@@ -3,15 +3,15 @@ import { sendReviewedPayout, reconcileReviewedPayout, type ReviewedPayoutPreflig
 import { PayoutError, type PayoutProvider } from '@openprim/billing/payouts'
 import type { Actor } from '@openprim/util/actor'
 import type { MarketplaceSettlementSchema } from './schema.js'
-import type { SellerPayout } from './financial-types.js'
+import type { VendorPayout } from './financial-types.js'
 import { loadSellerPayout, payoutView, requirePayout } from './payout-rows.js'
 import { sellerSourcePreflight } from './payout-preflight.js'
 import { safely } from './errors.js'
 import * as v from './validate.js'
 
 /** No enclosing SQL transaction: native reviewed payout commits its claim before provider I/O. */
-export async function sendSellerPayout<S extends MarketplaceSettlementSchema>(db: TransactionalDatabase<S>, provider: PayoutProvider,
-  actor: Actor, payoutId: string, preflight?: ReviewedPayoutPreflight<S>): Promise<SellerPayout> {
+export async function sendVendorPayout<S extends MarketplaceSettlementSchema>(db: TransactionalDatabase<S>, provider: PayoutProvider,
+  actor: Actor, payoutId: string, preflight?: ReviewedPayoutPreflight<S>): Promise<VendorPayout> {
   const caller = v.staff(actor), id = v.uuid(payoutId, 'payoutId')
   let check: ReviewedPayoutPreflight<S>['check'] | undefined
   if (preflight !== undefined) {
@@ -32,8 +32,8 @@ export async function sendSellerPayout<S extends MarketplaceSettlementSchema>(db
   })
 }
 /** Provider reconciliation reads the original request; it never submits another transfer. */
-export async function reconcileSellerPayout<S extends MarketplaceSettlementSchema>(db: TransactionalDatabase<S>, provider: PayoutProvider,
-  actor: Actor, payoutId: string, providerRef?: string): Promise<SellerPayout> {
+export async function reconcileVendorPayout<S extends MarketplaceSettlementSchema>(db: TransactionalDatabase<S>, provider: PayoutProvider,
+  actor: Actor, payoutId: string, providerRef?: string): Promise<VendorPayout> {
   v.admin(actor)
   const id = v.uuid(payoutId, 'payoutId')
   const evidence = providerRef === undefined ? undefined : v.id(providerRef, 'providerRef')

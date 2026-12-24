@@ -47,8 +47,7 @@ export type GoogleGenAIClient = {
   }
 }
 
-export type GoogleCreds = {
-  apiKey: string
+export type GoogleOptions = {
   createClient?: (apiKey: string) => GoogleGenAIClient
 }
 
@@ -449,7 +448,7 @@ async function googleJsonOrThrow(response: Response, signal?: AbortSignal): Prom
   return parsed
 }
 
-async function createGoogleClient(creds: GoogleCreds): Promise<GoogleGenAIClient> {
+async function createGoogleClient(creds: GoogleOptions & { apiKey: string }): Promise<GoogleGenAIClient> {
   if (creds.createClient) return creds.createClient(creds.apiKey)
   if (typeof creds.apiKey !== 'string' || !/^[!-~]{1,8192}$/.test(creds.apiKey)) {
     throw new AuthError(SAFE_FAILURE, 'google')
@@ -566,7 +565,9 @@ const passes = (model: ModelOption, options: ListModelsOptions | undefined): boo
   (options?.output === undefined || model.output === options.output) &&
   (options?.systemInstruction === undefined || model.systemInstruction === options.systemInstruction)
 
-export function makeGoogleAdapter(creds: GoogleCreds) {
+export function google(apiKey: string, options: GoogleOptions = {}) {
+  if (typeof apiKey !== 'string') throw new TypeError('google needs your API key as text')
+  const creds = { ...options, apiKey }
   const capabilities = { provider: 'google', supportsCancellation: true, supportsDeadline: true, supportsJsonOutput: true }
   async function callInternal(req: AIRequest, legacy: boolean): Promise<AIGenerationResponse> {
     assertGenerationCapabilities(capabilities, req)

@@ -11,14 +11,14 @@ npm install @openprim/forms @openprim/db drizzle-orm @electric-sql/pglite
 ```ts
 import { defineForm } from '@openprim/forms'
 import { backWithErrors, formToken, receiveForm } from '@openprim/forms/receive'
-import { createDbSubmissionStore, formsSchema, pushSchema } from '@openprim/forms/store'
-import { createPgliteClient } from '@openprim/db/postgres/pglite'
+import { dbSubmissions, formsSchema, pushSchema } from '@openprim/forms/store'
+import { pglite } from '@openprim/db/pglite'
 
-const db = createPgliteClient({ schema: formsSchema })
+const db = pglite(formsSchema)
 await pushSchema(db) // creates the table, once
 const secret = 'replace-with-a-long-random-secret'
 
-const contact = defineForm({
+const form = defineForm({
   id: 'contact',
   fields: [
     { name: 'email', type: 'email', label: 'Email', required: true },
@@ -26,20 +26,20 @@ const contact = defineForm({
   ],
   antispam: { honeypot: 'website', minFillMs: 2000 },
 })
-if (!contact.ok) throw new Error(contact.error[0]?.message)
-const form = contact.value
 
 // When you render the form: write these as hidden fields.
 const hidden = await formToken(form, secret) // { _renderToken: '…', _key: '…' }
 
 // When the form comes back, as a normal post or as JSON:
 export async function POST(request: Request) {
-  const result = await receiveForm(request, { form, store: createDbSubmissionStore(db), secret })
+  const result = await receiveForm(request, { form, store: dbSubmissions(db), secret })
   if (!result.ok) return backWithErrors(request, result) // or answer with result.errors
   if (!result.repeated) console.log('new message', result.value.data)
   return Response.redirect(new URL('/thanks', request.url), 303)
 }
 ```
+
+`defineForm` throws when there is a mistake in the form. For a form that comes from your database, `parseForm` gives you `{ ok, value }` or `{ ok, error }` instead.
 
 A double click saves one message, and the second answer has `repeated: true`. For a form without JavaScript, `backWithErrors` sends the visitor back, and `readBack(request)` gives the page what they typed and what was wrong. Send its `clearCookie` along, so that it shows once. If you have the values already, call `recordSubmission` from `/store`.
 

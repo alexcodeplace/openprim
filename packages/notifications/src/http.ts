@@ -1,8 +1,8 @@
-import type { PortableQuerier } from '@openprim/db/sqlite/d1'
+import type { PortableQuerier } from '@openprim/db/d1'
 import { flag, handleCalls, maybe, number, orNull, read, text, write, type CallOptions, type Reads } from '@openprim/util/calls'
 import { clampLimit } from './inbox-cursor.js'
 import type { NotificationsSchema } from './inbox-schema.js'
-import { createDbNotificationStore, InboxValidationError, type NotificationStore } from './inbox.js'
+import { dbInbox, InboxValidationError, type NotificationStore } from './inbox.js'
 
 /** Your database, or a store of your own. */
 type InboxSource =
@@ -33,7 +33,7 @@ const idsOrAll: Reads<string[] | 'all'> = (value) => {
 
 /** The server side of the inbox, at one address. `httpInbox` of `@openprim/notifications-react` speaks to it. */
 export async function handleInbox(request: Request, options: HandleInboxOptions): Promise<Response> {
-  const store = options.store ?? createDbNotificationStore(options.db)
+  const store = options.store ?? dbInbox(options.db)
   const { origin, report, texts } = options
   return handleCalls(request, {
     origin, report, texts: { ...TEXTS, ...texts },

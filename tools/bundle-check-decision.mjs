@@ -22,7 +22,7 @@ for (const [subpath, names] of [
   if (subpath.startsWith('@openprim/comments') && !decision && (inputs.includes('packages/ai/') || inputs.includes('@openprim/ai/'))) {
     throw new Error(`TREE-SHAKE FAIL: generic ${subpath} imports AI runtime`)
   }
-  for (const token of ['makeSystemOneEvaluationAdapter', 'makeVercelEvaluationAdapter', 'GoogleGenAI', 'api.cloudflare.com', '/v1/systemone', 'Bearer ']) {
+  for (const token of ['function systemOneEvaluation(', 'function vercelEvaluation(', 'GoogleGenAI', 'api.cloudflare.com', '/v1/systemone', 'Bearer ']) {
     if (text.includes(token)) throw new Error(`TREE-SHAKE FAIL: ${subpath} includes provider transport ${token}`)
   }
   console.log(`TREE-SHAKE PASS: ${subpath} excludes ${decision || subpath === '@openprim/ai' ? 'provider transport' : 'AI runtime'}`)

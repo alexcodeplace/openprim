@@ -1,17 +1,17 @@
 import { sha256 } from '@openprim/util/crypto'
 import { eq, sql } from 'drizzle-orm'
 import { beforeEach, describe, expect, it } from 'vitest'
-import { createPgliteClient } from '@openprim/db/pglite'
+import { pglite } from '@openprim/db/pglite'
 import { pushSchema } from './migrate.js'
 import { customAuthSchema } from './schema.js'
 import { serviceKeys, type ServiceKeys } from './service-token.js'
 
 const { serviceTokens } = customAuthSchema
-let db: ReturnType<typeof createPgliteClient<typeof customAuthSchema>>
+let db: ReturnType<typeof pglite<typeof customAuthSchema>>
 let keys: ServiceKeys
 
 beforeEach(async () => {
-  db = createPgliteClient({ schema: customAuthSchema })
+  db = pglite(customAuthSchema)
   await pushSchema(db)
   for (const id of ['ann', 'bob']) {
     await db.execute(sql`INSERT INTO auth_users (id, email, roles, created_at) VALUES (${id}, ${id + '@example.com'}, '["admin"]', now())`)

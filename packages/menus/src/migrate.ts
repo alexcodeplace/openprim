@@ -1,5 +1,5 @@
 import { createInTurn, isD1Client } from '@openprim/db/locking'
-import type { PortableQuerier } from '@openprim/db/sqlite/d1'
+import type { PortableQuerier } from '@openprim/db/d1'
 import type { Querier } from '@openprim/db'
 import { sql } from 'drizzle-orm'
 import { menusD1Sql, menusMigrationSql, type MenusSchema } from './schema.js'

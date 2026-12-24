@@ -2,7 +2,7 @@ import { AwsV4Signer } from 'aws4fetch'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { detectMimeFromMagicBytes } from './magic-bytes'
 import { InvalidPresignKeyError, presignR2Put } from './presign-s3compat' // gitleaks:allow
-import { createR2Storage, type R2StorageBucket } from './storage-r2'
+import { r2, type R2StorageBucket } from './storage-r2'
 
 const CREDS = {
   endpoint: 'https://uploads.example.com',
@@ -57,7 +57,7 @@ describe('@openprim/uploads/presign-s3compat', () => {
     })
     const options = { contentLength: 9, createOnly: true }
     await expect(presignR2Put(CREDS, 'a.png', 'image/png', 60, options)).rejects.toMatchObject({ name: 'PresignHeaderError', header })
-    const storage = createR2Storage({ bucket: {} as R2StorageBucket, presign: CREDS })
+    const storage = r2({} as R2StorageBucket, { presign: CREDS })
     await expect(storage.presignPut('a.png', { expiresIn: 60, contentType: 'image/png', ...options })).rejects.toMatchObject({ name: 'PresignHeaderError', header })
     // Without the promise there is nothing to miss.
     if (header !== 'content-type') await expect(presignR2Put(CREDS, 'a.png', 'image/png', 60)).resolves.toMatchObject({ method: 'PUT' })

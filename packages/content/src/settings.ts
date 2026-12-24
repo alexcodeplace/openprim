@@ -1,7 +1,7 @@
 import * as drizzle from 'drizzle-orm'
 import type { Querier } from '@openprim/db'
 import { createInTurn, isD1Client } from '@openprim/db/locking'
-import type { PortableQuerier } from '@openprim/db/sqlite/d1'
+import type { PortableQuerier } from '@openprim/db/d1'
 import { settingsKv, type SettingsSchema } from './settings-schema.js'
 
 // Re-export the schema so a consumer can type their db handle (`Querier<SettingsSchema>`)
@@ -98,7 +98,7 @@ export async function pushSchema(db: SettingsDb): Promise<void> {
 }
 
 /** Settings in your database. It does not know who asks, so check that before you change one. */
-export function createDbSettingsStore(client: SettingsDb): SettingsStore {
+export function dbSettings(client: SettingsDb): SettingsStore {
   // The queries mean the same on both databases, so they are written once, with the types of PostgreSQL.
   const db = client as Querier<SettingsSchema>
   return {

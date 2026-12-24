@@ -16,7 +16,7 @@ function purchase(state: PurchaseView['state'] = 'ready', buyerUserId = BUYER): 
     currency: 'EUR', totalMinor: 1100n, creditMinor: 300n, externalMinor: 800n,
     createdAt: new Date('2026-09-24T10:00:00.000Z'), expiresAt: new Date('2026-09-24T10:15:00.000Z'),
     paidAt: state === 'paid' ? new Date('2026-09-24T10:01:00.000Z') : null, providerRef: state === 'paid' ? 'actual-provider-reference' : null,
-    lines: [{ variantId: VARIANT, productId: PRODUCT, vendorId: VENDOR, title: 'Original product', sku: 'SKU-1', quantity: 1,
+    lines: [{ variantId: VARIANT, productId: PRODUCT, vendorId: VENDOR, title: 'Original product', sku: 'SKU-1', qty: 1,
       unitAmountMinor: 1000n, priceMode: 'exclusive', orderLineId: LINE }],
     shipments: state === 'paid' ? [{ vendorId: VENDOR, shipmentId: SHIPMENT, serviceId: 'standard', method: 'delivery' }] : [],
     order: { id: ORDER, buyerRef: { userId: buyerUserId }, status: state === 'ready' ? 'pending' : state === 'paid' ? 'paid' : state === 'cancelled' ? 'failed' : 'charging',
@@ -27,7 +27,7 @@ function purchase(state: PurchaseView['state'] = 'ready', buyerUserId = BUYER): 
 }
 function response(state: PurchaseView['state'] = 'ready', buyerUserId = BUYER): PurchaseBrowserResponse { return { purchase: purchase(state, buyerUserId), paymentAction: null } }
 function input(): PreparePurchaseInput {
-  return { operationId: 'original-operation', market: 'independent', lines: [{ variantId: VARIANT, quantity: 1 }], destinationCountry: 'DE',
+  return { operationId: 'original-operation', market: 'independent', lines: [{ variantId: VARIANT, qty: 1 }], destinationCountry: 'DE',
     address: { name: 'Buyer', line1: 'Original address', city: 'City', postalCode: '', country: 'DE' },
     deliveries: [{ vendorId: VENDOR, serviceId: 'standard' }], promotion: null, credit: null }
 }
@@ -156,7 +156,7 @@ describe('headless purchase provider', () => {
     const { result } = renderHook(() => usePurchase(), { wrapper: wrapper(api) })
     let first!: Promise<PurchaseView>
     act(() => { first = result.current.prepare(request) })
-    request.lines[0]!.quantity = 9; request.address!.line1 = 'Mutated'
+    request.lines[0]!.qty = 9; request.address!.line1 = 'Mutated'
     await act(async () => { await expect(result.current.prepare(input())).rejects.toMatchObject({ code: 'PURCHASE_BINDING_BUSY' }) })
     expect(api.prepare).toHaveBeenCalledTimes(1)
     expect(api.prepare).toHaveBeenCalledWith(before)

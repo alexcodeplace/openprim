@@ -1,7 +1,7 @@
 // PayPal requests go out through @openprim/util/outbound-fetch with redirect 'manual' (Workers refuse 'error'): a redirect
 // answer is refused and its Location is never requested with the bearer token.
 import { describe, expect, it, vi } from 'vitest'
-import { PaypalProvider } from './index.js'
+import { paypal } from './index.js'
 import type { PayoutRequest } from '../payouts.js'
 
 const TARGET = 'https://redirect-target.invalid/landing'
@@ -16,7 +16,7 @@ function provider(answer: (url: string, init?: RequestInit) => Response, signIn 
     if (url.endsWith('/v1/oauth2/token')) return signIn()
     return answer(url, init)
   }) as unknown as typeof fetch
-  return { client: new PaypalProvider({ clientId: 'fixture', clientSecret: 'fixture', webhookId: 'fixture', apiBaseUrl: 'https://api-m.sandbox.paypal.com', fetch: fetcher }), calls }
+  return { client: paypal({ clientId: 'fixture', clientSecret: 'fixture', webhookId: 'fixture', apiBaseUrl: 'https://api-m.sandbox.paypal.com', fetch: fetcher }), calls }
 }
 
 const settle = (promise: Promise<unknown>) => promise.then(value => ({ value }), (error: unknown) => ({ error }))

@@ -1,14 +1,14 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { makeBrevoAdapter } from './brevo.js'
-import { makePostmarkAdapter } from './postmark.js'
-import { makeSendGridAdapter } from './sendgrid.js'
+import { brevo } from './brevo.js'
+import { postmark } from './postmark.js'
+import { sendgrid } from './sendgrid.js'
 
 afterEach(() => { vi.unstubAllGlobals() })
 
 const adapters = {
-  brevo: (apiKey: string) => makeBrevoAdapter({ apiKey, fetchImpl: (...request) => fetch(...request) }),
-  postmark: (serverToken: string) => makePostmarkAdapter({ serverToken }),
-  sendgrid: (apiKey: string) => makeSendGridAdapter({ apiKey, fetchImpl: (...request) => fetch(...request) }),
+  brevo: (apiKey: string) => brevo(apiKey, { fetch: (...request) => fetch(...request) }),
+  postmark: (serverToken: string) => postmark(serverToken),
+  sendgrid: (apiKey: string) => sendgrid(apiKey, { fetch: (...request) => fetch(...request) }),
 }
 const message = { from: 'from@example.com', to: 'to@example.com', subject: 'Subject', text: 'Text' }
 

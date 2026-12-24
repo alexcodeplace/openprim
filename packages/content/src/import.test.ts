@@ -2,11 +2,11 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { Miniflare } from 'miniflare'
 import { sql, type SQLWrapper } from 'drizzle-orm'
 import {
-  createD1Client,
+  d1,
   isD1BatchError,
   type D1BatchItem,
   type D1Client,
-} from '@openprim/db/sqlite/d1'
+} from '@openprim/db/d1'
 import { startPg } from './pg-harness.js'
 import { canonicalContentMigrationHash } from './canonical-hash.js'
 import { pushSchema } from './tables.js'
@@ -66,12 +66,12 @@ async function stageAll(pg:Awaited<ReturnType<typeof startPg>>,manifest:ContentE
 function oneWinner(results:PromiseSettledResult<ContentImportSession>[]):void{expect(results.filter((result)=>result.status==='fulfilled')).toHaveLength(1);expect(results.filter((result)=>result.status==='rejected')).toHaveLength(1)}
 function firstRow<Row>(value:unknown):Row{const rows=Array.isArray(value)?value:(value as {rows?:unknown})?.rows;if(!Array.isArray(rows)||rows.length===0)throw new Error('expected a database row');return rows[0] as Row}
 
-type NativeD1Client=ReturnType<typeof createD1Client>
+type NativeD1Client=ReturnType<typeof d1>
 async function d1Fixture(shared?:{worker:Miniflare;database:string}):Promise<{client:NativeD1Client;dispose:()=>Promise<void>}> {
   const worker=shared?.worker??new Miniflare({modules:true,script:'export default { fetch(){ return new Response("ok") } }',d1Databases:['DB']})
   if(!shared)d1Workers.push(worker)
   const binding=await worker.getD1Database(shared?.database??'DB')
-  const client=createD1Client(binding as never)
+  const client=d1(binding as never)
   await pushSchema(client as never)
   for(const statement of ['CREATE TABLE content_taxonomies (key TEXT PRIMARY KEY,definition TEXT NOT NULL,created_at TEXT NOT NULL,updated_at TEXT NOT NULL)','CREATE TABLE import_test_effects (id TEXT PRIMARY KEY)'])await client.execute(sql.raw(statement))
   return {client,dispose:async()=>{

@@ -18,7 +18,7 @@ function originalIdentity(value: PurchaseView): string {
   return JSON.stringify({
     priceMode: order.priceMode, subtotal: order.subtotal, shipping: order.shipping, tax: order.tax, discount: order.discount,
     lines: lineOrder(value.lines.map(line => [line.orderLineId, line.variantId, line.productId, line.vendorId,
-      line.title, line.sku, line.quantity, line.unitAmountMinor, line.priceMode] as const)),
+      line.title, line.sku, line.qty, line.unitAmountMinor, line.priceMode] as const)),
     orderLines: lineOrder(order.lines.map(line => [line.id, line.orderId, line.variantId, line.kind,
       line.qty, line.unitPrice, line.lineTotal, line.vendorId] as const)),
   }, (_key, item: unknown) => typeof item === 'bigint' ? item.toString() : item)

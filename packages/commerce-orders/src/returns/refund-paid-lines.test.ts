@@ -1,6 +1,6 @@
 import { eq } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
-import { createPgliteClient } from '@openprim/db/pglite'
+import { pglite } from '@openprim/db/pglite'
 import { system } from '@openprim/util/actor'
 import { claimForCharge } from '../claim-for-charge.js'
 import { createOrder } from '../create-order.js'
@@ -21,7 +21,7 @@ const refused = (work: Promise<unknown>) => expect(work).rejects.toSatisfy(isRef
 type Line = { net: bigint; tax: bigint; off?: bigint; qty?: number; vendorId?: string }
 /** A paid order whose lines know what the buyer paid for them. */
 async function paidOrder(input: Line[], shipping = 0n, shippingTaxMinor = 0n) {
-  const db = createPgliteClient({ schema: ordersSchema })
+  const db = pglite(ordersSchema)
   await pushSchema(db)
   const lines = input.map(({ net, tax, off = 0n, qty = 1, vendorId }) => ({
     variantId: crypto.randomUUID(), kind: 'physical' as const, qty, unitPrice: net / BigInt(qty), lineTotal: net, currency: 'EUR',

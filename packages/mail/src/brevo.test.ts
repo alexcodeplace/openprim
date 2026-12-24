@@ -1,5 +1,5 @@
 import { it, expect, vi, beforeEach } from 'vitest'
-import { makeBrevoAdapter } from './brevo.js'
+import { brevo } from './brevo.js'
 import { MailProviderError } from './index.js'
 
 const fetchMock = vi.fn()
@@ -13,7 +13,7 @@ it('maps MailMessage to Brevo JSON body and api-key header', async () => {
     new Response(JSON.stringify({ messageId: 'br-1' }), { status: 201 }),
   )
 
-  const adapter = makeBrevoAdapter({ apiKey: 'brevo-key', fetchImpl: fetchMock })
+  const adapter = brevo('brevo-key', { fetch: fetchMock })
   await adapter.send({
     from: 'Sender <from@example.com>',
     to: 'to@example.com',
@@ -45,7 +45,7 @@ it('maps provider errors to MailProviderError', async () => {
     new Response(JSON.stringify({ message: 'invalid' }), { status: 400 }),
   )
 
-  const adapter = makeBrevoAdapter({ apiKey: 'brevo-key', fetchImpl: fetchMock })
+  const adapter = brevo('brevo-key', { fetch: fetchMock })
   await expect(
     adapter.send({
       from: 'from@example.com',
@@ -61,7 +61,7 @@ it('returns MailResult on success', async () => {
     new Response(JSON.stringify({ messageId: 'br-ok' }), { status: 201 }),
   )
 
-  const adapter = makeBrevoAdapter({ apiKey: 'brevo-key', fetchImpl: fetchMock })
+  const adapter = brevo('brevo-key', { fetch: fetchMock })
   const result = await adapter.send({
     from: 'from@example.com',
     to: 'to@example.com',

@@ -4,7 +4,7 @@
 import { sql } from 'drizzle-orm'
 import { Miniflare } from 'miniflare'
 import { afterEach, expect, it } from 'vitest'
-import { createD1Client } from '@openprim/db/sqlite/d1'
+import { d1 } from '@openprim/db/d1'
 import {
   applyContentTypeChange, compileContentRoutes, createContentType, createEntry, defineContentType, generateContentSchema, getEntry, previewContentTypeChange, pushSchema,
   registerContentTypes, resolveContentStatuses, resolveContentType, updateEntry, type Actor, type ContentDb,
@@ -21,7 +21,7 @@ afterEach(async () => { await Promise.all(stops.splice(0).map((stop) => stop()))
 async function database(types = [book]) {
   const worker = new Miniflare({ modules: true, script: 'export default { fetch() { return new Response() } }', d1Databases: ['DB'] })
   stops.push(() => worker.dispose())
-  const client = createD1Client(await worker.getD1Database('DB') as never)
+  const client = d1(await worker.getD1Database('DB') as never)
   const db = client as unknown as ContentDb
   await pushSchema(db)
   if (types.length > 0) await registerContentTypes(db, types)

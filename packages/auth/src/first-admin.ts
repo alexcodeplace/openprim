@@ -1,6 +1,6 @@
 import { getTransactionIdentity, type Dialect, type Executes, type PostgresTransaction, type Querier } from '@openprim/db'
 import { createInTurn, isD1Client } from '@openprim/db/locking'
-import { d1AssertPreviousChanges, type D1BatchItem, type D1Client, type PortableQuerier } from '@openprim/db/sqlite/d1'
+import { d1AssertPreviousChanges, type D1BatchItem, type D1Client, type PortableQuerier } from '@openprim/db/d1'
 import { createMail, type MailAdapter } from '@openprim/mail'
 import { sha256 } from '@openprim/util/crypto'
 import { generateOpaqueToken } from '@openprim/util/tokens'

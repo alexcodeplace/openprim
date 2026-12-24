@@ -13,12 +13,9 @@ npm install @openprim/mail
 ```
 
 ```ts
-import { createMail } from '@openprim/mail'
-import { makeResendAdapter } from '@openprim/mail/resend'
+import { resend } from '@openprim/mail/resend'
 
-const mail = createMail(
-  makeResendAdapter({ apiKey: process.env.RESEND_API_KEY! }),
-)
+const mail = resend(process.env.RESEND_API_KEY!)
 
 await mail.send({
   from: 'shop@example.com',

@@ -16,8 +16,8 @@ import { pushWelcomeSchema } from '@openprim/commerce-marketplace/welcome'
 import { pushPurchaseSchema } from '@openprim/commerce-marketplace/purchase'
 import { pushSchema as outbox } from '@openprim/jobs/outbox'
 import { pushMarketplaceSettlementSchema } from '@openprim/commerce-marketplace/settlement'
-import { pushInvoiceIssuersSchema } from '@openprim/invoicing/issuers'
-import { pushInvoiceDocumentsSchema } from '@openprim/invoicing/documents'
+import { pushSchema } from '@openprim/invoicing/issuers'
+import { pushSchema as pushDocuments } from '@openprim/invoicing/documents'
 import { pushMarketplaceDocumentsSchema } from '@openprim/commerce-marketplace/documents'
 import type { BlueprintSchema } from './schema.js'
 
@@ -44,5 +44,5 @@ export async function prepareDatabase(db: TransactionalDatabase<BlueprintSchema>
   ]
   for (const statement of statements) await db.execute(statement)
   await pushProgramsSchema(db); await pushProgramConversionsSchema(db); await pushWelcomeSchema(db); await pushPurchaseSchema(db)
-  await pushMarketplaceSettlementSchema(db); await pushInvoiceIssuersSchema(db); await pushInvoiceDocumentsSchema(db); await pushMarketplaceDocumentsSchema(db)
+  await pushMarketplaceSettlementSchema(db); await pushSchema(db); await pushDocuments(db); await pushMarketplaceDocumentsSchema(db)
 }

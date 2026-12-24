@@ -1,6 +1,6 @@
 import { asc, eq, inArray, sql } from 'drizzle-orm'
 import { boolean, integer, jsonb, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core'
-import { createPgliteClient } from '@openprim/db/pglite'
+import { pglite } from '@openprim/db/pglite'
 import { pushSchema as pushCatalog, product, variant, variantPrice } from '@openprim/commerce-catalog'
 import { pushSchema as pushInventory, setInventory } from '@openprim/commerce-inventory'
 import { pushSchema as pushOrders, order } from '@openprim/commerce-orders'
@@ -50,7 +50,7 @@ export const signupRecord = pgTable('purchase_test_signup', {
 })
 export type PurchaseFixtureSchema = PurchaseDbSchema & { customer: typeof customer; seller: typeof seller; signupRecord: typeof signupRecord }
 export const purchaseFixtureSchema: PurchaseFixtureSchema = { ...purchaseDbSchema, customer, seller, signupRecord }
-export type PurchaseFixtureDb = ReturnType<typeof createPgliteClient<PurchaseFixtureSchema>>
+export type PurchaseFixtureDb = ReturnType<typeof pglite<PurchaseFixtureSchema>>
 export const signupReader: WelcomeSignupReader<PurchaseFixtureSchema> = {
   async readSignup(tx, userId) {
     const [user] = await tx.select().from(customer).where(eq(customer.id, userId)).for('update')
@@ -100,12 +100,12 @@ export function deps(): PurchaseComposition<PurchaseFixtureSchema> {
 }
 export const attribution: PurchaseAttributionFacts = { visitorRef: 'fixture_visitor_entropy_reference_001', receipts: [] }
 export function request(operationId = 'purchase-one'): PreparePurchaseInput {
-  return { operationId, market: 'default', lines: [{ variantId: SKU_A, quantity: 1 }, { variantId: SKU_B, quantity: 1 }],
+  return { operationId, market: 'default', lines: [{ variantId: SKU_A, qty: 1 }, { variantId: SKU_B, qty: 1 }],
     destinationCountry: 'US', address: structuredClone(address),
     deliveries: [{ vendorId: VENDOR_A, serviceId: 'standard' }, { vendorId: VENDOR_B, serviceId: 'standard' }], promotion: null, credit: null }
 }
 export async function makePurchaseFixture(): Promise<PurchaseFixtureDb> {
-  const db = createPgliteClient({ schema: purchaseFixtureSchema })
+  const db = pglite(purchaseFixtureSchema)
   await pushCatalog(db); await pushInventory(db); await pushOrders(db); await pushAccountsSchema(db)
   await pushOrderFinanceSchema(db); await pushPromotions(db)
   await pushFulfillment(db); await pushManualSchema(db)

@@ -53,21 +53,6 @@
       "import": "./dist/testing.js",
       "default": "./dist/testing.js"
     },
-    "./postgres/neon-serverless": {
-      "types": "./dist/postgres/neon-serverless.d.ts",
-      "import": "./dist/postgres/neon-serverless.js",
-      "default": "./dist/postgres/neon-serverless.js"
-    },
-    "./postgres/postgres-js": {
-      "types": "./dist/postgres/postgres-js.d.ts",
-      "import": "./dist/postgres/postgres-js.js",
-      "default": "./dist/postgres/postgres-js.js"
-    },
-    "./postgres/pglite": {
-      "types": "./dist/postgres/pglite.d.ts",
-      "import": "./dist/postgres/pglite.js",
-      "default": "./dist/postgres/pglite.js"
-    },
     "./rate-limit": {
       "types": "./dist/rate-limit.d.ts",
       "import": "./dist/rate-limit.js",
@@ -78,7 +63,7 @@
       "import": "./dist/set-based.js",
       "default": "./dist/set-based.js"
     },
-    "./sqlite/d1": {
+    "./d1": {
       "types": "./dist/sqlite/d1.d.ts",
       "import": "./dist/sqlite/d1.js",
       "default": "./dist/sqlite/d1.js"
@@ -103,7 +88,7 @@
       "import": "./dist/postgres/pglite.js",
       "default": "./dist/postgres/pglite.js"
     },
-    "./postgres/node-pg": {
+    "./node-pg": {
       "types": "./dist/postgres/node-pg.d.ts",
       "import": "./dist/postgres/node-pg.js",
       "default": "./dist/postgres/node-pg.js"

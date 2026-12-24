@@ -10,9 +10,9 @@ npm install @openprim/helpdesk @openprim/db drizzle-orm @electric-sql/pglite
 
 ```ts
 import { appendTransition, computeDue, helpdeskSchema, isValidTransition, postMessage, pushSchema } from '@openprim/helpdesk'
-import { createPgliteClient } from '@openprim/db/postgres/pglite'
+import { pglite } from '@openprim/db/pglite'
 
-const db = createPgliteClient({ schema: helpdeskSchema })
+const db = pglite(helpdeskSchema)
 await pushSchema(db) // creates the tables, once
 const ticket = { parentType: 'ticket', parentId: 'ticket-42' } // a record in your own table
 

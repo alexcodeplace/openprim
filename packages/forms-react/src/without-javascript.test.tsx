@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { createD1Client } from '@openprim/db/sqlite/d1'
+import { d1 } from '@openprim/db/d1'
 import type { FormDef, StoredSubmission } from '@openprim/forms'
 import { handleForms } from '@openprim/forms/http'
 import { formToken, readBack } from '@openprim/forms/receive'
@@ -24,7 +24,7 @@ let db: FormsDb, stop: () => Promise<void>
 beforeAll(async () => {
   const started = await startD1()
   stop = started.stop
-  db = createD1Client(started.binding as Parameters<typeof createD1Client>[0], { schema: formsSchema })
+  db = d1(started.binding as Parameters<typeof d1>[0], formsSchema)
   await pushSchema(db)
 }, 120_000)
 afterAll(() => stop?.())

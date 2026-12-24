@@ -171,7 +171,7 @@ export async function view<S extends PurchaseDbSchema>(q: Querier<S>, row: Sessi
     creditMinor: source.finance.creditMinor, expiresAt: new Date(row.expiresAt), createdAt: new Date(row.createdAt), paidAt: row.paidAt === null ? null : new Date(row.paidAt),
     providerRef: row.providerRef, order: { ...root, splits: [wholeTotal(root)] },
     lines: source.lines.map(line => ({ variantId: line.variantId, productId: line.productId, vendorId: line.vendorId,
-      title: line.title, sku: line.sku, quantity: line.quantity, unitAmountMinor: line.unitAmountMinor, priceMode: line.priceMode, orderLineId: line.orderLineId! })),
+      title: line.title, sku: line.sku, qty: line.quantity, unitAmountMinor: line.unitAmountMinor, priceMode: line.priceMode, orderLineId: line.orderLineId! })),
     shipments: source.deliveries.flatMap(item => item.shipmentId === null ? [] : [{ vendorId: item.vendorId, shipmentId: item.shipmentId, serviceId: item.serviceId, method: item.method }]) }
 }
 export async function updateSession<S extends PurchaseDbSchema>(tx: PostgresTransaction<S>, row: SessionRow, patch: Partial<Pick<SessionRow,

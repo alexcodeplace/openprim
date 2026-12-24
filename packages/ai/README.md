@@ -6,14 +6,14 @@ Provider-normalized generation and opt-in structured evaluation.
 
 ## Generation and evaluation are different operations
 
-Each provider has its own function that takes your credentials and gives an adapter: `makeOpenAiCompatAdapter`, `makeAnthropicAdapter` and `makeGoogleAdapter` for generation (`AIAdapter`, with `call`), and `makeVercelEvaluationAdapter` and `makeSystemOneEvaluationAdapter` for evaluation (`AIEvaluationAdapter`, with `evaluate`). There is no global list of providers: pass the adapter to what uses it.
+Each provider has its own function that takes your credentials and gives an adapter: `openaiCompat`, `anthropic` and `google` for generation (`AIAdapter`, with `call`), and `vercelEvaluation` and `systemOneEvaluation` for evaluation (`AIEvaluationAdapter`, with `evaluate`). There is no global list of providers: pass the adapter to what uses it.
 
 Public evaluation entrypoints:
 
 - `@openprim/ai/evaluation`: typed Boolean/Choice/Score requests, correlated answers, `prepareEvaluationQuestions`, `prepareEvaluationRequest`, `validateEvaluationAnswers`, `resolveEvaluationLimits`, `EvaluationError`, and structural `isEvaluationError`.
-- `@openprim/ai/vercel-evaluation`: `makeVercelEvaluationAdapter` and `VercelEvaluationOptions`. One implementation of generic Vercel HTTP evaluation, independent of the selected model name.
-- `@openprim/ai/systemone-evaluation`: `makeSystemOneEvaluationAdapter` and `SystemOneEvaluationOptions`. Native System One HTTP and explicit Cloudflare REST transport, sharing one evaluation contract.
-- `@openprim/ai/mock`: existing generation double plus `makeMockEvaluationAdapter` and `MockEvaluationOptions`. Evaluation fixtures use the same validators and deadlines.
+- `@openprim/ai/vercel-evaluation`: `vercelEvaluation` and `VercelEvaluationOptions`. One implementation of generic Vercel HTTP evaluation, independent of the selected model name.
+- `@openprim/ai/systemone-evaluation`: `systemOneEvaluation` and `SystemOneEvaluationOptions`. Native System One HTTP and explicit Cloudflare REST transport, sharing one evaluation contract.
+- `@openprim/ai/mock`: existing generation double plus `createMockEvaluation` and `MockEvaluationOptions`. Evaluation fixtures use the same validators and deadlines.
 
 ## Host wiring
 
@@ -21,7 +21,7 @@ The host owns the provider connection, credentials, exact model catalog, model c
 
 ```ts
 import type { ModelOption } from '@openprim/ai'
-import { makeVercelEvaluationAdapter } from '@openprim/ai/vercel-evaluation'
+import { vercelEvaluation } from '@openprim/ai/vercel-evaluation'
 
 export async function assess(
   apiKey: string,
@@ -30,7 +30,7 @@ export async function assess(
   text: string,
   signal?: AbortSignal,
 ) {
-  const evaluator = makeVercelEvaluationAdapter({ apiKey, models })
+  const evaluator = vercelEvaluation({ apiKey, models })
   return evaluator.evaluate({
     model: selectedModel,
     state: { text },

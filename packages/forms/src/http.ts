@@ -3,7 +3,7 @@ import { readBoundedBytes } from '@openprim/util/outbound-fetch'
 import type { VisitorLimit } from '@openprim/util/rate-limit'
 import { pageBefore } from './page-before.js'
 import { backWithErrors, receiveForm } from './receive.js'
-import { createDbSubmissionStore, deleteSubmission, getSubmission, listSubmissions, type DeleteSubmissionOptions, type FormsDb } from './store.js'
+import { dbSubmissions, deleteSubmission, getSubmission, listSubmissions, type DeleteSubmissionOptions, type FormsDb } from './store.js'
 import type { FieldError, FormDef, StoredSubmission } from './types.js'
 import { toRecord, typedValues } from './validate.js'
 
@@ -67,7 +67,7 @@ export async function handleForms(request: Request, options: HandleFormsOptions)
         if (value !== null) headers.set(name, value)
       }
       const sent = new Request(request.url, { method: 'POST', headers, body: JSON.stringify(data) })
-      const result = await receiveForm(sent, { form, store: createDbSubmissionStore(db), secret: options.secret, ip: options.getIp?.(request) ?? undefined })
+      const result = await receiveForm(sent, { form, store: dbSubmissions(db), secret: options.secret, ip: options.getIp?.(request) ?? undefined })
       if (!result.ok) return { ok: false, errors: result.errors }
       if (!result.repeated) {
         try {

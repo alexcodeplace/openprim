@@ -13,7 +13,7 @@ import type {
   MarketingList,
   SuppressionEntry,
 } from './index.js'
-import { makeSelfManagedAdapter, type SelfManagedStore } from './self-managed.js'
+import { createSelfManaged, type SelfManagedStore } from './self-managed.js'
 
 const legal: CampaignLegalContext = {
   region: 'US',
@@ -91,7 +91,7 @@ function createFakeStore(initial?: {
   }
 }
 
-describe('makeSelfManagedAdapter', () => {
+describe('createSelfManaged', () => {
   it('routes each eligible recipient through mail.send and the compliance gate', async () => {
     const complianceStore = createMemoryComplianceStore({
       suppressed: [
@@ -107,7 +107,7 @@ describe('makeSelfManagedAdapter', () => {
     const send = vi.fn(async (_msg: MailMessage) => ({ id: 'msg-1', provider: 'fake' }))
     const store = createFakeStore()
 
-    const adapter = makeSelfManagedAdapter({
+    const adapter = createSelfManaged({
       from: 'news@example.com',
       mail: { send },
       store,
@@ -136,7 +136,7 @@ describe('makeSelfManagedAdapter', () => {
 
   it('updates host-side stats for opens and clicks', async () => {
     const store = createFakeStore()
-    const adapter = makeSelfManagedAdapter({
+    const adapter = createSelfManaged({
       from: 'news@example.com',
       mail: { send: vi.fn(async () => ({ id: 'm1', provider: 'fake' })) },
       store,
@@ -162,7 +162,7 @@ describe('makeSelfManagedAdapter', () => {
       ],
     })
 
-    const adapter = makeSelfManagedAdapter({
+    const adapter = createSelfManaged({
       from: 'news@example.com',
       mail: { send: vi.fn() },
       store: createFakeStore({ recipients: [] }),
@@ -199,7 +199,7 @@ describe('makeSelfManagedAdapter', () => {
 
     expect('suppressed' in dbStore).toBe(false)
 
-    const adapter = makeSelfManagedAdapter({
+    const adapter = createSelfManaged({
       from: 'news@example.com',
       mail: { send: vi.fn() },
       store: createFakeStore({ recipients: [] }),
@@ -212,7 +212,7 @@ describe('makeSelfManagedAdapter', () => {
   })
 
   it('exposes supports flags for host UI branching', () => {
-    const adapter = makeSelfManagedAdapter({
+    const adapter = createSelfManaged({
       from: 'news@example.com',
       mail: { send: vi.fn() },
       store: createFakeStore(),

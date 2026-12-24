@@ -1,6 +1,6 @@
 import { desc } from 'drizzle-orm'
 import { boolean, index, jsonb, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core'
-import type { PortableQuerier } from '@openprim/db/sqlite/d1'
+import type { PortableQuerier } from '@openprim/db/d1'
 import type { CleanSubmission, StoredSubmission } from './types.js'
 
 export const formSubmissions = pgTable(

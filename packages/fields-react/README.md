@@ -21,7 +21,7 @@ export function ProductFields(props: {
   const [values, setValues] = useState(props.values)
   return (
     <form onSubmit={(event) => { event.preventDefault(); void props.save(values) }}>
-      <CompleteFieldValuesEditor legend={props.group.title} fields={props.group.fields} value={values} onChange={setValues} />
+      <CompleteFieldValuesEditor legend={props.group.title} fields={props.group.fields} value={values} onValueChange={setValues} />
       <button>Save</button>
     </form>
   )

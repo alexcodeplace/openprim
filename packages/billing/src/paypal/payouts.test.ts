@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { PaypalProvider } from './index.js'
+import { paypal } from './index.js'
 import { payoutRequestKey, type PayoutRequest } from '../payouts.js'
 
 const request: PayoutRequest = { payoutId: '6a293db4-c26e-444a-a421-c77817b1a2dd', amountMinor: 5031n, currency: 'USD', recipient: { kind: 'email', id: 'member@example.test' } }
@@ -18,7 +18,7 @@ function provider(responses: Array<unknown | Response | Error>) {
     if (response instanceof Error) throw response
     return response instanceof Response ? response : Response.json(response, { status: init?.method === 'POST' ? 201 : 200 })
   }) as typeof fetch
-  return { client: new PaypalProvider({ clientId: 'fixture', clientSecret: 'fixture', webhookId: 'fixture', apiBaseUrl: 'https://api-m.sandbox.paypal.com', fetch: fetcher }), calls }
+  return { client: paypal({ clientId: 'fixture', clientSecret: 'fixture', webhookId: 'fixture', apiBaseUrl: 'https://api-m.sandbox.paypal.com', fetch: fetcher }), calls }
 }
 
 describe('secaudit-reviewed-payout PayPal adapter', () => {

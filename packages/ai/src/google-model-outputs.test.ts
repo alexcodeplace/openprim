@@ -4,7 +4,7 @@
 // counts, which a strict match ({ output: 'text', systemInstruction: 'yes' }) excludes. Ids below are from Google's model list
 // as published in 2026.
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { classifyGoogleModel, makeGoogleAdapter, type GoogleGenAIClient } from './google.js'
+import { classifyGoogleModel, google, type GoogleGenAIClient } from './google.js'
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -142,7 +142,7 @@ const PAGE = { models: [
 describe('listModels with output and system-instruction fields', () => {
   it('every model carries output and systemInstruction; the default list is unchanged otherwise', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => Response.json(PAGE)))
-    const models = await makeGoogleAdapter({ apiKey: 'synthetic-key' }).listModels()
+    const models = await google('synthetic-key').listModels()
     expect(models.map(({ id, output, systemInstruction }) => [id, output, systemInstruction])).toEqual([
       ['gemini-2.5-flash', 'text', 'yes'],
       ['gemini-2.5-flash-preview-tts', 'audio', 'unknown'],
@@ -160,13 +160,13 @@ describe('listModels with output and system-instruction fields', () => {
 
   it("the strict match { output: 'text', systemInstruction: 'yes' } keeps only known text models that take a system instruction; unknown is excluded", async () => {
     vi.stubGlobal('fetch', vi.fn(async () => Response.json(PAGE)))
-    const models = await makeGoogleAdapter({ apiKey: 'synthetic-key' }).listModels({ output: 'text', systemInstruction: 'yes' })
+    const models = await google('synthetic-key').listModels({ output: 'text', systemInstruction: 'yes' })
     expect(models.map((model) => model.id)).toEqual(['gemini-2.5-flash', 'gemini-3.1-pro-preview'])
   })
 
   it("{ output: 'text' } alone keeps Gemma; each field filters on its own", async () => {
     vi.stubGlobal('fetch', vi.fn(async () => Response.json(PAGE)))
-    const adapter = makeGoogleAdapter({ apiKey: 'synthetic-key' })
+    const adapter = google('synthetic-key')
     expect((await adapter.listModels({ output: 'text' })).map((model) => model.id)).toEqual(['gemini-2.5-flash', 'gemma-3-27b-it', 'gemini-3.1-pro-preview'])
     expect((await adapter.listModels({ output: 'image' })).map((model) => model.id)).toEqual(['gemini-2.5-flash-image', 'nano-banana-pro-preview'])
     expect((await adapter.listModels({ systemInstruction: 'no' })).map((model) => model.id)).toEqual(['gemma-3-27b-it'])
@@ -178,7 +178,7 @@ describe('listModels with output and system-instruction fields', () => {
     for (const at of [990, 1000]) {
       const description = 'x '.repeat(at) + 'image generation'
       vi.stubGlobal('fetch', vi.fn(async () => Response.json({ models: [entry('gemini-long', 'Gemini Long', description)] })))
-      const [listed] = await makeGoogleAdapter({ apiKey: 'synthetic-key' }).listModels()
+      const [listed] = await google('synthetic-key').listModels()
       const alone = classifyGoogleModel({ id: 'gemini-long', displayName: 'Gemini Long', description })
       expect({ output: listed!.output, systemInstruction: listed!.systemInstruction }).toEqual(alone)
       expect(alone.output).toBe(at === 990 ? 'image' : 'text')
@@ -188,6 +188,6 @@ describe('listModels with output and system-instruction fields', () => {
   it('the filter applies to an injected client too, and first-wins deduplication runs before it', async () => {
     const list = vi.fn(async () => ({ models: [entry('fixture-same', 'Fixture TTS'), entry('fixture-same', 'Fixture text')] }))
     const client: GoogleGenAIClient = { models: { list, generateContent: vi.fn() } }
-    expect(await makeGoogleAdapter({ apiKey: 'k', createClient: () => client }).listModels({ output: 'text' })).toEqual([])
+    expect(await google('k', { createClient: () => client }).listModels({ output: 'text' })).toEqual([])
   })
 })

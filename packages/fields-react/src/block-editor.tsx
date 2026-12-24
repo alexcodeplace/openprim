@@ -24,14 +24,14 @@ function JsonEditor({label,value,onChange,disabled}:{label:string;value:unknown;
 
 export interface FieldBlockDefinitionEditorProps {
   readonly value: FieldBlockDefinition
-  readonly onChange: (value: FieldBlockDefinition) => void
+  readonly onValueChange: (value: FieldBlockDefinition) => void
   readonly availableGroupKeys?: readonly string[]
   readonly availableBlockKeys?: readonly string[]
   readonly disabled?: boolean
 }
 
-export function FieldBlockDefinitionEditor({value,onChange,availableGroupKeys=[],availableBlockKeys=[],disabled}:FieldBlockDefinitionEditorProps){
-  const update=(patch:Partial<FieldBlockDefinition>)=>onChange({...value,...patch})
+export function FieldBlockDefinitionEditor({value,onValueChange,availableGroupKeys=[],availableBlockKeys=[],disabled}:FieldBlockDefinitionEditorProps){
+  const update=(patch:Partial<FieldBlockDefinition>)=>onValueChange({...value,...patch})
   const support=value.supports??{}
   const issues:string[]=[]
   if(!/^[a-z][a-z0-9_-]*$/.test(value.key))issues.push('Block key must be normalized')
@@ -76,7 +76,7 @@ export interface BlockFieldGroupBinding {
 export interface BlockDocumentEditorAdapters extends CompleteFieldEditorAdapters { readonly createNodeId?: () => string }
 export interface BlockDocumentEditorProps {
   readonly value: BlockDocument
-  readonly onChange: (value: BlockDocument) => void
+  readonly onValueChange: (value: BlockDocument) => void
   readonly blocks: readonly BlockDefinitionBinding[]
   readonly groups: readonly BlockFieldGroupBinding[]
   readonly errors?: Readonly<Record<string,readonly FieldValidationIssue[]>>
@@ -187,7 +187,7 @@ function InlineNodeEditor({node,onChange,blocks,groups,errors,disabled,readOnly,
         return <fieldset key={key} disabled={disabled}>
           <legend>{group?.group.title ?? key}</legend>
           {group ? <CompleteFieldValuesEditor fields={group.group.fields} value={current?.values ?? {}}
-            onChange={(next) => updateGroup(key, group.revision, next)} errors={errors[`${node.id}:${key}`] ?? []}
+            onValueChange={(next) => updateGroup(key, group.revision, next)} errors={errors[`${node.id}:${key}`] ?? []}
             disabled={disabled} readOnly={readOnly || group.readOnly} adapters={adapters}
             path={[...path,key]} idPrefix={`block-${node.id}-${key}`} />
             : <div role="alert" tabIndex={0}>Unavailable field group {key}{current ? `@${current.definitionRevision}` : ''}</div>}
@@ -203,12 +203,12 @@ function InlineNodeEditor({node,onChange,blocks,groups,errors,disabled,readOnly,
   </div>
 }
 
-export function BlockDocumentEditor({value,onChange,blocks,groups,errors={},disabled=false,readOnly=false,adapters={}}:BlockDocumentEditorProps){
+export function BlockDocumentEditor({value,onValueChange,blocks,groups,errors={},disabled=false,readOnly=false,adapters={}}:BlockDocumentEditorProps){
   const [announcement,setAnnouncement]=useState('')
   return <section className="fields-block-document" style={{containerType:'inline-size',containerName:'fields-block-document'}} aria-label="Block document editor">
     <style>{`.fields-block-document__list{display:grid;gap:.8rem}.fields-block-document__node{border:1px solid currentColor;border-radius:.35rem;padding:.75rem;display:grid;gap:.6rem}.fields-block-document__grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.65rem}.fields-block-document__actions{display:flex;gap:.4rem;flex-wrap:wrap}@container fields-block-document (max-width:36rem){.fields-block-document__grid{grid-template-columns:minmax(0,1fr)}}`}</style>
     <div role="status" aria-label="Block document status" aria-live="polite" aria-atomic="true" style={{position:'absolute',width:1,height:1,overflow:'hidden',clip:'rect(0 0 0 0)'}}>{announcement}</div>
-    <BlockNodeList nodes={value.roots} onChange={(roots)=>onChange({version:1,roots})} blocks={blocks} groups={groups} errors={errors} disabled={disabled} readOnly={readOnly} adapters={adapters} path={['roots']} announce={setAnnouncement} scopeLabel="document"/>
+    <BlockNodeList nodes={value.roots} onChange={(roots)=>onValueChange({version:1,roots})} blocks={blocks} groups={groups} errors={errors} disabled={disabled} readOnly={readOnly} adapters={adapters} path={['roots']} announce={setAnnouncement} scopeLabel="document"/>
   </section>
 }
 

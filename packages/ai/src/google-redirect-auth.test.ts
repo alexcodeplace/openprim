@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { OutboundFetchError } from '@openprim/util/outbound-fetch'
-import { classifyGoogleError, makeGoogleAdapter } from './google.js'
+import { classifyGoogleError, google } from './google.js'
 import type { AIRequest } from './index.js'
 
 afterEach(() => {
@@ -10,8 +10,8 @@ afterEach(() => {
 
 const request: AIRequest = { model: 'gemini-fixture', messages: [{ role: 'user', content: 'hello' }] }
 const operations = {
-  listModels: () => makeGoogleAdapter({ apiKey: 'synthetic-key' }).listModels(),
-  generateContent: () => makeGoogleAdapter({ apiKey: 'synthetic-key' }).callWithMetadata(request),
+  listModels: () => google('synthetic-key').listModels(),
+  generateContent: () => google('synthetic-key').callWithMetadata(request),
 }
 
 describe('Google transport redirects (fetch with redirect manual, as Workers require)', () => {
@@ -81,8 +81,8 @@ describe('Google invalid key answers', () => {
       list: async () => { throw Object.assign(new Error('API key not valid. Please pass a valid API key.'), { status: 400 }) },
       generateContent: async () => { throw Object.assign(new Error('[400] API_KEY_INVALID'), { status: 400 }) },
     } })
-    await expect(makeGoogleAdapter({ apiKey: 'synthetic-key', createClient }).listModels()).rejects.toMatchObject({ name: 'AuthError' })
-    await expect(makeGoogleAdapter({ apiKey: 'synthetic-key', createClient }).callWithMetadata(request)).rejects.toMatchObject({ name: 'AuthError' })
+    await expect(google('synthetic-key', { createClient }).listModels()).rejects.toMatchObject({ name: 'AuthError' })
+    await expect(google('synthetic-key', { createClient }).callWithMetadata(request)).rejects.toMatchObject({ name: 'AuthError' })
   })
 
   it('classifyGoogleError maps a 400 naming the invalid key to AuthError and other 400s to FatalError', () => {

@@ -1,10 +1,10 @@
-import { createPgliteClient } from '@openprim/db/postgres/pglite'
+import { pglite } from '@openprim/db/pglite'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { handleInbox, type HandleInboxOptions } from './http.js'
-import { createDbNotificationStore, notifications, notificationsSchema, pushSchema } from './inbox.js'
+import { dbInbox, notifications, notificationsSchema, pushSchema } from './inbox.js'
 
-const db = createPgliteClient({ schema: notificationsSchema })
-const store = createDbNotificationStore(db)
+const db = pglite(notificationsSchema)
+const store = dbInbox(db)
 beforeAll(() => pushSchema(db))
 beforeEach(() => db.delete(notifications))
 afterAll(() => db.$client.close())

@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { contentSchema, defineContentType, pushSchema, registerContentTypes, type ContentChange, type ContentDb } from '@openprim/content'
 import { handleContent } from '@openprim/content/http'
-import { createD1Client } from '@openprim/db/sqlite/d1'
+import { d1 } from '@openprim/db/d1'
 import { startD1 } from '@tooling/vitest-config/d1'
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import { httpContent } from './http.js'
@@ -16,7 +16,7 @@ let user: { userId: string; capabilities: string[] } | null
 beforeAll(async () => {
   const started = await startD1()
   stop = started.stop
-  db = createD1Client(started.binding as Parameters<typeof createD1Client>[0], { schema: contentSchema })
+  db = d1(started.binding as Parameters<typeof d1>[0], contentSchema)
   await pushSchema(db)
   await registerContentTypes(db, [defineContentType({ key: 'post', name: 'Post', public: true })])
 }, 120_000)

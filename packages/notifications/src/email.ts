@@ -36,7 +36,7 @@ function defaultMapMessage(
 export type MailSend = (msg: MailMessage) => Promise<MailResult>
 
 /** Thin bridge — delegates send to `@openprim/mail`, does not re-implement. */
-export function createEmailChannel(
+export function emailChannel(
   mail: { send: MailSend },
   opts?: EmailChannelOpts,
 ): ChannelAdapter {

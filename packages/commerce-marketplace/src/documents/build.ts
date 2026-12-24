@@ -12,7 +12,7 @@ function represented(value: LineFacts): DocumentLineItem {
     || extractVat(value.gross, fromBasisPoints(value.basisPoints)).vat !== value.tax) {
     throw new MarketplaceDocumentError('MARKETPLACE_DOCUMENT_UNREPRESENTABLE')
   }
-  return { description: value.description, quantity: 1, unitAmountMinor: value.gross,
+  return { description: value.description, qty: 1, unitAmountMinor: value.gross,
     taxTreatment: value.basisPoints === 0 ? 'zero_rated' : 'inclusive', vatRateBasisPoints: value.basisPoints }
 }
 export function saleLines(source: Source, plan: PlanRow): DocumentLineItem[] {

@@ -1,13 +1,9 @@
 import type { KVNamespace } from '@cloudflare/workers-types'
-import type { CacheBackend } from './index.js'
+import { createCache, type CacheStore } from './index.js'
 
-/**
- * Cloudflare KV adapter. TTL is whole seconds via `expirationTtl`.
- * CF KV enforces a 60-second minimum TTL — values below that surface CF's own
- * error; this adapter does not silently clamp.
- */
-export function createKvBackend(kv: KVNamespace): CacheBackend {
-  return {
+/** A cache in Cloudflare KV. KV keeps a value for at least 60 seconds, and refuses a shorter time with an error of its own. */
+export function kvCache(kv: KVNamespace): CacheStore {
+  return createCache({
     async get(key) {
       const value = await kv.get(key)
       return value ?? undefined
@@ -24,5 +20,5 @@ export function createKvBackend(kv: KVNamespace): CacheBackend {
     async del(key) {
       await kv.delete(key)
     },
-  }
+  })
 }

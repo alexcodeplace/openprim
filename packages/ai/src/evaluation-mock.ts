@@ -15,7 +15,7 @@ export type MockEvaluationOptions = {
 }
 
 /** Deterministic evaluation double using the same admission, validation and deadline contract. */
-export function makeMockEvaluationAdapter(options: MockEvaluationOptions): AIEvaluationAdapter {
+export function createMockEvaluation(options: MockEvaluationOptions): AIEvaluationAdapter {
   const invalid = () => new EvaluationError('invalid_request', { provider: 'mock' })
   if (!options || typeof options !== 'object' || ![Object.prototype, null].includes(Object.getPrototypeOf(options))) throw invalid()
   const fields = Object.getOwnPropertyDescriptors(options)

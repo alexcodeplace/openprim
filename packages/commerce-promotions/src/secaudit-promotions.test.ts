@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { createPgliteClient } from '@openprim/db/pglite'
+import { pglite } from '@openprim/db/pglite'
 import { applyPromo } from './apply.js'
 import { pushSchema } from './migrate.js'
 import { promo, promotionsSchema } from './schema.js'
@@ -49,7 +49,7 @@ function assertMoneyInvariants(result: DiscountResult, scopedValue: bigint): voi
 }
 
 async function freshDb() {
-  const db = createPgliteClient({ schema: promotionsSchema })
+  const db = pglite(promotionsSchema)
   await pushSchema(db)
   return db
 }

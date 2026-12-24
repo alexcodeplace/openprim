@@ -1,7 +1,7 @@
 import { sql } from 'drizzle-orm'
 import { system } from '@openprim/util/actor'
 import { expect, it } from 'vitest'
-import { createPgliteClient } from '../../db/src/postgres/pglite.js'
+import { pglite } from '../../db/src/postgres/pglite.js'
 import { createEntry, getEntry } from './entries.js'
 import { bookType } from './lifecycle.test-helpers.js'
 import { startPg } from './pg-harness.js'
@@ -15,7 +15,7 @@ import { pushSchema } from './tables.js'
 const stamp = '2026-08-22T00:00:00.000Z'
 
 it('reads definitions and entries with a PostgreSQL client and in a transaction alike', async () => {
-  const db = createPgliteClient({ schema: contentSchema })
+  const db = pglite(contentSchema)
   try {
     await pushSchema(db as never)
     const draft = { key: 'draft', label: 'Draft', published: false, internal: false, excludeFromSearch: true, publiclyQueryable: false, showInAdminAll: true, showInAdminStatusFilter: true, dateLabel: 'lastModified', transitionInput: 'none' }

@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { confirmRefund, type RefundRequest, type RefundResult } from '@openprim/billing'
-import { createPgliteClient } from '@openprim/db/pglite'
+import { pglite } from '@openprim/db/pglite'
 import { dbLedger } from '@openprim/ledger'
 import { eq, sql } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -9,7 +9,7 @@ import { refundIntent } from '../schema.js'
 import { createLedgerTable, paidOrder, schema } from './stripe-refunds.test-support.js'
 import type { RefundPort } from './types.js'
 
-const db = createPgliteClient({ schema })
+const db = pglite(schema)
 const ledger = dbLedger(db)
 beforeAll(async () => {
   await pushSchema(db)

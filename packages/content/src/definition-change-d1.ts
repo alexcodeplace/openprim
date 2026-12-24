@@ -1,6 +1,6 @@
 import { sql, type SQLWrapper } from 'drizzle-orm'
 import { SQLiteSyncDialect } from 'drizzle-orm/sqlite-core'
-import type { D1BatchItem, D1Client, D1PreparedContribution } from '@openprim/db/sqlite/d1'
+import type { D1BatchItem, D1Client, D1PreparedContribution } from '@openprim/db/d1'
 import type { Actor } from '@openprim/util/actor'
 import {
   definitionImpactInsert,

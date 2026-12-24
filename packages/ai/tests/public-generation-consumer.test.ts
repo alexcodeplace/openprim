@@ -8,7 +8,7 @@ import {
   type AIResponse,
   type AIGenerationResponse,
 } from '@openprim/ai'
-import { makeGoogleAdapter } from '@openprim/ai/google'
+import { google } from '@openprim/ai/google'
 
 const request: AIRequest = { model: 'synthetic-selector', messages: [{ role: 'user', content: 'synthetic fixture' }] }
 
@@ -31,8 +31,9 @@ describe('public built generation package consumer', () => {
     const generateContent = vi.fn(async () => ({
       candidates: [{ finishReason: 'STOP', content: { parts: [{ text: '{"outcome":"PASS"}' }] } }],
     }))
-    const adapter: AIAdapter = makeGoogleAdapter({ apiKey: 'synthetic-key',
-      createClient: () => ({ models: { generateContent } }) })
+    const adapter: AIAdapter = google('synthetic-key', {
+      createClient: () => ({ models: { generateContent } }),
+    })
     assertGenerationCapabilities(adapter, request, { requireMetadata: true })
     const response: AIGenerationResponse = await adapter.callWithMetadata!(request)
     expect(generateContent).toHaveBeenCalledTimes(1)

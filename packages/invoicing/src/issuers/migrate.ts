@@ -3,7 +3,7 @@ import type { Querier } from '@openprim/db'
 import type { InvoiceIssuersSchema } from './schema.js'
 import { safely } from './errors.js'
 
-export async function pushInvoiceIssuersSchema<S extends InvoiceIssuersSchema>(q: Querier<S>): Promise<void> {
+export async function pushSchema<S extends InvoiceIssuersSchema>(q: Querier<S>): Promise<void> {
   await safely(async () => {
     await q.execute(sql`CREATE TABLE IF NOT EXISTS invoice_issuer_connection (
       id uuid PRIMARY KEY, owner_ref text NOT NULL, operation_id text NOT NULL, provider text NOT NULL,

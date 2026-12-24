@@ -1,16 +1,16 @@
 import { and, asc, eq } from 'drizzle-orm'
 import type { Querier, PostgresTransaction } from '@openprim/db'
 import { openAccount, getAccount, setAccountStatus, type Account } from '@openprim/ledger/accounts'
-import { sellerAccountLink, sellerEarning, sellerEarningItem, type MarketplaceSettlementSchema } from './schema.js'
-import type { SellerEarning } from './financial-types.js'
+import { vendorAccountLink, vendorEarning, vendorEarningItem, type MarketplaceSettlementSchema } from './schema.js'
+import type { VendorEarning } from './financial-types.js'
 import type { VendorRow } from './rows.js'
 import { fromStorage, now } from './rows.js'
-import { integrity, SellerSettlementError } from './errors.js'
+import { integrity, VendorSettlementError } from './errors.js'
 import * as v from './validate.js'
 
-export type EarningRow = typeof sellerEarning.$inferSelect
-export type EarningItemRow = typeof sellerEarningItem.$inferSelect
-export type SellerLinkRow = typeof sellerAccountLink.$inferSelect
+export type EarningRow = typeof vendorEarning.$inferSelect
+export type EarningItemRow = typeof vendorEarningItem.$inferSelect
+export type SellerLinkRow = typeof vendorAccountLink.$inferSelect
 export async function checkedAccount<S extends MarketplaceSettlementSchema>(q: Querier<S>, link: SellerLinkRow): Promise<Account> {
   const identity = fromStorage(() => ({ accountId: v.uuid(link.accountId, 'accountId'), ownerRef: v.uuid(link.ownerUserId, 'ownerUserId') }))
   const account = await getAccount(q, identity)
@@ -19,7 +19,7 @@ export async function checkedAccount<S extends MarketplaceSettlementSchema>(q: Q
   return account
 }
 export async function linkedAccount<S extends MarketplaceSettlementSchema>(q: Querier<S>, seller: VendorRow, currency: string): Promise<{ account: Account; link: SellerLinkRow } | null> {
-  const [link] = await q.select().from(sellerAccountLink).where(and(eq(sellerAccountLink.vendorId, seller.id), eq(sellerAccountLink.currency, currency))).limit(1)
+  const [link] = await q.select().from(vendorAccountLink).where(and(eq(vendorAccountLink.vendorId, seller.id), eq(vendorAccountLink.currency, currency))).limit(1)
   if (!link) return null
   integrity(link.ownerUserId === seller.ownerUserId)
   return { account: await checkedAccount(q, link), link }
@@ -29,10 +29,10 @@ export async function openSellerAccount<S extends MarketplaceSettlementSchema>(t
   const current = await linkedAccount(tx, seller, currency)
   let account = current?.account
   if (!account) {
-    const existing = await tx.select({ currency: sellerAccountLink.currency }).from(sellerAccountLink).where(eq(sellerAccountLink.vendorId, seller.id)).limit(33)
-    if (existing.length >= 32) throw new SellerSettlementError('SELLER_INVALID_STATE')
+    const existing = await tx.select({ currency: vendorAccountLink.currency }).from(vendorAccountLink).where(eq(vendorAccountLink.vendorId, seller.id)).limit(33)
+    if (existing.length >= 32) throw new VendorSettlementError('SELLER_INVALID_STATE')
     account = await openAccount(tx, { ownerRef: seller.ownerUserId, purpose: v.sellerAccountPurpose(seller.id), kind: 'cash', currency })
-    const [inserted] = await tx.insert(sellerAccountLink).values({ vendorId: seller.id, currency, accountId: account.id,
+    const [inserted] = await tx.insert(vendorAccountLink).values({ vendorId: seller.id, currency, accountId: account.id,
       ownerUserId: seller.ownerUserId, createdAt: await now(tx) }).onConflictDoNothing().returning()
     integrity(inserted !== undefined && inserted.accountId === account.id && inserted.ownerUserId === seller.ownerUserId)
   }
@@ -42,7 +42,7 @@ export async function openSellerAccount<S extends MarketplaceSettlementSchema>(t
   }
   return account
 }
-export function earningView(row: EarningRow): SellerEarning {
+export function earningView(row: EarningRow): VendorEarning {
   return fromStorage(() => {
     v.uuid(row.id, 'earningId'); v.uuid(row.purchaseId, 'purchaseId'); v.uuid(row.orderId, 'orderId')
     v.uuid(row.vendorId, 'vendorId'); v.uuid(row.ownerUserId, 'ownerUserId'); v.uuid(row.accountId, 'accountId'); v.uuid(row.settlementPolicyRef, 'settlementPolicyRef')
@@ -64,7 +64,7 @@ export function earningView(row: EarningRow): SellerEarning {
   })
 }
 export async function earningItems<S extends MarketplaceSettlementSchema>(q: Querier<S>, row: EarningRow): Promise<EarningItemRow[]> {
-  const items = await q.select().from(sellerEarningItem).where(eq(sellerEarningItem.earningId, row.id)).orderBy(asc(sellerEarningItem.itemId)).limit(513)
+  const items = await q.select().from(vendorEarningItem).where(eq(vendorEarningItem.earningId, row.id)).orderBy(asc(vendorEarningItem.itemId)).limit(513)
   integrity(items.length > 0 && items.length <= 512)
   for (const item of items) fromStorage(() => {
     v.text(item.itemId, 'itemId', 128); v.money(item.amountMinor, 'amountMinor'); v.money(item.refundedMinor, 'refundedMinor')

@@ -32,7 +32,7 @@ export type { Actor } from '@openprim/util/actor'
 export { registerContentTypes } from './register.js'
 export { contentMigrationSql, pushSchema } from './tables.js'
 export { moveOldContent, type MovedContent } from './move-old-content.js'
-export { contentSearchSql, createContentSearchProvider, pushSearch, type ContentSearchCtx, type ContentSearchOptions } from './search.js'
+export { contentSearchSql, createContentSearch, pushSearch, type ContentSearchCtx, type ContentSearchOptions } from './search.js'
 export { slugFrom } from './slug.js'
 export type {
   ContentEntry,

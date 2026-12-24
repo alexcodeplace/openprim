@@ -2,12 +2,12 @@ import { startD1 } from '@tooling/vitest-config/d1'
 import { eq, sql } from 'drizzle-orm'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import type { Querier } from '@openprim/db'
-import { createPgliteClient } from '../../db/src/postgres/pglite.js'
+import { pglite } from '../../db/src/postgres/pglite.js'
 import { together } from '../../db/src/one-write.js'
-import { createD1Client } from '../../db/src/sqlite/d1.js'
+import { d1 as openprimD1 } from '../../db/src/sqlite/d1.js'
 import { formSubmissions, formsSchema, type FormsDb, type FormsSchema } from './schema.js'
 import { isPermissionDeniedError } from '@openprim/util/actor'
-import { createDbSubmissionStore, deleteSubmission, forgetSenders, getSubmission, listSubmissions, pushSchema, recordSubmission, type SubmissionStore } from './store.js'
+import { dbSubmissions, deleteSubmission, forgetSenders, getSubmission, listSubmissions, pushSchema, recordSubmission, type SubmissionStore } from './store.js'
 import { issueRenderToken } from './antispam.js'
 import type { FormDef } from './types.js'
 
@@ -21,12 +21,12 @@ const recForm: FormDef = {
 
 interface Opened { db: FormsDb; stop(): Promise<void> }
 async function postgres(): Promise<Opened> {
-  const db = createPgliteClient({ schema: formsSchema })
+  const db = pglite(formsSchema)
   return { db, stop: () => db.$client.close() }
 }
 async function d1(): Promise<Opened> {
   const { binding, stop } = await startD1()
-  return { db: createD1Client(binding, { schema: formsSchema }), stop }
+  return { db: openprimD1(binding, formsSchema), stop }
 }
 
 describe.each([['PostgreSQL', postgres], ['D1', d1]] as const)('submissions on %s', (_name, open) => {
@@ -40,12 +40,12 @@ describe.each([['PostgreSQL', postgres], ['D1', d1]] as const)('submissions on %
     stop = opened.stop
     await pushSchema(opened.db)
     await pushSchema(opened.db) // can run again
-    store = createDbSubmissionStore(opened.db)
+    store = dbSubmissions(opened.db)
   }, 60_000)
   beforeEach(async () => { await db.delete(formSubmissions) })
   afterAll(() => stop())
 
-  describe('createDbSubmissionStore', () => {
+  describe('dbSubmissions', () => {
     it('records and reads back a submission', async () => {
       const rec = await store.record({ formId: 'contact', data: { email: 'a@b.co' } })
       expect(rec.id).toBeTruthy()

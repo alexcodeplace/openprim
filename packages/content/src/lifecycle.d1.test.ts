@@ -1,7 +1,7 @@
 import { Miniflare } from 'miniflare'
 import { sql } from 'drizzle-orm'
 import { afterEach, describe, expect, it } from 'vitest'
-import { createD1Client, isD1BatchError } from '@openprim/db/sqlite/d1'
+import { d1, isD1BatchError } from '@openprim/db/d1'
 import { admin, bookType, writeDeps } from './lifecycle.test-helpers.js'
 import { preparePermanentContentDeleteD1 } from './hierarchy.js'
 import { defineContentType, resolveContentType } from './registry.js'
@@ -18,7 +18,7 @@ async function fixture() {
   const worker = new Miniflare({ modules: true, script: 'export default { fetch(){ return new Response("ok") } }', d1Databases: ['DB'] })
   workers.push(worker)
   const binding = await worker.getD1Database('DB')
-  const client = createD1Client(binding as never)
+  const client = d1(binding as never)
   await pushSchema(client as never)
   await client.execute(sql`CREATE TABLE delete_outbox (id TEXT PRIMARY KEY, kind TEXT NOT NULL, entry_id TEXT NOT NULL)`)
   const typeDefinition = defineContentType({ ...bookType(), statusKeys: ['draft', 'published', 'scheduled', 'trashed'] })

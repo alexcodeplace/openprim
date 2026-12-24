@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createMail, MailProviderError } from '@openprim/mail'
-import { createEmailChannel } from './email.js'
+import { emailChannel } from './email.js'
 import { HtmlTemplateContextError, notify, type RenderedMessage } from './index.js'
 
-describe('createEmailChannel', () => {
+describe('emailChannel', () => {
   it('calls fake mail.send with the mapped MailMessage', async () => {
     /** @type {import('@openprim/mail').MailMessage | undefined} */
     let captured
@@ -14,7 +14,7 @@ describe('createEmailChannel', () => {
       }),
     }
 
-    const channel = createEmailChannel(mail)
+    const channel = emailChannel(mail)
     const rendered: RenderedMessage = {
       subject: 'Hello Dana',
       body: 'Your order shipped',
@@ -56,7 +56,7 @@ describe('createEmailChannel', () => {
         recipients: { email: { to: 'agent@example.com', from: 'noreply@example.com' } },
       },
       {
-        adapters: [createEmailChannel(mail)],
+        adapters: [emailChannel(mail)],
         preferences: { getEnabledChannels: async () => ['email'] },
         dedup: { seen: async () => false, mark: async () => {} },
       },
@@ -81,7 +81,7 @@ describe('createEmailChannel', () => {
         recipients: { email: { to: 'recipient@example.com', from: 'noreply@example.com' } },
       },
       {
-        adapters: [createEmailChannel({ send })],
+        adapters: [emailChannel({ send })],
         preferences: { getEnabledChannels: async () => ['email'] },
         dedup: { seen: async () => false, mark },
       },
@@ -96,7 +96,7 @@ describe('createEmailChannel', () => {
     ['no address', {}, { to: 'Dana' }],
   ])('a message that can never be sent is not retried: %s', async (_, rendered, recipient) => {
     const send = vi.fn(async () => ({ id: 'mail-1', provider: 'fake' }))
-    const result = await createEmailChannel(createMail({ send })).send(
+    const result = await emailChannel(createMail({ send })).send(
       { body: 'hi', ...rendered },
       { to: 'user@example.com', from: 'noreply@example.com', ...recipient },
     )
@@ -109,7 +109,7 @@ describe('createEmailChannel', () => {
     class MailProviderError extends Error { override name = 'MailProviderError'; constructor(readonly retryable: boolean) { super('refused') } }
     class MailValidationError extends Error { override name = 'MailValidationError' }
     for (const [error, retryable] of [[new MailProviderError(false), false], [new MailProviderError(true), true], [new MailValidationError('invalid'), false]] as const) {
-      const result = await createEmailChannel({ send: async () => { throw error } }).send({ body: 'hi' }, { to: 'user@example.com', from: 'noreply@example.com' })
+      const result = await emailChannel({ send: async () => { throw error } }).send({ body: 'hi' }, { to: 'user@example.com', from: 'noreply@example.com' })
       expect(result).toEqual({ ok: false, error: { message: error.message, retryable, code: error.name } })
     }
   })
@@ -122,7 +122,7 @@ describe('createEmailChannel', () => {
         id: 'lead-1', type: 'lead.created', userId: 'recipient-1', template: { subject: 'New lead', body: 'New lead' }, data: {},
         recipients: { email: { to: 'recipient@example.com', from: 'noreply@example.com', idempotencyKey: 'lead-1' } },
       },
-      { adapters: [createEmailChannel({ send })], preferences: { getEnabledChannels: async () => ['email'] }, dedup: { seen: async () => false, mark } },
+      { adapters: [emailChannel({ send })], preferences: { getEnabledChannels: async () => ['email'] }, dedup: { seen: async () => false, mark } },
     )
     expect(results).toEqual([{ channel: 'email', status: 'deduped', id: 'key-1' }])
     expect(mark).toHaveBeenCalledTimes(1)
@@ -130,7 +130,7 @@ describe('createEmailChannel', () => {
 
   it('an error that says nothing about itself can be retried', async () => {
     const send = async () => { throw new Error('socket closed') }
-    expect(await createEmailChannel({ send }).send({ body: 'hi' }, { to: 'user@example.com', from: 'noreply@example.com' }))
+    expect(await emailChannel({ send }).send({ body: 'hi' }, { to: 'user@example.com', from: 'noreply@example.com' }))
       .toEqual({ ok: false, error: { message: 'socket closed', retryable: true } })
   })
 
@@ -141,7 +141,7 @@ describe('createEmailChannel', () => {
       }),
     }
 
-    const channel = createEmailChannel(mail)
+    const channel = emailChannel(mail)
     const result = await channel.send(
       { body: 'hi' },
       { to: 'u@example.com', from: 'noreply@example.com' },

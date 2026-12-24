@@ -1,5 +1,5 @@
 import { count, eq } from 'drizzle-orm'
-import { createPgliteClient } from '@openprim/db/pglite'
+import { pglite } from '@openprim/db/pglite'
 import { pushSchema as pushCatalogSchema } from '@openprim/commerce-catalog'
 import { createOrder } from '@openprim/commerce-orders'
 import { pushSchema as pushOrdersSchema } from '@openprim/commerce-orders'
@@ -17,7 +17,7 @@ export const VARIANT = '11111111-1111-4111-8111-111111111111'
 export const ADMIN: Actor = system
 
 export async function freshDb() {
-  const db = createPgliteClient({ schema: marketplaceDbSchema })
+  const db = pglite(marketplaceDbSchema)
   await pushMarketplaceSchema(db)
   await pushCatalogSchema(db)
   await pushOrdersSchema(db)

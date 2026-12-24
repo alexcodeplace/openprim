@@ -11,12 +11,12 @@ export type PgliteClient<S extends Schema> = Omit<PgliteDatabase<S>, 'transactio
   $client: PGlite
 }
 
-export function createPgliteClient<S extends Schema>(opts: {
-  schema?: S
-  dataDir?: string
+/** A Postgres inside your process, for tests and for trying things out. It forgets everything without a dataDir. */
+export function pglite<S extends Schema>(schema?: S, { dataDir, logger }: {
+  dataDir?: string | undefined
   /** Drizzle's query logger. It also receives the bound parameter values. */
   logger?: Logger | undefined
 } = {}): PgliteClient<S> {
-  const client = opts.dataDir !== undefined ? new PGlite(opts.dataDir) : new PGlite()
-  return withTransactionIdentity(drizzle(client, { schema: opts.schema, logger: opts.logger })) as unknown as PgliteClient<S>
+  const client = dataDir !== undefined ? new PGlite(dataDir) : new PGlite()
+  return withTransactionIdentity(drizzle(client, { schema, logger })) as unknown as PgliteClient<S>
 }

@@ -55,7 +55,7 @@ export class CommissionRateError extends Error {
   }
 }
 
-/** The rate of this seller is part of their settlement terms. Change it with `configureSellerTerms`. */
+/** The rate of this seller is part of their settlement terms. Change it with `configureVendorTerms`. */
 export class VendorTermsError extends Error {
   get publicError() { return { code: 'VENDOR_HAS_TERMS', status: 409 } }
   override readonly name = 'VendorTermsError'

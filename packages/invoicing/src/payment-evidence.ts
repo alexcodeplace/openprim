@@ -35,7 +35,7 @@ export function validatePaymentEvidence(spec: DocumentSpec): InvoiceError | null
   if (paymentBearing) {
     const paymentTotal = payments.reduce((sum, payment) => sum + payment.amountMinor, 0n)
     const lineItemTotal = spec.lineItems.reduce(
-      (sum, item) => sum + item.unitAmountMinor * BigInt(item.quantity),
+      (sum, item) => sum + item.unitAmountMinor * BigInt(item.qty),
       0n,
     )
     if (paymentTotal !== lineItemTotal) {

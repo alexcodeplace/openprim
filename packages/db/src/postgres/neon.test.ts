@@ -5,7 +5,7 @@ import { supportsPostgresTransactions } from '../locking.js'
 import { neon } from './neon.js'
 
 const mocks = vi.hoisted(() => ({ connect: vi.fn(), close: vi.fn(), on: vi.fn() }))
-vi.mock('./neon-serverless.js', () => ({ createNeonServerlessClient: mocks.connect }))
+vi.mock('./neon-serverless.js', () => ({ neonServerless: mocks.connect }))
 
 const url = 'postgresql://u:p@h.example.test/db'
 

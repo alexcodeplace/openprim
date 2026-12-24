@@ -40,7 +40,7 @@ import {
   createPgDedupStore,
   fakeFulfillmentPorts,
 } from './testing/index.js'
-import { makeSettlementDispatch } from './webhook/index.js'
+import { createSettlementDispatch } from './webhook/index.js'
 import pg from 'pg'
 import type { FulfillmentDbSchema } from '@openprim/commerce-fulfillment'
 
@@ -170,7 +170,7 @@ describe('Gate 4 — secaudit-checkout-* conformance (real Postgres)', () => {
     expect(provider.chargeCallCount).toBe(1)
 
     const dedup = createPgDedupStore(pool)
-    const dispatch = makeSettlementDispatch(deps)
+    const dispatch = createSettlementDispatch(deps)
     const chargeKey = buildChargeKey(resume.orderId)
     const event = {
       eventId: 'evt-m4-retry',
@@ -265,7 +265,7 @@ describe('Gate 4 — secaudit-checkout-* conformance (real Postgres)', () => {
 
     const deps = buildCheckoutDeps(db)
     const settleSpy = vi.spyOn(settleModule, 'settleCheckout')
-    const dispatch = makeSettlementDispatch(deps)
+    const dispatch = createSettlementDispatch(deps)
 
     const dedup = createPgDedupStore(pool)
     const event = {
@@ -343,7 +343,7 @@ describe('Gate 4 — secaudit-checkout-* conformance (real Postgres)', () => {
     })
     const deps = buildCheckoutDeps(db, { fulfillment })
     const dedup = createPgDedupStore(pool)
-    const dispatch = makeSettlementDispatch(deps)
+    const dispatch = createSettlementDispatch(deps)
     const eventId = 'evt-partial-heal'
     const event = {
       eventId,

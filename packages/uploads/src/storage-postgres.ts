@@ -20,7 +20,7 @@ function listInput(input: ListOptions | undefined) {
   return { prefix, cursor, limit: value.limit === undefined ? 100 : v.integer(value.limit, 1000, 1) }
 }
 /** An optional persistent backend for bounded objects. Host upload/visibility rights stay outside. */
-export function createPostgresStorage<S extends PostgresStorageSchema>(q: Querier<S>, options: PostgresStorageOptions): ObjectStorageAdapter {
+export function postgresStorage<S extends PostgresStorageSchema>(q: Querier<S>, options: PostgresStorageOptions): ObjectStorageAdapter {
   const input = v.object(options, 2)
   if (Object.keys(input).some(key => !['namespace', 'maxObjectBytes'].includes(key))) v.invalid()
   const namespace = v.text(input.namespace, 64), maxObjectBytes = v.integer(input.maxObjectBytes, v.MAX_OBJECT_BYTES, 1)

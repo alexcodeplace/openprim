@@ -7,7 +7,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { type TransactionalDatabase, withTransactionIdentity } from '@openprim/db'
 import { ledgerEntries, type LedgerSchema, ledgerSchema } from '@openprim/ledger'
 import type { DedupStore, WebhookClaim } from '../index.js'
-import { PaypalProvider } from './index.js'
+import { paypal } from './index.js'
 import { orders, payments, paypalShop } from './readme-example.js'
 
 type Json = Record<string, unknown>
@@ -82,7 +82,7 @@ function fakePaypal() {
     }
     return response
   }
-  return { server, provider: new PaypalProvider({ clientId: 'id', clientSecret: 'secret', webhookId: 'WH1', fetch: fetcher as typeof fetch }) }
+  return { server, provider: paypal({ clientId: 'id', clientSecret: 'secret', webhookId: 'WH1', fetch: fetcher as typeof fetch }) }
 }
 
 const client = new PGlite()

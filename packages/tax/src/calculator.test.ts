@@ -3,7 +3,7 @@ import { calculateTax, isTaxCalculationError, splitRefund, TaxCalculationError, 
 
 const request: TaxRequest = {
   currency: 'EUR', priceMode: 'inclusive', date: '2026-12-23', shipTo: { country: 'NL' },
-  lines: [{ id: 'mug', amountMinor: 2420n, quantity: 2 }, { id: 'free', amountMinor: 0n, quantity: 1 }], shipping: { amountMinor: 605n },
+  lines: [{ id: 'mug', amountMinor: 2420n, qty: 2 }, { id: 'free', amountMinor: 0n, qty: 1 }], shipping: { amountMinor: 605n },
 }
 const taxed = (netMinor: bigint, taxMinor: bigint, percent = '21', reason: string | null = null): TaxedAmount =>
   ({ netMinor, taxMinor, evidence: [{ jurisdiction: 'NL', ruleRef: 'mine', name: null, percent, taxMinor: String(taxMinor), reason }] })
@@ -31,7 +31,7 @@ describe('calculateTax', () => {
   it('accepts no tax when somebody says why, and a rate that rounds to nothing', async () => {
     await calculateTax(() => ({ ...answer, shipping: taxed(605n, 0n, '0', 'not_collecting') }), request)
     await calculateTax(() => ({ lines: [{ id: 'a', ...taxed(1n, 0n) }], shipping: null, calculationRef: null }),
-      { ...request, lines: [{ id: 'a', amountMinor: 1n, quantity: 1 }], shipping: null })
+      { ...request, lines: [{ id: 'a', amountMinor: 1n, qty: 1 }], shipping: null })
   })
 
   it.each<[string, unknown, string]>([
@@ -40,8 +40,8 @@ describe('calculateTax', () => {
     ['date', { date: '23.12.2026' }, 'TAX_INVALID_INPUT'],
     ['country', { shipTo: { country: 'Netherlands' } }, 'TAX_ADDRESS_INVALID'],
     ['lines', { lines: [] }, 'TAX_INVALID_INPUT'],
-    ['amount', { lines: [{ id: 'a', amountMinor: -1n, quantity: 1 }] }, 'TAX_INVALID_INPUT'],
-    ['quantity', { lines: [{ id: 'a', amountMinor: 1n, quantity: 0 }] }, 'TAX_INVALID_INPUT'],
+    ['amount', { lines: [{ id: 'a', amountMinor: -1n, qty: 1 }] }, 'TAX_INVALID_INPUT'],
+    ['quantity', { lines: [{ id: 'a', amountMinor: 1n, qty: 0 }] }, 'TAX_INVALID_INPUT'],
     ['the same ID twice', { lines: [request.lines[0], request.lines[0]] }, 'TAX_INVALID_INPUT'],
     ['shipping', { shipping: { amountMinor: 5 } }, 'TAX_INVALID_INPUT'],
   ])('does not ask with a wrong %s', async (_, wrong, code) => {

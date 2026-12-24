@@ -36,7 +36,7 @@ export function contentSearchSql(adapter: ContentMigrationAdapter, { language = 
 
 const quoted = (text: string) => `'${text.replaceAll("'", "''")}'`
 
-/** Creates the index for `createContentSearchProvider` if it doesn't exist, after `pushSchema`. Entries that are there already are in it too. */
+/** Creates the index for `createContentSearch` if it doesn't exist, after `pushSchema`. Entries that are there already are in it too. */
 export async function pushSearch(db: ContentDb, options?: ContentSearchOptions): Promise<void> {
   const found = await readRows(db, isD1Client(db) ? sql`SELECT 1 AS found FROM sqlite_schema WHERE name = 'content_entries_fts_au'`
     : sql`SELECT 1 AS found FROM pg_class WHERE oid = to_regclass('content_entries_search_idx')`)
@@ -60,7 +60,7 @@ export interface ContentSearchCtx {
 interface Found extends Record<string, unknown> { id: string; title: string; rank: number; snippet: string; total: number | string }
 
 /** Finds entries for `searchEntities` of `@openprim/search`, on PostgreSQL and D1. It gives only what this person may read. */
-export function createContentSearchProvider({ types, language = 'english' }: ContentSearchOptions & {
+export function createContentSearch({ types, language = 'english' }: ContentSearchOptions & {
   /** Only these content types. All of them when you leave it out. */
   types?: readonly string[]
 } = {}): SearchProvider<ContentSearchCtx> {

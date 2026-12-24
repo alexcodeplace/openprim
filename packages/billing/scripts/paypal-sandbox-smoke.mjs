@@ -2,7 +2,7 @@
 // It reads the client ID and secret of a sandbox app from the environment and only talks to the sandbox.
 import assert from 'node:assert/strict'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { PaypalProvider } from '@openprim/billing/paypal'
+import { paypal as openprimPaypal } from '@openprim/billing/paypal'
 
 const { PAYPAL_CLIENT_ID: clientId, PAYPAL_CLIENT_SECRET: clientSecret, PAYPAL_MERCHANT_ID: merchantId } = process.env
 if (!clientId || !clientSecret) {
@@ -10,7 +10,7 @@ if (!clientId || !clientSecret) {
   process.exit(1)
 }
 
-const paypal = new PaypalProvider({
+const paypal = openprimPaypal({
   clientId, clientSecret, webhookId: 'not-used', apiBaseUrl: 'https://api-m.sandbox.paypal.com', ...(merchantId ? { merchantId } : {}),
 })
 const charge = { chargeKey: `charge:${crypto.randomUUID()}`, amount: 1250n, currency: 'USD' }

@@ -1,10 +1,10 @@
 import type { Executes, Querier, Schema, TransactionalDatabase } from './index.js'
 import { lock, supportsPostgresTransactions } from './locking.js'
 import { neon } from './postgres/neon.js'
-import { createNeonServerlessClient } from './postgres/neon-serverless.js'
-import { createPgliteClient } from './postgres/pglite.js'
-import { createD1Client, type D1BatchItem, type PortableQuerier } from './sqlite/d1.js'
-import { createPostgresJsClient } from './postgres/postgres-js.js'
+import { neonServerless } from './postgres/neon-serverless.js'
+import { pglite } from './postgres/pglite.js'
+import { d1 as openprimD1, type D1BatchItem, type PortableQuerier } from './sqlite/d1.js'
+import { postgresJs } from './postgres/postgres-js.js'
 
 type S = Record<string, unknown>
 type RowShape = { x: number }
@@ -14,10 +14,10 @@ type RowShape = { x: number }
   const neonHttp = neon('')
   const every = {
     neonHttp: neonHttp.execute<RowShape>(''),
-    neonServerless: createNeonServerlessClient({ connectionString: '' }).execute<RowShape>(''),
-    postgresJs: createPostgresJsClient({ connectionString: '' }).execute<RowShape>(''),
-    pglite: createPgliteClient().execute<RowShape>(''),
-    d1: createD1Client(undefined).execute<RowShape>(''),
+    neonServerless: neonServerless('').execute<RowShape>(''),
+    postgresJs: postgresJs('').execute<RowShape>(''),
+    pglite: pglite().execute<RowShape>(''),
+    d1: openprimD1(undefined).execute<RowShape>(''),
     querier: (null as unknown as Querier<S>).execute<RowShape>(''),
     portable: (null as unknown as PortableQuerier<S>).execute<RowShape>(''),
   }
@@ -30,7 +30,7 @@ type RowShape = { x: number }
 }
 
 // Every client fits a function that only runs SQL.
-const runners: readonly Executes[] = [neon(''), createNeonServerlessClient({ connectionString: '' }), createPostgresJsClient({ connectionString: '' }), createPgliteClient(), createD1Client(undefined)]
+const runners: readonly Executes[] = [neon(''), neonServerless(''), postgresJs(''), pglite(), openprimD1(undefined)]
 void runners
 
 // A client that was asked with `supportsPostgresTransactions` opens transactions that fit `lock`.
@@ -42,9 +42,9 @@ void inTurn
 // (b) concrete-assignable-to-agnostic — swap-survival on consumer params
 const q: Querier<S> = neon('')
 const neonTx: TransactionalDatabase<S> = neon('')
-const neonServerlessTx: TransactionalDatabase<S> = createNeonServerlessClient({ connectionString: '' })
-const postgresJsTx: TransactionalDatabase<S> = createPostgresJsClient({ connectionString: '' })
-const pgliteTx: TransactionalDatabase<S> = createPgliteClient()
+const neonServerlessTx: TransactionalDatabase<S> = neonServerless('')
+const postgresJsTx: TransactionalDatabase<S> = postgresJs('')
+const pgliteTx: TransactionalDatabase<S> = pglite()
 void q
 void neonTx
 void neonServerlessTx
@@ -53,7 +53,7 @@ void pgliteTx
 
 // (c) D1 capability truthfulness — public D1 has query + atomic batch, never callback transactions.
 declare const d1Binding: unknown
-const d1 = createD1Client(d1Binding)
+const d1 = openprimD1(d1Binding)
 type D1HasNoTransaction = 'transaction' extends keyof typeof d1 ? false : true
 const d1HasNoTransaction: D1HasNoTransaction = true
 const d1Items: readonly [D1BatchItem<{ id: string }>, D1BatchItem<{ count: number }>] = null as unknown as readonly [D1BatchItem<{ id: string }>, D1BatchItem<{ count: number }>]

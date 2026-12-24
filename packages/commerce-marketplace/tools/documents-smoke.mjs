@@ -4,9 +4,9 @@ import { drizzle } from 'drizzle-orm/node-postgres'
 import { sql } from 'drizzle-orm'
 import { withTransactionIdentity } from '@openprim/db'
 import { getOrderFinance } from '@openprim/commerce-orders/finance'
-import { pushInvoiceIssuersSchema, setInvoiceIssuerActive } from '@openprim/invoicing/issuers'
-import { pushInvoiceDocumentsSchema } from '@openprim/invoicing/documents'
-import { connectMarketplaceInvoiceIssuer, selectSellerInvoiceIssuer, getSellerInvoiceSelections,
+import { pushSchema, setInvoiceIssuerActive } from '@openprim/invoicing/issuers'
+import { pushSchema as pushDocuments } from '@openprim/invoicing/documents'
+import { connectMarketplaceInvoiceIssuer, selectVendorInvoiceIssuer, getVendorInvoiceSelections,
   prepareMarketplacePurchase, prepareMarketplaceSaleDocuments, prepareMarketplaceRefundDocuments,
   issueMarketplaceDocument, reconcileMarketplaceDocument, getMarketplaceDocument, listMarketplaceDocuments,
   pushMarketplaceDocumentsSchema, marketplaceDocumentsSchema } from '@openprim/commerce-marketplace/documents'
@@ -14,7 +14,7 @@ import { setup, listing, customer, pay, refund, composition, origin, attribution
 import { startNativeProofDatabase } from '../../../tools/native-financial-proof-db.mjs'
 
 const harness = await startNativeProofDatabase(marketplaceDocumentsSchema, async db => {
-  await setup(db); await pushInvoiceIssuersSchema(db); await pushInvoiceDocumentsSchema(db); await pushMarketplaceDocumentsSchema(db)
+  await setup(db); await pushSchema(db); await pushDocuments(db); await pushMarketplaceDocumentsSchema(db)
   await db.execute(sql`CREATE TABLE invoice_fixture_party (user_id uuid PRIMARY KEY REFERENCES settlement_fixture_customer(id), name text NOT NULL, email text NOT NULL)`)
   await db.execute(sql`CREATE TABLE marketplace_provider_document (key text PRIMARY KEY, issuer text NOT NULL, kind text NOT NULL,
     currency text NOT NULL, amount bigint NOT NULL, document_id text NOT NULL, number text NOT NULL, url text NOT NULL)`)
@@ -39,7 +39,7 @@ async function buyer() {
   await db.execute(sql`INSERT INTO invoice_fixture_party VALUES(${actor.userId}::uuid,'Original Native Buyer','native@example.test')`)
   return actor
 }
-const request = (items, operationId) => ({ operationId, market: 'market', lines: items.map(item => ({ variantId: item.variantId, quantity: 1 })),
+const request = (items, operationId) => ({ operationId, market: 'market', lines: items.map(item => ({ variantId: item.variantId, qty: 1 })),
   destinationCountry: 'DE', address: { ...origin, name: 'Native Buyer' }, deliveries: items.map(item => ({ vendorId: item.vendorId, serviceId: 'delivery' })), promotion: null, credit: null })
 let observed = 0, submissions = 0, reads = 0
 function track(client) {
@@ -56,7 +56,7 @@ function runtime(connection) {
     assert.equal(spec.customer.name, 'Original Native Buyer')
     assert.equal(spec.currency, 'EUR'); assert.equal(spec.lang, 'de')
     const result = { documentId: crypto.randomUUID(), documentNumber: 'NATIVE-ORIGINAL', documentUrl: 'https://documents.example/native-original' }
-    const total = spec.lineItems.reduce((sum, line) => sum + line.unitAmountMinor * BigInt(line.quantity), 0n)
+    const total = spec.lineItems.reduce((sum, line) => sum + line.unitAmountMinor * BigInt(line.qty), 0n)
     await pool.query('INSERT INTO marketplace_provider_document VALUES($1,$2,$3,$4,$5,$6,$7,$8)', [spec.idempotencyKey, credentials.owner,
       spec.docType, spec.currency, total.toString(), result.documentId, result.documentNumber, result.documentUrl])
     return result
@@ -106,12 +106,12 @@ const customerLock = 'SELECT id FROM settlement_fixture_customer WHERE id=$1 FOR
 try {
   const a = await seller(), b = await seller()
   const selected = await contend('SELECT id FROM vendor WHERE id=$1 FOR UPDATE', [a.vendorId], [
-    q => q.transaction(tx => selectSellerInvoiceIssuer(tx, scope, a.actor, { operationId: 'select-one', issuerId: a.issuer.id, currency: 'EUR', language: 'de' })),
-    q => q.transaction(tx => selectSellerInvoiceIssuer(tx, scope, a.actor, { operationId: 'select-one', issuerId: a.issuer.id, currency: 'EUR', language: 'de' })),
+    q => q.transaction(tx => selectVendorInvoiceIssuer(tx, scope, a.actor, { operationId: 'select-one', issuerId: a.issuer.id, currency: 'EUR', language: 'de' })),
+    q => q.transaction(tx => selectVendorInvoiceIssuer(tx, scope, a.actor, { operationId: 'select-one', issuerId: a.issuer.id, currency: 'EUR', language: 'de' })),
   ])
   assert.ok(selected.every(result => result.ok), selected.find(result => !result.ok)?.error)
   assert.deepEqual(selected[0].value, selected[1].value)
-  await db.transaction(tx => selectSellerInvoiceIssuer(tx, scope, b.actor, { operationId: 'select-one', issuerId: b.issuer.id, currency: 'EUR', language: 'de' }))
+  await db.transaction(tx => selectVendorInvoiceIssuer(tx, scope, b.actor, { operationId: 'select-one', issuerId: b.issuer.id, currency: 'EUR', language: 'de' }))
   const actor = await buyer(), purchaseInput = request([a, b], 'same-purchase')
   const prepared = await contend(customerLock, [actor.userId], [
     q => q.transaction(tx => prepareMarketplacePurchase(tx, deps, actor, purchaseInput, attribution)),
@@ -171,8 +171,8 @@ try {
   assert.equal((await issueMarketplaceDocument(connection.q, deps, admin, rt, pending.id)).document.document.state, 'reconciliation_required')
   const previousCalls = submissions
   const replacement = await connectMarketplaceInvoiceIssuer(db, scope, a.actor, 'seller', ring, verifier, input('rotated'))
-  await db.transaction(tx => selectSellerInvoiceIssuer(tx, scope, a.actor, { operationId: 'rotated', issuerId: replacement.id, currency: 'EUR', language: 'de' }))
-  assert.equal((await getSellerInvoiceSelections(db, scope, a.actor))[0].issuerId, replacement.id)
+  await db.transaction(tx => selectVendorInvoiceIssuer(tx, scope, a.actor, { operationId: 'rotated', issuerId: replacement.id, currency: 'EUR', language: 'de' }))
+  assert.equal((await getVendorInvoiceSelections(db, scope, a.actor))[0].issuerId, replacement.id)
   await db.transaction(tx => setInvoiceIssuerActive(tx, { ownerRef: a.issuer.ownerRef }, a.issuer.id, false))
   const recovered = await contend('SELECT idempotency_key FROM invoice_document WHERE idempotency_key=$1 FOR UPDATE', [`invoice-bound:v1:${pending.id}`], [
     (q, reader) => reconcileMarketplaceDocument(q, deps, admin, reader, pending.id),

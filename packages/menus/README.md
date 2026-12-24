@@ -10,9 +10,9 @@ npm install @openprim/menus @openprim/db drizzle-orm @electric-sql/pglite
 
 ```ts
 import { addMenuItem, createMenu, getMenuTree, menuLinks, menusSchema, pushSchema, saveMenu } from '@openprim/menus'
-import { createPgliteClient } from '@openprim/db/postgres/pglite'
+import { pglite } from '@openprim/db/pglite'
 
-const db = createPgliteClient({ schema: menusSchema })
+const db = pglite(menusSchema)
 await pushSchema(db) // creates the tables, once
 
 const editor = { userId: 'user-1', capabilities: ['menus.manage'] } // `auth.require` gives you this
@@ -60,6 +60,6 @@ export const ALL = ({ request }: { request: Request }) =>
 
 ## Databases and limits
 
-The example runs on PGlite, a Postgres that lives inside your process. In production, use another client from `@openprim/db`: a Postgres one, or `createD1Client` for Cloudflare D1. For D1 migration files, `menusD1Sql()` gives the statements.
+The example runs on PGlite, a Postgres that lives inside your process. In production, use another client from `@openprim/db`: a Postgres one, or `d1` for Cloudflare D1. For D1 migration files, `menusD1Sql()` gives the statements.
 
 Links can be `http`, `https`, `mailto` or a path that starts with `/`. A menu holds up to 200 items, 5 levels deep.

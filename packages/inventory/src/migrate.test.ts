@@ -1,12 +1,12 @@
 import { sql } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
-import { createPgliteClient } from '@openprim/db/pglite'
+import { pglite } from '@openprim/db/pglite'
 import { pushSchema } from './migrate.js'
 import { inventorySchema } from './schema.js'
 
 describe('pushSchema', () => {
   it('creates all inventory foundation tables', async () => {
-    const db = createPgliteClient({ schema: inventorySchema })
+    const db = pglite(inventorySchema)
     await pushSchema(db)
 
     const rows = await db.execute(sql`

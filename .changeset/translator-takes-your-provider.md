@@ -9,7 +9,7 @@ The translator uses the AI providers you pass, and it finds by itself what is ou
 
 | Before | After |
 |---|---|
-| `setAdapterFactories({ google: … })`, then `translateEntity(db, { …, modelId })` | `translateEntity(db, { …, fallbackChain: [{ adapter: makeGoogleAdapter({ apiKey }), model }] })` |
+| `setAdapterFactories({ google: … })`, then `translateEntity(db, { …, modelId })` | `translateEntity(db, { …, fallbackChain: [{ adapter: google(apiKey), model }] })` |
 | `translateTexts({ fallbackChain, modelId })` | the model is in the first entry of `fallbackChain` |
 | `createTranslationWorker({ q, registry, source, idempotencyStore, selectStale })` and `worker.runSweep({ limitPerLocale })`, also from `@openprim/i18n-translator/worker` | `translateOutdated(db, { source, fallbackChain, limit })`, called by your timer or by a handler of `createJobs` |
 | the job `TRANSLATION_SWEEP_JOB` (`i18n.translation.sweep`), `idempotencyKey`, and the types `StaleUnit`, `TranslationWorker`, `TranslationWorkerEnv`, `CreateTranslationWorkerDeps` | gone |

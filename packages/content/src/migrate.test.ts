@@ -1,7 +1,7 @@
 import { sql } from 'drizzle-orm'
 import { beforeEach, describe, expect, it } from 'vitest'
 import type { Querier, TransactionalDatabase } from '@openprim/db'
-import { createPgliteClient } from '../../db/src/postgres/pglite.js'
+import { pglite } from '../../db/src/postgres/pglite.js'
 import { contentEntries, contentSchema, type ContentSchema } from './schema.js'
 import type { Actor } from '@openprim/util/actor'
 import { exportContent, importContent, ContentMigrateError } from './migrate.js'
@@ -17,7 +17,7 @@ function sanitize(raw: string): string {
 }
 
 async function db(): Promise<TransactionalDatabase<ContentSchema>> {
-  const db = createPgliteClient({ schema: contentSchema })
+  const db = pglite(contentSchema)
   await pushSchema(db)
   return db as unknown as TransactionalDatabase<ContentSchema>
 }

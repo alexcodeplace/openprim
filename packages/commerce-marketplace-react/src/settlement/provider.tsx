@@ -1,20 +1,20 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
 import { useErrorOnScreen } from '@openprim/util/react'
 import { stopped } from '../calls.js'
-import type { SellerWorkspace, SellerWorkspaceBinding, SellerSettlementProviderProps } from './types.js'
-import { SellerBindingError, safeError, invalid } from './errors.js'
-import { reviveSellerWorkspace } from './revive.js'
+import type { VendorWorkspace, VendorWorkspaceBinding, VendorSettlementProviderProps } from './types.js'
+import { VendorBindingError, safeError, invalid } from './errors.js'
+import { reviveVendorWorkspace } from './revive.js'
 import * as input from './input.js'
 import * as v from './value.js'
 
-const Context = createContext<SellerWorkspaceBinding | null>(null)
-interface Display { data: SellerWorkspace | null; pending: boolean; needsReload: boolean; error: SellerBindingError | null }
-function owned(value: unknown, userId: string): SellerWorkspace {
-  const data = reviveSellerWorkspace(value)
+const Context = createContext<VendorWorkspaceBinding | null>(null)
+interface Display { data: VendorWorkspace | null; pending: boolean; needsReload: boolean; error: VendorBindingError | null }
+function owned(value: unknown, userId: string): VendorWorkspace {
+  const data = reviveVendorWorkspace(value)
   if (data.profile !== null && data.profile.ownerUserId !== userId) invalid()
   return data
 }
-function Session(props: SellerSettlementProviderProps): ReactElement {
+function Session(props: VendorSettlementProviderProps): ReactElement {
   const { client, userId, children } = props
   if (!client || ['read', 'apply', 'saveShipping', 'requestPayout', 'cancelPayout', 'mature'].some(key => typeof client[key as keyof typeof client] !== 'function')) invalid()
   const [display, setDisplay] = useState<Display>(() => ({ data: props.initialData == null ? null : owned(props.initialData, userId), pending: false, needsReload: false, error: null }))
@@ -32,12 +32,12 @@ function Session(props: SellerSettlementProviderProps): ReactElement {
   }, [client])
   const actions = useMemo(() => {
     /** `prepare` checks the input, and gives back what asks the server. What goes wrong is in `error`, and thrown. */
-    const run = (read: boolean, prepare: () => () => Promise<unknown>): Promise<SellerWorkspace> => onScreen.run(async () => {
+    const run = (read: boolean, prepare: () => () => Promise<unknown>): Promise<VendorWorkspace> => onScreen.run(async () => {
       if (!mounted.current || transport.current !== client) throw stopped()
       let ask: () => Promise<unknown>
       try {
-        if (running.current) throw new SellerBindingError('SELLER_BINDING_BUSY')
-        if (!read && (current.current.needsReload || settledClient.current !== client)) throw new SellerBindingError('SELLER_BINDING_REFRESH_REQUIRED')
+        if (running.current) throw new VendorBindingError('SELLER_BINDING_BUSY')
+        if (!read && (current.current.needsReload || settledClient.current !== client)) throw new VendorBindingError('SELLER_BINDING_REFRESH_REQUIRED')
         ask = prepare()
       } catch (reason) {
         const error = safeError(reason)
@@ -54,7 +54,7 @@ function Session(props: SellerSettlementProviderProps): ReactElement {
         if (!active()) throw stopped()
         const next = { data, pending: false, needsReload: false, error: null }
         current.current = next; setDisplay(next)
-        return reviveSellerWorkspace(data)
+        return reviveVendorWorkspace(data)
       } catch (reason) {
         if (!active()) throw stopped()
         const error = safeError(reason)
@@ -70,18 +70,18 @@ function Session(props: SellerSettlementProviderProps): ReactElement {
       requestPayout: value => run(false, () => { const request = input.payout(value); return () => client.requestPayout(request) }),
       cancelPayout: value => run(false, () => { const id = v.uuid(value); return () => client.cancelPayout(id) }),
       mature: value => run(false, () => { const currency = v.currency(value); return () => client.mature(currency) }),
-    } satisfies Partial<SellerWorkspaceBinding>
+    } satisfies Partial<VendorWorkspaceBinding>
   }, [client, userId, onScreen])
-  const value = useMemo<SellerWorkspaceBinding>(() => ({ ...display, ...actions, needsReload: display.needsReload || settledClient.current !== client,
-    data: display.data === null ? null : reviveSellerWorkspace(display.data), get error() { return onScreen.use(display.error) } }), [display, client, actions, onScreen])
+  const value = useMemo<VendorWorkspaceBinding>(() => ({ ...display, ...actions, needsReload: display.needsReload || settledClient.current !== client,
+    data: display.data === null ? null : reviveVendorWorkspace(display.data), get error() { return onScreen.use(display.error) } }), [display, client, actions, onScreen])
   return <Context.Provider value={value}>{children}</Context.Provider>
 }
-export function SellerSettlementProvider(props: SellerSettlementProviderProps): ReactElement {
+export function VendorSettlementProvider(props: VendorSettlementProviderProps): ReactElement {
   const userId = v.uuid(props.userId), scopeKey = v.text(props.scopeKey, 256)
   return <Session key={JSON.stringify([userId, scopeKey])} {...props} userId={userId} />
 }
-export function useSellerSettlement(): SellerWorkspaceBinding {
+export function useVendorSettlement(): VendorWorkspaceBinding {
   const value = useContext(Context)
-  if (!value) throw new SellerBindingError('SELLER_BINDING_PROVIDER_MISSING')
+  if (!value) throw new VendorBindingError('SELLER_BINDING_PROVIDER_MISSING')
   return value
 }

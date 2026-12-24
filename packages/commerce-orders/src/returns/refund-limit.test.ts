@@ -1,6 +1,6 @@
 import { eq } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
-import { createPgliteClient } from '@openprim/db/pglite'
+import { pglite } from '@openprim/db/pglite'
 import { system } from '@openprim/util/actor'
 import { claimForCharge } from '../claim-for-charge.js'
 import { createOrder } from '../create-order.js'
@@ -20,7 +20,7 @@ const port: RefundPort = async (req) => ({
 
 /** A paid order. Lines are `[price of one piece before tax, pieces]`. */
 async function paidOrder(pieces: [bigint, number][], money: { tax?: bigint; shipping?: bigint; discount?: bigint } = {}, vendorId: string | null = null) {
-  const db = createPgliteClient({ schema: ordersSchema })
+  const db = pglite(ordersSchema)
   await pushSchema(db)
   const lines: NewOrder['lines'] = pieces.map(([unitPrice, qty]) => ({
     variantId: crypto.randomUUID(), kind: 'physical', qty, unitPrice, lineTotal: unitPrice * BigInt(qty), currency: 'EUR', vendorId,

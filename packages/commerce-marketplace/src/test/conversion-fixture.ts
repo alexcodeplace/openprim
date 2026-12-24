@@ -1,6 +1,6 @@
 import { and, eq, inArray, ne, or, sql } from 'drizzle-orm'
 import { bigint, jsonb, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core'
-import { createPgliteClient } from '@openprim/db/pglite'
+import { pglite } from '@openprim/db/pglite'
 import type { PostgresTransaction } from '@openprim/db'
 import { pushAccountsSchema } from '@openprim/ledger/accounts'
 import { pushProgramsSchema } from '../programs.js'
@@ -28,7 +28,7 @@ export const conversionSource = pgTable('program_test_purchase', {
 const userVisitor = pgTable('program_test_visitor', { userId: uuid('user_id').primaryKey(), visitorRef: text('visitor_ref') })
 export const conversionFixtureSchema = { ...programConversionsSchema, ...hostHarnessTables, conversionSource, userVisitor }
 export type ConversionFixtureSchema = typeof conversionFixtureSchema
-export type ConversionFixtureDb = ReturnType<typeof createPgliteClient<ConversionFixtureSchema>>
+export type ConversionFixtureDb = ReturnType<typeof pglite<ConversionFixtureSchema>>
 
 export const purchaseReader: ProgramPurchaseReader<ConversionFixtureSchema> = {
   async readPurchase(tx, checkoutId, _programKey) {
@@ -77,7 +77,7 @@ export function screening(): Record<string, AdapterConfig> {
   }
 }
 export async function prepareConversionFixture<S extends ConversionFixtureSchema>(
-  db: ReturnType<typeof createPgliteClient<S>>,
+  db: ReturnType<typeof pglite<S>>,
 ): Promise<void> {
   const statements = [
     sql`CREATE TABLE users (id uuid PRIMARY KEY, email text, email_index text, phone_index text,
@@ -111,7 +111,7 @@ export async function prepareConversionFixture<S extends ConversionFixtureSchema
   await pushProgramConversionsSchema(db)
 }
 export async function makeConversionFixture(): Promise<ConversionFixtureDb> {
-  const db = createPgliteClient({ schema: conversionFixtureSchema })
+  const db = pglite(conversionFixtureSchema)
   await prepareConversionFixture(db)
   return db
 }

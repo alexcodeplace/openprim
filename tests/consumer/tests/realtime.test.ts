@@ -14,7 +14,7 @@ import {
   acceptHibernatable,
   broadcastFrame,
   computeOffline,
-  makeQueueConsumer,
+  createQueueConsumer,
   publishEvent,
   verifyInternalSecret,
 } from '@openprim/realtime/server'
@@ -118,13 +118,13 @@ describe('realtime consumer fixture (Gate 3)', () => {
     expect(verifyInternalSecret(null, expected)).toBe(false)
   })
 
-  it('publishEvent → makeQueueConsumer delivers once; dispatch throw retries (no double-deliver)', async () => {
+  it('publishEvent → createQueueConsumer delivers once; dispatch throw retries (no double-deliver)', async () => {
     type E = RealtimeEvent<'notify', { text: string }>
     const delivered: E[] = []
     const dispatch = vi.fn(async (event: E) => {
       delivered.push(event)
     })
-    const consumer = makeQueueConsumer<E>(dispatch)
+    const consumer = createQueueConsumer<E>(dispatch)
 
     const queueMessages: E[] = []
     await publishEvent(
@@ -160,7 +160,7 @@ describe('realtime consumer fixture (Gate 3)', () => {
     const failDispatch = vi.fn(async () => {
       throw new Error('do down')
     })
-    const failConsumer = makeQueueConsumer<E>(failDispatch)
+    const failConsumer = createQueueConsumer<E>(failDispatch)
     const failMsg = {
       id: 'm2',
       timestamp: new Date(),
@@ -190,7 +190,7 @@ describe('realtime consumer fixture (Gate 3)', () => {
     expect(typeof broadcastFrame).toBe('function')
     expect(typeof verifyInternalSecret).toBe('function')
     expect(typeof publishEvent).toBe('function')
-    expect(typeof makeQueueConsumer).toBe('function')
+    expect(typeof createQueueConsumer).toBe('function')
     expect(typeof computeOffline).toBe('function')
   })
 })

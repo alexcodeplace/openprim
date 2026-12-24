@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { createD1Client } from '@openprim/db/sqlite/d1'
+import { d1 } from '@openprim/db/d1'
 import { menusSchema, pushSchema, type MenuChange, type MenusDb } from '@openprim/menus'
 import { handleMenus } from '@openprim/menus/http'
 import { startD1 } from '@tooling/vitest-config/d1'
@@ -14,7 +14,7 @@ let user: { userId: string; capabilities: string[] } | null
 beforeAll(async () => {
   const started = await startD1()
   stop = started.stop
-  db = createD1Client(started.binding as Parameters<typeof createD1Client>[0], { schema: menusSchema })
+  db = d1(started.binding as Parameters<typeof d1>[0], menusSchema)
   await pushSchema(db)
 }, 120_000)
 afterAll(() => stop?.())

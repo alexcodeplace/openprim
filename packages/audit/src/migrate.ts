@@ -1,6 +1,6 @@
 import type { Querier } from '@openprim/db'
 import { createInTurn, isD1Client } from '@openprim/db/locking'
-import type { PortableQuerier } from '@openprim/db/sqlite/d1'
+import type { PortableQuerier } from '@openprim/db/d1'
 import { sql } from 'drizzle-orm'
 import type { AuditSchema } from './schema.js'
 

@@ -106,8 +106,8 @@ export async function priceCheckout<S extends OrdersSchema>(
 
   const taxed = { currency, priceMode, rate }
   const priced = priceTaxedLines({ currency, lines: [
-    ...cart.lines.map(({ variantId, qty, price }) => ({ ...taxed, id: variantId, unitAmountMinor: price.amount, quantity: qty, discountMinor: off.get(variantId) ?? 0n })),
-    { ...taxed, id: 'shipping', unitAmountMinor: shipping ?? 0n, quantity: 1, discountMinor: 0n },
+    ...cart.lines.map(({ variantId, qty, price }) => ({ ...taxed, id: variantId, unitAmountMinor: price.amount, qty: qty, discountMinor: off.get(variantId) ?? 0n })),
+    { ...taxed, id: 'shipping', unitAmountMinor: shipping ?? 0n, qty: 1, discountMinor: 0n },
   ] })
   const shipped = priced.lines[cart.lines.length]!
 

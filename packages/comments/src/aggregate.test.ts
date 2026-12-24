@@ -1,7 +1,7 @@
 import { sql, type SQLWrapper } from 'drizzle-orm'
 import { startD1 } from '@tooling/vitest-config/d1'
-import { createPgliteClient } from '@openprim/db/pglite'
-import { createD1Client } from '@openprim/db/sqlite/d1'
+import { pglite } from '@openprim/db/pglite'
+import { d1 } from '@openprim/db/d1'
 import { describe, expect, it, vi } from 'vitest'
 import {
   buildCommentAggregateSubquery,
@@ -36,7 +36,7 @@ const moderator: Actor = { userId: 'moderator', capabilities: ['comments.moderat
 const noComments = { published: 0, pending: 0, total: 0 }
 
 async function postgresFixture(): Promise<TestFixture> {
-  const db = createPgliteClient()
+  const db = pglite()
   try {
     await db.$client.exec(commentsTableSql())
     return { db, close: () => db.$client.close() }
@@ -48,7 +48,7 @@ async function postgresFixture(): Promise<TestFixture> {
 
 async function d1Fixture(): Promise<TestFixture> {
   const { binding, stop } = await startD1(commentsD1Sql())
-  return { db: createD1Client(binding), close: stop }
+  return { db: d1(binding), close: stop }
 }
 
 async function seed(db: TestDatabase): Promise<void> {

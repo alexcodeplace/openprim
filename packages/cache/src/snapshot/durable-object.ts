@@ -17,7 +17,7 @@ const KEYS_PER_CALL = 128
  * undoes the groups already written when a later one fails; and holds back other calls from inside the same object, which the
  * object's input gate does not.
  */
-export function createDurableObjectSnapshotStore(storage: Pick<DurableObjectStorage, 'transaction'>): SnapshotStore {
+export function durableObjectSnapshots(storage: Pick<DurableObjectStorage, 'transaction'>): SnapshotStore {
   return {
     async keep(entries) {
       assertEntries(entries)

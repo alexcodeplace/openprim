@@ -1,4 +1,4 @@
-import { d1AssertPreviousChanges, type D1PreparedContribution } from '@openprim/db/sqlite/d1'
+import { d1AssertPreviousChanges, type D1PreparedContribution } from '@openprim/db/d1'
 import type { Actor } from '@openprim/util/actor'
 import {
   definitionD1Contribution,

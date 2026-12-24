@@ -1,7 +1,7 @@
 import { reactivateUser } from './reactivation.js'
 import { and, count, eq, isNotNull, gt, like, ne, not, or, sql } from 'drizzle-orm'
 import type { PostgresTransaction, Querier, TransactionalDatabase } from '@openprim/db'
-import type { D1Client, PortableQuerier } from '@openprim/db/sqlite/d1'
+import type { D1Client, PortableQuerier } from '@openprim/db/d1'
 import { sha256 } from '@openprim/util/crypto'
 import { generateOpaqueToken } from '@openprim/util/tokens'
 import { AuthError, EmailTakenError, InvalidSessionError, RateLimitedError, UserNotFoundError } from '../errors.js'

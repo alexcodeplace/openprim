@@ -38,13 +38,13 @@ export async function catalog<S extends PurchaseDbSchema>(tx: PostgresTransactio
     const [price] = await tx.select().from(variantPrice).where(and(eq(variantPrice.variantId, current.id), eq(variantPrice.currency, market.currency)))
     if (!price || price.priceMode !== market.priceMode) throw new PurchaseError('PURCHASE_UNAVAILABLE', 'price')
     const amount = v.money(price.amount, 'catalog.amount')
-    v.money(amount * BigInt(item.quantity), 'catalog.lineTotal')
+    v.money(amount * BigInt(item.qty), 'catalog.lineTotal')
     const categories = await tx.select({ id: productCategory.categoryId }).from(productCategory).where(eq(productCategory.productId, parent.id)).orderBy(asc(productCategory.categoryId))
     const tags = v.array(parent.tags, 'tags', 256).map(tag => v.text(tag, 'tag', 200))
     if (categories.length > 256) throw new PurchaseError('PURCHASE_UNAVAILABLE', 'categories')
     lines.push({ position, variantId: current.id, productId: parent.id, vendorId: seller.vendorId, vendorOwnerUserId: seller.ownerUserId,
       settlementPolicyRef: seller.settlementPolicyRef ?? null,
-      title: v.text(parent.title, 'title', 500), sku: v.text(current.sku, 'sku', 200), quantity: item.quantity, unitAmountMinor: amount,
+      title: v.text(parent.title, 'title', 500), sku: v.text(current.sku, 'sku', 200), quantity: item.qty, unitAmountMinor: amount,
       priceMode: market.priceMode, feeBasisPoints: seller.merchandiseFeeBasisPoints, categoryIds: categories.map(item => item.id), tags })
   }
   v.money(lines.reduce((sum, line) => sum + line.unitAmountMinor * BigInt(line.quantity), 0n), 'cartTotal')
