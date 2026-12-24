@@ -115,29 +115,27 @@ describe('metering internal helpers', () => {
     let statement: unknown
     const tx = fakeTransaction(async (query) => {
       statement = query
-      return {
-        rows: [
-          {
-            id: 'reservation-a',
-            tenant_id: 'tenant-a',
-            idempotency_key: 'request-a',
-            fingerprint: 'fingerprint-a',
-            account: 'account-a',
-            meter: 'api.calls',
-            period_id: 'period-a',
-            period_starts_at: '2026-07-01T00:00:00.000Z',
-            period_ends_at: '2026-08-01T00:00:00.000Z',
-            reserved_units: 3n,
-            committed_units: null,
-            status: 'reserved',
-            applied_included_units: 10n,
-            applied_hard_limit: 20n,
-            applied_overage: 'allow',
-            policy_version: 'policy-a',
-            expires_at: '2026-07-15T00:00:00.000Z',
-          },
-        ],
-      }
+      return [
+        {
+          id: 'reservation-a',
+          tenant_id: 'tenant-a',
+          idempotency_key: 'request-a',
+          fingerprint: 'fingerprint-a',
+          account: 'account-a',
+          meter: 'api.calls',
+          period_id: 'period-a',
+          period_starts_at: '2026-07-01T00:00:00.000Z',
+          period_ends_at: '2026-08-01T00:00:00.000Z',
+          reserved_units: 3n,
+          committed_units: null,
+          status: 'reserved',
+          applied_included_units: 10n,
+          applied_hard_limit: 20n,
+          applied_overage: 'allow',
+          policy_version: 'policy-a',
+          expires_at: '2026-07-15T00:00:00.000Z',
+        },
+      ]
     })
 
     await expect(
@@ -168,16 +166,14 @@ describe('metering internal helpers', () => {
   })
 
   it('rejects oversized reservation quantities before bigint conversion', async () => {
-    const tx = fakeTransaction(async () => ({
-      rows: [{
-        id: 'reservation-a', tenant_id: 'tenant-a', idempotency_key: 'request-a',
-        fingerprint: 'fingerprint-a', account: 'account-a', meter: 'api.calls', period_id: 'period-a',
-        period_starts_at: '2026-07-01T00:00:00.000Z', period_ends_at: '2026-08-01T00:00:00.000Z',
-        reserved_units: '1'.repeat(101), committed_units: null, status: 'reserved',
-        applied_included_units: '10', applied_hard_limit: null, applied_overage: 'deny',
-        policy_version: 'policy-a', expires_at: '2026-07-15T00:00:00.000Z',
-      }],
-    }))
+    const tx = fakeTransaction(async () => [{
+      id: 'reservation-a', tenant_id: 'tenant-a', idempotency_key: 'request-a',
+      fingerprint: 'fingerprint-a', account: 'account-a', meter: 'api.calls', period_id: 'period-a',
+      period_starts_at: '2026-07-01T00:00:00.000Z', period_ends_at: '2026-08-01T00:00:00.000Z',
+      reserved_units: '1'.repeat(101), committed_units: null, status: 'reserved',
+      applied_included_units: '10', applied_hard_limit: null, applied_overage: 'deny',
+      policy_version: 'policy-a', expires_at: '2026-07-15T00:00:00.000Z',
+    }])
 
     await expect(findByIdempotencyKey(tx as never, 'tenant-a', 'request-a')).rejects.toThrow('too many digits')
   })
