@@ -23,11 +23,13 @@ await db.insert(stockItem).values({ id: itemId, tenantId, name: 'Oak table' })
 
 const stock = { tenantId, itemId, locationId }
 await postReceipt(db, { ...stock, qty: 10, unitCost: 80, occurredAt: new Date() })
-await postIssue(db, { ...stock, qty: 3, method: 'weighted_average', occurredAt: new Date() })
+await postIssue(db, { ...stock, qty: 3, method: 'weighted_average', allowNegative: false, occurredAt: new Date() })
 
 const { qty } = await getOnHand(db, { tenantId, itemId }) // '7'
 ```
 
+**Pass `allowNegative: false` to `postIssue` if you only sell what is there.** It then throws an `OversoldError` when the stock is too low. Without it, `postIssue` sells more than there is: the stock goes below zero, and the cost of those goods is a guess until the next ones arrive.
+
 The example runs on PGlite, a Postgres that lives inside your process. In production, use another client from `@openprim/db`.
 
-`transferStock`, `recordCount`, `getValuation` and `getCogs` handle transfers, counts, stock value and cost of goods. Pick weighted average or FIFO when you create an item, and read `tenantId` from the session. To hold items during checkout, use [`@openprim/commerce-inventory`](https://www.npmjs.com/package/@openprim/commerce-inventory).
+`transferStock`, `recordCount`, `getValuation` and `getCogs` handle transfers, counts, stock value and cost of goods. `getCogs` counts sales and goods that a count found missing, but no transfers or adjustments. Pick weighted average or FIFO when you create an item, and read `tenantId` from the session. To hold items during checkout, use [`@openprim/commerce-inventory`](https://www.npmjs.com/package/@openprim/commerce-inventory).
