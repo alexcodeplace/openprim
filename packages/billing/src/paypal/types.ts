@@ -16,7 +16,7 @@ export type PaypalCreds = {
   merchantId?: string
   /** PayPal's test site, with the keys of a sandbox app. No money moves there. */
   sandbox?: boolean
-  /** Another address than PayPal's own, such as a stand-in for tests. When it is one of PayPal's, `sandbox` has to say the same or be left out. */
+  /** Another address than PayPal's own, such as a stand-in for tests. It decides, also beside `sandbox: false`. PayPal's live address is refused beside `sandbox: true`. */
   apiBaseUrl?: string
   fetch?: typeof fetch
 }
@@ -148,12 +148,12 @@ export function getPaypalFetch(creds: PaypalCreds): typeof fetch {
 
 const PAYPAL_HOST = /^api(?:-m)?\.(sandbox\.)?paypal\.com$/
 
-/** Refuses two settings of which one says test site and the other one live. */
+/** Refuses the live site when `sandbox: true` promises that no money moves. */
 export function getPaypalApiBaseUrl({ apiBaseUrl, sandbox }: PaypalCreds): string {
   const base = apiBaseUrl ?? (sandbox ? 'https://api-m.sandbox.paypal.com' : 'https://api-m.paypal.com')
   const own = PAYPAL_HOST.exec(URL.canParse(base) ? new URL(base).hostname : '')
-  if (own && typeof sandbox === 'boolean' && sandbox !== (own[1] !== undefined)) {
-    throw new InvalidRequestError(`PayPal got sandbox: ${sandbox} and the apiBaseUrl of its ${own[1] ? 'test' : 'live'} site. Leave one of them out`, { field: 'apiBaseUrl' })
+  if (sandbox === true && own && !own[1]) {
+    throw new InvalidRequestError('PayPal got sandbox: true and the apiBaseUrl of its live site. Leave one of them out', { field: 'apiBaseUrl' })
   }
   return base
 }
