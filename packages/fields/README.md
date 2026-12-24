@@ -101,4 +101,6 @@ To delete the values as well, make a backup with `exportFieldsBackup` and pass `
 
 Stop the older version of your app. Then run `moveOldFields(db, { groups })` after `pushSchema`, with the groups from your code. It copies what is in `field_values` and `field_groups`, and leaves those tables as they are. On D1, call it again until `done` is true. Until then, reading and saving values throws.
 
+Two kinds of records could each have a group with the same key, such as `specs`. Now a key belongs to one group, so `moveOldFields` calls them `product_specs` and `brand_specs`. Give it the groups with the key that they had, and use the new keys everywhere else.
+
 When it finds values without a group, it throws and names them. Add the group, or say that you don't need them: `leave: ['old_group.title']`.

@@ -56,25 +56,21 @@ export interface SetValuesOptions extends ChangeOptions {
  */
 export async function getValues(db: FieldsDb, ref: RecordRef, options: Pick<SetValuesOptions, 'cloneResolver'> = {}): Promise<StoredValues> {
   await assertOldFieldsMoved(db, db, isD1Client(db))
-  return stored(await snapshotEntity(db, toEntity(ref), options, { publishedOnly: true }))
+  return stored(await snapshotEntity(db, toEntity(ref), options, { publishedOnly: true }), options.cloneResolver)
 }
 
-export const stored = ({ decoded, version }: Pick<EntitySnapshot, 'decoded' | 'version'>): StoredValues => ({
-  values: Object.fromEntries(Object.entries(decoded).map(([key, group]) => [key, withoutEmpty(group.fields, group.values)] as const)
+export const stored = ({ decoded, version }: Pick<EntitySnapshot, 'decoded' | 'version'>, clones: CloneDefinitionResolver | undefined): StoredValues => ({
+  values: Object.fromEntries(Object.entries(decoded).map(([key, group]) => [key, withoutEmpty(group.fields, group.values, clones)] as const)
     .filter(([, values]) => Object.keys(values).length > 0)),
   version,
 })
 
 /** Every field has a node, also when nobody filled it in. Those read as `null`, or as a group or list with nothing in it. */
-function withoutEmpty(fields: readonly AnyFieldDefinition[], values: FieldValueMap): FieldValueMap {
+function withoutEmpty(fields: readonly AnyFieldDefinition[], values: FieldValueMap, clones: CloneDefinitionResolver | undefined): FieldValueMap {
   const filled = (field: AnyFieldDefinition, value: unknown): unknown => {
-    switch (field.type) {
-      case 'group': return withoutEmpty(fieldsIn(field.settings), value as FieldValueMap)
-      case 'clone': return Object.fromEntries(Object.entries(value as FieldValueMap).filter(([, each]) => each !== null))
-      case 'repeater': return (value as readonly RepeaterRow[]).map((row) => ({ ...row, values: withoutEmpty(fieldsIn(field.settings), row.values) }))
-      case 'flexible': return (value as readonly FlexibleRow[]).map((row) => ({ ...row, values: withoutEmpty(layoutOf(field, row)?.fields ?? [], row.values) }))
-      default: return value
-    }
+    if (field.type === 'group' || field.type === 'clone') return withoutEmpty(fieldsIn(field, clones), value as FieldValueMap, clones)
+    if (field.type !== 'repeater' && field.type !== 'flexible') return value
+    return (value as readonly Row[]).map((row) => ({ ...row, values: withoutEmpty(fieldsIn(field, clones, row), row.values, clones) }))
   }
   const result: Record<string, unknown> = {}
   for (const field of fields) {
@@ -87,9 +83,14 @@ function withoutEmpty(fields: readonly AnyFieldDefinition[], values: FieldValueM
 }
 
 const HOLDS_FIELDS: ReadonlySet<string> = new Set(['group', 'clone', 'repeater', 'flexible'])
-const fieldsIn = (settings: unknown) => (settings as { fields: readonly AnyFieldDefinition[] }).fields
-const layoutOf = (field: AnyFieldDefinition, { layoutKey }: { layoutKey?: string }) =>
-  (field.settings as { layouts: readonly FlexibleLayout[] }).layouts.find(({ key }) => key === layoutKey)
+type Row = RepeaterRow & Partial<Pick<FlexibleRow, 'layoutKey'>>
+
+/** The fields that a field consists of. In a flexible one, that depends on the layout of the row. */
+function fieldsIn(field: AnyFieldDefinition, clones: CloneDefinitionResolver | undefined, row?: Row): readonly AnyFieldDefinition[] {
+  if (field.type === 'clone') return clones?.resolve(field as never) ?? []
+  const { fields, layouts } = field.settings as { fields?: readonly AnyFieldDefinition[]; layouts?: readonly FlexibleLayout[] }
+  return fields ?? layouts?.find(({ key }) => key === row?.layoutKey)?.fields ?? []
+}
 
 /**
  * Saves values of a record. Needs the right `fields.edit`, and you check whether this person may change this record. A field that
@@ -116,14 +117,14 @@ export async function setValues(db: FieldsDb, actor: Actor, ref: RecordRef, valu
       const done = await readFieldsReceipt(reader, options.operationId)
       if (done) {
         assertReceiptReplay(done, receipt)
-        return { checks: [], writes: [], result: stored(before) }
+        return { checks: [], writes: [], result: stored(before, options.cloneResolver) }
       }
     }
     if (options.version !== undefined && options.version !== before.version) throw new FieldValuesChangedError(ref)
-    if (Object.keys(values).length === 0) return { checks: [], writes: [], result: stored(before) }
+    if (Object.keys(values).length === 0) return { checks: [], writes: [], result: stored(before, options.cloneResolver) }
 
     const { checks, writes, after } = await planValues(db, reader, actor, entity, values, before, { ...options, context })
-    const result = stored(after)
+    const result = stored(after, options.cloneResolver)
     if (options.operationId !== undefined) {
       checks.push(isUnused(options.operationId))
       writes.push(fieldsReceiptWrite({ ...receipt, operationId: options.operationId, result: { version: result.version } }))
@@ -228,7 +229,7 @@ async function mergeValues(
   context: FieldValueContext,
   mayEditReadOnly: boolean,
 ): Promise<FieldValueMap> {
-  const stays = before ? withoutEmpty(before.fields, before.values) : {}
+  const { cloneResolver: clones } = context, stays = before ? withoutEmpty(before.fields, before.values, clones) : {}
   const at = (field: string) => `${group.key}.${field}`
   for (const key of Object.keys(input)) if (!group.fields.some((field) => field.key === key)) throw new FieldValidationError(at(key), 'there is no such field')
   const check = async (field: AnyFieldDefinition, value: unknown) => {
@@ -252,30 +253,34 @@ async function mergeValues(
       next[field.key] = await check(field, given)
     }
   }
+  const filled = withoutEmpty(group.fields, next, clones)
   for (const { key, required, type } of group.fields) {
-    if (required && type !== 'password' && (next[key] === undefined || next[key] === null || next[key] === '')) throw new FieldValidationError(at(key), 'is required')
+    if (required && type !== 'password' && (filled[key] === undefined || filled[key] === '')) throw new FieldValidationError(at(key), 'is required')
   }
-  const changed = mayEditReadOnly ? null : await changedReadOnly(group.fields, stays, withoutEmpty(group.fields, next), group.key)
+  const changed = mayEditReadOnly ? null : await changedReadOnly(group.fields.filter(({ key }) => input[key] !== undefined), stays, filled, group.key, clones)
   if (changed) throw new FieldValidationError(changed, 'is read-only')
   return next
 }
 
 /** The first read-only field that has another value than before. In a new row, that is one that has a value at all. */
-async function changedReadOnly(fields: readonly AnyFieldDefinition[], before: FieldValueMap, after: FieldValueMap, path: string): Promise<string | null> {
+async function changedReadOnly(
+  fields: readonly AnyFieldDefinition[], before: FieldValueMap, after: FieldValueMap, path: string, clones: CloneDefinitionResolver | undefined,
+): Promise<string | null> {
   for (const field of fields) {
     const was = before[field.key], is = after[field.key], at = `${path}.${field.key}`
     if (field.readOnly) {
       if (await fieldsRequestHash(was ?? null) !== await fieldsRequestHash(is ?? null)) return at
       continue
     }
-    if (field.type === 'group') {
-      const changed = await changedReadOnly(fieldsIn(field.settings), (was ?? {}) as FieldValueMap, (is ?? {}) as FieldValueMap, at)
+    if (!HOLDS_FIELDS.has(field.type)) continue
+    if (field.type === 'group' || field.type === 'clone') {
+      const changed = await changedReadOnly(fieldsIn(field, clones), (was ?? {}) as FieldValueMap, (is ?? {}) as FieldValueMap, at, clones)
       if (changed) return changed
+      continue
     }
-    if (field.type !== 'repeater' && field.type !== 'flexible') continue
-    for (const [index, row] of ((is ?? []) as readonly (RepeaterRow & { layoutKey?: string })[]).entries()) {
-      const old = ((was ?? []) as readonly (RepeaterRow & { layoutKey?: string })[]).find(({ rowId, layoutKey }) => rowId === row.rowId && layoutKey === row.layoutKey)
-      const changed = await changedReadOnly(field.type === 'repeater' ? fieldsIn(field.settings) : layoutOf(field, row)?.fields ?? [], old?.values ?? {}, row.values, `${at}.${index}`)
+    for (const [index, row] of ((is ?? []) as readonly Row[]).entries()) {
+      const old = ((was ?? []) as readonly Row[]).find(({ rowId, layoutKey }) => rowId === row.rowId && layoutKey === row.layoutKey)
+      const changed = await changedReadOnly(fieldsIn(field, clones, row), old?.values ?? {}, row.values, `${at}.${index}`, clones)
       if (changed) return changed
     }
   }
