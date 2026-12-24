@@ -1,5 +1,11 @@
 # @openprim/ui-astryx
 
+## 0.1.1
+
+### Patch Changes
+
+- c5ca556: The descriptions say in plain words what the packages are and whom they are for.
+
 ## 0.1.0
 
 ### Minor Changes
