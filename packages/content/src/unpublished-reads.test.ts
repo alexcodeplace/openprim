@@ -19,7 +19,7 @@ async function postgres() {
   const db = createPgliteClient({ schema: contentSchema })
   cleanups.push(() => db.$client.close())
   await pushSchema(db as never)
-  return { dialect: 'postgres' as const, run: async (query: SQL) => (await db.execute(query)).rows }
+  return { dialect: 'postgres' as const, run: (query: SQL) => db.execute(query) }
 }
 async function d1() {
   const worker = new Miniflare({ modules: true, script: 'export default { fetch() { return new Response("ok") } }', d1Databases: ['DB'] })
