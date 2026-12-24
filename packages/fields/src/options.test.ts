@@ -81,6 +81,50 @@ describe.each(await bothDatabases())('values of an options page on %s', (_name, 
   })
 })
 
+describe.each(await bothDatabases())('read-only fields of an options page on %s', (_name, { db, teardown }) => {
+  afterAll(() => teardown())
+
+  it('change only for somebody with the right fields.editReadOnly', async () => {
+    const field = (key: string, type: string, more: object = {}) => ({ key, name: key, label: key, type, settings: {}, ...more }), readOnly = true
+    const price = field('price', 'number', { readOnly, defaultValue: 10 })
+    const facts = {
+      key: 'shop_facts', title: 'Facts', active: true, location: [[{ parameter: 'optionsPage', operator: 'eq', value: 'shop' }]],
+      fields: [
+        field('title', 'text'), field('score', 'number', { readOnly }), field('note', 'richText', { readOnly }),
+        field('since', 'date', { readOnly, settings: { inputFormat: 'Y-m-d', displayFormat: 'Y-m-d', returnFormat: 'Y-m-d' } }),
+        field('box', 'group', { settings: { fields: [price] } }), field('rows', 'repeater', { settings: { fields: [price] } }),
+        field('parts', 'flexible', { settings: { layouts: [{ key: 'offer', name: 'offer', label: 'Offer', fields: [price] }] } }),
+      ],
+    } as unknown as FieldGroup
+    const { actor: admin, options: { authorization } } = person(), options = { authorization, sanitizer: { sanitizeHtml: (html: string) => html } }
+    const { actor: editor } = person(['options.read', 'options.write']), { actor: chief } = person(['options.read', 'options.write', 'fields.editReadOnly'])
+    await pushSchema(db)
+    await registerFieldGroups(db, [facts])
+    await calls.createOptionsPage(db, admin, { definition: { ...definition, key: 'shop', title: 'Shop' }, operationId: 'shop' }, options)
+    const read = () => getOptionsValues(db, editor, { key: 'shop' }, options)
+    const save = async (actor: Actor, values: Record<string, unknown>) =>
+      setOptionsValues(db, actor, { key: 'shop', values: { shop_facts: values }, expectedVersion: (await read()).version, operationId: crypto.randomUUID() }, options)
+    const refused = (at: string) => ({ field: `shop_facts.${at}`, detail: 'is read-only' })
+    const row = (rowId: string, price: number) => ({ rowId, values: { price } }), offer = (price: number) => ({ rowId: 'a', layoutKey: 'offer', values: { price } })
+    const values = { title: 'Hello', score: 7.5, note: '<p>Hi</p>', since: '2026-08-22', box: { price: 1 }, rows: [row('a', 3)], parts: [offer(3)] }
+
+    await expect(save(editor, { score: 7.5 })).rejects.toMatchObject(refused('score'))
+    await save(chief, values)
+    await save(editor, { ...values, title: 'Bye' })
+    await save(editor, { title: 'Only this' })
+    for (const [at, change] of [
+      ['score', { score: 8 }], ['score', { score: null }], ['note', { note: '<p>Bye</p>' }], ['since', { since: '2026-08-23' }], ['box.price', { box: { price: 2 } }],
+      ['rows.0.price', { rows: [row('a', 4)] }], ['parts.0.price', { parts: [offer(4)] }], ['rows.1.price', { rows: [row('a', 3), row('b', 11)] }],
+    ] as const) await expect(save(editor, { title: 'Late', ...change })).rejects.toMatchObject(refused(at))
+    expect((await read()).values).toEqual({ shop_facts: { ...values, title: 'Only this' } })
+
+    // A new row can have the default.
+    await save(editor, { rows: [row('a', 3), row('b', 10)] })
+    await save(chief, { score: 8 })
+    expect((await read()).values).toMatchObject({ shop_facts: { title: 'Only this', score: 8, rows: [row('a', 3), row('b', 10)] } })
+  })
+})
+
 describe('options pages', () => {
   it('resolves code as authoritative while retaining DB collision metadata', async () => {
     const { db } = await fixture()

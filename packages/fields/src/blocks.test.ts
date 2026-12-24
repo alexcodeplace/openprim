@@ -193,6 +193,12 @@ describe.each(await bothDatabases())('the blocks of a record on %s', (_name, { d
 
     expect(await restoreFieldsRevision(db, system, { ...await next(), revisionId }, recordOptions())).toMatchObject({ kept: [] })
     expect(await page()).toEqual(before)
+
+    // Another type with the same id is a new block.
+    const other = defineFieldBlock({ key: 'comment', title: 'Comment', fieldGroupKeys: ['block_reviews'] }), { version } = (await getBlockDocument(db, writer, { ref }, recordOptions()))!
+    const swap = (rating: number) => saveBlocks(db, writer, { ref, document: { version: 1, roots: [{ ...review('c', { rating }), type: 'comment' }] }, version, parentRevisionId: 'r' }, { codeBlocks: [...codeBlocks, other] })
+    await expect(swap(5)).rejects.toMatchObject({ field: `roots.0.${at}.rating`, detail: 'is read-only' })
+    expect((await swap(3)).document.roots).toMatchObject([{ id: 'c', type: 'comment' }])
   })
 
   it('asks for a cloneResolver when a clone field in a block changed, and leaves one that stayed the same alone', async () => {

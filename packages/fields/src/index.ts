@@ -243,7 +243,6 @@ export {
   restoreFieldsRevision,
   type FieldsRevision,
   type FieldsLifecycleErrorShape,
-  type FieldsRevisionCursor,
   type FieldsRevisionPage,
   type FieldsRevisionDiff,
   type FieldsRevisionCommand,

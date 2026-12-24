@@ -47,7 +47,33 @@ Fields have one system now. Every field type works on every record, on Postgres 
 | a file field with `accept` | the same, and `setValues(…, { media })`, which tells the type and size of a file |
 | groups for two kinds of records with the same key, for example `specs` for `product` and for `brand` | a key belongs to one group: `product_specs` and `brand_specs`. Give `moveOldFields` the groups with the key that they had, and it changes the key. Everywhere else, use the new keys |
 
-No longer exported, because no app used them: `FIELD_TYPES`, `FIELD_KEY_RE`, `isMultipleCapable`, `validateValues`, `typedValues`, `InferValues`, `assertNoCrossGroupFieldKeyConflict`, `assertNoCodeKeyShadow`, `assertCanEditFields`, `assertCanManageGroups`, `FieldDefinitionVersionError`, `FieldsStoreContractError`, `isFieldsStoreContractError`, `legacyFieldToFinalDefinition`, `legacyFieldGroupToFinalDefinition`, `materializeLegacyFieldDefinitionVersion`, `referencedFieldDefinitionVersions`, `FieldDefinitionIntegrityError`, `isSanitizedFieldHtml`, `sanitizeFieldHtml`, `assertSerializableFieldPresentation`, `FIELD_DEFINITION_LIMITS`, `FIELD_VALUE_LIMITS`, `serializeFieldValue`, `deserializeFieldValue`, `isCanonicalFieldValuePath`, `repeaterRows`, `flexibleRows`, `resolveConditionalPath`, `evaluateConditionalRule`, `validateConditionalDependencies`, `queryFieldEntities`, `validateFieldsEntityQuery`, `resolveQueryFieldPath`, `validateBlockPublication`, `createFieldsAutosave`, `pruneFieldsAutosaves`, `FieldsImportError` (use `isFieldsImportError`), `predictPublishedFieldsImportCorpus`, `fieldsExportManifestHash`, `FieldsHeadlessError`, `isFieldsHeadlessError`, `FieldInputProps` and `FieldInputRegistry` of `@openprim/fields-react`, and the types `ScalarChoice` from `@openprim/fields/schema`, `FieldsMigrationCorpusCheckpoint`, `MigratedFieldValueNode`, `FieldsRecursiveEavMigrationPlan`, `FieldsAdapterKind`, `FieldsFlatCorpusReader`, `FieldsStoreErrorCode`, `FieldsAutosaveMutation`, `FieldsDefinitionEffects`, `FieldsCodeReconciliationPlan`, `FieldsAutosaveRetentionPolicy`, `FieldPredicate`, `FieldsEntityQuery`, `FieldsAuthorizedQueryScope`, `FieldsEntityQueryAdapter`.
+No longer exported from `@openprim/fields`:
+
+| Before | After |
+|---|---|
+| `FIELD_TYPES` | the type `FieldType`, or the list `COMPLETE_FIELD_TYPES` of `@openprim/fields-react` |
+| `FIELD_KEY_RE`, `isMultipleCapable`, `FIELD_DEFINITION_LIMITS`, `validateConditionalDependencies` | `parseFieldGroupDefinition` checks a group, and `parseFieldDefinition` one field |
+| `FIELD_VALUE_LIMITS`, `validateValues(group, values)` | `setValues` checks what it saves, and `validateFieldValue` one value |
+| `typedValues`, `InferValues` | `(await getValues(db, ref)).values[key]`, with a type of your own |
+| `assertNoCrossGroupFieldKeyConflict`, `assertNoCodeKeyShadow` | nothing. Values are kept by group, so two groups can have a field with the same key |
+| `assertCanEditFields(actor)` | `assertCan(actor, 'fields.edit')` from `@openprim/util/actor` |
+| `assertCanManageGroups(actor)` | your `authorization`, which the calls that change definitions ask |
+| the classes `FieldDefinitionVersionError`, `FieldDefinitionIntegrityError` | `isFieldDefinitionVersionError(error)`, `isFieldDefinitionIntegrityError(error)` |
+| `FieldsStoreContractError`, `FieldsHeadlessError`, `isFieldsStoreContractError`, `isFieldsHeadlessError`, type `FieldsStoreErrorCode` | `error.name` and `error.code` |
+| `FieldsImportError` | the same name from `@openprim/fields/migrate` |
+| `legacyFieldToFinalDefinition`, `legacyFieldGroupToFinalDefinition` | `defineFieldGroup`, which also takes the short form |
+| `materializeLegacyFieldDefinitionVersion`, `referencedFieldDefinitionVersions`, and the types `FieldsMigrationCorpusCheckpoint`, `MigratedFieldValueNode`, `FieldsRecursiveEavMigrationPlan`, `FieldsAdapterKind`, `FieldsFlatCorpusReader` | `moveOldFields`, with the types `MoveOldFieldsOptions` and `MovedFields` |
+| `sanitizeFieldHtml`, `isSanitizedFieldHtml`, `assertSerializableFieldPresentation` | `formatFieldValue`, which cleans rich text with your `sanitizer` |
+| `serializeFieldValue`, `deserializeFieldValue`, `isCanonicalFieldValuePath` | `encodeFieldValueNodes`, `decodeFieldValueNodes` |
+| `repeaterRows(value)`, `flexibleRows(value, layoutKey)` | `value`, `value.filter((row) => row.layoutKey === layoutKey)` |
+| `evaluateConditionalRule(rule, values)`, `resolveConditionalPath` | `evaluateConditionalLogic([[rule]], values)` |
+| `queryFieldEntities`, `validateFieldsEntityQuery`, `resolveQueryFieldPath`, and the types `FieldPredicate`, `FieldsEntityQuery`, `FieldsAuthorizedQueryScope`, `FieldsEntityQueryAdapter` | `queryEntities(db, { entityType, facets })` and the type `Facet`. It looks at the fields of a group itself, not inside its rows |
+| `validateBlockPublication` | `validateBlockDocument` |
+| `createFieldsAutosave`, `pruneFieldsAutosaves`, and the types `FieldsAutosaveMutation`, `FieldsAutosaveRetentionPolicy` | `captureFieldsRevision` with `FieldsRevisionCommand`, which keeps a version |
+| `predictPublishedFieldsImportCorpus`, `fieldsExportManifestHash` | nothing. `publishFieldsImport` of `@openprim/fields/migrate` checks this itself |
+| types `FieldsDefinitionEffects`, `FieldsCodeReconciliationPlan` | `FieldsDefinitionChangeOptions`, and nothing for the plan |
+| type `ScalarChoice` from `@openprim/fields/schema` | `string \| number` |
+| types `FieldInputProps`, `FieldInputRegistry` from `@openprim/fields-react` | `ReactFieldSurfaceProps`, `ReactFieldSurfaceRegistry` |
 
 In `@openprim/fields-react`:
 

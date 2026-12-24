@@ -174,7 +174,11 @@ describe('fields revisions', () => {
 
     const firstPage = await listFieldsRevisions(db, actor, { ref: entry, limit: 1 }, options)
     expect(firstPage.items).toHaveLength(1)
-    expect(firstPage.nextCursor).not.toBeNull()
+    expect(firstPage.nextCursor).toEqual(expect.any(String))
+    expect(await listFieldsRevisions(db, actor, { ref: entry, limit: 1, cursor: null }, options)).toEqual(firstPage)
+    for (const cursor of ['x', `2026-02-30T00:00:00.000Z|${source.id}`]) {
+      await expect(listFieldsRevisions(db, actor, { ref: entry, limit: 1, cursor }, options)).rejects.toMatchObject({ code: 'validation', field: 'cursor' })
+    }
     const secondPage = await listFieldsRevisions(db, actor, { ref: entry, limit: 1, cursor: firstPage.nextCursor! }, options)
     expect(secondPage.items).toHaveLength(1)
     expect(secondPage.items[0]!.id).not.toBe(firstPage.items[0]!.id)

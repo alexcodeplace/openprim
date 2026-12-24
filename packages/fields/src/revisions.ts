@@ -1,4 +1,5 @@
 import { sql, type SQL } from 'drizzle-orm'
+import { cursorAfter, readCursor } from '@openprim/db'
 import { isD1Client } from '@openprim/db/locking'
 import { can, type Actor } from '@openprim/util/actor'
 import { collectDefinitionVersions, STORED_BLOCK_POLICY, parseBlockDocument } from './blocks.js'
@@ -44,8 +45,11 @@ export interface FieldsRevision {
   readonly createdBy: string
   readonly sourceVersion: string
 }
-export interface FieldsRevisionCursor { readonly createdAt: Date; readonly id: string }
-export interface FieldsRevisionPage { readonly items: readonly FieldsRevision[]; readonly nextCursor: FieldsRevisionCursor | null }
+export interface FieldsRevisionPage {
+  readonly items: readonly FieldsRevision[]
+  /** For `cursor`, to get the next page. `null` at the end. */
+  readonly nextCursor: string | null
+}
 export interface FieldsRevisionDiff {
   readonly valuePaths: readonly { path: readonly (string | number)[]; kind: 'added' | 'removed' | 'changed' }[]
   readonly blockNodes: readonly { nodeId: string; kind: 'added' | 'removed' | 'moved' | 'changed' }[]
@@ -497,7 +501,8 @@ export async function listFieldsRevisions(
   actor: Actor,
   input: {
     ref: RecordRef
-    cursor?: FieldsRevisionCursor
+    /** The `nextCursor` of the page before. */
+    cursor?: string | null
     limit: number
     kind?: 'revision' | 'autosave'
     /** Only what was kept for this version of yours. */
@@ -508,11 +513,12 @@ export async function listFieldsRevisions(
   const ref = toEntity(input.ref)
   await assertFieldsAuthorized(contextOf(actor, options), 'read', ref)
   const limit = Math.min(Math.max(Number.isSafeInteger(input.limit) ? input.limit : 20, 1), 100)
-  if (input.cursor && (!(input.cursor.createdAt instanceof Date) || Number.isNaN(input.cursor.createdAt.getTime()) || !input.cursor.id)) throw new FieldsLifecycleError('validation', 'cursor is invalid', 'cursor')
+  const before = input.cursor == null ? null : readCursor(input.cursor)
+  if (input.cursor != null && !before) throw new FieldsLifecycleError('validation', 'cursor is invalid', 'cursor')
   const kindClause = input.kind ? sql`AND kind = ${input.kind}` : sql``
   const parentClause = input.parentRevisionId === undefined ? sql`` : sql`AND parent_revision_id = ${input.parentRevisionId}`
-  const cursorClause = input.cursor
-    ? sql`AND (created_at < ${input.cursor.createdAt.toISOString()} OR (created_at = ${input.cursor.createdAt.toISOString()} AND id < ${input.cursor.id}))`
+  const cursorClause = before
+    ? sql`AND (created_at < ${before.createdAt.toISOString()} OR (created_at = ${before.createdAt.toISOString()} AND id < ${before.id}))`
     : sql``
   const rows = await executeRows<RevisionRow>(db, sql`
     SELECT id, entity_type AS "entityType", entity_id AS "entityId",
@@ -530,7 +536,7 @@ export async function listFieldsRevisions(
   const last = items.at(-1)
   return Object.freeze({
     items: Object.freeze(items),
-    nextCursor: rows.length > limit && last ? Object.freeze({ createdAt: last.createdAt, id: last.id }) : null,
+    nextCursor: rows.length > limit && last ? cursorAfter(last) : null,
   })
 }
 

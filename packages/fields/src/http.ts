@@ -1,5 +1,6 @@
+import { readCursor } from '@openprim/db'
 import { assertCan, can, type Actor } from '@openprim/util/actor'
-import { date, flag, handleCalls, maybe, number, object, oneOf, orNull, read, refusal, shape, text, write, type CallOptions, type Reads } from '@openprim/util/calls'
+import { flag, handleCalls, maybe, number, object, oneOf, orNull, read, refusal, shape, text, write, type CallOptions, type Reads } from '@openprim/util/calls'
 import {
   definitionsIn, deleteBlockDocument, EMPTY_BLOCK_DOCUMENT_VERSION, getBlockDocument, resolveFieldBlocks,
   type BlockDocument, type BlockPolicy, type CodeFieldBlock, type FieldBlockChangeStrategy, type FieldBlockDefinition, type FieldBlockDefinitionPatch,
@@ -19,7 +20,7 @@ import {
 } from './options.js'
 import { recordOptions, saveBlocks } from './record-options.js'
 import { getValues, setValues, type GroupedValues, type SetValuesOptions, type StoredValues } from './record-values.js'
-import { captureFieldsRevision, diffFieldsRevisions, listFieldsRevisions, restoreFieldsRevision, type FieldsRevision, type FieldsRevisionCursor } from './revisions.js'
+import { captureFieldsRevision, diffFieldsRevisions, listFieldsRevisions, restoreFieldsRevision, type FieldsRevisionPage } from './revisions.js'
 import type { FieldGroup } from './schema.js'
 
 type Where = NonNullable<SetValuesOptions['where']>
@@ -84,10 +85,10 @@ const revisionId: Reads<string> = (value, field) => {
   if (typeof value !== 'string' || !UUID.test(value)) throw refusal('INVALID_INPUT', 422, field)
   return value
 }
-/** The time and the id of the last one on the page. */
-const revisionCursor: Reads<FieldsRevisionCursor> = (value, field) => {
-  const [at, id] = text(value, field).split(' ')
-  return { createdAt: date(at, field), id: revisionId(id, field) }
+/** The `nextCursor` of the page before. */
+const revisionCursor: Reads<string> = (value, field) => {
+  if (typeof value !== 'string' || !readCursor(value)) throw refusal('INVALID_INPUT', 422, field)
+  return value
 }
 
 /** In a patch, `undefined` takes a setting away. JSON has none, so `httpFields` sends `null` for it. */
@@ -187,10 +188,9 @@ export async function handleFields(request: Request, options: HandleFieldsOption
       await deleteBlockDocument(db, actor, await change(ref, version), calling)
     }),
 
-    listRevisions: read({ record, limit: maybe(number), cursor: maybe(orNull(revisionCursor)) }, async ({ record: ref, limit = 20, cursor }, actor): Promise<{ items: readonly FieldsRevision[]; nextCursor: string | null }> => {
+    listRevisions: read({ record, limit: maybe(number), cursor: maybe(orNull(revisionCursor)) }, async ({ record: ref, limit = 20, cursor }, actor): Promise<FieldsRevisionPage> => {
       await assertMayEdit(ref, actor)
-      const { items, nextCursor } = await listFieldsRevisions(db, actor, { ref, limit, cursor: cursor ?? undefined, kind: 'revision' }, calling)
-      return { items, nextCursor: nextCursor && `${nextCursor.createdAt.toISOString()} ${nextCursor.id}` }
+      return listFieldsRevisions(db, actor, { ref, limit, cursor, kind: 'revision' }, calling)
     }),
     diffRevisions: read({ record, leftRevisionId: revisionId, rightRevisionId: revisionId }, async ({ record: ref, ...ids }, actor) => {
       await assertMayEdit(ref, actor)

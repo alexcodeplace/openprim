@@ -85,7 +85,28 @@ One file with everything, in `@openprim/content/migrate`, and feeds:
 | `importContent(db, archive, { actor, mode, sanitize })` | `importContent(db, actor, archive, { mode, sanitize })` |
 | `feedFrom(db, { type: 'post' }, format, meta)` | `feedFrom(db, { types: ['post'] }, format, meta)` |
 
-No longer exported, because no app used them: `assertSanitize`, `normalizeContentInput`, `resolveContentStatus` (use `resolveContentStatuses`), `validateContentParent`, `decodeContentListQuery`, `predictPublishedContentImportCorpus`, `CONTENT_IMPORT_D1_STATEMENT_BUDGET`, `snapshotRevision`, the classes `ContentHierarchyError`, `ContentRouteError`, `ContentHeadlessError`, `ContentExportError`, `ContentStoreContractError` and their `is…` functions (`isContentStoreContractError`, `isContentImportError`, `isContentExportError`; look at `error.name` and `error.code`), and the types `EntityRef`, `ListQuery`, `StoreOpts`, `ContentInput` (now `ContentWriteInput`), `FinalContentEntry` (now `ContentEntry`), `NormalizedContentInput`, `ContentAction`, `ContentPage`, `ContentRevisionPage`, `ContentCountByStatusQuery`, `ContentD1ListSnapshot`, `PreparedContentListD1`, `ContentMigrationPhase`, `ContentMaterializedDefinition`, `ContentMigrationCorpusCheckpoint`, `ContentMigrationEntryProjection`, `ContentModelMigrationPlan`, `ContentFlatCorpusReader`, `ContentAdapterKind`, `ContentStoreErrorCode`, `ContentRouteErrorCode`, `ContentHeadlessErrorCode`, `ContentEntryCompletionRow`, `NormalizedContentRegistryRecord`, `ContentDefinitionVersion`, `FlatContentEntry`, `ContentTransitionDependencies`, `ContentPermanentDeleteDependencies`, `ContentPasswordDependencies`, `ContentOperationContracts`, `ContentOperationInput`, `ContentOperationOutput`, `ContentOperationError`, `ContentOperationResult`, `ContentOperationHandlers`, `ContentHeadlessRuntime`.
+No longer exported from `@openprim/content`:
+
+| Before | After |
+|---|---|
+| `assertSanitize`, `normalizeContentInput`, `validateContentParent`, type `NormalizedContentInput` | `createEntry` and `updateEntry` check this themselves |
+| `resolveContentStatus` | `resolveContentStatuses`, and find the one that you need |
+| `decodeContentListQuery` | `listEntries` checks the query |
+| `snapshotRevision` | `updateEntry` keeps a version of what was there |
+| `predictPublishedContentImportCorpus`, `CONTENT_IMPORT_D1_STATEMENT_BUDGET` | `previewImport` of `@openprim/content/migrate` says whether a file fits |
+| `ContentExportError`, `isContentExportError` | `ContentMigrateError` from `@openprim/content/migrate` |
+| `isContentImportError` | `error instanceof ContentImportError`, from `@openprim/content/migrate` |
+| `ContentHierarchyError`, `ContentRouteError`, `ContentHeadlessError`, `ContentStoreContractError`, their `is…` functions, and the types `ContentRouteErrorCode`, `ContentHeadlessErrorCode`, `ContentStoreErrorCode` | `error.name` and `error.code` |
+| types `ContentInput`, `FinalContentEntry`, `FlatContentEntry` | `ContentWriteInput`, `ContentEntry`, `ContentEntry` |
+| type `EntityRef` | `Pick<ContentEntry, 'id' \| 'slug' \| 'type'>` |
+| types `ListQuery`, `StoreOpts`, `ContentCountByStatusQuery`, `ContentD1ListSnapshot` | `EntryQuery` |
+| types `ContentPage`, `PreparedContentListD1` | `EntryList` |
+| type `ContentRevisionPage` | `Awaited<ReturnType<typeof listRevisions>>` |
+| type `ContentAction` | `ContentAuthorizationOperation` |
+| types `ContentTransitionDependencies`, `ContentPermanentDeleteDependencies`, `ContentPasswordDependencies` | `EntryChangeOptions`, `ChangeOptions`, `EntryPasswordOptions` |
+| types `ContentMigrationPhase`, `ContentMaterializedDefinition`, `ContentMigrationCorpusCheckpoint`, `ContentMigrationEntryProjection`, `ContentModelMigrationPlan`, `ContentFlatCorpusReader`, `ContentAdapterKind` | `moveOldContent` and its answer `MovedContent` |
+| types `ContentEntryCompletionRow`, `NormalizedContentRegistryRecord`, `ContentDefinitionVersion` | `$inferSelect` of the tables `contentEntries`, `contentTypeDefinitions` and `contentDefinitionVersions` |
+| types `ContentOperationContracts`, `ContentOperationInput`, `ContentOperationOutput`, `ContentOperationError`, `ContentOperationResult`, `ContentOperationHandlers`, `ContentHeadlessRuntime` | the types of the calls themselves, such as `Parameters<typeof updateEntry>`. `generateContentSchema` describes the operations |
 
 In `@openprim/content-react`:
 
