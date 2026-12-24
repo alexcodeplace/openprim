@@ -1,7 +1,7 @@
 import { sql, type SQL } from 'drizzle-orm'
 import { isD1Client } from '@openprim/db/locking'
 import { can, type Actor } from '@openprim/util/actor'
-import { collectDefinitionVersions, DEFAULT_BLOCK_POLICY, parseBlockDocument } from './blocks.js'
+import { collectDefinitionVersions, STORED_BLOCK_POLICY, parseBlockDocument } from './blocks.js'
 import { byBytes, bytesOf, D1_JSON_BYTES, D1_ROW_BYTES } from './d1-size.js'
 import { fieldsImportSessionIsVisible, resolveFieldDefinitionVersion } from './definitions.js'
 import { assertOldFieldsMoved } from './migrations/old-tables.js'
@@ -22,7 +22,7 @@ import {
 import type { FieldsDb } from './one-write.js'
 import { assertReadOnlyBlocks, currentGroups, restorable, withoutEmpty, type CurrentGroup } from './read-only.js'
 import { changeRecord, type FieldsRecordOptions } from './record-change.js'
-import { contextOf, createFieldTypeRegistry, STORED_VALUE_LIMITS, type AuthorizedFieldsContext, type FieldsCallOptions, type FieldsContext } from './types.js'
+import { contextOf, createFieldTypeRegistry, STORED_DOCUMENT_DEPTH, type AuthorizedFieldsContext, type FieldsCallOptions, type FieldsContext } from './types.js'
 import {
   decodeFieldValueNodes,
   encodeFieldValueNodes,
@@ -172,7 +172,7 @@ function parseJson(value: unknown, field: string): unknown {
   catch { throw new FieldsLifecycleError('integrity', `${field} contains invalid JSON`) }
 }
 function storage(value: unknown, depth = 0): FieldStorageValue {
-  if (depth > STORED_VALUE_LIMITS.maxDepth) throw new FieldsLifecycleError('integrity', 'snapshot exceeds maximum depth')
+  if (depth > STORED_DOCUMENT_DEPTH) throw new FieldsLifecycleError('integrity', 'snapshot exceeds maximum depth')
   if (value === null || typeof value === 'string' || typeof value === 'boolean') return value
   if (typeof value === 'number') {
     if (!Number.isFinite(value)) throw new FieldsLifecycleError('integrity', 'snapshot contains a non-finite number')
@@ -668,7 +668,7 @@ function deleteBlockSnapshot(ref: EntityRef): SQL {
   return sql`DELETE FROM field_block_documents WHERE entity_type = ${ref.entityType} AND entity_id = ${ref.entityId}`
 }
 
-const parsedBlocks = (document: StoredBlockDocument) => parseBlockDocument(JSON.stringify(document), DEFAULT_BLOCK_POLICY)
+const parsedBlocks = (document: StoredBlockDocument) => parseBlockDocument(JSON.stringify(document), STORED_BLOCK_POLICY)
 
 async function restoreValueNodes(db: FieldsRevisionReader, ref: EntityRef, source: FieldsRevision,
   current: EntitySnapshot, context: AuthorizedFieldsContext): Promise<FieldValueNodeRow[]> {

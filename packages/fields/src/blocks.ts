@@ -692,14 +692,15 @@ export async function prepareCreateFieldBlockD1(db: D1BlockDb, definition: Field
 }
 
 export const DEFAULT_BLOCK_POLICY: BlockPolicy = Object.freeze({ maxBytes: 1024 * 1024, maxNodes: 2000, maxDepth: 16, maxChildren: 256, maxAttributeBytes: 64 * 1024, allowUnknownPreserved: false })
+/**
+ * The most that a policy can allow. What is stored was checked with the policy of the app when it was saved, so reading asks for no less.
+ */
+export const STORED_BLOCK_POLICY: BlockPolicy = Object.freeze({ maxBytes: 16 * 1024 * 1024, maxNodes: 100_000, maxDepth: 128, maxChildren: 10_000, maxAttributeBytes: 1024 * 1024, allowUnknownPreserved: false })
 function validatePolicy(policy: BlockPolicy): void {
-  for (const [name, value, max] of [
-    ['maxBytes', policy.maxBytes, 16 * 1024 * 1024],
-    ['maxNodes', policy.maxNodes, 100_000],
-    ['maxDepth', policy.maxDepth, 128],
-    ['maxChildren', policy.maxChildren, 10_000],
-    ['maxAttributeBytes', policy.maxAttributeBytes, 1024 * 1024],
-  ] as const) if (!Number.isSafeInteger(value) || value < 1 || value > max) throw new FieldsLifecycleError('validation', 'block policy value is out of bounds', `policy.${name}`)
+  for (const name of ['maxBytes', 'maxNodes', 'maxDepth', 'maxChildren', 'maxAttributeBytes'] as const) {
+    const value = policy[name]
+    if (!Number.isSafeInteger(value) || value < 1 || value > STORED_BLOCK_POLICY[name]) throw new FieldsLifecycleError('validation', 'block policy value is out of bounds', `policy.${name}`)
+  }
 }
 function plainRecord(value: unknown, field: string): Record<string, unknown> {
   const serialized = jsonValue(value, field)
@@ -921,7 +922,7 @@ export async function renderBlockDocument<R>(document: ValidatedBlockDocument, r
         await assertFieldsAuthorized(context, 'read', { entityType: 'reusableBlock', entityId: node.reusableId })
         const resolved = await resolver.resolve(node.reusableId, context)
         if (!resolved) throw new FieldsLifecycleError('access-denied', 'reusable block is unavailable')
-        const validated = await validateBlockDocument(resolved.document, registry, resolver, context, DEFAULT_BLOCK_POLICY)
+        const validated = await validateBlockDocument(resolved.document, registry, resolver, context, STORED_BLOCK_POLICY)
         await walk(validated.roots)
         continue
       }
@@ -964,7 +965,7 @@ async function readDocumentRow(db: FieldsReader, ref: EntityRef, publishedOnly =
 export async function currentDocumentFromRow(
   row: Pick<DocumentRow, 'entityType' | 'entityId' | 'version' | 'document' | 'definitionVersions'>,
 ): Promise<CurrentBlockDocument> {
-  const document = normalizeDocument(parseJson(row.document, 'block document'), DEFAULT_BLOCK_POLICY)
+  const document = normalizeDocument(parseJson(row.document, 'block document'), STORED_BLOCK_POLICY)
   const definitionVersions = parseDefinitionVersions(row.definitionVersions)
   const version = await fieldsRequestHash({ rowVersion: Number(row.version), document, definitionVersions })
   return Object.freeze({ ref: Object.freeze({ entityType: row.entityType, entityId: row.entityId }), document, version, definitionVersions })
@@ -1078,7 +1079,7 @@ export function createReusableBlockResolver(db: FieldsReader): ReusableBlockReso
       const rows = await executeRows<Record<string, unknown>>(db, sql`SELECT version, document FROM field_reusable_blocks WHERE id = ${id} AND deleted_at IS NULL LIMIT 1`)
       const row = rows[0]
       if (!row) return null
-      return Object.freeze({ document: normalizeDocument(parseJson(row.document, 'reusable block document'), DEFAULT_BLOCK_POLICY), version: positiveInt(row.version, 'reusableBlock.version') })
+      return Object.freeze({ document: normalizeDocument(parseJson(row.document, 'reusable block document'), STORED_BLOCK_POLICY), version: positiveInt(row.version, 'reusableBlock.version') })
     },
   })
 }
@@ -1115,20 +1116,20 @@ async function blockCorpus(db: FieldsReader, blockKey: string, complete = false)
   const versionRows = await executeRows<Record<string, unknown>>(db, sql`SELECT revision, canonical_hash AS "canonicalHash" FROM field_block_definition_versions WHERE block_key = ${blockKey} ORDER BY revision`)
   const entries: BlockCorpusEntry[] = [], entityTypes = new Set<string>(), templateOwners: string[] = []
   for (const row of currentRows) {
-    const document = normalizeDocument(parseJson(row.document, 'block document'), DEFAULT_BLOCK_POLICY)
+    const document = normalizeDocument(parseJson(row.document, 'block document'), STORED_BLOCK_POLICY)
     if (!documentReferencesType(document, blockKey)) continue
     const entityType = String(row.entityType)
     entityTypes.add(entityType)
     entries.push({ section: 'current', identity: `${entityType}:${String(row.entityId)}`, entityType, payload: complete ? row : { entityId: row.entityId, version: row.version, document, definitionVersions: parseJson(row.definitionVersions, 'definitionVersions'), parentRevisionId: row.parentRevisionId } })
   }
   for (const row of reusableRows) {
-    const document = normalizeDocument(parseJson(row.document, 'reusable block document'), DEFAULT_BLOCK_POLICY)
+    const document = normalizeDocument(parseJson(row.document, 'reusable block document'), STORED_BLOCK_POLICY)
     if (!documentReferencesType(document, blockKey)) continue
     entityTypes.add('reusableBlock')
     entries.push({ section: 'reusable', identity: String(row.id), entityType: 'reusableBlock', payload: complete ? row : { version: row.version, document, definitionVersions: parseJson(row.definitionVersions, 'definitionVersions'), deletedAt: row.deletedAt ?? null } })
   }
   for (const row of revisionRows) {
-    const document = normalizeDocument(parseJson(row.blockDocument, 'revision block document'), DEFAULT_BLOCK_POLICY)
+    const document = normalizeDocument(parseJson(row.blockDocument, 'revision block document'), STORED_BLOCK_POLICY)
     if (!documentReferencesType(document, blockKey)) continue
     const entityType = String(row.entityType)
     entityTypes.add(entityType)
@@ -1192,7 +1193,7 @@ async function blockCorpusD1(db: D1BlockReader, blockKey: string, definitions: r
   for (const [index, { rows }] of documents.entries()) {
     const section = sections[index]!
     for (const row of rows) {
-      const document = normalizeDocument(parseJson(row.document, 'block corpus document'), DEFAULT_BLOCK_POLICY)
+      const document = normalizeDocument(parseJson(row.document, 'block corpus document'), STORED_BLOCK_POLICY)
       if (!documentReferencesType(document, blockKey)) throw new FieldsLifecycleError('integrity', 'block corpus membership is inconsistent', section)
       const entityType = section === 'reusable' ? 'reusableBlock' : String(row.entityType)
       entityTypes.add(entityType)
@@ -1652,7 +1653,7 @@ function blockMapWrites(corpus: BlockCorpus, from: string, to: string, revision:
   for (const entry of corpus.entries) {
     if (entry.section === 'revision') continue
     const payload = entry.payload as Record<string, unknown>
-    const document = normalizeDocument(parseJson(payload.document, 'block corpus document'), DEFAULT_BLOCK_POLICY)
+    const document = normalizeDocument(parseJson(payload.document, 'block corpus document'), STORED_BLOCK_POLICY)
     const mapped = transformDocumentType(document, from, to, revision)
     const versions = definitionVersionMapAfterMap(payload.definitionVersions, from, to, revision)
     if (entry.section === 'current') {
@@ -1731,7 +1732,7 @@ async function readBlockRestoreSource(db: D1BlockReader, requestedKey: string, r
     corpusHash: string(stored.corpusHash, 'corpusHash', 512) }, stored)
   if (bytes !== manifest.byteCount) throw new FieldsLifecycleError('backup-invalid', 'block backup bytes changed')
   const references = (document: FieldStorageValue | undefined) => document !== undefined &&
-    documentReferencesType(normalizeDocument(document, DEFAULT_BLOCK_POLICY), blockKey)
+    documentReferencesType(normalizeDocument(document, STORED_BLOCK_POLICY), blockKey)
   if ([...blockDocuments, ...reusableBlocks].some(row => !row.native || !references(row.document)) ||
       revisions.some(row => !references(row.blockDocument))) {
     throw new FieldsLifecycleError('backup-invalid', 'block backup contains an incomplete or unrelated document')
@@ -1815,12 +1816,12 @@ async function blockRestoreWritesD1(db: D1BlockReader, source: BlockRestoreSourc
     async resolve(id, context) {
       const row = savedReusable.get(id)
       if (!row) return storedReusable.resolve(id, context)
-      return row.deletedAt ? null : { document: normalizeDocument(row.document, DEFAULT_BLOCK_POLICY), version: row.native!.version }
+      return row.deletedAt ? null : { document: normalizeDocument(row.document, STORED_BLOCK_POLICY), version: row.native!.version }
     },
   }
   const validateDocument = async (document: FieldStorageValue) => {
-    await validateBlockDocument(normalizeDocument(document, DEFAULT_BLOCK_POLICY), restoredRegistry, reusable, authorized,
-      { ...DEFAULT_BLOCK_POLICY, allowUnknownPreserved: true })
+    await validateBlockDocument(normalizeDocument(document, STORED_BLOCK_POLICY), restoredRegistry, reusable, authorized,
+      { ...STORED_BLOCK_POLICY, allowUnknownPreserved: true })
   }
   for (const row of [...blockDocuments, ...reusableBlocks]) {
     await requireRestoredDefinitionVersions(db, row.definitionVersions, resolver.resolve)

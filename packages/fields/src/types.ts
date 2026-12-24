@@ -108,6 +108,8 @@ const CUSTOM_TYPE_RE = /^[a-z][a-z0-9-]*:[a-z][a-z0-9._-]*$/
 const HEX64 = /^[a-f0-9]{64}$/i
 export const FIELD_DEFINITION_LIMITS: DefinitionLimits = Object.freeze({ maxBytes: 256 * 1024, maxDepth: 12, maxChildren: 1_000 })
 export const FIELD_VALUE_LIMITS: ValueLimits = Object.freeze({ maxBytes: 1024 * 1024, maxDepth: 12, maxNodes: 1_000 })
+/** Blocks can be 128 levels deep, and each level is two of JSON. The values in the last one come on top. */
+export const STORED_DOCUMENT_DEPTH = 320
 /** A limit on size belongs to saving. What is stored can be read, however long it is. */
 export const STORED_VALUE_LIMITS: ValueLimits = Object.freeze({ maxBytes: Infinity, maxDepth: 64, maxNodes: Infinity })
 

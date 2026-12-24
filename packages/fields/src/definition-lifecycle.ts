@@ -9,7 +9,7 @@ import { decodeFieldValueNodes, encodeFieldValueNodes, type FieldValueMap } from
 import { legacyFieldGroupToFinalDefinition } from './definitions-pure.js'
 import type { EntityRef, SimpleFieldGroup } from './model.js'
 import { canonicalFieldGroupHash, isFieldDefinitionVersionError, parseFieldGroupDefinition, type AnyFieldDefinition, type FieldGroup, type FieldPath, type FieldStorageValue, type FieldValueNodeRow, type FieldsTransaction } from './schema.js'
-import { requireAuthorizedFieldsContext, type AuthorizedFieldsContext, type FieldsAction, type FieldsContext } from './types.js'
+import { requireAuthorizedFieldsContext, STORED_DOCUMENT_DEPTH, type AuthorizedFieldsContext, type FieldsAction, type FieldsContext } from './types.js'
 import type { CodeOptionsPage, OptionsPageDeactivateStrategy, OptionsPageImpact } from './options.js'
 import type { CodeFieldBlock, FieldBlockChangeStrategy, FieldBlockDefinitionImpact } from './blocks.js'
 import { can } from '@openprim/util/actor'
@@ -125,7 +125,7 @@ export interface FieldsOperationReceipt<T extends FieldStorageValue = FieldStora
 }
 
 function freezeStorage(value: unknown, field = 'result', depth = 0): FieldStorageValue {
-  if (depth > 20) throw new FieldsLifecycleError('integrity', 'stored payload exceeds maximum depth', field)
+  if (depth > STORED_DOCUMENT_DEPTH) throw new FieldsLifecycleError('integrity', 'stored payload exceeds maximum depth', field)
   if (value === null || typeof value === 'string' || typeof value === 'boolean') return value
   if (typeof value === 'number') {
     if (!Number.isFinite(value)) throw new FieldsLifecycleError('integrity', 'stored payload contains a non-finite number', field)
@@ -1914,7 +1914,7 @@ export async function backupRestoreDataD1(db: FieldsLifecycleReader, payload: Fi
       if (item.blockDocument !== undefined) {
         if (options.validateDocument) await options.validateDocument(item.blockDocument)
         else await blocks.validateBlockDocument(item.blockDocument as unknown as import('./blocks.js').BlockDocument,
-          blockRegistry!, reusable, context, blocks.DEFAULT_BLOCK_POLICY)
+          blockRegistry!, reusable, context, blocks.STORED_BLOCK_POLICY)
       }
     }
     writes.push(insertBackupRestoreRows('field_revisions', [
@@ -2093,7 +2093,7 @@ async function groupRestoreDataD1(db: FieldsLifecycleReader, payload: FieldsBack
       const item = saved.get(id)
       if (!item) return stored.resolve(id, ctx)
       if (item.deletedAt) return null
-      const document = blocks.parseBlockDocument(JSON.stringify(item.document), blocks.DEFAULT_BLOCK_POLICY)
+      const document = blocks.parseBlockDocument(JSON.stringify(item.document), blocks.STORED_BLOCK_POLICY)
       return { document, version: 1 }
     },
   }
@@ -2101,8 +2101,8 @@ async function groupRestoreDataD1(db: FieldsLifecycleReader, payload: FieldsBack
   const registry = documents.length || reusableRows.length || payload.revisions?.some(row => row.blockDocument !== undefined)
     ? await blocks.resolveFieldBlocks(db) : undefined
   const validateDocument = async (value: FieldStorageValue) => {
-    const document = blocks.parseBlockDocument(JSON.stringify(value), blocks.DEFAULT_BLOCK_POLICY)
-    await blocks.validateBlockDocument(document, registry!, reusable, context, blocks.DEFAULT_BLOCK_POLICY)
+    const document = blocks.parseBlockDocument(JSON.stringify(value), blocks.STORED_BLOCK_POLICY)
+    await blocks.validateBlockDocument(document, registry!, reusable, context, blocks.STORED_BLOCK_POLICY)
   }
   for (const item of [...documents, ...reusableRows]) {
     await requireRestoredDefinitionVersions(db, item.definitionVersions)
@@ -2296,14 +2296,14 @@ export async function restoreFieldsBackup(
 
   for (const item of payload.blockDocuments ?? []) {
     const document=remapBlockDocument(item.document,groupRevisions,blockRevisions) as import('./blocks.js').BlockDocument
-    const validated=await blocksModule.validateBlockDocument(document,registry,reusableResolver,context,blocksModule.DEFAULT_BLOCK_POLICY)
+    const validated=await blocksModule.validateBlockDocument(document,registry,reusableResolver,context,blocksModule.STORED_BLOCK_POLICY)
     const versions=remapDefinitionVersions(item.definitionVersions,groupRevisions,blockRevisions)
     const current=await lifecycleExecute<Record<string,unknown>>(tx,sql`SELECT version FROM field_block_documents WHERE entity_type=${item.ref.entityType} AND entity_id=${item.ref.entityId} LIMIT 1`),version=Number(current[0]?.version??0)+1,now=new Date().toISOString()
     await tx.execute(sql`INSERT INTO field_block_documents (entity_type,entity_id,version,document,definition_versions,parent_revision_id,updated_by,updated_at) VALUES (${item.ref.entityType},${item.ref.entityId},${version},${blocksModule.serializeBlockDocument(validated)},${JSON.stringify(versions)},${item.parentRevisionId},${authorized.actor.userId},${now}) ON CONFLICT (entity_type,entity_id) DO UPDATE SET version=EXCLUDED.version,document=EXCLUDED.document,definition_versions=EXCLUDED.definition_versions,parent_revision_id=EXCLUDED.parent_revision_id,updated_by=EXCLUDED.updated_by,updated_at=EXCLUDED.updated_at`)
   }
   for (const item of payload.reusableBlocks ?? []) {
     const document=remappedReusable.get(item.id)!.document
-    const validated=await blocksModule.validateBlockDocument(document,registry,reusableResolver,context,blocksModule.DEFAULT_BLOCK_POLICY)
+    const validated=await blocksModule.validateBlockDocument(document,registry,reusableResolver,context,blocksModule.STORED_BLOCK_POLICY)
     const versions=remapDefinitionVersions(item.definitionVersions,groupRevisions,blockRevisions)
     const current=await lifecycleExecute<Record<string,unknown>>(tx,sql`SELECT version FROM field_reusable_blocks WHERE id=${item.id} LIMIT 1`),version=Number(current[0]?.version??0)+1,now=new Date().toISOString()
     await tx.execute(sql`INSERT INTO field_reusable_blocks (id,version,document,definition_versions,deleted_at,updated_by,updated_at) VALUES (${item.id},${version},${blocksModule.serializeBlockDocument(validated)},${JSON.stringify(versions)},${item.deletedAt ?? null},${authorized.actor.userId},${now}) ON CONFLICT (id) DO UPDATE SET version=EXCLUDED.version,document=EXCLUDED.document,definition_versions=EXCLUDED.definition_versions,deleted_at=EXCLUDED.deleted_at,updated_by=EXCLUDED.updated_by,updated_at=EXCLUDED.updated_at`)
@@ -2315,7 +2315,7 @@ export async function restoreFieldsBackup(
     await requireRestoredDefinitionVersions(tx,versions)
     const blockDocument=item.blockDocument===undefined?null:remapBlockDocument(item.blockDocument,groupRevisions,blockRevisions)
     if(blockDocument!==null){
-      await blocksModule.validateBlockDocument(blockDocument as import('./blocks.js').BlockDocument,registry,reusableResolver,context,blocksModule.DEFAULT_BLOCK_POLICY)
+      await blocksModule.validateBlockDocument(blockDocument as import('./blocks.js').BlockDocument,registry,reusableResolver,context,blocksModule.STORED_BLOCK_POLICY)
     }
     await tx.execute(sql`INSERT INTO field_revisions (id,entity_type,entity_id,parent_revision_id,parent_autosave_id,kind,retention_class,definition_versions,"values",block_document,created_at,created_by,source_version) VALUES (${item.id},${item.ref.entityType},${item.ref.entityId},${item.parentRevisionId},${item.parentAutosaveId??null},${item.kind},${item.retentionClass??null},${JSON.stringify(versions)},${JSON.stringify(item.values)},${blockDocument===null?null:JSON.stringify(blockDocument)},${item.createdAt},${item.createdBy},${item.sourceVersion})`)
   }
