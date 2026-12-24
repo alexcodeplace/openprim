@@ -353,6 +353,35 @@ describe.each([['Postgres', postgres], ['D1', d1]] as const)('content import on 
     expect([await revision(), await entryRow(site, id(1))]).toEqual([1, undefined])
   }, 90_000)
 
+  it('puts back what an import replaced, with its pictures and versions', async () => {
+    const site = await open(), request = { types: ['book'] }
+    const json = (value: unknown) => typeof value === 'string' && /^[[{"]/.test(value) ? JSON.parse(value) as unknown : value
+    const state = async () => {
+      const rows = await Promise.all([
+        site.query(sql`SELECT key, origin, version, current_revision, canonical_hash, definition FROM content_type_definitions ORDER BY key`),
+        site.query(sql`SELECT key, origin, version, current_revision, canonical_hash, definition FROM content_status_definitions ORDER BY key`),
+        site.query(sql`SELECT id, title, body, status, featured_media, type_definition_revision, status_definition_revision FROM content_entries ORDER BY id`),
+        site.query(sql`SELECT id, title, body, term_ids, snapshot FROM content_revisions ORDER BY id`),
+      ])
+      return rows.map((table) => table.map((row) => Object.fromEntries(Object.entries(row).map(([name, value]) => [name, json(value)]))))
+    }
+    const picture = (name: string) => site.query(sql`UPDATE content_entries SET featured_media = ${JSON.stringify({ id: name, kind: 'image' })} WHERE id = ${id(1)}`)
+    const revisions = [{ id: id(50), entryId: id(1), type: 'book', snapshot: { title: 'Older', body: 'Older' } }]
+    await importAll(site, await bundleOf({ types: [{ key: 'book' }], entries: [{ id: id(1), type: 'book' }], revisions }), request)
+    await picture('first')
+    const changed = await bundleOf({ types: [{ key: 'book', name: 'Changed' }], statuses: [{ key: 'live', label: 'Changed' }], entries: [{ id: id(1), type: 'book', title: 'New' }], revisions })
+    // The second time, it also replaces the version that the first time created.
+    for (const round of ['once', 'twice']) {
+      const before = await state(), { plan, session } = await stage(site, changed, request), published = await site.publish(plan, session)
+      expect((await entryRow(site, id(1)))!.title, round).toBe('New')
+      expect(await state(), round).not.toEqual(before)
+      expect((await site.reverse(plan, published)).state, round).toBe('reversed')
+      expect(await state(), round).toEqual(before)
+      await importAll(site, changed, request)
+      await picture('second')
+    }
+  }, 90_000)
+
   it('asks for the rights on every content type that a changed status or term belongs to', async () => {
     const site = await open(), taxonomies = ['topic'], statuses = [{ key: 'live' }, { key: 'review' }], statusKeys = ['live', 'review']
     await importAll(site, await bundleOf({ types: [{ key: 'page', taxonomies, statusKeys }], statuses, taxonomies, terms: [{ id: id(5), taxonomy: 'topic' }] }), { types: ['page'] })
