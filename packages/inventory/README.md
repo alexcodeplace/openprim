@@ -30,7 +30,7 @@ const { qty } = await getOnHand(db, { tenantId, itemId }) // '7'
 
 **Pass `allowNegative: false` to `postIssue` if you only sell what is there.** It then throws an `OversoldError` when the stock is too low. Without it, `postIssue` sells more than there is: the stock goes below zero, and the cost of those goods is a guess until the next ones arrive.
 
-**Was something entered by mistake? `reverseMovement` takes it back by its `holderRef`, once.** A receipt with a wrong price goes out at that price, and what was sold or moved since then gets the cost that it has without it, on the day of the reversal. So reverse it, and post it again with the right price. If more was sold than is left then, the cost of the missing goods is a guess until the next ones arrive.
+**Was something entered by mistake? `reverseMovement` takes it back by its `holderRef`, once.** A receipt with a wrong price goes out at that price, and what was sold or moved since then gets the cost that it has without it, on the day of the reversal. **Post the receipt with the right price first, and then reverse the wrong one.** The other way round, goods that are gone already are missing for a while. Their cost is a guess until the next ones arrive, and `getCogs` counts that correction, also when the goods were moved or written off and not sold.
 
 **Pass a `holderRef` to `postAdjustment`, an ID of your own for each adjustment.** Without it, `reason` is the ID: a second broken mug with the same reason, item, location and quantity is taken for the first one, so nothing is booked and no error tells you. With a `holderRef`, `reason` is only text and isn't saved, so keep it with your ID.
 

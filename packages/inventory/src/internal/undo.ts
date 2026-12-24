@@ -102,13 +102,21 @@ interface Replay {
   readonly places: ReadonlyMap<string, Place>
   /** What each movement cost in all. */
   readonly costs: ReadonlyMap<string, number>
+  /** For each transfer, the movement that sent the goods and the one that took them. */
+  readonly transfers: readonly (readonly [sent: string, taken: string])[]
 }
 
-/** Posts the movements of an item again, at all its locations and in the same order, but without the ones in `leftOut`. */
-function replay(rows: readonly Movement[], history: History, leftOut: ReadonlySet<string>, method: Method, unknownCost: number): Replay {
+/**
+ * Posts the movements of an item again, at all its locations and in the same order, but without the ones in `leftOut`. `sentFor` has the costs of
+ * transfers from an earlier try: goods can be sent before it is known what they cost.
+ */
+function replayOnce(
+  rows: readonly Movement[], history: History, leftOut: ReadonlySet<string>, method: Method, unknownCost: number, sentFor: ReadonlyMap<string, number>,
+): Replay {
   const places = new Map<string, Place>()
   const costs = new Map<string, number>()
-  const sent = new Map<string, string>()
+  const sent = new Map<string, Movement>()
+  const transfers: [string, string][] = []
 
   for (const row of rows) {
     const qty = qtyOf(row)
@@ -134,16 +142,19 @@ function replay(rows: readonly Movement[], history: History, leftOut: ReadonlySe
         cost += left * guess
       }
       costs.set(row.id, cost)
-      if (row.kind === 'transfer_out') sent.set(transfer, row.id)
+      if (row.kind === 'transfer_out') sent.set(transfer, row)
       continue
     }
 
     let unitCost = Number(row.unitCost ?? 0)
     let own: Place['waiting'][number] | undefined
-    const from = row.kind === 'transfer_in' ? sent.get(transfer) : history.original.get(row.id)?.id
+    const source = row.kind === 'transfer_in' ? sent.get(transfer) : history.original.get(row.id)
+    const from = source?.id
     const cost = from === undefined ? undefined : costs.get(from)
-    if (cost !== undefined && row.kind === 'transfer_in') {
-      unitCost = cost / qty
+    if (source && cost !== undefined && row.kind === 'transfer_in') {
+      // When the reversal of a transfer sent goods that were missing, their guessed cost was saved for good.
+      unitCost = ((source.pendingCost ? undefined : sentFor.get(source.id)) ?? cost) / qty
+      transfers.push([source.id, row.id])
     } else if (cost !== undefined) {
       // A sale that was reversed: the goods come back at what they cost, and the ones that never came cancel each other.
       own = place.waiting.find((each) => each.id === from)
@@ -173,7 +184,17 @@ function replay(rows: readonly Movement[], history: History, leftOut: ReadonlySe
       place.lots.splice(later < 0 ? place.lots.length : later, 0, { id: row.id, at, qty: left, cost: unitCost })
     }
   }
-  return { places, costs }
+  return { places, costs, transfers }
+}
+
+function replay(rows: readonly Movement[], history: History, leftOut: ReadonlySet<string>, method: Method, unknownCost: number): Replay {
+  let result = replayOnce(rows, history, leftOut, method, unknownCost, new Map())
+  for (let tries = 0; tries < 50; tries += 1) {
+    const { costs, transfers } = result
+    if (transfers.every(([from, to]) => Math.abs((costs.get(from) ?? 0) - (costs.get(to) ?? 0)) <= CLOSE)) break
+    result = replayOnce(rows, history, leftOut, method, unknownCost, costs)
+  }
+  return result
 }
 
 const sum = (amounts: readonly number[]): number => amounts.reduce((total, amount) => total + amount, 0)
@@ -254,7 +275,7 @@ async function saveStock(tx: PostgresTransaction<InventorySchema>, { tenantId, i
  * Reverses goods that came in, but not with a transfer, as if they had never come: they go out at the price at which they came in, and whatever
  * went out since then gets the cost that it has without them, also at other locations. The same call for such a reversal brings the goods back.
  *
- * Null when `target` is something else, or when the saved stock isn't what the movements say. Lock all positions of the item before.
+ * Null when `target` is something else, or when the new costs can't be worked out, such as when the saved stock isn't what the movements say. Lock all positions of the item before.
  */
 export async function undo(
   tx: PostgresTransaction<InventorySchema>,
@@ -292,6 +313,9 @@ export async function undo(
   const before = replay(rows, history, history.undone, method, unknownCost)
   if (!(await isSaved(tx, target, method, before.places))) return null
   const after = replay(rows, history, leftOut, method, unknownCost)
+  const change = (id: string): number => (after.costs.get(id) ?? 0) - (before.costs.get(id) ?? 0)
+  // What leaves one location has to arrive at the other.
+  if (after.transfers.some(([from, to]) => Math.abs(change(from) - change(to)) > CLOSE)) return null
 
   const qtyDelta = -qtyOf(target)
   const value = history.valueOf(target)
@@ -323,9 +347,8 @@ export async function undo(
     )
   `)
   for (const row of rows) {
-    const [was, is] = [before.costs.get(row.id), after.costs.get(row.id)]
-    if (was === undefined || is === undefined || Math.abs(is - was) < CLOSE / 2) continue
-    await correct(row, qtyOf(row) < 0 ? is - was : was - is, 'price')
+    if (!before.costs.has(row.id) || !after.costs.has(row.id) || Math.abs(change(row.id)) < CLOSE / 2) continue
+    await correct(row, qtyOf(row) < 0 ? change(row.id) : -change(row.id), 'price')
   }
   // The goods are back, so the reversal that took them out waits for nothing any more.
   if (target.pendingCost) await correct(target, 0, `q:${-qtyOf(target)}`)
