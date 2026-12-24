@@ -1,4 +1,10 @@
-import type { JobEnvelope, JobRegistry, ManyJobsOpts } from './index.js'
+import type { Jobs } from './create-jobs.js'
+import { codeOf, type JobHandlers } from './handlers.js'
+import { runQueued, type JobEnvelope, type QueuedJobsOptions } from './queued.js'
+
+export { defineJobs, JobRejectedError, TerminalJobError } from './handlers.js'
+export type { Job, JobHandler, JobHandlers, JobResult, OnJobError } from './handlers.js'
+export type { IdempotencyStore, JobEnvelope, QueuedJobsOptions } from './queued.js'
 
 /** Minimal `DurableObjectState` alarm surface used by the runner. */
 export type DurableObjectAlarmContext = {
@@ -9,25 +15,22 @@ export type DurableObjectAlarmContext = {
 /** The delay before the next tick while backlog remains. A back-off set with `maxIdleDelayMs()` starts from it. */
 export const REARM_DELAY_MS = 1500
 
-/**
- * The options last as long as the runner, so a text as the key would be the same for every job, and only the first would run.
- * A job here has no ID to add to it. Running one twice is what handlers are ready for, and leaving one out is not.
- */
-function forEveryJob<E>(opts: ManyJobsOpts<E> | undefined): ManyJobsOpts<E> | undefined {
-  // The types allow only a function, and plain JavaScript can still pass a text.
-  if (!opts?.idempotency || typeof opts.idempotency.key === 'function') return opts
-  console.warn('JobRunnerDO does not use an idempotency key that is the same for every job. Pass a function of the job.')
-  const { idempotency: _sameForAll, ...rest } = opts
-  return rest
-}
+/** When the database can't be asked for the next job, the runner asks again after this time. */
+const ASK_AGAIN_MS = 60_000
+
+/** A job of a queue that you keep yourself. */
+export type PulledJob = JobEnvelope & { id: string; attempt?: number }
 
 /**
- * Alarm-driven job runner. `nudge()` ensures an alarm is pending. `alarm()` drains one unit per tick and re-arms in
+ * Runs jobs from the alarm of a Durable Object. Give it what `createJobs` returns, and it runs what is due and wakes for the next one:
+ * `new JobRunnerDO(ctx.storage, jobs)`. For a queue of your own, give it handlers, and write `pullNext()` and `hasBacklog()`.
+ *
+ * `nudge()` ensures an alarm is pending. `alarm()` drains one unit per tick and re-arms in
  * `finally` using `nextDueAt()`. By default this is `REARM_DELAY_MS` from now while backlog remains. Subclasses can
  * return the earliest due time to wake exactly then, or null when no follow-up alarm is needed. One that cannot read a due
  * time can set `maxIdleDelayMs()` to wake less often while nothing is ready.
  */
-export abstract class JobRunnerDO<E> {
+export class JobRunnerDO {
   #alarmUpdates = Promise.resolve()
   /** Ticks in a row that found nothing. In memory only, so eviction restarts the back-off. */
   #idleTicks = 0
@@ -44,19 +47,23 @@ export abstract class JobRunnerDO<E> {
   /** When the last tick ended. In memory only, so the first `nudge()` after an eviction is not held back. */
   #lastTickAt = -Infinity
 
-  protected readonly dispatchOpts?: ManyJobsOpts<E>
+  readonly #jobs: Pick<Jobs, 'run' | 'nextDue'> | undefined
+  readonly #handlers: JobHandlers
 
   constructor(
     protected readonly ctx: DurableObjectAlarmContext,
-    protected readonly registry: JobRegistry<E>,
-    protected readonly env: E,
-    dispatchOpts?: ManyJobsOpts<E>,
+    work: Pick<Jobs, 'run' | 'nextDue'> | JobHandlers,
+    protected readonly options?: QueuedJobsOptions,
   ) {
-    this.dispatchOpts = forEveryJob(dispatchOpts)
+    const jobs = work as Pick<Jobs, 'run' | 'nextDue'>
+    this.#jobs = typeof jobs.run === 'function' && typeof jobs.nextDue === 'function' ? jobs : undefined
+    this.#handlers = this.#jobs ? {} : work as JobHandlers
   }
 
   /**
-   * With no argument, ensure an alarm is pending. With `at`, ensure it is pending by that time.
+   * Call it after you have added a job. With `createJobs`, the runner then looks at once, or at the time `at`.
+   *
+   * With a queue of your own, no argument ensures that an alarm is pending, and `at` ensures that it is pending by that time.
    * Use `nudge(Date.now())` to advance a future alarm when newly queued work is ready immediately.
    *
    * When `maxIdleDelayMs()` is above `REARM_DELAY_MS`, no argument also brings a backed-off alarm forward to now, or to
@@ -67,8 +74,8 @@ export abstract class JobRunnerDO<E> {
    * memory: an eviction while an earlier alarm is pending falls back to `hasBacklog()`.
    */
   async nudge(at?: number | Date): Promise<void> {
-    const target = typeof at === 'number' ? at : at?.getTime()
-    return this.#scheduleAlarm(target)
+    if (at === undefined) return this.#scheduleAlarm(this.#jobs ? Date.now() : undefined)
+    return this.#scheduleAlarm(Number(at))
   }
 
   #scheduleAlarm(target?: number, keepDisplaced = target === undefined): Promise<void> {
@@ -99,10 +106,15 @@ export abstract class JobRunnerDO<E> {
     return wait > REARM_DELAY_MS && wait <= this.#maxIdleDelay()
   }
 
-  /** The next unit of work that is ready, or null when none is. */
-  protected abstract pullNext(): Promise<JobEnvelope | null>
-  /** Whether any work remains, work due later included: the default `nextDueAt()` stops waking once this is false. */
-  protected abstract hasBacklog(): Promise<boolean>
+  /** For a queue of your own: the next job that is ready, or null when none is. */
+  protected async pullNext(): Promise<PulledJob | null> {
+    return null
+  }
+
+  /** For a queue of your own: whether any job remains, also one that is due later. Once this is false, the runner stops waking. */
+  protected async hasBacklog(): Promise<boolean> {
+    return false
+  }
 
   /**
    * The longest wait between ticks while backlog remains and nothing is ready, in ms. The default is `REARM_DELAY_MS`, a
@@ -118,11 +130,21 @@ export abstract class JobRunnerDO<E> {
   }
 
   /**
-   * When the next alarm is due (epoch ms), or null for none. Default, while any backlog remains: `REARM_DELAY_MS` from
+   * When the next alarm is due (epoch ms), or null for none. With `createJobs` it is the time of the next job. With a queue of your own,
+   * while any backlog remains, it is `REARM_DELAY_MS` from
    * now, or the back-off that `maxIdleDelayMs()` allows. Override it with the earliest due time to be exact and to wake
    * only then.
    */
   protected async nextDueAt(): Promise<number | null> {
+    if (this.#jobs) {
+      try {
+        return (await this.#jobs.nextDue())?.getTime() ?? null
+      } catch (error) {
+        // An outage must not be the end of the alarm.
+        console.error(`the next job could not be read, and is asked for again in a minute: ${codeOf(error)}`)
+        return Date.now() + ASK_AGAIN_MS
+      }
+    }
     if (!(await this.hasBacklog())) {
       this.#idleTicks = 0
       return null
@@ -131,15 +153,21 @@ export abstract class JobRunnerDO<E> {
   }
 
   /**
-   * Execute one unit of work. Override when the worker manages its own claim and result; without a call to this one, a tick
-   * never counts as idle.
+   * Runs everything that is due with `createJobs`, or the next job of your own queue. Without a call to this one, a tick never counts as
+   * idle.
    */
   protected async runNext(): Promise<void> {
+    if (this.#jobs) {
+      const { done, failed } = await this.#jobs.run()
+      this.#foundWork ||= done + failed > 0
+      return
+    }
     const work = await this.pullNext()
     this.#foundWork ||= Boolean(work)
-    if (work) {
-      await this.registry.dispatch(this.env, work, this.dispatchOpts)
-    }
+    if (!work) return
+    const { next, error } = await runQueued(this.#handlers, work.payload, { id: work.id, type: work.type, attempt: work.attempt ?? 1 }, this.options)
+    if (next === 'failed') throw error
+    if (next === 'again') throw new TypeError(`the job ${work.type} (${work.id}) wants to run again, and only createJobs or Cloudflare Queues can do that`)
   }
 
   async alarm(): Promise<void> {

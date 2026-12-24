@@ -1,44 +1,37 @@
-import type { JobEnvelope, JobRegistry, ManyJobsOpts } from './index.js'
-import { optsById } from './job-key.js'
-import type { QueueBatch } from './index.js'
+import type { JobHandlers } from './handlers.js'
+import { runQueued, type QueuedJobsOptions } from './queued.js'
 
-/** CF `Queue` binding — structural subset used by this adapter. */
-export type QueueBinding<T = unknown> = {
-  send(message: T, options?: { contentType?: string; delaySeconds?: number }): Promise<void>
+export { defineJobs, JobRejectedError, TerminalJobError } from './handlers.js'
+export type { Job, JobHandler, JobHandlers, JobResult, OnJobError } from './handlers.js'
+export type { IdempotencyStore, JobEnvelope, QueuedJobsOptions } from './queued.js'
+
+/** A message of Cloudflare Queues, with what this needs of it. */
+export type QueueMessage<T = unknown> = {
+  readonly id: string
+  readonly body: T
+  readonly attempts: number
+  ack(): void
+  retry(options?: { delaySeconds?: number }): void
 }
 
-/** Name → binding map for many named queues. */
-export type QueueBindings = Record<string, QueueBinding>
+export type QueueBatch<T = unknown> = { readonly messages: readonly QueueMessage<T>[] }
 
-export async function enqueue<T>(queue: QueueBinding<T>, body: T): Promise<void> {
-  await queue.send(body)
-}
-
-export function resolveQueue(bindings: QueueBindings, name: string): QueueBinding {
-  const queue = bindings[name]
-  if (!queue) throw new Error(`queue binding not found: ${name}`)
-  return queue
-}
+/** The longest delay that Cloudflare Queues takes. */
+const LONGEST_DELAY_SECONDS = 12 * 60 * 60
 
 /**
- * Runs every message of the batch and acknowledges it, or asks the queue to send it again when its handler throws. The key of
- * `idempotency` gets the job and the ID of the message.
+ * Runs the messages `{ type, payload }` of a batch. One that worked is done. One that failed goes back to the queue, also when nobody
+ * knows its type or its data does not fit. At the limit of the queue it lands in the dead-letter queue, so give yours one.
  */
-export async function consume<E>(
-  registry: JobRegistry<E>,
-  batch: QueueBatch<JobEnvelope>,
-  env: E,
-  opts?: ManyJobsOpts<E, string>,
-): Promise<void> {
-  const optsFor = optsById(opts, 'consume')
-  for (const msg of batch.messages) {
-    try {
-      await registry.dispatch(env, msg.body, optsFor(msg.id))
-      msg.ack()
-    } catch (err) {
-      // Not the message of the error, which can quote the payload. The queue may have sent anything, so the body can be empty.
-      console.error(`a job of type ${msg.body?.type} (${msg.id}) failed and goes back to the queue: ${err instanceof Error ? err.name : typeof err}`)
-      msg.retry()
-    }
+export async function consume(handlers: JobHandlers, batch: QueueBatch, options?: QueuedJobsOptions): Promise<void> {
+  for (const message of batch.messages) {
+    // The queue may have sent anything.
+    const { type, payload } = (typeof message.body === 'object' && message.body !== null ? message.body : {}) as { type?: unknown; payload?: unknown }
+    const { next, result } = await runQueued(handlers, payload, { id: message.id, type: String(type), attempt: message.attempts }, options)
+    if (next === 'failed') message.retry()
+    else if (result) {
+      const seconds = Math.ceil((result.again.getTime() - Date.now()) / 1000)
+      message.retry({ delaySeconds: Math.min(Math.max(seconds, 0), LONGEST_DELAY_SECONDS) })
+    } else message.ack()
   }
 }

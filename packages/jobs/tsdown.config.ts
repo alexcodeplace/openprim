@@ -6,14 +6,11 @@ export default defineConfig(
     entry: [
       'src/index.ts',
       'src/cf-queues.ts',
-      'src/db-poll.ts',
-      'src/leased-poll.ts',
       'src/outbox.ts',
       'src/do-runner.ts',
-      'src/retry.ts',
       'src/wake.ts',
     ],
-    // The build copies the types and the transaction checks out of @openprim/db, a dev dependency,
+    // The build copies the types and a few small functions out of @openprim/db, a dev dependency,
     // so installing jobs does not install a database.
     neverBundle: [
       '@cloudflare/workers-types',

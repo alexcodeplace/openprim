@@ -1181,19 +1181,10 @@
           "name": "cf-queues"
         },
         {
-          "name": "db-poll"
-        },
-        {
-          "name": "db-poll/leases"
-        },
-        {
           "name": "do-runner"
         },
         {
           "name": "outbox"
-        },
-        {
-          "name": "retry"
         },
         {
           "name": "wake"
