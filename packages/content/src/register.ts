@@ -7,7 +7,7 @@ import type { ContentDb } from './query.js'
 import { __contentRegistryInternals, ContentDefinitionError, definitionVersionInsert, type ContentTypeDefinition } from './registry.js'
 import { followDefinition, lockContentDefinitions, readRows, type ContentSqlReader } from './rows.js'
 import type { ContentDefinitionKind, ContentSchemaValue } from './schema.js'
-import { __contentStatusInternals, defaultContentStatuses, type ContentStatusDefinition } from './status.js'
+import { __contentStatusInternals, defaultContentStatuses, plainStatus, type ContentStatusDefinition } from './status.js'
 
 type Definition = ContentTypeDefinition | ContentStatusDefinition
 export interface Wanted { readonly kind: ContentDefinitionKind; readonly definition: Definition; readonly origin: 'code' | 'db' }
@@ -66,7 +66,9 @@ async function plan(db: ContentSqlReader, wanted: readonly (Wanted & { hash: str
     // moveOldContent makes a definition only for what has none. The app can have registered it in the meantime.
     if (origin === 'db') continue
     if (stored.canonicalHash === hash && stored.origin === origin && __contentRegistryInternals.bool(stored.active)) continue
-    if (stored.canonicalHash !== hash) await assertStillFits(db, kind, stored, definition)
+    // Nobody has said yet what a status of moveOldContent means, so the code can still do it.
+    const undecided = kind === 'status' && stored.origin === 'db' && stored.canonicalHash === await canonicalContentMigrationHash(plainStatus(key))
+    if (stored.canonicalHash !== hash && !undecided) await assertStillFits(db, kind, stored, definition)
     const revision = Number(stored.currentRevision) + Number(stored.canonicalHash !== hash)
     changes.push({
       check: sql`EXISTS (SELECT 1 FROM ${table} WHERE key = ${key} AND version = ${Number(stored.version)})`,
