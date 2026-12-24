@@ -59,6 +59,20 @@ A call that can come twice, from a queue or a double click, takes an `operationI
 
 `listEntries` filters by type, status, author, term, date and parent, and `search: 'some words'` finds entries that have all of the words. For a search page with the best match first, run `pushSearch(db)` once and give `createContentSearchProvider()` to [`@openprim/search`](https://www.npmjs.com/package/@openprim/search).
 
+## Types that change while the app runs
+
+`registerContentTypes` is enough for the types in your code. When people make types in your admin page, `createContentType` and `createContentStatus` save them. For a change that touches entries, ask first what it would do, then do it:
+
+```ts
+const options = { authorization, onChange: (event) => [sql`INSERT INTO audit (what, who) VALUES (${event.kind}, ${event.principalId})`] }
+const strategies = [{ kind: 'detachTaxonomies', taxonomyKeys: ['tag'] }] as const
+
+const impact = await previewContentTypeChange(db, actor, { key: 'post', expectedVersion: 1, patch: { taxonomies: [] }, strategies }, options)
+await applyContentTypeChange(db, actor, { impactToken: impact.token, operationId, strategies }, options) // refuses when something changed since
+```
+
+`authorization.assert(db, actor, action, key)` is your function. It throws when this person may not do it, and what it reads with that `db` is checked again when the change is saved.
+
 ## More
 
 | Import | What it has |

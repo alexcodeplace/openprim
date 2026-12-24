@@ -12,13 +12,11 @@ import {
   definitionD1Reads,
   prepareDefinitionImpactD1,
   prepareDefinitionMutationD1,
-  type ContentDefinitionD1ChangeDependencies,
+  type DefinitionD1Dependencies,
   type D1DefinitionDb,
 } from './definition-change-d1.js'
 import { ContentDefinitionError, type CodeContentType, type ResolvedContentType } from './registry.js'
 import type { TypeReassignmentOptions } from './type-reassignment.js'
-
-export type ContentTypeD1Dependencies = ContentDefinitionD1ChangeDependencies
 
 function assertD1TypeStrategies(strategies: readonly ContentTypeChangeStrategy[]): void {
   if (!Array.isArray(strategies) || strategies.length === 0 || strategies.some(strategy => typeof strategy?.kind !== 'string')) {
@@ -33,7 +31,7 @@ export async function preparePreviewContentTypeChangeD1(
   db: D1DefinitionDb,
   actor: Actor,
   input: ContentTypePreviewInput,
-  deps: ContentTypeD1Dependencies,
+  deps: DefinitionD1Dependencies,
   opts: TypeReassignmentOptions = {},
 ): Promise<D1PreparedContribution<ContentDefinitionImpact>> {
   assertD1TypeStrategies(input.strategies)
@@ -51,7 +49,7 @@ export async function prepareApplyContentTypeChangeD1(
   db: D1DefinitionDb,
   actor: Actor,
   input: ContentTypeApplyInput,
-  deps: ContentTypeD1Dependencies,
+  deps: DefinitionD1Dependencies,
   opts: TypeReassignmentOptions & { destructive?: ContentDestructiveDependencies } = {},
 ): Promise<D1PreparedContribution<ResolvedContentType | null>> {
   assertD1TypeStrategies(input.strategies)
