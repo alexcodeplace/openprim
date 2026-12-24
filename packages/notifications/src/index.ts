@@ -12,7 +12,7 @@ export { render, renderHtml }
 export { HtmlTemplateContextError, isHtmlTemplateContextError } from '@openprim/util/template'
 
 /**
- * Remembers what was sent. `seen` and `mark` are those of the `IdempotencyStore` in `@openprim/jobs`, so one store can serve both.
+ * Remembers what was sent. `seen` and `mark` are those of the `IdempotencyStore` in `@openprim/jobs/cf-queues`, so one store can serve both.
  * With them alone, two equal events at the same moment can both go out. `claim` and `release` prevent that.
  */
 export interface DedupStore {

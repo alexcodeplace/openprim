@@ -1,7 +1,7 @@
 import { and, asc, desc, eq, isNotNull, lt, or } from 'drizzle-orm'
 import { getTransactionIdentity, type PostgresTransaction, type Querier } from '@openprim/db'
 import { withAdvisoryLock } from '@openprim/db/locking'
-import type { Actor } from '@openprim/commerce-orders'
+import type { Actor } from '@openprim/util/actor'
 import { applyAsVendor } from '../vendor.js'
 import { vendor } from '../schema.js'
 import { sellerProfile, type MarketplaceSettlementSchema } from './schema.js'

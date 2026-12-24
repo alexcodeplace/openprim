@@ -9,6 +9,7 @@ import {
 import { executeRefund, MADE_ELSEWHERE, recordRefund, recordRefundFailed, type RefundLine } from '@openprim/commerce-orders/returns'
 import type { PostgresTransaction, Querier, Transaction, TransactionalDatabase } from '@openprim/db'
 import { appendEntry, ledgerEntries } from '@openprim/ledger'
+import { type Actor, can, system } from '@openprim/util/actor'
 import { buildChargeKey, parseOrderId } from './charge-key.js'
 import { CheckoutRequestConflictError, CheckoutSetupError } from './errors.js'
 import { keepPayment } from './one-per-cart.js'
@@ -95,9 +96,6 @@ export type About = {
   needsMoney?: boolean
 }
 
-/** Who does it: what your sign-in returns. */
-export type CheckoutUser = { userId: string; capabilities: Iterable<string> }
-
 /** Show the buyer this status. With a `clientSecret` they still have to pay: PayPal's page, or the secret for Stripe's form. */
 export type CheckoutPaymentState = { status: OrderStatus; clientSecret?: string }
 
@@ -105,8 +103,6 @@ type Db = TransactionalDatabase<PaymentsDbSchema>
 
 /** Only a refund that was asked for through `refund` has this mark, and only one with the mark is ever sent. */
 const ASKED = 'checkout-refund:'
-/** The permission that `refund` and `markDelivered` need. */
-const MANAGE = 'orders.manage'
 const MINUTE = 60_000
 const DAY = 24 * 60 * MINUTE
 /** As long as `executeRefund` sends a refund again. */
@@ -116,8 +112,8 @@ const DELIVERED: ReadonlySet<OrderStatus> = new Set(['fulfilled', 'completed', '
 const ORDER_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 
 /** The order's ID as PostgreSQL writes it, if this user may change the order. For anyone else it doesn't exist. */
-function orderFor(user: CheckoutUser, orderId: string): string {
-  if (![...user.capabilities].includes(MANAGE) || !ORDER_ID.test(orderId)) throw new OrderNotFoundError(orderId)
+function orderFor(user: Actor, orderId: string): string {
+  if (!Array.isArray(user.capabilities) || !can(user, 'orders.manage') || !ORDER_ID.test(orderId)) throw new OrderNotFoundError(orderId)
   if (typeof user.userId !== 'string' || !user.userId.trim()) throw new OrderValidationError('userId')
   return orderId.toLowerCase()
 }
@@ -305,7 +301,7 @@ export function providerCheckout<S extends PaymentsDbSchema, Payments>(setup: Pr
    * After a `RefundOpenError` the refund is saved and gets finished by itself, so nobody should refund it at the provider too.
    * Every other error means that no money was sent.
    */
-  async function refund(user: CheckoutUser, given: string, lines: RefundLine[], operationId: string): Promise<{ kind: 'refunded' | 'pending' }> {
+  async function refund(user: Actor, given: string, lines: RefundLine[], operationId: string): Promise<{ kind: 'refunded' | 'pending' }> {
     const orderId = orderFor(user, given)
     if (typeof operationId !== 'string' || !operationId.trim()) throw new OrderValidationError('operationId')
     const operation = ASKED + operationId
@@ -333,7 +329,7 @@ export function providerCheckout<S extends PaymentsDbSchema, Payments>(setup: Pr
    * You decided what the buyer still gets, after money went back before the delivery. Nothing of this order is delivered by itself
    * any more. `user` needs the permission `orders.manage`.
    */
-  async function markDelivered(user: CheckoutUser, given: string): Promise<void> {
+  async function markDelivered(user: Actor, given: string): Promise<void> {
     const orderId = orderFor(user, given)
     const paid = await db.update(checkoutPayment).set({ delivered: true, done: false })
       .where(and(paidHere(orderId), isNotNull(checkoutPayment.captureId))).returning({ orderId: checkoutPayment.orderId })
@@ -344,12 +340,12 @@ export function providerCheckout<S extends PaymentsDbSchema, Payments>(setup: Pr
   async function send(orderId: string, lines: RefundLine[], operationId: string, held: ReadonlySet<string>): Promise<{ kind: 'refunded' | 'pending' }> {
     if (!operationId.startsWith(ASKED)) throw new Error(`Refund "${operationId}" of order ${orderId} was not asked for`)
     let made: ListedRefund | undefined
-    const before = await executeRefund(db, orderId, lines, async (request) => {
+    const before = await executeRefund(db, system, orderId, lines, async (request) => {
       if (held.has(request.refundId)) return { kind: 'pending' }
       made = await gateway.refund({ ...request, providerChargeId: request.chargeKey }) ?? undefined
       // `save` marks it as made, in the transaction that books it.
       return { kind: 'pending' }
-    }, { isAdmin: true }, { operationId })
+    }, { operationId })
     if (before.kind === 'refunded') return { kind: 'refunded' }
     await lookAndTell(orderId, made ? { made } : {})
     return { kind: made ? 'refunded' : 'pending' }
@@ -489,7 +485,7 @@ export function providerCheckout<S extends PaymentsDbSchema, Payments>(setup: Pr
       }
     }
 
-    const now = await getOrderById(tx, orderId, { isAdmin: true })
+    const now = await getOrderById(tx, system, orderId)
     if (!now) throw new OrderNotFoundError(orderId)
     const states = await lineRefundStates(tx, orderId)
     const paid = now.status === 'paid' || now.status === 'partially_refunded'
@@ -517,7 +513,7 @@ export function providerCheckout<S extends PaymentsDbSchema, Payments>(setup: Pr
   })
 
   async function tellHost(tx: PostgresTransaction<PaymentsDbSchema>, orderId: string, tell: typeof onFail): Promise<void> {
-    const now = tell && await getOrderById(tx, orderId, { isAdmin: true })
+    const now = tell && await getOrderById(tx, system, orderId)
     if (now) await tell?.(tx, now)
   }
 

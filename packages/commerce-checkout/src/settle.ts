@@ -9,6 +9,7 @@ import {
   type OrdersSchema,
 } from '@openprim/commerce-orders'
 import type { PostgresTransaction } from '@openprim/db'
+import { system } from '@openprim/util/actor'
 import { FulfillmentIncompleteError, OrderNotChargeableError } from './errors.js'
 import type { CheckoutDeps } from './types.js'
 
@@ -36,9 +37,7 @@ export async function settleCheckout<S extends OrdersSchema>(
   if (providerRef === '') {
     const loaded = await deps.db.transaction(async (tx) => {
       await assertLegacySettlement(tx, orderId)
-      const order = await getOrderById(tx as unknown as PostgresTransaction<OrdersSchema>, orderId, {
-        isAdmin: true,
-      })
+      const order = await getOrderById(tx as unknown as PostgresTransaction<OrdersSchema>, system, orderId)
       if (!order) {
         throw new OrderNotChargeableError(orderId)
       }
@@ -57,7 +56,7 @@ export async function settleCheckout<S extends OrdersSchema>(
       await assertLegacySettlement(tx, orderId)
       const ordersTx = tx as unknown as PostgresTransaction<OrdersSchema>
       if (providerAmount !== undefined || providerCurrency !== undefined) {
-        const preOrder = await getOrderById(ordersTx, orderId, { isAdmin: true })
+        const preOrder = await getOrderById(ordersTx, system, orderId)
         if (!preOrder) {
           throw new OrderNotChargeableError(orderId)
         }
@@ -69,7 +68,7 @@ export async function settleCheckout<S extends OrdersSchema>(
         }
       }
       const nowPaid = await markPaid(ordersTx, orderId, providerRef)
-      const order = await getOrderById(ordersTx, orderId, { isAdmin: true })
+      const order = await getOrderById(ordersTx, system, orderId)
       if (!order) {
         throw new OrderNotChargeableError(orderId)
       }

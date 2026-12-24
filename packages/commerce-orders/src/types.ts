@@ -1,3 +1,4 @@
+import type { Actor } from '@openprim/util/actor'
 import { OrderValidationError } from './errors.js'
 
 export type ProductKind = 'physical' | 'digital' | 'voucher'
@@ -35,8 +36,11 @@ export type PriceMode = 'inclusive' | 'exclusive'
 
 export type BuyerRef = { userId: string } | { guestEmail: string }
 
-/** commerce-catalog has no Actor yet — plan shape for W3 reads/authz. */
-export type Actor = { userId?: string; vendorId?: string; isAdmin?: boolean }
+/**
+ * Who asks. With `orders.manage` they see and change every order, and without it only what they bought. `vendorId` is the seller they
+ * act for: check that they may, before you pass it.
+ */
+export interface OrderActor extends Actor { vendorId?: string }
 
 export type StepRecord = Record<string, unknown>
 

@@ -1,7 +1,8 @@
 import type { TransactionalDatabase } from '@openprim/db'
 import { createD1Client } from '@openprim/db/sqlite/d1'
 import type { MailMessage } from '@openprim/mail'
-import { generateOpaqueToken, hashToken } from '@openprim/util/tokens'
+import { sha256 } from '@openprim/util/crypto'
+import { generateOpaqueToken } from '@openprim/util/tokens'
 import { sql, type SQLWrapper } from 'drizzle-orm'
 import { Miniflare } from 'miniflare'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
@@ -86,7 +87,7 @@ describe.each(['sqlite', 'postgres'] as const)('the first admin on %s', dialect 
     expect(issued).toEqual({ validUntilMs: expect.any(Number) })
     expect(messages[0]?.to).toBe('owner@example.test')
     const proof = proofFrom(messages[0]!)
-    expect(await rows(sql`SELECT digest FROM auth_email_owner_claims`)).toEqual([{ digest: await hashToken(proof) }])
+    expect(await rows(sql`SELECT digest FROM auth_email_owner_claims`)).toEqual([{ digest: await sha256(proof) }])
     const first = await authority.verify(proof)
     expect(JSON.stringify(first)).not.toContain(proof)
     expect(await provider('another-site').verify(proof)).toBeNull()

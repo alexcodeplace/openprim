@@ -1,8 +1,8 @@
+import { sha256 } from '@openprim/util/crypto'
 import { eq, sql } from 'drizzle-orm'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { createPgliteClient } from '@openprim/db/pglite'
 import { createD1Client, type PortableQuerier } from '@openprim/db/sqlite/d1'
-import { hashToken } from '@openprim/util/tokens'
 import { startD1 } from '@tooling/vitest-config/d1'
 import { apiKeys, apiKeysSchema, dbApiKeys, pushSchema, type ApiKeys } from './index.js'
 
@@ -37,13 +37,13 @@ describe.each([['Postgres', postgres], ['D1', d1]])('API keys on %s', (_name, op
     const { id, key } = await keys.issue({ owner: 'acme', capabilities: ['orders.read', 'orders.write'] })
     const [prefix, secret] = key.split('.')
     const [row] = await opened.db.select().from(apiKeys).where(eq(apiKeys.id, id))
-    expect(row).toMatchObject({ prefix, secretHash: await hashToken(secret!), expiresAt: null, revokedAt: null })
+    expect(row).toMatchObject({ prefix, secretHash: await sha256(secret!), expiresAt: null, revokedAt: null })
     expect(await keys.verify(key)).toEqual({ id, owner: 'acme', capabilities: ['orders.read', 'orders.write'] })
   })
 
   it('takes a key that an earlier version saved', async () => {
     await opened.db.insert(apiKeys).values({
-      id: 'old', prefix: 'prefix', secretHash: await hashToken('secret'), owner: 'acme', scopes: '["orders.read"]', createdAt: new Date(), lastUsedAt: null, revokedAt: null, expiresAt: null,
+      id: 'old', prefix: 'prefix', secretHash: await sha256('secret'), owner: 'acme', scopes: '["orders.read"]', createdAt: new Date(), lastUsedAt: null, revokedAt: null, expiresAt: null,
     })
     expect(await keys.verify('prefix.secret')).toEqual({ id: 'old', owner: 'acme', capabilities: ['orders.read'] })
   })

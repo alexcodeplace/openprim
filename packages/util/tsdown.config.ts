@@ -19,7 +19,6 @@ export default defineConfig({
       'src/http-cache-headers.ts',
       'src/health.ts',
       'src/maintenance.ts',
-      'src/password.ts',
       'src/memo.ts',
       'src/preload.ts',
       'src/preload/browser.ts',

@@ -1,7 +1,6 @@
 import { FulfillmentValidationError } from './errors.js'
 
 export type {
-  Actor,
   BuyerRef,
   Order,
   OrderLine,

@@ -18,6 +18,7 @@ import {
 } from '@openprim/commerce-orders'
 import { settleCharge, type ChargeResult } from '@openprim/billing'
 import type { Querier, PostgresTransaction } from '@openprim/db'
+import { system } from '@openprim/util/actor'
 import {
   EU_VAT_SCHEDULES,
   IL_VAT_SCHEDULE,
@@ -274,7 +275,7 @@ async function resolvePhase1Action(
           if (!isOrdersNotChargeableError(e)) {
             throw e
           }
-          const reloaded = await getOrderById(tx, current.id, { isAdmin: true })
+          const reloaded = await getOrderById(tx, system, current.id)
           if (!reloaded) {
             throw new OrderNotChargeableError(current.id)
           }
@@ -365,7 +366,7 @@ export async function startCheckoutWith<S extends OrdersSchema>(
         || existing.requestHash !== requestHash || !existing.orderId) {
         throw new CheckoutRequestConflictError()
       }
-      const saved = await getOrderById(ordersTx, existing.orderId, { userId: input.buyerRef.userId })
+      const saved = await getOrderById(ordersTx, { userId: input.buyerRef.userId, capabilities: [] }, existing.orderId)
       if (!saved) throw new CheckoutRequestConflictError()
       await onOrder?.(ordersTx, saved.id, false)
       return resolvePhase1Action(ordersTx, saved, input.buyerRef.userId)

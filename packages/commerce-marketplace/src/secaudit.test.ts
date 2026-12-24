@@ -67,13 +67,13 @@ describe('Gate 4 — secaudit-marketplace-* conformance', () => {
     )
 
     const productA = await db.transaction((tx) =>
-      createVendorProduct(tx, { userId: USER_A }, PRODUCT_A),
+      createVendorProduct(tx, { userId: USER_A, capabilities: [] }, PRODUCT_A),
     )
 
     let updateRejected = false
     try {
       await db.transaction((tx) =>
-        updateVendorProduct(tx, { userId: USER_B }, productA.id, { title: 'Stolen' }),
+        updateVendorProduct(tx, { userId: USER_B, capabilities: [] }, productA.id, { title: 'Stolen' }),
       )
     } catch (e) {
       updateRejected = isVendorProductNotFoundError(e)
@@ -84,7 +84,7 @@ describe('Gate 4 — secaudit-marketplace-* conformance', () => {
 
     let approveRejected = false
     try {
-      await db.transaction((tx) => approveVendor(tx, pendingC.id, { userId: USER_A }))
+      await db.transaction((tx) => approveVendor(tx, { userId: USER_A, capabilities: [] }, pendingC.id))
     } catch (e) {
       approveRejected = isVendorAuthorizationError(e)
     }
@@ -94,7 +94,7 @@ describe('Gate 4 — secaudit-marketplace-* conformance', () => {
 
     let suspendRejected = false
     try {
-      await db.transaction((tx) => suspendVendor(tx, vendorA.id, { userId: USER_A }))
+      await db.transaction((tx) => suspendVendor(tx, { userId: USER_A, capabilities: [] }, vendorA.id))
     } catch (e) {
       suspendRejected = isVendorAuthorizationError(e)
     }
@@ -105,7 +105,7 @@ describe('Gate 4 — secaudit-marketplace-* conformance', () => {
     let rateRejected = false
     try {
       await db.transaction((tx) =>
-        setVendorCommissionRate(tx, vendorB.id, { userId: USER_B }, 0),
+        setVendorCommissionRate(tx, { userId: USER_B, capabilities: [] }, vendorB.id, 0),
       )
     } catch (e) {
       rateRejected = isVendorAuthorizationError(e)
@@ -121,18 +121,18 @@ describe('Gate 4 — secaudit-marketplace-* conformance', () => {
     await seedApprovedVendor(db, USER_B, 'Shop B')
 
     await expect(
-      assertVendorOwnership(db, { userId: USER_B, vendorId: vendorA.id }, vendorA.id),
+      assertVendorOwnership(db, { userId: USER_B, capabilities: [], vendorId: vendorA.id }, vendorA.id),
     ).rejects.toSatisfy((e) => isVendorNotFoundError(e))
 
     const productA = await db.transaction((tx) =>
-      createVendorProduct(tx, { userId: USER_A }, PRODUCT_A),
+      createVendorProduct(tx, { userId: USER_A, capabilities: [] }, PRODUCT_A),
     )
 
     await expect(
       db.transaction((tx) =>
         updateVendorProduct(
           tx,
-          { userId: USER_B, vendorId: vendorA.id },
+          { userId: USER_B, capabilities: [], vendorId: vendorA.id },
           productA.id,
           { title: 'Forged vendorId' },
         ),
@@ -150,17 +150,17 @@ describe('Gate 4 — secaudit-marketplace-* conformance', () => {
     await seedApprovedVendor(db, USER_B, 'Shop B')
 
     const productA = await db.transaction((tx) =>
-      createVendorProduct(tx, { userId: USER_A }, PRODUCT_A),
+      createVendorProduct(tx, { userId: USER_A, capabilities: [] }, PRODUCT_A),
     )
 
     await expect(
       db.transaction((tx) =>
-        updateVendorProduct(tx, { userId: USER_B }, productA.id, { title: 'Cross-vendor' }),
+        updateVendorProduct(tx, { userId: USER_B, capabilities: [] }, productA.id, { title: 'Cross-vendor' }),
       ),
     ).rejects.toSatisfy((e) => isVendorProductNotFoundError(e))
 
     const ownerUpdate = await db.transaction((tx) =>
-      updateVendorProduct(tx, { userId: USER_A }, productA.id, { title: 'Owner OK' }),
+      updateVendorProduct(tx, { userId: USER_A, capabilities: [] }, productA.id, { title: 'Owner OK' }),
     )
     expect(ownerUpdate.title).toBe('Owner OK')
     expect(ownerUpdate.vendorId).toBe(vendorA.id)
@@ -172,7 +172,7 @@ describe('Gate 4 — secaudit-marketplace-* conformance', () => {
     const vendorB = await seedApprovedVendor(db, USER_B, 'Shop B')
 
     const created = await db.transaction((tx) =>
-      createVendorProduct(tx, { userId: USER_A }, { ...PRODUCT_A, vendorId: vendorB.id }),
+      createVendorProduct(tx, { userId: USER_A, capabilities: [] }, { ...PRODUCT_A, vendorId: vendorB.id }),
     )
 
     expect(created.vendorId).toBe(vendorA.id)
@@ -193,7 +193,7 @@ describe('Gate 4 — secaudit-marketplace-* conformance', () => {
     const pendingSnap = vendorRowSnapshot(beforePending)
 
     await expect(
-      db.transaction((tx) => approveVendor(tx, pending.id, { userId: USER_A })),
+      db.transaction((tx) => approveVendor(tx, { userId: USER_A, capabilities: [] }, pending.id)),
     ).rejects.toBeInstanceOf(VendorAuthorizationError)
 
     const [afterPending] = await db.select().from(vendor).where(eq(vendor.id, pending.id))
@@ -203,7 +203,7 @@ describe('Gate 4 — secaudit-marketplace-* conformance', () => {
     const approvedSnap = vendorRowSnapshot(beforeApproved)
 
     await expect(
-      db.transaction((tx) => suspendVendor(tx, approved.id, { userId: USER_B })),
+      db.transaction((tx) => suspendVendor(tx, { userId: USER_B, capabilities: [] }, approved.id)),
     ).rejects.toBeInstanceOf(VendorAuthorizationError)
 
     const [afterApproved] = await db.select().from(vendor).where(eq(vendor.id, approved.id))
@@ -213,7 +213,7 @@ describe('Gate 4 — secaudit-marketplace-* conformance', () => {
     const rateSnap = beforeRate?.commissionBps
 
     await expect(
-      db.transaction((tx) => setVendorCommissionRate(tx, approved.id, { userId: USER_B }, 100)),
+      db.transaction((tx) => setVendorCommissionRate(tx, { userId: USER_B, capabilities: [] }, approved.id, 100)),
     ).rejects.toBeInstanceOf(VendorAuthorizationError)
 
     const [afterRate] = await db.select().from(vendor).where(eq(vendor.id, approved.id))
@@ -226,19 +226,19 @@ describe('Gate 4 — secaudit-marketplace-* conformance', () => {
     await seedApprovedVendor(db, USER_B, 'Shop B')
 
     const productA = await db.transaction((tx) =>
-      createVendorProduct(tx, { userId: USER_A }, PRODUCT_A),
+      createVendorProduct(tx, { userId: USER_A, capabilities: [] }, PRODUCT_A),
     )
 
     let crossVendorError: unknown
     try {
-      await assertVendorOwnership(db, { userId: USER_B }, vendorA.id)
+      await assertVendorOwnership(db, { userId: USER_B, capabilities: [] }, vendorA.id)
     } catch (e) {
       crossVendorError = e
     }
 
     let fakeVendorError: unknown
     try {
-      await assertVendorOwnership(db, { userId: USER_B }, FAKE_VENDOR)
+      await assertVendorOwnership(db, { userId: USER_B, capabilities: [] }, FAKE_VENDOR)
     } catch (e) {
       fakeVendorError = e
     }
@@ -254,7 +254,7 @@ describe('Gate 4 — secaudit-marketplace-* conformance', () => {
     let crossProductError: unknown
     try {
       await db.transaction((tx) =>
-        updateVendorProduct(tx, { userId: USER_B }, productA.id, { title: 'Oracle' }),
+        updateVendorProduct(tx, { userId: USER_B, capabilities: [] }, productA.id, { title: 'Oracle' }),
       )
     } catch (e) {
       crossProductError = e
@@ -263,7 +263,7 @@ describe('Gate 4 — secaudit-marketplace-* conformance', () => {
     let fakeProductError: unknown
     try {
       await db.transaction((tx) =>
-        updateVendorProduct(tx, { userId: USER_B }, FAKE_PRODUCT, { title: 'Oracle' }),
+        updateVendorProduct(tx, { userId: USER_B, capabilities: [] }, FAKE_PRODUCT, { title: 'Oracle' }),
       )
     } catch (e) {
       fakeProductError = e
@@ -286,7 +286,7 @@ describe('Gate 4 — secaudit-marketplace-* conformance', () => {
     const orderA = await seedVendorOrder(db, BUYER, vendorA.id)
     await seedVendorOrder(db, BUYER, vendorB.id)
 
-    const page = await getVendorOrders(db, { userId: USER_A, vendorId: vendorB.id })
+    const page = await getVendorOrders(db, { userId: USER_A, capabilities: [], vendorId: vendorB.id })
 
     expect(page.items).toHaveLength(1)
     expect(page.items[0]?.id).toBe(orderA.id)
@@ -311,10 +311,10 @@ describe('Gate 4 — secaudit-marketplace-* conformance', () => {
 
     const approved = await seedApprovedVendor(db, USER_B, 'Shop B')
     const productB = await db.transaction((tx) =>
-      createVendorProduct(tx, { userId: USER_B }, PRODUCT_B),
+      createVendorProduct(tx, { userId: USER_B, capabilities: [] }, PRODUCT_B),
     )
 
-    await db.transaction((tx) => suspendVendor(tx, approved.id, ADMIN))
+    await db.transaction((tx) => suspendVendor(tx, ADMIN, approved.id))
 
     await expect(assertVendorCanSell(db, approved.id)).rejects.toSatisfy((e) =>
       isVendorStateError(e),
@@ -322,13 +322,13 @@ describe('Gate 4 — secaudit-marketplace-* conformance', () => {
 
     await expect(
       db.transaction((tx) =>
-        createVendorProduct(tx, { userId: USER_B }, { ...PRODUCT_B, slug: 'blocked-create' }),
+        createVendorProduct(tx, { userId: USER_B, capabilities: [] }, { ...PRODUCT_B, slug: 'blocked-create' }),
       ),
     ).rejects.toSatisfy((e) => isVendorStateError(e))
 
     await expect(
       db.transaction((tx) =>
-        updateVendorProduct(tx, { userId: USER_B }, productB.id, { title: 'Blocked' }),
+        updateVendorProduct(tx, { userId: USER_B, capabilities: [] }, productB.id, { title: 'Blocked' }),
       ),
     ).rejects.toSatisfy((e) => isVendorStateError(e))
 
@@ -351,7 +351,7 @@ describe('Gate 4 — secaudit-marketplace-* conformance', () => {
     expect(createdC.commissionBps).toBe(beforeRate)
 
     await expect(
-      db.transaction((tx) => setVendorCommissionRate(tx, vendorA.id, { userId: USER_A }, 0)),
+      db.transaction((tx) => setVendorCommissionRate(tx, { userId: USER_A, capabilities: [] }, vendorA.id, 0)),
     ).rejects.toBeInstanceOf(VendorAuthorizationError)
 
     const [unchanged] = await db.select().from(vendor).where(eq(vendor.id, vendorA.id))
@@ -372,13 +372,13 @@ describe('Gate 4 — secaudit-marketplace-* conformance', () => {
     }
     expect(splitSum).toBe(total)
 
-    await db.transaction((tx) => setVendorCommissionRate(tx, vendorA.id, ADMIN, 500))
+    await db.transaction((tx) => setVendorCommissionRate(tx, ADMIN, vendorA.id, 500))
 
     const [afterAdminSet] = await db.select().from(vendor).where(eq(vendor.id, vendorA.id))
     expect(afterAdminSet?.commissionBps).toBe(500)
 
     await expect(
-      db.transaction((tx) => setVendorCommissionRate(tx, vendorA.id, { userId: USER_A }, 0)),
+      db.transaction((tx) => setVendorCommissionRate(tx, { userId: USER_A, capabilities: [] }, vendorA.id, 0)),
     ).rejects.toBeInstanceOf(VendorAuthorizationError)
 
     const [stillAdminRate] = await db.select().from(vendor).where(eq(vendor.id, vendorA.id))

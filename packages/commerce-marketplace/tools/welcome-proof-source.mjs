@@ -62,7 +62,7 @@ export function policy(patch = {}) {
 }
 export async function register(db, referrer, programKey = 'friends') {
   const visitorRef = `protected_signup_${crypto.randomUUID()}`
-  const link = await db.transaction(tx => createProgramLink(tx, { userId: referrer }, {
+  const link = await db.transaction(tx => createProgramLink(tx, { userId: referrer, capabilities: [] }, {
     operationId: crypto.randomUUID(), programKey, kind: 'referral', targetPath: '/welcome',
   }))
   const click = await db.transaction(tx => recordProgramClick(tx, { code: link.code, operationId: crypto.randomUUID(), visitorRef,

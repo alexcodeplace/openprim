@@ -1,7 +1,6 @@
 import type { MailAdapter } from '@openprim/mail'
 import { createMail } from '@openprim/mail'
-import { timingSafeEqual } from '@openprim/util/crypto'
-import { hashToken } from '@openprim/util/tokens'
+import { sha256, timingSafeEqual } from '@openprim/util/crypto'
 import type { RateLimit } from './types.js'
 
 export type OtpRecord = {
@@ -93,7 +92,7 @@ export function createOtpEmail(config: OtpEmailConfig) {
   const mail = createMail(config.mail)
   const ttlMs = config.ttlMs ?? 10 * 60 * 1000
   const maxAttempts = config.maxAttempts ?? 5
-  const hashOf = (email: string, code: string) => (config.store.hashOtp ? config.store.hashOtp(email, code) : hashToken(code))
+  const hashOf = (email: string, code: string) => (config.store.hashOtp ? config.store.hashOtp(email, code) : sha256(code))
 
   return {
     async issueAndSend(

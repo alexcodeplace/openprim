@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { and, eq, sql } from 'drizzle-orm'
 import { createPgliteClient } from '@openprim/db/pglite'
+import { system } from '@openprim/util/actor'
 import { isTransactionCapabilityError, type PostgresTransaction } from '@openprim/db'
 import { ledgerEntries } from '@openprim/ledger'
 import { getAccountBalance, reserveAccountFunds, consumeAccountReservation, setAccountStatus, accountCredits, accountReversals } from '@openprim/ledger/accounts'
@@ -412,7 +413,7 @@ describe('seller original earnings and reviewed payouts', () => {
     const seller = await listing(db)
     await expect(recordVerifiedSellerDestination(db as unknown as PostgresTransaction<MarketplaceSettlementSchema>, destination(seller))).rejects.toSatisfy(isTransactionCapabilityError)
     await expect(db.transaction(tx => recordVerifiedSellerDestination(tx, { ...destination(seller), recipient: { kind: 'account', id: 'contains spaces' } }))).rejects.toBeDefined()
-    await expect(getSellerBalances(db, { ...seller.actor, isAdmin: 'yes' as unknown as boolean })).rejects.toMatchObject({ code: 'SELLER_INVALID_INPUT' })
+    await expect(getSellerBalances(db, system)).rejects.toMatchObject({ code: 'SELLER_INVALID_INPUT' })
     expect(await db.select().from(sellerDestination)).toHaveLength(0)
   })
 })

@@ -116,7 +116,7 @@ export async function nativePurchaseFixture() {
 export async function client(db) {
   const id = crypto.randomUUID()
   await db.insert(clientIdentity).values({ id, enabled: true, member: false, phone: `verified-${id}`, email: `canonical-${id}`, browserRef: `browser-${id}` })
-  return { userId: id }
+  return { userId: id, capabilities: [] }
 }
 export async function listing(db, stock = 8, amount = 1190n) {
   const owner = await client(db), vendorId = crypto.randomUUID(), productId = crypto.randomUUID(), variantId = crypto.randomUUID()

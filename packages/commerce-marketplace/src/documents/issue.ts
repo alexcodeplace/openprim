@@ -1,5 +1,5 @@
 import type { TransactionalDatabase } from '@openprim/db'
-import type { Actor } from '@openprim/commerce-orders'
+import type { Actor } from '@openprim/util/actor'
 import { issuePreparedInvoiceDocument, reconcilePreparedInvoiceDocument, type InvoiceDocumentRuntime } from '@openprim/invoicing/documents'
 import type { MarketplaceDocumentsSchema } from './schema.js'
 import type { MarketplaceDocumentDependencies, MarketplaceDocumentIssueResult, MarketplaceDocument } from './types.js'

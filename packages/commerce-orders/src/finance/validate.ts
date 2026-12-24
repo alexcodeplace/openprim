@@ -1,4 +1,6 @@
-import type { Actor } from '../types.js'
+import { system } from '@openprim/util/actor'
+import { managesOrders } from '../permission.js'
+import type { OrderActor } from '../types.js'
 import type { TaxRateEvidence } from '@openprim/tax/line-pricing'
 import type { BindOrderFinanceInput, OrderAccountFunding, OrderFinanceItemInput, OrderPaymentEvidence,
   OrderRefundEvidence, OrderRefundCursor, RequestOrderRefundInput } from './types.js'
@@ -47,11 +49,13 @@ export function date(value: unknown, field: string): Date {
   if (!(value instanceof Date) || !Number.isFinite(value.getTime()) || value.getUTCFullYear() < 1 || value.getUTCFullYear() > 9999) invalid(field)
   return new Date(value.getTime())
 }
-export function actor(value: Actor): Actor {
+/** Its fields and their order are part of the saved hash of a refund, so they stay. The system has no ID there. */
+export type Caller = { userId: string | undefined; vendorId: string | undefined; isAdmin: boolean }
+export function actor(value: OrderActor): Caller {
   object(value, 'actor')
-  if (value.isAdmin !== undefined && typeof value.isAdmin !== 'boolean') invalid('actor.isAdmin')
-  return { userId: value.userId === undefined ? undefined : uuid(value.userId, 'actor.userId'),
-    vendorId: value.vendorId === undefined ? undefined : text(value.vendorId, 'actor.vendorId'), isAdmin: value.isAdmin === true }
+  const isAdmin = managesOrders(value)
+  return { userId: isAdmin && value.userId === system.userId ? undefined : uuid(value.userId, 'actor.userId'),
+    vendorId: value.vendorId === undefined ? undefined : text(value.vendorId, 'actor.vendorId'), isAdmin }
 }
 export function evidenceRate(value: TaxRateEvidence): TaxRateEvidence {
   object(value, 'rate')

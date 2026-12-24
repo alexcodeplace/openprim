@@ -1,6 +1,6 @@
+import { sha256 } from '@openprim/util/crypto'
 import { and, eq, gt, ne, sql } from 'drizzle-orm'
 import type { PostgresTransaction, Querier, TransactionalDatabase } from '@openprim/db'
-import { hashToken } from '@openprim/util/tokens'
 import { AuthError } from '../errors.js'
 import { hasD1Storage, revokeD1RefreshReplay } from './d1-session-storage.js'
 import { issueRefreshToken, refreshTokenSession } from './refresh-token.js'
@@ -82,7 +82,7 @@ export async function rotateRefreshToken<S extends Record<string, unknown>>(
   rawRefreshToken: string,
   jwtSecrets: string[],
 ): Promise<RotateRefreshResult> {
-  const oldHash = await hashToken(rawRefreshToken)
+  const oldHash = await sha256(rawRefreshToken)
   const now = new Date()
 
   const [row] = await db
@@ -228,7 +228,7 @@ export async function rotateRefreshToken<S extends Record<string, unknown>>(
   }
 
   const newRefreshToken = await issueRefreshToken(row.sessionId, jwtSecrets[0]!)
-  const newHash = await hashToken(newRefreshToken)
+  const newHash = await sha256(newRefreshToken)
 
   const updated = await db
     .update(tables.userSessions)

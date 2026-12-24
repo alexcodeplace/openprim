@@ -12,6 +12,7 @@ import { executeRefund, resolvePendingRefund } from '@openprim/commerce-orders/r
 import { fromDrizzle, type Querier, type TransactionalDatabase, withTransactionIdentity } from '@openprim/db'
 import { ledgerEntries } from '@openprim/ledger'
 import { type AccountsDbSchema, pushAccountsSchema } from '@openprim/ledger/accounts'
+import { system } from '@openprim/util/actor'
 import { startPg } from '../pg-harness.js'
 import { settleCheckout } from '../settle.js'
 import { startCheckout } from '../start.js'
@@ -245,7 +246,7 @@ describe('a checkout paid with PayPal', () => {
       purchase_units: [{ custom_id: `charge:${orderId}`, amount: { currency_code: 'USD', value: '11.90' } }],
       payment_source: { paypal: { experience_context: { return_url: `https://shop.example/paypal/return?lang=en&order=${orderId}`, cancel_url: 'https://shop.example/cart' } } },
     }])
-    await expect(getCheckoutStatus(buildCheckoutDeps(db), orderId, { userId: BUYER_ID })).resolves.toEqual({ status: 'charging', clientSecret: page(paymentId) })
+    await expect(getCheckoutStatus(buildCheckoutDeps(db), { userId: BUYER_ID }, orderId)).resolves.toEqual({ status: 'charging', clientSecret: page(paymentId) })
     expect(await shop.finish(orderId)).toEqual({ status: 'charging', clientSecret: page(paymentId) })
 
     shop.server.approve(paymentId)
@@ -616,11 +617,11 @@ describe('a checkout paid with PayPal', () => {
     const { orderId, paymentId } = await paid(shop)
     const part = await all(orderId, 190n)
     const calls = shop.server.calls.length
-    for (const capabilities of [[], ['orders.read'], new Set(['orders.read']), 'orders.manage']) {
+    for (const capabilities of [[], ['orders.read'], 'orders.manage' as unknown as string[]]) {
       await expect(shop.refund({ userId: BUYER_ID, capabilities }, orderId, part, 'one')).rejects.toMatchObject({ code: 'ORDER_NOT_FOUND' })
     }
     expect([shop.server.calls.length, await booked(orderId)]).toEqual([calls, [1190n]])
-    expect(await shop.refund({ userId: 'staff-1', capabilities: new Set(['orders.manage']) }, orderId, part, 'one')).toEqual({ kind: 'refunded' })
+    expect(await shop.refund({ userId: 'staff-1', capabilities: ['orders.manage'] }, orderId, part, 'one')).toEqual({ kind: 'refunded' })
     expect(shop.server.sentInAll(paymentId)).toBe(190)
   })
 
@@ -969,7 +970,7 @@ describe('a checkout paid with PayPal', () => {
     it('is never sent by the timer when it was not asked for here', async () => {
       const shop = open()
       const { orderId, paymentId } = await paid(shop)
-      await executeRefund(db, orderId, await all(orderId, 190n), async () => ({ kind: 'pending' }), { isAdmin: true }, { operationId: 'other' })
+      await executeRefund(db, system, orderId, await all(orderId, 190n), async () => ({ kind: 'pending' }), { operationId: 'other' })
       await wait(orderId, '10 minutes')
       expect(await shop.finishOpen()).toBe(1)
       expect([shop.server.sentInAll(paymentId), await booked(orderId)]).toEqual([0, [1190n]])

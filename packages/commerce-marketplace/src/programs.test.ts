@@ -4,17 +4,18 @@ import { createPgliteClient } from '@openprim/db/pglite'
 import { isTransactionCapabilityError, type PostgresTransaction } from '@openprim/db'
 import { affiliateEnrollmentsTable, referralLinksTable } from '@openprim/affiliate/schema'
 import { _resetVelocityMap, type ConfiguredSecurityPipelineInput } from '@openprim/affiliate/security'
+import type { Actor } from '@openprim/util/actor'
 import {
   enrollAffiliate, getAffiliateEnrollment, setAffiliateEnrollmentStatus,
   createProgramLink, setProgramLinkActive, listProgramLinks,
   recordProgramClick, resolveProgramAttribution, pushProgramsSchema,
   programsDbSchema, programTerms, programClick, ProgramError, isProgramError,
-  type ProgramActor, type ProgramsDbSchema,
+  type ProgramsDbSchema,
 } from './programs.js'
 
-const owner: ProgramActor = { userId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' }
-const other: ProgramActor = { userId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' }
-const admin: ProgramActor = { userId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', isAdmin: true }
+const owner: Actor = { userId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', capabilities: [] }
+const other: Actor = { userId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', capabilities: [] }
+const admin: Actor = { userId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', capabilities: ['orders.manage', 'vendors.manage', 'affiliate.manage'] }
 const visitor = 'visitor_reference_with_enough_entropy_1'
 const anotherVisitor = 'visitor_reference_with_enough_entropy_2'
 const linkInput = (operationId: string, kind: 'affiliate' | 'referral' = 'affiliate') => ({

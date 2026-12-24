@@ -1,7 +1,7 @@
+import { sha256 } from '@openprim/util/crypto'
 import { sql, eq } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
 import { createPgliteClient } from '@openprim/db/pglite'
-import { hashToken } from '@openprim/util/tokens'
 import { rotateRefreshToken, bumpSessionVersion, GRACE_WINDOW_MS } from './refresh.js'
 import { issueRefreshToken } from './refresh-token.js'
 import { customAuthSchema } from './schema.js'
@@ -24,7 +24,7 @@ async function seedSession(db: Awaited<ReturnType<typeof setupDb>>, refreshToken
     INSERT INTO auth_users (id, email, password_hash, session_version, roles, created_at)
     VALUES (${userId}, 'u@example.com', 'x', 0, '["user"]', NOW())
   `)
-  const refreshHash = await hashToken(refreshToken)
+  const refreshHash = await sha256(refreshToken)
   await db.execute(sql`
     INSERT INTO user_sessions (id, user_id, refresh_token_hash, expires_at, status)
     VALUES (${sessionId}, ${userId}, ${refreshHash}, NOW() + INTERVAL '30 days', 'active')

@@ -68,7 +68,7 @@ export { countStalePasswordHashes, InvalidEngineConfigError, isPasswordHasherErr
 export type { ListUsersOptions, PasswordHasher } from './engine.js'
 export type { ServiceKey, ServiceKeys } from './service-token.js'
 export { hashPassword, shouldUpgradeHash, verifyPassword } from './password.js'
-export type { PepperBinding } from './password.js'
+export type { DeriveBitsFn, PepperBinding } from './password.js'
 export { verifySession as verifyAccessToken } from './session.js'
 export type { AccessClaims } from './session.js'
 export { RefreshTransactionIsolationError } from './refresh.js'

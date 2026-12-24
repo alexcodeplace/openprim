@@ -1,12 +1,13 @@
 import { and, asc, desc, eq, gt, inArray, lt, or } from 'drizzle-orm'
 import type { Querier } from '@openprim/db'
 import { purchaseSession, type PurchaseDbSchema } from './schema.js'
-import type { PurchaseActor, PurchaseListInput, PurchasePage, PurchaseView, PurchaseWorkPage } from './types.js'
+import type { Actor } from '@openprim/util/actor'
+import type { PurchaseListInput, PurchasePage, PurchaseView, PurchaseWorkPage } from './types.js'
 import { view } from './rows.js'
 import { integrity, safely } from './errors.js'
 import * as v from './validate.js'
 
-export async function getPurchase<S extends PurchaseDbSchema>(q: Querier<S>, actorValue: PurchaseActor, purchaseId: string): Promise<PurchaseView | null> {
+export async function getPurchase<S extends PurchaseDbSchema>(q: Querier<S>, actorValue: Actor, purchaseId: string): Promise<PurchaseView | null> {
   const actor = v.actor(actorValue), id = v.uuid(purchaseId, 'purchaseId')
   return safely(async () => {
     const [row] = await q.select().from(purchaseSession).where(and(eq(purchaseSession.id, id),
@@ -15,8 +16,8 @@ export async function getPurchase<S extends PurchaseDbSchema>(q: Querier<S>, act
   })
 }
 /** Buyer predicates apply before sorting or paging; administrative read permission does not broaden this list. */
-export async function listBuyerPurchases<S extends PurchaseDbSchema>(q: Querier<S>, actorValue: PurchaseActor, input: PurchaseListInput): Promise<PurchasePage> {
-  const actor = v.actor(actorValue)
+export async function listBuyerPurchases<S extends PurchaseDbSchema>(q: Querier<S>, actorValue: Actor, input: PurchaseListInput): Promise<PurchasePage> {
+  const actor = v.buyer(actorValue)
   v.object(input, 'input')
   const limit = v.integer(input.limit, 'limit', 100), cursor = v.cursor(input.cursor)
   return safely(async () => {
@@ -47,8 +48,8 @@ export async function listPurchasesForReconciliation<S extends PurchaseDbSchema>
 }
 
 /** Read the buyer's original operation when its preparation reply did not deliver an ID. */
-export async function getBuyerPurchaseByOperation<S extends PurchaseDbSchema>(q: Querier<S>, actorValue: PurchaseActor, operationValue: string): Promise<PurchaseView | null> {
-  const actor = v.actor(actorValue), operationId = v.id(operationValue, 'operationId')
+export async function getBuyerPurchaseByOperation<S extends PurchaseDbSchema>(q: Querier<S>, actorValue: Actor, operationValue: string): Promise<PurchaseView | null> {
+  const actor = v.buyer(actorValue), operationId = v.id(operationValue, 'operationId')
   return safely(async () => {
     const [row] = await q.select().from(purchaseSession)
       .where(and(eq(purchaseSession.buyerUserId, actor.userId), eq(purchaseSession.operationId, operationId))).limit(1)

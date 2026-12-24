@@ -14,7 +14,7 @@ const harness = await startNativeProofDatabase(marketplaceSettlementSchema, asyn
   await pushSchema(db); await pushAccountsSchema(db); await pushMarketplaceSettlementSchema(db)
 })
 const { db, pool } = harness
-const admin = { userId: crypto.randomUUID(), isAdmin: true }
+const admin = { userId: crypto.randomUUID(), capabilities: ['orders.manage', 'vendors.manage', 'affiliate.manage'] }
 const origin = { name: 'Configured Seller', line1: '10 Warehouse Street', city: 'Test City', postalCode: '', country: 'DE' }
 function shipping(amount = 119n) {
   return { origin, services: [
@@ -27,7 +27,7 @@ function terms(vendorId, operationId = 'terms-v1', bps = 2000) {
     rules: [{ currency: 'EUR', holdSeconds: 0, withdrawalAnchor: 'confirmed', withdrawalDelaySeconds: 0, minimumPayoutMinor: 100n }] }
 }
 async function configured() {
-  const actor = { userId: crypto.randomUUID() }
+  const actor = { userId: crypto.randomUUID(), capabilities: [] }
   const profile = await db.transaction(tx => applySeller(tx, actor, { operationId: 'application', name: 'Real native seller' }))
   await db.transaction(tx => configureSellerShipping(tx, actor, shipping()))
   const version = await db.transaction(tx => configureSellerTerms(tx, admin, terms(profile.vendorId)))
@@ -71,15 +71,15 @@ async function afterHeldEffect(effect, operation) {
 }
 try {
   {
-    const actor = { userId: crypto.randomUUID() }, input = { operationId: 'single-application', name: 'Concurrent Seller' }
+    const actor = { userId: crypto.randomUUID(), capabilities: [] }, input = { operationId: 'single-application', name: 'Concurrent Seller' }
     const result = await afterHeldEffect(tx => applySeller(tx, actor, input), q => q.transaction(tx => applySeller(tx, actor, input)))
     assert.equal(result.result.ok, true, result.result.error)
     assert.deepEqual(result.result.value, result.original)
     assert.equal((await pool.query('SELECT count(*)::integer AS n FROM vendor WHERE owner_user_id=$1', [actor.userId])).rows[0].n, 1)
-    assert.equal(await getSellerProfile(db, { userId: crypto.randomUUID(), vendorId: result.original.vendorId }), null)
+    assert.equal(await getSellerProfile(db, { userId: crypto.randomUUID(), capabilities: [], vendorId: result.original.vendorId }), null)
   }
   {
-    const actor = { userId: crypto.randomUUID() }
+    const actor = { userId: crypto.randomUUID(), capabilities: [] }
     const result = await afterHeldEffect(tx => applySeller(tx, actor, { operationId: 'one', name: 'First Seller' }),
       q => q.transaction(tx => applySeller(tx, actor, { operationId: 'two', name: 'Competing Seller' })))
     assert.equal(result.result.ok, false)

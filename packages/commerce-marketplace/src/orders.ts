@@ -1,6 +1,7 @@
 import type { Querier } from '@openprim/db'
-import type { Actor, Order, OrderListFilter, OrdersSchema, Page } from '@openprim/commerce-orders'
+import type { Order, OrderListFilter, OrdersSchema, Page } from '@openprim/commerce-orders'
 import { listOrders } from '@openprim/commerce-orders'
+import type { Actor } from '@openprim/util/actor'
 import { requireVendorForActor } from './authz.js'
 import type { MarketplaceDbSchema } from './schema.js'
 
@@ -10,8 +11,6 @@ export async function getVendorOrders(
   filter?: OrderListFilter,
 ): Promise<Page<Order>> {
   const v = await requireVendorForActor(q, actor)
-  // A6: vendor-scoped read = vendorId ONLY. Do NOT spread `actor` — carrying
-  // `userId` adds an OR buyer-branch (leaks the caller's own purchases into the
-  // vendor view) and `isAdmin` would unscope it entirely. Spec: listOrders(actor{vendorId}).
-  return listOrders(q as unknown as Querier<OrdersSchema>, { vendorId: v.id }, filter)
+  // Only what the shop sold: without the user's ID, which would add what they bought themselves, and without what else they may do.
+  return listOrders(q as unknown as Querier<OrdersSchema>, { userId: '', capabilities: [], vendorId: v.id }, filter)
 }

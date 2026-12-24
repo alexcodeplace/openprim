@@ -28,7 +28,7 @@ describe('secaudit regression — Gate-4 findings', () => {
     // USER_A ALSO buys from vendorB as a customer — must NOT appear in vendorA orders
     const userAPurchase = await seedVendorOrder(db, USER_A, vendorB.id)
 
-    const page = await getVendorOrders(db, { userId: USER_A })
+    const page = await getVendorOrders(db, { userId: USER_A, capabilities: [] })
     const ids = page.items.map((o) => o.id)
 
     expect(ids).toContain(vendorASale.id)
@@ -45,7 +45,7 @@ describe('secaudit regression — Gate-4 findings', () => {
     const aSale = await seedVendorOrder(db, BUYER, vendorA.id)
     const bSale = await seedVendorOrder(db, BUYER, vendorB.id)
 
-    const page = await getVendorOrders(db, { userId: USER_A, isAdmin: true })
+    const page = await getVendorOrders(db, { userId: USER_A, capabilities: ['orders.manage', 'vendors.manage', 'affiliate.manage'] })
     const ids = page.items.map((o) => o.id)
 
     expect(ids).toContain(aSale.id)
@@ -61,12 +61,12 @@ describe('secaudit regression — Gate-4 findings', () => {
     const vendorB = await seedApprovedVendor(db, USER_B, 'Shop B')
 
     const productB = await db.transaction((tx) =>
-      createVendorProduct(tx, { userId: USER_B }, { kind: 'physical', slug: 'collide-b', title: 'B' }),
+      createVendorProduct(tx, { userId: USER_B, capabilities: [] }, { kind: 'physical', slug: 'collide-b', title: 'B' }),
     )
 
     // vendorA attempts to reuse productB's id — must succeed as a NEW product, not collide.
     const created = await db.transaction((tx) =>
-      createVendorProduct(tx, { userId: USER_A }, {
+      createVendorProduct(tx, { userId: USER_A, capabilities: [] }, {
         id: productB.id,
         kind: 'physical',
         slug: 'collide-a',
@@ -89,11 +89,11 @@ describe('secaudit regression — Gate-4 findings', () => {
     await seedApprovedVendor(db, USER_A, 'Shop A')
     const vendorB = await seedApprovedVendor(db, USER_B, 'Shop B')
     const productA = await db.transaction((tx) =>
-      createVendorProduct(tx, { userId: USER_A }, { kind: 'physical', slug: 'mine-a', title: 'Mine' }),
+      createVendorProduct(tx, { userId: USER_A, capabilities: [] }, { kind: 'physical', slug: 'mine-a', title: 'Mine' }),
     )
 
     const updated = await db.transaction((tx) =>
-      updateVendorProduct(tx, { userId: USER_A }, productA.id, {
+      updateVendorProduct(tx, { userId: USER_A, capabilities: [] }, productA.id, {
         title: 'Renamed',
         vendorId: vendorB.id,
         kind: 'digital',

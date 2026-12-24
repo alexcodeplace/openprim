@@ -10,10 +10,11 @@ import {
   RefundRefusedError,
 } from '../errors.js'
 import { BEFORE_REFUND, loadOrderChildren } from '../order-assembly.js'
+import { managesOrders } from '../permission.js'
 import { order, orderLine, orderStep, refundIntent, type OrdersSchema } from '../schema.js'
 import {
   assertUuid,
-  type Actor,
+  type OrderActor,
   type OrderLine,
   type OrderStatus,
 } from '../types.js'
@@ -44,7 +45,7 @@ function sumRefundLines(lines: RefundLine[]): bigint {
 }
 
 export function assertActorMayRefund(
-  actor: Actor,
+  actor: OrderActor,
   orderLines: OrderLine[],
   lines: RefundLine[],
   orderId: string,
@@ -57,7 +58,7 @@ export function assertActorMayRefund(
     }
   }
 
-  if (actor.isAdmin === true) {
+  if (managesOrders(actor)) {
     return
   }
 
@@ -438,10 +439,10 @@ export async function callRefundPort(
  */
 export async function executeRefund(
   db: TransactionalDatabase<OrdersSchema>,
+  actor: OrderActor,
   orderId: string,
   lines: RefundLine[],
   refund: RefundPort,
-  actor: Actor,
   options: { operationId?: string; lookup?: RefundLookup } = {},
 ): Promise<RefundResult> {
   assertUuid(orderId, 'orderId')
@@ -492,7 +493,7 @@ export async function executeRefund(
   const claimed = await db.transaction((tx) => claimRefundIntentInTx(tx, orderId, thisRefund, {
     covered: coverage(lines),
     operationId,
-    vendorId: actor.isAdmin === true ? undefined : actor.vendorId,
+    vendorId: managesOrders(actor) ? undefined : actor.vendorId,
   }))
   if (claimed.providerRef !== undefined) {
     // The payment's ID completes the keys when the webhook's one is saved. Earlier versions and other providers save another one.

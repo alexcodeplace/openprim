@@ -1,5 +1,6 @@
-import type { ProgramActor } from '../programs/types.js'
+import type { Actor } from '@openprim/util/actor'
 import { bytesToHex } from '../bytes-to-hex.js'
+import { type Caller, callerOf } from '../caller.js'
 import { invalid } from './errors.js'
 import type { FreezeProgramConversionInput, ProgramConversionCursor, ProgramConversionTarget, ProgramPurchaseFacts, ProgramPurchaseLine, ProgramRewardPolicy } from './types.js'
 
@@ -86,9 +87,9 @@ export function target(value: ProgramConversionTarget): ProgramConversionTarget 
   object(value, 'target')
   return { conversionId: uuid(value.conversionId, 'conversionId'), checkoutId: identifier(value.checkoutId, 'checkoutId'), buyerUserId: uuid(value.buyerUserId, 'buyerUserId') }
 }
-export function actor(value: ProgramActor): ProgramActor {
+export function actor(value: Actor): Caller {
   object(value, 'actor')
-  return { userId: uuid(value.userId, 'actor.userId'), isAdmin: value.isAdmin === undefined ? false : flag(value.isAdmin, 'actor.isAdmin') }
+  return callerOf(value, 'affiliate.manage', uuid)
 }
 export function cursor(value: ProgramConversionCursor | undefined): ProgramConversionCursor | undefined {
   if (value === undefined) return undefined

@@ -1,6 +1,7 @@
-import type { Actor } from '@openprim/commerce-orders'
+import type { Actor } from '@openprim/util/actor'
 import type { Address } from '@openprim/commerce-fulfillment'
 import { quoteShipping, isShippingQuoteError, type ShippingService } from '@openprim/commerce-fulfillment/shipping'
+import { type Caller, callerOf } from '../caller.js'
 import { UUID_RE } from '../types.js'
 import { invalid, SellerSettlementError } from './errors.js'
 import type { ConfigureSellerTermsInput, ReviewSellerInput, SellerShippingInput, SellerSettlementRule, SellerCursor } from './types.js'
@@ -42,16 +43,22 @@ export function country(value: unknown): string {
   if (!/^[A-Z]{2}$/.test(result)) invalid('country')
   return result
 }
-export function actor(value: Actor): { userId: string; isAdmin: boolean } {
+/** A person, such as the owner of a shop. */
+export function actor(value: Actor): Caller {
   object(value, 'actor')
-  const userId = uuid(value.userId, 'actor.userId')
-  if (value.isAdmin !== undefined && typeof value.isAdmin !== 'boolean') invalid('actor.isAdmin')
-  return { userId, isAdmin: value.isAdmin === true }
+  return callerOf({ ...value, userId: uuid(value.userId, 'actor.userId') }, 'vendors.manage', uuid)
 }
-export function admin(value: Actor): { userId: string; isAdmin: true } {
-  const result = actor(value)
+/** Somebody with `vendors.manage`, or the system. */
+export function admin(value: Actor): Caller {
+  object(value, 'actor')
+  const result = callerOf(value, 'vendors.manage', uuid)
   if (!result.isAdmin) throw new SellerSettlementError('SELLER_FORBIDDEN')
-  return { userId: result.userId, isAdmin: true }
+  return result
+}
+/** A person with `vendors.manage`, whose ID is saved with what they decide. */
+export function staff(value: Actor): Caller {
+  const result = admin(value)
+  return { ...result, userId: uuid(result.userId, 'actor.userId') }
 }
 export function date(value: unknown, field: string): Date {
   if (!(value instanceof Date) || !Number.isFinite(value.getTime()) || value.getUTCFullYear() < 1 || value.getUTCFullYear() > 9999) invalid(field)

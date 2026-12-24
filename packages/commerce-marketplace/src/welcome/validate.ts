@@ -1,6 +1,7 @@
 import { normalizeWelcomePolicy } from './policy.js'
 export { sourceIdentity } from './identity.js'
-import type { ProgramActor } from '../programs/types.js'
+import type { Actor } from '@openprim/util/actor'
+import type { Caller } from '../caller.js'
 import { isProgramConversionError } from '../conversions/errors.js'
 import * as base from '../conversions/validate.js'
 import { ReferralWelcomeError } from './errors.js'
@@ -13,7 +14,9 @@ function caller<T>(work: () => T): T {
     throw error
   }
 }
-export function actor(value: ProgramActor): ProgramActor { return caller(() => base.actor(value)) }
+export function actor(value: Actor): Caller { return caller(() => base.actor(value)) }
+/** Who reviewed is saved, so it has to be a person. */
+export function reviewerId(actor: Caller): string { return caller(() => base.uuid(actor.userId, 'actor.userId')) }
 export function target(value: WelcomeTarget): WelcomeTarget {
   return caller(() => {
     base.object(value, 'target')

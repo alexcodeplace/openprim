@@ -7,8 +7,9 @@ More on the package page: [openprim.net/packages/commerce-fulfillment](https://o
 `fulfillOrder` prepares a parcel for each physical line. When it leaves, say so:
 
 ```ts
+// `user` is what your sign-in returns, with the permission `orders.manage`.
 const { sent, everythingSent } = await db.transaction((tx) =>
-  markSent(tx, { isAdmin: true }, { orderId, lineIds: [mugs], trackingNumber: '00340434161094000001', carrierName: 'DHL' }),
+  markSent(tx, user, { orderId, lineIds: [mugs], trackingNumber: '00340434161094000001', carrierName: 'DHL' }),
 )
 if (sent.length > 0) await mailTrackingNumbers(sent)
 ```
@@ -17,7 +18,7 @@ if (sent.length > 0) await mailTrackingNumbers(sent)
   request that left before.
 - Without `lineIds` it sends everything that is still waiting. Lines that were refunded, or are being refunded, are left out. If
   you name such a line, it throws `SHIPMENT_NOT_PAID`. A parcel with several lines goes out as long as one of them is still owed.
-- A vendor, `{ vendorId }`, can send their own lines. Take the vendor from the session.
+- A vendor can send their own lines without that permission: `{ ...user, vendorId }`. Take the vendor from the session.
 - A second click changes nothing, and `sent` is empty. Another tracking number for a parcel that has left is a
   `SHIPMENT_CONFLICT`.
 - Errors are `ManualShipmentError`, see `isManualShipmentError`.

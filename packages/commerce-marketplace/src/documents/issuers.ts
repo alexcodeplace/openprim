@@ -1,6 +1,7 @@
 import { and, asc, eq } from 'drizzle-orm'
 import { getTransactionIdentity, type PostgresTransaction, type Querier, type TransactionalDatabase } from '@openprim/db'
-import type { Actor } from '@openprim/commerce-orders'
+import type { Actor } from '@openprim/util/actor'
+import type { Caller } from '../caller.js'
 import { connectInvoiceIssuer, getInvoiceIssuer, listInvoiceIssuers, invoiceIssuerConnection,
   type ConnectInvoiceIssuerInput, type InvoiceIssuerKeyring, type InvoiceIssuerVerifier, type InvoiceIssuer,
   type InvoiceIssuerListInput, type InvoiceIssuerPage } from '@openprim/invoicing/issuers'
@@ -26,12 +27,12 @@ export async function checkedIssuer<S extends MarketplaceDocumentsSchema>(q: Que
   if ((active && !issuer.active) || !issuer.currencies.includes(currency) || !issuer.languages.includes(language)) throw new MarketplaceDocumentError('MARKETPLACE_DOCUMENT_UNCONFIGURED')
   return issuer
 }
-async function ownerScope<S extends MarketplaceDocumentsSchema>(q: Querier<S>, scope: MarketplaceInvoiceScope, caller: { userId: string; isAdmin: boolean }, audience: MarketplaceIssuerAudience) {
+async function ownerScope<S extends MarketplaceDocumentsSchema>(q: Querier<S>, scope: MarketplaceInvoiceScope, caller: Caller, audience: MarketplaceIssuerAudience) {
   if (audience === 'platform') {
     if (!caller.isAdmin) throw new MarketplaceDocumentError('MARKETPLACE_DOCUMENT_FORBIDDEN')
     return issuerScope(scope, null)
   }
-  const seller = await ownedVendor(q, caller.userId)
+  const seller = await ownedVendor(q, v.uuid(caller.userId, 'actor.userId'))
   if (!seller) throw new MarketplaceDocumentError('MARKETPLACE_DOCUMENT_NOT_FOUND')
   return issuerScope(scope, seller.id)
 }
@@ -57,7 +58,7 @@ export async function selectionView(row: SelectionRow): Promise<SellerInvoiceSel
 export async function selectSellerInvoiceIssuer<S extends MarketplaceDocumentsSchema>(tx: PostgresTransaction<S>, scopeValue: MarketplaceInvoiceScope,
   actor: Actor, value: SelectSellerInvoiceIssuerInput): Promise<SellerInvoiceSelection> {
   getTransactionIdentity(tx)
-  const scope = v.scope(scopeValue), caller = v.actor(actor), input = v.selection(value)
+  const scope = v.scope(scopeValue), caller = v.person(actor), input = v.selection(value)
   return safely(() => tx.transaction(async scoped => {
     const seller = await ownedVendor(scoped, caller.userId, true)
     if (!seller) throw new MarketplaceDocumentError('MARKETPLACE_DOCUMENT_NOT_FOUND')
@@ -80,7 +81,7 @@ export async function selectSellerInvoiceIssuer<S extends MarketplaceDocumentsSc
   }))
 }
 export async function getSellerInvoiceSelections<S extends MarketplaceDocumentsSchema>(q: Querier<S>, scopeValue: MarketplaceInvoiceScope, actor: Actor): Promise<SellerInvoiceSelection[]> {
-  const scope = v.scope(scopeValue), caller = v.actor(actor)
+  const scope = v.scope(scopeValue), caller = v.person(actor)
   return safely(async () => {
     const seller = await ownedVendor(q, caller.userId)
     if (!seller) return []

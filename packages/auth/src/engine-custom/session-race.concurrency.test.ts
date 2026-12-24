@@ -1,6 +1,6 @@
+import { sha256 } from '@openprim/util/crypto'
 import { eq } from 'drizzle-orm'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
-import { hashToken } from '@openprim/util/tokens'
 import { startNativeProofDatabase } from '../../../../tools/native-financial-proof-db.mjs'
 import { createCustomEngine, type PasswordHasher } from './engine.js'
 import { authUsers, customAuthSchema, userSessions } from './schema.js'
@@ -146,7 +146,7 @@ describe('a refresh-token replay', () => {
     if (rotated.kind !== 'rotated') throw new Error('Expected the initial refresh to rotate the token')
     await pg.db.update(userSessions)
       .set({ lastRefreshedAt: new Date(Date.now() - GRACE_WINDOW_MS - 1000) })
-      .where(eq(userSessions.refreshTokenHash, await hashToken(rotated.refreshToken)))
+      .where(eq(userSessions.refreshTokenHash, await sha256(rotated.refreshToken)))
     return { email, userId, replayed: refreshToken, current: rotated.refreshToken }
   }
 

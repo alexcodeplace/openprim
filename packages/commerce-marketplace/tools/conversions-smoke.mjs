@@ -34,8 +34,8 @@ function policy(patch = {}) {
 const target = (conversion, buyerUserId) => ({ conversionId: conversion.id, checkoutId: conversion.checkoutId, buyerUserId })
 const accountTarget = (conversion, ownerRef) => ({ accountId: conversion.accountId, ownerRef })
 async function freeze(checkoutId, buyerUserId, beneficiary, seller, config = policy()) {
-  if (config.kind === 'affiliate') await db.transaction(tx => enrollAffiliate(tx, { userId: beneficiary }, { accepted: true, termsVersion: 'proof-terms' }))
-  const link = await db.transaction(tx => createProgramLink(tx, { userId: beneficiary }, {
+  if (config.kind === 'affiliate') await db.transaction(tx => enrollAffiliate(tx, { userId: beneficiary, capabilities: [] }, { accepted: true, termsVersion: 'proof-terms' }))
+  const link = await db.transaction(tx => createProgramLink(tx, { userId: beneficiary, capabilities: [] }, {
     operationId: crypto.randomUUID(), programKey: config.programKey, kind: config.kind, targetPath: '/products/native-proof',
   }))
   const visitorRef = `proof_visitor_${crypto.randomUUID()}`
@@ -200,7 +200,7 @@ try {
     assert.equal(results[0].ok, true, results[0].error)
     assert.equal(results[0].value.reason, 'MEMBERSHIP_INACTIVE')
     assert.equal(results[0].value.creditId, null)
-    await db.transaction(tx => setAffiliateEnrollmentStatus(tx, { userId: beneficiary, isAdmin: true }, { ownerUserId: owner, status: 'active', reason: null }))
+    await db.transaction(tx => setAffiliateEnrollmentStatus(tx, { userId: beneficiary, capabilities: ['orders.manage', 'vendors.manage', 'affiliate.manage'] }, { ownerUserId: owner, status: 'active', reason: null }))
     assert.equal((await reconcile(db, frozen, buyer)).creditedMinor, 199n)
   }
   {
@@ -230,14 +230,14 @@ try {
     const reservation = await db.transaction(tx => reserveAccountFunds(tx, { ...owned, operationId: 'spend-original', amountMinor: 199n, currency: 'USD', use: 'purchase' }))
     await db.transaction(tx => consumeAccountReservation(tx, owned, reservation.id))
     await db.transaction(tx => setAccountStatus(tx, owned, 'frozen'))
-    await db.transaction(tx => setAffiliateEnrollmentStatus(tx, { userId: beneficiary, isAdmin: true }, { ownerUserId: owner, status: 'revoked', reason: 'review' }))
+    await db.transaction(tx => setAffiliateEnrollmentStatus(tx, { userId: beneficiary, capabilities: ['orders.manage', 'vendors.manage', 'affiliate.manage'] }, { ownerUserId: owner, status: 'revoked', reason: 'review' }))
     await recordRefund(db, frozen.checkoutId, 'partners', 'spent-original-refund', { 'spent-refund-a': 1001n, 'spent-refund-b': 999n })
     const reversed = await reconcile(db, frozen, buyer)
     assert.equal(reversed.reversedMinor, 199n)
     assert.equal((await getAccountBalance(db, owned)).carriedDebtMinor, 199n)
     assert.deepEqual(await reconcile(db, frozen, buyer), reversed)
-    assert.equal(await getProgramConversion(db, { userId: secondBeneficiary }, reversed.id), null)
-    await assert.rejects(listProgramConversions(db, { userId: secondBeneficiary }, { ownerUserId: owner, limit: 1 }), error => error.code === 'CONVERSION_NOT_FOUND')
+    assert.equal(await getProgramConversion(db, { userId: secondBeneficiary, capabilities: [] }, reversed.id), null)
+    await assert.rejects(listProgramConversions(db, { userId: secondBeneficiary, capabilities: [] }, { ownerUserId: owner, limit: 1 }), error => error.code === 'CONVERSION_NOT_FOUND')
   }
   await pushProgramConversionsSchema(db)
   assert.equal((await pool.query('SELECT count(*)::integer AS n FROM referrals')).rows[0].n, 0)

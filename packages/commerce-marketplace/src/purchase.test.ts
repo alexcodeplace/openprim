@@ -18,6 +18,7 @@ import { advanceManualShipment, manualShipment, manualShipmentEvent, issuePickup
 import { shipment } from '@openprim/commerce-fulfillment'
 import { createJobRegistry } from '@openprim/jobs'
 import { outboxTable, dispatchOutboxRow } from '@openprim/jobs/outbox'
+import { system } from '@openprim/util/actor'
 import {
   preparePurchase, claimPurchaseCharge, recordPurchaseOutcome, recordPurchaseRefundOutcome, advancePurchaseShipment, cancelReadyPurchase, getPurchase, getBuyerPurchaseByOperation, listBuyerPurchases,
   listPurchasesForReconciliation, queuePurchaseReconciliation, reconcilePurchasePrograms, getPurchaseProgramResults,
@@ -36,7 +37,7 @@ beforeEach(async () => {
   await resetPurchaseFixture(db)
 })
 afterAll(async () => { await db?.$client.close(); resetAdaptersForTest(); resetFraudAdapterRegistrationForTest() })
-const actor = { userId: BUYER }
+const actor = { userId: BUYER, capabilities: [] }
 const prepare = (config = deps(), input = request(), proof = attribution) => db.transaction(tx => preparePurchase(tx, config, actor, input, proof))
 const claim = (view: PurchaseView, config = deps()) => db.transaction(tx => claimPurchaseCharge(tx, config, actor, view.id))
 function proof(view: PurchaseView): OrderPaymentEvidence {
@@ -68,8 +69,8 @@ async function partners() {
     policy: { programKey: 'partners', version: 'partners-v1', kind: 'affiliate', currency: 'USD', attributionModel: 'last-click',
       firstPurchaseOnly: false, maxOrdersPerBuyer: 2, earningWindowSeconds: 86400, accountPurpose: 'affiliate-earnings',
       accountKind: 'cash', maturityAnchor: 'paid', holdSeconds: 0, withdrawalAnchor: 'confirmed', withdrawalDelaySeconds: 0 } }]
-  await db.transaction(tx => enrollAffiliate(tx, { userId: REFERRER }, { accepted: true, termsVersion: 'terms-v1' }))
-  const link = await db.transaction(tx => createProgramLink(tx, { userId: REFERRER }, { operationId: 'partner-link', programKey: 'partners', kind: 'affiliate', targetPath: '/products' }))
+  await db.transaction(tx => enrollAffiliate(tx, { userId: REFERRER, capabilities: [] }, { accepted: true, termsVersion: 'terms-v1' }))
+  const link = await db.transaction(tx => createProgramLink(tx, { userId: REFERRER, capabilities: [] }, { operationId: 'partner-link', programKey: 'partners', kind: 'affiliate', targetPath: '/products' }))
   const click = await db.transaction(tx => recordProgramClick(tx, { code: link.code, operationId: 'visitor-click', visitorRef: attribution.visitorRef, windowSeconds: 86400,
     security: { ipHash: '0123456789abcdef', refererUrl: 'https://publisher.example/story', userAgent: 'FixtureBrowser', country: 'US',
       secFetch: { secFetchMode: 'navigate', secFetchDest: 'document', secFetchSite: 'cross-site' },
@@ -83,11 +84,11 @@ describe('complete physical purchase composition', () => {
     const input = request('lost-response'), view = await prepare(deps(), input)
     expect(await getBuyerPurchaseByOperation(db, actor, input.operationId)).toEqual(view)
     expect(await getBuyerPurchaseByOperation(db, actor, 'absent-operation')).toBeNull()
-    expect(await getBuyerPurchaseByOperation(db, { userId: OTHER }, input.operationId)).toBeNull()
-    expect(await getBuyerPurchaseByOperation(db, { userId: OTHER, isAdmin: true }, input.operationId)).toBeNull()
+    expect(await getBuyerPurchaseByOperation(db, { userId: OTHER, capabilities: [] }, input.operationId)).toBeNull()
+    expect(await getBuyerPurchaseByOperation(db, { userId: OTHER, capabilities: ['orders.manage', 'vendors.manage', 'affiliate.manage'] }, input.operationId)).toBeNull()
     const { result } = await pay(view)
     expect(await getBuyerPurchaseByOperation(db, actor, input.operationId)).toEqual(result)
-    expect(await getBuyerPurchaseByOperation(db, { userId: BUYER, isAdmin: true }, input.operationId)).toEqual(result)
+    expect(await getBuyerPurchaseByOperation(db, { userId: BUYER, capabilities: ['orders.manage', 'vendors.manage', 'affiliate.manage'] }, input.operationId)).toEqual(result)
     expect(await db.select().from(purchaseSession)).toHaveLength(1)
     expect(await db.select().from(order)).toHaveLength(1)
     expect(await db.select().from(stockReservation)).toHaveLength(2)
@@ -110,13 +111,13 @@ describe('complete physical purchase composition', () => {
   it('keeps the same operation name distinct across actual buyers and supports caller transaction visibility', async () => {
     const input = request('shared-label'), first = await prepare(deps(), input)
     const second = await db.transaction(async tx => {
-      const created = await preparePurchase(tx, deps(), { userId: OTHER }, input, attribution)
-      expect(await getBuyerPurchaseByOperation(tx, { userId: OTHER }, input.operationId)).toEqual(created)
+      const created = await preparePurchase(tx, deps(), { userId: OTHER, capabilities: [] }, input, attribution)
+      expect(await getBuyerPurchaseByOperation(tx, { userId: OTHER, capabilities: [] }, input.operationId)).toEqual(created)
       expect(await getBuyerPurchaseByOperation(tx, actor, input.operationId)).toEqual(first)
       return created
     })
     expect(second.id).not.toBe(first.id)
-    expect(await getBuyerPurchaseByOperation(db, { userId: OTHER }, input.operationId)).toEqual(second)
+    expect(await getBuyerPurchaseByOperation(db, { userId: OTHER, capabilities: [] }, input.operationId)).toEqual(second)
     expect(await db.select().from(purchaseSession)).toHaveLength(2)
     expect(await db.select().from(outboxTable)).toHaveLength(0)
   })
@@ -126,10 +127,10 @@ describe('complete physical purchase composition', () => {
     for (const key of ['', ' ', 'key:other', '../key', 'x'.repeat(129)]) {
       await expect(getBuyerPurchaseByOperation(db, actor, key)).rejects.toMatchObject({ code: 'PURCHASE_INVALID_INPUT' })
     }
-    await expect(getBuyerPurchaseByOperation(db, { userId: 'not-a-user' }, input.operationId)).rejects.toMatchObject({ code: 'PURCHASE_INVALID_INPUT' })
-    const identity = { userId: BUYER, isAdmin: false }
+    await expect(getBuyerPurchaseByOperation(db, { userId: 'not-a-user', capabilities: [] }, input.operationId)).rejects.toMatchObject({ code: 'PURCHASE_INVALID_INPUT' })
+    const identity: { userId: string; capabilities: string[] } = { userId: BUYER, capabilities: [] }
     const pending = getBuyerPurchaseByOperation(db, identity, input.operationId)
-    identity.userId = OTHER; identity.isAdmin = true
+    identity.userId = OTHER; identity.capabilities = ['orders.manage']
     expect(await pending).toEqual(view)
   })
 
@@ -176,13 +177,13 @@ describe('complete physical purchase composition', () => {
 
   it('cannot read, claim or cancel another customer purchase, including an administrator trying to claim it', async () => {
     const view = await prepare()
-    expect(await getPurchase(db, { userId: OTHER }, view.id)).toBeNull()
-    expect(await getPurchase(db, { userId: OTHER, isAdmin: true }, view.id)).toEqual(view)
-    await expect(db.transaction(tx => claimPurchaseCharge(tx, deps(), { userId: OTHER, isAdmin: true }, view.id)))
+    expect(await getPurchase(db, { userId: OTHER, capabilities: [] }, view.id)).toBeNull()
+    expect(await getPurchase(db, { userId: OTHER, capabilities: ['orders.manage', 'vendors.manage', 'affiliate.manage'] }, view.id)).toEqual(view)
+    await expect(db.transaction(tx => claimPurchaseCharge(tx, deps(), { userId: OTHER, capabilities: ['orders.manage', 'vendors.manage', 'affiliate.manage'] }, view.id)))
       .rejects.toMatchObject({ code: 'PURCHASE_NOT_FOUND' })
-    await expect(db.transaction(tx => cancelReadyPurchase(tx, deps(), { userId: OTHER }, view.id)))
+    await expect(db.transaction(tx => cancelReadyPurchase(tx, deps(), { userId: OTHER, capabilities: ['vendors.manage'] }, view.id)))
       .rejects.toMatchObject({ code: 'PURCHASE_NOT_FOUND' })
-    expect((await listBuyerPurchases(db, { userId: OTHER }, { limit: 10 })).items).toEqual([])
+    expect((await listBuyerPurchases(db, { userId: OTHER, capabilities: [] }, { limit: 10 })).items).toEqual([])
   })
 
   it('refuses changed stored original item data before issuing any charge', async () => {
@@ -228,7 +229,7 @@ describe('complete physical purchase composition', () => {
     await expect(prepare(deps(), request('second'))).rejects.toBeDefined()
     expect(await db.select().from(order)).toHaveLength(1)
     await db.delete(inventoryItem).where(eq(inventoryItem.skuId, SKU_B))
-    await expect(db.transaction(tx => preparePurchase(tx, deps(), { userId: OTHER }, request('other'), attribution))).rejects.toBeDefined()
+    await expect(db.transaction(tx => preparePurchase(tx, deps(), { userId: OTHER, capabilities: [] }, request('other'), attribution))).rejects.toBeDefined()
     expect(await db.select().from(order)).toHaveLength(1)
   })
 
@@ -237,7 +238,7 @@ describe('complete physical purchase composition', () => {
     const input = { ...request(), promotion: { code: platform.promotion.code, vendorId: null } }
     const quoted = await prepare(deps(), input)
     expect(quoted.totalMinor).toBe(1595n)
-    const finance = await getOrderFinance(db, { isAdmin: true }, quoted.orderId)
+    const finance = await getOrderFinance(db, system, quoted.orderId)
     expect(finance!.items.filter(item => item.orderLineId !== null).map(item => item.vendorShareMinor)).toEqual([800n, 400n])
     // Each line keeps what the buyer paid for it, so that a refund of all of it counts as one in full.
     const paid = await db.select().from(orderLine).where(eq(orderLine.orderId, quoted.orderId))
@@ -246,8 +247,9 @@ describe('complete physical purchase composition', () => {
     await db.transaction(tx => cancelReadyPurchase(tx, deps(), actor, quoted.id))
     const own = await campaign(VENDOR_A, 1000)
     const sellerQuote = await prepare(deps(), { ...request('seller-discount'), promotion: { code: own.promotion.code, vendorId: VENDOR_A } })
-    expect((await getOrderFinance(db, { isAdmin: true }, sellerQuote.orderId))!.items.find(item => item.orderLineId === sellerQuote.lines[0]!.orderLineId)?.vendorShareMinor).toBe(720n)
-    await db.transaction(tx => cancelReadyPurchase(tx, deps(), actor, sellerQuote.id))
+    expect((await getOrderFinance(db, system, sellerQuote.orderId))!.items.find(item => item.orderLineId === sellerQuote.lines[0]!.orderLineId)?.vendorShareMinor).toBe(720n)
+    // The timer for purchases that nobody pays.
+    await db.transaction(tx => cancelReadyPurchase(tx, deps(), system, sellerQuote.id))
     const oversized = await db.transaction(tx => createPromotion(tx, { vendorId: null }, { operationId: 'unfunded',
       definition: { code: 'UNFUNDED', kind: 'percentage', valueBps: 9000, scope: { kind: 'all' }, eligibility: {}, active: true }, recipientUserIds: [] }))
     await expect(prepare(deps(), { ...request('unfunded'), promotion: { code: oversized.promotion.code, vendorId: null } }))
@@ -399,7 +401,7 @@ describe('complete physical purchase composition', () => {
     const stored = await db.select().from(shipment)
     expect(stored).toHaveLength(2)
     for (const item of stored) expect(item.address).toMatchObject({ name: 'Seller Origin' })
-    expect(await getPurchase(db, { userId: OWNER_A }, view.id)).toBeNull()
+    expect(await getPurchase(db, { userId: OWNER_A, capabilities: [] }, view.id)).toBeNull()
   })
 
   it('keeps first-purchase promotion capacity tied to actual other committed orders', async () => {
@@ -445,7 +447,7 @@ describe('complete physical purchase composition', () => {
     const accountId = resultViews!.conversions[0]!.accountId!
     expect((await getAccountBalance(db, { accountId, ownerRef: REFERRER })).maturedMinor).toBe(30n)
     expect((await db.select().from(ledgerEntries)).filter(entry => entry.delta === 30n)).toHaveLength(1)
-    expect(await getPurchaseProgramResults(db, { userId: OTHER }, view.id)).toBeNull()
+    expect(await getPurchaseProgramResults(db, { userId: OTHER, capabilities: [] }, view.id)).toBeNull()
   })
 
   it('derives original program refund and buyer confirmation facts without using delivery as withdrawal proof', async () => {
@@ -455,7 +457,7 @@ describe('complete physical purchase composition', () => {
     let rewards = await db.transaction(tx => reconcilePurchasePrograms(tx, config, view.id))
     const original = rewards.conversions[0]!
     for (const item of result.shipments) {
-      const own = { userId: item.vendorId === VENDOR_A ? OWNER_A : OWNER_B, vendorId: item.vendorId }
+      const own = { userId: item.vendorId === VENDOR_A ? OWNER_A : OWNER_B, capabilities: [], vendorId: item.vendorId }
       await db.transaction(tx => advancePurchaseShipment(tx, config, own, { purchaseId: view.id, shipmentId: item.shipmentId, operationId: 'dispatch', command: { kind: 'dispatch' } }))
       await db.transaction(tx => advancePurchaseShipment(tx, config, own, { purchaseId: view.id, shipmentId: item.shipmentId, operationId: 'reported', command: { kind: 'delivery-reported' } }))
     }
@@ -469,9 +471,9 @@ describe('complete physical purchase composition', () => {
     }
     rewards = await db.transaction(tx => reconcilePurchasePrograms(tx, config, view.id))
     expect(rewards.conversions[0]?.withdrawableAt).toBeInstanceOf(Date)
-    const finance = (await getOrderFinance(db, { isAdmin: true }, view.orderId))!
+    const finance = (await getOrderFinance(db, system, view.orderId))!
     const selected = finance.items.find(item => item.orderLineId === view.lines[0]!.orderLineId)!
-    const refund = await db.transaction(tx => requestOrderRefund(tx, { isAdmin: true }, { orderId: view.orderId, operationId: 'return-a', items: [{ itemId: selected.id, amountMinor: selected.totalMinor }] }))
+    const refund = await db.transaction(tx => requestOrderRefund(tx, system, { orderId: view.orderId, operationId: 'return-a', items: [{ itemId: selected.id, amountMinor: selected.totalMinor }] }))
     await db.transaction(tx => claimOrderRefundDispatch(tx, refund.id))
     await db.transaction(async tx => {
       await recordPurchaseRefundOutcome(tx, config, view.id, refund.id, { kind: 'refunded', provider: 'fixture', providerRef: 'return-a-proof', amountMinor: refund.externalMinor, currency: 'USD' })
@@ -496,13 +498,13 @@ describe('complete physical purchase composition', () => {
       return input.amountPaidMinor / 50n
     })
     config.commission = { resolve }
-    const link = await db.transaction(tx => createProgramLink(tx, { userId: REFERRER }, { operationId: 'signup-link', programKey: 'friends', kind: 'referral', targetPath: '/join' }))
+    const link = await db.transaction(tx => createProgramLink(tx, { userId: REFERRER, capabilities: [] }, { operationId: 'signup-link', programKey: 'friends', kind: 'referral', targetPath: '/join' }))
     const captured = await db.transaction(tx => recordProgramClick(tx, { code: link.code, operationId: 'signup-click', visitorRef: attribution.visitorRef, windowSeconds: 86400,
       security: { ipHash: 'abcdef0123456789', refererUrl: 'https://publisher.example/friends', userAgent: 'FixtureBrowser', country: 'US',
         secFetch: { secFetchMode: 'navigate', secFetchDest: 'document', secFetchSite: 'cross-site' },
         settings: { allowedCountries: ['US'], brandKeywordBlocklist: [], disallowedRefererHosts: [], couponDomains: [] } } }))
     if (!captured.accepted) throw new Error('Expected genuine signup click')
-    const newcomer = { userId: crypto.randomUUID() }
+    const newcomer = { userId: crypto.randomUUID(), capabilities: [] }
     const grant = await db.transaction(async tx => {
       await tx.insert(customer).values({ id: newcomer.userId, status: 'active', member: false,
         phone: `verified-${newcomer.userId}`, canonicalEmail: `canonical-${newcomer.userId}`, visitor: `newcomer-${newcomer.userId}` })
@@ -579,9 +581,9 @@ describe('complete physical purchase composition', () => {
     const account = await credit()
     const view = await prepare(deps(), { ...request(), credit: { accountId: account.accountId, amountMinor: 600n } })
     await pay(view)
-    const finance = (await getOrderFinance(db, { isAdmin: true }, view.orderId))!
+    const finance = (await getOrderFinance(db, system, view.orderId))!
     const item = finance.items.find(item => item.orderLineId === view.lines[0]!.orderLineId)!
-    const refund = await db.transaction(tx => requestOrderRefund(tx, { isAdmin: true }, { orderId: view.orderId, operationId: 'atomic-refund', items: [{ itemId: item.id, amountMinor: item.totalMinor }] }))
+    const refund = await db.transaction(tx => requestOrderRefund(tx, system, { orderId: view.orderId, operationId: 'atomic-refund', items: [{ itemId: item.id, amountMinor: item.totalMinor }] }))
     expect(refund).toMatchObject({ externalMinor: 725n, creditMinor: 375n })
     await db.transaction(tx => claimOrderRefundDispatch(tx, refund.id))
     const evidence = { kind: 'refunded' as const, provider: 'fixture', providerRef: 'atomic-refund-proof', amountMinor: 725n, currency: 'USD' }
@@ -591,7 +593,7 @@ describe('complete physical purchase composition', () => {
       await expect(db.transaction(tx => recordPurchaseRefundOutcome(tx, deps(), view.id, refund.id, evidence))).rejects.toBeDefined()
       expect((await getAccountBalance(db, account)).maturedMinor).toBe(2400n)
       expect((await db.select().from(order).where(eq(order.id, view.orderId)))[0]?.status).toBe('paid')
-      expect((await getOrderFinance(db, { isAdmin: true }, view.orderId))!.items.every(item => item.refundedMinor === 0n)).toBe(true)
+      expect((await getOrderFinance(db, system, view.orderId))!.items.every(item => item.refundedMinor === 0n)).toBe(true)
       expect(await db.select().from(outboxTable)).toHaveLength(1)
     } finally {
       await db.execute(sql`DROP TRIGGER fail_refund_event ON outbox`)
@@ -610,11 +612,11 @@ describe('complete physical purchase composition', () => {
     const parcel = result.shipments[0]!
     const ready = await prepare(deps(), request('other-ready'))
     const input = { purchaseId: ready.id, shipmentId: parcel.shipmentId, operationId: 'state-oracle', command: { kind: 'dispatch' as const } }
-    for (const caller of [{ userId: OTHER }, { userId: OWNER_A, vendorId: VENDOR_A }]) {
+    for (const caller of [{ userId: OTHER, capabilities: [] }, { userId: OWNER_A, capabilities: [], vendorId: VENDOR_A }]) {
       await expect(db.transaction(tx => advancePurchaseShipment(tx, deps(), caller, input)))
         .rejects.toMatchObject({ code: 'PURCHASE_NOT_FOUND' })
     }
-    await expect(db.transaction(tx => advancePurchaseShipment(tx, deps(), { userId: OTHER }, { ...input, purchaseId: first.id })))
+    await expect(db.transaction(tx => advancePurchaseShipment(tx, deps(), { userId: OTHER, capabilities: [] }, { ...input, purchaseId: first.id })))
       .rejects.toMatchObject({ code: 'PURCHASE_NOT_FOUND' })
     await expect(db.transaction(tx => advancePurchaseShipment(tx, deps(), actor, { ...input, shipmentId: crypto.randomUUID() })))
       .rejects.toMatchObject({ code: 'PURCHASE_NOT_FOUND' })
@@ -628,7 +630,7 @@ describe('complete physical purchase composition', () => {
     const { result } = await pay(view)
     const parcel = result.shipments.find(item => item.vendorId === VENDOR_A)!
     const input = { purchaseId: view.id, shipmentId: parcel.shipmentId, operationId: 'atomic-dispatch', command: { kind: 'dispatch' as const } }
-    const sellerActor = { userId: OWNER_A, vendorId: VENDOR_A }
+    const sellerActor = { userId: OWNER_A, capabilities: [], vendorId: VENDOR_A }
     await db.execute(sql`CREATE FUNCTION fail_shipment_event() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'private shipment event'; END $$`)
     await db.execute(sql`CREATE TRIGGER fail_shipment_event BEFORE INSERT ON outbox FOR EACH ROW EXECUTE FUNCTION fail_shipment_event()`)
     try {

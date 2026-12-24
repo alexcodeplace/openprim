@@ -4,7 +4,7 @@ import type { PaymentsDbSchema } from '../payments-schema.js'
 import { type About, type Gateway, type ListedRefund, providerCheckout, type ProviderCheckoutSetup, type Reading } from '../provider-checkout.js'
 
 export { checkoutPayment, paymentsDbSchema, type PaymentsDbSchema, paymentsSchema, pushPaymentsSchema } from '../payments-schema.js'
-export type { CheckoutPaymentState, CheckoutUser } from '../provider-checkout.js'
+export type { CheckoutPaymentState } from '../provider-checkout.js'
 
 export type StripeCheckoutSetup<S extends PaymentsDbSchema = PaymentsDbSchema> = ProviderCheckoutSetup<S, StripeProvider>
 

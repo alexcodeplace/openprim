@@ -1,6 +1,6 @@
 import { entityKind, sql, type SQL } from 'drizzle-orm'
 import type { PgTransactionConfig } from 'drizzle-orm/pg-core'
-import type { Dialect, Querier, Schema, Transaction } from './index.js'
+import type { Querier, Schema, Transaction } from './index.js'
 import type { D1Client, PortableQuerier } from './sqlite/d1.js'
 import { isDrizzleTransaction, isMarkedTransactional, TransactionCapabilityError } from './transaction.js'
 
@@ -46,33 +46,4 @@ export async function lock<S extends Schema>(tx: Transaction<S>, name: string): 
   if (typeof name !== 'string' || !name.trim()) throw new TypeError('the name of a lock must not be empty')
   if (!isDrizzleTransaction(tx)) throw new TransactionCapabilityError('inactive')
   await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${name}, 0))`)
-}
-
-/**
- * Execute fn under an advisory lock.
- * - Postgres: acquires pg_advisory_xact_lock(key) within the transaction `db`, and holds it until that transaction ends.
- *   Throws `TransactionCapabilityError` without calling fn when `db` is not an open transaction: the lock would end with
- *   its own statement.
- * - SQLite: passthrough (single-writer serializes at write-lock grain)
- *
- * BEHAVIORAL NOTE: PG blocks concurrent callers per-key; SQLite serializes
- * at coarser grain (the write lock). Callers needing fine-grained fairness
- * must know SQLite has different timing characteristics.
- */
-export async function withAdvisoryLock<T>(
-  db: Querier<any>,
-  key: bigint,
-  fn: () => Promise<T>,
-  dialect: Dialect
-): Promise<T> {
-  if (dialect === 'sqlite') {
-    // SQLite: single-writer, no per-key locking needed
-    return fn()
-  }
-
-  if (!isDrizzleTransaction(db)) throw new TransactionCapabilityError('inactive')
-
-  // Postgres: acquire advisory lock (released at tx end)
-  await db.execute(sql`SELECT pg_advisory_xact_lock(${key})`)
-  return fn()
 }

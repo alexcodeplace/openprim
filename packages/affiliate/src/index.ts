@@ -35,11 +35,9 @@ export {
   isInvalidPayoutAmountError,
   FraudHoldError,
   isFraudHoldError,
-  AdjustmentNotAllowedError,
-  isAdjustmentNotAllowedError,
 } from './errors.js'
 
-export { adjustBalance, reverseCommission, spendBalance, type AffiliateUser, type ReverseCommissionInput } from './balance.js'
+export { adjustBalance, reverseCommission, spendBalance, type ReverseCommissionInput } from './balance.js'
 
 export {
   accrueCommission,

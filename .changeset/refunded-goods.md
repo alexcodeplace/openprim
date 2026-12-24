@@ -18,5 +18,5 @@ A refund ends the voucher or the download it was for, and buyers no longer get t
 
 **Orders**
 
-- `getOrderById` and `listOrders` leave `splits` empty for a buyer. **If your server reads an order as its buyer and uses `splits`, read it with `{ isAdmin: true }`.** Vendors still get their own.
+- `getOrderById` and `listOrders` leave `splits` empty for a buyer. **If your server reads an order as its buyer and uses `splits`, read it as somebody with the permission `orders.manage`, or with `system`.** Vendors still get their own.
 - The `order` of a purchase has one split with the whole total, and no longer says how the money is shared out. Every version of `@openprim/commerce-checkout-react` reads it. The new one also reads a purchase without splits.

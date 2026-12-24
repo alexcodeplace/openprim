@@ -11,7 +11,8 @@
       "deps": [
         "@openprim/billing",
         "@openprim/db",
-        "@openprim/ledger"
+        "@openprim/ledger",
+        "@openprim/util"
       ],
       "peer": [
         "drizzle-orm"
@@ -431,7 +432,8 @@
         "@openprim/commerce-fulfillment",
         "@openprim/commerce-orders",
         "@openprim/db",
-        "@openprim/tax"
+        "@openprim/tax",
+        "@openprim/util"
       ],
       "optional_deps": [
         "@openprim/ledger"
@@ -487,7 +489,8 @@
       "description": "Digital access, vouchers and shipping. Connect your own carrier.",
       "deps": [
         "@openprim/commerce-orders",
-        "@openprim/db"
+        "@openprim/db",
+        "@openprim/util"
       ],
       "peer": [
         "drizzle-orm"
@@ -632,7 +635,8 @@
       "description": "Orders with statuses, payments, returns, and full or partial refunds.",
       "deps": [
         "@openprim/billing",
-        "@openprim/db"
+        "@openprim/db",
+        "@openprim/util"
       ],
       "optional_deps": [
         "@openprim/ledger",
@@ -1942,7 +1946,7 @@
     "@openprim/util": {
       "version": "0.4.2",
       "directory": "packages/util",
-      "description": "Small helpers for tokens, passwords, encryption, CSRF, logging and config.",
+      "description": "Small helpers for tokens, secrets, CSRF, health checks, logging and config.",
       "deps": [],
       "subpaths": [
         {
@@ -2007,9 +2011,6 @@
         },
         {
           "name": "outbound-fetch"
-        },
-        {
-          "name": "password"
         },
         {
           "name": "preload"

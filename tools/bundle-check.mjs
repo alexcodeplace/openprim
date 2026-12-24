@@ -51,31 +51,6 @@ for (const token of ['createZodErrorMap', 'zod', 'zustand', 'createLocaleStore',
 }
 console.log('TREE-SHAKE PASS: i18n core excludes /zod and /store peers')
 
-// Entry imports ONLY @openprim/util/crypto. It must NOT pull in /password.
-const utilEntry = 'tmp-util-entry.mjs'
-writeFileSync(
-  utilEntry,
-  "import { createSecretBox, sha256 } from '@openprim/util/crypto'; globalThis.x = [createSecretBox, sha256];",
-)
-
-const utilResult = await build({
-  entryPoints: [utilEntry],
-  bundle: true,
-  write: false,
-  format: 'esm',
-  logLevel: 'silent',
-})
-rmSync(utilEntry)
-
-const utilOut = utilResult.outputFiles[0].text
-if (/pbkdf2/i.test(utilOut)) {
-  console.error(
-    'TREE-SHAKE FAIL: /password code leaked into a bundle that only imported /crypto',
-  )
-  process.exit(1)
-}
-console.log('TREE-SHAKE PASS: /password excluded when only /crypto imported')
-
 const utilCore = await build({
   stdin: {
     contents: "import * as util from '@openprim/util'; globalThis.util = util;",

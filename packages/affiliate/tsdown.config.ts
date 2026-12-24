@@ -16,6 +16,7 @@ export default defineConfig(
       '@openprim/db',
       '@openprim/ledger',
       '@openprim/billing',
+      '@openprim/util',
     ],
   }),
 )

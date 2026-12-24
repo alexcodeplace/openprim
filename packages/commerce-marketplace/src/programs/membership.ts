@@ -5,13 +5,14 @@ import { programTerms, type ProgramsDbSchema } from './schema.js'
 import { ProgramError, safely } from './errors.js'
 import { databaseNow, enrollmentView, lockEnrollment } from './rows.js'
 import * as validate from './validate.js'
-import type { EnrollAffiliateInput, ProgramActor, ProgramEnrollment, SetAffiliateEnrollmentStatusInput } from './types.js'
+import type { Actor } from '@openprim/util/actor'
+import type { EnrollAffiliateInput, ProgramEnrollment, SetAffiliateEnrollmentStatusInput } from './types.js'
 
 export async function enrollAffiliate<S extends ProgramsDbSchema>(
-  tx: PostgresTransaction<S>, requester: ProgramActor, input: EnrollAffiliateInput,
+  tx: PostgresTransaction<S>, requester: Actor, input: EnrollAffiliateInput,
 ): Promise<ProgramEnrollment> {
   getTransactionIdentity(tx)
-  const actor = validate.actor(requester)
+  const actor = validate.person(requester)
   validate.object(input, 'input')
   if (input.accepted !== true) throw new ProgramError('PROGRAM_INVALID_INPUT', 'accepted')
   const termsVersion = validate.trimmed(input.termsVersion, 'termsVersion', 128)
@@ -35,7 +36,7 @@ export async function enrollAffiliate<S extends ProgramsDbSchema>(
 }
 
 export async function getAffiliateEnrollment<S extends ProgramsDbSchema>(
-  q: Querier<S>, requester: ProgramActor, ownerUserId: string,
+  q: Querier<S>, requester: Actor, ownerUserId: string,
 ): Promise<ProgramEnrollment | null> {
   const actor = validate.actor(requester)
   const ownerId = validate.uuid(ownerUserId, 'ownerUserId')
@@ -47,7 +48,7 @@ export async function getAffiliateEnrollment<S extends ProgramsDbSchema>(
 }
 
 export async function setAffiliateEnrollmentStatus<S extends ProgramsDbSchema>(
-  tx: PostgresTransaction<S>, requester: ProgramActor, input: SetAffiliateEnrollmentStatusInput,
+  tx: PostgresTransaction<S>, requester: Actor, input: SetAffiliateEnrollmentStatusInput,
 ): Promise<ProgramEnrollment> {
   getTransactionIdentity(tx)
   const actor = validate.actor(requester)

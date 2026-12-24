@@ -15,6 +15,7 @@ import { outboxTable, dispatchOutboxRow } from '@openprim/jobs/outbox'
 import { preparePurchase, claimPurchaseCharge, recordPurchaseOutcome, cancelReadyPurchase, getPurchase, getBuyerPurchaseByOperation,
   recordPurchaseRefundOutcome, advancePurchaseShipment, queuePurchaseReconciliation, reconcilePurchasePrograms,
   getPurchaseProgramResults, purchaseSession, PURCHASE_CHANGED_EVENT, purchaseChangedEventSchema, pushPurchaseSchema } from '@openprim/commerce-marketplace/purchase'
+import { system } from '@openprim/util/actor'
 import { nativeSchema, nativePurchaseFixture, composition, client, listing, input, visitor, registeredFriend } from './purchase-proof-fixture.mjs'
 
 const harness = await nativePurchaseFixture()
@@ -76,7 +77,7 @@ try {
       return value
     })
     assert.deepEqual(await getBuyerPurchaseByOperation(db, buyer, request.operationId), original)
-    assert.equal(await getBuyerPurchaseByOperation(db, { ...other, isAdmin: true }, request.operationId), null)
+    assert.equal(await getBuyerPurchaseByOperation(db, { ...other, capabilities: ['orders.manage'] }, request.operationId), null)
     await claim(db, buyer, original)
     const evidence = await paymentEvidence(original)
     const paid = await db.transaction(tx => recordPurchaseOutcome(tx, composition(), original.id, { kind: 'paid', evidence }))
@@ -207,7 +208,7 @@ try {
   }
   for (const parcel of paid.shipments) {
     const listing = parcel.vendorId === first.vendorId ? first : second
-    const seller = { userId: listing.owner.userId, vendorId: listing.vendorId }
+    const seller = { userId: listing.owner.userId, capabilities: [], vendorId: listing.vendorId }
     await db.transaction(tx => advancePurchaseShipment(tx, config, seller, { purchaseId: view.id, shipmentId: parcel.shipmentId, operationId: 'dispatch', command: { kind: 'dispatch' } }))
     await db.transaction(tx => advancePurchaseShipment(tx, config, seller, { purchaseId: view.id, shipmentId: parcel.shipmentId, operationId: 'delivered', command: { kind: 'delivery-reported' } }))
   }
@@ -216,8 +217,8 @@ try {
     { purchaseId: view.id, shipmentId: parcel.shipmentId, operationId: 'received', command: { kind: 'confirm-receipt' } }))
   assert.ok((await db.transaction(tx => reconcilePurchasePrograms(tx, config, view.id))).conversions[0].withdrawableAt instanceof Date)
   {
-    const finance = await getOrderFinance(db, { isAdmin: true }, view.orderId)
-    const refund = await db.transaction(tx => requestOrderRefund(tx, { isAdmin: true }, { orderId: view.orderId,
+    const finance = await getOrderFinance(db, system, view.orderId)
+    const refund = await db.transaction(tx => requestOrderRefund(tx, system, { orderId: view.orderId,
       operationId: 'return-original', items: finance.items.filter(item => item.totalMinor > 0n).map(item => ({ itemId: item.id, amountMinor: item.totalMinor })) }))
     await db.transaction(tx => claimOrderRefundDispatch(tx, refund.id))
     const receipt = { kind: 'refunded', provider: 'native-receipts', providerRef: `refund-${refund.id}`, amountMinor: refund.externalMinor, currency: refund.currency }

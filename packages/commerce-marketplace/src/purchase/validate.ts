@@ -1,7 +1,9 @@
 import type { Address } from '@openprim/commerce-fulfillment'
 import type { ManualShipmentCommand, ShipmentRequester } from '../manual.js'
 import type { OrderPaymentEvidence, OrderRefundEvidence } from '@openprim/commerce-orders/finance'
-import type { PreparePurchaseInput, PurchaseActor, PurchaseAttributionFacts, PurchaseChange, PurchaseCursor, PurchaseOutcome } from './types.js'
+import type { Actor } from '@openprim/util/actor'
+import { type Caller, callerOf } from '../caller.js'
+import type { PreparePurchaseInput, PurchaseAttributionFacts, PurchaseChange, PurchaseCursor, PurchaseOutcome } from './types.js'
 import { invalid } from './errors.js'
 
 export const MAX_MINOR = 9_223_372_036_854_775_807n
@@ -69,10 +71,12 @@ export function address(value: unknown): Address {
   }
   return result
 }
-export function actor(value: PurchaseActor): PurchaseActor {
+export function actor(value: Actor): Caller {
   object(value, 'actor')
-  return { userId: uuid(value.userId, 'actor.userId'), isAdmin: value.isAdmin === undefined ? false : flag(value.isAdmin, 'actor.isAdmin') }
+  return callerOf(value, 'orders.manage', uuid)
 }
+/** The buyer, who acts for themselves. */
+export function buyer(value: Actor): { userId: string } { return { userId: uuid(actor(value).userId, 'actor.userId') } }
 export function request(value: PreparePurchaseInput): PreparePurchaseInput {
   object(value, 'input')
   const lines = array(value.lines, 'lines', 64, 1).map(item => {
@@ -161,12 +165,11 @@ export function change(value: PurchaseChange): PurchaseChange {
 export function shipmentActor(value: unknown): ShipmentRequester {
   object(value, 'actor')
   if ('guestEmail' in value) {
-    if (value.userId !== undefined || value.vendorId !== undefined || value.isAdmin !== undefined) invalid('actor')
+    if (value.userId !== undefined || value.vendorId !== undefined || value.capabilities !== undefined) invalid('actor')
     return { guestEmail: text(value.guestEmail, 'guestEmail', 320) }
   }
-  return { ...(value.userId === undefined ? {} : { userId: uuid(value.userId, 'actor.userId') }),
-    ...(value.vendorId === undefined ? {} : { vendorId: uuid(value.vendorId, 'actor.vendorId') }),
-    isAdmin: value.isAdmin === undefined ? false : flag(value.isAdmin, 'actor.isAdmin') }
+  const caller = actor(value as unknown as Actor)
+  return { ...caller, ...(value.vendorId === undefined ? {} : { vendorId: uuid(value.vendorId, 'actor.vendorId') }) }
 }
 export function shipmentCommand(value: ManualShipmentCommand): ManualShipmentCommand {
   object(value, 'command')

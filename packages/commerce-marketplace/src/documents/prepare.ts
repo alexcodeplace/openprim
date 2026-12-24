@@ -2,6 +2,7 @@ import { and, eq, isNull } from 'drizzle-orm'
 import { getTransactionIdentity, type PostgresTransaction } from '@openprim/db'
 import { prepareInvoiceDocument, preparedInvoiceDocument, type PrepareInvoiceDocumentInput } from '@openprim/invoicing/documents'
 import { getOrderRefund, type OrderFinanceRefund } from '@openprim/commerce-orders/finance'
+import { system } from '@openprim/util/actor'
 import { marketplaceInvoiceDocument, type MarketplaceDocumentsSchema } from './schema.js'
 import { issuerScope } from './keys.js'
 import { loadSource, checkedPlans, components, type PlanRow, type Source } from './source.js'
@@ -13,7 +14,7 @@ import * as capture from './capture.js'
 import * as v from './validate.js'
 
 export async function originalRefund<S extends MarketplaceDocumentsSchema>(tx: PostgresTransaction<S>, source: Source, refundId: string): Promise<OrderFinanceRefund> {
-  const refund = await getOrderRefund(tx, { userId: source.purchase.buyerUserId, isAdmin: true }, refundId)
+  const refund = await getOrderRefund(tx, system, refundId)
   if (!refund || refund.orderId !== source.purchase.orderId) throw new MarketplaceDocumentError('MARKETPLACE_DOCUMENT_NOT_FOUND')
   if (refund.state !== 'executed') throw new MarketplaceDocumentError('MARKETPLACE_DOCUMENT_CONFLICT')
   integrity(refund.currency === source.purchase.currency && refund.items.every(item => source.finance.items.some(original => original.id === item.itemId)))

@@ -154,16 +154,3 @@ export function isUnsupportedOperation(error: unknown): error is UnsupportedOper
     (error as { code?: unknown }).code === 'UNSUPPORTED_OPERATION'
   )
 }
-
-export class InvalidKeyComponentError extends Error {
-  override readonly name = 'InvalidKeyComponentError'
-  readonly code = 'INVALID_KEY_COMPONENT' as const
-  readonly httpStatus = 422 as const
-
-  constructor(
-    message: string,
-    readonly context: { field: string; value: string },
-  ) {
-    super(message)
-  }
-}

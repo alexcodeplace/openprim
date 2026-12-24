@@ -5,6 +5,7 @@ import { orderStep, recordStep } from '@openprim/commerce-orders'
 import { getOrderRefund } from '@openprim/commerce-orders/finance'
 import { manualShipment, manualShipmentEvent } from '../manual.js'
 import { insertOutboxRow, outboxTable } from '@openprim/jobs/outbox'
+import { system } from '@openprim/util/actor'
 import type { PurchaseDbSchema } from './schema.js'
 import type { PurchaseChange, PurchaseChangedEvent, PurchaseComposition } from './types.js'
 import { lockSession, snapshot, type PurchaseSnapshot } from './rows.js'
@@ -26,7 +27,7 @@ async function verifyEvent<S extends PurchaseDbSchema>(tx: PostgresTransaction<S
   const row = source.row
   if (row.state !== 'paid' || source.finance.status !== 'paid' || row.paidAt?.getTime() !== source.finance.paidAt?.getTime()) throw new PurchaseError('PURCHASE_INVALID_STATE')
   if (event.kind === 'refund') {
-    const refund = await getOrderRefund(tx, { isAdmin: true }, event.refundId)
+    const refund = await getOrderRefund(tx, system, event.refundId)
     if (!refund || refund.orderId !== row.orderId || refund.state !== 'executed') throw new PurchaseError('PURCHASE_NOT_FOUND')
   }
   if (event.kind === 'shipment') {
