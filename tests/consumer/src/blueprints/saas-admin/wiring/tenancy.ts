@@ -1,28 +1,13 @@
 /**
  * saas-admin blueprint · wiring seam for `@openprim/tenancy`.
  *
- * instantiate tenancy's real exports over the in-memory store
- * + a fake RBAC adapter, and seed the two-tenant fixture the composition test needs. The security
- * point the blueprint proves: resolveCapabilities(user, tenant) returns the EMPTY set unless the
+ * instantiate tenancy's real exports over the in-memory store,
+ * and seed the two-tenant fixture the composition test needs. The security
+ * point the blueprint proves: actor(tenant, user) has NO capabilities unless the
  * user is an active member of an active tenant — so capabilities are tenant-scoped, and a caller
  * acting on a tenant they do not belong to is structurally unprivileged.
  */
-import {
-  createMemoryTenancyStore,
-  createTenancy,
-  type RbacAdapter,
-  type Tenant,
-  type Tenancy,
-} from '@openprim/tenancy'
-
-/** Fake RBAC: role → capabilities. A real host backs this with a roles/permissions table. */
-export function createFakeRbac(roleCapabilities: Record<string, string[]>): RbacAdapter {
-  return {
-    async resolveCapabilities({ roleKey }) {
-      return roleCapabilities[roleKey] ?? []
-    },
-  }
-}
+import { createMemoryTenancyStore, createTenancy, type Tenant, type Tenancy } from '@openprim/tenancy'
 
 export type SeededTenancy = {
   tenancy: Tenancy
@@ -41,11 +26,7 @@ export type SeededTenancy = {
  */
 export async function seedTenancy(): Promise<SeededTenancy> {
   const store = createMemoryTenancyStore()
-  const rbac = createFakeRbac({
-    admin: ['member:read', 'member:suspend'],
-    member: ['member:read'],
-  })
-  const tenancy = createTenancy({ store, rbac })
+  const tenancy = createTenancy({ store, roles: { admin: ['member:read', 'member:suspend'], member: ['member:read'] } })
 
   const adminUserId = 'u-admin'
   const memberUserId = 'u-member'

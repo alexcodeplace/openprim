@@ -3,25 +3,14 @@ import { sql } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/pglite'
 import type { TransactionalDatabase } from '@openprim/db'
 import { withTransactionIdentity } from '@openprim/db'
-import type { DocumentSpec, InvoiceDocumentResult } from './index.js'
+import { type DocumentSpec, type InvoiceDocumentResult, pushSchema } from './index.js'
 
 export async function createTestDb(): Promise<{ db: TransactionalDatabase; close(): Promise<void> }> {
   const client = new PGlite()
   const db = withTransactionIdentity(drizzle(client)) as unknown as TransactionalDatabase
 
   try {
-    await client.exec(`
-    CREATE TABLE invoice_document (
-      id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-      idempotency_key text NOT NULL UNIQUE,
-      document_id text NOT NULL,
-      document_number text NOT NULL,
-      document_url text NOT NULL,
-      claim_token text NULL,
-      provider_called_at timestamptz NULL,
-      created_at timestamptz NOT NULL DEFAULT NOW()
-    );
-    `)
+    await pushSchema(db)
   } catch (error) {
     await client.close()
     throw error

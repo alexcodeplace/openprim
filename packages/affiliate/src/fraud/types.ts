@@ -96,6 +96,10 @@ export interface ProgramEarnCtx extends EarnIdentityFields {
   programConversionId: string
   currency: string
   platformNetMinor: bigint
+  /** Where the buyer's click came from and when, as it was saved before the payment. */
+  evidence(): Promise<{ ipHash: string; attributedAt: Date }>
+  /** How many buyers came from this address in the last hours. */
+  countBuyersWithIp(ipHash: string, windowHours: number): Promise<number>
   referralId?: never
   platformNetAgorot?: never
 }

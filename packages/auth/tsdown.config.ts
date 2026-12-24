@@ -6,9 +6,9 @@ export default defineConfig(
     entry: [
       'src/index.ts',
       'src/api-keys/index.ts',
-      'src/email-ownership.ts',
       'src/engine-custom/index.ts',
       'src/engine-better-auth.ts',
+      'src/first-admin.ts',
       'src/links.ts',
       'src/oidc-client.ts',
       'src/oidc-provider-better-auth.ts',

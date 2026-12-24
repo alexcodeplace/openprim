@@ -20,7 +20,7 @@ import type { PaymentProvider } from '@openprim/billing'
 import type { CheckoutSchema } from '@openprim/commerce-checkout'
 import { withTransactionIdentity, type Transaction, type Querier } from '@openprim/db'
 import type { InventorySchema } from '@openprim/commerce-inventory'
-import { createJobRegistry, type JobEnvelope } from '@openprim/jobs'
+import { createJobs, pushSchema as pushJobs } from '@openprim/jobs'
 import { createCaptureProvider, type CaptureProvider } from '../src/blueprints/commerce/wiring/billing'
 import { createStorefrontCart, type StorefrontCart } from '../src/blueprints/commerce-storefront/wiring/cart'
 import { createStorefrontCatalog, type StorefrontCatalog } from '../src/blueprints/commerce-storefront/wiring/catalog'
@@ -69,8 +69,6 @@ type StorefrontDeps = {
   mailer: StorefrontMailer
 }
 
-type MailJobEnv = { mailer: StorefrontMailer }
-
 function createDecliningProvider(): CaptureProvider {
   const provider: PaymentProvider = {
     provider: 'declining',
@@ -98,9 +96,12 @@ function createDecliningProvider(): CaptureProvider {
   return { provider, charges: [], refunds: [] }
 }
 
+type OrderConfirmation = { orderId: string; email: string }
+
 function orderConfirmationSchema() {
   return {
     '~standard': {
+      types: undefined as unknown as { input: OrderConfirmation; output: OrderConfirmation },
       version: 1 as const,
       vendor: 'test',
       validate: (value: unknown) =>
@@ -108,7 +109,7 @@ function orderConfirmationSchema() {
         value !== null &&
         'orderId' in value &&
         'email' in value
-          ? { value: value as { orderId: string; email: string } }
+          ? { value: value as OrderConfirmation }
           : { issues: [{ message: 'invalid order confirmation payload' }] },
     },
   }
@@ -121,7 +122,6 @@ function createStorefrontDb(client: PGlite): StorefrontDb {
 describe('blueprint: commerce-storefront — catalog → cart → inventory → order → charge → mail composes', () => {
   let deps: StorefrontDeps
   let client: PGlite
-  let enqueuedJobs: JobEnvelope<{ orderId: string; email: string }>[]
 
   beforeEach(async () => {
     client = new PGlite()
@@ -137,7 +137,6 @@ describe('blueprint: commerce-storefront — catalog → cart → inventory → 
     const checkout = createStorefrontCheckout(db, payment.provider, fulfillment)
     const cart = createStorefrontCart()
     const mailer = createStorefrontMailer()
-    enqueuedJobs = []
 
     deps = {
       db,
@@ -226,27 +225,23 @@ describe('blueprint: commerce-storefront — catalog → cart → inventory → 
     const paidOrder = await deps.orders.getOrderById(deps.db, startResult.orderId, { isAdmin: true })
     expect(paidOrder?.status).toBe('paid')
 
-    const registry = createJobRegistry<MailJobEnv>()
-    registry.register('order.confirmation', orderConfirmationSchema(), async (env, payload) => {
-      const body = payload!
-      await env.mailer.mail.send({
-        from: 'store@test.local',
-        to: body.email,
-        subject: `Order ${body.orderId} confirmed`,
-        text: 'Thanks for your order.',
-      })
+    await pushJobs(deps.db)
+    const jobs = createJobs({
+      db: deps.db,
+      handlers: {
+        'order.confirmation': {
+          schema: orderConfirmationSchema(),
+          run: async ({ orderId, email }) => {
+            await deps.mailer.mail.send({ from: 'store@test.local', to: email, subject: `Order ${orderId} confirmed`, text: 'Thanks for your order.' })
+          },
+        },
+      },
     })
-
-    const envelope: JobEnvelope<{ orderId: string; email: string }> = {
-      type: 'order.confirmation',
-      payload: { orderId: startResult.orderId, email: 'buyer@test.local' },
-    }
-    enqueuedJobs.push(envelope)
-    await registry.dispatch({ mailer: deps.mailer }, envelope)
+    await jobs.add(deps.db, 'order.confirmation', { orderId: startResult.orderId, email: 'buyer@test.local' })
+    expect(await jobs.run()).toEqual({ done: 1, failed: 0 })
 
     expect(deps.mailer.captured).toHaveLength(1)
     expect(deps.mailer.captured[0]?.subject).toContain(startResult.orderId)
-    expect(enqueuedJobs).toHaveLength(1)
 
     const index = createProductIndex()
     index.add({

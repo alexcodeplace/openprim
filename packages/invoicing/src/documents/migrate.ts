@@ -1,18 +1,13 @@
 import { sql } from 'drizzle-orm'
 import type { Querier } from '@openprim/db'
 import type { InvoiceIssuersSchema } from '../issuers/schema.js'
+import { pushSchema } from '../table.js'
 import { safely } from './errors.js'
 
 export async function pushInvoiceDocumentsSchema<S extends InvoiceIssuersSchema>(q: Querier<S>): Promise<void> {
   await safely(async () => {
     await q.execute(sql`SELECT id FROM invoice_issuer_connection LIMIT 0`)
-    await q.execute(sql`CREATE TABLE IF NOT EXISTS invoice_document (
-      id uuid PRIMARY KEY DEFAULT gen_random_uuid(), idempotency_key text NOT NULL UNIQUE,
-      document_id text NOT NULL, document_number text NOT NULL, document_url text NOT NULL,
-      claim_token text, provider_called_at timestamptz, created_at timestamptz NOT NULL DEFAULT now()
-    )`)
-    await q.execute(sql`ALTER TABLE invoice_document ADD COLUMN IF NOT EXISTS claim_token text`)
-    await q.execute(sql`ALTER TABLE invoice_document ADD COLUMN IF NOT EXISTS provider_called_at timestamptz`)
+    await pushSchema(q)
     await q.execute(sql`CREATE TABLE IF NOT EXISTS invoice_prepared_document (
       id uuid PRIMARY KEY, issuer_id uuid NOT NULL REFERENCES invoice_issuer_connection(id), owner_ref text NOT NULL,
       source_type text NOT NULL, source_id text NOT NULL, document_type text NOT NULL, currency text NOT NULL, language text NOT NULL,

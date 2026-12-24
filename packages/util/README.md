@@ -61,6 +61,39 @@ await publish(db, system, id)     // your own webhook or timer: it may do everyt
 
 `system` is recognised by a mark that no text can hold. So an actor that you build from JSON is never the system, whatever it says.
 
+## Secrets in your database
+
+`createSecretBox` keeps something that you need again, such as the API key of a customer, so that somebody who reads the table can't use it:
+
+```ts
+import { createSecretBox } from '@openprim/util/crypto'
+
+const box = createSecretBox({ current: 'v1', keys: { v1: env.SECRET_KEY } }) // openssl rand -base64 32
+
+const stored = await box.seal(apiKey, { for: `connection:${id}` }) // v1.… , one text for one column
+const apiKey = await box.open(stored, { for: `connection:${id}` })
+```
+
+- `for` says what the secret belongs to. Only the same text opens it, so nobody can copy it into a row of their own and use it there.
+- Keep the key outside the database. Without it, all secrets are lost.
+- **A new key:** add it, and make it the current one: `{ current: 'v2', keys: { v1, v2 } }`. The old one still opens what it sealed. Seal those again
+  when you can. `box.keyOf(stored)` tells you the key, and so does the text in front of the dot.
+- `open` throws a `SecretBoxError` with the code `SECRET_KEY_MISSING` or `SECRET_UNREADABLE`.
+- For passwords and tokens of your own, store a hash instead: `sha256`, or `@openprim/auth`.
+
+## Bytes as text, and hashes
+
+```ts
+import { fromBase64, fromHex, sha256, toBase64, toBase64Url, toHex } from '@openprim/util/crypto'
+
+toHex(bytes)       // 00fbffbe
+toBase64(bytes)    // APv/vg==
+toBase64Url(bytes) // APv_vg, for an address or a cookie
+await sha256(file) // of a text or of bytes, as hex
+```
+
+`fromBase64` reads both kinds. `fromBase64` and `fromHex` throw a `SyntaxError` for a text that is something else.
+
 ## Rooted same-origin navigation
 
 `@openprim/util/relative-url` exports `normalizeRelativeUrl(value)` and structural

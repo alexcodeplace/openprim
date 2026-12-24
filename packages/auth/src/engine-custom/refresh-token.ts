@@ -1,4 +1,4 @@
-import { base64url, hmacSign, hmacVerify } from '@openprim/util/crypto'
+import { fromBase64, hmacSign, hmacVerify, toBase64Url } from '@openprim/util/crypto'
 import { generateOpaqueToken } from '@openprim/util/tokens'
 
 const VERSION = 'r1'
@@ -7,8 +7,7 @@ const signingInput = (session: string, random: string) => `openprim:refresh:${VE
 
 function decodeSessionId(value: string): string | null {
   try {
-    const binary = atob(value.replace(/-/g, '+').replace(/_/g, '/'))
-    return new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.from(binary, (char) => char.charCodeAt(0)))
+    return new TextDecoder('utf-8', { fatal: true }).decode(fromBase64(value))
   } catch {
     return null
   }
@@ -16,7 +15,7 @@ function decodeSessionId(value: string): string | null {
 
 /** A random refresh token that names its session and is signed, so it stays recognisable after any number of rotations. */
 export async function issueRefreshToken(sessionId: string, secret: string): Promise<string> {
-  const session = base64url(new TextEncoder().encode(sessionId))
+  const session = toBase64Url(new TextEncoder().encode(sessionId))
   const random = generateOpaqueToken()
   return `${VERSION}.${session}.${random}.${await hmacSign(signingInput(session, random), secret)}`
 }

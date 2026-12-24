@@ -23,8 +23,8 @@ function ProgramControls() {
 ```
 
 The host's server authenticates the real actor, resolves allowed program versions and
-original account purpose/currency, and invokes the existing affiliate/programs, conversions,
-welcome, ledger/accounts and reviewed payout APIs. The owner field in a response is a
+original account purpose/currency, and invokes `/programs`, `/conversions` and
+`/welcome` of `@openprim/commerce-marketplace`, ledger/accounts and reviewed payout APIs. The owner field in a response is a
 browser privacy check, not authentication. Browser payout input selects only a configured
 program/currency/amount and an original operation ID; the server selects its actual verified
 destination, minimum and approval policy. This provider never submits a transfer or accepts

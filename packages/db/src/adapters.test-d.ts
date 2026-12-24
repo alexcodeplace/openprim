@@ -1,7 +1,7 @@
 import type { NeonHttpQueryResult } from 'drizzle-orm/neon-http'
 import type { RowList } from 'postgres'
 import type { Querier, TransactionalDatabase } from './index.js'
-import { createNeonHttpClient } from './postgres/neon-http.js'
+import { neon } from './postgres/neon.js'
 import { createNeonServerlessClient } from './postgres/neon-serverless.js'
 import { createPgliteClient } from './postgres/pglite.js'
 import { createD1Client, type D1BatchItem } from './sqlite/d1.js'
@@ -12,7 +12,7 @@ type RowShape = { x: number }
 
 // (a) execute-flows-typed — concrete HKT preserves execute<T> row typing
 {
-  const neonHttp = createNeonHttpClient({ connectionString: '' })
+  const neonHttp = neon('')
   type NeonHttpExecute = Awaited<ReturnType<typeof neonHttp.execute<RowShape>>>
   const neonHttpResult: NeonHttpQueryResult<RowShape> = null as unknown as NeonHttpExecute
   void neonHttpResult
@@ -45,11 +45,13 @@ type RowShape = { x: number }
 }
 
 // (b) concrete-assignable-to-agnostic — swap-survival on consumer params
-const q: Querier<S> = createNeonHttpClient({ connectionString: '' })
+const q: Querier<S> = neon('')
+const neonTx: TransactionalDatabase<S> = neon('')
 const neonServerlessTx: TransactionalDatabase<S> = createNeonServerlessClient({ connectionString: '' })
 const postgresJsTx: TransactionalDatabase<S> = createPostgresJsClient({ connectionString: '' })
 const pgliteTx: TransactionalDatabase<S> = createPgliteClient()
 void q
+void neonTx
 void neonServerlessTx
 void postgresJsTx
 void pgliteTx

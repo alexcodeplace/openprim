@@ -6,7 +6,7 @@ import { ledgerEntries } from '@openprim/ledger'
 import { getAccountBalance, reserveAccountFunds, consumeAccountReservation, setAccountStatus, accountCredits, accountReversals } from '@openprim/ledger/accounts'
 import { affiliateEnrollmentsTable, affiliatePayoutsTable, affiliatePayoutTransfersTable } from '@openprim/affiliate/schema'
 import type { PayoutProvider, PayoutOutcome } from '@openprim/billing/payouts'
-import { advancePurchaseShipment, recordPurchaseOutcome } from '@openprim/commerce-checkout/purchase'
+import { advancePurchaseShipment, recordPurchaseOutcome } from './purchase.js'
 import { vendor } from './schema.js'
 import {
   marketplaceSettlementSchema, reconcileMarketplaceEarnings, getSellerBalances, listSellerEarnings, matureSellerAccount,

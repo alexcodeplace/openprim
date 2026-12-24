@@ -5,6 +5,8 @@ import { isReleasedHold, isStripeHold } from './stripe-hold-mark.js'
 import { cancelCharge, readCharge, refundPayment, refundResult, type StripeChargeReading, type StripeChargeRef, type StripePaymentRefund } from './stripe-payments.js'
 import { captureRefund, paymentIntentIdentifier } from './stripe-refund-input.js'
 import { readOriginalStripeRefund } from './stripe-refund-read.js'
+import type { PayoutProvider } from './payouts.js'
+import { stripePayouts } from './stripe-payouts.js'
 import Stripe from 'stripe'
 import { InvalidAmountError, InvalidRequestError, WebhookVerificationError } from './errors.js'
 import {
@@ -227,7 +229,8 @@ async function savedChargeKey(client: Stripe, paymentIntentId: string): Promise<
 
 export type { StripeChargeReading, StripeChargeRef, StripeListedRefund, StripePaymentRefund } from './stripe-payments.js'
 
-export type StripeProvider = Omit<PaymentProvider, 'refund'> & {
+/** It takes payments, and pays your partners: pass it to `sendReviewedPayout` of `@openprim/affiliate/payouts`. */
+export type StripeProvider = Omit<PaymentProvider, 'refund'> & PayoutProvider & {
   /**
    * Sends money back, once per `refundKey`, also when you ask again after days. Without `resolvePaymentIntentId` in the options, pass
    * `providerChargeId`, the payment from your own order.
@@ -272,6 +275,7 @@ export const stripe: StripeFactory = (creds: unknown): StripeProvider => {
   return {
     provider: 'stripe',
     emitsInvoiceOnCharge: false,
+    ...stripePayouts(client),
 
     async charge(req: ChargeRequest): Promise<ChargeResult> {
       // Connect split rides the TYPED req.stripe extension ONLY — never metadata

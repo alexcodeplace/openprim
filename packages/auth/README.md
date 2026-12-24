@@ -89,7 +89,7 @@ await auth.keys.revoke({ id, userId }) // false when this user has no such key
 ```
 
 A script sends `Authorization: Bearer <key>`, and `auth.require` takes it like a session. Then the cookies of the request don't count,
-and it may come from anywhere. For keys with permissions of their own, there is `/api-keys`.
+and it may come from anywhere. For keys with permissions of their own, there are [API keys](#api-keys).
 
 ## An engine of your own
 
@@ -110,16 +110,16 @@ also take a client of `@openprim/db`, because they need its transactions:
 | `@openprim/auth/api-keys`, `/links`, `/otp-email/db` | `npm install drizzle-orm` |
 | `@openprim/auth/oauth-provider` | `npm install drizzle-orm @openprim/db` |
 | `@openprim/auth/engine-custom` | `npm install drizzle-orm @openprim/db` |
-| `@openprim/auth/email-ownership` | `npm install drizzle-orm @openprim/db` |
+| `@openprim/auth/first-admin` | `npm install drizzle-orm @openprim/db` |
 | `@openprim/auth/engine-better-auth` | `npm install drizzle-orm @openprim/db better-auth` |
 | `@openprim/auth/oidc-provider-better-auth` | `npm install drizzle-orm @openprim/db better-auth@1.7.4 @better-auth/oauth-provider@1.7.4 @better-auth/core@1.7.4` |
 
 `pushSchema(db)` from each of these entries creates its tables, once. With Drizzle Kit, export the tables from your schema file
-instead. The exception is `/email-ownership`: run the SQL from `emailOwnershipCreationSql()`, on Postgres or D1.
+instead. `/first-admin` exports no table, so put the SQL of `firstAdminCreationSql()` into a migration.
 
 ## The database
 
-On Postgres, `createCustomAuth` needs transactions: a client such as `@openprim/db/postgres/neon-serverless`, or a transaction of yours at
+On Postgres, `createCustomAuth` needs transactions: a client such as `neon` from `@openprim/db/neon`, or a transaction of yours at
 `READ COMMITTED`. With another isolation level, it can't end the sessions of somebody whose old cookie was used again: `getSession` throws `SessionCheckError`
 with a `RefreshTransactionIsolationError` as its `cause`.
 
@@ -197,14 +197,14 @@ somebody who only changes the password as a routine. Don't use it for a reset: w
 If you use `/oauth-provider` or `/api-keys`, end their tokens in `endTokens`:
 
 ```ts
-import { revokeApiKeysForOwner } from '@openprim/auth/api-keys'
+import { dbApiKeys } from '@openprim/auth/api-keys'
 import { revokeTokensForSubject } from '@openprim/auth/oauth-provider'
 
 const auth = createCustomAuth({
   …,
   endTokens: async (db, userId) => {
     await revokeTokensForSubject(db, userId) // the subjectId that you gave to authorize()
-    await revokeApiKeysForOwner(db, userId)
+    await dbApiKeys(db).revokeAll(userId)
   },
 })
 ```
@@ -248,7 +248,7 @@ ends the signed tokens of connected clients, too.
 ```ts
 createCustomAuth({
   …,
-  rateLimit: env.LOGIN_LIMITER, // Cloudflare's rate limiter as it is, or { limit: async ({ key }) => ({ success }) }
+  rateLimit: env.LOGIN_LIMITER, // Cloudflare's rate limiter as it is, or dbRateLimit from @openprim/db/rate-limit
   getIp: (request) => request.headers.get('cf-connecting-ip'),
 })
 ```
@@ -272,8 +272,24 @@ not find out.
 
 ## API keys
 
-`revokeApiKey(db, { id, owner })` ends one key, `revokeApiKeysForOwner(db, owner)` all of an account. The engines do not know which
-keys belong to a user, so call the second one in `endTokens`, or pass `isOwnerActive` to `verifyApiKey`.
+For keys with permissions of their own, such as one that may only read the orders of a team. An `owner` is what you say: a user, a team
+or a website.
+
+```ts
+import { dbApiKeys, pushSchema } from '@openprim/auth/api-keys'
+
+await pushSchema(db) // creates the table, once
+const keys = dbApiKeys(db)
+
+const { id, key } = await keys.issue({ owner: team.id, capabilities: ['orders.read'], expiresAt: null }) // show `key` once
+const found = await keys.verify(key)       // { id, owner, capabilities }, or null when it is wrong, revoked or too old
+await keys.list({ owner: team.id })        // { items, nextCursor }
+await keys.revoke({ id, owner: team.id })  // false when this owner has no such key
+await keys.revokeAll(team.id)
+```
+
+- Check before `issue` that the signed-in user may do all of this themselves.
+- The engines do not know which keys belong to a user, so call `revokeAll` in `endTokens`, or pass `isOwnerActive` to `dbApiKeys`.
 
 ## Indexes for sessions
 
@@ -336,7 +352,7 @@ await pushSchema(db) // creates the table, once
 const otp = createOtpEmail({
   mail, from: 'login@example.com',
   store: dbOtpStore(db, { secret: env.OTP_SECRET }), // openssl rand -hex 32
-  rateLimit: (email) => limiter.take(`code:${email}`), // true when this address may have another code
+  rateLimit: dbRateLimit(db, { name: 'code', limit: 3, seconds: 600 }), // from @openprim/db/rate-limit, or Cloudflare's rate limiter
 })
 ```
 
@@ -429,6 +445,29 @@ await auth.enableUser(userId)
   administrators remove each other at the same moment.
 - `disableUser` ends all sessions and keys of a user. They stay ended after `enableUser`: the user signs in again, with the password they had.
   `enableUser` throws `UserActivationError` when it can't, and does nothing for a user who is active.
+
+## The first admin of an empty site
+
+`createFirstAdmin` lets the owner of a new site create the first account: they get a link by email, choose a password, and have the role that
+you say. It works only as long as there is no user at all.
+
+```ts
+import { createFirstAdmin, pushSchema } from '@openprim/auth/first-admin'
+
+await pushSchema(db) // creates the table, once
+const first = createFirstAdmin({
+  db, dialect: 'postgres', scope: 'site-setup', role: 'admin', pepper: env.PASSWORD_PEPPER,
+  page: 'https://app.example.com/install', // the link adds #proof=…
+  mail, from: 'setup@example.com', rateLimit: env.SETUP_LIMITER,
+})
+
+await first.issue(email)                 // sends the link
+const claim = await first.verify(proof)  // from the page, or null
+if (claim) await db.transaction((tx) => first.provisionPostgres(tx, claim, password))
+```
+
+On D1, `dialect` is `sqlite` and `await first.prepareD1(db, claim, password)` gives you the statements for `db.batch`. Put your own first rows into the
+same transaction or batch, and a site is set up as a whole or not at all.
 
 ## Better Auth: no JWT with every session
 

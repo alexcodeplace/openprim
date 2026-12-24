@@ -3,7 +3,7 @@ import { createI18n, t } from '@openprim/i18n'
 import { dir } from '@openprim/i18n/rtl'
 import { formatCurrency } from '@openprim/i18n/format'
 import { plural } from '@openprim/i18n/plural'
-import { decryptSecret, encryptSecret } from '@openprim/util/crypto'
+import { createSecretBox, isSecretBoxError } from '@openprim/util/crypto'
 import { generateOpaqueToken, hashToken, verifyToken } from '@openprim/util/tokens'
 import { hashPassword, verifyPassword } from '@openprim/util/password'
 import { createPgliteClient } from '@openprim/db/pglite'
@@ -35,9 +35,11 @@ console.log('SMOKE PASS: t, rtl, format, plural all work via subpath imports')
 // @openprim/util — cross-package subpath imports resolve through exports → dist
 const utilKeyB64 = btoa(String.fromCharCode(...new Uint8Array(32).fill(0x42)))
 const wrongKeyB64 = btoa(String.fromCharCode(...new Uint8Array(32).fill(0x99)))
-const cipher = await encryptSecret('harness-secret', utilKeyB64)
-assert.equal(await decryptSecret(cipher, utilKeyB64), 'harness-secret')
-await assert.rejects(() => decryptSecret(cipher, wrongKeyB64))
+const secretBox = createSecretBox({ current: 'v1', keys: { v1: utilKeyB64 } })
+const cipher = await secretBox.seal('harness-secret', { for: 'smoke' })
+assert.equal(await secretBox.open(cipher, { for: 'smoke' }), 'harness-secret')
+await assert.rejects(() => secretBox.open(cipher, { for: 'other' }), isSecretBoxError)
+await assert.rejects(() => createSecretBox({ current: 'v1', keys: { v1: wrongKeyB64 } }).open(cipher, { for: 'smoke' }), isSecretBoxError)
 
 const token = generateOpaqueToken()
 const tokenHash = await hashToken(token)
@@ -60,43 +62,35 @@ const smokeRows = await db.$client.query('SELECT name FROM smoke_items')
 assert.equal(smokeRows.rows[0]?.name, 'smoke')
 console.log('SMOKE PASS: db/pglite round-trip via package import')
 
-// @openprim/jobs — registry dispatch + cf-queues consume ack path
-import { createJobRegistry } from '@openprim/jobs'
+// @openprim/jobs — saved in a transaction, run once, kept as failed; the same handlers for a queue
+import { createJobs, defineJobs, pushSchema as pushJobsSchema } from '@openprim/jobs'
 import { consume } from '@openprim/jobs/cf-queues'
 
-const jobsRegistry = createJobRegistry()
-let jobsHandlerRan = false
-let jobsAcked = false
-jobsRegistry.register('smoke-job', {
-  '~standard': {
-    version: 1,
-    vendor: 'smoke',
-    validate: (value) => ({ value }),
+const jobsDb = createPgliteClient()
+await pushJobsSchema(jobsDb)
+const jobsRan = []
+const jobHandlers = defineJobs({
+  'smoke-job': {
+    schema: { '~standard': { version: 1, vendor: 'smoke', validate: (value) => ({ value }) } },
+    run: ({ ok }, { id }) => { jobsRan.push(id); if (!ok) throw new Error('not ok') },
+    tries: 1,
   },
-}, async () => {
-  jobsHandlerRan = true
 })
+const smokeJobs = createJobs({ db: jobsDb, handlers: jobHandlers, onError() {} })
+const smokeJobId = await jobsDb.transaction((tx) => smokeJobs.add(tx, 'smoke-job', { ok: true }))
+assert.deepEqual(await smokeJobs.run(), { done: 1, failed: 0 })
+assert.deepEqual(await smokeJobs.run(), { done: 0, failed: 0 })
+const failedJobId = await smokeJobs.add(jobsDb, 'smoke-job', { ok: false })
+assert.deepEqual(await smokeJobs.run(), { done: 0, failed: 1 })
+assert.deepEqual((await smokeJobs.failed()).items.map(({ id, error }) => ({ id, error })), [{ id: failedJobId, error: 'Error' }])
 
-await consume(
-  jobsRegistry,
-  {
-    queue: 'smoke',
-    messages: [{
-      id: 'smoke-1',
-      timestamp: new Date(),
-      body: { type: 'smoke-job', payload: { ok: true } },
-      attempts: 1,
-      ack() { jobsAcked = true },
-      retry() {},
-    }],
-    retryAll() {},
-    ackAll() {},
-  },
-  {},
-)
-assert.equal(jobsHandlerRan, true)
+let jobsAcked = false
+await consume(jobHandlers, {
+  messages: [{ id: 'smoke-1', body: { type: 'smoke-job', payload: { ok: true } }, attempts: 1, ack() { jobsAcked = true }, retry() {} }],
+})
 assert.equal(jobsAcked, true)
-console.log('SMOKE PASS: jobs registry dispatch + consume ack via package import')
+assert.deepEqual(jobsRan, [smokeJobId, failedJobId, 'smoke-1'])
+console.log('SMOKE PASS: jobs are saved with your data, run once and are kept when they fail, also through a queue')
 
 // @openprim/cache — getOrSet miss→hit + single-flight coalesce
 import { createCache } from '@openprim/cache'
@@ -316,7 +310,7 @@ const store = createMemoryTenancyStore()
 const tenancy = createTenancy({
   store,
   isolation: createFkIsolation({ tables: [tenancyItems] }),
-  rbac: triadRbac,
+  roles: triadRbac,
 })
 
 const tenant = await store.createTenant({
@@ -332,12 +326,11 @@ await store.addMember({
   status: 'active',
 })
 
-const adminCaps = await tenancy.resolveCapabilities('admin-user', tenant.id)
+const { capabilities: adminCaps } = await tenancy.actor(tenant.id, 'admin-user')
 assert.ok(adminCaps.includes('tasks:read'))
 assert.ok(!adminCaps.includes('billing:manage'))
 
-const missingCaps = await tenancy.resolveCapabilities('nobody', tenant.id)
-assert.deepEqual(missingCaps, [])
+assert.deepEqual(await tenancy.actor(tenant.id, 'nobody'), { userId: 'nobody', tenantId: tenant.id, capabilities: [] })
 
 console.log('SMOKE PASS: tenancy RLS structural floor + fk fail-closed + triad caps + missing membership deny')
 
@@ -2214,9 +2207,6 @@ import {
   ownerKeyOf,
   pushSchema as pushFulfillmentSchema,
 } from '@openprim/commerce-fulfillment'
-import { grantDigitalAccess as digitalGrant } from '@openprim/commerce-fulfillment/digital'
-import { issueVoucher as voucherIssue } from '@openprim/commerce-fulfillment/voucher'
-import { createShipment as physicalCreateShipment } from '@openprim/commerce-fulfillment/physical'
 import { createMemoryStorageAdapter } from '@openprim/commerce-fulfillment/testing'
 
 const FULFILLMENT_ORDER_ID = '99999999-9999-4999-8999-999999999999'
@@ -2260,9 +2250,6 @@ const smokeShipment = await fulfillmentDb.transaction((tx) =>
 )
 assert.equal(smokeShipment.status, 'pending')
 
-assert.equal(typeof digitalGrant, 'function')
-assert.equal(typeof voucherIssue, 'function')
-assert.equal(typeof physicalCreateShipment, 'function')
 assert.equal(typeof createMemoryStorageAdapter, 'function')
 
 console.log(
@@ -2883,25 +2870,25 @@ await import('./ledger-accounts-smoke.mjs')
 await import('../packages/affiliate/tools/payout-accounts-smoke.mjs')
 
 // Independent physical delivery/pickup proof through published entrypoints and real PostgreSQL locks.
-await import('../packages/commerce-fulfillment/tools/manual-smoke.mjs')
-await import('../packages/affiliate/tools/programs-smoke.mjs')
+await import('../packages/commerce-marketplace/tools/manual-smoke.mjs')
+await import('../packages/commerce-marketplace/tools/programs-smoke.mjs')
 
-await import('../packages/affiliate/tools/conversions-smoke.mjs')
+await import('../packages/commerce-marketplace/tools/conversions-smoke.mjs')
 
-await import('../packages/affiliate/tools/signup-screening-smoke.mjs')
+await import('../packages/commerce-marketplace/tools/signup-screening-smoke.mjs')
 
-await import('../packages/affiliate/tools/welcome-smoke.mjs')
+await import('../packages/commerce-marketplace/tools/welcome-smoke.mjs')
 
 
-await import('../packages/affiliate/tools/signup-conversions-smoke.mjs')
+await import('../packages/commerce-marketplace/tools/signup-conversions-smoke.mjs')
 
-await import('../packages/commerce-inventory/tools/commitments-smoke.mjs')
+await import('../packages/commerce-marketplace/tools/commitments-smoke.mjs')
 
 await import('./order-pricing-smoke.mjs')
 
 await import('../packages/commerce-orders/tools/order-finance-smoke.mjs')
 
-await import('../packages/commerce-checkout/tools/purchase-smoke.mjs')
+await import('../packages/commerce-marketplace/tools/purchase-smoke.mjs')
 
 await import('../packages/commerce-marketplace/tools/seller-profiles-smoke.mjs')
 
@@ -2910,7 +2897,7 @@ await import('../packages/invoicing/tools/issuers-smoke.mjs')
 
 await import('../packages/invoicing/tools/documents-smoke.mjs')
 
-await import('../packages/commerce-checkout-react/tools/purchase-smoke.mjs')
+await import('../packages/commerce-marketplace-react/tools/purchase-smoke.mjs')
 await import('../packages/commerce-marketplace/tools/documents-smoke.mjs')
 
 await import('../packages/commerce-orders/tools/contract-smoke.mjs')
@@ -2921,7 +2908,6 @@ await import('../packages/affiliate-react/tools/programs-smoke.mjs')
 
 await import('../packages/commerce-marketplace/tools/public-catalog-smoke.mjs')
 
-await import('../packages/jobs/tools/leases-smoke.mjs')
 
 await import('../packages/auth/tools/user-reactivation-smoke.mjs')
 

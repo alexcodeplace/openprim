@@ -3,7 +3,7 @@ import { integer, pgTable, text, type PgTransaction } from 'drizzle-orm/pg-core'
 import type { PgliteDatabase, PgliteQueryResultHKT } from 'drizzle-orm/pglite'
 import type { Pool } from 'pg'
 import type { Database, PostgresTransaction, Querier, TransactionalDatabase } from './index.js'
-import { createNeonHttpClient } from './postgres/neon-http.js'
+import { neon } from './postgres/neon.js'
 import { createNeonServerlessClient } from './postgres/neon-serverless.js'
 import { createNodePgClient } from './postgres/node-pg.js'
 import { createPgliteClient } from './postgres/pglite.js'
@@ -17,7 +17,7 @@ type Rejects<Value, Target> = [Value] extends [Target] ? false : true
 declare const pool: Pool
 
 // (a) every Postgres handle of the package is accepted, in and out of a transaction
-const neonHttp: SetBasedHandle = createNeonHttpClient({ connectionString: '' })
+const neonHttp: SetBasedHandle = neon('')
 const neonServerless: SetBasedHandle = createNeonServerlessClient({ connectionString: '' })
 const postgresJs: SetBasedHandle = createPostgresJsClient({ connectionString: '' })
 const pglite: SetBasedHandle = createPgliteClient()

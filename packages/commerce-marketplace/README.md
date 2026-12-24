@@ -8,7 +8,7 @@ The optional `@openprim/commerce-marketplace/settlement` entrypoint provides
 `applySeller`, owner/admin profile reads, `configureSellerShipping`, `configureSellerTerms`,
 `reviewSeller` and `createMarketplaceVendorReader`. Install the owning marketplace schema
 and run `pushMarketplaceSettlementSchema` through the host migration process. The reader
-returns real locked vendor configuration for `commerce-checkout/purchase`; it is not a
+returns real locked vendor configuration for `/purchase`; it is not a
 caller-supplied approval flag or another shipping/tax calculator.
 
 Authenticated user identity determines the seller. Raw actor.vendorId, ownership fields,
@@ -110,3 +110,268 @@ The callback is captured before awaiting and runs after the original seller/sour
 inside the native ready-state claim. A host can recheck current account/recipient policy
 without moving funds itself. Throwing aborts that claim before any external submission.
 Default behavior and later read-only reconciliation remain unchanged.
+
+## Purchases
+
+`@openprim/commerce-marketplace/purchase` sells products of several sellers in one order. A shop with one seller doesn't need it:
+`@openprim/commerce-checkout` is much smaller.
+
+Install the declared optional siblings and apply their owned migrations before
+`pushPurchaseSchema`. Register the exported `purchaseDbSchema` with the database adapter.
+`preparePurchase` takes an authenticated actor, item quantities, service selections and
+optional promotion/credit request. Visitor attribution arrives separately from trusted
+middleware. SQL-only customer and vendor adapters return real locked identities and service
+configuration. The tax adapter supplies explicit applicable rate/collector evidence. No
+client price, commission, paid flag or inferred country/provider establishes authority.
+Test tax policies are fixtures, not international tax-compliance declarations.
+
+Preparation commits one original, expiring promise with real stock and promotion holds,
+original account principal and a financed order. Its immutable source snapshot is verified
+before subsequent mutations. Replays retain original prices, owners and attribution after
+catalog/configuration/cookie changes. Eligibility is checked before first commitment,
+never used to abandon a genuine payment already in flight.
+
+`claimPurchaseCharge` is single-winner. Submit its provider request outside the transaction;
+never retry submission merely because the result is unknown. Preserve actual provider facts
+and call `recordPurchaseOutcome` with the original verified identity, amount and currency.
+Unknown outcomes retain stock, promotion and credit commitments. A ready purchase may
+be cancelled by its buyer. A committed purchase may be cancelled only from definitive
+provider evidence, or explicit account mode when no external tender exists.
+
+Settlement consumes original funding and holds, creates actual manual shipments,
+and records an existing jobs/outbox event atomically. Register `PURCHASE_CHANGED_EVENT`
+with `purchaseChangedEventSchema` in the existing jobs registry. Its handler invokes
+`reconcilePurchasePrograms` and the marketplace's separately owned seller reconciliation.
+Provider adapters and job delivery remain host integrations, not fake payment or earning
+implementations inside routes.
+
+For checkout-attached refunds use `recordPurchaseRefundOutcome`; for manual delivery/pickup
+commands use `advancePurchaseShipment`. These thin wrappers acquire shared customer and
+purchase locks before calling the existing owner and publishing its real source event in
+the same transaction. Do not take a raw order/refund/shipment lock first and then acquire
+the customer's lock in an event callback. `queuePurchaseReconciliation` verifies actual
+paid/refund/shipment evidence and reuses the original order step/outbox record on replay.
+
+Buyer/admin views omit account targets and provider secrets. Seller shipment permissions
+remain in fulfillment; a seller cannot read the buyer's complete purchase through this
+entrypoint. Client secrets and provider redirects require an authenticated provider adapter
+read; they are never stored in the public purchase view or event payload.
+
+Program rewards use original configured budgets, receipt/signup promises and exact executed
+finance refunds. Buyer-confirmed delivery or validated pickup is the configured withdrawal
+proof, not a seller's delivery claim. Credit refunds restore principal, not another earning.
+Money refunds do not implicitly restock physical quantities. The complete application must
+still implement actual identity, provider, seller-account and event-consumer adapters and
+pass runtime/browser acceptance.
+
+### When the answer of `preparePurchase` is lost
+
+`getBuyerPurchaseByOperation(q, actor, operationId)` on `/purchase` reads the original
+buyer-scoped preparation without creating an order or contacting its provider. Keep the
+original operation before requesting preparation. When its reply is lost, read using the
+same authenticated buyer and operation instead of generating a replacement key. The result
+is the existing validated PurchaseView, or null if that buyer has no matching source.
+Administrator roles do not broaden this buyer-only read. Ready, committed and terminal
+sources remain their actual states; reading one cannot authorize a second charge.
+
+### Stock that waits for a payment
+
+`@openprim/commerce-marketplace/commitments` ties a hold from `reserve` to a payment, and `/purchase` uses it for you.
+`commitStockReservation` runs in the transaction that starts the payment. From then on the hold doesn't expire, and only
+`reconcileStockReservation` ends it: a paid order takes the stock, and a cancelled one frees it. Both ask your `StockCommitmentReader`,
+which locks the order and says how it is. As long as nobody knows how the payment ended, the stock stays held.
+
+### Delivery that the buyer confirms, and pickup
+
+`@openprim/commerce-marketplace/manual` has `createManualShipment`, `getManualShipment`, `advanceManualShipment` and
+`issuePickupProof`, and `/purchase` creates the shipments for you. A delivery is sent, reported as delivered and then confirmed by the
+buyer. For a pickup the buyer shows a proof that works once and runs out. A report alone releases no money to the seller, and a
+cancelled shipment refunds nothing. Sellers use the calls of `/fulfillment`, which take the seller from the signed-in user. Run
+`pushManualSchema` after the tables of commerce-orders and commerce-fulfillment.
+
+### Purchases that nobody pays
+
+A purchase that is `ready` keeps its promotion code and the buyer's credit until somebody cancels it, also after `expiresAt`. So run a
+timer: `listPurchasesForReconciliation` returns the open ones, and for each one that is `ready` and too old, call
+`cancelReadyPurchase(tx, purchaseDeps, { userId: purchase.buyerUserId }, purchase.id)`.
+
+### PayPal
+
+Set the market's `provider` to `'paypal'`, and charge with the `request` that `claimPurchaseCharge` returns. Save the purchase's ID with
+PayPal's order ID in a table of your own. While the purchase is `committed` or `unknown`, call `captureOrder` from the return page, the
+webhook and your timer, and save its result:
+
+```ts
+import { recordPaypalPurchase } from '@openprim/commerce-marketplace/paypal'
+
+const purchase = await recordPaypalPurchase({ db, purchaseDeps }, purchaseId, result)
+```
+
+`purchaseDeps` is what `preparePurchase` gets. Pass `null` as the result after an error that `isChargeFailedError` recognizes, and when
+nobody approved the payment for a day. That cancels the purchase and frees its stock. A PayPal payment is recorded as `unknown` until
+the money is there, never as `pending`.
+
+For a cancelled purchase, call `readCapture` instead of `captureOrder`. It tells you whether money came, and takes none. Refund a paid
+purchase with its `providerRef`, PayPal's ID for the payment. When you sent money back at PayPal's own site, record it with
+`requestOrderRefund`, `claimOrderRefundDispatch` and `recordPurchaseRefundOutcome`, with PayPal's ID for the refund.
+
+### Payments that fail days later
+
+A bank debit can fail days after the buyer was done. Call `recordPurchaseOutcome` with
+`{ kind: 'cancelled', source: 'provider', provider: 'stripe', code: 'PAYMENT_FAILED' }` then. That gives back the stock, the promotion
+code and the credit.
+
+## Partner programs
+
+These programs belong to `/purchase`. A shop that uses the main checkout takes `@openprim/affiliate`.
+
+### Membership, program links and visitor attribution
+
+The opt-in `@openprim/commerce-marketplace/programs` entrypoint supplies enrollment/consent history, owner-scoped links and server-timed click receipts. Register `programsDbSchema`, create the affiliate tables with `pushSchema(db)` from `@openprim/affiliate`, then run `pushProgramsSchema(db)` to add the capability metadata/tables. Legacy links remain unassigned to a program; they are not silently reinterpreted.
+
+```ts
+import { enrollAffiliate, createProgramLink, recordProgramClick,
+  resolveProgramAttribution } from '@openprim/commerce-marketplace/programs'
+
+const enrollment = await db.transaction(tx => enrollAffiliate(tx, authenticatedActor, {
+  accepted: true,
+  termsVersion: configuredTermsVersion,
+}))
+const link = await db.transaction(tx => createProgramLink(tx, authenticatedActor, {
+  operationId: stableCreateRequestId,
+  programKey: configuredProgramKey,
+  kind: configuredProgramKind,
+  targetPath: approvedRelativeDestination,
+}))
+const click = await db.transaction(tx => recordProgramClick(tx, {
+  code: observedLinkCode,
+  visitorRef: establishedVisitorSession,
+  operationId: stableClickRequestId,
+  windowSeconds: configuredAttributionWindow,
+  security: observedSecurityContextWithExplicitConfiguration,
+}))
+const attribution = click.accepted
+  ? await db.transaction(tx => resolveProgramAttribution(tx, {
+      receiptId: click.receiptId,
+      visitorRef: establishedVisitorSession,
+      programKey: configuredProgramKey,
+      model: configuredAttributionModel,
+    }))
+  : null
+```
+
+Authentication, server program configuration, visitor-session integrity, cookie consent/flags and durable rate limiting belong to the host's existing mechanisms. Do not pass untrusted owner/admin identity or policy directly from request JSON. Store the opaque receipt in the protected visitor cookie, not a caller-authored link/timestamp tuple. Only a matching visitor can select attribution, and same-operation replay never renews the receipt's original expiry. The existing security pipeline adds stuffing/traffic checks; its process-local burst guard is not a distributed rate-limit guarantee.
+
+`getAffiliateEnrollment`, `setAffiliateEnrollmentStatus`, `setProgramLinkActive` and `listProgramLinks` expose the corresponding owner/admin lifecycle. Link pagination uses a stable date/ID cursor. Re-enrollment returns the actual suspended/revoked state, and repeated older terms acceptance cannot replace the current consent version. Customer-referral links do not require affiliate membership. Membership does not imply payment-provider verification.
+
+Persist the selected attribution snapshot atomically before payment commitment. It is not proof of a settled purchase and does not itself authorize a reward. Later reward processing must use that saved snapshot and the verified purchase facts, never select a different beneficiary from fresh traffic when a delayed webhook arrives. `ProgramError` and `isProgramError` carry bounded typed failures without raw provider, visitor or HTTP context. Native public-export proof lives in `tools/programs-smoke.mjs`; current actual verification status remains in the project plan.
+
+### Verified purchase conversions
+
+`@openprim/commerce-marketplace/conversions` composes the existing program attribution and ledger accounts into a purchase-reward lifecycle. Install the programs and account schemas first, register the exported `programConversionsSchema`, and run `pushProgramConversionsSchema` through the host's explicit migration process. This capability does not invent a balance, charge a payment, or send a payout.
+
+```ts
+import { freezeProgramConversion, reconcileProgramConversion,
+  type ProgramPurchaseReader, type ProgramFraudHostStore,
+} from '@openprim/commerce-marketplace/conversions'
+
+// source implements ProgramPurchaseReader over the host's authoritative SQL data.
+// It locks the buyer identity and original checkout, and reads real payment/refund evidence.
+const frozen = await db.transaction(tx => freezeProgramConversion(tx, {
+  source,
+  commission: configuredCommissionPolicy,
+}, {
+  checkoutId,
+  buyerUserId: authenticatedBuyerId,
+  receiptId: protectedVisitorCookieReceipt,
+  visitorRef: establishedVisitorSession,
+  policy: configuredImmutableProgramPolicy,
+}))
+
+// Commit checkout/payment intent in its own module, call the provider outside a transaction,
+// and persist a verified outcome. A later outbox/job reconciles the original conversion.
+const current = await db.transaction(tx => reconcileProgramConversion(tx, {
+  source,
+  fraudHost: activeTx => makeFraudDataReader(activeTx),
+}, {
+  conversionId: frozen.id,
+  checkoutId: frozen.checkoutId,
+  buyerUserId: authenticatedBuyerId,
+}))
+```
+
+These variables are trusted server composition and authenticated identities, not copied payment-success, owner, budget or administrator flags from request JSON. `ProgramPurchaseReader<S>` returns an immutable original merchandise and program-funding allocation plus cumulative verified refunds. Its purchase/payment references come from real source records. First-purchase eligibility is null while an older payment is unresolved; the module waits rather than granting another first-order reward. The concrete source adapter must prove both its source locks and conservation across all programs, seller proceeds, tax and other funded amounts.
+
+Freeze runs only before payment. It saves the original visitor-bound attribution, program version, per-line reward amounts and source identity. Even a no-attribution outcome is durable: a cookie acquired later cannot attach a new beneficiary to an already-paid purchase. Replays do not rerun the current commission resolver or extend attribution windows. Existing-customer affiliate purchases use genuine conversion evidence, not invented signup-referral rows.
+
+Reconciliation requires verified paid evidence. It enforces per-buyer program limits, self-referral/self-vendor exclusions, membership eligibility and the existing real EARN fraud evaluators before creating a credit. `ProgramFraudHostStore` extends the existing host data reader with observed user visitor references; it supplies data, not a host-authored pass verdict. Missing configuration or no enabled evaluators holds the reward. An explicit empty configuration uses the existing registered defaults. Hold/block states remain visible without creating a zero-value earning; clearing a false positive can process the same original conversion without another quota slot.
+
+Account purpose, kind and currency are fixed policy. Store credit cannot become cash. Maturity and withdrawal are separate: a configured confirmation anchor requires the actual authorizing confirmation event, not a delivery proxy. The existing account module owns earning, maturation, authorization and payout readiness. Unknown or malformed source data never authorizes value.
+
+Refund projection uses each original line's cumulative refunded net, rounding once from its original reward. A refund observed before first credit reduces that original credit; later reversals cannot exceed the value actually credited. Repeated events do not repeat journal entries. The account engine handles pending, matured and already-spent amounts, including carried debt. Suspension or account freeze does not obstruct correction of an existing obligation.
+
+`getProgramConversion` permits the authenticated buyer, beneficiary or administrator. Beneficiary lists are owner-scoped; service reconciliation selectors return bounded source identities for the existing job system and are not public endpoints. Buyers and beneficiaries see `FRAUD_HOLD` for every reward that a fraud check holds, and no `signalCodes`; administrators see which signals fired and how they were judged. Nobody gets phone/card/device evidence or raw exceptions. Handle `isProgramConversionError`, existing account guards and transaction guards structurally. Propagate a failed mutation out of its transaction callback; catching a rejected nested operation does not make the outer transaction committable.
+
+Co-located behavior tests and `tools/conversions-smoke.mjs` exercise the contract, including independent native PostgreSQL source/account contention. Those tests do not establish a deployed marketplace or a live tax/payment provider integration. Signup/welcome incentives and complete checkout are separate compositions tracked in the program plan.
+
+### Signup welcome grants
+
+`@openprim/commerce-marketplace/welcome` composes the existing signup binder, required screening and promotion lifecycle. Install the owned prerequisite schemas, include `welcomeDbSchema` in the host's combined schema, then apply `pushWelcomeSchema`. Promotions is an optional sibling dependency of this capability, not a requirement of the ordinary attribution or commission imports.
+
+```ts
+const grant = await db.transaction(tx => issueReferralWelcome(tx, {
+  source: registrationSource,
+  fraudHost: activeTx => makeFraudDataReader(activeTx),
+}, authenticatedActor, {
+  userId: authenticatedActor.userId,
+  policy: configuredWelcomePolicy,
+}))
+```
+
+`registrationSource` locks the real account and registration event, returning its original signup time and protected visitor/receipt, plus actual current profile facts for screening. It must not construct new-account or receipt evidence from client JSON. Capture the signup proof durably with the account event and process it through the existing outbox/jobs system. The module does not swallow failures or make account registration depend on successful gift delivery.
+
+Issuance requires the caller to be the customer or an explicitly authenticated administrator before reading source data. It returns the same original grant on retry, including an exclusion or a held decision. The customer receives a fixed, currency-explicit promotion restricted to their first purchase, with one permitted use, an original signup-anchored expiry and a sealed economic policy. The promotion module owns actual eligibility, quota reservation, payment commitment and redemption. An unavailable required fraud check holds the grant; it does not grant a coupon.
+
+`bindingState` and `incentiveState` are distinct. An original held referral can be accepted after screening recovers even if the gift has already expired, but no review can extend the gift or mint another one. `reviewReferralWelcome` requires an administrator, revalidates the captured parties and current screening, and records an immutable operation outcome. An administrator retry cannot waive an active self-referral or fraud failure. Historical operation replay returns its own saved result, not a later review's result.
+
+`getReferralWelcome` reveals the coupon only to its customer or an administrator; the referrer does not receive another customer's incentive code. Public errors use `isReferralWelcomeError` and retain existing structural transaction, settings and promotion errors. Profile data and raw visitor tokens are not included in grant/review output. All effects are SQL in one active transaction; any attachment or final-record failure aborts the coupon, recipient and grant together.
+
+The signup-to-first-purchase attribution bridge is separate tracked work. Do not infer it exists merely because a grant is issued, and do not duplicate it or an earning engine in a host route.
+
+#### Durable signup attribution at purchase
+
+`freezeSignupReferralConversion(tx, deps, actor, { checkoutId, buyerUserId, programKey })`
+is the welcome acquisition route for a customer's previously captured signup grant. It
+uses the original saved referral and reward policy without requiring a browser cookie.
+The same original conversion engine validates the authoritative purchase, freezes its
+line rewards and reconciles actual payment/refund evidence into existing ledger accounts.
+The separate authenticated caller must be the buyer or an administrator.
+
+A held grant cannot earn until the original binding is legitimately cleared; a rejected
+binding cannot earn. Gift expiry is independent from the original referrer earning window.
+Existing credits still receive refund corrections after a later quarantine. Receipt-only
+conversion installations continue to operate without welcome tables. A checkout/program
+cannot mint once from each route: incompatible receipt and signup identities conflict.
+The legacy settlement hook returns `MANAGED_PROGRAM` for a program-owned signup instead
+of creating a second old-wallet earning. It retains its original behavior for legacy links.
+
+#### Cookie-independent signup referral purchases
+
+`/welcome` exports `freezeSignupReferralConversion(tx, dependencies, actor, input)`.
+Pass the authenticated buyer or administrator separately from `{ checkoutId, buyerUserId,
+programKey }`. The operation acquires the original saved signup grant and real referral,
+not a current browser cookie or a host-authored attribution verdict. The same conversion
+engine freezes the original price/reward policy and later reconciles verified payments.
+
+Do not call both receipt and signup acquisition for one checkout/program: their distinct
+request identities deliberately conflict, preventing two rewards for one purchase.
+A held signup can freeze original evidence but cannot earn until the genuine review clears;
+gift expiry does not independently erase an eligible referral. Existing credited rewards
+still receive their original-credit refund corrections after later quarantine.
+
+Conversion schema upgrades add nullable signup identity without modifying original receipt
+hashes or credits. Receipt-only consumers need no welcome tables or promotion runtime.
+The old `processReferralEarn` explicitly returns `MANAGED_PROGRAM` for a program-managed
+referral, preventing a leftover legacy settlement hook from minting another wallet credit.
+The host must still use the authoritative source lock contract and persist registration,
+payment and refund proof; this operation is not permission to trust client-supplied facts.

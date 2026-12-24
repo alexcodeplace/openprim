@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { base64url } from '@openprim/util/crypto'
+import { toBase64Url } from '@openprim/util/crypto'
 import {
   computeWebPushIntermediates,
   createVapidJwt,
@@ -53,7 +53,7 @@ describe('RFC 8291 §5 known-answer test', () => {
 
     const clientPublic = await importUncompressedP256PublicKey(RFC.uaPublic)
     const ecdhSecret = await deriveEcdhSecret(asKeyPair.privateKey!, clientPublic)
-    expect(base64url(ecdhSecret)).toBe(RFC.ecdhSecret)
+    expect(toBase64Url(ecdhSecret)).toBe(RFC.ecdhSecret)
 
     const authSecret = b64urlDecode(RFC.authSecret)
     const stages = await computeWebPushIntermediates({
@@ -63,10 +63,10 @@ describe('RFC 8291 §5 known-answer test', () => {
       uaPublic,
       asPublic,
     })
-    expect(base64url(stages.prkKey)).toBe(RFC.prkKey)
-    expect(base64url(stages.prk)).toBe(RFC.prk)
-    expect(base64url(stages.cek)).toBe(RFC.cek)
-    expect(base64url(stages.nonce)).toBe(RFC.nonce)
+    expect(toBase64Url(stages.prkKey)).toBe(RFC.prkKey)
+    expect(toBase64Url(stages.prk)).toBe(RFC.prk)
+    expect(toBase64Url(stages.cek)).toBe(RFC.cek)
+    expect(toBase64Url(stages.nonce)).toBe(RFC.nonce)
 
     const encrypted = await encryptWebPushPayloadWithKeyMaterial({
       payload: RFC.plaintext,
@@ -76,7 +76,7 @@ describe('RFC 8291 §5 known-answer test', () => {
       asKeyPair,
     })
 
-    expect(base64url(encrypted.body)).toBe(RFC.result)
+    expect(toBase64Url(encrypted.body)).toBe(RFC.result)
   })
 })
 

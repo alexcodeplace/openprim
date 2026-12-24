@@ -4,7 +4,7 @@ import type { Actor } from '@openprim/commerce-orders'
 import {
   advanceManualShipment, getManualShipment, ManualShipmentError, manualShipment,
   manualFulfillmentDbSchema, type ManualFulfillmentDbSchema, type ManualShipment, type ManualShipmentCommand,
-} from '@openprim/commerce-fulfillment/manual'
+} from './manual.js'
 import { requireVendorForActor } from './authz.js'
 import { VendorNotFoundError } from './errors.js'
 import { marketplaceDbSchema, vendor, type MarketplaceDbSchema } from './schema.js'

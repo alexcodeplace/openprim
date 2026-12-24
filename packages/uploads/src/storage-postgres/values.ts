@@ -1,4 +1,5 @@
 import { isTransactionCapabilityError } from '@openprim/db'
+import { toBase64 } from '@openprim/util/crypto'
 import { assertExactStorageKey, StorageError, isStorageError, type PutOptions, type StorageBody, type StorageObjectHead } from '../storage.js'
 
 export const MAX_OBJECT_BYTES = 16 * 1024 * 1024
@@ -86,15 +87,9 @@ export async function body(value: StorageBody, limit: number): Promise<Uint8Arra
     return invalid('STORAGE_INVALID_BODY')
   } finally { reader.releaseLock() }
 }
-export async function digest(bytes: Uint8Array): Promise<string> {
-  const hash = await crypto.subtle.digest('SHA-256', new Uint8Array(bytes))
-  return Array.from(new Uint8Array(hash), value => value.toString(16).padStart(2, '0')).join('')
-}
 export function base64(value: Uint8Array): string {
   if (!(value instanceof Uint8Array) || value.byteLength > MAX_OBJECT_BYTES) invalid('STORAGE_CAPACITY')
-  let binary = ''
-  for (let offset = 0; offset < value.length; offset += 16384) binary += String.fromCharCode(...value.subarray(offset, offset + 16384))
-  return btoa(binary)
+  return toBase64(value)
 }
 export function binary(value: unknown): Uint8Array {
   if (value instanceof Uint8Array) {

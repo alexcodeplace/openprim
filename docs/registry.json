@@ -11,11 +11,7 @@
       "deps": [
         "@openprim/billing",
         "@openprim/db",
-        "@openprim/ledger",
-        "@openprim/util"
-      ],
-      "optional_deps": [
-        "@openprim/commerce-promotions"
+        "@openprim/ledger"
       ],
       "peer": [
         "drizzle-orm"
@@ -25,25 +21,16 @@
           "name": "."
         },
         {
-          "name": "conversions"
-        },
-        {
           "name": "fraud"
         },
         {
           "name": "payouts"
         },
         {
-          "name": "programs"
-        },
-        {
           "name": "schema"
         },
         {
           "name": "security"
-        },
-        {
-          "name": "welcome"
         }
       ]
     },
@@ -53,6 +40,7 @@
       "description": "React hooks for a partner dashboard: links, earnings and payout requests.",
       "deps": [
         "@openprim/affiliate",
+        "@openprim/commerce-marketplace",
         "@openprim/ledger",
         "@openprim/util"
       ],
@@ -152,13 +140,13 @@
           "name": "api-keys"
         },
         {
-          "name": "email-ownership"
-        },
-        {
           "name": "engine-better-auth"
         },
         {
           "name": "engine-custom"
+        },
+        {
+          "name": "first-admin"
         },
         {
           "name": "links"
@@ -248,9 +236,6 @@
         },
         {
           "name": "stripe"
-        },
-        {
-          "name": "subscriptions"
         }
       ]
     },
@@ -449,10 +434,6 @@
         "@openprim/tax"
       ],
       "optional_deps": [
-        "@openprim/affiliate",
-        "@openprim/commerce-inventory",
-        "@openprim/commerce-promotions",
-        "@openprim/jobs",
         "@openprim/ledger"
       ],
       "peer": [
@@ -465,15 +446,6 @@
         },
         {
           "name": "paypal"
-        },
-        {
-          "name": "paypal/purchase"
-        },
-        {
-          "name": "purchase"
-        },
-        {
-          "name": "reconcile"
         },
         {
           "name": "stripe"
@@ -493,8 +465,7 @@
       "deps": [
         "@openprim/billing-react",
         "@openprim/commerce-checkout",
-        "@openprim/commerce-orders-react",
-        "@openprim/util"
+        "@openprim/commerce-orders-react"
       ],
       "peer": [
         "react",
@@ -507,9 +478,6 @@
       "subpaths": [
         {
           "name": "."
-        },
-        {
-          "name": "purchase"
         }
       ]
     },
@@ -519,8 +487,7 @@
       "description": "Digital access, vouchers and shipping. Connect your own carrier.",
       "deps": [
         "@openprim/commerce-orders",
-        "@openprim/db",
-        "@openprim/util"
+        "@openprim/db"
       ],
       "peer": [
         "drizzle-orm"
@@ -530,22 +497,10 @@
           "name": "."
         },
         {
-          "name": "digital"
-        },
-        {
-          "name": "manual"
-        },
-        {
-          "name": "physical"
-        },
-        {
           "name": "shipping"
         },
         {
           "name": "testing"
-        },
-        {
-          "name": "voucher"
         }
       ]
     },
@@ -564,7 +519,7 @@
           "name": "."
         },
         {
-          "name": "commitments"
+          "name": "holds"
         },
         {
           "name": "ownership"
@@ -580,13 +535,15 @@
         "@openprim/commerce-fulfillment",
         "@openprim/commerce-inventory",
         "@openprim/commerce-orders",
-        "@openprim/db"
+        "@openprim/db",
+        "@openprim/util"
       ],
       "optional_deps": [
         "@openprim/affiliate",
         "@openprim/billing",
-        "@openprim/commerce-checkout",
+        "@openprim/commerce-promotions",
         "@openprim/invoicing",
+        "@openprim/jobs",
         "@openprim/ledger",
         "@openprim/tax"
       ],
@@ -602,6 +559,12 @@
           "name": "catalog"
         },
         {
+          "name": "commitments"
+        },
+        {
+          "name": "conversions"
+        },
+        {
           "name": "documents"
         },
         {
@@ -611,7 +574,22 @@
           "name": "listings"
         },
         {
+          "name": "manual"
+        },
+        {
+          "name": "paypal"
+        },
+        {
+          "name": "programs"
+        },
+        {
+          "name": "purchase"
+        },
+        {
           "name": "settlement"
+        },
+        {
+          "name": "welcome"
         }
       ]
     },
@@ -625,7 +603,8 @@
         "@openprim/commerce-marketplace",
         "@openprim/commerce-orders",
         "@openprim/commerce-orders-react",
-        "@openprim/ledger"
+        "@openprim/ledger",
+        "@openprim/util"
       ],
       "peer": [
         "react",
@@ -638,6 +617,9 @@
       "subpaths": [
         {
           "name": "."
+        },
+        {
+          "name": "purchase"
         },
         {
           "name": "settlement"
@@ -839,7 +821,7 @@
           "name": "locking"
         },
         {
-          "name": "neon-http"
+          "name": "neon"
         },
         {
           "name": "neon-serverless"
@@ -849,9 +831,6 @@
         },
         {
           "name": "postgres-js"
-        },
-        {
-          "name": "postgres/neon-http"
         },
         {
           "name": "postgres/neon-serverless"
@@ -864,6 +843,9 @@
         },
         {
           "name": "postgres/postgres-js"
+        },
+        {
+          "name": "rate-limit"
         },
         {
           "name": "set-based"
@@ -1178,19 +1160,10 @@
           "name": "cf-queues"
         },
         {
-          "name": "db-poll"
-        },
-        {
-          "name": "db-poll/leases"
-        },
-        {
           "name": "do-runner"
         },
         {
           "name": "outbox"
-        },
-        {
-          "name": "retry"
         },
         {
           "name": "wake"
@@ -1590,9 +1563,6 @@
         },
         {
           "name": "stripe"
-        },
-        {
-          "name": "taxability"
         }
       ]
     },
@@ -1616,9 +1586,6 @@
         },
         {
           "name": "isolation-rls"
-        },
-        {
-          "name": "rbac-flat"
         },
         {
           "name": "rbac-triad"

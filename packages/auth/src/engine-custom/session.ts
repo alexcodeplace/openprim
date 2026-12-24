@@ -2,6 +2,7 @@
  * Raw Web-Crypto HS256 session tokens.
  * Recomputes HMAC over received `header.payload`; never trusts header `alg`.
  */
+import { fromBase64, toBase64Url } from '@openprim/util/crypto'
 
 const ALG = { name: 'HMAC', hash: 'SHA-256' } as const
 const SKEW_SECS = 30
@@ -20,25 +21,7 @@ export type AccessClaims = {
   exp: number
 }
 
-function bufToBase64Url(buf: ArrayBuffer): string {
-  const bytes = new Uint8Array(buf)
-  let bin = ''
-  for (const b of bytes) bin += String.fromCharCode(b)
-  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
-}
-
-function base64UrlToBytes(s: string): Uint8Array {
-  const pad = s.length % 4 === 0 ? '' : '='.repeat(4 - (s.length % 4))
-  const b64 = s.replace(/-/g, '+').replace(/_/g, '/') + pad
-  const binary = atob(b64)
-  const out = new Uint8Array(binary.length)
-  for (let i = 0; i < binary.length; i++) out[i] = binary.charCodeAt(i)
-  return out
-}
-
-function jsonToBase64Url(obj: unknown): string {
-  return bufToBase64Url(enc.encode(JSON.stringify(obj)).buffer)
-}
+const jsonToBase64Url = (value: unknown): string => toBase64Url(enc.encode(JSON.stringify(value)))
 
 async function importHmacKey(secret: string): Promise<CryptoKey> {
   const cached = _hmacKeyCache.get(secret)
@@ -63,7 +46,7 @@ export async function signSession(
   const headerPayload = `${HEADER_B64}.${jsonToBase64Url(payload)}`
   const key = await importHmacKey(secret)
   const sig = await crypto.subtle.sign(ALG, key, enc.encode(headerPayload))
-  return `${headerPayload}.${bufToBase64Url(sig)}`
+  return `${headerPayload}.${toBase64Url(sig)}`
 }
 
 /**
@@ -80,7 +63,7 @@ export async function verifySession(
     if (parts.length !== 3) return null
 
     const [headerB64, payloadB64, sigB64] = parts as [string, string, string]
-    const sigBytes = base64UrlToBytes(sigB64)
+    const sigBytes = fromBase64(sigB64)
     const headerPayload = enc.encode(`${headerB64}.${payloadB64}`)
 
     const secretList = Array.isArray(secrets) ? secrets : [secrets]
@@ -100,7 +83,7 @@ export async function verifySession(
     }
     if (!verified) return null
 
-    const raw = JSON.parse(new TextDecoder().decode(base64UrlToBytes(payloadB64))) as Record<
+    const raw = JSON.parse(new TextDecoder().decode(fromBase64(payloadB64))) as Record<
       string,
       unknown
     >

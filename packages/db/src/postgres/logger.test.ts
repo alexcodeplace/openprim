@@ -3,7 +3,7 @@ import { integer, pgTable, text } from 'drizzle-orm/pg-core'
 import type { Pool } from 'pg'
 import { afterEach, expect, it, vi } from 'vitest'
 import { countQueries, createQueryCounter } from '../testing.js'
-import { createNeonHttpClient } from './neon-http.js'
+import { neon } from './neon.js'
 import { createOwnedNeonLifecycle } from './neon-owned-lifecycle.js'
 import { createNeonServerlessClient } from './neon-serverless.js'
 import { createNodePgClient } from './node-pg.js'
@@ -61,7 +61,7 @@ it('reports only the statements inside a postgres-js transaction', async () => {
   expect(counted.statements).toEqual(['select 1'])
 })
 
-it('logs the values a Neon HTTP batch sends, also those of a default function', async () => {
+it('logs the values a batch over HTTP sends, also those of a default function', async () => {
   const sent: unknown[] = []
   vi.stubGlobal('fetch', async (_url: unknown, init: { body: string }) => {
     sent.push(...(JSON.parse(init.body) as { queries: { params: unknown[] }[] }).queries.map((query) => query.params))
@@ -70,20 +70,20 @@ it('logs the values a Neon HTTP batch sends, also those of a default function', 
   let made = 0
   const generated = pgTable('generated', { id: text('id').$defaultFn(() => `id-${++made}`), name: text('name') })
   const logger = { logQuery: vi.fn() }
-  const db = createNeonHttpClient({ connectionString, logger })
+  const db = neon(connectionString, undefined, { logger })
   await db.batch([db.insert(generated).values({ name: 'a' })])
   expect(sent).toEqual([['id-1', 'a']])
   expect(logger.logQuery.mock.calls.map(([, params]) => params)).toEqual(sent)
   expect(made).toBe(1)
 })
 
-it('reports a Neon HTTP query, and a batch as one query', async () => {
+it('reports a query over HTTP, and a batch as one query', async () => {
   const answer = { fields: [], rows: [], rowCount: 0, command: 'SELECT' }
   const transport = vi.fn(async (_url: unknown, init: { body: string }) =>
     new Response(JSON.stringify('queries' in JSON.parse(init.body) ? { results: [answer, answer] } : answer)))
   vi.stubGlobal('fetch', transport)
   const logger = { logQuery: vi.fn() }
-  const db = createNeonHttpClient({ connectionString, logger })
+  const db = neon(connectionString, undefined, { logger })
   await db.execute(sql`select 1`)
   const results = await db.batch([
     db.select().from(probe).where(sql`${probe.id} = ${7}`),

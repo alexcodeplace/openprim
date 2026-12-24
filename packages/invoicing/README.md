@@ -2,6 +2,20 @@
 
 More on the package page: [openprim.net/packages/invoicing](https://openprim.net/packages/invoicing)
 
+## Issue an invoice
+
+```ts
+import { issueInvoice, pushSchema } from '@openprim/invoicing'
+
+await pushSchema(db) // once, where you run your migrations
+const answer = await issueInvoice(db, provider, credentials, invoice)
+if (answer.ok) save(answer.result.documentUrl)
+```
+
+The same `idempotencyKey` gives you the same invoice, also when two servers ask at once. If you use Drizzle's migrations, add
+`invoicingSchema` to your schema instead of calling `pushSchema`. A shop needs no more than this. The two parts below are for many
+sellers who each have a login of their own at the provider.
+
 ## Verified issuer credential connections
 
 `@openprim/invoicing/issuers` stores encrypted, immutable provider-credential

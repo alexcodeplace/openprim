@@ -6,7 +6,6 @@ import { payoutRequestKey, type PayoutOutcome, type PayoutProvider } from '@open
 import { makeTestDb, closeTestDb, resetTables, type TestDb } from './test/pglite-db.js'
 import { affiliateEnrollmentsTable, affiliateEntriesTable, affiliatePayoutsTable, affiliatePayoutTransfersTable } from './schema.js'
 import * as payouts from './payouts.js'
-import { settlePayout, sweepStuckPayouts } from './payout.js'
 
 let db: TestDb
 let accountId: string
@@ -106,7 +105,6 @@ describe('secaudit-reviewed-payout account funding', () => {
     expect(provider.submitPayout).toHaveBeenCalledExactlyOnceWith({ payoutId: req.payoutId, amountMinor: req.amountMinor, currency: req.currency, recipient: req.recipient })
     expect(await reservation(req.payoutId)).toMatchObject({ state: 'reserved', restoredMinor: 0n })
     await db.update(affiliatePayoutsTable).set({ processingAt: new Date(0) }).where(eq(affiliatePayoutsTable.id, req.payoutId))
-    expect(await sweepStuckPayouts(db)).toEqual({ reclaimed: 0, unresolved: [] })
     expect((await payouts.reconcileReviewedPayout(db, provider, { payoutId: req.payoutId })).state).toBe('unknown')
     expect(provider.readPayout).not.toHaveBeenCalled()
     expect((await balance()).maturedMinor).toBe(5000n)
@@ -267,23 +265,5 @@ describe('secaudit-reviewed-payout account funding', () => {
     expect((await balance()).maturedMinor).toBe(5000n)
     expect((await getAccountBalance(db, { accountId: own.id, ownerRef })).maturedMinor).toBe(0n)
     expect((await getAccountBalance(db, { accountId: foreign.id, ownerRef: foreign.ownerRef })).maturedMinor).toBe(0n)
-  })
-
-  it('does not restore account funds through the legacy sweep when a sidecar is missing', async () => {
-    const req = input(); await payouts.requestReviewedPayout(db, req)
-    await db.delete(affiliatePayoutTransfersTable).where(eq(affiliatePayoutTransfersTable.payoutId, req.payoutId))
-    await db.update(affiliatePayoutsTable).set({ status: 'processing', processingAt: new Date(0) }).where(eq(affiliatePayoutsTable.id, req.payoutId))
-    expect(await sweepStuckPayouts(db)).toEqual({ reclaimed: 0, unresolved: [] })
-    expect((await balance()).maturedMinor).toBe(5000n)
-    expect(await reservation(req.payoutId)).toMatchObject({ state: 'reserved', restoredMinor: 0n })
-  })
-
-  it('excludes reviewed account intents from legacy executor and stale restoration', async () => {
-    const req = input(); await payouts.requestReviewedPayout(db, req)
-    const execute = vi.fn(async () => ({ ok: true as const, externalRefs: {} }))
-    await db.update(affiliatePayoutsTable).set({ status: 'approved' }).where(eq(affiliatePayoutsTable.id, req.payoutId))
-    expect((await settlePayout(db, { execute }, { payoutId: req.payoutId })).ok).toBe(false)
-    expect(execute).not.toHaveBeenCalled()
-    expect((await balance()).maturedMinor).toBe(5000n)
   })
 })

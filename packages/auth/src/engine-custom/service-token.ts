@@ -3,7 +3,7 @@ import type { Querier } from '@openprim/db'
 import type { PortableQuerier } from '@openprim/db/sqlite/d1'
 import { generateOpaqueToken, hashToken } from '@openprim/util/tokens'
 import type { SessionUser } from '../types.js'
-import { afterRow } from './after-row.js'
+import { afterRow } from '../after-row.js'
 import type { authUsers, serviceTokens } from './schema.js'
 
 const LAST_USED_THROTTLE_MS = 60 * 60 * 1000 // ~hourly — avoid a write on every agent request
