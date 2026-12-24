@@ -72,13 +72,17 @@ export function createTeamCalls(db: Db, { teams, signIn: { auth, links }, jobs }
       })
     },
 
-    /** Returns who it was, so that the app can sign them in: only the owner of the address has the link. */
-    async join(teamId: string, secret: string): Promise<string> {
+    /**
+     * `isNew` says that this is their first team, so the app can sign them in. Everybody else signs in as always: an invitation that somebody
+     * passed on must not open their other teams.
+     */
+    async join(teamId: string, secret: string): Promise<{ userId: string; isNew: boolean }> {
       const userId = await links.use(db, { purpose: invitationTo(teamId), secret })
       if (!userId) throw refusal('LINK_OVER', 400)
+      const others = await db.select({ teamId: members.tenantId }).from(members).where(and(eq(members.userId, userId), eq(members.status, 'active'))).limit(1)
       await teams.approveMember(teamId, userId)
       await record(db, { userId, tenantId: teamId, capabilities: [] }, 'member.joined', ['member', userId])
-      return userId
+      return { userId, isNew: others.length === 0 }
     },
 
     async remove(actor: Actor, userId: string): Promise<void> {

@@ -5,8 +5,6 @@
  * consumed indirectly — it backs the 'email' channel of `@openprim/notifications` (see
  * wiring/notifications.ts), proving notifications composes ABOVE mail rather than beside it. The
  * capture array lets the composition test assert an email was actually emitted past both gates.
- *
- * (Structurally identical to saas-admin/wiring/mail.ts — another two-blueprint convergence signal.)
  */
 import { createMail, type MailAdapter, type MailMessage } from '@openprim/mail'
 

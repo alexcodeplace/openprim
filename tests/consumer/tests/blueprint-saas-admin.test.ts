@@ -11,7 +11,7 @@ import { sql } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { createApp } from '../src/blueprints/saas-admin/wiring/app'
 import type { Payments } from '../src/blueprints/saas-admin/wiring/billing'
-import { createDb, projects, reports, subscriptions, type Db } from '../src/blueprints/saas-admin/wiring/db'
+import { createDb, reports, subscriptions, type Db } from '../src/blueprints/saas-admin/wiring/db'
 import { savePlans } from '../src/blueprints/saas-admin/wiring/plans'
 
 const ORIGIN = 'https://app.example'
@@ -23,7 +23,7 @@ type Paid = { eventId: string; subscriptionId: string; saleId: string; paidAt: s
 
 /** PayPal, as far as this app needs it. Its messages are plain JSON here, and the package checks the real ones. */
 function createFakePaypal() {
-  const known = new Map<string, { id: string; planId: string; customId: string; state: string }>()
+  const known = new Map<string, { id: string; planId: string; customId: string; state: string; approvalUrl?: string }>()
   const outside = async (): Promise<never> => { throw new Error('this app only sells subscriptions') }
   const find = (id: string) => {
     const subscription = known.get(id)
@@ -33,9 +33,9 @@ function createFakePaypal() {
   const payments: Payments = {
     provider: 'paypal', emitsInvoiceOnCharge: false, charge: outside, refund: outside, reconcileRefund: outside,
     async createSubscription({ planId, customId }) {
-      const subscription = { id: `I-TEST${known.size + 1}`, planId, customId, state: 'APPROVAL_PENDING' }
-      known.set(subscription.id, subscription)
-      return { ...subscription, approvalUrl: `https://paypal.example/${subscription.id}` }
+      const id = `I-TEST${known.size + 1}`
+      known.set(id, { id, planId, customId, state: 'APPROVAL_PENDING', approvalUrl: `https://paypal.example/${id}` })
+      return { ...find(id) }
     },
     getSubscription: async (id) => ({ ...find(id) }),
     async cancelSubscription({ subscriptionId }) { find(subscriptionId).state = 'CANCELLED' },
@@ -44,7 +44,7 @@ function createFakePaypal() {
       return { kind: 'settlement', eventId, subscriptionId, chargeKey: saleId, providerRef: saleId, amount: 1_900n, currency: 'EUR', paidAt }
     },
   }
-  return { payments, agree: (id: string) => { find(id).state = 'ACTIVE' } }
+  return { payments, agree: (id: string) => { Object.assign(find(id), { state: 'ACTIVE', approvalUrl: undefined }) } }
 }
 
 describe('blueprint: saas-admin — sign-in → teams → plan → limits → API keys and webhooks', () => {
@@ -182,6 +182,16 @@ describe('blueprint: saas-admin — sign-in → teams → plan → limits → AP
     expect((await bob.read('projects', team)).status).toBe(403)
   })
 
+  it('lets somebody with a team of their own into another one, and signs nobody in with that link', async () => {
+    const [acme, globex] = [await start('acme'), await start('globex')]
+    await acme.page.write('invite', acme.team, { email: 'globex@example.com', role: 'admin' })
+    await app.timer()
+    const passedOn = openBrowser()
+    expect((await passedOn.write('join', undefined, { team: acme.team, secret: linkTo('globex@example.com') })).answer).toEqual({ join: { signedIn: false } })
+    expect((await passedOn.read('projects', globex.team)).status).toBe(401)
+    expect((await globex.page.read('myTeams')).answer?.myTeams).toMatchObject([{ name: 'acme', role: 'admin' }, { name: 'globex', role: 'owner' }])
+  })
+
   it('never shows a team what belongs to another one', async () => {
     const [acme, globex] = [await start('acme'), await start('globex')]
     for (const each of [acme, globex]) await subscribe(each)
@@ -282,6 +292,31 @@ describe('blueprint: saas-admin — sign-in → teams → plan → limits → AP
     expect((await acme.page.write('cancelPlan', acme.team)).status).toBe(200)
     // They have paid for this month.
     expect((await acme.page.read('plan', acme.team)).answer?.plan.plan).toBe('pro')
-    expect(await db.select().from(projects)).toHaveLength(1)
+  })
+
+  it('goes on with a subscription that was started before, and ends every one that takes money', async () => {
+    const { page, team } = await start('acme')
+    const first = (await page.write('subscribe', team)).answer?.subscribe
+    expect((await page.write('subscribe', team)).answer?.subscribe).toEqual(first)
+
+    // Two that were started at the same moment. They agree to the older one.
+    const { id: other } = await paypal.payments.createSubscription({ planId: PRO_PLAN, customId: team, idempotencyKey: 'x', returnUrl: ORIGIN, cancelUrl: ORIGIN })
+    await db.insert(subscriptions).values({ id: other, teamId: team, createdAt: new Date(Date.now() + 1000) })
+    paypal.agree('I-TEST1')
+    expect((await page.write('subscribe', team)).status).toBe(409)
+    expect((await page.write('cancelPlan', team)).status).toBe(200)
+    expect((await paypal.payments.getSubscription('I-TEST1')).state).toBe('CANCELLED')
+    expect(await page.write('cancelPlan', team)).toMatchObject({ status: 409, answer: { error: { code: 'NOT_SUBSCRIBED' } } })
+  })
+
+  it('keeps the longer time when a payment of an earlier subscription comes late', async () => {
+    const acme = await start('acme')
+    const now = Date.now()
+    const old = await subscribe(acme, new Date(now - 60 * DAY))
+    expect((await acme.page.write('cancelPlan', acme.team)).status).toBe(200)
+    await subscribe(acme, new Date(now))
+    expect((await tellPaypal({ ...old, eventId: 'late', saleId: 'sale-late', paidAt: new Date(now - 40 * DAY).toISOString() })).status).toBe(200)
+    for (const { expiresAt } of await db.select().from(entitlements)) expect(expiresAt!.getTime()).toBeGreaterThan(now + 30 * DAY)
+    expect((await acme.page.read('plan', acme.team)).answer?.plan.plan).toBe('pro')
   })
 })

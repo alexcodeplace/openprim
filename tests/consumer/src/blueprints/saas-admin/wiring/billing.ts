@@ -30,14 +30,15 @@ export function createBilling(db: Db, { payments, jobs, origin, proPlanId }: { p
   const ledger = dbLedger(db)
   const dedupStore = dbWebhookEvents(db)
 
-  /** The subscription that takes money now. PayPal knows best, because people can cancel there, too. */
-  async function running(teamId: string): Promise<string | null> {
-    const [latest] = await db.select({ id: subscriptions.id }).from(subscriptions)
+  /** The subscriptions of a team as PayPal knows them, because people can cancel there, too. Somebody can have started two, and agreed to one. */
+  async function subscriptionsOf(teamId: string) {
+    const rows = await db.select({ id: subscriptions.id }).from(subscriptions)
       // One that nobody has paid is over after a day.
       .where(and(eq(subscriptions.teamId, teamId), or(isNotNull(subscriptions.paidUntil), gt(subscriptions.createdAt, new Date(Date.now() - DAY)))))
-      .orderBy(desc(subscriptions.createdAt)).limit(1)
-    return latest && (await payments.getSubscription(latest.id)).state === 'ACTIVE' ? latest.id : null
+      .orderBy(desc(subscriptions.createdAt)).limit(10)
+    return Promise.all(rows.map(({ id }) => payments.getSubscription(id)))
   }
+  const takesMoney = ({ state }: { state: string }) => state === 'ACTIVE'
 
   async function paid({ subscriptionId, paidAt }: Extract<ProviderEvent, { kind: 'settlement' }>): Promise<void> {
     if (!subscriptionId) return
@@ -53,9 +54,13 @@ export function createBilling(db: Db, { payments, jobs, origin, proPlanId }: { p
         setWhere: or(isNull(subscriptions.paidUntil), lt(subscriptions.paidUntil, until)),
       }).returning({ id: subscriptions.id })
       if (news.length === 0) return
-      await startPro(tx, teamId, until)
+      // The team can have had another subscription, and that one can be paid for longer.
+      const [longest] = await tx.select({ paidUntil: subscriptions.paidUntil }).from(subscriptions)
+        .where(and(eq(subscriptions.teamId, teamId), isNotNull(subscriptions.paidUntil))).orderBy(desc(subscriptions.paidUntil)).limit(1)
+      const ends = longest?.paidUntil ?? until
+      await startPro(tx, teamId, ends)
       await record(tx, { ...system, tenantId: teamId }, 'plan.paid', ['subscription', subscriptionId])
-      await jobs.add(tx, 'paid', { teamId, until: until.toISOString() })
+      await jobs.add(tx, 'paid', { teamId, until: ends.toISOString() })
     })
   }
 
@@ -64,7 +69,11 @@ export function createBilling(db: Db, { payments, jobs, origin, proPlanId }: { p
     async subscribe(actor: Actor) {
       assertCan(actor, 'billing.manage')
       const teamId = teamOf(actor)
-      if (await running(teamId)) throw refusal('ALREADY_SUBSCRIBED', 409)
+      const known = await subscriptionsOf(teamId)
+      if (known.some(takesMoney)) throw refusal('ALREADY_SUBSCRIBED', 409)
+      // They went away before they agreed, so they go on with the same one.
+      const waiting = known.find((each) => each.approvalUrl && each.planId === proPlanId)
+      if (waiting) return { approvalUrl: waiting.approvalUrl }
       const { id, approvalUrl } = await payments.createSubscription({
         planId: proPlanId, customId: teamId, idempotencyKey: crypto.randomUUID(), returnUrl: `${origin}/plan`, cancelUrl: `${origin}/plan`,
       })
@@ -75,10 +84,12 @@ export function createBilling(db: Db, { payments, jobs, origin, proPlanId }: { p
     /** They keep the plan for what they have paid. */
     async cancel(actor: Actor): Promise<void> {
       assertCan(actor, 'billing.manage')
-      const subscriptionId = await running(teamOf(actor))
-      if (!subscriptionId) throw refusal('NOT_SUBSCRIBED', 409)
-      await payments.cancelSubscription({ subscriptionId, reason: 'Cancelled by the customer', idempotencyKey: `cancel-${subscriptionId}` })
-      await record(db, actor, 'plan.cancelled', ['subscription', subscriptionId])
+      const running = (await subscriptionsOf(teamOf(actor))).filter(takesMoney)
+      if (running.length === 0) throw refusal('NOT_SUBSCRIBED', 409)
+      for (const { id } of running) {
+        await payments.cancelSubscription({ subscriptionId: id, reason: 'Cancelled by the customer', idempotencyKey: `cancel-${id}` })
+        await record(db, actor, 'plan.cancelled', ['subscription', id])
+      }
     },
 
     /** The address that you enter at PayPal. Each payment gets into the ledger, too. */

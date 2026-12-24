@@ -86,7 +86,10 @@ export function createApp(db: Db, { origin, mail, payments, proPlanId, webhooks:
       myTeams: read({}, (_input, actor) => team.listOf(actor)),
       createTeam: write({ name: text, slug: text }, ({ name, slug }, actor) => team.create(actor, name, slug)),
       join: openWrite({ team: text, secret: text }, async ({ team: teamId, secret }) => {
-        await signIn.auth.startSession(await team.join(teamId, secret), headers)
+        const { userId, isNew } = await team.join(teamId, secret)
+        if (isNew) await signIn.auth.startSession(userId, headers)
+        // Send everybody else to the sign-in page.
+        return { signedIn: isNew }
       }),
       members: read({}, (_input, actor) => team.listMembers(actor)),
       invite: write({ email: text, role: oneOf(...INVITED_ROLES) }, ({ email, role }, actor) => team.invite(actor, email, role)),

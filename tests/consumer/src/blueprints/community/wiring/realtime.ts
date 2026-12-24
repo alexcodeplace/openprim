@@ -5,7 +5,7 @@
  * Durable-Object/Queue delivery lives behind the `/server` subpath, which is Workers-locked and
  * host-wired — out of this blueprint's scope. So this seam wires only the envelope contract.
  *
- * Like saas-admin's ledger seam, this file NAMES the host-owned seam instead of exercising it: it
+ * This file NAMES the host-owned seam instead of exercising it: it
  * builds the typed `RealtimeEvent` envelope the host would publish to followers' live connections
  * when a post goes live. The composition test asserts the ENVELOPE is well-formed (the contract the
  * browser pins against); it does NOT deliver — delivery is host-owned (`/server`, out of scope here).
