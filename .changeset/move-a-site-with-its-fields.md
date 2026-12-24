@@ -21,9 +21,9 @@ Fields that do not belong to content have the same calls in `@openprim/fields/mi
 
 | Before | After |
 | --- | --- |
-| `parseContentImport(bytes, limits)`, then `planContentImport(db, actor, authorization, bundle, { scope, conflictPolicy })` from `@openprim/content` | `previewImport(db, actor, file, options)` from `@openprim/content/migrate`. `file` is what `exportContent` gave, and its types are the scope |
+| `parseContentImport(bytes, limits)`, then `planContentImport(db, actor, authorization, bundle, { scope, conflictPolicy })` or `planContentImportD1` from `@openprim/content` | `previewImport(db, actor, file, options)` from `@openprim/content/migrate`. `file` is what `exportContent` gave, and its types are the scope |
 | `startContentImport(tx, actor, journal, authorization, bundle, { plan, staging, operationId })`, `prepareStartContentImportD1` | `startImport(db, actor, file, { ...options, id, onConflict })`. `id` is yours, a UUID, or comes back as `job.id` |
-| `conflictPolicy: 'reject' \| 'preserve' \| 'mappedReplacement'` | `onConflict: 'refuse' \| 'keep' \| 'replace'` |
+| `conflictPolicy: 'reject' \| 'preserve' \| 'mappedReplacement'` | `onConflict: 'refuse' \| 'keep' \| 'replace'`. A type, status, group, block or options page that is the same here is no conflict any more, and `keep` leaves an entry with its fields, blocks and versions |
 | `resumeContentImport(tx, actor, journal, authorization, bundle, sessionId, command, { sanitize, capabilities })`, `prepareResumeContentImportD1` | `continueImport(db, actor, id, file, options)`, while the state is `applying` |
 | `publishContentImport(tx, actor, journal, authorization, onChange, sessionId, command)`, `preparePublishContentImportD1` | `publishImport(db, actor, id, options)` |
 | `rollbackContentImport`, `prepareRollbackContentImportD1`, `planPublishedContentImportReverse`, `planPublishedContentImportReverseD1`, `reversePublishedContentImport`, `prepareReversePublishedContentImportD1` | `undoImport(db, actor, id, options)`, before or after it was published |

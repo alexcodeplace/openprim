@@ -151,7 +151,7 @@ do job = await publishImport(otherDb, actor, job.id, options)
 while (job.state === 'publishing')
 ```
 
-- `onConflict` says what happens to a type, status, field group, term or entry that is here already: `refuse` stops the import, also when it is the same, `keep` leaves it as it is, and `replace` takes what the file has. With `keep`, an entry that has no fields or no blocks here still gets the ones of the file. For a site with the same types, use `keep` or `replace`.
+- `onConflict` says what happens to a type, status, field group, term or entry that is here already: `refuse` stops the import, `keep` leaves it as it is, and `replace` takes what the file has. An entry that is kept keeps its fields, blocks and versions, too, and gets none of the file. A type, status or group that is the same here is no conflict, so between two sites of the same app `refuse` stops only for entries and terms that are here already.
 - `undoImport` takes everything back, before or after you published it. Call it until the state is `undone`. It refuses when somebody changed something of it since.
 - The person needs `content.import` and the rights of the types for what the file does, such as creating and publishing entries. `authorization` is the one that changes of field definitions ask, too. See `@openprim/fields`.
 - Give `startImport` an `id` of yours, a UUID, and the same call gives the import that exists. `getImport` tells where it is.
