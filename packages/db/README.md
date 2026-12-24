@@ -69,7 +69,8 @@ closed.length // how many
 
 Drivers count the changed rows in different ways, and some not at all. `RETURNING` gives them with every driver.
 
-A function of yours that only needs `execute` can take the type `Executes` from `@openprim/db`. Every client and every transaction fits it.
+A function of yours that only needs `execute` can take the type `Executes` from `@openprim/db`. Every client and transaction
+of this package fits it, and so does what `fromDrizzle` gives.
 
 ## Your own Drizzle client
 
@@ -93,6 +94,29 @@ await db.transaction(async (tx) => {
 - In a transaction that you opened, two checks are missing: that it is still open, and that no error of ours was caught inside it. So
   let our errors through. `fromDrizzle(db).transaction(…)` has both checks.
 - It is for Postgres. For D1, use `createD1Client`.
+
+## Lists with a next page
+
+A cursor is a text that says where the next page starts. It has the time and the ID of the last row, so no row comes twice or gets lost,
+also when many were made at the same moment:
+
+```ts
+import { cursorAfter, exactTime, olderThan, readCursor } from '@openprim/db'
+import { desc } from 'drizzle-orm'
+
+const after = cursor ? readCursor(cursor) : undefined
+if (after === null) return new Response('Unknown page', { status: 400 }) // not one of yours
+
+const rows = await db.select({ post: posts, time: exactTime(posts.createdAt) }).from(posts)
+  .where(after && olderThan(posts.createdAt, posts.id, after))
+  .orderBy(desc(posts.createdAt), desc(posts.id)).limit(21)
+const last = rows.length > 20 ? rows[19] : undefined
+const nextCursor = last ? cursorAfter({ createdAt: last.time, id: last.post.id }) : null
+```
+
+- It is for Postgres, for IDs that are a `uuid`, and for a list with the newest first.
+- **`exactTime` is there because Postgres counts microseconds** and a `Date` only milliseconds. A column with `precision: 3` doesn't need it.
+- With an index on `(created_at, id)`, a late page is as fast as the first one.
 
 ## One at a time
 

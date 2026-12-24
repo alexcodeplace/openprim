@@ -11,6 +11,7 @@ export {
 } from './transaction.js'
 export type { Executes, TransactionIdentity } from './transaction.js'
 export { fromDrizzle } from './from-drizzle.js'
+export { cursorAfter, type CursorRow, exactTime, olderThan, readCursor } from './cursor.js'
 
 /** The host's drizzle schema (pgTables + relations). db core defines none — it is generic over this. */
 export type Schema = Record<string, unknown>

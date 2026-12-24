@@ -9,10 +9,12 @@ import { billingSchema, dbIntents, pushSchema as pushBilling } from '@openprim/b
 import { cartReduce, type Cart } from '@openprim/commerce-cart'
 import { cartSchema, dbCart, pushSchema as pushCart } from '@openprim/commerce-cart/store-db'
 import { catalogSchema, pushSchema as pushCatalog } from '@openprim/commerce-catalog'
-import { checkoutDbSchema, checkoutRequest, pushSchema as pushCheckout, type CheckoutDeps, type Order } from '@openprim/commerce-checkout'
+import {
+  checkoutDbSchema, checkoutRequest, pushSchema as pushCheckout, startCheckout, type CheckoutDeps, type CheckoutInput, type Order,
+} from '@openprim/commerce-checkout'
 import { fulfillmentDbSchema, pushSchema as pushFulfillment } from '@openprim/commerce-fulfillment'
 import { consume, inventorySchema, pushSchema as pushInventory, release, reserve, stockReservation } from '@openprim/commerce-inventory'
-import { pushSchema as pushOrders } from '@openprim/commerce-orders'
+import { order as orders, pushSchema as pushOrders } from '@openprim/commerce-orders'
 import { promotionsSchema, pushSchema as pushPromotions } from '@openprim/commerce-promotions'
 import { pushReviewsSchema, reviewsSchema } from '@openprim/commerce-reviews'
 import type { PostgresTransaction } from '@openprim/db'
@@ -34,6 +36,13 @@ const heldFor = (tx: Tx, order: Order) =>
     .innerJoin(checkoutRequest, eq(checkoutRequest.idempotencyKey, stockReservation.holderRef))
     .where(and(eq(checkoutRequest.orderId, order.id), isNull(stockReservation.consumedAt), isNull(stockReservation.releasedAt)))
     .orderBy(asc(stockReservation.variantId))
+
+/** How the order of a request is. Nothing when it has none. */
+async function statusOf(tx: Tx, idempotencyKey: string): Promise<Order['status'] | undefined> {
+  const [made] = await tx.select({ status: orders.status }).from(checkoutRequest).innerJoin(orders, eq(orders.id, checkoutRequest.orderId))
+    .where(eq(checkoutRequest.idempotencyKey, idempotencyKey))
+  return made?.status
+}
 
 export async function createShop(provider: PaymentProvider) {
   const db = createPgliteClient({ schema })
@@ -70,17 +79,39 @@ export async function createShop(provider: PaymentProvider) {
     onFail: async (tx, order) => { for (const { id } of await heldFor(tx, order)) await release(tx, id) },
   }
 
-  /**
-   * Before the buyer pays. It throws `OversoldError` when something isn't there any more, and holds nothing then. When `startCheckout`
-   * refuses before there is an order, such as with `TOTAL_CHANGED`, no `onFail` runs: release what you held yourself.
-   */
+  /** It throws `OversoldError` when something isn't there any more, and holds nothing then. */
   const hold = (cart: Cart, idempotencyKey: string) => db.transaction(async (tx) => {
+    // The same request again has its goods, or has sold them already.
+    if (await statusOf(tx, idempotencyKey)) return
     // Everybody in the same order, so that two buyers never wait for each other.
     for (const { variantId, qty } of [...cart.lines].sort((a, b) => (a.variantId < b.variantId ? -1 : 1))) {
       await reserve(tx, { variantId, qty, holderRef: idempotencyKey, now: new Date() })
     }
   })
-  return { db, carts: dbCart(db), checkout, hold }
+
+  /** Only an order that waits for its money keeps what was held for it. */
+  const giveBack = (idempotencyKey: string) => db.transaction(async (tx) => {
+    const status = await statusOf(tx, idempotencyKey)
+    if (status === 'pending' || status === 'charging') return
+    const held = await tx.select({ id: stockReservation.id }).from(stockReservation)
+      .where(and(eq(stockReservation.holderRef, idempotencyKey), isNull(stockReservation.consumedAt), isNull(stockReservation.releasedAt)))
+      .orderBy(asc(stockReservation.variantId))
+    for (const { id } of held) await release(tx, id)
+  })
+
+  /**
+   * The buyer pays. `onFail` runs only for an order, and `startCheckout` can refuse before there is one, such as with `TOTAL_CHANGED`.
+   * It can also answer with the first order of the cart, which has goods of its own. So look afterwards what is still needed.
+   */
+  const pay = async (input: CheckoutInput) => {
+    await hold(input.cart, input.idempotencyKey)
+    try {
+      return await startCheckout(checkout, input)
+    } finally {
+      await giveBack(input.idempotencyKey)
+    }
+  }
+  return { db, carts: dbCart(db), checkout, pay }
 }
 
 export type Shop = Awaited<ReturnType<typeof createShop>>

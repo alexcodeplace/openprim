@@ -20,7 +20,8 @@ export async function findUseOutside(db: Reader, versions: readonly VersionName[
   if (versions.length === 0) return { use: null, unchanged: sql`TRUE` }
   const imported = new Set(['options', ...entityTypes]), wanted = new Set<string>(versions)
   const groups = versions.filter((name) => name.startsWith('group:')).map((name) => name.slice('group:'.length))
-  const quoted = [...new Set(versions.map((name) => JSON.stringify(name.slice(name.indexOf(':') + 1, name.lastIndexOf('@')))))]
+  // A document pins `block:hero` and `group:profile`. A kept version has the plain keys, for its groups and inside its blocks.
+  const pins = [...new Set(versions.map((name) => name.slice(0, name.lastIndexOf('@'))))]
   const read = async (query: SQL) => rowsOf<{ type: string; id: string; versions: unknown; document?: unknown }>(await db.execute(query)).filter(({ type }) => !imported.has(type))
   const found = (version: string | undefined, { type, id }: { type: string; id: string }) => ({ use: { version: version as VersionName, by: `${type} ${id}` }, unchanged })
 
@@ -35,11 +36,12 @@ export async function findUseOutside(db: Reader, versions: readonly VersionName[
       FROM field_value_nodes WHERE group_key || '@' || definition_revision IN (${list(some)}) GROUP BY entity_type, group_key, definition_revision`)
     if (node) return found(`group:${String(node.versions)}`, node)
   }
-  for (const some of parts(quoted)) {
-    const names = (column: string) => sql`(${sql.join(some.map((key) => sql`replace(CAST(${sql.identifier(column)} AS text), ${key}, '') <> CAST(${sql.identifier(column)} AS text)`), sql` OR `)})`
+  for (const some of parts(pins)) {
+    const quoted = (names: readonly string[]) => names.map((name) => JSON.stringify(name)), keys = quoted([...new Set(some.map((pin) => pin.slice(pin.indexOf(':') + 1)))])
+    const names = (column: string, any = keys) => sql`(${sql.join(any.map((key) => sql`replace(CAST(${sql.identifier(column)} AS text), ${key}, '') <> CAST(${sql.identifier(column)} AS text)`), sql` OR `)})`
     const documents = [
-      ...await read(sql`SELECT entity_type AS type, entity_id AS id, definition_versions AS versions FROM field_block_documents WHERE ${names('definition_versions')}`),
-      ...await read(sql`SELECT 'shared block' AS type, id, definition_versions AS versions FROM field_reusable_blocks WHERE ${names('definition_versions')}`),
+      ...await read(sql`SELECT entity_type AS type, entity_id AS id, definition_versions AS versions FROM field_block_documents WHERE ${names('definition_versions', quoted(some))}`),
+      ...await read(sql`SELECT 'shared block' AS type, id, definition_versions AS versions FROM field_reusable_blocks WHERE ${names('definition_versions', quoted(some))}`),
     ]
     for (const row of documents) {
       const version = pinned(row.versions).find((name) => wanted.has(name))

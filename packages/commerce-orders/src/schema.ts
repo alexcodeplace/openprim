@@ -44,6 +44,8 @@ export const order = pgTable(
     check('order_shipping_chk', sql`${t.shipping} >= 0`),
     check('order_buyer_chk', sql`num_nonnulls(${t.buyerUserId}, ${t.buyerGuestEmail}) = 1`),
     uniqueIndex('uq_order_idempotency_key').on(t.idempotencyKey),
+    index('ix_order_buyer').on(t.buyerUserId, t.createdAt, t.id),
+    index('ix_order_created').on(t.createdAt, t.id),
   ],
 )
 
