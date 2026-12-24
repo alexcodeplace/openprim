@@ -15,6 +15,13 @@ const CASES = [
     installer: 'pushSchema',
   },
   {
+    name: 'entitlements',
+    schema: "export { ownerExtras, ownerPlans } from '@openprim/entitlements/plans'",
+    tables: ['entitlement_extras', 'entitlement_plans'],
+    installer: 'pushSchema',
+    from: 'entitlements/plans',
+  },
+  {
     name: 'tenancy',
     // The peer is optional, so the app installs it.
     peers: ['drizzle-orm'],

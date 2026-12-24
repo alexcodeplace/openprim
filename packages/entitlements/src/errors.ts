@@ -19,6 +19,34 @@ export class EntitlementFeatureError extends Error {
   }
 }
 
+/** The plan of the owner doesn't have this feature. */
+export class PlanRequiredError extends Error {
+  get publicError() { return { code: 'PLAN_REQUIRED', status: 402 } }
+  override readonly name = 'PlanRequiredError'
+  readonly code = 'PLAN_REQUIRED' as const
+
+  constructor(readonly feature: string) {
+    super(`the plan does not have the feature ${feature}`)
+  }
+}
+
+/** The plan of the owner has no room for one more. */
+export class PlanLimitError extends Error {
+  get publicError() { return { code: 'PLAN_LIMIT', status: 402 } }
+  override readonly name = 'PlanLimitError'
+  readonly code = 'PLAN_LIMIT' as const
+
+  constructor(readonly limit: string, readonly max: number) {
+    super(`the plan allows ${max} for ${limit}`)
+  }
+}
+
+const isNamed = (error: unknown, name: string, code: string): boolean =>
+  typeof error === 'object' && error !== null && (error as { name?: unknown }).name === name && (error as { code?: unknown }).code === code
+
+export const isPlanRequiredError = (error: unknown): error is PlanRequiredError => isNamed(error, 'PlanRequiredError', 'PLAN_REQUIRED')
+export const isPlanLimitError = (error: unknown): error is PlanLimitError => isNamed(error, 'PlanLimitError', 'PLAN_LIMIT')
+
 export type EntitlementError = EntitlementTierError | EntitlementFeatureError | EntitlementExpiryError
 
 export function isEntitlementTierError(error: unknown): error is EntitlementTierError {
