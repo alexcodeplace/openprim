@@ -109,7 +109,8 @@ type Names = Readonly<Record<Kind, ReadonlySet<string>>>
 type GivenExtras = Readonly<Partial<Record<Kind, Readonly<Record<string, true | number | null | undefined>>>>>
 type Contents = Readonly<Partial<Record<Kind, Readonly<Record<string, boolean | number>>>>>
 
-const isAmount = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0
+/** Says boolean, because a number that is no amount is still a number, such as `Infinity`. */
+const isAmount = (value: unknown): boolean => Number.isSafeInteger(value) && (value as number) >= 0
 
 function assertKinds(given: object, from: string): void {
   const wrong = Object.keys(given).find((kind) => !(KINDS as readonly string[]).includes(kind))
