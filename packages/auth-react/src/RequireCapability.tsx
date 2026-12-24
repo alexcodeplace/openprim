@@ -11,5 +11,6 @@ export interface RequireCapabilityProps {
 /** Shows something only to people who may do this. It hides, and does not protect: your routes ask `auth.require`. */
 export function RequireCapability({ capability, fallback = null, children }: RequireCapabilityProps) {
   const { user, loading } = useCurrentUser()
-  return !loading && user?.capabilities.includes(capability) ? children : fallback
+  // Only a list, as in `can`: a text has `includes`, too.
+  return !loading && Array.isArray(user?.capabilities) && user.capabilities.includes(capability) ? children : fallback
 }

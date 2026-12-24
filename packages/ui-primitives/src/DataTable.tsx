@@ -391,7 +391,7 @@ export function DataTable<T>({
           }}
         >
           {searchField}
-          <Button type="submit" tone="surface" radius="sm" size="sm" disabled={loading}>
+          <Button type="submit" tone="surface" size="sm" disabled={loading}>
             {search?.submitLabel ?? 'Search'}
           </Button>
         </form>
@@ -410,7 +410,7 @@ export function DataTable<T>({
           message={error}
           action={
             onRetry ? (
-              <Button tone="surface" radius="sm" size="sm" type="button" onClick={onRetry}>
+              <Button tone="surface" size="sm" type="button" onClick={onRetry}>
                 Try again
               </Button>
             ) : undefined

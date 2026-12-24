@@ -10,18 +10,8 @@ export {
 } from './Dialog'
 export { Tabs, TabsList, TabsTrigger, TabsContent } from './Tabs'
 export { TabsTriggerWithBadge, tabBadgeTone } from './Tabs'
-export {
-  Select,
-  SelectGroup,
-  SelectValue,
-  SelectTrigger,
-  SelectContent,
-  SelectItem,
-  SelectLabel,
-  SelectSeparator,
-  SelectScrollUpButton,
-  SelectScrollDownButton,
-} from './Select'
+export type { Choice } from './choice'
+export { Select, type SelectProps } from './Select'
 export { cn, surface, type SurfaceProps } from './cva'
 export { Field, useFieldControl, type FieldProps } from './Field'
 export { Input, type InputProps } from './Input'
@@ -35,8 +25,8 @@ export { SkeletonGuard, type SkeletonGuardProps } from './SkeletonGuard'
 export { Textarea, type TextareaProps } from './Textarea'
 export { Table, type TableProps, type ThProps } from './Table'
 export { Badge, type BadgeProps } from './Badge'
-export { Checkbox, type CheckboxProps } from './Checkbox'
-export { RadioGroup, Radio, type RadioGroupProps, type RadioProps } from './RadioGroup'
+export { Checkbox, CheckboxGroup, type CheckboxProps, type CheckboxGroupProps } from './Checkbox'
+export { RadioGroup, type RadioGroupProps } from './RadioGroup'
 export { Skeleton, type SkeletonProps } from './Skeleton'
 export { Switch, type SwitchProps } from './Switch'
 export { DataList, type DataListProps } from './DataList'

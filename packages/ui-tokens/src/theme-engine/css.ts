@@ -1,25 +1,14 @@
 import type { PaletteSet, ColorTokens, ShapeTokens } from './types'
 import { cssVarFor } from './css-var'
-import { accentRamp } from './accent'
-import { DEFAULT_RAMPS } from './ramps'
-
-const RAMP_KEYS = ['neutral', 'accent', 'success', 'warning', 'danger', 'info'] as const
 
 function decls(colors: ColorTokens, shape: ShapeTokens, mode: 'light' | 'dark'): string {
-  const lines: string[] = []
-  for (const [k, v] of Object.entries(colors)) lines.push(`  ${cssVarFor(k)}: ${v};`)
-  for (const [k, v] of Object.entries(shape)) lines.push(`  ${cssVarFor(k)}: ${v};`)
-  for (const rampName of RAMP_KEYS) {
-    const ramp = rampName === 'accent' ? accentRamp(colors, mode) : DEFAULT_RAMPS[rampName][mode]
-    ramp.steps.forEach((step, index) => lines.push(`  --openprim-${rampName}-${index + 1}: ${step};`))
-    ramp.alpha.forEach((alpha, index) => lines.push(`  --openprim-${rampName}-a${index + 1}: ${alpha};`))
-    lines.push(`  --openprim-${rampName}-contrast: ${ramp.contrast};`)
-  }
-  lines.push(`  color-scheme: ${mode};`)
-  return lines.join('\n')
+  const lines = Object.entries({ ...colors, ...shape }).map(([name, value]) => `  ${cssVarFor(name)}: ${value};`)
+  return [...lines, `  color-scheme: ${mode};`].join('\n')
 }
 
-/** Build-time static CSS for SSR/no-JS first paint. Palette-scoped; group 3 resolves system-mode with no flash. */
+/**
+ * The colors of your palettes as CSS, so a page has them before any script runs. `base.css` makes the shades from them.
+ */
 export function themeToCss(pkg: PaletteSet): string {
   const blocks: string[] = []
   for (const palette of pkg.palettes) {

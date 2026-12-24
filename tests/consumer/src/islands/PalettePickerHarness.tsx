@@ -66,7 +66,7 @@ export default function PalettePickerHarness({
     <div style={{ width: `${resolvedWidth}px` }} data-testid="palette-picker-container">
       <PalettePicker
         value={value}
-        onChange={setValue}
+        onValueChange={setValue}
         options={OPTIONS}
         aria-label="Palette options"
       />

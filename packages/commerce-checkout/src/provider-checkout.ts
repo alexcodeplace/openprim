@@ -52,7 +52,7 @@ export type Gateway = {
   name: string
   /** Where a person looks at money that the provider took back. */
   disputes: string
-  payments: Pick<PaymentProvider, 'refund' | 'reconcileRefund'>
+  payments: Pick<PaymentProvider, 'refund' | 'reconcileRefund' | 'checkAmount'>
   /** Starts a payment. The same key gives the same payment. */
   charge(request: ChargeRequest, orderId: string): Promise<{ paymentId: string; clientSecret: string }>
   /**

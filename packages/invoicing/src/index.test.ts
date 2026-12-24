@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { MockInvoiceProvider, issueInvoice, type DocumentSpec, type InvoiceDocumentResult } from './index.js'
+import { MockInvoiceProvider, issueInvoice, pushSchema, type DocumentSpec, type InvoiceDocumentResult } from './index.js'
 import {
   countInvoiceDocuments,
   createDocumentSpec,
@@ -220,6 +220,32 @@ describe('@openprim/invoicing', () => {
     expect(result.ok || result.error.message).toContain('remarks')
     expect(provider.issueCallCount.current).toBe(0)
   }, 10_000)
+})
+
+it('keeps the rows of a table that an app made itself, and refuses one that could take an invoice twice', async () => {
+  const { db, close } = await createTestDb()
+  const remake = async (unique: string) => {
+    await db.execute(sql`DROP TABLE invoice_document`)
+    await db.execute(sql.raw(`CREATE TABLE invoice_document (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), idempotency_key text NOT NULL ${unique},
+      document_id text NOT NULL, document_number text NOT NULL, document_url text NOT NULL, created_at timestamptz NOT NULL DEFAULT now())`))
+  }
+  try {
+    await remake('UNIQUE')
+    await db.execute(sql`INSERT INTO invoice_document (idempotency_key, document_id, document_number, document_url) VALUES ('old', 'doc-1', 'INV-1', 'https://example.test/1')`)
+    await pushSchema(db)
+    await pushSchema(db)
+    expect(await countInvoiceDocuments(db)).toBe(1)
+    const provider = new MockInvoiceProvider()
+    expect(await issueInvoice(db, provider, {}, createDocumentSpec('old'))).toMatchObject({ ok: true, result: { documentId: 'doc-1' } })
+    expect(await issueInvoice(db, provider, {}, createDocumentSpec('new'))).toMatchObject({ ok: true })
+    expect(provider.calls).toHaveLength(1)
+
+    await remake('')
+    await expect(pushSchema(db)).rejects.toThrow()
+    expect(unwrapTestRows(await db.execute(sql`SELECT 1 FROM information_schema.columns WHERE table_name = 'invoice_document' AND column_name = 'claim_token'`))).toEqual([])
+  } finally {
+    await close()
+  }
 })
 
 function unwrapTestRows(result: unknown): unknown[] {

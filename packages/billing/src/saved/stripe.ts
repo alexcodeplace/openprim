@@ -5,7 +5,7 @@ import { idempotencyKey, type ProviderEvent } from '../index.js'
 import {
   assertSameCharge, type SavedCharge, type SavedChargeRef, SavedConflictError, type SavedMethod, type SavedProvider, savedProvider,
 } from '../saved.js'
-import { fromStripeAmount, toStripeAmount } from '../stripe-amount.js'
+import { checkStripeAmount, fromStripeAmount, toStripeAmount } from '../stripe-amount.js'
 import { DEFAULT_API_VERSION } from '../stripe-api-version.js'
 
 /** Marks what this file makes at Stripe. */
@@ -43,6 +43,8 @@ export function stripeSaved(secretKey: string, options: { stripe?: Stripe; apiVe
   }
 
   return savedProvider<{ methodRef: string }, StripeMethod>({
+    checkAmount: checkStripeAmount,
+
     async startSave({ saveKey, customerRef }) {
       if (!saveKey) throw new InvalidRequestError('startSave needs a saveKey', { field: 'saveKey' })
       const customer = customerRef ?? (await client.customers.create({ metadata: SAVED }, { idempotencyKey: idempotencyKey(['customer', saveKey]) })).id

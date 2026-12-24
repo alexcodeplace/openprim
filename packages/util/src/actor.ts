@@ -1,8 +1,8 @@
 /** Who does something, the same in every package. `auth.require` gives you one. */
 export interface Actor {
   userId: string
-  /** What they may do, such as `orders.manage`. */
-  capabilities: readonly string[]
+  /** What they may do, such as `orders.manage`: a list or a set. */
+  capabilities: readonly string[] | ReadonlySet<string>
   /** The customer or team that they act for. */
   tenantId?: string
 }
@@ -18,7 +18,10 @@ export const system: Actor = /* @__PURE__ */ Object.freeze({ userId: 'system', c
 
 /** Whether somebody may do this. */
 export function can(actor: Actor, capability: string): boolean {
-  return (actor as { [SYSTEM]?: unknown })[SYSTEM] === true || actor.capabilities.includes(capability)
+  if ((actor as { [SYSTEM]?: unknown })[SYSTEM] === true) return true
+  // Only a list or a set: a text has `includes`, too.
+  const held: unknown = actor.capabilities
+  return Array.isArray(held) ? held.includes(capability) : held instanceof Set && held.has(capability)
 }
 
 /** Throws `PermissionDeniedError` unless somebody may do this. */

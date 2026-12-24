@@ -45,6 +45,11 @@
       "import": "./dist/locking.js",
       "default": "./dist/locking.js"
     },
+    "./one-write": {
+      "types": "./dist/one-write.d.ts",
+      "import": "./dist/one-write.js",
+      "default": "./dist/one-write.js"
+    },
     "./testing": {
       "types": "./dist/testing.d.ts",
       "import": "./dist/testing.js",

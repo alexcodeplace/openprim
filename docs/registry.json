@@ -336,6 +336,12 @@
           "name": "."
         },
         {
+          "name": "browser"
+        },
+        {
+          "name": "http"
+        },
+        {
           "name": "moderation/decision"
         }
       ]
@@ -830,6 +836,9 @@
           "name": "neon-serverless"
         },
         {
+          "name": "one-write"
+        },
+        {
           "name": "pglite"
         },
         {
@@ -942,6 +951,9 @@
           "name": "antispam"
         },
         {
+          "name": "http"
+        },
+        {
           "name": "receive"
         },
         {
@@ -955,7 +967,8 @@
       "description": "Show a form and its submissions in React.",
       "deps": [
         "@openprim/forms",
-        "@openprim/ui-primitives"
+        "@openprim/ui-primitives",
+        "@openprim/util"
       ],
       "peer": [
         "react",
@@ -1139,6 +1152,7 @@
       "directory": "packages/jobs",
       "description": "Background jobs with retries, on Postgres or Cloudflare Queues.",
       "deps": [
+        "@openprim/db",
         "@standard-schema/spec"
       ],
       "peer": [
@@ -1293,6 +1307,9 @@
       "subpaths": [
         {
           "name": "."
+        },
+        {
+          "name": "http"
         }
       ]
     },
@@ -1301,7 +1318,8 @@
       "directory": "packages/menus-react",
       "description": "A menu editor for React.",
       "deps": [
-        "@openprim/menus"
+        "@openprim/menus",
+        "@openprim/util"
       ],
       "peer": [
         "react",
@@ -1371,7 +1389,8 @@
       "description": "A notification bell and list for React.",
       "deps": [
         "@openprim/notifications",
-        "@openprim/ui-primitives"
+        "@openprim/ui-primitives",
+        "@openprim/util"
       ],
       "peer": [
         "react",
@@ -1664,7 +1683,8 @@
       ],
       "peer": [
         "react",
-        "react-dom"
+        "react-dom",
+        "tailwindcss"
       ],
       "subpaths": [
         {
@@ -1801,6 +1821,12 @@
           "name": "budget"
         },
         {
+          "name": "calls"
+        },
+        {
+          "name": "calls/browser"
+        },
+        {
           "name": "config"
         },
         {
@@ -1862,6 +1888,9 @@
         },
         {
           "name": "preload/document"
+        },
+        {
+          "name": "rate-limit"
         },
         {
           "name": "relative-url"

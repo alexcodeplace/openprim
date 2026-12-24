@@ -61,6 +61,58 @@ await publish(db, system, id)     // your own webhook or timer: it may do everyt
 
 `system` is recognised by a mark that no text can hold. So an actor that you build from JSON is never the system, whatever it says.
 
+## Several calls at one address
+
+The routes of our screens are built with this, such as `handleInbox`. Yours can be, too:
+
+```ts
+import { handleCalls, openRead, text, write } from '@openprim/util/calls'
+
+// the server, in Astro, Hono or a Worker
+export const ALL = ({ request }) =>
+  handleCalls(request, { origin: 'https://app.example.com', actor: (answer) => auth.getSession(request, answer) }, {
+    notes: openRead({}, () => listNotes(db)),
+    saveNote: write({ id: text, body: text }, ({ id, body }, actor) => saveNote(db, actor, id, body)),
+  })
+```
+
+```ts
+import { httpCalls } from '@openprim/util/calls/browser'
+
+const notes = httpCalls('/api/notes', { dates: ['savedAt'] })
+await notes.write('saveNote', { id, body })
+const items = await notes.read<Note[]>('notes')
+```
+
+- **`read` and `write` need somebody who is signed in.** With `openRead` and `openWrite` the actor can be `null`, so give
+  `actor` a function that returns `null` for a visitor. `auth.require` throws instead, which fits when nobody but your editors uses the address. Whether this person may do it is
+  still for your function to ask, with `assertCan`.
+- **A `write` from another website is refused,** and never runs by `GET`.
+- **Every value is checked:** `text`, `number`, `flag`, `date`, `oneOf('a', 'b')`, `listOf(text)`, `shape({ … })`, `maybe(…)` for what can be left out and
+  `orNull(…)`. What you did not name does not reach your function. `object` lets everything in it through, so check it yourself.
+- **`actor` gets the headers of the answer,** so that a renewed sign-in reaches the browser, also with an error.
+- **The browser gets an `HttpError`** with `code`, `status`, `message` and `fields`. It takes only answers of `handleCalls`, so a sign-in page that
+  answers instead does not count as done.
+- For a route of any other shape, `askJson(url, init)` reads the answer and the error in the same way.
+
+## How often one visitor may do something
+
+```ts
+import { limitVisitors } from '@openprim/util/rate-limit'
+
+// Cloudflare's rate limiter as it is, or dbRateLimit(db, { name: 'visitors', limit: 100, seconds: 600 }) from @openprim/db/rate-limit
+const visitorLimit = limitVisitors(env.VISITOR_LIMITER, (request) => request.headers.get('cf-connecting-ip'))
+
+await visitorLimit.check(request, 'contact') // throws RateLimitedError, a 429 in errorResponse
+```
+
+Our packages take it as `visitorLimit` wherever anybody can ask for something: `createCustomAuth`, `createBetterAuth`, `handleAuth` and `uploads.receive`.
+
+- **An IPv6 visitor is counted by the network,** the first 64 bits. One home or server has all addresses in it, and could take a new one for every request.
+- **Take the address from a header that your host sets,** and not from one that anybody can send, such as `x-forwarded-for` without a proxy of yours in front.
+- **Requests without an address that can be read count together,** as one visitor. So a wrong header refuses too many, and does not switch the limit off.
+- **Give it a higher number than a limit for one email or account.** A whole office can share one address, and an email belongs to one person.
+
 ## A health page
 
 ```ts

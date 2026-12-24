@@ -165,10 +165,25 @@
       "import": "./dist/errors.js",
       "default": "./dist/errors.js"
     },
+    "./calls": {
+      "types": "./dist/calls.d.ts",
+      "import": "./dist/calls.js",
+      "default": "./dist/calls.js"
+    },
+    "./calls/browser": {
+      "types": "./dist/calls/browser.d.ts",
+      "import": "./dist/calls/browser.js",
+      "default": "./dist/calls/browser.js"
+    },
     "./budget": {
       "types": "./dist/budget.d.ts",
       "import": "./dist/budget.js",
       "default": "./dist/budget.js"
+    },
+    "./rate-limit": {
+      "types": "./dist/rate-limit.d.ts",
+      "import": "./dist/rate-limit.js",
+      "default": "./dist/rate-limit.js"
     },
     "./template/text": {
       "types": "./dist/template/text.d.ts",
