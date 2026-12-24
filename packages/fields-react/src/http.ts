@@ -55,6 +55,10 @@ export interface FieldsClient {
   applyOptionsPageDeactivation(change: { key: string; impactToken: string; strategy: OptionsPageDeactivateStrategy }): Promise<ResolvedOptionsPage>
 }
 
+/** JSON leaves out what is `undefined`, and in a patch that takes a setting away. So it travels as `null`. */
+const withCleared = <C extends { patch?: object }>(change: C): object =>
+  change.patch ? { ...change, patch: Object.fromEntries(Object.entries(change.patch).map(([name, value]: [string, unknown]) => [name, value ?? null])) } : change
+
 /** The client for `handleFields` of `@openprim/fields/http` at this address. Make it once, outside your components. */
 export function httpFields(url: string, options?: HttpOptions): FieldsClient {
   // No field can have this name, because the key of a field has only small letters.
@@ -74,14 +78,14 @@ export function httpFields(url: string, options?: HttpOptions): FieldsClient {
     setOptionsValues: (key, values, { version }) => write('setOptionsValues', { key, values, version }),
     listGroups: () => read('listGroups'),
     createGroup: (definition) => write('createGroup', { definition }),
-    previewGroupChange: (change) => write('previewGroupChange', change),
+    previewGroupChange: (change) => write('previewGroupChange', withCleared(change)),
     applyGroupChange: (change) => write('applyGroupChange', change),
     listBlocks: () => read('listBlocks'),
     createBlock: (definition) => write('createBlock', { definition }),
-    previewBlockChange: (change) => write('previewBlockChange', change),
+    previewBlockChange: (change) => write('previewBlockChange', withCleared(change)),
     applyBlockChange: (change) => write('applyBlockChange', change),
     createOptionsPage: (definition) => write('createOptionsPage', { definition }),
-    updateOptionsPage: (change) => write('updateOptionsPage', change),
+    updateOptionsPage: (change) => write('updateOptionsPage', withCleared(change)),
     previewOptionsPageDeactivation: (change) => write('previewOptionsPageDeactivation', change),
     applyOptionsPageDeactivation: (change) => write('applyOptionsPageDeactivation', change),
   }

@@ -68,7 +68,11 @@ export const stored = ({ decoded, version }: Pick<EntitySnapshot, 'decoded' | 'v
 })
 
 /** Every field has a node, also when nobody filled it in. Those read as `null`, or as a group or list with nothing in it. */
-function withoutEmpty(fields: readonly AnyFieldDefinition[], values: FieldValueMap, clones: CloneDefinitionResolver | undefined): FieldValueMap {
+/** The first required field that has nothing in it, after `withoutEmpty`. A password is not kept with the values. */
+export const emptyRequired = (fields: readonly AnyFieldDefinition[], filled: FieldValueMap): string | undefined =>
+  fields.find(({ key, required, type }) => required && type !== 'password' && (filled[key] === undefined || filled[key] === ''))?.key
+
+export function withoutEmpty(fields: readonly AnyFieldDefinition[], values: FieldValueMap, clones: CloneDefinitionResolver | undefined): FieldValueMap {
   const filled = (field: AnyFieldDefinition, value: unknown): unknown => {
     if (field.type === 'group' || field.type === 'clone') return withoutEmpty(fieldsIn(field, clones), value as FieldValueMap, clones)
     if (field.type !== 'repeater' && field.type !== 'flexible') return value
@@ -260,9 +264,8 @@ async function mergeValues(
     }
   }
   const filled = withoutEmpty(group.fields, next, clones)
-  for (const { key, required, type } of group.fields) {
-    if (required && type !== 'password' && (filled[key] === undefined || filled[key] === '')) throw new FieldValidationError(at(key), 'is required')
-  }
+  const empty = emptyRequired(group.fields, filled)
+  if (empty !== undefined) throw new FieldValidationError(at(empty), 'is required')
   const changed = mayEditReadOnly ? null : await changedReadOnly(group.fields.filter(({ key }) => input[key] !== undefined), stays, filled, group.key, clones)
   if (changed) throw new FieldValidationError(changed, 'is read-only')
   return next

@@ -33,10 +33,10 @@ const options = (): HandleFormsOptions => ({
   visitorLimit: limitVisitors({ limit: async () => ({ success: allowed }) }, () => '192.0.2.1'),
   onMessage: (message) => { messages.push(message) },
 })
-function send(fields: Record<string, string | string[]>, { multipart = false, headers = {} }: { multipart?: boolean; headers?: Record<string, string> } = {}) {
+function send(fields: Record<string, string | string[]>, { multipart = false, headers = {}, at = SITE }: { multipart?: boolean; headers?: Record<string, string>; at?: string } = {}) {
   const body = multipart ? new FormData() : new URLSearchParams()
   for (const [name, value] of Object.entries({ _form: 'contact', ...fields })) for (const each of [value].flat()) body.append(name, each)
-  return handleForms(new Request(`${SITE}/api/forms`, { method: 'POST', body, headers: { origin: SITE, referer: `${SITE}/contact`, 'user-agent': 'Browser', ...headers } }), options())
+  return handleForms(new Request(`${at}/api/forms`, { method: 'POST', body, headers: { origin: SITE, referer: `${SITE}/contact`, 'user-agent': 'Browser', ...headers } }), options())
 }
 /** The page of the form, as it is loaded after this answer. */
 const after = (response: Response) => readBack(new Request(`${SITE}/contact`, { headers: { cookie: response.headers.getSetCookie().map((cookie) => cookie.split(';')[0]).join('; ') } }))
@@ -60,14 +60,20 @@ it('saves a double click once, and keeps for review what no human answered', asy
 it('goes back to the form with what was wrong and what was typed', async () => {
   const response = await send({ email: 'ada', tags: 'b' })
   expect([response.status, response.headers.get('location')]).toEqual([303, '/contact'])
-  expect(after(response)).toMatchObject({ errors: [{ field: 'email', code: 'type' }], values: { email: 'ada', tags: 'b' } })
+  expect(after(response)).toMatchObject({ form: 'contact', errors: [{ field: 'email', code: 'type' }], values: { email: 'ada', tags: 'b' } })
 
   allowed = false
   expect(after(await send({ email: 'ada@example.com' }))).toMatchObject({ errors: [{ field: '', message: expect.stringContaining('too often') }], values: { email: 'ada@example.com' } })
   allowed = true
   expect(after(await send({ _form: 'jobs' }))).toMatchObject({ errors: [{ field: '', message: 'This form is not there any more.' }], values: {} })
-  expect(after(await send({ email: 'x'.repeat(2 * 1024 * 1024) }))?.errors).toHaveLength(1)
+  expect(after(await send({ email: 'x'.repeat(2 * 1024 * 1024) }))?.errors).toMatchObject([{ field: '', message: 'This is too much at once.' }])
   expect(messages).toEqual([])
+})
+
+it('finds the page of the form behind a proxy, and goes to no foreign one', async () => {
+  const at = 'http://127.0.0.1:3000'
+  expect((await send({ email: 'ada' }, { at })).headers.get('location')).toBe('/contact')
+  expect((await send({ email: 'ada' }, { at, headers: { referer: 'https://evil.example/contact' } })).headers.get('location')).toBe('/')
 })
 
 it('takes no form from another website', async () => {

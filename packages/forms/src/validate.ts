@@ -28,7 +28,7 @@ export function toRecord(raw: Record<string, unknown> | FormData): Record<string
     const out: Record<string, unknown> = {}
     for (const key of new Set(raw.keys())) {
       const all = raw.getAll(key)
-      out[key] = all.length > 1 ? all.map(String) : all[0]
+      out[key] = all.length > 1 ? all : all[0]
     }
     return out
   }

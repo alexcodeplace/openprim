@@ -3,6 +3,7 @@ import { eq, sql } from 'drizzle-orm'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import type { Querier } from '@openprim/db'
 import { createPgliteClient } from '../../db/src/postgres/pglite.js'
+import { together } from '../../db/src/one-write.js'
 import { createD1Client } from '../../db/src/sqlite/d1.js'
 import { formSubmissions, formsSchema, type FormsDb, type FormsSchema } from './schema.js'
 import { isPermissionDeniedError } from '@openprim/util/actor'
@@ -118,6 +119,17 @@ describe.each([['PostgreSQL', postgres], ['D1', d1]] as const)('submissions on %
       expect(await db.execute(sql`SELECT what FROM form_log`)).toEqual([{ what: 'submission.removed admin' }])
     })
 
+    it('deletes nothing when another change of `together` fails', async () => {
+      const { id } = await store.record({ formId: 'contact', data: { x: '1' } })
+      await expect(together(db, async (joined) => {
+        await deleteSubmission(joined, admin, 'contact', id)
+        throw new Error('the other one')
+      })).rejects.toThrow('the other one')
+      expect(await getSubmission(db, admin, 'contact', id)).not.toBeNull()
+      await together(db, (joined) => deleteSubmission(joined, admin, 'contact', id))
+      expect(await getSubmission(db, admin, 'contact', id)).toBeNull()
+    })
+
     it('finds nothing with an id or a limit that makes no sense', async () => {
       await store.record({ formId: 'contact', data: { x: '1' } })
       expect(await getSubmission(db, admin, 'contact', 'no-id')).toBeNull()
@@ -176,7 +188,7 @@ describe.each([['PostgreSQL', postgres], ['D1', d1]] as const)('submissions on %
     })
 
     it('rejects a malformed cursor with RangeError', async () => {
-      for (const cursor of ['', 'not-a-cursor', '1', 'a'.repeat(129), new Date().toISOString(), btoa('2026-01-01|x')]) {
+      for (const cursor of ['', 'not-a-cursor', '1', 'a'.repeat(129), new Date().toISOString(), btoa('2026-01-01|x'), btoa(`+275760-01-01T00:00:00.000Z|${crypto.randomUUID()}`), btoa(`0000-01-01T00:00:00.000Z|${crypto.randomUUID()}`)]) {
         await expect(listSubmissions(db, admin, 'contact', { cursor })).rejects.toBeInstanceOf(RangeError)
       }
     })

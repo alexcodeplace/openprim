@@ -65,7 +65,7 @@ it('keeps a form for review that was filled in too fast', async () => {
 
 it('says what is wrong, with what was typed in the fields of the form', async () => {
   const result = await receive(posted({ ...await hidden(), email: 'ada', tags: ['a'], message: 'Hello', other: 'x' }))
-  expect(result).toMatchObject({ ok: false, errors: [{ field: 'email', code: 'type' }], values: { email: 'ada', message: 'Hello' } })
+  expect(result).toMatchObject({ ok: false, form: 'contact', errors: [{ field: 'email', code: 'type' }], values: { email: 'ada', message: 'Hello' } })
   expect((await listSubmissions(db, { userId: 'admin', capabilities: ['forms.read'] }, 'contact')).items).toEqual([])
   const empty = new Request('https://example.com/contact', { method: 'POST', body: 'no form', headers: { 'content-type': 'text/plain' } })
   expect(await receive(empty)).toMatchObject({ ok: false, errors: [{ code: 'type' }], values: {} })
@@ -91,6 +91,22 @@ it('leaves out a text that is too long for a cookie', () => {
   const response = backWithErrors(posted({}), { ...back, values: { ...back.values, message: 'é'.repeat(5000) } })
   expect(response.headers.get('set-cookie')!.length).toBeLessThan(4096)
   expect(readBack(next(response))).toMatchObject({ errors: back.errors, values: { email: back.values.email } })
+})
+
+it('fits into a cookie with very many errors, too', () => {
+  const errors = Array.from({ length: 200 }, (_, index) => ({ field: `field${index}`, code: 'required' as const, message: `field${index} is required` }))
+  const response = backWithErrors(posted({}), { form: 'contact', errors, values: {} })
+  expect(response.headers.get('set-cookie')!.length).toBeLessThan(4096)
+  expect(readBack(next(response))).toMatchObject({ form: 'contact', values: {} })
+  expect(readBack(next(response))!.errors[0]).toEqual(errors[0])
+})
+
+it('does not take two files for a text', async () => {
+  const body = new FormData()
+  for (const [name, value] of Object.entries({ ...await hidden(), email: 'ada@example.com' })) body.append(name, value)
+  for (const name of ['a.txt', 'b.txt']) body.append('message', new File(['x'], name))
+  const result = await receive(new Request('https://example.com/contact', { method: 'POST', body }))
+  expect(result).toMatchObject({ ok: false, errors: [{ field: 'message', code: 'type' }], values: { email: 'ada@example.com', message: [] } })
 })
 
 it('reads nothing from a cookie that it did not write', () => {
