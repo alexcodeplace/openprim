@@ -1,7 +1,7 @@
 import { assertCan, can, type Actor } from '@openprim/util/actor'
 import { date, flag, handleCalls, maybe, number, object, oneOf, orNull, read, refusal, shape, text, write, type CallOptions, type Reads } from '@openprim/util/calls'
 import {
-  deleteBlockDocument, EMPTY_BLOCK_DOCUMENT_VERSION, getBlockDocument, resolveFieldBlocks,
+  definitionsIn, deleteBlockDocument, EMPTY_BLOCK_DOCUMENT_VERSION, getBlockDocument, resolveFieldBlocks,
   type BlockDocument, type BlockPolicy, type CodeFieldBlock, type FieldBlockChangeStrategy, type FieldBlockDefinition, type FieldBlockDefinitionPatch,
 } from './blocks.js'
 import {
@@ -166,8 +166,7 @@ export async function handleFields(request: Request, options: HandleFieldsOption
       const inBlocks = new Set(blocks.flatMap(({ block }) => block.fieldGroupKeys))
       const groups: EditableBlocks['groups'] = allGroups.filter(({ active, key }) => active && inBlocks.has(key)).map((group) => ({ group, revision: group.revision }))
       // What is saved can be older than the definitions of today, and is shown as it was.
-      for (const [name, revision] of Object.entries(current?.definitionVersions ?? {})) {
-        const [kind, key = ''] = name.split(':')
+      for (const { kind, key, revision } of definitionsIn(current?.document.roots ?? [])) {
         if (kind === 'block' && !blocks.some((known) => known.block.key === key && known.revision === revision)) {
           const old = await registry.definitions.resolve(key, revision)
           if (old) blocks.push({ block: old.definition, revision, insertable: false })

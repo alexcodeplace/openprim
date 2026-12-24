@@ -750,7 +750,7 @@ export async function prepareApplyOptionsPageDeactivationD1(db: D1OptionsDb, key
   const wrote = db.prepare(d1AssertPreviousChanges(1))
   const record = prepareOptionsReceiptD1(db, command, result, immutable.revision, current.row.canonicalHash)
   const items = Object.freeze([guard, ...corpusGuards, ...command.authority, ...purge, deactivate, wrote, record] as const)
-  if (items.length > 900) throw new FieldsLifecycleError('capability-unavailable', 'options deactivation exceeds D1 batch capacity')
+  if (items.length > 900) throw new FieldsLifecycleError('too-large', 'options deactivation exceeds D1 batch capacity')
   return Object.freeze({ items, result })
 }
 

@@ -111,7 +111,9 @@ it('edit the blocks of a record, also those of an older definition', async () =>
   expect((await client.getBlocks(page)).groups).toMatchObject([
     { group: { title: 'A new title' }, revision: 2 }, { group: { title: 'Heading' }, revision: 1, insertable: false },
   ])
-  await client.removeBlocks(page, { version: saved.version })
+  const both = await client.setBlocks(page, { version: 1, roots: [...saved.document.roots, { ...hero('New', 2).roots[0]!, id: 'b2' }] }, { version: saved.version })
+  expect(await client.getBlocks(page)).toMatchObject({ document: both.document, groups: [{ revision: 2 }, { revision: 1, insertable: false }] })
+  await client.removeBlocks(page, { version: both.version })
   expect((await client.getBlocks(page)).document.roots).toEqual([])
 })
 

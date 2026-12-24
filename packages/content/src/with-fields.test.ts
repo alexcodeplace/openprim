@@ -18,11 +18,15 @@ const about: FieldGroup = {
   fields: [
     { key: 'lead', name: 'lead', label: 'Lead', type: 'text', settings: { maxLength: 20 } },
     { key: 'place', name: 'place', label: 'Place', type: 'text', settings: {} },
+    { key: 'rank', name: 'rank', label: 'Rank', type: 'number', readOnly: true, settings: {} },
   ],
 }
 const teaser: FieldGroup = {
   key: 'teaser', title: 'Teaser', active: true, location: [[{ parameter: 'surface', operator: 'eq', value: 'block' }]],
-  fields: [{ key: 'heading', name: 'heading', label: 'Heading', type: 'text', required: true, settings: { maxLength: 40 } }],
+  fields: [
+    { key: 'heading', name: 'heading', label: 'Heading', type: 'text', required: true, settings: { maxLength: 40 } },
+    { key: 'rating', name: 'rating', label: 'Rating', type: 'number', readOnly: true, settings: {} },
+  ],
 }
 const hero = defineFieldBlock({ key: 'hero', title: 'Hero', fieldGroupKeys: ['teaser'], supports: { innerBlocks: true } })
 const heroes = (...headings: string[]): BlockDocument => ({ version: 1, roots: headings.map((heading, index) => ({
@@ -128,6 +132,23 @@ describe.each(await bothDatabases())('an entry with its fields on %s', (_databas
     await expect(restoreEntryVersion(db, writer, id, old!.id, { ...options, version: back.version })).rejects.toMatchObject(stale)
     await expect(restoreEntryVersion(db, onlyText, id, old!.id, { ...options, version: forward.version })).rejects.toSatisfy(isPermissionDeniedError)
     expect(await loadEntry(db, writer, id)).toEqual(forward)
+  })
+
+  it('changes a read-only field only for somebody with that right, also in blocks and when going back', async () => {
+    const { entry: { id }, version } = await start(), chief = { ...writer, capabilities: [...writer.capabilities, 'fields.editReadOnly'] }
+    const [block] = heroes('Hello').roots as unknown as [{ fieldGroups: [{ values: object }] }]
+    const rated = { version: 1, roots: [{ ...block, fieldGroups: [{ ...block.fieldGroups[0], values: { heading: 'Hello', rating: 5 } }] }] } as unknown as BlockDocument
+    await expect(saveEntry(db, writer, id, { fields: { about: { rank: 1 } } }, { ...options, version })).rejects.toMatchObject({ field: 'about.rank' })
+    await expect(saveEntry(db, writer, id, { blocks: rated }, { ...options, version })).rejects.toMatchObject({ field: 'roots.0.fieldGroups.teaser.rating' })
+    await expect(start({ blocks: rated })).rejects.toMatchObject({ field: 'roots.0.fieldGroups.teaser.rating' })
+
+    const ranked = await saveEntry(db, chief, id, { fields: { about: { lead: 'Second', rank: 1 } } }, { ...options, version }), [old] = await versions(id)
+    const back = await restoreEntryVersion(db, writer, id, old!.id, { ...options, version: ranked.version })
+    expect(back.fields).toEqual({ about: { lead: 'First', place: 'Rome', rank: 1 } })
+    const kept = (await versions(id)).find((each) => each.id !== old!.id)!
+    const { version: last } = await saveEntry(db, chief, id, { fields: { about: { rank: 2 } }, blocks: rated }, { ...options, version: back.version })
+    await expect(restoreEntryVersion(db, writer, id, kept.id, { ...options, version: last })).rejects.toMatchObject({ field: 'about.rank' })
+    expect(await restoreEntryVersion(db, chief, id, kept.id, { ...options, version: last })).toMatchObject({ fields: ranked.fields, blocks: heroes('Hello') })
   })
 
   it('needs manageTerms to go back, because a version has the categories and tags', async () => {

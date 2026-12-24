@@ -2,16 +2,17 @@ import { sql, type SQL, type SQLWrapper } from 'drizzle-orm'
 import { isD1Client } from '@openprim/db/locking'
 import { assertCan, can, type Actor } from '@openprim/util/actor'
 import { assertReceiptReplay, fieldsReceiptWrite, fieldsRequestHash, readFieldsReceipt } from './definition-lifecycle.js'
-import { assertNoImport, fieldsImportSessionIsVisible } from './definitions.js'
+import { assertNoImport } from './definitions.js'
 import { FieldValidationError, FieldValuesChangedError } from './errors.js'
 import { createLocationResolverRegistry, type LocationContext } from './location.js'
 import { assertOldFieldsMoved } from './migrations/old-tables.js'
 import { escapeFieldPathSegment } from './migrations/recursive-eav.js'
 import { toEntity, type EntityRef, type RecordRef } from './model.js'
-import { rowsOf, writeOnce, type FieldsDb, type Reader } from './one-write.js'
+import { writeOnce, type FieldsDb, type Reader } from './one-write.js'
+import { changedReadOnly, currentGroups, emptyRequired, withoutEmpty } from './read-only.js'
 import { isUnused, type ChangeOptions } from './record-change.js'
 import { insertNode, insertNodesOnD1, snapshotAfter, snapshotEntity, snapshotStillHolds, type EntitySnapshot } from './revisions.js'
-import { parseFieldGroupDefinition, type AnyFieldDefinition, type FieldGroup, type FieldValueNodeRow, type FlexibleLayout } from './schema.js'
+import type { AnyFieldDefinition, FieldGroup, FieldValueNodeRow, FlexibleLayout } from './schema.js'
 import { createFieldTypeRegistry, type AuthorizedFieldsContext, type FieldTypeRegistry } from './types.js'
 import {
   assertFitsLimits,
@@ -21,8 +22,6 @@ import {
   type FieldMediaMetadataResolver,
   type FieldValueContext,
   type FieldValueMap,
-  type FlexibleRow,
-  type RepeaterRow,
 } from './values.js'
 
 /** Values by the key of their group, and in it by the key of the field. */
@@ -66,37 +65,6 @@ export const stored = ({ decoded, version }: Pick<EntitySnapshot, 'decoded' | 'v
     .filter(([, values]) => Object.keys(values).length > 0)),
   version,
 })
-
-/** Every field has a node, also when nobody filled it in. Those read as `null`, or as a group or list with nothing in it. */
-/** The first required field that has nothing in it, after `withoutEmpty`. A password is not kept with the values. */
-export const emptyRequired = (fields: readonly AnyFieldDefinition[], filled: FieldValueMap): string | undefined =>
-  fields.find(({ key, required, type }) => required && type !== 'password' && (filled[key] === undefined || filled[key] === ''))?.key
-
-export function withoutEmpty(fields: readonly AnyFieldDefinition[], values: FieldValueMap, clones: CloneDefinitionResolver | undefined): FieldValueMap {
-  const filled = (field: AnyFieldDefinition, value: unknown): unknown => {
-    if (field.type === 'group' || field.type === 'clone') return withoutEmpty(fieldsIn(field, clones), value as FieldValueMap, clones)
-    if (field.type !== 'repeater' && field.type !== 'flexible') return value
-    return (value as readonly Row[]).map((row) => ({ ...row, values: withoutEmpty(fieldsIn(field, clones, row), row.values, clones) }))
-  }
-  const result: Record<string, unknown> = {}
-  for (const field of fields) {
-    if (values[field.key] === undefined || values[field.key] === null) continue
-    const value = filled(field, values[field.key])
-    if (HOLDS_FIELDS.has(field.type) && Object.keys(value as object).length === 0) continue
-    result[field.key] = value
-  }
-  return result
-}
-
-const HOLDS_FIELDS: ReadonlySet<string> = new Set(['group', 'clone', 'repeater', 'flexible'])
-type Row = RepeaterRow & Partial<Pick<FlexibleRow, 'layoutKey'>>
-
-/** The fields that a field consists of. In a flexible one, that depends on the layout of the row. */
-function fieldsIn(field: AnyFieldDefinition, clones: CloneDefinitionResolver | undefined, row?: Row): readonly AnyFieldDefinition[] {
-  if (field.type === 'clone') return clones?.resolve(field as never) ?? []
-  const { fields, layouts } = field.settings as { fields?: readonly AnyFieldDefinition[]; layouts?: readonly FlexibleLayout[] }
-  return fields ?? layouts?.find(({ key }) => key === row?.layoutKey)?.fields ?? []
-}
 
 /**
  * Saves values of a record. Needs the right `fields.edit`, and you check whether this person may change this record. A field that
@@ -199,19 +167,6 @@ async function assertMayLink(mayLink: NonNullable<SetValuesOptions['mayLink']>, 
   if (!await mayLink({ type: target.entityType, id: target.id })) throw new FieldValidationError('value', 'points to a record that is not available')
 }
 
-interface CurrentGroup { readonly definition: FieldGroup; readonly revision: number }
-
-async function currentGroups(reader: Reader, keys: readonly string[]): Promise<Map<string, CurrentGroup>> {
-  if (keys.length === 0) return new Map()
-  const rows = rowsOf<{ key: string; revision: number; definition: unknown }>(await reader.execute(sql`
-    SELECT key, current_revision AS revision, definition FROM field_group_definitions
-    WHERE active = true AND ${fieldsImportSessionIsVisible(sql`field_group_definitions.host_session_id`)}
-      AND key IN (SELECT key FROM json_each(${JSON.stringify(Object.fromEntries(keys.map((key) => [key, 0])))}))`))
-  return new Map(rows.map(({ key, revision, definition }) => [key, {
-    definition: parseFieldGroupDefinition(typeof definition === 'string' ? JSON.parse(definition) : definition), revision: Number(revision),
-  }]))
-}
-
 /** Says so when a group asks for something that the caller did not tell, instead of guessing. */
 async function assertGroupFits(group: FieldGroup, context: LocationContext): Promise<void> {
   const known = context as unknown as Record<string, unknown>
@@ -269,31 +224,6 @@ async function mergeValues(
   const changed = mayEditReadOnly ? null : await changedReadOnly(group.fields.filter(({ key }) => input[key] !== undefined), stays, filled, group.key, clones)
   if (changed) throw new FieldValidationError(changed, 'is read-only')
   return next
-}
-
-/** The first read-only field that has another value than before. In a new row, that is one that has a value at all. */
-async function changedReadOnly(
-  fields: readonly AnyFieldDefinition[], before: FieldValueMap, after: FieldValueMap, path: string, clones: CloneDefinitionResolver | undefined,
-): Promise<string | null> {
-  for (const field of fields) {
-    const was = before[field.key], is = after[field.key], at = `${path}.${field.key}`
-    if (field.readOnly) {
-      if (await fieldsRequestHash(was ?? null) !== await fieldsRequestHash(is ?? null)) return at
-      continue
-    }
-    if (!HOLDS_FIELDS.has(field.type)) continue
-    if (field.type === 'group' || field.type === 'clone') {
-      const changed = await changedReadOnly(fieldsIn(field, clones), (was ?? {}) as FieldValueMap, (is ?? {}) as FieldValueMap, at, clones)
-      if (changed) return changed
-      continue
-    }
-    for (const [index, row] of ((is ?? []) as readonly Row[]).entries()) {
-      const old = ((was ?? []) as readonly Row[]).find(({ rowId, layoutKey }) => rowId === row.rowId && layoutKey === row.layoutKey)
-      const changed = await changedReadOnly(fieldsIn(field, clones, row), old?.values ?? {}, row.values, `${at}.${index}`, clones)
-      if (changed) return changed
-    }
-  }
-  return null
 }
 
 function hasPassword(field: AnyFieldDefinition, context: FieldValueContext): boolean {
