@@ -1,19 +1,14 @@
-import type {
-  CatalogFilter,
-  Page,
-  Product,
-  ReadOpts,
-} from '@openprim/commerce-catalog'
+import type { CatalogFilter, ReadOpts } from '@openprim/commerce-catalog'
 
 /**
- * Injected, DB-free data seam for browser-side catalog reads (§1).
- * The host wires each method to an API route it owns (the route enforces the
- * audience/visibility floor). The one production transport is HTTP; an
- * in-process core wrapper and a mock are test doubles, not production adapters.
- * `db` is bound host-side and never appears here.
+ * How the hooks reach your server. Each call asks one of your routes and returns the parsed JSON as it is: the hooks check it and turn
+ * the dates into `Date` and the prices into bigint. The routes decide which products a visitor can see.
  */
 export interface CatalogClient {
-  getProductBySlug(slug: string, opts: ReadOpts): Promise<Product | null>
-  getProductById(id: string, opts: ReadOpts): Promise<Product | null>
-  listProducts(filter: CatalogFilter): Promise<Page<Product>>
+  /** A product, or null when there is none. */
+  getProductBySlug(slug: string, opts: ReadOpts): Promise<unknown>
+  /** A product, or null when there is none. */
+  getProductById(id: string, opts: ReadOpts): Promise<unknown>
+  /** What `listProducts` of `@openprim/commerce-catalog` gives. */
+  listProducts(filter: CatalogFilter): Promise<unknown>
 }

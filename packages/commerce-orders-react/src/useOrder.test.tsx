@@ -4,6 +4,7 @@ import type { ReactNode } from 'react'
 import { OrdersProvider } from './OrdersProvider.js'
 import { useOrder } from './useOrder.js'
 import type { OrdersClient } from './client.js'
+import { isOrderWireError } from './errors.js'
 import type { Order } from '@openprim/commerce-orders'
 
 function fixture(id = 'o1'): Order {
@@ -13,6 +14,9 @@ function fixture(id = 'o1'): Order {
     lines: [], splits: [], fulfillmentState: { steps: {} },
   }
 }
+
+/** What `response.json()` gives for it. */
+const wire = (value: unknown): unknown => JSON.parse(JSON.stringify(value, (_key, item: unknown) => typeof item === 'bigint' ? item.toString() : item))
 
 function wrap(client: OrdersClient) {
   return ({ children }: { children: ReactNode }) => <OrdersProvider client={client}>{children}</OrdersProvider>
@@ -35,6 +39,21 @@ describe('useOrder', () => {
     await waitFor(() => expect(result.current.loading).toBe(false))
     expect(result.current.order?.id).toBe('o1')
     expect(getOrderById).toHaveBeenCalledWith('o1')
+  })
+
+  it('turns the JSON of the server into dates and amounts', async () => {
+    const order = { ...fixture(), createdAt: new Date('2026-07-01T10:00:00Z'), paidAt: null }
+    const client: OrdersClient = { getOrderById: async () => wire(order), listOrders: vi.fn() }
+    const { result } = renderHook(() => useOrder('o1'), { wrapper: wrap(client) })
+    await waitFor(() => expect(result.current.loading).toBe(false))
+    expect(result.current.order).toEqual(order)
+  })
+
+  it('says so when the answer is no order', async () => {
+    const client: OrdersClient = { getOrderById: async () => ({ error: { code: 'INTERNAL' } }), listOrders: vi.fn() }
+    const { result } = renderHook(() => useOrder('o1'), { wrapper: wrap(client) })
+    await waitFor(() => expect(isOrderWireError(result.current.error)).toBe(true))
+    expect(result.current.order).toBeNull()
   })
 
   it('null result (not found / not entitled) is NOT an error', async () => {
