@@ -5,6 +5,7 @@ import { claimForCharge, createOrder, isOrderChargeConflictError, order, refundI
 import type { TransactionalDatabase } from '@openprim/db'
 import { buildChargeKey } from './charge-key.js'
 import { isFulfillmentIncompleteError, isOrderNotChargeableError } from './errors.js'
+import { failCheckout } from './fail.js'
 import { startPg } from './pg-harness.js'
 import type { CheckoutDbSchema } from './schema.js'
 import { settleCheckout } from './settle.js'
@@ -63,13 +64,31 @@ describe('settleCheckout (real Postgres)', () => {
     return created
   }
 
+  it('ends an order whose payment never started, once, and money that comes after that goes back', async () => {
+    const waiting = await createChargingOrder()
+    await setOrderStatus(db, waiting.id, 'pending')
+    const onFail = vi.fn(async () => undefined), onLatePayment = vi.fn(async () => undefined)
+    const deps = { ...buildCheckoutDeps(db), onFail, onLatePayment }
+    const ended = await Promise.all([failCheckout(deps, waiting.id, 'abandoned'), failCheckout(deps, waiting.id, 'abandoned')])
+    expect(ended.sort()).toEqual([false, true])
+    expect(onFail).toHaveBeenCalledOnce()
+
+    await makeSettlementDispatch(deps)({
+      eventId: 'evt_late', kind: 'settlement', chargeKey: buildChargeKey(waiting.id), providerRef: `pi_late_${waiting.id}`, amount: 1000n, currency: 'USD',
+    })
+    expect(onLatePayment).toHaveBeenCalledExactlyOnceWith({
+      order: expect.objectContaining({ id: waiting.id, status: 'failed' }), providerRef: `pi_late_${waiting.id}`, amount: 1000n, currency: 'USD',
+    })
+    expect((await db.select().from(order).where(eq(order.id, waiting.id)))[0]?.status).toBe('failed')
+  })
+
   it('refuses a finance-managed settlement before paid status, hooks or fulfillment', async () => {
     const charging = await createChargingOrder()
     await db.update(order).set({ financeManaged: true }).where(eq(order.id, charging.id))
     const deps = buildCheckoutDeps(db)
     const onSettle = vi.fn(async () => undefined)
     deps.onSettle = onSettle
-    await expect(settleCheckout(deps, charging.id, 'verified-but-managed', 1000)).rejects.toSatisfy(isOrderNotChargeableError)
+    await expect(settleCheckout(deps, charging.id, 'verified-but-managed', 1000n)).rejects.toSatisfy(isOrderNotChargeableError)
     await expect(settleCheckout(deps, charging.id, '')).rejects.toSatisfy(isOrderNotChargeableError)
     expect((await db.select().from(order).where(eq(order.id, charging.id)))[0]?.status).toBe('charging')
     expect(onSettle).not.toHaveBeenCalled()
