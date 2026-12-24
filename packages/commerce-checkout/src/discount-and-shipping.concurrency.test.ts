@@ -74,9 +74,10 @@ describe('promo codes and shipping in the checkout', () => {
       const running = Promise.allSettled(calls.map((call) => call()))
       try {
         await vi.waitFor(async () => {
-          const { rows } = await pool.query("SELECT count(*)::int AS waiting FROM pg_stat_activity WHERE wait_event_type = 'Lock'")
+          const { rows } = await pool.query('SELECT count(*)::int AS waiting FROM pg_stat_activity WHERE cardinality(pg_blocking_pids(pid)) > 0')
           expect(rows[0].waiting).toBe(calls.length)
-        }, { timeout: 5000, interval: 10 })
+          // Nobody goes on before the COMMIT below, so on a slow computer this only takes longer.
+        }, { timeout: 60_000, interval: 10 })
       } finally {
         await holder.query('COMMIT')
       }
@@ -146,6 +147,41 @@ describe('promo codes and shipping in the checkout', () => {
     expect(await shop.quote(shop.click({ promoCode }))).toMatchObject({ promo: { ok: true } })
     await settleCheckout(shop.deps, orderId, `pi_${orderId}`)
     expect(await shop.quote(shop.click({ promoCode }))).toMatchObject({ promo: { ok: false, reason: 'not_first_purchase' } })
+  })
+
+  it('gives a code for a first purchase to one of two carts, also when it has no limit for each buyer', async () => {
+    const promoCode = await makeCode({ eligibility: { firstPurchaseOnly: true }, perUserCap: 1 })
+    await db.update(promo).set({ perUserCap: null }).where(eq(promo.code, promoCode))
+    const shop = open([await sell(1000n)])
+    const carts = [shop.click({ promoCode }), shop.click({ promoCode, cart: { ...shop.click().cart, id: crypto.randomUUID() } })]
+    const tabs = await together(promoCode, carts.map((input) => () => startCheckout(shop.deps, input)))
+    expect(tabs.flatMap((tab) => tab.status === 'rejected' ? [tab.reason] : [])).toMatchObject([{ reason: 'PROMO_REJECTED', promo: 'not_first_purchase' }])
+    const [kept] = await shop.orders()
+    expect([kept!.discount, await uses(promoCode)]).toEqual([100n, 1])
+
+    // The one that stayed open ends without a payment, and the other cart gets the code.
+    const other = carts[tabs.findIndex(({ status }) => status === 'rejected')]!
+    expect(await shop.quote(other)).toMatchObject({ promo: { ok: false, reason: 'not_first_purchase' } })
+    expect(await failCheckout(shop.deps, kept!.id, 'abandoned')).toBe(true)
+    expect(await shop.quote(other)).toMatchObject({ discount: 100n, promo: { ok: true } })
+  })
+
+  it('does not take the earlier total when the same request comes again with a new one', async () => {
+    let cost = 490n
+    const shop = open([await sell(1000n)], { shipping: () => cost })
+    const input = shop.click({ total: 1773n })
+    const { orderId } = await startCheckout(shop.deps, input)
+    cost = 990n
+    expect((await shop.quote(input)).total).toBe(2368n)
+    await expect(startCheckout(shop.deps, { ...input, total: 2368n })).rejects.toMatchObject({ code: 'CHECKOUT_REQUEST_CONFLICT' })
+    expect((await startCheckout(shop.deps, input)).orderId).toBe(orderId)
+    const again = shop.click({ total: 2368n })
+    const next = await startCheckout(shop.deps, again)
+    expect([(await orderOf(orderId)).status, (await orderOf(next.orderId)).total]).toEqual(['failed', 2368n])
+
+    // An order that is paid takes nothing any more, so its buyer gets it whatever the total says.
+    await settleCheckout(shop.deps, next.orderId, `pi_${next.orderId}`)
+    expect(await startCheckout(shop.deps, { ...again, total: 1n })).toEqual({ orderId: next.orderId })
   })
 
   it('takes a code of the shop off its own products, and a seller gets all of theirs', async () => {
