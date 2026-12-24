@@ -5,18 +5,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   defineFieldBlock,
   canonicalFieldsMigrationHash,
-  exportFieldBlockBackupD1,
-  prepareApplyFieldBlockChangeD1,
-  prepareCreateFieldBlockD1,
-  prepareCreateFieldGroupD1,
-  prepareRestoreFieldBlockBackupD1,
-  previewFieldBlockBackupRestoreD1,
-  previewFieldBlockChangeD1,
   resolveFieldBlocks,
   resolveFieldDefinitionVersion,
   resolveFieldGroups,
-  type D1FieldBlockCreateInput,
-  type D1FieldBlockChangeInput,
   type EntityRef,
   type FieldsAction,
   type FieldsBackupManifest,
@@ -25,6 +16,17 @@ import {
   type FieldGroup,
   type FieldsContext,
 } from './index.js'
+import {
+  exportFieldBlockBackupD1,
+  prepareApplyFieldBlockChangeD1,
+  prepareCreateFieldBlockD1,
+  prepareRestoreFieldBlockBackupD1,
+  previewFieldBlockBackupRestoreD1,
+  previewFieldBlockChangeD1,
+  type D1FieldBlockCreateInput,
+  type D1FieldBlockChangeInput,
+} from './blocks.js'
+import { prepareCreateFieldGroupD1 } from './definition-lifecycle.js'
 import type { Actor } from '@openprim/util/actor'
 import { fieldsRecursiveEavForwardMigrationSql } from './migrations/recursive-eav.js'
 import { fieldsRuntimeMigrationSql } from './revisions.js'

@@ -23,7 +23,7 @@ Fields have one system now. Every field type works on every record, on Postgres 
 | `deleteEntityValues(db, { entityType, entityId })` | `removeValues(db, actor, { type, id })` |
 | a group for one `subType`: `resolveGroups(db, { entityType, subType, codeGroups })` | `setValues(…, { where: { subType } })` |
 | `listGroups`, `resolveGroups` | `resolveFieldGroups(db)` |
-| `createGroup(db, actor, group)` | `createFieldGroup(tx, group, context, { operationId })` |
+| `createGroup(db, actor, group)` | `createFieldGroup(db, actor, { definition: group, operationId }, { authorization })` |
 | `updateGroup`, `deleteGroup` | `previewFieldGroupChange`, then `applyFieldGroupChange` |
 | `defineFinalFieldGroup`, `resolveFinalFieldGroups` | `defineFieldGroup`, which also takes the short form, and `resolveFieldGroups` |
 | types `CodeFinalFieldGroup`, `ResolvedFinalFieldGroup` | `CodeFieldGroup`, `ResolvedFieldGroup` |

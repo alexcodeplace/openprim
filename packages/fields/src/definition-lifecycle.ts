@@ -48,14 +48,14 @@ export interface FieldsBackupSnapshot {
 }
 export interface FieldsBackupStore {
   verify(
-    tx: FieldsTransaction,
+    db: FieldsLifecycleReader,
     backupId: string,
     scopeHash: string,
     corpusVersion: string,
     corpusHash: string,
     expectedCounts: Readonly<Record<string, number>>,
   ): Promise<FieldsBackupManifest>
-  read(tx: FieldsTransaction, manifest: FieldsBackupManifest): Promise<FieldsBackupSnapshot>
+  read(db: FieldsLifecycleReader, manifest: FieldsBackupManifest): Promise<FieldsBackupSnapshot>
 }
 export interface FieldsDestructiveEvent {
   readonly operationId: string
@@ -2153,6 +2153,17 @@ export async function prepareRestoreFieldGroupBackupD1(db: Pick<D1Client, 'execu
   }
   const record = fieldsReceiptWrite({ operationId, kind, context: authorized, requestHash, result: freezeStorage({ result, revision }) })
   return contribute(result, authority, [immutable, update, d1AssertPreviousChanges(1).getSQL(), ...data, record], [...audit, ...outbox])
+}
+
+export async function previewBackupRestoreOnPostgres(
+  tx: FieldsTransaction, manifest: FieldsBackupManifest, context: FieldsContext, backups: FieldsBackupStore,
+): Promise<Omit<FieldsBackupRestoreResult, 'operationId'>> {
+  await assertFieldsAuthorized(context, 'manageDefinitions', { entityType: 'fields-definition', entityId: manifest.id })
+  const snapshot = await backups.read(tx, manifest)
+  if (!manifestsEqual(snapshot.manifest, manifest)) throw new FieldsLifecycleError('backup-invalid', 'backup payload manifest does not match the manifest')
+  const payload = await parseFieldsBackupPayload(snapshot.payload)
+  await assertDefinitionMigration(context, backupPayloadEntityTypes(payload))
+  return Object.freeze({ manifestId: manifest.id, destinationCorpusHash: await fieldsBackupDestinationHash(tx, payload), restoredCounts: restoredPayloadCounts(payload) })
 }
 
 export async function restoreFieldsBackup(

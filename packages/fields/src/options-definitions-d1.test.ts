@@ -4,22 +4,22 @@ import { Miniflare } from 'miniflare'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   defineOptionsPage,
-  exportOptionsPageBackup,
-  prepareApplyOptionsPageDeactivationD1,
-  prepareCreateOptionsPageD1,
-  prepareRestoreOptionsPageBackupD1,
-  prepareUpdateOptionsPageD1,
-  previewOptionsPageBackupRestoreD1,
-  previewOptionsPageDeactivationD1,
   resolveOptionsPages,
-  type D1OptionsPageDeactivationInput,
-  type D1OptionsPageMutationInput,
-  type D1OptionsPageBackupRestoreInput,
   type FieldsBackupManifest,
   type FieldsBackupSnapshot,
   type FieldsContext,
   type OptionsPageDefinition,
 } from './index.js'
+import { exportOptionsPageBackup } from './export.js'
+import {
+  prepareApplyOptionsPageDeactivationD1,
+  prepareCreateOptionsPageD1,
+  prepareUpdateOptionsPageD1,
+  previewOptionsPageDeactivationD1,
+  type D1OptionsPageDeactivationInput,
+  type D1OptionsPageMutationInput,
+} from './options.js'
+import { prepareRestoreOptionsPageBackupD1, previewOptionsPageBackupRestoreD1, type D1OptionsPageBackupRestoreInput } from './definition-lifecycle.js'
 import { fieldsRequestHash } from './definition-lifecycle.js'
 import { fieldsRecursiveEavForwardMigrationSql } from './migrations/recursive-eav.js'
 import { fieldsRuntimeMigrationSql } from './revisions.js'
