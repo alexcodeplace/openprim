@@ -7,7 +7,7 @@ import { test } from 'node:test'
 const INSIDE = [
   // A mistake in the code or settings of the app, not of the visitor.
   ['affiliate', ['InvalidSourceIdError', 'UnsupportedAccrualEntryTypeError', 'SecurityConfigurationError']],
-  ['auth', ['InvalidApiKeyOwnerError', 'InvalidEngineConfigError', 'RefreshTransactionIsolationError']],
+  ['auth', ['InvalidEngineConfigError', 'RefreshTransactionIsolationError']],
   ['billing', ['InvalidAmountError', 'InvalidRequestError', 'InvalidKeyComponentError', 'LedgerOutdatedError']],
   // Only inside the package: it undoes a transaction, and is caught there.
   ['commerce-checkout', ['CartTaken']],
@@ -29,7 +29,7 @@ const INSIDE = [
   ['util', ['BudgetExceededError', 'ConfigError', 'InvalidInstantError', 'InvalidTimeZoneError', 'CacheHeaderError', 'IdempotencyValidationError', 'PreloadError', 'RelativeUrlError', 'HtmlTemplateContextError']],
   // Something broke inside, such as a table, a stored value or the database.
   ['affiliate', ['PayoutLedgerMismatchError', 'PayoutFundingMigrationError', 'ReferralSettingsNotFoundError']],
-  ['auth', ['ApiKeyLastUsedAtUpdateError', 'PasswordHasherError']],
+  ['auth', ['PasswordHasherError']],
   ['billing', ['BillingMigrateError']],
   ['commerce-cart', ['CartMigrateError']],
   ['commerce-catalog', ['CatalogMigrateError']],
