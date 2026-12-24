@@ -1944,6 +1944,29 @@
           "name": "visible-poll"
         }
       ]
+    },
+    "@openprim/visits": {
+      "version": "0.0.0",
+      "directory": "packages/visits",
+      "description": "Page views and visits of your site without cookies or a tracker. Drizzle on Postgres or Cloudflare D1.",
+      "deps": [
+        "@openprim/db",
+        "@openprim/util"
+      ],
+      "peer": [
+        "drizzle-orm"
+      ],
+      "subpaths": [
+        {
+          "name": "."
+        },
+        {
+          "name": "browser"
+        },
+        {
+          "name": "http"
+        }
+      ]
     }
   }
 }

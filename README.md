@@ -109,6 +109,7 @@ await executeRefund(db, actor, orderId, lines, refund)
 - [@openprim/menus](https://openprim.net/packages/menus): Nested navigation menus for a CMS or a shop. Drizzle on Postgres or Cloudflare D1.
 - [@openprim/menus-react](https://openprim.net/packages/menus-react): React editor for nested navigation menus, for the admin page of your own CMS.
 - [@openprim/seo](https://openprim.net/packages/seo): Sitemaps, robots.txt, canonical URLs, hreflang and structured data.
+- [@openprim/visits](https://openprim.net/packages/visits): Page views and visits of your site without cookies or a tracker. Drizzle on Postgres or Cloudflare D1.
 
 ### Messages and support
 

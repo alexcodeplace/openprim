@@ -69,6 +69,7 @@
     "ui-tokens": "Colors, corners, shadows and type for your whole app, as CSS variables.",
     "uploads": "Image uploads in TypeScript: from the browser straight to S3 or Cloudflare R2, with a size limit and a check of the real file type.",
     "uploads-react": "React upload hook with progress, and a media library for your admin page.",
-    "util": "Small TypeScript helpers for web apps: encryption, CSRF, rate limits per visitor, health checks and config."
+    "util": "Small TypeScript helpers for web apps: encryption, CSRF, rate limits per visitor, health checks and config.",
+    "visits": "Page views and visits of your site without cookies or a tracker. Drizzle on Postgres or Cloudflare D1."
   }
 }

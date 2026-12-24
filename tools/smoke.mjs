@@ -1771,6 +1771,31 @@ assert.equal(shownMenu.getMenuTree.menu.id, (await createdMenu.json()).createMen
 assert.deepEqual(shownMenu.getMenuTree.items, [])
 console.log('SMOKE PASS: menus are made and read at one address, only from our own site and with the right')
 
+// @openprim/visits — a page view on its way from the signed page to the numbers.
+import { createVisitCounter, markPage, pushSchema as pushVisitsSchema, readVisits } from '../packages/visits/dist/index.js'
+import { visitHandler } from '../packages/visits/dist/http.js'
+
+await pushVisitsSchema(smokePglite)
+let savingVisits
+const visitHandle = visitHandler({
+  counter: createVisitCounter({ timeZone: 'UTC', collectMs: 0 }),
+  secret: 'smoke-secret',
+  db: () => smokePglite,
+  waitUntil: (work) => { savingVisits = work },
+})
+const reportOfVisit = async (secret) => visitHandle(new Request('https://app.example.com/api/visit', {
+  method: 'POST',
+  body: JSON.stringify({ ...await markPage(secret, '/about/'), arrived: true, from: 'news.example' }),
+}))
+assert.equal((await reportOfVisit('another secret')).status, 400)
+assert.equal(savingVisits, undefined)
+assert.equal((await reportOfVisit('smoke-secret')).status, 204)
+await savingVisits
+const smokeVisits = await readVisits(smokePglite, { days: 2, timeZone: 'UTC' })
+assert.deepEqual(smokeVisits.pages, [{ name: '/about', amount: 1 }])
+assert.deepEqual(smokeVisits.sources, [{ name: 'news.example', amount: 1 }])
+console.log('SMOKE PASS: a view of a signed page is counted, and one with a made-up signature is not')
+
 
 // @openprim/content W2 capability extensions — settings KV, migrate backup/restore (admin-gated at the seam); and @openprim/consent
 import { dbSettings, settingsTableSql, settingsSchema, SettingsValidationError } from '@openprim/content/settings'

@@ -50,6 +50,12 @@ const CASES = [
     alike: ['uq_stock_item_tenant_sku'],
   },
   {
+    name: 'visits',
+    schema: "export { visitsCounts, visitsDays } from '@openprim/visits'",
+    tables: ['visits_counts', 'visits_days'],
+    installer: 'pushSchema',
+  },
+  {
     name: 'audit',
     schema: "export { auditLog } from '@openprim/audit'",
     tables: ['audit_log'],
