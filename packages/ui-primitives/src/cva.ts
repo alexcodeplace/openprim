@@ -25,11 +25,11 @@ export const surface = cva('', {
     },
     size: {
       sm: 'text-sm',
-      base: 'text-base',
+      md: 'text-base',
       lg: 'text-lg',
     },
   },
-  defaultVariants: { tone: 'surface', radius: 'md', size: 'base' },
+  defaultVariants: { tone: 'surface', radius: 'md', size: 'md' },
 })
 
 export type SurfaceProps = VariantProps<typeof surface>
