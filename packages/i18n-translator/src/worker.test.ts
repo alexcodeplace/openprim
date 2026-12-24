@@ -12,7 +12,7 @@ import {
 } from '@openprim/ai/mock'
 import type { Querier, TransactionalDatabase } from '@openprim/db'
 import { createJobRegistry, type IdempotencyStore } from '@openprim/jobs'
-import { pushSchema } from '@openprim/i18n-content/migrate'
+import { pushSchema } from '@openprim/i18n-content'
 import {
   setTranslation,
   translationValue,

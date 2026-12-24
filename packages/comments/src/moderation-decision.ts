@@ -7,7 +7,6 @@ import { MAX_BODY_LEN, normalizeCommentInput } from './model.js'
 import { runModeration } from './moderation-control.js'
 import type { CommentModerator } from './moderation.js'
 
-export { CommentModerationError, isCommentError } from './errors.js'
 export type CommentDecisionModeratorOptions = {
   model: string
   question: Extract<EvaluationQuestion, { type: 'boolean' }>

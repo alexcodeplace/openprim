@@ -14,7 +14,7 @@ import {
   throwForMockDirective,
 } from '@openprim/ai/mock'
 import type { TransactionalDatabase } from '@openprim/db'
-import { pushSchema } from '@openprim/i18n-content/migrate'
+import { pushSchema } from '@openprim/i18n-content'
 import { upsertLanguage } from '@openprim/i18n-content'
 import { setTranslation, translationValue, type I18nContentSchema } from '@openprim/i18n-content'
 import {

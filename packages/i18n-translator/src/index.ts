@@ -4,10 +4,6 @@ export {
   UnknownLocaleError,
   SourceUnavailableError,
   NoAdaptersConfiguredError,
-  isI18nTranslatorError,
-  isUnknownLocaleError,
-  isSourceUnavailableError,
-  isNoAdaptersConfiguredError,
 } from './errors.js'
 // hash
 export { hashSource } from './hash.js'

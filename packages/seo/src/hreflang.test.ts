@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { buildHrefLangs, LOCALE_BCP47 } from './hreflang.js'
+import { buildHrefLangs } from './hreflang.js'
 
 describe('@openprim/seo/hreflang', () => {
   it('buildHrefLangs emits x-default and per-locale BCP47 tags', () => {
@@ -7,7 +7,7 @@ describe('@openprim/seo/hreflang', () => {
     expect(links).toEqual(
       expect.arrayContaining([
         { hreflang: 'en', href: 'https://shop.test/en/deals' },
-        { hreflang: LOCALE_BCP47.he, href: 'https://shop.test/he/deals' },
+        { hreflang: 'he-IL', href: 'https://shop.test/he/deals' },
         { hreflang: 'x-default', href: 'https://shop.test/en/deals' },
       ]),
     )

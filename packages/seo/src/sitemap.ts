@@ -9,7 +9,7 @@ export interface SitemapImage {
 }
 
 /** The image sitemap extension allows at most this many images per URL. */
-export const MAX_IMAGES_PER_URL = 1000
+const MAX_IMAGES_PER_URL = 1000
 const INVALID_XML_CHARACTER = /[^\u0009\u000A\u000D\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/u
 
 export interface UrlEntry {

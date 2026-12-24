@@ -32,6 +32,7 @@ export {
   CommentAuthzError,
   CommentSanitizationError,
   CommentModerationConflictError,
+  CommentModerationError,
   InvalidCursorError,
   isCommentError,
 } from './errors.js'
@@ -39,12 +40,3 @@ export {
 // Schema + DDL
 export { pushSchema } from './migrate.js'
 export { comments, commentsD1Sql, commentsSchema, commentsTableSql, type CommentsDb, type CommentsSchema } from './schema.js'
-
-// Model
-export { normalizeCommentInput, MAX_BODY_LEN } from './model.js'
-
-// Authz helpers
-export { assertCanModify, assertCanModerate } from './authz.js'
-
-// Cursor utilities (useful for host adapter testing)
-export { encodeCursor, decodeCursor, clampLimit, type Keyset, type ClampLimitOptions } from './cursor.js'

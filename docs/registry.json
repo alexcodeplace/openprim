@@ -1035,9 +1035,6 @@
           "name": "."
         },
         {
-          "name": "migrate"
-        },
-        {
           "name": "schema"
         }
       ]

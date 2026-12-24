@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { sql } from 'drizzle-orm'
 import type { TransactionalDatabase } from '@openprim/db'
-import { pushSchema } from '@openprim/i18n-content/migrate'
+import { pushSchema } from '@openprim/i18n-content'
 import { markStale, setTranslation, upsertLanguage } from '@openprim/i18n-content'
 import type { I18nContentSchema } from '@openprim/i18n-content'
 import { makePgHarness } from './pg-harness.js'

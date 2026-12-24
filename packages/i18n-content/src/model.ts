@@ -1,5 +1,4 @@
 export type TranslationStatus = 'OK' | 'STALE' | 'FAILED'
-export const STATUS_VALUES: readonly TranslationStatus[] = ['OK', 'STALE', 'FAILED']
 
 export type LocaleDirection = 'ltr' | 'rtl'
 

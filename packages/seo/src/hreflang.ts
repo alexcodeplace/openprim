@@ -1,4 +1,4 @@
-export const LOCALE_BCP47: Record<string, string> = {
+const LOCALE_BCP47: Record<string, string> = {
   en: 'en',
   he: 'he-IL',
   ar: 'ar',

@@ -10,11 +10,11 @@ import {
   isCommentError,
 } from './errors.js'
 import {
-  CLASSIFY_TIMEOUT_MS,
   moderate,
   postModerated,
   type CommentModerator,
 } from './moderation.js'
+import { CLASSIFY_TIMEOUT_MS } from './moderation-control.js'
 import { getById, post } from './store.js'
 import { commentsSchema, commentsTableSql, type CommentsSchema } from './schema.js'
 import type { Actor, CommentTarget } from './types.js'
