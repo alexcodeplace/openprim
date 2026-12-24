@@ -566,7 +566,8 @@ const passes = (model: ModelOption, options: ListModelsOptions | undefined): boo
   (options?.systemInstruction === undefined || model.systemInstruction === options.systemInstruction)
 
 export function google(apiKey: string, options: GoogleOptions = {}) {
-  if (typeof apiKey !== 'string') throw new TypeError('google needs your API key as text')
+  // A client of your own may need no key.
+  if (typeof apiKey !== 'string' || (!apiKey.trim() && !options.createClient)) throw new TypeError('google needs your API key as text')
   const creds = { ...options, apiKey }
   const capabilities = { provider: 'google', supportsCancellation: true, supportsDeadline: true, supportsJsonOutput: true }
   async function callInternal(req: AIRequest, legacy: boolean): Promise<AIGenerationResponse> {

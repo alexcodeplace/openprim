@@ -4,6 +4,26 @@ Stock for an ecommerce app in TypeScript, with Drizzle and Postgres: hold an ite
 
 More on the package page: [openprim.net/packages/commerce-inventory](https://openprim.net/packages/commerce-inventory)
 
+```sh
+npm install @openprim/commerce-inventory @openprim/db drizzle-orm
+```
+
+```ts
+import { consume, pushSchema, release, reserve, setInventory } from '@openprim/commerce-inventory'
+
+await pushSchema(db) // makes the tables, once. Or use your Drizzle migrations.
+await db.transaction((tx) => setInventory(tx, { variantId, quantityTotal: 10 }))
+
+// The buyer goes to pay. Nobody else gets these two.
+const { reservationId } = await db.transaction((tx) => reserve(tx, { variantId, qty: 2, holderRef: orderId, now: new Date() }))
+
+// They paid, or they gave up.
+if (paid) await db.transaction((tx) => consume(tx, reservationId))
+else await db.transaction((tx) => release(tx, reservationId))
+```
+
+`db` is a client of `@openprim/db`, and `variantId` is a UUID, such as the one of a variant in `@openprim/commerce-catalog`.
+
 ## Isolation levels
 
 Two buyers never get the same item, whatever isolation level your transactions run at. At "read committed", the default of

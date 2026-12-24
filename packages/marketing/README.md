@@ -82,6 +82,8 @@ A campaign with the same name and the same texts as one before counts as that on
 
 Call `sendCampaign` or `scheduleCampaign` again for a campaign that isn't out yet, and everybody on the lists that you first gave it is checked again. Two calls at the same time send it once, and only to people whom one of them has checked.
 
+A campaign that Brevo has sent, or that you have archived there, doesn't go out again: the call throws. Make a new one to send it once more.
+
 If something can't be read or changed on the way, the call throws and doesn't start the campaign. One that you had scheduled before stays scheduled, for the people of the last check. If Brevo doesn't answer the last request, the campaign may be on its way, so look there before you send it again. When Brevo asks for a pause, `sendCampaign` waits up to a minute and goes on. For a longer pause it throws, and `error.retryAfterMs` says how long.
 
 - The new lists stay in your account, with names such as `Campaign 7, people with consent from lists 1, 2 (a8d6819a7c320584)`. Don't change a name while its campaign is still to go out, because it says where to check again. `createList` refuses such names. `adapter.deleteFinishedCampaignLists()` deletes the lists that are done.
@@ -96,6 +98,8 @@ const { deleted, kept } = await adapter.deleteFinishedCampaignLists()
 ```
 
 Call it once a day or so. It deletes a list when its campaign has been sent or is gone, and no other email, SMS or WhatsApp campaign that is still to go out needs it. Lists that you made yourself are never touched, not even with the same name. If Brevo can't be read to the end, nothing is deleted.
+
+The list of a campaign that you have archived stays, because Brevo no longer says whether the campaign was sent. Delete such a list in Brevo.
 
 Automations and forms in Brevo are not looked at. If you use one of these lists for something else, rename it, and it stays.
 
@@ -133,6 +137,27 @@ People open old emails, so their links have to work for years. Sign with the new
 Mail apps send this `POST` when somebody presses their unsubscribe button. For a `GET`, show a page with a button that does the same, because some mail servers open every link in an email.
 
 The link has to start with `https://` and can have up to 978 characters. It's checked for everybody before the first email goes out.
+
+### A link that people can see
+
+The headers make the button in the mail app. Nothing is added to the text of your emails, so put a link there too. Everybody's own is in the headers:
+
+```ts
+function withLink<Message extends { html?: string; text?: string; headers?: Record<string, string> }>(message: Message): Message {
+  const link = message.headers!['List-Unsubscribe']!.slice(1, -1) // it stands between < and >
+  return {
+    ...message,
+    html: `${message.html}<p><a href="${link.replaceAll('&', '&amp;')}">Unsubscribe</a></p>`,
+    text: message.text && `${message.text}\n\nUnsubscribe: ${link}`,
+  }
+}
+```
+
+- With `executeCompliantSend`, send `withLink(message)` instead of `message`.
+- With `createSelfManaged`, pass `mail: { send: (message) => mail.send(withLink(message)) }`.
+- For a campaign through Brevo, write `<a href="{{ unsubscribe }}">Unsubscribe</a>` into its `html`. [Brevo puts everybody's own link there](https://help.brevo.com/hc/en-us/articles/209553645-Insert-a-custom-unsubscribe-link-in-your-emails).
+
+### At Postmark
 
 Postmark asks for a [broadcast stream](https://postmarkapp.com/support/article/1207-how-to-create-and-send-through-message-streams) for newsletters: `postmark(serverToken, { messageStream: 'broadcast' })`. It [puts its own unsubscribe link](https://postmarkapp.com/support/article/1299-how-to-include-a-list-unsubscribe-header) in these emails and sends nothing more to people who use it. Its [webhook](https://postmarkapp.com/developer/webhooks/subscription-change-webhook) tells your app who they are. To use your own link there, ask Postmark's support.
 

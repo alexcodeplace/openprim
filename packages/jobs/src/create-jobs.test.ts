@@ -70,6 +70,18 @@ describe.each([['Postgres', postgres], ['D1', d1]] as const)('jobs on %s', (name
   })
   afterAll(async () => stop?.())
 
+  it('notices a table with the name of ours that is not ours', async () => {
+    const other = await open()
+    try {
+      // It has the columns of our index, so only the look at the others tells.
+      await other.db.execute(sql`CREATE TABLE jobs (id integer PRIMARY KEY, status text, scheduled_for text)`)
+      await expect(pushSchema(other.db as PortableQuerier<typeof schema>)).rejects.toThrow()
+      await expect(other.db.execute(sql`DROP INDEX jobs_due_idx`)).rejects.toThrow()
+    } finally {
+      await other.stop()
+    }
+  })
+
   it('runs a job right after it was added, once, with what its schema made of the data', async () => {
     const jobs = create()
     const id = await jobs.add(db, 'double', { n: 2 })
@@ -359,6 +371,12 @@ describe('what waits in the tables of an earlier version', () => {
     return { ran, jobs: createJobs({ db, handlers: { mail: { schema: doubled, run: (n, { id }) => { ran.push([id, n]) } } }, ...options }) }
   }
   const insert = async (values: string) => (await db.execute(sql.raw(`INSERT INTO jobs ${values} RETURNING id`)))[0]!.id as string
+
+  it('notices an outbox that is not ours', async () => {
+    await db.execute(sql`DROP TABLE outbox`)
+    await db.execute(sql`CREATE TABLE outbox (id integer PRIMARY KEY, message text)`)
+    await expect(pushOutbox(db)).rejects.toMatchObject({ cause: { code: '42703' } })
+  })
 
   it('runs jobs that wait, with the tries that they have left', async () => {
     const fresh = await insert(`(type, payload, scheduled_for) VALUES ('mail', '{"n":1}', '2026-01-01T00:00:00.123456Z')`)

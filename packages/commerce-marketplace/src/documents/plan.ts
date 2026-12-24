@@ -5,7 +5,7 @@ import type { Actor } from '@openprim/util/actor'
 import { vendorById, now } from '../settlement/rows.js'
 import { marketplaceInvoiceSelection, marketplaceInvoiceCurrent, purchaseInvoicePlan, type MarketplaceDocumentsSchema } from './schema.js'
 import type { MarketplaceDocumentDependencies, MarketplaceDocumentRule } from './types.js'
-import { integrity, MarketplaceDocumentError, safely } from './errors.js'
+import { integrity, safely, unconfigured } from './errors.js'
 import { checkedIssuer, selectionView } from './issuers.js'
 import { checkedPlans, components, loadSource, planHash, type Source, type PlanRow } from './source.js'
 import { saleLines } from './build.js'
@@ -27,11 +27,13 @@ async function selectedIssuers<S extends MarketplaceDocumentsSchema>(tx: Postgre
         .innerJoin(marketplaceInvoiceSelection, eq(marketplaceInvoiceSelection.id, marketplaceInvoiceCurrent.selectionId))
         .where(and(eq(marketplaceInvoiceCurrent.vendorId, vendor.id), eq(marketplaceInvoiceCurrent.marketplaceKey, deps.policy.marketplaceKey),
           eq(marketplaceInvoiceCurrent.currency, source.purchase.currency))).limit(1)
-      if (!current) throw new MarketplaceDocumentError('MARKETPLACE_DOCUMENT_UNCONFIGURED')
+      if (!current) throw unconfigured('issuer', `Seller ${vendor.id} has chosen no invoice account for ${source.purchase.currency}`)
       const selection = current.selection
       await selectionView(selection)
       integrity(selection.vendorId === vendor.id && selection.marketplaceKey === deps.policy.marketplaceKey && selection.ownerUserId === vendor.ownerUserId)
-      if (selection.currency !== rule.currency || selection.language !== rule.language) throw new MarketplaceDocumentError('MARKETPLACE_DOCUMENT_UNCONFIGURED')
+      if (selection.currency !== rule.currency || selection.language !== rule.language) {
+        throw unconfigured('issuer', `The invoice account of seller ${vendor.id} is not for ${rule.currency} and ${rule.language}, as your policy asks`)
+      }
       result.push({ vendorId: vendor.id, sellerOwnerUserId: vendor.ownerUserId, issuerId: selection.issuerId })
     }
   }
@@ -56,12 +58,12 @@ export async function prepareMarketplacePurchase<S extends MarketplaceDocumentsS
       await checkedPlans(scoped, source, deps.policy.marketplaceKey)
       return purchase
     }
-    if (purchase.state !== 'ready') throw new MarketplaceDocumentError('MARKETPLACE_DOCUMENT_UNCONFIGURED')
+    if (purchase.state !== 'ready') throw unconfigured('purchase', `Purchase ${purchase.id} was made without invoices`)
     const rule = deps.policy.rules.find(item => item.currency === purchase.currency)
-    if (!rule) throw new MarketplaceDocumentError('MARKETPLACE_DOCUMENT_UNCONFIGURED')
+    if (!rule) throw unconfigured('policy', `Your policy has no rule for ${purchase.currency}`)
     const slices = await selectedIssuers(scoped, source, deps, rule)
     const value = await deps.parties.readBuyerParty(scoped, purchase.buyerUserId)
-    if (value === null) throw new MarketplaceDocumentError('MARKETPLACE_DOCUMENT_UNCONFIGURED')
+    if (value === null) throw unconfigured('buyerParty', `parties.readBuyerParty has nobody for buyer ${purchase.buyerUserId}`)
     const party = v.party(value), createdAt = await now(scoped)
     for (const slice of slices) {
       const items = components(source, slice.vendorId)

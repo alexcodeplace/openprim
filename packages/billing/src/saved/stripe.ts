@@ -8,6 +8,8 @@ import {
 import { checkStripeAmount, fromStripeAmount, toStripeAmount } from '../stripe-amount.js'
 import { DEFAULT_API_VERSION } from '../stripe-api-version.js'
 
+/** From 2026-09-30 on, Stripe's API takes no fixed list of payment methods. Only the call that has one asks for this version. */
+const WITH_METHOD_LIST = '2026-04-22.dahlia'
 /** Marks what this file makes at Stripe. */
 const SAVED = { openprim: 'saved' } as const
 /** Marks a charge that the buyer may pay at Stripe's form. */
@@ -74,7 +76,7 @@ export function stripeSaved(secretKey: string, options: { stripe?: Stripe; apiVe
         // With automatic payment methods, Stripe can ask for a `return_url` when it confirms, and nobody is there to return. When the
         // bank wants the buyer, Stripe's form offers these, and a card beside Link.
         payment_method_types: type === 'link' ? ['link', 'card'] : [type], metadata: { ...metadata, ...SAVED, chargeKey },
-      }, { idempotencyKey: chargeKey }).catch(conflict(chargeKey, `${money(amount, currency)} from ${methodRef}`))
+      }, { idempotencyKey: chargeKey, apiVersion: WITH_METHOD_LIST }).catch(conflict(chargeKey, `${money(amount, currency)} from ${methodRef}`))
       return { providerRef: intent.id }
     },
 

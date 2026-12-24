@@ -1,4 +1,5 @@
 import { createMail, type MailMessage } from '@openprim/mail'
+import { sha256 } from '@openprim/util/crypto'
 import { normalizeEmail } from './compliance.js'
 import {
   MarketingProviderError,
@@ -13,7 +14,6 @@ import {
   type SendCampaignResult,
   type SuppressionEntry,
 } from './index.js'
-import { sha256 } from './sha256.js'
 
 export type SelfManagedMail = {
   send(msg: MailMessage): Promise<{ id: string; provider: string; duplicate?: true }>

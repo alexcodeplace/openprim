@@ -23,6 +23,13 @@ async function setup() {
   return { db, ...start({ db, secret: 'better-auth-test-secret', baseURL: 'http://localhost' }) }
 }
 
+it.each(['platform_accounts', 'session', 'account', 'verification', 'jwks'])('pushSchema notices a table %s that is not ours', async (name) => {
+  const db = pglite(betterAuthSchema)
+  await db.execute(sql.raw(`CREATE TABLE ${name} (id text PRIMARY KEY, note text)`))
+  await expect(pushSchema(db)).rejects.toMatchObject({ cause: { code: '42703' } })
+  await db.$client.close()
+})
+
 describe('createBetterAuth', () => {
   it('signs in, stays signed in and signs out, with the cookies of Better Auth', async () => {
     const { auth, db, visitor } = await setup()

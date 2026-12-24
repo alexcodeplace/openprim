@@ -4,6 +4,12 @@ It turns a cart into a paid order, with [Stripe](#stripe), [PayPal](#paypal) or 
 
 More on the package page: [openprim.net/packages/commerce-checkout](https://openprim.net/packages/commerce-checkout)
 
+```sh
+npm install @openprim/commerce-checkout @openprim/billing @openprim/commerce-fulfillment @openprim/util @openprim/db drizzle-orm
+```
+
+For Stripe, install `stripe`, too.
+
 A shop with several sellers uses the purchases of `@openprim/commerce-marketplace` instead.
 
 ## PayPal
@@ -12,6 +18,7 @@ A shop with several sellers uses the purchases of `@openprim/commerce-marketplac
 
 ```ts
 import { paypal } from '@openprim/billing/paypal'
+import type { CheckoutInput } from '@openprim/commerce-checkout'
 import { paypalCheckout } from '@openprim/commerce-checkout/paypal'
 import { fulfillOrder } from '@openprim/commerce-fulfillment'
 import type { Actor } from '@openprim/util/actor'
@@ -87,8 +94,10 @@ code and no retries of your own:
 
 ```ts
 import { stripe } from '@openprim/billing/stripe'
+import type { CheckoutInput } from '@openprim/commerce-checkout'
 import { stripeCheckout } from '@openprim/commerce-checkout/stripe'
 import { fulfillOrder } from '@openprim/commerce-fulfillment'
+import type { Actor } from '@openprim/util/actor'
 
 const checkout = stripeCheckout({
   db,

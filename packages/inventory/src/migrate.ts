@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm'
 import type { Querier } from '@openprim/db'
+import { createInTurn } from '@openprim/db/locking'
 import type { InventorySchema } from './schema.js'
 
 export class InventoryMigrateError extends Error {
@@ -125,7 +126,7 @@ const MIGRATION_STATEMENTS = [
 export async function pushSchema(db: Querier<InventorySchema>): Promise<void> {
   try {
     for (const statement of MIGRATION_STATEMENTS) {
-      await db.execute(statement)
+      await db.execute(createInTurn(statement))
     }
   } catch (e) {
     throw new InventoryMigrateError(e instanceof Error ? e.message : String(e))

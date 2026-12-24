@@ -67,7 +67,8 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@openprim/mail": "workspace:^"
+    "@openprim/mail": "workspace:^",
+    "@openprim/util": "workspace:^"
   },
   "devDependencies": {
     "@openprim/mail": "workspace:*",

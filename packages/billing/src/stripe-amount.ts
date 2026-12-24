@@ -2,7 +2,7 @@ import { assertAmount } from './amount.js'
 import { InvalidAmountError } from './errors.js'
 
 /** These two have no decimals, but Stripe counts them with two: for 5 ISK it wants 500. */
-const TWO_DECIMALS_AT_STRIPE = new Set(['ISK', 'UGX'])
+export const TWO_DECIMALS_AT_STRIPE: ReadonlySet<string> = new Set(['ISK', 'UGX'])
 /** These have three decimals, and Stripe takes only amounts whose last one is 0. */
 const THREE_DECIMALS = new Set(['BHD', 'JOD', 'KWD', 'OMR', 'TND'])
 
