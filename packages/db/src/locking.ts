@@ -1,6 +1,6 @@
 import { entityKind, sql, type SQL } from 'drizzle-orm'
 import type { PgTransactionConfig } from 'drizzle-orm/pg-core'
-import type { Dialect, Querier, Schema } from './index.js'
+import type { Dialect, Querier, Schema, Transaction } from './index.js'
 import type { D1Client, PortableQuerier } from './sqlite/d1.js'
 import { isDrizzleTransaction, TransactionCapabilityError } from './transaction.js'
 
@@ -32,6 +32,20 @@ export function createInTurn(statement: string | SQL): SQL {
   const create = typeof statement === 'string' ? sql.raw(statement) : statement
   // The number says "openprim". It only has to be the same everywhere.
   return sql`DO $openprim$ BEGIN PERFORM pg_advisory_xact_lock(8030029660608948589); ${create}; END $openprim$`
+}
+
+/**
+ * One at a time: whoever asks for the same name in another transaction waits here until yours has ended. Give the name everything that makes it
+ * the same work, such as `invoice-number:${shopId}`.
+ *
+ * Only for a transaction of Postgres. Anywhere else the lock would end with its own statement, so that throws
+ * `TransactionCapabilityError`. On D1, a `batch` is one at a time already.
+ */
+export async function lock<S extends Schema>(tx: Transaction<S>, name: string): Promise<void> {
+  // An empty name is a variable that is missing, and everybody would wait for everybody.
+  if (typeof name !== 'string' || !name.trim()) throw new TypeError('the name of a lock must not be empty')
+  if (!isDrizzleTransaction(tx)) throw new TransactionCapabilityError('inactive')
+  await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${name}, 0))`)
 }
 
 /**

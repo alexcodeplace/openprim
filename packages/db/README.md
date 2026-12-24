@@ -57,6 +57,26 @@ await db.transaction(async (tx) => {
   let our errors through. `fromDrizzle(db).transaction(…)` has both checks.
 - It is for Postgres. For D1, use `createD1Client`.
 
+## One at a time
+
+`lock` lets one transaction after the other do the same work. Whoever asks for the same name waits until yours has ended:
+
+```ts
+import { lock } from '@openprim/db/locking'
+
+await db.transaction(async (tx) => {
+  await lock(tx, `invoice-number:${shopId}`)
+  const number = await highestInvoiceNumber(tx, shopId) + 1
+  await saveInvoice(tx, { shopId, number })
+})
+```
+
+- Put everything into the name that makes it the same work. With only `invoice-number`, all shops would wait for each other.
+- It is the same lock as `pg_advisory_xact_lock(hashtextextended(name, 0))` in SQL, so you can change your code one place at a time.
+- If a row exists that stands for the work, `SELECT … FOR UPDATE` on that row does the same. `lock` is for when there is none yet.
+- Take two locks in the same order everywhere, or two transactions wait for each other, and Postgres ends one of them.
+- It needs a transaction of Postgres. A client without transactions, such as Neon over HTTP, does not fit, and D1 runs a `batch` as one step anyway.
+
 ## Set-based reads and writes
 
 `@openprim/db/set-based` handles a whole set of keys or rows in one statement instead of one round trip per item.

@@ -2,8 +2,8 @@ import { PGlite } from '@electric-sql/pglite'
 import { sql } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/pglite'
 import { describe, it, expect, vi } from 'vitest'
-import type { Querier } from './index.js'
-import { createInTurn, isD1Client, supportsPostgresTransactions, withAdvisoryLock } from './locking.js'
+import { fromDrizzle, type Querier, type Transaction } from './index.js'
+import { createInTurn, isD1Client, lock, supportsPostgresTransactions, withAdvisoryLock } from './locking.js'
 import { createNeonHttpClient } from './postgres/neon-http.js'
 import { createPgliteClient } from './postgres/pglite.js'
 import { createD1Client } from './sqlite/d1.js'
@@ -59,6 +59,57 @@ describe('isD1Client', () => {
     try {
       expect(isD1Client(db)).toBe(false)
       await db.transaction(async (tx) => expect(isD1Client(tx)).toBe(false))
+    } finally {
+      await db.$client.close()
+    }
+  })
+})
+
+describe('lock', () => {
+  type Executes = { execute(query: ReturnType<typeof sql>): PromiseLike<unknown> }
+  const keys = async (db: Executes, query: ReturnType<typeof sql>) => {
+    const result = await db.execute(query)
+    return (Array.isArray(result) ? result : (result as { rows: unknown[] }).rows).map((row) => (row as { key: string }).key)
+  }
+  /** The numbers of the locks that are held, as the server lists them. */
+  const held = (db: Executes) => keys(db, sql`SELECT ((classid::bigint << 32) | objid::bigint)::text AS key FROM pg_locks WHERE locktype = 'advisory' ORDER BY 1`)
+
+  it('holds a name until the transaction ends, on every kind of transaction', async () => {
+    const db = createPgliteClient()
+    const client = new PGlite()
+    const plain = drizzle(client)
+    try {
+      await db.transaction(async (tx) => {
+        await lock(tx, 'number:a')
+        await lock(tx, 'number:a') // again does nothing
+        // The same lock as in SQL that you wrote yourself.
+        expect(await held(tx)).toEqual(await keys(tx, sql`SELECT hashtextextended('number:a', 0)::text AS key`))
+        await tx.transaction((nested) => lock(nested, 'number:b'))
+        expect(await held(tx)).toHaveLength(2)
+      })
+      expect(await held(db)).toEqual([])
+      await plain.transaction(async (tx) => {
+        await lock(fromDrizzle(tx), 'number:a')
+        expect(await held(tx)).toHaveLength(1)
+      })
+    } finally {
+      await db.$client.close()
+      await client.close()
+    }
+  })
+
+  it('refuses what is no open transaction, and an empty name', async () => {
+    const db = createPgliteClient()
+    try {
+      let ended!: Transaction
+      await db.transaction(async (tx) => {
+        ended = tx
+        for (const empty of ['', ' ', undefined]) await expect(lock(tx, empty as string)).rejects.toThrow('must not be empty')
+      })
+      const neon = createNeonHttpClient({ connectionString: 'postgresql://user:pass@db.example.test/app' })
+      for (const outside of [db, neon, ended, createD1Client({})]) {
+        await expect(lock(outside as unknown as Transaction, 'number:a')).rejects.toSatisfy(isTransactionCapabilityError)
+      }
     } finally {
       await db.$client.close()
     }
