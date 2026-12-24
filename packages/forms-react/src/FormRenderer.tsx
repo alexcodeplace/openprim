@@ -7,7 +7,7 @@ import {
   Checkbox,
   RadioGroup,
   Radio,
-} from '@openprim/ui-primitives/radix'
+} from '@openprim/ui-primitives'
 import { useFormSubmit } from './useFormSubmit.js'
 import type { SubmitFn } from './seams.js'
 

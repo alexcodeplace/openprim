@@ -1,0 +1,6 @@
+/* The one line of styles. In the CSS file of your app:
+     @import 'tailwindcss';
+     @import '@openprim/ui-primitives/styles.css'; */
+@import '@openprim/ui-tokens/base.css';
+@import '@openprim/ui-tokens/theme.css';
+@source './dist/**/*.js';

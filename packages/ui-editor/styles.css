@@ -1,0 +1,2 @@
+/* Lets Tailwind find the classes of the editors. Colors and spacing come from @openprim/ui-tokens. */
+@source './dist/**/*.js';

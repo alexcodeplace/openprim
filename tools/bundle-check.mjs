@@ -1802,41 +1802,27 @@ if (fieldsReactBytes > 140 * 1024) {
 }
 console.log(`WORKERS-SAFE PASS: selected fields-react complete bundle ${fieldsReactBytes} bytes`)
 
-// @openprim/ui-primitives — a representative sample of generated subpaths
-// must RESOLVE through the package `exports` map (exhaustive per-subpath symmetry +
-// dist-existence is covered by `check:subpath-exports` in `verify`). esbuild honors
-// `exports`; a missing/misnamed subpath fails with "Could not resolve", so a clean
-// build IS the deep-import oracle.
-// react / react-dom / ui-tokens / radix / cva are externalized (adopter-supplied).
+// @openprim/ui-primitives — everything comes from the main path, so a page with one button must not carry the calendar,
+// the lists or the other controls.
 const uiPrimEntry = 'tmp-ui-primitives-entry.mjs'
-writeFileSync(
-  uiPrimEntry,
-  [
-    "import { Breadcrumbs } from '@openprim/ui-primitives/Breadcrumbs'",
-    "import { PalettePicker } from '@openprim/ui-primitives/PalettePicker'",
-    "import { Button } from '@openprim/ui-primitives/Button'",
-    "import { cn } from '@openprim/ui-primitives/cva'",
-    'globalThis.x = [Breadcrumbs, PalettePicker, Button, cn]',
-  ].join('\n'),
-)
-try {
-  await build({
-    entryPoints: [uiPrimEntry],
-    bundle: true,
-    write: false,
-    format: 'esm',
-    logLevel: 'silent',
-    external: ['react', 'react-dom', '@openprim/ui-tokens', 'class-variance-authority', '@radix-ui/*', 'react-day-picker'],
-  })
-} catch (err) {
-  rmSync(uiPrimEntry)
-  console.error('DEEP-IMPORT FAIL: a ui-primitives subpath did not resolve through exports')
-  console.error(String(err))
-  process.exit(1)
-} finally {
-  rmSync(uiPrimEntry, { force: true })
+writeFileSync(uiPrimEntry, "import { Button } from '@openprim/ui-primitives'; globalThis.x = Button")
+const uiPrimResult = await build({
+  entryPoints: [uiPrimEntry],
+  bundle: true,
+  write: false,
+  format: 'esm',
+  logLevel: 'silent',
+  external: ['react', 'react-dom', 'class-variance-authority', '@radix-ui/*', 'react-day-picker', '@tanstack/react-virtual'],
+})
+rmSync(uiPrimEntry)
+const uiPrimOut = uiPrimResult.outputFiles[0].text
+for (const token of ['react-day-picker', '@tanstack/react-virtual', '@radix-ui/react-dialog', '@radix-ui/react-select']) {
+  if (uiPrimOut.includes(token)) {
+    console.error(`TREE-SHAKE FAIL: one Button from ui-primitives brings ${token}`)
+    process.exit(1)
+  }
 }
-console.log('DEEP-IMPORT PASS: ui-primitives Breadcrumbs/PalettePicker/Button/cva resolve via exports')
+console.log('TREE-SHAKE PASS: one Button from ui-primitives brings no other control')
 
 // @openprim/i18n-content `.` — headless EAV content store: must NOT pull react or host SDKs
 const i18nContentEntry = 'tmp-i18n-content-entry.mjs'

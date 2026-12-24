@@ -2,7 +2,7 @@ import {
   Button, Calendar, Cluster, Container, Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle, DialogTrigger, Divider, DropdownMenu,
   DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Field, Grid, Input, Radio, RadioGroup, Select, SelectContent, SelectItem,
   SelectTrigger, SelectValue, Stack, Tabs, TabsList, TabsTrigger,
-} from '@openprim/ui-primitives/radix'
+} from '@openprim/ui-primitives'
 import { useState } from 'react'
 
 function Country() {

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Selector, installAnchorPositioningFallback } from '@openprim/ui-primitives/astryx'
+import { Selector, installAnchorPositioningFallback } from '@openprim/ui-astryx'
 
 // Regression fixture for the anchor-positioning fallback (Firefox < 147, Safari < 26). Each
 // Selector opens a layer that Astryx positions with inline CSS anchor positioning. The page URL
