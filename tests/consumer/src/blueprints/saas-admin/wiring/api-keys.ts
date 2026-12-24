@@ -1,4 +1,7 @@
-/** Keys with which the programs of a customer use the app. A key belongs to the team, so it stays when the person who made it leaves. */
+/**
+ * Keys with which the programs of a customer use the app. A key belongs to the team, so it goes on working when the person who made it leaves.
+ * Revoke it then, if they can have kept it.
+ */
 import { dbApiKeys } from '@openprim/auth/api-keys'
 import { assertCan, type Actor } from '@openprim/util/actor'
 import { refusal } from '@openprim/util/calls'
@@ -30,8 +33,10 @@ export function createApiKeys(db: Db, { plans, teams }: { plans: Plans; teams: T
     },
     async revoke(actor: Actor, id: string): Promise<void> {
       assertCan(actor, 'keys.manage')
-      if (!(await keys.revoke({ id, owner: teamOf(actor) }))) throw refusal('NOT_FOUND', 404)
-      await record(db, actor, 'key.revoked', ['key', id])
+      await db.transaction(async (tx) => {
+        if (!(await dbApiKeys(tx).revoke({ id, owner: teamOf(actor) }))) throw refusal('NOT_FOUND', 404)
+        await record(tx, actor, 'key.revoked', ['key', id])
+      })
     },
     /** Who sends a request with `Authorization: Bearer <key>`. */
     async actorOf(request: Request): Promise<Actor> {

@@ -3,13 +3,13 @@
  * example runs on PGlite. In an app, `db` is `neon(url, schema)` from `@openprim/db/neon`, for example, and Drizzle Kit makes the tables.
  */
 import { sql } from 'drizzle-orm'
-import { index, pgTable, text, timestamp } from 'drizzle-orm/pg-core'
+import { bigint, index, pgTable, text, timestamp } from 'drizzle-orm/pg-core'
 import { auditSchema, pushSchema as pushAudit } from '@openprim/audit'
 import { apiKeysSchema, pushSchema as pushApiKeys } from '@openprim/auth/api-keys'
 import { customAuthSchema, pushSchema as pushAuth } from '@openprim/auth/engine-custom'
 import { linksSchema, pushSchema as pushLinks } from '@openprim/auth/links'
 import { billingSchema, pushSchema as pushBilling } from '@openprim/billing/store-db'
-import type { Querier } from '@openprim/db'
+import type { PostgresTransaction, Querier } from '@openprim/db'
 import { pglite } from '@openprim/db/pglite'
 import { pushSchema as pushRateLimits, rateLimitSchema } from '@openprim/db/rate-limit'
 import { entitlementsSchema, pushSchema as pushEntitlements } from '@openprim/entitlements'
@@ -44,6 +44,9 @@ export const subscriptions = pgTable('subscriptions', {
   teamId: text('team_id').notNull(),
   /** Null until the first payment. */
   paidUntil: timestamp('paid_until', { withTimezone: true }),
+  /** The payment that it is paid with until then, and how much that was, for when it is refunded. */
+  paymentId: text('payment_id'),
+  amount: bigint('amount', { mode: 'bigint' }),
   createdAt,
 }, (table) => [index('subscriptions_team_idx').on(table.teamId, table.createdAt)])
 
@@ -75,7 +78,8 @@ export async function createDb() {
       id text PRIMARY KEY, team_id text NOT NULL, project_id text NOT NULL REFERENCES projects (id) ON DELETE CASCADE, content text,
       created_at timestamptz NOT NULL DEFAULT now())`,
     sql`CREATE INDEX IF NOT EXISTS reports_team_idx ON reports (team_id, created_at)`,
-    sql`CREATE TABLE IF NOT EXISTS subscriptions (id text PRIMARY KEY, team_id text NOT NULL, paid_until timestamptz, created_at timestamptz NOT NULL DEFAULT now())`,
+    sql`CREATE TABLE IF NOT EXISTS subscriptions (
+      id text PRIMARY KEY, team_id text NOT NULL, paid_until timestamptz, payment_id text, amount bigint, created_at timestamptz NOT NULL DEFAULT now())`,
     sql`CREATE INDEX IF NOT EXISTS subscriptions_team_idx ON subscriptions (team_id, created_at)`,
   ]) await db.execute(statement)
   return db
@@ -84,3 +88,4 @@ export async function createDb() {
 export type Db = Awaited<ReturnType<typeof createDb>>
 /** The database, or a transaction of it. */
 export type On = Querier<typeof schema>
+export type Tx = PostgresTransaction<typeof schema>

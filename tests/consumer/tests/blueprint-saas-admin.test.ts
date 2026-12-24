@@ -19,7 +19,7 @@ const PRO_PLAN = 'P-PRO'
 const PASSWORD = 'a long password'
 const DAY = 24 * 60 * 60_000
 
-type Paid = { eventId: string; subscriptionId: string; saleId: string; paidAt: string }
+type Paid = { eventId: string; subscriptionId: string; saleId: string; paidAt: string; refunded?: number }
 
 /** PayPal, as far as this app needs it. Its messages are plain JSON here, and the package checks the real ones. */
 function createFakePaypal() {
@@ -40,7 +40,13 @@ function createFakePaypal() {
     getSubscription: async (id) => ({ ...find(id) }),
     async cancelSubscription({ subscriptionId }) { find(subscriptionId).state = 'CANCELLED' },
     async parseWebhook(raw) {
-      const { eventId, subscriptionId, saleId, paidAt } = JSON.parse(raw) as Paid
+      const { eventId, subscriptionId, saleId, paidAt, refunded } = JSON.parse(raw) as Paid
+      if (refunded !== undefined) {
+        return {
+          kind: 'refund', eventId, subscriptionId, chargeKey: saleId, providerChargeId: saleId, refundKey: `refund:${saleId}:${eventId}`, providerRef: eventId,
+          amount: BigInt(refunded), currency: 'EUR',
+        }
+      }
       return { kind: 'settlement', eventId, subscriptionId, chargeKey: saleId, providerRef: saleId, amount: 1_900n, currency: 'EUR', paidAt }
     },
   }
@@ -180,6 +186,7 @@ describe('blueprint: saas-admin — sign-in → teams → plan → limits → AP
     const bobId = (await page.read('members', team)).answer?.members.find((each: { email: string }) => each.email === email).userId
     expect((await page.write('removeMember', team, { userId: bobId })).status).toBe(200)
     expect((await bob.read('projects', team)).status).toBe(403)
+    expect((await page.read('log', team)).answer?.log.items.map(({ action }: { action: string }) => action)).toEqual(expect.arrayContaining(['member.invited', 'member.joined', 'member.removed']))
   })
 
   it('lets somebody with a team of their own into another one, and signs nobody in with that link', async () => {
@@ -190,6 +197,27 @@ describe('blueprint: saas-admin — sign-in → teams → plan → limits → AP
     expect((await passedOn.write('join', undefined, { team: acme.team, secret: linkTo('globex@example.com') })).answer).toEqual({ join: { signedIn: false } })
     expect((await passedOn.read('projects', globex.team)).status).toBe(401)
     expect((await globex.page.read('myTeams')).answer?.myTeams).toMatchObject([{ name: 'acme', role: 'admin' }, { name: 'globex', role: 'owner' }])
+  })
+
+  it('signs nobody in to an account with a password, also when it has no team yet', async () => {
+    const { page, team } = await start('acme')
+    await signUp('carol@example.com')
+    await page.write('invite', team, { email: 'carol@example.com', role: 'member' })
+    await app.timer()
+    const passedOn = openBrowser()
+    expect((await passedOn.write('join', undefined, { team, secret: linkTo('carol@example.com') })).answer).toEqual({ join: { signedIn: false } })
+    expect((await passedOn.read('myTeams')).status).toBe(401)
+  })
+
+  it('keeps the owner in the team', async () => {
+    const [acme, globex] = [await start('acme'), await start('globex')]
+    await acme.page.write('invite', acme.team, { email: 'globex@example.com', role: 'admin' })
+    await app.timer()
+    await openBrowser().write('join', undefined, { team: acme.team, secret: linkTo('globex@example.com') })
+    const { userId } = (await acme.page.read('members', acme.team)).answer?.members.find(({ role }: { role: string }) => role === 'owner')
+    expect((await globex.page.write('removeMember', acme.team, { userId })).status).toBe(403)
+    expect((await acme.page.write('removeMember', acme.team, { userId })).status).toBe(404)
+    expect((await acme.page.read('projects', acme.team)).status).toBe(200)
   })
 
   it('never shows a team what belongs to another one', async () => {
@@ -292,6 +320,28 @@ describe('blueprint: saas-admin — sign-in → teams → plan → limits → AP
     expect((await acme.page.write('cancelPlan', acme.team)).status).toBe(200)
     // They have paid for this month.
     expect((await acme.page.read('plan', acme.team)).answer?.plan.plan).toBe('pro')
+  })
+
+  it('ends the plan when the last payment is refunded, and not for a part of it or for an earlier one', async () => {
+    const acme = await start('acme')
+    const before = await subscribe(acme, new Date(Date.now() - 30 * DAY))
+    const last = { ...before, eventId: 'second', saleId: 'sale-second', paidAt: new Date().toISOString() }
+    expect((await tellPaypal(last)).status).toBe(200)
+    const plan = async () => (await acme.page.read('plan', acme.team)).answer?.plan.plan
+
+    for (const refund of [{ ...before, eventId: 'refund-1', refunded: 1_900 }, { ...last, eventId: 'refund-2', refunded: 500 }]) {
+      expect((await tellPaypal(refund)).status).toBe(200)
+      expect(await plan()).toBe('pro')
+    }
+    expect((await tellPaypal({ ...last, eventId: 'refund-3', refunded: 1_900 })).status).toBe(200)
+    expect(await plan()).toBe('free')
+    expect((await acme.page.write('issueKey', acme.team)).status).toBe(402)
+  })
+
+  it('gives nothing for a payment of another product', async () => {
+    const { page, team } = await start('acme')
+    expect((await tellPaypal({ eventId: 'other', subscriptionId: 'I-OTHER', saleId: 'sale-other', paidAt: new Date().toISOString() })).status).toBe(200)
+    expect((await page.read('plan', team)).answer?.plan.plan).toBe('free')
   })
 
   it('goes on with a subscription that was started before, and ends every one that takes money', async () => {

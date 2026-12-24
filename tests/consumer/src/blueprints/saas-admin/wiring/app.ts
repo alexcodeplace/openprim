@@ -10,7 +10,7 @@ import { handleCalls, listOf, maybe, oneOf, openWrite, read, refusal, shape, tex
 import { errorResponse } from '@openprim/util/errors'
 import { readBoundedText } from '@openprim/util/outbound-fetch'
 import { createApiKeys } from './api-keys.js'
-import { listLog, teamOf } from './audit.js'
+import { listLog, record, teamOf } from './audit.js'
 import { createSignIn } from './auth.js'
 import { createBilling, type Payments } from './billing.js'
 import type { Db } from './db.js'
@@ -115,9 +115,16 @@ export function createApp(db: Db, { origin, mail, payments, proPlanId, webhooks:
       addWebhook: write({ name: text, url: text, events: listOf(text) }, async (input, actor) => {
         assertCan(actor, 'webhooks.manage')
         await plans.needIntegrations(teamOf(actor))
-        return webhooks.add(actor, input)
+        return db.transaction(async (tx) => {
+          const added = await createTeamWebhooks(tx, webhookOptions).add(actor, input)
+          await record(tx, actor, 'webhook.added', ['webhook', added.webhook.id])
+          return added
+        })
       }),
-      removeWebhook: write({ id: text }, ({ id }, actor) => webhooks.remove({ ...actor, tenantId: teamOf(actor) }, id)),
+      removeWebhook: write({ id: text }, ({ id }, actor) => db.transaction(async (tx) => {
+        await createTeamWebhooks(tx, webhookOptions).remove({ ...actor, tenantId: teamOf(actor) }, id)
+        await record(tx, actor, 'webhook.removed', ['webhook', id])
+      })),
 
       log: read({ cursor: maybe(text) }, ({ cursor }, actor) => listLog(db, actor, cursor)),
     })
