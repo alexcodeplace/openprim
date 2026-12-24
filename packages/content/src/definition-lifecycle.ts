@@ -133,7 +133,10 @@ export type ContentDefinitionEvent =
       authorizationPolicyVersion: string
     }
 
-/** Hears of every change of a content type or status. The queries it returns are saved together with the change, or not at all. */
+/**
+ * Hears of every change of a content type or status. The queries it returns are saved together with the change, or not at all. It is asked
+ * before anything is saved, and on D1 once more when somebody else was faster. So do nothing else in it.
+ */
 export type OnDefinitionChange = (event: ContentDefinitionEvent) => readonly SQLWrapper[]
 
 export interface ContentBackupManifest {

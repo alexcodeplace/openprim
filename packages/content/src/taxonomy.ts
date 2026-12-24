@@ -69,7 +69,7 @@ export interface TermChange {
   readonly after: TermRef | null
 }
 export interface TermChangeOptions {
-  /** Returns queries of yours, for example for an audit log. They are saved together with the change, or not at all. */
+  /** Returns queries of yours, and does nothing else, as in `ChangeOptions`. They are saved together with the change, or not at all. */
   onChange?(change: TermChange): readonly SQLWrapper[]
 }
 
