@@ -1,3 +1,4 @@
+import { monthOf } from './month.js'
 import type { EntitlementsService } from './types.js'
 
 /** What a plan allows for one calendar month in UTC. It has the shape of `EntitlementPolicy` in `@openprim/metering`. */
@@ -27,7 +28,7 @@ export function monthlyLimits(plans: Pick<EntitlementsService, 'can' | 'quota'>)
         meter,
         includedUnits: BigInt(included),
         overage: 'deny',
-        period: { id: at.toISOString().slice(0, 7), startsAt: new Date(Date.UTC(year, month)), endsAt: new Date(Date.UTC(year, month + 1)) },
+        period: monthOf(at),
         version: `${included} a month`,
       }
     },

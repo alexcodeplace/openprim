@@ -1,8 +1,4 @@
-import { defineConfig } from 'vitest/config'
+import { vitestConfig } from '@tooling/vitest-config'
 
-export default defineConfig({
-  test: {
-    testTimeout: 180_000,
-    hookTimeout: 300_000,
-  },
-})
+// One file at a time, so that only one PostgreSQL runs.
+export default vitestConfig.realPg({ test: { maxWorkers: 1 } })
