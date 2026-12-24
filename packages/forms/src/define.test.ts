@@ -66,4 +66,13 @@ describe('parseForm', () => {
     expect(r.ok).toBe(false)
     if (!r.ok) expect(r.error.some((e) => e.code === 'bad-pattern' && e.field === 'code')).toBe(true)
   })
+
+  it('says what is wrong with anything that a database gives, and never throws', () => {
+    for (const def of [null, undefined, 'contact', [], { id: 7, fields: {} }, { id: 'contact', fields: null }, { id: 'contact', fields: 'email' }]) {
+      const r = parseForm(def as unknown as FormDef)
+      expect(r).toMatchObject({ ok: false, error: expect.arrayContaining([expect.objectContaining({ code: 'no-fields' })]) })
+    }
+    const r = parseForm({ id: 'contact', fields: [null, { name: 1, type: 'text', label: 2 }, { name: 'plan', type: 'select', label: 'Plan', options: {} }] } as unknown as FormDef)
+    expect(r.ok ? [] : r.error.map(({ code }) => code)).toEqual(['missing-name', 'missing-label', 'missing-name', 'missing-label', 'no-options'])
+  })
 })
