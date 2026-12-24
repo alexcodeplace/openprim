@@ -1,6 +1,6 @@
 import { and, eq, inArray, isNull } from 'drizzle-orm'
 import type { PostgresTransaction } from '@openprim/db'
-import { createPromotion, sealPromotionPolicy } from '@openprim/commerce-promotions/lifecycle'
+import { createPromotion, sealPromotionPolicy } from '@openprim/commerce-promotions'
 import { bytesToHex } from '../security/bytes-to-hex.js'
 import { referralsTable } from '../schema.js'
 import { ReferralWelcomeError } from './errors.js'

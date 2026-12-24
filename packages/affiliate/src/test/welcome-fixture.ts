@@ -5,7 +5,6 @@ import type { PostgresTransaction } from '@openprim/db'
 import type { AdapterConfig } from '../fraud/types.js'
 import type { FraudHostStore } from '../fraud/host-store.js'
 import { pushSchema as pushPromotionsSchema } from '@openprim/commerce-promotions'
-import { pushPromotionLifecycleSchema } from '@openprim/commerce-promotions/lifecycle'
 import { createProgramLink, recordProgramClick } from '../programs.js'
 import { welcomeDbSchema, pushWelcomeSchema, type WelcomeSignupReader, type ReferralWelcomePolicy } from '../welcome.js'
 import { createPgliteFraudHostStore, usersTable } from './host-store-fixture.js'
@@ -65,7 +64,6 @@ export async function makeWelcomeFixture(): Promise<WelcomeFixtureDb> {
     user_id uuid PRIMARY KEY, event_id text UNIQUE NOT NULL, receipt_id uuid, visitor_ref text, phone text, bot_score integer
   )`)
   await pushPromotionsSchema(db)
-  await pushPromotionLifecycleSchema(db)
   await pushWelcomeSchema(db)
   return db
 }

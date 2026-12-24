@@ -2,7 +2,7 @@ import { isTransactionCapabilityError } from '@openprim/db'
 import { isOrderValidationError, isOrderIntegrityError, isOrderNotChargeableError, isOrderIdempotencyConflictError } from '@openprim/commerce-orders'
 import { isOrderFinanceError } from '@openprim/commerce-orders/finance'
 import { isInventoryItemNotFoundError, isInventoryValidationError, isOversoldError, isStockReservationError } from '@openprim/commerce-inventory'
-import { isPromotionLifecycleError } from '@openprim/commerce-promotions/lifecycle'
+import { isPromotionError } from '@openprim/commerce-promotions'
 import { isAccountError } from '@openprim/ledger/accounts'
 import { isProgramConversionError } from '@openprim/affiliate/conversions'
 import { isReferralWelcomeError } from '@openprim/affiliate/welcome'
@@ -44,7 +44,7 @@ export async function safely<T>(work: () => Promise<T>): Promise<T> {
     if ([isPurchaseError, isTransactionCapabilityError, isOrderValidationError, isOrderIntegrityError,
       isOrderNotChargeableError, isOrderIdempotencyConflictError, isOrderFinanceError, isAccountError,
       isInventoryItemNotFoundError, isInventoryValidationError, isOversoldError, isStockReservationError,
-      isPromotionLifecycleError, isProgramConversionError, isReferralWelcomeError, isManualShipmentError,
+      isPromotionError, isProgramConversionError, isReferralWelcomeError, isManualShipmentError,
       isShippingQuoteError, isTaxPricingError].some(test => test(error))) throw error
     throw new PurchaseError('PURCHASE_INTEGRITY')
   }

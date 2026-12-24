@@ -1449,7 +1449,7 @@ console.log('WORKERS-SAFE PASS: commerce-orders/returns externalizes drizzle/db/
 const promotionsCoreEntry = 'tmp-commerce-promotions-core-entry.mjs'
 writeFileSync(
   promotionsCoreEntry,
-  "import { validatePromo, applyPromo, getPromoByCode, recordRedemption, pushSchema } from '@openprim/commerce-promotions'; globalThis.x = [validatePromo, applyPromo, getPromoByCode, recordRedemption, pushSchema];",
+  "import { validatePromo, applyPromo, checkPromo, redeemPromo, releasePromo, pushSchema } from '@openprim/commerce-promotions'; globalThis.x = [validatePromo, applyPromo, checkPromo, redeemPromo, releasePromo, pushSchema];",
 )
 
 const promotionsCoreResult = await build({
@@ -1944,7 +1944,7 @@ if (shippingQuoteBytes > 16 * 1024 || shippingQuoteInputs.some(input => /(?:driz
 }
 console.log(`TREE-SHAKE PASS: shipping quotes ${shippingQuoteBytes} bytes, no manual/database/token runtime`)
 
-// Pure promotion consumers do not acquire the optional recipient/reservation engine.
+// An app that only computes discounts gets none of the calls for the database.
 const promotionMathBundle = await build({
   stdin: {
     contents: "import { applyPromo, validatePromo } from '@openprim/commerce-promotions'; globalThis.promotionMath = [applyPromo, validatePromo];",
@@ -1954,10 +1954,10 @@ const promotionMathBundle = await build({
   external: ['drizzle-orm', '@openprim/db'],
 })
 const promotionMathOutput = promotionMathBundle.outputFiles[0].text
-for (const token of ['promo_reservation', 'promo_recipient', 'reservePromotion', 'createPromotion', 'readCheckout']) {
-  if (promotionMathOutput.includes(token)) throw new Error(`Promotion math imported optional lifecycle runtime: ${token}`)
+for (const token of ['redeemPromo', 'releasePromo', 'createPromotion', 'listPromotions']) {
+  if (promotionMathOutput.includes(token)) throw new Error(`Promotion math imported a call for the database: ${token}`)
 }
-console.log(`TREE-SHAKE PASS: promotion math ${Buffer.byteLength(promotionMathOutput, 'utf8')} bytes, no optional recipient/reservation engine`)
+console.log(`TREE-SHAKE PASS: promotion math ${Buffer.byteLength(promotionMathOutput, 'utf8')} bytes, no calls for the database`)
 
 // Pure commission math does not acquire paid-conversion state or account orchestration.
 const commissionMathBundle = await build({
@@ -2041,7 +2041,7 @@ const legacyStatusBundle = await build({
   external: ['drizzle-orm', '@openprim/db', '@openprim/billing'],
 })
 const legacyStatusOutput = legacyStatusBundle.outputFiles[0].text
-for (const name of ['purchase_session', 'freezeProgramConversion', 'recordOrderPayment', 'reservePromotion', 'purchase.changed']) {
+for (const name of ['purchase_session', 'freezeProgramConversion', 'recordOrderPayment', 'redeemPromo', 'purchase.changed']) {
   if (legacyStatusOutput.includes(name)) throw new Error(`Legacy status reader imports optional purchase runtime: ${name}`)
 }
 console.log(`TREE-SHAKE PASS: legacy checkout status ${Buffer.byteLength(legacyStatusOutput, 'utf8')} bytes, no optional purchase/reward orchestration`)

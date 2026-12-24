@@ -4,8 +4,7 @@ import { order } from '@openprim/commerce-orders'
 import { orderFinance } from '@openprim/commerce-orders/finance'
 import { inventoryItem, stockReservation } from '@openprim/commerce-inventory'
 import type { StockCommitmentReader } from '@openprim/commerce-inventory/commitments'
-import { promo } from '@openprim/commerce-promotions'
-import { promoReservation, type PromotionCheckoutReader } from '@openprim/commerce-promotions/lifecycle'
+import { promo, promoReservation, type CheckPromoInput } from '@openprim/commerce-promotions'
 import type { ProgramPurchaseReader } from '@openprim/affiliate/conversions'
 import { manualShipment } from '@openprim/commerce-fulfillment/manual'
 import { shipment } from '@openprim/commerce-fulfillment'
@@ -31,17 +30,26 @@ export async function firstPurchase<S extends PurchaseDbSchema>(tx: PostgresTran
     or(lt(order.createdAt, row.createdAt), and(eq(order.createdAt, row.createdAt), row.orderId === null ? sql`true` : lt(order.id, row.orderId))))).limit(1)
   return unknown ? null : true
 }
-export function promotionReader<S extends PurchaseDbSchema>(deps: PurchaseComposition<S>): PromotionCheckoutReader<S> {
-  return { async readCheckout(tx, id) {
-    const { row, customer } = await lockSession(tx, deps, id)
-    const lines = await lineRows(tx, id)
-    if (row.state !== 'preparing') await snapshot(tx, row)
-    const [other] = await tx.select({ id: order.id }).from(order).where(and(eq(order.buyerUserId, row.buyerUserId),
-      row.orderId === null ? undefined : ne(order.id, row.orderId), inArray(order.status, ['charging', ...PAID_STATES]))).limit(1)
-    return { checkoutId: row.id, userId: row.buyerUserId, state: sourceState(row), isMember: customer.isMember, isFirstPurchase: !other,
-      cart: { currency: row.currency, lines: lines.map(line => ({ lineId: line.variantId, unitPrice: line.unitAmountMinor, qty: line.quantity,
-        vendorId: line.vendorId, productId: line.productId, categoryIds: [...line.categoryIds], tags: [...line.tags] })) } }
-  } }
+/** Whether the buyer has bought something else, or is paying for it. */
+async function hasOtherPurchase<S extends PurchaseDbSchema>(tx: PostgresTransaction<S>, row: SessionRow): Promise<boolean> {
+  const [other] = await tx.select({ id: order.id }).from(order).where(and(eq(order.buyerUserId, row.buyerUserId),
+    row.orderId === null ? undefined : ne(order.id, row.orderId), inArray(order.status, ['charging', ...PAID_STATES]))).limit(1)
+  return other !== undefined
+}
+/** What the promotions package has to know about this purchase. */
+export async function promotionQuestion<S extends PurchaseDbSchema>(tx: PostgresTransaction<S>, row: SessionRow, isMember: boolean): Promise<Omit<CheckPromoInput, 'code' | 'vendorId'>> {
+  const lines = await lineRows(tx, row.id)
+  return { userId: row.buyerUserId, isMember, isFirstPurchase: !(await hasOtherPurchase(tx, row)),
+    cart: { currency: row.currency, lines: lines.map(line => ({ lineId: line.variantId, unitPrice: line.unitAmountMinor, qty: line.quantity,
+      vendorId: line.vendorId, productId: line.productId, categoryIds: [...line.categoryIds], tags: [...line.tags] })) } }
+}
+/** The buyer may have bought something else since the discount for a first purchase was given. */
+export async function assertPromotionStillFits<S extends PurchaseDbSchema>(tx: PostgresTransaction<S>, row: SessionRow): Promise<void> {
+  if (row.promotionReservationId === null) return
+  const [campaign] = await tx.select({ eligibility: promo.eligibility }).from(promoReservation).innerJoin(promo, eq(promo.id, promoReservation.promoId))
+    .where(eq(promoReservation.id, row.promotionReservationId))
+  integrity(campaign !== undefined)
+  if (campaign.eligibility.firstPurchaseOnly && await hasOtherPurchase(tx, row)) throw new PurchaseError('PURCHASE_UNAVAILABLE', 'promotion', 'not_first_purchase')
 }
 export function stockReader<S extends PurchaseDbSchema>(deps: PurchaseComposition<S>, purchaseId: string): StockCommitmentReader<S> {
   return { async readCommitment(tx, target) {

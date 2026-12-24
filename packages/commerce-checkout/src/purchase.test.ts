@@ -6,8 +6,7 @@ import { inventoryItem, stockReservation, sweepStaleReservations } from '@openpr
 import { order, orderLine, orderStep } from '@openprim/commerce-orders'
 import { bindOrderFinance, getOrderFinance, requestOrderRefund, claimOrderRefundDispatch, recordOrderRefundOutcome,
   orderFinance, type OrderPaymentEvidence } from '@openprim/commerce-orders/finance'
-import { promo } from '@openprim/commerce-promotions'
-import { createPromotion, promotionLifecycleSchema, promoReservation } from '@openprim/commerce-promotions/lifecycle'
+import { createPromotion, promo, promoReservation } from '@openprim/commerce-promotions'
 import { openAccount, creditAccount, getAccountBalance, ledgerAccounts } from '@openprim/ledger/accounts'
 import { ledgerEntries } from '@openprim/ledger'
 import { createProgramLink, enrollAffiliate, recordProgramClick } from '@openprim/affiliate/programs'
@@ -409,7 +408,7 @@ describe('complete physical purchase composition', () => {
     const first = await prepare(deps(), request('other-purchase')); await claim(first)
     await expect(claim(discounted)).rejects.toBeDefined()
     expect((await db.select().from(order).where(eq(order.id, discounted.orderId)))[0]?.status).toBe('pending')
-    expect((await db.select().from(promoReservation))[0]?.state).toBe('reserved')
+    expect((await db.select().from(promoReservation))[0]?.state).toBe('consumed')
   })
 
   it('rejects an underfunded item reward even when other items make the aggregate budget sufficient', async () => {

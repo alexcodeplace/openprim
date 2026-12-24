@@ -7,9 +7,9 @@ import { issueReferralWelcome, getReferralWelcome, reviewReferralWelcome, pushWe
 import { _resetVelocityMap } from '@openprim/affiliate/security'
 import { createProgramLink, recordProgramClick } from '@openprim/affiliate/programs'
 import { resetAdaptersForTest, resetFraudAdapterRegistrationForTest } from '@openprim/affiliate/fraud'
-import { getPromotion, replacePromotion, reservePromotion, commitPromotion, reconcilePromotion, getPromotionReservation } from '@openprim/commerce-promotions/lifecycle'
+import { getPromotion, redeemPromo, replacePromotion } from '@openprim/commerce-promotions'
 import { startNativeProofDatabase } from '../../../tools/native-financial-proof-db.mjs'
-import { addUser, addPurchase, users, purchases, paymentReceipts, rows } from './conversion-proof-source.mjs'
+import { addUser, addPurchase, users, purchases, paymentReceipts } from './conversion-proof-source.mjs'
 import { schema, prepareWelcome, register, deps, policy } from './welcome-proof-source.mjs'
 
 _resetVelocityMap()
@@ -57,29 +57,15 @@ async function contend(subject, operations) {
     for (const client of clients) client.release()
   }
 }
-const redemptionSource = {
-  async readCheckout(tx, checkoutId) {
-    const [identity] = await tx.select({ userId: purchases.buyerUserId }).from(purchases).where(eq(purchases.id, checkoutId))
-    if (!identity) return null
-    await tx.select().from(users).where(eq(users.id, identity.userId)).for('update')
-    const [purchase] = await tx.select().from(purchases).where(and(eq(purchases.id, checkoutId), eq(purchases.buyerUserId, identity.userId))).for('update')
-    if (!purchase) return null
-    const subtotal = purchase.lines.reduce((sum, line) => sum + BigInt(line.netMinor), 0n)
-    const saved = rows(await tx.execute(sql`SELECT reservation_id FROM welcome_proof_checkout_promo WHERE checkout_id=${checkoutId}`))[0]
-    const reservation = saved ? await getPromotionReservation(tx, { checkoutId, userId: identity.userId, reservationId: saved.reservation_id }) : null
-    if (saved) assert.ok(reservation)
-    const [payment] = await tx.select().from(paymentReceipts).where(eq(paymentReceipts.checkoutId, checkoutId))
-    if (purchase.state === 'paid') {
-      assert.ok(payment && reservation)
-      assert.equal(payment.paidMinor, subtotal - reservation.discount.total)
-      assert.equal(payment.currency, purchase.currency)
-    }
-    const [prior] = await tx.select({ id: purchases.id }).from(purchases).innerJoin(paymentReceipts, eq(paymentReceipts.checkoutId, purchases.id))
-      .where(and(eq(purchases.buyerUserId, identity.userId), ne(purchases.id, checkoutId))).limit(1)
-    return { checkoutId, userId: purchase.buyerUserId, state: purchase.state, isFirstPurchase: !prior, isMember: false,
-      cart: { currency: purchase.currency, lines: purchase.lines.map(line => ({ lineId: line.lineId, unitPrice: BigInt(line.netMinor), qty: 1,
-        vendorId: line.vendorId, productId: line.productId })) } }
-  },
+/** Uses the code for a purchase, as a checkout does. Two of them for one buyer wait for each other at the buyer. */
+async function redeem(tx, checkoutId, code) {
+  const [{ userId }] = await tx.select({ userId: purchases.buyerUserId }).from(purchases).where(eq(purchases.id, checkoutId))
+  await tx.select().from(users).where(eq(users.id, userId)).for('update')
+  const [purchase] = await tx.select().from(purchases).where(eq(purchases.id, checkoutId))
+  const [prior] = await tx.select({ id: purchases.id }).from(purchases).innerJoin(paymentReceipts, eq(paymentReceipts.checkoutId, purchases.id))
+    .where(and(eq(purchases.buyerUserId, userId), ne(purchases.id, checkoutId))).limit(1)
+  return redeemPromo(tx, { code, checkoutId, userId, isFirstPurchase: !prior, cart: { currency: purchase.currency, lines: purchase.lines.map(line => ({
+    lineId: line.lineId, unitPrice: BigInt(line.netMinor), qty: 1, vendorId: line.vendorId, productId: line.productId })) } })
 }
 try {
   const referrer = await addUser(db), admin = { userId: await addUser(db), isAdmin: true }, seller = await addUser(db)
@@ -158,33 +144,19 @@ try {
   }
   {
     await addPurchase(db, 'welcome-checkout', primary.userId, seller, 'friends')
-    const input = { checkoutId: 'welcome-checkout', userId: primary.userId, vendorId: null, code: primary.promotionCode, holdSeconds: 300 }
-    const outcomes = await contend(primary.userId, [q => q.transaction(tx => reservePromotion(tx, redemptionSource, input)), q => q.transaction(tx => reservePromotion(tx, redemptionSource, input))])
+    const use = q => q.transaction(tx => redeem(tx, 'welcome-checkout', primary.promotionCode))
+    const outcomes = await contend(primary.userId, [use, use])
     assert.ok(outcomes.every(result => result.ok), outcomes.find(result => !result.ok)?.error)
     assert.deepEqual(outcomes[0].value, outcomes[1].value)
-    const reservation = outcomes[0].value
-    assert.equal(reservation.discount.total, 400n)
-    await db.transaction(async tx => {
-      await redemptionSource.readCheckout(tx, 'welcome-checkout')
-      await tx.execute(sql`INSERT INTO welcome_proof_checkout_promo(checkout_id,reservation_id) VALUES ('welcome-checkout',${reservation.reservationId}::uuid)`)
-      await tx.update(purchases).set({ state: 'committed' }).where(eq(purchases.id, 'welcome-checkout'))
-      await commitPromotion(tx, redemptionSource, reservation)
-    })
-    await db.transaction(async tx => {
-      const checkout = await redemptionSource.readCheckout(tx, 'welcome-checkout')
-      const discountedTotal = checkout.cart.lines.reduce((sum, line) => sum + line.unitPrice * BigInt(line.qty), 0n) - reservation.discount.total
-      assert.equal(discountedTotal, 1600n)
-      await tx.insert(paymentReceipts).values({ checkoutId: 'welcome-checkout', ref: 'verified-discounted-payment',
-        currency: checkout.cart.currency, paidMinor: discountedTotal, at: new Date() })
-      await tx.update(purchases).set({ state: 'paid' }).where(eq(purchases.id, 'welcome-checkout'))
-    })
-    assert.equal((await db.transaction(tx => reconcilePromotion(tx, redemptionSource, reservation))).state, 'consumed')
+    assert.equal(outcomes[0].value.ok, true)
+    assert.equal(outcomes[0].value.discount.total, 400n)
+    await db.insert(paymentReceipts).values({ checkoutId: 'welcome-checkout', ref: 'verified-discounted-payment', currency: 'USD', paidMinor: 1600n, at: new Date() })
+    await db.update(purchases).set({ state: 'paid' }).where(eq(purchases.id, 'welcome-checkout'))
     assert.equal((await getPromotion(db, { vendorId: null, promoId: primary.promotionId })).uses, 1)
     assert.deepEqual(await issue(db, primary.userId), primary)
     const stranger = await addUser(db)
     await addPurchase(db, 'foreign-checkout', stranger, seller, 'friends')
-    await assert.rejects(db.transaction(tx => reservePromotion(tx, redemptionSource, { ...input, checkoutId: 'foreign-checkout', userId: stranger })),
-      error => error.code === 'PROMOTION_REJECTED')
+    assert.deepEqual(await db.transaction(tx => redeem(tx, 'foreign-checkout', primary.promotionCode)), { ok: false, reason: 'not_on_allowlist' })
   }
   {
     const source = await register(db, referrer)

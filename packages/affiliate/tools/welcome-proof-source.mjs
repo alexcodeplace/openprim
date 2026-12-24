@@ -2,7 +2,6 @@ import assert from 'node:assert/strict'
 import { eq, sql } from 'drizzle-orm'
 import { integer, pgTable, text, uuid } from 'drizzle-orm/pg-core'
 import { pushSchema as pushPromotionsSchema } from '@openprim/commerce-promotions'
-import { pushPromotionLifecycleSchema } from '@openprim/commerce-promotions/lifecycle'
 import { createProgramLink, recordProgramClick } from '@openprim/affiliate/programs'
 import { welcomeDbSchema, pushWelcomeSchema } from '@openprim/affiliate/welcome'
 import { schema as conversionSchema, prepare, users, fraudHost, addUser, rows } from './conversion-proof-source.mjs'
@@ -28,9 +27,7 @@ export async function prepareWelcome(db) {
   )`)
   await db.execute(sql`CREATE TABLE welcome_proof_settings (id integer PRIMARY KEY, unavailable boolean NOT NULL, config jsonb NOT NULL)`)
   await db.execute(sql`INSERT INTO welcome_proof_settings VALUES (1,false,'{}')`)
-  await db.execute(sql`CREATE TABLE welcome_proof_checkout_promo (checkout_id text PRIMARY KEY REFERENCES conversion_proof_purchase(id), reservation_id uuid NOT NULL)`)
   await pushPromotionsSchema(db)
-  await pushPromotionLifecycleSchema(db)
   await pushWelcomeSchema(db)
 }
 export const signupReader = {

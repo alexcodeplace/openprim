@@ -99,6 +99,19 @@ describe('commerce-promotions migrate', () => {
     ).rejects.toThrow()
   })
 
+  it('takes the limits off that older tables had for a code and for who pays', async () => {
+    const db = createPgliteClient({ schema: promotionsSchema })
+    await pushSchema(db)
+    await db.execute(sql`ALTER TABLE promo_reservation DROP CONSTRAINT promo_reservation_checkout_check,
+      ADD CONSTRAINT promo_reservation_identity_check CHECK (code_snapshot ~ '^[A-Z0-9_-]{1,64}$'),
+      ADD CONSTRAINT promo_reservation_funder_check CHECK ((vendor_id IS NULL AND funder = 'platform') OR (vendor_id IS NOT NULL AND funder = 'vendor'))`)
+    await pushSchema(db)
+    await pushSchema(db)
+    const left = await db.execute(sql`SELECT conname FROM pg_constraint WHERE conrelid = 'promo_reservation'::regclass AND contype = 'c' ORDER BY conname`)
+    expect(JSON.stringify(left)).toContain('promo_reservation_checkout_check')
+    expect(JSON.stringify(left)).not.toMatch(/identity|funder/)
+  })
+
   it('wraps execute failures in PromoMigrateError', async () => {
     const failing = {
       execute: async () => {
