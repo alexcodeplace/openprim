@@ -1,5 +1,5 @@
 import { describe, expect, expectTypeOf, it, vi } from 'vitest'
-import { createMail, MailProviderError, type MailAdapter, type MailMessage } from '@openprim/mail'
+import { createMail, MailProviderError, type MailAdapter, type MailMessage, type MailResult } from '@openprim/mail'
 import { emailChannel, type EmailMessage, type MailSend } from './email.js'
 import { HtmlTemplateContextError, notify, type RenderedMessage } from './index.js'
 
@@ -7,6 +7,8 @@ describe('emailChannel', () => {
   it('takes the mail of @openprim/mail as it is', () => {
     expectTypeOf<EmailMessage>().toEqualTypeOf<MailMessage>()
     expectTypeOf<MailAdapter>().toExtend<{ send: MailSend }>()
+    // `duplicate` is optional, so an adapter fits also when mail calls it something else.
+    expectTypeOf<Awaited<ReturnType<MailSend>>>().toEqualTypeOf<Pick<MailResult, 'id' | 'duplicate'>>()
   })
 
   it('calls fake mail.send with the mapped MailMessage', async () => {

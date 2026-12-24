@@ -2,9 +2,9 @@ import { afterEach, describe, expect, expectTypeOf, it, vi, onTestFinished } fro
 import { PGlite } from '@electric-sql/pglite'
 import { drizzle } from 'drizzle-orm/pglite'
 import type { Querier } from '@openprim/db'
-import { EvaluationError, type AIEvaluationAdapter, type EvaluationErrorCode } from '@openprim/ai/evaluation'
+import { EvaluationError, type AIEvaluationAdapter, type EvaluationErrorCode, type EvaluationSubmission } from '@openprim/ai/evaluation'
 import { createMockEvaluation } from '@openprim/ai/mock'
-import type { DecisionErrorCode } from './decision-model.js'
+import { ERROR_CODES, SUBMISSIONS, type DecisionErrorCode } from './decision-model.js'
 import { decisionModerator, type CommentDecisionAdapter, type CommentDecisionModeratorOptions } from './moderation-decision.js'
 import { getById, moderate, post } from './store.js'
 import { commentsSchema, commentsTableSql, type CommentsSchema } from './schema.js'
@@ -139,6 +139,8 @@ describe('untrusted answers and classifier control', () => {
   it.each([undefined, {}, { ...answer(0.1), model: 'other-model' }, { ...answer(0.1), answers: {} },
     { ...answer(0.1), answers: { spam: { type: 'noul', noul: 0.1 } } },
     { ...answer(0.1), answers: { ...answer(0.1).answers, unexpected: { type: 'boolean', probability: 1 } } },
+    { ...answer(0.1), answers: { spam: Object.assign(Object.create({ inherited: true }), answer(0.1).answers.spam) } },
+    { ...answer(0.1), answers: Object.defineProperty({ ...answer(0.1).answers }, 'hidden', { value: 1 }) },
   ])('rejects missing, mismatched or extra answers %#', async response => {
     await expect(decisionModerator(adapterReturning(response), options()).classify(input())).rejects.toMatchObject({ code: 'COMMENT_MODERATION' })
   })
@@ -176,6 +178,14 @@ describe('without @openprim/ai installed', () => {
   it('takes every evaluation adapter of @openprim/ai, and knows all its error codes', () => {
     expectTypeOf<AIEvaluationAdapter>().toExtend<CommentDecisionAdapter>()
     expectTypeOf<DecisionErrorCode>().toEqualTypeOf<EvaluationErrorCode>()
+    expectTypeOf<(typeof SUBMISSIONS)[number]>().toEqualTypeOf<EvaluationSubmission>()
+  })
+
+  it.each(ERROR_CODES)('hands on the error %s of @openprim/ai', async (code) => {
+    for (const submission of SUBMISSIONS) {
+      const evaluate = async () => { throw new EvaluationError(code, { provider: 'fixture', submission }) }
+      await expect(decisionModerator({ evaluate }, options()).classify(input())).rejects.toMatchObject({ name: 'EvaluationError', code, submission })
+    }
   })
 
   it('takes an adapter of your own', async () => {
@@ -191,9 +201,13 @@ describe('without @openprim/ai installed', () => {
   })
 
   const loop: Record<string, unknown> = {}; loop.self = loop
+  // Small in memory, and without end when every part is copied.
+  let doubled: unknown = 'x'
+  for (let i = 0; i < 28; i++) doubled = [doubled, doubled]
   it.each([
     { criteria: { true: 'It sells something' } }, { criteria: { true: 'a', false: 'b', maybe: 'c' } }, { criteria: { true: ' ', false: 'b' } }, { criteria: null },
     { extra: true }, { instructions: loop }, { instructions: [, 'a'] }, { instructions: { at: new Date(0) } }, { instructions: { count: NaN } }, { instructions: { ask: () => 'x' } },
+    { instructions: { doubled } }, { instructions: 'x'.repeat(1_048_577) }, { instructions: 'é'.repeat(600_000) },
   ])('refuses the question %#', (change) => {
     expect(() => decisionModerator(mock(0.9), { ...options(), question: { ...options().question, ...change } } as never)).toThrow()
   })
