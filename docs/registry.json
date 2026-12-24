@@ -95,7 +95,7 @@
       ]
     },
     "@openprim/audit": {
-      "version": "0.4.0",
+      "version": "0.4.1",
       "directory": "packages/audit",
       "description": "Audit log for TypeScript apps: who changed what, and when. Drizzle on Postgres or Cloudflare D1.",
       "deps": [
@@ -111,7 +111,7 @@
       ]
     },
     "@openprim/auth": {
-      "version": "0.8.0",
+      "version": "0.8.1",
       "directory": "packages/auth",
       "description": "Authentication for TypeScript apps in your own database: sign-in, sessions, password reset and API keys. Drizzle on Postgres or Cloudflare D1.",
       "deps": [
@@ -187,7 +187,7 @@
       ]
     },
     "@openprim/billing": {
-      "version": "0.7.0",
+      "version": "0.7.1",
       "directory": "packages/billing",
       "description": "One TypeScript API for Stripe and PayPal payments: charges, refunds, saved cards and webhooks. Takes payments through Morning, too.",
       "deps": [
@@ -436,7 +436,7 @@
       ]
     },
     "@openprim/commerce-checkout": {
-      "version": "0.5.1",
+      "version": "0.5.2",
       "directory": "packages/commerce-checkout",
       "description": "Checkout for ecommerce apps in TypeScript: from cart to paid order with Stripe or PayPal, on Drizzle and Postgres.",
       "deps": [
@@ -519,7 +519,7 @@
       ]
     },
     "@openprim/commerce-inventory": {
-      "version": "0.4.1",
+      "version": "0.4.2",
       "directory": "packages/commerce-inventory",
       "description": "Inventory for ecommerce apps in TypeScript: hold stock during checkout so two buyers never get the same item. Drizzle and Postgres.",
       "deps": [
@@ -638,7 +638,7 @@
       ]
     },
     "@openprim/commerce-orders": {
-      "version": "0.6.1",
+      "version": "0.6.2",
       "directory": "packages/commerce-orders",
       "description": "Orders, payments, returns and partial refunds for ecommerce apps in TypeScript, with Drizzle and Postgres.",
       "deps": [
@@ -778,7 +778,7 @@
       ]
     },
     "@openprim/content": {
-      "version": "0.6.1",
+      "version": "0.6.2",
       "directory": "packages/content",
       "description": "An embedded headless CMS for Astro, Hono and Cloudflare Workers apps: drafts, scheduling and versions on D1 or Postgres.",
       "deps": [
@@ -814,7 +814,7 @@
       ]
     },
     "@openprim/content-react": {
-      "version": "0.4.1",
+      "version": "0.4.2",
       "directory": "packages/content-react",
       "description": "React editor and hooks for an embedded CMS: write, autosave, schedule and publish posts from your own admin page.",
       "deps": [
@@ -833,7 +833,7 @@
       ]
     },
     "@openprim/db": {
-      "version": "0.5.3",
+      "version": "0.5.4",
       "directory": "packages/db",
       "description": "Typed Drizzle client for Postgres, Neon and Cloudflare D1, with transactions, locks and a rate limiter.",
       "deps": [
@@ -895,7 +895,7 @@
       ]
     },
     "@openprim/entitlements": {
-      "version": "0.4.0",
+      "version": "0.4.1",
       "directory": "packages/entitlements",
       "description": "Subscription plans and feature gating for TypeScript apps: who has which plan, and what it includes. Drizzle and Postgres.",
       "deps": [
@@ -917,7 +917,7 @@
       ]
     },
     "@openprim/fields": {
-      "version": "0.6.1",
+      "version": "0.6.2",
       "directory": "packages/fields",
       "description": "Custom fields and content blocks for any record, with filters. Drizzle on Postgres or Cloudflare D1.",
       "deps": [
@@ -961,7 +961,7 @@
       ]
     },
     "@openprim/forms": {
-      "version": "0.5.3",
+      "version": "0.5.4",
       "directory": "packages/forms",
       "description": "Contact forms for TypeScript apps: validation, spam protection, and submissions saved in your Postgres or Cloudflare D1.",
       "deps": [
@@ -1067,7 +1067,7 @@
       ]
     },
     "@openprim/i18n-content": {
-      "version": "0.3.0",
+      "version": "0.3.1",
       "directory": "packages/i18n-content",
       "description": "Translations for database records: product and post texts in several languages. Drizzle on Postgres or Cloudflare D1.",
       "deps": [
@@ -1128,7 +1128,7 @@
       ]
     },
     "@openprim/inventory": {
-      "version": "0.2.0",
+      "version": "0.2.1",
       "directory": "packages/inventory",
       "description": "Stock across several locations: receipts, transfers, counts and cost of goods.",
       "deps": [
@@ -1177,7 +1177,7 @@
       ]
     },
     "@openprim/jobs": {
-      "version": "0.6.1",
+      "version": "0.6.2",
       "directory": "packages/jobs",
       "description": "Job queue and scheduler for TypeScript on your own Postgres or Cloudflare D1, with retries. Works with Drizzle.",
       "deps": [
@@ -1362,7 +1362,7 @@
       ]
     },
     "@openprim/metering": {
-      "version": "0.3.0",
+      "version": "0.3.1",
       "directory": "packages/metering",
       "description": "Usage metering and limits for SaaS plans in TypeScript: count what each customer uses and stop at the limit. Drizzle and Postgres.",
       "deps": [
@@ -1382,7 +1382,7 @@
       ]
     },
     "@openprim/notifications": {
-      "version": "0.6.1",
+      "version": "0.6.2",
       "directory": "packages/notifications",
       "description": "In-app notifications, email and web push for TypeScript apps, with the inbox in your own Postgres or Cloudflare D1.",
       "deps": [
@@ -1413,7 +1413,7 @@
       ]
     },
     "@openprim/notifications-react": {
-      "version": "0.3.2",
+      "version": "0.3.3",
       "directory": "packages/notifications-react",
       "description": "Notification bell and list for React, for in-app notifications from your own database.",
       "deps": [
@@ -1668,7 +1668,7 @@
       ]
     },
     "@openprim/tenancy": {
-      "version": "0.5.0",
+      "version": "0.5.1",
       "directory": "packages/tenancy",
       "description": "Teams, roles and permissions (RBAC) for multi-tenant TypeScript apps. Drizzle on Postgres or Cloudflare D1.",
       "deps": [],
@@ -1813,7 +1813,7 @@
       ]
     },
     "@openprim/uploads": {
-      "version": "0.4.1",
+      "version": "0.4.2",
       "directory": "packages/uploads",
       "description": "Image uploads in TypeScript: from the browser straight to S3 or Cloudflare R2, with a size limit and a check of the real file type.",
       "deps": [],
@@ -1899,7 +1899,7 @@
       ]
     },
     "@openprim/util": {
-      "version": "0.8.0",
+      "version": "0.8.1",
       "directory": "packages/util",
       "description": "Small TypeScript helpers for web apps: encryption, CSRF, rate limits per visitor, health checks and config.",
       "deps": [],

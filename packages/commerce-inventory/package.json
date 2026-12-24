@@ -1,6 +1,6 @@
 {
   "name": "@openprim/commerce-inventory",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "publishConfig": {
     "access": "public",
     "registry": "https://registry.npmjs.org/"

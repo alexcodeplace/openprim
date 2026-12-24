@@ -1,5 +1,14 @@
 # @openprim/fields
 
+## 0.6.2
+
+### Patch Changes
+
+- b75524c: The README links to a guide on openprim.net that shows the package in a small app.
+- Updated dependencies [b75524c]
+  - @openprim/db@0.5.4
+  - @openprim/util@0.8.1
+
 ## 0.6.1
 
 ### Patch Changes

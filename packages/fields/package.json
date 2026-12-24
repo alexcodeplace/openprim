@@ -1,6 +1,6 @@
 {
   "name": "@openprim/fields",
-  "version": "0.6.1",
+  "version": "0.6.2",
   "publishConfig": {
     "access": "public",
     "registry": "https://registry.npmjs.org/"
