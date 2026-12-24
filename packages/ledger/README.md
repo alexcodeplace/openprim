@@ -5,8 +5,10 @@ It keeps what a customer, a seller or a partner has, in any currency, with every
 More on the package page: [openprim.net/packages/ledger](https://openprim.net/packages/ledger)
 
 ```sh
-npm install @openprim/ledger @openprim/db drizzle-orm
+npm install @openprim/ledger @openprim/billing @openprim/db drizzle-orm
 ```
+
+`@openprim/billing` is only for the first example, which books a payment.
 
 `pushSchema(db)` creates the tables, once: the journal and the balances from the root, vesting from `@openprim/ledger/vesting`. With
 Drizzle Kit, export the tables from your schema file instead. `pushAccountsSchema` below creates all of them, and its own.
