@@ -317,6 +317,16 @@ describe.each(['fifo', 'weighted_average'] as const)('cost of goods and value of
     expect(await books()).toEqual({ cogs: 0, stock: 55 })
   })
 
+  it('the first receipt can be reversed and posted again with the right price', async () => {
+    const { receive, sell, reverse, books } = await shop(method)
+    await receive(LOCATION_A, 2, 50, 8, 'mistake')
+    await reverse('mistake')
+    expect(await books()).toEqual({ cogs: 0, stock: 0 })
+    await receive(LOCATION_A, 3, 5, 9)
+    await sell(LOCATION_A, 2, 10)
+    expect(await books()).toEqual({ cogs: 10, stock: 5 })
+  })
+
   it('a sale gets the cost of the other goods when the receipt that it took from is reversed', async () => {
     const { receive, sell, reverse, books } = await shop(method)
     await receive(LOCATION_A, 2, 50, 8, 'mistake')

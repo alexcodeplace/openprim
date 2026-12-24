@@ -112,9 +112,10 @@ function replay(rows: readonly Movement[], history: History, leftOut: ReadonlySe
 
   for (const row of rows) {
     const qty = qtyOf(row)
-    if (qty === 0 || history.undoing.has(row.id) || leftOut.has(row.id)) continue
+    // Also for a location that has nothing left without these goods.
     const place = places.get(row.locationId) ?? { lots: [], waiting: [], lastCost: undefined }
     places.set(row.locationId, place)
+    if (qty === 0 || history.undoing.has(row.id) || leftOut.has(row.id)) continue
     const transfer = `${row.transferGroup} ${row.holderRef}`
 
     if (qty < 0) {
