@@ -18,6 +18,7 @@ export interface SettingsStore {
 }
 
 export class SettingsValidationError extends Error {
+  get publicError() { return { code: 'SETTINGS_INVALID', status: 422 } }
   override readonly name = 'SettingsValidationError'
   constructor(
     readonly field: string,

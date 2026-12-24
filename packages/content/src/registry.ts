@@ -161,7 +161,19 @@ export type ContentDefinitionErrorCode =
   | 'authorization-drift'
   | 'unsupported-capability'
 
+const FOR_VISITORS: Partial<Record<ContentDefinitionErrorCode, { code: string; status: number }>> = {
+  'invalid-definition': { code: 'CONTENT_TYPE_INVALID', status: 422 },
+  'definition-not-found': { code: 'CONTENT_TYPE_NOT_FOUND', status: 404 },
+  'definition-conflict': { code: 'CONTENT_TYPE_EXISTS', status: 409 },
+  'strategy-conflict': { code: 'CONTENT_TYPE_IN_USE', status: 409 },
+  'stale-definition': { code: 'CONTENT_TYPE_CHANGED', status: 409 },
+  'stale-impact': { code: 'CONTENT_TYPE_CHANGED', status: 409 },
+  'authorization-drift': { code: 'CONTENT_TYPE_CHANGED', status: 409 },
+  'operation-conflict': { code: 'CONTENT_OPERATION_REUSED', status: 409 },
+}
+
 export class ContentDefinitionError extends Error {
+  get publicError() { return FOR_VISITORS[this.code] ?? null }
   override readonly name = 'ContentDefinitionError'
 
   constructor(

@@ -375,10 +375,10 @@ function resolvedFinalGroup(row: FinalGroupRow): ResolvedFieldGroup {
     ...(row.shadowedDbVersion === null ? {} : { shadowedDbVersion: Number(row.shadowedDbVersion) }),
   })
 }
-async function finalGroupRows(db: FieldsLifecycleReader, publishedOnly = false): Promise<readonly FinalGroupRow[]> {
+async function finalGroupRows(db: FieldsLifecycleReader): Promise<readonly FinalGroupRow[]> {
   return lifecycleExecute<FinalGroupRow>(db, sql`SELECT key,origin,version,active,current_revision AS "currentRevision",canonical_hash AS "canonicalHash",definition,shadowed_db_version AS "shadowedDbVersion"
     FROM field_group_definitions
-    ${publishedOnly ? sql`WHERE ${fieldsImportSessionIsVisible(sql`field_group_definitions.host_session_id`)}` : sql.empty()}
+    WHERE ${fieldsImportSessionIsVisible(sql`field_group_definitions.host_session_id`)}
     ORDER BY key`)
 }
 async function finalGroupRow(db: FieldsLifecycleReader, key: string): Promise<FinalGroupRow | null> {
@@ -402,8 +402,8 @@ function codeGroupDefinition(value: FieldGroup | CodeFieldGroup | ResolvedFieldG
 export function defineFieldGroup(group: SimpleFieldGroup | FieldGroup): CodeFieldGroup {
   return Object.freeze({ ...codeGroupDefinition('title' in group ? group : legacyFieldGroupToFinalDefinition(group)), origin: 'code' })
 }
-export async function resolveFieldGroups(db: FieldsLifecycleReader, input: { codeGroups?: readonly CodeFieldGroup[]; publishedOnly?: boolean } = {}): Promise<ResolvedFieldGroup[]> {
-  const rows = await finalGroupRows(db, input.publishedOnly), output = new Map<string, ResolvedFieldGroup>()
+export async function resolveFieldGroups(db: FieldsLifecycleReader, input: { codeGroups?: readonly CodeFieldGroup[] } = {}): Promise<ResolvedFieldGroup[]> {
+  const rows = await finalGroupRows(db), output = new Map<string, ResolvedFieldGroup>()
   for (const row of rows) output.set(row.key, resolvedFinalGroup(row))
   const seen = new Set<string>()
   for (const raw of input.codeGroups ?? []) {
