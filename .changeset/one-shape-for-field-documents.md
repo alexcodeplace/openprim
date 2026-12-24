@@ -17,6 +17,7 @@ In the table, `ref` is `{ type, id }` where it was `{ entityType, entityId }`, a
 | `restoreFieldsRevision(tx, ref, revisionId, { expectedVersion, operationId, expectedTransactionIdentity, parentRevisionId }, context)` | `restoreFieldsRevision(db, actor, { ref, revisionId, expectedVersion, operationId, parentRevisionId }, options)` |
 | `getFieldsRevision(db, ref, revisionId, context)` | `getFieldsRevision(db, actor, { ref, revisionId }, options)` |
 | `listFieldsRevisions(db, ref, { limit, cursor, kind }, context)` | `listFieldsRevisions(db, actor, { ref, limit, cursor, kind }, options)` |
+| `nextCursor` and `cursor` of that list are `{ createdAt, id }`, type `FieldsRevisionCursor` | a text, or `null` at the end. Pass it back as you got it |
 | `diffFieldsRevisions(db, ref, leftRevisionId, rightRevisionId, context)` | `diffFieldsRevisions(db, actor, { ref, leftRevisionId, rightRevisionId }, options)` |
 | type `FieldsMutationOptions` | `OptionsValuesCommand` |
 | types `BlockDocumentMutationOptions`, `FieldsRevisionMutation` for these calls | `BlockDocumentCommand`, `FieldsRevisionCommand` |
