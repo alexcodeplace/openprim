@@ -45,11 +45,11 @@ function deferred<T>() { let resolve!: (value: T) => void, reject!: (error: unkn
   const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no }); return { promise, resolve, reject } }
 function Surface() {
   const state = useSellerSettlement()
-  return <section aria-busy={state.busy}>
+  return <section aria-busy={state.pending}>
     <p role="status" aria-label="Seller profile">{state.data?.profile?.name ?? 'empty'}</p>
     <output aria-label="Withdrawable balance">{state.data?.balances[0]?.withdrawableMinor.toString() ?? ''}</output>
-    <button disabled={state.busy || state.needsRefresh} onClick={() => void state.requestPayout({ operationId: 'same-payout', currency: 'EUR', amountMinor: 100n })}>Request payout review</button>
-    <button disabled={state.busy} onClick={() => void state.refresh()}>Read actual state</button>
+    <button disabled={state.pending || state.needsReload} onClick={() => void state.requestPayout({ operationId: 'same-payout', currency: 'EUR', amountMinor: 100n })}>Request payout review</button>
+    <button disabled={state.pending} onClick={() => void state.reload()}>Read actual state</button>
     {state.error && <p role="alert">{state.error.code}</p>}
   </section>
 }
@@ -113,7 +113,7 @@ describe('seller workspace provider', () => {
   })
   it('performs bounded read-only pagination and no mutation on refresh', async () => {
     const api = client(), { result } = renderHook(() => useSellerSettlement(), { wrapper: wrap(api, null) })
-    await act(async () => { await result.current.refresh({ earnings: { limit: 1, cursor: 'after-the-first' }, payouts: { limit: 10 } }) })
+    await act(async () => { await result.current.reload({ earnings: { limit: 1, cursor: 'after-the-first' }, payouts: { limit: 10 } }) })
     expect(api.read).toHaveBeenCalledWith({ earnings: { limit: 1, cursor: 'after-the-first' }, payouts: { limit: 10 } })
     expect(api.requestPayout).not.toHaveBeenCalled()
     expect(result.current.data?.profile?.name).toBe('Original Seller')
@@ -122,10 +122,10 @@ describe('seller workspace provider', () => {
     const api = client(), pending = deferred<unknown>(); api.requestPayout = vi.fn(() => pending.promise)
     const { result } = renderHook(() => useSellerSettlement(), { wrapper: wrap(api) })
     const input = { operationId: 'same-request', currency: 'EUR', amountMinor: 100n }
-    let first!: Promise<SellerWorkspace | null>
+    let first!: Promise<SellerWorkspace>
     act(() => { first = result.current.requestPayout(input) })
     input.operationId = 'mutated'; input.amountMinor = 900n
-    await act(async () => { expect(await result.current.requestPayout(input)).toBeNull() })
+    await act(async () => { await expect(result.current.requestPayout(input)).rejects.toMatchObject({ code: 'SELLER_BINDING_BUSY' }) })
     expect(api.requestPayout).toHaveBeenCalledTimes(1)
     expect(api.requestPayout).toHaveBeenCalledWith({ operationId: 'same-request', currency: 'EUR', amountMinor: 100n })
     await act(async () => { pending.resolve(wire(workspace())); await first })
@@ -134,13 +134,13 @@ describe('seller workspace provider', () => {
   it('requires a read after ambiguous mutation and never guesses approval or paid status', async () => {
     const api = client(); api.requestPayout = vi.fn().mockRejectedValue(new Error('bank secret source'))
     const { result } = renderHook(() => useSellerSettlement(), { wrapper: wrap(api) })
-    await act(async () => { await result.current.requestPayout({ operationId: 'original', currency: 'EUR', amountMinor: 100n }) })
-    expect(result.current.needsRefresh).toBe(true)
-    expect(result.current.error?.message).toBe('SELLER_BINDING_TRANSPORT')
-    await act(async () => { expect(await result.current.cancelPayout(PAYOUT)).toBeNull() })
+    await act(async () => { await expect(result.current.requestPayout({ operationId: 'original', currency: 'EUR', amountMinor: 100n })).rejects.toMatchObject({ code: 'SELLER_BINDING_TRANSPORT' }) })
+    expect(result.current.needsReload).toBe(true)
+    expect(result.current.error?.message).toBe("That didn't work. Please check how it stands before you try again.")
+    await act(async () => { await expect(result.current.cancelPayout(PAYOUT)).rejects.toMatchObject({ code: 'SELLER_BINDING_REFRESH_REQUIRED' }) })
     expect(api.cancelPayout).not.toHaveBeenCalled()
-    await act(async () => { await result.current.refresh() })
-    expect(result.current.needsRefresh).toBe(false)
+    await act(async () => { await result.current.reload() })
+    expect(result.current.needsReload).toBe(false)
     expect(result.current.data?.balances[0]?.maturedMinor).toBe(900n)
     expect(api.requestPayout).toHaveBeenCalledTimes(1)
   })
@@ -160,7 +160,7 @@ describe('seller workspace provider', () => {
     const api = client(), foreign = workspace(); foreign.profile!.ownerUserId = OTHER; foreign.balances = []; foreign.earnings.items = []; foreign.payouts.items = []
     api.read = vi.fn().mockResolvedValue(wire(foreign))
     const { result } = renderHook(() => useSellerSettlement(), { wrapper: wrap(api) })
-    await act(async () => { expect(await result.current.refresh()).toBeNull() })
+    await act(async () => { await expect(result.current.reload()).rejects.toMatchObject({ code: 'SELLER_BINDING_INVALID_WIRE' }) })
     expect(result.current.data?.profile?.ownerUserId).toBe(OWNER)
     expect(result.current.error?.code).toBe('SELLER_BINDING_INVALID_WIRE')
   })
@@ -169,7 +169,7 @@ describe('seller workspace provider', () => {
     function Attempt({ changed }: { changed: boolean }) {
       const state = useSellerSettlement()
       useLayoutEffect(() => { if (changed) void state.requestPayout({ operationId: 'layout-request', currency: 'EUR', amountMinor: 100n }) }, [changed])
-      return <p role="status">{state.needsRefresh ? 'refresh-required' : 'ready'}</p>
+      return <p role="status">{state.needsReload ? 'refresh-required' : 'ready'}</p>
     }
     const root = render(<SellerSettlementProvider client={first} userId={OWNER} scopeKey="same" initialData={workspace()}><Attempt changed={false} /></SellerSettlementProvider>)
     root.rerender(<SellerSettlementProvider client={second} userId={OWNER} scopeKey="same" initialData={workspace()}><Attempt changed /></SellerSettlementProvider>)

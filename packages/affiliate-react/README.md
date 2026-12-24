@@ -10,9 +10,9 @@ import { ProgramProvider, usePrograms } from '@openprim/affiliate-react'
 
 function ProgramControls() {
   const state = usePrograms()
-  return <section aria-busy={state.busy}>
-    <button disabled={state.busy} onClick={() => void state.refresh()}>Read current status</button>
-    {state.error && <p role="alert">{state.error.code}</p>}
+  return <section aria-busy={state.pending}>
+    <button disabled={state.pending} onClick={() => state.reload()}>Read current status</button>
+    {state.error && <p role="alert">{state.error.message}</p>}
   </section>
 }
 
@@ -42,18 +42,18 @@ canonical integer strings and safe integers are accepted; missing values, unsafe
 money, sparse arrays, exotic objects and oversized UTF-8 data are rejected. Unknown private
 fields are not returned. The UI never estimates earnings or makes missing balances zero.
 
-Actions are single-flight. On uncertain mutation failure, original data is retained with a
-safe error and `needsRefresh`; the caller explicitly reads and retries the same captured
-operation identity. A read does not authorize replacing that ambiguous intent with another
+Actions are single-flight. A call that fails throws, and `error` says why. On uncertain mutation
+failure, original data is retained with `needsReload`; the caller explicitly reads and retries the
+same captured operation identity. A read does not authorize replacing that ambiguous intent with another
 payout/link request. No effect starts automatically on mount, SSR, StrictMode or re-render.
 Changing the authenticated scope clears old data immediately and discards late replies.
 Replacing the transport requires read recovery before further mutations. Returned data is
 copied so local rendering code cannot alter provider recovery state.
 
-Bind real visible buttons to the returned `busy`/`needsRefresh` states and announce failures
+Bind real visible buttons to the returned `pending`/`needsReload` states and announce failures
 with accessible labels and live errors. The provider contains no DOM, styling, storage,
 provider tokens or framework router assumptions. `ProgramBindingError` and its structural
-guard expose safe stable codes rather than raw transport diagnostics.
+guard expose safe stable codes and a text for the person rather than raw transport diagnostics.
 
 The independent compiled consumer uses actual PostgreSQL signup, coupon, affiliate purchase,
 account and reviewed-payout operations, then validates/SSR-renders their original results.

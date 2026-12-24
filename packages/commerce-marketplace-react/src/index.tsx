@@ -1,11 +1,7 @@
-export type { MarketplaceContextValue } from './MarketplaceProvider.js'
-export { MarketplaceProvider } from './MarketplaceProvider.js'
-
+export { useVendorProfile, useVendorOrders, useApplyAsVendor, useCreateVendorProduct, useUpdateVendorProduct, type CallState } from './hooks.js'
 export type { MarketplaceClient, ApplyAsVendorWire, CreateVendorProductWire } from './client.js'
 
 export {
-  MarketplaceProviderError,
-  isMarketplaceProviderError,
   MarketplaceWireError,
   isMarketplaceWireError,
   isVendorNotFoundError,
@@ -23,12 +19,3 @@ export { reviveVendor, reviveOptionalVendor } from './revive.js'
 // importing the orders-react / catalog-react siblings directly.
 export { reviveOrderPage, type VendorOrderView } from '@openprim/commerce-orders-react'
 export { reviveProduct } from '@openprim/commerce-catalog-react'
-
-export type { AsyncResource } from './useAsyncResource.js'
-
-export type { OptimisticVendor } from './useApplyAsVendor.js'
-export { useApplyAsVendor } from './useApplyAsVendor.js'
-export { useCreateVendorProduct } from './useCreateVendorProduct.js'
-export { useUpdateVendorProduct } from './useUpdateVendorProduct.js'
-export { useVendorOrders } from './useVendorOrders.js'
-export { useVendorProfile } from './useVendorProfile.js'

@@ -41,7 +41,8 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@openprim/commerce-catalog": "workspace:^"
+    "@openprim/commerce-catalog": "workspace:^",
+    "@openprim/util": "workspace:^"
   },
   "peerDependencies": {
     "react": ">=18",

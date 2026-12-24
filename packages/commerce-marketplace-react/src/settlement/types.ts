@@ -30,13 +30,15 @@ export interface SellerSettlementProviderProps {
 }
 export interface SellerWorkspaceBinding {
   data: SellerWorkspace | null
-  busy: boolean
-  needsRefresh: boolean
+  /** A call to your server is running. */
+  pending: boolean
+  /** Nobody knows how the last change ended. Call `reload` before the next one. */
+  needsReload: boolean
   error: SellerBindingError | null
-  refresh(input?: SellerWorkspaceRequest): Promise<SellerWorkspace | null>
-  apply(input: SellerApplicationInput): Promise<SellerWorkspace | null>
-  saveShipping(input: SellerShippingInput): Promise<SellerWorkspace | null>
-  requestPayout(input: RequestSellerPayoutInput): Promise<SellerWorkspace | null>
-  cancelPayout(payoutId: string): Promise<SellerWorkspace | null>
-  mature(currency: string): Promise<SellerWorkspace | null>
+  reload(input?: SellerWorkspaceRequest): Promise<SellerWorkspace>
+  apply(input: SellerApplicationInput): Promise<SellerWorkspace>
+  saveShipping(input: SellerShippingInput): Promise<SellerWorkspace>
+  requestPayout(input: RequestSellerPayoutInput): Promise<SellerWorkspace>
+  cancelPayout(payoutId: string): Promise<SellerWorkspace>
+  mature(currency: string): Promise<SellerWorkspace>
 }

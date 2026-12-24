@@ -1,17 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import {
-  ReviewsProviderError, isReviewsProviderError,
   ReviewWireError, isReviewWireError,
   isNotPurchasedError, isReviewValidationError, isReviewNotFoundError,
 } from './errors.js'
 
 describe('errors', () => {
-  it('ReviewsProviderError is name-guarded (no instanceof)', () => {
-    const e = new ReviewsProviderError('useReviewList')
-    expect(isReviewsProviderError(e)).toBe(true)
-    expect(isReviewsProviderError({ name: 'ReviewsProviderError' })).toBe(true) // structural
-    expect(isReviewsProviderError(new Error('x'))).toBe(false)
-  })
   it('ReviewWireError is name-guarded', () => {
     expect(isReviewWireError(new ReviewWireError('bad'))).toBe(true)
     expect(isReviewWireError(null)).toBe(false)

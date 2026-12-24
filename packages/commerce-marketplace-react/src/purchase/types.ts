@@ -16,19 +16,22 @@ export interface PurchaseProviderProps {
   client: PurchaseBrowserClient
   buyerUserId: string
   scopeKey: string
-  initialResponse?: PurchaseBrowserResponse | null
+  /** What your server has loaded already. */
+  initialData?: PurchaseBrowserResponse | null
   children: ReactNode
 }
 export interface PurchaseBindingState {
   purchase: PurchaseView | null
   paymentAction: PurchasePaymentAction | null
-  busy: boolean
-  needsRefresh: boolean
+  /** A call to your server is running. */
+  pending: boolean
+  /** Nobody knows how the last step ended. Call `reload` before the next one. */
+  needsReload: boolean
   error: PurchaseBindingError | null
   canCommit: boolean
   canCancel: boolean
-  prepare(input: PreparePurchaseInput): Promise<PurchaseView | null>
-  commit(): Promise<PurchaseView | null>
-  refresh(purchaseId?: string): Promise<PurchaseView | null>
-  cancel(): Promise<PurchaseView | null>
+  prepare(input: PreparePurchaseInput): Promise<PurchaseView>
+  commit(): Promise<PurchaseView>
+  reload(purchaseId?: string): Promise<PurchaseView>
+  cancel(): Promise<PurchaseView>
 }

@@ -3,20 +3,17 @@ import type { ProductInput } from '@openprim/commerce-catalog'
 import type { ProductPatch } from '@openprim/commerce-marketplace'
 
 /**
- * Injected, DB-free data seam for browser-side marketplace operations.
- * Host wires each method to an API route that derives the actor from the
- * authenticated session — vendorId NEVER appears as a client param (§1.1 IDOR floor).
+ * Your routes, as the hooks call them. Each gives back the JSON as it is: the hooks check it and turn the dates into `Date` and the
+ * amounts into bigint. Your routes read the person from the session, and find the shop of that person themselves.
  */
 export interface MarketplaceClient {
-  /** Returns wire Vendor | null. null = no vendor yet (host catches VendorNotFoundError → null). */
+  /** The shop, or `null` when this person has none yet. */
   getVendorProfile(): Promise<unknown>
-  /** Vendor-scoped order list. Host derives vendorId from session (§1.1). */
+  /** A page of orders of this shop, `{ items, nextCursor }`. */
   getVendorOrders(filter?: OrderListFilter): Promise<unknown>
-  /** Apply as vendor. Host derives ownerUserId from session. */
   applyAsVendor(input: ApplyAsVendorWire): Promise<unknown>
-  /** Create product. Host derives vendorId from session; strips client-supplied id (§1.2). */
   createVendorProduct(input: CreateVendorProductWire): Promise<unknown>
-  /** Update product. Host verifies product.vendorId === actor's vendor (§1.2). */
+  /** Your route checks that the product belongs to this shop. */
   updateVendorProduct(productId: string, patch: ProductPatch): Promise<unknown>
 }
 

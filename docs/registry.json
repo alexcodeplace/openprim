@@ -416,7 +416,8 @@
       "directory": "packages/commerce-catalog-react",
       "description": "React hooks for product pages and lists.",
       "deps": [
-        "@openprim/commerce-catalog"
+        "@openprim/commerce-catalog",
+        "@openprim/util"
       ],
       "peer": [
         "react",
@@ -671,7 +672,8 @@
       "directory": "packages/commerce-orders-react",
       "description": "React hooks for order lists and order pages.",
       "deps": [
-        "@openprim/commerce-orders"
+        "@openprim/commerce-orders",
+        "@openprim/util"
       ],
       "peer": [
         "react",
@@ -728,7 +730,8 @@
       "directory": "packages/commerce-reviews-react",
       "description": "React hooks to show and collect reviews.",
       "deps": [
-        "@openprim/commerce-reviews"
+        "@openprim/commerce-reviews",
+        "@openprim/util"
       ],
       "peer": [
         "react",
