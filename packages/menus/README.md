@@ -37,7 +37,7 @@ await saveMenu(db, editor, {
 
 `saveMenu` writes the list as it is: what is not in it is removed. Give an entry the `id` of an item to keep that item. With `version` it refuses to overwrite a menu that somebody else changed since you read it, and with `null` one that somebody else created. The function you give `menuLinks` gets the ids of your records and returns their addresses. Leave out the records that a visitor may not see, and their links are left out too.
 
-Every call that writes needs the right `menus.manage`, and takes `onChange` at its end. It hears what happened, and returns the queries that must be saved together with it, for example for an audit log:
+Every call that writes needs the right `menus.manage`, and takes `onChange` at its end. It hears what happened, and returns the queries that must be saved together with it, for example for an audit log. When `saveMenu` creates the menu, it hears `menu.created`, and else `menu.saved`. Only return queries in it, because D1 asks again when somebody else was faster:
 
 ```ts
 await saveMenu(db, editor, input, {

@@ -5,10 +5,10 @@ Accessible React components you can theme, from buttons to data tables.
 More on the package page: [openprim.net/packages/ui-primitives](https://openprim.net/packages/ui-primitives)
 
 ```sh
-npm install @openprim/ui-primitives react react-dom tailwindcss
+npm install @openprim/ui-primitives react react-dom
 ```
 
-Add one line to the CSS file of your app, after Tailwind:
+The styles are for [Tailwind](https://tailwindcss.com) 4. Add one line to the CSS file of your app, after Tailwind:
 
 ```css
 @import 'tailwindcss';
@@ -24,6 +24,21 @@ export function SaveButton() {
   return <Button tone="accent">Save</Button>
 }
 ```
+
+## Your own colors
+
+Set them in your CSS. The buttons, lists and tabs make their shades from them, and they stay readable.
+
+```css
+:root {
+  --openprim-color-accent: #b5461f;
+  --openprim-color-accent-fg: #ffffff;
+}
+```
+
+Pages follow the light or dark setting of the system. `<html data-mode="light">` or `<html data-mode="dark">` decides it. For a color that differs between the two, write `light-dark(#0e5a52, #7fd6c2)`. All names are in the README of [`@openprim/ui-tokens`](https://www.npmjs.com/package/@openprim/ui-tokens).
+
+A `className` on a `Button` or a `DialogContent` wins over its own looks: `<Button className="rounded-full">`.
 
 ## Fields
 

@@ -9,6 +9,8 @@ Comments have fewer calls, and all of them in the same order: the database, the 
 | `{ id: 'ann', canModerate: true }` | `{ userId: 'ann', capabilities: ['comments.moderate'] }`, which `auth.require` gives you |
 | `post(db, { target, body, author: { kind: 'user', userId } }, actor, sanitize, { scope })` | `post(db, actor, { target, body }, { sanitize, scope })` |
 | `post(db, { target, body, author: { kind: 'guest', name, email, url } }, null, sanitize)` | `post(db, null, { target, body, guest: { name, email, url } }, { sanitize })` |
+| a moderator posts with `author: { kind: 'user', userId: 'bob' }`, in the name of somebody else | `post(db, { userId: 'bob', capabilities: ['comments.moderate'] }, { target, body }, { sanitize })` |
+| somebody who is signed in posts with `author: { kind: 'guest', … }` | `post(db, null, { target, body, guest }, { sanitize })` |
 | `initialStatus: 'published'` | `status: 'published'` |
 | `postModerated(db, input, actor, sanitize, moderator)` from `@openprim/comments/moderation` | `post(db, actor, input, { sanitize, moderator })` |
 | `moderate(db, id, moderator, actor)` from `@openprim/comments/moderation` | `moderate(db, actor, id, moderator)` from `@openprim/comments` |

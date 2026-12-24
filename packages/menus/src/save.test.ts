@@ -1,8 +1,9 @@
-import { sql } from 'drizzle-orm'
+import { eq, sql } from 'drizzle-orm'
+import { pgTable, text } from 'drizzle-orm/pg-core'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { isPermissionDeniedError } from '@openprim/util/actor'
 import { bothDatabases } from './d1-harness.js'
-import { isMenuDepthExceededError, isMenuLimitExceededError, isMenuUrlSchemeError } from './errors.js'
+import { isMenuDepthExceededError, isMenuLimitExceededError, isMenuNotFoundError, isMenuUrlSchemeError } from './errors.js'
 import { addMenuItem, moveMenuItem, removeMenuItem, reorderMenuItems, updateMenuItem } from './items.js'
 import { menuLinks } from './links.js'
 import { createMenu, deleteMenu, updateMenu } from './menus.js'
@@ -12,6 +13,7 @@ import { saveMenu, type MenuEntry } from './save.js'
 import type { MenuChange } from './tree-change.js'
 
 const admin = { userId: 'admin', capabilities: ['menus.manage'] }
+const menuLog = pgTable('menu_log', { action: text('action').notNull() })
 const link = (label: string, children: MenuEntry[] = []): MenuEntry => ({ label, target: { kind: 'url', url: `/${label}` }, children })
 const page = (id: string, children: MenuEntry[] = []): MenuEntry => ({ label: id, target: { kind: 'entity', entityType: 'page', entityId: id }, children })
 
@@ -114,6 +116,7 @@ describe.each(await bothDatabases())('whole menus on %s', (_name, h) => {
     const failing = () => [sql`INSERT INTO no_such_table VALUES (1)`]
     await expect(deleteMenu(h.db, admin, menu.id, { onChange: failing })).rejects.toThrow()
     await expect(createMenu(h.db, admin, { key: 'untold', label: 'x' }, { onChange: failing })).rejects.toThrow()
+    await expect(reorderMenuItems(h.db, admin, 'no-menu', null, [], { onChange })).rejects.toSatisfy(isMenuNotFoundError)
     expect(await getMenuTree(h.db, 'told')).toMatchObject({ menu: { label: 'New' }, items: [{ label: 'c' }] })
     expect(await getMenuTree(h.db, 'untold')).toBeNull()
     await deleteMenu(h.db, admin, menu.id, { onChange })
@@ -123,5 +126,27 @@ describe.each(await bothDatabases())('whole menus on %s', (_name, h) => {
     expect(seen[3]).toMatchObject({ menuId: menu.id, itemId: a.id, userId: 'admin' })
     const log = await h.db.execute(sql`SELECT count(*) AS n FROM menu_log`) as unknown as { rows?: { n: unknown }[] } | { n: unknown }[]
     expect(Number((Array.isArray(log) ? log : log.rows!)[0]!.n)).toBe(actions.length)
+  })
+
+  it('saves a new menu with its items and your queries in one step', async () => {
+    await h.db.execute(sql`CREATE TABLE IF NOT EXISTS menu_log (action text NOT NULL)`)
+    // The first one is built with the client of the app, and has to go with the rest all the same.
+    const failing = () => [h.db.insert(menuLog).values({ action: 'lost' }), sql`INSERT INTO no_such_table VALUES (1)`]
+    await expect(saveMenu(h.db, admin, { key: 'at-once', items: [link('a')] }, { version: null, onChange: failing })).rejects.toThrow()
+    expect(await getMenuTree(h.db, 'at-once')).toBeNull()
+    expect(await h.db.select().from(menuLog).where(eq(menuLog.action, 'lost'))).toEqual([])
+
+    const seen: MenuChange[] = []
+    const { menu, items } = await saveMenu(h.db, admin, { key: 'at-once', items: [link('a', [link('b')])] }, { version: null, onChange: (change) => { seen.push(change); return [] } })
+    expect(items).toMatchObject([{ label: 'a', children: [{ label: 'b' }] }])
+    expect(seen).toMatchObject([{ action: 'menu.created', menuId: menu.id }])
+  })
+
+  it('does not take a duplicate of yours for a menu that is there', async () => {
+    await h.db.execute(sql`CREATE TABLE menu_once (id text PRIMARY KEY)`)
+    const twice = () => [1, 2].map(() => sql`INSERT INTO menu_once (id) VALUES ('same')`)
+    const failure: unknown = await createMenu(h.db, admin, { key: 'your-duplicate', label: 'x' }, { onChange: twice }).catch((error: unknown) => error)
+    expect(failure).toBeInstanceOf(Error)
+    expect(failure).not.toMatchObject({ name: 'MenuValidationError' })
   })
 })

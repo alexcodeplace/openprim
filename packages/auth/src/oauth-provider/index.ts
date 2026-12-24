@@ -1,5 +1,8 @@
-import { and, eq, inArray, isNull } from 'drizzle-orm'
+import { and, eq, inArray, isNull, sql } from 'drizzle-orm'
 import type { PostgresTransaction, Querier, TransactionalDatabase } from '@openprim/db'
+import { isD1Client } from '@openprim/db/locking'
+import { changedMeanwhile, mustHold } from '@openprim/db/one-write'
+import type { D1Client, PortableQuerier } from '@openprim/db/sqlite/d1'
 import { sha256 } from '@openprim/util/crypto'
 import { generateOpaqueToken, verifyToken } from '@openprim/util/tokens'
 import {
@@ -21,13 +24,14 @@ import {
   UnsupportedCodeChallengeMethodError,
 } from './errors.js'
 import { verifyCodeVerifierS256 } from './pkce.js'
-import { oauthClients, oauthCodes, oauthProviderCreationSql, oauthProviderMigrationSql, oauthProviderSchema, oauthTokens } from './schema.js'
+import { oauthClients, oauthCodes, oauthProviderCreationSql, oauthProviderD1Sql, oauthProviderMigrationSql, oauthProviderSchema, oauthTokens } from './schema.js'
 import type {
   AuthorizeInput,
   ExchangeTokenInput,
   OAuthClient,
   OAuthAuthorizationPrincipal,
   OAuthTokenExchangeResult,
+  OAuthTokenResult,
   RegisterOAuthClientInput,
   RegisterOAuthClientResult,
 } from './types.js'
@@ -141,47 +145,37 @@ function mapClientRow(
     name: row.name,
     redirectUris,
     scopes,
-    confidential: row.confidential,
+    // D1 has no booleans and gives 0 or 1.
+    confidential: Boolean(row.confidential),
     createdAt: row.createdAt,
   }
 }
 
-async function issueAccessToken<S extends Record<string, unknown>>(
-  db: Querier<S>,
-  input: {
-    clientId: string
-    codeId: string
-    scope: string
-    now: Date
-    authorizationPrincipal: OAuthAuthorizationPrincipal
-  },
-): Promise<OAuthTokenExchangeResult> {
-  const id = crypto.randomUUID()
+/** A new token as it is saved and as the client gets it. */
+async function newAccessToken(input: { clientId: string; codeId: string; scope: string; now: Date }): Promise<{
+  row: typeof oauthTokens.$inferInsert
+  token: OAuthTokenResult
+}> {
   const prefix = generateOpaqueToken(ACCESS_TOKEN_PREFIX_BYTES)
   const secret = generateOpaqueToken(ACCESS_TOKEN_SECRET_BYTES)
-  const accessTokenHash = await sha256(secret)
-  const expiresAt = new Date(input.now.getTime() + ACCESS_TOKEN_TTL_SECS * 1000)
-
-  await db.insert(oauthTokens).values({
-    id,
-    clientId: input.clientId,
-    codeId: input.codeId,
-    accessTokenPrefix: prefix,
-    accessTokenHash,
-    scope: input.scope,
-    tokenType: 'Bearer',
-    createdAt: input.now,
-    expiresAt,
-  })
-
   return {
+    row: {
+      id: crypto.randomUUID(),
+      clientId: input.clientId,
+      codeId: input.codeId,
+      accessTokenPrefix: prefix,
+      accessTokenHash: await sha256(secret),
+      scope: input.scope,
+      tokenType: 'Bearer',
+      createdAt: input.now,
+      expiresAt: new Date(input.now.getTime() + ACCESS_TOKEN_TTL_SECS * 1000),
+    },
     token: {
       accessToken: `${prefix}.${secret}`,
       tokenType: 'Bearer',
       expiresIn: ACCESS_TOKEN_TTL_SECS,
       scope: input.scope,
     },
-    authorizationPrincipal: input.authorizationPrincipal,
   }
 }
 
@@ -197,10 +191,13 @@ function hasAuthorizationPrincipal(value: unknown): value is OAuthAuthorizationP
   )
 }
 
+// The queries mean the same on Postgres and on D1, so they are written once, with the types of Postgres.
+
 export async function registerClient<S extends Record<string, unknown>>(
-  db: Querier<S>,
+  client: PortableQuerier<S>,
   input: RegisterOAuthClientInput,
 ): Promise<RegisterOAuthClientResult> {
+  const db = client as Querier<S>
   const id = typeof input.id === 'string' && input.id.trim().length > 0 ? input.id.trim() : crypto.randomUUID()
   const name = normalizeName(input.name)
   const redirectUris = normalizeRedirectUris(input.redirectUris)
@@ -226,10 +223,10 @@ export async function registerClient<S extends Record<string, unknown>>(
 }
 
 export async function getClient<S extends Record<string, unknown>>(
-  db: Querier<S>,
+  client: PortableQuerier<S>,
   id: string,
 ): Promise<OAuthClient | null> {
-  const [row] = await db
+  const [row] = await (client as Querier<S>)
     .select({
       id: oauthClients.id,
       name: oauthClients.name,
@@ -246,7 +243,7 @@ export async function getClient<S extends Record<string, unknown>>(
 }
 
 export async function authorize<S extends Record<string, unknown>>(
-  db: Querier<S>,
+  db: PortableQuerier<S>,
   input: AuthorizeInput,
   authorizationPrincipal: OAuthAuthorizationPrincipal,
 ): Promise<{ code: string }> {
@@ -276,7 +273,7 @@ export async function authorize<S extends Record<string, unknown>>(
   const codeHash = await sha256(code)
   const now = new Date()
 
-  await db.insert(oauthCodes).values({
+  await (db as Querier<S>).insert(oauthCodes).values({
     id: crypto.randomUUID(),
     clientId: client.id,
     redirectUri: input.redirectUri,
@@ -299,9 +296,10 @@ export async function authorize<S extends Record<string, unknown>>(
  * the token it gave from `oauthTokens`. Pass the database itself, because a transaction around this call would undo that.
  */
 export async function exchangeToken<S extends Record<string, unknown>>(
-  db: TransactionalDatabase<S>,
+  client: TransactionalDatabase<S> | D1Client<S>,
   input: ExchangeTokenInput,
 ): Promise<OAuthTokenExchangeResult> {
+  const db = client as TransactionalDatabase<S>
   const codeHash = await sha256(input.code)
   const [row] = await db
     .select({
@@ -334,7 +332,8 @@ export async function exchangeToken<S extends Record<string, unknown>>(
   }
 
   const now = new Date()
-  if (!row.usedAt && row.expiresAt.getTime() <= now.getTime()) {
+  // Asked this way round, a date that can't be read is over.
+  if (!row.usedAt && !(row.expiresAt > now)) {
     throw new OAuthCodeExpiredError()
   }
   if (row.codeChallengeMethod !== 'S256') {
@@ -367,40 +366,50 @@ export async function exchangeToken<S extends Record<string, unknown>>(
   }
   if (row.usedAt) return refuseUsedCode()
 
-  const issued = await db.transaction(async (tx) => {
-    const used = await tx
-      .update(oauthCodes)
-      .set({ usedAt: now })
-      .where(and(eq(oauthCodes.id, row.id), isNull(oauthCodes.usedAt)))
-      .returning({ id: oauthCodes.id })
+  const { row: tokenRow, token } = await newAccessToken({ clientId: row.clientId, codeId: row.id, scope: row.scope, now })
+  const isUnused = and(eq(oauthCodes.id, row.id), isNull(oauthCodes.usedAt))!
+  const useCode = (on: Querier<S>) => on.update(oauthCodes).set({ usedAt: now }).where(isUnused).returning({ id: oauthCodes.id })
+  const saveToken = (on: Querier<S>) => on.insert(oauthTokens).values(tokenRow)
 
-    if (used.length === 0) return null
-
-    return issueAccessToken(tx, {
-      clientId: row.clientId,
-      codeId: row.id,
-      scope: row.scope,
-      now,
-      authorizationPrincipal,
-    })
-  })
+  const saved = isD1Client(client)
+    // One batch: when somebody else used the code in between, it stops at the first statement and saves nothing.
+    ? await client.batch([
+        client.prepare(mustHold(sql`exists (select 1 from ${oauthCodes} where ${isUnused})`)), client.prepare(useCode(db)), client.prepare(saveToken(db)),
+      ]).then(() => true, (error: unknown) => {
+        if (changedMeanwhile(error)) return false
+        throw error
+      })
+    : await db.transaction(async (tx) => {
+        if ((await useCode(tx)).length === 0) return false
+        await saveToken(tx)
+        return true
+      })
   // Outside the transaction, because the error would undo the delete inside it.
-  return issued ?? refuseUsedCode()
+  return saved ? { token, authorizationPrincipal } : refuseUsedCode()
 }
 
 /**
- * Ends every token of this subject, and every code that has not been redeemed yet. Returns the number of tokens. The database needs
- * the isolation level read committed, which is the normal one.
+ * Ends every token of this subject, and every code that has not been redeemed yet. Returns the number of tokens. A transaction of yours
+ * needs the isolation level read committed, which is the normal one of Postgres.
  */
 export async function revokeTokensForSubject<S extends Record<string, unknown>>(
-  db: TransactionalDatabase<S> | PostgresTransaction<S>,
+  client: TransactionalDatabase<S> | PostgresTransaction<S> | D1Client<S>,
   subjectId: string,
 ): Promise<number> {
+  const db = client as TransactionalDatabase<S> | PostgresTransaction<S>
+  const useCodes = (on: Querier<S>) => on.update(oauthCodes).set({ usedAt: new Date() }).where(and(eq(oauthCodes.subjectId, subjectId), isNull(oauthCodes.usedAt)))
+  const deleteTokens = (on: Querier<S>) => on.delete(oauthTokens)
+    .where(inArray(oauthTokens.codeId, on.select({ id: oauthCodes.id }).from(oauthCodes).where(eq(oauthCodes.subjectId, subjectId))))
+    .returning({ id: oauthTokens.id })
+
+  if (isD1Client(client)) {
+    const [, deleted] = await client.batch([client.prepare(useCodes(db)), client.prepare(deleteTokens(db))])
+    return deleted.length
+  }
   return db.transaction(async (tx) => {
     // The codes first: it waits for one that is being redeemed, and the next statement then sees the token that this gave.
-    await tx.update(oauthCodes).set({ usedAt: new Date() }).where(and(eq(oauthCodes.subjectId, subjectId), isNull(oauthCodes.usedAt)))
-    const codes = tx.select({ id: oauthCodes.id }).from(oauthCodes).where(eq(oauthCodes.subjectId, subjectId))
-    return (await tx.delete(oauthTokens).where(inArray(oauthTokens.codeId, codes)).returning({ id: oauthTokens.id })).length
+    await useCodes(tx)
+    return (await deleteTokens(tx)).length
   }, { isolationLevel: 'read committed' })
 }
 
@@ -408,6 +417,7 @@ export {
   oauthClients,
   oauthCodes,
   oauthProviderCreationSql,
+  oauthProviderD1Sql,
   oauthProviderMigrationSql,
   oauthProviderSchema,
   oauthTokens,

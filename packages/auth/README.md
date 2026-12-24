@@ -180,7 +180,7 @@ On Postgres, `createCustomAuth` needs transactions: a client such as `neon` from
 `READ COMMITTED`. With another isolation level, it can't end the sessions of somebody whose old cookie was used again: `getSession` throws `SessionCheckError`
 with a `RefreshTransactionIsolationError` as its `cause`.
 
-It also runs on Cloudflare D1, and so do the API keys. Pass the client as it is:
+It also runs on Cloudflare D1, and so do `/api-keys`, `/links`, `/otp-email/db`, `/first-admin` and `/oauth-provider`. Pass the client as it is:
 
 ```ts
 import { createCustomAuth, customAuthSchema, pushSchema } from '@openprim/auth/engine-custom'
@@ -191,7 +191,7 @@ await pushSchema(db) // creates the three tables and adds what older ones lack
 ```
 
 D1 has no transactions, so changes that belong together go out as one batch, which is saved as a whole or not at all. For
-migration files, `customAuthD1Sql()` and `apiKeysD1Sql()` give you the statements.
+migration files, `customAuthD1Sql()`, `apiKeysD1Sql()`, `linksD1Sql()`, `otpD1Sql()` and `oauthProviderD1Sql()` give you the statements.
 
 ## Better Auth
 
@@ -433,7 +433,8 @@ DELETE FROM otp_codes WHERE key = $1 AND code_hash = $2;
 ```
 
 This keeps the attempt limit exact when guesses arrive at the same moment, and lets a code work once. A new code comes
-with a full set of attempts, so supply `rateLimit` to bound how many codes an address can request.
+with a full set of attempts, so supply `rateLimit` to bound how many codes an address can request. How many one visitor can request,
+your route limits with `limitVisitors` of `@openprim/util/rate-limit`, before it calls `issueAndSend`.
 
 Give your store a `hashOtp(key, code)` too, for example with `hmacSign` from `@openprim/util/crypto` and a secret of yours. Without it the code
 is kept as a plain SHA-256, and there are only a million codes to try for somebody who can read the table.

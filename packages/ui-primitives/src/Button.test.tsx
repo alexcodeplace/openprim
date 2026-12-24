@@ -9,12 +9,11 @@ describe('Button', () => {
     expect(screen.getByRole('button', { name: 'Click' })).toBeDefined()
   })
   it('applies token classes from props (no raw values)', () => {
-    render(<Button tone="accent" radius="lg">Go</Button>)
+    render(<Button tone="accent">Go</Button>)
     const btn = screen.getByRole('button', { name: 'Go' })
     expect(btn.className).toContain('bg-[var(--openprim-accent-9)]')
-    expect(btn.className).toContain('hover:bg-[var(--openprim-accent-10)]')
-    expect(btn.className).toContain('focus-visible:outline-[color:var(--openprim-focus-ring-color)]')
-    expect(btn.className).toContain('rounded-lg')
+    expect(btn.className).toContain('hover:ui:bg-[var(--openprim-accent-10)]')
+    expect(btn.className).toContain('focus-visible:ui:outline-[color:var(--openprim-focus-ring-color)]')
     // no inline style escape hatch
     expect(btn.getAttribute('style')).toBeNull()
   })
@@ -30,6 +29,13 @@ describe('Button', () => {
     expect(button.className).toContain('bg-[var(--openprim-danger-9)]')
     expect(button.className).toContain('text-[var(--openprim-danger-contrast)]')
     expect(button.className).not.toContain('bg-[var(--openprim-accent-9)]')
+  })
+
+  it('takes a class of the app, and gives its own classes no weight against it', () => {
+    render(<Button className="w-full rounded-full">Wide</Button>)
+    const button = screen.getByRole('button', { name: 'Wide' })
+    expect(button).toHaveClass('w-full', 'rounded-full')
+    for (const name of button.className.split(' ').slice(0, -2)) expect(name).toMatch(/(^|:)ui:/)
   })
 
   it('forwards click + native button attrs', () => {
