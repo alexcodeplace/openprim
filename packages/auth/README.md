@@ -55,13 +55,16 @@ export const publishPost = (request: Request) => route(async (answer) => {
 - **A session renews itself** when its first 15 minutes are over, and ends after 30 days without a visit. The new cookies are in `answer`. Send it with
   every response, also with an error. A browser that misses them comes back with an old cookie, and that ends all sessions of the user.
 - **A change that comes from another website is refused** with a 403. Only `GET`, `HEAD` and `OPTIONS` may come from anywhere, so
-  never change anything in those. `origin` takes a list, too.
+  never change anything in those. `origin` takes a list, too. Behind a proxy it is the address that visitors see.
+- **Browsers say by themselves where a request comes from.** A client of your own or a test that signs in with cookies has to send the header
+  `origin` with one of these addresses. A script with a [key](#keys-for-scripts) doesn't need it.
 - The cookies are `HttpOnly`, `SameSite=Lax` and `Secure`. On `http://localhost` they work without https.
 
 ## Roles
 
 List them once, the lowest first, each with what it adds. Here an editor may read and publish, and `auth.require(request, 'viewer', answer)`
-lets editors and administrators in, too. A role that is not on the list gives nothing. TypeScript knows the names.
+lets editors and administrators in, too. A role that is not on the list gives nothing. TypeScript knows the names. A list of roles in
+the database that can't be read gives nothing either, and only an account with the status `active` gets in.
 
 `createUser` without `roles` gives the role `user`. If everybody who signs up may come in, start the list with it: `{ user: [], editor: [...] }`.
 
@@ -77,6 +80,12 @@ createCustomAuth({ …, cookies: { access: { name: 'app_at', path: ['/api', '/ad
 They are `access_token` and `refresh_token` at `/` unless you say otherwise. Take the names and paths that your app has now, and
 everybody stays signed in. **To change a path, change the name too:** a browser keeps the cookie at the old path beside the new
 one and sends its old token, and that ends all sessions of the user.
+
+A session renews itself only where the browser sends the refresh cookie. With a path such as `/api/refresh`, keep a route there that calls
+`auth.getSession(request, answer)`, and let your pages ask it after a 401. With `/`, every route renews.
+
+**Two apps on one host need different names,** also on two ports of `localhost`. Cookies don't know ports, so each app would replace those of
+the other.
 
 ## Keys for scripts
 
@@ -470,6 +479,7 @@ await auth.enableUser(userId)
 
 `createFirstAdmin` lets the owner of a new site create the first account: they get a link by email, choose a password, and have the role that
 you say. It works only as long as there is no user at all.
+Whoever opens the link gets the site, so check before `issue` that it is the owner who asks, for example with a secret from your settings.
 
 ```ts
 import { createFirstAdmin, pushSchema } from '@openprim/auth/first-admin'
@@ -487,7 +497,8 @@ if (claim) await db.transaction((tx) => first.provisionPostgres(tx, claim, passw
 ```
 
 On D1, `dialect` is `sqlite` and `await first.prepareD1(db, claim, password)` gives you the statements for `db.batch`. Put your own first rows into the
-same transaction or batch, and a site is set up as a whole or not at all.
+same transaction or batch, and a site is set up as a whole or not at all. The transaction can be at `READ COMMITTED`, which is the default, or at
+`SERIALIZABLE`. `role` has to be on the list of `roles` that you give to `createCustomAuth`.
 
 ## Better Auth: no JWT with every session
 

@@ -3,7 +3,6 @@ import type { PayoutOutcome, PayoutProvider, PayoutRequest } from '../payouts.js
 import { type PaypalSubscription, type PaypalSubscriptionInput, type PaypalSubscriptionStateInput, subscriptionFetch, subscriptionRequest, type PaypalSubscriptionRevisionInput, type PaypalSubscriptionRevision, type PaypalSubscriptionTransactionQuery, type PaypalSubscriptionTransaction } from './subscription-management.js'
 import {
   idempotencyKey,
-  type ChargeRequest,
   type ChargeResult,
   type PaymentProvider,
   type ProviderEvent,

@@ -4,9 +4,9 @@ import { PGlite } from '@electric-sql/pglite'
 import { drizzle } from 'drizzle-orm/pglite'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { type TransactionalDatabase, withTransactionIdentity } from '@openprim/db'
-import { appendEntry, ledgerEntries, type LedgerSchema, ledgerSchema } from '@openprim/ledger'
+import { dbLedger, ledgerEntries, type LedgerSchema, ledgerSchema } from '@openprim/ledger'
 import { memoryDedupStore } from '../dedup-store.test-support.js'
-import { confirmRefund, confirmSettlement, ingestWebhook, type LedgerSeam, type ProviderEvent, type SettlementPreflight } from '../index.js'
+import { confirmRefund, confirmSettlement, ingestWebhook, type ProviderEvent, type SettlementPreflight } from '../index.js'
 import { PaypalProvider } from './index.js'
 
 type Json = Record<string, unknown>
@@ -70,11 +70,8 @@ function app(provider: PaypalProvider, settlementPreflight?: SettlementPreflight
   const booked: Array<{ key: string; delta: bigint }> = []
   const seen: ProviderEvent[] = []
   const deps = {
-    provider, db: {} as never, dedupStore: memoryDedupStore(),
-    ledger: { appendEntry: Object.assign(
-      async (_db: unknown, { key, delta }: { key: string; delta: bigint }) => { booked.push({ key, delta }); return { inserted: true, id: key } },
-      { knowsSameAs: true },
-    ) },
+    provider, dedupStore: memoryDedupStore(),
+    ledger: { append: async ({ key, delta }: { key: string; delta: bigint }) => { booked.push({ key, delta }); return { inserted: true, id: key } } },
     dispatch: async (event: ProviderEvent) => { seen.push(event) },
     ...(settlementPreflight ? { settlementPreflight } : {}),
   }
@@ -255,7 +252,7 @@ describe('a message', () => {
 describe('the ledger', () => {
   const client = new PGlite()
   const db = withTransactionIdentity(drizzle(client, { schema: ledgerSchema })) as unknown as TransactionalDatabase<LedgerSchema>
-  const bag = { ledger: { appendEntry: appendEntry as LedgerSeam['appendEntry'] }, db }
+  const bag = { ledger: dbLedger(db) }
   beforeAll(async () => {
     await client.exec(`CREATE TABLE ledger_entries (
       id uuid PRIMARY KEY DEFAULT gen_random_uuid(), delta bigint NOT NULL, currency text, reason text NOT NULL, ref jsonb,

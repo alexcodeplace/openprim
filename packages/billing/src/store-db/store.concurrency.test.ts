@@ -1,15 +1,15 @@
-import { appendEntry, ledgerEntries } from '@openprim/ledger'
+import { dbLedger, type Ledger, ledgerEntries } from '@openprim/ledger'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { ingestWebhook, settleCharge, type LedgerSeam, type PaymentProvider, type ProviderEvent } from '../index.js'
+import { ingestWebhook, settleCharge, type PaymentProvider, type ProviderEvent } from '../index.js'
 import { startPg } from '../pg-harness.js'
 import { dbIntents, dbWebhookEvents, pushSchema, reconcileOpenCharges } from './index.js'
 
 let pg: Awaited<ReturnType<typeof startPg>>
-beforeAll(async () => { pg = await startPg() }, 120_000)
+let ledger: Ledger
+beforeAll(async () => { pg = await startPg(); ledger = dbLedger(pg.db) }, 120_000)
 afterAll(async () => { await pg?.stop() }, 30_000)
 beforeEach(async () => { await pg.pool.query('TRUNCATE webhook_events, charge_intents, ledger_entries') })
 
-const ledger: LedgerSeam = { appendEntry: appendEntry as LedgerSeam['appendEntry'] }
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 const booked = async () => (await pg.db.select({ key: ledgerEntries.idempotencyKey, delta: ledgerEntries.delta }).from(ledgerEntries))
 
@@ -25,7 +25,7 @@ it('creates its tables when ten servers start at the same moment', async () => {
 describe('one webhook event that is delivered many times at once', () => {
   const event: ProviderEvent = { eventId: 'evt_1', kind: 'settlement', chargeKey: 'order-1', providerRef: 'pi_1', amount: 1250n, currency: 'EUR' }
   const deliver = (dispatch: () => Promise<void>) => ingestWebhook(new Request('https://shop.example/webhook', { method: 'POST', body: '{}' }), {
-    provider: { parseWebhook: async () => event } as unknown as PaymentProvider, dedupStore: dbWebhookEvents(pg.db), ledger, db: pg.db, dispatch,
+    provider: { parseWebhook: async () => event } as unknown as PaymentProvider, dedupStore: dbWebhookEvents(pg.db), ledger, dispatch,
   })
 
   it('runs once', async () => {
@@ -68,7 +68,7 @@ describe('one charge that is made many times at once', () => {
         return { kind: 'settled', ...charge, providerRef: 'pi_1' }
       },
     } as unknown as PaymentProvider
-    return { settle: () => settleCharge(charge, { provider, ledger, db: pg.db, intentStore: dbIntents(pg.db) }), charges: () => charges }
+    return { settle: () => settleCharge(charge, { provider, ledger, intentStore: dbIntents(pg.db) }), charges: () => charges }
   }
 
   it('asks the provider once', async () => {

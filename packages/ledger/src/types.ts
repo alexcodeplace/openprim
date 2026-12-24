@@ -41,6 +41,11 @@ export type AppendEntryResult = {
   existing?: LedgerRef
 }
 
+/** A ledger that knows its database. `dbLedger` makes one. */
+export type Ledger = {
+  append(entry: AppendEntryInput): Promise<AppendEntryResult>
+}
+
 /** Default module-owned wallet projection (optional — host may ignore). */
 export type WalletBalanceTarget = {
   kind: 'wallet'

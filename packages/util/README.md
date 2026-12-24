@@ -30,7 +30,7 @@ app.onError((error) => errorResponse(error, texts))
   details.
 - Every error from 500 up goes to `console.error`, or to your own function: `errorResponse(error, texts, { report })`.
 - Pass the headers that you gave to `auth.require`: `errorResponse(error, texts, { answer })`. They can hold the cookies of a renewed
-  sign-in, and those have to reach the browser with an error too.
+  sign-in, and those have to reach the browser with an error too. When they let a cache keep the page, the error still goes out with `no-store`.
 - `publicError(error)` returns `{ code, status, fields }`, or null, if you want to write the answer yourself. Keep your own check
   where you have more to say, such as how much is left.
 - Your own errors can do the same:

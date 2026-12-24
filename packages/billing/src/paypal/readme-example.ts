@@ -1,13 +1,14 @@
 // The PayPal example of the README. The tests run it, and readme-example.test.ts keeps the two the same.
 import type { TransactionalDatabase } from '@openprim/db'
 import type { LedgerSchema } from '@openprim/ledger'
-import type { DedupStore, LedgerSeam } from '../index.js'
+import type { DedupStore } from '../index.js'
 import type { PaypalProvider } from './index.js'
 // README
 import { and, eq, getTableColumns, inArray, isNotNull, sql, type SQL } from 'drizzle-orm'
 import { bigint, pgTable, text, timestamp, uniqueIndex } from 'drizzle-orm/pg-core'
 import { confirmRefund, confirmSettlement, ingestWebhook, isChargeFailedError } from '../index.js'
 import { paypalOrderId, type PaypalWebhookEvent } from './index.js'
+import { dbLedger } from '@openprim/ledger'
 // README end
 
 /** Every shop has a table like this. */
@@ -34,12 +35,11 @@ export const payments = pgTable('payments', {
 
 export type ShopSetup = {
   db: TransactionalDatabase<LedgerSchema>
-  ledger: LedgerSeam
   paypal: PaypalProvider
   dedupStore: DedupStore
 }
 
-export function paypalShop({ db, ledger, paypal, dedupStore }: ShopSetup) {
+export function paypalShop({ db, paypal, dedupStore }: ShopSetup) {
   // README
   // The order wants money: it's waiting, and no earlier payment of it needs a look.
   const wantsMoney = sql<boolean>`${orders.status} = 'waiting' AND NOT EXISTS (
@@ -90,7 +90,7 @@ export function paypalShop({ db, ledger, paypal, dedupStore }: ShopSetup) {
   // 3. The webhook does the same when the buyer closes the tab, or when PayPal completes the payment later. Money can come
   //    for a payment that had failed, so it looks at those too.
   const paypalWebhook = (request: Request) => ingestWebhook(request, {
-    provider: paypal, dedupStore, ledger, db,
+    provider: paypal, dedupStore, ledger: dbLedger(db),
     dispatch: async (event) => {
       const paypalId = paypalOrderId(event)
       const [payment] = paypalId ? await findPayments(eq(payments.paypalId, paypalId)) : []
@@ -132,9 +132,9 @@ export function paypalShop({ db, ledger, paypal, dedupStore }: ShopSetup) {
       const [news] = await tx.update(payments).set({ status: 'paid' })
         .where(and(eq(payments.key, key), inArray(payments.status, ['waiting', 'failed']))).returning()
       if (!news) return
-      await confirmSettlement(key, result, { ledger, db: tx })
+      await confirmSettlement(key, result, { ledger: dbLedger(tx) })
       if (result.refundedAmount) {
-        await confirmRefund(`refund:${key}`, { chargeKey: key, amount: result.refundedAmount, currency }, { ledger, db: tx })
+        await confirmRefund(`refund:${key}`, { chargeKey: key, amount: result.refundedAmount, currency }, { ledger: dbLedger(tx) })
       }
       const [paid] = await tx.update(orders).set({ status: 'paid' })
         .where(and(eq(orders.id, orderId), eq(orders.status, 'waiting'), eq(orders.total, amount), eq(orders.currency, currency))).returning()

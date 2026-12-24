@@ -11,6 +11,16 @@ export type RoleList = {
   capabilitiesOf(held: readonly string[]): string[]
 }
 
+/** The roles of a user as the database keeps them, a JSON list. What can't be read gives nothing. */
+export function parseRoles(stored: string): string[] {
+  try {
+    const roles: unknown = JSON.parse(stored)
+    return Array.isArray(roles) ? roles.filter((role): role is string => typeof role === 'string') : []
+  } catch {
+    return []
+  }
+}
+
 export function createRoles(roles: Roles): RoleList {
   const names = Object.keys(roles)
   if (names.length === 0) throw new TypeError('roles needs at least one role')

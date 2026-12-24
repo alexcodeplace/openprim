@@ -1,13 +1,13 @@
 // The timer of the README. The tests run it, and readme-example.test.ts keeps the two the same.
 import type Stripe from 'stripe'
-import type { LedgerSeam } from '../index.js'
+import type { Ledger } from '@openprim/ledger'
 import type { StripeProvider } from '../stripe.js'
 import type { StoreDatabase } from './index.js'
 // README
 import { reconcileOpenCharges } from './index.js'
 // README end
 
-export function stripeShop({ db, ledger, stripe, payments }: { db: StoreDatabase; ledger: LedgerSeam; stripe: Stripe; payments: StripeProvider }) {
+export function stripeShop({ db, ledger, stripe, payments }: { db: StoreDatabase; ledger: Ledger; stripe: Stripe; payments: StripeProvider }) {
   // README
   const DAY = 24 * 60 * 60_000
 

@@ -2,6 +2,7 @@ import { sha256 } from '@openprim/util/crypto'
 import { and, eq, gt, ne, sql } from 'drizzle-orm'
 import type { PostgresTransaction, Querier, TransactionalDatabase } from '@openprim/db'
 import { AuthError } from '../errors.js'
+import { parseRoles } from '../roles.js'
 import { hasD1Storage, revokeD1RefreshReplay } from './d1-session-storage.js'
 import { issueRefreshToken, refreshTokenSession } from './refresh-token.js'
 import { authUsers, userSessions } from './schema.js'
@@ -50,15 +51,6 @@ export type RotateRefreshResult =
       newSessionVersion: number
     }
   | { kind: 'invalid' }
-
-function parseRoles(raw: string): string[] {
-  try {
-    const parsed = JSON.parse(raw) as unknown
-    return Array.isArray(parsed) ? (parsed as string[]) : ['user']
-  } catch {
-    return ['user']
-  }
-}
 
 async function mintAccessToken(
   user: SessionUserRow,
@@ -127,7 +119,7 @@ export async function rotateRefreshToken<S extends Record<string, unknown>>(
       .limit(1)
 
     if (graceRow) {
-      if (graceRow.userStatus === 'disabled') return { kind: 'invalid' }
+      if (graceRow.userStatus !== 'active') return { kind: 'invalid' }
       const user: SessionUserRow = {
         sessionId: graceRow.sessionId,
         userId: graceRow.userId,
@@ -218,7 +210,7 @@ export async function rotateRefreshToken<S extends Record<string, unknown>>(
     return { kind: 'invalid' }
   }
 
-  if (row.userStatus === 'disabled') return { kind: 'invalid' }
+  if (row.userStatus !== 'active') return { kind: 'invalid' }
 
   const user: SessionUserRow = {
     sessionId: row.sessionId,

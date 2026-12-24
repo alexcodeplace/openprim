@@ -5,6 +5,7 @@ import { sha256 } from '@openprim/util/crypto'
 import { generateOpaqueToken } from '@openprim/util/tokens'
 import type { SessionUser } from '../types.js'
 import { afterRow } from '../after-row.js'
+import { parseRoles } from '../roles.js'
 import type { authUsers, serviceTokens } from './schema.js'
 
 const LAST_USED_THROTTLE_MS = 60 * 60 * 1000 // ~hourly — avoid a write on every agent request
@@ -31,15 +32,6 @@ export type ServiceKeys = {
   list(options?: { userId?: string; limit?: number; cursor?: string | null }): Promise<{ items: ServiceKey[]; nextCursor: string | null }>
   /** False when this user has no such key, or it was revoked before. */
   revoke(input: { id: string; userId: string }): Promise<boolean>
-}
-
-function parseRoles(raw: string): string[] {
-  try {
-    const parsed = JSON.parse(raw) as unknown
-    return Array.isArray(parsed) ? (parsed as string[]) : ['user']
-  } catch {
-    return ['user']
-  }
 }
 
 export function serviceKeys<S extends Record<string, unknown>>(

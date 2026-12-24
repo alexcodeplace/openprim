@@ -310,8 +310,8 @@ describe('the lifetime of a JWT', () => {
     await runtime.visitor.createUser(SYNTHETIC_LOGIN)
     const { session, principal } = await runtime.visitor.signIn(SYNTHETIC_LOGIN)
     const response = await runtime.handler(sessionRequest('get-session', session))
-    const { session } = await response.json() as { session: { expiresAt: string } }
-    expect(new Date(session.expiresAt).getTime() - Date.now()).toBeGreaterThan(6 * 24 * 60 * 60 * 1000)
+    const { session: stored } = await response.json() as { session: { expiresAt: string } }
+    expect(new Date(stored.expiresAt).getTime() - Date.now()).toBeGreaterThan(6 * 24 * 60 * 60 * 1000)
     await verifySyntheticJwt(response.headers.get('set-auth-jwt')!, runtime, principal.userId, 3600)
     const { token } = await (await runtime.handler(sessionRequest('token', session))).json() as { token: string }
     await verifySyntheticJwt(token, runtime, principal.userId, 3600)

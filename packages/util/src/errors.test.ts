@@ -85,6 +85,15 @@ describe('errorResponse', () => {
     expect([headers.get('content-length'), headers.get('etag')]).toEqual([null, null])
   })
 
+  it('is never kept for everybody, also when the page may be', () => {
+    for (const name of ['cache-control', 'cdn-cache-control', 'surrogate-control']) {
+      const { headers } = errorResponse(new SoldOut(), texts, { answer: new Headers({ [name]: 'public, max-age=60' }) })
+      expect([...headers].filter(([name]) => name !== 'content-type')).toEqual([['cache-control', 'no-store']])
+    }
+    const own = errorResponse(new SoldOut(), texts, { answer: new Headers({ 'cache-control': 'private, no-store' }) })
+    expect(own.headers.get('cache-control')).toBe('private, no-store')
+  })
+
   it('writes to the console by default', () => {
     const write = vi.spyOn(console, 'error').mockImplementation(() => {})
     errorResponse(new Error('boom'), texts)

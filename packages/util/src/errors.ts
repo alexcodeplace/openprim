@@ -55,6 +55,8 @@ export function errorResponse(error: unknown, texts: ErrorTexts, { answer: given
   given?.forEach((value, name) => {
     // Two cookies are two headers. What describes a body describes the page that isn't sent now.
     if (name === 'set-cookie') response.headers.append(name, value)
+    // A page may be kept for everybody, and an error may not.
+    else if (/(?:^|-)cache-control$|^surrogate-control$/.test(name) && !/\b(?:private|no-store)\b/i.test(value)) response.headers.set('cache-control', 'no-store')
     else if (!name.startsWith('content-') && name !== 'etag') response.headers.set(name, value)
   })
   return response

@@ -7,6 +7,17 @@ The root entrypoint provides the existing signed-delta journal and guarded debit
 `pushSchema(db)` creates the tables, once: the journal and the balances from the root, vesting from `@openprim/ledger/vesting`. With
 Drizzle Kit, export the tables from your schema file instead. `pushAccountsSchema` below creates all of them, and its own.
 
+`appendEntry(tx, { key, delta, currency, reason })` saves an entry, once for each key. `dbLedger(db)` is the same ledger as one value that
+knows its database, and `@openprim/billing` books payments and refunds with it. Pass a transaction, and the entry is saved together with your
+own changes or not at all:
+
+```ts
+await db.transaction(async (tx) => {
+  await confirmSettlement(orderId, payment, { ledger: dbLedger(tx) })
+  await tx.update(orders).set({ status: 'paid' }).where(eq(orders.id, orderId))
+})
+```
+
 ## Monetary accounts
 
 `@openprim/ledger/accounts` keeps one immutable identity for each owner, purpose and currency. A seller's proceeds, an affiliate's cash earnings and a customer's referral credit can therefore use different accounts even when their owner is the same person.

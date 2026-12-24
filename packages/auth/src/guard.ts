@@ -57,7 +57,9 @@ export async function ask<T>(question: () => Promise<T | null>): Promise<T | nul
 }
 
 export function addCookies(answer: Headers, cookies: readonly string[]): void {
+  if (cookies.length === 0) return
   for (const cookie of cookies) answer.append('set-cookie', cookie)
-  // Somebody else must never get these cookies from a cache.
-  if (cookies.length > 0 && !answer.has('cache-control')) answer.set('cache-control', 'private, no-store')
+  // Somebody else must never get these cookies from a cache, also when the page itself may be kept.
+  if (!/\b(?:private|no-store)\b/i.test(answer.get('cache-control') ?? '')) answer.set('cache-control', 'private, no-store')
+  for (const name of [...answer.keys()]) if (/(?:^|-)cdn-cache-control$|^surrogate-control$/.test(name)) answer.delete(name)
 }

@@ -1,8 +1,7 @@
-import type { Schema } from '@openprim/db'
 import { ChargeIntentPendingError } from './errors.js'
 import { assertAmount, money } from './amount.js'
 import {
-  type ChargeRequest, confirmSettlement, type IntentStore, type LedgerDbBag, type OpenIntent, type ProviderEvent, type SettledIntent,
+  type ChargeRequest, confirmSettlement, type IntentStore, type LedgerDeps, type OpenIntent, type ProviderEvent, type SettledIntent,
 } from './index.js'
 
 /** Which saving you mean. Keep it when you start one. */
@@ -178,16 +177,16 @@ export function assertSameCharge(ref: Omit<SavedChargeRef, 'providerRef'>, amoun
   if (asked !== found) throw new SavedConflictError({ key: ref.chargeKey, asked, found })
 }
 
-export type SettleSavedChargeDeps<S extends Schema = Schema> = LedgerDbBag<S> & { saved: SavedProvider; intentStore: IntentStore }
+export type SettleSavedChargeDeps = LedgerDeps & { saved: SavedProvider; intentStore: IntentStore }
 
 /**
  * Charges a saved payment method and books the payment, in one call. Your intent store keeps the charge between the steps, so call it
  * again after a crash, for a webhook event and as long as it's `pending`: the money is taken once and booked once. `settled` means
  * that an earlier call booked it. For a charge that you closed it takes nothing, but books what a buyer has paid since.
  */
-export async function settleSavedCharge<S extends Schema>(
+export async function settleSavedCharge(
   request: SavedChargeRequest,
-  { saved, ledger, db, intentStore, onProblem }: SettleSavedChargeDeps<S>,
+  { saved, ledger, intentStore, onProblem }: SettleSavedChargeDeps,
 ): Promise<SavedCharge | { kind: 'settled' }> {
   const { chargeKey, amount, currency, methodRef } = request
   assertAmount(amount, 'a charge')
@@ -223,7 +222,7 @@ export async function settleSavedCharge<S extends Schema>(
   const charge = await (closed ? saved.checkCharge(ref) : saved.charge(ref))
   if (closed && (charge.kind === 'started' || charge.kind === 'waiting')) return { kind: 'declined', code: 'closed' }
   if (charge.kind === 'captured') {
-    await confirmSettlement(chargeKey, { amount: charge.amount, currency: charge.currency, providerRef: charge.captureRef }, { ledger, db, onProblem })
+    await confirmSettlement(chargeKey, { amount: charge.amount, currency: charge.currency, providerRef: charge.captureRef }, { ledger, onProblem })
     await intentStore.markIntentSettled(chargeKey)
   }
   return charge

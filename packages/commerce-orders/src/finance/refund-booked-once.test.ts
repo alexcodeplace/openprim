@@ -1,7 +1,7 @@
 import { confirmRefund } from '@openprim/billing'
 import { classifyStripeEvent } from '@openprim/billing/stripe'
 import { createPgliteClient } from '@openprim/db/pglite'
-import { ledgerEntries } from '@openprim/ledger'
+import { dbLedger, ledgerEntries } from '@openprim/ledger'
 import { pushAccountsSchema } from '@openprim/ledger/accounts'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { like, sql } from 'drizzle-orm'
@@ -11,7 +11,6 @@ import {
   bindOrderFinance, claimOrderRefundDispatch, orderFinanceSchema, pushOrderFinanceSchema, recordOrderPayment, recordOrderRefundOutcome, requestOrderRefund,
 } from '../finance.js'
 import { pushSchema } from '../migrate.js'
-import { ledger } from '../returns/stripe-refunds.test-support.js'
 
 const PAYMENT = 'pi_3Nispe2eZvKYlo2C00000001', REFUND = 're_3Nispe2eZvKYlo2C00000002'
 const rate = { basisPoints: 1000, jurisdiction: 'test-region', ruleRef: 'test-rule' }
@@ -57,7 +56,7 @@ async function refundedPurchase() {
     purchase: () => db.transaction((tx) => recordOrderRefundOutcome(tx, id, { kind: 'refunded', provider: 'stripe', providerRef: REFUND, amountMinor: 1100n, currency: 'EUR' })),
     async webhook() {
       const refund = await event()
-      await confirmRefund(refund.refundKey, refund, { ledger, db })
+      await confirmRefund(refund.refundKey, refund, { ledger: dbLedger(db) })
     },
   }
 }

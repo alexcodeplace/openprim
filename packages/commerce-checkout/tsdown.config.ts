@@ -14,7 +14,6 @@ export default defineConfig(
       '@openprim/billing',
       '@openprim/billing/paypal',
       '@openprim/billing/stripe',
-      '@openprim/ledger',
       '@openprim/commerce-cart',
       '@openprim/commerce-catalog',
       '@openprim/commerce-fulfillment',
@@ -25,6 +24,7 @@ export default defineConfig(
       'drizzle-orm',
       '@cloudflare/workers-types',
       '@openprim/util',
+      '@openprim/ledger',
     ],
   }),
 )

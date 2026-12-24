@@ -16,4 +16,5 @@ The part that gives an empty site its first admin is called `/first-admin`. It w
 | The codes `EMAIL_OWNERSHIP_INVALID`, `EMAIL_OWNERSHIP_NOT_CURRENT`, `EMAIL_OWNERSHIP_RATE_LIMITED`, `EMAIL_OWNERSHIP_UNAVAILABLE` in `errorResponse` | `FIRST_ADMIN_INVALID`, `FIRST_ADMIN_NOT_CURRENT`, `FIRST_ADMIN_RATE_LIMITED`, `FIRST_ADMIN_UNAVAILABLE` |
 | `EmailOwnership`, `EmailOwnershipConfig`, `EmailOwnershipMode`, `EmailOwnershipErrorCode`, `VerifiedEmailOwner` | `FirstAdmin`, `FirstAdminConfig`, `FirstAdminMode`, `FirstAdminErrorCode`, `FirstAdminClaim` |
 
-`issue`, `verify`, `currentAuthority`, `provisionPostgres` and `prepareD1` stay as they are.
+`issue`, `verify`, `currentAuthority`, `provisionPostgres` and `prepareD1` stay as they are. The transaction for
+`provisionPostgres` can be at `READ COMMITTED`, which is the default, or at `SERIALIZABLE`. With `REPEATABLE READ` it throws `FirstAdminError`.

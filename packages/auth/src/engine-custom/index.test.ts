@@ -105,6 +105,36 @@ describe('createCustomAuth', () => {
     await expect(auth.disableUser(userId, { keepOne: 'admin' })).rejects.toMatchObject({ code: 'AUTH_LAST_OF_ROLE' })
   })
 
+  it('gives nothing for roles in the database that can not be read, to a session, a renewed one and a key', async () => {
+    const { db, userId, visit, send } = await setup()
+    const auth = createCustomAuth({ db, origin, roles: { user: ['content.read'], admin: [] }, jwtSecrets: ['fixture-only signing key'], pepper: 'fixture-only pepper' })
+    const { key } = await auth.keys.issue({ userId, label: 'agent' })
+    const script = { method: 'GET', headers: new Headers({ authorization: `Bearer ${key}` }) }
+    const nothing = { userId, roles: [], capabilities: [] }
+    for (const stored of ['admin', '"admin"', '{"0":"admin"}', '["admin"', '[["admin"]]', '']) {
+      await db.execute(sql`UPDATE auth_users SET roles = ${stored}`)
+      expect(await send((_request, answer) => auth.startSession(userId, answer)), stored).toMatchObject(nothing)
+      expect(await send((request, answer) => auth.getSession(request, answer)), stored).toMatchObject(nothing)
+      visit.jar.set('access_token', 'its time is over')
+      expect(await send((request, answer) => auth.getSession(request, answer)), stored).toMatchObject(nothing)
+      expect(await auth.getSession(script, new Headers()), stored).toMatchObject(nothing)
+    }
+  })
+
+  it('lets nobody in whose account is not active, also with a session that could be renewed', async () => {
+    const { db, auth, userId, visit, send, signIn } = await setup()
+    await signIn()
+    await db.execute(sql`UPDATE auth_users SET status = 'on hold'`)
+    expect(visit.jar.size).toBe(2)
+    expect(await send((request, answer) => auth.getSession(request, answer))).toBeNull()
+    expect(visit.jar.size).toBe(0)
+    await expect(signIn()).rejects.toMatchObject({ reason: 'bad_credentials' })
+    await expect(auth.startSession(userId, new Headers())).rejects.toMatchObject({ reason: 'user_disabled' })
+    expect(await auth.checkPassword(userId, 'pw')).toBe(false)
+    expect(await auth.getUser({ userId })).toMatchObject({ status: 'disabled' })
+    expect((await auth.listUsers({ status: 'active' })).items).toEqual([])
+  })
+
   it('gives nothing to a user without a role on the list', async () => {
     const { auth, send } = await setup()
     const { userId } = await auth.createUser({ email: 'new@example.com' })
