@@ -42,7 +42,7 @@ Entries:
 | `setContentDate` | `publish(db, actor, id, { at })` or `schedule(db, actor, id, at)` |
 | `trashContent`, `restoreContent` | `trash`, `restore` |
 | `preparePermanentContentDelete`, then `applyPermanentContentDelete` | `remove(db, actor, id)` |
-| `changeContentPassword(tx, id, { operation: 'set', password }, principal, { passwords })` | `setEntryPassword(db, actor, id, password, { passwords })`, with `null` to take it away |
+| `changeContentPassword(tx, id, { operation: 'set', password }, principal, { passwords })` | `setEntryPassword(db, actor, id, password, { passwords })`, with `null` to take it away. Changing or taking away a password that is there needs `readProtected`, and so does an import that gives such an entry another type |
 | `verifyContentPassword`, then `readProtectedContent` | `openEntry` |
 | `listContentRevisions`, `getContentRevision`, `restoreContentRevision`, and `listRevisions`, `getRevision`, `restoreRevision` from `@openprim/content/revisions` | `listRevisions`, `getRevision`, `restoreRevision` from `@openprim/content`, with the actor second |
 | `createContentAutosave(tx, id, { snapshot, parentRevisionId, operationId }, principal, deps)` | `createAutosave(db, actor, id, snapshot, { sanitize, parentRevisionId, operationId })`, also on D1. `parentRevisionId` can be left out |

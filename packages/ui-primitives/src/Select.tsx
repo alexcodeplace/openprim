@@ -39,18 +39,46 @@ function SelectControl<V extends string | number>({
   // Radix knows only texts, and an empty one means "nothing chosen". So it gets the position, and the app keeps its values.
   const position = options.findIndex((option) => option.value === current)
 
+  // Radix would go back to a position too, and the list can be another one by then.
+  const inside = React.useRef<HTMLSpanElement>(null)
+  const start = React.useRef(current)
+  const resetting = React.useRef(false)
+  const restart = React.useRef(() => {})
+  restart.current = () => {
+    if (current !== start.current) change(start.current)
+  }
+  React.useEffect(() => {
+    const form = inside.current?.closest('form')
+    if (!form) return
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const reset = () => {
+      resetting.current = true
+      timer = setTimeout(() => { resetting.current = false })
+      restart.current()
+    }
+    form.addEventListener('reset', reset)
+    return () => {
+      form.removeEventListener('reset', reset)
+      clearTimeout(timer)
+      resetting.current = false
+    }
+  }, [])
+
   return (
     <RSelect.Root
       value={position < 0 ? '' : String(position)}
-      onValueChange={(next) => change(next === '' ? undefined : options[Number(next)]?.value)}
+      onValueChange={(next) => {
+        // Nobody can choose the empty text. In a form, Radix says it when the list comes later than the value.
+        if (next !== '' && !resetting.current) change(options[Number(next)]?.value)
+      }}
       disabled={disabled}
-      required={field?.required}
     >
       <RSelect.Trigger
         ref={triggerRef}
         id={field?.id}
         aria-describedby={field?.describedBy}
         aria-invalid={field?.invalid || undefined}
+        aria-required={field?.required || undefined}
         className={cn(
           surface({ tone: 'surface', radius: 'md' }),
           'flex min-h-[var(--openprim-touch-min)] items-center justify-between gap-2 border border-border aria-invalid:border-[var(--openprim-danger-9)] px-3 py-2 text-start focus-visible:outline-[length:var(--openprim-focus-ring-width)] focus-visible:outline-[color:var(--openprim-focus-ring-color)] focus-visible:outline-offset-[var(--openprim-focus-ring-offset)] disabled:cursor-not-allowed disabled:opacity-[var(--openprim-opacity-disabled)]',
@@ -58,7 +86,7 @@ function SelectControl<V extends string | number>({
         )}
         {...aria}
       >
-        <span className="truncate">
+        <span ref={inside} className="truncate">
           <RSelect.Value placeholder={placeholder}>{options[position]?.label}</RSelect.Value>
         </span>
         <RSelect.Icon className="text-fg-muted" aria-hidden>

@@ -43,7 +43,7 @@ The second argument is who does it: `{ userId, capabilities }`, which `@openprim
 | `schedule(db, actor, id, at)` | Publishes later. Call `publishDue(db)` from a job every minute |
 | `listRevisions`, `getRevision`, `restoreRevision` | The versions of an entry |
 | `createAutosave`, `getAutosave` | What somebody is writing, kept next to the entry until they save it |
-| `setEntryPassword`, `openEntry` | An entry that opens with a password |
+| `setEntryPassword`, `openEntry` | An entry that opens with a password. Whoever may edit it can set the first one. To change it or take it away, they need `readProtected` too |
 
 Every change takes `onChange`. It hears what happens, and returns the queries that must be saved together with it. Do nothing else in it: it runs before anything is saved, and on D1 again when somebody else was faster.
 

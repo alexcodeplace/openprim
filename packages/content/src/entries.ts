@@ -2,11 +2,11 @@ import { isD1Client, lock } from '@openprim/db/locking'
 import { batchOnce, changedMeanwhile, writeOnce } from '@openprim/db/one-write'
 import { isD1BatchError, type D1BatchItem, type D1Client } from '@openprim/db/sqlite/d1'
 import { sql, type SQLWrapper } from 'drizzle-orm'
-import { can, type Actor } from '@openprim/util/actor'
+import type { Actor } from '@openprim/util/actor'
 import { authorizeContentAction, ContentAuthorizationError, visitor, type ContentAuthorizationOperation } from './authz.js'
 import { ContentHierarchyError, preparePermanentContentDelete, preparePermanentContentDeleteD1 } from './hierarchy.js'
 import {
-  applyPermanentContentDelete, assertD1EntryBound, ContentLifecycleError, createContentEntry, nonEmptyString, prepareApplyPermanentContentDeleteD1, prepareContentCommandD1,
+  applyPermanentContentDelete, assertD1EntryBound, ContentLifecycleError, createContentEntry, hidesText, nonEmptyString, prepareApplyPermanentContentDeleteD1, prepareContentCommandD1,
   prepareCreateContentEntryD1, prepareRestoreContentRevisionD1, readEntriesById, readEntry, resolveExactTypeStatus, restoreContent, restoreContentRevision,
   setContentDate, transitionContent, trashContent, updateContentEntry, getContentRevision, listContentRevisions, planContentAutosave, readContentAutosave,
   type ContentAutosave, type ContentEntryTransitionInput, type ContentHooks, type ContentWriteDependencies,
@@ -257,7 +257,10 @@ export interface EntryPasswordOptions extends Omit<EntryChangeOptions, 'operatio
   passwords: ContentPasswordAdapter
 }
 
-/** Visitors need this password for the text of the entry. `null` takes it away. */
+/**
+ * Visitors need this password for the text of the entry. `null` takes it away. Whoever may edit the entry can give it its first password.
+ * After that, only somebody with `readProtected` can change it or take it away.
+ */
 export async function setEntryPassword(db: ContentDb, actor: Actor, id: string, password: string | null, { passwords, version, onChange }: EntryPasswordOptions): Promise<ContentEntry> {
   const hashed = password === null ? null : await passwords.hash(nonEmptyString(password, 'password', 4096))
   return shownTo(db, actor, await withOneError(() => writeOnce(db, { lock: `@openprim/content:entry ${id}` }, async (reader) => {
@@ -266,6 +269,7 @@ export async function setEntryPassword(db: ContentDb, actor: Actor, id: string, 
     if (!before) throw unavailable()
     const { type, status } = await resolveExactTypeStatus(reader, before)
     authorizeContentAction({ actor, type, status, operation: 'edit', entry: before })
+    if (hidesText(actor, type, before)) throw unavailable()
     if (version && version.getTime() !== before.updatedAt.getTime()) throw changedSince()
     const [current] = await readRows<{ version: string }>(reader, sql`SELECT credential_version AS version FROM content_password_credentials WHERE entry_id = ${id}`)
     if (hashed && current?.version === hashed.version) throw new ContentLifecycleError('integrity', 'every new password needs a version of its own, or the proof of the old one still opens the entry')
@@ -403,14 +407,14 @@ async function changeStatus(db: ContentDb, actor: Actor, id: string, to: string,
 }
 
 /** The text of an entry with a password is only for who may read it, as in a list. */
-export async function hidesText(db: ContentDb, actor: Actor, entry: ContentEntry): Promise<boolean> {
+export async function textIsHidden(db: ContentDb, actor: Actor, entry: ContentEntry): Promise<boolean> {
   if (!entry.passwordProtected) return false
   const type = (await resolveContentTypes(db)).find(({ key }) => key === entry.type)
-  return !type || !can(actor, type.capabilities.readProtected)
+  return !type || hidesText(actor, type, entry)
 }
 
 /** So whoever changes it without that right gets it back without its text. */
-const shownTo = async (db: ContentDb, actor: Actor, entry: ContentEntry): Promise<ContentEntry> => await hidesText(db, actor, entry) ? { ...entry, body: '' } : entry
+const shownTo = async (db: ContentDb, actor: Actor, entry: ContentEntry): Promise<ContentEntry> => await textIsHidden(db, actor, entry) ? { ...entry, body: '' } : entry
 
 function transitionTo({ key, transitionInput }: ResolvedContentStatus, at: Date | undefined): ContentEntryTransitionInput {
   return { to: key, ...(at && transitionInput === 'scheduleAt' ? { scheduleAt: at } : {}), ...(at && transitionInput === 'publishedAt' ? { publishedAt: at } : {}) }

@@ -8,7 +8,7 @@ import { useDoneToast } from './toast-context'
 export interface ButtonProps extends Omit<React.ButtonHTMLAttributes<HTMLButtonElement>, 'onClick'> {
   /** When it gives back a promise, the button waits for it: it is busy, and ignores more clicks. A failure shows as a message. */
   onClick?(event: React.MouseEvent<HTMLButtonElement>): unknown
-  /** The message when it has worked, such as "Entry moved to the trash". */
+  /** The message when it has worked, such as "Entry moved to the trash". For `type="submit"` the `Form` has it. */
   done?: string
   tone?: keyof typeof toneClasses
   size?: keyof typeof sizeClasses
@@ -67,7 +67,7 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
       if (busy || running.current) return event.preventDefault()
       const work = onClick?.(event)
       if (typeof (work as PromiseLike<unknown> | undefined)?.then === 'function') void wait(work as PromiseLike<unknown>)
-      else if (done !== undefined && !event.defaultPrevented) toasts?.toast({ title: done, tone: 'success' })
+      else if (done !== undefined && type !== 'submit' && !event.defaultPrevented) toasts?.toast({ title: done, tone: 'success' })
     }
 
     return (

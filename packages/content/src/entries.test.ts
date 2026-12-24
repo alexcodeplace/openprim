@@ -247,7 +247,11 @@ describe.each(await bothDatabases())('entries on %s', (database, { db, other, st
     await publish(db, editor, entry.id)
     const colleague: Actor = { userId: 'colleague', capabilities: rights('read', 'editOthers', 'editPublished', 'publish', 'manageTerms', 'deleteOthers') }
     expect((await publish(db, colleague, entry.id)).body).toBe('<p>secret words</p>')
+    expect((await setEntryPassword(db, colleague, entry.id, null, { passwords })).passwordProtected).toBe(false) // it has none yet
     expect(await setEntryPassword(db, colleague, entry.id, 'sesame', { passwords })).toMatchObject({ passwordProtected: true, body: '' })
+    for (const password of [null, 'mine']) await expect(setEntryPassword(db, colleague, entry.id, password, { passwords })).rejects.toMatchObject(denied)
+    expect((await openEntry(db, null, { id: entry.id }, { passwords, password: 'sesame' }))?.entry.body).toBe('<p>secret words</p>')
+    expect((await updateEntry(db, colleague, entry.id, { visibility: 'public' }, options)).body).toBe('')
     const changes: ContentChange[] = [], onChange = (change: ContentChange) => { changes.push(change); return [] }
     for (const change of [
       () => updateEntry(db, colleague, entry.id, { title: 'New' }, { ...options, onChange }),
@@ -258,6 +262,7 @@ describe.each(await bothDatabases())('entries on %s', (database, { db, other, st
     const before = (await listRevisions(db, editor, entry.id)).items[0]!.id
     expect((await restoreRevision(db, colleague, entry.id, before, { ...options, mayAssign: () => true })).body).toBe('')
     expect((await updateEntry(db, editor, entry.id, { title: 'Newer' }, options)).body).toBe('<p>secret words</p>')
+    for (const password of ['other', null]) expect(await setEntryPassword(db, editor, entry.id, password, { passwords })).toMatchObject({ passwordProtected: password !== null, body: '<p>secret words</p>' })
   })
 
   it('leaves the protected text out of versions and autosaves too, and says so', async () => {

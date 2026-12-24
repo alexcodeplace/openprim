@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
+const same = (left: readonly unknown[], right: readonly unknown[]): boolean => left.length === right.length && left.every((value, index) => Object.is(value, right[index]))
 const asError = (reason: unknown): Error => (reason instanceof Error ? reason : new Error(String(reason)))
 
 /** The error is in `error` too, so nobody has to catch it who does not wait. Whoever waits still gets it. */
@@ -29,9 +30,11 @@ export interface LoadOptions<T> {
  */
 export function useLoad<T>(load: (signal: AbortSignal) => Promise<T>, deps: readonly unknown[] = [], { initialData }: LoadOptions<T> = {}): Loaded<T> {
   const seeded = initialData !== undefined
-  const [state, setState] = useState<Omit<Loaded<T>, 'reload'>>({ data: initialData, loading: !seeded, error: null })
   const [round, setRound] = useState(0)
   const all = [...deps, round]
+  const [{ values, ...state }, setState] = useState<Omit<Loaded<T>, 'reload'> & { values: readonly unknown[] }>({ data: initialData, loading: !seeded, error: null, values: all })
+  // React draws once with the new values before the effect asks for them.
+  const changed = !same(values, all)
 
   const latest = useRef(load)
   latest.current = load
@@ -39,10 +42,11 @@ export function useLoad<T>(load: (signal: AbortSignal) => Promise<T>, deps: read
   const settled = useRef<readonly unknown[] | null>(seeded ? all : null)
 
   useEffect(() => {
-    if (settled.current?.every((value, index) => Object.is(value, all[index]))) return
+    if (settled.current && same(settled.current, all)) return
+    settled.current = null
     const controller = new AbortController()
     const { signal } = controller
-    setState((before) => ({ ...before, loading: true, error: null }))
+    setState((before) => ({ ...before, loading: true, error: null, values: all }))
     const settle = (result: Partial<Loaded<T>>) => {
       if (signal.aborted) return
       settled.current = all
@@ -56,7 +60,7 @@ export function useLoad<T>(load: (signal: AbortSignal) => Promise<T>, deps: read
   }, all)
 
   const reload = useCallback(() => setRound((before) => before + 1), [])
-  return { ...state, reload }
+  return { ...state, loading: state.loading || changed, error: changed ? null : state.error, reload }
 }
 
 /** One page of a list. `nextCursor` says where the next one starts, and is `null` at the end. */
@@ -88,7 +92,7 @@ export interface ListRequest {
 }
 
 /**
- * Loads a list page by page: `const notes = useList(({ cursor, signal }) => api.get('/notes', { query: { cursor }, signal }))`.
+ * Loads a list page by page: `const notes = useList(({ cursor, signal }) => api.get<Page<Note>>('/notes', { query: { cursor }, signal }))`.
  * `deps` work as in `useLoad`, and start again with the first page.
  */
 export function useList<T>(load: (request: ListRequest) => Promise<Page<T>>, deps: readonly unknown[] = [], options: LoadOptions<Page<T>> = {}): List<T> {
@@ -143,24 +147,29 @@ export function useList<T>(load: (request: ListRequest) => Promise<Page<T>>, dep
   }
 }
 
-/** One call to the server at a time, whether it is running, and what went wrong with it. */
+/** A call to the server, whether it is running, and what went wrong with it. When it runs twice at once, `error` belongs to the last one. */
 export function useCall<Args extends unknown[], Result>(call: (...args: Args) => Promise<Result>) {
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<Error | null>(null)
   const latest = useRef(call)
   latest.current = call
+  const started = useRef(0)
+  const running = useRef(0)
 
   const run = useCallback((...args: Args): Promise<Result> => handled((async () => {
+    const turn = ++started.current
+    running.current += 1
     setPending(true)
     setError(null)
     try {
       return await latest.current(...args)
     } catch (reason: unknown) {
       const failure = asError(reason)
-      setError(failure)
+      if (turn === started.current) setError(failure)
       throw failure
     } finally {
-      setPending(false)
+      running.current -= 1
+      setPending(running.current > 0)
     }
   })()), [])
 

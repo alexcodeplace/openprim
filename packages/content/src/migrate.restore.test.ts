@@ -179,6 +179,20 @@ describe.each([['Postgres', postgres], ['D1', d1]] as const)('restoring an archi
       .toMatchObject({ imported: 3, skipped: 1, conflicts: [expect.stringContaining(`post/gone: ${field}`)] })
   })
 
+  it('gives a protected entry another type only for somebody who may read it', async () => {
+    const db = await open()
+    await site(db)
+    await registerContentTypes(db, types)
+    await db.execute(sql`INSERT INTO content_password_credentials (entry_id, credential_version, credential, created_at, updated_at) VALUES (${id(1)}, 'v1', 'stored-credential', ${day(1)}, ${day(1)})`)
+    const archive = asFile(await exportContent(db, admin))
+    Object.assign(archive.entries[0]!, { type: 'page', updatedAt: day(20) })
+    const restore = (...more: string[]) => importContent(db, { userId: 'helper', capabilities: ['content.import', 'content.manageTerms', 'page.readProtected', ...more] }, archive, { mode: 'merge', sanitize })
+    expect(await restore()).toEqual({ imported: 0, skipped: 4, conflicts: [expect.stringContaining('page/first: type')] })
+    expect((await getEntry(db, null, { type: 'post', slug: 'first' }))?.id).toBe(id(1))
+    expect(await restore('post.readProtected')).toMatchObject({ imported: 1, conflicts: [] })
+    expect(await getEntry(db, null, { type: 'page', slug: 'first' })).toMatchObject({ id: id(1), passwordProtected: true, body: '' })
+  })
+
   it('exports whether an entry has a password, and restores it closed where the password is not known', async () => {
     const db = await open()
     await site(db)

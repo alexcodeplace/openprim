@@ -5,9 +5,8 @@ import { invalid } from './errors.js'
 import * as v from './value.js'
 
 function page(value: unknown): SellerListInput {
-  const row = v.object(value), next = row.cursor === undefined ? undefined : cursor(row.cursor)
-  if (next === null) invalid()
-  return { limit: v.integer(row.limit, 100, 1), ...(next === undefined ? {} : { cursor: next }) }
+  const row = v.object(value)
+  return { limit: v.integer(row.limit, 100, 1), ...(row.cursor === undefined ? {} : { cursor: cursor(row.cursor) }) }
 }
 export function readInput(value: SellerWorkspaceRequest): SellerWorkspaceRequest {
   const row = v.object(v.copied(value))

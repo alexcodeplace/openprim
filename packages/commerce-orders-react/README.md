@@ -5,55 +5,53 @@ React hooks for order lists and order pages.
 More on the package page: [openprim.net/packages/commerce-orders-react](https://openprim.net/packages/commerce-orders-react)
 
 ```sh
-npm install @openprim/commerce-orders-react react react-dom
+npm install @openprim/commerce-orders-react @openprim/util react react-dom
 ```
 
 ```tsx
-import { OrdersProvider, useOrderList, type OrdersClient } from '@openprim/commerce-orders-react'
+import { useOrder, useOrderList, type OrdersClient } from '@openprim/commerce-orders-react'
+import { httpJson } from '@openprim/util/calls/browser'
 
-/** Each method calls a route of yours and returns its JSON. The hooks turn it into dates and bigint amounts. */
-export const client: OrdersClient = {
-  async listOrders(filter) {
-    const response = await fetch(`/api/orders?status=${filter?.status ?? ''}`)
-    if (!response.ok) throw new Error('Your orders can not be loaded right now.')
-    return response.json()
-  },
-  async getOrderById(id) {
-    const response = await fetch(`/api/orders/${encodeURIComponent(id)}`)
-    if (!response.ok) throw new Error('This order can not be loaded right now.')
-    return response.json() // null when this person has no such order
-  },
+const api = httpJson('/api/orders')
+
+/** Your routes. For an order that this person does not have they answer `null`. */
+const orders: OrdersClient = {
+  listOrders: ({ status, cursor } = {}) => api.get('', { query: { status, cursor } }),
+  getOrderById: (id) => api.get(`/${encodeURIComponent(id)}`),
 }
 
 export function MyOrders() {
+  const { items, loading, error, hasMore, loadMore, loadingMore } = useOrderList(orders, { status: 'paid' })
+  if (loading) return <p>Loading</p>
   return (
-    <OrdersProvider client={client}>
-      <OrderList />
-    </OrdersProvider>
+    <>
+      {error && <p role="alert">{error.message}</p>}
+      <ul>
+        {items.map((order) => (
+          <li key={order.id}>
+            {order.createdAt?.toLocaleDateString()} {order.lines.map((line) => line.title).join(', ')}: {order.status}
+          </li>
+        ))}
+      </ul>
+      {hasMore && <button disabled={loadingMore} onClick={() => loadMore()}>Show more</button>}
+    </>
   )
 }
 
-function OrderList() {
-  const { page, loading, error } = useOrderList({})
-  if (loading) return <p>Loading</p>
-  if (error) return <p role="alert">{error.message}</p>
-  return (
-    <ul>
-      {page?.items.map((order) => (
-        <li key={order.id}>
-          {order.createdAt?.toLocaleDateString()} {order.lines.map((line) => line.title).join(', ')}: {order.status}
-        </li>
-      ))}
-    </ul>
-  )
+export function OrderStatus({ id }: { id: string }) {
+  const { data: order } = useOrder(orders, id)
+  return <p>{order === null ? 'Not found' : order?.status}</p>
 }
 ```
+
+Both take what your server has loaded already: `useOrder(orders, id, { initialData: order })`. Then the order is in the first HTML, and the browser
+asks for nothing. `reload()` asks again.
 
 `createdAt`, `paidAt` and the name and amounts of a line are there when your server runs a version of `@openprim/commerce-orders` that
 sends them. `title` is null for orders that were saved without names. `buyerRef` is not there when a seller looks at what they sold.
 
-`useOrder(id)` loads one order. The routes are yours. Read the buyer from the session there, and send the amounts as text, because JSON has no
-bigint:
+The routes are yours. Read the buyer from the session there, and send the amounts as text, because JSON has no bigint. The hooks turn them back, and
+the dates, too:
 
 ```ts
 const page = await listOrders(db, user, { status })

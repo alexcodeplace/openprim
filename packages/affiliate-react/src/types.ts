@@ -21,7 +21,7 @@ export interface ProgramWorkspace {
   balances: AccountBalance[]
   payouts: ReviewedPayout[]
 }
-export interface ProgramReadInput { programKey?: string; linksCursor?: string; conversionsCursor?: string }
+export interface ProgramReadInput { programKey?: string; linksCursor?: string | null; conversionsCursor?: string | null }
 export interface ProgramPayoutInput { operationId: string; programKey: string; currency: string; amountMinor: bigint }
 export interface ProgramBrowserClient {
   read(input: ProgramReadInput): Promise<unknown>
@@ -36,12 +36,17 @@ export interface ProgramProviderProps {
   client: ProgramBrowserClient; userId: string; scopeKey: string; initialData?: ProgramWorkspace | null; children: ReactNode
 }
 export interface ProgramBindingState {
-  data: ProgramWorkspace | null; busy: boolean; needsRefresh: boolean; error: ProgramBindingError | null
-  refresh(input?: ProgramReadInput): Promise<ProgramWorkspace | null>
-  enroll(input: EnrollAffiliateInput): Promise<ProgramWorkspace | null>
-  createLink(input: CreateProgramLinkInput): Promise<ProgramWorkspace | null>
-  setLinkActive(input: SetProgramLinkActiveInput): Promise<ProgramWorkspace | null>
-  requestPayout(input: ProgramPayoutInput): Promise<ProgramWorkspace | null>
-  cancelPayout(payoutId: string): Promise<ProgramWorkspace | null>
-  mature(programKey: string, currency: string): Promise<ProgramWorkspace | null>
+  data: ProgramWorkspace | null
+  /** A call to your server is running. */
+  pending: boolean
+  /** Nobody knows how the last change ended. Call `reload` before the next one. */
+  needsReload: boolean
+  error: ProgramBindingError | null
+  reload(input?: ProgramReadInput): Promise<ProgramWorkspace>
+  enroll(input: EnrollAffiliateInput): Promise<ProgramWorkspace>
+  createLink(input: CreateProgramLinkInput): Promise<ProgramWorkspace>
+  setLinkActive(input: SetProgramLinkActiveInput): Promise<ProgramWorkspace>
+  requestPayout(input: ProgramPayoutInput): Promise<ProgramWorkspace>
+  cancelPayout(payoutId: string): Promise<ProgramWorkspace>
+  mature(programKey: string, currency: string): Promise<ProgramWorkspace>
 }

@@ -5,7 +5,7 @@ import { NotificationList } from './NotificationList.js'
 import type { NotificationClient } from './client.js'
 
 const client: NotificationClient = {
-  list: vi.fn(async () => ({ items: [] })),
+  list: vi.fn(async () => ({ items: [], nextCursor: null })),
   unreadCount: vi.fn(async () => 3),
   markRead: vi.fn(async () => {}),
 }
@@ -23,7 +23,7 @@ describe('NotificationBell', () => {
     const items = ['a', 'b'].map((id) => ({ id, userId: 'me', title: id, createdAt: '2026-01-01T00:00:00.000Z', readAt: null }))
     const read = new Set<string>()
     const inbox: NotificationClient = {
-      list: vi.fn(async () => ({ items })),
+      list: vi.fn(async () => ({ items, nextCursor: null })),
       unreadCount: vi.fn(async () => 2 - read.size),
       markRead: vi.fn(async (ids) => { for (const id of ids === 'all' ? ['a', 'b'] : ids) read.add(id) }),
     }

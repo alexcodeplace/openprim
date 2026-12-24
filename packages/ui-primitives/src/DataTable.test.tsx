@@ -149,6 +149,19 @@ describe('sortable', () => {
     expect(bodyCellTexts(1).slice(2)).toEqual(['30', '20'])
   })
 
+  it('sorts dates and amounts by their value', () => {
+    const orders = [
+      { id: 'a', placed: new Date('2026-01-02T00:00:00Z'), total: 1000n },
+      { id: 'b', placed: new Date('2026-03-01T00:00:00Z'), total: 90n },
+      { id: 'c', placed: new Date('2025-12-30T00:00:00Z'), total: 200n },
+    ]
+    render(<DataTable caption="Orders" rows={orders} columns={[{ id: 'id', header: 'Order' }, { id: 'placed', header: 'Placed' }, { id: 'total', header: 'Total' }]} sortable />)
+    fireEvent.click(screen.getByRole('button', { name: 'Placed' }))
+    expect(bodyCellTexts()).toEqual(['c', 'a', 'b'])
+    fireEvent.click(screen.getByRole('button', { name: 'Total' }))
+    expect(bodyCellTexts()).toEqual(['b', 'c', 'a'])
+  })
+
   it('sorts by every column that has something to sort by, unless the column says no', () => {
     const more: Array<DataTableColumn<Row>> = [
       { id: 'name', header: 'Name' },
@@ -482,6 +495,16 @@ describe('resizable', () => {
     screen.getByTestId('resize-layout').dir = rtl ? 'rtl' : 'ltr'
     fireEvent.pointerMove(handle, { pointerId: 1, clientX: rtl ? 116 : 84 })
     expect(handle).toHaveAttribute('aria-valuenow', '152')
+  })
+
+  it('has the handle beside the button for sorting, so a drag does not sort', () => {
+    render(<DataTable caption="People" columns={columns} rows={rows} sortable resizable />)
+    const handle = screen.getByRole('separator', { name: 'Resize Name column' })
+    expect(handle.closest('button')).toBeNull()
+    fireEvent.click(handle)
+    expect(bodyCellTexts()).toEqual(['Charlie', 'alice', 'Bob'])
+    fireEvent.click(screen.getByRole('button', { name: 'Name' }))
+    expect(bodyCellTexts()).toEqual(['alice', 'Bob', 'Charlie'])
   })
 
   it('gives every column a handle, unless the column says no', () => {

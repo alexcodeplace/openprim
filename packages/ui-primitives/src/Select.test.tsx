@@ -94,6 +94,24 @@ describe('Select', () => {
     expect(new FormData(form).get('fruit')).toBe('apple')
   })
 
+  it('keeps its first value when the list comes later, and a reset goes back to it in any order', async () => {
+    const page = (options: typeof FRUIT) => <form data-testid="form"><Select name="fruit" label="Fruit" options={options} defaultValue="banana" /></form>
+    const { rerender } = render(page([]))
+    const fruit = () => new FormData(screen.getByTestId<HTMLFormElement>('form')).get('fruit')
+    rerender(page(FRUIT))
+    expect(fruit()).toBe('banana')
+    await choose('Apple', 'Fruit')
+    expect(fruit()).toBe('apple')
+    rerender(page([{ value: 'fig', label: 'Fig' }, ...FRUIT]))
+    fireEvent.reset(screen.getByTestId('form'))
+    expect(fruit()).toBe('banana')
+  })
+
+  it('leaves it to the app what happens without a value that is required', () => {
+    render(<form data-testid="form"><Select name="fruit" label="Fruit" options={FRUIT} required /></form>)
+    expect(screen.getByTestId<HTMLFormElement>('form').checkValidity()).toBe(true)
+  })
+
   it('keeps its choice when the list changes', () => {
     function Page() {
       const [options, setOptions] = useState(FRUIT)

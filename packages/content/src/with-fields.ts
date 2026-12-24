@@ -9,7 +9,7 @@ import { assertCan, type Actor } from '@openprim/util/actor'
 import { sql } from 'drizzle-orm'
 import { authorizeContentAction } from './authz.js'
 import {
-  changedSince, createEntry, getEntry, hidesText, lockEntry, reading, restoreRevision, unavailable, updateEntry, withOneError, type ChangeOptions, type EntryContentOptions,
+  changedSince, createEntry, getEntry, lockEntry, reading, restoreRevision, textIsHidden, unavailable, updateEntry, withOneError, type ChangeOptions, type EntryContentOptions,
 } from './entries.js'
 import { ContentLifecycleError, readEntry, resolveExactTypeStatus } from './lifecycle.js'
 import type { ContentEntry, ContentUpdatePatch, ContentWriteInput } from './model.js'
@@ -178,7 +178,7 @@ async function withFields(db: ContentDb, actor: Actor, entry: ContentEntry, opti
   const { values, version } = await getValues(record, ref, rules)
   const current = await getBlockDocument(record, actor, { ref }, recordOptions(rules)), empty: BlockDocument = { version: 1, roots: [] }
   const seen = { entry, version: [entry.updatedAt.toISOString(), version, current?.version ?? EMPTY_BLOCK_DOCUMENT_VERSION].join(' ') }
-  return await hidesText(db, actor, entry) ? { ...seen, entry: { ...entry, body: '' }, fields: {}, blocks: empty, textHidden: true } : { ...seen, fields: values, blocks: current?.document ?? empty }
+  return await textIsHidden(db, actor, entry) ? { ...seen, entry: { ...entry, body: '' }, fields: {}, blocks: empty, textHidden: true } : { ...seen, fields: values, blocks: current?.document ?? empty }
 }
 
 function versionsOf(version: string | undefined): { entry: Date; fields: string; blocks: string } {

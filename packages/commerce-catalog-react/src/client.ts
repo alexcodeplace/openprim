@@ -9,6 +9,6 @@ export interface CatalogClient {
   getProductBySlug(slug: string, opts: ReadOpts): Promise<unknown>
   /** A product, or null when there is none. */
   getProductById(id: string, opts: ReadOpts): Promise<unknown>
-  /** What `listProducts` of `@openprim/commerce-catalog` gives. */
+  /** What `listProducts` of `@openprim/commerce-catalog` gives, `{ items, nextCursor }`. */
   listProducts(filter: CatalogFilter): Promise<unknown>
 }

@@ -1,5 +1,6 @@
 import * as React from 'react'
 import { DayPicker, Nav, type NavProps } from 'react-day-picker'
+import { useHeld } from './choice'
 import { cn, surface } from './cva'
 import { useDirection } from './direction'
 
@@ -58,14 +59,14 @@ const calendarClassNames = {
   disabled: 'text-fg-muted opacity-[var(--openprim-opacity-disabled)]',
 }
 
-/** `undefined` leaves it to the calendar, and `null` is nothing. */
+/** `undefined` leaves it to the calendar until the app has given a value, and `null` is nothing. */
 function useOwn<V>(value: V | null | undefined, start: V | undefined, onValueChange?: (value: V) => void) {
   const [own, setOwn] = React.useState(start)
   const change = (next: V) => {
     setOwn(() => next)
     onValueChange?.(next)
   }
-  return [value === undefined ? own : (value ?? undefined), change] as const
+  return [useHeld<V | null>(value, own) ?? undefined, change] as const
 }
 
 export function Calendar({ month, onMonthChange, ...choice }: CalendarProps) {

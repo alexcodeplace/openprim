@@ -248,6 +248,17 @@ describe.each([['Postgres', postgres], ['D1', d1]] as const)('content import on 
     expect(await site.query(sql`SELECT entry_id FROM content_password_credentials`)).toHaveLength(1)
   }, 90_000)
 
+  it('asks for the right to read a protected entry when it gets another type', async () => {
+    const site = await open(), types = [{ key: 'book' }, { key: 'page' }]
+    await importAll(site, await bundleOf({ types, entries: [{ id: id(1), type: 'book' }] }), { types: ['book', 'page'] })
+    const same = await bundleOf({ types, entries: [{ id: id(1), type: 'book' }] }), moved = await bundleOf({ types, entries: [{ id: id(1), type: 'page' }] })
+    const rightsFor = async (bundle: ContentExportBundle) => asked(await site.plan(bundle, { types: ['book', 'page'] }), 'book')
+    expect(await rightsFor(moved)).not.toContain('readProtected')
+    await site.query(sql`INSERT INTO content_password_credentials (entry_id, credential_version, credential, created_at, updated_at) VALUES (${id(1)}, 'v1', 'stored-hash', ${fixed}, ${fixed})`)
+    expect(await rightsFor(moved)).toContain('readProtected')
+    expect(await rightsFor(same)).not.toContain('readProtected')
+  }, 90_000)
+
   it('starts only with the plan for its bundle', async () => {
     const site = await open(), bundle = await bundleOf({ types: [{ key: 'book' }], entries: [{ id: id(1), type: 'book' }] })
     const plan = await site.plan(bundle, { types: ['book'] })

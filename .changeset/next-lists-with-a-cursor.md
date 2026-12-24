@@ -5,6 +5,7 @@
 "@openprim/commerce-marketplace": minor
 "@openprim/commerce-marketplace-react": minor
 "@openprim/commerce-orders": minor
+"@openprim/commerce-reviews": patch
 "@openprim/invoicing": minor
 ---
 
@@ -20,5 +21,5 @@ Every list gives `{ items, nextCursor }`, and the cursor is a text that you can 
 | types `InvoiceDocumentCursor`, `InvoiceIssuerCursor`, `OrderRefundCursor`, `ProgramConversionCursor`, `ProgramLinkCursor`, `PurchaseCursor`, `SellerCursor` | `string` |
 
 - **Did you save a cursor, for example for a timer that goes on where it stopped?** Start that list at its first page after the update.
-- `listOrders` takes null as `cursor`, too. Its cursors from before still work.
+- `listOrders`, `listPublicMarketplaceProducts` and the lists of reviews take null as `cursor`, too. Their cursors from before still work.
 - `listOrders` and `listProgramLinks` don't leave out a row any more that was made in the same millisecond as the last one of a page.

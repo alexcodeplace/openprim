@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
-import { MenuProvider } from './provider.js'
 import type { EntityTarget, MenuClient, MenuItemNode, MenuTree } from './client.js'
 import { MenuEditor } from './editor.js'
 
@@ -64,11 +63,7 @@ function makeClient(overrides: Partial<MenuClient> = {}) {
 }
 
 function renderEditor(client = makeClient(), availableTargets: EntityTarget[] = targets) {
-  render(
-    <MenuProvider client={client}>
-      <MenuEditor menuKey="primary" availableTargets={availableTargets} />
-    </MenuProvider>,
-  )
+  render(<MenuEditor client={client} menuKey="primary" availableTargets={availableTargets} />)
   return client
 }
 

@@ -5,35 +5,48 @@ React hooks to show and collect reviews.
 More on the package page: [openprim.net/packages/commerce-reviews-react](https://openprim.net/packages/commerce-reviews-react)
 
 ```sh
-npm install @openprim/commerce-reviews-react react react-dom
+npm install @openprim/commerce-reviews-react @openprim/util react react-dom
 ```
 
 ```tsx
-import { ReviewsProvider, useReviewList, useSubmitReview, type ReviewsClient } from '@openprim/commerce-reviews-react'
+import { useReviewList, useSubmitReview, type ReviewsClient } from '@openprim/commerce-reviews-react'
+import { httpJson } from '@openprim/util/calls/browser'
 
-export function Reviews(props: { client: ReviewsClient; productId: string; purchaseId: string }) {
+const api = httpJson('/api/reviews')
+
+/** Your routes. */
+const reviews: ReviewsClient = {
+  listReviews: (productId, { cursor } = {}) => api.get('', { query: { productId, cursor } }),
+  getRatingAggregate: (productId) => api.get('/stars', { query: { productId } }),
+  submitReview: (input) => api.post('', input),
+}
+
+export function Reviews({ productId }: { productId: string }) {
+  const { items, error, hasMore, loadMore, loadingMore } = useReviewList(reviews, productId)
   return (
-    <ReviewsProvider client={props.client}>
-      <ReviewList productId={props.productId} />
-      <RateButton productId={props.productId} purchaseId={props.purchaseId} />
-    </ReviewsProvider>
+    <>
+      {error && <p role="alert">{error.message}</p>}
+      <ul>{items.map((review) => <li key={review.id}>{review.rating} of 5: {review.body}</li>)}</ul>
+      {hasMore && <button disabled={loadingMore} onClick={() => loadMore()}>Show more</button>}
+    </>
   )
 }
 
-function ReviewList({ productId }: { productId: string }) {
-  const { data, error } = useReviewList(productId)
-  if (error) return <p role="alert">{error.message}</p>
-  return <ul>{data?.items.map((review) => <li key={review.id}>{review.rating} of 5: {review.body}</li>)}</ul>
-}
-
-function RateButton({ productId, purchaseId }: { productId: string; purchaseId: string }) {
-  const { submit, pending } = useSubmitReview()
+export function RateButton({ productId, purchaseId }: { productId: string; purchaseId: string }) {
+  const { submit, pending, error } = useSubmitReview(reviews)
   return (
-    <button disabled={pending} onClick={() => void submit({ productId, purchaseId, rating: 5 })}>
-      Rate it 5 of 5
-    </button>
+    <>
+      <button disabled={pending} onClick={() => submit({ productId, purchaseId, rating: 5 })}>
+        Rate it 5 of 5
+      </button>
+      {error && <p role="alert">{error.message}</p>}
+    </>
   )
 }
 ```
 
-Have your client return the parsed JSON from your routes. The hooks check it and turn the dates back into `Date` objects. In the submit route, read the user from the session.
+`useRatingAggregate` has the stars. All of them take what your server has loaded already as `initialData`, so it is in the first HTML.
+
+Have your routes return the JSON of `listReviews`, `getRatingAggregate` and `submitReview` of
+[`@openprim/commerce-reviews`](https://www.npmjs.com/package/@openprim/commerce-reviews). The hooks check it and turn the dates back into `Date`
+objects. In the submit route, read the user from the session.

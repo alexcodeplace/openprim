@@ -166,5 +166,6 @@ describe('Combobox with a server', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('There was no answer.')
     await act(async () => { fireEvent.click(within(screen.getByRole('alert')).getByRole('button', { name: 'Try again' })) })
     expect(names()).toHaveLength(3)
+    expect(field()).toHaveFocus()
   })
 })
