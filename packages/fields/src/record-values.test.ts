@@ -39,7 +39,7 @@ const account: FieldGroup = {
   ],
 }
 
-describe.each(await bothDatabases())('values of a record on %s', (name, { db, teardown }) => {
+describe.each(await bothDatabases())('values of a record on %s', (_name, { db, teardown }) => {
   beforeAll(async () => {
     await pushSchema(db)
     await pushSchema(db) // can run again
@@ -192,11 +192,22 @@ describe.each(await bothDatabases())('values of a record on %s', (name, { db, te
     await setValues(db, editor, ref, { story: { body: 'Short', parts } })
     await db.execute(sql`UPDATE field_value_nodes SET value_text = ${body} WHERE entity_id = 's2' AND field_key = 'body'`)
     expect((await getValues(db, ref)).values).toEqual({ story: { body, parts } })
-    if (name === 'D1') return // it takes no change of a record that is this large
     const next = [{ rowId: 'a', values: { text: 'y' } }]
     expect((await setValues(db, editor, ref, { story: { body, parts: next } })).values).toEqual({ story: { body, parts: next } })
     expect((await setValues(db, editor, ref, { story: { parts } })).values).toEqual({ story: { body, parts } })
   })
+
+  it('changes and shortens a record that is larger than what D1 takes in one go', async () => {
+    const ref = { type: 'story', id: 's3' }, long = (letter: string) => letter.repeat(700_000)
+    const parts = ['a', 'b', 'c'].map((rowId) => ({ rowId, values: { text: long(rowId) } }))
+    const first = await setValues(db, editor, ref, { story: { body: long('x'), parts } })
+    const second = await setValues(db, editor, ref, { story: { body: 'Short' } }, { version: first.version })
+    expect((await getValues(db, ref)).values).toEqual({ story: { body: 'Short', parts } })
+    await expect(setValues(db, editor, ref, { story: { body: 'Late' } }, { version: first.version })).rejects.toSatisfy(isFieldValuesChangedError)
+    await Promise.all([setValues(db, editor, ref, { story: { body: 'Both' } }), setValues(db, editor, ref, { story: { parts: parts.slice(0, 1) } })])
+    expect((await getValues(db, ref)).values).toEqual({ story: { body: 'Both', parts: parts.slice(0, 1) } })
+    expect((await getValues(db, ref)).version).not.toBe(second.version)
+  }, 60_000)
 
   it('changes a read-only field only for your own code', async () => {
     const ref = { type: 'order', id: 'o1' }

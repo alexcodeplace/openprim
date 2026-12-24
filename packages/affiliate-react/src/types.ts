@@ -21,7 +21,7 @@ export interface ProgramWorkspace {
   balances: AccountBalance[]
   payouts: ReviewedPayout[]
 }
-export interface ProgramReadInput { programKey?: string; linksCursor?: string; conversionsCursor?: string }
+export interface ProgramReadInput { programKey?: string; linksCursor?: string | null; conversionsCursor?: string | null }
 export interface ProgramPayoutInput { operationId: string; programKey: string; currency: string; amountMinor: bigint }
 export interface ProgramBrowserClient {
   read(input: ProgramReadInput): Promise<unknown>

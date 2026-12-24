@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { Miniflare } from 'miniflare'
 import { sql } from 'drizzle-orm'
-import { createD1Client, isD1BatchError } from '@openprim/db/sqlite/d1'
+import { createD1Client } from '@openprim/db/sqlite/d1'
 import { makePgHarness } from './pg-harness.js'
 import { canonicalFieldGroupHash, type FieldGroup } from './schema.js'
 import { fieldsRecursiveEavForwardMigrationSql } from './migrations/recursive-eav.js'
@@ -11,8 +11,6 @@ import {
   diffFieldsRevisions,
   fieldsRuntimeMigrationSql,
   isFieldsLifecycleError,
-  prepareCaptureFieldsRevisionD1,
-  prepareRestoreFieldsRevisionD1,
   getFieldsRevision,
   listFieldsRevisions,
   restoreFieldsRevision,
@@ -182,68 +180,10 @@ describe('fields revisions', () => {
     expect(secondPage.items[0]!.id).not.toBe(firstPage.items[0]!.id)
   })
 
-  it('keeps the D1 exact-node guard below the bind cap for a large entity', async () => {
+  it('saves a large record on D1', async () => {
     const { client, expectedVersion } = await d1RevisionFixture(110)
-    const prepared = await prepareCaptureFieldsRevisionD1(client, ref, {
-      expectedVersion,
-      operationId: 'revision:d1-large',
-      parentRevisionId: 'content-revision-large',
-    }, context)
-    await client.batch(prepared.items)
+    await captureFieldsRevision(client, actor, { ref: entry, expectedVersion, operationId: 'revision:d1-large', parentRevisionId: 'content-revision-large' }, options)
     expect((await client.execute<{ count: number }>(sql`SELECT COUNT(*) AS count FROM field_revisions`))[0]?.count).toBe(1)
-  }, 30_000)
-
-  it('restores the D1 source and its empty block state with a linked undo, guards and replay', async () => {
-    const { client, expectedVersion } = await d1RevisionFixture(2)
-    const source = await prepareCaptureFieldsRevisionD1(client, ref, {
-      expectedVersion, operationId: 'source', parentRevisionId: 'original-parent',
-    }, context)
-    await client.batch(source.items)
-    await client.execute(sql`UPDATE field_value_nodes SET value_text = 'edit' WHERE field_key = 'field0'`)
-    const block = { version: 1, roots: [] }
-    await client.execute(sql`INSERT INTO field_block_documents
-      (entity_type, entity_id, version, document, definition_versions, parent_revision_id, updated_by, updated_at)
-      VALUES (${ref.entityType}, ${ref.entityId}, 1, ${JSON.stringify(block)}, '{}', 'current-parent', 'editor-1', '2026-08-25')`)
-    const current = await fieldsRequestHash({ definitionVersions: { large: 1 },
-      values: { large: { field0: 'edit', field1: 'value-1' } }, blockDocument: block })
-    const undo = await prepareCaptureFieldsRevisionD1(client, ref, {
-      expectedVersion: current, operationId: 'undo', parentRevisionId: 'undo-parent',
-    }, context)
-    await client.execute(sql`CREATE TABLE parent_revisions (id TEXT PRIMARY KEY)`)
-    await client.execute(sql`INSERT INTO parent_revisions VALUES ('original-parent')`)
-    const parent = client.prepare(sql`INSERT INTO parent_revisions VALUES ('undo-parent')`)
-    const mutation = {
-      expectedVersion: current, operationId: 'restore', parentRevisionId: 'original-parent',
-      prepareEvidence: (db: Pick<typeof client, 'prepare'>, source: { parentRevisionId: string }) => [db.prepare(sql`SELECT CASE
-        WHEN EXISTS (SELECT 1 FROM parent_revisions WHERE id = ${source.parentRevisionId})
-          AND EXISTS (SELECT 1 FROM parent_revisions WHERE id = 'undo-parent')
-        THEN 1 ELSE json_extract('parent-unavailable', '$') END AS ok`)],
-    }
-    const prepared = await prepareRestoreFieldsRevisionD1(client, ref, source.result.id, mutation, context)
-    await client.execute(sql`UPDATE field_value_nodes SET value_text = 'new edit' WHERE field_key = 'field0'`)
-    await expect(client.batch([parent, ...undo.items, ...prepared.items])).rejects.toSatisfy(isD1BatchError)
-    await client.execute(sql`UPDATE field_value_nodes SET value_text = 'edit' WHERE field_key = 'field0'`)
-    const last = client.prepare(sql`SELECT json_extract('final-reject', '$')`)
-    await expect(client.batch([parent, ...undo.items, ...prepared.items, last])).rejects.toSatisfy(isD1BatchError)
-    expect(await client.execute(sql`SELECT id FROM field_revisions`)).toEqual([{ id: source.result.id }])
-    expect(await client.execute(sql`SELECT value_text FROM field_value_nodes WHERE field_key = 'field0'`)).toEqual([{ value_text: 'edit' }])
-    expect(await client.execute(sql`SELECT version FROM field_block_documents`)).toEqual([{ version: 1 }])
-    await client.batch([parent, ...undo.items, ...prepared.items])
-    expect(await client.execute(sql`SELECT value_text FROM field_value_nodes WHERE field_key = 'field0'`)).toEqual([{ value_text: 'value-0' }])
-    expect(await client.execute(sql`SELECT version FROM field_block_documents`)).toEqual([])
-    expect(prepared.result).toMatchObject({ version: expectedVersion, blockDocument: null, revision: { parentRevisionId: 'original-parent' } })
-
-    const replay = await prepareRestoreFieldsRevisionD1(client, ref, source.result.id, mutation, context)
-    expect(replay.result).toStrictEqual(prepared.result)
-    await client.batch(replay.items)
-    await expect(prepareRestoreFieldsRevisionD1(client, ref, source.result.id, mutation, {})).rejects.toMatchObject({ code: 'access-denied' })
-    const reverse = await prepareRestoreFieldsRevisionD1(client, ref, undo.result.id, {
-      ...mutation, operationId: 'restore-undo', expectedVersion,
-      parentRevisionId: 'undo-parent',
-    }, context)
-    await client.batch(reverse.items)
-    expect(reverse.result.blockDocument?.document).toEqual(block)
-    expect(reverse.result.revision.parentRevisionId).toBe('undo-parent')
   }, 30_000)
 
   it('saves and restores a version on D1 with the same calls', async () => {
@@ -260,35 +200,17 @@ describe('fields revisions', () => {
     expect(await diffFieldsRevisions(client, actor, { ref: entry, leftRevisionId: source.id, rightRevisionId: restored.revision.id }, options)).toEqual({ valuePaths: [], blockNodes: [] })
   }, 30_000)
 
-  it('re-proves the exact committed receipt and referenced revision in the final D1 batch', async () => {
-    const { binding, client, expectedVersion } = await d1RevisionFixture(2)
-    const mutation = { expectedVersion, operationId: 'revision:d1-replay', parentRevisionId: 'content-revision-replay' } as const
-    const first = await prepareCaptureFieldsRevisionD1(client, ref, mutation, context)
-    await client.batch(first.items)
-
-    const receiptRace = await prepareCaptureFieldsRevisionD1(client, ref, mutation, context)
-    await binding.prepare("UPDATE fields_operation_receipts SET result=json_set(result,'$.extra',1) WHERE operation_id=?").bind(mutation.operationId).run()
-    await expect(client.batch(receiptRace.items)).rejects.toSatisfy(isD1BatchError)
-    await binding.prepare('UPDATE fields_operation_receipts SET result=? WHERE operation_id=?').bind(JSON.stringify({ id: first.result.id }), mutation.operationId).run()
-
-    const revisionRace = await prepareCaptureFieldsRevisionD1(client, ref, mutation, context)
-    await binding.prepare('UPDATE field_revisions SET created_by=? WHERE id=?').bind('raced-editor', first.result.id).run()
-    await expect(client.batch(revisionRace.items)).rejects.toSatisfy(isD1BatchError)
-    await binding.prepare('UPDATE field_revisions SET created_by=? WHERE id=?').bind(actor.userId, first.result.id).run()
-
-    const hostSessionRace = await prepareCaptureFieldsRevisionD1(client, ref, mutation, context)
-    await binding.prepare('UPDATE field_revisions SET host_session_id=? WHERE id=?').bind('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', first.result.id).run()
-    await expect(client.batch(hostSessionRace.items)).rejects.toSatisfy(isD1BatchError)
-    await binding.prepare('UPDATE field_revisions SET host_session_id=NULL WHERE id=?').bind(first.result.id).run()
-
-    await binding.prepare('UPDATE field_value_nodes SET value_text=? WHERE entity_type=? AND entity_id=? AND node_id=(SELECT node_id FROM field_value_nodes WHERE entity_type=? AND entity_id=? LIMIT 1)').bind('current-state-drift',ref.entityType,ref.entityId,ref.entityType,ref.entityId).run()
-    const exactReplay = await prepareCaptureFieldsRevisionD1(client, ref, mutation, context)
-    await expect(client.batch(exactReplay.items)).resolves.toHaveLength(1)
+  it('keeps and restores more than D1 takes in one value', async () => {
+    const { client, expectedVersion } = await d1RevisionFixture(10, 110_000)
+    const command = { ref: entry, expectedVersion, operationId: 'revision:d1-more', parentRevisionId: 'content-revision-more' }
+    const { id } = await captureFieldsRevision(client, actor, command, options)
+    const restored = await restoreFieldsRevision(client, actor, { ...command, operationId: 'restore:d1-more', revisionId: id }, options)
+    expect((await getValues(client, entry)).version).toBe(restored.version)
   }, 30_000)
 
-  it('rejects an oversized D1 exact-node guard before preparing a batch', async () => {
-    const { client, expectedVersion } = await d1RevisionFixture(10, 110_000)
-    await expect(prepareCaptureFieldsRevisionD1(client, ref, { expectedVersion, operationId:'revision:d1-oversized', parentRevisionId:'content-revision-oversized' }, context)).rejects.toMatchObject({ code:'validation', field:'d1BoundValueBytes' })
+  it('refuses to keep a version that is too large for D1', async () => {
+    const { client, expectedVersion } = await d1RevisionFixture(10, 200_000)
+    await expect(captureFieldsRevision(client, actor, { ref: entry, expectedVersion, operationId: 'revision:d1-oversized', parentRevisionId: 'content-revision-oversized' }, options)).rejects.toMatchObject({ code:'validation', field:'d1BoundValueBytes' })
   }, 30_000)
 
   it('recognizes lifecycle errors structurally across duplicate installs', () => {

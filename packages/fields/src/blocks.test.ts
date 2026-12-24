@@ -1,14 +1,12 @@
 import { afterAll, afterEach, describe, expect, it } from 'vitest'
-import { Miniflare } from 'miniflare'
 import { sql } from 'drizzle-orm'
-import { createD1Client, isD1BatchError, type D1Client } from '@openprim/db/sqlite/d1'
 import { bothDatabases } from './d1-harness.js'
 import { isFieldValuesChangedError } from './errors.js'
 import { registerFieldGroups } from './groups.js'
 import { pushSchema } from './migrate.js'
 import { makePgHarness } from './pg-harness.js'
 import type { FieldsChange } from './record-change.js'
-import { canonicalFieldGroupHash, type FieldGroup, type FieldsSchema } from './schema.js'
+import { canonicalFieldGroupHash, type FieldGroup } from './schema.js'
 import { fieldsRecursiveEavForwardMigrationSql } from './migrations/recursive-eav.js'
 import { fieldsRuntimeMigrationSql } from './revisions.js'
 import {
@@ -18,7 +16,6 @@ import {
   createFieldBlock,
   deleteBlockDocument,
   getBlockDocument,
-  prepareSetBlockDocumentD1,
   defineFieldBlock,
   previewFieldBlockChange,
   resolveFieldBlocks,
@@ -199,64 +196,6 @@ describe('native field blocks', () => {
     const preview = await previewFieldBlockChange(db, context(), change, { codeBlocks })
     const apply = { impactToken: preview.token, operationId: 'block:code-template', strategy: change.strategy }
     await expect(db.transaction((tx) => applyFieldBlockChange(tx, context(), apply, { codeBlocks }))).resolves.toMatchObject({ version: 2, ...patch })
-  })
-
-  it('keeps the D1 document, parent revision and exact replay guarded in one native batch', async () => {
-    const runtime = new Miniflare({
-      modules: true,
-      script: `export default { fetch() { return new Response(null) } }`,
-      d1Databases: ['DB'],
-    })
-    teardown = () => runtime.dispose()
-    const db = createD1Client(await runtime.getD1Database('DB'))
-    await db.execute(sql`CREATE TABLE field_values (id TEXT PRIMARY KEY, entity_type TEXT NOT NULL, entity_id TEXT NOT NULL,
-      group_id TEXT NOT NULL, field_key TEXT NOT NULL, ordinal INTEGER NOT NULL, value_text TEXT, value_num REAL,
-      value_bool INTEGER, value_date TEXT, ref_type TEXT, ref_id TEXT, ref_meta TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`)
-    await db.execute(sql`CREATE TABLE field_groups (id TEXT PRIMARY KEY, key TEXT NOT NULL, definition TEXT, created_at TEXT, updated_at TEXT)`)
-    for (const statement of fieldsRecursiveEavForwardMigrationSql('d1')) await db.execute(sql.raw(statement))
-    for (const statement of fieldsRuntimeMigrationSql('d1')) await db.execute(sql.raw(statement))
-    await db.execute(sql`CREATE TABLE parent_revisions (id TEXT PRIMARY KEY)`)
-    const groupHash = await canonicalFieldGroupHash(group)
-    await db.execute(sql`INSERT INTO field_definition_versions (group_key, revision, canonical_hash, definition, origin, created_at)
-      VALUES (${group.key}, 1, ${groupHash}, ${JSON.stringify(group)}, 'db', '2026-08-22T00:00:00.000Z')`)
-    const registry = await resolveFieldBlocks(db, { codeBlocks: [{ ...hero, origin: 'code' }] })
-    const validated = await validateBlockDocument(heroDocument(), registry, noReusable, context(), {
-      maxBytes: 100_000, maxNodes: 100, maxDepth: 8, maxChildren: 20, maxAttributeBytes: 10_000,
-    })
-    const parentRevisionId = 'parent-revision'
-    const mutation = {
-      expectedVersion: EMPTY_BLOCK_DOCUMENT_VERSION, operationId: 'block:set:d1', parentRevisionId,
-      prepareEvidence: (client: Pick<D1Client, 'prepare'>) => [client.prepare(sql`SELECT CASE
-        WHEN EXISTS (SELECT 1 FROM parent_revisions WHERE id = ${parentRevisionId})
-        THEN 1 ELSE json_extract('parent-unavailable', '$') END AS ok`)],
-    }
-    const prepared = await prepareSetBlockDocumentD1(db, ref, validated, mutation, registry, context())
-    const { actor, options } = person(), stored = () => getBlockDocument(db as unknown as D1Client<FieldsSchema>, actor, { ref: entry }, options)
-    expect(await stored()).toBeNull()
-    await expect(db.batch(prepared.items)).rejects.toSatisfy(isD1BatchError)
-    const parent = db.prepare(sql`INSERT INTO parent_revisions (id) VALUES (${parentRevisionId})`)
-    const failing = db.prepare(sql`SELECT json_extract('final-failure', '$') AS ok`)
-    await expect(db.batch([parent, ...prepared.items, failing])).rejects.toSatisfy(isD1BatchError)
-    expect(await db.execute(sql`SELECT id FROM parent_revisions`)).toEqual([])
-    expect(await db.execute(sql`SELECT operation_id FROM fields_operation_receipts`)).toEqual([])
-    expect(await stored()).toBeNull()
-    await db.batch([parent, ...prepared.items])
-    expect(await stored()).toEqual(prepared.result)
-
-    const replay = await prepareSetBlockDocumentD1(db, ref, validated, mutation, registry, context())
-    expect(replay.result).toStrictEqual(prepared.result)
-    await db.batch(replay.items)
-    await expect(prepareSetBlockDocumentD1(db, ref, validated, { ...mutation, parentRevisionId: 'different' }, registry, context()))
-      .rejects.toMatchObject({ code: 'operation-conflict' })
-    await expect(prepareSetBlockDocumentD1(db, ref, validated, mutation, registry, {})).rejects.toMatchObject({ code: 'access-denied' })
-
-    const update = await prepareSetBlockDocumentD1(db, ref, validated, {
-      ...mutation, operationId: 'block:update:d1', expectedVersion: prepared.result.version,
-    }, registry, context())
-    await db.execute(sql`UPDATE field_block_documents SET version = version + 1`)
-    await expect(db.batch(update.items)).rejects.toSatisfy(isD1BatchError)
-    await db.execute(sql`DELETE FROM fields_operation_receipts WHERE operation_id = ${mutation.operationId}`)
-    await expect(db.batch(replay.items)).rejects.toSatisfy(isD1BatchError)
   })
 
   it('rejects reusable cycles and parent-rule violations before a document is branded', async () => {

@@ -55,6 +55,25 @@ await publish(db, editor, draft.id, {
 
 A call that can come twice, from a queue or a double click, takes an `operationId`: the second one changes nothing and gives the same answer.
 
+## An entry with its fields
+
+When your entries have fields or blocks from [`@openprim/fields`](https://www.npmjs.com/package/@openprim/fields), load and save them in one go. All of it is saved, or nothing.
+
+```ts
+import { loadEntry, restoreEntryVersion, saveEntry } from '@openprim/content/fields'
+
+const post = await loadEntry(db, editor, id) // { entry, fields, blocks, version }, or null
+const saved = await saveEntry(db, editor, id, { title: 'New title', fields: { about: { place: 'Rome' } }, blocks }, { version: post.version, sanitize })
+await restoreEntryVersion(db, editor, id, revisionId, { version: saved.version, sanitize })
+```
+
+- For a new entry, pass `null` as the id. Then there is no `version`.
+- `version` stands for the entry, its fields and its blocks. When somebody else saved any of them since, nothing changes and you get a `ContentLifecycleError` with `code: 'stale-version'`.
+- A field that you leave out keeps its value, and `null` removes it. `blocks` are always all blocks.
+- What it was until now is kept as one version in `listRevisions`, with fields and blocks. `restoreEntryVersion` brings all of it back.
+- It asks for the rights of the entry, and for `fields.edit` when there are fields or blocks.
+- `mayLink`, `media`, `fieldTypes` and `codeBlocks` are the same as in `@openprim/fields`. Run `pushSchema` of both packages.
+
 ## Finding entries
 
 `listEntries` filters by type, status, author, term, date and parent, and `search: 'some words'` finds entries that have all of the words. For a search page with the best match first, run `pushSearch(db)` once and give `createContentSearchProvider()` to [`@openprim/search`](https://www.npmjs.com/package/@openprim/search).

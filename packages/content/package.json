@@ -65,6 +65,11 @@
       "import": "./dist/schema.js",
       "default": "./dist/schema.js"
     },
+    "./fields": {
+      "types": "./dist/with-fields.d.ts",
+      "import": "./dist/with-fields.js",
+      "default": "./dist/with-fields.js"
+    },
     "./http": {
       "types": "./dist/http.d.ts",
       "import": "./dist/http.js",
@@ -81,6 +86,7 @@
   },
   "dependencies": {
     "@openprim/db": "workspace:^",
+    "@openprim/fields": "workspace:^",
     "@openprim/search": "workspace:^",
     "@openprim/util": "workspace:^"
   },
@@ -91,6 +97,7 @@
     "@electric-sql/pglite": "catalog:",
     "@embedded-postgres/linux-x64": "18.4.0-beta.17",
     "@openprim/db": "workspace:*",
+    "@openprim/fields": "workspace:*",
     "@openprim/search": "workspace:*",
     "@tooling/pg-template": "workspace:^",
     "@tooling/tsdown-config": "workspace:*",

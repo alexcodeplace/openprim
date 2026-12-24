@@ -37,7 +37,7 @@ export function listInput(value: MarketplaceCatalogInput): MarketplaceCatalogInp
     kind = value.kind
   }
   return { ...scope, limit: value.limit,
-    ...(value.cursor === undefined ? {} : { cursor: uuid(value.cursor, 'cursor') }),
+    ...(value.cursor === undefined || value.cursor === null ? {} : { cursor: uuid(value.cursor, 'cursor') }),
     ...(value.vendorId === undefined ? {} : { vendorId: uuid(value.vendorId, 'vendorId') }),
     ...(query === undefined ? {} : { query }), ...(kind === undefined ? {} : { kind }) }
 }
