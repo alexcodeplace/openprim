@@ -60,4 +60,4 @@ The hooks of a shop take the client as their first argument, so nothing has to s
 
 An error shows up once: in `error` when your screen uses it, and nobody has to catch it then. Otherwise the call throws it to your `Button` or `Form`, and to the browser when nobody waits.
 
-**Make the client once,** outside your components or with `useMemo`. Another client starts again and shows nothing of the one before, so one that is new in every render ends in an error that says so. If somebody else can sign in without a new page, give the screen the user as its `key`.
+**Make the client once,** outside your components or with `useMemo`. Another client starts again and shows nothing of the one before, so a hook that loads ends in an error that says so when the client is new in every render. If somebody else can sign in without a new page, give the screen the user as its `key`.
