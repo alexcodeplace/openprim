@@ -16,6 +16,8 @@ export type CheckoutStartInput = {
   /** The code that the buyer typed, and how they want it shipped. Your server works out what that costs. */
   promoCode?: string
   delivery?: Record<string, string>
+  /** The total that the buyer saw. When it is another one by now, there is no order, and the phase is `total_changed`. */
+  total?: bigint
   idempotencyKey: string
 }
 
@@ -27,6 +29,7 @@ export type CheckoutStartInput = {
  *
  * Error contract the host's client MUST honor (the sibling branches on these):
  *  - 409 stale-items   → decode body via reviveStaleSplit, throw CheckoutWireError({ stale }).
+ *  - 409 total changed → throw CheckoutWireError({ total }) with the new total, which the core error has in `error.total`.
  *  - 409 idempotency   → throw OrderIdempotencyConflictError, also for the code CHECKOUT_REQUEST_CONFLICT. The next submit takes a new key.
  *  - other failures     → throw CheckoutWireError (no stale) or a core typed error.
  */

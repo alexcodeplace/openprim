@@ -38,7 +38,7 @@ One system for promotion codes: `checkPromo`, `redeemPromo` and `releasePromo`. 
 - **`recordRedemption` throws no more for a use that is too late: look at `ok`.** Do it in the transaction that saves the order.
 - **Did you use `/lifecycle`?** Uses that waited for their payment keep counting. Call `releasePromo(tx, checkoutId)` for each one with the state `reserved` or `committed` whose order has failed.
 - **A promotion ends at `endsAt`,** not a moment after it.
-- **A buyer uses a promotion with `firstPurchaseOnly` once,** also when it has no `perUserCap` and nobody has paid the order yet. The next `redeemPromo` gives `not_first_purchase`, until `releasePromo` gives the use back.
+- **A buyer uses one promotion with `firstPurchaseOnly`, once,** also when it has no `perUserCap` and nobody has paid the order yet. The next `redeemPromo` with this code or another one for a first purchase gives `not_first_purchase`, until `releasePromo` gives the use back.
 - **Purchases of `@openprim/commerce-marketplace`:** a code that doesn't fit is a `PurchaseError` with `PURCHASE_UNAVAILABLE`, the field
   `promotion` and the reason as its message. Before, it was a `PromotionLifecycleError`. **A purchase that nobody pays keeps its code until
   you cancel it,** so run the timer that the README describes.
