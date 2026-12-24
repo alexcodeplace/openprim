@@ -9,7 +9,6 @@ import {
   type RbacAdapter,
   type ScopedQuerier,
 } from './index.js'
-import { createFlatRbac } from './rbac-flat.js'
 
 function stubIsolation(): IsolationAdapter & { calls: Array<{ tenantId: string }> } {
   const calls: Array<{ tenantId: string }> = []
@@ -35,7 +34,7 @@ describe('roles', () => {
     const tenant = await tenancy.createTenant({ slug: 'acme', name: 'Acme', ownerId: 'owner-1' })
     for (const [userId, roleKey, allowed] of [['a', 'editor', ['tasks:write']], ['b', 'admin', []], ['c', 'constructor', []], ['d', '__proto__', []]] as const) {
       await tenancy.addMember({ tenantId: tenant.id, userId, roleKey, status: 'active' })
-      expect(await tenancy.resolveCapabilities(userId, tenant.id)).toEqual(allowed)
+      expect((await tenancy.actor(tenant.id, userId)).capabilities).toEqual(allowed)
     }
   })
 
@@ -43,32 +42,39 @@ describe('roles', () => {
     const tenancy = createTenancy({ store: createMemoryTenancyStore(), roles: stubRbac(['tasks:read']) })
     const tenant = await tenancy.createTenant({ slug: 'acme', name: 'Acme', ownerId: 'owner-1' })
     await tenancy.addMember({ tenantId: tenant.id, userId: 'a', roleKey: 'any', status: 'active' })
-    expect(await tenancy.resolveCapabilities('a', tenant.id)).toEqual(['tasks:read'])
+    expect((await tenancy.actor(tenant.id, 'a')).capabilities).toEqual(['tasks:read'])
   })
 })
 
-describe('resolveCapabilities', () => {
+describe('actor', () => {
+  it('is what every package takes as the one who does something', async () => {
+    const teams = createTenancy({ store: createMemoryTenancyStore(), roles: { owner: ['orders.manage'] } })
+    const { id } = await teams.createTenant({ slug: 'acme', name: 'Acme', ownerId: 'ann' })
+    expect(await teams.actor(id, 'ann')).toEqual({ userId: 'ann', tenantId: id, capabilities: ['orders.manage'] })
+    expect(await teams.actor(id, 'eve')).toEqual({ userId: 'eve', tenantId: id, capabilities: [] })
+  })
+
   it('returns [] for unknown user without throwing', async () => {
     const tenancy = createTenancy({
       store: createMemoryTenancyStore(),
       isolation: stubIsolation(),
-      rbac: stubRbac(['tasks:read']),
+      roles: stubRbac(['tasks:read']),
     })
     const tenant = await tenancy.createTenant({
       slug: 'acme',
       name: 'Acme',
       ownerId: 'owner-1',
     })
-    await expect(tenancy.resolveCapabilities('ghost', tenant.id)).resolves.toEqual([])
+    expect((await tenancy.actor(tenant.id, 'ghost')).capabilities).toEqual([])
   })
 
   it('returns [] for unknown tenant without throwing', async () => {
     const tenancy = createTenancy({
       store: createMemoryTenancyStore(),
       isolation: stubIsolation(),
-      rbac: stubRbac(['tasks:read']),
+      roles: stubRbac(['tasks:read']),
     })
-    await expect(tenancy.resolveCapabilities('user-1', 'missing-tenant')).resolves.toEqual([])
+    expect((await tenancy.actor('missing-tenant', 'user-1')).capabilities).toEqual([])
   })
 
   it('returns [] for frozen membership (revocation honoured)', async () => {
@@ -76,7 +82,7 @@ describe('resolveCapabilities', () => {
     const tenancy = createTenancy({
       store,
       isolation: stubIsolation(),
-      rbac: stubRbac(['tasks:read']),
+      roles: stubRbac(['tasks:read']),
     })
     const tenant = await tenancy.createTenant({
       slug: 'acme',
@@ -89,7 +95,7 @@ describe('resolveCapabilities', () => {
       roleKey: 'ADMIN',
       status: 'frozen',
     })
-    await expect(tenancy.resolveCapabilities('user-1', tenant.id)).resolves.toEqual([])
+    expect((await tenancy.actor(tenant.id, 'user-1')).capabilities).toEqual([])
   })
 
   it('returns [] for suspended tenant without throwing', async () => {
@@ -97,7 +103,7 @@ describe('resolveCapabilities', () => {
     const tenancy = createTenancy({
       store,
       isolation: stubIsolation(),
-      rbac: stubRbac(['tasks:read']),
+      roles: stubRbac(['tasks:read']),
     })
     const tenant = await tenancy.createTenant({
       slug: 'acme',
@@ -111,7 +117,7 @@ describe('resolveCapabilities', () => {
       status: 'active',
     })
     await tenancy.suspendTenant(tenant.id)
-    await expect(tenancy.resolveCapabilities('user-1', tenant.id)).resolves.toEqual([])
+    expect((await tenancy.actor(tenant.id, 'user-1')).capabilities).toEqual([])
   })
 })
 
@@ -134,36 +140,36 @@ describe('can', () => {
 })
 
 describe('the owner of a new team', () => {
-  const roles = createFlatRbac({ roleMap: { owner: ['tasks:write'], boss: ['tasks:all'], viewer: ['tasks:read'] } })
+  const roles = { owner: ['tasks:write'], boss: ['tasks:all'], viewer: ['tasks:read'] }
 
   it('is its first member and can do what an owner can', async () => {
-    const tenancy = createTenancy({ store: createMemoryTenancyStore(), rbac: roles })
+    const tenancy = createTenancy({ store: createMemoryTenancyStore(), roles })
     const acme = await tenancy.createTenant({ slug: 'acme', name: 'Acme', ownerId: 'ann' })
     const other = await tenancy.createTenant({ slug: 'other', name: 'Other', ownerId: 'eve' })
-    expect(await tenancy.resolveCapabilities('ann', acme.id)).toEqual(['tasks:write'])
-    expect(await tenancy.resolveCapabilities('ann', other.id)).toEqual([])
+    expect((await tenancy.actor(acme.id, 'ann')).capabilities).toEqual(['tasks:write'])
+    expect((await tenancy.actor(other.id, 'ann')).capabilities).toEqual([])
     expect(await tenancy.listMembers(acme.id)).toEqual([{ tenantId: acme.id, userId: 'ann', roleKey: 'owner', status: 'active' }])
   })
 
   it('has the role you name, and another one after you add the owner yourself', async () => {
-    const tenancy = createTenancy({ store: createMemoryTenancyStore({ ownerRole: 'boss' }), rbac: roles })
+    const tenancy = createTenancy({ store: createMemoryTenancyStore({ ownerRole: 'boss' }), roles })
     const acme = await tenancy.createTenant({ slug: 'acme', name: 'Acme', ownerId: 'ann' })
-    expect(await tenancy.resolveCapabilities('ann', acme.id)).toEqual(['tasks:all'])
+    expect((await tenancy.actor(acme.id, 'ann')).capabilities).toEqual(['tasks:all'])
     await tenancy.addMember({ tenantId: acme.id, userId: 'ann', roleKey: 'viewer', status: 'active' })
-    expect(await tenancy.resolveCapabilities('ann', acme.id)).toEqual(['tasks:read'])
+    expect((await tenancy.actor(acme.id, 'ann')).capabilities).toEqual(['tasks:read'])
     expect(await tenancy.listMembers(acme.id)).toHaveLength(1)
   })
 
   it.each(['', ' ', undefined as never, null as never])('is somebody: a team can not be created for %j', async (ownerId) => {
     const store = createMemoryTenancyStore()
-    await expect(createTenancy({ store, rbac: roles }).createTenant({ slug: 'acme', name: 'Acme', ownerId })).rejects.toThrow('ownerId must not be empty')
+    await expect(createTenancy({ store, roles }).createTenant({ slug: 'acme', name: 'Acme', ownerId })).rejects.toThrow('ownerId must not be empty')
     expect(await store.getTenantBySlug('acme')).toBeNull()
   })
 
   it('can do nothing in a team that is not active yet', async () => {
-    const tenancy = createTenancy({ store: createMemoryTenancyStore(), rbac: roles })
+    const tenancy = createTenancy({ store: createMemoryTenancyStore(), roles })
     const acme = await tenancy.createTenant({ slug: 'acme', name: 'Acme', ownerId: 'ann', status: 'pending' })
-    expect(await tenancy.resolveCapabilities('ann', acme.id)).toEqual([])
+    expect((await tenancy.actor(acme.id, 'ann')).capabilities).toEqual([])
   })
 })
 
@@ -180,10 +186,10 @@ describe('members of the memory store', () => {
     expect(await teams.unfreezeMember(id, 'bob')).toMatchObject({ status: 'pending_approval' })
     expect(await teams.approveMember(id, 'bob')).toMatchObject({ roleKey: 'viewer', status: 'active' })
     expect(await teams.approveMember(id, 'bob')).toMatchObject({ status: 'active' })
-    expect(await teams.resolveCapabilities('bob', id)).toEqual(['tasks:read'])
+    expect((await teams.actor(id, 'bob')).capabilities).toEqual(['tasks:read'])
     await teams.freezeMember(id, 'bob')
     await expect(teams.approveMember(id, 'bob')).rejects.toBeInstanceOf(MembershipFrozenError)
-    expect(await teams.resolveCapabilities('bob', id)).toEqual([])
+    expect((await teams.actor(id, 'bob')).capabilities).toEqual([])
     expect(await teams.unfreezeMember(id, 'bob')).toMatchObject({ status: 'active' })
     for (const letIn of [teams.approveMember, teams.unfreezeMember]) await expect(letIn(id, 'nobody')).rejects.toBeInstanceOf(NotAMemberError)
   })
@@ -195,7 +201,7 @@ describe('members of the memory store', () => {
     expect(await teams.freezeMember(id, 'bob')).toEqual({ tenantId: id, userId: 'bob', roleKey: 'viewer', status: 'frozen' }) // a second click
     await teams.setMemberRole(id, 'bob', 'owner')
     expect(await teams.unfreezeMember(id, 'bob')).toEqual({ tenantId: id, userId: 'bob', roleKey: 'owner', status: 'pending_approval' })
-    expect(await teams.resolveCapabilities('bob', id)).toEqual([])
+    expect((await teams.actor(id, 'bob')).capabilities).toEqual([])
     expect(await teams.approveMember(id, 'bob')).toMatchObject({ status: 'active' })
 
     await teams.freezeMember(id, 'bob')
@@ -236,7 +242,7 @@ describe('createTenancy', () => {
     const tenancy = createTenancy({
       store: createMemoryTenancyStore(),
       isolation,
-      rbac: stubRbac(),
+      roles: stubRbac(),
     })
     const fakeQ = {} as never
     tenancy.scopeQuerier!(fakeQ, 'tenant-a')
@@ -247,7 +253,7 @@ describe('createTenancy', () => {
     const tenancy = createTenancy({
       store: createMemoryTenancyStore(),
       isolation: stubIsolation(),
-      rbac: stubRbac(),
+      roles: stubRbac(),
     })
     const tenant = await tenancy.createTenant({
       slug: 'acme',

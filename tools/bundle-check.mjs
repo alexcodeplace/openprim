@@ -478,7 +478,6 @@ const tenancyForbidden = [
   'tenancy_permissions',
   'createFkIsolation',
   'createTriadRbac',
-  'createFlatRbac',
   'runInTenant',
   'tenantPolicyDDL',
 ]
@@ -507,7 +506,7 @@ const tenancyRlsResult = await build({
 rmSync(tenancyRlsEntry)
 
 const tenancyRlsOut = tenancyRlsResult.outputFiles[0].text
-for (const token of ['createTriadRbac', 'createFkIsolation', 'createFlatRbac']) {
+for (const token of ['createTriadRbac', 'createFkIsolation']) {
   if (tenancyRlsOut.includes(token)) {
     console.error(`TREE-SHAKE FAIL: isolation-rls bundle contains adapter token: ${token}`)
     process.exit(1)

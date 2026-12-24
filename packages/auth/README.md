@@ -89,7 +89,7 @@ await auth.keys.revoke({ id, userId }) // false when this user has no such key
 ```
 
 A script sends `Authorization: Bearer <key>`, and `auth.require` takes it like a session. Then the cookies of the request don't count,
-and it may come from anywhere. For keys with permissions of their own, there is `/api-keys`.
+and it may come from anywhere. For keys with permissions of their own, there are [API keys](#api-keys).
 
 ## An engine of your own
 
@@ -197,14 +197,14 @@ somebody who only changes the password as a routine. Don't use it for a reset: w
 If you use `/oauth-provider` or `/api-keys`, end their tokens in `endTokens`:
 
 ```ts
-import { revokeApiKeysForOwner } from '@openprim/auth/api-keys'
+import { dbApiKeys } from '@openprim/auth/api-keys'
 import { revokeTokensForSubject } from '@openprim/auth/oauth-provider'
 
 const auth = createCustomAuth({
   …,
   endTokens: async (db, userId) => {
     await revokeTokensForSubject(db, userId) // the subjectId that you gave to authorize()
-    await revokeApiKeysForOwner(db, userId)
+    await dbApiKeys(db).revokeAll(userId)
   },
 })
 ```
@@ -272,8 +272,24 @@ not find out.
 
 ## API keys
 
-`revokeApiKey(db, { id, owner })` ends one key, `revokeApiKeysForOwner(db, owner)` all of an account. The engines do not know which
-keys belong to a user, so call the second one in `endTokens`, or pass `isOwnerActive` to `verifyApiKey`.
+For keys with permissions of their own, such as one that may only read the orders of a team. An `owner` is what you say: a user, a team
+or a website.
+
+```ts
+import { dbApiKeys, pushSchema } from '@openprim/auth/api-keys'
+
+await pushSchema(db) // creates the table, once
+const keys = dbApiKeys(db)
+
+const { id, key } = await keys.issue({ owner: team.id, capabilities: ['orders.read'], expiresAt: null }) // show `key` once
+const found = await keys.verify(key)       // { id, owner, capabilities }, or null when it is wrong, revoked or too old
+await keys.list({ owner: team.id })        // { items, nextCursor }
+await keys.revoke({ id, owner: team.id })  // false when this owner has no such key
+await keys.revokeAll(team.id)
+```
+
+- Check before `issue` that the signed-in user may do all of this themselves.
+- The engines do not know which keys belong to a user, so call `revokeAll` in `endTokens`, or pass `isOwnerActive` to `dbApiKeys`.
 
 ## Indexes for sessions
 

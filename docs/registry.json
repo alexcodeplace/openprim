@@ -1621,9 +1621,6 @@
           "name": "isolation-rls"
         },
         {
-          "name": "rbac-flat"
-        },
-        {
           "name": "rbac-triad"
         },
         {

@@ -21,7 +21,7 @@ describe('a team', () => {
   it('belongs to whoever makes it, from the first moment', async () => {
     const team = await acme()
     expect(team).toMatchObject({ slug: 'acme', name: 'Acme', ownerId: 'ann', status: 'active', createdAt: expect.any(Date) })
-    expect(await teams.resolveCapabilities('ann', team.id)).toEqual(roles.owner)
+    expect((await teams.actor(team.id, 'ann')).capabilities).toEqual(roles.owner)
     expect(await teams.listMembers(team.id)).toEqual([{ tenantId: team.id, userId: 'ann', roleKey: 'owner', status: 'active' }])
   })
 
@@ -42,7 +42,7 @@ describe('a team', () => {
     expect(await store.getTenantBySlug('acme')).toEqual(team)
     expect(await store.getTenant('nowhere')).toBeNull()
     expect(await store.getTenantBySlug('nowhere')).toBeNull()
-    expect(await teams.resolveCapabilities('ann', 'nowhere')).toEqual([])
+    expect((await teams.actor('nowhere', 'ann')).capabilities).toEqual([])
   })
 
   it('can not take a slug that is taken, and leaves no owner behind', async () => {
@@ -56,7 +56,7 @@ describe('a team', () => {
   it('gives nobody anything once it is suspended', async () => {
     const team = await acme()
     expect((await teams.suspendTenant(team.id)).status).toBe('suspended')
-    expect(await teams.resolveCapabilities('ann', team.id)).toEqual([])
+    expect((await teams.actor(team.id, 'ann')).capabilities).toEqual([])
     await expect(teams.suspendTenant('nowhere')).rejects.toBeInstanceOf(TenantNotFoundError)
   })
 })
@@ -66,10 +66,10 @@ describe('a member', () => {
     const team = await acme()
     const other = await teams.createTenant({ slug: 'other', name: 'Other', ownerId: 'eve' })
     await teams.addMember({ tenantId: team.id, userId: 'bob', roleKey: 'viewer', status: 'active' })
-    expect(await teams.resolveCapabilities('bob', team.id)).toEqual(['projects:read'])
-    expect(await teams.resolveCapabilities('bob', other.id)).toEqual([])
+    expect((await teams.actor(team.id, 'bob')).capabilities).toEqual(['projects:read'])
+    expect((await teams.actor(other.id, 'bob')).capabilities).toEqual([])
     expect((await teams.setMemberRole(team.id, 'bob', 'owner')).roleKey).toBe('owner')
-    expect(await teams.resolveCapabilities('bob', team.id)).toEqual(roles.owner)
+    expect((await teams.actor(team.id, 'bob')).capabilities).toEqual(roles.owner)
     expect((await teams.listMembers(team.id)).map(({ userId }) => userId)).toEqual(['ann', 'bob'])
     expect((await teams.listMembers(other.id)).map(({ userId }) => userId)).toEqual(['eve'])
   })
@@ -77,10 +77,10 @@ describe('a member', () => {
   it('gets nothing while invited or frozen, or after leaving', async () => {
     const team = await acme()
     await teams.addMember({ tenantId: team.id, userId: 'bob', roleKey: 'owner', status: 'pending_approval' })
-    expect(await teams.resolveCapabilities('bob', team.id)).toEqual([])
+    expect((await teams.actor(team.id, 'bob')).capabilities).toEqual([])
     await teams.addMember({ tenantId: team.id, userId: 'cat', roleKey: 'owner', status: 'active' })
     expect((await teams.freezeMember(team.id, 'cat')).status).toBe('frozen')
-    expect(await teams.resolveCapabilities('cat', team.id)).toEqual([])
+    expect((await teams.actor(team.id, 'cat')).capabilities).toEqual([])
     await teams.removeMember(team.id, 'bob')
     expect(await store.getMembership(team.id, 'bob')).toBeNull()
     await expect(teams.setMemberRole(team.id, 'bob', 'owner')).rejects.toBeInstanceOf(NotAMemberError)
@@ -125,12 +125,12 @@ describe('a member', () => {
     expect(await teams.unfreezeMember(team.id, 'bob')).toMatchObject({ status: 'pending_approval' })
     expect(await teams.approveMember(team.id, 'bob')).toEqual({ tenantId: team.id, userId: 'bob', roleKey: 'viewer', status: 'active' })
     expect(await teams.approveMember(team.id, 'bob')).toMatchObject({ status: 'active' }) // a second click
-    expect(await teams.resolveCapabilities('bob', team.id)).toEqual(['projects:read'])
-    expect(await teams.resolveCapabilities('bob', other.id)).toEqual([])
+    expect((await teams.actor(team.id, 'bob')).capabilities).toEqual(['projects:read'])
+    expect((await teams.actor(other.id, 'bob')).capabilities).toEqual([])
 
     await teams.freezeMember(team.id, 'bob')
     await expect(teams.approveMember(team.id, 'bob')).rejects.toBeInstanceOf(MembershipFrozenError)
-    expect(await teams.resolveCapabilities('bob', team.id)).toEqual([])
+    expect((await teams.actor(team.id, 'bob')).capabilities).toEqual([])
     expect(await teams.unfreezeMember(team.id, 'bob')).toMatchObject({ roleKey: 'viewer', status: 'active' })
     for (const letIn of [teams.approveMember, teams.unfreezeMember]) await expect(letIn(team.id, 'nobody')).rejects.toBeInstanceOf(NotAMemberError)
   })
@@ -142,7 +142,7 @@ describe('a member', () => {
     expect(await teams.freezeMember(id, 'bob')).toEqual({ tenantId: id, userId: 'bob', roleKey: 'viewer', status: 'frozen' }) // a second click
     await teams.setMemberRole(id, 'bob', 'owner')
     expect(await teams.unfreezeMember(id, 'bob')).toEqual({ tenantId: id, userId: 'bob', roleKey: 'owner', status: 'pending_approval' })
-    expect(await teams.resolveCapabilities('bob', id)).toEqual([])
+    expect((await teams.actor(id, 'bob')).capabilities).toEqual([])
     expect(await teams.approveMember(id, 'bob')).toMatchObject({ status: 'active' })
 
     await teams.freezeMember(id, 'bob')

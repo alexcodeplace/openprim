@@ -53,7 +53,7 @@ async function runAdminSuspend(
   // 1. AUTH — who sent this. Throws InvalidSessionError without a session.
   const { userId } = await deps.auth.require(input.request, 'user', new Headers())
   // 2. TENANCY — what they may do in THIS tenant ([] unless an active member).
-  const authed = { userId, tenantId: input.tenantId, capabilities: await deps.tenancy.resolveCapabilities(userId, input.tenantId) }
+  const authed = await deps.tenancy.actor(input.tenantId, userId)
   // 3. GATE — throws PermissionDeniedError without the capability.
   assertCan(authed, 'member:suspend')
 
@@ -125,7 +125,7 @@ describe('blueprint: saas-admin — tenant-scoped admin action composes auth →
     await expect(
       runAdminSuspend(deps, {
         request: bearer('tok-admin'),
-        tenantId: seeded.tenantB.id, // admin has no membership here → resolveCapabilities returns []
+        tenantId: seeded.tenantB.id, // admin has no membership here → no capabilities
         targetMemberId: 'victim',
       }),
     ).rejects.toBeInstanceOf(PermissionDeniedError)

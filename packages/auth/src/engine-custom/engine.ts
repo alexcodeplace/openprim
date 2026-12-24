@@ -15,7 +15,7 @@ import type {
   SignInCredentials,
   SignInLimits,
 } from '../types.js'
-import { afterRow } from './after-row.js'
+import { afterRow } from '../after-row.js'
 import { hasD1Storage } from './d1-session-storage.js'
 import { changeUser, hasRole, type EndTokens } from './change-user.js'
 import { buildVerificationSentinel, hashPassword, SCHEME, shouldUpgradeHash, verifyPassword, type PepperBinding } from './password.js'

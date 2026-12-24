@@ -3,8 +3,8 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { eq, sql } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/node-postgres'
 import { withTransactionIdentity, isTransactionCapabilityError } from '@openprim/db'
-import { createCustomEngine, customAuthSchema, authUsers, authUsersCreationSql, userSessionsCreationSql,
-  serviceTokensCreationSql, issueServiceToken, resolveServiceToken } from '@openprim/auth/engine-custom'
+import { createCustomAuth, customAuthSchema, authUsers, authUsersCreationSql, userSessionsCreationSql,
+  serviceTokensCreationSql } from '@openprim/auth/engine-custom'
 import { isUserActivationError } from '@openprim/auth'
 import { startNativeProofDatabase } from '../../../tools/native-financial-proof-db.mjs'
 
@@ -13,17 +13,24 @@ const harness = await startNativeProofDatabase(schema, async db => {
   for (const statement of [authUsersCreationSql(), userSessionsCreationSql(), serviceTokensCreationSql()]) await db.execute(sql.raw(statement))
 })
 const { db, pool } = harness
-const settings = { schema, jwtSecrets: [crypto.randomUUID()], pepper: { currentVersion: 'fixture', secrets: { fixture: crypto.randomUUID() } } }
-const engine = database => createCustomEngine({ ...settings, db: database })
+const origin = 'https://app.example.com'
+const settings = { schema, origin, roles: { editor: [] }, jwtSecrets: [crypto.randomUUID()], pepper: { currentVersion: 'fixture', secrets: { fixture: crypto.randomUUID() } } }
+const engine = database => createCustomAuth({ ...settings, db: database })
 const account = { email: 'native-user-enable@example.com', password: 'existing-native-activation-password' }
 try {
   const api = engine(db), { userId } = await api.createUser({ ...account, roles: ['editor'] })
-  const credentials = await api.signIn(account)
-  const issued = await issueServiceToken(db, schema, { userId, label: 'original-personal-credential' })
+  /** Signs in and keeps the cookies, as a browser does. */
+  const signIn = async () => {
+    const answer = new Headers()
+    const user = await api.signIn({ method: 'POST', headers: new Headers({ origin }) }, account, answer)
+    return { user, request: { method: 'GET', headers: new Headers({ cookie: answer.getSetCookie().map(cookie => cookie.split(';')[0]).join('; ') }) } }
+  }
+  const before = await signIn()
+  const issued = await api.keys.issue({ userId, label: 'original-personal-credential' })
   await api.disableUser(userId)
   const [disabled] = await db.select().from(authUsers).where(eq(authUsers.id, userId))
-  const dormant = await issueServiceToken(db, schema, { userId, label: 'issued-while-disabled' })
-  assert.equal(await resolveServiceToken(db, schema, dormant.token), null)
+  const dormant = await api.keys.issue({ userId, label: 'issued-while-disabled' })
+  assert.equal(await api.keys.verify(dormant.key), null)
   const connections = [], operations = []
   let blocker, locked = false
   try {
@@ -59,14 +66,13 @@ try {
   }
   const [enabled] = await db.select().from(authUsers).where(eq(authUsers.id, userId))
   assert.deepEqual(enabled, { ...disabled, status: 'active', sessionVersion: disabled.sessionVersion + 1 })
-  assert.equal(await api.verifySession(credentials.accessToken), null)
-  assert.equal(await api.refresh(credentials.refreshToken), null)
-  assert.equal(await resolveServiceToken(db, schema, issued.token), null)
-  assert.equal(await resolveServiceToken(db, schema, dormant.token), null)
-  const fresh = await api.signIn(account)
-  assert.deepEqual(await api.verifySession(fresh.accessToken), fresh.principal)
+  assert.equal(await api.getSession(before.request, new Headers()), null)
+  assert.equal(await api.keys.verify(issued.key), null)
+  assert.equal(await api.keys.verify(dormant.key), null)
+  const fresh = await signIn()
+  assert.deepEqual(await api.getSession(fresh.request, new Headers()), fresh.user)
   await api.enableUser(userId)
-  assert.deepEqual(await api.verifySession(fresh.accessToken), fresh.principal)
+  assert.deepEqual(await api.getSession(fresh.request, new Headers()), fresh.user)
   await api.disableUser(userId)
   const [beforeRollback] = await db.select().from(authUsers).where(eq(authUsers.id, userId))
   await assert.rejects(db.transaction(async tx => { await engine(tx).enableUser(userId); throw new Error('caller rollback') }), /caller rollback/)
