@@ -1,7 +1,7 @@
 import { createD1Client } from '@openprim/db/sqlite/d1'
 import { createPgliteClient } from '@openprim/db/pglite'
 import { startD1 } from '@tooling/vitest-config/d1'
-import { eq } from 'drizzle-orm'
+import { eq, sql } from 'drizzle-orm'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { createCustomEngine } from './engine.js'
 import { pushSchema } from './migrate.js'
@@ -21,7 +21,7 @@ async function d1() {
   return { db: createD1Client(binding, { schema: customAuthSchema }) as unknown as Db, stop }
 }
 
-describe.each([['Postgres', postgres], ['D1', d1]] as const)('a renewal on %s', (_name, open) => {
+describe.each([['Postgres', postgres], ['D1', d1]] as const)('a renewal on %s', (name, open) => {
   let db: Db
   let stop: (() => Promise<void>) | undefined
   let engine: ReturnType<typeof createCustomEngine>
@@ -162,6 +162,26 @@ describe.each([['Postgres', postgres], ['D1', d1]] as const)('a renewal on %s', 
       expect(await renew(thief)).toBeNull()
       await everybodyIsSignedOut(owner, thief)
     })
+  })
+
+  it('lets the visitor in when it can not note that the answer arrived, and notices the thief after the next renewal', async () => {
+    const thief = { ...owner }
+    await renew(owner)
+    const refusing = name === 'D1'
+      ? ["CREATE TRIGGER refuse_note BEFORE UPDATE ON user_sessions WHEN new.unused_refresh_token_hash IS NULL BEGIN SELECT RAISE(ABORT, 'refused'); END"]
+      : ["CREATE FUNCTION refuse_note() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$",
+        'CREATE TRIGGER refuse_note BEFORE UPDATE ON user_sessions FOR EACH ROW WHEN (new.unused_refresh_token_hash IS NULL) EXECUTE FUNCTION refuse_note()']
+    for (const statement of refusing) await db.execute(sql.raw(statement))
+    try {
+      expect(await visit(owner.access)).toBe(true)
+      const [row] = await db.select({ unused: userSessions.unusedRefreshTokenHash }).from(userSessions).where(eq(userSessions.id, sessionId))
+      expect(row?.unused).toEqual(expect.any(String))
+    } finally {
+      await db.execute(sql.raw(name === 'D1' ? 'DROP TRIGGER refuse_note' : 'DROP TRIGGER refuse_note ON user_sessions'))
+    }
+    await renew(owner)
+    expect(await renew(thief)).toBeNull()
+    await everybodyIsSignedOut(owner, thief)
   })
 
   it('takes the last renewal of a session from before this column for one that arrived', async () => {

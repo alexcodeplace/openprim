@@ -26,7 +26,9 @@ In the table, `options` is `{ authorization, onChange, backups, sanitizer, codeG
 | `destructive: { backups, effects: { audit: { record }, outbox: { enqueue } } }` | `backups` and `onChange` in the options. The event of before is `change.detail` |
 | `migrationEffects: { audit, enqueue }`, and `prepareAudit`, `prepareOutbox` for D1 | `onChange` |
 | `prepareAuthority` for D1 | gone, `authorization` decides on both databases |
-| `prepareBackup`, `readBackup` for D1 | `backups: { verify, read }`, as on Postgres. On D1, `read` has to read a table with the `db` it gets |
+| `prepareBackup`, `readBackup` for D1 | `backups: { verify, read }`, as on Postgres. On D1 the backup has to be in a table, and both have to read it with the `db` they get, because the same batch checks that it is still there. Otherwise the change is refused |
+| `event.principalId` of a change or an import | `event.userId` |
+| type `FieldsDefinitionEvent`, for every change of a definition | `FieldsDefinitionChange`. `FieldsDefinitionEvent` is now its `detail`: what happened to stored values |
 | `effects: { audit, enqueue }` as the last argument of `startFieldsImport`, `resumeFieldsImport`, `publishFieldsImport`, `rollbackFieldsImport`, `reversePublishedFieldsImport` | `onChange: (event) => [sql\`…\`]` in the same place |
 | types `FieldsDestructiveEffects`, `FieldsDestructiveDependencies`, `FieldsDestructiveEffectEvent`, `FieldsGroupMigrationEffects`, `FieldsImportEffects` | `FieldsDefinitionChangeOptions`, `FieldsDefinitionEvent`, `OnFieldsImportChange` |
 | types `D1FieldGroupCreateInput`, `D1FieldGroupChangeDependencies`, `D1FieldGroupRetentionStrategy`, `D1FieldGroupChangeStrategy`, `D1FieldGroupBackupRestoreSource`, `D1FieldGroupBackupRestoreInput`, `D1FieldBlockCreateInput`, `D1FieldBlockChangeInput`, `D1FieldBlockBackupRestoreSource`, `D1FieldBlockBackupRestoreInput`, `D1FieldBlockDefinitionAuthority`, `D1OptionsPageMutationInput`, `D1OptionsPageDeactivationInput`, `D1OptionsPageBackupRestoreSource`, `D1OptionsPageBackupRestoreInput`, `D1OptionsPageBackupRestorePreview` | `FieldsDefinitionOptions`, `FieldsDefinitionChangeOptions`, `FieldGroupChangeStrategy` |

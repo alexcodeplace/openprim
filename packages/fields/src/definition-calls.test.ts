@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { Actor } from '@openprim/util/actor'
 import { bothDatabases } from './d1-harness.js'
 import * as calls from './definition-calls.js'
-import type { FieldsBackupManifest, FieldsBackupStore } from './definition-lifecycle.js'
+import type { FieldsBackupManifest, FieldsBackupStore, FieldsLifecycleReader } from './definition-lifecycle.js'
 import { resolveFieldGroups } from './definition-lifecycle.js'
 import { pushSchema } from './migrate.js'
 import { rowsOf } from './one-write.js'
@@ -19,7 +19,7 @@ const group: FieldGroup = {
 const site = { key: 'site', title: 'Site', position: 10, readCapability: 'options.read', writeCapability: 'options.write', manageCapability: 'options.manage' }
 const ann = { type: 'person', id: 'ann' }
 
-describe.each(await bothDatabases())('changes of field definitions on %s', (_name, { db, teardown }) => {
+describe.each(await bothDatabases())('changes of field definitions on %s', (name, { db, teardown }) => {
   beforeAll(async () => {
     await pushSchema(db)
     await db.execute(sql`CREATE TABLE definition_log (what TEXT NOT NULL)`)
@@ -55,18 +55,24 @@ describe.each(await bothDatabases())('changes of field definitions on %s', (_nam
     await setValues(db, actor, ann, { profile: { headline: 'Carpenter' } })
     const target = { kind: 'group', key: 'profile' } as const, payload = JSON.stringify(await calls.exportFieldsBackup(db, actor, target, options))
     await db.execute(sql`INSERT INTO definition_backups (id, payload) VALUES ('backup-1', ${payload})`)
+    const saved = async (reader: FieldsLifecycleReader, id: string) => {
+      const [row] = rowsOf<{ payload: string }>(await reader.execute(sql`SELECT payload FROM definition_backups WHERE id = ${id}`))
+      if (!row) throw new Error('no such backup')
+      return row.payload
+    }
     const backups: FieldsBackupStore = {
-      verify: async (_db, id, scopeHash, corpusVersion, corpusHash, itemCounts) =>
-        ({ id, scopeHash, corpusVersion, corpusHash, itemCounts, byteCount: new TextEncoder().encode(payload).byteLength, immutable: true }),
-      read: async (reader, manifest) => {
-        const [row] = rowsOf<{ payload: string }>(await reader.execute(sql`SELECT payload FROM definition_backups WHERE id = ${manifest.id}`))
-        return { manifest, payload: JSON.parse(row!.payload) }
-      },
+      verify: async (reader, id, scopeHash, corpusVersion, corpusHash, itemCounts) =>
+        ({ id, scopeHash, corpusVersion, corpusHash, itemCounts, byteCount: new TextEncoder().encode(await saved(reader, id)).byteLength, immutable: true }),
+      read: async (reader, manifest) => ({ manifest, payload: JSON.parse(await saved(reader, manifest.id)) }),
     }
     const strategy = { kind: 'purgeValues', backupId: 'backup-1' } as const
     const { token } = await calls.previewFieldGroupChange(db, actor, { key: 'profile', expectedVersion: 2, patch: { active: false }, strategy }, options)
     const change = { key: 'profile', impactToken: token, strategy, operationId: 'group-3' }
     await expect(calls.applyFieldGroupChange(db, actor, change, options)).rejects.toMatchObject({ code: 'backup-invalid' })
+    if (name === 'D1') {
+      const unread = { ...backups, verify: async (_db: unknown, ...rest: [string, string, string, string, Readonly<Record<string, number>>]) => backups.verify(db, ...rest) }
+      await expect(calls.applyFieldGroupChange(db, actor, change, { ...options, backups: unread })).rejects.toMatchObject({ code: 'backup-invalid' })
+    }
     await calls.applyFieldGroupChange(db, actor, change, { ...options, backups })
     const manifest = (seen.at(-1)!.detail as { backup: FieldsBackupManifest }).backup
     expect(manifest).toMatchObject({ id: 'backup-1' })

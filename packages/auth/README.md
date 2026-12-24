@@ -51,8 +51,8 @@ In React, `httpAuth('/api/auth')` of [`@openprim/auth-react`](https://www.npmjs.
 - **`auth.getSession(request, answer)`** gives the user, or null when nobody is signed in. Use it for pages that everybody may see.
 - **A session renews itself** when its first 15 minutes are over, and ends after 30 days without a visit. The new cookies are in `answer`. Send it with
   every response, also with an error. When a response gets lost on its way, the browser renews again with the cookie it has, and nobody is signed out.
-- **A stolen cookie is noticed** as soon as the thief and the owner have both used the session after it was renewed: then all sessions of the user
-  end, and the owner signs in again.
+- **A stolen cookie is noticed** after the thief and the owner have both used the session since it was renewed, at the latest when it renews the next
+  time: then all sessions of the user end, and the owner signs in again.
 - **A change that comes from another website is refused** with a 403. Only `GET`, `HEAD` and `OPTIONS` may come from anywhere, so
   never change anything in those. `origin` takes a list, too. Behind a proxy it is the address that visitors see.
 - **Browsers say by themselves where a request comes from.** A client of your own or a test that signs in with cookies has to send the header
@@ -64,26 +64,26 @@ In React, `httpAuth('/api/auth')` of [`@openprim/auth-react`](https://www.npmjs.
 `handleAuth` answers `GET` with `{ user }`, which is null when nobody is signed in, signs in with `POST`, and signs out with `DELETE`. It fits
 `createCustomAuth`, `createBetterAuth` and `createAuth`. Its texts are English, and `texts: { INVALID_CREDENTIALS: '…' }` replaces them one by one.
 
-New accounts and forgotten passwords go through a link by email. The email and the page behind the link stay yours:
+New accounts and forgotten passwords go through a link by email. The email and the page behind the link stay yours. With `createCustomAuth`:
 
 ```ts
-const links = dbLinks(db) // from @openprim/auth/links
+const links = dbLinks(db) // from @openprim/auth/links, whose own pushSchema(db) creates the table
 
-async function sendLink(email: string, userId: string) {
-  const secret = await links.issue(db, { purpose: 'password', userId, minutes: 60 })
+async function sendLink(email: string) {
+  const user = await auth.getUser({ email })
+  if (user?.status !== 'active') return // nobody, or somebody who was disabled
+  const secret = await links.issue(db, { purpose: 'password', userId: user.userId, minutes: 60 })
   await mail.send({ from, to: email, subject: 'Your password', text: `https://app.example.com/password#secret=${secret}` })
 }
 
 handleAuth(request, {
   auth, origin,
   async signUp(email) {
-    const user = await auth.getUser({ email }) ?? await auth.createUser({ email }) // without a password, so nobody can sign in yet
-    await sendLink(email, user.userId)
+    // Without a password, so nobody can sign in yet. Give a role from your list that everybody may have.
+    if (!(await auth.getUser({ email }))) await auth.createUser({ email, roles: ['viewer'] })
+    await sendLink(email)
   },
-  async requestPasswordReset(email) {
-    const user = await auth.getUser({ email })
-    if (user?.status === 'active') await sendLink(email, user.userId)
-  },
+  requestPasswordReset: sendLink,
   async resetPassword(secret, password) {
     const userId = await links.use(db, { purpose: 'password', secret })
     if (userId) await auth.setPassword(userId, password)
@@ -98,6 +98,12 @@ handleAuth(request, {
 - **No answer says who has an account.** Both calls get the same answer at once, and the rest happens in `background`. So tell your visitors "We have sent
   you an email if this address is right", and never more. A wrong password looks like an unknown email.
 - **Nobody types a password for a new account before the link.** The address could belong to somebody else.
+- **If people can also sign in through another provider,** connect the two only by an address that this provider has confirmed.
+- **Give `getIp`.** Without it, one visitor can ask for as many different addresses as they like, and each gets an account and an email.
+- **An email that is on its way in `background` is lost when the server stops,** and the visitor has to ask again. If that is not enough, let `signUp` and
+  `requestPasswordReset` only save a job.
+- When `setPassword` fails, the link is used up and they need a new one. On Postgres, [one transaction](#links-that-work-once) saves both or nothing.
+- On a new site, offer `signUp` only after the [first admin](#the-first-admin-of-an-empty-site) is there, because that needs a table without users.
 - A new password has at least 8 characters, or `minPasswordLength`. It ends all sessions of the user, so they sign in with it afterwards.
 - Leave out what you don't offer.
 
@@ -525,7 +531,7 @@ await auth.enableUser(userId)
 ## The first admin of an empty site
 
 `createFirstAdmin` lets the owner of a new site create the first account: they get a link by email, choose a password, and have the role that
-you say. It works only as long as there is no user at all.
+you say. It works only as long as there is no user at all, so open the sign-up for everybody afterwards.
 Whoever opens the link gets the site, so check before `issue` that it is the owner who asks, for example with a secret from your settings.
 
 ```ts

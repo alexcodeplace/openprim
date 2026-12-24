@@ -1,6 +1,6 @@
 import { and, asc, eq, ne } from 'drizzle-orm'
 import type { Querier, TransactionalDatabase } from '@openprim/db'
-import { isD1Client } from '@openprim/db/locking'
+import { isD1Client, supportsPostgresTransactions } from '@openprim/db/locking'
 import type { D1Client } from '@openprim/db/sqlite/d1'
 import { on, type I18nContentDb } from './db.js'
 import { I18nContentError } from './errors.js'
@@ -98,6 +98,7 @@ export async function upsertLanguage(
   } else if (isD1Client(q)) {
     await q.batch([q.prepare(clearOtherDefault(on(q))), q.prepare(upsertRow(on(q)))])
   } else {
+    if (!supportsPostgresTransactions(on(q))) throw new TypeError('this database client has no transactions. For Neon, use neon(url, schema) from @openprim/db/neon. For another Drizzle client that has them, use fromDrizzle(client) from @openprim/db')
     await q.transaction(async (tx) => {
       await clearOtherDefault(tx)
       await upsertRow(tx)

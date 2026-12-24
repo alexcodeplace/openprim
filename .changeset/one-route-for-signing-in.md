@@ -28,4 +28,6 @@ import { AuthProvider, httpAuth } from '@openprim/auth-react'
 | `SignUpInput` with `password: string` | `password?: string` |
 | `signIn(…).catch(() => {})`, and the same for the other calls | `void signIn(…)`. A failure is in `error`, and the call still throws if you wait for it |
 
+`httpAuth` takes only the answers of `handleAuth` for a success. When another page answers at this address, also with a 200, the call ends with an `AuthClientError`.
+
 New are `AuthClientError` and `isAuthClientError`, with the `code` and the `fields` that the server gave.

@@ -26,7 +26,17 @@ export type FieldsLifecycleErrorCode =
   | 'backup-invalid'
   | 'corpus-drift'
 
+const FOR_VISITORS: Partial<Record<FieldsLifecycleErrorCode, { code: string; status: number }>> = {
+  validation: { code: 'FIELDS_INVALID', status: 422 },
+  'access-denied': { code: 'FIELDS_FORBIDDEN', status: 403 },
+  'not-found': { code: 'FIELDS_NOT_FOUND', status: 404 },
+  'stale-version': { code: 'FIELDS_CHANGED', status: 409 },
+  'corpus-drift': { code: 'FIELDS_CHANGED', status: 409 },
+  'operation-conflict': { code: 'FIELDS_OPERATION_REUSED', status: 409 },
+}
+
 export class FieldsLifecycleError extends Error {
+  get publicError() { return FOR_VISITORS[this.code] ?? null }
   override readonly name = 'FieldsLifecycleError'
   constructor(readonly code: FieldsLifecycleErrorCode, readonly detail: string, readonly field?: string) {
     super(`fields lifecycle ${code}: ${detail}${field ? ` (${field})` : ''}`)
@@ -59,7 +69,7 @@ export interface FieldsBackupStore {
 }
 export interface FieldsDestructiveEvent {
   readonly operationId: string
-  readonly principalId: string
+  readonly userId: string
   readonly definitionKind: 'group' | 'optionsPage' | 'block'
   readonly definitionKey: string
   readonly strategy: FieldStorageValue
@@ -73,7 +83,7 @@ export interface FieldsDestructiveEvent {
 export interface FieldsBackupRestoreEvent {
   readonly kind: 'backupRestored'
   readonly operationId: string
-  readonly principalId: string
+  readonly userId: string
   readonly authorizationPolicyVersion: string
   readonly manifest: FieldsBackupManifest
   readonly destinationCorpusHash: string
@@ -697,7 +707,7 @@ interface FieldGroupChangeSources {
 export interface FieldsGroupMigrationEvent {
   readonly kind: 'fieldGroupValuesDropped'
   readonly operationId: string
-  readonly principalId: string
+  readonly userId: string
   readonly groupKey: string
   readonly authorizationPolicyVersion: string
   readonly valueCorpusVersion: string
@@ -1080,7 +1090,7 @@ function groupMigrationEvent(plan: NewFieldGroupChange, operationId: string): Fi
   if (plan.strategy.kind !== 'migrateValues') return null
   const droppedPaths = plan.strategy.mappings.filter(mapping => mapping.to === null).map(mapping => mapping.from)
   if (droppedPaths.length === 0) return null
-  return Object.freeze({ kind: 'fieldGroupValuesDropped', operationId, principalId: plan.authorized.actor.userId,
+  return Object.freeze({ kind: 'fieldGroupValuesDropped', operationId, userId: plan.authorized.actor.userId,
     groupKey: plan.groupKey, authorizationPolicyVersion: plan.migration.policyVersion, valueCorpusVersion: plan.corpus.version,
     valueCorpusHash: plan.corpus.hash, affectedCounts: plan.corpus.counts, droppedPaths: Object.freeze(droppedPaths) })
 }
@@ -1116,7 +1126,7 @@ export async function applyFieldGroupChange(
     if(!destructive)throw new FieldsLifecycleError('backup-invalid','destructive dependencies are required')
     const scopeHash=await fieldsRequestHash({definitionKind:'group',definitionKey:groupKey,strategy,authorizationPolicyVersion:migration.policyVersion,corpusVersion:corpus.version,corpusHash:corpus.hash,previewToken:impactToken,affectedCounts:corpus.counts})
     const backup=await verifyFieldsBackup(tx,{backupId:strategy.backupId,expectedScopeHash:scopeHash,corpusVersion:corpus.version,corpusHash:corpus.hash,counts:corpus.counts},destructive.backups)
-    const event:FieldsDestructiveEvent=Object.freeze({operationId,principalId:authorized.actor.userId,definitionKind:'group',definitionKey:groupKey,strategy:freezeStorage(strategy,'strategy'),authorizationPolicyVersion:migration.policyVersion,corpusVersion:corpus.version,corpusHash:corpus.hash,previewToken:impactToken,affectedCounts:corpus.counts,backup})
+    const event:FieldsDestructiveEvent=Object.freeze({operationId,userId: authorized.actor.userId,definitionKind:'group',definitionKey:groupKey,strategy:freezeStorage(strategy,'strategy'),authorizationPolicyVersion:migration.policyVersion,corpusVersion:corpus.version,corpusHash:corpus.hash,previewToken:impactToken,affectedCounts:corpus.counts,backup})
     await destructive.effects.audit.record(tx,event)
     await destructive.effects.outbox.enqueue(tx,event)
     await purgeGroupCorpus(tx,groupKey,corpus)
@@ -1328,7 +1338,7 @@ async function prepareFieldGroupPurge(db: Pick<D1Client, 'prepare'>, reader: Fie
   if (backup.byteCount !== byteCount || !Array.isArray(prepared.items) || prepared.items.length === 0) {
     throw new FieldsLifecycleError('backup-invalid', 'field group backup bytes or witness are incomplete')
   }
-  const event = Object.freeze({ ...scope, operationId, principalId: authorized.actor.userId, backup })
+  const event = Object.freeze({ ...scope, operationId, userId: authorized.actor.userId, backup })
   const [audit, outbox] = await Promise.all([deps.prepareAudit(db, event), deps.prepareOutbox(db, event)])
   if (!Array.isArray(audit) || !audit.length || !Array.isArray(outbox) || !outbox.length) {
     throw new FieldsLifecycleError('capability-unavailable', 'field group purge requires prepared audit and outbox')
@@ -1988,7 +1998,7 @@ export async function prepareRestoreOptionsPageBackupD1(db: Pick<D1Client, 'exec
   const immutable = sql`INSERT INTO field_options_definition_versions (options_key,revision,canonical_hash,definition,origin,created_at)
     VALUES (${pageKey},${next.currentRevision},${next.canonicalHash},${next.definition},'db',${now})`
   const data = await backupRestoreDataD1(reader, payload, context, { replaceValues: true })
-  const event: FieldsBackupRestoreEvent = Object.freeze({ kind: 'backupRestored', operationId, principalId: authorized.actor.userId,
+  const event: FieldsBackupRestoreEvent = Object.freeze({ kind: 'backupRestored', operationId, userId: authorized.actor.userId,
     authorizationPolicyVersion: policyVersion, manifest, destinationCorpusHash, restoredCounts })
   const [audit, outbox] = await Promise.all([input.prepareAudit(prepare, event), input.prepareOutbox(prepare, event)])
   if (!Array.isArray(audit) || audit.length === 0 || !Array.isArray(outbox) || outbox.length === 0) {
@@ -2145,7 +2155,7 @@ export async function prepareRestoreFieldGroupBackupD1(db: Pick<D1Client, 'execu
     canonical_hash=${canonicalHash},definition=${definition},shadowed_db_version=NULL,host_session_id=NULL,updated_at=${now}
     WHERE key=${groupKey} AND version=${current.version}`
   const data = await groupRestoreDataD1(reader, payload, context, authorized.actor.userId)
-  const event: FieldsBackupRestoreEvent = Object.freeze({ kind: 'backupRestored', operationId, principalId: authorized.actor.userId,
+  const event: FieldsBackupRestoreEvent = Object.freeze({ kind: 'backupRestored', operationId, userId: authorized.actor.userId,
     authorizationPolicyVersion: policyVersion, manifest, destinationCorpusHash, restoredCounts })
   const [audit, outbox] = await Promise.all([input.prepareAudit(prepare, event), input.prepareOutbox(prepare, event)])
   if (!Array.isArray(audit) || !audit.length || !Array.isArray(outbox) || !outbox.length) {
@@ -2304,7 +2314,7 @@ export async function restoreFieldsBackup(
 
   const restoredCounts=restoredPayloadCounts(payload)
   const result:FieldsBackupRestoreResult=Object.freeze({operationId,manifestId:manifest.id,destinationCorpusHash,restoredCounts})
-  const event:FieldsBackupRestoreEvent=Object.freeze({kind:'backupRestored',operationId,principalId:authorized.actor.userId,authorizationPolicyVersion:migration.policyVersion,manifest:verified,destinationCorpusHash,restoredCounts})
+  const event:FieldsBackupRestoreEvent=Object.freeze({kind:'backupRestored',operationId,userId: authorized.actor.userId,authorizationPolicyVersion:migration.policyVersion,manifest:verified,destinationCorpusHash,restoredCounts})
   await effects.audit.record(tx,event)
   await effects.outbox.enqueue(tx,event)
   await writeFieldsReceipt(tx,{operationId,kind:'fields:restore-backup',context:authorized,requestHash,result:freezeStorage(result,'restore result')})

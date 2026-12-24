@@ -80,7 +80,7 @@ export type ContentDefinitionEvent =
       version: 1
       kind: 'codeRegistryReconciled'
       operationId: string
-      principalId: string
+      userId: string
       fromVersion: string
       toVersion: string
       changedKeys: readonly string[]
@@ -97,7 +97,7 @@ export type ContentDefinitionEvent =
       version: 1
       kind: 'dbDefinitionCreated'
       operationId: string
-      principalId: string
+      userId: string
       definitionKind: 'type' | 'status'
       definitionKey: string
       definitionHash: string
@@ -109,7 +109,7 @@ export type ContentDefinitionEvent =
       version: 1
       kind: 'dbDefinitionChanged'
       operationId: string
-      principalId: string
+      userId: string
       definitionKind: 'type' | 'status'
       definitionKey: string
       action: 'update' | 'deactivate' | 'delete'
@@ -126,7 +126,7 @@ export type ContentDefinitionEvent =
       version: 1
       kind: 'backupRestored'
       operationId: string
-      principalId: string
+      userId: string
       manifestId: string
       destinationCorpusHash: string
       restoredCounts: Readonly<Record<string, number>>
@@ -696,7 +696,7 @@ async function planContentTypeChange(
   statements.push(definitionReceiptInsert({ operationId: input.operationId, kind: 'definition:change:type', payload: { requestHash, principalScope: scope, result: result as unknown as ContentSchemaValue } }))
   const event: ContentDefinitionEvent = {
     id: crypto.randomUUID(), version: 1, kind: 'dbDefinitionChanged', operationId: input.operationId,
-    principalId: actor.userId, definitionKind: 'type', definitionKey: current.key,
+    userId: actor.userId, definitionKind: 'type', definitionKey: current.key,
     action: request.delete ? 'delete' : request.deactivate ? 'deactivate' : 'update', strategyHash: plan.strategyHash,
     impactToken: input.impactToken, authorizationPolicyVersion: policyVersion, corpusVersion: plan.corpusVersion,
     corpusHash: plan.corpusHash, affectedCounts: plan.affectedCounts, backupIds: backups,
@@ -847,7 +847,7 @@ async function planContentStatusChange(
   }
   statements.push(definitionReceiptInsert({ operationId: input.operationId, kind: 'definition:change:status', payload: { requestHash, principalScope: scope, result: result as unknown as ContentSchemaValue } }))
   const event: ContentDefinitionEvent = {
-    id: crypto.randomUUID(), version: 1, kind: 'dbDefinitionChanged', operationId: input.operationId, principalId: actor.userId,
+    id: crypto.randomUUID(), version: 1, kind: 'dbDefinitionChanged', operationId: input.operationId, userId: actor.userId,
     definitionKind: 'status', definitionKey: current.key, action: request.delete ? 'delete' : request.deactivate ? 'deactivate' : 'update',
     strategyHash: plan.strategyHash, impactToken: input.impactToken, authorizationPolicyVersion: policyVersion,
     corpusVersion: plan.corpusVersion, corpusHash: plan.corpusHash, affectedCounts: plan.affectedCounts, backupIds: [],
@@ -1332,7 +1332,7 @@ export async function applyContentCodeReconciliation(
   await writeDefinitionReceipt(db, { operationId: input.operationId, kind: 'definition:reconcile:code', payload: { requestHash, principalScope: scope, result: result as unknown as ContentSchemaValue } })
   const event: ContentDefinitionEvent = {
     id: crypto.randomUUID(), version: 1, kind: 'codeRegistryReconciled', operationId: input.operationId,
-    principalId: actor.userId, fromVersion: plan.currentVersion, toVersion: next.version,
+    userId: actor.userId, fromVersion: plan.currentVersion, toVersion: next.version,
     changedKeys: Object.freeze(changedKeys.sort()), strategiesHash: await canonicalContentMigrationHash({ typeStrategies: input.typeStrategies, statusStrategies: input.statusStrategies }),
     authorizationPolicyVersion: policyVersion, corpusHashes: Object.freeze([...new Set(corpusHashes)].sort()),
     affectedCounts: Object.freeze(affectedCounts), backupIds: Object.freeze([...new Set(verifiedBackups)].sort()),
@@ -1935,7 +1935,7 @@ async function planRestoreContentBackup(
   writes.push({ statement: sql`${definitionReceiptInsert({ operationId: input.operationId, kind: contentRestoreKind, payload: receipt })} RETURNING id`, affectedRows: 1 })
   const event: ContentDefinitionEvent = {
     id: crypto.randomUUID(), version: 1, kind: 'backupRestored', operationId: input.operationId,
-    principalId: actor.userId, manifestId: destination.manifest.id, destinationCorpusHash: input.destinationCorpusHash,
+    userId: actor.userId, manifestId: destination.manifest.id, destinationCorpusHash: input.destinationCorpusHash,
     restoredCounts: result.restoredCounts, authorizationPolicyVersion: policyVersion,
   }
   return { result, mutation: { writes, event } }
