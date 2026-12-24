@@ -7,7 +7,7 @@ import type { Actor } from '@openprim/util/actor'
 import { canonicalContentMigrationHash } from './canonical-hash.js'
 import { normalizeContentTypeDefinition, type ContentTypeCapabilities, type ContentTypeDefinition } from './registry.js'
 import { normalizeContentStatusDefinition, type ContentStatusDefinition } from './status.js'
-import { lockContentDefinitions } from './rows.js'
+import { lockContentDefinitions, saveAlong } from './rows.js'
 import { assertActiveContentTransaction, type ContentSchema, type ContentSchemaValue, type ContentTransaction } from './schema.js'
 import type { ContentOperationError } from './headless.js'
 import type { ContentCapabilityAdapters } from './lifecycle.js'
@@ -59,7 +59,8 @@ export interface ContentImportLifecycleEvent {readonly id:string;readonly versio
 export interface ContentImportD1TerminalContribution extends D1PreparedContribution<ContentImportSession> { readonly affectedCounts?: Readonly<Record<string,number>> }
 /** Exact package-owned cost of preparing and submitting staged rollback at one durable coordinate. */
 export interface ContentImportD1RollbackEstimate { readonly preflightQueries:number;readonly contributionItems:number;readonly coordinateHash:string }
-export interface ContentImportLifecycleEffects {audit:{record(tx:ContentTransaction,event:ContentImportLifecycleEvent):Promise<void>};outbox?:{enqueue(tx:ContentTransaction,event:ContentImportLifecycleEvent):Promise<void>}}
+/** Hears when an import is published, rolled back or reversed. The queries it returns are saved together with it, or not at all. */
+export type OnContentImportChange = (event:ContentImportLifecycleEvent) => readonly SQLWrapper[]
 export interface ContentPublishedReversePlan {readonly reversePlanHash:string;readonly sessionId:string;readonly originalPlanHash:string;readonly manifestHash:string;readonly publishedCorpusVersion:string;readonly beforeImageHash:string;readonly affectedCounts:Readonly<Record<string,number>>;readonly scope:ContentImportScope;readonly requiredAuthority:readonly ContentImportRequiredAuthority[];readonly authorizationPolicyVersion:string}
 export interface ContentPublishedReverseCommand extends ContentImportCommand {readonly expectedReversePlanHash:string;readonly expectedPublishedCorpusVersion:string}
 export type ContentImportErrorCode='validation'|'authorization'|'conflict'|'stale-plan'|'stale-journal'|'integrity'|'limit'
@@ -911,7 +912,6 @@ async function predictPublishedContentImportCorpus(
 function affectedCounts(ledger:readonly {batch:number;staged:StagedBatch}[]):Readonly<Record<string,number>>{const counts:Record<string,number>={};for(const {staged} of ledger)for(const raw of staged.mutations){const mutation=parseMutation(raw);if(mutation.action==='preserve'||mutation.action==='noop')continue;counts[mutation.kind]=(counts[mutation.kind]??0)+1}return Object.freeze(counts)}
 async function beforeImageHash(ledger:readonly {batch:number;staged:StagedBatch}[]):Promise<string>{return canonicalContentMigrationHash(schemaValue(ledger.map((item)=>({batch:item.batch,staged:item.staged}))))}
 function lifecycleEvent(kind:ContentImportLifecycleEvent['kind'],operationId:string,session:ContentImportSession,actor:Actor,counts:Readonly<Record<string,number>>):ContentImportLifecycleEvent{return Object.freeze({id:crypto.randomUUID(),version:1,kind,operationId,sessionId:session.id,planHash:session.planHash,manifestHash:session.manifestHash,principalId:actor.userId,scope:session.scope,authorizationPolicyVersion:session.authorizationPolicyVersion,affectedCounts:counts})}
-async function emitLifecycleEffects(tx:ContentTransaction,effects:ContentImportLifecycleEffects,event:ContentImportLifecycleEvent):Promise<void>{await effects.audit.record(tx,event);await effects.outbox?.enqueue(tx,event)}
 
 function addChecked(items:D1BatchItem[],db:ContentImportD1PreparationDb,query:SQLWrapper,expected=1):void{items.push(db.prepare(query),db.prepare(d1AssertPreviousChanges(expected)))}
 function assertD1StatementBudget(operation:'start'|'resume'|'publish'|'reversePublished',count:number):void{if(!Number.isSafeInteger(count)||count<1||count>CONTENT_IMPORT_D1_STATEMENT_BUDGET)fail('limit',`${operation} contribution requires ${count} D1 statements; maximum is ${CONTENT_IMPORT_D1_STATEMENT_BUDGET}`,'d1Statements')}
@@ -1003,7 +1003,7 @@ export async function preparePublishContentImportD1(db:ContentImportD1Preparatio
   return Object.freeze({items:Object.freeze(items) as unknown as unknown as readonly [D1BatchItem,...D1BatchItem[]],result,affectedCounts:counts})
 }
 
-export async function publishContentImport(tx:ContentTransaction,actor:Actor,journal:ContentImportJournal,authorization:ContentImportAuthorization,effects:ContentImportLifecycleEffects,sessionIdInput:string,command:ContentImportCommand):Promise<ContentImportSession>{
+export async function publishContentImport(tx:ContentTransaction,actor:Actor,journal:ContentImportJournal,authorization:ContentImportAuthorization,onChange:OnContentImportChange|undefined,sessionIdInput:string,command:ContentImportCommand):Promise<ContentImportSession>{
   assertActiveContentTransaction(tx);const sessionId=boundedString(sessionIdInput,'sessionId',128),commandHash=await canonicalCommandHash('publish',sessionId,actor,command),claim=await journal.claimCommand(tx,sessionId,actor,'publish',command,commandHash,authorization)
   if(claim.kind==='conflict')throw new ContentImportError('conflict','operation id was already used for another import command');if(claim.kind==='replay')return claim.session
   const session=claim.session;if(!session)throw new ContentImportError('integrity','publish claim did not return session');if(session.state!=='staged'||session.nextSection!==null||session.nextOffset!==0)fail('stale-journal','import is not staged for publication')
@@ -1013,7 +1013,7 @@ export async function publishContentImport(tx:ContentTransaction,actor:Actor,jou
   for(const {staged} of ledger)for(const mutation of staged.mutations)await applyStagedMutation(tx,session,mutation)
   const publishedCorpus=await destinationCorpusVersion(tx,session.scope)
   if(publishedCorpus!==predictedPublishedCorpus)fail('integrity','predicted published corpus differs from committed publication')
-  const result:ContentImportSession=Object.freeze({...session,state:'published',publishedCorpusVersion:publishedCorpus,nextSection:null,nextOffset:0}),event=lifecycleEvent('published',command.operationId,result,actor,counts);await emitLifecycleEffects(tx,effects,event);await journal.completeCommand(tx,session.id,'publish',command,commandHash,result);return result
+  const result:ContentImportSession=Object.freeze({...session,state:'published',publishedCorpusVersion:publishedCorpus,nextSection:null,nextOffset:0}),event=lifecycleEvent('published',command.operationId,result,actor,counts);await saveAlong(tx,onChange?.(event));await journal.completeCommand(tx,session.id,'publish',command,commandHash,result);return result
 }
 
 /**
@@ -1091,12 +1091,12 @@ export async function prepareRollbackContentImportD1(
   return Object.freeze({items:Object.freeze(items) as unknown as unknown as readonly [D1BatchItem,...D1BatchItem[]],result,affectedCounts:counts})
 }
 
-export async function rollbackContentImport(tx:ContentTransaction,actor:Actor,journal:ContentImportJournal,authorization:ContentImportAuthorization,effects:ContentImportLifecycleEffects,sessionIdInput:string,command:ContentImportCommand):Promise<ContentImportSession>{
+export async function rollbackContentImport(tx:ContentTransaction,actor:Actor,journal:ContentImportJournal,authorization:ContentImportAuthorization,onChange:OnContentImportChange|undefined,sessionIdInput:string,command:ContentImportCommand):Promise<ContentImportSession>{
   assertActiveContentTransaction(tx);const sessionId=boundedString(sessionIdInput,'sessionId',128),commandHash=await canonicalCommandHash('rollback',sessionId,actor,command),claim=await journal.claimCommand(tx,sessionId,actor,'rollback',command,commandHash,authorization)
   if(claim.kind==='conflict')throw new ContentImportError('conflict','operation id was already used for another import command');if(claim.kind==='replay')return claim.session
   const session=claim.session;if(!session)throw new ContentImportError('integrity','rollback claim did not return session');if(session.state!=='validated'&&session.state!=='applying'&&session.state!=='staged')fail('stale-journal','published or terminal imports cannot use staged rollback')
   const ledger=await readValidatedLedger(tx,journal,session),counts=affectedCounts(ledger);for(const item of ledger)void stagedBatchFromValue(schemaValue(item.staged))
-  const result:ContentImportSession=Object.freeze({...session,state:'rolledBack',nextSection:null,nextOffset:0}),event=lifecycleEvent('rolledBack',command.operationId,result,actor,counts);await emitLifecycleEffects(tx,effects,event);await journal.completeCommand(tx,session.id,'rollback',command,commandHash,result);return result
+  const result:ContentImportSession=Object.freeze({...session,state:'rolledBack',nextSection:null,nextOffset:0}),event=lifecycleEvent('rolledBack',command.operationId,result,actor,counts);await saveAlong(tx,onChange?.(event));await journal.completeCommand(tx,session.id,'rollback',command,commandHash,result);return result
 }
 
 function reversePlanMaterial(plan:Omit<ContentPublishedReversePlan,'reversePlanHash'>):ContentSchemaValue{return schemaValue(plan)}
@@ -1319,7 +1319,7 @@ export async function prepareReversePublishedContentImportD1(db:ContentImportD1P
   return Object.freeze({items:Object.freeze(items) as unknown as unknown as readonly [D1BatchItem,...D1BatchItem[]],result,affectedCounts:plan.affectedCounts})
 }
 
-export async function reversePublishedContentImport(tx:ContentTransaction,actor:Actor,journal:ContentImportJournal,authorization:ContentImportAuthorization,effects:ContentImportLifecycleEffects,plan:ContentPublishedReversePlan,command:ContentPublishedReverseCommand):Promise<ContentImportSession>{
+export async function reversePublishedContentImport(tx:ContentTransaction,actor:Actor,journal:ContentImportJournal,authorization:ContentImportAuthorization,onChange:OnContentImportChange|undefined,plan:ContentPublishedReversePlan,command:ContentPublishedReverseCommand):Promise<ContentImportSession>{
   assertActiveContentTransaction(tx);await assertReversePlanHash(plan);if(command.expectedReversePlanHash!==plan.reversePlanHash||command.expectedPublishedCorpusVersion!==plan.publishedCorpusVersion)fail('conflict','reverse command identity differs from reverse plan');const commandHash=await canonicalCommandHash('reversePublished',plan.sessionId,actor,{plan,command}),claim=await journal.claimCommand(tx,plan.sessionId,actor,'reversePublished',command,commandHash,authorization)
   if(claim.kind==='conflict')throw new ContentImportError('conflict','operation id was already used for another import command');if(claim.kind==='replay')return claim.session
   const session=claim.session;if(!session)throw new ContentImportError('integrity','reverse claim did not return session');if(session.state!=='published')fail('stale-journal','import is not published');if(session.planHash!==plan.originalPlanHash||session.manifestHash!==plan.manifestHash||!sameScope(session.scope,plan.scope)||!sameAuthority(session.requiredAuthority,plan.requiredAuthority)||session.authorizationPolicyVersion!==plan.authorizationPolicyVersion)fail('conflict','reverse plan differs from published session')
@@ -1328,5 +1328,5 @@ export async function reversePublishedContentImport(tx:ContentTransaction,actor:
   await journal.transition(session.id,'published','reversing',tx)
   for(const {staged} of [...ledger].reverse())for(const mutation of [...staged.mutations].reverse())await restoreStagedMutation(tx,session,mutation)
   if(await destinationCorpusVersion(tx,session.scope)!==session.destinationCorpusVersion)fail('integrity','published reverse did not restore original corpus')
-  const result:ContentImportSession=Object.freeze({...session,state:'reversed',nextSection:null,nextOffset:0}),event=lifecycleEvent('reversed',command.operationId,result,actor,plan.affectedCounts);await emitLifecycleEffects(tx,effects,event);await journal.completeCommand(tx,session.id,'reversePublished',command,commandHash,result);return result
+  const result:ContentImportSession=Object.freeze({...session,state:'reversed',nextSection:null,nextOffset:0}),event=lifecycleEvent('reversed',command.operationId,result,actor,plan.affectedCounts);await saveAlong(tx,onChange?.(event));await journal.completeCommand(tx,session.id,'reversePublished',command,commandHash,result);return result
 }

@@ -13,6 +13,11 @@ export async function readRows<Row extends Record<string, unknown>>(db: ContentS
   return rows as Row[]
 }
 
+/** Runs the queries that `onChange` returned, in the transaction of the change. */
+export async function saveAlong(db: ContentSqlReader, queries: readonly SQLWrapper[] = []): Promise<void> {
+  for (const query of queries) await db.execute(query)
+}
+
 /**
  * Until the transaction ends, nobody else changes the content types or statuses. Whoever writes entries of an import and whoever
  * changes a definition wait for each other, so that no entry stays behind on an old version. D1 checks this in its batch.

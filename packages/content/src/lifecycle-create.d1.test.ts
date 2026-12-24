@@ -118,7 +118,7 @@ describe('prepareCreateContentEntryD1', () => {
       expect(await client.execute(sql`SELECT id FROM setup_outbox`)).toHaveLength(1)
       await expect(prepareCreateContentEntryD1(client, { ...input, title: 'Different' }, admin, deps))
         .rejects.toMatchObject({ code: 'operation-conflict' })
-      await expect(prepareCreateContentEntryD1(client, { ...input, termIds: ['topic-1'] }, { ...admin, id: 'other' }, deps))
+      await expect(prepareCreateContentEntryD1(client, { ...input, termIds: ['topic-1'] }, { ...admin, userId: 'other' }, deps))
         .rejects.toMatchObject({ code: 'access-denied' })
 
       await postgres.db.execute(sql`UPDATE content_entries SET visibility = 'private' WHERE id = ${reference.id}`)

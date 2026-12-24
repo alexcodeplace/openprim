@@ -3,7 +3,7 @@ import { pushSchema } from './tables.js'
 import { contentSchema } from './schema.js'
 import { createContentStatus, type ContentStatusDefinition } from './status.js'
 import { createContentType, type ContentTypeCapabilities, type ContentTypeDefinition, type ContentTypeLabels } from './registry.js'
-import type { ContentDefinitionEffects, ContentDefinitionAuthorization } from './definition-lifecycle.js'
+import type { ContentDefinitionAuthorization } from './definition-lifecycle.js'
 import type { Actor } from '@openprim/util/actor'
 import type { ContentOutbox, ContentWriteDependencies } from './lifecycle.js'
 
@@ -44,7 +44,6 @@ function status(key:string): ContentStatusDefinition {
 export const admin: Actor = Object.freeze({ userId:'admin', capabilities:Object.values(capabilities()) })
 export const reader: Actor = Object.freeze({ userId:'reader', capabilities:['read'] })
 const definitionAuth: ContentDefinitionAuthorization = { assert: async()=>({policyVersion:'p1'}) }
-const definitionEffects: ContentDefinitionEffects = { audit:{record:async()=>{}}, outbox:{enqueue:async()=>{}} }
 
 export interface LifecycleFixture {
   db: Awaited<ReturnType<typeof startPg>>['db']
@@ -54,10 +53,10 @@ export async function lifecycleFixture(): Promise<LifecycleFixture> {
   const pg=await startPg()
   await pushSchema(pg.db)
   await pg.db.transaction(async(tx)=>{
-    await createContentStatus(tx,admin,{definition:status('draft'),operationId:'seed:draft'},definitionAuth,definitionEffects)
-    await createContentStatus(tx,admin,{definition:status('published'),operationId:'seed:published'},definitionAuth,definitionEffects)
-    await createContentStatus(tx,admin,{definition:status('trashed'),operationId:'seed:trashed'},definitionAuth,definitionEffects)
-    await createContentType(tx,admin,{definition:bookType(),operationId:'seed:book'},definitionAuth,definitionEffects)
+    await createContentStatus(tx,admin,{definition:status('draft'),operationId:'seed:draft'},definitionAuth,undefined)
+    await createContentStatus(tx,admin,{definition:status('published'),operationId:'seed:published'},definitionAuth,undefined)
+    await createContentStatus(tx,admin,{definition:status('trashed'),operationId:'seed:trashed'},definitionAuth,undefined)
+    await createContentType(tx,admin,{definition:bookType(),operationId:'seed:book'},definitionAuth,undefined)
   })
   return {db:pg.db,stop:pg.stop}
 }
