@@ -485,6 +485,7 @@ Subscribe your webhook at Stripe to `checkout.session.completed`, `customer.subs
 - `subscriptions.get(owner)` gives the same for a page.
 - An event only says which subscription to look at. The state comes from the provider each time, so events can come twice, late or in any
   order.
+- A bank debit at Stripe takes days. The first one has to arrive before the plan begins. A later one counts as paid while it is on its way.
 - A late payment changes nothing for `graceDays`, which are 3 if you don't say otherwise. Then `active` is false, and it is true again when the money comes.
 
 ### What the buyer can do

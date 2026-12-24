@@ -95,11 +95,50 @@ describe('what is paid', () => {
   it('counts from the new plan after a change from a year to a month', async () => {
     const { world, ref, sub, item, read } = await subscribed()
     const [monthly] = world.invoices
-    // The rest of the year is given back in the same invoice, up to a day far away.
-    monthly!.lines.data.push({ amount: -5000, period: { start: item.current_period_start, end: item.current_period_end + 300 * DAY } })
+    const { start, end } = monthly!.lines.data[0]!.period
+    const year = { start, end: end + 330 * DAY }
+    // The year was paid before. The rest of it is given back in the invoice of the month.
+    world.invoices.push({ ...monthly!, id: 'in_year', intent: monthly!.intent, billing_reason: 'subscription_create', lines: { data: [{ amount: 10_000, period: year }] } })
+    Object.assign(monthly!, { billing_reason: 'subscription_update' })
+    monthly!.lines.data.push({ amount: -9000, period: year })
+    expect((await read()).paidUntil).toEqual(new Date(end * 1000))
     world.fail(ref)
     expect(sub.status).toBe('past_due')
-    expect((await read()).paidUntil).toEqual(new Date(monthly!.lines.data[0]!.period.end * 1000))
+    expect(item.current_period_end).toBeGreaterThan(end)
+    expect(await read()).toMatchObject({ status: 'late', paidUntil: new Date(end * 1000) })
+    // The last payment is the one of the month, and not the one that reaches further.
+    const last = world.pay(ref)
+    expect((await read()).payments.filter(({ current }) => current).map(({ paymentRef }) => paymentRef)).toEqual([last])
+  })
+
+  it('does not call a month paid while its invoice is a draft', async () => {
+    const { world, ref, sub, item, read } = await subscribed(daysFromNow(-30))
+    const paidUntil = new Date(item.current_period_end * 1000)
+    world.fail(ref)
+    Object.assign(sub, { status: 'active' })
+    Object.assign(world.invoices[0]!, { status: 'draft' })
+    expect(await read()).toMatchObject({ status: 'active', paidUntil })
+  })
+
+  it('goes with Stripe while a bank debit is on its way, an invoice has time, or the pause is for free', async () => {
+    const { world, ref, sub, item, read } = await subscribed(daysFromNow(-30))
+    const old = new Date(item.current_period_end * 1000)
+    world.fail(ref)
+    sub.status = 'active'
+    const next = new Date(item.current_period_end * 1000)
+    expect((await read()).paidUntil).toEqual(old)
+    world.processing.add(world.invoices[0]!.intent)
+    expect((await read()).paidUntil).toEqual(next)
+    world.processing.clear()
+    Object.assign(sub, { collection_method: 'send_invoice' })
+    expect((await read()).paidUntil).toEqual(next)
+    Object.assign(sub, { collection_method: 'charge_automatically', pause_collection: { behavior: 'void' } })
+    expect((await read()).paidUntil).toEqual(next)
+    Object.assign(sub, { pause_collection: { behavior: 'keep_as_draft' } })
+    expect((await read()).paidUntil).toEqual(old)
+    // The debit bounced.
+    sub.status = 'past_due'
+    expect(await read()).toMatchObject({ status: 'late', paidUntil: old })
   })
 
   it('ends when Stripe ended it, and not later', async () => {

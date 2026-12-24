@@ -13,7 +13,8 @@ export const pages = { returnUrl: 'https://app.example/done', cancelUrl: 'https:
 
 export interface World {
   provider: SubscriptionProvider
-  prices: { pro: string; proOld: string; team: string; unknown: string }
+  /** `year` is another price of `pro`. It is paid for 360 days, but only our PayPal knows that. */
+  prices: { pro: string; proOld: string; year: string; team: string; unknown: string }
   /** What the provider was asked for with each start. */
   starts: Array<Record<string, unknown>>
   /** The buyer agrees on the page, and nothing is paid so far. Returns the provider's ID. */
@@ -52,10 +53,12 @@ export function stripeWorld(startedAt = new Date()): World & {
   invoices: StripeInvoice[]
   client: Stripe
   calls: Array<[name: string, params: unknown]>
+  /** Payments that are on their way, such as a bank debit. */
+  processing: Set<string>
   /** The bank wants the buyer to confirm the next change. */
   askBank: () => void
 } {
-  const prices = { pro: 'price_pro', proOld: 'price_pro_old', team: 'price_team', unknown: 'price_unknown' }
+  const prices = { pro: 'price_pro', proOld: 'price_pro_old', year: 'price_pro_year', team: 'price_team', unknown: 'price_unknown' }
   const start = Math.floor(startedAt.getTime() / 1000)
   const month = 30 * 24 * 60 * 60
   const sessions = new Map<string, { id: string; status: string; url: string; subscription: string | null; params: Stripe.Checkout.SessionCreateParams }>()
@@ -64,6 +67,7 @@ export function stripeWorld(startedAt = new Date()): World & {
   const intents = new Map<string, { id: string; created: number; refunds: Array<Record<string, unknown>> }>()
   const starts: Array<Record<string, unknown>> = []
   const calls: Array<[string, unknown]> = []
+  const processing = new Set<string>()
   let [count, bank] = [0, false]
   const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T
   const missing = () => { throw Object.assign(new Error('No such object'), { type: 'StripeInvalidRequestError', code: 'resource_missing' }) }
@@ -139,7 +143,7 @@ export function stripeWorld(startedAt = new Date()): World & {
     paymentIntents: { async retrieve(id: string) {
       const intent = intents.get(id) ?? missing()
       const taken = invoices.some((invoice) => invoice.intent === id && invoice.status === 'paid')
-      return copy({ id, currency: 'eur', created: intent.created, amount_received: taken ? Number(PRICE) : 0, latest_charge: { created: intent.created, refunds: { data: intent.refunds, has_more: false } } })
+      return copy({ id, status: processing.has(id) ? 'processing' : undefined, currency: 'eur', created: intent.created, amount_received: taken ? Number(PRICE) : 0, latest_charge: { created: intent.created, refunds: { data: intent.refunds, has_more: false } } })
     } },
     invoicePayments: { list: async ({ payment }: { payment: { payment_intent: string } }) => ({
       data: invoices.filter(({ intent }) => intent === payment.payment_intent).map((invoice) => ({ invoice: invoiceOf(invoice) })),
@@ -149,8 +153,8 @@ export function stripeWorld(startedAt = new Date()): World & {
   } as unknown as Stripe
 
   return {
-    provider: stripeSubscriptions('sk_test_1', { stripe: client, plans: { pro: [prices.pro, prices.proOld], team: prices.team } }),
-    prices, starts, subs, invoices, client, calls,
+    provider: stripeSubscriptions('sk_test_1', { stripe: client, plans: { pro: [prices.pro, prices.proOld, prices.year], team: prices.team } }),
+    prices, starts, subs, invoices, client, calls, processing,
     askBank() { bank = true },
     agree(url) {
       const session = [...sessions.values()].find((one) => one.url === url)
@@ -205,7 +209,7 @@ type PaypalSub = {
 
 export function paypalWorld(startedAt = new Date()): World & { subs: Map<string, PaypalSub>; calls: PaypalSubscriptionCalls } {
   const plan = (letter: string) => `P-${letter.repeat(24)}`
-  const prices = { pro: plan('A'), proOld: plan('B'), team: plan('C'), unknown: plan('D') }
+  const prices = { pro: plan('A'), proOld: plan('B'), team: plan('C'), unknown: plan('D'), year: plan('E') }
   const subs = new Map<string, PaypalSub>()
   const payments = new Map<string, PaypalSubscriptionTransaction & { sub: string }>()
   const starts: Array<Record<string, unknown>> = []
@@ -217,6 +221,7 @@ export function paypalWorld(startedAt = new Date()): World & { subs: Map<string,
   }
   const money = { currency: 'EUR', amountMinor: PRICE }
   const iso = (time: number) => new Date(time).toISOString()
+  const daysOf = ({ planId }: PaypalSub) => (planId === prices.year ? 360 : 30)
 
   const calls: PaypalSubscriptionCalls = {
     async createSubscription(input) {
@@ -233,7 +238,7 @@ export function paypalWorld(startedAt = new Date()): World & { subs: Map<string,
       const sub = find(id)
       return {
         id, planId: sub.planId, state: sub.state, customId: sub.customId, quantity: sub.quantity, startAt: sub.startAt, createdAt: sub.createdAt,
-        cycles: [{ tenure: 'REGULAR', sequence: 1, unit: 'DAY', count: 30, total: 0 }],
+        cycles: [{ tenure: 'REGULAR', sequence: 1, unit: 'DAY', count: daysOf(sub), total: 0 }],
         outstanding: { currency: 'EUR', amountMinor: sub.owes ? PRICE : 0n },
         ...(sub.lastPaidAt === undefined ? {} : { lastPayment: { at: iso(sub.lastPaidAt), amount: money } }),
         // It is gone after the end, and after a failed payment it is the time of the next try.
@@ -256,7 +261,7 @@ export function paypalWorld(startedAt = new Date()): World & { subs: Map<string,
   }
 
   return {
-    provider: paypalSubscriptions(calls, { plans: { pro: [prices.pro, prices.proOld], team: prices.team } }),
+    provider: paypalSubscriptions(calls, { plans: { pro: [prices.pro, prices.proOld, prices.year], team: prices.team } }),
     prices, starts, subs, calls,
     agree(url) {
       const sub = [...subs.values()].find((one) => one.url === url)
@@ -268,7 +273,8 @@ export function paypalWorld(startedAt = new Date()): World & { subs: Map<string,
       const sub = find(ref)
       const id = `SALE${++count}`
       payments.set(id, { id, sub: ref, state: 'COMPLETED', at: iso(sub.next), gross: money })
-      Object.assign(sub, { lastPaidAt: sub.next, next: sub.next + 30 * DAY, nextBillingAt: sub.next + 30 * DAY, owes: false })
+      const next = sub.next + daysOf(sub) * DAY
+      Object.assign(sub, { lastPaidAt: sub.next, next, nextBillingAt: next, owes: false })
       if (sub.state !== 'CANCELLED') sub.state = 'ACTIVE'
       return id
     },

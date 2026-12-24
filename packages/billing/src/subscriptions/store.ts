@@ -284,14 +284,16 @@ export function dbSubscriptions<S extends Schema>(db: SubscriptionDatabase<S>, o
       const known = provider.planOf(priceRef)
       const plan = known ?? old.plan
       const changed = priceRef !== old.priceRef || seats !== old.seats
-      const waits = provider.changeIsPaid === 'next_payment' && changed && old.paidRef !== null && (!last || last.paymentRef === old.paidRef)
+      // Nothing new was paid, so a new rhythm or a new price doesn't change what the last payment paid for.
+      const asPaid = provider.changeIsPaid === 'next_payment' && (!last || last.paymentRef === old.paidRef)
+      const waits = asPaid && changed && old.paidRef !== null
       const next = {
         status, cutAt, endWanted, closedAt, refunds,
         ...(waits ? {} : { plan, priceRef, seats }),
         ...(waits && (plan !== old.plan || seats !== old.seats) ? { nextPlan: plan, nextSeats: seats } : { nextPlan: null, nextSeats: null }),
         providerRef: reading.providerRef,
         customerRef: reading.customerRef ?? old.customerRef,
-        paidUntil: reading.paidUntil ?? old.paidUntil,
+        paidUntil: asPaid && old.paidUntil ? old.paidUntil : reading.paidUntil ?? old.paidUntil,
         endsAt: status === 'ended' ? null : reading.endsAt ?? null,
         paidRef: last?.paymentRef ?? old.paidRef,
         unknownPrice: known === undefined ? priceRef : null,
@@ -621,7 +623,7 @@ function allWentBack(payments: readonly SubscriptionPayment[], told: Row['refund
 
 /** Two timers at once take different ones. What is open, late or about to end gets its turn more often. */
 async function takeDue<S extends Schema>(db: SubscriptionDatabase<S>, provider: string): Promise<Row | undefined> {
-  const { id, status, closedAt, endWanted, agreedAt, createdAt, checkedAt, paidUntil } = subscriptions
+  const { id, status, closedAt, endWanted, agreedAt, createdAt, checkedAt, paidUntil, activeUntil } = subscriptions
   const pause = sql`CASE
     WHEN ${endWanted} IS NOT NULL THEN interval '5 minutes'
     WHEN ${status} IN ('waiting', 'agreed') AND ${createdAt} > now() - interval '1 hour' THEN interval '10 minutes'
@@ -630,8 +632,8 @@ async function takeDue<S extends Schema>(db: SubscriptionDatabase<S>, provider: 
   const next = db.select({ id }).from(subscriptions)
     .where(and(
       eq(subscriptions.provider, provider),
-      // A page that was replaced can still be used for some days.
-      or(isNull(closedAt), isNotNull(endWanted), and(isNull(agreedAt), sql`${createdAt} > now() - interval '4 days'`)),
+      // The rest of the paid time can be refunded, and a page that was replaced can still be used for some days.
+      or(isNull(closedAt), isNotNull(endWanted), sql`${activeUntil} > now()`, and(isNull(agreedAt), sql`${createdAt} > now() - interval '4 days'`)),
       or(isNull(checkedAt), sql`${checkedAt} < now() - ${pause}`),
     ))
     .orderBy(sql`${checkedAt} NULLS FIRST`).limit(1).for('update', { skipLocked: true })

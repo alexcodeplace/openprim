@@ -404,6 +404,38 @@ it('changes the plan at Stripe at once, and at PayPal with the next payment', as
   expect(paidLater.last()).toMatchObject({ plan: 'team', seats: 5, nextPlan: null, nextSeats: null })
 })
 
+it('keeps exactly what was paid at PayPal when a month becomes a year, or a year a month', async () => {
+  const world = paypalWorld()
+  const { subscriptions, subscribe, last } = shop(world)
+  const { ref } = await subscribe()
+  await subscriptions.change({ owner: 'team-1', price: world.prices.year, ...pages })
+  await subscriptions.handle(world.news(ref))
+  near(last()!.paidUntil, 30)
+  near((await subscriptions.cancel({ owner: 'team-1' }))!.activeUntil, 30)
+
+  const { url } = await subscriptions.start({ owner: 'team-2', plan: 'pro', price: world.prices.year, ...pages })
+  const yearly = world.agree(url)
+  await subscriptions.handle(world.paid(world.pay(yearly)))
+  near(last()!.paidUntil, 360)
+  await subscriptions.change({ owner: 'team-2', price: world.prices.pro, ...pages })
+  await subscriptions.handle(world.news(yearly))
+  near((await subscriptions.get('team-2'))!.paidUntil, 360)
+  // The next payment is for a month.
+  await subscriptions.handle(world.paid(world.pay(yearly)))
+  near((await subscriptions.get('team-2'))!.paidUntil, 390)
+})
+
+it('finds with the timer that the rest of a canceled time was refunded', async () => {
+  const world = paypalWorld()
+  const { subscriptions, subscribe, check, last } = shop(world)
+  const { payment } = await subscribe()
+  await subscriptions.cancel({ owner: 'team-1' })
+  expect(last()).toMatchObject({ active: true })
+  world.sendBack(payment, PRICE)
+  await check()
+  expect(last()).toMatchObject({ active: false })
+})
+
 it('reports what an owner has over all subscriptions, and the longest one counts', async () => {
   // Paid at PayPal for 30 days from now, and canceled. Then a new one at Stripe, whose month ends 10 days earlier.
   const paypal = paypalWorld()

@@ -74,16 +74,25 @@ export function stripeSubscriptions(secretKey: string, options: StripeSubscripti
     return { paymentRef, amount, currency, paidAt: at(charge?.created ?? intent.created), current, refunded: back >= amount, refunds }
   }
 
+  /** Where Stripe says "active" on purpose before the money is there: an invoice with some days to pay it, a pause for free, a bank debit. */
+  async function countsAsPaid({ collection_method, pause_collection }: Stripe.Subscription, open: Stripe.Invoice | undefined): Promise<boolean> {
+    if (collection_method === 'send_invoice' || pause_collection?.behavior === 'void' || pause_collection?.behavior === 'mark_uncollectible') return true
+    const intent = open?.payments?.data.flatMap(({ status, payment }) => (status === 'open' ? idOf(payment.payment_intent) ?? [] : []))[0]
+    return intent !== undefined && (await client.paymentIntents.retrieve(intent)).status === 'processing'
+  }
+
   async function read(providerRef: string, news?: SubscriptionNews): Promise<SubscriptionReading> {
     const subscription = await client.subscriptions.retrieve(providerRef)
     const { data: invoices } = await client.invoices.list({ subscription: providerRef, limit: 12, expand: ['data.payments'] })
     const item = itemOf(subscription)
     const paid = invoices.filter((invoice) => invoice.status === 'paid').map((invoice) => ({
+      reason: invoice.billing_reason,
       // What was given back for the rest of an old plan has a negative amount, and can end later than the new one.
       end: Math.max(0, ...invoice.lines.data.filter(({ amount }) => amount >= 0).map(({ period }) => period.end)),
       payments: (invoice.payments?.data ?? []).flatMap(({ status, payment }) => (status === 'paid' ? idOf(payment.payment_intent) ?? [] : [])),
     }))
-    const lastEnd = Math.max(0, ...paid.map(({ end }) => end))
+    // The newest one, because an earlier one can have paid for a longer time, such as a year before a change to a month.
+    const lastEnd = paid.find(({ reason, end }) => reason?.startsWith('subscription') && end > 0)?.end ?? 0
 
     // The whole period that was paid last, and some payments before it, whose refunds belong in the books, too.
     const current = new Set(paid.filter(({ end }) => end === lastEnd).flatMap(({ payments }) => payments))
@@ -96,7 +105,8 @@ export function stripeSubscriptions(secretKey: string, options: StripeSubscripti
     // A bank debit takes days, and Stripe says "active" from the first one on.
     if (status === 'active' && open?.billing_reason === 'subscription_create') status = 'agreed'
 
-    const end = periodPaid(subscription, item, status, lastEnd)
+    const counts = status === 'active' && lastEnd < item.current_period_end && await countsAsPaid(subscription, open)
+    const end = counts ? item.current_period_end : periodPaid(subscription, item, status, lastEnd)
     const endsAt = subscription.cancel_at ?? (subscription.cancel_at_period_end ? item.current_period_end : null)
     return {
       providerRef, status,
@@ -248,12 +258,12 @@ export function stripeSubscriptions(secretKey: string, options: StripeSubscripti
 }
 
 /**
- * Stripe moves the period on when it writes the next invoice, and not when that one is paid. So after a failed payment the last invoice
- * that was paid counts.
+ * Stripe moves the period on when it writes the next invoice, and not when that one is paid. An hour or more is in between, also when the
+ * payment works. So the last invoice that was paid counts.
  */
 function periodPaid(subscription: Stripe.Subscription, item: Stripe.SubscriptionItem, status: SubscriptionStatus, lastEnd: number): number | undefined {
   if (status === 'agreed') return undefined
-  if (status === 'trial' || status === 'active') return item.current_period_end
-  const end = Math.min(lastEnd || item.current_period_start, item.current_period_end)
+  if (status === 'trial') return item.current_period_end
+  const end = Math.min(lastEnd || (status === 'active' ? item.current_period_end : item.current_period_start), item.current_period_end)
   return status === 'ended' ? Math.min(end, subscription.ended_at ?? end) : end
 }

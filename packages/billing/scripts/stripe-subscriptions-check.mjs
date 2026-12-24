@@ -139,8 +139,15 @@ try {
   })
 
   const three = await running('three')
-  await check('After a failed payment, the paid time is still the old one', async () => {
+  await check('While the invoice of the next month is a draft, the paid time is still the old one', async () => {
     await three.useCard('pm_card_chargeCustomerFail')
+    await three.advance(three.periodEnd + 600)
+    const { data: [invoice] } = await stripe.invoices.list({ subscription: three.ref, limit: 1 })
+    const now = await subscriptions.refresh('three')
+    must(sameTime(now.paidUntil, three.periodEnd), `the invoice is "${invoice.status}", and paidUntil is ${now.paidUntil.toISOString()}`)
+    return `the invoice is "${invoice.status}", and the subscription is "${now.status}"`
+  })
+  await check('After a failed payment, the paid time is still the old one', async () => {
     await three.advance(three.periodEnd + DAY / 2)
     const late = await until(async () => { const now = await subscriptions.refresh('three'); return now.status === 'late' && now }, 90)
     must(late, JSON.stringify(await subscriptions.get('three')))
@@ -170,10 +177,12 @@ try {
     const { subscription } = await subscriptions.change({ owner: 'four', price: pro.id, ...pages })
     const item = (await stripe.subscriptions.retrieve(four.ref)).items.data[0]
     must(sameTime(subscription.paidUntil, item.current_period_end), JSON.stringify(subscription))
-    await four.useCard('pm_card_chargeCustomerFail')
+    // The rest of the year pays the next month.
     await four.advance(item.current_period_end + DAY / 2)
     const later = await subscriptions.refresh('four')
-    return `a month later: ${later.status}, paid until ${later.paidUntil.toISOString()}, and the month ended ${new Date(item.current_period_end * 1000).toISOString()}`
+    const next = (await stripe.subscriptions.retrieve(four.ref)).items.data[0]
+    must(next.current_period_end > item.current_period_end, 'the month did not move on')
+    must(later.status === 'active' && sameTime(later.paidUntil, next.current_period_end), JSON.stringify(later))
   })
   await check('A change with a bank debit works', async () => {
     const customer = await stripe.customers.create({ name: 'openprim check', email: 'check@example.com' })
