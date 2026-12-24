@@ -1,5 +1,47 @@
 # @openprim/content
 
+## 0.5.1
+
+### Patch Changes
+
+- 3d87564: On D1, a change of an entry, a content type, a field group, a block or an options page takes up to 900 statements in one batch, with those of your `onChange` and of your own checks. It was 50, although D1 counts a batch as one query.
+- 80f9591: Imports with `startImport`:
+  
+  - D1 takes much larger files. A site of a few hundred entries was the limit, and now it is about 10,000 entries, terms and versions together, each up to 1.95 MB. What an import compares, publishes and takes back needs a few statements for all rows instead of some for each. An import that you started before goes on.
+  - Files with terms on several levels, or with versions of several entries, are published and undone whatever ids they have. Some of them were refused with `integrity`, or could not be undone.
+  - Publishing on PostgreSQL writes many rows with each statement, so the site waits for a shorter time.
+- cb415d5: On D1, an import of content types with a few hundred versions compares them much faster.
+- 4734006: - When two entries or terms of a file would replace the same one, `previewImport` and `startImport` name both. That is so when one has its id and the other one its slug.
+  - Publishing and undoing an import look at `readProtected` again when an entry that it replaces has a password.
+  - `exportContent` with `fields` says what to do when there are more than 10,000 entries. The error is a `ContentMigrateError` with the code `too-large`.
+- 7bc8aa1: `startImport` with `onConflict: 'replace'` and `importContent` ask for `readProtected` before they replace an entry that has a password here, as `saveEntry` does. `previewImport` lists the right with the others, and `importContent` names the entry in `conflicts`.
+- 1850c39: Imports with `onConflict: 'replace'`:
+  
+  - When a read-only field of a record that is here already would change, the import needs `fields.editReadOnly`, as `setValues`, `saveBlocks` and `saveEntry` do. The preview names the record and the field with the kind `unauthorized`, and `startImport` and `startFieldsImport` refuse with the status 403. Publishing and undoing such an import need the right, too. New records and values that stay the same come as before.
+  - A record keeps its fields and blocks when `omissions` of the file says that they could not be exported.
+  - On D1, an import that replaced a field group or a block with a definition of more than 100 KB can be undone.
+- 7bc8aa1: Imports with fields:
+  
+  - `onConflict: 'replace'` leaves an entry with the fields and blocks of the file, also when the file has none for it. For other records, name them in `replaceRecords` of `startFieldsImport`.
+  - `onConflict: 'keep'` no longer stops when a field group or a block is another one here. It stays the current one, and the values of the file come with their own version of it.
+  - When a shared block is missing here, the error names it, as `reusableBlock:<id>`.
+  - `exportFields` with more than 10,000 records is refused with the code `too-large` and says how many there are.
+  - A field group or block that you create or change after an import gets the next free version number.
+- c575a18: `restoreFieldsRevision` and `restoreEntryVersion` name every value of the version that did not come back. `kept` now also has the values whose field is gone or has another type since.
+  
+  A read-only field that is required and was empty already does not stop `setValues` and `saveBlocks` for somebody without the right `fields.editReadOnly`. That happens when a block or row comes back from an older version and the field has no default. For the same reason `validateBlockDocument` and imports take a block or row without it. `setBlockDocument` and a change of a field group ask for it, except where it was empty already.
+- Updated dependencies [c575a18]
+- Updated dependencies [3d87564]
+- Updated dependencies [3d87564]
+- Updated dependencies [1850c39]
+- Updated dependencies [7bc8aa1]
+- Updated dependencies [338591b]
+- Updated dependencies [c575a18]
+- Updated dependencies [69bc953]
+  - @openprim/fields@0.5.1
+  - @openprim/util@0.6.1
+  - @openprim/db@0.5.1
+
 ## 0.5.0
 
 ### Minor Changes

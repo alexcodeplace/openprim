@@ -1,5 +1,16 @@
 # @openprim/commerce-checkout-react
 
+## 0.3.1
+
+### Patch Changes
+
+- ec073d0: When another tab is paying for the same cart, `submit` always shows the phase `settling`, also after `cart_changed` and `stale`. Before, the page showed nothing then.
+- d556d55: The README of each of these packages begins with an install line that has everything its first example needs. The first examples of `commerce-catalog`, `commerce-checkout-react` and `commerce-inventory` are new, and the others import all that they use.
+- Updated dependencies [ec073d0]
+- Updated dependencies [d556d55]
+- Updated dependencies [9680577]
+  - @openprim/commerce-checkout@0.4.3
+
 ## 0.3.0
 
 ### Minor Changes

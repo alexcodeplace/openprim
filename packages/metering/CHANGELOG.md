@@ -1,5 +1,13 @@
 # @openprim/metering
 
+## 0.2.2
+
+### Patch Changes
+
+- 9680577: Several servers can start at the same moment and all call `pushSchema`, or the other installers such as `pushAccountsSchema`. They create the tables one after the other. Inside a transaction of yours, the other servers wait until it has ended, so give every installer in it that transaction and not your `db`.
+- Updated dependencies [69bc953]
+  - @openprim/db@0.5.1
+
 ## 0.2.1
 
 ### Patch Changes
