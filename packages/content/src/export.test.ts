@@ -80,6 +80,15 @@ describe.each(await bothDatabases())('the file with all content on %s', (name, {
     expect(file.types).toHaveLength(3)
   })
 
+  it('has the statuses that the versions had', async () => {
+    await registerContentTypes(db, [...types, { key: 'notice', name: 'Notice', public: true }])
+    const { id } = await entry('notice')
+    await updateEntry(db, system, id, { title: 'Two' }, options)
+    await publish(db, system, id)
+    const file = await exportContent(db, system, { types: ['notice'], revisions: true })
+    expect(file.statuses!.map((status) => (status as { key: string }).key)).toEqual(expect.arrayContaining(['draft', 'published']))
+  })
+
   it('never has something that looks like a password', async () => {
     const { id } = await entry('page')
     await updateEntry(db, system, id, { title: 'Two' }, options)

@@ -133,6 +133,6 @@ The file has the entries, their categories and tags, and the types and statuses 
 - `manageType` of each type with `canExport: false`
 - the right to change the entries, when you ask for `revisions`
 
-When something is refused, you get an error with a `code`, and its `publicError` says what to answer: 403, 404, 409 or 422. It is a `ContentLifecycleError`, or for these two calls a `ContentMigrateError`.
+When something is refused, the `publicError` of the error says what to answer, with a `code` and a `status` such as 404, 409 or 422. Most are a `ContentLifecycleError`. These two calls throw a `ContentMigrateError`, a missing right such as `content.export` or `fields.edit` is a `PermissionDeniedError`, and what is wrong with fields or blocks comes from `@openprim/fields`.
 
 Entries from a version before content types were registered show up again after `await moveOldContent(db, { types })`. Run it once, after `pushSchema`, with all types of your code. When older entries have a type that is not among them, it changes nothing and names the type in an error. Add it, and say whether it is `public`.
