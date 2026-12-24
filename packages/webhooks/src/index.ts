@@ -12,10 +12,12 @@ export {
   WebhookInputError,
   WebhookLimitError,
   WebhookNotFoundError,
+  WebhookTenantError,
   isWebhookBusyError,
   isWebhookInputError,
   isWebhookLimitError,
   isWebhookNotFoundError,
+  isWebhookTenantError,
 } from './errors.js'
 
 export { pushSchema } from './migrate.js'

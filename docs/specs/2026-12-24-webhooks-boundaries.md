@@ -23,6 +23,7 @@ const webhooks = createWebhooks({
 - `fetch` is required, because it decides what can be reached. On Node, pass `publicFetch` of `@openprim/util/public-address/node`. On Workers, the global `fetch` can't reach a private network, and the compatibility flag `global_fetch_strictly_public` is required: without it, a request to a host in the zone of the Worker goes straight to the origin, past the protection of Cloudflare.
 - `events` are the names a webhook can choose.
 - `maxWebhooks` (20, for each customer), `timeoutMs` (10,000, at most 60,000, for a request and its answer together), `now` and `onStopped(webhook)` are optional.
+- `appWebhooks: true` is for webhooks that belong to no customer. An app without customers sets it. An app with customers leaves it out, or makes a second `createWebhooks` with it for its own staff.
 - Options that can't work throw a `TypeError`. So does an event with an unknown type, a wrong id or no valid time, because that is a mistake in the app.
 
 ## Tables
@@ -82,7 +83,7 @@ An event is `{ id, type, timestamp, data, tenantId? }`. It goes only to webhooks
 
 ## Management
 
-Every call takes an actor and needs the right `webhooks.manage`. A webhook belongs to `actor.tenantId`, or to the app itself when the actor has none. Every call sees only the webhooks with the same `tenantId`, null included, and one of somebody else is not found.
+Every call takes an actor and needs the right `webhooks.manage`. A webhook belongs to `actor.tenantId`. Every call sees only the webhooks with the same `tenantId`, and one of somebody else is not found. An actor without a `tenantId` is refused with `WebhookTenantError`. With `appWebhooks: true` such an actor manages the webhooks of the app itself, and never those of customers. An empty `tenantId` is always refused.
 
 | Call | Result |
 | --- | --- |
@@ -104,6 +105,7 @@ Every call takes an actor and needs the right `webhooks.manage`. A webhook belon
 | `WebhookLimitError` | `WEBHOOK_LIMIT`, 409 |
 | `WebhookNotFoundError` | `WEBHOOK_NOT_FOUND`, 404 |
 | `WebhookBusyError`: another delivery is on its way | `WEBHOOK_BUSY`, 409 |
+| `WebhookTenantError`: the actor has no `tenantId` | `WEBHOOK_TENANT_MISSING`, 403 |
 
 A server that doesn't answer is not an error. `resend` and `test` return `{ ok, status, answer }`, and the log has the same. Without an answer, `status` is null and `answer` is `not-public`, `timeout` or `unreachable`. After a redirect, `answer` is empty.
 

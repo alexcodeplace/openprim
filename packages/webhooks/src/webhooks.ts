@@ -1,11 +1,12 @@
 import type { Querier } from '@openprim/db'
+import type { PortableQuerier } from '@openprim/db/d1'
 import { isD1Client } from '@openprim/db/locking'
 import { writeOnce } from '@openprim/db/one-write'
 import { assertCan, type Actor } from '@openprim/util/actor'
 import { publicUrl } from '@openprim/util/public-address'
 import { and, desc, eq, getTableColumns, inArray, isNull, lt, ne, sql, type SQL } from 'drizzle-orm'
 import { on, type WebhooksDb } from './db.js'
-import { WebhookInputError, WebhookLimitError, WebhookNotFoundError } from './errors.js'
+import { WebhookInputError, WebhookLimitError, WebhookNotFoundError, WebhookTenantError } from './errors.js'
 import { toDelivery, toWebhook, type Webhook, type WebhookDelivery } from './model.js'
 import type { DeliveryResult } from './post.js'
 import { queueWrite, type WebhookEvent } from './queue.js'
@@ -13,9 +14,9 @@ import { webhooksDeliveries as deliveries, webhooksEndpoints as endpoints, type 
 import { createSender, type DeliverOptions } from './sender.js'
 import { webhookSecret } from './signature.js'
 
-export interface WebhooksOptions<Event extends string = string> {
-  /** Your Postgres client, or a D1 client. */
-  db: WebhooksDb
+export interface WebhooksOptions<Event extends string = string, S extends Record<string, unknown> = WebhooksSchema> {
+  /** Your Postgres client, or a D1 client. It can know the other tables of your app, too. */
+  db: PortableQuerier<S>
   /** At least 32 characters. The secret of every webhook is made from it, so a new one gives all of them a new secret. */
   secret: string
   /**
@@ -27,6 +28,12 @@ export interface WebhooksOptions<Event extends string = string> {
   events: readonly Event[]
   /** The name of your app, for the server that gets the requests. */
   userAgent: string
+  /**
+   * The app has webhooks that belong to no customer or team, and an actor without a `tenantId` manages them. Say it in an app without customers. An app
+   * with customers leaves it out: then such an actor is refused with `WebhookTenantError`, so a forgotten `tenantId` opens nothing. For both,
+   * make a second one with it, only for the pages of your own staff.
+   */
+  appWebhooks?: true
   /** For each `tenantId`. 20 unless you say otherwise. */
   maxWebhooks?: number
   /** For a request and its answer. 10,000 unless you say otherwise, and at most 60,000. */
@@ -55,7 +62,7 @@ export interface Webhooks<Event extends string = string> {
   /** Deletes the deliveries that were created before a date. */
   forget(before: Date): Promise<void>
 
-  // Everything below sees only the webhooks of `actor.tenantId`, or those of the app itself for an actor without one.
+  // Everything below sees only the webhooks of `actor.tenantId`. An actor without one is refused, or has those of the app itself with `appWebhooks`.
 
   /** All webhooks, the oldest first. */
   list(actor: Actor): Promise<Webhook[]>
@@ -83,7 +90,7 @@ const MAX_URL = 1000
 const MAX_TIMEOUT = 60_000
 const UUID = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/
 
-function checkOptions({ secret, fetch, events, userAgent, maxWebhooks, timeoutMs }: Required<Omit<WebhooksOptions, 'db' | 'now' | 'onStopped'>>): void {
+function checkOptions({ secret, fetch, events, userAgent, maxWebhooks, timeoutMs }: Required<Omit<WebhooksOptions, 'db' | 'now' | 'onStopped' | 'appWebhooks'>>): void {
   // Never with the secret in the message.
   if (typeof secret !== 'string' || secret.length < 32) throw new TypeError('secret has to have at least 32 characters: openssl rand -base64 32')
   if (typeof fetch !== 'function') throw new TypeError('fetch is missing: publicFetch of @openprim/util/public-address/node, or the global fetch on Workers with the flag global_fetch_strictly_public')
@@ -94,9 +101,10 @@ function checkOptions({ secret, fetch, events, userAgent, maxWebhooks, timeoutMs
 }
 
 /** Sends the events of your app to addresses that its users choose. Creating it reads nothing and starts nothing. */
-export function createWebhooks<const Event extends string>(options: WebhooksOptions<Event>): Webhooks<Event> {
-  const { db: client, secret, fetch, events: known, userAgent, maxWebhooks = 20, timeoutMs = 10_000, now = () => new Date(), onStopped } = options
+export function createWebhooks<const Event extends string, S extends Record<string, unknown> = WebhooksSchema>(options: WebhooksOptions<Event, S>): Webhooks<Event> {
+  const { secret, fetch, events: known, userAgent, maxWebhooks = 20, timeoutMs = 10_000, now = () => new Date(), onStopped, appWebhooks } = options
   checkOptions({ secret, fetch, events: known, userAgent, maxWebhooks, timeoutMs })
+  const client = options.db as unknown as WebhooksDb
   const db = on(client)
   const isD1 = isD1Client(client)
   const isKnown = (type: string) => (known as readonly string[]).includes(type)
@@ -134,7 +142,11 @@ export function createWebhooks<const Event extends string>(options: WebhooksOpti
     return row
   }
 
-  const allow = (actor: Actor) => { assertCan(actor, 'webhooks.manage') }
+  function allow(actor: Actor): void {
+    assertCan(actor, 'webhooks.manage')
+    // An empty one is a variable that is missing.
+    if (actor.tenantId === '' || (tenantOf(actor) === null && appWebhooks !== true)) throw new WebhookTenantError()
+  }
 
   const webhooks: Webhooks = {
     queueWrites(events) {
