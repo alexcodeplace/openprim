@@ -1,8 +1,7 @@
-import { sql, type SQL, type SQLWrapper } from 'drizzle-orm'
+import { sql, type SQL } from 'drizzle-orm'
 import { isD1Client } from '@openprim/db/locking'
 import type { Actor } from '@openprim/util/actor'
-import type { D1BatchItem, D1Client, D1PreparedContribution } from '@openprim/db/sqlite/d1'
-import { collectDefinitionVersions, currentDocumentFromRow, DEFAULT_BLOCK_POLICY, parseBlockDocument, type CurrentBlockDocument } from './blocks.js'
+import { collectDefinitionVersions, DEFAULT_BLOCK_POLICY, parseBlockDocument } from './blocks.js'
 import { byBytes, bytesOf, D1_JSON_BYTES, D1_ROW_BYTES } from './d1-size.js'
 import { fieldsImportSessionIsVisible, resolveFieldDefinitionVersion } from './definitions.js'
 import { assertOldFieldsMoved } from './migrations/old-tables.js'
@@ -16,14 +15,11 @@ import type {
 } from './schema.js'
 import {
   assertFieldsAuthorized,
-  assertReceiptReplay,
   fieldsRequestHash,
-  principalScope,
-  readFieldsReceipt,
   FieldsLifecycleError,
   type FieldsLifecycleErrorCode,
 } from './definition-lifecycle.js'
-import { mustHold, type FieldsDb } from './one-write.js'
+import type { FieldsDb } from './one-write.js'
 import { changeRecord, type FieldsRecordOptions } from './record-change.js'
 import { contextOf, createFieldTypeRegistry, type AuthorizedFieldsContext, type FieldsCallOptions, type FieldsContext } from './types.js'
 import {

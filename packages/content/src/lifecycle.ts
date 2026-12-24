@@ -1,6 +1,6 @@
 import { sql, type SQL, type SQLWrapper } from 'drizzle-orm'
 import { d1AssertPreviousChanges, type D1BatchItem, type D1Client, type D1PreparedContribution } from '@openprim/db/sqlite/d1'
-import { authorizeContentAction, ContentAuthorizationError } from './authz.js'
+import { authorizeContentAction } from './authz.js'
 import { can, type Actor } from '@openprim/util/actor'
 import {
   ContentHierarchyError,
@@ -25,7 +25,7 @@ import {
   type Sanitize,
   type TermRef,
 } from './model.js'
-import { ContentDefinitionError, resolveContentType, resolveContentTypes, type ResolvedContentType } from './registry.js'
+import { resolveContentType, resolveContentTypes, type ResolvedContentType } from './registry.js'
 import { finishedImport } from './rows.js'
 import { assertActiveContentTransaction, type ContentSchemaValue, type ContentTransaction } from './schema.js'
 import { resolveContentStatus, resolveContentStatuses, type ResolvedContentStatus } from './status.js'

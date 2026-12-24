@@ -36,7 +36,7 @@ import {
 import { toEntity, type EntityRef, type RecordRef } from './model.js'
 import type { FieldsDb } from './one-write.js'
 import { changeRecord, type FieldsRecordOptions } from './record-change.js'
-import { parseFieldDefinitionVersion, type FieldBlockDefinitionSnapshot, type FieldDefinitionVersion, type FieldGroup, type FieldStorageValue, type FieldsTransaction } from './schema.js'
+import { parseFieldDefinitionVersion, type FieldBlockDefinitionSnapshot, type FieldDefinitionVersion, type FieldStorageValue, type FieldsTransaction } from './schema.js'
 import { contextOf, createFieldTypeRegistry, type AuthorizedFieldsContext, type FieldsCallOptions, type FieldsContext } from './types.js'
 import { validateFieldValue, type FieldValueMap } from './values.js'
 import type { FieldsReader, FieldsValueVersion } from './options.js'

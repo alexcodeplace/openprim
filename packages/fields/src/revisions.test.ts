@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { Miniflare } from 'miniflare'
 import { sql } from 'drizzle-orm'
-import { createD1Client, isD1BatchError } from '@openprim/db/sqlite/d1'
+import { createD1Client } from '@openprim/db/sqlite/d1'
 import { makePgHarness } from './pg-harness.js'
 import { canonicalFieldGroupHash, type FieldGroup } from './schema.js'
 import { fieldsRecursiveEavForwardMigrationSql } from './migrations/recursive-eav.js'

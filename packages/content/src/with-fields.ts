@@ -93,10 +93,10 @@ export async function saveEntry(
       if (!before.done && before.hasVersions) {
         const kept = { ref: recordOf(id, options), expectedVersion: seen.fields, operationId: crypto.randomUUID(), parentRevisionId: revisionId }
         await captureFieldsRevision(record, actor, kept, recordOptions(rules))
-      }
+      } else if (!before.done && (await getValues(record, recordOf(id, options), rules)).version !== seen.fields) throw changedSince()
     }
     const ref = recordOf(entry.id, options)
-    if (fields) await setValues(record, actor, ref, fields, { ...rules, version: seen?.fields, operationId: part('fields'), where: whereOf(entry) })
+    if (fields && Object.keys(fields).length > 0) await setValues(record, actor, ref, fields, { ...rules, version: seen?.fields, operationId: part('fields'), where: whereOf(entry) })
     if (blocks) {
       await saveBlocks(record, actor, { ref, document: blocks, version: seen?.blocks ?? EMPTY_BLOCK_DOCUMENT_VERSION, parentRevisionId: revisionId, operationId: part('blocks') },
         { ...rules, codeBlocks: options.codeBlocks, blockPolicy: options.blockPolicy })
@@ -178,7 +178,7 @@ async function withFields(db: ContentDb, actor: Actor, entry: ContentEntry, opti
   const { values, version } = await getValues(record, ref, rules)
   const current = await getBlockDocument(record, actor, { ref }, recordOptions(rules)), empty: BlockDocument = { version: 1, roots: [] }
   const seen = { entry, version: [entry.updatedAt.toISOString(), version, current?.version ?? EMPTY_BLOCK_DOCUMENT_VERSION].join(' ') }
-  return await hidesText(db, actor, entry) ? { ...seen, fields: {}, blocks: empty, textHidden: true } : { ...seen, fields: values, blocks: current?.document ?? empty }
+  return await hidesText(db, actor, entry) ? { ...seen, entry: { ...entry, body: '' }, fields: {}, blocks: empty, textHidden: true } : { ...seen, fields: values, blocks: current?.document ?? empty }
 }
 
 function versionsOf(version: string | undefined): { entry: Date; fields: string; blocks: string } {

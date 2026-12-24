@@ -131,6 +131,8 @@ describe.each(await bothDatabases())('an entry with its fields on %s', (_databas
     const note = await start({ type: 'note', title: '' })
     const changed = await saveEntry(db, writer, note.entry.id, { fields: { about: { lead: 'Second' } } }, { ...options, version: note.version })
     expect(changed.fields).toEqual({ about: { lead: 'Second', place: 'Rome' } })
+    await setValues(fields, writer, { type: 'content', id: note.entry.id }, { about: { place: 'Oslo' } }, { where: { subType: 'note' } })
+    await expect(saveEntry(db, writer, note.entry.id, { body: 'Late' }, { ...options, version: changed.version })).rejects.toMatchObject(stale)
     expect((await db.execute(sql`SELECT id FROM field_revisions WHERE entity_id = ${note.entry.id}`))).toHaveLength(0)
   })
 
@@ -150,6 +152,10 @@ describe.each(await bothDatabases())('an entry with its fields on %s', (_databas
       await expect(saveEntry(db, writer, another.entry.id, change, { ...again, version: another.version })).rejects.toMatchObject({ code: 'operation-conflict' })
       expect(await loadEntry(db, writer, id)).toEqual(saved)
     }
+    const empty = await start({ fields: undefined, blocks: undefined }), once = { ...options, version: empty.version, operationId: crypto.randomUUID() }
+    const change = { title: 'Two', fields: {}, blocks: heroes('Bye') }, saved = await saveEntry(db, writer, empty.entry.id, change, once)
+    expect(await saveEntry(db, writer, empty.entry.id, change, once)).toEqual(saved)
+
     const { version } = (await loadEntry(db, writer, id))!, [last] = await versions(id), again = { ...options, version, operationId: crypto.randomUUID() }
     const back = await restoreEntryVersion(db, writer, id, last!.id, again)
     expect(await restoreEntryVersion(db, writer, id, last!.id, again)).toEqual(back)
@@ -168,9 +174,13 @@ describe.each(await bothDatabases())('an entry with its fields on %s', (_databas
     const seen = (await loadEntry(db, writer, id))!
     expect(seen).toMatchObject({ entry: { title: 'One', body: '' }, ...hidden })
     expect(await saveEntry(db, writer, id, { title: 'Two' }, { ...options, version: seen.version })).toMatchObject({ entry: { title: 'Two', body: '' }, ...hidden })
+    const onlyFields = { ...options, version: (await loadEntry(db, writer, id))!.version, operationId: crypto.randomUUID() }
+    for (const _time of ['first', 'second']) {
+      expect(await saveEntry(db, writer, id, { fields: { about: { place: 'Oslo' } } }, onlyFields)).toMatchObject({ entry: { title: 'Two', body: '' }, ...hidden })
+    }
     const reader = { ...writer, capabilities: [...writer.capabilities, 'article.readProtected'] }
     const all = (await loadEntry(db, reader, id))!
-    expect(all).toMatchObject({ entry: { title: 'Two', body: 'Secret' }, fields: { about: { lead: 'First' } }, blocks: heroes('Hello') })
+    expect(all).toMatchObject({ entry: { title: 'Two', body: 'Secret' }, fields: { about: { lead: 'First', place: 'Oslo' } }, blocks: heroes('Hello') })
     expect(all).not.toHaveProperty('textHidden')
   })
 })
