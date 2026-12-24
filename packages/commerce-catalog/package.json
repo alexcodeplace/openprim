@@ -56,8 +56,7 @@
     "@openprim/db": "workspace:^"
   },
   "optionalDependencies": {
-    "@openprim/i18n-content": "workspace:^",
-    "@openprim/i18n-translator": "workspace:^"
+    "@openprim/i18n-content": "workspace:^"
   },
   "peerDependencies": {
     "drizzle-orm": "catalog:"

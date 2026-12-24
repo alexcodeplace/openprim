@@ -861,9 +861,6 @@ importers:
       '@openprim/i18n-content':
         specifier: workspace:^
         version: link:../i18n-content
-      '@openprim/i18n-translator':
-        specifier: workspace:^
-        version: link:../i18n-translator
 
   packages/commerce-catalog-react:
     dependencies:
