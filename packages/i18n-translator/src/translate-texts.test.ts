@@ -48,7 +48,7 @@ describe('translateTexts', () => {
     expect(fixture.requests).toHaveLength(0)
   })
 
-  it('takes modelId over the first entry and passes the timeout and token cap', async () => {
+  it('passes the timeout and token cap', async () => {
     const fixture = adapter()
     vi.useFakeTimers()
     try {
@@ -60,7 +60,7 @@ describe('translateTexts', () => {
     } finally {
       vi.useRealTimers()
     }
-    const result = await translateTexts({ sourceLocale: 'he', targetLocale: 'en', fields: { a: 'x' }, fallbackChain: [{ adapter: fixture, model: 'm' }], modelId: 'picked', maxTokens: 100 })
+    const result = await translateTexts({ sourceLocale: 'he', targetLocale: 'en', fields: { a: 'x' }, fallbackChain: [{ adapter: fixture, model: 'picked' }], maxTokens: 100 })
     expect(result.model).toBe('picked')
     expect(fixture.requests[0]).toMatchObject({ model: 'picked', maxTokens: 100 })
   })

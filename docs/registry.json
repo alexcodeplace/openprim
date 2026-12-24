@@ -1039,9 +1039,6 @@
           "name": "."
         },
         {
-          "name": "migrate"
-        },
-        {
           "name": "schema"
         }
       ]
@@ -1076,8 +1073,7 @@
       "deps": [
         "@openprim/ai",
         "@openprim/db",
-        "@openprim/i18n-content",
-        "@openprim/jobs"
+        "@openprim/i18n-content"
       ],
       "peer": [
         "drizzle-orm"
@@ -1085,9 +1081,6 @@
       "subpaths": [
         {
           "name": "."
-        },
-        {
-          "name": "worker"
         }
       ]
     },
@@ -1953,7 +1946,7 @@
     "@openprim/util": {
       "version": "0.4.2",
       "directory": "packages/util",
-      "description": "Small helpers for tokens, passwords, encryption, CSRF, logging and config.",
+      "description": "Small helpers for tokens, secrets, CSRF, health checks, logging and config.",
       "deps": [],
       "subpaths": [
         {
@@ -2018,9 +2011,6 @@
         },
         {
           "name": "outbound-fetch"
-        },
-        {
-          "name": "password"
         },
         {
           "name": "preload"

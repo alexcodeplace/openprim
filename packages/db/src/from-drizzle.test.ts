@@ -4,7 +4,7 @@ import { drizzle } from 'drizzle-orm/pglite'
 import { pgTable, text } from 'drizzle-orm/pg-core'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { fromDrizzle, getTransactionIdentity, type PostgresTransaction, type TransactionalDatabase } from './index.js'
-import { withAdvisoryLock } from './locking.js'
+import { lock } from './locking.js'
 import { createPgliteClient } from './postgres/pglite.js'
 
 const notes = pgTable('notes', { id: text('id').primaryKey(), body: text('body').notNull() })
@@ -64,7 +64,8 @@ describe('an open transaction of the app', () => {
         await save(inner, 'gone')
         throw new Error('only this part')
       })).rejects.toThrow('only this part')
-      expect(await withAdvisoryLock(ours, 7n, () => save(ours, 'kept'), 'postgres')).toEqual(['kept'])
+      await lock(ours, 'notes')
+      expect(await save(ours, 'kept')).toEqual(['kept'])
       expect(await ours.query.notes.findFirst({ where: eq(notes.id, 'kept') })).toEqual({ id: 'kept', body: 'ours' })
     })
     expect(await saved()).toEqual(['kept'])

@@ -23,7 +23,6 @@ export default defineConfig(
       '@openprim/util/crypto',
       '@openprim/util/csrf',
       '@openprim/util/tokens',
-      '@openprim/util/password',
       '@openprim/mail',
       'better-auth',
       '@better-auth/oauth-provider',

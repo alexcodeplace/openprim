@@ -29,3 +29,14 @@ export function finishedImport(table: 'content_type_definitions' | 'content_stat
     SELECT 1 FROM content_import_journal AS transfer WHERE transfer.host_session_id = ${session} AND transfer.state = 'published'
   ))`
 }
+
+/**
+ * Entries say which revision of their type and status they have, and reads leave out an entry that says another one. So this
+ * comes after every change of a definition. Without a key, it is for all of them.
+ */
+export function followDefinition(kind: 'type' | 'status', key?: string): SQL {
+  const [column, revision, table] = [sql.raw(`content_entries.${kind}`), sql.identifier(`${kind}_definition_revision`), sql.identifier(`content_${kind}_definitions`)]
+  return sql`UPDATE content_entries SET ${revision} = (SELECT d.current_revision FROM ${table} d WHERE d.key = ${column})
+    WHERE EXISTS (SELECT 1 FROM ${table} d WHERE d.key = ${column} AND d.current_revision <> content_entries.${revision})
+      ${key === undefined ? sql.empty() : sql`AND ${column} = ${key}`} AND ${finishedImport('content_entries')}`
+}

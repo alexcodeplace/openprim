@@ -65,6 +65,13 @@ describe('bytes as text', () => {
     for (const size of [0, 1, 2, 3]) expect(fromBase64(toBase64Url(every.subarray(0, size)))).toEqual(every.subarray(0, size))
   })
 
+  it('keeps a file that is longer than one piece', () => {
+    const large = Uint8Array.from({ length: 16_384 * 2 + 5 }, (_, at) => at * 7)
+    expect(fromBase64(toBase64(large))).toEqual(large)
+    expect(toBase64(large)).toBe(Buffer.from(large).toString('base64'))
+    expect(fromBase64(toBase64Url(large.subarray(1)))).toEqual(large.subarray(1))
+  })
+
   it('writes what everybody else reads', () => {
     const bytes = new Uint8Array([0, 251, 255, 190])
     expect(toHex(bytes)).toBe('00fbffbe')

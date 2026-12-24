@@ -303,6 +303,7 @@ async function exercise(fixture: Fixture) {
     impactToken: impact.token, operationId: `${fixture.name}:change:book`, strategies,
   }, authorization(), fx, { destructive: { backups } })
   expect(changed).toMatchObject({ key: 'book', version: 2, revision: 2, hierarchical: false, statusKeys: ['draft'] })
+  expect(await fixture.db.execute(sql`SELECT DISTINCT type_definition_revision AS revision FROM content_entries WHERE type = 'book'`)).toEqual([{ revision: 2 }])
   expect(backups.verified).toBe(1)
 
   const rows = await fixture.db.execute<{ id: string; status: string; parentId: string | null; excerpt: string }>(sql`SELECT id, status, parent_id AS "parentId", excerpt FROM content_entries WHERE type = 'book' ORDER BY id`)

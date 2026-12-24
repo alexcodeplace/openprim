@@ -1,7 +1,8 @@
 import { and, eq, gt, isNull, or } from 'drizzle-orm'
 import type { Querier } from '@openprim/db'
 import type { PortableQuerier } from '@openprim/db/sqlite/d1'
-import { generateOpaqueToken, hashToken, verifyToken } from '@openprim/util/tokens'
+import { sha256 } from '@openprim/util/crypto'
+import { generateOpaqueToken, verifyToken } from '@openprim/util/tokens'
 import { afterRow } from '../after-row.js'
 import { apiKeys } from './schema.js'
 
@@ -63,7 +64,7 @@ export function dbApiKeys<S extends Record<string, unknown>>(client: PortableQue
       if (capabilities.some((each) => typeof each !== 'string' || !each.trim())) throw new TypeError('a capability must not be empty')
       const [id, prefix, secret] = [crypto.randomUUID(), generateOpaqueToken(9), generateOpaqueToken()]
       await db.insert(apiKeys).values({
-        id, prefix, secretHash: await hashToken(secret), owner, scopes: JSON.stringify(capabilities), createdAt: new Date(), lastUsedAt: null, revokedAt: null, expiresAt,
+        id, prefix, secretHash: await sha256(secret), owner, scopes: JSON.stringify(capabilities), createdAt: new Date(), lastUsedAt: null, revokedAt: null, expiresAt,
       })
       return { id, key: `${prefix}.${secret}` }
     },

@@ -3,9 +3,9 @@ import { createI18n, t } from '@openprim/i18n'
 import { dir } from '@openprim/i18n/rtl'
 import { formatCurrency } from '@openprim/i18n/format'
 import { plural } from '@openprim/i18n/plural'
-import { createSecretBox, isSecretBoxError } from '@openprim/util/crypto'
-import { generateOpaqueToken, hashToken, verifyToken } from '@openprim/util/tokens'
-import { hashPassword, verifyPassword } from '@openprim/util/password'
+import { createSecretBox, isSecretBoxError, sha256 } from '@openprim/util/crypto'
+import { generateOpaqueToken, verifyToken } from '@openprim/util/tokens'
+import { hashPassword, verifyPassword } from '@openprim/auth/engine-custom'
 import { createPgliteClient } from '@openprim/db/pglite'
 import assert from 'node:assert'
 import {
@@ -42,11 +42,11 @@ await assert.rejects(() => secretBox.open(cipher, { for: 'other' }), isSecretBox
 await assert.rejects(() => createSecretBox({ current: 'v1', keys: { v1: wrongKeyB64 } }).open(cipher, { for: 'smoke' }), isSecretBoxError)
 
 const token = generateOpaqueToken()
-const tokenHash = await hashToken(token)
+const tokenHash = await sha256(token)
 assert.equal(await verifyToken(token, tokenHash), true)
 
-const stored = await hashPassword('harness-password')
-assert.equal(await verifyPassword('harness-password', stored), true)
+const stored = await hashPassword('harness-password', 'harness-pepper')
+assert.equal(await verifyPassword('harness-password', stored, 'harness-pepper'), true)
 
 console.log(
   'SMOKE PASS: util crypto round-trip, wrong-key reject, tokens verify, password verify',
@@ -799,7 +799,7 @@ assert.equal(
   'https://c.example.com',
 )
 
-const smokeHreflangs = buildHrefLangs(['en', 'he'], 'en', (l) => `https://example.com/${l}`)
+const smokeHreflangs = buildHrefLangs(['en', 'he'], (l) => `https://example.com/${l}`)
 assert.ok(smokeHreflangs.some((l) => l.hreflang === 'x-default'))
 
 const smokeRobots = buildRobotsTxt({
@@ -2821,15 +2821,15 @@ assert.equal(typeof setTranslation, 'function')
 assert.equal(typeof getTranslations, 'function')
 console.log('SMOKE PASS: i18n-content i18nContentMigrationSql (string, non-empty) + setTranslation + getTranslations exported via package import')
 
-// @openprim/i18n-translator — core barrel + ./worker sweep subpath smoke
-import { hashSource } from '@openprim/i18n-translator'
-import { createTranslationWorker } from '@openprim/i18n-translator/worker'
+// @openprim/i18n-translator
+import { hashSource } from '@openprim/i18n-content'
+import { translateOutdated } from '@openprim/i18n-translator'
 import { system } from '@openprim/util/actor'
 
 const hash = await hashSource('hello')
 assert.ok(typeof hash === 'string' && hash.length > 0)
-assert.equal(typeof createTranslationWorker, 'function')
-console.log('SMOKE PASS: i18n-translator hashSource + worker createTranslationWorker exported via package import')
+assert.equal(typeof translateOutdated, 'function')
+console.log('SMOKE PASS: i18n-content hashSource + i18n-translator translateOutdated exported via package import')
 
 // The preceding in-process fixtures are complete. Drain every owned PGlite
 // runtime through its public teardown API before starting independent native proofs.

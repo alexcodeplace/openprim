@@ -5,18 +5,19 @@ import type { Querier, Schema } from './index.js'
 import { createInTurn, isD1Client } from './locking.js'
 import type { PortableQuerier } from './sqlite/d1.js'
 
-export const rateLimits = pgTable('rate_limits', {
+/** Not simply `rate_limits`, because an app may have a table of that name. */
+export const rateLimits = pgTable('rate_limit_counts', {
   /** The SHA-256 of the name and the key, because a key can be an email or an address. */
   id: text('id').primaryKey(),
   count: integer('count').notNull(),
   resetsAt: timestamp('resets_at', { withTimezone: true }).notNull(),
-}, (table) => [index('rate_limits_resets_at_idx').on(table.resetsAt)])
+}, (table) => [index('rate_limit_counts_resets_at_idx').on(table.resetsAt)])
 
 export const rateLimitSchema = { rateLimits }
 
 export const rateLimitCreationSql = (): readonly string[] => [
-  'CREATE TABLE IF NOT EXISTS rate_limits (id text PRIMARY KEY, count integer NOT NULL, resets_at timestamptz NOT NULL)',
-  'CREATE INDEX IF NOT EXISTS rate_limits_resets_at_idx ON rate_limits (resets_at)',
+  'CREATE TABLE IF NOT EXISTS rate_limit_counts (id text PRIMARY KEY, count integer NOT NULL, resets_at timestamptz NOT NULL)',
+  'CREATE INDEX IF NOT EXISTS rate_limit_counts_resets_at_idx ON rate_limit_counts (resets_at)',
 ]
 
 /** The table for D1, one statement each, for a migration file. `pushSchema` runs them for you. */

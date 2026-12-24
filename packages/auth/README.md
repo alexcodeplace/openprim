@@ -377,6 +377,21 @@ is kept as a plain SHA-256, and there are only a million codes to try for somebo
 `verify` returns false for a wrong code, and throws for one that is too old or was tried too often. If only people with an account get
 codes, catch both errors and answer exactly as you do for false, with the same status and code. Otherwise the answer tells who has one.
 
+## Passwords
+
+`createCustomAuth` stores a hash of each password, mixed with your `pepper`. A copy of the table is of little use without it. For a password outside
+of the user table, there are the same two calls:
+
+```ts
+import { hashPassword, verifyPassword } from '@openprim/auth/engine-custom'
+
+const stored = await hashPassword(password, env.PASSWORD_PEPPER)
+await verifyPassword(password, stored, env.PASSWORD_PEPPER) // true or false
+```
+
+`verifyPassword` also knows the hashes that `@openprim/util/password` stored in earlier versions. Whoever has one signs in as before, and
+`auth.signIn` stores a new one with the pepper.
+
 ## Custom password hashing
 
 Supply `passwordHasher` to `createCustomAuth` to use a host-managed password hasher.
@@ -395,6 +410,11 @@ Hashing failures surface as `PasswordHasherError` with code `AUTH_PASSWORD_HASH_
 Use `isPasswordHasherError` to recognize that error across package instances.
 
 ### Migrate built-in hashes
+
+**First, without `passwordHasher`, wait until `countStalePasswordHashes(db, pepperVersion)` is 0.** Hashes that `@openprim/util/password` stored in
+earlier versions have no pepper. `createCustomAuth` knows them only as long as it hashes itself, and replaces each one at the next sign-in. With a
+port, they go to the port. Whoever still has one then needs a new password, unless your `verify` asks `verifyPassword(password, stored, pepper)` for hashes that
+start with `pbkdf2sha512$`.
 
 1. Supply the new port and the existing `pepper` binding to the engine. Keep all pepper
    secrets needed by stored hashes, including hashes for disabled accounts. Complete

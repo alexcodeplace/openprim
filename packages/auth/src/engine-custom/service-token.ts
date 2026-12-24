@@ -1,7 +1,8 @@
 import { and, eq, gt, isNull, or } from 'drizzle-orm'
 import type { Querier } from '@openprim/db'
 import type { PortableQuerier } from '@openprim/db/sqlite/d1'
-import { generateOpaqueToken, hashToken } from '@openprim/util/tokens'
+import { sha256 } from '@openprim/util/crypto'
+import { generateOpaqueToken } from '@openprim/util/tokens'
 import type { SessionUser } from '../types.js'
 import { afterRow } from '../after-row.js'
 import type { authUsers, serviceTokens } from './schema.js'
@@ -52,7 +53,7 @@ export function serviceKeys<S extends Record<string, unknown>>(
       const id = crypto.randomUUID()
       const key = generateOpaqueToken()
       await db.insert(tokens).values({
-        id, userId, tokenHash: await hashToken(key), label, expiresAt, status: 'active', createdAt: new Date(), lastUsedAt: null,
+        id, userId, tokenHash: await sha256(key), label, expiresAt, status: 'active', createdAt: new Date(), lastUsedAt: null,
       })
       return { id, key }
     },
@@ -64,7 +65,7 @@ export function serviceKeys<S extends Record<string, unknown>>(
         .from(tokens)
         .innerJoin(users, eq(tokens.userId, users.id))
         .where(and(
-          eq(tokens.tokenHash, await hashToken(key)),
+          eq(tokens.tokenHash, await sha256(key)),
           eq(tokens.status, 'active'),
           // A key of somebody who was disabled does not work, even before it is revoked.
           eq(users.status, 'active'),

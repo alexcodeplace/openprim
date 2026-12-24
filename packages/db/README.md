@@ -43,7 +43,7 @@ import { neon } from '@openprim/db/neon'
 const db = neon(env.DATABASE_URL, schema)
 
 await db.select().from(posts)                                  // over HTTP
-await db.transaction(async (tx) => { await tx.insert(posts) }) // over a connection
+await db.transaction((tx) => tx.insert(posts).values(post))     // over a connection
 ```
 
 Queries go over HTTP, which is the fastest way for a single one. A transaction opens a connection and closes it at the end, because a Worker can't

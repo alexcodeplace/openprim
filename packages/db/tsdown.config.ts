@@ -22,6 +22,7 @@ export default defineConfig(
       '@openprim/util/crypto',
       '@openprim/util/health',
       'drizzle-orm',
+      'drizzle-orm/pg-core',
       'drizzle-orm/neon-http',
       'drizzle-orm/neon-serverless',
       'drizzle-orm/postgres-js',

@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { bothDatabases } from './d1-harness.js'
-import { isMenuAuthorizationError, isMenuConflictError, isMenuDepthExceededError, isMenuLimitExceededError, isMenuUrlSchemeError } from './errors.js'
+import { isMenuAuthorizationError, isMenuDepthExceededError, isMenuLimitExceededError, isMenuUrlSchemeError } from './errors.js'
 import { updateMenuItem } from './items.js'
 import { menuLinks } from './links.js'
 import { updateMenu } from './menus.js'
@@ -43,10 +43,10 @@ describe.each(await bothDatabases())('whole menus on %s', (_name, h) => {
   it('does not overwrite what somebody else changed', async () => {
     const { version, items } = await saveMenu(h.db, admin, { key: 'shared', items: [link('a')] }, { version: null })
     await updateMenuItem(h.db, admin, items[0]!.id, { label: 'A' })
-    await expect(saveMenu(h.db, admin, { key: 'shared', items: [] }, { version })).rejects.toSatisfy(isMenuConflictError)
-    await expect(saveMenu(h.db, admin, { key: 'shared', items: [] }, { version: null })).rejects.toSatisfy(isMenuConflictError)
-    await expect(saveMenu(h.db, admin, { key: 'shared', items: [] }, { version: '' })).rejects.toSatisfy(isMenuConflictError)
-    await expect(saveMenu(h.db, admin, { key: 'gone', items: [] }, { version })).rejects.toSatisfy(isMenuConflictError)
+    await expect(saveMenu(h.db, admin, { key: 'shared', items: [] }, { version })).rejects.toMatchObject({ name: 'MenuConflictError' })
+    await expect(saveMenu(h.db, admin, { key: 'shared', items: [] }, { version: null })).rejects.toMatchObject({ name: 'MenuConflictError' })
+    await expect(saveMenu(h.db, admin, { key: 'shared', items: [] }, { version: '' })).rejects.toMatchObject({ name: 'MenuConflictError' })
+    await expect(saveMenu(h.db, admin, { key: 'gone', items: [] }, { version })).rejects.toMatchObject({ name: 'MenuConflictError' })
     expect((await getMenuTree(h.db, 'shared'))?.items.map(({ label }) => label)).toEqual(['A'])
     expect((await saveMenu(h.db, admin, { key: 'shared', items: [] })).items).toEqual([])
   })
@@ -59,7 +59,7 @@ describe.each(await bothDatabases())('whole menus on %s', (_name, h) => {
 
     const checked = await Promise.allSettled([save('new-checked', 'a', null), save('new-checked', 'b', null)])
     expect(checked.filter(({ status }) => status === 'fulfilled')).toHaveLength(1)
-    expect(checked.find((result) => result.status === 'rejected')?.reason).toSatisfy(isMenuConflictError)
+    expect(checked.find((result) => result.status === 'rejected')?.reason).toMatchObject({ name: 'MenuConflictError' })
   })
 
   it('keeps the new name that somebody else gives the menu meanwhile', async () => {

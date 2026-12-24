@@ -3,7 +3,7 @@ import { canonicalContentMigrationHash } from './canonical-hash.js'
 import { CONTENT_HIERARCHY_MAX_DEPTH } from './hierarchy.js'
 import { assertActiveContentTransaction, type ContentSchemaValue, type ContentTransaction } from './schema.js'
 import { compileContentRoutes, ContentRouteError } from './routes.js'
-import { lockContentDefinitions, readRows } from './rows.js'
+import { followDefinition, lockContentDefinitions, readRows } from './rows.js'
 import type { ContentPrincipal } from './authz.js'
 export type { ContentPrincipal } from './authz.js'
 import {
@@ -698,6 +698,7 @@ async function planContentTypeChange(
   } else {
     const now = new Date().toISOString()
     statements.push(sql`UPDATE content_type_definitions SET version = ${version}, current_revision = ${revision}, active = ${next.active}, canonical_hash = ${canonicalHash}, definition = ${JSON.stringify(next)}, updated_at = ${now} WHERE key = ${current.key} AND version = ${current.version}`)
+    statements.push(followDefinition('type', current.key))
     result = Object.freeze({ ...next, origin: 'db', version, revision, canonicalHash })
   }
 
@@ -1428,6 +1429,7 @@ async function planCodeRegistryWrites(
     changedKeys.push(`status:${existing.key}`)
   }
 
+  for (const kind of ['type', 'status'] as const) if (changedKeys.some((key) => key.startsWith(`${kind}:`))) statements.push(followDefinition(kind))
   return { statements, changedKeys, statusTargets }
 }
 

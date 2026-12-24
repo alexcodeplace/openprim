@@ -1,6 +1,7 @@
 import { and, eq, inArray, isNull } from 'drizzle-orm'
 import type { PostgresTransaction, Querier, TransactionalDatabase } from '@openprim/db'
-import { generateOpaqueToken, hashToken, verifyToken } from '@openprim/util/tokens'
+import { sha256 } from '@openprim/util/crypto'
+import { generateOpaqueToken, verifyToken } from '@openprim/util/tokens'
 import {
   InvalidOAuthClientNameError,
   InvalidOAuthClientSecretError,
@@ -158,7 +159,7 @@ async function issueAccessToken<S extends Record<string, unknown>>(
   const id = crypto.randomUUID()
   const prefix = generateOpaqueToken(ACCESS_TOKEN_PREFIX_BYTES)
   const secret = generateOpaqueToken(ACCESS_TOKEN_SECRET_BYTES)
-  const accessTokenHash = await hashToken(secret)
+  const accessTokenHash = await sha256(secret)
   const expiresAt = new Date(input.now.getTime() + ACCESS_TOKEN_TTL_SECS * 1000)
 
   await db.insert(oauthTokens).values({
@@ -206,7 +207,7 @@ export async function registerClient<S extends Record<string, unknown>>(
   const scopes = normalizeScopes(input.scopes)
   const now = new Date()
   const clientSecret = input.confidential ? generateOpaqueToken(CLIENT_SECRET_BYTES) : undefined
-  const clientSecretHash = clientSecret ? await hashToken(clientSecret) : null
+  const clientSecretHash = clientSecret ? await sha256(clientSecret) : null
 
   await db.insert(oauthClients).values({
     id,
@@ -272,7 +273,7 @@ export async function authorize<S extends Record<string, unknown>>(
   const scope = normalizeRequestedScope(input.scope, client.scopes)
   const codeChallenge = normalizeCodeChallenge(input.codeChallenge)
   const code = generateOpaqueToken()
-  const codeHash = await hashToken(code)
+  const codeHash = await sha256(code)
   const now = new Date()
 
   await db.insert(oauthCodes).values({
@@ -301,7 +302,7 @@ export async function exchangeToken<S extends Record<string, unknown>>(
   db: TransactionalDatabase<S>,
   input: ExchangeTokenInput,
 ): Promise<OAuthTokenExchangeResult> {
-  const codeHash = await hashToken(input.code)
+  const codeHash = await sha256(input.code)
   const [row] = await db
     .select({
       id: oauthCodes.id,

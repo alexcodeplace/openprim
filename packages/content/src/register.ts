@@ -5,7 +5,7 @@ import { canonicalContentMigrationHash } from './canonical-hash.js'
 import { writeOnce } from './one-write.js'
 import type { ContentDb } from './query.js'
 import { __contentRegistryInternals, ContentDefinitionError, definitionVersionInsert, type ContentTypeDefinition } from './registry.js'
-import { lockContentDefinitions, readRows, type ContentSqlReader } from './rows.js'
+import { followDefinition, lockContentDefinitions, readRows, type ContentSqlReader } from './rows.js'
 import type { ContentDefinitionKind, ContentSchemaValue } from './schema.js'
 import { __contentStatusInternals, defaultContentStatuses, type ContentStatusDefinition } from './status.js'
 
@@ -56,7 +56,7 @@ async function plan(db: ContentSqlReader, wanted: readonly (Wanted & { hash: str
       changes.push({
         check: sql`NOT EXISTS (SELECT 1 FROM ${table} WHERE key = ${key})`,
         writes: [version(1), sql`INSERT INTO ${table} (key, origin, version, active, current_revision, canonical_hash, definition, created_at, updated_at)
-          VALUES (${key}, ${origin}, 1, true, 1, ${hash}, ${json}, ${now}, ${now})`, ...follow(kind, key, 1)],
+          VALUES (${key}, ${origin}, 1, true, 1, ${hash}, ${json}, ${now}, ${now})`, followDefinition(kind, key)],
       })
       continue
     }
@@ -70,7 +70,7 @@ async function plan(db: ContentSqlReader, wanted: readonly (Wanted & { hash: str
         sql`UPDATE ${table} SET origin = ${origin}, version = ${Number(stored.version) + 1}, active = true, current_revision = ${revision}, canonical_hash = ${hash},
           definition = ${json}, shadowed_db_version = ${stored.origin === 'db' && origin === 'code' ? Number(stored.version) : stored.shadowedDbVersion}, updated_at = ${now}
           WHERE key = ${key}`,
-        ...follow(kind, key, revision),
+        followDefinition(kind, key),
       ],
     })
   }
@@ -79,13 +79,6 @@ async function plan(db: ContentSqlReader, wanted: readonly (Wanted & { hash: str
     code.validateCodeContentRoutes(typeRows.map(code.resolvedTypeRow), { version: '1', types, statuses: [] })
   }
   return changes
-}
-
-/** Entries say which revision of their type and status they have. Reads leave out an entry that says another one. */
-export function follow(kind: ContentDefinitionKind, key: string, revision: number): SQL[] {
-  return [kind === 'type'
-    ? sql`UPDATE content_entries SET type_definition_revision = ${revision} WHERE type = ${key} AND type_definition_revision <> ${revision}`
-    : sql`UPDATE content_entries SET status_definition_revision = ${revision} WHERE status = ${key} AND status_definition_revision <> ${revision}`]
 }
 
 async function assertStillFits(db: ContentSqlReader, kind: ContentDefinitionKind, stored: StoredDefinition, definition: Definition): Promise<void> {

@@ -522,6 +522,7 @@ describe('native type data migration', () => {
       .toEqual([{ status: 'review', parent_id: 'root' }])
     const ready = await prepareApplyContentTypeChangeD1(db, admin, input, typeChangeDeps)
     await db.batch(ready.items)
+    expect(await db.execute(sql`SELECT DISTINCT type, type_definition_revision AS revision FROM content_entries ORDER BY type`)).toEqual([{ type: 'book', revision: 2 }, { type: 'other-type', revision: 1 }])
     expect(await db.execute(sql`SELECT id,status,status_definition_revision AS revision,parent_id,excerpt
       FROM content_entries WHERE type = 'book' ORDER BY id`)).toEqual([
       { id: 'child', status: 'archive', revision: 2, parent_id: null, excerpt: 'Retained excerpt' },
