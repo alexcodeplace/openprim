@@ -320,7 +320,7 @@ export async function projectFieldGroupBackup(db: FieldsReader, group: FieldGrou
 type BackupDocumentRow = Record<string, unknown> & { section: 'current' | 'reusable'; identity: string; entityType: string }
 
 export async function projectBlockBackupData(db: FieldsReader, revisions: readonly Record<string, unknown>[],
-  documents: readonly BackupDocumentRow[], context: FieldsContext): Promise<Pick<FieldsBackupPayload, 'blockDocuments' | 'reusableBlocks' | 'revisions'>> {
+  documents: readonly BackupDocumentRow[], context: FieldsContext, codeBlocks?: readonly CodeFieldBlock[]): Promise<Pick<FieldsBackupPayload, 'blockDocuments' | 'reusableBlocks' | 'revisions'>> {
   const refs = new Map<string, EntityRef>()
   for (const row of [...revisions, ...documents.map(row => ({ ...row, entityId: row.entityId ?? row.identity }))]) {
     const ref = normalizedRef({ entityType: backupText(row.entityType, 'entityType'), entityId: backupText(row.entityId, 'entityId') })
@@ -337,7 +337,7 @@ export async function projectBlockBackupData(db: FieldsReader, revisions: readon
     pins.set(identity, definition)
     return definition
   }
-  return projectBackupDocuments(db, revisions, documents, context, registry, resolve, [], true)
+  return projectBackupDocuments(db, revisions, documents, context, registry, resolve, [], true, codeBlocks)
 }
 
 async function projectBackupDocuments(db: FieldsReader, historyRows: readonly Record<string, unknown>[],

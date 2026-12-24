@@ -229,7 +229,7 @@ export async function applyOptionsPageDeactivation(
 export function exportFieldsBackup(db: FieldsDb, actor: Actor, { kind, key }: FieldsBackupTarget, options: FieldsDefinitionOptions): Promise<FieldsBackupPayload> {
   const context = contextOf(actor, options)
   if (kind === 'optionsPage') return read(db, (d1) => exportOptionsPageBackup(d1, key, context), (tx) => exportOptionsPageBackup(tx, key, context))
-  if (kind === 'block') return read(db, (d1) => blocks.exportFieldBlockBackupD1(d1, key, context), (tx) => blocks.exportFieldBlockBackup(tx, key, context))
+  if (kind === 'block') return read(db, (d1) => blocks.exportFieldBlockBackupD1(d1, key, context, options), (tx) => blocks.exportFieldBlockBackup(tx, key, context, options))
   return read(db, (d1) => groups.exportFieldGroupBackupD1(d1, key, context, options), (tx) => groups.exportFieldGroupBackup(tx, key, context, options))
 }
 

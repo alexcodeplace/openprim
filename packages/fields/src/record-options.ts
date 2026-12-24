@@ -70,7 +70,7 @@ async function assertFilled(db: FieldsDb, actor: Actor, next: BlockDocument, sto
       const fields = asOfToday(await fieldsOf(groupKey, definitionRevision), today(groupKey), false)
       const was = same?.type === block.type ? same.fieldGroups.find((group) => group.groupKey === groupKey) : undefined
       const had = was ? withoutEmpty(await fieldsOf(groupKey, was.definitionRevision), was.values, cloneResolver) : null
-      const empty = emptyRequired(fields, had, withoutEmpty(fields, values, cloneResolver), mayFillAll, cloneResolver)
+      const empty = emptyRequired(fields, had, values, mayFillAll, cloneResolver)
       if (empty !== undefined) throw new FieldsLifecycleError('validation', `the field ${empty} of the block ${block.type} is required`, `${at}.fieldGroups.${groupKey}.${empty}`)
     }
   }

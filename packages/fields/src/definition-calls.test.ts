@@ -2,7 +2,7 @@ import { sql } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { Actor } from '@openprim/util/actor'
 import { bothDatabases } from './d1-harness.js'
-import { defineFieldBlock, EMPTY_BLOCK_DOCUMENT_VERSION, getBlockDocument, type BlockDocument } from './blocks.js'
+import { defineFieldBlock, EMPTY_BLOCK_DOCUMENT_VERSION, getBlockDocument, type BlockDocument, type InlineBlockNode } from './blocks.js'
 import * as calls from './definition-calls.js'
 import type { FieldsBackupManifest, FieldsBackupPayload, FieldsBackupStore, FieldsLifecycleReader } from './definition-lifecycle.js'
 import { resolveFieldGroups } from './definition-lifecycle.js'
@@ -106,6 +106,12 @@ describe.each(await bothDatabases())('changes of field definitions on %s', (name
     const { destinationCorpusHash } = await calls.previewFieldsBackupRestore(db, actor, { ...target, manifest }, withCode)
     await calls.restoreFieldsBackup(db, actor, { ...target, manifest, destinationCorpusHash, operationId: 'badge-3' }, withCode)
     expect(await roots()).toMatchObject([{ id: 'top', type: 'ribbon' }])
+
+    // A backup of another block on the same page.
+    await calls.createFieldBlock(db, actor, { definition: { key: 'stamp', title: 'Stamp', fieldGroupKeys: ['badge'] }, operationId: 'stamp-1' }, withCode)
+    const [ribbon] = document.roots as InlineBlockNode[], both = { ...document, roots: [ribbon!, { ...ribbon!, id: 'below', type: 'stamp' }] }
+    await saveBlocks(db, actor, { ref: bob, document: both, version: (await getBlockDocument(db, actor, { ref: bob }, withCode))!.version, parentRevisionId: 'v2' }, { codeBlocks })
+    expect(await calls.exportFieldsBackup(db, actor, { kind: 'block', key: 'stamp' }, withCode)).toMatchObject({ blockDocuments: [{ ref: { entityId: 'bob' } }] })
   })
 
   it('does the same for blocks and options pages', async () => {

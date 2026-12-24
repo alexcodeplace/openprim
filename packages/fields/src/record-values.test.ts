@@ -311,6 +311,17 @@ describe.each(await bothDatabases())('values of a record on %s', (_name, { db, t
     await expect(setValues(db, editor, ref, { pallet: { rows: [...rows, row('b', { note: 'New' })] } })).rejects.toMatchObject({ field: 'pallet.rows.1.code', detail: 'is required' })
   })
 
+  it('takes nothing as the value of a required read-only field in a row, when it is said', async () => {
+    const owner = { key: 'owner', name: 'owner', label: 'Owner', type: 'entity', readOnly: true, required: true, settings: { entityTypes: ['person'] } } as const
+    await registerFieldGroups(db, [{
+      key: 'dock', title: 'Dock', active: true, location: [[{ parameter: 'entityType', operator: 'eq', value: 'dock' }]],
+      fields: [{ key: 'rows', name: 'rows', label: 'Rows', type: 'repeater', settings: { fields: [owner] } }],
+    }])
+    const save = (values: object) => setValues(db, system, { type: 'dock', id: 'd1' }, { dock: { rows: [{ rowId: 'a', values }] } })
+    await expect(save({})).rejects.toMatchObject({ field: 'dock.rows.0.owner', detail: 'is required' })
+    expect((await save({ owner: null })).values.dock).toMatchObject({ rows: [{ rowId: 'a' }] })
+  })
+
   it('goes back to a version from before a read-only field was there, and keeps that field', async () => {
     const ref = { type: 'shelf', id: 'b1' }, next = async () => ({ ref, expectedVersion: (await getValues(db, ref)).version, operationId: crypto.randomUUID(), parentRevisionId: 'p' })
     const text = (key: string, more: object = {}) => ({ key, name: key, label: key, type: 'text' as const, settings: {}, ...more })

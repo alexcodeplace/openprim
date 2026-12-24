@@ -1306,7 +1306,7 @@ async function authorizeBlockPurgeTargets(context: FieldsContext, corpus: BlockC
 }
 
 async function blockBackupPayload(db: FieldsReader, row: CurrentBlockRow, corpus: BlockCorpus,
-  versions: readonly Record<string, unknown>[], context: FieldsContext): Promise<FieldsBackupPayload> {
+  versions: readonly Record<string, unknown>[], context: FieldsContext, codeBlocks: readonly CodeFieldBlock[] | undefined): Promise<FieldsBackupPayload> {
   const blockKey = row.key
   const current = resolvedCurrent(row)
   const definition = parseDefinition(row.definition)
@@ -1326,7 +1326,7 @@ async function blockBackupPayload(db: FieldsReader, row: CurrentBlockRow, corpus
     else documents.push({ ...data, section: entry.section, identity: entry.identity, entityType: entry.entityType })
   }
   const { projectBlockBackupData } = await import('./export.js')
-  const data = await projectBlockBackupData(db, history, documents, context)
+  const data = await projectBlockBackupData(db, history, documents, context, codeBlocks)
   return Object.freeze({ version: 1, blockDefinitions: [{ key: blockKey, definition, active: current.active,
     native: { version: current.version, currentRevision, revisions } }], ...data })
 }
@@ -1358,7 +1358,7 @@ async function parseNativeBlockBackup(value: unknown, blockKey: string): Promise
 }
 
 /** Export complete Block recovery data within the adopter's PostgreSQL snapshot. */
-export async function exportFieldBlockBackup(db: FieldsReader, requestedKey: string, context: FieldsContext): Promise<FieldsBackupPayload> {
+export async function exportFieldBlockBackup(db: FieldsReader, requestedKey: string, context: FieldsContext, sources: { readonly codeBlocks?: readonly CodeFieldBlock[] } = {}): Promise<FieldsBackupPayload> {
   const blockKey = key(requestedKey, 'blockKey')
   await assertFieldsAuthorized(context, 'manageDefinitions', definitionRef(blockKey))
   const current = await readCurrentBlock(db, blockKey)
@@ -1367,11 +1367,11 @@ export async function exportFieldBlockBackup(db: FieldsReader, requestedKey: str
   await assertDefinitionMigration(context, corpus.entityTypes.length ? corpus.entityTypes : ['fields-definition'])
   const versions = await executeRows<Record<string, unknown>>(db, sql`SELECT revision, canonical_hash AS "canonicalHash", definition,
     origin, created_at AS "createdAt" FROM field_block_definition_versions WHERE block_key = ${blockKey} ORDER BY revision`)
-  return blockBackupPayload(db, current.row, corpus, versions, context)
+  return blockBackupPayload(db, current.row, corpus, versions, context, sources.codeBlocks)
 }
 
 /** Export complete Block recovery data for a host-verified native D1 snapshot. */
-export async function exportFieldBlockBackupD1(db: D1BlockReader, requestedKey: string, context: FieldsContext): Promise<FieldsBackupPayload> {
+export async function exportFieldBlockBackupD1(db: D1BlockReader, requestedKey: string, context: FieldsContext, sources: { readonly codeBlocks?: readonly CodeFieldBlock[] } = {}): Promise<FieldsBackupPayload> {
   const blockKey = key(requestedKey, 'blockKey')
   await assertFieldsAuthorized(context, 'manageDefinitions', definitionRef(blockKey))
   const registry = await readBlockRegistryEvidenceD1(db)
@@ -1379,7 +1379,7 @@ export async function exportFieldBlockBackupD1(db: D1BlockReader, requestedKey: 
   if (!row) throw new FieldsLifecycleError('not-found', 'block backup is unavailable')
   const corpus = await blockCorpusD1(db, blockKey, registry.rows)
   await assertDefinitionMigration(context, corpus.entityTypes.length ? corpus.entityTypes : ['fields-definition'])
-  const payload = await blockBackupPayload(db, row, corpus, corpus.versions, context)
+  const payload = await blockBackupPayload(db, row, corpus, corpus.versions, context, sources.codeBlocks)
   if (new TextEncoder().encode(JSON.stringify(payload)).byteLength > blockEvidenceLimit) throw new FieldsLifecycleError('too-large', 'block backup exceeds D1 capacity')
   return payload
 }
@@ -1654,7 +1654,7 @@ export async function prepareApplyFieldBlockChangeD1(db: D1BlockDb, context: Fie
   const evidence = [immutable, ...dependencies, ...corpus.evidence, ...(replacementRevision ? [replacementRevision] : [])]
     .map(({ matches }) => prepareBlockEvidenceD1(db, matches))
   const purgeItems = strategy.kind === 'purgeWithBackup'
-    ? await prepareBlockPurgeD1(db, current.row, corpus, deleting, input.impactToken, strategy, policyVersion, command, context, options.purgeEffects) : []
+    ? await prepareBlockPurgeD1(db, current.row, corpus, deleting, input.impactToken, strategy, policyVersion, command, context, options) : []
   if (deleting) {
     const remove = db.prepare(sql`DELETE FROM field_block_definitions WHERE key=${blockKey} AND version=${current.block.version}`)
     const record = db.prepare(fieldsReceiptWrite({ operationId, kind: command.kind, context: authorized, requestHash,
@@ -1706,14 +1706,14 @@ async function applyBlockMap(tx: FieldsTransaction, corpus: BlockCorpus, from: s
 }
 async function prepareBlockPurgeD1(db: D1BlockDb, current: CurrentBlockRow, corpus: Awaited<ReturnType<typeof blockCorpusD1>>,
   deleting: boolean, impactToken: string, strategy: Extract<FieldBlockChangeStrategy, { kind: 'purgeWithBackup' }>,
-  policyVersion: string, command: D1BlockDefinitionCommand, context: FieldsContext, effects: D1FieldBlockChangeInput['purgeEffects']) {
+  policyVersion: string, command: D1BlockDefinitionCommand, context: FieldsContext, { purgeEffects: effects, codeBlocks }: Pick<D1FieldBlockChangeInput, 'purgeEffects' | 'codeBlocks'>) {
   if (!effects) throw new FieldsLifecycleError('backup-invalid', 'block purge requires prepared immutable backup evidence')
   const blockKey = current.key
   await authorizeBlockPurgeTargets(context, corpus)
   const safety = await blockPurgeSafetyD1(db, blockKey, corpus, deleting)
   const { reader, prepareGuards } = observeBackupRestoreD1(db)
   await blockGroupDependencyEvidenceD1(reader, parseDefinition(current.definition))
-  const payload = await blockBackupPayload(reader, current, corpus, corpus.versions, context)
+  const payload = await blockBackupPayload(reader, current, corpus, corpus.versions, context, codeBlocks)
   const byteCount = new TextEncoder().encode(JSON.stringify(payload)).byteLength
   if (byteCount > blockEvidenceLimit) throw new FieldsLifecycleError('too-large', 'block backup exceeds D1 capacity')
   const counts = Object.freeze({ documents: corpus.entries.length, definitionVersions: corpus.affectedDefinitionVersions })

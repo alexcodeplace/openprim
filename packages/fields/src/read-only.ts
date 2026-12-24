@@ -45,23 +45,24 @@ export function withoutEmpty(fields: Fields, values: FieldValueMap, clones: Clon
 }
 
 /**
- * The first required field that has nothing in it, after `withoutEmpty`. A password is not kept with the values. In groups and rows it looks
- * for the read-only ones, because `validateFieldValue` asks for the others.
+ * The first required field that has nothing in it. A password is not kept with the values. In groups and rows it looks for the read-only ones
+ * that are not given, because `validateFieldValue` asks for the others. `before` comes from `withoutEmpty`.
  *
  * A read-only field that was empty before as well, for example in a row that came back from an older version, does not count there. At the
  * top it does not count for somebody who cannot fill it in. `before` is `null` for something new.
  */
-export function emptyRequired(fields: Fields, before: FieldValueMap | null, filled: FieldValueMap, mayFillAll: boolean, clones: Clones, top = true): string | undefined {
+export function emptyRequired(fields: Fields, before: FieldValueMap | null, values: FieldValueMap, mayFillAll: boolean, clones: Clones, top = true): string | undefined {
+  const filled = top ? withoutEmpty(fields, values, clones) : values
   for (const field of fields) {
-    const { key, type } = field, is = filled[key], was = before?.[key]
+    const { key, type } = field, is = filled[key], was = before?.[key], given = values[key]
     const isEmpty = is === undefined || (top && is === ''), wasEmpty = before !== null && was === undefined
     if (field.required && (top || field.readOnly) && type !== 'password' && isEmpty && !(field.readOnly && wasEmpty && !(top && mayFillAll))) return key
-    if (is === undefined || isClosed(field, clones)) continue
+    if (given === undefined || given === null || isClosed(field, clones)) continue
     if (type === 'group' || type === 'clone') {
-      const inside = emptyRequired(fieldsIn(field, clones), before && mapIn(was), mapIn(is), mayFillAll, clones, false)
+      const inside = emptyRequired(fieldsIn(field, clones), before && mapIn(was), mapIn(given), mayFillAll, clones, false)
       if (inside !== undefined) return `${key}.${inside}`
     } else if (HOLDS_FIELDS.has(type)) {
-      for (const [index, row] of rowsIn(is).entries()) {
+      for (const [index, row] of rowsIn(given).entries()) {
         const same = before && sameRow(was, row), inside = emptyRequired(fieldsIn(field, clones, row), same ? same.values : null, row.values, mayFillAll, clones, false)
         if (inside !== undefined) return `${key}.${index}.${inside}`
       }
@@ -310,5 +311,6 @@ export async function restoreBlocksAround(db: Reader, version: BlockDocument, st
     for (const [index, node] of nodes.entries()) restored.push(await restore(node, `${path}.${index}`))
     return restored
   }
-  return { document: { version: 1, roots: await restoreAll(version.roots, 'roots') }, kept }
+  const document: BlockDocument = { version: 1, roots: await restoreAll(version.roots, 'roots') }
+  return { document, kept: [...new Set(kept)] }
 }
