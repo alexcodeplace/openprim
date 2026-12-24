@@ -1,4 +1,5 @@
 export type { ContentClient } from './client.js'
+export { httpContent } from './http.js'
 export { ContentEntryNotSavedError, isContentEntryNotSavedError } from './errors.js'
 export { useContentList } from './useContentList.js'
 export { useContentEntry, type UseContentEntryResult } from './useContentEntry.js'

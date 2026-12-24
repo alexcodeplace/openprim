@@ -1,30 +1,30 @@
 import { sql, type SQL, type SQLWrapper } from 'drizzle-orm'
-import type { Querier, TransactionIdentity } from '@openprim/db'
+import { isD1Client } from '@openprim/db/locking'
+import type { Actor } from '@openprim/util/actor'
 import type { D1BatchItem, D1Client, D1PreparedContribution } from '@openprim/db/sqlite/d1'
 import { collectDefinitionVersions, currentDocumentFromRow, DEFAULT_BLOCK_POLICY, parseBlockDocument, type CurrentBlockDocument } from './blocks.js'
 import { fieldsImportSessionIsVisible, resolveFieldDefinitionVersion } from './definitions.js'
-import type { EntityRef } from './model.js'
+import { assertOldFieldsMoved } from './migrations/old-tables.js'
+import { toEntity, type EntityRef, type RecordRef } from './model.js'
 import type {
   AnyFieldDefinition,
   FieldStorageValue,
   FieldValueNodeRow,
-  FieldsSchema,
   FieldsTransaction,
   StoredBlockDocument,
 } from './schema.js'
 import {
-  assertActiveFieldsTransaction,
   assertFieldsAuthorized,
   assertReceiptReplay,
   fieldsRequestHash,
   principalScope,
   readFieldsReceipt,
-  writeFieldsReceipt,
   FieldsLifecycleError,
   type FieldsLifecycleErrorCode,
 } from './definition-lifecycle.js'
-import { mustHold } from './one-write.js'
-import { createFieldTypeRegistry, type AuthorizedFieldsContext, type FieldsContext } from './types.js'
+import { mustHold, type FieldsDb } from './one-write.js'
+import { changeRecord, type FieldsRecordOptions } from './record-change.js'
+import { contextOf, createFieldTypeRegistry, type AuthorizedFieldsContext, type FieldsCallOptions, type FieldsContext } from './types.js'
 import {
   decodeFieldValueNodes,
   encodeFieldValueNodes,
@@ -55,10 +55,10 @@ export interface FieldsRevisionDiff {
 export interface FieldsRevisionMutation {
   readonly expectedVersion: string
   readonly operationId: string
-  readonly expectedTransactionIdentity: TransactionIdentity
   readonly parentRevisionId: string
 }
-export interface D1FieldsRestoreMutation extends Omit<FieldsRevisionMutation, 'expectedTransactionIdentity'> {
+export interface FieldsRevisionCommand extends FieldsRevisionMutation { readonly ref: RecordRef }
+export interface D1FieldsRestoreMutation extends FieldsRevisionMutation {
   /** Reprove the host's current authority and the corresponding parent revisions in the batch. */
   readonly prepareEvidence: (db: Pick<D1Client, 'prepare'>, source: FieldsRevision) => readonly D1BatchItem[]
 }
@@ -66,10 +66,6 @@ export interface D1FieldsRestoreResult {
   readonly version: string
   readonly revision: FieldsRevision
   readonly blockDocument: CurrentBlockDocument | null
-}
-export interface FieldsAutosaveMutation extends FieldsRevisionMutation {
-  readonly parentAutosaveId: string
-  readonly retentionClass: string
 }
 
 const D1_MAX_BOUND_VALUE_BYTES = 1_000_000 as const
@@ -457,24 +453,21 @@ function d1CommittedRevisionReplayGuard(
     THEN 1 ELSE json_extract('not-json', '$') END AS ok`)
 }
 
-/** D1 counterpart to captureFieldsRevision: package-owned statements, host-owned batch. */
+const captureRequestHash = (ref: EntityRef, { expectedVersion, parentRevisionId }: FieldsRevisionMutation) =>
+  fieldsRequestHash({ ref, kind: 'revision', expectedVersion, parentRevisionId, parentAutosaveId: null, retentionClass: null })
+
+/** `captureFieldsRevision` for a D1 batch of yours, for example together with a version of the record itself. */
 export async function prepareCaptureFieldsRevisionD1(
   db: Pick<D1Client, 'execute' | 'prepare'>,
   ref: EntityRef,
-  mutation: Omit<FieldsRevisionMutation, 'expectedTransactionIdentity'>,
+  mutation: FieldsRevisionMutation,
   context: FieldsContext,
 ): Promise<D1PreparedContribution<FieldsRevision>> {
   const authorized = await assertFieldsAuthorized(context, 'write', ref)
-  if (!mutation.parentRevisionId || mutation.parentRevisionId.length > 256) throw new FieldsLifecycleError('validation', 'parentRevisionId is required', 'parentRevisionId')
+  await assertOldFieldsMoved(db, db, true)
+  assertParentRevision(mutation.parentRevisionId)
   if (!mutation.operationId || mutation.operationId.length > 256) throw new FieldsLifecycleError('validation', 'operationId is required', 'operationId')
-  const requestHash = await fieldsRequestHash({
-    ref,
-    kind: 'revision',
-    expectedVersion: mutation.expectedVersion,
-    parentRevisionId: mutation.parentRevisionId,
-    parentAutosaveId: null,
-    retentionClass: null,
-  })
+  const requestHash = await captureRequestHash(ref, mutation)
   const existing = await readFieldsReceipt(db, mutation.operationId)
   if (existing) {
     assertReceiptReplay(existing, { kind: 'fields:revision', context: authorized, requestHash })
@@ -490,33 +483,13 @@ export async function prepareCaptureFieldsRevisionD1(
     })
   }
 
-  const current = await snapshotEntity(db, ref, context)
-  if (current.version !== mutation.expectedVersion) throw new FieldsLifecycleError('stale-version', 'current fields version changed')
-  const id = crypto.randomUUID(), createdAt = new Date()
-  const revision: FieldsRevision = Object.freeze({
-    id,
-    ref: Object.freeze({ ...ref }),
-    parentRevisionId: mutation.parentRevisionId,
-    kind: 'revision',
-    definitionVersions: current.definitionVersions,
-    values: current.values,
-    ...(current.blockDocument ? { blockDocument: current.blockDocument } : {}),
-    createdAt,
-    createdBy: authorized.actor.userId,
-    sourceVersion: current.version,
-  })
+  const current = await readExpectedSnapshot(db, ref, mutation.expectedVersion, context)
+  const revision = buildRevision(ref, mutation.parentRevisionId, current, authorized.actor.userId)
   const guard = db.prepare(mustHold(snapshotStillHolds(ref, current)))
-  const insert = db.prepare(sql`INSERT INTO field_revisions (
-      id, entity_type, entity_id, parent_revision_id, parent_autosave_id, kind,
-      retention_class, definition_versions, "values", block_document, created_at, created_by, source_version
-    ) VALUES (
-      ${revision.id},${ref.entityType},${ref.entityId},${mutation.parentRevisionId},NULL,'revision',NULL,
-      ${JSON.stringify(current.definitionVersions)},${JSON.stringify(current.values)},
-      ${current.blockDocument ? JSON.stringify(current.blockDocument) : null},${createdAt.toISOString()},${authorized.actor.userId},${current.version}
-    )`)
+  const insert = db.prepare(insertRevisionStatement(revision))
   const receipt = db.prepare(sql`INSERT INTO fields_operation_receipts
     (operation_id,kind,principal_scope,request_hash,result,created_at)
-    VALUES (${mutation.operationId},'fields:revision',${principalScope(authorized)},${requestHash},${JSON.stringify({ id })},${createdAt.toISOString()})`)
+    VALUES (${mutation.operationId},'fields:revision',${principalScope(authorized)},${requestHash},${JSON.stringify({ id: revision.id })},${revision.createdAt.toISOString()})`)
   return Object.freeze({
     items: Object.freeze([guard, insert, receipt]) as readonly [typeof guard, typeof insert, typeof receipt],
     result: revision,
@@ -561,24 +534,6 @@ async function requireRevision(db: FieldsRevisionReader, ref: EntityRef, id: str
   return revisionFromRow(row)
 }
 
-async function insertRevision(
-  tx: FieldsTransaction,
-  input: {
-    id: string
-    ref: EntityRef
-    parentRevisionId: string
-    parentAutosaveId?: string
-    kind: 'revision' | 'autosave'
-    retentionClass?: string
-    snapshot: EntitySnapshot
-    createdBy: string
-  },
-): Promise<FieldsRevision> {
-  const revision = buildRevision(input)
-  await tx.execute(insertRevisionStatement(revision))
-  return revision
-}
-
 function insertRevisionStatement(revision: FieldsRevision): SQL {
   return sql`
     INSERT INTO field_revisions (
@@ -595,92 +550,66 @@ function insertRevisionStatement(revision: FieldsRevision): SQL {
   `
 }
 
-function buildRevision(input: Parameters<typeof insertRevision>[1]): FieldsRevision {
+function buildRevision(ref: EntityRef, parentRevisionId: string, snapshot: EntitySnapshot, createdBy: string): FieldsRevision {
   return Object.freeze({
-    id: input.id,
-    ref: Object.freeze({ ...input.ref }),
-    parentRevisionId: input.parentRevisionId,
-    ...(input.parentAutosaveId ? { parentAutosaveId: input.parentAutosaveId } : {}),
-    kind: input.kind,
-    ...(input.retentionClass ? { retentionClass: input.retentionClass } : {}),
-    definitionVersions: input.snapshot.definitionVersions,
-    values: input.snapshot.values,
-    ...(input.snapshot.blockDocument ? { blockDocument: input.snapshot.blockDocument } : {}),
-    createdAt: new Date(),
-    createdBy: input.createdBy,
-    sourceVersion: input.snapshot.version,
-  })
-}
-
-async function capture(
-  tx: FieldsTransaction,
-  ref: EntityRef,
-  mutation: FieldsRevisionMutation | FieldsAutosaveMutation,
-  context: FieldsContext,
-  kind: 'revision' | 'autosave',
-): Promise<FieldsRevision> {
-  assertActiveFieldsTransaction(tx, mutation.expectedTransactionIdentity)
-  const authorized = await assertFieldsAuthorized(context, 'write', ref)
-  if (!mutation.parentRevisionId || mutation.parentRevisionId.length > 256) throw new FieldsLifecycleError('validation', 'parentRevisionId is required', 'parentRevisionId')
-  const autosave = kind === 'autosave' ? mutation as FieldsAutosaveMutation : undefined
-  if (autosave && (!autosave.parentAutosaveId || autosave.parentAutosaveId.length > 256)) throw new FieldsLifecycleError('validation', 'parentAutosaveId is required', 'parentAutosaveId')
-  if (autosave && (!autosave.retentionClass || autosave.retentionClass.length > 128)) throw new FieldsLifecycleError('validation', 'retentionClass is required', 'retentionClass')
-
-  const current = await snapshotEntity(tx, ref, context)
-  if (current.version !== mutation.expectedVersion) throw new FieldsLifecycleError('stale-version', 'current fields version changed')
-  const requestHash = await fieldsRequestHash({
-    ref,
-    kind,
-    expectedVersion: mutation.expectedVersion,
-    parentRevisionId: mutation.parentRevisionId,
-    parentAutosaveId: autosave?.parentAutosaveId ?? null,
-    retentionClass: autosave?.retentionClass ?? null,
-  })
-  const existing = await readFieldsReceipt(tx, mutation.operationId)
-  if (existing) {
-    assertReceiptReplay(existing, { kind: `fields:${kind}`, context: authorized, requestHash })
-    const result = record(existing.result, 'receipt')
-    if (typeof result.id !== 'string') throw new FieldsLifecycleError('integrity', 'revision receipt is malformed')
-    return requireRevision(tx, ref, result.id)
-  }
-
-  const revision = await insertRevision(tx, {
     id: crypto.randomUUID(),
-    ref,
-    parentRevisionId: mutation.parentRevisionId,
-    ...(autosave ? { parentAutosaveId: autosave.parentAutosaveId, retentionClass: autosave.retentionClass } : {}),
-    kind,
-    snapshot: current,
-    createdBy: authorized.actor.userId,
+    ref: Object.freeze({ ...ref }),
+    parentRevisionId,
+    kind: 'revision',
+    definitionVersions: snapshot.definitionVersions,
+    values: snapshot.values,
+    ...(snapshot.blockDocument ? { blockDocument: snapshot.blockDocument } : {}),
+    createdAt: new Date(),
+    createdBy,
+    sourceVersion: snapshot.version,
   })
-  await writeFieldsReceipt(tx, {
-    operationId: mutation.operationId,
-    kind: `fields:${kind}`,
-    context: authorized,
-    requestHash,
-    result: storage({ id: revision.id }),
-  })
-  return revision
 }
 
-export async function captureFieldsRevision(tx: FieldsTransaction, ref: EntityRef, mutation: FieldsRevisionMutation, context: FieldsContext): Promise<FieldsRevision> {
-  return capture(tx, ref, mutation, context, 'revision')
+function assertParentRevision(parentRevisionId: string): void {
+  if (!parentRevisionId || parentRevisionId.length > 256) throw new FieldsLifecycleError('validation', 'parentRevisionId is required', 'parentRevisionId')
 }
-export async function getFieldsRevision(db: Querier<FieldsSchema>, ref: EntityRef, revisionId: string, context: FieldsContext): Promise<FieldsRevision | null> {
-  await assertFieldsAuthorized(context, 'read', ref)
-  try { return await requireRevision(db, ref, revisionId) }
+
+async function readExpectedSnapshot(db: FieldsRevisionReader, ref: EntityRef, expectedVersion: string, context: FieldsContext): Promise<EntitySnapshot> {
+  const current = await snapshotEntity(db, ref, context)
+  if (current.version !== expectedVersion) throw new FieldsLifecycleError('stale-version', 'current fields version changed')
+  return current
+}
+
+/**
+ * Keeps the values and blocks of a record as a version that never changes. `expectedVersion` is the `version` that `getValues`
+ * gave, and `parentRevisionId` is your own version of the record that it belongs to.
+ */
+export async function captureFieldsRevision(db: FieldsDb, actor: Actor, input: FieldsRevisionCommand, options: FieldsRecordOptions): Promise<FieldsRevision> {
+  const entity = toEntity(input.ref), d1 = isD1Client(db)
+  assertParentRevision(input.parentRevisionId)
+  return changeRecord(db, actor, options, {
+    entity, action: 'revision.saved', operationId: input.operationId, kind: 'fields:revision', requestHash: await captureRequestHash(entity, input),
+    again: (reader, saved) => requireRevision(reader, entity, String(saved.id)),
+    async plan(reader, context) {
+      await assertOldFieldsMoved(reader, db, d1)
+      const current = await readExpectedSnapshot(reader, entity, input.expectedVersion, context)
+      const revision = buildRevision(entity, input.parentRevisionId, current, context.actor.userId)
+      return { checks: d1 ? [snapshotStillHolds(entity, current)] : [], writes: [insertRevisionStatement(revision)], saved: { id: revision.id }, result: revision }
+    },
+  })
+}
+export async function getFieldsRevision(db: FieldsDb, actor: Actor, { ref, revisionId }: { ref: RecordRef; revisionId: string }, options: FieldsCallOptions): Promise<FieldsRevision | null> {
+  const entity = toEntity(ref)
+  await assertFieldsAuthorized(contextOf(actor, options), 'read', entity)
+  try { return await requireRevision(db, entity, revisionId) }
   catch (error) {
     if (error instanceof FieldsLifecycleError && error.code === 'not-found') return null
     throw error
   }
 }
 export async function listFieldsRevisions(
-  db: Querier<FieldsSchema>,
-  ref: EntityRef,
-  input: { cursor?: FieldsRevisionCursor; limit: number; kind?: 'revision' | 'autosave' },
-  context: FieldsContext,
+  db: FieldsDb,
+  actor: Actor,
+  input: { ref: RecordRef; cursor?: FieldsRevisionCursor; limit: number; kind?: 'revision' | 'autosave' },
+  options: FieldsCallOptions,
 ): Promise<FieldsRevisionPage> {
-  await assertFieldsAuthorized(context, 'read', ref)
+  const ref = toEntity(input.ref)
+  await assertFieldsAuthorized(contextOf(actor, options), 'read', ref)
   const limit = Math.min(Math.max(Number.isSafeInteger(input.limit) ? input.limit : 20, 1), 100)
   if (input.cursor && (!(input.cursor.createdAt instanceof Date) || Number.isNaN(input.cursor.createdAt.getTime()) || !input.cursor.id)) throw new FieldsLifecycleError('validation', 'cursor is invalid', 'cursor')
   const kindClause = input.kind ? sql`AND kind = ${input.kind}` : sql``
@@ -724,8 +653,11 @@ function blockNodeState(document: StoredBlockDocument | undefined): Map<string, 
   document?.roots.forEach((node, index) => walk(node, String(index)))
   return out
 }
-export async function diffFieldsRevisions(db: Querier<FieldsSchema>, ref: EntityRef, leftRevisionId: string, rightRevisionId: string, context: FieldsContext): Promise<FieldsRevisionDiff> {
-  await assertFieldsAuthorized(context, 'read', ref)
+export async function diffFieldsRevisions(
+  db: FieldsDb, actor: Actor, input: { ref: RecordRef; leftRevisionId: string; rightRevisionId: string }, options: FieldsCallOptions,
+): Promise<FieldsRevisionDiff> {
+  const ref = toEntity(input.ref), { leftRevisionId, rightRevisionId } = input
+  await assertFieldsAuthorized(contextOf(actor, options), 'read', ref)
   const [left, right] = await Promise.all([requireRevision(db, ref, leftRevisionId), requireRevision(db, ref, rightRevisionId)])
   const before = flatten(left.values), after = flatten(right.values)
   const valuePaths: { path: (string | number)[]; kind: 'added' | 'removed' | 'changed' }[] = []
@@ -792,11 +724,6 @@ function preservePasswordValues(
     }
   }
   return out
-}
-
-async function writeValueNodes(tx: FieldsTransaction, ref: EntityRef, rows: readonly FieldValueNodeRow[]): Promise<void> {
-  await tx.execute(sql`DELETE FROM field_value_nodes WHERE entity_type = ${ref.entityType} AND entity_id = ${ref.entityId}`)
-  for (const row of rows) await tx.execute(insertNode(row))
 }
 
 export function insertNode(row: FieldValueNodeRow): SQL {
@@ -869,53 +796,45 @@ async function restoreValueNodes(db: FieldsRevisionReader, ref: EntityRef, sourc
   return nodes
 }
 
+/** The writes that make a record what it was in `source`, and the version that comes out of it. */
+async function planRestore(db: FieldsRevisionReader, ref: EntityRef, source: FieldsRevision, current: EntitySnapshot,
+  parentRevisionId: string, context: AuthorizedFieldsContext, d1: boolean) {
+  const bytes = (value: unknown) => d1 ? boundedRestoreValue(value) : JSON.stringify(value), { userId } = context.actor
+  const nodes = await restoreValueNodes(db, ref, source, current, context)
+  const block = source.blockDocument ? {
+    version: Number((await readEntityBlock(db, ref))?.version ?? 0) + 1,
+    document: bytes(source.blockDocument), definitionVersions: restoredBlockPins(source.blockDocument),
+  } : undefined
+  const snapshot = await projectEntitySnapshot(await projectFieldNodes(db, nodes.map(node => ({ ...node })), context), [], block)
+  const revision = buildRevision(ref, parentRevisionId, snapshot, userId)
+  bytes(revision.definitionVersions)
+  bytes(revision.values)
+  const writes = [sql`DELETE FROM field_value_nodes WHERE entity_type = ${ref.entityType} AND entity_id = ${ref.entityId}`]
+  if (nodes.length) writes.push(...(d1 ? [insertRestoredNodes(nodes)] : nodes.map(insertNode)))
+  if (source.blockDocument && block) writes.push(blockSnapshotStatement(ref, source.blockDocument, block.definitionVersions, parentRevisionId, userId, block.version))
+  else if (current.blockDocument) writes.push(deleteBlockSnapshot(ref))
+  writes.push(insertRevisionStatement(revision))
+  return { version: snapshot.version, revision, blockVersion: block?.version ?? null, writes }
+}
+
+/** Makes the values and blocks of a record what they were in a version, and keeps the result as a new version. */
 export async function restoreFieldsRevision(
-  tx: FieldsTransaction,
-  ref: EntityRef,
-  revisionId: string,
-  mutation: FieldsRevisionMutation,
-  context: FieldsContext,
+  db: FieldsDb, actor: Actor, input: FieldsRevisionCommand & { readonly revisionId: string }, options: FieldsRecordOptions,
 ): Promise<{ version: string; revision: FieldsRevision }> {
-  assertActiveFieldsTransaction(tx, mutation.expectedTransactionIdentity)
-  const authorized = await assertFieldsAuthorized(context, 'write', ref)
-  const source = await requireRevision(tx, ref, revisionId)
-  const current = await snapshotEntity(tx, ref, context)
-  if (current.version !== mutation.expectedVersion) throw new FieldsLifecycleError('stale-version', 'current fields version changed')
-  const requestHash = await fieldsRequestHash({ ref, revisionId, expectedVersion: mutation.expectedVersion, parentRevisionId: mutation.parentRevisionId })
-  const existing = await readFieldsReceipt(tx, mutation.operationId)
-  if (existing) {
-    assertReceiptReplay(existing, { kind: 'fields:restore-revision', context: authorized, requestHash })
-    const result = record(existing.result, 'restore receipt')
-    if (typeof result.version !== 'string' || typeof result.revisionId !== 'string') throw new FieldsLifecycleError('integrity', 'restore receipt is malformed')
-    return Object.freeze({ version: result.version, revision: await requireRevision(tx, ref, result.revisionId) })
-  }
-
-  await writeValueNodes(tx, ref, await restoreValueNodes(tx, ref, source, current, context))
-  if (source.blockDocument) {
-    const version = Number((await readEntityBlock(tx, ref))?.version ?? 0) + 1
-    await tx.execute(blockSnapshotStatement(ref, source.blockDocument, restoredBlockPins(source.blockDocument),
-      mutation.parentRevisionId, authorized.actor.userId, version))
-  } else if (current.blockDocument) {
-    await tx.execute(deleteBlockSnapshot(ref))
-  }
-
-  const restored = await snapshotEntity(tx, ref, context)
-  const restoreRevision = await insertRevision(tx, {
-    id: crypto.randomUUID(),
-    ref,
-    parentRevisionId: mutation.parentRevisionId,
-    kind: 'revision',
-    snapshot: restored,
-    createdBy: authorized.actor.userId,
+  const entity = toEntity(input.ref), { revisionId, expectedVersion, parentRevisionId } = input, d1 = isD1Client(db)
+  assertParentRevision(parentRevisionId)
+  return changeRecord(db, actor, options, {
+    entity, action: 'revision.restored', operationId: input.operationId, kind: 'fields:restore-revision',
+    requestHash: await fieldsRequestHash({ ref: entity, revisionId, expectedVersion, parentRevisionId }),
+    again: async (reader, saved) => ({ version: String(saved.version), revision: await requireRevision(reader, entity, String(saved.revisionId)) }),
+    async plan(reader, context) {
+      await assertOldFieldsMoved(reader, db, d1)
+      const source = await requireRevision(reader, entity, revisionId)
+      const current = await readExpectedSnapshot(reader, entity, expectedVersion, context)
+      const { version, revision, writes } = await planRestore(reader, entity, source, current, parentRevisionId, context, d1)
+      return { checks: d1 ? [snapshotStillHolds(entity, current)] : [], writes, saved: { version, revisionId: revision.id }, result: { version, revision } }
+    },
   })
-  await writeFieldsReceipt(tx, {
-    operationId: mutation.operationId,
-    kind: 'fields:restore-revision',
-    context: authorized,
-    requestHash,
-    result: storage({ version: restored.version, revisionId: restoreRevision.id }),
-  })
-  return Object.freeze({ version: restored.version, revision: restoreRevision })
 }
 
 function boundedRestoreValue(value: unknown): string {
@@ -956,7 +875,10 @@ export function insertRestoredNodes(nodes: readonly FieldValueNodeRow[]): SQL {
       json_extract(value, '$.layoutKey'), json_extract(value, '$.nodeKind'), json_extract(value, '$.ordinal'),
       json_extract(value, '$.isNull'), json_extract(value, '$.valueText'), json_extract(value, '$.valueNumber'),
       json_extract(value, '$.valueBoolean'), json_extract(value, '$.valueDateTime'), json_extract(value, '$.valueRef'),
-      json_extract(value, '$.valueJson'), ${now}, ${now} FROM json_each(${boundedRestoreValue(nodes)})`
+      json_extract(value, '$.valueJson'), ${now}, ${now} FROM json_each(${boundedRestoreValue(
+        // SQLite would shorten a number with many digits, so it goes as text.
+        nodes.map((node) => node.valueNumber === null ? node : { ...node, valueNumber: String(node.valueNumber) }),
+      )})`
 }
 
 async function restoredBlockDocument(ref: EntityRef, revision: FieldsRevision, blockVersion: number | null): Promise<CurrentBlockDocument | null> {
@@ -1006,35 +928,14 @@ export async function prepareRestoreFieldsRevisionD1(
     return restoreContribution(guards, hostEvidence, [], result)
   }
 
-  const current = await snapshotEntity(reader, ref, context)
-  if (current.version !== mutation.expectedVersion) throw new FieldsLifecycleError('stale-version', 'current fields version changed')
-  const nodes = await restoreValueNodes(reader, ref, source, current, context)
-  const fields = await projectFieldNodes(reader, nodes.map(node => ({ ...node })), context)
-  const projectedBlock = source.blockDocument ? {
-    version: Number((await readEntityBlock(reader, ref))?.version ?? 0) + 1,
-    document: boundedRestoreValue(source.blockDocument), definitionVersions: restoredBlockPins(source.blockDocument),
-  } : undefined
-  const projected = await projectEntitySnapshot(fields, [], projectedBlock)
-  const revision = buildRevision({ id: crypto.randomUUID(), ref, parentRevisionId: mutation.parentRevisionId,
-    kind: 'revision', snapshot: projected, createdBy: authorized.actor.userId })
-  const version = projected.version
-  const blockVersion = projectedBlock?.version ?? null
+  const current = await readExpectedSnapshot(reader, ref, mutation.expectedVersion, context)
+  const { version, revision, blockVersion, writes } = await planRestore(reader, ref, source, current, mutation.parentRevisionId, authorized, true)
   const result = Object.freeze({ version, revision, blockDocument: await restoredBlockDocument(ref, revision, blockVersion) })
-  const instructions = [sql`DELETE FROM field_value_nodes WHERE entity_type = ${ref.entityType} AND entity_id = ${ref.entityId}`]
-  if (nodes.length) instructions.push(insertRestoredNodes(nodes))
-  if (source.blockDocument && projectedBlock) {
-    instructions.push(blockSnapshotStatement(ref, source.blockDocument, projectedBlock.definitionVersions,
-      mutation.parentRevisionId, authorized.actor.userId, projectedBlock.version))
-  } else if (current.blockDocument) {
-    instructions.push(deleteBlockSnapshot(ref))
-  }
-  boundedRestoreValue(revision.definitionVersions)
-  boundedRestoreValue(revision.values)
-  instructions.push(insertRevisionStatement(revision), sql`INSERT INTO fields_operation_receipts
+  writes.push(sql`INSERT INTO fields_operation_receipts
     (operation_id, kind, principal_scope, request_hash, result, created_at)
     VALUES (${mutation.operationId}, ${kind}, ${principalScope(authorized)}, ${requestHash},
       ${JSON.stringify({ version, revisionId: revision.id, blockVersion })}, ${revision.createdAt.toISOString()})`)
-  return restoreContribution(guards, hostEvidence, instructions.map(statement => db.prepare(statement)), result)
+  return restoreContribution(guards, hostEvidence, writes.map(statement => db.prepare(statement)), result)
 }
 
 function restoreContribution(guards: readonly D1BatchItem[], hostEvidence: readonly D1BatchItem[],

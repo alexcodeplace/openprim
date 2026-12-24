@@ -255,64 +255,26 @@ describe.each(await bothDatabases())('translations on %s', (_name, h) => {
       expect(row?.manualOverride).toBe(false)
     })
 
-    it('overwrites an existing STALE row', async () => {
-      await setTranslation(db, {
-        entityType: 'deal',
-        entityId: 'd1',
-        fieldKey: 'title',
-        locale: 'en',
-        value: 'EN title',
-        sourceHash: 'hash-v1',
-      })
+    it('keeps the text of a STALE row, and remembers since when it fails', async () => {
+      const title = { entityType: 'deal', entityId: 'd1', fieldKey: 'title', locale: 'en' }
+      await setTranslation(db, { ...title, value: 'EN title', sourceHash: 'hash-v1', modelId: 'gpt-4' })
+      await markStale(db, { entityType: 'deal', entityId: 'd1', fieldHashes: { title: 'hash-v2' } })
+      await db.update(translationValue).set({ translatedAt: new Date(0) })
 
-      await markStale(db, {
-        entityType: 'deal',
-        entityId: 'd1',
-        fieldHashes: { title: 'hash-v2' },
-      })
+      await markFailed(db, { ...title, sourceHash: 'hash-v2', modelId: 'other' })
+      const first = await readRow('deal', 'd1', 'title', 'en')
+      expect(first).toMatchObject({ status: 'FAILED', value: 'EN title', sourceHash: 'hash-v1', modelId: 'gpt-4' })
+      expect(first!.translatedAt!.getTime()).toBeGreaterThan(0)
 
-      await markFailed(db, {
-        entityType: 'deal',
-        entityId: 'd1',
-        fieldKey: 'title',
-        locale: 'en',
-        sourceHash: 'hash-v2',
-        modelId: 'gpt-4',
-      })
+      const since = new Date('2026-01-01T00:00:00.000Z')
+      await db.update(translationValue).set({ translatedAt: since })
+      await markFailed(db, title)
+      expect((await readRow('deal', 'd1', 'title', 'en'))!.translatedAt).toEqual(since)
 
-      const row = await readRow('deal', 'd1', 'title', 'en')
-      expect(row?.status).toBe('FAILED')
-      expect(row?.value).toBe('')
-    })
-
-    it('sets translatedAt to null', async () => {
-      await setTranslation(db, {
-        entityType: 'deal',
-        entityId: 'd1',
-        fieldKey: 'title',
-        locale: 'en',
-        value: 'EN title',
-        sourceHash: 'hash-v1',
-      })
-
-      await markStale(db, {
-        entityType: 'deal',
-        entityId: 'd1',
-        fieldHashes: { title: 'hash-v2' },
-      })
-
-      await markFailed(db, {
-        entityType: 'deal',
-        entityId: 'd1',
-        fieldKey: 'title',
-        locale: 'en',
-        sourceHash: 'hash-v2',
-        modelId: 'gpt-4',
-      })
-
-      const row = await readRow('deal', 'd1', 'title', 'en')
-      expect(row?.status).toBe('FAILED')
-      expect(row?.translatedAt).toBeNull()
+      // A row of an older version does not say since when.
+      await db.update(translationValue).set({ value: '', translatedAt: null })
+      await markFailed(db, title)
+      expect((await readRow('deal', 'd1', 'title', 'en'))!.translatedAt).toBeInstanceOf(Date)
     })
 
     it('throws UnknownLocaleError for unknown or inactive locale', async () => {

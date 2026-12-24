@@ -41,11 +41,45 @@ The same calls work on Postgres and on Cloudflare D1. The example runs on PGlite
 - `setValues` keeps the fields that you leave out, and `null` removes one. With `version`, it does not overwrite what somebody else saved in the meantime.
 - `onChange` returns queries of yours, for example for an audit log. They are saved together with the values.
 - `removeValues` deletes all fields of a record that you delete.
+- A field with `readOnly` changes only when `actor` has the right `fields.editReadOnly`, or is `system` from `@openprim/util/actor`.
 - Rich text needs `sanitize`, a function that cleans HTML.
 
 You check whether someone may see or change a record. `setValues` and `removeValues` only ask for the right `fields.edit`, and `getValues` asks for nothing.
 
 You also get repeaters, groups in groups, content blocks, options pages, revisions, and import and export. For these, write a group as a full definition, with `title`, `active` and `settings` for each field.
+
+Blocks, options pages and versions take the same four things: the database, the person, what to do, and your options.
+
+```ts
+const options = { authorization } // throws when this person may not do it
+const { version } = await getOptionsValues(db, actor, { key: 'site' }, options)
+await setOptionsValues(db, actor, { key: 'site', values: { footer: { text: 'Hello' } }, expectedVersion: version, operationId }, options)
+```
+
+`getBlockDocument`, `setBlockDocument`, `deleteBlockDocument`, `captureFieldsRevision` and `restoreFieldsRevision` work the same way. They refuse when somebody else saved in the meantime, and the same `operationId` changes nothing the second time.
+
+## Fields in the browser
+
+One route is the whole server side, in Astro, Hono or a Worker:
+
+```ts
+import { handleFields } from '@openprim/fields/http'
+
+export const ALL = ({ request }: { request: Request }) =>
+  handleFields(request, {
+    db,
+    origin: 'https://app.example.com',
+    actor: (answer) => auth.require(request, 'editor', answer),
+    mayEdit: ({ type, id }, actor) => type === 'product' && mayEditProduct(id, actor),
+  })
+```
+
+`httpFields('/api/admin/fields')` from [`@openprim/fields-react`](https://www.npmjs.com/package/@openprim/fields-react) speaks to it. Its `getValues` gives the values of a record together with the groups that it has fields from, and `setValues` saves them.
+
+- `mayEdit` says whether this person may change this record. It is asked before its values are read, too.
+- `where` tells what else is true for a record when a group is not for the whole type, for example `({ id }) => ({ subType: 'chair' })`.
+- With `definitions`, people can also list, create and change groups. It takes the `options` of the next part.
+- It takes `sanitize`, `mayLink`, `media` and `onChange` as `setValues` does.
 
 ## Definitions that change while the app runs
 
@@ -59,10 +93,12 @@ const { token } = await previewFieldGroupChange(db, actor, { key: 'specs', expec
 await applyFieldGroupChange(db, actor, { key: 'specs', impactToken: token, strategy, operationId }, options) // refuses when something changed since
 ```
 
-`authorization` has two functions of yours, which throw when this person may not do it. Blocks and options pages have the same calls: `createFieldBlock`, `previewFieldBlockChange`, `applyFieldBlockChange`, `createOptionsPage`, `updateOptionsPage`, `previewOptionsPageDeactivation` and `applyOptionsPageDeactivation`.
+`authorization` has two functions of yours, which throw when this person may not do it. They are asked before the change is saved. If a right has to be there still at the moment of saving, let `onChange` return a query that fails without it. Blocks and options pages have the same calls: `createFieldBlock`, `previewFieldBlockChange`, `applyFieldBlockChange`, `createOptionsPage`, `updateOptionsPage`, `previewOptionsPageDeactivation` and `applyOptionsPageDeactivation`.
 
 To delete the values as well, make a backup with `exportFieldsBackup` and pass `backups`, which says where it is. `restoreFieldsBackup` brings them back. On D1, the backup has to be in a table, and `backups.verify` and `backups.read` have to read it with the `db` they get.
 
 ## From an older version
 
-Run `moveOldFields(db, { groups })` once after `pushSchema`, with the groups from your code. It copies what is in `field_values` and `field_groups`, and leaves those tables as they are. On D1, call it again until `done` is true.
+Stop the older version of your app. Then run `moveOldFields(db, { groups })` after `pushSchema`, with the groups from your code. It copies what is in `field_values` and `field_groups`, and leaves those tables as they are. On D1, call it again until `done` is true. Until then, reading and saving values throws.
+
+When it finds values without a group, it throws and names them. Add the group, or say that you don't need them: `leave: ['old_group.title']`.

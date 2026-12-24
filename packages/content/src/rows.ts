@@ -27,6 +27,14 @@ export async function lockContentDefinitions(db: ContentSqlReader, kind: 'type' 
   await db.execute(sql`SELECT key FROM ${sql.identifier(`content_${kind}_definitions`)} ORDER BY key FOR UPDATE`)
 }
 
+/**
+ * For whoever writes entries. It lets others write too, but a change of a type or status waits until this transaction ends, and then it
+ * takes the entry along. Ask for it before any entry is locked. D1 checks the definitions in its batch.
+ */
+export async function holdContentDefinitions(db: ContentSqlReader): Promise<void> {
+  for (const kind of ['type', 'status']) await db.execute(sql`SELECT key FROM ${sql.identifier(`content_${kind}_definitions`)} ORDER BY key FOR SHARE`)
+}
+
 /** False for rows of an import that is not published yet. Nobody sees them until then. */
 export function finishedImport(table: 'content_type_definitions' | 'content_status_definitions' | 'content_definition_versions' | 'content_entries' | 'content_terms' | 'content_revisions'): SQL {
   const session = sql.raw(`${table}.host_session_id`)

@@ -1,8 +1,9 @@
 import { isD1Client } from '@openprim/db/locking'
+import { writeOnce } from '@openprim/db/one-write'
 import { sql, type SQL, type SQLWrapper } from 'drizzle-orm'
 import { assertCan, type Actor } from '@openprim/util/actor'
 import { UUID_RE, type TermRef } from './model.js'
-import { writeOnce, type Reader } from './one-write.js'
+import type { Reader } from './one-write.js'
 import type { ContentDb } from './query.js'
 import { finishedImport, readRows, type ContentSqlReader } from './rows.js'
 
@@ -68,7 +69,7 @@ export interface TermChange {
   readonly after: TermRef | null
 }
 export interface TermChangeOptions {
-  /** Returns queries of yours, for example for an audit log. They are saved together with the change, or not at all. */
+  /** Returns queries of yours, and does nothing else, as in `ChangeOptions`. They are saved together with the change, or not at all. */
   onChange?(change: TermChange): readonly SQLWrapper[]
 }
 
@@ -150,7 +151,7 @@ export async function deleteTerm(db: ContentDb, actor: Actor, id: string, option
 
 /** Changes of one taxonomy take turns, so that two of them can't make a circle. */
 function change<T>(db: ContentDb, taxonomy: string, plan: (terms: TermRef[]) => { result: T; writes: readonly SQLWrapper[] }): Promise<T> {
-  return writeOnce(db, `terms ${taxonomy}`, async (reader: Reader) => {
+  return writeOnce(db, { lock: `@openprim/content:terms ${taxonomy}` }, async (reader: Reader) => {
     const terms = await readTerms(reader, taxonomy)
     const { result, writes } = plan(terms)
     return { result, writes, checks: isD1Client(db) ? [stillThere(taxonomy, terms)] : [] }

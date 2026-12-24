@@ -79,6 +79,7 @@ describe.each(await bothDatabases())('changes of field definitions on %s', (name
     expect(rowsOf(await db.execute(sql`SELECT node_id FROM field_value_nodes WHERE group_key = 'profile'`))).toEqual([])
 
     const { destinationCorpusHash } = await calls.previewFieldsBackupRestore(db, actor, { ...target, manifest }, { ...options, backups })
+    await expect(calls.previewFieldsBackupRestore(db, actor, { kind: 'group', key: 'other', manifest }, { ...options, backups })).rejects.toThrow()
     await calls.restoreFieldsBackup(db, actor, { ...target, manifest, destinationCorpusHash, operationId: 'restore-1' }, { ...options, backups })
     expect((await getValues(db, ann)).values).toEqual({ profile: { headline: 'Carpenter' } })
     expect(seen.at(-1)).toMatchObject({ action: 'backup.restored', key: 'profile', detail: { kind: 'backupRestored' } })
@@ -92,6 +93,11 @@ describe.each(await bothDatabases())('changes of field definitions on %s', (name
 
     await calls.createOptionsPage(db, actor, { definition: site, operationId: 'page-1' }, options)
     expect(await calls.updateOptionsPage(db, actor, { key: 'site', patch: { title: 'Shop' }, expectedVersion: 1, operationId: 'page-2' }, options)).toMatchObject({ title: 'Shop', version: 2 })
+    await calls.createFieldBlock(db, actor, { definition: { key: 'unused', title: 'Unused', fieldGroupKeys: ['profile'] }, operationId: 'block-3' }, { authorization })
+    const removal = await calls.previewFieldBlockChange(db, actor, { key: 'unused', expectedVersion: 1, delete: true, strategy }, options)
+    const change = { impactToken: removal.token, strategy, operationId: 'block-4' }
+    await expect(calls.applyFieldBlockChange(db, actor, { ...change, key: 'hero' }, options)).rejects.toMatchObject({ field: 'key' })
+    expect(await calls.applyFieldBlockChange(db, actor, { ...change, key: 'unused' }, { authorization })).toBeNull()
     const impact = await calls.previewOptionsPageDeactivation(db, actor, { key: 'site', expectedVersion: 2 }, options)
     expect(await calls.applyOptionsPageDeactivation(db, actor, { key: 'site', impactToken: impact.token, strategy: { kind: 'retain' }, operationId: 'page-3' }, options)).toMatchObject({ active: false })
     expect(seen.slice(-5).map(({ action }) => action)).toEqual(['block.created', 'block.changed', 'optionsPage.created', 'optionsPage.changed', 'optionsPage.changed'])

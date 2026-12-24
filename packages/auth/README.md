@@ -91,7 +91,7 @@ handleAuth(request, {
   },
   background: (work) => context.waitUntil(work), // on a server of your own: () => {}
   rateLimit: env.EMAIL_LIMITER, // emails to one address, such as 3 in 10 minutes
-  visitorLimit: limitVisitors(env.VISITOR_LIMITER, (request) => request.headers.get('cf-connecting-ip')), // from one visitor, such as 20
+  visitorLimit: limitVisitors(env.VISITOR_LIMITER, (request) => request.headers.get('cf-connecting-ip')), // from one visitor, such as 20. From @openprim/util/rate-limit
 })
 ```
 

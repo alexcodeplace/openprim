@@ -12,6 +12,7 @@ import {
   type Sanitize,
   type TermRef,
 } from './model.js'
+import { finishedImport, followDefinition, holdContentDefinitions } from './rows.js'
 import { contentEntries, contentEntryTerms, contentStatusDefinitions, contentTerms, contentTypeDefinitions, type ContentSchema } from './schema.js'
 
 export type { Actor } from '@openprim/util/actor'
@@ -273,10 +274,10 @@ export async function exportContent(
   const rows = await db
     .select(readCols())
     .from(contentEntries)
-    .where(types && drizzle.inArray(contentEntries.type, types))
+    .where(drizzle.and(types && drizzle.inArray(contentEntries.type, types), finishedImport('content_entries')))
     .orderBy(contentEntries.id)
   const links = await db.select().from(contentEntryTerms)
-  const terms = await db.select(TERM_COLS).from(contentTerms).orderBy(contentTerms.depth, contentTerms.name, contentTerms.id)
+  const terms = await db.select(TERM_COLS).from(contentTerms).where(finishedImport('content_terms')).orderBy(contentTerms.depth, contentTerms.name, contentTerms.id)
 
   const termAt = new Map(terms.map((term, index) => [term.id, index]))
   const termsOf = new Map<string, number[]>()
@@ -457,6 +458,8 @@ async function runImport(
         if (lostPassword) closed.push(entry.ref)
       } else conflicts.push(`${entry.ref}: somebody saved it here during the import`)
     }
+    // A merge has no transaction, so a type can have changed since it was read.
+    if (mode === 'merge') for (const kind of ['type', 'status'] as const) await db.execute(followDefinition(kind))
   } catch {
     // generic — never echo a raw driver error (info-disclosure floor).
     throw new ContentMigrateError('write failed')
@@ -486,5 +489,8 @@ export async function importContent(
   }
   if (mode !== 'replace') return runImport(db, archive, { actor, mode, sanitize })
   assertTransactional(db)
-  return db.transaction((tx) => runImport(tx, archive, { actor, mode, sanitize }))
+  return db.transaction(async (tx) => {
+    await holdContentDefinitions(tx)
+    return runImport(tx, archive, { actor, mode, sanitize })
+  })
 }

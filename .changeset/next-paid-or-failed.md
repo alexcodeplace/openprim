@@ -17,4 +17,6 @@
 
 **Do you give something back after `failOrder`, such as stock? Do it only when it returns true.** It threw for a paid order before, so the lines after it didn't run. TypeScript doesn't show this.
 
+`tx` in `onSettle` and `onFail` of the checkout has the type `PostgresTransaction`, so `consume(tx, …)`, `release(tx, …)` and `releasePromo(tx, …)` take it without a cast. Functions that you wrote for `Transaction` still fit.
+
 Money that comes for an order that has ended still throws in `markPaid`, and the checkout still hands it to `onLatePayment` or `onProblem`.

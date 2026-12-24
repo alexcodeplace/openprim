@@ -5,6 +5,7 @@ import { bothDatabases } from './d1-harness.js'
 import type { ContentDefinitionAuthorization, ContentDefinitionEvent } from './definition-lifecycle.js'
 import * as definitions from './definitions.js'
 import { bookType } from './lifecycle.test-helpers.js'
+import { registerContentTypes } from './register.js'
 import { resolveContentType, resolveContentTypes, defineContentType } from './registry.js'
 import { readRows } from './rows.js'
 import { defineContentStatus, resolveContentStatus, resolveContentStatuses, type ContentStatusDefinition } from './status.js'
@@ -75,6 +76,11 @@ describe.each(await bothDatabases())('changes of types and statuses on %s', (_na
       typeStrategies: {}, statusStrategies: {},
     }
     const expectedCurrentVersion = await definitions.readContentCodeRegistryVersion(db, actor, options)
+    const notThisType: ContentDefinitionAuthorization = { assert: async (_db, _actor, _action, key) => {
+      if (key === 'page') throw new Error('not this type')
+      return { policyVersion: 'v1' }
+    } }
+    await expect(definitions.previewContentCodeReconciliation(db, actor, { ...plan, expectedCurrentVersion }, { authorization: notThisType })).rejects.toThrow('not this type')
     const { token } = await definitions.previewContentCodeReconciliation(db, actor, { ...plan, expectedCurrentVersion }, options)
     await definitions.applyContentCodeReconciliation(db, actor, { ...plan, planToken: token, operationId: 'code-v1' }, options)
     expect(await resolveContentType(db, 'page')).toMatchObject({ origin: 'code', active: true })
@@ -87,5 +93,16 @@ describe.each(await bothDatabases())('changes of types and statuses on %s', (_na
     expect((await resolveContentTypes(db)).map(({ key }) => key)).toEqual(['page'])
     expect((await resolveContentStatuses(db)).map(({ key }) => key)).toEqual(['draft'])
     await expect(resolveContentType(db, 'book')).rejects.toMatchObject({ code: 'definition-not-found' })
+  })
+
+  it('lets a type come back that was deleted', async () => {
+    const short = defineContentType({ key: 'short', name: 'Short', public: false })
+    const { origin: _origin, ...definition } = short
+    await definitions.createContentType(db, actor, { definition, operationId: 'short' }, options)
+    const strategies = [{ kind: 'reject' }] as const
+    const { token } = await definitions.previewContentTypeChange(db, actor, { key: 'short', expectedVersion: 1, delete: true, strategies }, options)
+    expect(await definitions.applyContentTypeChange(db, actor, { impactToken: token, operationId: 'short-gone', strategies }, options)).toBeNull()
+    await registerContentTypes(db, [short], { statuses: [] })
+    expect(await resolveContentType(db, 'short')).toMatchObject({ origin: 'code', version: 1, revision: 3 })
   })
 })

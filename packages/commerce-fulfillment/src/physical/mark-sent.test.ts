@@ -172,7 +172,8 @@ describe('markSent (real Postgres)', () => {
     const [vendorId, other] = [crypto.randomUUID(), crypto.randomUUID()]
     const { ids, send, status, parcel } = await setup([{ vendorId }, { vendorId: other }])
     await expect(send({ lineIds: [ids[1]!] }, seller(vendorId))).rejects.toMatchObject(code('SHIPMENT_NOT_FOUND'))
-    for (const actor of [seller(crypto.randomUUID()), seller(''), { userId: crypto.randomUUID(), capabilities: ['orders.read'] }]) {
+    for (const actor of [seller(crypto.randomUUID()), seller(''), { userId: crypto.randomUUID(), capabilities: ['orders.read'] },
+      { userId: crypto.randomUUID(), capabilities: 'orders.manage' as unknown as string[] }, { userId: crypto.randomUUID() } as OrderActor]) {
       await expect(send({}, actor)).rejects.toMatchObject(code('SHIPMENT_NOT_FOUND'))
     }
     expect(await send({}, seller(vendorId))).toMatchObject({ sent: [{ lineIds: [ids[0]] }], shipments: [{ lineIds: [ids[0]] }], everythingSent: false })
