@@ -12,24 +12,23 @@ async function setup(more: Partial<HandleAuthOptions> = {}) {
   const db = createPgliteClient({ schema: { ...customAuthSchema, ...linksSchema } })
   await pushSchema(db)
   await pushLinks(db)
-  const auth = createCustomAuth({ db, origin, roles: { user: ['content.read'] }, jwtSecrets: ['fixture-only signing key'], pepper: 'fixture-only pepper' })
+  const auth = createCustomAuth({ db, origin, roles: { user: ['content.read'], editor: ['content.publish'] }, jwtSecrets: ['fixture-only signing key'], pepper: 'fixture-only pepper' })
   const links = dbLinks(db as LinksDb)
   const mails: { email: string; secret: string }[] = []
   const working: Promise<void>[] = []
-  const sendLink = async (email: string, userId: string) => {
-    mails.push({ email, secret: await links.issue(db as LinksDb, { purpose: 'password', userId, minutes: 60 }) })
+  const sendLink = async (email: string) => {
+    const user = await auth.getUser({ email })
+    if (user?.status !== 'active') return
+    mails.push({ email, secret: await links.issue(db as LinksDb, { purpose: 'password', userId: user.userId, minutes: 60 }) })
   }
   const report = vi.fn()
   const options = {
     auth, origin, report,
     async signUp(email: string) {
-      const user = await auth.getUser({ email }) ?? await auth.createUser({ email })
-      await sendLink(email, user.userId)
+      if (!(await auth.getUser({ email }))) await auth.createUser({ email, roles: ['user'] })
+      await sendLink(email)
     },
-    async requestPasswordReset(email: string) {
-      const user = await auth.getUser({ email })
-      if (user?.status === 'active') await sendLink(email, user.userId)
-    },
+    requestPasswordReset: sendLink,
     async resetPassword(token: string, password: string) {
       const userId = await links.use(db as LinksDb, { purpose: 'password', secret: token })
       if (userId) await auth.setPassword(userId, password)
@@ -108,6 +107,21 @@ describe('handleAuth', () => {
     expect((await app.ask('POST', { action: 'sign-in', email, password: 'a new password' })).status).toBe(200)
     const again = await app.ask('POST', { action: 'reset-password', token, password: 'another password' })
     expect([again.status, await again.json()]).toMatchObject([400, { error: { code: 'LINK_OVER' } }])
+  })
+
+  it('sends an email to people with an account who may come in, and leaves an invited one its role', async () => {
+    const { userId } = await app.auth.createUser({ email: 'invited@example.com', roles: ['editor'] })
+    for (const action of ['sign-up', 'request-password-reset']) {
+      for (const email of ['ann@example.com', 'invited@example.com', 'disabled@example.com']) expect((await app.ask('POST', { action, email })).status).toBe(202)
+    }
+    expect((await app.ask('POST', { action: 'request-password-reset', email: 'nobody@example.com' })).status).toBe(202)
+    await app.sent()
+    expect(app.report).not.toHaveBeenCalled()
+    expect(app.mails.map(({ email }) => email).sort()).toEqual(['ann@example.com', 'ann@example.com', 'invited@example.com', 'invited@example.com'])
+    expect(await app.auth.getUser({ email: 'invited@example.com' })).toMatchObject({ userId, roles: ['editor'] })
+    // Nobody lost the password that they had.
+    expect((await app.ask('POST', { action: 'sign-in', email: 'ann@example.com', password: 'right password' })).status).toBe(200)
+    expect(await app.auth.getUser({ email: 'nobody@example.com' })).toBeNull()
   })
 
   it('refuses every change from another website', async () => {

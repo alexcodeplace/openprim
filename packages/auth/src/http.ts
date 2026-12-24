@@ -16,12 +16,13 @@ type Emails = {
   requestPasswordReset?(email: string): Promise<void>
   /**
    * Gets the work of these two, because the answer does not wait for it: the time it takes would tell who has an account. On Workers,
-   * `(work) => context.waitUntil(work)`. On a server of your own, `() => {}`. Errors go to `report`.
+   * `(work) => context.waitUntil(work)`. On a server of your own, `() => {}`. Errors go to `report`. What is not done when the server stops
+   * is lost.
    */
   background(work: Promise<void>): void
   /** Asked before an email goes out, once for the address and, with `getIp`, once for the visitor. */
   rateLimit: RateLimit
-  /** The address of the visitor, from a header that your host sets: `(request) => request.headers.get('cf-connecting-ip')`. */
+  /** Without it, one visitor can try any number of addresses. The address of the visitor, from a header that your host sets: `(request) => request.headers.get('cf-connecting-ip')`. */
   getIp?(request: AuthRequest): string | null | undefined
 }
 type NoEmails = { [Name in keyof Emails]?: undefined }
