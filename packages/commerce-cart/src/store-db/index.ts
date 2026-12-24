@@ -1,5 +1,6 @@
-import { and, asc, eq, isNull, sql } from 'drizzle-orm'
+import { and, asc, eq, isNull } from 'drizzle-orm'
 import type { Querier, PostgresTransaction, TransactionalDatabase } from '@openprim/db'
+import { lock } from '@openprim/db/locking'
 import { CartValidationError } from '../errors.js'
 import { mergeCarts } from '../merge.js'
 import { emptyCart, subtotalOf } from '../reduce.js'
@@ -41,12 +42,8 @@ async function saveCart<S extends CartSchema>(tx: PostgresTransaction<S>, { id, 
   })))
 }
 
-/** Others who want the same lock wait until the transaction ends. A cart that is not there yet has no row to lock. */
-async function lock<S extends CartSchema>(tx: PostgresTransaction<S>, name: string): Promise<void> {
-  await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${name}, 0))`)
-}
-
-const lockCart = <S extends CartSchema>(tx: PostgresTransaction<S>, cartId: string) => lock(tx, `cart:${cartId}`)
+/** By its name, because a cart that is not there yet has no row to lock. */
+const lockCart = <S extends CartSchema>(tx: PostgresTransaction<S>, cartId: string) => lock(tx, `@openprim/commerce-cart:cart ${cartId}`)
 
 /** Two sign-ins at once can have left a user two carts, in earlier versions. The older one is theirs. */
 async function findCart<S extends CartSchema>(tx: Querier<S>, owner: CartOwner): Promise<string | null> {
@@ -59,7 +56,7 @@ async function findCart<S extends CartSchema>(tx: Querier<S>, owner: CartOwner):
 }
 
 async function findOrCreateUserCart<S extends CartSchema>(tx: PostgresTransaction<S>, userId: string): Promise<string> {
-  await lock(tx, `cart-user:${userId}`)
+  await lock(tx, `@openprim/commerce-cart:user ${userId}`)
   const found = await findCart(tx, { userId })
   if (found) return found
   const now = new Date()

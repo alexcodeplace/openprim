@@ -159,7 +159,7 @@ describe('@openprim/invoicing', () => {
     `)
 
     expect(result).toEqual({ ok: true, result: expected })
-    expect(unwrapTestRows(staleStamp)).toHaveLength(0)
+    expect(staleStamp).toHaveLength(0)
     expect(provider.issueCallCount.current).toBe(1)
     expect(await countInvoiceDocuments(db)).toBe(1)
   })
@@ -189,8 +189,8 @@ describe('@openprim/invoicing', () => {
       RETURNING idempotency_key
     `)
 
-    expect(unwrapTestRows(wrongRelease)).toHaveLength(0)
-    expect(unwrapTestRows(rightRelease)).toHaveLength(1)
+    expect(wrongRelease).toHaveLength(0)
+    expect(rightRelease).toHaveLength(1)
   })
 
   it('requires reconciliation for a stale pending row after the provider was called', async () => {
@@ -242,12 +242,8 @@ it('keeps the rows of a table that an app made itself, and refuses one that coul
 
     await remake('')
     await expect(pushSchema(db)).rejects.toThrow()
-    expect(unwrapTestRows(await db.execute(sql`SELECT 1 FROM information_schema.columns WHERE table_name = 'invoice_document' AND column_name = 'claim_token'`))).toEqual([])
+    expect((await db.execute(sql`SELECT 1 FROM information_schema.columns WHERE table_name = 'invoice_document' AND column_name = 'claim_token'`))).toEqual([])
   } finally {
     await close()
   }
 })
-
-function unwrapTestRows(result: unknown): unknown[] {
-  return (Array.isArray(result) ? result : (result as { rows?: unknown[] }).rows) ?? []
-}

@@ -34,8 +34,8 @@ describe('metering internal helpers', () => {
     const tx = fakeTransaction(async (query) => {
       statements.push(query)
       return statements.length === 1
-        ? { rows: [] }
-        : { rows: [{ committed: 4n, reserved: 2n }] }
+        ? []
+        : [{ committed: 4n, reserved: 2n }]
     })
 
     await expect(lockCounter(tx as never, key)).resolves.toEqual({
@@ -54,8 +54,8 @@ describe('metering internal helpers', () => {
   it('rejects oversized counter quantities before bigint conversion', async () => {
     const tx = fakeTransaction(async (query) =>
       queryText(query).includes('insert into metering_counter')
-        ? { rows: [] }
-        : { rows: [{ committed: '1'.repeat(101), reserved: '0' }] },
+        ? []
+        : [{ committed: '1'.repeat(101), reserved: '0' }],
     )
 
     await expect(lockCounter(tx as never, key)).rejects.toThrow('too many digits')
@@ -65,7 +65,7 @@ describe('metering internal helpers', () => {
     let statement: unknown
     const tx = fakeTransaction(async (query) => {
       statement = query
-      return { rows: [] }
+      return []
     })
 
     await applyDelta(tx as never, key, { committed: 3n, reserved: -1n })

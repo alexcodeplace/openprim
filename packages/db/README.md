@@ -22,8 +22,8 @@ await pool.end()
 
 Install the optional `pg` peer only when selecting this adapter. The host owns pool settings,
 lifecycle and error reporting. The adapter performs no migration, eager query or automatic
-connection closure. It retains NodePgDatabase raw result typing and schema relational queries,
-while its transaction callback is assignable to `PostgresTransaction`.
+connection closure. It keeps the relational queries of NodePgDatabase, and its transaction callback is assignable to
+`PostgresTransaction`.
 
 Do not cast arbitrary database/client objects into `PostgresTransaction`. The capability
 exists only inside the original adapter callback, is different in nested savepoints and is
@@ -54,6 +54,21 @@ fit into `db.batch([…])`: they succeed or fail together, in one request over H
 - Node needs version 22 for the connection.
 - To keep connections open, or for time limits in a transaction, there is `createNeonServerlessClient` in `@openprim/db/neon-serverless`.
 
+## SQL that you write yourself
+
+`execute` gives a plain list of rows, with every client of this package and with D1, also in a transaction:
+
+```ts
+import { sql } from 'drizzle-orm'
+
+const [post] = await db.execute<{ id: string; title: string }>(sql`SELECT id, title FROM posts WHERE id = ${id}`)
+
+const closed = await db.execute<{ id: string }>(sql`UPDATE posts SET closed = true WHERE author = ${userId} RETURNING id`)
+closed.length // how many
+```
+
+Drivers count the changed rows in different ways, and some not at all. `RETURNING` gives them with every driver.
+
 ## Your own Drizzle client
 
 If your app already has a Drizzle client, keep it. `fromDrizzle` gives the packages what they need, for the client and for a
@@ -70,7 +85,8 @@ await db.transaction(async (tx) => {
 })
 ```
 
-- Your own `db` and `tx` stay as they are, and `execute` still gives you what your driver gives.
+- Your own `db` and `tx` stay as they are: their `execute` still gives you what your driver gives. The packages need the handle of `fromDrizzle`,
+  whose `execute` gives [plain rows](#sql-that-you-write-yourself).
 - No cast is needed, and calling it again for the same client or transaction gives the same handle.
 - In a transaction that you opened, two checks are missing: that it is still open, and that no error of ours was caught inside it. So
   let our errors through. `fromDrizzle(db).transaction(…)` has both checks.

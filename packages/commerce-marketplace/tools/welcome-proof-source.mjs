@@ -4,7 +4,7 @@ import { integer, pgTable, text, uuid } from 'drizzle-orm/pg-core'
 import { pushSchema as pushPromotionsSchema } from '@openprim/commerce-promotions'
 import { createProgramLink, recordProgramClick } from '@openprim/commerce-marketplace/programs'
 import { welcomeDbSchema, pushWelcomeSchema } from '@openprim/commerce-marketplace/welcome'
-import { schema as conversionSchema, prepare, users, fraudHost, addUser, rows } from './conversion-proof-source.mjs'
+import { schema as conversionSchema, prepare, users, fraudHost, addUser } from './conversion-proof-source.mjs'
 
 export const signup = pgTable('welcome_proof_signup', {
   userId: uuid('user_id').primaryKey(), eventId: text('event_id').notNull(), receiptId: uuid('receipt_id'),
@@ -44,7 +44,7 @@ export function signupHost(tx) {
   const original = fraudHost(tx)
   return { ...original,
     async userIdsWithEmail(email) {
-      const settings = rows(await tx.execute(sql`SELECT unavailable FROM welcome_proof_settings WHERE id=1`))[0]
+      const settings = (await tx.execute(sql`SELECT unavailable FROM welcome_proof_settings WHERE id=1`))[0]
       if (settings?.unavailable) throw new Error('private-native-welcome-source')
       return original.userIdsWithEmail(email)
     },

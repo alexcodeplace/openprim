@@ -167,7 +167,9 @@ describe('independent complete marketplace blueprint', () => {
       expect(encoded(document)).not.toContain(fx.sellerA.credential)
       expect(encoded(document)).not.toContain(fx.sellerB.credential)
     }
-    const programResult = await getPurchaseProgramResults(db, person(fx.buyer), paid.id)
+    const programResult = await getPurchaseProgramResults(db, fx.admin, paid.id)
+    // The buyer sees how the rewards stand, and not whose they are.
+    expect(encoded(await getPurchaseProgramResults(db, person(fx.buyer), paid.id))).not.toContain(fx.affiliate)
     const friend = programResult?.conversions.find(item => item.programKey === 'friends')
     const partner = programResult?.conversions.find(item => item.programKey === 'partners')
     expect(friend).toMatchObject({ state: 'credited', creditedMinor: 69n, beneficiaryUserId: fx.referrer, withdrawableAt: null })
@@ -219,7 +221,7 @@ describe('independent complete marketplace blueprint', () => {
     }))).rejects.toMatchObject({ code: 'ORDER_FINANCE_NOT_FOUND' })
     const originalRefund = await refund(paid, 'refund-reward-component', originalItem.id, originalItem.totalMinor)
     await deliverPending()
-    const reversed = (await getPurchaseProgramResults(db, person(fx.buyer), paid.id))!
+    const reversed = (await getPurchaseProgramResults(db, fx.admin, paid.id))!
     expect(reversed.conversions.find(item => item.id === friend.id)).toMatchObject({ creditedMinor: 69n, reversedMinor: 46n })
     expect(reversed.conversions.find(item => item.id === partner.id)).toMatchObject({ creditedMinor: 69n, reversedMinor: 46n })
     expect((await getAccountBalance(db, partnerTarget)).maturedMinor).toBe(23n)
@@ -232,7 +234,7 @@ describe('independent complete marketplace blueprint', () => {
     expect(refundDocs[0]?.document.originalDocumentId).not.toBeNull()
     await expect(db.transaction(tx => requestOrderRefund(tx, fx.admin, { orderId: paid.orderId, operationId: 'over-refund', items: [{ itemId: originalItem.id, amountMinor: 1n }] })))
       .rejects.toMatchObject({ code: 'ORDER_FINANCE_REFUND_EXCEEDS_ITEM' })
-    expect((await db.select().from(inventoryItem).where(eq(inventoryItem.skuId, fx.sellerA.selected.id)))[0]?.quantitySold).toBe(2)
+    expect((await db.select().from(inventoryItem).where(eq(inventoryItem.variantId, fx.sellerA.selected.id)))[0]?.quantitySold).toBe(2)
 
     const verifiedAt = await databaseTime(db)
     const destination = await db.transaction(tx => recordVerifiedSellerDestination(tx, { vendorId: fx.sellerB.vendorId,

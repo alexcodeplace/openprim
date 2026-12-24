@@ -18,11 +18,11 @@ describe('owner-bound inventory real PostgreSQL races', () => {
     }, { timeout: 5000, interval: 10 })
   }
   it('competing missing-row creator cannot have its ownership overwritten', async () => {
-    const skuId = crypto.randomUUID(), ready = deferred(), release = deferred(), started = deferred()
+    const variantId = crypto.randomUUID(), ready = deferred(), release = deferred(), started = deferred()
     let pidA = 0, pidB = 0
     const first = pg.db.transaction(async tx => {
       pidA = (await tx.execute<{ pid: number }>(sql`SELECT pg_backend_pid() AS pid`))[0]!.pid
-      await setInventory(tx, { skuId, vendorId: 'seller-a', quantityTotal: 7 })
+      await setInventory(tx, { variantId, vendorId: 'seller-a', quantityTotal: 7 })
       ready.resolve(); await release.promise
     })
     let second: Promise<{ ok: boolean; error?: unknown }> | undefined
@@ -31,22 +31,22 @@ describe('owner-bound inventory real PostgreSQL races', () => {
       second = pg.db.transaction(async tx => {
         pidB = (await tx.execute<{ pid: number }>(sql`SELECT pg_backend_pid() AS pid`))[0]!.pid
         started.resolve()
-        await setOwnedInventory(tx, { skuId, vendorId: 'seller-b', quantityTotal: 99 })
+        await setOwnedInventory(tx, { variantId, vendorId: 'seller-b', quantityTotal: 99 })
       }).then(() => ({ ok: true }), error => ({ ok: false, error }))
       await started.promise; await blocked(pidB, pidA)
       release.resolve(); await first
       expect(await second).toMatchObject({ ok: false, error: { code: 'INVENTORY_VALIDATION', field: 'vendorId' } })
-      expect((await pg.pool.query('SELECT vendor_id, quantity_total FROM inventory_item WHERE sku_id=$1', [skuId])).rows)
+      expect((await pg.pool.query('SELECT vendor_id, quantity_total FROM inventory_item WHERE sku_id=$1', [variantId])).rows)
         .toEqual([{ vendor_id: 'seller-a', quantity_total: 7 }])
     } finally { release.resolve(); await Promise.allSettled([first, ...(second ? [second] : [])]) }
   })
   it('sees a concurrently committed reservation before lowering the same owner total', async () => {
-    const skuId = crypto.randomUUID(), ready = deferred(), release = deferred(), started = deferred()
-    await pg.db.transaction(tx => setOwnedInventory(tx, { skuId, vendorId: 'seller-a', quantityTotal: 10 }))
+    const variantId = crypto.randomUUID(), ready = deferred(), release = deferred(), started = deferred()
+    await pg.db.transaction(tx => setOwnedInventory(tx, { variantId, vendorId: 'seller-a', quantityTotal: 10 }))
     let pidA = 0, pidB = 0
     const first = pg.db.transaction(async tx => {
       pidA = (await tx.execute<{ pid: number }>(sql`SELECT pg_backend_pid() AS pid`))[0]!.pid
-      await reserve(tx, { skuId, qty: 5, holderRef: 'buyer', now: new Date() })
+      await reserve(tx, { variantId, qty: 5, holderRef: 'buyer', now: new Date() })
       ready.resolve(); await release.promise
     })
     let second: Promise<{ ok: boolean; error?: unknown }> | undefined
@@ -55,12 +55,12 @@ describe('owner-bound inventory real PostgreSQL races', () => {
       second = pg.db.transaction(async tx => {
         pidB = (await tx.execute<{ pid: number }>(sql`SELECT pg_backend_pid() AS pid`))[0]!.pid
         started.resolve()
-        await setOwnedInventory(tx, { skuId, vendorId: 'seller-a', quantityTotal: 4 })
+        await setOwnedInventory(tx, { variantId, vendorId: 'seller-a', quantityTotal: 4 })
       }).then(() => ({ ok: true }), error => ({ ok: false, error }))
       await started.promise; await blocked(pidB, pidA)
       release.resolve(); await first
       expect(await second).toMatchObject({ ok: false, error: { code: 'INVENTORY_VALIDATION', field: 'quantityTotal' } })
-      expect((await pg.pool.query('SELECT quantity_total FROM inventory_item WHERE sku_id=$1', [skuId])).rows)
+      expect((await pg.pool.query('SELECT quantity_total FROM inventory_item WHERE sku_id=$1', [variantId])).rows)
         .toEqual([{ quantity_total: 10 }])
     } finally { release.resolve(); await Promise.allSettled([first, ...(second ? [second] : [])]) }
   })

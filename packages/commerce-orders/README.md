@@ -46,6 +46,12 @@ data for submission outside the transaction; repeated dispatch returns null. Unk
 pending outcomes retain capacity. Only an actual definitive provider rejection frees the
 claim for a new operation. A network exception is unknown, not definitive failure.
 
+A bank can send a refund back after it succeeded. Record it with the provider's ID of that refund:
+`{ kind: 'definite_failure', provider, code: 'SENT_BACK', providerRef: event.providerRef }`. Then the refund is `failed`, its items can
+be refunded again, and the ledger has a second entry that cancels the first. The same message counts once. To pay the buyer in another
+way, request a new refund, and record it as `refunded` with the ID of the new payment as `providerRef`. When a part of the purchase was
+paid with credit, this is refused with `ORDER_FINANCE_CONFLICT`: the refund stays as it is, so only pay the buyer the part in money.
+
 Settlement returns cash and credit to their original sources using the frozen component
 allocation. It restores account principal rather than minting new earnings. Cumulative
 refund targets are derived from the original values, never from repeatedly rounded deltas.
@@ -195,7 +201,8 @@ The refund doesn't count any more. The order has the status it had before, and i
 the buyer in another way, and save that with `recordRefund`: `providerRef` is the ID of the new payment, and `intentId` the refund that
 failed (`refund_intent.id`). The same lines are refunded again.
 
-It refuses an order that belongs to a purchase. Correct those by hand.
+It refuses an order that belongs to a purchase. For those, record the outcome of the refund, as the README of
+`@openprim/commerce-marketplace` shows.
 
 ## Refund limits
 

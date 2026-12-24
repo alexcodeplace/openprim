@@ -6,7 +6,8 @@ import {
 } from '@openprim/fields'
 import { isPermissionDeniedError, type Actor } from '@openprim/util/actor'
 import { bothDatabases } from './d1-harness.js'
-import { listRevisions, updateEntry } from './entries.js'
+import { listRevisions, setEntryPassword, updateEntry } from './entries.js'
+import type { ContentPasswordAdapter } from './model.js'
 import { registerContentTypes } from './register.js'
 import { pushSchema } from './tables.js'
 import { loadEntry, restoreEntryVersion, saveEntry } from './with-fields.js'
@@ -34,6 +35,9 @@ const onlyText: Actor = { userId: 'writer', capabilities: rights }
 const customer: Actor = { userId: 'customer', capabilities: ['fields.edit'] }
 const options = { sanitize: (html: string) => html, codeBlocks: [hero] }
 const denied = { name: 'ContentLifecycleError', code: 'access-denied' }, stale = { name: 'ContentLifecycleError', code: 'stale-version' }
+const passwords: ContentPasswordAdapter = {
+  hash: async (password) => ({ credential: `hashed ${password}`, version: 'v1' }), verify: async () => true, issueProof: async () => 'proof', verifyProof: async () => true,
+}
 let count = 0
 
 describe.each(await bothDatabases())('an entry with its fields on %s', (_database, { db, other, stop }) => {
@@ -156,5 +160,17 @@ describe.each(await bothDatabases())('an entry with its fields on %s', (_databas
     expect(await loadEntry(db, customer, id)).toBeNull()
     expect(await loadEntry(db, { userId: 'reader', capabilities: ['article.read'] }, id)).toBeNull()
     expect(await loadEntry(db, writer, crypto.randomUUID())).toBeNull()
+  })
+
+  it('shows the text behind a password only to who may read it', async () => {
+    const { entry: { id } } = await start({ body: 'Secret' }), hidden = { fields: {}, blocks: { version: 1, roots: [] }, textHidden: true }
+    await setEntryPassword(db, writer, id, 'open', { passwords })
+    const seen = (await loadEntry(db, writer, id))!
+    expect(seen).toMatchObject({ entry: { title: 'One', body: '' }, ...hidden })
+    expect(await saveEntry(db, writer, id, { title: 'Two' }, { ...options, version: seen.version })).toMatchObject({ entry: { title: 'Two', body: '' }, ...hidden })
+    const reader = { ...writer, capabilities: [...writer.capabilities, 'article.readProtected'] }
+    const all = (await loadEntry(db, reader, id))!
+    expect(all).toMatchObject({ entry: { title: 'Two', body: 'Secret' }, fields: { about: { lead: 'First' } }, blocks: heroes('Hello') })
+    expect(all).not.toHaveProperty('textHidden')
   })
 })

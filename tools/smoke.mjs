@@ -255,10 +255,7 @@ const rlsRows = await runInTenant(
   tenancyClient,
   TENANT_A,
   async (tx) => {
-    const raw = await tx.execute(sql`SELECT label FROM smoke_tenancy_items`)
-    // A platform-wrapped transaction yields a plain row array; an unwrapped handle yields the
-    // driver's `{ rows }` envelope. This file is untyped, so only running it catches the mismatch.
-    return Array.isArray(raw) ? raw : raw.rows
+    return tx.execute(sql`SELECT label FROM smoke_tenancy_items`)
   },
   { role: 'app_user' },
 )
@@ -1028,14 +1025,14 @@ import { stripe as makeStripeAdapter } from '@openprim/billing/stripe'
 
   // Durable charge-intent store (floor #6 / 0587629): the host owns the table, billing owns the
   // contract. In-memory analogue of the atomic single-winner claim — persists ACROSS settles so a
-  // same-chargeKey replay claims 'settled' and short-circuits before the provider. Built once per
+  // same-chargeKey replay gets the settled row and short-circuits before the provider. Built once per
   // deps bag (the replay in (b) reuses settleDeps, so it must see the same durable store).
   const makeIntentStore = () => {
     const intents = new Map()
     return {
       async claimIntent(chargeKey, intent) {
         const existing = intents.get(chargeKey)
-        if (existing) return existing.status === 'settled' ? 'settled' : 'pending'
+        if (existing) return existing.status === 'settled' ? { ...existing } : 'pending'
         intents.set(chargeKey, { status: 'pending', amount: intent.amount, currency: intent.currency })
         return 'won'
       },
@@ -2011,20 +2008,20 @@ import {
 const INVENTORY_SKU = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
 const inventoryDb = createPgliteClient({ schema: inventorySchema })
 await pushInventorySchema(inventoryDb)
-await inventoryDb.transaction((tx) => setInventory(tx, { skuId: INVENTORY_SKU, quantityTotal: 3 }))
+await inventoryDb.transaction((tx) => setInventory(tx, { variantId: INVENTORY_SKU, quantityTotal: 3 }))
 
 const smokeNow = new Date()
 await inventoryDb.transaction((tx) =>
-  inventoryReserve(tx, { skuId: INVENTORY_SKU, qty: 1, holderRef: 'smoke-1', now: smokeNow }),
+  inventoryReserve(tx, { variantId: INVENTORY_SKU, qty: 1, holderRef: 'smoke-1', now: smokeNow }),
 )
 await inventoryDb.transaction((tx) =>
-  inventoryReserve(tx, { skuId: INVENTORY_SKU, qty: 1, holderRef: 'smoke-2', now: smokeNow }),
+  inventoryReserve(tx, { variantId: INVENTORY_SKU, qty: 1, holderRef: 'smoke-2', now: smokeNow }),
 )
 
 let smokeInventoryOversold = false
 try {
   await inventoryDb.transaction((tx) =>
-    inventoryReserve(tx, { skuId: INVENTORY_SKU, qty: 2, holderRef: 'smoke-3', now: smokeNow }),
+    inventoryReserve(tx, { variantId: INVENTORY_SKU, qty: 2, holderRef: 'smoke-3', now: smokeNow }),
   )
 } catch (e) {
   smokeInventoryOversold = isOversoldError(e)
@@ -2033,7 +2030,7 @@ assert.equal(smokeInventoryOversold, true)
 assert.equal(await getAvailability(inventoryDb, INVENTORY_SKU), 1)
 
 const smokeReservation = await inventoryDb.transaction((tx) =>
-  inventoryReserve(tx, { skuId: INVENTORY_SKU, qty: 1, holderRef: 'smoke-consume', now: smokeNow }),
+  inventoryReserve(tx, { variantId: INVENTORY_SKU, qty: 1, holderRef: 'smoke-consume', now: smokeNow }),
 )
 assert.equal(await getAvailability(inventoryDb, INVENTORY_SKU), 0)
 
@@ -2047,9 +2044,9 @@ assert.equal(smokeConsumedOnce, true)
 assert.equal(smokeConsumedTwice, false)
 
 const UNLIMITED_SKU = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
-await inventoryDb.transaction((tx) => setInventory(tx, { skuId: UNLIMITED_SKU, quantityTotal: null }))
+await inventoryDb.transaction((tx) => setInventory(tx, { variantId: UNLIMITED_SKU, quantityTotal: null }))
 await inventoryDb.transaction((tx) =>
-  inventoryReserve(tx, { skuId: UNLIMITED_SKU, qty: 999, holderRef: 'smoke-unlimited', now: smokeNow }),
+  inventoryReserve(tx, { variantId: UNLIMITED_SKU, qty: 999, holderRef: 'smoke-unlimited', now: smokeNow }),
 )
 assert.equal(await getAvailability(inventoryDb, UNLIMITED_SKU), null)
 
@@ -2176,7 +2173,7 @@ const promotionsDb = createPgliteClient({ schema: promotionsSchema })
 await pushPromotionsSchema(promotionsDb)
 const { promotion: smokePromo } = await promotionsDb.transaction((tx) => createPromotion(tx, { vendorId: null }, {
   operationId: 'smoke',
-  definition: { code: 'SMOKE10', kind: 'percentage', valueBps: 1000, scope: { kind: 'all' }, eligibility: {}, active: true, maxUses: 1 },
+  definition: { code: 'SMOKE10', kind: 'percentage', percent: 10, scope: { kind: 'all' }, eligibility: {}, active: true, maxUses: 1 },
 }))
 const smokePromoQuestion = { code: 'smoke10', userId: 'user-smoke-promotions', cart: { currency: 'USD', lines: [{ lineId: 'line-1', unitPrice: 1000n, qty: 1, vendorId: null }] } }
 const smokePromoUses = async () => (await getPromotion(promotionsDb, { vendorId: null, promoId: smokePromo.id })).uses
@@ -2316,7 +2313,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 import { createRequire } from 'node:module'
-import { drizzle } from 'drizzle-orm/node-postgres'
+import { createNodePgClient } from '@openprim/db/postgres/node-pg'
 import pg from 'pg'
 import {
   checkoutDbSchema,
@@ -2411,7 +2408,7 @@ async function checkoutStartPg() {
     pool = new pg.Pool({ host: '127.0.0.1', port, user, database: 'postgres' })
     closePool = trackPostgresPool(pool)
     await checkoutWaitForPostgres(pool)
-    const db = drizzle(pool, { schema: checkoutDbSchema })
+    const db = createNodePgClient({ pool, schema: checkoutDbSchema })
     await pushOrdersSchema(db)
     await pushCheckoutSchema(db)
     await pushFulfillmentSchema(db)
@@ -2540,8 +2537,7 @@ async function checkoutStartPg() {
       const res = await db.execute(sql`
         SELECT COUNT(*)::int AS count FROM access_grant WHERE order_id = ${started.orderId}::uuid
       `)
-      const rows = res.rows ?? res
-      return Number(rows[0]?.count ?? 0)
+      return Number(res[0]?.count ?? 0)
     }
     assert.equal(await grantCount(), 1)
 

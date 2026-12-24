@@ -77,10 +77,9 @@ describe('issueVoucher (real Postgres)', () => {
     const secondIds = second.map((v) => v.id).sort()
     expect(secondIds).toEqual(firstIds)
 
-    const countRes = (await db.execute(sql`
+    const rows = await db.execute<{ count: number }>(sql`
       SELECT COUNT(*)::int AS count FROM voucher WHERE order_id = ${orderId}::uuid
-    `)) as unknown as { rows?: Array<{ count: number }> } | Array<{ count: number }>
-    const rows = (Array.isArray(countRes) ? countRes : countRes.rows) ?? []
+    `)
     expect(Number(rows[0]?.count)).toBe(3)
   })
 
@@ -93,10 +92,9 @@ describe('issueVoucher (real Postgres)', () => {
 
     expect(second.map((v) => v.id).sort()).toEqual(first.map((v) => v.id).sort())
 
-    const countRes = (await db.execute(sql`
+    const rows = await db.execute<{ count: number }>(sql`
       SELECT COUNT(*)::int AS count FROM voucher WHERE order_id = ${orderId}::uuid
-    `)) as unknown as { rows?: Array<{ count: number }> } | Array<{ count: number }>
-    const rows = (Array.isArray(countRes) ? countRes : countRes.rows) ?? []
+    `)
     expect(Number(rows[0]?.count)).toBe(3)
   })
 
@@ -107,10 +105,9 @@ describe('issueVoucher (real Postgres)', () => {
       db.transaction((tx) => issueVoucher(tx, issueInput({ orderId, lineId: '' }))),
     ).rejects.toSatisfy((e) => isFulfillmentValidationError(e))
 
-    const countRes = (await db.execute(sql`
+    const rows = await db.execute<{ count: number }>(sql`
       SELECT COUNT(*)::int AS count FROM voucher WHERE order_id = ${orderId}::uuid
-    `)) as unknown as { rows?: Array<{ count: number }> } | Array<{ count: number }>
-    const rows = (Array.isArray(countRes) ? countRes : countRes.rows) ?? []
+    `)
     expect(Number(rows[0]?.count)).toBe(0)
   })
 })

@@ -93,7 +93,6 @@ export async function updateEntry(db: ContentDb, actor: Actor, id: string, patch
     },
     d1: async (client, batch) => {
       const { items, result } = await prepareContentCommandD1(client, id, command, actor, { ...deps, ...batch, prepareAuthority: () => [checkedBefore(client)] })
-      assertD1EntryBound(result.entry)
       return { items, result: result.entry }
     },
   }))
@@ -304,7 +303,10 @@ export async function openEntry(
   return { entry: { ...entry, body: row.body }, proof: known ? proof! : await passwords.issueProof(entry.id, row.version) }
 }
 
-/** What an entry was before each change, the newest first. */
+/**
+ * What an entry was before each change, the newest first. When it has a password and this person has no `readProtected`, the texts are
+ * empty and `textHidden` is set.
+ */
 export async function listRevisions(db: ContentDb, actor: Actor, id: string, { limit, cursor }: { limit?: number; cursor?: string | null } = {}): Promise<{ items: readonly ContentRevision[]; nextCursor: string | null }> {
   const { items, nextCursor } = await reading(db, id, (reader) => listContentRevisions(reader, id, actor, { limit, ...(cursor == null ? {} : { before: Number(cursor) }) }))
   return { items, nextCursor: nextCursor === null ? null : String(nextCursor) }
@@ -317,7 +319,10 @@ export function getRevision(db: ContentDb, actor: Actor, id: string, revisionId:
   })
 }
 
-/** Makes the entry what it was in this revision. What it is now becomes a revision, so you can go back. */
+/**
+ * Makes the entry what it was in this revision. What it is now becomes a revision, so you can go back. Whoever may not read a protected
+ * text can do it too, and gets the entry back without it.
+ */
 export async function restoreRevision(db: ContentDb, actor: Actor, id: string, revisionId: string, options: EntryContentOptions & EntryChangeOptions & EntryRevisionOptions): Promise<ContentEntry> {
   if (!isId(db, revisionId)) throw unavailable()
   const deps = { ...writeDependencies(options), revisionId: revisionIdOf(options) }
@@ -397,12 +402,15 @@ async function changeStatus(db: ContentDb, actor: Actor, id: string, to: string,
   }))
 }
 
-/** Whoever changes an entry with a password gets its text back only with the right to read it, as in a list. */
-async function shownTo(db: ContentDb, actor: Actor, entry: ContentEntry): Promise<ContentEntry> {
-  if (!entry.passwordProtected) return entry
+/** The text of an entry with a password is only for who may read it, as in a list. */
+export async function hidesText(db: ContentDb, actor: Actor, entry: ContentEntry): Promise<boolean> {
+  if (!entry.passwordProtected) return false
   const type = (await resolveContentTypes(db)).find(({ key }) => key === entry.type)
-  return type && can(actor, type.capabilities.readProtected) ? entry : { ...entry, body: '' }
+  return !type || !can(actor, type.capabilities.readProtected)
 }
+
+/** So whoever changes it without that right gets it back without its text. */
+const shownTo = async (db: ContentDb, actor: Actor, entry: ContentEntry): Promise<ContentEntry> => await hidesText(db, actor, entry) ? { ...entry, body: '' } : entry
 
 function transitionTo({ key, transitionInput }: ResolvedContentStatus, at: Date | undefined): ContentEntryTransitionInput {
   return { to: key, ...(at && transitionInput === 'scheduleAt' ? { scheduleAt: at } : {}), ...(at && transitionInput === 'publishedAt' ? { publishedAt: at } : {}) }

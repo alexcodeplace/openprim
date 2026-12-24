@@ -13,11 +13,6 @@ import { decideRedemption } from './decide.js'
 
 type SqlRow = Record<string, unknown>
 
-function firstRow(res: unknown): SqlRow | undefined {
-  const rows = (Array.isArray(res) ? res : (res as { rows?: SqlRow[] }).rows) ?? []
-  return rows[0]
-}
-
 function rowToVoucher(row: SqlRow): Voucher {
   const expiresAt = row.expires_at
   const redeemedAt = row.redeemed_at
@@ -101,13 +96,12 @@ export async function redeemVoucher(
 ): Promise<Voucher> {
   assertUuid(input.voucherId, 'voucherId')
 
-  const selectRes = await tx.execute(sql`
+  const [snapshot] = await tx.execute(sql`
     SELECT id, order_id, line_id, unit_index, vendor_id, state, expires_at, redeemed_at, created_at,
            NOW() AS server_now
     FROM voucher
     WHERE id = ${input.voucherId}::uuid
   `)
-  const snapshot = firstRow(selectRes)
   if (!snapshot) {
     throw new FulfillmentValidationError('voucherId')
   }
@@ -126,7 +120,7 @@ export async function redeemVoucher(
   }
   if (input.allowRefunded !== true) await assertVoucherNotRefunded(tx, current)
 
-  const updateRes = await tx.execute(sql`
+  const [updated] = await tx.execute(sql`
     UPDATE voucher
     SET state = 'REDEEMED', redeemed_at = NOW()
     WHERE id = ${input.voucherId}::uuid
@@ -135,19 +129,16 @@ export async function redeemVoucher(
       AND (vendor_id IS NULL OR vendor_id = ${input.scanningVendorId})
     RETURNING id, order_id, line_id, unit_index, vendor_id, state, expires_at, redeemed_at, created_at
   `)
-
-  const updated = firstRow(updateRes)
   if (updated) {
     return rowToVoucher(updated)
   }
 
-  const rereadRes = await tx.execute(sql`
+  const [reread] = await tx.execute(sql`
     SELECT id, order_id, line_id, unit_index, vendor_id, state, expires_at, redeemed_at, created_at,
            NOW() AS server_now
     FROM voucher
     WHERE id = ${input.voucherId}::uuid
   `)
-  const reread = firstRow(rereadRes)
   if (!reread) {
     throw new FulfillmentValidationError('voucherId')
   }

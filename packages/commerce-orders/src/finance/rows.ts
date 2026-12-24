@@ -20,11 +20,9 @@ export function integrity(condition: boolean): asserts condition {
 }
 function storedMoney(value: bigint): void { integrity(typeof value === 'bigint' && value >= 0n && value <= MAX_MINOR) }
 export async function databaseNow<S extends OrderFinanceSchema>(q: Querier<S>): Promise<Date> {
-  const raw: unknown = await q.execute(sql`SELECT floor(extract(epoch FROM clock_timestamp()) * 1000)::text AS now`)
-  const rows: unknown = Array.isArray(raw) ? raw : raw && typeof raw === 'object' ? (raw as { rows?: unknown }).rows : undefined
-  integrity(Array.isArray(rows) && rows.length === 1)
-  const value = rows[0] as { now?: unknown }
-  integrity(typeof value?.now === 'string' && /^-?\d{1,16}$/.test(value.now))
+  const rows = await q.execute(sql`SELECT floor(extract(epoch FROM clock_timestamp()) * 1000)::text AS now`)
+  const [value] = rows
+  integrity(rows.length === 1 && typeof value?.now === 'string' && /^-?\d{1,16}$/.test(value.now))
   const millis = Number(value.now), now = new Date(millis)
   integrity(Number.isSafeInteger(millis) && Number.isFinite(now.getTime()))
   return now
@@ -121,6 +119,8 @@ export async function refundContext<S extends OrderFinanceSchema>(q: Querier<S>,
   integrity(intent.amount === refund.amountMinor && refund.currency === finance.currency
     && (refund.externalMinor === 0n ? refund.provider === null : refund.provider === finance.provider))
   integrity(intent.status === (refund.state === 'executed' ? 'executed' : refund.state === 'failed' ? 'failed' : 'pending'))
-  integrity(refund.state === 'executed' ? intent.providerRef === (refund.providerRef ?? internalAccountRefundRef(refund.id)) : intent.providerRef === null)
+  // A refund that failed keeps the provider's ID in its intent, so that a late message about it is recognized.
+  integrity(refund.state === 'executed' ? intent.providerRef === (refund.providerRef ?? internalAccountRefundRef(refund.id))
+    : refund.state === 'failed' || intent.providerRef === null)
   return { purchase, finance, refund, intent }
 }

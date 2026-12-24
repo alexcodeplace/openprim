@@ -35,7 +35,7 @@ describe('promo codes and shipping in the checkout', () => {
   }
   async function makeCode(over: Partial<PromotionDefinition> = {}): Promise<string> {
     const code = `C${crypto.randomUUID().slice(0, 8).toUpperCase()}`
-    const definition: PromotionDefinition = { code, kind: 'percentage', valueBps: 1000, scope: { kind: 'all' }, eligibility: {}, active: true, ...over }
+    const definition: PromotionDefinition = { code, kind: 'percentage', percent: 10, scope: { kind: 'all' }, eligibility: {}, active: true, ...over }
     await db.transaction((tx) => createPromotion(tx, { vendorId: null }, { operationId: code, definition }))
     return code
   }
@@ -90,7 +90,7 @@ describe('promo codes and shipping in the checkout', () => {
     ['exclusive', { discount: 1000n, tax: 1043n, total: 6530n }, { subtotal: 5997n, shipping: 490n, shippingTaxMinor: 93n, tax: 1043n, discount: 1000n, total: 6530n }],
     ['inclusive', { discount: 1000n, tax: 876n, total: 5487n }, { subtotal: 5040n, shipping: 412n, shippingTaxMinor: 78n, tax: 876n, discount: 841n, total: 5487n }],
   ] as const)('shows on the cart page what the order costs, with prices that are %s', async (priceMode, shown, saved) => {
-    const code = await makeCode({ kind: 'fixed', valueBps: undefined, valueAmount: 1000n, currency: 'USD' })
+    const code = await makeCode({ kind: 'fixed', percent: undefined, valueAmount: 1000n, currency: 'USD' })
     const shop = open([{ ...await sell(1999n, priceMode), qty: 3 }], { shipping: (_tx, { delivery }) => delivery.service === 'post' ? 490n : null })
     const input = shop.click({ promoCode: ` ${code.toLowerCase()} `, delivery: { service: 'post' } })
     const quote = await shop.quote(input)
@@ -150,7 +150,7 @@ describe('promo codes and shipping in the checkout', () => {
 
   it('takes a code of the shop off its own products, and a seller gets all of theirs', async () => {
     const [own, theirs] = [await sell(1000n), await sell(2000n, 'exclusive', VENDOR)]
-    const promoCode = await makeCode({ valueBps: 10_000 })
+    const promoCode = await makeCode({ percent: 100 })
     const { orderId } = await open([own, theirs], { shipping: () => 490n }).start({ promoCode })
     const splits = await db.select().from(vendorSplit).where(eq(vendorSplit.orderId, orderId))
     expect(splits.map(({ vendorId, amount, funder }) => [vendorId, amount, funder]).sort()).toEqual([[null, 583n, 'platform'], [VENDOR, 2380n, 'vendor']])
@@ -219,7 +219,7 @@ describe('promo codes and shipping in the checkout', () => {
   describe('an order that costs nothing', () => {
     it('is paid and delivered without the payment provider', async () => {
       const shop = open([await sell(1000n)])
-      const input = shop.click({ promoCode: await makeCode({ valueBps: 10_000 }) })
+      const input = shop.click({ promoCode: await makeCode({ percent: 100 }) })
       const started = await startCheckout(shop.deps, input)
       expect(started).toEqual({ orderId: expect.any(String) })
       expect(await orderOf(started.orderId)).toMatchObject({ status: 'paid', total: 0n, tax: 0n, discount: 1000n, chargeRef: `free:${started.orderId}` })
@@ -229,7 +229,7 @@ describe('promo codes and shipping in the checkout', () => {
     })
 
     it('is made once by two tabs at the same moment', async () => {
-      const promoCode = await makeCode({ valueBps: 10_000 })
+      const promoCode = await makeCode({ percent: 100 })
       const shop = open([await sell(1000n)])
       const tabs = await together(promoCode, [() => shop.start({ promoCode }), () => shop.start({ promoCode })])
       const orders = await shop.orders()

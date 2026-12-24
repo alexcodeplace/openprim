@@ -52,14 +52,14 @@ describe('blueprint: commerce-storefront — catalog → cart → stock → chec
       const [variant] = await replaceProductVariants(tx, {
         productId: product.id, variants: [{ sku: 'keyboard', status: 'active', attributes: {}, prices: [price] }],
       })
-      await setInventory(tx, { skuId: variant!.id, quantityTotal: stock })
+      await setInventory(tx, { variantId: variant!.id, quantityTotal: stock })
       return { product, variantId: variant!.id }
     })
   }
   const addToCart = (variantId: string) =>
     applyToCart(shop.carts, { userId: buyer.userId }, { type: 'addLine', variantId, qty: 1, price, vendorId: null })
-  const hold = (skuId: string, holderRef: string) =>
-    shop.db.transaction((tx) => reserve(tx, { skuId, qty: 1, holderRef, now: new Date() }))
+  const hold = (variantId: string, holderRef: string) =>
+    shop.db.transaction((tx) => reserve(tx, { variantId, qty: 1, holderRef, now: new Date() }))
 
   it('sells a product: the order is paid and booked once, and the buyer gets a mail', async () => {
     const { product, variantId } = await addKeyboard(10)

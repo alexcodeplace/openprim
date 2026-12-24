@@ -114,6 +114,8 @@ export interface ContentRevision {
   type: string
   termIds: string[]
   snapshot?: ContentSchemaSnapshot
+  /** The entry has a password, and this person may not read its text. So it is empty here. */
+  textHidden?: true
   editor: string
   createdAt: Date
 }

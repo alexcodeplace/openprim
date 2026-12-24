@@ -9,13 +9,13 @@ import { assertCan, type Actor } from '@openprim/util/actor'
 import { sql } from 'drizzle-orm'
 import { authorizeContentAction } from './authz.js'
 import {
-  changedSince, createEntry, getEntry, lockEntry, reading, restoreRevision, unavailable, updateEntry, withOneError, type ChangeOptions, type EntryContentOptions,
+  changedSince, createEntry, getEntry, hidesText, lockEntry, reading, restoreRevision, unavailable, updateEntry, withOneError, type ChangeOptions, type EntryContentOptions,
 } from './entries.js'
 import { ContentLifecycleError, readEntry, resolveExactTypeStatus } from './lifecycle.js'
 import type { ContentEntry, ContentUpdatePatch, ContentWriteInput } from './model.js'
 import type { Reader } from './one-write.js'
 import type { ContentDb } from './query.js'
-import { holdContentDefinitions, readRows } from './rows.js'
+import { holdContentDefinitions } from './rows.js'
 
 /** An entry as an editor needs it. */
 export interface LoadedEntry {
@@ -25,6 +25,11 @@ export interface LoadedEntry {
   blocks: BlockDocument
   /** Give it to `saveEntry`, and it does not overwrite what somebody else saved in the meantime. */
   version: string
+  /**
+   * The entry has a password, and this person may change it but not read its text. So the body, fields and blocks are empty here. Do not
+   * save them like that.
+   */
+  textHidden?: true
 }
 
 export interface EntryFields {
@@ -147,7 +152,7 @@ async function startChange(client: ContentDb, actor: Actor, id: string, operatio
   const entry = await readEntry(reader, id)
   if (!entry) throw unavailable()
   const type = await assertMayEdit(reader, actor, entry)
-  const rows = operationId === undefined ? [] : await readRows<{ entryId: string | null }>(reader, sql`SELECT entry_id AS "entryId"
+  const rows = operationId === undefined ? [] : await reader.execute<{ entryId: string | null }>(sql`SELECT entry_id AS "entryId"
     FROM content_lifecycle_journal WHERE operation_id = ${operationId} AND state = 'committed'`)
   const saved = rows[0]
   if (saved && saved.entryId !== id) throw new ContentLifecycleError('operation-conflict', 'operation id was already used for another entry')
@@ -171,11 +176,9 @@ async function idFor(operationId: string | undefined): Promise<string> {
 async function withFields(db: ContentDb, actor: Actor, entry: ContentEntry, options: EntryFieldsOptions): Promise<LoadedEntry> {
   const record = fieldsOf(db), ref = recordOf(entry.id, options), rules = recordRules(options)
   const { values, version } = await getValues(record, ref, rules)
-  const current = await getBlockDocument(record, actor, { ref }, recordOptions(rules))
-  return {
-    entry, fields: values, blocks: current?.document ?? { version: 1, roots: [] },
-    version: [entry.updatedAt.toISOString(), version, current?.version ?? EMPTY_BLOCK_DOCUMENT_VERSION].join(' '),
-  }
+  const current = await getBlockDocument(record, actor, { ref }, recordOptions(rules)), empty: BlockDocument = { version: 1, roots: [] }
+  const seen = { entry, version: [entry.updatedAt.toISOString(), version, current?.version ?? EMPTY_BLOCK_DOCUMENT_VERSION].join(' ') }
+  return await hidesText(db, actor, entry) ? { ...seen, fields: {}, blocks: empty, textHidden: true } : { ...seen, fields: values, blocks: current?.document ?? empty }
 }
 
 function versionsOf(version: string | undefined): { entry: Date; fields: string; blocks: string } {

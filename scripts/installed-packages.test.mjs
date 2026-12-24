@@ -38,14 +38,20 @@ test('lists what npm installs, through dependencies, optional dependencies and r
   }
 })
 
+const DATABASE = ['drizzle-orm', '@openprim/db', '@openprim/record-store']
+
 for (const name of [
-  'auth', 'forms', 'jobs', 'mail', 'marketing', 'notifications', 'record-store', 'search', 'tax', 'tenancy', 'uploads',
+  'auth', 'forms', 'mail', 'marketing', 'notifications', 'record-store', 'search', 'tax', 'tenancy', 'uploads',
 ]) {
   test(`@openprim/${name} installs no database packages`, () => {
-    const database = ['drizzle-orm', '@openprim/db', '@openprim/record-store']
-    assert.deepEqual(installedPackages(`packages/${name}`).filter((installed) => database.includes(installed)), [])
+    assert.deepEqual(installedPackages(`packages/${name}`).filter((installed) => DATABASE.includes(installed)), [])
   })
 }
+
+// `createJobs` keeps the jobs in a database. tools/bundle-check.mjs makes sure that `/cf-queues` loads none of it.
+test('@openprim/jobs installs @openprim/db and drizzle-orm', () => {
+  assert.deepEqual(installedPackages('packages/jobs').filter((installed) => DATABASE.includes(installed)), ['@openprim/db', 'drizzle-orm'])
+})
 
 test('@openprim/billing installs only @openprim/util', () => {
   assert.deepEqual(installedPackages('packages/billing'), ['@openprim/util'])

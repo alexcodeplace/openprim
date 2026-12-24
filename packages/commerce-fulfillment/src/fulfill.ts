@@ -21,17 +21,6 @@ import {
 } from './types.js'
 import { issueVoucher } from './voucher/issue.js'
 
-type SqlRow = Record<string, unknown>
-
-function firstRow(res: unknown): SqlRow | undefined {
-  const rows = (Array.isArray(res) ? res : (res as { rows?: SqlRow[] }).rows) ?? []
-  return rows[0]
-}
-
-function allRows(res: unknown): SqlRow[] {
-  return (Array.isArray(res) ? res : (res as { rows?: SqlRow[] }).rows) ?? []
-}
-
 function isFulfillmentKind(kind: string): kind is FulfillmentKind {
   return kind === 'digital' || kind === 'voucher' || kind === 'physical'
 }
@@ -49,14 +38,13 @@ async function loadDigitalGrantId(
   line: OrderLine,
 ): Promise<string> {
   const ownerKey = ownerKeyOf(order.buyerRef)
-  const res = await tx.execute(sql`
+  const [row] = await tx.execute(sql`
     SELECT id
     FROM access_grant
     WHERE order_id = ${order.id}::uuid
       AND item_id = ${line.variantId}
       AND owner_key = ${ownerKey}
   `)
-  const row = firstRow(res)
   if (!row) {
     throw new FulfillmentValidationError('grant')
   }
@@ -68,14 +56,14 @@ async function loadVoucherIds(
   order: Order,
   line: OrderLine,
 ): Promise<string[]> {
-  const res = await tx.execute(sql`
+  const vouchers = await tx.execute(sql`
     SELECT id
     FROM voucher
     WHERE order_id = ${order.id}::uuid
       AND line_id = ${line.id}
     ORDER BY unit_index ASC
   `)
-  const ids = allRows(res).map((row) => String(row.id))
+  const ids = vouchers.map((row) => String(row.id))
   if (ids.length === 0) {
     throw new FulfillmentValidationError('voucher')
   }
@@ -88,7 +76,7 @@ async function loadShipmentId(
   line: OrderLine,
 ): Promise<string> {
   const lineIdsJson = JSON.stringify([line.id])
-  const res = await tx.execute(sql`
+  const [row] = await tx.execute(sql`
     SELECT id
     FROM shipment
     WHERE order_id = ${order.id}::uuid
@@ -96,7 +84,6 @@ async function loadShipmentId(
     ORDER BY created_at ASC
     LIMIT 1
   `)
-  const row = firstRow(res)
   if (!row) {
     throw new FulfillmentValidationError('shipment')
   }
@@ -241,14 +228,14 @@ async function deliverNotification(
   const stepId = `notify:${line.id}`
 
   try {
-    const existing = await ports.db.execute(sql`
+    const [sent] = await ports.db.execute(sql`
       SELECT 1
       FROM order_step
       WHERE order_id = ${order.id}::uuid
         AND step_id = ${stepId}
       LIMIT 1
     `)
-    if (firstRow(existing)) {
+    if (sent) {
       return
     }
 

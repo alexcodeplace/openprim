@@ -1,5 +1,5 @@
-import { sql, type SQLWrapper } from 'drizzle-orm'
-import type { Schema } from '@openprim/db'
+import { sql } from 'drizzle-orm'
+import type { Schema, Transaction } from '@openprim/db'
 import { asBigint, isWithinMagnitudeBound, MAX_BIGINT_DIGITS } from './internal/bigint.js'
 import { lockCounter, type CounterKey } from './internal/counter.js'
 import {
@@ -22,17 +22,7 @@ export type UsageDeps<S extends Schema = Record<string, never>> = {
   policies: PolicyStore
 }
 
-type SqlRow = Record<string, unknown>
-type SqlExecutor = { execute(query: SQLWrapper): Promise<unknown> }
-
-function rows(result: unknown): SqlRow[] {
-  return (Array.isArray(result) ? result : (result as { rows?: SqlRow[] }).rows) ?? []
-}
-
-function firstRow(result: unknown): SqlRow | undefined {
-  return rows(result)[0]
-}
-
+type SqlExecutor = Pick<Transaction, 'execute'>
 
 function asDate(value: unknown, field: string): Date {
   const date = value instanceof Date ? new Date(value.getTime()) : new Date(String(value))
@@ -152,7 +142,7 @@ async function projection(
   tx: SqlExecutor,
   key: CounterKey,
 ): Promise<{ committed: bigint; reserved: bigint }> {
-  const row = firstRow(await tx.execute(sql`
+  const [row] = await tx.execute(sql`
     SELECT
       COALESCE((
         SELECT SUM(units)
@@ -172,7 +162,7 @@ async function projection(
           AND period_id = ${key.periodId}
           AND status = 'reserved'
       ), 0) AS reserved
-  `))
+  `)
   if (!row) throw new Error('metering usage projection returned no row')
   return {
     committed: asBigint(row.committed, 'usage', 'committed'),
@@ -184,7 +174,7 @@ async function historicalPolicy(
   tx: SqlExecutor,
   key: CounterKey,
 ): Promise<EntitlementPolicy> {
-  const row = firstRow(await tx.execute(sql`
+  const [row] = await tx.execute(sql`
     SELECT
       period_id,
       period_starts_at,
@@ -201,7 +191,7 @@ async function historicalPolicy(
     ORDER BY created_at DESC, id DESC
     LIMIT 1
     FOR UPDATE
-  `))
+  `)
   if (!row) {
     throw new MeteringStorageError(
       'historical usage policy snapshot',

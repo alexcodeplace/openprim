@@ -179,7 +179,7 @@ describe('markSent (real Postgres)', () => {
     expect(await send({}, seller(vendorId))).toMatchObject({ sent: [{ lineIds: [ids[0]] }], shipments: [{ lineIds: [ids[0]] }], everythingSent: false })
     expect(await parcel(1)).toMatchObject({ status: 'pending' })
     expect(await status()).toBe('paid')
-    await send({}, seller(other))
+    await send({}, { userId: 'staff-1', capabilities: new Set(['orders.manage']) })
     expect(await status()).toBe('fulfilled')
   })
 

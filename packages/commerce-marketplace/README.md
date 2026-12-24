@@ -231,6 +231,37 @@ A bank debit can fail days after the buyer was done. Call `recordPurchaseOutcome
 `{ kind: 'cancelled', source: 'provider', provider: 'stripe', code: 'PAYMENT_FAILED' }` then. That gives back the stock, the promotion
 code and the credit.
 
+### Refunds that the bank sends back
+
+A refund can fail weeks after it succeeded, for example when the buyer's bank account is closed. You have the money again then, and the
+buyer still waits for it. Subscribe your Stripe webhook to `refund.failed`:
+
+```ts
+import { confirmRefundFailed } from '@openprim/billing'
+import { recordPurchaseRefundOutcome } from '@openprim/commerce-marketplace/purchase'
+import { dbLedger } from '@openprim/ledger'
+
+// In the `dispatch` of your webhook. `event.requestKey` is the `refundKey` that you sent: it tells you which refund of which purchase it is.
+if (event.kind === 'refund_failed') {
+  await db.transaction(async (tx) => {
+    await recordPurchaseRefundOutcome(tx, purchaseDeps, purchaseId, refundId,
+      { kind: 'definite_failure', provider: 'stripe', providerRef: event.providerRef, code: 'SENT_BACK' })
+    await confirmRefundFailed(event.refundKey, event, { ledger: dbLedger(tx) })
+  })
+}
+```
+
+Both calls together book the money back once, in any order of the messages. The refund is `failed`, and its items can be refunded again.
+
+- **Pay the buyer in another way.** Call `requestOrderRefund` and `claimOrderRefundDispatch` again, and record it as `refunded` with the ID
+  of the new payment, such as a bank transfer. `provider` stays the one of the purchase.
+- **Sellers and partners:** what the refund took back from them stays taken back, because you still owe the buyer the money. The new refund
+  takes nothing a second time.
+- **A credit note that you issued stays issued.** Don't prepare another one for the new refund.
+- **A purchase that was paid partly with credit** is refused with `ORDER_FINANCE_CONFLICT`. The buyer has the credit back already. The refund
+  stays as it is: leave out the first call, book the money back with the second, pay the buyer that part, and book it with `confirmRefund`
+  under a key of your own.
+
 ## Partner programs
 
 These programs belong to `/purchase`. A shop that uses the main checkout takes `@openprim/affiliate`.
@@ -272,7 +303,7 @@ const attribution = click.accepted
 
 Authentication, server program configuration, visitor-session integrity, cookie consent/flags and durable rate limiting belong to the host's existing mechanisms. Do not pass untrusted owner/admin identity or policy directly from request JSON. Store the opaque receipt in the protected visitor cookie, not a caller-authored link/timestamp tuple. Only a matching visitor can select attribution, and same-operation replay never renews the receipt's original expiry. The existing security pipeline adds stuffing/traffic checks; its process-local burst guard is not a distributed rate-limit guarantee.
 
-`getAffiliateEnrollment`, `setAffiliateEnrollmentStatus`, `setProgramLinkActive` and `listProgramLinks` expose the corresponding owner/admin lifecycle. Link pagination uses a stable date/ID cursor. Re-enrollment returns the actual suspended/revoked state, and repeated older terms acceptance cannot replace the current consent version. Customer-referral links do not require affiliate membership. Membership does not imply payment-provider verification.
+`getAffiliateEnrollment`, `setAffiliateEnrollmentStatus`, `setProgramLinkActive` and `listProgramLinks` expose the corresponding owner/admin lifecycle. A link that somebody with `affiliate.manage` switched off stays off until somebody with that permission switches it on; its owner gets `PROGRAM_FORBIDDEN`. Link pagination uses a stable date/ID cursor. Re-enrollment returns the actual suspended/revoked state, and repeated older terms acceptance cannot replace the current consent version. Customer-referral links do not require affiliate membership. Membership does not imply payment-provider verification.
 
 Persist the selected attribution snapshot atomically before payment commitment. It is not proof of a settled purchase and does not itself authorize a reward. Later reward processing must use that saved snapshot and the verified purchase facts, never select a different beneficiary from fresh traffic when a delayed webhook arrives. `ProgramError` and `isProgramError` carry bounded typed failures without raw provider, visitor or HTTP context. Native public-export proof lives in `tools/programs-smoke.mjs`; current actual verification status remains in the project plan.
 
@@ -321,7 +352,7 @@ Account purpose, kind and currency are fixed policy. Store credit cannot become 
 
 Refund projection uses each original line's cumulative refunded net, rounding once from its original reward. A refund observed before first credit reduces that original credit; later reversals cannot exceed the value actually credited. Repeated events do not repeat journal entries. The account engine handles pending, matured and already-spent amounts, including carried debt. Suspension or account freeze does not obstruct correction of an existing obligation.
 
-`getProgramConversion` permits the authenticated buyer, beneficiary or administrator. Beneficiary lists are owner-scoped; service reconciliation selectors return bounded source identities for the existing job system and are not public endpoints. Buyers and beneficiaries see `FRAUD_HOLD` for every reward that a fraud check holds, and no `signalCodes`; administrators see which signals fired and how they were judged. Nobody gets phone/card/device evidence or raw exceptions. Handle `isProgramConversionError`, existing account guards and transaction guards structurally. Propagate a failed mutation out of its transaction callback; catching a rejected nested operation does not make the outer transaction committable.
+`getProgramConversion` permits the authenticated buyer, beneficiary or administrator. The buyer sees how a reward stands, without the partner's ID, the amounts, `accountId` and `creditId`; so do `getPurchaseProgramResults` and `freezeSignupReferralConversion`. Beneficiary lists are owner-scoped; service reconciliation selectors return bounded source identities for the existing job system and are not public endpoints. Buyers and beneficiaries see `FRAUD_HOLD` for every reward that a fraud check holds, and no `signalCodes`; administrators see which signals fired and how they were judged. Nobody gets phone/card/device evidence or raw exceptions. Handle `isProgramConversionError`, existing account guards and transaction guards structurally. Propagate a failed mutation out of its transaction callback; catching a rejected nested operation does not make the outer transaction committable.
 
 Co-located behavior tests and `tools/conversions-smoke.mjs` exercise the contract, including independent native PostgreSQL source/account contention. Those tests do not establish a deployed marketplace or a live tax/payment provider integration. Signup/welcome incentives and complete checkout are separate compositions tracked in the program plan.
 
@@ -346,7 +377,7 @@ Issuance requires the caller to be the customer or an explicitly authenticated a
 
 `bindingState` and `incentiveState` are distinct. An original held referral can be accepted after screening recovers even if the gift has already expired, but no review can extend the gift or mint another one. `reviewReferralWelcome` requires an administrator, revalidates the captured parties and current screening, and records an immutable operation outcome. An administrator retry cannot waive an active self-referral or fraud failure. Historical operation replay returns its own saved result, not a later review's result.
 
-`getReferralWelcome` reveals the coupon only to its customer or an administrator; the referrer does not receive another customer's incentive code. Public errors use `isReferralWelcomeError` and retain existing structural transaction, settings and promotion errors. Profile data and raw visitor tokens are not included in grant/review output. All effects are SQL in one active transaction; any attachment or final-record failure aborts the coupon, recipient and grant together.
+`getReferralWelcome` and `issueReferralWelcome` show the customer `held` with `FRAUD_HOLD` for every grant that a fraud check stopped, and only an administrator sees what the check said. `getReferralWelcome` reveals the coupon only to its customer or an administrator; the referrer does not receive another customer's incentive code. Public errors use `isReferralWelcomeError` and retain existing structural transaction, settings and promotion errors. Profile data and raw visitor tokens are not included in grant/review output. All effects are SQL in one active transaction; any attachment or final-record failure aborts the coupon, recipient and grant together.
 
 The signup-to-first-purchase attribution bridge is separate tracked work. Do not infer it exists merely because a grant is issued, and do not duplicate it or an earning engine in a host route.
 

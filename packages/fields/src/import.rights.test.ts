@@ -2,22 +2,28 @@ import { sql, type SQLWrapper } from 'drizzle-orm'
 import { Miniflare } from 'miniflare'
 import { afterEach, describe, expect, it } from 'vitest'
 import { createD1Client } from '@openprim/db/sqlite/d1'
+import type { FieldBlockDefinition } from './blocks.js'
 import { fieldsRequestHash, type CodeFieldsRegistrySnapshot } from './definition-lifecycle.js'
 import {
   parseFieldsImport,
   planFieldsImport,
   planFieldsImportD1,
+  planPublishedFieldsImportReverse,
+  planPublishedFieldsImportReverseD1,
   preparePublishFieldsImportD1,
   prepareResumeFieldsImportD1,
+  prepareReversePublishedFieldsImportD1,
   prepareStartFieldsImportD1,
   publishFieldsImport,
   resumeFieldsImport,
+  reversePublishedFieldsImport,
   startFieldsImport,
   type FieldsExportManifest,
   type FieldsImportCommand,
   type FieldsImportJournal,
   type FieldsImportPlan,
   type FieldsImportRemappers,
+  type FieldsPublishedReversePlan,
 } from './import.js'
 import { fieldsRecursiveEavForwardMigrationSql } from './migrations/recursive-eav.js'
 import { makePgHarness } from './pg-harness.js'
@@ -54,7 +60,10 @@ interface Site {
   query<Row>(query: SQLWrapper): Promise<readonly Row[]>
   plan(manifest: FieldsExportManifest, context: FieldsContext, types?: string[]): Promise<FieldsImportPlan>
   run(plan: FieldsImportPlan, context: FieldsContext): Promise<FieldsImportJournal>
+  planUndo(done: Done, context: FieldsContext): Promise<FieldsPublishedReversePlan>
+  undo(done: Done, undoPlan: FieldsPublishedReversePlan, context: FieldsContext): Promise<FieldsImportJournal>
 }
+interface Done { plan: FieldsImportPlan; journal: FieldsImportJournal }
 async function code(): Promise<CodeFieldsRegistrySnapshot> {
   const content = { version: 'code-1', groups: [], optionsPages: [], blocks: [] }
   return { ...content, canonicalHash: await fieldsRequestHash(content) }
@@ -64,6 +73,9 @@ const scopeOf = (types: string[]) => ({ tenantKey: 'site', entityTypes: types })
 const command = (plan: FieldsImportPlan, journal?: FieldsImportJournal): FieldsImportCommand => ({
   operationId: crypto.randomUUID(), expectedPlanId: plan.planId, expectedManifestHash: plan.manifestHash, scope: plan.scope,
   expectedJournalVersion: journal?.version ?? null, expectedSection: journal?.nextSection ?? null, expectedOffset: journal?.nextOffset ?? null,
+})
+const undoCommand = ({ plan, journal }: Done, undoPlan: FieldsPublishedReversePlan) => ({
+  ...command(plan, journal), expectedReversePlanId: undoPlan.reversePlanId, expectedPublishedValueCorpusVersion: undoPlan.publishedValueCorpusVersion,
 })
 const staging = () => ({ hostSessionId: crypto.randomUUID(), visibility: 'hiddenUntilPublish' as const })
 
@@ -83,6 +95,8 @@ async function postgres(): Promise<Site> {
       while (journal.state !== 'staged') { const at = journal; journal = await db.transaction((tx) => resumeFieldsImport(tx, at.importId, 50, command(plan, at), registry, snapshot, context)) }
       return db.transaction((tx) => publishFieldsImport(tx, journal.importId, command(plan, journal), registry, snapshot, context))
     },
+    planUndo: ({ plan, journal }, context) => db.transaction((tx) => planPublishedFieldsImportReverse(tx, journal.importId, plan.scope, registry, snapshot, context)),
+    undo: (done, undoPlan, context) => db.transaction((tx) => reversePublishedFieldsImport(tx, undoPlan, undoCommand(done, undoPlan), registry, snapshot, context)),
   }
 }
 
@@ -103,6 +117,8 @@ async function d1(): Promise<Site> {
       while (journal.state !== 'staged') journal = await commit(await prepareResumeFieldsImportD1(db, journal.importId, 50, command(plan, journal), registry, snapshot, context))
       return commit(await preparePublishFieldsImportD1(db, journal.importId, command(plan, journal), registry, snapshot, context))
     },
+    planUndo: ({ plan, journal }, context) => planPublishedFieldsImportReverseD1(db, journal.importId, plan.scope, registry, snapshot, context),
+    undo: async (done, undoPlan, context) => commit(await prepareReversePublishedFieldsImportD1(db, undoPlan, undoCommand(done, undoPlan), registry, snapshot, context)),
   }
 }
 
@@ -114,10 +130,19 @@ const profile = (title = 'Profile'): FieldGroup => ({
   ],
 } as FieldGroup)
 const page = (title: string, capability = 'owner') => ({ key: 'site', title, readCapability: capability, writeCapability: capability === 'owner' ? 'write' : capability, manageCapability: capability })
-async function manifestOf(parts: { groups?: FieldGroup[]; pages?: ReturnType<typeof page>[]; blocks?: unknown } & Partial<Pick<FieldsExportManifest, 'entities' | 'revisions' | 'options'>>): Promise<FieldsExportManifest> {
-  const { groups = [], pages = [], ...rest } = parts
+async function manifestOf(parts: { groups?: FieldGroup[]; pages?: ReturnType<typeof page>[]; blocks?: FieldBlockDefinition[] } & Partial<Pick<FieldsExportManifest, 'entities' | 'revisions' | 'options'>>): Promise<FieldsExportManifest> {
+  const { groups = [], pages = [], blocks = [], ...rest } = parts
   const versions = await Promise.all(groups.map(async (group) => ({ groupKey: group.key, revision: 1, canonicalHash: await canonicalFieldGroupHash(group), definition: group, createdAt: stamp, origin: 'db' as const })))
-  return { version: 1, definitions: { groups, versions, optionsPages: pages, blocks: [], blockVersions: [] }, omissions: [], ...rest } as FieldsExportManifest
+  const blockVersions = await Promise.all(blocks.map(async (block) => ({ blockKey: block.key, revision: 1, canonicalHash: await fieldsRequestHash(block), definition: block, createdAt: stamp, origin: 'db' as const })))
+  return { version: 1, definitions: { groups, versions, optionsPages: pages, blocks, blockVersions }, omissions: [], ...rest } as FieldsExportManifest
+}
+async function importAs(site: Site, manifest: FieldsExportManifest, context: FieldsContext, types?: string[]): Promise<Done> {
+  const plan = await site.plan(manifest, context, types)
+  return { plan, journal: await site.run(plan, context) }
+}
+async function expectNoUndo(site: Site, done: Done, undoPlan: FieldsPublishedReversePlan, context: FieldsContext) {
+  await expect(site.planUndo(done, context)).rejects.toMatchObject({ code: 'access-denied' })
+  await expect(site.undo(done, undoPlan, context)).rejects.toMatchObject({ code: 'access-denied' })
 }
 
 describe.each([['Postgres', postgres], ['D1', d1]] as const)('fields import on %s', (_name, open) => {
@@ -172,6 +197,43 @@ describe.each([['Postgres', postgres], ['D1', d1]] as const)('fields import on %
     await expect(site.plan(changed, limited)).rejects.toMatchObject({ code: 'access-denied' })
     await expect(site.plan(await manifestOf({ groups: [profile()] }), limited)).resolves.toBeDefined()
     await expect(site.plan(changed, owner)).resolves.toBeDefined()
+  }, 90_000)
+
+  it('undoes an import only for a person who may manage each definition', async () => {
+    const site = await open(), owner = person()
+    const done = await importAs(site, await manifestOf({ groups: [profile()], pages: [page('Site')], blocks: [{ key: 'hero', title: 'Hero', fieldGroupKeys: ['profile'] }] }), owner)
+    const undoPlan = await site.planUndo(done, owner)
+    for (const entityType of ['fields-group-definition', 'fields-block-definition', 'fields-options-definition']) {
+      await expectNoUndo(site, done, undoPlan, person({ refuse: (action, ref) => action === 'manageDefinitions' && ref.entityType === entityType }))
+    }
+    const stored = () => site.query<{ key: string }>(sql`SELECT key FROM field_group_definitions UNION ALL SELECT key FROM field_block_definitions UNION ALL SELECT key FROM field_options_definitions`)
+    expect((await stored()).map(({ key }) => key).sort()).toEqual(['hero', 'profile', 'site'])
+    await expect(site.undo(done, undoPlan, owner)).resolves.toMatchObject({ state: 'reversed' })
+    expect(await stored()).toHaveLength(0)
+  }, 90_000)
+
+  it('puts back an options page and its values only for a person who may manage the page and write its values', async () => {
+    const site = await open(), owner = person()
+    const siteWith = (title: string, text: string) => manifestOf({ groups: [profile()], pages: [page(title)], options: [{ pageKey: 'site', values: { profile: { text, rows: [] } }, definitionVersions: { profile: 1 }, revision: 1 }] as never })
+    await importAs(site, await siteWith('Before', 'Old'), owner)
+    const done = await importAs(site, await siteWith('After', 'New'), owner), undoPlan = await site.planUndo(done, owner)
+    await expectNoUndo(site, done, undoPlan, person({ capabilities: ['write'] }))
+    await expectNoUndo(site, done, undoPlan, person({ capabilities: ['owner'] }))
+    const text = () => site.query<{ text: string }>(sql`SELECT value_text AS text FROM field_value_nodes WHERE field_key = 'text'`)
+    expect(await text()).toEqual([{ text: 'New' }])
+    await expect(site.undo(done, undoPlan, owner)).resolves.toMatchObject({ state: 'reversed' })
+    expect(await text()).toEqual([{ text: 'Old' }])
+    const [row] = await site.query<{ definition: unknown }>(sql`SELECT definition FROM field_options_definitions WHERE key = 'site'`)
+    expect(typeof row!.definition === 'string' ? JSON.parse(row!.definition) : row!.definition).toMatchObject({ title: 'Before' })
+  }, 90_000)
+
+  it('puts back a group that other entity types use only for a person who may change it for them', async () => {
+    const site = await open(), owner = person()
+    const user = { sourceRef: { entityType: 'user', entityId: 'user-1' }, values: { profile: { text: 'Hello', rows: [] } }, definitionVersions: { profile: 1 } }
+    await importAs(site, await manifestOf({ groups: [profile()], entities: [user] as never }), owner, ['user'])
+    const done = await importAs(site, await manifestOf({ groups: [profile('Changed')] }), owner), undoPlan = await site.planUndo(done, owner)
+    await expectNoUndo(site, done, undoPlan, person({ refuseTypes: ['user'] }))
+    await expect(site.undo(done, undoPlan, owner)).resolves.toMatchObject({ state: 'reversed' })
   }, 90_000)
 
   it('changes a definition with a long key', async () => {

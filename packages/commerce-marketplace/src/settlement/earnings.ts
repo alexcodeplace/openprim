@@ -17,7 +17,6 @@ interface SellerSource {
   rule: SellerSettlementRule
   sourceHash: string
   originalMinor: bigint
-  reversedMinor: bigint
   matureAt: Date
 }
 async function sources<S extends MarketplaceSettlementSchema>(tx: PostgresTransaction<S>, facts: PurchaseSettlementFacts): Promise<SellerSource[]> {
@@ -48,7 +47,7 @@ async function sources<S extends MarketplaceSettlementSchema>(tx: PostgresTransa
       vendorId: vendor.id, ownerUserId: vendor.ownerUserId, currency: facts.currency, settlementPolicyRef: item.settlementPolicyRef,
       rule, paidAt: facts.paidAt, paymentRef: facts.paymentRef,
       components: components.map(component => ({ itemId: component.itemId, amountMinor: component.amountMinor })) })
-    result.push({ original: { ...item, components }, vendor, rule, sourceHash, originalMinor, reversedMinor, matureAt })
+    result.push({ original: { ...item, components }, vendor, rule, sourceHash, originalMinor, matureAt })
   }
   return result
 }
@@ -85,24 +84,26 @@ async function applyOriginal<S extends MarketplaceSettlementSchema>(tx: Postgres
   }
   const saved = await earningItems(tx, row)
   integrity(saved.length === source.original.components.length)
-  for (const [index, item] of saved.entries()) {
+  // After a refund that failed at the bank, the buyer still waits for the money. So the seller's share stays taken back, and the
+  // refund that is paid instead takes back no more.
+  const components = saved.map((item, index) => {
     const observed = source.original.components[index]!
     integrity(item.itemId === observed.itemId && item.amountMinor === observed.amountMinor)
-    if (observed.refundedMinor < item.refundedMinor) throw new SellerSettlementError('SELLER_CONFLICT')
-  }
-  if (source.reversedMinor < row.reversedMinor) throw new SellerSettlementError('SELLER_CONFLICT')
+    return observed.refundedMinor < item.refundedMinor ? { ...observed, refundedMinor: item.refundedMinor } : observed
+  })
+  const reversedMinor = components.reduce((sum, item) => sum + item.refundedMinor, 0n)
   const original = source.original
   if (row.confirmedAt !== null && (row.confirmedAt.getTime() !== original.confirmedAt?.getTime() || row.confirmationRef !== original.confirmationRef)) {
     throw new SellerSettlementError('SELLER_CONFLICT')
   }
   integrity((original.confirmedAt === null) === (original.confirmationRef === null))
   if (original.confirmedAt !== null) integrity(original.confirmedAt >= facts.paidAt!)
-  if (source.reversedMinor > row.reversedMinor) {
+  if (reversedMinor > row.reversedMinor) {
     integrity(row.creditId !== null)
     await reverseAccountCredit(tx, { accountId: row.accountId, ownerRef: row.ownerUserId, creditId: row.creditId,
-      operationId: earningOperation(row.id, 'reversal', source.reversedMinor), amountMinor: source.reversedMinor - row.reversedMinor, currency: row.currency })
+      operationId: earningOperation(row.id, 'reversal', reversedMinor), amountMinor: reversedMinor - row.reversedMinor, currency: row.currency })
     const [credit] = await tx.select().from(accountCredits).where(and(eq(accountCredits.id, row.creditId), eq(accountCredits.accountId, row.accountId)))
-    integrity(credit !== undefined && credit.reversedMinor === source.reversedMinor)
+    integrity(credit !== undefined && credit.reversedMinor === reversedMinor)
   }
   let withdrawableAt = row.withdrawableAt, authorizationRef = row.authorizationRef
   const anchor = source.rule.withdrawalAnchor === 'paid' ? facts.paidAt : original.confirmedAt
@@ -111,24 +112,24 @@ async function applyOriginal<S extends MarketplaceSettlementSchema>(tx: Postgres
     integrity(evidence !== null)
     const target = fromStorage(() => v.date(new Date(Math.max(row.matureAt.getTime(), anchor.getTime() + source.rule.withdrawalDelaySeconds * 1000)), 'withdrawableAt'))
     if (withdrawableAt !== null && (withdrawableAt.getTime() !== target.getTime() || authorizationRef !== evidence)) throw new SellerSettlementError('SELLER_CONFLICT')
-    if (withdrawableAt === null && source.reversedMinor < row.originalMinor) {
+    if (withdrawableAt === null && reversedMinor < row.originalMinor) {
       const authorized = await authorizeAccountCredit(tx, { accountId: row.accountId, ownerRef: row.ownerUserId }, row.creditId,
         earningOperation(row.id, 'authorization'), target)
       integrity(authorized.withdrawableAt?.getTime() === target.getTime())
       withdrawableAt = target; authorizationRef = evidence
     }
   }
-  for (const observed of original.components) {
+  for (const observed of components) {
     const prior = saved.find(item => item.itemId === observed.itemId)!
     if (observed.refundedMinor === prior.refundedMinor) continue
     const [updated] = await tx.update(sellerEarningItem).set({ refundedMinor: observed.refundedMinor })
       .where(and(eq(sellerEarningItem.earningId, row.id), eq(sellerEarningItem.itemId, observed.itemId), eq(sellerEarningItem.refundedMinor, prior.refundedMinor))).returning()
     integrity(updated !== undefined && updated.amountMinor === observed.amountMinor && updated.refundedMinor === observed.refundedMinor)
   }
-  const [updated] = await tx.update(sellerEarning).set({ reversedMinor: source.reversedMinor, confirmedAt: original.confirmedAt,
+  const [updated] = await tx.update(sellerEarning).set({ reversedMinor, confirmedAt: original.confirmedAt,
     confirmationRef: original.confirmationRef, withdrawableAt, authorizationRef }).where(and(eq(sellerEarning.id, row.id),
       eq(sellerEarning.sourceHash, source.sourceHash), eq(sellerEarning.reversedMinor, row.reversedMinor))).returning()
-  integrity(updated !== undefined && updated.reversedMinor === source.reversedMinor && updated.creditId === row.creditId && updated.originalMinor === row.originalMinor
+  integrity(updated !== undefined && updated.reversedMinor === reversedMinor && updated.creditId === row.creditId && updated.originalMinor === row.originalMinor
     && updated.accountId === row.accountId && updated.withdrawableAt?.getTime() === withdrawableAt?.getTime()
     && updated.authorizationRef === authorizationRef && updated.confirmationRef === original.confirmationRef)
   await earningItems(tx, updated)

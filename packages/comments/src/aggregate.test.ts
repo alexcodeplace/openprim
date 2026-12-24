@@ -15,7 +15,7 @@ import {
 } from './index.js'
 
 interface TestDatabase {
-  execute(query: SQLWrapper): PromiseLike<unknown>
+  execute(query: SQLWrapper): PromiseLike<readonly Record<string, unknown>[]>
 }
 
 interface TestFixture {
@@ -151,7 +151,7 @@ describe.each([
         const joinedTable = sql.identifier(alias)
         const targetId = sql`${joinedTable}.${sql.identifier(columns.targetId)}`
         const total = sql`COALESCE(${joinedTable}.${sql.identifier(columns.total)}, 0)`
-        const result = await db.execute(sql`
+        const rows = await db.execute(sql`
           SELECT t.id, CAST(${total} AS TEXT) AS total
           FROM aggregate_visible_targets AS t
           LEFT JOIN (${query}) AS ${joinedTable} ON ${targetId} = t.id
@@ -163,7 +163,7 @@ describe.each([
         expect(columns).toEqual({
           targetId: 'target_id', published: 'published_count', pending: 'pending_count', total: 'total_count',
         })
-        return Array.isArray(result) ? result : (result as { rows: unknown }).rows
+        return rows
       }
 
       await expect(page(reader, 0)).resolves.toEqual([{ id: published.id, total: '1' }])

@@ -3,20 +3,13 @@ import type { Transaction } from '@openprim/db'
 import type { InventorySchema } from './schema.js'
 import { assertUuid } from './types.js'
 
-type SqlRow = Record<string, unknown>
-
-function firstRow(res: unknown): SqlRow | undefined {
-  const rows = (Array.isArray(res) ? res : (res as { rows?: SqlRow[] }).rows) ?? []
-  return rows[0]
-}
-
 export async function consumeReservationBody<S extends InventorySchema>(
   tx: Transaction<S>,
   reservationId: string,
 ): Promise<boolean> {
   assertUuid(reservationId, 'reservationId')
 
-  const res = await tx.execute(sql`
+  const [consumed] = await tx.execute(sql`
     WITH mark AS (
       UPDATE stock_reservation
       SET consumed_at = now()
@@ -34,5 +27,5 @@ export async function consumeReservationBody<S extends InventorySchema>(
     SELECT id FROM mark
   `)
 
-  return firstRow(res)?.id !== undefined
+  return consumed !== undefined
 }

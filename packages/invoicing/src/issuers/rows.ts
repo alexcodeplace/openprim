@@ -30,11 +30,9 @@ export async function byId<S extends InvoiceIssuersSchema>(q: Querier<S>, scope:
   return row ?? null
 }
 export async function databaseNow<S extends InvoiceIssuersSchema>(q: Querier<S>): Promise<Date> {
-  const result: unknown = await q.execute(sql`SELECT floor(extract(epoch FROM clock_timestamp()) * 1000)::text AS now`)
-  const rows = Array.isArray(result) ? result : result && typeof result === 'object' ? (result as { rows?: unknown }).rows : null
-  integrity(Array.isArray(rows) && rows.length === 1 && rows[0] !== null && typeof rows[0] === 'object')
-  const value = (rows[0] as { now?: unknown }).now
-  integrity(typeof value === 'string' && /^-?\d{1,16}$/.test(value))
+  const rows = await q.execute(sql`SELECT floor(extract(epoch FROM clock_timestamp()) * 1000)::text AS now`)
+  const value = rows[0]?.now
+  integrity(rows.length === 1 && typeof value === 'string' && /^-?\d{1,16}$/.test(value))
   const millis = Number(value)
   integrity(Number.isSafeInteger(millis))
   try { return v.date(new Date(millis), 'now') } catch { throw new InvoiceIssuerError('ISSUER_INTEGRITY') }

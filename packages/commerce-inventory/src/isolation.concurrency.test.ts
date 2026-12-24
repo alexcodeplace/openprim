@@ -38,17 +38,17 @@ describe.each([
   const outcome = (work: Promise<unknown>) => work.then(() => 'done', (error: { code?: string }) => error.code ?? String(error))
 
   async function item(quantityTotal: number | null): Promise<string> {
-    const skuId = crypto.randomUUID()
-    await db.transaction((tx) => setInventory(tx, { skuId, quantityTotal }))
-    return skuId
+    const variantId = crypto.randomUUID()
+    await db.transaction((tx) => setInventory(tx, { variantId, quantityTotal }))
+    return variantId
   }
-  const hold = (tx: Tx, skuId: string, holderRef: string, qty = 1) => reserve(tx, { skuId, qty, holderRef, now: NOW })
+  const hold = (tx: Tx, variantId: string, holderRef: string, qty = 1) => reserve(tx, { variantId, qty, holderRef, now: NOW })
 
-  async function stock(skuId: string) {
+  async function stock(variantId: string) {
     const { rows } = await pool.query<{ total: number; sold: number; held: number }>(`
       SELECT quantity_total AS total, quantity_sold AS sold, (SELECT COALESCE(SUM(qty), 0)::int FROM stock_reservation
         WHERE sku_id = $1 AND consumed_at IS NULL AND released_at IS NULL) AS held
-      FROM inventory_item WHERE sku_id = $1`, [skuId])
+      FROM inventory_item WHERE sku_id = $1`, [variantId])
     return rows[0]
   }
 
@@ -71,119 +71,119 @@ describe.each([
   }
 
   it('sells the last item once when the second buyer waits for the first', async () => {
-    const skuId = await item(1)
+    const variantId = await item(1)
     let second: Promise<string> | undefined
     await at(async (tx) => {
-      await hold(tx, skuId, 'first')
-      second = outcome(at((other) => hold(other, skuId, 'second')))
+      await hold(tx, variantId, 'first')
+      second = outcome(at((other) => hold(other, variantId, 'second')))
       await untilOneWaits()
     })
 
     expect(await second).toBe(refused)
-    expect(await stock(skuId)).toEqual({ total: 1, sold: 0, held: 1 })
-    expect(await outcome(at((tx) => hold(tx, skuId, 'second')))).toBe('OVERSOLD')
+    expect(await stock(variantId)).toEqual({ total: 1, sold: 0, held: 1 })
+    expect(await outcome(at((tx) => hold(tx, variantId, 'second')))).toBe('OVERSOLD')
   })
 
   it('sells the last item once when the first buyer is done before the second reserves', async () => {
-    const skuId = await item(1)
-    expect(await outcome(overtaken((tx) => hold(tx, skuId, 'first'), (tx) => hold(tx, skuId, 'second')))).toBe(refused)
-    expect(await stock(skuId)).toEqual({ total: 1, sold: 0, held: 1 })
+    const variantId = await item(1)
+    expect(await outcome(overtaken((tx) => hold(tx, variantId, 'first'), (tx) => hold(tx, variantId, 'second')))).toBe(refused)
+    expect(await stock(variantId)).toEqual({ total: 1, sold: 0, held: 1 })
   })
 
   it('sells the last item once when the other transaction runs at the default level', async () => {
-    const skuId = await item(1)
+    const variantId = await item(1)
     const late = at(async (tx) => {
       await tx.execute(sql`SELECT count(*) FROM inventory_item`)
-      await db.transaction((other) => hold(other, skuId, 'webhook'))
-      return hold(tx, skuId, 'cart')
+      await db.transaction((other) => hold(other, variantId, 'webhook'))
+      return hold(tx, variantId, 'cart')
     })
     expect(await outcome(late)).toBe(refused)
-    expect(await stock(skuId)).toEqual({ total: 1, sold: 0, held: 1 })
+    expect(await stock(variantId)).toEqual({ total: 1, sold: 0, held: 1 })
   })
 
   it('does not sell an item directly that a cart has just taken', async () => {
-    const skuId = await item(1)
-    expect(await outcome(overtaken((tx) => hold(tx, skuId, 'cart'), (tx) => commitStock(tx, skuId, 1)))).toBe(refused)
-    expect(await stock(skuId)).toEqual({ total: 1, sold: 0, held: 1 })
+    const variantId = await item(1)
+    expect(await outcome(overtaken((tx) => hold(tx, variantId, 'cart'), (tx) => commitStock(tx, variantId, 1)))).toBe(refused)
+    expect(await stock(variantId)).toEqual({ total: 1, sold: 0, held: 1 })
   })
 
   it('does not hold an item that has just been sold directly', async () => {
-    const skuId = await item(1)
-    expect(await outcome(overtaken((tx) => commitStock(tx, skuId, 1), (tx) => hold(tx, skuId, 'cart')))).toBe(refused)
-    expect(await stock(skuId)).toEqual({ total: 1, sold: 1, held: 0 })
+    const variantId = await item(1)
+    expect(await outcome(overtaken((tx) => commitStock(tx, variantId, 1), (tx) => hold(tx, variantId, 'cart')))).toBe(refused)
+    expect(await stock(variantId)).toEqual({ total: 1, sold: 1, held: 0 })
   })
 
   it('does not lower the total below what a cart has just taken', async () => {
-    const skuId = await item(5)
-    expect(await outcome(overtaken((tx) => hold(tx, skuId, 'cart', 5), (tx) => setInventory(tx, { skuId, quantityTotal: 4 }))))
+    const variantId = await item(5)
+    expect(await outcome(overtaken((tx) => hold(tx, variantId, 'cart', 5), (tx) => setInventory(tx, { variantId, quantityTotal: 4 }))))
       .toBe(level === 'read committed' ? 'INVENTORY_VALIDATION' : RETRY)
-    expect(await stock(skuId)).toEqual({ total: 5, sold: 0, held: 5 })
+    expect(await stock(variantId)).toEqual({ total: 5, sold: 0, held: 5 })
   })
 
   it('says to retry when two sellers create the same stock row', async () => {
-    const skuId = crypto.randomUUID()
-    const create = (tx: Tx) => setOwnedInventory(tx, { skuId, vendorId: 'vendor-1', quantityTotal: 3 })
+    const variantId = crypto.randomUUID()
+    const create = (tx: Tx) => setOwnedInventory(tx, { variantId, vendorId: 'vendor-1', quantityTotal: 3 })
     expect(await outcome(overtaken(create, create))).toBe(stale)
-    expect(await stock(skuId)).toEqual({ total: 3, sold: 0, held: 0 })
+    expect(await stock(variantId)).toEqual({ total: 3, sold: 0, held: 0 })
   })
 
   it('counts a hold once when two payments consume it', async () => {
-    const skuId = await item(2)
-    const { reservationId } = await at((tx) => hold(tx, skuId, 'cart'))
+    const variantId = await item(2)
+    const { reservationId } = await at((tx) => hold(tx, variantId, 'cart'))
     expect(await outcome(overtaken((tx) => consume(tx, reservationId), (tx) => consume(tx, reservationId)))).toBe(stale)
-    expect(await stock(skuId)).toEqual({ total: 2, sold: 1, held: 0 })
+    expect(await stock(variantId)).toEqual({ total: 2, sold: 1, held: 0 })
   })
 
   it('keeps an item sold when a release comes too late', async () => {
-    const skuId = await item(1)
-    const { reservationId } = await at((tx) => hold(tx, skuId, 'cart'))
+    const variantId = await item(1)
+    const { reservationId } = await at((tx) => hold(tx, variantId, 'cart'))
     expect(await outcome(overtaken((tx) => consume(tx, reservationId), (tx) => release(tx, reservationId)))).toBe(stale)
-    expect(await stock(skuId)).toEqual({ total: 1, sold: 1, held: 0 })
+    expect(await stock(variantId)).toEqual({ total: 1, sold: 1, held: 0 })
   })
 
   it('does not consume a hold that has just been released', async () => {
-    const skuId = await item(1)
-    const { reservationId } = await at((tx) => hold(tx, skuId, 'cart'))
+    const variantId = await item(1)
+    const { reservationId } = await at((tx) => hold(tx, variantId, 'cart'))
     expect(await outcome(overtaken((tx) => release(tx, reservationId), (tx) => consume(tx, reservationId)))).toBe(stale)
-    expect(await stock(skuId)).toEqual({ total: 1, sold: 0, held: 0 })
+    expect(await stock(variantId)).toEqual({ total: 1, sold: 0, held: 0 })
   })
 
   it('does not sweep a hold that has just been paid', async () => {
-    const skuId = await item(1)
-    const { reservationId } = await at((tx) => hold(tx, skuId, 'cart'))
+    const variantId = await item(1)
+    const { reservationId } = await at((tx) => hold(tx, variantId, 'cart'))
     expect(await outcome(overtaken((tx) => consume(tx, reservationId), (tx) => sweepStaleReservations(tx, LATER)))).toBe(stale)
-    expect(await stock(skuId)).toEqual({ total: 1, sold: 1, held: 0 })
+    expect(await stock(variantId)).toEqual({ total: 1, sold: 1, held: 0 })
   })
 
   it('does not give a cart a hold that has just been swept', async () => {
-    const skuId = await item(1)
-    const old = await at((tx) => hold(tx, skuId, 'cart'))
-    const again = overtaken((tx) => sweepStaleReservations(tx, LATER), (tx) => hold(tx, skuId, 'cart'))
+    const variantId = await item(1)
+    const old = await at((tx) => hold(tx, variantId, 'cart'))
+    const again = overtaken((tx) => sweepStaleReservations(tx, LATER), (tx) => hold(tx, variantId, 'cart'))
     expect(await outcome(again)).toBe(stale)
-    const { reservationId } = await at((tx) => hold(tx, skuId, 'cart'))
+    const { reservationId } = await at((tx) => hold(tx, variantId, 'cart'))
     expect(reservationId).not.toBe(old.reservationId)
-    expect(await stock(skuId)).toEqual({ total: 1, sold: 0, held: 1 })
+    expect(await stock(variantId)).toEqual({ total: 1, sold: 0, held: 1 })
   })
 
   it('waits for a sweep that is still running before it gives a cart its old hold', async () => {
-    const skuId = await item(1)
-    await at((tx) => hold(tx, skuId, 'cart'))
+    const variantId = await item(1)
+    await at((tx) => hold(tx, variantId, 'cart'))
     let again: Promise<string> | undefined
     await at(async (tx) => {
       await sweepStaleReservations(tx, LATER)
-      again = outcome(at((other) => hold(other, skuId, 'cart')))
+      again = outcome(at((other) => hold(other, variantId, 'cart')))
       await untilOneWaits()
     })
     expect(await again).toBe(stale)
-    expect((await stock(skuId))?.held).toBe(level === 'read committed' ? 1 : 0)
+    expect((await stock(variantId))?.held).toBe(level === 'read committed' ? 1 : 0)
   })
 
   it('never sells too much when stock comes back during the transaction, at worst it says OVERSOLD', async () => {
-    const skuId = await item(1)
-    const { reservationId } = await at((tx) => hold(tx, skuId, 'first'))
-    expect(await outcome(overtaken((tx) => release(tx, reservationId), (tx) => hold(tx, skuId, 'second'))))
+    const variantId = await item(1)
+    const { reservationId } = await at((tx) => hold(tx, variantId, 'first'))
+    expect(await outcome(overtaken((tx) => release(tx, reservationId), (tx) => hold(tx, variantId, 'second'))))
       .toBe(level === 'read committed' ? 'done' : 'OVERSOLD')
-    expect(await outcome(at((tx) => hold(tx, skuId, 'second')))).toBe('done')
-    expect(await stock(skuId)).toEqual({ total: 1, sold: 0, held: 1 })
+    expect(await outcome(at((tx) => hold(tx, variantId, 'second')))).toBe('done')
+    expect(await stock(variantId)).toEqual({ total: 1, sold: 0, held: 1 })
   })
 })

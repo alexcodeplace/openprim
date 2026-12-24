@@ -72,9 +72,9 @@ export async function preparePurchase<S extends PurchaseDbSchema>(tx: PostgresTr
       discount: quoted.pricing.discountNetMinor, total: quoted.pricing.totalMinor, lines: orderLines, splits: quoted.splits }, { onConflict: 'reject' })
     let expires = row.expiresAt.getTime()
     for (const line of selected.lines.slice().sort((a, b) => a.variantId.localeCompare(b.variantId))) {
-      const held = await reserve(scoped, { skuId: line.variantId, qty: line.quantity, holderRef: stockHolder(row.id), now, ttlMs: market.holdSeconds * 1000 })
+      const held = await reserve(scoped, { variantId: line.variantId, qty: line.quantity, holderRef: stockHolder(row.id), now, ttlMs: market.holdSeconds * 1000 })
       const original = await getStockReservation(scoped, { reservationId: held.reservationId, holderRef: stockHolder(row.id) })
-      integrity(original !== null && original.skuId === line.variantId && original.qty === line.quantity && original.releasedAt === null
+      integrity(original !== null && original.variantId === line.variantId && original.qty === line.quantity && original.releasedAt === null
         && original.consumedAt === null && original.committedAt === null)
       expires = Math.min(expires, original.expiresAt.getTime())
       const orderLineId = root.lines.find(item => item.variantId === line.variantId)?.id

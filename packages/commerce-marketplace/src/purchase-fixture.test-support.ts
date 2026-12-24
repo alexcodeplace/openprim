@@ -158,6 +158,6 @@ export async function resetPurchaseFixture(db: PurchaseFixtureDb): Promise<void>
     await db.insert(product).values({ id: productId, vendorId, kind: 'physical', slug: `product-${productId}`, title: `Product ${productId}`, status: 'active' })
     await db.insert(variant).values({ id: variantId, productId, sku: `SKU-${variantId}`, status: 'active' })
     await db.insert(variantPrice).values({ variantId, currency: 'USD', amount, priceMode: 'exclusive' })
-    await db.transaction(tx => setInventory(tx, { skuId: variantId, quantityTotal: 10, vendorId }))
+    await db.transaction(tx => setInventory(tx, { variantId, quantityTotal: 10, vendorId }))
   }
 }

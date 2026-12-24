@@ -29,13 +29,6 @@ const REFUNDABLE_STATUSES: ReadonlySet<OrderStatus> = new Set([
   'unfulfillable',
 ])
 
-type SqlRow = Record<string, unknown>
-
-function firstRow(res: unknown): SqlRow | undefined {
-  const rows = (Array.isArray(res) ? res : (res as { rows?: SqlRow[] }).rows) ?? []
-  return rows[0]
-}
-
 function sumRefundLines(lines: RefundLine[]): bigint {
   let total = 0n
   for (const line of lines) {
@@ -100,24 +93,22 @@ export async function recomputeOrderRefundStatus<S extends OrdersSchema>(
   // on the denormalized order.status — money stays correct, the cap reads
   // refund_intent not status, but the status is wrong). Lock → fresh SUM → write
   // is the same MVCC discipline the inventory reserve path uses.
-  const orderRes = await tx.execute(sql`
+  const [orderRow] = await tx.execute(sql`
     SELECT total, status
     FROM "order"
     WHERE id = ${orderId}::uuid
     FOR UPDATE
   `)
-  const orderRow = firstRow(orderRes)
   if (!orderRow) {
     return
   }
 
-  const sumRes = await tx.execute(sql`
+  const [sumRow] = await tx.execute(sql`
     SELECT COALESCE(SUM(amount), 0) AS refunded
     FROM refund_intent
     WHERE order_id = ${orderId}::uuid
       AND status = 'executed'
   `)
-  const sumRow = firstRow(sumRes)
   const refunded = BigInt(String(sumRow?.refunded ?? 0))
   const total = BigInt(String(orderRow.total))
 
@@ -267,13 +258,12 @@ export async function claimRefundIntentInTx<S extends OrdersSchema>(
   thisRefund: bigint,
   request?: RefundClaimRequest,
 ): Promise<ClaimedRefundIntent> {
-  const orderRes = await tx.execute(sql`
+  const [orderRow] = await tx.execute(sql`
     SELECT total, subtotal, tax, shipping, charge_ref
     FROM "order"
     WHERE id = ${orderId}::uuid
     FOR UPDATE
   `)
-  const orderRow = firstRow(orderRes)
   if (!orderRow) {
     throw new OrderNotFoundError(orderId)
   }
@@ -301,13 +291,12 @@ export async function claimRefundIntentInTx<S extends OrdersSchema>(
 
   const amountPaid = BigInt(String(orderRow.total))
 
-  const priorRes = await tx.execute(sql`
+  const [priorRow] = await tx.execute(sql`
     SELECT COALESCE(SUM(amount), 0) AS prior
     FROM refund_intent
     WHERE order_id = ${orderId}::uuid
       AND status IN ('pending', 'executed')
   `)
-  const priorRow = firstRow(priorRes)
   const prior = BigInt(String(priorRow?.prior ?? 0))
 
   if (prior + thisRefund > amountPaid) {
@@ -325,12 +314,11 @@ export async function claimRefundIntentInTx<S extends OrdersSchema>(
       request.covered, { vendorId: request.vendorId, endsOrder: prior + thisRefund === amountPaid })
   }
 
-  const seqRes = await tx.execute(sql`
+  const [seqRow] = await tx.execute(sql`
     SELECT COALESCE(MAX(seq), 0) + 1 AS next_seq
     FROM refund_intent
     WHERE order_id = ${orderId}::uuid
   `)
-  const seqRow = firstRow(seqRes)
   const seq = Number(seqRow?.next_seq ?? 1)
 
   const intentId = crypto.randomUUID()

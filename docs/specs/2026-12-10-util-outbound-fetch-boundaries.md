@@ -22,15 +22,16 @@ Cloudflare Workers' fetch accepts only `redirect: 'follow'` or `'manual'`. `redi
 | Condition | code | retryable |
 | --- | --- | --- |
 | A redirect answer | `redirect` | no |
-| The transport rejected (connection, DNS) | `network` | yes |
+| The transport rejected (connection, DNS), or the connection broke off while the body was read | `network` | yes |
 | The transport rejected an address that is not absolute or has a user or password in it, or a header it refuses | `invalid_request` | no |
 | `timeoutMs` passed before the answer | `deadline` | yes |
-| The caller's signal aborted, before or during the request | `canceled` | no |
+| The caller's signal aborted, before or during the request or the body read | `canceled` | no |
 | A body over its bound | `too_large` | no |
+| A body that is no UTF-8, in `readBoundedText` | `invalid_text` | no |
 
 ## Bounded reads
 
-`readBoundedBytes(response, { maxBytes?, signal?, timeoutMs? })` reads the whole body. `maxBytes` defaults to `OUTBOUND_MAX_BYTES` (16 MiB); a non-negative safe integer, else `RangeError`. A declared `Content-Length` over the bound, or more streamed bytes than the bound, cancels the body and rejects with `too_large`; exactly the bound is accepted. An aborted signal cancels the body and rejects with `canceled`. `timeoutMs` (same rule as the request's, including the 2^31 - 1 ms maximum) bounds the whole read: past it the body is cancelled and the read rejects with `deadline`, even when the source ignores the cancel; the caller's signal likewise ends a read whose source ignores the cancel. `remainingMs` never answers more than the maximum. `remainingMs(startedAt, budgetMs)` gives what is left of a call's budget (at least 1 ms), so a call site can bound request and read together: the request with the budget, the read with what is left. A missing body reads as zero bytes. `readBoundedText` decodes the bytes as strict UTF-8 (invalid UTF-8 is a `TypeError`).
+`readBoundedBytes(response, { maxBytes?, signal?, timeoutMs? })` reads the whole body. `maxBytes` defaults to `OUTBOUND_MAX_BYTES` (16 MiB); a non-negative safe integer, else `RangeError`. A declared `Content-Length` over the bound, or more streamed bytes than the bound, cancels the body and rejects with `too_large`; exactly the bound is accepted. An aborted signal cancels the body and rejects with `canceled`, and the signal that `outboundFetch` got for the response counts like the read's own. Any other error of the stream is `network`, with that error as the `cause`. `timeoutMs` (same rule as the request's, including the 2^31 - 1 ms maximum) bounds the whole read: past it the body is cancelled and the read rejects with `deadline`, even when the source ignores the cancel; the caller's signal likewise ends a read whose source ignores the cancel. `remainingMs` never answers more than the maximum. `remainingMs(startedAt, budgetMs)` gives what is left of a call's budget (at least 1 ms), so a call site can bound request and read together: the request with the budget, the read with what is left. A missing body reads as zero bytes. `readBoundedText` decodes the bytes as strict UTF-8 (anything else is `invalid_text`).
 
 ## Users
 

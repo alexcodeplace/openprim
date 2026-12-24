@@ -222,25 +222,32 @@ describe('Morning billing provider', () => {
     ).rejects.toBeInstanceOf(WebhookVerificationError)
   })
 
-  it('maps non-payment topics to other after authentication', async () => {
+  it('maps non-payment topics to other after authentication, and counts the same body once', async () => {
     const provider = morning(credentials())
     const raw = JSON.stringify({ id: 'document-1' })
-    const sig = await signature(raw, 'webhook-secret')
-    await expect(provider.parseWebhook(raw, new Headers({
-      'x-webhook-signature': sig,
-      'x-webhook-delivery-id': 'delivery-other',
-      'x-webhook-topic': 'document/created',
-    }))).resolves.toEqual({ eventId: 'delivery:delivery-other', kind: 'other', raw: { id: 'document-1' } })
-  })
-
-  it('keeps the ID of a delivery apart from the ID of a payment', async () => {
-    const raw = JSON.stringify({ id: 'document-1' })
-    const event = await morning(credentials()).parseWebhook(raw, new Headers({
-      'x-webhook-signature': await signature(raw, 'webhook-secret'),
-      'x-webhook-delivery-id': 'payment:payment-7',
+    const read = async (body: string, delivery: string) => provider.parseWebhook(body, new Headers({
+      'x-webhook-signature': await signature(body, 'webhook-secret'),
+      'x-webhook-delivery-id': delivery,
       'x-webhook-topic': 'document/created',
     }))
-    expect(event.eventId).toBe('delivery:payment:payment-7')
+    const event = await read(raw, 'delivery-1')
+    expect(event).toEqual({ eventId: expect.stringMatching(/^body:[0-9a-f]{64}$/), kind: 'other', raw: { id: 'document-1' } })
+    expect((await read(raw, 'payment:payment-7')).eventId).toBe(event.eventId)
+    expect((await read(JSON.stringify({ id: 'document-2' }), 'delivery-1')).eventId).not.toBe(event.eventId)
+  })
+
+  it.each([
+    ['an invoice with its receipt', { type: 320, number: 60873, businessId: 'business-1' }],
+    ['a credit note', { type: 330 }],
+    ['an expense', { documentType: 305 }],
+  ])('takes the message about %s for no payment, whatever its topic is', async (_name, fields) => {
+    const raw = JSON.stringify({ id: 'document-1', custom: 'charge-7', total: 1.25, currency: 'ILS', transactions: [{ price: 1.25, currency: 'ILS' }], ...fields })
+    const event = await morning(credentials()).parseWebhook(raw, new Headers({
+      'x-webhook-signature': await signature(raw, 'webhook-secret'),
+      'x-webhook-delivery-id': 'delivery-7',
+      'x-webhook-topic': 'payment/received',
+    }))
+    expect(event).toMatchObject({ kind: 'other', raw: { id: 'document-1' } })
   })
 
   it.each(['payment/refunded', 'payment/canceled', 'document/created'])('reports no refund for the topic %s, so only the app can book one', async (topic) => {

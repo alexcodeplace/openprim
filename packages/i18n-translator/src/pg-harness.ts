@@ -5,7 +5,7 @@ import { arch, platform, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { drizzle } from 'drizzle-orm/node-postgres'
 import pg from 'pg'
-import type { TransactionalDatabase } from '@openprim/db'
+import { withTransactionIdentity, type TransactionalDatabase } from '@openprim/db'
 import { initdbCached, postgresCommand, stopPostgres, trackPostgresPool } from '@tooling/pg-template'
 
 async function getBins(): Promise<{ initdb: string; postgres: string }> {
@@ -130,7 +130,7 @@ export async function startPg(): Promise<{
 
     const pool = new pg.Pool({ host: dataDir, port, user: 'test', database: 'postgres', max: 1 })
     closePools.push(trackPostgresPool(pool))
-    const db = drizzle(pool)
+    const db = withTransactionIdentity(drizzle(pool))
 
     return {
       db: db as unknown as TransactionalDatabase,

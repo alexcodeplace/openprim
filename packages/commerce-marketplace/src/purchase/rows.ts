@@ -26,11 +26,9 @@ export interface PurchaseSnapshot {
   funding: FundingRow
 }
 export async function clock<S extends PurchaseDbSchema>(q: Querier<S>): Promise<Date> {
-  const raw: unknown = await q.execute(sql`SELECT floor(extract(epoch FROM clock_timestamp()) * 1000)::text AS now`)
-  const rows: unknown = Array.isArray(raw) ? raw : raw && typeof raw === 'object' ? (raw as { rows?: unknown }).rows : undefined
-  integrity(Array.isArray(rows) && rows.length === 1)
-  const value = rows[0] as { now?: unknown }
-  integrity(typeof value?.now === 'string' && /^-?\d{1,16}$/.test(value.now))
+  const rows = await q.execute(sql`SELECT floor(extract(epoch FROM clock_timestamp()) * 1000)::text AS now`)
+  const [value] = rows
+  integrity(rows.length === 1 && typeof value?.now === 'string' && /^-?\d{1,16}$/.test(value.now))
   const now = new Date(Number(value.now))
   integrity(Number.isFinite(now.getTime()))
   return now

@@ -13,10 +13,6 @@ function tableName(table: unknown): string {
   return (table as Record<PropertyKey, unknown>)[Symbol.for('drizzle:Name')] as string
 }
 
-function rows(result: unknown): Array<Record<string, unknown>> {
-  return (Array.isArray(result) ? result : (result as { rows: Array<Record<string, unknown>> }).rows)
-}
-
 describe('metering schema', () => {
   it('exports the three tenant-keyed tables with the contract columns', () => {
     expect(tableName(meteringCounter)).toBe('metering_counter')
@@ -71,7 +67,7 @@ describe('metering schema', () => {
     await pushSchema(db)
     await pushSchema(db)
 
-    const tables = rows(await db.execute(sql`
+    const tables = (await db.execute(sql`
       SELECT table_name
       FROM information_schema.tables
       WHERE table_schema = 'public'
@@ -84,7 +80,7 @@ describe('metering schema', () => {
       'metering_usage_event',
     ])
 
-    const constraints = rows(await db.execute(sql`
+    const constraints = (await db.execute(sql`
       SELECT conname, contype
       FROM pg_constraint
       WHERE conrelid IN (

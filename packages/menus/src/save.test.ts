@@ -124,8 +124,8 @@ describe.each(await bothDatabases())('whole menus on %s', (_name, h) => {
     const actions = ['menu.created', 'item.added', 'item.added', 'item.updated', 'items.reordered', 'item.moved', 'item.removed', 'menu.updated', 'menu.saved', 'menu.removed']
     expect(seen.map(({ action }) => action)).toEqual(actions)
     expect(seen[3]).toMatchObject({ menuId: menu.id, itemId: a.id, userId: 'admin' })
-    const log = await h.db.execute(sql`SELECT count(*) AS n FROM menu_log`) as unknown as { rows?: { n: unknown }[] } | { n: unknown }[]
-    expect(Number((Array.isArray(log) ? log : log.rows!)[0]!.n)).toBe(actions.length)
+    const log = await h.db.execute<{ n: unknown }>(sql`SELECT count(*) AS n FROM menu_log`)
+    expect(Number(log[0]!.n)).toBe(actions.length)
   })
 
   it('saves a new menu with its items and your queries in one step', async () => {

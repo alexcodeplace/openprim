@@ -1,6 +1,6 @@
 import { date, flag, handleCalls, listOf, maybe, number, object, oneOf, orNull, read, refusal, shape, text, write, type CallOptions, type Reads } from '@openprim/util/calls'
 import { createEntry, listEntries, publish, remove, restore, schedule, trash, unpublish, updateEntry, type ChangeOptions, type EntryContentOptions } from './entries.js'
-import { isYearKept, UUID_RE, type ContentUpdatePatch, type ContentWriteInput } from './model.js'
+import { UUID_RE, type ContentUpdatePatch, type ContentWriteInput } from './model.js'
 import type { ContentDb } from './query.js'
 
 export type HandleContentOptions = CallOptions & EntryContentOptions & ChangeOptions & { db: ContentDb }
@@ -27,7 +27,7 @@ const id: Reads<string> = (value, field) => {
 }
 const future: Reads<Date> = (value, field) => {
   const at = date(value, field)
-  if (at.getTime() <= Date.now() || !isYearKept(at)) throw refusal('CONTENT_INVALID', 422, field)
+  if (at.getTime() <= Date.now()) throw refusal('CONTENT_INVALID', 422, field)
   return at
 }
 const texts = maybe(listOf(text))

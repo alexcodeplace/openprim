@@ -26,7 +26,6 @@ const REQUIRED_PUBLIC_EXPORTS = new Map([
     {
       '.': {
         runtime: [
-          'predictPublishedContentImportCorpus',
           'prepareStagedContentImportGuardD1',
           'prepareStartContentImportD1',
           'prepareResumeContentImportD1',

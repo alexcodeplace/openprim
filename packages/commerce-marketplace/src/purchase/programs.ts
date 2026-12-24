@@ -1,10 +1,10 @@
 import { and, eq } from 'drizzle-orm'
 import { getTransactionIdentity, type PostgresTransaction, type Querier } from '@openprim/db'
-import { copyProgramRewardPolicy, freezeProgramConversion, reconcileProgramConversion, getProgramConversion, type ProgramConversion } from '../conversions.js'
+import { copyProgramRewardPolicy, freezeProgramConversion, reconcileProgramConversion, getProgramConversion, type ProgramConversionView } from '../conversions.js'
 import { welcomeGrant, freezeSignupReferralConversion } from '../welcome.js'
 import { purchaseSession, purchaseProgram, purchaseProgramBudget, type PurchaseDbSchema } from './schema.js'
 import { type Actor, system } from '@openprim/util/actor'
-import type { PurchaseAttributionFacts, PurchaseComposition, PurchaseProgramResults } from './types.js'
+import type { PurchaseAttributionFacts, PurchaseComposition, PurchaseProgramResults, PurchaseProgramResultsView } from './types.js'
 import { lockSession, snapshot, type SessionRow } from './rows.js'
 import { programReader } from './sources.js'
 import { composition } from './config.js'
@@ -40,7 +40,7 @@ export async function freezePrograms<S extends PurchaseDbSchema>(tx: PostgresTra
         return result
       },
     } }
-    const conversion: ProgramConversion = hasSignup
+    const conversion: ProgramConversionView = hasSignup
       ? await freezeSignupReferralConversion<S>(tx, bridge, { userId: row.buyerUserId, capabilities: [] }, { checkoutId: row.orderId, buyerUserId: row.buyerUserId, programKey: program.programKey })
       : await freezeProgramConversion<S>(tx, bridge, { checkoutId: row.orderId, buyerUserId: row.buyerUserId,
         receiptId: program.source === 'receipt' ? attribution.receipts.find(item => item.programKey === program.programKey)?.receiptId ?? null : null,
@@ -70,7 +70,7 @@ export async function reconcilePurchasePrograms<S extends PurchaseDbSchema>(tx: 
     return { purchaseId: row.id, conversions }
   }))
 }
-export async function getPurchaseProgramResults<S extends PurchaseDbSchema>(q: Querier<S>, actorValue: Actor, purchaseId: string): Promise<PurchaseProgramResults | null> {
+export async function getPurchaseProgramResults<S extends PurchaseDbSchema>(q: Querier<S>, actorValue: Actor, purchaseId: string): Promise<PurchaseProgramResultsView | null> {
   const actor = v.actor(actorValue), id = v.uuid(purchaseId, 'purchaseId')
   return safely(async () => {
     const [row] = await q.select().from(purchaseSession).where(and(eq(purchaseSession.id, id),

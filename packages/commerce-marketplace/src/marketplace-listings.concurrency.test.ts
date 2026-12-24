@@ -64,10 +64,10 @@ describe('seller listing real PostgreSQL serialization', () => {
   it('a committed buyer hold makes a conflicting whole-listing edit roll back', async () => {
     const f = await seed(), ready = deferred(), release = deferred(), started = deferred()
     let pidA = 0, pidB = 0
-    const skuId = f.listing.product.variants[0]!.id
+    const variantId = f.listing.product.variants[0]!.id
     const first = db.transaction(async tx => {
       pidA = (await tx.execute<{ pid: number }>(sql`SELECT pg_backend_pid() AS pid`))[0]!.pid
-      await reserve(tx, { skuId, qty: 5, holderRef: crypto.randomUUID(), now: new Date() })
+      await reserve(tx, { variantId, qty: 5, holderRef: crypto.randomUUID(), now: new Date() })
       ready.resolve(); await release.promise
     })
     let second: Promise<{ ok: boolean; error?: unknown }> | undefined
