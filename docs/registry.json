@@ -1805,6 +1805,12 @@
           "name": "budget"
         },
         {
+          "name": "calls"
+        },
+        {
+          "name": "calls/browser"
+        },
+        {
           "name": "config"
         },
         {
