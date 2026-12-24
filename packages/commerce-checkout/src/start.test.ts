@@ -349,7 +349,7 @@ describe('startCheckout (real Postgres)', () => {
     const provider = createFakePaymentProvider()
     const intentStore = createFakeIntentStore()
     intentStore.claimIntent = async (_chargeKey, { amount, currency }) =>
-      ({ status: 'settled', amount: String(amount), currency, providerRef: 'pi_earlier' })
+      ({ status: 'settled', amount, currency, providerRef: 'pi_earlier' })
     const deps = buildCheckoutDeps(db, { provider, intentStore })
     const input = {
       cart: buildDigitalCart(VARIANT_DIGITAL, 1000n), buyerRef: { userId: BUYER_ID }, 
