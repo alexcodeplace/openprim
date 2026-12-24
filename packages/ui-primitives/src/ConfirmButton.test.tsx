@@ -51,12 +51,13 @@ describe('ConfirmButton', () => {
 })
 
 describe('ConfirmButton that deletes the row it stands in', () => {
-  function Orders({ later = false, heading = false }) {
+  /** `later` gets what takes the row out of the list. Without it, that happens at once. */
+  function Orders({ later, heading = false }: { later?(go: () => void): void; heading?: boolean }) {
     const [orders, setOrders] = useState(['A', 'B', 'C'])
     const title = useRef<HTMLHeadingElement>(null)
     const remove = async (order: string) => {
       const go = () => setOrders((all) => all.filter((each) => each !== order))
-      if (later) setTimeout(() => act(go), 20)
+      if (later) later(go)
       else go()
     }
     return (
@@ -79,7 +80,7 @@ describe('ConfirmButton that deletes the row it stands in', () => {
   const row = (order: string) => screen.getByText(`Order ${order}`)
 
   it.each([[false, 'at once'], [true, 'when the list has loaded again']])('goes on at the next row, then at the one before, then at the list (later: %s, %s)', async (later) => {
-    render(<Orders later={later} />)
+    render(<Orders later={later ? (go) => setTimeout(() => act(go), 20) : undefined} />)
     await remove('B')
     await waitFor(() => expect(row('C')).toHaveFocus())
     await remove('C')
@@ -95,10 +96,14 @@ describe('ConfirmButton that deletes the row it stands in', () => {
   })
 
   it('leaves somebody alone who is somewhere else already', async () => {
-    render(<><Orders later /><input aria-label="Search" /></>)
+    let takeOut!: () => void
+    render(<><Orders later={(go) => { takeOut = go }} /><input aria-label="Search" /></>)
     await remove('A')
+    // The dialog gives the focus back a moment after it has closed. Nobody is faster than that.
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Delete A' })).toHaveFocus())
     act(() => screen.getByRole('textbox', { name: 'Search' }).focus())
-    await waitFor(() => expect(screen.queryByText('Order A')).toBeNull())
+    act(() => takeOut())
+    expect(screen.queryByText('Order A')).toBeNull()
     await new Promise((resolve) => setTimeout(resolve, 20))
     expect(screen.getByRole('textbox', { name: 'Search' })).toHaveFocus()
   })

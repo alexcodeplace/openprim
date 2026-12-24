@@ -188,9 +188,9 @@ function assertMayTake(
     const names = [...new Set(keys)].sort()
     if (names.length > 0) throw new ContentMigrateError(`needs ${needs} of ${names.join(', ')}`, 'forbidden')
   }
-  // A type that is not registered has the names of the rights that it would get.
-  const has = (key: string, right: 'readProtected' | 'manageType' | 'editOthers') => can(actor, types.get(key)?.definition.capabilities[right] ?? `${key}.${right}`)
-  refuse(chosen.filter(({ key, definition }) => !definition.canExport && !has(key, 'manageType')).map(({ key }) => key), 'the right manageType, because canExport is off,')
+  // A type that is not registered here, or that names no rights, has the ones that it would get.
+  const has = (key: string, right: 'readProtected' | 'manageType' | 'editOthers') => can(actor, rightsOf(types.get(key))?.[right] ?? `${key}.${right}`)
+  refuse(chosen.filter(({ key, definition }) => definition.canExport === false && !has(key, 'manageType')).map(({ key }) => key), 'the right manageType, because canExport is off,')
   refuse(rows.filter((row) => isTrue(row.passwordProtected) && !has(row.type, 'readProtected')).map(({ type }) => type), 'the right readProtected, because entries have a password,')
   if (withRevisions) refuse(rows.filter((row) => !mayEdit(actor, row, types.get(row.type), statuses.get(row.status), has)).map(({ type }) => type), 'the right to change the entries, because their versions are asked for,')
 }
@@ -199,7 +199,7 @@ function mayEdit(
   actor: Actor, { id, author, status: statusKey, visibility, type: typeKey }: Row, type: StoredType | undefined, status: StoredStatus | undefined,
   has: (key: string, right: 'editOthers') => boolean,
 ): boolean {
-  if (!type || !status) return has(typeKey, 'editOthers')
+  if (!type || !rightsOf(type) || !status) return has(typeKey, 'editOthers')
   try {
     authorizeContentAction({ actor, type: resolved(type), status: resolved(status), operation: 'edit', entry: { id, author, status: statusKey, visibility } })
     return true
@@ -207,6 +207,8 @@ function mayEdit(
     return false
   }
 }
+
+const rightsOf = (type: StoredType | undefined): Partial<ContentTypeDefinition['capabilities']> | undefined => type?.definition.capabilities
 
 const resolved = <Definition extends object>({ definition, active, origin, version, revision, canonicalHash }: StoredDefinition<Definition>) =>
   ({ ...definition, active, origin: origin === 'code' ? 'code' as const : 'db' as const, version, revision, canonicalHash })

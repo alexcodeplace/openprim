@@ -67,7 +67,7 @@ describe.each(await bothDatabases())('an entry with its fields on %s', (_databas
 
   it('saves everything or nothing', async () => {
     const { entry: { id }, ...before } = await start(), tooLong = 'x'.repeat(41)
-    const change = (more: object, actor = writer, settings: object = {}) =>
+    const change = (more: object, actor: Actor = writer, settings: object = {}) =>
       saveEntry(db, actor, id, { title: 'Two', fields: { about: { lead: 'Second' } }, blocks: heroes('Bye'), ...more }, { ...options, version: before.version, ...settings })
     await expect(change({ fields: { about: { lead: 'far too long for this field' } } })).rejects.toSatisfy(isFieldValidationError)
     await expect(change({ blocks: heroes(tooLong) })).rejects.toSatisfy(isFieldValidationError)

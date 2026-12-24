@@ -21,7 +21,7 @@ export type CheckoutValidationReason =
   | 'PROMO_REJECTED'
   /** The buyer has to choose how it is shipped. */
   | 'DELIVERY_REQUIRED'
-  /** The buyer saw another total. Show the new one. */
+  /** The buyer saw another total. `total` is the new one. Show it, and ask again. */
   | 'TOTAL_CHANGED'
 
 function httpStatusForCheckoutValidation(
@@ -58,6 +58,7 @@ export class CheckoutValidationError extends Error {
     readonly reason: CheckoutValidationReason,
     readonly stale?: StaleSplit,
     readonly promo?: PromoRejectReason,
+    readonly total?: bigint,
   ) {
     super(`checkout validation failed: ${reason}`)
     this.httpStatus = httpStatusForCheckoutValidation(reason)

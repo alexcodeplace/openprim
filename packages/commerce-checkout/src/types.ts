@@ -24,8 +24,8 @@ export type CheckoutInput = {
   /** For promo codes with `membersOnly`. Only your server knows it. */
   isMember?: boolean
   /**
-   * The total that the buyer saw. When it is another one by now, no order is made, and the reason is `TOTAL_CHANGED`. When the
-   * `idempotencyKey` has an open order with another total, it is a `CheckoutRequestConflictError`: take a new key.
+   * The total that the buyer saw. When it is another one by now, no order is made: the error has the reason `TOTAL_CHANGED` and the new
+   * `total`. When the `idempotencyKey` has an open order with another total, it is a `CheckoutRequestConflictError`: take a new key.
    */
   total?: bigint
   idempotencyKey: string
