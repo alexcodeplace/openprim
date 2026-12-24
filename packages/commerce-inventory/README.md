@@ -1,13 +1,8 @@
 # Commerce inventory
 
-More on the package page: [openprim.net/packages/commerce-inventory](https://openprim.net/packages/commerce-inventory)
+Stock for an ecommerce app in TypeScript, with Drizzle and Postgres: hold an item while the buyer pays, then sell it or put it back. When two buyers want the last one, one of them gets it and the other gets an `OversoldError`.
 
-A PostgreSQL reservation ledger with one active-capacity definition: a hold counts until
-it is consumed or released. Expiry alone does not make capacity available. The existing
-reserve, direct commit and stock-correction operations serialize on the item row and read
-a fresh child-reservation sum; do not replace them with a single-statement child-SUM CTE.
-`reserve` also writes the item row when it takes stock. Keep that write: a lock alone does not
-protect a transaction at a higher isolation level.
+More on the package page: [openprim.net/packages/commerce-inventory](https://openprim.net/packages/commerce-inventory)
 
 ## Isolation levels
 
@@ -41,6 +36,13 @@ outside, since the transaction may run more than once.
 
 Stock that comes back while such a transaction runs is not visible to it. It can get `OversoldError` for an item that has just
 been released, and a new transaction gets the item.
+
+A PostgreSQL reservation ledger with one active-capacity definition: a hold counts until
+it is consumed or released. Expiry alone does not make capacity available. The existing
+reserve, direct commit and stock-correction operations serialize on the item row and read
+a fresh child-reservation sum; do not replace them with a single-statement child-SUM CTE.
+`reserve` also writes the item row when it takes stock. Keep that write: a lock alone does not
+protect a transaction at a higher isolation level.
 
 ## Putting a returned item back
 

@@ -5,17 +5,18 @@
     "access": "public",
     "registry": "https://registry.npmjs.org/"
   },
-  "description": "A shopping cart saved to your database, for guests and signed-in customers.",
+  "description": "Shopping cart in TypeScript for guests and signed-in users, saved in your own Postgres with Drizzle.",
   "homepage": "https://openprim.net/packages/commerce-cart",
   "keywords": [
+    "ecommerce",
     "shopping-cart",
+    "cart",
     "guest-cart",
     "cart-merge",
     "persistent-cart",
-    "cart",
-    "ecommerce",
     "typescript",
     "drizzle",
+    "drizzle-orm",
     "postgres"
   ],
   "license": "Apache-2.0",

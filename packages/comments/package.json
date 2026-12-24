@@ -5,18 +5,19 @@
     "access": "public",
     "registry": "https://registry.npmjs.org/"
   },
-  "description": "Threaded comments with moderation and optional AI spam filtering.",
+  "description": "Comment system for any page or record: threaded comments with moderation. Drizzle on Postgres or Cloudflare D1.",
   "homepage": "https://openprim.net/packages/comments",
   "keywords": [
+    "comments",
+    "comment-system",
     "threaded-comments",
     "nested-comments",
     "comment-moderation",
-    "spam-filter",
-    "comments",
-    "moderation",
-    "typescript",
+    "astro",
+    "cloudflare-d1",
     "drizzle",
-    "postgres"
+    "postgres",
+    "typescript"
   ],
   "license": "Apache-2.0",
   "type": "module",

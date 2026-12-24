@@ -5,14 +5,15 @@
     "access": "public",
     "registry": "https://registry.npmjs.org/"
   },
-  "description": "Upload hooks and a media library for React.",
+  "description": "React upload hook with progress, and a media library for your admin page.",
   "homepage": "https://openprim.net/packages/uploads-react",
   "keywords": [
     "file-upload",
+    "image-upload",
     "upload-progress",
+    "react-upload",
     "media-library",
-    "upload",
-    "media",
+    "admin",
     "react",
     "react-hooks",
     "typescript"

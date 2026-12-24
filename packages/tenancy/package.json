@@ -5,21 +5,19 @@
     "access": "public",
     "registry": "https://registry.npmjs.org/"
   },
-  "description": "Teams, members, roles and permissions for multi-tenant apps.",
+  "description": "Teams, roles and permissions (RBAC) for multi-tenant TypeScript apps. Drizzle on Postgres or Cloudflare D1.",
   "homepage": "https://openprim.net/packages/tenancy",
   "keywords": [
     "multi-tenant",
-    "multi-tenancy",
-    "organizations",
-    "teams",
     "rbac",
     "roles",
     "permissions",
+    "access-control",
+    "organizations",
     "row-level-security",
-    "saas",
-    "typescript",
     "drizzle",
-    "postgres"
+    "postgres",
+    "typescript"
   ],
   "license": "Apache-2.0",
   "type": "module",

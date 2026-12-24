@@ -5,18 +5,18 @@
     "access": "public",
     "registry": "https://registry.npmjs.org/"
   },
-  "description": "Products, variants, categories and prices in any currency.",
+  "description": "Product catalog for ecommerce apps in TypeScript: products, variants, categories and prices, with Drizzle and Postgres.",
   "homepage": "https://openprim.net/packages/commerce-catalog",
   "keywords": [
+    "ecommerce",
     "product-catalog",
+    "products",
     "product-variants",
     "product-categories",
     "multi-currency",
-    "pricing",
-    "products",
-    "ecommerce",
     "typescript",
     "drizzle",
+    "drizzle-orm",
     "postgres"
   ],
   "license": "Apache-2.0",

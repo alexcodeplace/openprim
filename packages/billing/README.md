@@ -1,5 +1,7 @@
 # `@openprim/billing`
 
+Take payments through Stripe or PayPal with the same calls, refund all or part of them, and charge a saved card later. A webhook that comes twice counts once.
+
 More on the package page: [openprim.net/packages/billing](https://openprim.net/packages/billing)
 
 ## What to install

@@ -1,8 +1,10 @@
 # Commerce promotions
 
+Discount codes for an ecommerce app in TypeScript: a percentage, a fixed amount, or buy one and get one. They live in your Postgres with Drizzle, and a limit still holds when two buyers use the last code at the same moment.
+
 More on the package page: [openprim.net/packages/commerce-promotions](https://openprim.net/packages/commerce-promotions)
 
-Discount codes: a percentage, a fixed amount, or buy one and get one. They can have an end, a limit for everybody, a limit for each buyer, and a list of buyers.
+Codes can have an end, a limit for everybody, a limit for each buyer, and a list of buyers.
 
 ## Check, use, give back
 

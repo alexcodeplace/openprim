@@ -1,6 +1,6 @@
 # @openprim/mail
 
-Send transactional email through Resend, Amazon SES, Postmark, Brevo or SendGrid.
+One `mail.send()` for Resend, Postmark, Amazon SES, Brevo and SendGrid, so you can change providers and keep the code that sends. With Resend, Brevo and SendGrid it needs no other package, and attachments, batches and scheduled emails have imports of their own.
 
 More on the package page: [openprim.net/packages/mail](https://openprim.net/packages/mail)
 

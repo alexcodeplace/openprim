@@ -5,7 +5,7 @@
     "access": "public",
     "registry": "https://registry.npmjs.org/"
   },
-  "description": "React editors for custom fields and content blocks.",
+  "description": "React editors for custom fields and content blocks, for the admin page of your own CMS.",
   "homepage": "https://openprim.net/packages/fields-react",
   "keywords": [
     "custom-fields",
@@ -13,6 +13,8 @@
     "field-builder",
     "block-editor",
     "content-blocks",
+    "cms",
+    "admin",
     "react",
     "react-hooks",
     "typescript"

@@ -1,6 +1,6 @@
 # @openprim/i18n-content
 
-Translate your own records field by field, and see which translations are out of date.
+Keep the texts of your products, posts or other records in several languages, in your own database. `inLocale` gives the text to show, and says which translations are missing or out of date.
 
 More on the package page: [openprim.net/packages/i18n-content](https://openprim.net/packages/i18n-content)
 

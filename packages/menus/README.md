@@ -1,6 +1,6 @@
 # @openprim/menus
 
-Navigation menus you can nest and reorder.
+Navigation menus that people can nest and reorder, saved in your Postgres or Cloudflare D1. `menuLinks` gives your page the finished links, and `@openprim/menus-react` has an editor for your admin page.
 
 More on the package page: [openprim.net/packages/menus](https://openprim.net/packages/menus)
 

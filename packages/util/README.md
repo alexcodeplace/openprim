@@ -1,9 +1,8 @@
 # Utility leaves
 
-More on the package page: [openprim.net/packages/util](https://openprim.net/packages/util)
+Small helpers for a web app in TypeScript, each with an import of its own. They encrypt secrets for your database, count how often one visitor may ask, refuse requests from other websites, and answer a health check.
 
-Import the named capability you need; the package export map and declaration files describe
-its independent typed leaves. Host/provider/framework adapters remain in their owning modules.
+More on the package page: [openprim.net/packages/util](https://openprim.net/packages/util)
 
 ## Errors your visitors may read
 
@@ -492,3 +491,8 @@ Entity-encode literal `<` in template text.
 `isHtmlTemplateContextError`. `notify` applies the same rule to `template.html` and rejects
 an invalid template before sending. For dynamic URLs or rich templates, render the HTML
 with a context-aware renderer in the host and pass the rendered markup without slots.
+
+## Import paths
+
+Import the named capability you need; the package export map and declaration files describe
+its independent typed leaves. Host/provider/framework adapters remain in their owning modules.

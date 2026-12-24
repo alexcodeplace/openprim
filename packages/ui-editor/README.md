@@ -1,6 +1,6 @@
 # @openprim/ui-editor
 
-A rich text editor for React, built on Tiptap.
+A WYSIWYG editor component for React, built on Tiptap. It has bold, italic, headings, bullet lists and undo, works from left to right and from right to left, and gives you HTML.
 
 More on the package page: [openprim.net/packages/ui-editor](https://openprim.net/packages/ui-editor)
 

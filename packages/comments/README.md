@@ -1,6 +1,6 @@
 # @openprim/comments
 
-Comments with answers on any record, with review before they show.
+A comment system in your own database, for posts, products or any other record. Visitors can answer each other, and a new comment waits until you publish it.
 
 More on the package page: [openprim.net/packages/comments](https://openprim.net/packages/comments)
 

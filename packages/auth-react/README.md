@@ -1,6 +1,6 @@
 # @openprim/auth-react
 
-React hooks for sign-in, sign-up and password reset, plus role and permission checks.
+React hooks for signing in, signing up and choosing a new password, with your own forms around them. `RequireRole` and `RequireCapability` decide what a page shows, and `@openprim/auth` has the route behind it.
 
 More on the package page: [openprim.net/packages/auth-react](https://openprim.net/packages/auth-react)
 

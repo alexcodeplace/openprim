@@ -5,16 +5,16 @@
     "access": "public",
     "registry": "https://registry.npmjs.org/"
   },
-  "description": "WebSockets that reconnect on their own, with typed events and helpers for Cloudflare Workers.",
+  "description": "WebSocket client that reconnects on its own, with typed events, plus helpers for Cloudflare Workers.",
   "homepage": "https://openprim.net/packages/realtime",
   "keywords": [
     "websocket",
+    "websocket-client",
+    "reconnecting-websocket",
     "auto-reconnect",
     "live-updates",
-    "typed-events",
     "realtime",
     "durable-objects",
-    "cloudflare-queues",
     "cloudflare-workers",
     "typescript"
   ],

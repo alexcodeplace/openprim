@@ -1,75 +1,8 @@
 # Commerce orders
 
+Orders for an ecommerce app in TypeScript, in your own Postgres with Drizzle: create an order, mark it paid, take returns, and refund all or part of it. It's a package inside your own app, next to your own tables, and `@openprim/commerce-inventory` adds the stock.
+
 More on the package page: [openprim.net/packages/commerce-orders](https://openprim.net/packages/commerce-orders)
-
-## Explicit net shipping
-
-NewOrder accepts `shipping` as nonnegative bigint minor units; omitted and zero are the same
-legacy request. Returned Order snapshots always carry `shipping`. Merchandise lines still
-sum to subtotal; `subtotal + shipping + tax - discount` equals total, and all splits sum
-to that total. Shipping is not a synthetic SKU or a subtraction from merchandise.
-
-The order factory owns a copied, bounded request before its first await. Caller mutation
-cannot alter later line/split writes. Valid historical absent/zero-shipping creation hashes
-remain unchanged; positive shipping is part of the immutable idempotent request. Upgrade
-the owned schema before the runtime and update wire readers rather than treating a missing
-column as free shipping. Existing payments and refund state machines are unaffected by
-this representation change. Tender allocation and per-line refund economics remain separate
-financial/checkout capabilities; a shipping field alone does not implement those flows.
-
-## Financed orders and component refunds
-
-`@openprim/commerce-orders/finance` is an optional composition over the existing
-orders, billing and ledger-account owners. Install and migrate orders and accounts first,
-then register `orderFinanceSchema` and run `pushOrderFinanceSchema`. Legacy rows keep their
-unmanaged marker and original hashes. The optional packages are not needed by root-only
-order consumers.
-
-Bind a pending order to its immutable original merchandise and shipping components,
-configured rate evidence, exact tax/vendor/platform funding, and cash or already-reserved
-buyer account principal. A component's seller and original line values must match its real
-order line; the complete totals and seller splits must conserve the root order. Never use
-frontend fields as the source of rates, paid status, account ownership or seller commission.
-
-`bindOrderFinance` claims no new account value. `recordOrderPayment` accepts only the exact
-verified external provider/currency/amount/reference or the explicit account-only mode,
-consumes original credit once, posts only real cash and marks the full economic order paid
-in one transaction. Call the actual payment provider outside the transaction and persist
-its verified facts before forwarding evidence. Lost or ambiguous provider outcomes require
-provider reconciliation; they are not proof of cancellation.
-
-Refunds use `requestOrderRefund`, `claimOrderRefundDispatch` and `recordOrderRefundOutcome`.
-Request authorization derives the administrator or vendor identity server-side and checks
-every item. One unresolved refund per order retains both the original root claim and each
-component's remaining capacity. The dispatch winner receives immutable provider request
-data for submission outside the transaction; repeated dispatch returns null. Unknown or
-pending outcomes retain capacity. Only an actual definitive provider rejection frees the
-claim for a new operation. A network exception is unknown, not definitive failure.
-
-A bank can send a refund back after it succeeded. Record it with the provider's ID of that refund:
-`{ kind: 'definite_failure', provider, code: 'SENT_BACK', providerRef: event.providerRef }`. Then the refund is `failed`, its items can
-be refunded again, and the ledger has a second entry that cancels the first. The same message counts once. To pay the buyer in another
-way, request a new refund, and record it as `refunded` with the ID of the new payment as `providerRef`. When a part of the purchase was
-paid with credit, this is refused with `ORDER_FINANCE_CONFLICT`: the refund stays as it is, so only pay the buyer the part in money.
-
-Settlement returns cash and credit to their original sources using the frozen component
-allocation. It restores account principal rather than minting new earnings. Cumulative
-refund targets are derived from the original values, never from repeatedly rounded deltas.
-Payment, refund intent, item projections and existing ledger effects commit atomically;
-failed writes leave no partial money or status changes. Handle typed errors outside the
-transaction callback; catching a failed nested operation cannot authorize the outer commit.
-
-Full finance allocation reads are administrative. Buyer refund views expose safe outcome
-amounts; a seller can read a refund only when all included components belong to that seller.
-The unresolved selector is a bounded service operation for the existing jobs system, not a
-public endpoint or resubmission loop. Never expose account targets, charge keys or raw
-provider errors through buyer-facing routes.
-
-Managed root markers prevent old checkout settlement, stuck-charge selection and legacy
-refund execution/sweeps from interpreting a split-tender order as a cash-only order. The
-full checkout composition must call these owned finance operations and implement the actual
-source/provider adapters. This module alone is not a live payment integration, seller
-payout engine or complete marketplace acceptance.
 
 ## Who may do what
 
@@ -301,3 +234,72 @@ the original functions and values, not duplicate client enums. DTO/error types a
 re-exported; persistence, schema handles and server effects are absent. The root export
 remains compatible for backend consumers. `commerce-orders-react` uses this contract
 without changing its existing amount/status revival rules.
+
+## Explicit net shipping
+
+NewOrder accepts `shipping` as nonnegative bigint minor units; omitted and zero are the same
+legacy request. Returned Order snapshots always carry `shipping`. Merchandise lines still
+sum to subtotal; `subtotal + shipping + tax - discount` equals total, and all splits sum
+to that total. Shipping is not a synthetic SKU or a subtraction from merchandise.
+
+The order factory owns a copied, bounded request before its first await. Caller mutation
+cannot alter later line/split writes. Valid historical absent/zero-shipping creation hashes
+remain unchanged; positive shipping is part of the immutable idempotent request. Upgrade
+the owned schema before the runtime and update wire readers rather than treating a missing
+column as free shipping. Existing payments and refund state machines are unaffected by
+this representation change. Tender allocation and per-line refund economics remain separate
+financial/checkout capabilities; a shipping field alone does not implement those flows.
+
+## Financed orders and component refunds
+
+`@openprim/commerce-orders/finance` is an optional composition over the existing
+orders, billing and ledger-account owners. Install and migrate orders and accounts first,
+then register `orderFinanceSchema` and run `pushOrderFinanceSchema`. Legacy rows keep their
+unmanaged marker and original hashes. The optional packages are not needed by root-only
+order consumers.
+
+Bind a pending order to its immutable original merchandise and shipping components,
+configured rate evidence, exact tax/vendor/platform funding, and cash or already-reserved
+buyer account principal. A component's seller and original line values must match its real
+order line; the complete totals and seller splits must conserve the root order. Never use
+frontend fields as the source of rates, paid status, account ownership or seller commission.
+
+`bindOrderFinance` claims no new account value. `recordOrderPayment` accepts only the exact
+verified external provider/currency/amount/reference or the explicit account-only mode,
+consumes original credit once, posts only real cash and marks the full economic order paid
+in one transaction. Call the actual payment provider outside the transaction and persist
+its verified facts before forwarding evidence. Lost or ambiguous provider outcomes require
+provider reconciliation; they are not proof of cancellation.
+
+Refunds use `requestOrderRefund`, `claimOrderRefundDispatch` and `recordOrderRefundOutcome`.
+Request authorization derives the administrator or vendor identity server-side and checks
+every item. One unresolved refund per order retains both the original root claim and each
+component's remaining capacity. The dispatch winner receives immutable provider request
+data for submission outside the transaction; repeated dispatch returns null. Unknown or
+pending outcomes retain capacity. Only an actual definitive provider rejection frees the
+claim for a new operation. A network exception is unknown, not definitive failure.
+
+A bank can send a refund back after it succeeded. Record it with the provider's ID of that refund:
+`{ kind: 'definite_failure', provider, code: 'SENT_BACK', providerRef: event.providerRef }`. Then the refund is `failed`, its items can
+be refunded again, and the ledger has a second entry that cancels the first. The same message counts once. To pay the buyer in another
+way, request a new refund, and record it as `refunded` with the ID of the new payment as `providerRef`. When a part of the purchase was
+paid with credit, this is refused with `ORDER_FINANCE_CONFLICT`: the refund stays as it is, so only pay the buyer the part in money.
+
+Settlement returns cash and credit to their original sources using the frozen component
+allocation. It restores account principal rather than minting new earnings. Cumulative
+refund targets are derived from the original values, never from repeatedly rounded deltas.
+Payment, refund intent, item projections and existing ledger effects commit atomically;
+failed writes leave no partial money or status changes. Handle typed errors outside the
+transaction callback; catching a failed nested operation cannot authorize the outer commit.
+
+Full finance allocation reads are administrative. Buyer refund views expose safe outcome
+amounts; a seller can read a refund only when all included components belong to that seller.
+The unresolved selector is a bounded service operation for the existing jobs system, not a
+public endpoint or resubmission loop. Never expose account targets, charge keys or raw
+provider errors through buyer-facing routes.
+
+Managed root markers prevent old checkout settlement, stuck-charge selection and legacy
+refund execution/sweeps from interpreting a split-tender order as a cash-only order. The
+full checkout composition must call these owned finance operations and implement the actual
+source/provider adapters. This module alone is not a live payment integration, seller
+payout engine or complete marketplace acceptance.

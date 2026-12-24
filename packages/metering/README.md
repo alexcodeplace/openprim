@@ -1,6 +1,6 @@
 # @openprim/metering
 
-Usage metering and limits: counts what each customer uses and stops it at the plan's limit.
+Count emails, credits or tokens for each customer, and stop at what their plan includes. Units are set aside before the work starts, so two jobs at the same time can't go over the limit.
 
 More on the package page: [openprim.net/packages/metering](https://openprim.net/packages/metering)
 

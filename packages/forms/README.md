@@ -1,6 +1,6 @@
 # @openprim/forms
 
-Define a form, validate it, block spam and store the submissions.
+Define a form once, check what comes in, and keep the messages in your own database. A hidden field and a time check catch spam, and a double click saves one message.
 
 More on the package page: [openprim.net/packages/forms](https://openprim.net/packages/forms)
 

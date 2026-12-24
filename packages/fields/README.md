@@ -1,6 +1,6 @@
 # @openprim/fields
 
-Add custom fields and content blocks to any record, and filter records by field.
+Give products, posts or any other record fields of their own, and filter by them. Every field has a type and its rules, and the values live in your Postgres or Cloudflare D1.
 
 More on the package page: [openprim.net/packages/fields](https://openprim.net/packages/fields)
 

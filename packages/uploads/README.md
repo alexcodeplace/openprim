@@ -1,8 +1,8 @@
 # @openprim/uploads
 
-More on the package page: [openprim.net/packages/uploads](https://openprim.net/packages/uploads)
+Browsers send pictures straight to your S3 or Cloudflare R2 bucket, up to the size you allow. Then it reads the first bytes to see what each file really is, and deletes the ones that don't belong.
 
-Takes pictures from a browser, checks what they really are, and keeps them where you want.
+More on the package page: [openprim.net/packages/uploads](https://openprim.net/packages/uploads)
 
 ## Uploads from the browser
 

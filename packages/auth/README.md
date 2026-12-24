@@ -1,8 +1,10 @@
 # @openprim/auth
 
+Sign-in with email and password, kept in your own Postgres or Cloudflare D1 with Drizzle. Sessions renew themselves and end at once when you say so, and a link for a new password works once.
+
 More on the package page: [openprim.net/packages/auth](https://openprim.net/packages/auth)
 
-Sign-in with email and password, kept in your own database. Signing in, staying signed in and signing out are one call each.
+Signing in, staying signed in and signing out are one call each.
 
 ```sh
 npm install @openprim/auth @openprim/util @openprim/db drizzle-orm

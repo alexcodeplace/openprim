@@ -1,8 +1,8 @@
 # Ledger
 
-More on the package page: [openprim.net/packages/ledger](https://openprim.net/packages/ledger)
+It keeps what a customer, a seller or a partner has, in any currency, with every change in the history. `appendEntry` counts each change once, and `debit` refuses more than there is.
 
-The root entrypoint provides the existing signed-delta journal and guarded debit operations. Vesting, lifetime totals and monetary accounts are opt-in capabilities. The journal is not presented as a complete double-entry accounting system.
+More on the package page: [openprim.net/packages/ledger](https://openprim.net/packages/ledger)
 
 `pushSchema(db)` creates the tables, once: the journal and the balances from the root, vesting from `@openprim/ledger/vesting`. With
 Drizzle Kit, export the tables from your schema file instead. `pushAccountsSchema` below creates all of them, and its own.
@@ -58,6 +58,8 @@ const balance = await getAccountBalance(db, target)
 PGlite is convenient for local examples and single-connection tests. Real contention is separately tested with PostgreSQL and two connections; PGlite alone is not a concurrency proof. Production hosts register the exported schemas and use their chosen supported transaction-capable database adapter.
 
 ## Financial guarantees and responsibilities
+
+The root entrypoint provides the existing signed-delta journal and guarded debit operations. Vesting, lifetime totals and monetary accounts are opt-in capabilities. The journal is not presented as a complete double-entry accounting system.
 
 Account operations require an authentic active transaction from `@openprim/db`; reads require the matching account ID and owner reference. The authenticated application supplies the owner and business authorization. Never accept a client-selected owner, earning amount or eligibility event without checking its domain authority.
 

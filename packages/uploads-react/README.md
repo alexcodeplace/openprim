@@ -1,6 +1,6 @@
 # @openprim/uploads-react
 
-Upload hooks and a media library for React.
+A React hook that uploads a file and tells you how far it is, and a media library to pick from. Both talk to routes of your own.
 
 More on the package page: [openprim.net/packages/uploads-react](https://openprim.net/packages/uploads-react)
 

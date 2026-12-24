@@ -1,9 +1,10 @@
 # @openprim/jobs
 
+Background jobs in the database that you already have, Postgres or Cloudflare D1. A job is saved together with your own data, runs again when it fails, and can wait for a time that you set.
+
 More on the package page: [openprim.net/packages/jobs](https://openprim.net/packages/jobs)
 
-Work that happens later: send the receipt, make the thumbnail, remind somebody tomorrow. A job is saved together with your own data, runs again when
-it fails, and never gets lost without a word.
+Work that happens later: send the receipt, make the thumbnail, remind somebody tomorrow.
 
 ```sh
 npm install @openprim/jobs drizzle-orm
@@ -288,4 +289,3 @@ Every returned time is a whole number that `setAlarm` accepts: at least 1 and at
 the last year Workers support. A missing or non-finite value, an interval that is not positive, a
 `maxMs` below `baseMs` or an unknown report throws `JobWakeError` with code `JOB_WAKE_INVALID_INPUT` and
 the `field` at fault. `isJobWakeError` recognizes it by its shape.
-

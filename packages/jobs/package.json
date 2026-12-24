@@ -5,21 +5,19 @@
     "access": "public",
     "registry": "https://registry.npmjs.org/"
   },
-  "description": "Background jobs with retries, on Postgres or Cloudflare Queues.",
+  "description": "Job queue and scheduler for TypeScript on your own Postgres or Cloudflare D1, with retries. Works with Drizzle.",
   "homepage": "https://openprim.net/packages/jobs",
   "keywords": [
-    "background-jobs",
     "job-queue",
-    "retries",
+    "background-jobs",
+    "job-scheduler",
     "scheduled-jobs",
     "transactional-outbox",
-    "queue",
-    "typescript",
+    "cloudflare-workers",
+    "cloudflare-d1",
     "drizzle",
     "postgres",
-    "cloudflare-queues",
-    "durable-objects",
-    "cloudflare-workers"
+    "typescript"
   ],
   "license": "Apache-2.0",
   "type": "module",

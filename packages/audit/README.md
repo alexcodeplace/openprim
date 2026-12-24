@@ -1,6 +1,6 @@
 # @openprim/audit
 
-An append-only audit log of who did what.
+An audit trail in your own database: who did what, to which record, and when. Save an entry in the same transaction as the change, and read the log of each customer page by page.
 
 More on the package page: [openprim.net/packages/audit](https://openprim.net/packages/audit)
 

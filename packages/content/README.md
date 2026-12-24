@@ -1,6 +1,6 @@
 # @openprim/content
 
-Posts and pages with drafts, scheduling, revision history and feeds.
+A CMS that runs inside your own app, as npm packages and with your own database: Cloudflare D1 or Postgres. Posts and pages have drafts, scheduling, versions and feeds, and one route in Astro, Hono or a Worker serves the editor of `@openprim/content-react`.
 
 More on the package page: [openprim.net/packages/content](https://openprim.net/packages/content)
 

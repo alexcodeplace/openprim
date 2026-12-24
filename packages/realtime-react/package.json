@@ -5,10 +5,11 @@
     "access": "public",
     "registry": "https://registry.npmjs.org/"
   },
-  "description": "React hooks for live events and who's online.",
+  "description": "React hooks for WebSockets: live events, connection status and who is online.",
   "homepage": "https://openprim.net/packages/realtime-react",
   "keywords": [
     "websocket",
+    "react-websocket",
     "live-updates",
     "presence",
     "online-status",
