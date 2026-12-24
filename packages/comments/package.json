@@ -32,11 +32,6 @@
       "import": "./dist/index.js",
       "default": "./dist/index.js"
     },
-    "./moderation": {
-      "types": "./dist/moderation.d.ts",
-      "import": "./dist/moderation.js",
-      "default": "./dist/moderation.js"
-    },
     "./moderation/decision": {
       "types": "./dist/moderation-decision.d.ts",
       "import": "./dist/moderation-decision.js",
@@ -52,8 +47,9 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@openprim/ai": "workspace:^",
     "@openprim/db": "workspace:^",
-    "@openprim/ai": "workspace:^"
+    "@openprim/util": "workspace:^"
   },
   "peerDependencies": {
     "drizzle-orm": "catalog:"

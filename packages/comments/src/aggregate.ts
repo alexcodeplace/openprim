@@ -1,9 +1,11 @@
 import { sql, type SQL, type SQLWrapper } from 'drizzle-orm'
+import type { Actor } from '@openprim/util/actor'
+import { mayModerate } from './authz.js'
 import { CommentValidationError } from './errors.js'
 import { MAX_BODY_LEN, validateTarget } from './model.js'
 import { comments } from './schema.js'
 import { scopeCondition } from './scope.js'
-import type { Actor, CommentTarget, StoreOpts } from './types.js'
+import type { CommentOptions, CommentTarget } from './types.js'
 
 export interface CommentAggregate {
   published: number
@@ -15,7 +17,7 @@ export interface CommentAggregateDatabase {
   execute(query: SQLWrapper): PromiseLike<unknown>
 }
 
-export type CommentAggregateOptions = StoreOpts & {
+export type CommentAggregateOptions = CommentOptions & {
   /** Trusted host SQL authorizing target access over the comments table. */
   scope: SQL
 }
@@ -61,7 +63,7 @@ export function commentAggregateKey(target: CommentTarget): string {
 
 function aggregateVisibility(actor: Actor | null, opts: CommentAggregateOptions): SQL {
   const scope = scopeCondition(opts?.scope)
-  const statuses = actor?.canModerate === true
+  const statuses = mayModerate(actor)
     ? sql`${comments.status} IN ('published', 'pending')`
     : sql`${comments.status} = 'published'`
   return sql`${scope} AND ${statuses}`
@@ -83,8 +85,8 @@ function normalizeCount(value: unknown): number {
  */
 export async function countCommentsByTargets(
   db: CommentAggregateDatabase,
-  targets: readonly CommentTarget[],
   actor: Actor | null,
+  targets: readonly CommentTarget[],
   opts: CommentAggregateOptions,
 ): Promise<Record<string, CommentAggregate>> {
   const visibility = aggregateVisibility(actor, opts)

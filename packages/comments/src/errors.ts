@@ -1,5 +1,6 @@
 /** Bad target / parent / author / body — carry field + detail (coding-standard §4). */
 export class CommentValidationError extends Error {
+  get publicError() { return { code: 'COMMENT_VALIDATION', status: 422 } }
   override readonly name = 'CommentValidationError'
   readonly code = 'COMMENT_VALIDATION' as const
 
@@ -13,26 +14,12 @@ export class CommentValidationError extends Error {
 
 /** No row found for the given id. */
 export class CommentNotFoundError extends Error {
+  get publicError() { return { code: 'COMMENT_NOT_FOUND', status: 404 } }
   override readonly name = 'CommentNotFoundError'
   readonly code = 'COMMENT_NOT_FOUND' as const
 
   constructor(readonly selector: string) {
     super(`comment not found: ${selector}`)
-  }
-}
-
-/** IDOR / moderation denial — carries action + actorId + commentId for tracing. */
-export class CommentAuthzError extends Error {
-  override readonly name = 'CommentAuthzError'
-  readonly code = 'COMMENT_AUTHZ' as const
-
-  constructor(
-    readonly action: string,
-    readonly actorId: string | null,
-    readonly commentId: string,
-    readonly detail: string,
-  ) {
-    super(`comment authz denied: ${action} by ${actorId} on ${commentId} — ${detail}`)
   }
 }
 
@@ -49,13 +36,9 @@ export class CommentSanitizationError extends Error {
   }
 }
 
-/**
- * Injected moderator/classifier returned an out-of-contract verdict (malformed status, or a
- * malformed decision probability). Trust-boundary failure — the moderator is an external authority and its
- * return is untrusted. Surfaced as a typed error (no bare throw) so consumers' isCommentError()
- * handling recognizes it; on the postModerated path it is caught internally → fail-safe pending.
- */
+/** The moderator failed, took too long, or answered something else than a status. */
 export class CommentModerationError extends Error {
+  get publicError() { return { code: 'COMMENT_MODERATION', status: 503 } }
   override readonly name = 'CommentModerationError'
   readonly code = 'COMMENT_MODERATION' as const
 
@@ -66,6 +49,7 @@ export class CommentModerationError extends Error {
 
 /** The stored comment no longer matches the snapshot that was classified. */
 export class CommentModerationConflictError extends Error {
+  get publicError() { return { code: 'COMMENT_MODERATION_CONFLICT', status: 409 } }
   override readonly name = 'CommentModerationConflictError'
   readonly code = 'COMMENT_MODERATION_CONFLICT' as const
 
@@ -76,6 +60,7 @@ export class CommentModerationConflictError extends Error {
 
 /** Opaque keyset cursor is malformed / tampered. */
 export class InvalidCursorError extends Error {
+  get publicError() { return { code: 'COMMENT_INVALID_CURSOR', status: 400 } }
   override readonly name = 'InvalidCursorError'
   readonly code = 'COMMENT_INVALID_CURSOR' as const
 

@@ -78,7 +78,8 @@ const INSIDE = [
   ['i18n-translator', ['I18nTranslatorError']],
   // Not decided yet. These packages get their list on their own.
   ['i18n-content', ['I18nContentError', 'UnknownLocaleError', 'InvalidFieldKeyError', 'InvalidEntityIdError']],
-  ['comments', ['CommentValidationError', 'CommentNotFoundError', 'CommentAuthzError', 'CommentSanitizationError', 'CommentModerationError', 'CommentModerationConflictError', 'InvalidCursorError']],
+  // `sanitize` is missing. That is a mistake in the code of the app.
+  ['comments', ['CommentSanitizationError']],
   ['content', ['ArchiveConflict', 'ContentExportError', 'ContentHeadlessError', 'ContentHierarchyError', 'ContentImportError', 'ContentMigrateError', 'ContentDefinitionError', 'ContentRouteError', 'SettingsValidationError']],
 ]
 

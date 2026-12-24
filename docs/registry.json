@@ -322,7 +322,8 @@
       "description": "Threaded comments with moderation and optional AI spam filtering.",
       "deps": [
         "@openprim/ai",
-        "@openprim/db"
+        "@openprim/db",
+        "@openprim/util"
       ],
       "peer": [
         "drizzle-orm"
@@ -330,9 +331,6 @@
       "subpaths": [
         {
           "name": "."
-        },
-        {
-          "name": "moderation"
         },
         {
           "name": "moderation/decision"
