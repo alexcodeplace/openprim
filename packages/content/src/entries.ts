@@ -7,8 +7,8 @@ import { ContentHierarchyError, preparePermanentContentDelete, preparePermanentC
 import {
   applyPermanentContentDelete, ContentLifecycleError, createContentEntry, nonEmptyString, prepareApplyPermanentContentDeleteD1, prepareContentCommandD1,
   prepareCreateContentEntryD1, prepareRestoreContentRevisionD1, readEntriesById, readEntry, resolveExactTypeStatus, restoreContent, restoreContentRevision,
-  setContentDate, transitionContent, trashContent, updateContentEntry, getContentRevision, listContentRevisions,
-  type ContentEntryTransitionInput, type ContentHooks, type ContentWriteDependencies,
+  setContentDate, transitionContent, trashContent, updateContentEntry, getContentRevision, listContentRevisions, planContentAutosave, readContentAutosave,
+  type ContentAutosave, type ContentEntryTransitionInput, type ContentHooks, type ContentWriteDependencies,
 } from './lifecycle.js'
 import { UUID_RE, type ContentEntry, type ContentMediaRef, type ContentPasswordAdapter, type ContentRevision, type ContentTemplateRegistry, type ContentUpdatePatch, type ContentWriteInput, type Sanitize } from './model.js'
 import { changedMeanwhile, D1_ATTEMPTS, postgres, writeOnce, type Reader } from './one-write.js'
@@ -412,6 +412,22 @@ function write<T>(db: ContentDb, actor: Actor, { onChange }: ChangeOptions, { po
       }
     }
   })
+}
+
+export interface AutosaveOptions extends EntryContentOptions, Pick<EntryChangeOptions, 'operationId'> {
+  /** The id of the version in `listRevisions` that the text was made from, to compare it later. */
+  parentRevisionId?: string
+}
+
+/** Keeps what somebody is writing, without changing the entry. To use it, give its `snapshot` to `updateEntry`. */
+export async function createAutosave(db: ContentDb, actor: Actor, id: string, patch: ContentUpdatePatch, options: AutosaveOptions): Promise<ContentAutosave> {
+  const input = { snapshot: patch, parentRevisionId: options.parentRevisionId, operationId: options.operationId ?? crypto.randomUUID() }
+  return withOneError(() => writeOnce(db, `entry ${id}`, (reader) => planContentAutosave(reader, id, input, actor, writeDependencies(options))))
+}
+
+/** The newest one of the entry, or the one with this id, or `null`. */
+export function getAutosave(db: ContentDb, actor: Actor, id: string, autosaveId?: string): Promise<ContentAutosave | null> {
+  return reading(db, (reader) => readContentAutosave(reader, id, autosaveId, actor))
 }
 
 /** Whatever is wrong, a call throws a ContentLifecycleError. */

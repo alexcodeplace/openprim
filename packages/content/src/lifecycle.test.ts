@@ -2,9 +2,7 @@ import { sql } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
 import { admin, lifecycleFixture, writeDeps } from './lifecycle.test-helpers.js'
 import {
-  createContentAutosave,
   createContentEntry,
-  getContentAutosave,
   listContentRevisions,
   restoreContentRevision,
   setContentDate,
@@ -47,7 +45,7 @@ describe('content lifecycle',()=>{
     }
   }, 90_000)
 
-  it('creates, updates, revisions, autosaves and transitions content transactionally',async()=>{
+  it('creates, updates, revisions and transitions content transactionally',async()=>{
     const fx=await lifecycleFixture(),events:unknown[]=[]
     try{
       const deps=writeDeps(events)
@@ -60,9 +58,6 @@ describe('content lifecycle',()=>{
       const revisions=await fx.db.transaction((tx)=>listContentRevisions(tx,created.id,admin))
       expect(revisions.items).toHaveLength(1)
       expect(revisions.items[0]?.snapshot).toMatchObject({title:'Root',author:'author-1'})
-
-      const autosave=await fx.db.transaction((tx)=>createContentAutosave(tx,created.id,{operationId:'autosave:1',parentRevisionId:revisions.items[0]!.id,snapshot:{title:'Autosaved'}},admin,deps))
-      expect((await fx.db.transaction((tx)=>getContentAutosave(tx,created.id,autosave.id,admin))).snapshot).toEqual({title:'Autosaved'})
 
       const [type,statuses]=await Promise.all([fx.db.transaction((tx)=>resolveContentType(tx,'book')),fx.db.transaction((tx)=>resolveContentStatuses(tx))])
       const transitionDeps:ContentTransitionDependencies={types:[type],statuses,rules:[{from:'draft',to:'published',capability:'publish'}],outbox:deps.outbox}

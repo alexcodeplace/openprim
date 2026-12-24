@@ -9,7 +9,7 @@ const options = { sanitize: (html: string) => html.replace(/<script\b[^>]*>[\s\S
 const author: Actor = { userId: 'author-1', capabilities: ROLES.author }
 const other: Actor = { userId: 'other', capabilities: ROLES.author }
 const member: Actor = { userId: 'member-1', capabilities: [post.capabilities.read, 'content.members'] }
-const customer: Actor = { userId: 'customer-1' }
+const customer: Actor = { userId: 'customer-1', capabilities: [] }
 
 describe('content through the public package', () => {
   let db: ContentDb

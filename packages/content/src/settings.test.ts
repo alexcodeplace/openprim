@@ -1,20 +1,26 @@
 import { sql } from 'drizzle-orm'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Querier } from '@openprim/db'
+import { createD1Client } from '@openprim/db/sqlite/d1'
+import { startD1 } from '@tooling/vitest-config/d1'
 import { createPgliteClient } from '../../db/src/postgres/pglite.js'
 import { settingsSchema, type SettingsSchema } from './settings-schema.js'
 import {
   SETTINGS_KEYS,
   SettingsValidationError,
   createDbSettingsStore,
+  pushSchema,
   settingsTableSql,
   type SettingsStore,
 } from './settings.js'
 
-async function db(): Promise<Querier<SettingsSchema>> {
-  const handle = createPgliteClient({ schema: settingsSchema })
-  await handle.execute(sql.raw(settingsTableSql()))
-  return handle as unknown as Querier<SettingsSchema>
+async function postgres() {
+  const db = createPgliteClient({ schema: settingsSchema })
+  return { db: db as unknown as Querier<SettingsSchema>, stop: () => db.$client.close() }
+}
+async function d1() {
+  const { binding, stop } = await startD1()
+  return { db: createD1Client(binding, { schema: settingsSchema }) as unknown as Querier<SettingsSchema>, stop }
 }
 
 describe('settingsTableSql', () => {
@@ -34,12 +40,18 @@ describe('SETTINGS_KEYS', () => {
   })
 })
 
-describe('createDbSettingsStore', () => {
+describe.each([['PostgreSQL', postgres], ['D1', d1]] as const)('createDbSettingsStore on %s', (_name, open) => {
+  let handle: Querier<SettingsSchema>
   let store: SettingsStore
+  let stop: () => Promise<void>
 
   beforeEach(async () => {
-    store = createDbSettingsStore(await db())
+    ({ db: handle, stop } = await open())
+    await pushSchema(handle)
+    await pushSchema(handle) // can run again
+    store = createDbSettingsStore(handle)
   })
+  afterEach(() => stop())
 
   it('set then get round-trips a typed value', async () => {
     await store.set('site.name', 'Acme')
@@ -125,12 +137,10 @@ describe('createDbSettingsStore', () => {
   })
 
   it('does not pollute Object.prototype when a __proto__ row exists out-of-band', async () => {
-    const handle = await db()
-    const s = createDbSettingsStore(handle)
-    await s.set('legit', 1)
+    await store.set('legit', 1)
     // simulate an out-of-band write that bypassed validateKey
-    await handle.execute(sql`INSERT INTO settings_kv (key, value) VALUES ('__proto__', '{"polluted":true}'::jsonb)`)
-    const all = await s.all()
+    await handle.execute(sql`INSERT INTO settings_kv (key, value, updated_at) VALUES ('__proto__', '{"polluted":true}', '2026-01-01T00:00:00.000Z')`)
+    const all = await store.all()
     expect(({} as Record<string, unknown>).polluted).toBeUndefined() // global prototype intact
     expect(Object.getPrototypeOf(all)).toBeNull() // null-proto result object
     expect(all.legit).toBe(1)

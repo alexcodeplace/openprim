@@ -30,9 +30,9 @@ describe.each(await bothDatabases())('terms on %s', (_name, { db, stop }) => {
 
   it('needs the right content.manageTerms, a name and an address of its own', async () => {
     const term = await make('rules', 'one')
-    const stranger: Actor = { userId: 'stranger' }
+    const stranger: Actor = { userId: 'stranger', capabilities: [] }
     for (const attempt of [() => createTerm(db, stranger, { taxonomy: 'rules', slug: 'x', name: 'X' }), () => updateTerm(db, stranger, term.id, { name: 'X' }), () => deleteTerm(db, stranger, term.id)]) {
-      await expect(attempt()).rejects.toMatchObject({ name: 'ContentAuthorizationError' })
+      await expect(attempt()).rejects.toMatchObject({ name: 'PermissionDeniedError' })
     }
     await expect(make('rules', 'one')).rejects.toMatchObject({ name: 'TermConflictError' })
     await expect(createTerm(db, manager, { taxonomy: 'rules', slug: ' ', name: 'X' })).rejects.toMatchObject({ field: 'slug' })

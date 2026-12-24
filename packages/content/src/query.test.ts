@@ -54,7 +54,7 @@ describe.each(await bothDatabases())('filters of a list on %s', (_name, { db, st
   it('gives everybody what visitors see, and more only with a right', async () => {
     const open = ['child', 'parent', 'both', 'one']
     expect(await slugs({}, null)).toEqual(open)
-    expect(await slugs({}, { userId: 'customer' })).toEqual(open)
+    expect(await slugs({}, { userId: 'customer', capabilities: [] })).toEqual(open)
     expect(await slugs({}, { userId: 'staff', capabilities: ['note.read'] })).toEqual(['internal', ...open])
     expect(await slugs({}, { userId: 'member', capabilities: ['post.read', 'content.members'] })).toEqual(['child', 'parent', 'members', 'both', 'one'])
   })

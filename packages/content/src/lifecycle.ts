@@ -123,7 +123,8 @@ export interface ContentPermanentDeleteResult { id: string; parentDeletionRevisi
 export interface ContentAutosave {
   id: string
   entryId: string
-  parentRevisionId: string
+  /** The version that the text was made from, when you said so. */
+  parentRevisionId: string | null
   snapshot: ContentUpdatePatch
   createdAt: Date
   createdBy: string
@@ -294,7 +295,7 @@ function schemaValue(value: unknown): ContentSchemaValue {
 async function requestHash(value: unknown): Promise<string> {
   return canonicalContentMigrationHash(schemaValue(value))
 }
-async function readReceipt(tx: ContentTransaction, operationId: string): Promise<LifecycleReceipt | undefined> {
+async function readReceipt(tx: ContentLifecycleReader, operationId: string): Promise<LifecycleReceipt | undefined> {
   const rows = await tx.execute<ReceiptRow>(sql`SELECT payload FROM content_lifecycle_journal WHERE operation_id = ${operationId}`)
   if (!rows[0]) return undefined
   const raw = typeof rows[0].payload === 'string' ? JSON.parse(rows[0].payload) : rows[0].payload
@@ -2059,52 +2060,56 @@ export async function prepareRestoreContentRevisionD1(
 
 function autosaveFromValue(value: ContentSchemaValue): ContentAutosave {
   const raw = plainObject(value)
-  if (typeof raw.id !== 'string' || typeof raw.entryId !== 'string' || typeof raw.parentRevisionId !== 'string' || typeof raw.createdBy !== 'string' || typeof raw.createdAt !== 'string') throw new ContentLifecycleError('integrity', 'autosave payload is malformed')
+  if (typeof raw.id !== 'string' || typeof raw.entryId !== 'string' || (raw.parentRevisionId !== null && typeof raw.parentRevisionId !== 'string') || typeof raw.createdBy !== 'string' || typeof raw.createdAt !== 'string') throw new ContentLifecycleError('integrity', 'autosave payload is malformed')
   return Object.freeze({ id: raw.id, entryId: raw.entryId, parentRevisionId: raw.parentRevisionId, snapshot: Object.freeze(plainObject(raw.snapshot)) as ContentUpdatePatch, createdAt: asDate(raw.createdAt, 'createdAt'), createdBy: raw.createdBy })
 }
 
-export async function createContentAutosave(
-  tx: ContentTransaction,
+export async function planContentAutosave(
+  reader: ContentLifecycleReader,
   entryId: string,
-  input: { snapshot: ContentUpdatePatch; parentRevisionId: string; operationId: string },
+  input: { snapshot: ContentUpdatePatch; parentRevisionId?: string; operationId: string },
   actor: Actor,
-  deps: ContentWriteDependencies,
-): Promise<ContentAutosave> {
-  assertActiveContentTransaction(tx)
-  const entry = await requireEntry(tx, entryId)
-  const { type, status } = await resolveExactTypeStatus(tx, entry)
+  deps: Omit<ContentWriteDependencies, 'outbox'>,
+): Promise<{ checks: SQL[]; writes: SQL[]; result: ContentAutosave }> {
+  const entry = await requireEntry(reader, entryId)
+  const { type, status } = await resolveExactTypeStatus(reader, entry)
   authorizeContentAction({ actor, type, status, operation: 'edit', entry })
-  if (type.rest === false || !type.rest.autosaves || !type.rest.revisions || !type.supports.includes('revisions')) throw new ContentLifecycleError('capability-unavailable', 'autosaves are disabled for this content type')
-  const normalized = await normalizeWrite(tx, type, input.snapshot, deps, actor, 'update', entryId)
+  if (type.rest === false || !type.rest.autosaves) throw new ContentLifecycleError('capability-unavailable', 'autosaves are disabled for this content type')
+  const normalized = await normalizeWrite(reader, type, input.snapshot, deps, actor, 'update', entryId)
   if (normalized.author !== undefined && normalized.author !== entry.author) {
     if (!deps.authors) throw new ContentLifecycleError('capability-unavailable', 'author authority adapter is required', 'author')
     await deps.authors.assertTransfer(actor, entry.author, normalized.author)
   }
-  const revisions = await tx.execute<{ id: string }>(sql`SELECT id FROM content_revisions WHERE id = ${input.parentRevisionId} AND entry_id = ${entryId}`)
-  if (!revisions[0]) throw new ContentLifecycleError('validation', 'parent revision is unavailable', 'parentRevisionId')
+  const { parentRevisionId = null } = input
+  if (parentRevisionId !== null) {
+    const revisions = await reader.execute<{ id: string }>(sql`SELECT id FROM content_revisions WHERE id = ${parentRevisionId} AND entry_id = ${entryId}`)
+    if (!revisions[0]) throw new ContentLifecycleError('validation', 'parent revision is unavailable', 'parentRevisionId')
+  }
   const operationId = nonEmptyString(input.operationId, 'operationId', 256)
-  const hash = await requestHash({ entryId, parentRevisionId: input.parentRevisionId, snapshot: normalized })
-  const replay = await readReceipt(tx, operationId)
+  const hash = await requestHash({ entryId, parentRevisionId, snapshot: normalized })
+  const replay = await readReceipt(reader, operationId)
   if (replay) {
     if (replay.requestHash !== hash || replay.principalScope !== principalScope(actor)) throw new ContentLifecycleError('operation-conflict', 'autosave operation id was reused')
-    return autosaveFromValue(replay.result)
+    return { checks: [], writes: [], result: autosaveFromValue(replay.result) }
   }
   const now = new Date()
-  const autosave: ContentAutosave = Object.freeze({ id: crypto.randomUUID(), entryId, parentRevisionId: input.parentRevisionId, snapshot: Object.freeze(normalized), createdAt: now, createdBy: actor.userId })
+  const autosave: ContentAutosave = Object.freeze({ id: crypto.randomUUID(), entryId, parentRevisionId, snapshot: Object.freeze(normalized), createdAt: now, createdBy: actor.userId })
   const payload: LifecycleReceipt = { requestHash: hash, principalScope: principalScope(actor), result: schemaValue({ ...autosave, createdAt: now.toISOString() }) }
-  await tx.execute(sql`INSERT INTO content_lifecycle_journal (id, operation_id, kind, entry_id, state, payload, created_at, updated_at)
-    VALUES (${autosave.id}, ${operationId}, 'content:autosave', ${entryId}, 'committed', ${JSON.stringify(payload)}, ${now.toISOString()}, ${now.toISOString()})`)
-  return autosave
+  return {
+    checks: [sql`EXISTS (SELECT 1 FROM content_entries WHERE id = ${entryId})`, sql`NOT EXISTS (SELECT 1 FROM content_lifecycle_journal WHERE operation_id = ${operationId})`],
+    writes: [sql`INSERT INTO content_lifecycle_journal (id, operation_id, kind, entry_id, state, payload, created_at, updated_at)
+      VALUES (${autosave.id}, ${operationId}, 'content:autosave', ${entryId}, 'committed', ${JSON.stringify(payload)}, ${now.toISOString()}, ${now.toISOString()})`],
+    result: autosave,
+  }
 }
 
-export async function getContentAutosave(tx: ContentTransaction, entryId: string, autosaveId: string, actor: Actor): Promise<ContentAutosave> {
-  assertActiveContentTransaction(tx)
-  const entry = await requireEntry(tx, entryId)
-  const { type, status } = await resolveExactTypeStatus(tx, entry)
+export async function readContentAutosave(reader: ContentLifecycleReader, entryId: string, autosaveId: string | undefined, actor: Actor): Promise<ContentAutosave | null> {
+  const entry = await requireEntry(reader, entryId)
+  const { type, status } = await resolveExactTypeStatus(reader, entry)
   authorizeContentAction({ actor, type, status, operation: 'edit', entry })
-  const rows = await tx.execute<ReceiptRow>(sql`SELECT payload FROM content_lifecycle_journal WHERE id = ${autosaveId} AND entry_id = ${entryId} AND kind = 'content:autosave'`)
-  if (!rows[0]) throw new ContentLifecycleError('access-denied', 'autosave is unavailable')
-  const payload = typeof rows[0].payload === 'string' ? JSON.parse(rows[0].payload) : rows[0].payload
-  const receipt = plainObject(payload)
-  return autosaveFromValue(receipt.result as ContentSchemaValue)
+  const [row] = await reader.execute<ReceiptRow>(sql`SELECT payload FROM content_lifecycle_journal WHERE entry_id = ${entryId} AND kind = 'content:autosave'
+    ${autosaveId === undefined ? sql.empty() : sql`AND id = ${autosaveId}`} ORDER BY created_at DESC, id LIMIT 1`)
+  if (!row) return null
+  const payload = typeof row.payload === 'string' ? JSON.parse(row.payload) : row.payload
+  return autosaveFromValue(plainObject(payload).result as ContentSchemaValue)
 }

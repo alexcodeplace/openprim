@@ -42,6 +42,7 @@ The second argument is who does it: `{ userId, capabilities }`, which `@openprim
 | `publish`, `unpublish`, `trash`, `restore`, `remove` | `(db, actor, id)` |
 | `schedule(db, actor, id, at)` | Publishes later. Call `publishDue(db)` from a job every minute |
 | `listRevisions`, `getRevision`, `restoreRevision` | The versions of an entry |
+| `createAutosave`, `getAutosave` | What somebody is writing, kept next to the entry until they save it |
 | `setEntryPassword`, `openEntry` | An entry that opens with a password |
 
 Every change takes `onChange`. It hears what happened, and returns the queries that must be saved together with it:
