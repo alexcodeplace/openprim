@@ -77,6 +77,8 @@ export async function rotateRefreshToken<S extends Record<string, unknown>>(
   rawRefreshToken: string,
   jwtSecrets: string[],
 ): Promise<RotateRefreshResult> {
+  // Untyped callers may pass a missing cookie.
+  if (typeof rawRefreshToken !== 'string') return { kind: 'invalid' }
   const sessions = tables.userSessions
   const hash = await sha256(rawRefreshToken)
   // The signature names the session, however long ago the token was replaced. A token of the older format is only known by its hash.
