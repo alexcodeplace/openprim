@@ -41,7 +41,6 @@ export function snapshotActor(actor: ShipmentRequester): ActorSnapshot {
     requireInput(/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email), 'actor')
     return { guestEmail: email, isAdmin: false }
   }
-  requireInput(Array.isArray(source.capabilities), 'actor')
   const result: ActorSnapshot = { isAdmin: can(actor as Actor, 'orders.manage') }
   // Its key is saved with each step of a parcel, and the system has no ID there.
   if (!result.isAdmin || source.userId !== system.userId) result.userId = text(source.userId, 'actor', 200)
