@@ -253,7 +253,10 @@ export function previewFieldsBackupRestore(
   return read(db, (d1) => {
     const preview = kind === 'group' ? groups.previewFieldGroupBackupRestoreD1 : kind === 'block' ? blocks.previewFieldBlockBackupRestoreD1 : groups.previewOptionsPageBackupRestoreD1
     return preview(d1, key, manifest.id, context, { ...options, readBackup: (reader: Pick<D1Client, 'execute'>) => options.backups.read(reader, manifest) })
-  }, (tx) => groups.previewBackupRestoreOnPostgres(tx, manifest, context, backupsOf(input, options.backups)))
+  }, async (tx) => {
+    await groups.assertMayRestoreDefinition(tx, kind, key, options, context)
+    return groups.previewBackupRestoreOnPostgres(tx, manifest, context, backupsOf(input, options.backups), options)
+  })
 }
 
 export function restoreFieldsBackup(
@@ -265,5 +268,8 @@ export function restoreFieldsBackup(
     const restore = kind === 'group' ? groups.prepareRestoreFieldGroupBackupD1 : kind === 'block' ? blocks.prepareRestoreFieldBlockBackupD1 : groups.prepareRestoreOptionsPageBackupD1
     return restore(d1, key, manifest.id, destinationCorpusHash, context, { codeGroups, codeBlocks, codePages, operationId, prepareAuthority: nothing, ...notedOnD1(told),
       readBackup: (reader: Pick<D1Client, 'execute'>) => backups.read(reader, manifest) })
-  }, (tx, told) => groups.restoreFieldsBackup(tx, manifest, destinationCorpusHash, operationId, context, notedOnPostgres(told), backupsOf(input, backups)))
+  }, async (tx, told) => {
+    await groups.assertMayRestoreDefinition(tx, kind, key, options, context)
+    return groups.restoreFieldsBackup(tx, manifest, destinationCorpusHash, operationId, context, notedOnPostgres(told), backupsOf(input, backups), options)
+  })
 }

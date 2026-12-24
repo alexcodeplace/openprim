@@ -114,7 +114,7 @@ await applyFieldGroupChange(db, actor, { key: 'specs', impactToken: token, strat
 
 `authorization` has two functions of yours, which throw when this person may not do it. They are asked before the change is saved. If a right has to be there still at the moment of saving, let `onChange` return a query that fails without it. Blocks and options pages have the same calls: `createFieldBlock`, `previewFieldBlockChange`, `applyFieldBlockChange`, `createOptionsPage`, `updateOptionsPage`, `previewOptionsPageDeactivation` and `applyOptionsPageDeactivation`.
 
-To delete the values as well, make a backup with `exportFieldsBackup` and pass `backups`, which says where it is. `restoreFieldsBackup` brings them back. On D1, the backup has to be in a table, and `backups.verify` and `backups.read` have to read it with the `db` they get.
+To delete the values as well, make a backup with `exportFieldsBackup` and pass `backups`, which says where it is. `restoreFieldsBackup` brings them back. It asks `authorization` for `manageDefinitions` on the definition and for `write` on every record in the backup. For an options page, the person also needs the `manageCapability` of the page as it is now and as it was. A definition that your code owns is not replaced. On D1, the backup has to be in a table, and `backups.verify` and `backups.read` have to read it with the `db` they get.
 
 ## Move values to another site
 
