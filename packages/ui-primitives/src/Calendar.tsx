@@ -1,5 +1,5 @@
 import * as React from 'react'
-import { DayPicker } from 'react-day-picker'
+import { DayPicker, Nav, type NavProps } from 'react-day-picker'
 import { cn, surface } from './cva'
 import { useDirection } from './direction'
 
@@ -26,6 +26,9 @@ const labels = {
   labelDayButton: (date: Date, chosen: { today?: boolean; selected?: boolean }) =>
     [chosen.today && 'Today', date.toLocaleDateString('en-US', { dateStyle: 'full' }), chosen.selected && 'selected'].filter(Boolean).join(', '),
 }
+
+// Two buttons that say what they do. As a landmark, each calendar on a page would need a name of its own for them.
+const components = { Nav: (props: NavProps) => <Nav {...props} role="none" aria-label={undefined} /> }
 
 const calendarClassNames = {
   root: cn(surface({ tone: 'surface', radius: 'lg' }), 'p-3'),
@@ -75,6 +78,7 @@ export function Calendar({ month, onMonthChange, ...choice }: CalendarProps) {
     onMonthChange,
     classNames: calendarClassNames,
     labels,
+    components,
     showOutsideDays: true,
   }
 

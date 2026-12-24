@@ -72,7 +72,8 @@ export interface DataTablePaginationOptions {
 export interface DataTableProps<T> {
   /** What the table shows. It stands above it, and a screen reader says it. */
   caption: string
-  columns: readonly DataTableColumn<T>[]
+  /** The rows say what a row is, so `cell` knows its properties. */
+  columns: readonly DataTableColumn<NoInfer<T>>[]
   rows?: readonly T[]
   /** Instead of `rows`: what a list hook, `useLoad` or `useQuery` gives back. The table then shows waiting, errors and the next page. */
   query?: AnyQuery<readonly T[]>

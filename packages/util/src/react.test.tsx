@@ -109,6 +109,17 @@ describe('useList', () => {
     expect(result.current).toMatchObject({ items: ['a', 'b'], hasMore: true, loadingMore: false, error: null })
   })
 
+  it('waits with the next page until the first one is there', async () => {
+    const load = loads()
+    const { result } = renderHook(() => useList(load))
+    await waitFor(() => expect(result.current.hasMore).toBe(true))
+    load.mockReturnValueOnce(new Promise(() => {}))
+    act(() => result.current.reload())
+    await act(() => result.current.loadMore())
+    expect(load.mock.calls.map(([{ cursor }]) => cursor)).toEqual([undefined, undefined])
+    expect(result.current).toMatchObject({ items: ['a', 'b'], loading: true, loadingMore: false })
+  })
+
   it('takes a change of the items, and the first page from the server', async () => {
     const load = loads()
     const { result } = renderHook(() => useList(load, [], { initialData: PAGES['first'] }))
