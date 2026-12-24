@@ -29,8 +29,8 @@ const heroes = (...headings: string[]): BlockDocument => ({ version: 1, roots: h
   kind: 'inline', id: `hero-${index}`, type: 'hero', blockDefinitionRevision: 1, fieldGroups: [{ groupKey: 'teaser', definitionRevision: 1, values: { heading } }],
 })) })
 
-const rights = ['article', 'note'].flatMap((type) => ['create', 'read', 'editOwn'].map((name) => `${type}.${name}`))
-const writer: Actor = { userId: 'writer', capabilities: [...rights, 'fields.edit'] }
+const rights = ['article', 'note'].flatMap((type) => ['create', 'read', 'editOwn', 'manageTerms'].map((name) => `${type}.${name}`))
+const writer = { userId: 'writer', capabilities: [...rights, 'fields.edit'] } satisfies Actor
 const onlyText: Actor = { userId: 'writer', capabilities: rights }
 const customer: Actor = { userId: 'customer', capabilities: ['fields.edit'] }
 const options = { sanitize: (html: string) => html, codeBlocks: [hero] }
@@ -66,18 +66,18 @@ describe.each(await bothDatabases())('an entry with its fields on %s', (_databas
   })
 
   it('saves everything or nothing', async () => {
-    const { entry: { id }, ...before } = await start()
+    const { entry: { id }, ...before } = await start(), tooLong = 'x'.repeat(41)
     const change = (more: object, actor = writer, settings: object = {}) =>
       saveEntry(db, actor, id, { title: 'Two', fields: { about: { lead: 'Second' } }, blocks: heroes('Bye'), ...more }, { ...options, version: before.version, ...settings })
     await expect(change({ fields: { about: { lead: 'far too long for this field' } } })).rejects.toSatisfy(isFieldValidationError)
-    await expect(change({ blocks: heroes('') })).rejects.toThrow()
+    await expect(change({ blocks: heroes(tooLong) })).rejects.toSatisfy(isFieldValidationError)
     await expect(change({}, writer, { onChange: () => [sql`INSERT INTO no_such_table VALUES (1)`] })).rejects.toThrow()
     await expect(change({}, onlyText)).rejects.toSatisfy(isPermissionDeniedError)
     await expect(change({}, customer)).rejects.toMatchObject(denied)
     expect(await loadEntry(db, writer, id)).toMatchObject({ entry: { title: 'One' }, ...before })
     expect(await versions(id)).toEqual([])
     const slug = `entry-${count + 1}`
-    await expect(start({ blocks: heroes('') })).rejects.toThrow()
+    await expect(start({ blocks: heroes(tooLong) })).rejects.toSatisfy(isFieldValidationError)
     expect((await start({ slug })).entry.slug).toBe(slug)
   })
 
@@ -111,6 +111,14 @@ describe.each(await bothDatabases())('an entry with its fields on %s', (_databas
     await expect(restoreEntryVersion(db, writer, id, old!.id, { ...options, version: back.version })).rejects.toMatchObject(stale)
     await expect(restoreEntryVersion(db, onlyText, id, old!.id, { ...options, version: forward.version })).rejects.toSatisfy(isPermissionDeniedError)
     expect(await loadEntry(db, writer, id)).toEqual(forward)
+  })
+
+  it('needs manageTerms to go back, because a version has the categories and tags', async () => {
+    const first = await start(), { id } = first.entry
+    const second = await saveEntry(db, writer, id, { title: 'Two' }, { ...options, version: first.version })
+    const [old] = await versions(id), without = { ...writer, capabilities: writer.capabilities.filter((right) => right !== 'article.manageTerms') }
+    await expect(restoreEntryVersion(db, without, id, old!.id, { ...options, version: second.version })).rejects.toMatchObject(denied)
+    expect(await loadEntry(db, writer, id)).toEqual(second)
   })
 
   it('leaves the fields alone when a version has none', async () => {

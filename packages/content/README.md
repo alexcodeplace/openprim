@@ -71,7 +71,7 @@ await restoreEntryVersion(db, editor, id, revisionId, { version: saved.version, 
 - `version` stands for the entry, its fields and its blocks. When somebody else saved any of them since, nothing changes and you get a `ContentLifecycleError` with `code: 'stale-version'`.
 - A field that you leave out keeps its value, and `null` removes it. `blocks` are always all blocks.
 - What it was until now is kept as one version in `listRevisions`, with fields and blocks. `restoreEntryVersion` brings all of it back.
-- It asks for the rights of the entry, and for `fields.edit` when there are fields or blocks.
+- It asks for the rights of the entry, and for `fields.edit` when there are fields or blocks. Going back to a version also needs `manageTerms`, because a version has the categories and tags.
 - `mayLink`, `media`, `fieldTypes` and `codeBlocks` are the same as in `@openprim/fields`. Run `pushSchema` of both packages.
 
 ## Finding entries
