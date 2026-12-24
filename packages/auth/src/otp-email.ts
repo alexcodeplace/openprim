@@ -125,7 +125,8 @@ export function createOtpEmail(config: OtpEmailConfig) {
         if (current?.codeHash !== record.codeHash) return false
         throw new OtpAttemptsExceededError('otp attempts exceeded')
       }
-      if (!timingSafeEqual(await hashOf(email, code), record.codeHash)) return false
+      // A request can leave the code out. That is a wrong one, too.
+      if (typeof code !== 'string' || !timingSafeEqual(await hashOf(email, code), record.codeHash)) return false
       return config.store.consume(email, record.codeHash)
     },
   }
