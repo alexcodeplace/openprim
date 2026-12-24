@@ -358,7 +358,7 @@ describe('what waits in the tables of an earlier version', () => {
     const ran: [string, unknown][] = []
     return { ran, jobs: createJobs({ db, handlers: { mail: { schema: doubled, run: (n, { id }) => { ran.push([id, n]) } } }, ...options }) }
   }
-  const insert = async (values: string) => (await db.execute(sql.raw(`INSERT INTO jobs ${values} RETURNING id`))).rows[0]!.id as string
+  const insert = async (values: string) => (await db.execute(sql.raw(`INSERT INTO jobs ${values} RETURNING id`)))[0]!.id as string
 
   it('runs jobs that wait, with the tries that they have left', async () => {
     const fresh = await insert(`(type, payload, scheduled_for) VALUES ('mail', '{"n":1}', '2026-01-01T00:00:00.123456Z')`)
@@ -380,7 +380,7 @@ describe('what waits in the tables of an earlier version', () => {
     expect(await jobs.run()).toEqual({ done: 0, failed: 0 })
     expect(await jobs.cancel(db, (await plain)!)).toBe(false) // it may be running
     // The old server comes to its end meanwhile. With a lease, it completes a job only when that still says `processing`.
-    const { rows } = await db.execute(sql`UPDATE jobs SET status = 'completed', processed_at = now() WHERE id = ${await finished} AND status = 'processing' RETURNING id`)
+    const rows = await db.execute(sql`UPDATE jobs SET status = 'completed', processed_at = now() WHERE id = ${await finished} AND status = 'processing' RETURNING id`)
     expect(rows).toHaveLength(1)
     later(16 * MINUTE)
     expect(await jobs.run()).toEqual({ done: 2, failed: 0 })

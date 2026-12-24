@@ -21,11 +21,11 @@ saved, so run the whole transaction again:
 ```ts
 import { isRetryableStockError, reserve } from '@openprim/commerce-inventory'
 
-async function hold(skuId: string, qty: number, holderRef: string) {
+async function hold(variantId: string, qty: number, holderRef: string) {
   for (let attempt = 1; ; attempt++) {
     try {
       return await db.transaction(
-        (tx) => reserve(tx, { skuId, qty, holderRef, now: new Date() }),
+        (tx) => reserve(tx, { variantId, qty, holderRef, now: new Date() }),
         { isolationLevel: 'repeatable read' },
       )
     } catch (error) {
@@ -49,7 +49,7 @@ A refund does not touch your stock, because a returned item may be broken. Once 
 ```ts
 import { putBack } from '@openprim/commerce-inventory'
 
-await db.transaction((tx) => putBack(tx, { key: `${refundId}:${orderLineId}`, skuId, qty: 1, reservationId }))
+await db.transaction((tx) => putBack(tx, { key: `${refundId}:${orderLineId}`, variantId, qty: 1, reservationId }))
 ```
 
 - `reservationId` is the hold the item was sold from. No more can come back than was sold there, across all returns. Otherwise it

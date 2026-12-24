@@ -12,11 +12,9 @@ export type VendorRow = typeof vendor.$inferSelect
 export type ProfileRow = typeof sellerProfile.$inferSelect
 export type TermsRow = typeof sellerTerms.$inferSelect
 export async function now<S extends MarketplaceSettlementSchema>(q: Querier<S>): Promise<Date> {
-  const result: unknown = await q.execute(sql`SELECT floor(extract(epoch FROM clock_timestamp()) * 1000)::text AS now`)
-  const rows: unknown = Array.isArray(result) ? result : result && typeof result === 'object' ? (result as { rows?: unknown }).rows : undefined
-  integrity(Array.isArray(rows) && rows.length === 1)
-  const raw = rows[0] as { now?: unknown }
-  integrity(typeof raw?.now === 'string' && /^-?\d{1,16}$/.test(raw.now))
+  const rows = await q.execute(sql`SELECT floor(extract(epoch FROM clock_timestamp()) * 1000)::text AS now`)
+  const [raw] = rows
+  integrity(rows.length === 1 && typeof raw?.now === 'string' && /^-?\d{1,16}$/.test(raw.now))
   const millis = Number(raw.now), resultDate = new Date(millis)
   integrity(Number.isSafeInteger(millis) && Number.isFinite(resultDate.getTime()))
   return resultDate

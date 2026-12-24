@@ -2,7 +2,6 @@
  * Test-only MaturityHostStore over PGLite host tables (purchases/deals/referral_settings).
  * Host-coupled anchor SQL lives ONLY here — never in module runtime code.
  */
-import { queryRows, type QueryRows } from './query-rows.js'
 import { sql } from 'drizzle-orm'
 import type { Querier } from '@openprim/db'
 import type { HarnessSchema } from './harness-schema.js'
@@ -16,7 +15,14 @@ export function createPgliteMaturityHostStore(
       if (refs.length === 0) return []
 
       const sourceIds = [...new Set(refs.map((r) => r.sourceId))]
-      const result = (await db.execute(sql`
+      const result = await db.execute<{
+        source_id: string
+        kind: string
+        paid_at: string
+        expires_at: string | null
+        redeemed_at: string | null
+        purchase_created_at: string
+      }>(sql`
         SELECT
           p.id::text AS source_id,
           CASE WHEN d.deal_type = 'COUPON' THEN 'coupon' ELSE 'physical' END AS kind,
@@ -30,16 +36,9 @@ export function createPgliteMaturityHostStore(
           sourceIds.map((id) => sql`${id}`),
           sql`, `,
         )})
-      `)) as QueryRows<{
-          source_id: string
-          kind: string
-          paid_at: string
-          expires_at: string | null
-          redeemed_at: string | null
-          purchase_created_at: string
-      }>
+      `)
 
-      const rowBySourceId = new Map(queryRows(result).map((row) => [row.source_id, row]))
+      const rowBySourceId = new Map(result.map((row) => [row.source_id, row]))
 
       return refs.flatMap((ref) => {
         const row = rowBySourceId.get(ref.sourceId)
@@ -60,13 +59,13 @@ export function createPgliteMaturityHostStore(
     },
 
     async getReferralSettings() {
-      const result = (await db.execute(sql`
+      const result = await db.execute<{ hold_days: number; dispute_window_days: number }>(sql`
         SELECT hold_days, dispute_window_days
         FROM referral_settings
         WHERE id = 1
         LIMIT 1
-      `)) as QueryRows<{ hold_days: number; dispute_window_days: number }>
-      const row = queryRows(result)[0]
+      `)
+      const row = result[0]
       return {
         holdDays: row?.hold_days ?? 30,
         disputeWindowDays: row?.dispute_window_days ?? 120,

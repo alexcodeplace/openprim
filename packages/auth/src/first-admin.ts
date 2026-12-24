@@ -104,12 +104,6 @@ export interface FirstAdmin {
   prepareD1(db: Pick<D1Client, 'prepare'>, owner: FirstAdminClaim, password: string): Promise<readonly D1BatchItem[]>
 }
 
-function resultRows<Row>(result: unknown): readonly Row[] {
-  const rows = Array.isArray(result) ? result : (result as { rows?: unknown } | null)?.rows
-  if (!Array.isArray(rows)) throw new FirstAdminError('unavailable')
-  return rows as readonly Row[]
-}
-
 function pageOf(value: string): URL {
   try {
     const url = new URL(value)
@@ -186,7 +180,7 @@ export function createFirstAdmin<const R extends Roles>(config: FirstAdminConfig
         if (!(await rateLimit.limit({ key: `auth:first-admin:${email}` })).success) throw new FirstAdminError('rate-limited')
         const proof = generateOpaqueToken()
         const digest = await sha256(proof)
-        const [row] = resultRows<{ expires_at_ms: number | string }>(await db.execute(sql`
+        const [row] = await db.execute<{ expires_at_ms: number | string }>(sql`
           INSERT INTO ${claims} (scope, email, digest, owner_id, issued_at_ms, expires_at_ms)
           SELECT ${scope}, ${email}, ${digest}, ${crypto.randomUUID()}, ${now}, ${now} + ${challengeLifetimeMs}
           WHERE ${noOwner}
@@ -194,7 +188,7 @@ export function createFirstAdmin<const R extends Roles>(config: FirstAdminConfig
             issued_at_ms = excluded.issued_at_ms, expires_at_ms = excluded.expires_at_ms
           WHERE ${claims}.consumed_at_ms IS NULL
             AND ${claims}.issued_at_ms <= excluded.issued_at_ms - ${resendIntervalMs}
-          RETURNING expires_at_ms`))
+          RETURNING expires_at_ms`)
         if (!row) throw new FirstAdminError('rate-limited')
         const link = new URL(page)
         link.hash = new URLSearchParams({ proof }).toString()
@@ -209,9 +203,9 @@ export function createFirstAdmin<const R extends Roles>(config: FirstAdminConfig
     async verify(proof) {
       if (typeof proof !== 'string' || !proofPattern.test(proof)) return null
       const digest = await sha256(proof)
-      const [row] = resultRows<{ owner_id: string; expires_at_ms: number | string }>(await db.execute(sql`
+      const [row] = await db.execute<{ owner_id: string; expires_at_ms: number | string }>(sql`
         SELECT owner_id, expires_at_ms FROM ${claims}
-        WHERE scope = ${scope} AND digest = ${digest} AND expires_at_ms > ${now}`))
+        WHERE scope = ${scope} AND digest = ${digest} AND expires_at_ms > ${now}`)
       if (!row) return null
       const owner = Object.freeze({ [ownerBrand]: true as const, userId: row.owner_id, validUntilMs: Number(row.expires_at_ms) })
       capabilities.set(owner, digest)

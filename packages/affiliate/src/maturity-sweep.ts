@@ -19,18 +19,6 @@ import {
 import { computeMatureAt } from './accrual.js'
 import { affiliateEntriesTable, type AffiliateSchema } from './schema.js'
 
-/**
- * `execute()` yields a plain row array inside a platform-wrapped transaction, but the driver's
- * `{ rows }` envelope on a handle that was not wrapped. Reading one shape blindly makes this sweep
- * silently promote nothing — an empty probe short-circuits it — so normalize both.
- */
-function rowsOf<T>(result: unknown): T[] {
-  if (Array.isArray(result)) return result as T[]
-  const rows = (result as { rows?: unknown })?.rows
-  return Array.isArray(rows) ? (rows as T[]) : []
-}
-
-
 export interface RedemptionFactRef {
   sourceType: string
   sourceId: string
@@ -211,7 +199,7 @@ export async function sweepMaturation<
 ): Promise<SweepMaturationResult> {
   const now = new Date()
 
-  const probe = rowsOf<unknown>(await tx.execute(sql`
+  const probe = await tx.execute(sql`
     SELECT 1
     FROM ledger_entry_vesting lev
     INNER JOIN affiliate_entries ae ON ae.entry_id = lev.entry_id
@@ -219,18 +207,18 @@ export async function sweepMaturation<
       AND lev.swept_at IS NULL
       AND ae.entry_type IN ('affiliate_commission', 'referral_reward')
     LIMIT 1
-  `))
+  `)
   if (!probe.length) return { promoted: 0, recomputed: 0, sweptAt: now }
 
   const settings = await host.getReferralSettings()
 
-  const candidateRows = rowsOf<{ entry_id: string; source_type: string; source_id: string; mature_at: string | null }>(await tx.execute(sql`
+  const candidateRows = await tx.execute<{ entry_id: string; source_type: string; source_id: string; mature_at: string | null }>(sql`
     SELECT lev.entry_id, ae.source_type, ae.source_id, lev.mature_at
     FROM ledger_entry_vesting lev
     INNER JOIN affiliate_entries ae ON ae.entry_id = lev.entry_id
     WHERE lev.swept_at IS NULL
       AND ae.entry_type IN ('affiliate_commission', 'referral_reward')
-  `))
+  `)
 
   let recomputed = 0
   if (candidateRows.length > 0) {
@@ -266,7 +254,7 @@ export async function sweepMaturation<
     }
   }
 
-  const earnResult = rowsOf<{ entry_id: string; owner_id: string; amount_minor: string | bigint; source_type: string; source_id: string }>(await tx.execute(sql`
+  const earnResult = await tx.execute<{ entry_id: string; owner_id: string; amount_minor: string | bigint; source_type: string; source_id: string }>(sql`
     SELECT
       lev.entry_id AS entry_id,
       ae.owner_id AS owner_id,
@@ -281,7 +269,7 @@ export async function sweepMaturation<
       AND le.delta > 0
       AND ae.entry_type IN ('affiliate_commission', 'referral_reward')
     FOR UPDATE OF lev SKIP LOCKED
-  `))
+  `)
 
   const earns: CandidateEarn[] = earnResult.map((row) => ({
     entryId: row.entry_id,
@@ -358,7 +346,7 @@ export async function computeOwnerEligibleAndPaid<
     .limit(1)
   const maturedMinor = walletRow?.maturedMinor ?? 0n
 
-  const eligibleResult = rowsOf<{ eligible_minor: string | bigint }>(await tx.execute(sql`
+  const eligibleResult = await tx.execute<{ eligible_minor: string | bigint }>(sql`
     SELECT COALESCE(SUM(sub.delta), 0) AS eligible_minor
     FROM (
       SELECT le.delta
@@ -387,14 +375,14 @@ export async function computeOwnerEligibleAndPaid<
         AND ae.entry_type = 'redemption'
         AND ae.source_type <> 'affiliate_payout'
     ) sub
-  `))
+  `)
 
-  const paidResult = rowsOf<{ paid_minor: string | bigint | number }>(await tx.execute(sql`
+  const paidResult = await tx.execute<{ paid_minor: string | bigint | number }>(sql`
     SELECT COALESCE(SUM(amount_agorot), 0) AS paid_minor
     FROM affiliate_payouts
     WHERE user_id = ${ownerId}
       AND status IN ('requested', 'approved', 'processing', 'paid')
-  `))
+  `)
 
   const eligibleMinor = toBigint(eligibleResult[0]?.eligible_minor ?? 0)
   const paidMinor = toBigint(paidResult[0]?.paid_minor ?? 0)
@@ -420,13 +408,13 @@ export async function sweepWithdrawable<
 
   const affectedOwners = new Set<string>()
 
-  const anchorCandidates = rowsOf<{ entry_id: string; source_type: string; source_id: string; owner_id: string }>(await tx.execute(sql`
+  const anchorCandidates = await tx.execute<{ entry_id: string; source_type: string; source_id: string; owner_id: string }>(sql`
     SELECT lev.entry_id, ae.source_type, ae.source_id, ae.owner_id
     FROM ledger_entry_vesting lev
     INNER JOIN affiliate_entries ae ON ae.entry_id = lev.entry_id
     WHERE ae.entry_type IN ('affiliate_commission', 'referral_reward')
       AND lev.withdrawable_at IS NULL
-  `))
+  `)
 
   if (anchorCandidates.length > 0) {
     const refs = anchorCandidates.map((row) => ({
@@ -457,11 +445,11 @@ export async function sweepWithdrawable<
     }
   }
 
-  const walletOwners = rowsOf<{ owner_id: string }>(await tx.execute(sql`
+  const walletOwners = await tx.execute<{ owner_id: string }>(sql`
     SELECT owner_id FROM affiliate_entries
     UNION
     SELECT user_id::text AS owner_id FROM affiliate_payouts WHERE user_id IS NOT NULL
-  `))
+  `)
   for (const row of walletOwners) {
     affectedOwners.add(row.owner_id)
   }

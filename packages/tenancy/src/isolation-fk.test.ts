@@ -1,4 +1,5 @@
 import { PGlite } from '@electric-sql/pglite'
+import { withTransactionIdentity } from '@openprim/db'
 import { eq, sql, type SQL, type Table } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/pglite'
 import {
@@ -63,7 +64,7 @@ const TENANT_B = '00000000-0000-4000-8000-000000000002'
 async function createFixture() {
   const client = new PGlite()
   onTestFinished(() => client.close())
-  const db = drizzle(client, { schema })
+  const db = withTransactionIdentity(drizzle(client, { schema }))
   await client.exec(`
     CREATE TABLE isolation_items (
       id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -323,7 +324,7 @@ describe('createFkIsolation', () => {
   it('honours a configurable tenant column name', async () => {
     const client = new PGlite()
     onTestFinished(() => client.close())
-    const db = drizzle(client, { schema })
+    const db = withTransactionIdentity(drizzle(client, { schema }))
     await client.exec(`
       CREATE TABLE isolation_org_items (
         id uuid PRIMARY KEY DEFAULT gen_random_uuid(),

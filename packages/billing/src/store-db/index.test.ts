@@ -313,11 +313,11 @@ describe('tables that exist already', () => {
       status text NOT NULL CHECK (status IN ('pending', 'settled')), claimed_at timestamptz NOT NULL)`, 'check constraint'],
   ] as const)('are refused with %s, and stay as they were', async (_what, name, columns, reason) => {
     await db.execute(sql`CREATE TABLE ${sql.identifier(name)} ${columns}`)
-    const look = async () => (await db.execute(sql`SELECT column_name FROM information_schema.columns WHERE table_name = ${name} ORDER BY 1`)).rows
+    const look = () => db.execute(sql`SELECT column_name FROM information_schema.columns WHERE table_name = ${name} ORDER BY 1`)
     const before = await look()
     await expect(pushSchema(db)).rejects.toMatchObject({ code: 'BILLING_MIGRATE', message: expect.stringContaining(reason) })
     expect(await look()).toEqual(before)
-    expect((await db.execute(sql`SELECT * FROM ${sql.identifier(name)}`)).rows).toEqual([])
+    expect(await db.execute(sql`SELECT * FROM ${sql.identifier(name)}`)).toEqual([])
   })
 })
 

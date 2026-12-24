@@ -22,19 +22,15 @@ export async function resolveCommissionRate(
   return row.commissionBps
 }
 
-function firstRow(result: unknown): Record<string, unknown> | undefined {
-  return ((Array.isArray(result) ? result : (result as { rows?: unknown[] }).rows) ?? [])[0] as Record<string, unknown> | undefined
-}
-
 /** The settlement tables are optional, so a shop may not have them. */
 async function rateInTerms<S extends MarketplaceDbSchema>(tx: PostgresTransaction<S>, vendorId: string): Promise<number | undefined> {
-  const tables = firstRow(await tx.execute(sql`SELECT to_regclass('seller_profile') IS NOT NULL AS installed`))
+  const [tables] = await tx.execute(sql`SELECT to_regclass('seller_profile') IS NOT NULL AS installed`)
   if (tables?.installed !== true) return undefined
-  const terms = firstRow(await tx.execute(sql`
+  const [terms] = await tx.execute(sql`
     SELECT terms.merchandise_fee_bps AS bps
     FROM seller_profile profile JOIN seller_terms terms ON terms.id = profile.active_terms_id
     WHERE profile.vendor_id = ${vendorId}::uuid
-  `))
+  `)
   return terms === undefined ? undefined : Number(terms.bps)
 }
 

@@ -1,11 +1,12 @@
 import { neon as connect } from '@neondatabase/serverless'
 import type { HTTPTransactionOptions, PoolClient } from '@neondatabase/serverless'
-import type { Logger } from 'drizzle-orm'
+import type { Logger, SQLWrapper } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/neon-http'
 import type { NeonHttpDatabase } from 'drizzle-orm/neon-http'
+import type { PgRaw } from 'drizzle-orm/pg-core/query-builders/raw'
 import { logBatch } from '../batch-log.js'
 import type { Schema, TransactionalDatabase } from '../index.js'
-import { markTransactional } from '../transaction.js'
+import { markTransactional, withPlainRows } from '../transaction.js'
 import { createNeonServerlessClient } from './neon-serverless.js'
 
 export type NeonOptions = {
@@ -15,7 +16,9 @@ export type NeonOptions = {
   logger?: Logger | undefined
 }
 
-export type NeonClient<S extends Schema> = Omit<NeonHttpDatabase<S>, 'transaction'> & {
+export type NeonClient<S extends Schema> = Omit<NeonHttpDatabase<S>, 'transaction' | 'execute'> & {
+  /** Gives a plain list of rows. It also fits into `batch`. */
+  execute<Row extends Record<string, unknown> = Record<string, unknown>>(query: SQLWrapper | string): PgRaw<Row[]>
   /** Opens a connection for this transaction, and closes it at the end. */
   transaction: TransactionalDatabase<S>['transaction']
 }
@@ -58,5 +61,5 @@ export function neon<S extends Schema>(url: string, schema?: S, { fetchOptions, 
       await connection.close().catch(() => undefined)
     }
   }
-  return markTransactional(Object.assign(db, { transaction })) as unknown as NeonClient<S>
+  return markTransactional(withPlainRows(Object.assign(db, { transaction }))) as unknown as NeonClient<S>
 }

@@ -10,7 +10,7 @@ import { commitStockReservation, reconcileStockReservation, getStockReservation,
 } from './commitments.js'
 
 const checkout = pgTable('stock_test_checkout', { id: text('id').primaryKey(), state: text('state').notNull() })
-const sourceLine = pgTable('stock_test_line', { reservationId: uuid('reservation_id').primaryKey(), holderRef: text('holder_ref').notNull(), skuId: uuid('sku_id').notNull(), qty: integer('qty').notNull() })
+const sourceLine = pgTable('stock_test_line', { reservationId: uuid('reservation_id').primaryKey(), holderRef: text('holder_ref').notNull(), variantId: uuid('sku_id').notNull(), qty: integer('qty').notNull() })
 const schema = { ...inventorySchema, checkout, sourceLine }
 type Schema = typeof schema
 let db: ReturnType<typeof createPgliteClient<Schema>>
@@ -23,13 +23,13 @@ const source: StockCommitmentReader<Schema> = {
   },
 }
 async function held(holderRef = 'checkout-one', options: { total?: number | null; qty?: number; now?: Date; ttlMs?: number } = {}) {
-  const skuId = crypto.randomUUID()
+  const variantId = crypto.randomUUID()
   return db.transaction(async tx => {
-    await setInventory(tx, { skuId, quantityTotal: options.total === undefined ? 2 : options.total })
-    const { reservationId } = await reserve(tx, { skuId, qty: options.qty ?? 1, holderRef, now: options.now ?? new Date(), ttlMs: options.ttlMs ?? 300000 })
+    await setInventory(tx, { variantId, quantityTotal: options.total === undefined ? 2 : options.total })
+    const { reservationId } = await reserve(tx, { variantId, qty: options.qty ?? 1, holderRef, now: options.now ?? new Date(), ttlMs: options.ttlMs ?? 300000 })
     await tx.insert(checkout).values({ id: holderRef, state: 'draft' })
-    await tx.insert(sourceLine).values({ reservationId, holderRef, skuId, qty: options.qty ?? 1 })
-    return { reservationId, holderRef, skuId }
+    await tx.insert(sourceLine).values({ reservationId, holderRef, variantId, qty: options.qty ?? 1 })
+    return { reservationId, holderRef, variantId }
   })
 }
 const commit = (target: StockReservationTarget) => db.transaction(async tx => {
@@ -42,7 +42,7 @@ const resolve = (target: StockReservationTarget, state: string) => db.transactio
   await tx.update(checkout).set({ state }).where(eq(checkout.id, target.holderRef))
   return reconcileStockReservation<Schema>(tx, source, target)
 })
-async function sold(skuId: string) { return (await db.select().from(inventoryItem).where(eq(inventoryItem.skuId, skuId)))[0]?.quantitySold }
+async function sold(variantId: string) { return (await db.select().from(inventoryItem).where(eq(inventoryItem.variantId, variantId)))[0]?.quantitySold }
 
 beforeAll(async () => {
   db = createPgliteClient({ schema })
@@ -57,13 +57,13 @@ describe('inventory payment commitments', () => {
   it('commits the original hold once and keeps its exact deadline and quantity on replay', async () => {
     const target = await held()
     const before = await getStockReservation<Schema>(db, target)
-    expect(before).toMatchObject({ skuId: target.skuId, qty: 1, committedAt: null, consumedAt: null, releasedAt: null })
+    expect(before).toMatchObject({ variantId: target.variantId, qty: 1, committedAt: null, consumedAt: null, releasedAt: null })
     const committed = await commit(target)
     expect(committed.committedAt).toBeInstanceOf(Date)
     expect(committed.expiresAt).toEqual(before?.expiresAt)
     expect(await db.transaction(tx => commitStockReservation<Schema>(tx, source, target))).toEqual(committed)
-    expect(await getAvailability(db, target.skuId)).toBe(1)
-    expect(await sold(target.skuId)).toBe(0)
+    expect(await getAvailability(db, target.variantId)).toBe(1)
+    expect(await sold(target.variantId)).toBe(0)
   })
 
   it('protects an unresolved committed hold while ordinary expired quotes are released by the same sweep', async () => {
@@ -74,8 +74,8 @@ describe('inventory payment commitments', () => {
     expect(await sweepStaleReservations(db, future)).toEqual({ released: 1 })
     expect((await getStockReservation(db, protectedTarget))?.releasedAt).toBeNull()
     expect((await getStockReservation(db, ordinaryTarget))?.releasedAt).toBeInstanceOf(Date)
-    expect(await getAvailability(db, protectedTarget.skuId)).toBe(1)
-    expect(await getAvailability(db, ordinaryTarget.skuId)).toBe(2)
+    expect(await getAvailability(db, protectedTarget.variantId)).toBe(1)
+    expect(await getAvailability(db, ordinaryTarget.variantId)).toBe(2)
     expect((await resolve(protectedTarget, 'unknown')).releasedAt).toBeNull()
   })
 
@@ -85,8 +85,8 @@ describe('inventory payment commitments', () => {
     await expect(db.transaction(tx => release(tx, target.reservationId))).rejects.toMatchObject({ code: 'STOCK_RESERVATION_COMMITMENT_REQUIRED' })
     await expect(db.transaction(tx => consume(tx, target.reservationId))).rejects.toMatchObject({ code: 'STOCK_RESERVATION_COMMITMENT_REQUIRED' })
     expect(await getStockReservation(db, target)).toEqual(committed)
-    expect(await sold(target.skuId)).toBe(0)
-    expect(await getAvailability(db, target.skuId)).toBe(1)
+    expect(await sold(target.variantId)).toBe(0)
+    expect(await getAvailability(db, target.variantId)).toBe(1)
   })
 
   it('consumes an actual paid commitment once and keeps capacity accounting exact', async () => {
@@ -97,11 +97,11 @@ describe('inventory payment commitments', () => {
     expect(paid.releasedAt).toBeNull()
     expect(await resolve(target, 'paid')).toEqual(paid)
     expect(await db.transaction(tx => commitStockReservation<Schema>(tx, source, target))).toEqual(paid)
-    expect(await sold(target.skuId)).toBe(1)
-    expect(await getAvailability(db, target.skuId)).toBe(1)
+    expect(await sold(target.variantId)).toBe(1)
+    expect(await getAvailability(db, target.variantId)).toBe(1)
     expect(await sweepStaleReservations(db, new Date(Date.now() + 600000))).toEqual({ released: 0 })
     await expect(resolve(target, 'cancelled')).rejects.toMatchObject({ code: 'STOCK_RESERVATION_INVALID_STATE' })
-    expect(await sold(target.skuId)).toBe(1)
+    expect(await sold(target.variantId)).toBe(1)
   })
 
   it('releases a definitive cancellation once, without consuming or erasing commitment history', async () => {
@@ -112,8 +112,8 @@ describe('inventory payment commitments', () => {
     expect(cancelled.committedAt).toEqual(committed.committedAt)
     expect(cancelled.consumedAt).toBeNull()
     expect(await resolve(target, 'cancelled')).toEqual(cancelled)
-    expect(await getAvailability(db, target.skuId)).toBe(2)
-    expect(await sold(target.skuId)).toBe(0)
+    expect(await getAvailability(db, target.variantId)).toBe(2)
+    expect(await sold(target.variantId)).toBe(0)
     await expect(resolve(target, 'paid')).rejects.toMatchObject({ code: 'STOCK_RESERVATION_INVALID_STATE' })
     await expect(commit(target)).rejects.toMatchObject({ code: 'STOCK_RESERVATION_INVALID_STATE' })
   })
@@ -124,7 +124,7 @@ describe('inventory payment commitments', () => {
     expect((await db.select().from(checkout).where(eq(checkout.id, target.holderRef)))[0]?.state).toBe('draft')
     expect((await getStockReservation(db, target))?.committedAt).toBeNull()
     expect((await resolve(target, 'draft')).releasedAt).toBeInstanceOf(Date)
-    expect(await getAvailability(db, target.skuId)).toBe(2)
+    expect(await getAvailability(db, target.variantId)).toBe(2)
   })
 
   it('retains unexpired draft holds but refuses unknown or paid source without a durable commitment', async () => {
@@ -150,8 +150,8 @@ describe('inventory payment commitments', () => {
     const target = await held('unlimited', { total: null, qty: 3 })
     await commit(target)
     expect((await resolve(target, 'paid')).consumedAt).toBeInstanceOf(Date)
-    expect(await sold(target.skuId)).toBe(3)
-    expect(await getAvailability(db, target.skuId)).toBeNull()
+    expect(await sold(target.variantId)).toBe(3)
+    expect(await getAvailability(db, target.variantId)).toBeNull()
   })
 
   it('enforces holder identity in reads and before protected mutation', async () => {
@@ -167,9 +167,9 @@ describe('inventory payment commitments', () => {
     const target = await held()
     await db.update(sourceLine).set({ qty: 2 }).where(eq(sourceLine.reservationId, target.reservationId))
     await expect(commit(target)).rejects.toMatchObject({ code: 'STOCK_RESERVATION_CONFLICT' })
-    await db.update(sourceLine).set({ qty: 1, skuId: crypto.randomUUID() }).where(eq(sourceLine.reservationId, target.reservationId))
+    await db.update(sourceLine).set({ qty: 1, variantId: crypto.randomUUID() }).where(eq(sourceLine.reservationId, target.reservationId))
     await expect(commit(target)).rejects.toMatchObject({ code: 'STOCK_RESERVATION_CONFLICT' })
-    expect(await sold(target.skuId)).toBe(0)
+    expect(await sold(target.variantId)).toBe(0)
     expect((await getStockReservation(db, target))?.committedAt).toBeNull()
   })
 
@@ -191,7 +191,7 @@ describe('inventory payment commitments', () => {
 
   it('rejects missing inventory backing rather than recording an unbacked sale', async () => {
     const target = await held()
-    await db.delete(inventoryItem).where(eq(inventoryItem.skuId, target.skuId))
+    await db.delete(inventoryItem).where(eq(inventoryItem.variantId, target.variantId))
     await expect(commit(target)).rejects.toMatchObject({ code: 'STOCK_RESERVATION_INTEGRITY' })
     await expect(db.transaction(tx => consume(tx, target.reservationId))).rejects.toMatchObject({ code: 'STOCK_RESERVATION_INTEGRITY' })
     expect((await getStockReservation(db, target))?.consumedAt).toBeNull()
@@ -207,7 +207,7 @@ describe('inventory payment commitments', () => {
       const attempt = field === 'committed_at' ? commit(target) : resolve(target, field === 'consumed_at' ? 'paid' : 'cancelled')
       await expect(attempt).rejects.toMatchObject({ code: 'STOCK_RESERVATION_INTEGRITY' })
       expect(await getStockReservation(db, target)).toEqual(before)
-      expect(await sold(target.skuId)).toBe(0)
+      expect(await sold(target.variantId)).toBe(0)
       expect((await db.select().from(checkout).where(eq(checkout.id, target.holderRef)))[0]?.state).toBe(field === 'committed_at' ? 'draft' : 'committed')
     } finally {
       await db.execute(sql`DROP TRIGGER refuse_stock_mark ON stock_reservation`)
@@ -249,13 +249,13 @@ describe('inventory payment commitments', () => {
     try {
       await expect(resolve(target, 'paid')).rejects.toMatchObject({ code: 'STOCK_RESERVATION_INTEGRITY' })
       expect((await getStockReservation(db, target))?.consumedAt).toBeNull()
-      expect(await sold(target.skuId)).toBe(0)
+      expect(await sold(target.variantId)).toBe(0)
     } finally {
       await db.execute(sql`DROP TRIGGER refuse_stock_sale ON inventory_item`)
       await db.execute(sql`DROP FUNCTION refuse_stock_sale()`)
     }
     expect((await resolve(target, 'paid')).consumedAt).toBeInstanceOf(Date)
-    expect(await sold(target.skuId)).toBe(1)
+    expect(await sold(target.variantId)).toBe(1)
   })
 
   it('preserves uncommitted legacy consumption, release and original rows across repeated upgrades', async () => {
@@ -268,8 +268,8 @@ describe('inventory payment commitments', () => {
     const snapshots = [await getStockReservation(db, consumed), await getStockReservation(db, released)]
     await pushSchema(db); await pushSchema(db)
     expect([await getStockReservation(db, consumed), await getStockReservation(db, released)]).toEqual(snapshots)
-    expect(await sold(consumed.skuId)).toBe(1)
-    expect(await sold(released.skuId)).toBe(0)
+    expect(await sold(consumed.variantId)).toBe(1)
+    expect(await sold(released.variantId)).toBe(0)
     const absent = crypto.randomUUID()
     expect(await db.transaction(tx => consume(tx, absent))).toBe(false)
     await db.transaction(tx => release(tx, absent))

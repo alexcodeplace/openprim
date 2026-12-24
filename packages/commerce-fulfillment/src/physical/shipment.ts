@@ -5,11 +5,6 @@ import { assertUuid, type Address, type Shipment, type ShipmentStatus } from '..
 
 type SqlRow = Record<string, unknown>
 
-export function firstRow(res: unknown): SqlRow | undefined {
-  const rows = (Array.isArray(res) ? res : (res as { rows?: SqlRow[] }).rows) ?? []
-  return rows[0]
-}
-
 function parseJsonField<T>(value: unknown): T {
   if (typeof value === 'string') {
     return JSON.parse(value) as T
@@ -52,7 +47,7 @@ export async function createShipment(
   const lineIdsJson = JSON.stringify(input.lineIds)
   const addressJson = JSON.stringify(input.address)
 
-  const insertRes = await tx.execute(sql`
+  const [inserted] = await tx.execute(sql`
     INSERT INTO shipment (id, order_id, line_ids, address, status)
     VALUES (
       ${id}::uuid,
@@ -74,8 +69,6 @@ export async function createShipment(
       created_at,
       updated_at
   `)
-
-  const inserted = firstRow(insertRes)
   if (!inserted) {
     throw new Error('createShipment: insert returned no row')
   }

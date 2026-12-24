@@ -57,8 +57,7 @@ async function freshDb() {
   return db
 }
 
-function firstCount(res: unknown): number {
-  const rows = (Array.isArray(res) ? res : (res as { rows?: Array<{ count: number }> }).rows) ?? []
+function firstCount(rows: readonly Record<string, unknown>[]): number {
   return Number(rows[0]?.count ?? 0)
 }
 
@@ -190,12 +189,11 @@ describe('secaudit-fulfillment-* conformance', () => {
     const carrier = createMemoryCarrierAdapter()
     await buyShippingLabel(db, shipment.id, carrier)
 
-    const rowRes = await db.execute(sql`
+    const rows = await db.execute(sql`
       SELECT label_id, tracking_number
       FROM shipment
       WHERE id = ${shipment.id}::uuid
     `)
-    const rows = (Array.isArray(rowRes) ? rowRes : (rowRes as { rows?: Array<Record<string, unknown>> }).rows) ?? []
     expect(rows[0]?.label_id).toBe(`label-label:${shipment.id}`)
   })
 
@@ -315,10 +313,9 @@ describe('secaudit-fulfillment-* conformance', () => {
       handleCarrierWebhook(ports, carrier, new Request('https://example.test/webhook')),
     ).rejects.toThrow('post-effect failure')
 
-    const claimRes = await db.execute(sql`
+    const rows = await db.execute(sql`
       SELECT event_id FROM carrier_webhook_event WHERE event_id = ${eventId}
     `)
-    const rows = (Array.isArray(claimRes) ? claimRes : (claimRes as { rows?: Array<Record<string, unknown>> }).rows) ?? []
     expect(rows[0]?.event_id).toBe(eventId)
   })
 
@@ -583,10 +580,9 @@ describe('secaudit-fulfillment-* conformance', () => {
       ),
     ).rejects.toSatisfy((error) => isVoucherWrongVendorError(error))
 
-    const redeemed = await db.execute(sql`
+    const rows = await db.execute(sql`
       SELECT state FROM voucher WHERE id = ${voucher.id}::uuid
     `)
-    const rows = (Array.isArray(redeemed) ? redeemed : (redeemed as { rows?: Array<Record<string, unknown>> }).rows) ?? []
     expect(rows[0]?.state).toBe('UNREDEEMED')
   })
 

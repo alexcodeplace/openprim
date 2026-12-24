@@ -67,7 +67,7 @@ describe('currency and purpose account identities', () => {
     for (const table of [ledgerAccounts, accountCredits, accountReservations, accountReversals, accountRestorations]) {
       const config = getTableConfig(table)
       const result = await db.execute(sql`SELECT conname FROM pg_constraint WHERE conrelid = ${config.name}::regclass AND contype = 'c'`)
-      const names = new Set(result.rows.map(row => row.conname))
+      const names = new Set(result.map(row => row.conname))
       for (const check of config.checks) expect(names.has(check.name)).toBe(true)
     }
     const account = await open(); const other = await open(); const credit = await earn(account)

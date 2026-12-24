@@ -4,10 +4,10 @@ export class OversoldError extends Error {
   readonly code = 'OVERSOLD' as const
 
   constructor(
-    readonly skuId: string,
+    readonly variantId: string,
     readonly requested: number,
   ) {
-    super(`oversold: sku ${skuId}, requested ${requested}`)
+    super(`oversold: variant ${variantId}, requested ${requested}`)
   }
 }
 
@@ -26,8 +26,8 @@ export class InventoryItemNotFoundError extends Error {
   override readonly name = 'InventoryItemNotFoundError'
   readonly code = 'INVENTORY_ITEM_NOT_FOUND' as const
 
-  constructor(readonly skuId: string) {
-    super(`inventory item not found: ${skuId}`)
+  constructor(readonly variantId: string) {
+    super(`inventory item not found: ${variantId}`)
   }
 }
 
@@ -36,15 +36,15 @@ export class ReturnExceedsSoldError extends Error {
   get publicError() { return { code: 'RETURN_EXCEEDS_SOLD', status: 409 } }
   override readonly name = 'ReturnExceedsSoldError'
   readonly code = 'RETURN_EXCEEDS_SOLD' as const
-  readonly skuId: string
+  readonly variantId: string
   readonly requested: number
   readonly sold: number
   /** What came back from there before. */
   readonly returned: number
 
-  constructor(context: { skuId: string; requested: number; sold: number; returned: number }) {
-    super(`return exceeds sold: sku ${context.skuId}, requested ${context.requested}, sold ${context.sold}, returned before ${context.returned}`)
-    this.skuId = context.skuId
+  constructor(context: { variantId: string; requested: number; sold: number; returned: number }) {
+    super(`return exceeds sold: variant ${context.variantId}, requested ${context.requested}, sold ${context.sold}, returned before ${context.returned}`)
+    this.variantId = context.variantId
     this.requested = context.requested
     this.sold = context.sold
     this.returned = context.returned

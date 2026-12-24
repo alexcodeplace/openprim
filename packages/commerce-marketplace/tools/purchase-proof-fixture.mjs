@@ -115,7 +115,7 @@ export async function listing(db, stock = 8, amount = 1190n) {
   await db.insert(product).values({ id: productId, vendorId, kind: 'physical', slug: `native-${productId}`, title: 'Original native item', status: 'active' })
   await db.insert(variant).values({ id: variantId, productId, sku: `native-${variantId}`, status: 'active' })
   await db.insert(variantPrice).values({ variantId, currency: 'EUR', amount, priceMode: 'inclusive' })
-  await db.transaction(tx => setInventory(tx, { skuId: variantId, vendorId, quantityTotal: stock }))
+  await db.transaction(tx => setInventory(tx, { variantId, vendorId, quantityTotal: stock }))
   return { vendorId, productId, variantId, owner }
 }
 export function input(listings, operationId = crypto.randomUUID()) {

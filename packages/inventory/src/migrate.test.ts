@@ -23,7 +23,7 @@ describe('pushSchema', () => {
       ORDER BY table_name
     `)
 
-    const rows = (Array.isArray(result) ? result : result.rows) as Array<{ table_name: string }>
+    const rows = result as Array<{ table_name: string }>
     expect(rows.map((row) => row.table_name)).toEqual([
       'stock_cost_layer',
       'stock_item',

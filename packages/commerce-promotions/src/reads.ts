@@ -21,7 +21,7 @@ export function rowToPromo(row: typeof promo.$inferSelect): Promo {
   }
 
   if (row.valueBps != null) {
-    result.valueBps = row.valueBps
+    result.percent = row.valueBps / 100
   }
   if (row.valueAmount != null) {
     result.valueAmount = row.valueAmount
@@ -61,9 +61,8 @@ export const ownedBy = ({ vendorId }: PromotionOwner) => vendorId === null ? isN
 
 /** The time of the database, so that all your servers agree on when a promotion ends. */
 export async function clock<S extends PromotionsSchema>(q: Querier<S>): Promise<Date> {
-  const result: unknown = await q.execute(sql`SELECT floor(extract(epoch FROM clock_timestamp()) * 1000)::text AS now`)
-  const rows = Array.isArray(result) ? result : (result as { rows?: unknown[] })?.rows
-  const now = new Date(Number((rows?.[0] as { now?: unknown } | undefined)?.now))
+  const [row] = await q.execute<{ now: string }>(sql`SELECT floor(extract(epoch FROM clock_timestamp()) * 1000)::text AS now`)
+  const now = new Date(Number(row?.now))
   if (Number.isNaN(now.getTime())) throw new PromotionError('PROMOTION_INTEGRITY')
   return now
 }
