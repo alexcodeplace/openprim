@@ -1,14 +1,16 @@
 import { getTransactionIdentity, type Dialect, type Executes, type PostgresTransaction, type Querier } from '@openprim/db'
 import { createInTurn, isD1Client } from '@openprim/db/locking'
 import { d1AssertPreviousChanges, type D1BatchItem, type D1Client, type PortableQuerier } from '@openprim/db/d1'
-import { createMail, type MailAdapter } from '@openprim/mail'
 import { sha256 } from '@openprim/util/crypto'
 import { generateOpaqueToken } from '@openprim/util/tokens'
 import { sql, type SQL } from 'drizzle-orm'
 import { hashPassword, pepperBinding, type PepperBinding } from './engine-custom/password.js'
 import { authUsers } from './engine-custom/schema.js'
+import { sendMail, type MailSender } from './mail.js'
 import { createRoles, type Roles } from './roles.js'
 import type { RateLimit } from './types.js'
+
+export type { MailSender } from './mail.js'
 
 /** What a visitor may know. The other codes stay inside. */
 const PUBLIC_FIRST_ADMIN: Partial<Record<string, { code: string; status: number }>> = {
@@ -86,7 +88,7 @@ export interface FirstAdminConfig<R extends Roles = Roles> {
   role: keyof R & string
   /** The https address of your page with the form for the password. The link adds `#proof=…`, which stays in the browser. */
   page: string
-  mail: MailAdapter
+  mail: MailSender
   from: string
   /** Asked before a link is sent. The rate limiter of Cloudflare fits as it is. */
   rateLimit: RateLimit
@@ -130,7 +132,6 @@ export function createFirstAdmin<const R extends Roles>(config: FirstAdminConfig
   // Before a link goes out: once there is a user who can do nothing, there is no second try.
   if (!createRoles(config.roles).has(role)) throw new TypeError(`${JSON.stringify(role)} is not one of your roles`)
   const page = pageOf(config.page)
-  const mail = createMail(config.mail)
   const capabilities = new WeakMap<FirstAdminClaim, string>()
   const roles = JSON.stringify([role])
   const postgres = dialect === 'postgres'
@@ -193,7 +194,7 @@ export function createFirstAdmin<const R extends Roles>(config: FirstAdminConfig
         if (!row) throw new FirstAdminError('rate-limited')
         const link = new URL(page)
         link.hash = new URLSearchParams({ proof }).toString()
-        await mail.send({ from, to: email, subject: 'Verify ownership', text: `Verify your email to continue setup:\n\n${link.href}` })
+        await sendMail(config.mail, { from, to: email, subject: 'Verify ownership', text: `Verify your email to continue setup:\n\n${link.href}` })
         return { validUntilMs: Number(row.expires_at_ms) }
       } catch (error) {
         if (error instanceof FirstAdminError) throw error

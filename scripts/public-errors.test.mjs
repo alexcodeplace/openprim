@@ -7,7 +7,7 @@ import { test } from 'node:test'
 const INSIDE = [
   // A mistake in the code or settings of the app, not of the visitor.
   ['affiliate', ['InvalidSourceIdError', 'UnsupportedAccrualEntryTypeError', 'SecurityConfigurationError']],
-  ['auth', ['InvalidEngineConfigError', 'RefreshTransactionIsolationError']],
+  ['auth', ['InvalidEngineConfigError', 'RefreshTransactionIsolationError', 'MailValidationError']],
   ['billing', ['InvalidAmountError', 'InvalidRequestError']],
   // Only inside the package: it undoes a transaction, and is caught there.
   ['commerce-checkout', ['CartTaken']],

@@ -107,6 +107,14 @@ describe.each(['sqlite', 'postgres'] as const)('the first admin on %s', dialect 
     expect(messages).toHaveLength(0)
   })
 
+  it('refuses a sender with a line break before it sends anything', async () => {
+    const authority = createFirstAdmin({
+      ...config, db, dialect, mail, from: 'setup@example.test\r\nBcc: other@example.test', rateLimit: { limit: async () => ({ success: true }) },
+    })
+    await expect(authority.issue('owner@example.test')).rejects.toMatchObject({ code: 'unavailable' })
+    expect(messages).toHaveLength(0)
+  })
+
   it('tells a visitor about a wrong address, and nobody about a mistake in the settings', async () => {
     await expect(provider().issue('nobody')).rejects.toMatchObject({ code: 'invalid', publicError: { code: 'FIRST_ADMIN_INVALID', status: 400 } })
     let mistake: unknown

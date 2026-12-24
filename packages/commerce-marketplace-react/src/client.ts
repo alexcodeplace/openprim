@@ -1,6 +1,6 @@
-import type { OrderListFilter } from '@openprim/commerce-orders'
-import type { ProductInput } from '@openprim/commerce-catalog'
+import type { Product } from '@openprim/commerce-catalog-react'
 import type { ProductPatch } from '@openprim/commerce-marketplace'
+import type { OrderListFilter } from '@openprim/commerce-orders-react'
 
 /**
  * Your routes, as the hooks call them. Each gives back the JSON as it is: the hooks check it and turn the dates into `Date` and the
@@ -21,4 +21,14 @@ export interface MarketplaceClient {
 export interface ApplyAsVendorWire { name: string }
 
 /** Product create wire input — NO id (server-minted), NO vendorId (§1.2 IDOR floor). */
-export type CreateVendorProductWire = Omit<ProductInput, 'id' | 'vendorId'>
+export type CreateVendorProductWire = {
+  kind: Product['kind']
+  slug: string
+  title: string
+  description?: string
+  status?: Product['status']
+  media?: Product['media']
+  tags?: string[]
+  availableFrom?: Date | null
+  availableUntil?: Date | null
+}

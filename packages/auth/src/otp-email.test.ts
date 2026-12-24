@@ -98,6 +98,16 @@ describe('createOtpEmail', () => {
     expect(sent).toHaveLength(0)
   })
 
+  it.each([
+    ['from', 'noreply@example.com\r\nBcc: other@example.com', 'Your code'],
+    ['subject', 'noreply@example.com', 'Your code\r\nBcc: other@example.com'],
+  ])('refuses a line break in %s before anything is sent', async (field, from, subject) => {
+    const sent: unknown[] = []
+    const otp = createOtpEmail({ mail: { async send(message) { sent.push(message) } }, store: memoryStore(), from })
+    await expect(otp.issueAndSend('ann@example.com', { subject, text: '{{code}}' })).rejects.toMatchObject({ name: 'MailValidationError', field })
+    expect(sent).toEqual([])
+  })
+
   it('verifies a code once within TTL', async () => {
     const store = memoryStore()
     let captured: MailMessage | undefined

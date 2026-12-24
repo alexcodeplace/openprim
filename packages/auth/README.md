@@ -175,6 +175,10 @@ also take a client of `@openprim/db`, because they need its transactions:
 | `@openprim/auth/engine-better-auth` | `npm install drizzle-orm @openprim/db better-auth` |
 | `@openprim/auth/oidc-provider-better-auth` | `npm install drizzle-orm @openprim/db better-auth@1.7.4 @better-auth/oauth-provider@1.7.4 @better-auth/core@1.7.4` |
 
+`/otp-email` and `/first-admin` send emails with the `mail` that you pass. That is `createMail` or an adapter of
+[`@openprim/mail`](https://www.npmjs.com/package/@openprim/mail), after `npm install @openprim/mail`, or an object of your own with a `send` that takes
+`{ from, to, subject, text }`. Before they call it, they refuse a wrong address, an empty subject or text, and a line break in the subject.
+
 `pushSchema(db)` from each of these entries creates its tables, once. With Drizzle Kit, export the tables from your schema file
 instead. `/first-admin` exports no table, so put the SQL of `firstAdminCreationSql()` into a migration.
 
