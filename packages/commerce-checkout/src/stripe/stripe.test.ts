@@ -6,6 +6,7 @@ import { stripe, type StripeCreds } from '@openprim/billing/stripe'
 import { variantPrice } from '@openprim/commerce-catalog'
 import { fulfillOrder, type FulfillmentDbSchema } from '@openprim/commerce-fulfillment'
 import { order, orderLine } from '@openprim/commerce-orders'
+import { createPromotion, promo, type PromotionsSchema } from '@openprim/commerce-promotions'
 import type { Querier, TransactionalDatabase } from '@openprim/db'
 import { ledgerEntries } from '@openprim/ledger'
 import { type AccountsDbSchema, pushAccountsSchema } from '@openprim/ledger/accounts'
@@ -210,6 +211,40 @@ describe('a checkout paid with Stripe', () => {
     await wait(orderId, '2 hours')
     await shop.finishOpen()
     expect([shop.server.intents.get(paymentId)!.status, (await orderOf(orderId))?.failureReason]).toEqual(['canceled', 'stripe: abandoned'])
+  })
+
+  /** A promo code that works once. */
+  async function onceCode(valueBps: number): Promise<{ promoCode: string; uses: () => Promise<number> }> {
+    const promoCode = `C${crypto.randomUUID().slice(0, 8).toUpperCase()}`
+    await (db as unknown as TransactionalDatabase<PromotionsSchema>).transaction((tx) => createPromotion(tx, { vendorId: null }, {
+      operationId: promoCode, definition: { code: promoCode, kind: 'percentage', valueBps, scope: { kind: 'all' }, eligibility: {}, active: true, maxUses: 1 },
+    }))
+    return { promoCode, uses: async () => (await db.select().from(promo).where(eq(promo.code, promoCode)))[0]!.uses }
+  }
+
+  it('takes what the cart page showed, and gives the promo code back when nobody pays', async () => {
+    const { promoCode, uses } = await onceCode(1000)
+    const shop = open({ shipping: (_tx, { delivery }) => delivery.service === 'post' ? 490n : null })
+    const input = { ...baseCheckoutInput(), promoCode, delivery: { service: 'post' } }
+    const { total } = await shop.quote(input)
+    expect([total, await uses()]).toEqual([1654n, 0])
+    const { orderId, paymentId } = await shop.checkout(input)
+    expect([shop.server.intents.get(paymentId)!.amount, (await orderOf(orderId))?.total, await uses()]).toEqual([1654, total, 1])
+    await wait(orderId, '25 hours')
+    await shop.finishOpen()
+    await shop.finishOpen()
+    expect([(await orderOf(orderId))?.status, await uses(), shop.onFail.mock.calls.length]).toEqual(['failed', 0, 1])
+  })
+
+  it('delivers an order that costs nothing, and asks Stripe for no payment', async () => {
+    const { promoCode } = await onceCode(10_000)
+    const shop = open()
+    const input = { ...baseCheckoutInput(), promoCode }
+    const started = await shop.start(input)
+    expect(started).toEqual({ orderId: expect.any(String), status: 'paid' })
+    expect(await shop.start(input)).toEqual(started)
+    expect([shop.server.intents.size, shop.onSettle.mock.calls.length, await booked(started.orderId)]).toEqual([0, 1, []])
+    expect([await countGrantsForOrder(db as never, started.orderId), (await row(started.orderId)).done, shop.reports]).toEqual([1, true, []])
   })
 
   it.each([['pays', 'succeeded', 'paid'], ['starts a bank debit', 'processing', 'charging']])('keeps the order when the buyer %s while it is given up', async (_name, status, expected) => {

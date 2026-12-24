@@ -1571,6 +1571,7 @@ const checkoutCoreResult = await build({
     '@openprim/commerce-cart',
     '@openprim/commerce-catalog',
     '@openprim/commerce-fulfillment',
+    '@openprim/commerce-promotions',
   ],
 })
 rmSync(checkoutCoreEntry)
@@ -1618,6 +1619,7 @@ const checkoutWebhookResult = await build({
     '@openprim/commerce-cart',
     '@openprim/commerce-catalog',
     '@openprim/commerce-fulfillment',
+    '@openprim/commerce-promotions',
   ],
 })
 rmSync(checkoutWebhookEntry)
