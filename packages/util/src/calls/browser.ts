@@ -80,3 +80,44 @@ export function httpCalls(url: string, options: AskOptions = {}): HttpCalls {
     write: (call, input = {}) => ask(call, {}, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(input) }),
   }
 }
+
+export interface JsonRequest<T> {
+  /** Goes into the address. What is `null` or `undefined` is left out, and a list is repeated. */
+  query?: Readonly<Record<string, string | number | boolean | readonly (string | number)[] | null | undefined>>
+  signal?: AbortSignal
+  /** Checks or changes the answer. */
+  parse?(answer: unknown): T
+}
+
+export interface HttpJson {
+  get<T>(path: string, request?: JsonRequest<T>): Promise<T>
+  post<T>(path: string, body?: unknown, request?: JsonRequest<T>): Promise<T>
+  put<T>(path: string, body?: unknown, request?: JsonRequest<T>): Promise<T>
+  patch<T>(path: string, body?: unknown, request?: JsonRequest<T>): Promise<T>
+  delete<T>(path: string, body?: unknown, request?: JsonRequest<T>): Promise<T>
+}
+
+/** Asks your own routes: `const api = httpJson('/api')`, then `await api.put('/settings', { key, value })`. Errors are an `HttpError`. */
+export function httpJson(base: string, options: AskOptions = {}): HttpJson {
+  async function ask<T>(method: string, path: string, body: unknown, { query = {}, signal, parse }: JsonRequest<T> = {}): Promise<T> {
+    const search = new URLSearchParams()
+    for (const [name, value] of Object.entries(query)) {
+      for (const each of Array.isArray(value) ? value : [value]) if (each !== undefined && each !== null) search.append(name, String(each))
+    }
+    const url = base.replace(/\/$/, '') + path
+    const { answer } = await askJson(search.size > 0 ? `${url}${url.includes('?') ? '&' : '?'}${search}` : url, {
+      method,
+      signal,
+      // The browser says itself what a form with files is.
+      ...(body instanceof FormData ? { body } : body === undefined ? {} : { body: JSON.stringify(body), headers: { 'content-type': 'application/json' } }),
+    }, options)
+    return parse ? parse(answer) : (answer as T)
+  }
+  return {
+    get: (path, request) => ask('GET', path, undefined, request),
+    post: (path, body, request) => ask('POST', path, body, request),
+    put: (path, body, request) => ask('PUT', path, body, request),
+    patch: (path, body, request) => ask('PATCH', path, body, request),
+    delete: (path, body, request) => ask('DELETE', path, body, request),
+  }
+}
