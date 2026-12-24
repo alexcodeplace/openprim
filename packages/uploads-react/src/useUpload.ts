@@ -3,50 +3,56 @@ import type { MediaClient, MediaItem } from './client.js'
 import { UploadInFlightError } from './errors.js'
 
 export interface UseUploadResult {
+  /** Sends one file. When it fails, it throws, and `error` says why. */
   upload(file: File, opts?: { signal?: AbortSignal }): Promise<MediaItem>
-  uploading: boolean
+  pending: boolean
+  /** From 0 to 1. */
   progress: number
+  /** The last file, once it has arrived. */
+  item: MediaItem | null
   error: Error | null
   reset(): void
 }
 
 export function useUpload(client: MediaClient): UseUploadResult {
-  const [uploading, setUploading] = useState(false)
+  const [pending, setPending] = useState(false)
   const [progress, setProgress] = useState(0)
+  const [item, setItem] = useState<MediaItem | null>(null)
   const [error, setError] = useState<Error | null>(null)
   const clientRef = useRef(client)
   clientRef.current = client
   const inFlightRef = useRef(false)
 
-  const upload = useCallback(async (file: File, opts?: { signal?: AbortSignal }): Promise<MediaItem> => {
-    if (inFlightRef.current) {
-      throw new UploadInFlightError()
-    }
-    inFlightRef.current = true
-    setUploading(true)
-    setProgress(0)
-    setError(null)
-    try {
-      const item = await clientRef.current.upload(file, {
-        signal: opts?.signal,
-        onProgress: (f) => setProgress(f),
-      })
-      setProgress(1)
-      return item
-    } catch (e) {
-      const err = e instanceof Error ? e : new Error(String(e))
-      setError(err)
-      throw err
-    } finally {
-      inFlightRef.current = false
-      setUploading(false)
-    }
-  }, [])
-
   const reset = useCallback(() => {
     setError(null)
+    setItem(null)
     setProgress(0)
   }, [])
 
-  return { upload, uploading, progress, error, reset }
+  const upload = useCallback((file: File, opts?: { signal?: AbortSignal }): Promise<MediaItem> => {
+    const work = (async () => {
+      if (inFlightRef.current) throw new UploadInFlightError()
+      inFlightRef.current = true
+      setPending(true)
+      reset()
+      try {
+        const sent = await clientRef.current.upload(file, { signal: opts?.signal, onProgress: setProgress })
+        setProgress(1)
+        setItem(sent)
+        return sent
+      } catch (e) {
+        const err = e instanceof Error ? e : new Error(String(e))
+        setError(err)
+        throw err
+      } finally {
+        inFlightRef.current = false
+        setPending(false)
+      }
+    })()
+    // It is in `error`, too, so nobody has to catch it who does not wait.
+    work.catch(() => undefined)
+    return work
+  }, [reset])
+
+  return { upload, pending, progress, item, error, reset }
 }

@@ -1,8 +1,10 @@
 import { useCallback, useState, type FormEvent } from 'react'
-import type { EntityTarget, MenuItemNode, MenuTarget } from './client.js'
+import type { EntityTarget, MenuClient, MenuItemNode, MenuTarget } from './client.js'
 import { useMenuTree } from './hooks.js'
 
 export interface MenuEditorProps {
+  /** `httpMenus('/api/admin/menus')`, or your own. */
+  client: MenuClient
   menuKey: string
   availableTargets: EntityTarget[]
 }
@@ -78,16 +80,12 @@ function MenuTreeItem({
   const [customUrl, setCustomUrl] = useState(item.url ?? '')
 
   const commitLabel = useCallback(() => {
-    if (label !== item.label) void actions.updateItem(item.id, { label }).catch(() => {})
+    if (label !== item.label) void actions.updateItem(item.id, { label })
   }, [actions, item.id, item.label, label])
 
   const commitTarget = useCallback(
     (nextChoice: string, nextUrl: string) => {
-      void actions
-        .updateItem(item.id, {
-          target: parseTargetChoice(nextChoice, nextUrl, availableTargets),
-        })
-        .catch(() => {})
+      void actions.updateItem(item.id, { target: parseTargetChoice(nextChoice, nextUrl, availableTargets) })
     },
     [actions, availableTargets, item.id],
   )
@@ -96,34 +94,27 @@ function MenuTreeItem({
     if (index === 0) return
     const orderedIds = siblings.map((s) => s.id)
     ;[orderedIds[index - 1], orderedIds[index]] = [orderedIds[index]!, orderedIds[index - 1]!]
-    void actions.reorder(actions.menuId, item.parentId, orderedIds).catch(() => {})
+    void actions.reorder(actions.menuId, item.parentId, orderedIds)
   }, [actions, index, item.parentId, siblings])
 
   const handleMoveDown = useCallback(() => {
     if (index >= siblings.length - 1) return
     const orderedIds = siblings.map((s) => s.id)
     ;[orderedIds[index], orderedIds[index + 1]] = [orderedIds[index + 1]!, orderedIds[index]!]
-    void actions.reorder(actions.menuId, item.parentId, orderedIds).catch(() => {})
+    void actions.reorder(actions.menuId, item.parentId, orderedIds)
   }, [actions, index, item.parentId, siblings])
 
   const handleIndent = useCallback(() => {
     if (index === 0) return
     const prev = siblings[index - 1]!
-    void actions
-      .moveItem(item.id, { newParentId: prev.id, newPosition: prev.children.length })
-      .catch(() => {})
+    void actions.moveItem(item.id, { newParentId: prev.id, newPosition: prev.children.length })
   }, [actions, index, item.id, siblings])
 
   const handleOutdent = useCallback(() => {
     if (item.parentId === null) return
     const parent = findNode(allItems, item.parentId)
     if (!parent) return
-    void actions
-      .moveItem(item.id, {
-        newParentId: parent.parentId,
-        newPosition: parent.position + 1,
-      })
-      .catch(() => {})
+    void actions.moveItem(item.id, { newParentId: parent.parentId, newPosition: parent.position + 1 })
   }, [actions, allItems, item.id, item.parentId])
 
   return (
@@ -203,7 +194,7 @@ function MenuTreeItem({
       <button
         type="button"
         aria-label={`Remove ${item.label}`}
-        onClick={() => void actions.removeItem(item.id).catch(() => {})}
+        onClick={() => void actions.removeItem(item.id)}
       >
         Remove
       </button>
@@ -254,9 +245,9 @@ function MenuTreeList({
   )
 }
 
-export function MenuEditor({ menuKey, availableTargets }: MenuEditorProps) {
+export function MenuEditor({ client, menuKey, availableTargets }: MenuEditorProps) {
   const { tree, loading, error, addItem, updateItem, removeItem, moveItem, reorder } =
-    useMenuTree(menuKey)
+    useMenuTree(client, menuKey)
   const [newLabel, setNewLabel] = useState('')
   const [newTargetChoice, setNewTargetChoice] = useState('custom')
   const [newCustomUrl, setNewCustomUrl] = useState('')
@@ -290,8 +281,11 @@ export function MenuEditor({ menuKey, availableTargets }: MenuEditorProps) {
     }
   }
 
-  if (loading) return <p className="menus-editor__loading">Loading menu…</p>
-  if (!tree) return <p className="menus-editor__empty">No menu.</p>
+  // A menu that loads again stays where it is, and so does the keyboard.
+  if (!tree) {
+    if (loading) return <p className="menus-editor__loading">Loading menu…</p>
+    return <p role={error ? 'alert' : undefined} className="menus-editor__empty">{error?.message ?? 'No menu.'}</p>
+  }
 
   return (
     <div className="menus-editor" style={{ containerType: 'inline-size' }}>

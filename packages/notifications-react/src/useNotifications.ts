@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
 import type { NotificationRecord } from '@openprim/notifications/inbox'
+import { useList } from '@openprim/util/react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { NotificationClient } from './client.js'
 
 function toError(e: unknown): Error {
@@ -24,67 +25,23 @@ const inboxes = new WeakMap<NotificationClient, Set<(ids: Ids) => void>>()
  * Loads the first page and the unread count, and with `pollMs` asks for the count again every `pollMs`. A hidden tab
  * is not polled: a poll that came due while hidden is sent once when the tab is visible again. A poll that comes due
  * while the last one is unanswered is skipped. Hooks with the same `client` hear of each other's `markRead`.
+ * When `markRead` or `loadMore` fails, it throws, and `error` says why.
  */
 export function useNotifications(client: NotificationClient, opts?: { pollMs?: number }) {
-  const [items, setItems] = useState<NotificationRecord[]>([])
   const [unread, setUnread] = useState(0)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<Error | null>(null)
-  const [hasMore, setHasMore] = useState(false)
-  const [reloadToken, setReloadToken] = useState(0)
+  const [failed, setFailed] = useState<Error | null>(null)
+  const { setItems, error, ...list } = useList(async ({ cursor, signal }) => {
+    setFailed(null)
+    if (cursor) return client.list({ cursor })
+    const [page, count] = await Promise.all([client.list(), client.unreadCount()])
+    if (!signal.aborted) setUnread(count)
+    return page
+  })
 
-  const clientRef = useRef(client)
-  clientRef.current = client
-  const nextCursorRef = useRef<string | null | undefined>(undefined)
+  const latest = useRef({ client, items: list.items, unread })
+  latest.current = { client, items: list.items, unread }
   // Outlives one polling effect, so a changed pollMs cannot start a second request beside the old one.
   const pollInFlightRef = useRef(false)
-
-  const reload = useCallback(() => {
-    setReloadToken((t) => t + 1)
-  }, [])
-
-  useEffect(() => {
-    let cancelled = false
-    setLoading(true)
-    setError(null)
-    nextCursorRef.current = undefined
-
-    void Promise.all([clientRef.current.list(), clientRef.current.unreadCount()])
-      .then(([page, count]) => {
-        if (!cancelled) {
-          setItems(page.items)
-          nextCursorRef.current = page.nextCursor
-          setHasMore(Boolean(page.nextCursor))
-          setUnread(count)
-          setLoading(false)
-        }
-      })
-      .catch((e: unknown) => {
-        if (!cancelled) {
-          setError(toError(e))
-          setLoading(false)
-        }
-      })
-
-    return () => {
-      cancelled = true
-    }
-  }, [reloadToken])
-
-  const loadMore = useCallback(async () => {
-    const cursor = nextCursorRef.current
-    if (!cursor) return
-
-    setError(null)
-    try {
-      const page = await clientRef.current.list({ cursor })
-      nextCursorRef.current = page.nextCursor
-      setHasMore(Boolean(page.nextCursor))
-      setItems((prev) => [...prev, ...page.items])
-    } catch (e: unknown) {
-      setError(toError(e))
-    }
-  }, [])
 
   const hearRef = useRef<(ids: Ids) => void>(undefined)
   useEffect(() => {
@@ -95,7 +52,7 @@ export function useNotifications(client: NotificationClient, opts?: { pollMs?: n
         const count = await client.unreadCount()
         if (!cancelled) setUnread(count)
       } catch (e: unknown) {
-        if (!cancelled) setError(toError(e))
+        if (!cancelled) setFailed(toError(e))
       }
     }
     const inbox = inboxes.get(client) ?? new Set()
@@ -105,30 +62,30 @@ export function useNotifications(client: NotificationClient, opts?: { pollMs?: n
       cancelled = true
       inbox.delete(hear)
     }
-  }, [client])
+  }, [client, setItems])
 
-  const markRead = useCallback(
-    async (ids: Ids) => {
-      const snapshot = { items, unread }
+  const markRead = useCallback((ids: Ids): Promise<void> => {
+    const work = (async () => {
+      const { client, items, unread } = latest.current
       const newlyRead = ids === 'all' ? unread : items.filter((item) => ids.includes(item.id) && !item.readAt).length
-      setError(null)
-      setItems((prev) => withRead(prev, ids))
-      setUnread((u) => Math.max(0, u - newlyRead))
-
+      setFailed(null)
+      setItems((all) => withRead(all, ids))
+      setUnread((count) => Math.max(0, count - newlyRead))
       try {
-        await clientRef.current.markRead(ids)
-        for (const hear of inboxes.get(clientRef.current) ?? []) if (hear !== hearRef.current) hear(ids)
+        await client.markRead(ids)
+        for (const hear of inboxes.get(client) ?? []) if (hear !== hearRef.current) hear(ids)
       } catch (e: unknown) {
-        // Mutation error-split (same as content-react): BOTH capture AND reject.
-        setItems(snapshot.items)
-        setUnread(snapshot.unread)
+        setItems(() => items)
+        setUnread(unread)
         const err = toError(e)
-        setError(err)
+        setFailed(err)
         throw err
       }
-    },
-    [items, unread],
-  )
+    })()
+    // It is in `error`, too, so nobody has to catch it who does not wait.
+    work.catch(() => undefined)
+    return work
+  }, [setItems])
 
   useEffect(() => {
     const pollMs = opts?.pollMs
@@ -148,10 +105,10 @@ export function useNotifications(client: NotificationClient, opts?: { pollMs?: n
     async function refreshUnread() {
       pollInFlightRef.current = true
       try {
-        const count = await clientRef.current.unreadCount()
+        const count = await latest.current.client.unreadCount()
         if (!cancelled) setUnread(count)
       } catch (e: unknown) {
-        if (!cancelled) setError(toError(e))
+        if (!cancelled) setFailed(toError(e))
       } finally {
         pollInFlightRef.current = false
       }
@@ -171,5 +128,5 @@ export function useNotifications(client: NotificationClient, opts?: { pollMs?: n
     }
   }, [opts?.pollMs])
 
-  return { items, unread, loading, error, hasMore, loadMore, markRead, reload }
+  return { ...list, unread, error: error ?? failed, markRead }
 }

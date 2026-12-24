@@ -1,5 +1,5 @@
 export type { MediaClient, MediaItem } from './client.js'
 export { UploadRejectedError, isUploadRejectedError, UploadInFlightError, isUploadInFlightError } from './errors.js'
 export { useUpload, type UseUploadResult } from './useUpload.js'
-export { useMediaLibrary, type UseMediaLibraryResult } from './useMediaLibrary.js'
+export { useMediaLibrary, type MediaLibraryOptions, type UseMediaLibraryResult } from './useMediaLibrary.js'
 export { MediaLibrary, type MediaLibraryProps } from './MediaLibrary.js'

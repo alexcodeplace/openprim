@@ -14,11 +14,12 @@ import { ContentEditorForm, httpContent, useContentList } from '@openprim/conten
 const client = httpContent('/api/admin/content')
 
 export function Posts() {
-  const { items, loading, error, reload } = useContentList(client, { types: ['post'] })
-  if (error) return <p role="alert">{error.message}</p>
+  const { items, loading, error, reload, hasMore, loadMore } = useContentList(client, { types: ['post'] })
   return (
     <>
+      {error && <p role="alert">{error.message}</p>}
       <ul aria-busy={loading}>{items.map((entry) => <li key={entry.id}>{entry.title}</li>)}</ul>
+      {hasMore && <button onClick={() => loadMore()}>Show more</button>}
       <ContentEditorForm client={client} entry={null} onSaved={reload} />
     </>
   )
@@ -27,7 +28,7 @@ export function Posts() {
 
 The route behind `/api/admin/content` is `handleContent` of [`@openprim/content`](https://www.npmjs.com/package/@openprim/content). For routes of your own, write a `ContentClient` instead of `httpContent`. Each of its methods has the name of the function that it calls next to it.
 
-`useContentEntry` has the buttons of an editor: save, publish, schedule, trash. `useAutosave` saves while someone types.
+`useContentEntry(client, entry)` has the buttons of an editor: save, publish, schedule, trash. `pending` is true while one runs, and `error` says why it failed. `useAutosave` saves while someone types.
 
 The consent banner has its own import, so it doesn't load the editor:
 

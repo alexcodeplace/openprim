@@ -10,7 +10,7 @@ function rec(id: string, readAt: string | null = null): NotificationRecord {
 }
 function fakeClient(over: Partial<NotificationClient> = {}): NotificationClient {
   return {
-    list: vi.fn(async () => ({ items: [rec('a'), rec('b')] })),
+    list: vi.fn(async () => ({ items: [rec('a'), rec('b')], nextCursor: null })),
     unreadCount: vi.fn(async () => 2),
     markRead: vi.fn(async () => {}),
     ...over,
@@ -27,7 +27,7 @@ describe('useNotifications', () => {
   })
 
   it('captures list error WITHOUT rejecting; reload retries', async () => {
-    const list = vi.fn().mockRejectedValueOnce(new Error('boom')).mockResolvedValue({ items: [rec('a')] })
+    const list = vi.fn().mockRejectedValueOnce(new Error('boom')).mockResolvedValue({ items: [rec('a')], nextCursor: null })
     const { result } = renderHook(() => useNotifications(fakeClient({ list, unreadCount: vi.fn(async () => 0) })))
     await waitFor(() => expect(result.current.error).not.toBeNull())
     expect(result.current.loading).toBe(false)
@@ -40,7 +40,7 @@ describe('useNotifications', () => {
   it('loadMore appends using nextCursor', async () => {
     const list = vi.fn()
       .mockResolvedValueOnce({ items: [rec('a')], nextCursor: 'c1' })
-      .mockResolvedValueOnce({ items: [rec('b')] })
+      .mockResolvedValueOnce({ items: [rec('b')], nextCursor: null })
     const { result } = renderHook(() => useNotifications(fakeClient({ list })))
     await waitFor(() => expect(result.current.items.length).toBe(1))
     await act(async () => { await result.current.loadMore() })
@@ -48,10 +48,24 @@ describe('useNotifications', () => {
     expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ cursor: 'c1' }))
   })
 
+  it('says why the next page did not come, and tries again', async () => {
+    const list = vi.fn<NotificationClient['list']>()
+      .mockResolvedValueOnce({ items: [rec('a')], nextCursor: 'c1' })
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce({ items: [rec('b')], nextCursor: null })
+    const { result } = renderHook(() => useNotifications(fakeClient({ list })))
+    await waitFor(() => expect(result.current.hasMore).toBe(true))
+    await act(async () => { await expect(result.current.loadMore()).rejects.toThrow('offline') })
+    expect(result.current).toMatchObject({ items: [{ id: 'a' }], hasMore: true, loadingMore: false })
+    expect(result.current.error?.message).toBe('offline')
+    await act(() => result.current.loadMore())
+    expect(result.current).toMatchObject({ items: [{ id: 'a' }, { id: 'b' }], hasMore: false, error: null })
+  })
+
   it('hasMore reflects nextCursor presence and clears on the last page', async () => {
     const list = vi.fn()
       .mockResolvedValueOnce({ items: [rec('a')], nextCursor: 'c1' })
-      .mockResolvedValueOnce({ items: [rec('b')] })
+      .mockResolvedValueOnce({ items: [rec('b')], nextCursor: null })
     const { result } = renderHook(() => useNotifications(fakeClient({ list })))
     await waitFor(() => expect(result.current.hasMore).toBe(true))
     await act(async () => { await result.current.loadMore() })
