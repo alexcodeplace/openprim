@@ -48,6 +48,14 @@ describe('the start', () => {
     expect(starts[2]!.idempotencyKey).not.toBe(starts[1]!.idempotencyKey)
   })
 
+  it('lets Stripe save the address for the tax with a customer that it knows, and only there', async () => {
+    const { client, starts } = stripeWorld()
+    const provider = stripeSubscriptions('sk_test_1', { stripe: client, plans: { pro: 'price_pro' }, checkout: { automatic_tax: { enabled: true }, tax_id_collection: { enabled: true }, customer_update: { shipping: 'auto' } } })
+    await provider.start(request)
+    await provider.start({ ...request, customerRef: 'cus_deleted' })
+    expect(starts.map(({ customer_update }) => customer_update)).toEqual([undefined, { address: 'auto', name: 'auto', shipping: 'auto' }, undefined])
+  })
+
   it('lets the first payment wait until the paid time is over, if Stripe can do that', async () => {
     const { starts, provider } = stripeWorld()
     const later = daysFromNow(20)
@@ -90,6 +98,43 @@ describe('what is paid', () => {
     const ref = world.agree((await world.provider.start(request)).url)
     expect(world.subs.get(ref)!.status).toBe('active')
     expect(await world.provider.read(ref)).toMatchObject({ status: 'agreed', paidUntil: undefined })
+    // It came back. Nothing was ever paid, so there is no time that days of grace could follow.
+    world.subs.get(ref)!.status = 'past_due'
+    expect(await world.provider.read(ref)).toMatchObject({ status: 'late', paidUntil: undefined })
+  })
+
+  it('finds the last month that was paid behind more than a year of open ones', async () => {
+    const { world, ref, item, read } = await subscribed(daysFromNow(-450))
+    const paidUntil = new Date(item.current_period_end * 1000)
+    for (let month = 0; month < 14; month++) world.fail(ref)
+    world.stop(ref)
+    expect(await read()).toMatchObject({ status: 'stopped', paidUntil })
+  })
+
+  it('counts a month that was given away, also after the pause has ended', async () => {
+    const { world, ref, sub, item, read } = await subscribed(daysFromNow(-30))
+    const old = new Date(item.current_period_end * 1000)
+    world.fail(ref)
+    sub.status = 'active'
+    const next = new Date(item.current_period_end * 1000)
+    const invoice = world.invoices[0]!
+    for (const status of ['void', 'uncollectible']) {
+      invoice.status = status
+      expect((await read()).paidUntil).toEqual(next)
+    }
+    // A change that nobody paid is void, too, and gives nothing.
+    invoice.billing_reason = 'subscription_update'
+    expect((await read()).paidUntil).toEqual(old)
+  })
+
+  it('does not take the time of something else in the subscription for the time of the plan', async () => {
+    const { world, ref, item, read } = await subscribed(daysFromNow(-31))
+    const paidUntil = new Date(item.current_period_end * 1000)
+    const { lines } = world.invoices[0]!
+    const { start } = lines.data[0]!.period
+    lines.data.push({ amount: 5000, period: { start, end: start + 365 * DAY }, parent: { subscription_item_details: { subscription_item: 'si_support' } } })
+    world.fail(ref)
+    expect(await read()).toMatchObject({ status: 'late', paidUntil })
   })
 
   it('counts from the new plan after a change from a year to a month', async () => {
@@ -206,6 +251,10 @@ describe('changes', () => {
     expect((await read()).endsAt).toEqual(new Date(1_900_000_000_000))
     await world.provider.resume!(ref)
     expect(sub.cancel_at).toBeNull()
+    // A cancellation comes before a date that somebody chose for later.
+    sub.cancel_at = 1_900_000_000
+    await world.provider.endLater!(ref)
+    expect(sub).toMatchObject({ cancel_at: null, cancel_at_period_end: true })
   })
 
   it('lets the new card win over the one that is saved with the subscription', async () => {
@@ -228,6 +277,10 @@ describe('messages', () => {
     expect(await provider.newsOf(event('customer.subscription.created', { id: 'sub_1', metadata: {} }))).toEqual({ providerRef: 'sub_1', key: null })
     expect(await provider.newsOf(event('checkout.session.completed', { subscription: 'sub_1', metadata: mark }))).toEqual({ providerRef: 'sub_1', key: request.key })
     expect(await provider.newsOf(event('invoice.paid', { parent: { subscription_details: { subscription: 'sub_1' } } }))).toEqual({ providerRef: 'sub_1' })
+    // The invoice has the metadata of its subscription, so one of another app needs no question to Stripe.
+    const invoice = (metadata: object) => event('invoice.paid', { parent: { subscription_details: { subscription: 'sub_1', metadata } } })
+    expect(await provider.newsOf(invoice(mark))).toEqual({ providerRef: 'sub_1', key: request.key })
+    expect(await provider.newsOf(invoice({ app: 'another' }))).toEqual({ providerRef: 'sub_1', key: null })
     // A webhook with an API version from before 2025-03-31.
     expect(await provider.newsOf(event('invoice.paid', { subscription: 'sub_1' }))).toEqual({ providerRef: 'sub_1' })
   })

@@ -48,6 +48,8 @@ export type SubscriptionReading = {
   customerRef?: string | undefined
   /** The last payments, and the one that was asked for. */
   payments: readonly SubscriptionPayment[]
+  /** Something else paid a part of the last period, such as a credit. No refund of `payments` is a refund of everything then. */
+  paidOtherwise?: boolean | undefined
   /** Where the buyer pays an open invoice, or confirms it for the bank. */
   payUrl?: string | undefined
 }

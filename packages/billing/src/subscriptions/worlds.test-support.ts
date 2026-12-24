@@ -44,8 +44,12 @@ export type StripeSub = {
   default_payment_method: string | null
 }
 export type StripeInvoice = {
-  id: string; sub: string; status: string; billing_reason: string; amount_remaining: number; hosted_invoice_url: string; intent: string
-  lines: { data: Array<{ amount: number; period: { start: number; end: number } }> }
+  id: string; sub: string; status: string; billing_reason: string; amount_remaining: number; hosted_invoice_url: string; intent: string; total: number
+  lines: { data: Array<{ amount: number; period: { start: number; end: number }; parent?: { subscription_item_details: { subscription_item: string } } }> }
+  /** When the money arrived, if that wasn't at once. */
+  paid_at?: number
+  /** A credit of the customer paid it, and no payment. */
+  by_credit?: boolean
 }
 
 export function stripeWorld(startedAt = new Date()): World & {
@@ -74,14 +78,17 @@ export function stripeWorld(startedAt = new Date()): World & {
   const find = (ref: string): StripeSub => subs.get(ref) ?? missing()
 
   const invoiceOf = (invoice: StripeInvoice) => copy({
-    ...invoice, object: 'invoice', parent: { type: 'subscription_details', subscription_details: { subscription: invoice.sub } },
-    payments: { data: [{ status: invoice.status === 'paid' ? 'paid' : 'open', payment: { type: 'payment_intent', payment_intent: invoice.intent } }] },
+    ...invoice, object: 'invoice', parent: { type: 'subscription_details', subscription_details: { subscription: invoice.sub, metadata: find(invoice.sub).metadata } },
+    payments: { data: invoice.by_credit ? [] : [{
+      status: invoice.status === 'paid' ? 'paid' : 'open', payment: { type: 'payment_intent', payment_intent: invoice.intent },
+      amount_paid: invoice.status === 'paid' ? invoice.total : null, status_transitions: { paid_at: invoice.paid_at ?? null },
+    }] },
   })
   const addInvoice = (sub: StripeSub, status: string, billing_reason: string) => {
     const { current_period_start, current_period_end } = sub.items.data[0]!
     const id = ++count
     const invoice = {
-      id: `in_${id}`, sub: sub.id, status, billing_reason, amount_remaining: status === 'paid' ? 0 : Number(PRICE), hosted_invoice_url: `https://invoice.stripe.com/in_${id}`, intent: `pi_${id}`,
+      id: `in_${id}`, sub: sub.id, status, billing_reason, amount_remaining: status === 'paid' ? 0 : Number(PRICE), hosted_invoice_url: `https://invoice.stripe.com/in_${id}`, intent: `pi_${id}`, total: Number(PRICE),
       lines: { data: [{ amount: Number(PRICE), period: { start: current_period_start, end: current_period_end } }] },
     }
     invoices.unshift(invoice)
@@ -139,7 +146,10 @@ export function stripeWorld(startedAt = new Date()): World & {
         return copy(sub)
       },
     },
-    invoices: { list: async ({ subscription }: { subscription: string }) => ({ data: invoices.filter(({ sub }) => sub === subscription).map(invoiceOf) }) },
+    invoices: { async list({ subscription, status, limit = 10 }: { subscription: string; status?: string; limit?: number }) {
+      const found = invoices.filter((invoice) => invoice.sub === subscription && (!status || invoice.status === status))
+      return { data: found.slice(0, limit).map(invoiceOf), has_more: found.length > limit }
+    } },
     paymentIntents: { async retrieve(id: string) {
       const intent = intents.get(id) ?? missing()
       const taken = invoices.some((invoice) => invoice.intent === id && invoice.status === 'paid')
