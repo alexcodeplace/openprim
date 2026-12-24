@@ -36,6 +36,8 @@ Shorter names, and one word for one thing. What you get from a provider or a dat
 
 `resend`, `ses`, `postmark`, `brevo` and `sendgrid` check the message themselves and take `retry`, so `createMail` is only for a provider of your own. `nodePg` takes an address and opens the pool for you, and `db.close()` ends it. `paypal({ sandbox: true, … })` talks to PayPal's test site.
 
+The functions for email, `anthropic` and `openaiCompat` refuse a key that is missing, empty or not text when you call them, and not only at the first request. `openaiCompat('', { baseUrl })` is for a server of your own that needs no key.
+
 | Before | After |
 |---|---|
 | `makeAnthropicAdapter({ apiKey: key, ...more })` from `@openprim/ai/anthropic` | `anthropic(key, { ...more })` |
@@ -51,6 +53,8 @@ Shorter names, and one word for one thing. What you get from a provider or a dat
 | `new PaypalProvider(options)` from `@openprim/billing/paypal` | `paypal(options)` |
 | `createCache(createKvBackend(kv))` from `@openprim/cache/kv` | `kvCache(kv)` |
 | `createCache(createRedisBackend(redis))` from `@openprim/cache/redis` | `redisCache(redis)` |
+| `createRedisBackend(redis)` and `createRedisRefreshLock(redis)` from `@openprim/cache/redis`, each by itself | `sharedRedis(redis).backend` and `sharedRedis(redis).lock` |
+| `createKvBackend(kv)` from `@openprim/cache/kv`, by itself | gone. `kvCache(kv)` is the whole cache |
 | `createDurableObjectSnapshotStore` from `@openprim/cache/snapshot/durable-object` | `durableObjectSnapshots` |
 | `makeSettlementDispatch` from `@openprim/commerce-checkout/webhook` | `createSettlementDispatch` |
 | `createDbSettingsStore` from `@openprim/content/settings` | `dbSettings` |
@@ -89,6 +93,7 @@ Shorter names, and one word for one thing. What you get from a provider or a dat
 | `createMail(makeSendGridAdapter({ apiKey: key, ...more }))` | `sendgrid(key, { ...more })` |
 | `createMail(makeBrevoAdapter({ apiKey: key, ...more }))` | `brevo(key, { ...more })` |
 | `createMail(makeSesAdapter(options))` | `ses(options)` |
+| `createMail(makeResendAdapter({ apiKey: key }), { retry })`, and the same with the other providers | `resend(key, { retry })` |
 | `makeCaptureAdapter({ store, ...more })` from `@openprim/mail/capture` | `createMailCapture(store, { ...more })` |
 | `makeFakeMailAdapter` from `@openprim/mail/testing` | `createFakeMail` |
 | `makeResendScheduler({ apiKey: key, ...more })` from `@openprim/mail/schedule` | `resendScheduler(key, { ...more })` |
@@ -105,6 +110,7 @@ Shorter names, and one word for one thing. What you get from a provider or a dat
 | `makeSelfManagedAdapter` from `@openprim/marketing/self-managed` | `createSelfManaged` |
 | `createDbNotificationStore` from `@openprim/notifications/inbox` | `dbInbox` |
 | `createInboxChannel(createDbNotificationStore(options))` from `@openprim/notifications/inbox` | `dbInbox(options)` |
+| `createInboxChannel(store)` from `@openprim/notifications/inbox`, with a store of your own | gone. Write the channel yourself: `{ channel: 'inbox', send: async (message, recipient) => … }`, which saves the message with your `store.put` and gives `{ ok: true, id }` |
 | `createEmailChannel` from `@openprim/notifications/email` | `emailChannel` |
 | `createWebPushChannel` from `@openprim/notifications/webpush` | `webPushChannel` |
 | `createRealtimeClient({ url, ...more })` from `@openprim/realtime/client` | `createRealtime(url, { ...more })` |
@@ -119,6 +125,10 @@ Shorter names, and one word for one thing. What you get from a provider or a dat
 | `createPostgresStorage` from `@openprim/uploads/storage-postgres` | `postgresStorage` |
 | `CreateR2StorageOptions` from `@openprim/uploads/storage-r2` | `R2Options` |
 | every name with `Seller` in it from `@openprim/commerce-marketplace/settlement`, `@openprim/commerce-marketplace/documents`, `@openprim/commerce-marketplace/purchase`, `@openprim/commerce-marketplace-react/settlement`, such as `applySeller` | the same with `Vendor`, such as `applyVendor` |
+| `PaypalProvider`, `MorningProvider` and `MockInvoiceProvider` as classes, for `new`, `extends` or `instanceof` | only types. `paypal(options)`, `morning(options)` and `createMockInvoicing(issue)` make them |
+| the types `BillingProviderName`, `ProviderFactory` and `ProviderFactories` from `@openprim/billing` | gone, together with `getProvider` |
+| `stripe(options)` from `@openprim/billing/stripe` and `morning(options)` from `@openprim/billing/morning`, with options of the type `unknown` | the options need their type: `StripeCreds` or `MorningCreds` |
+| the types `MarketingAdapterName`, `MarketingAdapterFactory` and `MarketingAdapterDeps` from `@openprim/marketing` | gone, together with `getAdapter` |
 | `getProvider`, `setProviderFactories` from `@openprim/billing` | gone. Call `stripe(options)`, `morning(options)` or `paypal(options)` from its own path |
 | `getAdapter`, `registerMarketingAdapter` from `@openprim/marketing` | gone. Call `brevo(options)` or `createSelfManaged(options)` from its own path |
 | `createSharedCache({ backend: createRedisBackend(redis), lock: createRedisRefreshLock(redis), namespace })` | `createSharedCache({ ...sharedRedis(redis), namespace })` |
@@ -149,3 +159,13 @@ And the words in options, props and results. The columns in your database keep t
 | `<AuthProvider initialUser>` | `<AuthProvider initialData>` |
 | `onChange` of the editors in `@openprim/fields-react`, and of `<LanguageSwitcher>` | `onValueChange` |
 | `fetchImpl` in the options of `@openprim/mail`, `@openprim/marketing/brevo` and `stripeTax` | `fetch` |
+
+What TypeScript does not show, so search your code for it:
+
+- **`listAudit` with a filter that you build before the call,** such as `const filter = { tenant, limit }`. It throws until you write `tenantId` and `actorId`.
+- **`fetchImpl` in options that you build before the call.** It is not read any more, so the request goes out through the normal `fetch`. Look at your tests first.
+- **The clients of `@openprim/db` with the old options behind the new name.** `pglite({ dataDir })` and `d1(binding, { schema })` compile, but take the object for your tables. Write `pglite(undefined, { dataDir })` and `d1(binding, schema)`.
+- **The `field` of an error.** For a line without a right number of pieces it is `qty`, in `@openprim/tax` and in a marketplace purchase, and `line.qty` in `@openprim/invoicing/documents`.
+- **The `name` of an error.** `SellerSettlementError` is `VendorSettlementError`, and `SellerBindingError` is `VendorBindingError`. Every `code` is the same as before.
+- **A form with a mistake in it.** `defineForm` throws, so a file that has such a form does not load any more.
+- **JavaScript without types.** All words in the table above are ignored under their old name, or refused.
