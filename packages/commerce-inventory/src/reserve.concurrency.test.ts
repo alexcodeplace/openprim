@@ -65,10 +65,9 @@ describe('reserve concurrency (real Postgres)', () => {
     expect(rejected).toHaveLength(1)
     expect(isOversoldError((rejected[0] as PromiseRejectedResult).reason)).toBe(true)
 
-    const countRes = (await db.execute(sql`
+    const rows = await db.execute<{ count: number }>(sql`
       SELECT COUNT(*)::int AS count FROM stock_reservation WHERE sku_id = ${INTERLEAVE_SKU}::uuid
-    `)) as unknown as { rows?: Array<{ count: number }> } | Array<{ count: number }>
-    const rows = (Array.isArray(countRes) ? countRes : countRes.rows) ?? []
+    `)
     expect(Number(rows[0]?.count)).toBe(1)
   })
 
@@ -91,10 +90,9 @@ describe('reserve concurrency (real Postgres)', () => {
     expect(fulfilled).toHaveLength(1)
     expect(oversold).toHaveLength(29)
 
-    const countRes = (await db.execute(sql`
+    const rows = await db.execute<{ count: number }>(sql`
       SELECT COUNT(*)::int AS count FROM stock_reservation WHERE sku_id = ${STRESS_SKU}::uuid
-    `)) as unknown as { rows?: Array<{ count: number }> } | Array<{ count: number }>
-    const rows = (Array.isArray(countRes) ? countRes : countRes.rows) ?? []
+    `)
     expect(Number(rows[0]?.count)).toBe(1)
   })
 })

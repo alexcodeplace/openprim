@@ -43,8 +43,7 @@ function baseOrder(): NewOrder {
   }
 }
 
-function firstCount(res: unknown): number {
-  const rows = (Array.isArray(res) ? res : (res as { rows?: Array<{ count: number }> }).rows) ?? []
+function firstCount(rows: readonly Record<string, unknown>[]): number {
   return Number(rows[0]?.count ?? 0)
 }
 

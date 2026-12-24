@@ -98,10 +98,9 @@ describe('reserve', () => {
       ).rejects.toSatisfy((e) => isInventoryValidationError(e))
     }
 
-    const countRes = await db.execute(sql`
+    const rows = await db.execute<{ count: number }>(sql`
       SELECT COUNT(*)::int AS count FROM stock_reservation WHERE sku_id = ${SKU_ID}::uuid
     `)
-    const rows = (Array.isArray(countRes) ? countRes : countRes.rows) as Array<{ count: number }>
     expect(Number(rows[0]?.count)).toBe(0)
   })
 
@@ -118,7 +117,7 @@ describe('reserve', () => {
 
     expect(second.reservationId).toBe(first.reservationId)
 
-    const countRes = await db.execute(sql`
+    const rows = await db.execute<{ count: number }>(sql`
       SELECT COUNT(*)::int AS count
       FROM stock_reservation
       WHERE sku_id = ${SKU_ID}::uuid
@@ -126,7 +125,6 @@ describe('reserve', () => {
         AND consumed_at IS NULL
         AND released_at IS NULL
     `)
-    const rows = (Array.isArray(countRes) ? countRes : countRes.rows) as Array<{ count: number }>
     expect(Number(rows[0]?.count)).toBe(1)
   })
 
@@ -140,10 +138,9 @@ describe('reserve', () => {
 
     expect(reservationId).toMatch(/^[0-9a-f-]{36}$/i)
 
-    const rowRes = await db.execute(sql`
+    const rows = await db.execute<{ qty: number }>(sql`
       SELECT qty FROM stock_reservation WHERE id = ${reservationId}::uuid
     `)
-    const rows = (Array.isArray(rowRes) ? rowRes : rowRes.rows) as Array<{ qty: number }>
     expect(Number(rows[0]?.qty)).toBe(999)
   })
 
@@ -162,10 +159,9 @@ describe('reserve', () => {
     )
 
     const expected = new Date(NOW.getTime() + TTL_MS).toISOString()
-    const rowRes = await db.execute(sql`
+    const rows = await db.execute<{ expires_at: Date | string }>(sql`
       SELECT expires_at FROM stock_reservation WHERE id = ${reservationId}::uuid
     `)
-    const rows = (Array.isArray(rowRes) ? rowRes : rowRes.rows) as Array<{ expires_at: Date | string }>
     const expiresAt = rows[0]?.expires_at
     expect(new Date(expiresAt as string | Date).toISOString()).toBe(expected)
   })

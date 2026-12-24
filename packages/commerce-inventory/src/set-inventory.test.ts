@@ -18,16 +18,15 @@ async function freshDb() {
 }
 
 async function readItem(db: Awaited<ReturnType<typeof freshDb>>, skuId: string) {
-  const res = await db.execute(sql`
+  const rows = await db.execute<{
+    vendor_id: string | null
+    quantity_total: number | null
+    quantity_sold: number
+  }>(sql`
     SELECT vendor_id, quantity_total, quantity_sold
     FROM inventory_item
     WHERE sku_id = ${skuId}::uuid
   `)
-  const rows = (Array.isArray(res) ? res : res.rows) as Array<{
-    vendor_id: string | null
-    quantity_total: number | null
-    quantity_sold: number
-  }>
   return rows[0]
 }
 

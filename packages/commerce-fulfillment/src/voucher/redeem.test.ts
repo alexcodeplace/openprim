@@ -123,13 +123,12 @@ describe('redeemVoucher (real Postgres)', () => {
     expect(winner.state).toBe('REDEEMED')
     expect(winner.redeemedAt).toBeInstanceOf(Date)
 
-    const rowRes = (await db.execute(sql`
-      SELECT state, redeemed_at FROM voucher WHERE id = ${voucher.id}::uuid
-    `)) as unknown as { rows?: Array<{ state: string; redeemed_at: Date }> } | Array<{
+    const rows = await db.execute<{
       state: string
       redeemed_at: Date
-    }>
-    const rows = (Array.isArray(rowRes) ? rowRes : rowRes.rows) ?? []
+    }>(sql`
+      SELECT state, redeemed_at FROM voucher WHERE id = ${voucher.id}::uuid
+    `)
     expect(rows[0]?.state).toBe('REDEEMED')
     expect(rows[0]?.redeemed_at).toBeTruthy()
   })
@@ -165,10 +164,9 @@ describe('redeemVoucher (real Postgres)', () => {
       ),
     ).rejects.toSatisfy((e: unknown) => isVoucherExpiredError(e))
 
-    const rowRes = await db.execute(sql`
+    const rows = await db.execute(sql`
       SELECT state FROM voucher WHERE id = ${voucher.id}::uuid
     `)
-    const rows = (Array.isArray(rowRes) ? rowRes : (rowRes as { rows?: Array<{ state: string }> }).rows) ?? []
     expect(rows[0]?.state).toBe('UNREDEEMED')
   })
 

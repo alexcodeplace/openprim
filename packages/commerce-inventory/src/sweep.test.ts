@@ -54,27 +54,25 @@ describe('sweepStaleReservations', () => {
 
     expect(await getAvailability(db, SKU_ID)).toBe(8)
 
-    const statusRes = await db.execute(sql`
+    const rows = await db.execute<{
+      holder_ref: string
+      released: boolean
+      consumed: boolean
+    }>(sql`
       SELECT holder_ref, released_at IS NOT NULL AS released, consumed_at IS NOT NULL AS consumed
       FROM stock_reservation
       WHERE sku_id = ${SKU_ID}::uuid
       ORDER BY holder_ref
     `)
-    const rows = (Array.isArray(statusRes) ? statusRes : statusRes.rows) as Array<{
-      holder_ref: string
-      released: boolean
-      consumed: boolean
-    }>
 
     const byRef = Object.fromEntries(rows.map((r) => [r.holder_ref, r]))
     expect(byRef.active?.released).toBe(false)
     expect(byRef.consumed?.consumed).toBe(true)
     expect(byRef.expired?.released).toBe(true)
 
-    const activeRow = await db.execute(sql`
+    const activeRows = await db.execute(sql`
       SELECT id FROM stock_reservation WHERE id = ${activeId}::uuid AND released_at IS NULL
     `)
-    const activeRows = (Array.isArray(activeRow) ? activeRow : activeRow.rows) as unknown[]
     expect(activeRows.length).toBe(1)
   })
 })

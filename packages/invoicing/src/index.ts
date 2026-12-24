@@ -63,7 +63,7 @@ export async function issueInvoice<S extends Schema>(
         AND claim_token = ${claimToken}
       RETURNING idempotency_key
     `)
-    if (unwrapRows<{ idempotency_key: string }>(stamp).length === 0) {
+    if (stamp.length === 0) {
       return {
         ok: false,
         error: { code: 'PROVIDER_REJECTED', message: 'concurrent invoice issuance in progress' },
@@ -95,7 +95,7 @@ export async function issueInvoice<S extends Schema>(
         AND document_id = ${PENDING_SENTINEL}
       RETURNING idempotency_key
     `)
-    if (unwrapRows<{ idempotency_key: string }>(recorded).length === 0) {
+    if (recorded.length === 0) {
       return {
         ok: false,
         error: {
@@ -151,7 +151,7 @@ async function claimIdempotencyKey<S extends Schema>(
         AND invoice_document.provider_called_at IS NULL
     RETURNING idempotency_key
   `)
-  return unwrapRows<{ idempotency_key: string }>(result).length > 0
+  return result.length > 0
 }
 
 async function releaseClaim<S extends Schema>(
@@ -166,7 +166,7 @@ async function releaseClaim<S extends Schema>(
       AND claim_token = ${claimToken}
     RETURNING idempotency_key
   `)
-  return unwrapRows<{ idempotency_key: string }>(result).length > 0
+  return result.length > 0
 }
 
 async function awaitClaimResult<S extends Schema>(
@@ -193,14 +193,14 @@ async function requiresReconciliation<S extends Schema>(db: Querier<S>, idempote
       AND provider_called_at IS NOT NULL
     LIMIT 1
   `)
-  return unwrapRows<{ idempotency_key: string }>(result).length > 0
+  return result.length > 0
 }
 
 async function loadStoredResult<S extends Schema>(
   db: Querier<S>,
   idempotencyKey: string,
 ): Promise<InvoiceDocumentResult | null> {
-  const result = await db.execute(sql`
+  const [row] = await db.execute<{ documentId: string; documentNumber: string; documentUrl: string }>(sql`
     SELECT
       document_id AS "documentId",
       document_number AS "documentNumber",
@@ -210,12 +210,7 @@ async function loadStoredResult<S extends Schema>(
     LIMIT 1
   `)
 
-  const rows = unwrapRows<InvoiceDocumentResult>(result)
-  return rows[0] ?? null
-}
-
-function unwrapRows<T>(result: unknown): T[] {
-  return (Array.isArray(result) ? result : (result as { rows?: T[] }).rows) ?? []
+  return row ?? null
 }
 
 export { isInvoiceError, toInvoiceError } from './errors.js'

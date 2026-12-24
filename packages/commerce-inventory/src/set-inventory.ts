@@ -5,13 +5,6 @@ import { orRetry } from './retry.js'
 import type { InventorySchema } from './schema.js'
 import { assertUuid } from './types.js'
 
-type SqlRow = Record<string, unknown>
-
-function firstRow(res: unknown): SqlRow | undefined {
-  const rows = (Array.isArray(res) ? res : (res as { rows?: SqlRow[] }).rows) ?? []
-  return rows[0]
-}
-
 type SetInventoryInput = {
   skuId: string
   /** Leave it out to keep the vendor the item has. Null means that no vendor owns it. */
@@ -42,23 +35,23 @@ async function applyInventory(tx: Transaction<InventorySchema>, item: SetInvento
   `)
 
   // ② lock the now-guaranteed row (serializes with reserve/commitStock FOR UPDATE)
-  const itemRes = await tx.execute(sql`
+  const [current] = await tx.execute(sql`
     SELECT quantity_sold
     FROM inventory_item
     WHERE sku_id = ${item.skuId}::uuid
     FOR UPDATE
   `)
-  const sold = Number(firstRow(itemRes)?.quantity_sold ?? 0)
+  const sold = Number(current?.quantity_sold ?? 0)
 
   // ③ fresh SUM of ACTIVE holds (divergence 9: active = consumed_at IS NULL AND released_at IS NULL; NO expires_at)
-  const sumRes = await tx.execute(sql`
+  const [held] = await tx.execute(sql`
     SELECT COALESCE(SUM(qty), 0)::int AS reserved
     FROM stock_reservation
     WHERE sku_id = ${item.skuId}::uuid
       AND consumed_at IS NULL
       AND released_at IS NULL
   `)
-  const reserved = Number(firstRow(sumRes)?.reserved ?? 0)
+  const reserved = Number(held?.reserved ?? 0)
 
   // ④ reservation-aware guard (divergence 11). Downward correction below live commitments REJECTS
   //    (never auto-release buyers' holds — UX footgun). null total = unlimited, never guarded.
