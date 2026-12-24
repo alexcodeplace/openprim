@@ -874,7 +874,7 @@ function d1JsonValueEqual(left:SQLWrapper,right:SQLWrapper):SQLWrapper{
   return sql`(NOT EXISTS (SELECT fullkey,type,atom FROM json_tree(${left}) EXCEPT SELECT fullkey,type,atom FROM json_tree(${right})) AND NOT EXISTS (SELECT fullkey,type,atom FROM json_tree(${right}) EXCEPT SELECT fullkey,type,atom FROM json_tree(${left})))`
 }
 /** Rows of a table that have to be exactly these: which ones belong to it, what finds the row of an expected one, and what it looks like. */
-interface D1Rows{readonly rows:readonly FieldStorageValue[];readonly table:SQL;readonly scope:SQL;readonly key:SQL;readonly row:SQL}
+interface D1Rows{readonly rows:readonly FieldStorageValue[];readonly table:SQL;readonly scope:SQL;readonly key:SQL;readonly row:SQL;readonly uncounted?:true}
 const ofExpected=(name:string):SQL=>sql.raw(`json_extract(expected.value, '$.${name}')`)
 const amongD1=(values:readonly string[]):SQL=>sql`IN (SELECT value FROM json_each(${JSON.stringify(values)}))`
 const d1Assertion=(predicate:SQL):SQL=>sql`SELECT CASE WHEN ${predicate} THEN 1 ELSE json_extract('not-json','$') END AS ok`
@@ -883,7 +883,7 @@ const d1Assertion=(predicate:SQL):SQL=>sql`SELECT CASE WHEN ${predicate} THEN 1 
  * `where` belongs into a statement of the batch, and `more` are further statements for what does not fit into it.
  */
 function d1Unchanged(sets:readonly D1Rows[]):{readonly where:SQL;readonly more:readonly SQL[]}{
-  const counts=sql.join(sets.map(({rows,table,scope})=>sql`(SELECT COUNT(*) FROM ${table} WHERE ${scope}) = ${sql.raw(String(rows.length))}`),sql` AND `)
+  const counts=sql.join(sets.filter(({uncounted})=>!uncounted).map(({rows,table,scope})=>sql`(SELECT COUNT(*) FROM ${table} WHERE ${scope}) = ${sql.raw(String(rows.length))}`),sql` AND `)
   const parts=sets.flatMap(({rows,table,scope,key,row})=>byBytes(rows,D1_JSON_BYTES).map((part)=>{
     const json=JSON.stringify(part);if(d1ImportEncoder.encode(json).byteLength>D1_ROW_BYTES)fail('limit','a row of this site is too long to compare it on D1','valueCorpus')
     return sql`NOT EXISTS (SELECT 1 FROM json_each(${json}) AS expected WHERE NOT EXISTS (SELECT 1 FROM (SELECT ${row} AS value FROM ${table} WHERE ${key} AND ${scope}) AS actual
@@ -1321,7 +1321,9 @@ async function writeImportedGroupValues(tx:FieldsTransaction,plan:FieldsImportPl
   for(const row of existing)if(sensitiveKeys.has(String(row.fieldKey))){let cursor:Record<string,unknown>|undefined=row;while(cursor){const id=String(cursor.nodeId);if(protectedIds.has(id))break;protectedIds.add(id);const parentId:unknown=cursor.parentNodeId;cursor=parentId===null||parentId===undefined?undefined:byId.get(String(parentId))}}
   if(protectedIds.size){const ids=[...protectedIds];await tx.execute(sql`UPDATE field_value_nodes SET definition_revision=${destinationRevision},host_session_id=${sessionId},updated_at=${new Date().toISOString()} WHERE node_id IN (${sql.join(ids.map((id)=>sql`${id}`),sql`, `)})`);await tx.execute(sql`DELETE FROM field_value_nodes WHERE entity_type=${refValue.entityType} AND entity_id=${refValue.entityId} AND group_key=${groupKey} AND node_id NOT IN (${sql.join(ids.map((id)=>sql`${id}`),sql`, `)})`)}else await tx.execute(sql`DELETE FROM field_value_nodes WHERE entity_type=${refValue.entityType} AND entity_id=${refValue.entityId} AND group_key=${groupKey}`)
   const generated=new Map<string,string>(),nodeIdForPath=(path:string)=>byPath.get(path)??generated.get(path)??(()=>{const id=crypto.randomUUID();generated.set(path,id);return id})(),rows=encodeFieldValueNodes(writable,validated,{entityType:refValue.entityType,entityId:refValue.entityId,definitionRevision:destinationRevision,nodeIdForPath,...(context.cloneResolver?{cloneResolver:{resolve:(definition)=>context.cloneResolver!.resolve(definition)}}:{})})
-  const written=rows.filter((row)=>!protectedIds.has(row.nodeId)),now=new Date().toISOString();if(written.length)await tx.execute(sql`INSERT INTO field_value_nodes (node_id,entity_type,entity_id,group_key,definition_revision,field_key,path,parent_node_id,row_id,layout_key,node_kind,ordinal,is_null,value_text,value_number,value_boolean,value_date_time,value_ref,value_json,host_session_id,created_at,updated_at) VALUES ${sql.join(written.map((row)=>sql`(${row.nodeId},${row.entityType},${row.entityId},${row.groupKey},${row.definitionRevision},${row.fieldKey},${row.path},${row.parentNodeId},${row.rowId},${row.layoutKey},${row.nodeKind},${row.ordinal},${row.isNull},${row.valueText},${row.valueNumber},${row.valueBoolean},${row.valueDateTime},${row.valueRef},${row.valueJson},${sessionId},${now},${now})`),sql`, `)}`)
+  const written=rows.filter((row)=>!protectedIds.has(row.nodeId)),now=new Date().toISOString()
+  // In their order, because a row names the one above it.
+  for(let start=0;start<written.length;start+=ROWS_PER_STATEMENT)await tx.execute(sql`INSERT INTO field_value_nodes (node_id,entity_type,entity_id,group_key,definition_revision,field_key,path,parent_node_id,row_id,layout_key,node_kind,ordinal,is_null,value_text,value_number,value_boolean,value_date_time,value_ref,value_json,host_session_id,created_at,updated_at) VALUES ${sql.join(written.slice(start,start+ROWS_PER_STATEMENT).map((row)=>sql`(${row.nodeId},${row.entityType},${row.entityId},${row.groupKey},${row.definitionRevision},${row.fieldKey},${row.path},${row.parentNodeId},${row.rowId},${row.layoutKey},${row.nodeKind},${row.ordinal},${row.isNull},${row.valueText},${row.valueNumber},${row.valueBoolean},${row.valueDateTime},${row.valueRef},${row.valueJson},${sessionId},${now},${now})`),sql`, `)}`)
 }
 
 async function applyDefinitionStagedItem(tx:FieldsTransaction,plan:FieldsImportPlan,sessionId:string,staged:StagedItem):Promise<boolean>{
@@ -1398,6 +1400,8 @@ async function validateImportedBlockDocument(tx:FieldsReader,document:BlockDocum
   const runtimeContext=Object.freeze({...context,fieldTypeRegistry:registry}),validated=await validateBlockDocument(document,await blocks(),createReusableBlockResolver(tx),runtimeContext,{...STORED_BLOCK_POLICY,allowUnknownPreserved:true})
   return serializeBlockDocument(validated)
 }
+/** PostgreSQL takes 65,535 values per statement, and a row has 22. */
+const ROWS_PER_STATEMENT=500
 /** The file has nothing for this group, so its required fields are empty, too. */
 const isEmptied=(values:Readonly<Record<string,unknown>>):boolean=>Object.keys(values).length===0
 async function normalizeStagedForPublish(tx:FieldsReader,plan:FieldsImportPlan,item:StagedItem,registry:FieldTypeRegistry,blocks:BlocksOfImport,context:FieldsContext,pinsMapped=false):Promise<StagedItem>{
@@ -1547,17 +1551,15 @@ async function publishedFieldsCorpus(initial:FieldsValueCorpusSnapshot,journal:P
   return corpus.snapshot()
 }
 
-/** The values that an import replaces, with their ids and dates. */
+/** The values that an import replaces, with their ids and dates. They are among the rows of `d1CorpusRows`, which counts them. */
 function d1NodesBefore(staged:readonly {item:StagedItem}[]):readonly D1Rows[]{
-  const rows:FieldStorageValue[]=[],scopes:(readonly [string,string,string])[]=[]
+  const rows:FieldStorageValue[]=[]
   for(const {item} of staged)if((item.kind==='entity'||item.kind==='optionsValues')&&item.action!=='skip'){
     for(const raw of Array.isArray(item.before)?item.before:[]){const row=plain(raw,'before.node');rows.push(snapshotStorage({...row,valueJson:row.valueJson===null||row.valueJson===undefined?null:corpusJson(row.valueJson,'before.node.valueJson'),legacySourceIds:row.legacySourceIds===null||row.legacySourceIds===undefined?null:corpusJson(row.legacySourceIds,'before.node.legacySourceIds')},'before.node'))}
-    const after=plain(item.after,'staged.after'),{entityType,entityId}=item.kind==='entity'?ref(after.sourceRef,'staged.sourceRef'):{entityType:'options',entityId:String(after.pageKey)}
-    for(const groupKey of Object.keys(plain(after.values,'staged.values')))scopes.push([entityType,entityId,groupKey])
   }
-  if(!scopes.length)return []
+  if(!rows.length)return []
   return [{
-    rows,table:sql`field_value_nodes`,scope:sql`${D1_NODE_SCOPE} IN (SELECT ${D1_SCOPE_OF_VALUE} FROM json_each(${JSON.stringify(scopes)}))`,key:sql`node_id = ${ofExpected('nodeId')}`,
+    rows,table:sql`field_value_nodes`,scope:sql`TRUE`,uncounted:true,key:sql`node_id = ${ofExpected('nodeId')}`,
     row:sql`json_object('createdAt',created_at,'definitionRevision',definition_revision,'entityId',entity_id,'entityType',entity_type,'fieldKey',field_key,'groupKey',group_key,'hostSessionId',host_session_id,'isNull',is_null,'layoutKey',layout_key,'legacySourceHash',legacy_source_hash,'legacySourceIds',CASE WHEN legacy_source_ids IS NULL THEN NULL ELSE json(legacy_source_ids) END,'nodeId',node_id,'nodeKind',node_kind,'ordinal',ordinal,'parentNodeId',parent_node_id,'path',path,'rowId',row_id,'updatedAt',updated_at,'valueBoolean',value_boolean,'valueDateTime',value_date_time,'valueJson',CASE WHEN value_json IS NULL THEN NULL ELSE json(value_json) END,'valueNumber',value_number,'valueRef',value_ref,'valueText',value_text)`,
   }]
 }
