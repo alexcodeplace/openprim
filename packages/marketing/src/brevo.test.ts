@@ -339,6 +339,22 @@ describe('makeBrevoAdapter', () => {
     })
   })
 
+  it.each(['key-\u2028', 'מפתח', 'a\nb'])('refuses a key that no request can carry before it asks, and does not repeat it: %j', async (apiKey) => {
+    const fetchImpl = vi.fn<typeof fetch>()
+    const adapter = makeBrevoAdapter({ apiKey, fetchImpl, senderEmail: 'news@example.com', complianceStore: createMemoryComplianceStore() })
+    for (const call of [
+      () => adapter.upsertContact({ email: 'a@example.com' }),
+      () => adapter.lists(),
+      () => createBrevoDoubleOptInContact({ apiKey, fetchImpl }, { email: 'a@example.com' }, { listId: 1, templateId: 2, redirectionUrl: 'https://example.com' }),
+    ]) {
+      const error = await call().catch((thrown: unknown) => thrown)
+      expect(error).toBeInstanceOf(MarketingProviderError)
+      expect(error).toMatchObject({ message: 'brevo invalid API key', provider: 'brevo', retryable: false })
+      expect((error as MarketingProviderError).cause).toBeUndefined()
+    }
+    expect(fetchImpl).not.toHaveBeenCalled()
+  })
+
   it('exposes supports flags that gate capability subpaths', () => {
     const adapter = makeBrevoAdapter({
       apiKey: 'key',
