@@ -177,7 +177,8 @@
       "directory": "packages/auth-react",
       "description": "React hooks for sign-in, sign-up and password reset, plus role and permission checks.",
       "deps": [
-        "@openprim/auth"
+        "@openprim/auth",
+        "@openprim/util"
       ],
       "peer": [
         "react",
@@ -1796,6 +1797,12 @@
       "directory": "packages/util",
       "description": "Small helpers for tokens, secrets, CSRF, health checks, logging and config.",
       "deps": [],
+      "peer": [
+        "react"
+      ],
+      "optional_peers": [
+        "react"
+      ],
       "subpaths": [
         {
           "name": "."
@@ -1877,6 +1884,9 @@
         },
         {
           "name": "rate-limit"
+        },
+        {
+          "name": "react"
         },
         {
           "name": "relative-url"

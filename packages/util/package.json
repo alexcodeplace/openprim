@@ -194,6 +194,11 @@
       "types": "./dist/visible-poll.d.ts",
       "import": "./dist/visible-poll.js",
       "default": "./dist/visible-poll.js"
+    },
+    "./react": {
+      "types": "./dist/react.d.ts",
+      "import": "./dist/react.js",
+      "default": "./dist/react.js"
     }
   },
   "files": [
@@ -207,12 +212,25 @@
   },
   "devDependencies": {
     "@cloudflare/vitest-pool-workers": "catalog:",
+    "@testing-library/react": "catalog:",
     "@tooling/tsdown-config": "workspace:*",
-    "tsdown": "catalog:",
-    "vitest": "catalog:",
     "@types/node": "22.20.1",
-    "typescript": "catalog:",
+    "@types/react": "catalog:",
+    "@types/react-dom": "catalog:",
     "jsdom": "catalog:",
-    "parse5": "8.0.1"
+    "parse5": "8.0.1",
+    "react": "catalog:",
+    "react-dom": "catalog:",
+    "tsdown": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  },
+  "peerDependencies": {
+    "react": ">=18"
+  },
+  "peerDependenciesMeta": {
+    "react": {
+      "optional": true
+    }
   }
 }

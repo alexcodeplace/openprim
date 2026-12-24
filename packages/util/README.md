@@ -94,6 +94,58 @@ const items = await notes.read<Note[]>('notes')
   answers instead does not count as done.
 - For a route of any other shape, `askJson(url, init)` reads the answer and the error in the same way.
 
+## Ask your own routes
+
+`httpJson` is `fetch` for the routes of your app: it sends and reads JSON with the visitor's session, and throws one kind of error.
+
+```ts
+import { httpJson } from '@openprim/util/calls/browser'
+
+const api = httpJson('/api') // once per app
+
+const page = await api.get<Page>('/orders', { query: { status: 'open', cursor } })
+await api.put('/settings', { key, value })
+```
+
+- **There is `get`, `post`, `put`, `patch` and `delete`.** What is `null` or `undefined` in `query` is left out.
+- **An `HttpError` has the `message` for the person in front of the screen,** and `code`, `status` and `fields` for your code. It reads what
+  `errorResponse` sends. When no answer comes it has a text of its own: `httpJson('/api', { noAnswer: 'Are you online?' })`.
+- **Dates arrive as text,** because JSON has none. Name them once, and you get a `Date`: `httpJson('/api', { dates: ['createdAt'] })`.
+- **`parse` checks an answer** where that matters: `api.get('/dashboard', { parse: readDashboard })`.
+
+## Load something in React
+
+```tsx
+import { useCall, useList, useLoad } from '@openprim/util/react'
+
+function Order({ id }: { id: string }) {
+  const { data: order, loading, error, reload } = useLoad((signal) => api.get<Order>(`/orders/${id}`, { signal }), [id])
+  const { run: cancel, pending } = useCall(async () => { await api.post(`/orders/${id}/cancel`); reload() })
+  if (error) return <p role="alert">{error.message}</p>
+  if (loading || !order) return <p>Loading…</p>
+  return <button disabled={pending} onClick={() => void cancel()}>Cancel order {order.number}</button>
+}
+
+function Orders() {
+  const { items, hasMore, loadMore, loadingMore } = useList(({ cursor, signal }) => api.get('/orders', { query: { cursor }, signal }))
+  return (
+    <>
+      <ul>{items.map((order) => <li key={order.id}>{order.number}</li>)}</ul>
+      {hasMore && <button disabled={loadingMore} onClick={() => void loadMore()}>Show more</button>}
+    </>
+  )
+}
+```
+
+- **`useLoad(load, deps)`** loads again when one of `deps` changes, and drops a late answer for the old ones. `data` stays while it loads again.
+- **`useList(load, deps)`** wants pages of `{ items, nextCursor }`, with `null` at the end. `setItems` changes them in the browser, for example
+  after a delete.
+- **`useCall(call)`** runs something, and says that it runs and what went wrong. The error is also thrown, for code that waits. If you don't
+  wait, there is nothing to catch.
+- **`{ initialData }`** is what your server has loaded already. Then the browser asks only after `reload()`.
+
+`QueryBoundary` and `DataTable` of `@openprim/ui-primitives` take what `useLoad` and `useList` give back.
+
 ## How often one visitor may do something
 
 ```ts
