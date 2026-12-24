@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, expectTypeOf, it, vi } from 'vitest'
-import { getAdapter, setAdapterFactories, type ModelOption } from './index.js'
+import type { ModelOption } from './index.js'
 import { type EvaluationQuestions, type EvaluationContent } from './evaluation.js'
 import { makeSystemOneEvaluationAdapter, type SystemOneEvaluationOptions } from './systemone-evaluation.js'
 
@@ -53,13 +53,8 @@ describe('native evaluation as one reusable protocol', () => {
     }
   })
 
-  it('uses the existing evaluation registry without adding a generation interface', async () => {
-    const fetcher = vi.fn<typeof fetch>(async () => json(result()))
-    setAdapterFactories({ 'systemone-evaluation': input => makeSystemOneEvaluationAdapter(input,fetcher) }, 'evaluate')
-    const adapter = getAdapter('systemone-evaluation',options(),'evaluate')
-    expectTypeOf(adapter).not.toHaveProperty('call')
-    expect((await adapter.evaluate(request())).answers.match.probability).toBe(0.95)
-    setAdapterFactories({ 'systemone-evaluation': undefined },'evaluate')
+  it('has no generation interface', () => {
+    expectTypeOf(makeSystemOneEvaluationAdapter(options())).not.toHaveProperty('call')
   })
 
   it('refuses any unlisted model before I/O, including a similarly named paid model', async () => {

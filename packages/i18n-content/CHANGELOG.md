@@ -1,5 +1,40 @@
 # @openprim/i18n-content
 
+## 0.2.0
+
+### Minor Changes
+
+- a88d31a: Show a record in the visitor's language, and the original where a translation is not ready:
+  
+  ```ts
+  const locale = await visitorLocale(db, request)
+  const { values, original } = await inLocale(db, { entityType: 'post', entityId: post.id }, locale, { title: post.title, body: post.body })
+  // original: {} when everything is translated, or for example { body: 'missing' } or { title: 'outdated' }
+  ```
+  
+  `listInLocale` does it for a list in one read. After an original text changed, call `sourceChanged` with the new texts: it marks the translations made from another text as outdated. `hashSource` is here too, for the `sourceHash` of a translation you save yourself.
+  
+  A translation that was made from another text than the one you give `inLocale` counts as outdated, also when it was finished after the change. One that somebody wrote by hand always counts.
+  
+  `getTranslations` and `getTranslationsFor` work as before, and still return outdated translations.
+- 2e3dd15: Languages and translations work on D1. `pushSchema(db)` creates the tables there too, and `i18nContentD1Sql()` gives the statements for a migration file.
+  
+  `markStale` marks all fields in one statement, and none when one of the field keys is invalid.
+  
+  Times come from the clock of your app on both databases, so the times of one record can be compared.
+- cab5e36: Delete what hangs on a record that you delete: `removeTarget(db, target, moderator)` deletes its comments, and `removeTranslations(db, { entityType, entityId })` its translations. On PostgreSQL, call them in the same transaction.
+  
+  `list` and `listForModeration` of comments also give the `total` when you ask `withTotal: true`.
+
+### Patch Changes
+
+- Updated dependencies [2458cf4]
+- Updated dependencies [71f90fd]
+- Updated dependencies [3eabd21]
+- Updated dependencies [62d6097]
+  - @openprim/db@0.4.0
+  - @openprim/i18n@0.2.5
+
 ## 0.1.5
 
 ### Patch Changes

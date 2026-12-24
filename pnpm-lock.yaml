@@ -2507,6 +2507,10 @@ importers:
         version: 4.1.11(@types/node@22.20.1)(jsdom@30.0.1(@noble/hashes@2.2.0))(vite@8.4.0(@types/node@22.20.1)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.12)(yaml@2.9.1))
 
   packages/perf-react:
+    dependencies:
+      web-vitals:
+        specifier: 'catalog:'
+        version: 6.1.1
     devDependencies:
       '@testing-library/react':
         specifier: 'catalog:'
@@ -2544,9 +2548,6 @@ importers:
       vitest:
         specifier: 'catalog:'
         version: 4.1.11(@types/node@22.20.1)(jsdom@30.0.1(@noble/hashes@2.2.0))(vite@8.4.0(@types/node@22.20.1)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.12)(yaml@2.9.1))
-      web-vitals:
-        specifier: 'catalog:'
-        version: 6.1.1
 
   packages/query-react:
     dependencies:

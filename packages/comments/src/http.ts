@@ -8,7 +8,7 @@ import type { CommentStatus, CommentTarget, PostOptions } from './types.js'
 export type HandleCommentsOptions = CallOptions & PostOptions & {
   db: CommentsDb
   /**
-   * Whether this person may see the record. Nobody reads or writes comments on one that is hidden, or that is not there. The actor is null
+   * Whether this person may see the record. Nobody lists or posts comments on one that is hidden, or that is not there. The actor is null
    * for a visitor.
    */
   mayRead(target: CommentTarget, actor: Actor | null): boolean | Promise<boolean>

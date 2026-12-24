@@ -1,141 +1,88 @@
 import * as React from 'react'
 import { Button } from './Button'
+import { errorText } from './error-text'
 import { ErrorState } from './ErrorState'
+import { MoreButton, readQuery, textsFor, useKeepFocus, useMounted, type AnyQuery, type QueryTexts } from './query'
 import { RefreshSignal } from './RefreshSignal'
+import { Skeleton } from './Skeleton'
 import { SkeletonGuard } from './SkeletonGuard'
 
-export interface QueryLike<T> {
-  data: T | undefined
-  isPending: boolean
-  isError: boolean
-  refetch: () => void
-  isFetching?: boolean
-  isStale?: boolean
-  isPaused?: boolean
-  error?: unknown
-  dataUpdatedAt?: number
-}
+export type { LoadLike, ListLike, QueryLike, QueryTexts } from './query'
 
 export interface QueryBoundaryProps<T> {
-  query: QueryLike<T>
-  skeleton: React.ReactNode
-  children: (data: T) => React.ReactNode
-  errorFallback?: (retry: () => void, error: unknown) => React.ReactNode
-  staleErrorFallback?: (retry: () => void, error: unknown) => React.ReactNode
+  /** What `useLoad`, `useList`, a list hook of our packages or `useQuery` of TanStack Query gives back. */
+  query: AnyQuery<T>
+  /** Shows the data. */
+  children(data: T): React.ReactNode
+  /** What it is, for example "Orders". It is in the texts for waiting and for an error. */
+  title?: string
+  /** While there is nothing yet. A gray block unless you say otherwise. */
+  skeleton?: React.ReactNode
+  /** When there is nothing, or the list is empty. */
+  empty?: React.ReactNode
+  /** Your own words, for example in another language. */
+  texts?: Partial<QueryTexts>
+  errorFallback?(retry: () => void, error: unknown): React.ReactNode
   showRefreshing?: boolean
 }
 
-function defaultErrorMessage(error: unknown): string {
-  return error instanceof Error && error.message ? error.message : 'Failed to load.'
-}
+/** Shows what somebody has loaded, and until then that it loads, that it failed, or that there is nothing. */
+export function QueryBoundary<T>({ query, children, title, skeleton, empty, texts: own, errorFallback, showRefreshing = true }: QueryBoundaryProps<T>) {
+  const texts = textsFor(title, own)
+  const { status, data, busy, refreshing, paused, error, retry } = readQuery(query, useMounted())
+  const { region, keeping } = useKeepFocus(busy || ('loadingMore' in query && query.loadingMore === true))
+  const tryAgain = keeping(retry)
 
-function defaultErrorFallback(retry: () => void, error: unknown): React.ReactNode {
-  return (
-    <ErrorState
-      variant="inline"
-      title="Something went wrong"
-      message={defaultErrorMessage(error)}
-      action={<Button onClick={retry}>Retry</Button>}
-    />
-  )
-}
-
-function defaultStaleErrorFallback(retry: () => void, error: unknown): React.ReactNode {
-  return (
-    <div className="relative mt-2 flex items-center gap-3 pt-2 text-sm text-danger">
-      <RefreshSignal variant="error" />
-      <span>{defaultErrorMessage(error)}</span>
-      <Button size="sm" onClick={retry}>
-        Retry
-      </Button>
-    </div>
-  )
-}
-
-function useMounted(): boolean {
-  const [mounted, setMounted] = React.useState(false)
-  React.useEffect(() => {
-    setMounted(true)
-  }, [])
-  return mounted
-}
-
-export function QueryBoundary<T>({
-  query,
-  skeleton,
-  children,
-  errorFallback = defaultErrorFallback,
-  staleErrorFallback = defaultStaleErrorFallback,
-  showRefreshing = true,
-}: QueryBoundaryProps<T>) {
-  const mounted = useMounted()
-  const { data, isPending, isError, refetch, isFetching, isStale, isPaused, error } = query
-
-  const settledRef = React.useRef(true)
   const [announce, setAnnounce] = React.useState('')
-
+  const settled = React.useRef(true)
   React.useEffect(() => {
-    if (isFetching) {
-      settledRef.current = false
-      return
-    }
-    if (!settledRef.current) {
-      settledRef.current = true
+    if (busy) settled.current = false
+    else if (!settled.current) {
+      settled.current = true
       if (data !== undefined) setAnnounce('updated')
     }
-  }, [isFetching, data])
+  }, [busy, data])
 
-  const effectiveData = mounted ? data : undefined
-  const effectivePending = mounted ? isPending : true
-
-  const liveRegion = (
-    <div role="status" className="sr-only">
-      {announce}
-    </div>
-  )
-
-  if (effectiveData !== undefined && !isError) {
-    const showRefreshHint =
-      showRefreshing === true &&
-      isFetching === true &&
-      (typeof isStale === 'boolean' ? isStale : true) &&
-      !isPaused
-
-    return (
-      <div aria-busy={!!isFetching} className="relative">
-        {liveRegion}
-        {showRefreshHint ? <RefreshSignal /> : null}
-        {isPaused ? (
-          <div role="status" className="mb-1 text-xs text-fg-muted">
-            Showing cached data
-          </div>
-        ) : null}
-        {children(effectiveData)}
-      </div>
-    )
-  }
-
-  if (effectiveData !== undefined && isError) {
-    return (
-      <div aria-busy={!!isFetching} className="relative">
-        {liveRegion}
-        {children(effectiveData)}
-        {staleErrorFallback(refetch, error)}
-      </div>
-    )
-  }
-
-  if (effectiveData === undefined && effectivePending) {
-    return (
-      <div aria-busy="true">
-        <SkeletonGuard pending>{skeleton}</SkeletonGuard>
-      </div>
-    )
-  }
-
+  // Without words of your own, an empty list goes to `children` like any other.
+  const showsData = data !== undefined && (status === 'ready' || (status === 'empty' && empty === undefined))
   return (
-    <div ref={(el) => el?.focus()} tabIndex={-1} role="alert">
-      {errorFallback(refetch, error)}
+    <div ref={region} tabIndex={-1} aria-busy={busy} className="relative flex min-w-0 flex-col gap-3 outline-none">
+      <div role="status" className="sr-only">
+        {status === 'waiting' ? texts.loading : announce}
+      </div>
+      {showRefreshing && refreshing ? <RefreshSignal /> : null}
+      {paused && data !== undefined ? (
+        <div role="status" className="text-xs text-fg-muted">
+          Showing cached data
+        </div>
+      ) : null}
+      {status === 'waiting' ? (
+        <SkeletonGuard pending>{skeleton ?? <Skeleton variant="block" />}</SkeletonGuard>
+      ) : status === 'failed' ? (
+        <div role="alert">
+          {errorFallback?.(tryAgain, error) ?? (
+            <ErrorState
+              variant="inline"
+              title={texts.failed}
+              message={errorText(error, '')}
+              action={<Button onClick={tryAgain}>{texts.retry}</Button>}
+            />
+          )}
+        </div>
+      ) : showsData ? (
+        children(data)
+      ) : (
+        <div className="text-sm text-fg-muted">{empty ?? texts.empty}</div>
+      )}
+      {error && status !== 'failed' && status !== 'waiting' ? (
+        <div role="alert" className="flex flex-wrap items-center gap-3 text-sm text-danger">
+          <span>{errorText(error, texts.failed)}</span>
+          <Button size="sm" onClick={tryAgain}>
+            {texts.retry}
+          </Button>
+        </div>
+      ) : null}
+      {status === 'ready' ? <MoreButton query={query} label={texts.more} keeping={keeping} /> : null}
     </div>
   )
 }

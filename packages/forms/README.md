@@ -81,4 +81,4 @@ export const ALL = ({ request }: { request: Request }) =>
   })
 ```
 
-`httpForms('/api/forms')` from `@openprim/forms-react` speaks to it from the browser. Visitors can only send a form that is in `forms`. Reading needs the right `forms.read`, and deleting `forms.delete`. `onMessage` hears of a message once, also when it was sent twice. `getIp` saves the visitor's address with it. Without `forms`, nobody can send anything there.
+`httpForms('/api/forms')` from `@openprim/forms-react` speaks to it from the browser. Visitors can only send a form that is in `forms`. Reading needs the right `forms.read`, and deleting `forms.delete`. `onMessage` hears of every message that is saved. To save one once that was sent twice, put the `_key` of `formToken` into its `data`. The last argument of `submit` is the answer of a captcha. `getIp` saves the visitor's address with it. Without `forms`, nobody can send anything there.

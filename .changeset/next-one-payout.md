@@ -5,7 +5,7 @@
 
 One way to pay partners, and it works with Stripe: `requestReviewedPayout`, `sendReviewedPayout` and `reconcileReviewedPayout` from `@openprim/affiliate/payouts`. A person approves each payout, and nothing is sent twice when an answer gets lost. `stripe(…)` and `PaypalProvider` both know how to send.
 
-**Before you send payouts with this version, run `adoptOldPayouts(db, { currency })` once.** It gives the payouts that are still open their place here. The README says what to do with each group that it returns. Payouts that have ended stay as they are, and no table changes.
+**Before you send payouts with this version, stop the servers of the earlier one and run `adoptOldPayouts(db, { currency })` once.** It gives the payouts that are still open their place here. The README says what to do with each group that it returns. Payouts that have ended stay as they are, and no table changes.
 
 | Before | After |
 |---|---|
@@ -16,8 +16,8 @@ One way to pay partners, and it works with Stripe: `requestReviewedPayout`, `sen
 | `sweepStuckPayouts(db, minutes, executor)` | `reconcileReviewedPayout(db, provider, { payoutId })` for each payout that has not ended |
 | `resolveStuckPayout(db, { payoutId, outcome: { status: 'paid', externalRefs } })` | `reconcileReviewedPayout(db, provider, { payoutId, providerRef })` |
 | `resolveStuckPayout(db, { payoutId, outcome: { status: 'not_sent', reason } })` | `releaseUnsentPayout(db, { payoutId })` |
-| `cancelPayout(db, { payoutId })` | `cancelReviewedPayout(db, { payoutId, funding })` |
-| `restorePayoutDebitInTx`, `verifyPayoutReadyForSettlement`, `ensurePayoutLedgerDebit` | gone. The calls above do it |
+| `cancelPayout(db, { payoutId })` returns true or false | `cancelReviewedPayout(db, { payoutId, funding })` returns the payout, and throws `PAYOUT_ALREADY_SENT` when it is under way |
+| `debitPayoutInTx`, `restorePayoutDebitInTx`, `verifyPayoutReadyForSettlement`, `ensurePayoutLedgerDebit` from `@openprim/affiliate` | gone. The calls above do it |
 | types `PayoutExecutor`, `PayoutDestination`, `SettlePayoutInput`, `SettlePayoutResult`, `StuckPayoutSweep` | gone. `PayoutProvider` from `@openprim/billing/payouts` |
 | the columns `stripe_transfer_id` and `stripe_payout_id` of `affiliate_payouts` | `provider_ref` of `affiliate_payout_transfers`. The old ones stay for old payouts |
 

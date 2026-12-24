@@ -300,6 +300,8 @@ export async function exchangeToken<S extends Record<string, unknown>>(
   input: ExchangeTokenInput,
 ): Promise<OAuthTokenExchangeResult> {
   const db = client as TransactionalDatabase<S>
+  // A request can leave it out.
+  if (typeof input.code !== 'string') throw new OAuthCodeNotFoundError()
   const codeHash = await sha256(input.code)
   const [row] = await db
     .select({
@@ -383,7 +385,8 @@ export async function exchangeToken<S extends Record<string, unknown>>(
         if ((await useCode(tx)).length === 0) return false
         await saveToken(tx)
         return true
-      })
+        // Whoever waited for another exchange has to see that the code is used, also in a database that is set to another level.
+      }, { isolationLevel: 'read committed' })
   // Outside the transaction, because the error would undo the delete inside it.
   return saved ? { token, authorizationPrincipal } : refuseUsedCode()
 }

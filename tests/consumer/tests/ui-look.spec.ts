@@ -176,3 +176,73 @@ test('controls with choices have a label, a hint and an error', async ({ page })
   await expect(page.getByRole('switch', { name: 'Maintenance' })).not.toBeChecked()
   expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([])
 })
+
+test('a calendar gives back the range that somebody picked', async ({ page }) => {
+  await open(page)
+  const trip = page.locator('#trip')
+  await trip.getByRole('button', { name: /March 10, 2026/ }).click()
+  await expect(trip).toContainText('Trip: 3/10/2026 to …')
+  await trip.getByRole('button', { name: /March 14, 2026/ }).click()
+  await expect(trip).toContainText('Trip: 3/10/2026 to 3/14/2026')
+  await trip.getByRole('button', { name: /March 20, 2026/ }).click()
+  await expect(trip).toContainText('Trip: 3/20/2026 to …')
+})
+
+test('a table sorts, searches and has pages', async ({ page }) => {
+  await open(page)
+  const table = page.getByRole('table', { name: 'Orders' })
+  const numbers = () => table.locator('tbody tr td:nth-child(2)').allTextContents()
+  expect(await numbers()).toEqual(['A-103', 'A-101'])
+  await table.getByRole('button', { name: 'Total' }).click()
+  expect(await numbers()).toEqual(['A-102', 'A-103'])
+  await page.getByRole('navigation', { name: 'Orders pagination' }).getByRole('button', { name: 'Next' }).click()
+  expect(await numbers()).toEqual(['A-101'])
+  await page.getByRole('searchbox', { name: 'Search orders' }).fill('102')
+  expect(await numbers()).toEqual(['A-102'])
+  await page.getByRole('checkbox', { name: 'Select A-102' }).check()
+  await expect(page.getByRole('checkbox', { name: 'Select all rows on this page' })).toBeChecked()
+})
+
+test('something that failed can be tried again, and a list has a next page', async ({ page }) => {
+  await open(page)
+  await expect(page.getByRole('alert').filter({ hasText: "Messages couldn't load" })).toContainText('There was no answer.')
+  await button(page, 'Try again').click()
+  await expect(page.getByRole('listitem').filter({ hasText: 'Hello' })).toBeVisible()
+  await button(page, 'Show more').focus()
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('listitem').filter({ hasText: 'Good morning' })).toBeVisible()
+  await expect(button(page, 'Show more')).toHaveCount(0)
+})
+
+for (const [scheme] of MODES) {
+  test.describe(`a form in ${scheme} mode`, () => {
+    test.use({ colorScheme: scheme })
+
+    test('shows the error at the field, waits, and says that it has worked', async ({ page }) => {
+      await open(page)
+      const send = button(page, 'Send newsletter')
+      await send.click()
+      await expect(send).toHaveAttribute('aria-busy', 'true')
+      const subject = page.getByRole('textbox', { name: 'Subject' })
+      await expect(subject).toHaveAccessibleDescription('Please enter a subject.')
+      await expect(subject).toBeFocused()
+      expect((await new AxeBuilder({ page }).include('form[aria-label="Newsletter"]').analyze()).violations).toEqual([])
+      await subject.fill('Autumn')
+      await page.keyboard.press('Enter')
+      await expect(page.getByText('Newsletter sent')).toBeVisible()
+      await expect(subject).toHaveAccessibleDescription('')
+    })
+  })
+}
+
+test('a button that asks first', async ({ page }) => {
+  await open(page)
+  await button(page, 'Delete').click()
+  const question = page.getByRole('alertdialog', { name: 'Delete the newsletter?' })
+  await expect(question.getByRole('button', { name: 'Cancel' })).toBeFocused()
+  expect((await new AxeBuilder({ page }).include('[role="alertdialog"]').analyze()).violations).toEqual([])
+  await question.getByRole('button', { name: 'Delete' }).click()
+  await expect(question).toHaveCount(0)
+  await expect(page.getByText('Newsletter deleted')).toBeVisible()
+  await expect(button(page, 'Delete')).toBeFocused()
+})

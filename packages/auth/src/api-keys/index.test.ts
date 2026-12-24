@@ -53,6 +53,7 @@ describe.each([['Postgres', postgres], ['D1', d1]])('API keys on %s', (name, ope
     const [prefix, secret] = key.split('.')
     const old = await issue('acme', new Date(Date.now() - 1000))
     for (const wrong of ['', '.', 'x', prefix!, `${prefix}.`, `${prefix}.wrong`, `other.${secret}`, `${key}.x`, `${key}x`, old.key]) expect(await keys.verify(wrong)).toBeNull()
+    for (const missing of [undefined, null]) expect(await keys.verify(missing as never)).toBeNull()
     expect(await keys.revoke({ id, owner: 'acme' })).toBe(true)
     expect(await keys.verify(key)).toBeNull()
   })

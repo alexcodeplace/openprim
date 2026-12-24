@@ -4,7 +4,8 @@ export interface DataTableSelectionOptions<T> {
   selectedRowIds?: ReadonlySet<string>
   defaultSelectedRowIds?: ReadonlySet<string>
   onSelectionChange?(ids: ReadonlySet<string>): void
-  getRowLabel(row: T): string
+  /** The name of the box, for screen readers. "Select" and the text of the first column unless you say otherwise. */
+  getRowLabel?(row: T): string
   isRowDisabled?(row: T): boolean
   /** Changes reset uncontrolled selection. Controlled callers clear their selected IDs. */
   selectionScopeKey?: string

@@ -45,7 +45,7 @@ describe('keys for scripts', () => {
     ]
     await keys.revoke({ id: revoked.id, userId: 'ann' })
     await db.execute(sql`UPDATE auth_users SET status = 'disabled' WHERE id = 'bob'`)
-    for (const key of ['made up', revoked.key, old.key, off.key]) expect(await keys.verify(key)).toBeNull()
+    for (const key of ['made up', revoked.key, old.key, off.key, undefined as never, null as never]) expect(await keys.verify(key)).toBeNull()
   })
 
   it('notes when it was used, at most once an hour', async () => {
