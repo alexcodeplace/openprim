@@ -1,10 +1,9 @@
-import { PGlite } from '@electric-sql/pglite'
 import { startD1 } from '@tooling/vitest-config/d1'
 import { eq, sql } from 'drizzle-orm'
 import { pgTable, text } from 'drizzle-orm/pg-core'
-import { drizzle } from 'drizzle-orm/pglite'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import type { Querier } from '@openprim/db'
+import { createPgliteClient } from '@openprim/db/pglite'
 import { createD1Client } from '@openprim/db/sqlite/d1'
 import { isPermissionDeniedError, system, type Actor } from '@openprim/util/actor'
 import { CommentNotFoundError, CommentSanitizationError, CommentValidationError } from './errors.js'
@@ -28,8 +27,8 @@ const commentLog = pgTable('comment_log', { action: text('action').notNull() })
 
 interface Opened { db: CommentsDb; stop(): Promise<void> }
 async function postgres(): Promise<Opened> {
-  const client = new PGlite()
-  return { db: drizzle(client, { schema: commentsSchema }) as unknown as Db, stop: () => client.close() }
+  const db = createPgliteClient({ schema: commentsSchema })
+  return { db, stop: () => db.$client.close() }
 }
 async function d1(): Promise<Opened> {
   const { binding, stop } = await startD1()
@@ -190,8 +189,8 @@ describe.each([['PostgreSQL', postgres], ['D1', d1]] as const)('comments on %s',
         ['comment.moderated', 'mod', 'published', 'spam'], ['comment.removed', 'mod', 'spam', undefined], ['comment.removed', 'mod', 'pending', undefined],
       ])
       expect(seen[0]).toMatchObject({ id, target, after: { author: { email: guest.email } } })
-      const log = await (db as Db).execute(sql`SELECT count(*) AS n FROM comment_log`) as unknown as { rows?: { n: unknown }[] } | { n: unknown }[]
-      expect(Number((Array.isArray(log) ? log : log.rows!)[0]!.n)).toBe(seen.length)
+      const log = await (db as Db).execute<{ n: unknown }>(sql`SELECT count(*) AS n FROM comment_log`)
+      expect(Number(log[0]!.n)).toBe(seen.length)
     })
   })
 

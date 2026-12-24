@@ -22,7 +22,7 @@ const schema = { notes, copies }
 async function setup() {
   const client = new PGlite()
   onTestFinished(() => client.close())
-  const db = drizzle(client, { schema })
+  const db = withTransactionIdentity(drizzle(client, { schema }))
   await client.exec(`
     CREATE TABLE scoped_notes (
       id text PRIMARY KEY, tenant_id text NOT NULL, config_text text NOT NULL,
@@ -170,7 +170,7 @@ describe('what a scoped query keeps', () => {
 
   it('works on a transaction of @openprim/db', async () => {
     const { db } = await setup()
-    const transactional = withTransactionIdentity(db) as unknown as TransactionalDatabase<typeof schema>
+    const transactional = db as unknown as TransactionalDatabase<typeof schema>
     const rows = await transactional.transaction(async (tx) => {
       const scoped = createFkIsolation<typeof schema>({ tables: [notes] }).scopeQuerier(tx, 'acme')
       await scoped.update(notes).set({ config: 'from tx' })

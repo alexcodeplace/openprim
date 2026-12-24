@@ -45,10 +45,7 @@ describe.each(['sqlite', 'postgres'] as const)('the first admin on %s', dialect 
     ...config, db, dialect, scope, mail, rateLimit: { limit: async ({ key }) => ({ success: !key.endsWith('too-often@example.test') }) },
   })
 
-  async function rows(query: SQLWrapper) {
-    const result = await db.execute(query)
-    return Array.isArray(result) ? result : (result as { rows: readonly Record<string, unknown>[] }).rows
-  }
+  const rows = async (query: SQLWrapper) => await db.execute(query) as readonly Record<string, unknown>[]
 
   async function setup(target: QueryDb) {
     for (const ddl of [authUsersCreationSql(), userSessionsCreationSql()]) await target.execute(sql.raw(ddl))

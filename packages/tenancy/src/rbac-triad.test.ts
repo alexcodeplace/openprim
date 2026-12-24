@@ -1,4 +1,5 @@
 import { PGlite } from '@electric-sql/pglite'
+import { withTransactionIdentity } from '@openprim/db'
 import { drizzle } from 'drizzle-orm/pglite'
 import { eq } from 'drizzle-orm'
 import { pgTable, text, uuid } from 'drizzle-orm/pg-core'
@@ -19,7 +20,7 @@ const TENANT_ID = '00000000-0000-4000-8000-000000000010'
 
 async function createTriadDb() {
   const client = new PGlite()
-  const db = drizzle(client, { schema: triadSchema })
+  const db = withTransactionIdentity(drizzle(client, { schema: triadSchema }))
   await pushSchema(db)
   return db
 }

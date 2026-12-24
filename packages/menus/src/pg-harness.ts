@@ -5,7 +5,7 @@ import { arch, platform, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { drizzle } from 'drizzle-orm/node-postgres'
 import pg from 'pg'
-import type { TransactionalDatabase } from '@openprim/db'
+import { withTransactionIdentity, type TransactionalDatabase } from '@openprim/db'
 import { initdbCached, postgresCommand, stopPostgres, trackPostgresPool } from '@tooling/pg-template'
 import { menusSchema, type MenusSchema } from './schema.js'
 
@@ -131,7 +131,7 @@ export async function startPg(options: { poolMax?: number } = {}): Promise<{
 
     const pool = new pg.Pool({ host: dataDir, port, user: 'test', database: 'postgres', max: options.poolMax ?? 1 })
     closePools.push(trackPostgresPool(pool))
-    const db = drizzle(pool, { schema: menusSchema })
+    const db = withTransactionIdentity(drizzle(pool, { schema: menusSchema }))
 
     return {
       db: db as unknown as TransactionalDatabase<MenusSchema>,
