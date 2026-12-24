@@ -11,3 +11,10 @@ The inbox comes with its route and its client:
 `nextCursor` of a `NotificationClient` may now be `null` after the last page, as the server sends it. A client of your own works as before.
 
 `list` of the store takes only whole numbers in a cursor and throws `InvalidCursorError` for anything else.
+
+A failed request throws an `HttpError`, as in all our clients, with `code`, `status`, `message` and `fields`:
+
+| Before | After |
+|---|---|
+| `NotificationClientError` from `@openprim/notifications-react` | `HttpError` from `@openprim/util/calls/browser`, or an error of your own in a client of your own |
+| `isNotificationClientError(error)` from `@openprim/notifications-react` | `isHttpError(error)` from `@openprim/util/calls/browser` |
