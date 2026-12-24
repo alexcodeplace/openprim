@@ -277,6 +277,40 @@ describe.each(await bothDatabases())('values of a record on %s', (_name, { db, t
     expect(await values()).toEqual({ sale: line({ note: 'x' }) })
   })
 
+  it('names the values that have no place any more, and leaves out a read-only field that is required and empty', async () => {
+    const ref = { type: 'crate', id: 'k1' }, next = async () => ({ ref, expectedVersion: (await getValues(db, ref)).version, operationId: crypto.randomUUID(), parentRevisionId: 'p' })
+    const field = (key: string, type: 'text' | 'number', more: object = {}) => ({ key, name: key, label: key, type, settings: {}, ...more })
+    const crate = (...fields: object[]) => ({ key: 'crate', title: 'Crate', active: true, location: [[{ parameter: 'entityType', operator: 'eq', value: 'crate' }]], fields }) as unknown as FieldGroup
+    await registerFieldGroups(db, [crate(field('note', 'text'), field('size', 'text'), field('gone', 'text'))])
+    await setValues(db, editor, ref, { crate: { note: 'Old', size: 'wide', gone: 'Away' } })
+    const { id: revisionId } = await captureFieldsRevision(db, editor, await next(), recordOptions())
+    await registerFieldGroups(db, [crate(field('note', 'text'), field('size', 'number'), field('seal', 'text', { readOnly: true, required: true }))])
+    await expect(setValues(db, editor, ref, { crate: { note: 'New', size: 3 } })).resolves.toMatchObject({ values: { crate: { note: 'New', size: 3 } } })
+    await setValues(db, system, ref, { crate: { seal: 'A1' } })
+
+    expect(await restoreFieldsRevision(db, editor, { ...await next(), revisionId }, recordOptions())).toMatchObject({ kept: expect.arrayContaining(['crate.seal', 'crate.gone', 'crate.size']) })
+    expect((await getValues(db, ref)).values).toEqual({ crate: { note: 'Old', seal: 'A1' } })
+    // A new record needs it.
+    await expect(setValues(db, editor, { ...ref, id: 'k2' }, { crate: { note: 'New' } })).rejects.toMatchObject({ field: 'crate.seal' })
+  })
+
+  it('can save a row that came back without a required read-only field', async () => {
+    const ref = { type: 'pallet', id: 'p1' }, next = async () => ({ ref, expectedVersion: (await getValues(db, ref)).version, operationId: crypto.randomUUID(), parentRevisionId: 'p' })
+    const text = (key: string, more: object = {}) => ({ key, name: key, label: key, type: 'text' as const, settings: {}, ...more })
+    await registerFieldGroups(db, [{
+      key: 'pallet', title: 'Pallet', active: true, location: [[{ parameter: 'entityType', operator: 'eq', value: 'pallet' }]],
+      fields: [{ key: 'rows', name: 'rows', label: 'Rows', type: 'repeater', settings: { fields: [text('code', { readOnly: true, required: true }), text('note')] } }],
+    }])
+    const row = (rowId: string, values: object) => ({ rowId, values: { ...values } })
+    await setValues(db, system, ref, { pallet: { rows: [row('a', { code: 'A1', note: 'One' })] } })
+    const { id: revisionId } = await captureFieldsRevision(db, editor, await next(), recordOptions())
+    await setValues(db, system, ref, { pallet: { rows: [] } })
+    expect(await restoreFieldsRevision(db, editor, { ...await next(), revisionId }, recordOptions())).toMatchObject({ kept: ['pallet.rows.0.code'] })
+    const rows = [row('a', { note: 'Two' })]
+    expect((await setValues(db, editor, ref, { pallet: { rows } })).values).toEqual({ pallet: { rows } })
+    await expect(setValues(db, editor, ref, { pallet: { rows: [...rows, row('b', { note: 'New' })] } })).rejects.toMatchObject({ field: 'pallet.rows.1.code', detail: 'is required' })
+  })
+
   it('goes back to a version from before a read-only field was there, and keeps that field', async () => {
     const ref = { type: 'shelf', id: 'b1' }, next = async () => ({ ref, expectedVersion: (await getValues(db, ref)).version, operationId: crypto.randomUUID(), parentRevisionId: 'p' })
     const text = (key: string, more: object = {}) => ({ key, name: key, label: key, type: 'text' as const, settings: {}, ...more })

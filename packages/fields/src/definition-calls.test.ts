@@ -2,13 +2,14 @@ import { sql } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { Actor } from '@openprim/util/actor'
 import { bothDatabases } from './d1-harness.js'
-import { defineFieldBlock } from './blocks.js'
+import { defineFieldBlock, EMPTY_BLOCK_DOCUMENT_VERSION, getBlockDocument, type BlockDocument } from './blocks.js'
 import * as calls from './definition-calls.js'
 import type { FieldsBackupManifest, FieldsBackupPayload, FieldsBackupStore, FieldsLifecycleReader } from './definition-lifecycle.js'
 import { resolveFieldGroups } from './definition-lifecycle.js'
 import { pushSchema } from './migrate.js'
 import { rowsOf } from './one-write.js'
 import { defineOptionsPage, resolveOptionsPages } from './options.js'
+import { saveBlocks } from './record-options.js'
 import { getValues, setValues } from './record-values.js'
 import type { FieldGroup } from './schema.js'
 
@@ -86,6 +87,25 @@ describe.each(await bothDatabases())('changes of field definitions on %s', (name
     await calls.restoreFieldsBackup(db, actor, { ...target, manifest, destinationCorpusHash, operationId: 'restore-1' }, { ...options, backups })
     expect((await getValues(db, ann)).values).toEqual({ profile: { headline: 'Carpenter' } })
     expect(seen.at(-1)).toMatchObject({ action: 'backup.restored', key: 'profile', detail: { kind: 'backupRestored' } })
+  })
+
+  it('does the same for documents with a block from the code', async () => {
+    const badge: FieldGroup = { ...group, key: 'badge', location: [[{ parameter: 'surface', operator: 'eq', value: 'block' }]] }, codeBlocks = [defineFieldBlock({ key: 'ribbon', title: 'Ribbon', fieldGroupKeys: ['badge'] })]
+    const withCode = { ...options, backups, codeBlocks }, bob = { type: 'person', id: 'bob' }, target = { kind: 'group', key: 'badge' } as const
+    await calls.createFieldGroup(db, actor, { definition: badge, operationId: 'badge-1' }, options)
+    const document: BlockDocument = { version: 1, roots: [{ kind: 'inline', id: 'top', type: 'ribbon', blockDefinitionRevision: 1, fieldGroups: [{ groupKey: 'badge', definitionRevision: 1, values: { headline: 'New' } }] }] }
+    await saveBlocks(db, actor, { ref: bob, document, version: EMPTY_BLOCK_DOCUMENT_VERSION, parentRevisionId: 'v1' }, { codeBlocks })
+    const roots = async () => (await getBlockDocument(db, actor, { ref: bob }, withCode))?.document.roots
+
+    const payload = JSON.stringify(await calls.exportFieldsBackup(db, actor, target, withCode)), strategy = { kind: 'purgeValues', backupId: 'backup-badge' } as const
+    await db.execute(sql`INSERT INTO definition_backups (id, payload) VALUES ('backup-badge', ${payload})`)
+    const { token } = await calls.previewFieldGroupChange(db, actor, { key: 'badge', expectedVersion: 1, patch: { active: false }, strategy }, withCode)
+    await calls.applyFieldGroupChange(db, actor, { key: 'badge', impactToken: token, strategy, operationId: 'badge-2' }, withCode)
+    expect(await roots()).toBeUndefined()
+    const { backup: manifest } = seen.at(-1)!.detail as { backup: FieldsBackupManifest }
+    const { destinationCorpusHash } = await calls.previewFieldsBackupRestore(db, actor, { ...target, manifest }, withCode)
+    await calls.restoreFieldsBackup(db, actor, { ...target, manifest, destinationCorpusHash, operationId: 'badge-3' }, withCode)
+    expect(await roots()).toMatchObject([{ id: 'top', type: 'ribbon' }])
   })
 
   it('does the same for blocks and options pages', async () => {

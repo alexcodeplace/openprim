@@ -34,12 +34,12 @@ import {
   type FieldsDestructiveEvent,
 } from './definition-lifecycle.js'
 import { toEntity, type EntityRef, type RecordRef } from './model.js'
-import { D1_STATEMENTS } from './d1-size.js'
+import { D1_ROW_BYTES, D1_STATEMENTS } from './d1-size.js'
 import { nextRevision } from './next-revision.js'
 import type { FieldsDb } from './one-write.js'
-import { assertReadOnlyBlocks } from './read-only.js'
+import { asOfToday, assertReadOnlyBlocks, currentGroups } from './read-only.js'
 import { changeRecord, type FieldsRecordOptions } from './record-change.js'
-import { parseFieldDefinitionVersion, type FieldBlockDefinitionSnapshot, type FieldDefinitionVersion, type FieldStorageValue, type FieldsTransaction } from './schema.js'
+import { parseFieldDefinitionVersion, type FieldBlockDefinitionSnapshot, type FieldDefinitionVersion, type FieldGroup, type FieldStorageValue, type FieldsTransaction } from './schema.js'
 import { contextOf, createFieldTypeRegistry, type AuthorizedFieldsContext, type FieldsCallOptions, type FieldsContext } from './types.js'
 import { validateFieldValue, type FieldValueMap } from './values.js'
 import type { FieldsReader, FieldsValueVersion } from './options.js'
@@ -719,6 +719,7 @@ function hasPassword(fields: readonly import('./schema.js').AnyFieldDefinition[]
   }
   return false
 }
+const LACKS_FIELD = 'required block field is missing'
 async function validateBlockFieldMap(fields: readonly import('./schema.js').AnyFieldDefinition[], input: unknown, context: FieldsContext, field: string, mode: 'block' | 'stored-values' = 'block'): Promise<FieldValueMap> {
   const source = plainRecord(input, field), definitions = new Map(fields.map((definition) => [definition.key, definition])), output: Record<string, unknown> = {}
   for (const name of Object.keys(source)) if (!definitions.has(name)) throw new FieldsLifecycleError('validation', 'block value names an unknown field', `${field}.${name}`)
@@ -738,7 +739,8 @@ async function validateBlockFieldMap(fields: readonly import('./schema.js').AnyF
   for (const definition of fields) {
     if (definition.type === 'message' || definition.type === 'accordion' || definition.type === 'tab') continue
     const present = Object.prototype.hasOwnProperty.call(source, definition.key)
-    if (!present) { if (definition.required) throw new FieldsLifecycleError('validation', 'required block field is missing', `${field}.${definition.key}`); continue }
+    // A read-only field can be empty in a block that came back from an older version. `saveBlocks` asks for it in the others.
+    if (!present) { if (definition.required && !definition.readOnly) throw new FieldsLifecycleError('validation', LACKS_FIELD, `${field}.${definition.key}`); continue }
     const value = source[definition.key]
     if (definition.type === 'password') {
       const password = plainRecord(value, `${field}.${definition.key}`)
@@ -785,7 +787,7 @@ async function validateBlockFieldMap(fields: readonly import('./schema.js').AnyF
       output[definition.key] = await validateBlockFieldMap(context.cloneResolver.resolve(definition), value, context, `${field}.${definition.key}`, mode)
       continue
     }
-    output[definition.key] = mode === 'stored-values' && value === null && !definition.required
+    output[definition.key] = mode === 'stored-values' && value === null && (!definition.required || definition.readOnly)
       ? null
       : await validateFieldValue(definition, value, registry, valueContext)
   }
@@ -874,7 +876,12 @@ export async function validateBlockDocument(document: BlockDocument, registry: R
       if (hasPassword(groupVersion.definition.fields)) {
         // Passwords are accepted only as redacted read markers by validateBlockFieldMap; raw writes are impossible here.
       }
-      const values = await validateBlockFieldMap(groupVersion.definition.fields, groupValue.values, context, `${field}.fieldGroups.${groupValue.groupKey}`)
+      const { fields } = groupVersion.definition, check = (these: typeof fields) => validateBlockFieldMap(these, groupValue.values, context, `${field}.fieldGroups.${groupValue.groupKey}`)
+      const values = await check(fields).catch(async (error: unknown) => {
+        if (!(error instanceof FieldsLifecycleError) || error.detail !== LACKS_FIELD) throw error
+        // The field may be read-only since this version.
+        return check(asOfToday(fields, await registryFieldsOfToday.get(registry)?.(groupValue.groupKey), false))
+      })
       fieldGroups.push(Object.freeze({ groupKey: groupValue.groupKey, definitionRevision: groupValue.definitionRevision, values }))
     }
     const allowedAttributes = allowedAttributeKeys(version.definition)
@@ -894,6 +901,7 @@ export async function validateBlockDocument(document: BlockDocument, registry: R
 
 type BlockRegistryFieldResolver = (groupKey: string, revision: number) => Promise<FieldDefinitionVersion>
 const registryFieldResolvers = new WeakMap<ResolvedFieldBlockRegistry, BlockRegistryFieldResolver>()
+const registryFieldsOfToday = new WeakMap<ResolvedFieldBlockRegistry, (groupKey: string) => Promise<FieldGroup['fields'] | undefined>>()
 function registryFieldResolver(registry: ResolvedFieldBlockRegistry): BlockRegistryFieldResolver {
   const resolve = registryFieldResolvers.get(registry)
   if (!resolve) throw new FieldsLifecycleError('capability-unavailable', 'block registry has no immutable field-definition reader')
@@ -901,6 +909,7 @@ function registryFieldResolver(registry: ResolvedFieldBlockRegistry): BlockRegis
 }
 function attachRegistryReader(registry: ResolvedFieldBlockRegistry, reader: FieldsReader): ResolvedFieldBlockRegistry {
   registryFieldResolvers.set(registry, (groupKey, revision) => resolveFieldDefinitionVersion(reader, groupKey, revision))
+  registryFieldsOfToday.set(registry, async (groupKey) => (await currentGroups(reader, [groupKey])).get(groupKey)?.definition.fields)
   return registry
 }
 
@@ -919,6 +928,10 @@ export function withImportedVersions(stored: ResolvedFieldBlockRegistry, blocks:
   const block = versionsFirst<FieldBlockDefinitionVersion | null>(blocks.map((version) => [`${version.blockKey}@${version.revision}`, version]), (key, revision) => stored.definitions.resolve(key, revision))
   const registry: ResolvedFieldBlockRegistry = Object.freeze({ ...stored, definitions: Object.freeze({ resolve: block }) })
   registryFieldResolvers.set(registry, versionsFirst(groups.map((version) => [`${version.groupKey}@${version.revision}`, version]), registryFieldResolver(stored)))
+  registryFieldsOfToday.set(registry, async (groupKey) => {
+    const newest = groups.filter((version) => version.groupKey === groupKey).sort((a, b) => b.revision - a.revision)[0]
+    return newest?.definition.fields ?? registryFieldsOfToday.get(stored)?.(groupKey)
+  })
   return registry
 }
 
@@ -1018,9 +1031,9 @@ function writeBlockDocument(row: DocumentRow) {
       updated_by = EXCLUDED.updated_by, updated_at = EXCLUDED.updated_at`
 }
 
-/** D1 takes 1 MB for one value here. PostgreSQL has no such limit. */
+/** A document is one row, which D1 limits. PostgreSQL has no such limit. */
 function d1Value(value: string): string {
-  if (new TextEncoder().encode(value).byteLength > 1_000_000) {
+  if (new TextEncoder().encode(value).byteLength > D1_ROW_BYTES) {
     throw new FieldsLifecycleError('too-large', 'block document exceeds the D1 bound-value limit', 'd1BoundValueBytes')
   }
   return value
@@ -1031,7 +1044,7 @@ function documentStillIs(ref: EntityRef, current: DocumentRow | null) {
   const identity = sql`entity_type = ${ref.entityType} AND entity_id = ${ref.entityId}`
   return current
     ? sql`EXISTS (SELECT 1 FROM field_block_documents WHERE ${identity} AND version = ${Number(current.version)}
-        AND document = ${d1Value(String(current.document))} AND definition_versions = ${d1Value(String(current.definitionVersions))}
+        AND document = ${String(current.document)} AND definition_versions = ${String(current.definitionVersions)}
         AND parent_revision_id = ${current.parentRevisionId} AND updated_by = ${current.updatedBy} AND updated_at = ${current.updatedAt})`
     : sql`NOT EXISTS (SELECT 1 FROM field_block_documents WHERE ${identity})`
 }

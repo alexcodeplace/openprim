@@ -201,6 +201,32 @@ describe.each(await bothDatabases())('the blocks of a record on %s', (_name, { d
     expect((await swap(3)).document.roots).toMatchObject([{ id: 'c', type: 'comment' }])
   })
 
+  it('can be saved when a block came back without a required read-only field, and takes a page that is larger than 1 MB', async () => {
+    const writer = { userId: 'writer', capabilities: ['fields.edit'] }, ref = { type: 'content', id: 'entry-7' }
+    const code = { key: 'code', name: 'code', label: 'Code', type: 'text', required: true, settings: {} } as const
+    const note = { key: 'note', name: 'note', label: 'Note', type: 'text', settings: {} } as const
+    const badges = (first: object) => registerFieldGroups(db, [{ ...group, key: 'block_badges', title: 'Badges', fields: [first as typeof code, note] }])
+    await badges(code)
+    const codeBlocks = [defineFieldBlock({ key: 'badge', title: 'Badge', fieldGroupKeys: ['block_badges'] })], blockPolicy = { ...DEFAULT_BLOCK_POLICY, maxBytes: 1_900_000 }
+    const badge = (id: string, values: object): InlineBlockNode => ({ kind: 'inline', id, type: 'badge', blockDefinitionRevision: 1, fieldGroups: [{ groupKey: 'block_badges', definitionRevision: 1, values: { ...values } }] })
+    const save = async (actor: Actor, ...roots: InlineBlockNode[]) => {
+      const version = (await getBlockDocument(db, writer, { ref }, recordOptions()))?.version ?? EMPTY_BLOCK_DOCUMENT_VERSION
+      return (await saveBlocks(db, actor, { ref, document: { version: 1, roots }, version, parentRevisionId: 'r' }, { codeBlocks, blockPolicy })).document.roots
+    }
+    const next = async () => ({ ref, expectedVersion: (await getValues(db, ref)).version, operationId: crypto.randomUUID(), parentRevisionId: 'r' })
+    await save(system, badge('a', { code: 'A1', note: 'One' }))
+    const { id: revisionId } = await captureFieldsRevision(db, writer, await next(), recordOptions())
+    await save(system)
+    await badges({ ...code, readOnly: true })
+    await restoreFieldsRevision(db, writer, { ...await next(), revisionId }, recordOptions())
+    expect(await save(writer, badge('a', { note: 'Two' }))).toEqual([badge('a', { note: 'Two' })])
+    await expect(save(writer, badge('a', { note: 'Two' }), badge('b', { note: 'New' }))).rejects.toMatchObject({ field: 'roots.1.fieldGroups.block_badges.code' })
+
+    const long = 'x'.repeat(700_000)
+    expect(await save(system, badge('a', { code: 'A1', note: long }), badge('b', { code: 'B1', note: long }))).toHaveLength(2)
+    expect(await save(system, badge('a', { code: 'A1', note: 'Short' }))).toHaveLength(1)
+  })
+
   it('asks for a cloneResolver when a clone field in a block changed, and leaves one that stayed the same alone', async () => {
     const writer = { userId: 'writer', capabilities: ['fields.edit'] }, ref = { type: 'content', id: 'entry-5' }
     const price = { key: 'price', name: 'price', label: 'Price', type: 'number', readOnly: true, settings: {} } as const

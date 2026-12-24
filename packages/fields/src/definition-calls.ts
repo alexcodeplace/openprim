@@ -148,11 +148,11 @@ export function previewFieldGroupChange(
 export async function applyFieldGroupChange(
   db: FieldsDb, actor: Actor, input: { key: string; impactToken: string; strategy: FieldGroupChangeStrategy; operationId: string }, options: FieldsDefinitionChangeOptions,
 ): Promise<ResolvedFieldGroup | null> {
-  const { key, impactToken, strategy, operationId } = input, { codeGroups, backups } = options, context = contextOf(actor, options)
+  const { key, impactToken, strategy, operationId } = input, { codeGroups, codeBlocks, backups } = options, context = contextOf(actor, options)
   assertPreviewOf(key, impactToken)
   return change(db, actor, { action: 'group.changed', key, operationId }, options,
     (d1, told) => groups.prepareApplyFieldGroupChangeD1(d1, impactToken, strategy, operationId, context,
-      { codeGroups, prepareAuthority: nothing, migrationEffects: notedOnD1(told), purgeEffects: deletionOnD1(d1, told, backups) }),
+      { codeGroups, codeBlocks, prepareAuthority: nothing, migrationEffects: notedOnD1(told), purgeEffects: deletionOnD1(d1, told, backups) }),
     (tx, told) => groups.applyFieldGroupChange(tx, impactToken, strategy, operationId, context, deletionOnPostgres(told, backups),
       { codeGroups, migrationEffects: { audit: notedOnPostgres(told).audit.record, enqueue: async () => {} } }))
 }
@@ -230,7 +230,7 @@ export function exportFieldsBackup(db: FieldsDb, actor: Actor, { kind, key }: Fi
   const context = contextOf(actor, options)
   if (kind === 'optionsPage') return read(db, (d1) => exportOptionsPageBackup(d1, key, context), (tx) => exportOptionsPageBackup(tx, key, context))
   if (kind === 'block') return read(db, (d1) => blocks.exportFieldBlockBackupD1(d1, key, context), (tx) => blocks.exportFieldBlockBackup(tx, key, context))
-  return read(db, (d1) => groups.exportFieldGroupBackupD1(d1, key, context), (tx) => groups.exportFieldGroupBackup(tx, key, context))
+  return read(db, (d1) => groups.exportFieldGroupBackupD1(d1, key, context, options), (tx) => groups.exportFieldGroupBackup(tx, key, context, options))
 }
 
 /** Refuses a backup of another definition than the one that is named. */
