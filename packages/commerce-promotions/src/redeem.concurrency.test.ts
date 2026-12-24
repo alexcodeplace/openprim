@@ -17,7 +17,7 @@ describe('one code for many buyers at the same moment (real Postgres)', () => {
       operationId: code, definition: { code, kind: 'fixed', valueAmount: 500n, currency: 'USD', scope: { kind: 'all' }, eligibility: {}, active: true, ...over },
     }))
     const redeem = (checkoutId: string, userId = 'ada') => pg.db.transaction((tx) => redeemPromo(tx, {
-      code, userId, checkoutId, cart: { currency: 'USD', lines: [{ lineId: 'line-1', unitPrice: 2000n, qty: 1, vendorId: null }] },
+      code, userId, checkoutId, isFirstPurchase: true, cart: { currency: 'USD', lines: [{ lineId: 'line-1', unitPrice: 2000n, qty: 1, vendorId: null }] },
     }))
     const uses = async () => (await pg.db.select().from(promo).where(eq(promo.id, promotion.id)))[0]!.uses
     return { promoId: promotion.id, redeem, uses, id: () => crypto.randomUUID() }
@@ -37,6 +37,18 @@ describe('one code for many buyers at the same moment (real Postgres)', () => {
     const answers = await Promise.all([redeem(id()), redeem(id()), redeem(id())])
     expect(answers.filter(({ ok }) => ok)).toHaveLength(1)
     expect(await pg.db.select().from(promoUserUsage).where(eq(promoUserUsage.promoId, promoId))).toMatchObject([{ uses: 1 }])
+  })
+
+  it('lets a buyer use one of two codes for a first purchase', async () => {
+    const once = { eligibility: { firstPurchaseOnly: true }, perUserCap: 1 }
+    const [one, two] = [await create(once), await create(once)]
+    const buyers = Array.from({ length: 5 }, () => one.id())
+    for (const buyer of buyers) {
+      const answers = await Promise.all([one.redeem(one.id(), buyer), two.redeem(two.id(), buyer)])
+      expect(answers.filter(({ ok }) => ok)).toHaveLength(1)
+      expect(answers.find(({ ok }) => !ok)).toEqual({ ok: false, reason: 'not_first_purchase' })
+    }
+    expect(await one.uses() + await two.uses()).toBe(buyers.length)
   })
 
   it('counts a checkout once when its request comes twice', async () => {

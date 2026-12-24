@@ -65,6 +65,27 @@ describe('a promotion code', () => {
     expect(await redeem('order-2', first)).toMatchObject({ ok: true })
   })
 
+  it('for a first purchase is refused while the buyer has used another one for it', async () => {
+    const once = { eligibility: { firstPurchaseOnly: true }, perUserCap: 1 }
+    await create(once)
+    await create({ ...once, code: 'HELLO' })
+    await create({ ...once, code: 'SHOP' }, { vendorId: 'vendor-1' })
+    await create({ code: 'ALWAYS' })
+    const first = { isFirstPurchase: true }, refused = { ok: false, reason: 'not_first_purchase' }
+    expect(await redeem('order-1', first)).toMatchObject({ ok: true })
+    expect(await checkPromo(db, question({ ...first, code: 'HELLO' }))).toEqual(refused)
+    expect(await redeem('order-2', { ...first, code: 'HELLO' })).toEqual(refused)
+    expect(await redeem('order-2', { ...first, code: 'SHOP', vendorId: 'vendor-1' })).toEqual(refused)
+    expect(await redeem('order-3', { ...first, code: 'ALWAYS' })).toMatchObject({ ok: true })
+    expect(await redeem('order-4', { ...first, code: 'HELLO', userId: 'bob' })).toMatchObject({ ok: true })
+    // A new checkout takes the place of the first one, with another code.
+    expect(await checkPromo(db, question({ ...first, code: 'HELLO', checkoutId: 'order-1' }))).toMatchObject({ ok: true })
+    expect(await checkPromo(db, question({ ...first, code: 'HELLO', checkoutId: 'order-3' }))).toEqual(refused)
+    await release('order-1')
+    expect(await redeem('order-2', { ...first, code: 'HELLO' })).toMatchObject({ ok: true })
+    expect(await redeem('order-1', first)).toEqual(refused)
+  })
+
   it('is checked as if a checkout had given it back, for the one that takes its place', async () => {
     await create({ maxUses: 1, perUserCap: 1 })
     expect(await checkPromo(db, question({ checkoutId: 'order-1' }))).toMatchObject({ ok: true })
