@@ -1,6 +1,8 @@
 # Native D1 Options Page definitions
 
-Fields owns Options Page normalization, hierarchy validation, current definitions, immutable revisions and operation receipts. Export `prepareCreateOptionsPageD1` and `prepareUpdateOptionsPageD1` from the Fields root. The builders take an executor and preparer and return a native contribution for a host-owned D1 batch. The existing PostgreSQL callback entry points and receipt compatibility remain available.
+Apps call `createOptionsPage` and `updateOptionsPage` of `@openprim/fields`. On D1 the call runs the batch itself, and the host adds queries of its own through `onChange` instead of preparing guards.
+
+Fields owns Options Page normalization, hierarchy validation, current definitions, immutable revisions and operation receipts. The builders take an executor and preparer and return a native contribution for a host-owned D1 batch. The existing PostgreSQL callback entry points and receipt compatibility remain available.
 
 The builders validate request shape, immutable keys, expected versions and bounded operation IDs. They authorize `manageDefinitions` for the supplied key before reading definitions or history. Creation requires the proposed page's manage capability. Update and replay require the current page's manage capability. Effective code keys cannot be changed. The host supplies a bounded, nonempty prepared authority contribution for the actor and any persisted code-registry authority.
 

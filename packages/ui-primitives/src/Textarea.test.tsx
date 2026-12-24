@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { describe, expect, it, vi } from 'vitest'
+import { fireEvent, render, screen } from '@testing-library/react'
 import { Field } from './Field'
 import { Textarea } from './Textarea'
 
@@ -13,6 +13,13 @@ describe('Textarea', () => {
     const textarea = screen.getByRole('textbox', { name: 'Bio' })
     expect(textarea.tagName).toBe('TEXTAREA')
     expect(screen.getByText('Bio').getAttribute('for')).toBe(textarea.getAttribute('id'))
+  })
+
+  it('gives the new text', () => {
+    const onValueChange = vi.fn()
+    render(<Textarea aria-label="Bio" onValueChange={onValueChange} />)
+    fireEvent.change(screen.getByRole('textbox', { name: 'Bio' }), { target: { value: 'Hello' } })
+    expect(onValueChange).toHaveBeenCalledExactlyOnceWith('Hello')
   })
 
   it('marks invalid state via aria-invalid (edge: explicit invalid prop)', () => {

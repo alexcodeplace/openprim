@@ -4,7 +4,7 @@ import { readBoundedText } from '@openprim/util/outbound-fetch'
 import { originsOf, type Auth } from './create-auth.js'
 import { normalizeEmail } from './email-address.js'
 import { RateLimitedError, WrongOriginError } from './errors.js'
-import type { AuthRequest, Principal, RateLimit } from './types.js'
+import type { Principal, RateLimit, VisitorLimit } from './types.js'
 
 type Emails = {
   /**
@@ -20,10 +20,10 @@ type Emails = {
    * is lost.
    */
   background(work: Promise<void>): void
-  /** Asked before an email goes out, once for the address and, with `getIp`, once for the visitor. */
+  /** How many emails one address may get. */
   rateLimit: RateLimit
-  /** Without it, one visitor can try any number of addresses. The address of the visitor, from a header that your host sets: `(request) => request.headers.get('cf-connecting-ip')`. */
-  getIp?(request: AuthRequest): string | null | undefined
+  /** How many emails one visitor may ask for, whatever the address: `limitVisitors(…)` from `@openprim/util/rate-limit`, with a number of its own. */
+  visitorLimit: VisitorLimit
 }
 type NoEmails = { [Name in keyof Emails]?: undefined }
 
@@ -90,10 +90,9 @@ function textOf(value: unknown, code: string, field: string): string {
 /** Asks for the email and is done. Whether there is such a user, and what became of the email, stays inside. */
 async function sendLater(request: Request, options: HandleAuthOptions, send: ((email: string) => Promise<void>) | undefined, email: string): Promise<void> {
   if (!send || !options.background) throw refused('NOT_OFFERED', 404)
-  const ip = options.getIp?.(request)
-  for (const key of [...(ip ? [`auth:email:ip:${ip}`] : []), `auth:email:${email}`]) {
-    if (!(await options.rateLimit.limit({ key })).success) throw new RateLimitedError()
-  }
+  // The visitor first, so that somebody who tries many addresses does not use up the emails of their owners.
+  await options.visitorLimit.check(request, 'auth:email')
+  if (!(await options.rateLimit.limit({ key: `auth:email:${email}` })).success) throw new RateLimitedError()
   options.background(Promise.resolve().then(() => send(email)).catch(options.report ?? console.error))
 }
 
@@ -144,8 +143,9 @@ async function answerTo(request: Request, options: HandleAuthOptions, origins: r
  */
 export async function handleAuth(request: Request, options: HandleAuthOptions): Promise<Response> {
   const origins = originsOf(options.origin)
-  if ((options.signUp || options.requestPasswordReset) && (typeof options.background !== 'function' || typeof options.rateLimit?.limit !== 'function')) {
-    throw new TypeError('signUp and requestPasswordReset need background and rateLimit')
+  if ((options.signUp || options.requestPasswordReset) && (typeof options.background !== 'function'
+    || typeof options.rateLimit?.limit !== 'function' || typeof options.visitorLimit?.check !== 'function')) {
+    throw new TypeError('signUp and requestPasswordReset need background, rateLimit and visitorLimit')
   }
   const answer = new Headers({ 'cache-control': 'private, no-store' })
   try {

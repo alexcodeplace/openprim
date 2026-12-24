@@ -1,6 +1,7 @@
 import { gt, lt, lte, or, sql } from 'drizzle-orm'
 import { index, integer, pgTable, text, timestamp } from 'drizzle-orm/pg-core'
 import { sha256 } from '@openprim/util/crypto'
+import type { RateLimit } from '@openprim/util/rate-limit'
 import type { Querier, Schema } from './index.js'
 import { createInTurn, isD1Client } from './locking.js'
 import type { PortableQuerier } from './sqlite/d1.js'
@@ -27,11 +28,6 @@ export const rateLimitD1Sql = (): readonly string[] => rateLimitCreationSql().ma
 export async function pushSchema<S extends Schema>(db: PortableQuerier<S>): Promise<void> {
   const statements = isD1Client(db) ? rateLimitD1Sql().map((statement) => sql.raw(statement)) : rateLimitCreationSql().map((statement) => createInTurn(statement))
   for (const statement of statements) await (db as Querier<S>).execute(statement)
-}
-
-/** The shape of Cloudflare's rate limiter, so that both fit wherever a package asks for one. */
-export type RateLimit = {
-  limit(attempt: { key: string }): Promise<{ success: boolean }>
 }
 
 export type RateLimitOptions = {

@@ -1,8 +1,5 @@
-/// <reference types="node" />
 // @vitest-environment jsdom
 import React, { useState } from 'react'
-import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { Heading } from '@tiptap/extension-heading'
 import { Image } from '@tiptap/extension-image'
@@ -15,13 +12,13 @@ import {
   type EditorWidgetMediaAdapter,
   type EditorWidgetMediaItem,
   type EditorWidgetProps,
-} from './index.js'
+} from './index'
 
 const editorHarness = vi.hoisted(() => ({ available: true }))
 const previewHarness = vi.hoisted(() => ({ builds: 0 }))
 
-vi.mock('@openprim/ui-editor', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@openprim/ui-editor')>()
+vi.mock('./RichTextEditor', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./RichTextEditor')>()
   const { createElement } = await import('react')
   return {
     ...actual,
@@ -86,11 +83,11 @@ function renderControlledEditorWidget() {
     return (
       <EditorWidget
         value={value}
-        onChange={(nextValue) => {
+        onValueChange={(nextValue) => {
           onChange(nextValue)
           setValue(nextValue)
         }}
-        ariaLabel="Body"
+        aria-label="Body"
       />
     )
   }
@@ -117,23 +114,12 @@ afterEach(() => {
   previewHarness.builds = 0
 })
 
-describe('@openprim/ui-primitives/editor-widget public seam', () => {
-  it('maps the public subpath to built JavaScript and declarations', () => {
-    const packageJson = JSON.parse(
-      readFileSync(resolve(process.cwd(), 'package.json'), 'utf8'),
-    ) as { exports?: Record<string, { default?: string; import?: string; types?: string }> }
-    expect(packageJson.exports?.['./editor-widget']).toEqual({
-      types: './dist/editor-widget/index.d.ts',
-      import: './dist/editor-widget/index.js',
-      default: './dist/editor-widget/index.js',
-    })
-  })
-
+describe('what @openprim/ui-editor offers', () => {
   it('accepts the public DTS-facing props and renders the exported component', async () => {
     const props: EditorWidgetProps = {
       value: '<p>Public import</p>',
-      onChange: vi.fn(),
-      ariaLabel: 'Body',
+      onValueChange: vi.fn(),
+      'aria-label': 'Body',
       className: 'consumer-class',
     }
     const { container } = render(<EditorWidget {...props} />)
@@ -157,8 +143,8 @@ describe('EditorWidget', () => {
   it('uses deterministic unique IDs and accessible names for two instances', async () => {
     const { container } = render(
       <>
-        <EditorWidget value="" onChange={vi.fn()} ariaLabel="Primary body" />
-        <EditorWidget value="" onChange={vi.fn()} ariaLabel="Secondary body" />
+        <EditorWidget value="" onValueChange={vi.fn()} aria-label="Primary body" />
+        <EditorWidget value="" onValueChange={vi.fn()} aria-label="Secondary body" />
       </>,
     )
 
@@ -176,7 +162,7 @@ describe('EditorWidget', () => {
   })
 
   it('uses only canonical semantic color tokens for widget states', async () => {
-    render(<EditorWidget value="<p>Body</p>" onChange={vi.fn()} ariaLabel="Body" />)
+    render(<EditorWidget value="<p>Body</p>" onValueChange={vi.fn()} aria-label="Body" />)
     await editor()
 
     const classes = [
@@ -198,8 +184,8 @@ describe('EditorWidget', () => {
     render(
       <EditorWidget
         value="<h2><strong>Heading</strong></h2><ul><li><p>Item</p></li></ul>"
-        onChange={onChange}
-        ariaLabel="Body"
+        onValueChange={onChange}
+        aria-label="Body"
       />,
     )
 
@@ -261,7 +247,7 @@ describe('EditorWidget', () => {
   })
 
   it('implements one roving toolbar tab stop with ArrowLeft, ArrowRight, Home, and End', async () => {
-    render(<EditorWidget value="<p>Body</p>" onChange={vi.fn()} ariaLabel="Body" />)
+    render(<EditorWidget value="<p>Body</p>" onValueChange={vi.fn()} aria-label="Body" />)
     await editor()
     const bold = screen.getByRole('button', { name: 'Bold' })
     const italic = screen.getByRole('button', { name: 'Italic' })
@@ -284,7 +270,7 @@ describe('EditorWidget', () => {
   })
 
   it('reverses only horizontal toolbar navigation in RTL', async () => {
-    render(<EditorWidget value="<p>Body</p>" onChange={vi.fn()} ariaLabel="Body" dir="rtl" />)
+    render(<EditorWidget value="<p>Body</p>" onValueChange={vi.fn()} aria-label="Body" dir="rtl" />)
     await editor()
     const bold = screen.getByRole('button', { name: 'Bold' })
     const italic = screen.getByRole('button', { name: 'Italic' })
@@ -304,7 +290,7 @@ describe('EditorWidget', () => {
   })
 
   it('moves and wraps the Write and Preview tab focus with Arrow keys, Home, and End', async () => {
-    render(<EditorWidget value="<p>Body</p>" onChange={vi.fn()} ariaLabel="Body" />)
+    render(<EditorWidget value="<p>Body</p>" onValueChange={vi.fn()} aria-label="Body" />)
     await editor()
     const write = screen.getByRole('tab', { name: 'Write' })
     const preview = screen.getByRole('tab', { name: 'Preview' })
@@ -325,7 +311,7 @@ describe('EditorWidget', () => {
   })
 
   it('keeps Home and End on DOM-first and DOM-last tabs in RTL', async () => {
-    render(<EditorWidget value="<p>Body</p>" onChange={vi.fn()} ariaLabel="Body" dir="rtl" />)
+    render(<EditorWidget value="<p>Body</p>" onValueChange={vi.fn()} aria-label="Body" dir="rtl" />)
     await editor()
     const write = screen.getByRole('tab', { name: 'Write' })
     const preview = screen.getByRole('tab', { name: 'Preview' })
@@ -344,7 +330,7 @@ describe('EditorWidget', () => {
       const [value, setValue] = useState('<p>Text</p>')
       return (
         <>
-          <EditorWidget value={value} onChange={setValue} ariaLabel="Body" />
+          <EditorWidget value={value} onValueChange={setValue} aria-label="Body" />
           <output data-testid="html">{value}</output>
         </>
       )
@@ -379,7 +365,7 @@ describe('EditorWidget', () => {
       const [value, setValue] = useState('<p>Text</p>')
       return (
         <>
-          <EditorWidget value={value} onChange={setValue} ariaLabel="Body" media={mediaAdapter()} />
+          <EditorWidget value={value} onValueChange={setValue} aria-label="Body" media={mediaAdapter()} />
           <output data-testid="html">{value}</output>
           <span data-testid="revision">{revision}</span>
         </>
@@ -409,12 +395,12 @@ describe('EditorWidget', () => {
       renderPicker: () => null,
     })
     const { rerender } = render(
-      <EditorWidget value="<p>Text</p>" onChange={onChange} ariaLabel="Body" media={configuredMedia(false)} />,
+      <EditorWidget value="<p>Text</p>" onValueChange={onChange} aria-label="Body" media={configuredMedia(false)} />,
     )
     const initialTextbox = await editor()
 
     rerender(
-      <EditorWidget value="<p>Text</p>" onChange={onChange} ariaLabel="Body" media={configuredMedia(true)} />,
+      <EditorWidget value="<p>Text</p>" onValueChange={onChange} aria-label="Body" media={configuredMedia(true)} />,
     )
     await waitFor(() => expect(screen.getByRole('textbox', { name: 'Body' })).not.toBe(initialTextbox))
   })
@@ -422,20 +408,20 @@ describe('EditorWidget', () => {
   it('constructs Preview lazily and only recomputes it while Preview is active', async () => {
     const onChange = vi.fn()
     const { rerender } = render(
-      <EditorWidget value="<p>First</p>" onChange={onChange} ariaLabel="Body" />,
+      <EditorWidget value="<p>First</p>" onValueChange={onChange} aria-label="Body" />,
     )
     await editor()
     expect(previewHarness.builds).toBe(0)
     expect(screen.queryByTitle('Body preview')).toBeNull()
 
-    rerender(<EditorWidget value="<p>Second</p>" onChange={onChange} ariaLabel="Body" />)
+    rerender(<EditorWidget value="<p>Second</p>" onValueChange={onChange} aria-label="Body" />)
     expect(previewHarness.builds).toBe(0)
 
     selectTab('Preview')
     expect(previewHarness.builds).toBe(1)
     expect(screen.getByTitle('Body preview')).toHaveAttribute('sandbox', '')
 
-    rerender(<EditorWidget value="<p>Third</p>" onChange={onChange} ariaLabel="Body" />)
+    rerender(<EditorWidget value="<p>Third</p>" onValueChange={onChange} aria-label="Body" />)
     expect(previewHarness.builds).toBe(2)
   })
 
@@ -443,8 +429,8 @@ describe('EditorWidget', () => {
     render(
       <EditorWidget
         value={'<h1>Preserved heading</h1><p dir="rtl">مرحبا</p><a href="https://example.com">Link</a><form><input value="x"><button>Send</button></form><script>alert(1)</script>'}
-        onChange={vi.fn()}
-        ariaLabel="Body"
+        onValueChange={vi.fn()}
+        aria-label="Body"
         dir="rtl"
       />,
     )
@@ -469,8 +455,8 @@ describe('EditorWidget', () => {
     render(
       <EditorWidget
         value="<h2>Read only</h2>"
-        onChange={vi.fn()}
-        ariaLabel="Body"
+        onValueChange={vi.fn()}
+        aria-label="Body"
         readOnly
         media={mediaAdapter()}
       />,
@@ -489,8 +475,8 @@ describe('EditorWidget', () => {
     render(
       <EditorWidget
         value="<p>Body</p>"
-        onChange={onChange}
-        ariaLabel="Body"
+        onValueChange={onChange}
+        aria-label="Body"
         media={mediaAdapter()}
       />,
     )
@@ -522,8 +508,8 @@ describe('EditorWidget', () => {
     render(
       <EditorWidget
         value="<h1>Preserved heading</h1>"
-        onChange={vi.fn()}
-        ariaLabel="Body"
+        onValueChange={vi.fn()}
+        aria-label="Body"
         media={media}
       />,
     )
@@ -538,9 +524,9 @@ describe('EditorWidget', () => {
     render(
       <EditorWidget
         value="<p>Body</p>"
-        onChange={vi.fn()}
-        ariaLabel="Body"
-        ariaDescribedBy="body-error"
+        onValueChange={vi.fn()}
+        aria-label="Body"
+        aria-describedby="body-error"
       />,
     )
     expect(await editor()).toHaveAttribute('aria-describedby', 'body-error')
@@ -548,7 +534,7 @@ describe('EditorWidget', () => {
 
   it('re-announces consecutive identical media success events with distinct live-region identity', async () => {
     render(
-      <EditorWidget value="<p>Body</p>" onChange={vi.fn()} ariaLabel="Body" media={mediaAdapter()} />,
+      <EditorWidget value="<p>Body</p>" onValueChange={vi.fn()} aria-label="Body" media={mediaAdapter()} />,
     )
     await editor()
     const insert = await screen.findByRole('button', { name: 'Insert image' })
@@ -569,7 +555,7 @@ describe('EditorWidget', () => {
       <button type="button" onClick={() => onSelect(invalid)}>Insert invalid image</button>
     )
     render(
-      <EditorWidget value="<p>Body</p>" onChange={vi.fn()} ariaLabel="Body" media={adapter} />,
+      <EditorWidget value="<p>Body</p>" onValueChange={vi.fn()} aria-label="Body" media={adapter} />,
     )
     await editor()
     const insert = screen.getByRole('button', { name: 'Insert invalid image' })
@@ -604,8 +590,8 @@ describe('EditorWidget', () => {
     render(
       <EditorWidget
         value="<p>Body</p>"
-        onChange={onChange}
-        ariaLabel="Body"
+        onValueChange={onChange}
+        aria-label="Body"
         media={invalidAdapter}
         onError={onError}
       />,
@@ -643,8 +629,8 @@ describe('EditorWidget', () => {
     render(
       <EditorWidget
         value="<p>Body</p>"
-        onChange={vi.fn()}
-        ariaLabel="Body"
+        onValueChange={vi.fn()}
+        aria-label="Body"
         media={media}
         onError={onError}
       />,
@@ -662,8 +648,8 @@ describe('EditorWidget', () => {
     const { container } = render(
       <EditorWidget
         value="<p>Accessible</p>"
-        onChange={vi.fn()}
-        ariaLabel="Article body"
+        onValueChange={vi.fn()}
+        aria-label="Article body"
         media={mediaAdapter()}
         dir={document.documentElement.dir === 'rtl' ? 'rtl' : 'ltr'}
       />,

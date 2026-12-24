@@ -1,4 +1,5 @@
 import { sha256 } from '@openprim/util/crypto'
+import { limitVisitors } from '@openprim/util/rate-limit'
 import { sql, and, eq } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/pglite'
 import { PGlite } from '@electric-sql/pglite'
@@ -129,12 +130,12 @@ describe('createCustomEngine', () => {
 
   it('counts attempts by address, by email and by user, and refuses when one is used up', async () => {
     const limit = vi.fn(async ({ key }: { key: string }) => ({ success: !key.endsWith('c@example.com') }))
-    const { engine } = await setupEngine({ rateLimit: { limit }, getIp: ({ headers }) => headers.get('x-visitor') })
+    const { engine } = await setupEngine({ rateLimit: { limit }, visitorLimit: limitVisitors({ limit }, ({ headers }) => headers.get('x-visitor')) })
     const { userId } = await engine.createUser({ email: 'c@example.com', password: 'pw' })
     await expect(engine.signIn({ email: 'C@example.com', password: 'pw' }, { method: 'POST', headers: new Headers({ 'x-visitor': '192.0.2.1' }) })).rejects.toMatchObject({
       name: 'RateLimitedError', publicError: { code: 'RATE_LIMITED', status: 429 },
     })
-    expect(limit.mock.calls).toEqual([[{ key: 'auth:login:ip:192.0.2.1' }], [{ key: 'auth:login:email:c@example.com' }]])
+    expect(limit.mock.calls).toEqual([[{ key: 'auth:login:visitor:192.0.2.1' }], [{ key: 'auth:login:email:c@example.com' }]])
     expect(await engine.checkPassword(userId, 'pw')).toBe(true)
     expect(limit).toHaveBeenLastCalledWith({ key: `auth:password:${userId}` })
   })

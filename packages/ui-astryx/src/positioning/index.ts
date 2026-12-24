@@ -15,7 +15,7 @@
 //
 // Usage (once per document, on the client, before or after layers mount):
 //
-//   import { installAnchorPositioningFallback } from '@openprim/ui-primitives/astryx/positioning'
+//   import { installAnchorPositioningFallback } from '@openprim/ui-astryx/positioning'
 //   installAnchorPositioningFallback()
 //
 // This module imports nothing, so a page script can load it without pulling Astryx in.

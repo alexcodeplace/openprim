@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Table } from '@openprim/ui-primitives/radix'
+import { Table } from '@openprim/ui-primitives'
 import { useSubmissions } from './useSubmissions.js'
 import type { SubmissionClient } from './seams.js'
 

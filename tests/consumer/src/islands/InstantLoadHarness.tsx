@@ -7,7 +7,7 @@ import {
 } from '@tanstack/react-query'
 import { WebVitalsBeacon, type VitalsReporter } from '@openprim/perf-react'
 import { installPersistence } from '@openprim/query-react/persist'
-import { QueryBoundary } from '@openprim/ui-primitives/QueryBoundary'
+import { QueryBoundary } from '@openprim/ui-primitives'
 
 declare global {
   var IS_REACT_ACT_ENVIRONMENT: boolean | undefined

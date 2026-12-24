@@ -4,12 +4,6 @@ import type {} from '@tiptap/extension-bullet-list'
 import type {} from '@tiptap/extension-heading'
 import type {} from '@tiptap/extension-italic'
 import {
-  RichTextEditor,
-  createDefaultExtensions,
-  type EditorExtensionConfig,
-  type RichTextEditorToolbarState,
-} from '@openprim/ui-editor'
-import {
   useCallback,
   useId,
   useMemo,
@@ -19,23 +13,21 @@ import {
   type MouseEvent,
   type PointerEvent,
 } from 'react'
-import { cn } from '../cva.js'
+import { FORMAT_BUTTON_CLASSES } from './classes'
+import type { RichTextEditorToolbarState } from './DefaultToolbar'
 import { createEditorWidgetError } from './errors.js'
+import { createDefaultExtensions, type EditorExtensionConfig } from './extensions'
 import { buildPreviewDocument } from './preview.js'
+import { RichTextEditor } from './RichTextEditor'
+import { useStableExtensionConfig } from './stable-extensions'
 import type {
   EditorWidgetError,
   EditorWidgetMediaItem,
   EditorWidgetProps,
 } from './types.js'
 
-const FORMAT_BUTTON_CLASSES =
-  'EditorWidget-formatButton inline-flex min-h-[var(--openprim-touch-min)] min-w-[var(--openprim-touch-min)] flex-none items-center justify-center border border-[var(--openprim-color-border)] bg-[var(--openprim-color-surface)] px-3 text-sm text-[var(--openprim-color-fg)] hover:bg-[var(--openprim-color-surface-raised)] active:border-[var(--openprim-color-border-strong)] active:bg-[var(--openprim-color-surface-raised)] aria-[pressed=true]:border-[var(--openprim-color-border-strong)] aria-[pressed=true]:bg-[var(--openprim-color-surface-raised)] aria-[pressed=true]:outline aria-[pressed=true]:outline-current focus-visible:z-10 focus-visible:outline-[length:var(--openprim-focus-ring-width)] focus-visible:outline-[color:var(--openprim-focus-ring-color)] focus-visible:outline-offset-[var(--openprim-focus-ring-offset)] disabled:cursor-not-allowed disabled:opacity-[var(--openprim-opacity-disabled)]'
-
 const TAB_CLASSES =
   'EditorWidget-tab inline-flex min-h-[var(--openprim-touch-min)] items-center justify-center rounded-md border border-transparent px-3 text-sm text-[var(--openprim-color-fg)] data-[state=inactive]:bg-[var(--openprim-color-surface)] data-[state=inactive]:hover:bg-[var(--openprim-color-surface-raised)] data-[state=active]:bg-[var(--openprim-color-accent)] data-[state=active]:text-[var(--openprim-color-accent-fg)] forced-colors:data-[state=active]:border-current forced-colors:data-[state=active]:outline forced-colors:data-[state=active]:outline-2 focus-visible:outline-[length:var(--openprim-focus-ring-width)] focus-visible:outline-[color:var(--openprim-focus-ring-color)] focus-visible:outline-offset-[var(--openprim-focus-ring-offset)]'
-
-const EDITOR_SURFACE_CLASSES =
-  'EditorWidget-surface min-w-0 rounded-md border border-[var(--openprim-color-border)] bg-[var(--openprim-color-surface)] text-[var(--openprim-color-fg)] focus-within:outline-[length:var(--openprim-focus-ring-width)] focus-within:outline-[color:var(--openprim-focus-ring-color)] focus-within:outline-offset-[var(--openprim-focus-ring-offset)] [&_[role=textbox]]:min-h-[calc(var(--openprim-touch-min)*6)] [&_[role=textbox]]:[overflow-wrap:anywhere] [&_[role=textbox]]:p-4 [&_[role=textbox]]:outline-none [&_[role=textbox]>*:first-child]:mt-0 [&_[role=textbox]>*:last-child]:mb-0 [&_[role=textbox]_h2]:my-4 [&_[role=textbox]_h2]:text-xl [&_[role=textbox]_h2]:font-semibold [&_[role=textbox]_h2]:leading-tight [&_[role=textbox]_p]:mb-3 [&_[role=textbox]_ul]:mb-3 [&_[role=textbox]_ul]:list-disc [&_[role=textbox]_ul]:ps-6 [&_[role=textbox]_li+li]:mt-1 [&_[role=textbox]_img]:h-auto [&_[role=textbox]_img]:max-w-full'
 
 const FORMATTING_ITEMS = [
   { label: 'Bold', text: 'B', shortcut: 'Control+B Meta+B' },
@@ -238,65 +230,6 @@ function FormattingToolbar({
   )
 }
 
-function sameOptionValue(left: unknown, right: unknown, seen = new WeakMap<object, object>()): boolean {
-  if (Object.is(left, right)) return true
-  if (typeof left !== 'object' || left === null || typeof right !== 'object' || right === null) return false
-  if (Object.getPrototypeOf(left) !== Object.getPrototypeOf(right)) return false
-  if (seen.get(left) === right) return true
-  seen.set(left, right)
-  const leftKeys = Object.keys(left as Record<string, unknown>)
-  const rightKeys = Object.keys(right as Record<string, unknown>)
-  if (leftKeys.length !== rightKeys.length) return false
-  return leftKeys.every((key) => Object.prototype.hasOwnProperty.call(right, key)
-    && sameOptionValue(
-      (left as Record<string, unknown>)[key],
-      (right as Record<string, unknown>)[key],
-      seen,
-    ))
-}
-
-function sameExtensionImplementation(
-  left: object,
-  right: object,
-): boolean {
-  const leftKeys = Object.keys(left)
-  const rightKeys = Object.keys(right)
-  if (leftKeys.length !== rightKeys.length) return false
-
-  return leftKeys.every((key) => {
-    if (!Object.prototype.hasOwnProperty.call(right, key)) return false
-    const leftValue = Reflect.get(left, key) as unknown
-    const rightValue = Reflect.get(right, key) as unknown
-    if (typeof leftValue === 'function' || typeof rightValue === 'function') {
-      return typeof leftValue === 'function'
-        && typeof rightValue === 'function'
-        && Function.prototype.toString.call(leftValue) === Function.prototype.toString.call(rightValue)
-    }
-    return sameOptionValue(leftValue, rightValue)
-  })
-}
-
-function sameExtensionConfig(
-  left: EditorExtensionConfig | undefined,
-  right: EditorExtensionConfig | undefined,
-): boolean {
-  if (left === right) return true
-  if (!left || !right || left.extensions.length !== right.extensions.length) return false
-  return left.extensions.every((extension, index) => {
-    const candidate = right.extensions[index]
-    return candidate !== undefined
-      && extension.name === candidate.name
-      && sameOptionValue(extension.options, candidate.options)
-      && sameExtensionImplementation(extension.config, candidate.config)
-  })
-}
-
-function useStableExtensionConfig(config: EditorExtensionConfig | undefined): EditorExtensionConfig | undefined {
-  const stable = useRef(config)
-  if (!sameExtensionConfig(stable.current, config)) stable.current = config
-  return stable.current
-}
-
 function editorExtensions(mediaExtensions: EditorExtensionConfig | undefined): EditorExtensionConfig {
   const extensionsByName = new Map(
     createDefaultExtensions().map((extension) => [extension.name, extension]),
@@ -309,11 +242,11 @@ function editorExtensions(mediaExtensions: EditorExtensionConfig | undefined): E
 
 export function EditorWidget({
   value,
-  onChange,
+  onValueChange,
   dir = 'ltr',
   readOnly = false,
-  ariaLabel,
-  ariaDescribedBy,
+  'aria-label': ariaLabel,
+  'aria-describedby': ariaDescribedBy,
   media,
   onError,
   className,
@@ -369,7 +302,7 @@ export function EditorWidget({
 
   return (
     <section
-      className={cn('EditorWidget @container grid min-w-0 gap-2 text-[var(--openprim-color-fg)]', className)}
+      className={`EditorWidget @container grid min-w-0 gap-2 text-[var(--openprim-color-fg)] ${className ?? ''}`}
       data-editor-widget=""
       data-read-only={readOnly ? 'true' : 'false'}
       dir={dir}
@@ -441,12 +374,11 @@ export function EditorWidget({
         >
           <RichTextEditor
             value={value}
-            onChange={onChange}
+            onValueChange={onValueChange}
             dir={dir}
             aria-label={ariaLabel}
             aria-describedby={ariaDescribedBy}
             readOnly={readOnly}
-            className={EDITOR_SURFACE_CLASSES}
             extensions={extensions}
             renderToolbar={readOnly
               ? () => null
