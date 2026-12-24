@@ -13,6 +13,7 @@ import {
   RefundExceedsPaidError,
   WebhookVerificationError,
 } from './errors.js'
+import { TWO_DECIMALS_AT_STRIPE } from './stripe-amount.js'
 
 // ── Provider wire shapes ─────────────────────────────────────────────────────
 
@@ -461,7 +462,7 @@ function otherPaypalBookings(refundKey: string, id: string, refund: RefundConfir
  * Where else a Stripe refund may be in the ledger. Earlier versions booked it under the payment's ID after `executeRefund` and
  * under the charge key from the webhook, and a purchase books it under the key of its request.
  */
-function otherBookings(refundKey: string, refund: RefundConfirmInput): AppendEntryInput['sameAs'] {
+function otherBookings(refundKey: string, refund: RefundConfirmInput, delta: bigint): AppendEntryInput['sameAs'] {
   if (refund.providerRef !== undefined && !STRIPE_REFUND_ID.test(refund.providerRef)) return otherPaypalBookings(refundKey, refund.providerRef, refund)
 
   const [kind, , last, ...rest] = refundKey.split(':')
@@ -470,9 +471,9 @@ function otherBookings(refundKey: string, refund: RefundConfirmInput): AppendEnt
 
   const { chargeKey, providerChargeId, requestKey } = refund
   const keyOfCharge = idempotencyKey(['refund', chargeKey, id])
+  const names = [keyOfCharge, ...(providerChargeId === undefined ? [] : [idempotencyKey(['refund', providerChargeId, id])])]
   const keys = [
-    keyOfCharge,
-    ...(providerChargeId === undefined ? [] : [idempotencyKey(['refund', providerChargeId, id])]),
+    ...names,
     ...(requestKey !== undefined && REQUEST_KEY.test(requestKey) ? [requestKey] : []),
   ].filter((key) => key !== refundKey)
   // Without the payment's ID one of the keys is unknown: the caller passed some of the fields, or a result from an earlier version.
@@ -482,7 +483,12 @@ function otherBookings(refundKey: string, refund: RefundConfirmInput): AppendEnt
     const start = isOwnKey && !STRIPE_PAYMENT_ID.test(chargeKey) ? 'refund:pi_' : 'refund:'
     return { id, keys, search: { start, end: `:${id}` } }
   }
-  return keys.length > 0 ? { id, keys } : undefined
+  if (keys.length === 0) return undefined
+  // Versions up to 0.5.0 booked these currencies as Stripe counts them. The share of a seller has a key of its own, and can be a
+  // hundredth of the refund, so this is only for the refund itself.
+  const inHundredths = TWO_DECIMALS_AT_STRIPE.has(refund.currency.toUpperCase()) && providerChargeId !== undefined
+    && (names.includes(refundKey) || REQUEST_KEY.test(refundKey))
+  return { id, keys, ...(inHundredths ? { otherDeltas: [delta * 100n] } : {}) }
 }
 
 /**
@@ -506,7 +512,7 @@ export async function confirmRefund(
     })
   }
 
-  const sameAs = otherBookings(refundKey, refund)
+  const sameAs = otherBookings(refundKey, refund, -refund.amount)
   await ledger.append({
     key: refundKey,
     delta: -refund.amount,
@@ -528,13 +534,13 @@ export async function confirmRefundFailed(
   await confirmRefund(refundKey, refund, { ledger })
   const failed = (key: string) => idempotencyKey(['refund_failed', key])
   // Where the refund can have another key, this entry can, too.
-  const sameAs = otherBookings(refundKey, refund)
+  const sameAs = otherBookings(refundKey, refund, refund.amount)
   await ledger.append({
     key: failed(refundKey),
     delta: refund.amount,
     currency: refund.currency,
     reason: `refund_failed:${refund.chargeKey}:${refundKey}`,
-    ...(sameAs && sameAs.keys.length > 0 ? { sameAs: { id: sameAs.id, keys: sameAs.keys.map(failed) } } : {}),
+    ...(sameAs && sameAs.keys.length > 0 ? { sameAs: { id: sameAs.id, keys: sameAs.keys.map(failed), ...(sameAs.otherDeltas ? { otherDeltas: sameAs.otherDeltas } : {}) } } : {}),
   })
 }
 

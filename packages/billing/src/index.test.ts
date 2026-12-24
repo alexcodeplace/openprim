@@ -1113,6 +1113,29 @@ describe('refundCharge and confirmRefund', () => {
       expect((await entries(db)).sort()).toEqual([taken, `refund:charge-1:${id}`].sort())
     })
 
+    describe.each(['ISK', 'UGX'])('in %s, which earlier versions booked as Stripe counts it', (currency) => {
+      const event = { ...refund, chargeKey: 'charge-1', amount: 5000n, currency }
+
+      it.each([`refund:pi_1:${id}`, requestKey])('is found under %s, also when it fails later', async (key) => {
+        const db = await createTestDb()
+        const ledger = dbLedger(db)
+        await ledger.append({ key, delta: -500_000n, currency, reason: 'refund' })
+        await confirmRefund(`refund:charge-1:${id}`, event, { ledger })
+        expect(await entries(db)).toEqual([key])
+        await ledger.append({ key: idempotencyKey(['refund_failed', key]), delta: 500_000n, currency, reason: 'refund_failed' })
+        await confirmRefundFailed(`refund:charge-1:${id}`, event, { ledger })
+        expect(await entries(db)).toHaveLength(2)
+      })
+
+      it('is not taken for the share of a seller that is a hundredth of it', async () => {
+        const db = await createTestDb()
+        const ledger = dbLedger(db)
+        await confirmRefund(`refund:charge-1:${id}`, event, { ledger })
+        await confirmRefund(`refund:seller-a:${id}`, { ...event, amount: 50n }, { ledger })
+        expect(await entries(db)).toHaveLength(2)
+      })
+    })
+
     it('is booked when another refund at Stripe was booked for the same request', async () => {
       const db = await createTestDb()
       const ledger = dbLedger(db)

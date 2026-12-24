@@ -50,7 +50,8 @@ export interface PaypalSubscriptionTransactionQuery { readonly subscriptionId: s
 
 const INPUT: PaypalSubscriptionErrorCode = 'PAYPAL_SUBSCRIPTION_INVALID_INPUT'
 const OUTPUT: PaypalSubscriptionErrorCode = 'PAYPAL_SUBSCRIPTION_INVALID_RESPONSE'
-const CURRENCIES = new Set(['AUD','BRL','CAD','CHF','CZK','DKK','EUR','GBP','HKD','HUF','ILS','JPY','MXN','MYR','NOK','NZD','PHP','PLN','SEK','SGD','THB','TWD','USD'])
+/** The currencies that PayPal takes for a subscription. */
+export const SUBSCRIPTION_CURRENCIES: ReadonlySet<string> = new Set(['AUD','BRL','CAD','CHF','CZK','DKK','EUR','GBP','HKD','HUF','ILS','JPY','MXN','MYR','NOK','NZD','PHP','PLN','SEK','SGD','THB','TWD','USD'])
 function fail(code: PaypalSubscriptionErrorCode, field: string): never { throw new PaypalSubscriptionError(code, field) }
 function object(value: unknown, field: string): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return fail(OUTPUT, field)
@@ -80,7 +81,7 @@ function instant(value: unknown, field: string, code = OUTPUT): string {
 }
 function money(value: unknown, field: string): PaypalSubscriptionMoney {
   const row = object(value, field)
-  if (typeof row.currency_code !== 'string' || !CURRENCIES.has(row.currency_code) || typeof row.value !== 'string' || !/^(0|[1-9][0-9]{0,17})(?:\.[0-9]{1,2})?$/.test(row.value)) return fail(OUTPUT, field)
+  if (typeof row.currency_code !== 'string' || !SUBSCRIPTION_CURRENCIES.has(row.currency_code) || typeof row.value !== 'string' || !/^(0|[1-9][0-9]{0,17})(?:\.[0-9]{1,2})?$/.test(row.value)) return fail(OUTPUT, field)
   try { return { currency: row.currency_code, amountMinor: decimalToMinorUnits(row.value, row.currency_code) } }
   catch { return fail(OUTPUT, field) }
 }
@@ -95,7 +96,7 @@ export function subscriptionCreateBody(input: PaypalSubscriptionInput | PaypalSu
   if ('customId' in input) body.custom_id = text(input.customId, 'customId')
   if (input.recurring) {
     const { currency, amountMinor, sequence } = input.recurring
-    if (!CURRENCIES.has(currency) || typeof amountMinor !== 'bigint' || amountMinor <= 0n || amountMinor > 999_999_999_999_999_999n
+    if (!SUBSCRIPTION_CURRENCIES.has(currency) || typeof amountMinor !== 'bigint' || amountMinor <= 0n || amountMinor > 999_999_999_999_999_999n
       || !Number.isInteger(sequence) || sequence < 1 || sequence > 12) return fail(INPUT, 'recurring price')
     let value: string
     try { value = minorUnitsToDecimal(amountMinor, currency) } catch { return fail(INPUT, 'recurring price') }

@@ -94,8 +94,9 @@ cancelled shipment refunds nothing. Sellers use the calls of `/fulfillment`, whi
 
 ### Purchases that nobody pays
 
-A purchase that is `ready` keeps its promotion code and the buyer's credit until somebody cancels it, also after `expiresAt`. So run a
-timer: `listPurchasesForReconciliation` returns the open ones, and for each one that is `ready` and too old, call
+A purchase that is `ready` keeps its promotion code and the buyer's credit until somebody cancels it, also after `expiresAt`. Only the
+code comes back earlier, when the same buyer starts another purchase after that time. So run a timer: `listPurchasesForReconciliation`
+returns the open ones, and for each one that is `ready` and too old, call
 `cancelReadyPurchase(tx, purchaseDeps, system, purchase.purchaseId)`.
 
 ### PayPal
@@ -209,6 +210,10 @@ that same transaction. Missing issuer/party or an unrepresentable original tax a
 back the stock/promotion/credit/order claims. Later configuration, credential selection or
 buyer profile changes do not rewrite the original promise. A paid purchase created outside
 this wrapper cannot be retroactively assigned a current invoice plan.
+
+`MARKETPLACE_DOCUMENT_UNCONFIGURED` says that something is missing. Its `field` says what, and its message has the details for your log:
+`policy` is a rule that your own settings don't have, `issuer` is a seller without a fitting invoice account, `buyerParty` is a buyer without
+a name, `purchase` was made without this wrapper, and `saleDocument` is an invoice that has to be issued before its credit note.
 
 On actual paid events call `prepareMarketplaceSaleDocuments`; on an executed finance refund
 call `prepareMarketplaceRefundDocuments` with its real purchase/refund identities. Invoice

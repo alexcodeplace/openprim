@@ -343,6 +343,21 @@ describe('billing/paypal', () => {
     expect(fetchMock).not.toHaveBeenCalledWith(expect.stringContaining('/v2/payments/captures/SALE-1'), expect.anything())
   })
 
+  it.each([
+    ['JPY', 1200n, '1200'], ['HUF', 120_000n, '1200'], ['TWD', 120_000n, '1200'], ['CHF', 120_000n, '1200.00'],
+  ])('refunds a recurring sale in %s, as a subscription can be paid in it', async (currency, amountMinor, total) => {
+    const sent: unknown[] = []
+    const fetchMock = async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith('/v1/oauth2/token')) return jsonResponse(200, { access_token: 'access-token' })
+      const { amount } = JSON.parse(String(init?.body)) as { amount: unknown }
+      sent.push(amount)
+      return jsonResponse(201, { id: 'REFUND-1', state: 'completed', amount })
+    }
+    await expect(createProvider(fetchMock as unknown as typeof fetch).refundSale({ providerChargeId: 'SALE-1', amountMinor, currency, refundKey: 'staff-refund-1' }))
+      .resolves.toMatchObject({ kind: 'confirmed', amountMinor, currency })
+    expect(sent).toEqual([{ total, currency }])
+  })
+
   it('confirms a refund of a recurring sale when PayPal writes its amount with a minus', async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => String(input).endsWith('/v1/oauth2/token')
       ? jsonResponse(200, { access_token: 'access-token' })
@@ -362,7 +377,9 @@ describe('billing/paypal', () => {
     fetchMock.mockRejectedValueOnce(new Error('network outcome unknown'))
     await expect(provider.refundSale(request)).resolves.toEqual({ kind: 'pending_or_unknown' })
     const calls = fetchMock.mock.calls.length
-    await expect(provider.refundSale({ ...request, currency: 'JPY' })).resolves.toEqual({ kind: 'definite_failure', code: 'INVALID_INPUT' })
+    for (const wrong of [{ currency: 'KWD' }, { currency: 'usd' }, { currency: 'HUF' }, { currency: 'TWD' }, { amountMinor: 0n }]) {
+      await expect(provider.refundSale({ ...request, ...wrong })).resolves.toEqual({ kind: 'definite_failure', code: 'INVALID_INPUT' })
+    }
     await expect(provider.refundSale({ ...request, providerChargeId: '../CAPTURE' })).resolves.toEqual({ kind: 'definite_failure', code: 'INVALID_INPUT' })
     await expect(provider.refundSale({ ...request, refundKey: 'x'.repeat(39) })).resolves.toEqual({ kind: 'definite_failure', code: 'INVALID_INPUT' })
     expect(fetchMock).toHaveBeenCalledTimes(calls)

@@ -184,6 +184,15 @@ describe('redeemVoucher (real Postgres)', () => {
     ).rejects.toSatisfy((e: unknown) => isVoucherWrongVendorError(e))
   })
 
+  it('gives another vendor the same answer when the voucher was used or has ended', async () => {
+    const used = await issueOne('33333333-3333-4333-8333-333333333333')
+    await db.transaction((tx) => redeemVoucher(tx, { voucherId: used.id, scanningVendorId: 'vendor-a' }))
+    const ended = await issueOne('44444444-4444-4444-8444-444444444444', { expiresAt: new Date('2020-01-01T00:00:00.000Z') })
+    for (const { id: voucherId } of [used, ended]) {
+      await expect(db.transaction((tx) => redeemVoucher(tx, { voucherId, scanningVendorId: 'vendor-b' }))).rejects.toSatisfy(isVoucherWrongVendorError)
+    }
+  })
+
   it('NULL vendor_id redeems for any scanning vendor', async () => {
     const orderId = '22222222-2222-4222-8222-222222222222'
     const voucher = await issueOne(orderId, { vendorId: null })

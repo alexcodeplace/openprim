@@ -8,7 +8,7 @@ import { connectInvoiceIssuer, getInvoiceIssuer, listInvoiceIssuers, invoiceIssu
 import { ownedVendor, now } from '../settlement/rows.js'
 import { marketplaceInvoiceSelection, marketplaceInvoiceCurrent, type MarketplaceDocumentsSchema } from './schema.js'
 import type { MarketplaceInvoiceScope, MarketplaceIssuerAudience, SelectVendorInvoiceIssuerInput, VendorInvoiceSelection } from './types.js'
-import { MarketplaceDocumentError, safely, integrity, stored } from './errors.js'
+import { MarketplaceDocumentError, safely, integrity, stored, unconfigured } from './errors.js'
 import { issuerScope } from './keys.js'
 import * as v from './validate.js'
 import * as capture from './capture.js'
@@ -24,7 +24,9 @@ export async function checkedIssuer<S extends MarketplaceDocumentsSchema>(q: Que
   }
   const issuer = await getInvoiceIssuer(q, owner, id)
   if (!issuer) throw new MarketplaceDocumentError('MARKETPLACE_DOCUMENT_NOT_FOUND')
-  if ((active && !issuer.active) || !issuer.currencies.includes(currency) || !issuer.languages.includes(language)) throw new MarketplaceDocumentError('MARKETPLACE_DOCUMENT_UNCONFIGURED')
+  if ((active && !issuer.active) || !issuer.currencies.includes(currency) || !issuer.languages.includes(language)) {
+    throw unconfigured('issuer', `Invoice account ${id} is not active, or not for ${currency} and ${language}`)
+  }
   return issuer
 }
 async function ownerScope<S extends MarketplaceDocumentsSchema>(q: Querier<S>, scope: MarketplaceInvoiceScope, caller: Caller, audience: MarketplaceIssuerAudience) {

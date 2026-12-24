@@ -1,6 +1,6 @@
 import { assertPaypalPayout, payoutFetch, readPaypalPayout, submitPaypalPayout } from './payouts.js'
 import type { PayoutOutcome, PayoutProvider, PayoutRequest } from '../payouts.js'
-import { type PaypalSubscription, type PaypalSubscriptionInput, type PaypalSubscriptionStateInput, subscriptionFetch, subscriptionRequest, type PaypalSubscriptionRevisionInput, type PaypalSubscriptionRevision, type PaypalSubscriptionTransactionQuery, type PaypalSubscriptionTransaction } from './subscription-management.js'
+import { type PaypalSubscription, type PaypalSubscriptionInput, type PaypalSubscriptionStateInput, SUBSCRIPTION_CURRENCIES, subscriptionFetch, subscriptionRequest, type PaypalSubscriptionRevisionInput, type PaypalSubscriptionRevision, type PaypalSubscriptionTransactionQuery, type PaypalSubscriptionTransaction } from './subscription-management.js'
 import {
   idempotencyKey,
   type ChargeResult,
@@ -258,9 +258,13 @@ class PaypalProvider implements PaymentProvider, PayoutProvider {
    */
   async refundSale(req: RefundReconciliationRequest): Promise<RefundReconciliationResult> {
     if (!/^[A-Za-z0-9_-]{1,128}$/.test(req.providerChargeId) || !/^[A-Za-z0-9._:-]{1,38}$/.test(req.refundKey)
-      || !['USD', 'EUR', 'GBP', 'ILS', 'AUD', 'CAD'].includes(req.currency)
-      || req.amountMinor <= 0n)
+      || !SUBSCRIPTION_CURRENCIES.has(req.currency))
       return { kind: 'definite_failure', code: 'INVALID_INPUT' }
+    try {
+      checkPaypalAmount(req.amountMinor, req.currency)
+    } catch {
+      return { kind: 'definite_failure', code: 'INVALID_INPUT' }
+    }
     try {
       const refund = await this.client.refundSale(req)
       const state = refund.state ?? refund.status
