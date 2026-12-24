@@ -20,7 +20,7 @@
 | --- | --- |
 | `const { rows } = await db.execute(query)` | `const rows = await db.execute(query)` |
 | `(await db.execute(query)).rows[0]` | `(await db.execute(query))[0]` |
-| `Array.isArray(result) ? result : result.rows` | `result`. A helper like this still works until you delete it |
+| `Array.isArray(result) ? result : result.rows` | `result`. A helper like this still runs until you delete it, but TypeScript no longer knows `result.rows` |
 | `(await db.execute(query)).rowCount`, also `rowsAffected`, `affectedRows` or `count` | `(await db.execute(query)).length`, with `RETURNING id` at the end of the query |
 | `await db.batch([db.execute(query)])` of the Neon client gives an object with `rows` for it | gives the rows |
 | `(await fromDrizzle(db).execute(query)).rows` | `await fromDrizzle(db).execute(query)` |
