@@ -154,92 +154,43 @@ assert.equal(mailResult.provider, 'fake')
 assert.deepEqual(capturedMailMessage, smokeMailMessage)
 console.log('SMOKE PASS: mail createMail fake adapter captures MailMessage round-trip')
 
-// @openprim/auth — offline custom engine: forged/expired → null; valid → principal; pepper password round-trip
-import { createAuth } from '@openprim/auth'
-import {
-  createCustomEngine,
-  hashPassword as hashAuthPassword,
-  signSession,
-} from '@openprim/auth/engine-custom'
-
-const CREATE_AUTH_USERS = `
-  CREATE TABLE auth_users (
-    id text PRIMARY KEY,
-    email text NOT NULL UNIQUE,
-    password_hash text,
-    session_version integer NOT NULL DEFAULT 0,
-    roles text NOT NULL DEFAULT '["user"]',
-    status text NOT NULL DEFAULT 'active',
-    created_at timestamptz NOT NULL
-  )
-`
-const CREATE_USER_SESSIONS = `
-  CREATE TABLE user_sessions (
-    id text PRIMARY KEY,
-    user_id text NOT NULL REFERENCES auth_users(id),
-    refresh_token_hash text NOT NULL,
-    previous_refresh_token_hash text,
-    last_refreshed_at timestamptz,
-    expires_at timestamptz NOT NULL,
-    status text NOT NULL DEFAULT 'active'
-  )
-`
+// @openprim/auth — sign-in, renewal, a forged token, another website, sign-out
+import { createCustomAuth, pushSchema as pushAuthSchema } from '@openprim/auth/engine-custom'
 
 const authDb = createPgliteClient()
-await authDb.$client.exec(CREATE_AUTH_USERS)
-await authDb.$client.exec(CREATE_USER_SESSIONS)
-
-const authPepper = { currentVersion: 'v1', secrets: { v1: 'smoke-pepper-binding' } }
-const authEngine = createCustomEngine({
+await pushAuthSchema(authDb)
+const authOrigin = 'https://app.example.com'
+const auth = createCustomAuth({
   db: authDb,
+  origin: authOrigin,
+  roles: { viewer: ['content.read'], editor: ['content.publish'] },
   jwtSecrets: ['smoke-jwt-secret'],
-  pepper: authPepper,
+  pepper: 'smoke-pepper',
 })
-const auth = createAuth(authEngine)
+const { userId: authUserId } = await auth.createUser({ email: 'smoke@example.com', password: 'smoke-pass', roles: ['editor'] })
 
-const { userId } = await authEngine.createUser({ email: 'smoke@example.com', password: 'smoke-pass' })
-const signedIn = await authEngine.signIn({ email: 'smoke@example.com', password: 'smoke-pass' })
+/** The cookies that an answer sets, as the browser sends them with its next request. */
+const cookiesOf = (answer) => answer.getSetCookie().map((cookie) => cookie.split(';')[0]).join('; ')
+const authRequest = (cookie, origin = authOrigin) => ({ method: 'POST', headers: new Headers({ origin, cookie }) })
 
-const realSid = signedIn.principal.sessionId
+const signInAnswer = new Headers()
+await auth.signIn(authRequest(''), { email: 'smoke@example.com', password: 'smoke-pass' }, signInAnswer)
+const authCookies = cookiesOf(signInAnswer)
+const signedInUser = await auth.require(authRequest(authCookies), 'editor', new Headers())
+assert.equal(signedInUser.userId, authUserId)
+assert.deepEqual(signedInUser.capabilities, ['content.read', 'content.publish'])
 
-// negative: malformed token → null (structure gate)
-await assert.equal(
-  await auth.getSession(new Headers({ authorization: 'Bearer not-a-jwt' })),
-  null,
-)
+// The access token alone, with another signature: nobody. The rest of it is right, so this tests the signature.
+const [authHeader, authPayload] = /access_token=([^;]+)/.exec(authCookies)[1].split('.')
+assert.equal(await auth.getSession(authRequest(`access_token=${authHeader}.${authPayload}.${'A'.repeat(43)}`), new Headers()), null)
+await assert.rejects(auth.require(authRequest(authCookies, 'https://other.example'), 'viewer', new Headers()), { name: 'WrongOriginError' })
 
-// negative: FORGED signature — valid structure, real active session row, matching
-// sv, future exp, but signed with an attacker secret NOT in jwtSecrets. Every gate
-// except HMAC verification would pass, so this isolates signature verification: it
-// goes null ONLY because the signature does not verify. (Proves forged-token /
-// alg-confusion rejection is real, not masked by an orthogonal check.)
-const forgedToken = await signSession(
-  { sub: userId, sid: realSid, sv: 0, roles: ['user'] },
-  'attacker-wrong-secret',
-  900,
-)
-await assert.equal(await auth.getSession(new Headers({ authorization: `Bearer ${forgedToken}` })), null)
-
-// negative: TIME-EXPIRED — correct secret, real active session row, matching sv,
-// but exp in the past. Sig + sv + session-existence all pass, so this isolates the
-// stateless expiry check: it goes null ONLY because the token is expired.
-const expiredToken = await signSession(
-  { sub: userId, sid: realSid, sv: 0, roles: ['user'] },
-  'smoke-jwt-secret',
-  -120,
-)
-await assert.equal(await auth.getSession(new Headers({ authorization: `Bearer ${expiredToken}` })), null)
-
-const validPrincipal = await auth.getSession(
-  new Headers({ authorization: `Bearer ${signedIn.accessToken}` }),
-)
-assert.equal(validPrincipal?.userId, signedIn.principal.userId)
-assert.equal(validPrincipal?.sessionId, signedIn.principal.sessionId)
-
-const authStored = await hashAuthPassword('smoke-pass', authPepper)
-assert.equal(await authEngine.verifyPassword('smoke-pass', authStored), true)
-
-console.log('SMOKE PASS: auth custom engine getSession + pepper password round-trip (offline)')
+const renewAnswer = new Headers()
+const renewedUser = await auth.getSession(authRequest(/refresh_token=[^;]+/.exec(authCookies)[0]), renewAnswer)
+assert.equal(renewedUser?.userId, authUserId)
+await auth.signOut(authRequest(cookiesOf(renewAnswer)), new Headers())
+assert.equal(await auth.getSession(authRequest(cookiesOf(renewAnswer)), new Headers()), null)
+console.log('SMOKE PASS: auth signs in, renews, refuses a forged token and another website, and signs out')
 
 // @openprim/tenancy — RLS structural floor + fk fail-closed + triad caps + deny missing membership
 import { createTenancy, createMemoryTenancyStore } from '@openprim/tenancy'

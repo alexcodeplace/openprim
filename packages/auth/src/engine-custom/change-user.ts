@@ -1,10 +1,10 @@
 import { and, eq, sql, type SQL } from 'drizzle-orm'
 import type { PostgresTransaction, TransactionalDatabase } from '@openprim/db'
 import type { D1BatchItem } from '@openprim/db/sqlite/d1'
-import { LastOfRoleError, UserNotFoundError } from '../index.js'
+import { LastOfRoleError, UserNotFoundError } from '../errors.js'
 import { hasD1Storage } from './d1-session-storage.js'
 import type { AuthUsersTable, CustomAuthSchema } from './schema.js'
-import { revokeServiceTokensForUser } from './service-token.js'
+import { revokeServiceKeys } from './service-token.js'
 
 type Db<S extends Record<string, unknown>> = TransactionalDatabase<S> | PostgresTransaction<S>
 /** Ends what the engine does not know, such as the tokens of connected apps. */
@@ -34,7 +34,7 @@ export async function changeUser<S extends Record<string, unknown>>(
   },
 ): Promise<void> {
   const { authUsers, userSessions, serviceTokens } = tables
-  const notFound = () => new UserNotFoundError(`user not found: ${userId}`, userId)
+  const notFound = () => new UserNotFoundError(userId)
   const holders = keepOne === undefined ? undefined : and(eq(authUsers.status, 'active'), hasRole(db, authUsers, keepOne))
 
   if (hasD1Storage(db)) {
@@ -80,7 +80,7 @@ export async function changeUser<S extends Record<string, unknown>>(
     if (!changed) throw notFound()
     if (ends) await tx.update(userSessions).set({ status: 'revoked' }).where(eq(userSessions.userId, userId))
     if (ends !== 'all') return
-    await revokeServiceTokensForUser(tx, serviceTokens, userId)
+    await revokeServiceKeys(tx, serviceTokens, userId)
     await endTokens?.(tx, userId)
   }, { isolationLevel: 'read committed' })
 }

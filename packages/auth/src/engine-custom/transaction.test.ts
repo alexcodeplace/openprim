@@ -3,8 +3,8 @@ import { eq, sql } from 'drizzle-orm'
 import { pgTable, text } from 'drizzle-orm/pg-core'
 import { createPgliteClient } from '@openprim/db/pglite'
 import { isTransactionCapabilityError } from '@openprim/db'
-import { createCustomEngine, customAuthSchema, authUsers, userSessions, authUsersCreationSql,
-  userSessionsCreationSql, serviceTokensCreationSql } from './index.js'
+import { createCustomEngine } from './engine.js'
+import { customAuthSchema, authUsers, userSessions, authUsersCreationSql, userSessionsCreationSql, serviceTokensCreationSql } from './schema.js'
 
 const profile = pgTable('auth_transaction_profile', {
   userId: text('user_id').primaryKey().references(() => authUsers.id),

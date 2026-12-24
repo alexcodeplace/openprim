@@ -399,11 +399,11 @@ if (mailBytes > 32 * 1024) {
 }
 console.log(`ZERO-DEP PASS: mail core bundle ${mailBytes} bytes, no ESP SDKs`)
 
-// @openprim/auth core — zero runtime deps
+// @openprim/auth core — nothing but our own helpers
 const authCoreEntry = 'tmp-auth-core-entry.mjs'
 writeFileSync(
   authCoreEntry,
-  "import { createAuth, getSession, hasPermission } from '@openprim/auth'; globalThis.x = [createAuth, getSession, hasPermission];",
+  "import { createAuth } from '@openprim/auth'; globalThis.x = [createAuth];",
 )
 
 const authCoreResult = await build({
@@ -417,7 +417,7 @@ rmSync(authCoreEntry)
 
 const authCoreOut = authCoreResult.outputFiles[0].text
 const authCoreBytes = Buffer.byteLength(authCoreOut, 'utf8')
-const authCoreForbidden = ['@openprim/util', '@openprim/db', 'better-auth', 'jose', 'drizzle-orm']
+const authCoreForbidden = ['@openprim/db', 'better-auth', 'jose', 'drizzle-orm']
 for (const token of authCoreForbidden) {
   if (authCoreOut.includes(token)) {
     console.error(`ZERO-DEP FAIL: auth core bundle contains forbidden token: ${token}`)
@@ -428,13 +428,13 @@ if (authCoreBytes > 32 * 1024) {
   console.error(`ZERO-DEP FAIL: auth core bundle too large (${authCoreBytes} bytes)`)
   process.exit(1)
 }
-console.log(`ZERO-DEP PASS: auth core bundle ${authCoreBytes} bytes, no util/db/jose/better-auth`)
+console.log(`ZERO-DEP PASS: auth core bundle ${authCoreBytes} bytes, no db/jose/better-auth`)
 
 // @openprim/auth/engine-custom — no jose / better-auth
 const authCustomEntry = 'tmp-auth-custom-entry.mjs'
 writeFileSync(
   authCustomEntry,
-  "import { createCustomEngine, signSession } from '@openprim/auth/engine-custom'; globalThis.x = [createCustomEngine, signSession];",
+  "import { createCustomAuth } from '@openprim/auth/engine-custom'; globalThis.x = [createCustomAuth];",
 )
 
 const authCustomResult = await build({

@@ -10,21 +10,15 @@
  *     → search-index + audit-log + notifications fan-out (email channel composes mail) + realtime envelope
  *
  * The security property under test is FAIL-CLOSED composition across TWO boundaries (one more than
- * saas-admin's single gate): the auth capability gate AND the upload trust boundary. A caller without
- * the publish capability — or a forged attachment (a script-bearing SVG posing as an image) — produces
+ * saas-admin's single gate): the auth gate AND the upload trust boundary. A caller who is
+ * no member — or a forged attachment (a script-bearing SVG posing as an image) — produces
  * ZERO downstream side effects: nothing indexed, audited, or announced. realtime is type-only (its
  * `/server` delivery is host-owned), so the flow builds the typed envelope but does not deliver it.
  */
 import { beforeEach, describe, expect, it } from 'vitest'
-import {
-  PermissionDeniedError,
-  getSession,
-  requirePermission,
-  type AuthEngine,
-  type Principal,
-} from '@openprim/auth'
+import { RoleDeniedError, type Auth, type AuthRequest } from '@openprim/auth'
 import { listAudit, logAudit } from '@openprim/audit'
-import { bearer, createFakeAuthEngine } from '../src/blueprints/community/wiring/auth'
+import { bearer, createExampleAuth } from '../src/blueprints/community/wiring/auth'
 import {
   RejectedAttachmentError,
   validateAttachment,
@@ -43,8 +37,10 @@ const MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024
 
 type Follower = { userId: string; email: string }
 
+const ROLES = { reader: ['post:read'], member: ['post:create'] }
+
 type PublishDeps = {
-  authEngine: AuthEngine
+  auth: Auth<keyof typeof ROLES>
   index: PostIndex
   mail: CaptureMail
   notifications: FollowerNotifications
@@ -53,7 +49,7 @@ type PublishDeps = {
 }
 
 type PublishInput = {
-  callerHeaders: Headers
+  request: AuthRequest
   postId: string
   title: string
   body: string
@@ -72,9 +68,8 @@ async function runMemberPublish(
   deps: PublishDeps,
   input: PublishInput,
 ): Promise<{ postId: string; mime: string; realtime: PostPublishedEvent }> {
-  // 1. AUTH GATE — resolve the caller, require the publish capability (throws if absent).
-  const principal: Principal | null = await getSession(input.callerHeaders, deps.authEngine)
-  const authed = requirePermission('post:create')(principal)
+  // 1. AUTH GATE — who sent this, and are they a member (throws if not).
+  const authed = await deps.auth.require(input.request, 'member', new Headers())
 
   // 2. UPLOAD TRUST BOUNDARY — sniff the real content-type + enforce size (never the client's claim).
   const mime = validateAttachment(input.attachment, MAX_ATTACHMENT_BYTES)
@@ -134,28 +129,13 @@ describe('blueprint: community — member publish composes auth → uploads → 
   let index: PostIndex
 
   beforeEach(async () => {
-    // Community is single-scope: the Principal carries its capabilities directly (no tenancy layer).
-    const memberPrincipal: Principal = {
-      userId: 'u-member',
-      sessionId: 's-member',
-      roles: ['member'],
-      capabilities: ['post:create', 'post:read'],
-    }
-    const readerPrincipal: Principal = {
-      userId: 'u-reader',
-      sessionId: 's-reader',
-      roles: ['reader'],
-      capabilities: ['post:read'],
-    }
     capture = createCaptureMail()
     index = createPostIndex()
     deps = {
-      authEngine: createFakeAuthEngine(
-        new Map([
-          ['tok-member', memberPrincipal],
-          ['tok-reader', readerPrincipal],
-        ]),
-      ),
+      auth: createExampleAuth(ROLES, {
+        'tok-member': { userId: 'u-member', sessionId: 's-member', roles: ['member'] },
+        'tok-reader': { userId: 'u-reader', sessionId: 's-reader', roles: ['reader'] },
+      }),
       index,
       mail: capture,
       notifications: createFollowerNotifications(capture.mail),
@@ -169,7 +149,7 @@ describe('blueprint: community — member publish composes auth → uploads → 
 
   function validInput(overrides?: Partial<PublishInput>): PublishInput {
     return {
-      callerHeaders: bearer('tok-member'),
+      request: bearer('tok-member'),
       postId: 'p-1',
       title: 'Launch announcement',
       body: 'We just shipped the community blueprint.',
@@ -180,7 +160,7 @@ describe('blueprint: community — member publish composes auth → uploads → 
     }
   }
 
-  it('member with post:create + a valid image: published → indexed, audited, fanned out (inapp+email), realtime envelope built', async () => {
+  it('member + a valid image: published → indexed, audited, fanned out (inapp+email), realtime envelope built', async () => {
     const res = await runMemberPublish(deps, validInput())
     expect(res.mime).toBe('image/png')
     expect(res.realtime.type).toBe('post.published')
@@ -218,11 +198,11 @@ describe('blueprint: community — member publish composes auth → uploads → 
     expect(capture.sent).toHaveLength(0)
   })
 
-  it('reader without post:create: rejected at the auth gate (before upload validation) → zero side effects', async () => {
+  it('reader who is no member: rejected at the auth gate (before upload validation) → zero side effects', async () => {
     await expect(
-      // a valid image, but the caller lacks the capability — auth gate runs FIRST and short-circuits
-      runMemberPublish(deps, validInput({ callerHeaders: bearer('tok-reader') })),
-    ).rejects.toBeInstanceOf(PermissionDeniedError)
+      // a valid image, but the caller lacks the role — auth gate runs FIRST and short-circuits
+      runMemberPublish(deps, validInput({ request: bearer('tok-reader') })),
+    ).rejects.toBeInstanceOf(RoleDeniedError)
 
     const found = await index.search('launch')
     expect(found.groups).toHaveLength(0)

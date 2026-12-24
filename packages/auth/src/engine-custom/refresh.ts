@@ -1,7 +1,7 @@
 import { and, eq, gt, ne, sql } from 'drizzle-orm'
 import type { PostgresTransaction, Querier, TransactionalDatabase } from '@openprim/db'
 import { hashToken } from '@openprim/util/tokens'
-import { AuthError } from '../index.js'
+import { AuthError } from '../errors.js'
 import { hasD1Storage, revokeD1RefreshReplay } from './d1-session-storage.js'
 import { issueRefreshToken, refreshTokenSession } from './refresh-token.js'
 import { authUsers, userSessions } from './schema.js'

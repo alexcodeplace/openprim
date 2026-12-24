@@ -7,9 +7,8 @@ import { Miniflare } from 'miniflare'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { startNativeProofDatabase } from '../../../tools/native-financial-proof-db.mjs'
 import { createEmailOwnership, emailOwnershipCreationSql, isEmailOwnershipError } from './email-ownership.js'
-import {
-  authUsersCreationSql, createCustomEngine, customAuthSchema, userSessionsCreationSql,
-} from './engine-custom/index.js'
+import { createCustomEngine } from './engine-custom/engine.js'
+import { authUsersCreationSql, customAuthSchema, userSessionsCreationSql } from './engine-custom/index.js'
 
 const seedPassword = 'example owner password'
 const pepper = { currentVersion: 'v1', secrets: { v1: 'test owner pepper' } }

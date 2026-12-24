@@ -21,6 +21,7 @@ export default defineConfig(
     neverBundle: [
       '@openprim/util',
       '@openprim/util/crypto',
+      '@openprim/util/csrf',
       '@openprim/util/tokens',
       '@openprim/util/password',
       '@openprim/mail',

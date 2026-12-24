@@ -29,7 +29,7 @@ const INSIDE = [
   ['util', ['BudgetExceededError', 'ConfigError', 'InvalidInstantError', 'InvalidTimeZoneError', 'CacheHeaderError', 'IdempotencyValidationError', 'PreloadError', 'RelativeUrlError', 'HtmlTemplateContextError']],
   // Something broke inside, such as a table, a stored value or the database.
   ['affiliate', ['PayoutLedgerMismatchError', 'PayoutFundingMigrationError', 'ReferralSettingsNotFoundError']],
-  ['auth', ['ApiKeyLastUsedAtUpdateError', 'PasswordHasherError', 'EngineMismatchError']],
+  ['auth', ['ApiKeyLastUsedAtUpdateError', 'PasswordHasherError']],
   ['billing', ['BillingMigrateError']],
   ['commerce-cart', ['CartMigrateError']],
   ['commerce-catalog', ['CatalogMigrateError']],

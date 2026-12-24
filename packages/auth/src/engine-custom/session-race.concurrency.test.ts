@@ -2,7 +2,8 @@ import { eq } from 'drizzle-orm'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { hashToken } from '@openprim/util/tokens'
 import { startNativeProofDatabase } from '../../../../tools/native-financial-proof-db.mjs'
-import { authUsers, createCustomEngine, customAuthSchema, type PasswordHasher, userSessions } from './index.js'
+import { createCustomEngine, type PasswordHasher } from './engine.js'
+import { authUsers, customAuthSchema, userSessions } from './schema.js'
 import { GRACE_WINDOW_MS, rotateRefreshToken } from './refresh.js'
 import { CREATE_AUTH_USERS, CREATE_SERVICE_TOKENS, CREATE_USER_SESSIONS } from './test-ddl.js'
 
@@ -250,9 +251,9 @@ describe('two administrators who remove each other', () => {
       const results = await Promise.allSettled(bosses.map(({ userId }) => remove(userId)))
       expect(results.map(({ status }) => status).sort()).toEqual(['fulfilled', 'rejected'])
       expect(results.find(({ status }) => status === 'rejected')).toMatchObject({ reason: { code: 'AUTH_LAST_OF_ROLE' } })
-      const { users } = await engine().listUsers({ role: 'boss', status: 'active' })
-      expect(users).toHaveLength(1)
-      await engine().disableUser(users[0]!.id)
+      const { items } = await engine().listUsers({ role: 'boss', status: 'active' })
+      expect(items).toHaveLength(1)
+      await engine().disableUser(items[0]!.userId)
     }
   })
 })

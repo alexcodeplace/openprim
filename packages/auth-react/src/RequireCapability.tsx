@@ -1,22 +1,15 @@
 import type { ReactNode } from 'react'
-import { hasPermission } from '@openprim/auth'
 import { useCurrentUser } from './useCurrentUser.js'
 
 export interface RequireCapabilityProps {
   capability: string
+  /** What everybody else sees. */
   fallback?: ReactNode
   children: ReactNode
 }
 
-/**
- * UX-only capability guard — hides children when the current user lacks the capability.
- * Authorization path: `hasPermission` from `@openprim/auth`. The server route
- * MUST re-authorize; hiding a button is not access control.
- */
+/** Shows something only to people who may do this. It hides, and does not protect: your routes ask `auth.require`. */
 export function RequireCapability({ capability, fallback = null, children }: RequireCapabilityProps) {
   const { user, loading } = useCurrentUser()
-
-  if (loading || !user) return fallback
-
-  return hasPermission(user, capability) ? children : fallback
+  return !loading && user?.capabilities.includes(capability) ? children : fallback
 }
