@@ -1,5 +1,5 @@
 /** Tells the servers of a team what happens in it. Every address belongs to one team, and only its events go there. */
-import { createWebhooks, type WebhooksDb } from '@openprim/webhooks'
+import { createWebhooks } from '@openprim/webhooks'
 import type { On } from './db.js'
 
 export type WebhookOptions = {
@@ -13,8 +13,7 @@ export type WebhookOptions = {
 }
 
 export const createTeamWebhooks = (on: On, { secret, fetch }: WebhookOptions) => createWebhooks({
-  // It takes a client that knows only its own tables.
-  db: on as unknown as WebhooksDb,
+  db: on,
   secret,
   fetch,
   events: ['report.ready'],

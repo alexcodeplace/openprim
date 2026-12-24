@@ -5,11 +5,11 @@ import { and, desc, eq } from 'drizzle-orm'
 import { record, teamOf } from './audit.js'
 import { projects, reports, type Db } from './db.js'
 import type { AppJobs } from './jobs.js'
-import type { Plans } from './plans.js'
+import type { Counter } from './plans.js'
 
 const UUID = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/
 
-export function createProjects(db: Db, { jobs, plans: { metering } }: { jobs: AppJobs; plans: Plans }) {
+export function createProjects(db: Db, { jobs, counter }: { jobs: AppJobs; counter: Counter }) {
   return {
     async list(actor: Actor) {
       assertCan(actor, 'projects.read')
@@ -34,7 +34,7 @@ export function createProjects(db: Db, { jobs, plans: { metering } }: { jobs: Ap
       if (!UUID.test(id)) throw refusal('INVALID_INPUT', 422, 'id')
       const [project] = await db.select({ id: projects.id }).from(projects).where(and(eq(projects.id, projectId), eq(projects.teamId, teamId)))
       if (!project) throw refusal('NOT_FOUND', 404)
-      await metering.use({ account: teamId, meter: 'reports', units: 1n, idempotencyKey: id }, () => db.transaction(async (tx) => {
+      await counter.use({ account: teamId, meter: 'reports', units: 1n, idempotencyKey: id }, () => db.transaction(async (tx) => {
         const added = await tx.insert(reports).values({ id, teamId, projectId }).onConflictDoNothing().returning({ id: reports.id })
         // An earlier try saved it, and stopped before it was counted.
         if (added.length === 0) return

@@ -2,27 +2,29 @@
  * Keys with which the programs of a customer use the app. A key belongs to the team, so it goes on working when the person who made it leaves.
  * Revoke it then, if they can have kept it.
  */
+import { keyActor } from '@openprim/auth'
 import { dbApiKeys } from '@openprim/auth/api-keys'
 import { assertCan, type Actor } from '@openprim/util/actor'
 import { refusal } from '@openprim/util/calls'
 import { record, teamOf } from './audit.js'
 import type { Db } from './db.js'
-import type { Plans } from './plans.js'
+import { plans } from './plans.js'
 import type { Teams } from './teams.js'
 
 const CAPABILITIES = ['projects.read', 'reports.make']
 
-export function createApiKeys(db: Db, { plans, teams }: { plans: Plans; teams: Teams }) {
+export function createApiKeys(db: Db, { teams }: { teams: Teams }) {
   const keys = dbApiKeys(db, { isOwnerActive: async (teamId) => (await teams.getTenant(teamId))?.status === 'active' })
   return {
     /** Show `key` once. The database keeps only its hash. */
-    async issue(actor: Actor) {
+    async issue(actor: Actor, name: string) {
       assertCan(actor, 'keys.manage')
       const teamId = teamOf(actor)
-      await plans.needIntegrations(teamId)
+      await plans.assertCan(db, teamId, 'integrations')
+      if (!name.trim() || name.length > 100) throw refusal('INVALID_INPUT', 422, 'name')
       for (const capability of CAPABILITIES) assertCan(actor, capability)
       return db.transaction(async (tx) => {
-        const issued = await dbApiKeys(tx).issue({ owner: teamId, capabilities: CAPABILITIES })
+        const issued = await dbApiKeys(tx).issue({ owner: teamId, name, capabilities: CAPABILITIES })
         await record(tx, actor, 'key.issued', ['key', issued.id])
         return issued
       })
@@ -38,13 +40,12 @@ export function createApiKeys(db: Db, { plans, teams }: { plans: Plans; teams: T
         await record(tx, actor, 'key.revoked', ['key', id])
       })
     },
-    /** Who sends a request with `Authorization: Bearer <key>`. */
-    async actorOf(request: Request): Promise<Actor> {
-      const found = await keys.verify(/^Bearer (\S+)$/i.exec(request.headers.get('authorization') ?? '')?.[1] ?? '')
-      if (!found) throw refusal('INVALID_KEY', 401)
+    /** The program that has this key, or null. */
+    async actorOf(key: string): Promise<Actor | null> {
+      const actor = await keyActor(keys, key)
       // The plan can have ended since the key was made.
-      await plans.needIntegrations(found.owner)
-      return { userId: `key:${found.id}`, tenantId: found.owner, capabilities: found.capabilities }
+      if (actor) await plans.assertCan(db, teamOf(actor), 'integrations')
+      return actor
     },
   }
 }

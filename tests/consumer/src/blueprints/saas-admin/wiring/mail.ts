@@ -9,13 +9,13 @@ export function createEmails(adapter: MailAdapter, origin: string) {
     password: (to: string, secret: string) => mail.send({
       from: FROM, to, subject: 'Your password', text: `Choose your password here: ${origin}/password#token=${secret}`,
     }),
-    invitation: (to: string, team: { id: string; name: string }, secret: string) => mail.send({
+    invitation: (to: string, team: string, secret: string) => mail.send({
       // In one line, because somebody chose this name.
-      from: FROM, to, subject: `Join ${team.name.replace(/\s+/g, ' ')}`, text: `Open this link to join: ${origin}/join?team=${team.id}#secret=${secret}`,
+      from: FROM, to, subject: `Join ${team.replace(/\s+/g, ' ')}`, text: `Open this link to join: ${origin}/join#secret=${secret}`,
     }),
     /** `key` stays the same when the job runs again, so that Resend and Brevo send it once. */
-    paid: (to: string, until: Date, key: string) => mail.send({
-      from: FROM, to, subject: 'Thank you for your payment', text: `Your team has the Pro plan until ${until.toISOString().slice(0, 10)}.`, idempotencyKey: key,
+    planStarted: (to: string, key: string) => mail.send({
+      from: FROM, to, subject: 'Thank you for your payment', text: `Your team has the Pro plan now: ${origin}/plan`, idempotencyKey: key,
     }),
   }
 }

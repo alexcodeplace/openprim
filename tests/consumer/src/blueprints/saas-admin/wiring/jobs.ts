@@ -5,31 +5,22 @@ import { z } from 'zod'
 import type { SignIn } from './auth.js'
 import { projects, reports, type Db } from './db.js'
 import type { Emails } from './mail.js'
-import type { Plans } from './plans.js'
-import { invitationTo, type Teams } from './teams.js'
+import { plans } from './plans.js'
+import type { Teams } from './teams.js'
 import type { TeamWebhooks } from './webhooks.js'
 
-export type JobDeps = { emails: Emails; plans: Plans; signIn: SignIn; teams: Teams; webhooks: TeamWebhooks }
+export type JobDeps = { emails: Emails; signIn: SignIn; teams: Teams; webhooks: TeamWebhooks }
 
-export function createAppJobs(db: Db, { emails, plans, signIn: { auth, links }, teams, webhooks }: JobDeps) {
+export function createAppJobs(db: Db, { emails, signIn: { auth }, teams, webhooks }: JobDeps) {
   return createJobs({
     db,
     handlers: {
-      invitation: {
-        schema: z.object({ teamId: z.string(), userId: z.string() }),
-        // The link is made here, because the table of the jobs would keep its secret. Every try makes a new one, and the one before ends.
-        async run({ teamId, userId }) {
-          const [team, user] = [await teams.getTenant(teamId), await auth.getUser({ userId })]
-          if (!team || !user) return
-          await emails.invitation(user.email, team, await links.issue(db, { purpose: invitationTo(teamId), userId, minutes: 7 * 24 * 60 }))
-        },
-      },
-      paid: {
-        schema: z.object({ teamId: z.string(), until: z.string() }),
-        async run({ teamId, until }, job) {
+      planStarted: {
+        schema: z.object({ teamId: z.string() }),
+        async run({ teamId }, job) {
           const team = await teams.getTenant(teamId)
           const owner = team && await auth.getUser({ userId: team.ownerId })
-          if (owner) await emails.paid(owner.email, new Date(until), job.id)
+          if (owner) await emails.planStarted(owner.email, job.id)
         },
       },
       report: {
@@ -41,7 +32,7 @@ export function createAppJobs(db: Db, { emails, plans, signIn: { auth, links }, 
           const { teamId, projectId } = report
           // The slow part of your app goes here.
           const content = `${report.project}, since ${report.createdAt.toISOString().slice(0, 10)}`
-          const tellsOthers = await plans.hasIntegrations(teamId)
+          const tellsOthers = await plans.can(db, teamId, 'integrations')
           // The report and the news about it are saved together. A second run finds it done.
           await db.transaction(async (tx) => {
             const made = await tx.update(reports).set({ content }).where(and(eq(reports.id, reportId), isNull(reports.content))).returning({ id: reports.id })

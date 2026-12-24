@@ -60,7 +60,7 @@ export function createSignIn(db: Db, { emails, origin, secrets, background }: Si
     rateLimit: limit('emails', 3),
     visitorLimit: limitVisitors(limit('email-visitors', 20), address),
   })
-  return { auth, links, route }
+  return { auth, route }
 }
 
 export type SignIn = ReturnType<typeof createSignIn>

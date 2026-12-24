@@ -3,20 +3,22 @@
  * example runs on PGlite. In an app, `db` is `neon(url, schema)` from `@openprim/db/neon`, for example, and Drizzle Kit makes the tables.
  */
 import { sql } from 'drizzle-orm'
-import { bigint, index, pgTable, text, timestamp } from 'drizzle-orm/pg-core'
+import { index, pgTable, text, timestamp } from 'drizzle-orm/pg-core'
 import { auditSchema, pushSchema as pushAudit } from '@openprim/audit'
 import { apiKeysSchema, pushSchema as pushApiKeys } from '@openprim/auth/api-keys'
 import { customAuthSchema, pushSchema as pushAuth } from '@openprim/auth/engine-custom'
 import { linksSchema, pushSchema as pushLinks } from '@openprim/auth/links'
 import { billingSchema, pushSchema as pushBilling } from '@openprim/billing/store-db'
+import { pushSchema as pushSubscriptions, subscriptionSchema } from '@openprim/billing/subscriptions'
 import type { PostgresTransaction, Querier } from '@openprim/db'
 import { pglite } from '@openprim/db/pglite'
 import { pushSchema as pushRateLimits, rateLimitSchema } from '@openprim/db/rate-limit'
-import { entitlementsSchema, pushSchema as pushEntitlements } from '@openprim/entitlements'
+import { plansSchema, pushSchema as pushPlans } from '@openprim/entitlements/plans'
 import { jobsSchema, pushSchema as pushJobs } from '@openprim/jobs'
 import { ledgerSchema, pushSchema as pushLedger } from '@openprim/ledger'
-import { meteringSchema, pushSchema as pushMetering, type MeteringSchema } from '@openprim/metering'
-import { pushSchema as pushTeams, tenantSchema } from '@openprim/tenancy/store-db'
+import { meteringSchema, pushSchema as pushMetering } from '@openprim/metering'
+import { invitationsSchema, pushSchema as pushTeams } from '@openprim/tenancy/invitations'
+import { tenantSchema } from '@openprim/tenancy/store-db'
 import { pushSchema as pushWebhooks, webhooksSchema } from '@openprim/webhooks'
 
 const createdAt = timestamp('created_at', { withTimezone: true }).notNull().defaultNow()
@@ -38,22 +40,10 @@ export const reports = pgTable('reports', {
   createdAt,
 }, (table) => [index('reports_team_idx').on(table.teamId, table.createdAt)])
 
-/** Which team pays with which subscription at PayPal. */
-export const subscriptions = pgTable('subscriptions', {
-  id: text('id').primaryKey(),
-  teamId: text('team_id').notNull(),
-  /** Null until the first payment. */
-  paidUntil: timestamp('paid_until', { withTimezone: true }),
-  /** The payment that it is paid with until then, and how much that was, for when it is refunded. */
-  paymentId: text('payment_id'),
-  amount: bigint('amount', { mode: 'bigint' }),
-  createdAt,
-}, (table) => [index('subscriptions_team_idx').on(table.teamId, table.createdAt)])
-
 const schema = {
-  projects, reports, subscriptions,
-  ...customAuthSchema, ...linksSchema, ...apiKeysSchema, ...rateLimitSchema, ...tenantSchema, ...entitlementsSchema, ...meteringSchema,
-  ...billingSchema, ...ledgerSchema, ...auditSchema, ...jobsSchema, ...webhooksSchema,
+  projects, reports,
+  ...customAuthSchema, ...linksSchema, ...apiKeysSchema, ...rateLimitSchema, ...tenantSchema, ...invitationsSchema, ...plansSchema, ...meteringSchema,
+  ...billingSchema, ...subscriptionSchema, ...ledgerSchema, ...auditSchema, ...jobsSchema, ...webhooksSchema,
 }
 
 export async function createDb() {
@@ -63,10 +53,10 @@ export async function createDb() {
   await pushApiKeys(db)
   await pushRateLimits(db)
   await pushTeams(db)
-  await pushEntitlements(db)
-  // It takes a client that knows only its own tables.
-  await pushMetering(db as unknown as Querier<MeteringSchema>)
+  await pushPlans(db)
+  await pushMetering(db)
   await pushBilling(db)
+  await pushSubscriptions(db)
   await pushLedger(db)
   await pushAudit(db)
   await pushJobs(db)
@@ -78,9 +68,6 @@ export async function createDb() {
       id text PRIMARY KEY, team_id text NOT NULL, project_id text NOT NULL REFERENCES projects (id) ON DELETE CASCADE, content text,
       created_at timestamptz NOT NULL DEFAULT now())`,
     sql`CREATE INDEX IF NOT EXISTS reports_team_idx ON reports (team_id, created_at)`,
-    sql`CREATE TABLE IF NOT EXISTS subscriptions (
-      id text PRIMARY KEY, team_id text NOT NULL, paid_until timestamptz, payment_id text, amount bigint, created_at timestamptz NOT NULL DEFAULT now())`,
-    sql`CREATE INDEX IF NOT EXISTS subscriptions_team_idx ON subscriptions (team_id, created_at)`,
   ]) await db.execute(statement)
   return db
 }
