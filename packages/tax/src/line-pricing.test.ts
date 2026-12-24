@@ -107,8 +107,8 @@ describe('tax configured line pricing', () => {
   })
 
   it.each([
-    { unitAmountMinor: -1n }, { unitAmountMinor: 100 as unknown as bigint }, { quantity: 0 }, { quantity: 1.5 },
-    { quantity: 2147483648 }, { discountMinor: -1n }, { discountMinor: 358n },
+    { unitAmountMinor: -1n }, { unitAmountMinor: 100 as unknown as bigint }, { qty: 0 }, { qty: 1.5 },
+    { qty: 2147483648 }, { discountMinor: -1n }, { discountMinor: 358n },
     { priceMode: 'guessed' as TaxPriceLine['priceMode'] }, { currency: 'EUR' }, { id: '' },
     { rate: { basisPoints: 0.1, jurisdiction: 'x', ruleRef: 'y' } },
     { rate: { basisPoints: -1, jurisdiction: 'x', ruleRef: 'y' } },
