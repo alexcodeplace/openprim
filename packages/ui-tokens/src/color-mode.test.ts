@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { colorModeScript, getColorMode, setColorMode, subscribeToColorMode } from './index'
 
 const html = document.documentElement
@@ -12,8 +12,15 @@ function openPage(mode?: string) {
   new Function(script.textContent)()
 }
 
+// Node has a `localStorage` of its own that needs a file, so the test brings one.
+const stored = new Map<string, string>()
+beforeEach(() => vi.stubGlobal('localStorage', {
+  getItem: (key: string) => stored.get(key) ?? null,
+  setItem: (key: string, value: string) => { stored.set(key, value) },
+}))
 afterEach(() => {
-  localStorage.clear()
+  vi.unstubAllGlobals()
+  stored.clear()
   delete html.dataset.mode
 })
 
@@ -61,12 +68,10 @@ describe('color mode', () => {
   })
 
   it('works for this page when the browser keeps nothing', () => {
-    const blocked = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new DOMException('blocked') })
-    const unreadable = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new DOMException('blocked') })
+    // A browser that forbids it throws already when somebody touches it.
+    Object.defineProperty(globalThis, 'localStorage', { configurable: true, get() { throw new DOMException('blocked') } })
     setColorMode('dark')
     expect(getColorMode()).toBe('dark')
     expect(() => openPage()).not.toThrow()
-    blocked.mockRestore()
-    unreadable.mockRestore()
   })
 })
