@@ -1,11 +1,10 @@
 import type { SearchProvider } from '@openprim/search'
-import type { Querier } from '@openprim/db'
 import { createInTurn, isD1Client } from '@openprim/db/locking'
 import { sql } from 'drizzle-orm'
 import type { Actor } from '@openprim/util/actor'
 import { readContext } from './entries.js'
 import { buildContentQueryPredicate, type ContentDb } from './query.js'
-import { readRows } from './rows.js'
+import { readRows, type ContentSqlReader } from './rows.js'
 import type { ContentMigrationAdapter } from './schema.js'
 import { safeSnippet, SNIPPET_MARKERS } from './search-snippet.js'
 
@@ -48,7 +47,8 @@ export async function pushSearch(db: ContentDb, options?: ContentSearchOptions):
     await db.batch([first!, ...rest])
     return
   }
-  for (const statement of contentSearchSql('postgres', options)) await (db as Querier).execute(createInTurn(statement))
+  const postgres: ContentSqlReader = db
+  for (const statement of contentSearchSql('postgres', options)) await postgres.execute(createInTurn(statement))
 }
 
 export interface ContentSearchCtx {
@@ -84,7 +84,8 @@ export function createContentSearchProvider({ types, language = 'english' }: Con
       // The query is written for PostgreSQL: `oak:* & tab:*`. Here every word is a prefix too.
       const wanted = words.map((word) => `"${word}"*`).join(' ')
       const matches = sql`content_entries_fts JOIN content_entries ON content_entries.rowid = content_entries_fts.rowid WHERE content_entries_fts MATCH ${wanted} AND ${mayRead}`
-      return sql`SELECT content_entries.id, content_entries.title, -bm25(content_entries_fts) AS rank, (SELECT COUNT(*) FROM ${matches}) AS total,
+      // A word in the title counts as much more as on PostgreSQL.
+      return sql`SELECT content_entries.id, content_entries.title, -bm25(content_entries_fts, 2.5, 1.0) AS rank, (SELECT COUNT(*) FROM ${matches}) AS total,
           snippet(content_entries_fts, 1, ${sql.raw(SNIPPET_MARKERS.start)}, ${sql.raw(SNIPPET_MARKERS.stop)}, '...', 30) AS snippet
         FROM ${matches} ORDER BY rank DESC, content_entries.published_at DESC, content_entries.id LIMIT ${limit} OFFSET ${offset}`
     }
