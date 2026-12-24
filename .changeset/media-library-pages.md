@@ -11,6 +11,9 @@ The media library uses the same words as every other list, and takes its first p
 | `loading` of `useMediaLibrary` while the next page comes | `loadingMore` |
 | `remove(key)` ends well when it fails, and `error` is set | it throws, and `error` is set |
 | `loadMore()` ends well when it fails, and `error` is set | it throws, and `error` is set |
+| a client that is made in the component is fine | make it once, outside the component |
 | `const { uploading } = useUpload(client)` | `const { pending } = useUpload(client)` |
 
-Nobody has to catch an error that is in `error` already: `onClick={() => remove(key)}` is enough. `@openprim/util` comes along.
+An error shows up once: in `error` when your screen uses it, and nobody has to catch it then. Otherwise the call throws it to your `Button` or `Form`, and to the browser when nobody waits. `@openprim/util` comes along.
+
+**Make the client once,** outside your components or with `useMemo`. Another client starts again and shows nothing of the one before, so one that is new in every render ends in an error that says so. If somebody else can sign in without a new page, give the screen the user as its `key`.

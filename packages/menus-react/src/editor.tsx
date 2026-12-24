@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useState, type FormEvent, type MouseEvent } from 'react'
 import type { EntityTarget, MenuClient, MenuItemNode, MenuTarget } from './client.js'
 import { useMenuTree } from './hooks.js'
 
@@ -126,6 +126,15 @@ function MenuTreeItem({
     void actions.moveItem(item.id, { newParentId: parent.parentId, newPosition: parent.position + 1 })
   }, [actions, allItems, item.id, item.parentId])
 
+  const handleRemove = useCallback((event: MouseEvent<HTMLButtonElement>) => {
+    // This button goes away with its item. The keyboard goes on at the next one, the one before, the one around it, or the field for a new one.
+    const row = event.currentTarget.closest('li')
+    const place = row?.nextElementSibling ?? row?.previousElementSibling ?? row?.parentElement?.closest('li')
+    const field = place?.querySelector<HTMLElement>('.menus-editor__label') ?? row?.closest('.menus-editor')?.querySelector<HTMLElement>('.menus-editor__new-label')
+    field?.focus()
+    void actions.removeItem(item.id)
+  }, [actions, item.id])
+
   return (
     <li
       role="treeitem"
@@ -205,7 +214,7 @@ function MenuTreeItem({
       <button
         type="button"
         aria-label={`Remove ${item.label}`}
-        onClick={() => void actions.removeItem(item.id)}
+        onClick={handleRemove}
       >
         Remove
       </button>

@@ -29,7 +29,8 @@ const file = new File([new Uint8Array([1, 2])], 'x.png', { type: 'image/png' })
 
 describe('useUpload', () => {
   it('uploads and exposes the resulting item, says when it is done', async () => {
-    const { result } = renderHook(() => useUpload(clientOk()))
+    const api = clientOk()
+    const { result } = renderHook(() => useUpload(api))
     expect(result.current.pending).toBe(false)
     let returned: MediaItem | undefined
     await act(async () => { returned = await result.current.upload(file) })
@@ -42,7 +43,8 @@ describe('useUpload', () => {
 
   it('forwards an onProgress callback to the client and settles progress at 1 on success', async () => {
     const seen: number[] = []
-    const { result } = renderHook(() => useUpload(clientProgress(seen)))
+    const api = clientProgress(seen)
+    const { result } = renderHook(() => useUpload(api))
     await act(async () => { await result.current.upload(file) })
     // The hook supplied a real onProgress (not undefined) — proves the progress wiring is forwarded…
     expect(seen).toEqual([0.5])
@@ -51,7 +53,8 @@ describe('useUpload', () => {
   })
 
   it('surfaces a typed rejection in error and rethrows', async () => {
-    const { result } = renderHook(() => useUpload(clientReject()))
+    const api = clientReject()
+    const { result } = renderHook(() => useUpload(api))
     await act(async () => {
       await expect(result.current.upload(file)).rejects.toBeInstanceOf(UploadRejectedError)
     })
@@ -59,12 +62,28 @@ describe('useUpload', () => {
   })
 
   it('reset clears error', async () => {
-    const { result } = renderHook(() => useUpload(clientReject()))
-    // Without a handler. An error that stays unhandled makes the whole test run fail.
+    const api = clientReject()
+    const { result } = renderHook(() => useUpload(api))
+    expect(result.current.error).toBeNull()
+    // Without a handler, because the screen uses `error`. An error that stays unhandled makes the whole test run fail.
     await act(async () => { void result.current.upload(file) })
     await waitFor(() => expect(result.current.error).not.toBeNull())
     act(() => result.current.reset())
     expect(result.current.error).toBeNull()
+  })
+
+  it('shows nothing of the client before, also when its upload ends later', async () => {
+    let release!: (v: MediaItem) => void
+    const before: MediaClient = { ...clientOk(), upload: () => new Promise<MediaItem>((res) => { release = res }) }
+    const { result, rerender } = renderHook(({ client }) => useUpload(client), { initialProps: { client: before } })
+    let first!: Promise<MediaItem>
+    act(() => { first = result.current.upload(file) })
+    rerender({ client: clientOk() })
+    expect(result.current).toMatchObject({ pending: false, item: null })
+    await act(async () => { release({ ...item, key: 'media/theirs.png' }); await first })
+    expect(result.current).toMatchObject({ item: null, progress: 0 })
+    await act(async () => { await result.current.upload(file) })
+    expect(result.current.item).toEqual(item)
   })
 
   it('rejects a re-entrant upload while one is in flight, without clobbering the first', async () => {

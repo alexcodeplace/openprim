@@ -30,7 +30,7 @@ export function NotificationList({ client, emptyState }: NotificationListProps) 
     )
   }
 
-  if (items.length === 0 && !loading) {
+  if (items.length === 0 && !loading && !hasMore) {
     return <>{emptyState ?? null}</>
   }
 

@@ -40,7 +40,8 @@ describe('useMediaLibrary', () => {
 
   it('keeps a file that could not be deleted, and says why', async () => {
     const remove = vi.fn(async () => { throw new Error('This picture is in use.') })
-    const { result } = renderHook(() => useMediaLibrary({ ...client(), remove }))
+    const api = { ...client(), remove }
+    const { result } = renderHook(() => useMediaLibrary(api))
     await waitFor(() => expect(result.current.items).toHaveLength(1))
     await act(async () => { await expect(result.current.remove('media/1')).rejects.toThrow('in use') })
     expect(result.current.error?.message).toBe('This picture is in use.')
@@ -49,9 +50,19 @@ describe('useMediaLibrary', () => {
     await waitFor(() => expect(result.current).toMatchObject({ error: null, loading: false }))
   })
 
+  it('shows nothing of the client before, and asks the new one', async () => {
+    const before = client(), after = { ...client(), list: async () => page(7, null) }
+    const { result, rerender } = renderHook(({ from }) => useMediaLibrary(from, { keepData: true }), { initialProps: { from: before as MediaClient } })
+    await waitFor(() => expect(result.current.items).toHaveLength(1))
+    rerender({ from: after })
+    expect(result.current).toMatchObject({ items: [], loading: true, hasMore: false })
+    await waitFor(() => expect(result.current.items).toMatchObject([{ key: 'media/7' }]))
+  })
+
   it('takes the first page from the server, and asks for as many as you say', async () => {
     const list = vi.fn(async () => page(2, null))
-    const { result } = renderHook(() => useMediaLibrary({ ...client(), list }, { limit: 12, initialData: page(1, 'c1') }))
+    const api = { ...client(), list }
+    const { result } = renderHook(() => useMediaLibrary(api, { limit: 12, initialData: page(1, 'c1') }))
     expect(result.current).toMatchObject({ items: [{ key: 'media/1' }], loading: false, hasMore: true })
     await act(() => result.current.loadMore())
     expect(list.mock.calls).toEqual([[{ limit: 12, cursor: 'c1' }]])

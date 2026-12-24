@@ -1,4 +1,4 @@
-import { useCall, useList, useLoad, type LoadOptions } from '@openprim/util/react'
+import { useCall, useList, useListWithCall, useLoad, type LoadOptions } from '@openprim/util/react'
 import { useCallback, useMemo, useRef, useState } from 'react'
 import type { MenuClient, MenuItemNode, MenuRow, MenuTarget, MenuTree } from './client.js'
 
@@ -29,25 +29,23 @@ function updateSubtreeDepth(node: MenuItemNode, parentDepth: number): MenuItemNo
   }
 }
 
+/** What the new order does not name stays at the end: it can have come since. */
+function inOrder(items: MenuItemNode[], orderedIds: string[]): MenuItemNode[] {
+  const named = orderedIds.flatMap((id) => items.filter((item) => item.id === id))
+  return [...named, ...items.filter((item) => !orderedIds.includes(item.id))]
+}
+
 function applyReorderToTree(
   items: MenuItemNode[],
   parentId: string | null,
   orderedIds: string[],
 ): MenuItemNode[] {
   if (parentId === null) {
-    const byId = new Map(items.map((item) => [item.id, item]))
-    return orderedIds.map((id, position) => {
-      const node = byId.get(id)!
-      return { ...node, position, parentId: null, depth: 0 }
-    })
+    return inOrder(items, orderedIds).map((node, position) => ({ ...node, position, parentId: null, depth: 0 }))
   }
   return items.map((item) => {
     if (item.id === parentId) {
-      const byId = new Map(item.children.map((child) => [child.id, child]))
-      const children = orderedIds.map((id, position) => {
-        const node = byId.get(id)!
-        return { ...node, position, parentId, depth: item.depth + 1 }
-      })
+      const children = inOrder(item.children, orderedIds).map((node, position) => ({ ...node, position, parentId, depth: item.depth + 1 }))
       return { ...item, children }
     }
     return { ...item, children: applyReorderToTree(item.children, parentId, orderedIds) }
@@ -117,125 +115,110 @@ function insertNodeUnderParent(
 
 const onePage = (items: MenuRow[]) => ({ items, nextCursor: null })
 
-/** `error` says why the last change failed, until the next change, or until `forget`. */
-function useChange() {
-  const { run, pending } = useCall((work: () => Promise<unknown>) => work())
-  const [error, setError] = useState<Error | null>(null)
-  const last = useRef(0)
-  const change = useCallback(<T>(work: () => Promise<T>) => run(async () => {
-    const turn = ++last.current
-    setError(null)
-    try {
-      return await work()
-    } catch (reason) {
-      const failure = reason instanceof Error ? reason : new Error(String(reason))
-      if (turn === last.current) setError(failure)
-      throw failure
-    }
-  }) as Promise<T>, [run])
-  const forget = useCallback(() => setError(null), [])
-  return { change, pending, error, forget }
+/** Any change of a menu, one hook for all of them. `deps` are what they belong to. */
+function useChange(deps: readonly unknown[]) {
+  const call = useCall((work: () => Promise<unknown>) => work(), deps)
+  return { call, change: call.run as <T>(work: () => Promise<T>) => Promise<T> }
 }
 
 /** All menus, and what can be done with them. When a change fails, the call throws, `error` says why, and the list is as before. */
 export function useMenus(client: MenuClient, { initialData }: LoadOptions<MenuRow[]> = {}) {
-  const { change, pending, error: notChanged, forget } = useChange()
-  const { items, setItems, loading, error, reload } = useList(
-    async () => {
-      forget()
-      return onePage(await client.listMenus())
-    },
-    [],
-    { initialData: initialData && onePage(initialData) },
-  )
+  const list = useList(async () => onePage(await client.listMenus()), [], { client, initialData: initialData && onePage(initialData) })
+  const { setItems } = list
+  const { call, change } = useChange([client])
 
-  const latest = useRef(client)
-  latest.current = client
   const actions = useMemo(() => {
     return {
       createMenu: (input: { key: string; label: string }) => change(async () => {
-        const row = await latest.current.createMenu(input)
-        setItems((menus) => [...menus, row])
+        const row = await client.createMenu(input)
+        setItems((menus) => [...menus.filter((menu) => menu.id !== row.id), row])
         return row
       }),
       updateMenu: (menuId: string, patch: { label?: string }) => change(async () => {
-        const row = await latest.current.updateMenu(menuId, patch)
+        const row = await client.updateMenu(menuId, patch)
         setItems((menus) => menus.map((menu) => (menu.id === menuId ? row : menu)))
         return row
       }),
       deleteMenu: (menuId: string) => change(async () => {
+        const without = (menus: MenuRow[]) => menus.filter((menu) => menu.id !== menuId)
         let at = -1, gone: MenuRow | undefined
         setItems((menus) => {
           at = menus.findIndex((menu) => menu.id === menuId)
           gone = menus[at]
-          return menus.filter((menu) => menu.id !== menuId)
+          return without(menus)
         })
         try {
-          await latest.current.deleteMenu(menuId)
+          await client.deleteMenu(menuId)
         } catch (reason) {
           // Only this one comes back: the others can have changed meanwhile.
           const row = gone
           if (row) setItems((menus) => (menus.some((menu) => menu.id === menuId) ? menus : [...menus.slice(0, at), row, ...menus.slice(at)]))
           throw reason
         }
+        // The list can have loaded again meanwhile.
+        setItems(without)
       }),
     }
-  }, [change, setItems])
+  }, [client, change, setItems])
 
-  return { items, loading, error: error ?? notChanged, reload, pending, ...actions }
+  const { items, loading, reload } = useListWithCall(list, call)
+  return { items, loading, reload, pending: call.pending, ...actions, get error() { return call.error ?? list.error } }
 }
+
+type Update = (items: MenuItemNode[]) => MenuItemNode[]
+interface Loaded { tree: MenuTree | null }
 
 /** One menu with its entries, and what can be done with them. A change shows at once. When it fails, the call throws, `error` says why, and the menu is as before. */
 export function useMenuTree(client: MenuClient, key: string, { initialData }: LoadOptions<MenuTree | null> = {}) {
-  const { change, pending, error: notChanged, forget } = useChange()
-  const { data: loaded, loading, error, reload } = useLoad(
-    async () => {
-      forget()
-      // In an object of its own, so that every answer is a new one.
-      return { tree: await client.getMenuTree(key) }
-    },
-    [key],
-    { initialData: initialData === undefined ? undefined : { tree: initialData } },
-  )
-  // A change here belongs to what the server sent before it. With another answer it is gone by itself.
-  const [changed, setChanged] = useState<{ loaded: typeof loaded; tree: MenuTree | null } | null>(null)
-  const tree = changed && changed.loaded === loaded ? changed.tree : (loaded?.tree ?? null)
+  // In an object of its own, so that every answer is a new one.
+  const load = useLoad(async (): Promise<Loaded> => ({ tree: await client.getMenuTree(key) }), [key], { client, initialData: initialData === undefined ? undefined : { tree: initialData } })
+  const { data: loaded, loading, reload: again } = load
+  const { call, change } = useChange([client, key])
+  const { forget } = call
+  // The changes here belong to what the server sent before them. With another answer they are gone by themselves.
+  const [changes, setChanges] = useState<{ loaded: Loaded | undefined; updates: Update[] }>({ loaded, updates: [] })
+  const tree = useMemo(() => {
+    const tree = loaded?.tree ?? null
+    const updates = changes.loaded === loaded ? changes.updates : []
+    return tree && updates.length > 0 ? { ...tree, items: updates.reduce((items, update) => update(items), tree.items) } : tree
+  }, [loaded, changes])
 
-  const latest = useRef({ client, loaded, tree })
-  latest.current = { client, loaded, tree }
+  const latest = useRef({ loaded, loading })
+  latest.current = { loaded, loading }
   const actions = useMemo(() => {
-    const show = (next: MenuTree | null) => {
-      latest.current.tree = next
-      setChanged({ loaded: latest.current.loaded, tree: next })
-    }
-    const atOnce = <T>(update: (items: MenuItemNode[]) => MenuItemNode[], work: (client: MenuClient) => Promise<T>) => change(async () => {
-      const { client, loaded, tree } = latest.current
-      if (tree) show({ ...tree, items: update(tree.items) })
+    const atOnce = <T>(update: Update, work: () => Promise<T>) => change(async () => {
+      const { loaded, loading } = latest.current
+      setChanges((now) => ({ loaded, updates: [...(now.loaded === loaded ? now.updates : []), update] }))
       try {
-        return await work(client)
+        const result = await work()
+        // An answer that was on its way can be from before this change.
+        if (loading || latest.current.loading || latest.current.loaded !== loaded) again()
+        return result
       } catch (reason) {
-        if (latest.current.loaded === loaded) show(tree)
+        // Only this one is taken back: others can have worked meanwhile.
+        setChanges((now) => ({ ...now, updates: now.updates.filter((each) => each !== update) }))
         throw reason
       }
     })
+    const thenLoad = <T>(work: () => Promise<T>) => change(async () => {
+      const row = await work()
+      again()
+      return row
+    })
     return {
-      addItem: (menuId: string, input: { label: string; target: MenuTarget; parentId?: string | null }) => change(async () => {
-        const row = await latest.current.client.addItem(menuId, input)
-        reload()
-        return row
-      }),
-      updateItem: (itemId: string, patch: { label?: string; target?: MenuTarget; openInNew?: boolean }) => change(async () => {
-        const row = await latest.current.client.updateItem(itemId, patch)
-        reload()
-        return row
-      }),
-      removeItem: (itemId: string) => atOnce((items) => removeNodeFromTree(items, itemId), (client) => client.removeItem(itemId)),
+      addItem: (menuId: string, input: { label: string; target: MenuTarget; parentId?: string | null }) => thenLoad(() => client.addItem(menuId, input)),
+      updateItem: (itemId: string, patch: { label?: string; target?: MenuTarget; openInNew?: boolean }) => thenLoad(() => client.updateItem(itemId, patch)),
+      removeItem: (itemId: string) => atOnce((items) => removeNodeFromTree(items, itemId), () => client.removeItem(itemId)),
       moveItem: (itemId: string, input: { newParentId: string | null; newPosition: number }) =>
-        atOnce((items) => applyMoveToTree(items, itemId, input.newParentId, input.newPosition), (client) => client.moveItem(itemId, input)),
+        atOnce((items) => applyMoveToTree(items, itemId, input.newParentId, input.newPosition), () => client.moveItem(itemId, input)),
       reorder: (menuId: string, parentId: string | null, orderedIds: string[]) =>
-        atOnce((items) => applyReorderToTree(items, parentId, orderedIds), (client) => client.reorder(menuId, parentId, orderedIds)),
+        atOnce((items) => applyReorderToTree(items, parentId, orderedIds), () => client.reorder(menuId, parentId, orderedIds)),
     }
-  }, [change, reload])
+  }, [client, change, again])
 
-  return { tree, loading, error: error ?? notChanged, reload, pending, ...actions }
+  const reload = useCallback(() => {
+    forget()
+    again()
+  }, [forget, again])
+  return { tree, loading, reload, pending: call.pending, ...actions, get error() { return call.error ?? load.error } }
 }
