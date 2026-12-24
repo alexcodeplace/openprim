@@ -590,7 +590,7 @@ export async function createContentType(
   return executeContentDefinitionCreation(db, await planCreateContentType(db, actor, input, authorization, opts), onChange)
 }
 
-export const __contentRegistryInternals = Object.freeze({
+export const __contentRegistryInternals = /* @__PURE__ */ Object.freeze({
   definitionRows,
   parseDefinition,
   bool,

@@ -214,4 +214,4 @@ export async function createContentStatus(
   return executeContentDefinitionCreation(db, await planCreateContentStatus(db, actor, input, authorization, opts), onChange)
 }
 
-export const __contentStatusInternals = Object.freeze({ statusRows, parseStatus, bool })
+export const __contentStatusInternals = /* @__PURE__ */ Object.freeze({ statusRows, parseStatus, bool })
