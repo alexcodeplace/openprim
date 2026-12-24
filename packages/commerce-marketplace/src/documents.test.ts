@@ -5,6 +5,7 @@ import { isTransactionCapabilityError, type PostgresTransaction } from '@openpri
 import { pushInvoiceIssuersSchema, setInvoiceIssuerActive } from '@openprim/invoicing/issuers'
 import { pushInvoiceDocumentsSchema, type InvoiceDocumentRuntime } from '@openprim/invoicing/documents'
 import { getOrderFinance } from '@openprim/commerce-orders/finance'
+import type { OrderActor } from '@openprim/commerce-orders'
 import type { PreparePurchaseInput } from './purchase.js'
 import {
   connectMarketplaceInvoiceIssuer, listMarketplaceInvoiceIssuers, selectSellerInvoiceIssuer, getSellerInvoiceSelections,
@@ -90,7 +91,7 @@ describe('marketplace actual-source documents', () => {
     expect((await listMarketplaceInvoiceIssuers(db, scope, a.actor, 'seller', { limit: 10 })).items.map(item => item.id)).toEqual([a.issuer.id])
     await expect(connectMarketplaceInvoiceIssuer(db, scope, outsider, 'seller', ring, verifier, credentialInput())).rejects.toBeDefined()
     await expect(connectMarketplaceInvoiceIssuer(db, scope, a.actor, 'platform', ring, verifier, credentialInput())).rejects.toMatchObject({ code: 'MARKETPLACE_DOCUMENT_FORBIDDEN' })
-    await expect(db.transaction(tx => selectSellerInvoiceIssuer(tx, scope, { ...a.actor, vendorId: b.vendorId }, {
+    await expect(db.transaction(tx => selectSellerInvoiceIssuer(tx, scope, { ...a.actor, vendorId: b.vendorId } as OrderActor, {
       operationId: 'foreign', issuerId: b.issuer.id, currency: 'EUR', language: 'de',
     }))).rejects.toMatchObject({ code: 'MARKETPLACE_DOCUMENT_NOT_FOUND' })
     const platform = await connectMarketplaceInvoiceIssuer(db, scope, admin, 'platform', ring, verifier, credentialInput())

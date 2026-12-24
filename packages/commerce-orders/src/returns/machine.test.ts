@@ -5,7 +5,7 @@ import { applyReturnEvents, decideReturn } from './machine.js'
 import type { ReturnState } from './types.js'
 
 const ORDER_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
-const ACTOR = { userId: '33333333-3333-4333-8333-333333333333' }
+const ACTOR = { userId: '33333333-3333-4333-8333-333333333333', capabilities: [] }
 
 function baseState(status: ReturnState['status']): ReturnState {
   return { status, orderId: ORDER_ID, lines: [] }

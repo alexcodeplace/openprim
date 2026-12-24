@@ -1,6 +1,7 @@
 import type { TransactionalDatabase } from '@openprim/db'
 import type { Actor } from '@openprim/util/actor'
-import type { PurchaseComposition, PurchaseView, PurchaseAttributionFacts } from '@openprim/commerce-marketplace/purchase'
+// From the source, because this package isn't built yet when its types are checked.
+import type { PurchaseComposition, PurchaseView, PurchaseAttributionFacts } from '../src/purchase.js'
 import type { OrderFinanceRefund, OrderPaymentEvidence } from '@openprim/commerce-orders/finance'
 import type { Address } from '@openprim/commerce-fulfillment'
 import type { MarketplaceSettlementSchema, SellerTerms, SellerSettlementRule, ConfigureSellerTermsInput } from '@openprim/commerce-marketplace/settlement'
