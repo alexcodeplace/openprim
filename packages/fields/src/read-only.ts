@@ -85,7 +85,7 @@ export async function currentGroups(reader: Reader, keys: readonly string[]): Pr
 
 const rowsIn = (value: unknown): readonly Row[] => Array.isArray(value) ? value as readonly Row[] : []
 const mapIn = (value: unknown): FieldValueMap => typeof value === 'object' && value !== null && !Array.isArray(value) ? value as FieldValueMap : {}
-const isSame = async (left: unknown, right: unknown) => await fieldsRequestHash(left ?? null) === await fieldsRequestHash(right ?? null)
+const isSame = async (left: unknown, right: unknown) => JSON.stringify(left ?? null) === JSON.stringify(right ?? null) || await fieldsRequestHash(left ?? null) === await fieldsRequestHash(right ?? null)
 const sameRow = (rows: unknown, { rowId, layoutKey }: Row) => rowsIn(rows).find((row) => row.rowId === rowId && row.layoutKey === layoutKey)
 
 /**

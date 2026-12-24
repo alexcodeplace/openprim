@@ -167,6 +167,8 @@ export function useMenus(client: MenuClient, { initialData }: LoadOptions<MenuRo
 
 type Update = (items: MenuItemNode[]) => MenuItemNode[]
 interface Loaded { tree: MenuTree | null }
+/** A change that shows before the server has answered. When it is saved, `savedOn` is the tree that it shows on until the next one is there. */
+interface Change { update: Update; client: MenuClient; key: string; savedOn?: { loaded: Loaded | undefined } }
 
 /** One menu with its entries, and what can be done with them. A change shows at once. When it fails, the call throws, `error` says why, and the menu is as before. */
 export function useMenuTree(client: MenuClient, key: string, { initialData }: LoadOptions<MenuTree | null> = {}) {
@@ -175,28 +177,30 @@ export function useMenuTree(client: MenuClient, key: string, { initialData }: Lo
   const { data: loaded, loading, reload: again } = load
   const { call, change } = useChange([client, key])
   const { forget } = call
-  // The changes here belong to what the server sent before them. With another answer they are gone by themselves.
-  const [changes, setChanges] = useState<{ loaded: Loaded | undefined; updates: Update[] }>({ loaded, updates: [] })
+  // One that is still running shows on every answer. One that is saved is part of the next answer.
+  const [changes, setChanges] = useState<Change[]>([])
   const tree = useMemo(() => {
     const tree = loaded?.tree ?? null
-    const updates = changes.loaded === loaded ? changes.updates : []
-    return tree && updates.length > 0 ? { ...tree, items: updates.reduce((items, update) => update(items), tree.items) } : tree
-  }, [loaded, changes])
+    const shown = changes.filter((each) => each.client === client && each.key === key && (!each.savedOn || each.savedOn.loaded === loaded))
+    return tree && shown.length > 0 ? { ...tree, items: shown.reduce((items, { update }) => update(items), tree.items) } : tree
+  }, [loaded, changes, client, key])
 
   const latest = useRef({ loaded, loading })
   latest.current = { loaded, loading }
   const actions = useMemo(() => {
     const atOnce = <T>(update: Update, work: () => Promise<T>) => change(async () => {
-      const { loaded, loading } = latest.current
-      setChanges((now) => ({ loaded, updates: [...(now.loaded === loaded ? now.updates : []), update] }))
+      const { loaded, loading } = latest.current, own: Change = { update, client, key }
+      setChanges((now) => [...now, own])
       try {
         const result = await work()
+        const on = latest.current.loaded
+        setChanges((now) => now.filter(({ savedOn }) => !savedOn || savedOn.loaded === on).map((each) => (each === own ? { ...own, savedOn: { loaded: on } } : each)))
         // An answer that was on its way can be from before this change.
         if (loading || latest.current.loading || latest.current.loaded !== loaded) again()
         return result
       } catch (reason) {
         // Only this one is taken back: others can have worked meanwhile.
-        setChanges((now) => ({ ...now, updates: now.updates.filter((each) => each !== update) }))
+        setChanges((now) => now.filter((each) => each !== own))
         throw reason
       }
     })
@@ -214,7 +218,7 @@ export function useMenuTree(client: MenuClient, key: string, { initialData }: Lo
       reorder: (menuId: string, parentId: string | null, orderedIds: string[]) =>
         atOnce((items) => applyReorderToTree(items, parentId, orderedIds), () => client.reorder(menuId, parentId, orderedIds)),
     }
-  }, [client, change, again])
+  }, [client, key, change, again])
 
   const reload = useCallback(() => {
     forget()

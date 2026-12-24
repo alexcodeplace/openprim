@@ -81,6 +81,17 @@ it('goes back to the form with what was typed', () => {
   expect(readBack(next(response))).toEqual({ ...back, clearCookie: 'form_back=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax; Secure' })
 })
 
+it('knows behind a proxy that the visitor uses https', () => {
+  const send = (headers: Record<string, string>) => {
+    const request = new Request('http://example.com/contact', { method: 'POST', body: '', headers: { referer: 'https://example.com/contact', ...headers } })
+    const response = backWithErrors(request, back)
+    return [response.headers.get('location'), response.headers.get('set-cookie')!.endsWith('; Secure')]
+  }
+  expect(send({ 'x-forwarded-proto': 'https' })).toEqual(['/contact', true])
+  expect(send({ origin: 'https://example.com' })).toEqual(['/contact', true])
+  expect(send({ origin: 'http://example.com', referer: 'http://example.com/contact' })).toEqual(['/contact', false])
+})
+
 it('goes back only to a page of this site', () => {
   expect(backWithErrors(posted({}, { referer: 'https://evil.example/' }), back).headers.get('location')).toBe('/')
   expect(backWithErrors(posted({}, { referer: 'https://example.com//evil.example/a?b=1' }), back).headers.get('location')).toBe('/evil.example/a?b=1')

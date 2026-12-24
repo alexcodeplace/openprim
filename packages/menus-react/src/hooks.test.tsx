@@ -231,6 +231,25 @@ describe('useMenuTree', () => {
     expect(result.current.error?.message).toBe('net')
   })
 
+  it('keeps showing a change that is still running when the menu loads again', async () => {
+    let saved!: () => void
+    const fixture = treeFixture('primary'), getMenuTree = vi.fn(async () => ({ ...fixture }))
+    const removeItem = vi.fn(() => new Promise<void>((resolve) => { saved = resolve }))
+    const client = { getMenuTree, removeItem, updateItem: async () => fixture.items[1]! } as unknown as MenuClient
+    const { result } = renderHook(() => useMenuTree(client, 'primary'))
+    const shown = () => result.current.tree?.items.map((i) => i.id)
+    await waitFor(() => expect(shown()).toEqual(['i1', 'i2']))
+    act(() => { void result.current.removeItem('i1') })
+    await act(async () => { await result.current.updateItem('i2', { label: 'About us' }) })
+    await waitFor(() => { expect(getMenuTree).toHaveBeenCalledTimes(2); expect(result.current.loading).toBe(false) })
+    expect(shown()).toEqual(['i2'])
+
+    getMenuTree.mockResolvedValue({ ...fixture, items: fixture.items.slice(1) })
+    await act(async () => saved())
+    await waitFor(() => { expect(getMenuTree).toHaveBeenCalledTimes(3); expect(result.current.loading).toBe(false) })
+    expect(shown()).toEqual(['i2'])
+  })
+
   it('addItem reloads the tree after success', async () => {
     const seed = treeFixture('primary')
     const getMenuTree = vi

@@ -58,6 +58,11 @@ describe('parseForm', () => {
     if (!r.ok) expect(r.error.some((e) => e.code === 'no-options' && e.field === 'plan')).toBe(true)
   })
 
+  it('rejects a type that no field has', () => {
+    const r = parseForm({ ...base, fields: [{ name: 'code', type: 'txt', label: 'Code' }] } as unknown as FormDef)
+    expect(r).toMatchObject({ ok: false, error: [{ code: 'bad-type', field: 'code' }] })
+  })
+
   it('rejects an invalid pattern source', () => {
     const r = parseForm({
       ...base,
@@ -73,6 +78,6 @@ describe('parseForm', () => {
       expect(r).toMatchObject({ ok: false, error: expect.arrayContaining([expect.objectContaining({ code: 'no-fields' })]) })
     }
     const r = parseForm({ id: 'contact', fields: [null, { name: 1, type: 'text', label: 2 }, { name: 'plan', type: 'select', label: 'Plan', options: {} }] } as unknown as FormDef)
-    expect(r.ok ? [] : r.error.map(({ code }) => code)).toEqual(['missing-name', 'missing-label', 'missing-name', 'missing-label', 'no-options'])
+    expect(r.ok ? [] : r.error.map(({ code }) => code)).toEqual(['missing-name', 'missing-label', 'bad-type', 'missing-name', 'missing-label', 'no-options'])
   })
 })

@@ -1253,13 +1253,14 @@ function predictPrePublishSnapshot(snapshot:ContentDestinationCorpusSnapshot,led
 }
 
 function d1JsonValueEqual(left:SQLWrapper,right:SQLWrapper):SQLWrapper{return sql`(NOT EXISTS (SELECT fullkey,type,atom FROM json_tree(${left}) EXCEPT SELECT fullkey,type,atom FROM json_tree(${right})) AND NOT EXISTS (SELECT fullkey,type,atom FROM json_tree(${right}) EXCEPT SELECT fullkey,type,atom FROM json_tree(${left})))`}
+/** A row with the same text is found at once, and only the others are compared one by one. */
 function d1ExactJsonSet(expected: readonly ContentSchemaValue[], current: SQLWrapper): SQLWrapper {
   const bytes = JSON.stringify(expected)
   return sql`(WITH expected_rows(value) AS (SELECT value FROM json_each(${bytes})), actual_rows(value) AS (${current})
     SELECT (SELECT COUNT(*) FROM actual_rows) = (SELECT COUNT(*) FROM expected_rows)
-      AND NOT EXISTS (SELECT 1 FROM expected_rows expected WHERE NOT EXISTS
+      AND NOT EXISTS (SELECT 1 FROM expected_rows expected WHERE expected.value NOT IN (SELECT value FROM actual_rows) AND NOT EXISTS
         (SELECT 1 FROM actual_rows actual WHERE ${d1JsonValueEqual(sql`expected.value`, sql`actual.value`)}))
-      AND NOT EXISTS (SELECT 1 FROM actual_rows actual WHERE NOT EXISTS
+      AND NOT EXISTS (SELECT 1 FROM actual_rows actual WHERE actual.value NOT IN (SELECT value FROM expected_rows) AND NOT EXISTS
         (SELECT 1 FROM expected_rows expected WHERE ${d1JsonValueEqual(sql`actual.value`, sql`expected.value`)})))`
 }
 interface CorpusSection {readonly rows:readonly ContentSchemaValue[];readonly table:SQL;readonly scope:SQL;readonly key:SQL;readonly row:SQL}
