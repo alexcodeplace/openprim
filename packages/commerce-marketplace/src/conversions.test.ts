@@ -335,8 +335,12 @@ describe('conversions', () => {
     await refunds(db, 'purchase-one', { 'line-a': '501' })
     expect((await reconcile(frozen)).reversedMinor).toBe(50n)
     expect((await getAccountBalance(db, accountTarget(earned))).maturedMinor).toBe(149n)
+    // The bank sent a refund back, and it is paid again.
     await refunds(db, 'purchase-one', { 'line-a': '20' })
-    await expect(reconcile(frozen)).rejects.toMatchObject({ code: 'CONVERSION_CONFLICT' })
+    expect((await reconcile(frozen)).reversedMinor).toBe(50n)
+    await refunds(db, 'purchase-one', { 'line-a': '501' })
+    expect((await reconcile(frozen)).reversedMinor).toBe(50n)
+    expect((await getAccountBalance(db, accountTarget(earned))).maturedMinor).toBe(149n)
   })
 
   it('repays spent credit as existing account debt even after membership and account suspension', async () => {
