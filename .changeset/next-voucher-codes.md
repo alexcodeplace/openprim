@@ -23,4 +23,4 @@ await db.transaction((tx) => redeemVoucher(tx, { voucherId, scanningVendorId }))
 
 **Do you save the messages of `notify` in a table?** The ones that wait there during the update still have `codes`. Let your worker read `message.voucherIds ?? message.codes` until they are sent.
 
-Vouchers that exist have no end unless you gave them one, and nothing in the table changes. Codes that your own code signed are not read by `createVoucherCodes`: if buyers have them on paper or in an email, keep your reader for these.
+**Vouchers from before the update** work with the new codes: sign the ID of the voucher. They have no end unless you gave them one, and nothing in the table changes. Codes that your own code signed are not read by `createVoucherCodes`: if buyers have them on paper or in an email, keep your reader for these.

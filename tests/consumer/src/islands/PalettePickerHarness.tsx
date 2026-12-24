@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { PalettePicker, type PaletteOption } from '@openprim/ui-primitives/radix'
+import { PalettePicker, type PaletteOption } from '@openprim/ui-primitives'
 
 const OPTIONS: PaletteOption[] = [
   {
@@ -66,7 +66,7 @@ export default function PalettePickerHarness({
     <div style={{ width: `${resolvedWidth}px` }} data-testid="palette-picker-container">
       <PalettePicker
         value={value}
-        onChange={setValue}
+        onValueChange={setValue}
         options={OPTIONS}
         aria-label="Palette options"
       />

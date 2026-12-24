@@ -5,9 +5,10 @@ import {
   Input,
   Textarea,
   Checkbox,
+  CheckboxGroup,
   RadioGroup,
-  Radio,
-} from '@openprim/ui-primitives/radix'
+  Select,
+} from '@openprim/ui-primitives'
 import { useFormSubmit } from './useFormSubmit.js'
 import type { SubmitFn } from './seams.js'
 
@@ -49,9 +50,6 @@ const honeypotStyle: CSSProperties = {
   height: 1,
   overflow: 'hidden',
 }
-
-const selectClassName =
-  'w-full border border-border bg-surface text-fg rounded-md focus-visible:outline focus-visible:outline-accent disabled:opacity-50 disabled:cursor-not-allowed text-base px-3 py-2'
 
 export function FormRenderer({ form, submit, renderToken, onSuccess }: FormRendererProps) {
   const { submit: doSubmit, pending, fieldErrors } = useFormSubmit(submit)
@@ -133,127 +131,60 @@ export function FormRenderer({ form, submit, renderToken, onSuccess }: FormRende
           </Field>
         )
 
-      case 'select': {
-        const controlId = `field-${field.name}`
+      case 'select':
         return (
-          <Field
+          <Select
             key={field.name}
+            name={field.name}
             label={field.label}
-            htmlFor={controlId}
             required={field.required}
             error={error}
-          >
-            <select
-              id={controlId}
-              name={field.name}
-              required={field.required}
-              className={selectClassName}
-              value={String(value ?? '')}
-              onChange={(e) => setValue(field.name, e.target.value)}
-              aria-invalid={error ? true : undefined}
-              aria-describedby={error ? `${controlId}-error` : undefined}
-            >
-              <option value="">Select…</option>
-              {(field.options ?? []).map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
-          </Field>
+            options={[{ value: '', label: 'Select…' }, ...(field.options ?? [])]}
+            value={String(value ?? '')}
+            onValueChange={(next) => setValue(field.name, next)}
+          />
         )
-      }
 
-      case 'multiselect': {
-        const selected = Array.isArray(value) ? (value as string[]) : []
-        const labelId = `field-${field.name}-label`
-        const errorId = error ? `field-${field.name}-error` : undefined
+      case 'multiselect':
         return (
-          <div
+          <CheckboxGroup
             key={field.name}
-            role="group"
-            aria-labelledby={labelId}
-            aria-describedby={errorId}
-            className="flex flex-col gap-1"
-          >
-            <span id={labelId} className="text-sm font-medium text-fg">
-              {field.label}
-              {field.required ? <span aria-hidden="true"> *</span> : null}
-            </span>
-            <div className="flex flex-col gap-2">
-              {(field.options ?? []).map((opt) => {
-                const optId = `${field.name}-${opt.value}`
-                const checked = selected.includes(opt.value)
-                return (
-                  <label key={opt.value} htmlFor={optId} className="flex items-center gap-2 text-sm">
-                    <Checkbox
-                      id={optId}
-                      checked={checked}
-                      onCheckedChange={(v) => {
-                        const next = v === true
-                          ? [...selected, opt.value]
-                          : selected.filter((s) => s !== opt.value)
-                        setValue(field.name, next)
-                      }}
-                    />
-                    {opt.label}
-                  </label>
-                )
-              })}
-            </div>
-            {error ? (
-              <span id={errorId} role="alert" className="text-sm text-danger">
-                {error}
-              </span>
-            ) : null}
-          </div>
+            name={field.name}
+            label={field.label}
+            required={field.required}
+            error={error}
+            options={field.options ?? []}
+            value={Array.isArray(value) ? (value as string[]) : []}
+            onValueChange={(next) => setValue(field.name, next)}
+          />
         )
-      }
 
       case 'checkbox':
         return (
-          <Field key={field.name} label={field.label} required={field.required} error={error}>
-            <Checkbox
-              checked={Boolean(value)}
-              onCheckedChange={(v) => setValue(field.name, v === true)}
-            />
-          </Field>
+          <Checkbox
+            key={field.name}
+            name={field.name}
+            label={field.label}
+            required={field.required}
+            error={error}
+            checked={Boolean(value)}
+            onCheckedChange={(next) => setValue(field.name, next)}
+          />
         )
 
-      case 'radio': {
-        const labelId = `field-${field.name}-label`
-        const errorId = error ? `field-${field.name}-error` : undefined
+      case 'radio':
         return (
-          <div key={field.name} className="flex flex-col gap-1">
-            <span id={labelId} className="text-sm font-medium text-fg">
-              {field.label}
-              {field.required ? <span aria-hidden="true"> *</span> : null}
-            </span>
-            <RadioGroup
-              name={field.name}
-              value={String(value ?? '')}
-              onValueChange={(v) => setValue(field.name, v)}
-              aria-labelledby={labelId}
-              aria-describedby={errorId}
-            >
-              {(field.options ?? []).map((opt) => {
-                const optId = `${field.name}-${opt.value}`
-                return (
-                  <label key={opt.value} htmlFor={optId} className="flex items-center gap-2 text-sm">
-                    <Radio id={optId} value={opt.value} />
-                    {opt.label}
-                  </label>
-                )
-              })}
-            </RadioGroup>
-            {error ? (
-              <span id={errorId} role="alert" className="text-sm text-danger">
-                {error}
-              </span>
-            ) : null}
-          </div>
+          <RadioGroup
+            key={field.name}
+            name={field.name}
+            label={field.label}
+            required={field.required}
+            error={error}
+            options={field.options ?? []}
+            value={String(value ?? '')}
+            onValueChange={(next) => setValue(field.name, next)}
+          />
         )
-      }
 
       default: {
         const _exhaustive: never = field.type

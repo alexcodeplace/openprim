@@ -1,5 +1,9 @@
+import '@testing-library/jest-dom/vitest'
 import { cleanup, configure } from '@testing-library/react'
-import { afterEach } from 'vitest'
+import { afterEach, expect } from 'vitest'
+import { toHaveNoViolations } from 'vitest-axe/dist/matchers.js'
+
+expect.extend({ toHaveNoViolations })
 
 configure({ reactStrictMode: false })
 

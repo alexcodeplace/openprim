@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { describe, expect, it, vi } from 'vitest'
+import { fireEvent, render, screen } from '@testing-library/react'
 import { axe } from 'vitest-axe'
 import { Field } from './Field'
 import { Input } from './Input'
@@ -14,6 +14,15 @@ describe('Input', () => {
     const input = screen.getByRole('textbox', { name: 'Email' })
     expect(input.getAttribute('id')).toBeTruthy()
     expect(screen.getByText('Email').getAttribute('for')).toBe(input.getAttribute('id'))
+  })
+
+  it('gives the new text, and the event beside it', () => {
+    const onValueChange = vi.fn()
+    const onChange = vi.fn()
+    render(<Input aria-label="Name" onValueChange={onValueChange} onChange={onChange} />)
+    fireEvent.change(screen.getByRole('textbox', { name: 'Name' }), { target: { value: 'Ada' } })
+    expect(onValueChange).toHaveBeenCalledExactlyOnceWith('Ada')
+    expect(onChange).toHaveBeenCalledOnce()
   })
 
   it('marks invalid state via aria-invalid (edge: explicit invalid prop)', () => {

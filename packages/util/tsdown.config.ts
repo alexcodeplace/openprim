@@ -32,8 +32,12 @@ export default defineConfig({
       'src/template/text.ts',
       'src/outbound-fetch.ts',
       'src/visible-poll.ts',
+      'src/calls.ts',
+      'src/calls/browser.ts',
       'src/budget.ts',
+      'src/rate-limit.ts',
       'src/errors.ts',
+      'src/react.ts',
     ],
   }),
   // The HTML parser of src/template.ts ships inside dist. THIRD_PARTY_LICENSES.txt holds the licence of each package here.

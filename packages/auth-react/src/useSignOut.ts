@@ -1,5 +1,5 @@
+import { useCall } from '@openprim/util/react'
 import { useAuthContext } from './AuthProvider.js'
-import { useCall } from './useCall.js'
 
 export function useSignOut() {
   const { client, setUser } = useAuthContext('useSignOut')

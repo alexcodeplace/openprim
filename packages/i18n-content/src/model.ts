@@ -1,3 +1,4 @@
+/** `FAILED` with a text is an older translation that could not be renewed. Without a text there is no translation. */
 export type TranslationStatus = 'OK' | 'STALE' | 'FAILED'
 
 export type LocaleDirection = 'ltr' | 'rtl'

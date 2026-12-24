@@ -12,7 +12,12 @@ Content has one system now, with the same calls on Postgres and on D1.
 - Everybody sees what visitors see. A right adds to that.
 - When you change a content type, its entries follow at once.
 
-**What you have to do:** run `pushSchema(db)`, register your types, and call `await moveOldContent(db, { types })` once. It gives the types and statuses of older entries a definition, so that the entries can be read and changed again. No entry changes, and no table loses anything.
+**What you have to do:** run `pushSchema(db)`, register your types, and call `await moveOldContent(db, { types })` once. It gives the types and statuses of older entries a definition, so that the entries can be read and changed again. No text of an entry changes, and no table loses anything.
+
+- Pass all types of your code, also the ones that are not public. A type that only older entries have becomes public, as it was.
+- Until then, an entry whose type or status has no definition, such as `pending`, is not shown to anybody. When there are entries but no types at all, reading says so with an error.
+- Run it again when the last server with the version before this one has stopped. It can run any number of times.
+- `skipped` in its answer names types and statuses that can't be a key: a key has small letters, digits, `-` and `_`, and starts with a letter. Give those entries another one, for example `UPDATE content_entries SET type = 'case-study' WHERE type = 'Case Study'`, and run it again.
 
 Entries:
 
@@ -80,7 +85,7 @@ One file with everything, in `@openprim/content/migrate`, and feeds:
 | `feedFrom(db, { type: 'post' }, format, meta)` | `feedFrom(db, { types: ['post'] }, format, meta)` |
 | `planContentImportD1` | `planContentImport`, on both databases |
 
-No longer exported, because no app used them: `assertSanitize`, `normalizeContentInput`, `resolveContentStatus` (use `resolveContentStatuses`), `validateContentParent`, `decodeContentListQuery`, `predictPublishedContentImportCorpus`, `CONTENT_IMPORT_D1_STATEMENT_BUDGET`, `snapshotRevision`, the classes `ContentHierarchyError`, `ContentRouteError`, `ContentHeadlessError`, `ContentImportError`, `ContentExportError`, `ContentStoreContractError` and their `is…` functions (look at `error.name` and `error.code`), and the types `EntityRef`, `ListQuery`, `StoreOpts`, `ContentInput` (now `ContentWriteInput`), `FinalContentEntry` (now `ContentEntry`), `NormalizedContentInput`, `ContentAction`, `ContentPage`, `ContentRevisionPage`, `ContentCountByStatusQuery`, `ContentD1ListSnapshot`, `PreparedContentListD1`, `ContentMigrationPhase`, `ContentMaterializedDefinition`, `ContentMigrationCorpusCheckpoint`, `ContentMigrationEntryProjection`, `ContentModelMigrationPlan`, `ContentFlatCorpusReader`, `ContentAdapterKind`, `ContentStoreErrorCode`, `ContentRouteErrorCode`, `ContentHeadlessErrorCode`, `ContentEntryCompletionRow`, `NormalizedContentRegistryRecord`, `ContentDefinitionVersion`, `FlatContentEntry`, `ContentTransitionDependencies`, `ContentPermanentDeleteDependencies`, `ContentPasswordDependencies`, `ContentOperationContracts`, `ContentOperationInput`, `ContentOperationOutput`, `ContentOperationError`, `ContentOperationResult`, `ContentOperationHandlers`, `ContentHeadlessRuntime`.
+No longer exported, because no app used them: `assertSanitize`, `normalizeContentInput`, `resolveContentStatus` (use `resolveContentStatuses`), `validateContentParent`, `decodeContentListQuery`, `predictPublishedContentImportCorpus`, `CONTENT_IMPORT_D1_STATEMENT_BUDGET`, `snapshotRevision`, the classes `ContentHierarchyError`, `ContentRouteError`, `ContentHeadlessError`, `ContentImportError`, `ContentExportError`, `ContentStoreContractError` and their `is…` functions (`isContentStoreContractError`, `isContentImportError`, `isContentExportError`; look at `error.name` and `error.code`), and the types `EntityRef`, `ListQuery`, `StoreOpts`, `ContentInput` (now `ContentWriteInput`), `FinalContentEntry` (now `ContentEntry`), `NormalizedContentInput`, `ContentAction`, `ContentPage`, `ContentRevisionPage`, `ContentCountByStatusQuery`, `ContentD1ListSnapshot`, `PreparedContentListD1`, `ContentMigrationPhase`, `ContentMaterializedDefinition`, `ContentMigrationCorpusCheckpoint`, `ContentMigrationEntryProjection`, `ContentModelMigrationPlan`, `ContentFlatCorpusReader`, `ContentAdapterKind`, `ContentStoreErrorCode`, `ContentRouteErrorCode`, `ContentHeadlessErrorCode`, `ContentEntryCompletionRow`, `NormalizedContentRegistryRecord`, `ContentDefinitionVersion`, `FlatContentEntry`, `ContentTransitionDependencies`, `ContentPermanentDeleteDependencies`, `ContentPasswordDependencies`, `ContentOperationContracts`, `ContentOperationInput`, `ContentOperationOutput`, `ContentOperationError`, `ContentOperationResult`, `ContentOperationHandlers`, `ContentHeadlessRuntime`.
 
 In `@openprim/content-react`:
 
@@ -92,8 +97,10 @@ In `@openprim/content-react`:
 | `publish`, `unpublish`, `trash`, `restore` of the client give `{ id, slug, type }` | they give the entry. `remove` gives nothing |
 | `schedule(id, '2027-01-01T00:00:00Z')` | `schedule(id, new Date('2027-01-01T00:00:00Z'))` |
 | `useContentList(client, { type: 'post' })`: `{ entries }` | `useContentList(client, { types: ['post'] })`: `{ items, nextCursor, total }` |
-| `useContentEntry(…).setVisibility(visibility)`, `save()` without values | `save({ ...entry, visibility })` |
+| `useContentEntry(…).setVisibility(visibility)`, `save()` without values | `save({ type, slug, title, body, visibility })`, with what should be saved |
 | `import { ConsentBanner, useConsent, createLocalStorageConsentStorage } from '@openprim/content-react'` | `from '@openprim/content-react/consent'`, also for their types |
 | types `ContentEntry`, `ContentStatus`, `ContentVisibility` from `@openprim/content-react` | from `@openprim/content` |
+
+`ContentEditorForm` saves the text only when it could show it: the text of an entry with a password stays as it is for an editor who may not read it.
 
 A visitor is asked for consent again after 12 months, or after the `maxAgeMonths` you give to `ConsentBanner` or `useConsent`.

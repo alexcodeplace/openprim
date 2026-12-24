@@ -2,7 +2,7 @@ import { and, eq, inArray, sql } from 'drizzle-orm'
 import { getTransactionIdentity, type PostgresTransaction } from '@openprim/db'
 import { lineRefundStates, order, orderLine, recordStep, type OrderActor } from '@openprim/commerce-orders'
 import { createShipment, fulfillmentLineStepId, shipment } from '@openprim/commerce-fulfillment'
-import { getManualShipment } from './access.js'
+import { loadManual, manualView } from './access.js'
 import { ManualShipmentError, manualResult } from './errors.js'
 import { manualShipment, manualShipmentEvent, type ManualFulfillmentDbSchema } from './schema.js'
 import { actorKey, snapshotActor, snapshotCreate } from './validate.js'
@@ -24,7 +24,7 @@ export async function createManualShipment<S extends ManualFulfillmentDbSchema>(
       .from(manualShipment).where(and(eq(manualShipment.orderId, request.orderId), eq(manualShipment.operationId, request.operationId)))
     if (existing) {
       if (!existing.same) throw new ManualShipmentError('SHIPMENT_CONFLICT')
-      return getManualShipment(tx, identity, existing.id)
+      return manualView(await loadManual(tx, identity, existing.id, false))
     }
     if (!['paid', 'fulfilled', 'completed'].includes(purchase.status)
       || (purchase.total > 0n && !purchase.chargeRef)) throw new ManualShipmentError('SHIPMENT_NOT_PAID')
@@ -50,7 +50,7 @@ export async function createManualShipment<S extends ManualFulfillmentDbSchema>(
         operationId: request.operationId, vendorId, pickupLocationId: request.pickupLocationId ?? null, originalRequest: request })
       await operationTx.insert(manualShipmentEvent).values({ shipmentId: created.id, operationId: 'created',
         actorKey: actorKey(identity), command: { kind: 'created' }, fromStatus: null, toStatus: 'pending' })
-      return getManualShipment(operationTx, identity, created.id)
+      return manualView(await loadManual(operationTx, identity, created.id, false))
     })
   })
 }

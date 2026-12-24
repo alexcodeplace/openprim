@@ -63,6 +63,8 @@ const INSIDE = [
   ['jobs', ['TerminalJobError', 'JobRejectedError', 'JobWakeError']],
   ['marketing', ['CampaignStoppedError']],
   ['util', ['IdempotencyContentionError']],
+  // Only in the browser, which has it from the answer of the server.
+  ['util', ['HttpError']],
   // Its own package catches it.
   ['commerce-checkout', ['CartTaken']],
   // OAuth has its own shape for errors, so the route has to write them.

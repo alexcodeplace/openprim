@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm'
 import { describe, expect, it, vi } from 'vitest'
 import { createPgliteClient } from '@openprim/db/pglite'
+import { limitVisitors } from '@openprim/util/rate-limit'
 import { visitorOf } from './better-auth.test-kit.js'
 import { betterAuthSchema, createBetterAuth, pushSchema, type BetterAuthConfig } from './engine-better-auth.js'
 
@@ -100,22 +101,23 @@ describe('createBetterAuth', () => {
   it('asks the limiter before it looks at the password, with the email in lower case', async () => {
     const db = await createDb()
     let success = true
-    let ip: string | null = '192.0.2.1'
+    let ip = '192.0.2.1'
     const limit = vi.fn(async (_attempt: { key: string }) => ({ success }))
-    const { visitor } = start({ db, secret: 'better-auth-test-secret', baseURL: 'http://localhost', rateLimit: { limit }, getIp: () => ip })
+    const { visitor } = start({ db, secret: 'better-auth-test-secret', baseURL: 'http://localhost', rateLimit: { limit }, visitorLimit: limitVisitors({ limit }, () => ip) })
     await visitor.createUser({ email: 'limit@example.com', password: 'Password1!' })
     await visitor.signIn({ email: 'Limit@Example.com', password: 'Password1!' })
-    expect(limit.mock.calls).toEqual([[{ key: 'auth:login:ip:192.0.2.1' }], [{ key: 'auth:login:email:limit@example.com' }]])
+    expect(limit.mock.calls).toEqual([[{ key: 'auth:login:visitor:192.0.2.1' }], [{ key: 'auth:login:email:limit@example.com' }]])
     const sessions = async () => (await db.select().from(betterAuthSchema.baSession)).length
     const before = await sessions()
     success = false
     for (const password of ['Password1!', 'wrong']) {
       await expect(visitor.signIn({ email: 'limit@example.com', password })).rejects.toMatchObject({ name: 'RateLimitedError' })
     }
-    expect(limit).toHaveBeenLastCalledWith({ key: 'auth:login:ip:192.0.2.1' })
-    ip = null
+    expect(limit).toHaveBeenLastCalledWith({ key: 'auth:login:visitor:192.0.2.1' })
+    ip = '2001:db8:1:2::7'
+    limit.mockResolvedValueOnce({ success: true })
     await expect(visitor.signIn({ email: 'limit@example.com', password: 'Password1!' })).rejects.toMatchObject({ name: 'RateLimitedError' })
-    expect(limit).toHaveBeenLastCalledWith({ key: 'auth:login:email:limit@example.com' })
+    expect(limit.mock.calls.slice(-2)).toEqual([[{ key: 'auth:login:visitor:2001:db8:1:2::/64' }], [{ key: 'auth:login:email:limit@example.com' }]])
     expect(await sessions()).toBe(before)
     limit.mockRejectedValueOnce(new Error('limiter is away'))
     await expect(visitor.signIn({ email: 'limit@example.com', password: 'Password1!' })).rejects.toThrow('limiter is away')

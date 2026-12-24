@@ -1,5 +1,6 @@
 export type { SubmitFn, SubmitResult, SubmissionClient, FieldError, StoredSubmission } from './seams.js'
 export { FormsClientError, isFormsClientError } from './errors.js'
+export { httpForms } from './http.js'
 export { useFormSubmit } from './useFormSubmit.js'
 export { FormRenderer } from './FormRenderer.js'
 export { useSubmissions } from './useSubmissions.js'

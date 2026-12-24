@@ -24,7 +24,7 @@ describe('paying a partner through Stripe', () => {
     const { transfers, payments } = open()
     transfers.create.mockResolvedValue({ ...transfer, currency: currency.toLowerCase(), amount })
     expect(await payments.submitPayout({ ...request, currency, amountMinor })).toMatchObject({ status: 'paid' })
-    expect(transfers.create.mock.calls[0]).toMatchObject([{ amount }])
+    expect(transfers.create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ amount }), { idempotencyKey: key })
   })
 
   it.each([

@@ -25,4 +25,6 @@ The calls that create and change content types and statuses work the same on Pos
 | types `ContentDefinitionEffects`, `ContentDefinitionAudit`, `ContentDefinitionOutbox`, `ContentImportLifecycleEffects` | `OnDefinitionChange`, `OnContentImportChange` |
 | types `ContentDefinitionD1CreationDependencies`, `ContentTypeD1Dependencies`, `ContentStatusD1Dependencies`, `ContentBackupRestoreD1Dependencies`, `ContentCodeReconciliationD1Dependencies` | `DefinitionChangeOptions` |
 
+`previewContentCodeReconciliation` and `applyContentCodeReconciliation` ask your `authorization` for each type that changes, with its key, on both databases.
+
 `resolveContentTypes` and `resolveContentStatuses` leave out what an unfinished import brought in.

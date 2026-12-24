@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
-import { Button, Input } from '@openprim/ui-primitives/radix'
+import { Button, Input } from '@openprim/ui-primitives'
 
 export interface AsyncFieldOption<T=unknown> { readonly key:string;readonly label:string;readonly value:T;readonly description?:string }
 export interface AsyncFieldOptionPage<T=unknown> { readonly items:readonly AsyncFieldOption<T>[];readonly nextCursor:string|null }

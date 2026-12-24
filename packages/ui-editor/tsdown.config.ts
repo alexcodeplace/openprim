@@ -1,8 +1,9 @@
+import { readFile, writeFile } from 'node:fs/promises'
 import { defineConfig } from 'tsdown'
 import { tsdownBase } from '@tooling/tsdown-config'
 
-export default defineConfig(
-  tsdownBase({
+export default defineConfig({
+  ...tsdownBase({
     entry: ['src/index.tsx'],
     neverBundle: [
       'react',
@@ -22,4 +23,9 @@ export default defineConfig(
       'tiptap-text-direction',
     ],
   }),
-)
+  // The editors need the browser, so a React Server Components app has to load them there.
+  onSuccess: async () => {
+    const code = await readFile('dist/index.js', 'utf8')
+    if (!code.startsWith("'use client'")) await writeFile('dist/index.js', `'use client'\n${code}`)
+  },
+})

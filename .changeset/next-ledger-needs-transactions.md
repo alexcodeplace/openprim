@@ -7,5 +7,6 @@ The ledger only takes a database client that can do transactions, so that an ent
 | Before | After |
 | --- | --- |
 | `appendEntry(db, …)` with `drizzle(…)` from `drizzle-orm/neon-http` | `appendEntry(db, …)` with `neon(url, schema)` from `@openprim/db/neon` |
-| `appendEntry(db, …)` with another Drizzle client that can do transactions, such as `drizzle-orm/neon-serverless` | `appendEntry(fromDrizzle(db), …)` with `fromDrizzle` from `@openprim/db`. In a transaction of your own, `fromDrizzle(tx)` |
 | the entry was saved without a transaction | `LedgerTransactionError`, with the guard `isLedgerTransactionError` |
+
+Every other client works as before.

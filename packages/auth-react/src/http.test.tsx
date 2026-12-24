@@ -37,6 +37,7 @@ function serve() {
     },
     background: (work) => { working.push(work) },
     rateLimit: { limit: async ({ key }) => ({ success: !key.includes('too-often') }) },
+    visitorLimit: { check: async () => undefined },
   }
   // A browser adds the address of the page to a relative one, its origin to a change, and its cookies.
   const fetch = vi.fn(async (url: string, init: RequestInit = {}) => {

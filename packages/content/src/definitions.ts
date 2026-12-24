@@ -1,4 +1,5 @@
 import { isD1Client } from '@openprim/db/locking'
+import { batchOnce, changedMeanwhile } from '@openprim/db/one-write'
 import type { D1Client, D1PreparedContribution } from '@openprim/db/sqlite/d1'
 import type { Actor } from '@openprim/util/actor'
 import {
@@ -14,7 +15,7 @@ import type {
 import { preparePreviewContentBackupRestoreD1, prepareRestoreContentBackupD1 } from './definition-restore-d1.js'
 import { prepareApplyContentStatusChangeD1, preparePreviewContentStatusChangeD1 } from './definition-status-d1.js'
 import { prepareApplyContentTypeChangeD1, preparePreviewContentTypeChangeD1 } from './definition-type-d1.js'
-import { changedMeanwhile, D1_ATTEMPTS, postgres } from './one-write.js'
+import { inTransaction } from './one-write.js'
 import type { ContentDb } from './query.js'
 import * as types from './registry.js'
 import type { CodeContentType, ContentTypeDefinition, ResolvedContentType } from './registry.js'
@@ -52,15 +53,12 @@ async function onBoth<T>(
   d1: (db: D1Client<ContentSchema>) => Promise<D1PreparedContribution<T>>,
   pg: (tx: ContentTransaction) => Promise<T>,
 ): Promise<T> {
-  if (!isD1Client(db)) return postgres(db).transaction(pg)
-  for (let attempt = 1; ; attempt++) {
-    const { items, result } = await d1(db)
-    try {
-      await db.batch(items)
-      return result
-    } catch (error) {
-      if (!changedMeanwhile(error) || attempt === D1_ATTEMPTS) throw error
-    }
+  if (!isD1Client(db)) return inTransaction(db, pg)
+  try {
+    return await batchOnce(db, () => d1(db))
+  } catch (error) {
+    if (!changedMeanwhile(error)) throw error
+    throw new types.ContentDefinitionError('stale-definition', 'somebody else changes the content types at the same time')
   }
 }
 
@@ -144,5 +142,5 @@ export function restoreContentBackup(
   db: ContentDb, actor: Actor, input: ContentBackupRestoreInput, options: DefinitionChangeOptions & Required<BackupOption>,
 ): Promise<ContentBackupRestoreResult> {
   return onBoth(db, (d1) => prepareRestoreContentBackupD1(d1, actor, input, options, options.destructive, options),
-    (tx) => onPostgres.restoreContentBackup(tx, actor, input, options.authorization, options.onChange, options.destructive))
+    (tx) => onPostgres.restoreContentBackup(tx, actor, input, options.authorization, options.onChange, options.destructive, options))
 }

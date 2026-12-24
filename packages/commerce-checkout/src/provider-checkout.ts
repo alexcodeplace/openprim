@@ -7,7 +7,7 @@ import {
   failOrder, getOrderById, isOrderIdempotencyConflictError, lineRefundStates, markPaid, order, type Order, OrderNotFoundError, type OrderStatus, OrderValidationError, refundIntent,
 } from '@openprim/commerce-orders'
 import { executeRefund, MADE_ELSEWHERE, recordRefund, recordRefundFailed, type RefundLine } from '@openprim/commerce-orders/returns'
-import type { PostgresTransaction, Querier, Transaction, TransactionalDatabase } from '@openprim/db'
+import type { PostgresTransaction, Querier, TransactionalDatabase } from '@openprim/db'
 import { dbLedger, ledgerEntries } from '@openprim/ledger'
 import { type Actor, can, system } from '@openprim/util/actor'
 import { buildChargeKey, parseOrderId } from './charge-key.js'
@@ -29,9 +29,9 @@ export type ProviderCheckoutSetup<S extends PaymentsDbSchema, Payments> = {
    */
   deliver: (order: Order) => Promise<FulfillmentResult | void>
   /** Runs once per order, in the transaction that marks it paid. Sell here what you had reserved. */
-  onSettle?: (tx: Transaction<S>, order: Order) => Promise<void>
+  onSettle?: (tx: PostgresTransaction<S>, order: Order) => Promise<void>
   /** Runs once per order, in the transaction that marks it failed. Give back here what you held for it, such as stock or a voucher. */
-  onFail?: (tx: Transaction<S>, order: Order) => Promise<void>
+  onFail?: (tx: PostgresTransaction<S>, order: Order) => Promise<void>
   /**
    * A cart has one open payment, also in two tabs: before it gets a second order, the payment of the first one is ended, or the first
    * order counts. It needs the ID of the buyer's cart in `cart.id`. Set it to false if yours has none.
@@ -52,7 +52,7 @@ export type Gateway = {
   name: string
   /** Where a person looks at money that the provider took back. */
   disputes: string
-  payments: Pick<PaymentProvider, 'refund' | 'reconcileRefund'>
+  payments: Pick<PaymentProvider, 'refund' | 'reconcileRefund' | 'checkAmount'>
   /** Starts a payment. The same key gives the same payment. */
   charge(request: ChargeRequest, orderId: string): Promise<{ paymentId: string; clientSecret: string }>
   /**
@@ -307,6 +307,10 @@ export function providerCheckout<S extends PaymentsDbSchema, Payments>(setup: Pr
       // First see what went back at the provider already, so nobody gets more than they paid.
       const found = await lookAndTell(orderId)
       if (!found) throw new OrderNotFoundError(orderId)
+      // Before the refund is saved, because one that the provider can never make would stay open.
+      const [asked] = await db.select({ currency: order.currency }).from(order).where(eq(order.id, orderId))
+      const sum = lines.reduce((all, { amount }) => all + amount, 0n)
+      if (asked && sum > 0n) gateway.payments.checkAmount?.(sum, asked.currency)
       // Whatever happens from here on, the timer looks at the order again. A repeated call changes nothing about who asked first.
       await db.update(checkoutPayment).set({ done: false, refundedBy: sql`CASE
         WHEN EXISTS (SELECT 1 FROM refund_intent WHERE refund_intent.order_id = ${orderId}::uuid AND refund_intent.operation_id = ${operation}) THEN ${checkoutPayment.refundedBy}
@@ -413,15 +417,14 @@ export function providerCheckout<S extends PaymentsDbSchema, Payments>(setup: Pr
     if (money) {
       await confirmSettlement(chargeKey, money, { ledger: dbLedger(tx) })
       if (before.status === 'charging') {
-        await markPaid(tx, orderId, money.providerRef)
-        await tellHost(tx, orderId, onSettle)
+        if (await markPaid(tx, orderId, money.providerRef)) await tellHost(tx, orderId, onSettle)
       }
     } else if (before.status === 'charging') {
       // An order with a payment fails only after that payment has ended, so that nobody can pay it later.
       const abandoned = reading === null && !own.paymentId && Date.now() - own.createdAt.getTime() > DAY
       if (reading?.kind === 'failed' || abandoned) {
-        await failOrder(tx, orderId, `${gateway.provider}: ${reading?.kind === 'failed' ? reading.reason ?? 'refused' : 'abandoned'}`)
-        await tellHost(tx, orderId, onFail)
+        const reason = reading?.kind === 'failed' ? reading.reason ?? 'refused' : 'abandoned'
+        if (await failOrder(tx, orderId, `${gateway.provider}: ${reason}`)) await tellHost(tx, orderId, onFail)
       }
     }
 

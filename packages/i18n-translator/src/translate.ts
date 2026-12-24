@@ -10,9 +10,17 @@ import {
   type I18nContentSchema,
 } from '@openprim/i18n-content'
 import {
+  AllModelsFailedError,
+  AuthError,
   executeWithFallback,
+  failureReasonOf,
   GenerationResponseError,
+  isGenerationResponseError,
+  TransientError,
+  type AIRequest,
   type AIResponse,
+  type ExecuteWithFallbackOpts,
+  type FallbackChainEntry,
   type ProviderFailure,
   type ProviderStatus,
 } from '@openprim/ai'
@@ -66,14 +74,15 @@ const TRANSLATION_FORMAT_RULES = [
  * entire field-batch FAILED. This extracts the JSON object robustly.
  */
 function extractJson(content: string): string {
-  // Strip ```json ... ``` or ``` ... ``` fences
-  const fenced = content.match(/```(?:json)?\s*([\s\S]*?)```/)
-  if (fenced) return fenced[1]!.trim()
-  // Fallback: extract from first { to last }
-  const start = content.indexOf('{')
-  const end = content.lastIndexOf('}')
-  if (start !== -1 && end !== -1 && end > start) return content.slice(start, end + 1)
-  return content.trim()
+  // Strip ```json ... ``` or ``` ... ``` fences around the answer. A translated text can have fences of its own, so they stay.
+  const object = content.indexOf('{'), fence = content.indexOf('```')
+  const fenced = object !== -1 && object < fence ? null : content.match(/```(?:json)?\s*([\s\S]*)```/)
+  const answer = fenced ? fenced[1]! : content
+  // Extract from first { to last }
+  const start = answer.indexOf('{')
+  const end = answer.lastIndexOf('}')
+  if (start !== -1 && end > start) return answer.slice(start, end + 1)
+  return answer.trim()
 }
 
 /** Finish reasons (any provider's, upper-cased) that mean the reply was stopped by the safety filters or refused. */
@@ -87,7 +96,8 @@ const TRUNCATED_FINISH = new Set(['MAX_TOKENS', 'LENGTH'])
  */
 function unusableAnswer(response: AIResponse): ProviderFailure {
   const upper = typeof response.finishReason === 'string' && response.finishReason !== '' ? response.finishReason.toUpperCase() : undefined
-  if (response.content.trim() === '') {
+  // A refusal can come without any text, whatever the types say.
+  if (typeof response.content !== 'string' || response.content.trim() === '') {
     return upper !== undefined && BLOCKED_FINISH.has(upper) ? { reason: 'blocked', status: upper as ProviderStatus } : { reason: 'empty' }
   }
   if (upper !== undefined && TRUNCATED_FINISH.has(upper)) return { reason: 'truncated', status: upper as ProviderStatus }
@@ -132,12 +142,65 @@ function parseTranslationResponse(
 }
 
 /**
+ * Asks one provider after the other for the fields. An answer that can't be read counts as a failure of that provider, so the next
+ * one gets its turn. When the last one gave such an answer, it throws its GenerationResponseError. `onFailure` hears whether all of
+ * them are down, so that the next record would fail in the same way.
+ */
+async function ask(
+  request: AIRequest,
+  chain: readonly FallbackChainEntry[],
+  fieldKeys: readonly string[],
+  options?: ExecuteWithFallbackOpts,
+  onFailure?: (down: boolean) => void,
+): Promise<{ response: AIResponse; translated: Map<string, string> }> {
+  const read = new Map<AIResponse, Map<string, string>>()
+  let down = 0
+  const readers = chain.map((entry) => ({ ...entry, adapter: { provider: entry.adapter.provider, call: async (req: AIRequest) => {
+    try {
+      const response = await entry.adapter.call(req)
+      try {
+        read.set(response, parseTranslationResponse(response.content, fieldKeys))
+      } catch {
+        throw new GenerationResponseError(response.provider, unusableAnswer(response))
+      }
+      return response
+    } catch (error) {
+      if (isDown(error)) down++
+      // As an error that can pass, because the chain goes on after those only.
+      throw isGenerationResponseError(error) ? new TransientError(error.message, error.provider, error, error.failure) : error
+    }
+  } } }))
+  try {
+    const response = await executeWithFallback(request, readers, options)
+    return { response, translated: read.get(response)! }
+  } catch (error) {
+    onFailure?.(down === chain.length)
+    const last = error instanceof AllModelsFailedError ? error.lastError : error
+    throw last instanceof TransientError && isGenerationResponseError(last.cause) ? last.cause : error
+  }
+}
+
+/** What has nothing to do with the text that was sent. */
+const DOWN = new Set<string | undefined>(['key_invalid', 'permission_denied', 'billing', 'quota', 'rate_limit', 'model_not_found', 'network', 'unavailable'])
+
+const isDown = (error: unknown): boolean => error instanceof AuthError || DOWN.has(failureReasonOf(error))
+
+/**
  * Translates a record and saves the result with `@openprim/i18n-content`. A field whose translation is up to date, or was written by
- * hand, is not sent to the model.
+ * hand, is not sent to the model. When it fails, an older translation stays.
  */
 export async function translateEntity(
   db: I18nContentDb,
   args: TranslateEntityArgs,
+): Promise<EntityTranslationResult> {
+  return translateRecord(db, args)
+}
+
+/** `onFailure` hears of every request that failed, and whether all providers are down. */
+export async function translateRecord(
+  db: I18nContentDb,
+  args: TranslateEntityArgs,
+  onFailure?: (down: boolean) => void,
 ): Promise<EntityTranslationResult> {
   const chain = [...args.fallbackChain]
   const first = chain[0]
@@ -157,7 +220,8 @@ export async function translateEntity(
       fields: args.fields,
     })
     sourceLocale = sourceResult.locale
-    sourceFields = sourceResult.fields
+    // A field without a text, such as an empty column, has nothing to translate.
+    sourceFields = Object.fromEntries(Object.entries(sourceResult.fields).filter(([, text]) => typeof text === 'string'))
   } catch {
     throw new SourceUnavailableError(args.entityType, args.entityId)
   }
@@ -228,7 +292,7 @@ export async function translateEntity(
     let translated: Map<string, string>
     let successfulModelId: string | null = null
     try {
-      const response = await executeWithFallback(
+      const answer = await ask(
         {
           model: first.model,
           messages: [{ role: 'user', content: prompt }],
@@ -236,15 +300,14 @@ export async function translateEntity(
           temperature: 0,
         },
         chain,
+        toTranslate.map((f) => f.fieldKey),
         // A non-retryable error from one provider (e.g. AuthError for bad credentials)
         // should not abort the chain — other providers may still be healthy.
         { continueOnNonRetryable: true },
+        onFailure,
       )
-      successfulModelId = response.model
-      translated = parseTranslationResponse(
-        response.content,
-        toTranslate.map((f) => f.fieldKey),
-      )
+      successfulModelId = answer.response.model
+      translated = answer.translated
     } catch {
       for (const item of toTranslate) {
         await markFailed(db, {
@@ -296,7 +359,7 @@ export async function translateEntity(
 /**
  * Translates field texts with no storage: the host reads the source and decides what to keep. One request through
  * `fallbackChain`, with the same prompt and parsing as translateEntity. Empty fields are not sent and come back as ''. Errors are not swallowed: the chain's AIError
- * (or AllModelsFailedError with its lastError), GenerationResponseError when the answer is not the fields' JSON (its `failure`
+ * (or AllModelsFailedError with its lastError), GenerationResponseError when the answer of the last provider is not the fields' JSON (its `failure`
  * says why: blocked, empty, truncated or invalid_json), and
  * NoAdaptersConfiguredError for an empty chain. The system message holds the library's format rules (one JSON object, the field
  * keys, placeholders kept); host `instructions`, when given, go in the user message as labelled style guidance below them, so
@@ -317,7 +380,7 @@ export async function translateTexts(args: TranslateTextsArgs): Promise<Translat
   if (toTranslate.length === 0) {
     return { fields: Object.fromEntries(entries.map(([fieldKey]) => [fieldKey, ''])), model, provider: first.adapter.provider }
   }
-  const response = await executeWithFallback(
+  const { response, translated } = await ask(
     {
       model,
       messages: [
@@ -328,14 +391,9 @@ export async function translateTexts(args: TranslateTextsArgs): Promise<Translat
       temperature: 0,
     },
     chain,
+    toTranslate.map((f) => f.fieldKey),
     args.timeoutMs === undefined ? undefined : { timeoutMs: args.timeoutMs },
   )
-  let translated: Map<string, string>
-  try {
-    translated = parseTranslationResponse(response.content, toTranslate.map((f) => f.fieldKey))
-  } catch {
-    throw new GenerationResponseError(response.provider, unusableAnswer(response))
-  }
   const fields = Object.fromEntries(entries.map(([fieldKey]) => [fieldKey, translated.get(fieldKey) ?? '']))
   return { fields, model: response.model, provider: response.provider }
 }

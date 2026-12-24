@@ -58,6 +58,29 @@ await setOptionsValues(db, actor, { key: 'site', values: { footer: { text: 'Hell
 
 `getBlockDocument`, `setBlockDocument`, `deleteBlockDocument`, `captureFieldsRevision` and `restoreFieldsRevision` work the same way. They refuse when somebody else saved in the meantime, and the same `operationId` changes nothing the second time.
 
+## Fields in the browser
+
+One route is the whole server side, in Astro, Hono or a Worker:
+
+```ts
+import { handleFields } from '@openprim/fields/http'
+
+export const ALL = ({ request }: { request: Request }) =>
+  handleFields(request, {
+    db,
+    origin: 'https://app.example.com',
+    actor: (answer) => auth.require(request, 'editor', answer),
+    mayEdit: ({ type, id }, actor) => type === 'product' && mayEditProduct(id, actor),
+  })
+```
+
+`httpFields('/api/admin/fields')` from [`@openprim/fields-react`](https://www.npmjs.com/package/@openprim/fields-react) speaks to it. Its `getValues` gives the values of a record together with the groups that it has fields from, and `setValues` saves them.
+
+- `mayEdit` says whether this person may change this record. It is asked before its values are read, too.
+- `where` tells what else is true for a record when a group is not for the whole type, for example `({ id }) => ({ subType: 'chair' })`.
+- With `definitions`, people can also list, create and change groups. It takes the `options` of the next part.
+- It takes `sanitize`, `mayLink`, `media` and `onChange` as `setValues` does.
+
 ## Definitions that change while the app runs
 
 `registerFieldGroups` is enough for the groups in your code. When people make groups in your admin page, `createFieldGroup` saves them. For a change, ask first what it would do to stored values, then do it:

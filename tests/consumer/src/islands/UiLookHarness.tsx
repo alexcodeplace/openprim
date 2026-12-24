@@ -1,21 +1,13 @@
 import {
-  Button, Calendar, Cluster, Container, Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle, DialogTrigger, Divider, DropdownMenu,
-  DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Field, Grid, Input, Radio, RadioGroup, Select, SelectContent, SelectItem,
-  SelectTrigger, SelectValue, Stack, Tabs, TabsList, TabsTrigger,
-} from '@openprim/ui-primitives/radix'
+  Button, Calendar, Checkbox, CheckboxGroup, Cluster, Container, Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle, DialogTrigger,
+  Divider, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Field, Grid, Input, RadioGroup, Select, Stack, Switch, Tabs,
+  TabsList, TabsTrigger,
+} from '@openprim/ui-primitives'
 import { useState } from 'react'
 
-function Country() {
-  return (
-    <Select>
-      <SelectTrigger><SelectValue placeholder="Choose" /></SelectTrigger>
-      <SelectContent>
-        <SelectItem value="fr">France</SelectItem>
-        <SelectItem value="it">Italy</SelectItem>
-      </SelectContent>
-    </Select>
-  )
-}
+const COUNTRIES = [{ value: 'fr', label: 'France' }, { value: 'it', label: 'Italy' }]
+const PLANS = [{ value: 'free', label: 'Free' }, { value: 'pro', label: 'Pro', description: 'With support by email.' }]
+const NEWS = [{ value: 'offers', label: 'Offers' }, { value: 'tips', label: 'Tips' }, { value: 'press', label: 'Press', disabled: true }]
 
 const cards = (count: number) => Array.from({ length: count }, (_, index) => <p key={index} className="border border-border p-3">Card {index + 1}</p>)
 
@@ -34,7 +26,7 @@ export default function UiLookHarness() {
                 <DialogTitle>Invite a colleague</DialogTitle>
                 <DialogDescription>They get an email with a link.</DialogDescription>
                 <Field label="Email"><Input type="email" /></Field>
-                <Field label="Country"><Country /></Field>
+                <Select label="Country" options={COUNTRIES} placeholder="Choose" />
                 <Cluster>
                   <DropdownMenu>
                     <DropdownMenuTrigger asChild><Button>More</Button></DropdownMenuTrigger>
@@ -59,12 +51,11 @@ export default function UiLookHarness() {
           <TabsList><TabsTrigger value="all">All</TabsTrigger><TabsTrigger value="open">Open</TabsTrigger></TabsList>
         </Tabs>
         <Divider gap="2" />
-        <Field label="Shipping country" hint="Where the parcel goes." error="Choose a country." required><Country /></Field>
-        <Field label="Plan" hint="You can change it later.">
-          <RadioGroup>
-            {['Free', 'Pro'].map((plan) => <label key={plan} className="flex items-center gap-2"><Radio value={plan} />{plan}</label>)}
-          </RadioGroup>
-        </Field>
+        <Select label="Shipping country" hint="Where the parcel goes." error="Choose a country." required options={COUNTRIES} placeholder="Choose" />
+        <RadioGroup label="Plan" hint="You can change it later." options={PLANS} defaultValue="pro" />
+        <CheckboxGroup label="News" options={NEWS} defaultValue={['tips']} />
+        <Checkbox label="I accept the terms" error="Please accept the terms." required />
+        <Switch label="Maintenance" hint="Visitors see a notice." defaultChecked />
         {/* This month has no days of another month around it. */}
         <div id="calendar"><Calendar month={new Date(2026, 1, 1)} selected={new Date(2026, 1, 10)} /></div>
       </Stack>

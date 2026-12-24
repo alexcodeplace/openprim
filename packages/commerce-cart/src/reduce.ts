@@ -110,7 +110,7 @@ export function cartReduce(state: Cart, action: CartAction): Cart {
 
       return {
         id: state.id,
-        currency: state.lines.length === 1 ? '' : state.currency,
+        currency: lines.length === 0 ? '' : state.currency,
         lines,
         subtotal: subtotalOf(lines),
       }

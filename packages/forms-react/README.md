@@ -10,7 +10,7 @@ npm install @openprim/forms-react @openprim/forms react react-dom
 
 ```tsx
 import type { FormDef } from '@openprim/forms'
-import { FormRenderer, type SubmitFn } from '@openprim/forms-react'
+import { FormRenderer, httpForms } from '@openprim/forms-react'
 
 const contact: FormDef = {
   id: 'contact',
@@ -20,18 +20,11 @@ const contact: FormDef = {
   ],
 }
 
-const submit: SubmitFn = async (formId, data, renderToken) => {
-  const response = await fetch(`/api/forms/${formId}`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ data, renderToken }),
-  })
-  return response.json()
-}
+const forms = httpForms('/api/forms')
 
 export function Contact({ renderToken }: { renderToken: string }) {
-  return <FormRenderer form={contact} submit={submit} renderToken={renderToken} onSuccess={(id) => console.log('stored', id)} />
+  return <FormRenderer form={contact} submit={forms.submit} renderToken={renderToken} onSuccess={(id) => console.log('stored', id)} />
 }
 ```
 
-`SubmissionsTable` lists what came in, for your admin page. Its `client` has two methods, `list` and `delete`, for two routes of yours that call `listSubmissions` and `deleteSubmission`. On the server, [`@openprim/forms`](https://www.npmjs.com/package/@openprim/forms) validates the form and checks for spam.
+`SubmissionsTable` lists what came in, for your admin page. Give it `forms` as its `client`. The route behind `/api/forms` is `handleForms` of [`@openprim/forms`](https://www.npmjs.com/package/@openprim/forms), which validates the form and checks for spam. For routes of your own, write a `SubmitFn` and a `SubmissionClient` instead of `httpForms`.

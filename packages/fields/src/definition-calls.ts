@@ -1,4 +1,5 @@
 import { isD1Client } from '@openprim/db/locking'
+import { batchOnce } from '@openprim/db/one-write'
 import type { D1BatchItem, type D1Client, D1PreparedContribution } from '@openprim/db/sqlite/d1'
 import type { Actor } from '@openprim/util/actor'
 import { sql, type SQLWrapper } from 'drizzle-orm'
@@ -14,7 +15,7 @@ import {
   type FieldsDestructiveEvent, type FieldsGroupMigrationEvent, type ResolvedFieldGroup,
 } from './definition-lifecycle.js'
 import { exportOptionsPageBackup } from './export.js'
-import { changedMeanwhile, D1_ATTEMPTS, inTransaction, inTurn, stoppedByCheck, type FieldsDb } from './one-write.js'
+import { inTransaction, inTurn, orSayChanged, type FieldsDb } from './one-write.js'
 import * as pages from './options.js'
 import type {
   CodeOptionsPage, OptionsPageDeactivateStrategy, OptionsPageDefinition, OptionsPageImpact, OptionsPagePatch, ResolvedOptionsPage,
@@ -96,19 +97,13 @@ async function change<T extends FieldsDefinitionChange['after']>(
       return after
     })
   }
-  for (let attempt = 1; ; attempt++) {
-    const told: Told = {}, { items, result } = await d1(db, told)
+  const client = db
+  return orSayChanged(() => batchOnce(client, async () => {
+    const told: Told = {}, { items, result } = await d1(client, told)
     // Asked after `d1` has looked, so that both see the same. When it comes in between, the batch stops.
-    const repeated = await readFieldsReceipt(db, what.operationId) !== null
-    const queries = queriesFor(result, told, repeated)
-    try {
-      await db.batch([...items, ...queries.map((query) => db.prepare(query))])
-      return result
-    } catch (error) {
-      if (!stoppedByCheck(error)) throw error
-      if (attempt === D1_ATTEMPTS) throw changedMeanwhile(error)
-    }
-  }
+    const repeated = await readFieldsReceipt(client, what.operationId) !== null
+    return { items: [...items, ...queriesFor(result, told, repeated).map((query) => client.prepare(query))], result }
+  }))
 }
 
 // `change` asks `onChange` once at the end, so the calls below only note what happened to the values.
