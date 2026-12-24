@@ -215,9 +215,10 @@ const RELEASE_AFTER_MS = 24 * 60 * 60_000
 /**
  * Gives the funds of a payout back, a day after a submission that left no provider reference. The host MUST authenticate an
  * administrator who has checked at the provider that no payout with this id exists: if one does, the money is paid twice.
- * Look it up by `payoutRequestKey(payoutId)`, and one from `adoptOldPayouts` by account, amount and date. When it does exist, pass its reference to `reconcileReviewedPayout` instead. If
- * that happens only after the release, the reference is stored and `PAYOUT_SENT_AFTER_RELEASE` is thrown. A payout that comes back
- * unchanged was not confirmed by the provider: check the reference and try again.
+ * Look it up by `payoutRequestKey(payoutId)`, and one from `adoptOldPayouts` by account, amount and date. When it does exist, pass its
+ * reference to `reconcileReviewedPayout` instead. If that happens only after the release, the reference is stored and
+ * `PAYOUT_SENT_AFTER_RELEASE` is thrown. A payout that comes back unchanged was not confirmed by the provider: check the reference and
+ * try again.
  */
 export async function releaseUnsentPayout<S extends Schema>(db: TransactionalDatabase<S>, input: { payoutId: string }): Promise<ReviewedPayout> {
   if (!input || typeof input !== 'object') throw new PayoutError('PAYOUT_INVALID_INPUT')
