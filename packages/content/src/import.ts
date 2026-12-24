@@ -1008,18 +1008,20 @@ function preparePublishMutation(items:D1BatchItem[],db:ContentImportD1Preparatio
   if(mutation.action==='create')items.push(db.prepare(sql`INSERT INTO content_revisions (id,entry_id,title,body,slug,type,term_ids,snapshot,editor,created_at,host_session_id) VALUES (${id},${entryId},${String(after.title)},${String(after.body)},${String(after.slug)},${String(after.type)},${termIds},${snapshot},${String(after.editor)},${String(after.createdAt)},${host})`));else addChecked(items,db,sql`UPDATE content_revisions SET entry_id=${entryId},title=${String(after.title)},body=${String(after.body)},slug=${String(after.slug)},type=${String(after.type)},term_ids=${termIds},snapshot=${snapshot},editor=${String(after.editor)},created_at=${String(after.createdAt)},host_session_id=${host} WHERE id=${id}`)
 }
 
-/**
- * Finds an entry outside the import that has a status which the import changes. It would stay behind on another version, and nobody would
- * see it. Reversing an import also takes away the statuses that it created.
- */
-function findLeftBehind(kindOf:'publish'|'reversePublished',ledger:readonly {staged:StagedBatch}[],scope:ContentImportScope,list:(values:readonly string[])=>SQLWrapper):SQL|undefined{
-  const changed=ledger.flatMap(({staged})=>staged.mutations.map(parseMutation)).filter(({kind,action,record})=>kind==='status'&&(action==='replace'
+/** The statuses that get another version. Reversing an import also takes away the ones that it created. */
+function statusesChangedBy(kindOf:'publish'|'reversePublished',ledger:readonly {staged:StagedBatch}[]):readonly string[]{
+  return ledger.flatMap(({staged})=>staged.mutations.map(parseMutation)).filter(({kind,action,record})=>kind==='status'&&(action==='replace'
     ?plain(plain(record.before,'status.before').current,'status.before.current').canonicalHash!==mutationAfter(record).canonicalHash:action==='create'&&kindOf==='reversePublished')).map(({record})=>String(mutationAfter(record).key))
-  return changed.length===0?undefined:sql`SELECT 1 AS found FROM content_entries WHERE status IN (${list(changed)}) AND type NOT IN (${list(scope.typeKeys)})`
 }
-const jsonList=(values:readonly string[])=>sql`SELECT value FROM json_each(${JSON.stringify(values)})`
-async function assertNoneLeftBehind(tx:ContentImportReadDb,query:SQL|undefined):Promise<void>{
-  if(query&&(await execRows(tx,sql`${query} LIMIT 1`)).length>0)fail('conflict','entries that are not part of this import have a status that it changes','status')
+/** An entry outside the import that has such a status would stay behind on another version, and nobody would see it. */
+async function assertNoneLeftBehind(tx:ContentImportReadDb,changed:readonly string[],scope:ContentImportScope):Promise<void>{
+  const used=await execRowsForList<{type:string}>(tx,changed,(list)=>sql`SELECT DISTINCT type FROM content_entries WHERE status IN (${list})`)
+  if(used.some(({type})=>!scope.typeKeys.includes(type)))fail('conflict','entries that are not part of this import have a status that it changes','status')
+}
+/** The same for the batch of D1. */
+function d1NoneLeftBehind(changed:readonly string[],scope:ContentImportScope):SQL{
+  return changed.length===0?sql.empty():sql`AND NOT EXISTS (SELECT 1 FROM content_entries WHERE status IN (SELECT value FROM json_each(${JSON.stringify(changed)}))
+    AND type NOT IN (SELECT value FROM json_each(${JSON.stringify(scope.typeKeys)})))`
 }
 
 export async function preparePublishContentImportD1(db:ContentImportD1PreparationDb,actor:Actor,authorization:ContentImportAuthorization,sessionIdInput:string,command:ContentImportCommand):Promise<ContentImportD1TerminalContribution>{
@@ -1031,7 +1033,7 @@ export async function preparePublishContentImportD1(db:ContentImportD1Preparatio
   const row=required(journal,'authorization','import session is unavailable');const session=sessionFromRow(row)
   if(!sameScope(session.scope,authInput.scope)||!sameAuthority(session.requiredAuthority,authInput.requiredAuthority)||session.authorizationPolicyVersion!==policy)fail('authorization','import session is unavailable');if(session.planHash!==command.expectedPlanHash||session.manifestHash!==command.expectedManifestHash)fail('stale-plan','command plan evidence differs from session');if(session.journalVersion!==command.expectedJournalVersion||session.nextSection!==command.expectedSection||session.nextOffset!==command.expectedOffset||session.state!=='staged'||session.nextSection!==null||session.nextOffset!==0)fail('stale-journal','import is not staged for publication')
   const ledger=d1Ledger(row,session),counts=affectedCounts(ledger),extra=ledger.flatMap(({staged})=>staged.mutations.flatMap((raw)=>{const mutation=parseMutation(raw);return mutation.kind==='type'?normalizeContentTypeDefinition(mutationAfter(mutation.record).definition as ContentTypeDefinition).taxonomies:[]})),{snapshot,own}=await readDestinationCorpusEvidence(db,session.scope,extra);if(await hashDestinationCorpus(own)!==session.destinationCorpusVersion)fail('stale-plan','destination corpus changed after staging');const predictedSnapshot=predictPostPublishSnapshot(snapshot,ledger,session),predicted=await hashDestinationCorpus(predictedSnapshot),result:ContentImportSession=Object.freeze({...session,state:'published',publishedCorpusVersion:predicted,journalVersion:String(Number(session.journalVersion)+1),nextSection:null,nextOffset:0})
-  const leftBehind=findLeftBehind('publish',ledger,session.scope,jsonList);await assertNoneLeftBehind(db,leftBehind)
+  const changed=statusesChangedBy('publish',ledger);await assertNoneLeftBehind(db,changed,session.scope)
   const payload=rowJson(row.payload),storedPayload=JSON.stringify(schemaValue(payload)),nextPayload=JSON.stringify(schemaValue({...payload,session:result})),committedPayload=JSON.stringify(schemaValue({kind:'publish',commandHash,principalScope:scope,session:result})),now=new Date().toISOString()
   const mutationStatements=ledger.reduce<number>((count,{staged})=>count+staged.mutations.reduce<number>((sum,mutation)=>sum+publishMutationStatementCount(mutation,predictedSnapshot),0),0)
   assertD1CorpusCountGuardBindBudget(snapshot)
@@ -1039,7 +1041,7 @@ export async function preparePublishContentImportD1(db:ContentImportD1Preparatio
   const predictedCorpusGuards = planD1CorpusGuards(predictedSnapshot)
   assertD1StatementBudget('publish', 3 + corpusGuards.count + mutationStatements + predictedCorpusGuards.count)
   const items:D1BatchItem[]=[]
-  items.push(...corpusGuards.prepare(db));items.push(db.prepare(sql`SELECT CASE WHEN EXISTS (SELECT 1 FROM content_import_journal WHERE import_id=${sessionId} AND host_session_id=${session.staging.hostSessionId} AND plan_hash=${session.planHash} AND manifest_hash=${session.manifestHash} AND state='staged' AND version=${Number(session.journalVersion)} AND next_section IS NULL AND next_offset=0 AND payload=${storedPayload}) ${leftBehind?sql`AND NOT EXISTS (${leftBehind})`:sql.empty()} THEN 1 ELSE json_extract('not-json','$') END AS ok`))
+  items.push(...corpusGuards.prepare(db));items.push(db.prepare(sql`SELECT CASE WHEN EXISTS (SELECT 1 FROM content_import_journal WHERE import_id=${sessionId} AND host_session_id=${session.staging.hostSessionId} AND plan_hash=${session.planHash} AND manifest_hash=${session.manifestHash} AND state='staged' AND version=${Number(session.journalVersion)} AND next_section IS NULL AND next_offset=0 AND payload=${storedPayload}) ${d1NoneLeftBehind(changed,session.scope)} THEN 1 ELSE json_extract('not-json','$') END AS ok`))
   for(const phase of ['versions','canonical'] as const)for(const {staged} of ledger)for(const mutation of staged.mutations)preparePublishMutation(items,db,session,mutation,now,phase,predictedSnapshot)
   items.push(...predictedCorpusGuards.prepare(db))
   items.push(db.prepare(sql`UPDATE content_import_journal SET state='published',version=version+1,high_water_mark=${predicted},payload=${nextPayload},updated_at=${now} WHERE import_id=${sessionId} AND host_session_id=${session.staging.hostSessionId} AND plan_hash=${session.planHash} AND manifest_hash=${session.manifestHash} AND state='staged' AND version=${Number(session.journalVersion)} AND next_section IS NULL AND next_offset=0 AND payload=${storedPayload}`))
@@ -1054,7 +1056,7 @@ export async function publishContentImport(tx:ContentTransaction,actor:Actor,jou
   await lockContentDefinitions(tx,'type');await lockContentDefinitions(tx,'status')
   if(await destinationCorpusVersion(tx,session.scope)!==session.destinationCorpusVersion)fail('stale-plan','destination corpus changed after staging')
   const ledger=await readValidatedLedger(tx,journal,session),counts=affectedCounts(ledger),predictedPublishedCorpus=await predictPublishedContentImportCorpus(tx,session)
-  await assertNoneLeftBehind(tx,findLeftBehind('publish',ledger,session.scope,sqlList))
+  await assertNoneLeftBehind(tx,statusesChangedBy('publish',ledger),session.scope)
   for(const {staged} of ledger)for(const mutation of staged.mutations)await applyStagedMutation(tx,session,mutation)
   const publishedCorpus=await destinationCorpusVersion(tx,session.scope)
   if(publishedCorpus!==predictedPublishedCorpus)fail('integrity','predicted published corpus differs from committed publication')
@@ -1287,19 +1289,20 @@ function d1ExactCorpusGuards(db:ContentImportD1PreparationDb,snapshot:ContentDes
   return Object.freeze(items)
 }
 
+/** D1 keeps JSON as text, and so does what was read from it before the import. */
 function prepareReverseMutation(items:D1BatchItem[],db:ContentImportD1PreparationDb,session:ContentImportSession,raw:ContentSchemaValue,now:string):void{
   const mutation=parseMutation(raw);if(mutation.action==='preserve'||mutation.action==='noop')return;const host=session.staging.hostSessionId
   if(mutation.kind==='revision'){
     const id=uuid(mutation.record.destId,'revision.destId'),before=mutationBefore(mutation.record)
     if(before===null){addChecked(items,db,sql`DELETE FROM content_revisions WHERE id=${id} AND host_session_id=${host}`);return}
-    const row=plain(before,'revision.before'),entryId=uuid(row.entryId,'revision.before.entryId'),termIds=JSON.stringify(array(row.termIds,'revision.before.termIds',10000)),snapshot=row.snapshot===null||row.snapshot===undefined?null:nullableJson(row.snapshot)
+    const row=plain(before,'revision.before'),entryId=uuid(row.entryId,'revision.before.entryId'),termIds=JSON.stringify(array(corpusJson(row.termIds,'revision.before.termIds'),'revision.before.termIds',10000)),snapshot=nullableJson(corpusJson(row.snapshot??null,'revision.before.snapshot'))
     addChecked(items,db,sql`UPDATE content_revisions SET entry_id=${entryId},title=${String(row.title)},body=${String(row.body)},slug=${String(row.slug)},type=${String(row.type)},term_ids=${termIds},snapshot=${snapshot},editor=${String(row.editor)},created_at=${String(row.createdAt)},host_session_id=${row.hostSessionId===null||row.hostSessionId===undefined?null:String(row.hostSessionId)} WHERE id=${id} AND host_session_id=${host}`);return
   }
   if(mutation.kind==='entry'){
     const id=uuid(mutation.record.destId,'entry.destId'),after=mutationAfter(mutation.record),afterTerms=array(after.termIds,'entry.after.termIds',10000),before=mutationBefore(mutation.record)
     addChecked(items,db,sql`DELETE FROM content_entry_terms WHERE entry_id=${id}`,afterTerms.length)
     if(before===null){addChecked(items,db,sql`DELETE FROM content_entries WHERE id=${id} AND host_session_id=${host}`);return}
-    const row=plain(before,'entry.before'),featured=nullableJson(row.featuredMedia),previousHost=row.hostSessionId===null||row.hostSessionId===undefined?null:String(row.hostSessionId)
+    const row=plain(before,'entry.before'),featured=nullableJson(corpusJson(row.featuredMedia??null,'entry.before.featuredMedia')),previousHost=row.hostSessionId===null||row.hostSessionId===undefined?null:String(row.hostSessionId)
     addChecked(items,db,sql`UPDATE content_entries SET slug=${String(row.slug)},type=${String(row.type)},title=${String(row.title)},body=${String(row.body)},status=${String(row.status)},visibility=${String(row.visibility)},published_at=${row.publishedAt===null?null:String(row.publishedAt)},author=${String(row.author)},created_at=${String(row.createdAt)},updated_at=${String(row.updatedAt)},parent_id=${row.parentId===null?null:String(row.parentId)},menu_order=${Number(row.menuOrder)},template_key=${row.templateKey===null?null:String(row.templateKey)},excerpt=${String(row.excerpt)},featured_media=${featured},comment_status=${String(row.commentStatus)},ping_status=${String(row.pingStatus)},sticky=${boolValue(row.sticky)},format=${row.format===null?null:String(row.format)},deleted_at=${row.deletedAt===null?null:String(row.deletedAt)},last_edited_by=${String(row.lastEditedBy)},type_definition_revision=${Number(row.typeDefinitionRevision)},status_definition_revision=${Number(row.statusDefinitionRevision)},host_session_id=${previousHost} WHERE id=${id} AND host_session_id=${host}`)
     for(const termId of array(mutation.record.beforeTermIds??[],'entry.beforeTermIds',10000))items.push(db.prepare(sql`INSERT INTO content_entry_terms (entry_id,term_id) VALUES (${id},${uuid(termId,'entry.beforeTermId')})`));return
   }
@@ -1312,7 +1315,7 @@ function prepareReverseMutation(items:D1BatchItem[],db:ContentImportD1Preparatio
   if(mutation.kind!=='type'&&mutation.kind!=='status')return
   const after=mutationAfter(mutation.record),definitionKey=key(after.key,'definition.key'),beforeBundle=plain(mutation.record.before,'definition.before'),beforeCurrent=beforeBundle.current,table=mutation.kind==='type'?sql.raw('content_type_definitions'):sql.raw('content_status_definitions')
   if(beforeCurrent===null)addChecked(items,db,sql`DELETE FROM ${table} WHERE key=${definitionKey} AND host_session_id=${host}`)
-  else {const before=plain(beforeCurrent,'definition.before.current'),previousHost=before.hostSessionId===null||before.hostSessionId===undefined?null:String(before.hostSessionId);addChecked(items,db,sql`UPDATE ${table} SET origin=${String(before.origin)},version=${Number(before.version)},active=${boolValue(before.active)},current_revision=${Number(before.currentRevision)},canonical_hash=${String(before.canonicalHash)},definition=${JSON.stringify(plain(before.definition,'definition.before.definition'))},shadowed_db_version=${before.shadowedDbVersion===null||before.shadowedDbVersion===undefined?null:Number(before.shadowedDbVersion)},host_session_id=${previousHost},created_at=${String(before.createdAt)},updated_at=${String(before.updatedAt)} WHERE key=${definitionKey} AND ${mutation.action==='shadow'?sql`origin='code' AND shadowed_db_version=${Number(after.version)}`:sql`host_session_id=${host}`}`)}
+  else {const before=plain(beforeCurrent,'definition.before.current'),previousHost=before.hostSessionId===null||before.hostSessionId===undefined?null:String(before.hostSessionId);addChecked(items,db,sql`UPDATE ${table} SET origin=${String(before.origin)},version=${Number(before.version)},active=${boolValue(before.active)},current_revision=${Number(before.currentRevision)},canonical_hash=${String(before.canonicalHash)},definition=${JSON.stringify(plain(corpusJson(before.definition,'definition.before.definition'),'definition.before.definition'))},shadowed_db_version=${before.shadowedDbVersion===null||before.shadowedDbVersion===undefined?null:Number(before.shadowedDbVersion)},host_session_id=${previousHost},created_at=${String(before.createdAt)},updated_at=${String(before.updatedAt)} WHERE key=${definitionKey} AND ${mutation.action==='shadow'?sql`origin='code' AND shadowed_db_version=${Number(after.version)}`:sql`host_session_id=${host}`}`)}
   const retainedVersions=new Set(array(beforeBundle.versions,'definition.before.versions',1000).map((value)=>Number(plain(value,'definition.before.version').revision))),insertedVersions=array(after.versions,'definition.versions',1000).filter((value)=>!retainedVersions.has(Number(plain(value,'definition.version').revision))).length
   addChecked(items,db,sql`DELETE FROM content_definition_versions WHERE definition_kind=${mutation.kind} AND definition_key=${definitionKey} AND host_session_id=${host}`,insertedVersions)
 }
@@ -1343,7 +1346,7 @@ export async function prepareReversePublishedContentImportD1(db:ContentImportD1P
   if(session.publishedCorpusVersion!==plan.publishedCorpusVersion)fail('stale-plan','published corpus high-water differs from reverse plan')
   const publishedSnapshot=await readDestinationCorpus(db,session.scope);if(await hashDestinationCorpus(publishedSnapshot)!==plan.publishedCorpusVersion)fail('stale-plan','published corpus changed after reverse planning')
   const ledger=d1Ledger(row,session);if(await beforeImageHash(ledger)!==plan.beforeImageHash)fail('stale-plan','retained before-image ledger changed')
-  const leftBehind=findLeftBehind('reversePublished',ledger,session.scope,jsonList);await assertNoneLeftBehind(db,leftBehind)
+  const changed=statusesChangedBy('reversePublished',ledger);await assertNoneLeftBehind(db,changed,session.scope)
   const restoredSnapshot=predictPrePublishSnapshot(publishedSnapshot,ledger);if(await hashDestinationCorpus(restoredSnapshot)!==session.destinationCorpusVersion)fail('integrity','retained before-images do not restore the original corpus')
   const payload=rowJson(row.payload),storedPayload=JSON.stringify(schemaValue(payload)),reversing:ContentImportSession=Object.freeze({...session,state:'reversing',journalVersion:String(Number(session.journalVersion)+1),nextSection:null,nextOffset:0}),result:ContentImportSession=Object.freeze({...reversing,state:'reversed',journalVersion:String(Number(session.journalVersion)+2)})
   const reversingPayload=JSON.stringify(schemaValue({...payload,session:reversing})),resultPayload=JSON.stringify(schemaValue({...payload,session:result})),pendingPayload=JSON.stringify(schemaValue({kind:'reversePublished',commandHash,principalScope:scope})),committedPayload=JSON.stringify(schemaValue({kind:'reversePublished',commandHash,principalScope:scope,session:result})),now=new Date().toISOString()
@@ -1356,7 +1359,7 @@ export async function prepareReversePublishedContentImportD1(db:ContentImportD1P
   const items:D1BatchItem[]=[]
   addChecked(items,db,sql`INSERT INTO content_lifecycle_journal (id,operation_id,kind,state,payload,created_at,updated_at) VALUES (${crypto.randomUUID()},${operationId},'content:import:reversePublished','pending',${pendingPayload},${now},${now})`)
   items.push(...publishedCorpusGuards.prepare(db))
-  items.push(db.prepare(sql`SELECT CASE WHEN EXISTS (SELECT 1 FROM content_import_journal WHERE import_id=${sessionId} AND host_session_id=${session.staging.hostSessionId} AND plan_hash=${session.planHash} AND manifest_hash=${session.manifestHash} AND state='published' AND version=${Number(session.journalVersion)} AND high_water_mark=${plan.publishedCorpusVersion} AND next_section IS NULL AND next_offset=0 AND payload=${storedPayload}) ${leftBehind?sql`AND NOT EXISTS (${leftBehind})`:sql.empty()} THEN 1 ELSE json_extract('not-json','$') END AS ok`))
+  items.push(db.prepare(sql`SELECT CASE WHEN EXISTS (SELECT 1 FROM content_import_journal WHERE import_id=${sessionId} AND host_session_id=${session.staging.hostSessionId} AND plan_hash=${session.planHash} AND manifest_hash=${session.manifestHash} AND state='published' AND version=${Number(session.journalVersion)} AND high_water_mark=${plan.publishedCorpusVersion} AND next_section IS NULL AND next_offset=0 AND payload=${storedPayload}) ${d1NoneLeftBehind(changed,session.scope)} THEN 1 ELSE json_extract('not-json','$') END AS ok`))
   addChecked(items,db,sql`UPDATE content_import_journal SET state='reversing',version=version+1,payload=${reversingPayload},updated_at=${now} WHERE import_id=${sessionId} AND host_session_id=${session.staging.hostSessionId} AND plan_hash=${session.planHash} AND manifest_hash=${session.manifestHash} AND state='published' AND version=${Number(session.journalVersion)} AND high_water_mark=${plan.publishedCorpusVersion} AND next_section IS NULL AND next_offset=0 AND payload=${storedPayload}`)
   for(const {staged} of [...ledger].reverse())for(const mutation of [...staged.mutations].reverse())prepareReverseMutation(items,db,session,mutation,now)
   items.push(...restoredCorpusGuards.prepare(db))
@@ -1371,7 +1374,7 @@ export async function reversePublishedContentImport(tx:ContentTransaction,actor:
   const session=claim.session;if(!session)throw new ContentImportError('integrity','reverse claim did not return session');if(session.state!=='published')fail('stale-journal','import is not published');if(session.planHash!==plan.originalPlanHash||session.manifestHash!==plan.manifestHash||!sameScope(session.scope,plan.scope)||!sameAuthority(session.requiredAuthority,plan.requiredAuthority)||session.authorizationPolicyVersion!==plan.authorizationPolicyVersion)fail('conflict','reverse plan differs from published session')
   await lockContentDefinitions(tx,'type');await lockContentDefinitions(tx,'status')
   if(await destinationCorpusVersion(tx,session.scope)!==plan.publishedCorpusVersion)fail('stale-plan','published corpus changed after reverse planning');const ledger=await readValidatedLedger(tx,journal,session);if(await beforeImageHash(ledger)!==plan.beforeImageHash)fail('stale-plan','retained before-image ledger changed')
-  await assertNoneLeftBehind(tx,findLeftBehind('reversePublished',ledger,session.scope,sqlList))
+  await assertNoneLeftBehind(tx,statusesChangedBy('reversePublished',ledger),session.scope)
   await journal.transition(session.id,'published','reversing',tx)
   for(const {staged} of [...ledger].reverse())for(const mutation of [...staged.mutations].reverse())await restoreStagedMutation(tx,session,mutation)
   if(await destinationCorpusVersion(tx,session.scope)!==session.destinationCorpusVersion)fail('integrity','published reverse did not restore original corpus')
