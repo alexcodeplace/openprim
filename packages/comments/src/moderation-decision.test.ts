@@ -145,7 +145,7 @@ describe('untrusted answers and classifier control', () => {
 
   it('preserves structured provider errors on direct calls without a second attempt', async () => {
     const evaluate = vi.fn(async () => { throw new EvaluationError('rate_limit', { provider: 'fixture', retryAfterMs: 1000 }) })
-    await expect(decisionModerator({ provider: 'fixture', evaluate }, options()).classify(input())).rejects.toMatchObject({ code: 'rate_limit', retryAfterMs: 1000 })
+    await expect(decisionModerator({ evaluate }, options()).classify(input())).rejects.toMatchObject({ code: 'rate_limit', retryAfterMs: 1000 })
     expect(evaluate).toHaveBeenCalledTimes(1)
   })
 
@@ -155,7 +155,7 @@ describe('untrusted answers and classifier control', () => {
     const evaluate: AIEvaluationAdapter['evaluate'] = request => {
       signal = request.signal; return new Promise(() => {})
     }
-    const pending = decisionModerator({ provider: 'fixture', evaluate }, { ...options(), timeoutMs: 20 }).classify(input())
+    const pending = decisionModerator({ evaluate }, { ...options(), timeoutMs: 20 }).classify(input())
     const rejected = expect(pending).rejects.toMatchObject({ code: 'COMMENT_MODERATION' })
     await vi.advanceTimersByTimeAsync(21); await rejected
     expect(signal?.aborted).toBe(true)
