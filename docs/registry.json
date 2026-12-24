@@ -111,7 +111,7 @@
       ]
     },
     "@openprim/auth": {
-      "version": "0.6.2",
+      "version": "0.7.0",
       "directory": "packages/auth",
       "description": "Authentication for TypeScript apps in your own database: sign-in, sessions, password reset and API keys. Drizzle on Postgres or Cloudflare D1.",
       "deps": [
@@ -169,7 +169,7 @@
       ]
     },
     "@openprim/auth-react": {
-      "version": "0.3.1",
+      "version": "0.3.2",
       "directory": "packages/auth-react",
       "description": "React hooks and components for login, sign-up, password reset and permission checks.",
       "deps": [
@@ -599,7 +599,7 @@
       ]
     },
     "@openprim/commerce-marketplace-react": {
-      "version": "0.3.0",
+      "version": "0.4.0",
       "directory": "packages/commerce-marketplace-react",
       "description": "React hooks for a multi-vendor marketplace: a seller dashboard with products, orders and earnings.",
       "deps": [
@@ -2026,7 +2026,7 @@
       ]
     },
     "@openprim/webhooks": {
-      "version": "0.1.0",
+      "version": "0.2.0",
       "directory": "packages/webhooks",
       "description": "Outgoing webhooks for your app: signed, tried again when they fail, with a log. Drizzle on Postgres or Cloudflare D1.",
       "deps": [
