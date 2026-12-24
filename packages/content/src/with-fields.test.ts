@@ -144,11 +144,15 @@ describe.each(await bothDatabases())('an entry with its fields on %s', (_databas
 
     const ranked = await saveEntry(db, chief, id, { fields: { about: { lead: 'Second', rank: 1 } } }, { ...options, version }), [old] = await versions(id)
     const back = await restoreEntryVersion(db, writer, id, old!.id, { ...options, version: ranked.version })
-    expect(back.fields).toEqual({ about: { lead: 'First', place: 'Rome', rank: 1 } })
+    expect(back).toMatchObject({ fields: { about: { lead: 'First', place: 'Rome', rank: 1 } }, kept: ['about.rank'] })
     const kept = (await versions(id)).find((each) => each.id !== old!.id)!
     const { version: last } = await saveEntry(db, chief, id, { fields: { about: { rank: 2 } }, blocks: rated }, { ...options, version: back.version })
-    await expect(restoreEntryVersion(db, writer, id, kept.id, { ...options, version: last })).rejects.toMatchObject({ field: 'about.rank' })
-    expect(await restoreEntryVersion(db, chief, id, kept.id, { ...options, version: last })).toMatchObject({ fields: ranked.fields, blocks: heroes('Hello') })
+    const again = { ...options, version: last, operationId: crypto.randomUUID() }, restored = await restoreEntryVersion(db, writer, id, kept.id, again)
+    expect(restored).toMatchObject({ fields: { about: { lead: 'Second', place: 'Rome', rank: 2 } }, blocks: rated, kept: ['about.rank', 'roots.0.fieldGroups.teaser.rating'] })
+    expect(await restoreEntryVersion(db, writer, id, kept.id, again)).toEqual(restored)
+    const all = await restoreEntryVersion(db, chief, id, kept.id, { ...options, version: restored.version })
+    expect(all).toMatchObject({ fields: ranked.fields, blocks: heroes('Hello') })
+    expect(all.kept).toBeUndefined()
   })
 
   it('needs manageTerms to go back, because a version has the categories and tags', async () => {
