@@ -3,7 +3,7 @@ import type { Database, PostgresTransaction } from '@openprim/db'
 import { stockItem, stockPosition, type InventorySchema } from './schema.js'
 import type { CountResult } from './types.js'
 import { InventoryValidationError } from './errors.js'
-import { lockPosition, postMovement } from './internal/post-movement.js'
+import { getLastKnownUnitCost, lockPosition, postMovement } from './internal/post-movement.js'
 import {
   mapMovement,
   numericValue,
@@ -93,17 +93,7 @@ export async function recordCount(
           .limit(1)
 
         if (item[0]?.method === 'fifo') {
-          const [lastCost] = await tx.execute(sql`
-            SELECT unit_cost
-            FROM stock_movement
-            WHERE tenant_id = ${input.tenantId}::uuid
-              AND item_id = ${line.itemId}::uuid
-              AND location_id = ${input.locationId}::uuid
-              AND unit_cost IS NOT NULL
-            ORDER BY occurred_at DESC, created_at DESC
-            LIMIT 1
-          `)
-          unitCost = numericValue(lastCost?.unit_cost)
+          unitCost = await getLastKnownUnitCost(tx, { tenantId: input.tenantId, itemId: line.itemId, locationId: input.locationId })
         } else {
           const position = await tx
             .select({ avgUnitCost: stockPosition.avgUnitCost })

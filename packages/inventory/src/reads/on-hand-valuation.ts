@@ -77,7 +77,8 @@ export async function getValuation(
       AND item_id IN (
         SELECT id FROM stock_item WHERE tenant_id = ${input.tenantId}::uuid AND method = 'weighted_average'
       )
-    ORDER BY item_id ASC, location_id ASC, occurred_at ASC, created_at ASC
+    -- As they were posted, also when goods were entered late with an earlier date: the cost of a sale is the one of that moment.
+    ORDER BY item_id ASC, location_id ASC, created_at ASC, occurred_at ASC
   `)
 
   const perLocation = new Map<string, AvgValuation>()
@@ -125,22 +126,56 @@ export async function getValuation(
     value: agg.value,
   }))
 
+  // From the movements and not from the layers, which only know what is there today. Versions up to 0.1.7 could book a wrong cost for goods that
+  // were sold before they arrived. Once such a version had corrected a sale, the difference to what is really there today is taken off, unless it
+  // comes from rounding.
+  const asOf = sql`${input.asOf.toISOString()}::timestamptz`
   const fifoRows = await db.execute(sql`
-    SELECT item_id,
-           COALESCE(SUM(qty_remaining), 0)::numeric AS qty,
-           CASE WHEN COALESCE(SUM(qty_remaining), 0) = 0 THEN 0
-             ELSE COALESCE(SUM(qty_remaining * unit_cost), 0) / NULLIF(SUM(qty_remaining), 0)
-           END::numeric AS unit_cost,
-           COALESCE(SUM(qty_remaining * unit_cost), 0)::numeric AS value
-    FROM stock_cost_layer
-    WHERE tenant_id = ${input.tenantId}::uuid
-      ${itemFilter}
-      ${locationFilter}
-      AND created_at <= ${input.asOf.toISOString()}::timestamptz
-      AND item_id IN (
-        SELECT id FROM stock_item WHERE tenant_id = ${input.tenantId}::uuid AND method = 'fifo'
-      )
-    GROUP BY item_id
+    WITH booked AS (
+      SELECT item_id, location_id,
+             SUM(qty_delta) AS qty_today,
+             SUM(COALESCE(-cogs_amount, qty_delta * unit_cost, 0)) AS value_today,
+             SUM(qty_delta) FILTER (WHERE occurred_at <= ${asOf}) AS qty,
+             SUM(COALESCE(-cogs_amount, qty_delta * unit_cost, 0)) FILTER (WHERE occurred_at <= ${asOf}) AS value,
+             SUM(qty_delta) >= 0
+               AND COALESCE(BOOL_OR(pending_cost) FILTER (WHERE occurred_at <= ${asOf}), false)
+               -- Only those versions wrote a correction without the ID of the sale.
+               AND NOT COALESCE(BOOL_OR(holder_ref ~ ':trueup:[^:]+:q:') FILTER (WHERE occurred_at > ${asOf}), false) AS was_short,
+             COUNT(*) * 0.0001 + SUM(ABS(qty_delta)) * 0.000001 AS rounding
+      FROM stock_movement
+      WHERE tenant_id = ${input.tenantId}::uuid
+        ${itemFilter}
+        ${locationFilter}
+        AND item_id IN (
+          SELECT id FROM stock_item WHERE tenant_id = ${input.tenantId}::uuid AND method = 'fifo'
+        )
+      GROUP BY item_id, location_id
+    ), newest_first AS (
+      SELECT layer.item_id, layer.location_id, layer.unit_cost, layer.qty_remaining, booked.qty_today,
+             SUM(layer.qty_remaining) OVER (
+               PARTITION BY layer.item_id, layer.location_id ORDER BY layer.created_at DESC, receipt.created_at DESC, layer.id DESC
+             ) - layer.qty_remaining AS newer
+      FROM booked
+      JOIN stock_cost_layer AS layer
+        ON layer.tenant_id = ${input.tenantId}::uuid AND layer.item_id = booked.item_id AND layer.location_id = booked.location_id
+      LEFT JOIN stock_movement AS receipt ON receipt.id = layer.receipt_movement_id
+      WHERE booked.was_short AND layer.qty_remaining > 0
+    ), really AS (
+      -- Only the newest goods, as many as there are: those versions kept some that were gone.
+      SELECT item_id, location_id, SUM(unit_cost * LEAST(qty_remaining, GREATEST(0, qty_today - newer))) AS value
+      FROM newest_first
+      GROUP BY item_id, location_id
+    )
+    SELECT booked.item_id,
+           booked.qty::numeric AS qty,
+           (booked.value - CASE
+             WHEN booked.was_short AND ABS(booked.value_today - COALESCE(really.value, 0)) > booked.rounding
+               THEN booked.value_today - COALESCE(really.value, 0)
+             ELSE 0
+           END)::numeric AS value
+    FROM booked
+    LEFT JOIN really ON really.item_id = booked.item_id AND really.location_id = booked.location_id
+    WHERE booked.qty <> 0
   `)
 
   const rows = [...weightedRows, ...fifoRows]
