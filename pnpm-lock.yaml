@@ -369,16 +369,15 @@ importers:
       vitest:
         specifier: 'catalog:'
         version: 4.1.11(@types/node@22.20.1)(jsdom@30.0.1(@noble/hashes@2.2.0))(vite@8.4.0(@types/node@22.20.1)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.12)(yaml@2.9.1))
-    optionalDependencies:
-      '@openprim/commerce-promotions':
-        specifier: workspace:^
-        version: link:../commerce-promotions
 
   packages/affiliate-react:
     dependencies:
       '@openprim/affiliate':
         specifier: workspace:^
         version: link:../affiliate
+      '@openprim/commerce-marketplace':
+        specifier: workspace:^
+        version: link:../commerce-marketplace
       '@openprim/ledger':
         specifier: workspace:^
         version: link:../ledger
@@ -710,6 +709,9 @@ importers:
       '@openprim/db':
         specifier: workspace:^
         version: link:../db
+      '@openprim/util':
+        specifier: workspace:^
+        version: link:../util
     devDependencies:
       '@electric-sql/pglite':
         specifier: 'catalog:'
@@ -929,16 +931,19 @@ importers:
       '@openprim/db':
         specifier: workspace:^
         version: link:../db
+      '@openprim/ledger':
+        specifier: workspace:^
+        version: link:../ledger
       '@openprim/tax':
         specifier: workspace:^
         version: link:../tax
+      '@openprim/util':
+        specifier: workspace:^
+        version: link:../util
     devDependencies:
       '@electric-sql/pglite':
         specifier: 'catalog:'
         version: 0.5.5
-      '@standard-schema/spec':
-        specifier: 'catalog:'
-        version: 1.1.0
       '@tooling/pg-template':
         specifier: workspace:^
         version: link:../../tooling/pg-template
@@ -972,22 +977,6 @@ importers:
       vitest:
         specifier: 'catalog:'
         version: 4.1.11(@types/node@22.20.1)(jsdom@30.0.1(@noble/hashes@2.2.0))(vite@8.4.0(@types/node@22.20.1)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.12)(yaml@2.9.1))
-    optionalDependencies:
-      '@openprim/affiliate':
-        specifier: workspace:^
-        version: link:../affiliate
-      '@openprim/commerce-inventory':
-        specifier: workspace:^
-        version: link:../commerce-inventory
-      '@openprim/commerce-promotions':
-        specifier: workspace:^
-        version: link:../commerce-promotions
-      '@openprim/jobs':
-        specifier: workspace:^
-        version: link:../jobs
-      '@openprim/ledger':
-        specifier: workspace:^
-        version: link:../ledger
 
   packages/commerce-checkout-react:
     dependencies:
@@ -1000,9 +989,6 @@ importers:
       '@openprim/commerce-orders-react':
         specifier: workspace:^
         version: link:../commerce-orders-react
-      '@openprim/util':
-        specifier: workspace:^
-        version: link:../util
     devDependencies:
       '@testing-library/react':
         specifier: 'catalog:'
@@ -1153,10 +1139,16 @@ importers:
       '@openprim/db':
         specifier: workspace:^
         version: link:../db
+      '@openprim/util':
+        specifier: workspace:^
+        version: link:../util
     devDependencies:
       '@electric-sql/pglite':
         specifier: 'catalog:'
         version: 0.5.5
+      '@standard-schema/spec':
+        specifier: 'catalog:'
+        version: 1.1.0
       '@tooling/tsdown-config':
         specifier: workspace:*
         version: link:../../tooling/tsdown-config
@@ -1185,12 +1177,15 @@ importers:
       '@openprim/billing':
         specifier: workspace:^
         version: link:../billing
-      '@openprim/commerce-checkout':
+      '@openprim/commerce-promotions':
         specifier: workspace:^
-        version: link:../commerce-checkout
+        version: link:../commerce-promotions
       '@openprim/invoicing':
         specifier: workspace:^
         version: link:../invoicing
+      '@openprim/jobs':
+        specifier: workspace:^
+        version: link:../jobs
       '@openprim/ledger':
         specifier: workspace:^
         version: link:../ledger
@@ -1218,6 +1213,9 @@ importers:
       '@openprim/ledger':
         specifier: workspace:^
         version: link:../ledger
+      '@openprim/util':
+        specifier: workspace:^
+        version: link:../util
     devDependencies:
       '@testing-library/react':
         specifier: 'catalog:'
@@ -1264,6 +1262,9 @@ importers:
       '@openprim/db':
         specifier: workspace:^
         version: link:../db
+      '@openprim/util':
+        specifier: workspace:^
+        version: link:../util
     devDependencies:
       '@electric-sql/pglite':
         specifier: 'catalog:'
@@ -1483,6 +1484,9 @@ importers:
       '@openprim/search':
         specifier: workspace:^
         version: link:../search
+      '@openprim/util':
+        specifier: workspace:^
+        version: link:../util
     devDependencies:
       '@electric-sql/pglite':
         specifier: 'catalog:'
@@ -1490,9 +1494,6 @@ importers:
       '@embedded-postgres/linux-x64':
         specifier: 18.4.0-beta.17
         version: 18.4.0-beta.17
-      '@openprim/util':
-        specifier: workspace:*
-        version: link:../util
       '@tooling/pg-template':
         specifier: workspace:^
         version: link:../../tooling/pg-template
@@ -1661,6 +1662,9 @@ importers:
       '@openprim/db':
         specifier: workspace:^
         version: link:../db
+      '@openprim/util':
+        specifier: workspace:^
+        version: link:../util
     devDependencies:
       '@electric-sql/pglite':
         specifier: 'catalog:'
@@ -1996,9 +2000,6 @@ importers:
       '@openprim/i18n-content':
         specifier: workspace:^
         version: link:../i18n-content
-      '@openprim/jobs':
-        specifier: workspace:^
-        version: link:../jobs
     devDependencies:
       '@embedded-postgres/linux-x64':
         specifier: 18.4.0-beta.17
@@ -2265,6 +2266,9 @@ importers:
       '@openprim/db':
         specifier: workspace:^
         version: link:../db
+      '@openprim/util':
+        specifier: workspace:^
+        version: link:../util
     devDependencies:
       '@embedded-postgres/linux-x64':
         specifier: 18.4.0-beta.17

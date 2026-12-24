@@ -1,21 +1,19 @@
 import type { HTTPTransactionOptions } from '@neondatabase/serverless'
 import type { TransactionalDatabase } from '../index.js'
-import { createNeonHttpClient, type NeonHttpFetchOptions } from './neon-http.js'
+import { neon, type NeonOptions } from './neon.js'
 import { createNeonServerlessClient, type NeonServerlessTimeoutOptions } from './neon-serverless.js'
 
 const signal = new AbortController().signal
 const native: HTTPTransactionOptions<false, false>['fetchOptions'] = { signal }
-const options: NeonHttpFetchOptions = native
-const http = createNeonHttpClient({ connectionString: '', fetchOptions: options })
-type HasHttpTransaction = 'transaction' extends keyof typeof http ? true : false
-const hasHttpTransaction: HasHttpTransaction = false
+const options: NeonOptions = { fetchOptions: native }
+const joined: TransactionalDatabase<Record<string, unknown>> = neon('', undefined, options)
 const timeouts: NeonServerlessTimeoutOptions = {
   connectionTimeoutMillis: 100, query_timeout: 200, statement_timeout: 150,
 }
 const serverless = createNeonServerlessClient({ connectionString: '', poolConfig: timeouts })
 const portable: TransactionalDatabase<Record<string, unknown>> = serverless
 const closed: Promise<void> = serverless.close()
-void hasHttpTransaction
+void joined
 void portable
 void closed
 type FactoryInput = Parameters<typeof createNeonServerlessClient>[0]

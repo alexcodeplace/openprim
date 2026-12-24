@@ -1,15 +1,10 @@
 import { sql } from 'drizzle-orm'
 import { bigint, check, foreignKey, index, integer, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core'
 import { invoiceIssuerConnection, invoiceIssuersSchema, type InvoiceIssuersSchema } from '../issuers/schema.js'
+import { invoiceDocumentRecord } from '../table.js'
 import type { DocumentType, DocumentTaxTreatment, PaymentMethod } from '../types.js'
 
-/** The original issuance protocol table; no new claim lifecycle is introduced. */
-export const invoiceDocumentRecord = pgTable('invoice_document', {
-  id: uuid('id').primaryKey().defaultRandom(), idempotencyKey: text('idempotency_key').notNull(),
-  documentId: text('document_id').notNull(), documentNumber: text('document_number').notNull(), documentUrl: text('document_url').notNull(),
-  claimToken: text('claim_token'), providerCalledAt: timestamp('provider_called_at', { withTimezone: true }),
-  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
-}, t => [uniqueIndex('invoice_document_idempotency_key_uq').on(t.idempotencyKey)])
+export { invoiceDocumentRecord }
 export const preparedInvoiceDocument = pgTable('invoice_prepared_document', {
   id: uuid('id').primaryKey(), issuerId: uuid('issuer_id').notNull().references(() => invoiceIssuerConnection.id),
   ownerRef: text('owner_ref').notNull(), sourceType: text('source_type').notNull(), sourceId: text('source_id').notNull(),

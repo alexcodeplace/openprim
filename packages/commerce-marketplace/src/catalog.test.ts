@@ -3,6 +3,7 @@ import { eq, sql } from 'drizzle-orm'
 import { createPgliteClient } from '@openprim/db/pglite'
 import { pushSchema as pushCatalog, product, variant, variantPrice, type Product } from '@openprim/commerce-catalog'
 import { pushSchema as pushInventory } from '@openprim/commerce-inventory'
+import { system } from '@openprim/util/actor'
 import { pushSchema } from './migrate.js'
 import { vendor } from './schema.js'
 import { applyAsVendor, approveVendor, suspendVendor } from './vendor.js'
@@ -16,7 +17,7 @@ beforeEach(async () => { await db.execute(sql`TRUNCATE vendor, product, inventor
 afterAll(async () => { await db?.$client.close() })
 async function seller() {
   const actor = { userId: crypto.randomUUID() }, created = await db.transaction(tx => applyAsVendor(tx, { ownerUserId: actor.userId, name: 'Public Seller' }))
-  await db.transaction(tx => approveVendor(tx, created.id, { isAdmin: true }))
+  await db.transaction(tx => approveVendor(tx, system, created.id))
   return { actor, id: created.id }
 }
 async function listing(owner: Awaited<ReturnType<typeof seller>>, title = 'Original item', amount = 1000n): Promise<Product> {
@@ -63,7 +64,7 @@ describe('seller-aware public marketplace catalog', () => {
 
   it('hides pending, suspended, platform-owned and unpublished or unavailable records on both read paths', async () => {
     const owner = await seller(), item = await listing(owner)
-    await db.transaction(tx => suspendVendor(tx, owner.id, { isAdmin: true }))
+    await db.transaction(tx => suspendVendor(tx, system, owner.id))
     expect(await get(item.id)).toBeNull()
     expect((await listPublicMarketplaceProducts(db, { ...market, limit: 20 })).items).toEqual([])
     await db.update(vendor).set({ status: 'pending' }).where(eq(vendor.id, owner.id))

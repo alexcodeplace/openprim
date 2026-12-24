@@ -1,6 +1,7 @@
 import { and, eq } from 'drizzle-orm'
 import { getTransactionIdentity, type PostgresTransaction } from '@openprim/db'
 import { confirmRefund, idempotencyKey } from '@openprim/billing'
+import { dbLedger } from '@openprim/ledger'
 import { restoreAccountFunds } from '@openprim/ledger/accounts'
 import { refundIntent } from '../schema.js'
 import { settleRefundIntentInTx } from '../returns/execute-refund.js'
@@ -8,7 +9,7 @@ import type { OrderFinanceSchema } from './schema.js'
 import type { OrderFinanceRefund, OrderRefundEvidence } from './types.js'
 import { OrderFinanceError, safely } from './errors.js'
 import { internalAccountRefundRef } from './keys.js'
-import { accountFunding, ledgerSeam } from './payment.js'
+import { accountFunding } from './payment.js'
 import { verifyCashJournal } from './accounts.js'
 import { financeView, integrity, refundContext, refundView, type FinanceRow, type RefundRow } from './rows.js'
 import { updateRefund } from './refund-state.js'
@@ -70,9 +71,9 @@ export async function recordOrderRefundOutcome<S extends OrderFinanceSchema>(tx:
     }
     if (refund.externalMinor > 0n) {
       integrity(refund.externalMinor <= validate.MAX_CASH && providerRef !== null)
-      await confirmRefund(intent.refundKey, { chargeKey: finance.chargeKey, amount: Number(refund.externalMinor), currency: finance.currency, providerRef,
+      await confirmRefund(intent.refundKey, { chargeKey: finance.chargeKey, amount: refund.externalMinor, currency: finance.currency, providerRef,
         ...(finance.providerRef === null ? {} : { providerChargeId: finance.providerRef }) },
-        { db: scoped, ledger: ledgerSeam(scoped) })
+        { ledger: dbLedger(scoped) })
       await verifyCashJournal(scoped, bookingKeys(intent.refundKey, finance, providerRef), -refund.externalMinor, finance.currency)
     }
     await applyRefundItems(scoped, refund.orderId, prepared)

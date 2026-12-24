@@ -5,16 +5,14 @@ import {
   canonicalFieldGroupHash,
   createFieldTypeRegistry,
   decodeFieldValueNodes,
-  defineFinalFieldGroup,
+  defineFieldGroup,
   encodeFieldValueNodes,
   generateFieldsHeadlessSchema,
-  fieldsRecursiveEavForwardMigrationSql,
-  fieldsRuntimeMigrationSql,
+  fieldsMigrationSql,
   isFieldsImportError,
   parseFieldsImport,
   planFieldsImport,
   planPublishedFieldsImportReverse,
-  predictPublishedFieldsImportCorpus,
   preparePublishFieldsImportD1,
   prepareResumeFieldsImportD1,
   prepareReversePublishedFieldsImportD1,
@@ -39,7 +37,6 @@ import {
   defineContentType,
   prepareContentRevisionD1,
   type ContentEntry,
-  type ContentPrincipal,
   type ContentStatusDefinition,
   type ContentTypeDefinition,
   type ResolvedContentStatus,
@@ -58,27 +55,9 @@ const group: FieldGroup = {
 }
 
 describe('fields complete public consumer acceptance', () => {
-  it('publishes every frozen D1 import builder and predictor from the package barrel', () => {
-    expect([
-      prepareStartFieldsImportD1,
-      prepareResumeFieldsImportD1,
-      predictPublishedFieldsImportCorpus,
-      preparePublishFieldsImportD1,
-      prepareRollbackFieldsImportD1,
-      prepareReversePublishedFieldsImportD1,
-    ]).toEqual([
-      expect.any(Function),
-      expect.any(Function),
-      expect.any(Function),
-      expect.any(Function),
-      expect.any(Function),
-      expect.any(Function),
-    ])
-  })
-
   it('drives registry validation and the recursive value codec through the public barrel only', async () => {
     const registry = createFieldTypeRegistry()
-    const code = defineFinalFieldGroup(group)
+    const code = defineFieldGroup(group)
     expect(code.origin).toBe('code')
     expect(await canonicalFieldGroupHash(group)).toMatch(/^[0-9a-f]{64}$/)
 
@@ -174,8 +153,7 @@ async function createCompositeD1Fixture() {
     CREATE TABLE field_groups (id TEXT PRIMARY KEY,key TEXT NOT NULL,definition TEXT,created_at TEXT,updated_at TEXT);
     CREATE TABLE host_effects (id TEXT PRIMARY KEY);
   `)
-  for (const statement of fieldsRecursiveEavForwardMigrationSql('d1')) await binding.prepare(statement).run()
-  for (const statement of fieldsRuntimeMigrationSql('d1')) await binding.prepare(statement).run()
+  for (const statement of fieldsMigrationSql('d1')) await binding.prepare(statement).run()
   const typeDefinition=defineContentType(d1ContentType()),statusDefinition=defineContentStatus(d1DraftStatus()),entryId='11111111-1111-4111-8111-111111111111',termId='22222222-2222-4222-8222-222222222222',now='2026-08-23T06:00:00.000Z'
   const type:ResolvedContentType=Object.freeze({...typeDefinition,origin:'code',version:1,revision:1,canonicalHash:'a'.repeat(64)})
   const status:ResolvedContentStatus=Object.freeze({...statusDefinition,origin:'code',version:1,revision:1,active:true,canonicalHash:'b'.repeat(64)})
@@ -190,24 +168,24 @@ async function createCompositeD1Fixture() {
   const encoded=encodeFieldValueNodes(group,{headline:'Before'},{entityType:'content',entityId:entryId,definitionRevision:1,nodeIdForPath:(path)=>`node:${path}`})
   for(const row of encoded) await binding.prepare(`INSERT INTO field_value_nodes (node_id,entity_type,entity_id,group_key,definition_revision,field_key,path,parent_node_id,row_id,layout_key,node_kind,ordinal,is_null,value_text,value_number,value_boolean,value_date_time,value_ref,value_json,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).bind(row.nodeId,row.entityType,row.entityId,row.groupKey,row.definitionRevision,row.fieldKey,row.path,row.parentNodeId,row.rowId,row.layoutKey,row.nodeKind,row.ordinal,row.isNull?1:0,row.valueText,row.valueNumber,row.valueBoolean===null?null:row.valueBoolean?1:0,row.valueDateTime,row.valueRef,row.valueJson,now,now).run()
   const client=createD1Client<FieldsSchema>(binding as never)
-  const contentPrincipal:ContentPrincipal=Object.freeze({id:'author-1',capabilities:new Set(['content.all'])})
+  const contentActor={userId:'author-1',capabilities:['content.all']}
   const contentEntry:ContentEntry=Object.freeze({id:entryId,slug:'before',type:type.key,title:'Before',body:'Before body',status:status.key,visibility:'public',publishedAt:null,author:'author-1',terms:[{id:termId,taxonomy:'genre',slug:'fiction',name:'Fiction',parentId:null,depth:0}],parentId:null,menuOrder:0,templateKey:null,excerpt:'',featuredMedia:null,commentStatus:'open',pingStatus:'open',passwordProtected:false,sticky:false,format:null,deletedAt:null,lastEditedBy:'author-1',typeDefinitionRevision:type.revision,statusDefinitionRevision:status.revision,createdAt:new Date(now),updatedAt:new Date(now)})
-  const fieldsContext=Object.freeze({principal:Object.freeze({id:'author-1',capabilities:new Set(['fields.write'])}),authorization:Object.freeze({assert:()=>{},assertDefinitionMigration:()=>({policyVersion:'fields-policy-v1'})})})
+  const fieldsContext=Object.freeze({actor:{userId:'author-1',capabilities:['fields.write']},authorization:Object.freeze({assert:()=>{},assertDefinitionMigration:()=>({policyVersion:'fields-policy-v1'})})})
   const expectedFieldsVersion=await canonicalFieldsMigrationHash({definitionVersions:{profile:1},values:{profile:{headline:'Before'}},blockDocument:null})
-  return {miniflare,client,entryId,now,contentPrincipal,contentEntry,type,status,fieldsContext,expectedFieldsVersion}
+  return {miniflare,client,entryId,now,contentActor,contentEntry,type,status,fieldsContext,expectedFieldsVersion}
 }
 
 describe('content + fields D1 prepared composition',()=>{
   it('commits one host-owned batch and rolls back every participant on guard or late failure',async()=>{
     const fixture=await createCompositeD1Fixture()
-    const {client,entryId,now,contentPrincipal,contentEntry,type,status,fieldsContext,expectedFieldsVersion}=fixture
+    const {client,entryId,now,contentActor,contentEntry,type,status,fieldsContext,expectedFieldsVersion}=fixture
     try{
       let unauthorizedReads=0
       const unauthorizedDb:Pick<typeof client,'execute'|'prepare'>={execute:<Row extends Record<string,unknown>=Record<string,unknown>>(query:Parameters<typeof client.execute>[0])=>{unauthorizedReads++;return client.execute<Row>(query)},prepare:client.prepare.bind(client)}
-      await expect(prepareContentRevisionD1(unauthorizedDb,{entry:contentEntry,type,status},Object.freeze({id:'intruder',capabilities:new Set<string>()}))).rejects.toMatchObject({name:'ContentAuthorizationError',operation:'edit',principalId:'intruder'})
+      await expect(prepareContentRevisionD1(unauthorizedDb,{entry:contentEntry,type,status},{userId:'intruder',capabilities:[]})).rejects.toMatchObject({name:'ContentAuthorizationError',operation:'edit',principalId:'intruder'})
       expect(unauthorizedReads).toBe(0)
 
-      const content=await prepareContentRevisionD1(client,{entry:contentEntry,type,status},contentPrincipal)
+      const content=await prepareContentRevisionD1(client,{entry:contentEntry,type,status},contentActor)
       const fields=await prepareCaptureFieldsRevisionD1(client,{entityType:'content',entityId:entryId},{expectedVersion:expectedFieldsVersion,operationId:'fields:revision:1',parentRevisionId:content.result.revisionId},fieldsContext)
       const effect=client.prepare(sql`INSERT INTO host_effects (id) VALUES ('commit-1')`)
       await client.batch([...content.items,...fields.items,effect] as [D1BatchItem,...D1BatchItem[]])
@@ -220,7 +198,7 @@ describe('content + fields D1 prepared composition',()=>{
       await client.batch(replay.items)
       expect((await client.execute<{count:number}>(sql`SELECT COUNT(*) AS count FROM field_revisions`))[0]?.count).toBe(1)
 
-      const rollbackContent=await prepareContentRevisionD1(client,{entry:contentEntry,type,status},contentPrincipal)
+      const rollbackContent=await prepareContentRevisionD1(client,{entry:contentEntry,type,status},contentActor)
       const rollbackFields=await prepareCaptureFieldsRevisionD1(client,{entityType:'content',entityId:entryId},{expectedVersion:expectedFieldsVersion,operationId:'fields:revision:rollback',parentRevisionId:rollbackContent.result.revisionId},fieldsContext)
       await expect(client.batch([...rollbackContent.items,...rollbackFields.items,client.prepare(sql`INSERT INTO host_effects (id) VALUES ('must-rollback')`),client.prepare(sql`INSERT INTO missing_table VALUES (1)`)] as [D1BatchItem,...D1BatchItem[]])).rejects.toSatisfy(isD1BatchError)
       expect((await client.execute<{count:number}>(sql`SELECT COUNT(*) AS count FROM content_revisions`))[0]?.count).toBe(1)
@@ -228,13 +206,13 @@ describe('content + fields D1 prepared composition',()=>{
       expect(await client.execute(sql`SELECT id FROM host_effects WHERE id='must-rollback'`)).toEqual([])
       expect(await client.execute(sql`SELECT operation_id FROM fields_operation_receipts WHERE operation_id='fields:revision:rollback'`)).toEqual([])
 
-      const staleContent=await prepareContentRevisionD1(client,{entry:contentEntry,type,status},contentPrincipal)
+      const staleContent=await prepareContentRevisionD1(client,{entry:contentEntry,type,status},contentActor)
       await client.execute(sql`UPDATE content_entries SET updated_at='2026-08-23T06:00:01.000Z' WHERE id=${entryId}`)
       await expect(client.batch(staleContent.items)).rejects.toSatisfy(isD1BatchError)
       expect((await client.execute<{count:number}>(sql`SELECT COUNT(*) AS count FROM content_revisions`))[0]?.count).toBe(1)
       await client.execute(sql`UPDATE content_entries SET updated_at=${now} WHERE id=${entryId}`)
 
-      const termRaceContent=await prepareContentRevisionD1(client,{entry:contentEntry,type,status},contentPrincipal)
+      const termRaceContent=await prepareContentRevisionD1(client,{entry:contentEntry,type,status},contentActor)
       await client.execute(sql`DELETE FROM content_entry_terms WHERE entry_id=${entryId}`)
       await expect(client.batch(termRaceContent.items)).rejects.toSatisfy(isD1BatchError)
       expect((await client.execute<{count:number}>(sql`SELECT COUNT(*) AS count FROM content_revisions`))[0]?.count).toBe(1)
@@ -259,7 +237,7 @@ describe('content + fields D1 prepared composition',()=>{
 
 async function d1CodeRegistry(): Promise<CodeFieldsRegistrySnapshot> {
   const version = 'consumer-code-v1'
-  const groups = Object.freeze([defineFinalFieldGroup(group)])
+  const groups = Object.freeze([defineFieldGroup(group)])
   const optionsPages = Object.freeze([])
   const blocks = Object.freeze([])
   const canonicalHash = await canonicalFieldsMigrationHash({ version, groups, optionsPages, blocks })
@@ -346,7 +324,6 @@ describe('fields D1 import public-seam acceptance', () => {
       }
       expect(await client.execute(sql`SELECT node_id FROM field_value_nodes WHERE host_session_id=${journal.importId}`)).toEqual([])
 
-      const predicted = await predictPublishedFieldsImportCorpus(client, journal)
       const publishCommand = d1ImportCommand('consumer:publish', plan, journal)
       const publish = await preparePublishFieldsImportD1(client, journal.importId, publishCommand, registry, code, fixture.fieldsContext)
       const countsBeforeFailure = await Promise.all(['field_group_definitions', 'field_value_nodes', 'fields_operation_receipts'].map((table) => d1Count(client, table)))
@@ -379,7 +356,7 @@ describe('fields D1 import public-seam acceptance', () => {
       expect(settled.filter((result) => result.status === 'rejected')).toHaveLength(1)
       const published = competingA.result
       expect(published).toEqual(publish.result)
-      expect((await client.execute<{ highWaterMark: string }>(sql`SELECT high_water_mark AS "highWaterMark" FROM fields_import_journal WHERE import_id=${journal.importId}`))[0]?.highWaterMark).toBe(predicted)
+      expect((await client.execute<{ highWaterMark: string }>(sql`SELECT high_water_mark AS "highWaterMark" FROM fields_import_journal WHERE import_id=${journal.importId}`))[0]?.highWaterMark).toMatch(/^[0-9a-f]{64}$/)
       const valueRows = await client.execute<{ valueText: string | null; valueJson: string | null }>(sql`SELECT value_text AS "valueText",value_json AS "valueJson" FROM field_value_nodes WHERE entity_type='content' AND entity_id=${fixture.entryId}`)
       expect(valueRows).toEqual([expect.objectContaining({ valueText: 'Imported' })])
       expect(valueRows.every((row) => row.valueJson === null || row.valueJson !== 'null')).toBe(true)

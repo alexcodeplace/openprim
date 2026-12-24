@@ -1,7 +1,8 @@
 import type { MailAdapter } from '@openprim/mail'
 import { createMail } from '@openprim/mail'
-import { timingSafeEqual } from '@openprim/util/crypto'
-import { hashToken } from '@openprim/util/tokens'
+import { sha256, timingSafeEqual } from '@openprim/util/crypto'
+import { normalizeEmail } from './email-address.js'
+import type { RateLimit } from './types.js'
 
 export type OtpRecord = {
   codeHash: string
@@ -39,10 +40,10 @@ export type OtpEmailConfig = {
   ttlMs?: number
   maxAttempts?: number
   /**
-   * Called with the trimmed, lowercased address before a code is issued. Every new code comes with a full set of
-   * attempts, so this limit also bounds how many guesses one address gets.
+   * Asked before a code is issued, with the address in the key. Every new code comes with a full set of attempts, so this limit also bounds how
+   * many guesses one address gets.
    */
-  rateLimit?: (email: string) => Promise<boolean>
+  rateLimit?: RateLimit
 }
 
 export class OtpError extends Error {}
@@ -80,19 +81,11 @@ function randomCode(): string {
   return String(n % 1_000_000).padStart(6, '0')
 }
 
-// One bare address. "Name <a@b.c>" or a list would reach the same mailbox under another key.
-const BARE_ADDRESS = /^[^\s<>,;:"()[\]\\@]+@[^\s<>,;:"()[\]\\@]+$/
-
-function normalizeEmail(email: string): string | null {
-  const normalized = email.trim().toLowerCase()
-  return normalized.length <= 254 && BARE_ADDRESS.test(normalized) ? normalized : null
-}
-
 export function createOtpEmail(config: OtpEmailConfig) {
   const mail = createMail(config.mail)
   const ttlMs = config.ttlMs ?? 10 * 60 * 1000
   const maxAttempts = config.maxAttempts ?? 5
-  const hashOf = (email: string, code: string) => (config.store.hashOtp ? config.store.hashOtp(email, code) : hashToken(code))
+  const hashOf = (email: string, code: string) => (config.store.hashOtp ? config.store.hashOtp(email, code) : sha256(code))
 
   return {
     async issueAndSend(
@@ -101,7 +94,7 @@ export function createOtpEmail(config: OtpEmailConfig) {
     ): Promise<{ expiresAt: number }> {
       const email = normalizeEmail(rawEmail)
       if (!email) throw new OtpAddressError('invalid email address')
-      if (config.rateLimit && !(await config.rateLimit(email))) {
+      if (config.rateLimit && !(await config.rateLimit.limit({ key: `auth:code:${email}` })).success) {
         throw new OtpRateLimitedError('rate limited')
       }
       const code = randomCode()

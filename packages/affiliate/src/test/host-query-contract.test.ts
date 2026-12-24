@@ -25,25 +25,26 @@ describe('test host adapters preserve active-transaction query results', () => {
     })
   })
 
-  it('returns identical fraud counts and configured policy through the transaction facade', async () => {
+  it('returns identical fraud answers through the transaction facade', async () => {
     const db = await makeTestDb()
-    const config = { 'phone-required-earn': { enabled: true } }
-    await db.execute(sql`UPDATE referral_settings SET fraud_config=${JSON.stringify(config)}::jsonb WHERE id=1`)
     const outside = createPgliteFraudHostStore(db)
-    const referrerId = crypto.randomUUID()
+    const referrerId = crypto.randomUUID(), userId = crypto.randomUUID()
+    await db.execute(sql`INSERT INTO users(id,email,phone_index,email_canonical_index) VALUES (${userId}::uuid,'one@example.test','phone-one','one@example.test')`)
+    await db.execute(sql`INSERT INTO payment_methods(id,user_id,card_fingerprint) VALUES (${crypto.randomUUID()}::uuid,${userId}::uuid,'card-one')`)
     const observed = {
-      cards: await outside.countDistinctReferrersForRefereeCardFingerprint('test-fingerprint', referrerId),
-      domains: await outside.countSignupsByEmailDomainInWindow('example.test', 24),
-      conversion: await outside.getLinkConversionStats(referrerId, 30),
-      config: await outside.getFraudConfig(),
+      users: await outside.users([userId, referrerId]),
+      cards: await outside.userIdsWithCard('card-one'),
+      emails: await outside.userIdsWithEmail('one@example.test'),
+      stats: await outside.linkStats(referrerId, 30),
     }
-    expect(observed).toEqual({ cards: 0, domains: 0, conversion: { clicks: 0, conversions: 0 }, config })
+    expect(observed).toEqual({ users: [{ id: userId, phoneIndex: 'phone-one', emailIndex: 'one@example.test', cardFingerprints: ['card-one'] }],
+      cards: [userId], emails: [userId], stats: { clicks: 0, conversions: 0 } })
     await db.transaction(async tx => {
       const inside = createPgliteFraudHostStore(tx)
-      expect(await inside.countDistinctReferrersForRefereeCardFingerprint('test-fingerprint', referrerId)).toBe(observed.cards)
-      expect(await inside.countSignupsByEmailDomainInWindow('example.test', 24)).toBe(observed.domains)
-      expect(await inside.getLinkConversionStats(referrerId, 30)).toEqual(observed.conversion)
-      expect(await inside.getFraudConfig()).toEqual(config)
+      expect(await inside.users([userId, referrerId])).toEqual(observed.users)
+      expect(await inside.userIdsWithCard('card-one')).toEqual(observed.cards)
+      expect(await inside.userIdsWithEmail('one@example.test')).toEqual(observed.emails)
+      expect(await inside.linkStats(referrerId, 30)).toEqual(observed.stats)
     })
   })
 })

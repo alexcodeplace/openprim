@@ -1,20 +1,20 @@
 /**
  * commerce blueprint · wiring seam for `@openprim/fields` composed with catalog.
  *
- * Host-owned glue: run the fields migration on the same PGlite client the catalog fixture
+ * Host-owned glue: create the fields tables on the same PGlite client the catalog fixture
  * uses, then expose facetedProductList — the ONLY place fields + catalog meet.
  */
 import { drizzle } from 'drizzle-orm/pglite'
 import type { PGlite } from '@electric-sql/pglite'
 import {
-  queryEntities,
-  fieldsMigrationSql,
   fieldsSchema,
-  defineFieldGroup,
+  pushSchema,
+  queryEntities,
+  registerFieldGroups,
+  type Actor as FieldsActor,
   type Facet,
   type FieldsSchema,
-  type Actor as FieldsActor,
-  type CodeFieldGroup,
+  type SimpleFieldGroup,
 } from '@openprim/fields'
 import {
   listProducts,
@@ -29,31 +29,30 @@ import { createCommerceCatalogDb, type CatalogDb } from './catalog.js'
 export type FieldsDb = TransactionalDatabase<FieldsSchema>
 
 /** Code-defined group the commerce blueprint mounts for product entries. */
-export const productAttrsGroup = defineFieldGroup({
+export const productAttrsGroup: SimpleFieldGroup = {
   key: 'product_attrs',
   label: 'Attributes',
   location: { entityType: 'product' },
   fields: [{ type: 'text', key: 'color', label: 'Color' }],
-})
+}
 
 export type SeededCommerceFaceting = {
   client: PGlite
   catalogDb: CatalogDb
   fieldsDb: FieldsDb
   fieldsEditor: FieldsActor
-  productAttrsGroup: CodeFieldGroup
 }
 
 export async function createCommerceFacetingDb(): Promise<SeededCommerceFaceting> {
   const { client, catalogDb } = await createCommerceCatalogDb()
-  await client.exec(fieldsMigrationSql())
   const fieldsDb = drizzle(client, { schema: fieldsSchema }) as unknown as FieldsDb
+  await pushSchema(fieldsDb)
+  await registerFieldGroups(fieldsDb, [productAttrsGroup])
   return {
     client,
     catalogDb,
     fieldsDb,
-    fieldsEditor: { id: 'faceting-editor', canEditFields: true, canManageGroups: true },
-    productAttrsGroup,
+    fieldsEditor: { userId: 'faceting-editor', capabilities: ['fields.edit'] },
   }
 }
 
@@ -62,7 +61,7 @@ export async function createCommerceFacetingDb(): Promise<SeededCommerceFaceting
  * boundary: capped ⇒ result NON-authoritative; UI shows "first N", never the full set).
  */
 export async function facetedProductList(
-  fieldsDb: Querier<FieldsSchema>,
+  fieldsDb: FieldsDb,
   catalogDb: Querier<CatalogSchema>,
   facet: { entityType: 'product'; facets: Facet[]; limit?: number },
   catalogFilter: Omit<CatalogFilter, 'entityIds'>,

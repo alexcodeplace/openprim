@@ -725,7 +725,7 @@ async function validateBlockFieldMap(fields: readonly import('./schema.js').AnyF
     ...(context.cloneResolver ? { cloneResolver: { resolve: (definition: import('./schema.js').AnyFieldDefinition) => context.cloneResolver!.resolve(definition) } } : {}),
     authorization: {
       assertTarget: async (target: { entityType: string; id: string }, action: 'readTarget' | 'writeReverseTarget') => {
-        try { await auth.authorization.assert(auth.principal, action, { entityType: target.entityType, entityId: target.id }) }
+        try { await auth.authorization.assert(auth.actor, action, { entityType: target.entityType, entityId: target.id }) }
         catch { throw new FieldsLifecycleError('access-denied', 'block field target is unavailable') }
       },
     },
@@ -891,7 +891,7 @@ function registryFieldResolver(registry: ResolvedFieldBlockRegistry): BlockRegis
   return resolve
 }
 function attachRegistryReader(registry: ResolvedFieldBlockRegistry, reader: FieldsReader): ResolvedFieldBlockRegistry {
-  registryFieldResolvers.set(registry, (groupKey, revision) => resolveFieldDefinitionVersion(reader, groupKey, revision, { publishedOnly: true }))
+  registryFieldResolvers.set(registry, (groupKey, revision) => resolveFieldDefinitionVersion(reader, groupKey, revision))
   return registry
 }
 
@@ -907,10 +907,6 @@ function isValidatedDocument(document: ValidatedBlockDocument): boolean { return
 export function serializeBlockDocument(document: ValidatedBlockDocument): string {
   if (!isValidatedDocument(document)) throw new FieldsLifecycleError('validation', 'block document has not passed validation')
   return JSON.stringify({ version: 1, roots: document.roots })
-}
-export async function validateBlockPublication(document: ValidatedBlockDocument, registry: ResolvedFieldBlockRegistry, resolver: ReusableBlockResolver, context: FieldsContext, policy: BlockPolicy): Promise<void> {
-  if (!isValidatedDocument(document)) throw new FieldsLifecycleError('validation', 'block document has not passed validation')
-  await validateBlockDocument(parseBlockDocument(serializeBlockDocument(document), policy), registry, resolver, context, { ...policy, allowUnknownPreserved: false })
 }
 export async function renderBlockDocument<R>(document: ValidatedBlockDocument, registry: ResolvedFieldBlockRegistry, resolver: ReusableBlockResolver, renderer: BlockRenderer<R>, context: FieldsContext): Promise<R[]> {
   if (!isValidatedDocument(document)) throw new FieldsLifecycleError('validation', 'block document has not passed validation')
@@ -1014,7 +1010,7 @@ export async function setBlockDocument(tx: FieldsTransaction, ref: EntityRef, do
   if (currentVersion !== mutation.expectedVersion) throw new FieldsLifecycleError('stale-version', 'block document changed')
   const numericVersion = Number(existingRow?.version ?? 0) + 1
   const now = new Date().toISOString()
-  const row: DocumentRow = { entityType: ref.entityType, entityId: ref.entityId, version: numericVersion, document: serialized, definitionVersions, parentRevisionId: mutation.parentRevisionId, updatedBy: authorized.principal.id, updatedAt: now }
+  const row: DocumentRow = { entityType: ref.entityType, entityId: ref.entityId, version: numericVersion, document: serialized, definitionVersions, parentRevisionId: mutation.parentRevisionId, updatedBy: authorized.actor.userId, updatedAt: now }
   await tx.execute(writeBlockDocument(row))
   const result = await currentDocumentFromRow(row)
   await writeFieldsReceipt(tx, { operationId: mutation.operationId, kind: 'fields:set-block-document', context: authorized, requestHash, result: Object.freeze({ version: result.version }) })
@@ -1081,7 +1077,7 @@ export async function prepareSetBlockDocumentD1(
     THEN 1 ELSE json_extract('block-document-changed', '$') END AS ok`)
   const now = new Date().toISOString()
   const row: DocumentRow = { entityType: ref.entityType, entityId: ref.entityId, version: Number(current?.version ?? 0) + 1,
-    document: serialized, definitionVersions, parentRevisionId: mutation.parentRevisionId, updatedBy: authorized.principal.id, updatedAt: now }
+    document: serialized, definitionVersions, parentRevisionId: mutation.parentRevisionId, updatedBy: authorized.actor.userId, updatedAt: now }
   const result = await currentDocumentFromRow(row)
   const write = db.prepare(writeBlockDocument(row))
   const commitReceipt = db.prepare(sql`INSERT INTO fields_operation_receipts
@@ -1725,7 +1721,7 @@ async function prepareBlockPurgeD1(db: D1BlockDb, current: CurrentBlockRow, corp
   const prepared = await effects.prepareBackup(preparer, { ...verification, blockKey, payload })
   const backup = verifyFieldsBackupManifest(verification, prepared?.manifest)
   if (backup.byteCount !== byteCount || !prepared.items?.length) throw new FieldsLifecycleError('backup-invalid', 'block purge requires exact backup bytes and witness')
-  const event: FieldsDestructiveEvent = Object.freeze({ operationId: command.operationId, principalId: command.authorized.principal.id,
+  const event: FieldsDestructiveEvent = Object.freeze({ operationId: command.operationId, principalId: command.authorized.actor.userId,
     definitionKind: 'block', definitionKey: blockKey, strategy, authorizationPolicyVersion: policyVersion, corpusVersion: corpus.version,
     corpusHash: corpus.hash, previewToken: impactToken, affectedCounts: counts, backup })
   const [audit, outbox] = await Promise.all([effects.prepareAudit(preparer, event), effects.prepareOutbox(preparer, event)])
@@ -1920,7 +1916,7 @@ export async function prepareRestoreFieldBlockBackupD1(db: D1BlockDb, blockKey: 
   const destination = await blockRestoreDestinationD1(reader, source)
   if (destination.hash !== destinationCorpusHash) throw new FieldsLifecycleError('corpus-drift', 'block backup destination changed')
   const { writes, revision, canonicalHash } = await blockRestoreWritesD1(reader, source, destination, new Date().toISOString())
-  const event: FieldsBackupRestoreEvent = Object.freeze({ kind: 'backupRestored', operationId, principalId: authorized.principal.id,
+  const event: FieldsBackupRestoreEvent = Object.freeze({ kind: 'backupRestored', operationId, principalId: authorized.actor.userId,
     authorizationPolicyVersion: policyVersion, manifest, destinationCorpusHash, restoredCounts })
   const [audit, outbox] = await Promise.all([input.prepareAudit(prepare, event), input.prepareOutbox(prepare, event)])
   if (!audit?.length || !outbox?.length) throw new FieldsLifecycleError('capability-unavailable', 'block restore requires prepared audit and outbox')
@@ -2026,7 +2022,7 @@ export async function applyFieldBlockChange(
     }, options.destructive.backups)
     const event = Object.freeze({
       operationId: input.operationId,
-      principalId: authorized.principal.id,
+      principalId: authorized.actor.userId,
       definitionKind: 'block' as const,
       definitionKey: blockKey,
       strategy: strategyStorage(strategy),

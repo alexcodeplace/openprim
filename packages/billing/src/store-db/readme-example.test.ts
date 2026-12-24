@@ -1,10 +1,11 @@
 // Runs the timer of the README on a database, against a Stripe that knows some payments.
 import { readFileSync } from 'node:fs'
 import { createPgliteClient } from '@openprim/db/pglite'
+import type { Ledger } from '@openprim/ledger'
 import { sql } from 'drizzle-orm'
 import type Stripe from 'stripe'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { LedgerSeam } from '../index.js'
+import { stripe as stripePayments } from '../stripe.js'
 import { billingSchema, chargeIntents, dbIntents, dbWebhookEvents, pushSchema } from './index.js'
 import { stripeShop } from './readme-example.js'
 
@@ -27,33 +28,38 @@ describe('the timer of the README', () => {
       'bank transfer': 'processing', voucher: 'requires_action', 'left at the bank': 'requires_action',
     }
     const action: Record<string, string> = { voucher: 'oxxo_display_details', 'left at the bank': 'alipay_handle_redirect' }
-    const payment = (id: string) => ({
-      id, status: status[id], amount_received: 1250, currency: 'eur', next_action: status[id] === 'requires_action' ? { type: action[id] } : null,
+    const keys = Object.keys(status)
+    const payment = (key: string) => ({
+      id: `pi_${keys.indexOf(key)}`, status: status[key], amount: 1250, amount_received: 1250, currency: 'eur', client_secret: 'pi_secret',
+      metadata: { chargeKey: key }, next_action: status[key] === 'requires_action' ? { type: action[key] } : null,
     })
-    const cancel = vi.fn(async (id: string) => { status[id] = 'canceled'; return payment(id) })
-    const stripe = { paymentIntents: {
+    const keyOf = (id: string) => keys[Number(id.slice(3))]!
+    const cancel = vi.fn(async (id: string) => { status[keyOf(id)] = 'canceled'; return payment(keyOf(id)) })
+    const stripe = { refunds: { list: async () => ({ data: [], has_more: false }) }, paymentIntents: {
       cancel,
+      retrieve: async (id: string) => payment(keyOf(id)),
       search: async ({ query }: { query: string }) => {
         const key = query.match(/^metadata\['chargeKey'\]:'(.+)'$/)![1]!
         return { data: key in status ? [payment(key)] : [] }
       },
     } } as unknown as Stripe
     const booked: unknown[] = []
-    const ledger: LedgerSeam = { appendEntry: async (_db, { key, delta, currency }) => { booked.push([key, delta, currency]); return {} as never } }
+    const ledger: Ledger = { append: async ({ key, delta, currency }) => { booked.push([key, delta, currency]); return { inserted: true, id: null } } }
 
     const old = ['paid long ago', 'left', 'bank transfer', 'voucher', 'left at the bank', 'never sent']
     for (const key of [...Object.keys(status), 'never sent', 'crashed']) {
-      await dbIntents(db).claimIntent(key, { amount: 1250, currency: 'EUR' })
+      await dbIntents(db).claimIntent(key, { amount: 1250n, currency: 'EUR' })
       await db.execute(sql`UPDATE charge_intents SET claimed_at = now() - ${old.includes(key) ? '25 hours' : '10 minutes'}::interval WHERE charge_key = ${key}`)
     }
-    expect(await stripeShop({ db, ledger, stripe }).finishOpenCharges()).toBe(10)
+    const payments = stripePayments({ secretKey: 'sk_test_1', webhookSecret: 'whsec_1', stripe })
+    expect(await stripeShop({ db, ledger, stripe, payments }).finishOpenCharges()).toBe(10)
 
     const saved = Object.fromEntries((await db.select().from(chargeIntents)).map((row) => [row.chargeKey, row.status]))
     expect(saved).toEqual({
       paid: 'settled', 'paid long ago': 'settled', canceled: 'failed', left: 'failed', 'left at the bank': 'failed', 'never sent': 'failed',
       new: 'pending', 'bank transfer': 'pending', voucher: 'pending', crashed: 'pending',
     })
-    expect(cancel.mock.calls.flat().sort()).toEqual(['left', 'left at the bank'])
+    expect(cancel.mock.calls.flat().map(keyOf).sort()).toEqual(['left', 'left at the bank'])
     expect(booked).toHaveLength(2)
     expect(booked).toContainEqual(['charge:paid', 1250n, 'EUR'])
   })

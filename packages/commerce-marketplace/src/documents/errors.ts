@@ -1,8 +1,8 @@
-import { isPromotionLifecycleError } from '@openprim/commerce-promotions/lifecycle'
+import { isPromotionError } from '@openprim/commerce-promotions'
 import { isTransactionCapabilityError } from '@openprim/db'
 import { isInvoiceIssuerError } from '@openprim/invoicing/issuers'
 import { isInvoiceDocumentError } from '@openprim/invoicing/documents'
-import { isPurchaseError } from '@openprim/commerce-checkout/purchase'
+import { isPurchaseError } from '../purchase.js'
 import { isOrderFinanceError } from '@openprim/commerce-orders/finance'
 import { isSellerSettlementError } from '../settlement/errors.js'
 
@@ -34,7 +34,7 @@ export async function safely<T>(work: () => Promise<T>): Promise<T> {
   catch (error) {
     if (isMarketplaceDocumentError(error) || isTransactionCapabilityError(error) || isInvoiceIssuerError(error)
       || isInvoiceDocumentError(error) || isPurchaseError(error) || isOrderFinanceError(error) || isSellerSettlementError(error)
-      || isPromotionLifecycleError(error)) throw error
+      || isPromotionError(error)) throw error
     throw new MarketplaceDocumentError('MARKETPLACE_DOCUMENT_INTEGRITY')
   }
 }

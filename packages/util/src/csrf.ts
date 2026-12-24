@@ -4,7 +4,7 @@
  * For state-changing requests with a cookie session:
  *   - a token that belongs to one session (issueSessionCsrfToken, verifySessionCsrfToken), enough by itself
  *   - an Origin / Sec-Fetch-Site same-origin check (isSameOrigin)
- *   - a double-submit token for a form without a session (issueCsrfToken, verifyDoubleSubmit), always with isSameOrigin
+ *   - a double-submit token for a form without a session (generateOpaqueToken of `@openprim/util/tokens`, verifyDoubleSubmit), always with isSameOrigin
  *
  * Bearer-token requests carry no ambient cookie credential → CSRF is N/A for them; the host
  * SHOULD exempt token-authenticated requests BEFORE calling these guards.
@@ -38,11 +38,6 @@ export async function verifySessionCsrfToken(
   const [random, signature, ...rest] = submittedToken?.split('.') ?? []
   if (!random || !RANDOM_PART.test(random) || !signature || rest.length > 0 || !sessionId) return false
   return hmacVerify(sessionMessage(random, sessionId), secret, signature)
-}
-
-/** Issue an opaque CSRF token for the double-submit pattern (32 random bytes, base64url). */
-export function issueCsrfToken(): string {
-  return generateOpaqueToken(32)
 }
 
 /**

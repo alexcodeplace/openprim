@@ -3,15 +3,15 @@ import { createElement } from 'react'
 import { renderToString } from 'react-dom/server'
 import { sql } from 'drizzle-orm'
 import { ProgramProvider, usePrograms, reviveProgramWorkspace, ProgramBindingError } from '@openprim/affiliate-react'
-import { enrollAffiliate, getAffiliateEnrollment, createProgramLink, listProgramLinks, recordProgramClick } from '@openprim/affiliate/programs'
-import { freezeProgramConversion, reconcileProgramConversion, listProgramConversions } from '@openprim/affiliate/conversions'
-import { issueReferralWelcome, getReferralWelcome } from '@openprim/affiliate/welcome'
+import { enrollAffiliate, getAffiliateEnrollment, createProgramLink, listProgramLinks, recordProgramClick } from '@openprim/commerce-marketplace/programs'
+import { freezeProgramConversion, reconcileProgramConversion, listProgramConversions } from '@openprim/commerce-marketplace/conversions'
+import { issueReferralWelcome, getReferralWelcome } from '@openprim/commerce-marketplace/welcome'
 import { reviewedPayoutsDbSchema, migrateReviewedPayoutFunding, requestReviewedPayoutInTransaction,
   cancelReviewedPayoutInTransaction, getReviewedPayout } from '@openprim/affiliate/payouts'
 import { getAccountBalance, setAccountStatus } from '@openprim/ledger/accounts'
 import { startNativeProofDatabase } from '../../../tools/native-financial-proof-db.mjs'
-import { schema as welcomeSchema, prepareWelcome, register, policy, deps as welcomeDeps } from '../../affiliate/tools/welcome-proof-source.mjs'
-import { addUser, addPurchase, setPaid, setConfirmed, reader, fraudHost } from '../../affiliate/tools/conversion-proof-source.mjs'
+import { schema as welcomeSchema, prepareWelcome, register, policy, deps as welcomeDeps } from '../../commerce-marketplace/tools/welcome-proof-source.mjs'
+import { addUser, addPurchase, setPaid, setConfirmed, reader, fraudHost } from '../../commerce-marketplace/tools/conversion-proof-source.mjs'
 
 const schema = { ...welcomeSchema, ...reviewedPayoutsDbSchema }
 const harness = await startNativeProofDatabase(schema, async db => {

@@ -20,14 +20,14 @@ describe('requireVendorForActor', () => {
       applyAsVendor(tx, { ownerUserId: USER_A, name: 'Shop A' }),
     )
 
-    const vendor = await requireVendorForActor(db, { userId: USER_A })
+    const vendor = await requireVendorForActor(db, { userId: USER_A, capabilities: [] })
     expect(vendor.id).toBe(created.id)
     expect(vendor.ownerUserId).toBe(USER_A)
 
-    await expect(requireVendorForActor(db, { userId: USER_B })).rejects.toSatisfy((e) =>
+    await expect(requireVendorForActor(db, { userId: USER_B, capabilities: [] })).rejects.toSatisfy((e) =>
       isVendorNotFoundError(e),
     )
-    await expect(requireVendorForActor(db, {})).rejects.toSatisfy((e) =>
+    await expect(requireVendorForActor(db, { userId: '', capabilities: [] })).rejects.toSatisfy((e) =>
       isVendorNotFoundError(e),
     )
   })
@@ -41,7 +41,7 @@ describe('assertVendorOwnership', () => {
     )
 
     await expect(
-      assertVendorOwnership(db, { userId: USER_A }, created.id),
+      assertVendorOwnership(db, { userId: USER_A, capabilities: [] }, created.id),
     ).resolves.toBeUndefined()
   })
 
@@ -52,13 +52,13 @@ describe('assertVendorOwnership', () => {
     )
 
     await expect(
-      assertVendorOwnership(db, { userId: USER_B }, created.id),
+      assertVendorOwnership(db, { userId: USER_B, capabilities: [] }, created.id),
     ).rejects.toSatisfy((e) => isVendorNotFoundError(e))
     await expect(
-      assertVendorOwnership(db, { userId: USER_B }, created.id),
+      assertVendorOwnership(db, { userId: USER_B, capabilities: [] }, created.id),
     ).rejects.toBeInstanceOf(VendorNotFoundError)
     await expect(
-      assertVendorOwnership(db, { userId: USER_B }, created.id),
+      assertVendorOwnership(db, { userId: USER_B, capabilities: [] }, created.id),
     ).rejects.toMatchObject({ httpStatus: 404 })
   })
 
@@ -78,7 +78,7 @@ describe('assertVendorCanSell', () => {
     const created = await db.transaction((tx) =>
       applyAsVendor(tx, { ownerUserId: USER_A, name: 'Shop A' }),
     )
-    await db.transaction((tx) => approveVendor(tx, created.id, ADMIN))
+    await db.transaction((tx) => approveVendor(tx, ADMIN, created.id))
 
     await expect(assertVendorCanSell(db, created.id)).resolves.toBeUndefined()
   })
@@ -100,7 +100,7 @@ describe('assertVendorCanSell', () => {
     const created = await db.transaction((tx) =>
       applyAsVendor(tx, { ownerUserId: USER_A, name: 'Shop A' }),
     )
-    await db.transaction((tx) => suspendVendor(tx, created.id, ADMIN))
+    await db.transaction((tx) => suspendVendor(tx, ADMIN, created.id))
 
     await expect(assertVendorCanSell(db, created.id)).rejects.toSatisfy((e) =>
       isVendorStateError(e),

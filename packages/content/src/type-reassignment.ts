@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm'
 import { CONTENT_HIERARCHY_MAX_DEPTH } from './hierarchy.js'
-import { canonicalContentMigrationHash as hash } from './migrations/content-model.js'
+import { canonicalContentMigrationHash as hash } from './canonical-hash.js'
 import {
   ContentDefinitionError,
   normalizeContentTypeDefinition,

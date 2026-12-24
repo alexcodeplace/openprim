@@ -1,7 +1,7 @@
 import { and, asc, desc, eq, isNotNull, lt, or } from 'drizzle-orm'
 import { getTransactionIdentity, type PostgresTransaction, type Querier } from '@openprim/db'
-import { withAdvisoryLock } from '@openprim/db/locking'
-import type { Actor } from '@openprim/commerce-orders'
+import { lock } from '@openprim/db/locking'
+import type { Actor } from '@openprim/util/actor'
 import { applyAsVendor } from '../vendor.js'
 import { vendor } from '../schema.js'
 import { sellerProfile, type MarketplaceSettlementSchema } from './schema.js'
@@ -15,8 +15,10 @@ export async function applySeller<S extends MarketplaceSettlementSchema>(tx: Pos
   const actor = v.actor(actorInput)
   v.object(input, 'input')
   const request = { ownerUserId: actor.userId, operationId: v.id(input.operationId, 'operationId'), name: v.text(input.name, 'name') }
-  const requestHash = await v.hash(request), key = await v.applicationLock(actor.userId)
-  return safely(() => tx.transaction(async scoped => withAdvisoryLock(scoped, key, async () => {
+  const requestHash = await v.hash(request)
+  return safely(() => tx.transaction(async scoped => {
+    // Two applications of one user wait for each other, so that a repeated one finds the first.
+    await lock(scoped, `seller-application:${actor.userId}`)
     const existing = await ownedVendor(scoped, actor.userId, true)
     if (existing) {
       const [profile] = await scoped.select().from(sellerProfile).where(eq(sellerProfile.vendorId, existing.id)).limit(1)
@@ -30,7 +32,7 @@ export async function applySeller<S extends MarketplaceSettlementSchema>(tx: Pos
       applicationHash: requestHash, createdAt: await now(scoped) }).returning()
     integrity(profile !== undefined && profile.vendorId === row.id && profile.applicationHash === requestHash && profile.applicationOperationId === request.operationId)
     return profileView(scoped, row)
-  }, 'postgres')))
+  }))
 }
 export async function getSellerProfile<S extends MarketplaceSettlementSchema>(q: Querier<S>, actorInput: Actor): Promise<SellerProfile | null> {
   const actor = v.actor(actorInput)

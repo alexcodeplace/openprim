@@ -7,8 +7,9 @@ More on the package page: [openprim.net/packages/commerce-fulfillment](https://o
 `fulfillOrder` prepares a parcel for each physical line. When it leaves, say so:
 
 ```ts
+// `user` is what your sign-in returns, with the permission `orders.manage`.
 const { sent, everythingSent } = await db.transaction((tx) =>
-  markSent(tx, { isAdmin: true }, { orderId, lineIds: [mugs], trackingNumber: '00340434161094000001', carrierName: 'DHL' }),
+  markSent(tx, user, { orderId, lineIds: [mugs], trackingNumber: '00340434161094000001', carrierName: 'DHL' }),
 )
 if (sent.length > 0) await mailTrackingNumbers(sent)
 ```
@@ -17,7 +18,7 @@ if (sent.length > 0) await mailTrackingNumbers(sent)
   request that left before.
 - Without `lineIds` it sends everything that is still waiting. Lines that were refunded, or are being refunded, are left out. If
   you name such a line, it throws `SHIPMENT_NOT_PAID`. A parcel with several lines goes out as long as one of them is still owed.
-- A vendor, `{ vendorId }`, can send their own lines. Take the vendor from the session.
+- A vendor can send their own lines without that permission: `{ ...user, vendorId }`. Take the vendor from the session.
 - A second click changes nothing, and `sent` is empty. Another tracking number for a parcel that has left is a
   `SHIPMENT_CONFLICT`.
 - Errors are `ManualShipmentError`, see `isManualShipmentError`.
@@ -39,7 +40,7 @@ WHERE line.kind = 'physical' AND NOT EXISTS (
 No row for an order means that every physical line has left. A line that was refunded before it left stays in the list, but nobody is
 waiting for it: `lineRefundStates` of commerce-orders calls it `full`.
 
-`shipment.sent_at` says when a parcel left. Carrier webhooks, `trackShipment` and the calls for manual delivery below fill it too, but
+`shipment.sent_at` says when a parcel left. Carrier webhooks, `trackShipment` and the calls for manual delivery of the marketplace package fill it too, but
 they do not change the status of the order. `markSent` catches up on that when you call it. A parcel whose delivery failed has left
 as well: look for those by `status = 'failed'`. Parcels that left before this version have no `sent_at`.
 
@@ -73,6 +74,35 @@ When `notify` throws, nothing is saved, and the next `fulfillOrder` for that ord
 keep it quick. The server can stop after the message went out and before it's saved, and then it goes out again. When once is a
 must, send it with a key that stays the same, such as `grantId` or `lineId`.
 
+## Vouchers
+
+`fulfillOrder` makes one voucher for each unit of a line with `kind: 'voucher'`. Say how long they are good, and sign a code for the QR code
+that the buyer shows:
+
+```ts
+import { createVoucherCodes, redeemVoucher, type FulfillmentPorts } from '@openprim/commerce-fulfillment'
+
+const inThreeMonths: FulfillmentPorts['voucherExpiresAt'] = () => new Date(Date.now() + 90 * 24 * 60 * 60_000)
+await fulfillOrder({ db, storage, notify, resolveBlobKey, resolveShippingAddress, voucherExpiresAt: inThreeMonths }, order)
+
+const codes = createVoucherCodes(env.VOUCHER_SECRET) // openssl rand -hex 32
+
+// The page of the buyer. Check first that the voucher is theirs.
+const qr = await codes.sign(voucherId, { validFor: '5m' })
+
+// The till. The vendor comes from the session.
+const voucherId = await codes.read(scanned)
+await db.transaction((tx) => redeemVoucher(tx, { voucherId, scanningVendorId }))
+```
+
+- A voucher is used once, also when two tills scan it at the same moment. The second one gets `VoucherAlreadyRedeemedError`.
+- On a screen, ask for a new code every few minutes, so that a photo of it is soon of no use. For paper or an email leave out `validFor`.
+  Then the code works as long as the voucher.
+- `codes.read` throws `VoucherCodeError` for a code that isn't yours (`VOUCHER_CODE_INVALID`) or is too old (`VOUCHER_CODE_EXPIRED`). The other
+  answers are `VoucherExpiredError`, `VoucherWrongVendorError` and `VoucherRefundedError`.
+- The end is saved when the vouchers are made. To move it, update `expires_at` in the table `voucher`.
+- `notify` gets the IDs in `voucherIds`. An ID is no code: anybody who sees it could copy it, so show only what `codes.sign` returns.
+
 ## Vouchers and downloads after a refund
 
 A refund ends the voucher or the download it was for. `redeemVoucher` throws `VoucherRefundedError`, and `issueDownloadToken`
@@ -98,12 +128,11 @@ try {
 
 Both read the tables of commerce-orders. If you keep your orders somewhere else, pass `allowRefunded: true` and check it yourself.
 
-## Configured shipping and manual delivery
+## Shipping costs
 
-`@openprim/commerce-fulfillment/shipping` exports `quoteShipping` for explicit service selections. Supply server-owned per-seller services, the already-discounted qualifying subtotal, destination and currency. No default country, currency or pickup method is inferred. Quotes carry priceMode; computing shipping tax remains the configured tax composition.
+`quoteShipping` from `@openprim/commerce-fulfillment/shipping` works out what shipping costs for the services that the buyer chose. You pass
+the services of each seller, the subtotal after discounts, the country and the currency. Nothing of it is guessed. A quote says whether
+its price has tax in it, and the tax is worked out with the rest of the order.
 
-`@openprim/commerce-fulfillment/manual` exports the owned schema/migration plus `createManualShipment`, `getManualShipment`, `advanceManualShipment` and `issuePickupProof`. Register the module schema after the existing order/fulfillment schemas. Mutations require an authentic db transaction callback. The creator is an authorized paid-order composition, not a raw seller destination editor. Repeated identical operations recover their original state; a changed operation key payload fails.
-
-Delivery goes through dispatch, reported delivery and actual buyer confirmation. Pickup requires a buyer-issued expiring one-use proof. Reported delivery alone does not release seller money. An approved settlement policy consumes the confirmed facts. A cancelled shipment does not implicitly refund money or release stock.
-
-Seller-facing routes consume `commerce-marketplace/fulfillment` wrappers, which derive seller identity and do not use a buyer or forged administrator role to access another seller's parcel. Authentication, CSRF and provider bindings remain host-owned. No proof digest or original request is exposed in the public shipment view.
+Parcels that the buyer confirms, and things they pick up themselves, belong to the purchases of
+`@openprim/commerce-marketplace`. See `/manual` there.

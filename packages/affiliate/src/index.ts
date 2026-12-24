@@ -2,8 +2,6 @@ export {
   resolveRefCode,
   isSelfReferral,
   bindReferralOnSignup,
-  ReferralSettingsNotFoundError,
-  isReferralSettingsNotFoundError,
   type BindReferralInput,
 } from './attribution.js'
 
@@ -22,6 +20,8 @@ export {
   type ComputeCommissionInput,
 } from './commission.js'
 
+export { evaluateReferralSignup } from './signup-screening.js'
+
 export { type ReferralSettings, type AdapterOverride } from './settings.js'
 
 export { pushSchema } from './migrate.js'
@@ -33,11 +33,9 @@ export {
   isInvalidPayoutAmountError,
   FraudHoldError,
   isFraudHoldError,
-  AdjustmentNotAllowedError,
-  isAdjustmentNotAllowedError,
 } from './errors.js'
 
-export { adjustBalance, reverseCommission, spendBalance, type AffiliateUser, type ReverseCommissionInput } from './balance.js'
+export { adjustBalance, reverseCommission, spendBalance, type ReverseCommissionInput } from './balance.js'
 
 export {
   accrueCommission,
@@ -72,20 +70,4 @@ export {
   type SweepMaturationResult,
 } from './maturity-sweep.js'
 
-export {
-  debitPayoutInTx,
-  ensurePayoutLedgerDebit,
-  verifyPayoutReadyForSettlement,
-  restorePayoutDebitInTx,
-  settlePayout,
-  sweepStuckPayouts,
-  resolveStuckPayout,
-  cancelPayout,
-  PayoutLedgerMismatchError,
-  isPayoutLedgerMismatchError,
-  type PayoutDestination,
-  type PayoutExecutor,
-  type SettlePayoutInput,
-  type SettlePayoutResult,
-  type StuckPayoutSweep,
-} from './payout.js'
+export { isPayoutLedgerMismatchError, PayoutLedgerMismatchError } from './payout.js'

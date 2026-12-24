@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import type { Actor } from '@openprim/commerce-orders'
+import type { Actor } from '@openprim/util/actor'
 import type { TransactionalDatabase } from '@openprim/db'
 import {
   DownloadNotFoundError,
@@ -58,9 +58,9 @@ describe('issueDownloadToken', () => {
   it('user grant: owner Actor receives a signed URL', async () => {
     const grant = await insertUserGrant()
     const storage = createMemoryStorageAdapter()
-    const requester: Actor = { userId: USER_ID }
+    const requester: Actor = { userId: USER_ID, capabilities: [] }
 
-    const result = await issueDownloadToken(db, grant.id, requester, storage)
+    const result = await issueDownloadToken(db, requester, grant.id, storage)
 
     expect(result.url).toBe(
       `https://memory-storage.test/blob%2Fdigital%2Fuser-track.zip?ttl=${DOWNLOAD_TTL_SECONDS}`,
@@ -71,9 +71,9 @@ describe('issueDownloadToken', () => {
   it('user grant: different userId throws DownloadNotFoundError (404, not 403)', async () => {
     const grant = await insertUserGrant()
     const storage = createMemoryStorageAdapter()
-    const requester: Actor = { userId: OTHER_USER_ID }
+    const requester: Actor = { userId: OTHER_USER_ID, capabilities: [] }
 
-    await expect(issueDownloadToken(db, grant.id, requester, storage)).rejects.toSatisfy(
+    await expect(issueDownloadToken(db, requester, grant.id, storage)).rejects.toSatisfy(
       (e) => isDownloadNotFoundError(e) && (e as DownloadNotFoundError).httpStatus === 404,
     )
   })
@@ -82,7 +82,7 @@ describe('issueDownloadToken', () => {
     const grant = await insertGuestGrant('buyer@example.com')
     const storage = createMemoryStorageAdapter()
 
-    const result = await issueDownloadToken(db, grant.id, { guestEmail: 'buyer@example.com' }, storage)
+    const result = await issueDownloadToken(db, { guestEmail: 'buyer@example.com' }, grant.id, storage)
 
     expect(result.url).toContain('guest-track.zip')
     expect(result.expiresAt).toBeInstanceOf(Date)
@@ -93,26 +93,26 @@ describe('issueDownloadToken', () => {
     const storage = createMemoryStorageAdapter()
 
     await expect(
-      issueDownloadToken(db, grant.id, { guestEmail: 'other@example.com' }, storage),
+      issueDownloadToken(db, { guestEmail: 'other@example.com' }, grant.id, storage),
     ).rejects.toSatisfy((e) => isDownloadNotFoundError(e))
   })
 
   it('guest grant: Actor with userId against guest grant throws DownloadNotFoundError (cross-namespace)', async () => {
     const grant = await insertGuestGrant('buyer@example.com')
     const storage = createMemoryStorageAdapter()
-    const requester: Actor = { userId: USER_ID }
+    const requester: Actor = { userId: USER_ID, capabilities: [] }
 
-    await expect(issueDownloadToken(db, grant.id, requester, storage)).rejects.toSatisfy(
+    await expect(issueDownloadToken(db, requester, grant.id, storage)).rejects.toSatisfy(
       (e) => isDownloadNotFoundError(e),
     )
   })
 
   it('missing grant id throws the same DownloadNotFoundError (no enumeration oracle)', async () => {
     const storage = createMemoryStorageAdapter()
-    const requester: Actor = { userId: USER_ID }
+    const requester: Actor = { userId: USER_ID, capabilities: [] }
 
     await expect(
-      issueDownloadToken(db, MISSING_GRANT_ID, requester, storage),
+      issueDownloadToken(db, requester, MISSING_GRANT_ID, storage),
     ).rejects.toSatisfy((e) => isDownloadNotFoundError(e))
   })
 
@@ -122,7 +122,7 @@ describe('issueDownloadToken', () => {
 
     expect(grant.ownerKey).toBe(`email:${normalizeEmail('Guest@X.com ')}`)
 
-    const result = await issueDownloadToken(db, grant.id, { guestEmail: 'guest@x.com' }, storage)
+    const result = await issueDownloadToken(db, { guestEmail: 'guest@x.com' }, grant.id, storage)
     expect(result.url).toContain('guest-track.zip')
   })
 
@@ -131,13 +131,13 @@ describe('issueDownloadToken', () => {
     const storage = createMemoryStorageAdapter()
 
     await expect(
-      issueDownloadToken(db, grant.id, {} as Actor, storage),
+      issueDownloadToken(db, { userId: '', capabilities: [] } as Actor, grant.id, storage),
     ).rejects.toSatisfy(
       (e) => isFulfillmentValidationError(e) || isDownloadNotFoundError(e),
     )
 
     try {
-      await issueDownloadToken(db, grant.id, {} as Actor, storage)
+      await issueDownloadToken(db, { userId: '', capabilities: [] } as Actor, grant.id, storage)
     } catch (e) {
       expect(
         isFulfillmentValidationError(e) || isDownloadNotFoundError(e),

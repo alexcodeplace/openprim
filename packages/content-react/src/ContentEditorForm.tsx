@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react'
-import type { ContentEntry, ContentInput, ContentVisibility } from '@openprim/content'
+import type { ContentEntry, ContentVisibility } from '@openprim/content'
 import { RichTextEditor } from '@openprim/ui-editor'
 import type { ContentClient } from './client.js'
 import { withDates } from './dates.js'
@@ -26,23 +26,16 @@ export function ContentEditorForm({ client, entry, onSaved, className }: Content
   const handleSave = useCallback(async () => {
     setSaving(true)
     setError(null)
-    const input: ContentInput = {
-      ...(entry?.id ? { id: entry.id } : {}),
-      slug,
-      type,
-      title,
-      body,
-      visibility,
-    }
+    const values = { slug, title, body, visibility }
     try {
-      const saved = await client.put(input)
+      const saved = await (entry ? client.update(entry.id, values, { version: entry.updatedAt }) : client.create({ type, ...values }))
       onSaved?.(withDates(saved))
     } catch (e: unknown) {
       setError(e instanceof Error ? e : new Error(String(e)))
     } finally {
       setSaving(false)
     }
-  }, [body, client, entry?.id, onSaved, slug, title, type, visibility])
+  }, [body, client, entry, onSaved, slug, title, type, visibility])
 
   return (
     <form
@@ -72,7 +65,7 @@ export function ContentEditorForm({ client, entry, onSaved, className }: Content
       <p>
         <label htmlFor="content-type">
           Type
-          <input id="content-type" type="text" value={type} onChange={(e) => setType(e.target.value)} />
+          <input id="content-type" type="text" value={type} disabled={entry !== null} onChange={(e) => setType(e.target.value)} />
         </label>
       </p>
       <p>

@@ -4,7 +4,7 @@ import { createOrder, order } from '@openprim/commerce-orders'
 import type { TransactionalDatabase } from '@openprim/db'
 import { startPg } from './pg-harness.js'
 import type { CheckoutDbSchema } from './schema.js'
-import { reconcileStuckCharges } from './reconcile/index.js'
+import { reconcileStuckCharges } from './reconcile.js'
 import {
   ageOrder,
   buildCheckoutDeps,

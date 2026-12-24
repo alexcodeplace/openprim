@@ -14,9 +14,6 @@
         "@openprim/ledger",
         "@openprim/util"
       ],
-      "optional_deps": [
-        "@openprim/commerce-promotions"
-      ],
       "peer": [
         "drizzle-orm"
       ],
@@ -25,25 +22,16 @@
           "name": "."
         },
         {
-          "name": "conversions"
-        },
-        {
           "name": "fraud"
         },
         {
           "name": "payouts"
         },
         {
-          "name": "programs"
-        },
-        {
           "name": "schema"
         },
         {
           "name": "security"
-        },
-        {
-          "name": "welcome"
         }
       ]
     },
@@ -53,6 +41,7 @@
       "description": "React hooks for a partner dashboard: links, earnings and payout requests.",
       "deps": [
         "@openprim/affiliate",
+        "@openprim/commerce-marketplace",
         "@openprim/ledger",
         "@openprim/util"
       ],
@@ -152,13 +141,16 @@
           "name": "api-keys"
         },
         {
-          "name": "email-ownership"
-        },
-        {
           "name": "engine-better-auth"
         },
         {
           "name": "engine-custom"
+        },
+        {
+          "name": "first-admin"
+        },
+        {
+          "name": "http"
         },
         {
           "name": "links"
@@ -248,9 +240,6 @@
         },
         {
           "name": "stripe"
-        },
-        {
-          "name": "subscriptions"
         }
       ]
     },
@@ -336,7 +325,8 @@
       "description": "Threaded comments with moderation and optional AI spam filtering.",
       "deps": [
         "@openprim/ai",
-        "@openprim/db"
+        "@openprim/db",
+        "@openprim/util"
       ],
       "peer": [
         "drizzle-orm"
@@ -344,9 +334,6 @@
       "subpaths": [
         {
           "name": "."
-        },
-        {
-          "name": "moderation"
         },
         {
           "name": "moderation/decision"
@@ -366,12 +353,6 @@
       "subpaths": [
         {
           "name": "."
-        },
-        {
-          "name": "ownership"
-        },
-        {
-          "name": "ownership/adoption"
         },
         {
           "name": "store-db"
@@ -395,9 +376,6 @@
       "subpaths": [
         {
           "name": "."
-        },
-        {
-          "name": "ownership"
         }
       ]
     },
@@ -455,14 +433,9 @@
         "@openprim/commerce-fulfillment",
         "@openprim/commerce-orders",
         "@openprim/db",
-        "@openprim/tax"
-      ],
-      "optional_deps": [
-        "@openprim/affiliate",
-        "@openprim/commerce-inventory",
-        "@openprim/commerce-promotions",
-        "@openprim/jobs",
-        "@openprim/ledger"
+        "@openprim/ledger",
+        "@openprim/tax",
+        "@openprim/util"
       ],
       "peer": [
         "@cloudflare/workers-types",
@@ -474,15 +447,6 @@
         },
         {
           "name": "paypal"
-        },
-        {
-          "name": "paypal/purchase"
-        },
-        {
-          "name": "purchase"
-        },
-        {
-          "name": "reconcile"
         },
         {
           "name": "stripe"
@@ -502,8 +466,7 @@
       "deps": [
         "@openprim/billing-react",
         "@openprim/commerce-checkout",
-        "@openprim/commerce-orders-react",
-        "@openprim/util"
+        "@openprim/commerce-orders-react"
       ],
       "peer": [
         "react",
@@ -516,9 +479,6 @@
       "subpaths": [
         {
           "name": "."
-        },
-        {
-          "name": "purchase"
         }
       ]
     },
@@ -539,22 +499,10 @@
           "name": "."
         },
         {
-          "name": "digital"
-        },
-        {
-          "name": "manual"
-        },
-        {
-          "name": "physical"
-        },
-        {
           "name": "shipping"
         },
         {
           "name": "testing"
-        },
-        {
-          "name": "voucher"
         }
       ]
     },
@@ -573,7 +521,7 @@
           "name": "."
         },
         {
-          "name": "commitments"
+          "name": "holds"
         },
         {
           "name": "ownership"
@@ -589,13 +537,15 @@
         "@openprim/commerce-fulfillment",
         "@openprim/commerce-inventory",
         "@openprim/commerce-orders",
-        "@openprim/db"
+        "@openprim/db",
+        "@openprim/util"
       ],
       "optional_deps": [
         "@openprim/affiliate",
         "@openprim/billing",
-        "@openprim/commerce-checkout",
+        "@openprim/commerce-promotions",
         "@openprim/invoicing",
+        "@openprim/jobs",
         "@openprim/ledger",
         "@openprim/tax"
       ],
@@ -611,6 +561,12 @@
           "name": "catalog"
         },
         {
+          "name": "commitments"
+        },
+        {
+          "name": "conversions"
+        },
+        {
           "name": "documents"
         },
         {
@@ -620,7 +576,22 @@
           "name": "listings"
         },
         {
+          "name": "manual"
+        },
+        {
+          "name": "paypal"
+        },
+        {
+          "name": "programs"
+        },
+        {
+          "name": "purchase"
+        },
+        {
           "name": "settlement"
+        },
+        {
+          "name": "welcome"
         }
       ]
     },
@@ -634,7 +605,8 @@
         "@openprim/commerce-marketplace",
         "@openprim/commerce-orders",
         "@openprim/commerce-orders-react",
-        "@openprim/ledger"
+        "@openprim/ledger",
+        "@openprim/util"
       ],
       "peer": [
         "react",
@@ -649,6 +621,9 @@
           "name": "."
         },
         {
+          "name": "purchase"
+        },
+        {
           "name": "settlement"
         }
       ]
@@ -659,7 +634,8 @@
       "description": "Orders with statuses, payments, returns, and full or partial refunds.",
       "deps": [
         "@openprim/billing",
-        "@openprim/db"
+        "@openprim/db",
+        "@openprim/util"
       ],
       "optional_deps": [
         "@openprim/ledger",
@@ -717,9 +693,6 @@
       "subpaths": [
         {
           "name": "."
-        },
-        {
-          "name": "lifecycle"
         }
       ]
     },
@@ -770,7 +743,8 @@
       "description": "Posts and pages with drafts, scheduling, revision history and feeds.",
       "deps": [
         "@openprim/db",
-        "@openprim/search"
+        "@openprim/search",
+        "@openprim/util"
       ],
       "peer": [
         "drizzle-orm"
@@ -789,22 +763,13 @@
           "name": "privacy"
         },
         {
-          "name": "revisions"
-        },
-        {
           "name": "schema"
-        },
-        {
-          "name": "search-sqlite"
         },
         {
           "name": "settings"
         },
         {
           "name": "taxonomy"
-        },
-        {
-          "name": "taxonomy/migrate"
         }
       ]
     },
@@ -823,6 +788,9 @@
       "subpaths": [
         {
           "name": "."
+        },
+        {
+          "name": "consent"
         }
       ]
     },
@@ -857,7 +825,7 @@
           "name": "locking"
         },
         {
-          "name": "neon-http"
+          "name": "neon"
         },
         {
           "name": "neon-serverless"
@@ -867,9 +835,6 @@
         },
         {
           "name": "postgres-js"
-        },
-        {
-          "name": "postgres/neon-http"
         },
         {
           "name": "postgres/neon-serverless"
@@ -882,6 +847,9 @@
         },
         {
           "name": "postgres/postgres-js"
+        },
+        {
+          "name": "rate-limit"
         },
         {
           "name": "set-based"
@@ -918,7 +886,8 @@
       "directory": "packages/fields",
       "description": "Add custom fields and content blocks to any record, and filter records by field.",
       "deps": [
-        "@openprim/db"
+        "@openprim/db",
+        "@openprim/util"
       ],
       "peer": [
         "drizzle-orm"
@@ -1071,9 +1040,6 @@
           "name": "."
         },
         {
-          "name": "migrate"
-        },
-        {
           "name": "schema"
         }
       ]
@@ -1108,8 +1074,7 @@
       "deps": [
         "@openprim/ai",
         "@openprim/db",
-        "@openprim/i18n-content",
-        "@openprim/jobs"
+        "@openprim/i18n-content"
       ],
       "peer": [
         "drizzle-orm"
@@ -1117,9 +1082,6 @@
       "subpaths": [
         {
           "name": "."
-        },
-        {
-          "name": "worker"
         }
       ]
     },
@@ -1196,19 +1158,10 @@
           "name": "cf-queues"
         },
         {
-          "name": "db-poll"
-        },
-        {
-          "name": "db-poll/leases"
-        },
-        {
           "name": "do-runner"
         },
         {
           "name": "outbox"
-        },
-        {
-          "name": "retry"
         },
         {
           "name": "wake"
@@ -1332,7 +1285,8 @@
       "directory": "packages/menus",
       "description": "Navigation menus you can nest and reorder.",
       "deps": [
-        "@openprim/db"
+        "@openprim/db",
+        "@openprim/util"
       ],
       "peer": [
         "drizzle-orm"
@@ -1608,9 +1562,6 @@
         },
         {
           "name": "stripe"
-        },
-        {
-          "name": "taxability"
         }
       ]
     },
@@ -1634,9 +1585,6 @@
         },
         {
           "name": "isolation-rls"
-        },
-        {
-          "name": "rbac-flat"
         },
         {
           "name": "rbac-triad"
@@ -2000,11 +1948,14 @@
     "@openprim/util": {
       "version": "0.4.2",
       "directory": "packages/util",
-      "description": "Small helpers for tokens, passwords, encryption, CSRF, logging and config.",
+      "description": "Small helpers for tokens, secrets, CSRF, health checks, logging and config.",
       "deps": [],
       "subpaths": [
         {
           "name": "."
+        },
+        {
+          "name": "actor"
         },
         {
           "name": "budget"
@@ -2062,9 +2013,6 @@
         },
         {
           "name": "outbound-fetch"
-        },
-        {
-          "name": "password"
         },
         {
           "name": "preload"

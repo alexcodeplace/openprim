@@ -11,12 +11,13 @@ import {
 import type { Querier } from '@openprim/db'
 import { OrderValidationError } from './errors.js'
 import { assembleOrder, buyerOrder, loadOrdersChildrenBatch, vendorOrder } from './order-assembly.js'
+import { managesOrders } from './permission.js'
 import { order, orderLine, type OrdersSchema } from './schema.js'
 import {
   ORDER_LIST_DEFAULT_LIMIT,
   ORDER_LIST_MAX_LIMIT,
   isOrderStatus,
-  type Actor,
+  type OrderActor,
   type OrderListFilter,
   type Page,
   type StoredOrder,
@@ -25,14 +26,9 @@ import {
 const CURSOR_SEP = '|'
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 
-/**
- * Role precedence for list scope (A6 — applied in SQL WHERE):
- * 1. isAdmin → unscoped (all orders).
- * 2. Else userId and/or vendorId → OR of buyer_user_id match and vendor line EXISTS.
- * 3. Else → empty page (no userId, vendorId, or admin).
- */
-function actorHasListScope(actor: Actor): boolean {
-  return actor.isAdmin === true || actor.userId !== undefined || actor.vendorId !== undefined
+/** A person without `orders.manage` sees what they bought, and with `vendorId` also what that seller sold. */
+function actorHasListScope(actor: OrderActor): boolean {
+  return managesOrders(actor) || UUID.test(actor.userId) || actor.vendorId !== undefined
 }
 
 function resolveLimit(limit: number | undefined): number {
@@ -61,14 +57,15 @@ function decodeCursor(cursor: string): { createdAt: Date; id: string } {
   return { createdAt, id }
 }
 
-function buildActorScope(q: Querier<OrdersSchema>, actor: Actor): SQL | undefined {
-  if (actor.isAdmin === true) {
+function buildActorScope(q: Querier<OrdersSchema>, actor: OrderActor): SQL | undefined {
+  if (managesOrders(actor)) {
     return undefined
   }
 
   const clauses: SQL[] = []
 
-  if (actor.userId !== undefined) {
+  // A buyer is a UUID. Somebody else, such as your staff, may have another kind of ID.
+  if (UUID.test(actor.userId)) {
     clauses.push(eq(order.buyerUserId, actor.userId))
   }
 
@@ -105,7 +102,7 @@ function buildCursorPredicate(cursor: string): SQL {
 
 export async function listOrders(
   q: Querier<OrdersSchema>,
-  actor: Actor,
+  actor: OrderActor,
   filter: OrderListFilter = {},
 ): Promise<Page<StoredOrder>> {
   if (!actorHasListScope(actor)) {
@@ -153,8 +150,8 @@ export async function listOrders(
       splitsByOrderId.get(row.id) ?? [],
       stepsByOrderId.get(row.id) ?? {},
     )
-    if (actor.isAdmin === true) return full
-    const ownPurchase = actor.userId !== undefined && row.buyerUserId === actor.userId
+    if (managesOrders(actor)) return full
+    const ownPurchase = row.buyerUserId === actor.userId
     return ownPurchase || actor.vendorId === undefined ? buyerOrder(full, actor.vendorId) : vendorOrder(full, actor.vendorId)
   })
 

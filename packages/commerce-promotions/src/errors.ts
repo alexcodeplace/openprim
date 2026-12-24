@@ -8,15 +8,31 @@ export class PromoValidationError extends Error {
   }
 }
 
-export class PromoQuotaExhaustedError extends Error {
-  get publicError() { return { code: 'PROMO_QUOTA_EXHAUSTED', status: 409 } }
-  override readonly name = 'PromoQuotaExhaustedError'
-  readonly code = 'PROMO_QUOTA_EXHAUSTED' as const
+const STATUS = {
+  PROMOTION_INVALID_INPUT: 422,
+  PROMOTION_NOT_FOUND: 404,
+  PROMOTION_CONFLICT: 409,
+  PROMOTION_POLICY_LOCKED: 409,
+  PROMOTION_INTEGRITY: 500,
+} as const
+export type PromotionErrorCode = keyof typeof STATUS
 
-  constructor(readonly reason: 'global' | 'per_user') {
-    super(`promo quota exhausted: ${reason}`)
+/** What stops a call that saves something. A code that doesn't fit the cart is no error, but the answer `{ ok: false, reason }`. */
+export class PromotionError extends Error {
+  get publicError() { return { code: this.code, status: STATUS[this.code] } }
+  override readonly name = 'PromotionError'
+
+  constructor(readonly code: PromotionErrorCode, readonly field?: string) {
+    super(field ? `${code}: ${field}` : code)
   }
 }
+
+export function isPromotionError(error: unknown): error is PromotionError {
+  const { name, code } = (error ?? {}) as { name?: unknown; code?: unknown }
+  return name === 'PromotionError' && typeof code === 'string' && Object.hasOwn(STATUS, code)
+}
+
+export function invalid(field: string): never { throw new PromotionError('PROMOTION_INVALID_INPUT', field) }
 
 export function isPromoValidationError(e: unknown): e is PromoValidationError {
   return (
@@ -24,14 +40,5 @@ export function isPromoValidationError(e: unknown): e is PromoValidationError {
     e !== null &&
     (e as { name?: unknown }).name === 'PromoValidationError' &&
     (e as { code?: unknown }).code === 'PROMO_VALIDATION'
-  )
-}
-
-export function isPromoQuotaExhaustedError(e: unknown): e is PromoQuotaExhaustedError {
-  return (
-    typeof e === 'object' &&
-    e !== null &&
-    (e as { name?: unknown }).name === 'PromoQuotaExhaustedError' &&
-    (e as { code?: unknown }).code === 'PROMO_QUOTA_EXHAUSTED'
   )
 }

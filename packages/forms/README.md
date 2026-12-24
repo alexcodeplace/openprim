@@ -47,4 +47,16 @@ Only `/store` and `/receive` need a database: `npm install drizzle-orm`. The for
 
 `pushSchema(db)` creates the table, on Postgres and on Cloudflare D1. With Drizzle Kit, export `formsSchema` from your schema file instead. For migration files, `formsTableSql()` and `formsD1Sql()` give the SQL. The example runs on PGlite, a Postgres that lives inside your process. In production, use another client from `@openprim/db`.
 
-Suspicious submissions, like one sent sooner than `minFillMs` after you rendered the form, are saved with `spam: true`. Lists leave them out unless you ask for them. To add a captcha, pass a `ChallengeAdapter` in `antispam.challenge`, and its answer to `receiveForm` as `challengeToken`. `receiveForm` reads the body of the request, so take the answer from `request.clone()` first. Check who's allowed to read submissions before you call the store. Pass the visitor's address as `ip` if you want it saved, and run `forgetSenders(db, { olderThanDays: 30 })` from `/store` once a day to remove addresses and browsers of older messages.
+Suspicious submissions, like one sent sooner than `minFillMs` after you rendered the form, are saved with `spam: true`. Lists leave them out unless you ask for them. To add a captcha, pass a `ChallengeAdapter` in `antispam.challenge`, and its answer to `receiveForm` as `challengeToken`. `receiveForm` reads the body of the request, so take the answer from `request.clone()` first. Pass the visitor's address as `ip` if you want it saved, and run `forgetSenders(db, { olderThanDays: 30 })` from `/store` once a day to remove addresses and browsers of older messages.
+
+## Reading what came in
+
+```ts
+import { deleteSubmission, listSubmissions } from '@openprim/forms/store'
+
+const admin = { userId: 'eve', capabilities: ['forms.read', 'forms.delete'] } // `auth.require` gives you this
+const { items, nextCursor } = await listSubmissions(db, admin, 'contact', { limit: 20, includeSpam: true })
+await deleteSubmission(db, admin, 'contact', items[0].id)
+```
+
+`getSubmission` gives one of them. Without the right, each of them throws `PermissionDeniedError`. `deleteSubmission` takes `onChange`, which returns queries of yours that are saved together with it, for example for an audit log. For the page itself there is `SubmissionsTable` in [`@openprim/forms-react`](https://www.npmjs.com/package/@openprim/forms-react).

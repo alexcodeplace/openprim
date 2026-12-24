@@ -56,21 +56,6 @@
       "types": "./dist/payouts.d.ts",
       "import": "./dist/payouts.js",
       "default": "./dist/payouts.js"
-    },
-    "./programs": {
-      "types": "./dist/programs.d.ts",
-      "import": "./dist/programs.js",
-      "default": "./dist/programs.js"
-    },
-    "./conversions": {
-      "types": "./dist/conversions.d.ts",
-      "import": "./dist/conversions.js",
-      "default": "./dist/conversions.js"
-    },
-    "./welcome": {
-      "types": "./dist/welcome.d.ts",
-      "import": "./dist/welcome.js",
-      "default": "./dist/welcome.js"
     }
   },
   "scripts": {
@@ -98,8 +83,5 @@
     "typescript": "catalog:",
     "@types/node": "22.20.1",
     "vitest": "catalog:"
-  },
-  "optionalDependencies": {
-    "@openprim/commerce-promotions": "workspace:^"
   }
 }

@@ -1,74 +1,60 @@
-/**
- * Axis-C host-injected store for module code that needs host-owned data.
- * Host implements against its own schema; module code never imports host pgTable stubs.
- *
- * Scope is MODULE-WIDE (spec §3A Wave-4 extension), not `/fraud`-only: attribution
- * (`isSelfReferral`, `bindReferralOnSignup`) also consumes it for host-resident lookups
- * (`users.phone_index`, `referral_settings.fraud_config`).
- */
-import type { AdapterConfig } from './types.js'
+import { FraudContextError } from './errors.js'
 
-export interface UserIdentityRingFields {
-  phoneIndex: string | null | undefined
-  emailCanonicalIndex: string | null | undefined
+/** What your app knows about one user. Say null for what it doesn't know. */
+export interface FraudUser {
+  id: string
+  /** A hash of the confirmed phone number. The same number has to give the same text. */
+  phoneIndex: string | null
+  /** The address as `canonicalizeEmail` writes it, or a hash of that. */
+  emailIndex: string | null
+  /** The fingerprint your payment provider gives for each saved card. */
+  cardFingerprints: string[]
+  /** The browser this user came with. Only the programs in `@openprim/commerce-marketplace` ask for it. */
+  visitorRef?: string | null
 }
 
-/** isSelfReferral: one user's phone blind-index, keyed by userId (batched fetch). */
-export interface PhoneBlindIndexRow {
-  userId: string
-  phoneBlindIndex: string | null
-}
-
-export interface LinkConversionStats {
+export interface LinkStats {
   clicks: number
   conversions: number
 }
 
+/** What the fraud checks ask your app. They always need `users`, and each other function only while the check named with it is on. */
 export interface FraudHostStore {
-  /** email-canonical: existing account with this canonical email index. */
-  findExistingUserIdByEmailCanonical(canonical: string): Promise<string | undefined>
+  /** The users with these IDs, in any order. Leave out those that don't exist. */
+  users(ids: string[]): Promise<FraudUser[]>
+  /** `email-canonical`: everybody with this address, which comes as `canonicalizeEmail` writes it. */
+  userIdsWithEmail?(email: string): Promise<string[]>
+  /** `payment-instrument`: everybody who saved this card. */
+  userIdsWithCard?(fingerprint: string): Promise<string[]>
+  /** `email-catchall-domain`: how many accounts with an address at this domain are from the last hours. */
+  signupsByDomain?(domain: string, hours: number): Promise<number>
+  /** `velocity-conversion`: when this purchase was made. */
+  purchasedAt?(purchaseId: string): Promise<Date | null>
+  /** `velocity-conversion`: clicks and conversions on all links of this user in the last full days, without today. */
+  linkStats?(userId: string, days: number): Promise<LinkStats>
+}
 
-  /** payment-instrument: card fingerprints on file for the referrer. */
-  listReferrerCardFingerprints(referrerUserId: string): Promise<Array<string | null | undefined>>
+/** Both sides of a referral. */
+export interface FraudParties {
+  referrer: FraudUser
+  referee: FraudUser
+}
 
-  /** EARN ctx: primary card fingerprint for a user (host payment_methods, LIMIT 1). */
-  getUserCardFingerprint(userId: string): Promise<string | null | undefined>
-
-  /** payment-instrument: distinct referrers whose referees share this card fingerprint. */
-  countDistinctReferrersForRefereeCardFingerprint(
-    cardFingerprint: string,
-    excludeRefereeUserId: string,
-  ): Promise<number>
-
-  /** velocity-conversion: purchase creation timestamp for time-to-convert check. */
-  getPurchaseCreatedAt(purchaseId: string): Promise<Date | null | undefined>
-
-  /** identity-ring: phone + canonical email indexes for a user. */
-  getUserIdentityRingFields(userId: string): Promise<UserIdentityRingFields | null>
-
-  /** phone-required-earn: verified phone index for a user. */
-  getUserPhoneIndex(userId: string): Promise<string | null | undefined>
-
-  /** email-catchall-domain: signups with canonical email index matching domain within rolling window. */
-  countSignupsByEmailDomainInWindow(domain: string, windowHours: number): Promise<number>
-
-  /** velocity-conversion: settled trailing-window click/signup rollup for referrer's links. */
-  getLinkConversionStats(
-    referrerUserId: string,
-    windowDays: number,
-  ): Promise<LinkConversionStats>
-
-  /**
-   * isSelfReferral: phone blind-indexes for the given users (host owns `users`).
-   * Batched — a single `WHERE id IN (…)`. The COMPARISON
-   * (index equality) stays in the module; only the FETCH is host-coupled.
-   */
-  getPhoneBlindIndexes(userIds: string[]): Promise<PhoneBlindIndexRow[]>
-
-  /**
-   * bindReferralOnSignup: the host's referral fraud config (`referral_settings.fraud_config`).
-   * `referral_settings` is host-resident (not affiliate-owned schema). Returns null when the
-   * settings row is absent — the module decides to fail loud (ReferralSettingsNotFoundError).
-   */
-  getFraudConfig(): Promise<Record<string, AdapterConfig> | null>
+/** Asks your app for both sides of a referral at once. A user it doesn't have comes back without phone, address and cards. */
+export async function fraudParties(host: FraudHostStore, ids: { referrerUserId: string; refereeUserId: string }): Promise<FraudParties> {
+  const asked = [...new Set([ids.referrerUserId, ids.refereeUserId])]
+  const found: unknown = await host.users(asked)
+  if (!Array.isArray(found)) throw new FraudContextError('users')
+  const users = new Map(found.map((user: FraudUser) => [user.id, user]))
+  // An ID in another spelling would look like a user without a phone, and no check would find anything.
+  if ([...users.keys()].some((id) => !asked.includes(id))) throw new FraudContextError('users.id')
+  const read = (id: string): FraudUser => {
+    const user = users.get(id)
+    if (!user) return { id, phoneIndex: null, emailIndex: null, cardFingerprints: [], visitorRef: null }
+    if (user.phoneIndex === undefined) throw new FraudContextError('users.phoneIndex')
+    if (user.emailIndex === undefined) throw new FraudContextError('users.emailIndex')
+    if (!Array.isArray(user.cardFingerprints)) throw new FraudContextError('users.cardFingerprints')
+    return { ...user, cardFingerprints: user.cardFingerprints.filter(Boolean) }
+  }
+  return { referrer: read(ids.referrerUserId), referee: read(ids.refereeUserId) }
 }

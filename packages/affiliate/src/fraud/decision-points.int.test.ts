@@ -10,9 +10,11 @@ import {
   seedReferralSettings,
 } from '../test/fixtures.js';
 import { createPgliteFraudHostStore } from '../test/host-store-fixture.js';
+import { fraudParties } from './host-store.js';
 
 let testDb: TestDb;
 const testHost = () => createPgliteFraudHostStore(testDb);
+const parties = (referrerUserId: string, refereeUserId: string) => fraudParties(testHost(), { referrerUserId, refereeUserId });
 
 // Lazy imports
 const getRegistry = () => import('./registry.js');
@@ -74,8 +76,7 @@ describe('fraud pipeline — decision points', () => {
           db: testDb,
           host: testHost(),
           referralId,
-          referrerUserId: referrerId,
-          refereeUserId: refereeId,
+          ...(await parties(referrerId, refereeId)),
           purchaseId: crypto.randomUUID(),
           platformNetAgorot: 1000,
         },
@@ -184,6 +185,16 @@ describe('fraud pipeline — decision points', () => {
     });
   });
 
+  it('SIGNUP → block on an address that is taken, also when the new account is found first', async () => {
+    const { emailCanonicalAdapter } = await getEmailCanonical();
+    const [newId, oldId] = [crypto.randomUUID(), crypto.randomUUID()];
+    const ctx = { db: testDb, refereeUserId: newId, refereeEmail: 'jo.hn@gmail.com' };
+    const host = (ids: string[]) => ({ ...testHost(), userIdsWithEmail: async () => ids });
+
+    expect(await emailCanonicalAdapter.evaluate({ ...ctx, host: host([newId]) }, { enabled: true })).toBeNull();
+    expect(await emailCanonicalAdapter.evaluate({ ...ctx, host: host([newId, oldId]) }, { enabled: true })).toMatchObject({ action: 'block' });
+  });
+
   // ─── 4. EARN decision point: empty DB → pass ──────────────────────────────
 
   describe('EARN decision point', () => {
@@ -197,8 +208,7 @@ describe('fraud pipeline — decision points', () => {
           db: testDb,
           host: testHost(),
           referralId: crypto.randomUUID(),
-          referrerUserId: referrerId,
-          refereeUserId: refereeId,
+          ...(await parties(referrerId, refereeId)),
           purchaseId: crypto.randomUUID(),
           platformNetAgorot: 1000,
         },
@@ -217,8 +227,7 @@ describe('fraud pipeline — decision points', () => {
           db: testDb,
           host: testHost(),
           referralId: crypto.randomUUID(),
-          referrerUserId: userId,
-          refereeUserId: userId, // same user
+          ...(await parties(userId, userId)),
           purchaseId: crypto.randomUUID(),
           platformNetAgorot: 1000,
         },
@@ -252,8 +261,7 @@ describe('fraud pipeline — decision points', () => {
           db: testDb,
           host: testHost(),
           referralId: crypto.randomUUID(),
-          referrerUserId: referrerId,
-          refereeUserId: refereeId,
+          ...(await parties(referrerId, refereeId)),
           purchaseId: crypto.randomUUID(),
           platformNetAgorot: 1000,
         },
@@ -273,8 +281,7 @@ describe('fraud pipeline — decision points', () => {
           db: testDb,
           host: testHost(),
           referralId: crypto.randomUUID(),
-          referrerUserId: userId,
-          refereeUserId: userId,
+          ...(await parties(userId, userId)),
           purchaseId: crypto.randomUUID(),
           platformNetAgorot: 500,
         },
@@ -363,8 +370,7 @@ describe('fraud pipeline — decision points', () => {
           db: testDb,
           host: testHost(),
           referralId,
-          referrerUserId: referrerId,
-          refereeUserId: refereeId,
+          ...(await parties(referrerId, refereeId)),
           purchaseId: crypto.randomUUID(),
           platformNetAgorot: 1000,
         },
@@ -453,8 +459,7 @@ describe('fraud pipeline — decision points', () => {
           db: testDb,
           host: testHost(),
           referralId,
-          referrerUserId: referrerId,
-          refereeUserId: refereeId,
+          ...(await parties(referrerId, refereeId)),
           purchaseId: crypto.randomUUID(),
           platformNetAgorot: 1000,
         },
@@ -510,8 +515,7 @@ describe('fraud pipeline — decision points', () => {
           db: testDb,
           host: testHost(),
           referralId,
-          referrerUserId: referrerId,
-          refereeUserId: refereeId,
+          ...(await parties(referrerId, refereeId)),
           purchaseId: crypto.randomUUID(),
           platformNetAgorot: 1000,
         },
@@ -579,8 +583,7 @@ describe('fraud pipeline — decision points', () => {
           db: testDb,
           host: testHost(),
           referralId,
-          referrerUserId: referrerId,
-          refereeUserId: refereeId,
+          ...(await parties(referrerId, refereeId)),
           purchaseId: crypto.randomUUID(),
           platformNetAgorot: 1000,
         },
@@ -633,8 +636,7 @@ describe('fraud pipeline — decision points', () => {
           db: testDb,
           host: testHost(),
           referralId,
-          referrerUserId: referrerId,
-          refereeUserId: refereeId,
+          ...(await parties(referrerId, refereeId)),
           purchaseId: crypto.randomUUID(),
           platformNetAgorot: 1000,
         },
@@ -677,8 +679,7 @@ describe('fraud pipeline — decision points', () => {
           db: testDb,
           host: testHost(),
           referralId,
-          referrerUserId: referrerId,
-          refereeUserId: refereeId,
+          ...(await parties(referrerId, refereeId)),
           purchaseId: crypto.randomUUID(),
           platformNetAgorot: 1000,
         },
@@ -720,8 +721,7 @@ describe('fraud pipeline — decision points', () => {
           db: testDb,
           host: testHost(),
           referralId,
-          referrerUserId: referrerId,
-          refereeUserId: refereeId,
+          ...(await parties(referrerId, refereeId)),
           purchaseId: crypto.randomUUID(),
           platformNetAgorot: 1000,
         },
@@ -763,8 +763,7 @@ describe('fraud pipeline — decision points', () => {
           db: testDb,
           host: testHost(),
           referralId,
-          referrerUserId: referrerId,
-          refereeUserId: refereeId,
+          ...(await parties(referrerId, refereeId)),
           purchaseId: crypto.randomUUID(),
           platformNetAgorot: 1000,
         },

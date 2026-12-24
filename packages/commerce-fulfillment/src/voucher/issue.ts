@@ -53,6 +53,9 @@ export async function issueVoucher(
   if (input.lineId.length === 0) {
     throw new FulfillmentValidationError('lineId')
   }
+  if (input.expiresAt !== null && !(input.expiresAt instanceof Date && Number.isFinite(input.expiresAt.getTime()))) {
+    throw new FulfillmentValidationError('expiresAt')
+  }
 
   const valueRows = Array.from({ length: input.qty }, (_, unitIndex) => {
     const id = crypto.randomUUID()

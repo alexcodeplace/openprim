@@ -7,7 +7,7 @@ import { makePgHarness } from "./pg-harness.js";
 import { fieldsSchema, type FieldsSchema } from "./schema.js";
 import {
   assertFieldsTransactionIdentity,
-  isFieldsStoreContractError,
+  FieldsStoreContractError,
   readFlatFieldValues,
 } from "./store.js";
 
@@ -252,7 +252,7 @@ describe("fields final-store adapter conformance", () => {
       });
       throw new Error("expected malformed row to reject");
     } catch (error) {
-      expect(isFieldsStoreContractError(error)).toBe(true);
+      expect(error).toBeInstanceOf(FieldsStoreContractError);
       expect(error).toMatchObject({ code: "invalid-flat-row" });
     }
   });

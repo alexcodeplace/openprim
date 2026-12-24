@@ -131,7 +131,7 @@ await executeRefund(db, orderId, lines, refund, actor)
 - [@openprim/search](https://openprim.net/packages/search): One search across everything in your app, with results grouped by type.
 - [@openprim/uploads](https://openprim.net/packages/uploads): File uploads: checks what a file really is, then stores it in Cloudflare R2 or Postgres.
 - [@openprim/uploads-react](https://openprim.net/packages/uploads-react): Upload hooks and a media library for React.
-- [@openprim/util](https://openprim.net/packages/util): Small helpers for tokens, passwords, encryption, CSRF, logging and config.
+- [@openprim/util](https://openprim.net/packages/util): Small helpers for tokens, secrets, CSRF, health checks, logging and config.
 
 ### Interface
 

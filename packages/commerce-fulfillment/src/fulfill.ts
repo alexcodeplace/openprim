@@ -170,7 +170,7 @@ async function dispatchLine(
         lineId: line.id,
         qty: line.qty,
         vendorId: line.vendorId,
-        expiresAt: null,
+        expiresAt: await ports.voucherExpiresAt?.(line, order) ?? null,
       })
       return {
         lineId: line.id,
@@ -223,7 +223,7 @@ async function notifyForOutcome(
       kind: 'voucher-issued',
       orderId: order.id,
       lineId: line.id,
-      codes: outcome.voucherIds,
+      voucherIds: outcome.voucherIds,
     }, tx)
   }
 }

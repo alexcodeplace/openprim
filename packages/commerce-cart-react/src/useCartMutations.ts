@@ -1,11 +1,11 @@
 import { useCallback, useMemo, useRef, useState } from 'react'
-import { cartReduce, type Cart, type CartAction, type PriceSnapshot } from '@openprim/commerce-cart'
+import { cartReduce, type Cart, type CartRequest } from '@openprim/commerce-cart'
 import type { CartClient } from './client.js'
 
 export interface CartMutations {
-  addLine(input: { variantId: string; qty: number; price: PriceSnapshot; vendorId?: string | null }): Promise<Cart>
-  setQty(lineId: string, qty: number): Promise<Cart>
-  removeLine(lineId: string): Promise<Cart>
+  addLine(input: { variantId: string; qty: number }): Promise<Cart>
+  setQty(variantId: string, qty: number): Promise<Cart>
+  removeLine(variantId: string): Promise<Cart>
   clear(): Promise<Cart>
   merge(guestCartId: string): Promise<Cart>
   pending: boolean
@@ -50,7 +50,7 @@ export function useCartMutations({ client, cartRef, setCart }: Deps): CartMutati
   // Optimistic action (setQty/removeLine/clear): optimism is SYNCHRONOUS at call time;
   // ONLY the persist + seq-gated reconcile/rollback are enqueued. Putting setCart inside the
   // queue would defer each queued tap behind the prior round-trip (the await-every-tap defect).
-  const optimistic = useCallback((action: CartAction): Promise<Cart> => {
+  const optimistic = useCallback((action: Exclude<CartRequest, { type: 'addLine' }>): Promise<Cart> => {
     const prev = cartRef.current
     if (prev === null) {
       // No base to reduce → pessimistic fallback (seed UI from the server result).
@@ -70,8 +70,7 @@ export function useCartMutations({ client, cartRef, setCart }: Deps): CartMutati
       })
     }
     // SYNCHRONOUS optimism — UI updates instantly even with a prior persist in flight.
-    // A cartReduce throw here (setQty/removeLine on an absent lineId) is CORRECT + UI-unreachable:
-    // addLine is pessimistic, so a line is never editable until its server lineId reconciles in.
+    // It throws for a product that is not in the cart. A new one only shows once the server has it, with its price.
     let next: Cart
     try {
       next = cartReduce(prev, action)
@@ -120,12 +119,12 @@ export function useCartMutations({ client, cartRef, setCart }: Deps): CartMutati
   }, [enqueue])
 
   const addLine = useCallback(
-    (input: { variantId: string; qty: number; price: PriceSnapshot; vendorId?: string | null }) =>
-      pessimistic(() => clientRef.current.apply({ type: 'addLine', ...input })),
+    ({ variantId, qty }: { variantId: string; qty: number }) =>
+      pessimistic(() => clientRef.current.apply({ type: 'addLine', variantId, qty })),
     [pessimistic],
   )
-  const setQty = useCallback((lineId: string, qty: number) => optimistic({ type: 'setQty', lineId, qty }), [optimistic])
-  const removeLine = useCallback((lineId: string) => optimistic({ type: 'removeLine', lineId }), [optimistic])
+  const setQty = useCallback((variantId: string, qty: number) => optimistic({ type: 'setQty', variantId, qty }), [optimistic])
+  const removeLine = useCallback((variantId: string) => optimistic({ type: 'removeLine', variantId }), [optimistic])
   const clear = useCallback(() => optimistic({ type: 'clear' }), [optimistic])
   const merge = useCallback((guestCartId: string) => pessimistic(() => clientRef.current.merge(guestCartId)), [pessimistic])
 

@@ -65,6 +65,21 @@ full checkout composition must call these owned finance operations and implement
 source/provider adapters. This module alone is not a live payment integration, seller
 payout engine or complete marketplace acceptance.
 
+## Who may do what
+
+Every call that reads or changes an order takes who asks, right after the database:
+
+```ts
+import { system } from '@openprim/util/actor'
+
+await getOrderById(db, user, orderId)                   // `user` is what your sign-in returns: { userId, capabilities }
+await listOrders(db, { ...user, vendorId })             // a seller: also what they sold. Check first that the shop is theirs
+await executeRefund(db, system, orderId, lines, refund) // your own webhook or timer
+```
+
+- With `orders.manage` in `capabilities` somebody sees and changes every order, and without it only what they bought.
+- For anyone else an order doesn't exist: `getOrderById` returns null, and `executeRefund` throws `OrderNotFoundError`.
+
 ## Make an order
 
 You say who buys what, and what the buyer saw as the total. `createOrder` works out the rest, and throws `OrderIntegrityError` when it
@@ -85,9 +100,31 @@ await db.transaction((tx) => createOrder(tx, {
   `createOrder` doesn't ask the provider, so compare its amount and currency with `total` first. One payment pays for one order: another
   order with the same `chargeRef` is an `OrderChargeConflictError`.
 
+## When the money comes, or doesn't
+
+```ts
+// The provider says that it is paid. Compare the amount and the currency with the order first.
+const isNew = await db.transaction((tx) => markPaid(tx, orderId, paymentId))
+
+// Nobody paid. Give back what you held for the order in the same transaction.
+await db.transaction(async (tx) => {
+  if (await failOrder(tx, orderId, 'abandoned')) await giveBackStock(tx, orderId)
+})
+```
+
+- Both work on an order that waits for its payment, also when nobody has started to pay. Both return true once: when this call changed
+  the order.
+- `failOrder` returns false for an order that is paid or has ended before, and changes nothing.
+- `markPaid` returns false when the same payment had paid the order before. Money that has to go back throws: `OrderNotChargeableError` when
+  the order has ended, and `OrderChargeConflictError` when another payment had paid it.
+- End the payment at your provider before you end the order. Otherwise the buyer can still pay.
+- `claimForCharge` marks that a payment starts. Only one call gets the order, so ask your provider for the payment after it.
+
+`@openprim/commerce-checkout` does all of this for you.
+
 ## What an order keeps
 
-`splits`, how the money of an order is shared out, is for an administrator: `{ isAdmin: true }`. A vendor gets their own splits, and a
+`splits`, how the money of an order is shared out, is for people with `orders.manage`. A vendor gets their own splits, and a
 buyer gets none.
 
 `getOrderById`, `listOrders` and `createOrder` return when an order was made (`createdAt`) and paid (`paidAt`). An order can also keep
@@ -136,12 +173,13 @@ A bank can send a refund back days after your provider made it. Then you have th
 
 ```ts
 import { recordRefundFailed } from '@openprim/commerce-orders/returns'
+import { dbLedger } from '@openprim/ledger'
 
 // In the `dispatch` of your webhook.
 if (event.kind === 'refund_failed') {
   await db.transaction(async (tx) => {
-    await confirmRefundFailed(event.refundKey, event, { ledger, db: tx })
-    await recordRefundFailed(tx, { orderId, providerRef: event.providerRef, amount: BigInt(event.amount) })
+    await confirmRefundFailed(event.refundKey, event, { ledger: dbLedger(tx) })
+    await recordRefundFailed(tx, { orderId, providerRef: event.providerRef, amount: event.amount })
   })
 }
 ```
@@ -159,10 +197,10 @@ paid for a line. `context.orderLineId` names that line.
 
 ```ts
 // Two mugs for 30.00 in an order of 120.00. Their line keeps the price before tax, 25.22, and the order has 19.15 of tax.
-await executeRefund(db, orderId, [{ orderLineId: mugs, qty: 2, amount: 3000n }], refund, { isAdmin: true })
+await executeRefund(db, user, orderId, [{ orderLineId: mugs, qty: 2, amount: 3000n }], refund)
 // the mugs are paid back
 
-await executeRefund(db, orderId, [{ orderLineId: mugs, qty: 1, amount: 4500n }], refund, { isAdmin: true })
+await executeRefund(db, user, orderId, [{ orderLineId: mugs, qty: 1, amount: 4500n }], refund)
 // RefundExceedsPaidError
 ```
 
@@ -183,11 +221,13 @@ If you keep a ledger, book each refund with `confirmRefund` from `@openprim/bill
 Stripe webhook, or in both. It counts once:
 
 ```ts
-const result = await executeRefund(db, orderId, lines, payments.refund, actor, { operationId })
-if (result.kind === 'refunded') await confirmRefund(result.refundKey, result, { ledger, db })
+const ledger = dbLedger(db) // from @openprim/ledger
+
+const result = await executeRefund(db, user, orderId, lines, payments.refund, { operationId })
+if (result.kind === 'refunded') await confirmRefund(result.refundKey, result, { ledger })
 
 // In the `dispatch` of `ingestWebhook`
-if (event.kind === 'refund') await confirmRefund(event.refundKey, event, { ledger, db })
+if (event.kind === 'refund') await confirmRefund(event.refundKey, event, { ledger })
 ```
 
 Pass the whole result and the whole event, as above. PayPal's webhook doesn't report refunds of orders this way, and Morning has no
@@ -223,13 +263,13 @@ HAVING count(*) > 1
 - Two different things: your app also books a seller's share under a key of its own, like `refund:seller-a:re_…`. The query shows it
   when the share is as high as the whole refund, or as another share. Such a row is right, so leave it.
 
-Book such shares with `appendEntry`. `confirmRefund` is for the refund itself, and takes a share as high as the whole refund for it.
+Book such shares with `ledger.append`. `confirmRefund` is for the refund itself, and takes a share as high as the whole refund for it.
 
 Update first. Then add the amount back for each row that is wrong and that you haven't corrected some other way. Don't delete
 entries, because a ledger has to show what happened:
 
 ```ts
-await appendEntry(db, {
+await ledger.append({
   key: `correction:${row.refund}:${row.amount}`,
   delta: BigInt(row.too_much),
   currency: row.currency,

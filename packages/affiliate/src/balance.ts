@@ -2,18 +2,13 @@ import { and, eq, or, sql } from 'drizzle-orm'
 import type { PostgresTransaction } from '@openprim/db'
 import { appendEntry, ledgerEntries, type LedgerSchema } from '@openprim/ledger'
 import { ledgerEntryVesting, recomputeWithdrawable, settleClawback, walletVesting, type VestingSchema } from '@openprim/ledger/vesting'
+import { type Actor, assertCan } from '@openprim/util/actor'
 import { InvalidSourceIdError } from './accrual.js'
-import { AdjustmentNotAllowedError } from './errors.js'
 import { computeOwnerEligibleAndPaid } from './maturity-sweep.js'
 import { affiliateEntriesTable, type AffiliateSchema } from './schema.js'
 
 type Schema = AffiliateSchema & LedgerSchema & VestingSchema
 
-/** Who does it: what your sign-in returns. */
-export type AffiliateUser = { userId: string; capabilities: Iterable<string> }
-
-/** The permission that `adjustBalance` needs. */
-const MANAGE = 'affiliate.manage'
 const EARNED = ['affiliate_commission', 'referral_reward'] as const
 
 export type ReverseCommissionInput = {
@@ -126,13 +121,13 @@ export async function spendBalance<S extends Schema>(tx: PostgresTransaction<S>,
  * done before. What you add can be spent, and it pays a debt first, but it can't be paid out. What you take away can leave a debt.
  */
 export async function adjustBalance<S extends Schema>(
-  tx: PostgresTransaction<S>, user: AffiliateUser, input: { userId: string; key: string; amountMinor: bigint; memo: string },
+  tx: PostgresTransaction<S>, actor: Actor, input: { userId: string; key: string; amountMinor: bigint; memo: string },
 ): Promise<boolean> {
-  if (![...user.capabilities].includes(MANAGE)) throw new AdjustmentNotAllowedError()
+  assertCan(actor, 'affiliate.manage')
   const { userId, key, amountMinor, memo } = input
   text(key, 'key')
   if (amountMinor === 0n) throw new RangeError('amountMinor must not be 0')
-  if (!(await save(tx, { userId, entryType: 'adjustment', sourceType: 'manual', sourceId: key, delta: amountMinor, memo, ref: { by: user.userId } }))) return false
+  if (!(await save(tx, { userId, entryType: 'adjustment', sourceType: 'manual', sourceId: key, delta: amountMinor, memo, ref: { by: actor.userId } }))) return false
   if (amountMinor < 0n) {
     await settleClawback(tx, { ownerId: userId, amountMinor: -amountMinor })
     await updateWithdrawable(tx, userId)

@@ -5,7 +5,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   applyFieldGroupChange,
   createFieldGroup,
-  defineFinalFieldGroup,
   exportFieldGroupBackup,
   exportFieldGroupBackupD1,
   fieldsBackupDestinationHash,
@@ -15,16 +14,19 @@ import {
   previewFieldGroupBackupRestoreD1,
   previewFieldGroupChange,
   previewFieldGroupChangeD1,
-  resolveFinalFieldGroups,
   restoreFieldsBackup,
   type D1FieldGroupChangeDependencies,
   type D1FieldGroupBackupRestoreInput,
+} from './definition-lifecycle.js'
+import {
+  defineFieldGroup,
+  resolveFieldGroups,
   type FieldsBackupSnapshot,
   type FieldStorageValue,
   type FieldGroup,
   type FieldsContext,
 } from './index.js'
-import { fieldsMigrationSql, fieldsRecursiveEavForwardMigrationSql } from './migrate.js'
+import { fieldsRecursiveEavForwardMigrationSql } from './migrations/recursive-eav.js'
 import { startPg } from './pg-harness.js'
 import { fieldsRuntimeMigrationSql } from './revisions.js'
 import { fieldsRequestHash } from './definition-lifecycle.js'
@@ -43,7 +45,7 @@ const group: FieldGroup = {
   ],
 }
 const context: FieldsContext = {
-  principal: { id: 'admin', capabilities: new Set(['fields.manage']) },
+  actor: { userId: 'admin', capabilities: ['fields.manage'] },
   authorization: {
     assert: () => undefined,
     assertDefinitionMigration: () => ({ policyVersion: 'definition-policy' }),
@@ -91,8 +93,7 @@ async function d1Fixture() {
 async function postgresFixture() {
   const pg = await startPg()
   cleanup.push(pg.stop)
-  const baseline = fieldsMigrationSql().split(';').map(statement => statement.trim()).filter(Boolean)
-  for (const statement of [...baseline, ...fieldsRecursiveEavForwardMigrationSql('postgres'), ...fieldsRuntimeMigrationSql('postgres')]) {
+  for (const statement of [...fieldsRecursiveEavForwardMigrationSql('postgres'), ...fieldsRuntimeMigrationSql('postgres')]) {
     await pg.db.execute(sql.raw(statement))
   }
   await pg.db.transaction(tx => createFieldGroup(tx, group, context, { operationId: 'create-group' }))
@@ -287,7 +288,7 @@ describe('native compatible field-group edit', () => {
     await expect(previewFieldGroupChange(pg, group.key, 1, malformed, strategy, context))
       .rejects.toMatchObject({ code: 'validation', field: 'definition.title' })
     const prepared = await prepareApplyFieldGroupChangeD1(db, preview.token, strategy, 'group:edit', context, deps)
-    expect((await resolveFinalFieldGroups(db))[0]).toMatchObject({ title: group.title, version: 1 })
+    expect((await resolveFieldGroups(db))[0]).toMatchObject({ title: group.title, version: 1 })
     await db.execute(sql`UPDATE field_revisions SET block_document = '[{"groupKey":"another_group"}]' WHERE entity_id = 'unrelated'`)
     await db.batch(prepared.items)
     expect(await readCorpus()).toEqual(before)
@@ -447,12 +448,12 @@ describe('native compatible field-group edit', () => {
     const another = await prepareApplyFieldGroupChangeD1(db, former.token, strategy, 'stale-immutable', context, deps)
     await db.execute(sql`DELETE FROM field_definition_versions WHERE group_key = ${group.key} AND revision = 1`)
     await expect(db.batch(another.items)).rejects.toSatisfy(isD1BatchError)
-    expect((await resolveFinalFieldGroups(db))[0]).toMatchObject({ title: group.title, version: 1 })
+    expect((await resolveFieldGroups(db))[0]).toMatchObject({ title: group.title, version: 1 })
   })
 
   it('checks authority before evidence and rejects ownership and incompatible changes', async () => {
     const db = await d1Fixture()
-    const reserved = { ...deps, codeGroups: [defineFinalFieldGroup(group)] }
+    const reserved = { ...deps, codeGroups: [defineFieldGroup(group)] }
     const observe = vi.fn()
     const observed: Pick<D1Client, 'execute' | 'prepare'> = {
       execute<Row extends Record<string, unknown>>(statement: SQLWrapper) {

@@ -11,6 +11,7 @@ import { checkFunding, checkReplay, copyFunding, copyRequest, one, payoutId, pro
 export type { PayoutApproval, ReviewedPayoutFunding, ReviewedPayout, RequestReviewedPayoutInput, SendReviewedPayoutInput,
   ReconcileReviewedPayoutInput, CancelReviewedPayoutInput, ReviewedPayoutsDbSchema, ReviewedPayoutPreflight } from './payouts/types.js'
 export { reviewedPayoutsDbSchema } from './payouts/types.js'
+export { adoptOldPayouts, type AdoptedPayouts } from './payouts/adopt.js'
 export { migrateReviewedPayoutFunding, PayoutFundingMigrationError, isPayoutFundingMigrationError } from './payouts/migrate.js'
 
 type Schema = ReviewedPayoutsDbSchema
@@ -187,7 +188,11 @@ export async function reconcileReviewedPayout<S extends Schema>(db: Transactiona
   const released = row.transfer.state === 'failed' && row.transfer.errorCode === RELEASED && suppliedRef !== undefined
   if (!released && ['ready', 'paid', 'failed', 'cancelled'].includes(row.transfer.state)) return snapshot(row)
   const ref = suppliedRef ?? row.transfer.providerRef
-  if (!ref) return snapshot(row)
+  if (!ref) {
+    // The answer to the submission never came. A provider that knows our own ID can tell whether it went out.
+    const found = await provider.findPayout?.(providerRequest(row)).catch(() => null)
+    return found ? apply(db, id, found) : snapshot(row)
+  }
   if (suppliedRef && row.transfer.providerRef && suppliedRef !== row.transfer.providerRef && row.transfer.state !== 'unknown') throw new PayoutError('PAYOUT_INVALID_STATE')
   let result: PayoutOutcome
   try { result = await provider.readPayout(providerRequest(row), ref) }

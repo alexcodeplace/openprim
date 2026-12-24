@@ -35,6 +35,25 @@ Invalid constructor pool/schema shapes throw `NodePgConfigurationError`; its str
 `isNodePgConfigurationError` guard distinguishes known configuration failures without exposing
 connection secrets. Network/query errors remain the driver's actual failures.
 
+## Neon
+
+```ts
+import { neon } from '@openprim/db/neon'
+
+const db = neon(env.DATABASE_URL, schema)
+
+await db.select().from(posts)                                  // over HTTP
+await db.transaction((tx) => tx.insert(posts).values(post))     // over a connection
+```
+
+Queries go over HTTP, which is the fastest way for a single one. A transaction opens a connection and closes it at the end, because a Worker can't
+keep one between two requests. So a transaction takes a few round trips longer to start. Several statements that need nothing from each other also
+fit into `db.batch([…])`: they succeed or fail together, in one request over HTTP.
+
+- `neon(url, schema, { fetchOptions: { signal } })` ends the queries over HTTP. It has no effect on a transaction.
+- Node needs version 22 for the connection.
+- To keep connections open, or for time limits in a transaction, there is `createNeonServerlessClient` in `@openprim/db/neon-serverless`.
+
 ## Your own Drizzle client
 
 If your app already has a Drizzle client, keep it. `fromDrizzle` gives the packages what they need, for the client and for a
@@ -57,6 +76,55 @@ await db.transaction(async (tx) => {
   let our errors through. `fromDrizzle(db).transaction(…)` has both checks.
 - It is for Postgres. For D1, use `createD1Client`.
 
+## One at a time
+
+`lock` lets one transaction after the other do the same work. Whoever asks for the same name waits until yours has ended:
+
+```ts
+import { lock } from '@openprim/db/locking'
+
+await db.transaction(async (tx) => {
+  await lock(tx, `invoice-number:${shopId}`)
+  const number = await highestInvoiceNumber(tx, shopId) + 1
+  await saveInvoice(tx, { shopId, number })
+})
+```
+
+- Put everything into the name that makes it the same work. With only `invoice-number`, all shops would wait for each other.
+- It is the same lock as `pg_advisory_xact_lock(hashtextextended(name, 0))` in SQL, so you can change your code one place at a time.
+- If a row exists that stands for the work, `SELECT … FOR UPDATE` on that row does the same. `lock` is for when there is none yet.
+- Take two locks in the same order everywhere, or two transactions wait for each other, and Postgres ends one of them.
+- It needs a transaction of Postgres. D1 has none, and runs a `batch` as one step anyway.
+
+## A health page
+
+`dbHealth(db)` from `@openprim/db/health` asks your Postgres or D1 for `SELECT 1`. Give it to `handleHealth`:
+
+```ts
+import { dbHealth } from '@openprim/db/health'
+import { handleHealth } from '@openprim/util/health'
+
+app.get('/health', () => handleHealth([dbHealth(db)])) // 200, or 503 when the database does not answer
+```
+
+A monitor that calls it every minute also keeps a database awake that would otherwise sleep, as at Neon.
+
+## Limit how often somebody can try
+
+```ts
+import { dbRateLimit, pushSchema } from '@openprim/db/rate-limit'
+
+await pushSchema(db) // creates the table, once
+const limit = dbRateLimit(db, { name: 'contact', limit: 5, seconds: 60 })
+
+const { success } = await limit.limit({ key: visitorAddress })
+if (!success) return new Response('Please wait a moment.', { status: 429 })
+```
+
+It has the shape of Cloudflare's rate limiter, so both fit wherever one of our packages asks for a `rateLimit`. This one counts in your
+Postgres or D1, together for all servers, for as long as you say. The time starts with the first attempt, and attempts that are refused do not
+make it longer. The table keeps a hash of each key and cleans itself. When the database does not answer, `limit` throws, so nobody gets past it.
+
 ## Set-based reads and writes
 
 `@openprim/db/set-based` handles a whole set of keys or rows in one statement instead of one round trip per item.
@@ -76,7 +144,7 @@ await db.transaction(async (tx) => {
 
 > **Open the transaction yourself.** A large set is written in several statements. They are atomic only inside a
 > transaction the caller opened. On a plain database handle each one commits by itself, so a failure leaves the earlier
-> ones in place. Neon HTTP has no interactive transaction, so a set that needs more than one statement is never atomic there.
+> ones in place.
 
 - `anyOf(column, values, type?)` is `column = any($1::type[])`, with all the values in one bound parameter.
   `tuplesIn(columns, valueLists, types?)` compares composite keys: tuple *i* is made of value *i* of each list. **An empty
@@ -136,11 +204,11 @@ The host may build Drizzle itself with `drizzle(client, { logger: counter })`.
 
 | Client | `BEGIN`, `COMMIT`, `ROLLBACK` | Savepoints of nested transactions |
 | --- | --- | --- |
-| `node-pg`, `neon-serverless` | counted | counted |
+| `node-pg`, `neon`, `neon-serverless` | counted | counted |
 | `pglite` | not counted | counted |
 | `postgres-js` | not counted | not counted |
 
-A budget can therefore differ between drivers. A `batch` of the D1 and Neon HTTP clients counts as
+A budget can therefore differ between drivers. A `batch` of the D1 and `neon` clients counts as
 one query, however many statements it holds, and is listed as one text with the statements joined by
 `;` and a newline. Drizzle's own `batch` on a handle you built yourself is not counted. Nothing sent
 around Drizzle is counted, such as `db.$client` or a D1 binding used directly. Everything else that

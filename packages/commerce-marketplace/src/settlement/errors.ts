@@ -2,7 +2,7 @@ import { isVendorNotFoundError, isVendorAuthorizationError, isVendorStateError, 
 import { isTransactionCapabilityError } from '@openprim/db'
 import { isAccountError } from '@openprim/ledger/accounts'
 import { isPayoutError } from '@openprim/billing/payouts'
-import { isPurchaseError } from '@openprim/commerce-checkout/purchase'
+import { isPurchaseError } from '../purchase.js'
 import { isOrderFinanceError } from '@openprim/commerce-orders/finance'
 
 const statuses = { SELLER_INVALID_INPUT: 422, SELLER_NOT_FOUND: 404, SELLER_FORBIDDEN: 403,

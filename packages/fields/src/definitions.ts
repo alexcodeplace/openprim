@@ -64,7 +64,6 @@ export async function resolveFieldDefinitionVersion(
   db: FieldsDefinitionReader,
   groupKey: string,
   revision: number,
-  { publishedOnly = false }: { readonly publishedOnly?: boolean } = {},
 ): Promise<FieldDefinitionVersion> {
   const result = await db.execute(sql`
     SELECT
@@ -76,7 +75,7 @@ export async function resolveFieldDefinitionVersion(
       origin
     FROM field_definition_versions
     WHERE group_key = ${groupKey} AND revision = ${revision}
-    ${publishedOnly ? sql`AND ${fieldsImportSessionIsVisible(sql`field_definition_versions.host_session_id`)}` : sql.empty()}
+    AND ${fieldsImportSessionIsVisible(sql`field_definition_versions.host_session_id`)}
     LIMIT 1
   `)
   const rows = Array.isArray(result)

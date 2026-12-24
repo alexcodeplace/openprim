@@ -9,7 +9,6 @@ import {
   getOrderById,
   isOrderNotChargeableError as isOrdersNotChargeableError,
   OrderIntegrityError,
-  OrderValidationError,
   type NewOrder,
   type NewOrderLine,
   type NewVendorSplit,
@@ -18,6 +17,8 @@ import {
 } from '@openprim/commerce-orders'
 import { settleCharge, type ChargeResult } from '@openprim/billing'
 import type { Querier, PostgresTransaction } from '@openprim/db'
+import { dbLedger } from '@openprim/ledger'
+import { system } from '@openprim/util/actor'
 import {
   EU_VAT_SCHEDULES,
   IL_VAT_SCHEDULE,
@@ -159,14 +160,6 @@ function mapValidationError(
   throw new CheckoutValidationError(result.error, result.stale)
 }
 
-// The billing seam carries amounts as number — a total past MAX_SAFE_INTEGER
-// would silently charge a rounded amount (same cap as executeRefund's).
-function assertChargeableTotal(total: bigint): void {
-  if (total > BigInt(Number.MAX_SAFE_INTEGER)) {
-    throw new OrderValidationError('total')
-  }
-}
-
 function aggregateOrderAmounts(lines: PricedLine[]): {
   subtotal: bigint
   tax: bigint
@@ -187,7 +180,6 @@ function aggregateOrderAmounts(lines: PricedLine[]): {
     throw new OrderIntegrityError('total')
   }
 
-  assertChargeableTotal(total)
 
   return { subtotal, tax, total }
 }
@@ -274,7 +266,7 @@ async function resolvePhase1Action(
           if (!isOrdersNotChargeableError(e)) {
             throw e
           }
-          const reloaded = await getOrderById(tx, current.id, { isAdmin: true })
+          const reloaded = await getOrderById(tx, system, current.id)
           if (!reloaded) {
             throw new OrderNotChargeableError(current.id)
           }
@@ -365,7 +357,7 @@ export async function startCheckoutWith<S extends OrdersSchema>(
         || existing.requestHash !== requestHash || !existing.orderId) {
         throw new CheckoutRequestConflictError()
       }
-      const saved = await getOrderById(ordersTx, existing.orderId, { userId: input.buyerRef.userId })
+      const saved = await getOrderById(ordersTx, { userId: input.buyerRef.userId, capabilities: [] }, existing.orderId)
       if (!saved) throw new CheckoutRequestConflictError()
       await onOrder?.(ordersTx, saved.id, false)
       return resolvePhase1Action(ordersTx, saved, input.buyerRef.userId)
@@ -379,9 +371,6 @@ export async function startCheckoutWith<S extends OrdersSchema>(
     }
 
     const cart = input.cart
-    if (cart.lines.some(line => line.price.priceMode !== input.priceMode)) {
-      throw new CheckoutValidationError('INVALID_INPUT')
-    }
     const vatRate = resolveVatRate(resolveVatSchedule(input.buyerCountry), hostTodayIso())
     const catalog = await buildCatalogSnapshot(ordersTx, cart, input.currency)
     const validation = validateCheckout({ cart, catalog, currency: input.currency, priceMode: input.priceMode, vatRate })
@@ -443,17 +432,15 @@ export async function startCheckoutWith<S extends OrdersSchema>(
   // and upsertCheckoutSession run OUTSIDE this try — their throws (notably
   // FulfillmentIncompleteError, the INV-1 webhook-redelivery heal trigger) must
   // surface unwrapped to the retrying buyer, not be mislabeled as a 402.
-  assertChargeableTotal(order.total)
-
   let result: ChargeResult
   try {
     result = await settleCharge(
       {
         chargeKey: buildChargeKey(order.id),
-        amount: Number(order.total),
+        amount: order.total,
         currency: order.currency,
       },
-      deps,
+      { ...deps, ledger: dbLedger(deps.db) },
     )
   } catch (e) {
     if (isChargeIntentPendingError(e)) {

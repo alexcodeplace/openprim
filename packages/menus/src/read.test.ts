@@ -7,7 +7,7 @@ import { createMenu } from './menus.js'
 import { addMenuItem } from './items.js'
 import { getMenuTree, listMenus } from './read.js'
 
-const admin = { id: 'admin', canManageMenus: true }
+const admin = { userId: 'admin', capabilities: ['menus.manage'] }
 
 describe.each(await bothDatabases())('reading menus on %s', (_name, h) => {
   beforeAll(async () => {

@@ -5,7 +5,7 @@ import { getTransactionIdentity, type TransactionIdentity } from '@openprim/db'
 import { createD1Client, isD1BatchError, type D1Client } from '@openprim/db/sqlite/d1'
 import { makePgHarness } from './pg-harness.js'
 import { canonicalFieldGroupHash, type FieldGroup } from './schema.js'
-import { fieldsMigrationSql, fieldsRecursiveEavForwardMigrationSql } from './migrate.js'
+import { fieldsRecursiveEavForwardMigrationSql } from './migrations/recursive-eav.js'
 import { fieldsRuntimeMigrationSql } from './revisions.js'
 import {
   EMPTY_BLOCK_DOCUMENT_VERSION,
@@ -22,7 +22,8 @@ import {
   type FieldBlockDefinition,
   type ReusableBlockResolver,
 } from './blocks.js'
-import type { FieldsAuthorization, FieldsContext, FieldsPrincipal } from './types.js'
+import type { FieldsAuthorization, FieldsContext } from './types.js'
+import type { Actor } from '@openprim/util/actor'
 
 const group: FieldGroup = Object.freeze({
   key: 'block_fields',
@@ -42,13 +43,12 @@ let teardown: (() => Promise<void>) | undefined
 afterEach(async () => { await teardown?.(); teardown = undefined })
 
 function context(): FieldsContext {
-  const principal: FieldsPrincipal = Object.freeze({ id: 'editor-1', capabilities: new Set(['fields.manage']) })
+  const actor: Actor = Object.freeze({ userId: 'editor-1', capabilities: ['fields.manage'] })
   const authorization: FieldsAuthorization = Object.freeze({ assert: () => undefined, assertDefinitionMigration: () => ({ policyVersion: 'policy-1' }) })
-  return Object.freeze({ principal, authorization })
+  return Object.freeze({ actor, authorization })
 }
 async function fixture(definition = group) {
   const harness = await makePgHarness(); teardown = harness.teardown
-  for (const statement of fieldsMigrationSql().split(';').map((item) => item.trim()).filter(Boolean)) await harness.db.execute(sql.raw(statement))
   for (const statement of fieldsRecursiveEavForwardMigrationSql('postgres')) await harness.db.execute(sql.raw(statement))
   for (const statement of fieldsRuntimeMigrationSql('postgres')) await harness.db.execute(sql.raw(statement))
   const hash = await canonicalFieldGroupHash(definition), now = new Date('2026-08-22T00:00:00.000Z').toISOString()

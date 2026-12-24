@@ -2,8 +2,9 @@ import { createD1Client, type D1Client } from '@openprim/db/sqlite/d1'
 import { sql } from 'drizzle-orm'
 import { Miniflare } from 'miniflare'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { defineFinalFieldGroup, prepareCreateFieldGroupD1 } from './index.js'
-import { fieldsRecursiveEavForwardMigrationSql } from './migrate.js'
+import { defineFieldGroup } from './index.js'
+import { prepareCreateFieldGroupD1 } from './definition-lifecycle.js'
+import { fieldsRecursiveEavForwardMigrationSql } from './migrations/recursive-eav.js'
 import { fieldsRuntimeMigrationSql } from './revisions.js'
 import type { FieldGroup } from './schema.js'
 import type { FieldsContext } from './types.js'
@@ -16,7 +17,7 @@ const group: FieldGroup = {
   fields: [{ key: 'title', name: 'title', label: 'Title', type: 'text', settings: { maxLength: 100 } }],
 }
 const admin: FieldsContext = {
-  principal: { id: 'editorial-admin', capabilities: new Set(['fields.manage']) },
+  actor: { userId: 'editorial-admin', capabilities: ['fields.manage'] },
   authorization: {
     assert: () => undefined,
     assertDefinitionMigration: () => ({ policyVersion: 'fixture-policy' }),
@@ -74,7 +75,7 @@ describe('native D1 field group creation', () => {
     expect(await db.execute(sql`SELECT group_key, revision FROM field_definition_versions`))
       .toEqual([{ group_key: 'profile', revision: 1 }])
     expect(await db.execute(sql`SELECT principal_scope FROM fields_operation_receipts`))
-      .toEqual([{ principal_scope: 'principal:editorial-admin' }])
+      .toEqual([{ principal_scope: 'actor:editorial-admin' }])
     await expect(prepareCreateFieldGroupD1(db, { ...group, title: 'Changed' }, admin, input))
       .rejects.toMatchObject({ code: 'operation-conflict' })
   })
@@ -96,7 +97,7 @@ describe('native D1 field group creation', () => {
       },
     }
     await expect(prepareCreateFieldGroupD1(client, group, denied, input)).rejects.toMatchObject({ code: 'access-denied' })
-    await expect(prepareCreateFieldGroupD1(client, group, admin, { ...input, codeGroups: [defineFinalFieldGroup(group)] }))
+    await expect(prepareCreateFieldGroupD1(client, group, admin, { ...input, codeGroups: [defineFieldGroup(group)] }))
       .rejects.toMatchObject({ code: 'validation' })
     await expect(prepareCreateFieldGroupD1(client, group, admin, { ...input, prepareAuthority: () => [] }))
       .rejects.toMatchObject({ code: 'capability-unavailable' })

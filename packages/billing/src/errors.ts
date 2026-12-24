@@ -6,7 +6,7 @@ export class RefundExceedsPaidError extends Error {
 
   constructor(
     message: string,
-    readonly context: { chargeKey: string; amount: number },
+    readonly context: { chargeKey: string; amount: bigint },
   ) {
     super(message)
   }
@@ -43,7 +43,7 @@ export class ChargeConflictError extends Error {
   readonly code = 'CHARGE_CONFLICT' as const
   readonly httpStatus = 409 as const
 
-  constructor(readonly context: { chargeKey: string; amount: number; currency: string }) {
+  constructor(readonly context: { chargeKey: string; amount: bigint; currency: string }) {
     super(`charge "${context.chargeKey}" was paid with ${context.amount} ${context.currency}, and the request is for something else`)
   }
 }
@@ -69,7 +69,7 @@ export class InvalidAmountError extends Error {
 
   constructor(
     message: string,
-    readonly context: { value: number | string; field?: string },
+    readonly context: { value: string; field?: string },
   ) {
     super(message)
   }
@@ -117,22 +117,6 @@ export class RefundFailedError extends Error {
   }
 }
 
-/** The payment or refund may be booked already, and this ledger can't tell. Nothing was booked. */
-export class LedgerOutdatedError extends Error {
-  override readonly name = 'LedgerOutdatedError'
-  readonly code = 'LEDGER_OUTDATED' as const
-
-  constructor() {
-    super('Nothing was booked, because this ledger can not tell whether the money is booked already under another key. '
-      + 'Install @openprim/ledger 0.1.9 or later: npm install @openprim/ledger@latest. '
-      + 'If you pass your own function around appendEntry, give it appendEntry.knowsSameAs too, with Object.assign.')
-  }
-}
-
-export function isLedgerOutdatedError(error: unknown): error is LedgerOutdatedError {
-  return (error as { code?: unknown } | null | undefined)?.code === 'LEDGER_OUTDATED'
-}
-
 export class UnsupportedOperation extends Error {
   get publicError() { return { code: 'UNSUPPORTED_OPERATION', status: 422 } }
   override readonly name = 'UnsupportedOperation'
@@ -153,17 +137,4 @@ export function isUnsupportedOperation(error: unknown): error is UnsupportedOper
     error !== null &&
     (error as { code?: unknown }).code === 'UNSUPPORTED_OPERATION'
   )
-}
-
-export class InvalidKeyComponentError extends Error {
-  override readonly name = 'InvalidKeyComponentError'
-  readonly code = 'INVALID_KEY_COMPONENT' as const
-  readonly httpStatus = 422 as const
-
-  constructor(
-    message: string,
-    readonly context: { field: string; value: string },
-  ) {
-    super(message)
-  }
 }

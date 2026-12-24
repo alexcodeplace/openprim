@@ -6,6 +6,7 @@ import { idempotencyKey } from '@openprim/billing'
 import { ledgerEntries } from '@openprim/ledger'
 import { pushAccountsSchema, openAccount, creditAccount, reserveAccountFunds, getAccountBalance,
   restoreAccountFunds, setAccountStatus } from '@openprim/ledger/accounts'
+import { system } from '@openprim/util/actor'
 import { createOrder } from './create-order.js'
 import { claimForCharge } from './claim-for-charge.js'
 import { pushSchema } from './migrate.js'
@@ -25,8 +26,8 @@ const BUYER = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
 const OTHER = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
 const SKU_A = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
 const SKU_B = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd'
-const admin = { userId: OTHER, isAdmin: true }
-const vendorA = { userId: OTHER, vendorId: 'seller-a' }
+const admin = { userId: OTHER, capabilities: ['orders.manage'] }
+const vendorA = { userId: OTHER, capabilities: [], vendorId: 'seller-a' }
 const rate = { basisPoints: 1000, jurisdiction: 'configured-test-region', ruleRef: 'fixture-rule-v1' }
 let db: ReturnType<typeof createPgliteClient<typeof orderFinanceSchema>>
 function request(key = 'funded-order'): NewOrder {
@@ -108,11 +109,11 @@ describe('order finance', () => {
   it('authorizes full finance reads only for an actual administrator', async () => {
     const { input, created } = await fixture()
     await db.transaction(tx => bindOrderFinance(tx, input))
-    expect(await getOrderFinance(db, { userId: BUYER }, created.id)).toBeNull()
+    expect(await getOrderFinance(db, { userId: BUYER, capabilities: [] }, created.id)).toBeNull()
     expect(await getOrderFinance(db, vendorA, created.id)).toBeNull()
-    expect(await getOrderFinance(db, { isAdmin: true }, created.id)).toHaveProperty('orderId', created.id)
+    expect(await getOrderFinance(db, system, created.id)).toHaveProperty('orderId', created.id)
     expect(await getOrderFinance(db, admin, crypto.randomUUID())).toBeNull()
-    await expect(getOrderFinance(db, { isAdmin: 'yes' as unknown as boolean }, created.id))
+    await expect(getOrderFinance(db, { userId: 'staff-1', capabilities: ['orders.manage'] }, created.id))
       .rejects.toMatchObject({ code: 'ORDER_FINANCE_INVALID_INPUT' })
   })
 
@@ -229,9 +230,9 @@ describe('order finance', () => {
     const allowed = await db.transaction(tx => requestOrderRefund(tx, vendorA, { orderId: created.id, operationId: 'own',
       items: [{ itemId: 'goods-a', amountMinor: 1n }, { itemId: 'shipping-a', amountMinor: 1n }] }))
     expect(allowed.amountMinor).toBe(2n)
-    expect(await getOrderRefund(db, { userId: BUYER }, allowed.id)).toEqual(allowed)
-    expect(await getOrderRefund(db, { vendorId: 'seller-b' }, allowed.id)).toBeNull()
-    expect(await getOrderRefund(db, { userId: OTHER }, allowed.id)).toBeNull()
+    expect(await getOrderRefund(db, { userId: BUYER, capabilities: [] }, allowed.id)).toEqual(allowed)
+    expect(await getOrderRefund(db, { userId: crypto.randomUUID(), capabilities: [], vendorId: 'seller-b' }, allowed.id)).toBeNull()
+    expect(await getOrderRefund(db, { userId: OTHER, capabilities: [] }, allowed.id)).toBeNull()
   })
 
   it('claims only one unresolved request and one dispatch without renewing source identity', async () => {
@@ -342,7 +343,7 @@ describe('order finance', () => {
   it('keeps managed orders out of legacy refund execution and pending-intent sweeps', async () => {
     const { created } = await funded()
     const provider = vi.fn(async () => ({ kind: 'pending' as const }))
-    await expect(executeRefund(db, created.id, [{ orderLineId: created.lines[0]!.id, qty: 1, amount: 1n }], provider, admin))
+    await expect(executeRefund(db, admin, created.id, [{ orderLineId: created.lines[0]!.id, qty: 1, amount: 1n }], provider))
       .rejects.toMatchObject({ code: 'ORDER_VALIDATION', field: 'finance' })
     const refund = await refundRequest(created.id, 'not-legacy', 'goods-a', 1000n)
     expect((await db.select().from(refundIntent).where(eq(refundIntent.id, refund.id)))[0])

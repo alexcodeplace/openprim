@@ -18,7 +18,6 @@ import { drizzle } from 'drizzle-orm/pglite'
 import { sql } from 'drizzle-orm'
 import { withTransactionIdentity, type TransactionalDatabase } from '@openprim/db'
 import { migrateReviewedPayoutFunding } from '../payouts/migrate.js'
-import { pushProgramsSchema } from '../programs/migrate.js'
 import { harnessSchema, type HarnessSchema } from './harness-schema.js'
 
 export type TestDb = TransactionalDatabase<HarnessSchema>
@@ -355,7 +354,7 @@ export async function makeTestDb(options: { legacyPayoutSchema?: boolean } = {})
   `)
 
   if (!options.legacyPayoutSchema) await migrateReviewedPayoutFunding(_db)
-  await pushProgramsSchema(_db)
+  await _db.execute(sql`ALTER TABLE referral_links ADD COLUMN program_key text, ADD COLUMN operation_id text, ADD COLUMN target_path text`)
   return _db
 }
 

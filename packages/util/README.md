@@ -28,7 +28,9 @@ app.onError((error) => errorResponse(error, texts))
 - **Visitors read your texts, never our messages.** A code without a text gets the one for `INTERNAL`.
 - Each error of our packages that a visitor may know about has its code and status in its class. Everything else is a 500 without
   details.
-- Every error from 500 up goes to `console.error`, or to the function you pass as the third argument.
+- Every error from 500 up goes to `console.error`, or to your own function: `errorResponse(error, texts, { report })`.
+- Pass the headers that you gave to `auth.require`: `errorResponse(error, texts, { answer })`. They can hold the cookies of a renewed
+  sign-in, and those have to reach the browser with an error too. When they let a cache keep the page, the error still goes out with `no-store`.
 - `publicError(error)` returns `{ code, status, fields }`, or null, if you want to write the answer yourself. Keep your own check
   where you have more to say, such as how much is left.
 - Your own errors can do the same:
@@ -41,6 +43,75 @@ class TableTaken extends Error {
 
 Errors of `content`, `comments` and `i18n-content` are not in yet. OAuth routes need the shape of the OAuth standard, so those errors
 are not in either.
+
+## Who may do what
+
+Every package takes the same description of who does something:
+
+```ts
+import { assertCan, can, system, type Actor } from '@openprim/util/actor'
+
+const actor: Actor = { userId: 'ann', capabilities: ['orders.read'], tenantId: 'acme' } // auth.require gives you one
+
+can(actor, 'orders.manage')       // false
+assertCan(actor, 'orders.manage') // throws PermissionDeniedError, a 403
+
+await publish(db, system, id)     // your own webhook or timer: it may do everything
+```
+
+`system` is recognised by a mark that no text can hold. So an actor that you build from JSON is never the system, whatever it says.
+
+## A health page
+
+```ts
+import { handleHealth } from '@openprim/util/health'
+import { dbHealth } from '@openprim/db/health'
+import { cacheHealth } from '@openprim/cache/health'
+
+app.get('/health', () => handleHealth([
+  dbHealth(db),
+  cacheHealth(cache),
+  { name: 'search', check: async () => { await search.ping() } }, // your own: it throws when something is wrong
+]))
+// 503 { "status": "down", "checks": [{ "name": "db", "status": "down", "detail": "check failed", "latencyMs": 12 }, …] }
+```
+
+The answer is 200, or 503 when something is down. A check that takes longer than 5 seconds is down too, or longer than your `{ timeoutMs }`. When
+something is only slow or not needed for everything, return `{ status: 'degraded', detail: 'search is slow' }`: the answer stays 200. The text of an
+error is never shown. For a page of your own, `aggregateHealth(checks)` gives you the same as an object.
+
+## Secrets in your database
+
+`createSecretBox` keeps something that you need again, such as the API key of a customer, so that somebody who reads the table can't use it:
+
+```ts
+import { createSecretBox } from '@openprim/util/crypto'
+
+const box = createSecretBox({ current: 'v1', keys: { v1: env.SECRET_KEY } }) // openssl rand -base64 32
+
+const stored = await box.seal(apiKey, { for: `connection:${id}` }) // v1.… , one text for one column
+const apiKey = await box.open(stored, { for: `connection:${id}` })
+```
+
+- `for` says what the secret belongs to. Only the same text opens it, so nobody can copy it into a row of their own and use it there.
+- Keep the key outside the database. Without it, all secrets are lost.
+- **A new key:** add it, and make it the current one: `{ current: 'v2', keys: { v1, v2 } }`. The old one still opens what it sealed. Seal those again
+  when you can. `box.keyOf(stored)` tells you the key, and so does the text in front of the dot.
+- `open` throws a `SecretBoxError` with the code `SECRET_KEY_MISSING` or `SECRET_UNREADABLE`.
+- Of a token that you gave out, store only the hash: `sha256(token)`. For the passwords of your users, there is `@openprim/auth`.
+
+## Bytes as text, and hashes
+
+```ts
+import { fromBase64, fromHex, sha256, toBase64, toBase64Url, toHex } from '@openprim/util/crypto'
+
+toHex(bytes)       // 00fbffbe
+toBase64(bytes)    // APv/vg==
+toBase64Url(bytes) // APv_vg, for an address or a cookie
+await sha256(file) // of a text or of bytes, as hex
+```
+
+`fromBase64` reads both kinds. `fromBase64` and `fromHex` throw a `SyntaxError` for a text that is something else.
 
 ## Rooted same-origin navigation
 
@@ -235,8 +306,8 @@ const ok = await verifySessionCsrfToken(request.headers.get('x-csrf-token'), ses
 ```
 
 The token works for this session only. Before there is a session, as on a sign-in form, use `isSameOrigin(request.headers,
-['https://app.example.com'])`. `issueCsrfToken` and `verifyDoubleSubmit` compare a cookie with a field. They need `isSameOrigin`
-next to them and a cookie whose name starts with `__Host-`, because another subdomain can set a cookie for your domain.
+['https://app.example.com'])`. `verifyDoubleSubmit` compares a random token in a cookie with the one in a field. It needs `isSameOrigin`
+next to it and a cookie whose name starts with `__Host-`, because another subdomain can set a cookie for your domain.
 
 ## Budget of costly actions per request
 

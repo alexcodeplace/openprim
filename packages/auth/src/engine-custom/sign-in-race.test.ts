@@ -1,7 +1,8 @@
 import { eq, sql } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
 import { createPgliteClient } from '@openprim/db/pglite'
-import { authUsers, createCustomEngine, customAuthSchema, type PasswordHasher, userSessions } from './index.js'
+import { createCustomEngine, type PasswordHasher } from './engine.js'
+import { authUsers, customAuthSchema, userSessions } from './schema.js'
 import { CREATE_AUTH_USERS, CREATE_SERVICE_TOKENS, CREATE_USER_SESSIONS } from './test-ddl.js'
 
 // A sign-in verifies the password, then inserts the session. Whatever ends sessions in between (a password reset, a

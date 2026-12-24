@@ -1,6 +1,7 @@
 import { eq } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
 import { createPgliteClient } from '@openprim/db/pglite'
+import { system } from '@openprim/util/actor'
 import { claimForCharge } from '../claim-for-charge.js'
 import { createOrder } from '../create-order.js'
 import {
@@ -25,7 +26,7 @@ const BUYER_ID = '33333333-3333-4333-8333-333333333333'
 const VENDOR_A = 'vendor-a'
 const VENDOR_B = 'vendor-b'
 const CHARGE_REF = 'ch_test_refund'
-const ADMIN = { isAdmin: true as const }
+const ADMIN = system
 
 async function freshDb() {
   const db = createPgliteClient({ schema: ordersSchema })
@@ -130,11 +131,10 @@ describe('executeRefund', () => {
     const lineId = created.lines[0]!.id
 
     const res = await executeRefund(
-      db,
+      db, ADMIN,
       created.id,
       [refundLine(lineId, 100n)],
       refundedPort(),
-      ADMIN,
     )
 
     expect(res.kind).toBe('refunded')
@@ -153,7 +153,7 @@ describe('executeRefund', () => {
     const created = await paidOrder(db)
     const lineId = created.lines[0]!.id
 
-    await executeRefund(db, created.id, [refundLine(lineId, 40n)], refundedPort(), ADMIN)
+    await executeRefund(db, ADMIN, created.id, [refundLine(lineId, 40n)], refundedPort())
 
     const [row] = await db.select().from(order).where(eq(order.id, created.id))
     expect(row?.status).toBe('partially_refunded')
@@ -164,10 +164,10 @@ describe('executeRefund', () => {
     const created = await paidOrder(db)
     const lineId = created.lines[0]!.id
 
-    await executeRefund(db, created.id, [refundLine(lineId, 60n)], refundedPort(), ADMIN)
+    await executeRefund(db, ADMIN, created.id, [refundLine(lineId, 60n)], refundedPort())
 
     await expect(
-      executeRefund(db, created.id, [refundLine(lineId, 60n)], refundedPort(), ADMIN),
+      executeRefund(db, ADMIN, created.id, [refundLine(lineId, 60n)], refundedPort()),
     ).rejects.toSatisfy((e) => isRefundExceedsPaidError(e) && e.context.orderId === created.id)
   })
 
@@ -177,7 +177,7 @@ describe('executeRefund', () => {
     await db.transaction((tx) => markUnfulfillable(tx, created.id, 'no-stock'))
     const lineId = created.lines[0]!.id
 
-    await executeRefund(db, created.id, [refundLine(lineId, 100n)], refundedPort(), ADMIN)
+    await executeRefund(db, ADMIN, created.id, [refundLine(lineId, 100n)], refundedPort())
 
     const [row] = await db.select().from(order).where(eq(order.id, created.id))
     expect(row?.status).toBe('refunded')
@@ -189,13 +189,13 @@ describe('executeRefund', () => {
     const lineId = created.lines[0]!.id
     const pendingPort: RefundPort = async () => ({ kind: 'pending' })
 
-    await executeRefund(db, created.id, [refundLine(lineId, 60n)], pendingPort, ADMIN)
+    await executeRefund(db, ADMIN, created.id, [refundLine(lineId, 60n)], pendingPort)
 
     const intents = await db.select().from(refundIntent).where(eq(refundIntent.orderId, created.id))
     expect(intents[0]?.status).toBe('pending')
 
     await expect(
-      executeRefund(db, created.id, [refundLine(lineId, 50n)], refundedPort(), ADMIN),
+      executeRefund(db, ADMIN, created.id, [refundLine(lineId, 50n)], refundedPort()),
     ).rejects.toSatisfy(isRefundExceedsPaidError)
   })
 
@@ -208,7 +208,7 @@ describe('executeRefund', () => {
     }
 
     await expect(
-      executeRefund(db, created.id, [refundLine(lineId, 60n)], throwingPort, ADMIN),
+      executeRefund(db, ADMIN, created.id, [refundLine(lineId, 60n)], throwingPort),
     ).rejects.toThrow('network timeout')
 
     const intents = await db.select().from(refundIntent).where(eq(refundIntent.orderId, created.id))
@@ -216,8 +216,8 @@ describe('executeRefund', () => {
     expect(intents[0]?.status).toBe('pending')
     expect(intents[0]?.refundKey).toBe(`refund:${intents[0]?.id}`)
 
-    const retried = await executeRefund(db, created.id, [refundLine(lineId, 60n)], refundedPort(), ADMIN)
-    expect(retried).toMatchObject({ kind: 'refunded', refundKey: intents[0]?.refundKey, amount: 60 })
+    const retried = await executeRefund(db, ADMIN, created.id, [refundLine(lineId, 60n)], refundedPort())
+    expect(retried).toMatchObject({ kind: 'refunded', refundKey: intents[0]?.refundKey, amount: 60n })
     expect(await countIntents(db, created.id)).toBe(1)
   })
 
@@ -231,8 +231,8 @@ describe('executeRefund', () => {
       if (keys.length === 1) throw new Error('response lost')
       return refundedPort()(req)
     }
-    await expect(executeRefund(db, created.id, [refundLine(lineId, 40n)], paidThenLost, ADMIN)).rejects.toThrow('response lost')
-    await executeRefund(db, created.id, [refundLine(lineId, 40n)], paidThenLost, ADMIN)
+    await expect(executeRefund(db, ADMIN, created.id, [refundLine(lineId, 40n)], paidThenLost)).rejects.toThrow('response lost')
+    await executeRefund(db, ADMIN, created.id, [refundLine(lineId, 40n)], paidThenLost)
     expect(new Set(keys).size).toBe(1)
     const intents = await db.select().from(refundIntent).where(eq(refundIntent.orderId, created.id))
     expect(intents.map((intent) => [intent.amount, intent.status])).toEqual([[40n, 'executed']])
@@ -245,7 +245,7 @@ describe('executeRefund', () => {
     let calls = 0
     const port: RefundPort = async (req) => { calls++; return refundedPort('re_' + calls)(req) }
     const once = (amount: bigint, operationId: string) =>
-      executeRefund(db, created.id, [refundLine(lineId, amount)], port, ADMIN, { operationId })
+      executeRefund(db, ADMIN, created.id, [refundLine(lineId, amount)], port, { operationId })
 
     const first = await once(40n, 'op-1')
     expect(await once(40n, 'op-1')).toEqual(first)
@@ -265,7 +265,7 @@ describe('executeRefund', () => {
     const db = await freshDb()
     const created = await paidOrder(db)
     const lines = [refundLine(created.lines[0]!.id, 40n)]
-    const results = await Promise.all([1, 2].map(() => executeRefund(db, created.id, lines, refundedPort(), ADMIN, { operationId: 'op' })))
+    const results = await Promise.all([1, 2].map(() => executeRefund(db, ADMIN, created.id, lines, refundedPort(), { operationId: 'op' })))
     expect(new Set(results.map((result) => result.kind === 'refunded' && result.refundKey)).size).toBe(1)
     expect(await countIntents(db, created.id)).toBe(1)
   })
@@ -276,7 +276,7 @@ describe('executeRefund', () => {
     const lineId = created.lines[0]!.id
 
     await expect(
-      executeRefund(db, created.id, [refundLine(lineId, 10n)], refundedPort(), ADMIN),
+      executeRefund(db, ADMIN, created.id, [refundLine(lineId, 10n)], refundedPort()),
     ).rejects.toSatisfy(isOrderNotChargeableError)
   })
 
@@ -287,11 +287,10 @@ describe('executeRefund', () => {
 
     await expect(
       executeRefund(
-        db,
+        db, { userId: BUYER_ID, capabilities: [] },
         created.id,
         [refundLine(lineId, 10n)],
         refundedPort(),
-        { userId: BUYER_ID },
       ),
     ).rejects.toSatisfy(isOrderNotFoundError)
 
@@ -305,11 +304,10 @@ describe('executeRefund', () => {
 
     await expect(
       executeRefund(
-        db,
+        db, { userId: '99999999-9999-4999-8999-999999999999', capabilities: [] },
         created.id,
         [refundLine(lineId, 10n)],
         refundedPort(),
-        { userId: '99999999-9999-4999-8999-999999999999' },
       ),
     ).rejects.toSatisfy(isOrderNotFoundError)
 
@@ -323,11 +321,10 @@ describe('executeRefund', () => {
 
     await expect(
       executeRefund(
-        db,
+        db, { userId: 'seller-1', capabilities: [], vendorId: VENDOR_A },
         created.id,
         [refundLine(foreignLine, 50n)],
         refundedPort(),
-        { vendorId: VENDOR_A },
       ),
     ).rejects.toSatisfy(isOrderNotFoundError)
 
@@ -340,11 +337,10 @@ describe('executeRefund', () => {
     const ownLine = created.lines.find((l) => l.vendorId === VENDOR_A)!.id
 
     await executeRefund(
-      db,
+      db, { userId: 'seller-1', capabilities: [], vendorId: VENDOR_A },
       created.id,
       [refundLine(ownLine, 50n)],
       refundedPort(),
-      { vendorId: VENDOR_A },
     )
 
     expect(await countIntents(db, created.id)).toBe(1)
@@ -355,7 +351,7 @@ describe('executeRefund', () => {
     const created = await paidOrder(db, multiVendorOrder())
     const line = (vendorId: string) => created.lines.find((l) => l.vendorId === vendorId)!.id
     const asVendor = (vendorId: string, amounts: bigint[]) =>
-      executeRefund(db, created.id, amounts.map((amount) => refundLine(line(vendorId), amount)), refundedPort(), { vendorId })
+      executeRefund(db, { userId: 'seller-1', capabilities: [], vendorId }, created.id, amounts.map((amount) => refundLine(line(vendorId), amount)), refundedPort())
 
     await expect(asVendor(VENDOR_A, [100n])).rejects.toSatisfy(isRefundExceedsPaidError)
     await expect(asVendor(VENDOR_A, [50n, 1n])).rejects.toSatisfy(isRefundExceedsPaidError)
@@ -378,7 +374,7 @@ describe('executeRefund', () => {
     })
     const [first, second] = created.lines.map((line) => line.id)
     const pending: RefundPort = async () => ({ kind: 'pending' })
-    const refund = (lineId: string, amount: bigint) => executeRefund(db, created.id, [refundLine(lineId, amount)], pending, ADMIN)
+    const refund = (lineId: string, amount: bigint) => executeRefund(db, ADMIN, created.id, [refundLine(lineId, amount)], pending)
 
     const states = async () => {
       const found = await lineRefundStates(db, created.id)
@@ -410,7 +406,7 @@ describe('executeRefund', () => {
     await db.update(orderLine).set({ qty: 5 }).where(eq(orderLine.id, line.id))
     const pending: RefundPort = async () => ({ kind: 'pending' })
     const state = async () => (await lineRefundStates(db, created.id)).get(line.id)
-    await executeRefund(db, created.id, [{ orderLineId: line.id, qty: 4, amount: 95n }], pending, ADMIN)
+    await executeRefund(db, ADMIN, created.id, [{ orderLineId: line.id, qty: 4, amount: 95n }], pending)
     expect(await state()).toBe('partial')
     await db.update(orderLine).set({ qty: 4 }).where(eq(orderLine.id, line.id))
     expect(await state()).toBe('pending')
@@ -430,7 +426,7 @@ describe('executeRefund', () => {
     const port: RefundPort = async (req) => ({
       kind: 'refunded', refundKey: `refund:${req.chargeKey}:re_1`, chargeKey: req.chargeKey, providerRef: 're_1', amount: req.amount, currency: 'USD',
     })
-    const refund = () => executeRefund(db, created.id, [refundLine(created.lines[0]!.id, 40n)], port, ADMIN, { operationId: 'op' })
+    const refund = () => executeRefund(db, ADMIN, created.id, [refundLine(created.lines[0]!.id, 40n)], port, { operationId: 'op' })
     expect(await refund()).toEqual(await refund())
   })
 
@@ -444,7 +440,7 @@ describe('executeRefund', () => {
       splits: [{ vendorId: VENDOR_A, amount: 5n, funder: 'vendor' }, { vendorId: VENDOR_B, amount: 5n, funder: 'vendor' }],
     })
     const own = created.lines.filter((l) => l.vendorId === VENDOR_A).map((l) => refundLine(l.id, 1n))
-    const refund = (count: number) => executeRefund(db, created.id, own.slice(0, count), refundedPort(), { vendorId: VENDOR_A })
+    const refund = (count: number) => executeRefund(db, { userId: 'seller-1', capabilities: [], vendorId: VENDOR_A }, created.id, own.slice(0, count), refundedPort())
     await expect(refund(6)).rejects.toSatisfy(isRefundExceedsPaidError)
     await expect(refund(5)).resolves.toMatchObject({ kind: 'refunded' })
   })
@@ -457,9 +453,9 @@ describe('executeRefund', () => {
       splits: [{ vendorId: VENDOR_A, amount: 45n, funder: 'vendor' }, { vendorId: VENDOR_B, amount: 45n, funder: 'vendor' }],
     })
     const own = created.lines.find((l) => l.vendorId === VENDOR_A)!.id
-    const refund = (amount: bigint) => executeRefund(db, created.id, [refundLine(own, amount)], refundedPort(), { vendorId: VENDOR_A })
+    const refund = (amount: bigint) => executeRefund(db, { userId: 'seller-1', capabilities: [], vendorId: VENDOR_A }, created.id, [refundLine(own, amount)], refundedPort())
     await expect(refund(41n)).rejects.toSatisfy(isRefundExceedsPaidError)
-    await expect(refund(40n)).resolves.toMatchObject({ kind: 'refunded', amount: 40 })
+    await expect(refund(40n)).resolves.toMatchObject({ kind: 'refunded', amount: 40n })
   })
 
   it('counts an earlier refund without line amounts against every vendor line', async () => {
@@ -467,7 +463,7 @@ describe('executeRefund', () => {
     const created = await paidOrder(db, multiVendorOrder())
     const own = created.lines.find((l) => l.vendorId === VENDOR_A)!.id
     await db.insert(refundIntent).values({ orderId: created.id, seq: 1, amount: 30n, status: 'executed', refundKey: 'refund:old' })
-    const refund = (amount: bigint) => executeRefund(db, created.id, [refundLine(own, amount)], refundedPort(), { vendorId: VENDOR_A })
+    const refund = (amount: bigint) => executeRefund(db, { userId: 'seller-1', capabilities: [], vendorId: VENDOR_A }, created.id, [refundLine(own, amount)], refundedPort())
     await expect(refund(21n)).rejects.toSatisfy(isRefundExceedsPaidError)
     await expect(refund(20n)).resolves.toMatchObject({ kind: 'refunded' })
   })
@@ -477,7 +473,7 @@ describe('executeRefund', () => {
     const created = await paidOrder(db)
     const lineId = created.lines[0]!.id
 
-    await executeRefund(db, created.id, [refundLine(lineId, 10n)], refundedPort(), ADMIN)
+    await executeRefund(db, ADMIN, created.id, [refundLine(lineId, 10n)], refundedPort())
     expect(await countIntents(db, created.id)).toBe(1)
   })
 
@@ -485,7 +481,7 @@ describe('executeRefund', () => {
     const db = await freshDb()
     const created = await paidOrder(db)
 
-    await expect(executeRefund(db, created.id, [], refundedPort(), ADMIN)).rejects.toSatisfy(
+    await expect(executeRefund(db, ADMIN, created.id, [], refundedPort())).rejects.toSatisfy(
       (e) => isOrderValidationError(e) && (e as { field: string }).field === 'lines',
     )
 
@@ -498,17 +494,16 @@ describe('executeRefund', () => {
     const phantom = '44444444-4444-4444-8444-444444444444'
 
     await expect(
-      executeRefund(db, created.id, [refundLine(phantom, 10n)], refundedPort(), ADMIN),
+      executeRefund(db, ADMIN, created.id, [refundLine(phantom, 10n)], refundedPort()),
     ).rejects.toSatisfy(isOrderNotFoundError)
     expect(await countIntents(db, created.id)).toBe(0)
 
     await expect(
       executeRefund(
-        db,
+        db, { userId: 'seller-1', capabilities: [], vendorId: VENDOR_A },
         created.id,
         [refundLine(phantom, 10n)],
         refundedPort(),
-        { vendorId: VENDOR_A },
       ),
     ).rejects.toSatisfy(isOrderNotFoundError)
     expect(await countIntents(db, created.id)).toBe(0)
@@ -521,28 +516,12 @@ describe('executeRefund', () => {
 
     await expect(
       executeRefund(
-        db,
+        db, { userId: 'seller-1', capabilities: [], vendorId: VENDOR_A },
         created.id,
         [refundLine(lineId, 10n)],
         refundedPort(),
-        { vendorId: VENDOR_A },
       ),
     ).rejects.toSatisfy(isOrderNotFoundError)
-
-    expect(await countIntents(db, created.id)).toBe(0)
-  })
-
-  it('amount above MAX_SAFE_INTEGER → OrderValidationError with zero intents', async () => {
-    const db = await freshDb()
-    const created = await paidOrder(db)
-    const lineId = created.lines[0]!.id
-    const tooLarge = BigInt(Number.MAX_SAFE_INTEGER) + 1n
-
-    await expect(
-      executeRefund(db, created.id, [refundLine(lineId, tooLarge)], refundedPort(), ADMIN),
-    ).rejects.toSatisfy(
-      (e) => isOrderValidationError(e) && (e as { field: string }).field === 'amount',
-    )
 
     expect(await countIntents(db, created.id)).toBe(0)
   })
@@ -565,7 +544,7 @@ describe('executeRefund', () => {
     const lineA = createdA.lines[0]!.id
 
     await expect(
-      executeRefund(dbA, createdA.id, [refundLine(lineA, -1n)], refundedPort(), ADMIN),
+      executeRefund(dbA, ADMIN, createdA.id, [refundLine(lineA, -1n)], refundedPort()),
     ).rejects.toSatisfy(
       (e) => isOrderValidationError(e) && (e as { field: string }).field === 'amount',
     )
@@ -576,11 +555,10 @@ describe('executeRefund', () => {
     // still reject it before tx1, leaving zero rows.
     await expect(
       executeRefund(
-        dbA,
+        dbA, ADMIN,
         createdA.id,
         [refundLine(lineA, 100n), refundLine(lineA, -40n)],
         refundedPort(),
-        ADMIN,
       ),
     ).rejects.toSatisfy(
       (e) => isOrderValidationError(e) && (e as { field: string }).field === 'amount',
@@ -595,16 +573,16 @@ describe('executeRefund', () => {
     const lineB = createdB.lines[0]!.id
 
     await expect(
-      executeRefund(dbB, createdB.id, [refundLine(lineB, -60n)], refundedPort(), ADMIN),
+      executeRefund(dbB, ADMIN, createdB.id, [refundLine(lineB, -60n)], refundedPort()),
     ).rejects.toSatisfy(
       (e) => isOrderValidationError(e) && (e as { field: string }).field === 'amount',
     )
     expect(await countIntents(dbB, createdB.id)).toBe(0)
 
-    await executeRefund(dbB, createdB.id, [refundLine(lineB, 90n)], refundedPort(), ADMIN)
+    await executeRefund(dbB, ADMIN, createdB.id, [refundLine(lineB, 90n)], refundedPort())
 
     await expect(
-      executeRefund(dbB, createdB.id, [refundLine(lineB, 60n)], refundedPort(), ADMIN),
+      executeRefund(dbB, ADMIN, createdB.id, [refundLine(lineB, 60n)], refundedPort()),
     ).rejects.toSatisfy(isRefundExceedsPaidError)
 
     const executed = await dbB
@@ -634,7 +612,7 @@ describe('executeRefund', () => {
       updatedAt: now,
     })
 
-    await executeRefund(db, created.id, [refundLine(lineId, 10n)], refundedPort(), ADMIN)
+    await executeRefund(db, ADMIN, created.id, [refundLine(lineId, 10n)], refundedPort())
 
     const intents = await db
       .select()

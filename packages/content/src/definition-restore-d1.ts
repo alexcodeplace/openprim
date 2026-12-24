@@ -1,10 +1,10 @@
 import { d1AssertPreviousChanges, type D1PreparedContribution } from '@openprim/db/sqlite/d1'
-import type { ContentPrincipal } from './authz.js'
+import type { Actor } from '@openprim/util/actor'
 import {
   definitionD1Contribution,
   definitionD1Reads,
   prepareDefinitionMutationD1,
-  type ContentDefinitionD1ChangeDependencies,
+  type DefinitionD1Dependencies,
   type D1DefinitionDb,
 } from './definition-change-d1.js'
 import {
@@ -18,28 +18,27 @@ import {
 import { ContentDefinitionError, type CodeContentType } from './registry.js'
 import type { CodeContentStatus } from './status.js'
 
-export type ContentBackupRestoreD1Dependencies = ContentDefinitionD1ChangeDependencies
 type RestoreSources = { codeTypes?: readonly CodeContentType[]; codeStatuses?: readonly CodeContentStatus[] }
 
 export async function preparePreviewContentBackupRestoreD1(
   db: D1DefinitionDb,
-  principal: ContentPrincipal,
+  actor: Actor,
   manifest: ContentBackupManifest,
-  deps: ContentBackupRestoreD1Dependencies,
+  deps: DefinitionD1Dependencies,
   destructive: ContentDestructiveDependencies,
   sources: RestoreSources = {},
 ): Promise<D1PreparedContribution<ContentBackupRestorePreview>> {
   const evidence = definitionD1Reads(db, deps)
-  const result = await __contentRestoreInternals.planPreviewContentRestore(evidence.reader, principal, manifest,
+  const result = await __contentRestoreInternals.planPreviewContentRestore(evidence.reader, actor, manifest,
     evidence.authorization, destructive, { ...sources, compactEntries: true })
   return definitionD1Contribution(evidence.guards, result)
 }
 
 export async function prepareRestoreContentBackupD1(
   db: D1DefinitionDb,
-  principal: ContentPrincipal,
+  actor: Actor,
   input: ContentBackupRestoreInput,
-  deps: ContentBackupRestoreD1Dependencies,
+  deps: DefinitionD1Dependencies,
   destructive: ContentDestructiveDependencies,
   sources: RestoreSources = {},
 ): Promise<D1PreparedContribution<ContentBackupRestoreResult>> {
@@ -48,7 +47,7 @@ export async function prepareRestoreContentBackupD1(
     throw new ContentDefinitionError('invalid-definition', 'expected a valid destination hash and operation ID')
   }
   const evidence = definitionD1Reads(db, deps)
-  const plan = await __contentRestoreInternals.planRestoreContentBackup(evidence.reader, principal, input,
+  const plan = await __contentRestoreInternals.planRestoreContentBackup(evidence.reader, actor, input,
     evidence.authorization, destructive, { ...sources, compactEntries: true })
   const mutation = plan.mutation
   return prepareDefinitionMutationD1(evidence, deps, {

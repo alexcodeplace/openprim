@@ -1,7 +1,8 @@
-import type { Actor } from '@openprim/commerce-orders'
+import type { Actor } from '@openprim/util/actor'
 import type { CustomerParty } from '@openprim/invoicing'
 import type { MarketplaceDocumentPolicy, MarketplaceDocumentRule, MarketplaceInvoiceScope,
   MarketplaceIssuerAudience, SelectSellerInvoiceIssuerInput } from './types.js'
+import { type Caller, callerOf } from '../caller.js'
 import * as native from '../settlement/validate.js'
 import { copied, invalid, MarketplaceDocumentError } from './errors.js'
 
@@ -15,11 +16,14 @@ export function object(value: unknown, field: string): asserts value is Record<s
   if (!value || typeof value !== 'object' || Array.isArray(value)
     || (Object.getPrototypeOf(value) !== Object.prototype && Object.getPrototypeOf(value) !== null)) invalid(field)
 }
-export function actor(value: Actor): { userId: string; isAdmin: boolean } { return copied(() => native.actor(value)) }
-export function admin(value: Actor): { userId: string; isAdmin: true } {
-  const result = actor(value)
-  if (!result.isAdmin) throw new MarketplaceDocumentError('MARKETPLACE_DOCUMENT_FORBIDDEN')
-  return { userId: result.userId, isAdmin: true }
+export function actor(value: Actor): Caller {
+  object(value, 'actor')
+  return callerOf(value, 'vendors.manage', uuid)
+}
+/** A person, such as the owner of a shop. */
+export function person(value: Actor): { userId: string } { return { userId: uuid(actor(value).userId, 'actor.userId') } }
+export function admin(value: Actor): void {
+  if (!actor(value).isAdmin) throw new MarketplaceDocumentError('MARKETPLACE_DOCUMENT_FORBIDDEN')
 }
 export function id(value: unknown, field: string, maximum = 128): string {
   const result = text(value, field, maximum)

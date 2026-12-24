@@ -4,24 +4,24 @@ import { Miniflare } from 'miniflare'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   defineOptionsPage,
-  exportOptionsPageBackup,
-  prepareApplyOptionsPageDeactivationD1,
-  prepareCreateOptionsPageD1,
-  prepareRestoreOptionsPageBackupD1,
-  prepareUpdateOptionsPageD1,
-  previewOptionsPageBackupRestoreD1,
-  previewOptionsPageDeactivationD1,
   resolveOptionsPages,
-  type D1OptionsPageDeactivationInput,
-  type D1OptionsPageMutationInput,
-  type D1OptionsPageBackupRestoreInput,
   type FieldsBackupManifest,
   type FieldsBackupSnapshot,
   type FieldsContext,
   type OptionsPageDefinition,
 } from './index.js'
+import { exportOptionsPageBackup } from './export.js'
+import {
+  prepareApplyOptionsPageDeactivationD1,
+  prepareCreateOptionsPageD1,
+  prepareUpdateOptionsPageD1,
+  previewOptionsPageDeactivationD1,
+  type D1OptionsPageDeactivationInput,
+  type D1OptionsPageMutationInput,
+} from './options.js'
+import { prepareRestoreOptionsPageBackupD1, previewOptionsPageBackupRestoreD1, type D1OptionsPageBackupRestoreInput } from './definition-lifecycle.js'
 import { fieldsRequestHash } from './definition-lifecycle.js'
-import { fieldsRecursiveEavForwardMigrationSql } from './migrate.js'
+import { fieldsRecursiveEavForwardMigrationSql } from './migrations/recursive-eav.js'
 import { fieldsRuntimeMigrationSql } from './revisions.js'
 
 const definition: OptionsPageDefinition = {
@@ -29,7 +29,7 @@ const definition: OptionsPageDefinition = {
   readCapability: 'options.read', writeCapability: 'options.write', manageCapability: 'options.manage',
 }
 const context: FieldsContext = {
-  principal: { id: 'administrator', capabilities: new Set(['options.manage']) },
+  actor: { userId: 'administrator', capabilities: ['options.manage'] },
   authorization: { assert: () => undefined, assertDefinitionMigration: () => ({ policyVersion: 'v1' }) },
 }
 const input = (operationId: string): D1OptionsPageMutationInput => ({
@@ -106,7 +106,7 @@ describe('native Options Page definitions', () => {
       .rejects.toMatchObject({ code: 'operation-conflict' })
     await expect(prepareUpdateOptionsPageD1(db, 'site', { title: 'Altered' }, 1, context, input('old-version')))
       .rejects.toMatchObject({ code: 'stale-version' })
-    const another = { ...context, principal: { ...context.principal!, id: 'another-admin' } }
+    const another = { ...context, actor: { ...context.actor!, userId: 'another-admin' } }
     await expect(prepareCreateOptionsPageD1(db, definition, another, input('create-site')))
       .rejects.toMatchObject({ code: 'operation-conflict' })
   })

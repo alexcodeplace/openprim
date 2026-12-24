@@ -1,9 +1,10 @@
 import { asc, eq } from 'drizzle-orm'
 import type { PostgresTransaction } from '@openprim/db'
 import { getPurchase, readPurchaseSettlementSource, purchaseDelivery,
-  type PurchaseView, type PurchaseSellerFacts } from '@openprim/commerce-checkout/purchase'
+  type PurchaseView, type PurchaseSellerFacts } from '../purchase.js'
 import { getOrderFinance, type OrderFinance, type OrderFinanceItem } from '@openprim/commerce-orders/finance'
 import type { CustomerParty } from '@openprim/invoicing'
+import { system } from '@openprim/util/actor'
 import { purchaseInvoicePlan, type MarketplaceDocumentsSchema } from './schema.js'
 import type { MarketplaceDocumentDependencies, MarketplaceDocumentRule } from './types.js'
 import { checkedIssuer } from './issuers.js'
@@ -24,8 +25,8 @@ export function planRule(row: PlanRow): MarketplaceDocumentRule {
 }
 export async function loadSource<S extends MarketplaceDocumentsSchema>(tx: PostgresTransaction<S>, deps: MarketplaceDocumentDependencies<S>, purchaseId: string): Promise<Source> {
   const facts = await readPurchaseSettlementSource(tx, deps.purchase, purchaseId)
-  const purchase = await getPurchase(tx, { userId: facts.buyerUserId }, facts.purchaseId)
-  const finance = await getOrderFinance(tx, { userId: facts.buyerUserId, isAdmin: true }, facts.orderId)
+  const purchase = await getPurchase(tx, system, facts.purchaseId)
+  const finance = await getOrderFinance(tx, system, facts.orderId)
   integrity(purchase !== null && finance !== null && purchase.id === facts.purchaseId && purchase.orderId === facts.orderId
     && purchase.buyerUserId === facts.buyerUserId && purchase.state === facts.state && purchase.currency === facts.currency
     && finance.currency === purchase.currency && finance.totalMinor === purchase.totalMinor

@@ -2,10 +2,12 @@
  * Raw Web-Crypto HS256 session tokens.
  * Recomputes HMAC over received `header.payload`; never trusts header `alg`.
  */
+import { fromBase64, toBase64Url } from '@openprim/util/crypto'
 
 const ALG = { name: 'HMAC', hash: 'SHA-256' } as const
 const SKEW_SECS = 30
-const DEFAULT_ACCESS_TTL_SECS = 15 * 60
+/** How long an access token works without asking for a new one. */
+export const ACCESS_TOKEN_TTL_SECS = 15 * 60
 
 const enc = new TextEncoder()
 
@@ -17,27 +19,11 @@ export type AccessClaims = {
   sv: number
   iat: number
   exp: number
+  /** Which renewal this token belongs to. Missing on the first one of a session, and on one for a request beside a renewal. */
+  jti?: string
 }
 
-function bufToBase64Url(buf: ArrayBuffer): string {
-  const bytes = new Uint8Array(buf)
-  let bin = ''
-  for (const b of bytes) bin += String.fromCharCode(b)
-  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
-}
-
-function base64UrlToBytes(s: string): Uint8Array {
-  const pad = s.length % 4 === 0 ? '' : '='.repeat(4 - (s.length % 4))
-  const b64 = s.replace(/-/g, '+').replace(/_/g, '/') + pad
-  const binary = atob(b64)
-  const out = new Uint8Array(binary.length)
-  for (let i = 0; i < binary.length; i++) out[i] = binary.charCodeAt(i)
-  return out
-}
-
-function jsonToBase64Url(obj: unknown): string {
-  return bufToBase64Url(enc.encode(JSON.stringify(obj)).buffer)
-}
+const jsonToBase64Url = (value: unknown): string => toBase64Url(enc.encode(JSON.stringify(value)))
 
 async function importHmacKey(secret: string): Promise<CryptoKey> {
   const cached = _hmacKeyCache.get(secret)
@@ -55,28 +41,31 @@ const HEADER_B64 = jsonToBase64Url({ alg: 'HS256', typ: 'JWT' })
 export async function signSession(
   claims: Omit<AccessClaims, 'iat' | 'exp'>,
   secret: string,
-  ttlSec = DEFAULT_ACCESS_TTL_SECS,
+  ttlSec = ACCESS_TOKEN_TTL_SECS,
 ): Promise<string> {
   const now = Math.floor(Date.now() / 1000)
   const payload: AccessClaims = { ...claims, iat: now, exp: now + ttlSec }
   const headerPayload = `${HEADER_B64}.${jsonToBase64Url(payload)}`
   const key = await importHmacKey(secret)
   const sig = await crypto.subtle.sign(ALG, key, enc.encode(headerPayload))
-  return `${headerPayload}.${bufToBase64Url(sig)}`
+  return `${headerPayload}.${toBase64Url(sig)}`
 }
 
-/** Verify against one or more secrets (rotation). Returns null on any failure — never throws. */
+/**
+ * Who a session token was made for, or null when it is not genuine or too old. It never throws. With several secrets, one of them has to
+ * fit. `expired` takes a genuine token whose time is over, too: enough to end its session, and for nothing else.
+ */
 export async function verifySession(
   jwt: string,
   secrets: string | string[],
-  opts?: { minSessionVersion?: number },
+  opts?: { minSessionVersion?: number; expired?: boolean },
 ): Promise<AccessClaims | null> {
   try {
     const parts = jwt.split('.')
     if (parts.length !== 3) return null
 
     const [headerB64, payloadB64, sigB64] = parts as [string, string, string]
-    const sigBytes = base64UrlToBytes(sigB64)
+    const sigBytes = fromBase64(sigB64)
     const headerPayload = enc.encode(`${headerB64}.${payloadB64}`)
 
     const secretList = Array.isArray(secrets) ? secrets : [secrets]
@@ -96,13 +85,13 @@ export async function verifySession(
     }
     if (!verified) return null
 
-    const raw = JSON.parse(new TextDecoder().decode(base64UrlToBytes(payloadB64))) as Record<
+    const raw = JSON.parse(new TextDecoder().decode(fromBase64(payloadB64))) as Record<
       string,
       unknown
     >
     const now = Math.floor(Date.now() / 1000)
 
-    if (typeof raw.exp !== 'number' || now > raw.exp + SKEW_SECS) return null
+    if (typeof raw.exp !== 'number' || (!opts?.expired && now > raw.exp + SKEW_SECS)) return null
     if (typeof raw.iat !== 'number' || raw.iat > now + SKEW_SECS) return null
     if (typeof raw.sub !== 'string' || typeof raw.sid !== 'string' || typeof raw.sv !== 'number') {
       return null
@@ -118,50 +107,9 @@ export async function verifySession(
       sv: raw.sv,
       iat: raw.iat,
       exp: raw.exp,
+      ...(typeof raw.jti === 'string' && raw.jti ? { jti: raw.jti } : {}),
     }
   } catch {
     return null
   }
 }
-
-export type CookieSerializeOptions = {
-  maxAgeSec: number
-  httpOnly?: boolean
-  secure?: boolean
-  sameSite?: 'Lax' | 'Strict' | 'None'
-  path?: string
-}
-
-const _cookieReCache = new Map<string, RegExp>()
-
-function cookieRe(name: string): RegExp {
-  const cached = _cookieReCache.get(name)
-  if (cached) return cached
-  const re = new RegExp(`(?:^|;\\s*)${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}=([^;]+)`)
-  _cookieReCache.set(name, re)
-  return re
-}
-
-export function parseCookie(cookieHeader: string, name: string): string | null {
-  const m = cookieHeader.match(cookieRe(name))
-  return m?.[1]?.trim() ?? null
-}
-
-export function serializeCookie(name: string, value: string, opts: CookieSerializeOptions): string {
-  const parts = [`${name}=${value}`, `Max-Age=${opts.maxAgeSec}`, `Path=${opts.path ?? '/'}`]
-  if (opts.httpOnly !== false) parts.push('HttpOnly')
-  if (opts.secure) parts.push('Secure')
-  parts.push(`SameSite=${opts.sameSite ?? 'Lax'}`)
-  return parts.join('; ')
-}
-
-export function clearCookie(name: string, opts?: { secure?: boolean; path?: string }): string {
-  return serializeCookie(name, '', {
-    maxAgeSec: 0,
-    secure: opts?.secure,
-    path: opts?.path,
-  })
-}
-
-export const ACCESS_TOKEN_TTL_SECS = DEFAULT_ACCESS_TTL_SECS
-export const REFRESH_TOKEN_TTL_SECS = 30 * 24 * 60 * 60

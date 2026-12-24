@@ -9,21 +9,30 @@ npm install @openprim/content-react react react-dom
 ```
 
 ```tsx
-import { ConsentBanner, ContentEditorForm, useContentList, type ContentClient } from '@openprim/content-react'
+import { ContentEditorForm, useContentList, type ContentClient } from '@openprim/content-react'
 
 export function Posts({ client }: { client: ContentClient }) {
-  const { entries, loading, error, reload } = useContentList(client, { type: 'post' })
+  const { items, loading, error, reload } = useContentList(client, { types: ['post'] })
   if (error) return <p role="alert">{error.message}</p>
   return (
     <>
-      <ul aria-busy={loading}>{entries.map((entry) => <li key={entry.id}>{entry.title}</li>)}</ul>
+      <ul aria-busy={loading}>{items.map((entry) => <li key={entry.id}>{entry.title}</li>)}</ul>
       <ContentEditorForm client={client} entry={null} onSaved={reload} />
-      <ConsentBanner version="2026-01" policyHref="/privacy" />
     </>
   )
 }
 ```
 
-`useAutosave` saves an entry while someone types. `useConsent` tells you what the visitor chose, so you can load analytics once they agree.
+You write the `ContentClient`: one route for each method, which finds out who is asking and calls the function of [`@openprim/content`](https://www.npmjs.com/package/@openprim/content) that is named next to it.
 
-You'll write the `ContentClient`. Check permissions and sanitize the HTML in the routes it calls.
+`useContentEntry` has the buttons of an editor: save, publish, schedule, trash. `useAutosave` saves while someone types.
+
+The consent banner has its own import, so it doesn't load the editor:
+
+```tsx
+import { ConsentBanner, useConsent } from '@openprim/content-react/consent'
+
+const banner = <ConsentBanner version="2026-01" policyHref="/privacy" />
+```
+
+`useConsent` tells you what the visitor chose, so you can load analytics once they agree. After 12 months, or your `maxAgeMonths`, they are asked again.

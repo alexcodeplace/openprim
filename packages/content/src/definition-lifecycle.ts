@@ -1,11 +1,10 @@
-import { sql, type SQL } from 'drizzle-orm'
-import { canonicalContentMigrationHash } from './migrations/content-model.js'
+import { sql, type SQL, type SQLWrapper } from 'drizzle-orm'
+import { canonicalContentMigrationHash } from './canonical-hash.js'
 import { CONTENT_HIERARCHY_MAX_DEPTH } from './hierarchy.js'
 import { assertActiveContentTransaction, type ContentSchemaValue, type ContentTransaction } from './schema.js'
 import { compileContentRoutes, ContentRouteError } from './routes.js'
-import { lockContentDefinitions, readRows } from './rows.js'
-import type { ContentPrincipal } from './authz.js'
-export type { ContentPrincipal } from './authz.js'
+import { followDefinition, lockContentDefinitions, readRows, saveAlong } from './rows.js'
+import type { Actor } from '@openprim/util/actor'
 import {
   ContentDefinitionError,
   __contentRegistryInternals,
@@ -48,7 +47,7 @@ export type ContentDefinitionAction =
 export interface ContentDefinitionAuthorization {
   assert(
     tx: ContentDefinitionExecutor,
-    principal: ContentPrincipal,
+    actor: Actor,
     action: ContentDefinitionAction,
     definitionKey?: string,
   ): Promise<{ policyVersion: string }>
@@ -134,16 +133,8 @@ export type ContentDefinitionEvent =
       authorizationPolicyVersion: string
     }
 
-export interface ContentDefinitionAudit {
-  record(tx: ContentDefinitionExecutor, event: ContentDefinitionEvent): Promise<void>
-}
-export interface ContentDefinitionOutbox {
-  enqueue(tx: ContentDefinitionExecutor, event: ContentDefinitionEvent): Promise<void>
-}
-export interface ContentDefinitionEffects {
-  audit: ContentDefinitionAudit
-  outbox?: ContentDefinitionOutbox
-}
+/** Hears of every change of a content type or status. The queries it returns are saved together with the change, or not at all. */
+export type OnDefinitionChange = (event: ContentDefinitionEvent) => readonly SQLWrapper[]
 
 export interface ContentBackupManifest {
   id: string
@@ -297,7 +288,7 @@ function validateStrategies(strategies: readonly ContentTypeChangeStrategy[]): v
 }
 
 async function typeReassignmentTarget(
-  db: ContentDefinitionExecutor, principal: ContentPrincipal, authorization: ContentDefinitionAuthorization,
+  db: ContentDefinitionExecutor, actor: Actor, authorization: ContentDefinitionAuthorization,
   source: string, policyVersion: string, strategies: readonly ContentTypeChangeStrategy[], deleting: boolean,
   patch: ContentTypePatch | null | undefined,
 ): Promise<string | undefined> {
@@ -307,7 +298,7 @@ async function typeReassignmentTarget(
   if (!deleting || strategies.length !== 1 || target === source || (patch && Object.keys(patch).length !== 0)) {
     throw new ContentDefinitionError('strategy-conflict', 'reassignment requires deletion with a single distinct destination and no definition patch')
   }
-  const authority = await authorization.assert(db, principal, 'changeType', target)
+  const authority = await authorization.assert(db, actor, 'changeType', target)
   if (authority.policyVersion !== policyVersion) throw new ContentDefinitionError('authorization-drift', 'reassignment authority policy differs by type')
   return target
 }
@@ -480,14 +471,14 @@ async function typeImpactEvidence(
 
 async function planTypeImpact(
   db: ContentDefinitionExecutor,
-  principal: ContentPrincipal,
+  actor: Actor,
   input: ContentTypePreviewInput,
   authorization: ContentDefinitionAuthorization,
   opts: TypeReassignmentOptions,
 ): Promise<StoredImpactPlan> {
   validateStrategies(input.strategies)
-  const { policyVersion } = await authorization.assert(db, principal, 'changeType', input.key)
-  const target = await typeReassignmentTarget(db, principal, authorization, input.key, policyVersion, input.strategies, Boolean(input.delete), input.patch)
+  const { policyVersion } = await authorization.assert(db, actor, 'changeType', input.key)
+  const target = await typeReassignmentTarget(db, actor, authorization, input.key, policyVersion, input.strategies, Boolean(input.delete), input.patch)
   const current = await resolveContentType(db, input.key, opts)
   if (current.origin === 'code') throw new ContentDefinitionError('code-definition-owned', 'code definitions can only change through reconciliation')
   if (current.version !== input.expectedVersion) throw new ContentDefinitionError('stale-definition', 'expected version does not match current definition')
@@ -507,12 +498,12 @@ async function planTypeImpact(
 
 export async function previewContentTypeChange(
   db: ContentDefinitionExecutor,
-  principal: ContentPrincipal,
+  actor: Actor,
   input: ContentTypePreviewInput,
   authorization: ContentDefinitionAuthorization,
   opts: TypeReassignmentOptions = {},
 ): Promise<ContentDefinitionImpact> {
-  const plan = await planTypeImpact(db, principal, input, authorization, opts)
+  const plan = await planTypeImpact(db, actor, input, authorization, opts)
   return definitionImpactResult(plan, await storeImpact(db, plan))
 }
 
@@ -643,17 +634,17 @@ type ContentTypeApplyOptions = TypeReassignmentOptions & {
 
 async function planContentTypeChange(
   db: ContentDefinitionExecutor,
-  principal: ContentPrincipal,
+  actor: Actor,
   input: ContentTypeApplyInput,
   authorization: ContentDefinitionAuthorization,
   opts: ContentTypeApplyOptions,
   lock?: () => Promise<void>,
 ): Promise<ContentTypeChangePlan> {
   validateStrategies(input.strategies)
-  await authorization.assert(db, principal, 'changeType')
+  await authorization.assert(db, actor, 'changeType')
   const plan = await readImpact(db, input.impactToken)
   if (plan.definitionKind !== 'type') throw new ContentDefinitionError('stale-impact', 'impact token belongs to another definition kind')
-  const { policyVersion } = await authorization.assert(db, principal, 'changeType', plan.key)
+  const { policyVersion } = await authorization.assert(db, actor, 'changeType', plan.key)
   await lock?.()
   if (policyVersion !== plan.policyVersion) throw new ContentDefinitionError('authorization-drift', 'authorization policy changed after preview')
   if (await strategyHash(input.strategies) !== plan.strategyHash) throw new ContentDefinitionError('stale-impact', 'strategies differ from preview')
@@ -663,9 +654,9 @@ async function planContentTypeChange(
   }
 
   const request = requestRecord(plan)
-  const target = await typeReassignmentTarget(db, principal, authorization, plan.key, policyVersion, input.strategies, request.delete, request.patch)
+  const target = await typeReassignmentTarget(db, actor, authorization, plan.key, policyVersion, input.strategies, request.delete, request.patch)
 
-  const scope = principalScope(principal)
+  const scope = principalScope(actor)
   const requestHash = await canonicalContentMigrationHash({ impactToken: input.impactToken, strategies: input.strategies })
   const replay = await readDefinitionReceipt(db, input.operationId, 'definition:change:type')
   if (replay) {
@@ -698,13 +689,14 @@ async function planContentTypeChange(
   } else {
     const now = new Date().toISOString()
     statements.push(sql`UPDATE content_type_definitions SET version = ${version}, current_revision = ${revision}, active = ${next.active}, canonical_hash = ${canonicalHash}, definition = ${JSON.stringify(next)}, updated_at = ${now} WHERE key = ${current.key} AND version = ${current.version}`)
+    statements.push(followDefinition('type', current.key))
     result = Object.freeze({ ...next, origin: 'db', version, revision, canonicalHash })
   }
 
   statements.push(definitionReceiptInsert({ operationId: input.operationId, kind: 'definition:change:type', payload: { requestHash, principalScope: scope, result: result as unknown as ContentSchemaValue } }))
   const event: ContentDefinitionEvent = {
     id: crypto.randomUUID(), version: 1, kind: 'dbDefinitionChanged', operationId: input.operationId,
-    principalId: principal.id, definitionKind: 'type', definitionKey: current.key,
+    principalId: actor.userId, definitionKind: 'type', definitionKey: current.key,
     action: request.delete ? 'delete' : request.deactivate ? 'deactivate' : 'update', strategyHash: plan.strategyHash,
     impactToken: input.impactToken, authorizationPolicyVersion: policyVersion, corpusVersion: plan.corpusVersion,
     corpusHash: plan.corpusHash, affectedCounts: plan.affectedCounts, backupIds: backups,
@@ -714,13 +706,13 @@ async function planContentTypeChange(
 
 export async function applyContentTypeChange(
   db: ContentDefinitionExecutor,
-  principal: ContentPrincipal,
+  actor: Actor,
   input: ContentTypeApplyInput,
   authorization: ContentDefinitionAuthorization,
-  effects: ContentDefinitionEffects,
+  onChange: OnDefinitionChange | undefined,
   opts: ContentTypeApplyOptions = {},
 ): Promise<ResolvedContentType | null> {
-  const { result, mutation } = await planContentTypeChange(db, principal, input, authorization, opts, () => lockContentDefinitions(db, 'type'))
+  const { result, mutation } = await planContentTypeChange(db, actor, input, authorization, opts, () => lockContentDefinitions(db, 'type'))
   if (mutation) {
     for (const statement of mutation.strategies) await db.execute(statement)
     if (mutation.delete) {
@@ -730,8 +722,7 @@ export async function applyContentTypeChange(
       }
     }
     for (const statement of mutation.statements) await db.execute(statement)
-    await effects.audit.record(db, mutation.event)
-    await effects.outbox?.enqueue(db, mutation.event)
+    await saveAlong(db, onChange?.(mutation.event))
   }
   return result
 }
@@ -756,12 +747,12 @@ export interface ContentStatusApplyInput {
 
 async function planStatusImpact(
   db: ContentDefinitionExecutor,
-  principal: ContentPrincipal,
+  actor: Actor,
   input: ContentStatusPreviewInput,
   authorization: ContentDefinitionAuthorization,
   opts: { codeStatuses?: readonly CodeContentStatus[] },
 ): Promise<StoredImpactPlan> {
-  const { policyVersion } = await authorization.assert(db, principal, 'changeStatus', input.key)
+  const { policyVersion } = await authorization.assert(db, actor, 'changeStatus', input.key)
   const current = await resolveContentStatus(db, input.key, opts)
   if (current.origin === 'code') throw new ContentDefinitionError('code-definition-owned', 'code statuses can only change through reconciliation')
   if (current.version !== input.expectedVersion) throw new ContentDefinitionError('stale-definition', 'expected version does not match current status')
@@ -786,12 +777,12 @@ export function definitionImpactResult(plan: StoredImpactPlan, token: string): C
 
 export async function previewContentStatusChange(
   db: ContentDefinitionExecutor,
-  principal: ContentPrincipal,
+  actor: Actor,
   input: ContentStatusPreviewInput,
   authorization: ContentDefinitionAuthorization,
   opts: { codeStatuses?: readonly CodeContentStatus[] } = {},
 ): Promise<ContentDefinitionImpact> {
-  const plan = await planStatusImpact(db, principal, input, authorization, opts)
+  const plan = await planStatusImpact(db, actor, input, authorization, opts)
   return definitionImpactResult(plan, await storeImpact(db, plan))
 }
 
@@ -802,20 +793,20 @@ interface ContentStatusChangePlan {
 
 async function planContentStatusChange(
   db: ContentDefinitionExecutor,
-  principal: ContentPrincipal,
+  actor: Actor,
   input: ContentStatusApplyInput,
   authorization: ContentDefinitionAuthorization,
   opts: { codeStatuses?: readonly CodeContentStatus[] },
   lock?: () => Promise<void>,
 ): Promise<ContentStatusChangePlan> {
-  await authorization.assert(db, principal, 'changeStatus')
+  await authorization.assert(db, actor, 'changeStatus')
   const plan = await readImpact(db, input.impactToken)
   if (plan.definitionKind !== 'status') throw new ContentDefinitionError('stale-impact', 'impact token belongs to another definition kind')
-  const { policyVersion } = await authorization.assert(db, principal, 'changeStatus', plan.key)
+  const { policyVersion } = await authorization.assert(db, actor, 'changeStatus', plan.key)
   await lock?.()
   if (policyVersion !== plan.policyVersion) throw new ContentDefinitionError('authorization-drift', 'authorization policy changed after preview')
   if (await strategyHash(input.strategy) !== plan.strategyHash) throw new ContentDefinitionError('stale-impact', 'strategy differs from preview')
-  const scope = principalScope(principal)
+  const scope = principalScope(actor)
   const requestHash = await canonicalContentMigrationHash({ impactToken: input.impactToken, strategy: input.strategy })
   const replay = await readDefinitionReceipt(db, input.operationId, 'definition:change:status')
   if (replay) {
@@ -856,7 +847,7 @@ async function planContentStatusChange(
   }
   statements.push(definitionReceiptInsert({ operationId: input.operationId, kind: 'definition:change:status', payload: { requestHash, principalScope: scope, result: result as unknown as ContentSchemaValue } }))
   const event: ContentDefinitionEvent = {
-    id: crypto.randomUUID(), version: 1, kind: 'dbDefinitionChanged', operationId: input.operationId, principalId: principal.id,
+    id: crypto.randomUUID(), version: 1, kind: 'dbDefinitionChanged', operationId: input.operationId, principalId: actor.userId,
     definitionKind: 'status', definitionKey: current.key, action: request.delete ? 'delete' : request.deactivate ? 'deactivate' : 'update',
     strategyHash: plan.strategyHash, impactToken: input.impactToken, authorizationPolicyVersion: policyVersion,
     corpusVersion: plan.corpusVersion, corpusHash: plan.corpusHash, affectedCounts: plan.affectedCounts, backupIds: [],
@@ -866,17 +857,16 @@ async function planContentStatusChange(
 
 export async function applyContentStatusChange(
   db: ContentDefinitionExecutor,
-  principal: ContentPrincipal,
+  actor: Actor,
   input: ContentStatusApplyInput,
   authorization: ContentDefinitionAuthorization,
-  effects: ContentDefinitionEffects,
+  onChange: OnDefinitionChange | undefined,
   opts: { codeStatuses?: readonly CodeContentStatus[] } = {},
 ): Promise<ResolvedContentStatus | null> {
-  const { result, mutation } = await planContentStatusChange(db, principal, input, authorization, opts, () => lockContentDefinitions(db, 'status'))
+  const { result, mutation } = await planContentStatusChange(db, actor, input, authorization, opts, () => lockContentDefinitions(db, 'status'))
   if (mutation) {
     for (const statement of mutation.statements) await db.execute(statement)
-    await effects.audit.record(db, mutation.event)
-    await effects.outbox?.enqueue(db, mutation.event)
+    await saveAlong(db, onChange?.(mutation.event))
   }
   return result
 }
@@ -921,10 +911,10 @@ async function currentCodeRegistryVersion(db: ContentDefinitionExecutor): Promis
 
 export async function readContentCodeRegistryVersion(
   db: ContentDefinitionExecutor,
-  principal: ContentPrincipal,
+  actor: Actor,
   authorization: ContentDefinitionAuthorization,
 ): Promise<string> {
-  await authorization.assert(db, principal, 'reconcileCode')
+  await authorization.assert(db, actor, 'reconcileCode')
   return currentCodeRegistryVersion(db)
 }
 
@@ -1021,12 +1011,12 @@ async function planCodeTypeReassignment(
 }
 
 async function authorizeCodeReassignment(
-  db: ContentDefinitionExecutor, principal: ContentPrincipal, authorization: ContentDefinitionAuthorization,
+  db: ContentDefinitionExecutor, actor: Actor, authorization: ContentDefinitionAuthorization,
   intent: ReturnType<typeof codeReassignmentIntent>, policyVersion: string,
 ) {
   if (!intent) return
   for (const key of [intent.source, intent.target]) {
-    const current = await authorization.assert(db, principal, 'reconcileCode', key)
+    const current = await authorization.assert(db, actor, 'reconcileCode', key)
     if (current.policyVersion !== policyVersion) throw new ContentDefinitionError('authorization-drift', 'code reassignment authority differs by type')
   }
 }
@@ -1092,7 +1082,7 @@ async function codeStatusImpact(
 
 export async function previewContentCodeReconciliation(
   db: ContentDefinitionExecutor,
-  principal: ContentPrincipal,
+  actor: Actor,
   input: {
     expectedCurrentVersion: string
     next: CodeContentRegistrySnapshot
@@ -1102,9 +1092,9 @@ export async function previewContentCodeReconciliation(
   authorization: ContentDefinitionAuthorization,
   opts: CodeReassignmentOptions = {},
 ): Promise<ContentCodeReconciliationPlan> {
-  const { policyVersion } = await authorization.assert(db, principal, 'reconcileCode')
+  const { policyVersion } = await authorization.assert(db, actor, 'reconcileCode')
   const move = codeReassignmentIntent(input.typeStrategies, input.statusStrategies)
-  await authorizeCodeReassignment(db, principal, authorization, move, policyVersion)
+  await authorizeCodeReassignment(db, actor, authorization, move, policyVersion)
   const currentVersion = await currentCodeRegistryVersion(db)
   if (input.expectedCurrentVersion !== currentVersion) throw new ContentDefinitionError('stale-definition', 'code registry version changed')
   const next = normalizedCodeSnapshot(input.next)
@@ -1203,7 +1193,7 @@ function contentCodeStatusMappingCompatible(source: ContentStatusDefinition, tar
 
 export async function applyContentCodeReconciliation(
   db: ContentDefinitionExecutor,
-  principal: ContentPrincipal,
+  actor: Actor,
   input: {
     planToken: string
     operationId: string
@@ -1212,11 +1202,11 @@ export async function applyContentCodeReconciliation(
     statusStrategies: Readonly<Record<string, ContentStatusChangeStrategy>>
   },
   authorization: ContentDefinitionAuthorization,
-  effects: ContentDefinitionEffects,
+  onChange: OnDefinitionChange | undefined,
   destructive?: ContentDestructiveDependencies,
   opts: CodeReassignmentOptions = {},
 ): Promise<CodeContentRegistrySnapshot> {
-  const { policyVersion } = await authorization.assert(db, principal, 'reconcileCode')
+  const { policyVersion } = await authorization.assert(db, actor, 'reconcileCode')
   await lockContentDefinitions(db, 'type')
   await lockContentDefinitions(db, 'status')
   const plan = await readCodePlan(db, input.planToken)
@@ -1228,8 +1218,8 @@ export async function applyContentCodeReconciliation(
     throw new ContentDefinitionError('stale-impact', 'code reconciliation strategies differ from preview')
   }
   const move = codeReassignmentIntent(input.typeStrategies, input.statusStrategies)
-  await authorizeCodeReassignment(db, principal, authorization, move, policyVersion)
-  const scope = principalScope(principal)
+  await authorizeCodeReassignment(db, actor, authorization, move, policyVersion)
+  const scope = principalScope(actor)
   const requestHash = await canonicalContentMigrationHash({ planToken: input.planToken, nextCanonicalHash: plan.nextCanonicalHash, typeStrategies: input.typeStrategies, statusStrategies: input.statusStrategies })
   const replay = await readDefinitionReceipt(db, input.operationId)
   if (replay) {
@@ -1342,13 +1332,12 @@ export async function applyContentCodeReconciliation(
   await writeDefinitionReceipt(db, { operationId: input.operationId, kind: 'definition:reconcile:code', payload: { requestHash, principalScope: scope, result: result as unknown as ContentSchemaValue } })
   const event: ContentDefinitionEvent = {
     id: crypto.randomUUID(), version: 1, kind: 'codeRegistryReconciled', operationId: input.operationId,
-    principalId: principal.id, fromVersion: plan.currentVersion, toVersion: next.version,
+    principalId: actor.userId, fromVersion: plan.currentVersion, toVersion: next.version,
     changedKeys: Object.freeze(changedKeys.sort()), strategiesHash: await canonicalContentMigrationHash({ typeStrategies: input.typeStrategies, statusStrategies: input.statusStrategies }),
     authorizationPolicyVersion: policyVersion, corpusHashes: Object.freeze([...new Set(corpusHashes)].sort()),
     affectedCounts: Object.freeze(affectedCounts), backupIds: Object.freeze([...new Set(verifiedBackups)].sort()),
   }
-  await effects.audit.record(db, event)
-  await effects.outbox?.enqueue(db, event)
+  await saveAlong(db, onChange?.(event))
   return result
 }
 
@@ -1428,6 +1417,7 @@ async function planCodeRegistryWrites(
     changedKeys.push(`status:${existing.key}`)
   }
 
+  for (const kind of ['type', 'status'] as const) if (changedKeys.some((key) => key.startsWith(`${kind}:`))) statements.push(followDefinition(kind))
   return { statements, changedKeys, statusTargets }
 }
 
@@ -1762,20 +1752,20 @@ async function restoreTypeScope(
 
 async function authorizeRestoreScope(
   db: ContentDefinitionExecutor,
-  principal: ContentPrincipal,
+  actor: Actor,
   typeKeys: readonly string[],
   authorization: ContentDefinitionAuthorization,
   policyVersion: string,
 ): Promise<void> {
   for (const key of typeKeys) {
-    const assertion = await authorization.assert(db, principal, 'restoreBackup', key)
+    const assertion = await authorization.assert(db, actor, 'restoreBackup', key)
     if (assertion.policyVersion !== policyVersion) throw new ContentDefinitionError('authorization-drift', 'authorization policy changed while authorizing restore scope')
   }
 }
 
 async function readAuthorizedRestoreDestination(
   db: ContentDefinitionExecutor,
-  principal: ContentPrincipal,
+  actor: Actor,
   manifest: ContentBackupManifest,
   authorization: ContentDefinitionAuthorization,
   policyVersion: string,
@@ -1785,7 +1775,7 @@ async function readAuthorizedRestoreDestination(
   const snapshot = await readContentRestoreSnapshot(db, manifest, deps.backups)
   const entryRows = await readRestoreEntries(db, snapshot.payload, opts.compactEntries === true)
   const typeKeys = await restoreTypeScope(db, snapshot.payload, entryRows)
-  await authorizeRestoreScope(db, principal, typeKeys, authorization, policyVersion)
+  await authorizeRestoreScope(db, actor, typeKeys, authorization, policyVersion)
   const destination = await captureContentBackupDestination(db, snapshot.payload, entryRows, opts)
   for (const { current } of [...destination.typeCurrents.values(), ...destination.statusCurrents.values()]) {
     if (current.origin !== 'db') throw new ContentDefinitionError('code-definition-owned', 'cannot restore a deploy-owned definition')
@@ -1796,14 +1786,14 @@ async function readAuthorizedRestoreDestination(
 
 async function planPreviewContentRestore(
   db: ContentDefinitionExecutor,
-  principal: ContentPrincipal,
+  actor: Actor,
   manifest: ContentBackupManifest,
   authorization: ContentDefinitionAuthorization,
   deps: ContentDestructiveDependencies,
   opts: RestoreEvidenceOptions,
 ): Promise<ContentBackupRestorePreview> {
-  const { policyVersion } = await authorization.assert(db, principal, 'restoreBackup')
-  const destination = await readAuthorizedRestoreDestination(db, principal, manifest, authorization, policyVersion, deps, opts)
+  const { policyVersion } = await authorization.assert(db, actor, 'restoreBackup')
+  const destination = await readAuthorizedRestoreDestination(db, actor, manifest, authorization, policyVersion, deps, opts)
   return Object.freeze({ manifest: destination.manifest, destinationCorpusHash: destination.destinationCorpusHash })
 }
 
@@ -1870,15 +1860,15 @@ type RestoreReceipt = Awaited<ReturnType<typeof readDefinitionReceipt>> & {
 
 async function planRestoreContentBackup(
   db: ContentDefinitionExecutor,
-  principal: ContentPrincipal,
+  actor: Actor,
   input: ContentBackupRestoreInput,
   authorization: ContentDefinitionAuthorization,
   deps: ContentDestructiveDependencies,
   opts: RestoreEvidenceOptions,
 ): Promise<ContentRestorePlan> {
-  const { policyVersion } = await authorization.assert(db, principal, 'restoreBackup')
+  const { policyVersion } = await authorization.assert(db, actor, 'restoreBackup')
   assertRestoreManifest(input.manifest)
-  const scope = principalScope(principal)
+  const scope = principalScope(actor)
   const requestHash = await canonicalContentMigrationHash({ manifestId: input.manifest.id, destinationCorpusHash: input.destinationCorpusHash })
   const replay = await readDefinitionReceipt(db, input.operationId, contentRestoreKind)
   if (replay) {
@@ -1890,17 +1880,17 @@ async function planRestoreContentBackup(
       if (saved.policyVersion !== policyVersion || !Array.isArray(saved.typeKeys) || saved.typeKeys.some(key => typeof key !== 'string' || !key)) {
         throw new ContentDefinitionError('authorization-drift', 'restore receipt authority is unavailable')
       }
-      await authorizeRestoreScope(db, principal, saved.typeKeys, authorization, policyVersion)
+      await authorizeRestoreScope(db, actor, saved.typeKeys, authorization, policyVersion)
     } else if (opts.compactEntries) {
       const snapshot = await readContentRestoreSnapshot(db, input.manifest, deps.backups)
       const entryRows = await readRestoreEntries(db, snapshot.payload, true)
       const typeKeys = await restoreTypeScope(db, snapshot.payload, entryRows)
-      await authorizeRestoreScope(db, principal, typeKeys, authorization, policyVersion)
+      await authorizeRestoreScope(db, actor, typeKeys, authorization, policyVersion)
     }
     return { result: Object.freeze(replay.result as unknown as ContentBackupRestoreResult) }
   }
 
-  const destination = await readAuthorizedRestoreDestination(db, principal, input.manifest, authorization, policyVersion, deps, opts)
+  const destination = await readAuthorizedRestoreDestination(db, actor, input.manifest, authorization, policyVersion, deps, opts)
   if (destination.destinationCorpusHash !== input.destinationCorpusHash) {
     throw new ContentDefinitionError('stale-impact', 'restore destination corpus changed')
   }
@@ -1945,7 +1935,7 @@ async function planRestoreContentBackup(
   writes.push({ statement: sql`${definitionReceiptInsert({ operationId: input.operationId, kind: contentRestoreKind, payload: receipt })} RETURNING id`, affectedRows: 1 })
   const event: ContentDefinitionEvent = {
     id: crypto.randomUUID(), version: 1, kind: 'backupRestored', operationId: input.operationId,
-    principalId: principal.id, manifestId: destination.manifest.id, destinationCorpusHash: input.destinationCorpusHash,
+    principalId: actor.userId, manifestId: destination.manifest.id, destinationCorpusHash: input.destinationCorpusHash,
     restoredCounts: result.restoredCounts, authorizationPolicyVersion: policyVersion,
   }
   return { result, mutation: { writes, event } }
@@ -1953,13 +1943,13 @@ async function planRestoreContentBackup(
 
 export async function restoreContentBackup(
   db: ContentDefinitionExecutor,
-  principal: ContentPrincipal,
+  actor: Actor,
   input: ContentBackupRestoreInput,
   authorization: ContentDefinitionAuthorization,
-  effects: ContentDefinitionEffects,
+  onChange: OnDefinitionChange | undefined,
   deps: ContentDestructiveDependencies,
 ): Promise<ContentBackupRestoreResult> {
-  const { result, mutation } = await planRestoreContentBackup(db, principal, input, authorization, deps, { lockParentRows: true })
+  const { result, mutation } = await planRestoreContentBackup(db, actor, input, authorization, deps, { lockParentRows: true })
   if (mutation) {
     for (const write of mutation.writes) {
       const rows = await readRows(db, write.statement)
@@ -1967,8 +1957,7 @@ export async function restoreContentBackup(
         throw new ContentDefinitionError('stale-impact', 'restore destination changed during the write')
       }
     }
-    await effects.audit.record(db, mutation.event)
-    await effects.outbox?.enqueue(db, mutation.event)
+    await saveAlong(db, onChange?.(mutation.event))
   }
   return result
 }

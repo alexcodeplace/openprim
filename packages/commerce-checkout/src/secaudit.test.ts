@@ -9,6 +9,7 @@ import { ingestWebhook } from '@openprim/billing'
 import { claimForCharge, createOrder, order } from '@openprim/commerce-orders'
 import type { TransactionalDatabase } from '@openprim/db'
 import { withTransactionIdentity } from '@openprim/db'
+import { dbLedger } from '@openprim/ledger'
 import { EU_VAT_SCHEDULES, resolveVatRate } from '@openprim/tax/rates-table'
 import { buildChargeKey } from './charge-key.js'
 import {
@@ -30,7 +31,6 @@ import {
   buildDigitalCart,
   BUYER_ID,
   countGrantsForOrder,
-  createTrackingLedger,
   OTHER_USER_ID,
   seedDigitalVariant,
   setOrderStatus,
@@ -172,7 +172,6 @@ describe('Gate 4 — secaudit-checkout-* conformance (real Postgres)', () => {
     expect(provider.chargeCallCount).toBe(1)
 
     const dedup = createPgDedupStore(pool)
-    const { ledger } = createTrackingLedger()
     const dispatch = makeSettlementDispatch(deps)
     const chargeKey = buildChargeKey(resume.orderId)
     const event = {
@@ -180,7 +179,7 @@ describe('Gate 4 — secaudit-checkout-* conformance (real Postgres)', () => {
       kind: 'settlement' as const,
       chargeKey,
       providerRef: 'pi_retry_settle',
-      amount: Number(row!.total),
+      amount: row!.total,
       currency: 'USD',
     }
 
@@ -197,8 +196,7 @@ describe('Gate 4 — secaudit-checkout-* conformance (real Postgres)', () => {
       },
       dedupStore: dedup,
       dispatch,
-      ledger,
-      db,
+      ledger: dbLedger(db),
     })
     expect(res.status).toBe(200)
     expect(await countGrantsForOrder(db, resume.orderId)).toBe(1)
@@ -272,13 +270,12 @@ describe('Gate 4 — secaudit-checkout-* conformance (real Postgres)', () => {
     const dispatch = makeSettlementDispatch(deps)
 
     const dedup = createPgDedupStore(pool)
-    const { ledger } = createTrackingLedger()
     const event = {
       eventId: 'evt-concurrent-dedup',
       kind: 'settlement' as const,
       chargeKey: buildChargeKey(charging.id),
       providerRef: 'pi_concurrent',
-      amount: 1000,
+      amount: 1000n,
       currency: 'USD',
     }
     const provider = {
@@ -297,15 +294,13 @@ describe('Gate 4 — secaudit-checkout-* conformance (real Postgres)', () => {
         provider,
         dedupStore: dedup,
         dispatch,
-        ledger,
-        db,
+        ledger: dbLedger(db),
       }),
       ingestWebhook(webhookReq(), {
         provider,
         dedupStore: createPgDedupStore(poolB!),
         dispatch,
-        ledger,
-        db: dbB,
+        ledger: dbLedger(dbB),
       }),
     ])
 
@@ -350,7 +345,6 @@ describe('Gate 4 — secaudit-checkout-* conformance (real Postgres)', () => {
     })
     const deps = buildCheckoutDeps(db, { fulfillment })
     const dedup = createPgDedupStore(pool)
-    const { ledger } = createTrackingLedger()
     const dispatch = makeSettlementDispatch(deps)
     const eventId = 'evt-partial-heal'
     const event = {
@@ -358,7 +352,7 @@ describe('Gate 4 — secaudit-checkout-* conformance (real Postgres)', () => {
       kind: 'settlement' as const,
       chargeKey: buildChargeKey(charging.id),
       providerRef: 'pi_partial_heal',
-      amount: 1000,
+      amount: 1000n,
       currency: 'USD',
     }
     const provider = {
@@ -376,8 +370,7 @@ describe('Gate 4 — secaudit-checkout-* conformance (real Postgres)', () => {
       provider,
       dedupStore: dedup,
       dispatch,
-      ledger,
-      db,
+      ledger: dbLedger(db),
     })
     expect(first.status).toBe(500)
     expect(dedup.marked).toHaveLength(0)
@@ -396,8 +389,7 @@ describe('Gate 4 — secaudit-checkout-* conformance (real Postgres)', () => {
       provider,
       dedupStore: dedup,
       dispatch,
-      ledger,
-      db,
+      ledger: dbLedger(db),
     })
     expect(second.status).toBe(200)
     expect(dedup.marked).toContain(eventId)
@@ -451,7 +443,6 @@ describe('Gate 4 — secaudit-checkout-* conformance (real Postgres)', () => {
     const empty = await startCheckout(deps, {
       cart: { id: 'c', currency: 'USD', lines: [], subtotal: 0n },
       buyerRef: { userId: BUYER_ID },
-      priceMode: 'exclusive',
       currency: 'USD',
       buyerCountry: 'DE',
       idempotencyKey: crypto.randomUUID(),
@@ -461,7 +452,6 @@ describe('Gate 4 — secaudit-checkout-* conformance (real Postgres)', () => {
     const stale = await startCheckout(deps, {
       cart: buildDigitalCart('99999999-9999-4999-8999-999999999999', 1000n),
       buyerRef: { userId: BUYER_ID },
-      priceMode: 'exclusive',
       currency: 'USD',
       buyerCountry: 'DE',
       idempotencyKey: crypto.randomUUID(),
@@ -473,7 +463,6 @@ describe('Gate 4 — secaudit-checkout-* conformance (real Postgres)', () => {
     const currency = await startCheckout(deps, {
       cart: buildDigitalCart(VARIANT_DIGITAL, 1000n, 'EUR'),
       buyerRef: { userId: BUYER_ID },
-      priceMode: 'exclusive',
       currency: 'USD',
       buyerCountry: 'DE',
       idempotencyKey: crypto.randomUUID(),
@@ -525,7 +514,6 @@ describe('Gate 4 — secaudit-checkout-* conformance (real Postgres)', () => {
     const intruder = await startCheckout(deps, {
       cart: buildDigitalCart(VARIANT_DIGITAL, 1000n),
       buyerRef: { userId: OTHER_USER_ID },
-      priceMode: 'exclusive',
       currency: 'USD',
       buyerCountry: 'DE',
       idempotencyKey,
@@ -548,9 +536,7 @@ describe('Gate 4 — secaudit-checkout-* conformance (real Postgres)', () => {
     const input = baseCheckoutInput(crypto.randomUUID())
 
     const started = await startCheckout(deps, input)
-    const otherStatus = await getCheckoutStatus(deps, started.orderId, {
-      userId: OTHER_USER_ID,
-    }).catch((e) => e)
+    const otherStatus = await getCheckoutStatus(deps, { userId: OTHER_USER_ID }, started.orderId).catch((e) => e)
     expect(isOrderNotFoundError(otherStatus)).toBe(true)
 
     const ownerResume = await startCheckout(deps, input)
@@ -588,7 +574,6 @@ describe('Gate 4 — secaudit-checkout-* conformance (real Postgres)', () => {
     await startCheckout(deps, {
       cart: buildDigitalCart(VARIANT_DIGITAL, 1000n),
       buyerRef: { userId: OTHER_USER_ID },
-      priceMode: 'exclusive',
       currency: 'USD',
       buyerCountry: 'DE',
       idempotencyKey,
@@ -624,10 +609,10 @@ describe('Gate 4 — secaudit-checkout-* conformance (real Postgres)', () => {
     )
 
     const missingId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
-    const nonOwner = await getCheckoutStatus(deps, created.id, { userId: OTHER_USER_ID }).catch(
+    const nonOwner = await getCheckoutStatus(deps, { userId: OTHER_USER_ID }, created.id).catch(
       (e) => e,
     )
-    const missing = await getCheckoutStatus(deps, missingId, { userId: BUYER_ID }).catch((e) => e)
+    const missing = await getCheckoutStatus(deps, { userId: BUYER_ID }, missingId).catch((e) => e)
 
     expect(isOrderNotFoundError(nonOwner)).toBe(true)
     expect(isOrderNotFoundError(missing)).toBe(true)

@@ -26,7 +26,7 @@ export async function connectInvoiceIssuer<S extends InvoiceIssuersSchema>(db: T
     const identity: Omit<IssuerRow, 'credentialEnvelope'> = { id: crypto.randomUUID(), ownerRef: scope.ownerRef,
       operationId: input.operationId, provider: input.provider, credentialRef, keyId: ring.activeKeyId,
       currencies: [...input.currencies], languages: [...input.languages], active: true, verifiedAt: now, createdAt: now }
-    const credentialEnvelope = await seal(identity, input, ring.keys[ring.activeKeyId]!)
+    const credentialEnvelope = await seal(identity, input, ring)
     return db.transaction(async tx => {
       const [saved] = await tx.insert(invoiceIssuerConnection).values({ ...identity, credentialEnvelope })
         .onConflictDoNothing({ target: [invoiceIssuerConnection.ownerRef, invoiceIssuerConnection.operationId] }).returning()

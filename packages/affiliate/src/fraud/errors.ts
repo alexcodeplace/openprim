@@ -2,7 +2,7 @@
 export class FraudContextError extends Error {
   override readonly name = 'FraudContextError'
   readonly code = 'FRAUD_CONTEXT_INVALID'
-  constructor(readonly field: string) { super('FRAUD_CONTEXT_INVALID') }
+  constructor(readonly field: string, message = 'FRAUD_CONTEXT_INVALID') { super(message) }
 }
 export function isFraudContextError(error: unknown): error is FraudContextError {
   if (!error || typeof error !== 'object') return false

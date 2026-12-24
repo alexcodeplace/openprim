@@ -1,30 +1,15 @@
-import { useCallback, useRef, useState } from 'react'
 import type { Principal } from '@openprim/auth'
-import type { SignUpInput } from './client.js'
 import { useAuthContext } from './AuthProvider.js'
+import type { SignUpInput } from './client.js'
+import { offered, useCall } from './useCall.js'
 
+/** `signUp` gives null when the visitor has to open the link in an email first. Tell them so, whether they had an account or not. */
 export function useSignUp() {
   const { client, setUser } = useAuthContext('useSignUp')
-  const [pending, setPending] = useState(false)
-  const [error, setError] = useState<Error | null>(null)
-  const clientRef = useRef(client)
-  clientRef.current = client
-
-  const signUp = useCallback(async (input: SignUpInput): Promise<Principal> => {
-    setPending(true)
-    setError(null)
-    try {
-      const principal = await clientRef.current.signUp(input)
-      setUser(principal)
-      setPending(false)
-      return principal
-    } catch (e: unknown) {
-      const err = e instanceof Error ? e : new Error(String(e))
-      setError(err)
-      setPending(false)
-      throw err
-    }
-  }, [setUser])
-
+  const { run: signUp, pending, error } = useCall(async (input: SignUpInput): Promise<Principal | null> => {
+    const principal = await offered(client.signUp, 'signUp').call(client, input)
+    if (principal) setUser(principal)
+    return principal
+  })
   return { signUp, pending, error }
 }

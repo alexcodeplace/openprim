@@ -44,7 +44,8 @@
   "dependencies": {
     "@openprim/affiliate": "workspace:^",
     "@openprim/ledger": "workspace:^",
-    "@openprim/util": "workspace:^"
+    "@openprim/util": "workspace:^",
+    "@openprim/commerce-marketplace": "workspace:^"
   },
   "peerDependencies": {
     "react": ">=18",

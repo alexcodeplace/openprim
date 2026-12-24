@@ -22,7 +22,7 @@ function type(overrides:Partial<ResolvedContentType>={}):ResolvedContentType{
     ...overrides,
   }
 }
-const principal={id:'reader',capabilities:new Set(['read'])}
+const actor={userId:'reader',capabilities:['read']}
 const entry=(overrides:Partial<ContentEntry>={}):ContentEntry=>({
   id:'11111111-1111-4111-8111-111111111111',slug:'child',type:'book',title:'Child',body:'secret',status:'draft',visibility:'public',publishedAt:null,
   author:'u1',terms:[],createdAt:new Date(0),updatedAt:new Date(0),parentId:'22222222-2222-4222-8222-222222222222',menuOrder:0,templateKey:null,
@@ -78,11 +78,11 @@ describe('content routes',()=>{
       async resolve(_typeKey,path){return path.at(-1)==='child'?protectedRead:null},
       async canonicalPath(){return ['parent','child']},
     }
-    expect(await resolveContentRoute(compiled,lookup,new URL('https://example.test/books/wrong/child'),principal)).toEqual({kind:'redirect',status:308,location:'/books/parent/child'})
-    const resolved=await resolveContentRoute(compiled,lookup,new URL('https://example.test/books/parent/child'),principal)
+    expect(await resolveContentRoute(compiled,lookup,new URL('https://example.test/books/wrong/child'),actor)).toEqual({kind:'redirect',status:308,location:'/books/parent/child'})
+    const resolved=await resolveContentRoute(compiled,lookup,new URL('https://example.test/books/parent/child'),actor)
     expect(resolved).toMatchObject({kind:'single',content:{access:'passwordRequired'}})
     if(resolved.kind==='single'&&resolved.content.access==='passwordRequired')expect('body' in resolved.content.entry).toBe(false)
-    expect(await resolveContentRoute(compiled,lookup,new URL('https://example.test/books/page/1'),principal)).toEqual({kind:'redirect',status:308,location:'/books'})
+    expect(await resolveContentRoute(compiled,lookup,new URL('https://example.test/books/page/1'),actor)).toEqual({kind:'redirect',status:308,location:'/books'})
   })
 
   it('supports canonical query-variable singles when rewrite routing is disabled',async()=>{
@@ -91,7 +91,7 @@ describe('content routes',()=>{
     expect(compiled.match(new URL('https://example.test/?book=parent%2Fchild'))).toEqual({kind:'single',typeKey:'book',pathSegments:['parent','child']})
     expect(compiled.canonical('book',['parent','child'])).toEqual({pathname:'/',search:'?book=parent%2Fchild'})
     const lookup:ContentPathLookup={async resolve(){return {access:'granted',entry:entry({passwordProtected:false})}},async canonicalPath(){return ['parent','child']}}
-    expect(await resolveContentRoute(compiled,lookup,new URL('https://example.test/?book=parent%2Fchild'),principal)).toMatchObject({kind:'single'})
+    expect(await resolveContentRoute(compiled,lookup,new URL('https://example.test/?book=parent%2Fchild'),actor)).toMatchObject({kind:'single'})
   })
 
   it('resolves entry override/default templates and rejects inactive/cross-type/stale entries',()=>{

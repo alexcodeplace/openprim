@@ -41,16 +41,6 @@
       "types": "./dist/store-db/index.d.ts",
       "import": "./dist/store-db/index.js",
       "default": "./dist/store-db/index.js"
-    },
-    "./ownership": {
-      "types": "./dist/ownership.d.ts",
-      "import": "./dist/ownership.js",
-      "default": "./dist/ownership.js"
-    },
-    "./ownership/adoption": {
-      "types": "./dist/ownership/adoption.d.ts",
-      "import": "./dist/ownership/adoption.js",
-      "default": "./dist/ownership/adoption.js"
     }
   },
   "files": [

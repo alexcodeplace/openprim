@@ -10,20 +10,16 @@ import type {
 import type { Transaction, TransactionalDatabase } from '@openprim/db'
 
 export type CheckoutInput = {
-  /** @deprecated It was never read. Load the cart on your server and pass it as `cart`. */
-  cartId?: string
+  /** Load it on your server. Its prices say whether they include tax. */
   cart: Cart
   buyerRef: { userId: string }
-  priceMode: 'inclusive' | 'exclusive'
   currency: string
   buyerCountry: string
   idempotencyKey: string
 }
 
-export type CheckoutDeps<S extends OrdersSchema = OrdersSchema> = Omit<
-  SettleChargeDeps<S>,
-  'db'
-> & {
+export type CheckoutDeps<S extends OrdersSchema = OrdersSchema> = Omit<SettleChargeDeps, 'ledger'> & {
+  /** Orders, their payments in the ledger and everything else of the checkout are saved here. */
   db: TransactionalDatabase<S>
   fulfillment: FulfillmentPorts
   /** Runs once per order, in the transaction that marks it paid. */
@@ -54,10 +50,10 @@ export type OpenPayments = {
   cancelCharge(payment: OpenPayment): Promise<{ kind: string }>
 }
 
-export type OpenPayment = { chargeKey: string; providerRef: string; amount: number; currency: string }
+export type OpenPayment = { chargeKey: string; providerRef: string; amount: bigint; currency: string }
 
-/** `amount` is in the smallest unit: 5000 is 50.00 EUR. */
-export type LatePayment = { order: Order; providerRef: string; amount: number; currency: string }
+/** `amount` is in the smallest unit: `5000n` is 50.00 EUR. */
+export type LatePayment = { order: Order; providerRef: string; amount: bigint; currency: string }
 
 export type PricedLine = {
   variantId: string

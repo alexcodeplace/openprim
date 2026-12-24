@@ -1,8 +1,9 @@
+import { sha256 } from '@openprim/util/crypto'
 import { eq } from 'drizzle-orm'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
-import { hashToken } from '@openprim/util/tokens'
 import { startNativeProofDatabase } from '../../../../tools/native-financial-proof-db.mjs'
-import { authUsers, createCustomEngine, customAuthSchema, type PasswordHasher, userSessions } from './index.js'
+import { createCustomEngine, type PasswordHasher } from './engine.js'
+import { authUsers, customAuthSchema, userSessions } from './schema.js'
 import { GRACE_WINDOW_MS, rotateRefreshToken } from './refresh.js'
 import { CREATE_AUTH_USERS, CREATE_SERVICE_TOKENS, CREATE_USER_SESSIONS } from './test-ddl.js'
 
@@ -138,16 +139,35 @@ describe('a sign-in against a session end that commits during its insert', () =>
 describe('a refresh-token replay', () => {
   const versionOf = async (userId: string) => (await pg.db.select({ sv: authUsers.sessionVersion }).from(authUsers).where(eq(authUsers.id, userId)))[0]!.sv
 
-  async function replayable() {
+  /** A token that was replaced more than a minute ago. `arrived`: the browser has shown that it got the new one. */
+  async function replayable({ arrived = true } = {}) {
     const { email, userId } = await user()
     const { refreshToken } = await engine().signIn({ email, password: PASSWORD })
     const rotated = await rotateRefreshToken(pg.db, customAuthSchema, refreshToken, ['race-secret'])
     if (rotated.kind !== 'rotated') throw new Error('Expected the initial refresh to rotate the token')
     await pg.db.update(userSessions)
-      .set({ lastRefreshedAt: new Date(Date.now() - GRACE_WINDOW_MS - 1000) })
-      .where(eq(userSessions.refreshTokenHash, await hashToken(rotated.refreshToken)))
+      .set({ lastRefreshedAt: new Date(Date.now() - GRACE_WINDOW_MS - 1000), ...(arrived ? { unusedRefreshTokenHash: null } : {}) })
+      .where(eq(userSessions.refreshTokenHash, await sha256(rotated.refreshToken)))
     return { email, userId, replayed: refreshToken, current: rotated.refreshToken }
   }
+
+  it('gives one new token to two requests that come at once after an answer got lost', async () => {
+    for (let round = 0; round < 10; round++) {
+      const { userId, replayed } = await replayable({ arrived: false })
+      const both = await Promise.all([1, 2].map(() => rotateRefreshToken(pg.db, customAuthSchema, replayed, ['race-secret'])))
+      expect(both.map(({ kind }) => kind).sort()).toEqual(['grace', 'rotated'])
+      expect(await activeSessions(userId)).toHaveLength(1)
+    }
+  })
+
+  it('ends the sessions when both tokens are used at the same moment, whichever comes first', async () => {
+    for (let round = 0; round < 10; round++) {
+      const { userId, replayed, current } = await replayable({ arrived: false })
+      const both = await Promise.all([replayed, current].map((token) => rotateRefreshToken(pg.db, customAuthSchema, token, ['race-secret'])))
+      expect(both.map(({ kind }) => kind).sort()).toEqual(['reuse_detected', 'rotated'])
+      expect(await activeSessions(userId)).toEqual([])
+    }
+  })
 
   it('also ends a session whose sign-in commits while the replay is being handled', async () => {
     const { userId, replayed } = await replayable()
@@ -250,9 +270,9 @@ describe('two administrators who remove each other', () => {
       const results = await Promise.allSettled(bosses.map(({ userId }) => remove(userId)))
       expect(results.map(({ status }) => status).sort()).toEqual(['fulfilled', 'rejected'])
       expect(results.find(({ status }) => status === 'rejected')).toMatchObject({ reason: { code: 'AUTH_LAST_OF_ROLE' } })
-      const { users } = await engine().listUsers({ role: 'boss', status: 'active' })
-      expect(users).toHaveLength(1)
-      await engine().disableUser(users[0]!.id)
+      const { items } = await engine().listUsers({ role: 'boss', status: 'active' })
+      expect(items).toHaveLength(1)
+      await engine().disableUser(items[0]!.userId)
     }
   })
 })

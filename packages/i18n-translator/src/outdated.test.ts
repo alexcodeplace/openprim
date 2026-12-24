@@ -1,0 +1,96 @@
+import { sql } from 'drizzle-orm'
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import type { AIRequest } from '@openprim/ai'
+import { extractMessageText, makeMockAdapter } from '@openprim/ai/mock'
+import type { TransactionalDatabase } from '@openprim/db'
+import { createD1Client } from '@openprim/db/sqlite/d1'
+import { i18nContentSchema, pushSchema, setTranslation, sourceChanged, upsertLanguage, type I18nContentSchema } from '@openprim/i18n-content'
+import { startD1 } from '@tooling/vitest-config/d1'
+import { translateOutdated } from './outdated.js'
+import { makePgHarness } from './pg-harness.js'
+
+async function makeD1() {
+  const { binding, stop } = await startD1()
+  return { db: createD1Client(binding, { schema: i18nContentSchema }), teardown: stop }
+}
+
+describe.each([['PostgreSQL', await makePgHarness()], ['D1', await makeD1()]] as const)('translateOutdated on %s', (_name, h) => {
+  // The test reads the rows itself, with the types of PostgreSQL.
+  const db = h.db as unknown as TransactionalDatabase<I18nContentSchema>
+  let asked: string[] = []
+  let originals: Record<string, string> = {}
+  const adapter = { ...makeMockAdapter(), call: async (req: AIRequest) => {
+    const text = extractMessageText(req.messages)
+    asked.push(text)
+    if (text.includes('refuse')) throw new Error('no')
+    const fields = [...text.matchAll(/^- (\w+): (.*)$/gm)].map((match) => [match[1]!, `[fr] ${match[2]}`])
+    return { content: JSON.stringify(Object.fromEntries(fields)), model: req.model, provider: 'mock', usage: { promptTokens: 1, completionTokens: 1 } }
+  } }
+  const options = {
+    source: { getSourceText: async ({ entityId }: { entityId: string }) => {
+      const title = originals[entityId]
+      if (title === undefined) throw new Error('gone')
+      return { locale: 'en', fields: { title } as Record<string, string> }
+    } },
+    fallbackChain: [{ adapter, model: 'm' }],
+  }
+  const translated = async (entityId: string, more: object = {}) => {
+    const record = { entityType: 'deal', entityId }
+    await setTranslation(db, { ...record, fieldKey: 'title', locale: 'fr', value: 'before', sourceHash: 'old', ...more })
+    await sourceChanged(db, record, { title: originals[entityId] ?? 'gone' })
+  }
+  const rows = async () => {
+    const list = await db.execute<{ id: string; value: string; status: string }>(sql`SELECT entity_id AS id, value, status FROM translation_value ORDER BY entity_id`) as unknown
+    return (Array.isArray(list) ? list : (list as { rows: unknown[] }).rows).map((row) => Object.values(row as object).join(' '))
+  }
+
+  beforeAll(async () => {
+    await pushSchema(db)
+    await upsertLanguage(db, { code: 'en', isActive: true, isDefault: true })
+    await upsertLanguage(db, { code: 'fr', isActive: true })
+  })
+  beforeEach(async () => {
+    asked = []
+    originals = {}
+    await db.execute(sql`DELETE FROM translation_value`)
+  })
+  afterAll(() => h.teardown())
+
+  it('translates what is out of date, once', async () => {
+    originals = { a: 'New a', b: 'New b', manual: 'New manual' }
+    await translated('a')
+    await translated('b')
+    await translated('manual', { manualOverride: true })
+    expect(await translateOutdated(db, options)).toEqual({ translated: 2, failed: 0 })
+    expect(await rows()).toEqual(['a [fr] New a OK', 'b [fr] New b OK', 'manual before OK'])
+    expect(await translateOutdated(db, options)).toEqual({ translated: 0, failed: 0 })
+    expect(asked).toHaveLength(2)
+  })
+
+  it('goes on after a record that has no original any more', async () => {
+    originals = { b: 'New b' }
+    await translated('a')
+    await translated('b')
+    expect(await translateOutdated(db, { ...options, limit: 1 })).toEqual({ translated: 0, failed: 1 })
+    expect(await translateOutdated(db, { ...options, limit: 1 })).toEqual({ translated: 1, failed: 0 })
+    expect(await rows()).toEqual(['a before STALE', 'b [fr] New b OK'])
+  })
+
+  it('tries a translation that failed again after a day', async () => {
+    originals = { a: 'refuse' }
+    await translated('a')
+    expect(await translateOutdated(db, options)).toEqual({ translated: 0, failed: 1 })
+    originals = { a: 'Better' }
+    expect(await translateOutdated(db, options)).toEqual({ translated: 0, failed: 0 })
+    await db.execute(sql`UPDATE translation_value SET updated_at = ${new Date(Date.now() - 90_000_000).toISOString()}`)
+    expect(await translateOutdated(db, options)).toEqual({ translated: 1, failed: 0 })
+  })
+
+  it('leaves a language alone that is switched off', async () => {
+    originals = { a: 'New a' }
+    await translated('a')
+    await upsertLanguage(db, { code: 'fr', isActive: false })
+    expect(await translateOutdated(db, options)).toEqual({ translated: 0, failed: 0 })
+    await upsertLanguage(db, { code: 'fr', isActive: true })
+  })
+})

@@ -1,0 +1,55 @@
+import { sql, type SQL, type SQLWrapper } from 'drizzle-orm'
+import { isD1Client, supportsPostgresTransactions } from '@openprim/db/locking'
+import { isD1BatchError, type PortableQuerier } from '@openprim/db/sqlite/d1'
+import type { Querier } from '@openprim/db'
+import type { FieldsSchema } from './schema.js'
+
+/** A PostgreSQL client or transaction, or a D1 client. */
+export type FieldsDb = PortableQuerier<FieldsSchema>
+
+export interface Reader { execute(query: SQLWrapper): Promise<unknown> }
+
+export interface PlannedWrite<T> {
+  /** What has to be true still when the writes run. D1 checks it in the same batch, PostgreSQL holds a lock instead. */
+  readonly checks: readonly SQL[]
+  readonly writes: readonly SQLWrapper[]
+  readonly result: T
+}
+
+export const D1_ATTEMPTS = 5
+
+/** A D1 statement that stops the whole batch, unless the condition holds. */
+export const mustHold = (condition: SQL): SQL => sql`SELECT CASE WHEN ${condition} THEN 1 ELSE json_extract('not-json', '$') END AS ok`
+
+/**
+ * Reads, decides and writes as one step, on both databases. On PostgreSQL it is a transaction, or a part of yours, and calls with
+ * the same `lock` take turns. D1 has neither: the writes go as one batch that first checks what the plan has read, and when
+ * that changed, the plan is made again. So a plan only reads.
+ */
+export async function writeOnce<T>(db: FieldsDb, lock: string, plan: (reader: Reader) => Promise<PlannedWrite<T>>): Promise<T> {
+  if (isD1Client(db)) {
+    for (let attempt = 1; ; attempt++) {
+      const { checks, writes, result } = await plan(db)
+      if (writes.length === 0) return result
+      try {
+        await db.batch([db.prepare(mustHold(sql.join([sql`true`, ...checks.map((check) => sql`(${check})`)], sql` AND `))), ...writes.map((write) => db.prepare(write))])
+        return result
+      } catch (error) {
+        const changed = isD1BatchError(error) && error.detail.includes('malformed JSON')
+        if (!changed || attempt === D1_ATTEMPTS) throw error
+      }
+    }
+  }
+  const q = db as Querier<FieldsSchema>
+  if (!supportsPostgresTransactions(q)) throw new TypeError('needs a database client with transactions')
+  return q.transaction(async (tx) => {
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${`@openprim/fields:${lock}`}, 0))`)
+    const { writes, result } = await plan(tx)
+    for (const write of writes) await tx.execute(write)
+    return result
+  })
+}
+
+export function rowsOf<Row>(result: unknown): readonly Row[] {
+  return (Array.isArray(result) ? result : (result as { rows: Row[] }).rows) as readonly Row[]
+}

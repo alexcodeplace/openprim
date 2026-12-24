@@ -1,4 +1,4 @@
-import type { PreparePurchaseInput, PurchaseAttributionFacts, PurchaseMarket, PurchaseRewardProgram } from '@openprim/commerce-checkout/purchase'
+import type { PreparePurchaseInput, PurchaseAttributionFacts, PurchaseMarket, PurchaseRewardProgram } from '../purchase.js'
 import * as shared from '../settlement/validate.js'
 import type { ConnectInvoiceIssuerInput, InvoiceIssuerKeyring, InvoiceIssuerVerifier } from '@openprim/invoicing/issuers'
 import type { InvoiceDocumentRuntime } from '@openprim/invoicing/documents'

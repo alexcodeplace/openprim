@@ -40,30 +40,15 @@
       "import": "./dist/webhook/index.js",
       "default": "./dist/webhook/index.js"
     },
-    "./reconcile": {
-      "types": "./dist/reconcile/index.d.ts",
-      "import": "./dist/reconcile/index.js",
-      "default": "./dist/reconcile/index.js"
-    },
     "./testing": {
       "types": "./dist/testing/index.d.ts",
       "import": "./dist/testing/index.js",
       "default": "./dist/testing/index.js"
     },
-    "./purchase": {
-      "types": "./dist/purchase.d.ts",
-      "import": "./dist/purchase.js",
-      "default": "./dist/purchase.js"
-    },
     "./paypal": {
       "types": "./dist/paypal/index.d.ts",
       "import": "./dist/paypal/index.js",
       "default": "./dist/paypal/index.js"
-    },
-    "./paypal/purchase": {
-      "types": "./dist/paypal/purchase.d.ts",
-      "import": "./dist/paypal/purchase.js",
-      "default": "./dist/paypal/purchase.js"
     },
     "./stripe": {
       "types": "./dist/stripe/index.d.ts",
@@ -86,7 +71,9 @@
     "@openprim/commerce-fulfillment": "workspace:^",
     "@openprim/commerce-orders": "workspace:^",
     "@openprim/db": "workspace:^",
-    "@openprim/tax": "workspace:^"
+    "@openprim/tax": "workspace:^",
+    "@openprim/util": "workspace:^",
+    "@openprim/ledger": "workspace:^"
   },
   "peerDependencies": {
     "@cloudflare/workers-types": ">=4 <6",
@@ -104,14 +91,6 @@
     "pg": "^8.23.0",
     "tsdown": "catalog:",
     "typescript": "catalog:",
-    "vitest": "catalog:",
-    "@standard-schema/spec": "catalog:"
-  },
-  "optionalDependencies": {
-    "@openprim/affiliate": "workspace:^",
-    "@openprim/commerce-inventory": "workspace:^",
-    "@openprim/commerce-promotions": "workspace:^",
-    "@openprim/jobs": "workspace:^",
-    "@openprim/ledger": "workspace:^"
+    "vitest": "catalog:"
   }
 }

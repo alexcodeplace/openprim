@@ -4,8 +4,9 @@ import { getProductById, product, type Product, type ProductInput } from '@openp
 import { replaceProductVariants, type VariantInput } from '@openprim/commerce-catalog/variants'
 import { inventoryItem, inventorySchema, isInventoryValidationError, type InventoryItem, type InventorySchema } from '@openprim/commerce-inventory'
 import { setOwnedInventory } from '@openprim/commerce-inventory/ownership'
-import type { Actor } from '@openprim/commerce-orders'
-import { VendorAuthorizationError, VendorNotFoundError, VendorProductNotFoundError } from './errors.js'
+import type { Actor } from '@openprim/util/actor'
+import { managesVendors } from './authz.js'
+import { VendorNotFoundError, VendorProductNotFoundError } from './errors.js'
 import { createVendorProduct, updateVendorProduct } from './product.js'
 import { marketplaceDbSchema, vendor, type MarketplaceDbSchema } from './schema.js'
 import { UUID_RE, type ProductPatch } from './types.js'
@@ -23,11 +24,8 @@ export interface UpdateVendorListingInput { patch: ProductPatch; variants?: read
 export interface VendorListing { product: Product; inventory: InventoryItem[] }
 
 function copyActor(actor: Actor): Actor {
-  if (!actor || typeof actor !== 'object') throw new VendorNotFoundError()
-  const { userId, isAdmin } = actor
-  if (isAdmin !== undefined && typeof isAdmin !== 'boolean') throw new VendorAuthorizationError()
-  if (userId !== undefined && (typeof userId !== 'string' || !userId.trim() || userId.length > 512)) throw new VendorNotFoundError()
-  return { ...(userId === undefined ? {} : { userId }), isAdmin: isAdmin === true }
+  if (!actor || typeof actor !== 'object' || typeof actor.userId !== 'string') throw new VendorNotFoundError()
+  return { ...actor }
 }
 function productId(value: string): string {
   if (typeof value !== 'string' || !UUID_RE.test(value)) throw new VendorProductNotFoundError()
@@ -45,7 +43,7 @@ async function loadOwnedProduct<S extends MarketplaceListingDbSchema>(
   q: Querier<S>, actor: Actor, id: string, lock = false,
 ): Promise<Product> {
   let vendorId: string
-  if (actor.isAdmin) {
+  if (managesVendors(actor)) {
     const [initial] = await q.select({ vendorId: product.vendorId }).from(product).where(eq(product.id, id)).limit(1)
     if (!initial?.vendorId) throw new VendorProductNotFoundError()
     vendorId = initial.vendorId

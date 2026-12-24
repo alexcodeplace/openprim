@@ -20,7 +20,7 @@ import {
 } from './schema.js'
 import { decodeFieldValueNodes, redactFieldValueForRevision } from './values.js'
 import {
-  FieldsLifecycleError, assertDefinitionMigration, assertFieldsAuthorized, assertPrincipalCapability, fieldsRequestHash,
+  FieldsLifecycleError, assertDefinitionMigration, assertFieldsAuthorized, assertCapability, fieldsRequestHash,
   type FieldsBackupPayload, type FieldsBackupRevisionSnapshot, type GroupCorpus,
 } from './definition-lifecycle.js'
 import { __optionsLifecycleInternals, type FieldsReader, type OptionsPageDefinition } from './options.js'
@@ -400,7 +400,7 @@ export async function exportOptionsPageBackup(db: FieldsReader, key: string, con
   if (!page) throw new FieldsLifecycleError('not-found', 'options page is unavailable')
   const definition = __optionsLifecycleInternals.normalizeOptionsPage(parseJson(page.definition, 'options definition') as OptionsPageDefinition)
   if (definition.key !== key) throw new FieldsLifecycleError('backup-invalid', 'options definition key is inconsistent')
-  assertPrincipalCapability(authorized, definition.manageCapability)
+  assertCapability(authorized, definition.manageCapability)
 
   const registry = context.fieldTypeRegistry ?? createFieldTypeRegistry()
   const definitions = new Map<string, FieldGroup>()
@@ -654,4 +654,3 @@ async function readFields(
   })
 }
 
-export async function fieldsExportManifestHash(manifest:FieldsExportManifest):Promise<string>{return fieldsRequestHash(manifest)}

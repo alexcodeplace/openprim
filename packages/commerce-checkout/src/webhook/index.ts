@@ -2,6 +2,7 @@ import type { PaymentProblem, WebhookDispatch } from '@openprim/billing'
 import { eq } from 'drizzle-orm'
 import { getOrderById, order, type OrdersSchema } from '@openprim/commerce-orders'
 import type { Querier } from '@openprim/db'
+import { system } from '@openprim/util/actor'
 import { parseOrderId } from '../charge-key.js'
 import { isCheckoutValidationError } from '../errors.js'
 import { failCheckout } from '../fail.js'
@@ -53,7 +54,7 @@ async function paysForNothing<S extends OrdersSchema>(
   if (now.status !== 'failed' && now.status !== 'cancelled') return false
   // This one had paid the order before it ended, so it isn't late. Whoever ended the order knows about it.
   if (now.chargeRef) return true
-  const ended = deps.onLatePayment && await getOrderById(db, orderId, { isAdmin: true })
+  const ended = deps.onLatePayment && await getOrderById(db, system, orderId)
   if (ended) await deps.onLatePayment?.({ order: ended, providerRef, amount, currency })
   else await report({ ...payment, kind: 'late_payment', message: `${text} came for order ${orderId}, which is ${now.status}. Send it back` })
   return true

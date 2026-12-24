@@ -50,7 +50,7 @@ describe('Morning billing provider', () => {
     const provider = morning(credentials(fetchImpl))
     const request: MorningChargeRequest = {
       chargeKey: 'charge-42',
-      amount: 1234,
+      amount: 1234n,
       currency: 'ils',
       morning: {
         notifyUrl: 'https://host.test/webhooks/morning',
@@ -111,7 +111,7 @@ describe('Morning billing provider', () => {
 
     await expect(provider.charge({
       chargeKey: 'charge-error',
-      amount: 100,
+      amount: 100n,
       currency: 'ILS',
       morning: {
         pluginId: 'openprim-test',
@@ -129,7 +129,7 @@ describe('Morning billing provider', () => {
     const fetchImpl = vi.fn<typeof fetch>()
     const provider = morning(credentials(fetchImpl))
     await expect(
-      provider.charge({ chargeKey: 'bad', amount: 1.5, currency: 'ILS' }),
+      provider.charge({ chargeKey: 'bad', amount: 0n, currency: 'ILS' }),
     ).rejects.toBeInstanceOf(InvalidAmountError)
     expect(fetchImpl).not.toHaveBeenCalled()
   })
@@ -150,7 +150,7 @@ describe('Morning billing provider', () => {
 
       await expect(provider.charge({
         chargeKey: `missing-${field}`,
-        amount: 100,
+        amount: 100n,
         currency: 'ILS',
         morning: morningExtras,
       } as MorningChargeRequest)).rejects.toMatchObject({
@@ -164,7 +164,7 @@ describe('Morning billing provider', () => {
 
   it.each([301, 302, 303, 307, 308])('fails when Morning answers %s, and sends its credentials nowhere else', async (status) => {
     const charge: MorningChargeRequest = {
-      chargeKey: 'charge-42', amount: 1234, currency: 'ILS',
+      chargeKey: 'charge-42', amount: 1234n, currency: 'ILS',
       morning: {
         notifyUrl: 'https://host.test/webhooks/morning', successUrl: 'https://host.test/paid', failureUrl: 'https://host.test/failed',
         pluginId: 'openprim-test', client: { name: 'Ada Buyer', emails: ['ada@example.test'] },
@@ -203,7 +203,7 @@ describe('Morning billing provider', () => {
       kind: 'settlement',
       chargeKey: 'charge-7',
       providerRef: 'payment-7',
-      amount: 125,
+      amount: 125n,
       currency: 'ILS',
     })
     expect(replay.eventId).toBe(first.eventId)
@@ -257,7 +257,7 @@ describe('Morning billing provider', () => {
       refundKey: 'refund-1',
       refundId: 'refund-1',
       chargeKey: 'charge-1',
-      amount: 100,
+      amount: 100n, currency: 'USD',
     })
     await expect(refund).rejects.toMatchObject({
       name: 'UnsupportedOperation',

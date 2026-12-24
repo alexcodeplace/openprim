@@ -1,8 +1,8 @@
+import { sha256 } from '@openprim/util/crypto'
 import type { MailMessage } from '@openprim/mail'
 import type { TransactionalDatabase } from '@openprim/db'
 import { createPgliteClient } from '@openprim/db/pglite'
 import { createD1Client, type PortableQuerier } from '@openprim/db/sqlite/d1'
-import { hashToken } from '@openprim/util/tokens'
 import { startD1 } from '@tooling/vitest-config/d1'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createOtpEmail, OtpAttemptsExceededError, OtpExpiredError, type OtpStore } from '../otp-email.js'
@@ -61,7 +61,7 @@ describe.each([['PostgreSQL', postgres], ['D1', d1]] as const)('codes by email, 
     const code = await issue('ann@example.com')
     const [row] = await rows()
     expect(row!.codeHash).toMatch(/^hmac:[\w-]{43}$/)
-    expect(row!.codeHash).not.toContain(await hashToken(code))
+    expect(row!.codeHash).not.toContain(await sha256(code))
 
     const store = dbOtpStore(db, { secret: SECRET })
     expect(await store.hashOtp('ann@example.com', code)).toBe(row!.codeHash)

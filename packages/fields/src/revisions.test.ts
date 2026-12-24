@@ -5,7 +5,7 @@ import { getTransactionIdentity, type TransactionIdentity } from '@openprim/db'
 import { createD1Client, isD1BatchError } from '@openprim/db/sqlite/d1'
 import { makePgHarness } from './pg-harness.js'
 import { canonicalFieldGroupHash, type FieldGroup } from './schema.js'
-import { fieldsMigrationSql, fieldsRecursiveEavForwardMigrationSql } from './migrate.js'
+import { fieldsRecursiveEavForwardMigrationSql } from './migrations/recursive-eav.js'
 import { fieldsRequestHash, FieldsLifecycleError } from './definition-lifecycle.js'
 import {
   captureFieldsRevision,
@@ -18,7 +18,8 @@ import {
   restoreFieldsRevision,
 } from './revisions.js'
 import type { FieldsSchema } from './schema.js'
-import type { FieldsAuthorization, FieldsContext, FieldsPrincipal } from './types.js'
+import type { FieldsAuthorization, FieldsContext } from './types.js'
+import type { Actor } from '@openprim/util/actor'
 
 const group: FieldGroup = Object.freeze({
   key: 'profile',
@@ -30,12 +31,12 @@ const group: FieldGroup = Object.freeze({
     Object.freeze({ key: 'secret', name: 'secret', label: 'Secret', type: 'password', settings: Object.freeze({ hasherKey: 'test' }) }),
   ]),
 })
-const principal: FieldsPrincipal = Object.freeze({ id: 'editor-1', capabilities: new Set(['fields.read', 'fields.write']) })
+const actor: Actor = Object.freeze({ userId: 'editor-1', capabilities: ['fields.read', 'fields.write'] })
 const authorization: FieldsAuthorization = Object.freeze({
   assert: () => undefined,
   assertDefinitionMigration: () => ({ policyVersion: 'policy-1' }),
 })
-const context: FieldsContext = Object.freeze({ principal, authorization })
+const context: FieldsContext = Object.freeze({ actor, authorization })
 const ref = Object.freeze({ entityType: 'content', entityId: 'entry-1' })
 
 let teardown: (() => Promise<void>) | undefined
@@ -44,7 +45,6 @@ afterEach(async () => { await teardown?.(); teardown = undefined })
 async function fixture() {
   const harness = await makePgHarness()
   teardown = harness.teardown
-  for (const statement of fieldsMigrationSql().split(';').map((item) => item.trim()).filter(Boolean)) await harness.db.execute(sql.raw(statement))
   for (const statement of fieldsRecursiveEavForwardMigrationSql('postgres')) await harness.db.execute(sql.raw(statement))
   for (const statement of fieldsRuntimeMigrationSql('postgres')) await harness.db.execute(sql.raw(statement))
   const hash = await canonicalFieldGroupHash(group)
@@ -277,7 +277,7 @@ describe('fields revisions', () => {
     const revisionRace = await prepareCaptureFieldsRevisionD1(client, ref, mutation, context)
     await binding.prepare('UPDATE field_revisions SET created_by=? WHERE id=?').bind('raced-editor', first.result.id).run()
     await expect(client.batch(revisionRace.items)).rejects.toSatisfy(isD1BatchError)
-    await binding.prepare('UPDATE field_revisions SET created_by=? WHERE id=?').bind(principal.id, first.result.id).run()
+    await binding.prepare('UPDATE field_revisions SET created_by=? WHERE id=?').bind(actor.userId, first.result.id).run()
 
     const hostSessionRace = await prepareCaptureFieldsRevisionD1(client, ref, mutation, context)
     await binding.prepare('UPDATE field_revisions SET host_session_id=? WHERE id=?').bind('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', first.result.id).run()

@@ -26,7 +26,7 @@ export async function menuVersion(items: readonly (typeof menuItems.$inferSelect
   return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('')
 }
 
-function rowToMenu(row: typeof menus.$inferSelect): MenuRow {
+export function rowToMenu(row: typeof menus.$inferSelect): MenuRow {
   return {
     id: row.id,
     key: row.key,

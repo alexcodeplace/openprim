@@ -1,17 +1,15 @@
-import { fetchInTime, PaypalSubscriptionError, subscriptionStateRequest, type PaypalSubscriptionStateInput, subscriptionCreateBody, subscriptionResourceId, subscriptionSnapshot, subscriptionApproval, subscriptionRevision, subscriptionTransactionPath, subscriptionTransactions, type PaypalSubscriptionCheckoutInput, type PaypalSubscriptionRevisionInput, type PaypalSubscriptionTransactionQuery, type PaypalSubscriptionCheckout, type PaypalSubscriptionSnapshot, type PaypalSubscriptionRevision, type PaypalSubscriptionTransaction } from './subscription-management.js'
+import { fetchInTime, PaypalSubscriptionError, subscriptionStateRequest, type PaypalSubscriptionStateInput, subscriptionCreateBody, subscriptionResourceId, subscriptionSnapshot, subscriptionApproval, subscriptionRevision, subscriptionTransactionPath, subscriptionTransactions, type PaypalSubscription, type PaypalSubscriptionInput, type PaypalSubscriptionRevisionInput, type PaypalSubscriptionTransactionQuery, type PaypalSubscriptionRevision, type PaypalSubscriptionTransaction } from './subscription-management.js'
+import { InvalidRequestError } from '../errors.js'
 import type { RefundRequest, RefundReconciliationRequest } from '../index.js'
-import type { CreateSubscriptionInput } from '../subscriptions/index.js'
 import { isOutboundFetchError } from '@openprim/util/outbound-fetch'
-import { hashToken } from '@openprim/util/tokens'
+import { sha256 } from '@openprim/util/crypto'
 import {
   buildOrderCreateBody,
-  buildSubscriptionCreateBody,
   assertPaymentOfCharge,
   assertPositiveMinorUnits,
   extractCaptureId,
   getPaypalApiBaseUrl,
   getPaypalFetch,
-  mapSubscriptionRecord,
   minorUnitsToDecimal,
   pathId,
   type PaypalCapture,
@@ -22,11 +20,10 @@ import {
   type PaypalOrder,
   type PaypalRefund,
   type PaypalSale,
-  type PaypalSubscriptionRecord,
 } from './types.js'
 
 /** Names a refund in PayPal's custom_id, which is documented to hold only letters, digits and `-_.,` in a response. */
-export const refundReference = (refundKey: string): Promise<string> => hashToken(refundKey)
+export const refundReference = (refundKey: string): Promise<string> => sha256(refundKey)
 
 /** The keys of `refundSale` that PayPal takes as an invoice number: letters and digits, and hyphens as in PayPal's example. */
 export const INVOICE_NUMBER = /^[A-Za-z0-9-]{1,38}$/
@@ -113,6 +110,9 @@ export class PaypalClient {
     const currency =
       capture.amount?.currency_code ?? capture.amount?.currency ?? undefined
     if (!currency) throw new PaypalPayloadError('PayPal capture refund requires a currency')
+    if (currency.toUpperCase() !== req.currency.toUpperCase()) {
+      throw new InvalidRequestError(`${captureId} was paid in ${currency}, and not in ${req.currency}`, { field: 'currency' })
+    }
 
     const refund = await this.requestJson<PaypalRefund>(
       `/v2/payments/captures/${captureId}/refund`,
@@ -177,7 +177,7 @@ export class PaypalClient {
       `/v1/payments/sale/${req.providerChargeId}/refund`,
       { method: 'POST', headers: { 'Content-Type': 'application/json', 'PayPal-Request-Id': req.refundKey },
         body: JSON.stringify({
-          amount: { total: `${req.amountMinor / 100n}.${(req.amountMinor % 100n).toString().padStart(2, '0')}`, currency: req.currency },
+          amount: { total: minorUnitsToDecimal(req.amountMinor, req.currency), currency: req.currency },
           // PayPal has it in the refund that the webhook reads, so an app that books under this key has the refund once.
           ...(INVOICE_NUMBER.test(req.refundKey) ? { invoice_number: req.refundKey } : {}),
         }) },
@@ -185,65 +185,19 @@ export class PaypalClient {
     )
   }
 
-  async createSubscription(input: CreateSubscriptionInput) {
-    const record = await this.requestJson<PaypalSubscriptionRecord>(
-      '/v1/billing/subscriptions',
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'PayPal-Request-Id': input.idempotencyKey,
-        },
-        body: JSON.stringify(buildSubscriptionCreateBody(input)),
-      },
-      [200, 201],
-    )
-
-    return mapSubscriptionRecord(record)
-  }
-
-  async cancelSubscription(id: string): Promise<void> {
-    await this.requestJson<undefined>(
-      `/v1/billing/subscriptions/${pathId(id, 'subscription ID')}/cancel`,
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ reason: 'Canceled by merchant' }),
-      },
-      [200, 202, 204],
-    )
-  }
-
-  async getSubscription(id: string) {
-    const record = await this.requestJson<PaypalSubscriptionRecord>(
-      `/v1/billing/subscriptions/${pathId(id, 'subscription ID')}`,
-      {
-        method: 'GET',
-      },
-    )
-
-    return mapSubscriptionRecord(record)
-  }
-
-  async createSubscriptionCheckout(input: PaypalSubscriptionCheckoutInput): Promise<PaypalSubscriptionCheckout> {
+  async createSubscription(input: PaypalSubscriptionInput): Promise<PaypalSubscription> {
     const body = subscriptionCreateBody(input)
     const record = await this.requestJson<unknown>('/v1/billing/subscriptions', { method: 'POST',
       headers: { 'Content-Type': 'application/json', 'PayPal-Request-Id': input.idempotencyKey, Prefer: 'return=representation' }, body: JSON.stringify(body) }, [200, 201])
-    const snapshot = subscriptionSnapshot(record)
-    if (snapshot.planId !== input.planId || snapshot.customId !== input.customId) throw new PaypalSubscriptionError('PAYPAL_SUBSCRIPTION_INVALID_RESPONSE', 'checkout identity')
-    return { snapshot, ...subscriptionApproval(record, this.apiBaseUrl) }
+    const subscription = subscriptionSnapshot(record)
+    if (subscription.planId !== input.planId || subscription.customId !== input.customId) throw new PaypalSubscriptionError('PAYPAL_SUBSCRIPTION_INVALID_RESPONSE', 'checkout identity')
+    return { ...subscription, ...subscriptionApproval(record, this.apiBaseUrl) }
   }
 
-  async getSubscriptionCheckout(id: string): Promise<PaypalSubscriptionCheckout> {
+  async getSubscription(id: string): Promise<PaypalSubscription> {
     subscriptionResourceId(id, 'I')
     const record = await this.requestJson<unknown>(`/v1/billing/subscriptions/${id}?fields=plan`, { method: 'GET' })
-    return { snapshot: subscriptionSnapshot(record, id), ...subscriptionApproval(record, this.apiBaseUrl) }
-  }
-
-  async getSubscriptionSnapshot(id: string): Promise<PaypalSubscriptionSnapshot> {
-    return (await this.getSubscriptionCheckout(id)).snapshot
+    return { ...subscriptionSnapshot(record, id), ...subscriptionApproval(record, this.apiBaseUrl) }
   }
 
   async reviseSubscription(input: PaypalSubscriptionRevisionInput): Promise<PaypalSubscriptionRevision> {
@@ -258,8 +212,8 @@ export class PaypalClient {
     return subscriptionTransactions(await this.requestJson<unknown>(path, { method: 'GET' }))
   }
 
-  async changeSubscriptionState(input: PaypalSubscriptionStateInput): Promise<void> {
-    const { path, body } = subscriptionStateRequest(input)
+  async changeSubscriptionState(input: PaypalSubscriptionStateInput, action: 'suspend' | 'activate' | 'cancel'): Promise<void> {
+    const { path, body } = subscriptionStateRequest(input, action)
     await this.requestJson<undefined>(path, { method: 'POST', headers: { 'Content-Type': 'application/json', 'PayPal-Request-Id': input.idempotencyKey }, body }, [204])
   }
 

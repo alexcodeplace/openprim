@@ -4,9 +4,7 @@ import {
   authorizeRelationshipReplacement,
   decodeFieldValueNodes,
   encodeFieldValueNodes,
-  flexibleRows,
   formatFieldValue,
-  repeaterRows,
   validateFieldValue,
 } from './values.js'
 import {
@@ -49,8 +47,8 @@ describe('recursive field values',()=>{
     expect(nodes.some((node)=>node.path.includes('/l:metric/'))).toBe(true)
     const decoded=decodeFieldValueNodes(group,nodes,{definitionRevision:4})
     expect(decoded).toEqual(values)
-    expect([...repeaterRows(decoded.links as never[] )].map((row)=>row.rowId)).toEqual(['row/b','row~a'])
-    expect([...flexibleRows(decoded.sections as never[], 'text')].map((row)=>row.rowId)).toEqual(['s1'])
+    expect((decoded.links as { rowId: string }[]).map((row)=>row.rowId)).toEqual(['row/b','row~a'])
+    expect((decoded.sections as { rowId: string }[]).map((row)=>row.rowId)).toEqual(['s1'])
   })
 
   it('validates representative contracts from every built-in family',async()=>{

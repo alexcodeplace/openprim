@@ -50,15 +50,20 @@
       "import": "./dist/engine-custom/index.js",
       "default": "./dist/engine-custom/index.js"
     },
-    "./email-ownership": {
-      "types": "./dist/email-ownership.d.ts",
-      "import": "./dist/email-ownership.js",
-      "default": "./dist/email-ownership.js"
+    "./first-admin": {
+      "types": "./dist/first-admin.d.ts",
+      "import": "./dist/first-admin.js",
+      "default": "./dist/first-admin.js"
     },
     "./engine-better-auth": {
       "types": "./dist/engine-better-auth.d.ts",
       "import": "./dist/engine-better-auth.js",
       "default": "./dist/engine-better-auth.js"
+    },
+    "./http": {
+      "types": "./dist/http.d.ts",
+      "import": "./dist/http.js",
+      "default": "./dist/http.js"
     },
     "./links": {
       "types": "./dist/links.d.ts",

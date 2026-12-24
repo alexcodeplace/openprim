@@ -2,37 +2,26 @@ import { createD1Client, isD1BatchError } from '@openprim/db/sqlite/d1'
 import { sql } from 'drizzle-orm'
 import { Miniflare } from 'miniflare'
 import { afterEach, describe, expect, it } from 'vitest'
+import { canonicalContentMigrationHash } from './canonical-hash.js'
+import type { DefinitionD1Dependencies } from './definition-change-d1.js'
+import { prepareCreateContentStatusD1, prepareCreateContentTypeD1 } from './definition-creation-d1.js'
 import {
   applyContentTypeChange,
-  canonicalContentMigrationHash,
   contentBackupDestinationHash,
-  ContentDefinitionError,
-  createContentType,
-  defineContentStatus,
-  defineContentType,
-  prepareApplyContentStatusChangeD1,
-  prepareApplyContentTypeChangeD1,
-  prepareCreateContentStatusD1,
-  prepareCreateContentTypeD1,
-  preparePreviewContentStatusChangeD1,
-  preparePreviewContentBackupRestoreD1,
-  preparePreviewContentTypeChangeD1,
-  prepareRestoreContentBackupD1,
   previewContentTypeChange,
-  resolveContentStatus,
-  resolveContentType,
-  type ContentDefinitionD1CreationDependencies,
   type ContentBackupManifest,
-  type ContentBackupStore,
   type ContentBackupPayload,
-  type ContentSchemaValue,
-  type ContentStatusD1Dependencies,
-  type ContentStatusDefinition,
-  type ContentTypeD1Dependencies,
-  type ContentTypeReassignmentCompatibility,
-} from './index.js'
+  type ContentBackupStore,
+} from './definition-lifecycle.js'
+import { preparePreviewContentBackupRestoreD1, prepareRestoreContentBackupD1 } from './definition-restore-d1.js'
+import { prepareApplyContentStatusChangeD1, preparePreviewContentStatusChangeD1 } from './definition-status-d1.js'
+import { prepareApplyContentTypeChangeD1, preparePreviewContentTypeChangeD1 } from './definition-type-d1.js'
+import { ContentDefinitionError, createContentType, defineContentType, resolveContentType } from './registry.js'
+import type { ContentSchemaValue } from './schema.js'
+import type { ContentTypeReassignmentCompatibility } from './type-reassignment.js'
 import { admin, bookType, lifecycleFixture } from './lifecycle.test-helpers.js'
-import { contentModelForwardMigrationSql } from './migrations/content-model.js'
+import { defineContentStatus, resolveContentStatus, type ContentStatusDefinition } from './status.js'
+import { pushSchema } from './tables.js'
 
 const status: ContentStatusDefinition = {
   key: 'review', label: '  Review  ', published: false, internal: false, excludeFromSearch: true,
@@ -50,31 +39,24 @@ async function fixture() {
   workers.push(worker)
   const db = createD1Client(await worker.getD1Database('DB'))
   const foundation = [
-    `CREATE TABLE content_entries (id TEXT PRIMARY KEY, slug TEXT NOT NULL, type TEXT NOT NULL, title TEXT NOT NULL,
-      body TEXT NOT NULL, status TEXT NOT NULL, visibility TEXT NOT NULL, published_at TEXT, author TEXT NOT NULL,
-      created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
     'CREATE TABLE authority (id TEXT PRIMARY KEY, policy TEXT NOT NULL)',
     'CREATE TABLE audit (id TEXT PRIMARY KEY, event TEXT NOT NULL)',
     'CREATE TABLE outbox (id TEXT PRIMARY KEY, event TEXT NOT NULL)',
-    'CREATE TABLE content_terms (id TEXT PRIMARY KEY, taxonomy TEXT NOT NULL)',
-    'CREATE TABLE content_entry_terms (entry_id TEXT NOT NULL, term_id TEXT NOT NULL, PRIMARY KEY (entry_id, term_id))',
     "INSERT INTO authority VALUES ('admin', 'p1')",
   ]
-  for (const statement of [...foundation, ...contentModelForwardMigrationSql('d1')]) await db.execute(sql.raw(statement))
+  await pushSchema(db as never)
+  for (const statement of foundation) await db.execute(sql.raw(statement))
   return db
 }
 
-const deps: ContentDefinitionD1CreationDependencies = {
-  async authorize(db, principal, action, key) {
+const deps: DefinitionD1Dependencies = {
+  authorization: { async assert(db, actor, action, key) {
     expect(['createStatus:review', 'createType:book', 'createType:library']).toContain(`${action}:${key}`)
-    const [grant] = await db.execute<{ policy: string }>(sql`SELECT policy FROM authority WHERE id = ${principal.id}`)
+    const [grant] = await db.execute<{ policy: string }>(sql`SELECT policy FROM authority WHERE id = ${actor.userId}`)
     if (!grant) throw new ContentDefinitionError('authorization-drift', 'unavailable')
-    return { policyVersion: grant.policy, items: [db.prepare(sql`
-      SELECT CASE WHEN EXISTS (SELECT 1 FROM authority WHERE id = ${principal.id} AND policy = ${grant.policy})
-        THEN 1 ELSE json_extract('not-json', '$') END`)] }
-  },
-  prepareAudit: (db, event) => db.prepare(sql`INSERT INTO audit VALUES (${event.id}, ${JSON.stringify(event)})`),
-  prepareOutbox: (db, event) => db.prepare(sql`INSERT INTO outbox VALUES (${event.id}, ${JSON.stringify(event)})`),
+    return { policyVersion: grant.policy }
+  } },
+  onChange: event => ['audit', 'outbox'].map(table => sql`INSERT INTO ${sql.identifier(table)} VALUES (${event.id}, ${JSON.stringify(event)})`),
 }
 
 describe('native D1 definition creation', () => {
@@ -106,10 +88,10 @@ describe('native D1 definition creation', () => {
     expect(await db.execute(sql`SELECT event FROM outbox ORDER BY json_extract(event, '$.definitionKind')`)).toEqual(audit)
     expect(audit.map(row => JSON.parse(row.event))).toEqual([
       { id: expect.any(String), version: 1, kind: 'dbDefinitionCreated', operationId: statusInput.operationId,
-        principalId: admin.id, definitionKind: 'status', definitionKey: 'review', definitionHash: workflow.result.canonicalHash,
+        principalId: admin.userId, definitionKind: 'status', definitionKey: 'review', definitionHash: workflow.result.canonicalHash,
         revision: 1, authorizationPolicyVersion: 'p1' },
       { id: expect.any(String), version: 1, kind: 'dbDefinitionCreated', operationId: typeInput.operationId,
-        principalId: admin.id, definitionKind: 'type', definitionKey: 'book', definitionHash: type.result.canonicalHash,
+        principalId: admin.userId, definitionKind: 'type', definitionKey: 'book', definitionHash: type.result.canonicalHash,
         revision: 1, authorizationPolicyVersion: 'p1' },
     ])
     await expect(prepareCreateContentStatusD1(db, admin, { ...statusInput, definition: { ...status, label: 'Other' } }, deps))
@@ -127,7 +109,7 @@ describe('native D1 definition creation', () => {
       .rejects.toMatchObject({ code: 'invalid-definition', field: 'key' })
     await expect(prepareCreateContentStatusD1(db, admin, { definition: { ...status, key: true as never }, operationId: 'status' }, deps))
       .rejects.toMatchObject({ code: 'invalid-definition', field: 'key' })
-    await expect(prepareCreateContentTypeD1(db, { ...admin, id: 'unknown' }, submitted, deps, { codeTypes }))
+    await expect(prepareCreateContentTypeD1(db, { ...admin, userId: 'unknown' }, submitted, deps, { codeTypes }))
       .rejects.toMatchObject({ code: 'authorization-drift' })
     await expect(prepareCreateContentTypeD1(db, admin, submitted, deps, { codeTypes }))
       .rejects.toMatchObject({ code: 'definition-conflict' })
@@ -148,7 +130,7 @@ describe('native D1 definition creation', () => {
     const db = await fixture()
     const submitted = { definition: status, operationId: 'status' }
     const invalid = await prepareCreateContentStatusD1(db, admin, submitted, {
-      ...deps, prepareOutbox: prepare => prepare.prepare(sql`INSERT INTO outbox VALUES (NULL, NULL)`),
+      ...deps, onChange: () => [sql`INSERT INTO outbox VALUES (NULL, NULL)`],
     })
     await expect(db.batch(invalid.items)).rejects.toSatisfy(isD1BatchError)
     expect(await db.execute(sql`SELECT id FROM audit`)).toEqual([])
@@ -171,11 +153,9 @@ describe('native D1 definition creation', () => {
   })
 })
 
-const changeDeps: ContentStatusD1Dependencies = {
+const changeDeps: DefinitionD1Dependencies = {
   ...deps,
-  authorize(db, principal) {
-    return deps.authorize(db, principal, 'createStatus', 'review')
-  },
+  authorization: { assert: (db, actor) => deps.authorization.assert(db, actor, 'createStatus', 'review') },
 }
 
 async function statusFixture() {
@@ -245,7 +225,7 @@ describe('native D1 status preview and change', () => {
       .rejects.toMatchObject({ code: 'strategy-conflict' })
 
     const failure = await prepareApplyContentStatusChangeD1(db, admin, applyInput, {
-      ...changeDeps, prepareOutbox: prepare => prepare.prepare(sql`INSERT INTO outbox VALUES (NULL, NULL)`),
+      ...changeDeps, onChange: () => [sql`INSERT INTO outbox VALUES (NULL, NULL)`],
     }, opts)
     await expect(db.batch(failure.items)).rejects.toSatisfy(isD1BatchError)
     expect(await db.execute(sql`SELECT status FROM content_entries WHERE id = 'one'`)).toEqual([{ status: 'review' }])
@@ -258,13 +238,13 @@ describe('native D1 status preview and change', () => {
   })
 })
 
-const typeChangeDeps: ContentTypeD1Dependencies = {
+const typeChangeDeps: DefinitionD1Dependencies = {
   ...deps,
-  authorize(db, principal, key) {
+  authorization: { assert(db, actor, _action, key) {
     expect(db).not.toHaveProperty('batch')
     expect([undefined, 'book', 'library']).toContain(key)
-    return deps.authorize(db, principal, 'createType', 'book')
-  },
+    return deps.authorization.assert(db, actor, 'createType', 'book')
+  } },
 }
 
 const rejectStrategies = [rejectStrategy]
@@ -323,7 +303,7 @@ describe('native D1 compatible content type changes', () => {
     await db.execute(sql`UPDATE host_field_evidence SET version = 1`)
 
     const failed = await prepareApplyContentTypeChangeD1(db, admin, apply, {
-      ...typeChangeDeps, prepareOutbox: prepare => prepare.prepare(sql`INSERT INTO outbox VALUES (NULL, NULL)`),
+      ...typeChangeDeps, onChange: () => [sql`INSERT INTO outbox VALUES (NULL, NULL)`],
     }, options)
     await expect(db.batch(failed.items)).rejects.toSatisfy(isD1BatchError)
     expect(await db.execute(sql`SELECT COUNT(*) AS count FROM content_entries WHERE type = 'book'`)).toEqual([{ count: 2 }])
@@ -341,29 +321,28 @@ describe('native D1 compatible content type changes', () => {
     expect(replay.result).toBeNull()
     await expect(prepareApplyContentTypeChangeD1(db, admin, apply, {
       ...typeChangeDeps,
-      async authorize(reader, principal, key) {
+      authorization: { async assert(reader, actor, action, key) {
         if (key === 'library') throw new ContentDefinitionError('authorization-drift', 'unavailable')
-        return typeChangeDeps.authorize(reader, principal, key)
-      },
+        return typeChangeDeps.authorization.assert(reader, actor, action, key)
+      } },
     }, options)).rejects.toMatchObject({ code: 'authorization-drift' })
   })
 
   it('uses the same compatibility and immutable pin in a PostgreSQL callback transaction', async () => {
     const postgres = await lifecycleFixture()
     const auth = { assert: async () => ({ policyVersion: 'p1' }) }
-    const effects = { audit: { record: async () => {} }, outbox: { enqueue: async () => {} } }
     const id = crypto.randomUUID()
     const strategies = [{ kind: 'reassignType', targetTypeKey: 'library' }] as const
     try {
       await postgres.db.transaction(async tx => {
-        await createContentType(tx, admin, { definition: { ...bookType(), key: 'library' }, operationId: 'pg-library' }, auth, effects)
+        await createContentType(tx, admin, { definition: { ...bookType(), key: 'library' }, operationId: 'pg-library' }, auth, undefined)
         await tx.execute(sql`INSERT INTO content_entries (id,slug,type,title,body,status,visibility,author,created_at,updated_at,last_edited_by)
           VALUES (${id},'original','book','Original','','draft','private','admin','2026-01-01','2026-01-01','admin')`)
       })
       const preview = await postgres.db.transaction(tx => previewContentTypeChange(tx, admin,
         { key: 'book', expectedVersion: 1, delete: true, strategies }, auth))
       const result = await postgres.db.transaction(tx => applyContentTypeChange(tx, admin,
-        { impactToken: preview.token, operationId: 'pg-reassign-book', strategies }, auth, effects))
+        { impactToken: preview.token, operationId: 'pg-reassign-book', strategies }, auth, undefined))
       expect(result).toBeNull()
       const moved = await postgres.db.execute(sql`SELECT type, type_definition_revision AS revision FROM content_entries WHERE id = ${id}`)
       expect(moved).toEqual(expect.objectContaining({ rows: [{ type: 'library', revision: 1 }] }))
@@ -394,10 +373,9 @@ describe('native D1 compatible content type changes', () => {
       await db.execute(sql`UPDATE content_type_definitions SET version = 2 WHERE key = 'other-type'`)
       await db.batch(prepared.items)
       const authorization = { assert: async () => ({ policyVersion: 'p1' }) }
-      const effects = { audit: { record: async () => {} }, outbox: { enqueue: async () => {} } }
       const reference = await postgres.db.transaction(async tx => {
         const impact = await previewContentTypeChange(tx, admin, input, authorization)
-        return applyContentTypeChange(tx, admin, { ...apply, impactToken: impact.token }, authorization, effects)
+        return applyContentTypeChange(tx, admin, { ...apply, impactToken: impact.token }, authorization, undefined)
       })
       expect(prepared.result).toEqual(reference)
       const replay = await prepareApplyContentTypeChangeD1(db, admin, apply, typeChangeDeps)
@@ -419,9 +397,9 @@ describe('native D1 compatible content type changes', () => {
     const input = { key: 'book', expectedVersion: 1, patch: { taxonomies: [] }, strategies: rejectStrategies }
     await db.execute(sql`INSERT INTO content_entries (id,slug,type,title,body,status,visibility,author,created_at,updated_at)
       VALUES ('one','one','book','One','','draft','private','admin','2026-01-01','2026-01-01')`)
-    await db.execute(sql`INSERT INTO content_terms VALUES ('topic-one', 'topic')`)
+    await db.execute(sql`INSERT INTO content_terms (id, taxonomy, slug, name) VALUES ('topic-one', 'topic', 'one', 'One')`)
     const stale = await preparePreviewContentTypeChangeD1(db, admin, input, typeChangeDeps)
-    await db.execute(sql`INSERT INTO content_entry_terms VALUES ('one', 'topic-one')`)
+    await db.execute(sql`INSERT INTO content_entry_terms (entry_id, term_id) VALUES ('one', 'topic-one')`)
     await expect(db.batch(stale.items)).rejects.toSatisfy(isD1BatchError)
     const current = await preparePreviewContentTypeChangeD1(db, admin, input, typeChangeDeps)
     await db.batch(current.items)
@@ -450,7 +428,7 @@ describe('native D1 compatible content type changes', () => {
       .rejects.toMatchObject({ code: 'authorization-drift' })
     await db.execute(sql`UPDATE authority SET policy = 'p1'`)
     const failed = await prepareApplyContentTypeChangeD1(db, admin, apply, {
-      ...typeChangeDeps, prepareOutbox: prepare => prepare.prepare(sql`INSERT INTO outbox VALUES (NULL, NULL)`),
+      ...typeChangeDeps, onChange: () => [sql`INSERT INTO outbox VALUES (NULL, NULL)`],
     })
     await expect(db.batch(failed.items)).rejects.toSatisfy(isD1BatchError)
     expect(await resolveContentType(db, 'book')).toMatchObject({ version: 1, revision: 1 })
@@ -476,7 +454,7 @@ describe('native type data migration', () => {
     for (const key of ['draft', 'review', 'archive']) {
       const created = await prepareCreateContentStatusD1(db, admin, {
         operationId: `status:${key}`, definition: { ...status, key, label: key },
-      }, { ...deps, authorize: (reader, principal) => deps.authorize(reader, principal, 'createStatus', 'review') })
+      }, { ...deps, authorization: { assert: (reader, actor) => deps.authorization.assert(reader, actor, 'createStatus', 'review') } })
       await db.batch(created.items)
     }
     await db.execute(sql`INSERT INTO content_entries
@@ -484,8 +462,8 @@ describe('native type data migration', () => {
       VALUES ('root','root','book','Root','','draft','private','admin','2026-01-01','2026-01-01',NULL,''),
         ('child','child','book','Child','','review','private','admin','2026-01-01','2026-01-01','root','Retained excerpt'),
         ('other','other','other-type','Other','','draft','private','admin','2026-01-01','2026-01-01',NULL,'')`)
-    await db.execute(sql`INSERT INTO content_terms VALUES ('topic-one','topic'), ('category-one','category')`)
-    await db.execute(sql`INSERT INTO content_entry_terms VALUES
+    await db.execute(sql`INSERT INTO content_terms (id, taxonomy, slug, name) VALUES ('topic-one', 'topic', 'one', 'One'), ('category-one', 'category', 'one', 'One')`)
+    await db.execute(sql`INSERT INTO content_entry_terms (entry_id, term_id) VALUES
       ('child','topic-one'), ('child','category-one'), ('other','topic-one')`)
     const strategies = [
       { kind: 'mapStatus', mappings: { draft: 'review', review: 'archive' } },
@@ -519,13 +497,14 @@ describe('native type data migration', () => {
       SELECT definition FROM content_status_definitions WHERE key = 'archive'
     ) WHERE definition_kind = 'status' AND definition_key = 'archive' AND revision = 2`)
     const failure = await prepareApplyContentTypeChangeD1(db, admin, input, {
-      ...typeChangeDeps, prepareOutbox: prepare => prepare.prepare(sql`INSERT INTO outbox VALUES (NULL, NULL)`),
+      ...typeChangeDeps, onChange: () => [sql`INSERT INTO outbox VALUES (NULL, NULL)`],
     })
     await expect(db.batch(failure.items)).rejects.toSatisfy(isD1BatchError)
     expect(await db.execute(sql`SELECT status, parent_id FROM content_entries WHERE id = 'child'`))
       .toEqual([{ status: 'review', parent_id: 'root' }])
     const ready = await prepareApplyContentTypeChangeD1(db, admin, input, typeChangeDeps)
     await db.batch(ready.items)
+    expect(await db.execute(sql`SELECT DISTINCT type, type_definition_revision AS revision FROM content_entries ORDER BY type`)).toEqual([{ type: 'book', revision: 2 }, { type: 'other-type', revision: 1 }])
     expect(await db.execute(sql`SELECT id,status,status_definition_revision AS revision,parent_id,excerpt
       FROM content_entries WHERE type = 'book' ORDER BY id`)).toEqual([
       { id: 'child', status: 'archive', revision: 2, parent_id: null, excerpt: 'Retained excerpt' },
@@ -613,7 +592,7 @@ describe('native type data migration', () => {
     await db.execute(sql`UPDATE definition_backups SET payload = payload || ' ' WHERE id = ${backupId}`)
     await expect(db.batch(stale.items)).rejects.toSatisfy(isD1BatchError)
     const failed = await prepareApplyContentTypeChangeD1(db, admin, input, {
-      ...typeChangeDeps, prepareOutbox: prepare => prepare.prepare(sql`INSERT INTO outbox VALUES (NULL, NULL)`),
+      ...typeChangeDeps, onChange: () => [sql`INSERT INTO outbox VALUES (NULL, NULL)`],
     }, opts)
     await expect(db.batch(failed.items)).rejects.toSatisfy(isD1BatchError)
     expect(await db.execute(sql`SELECT excerpt FROM content_entries WHERE id = 'root'`)).toEqual([{ excerpt: 'Saved for recovery' }])
@@ -733,10 +712,10 @@ describe('native D1 Content backup restore', () => {
     expect(await db.execute(sql`SELECT id FROM audit WHERE json_extract(event, '$.kind') = 'backupRestored'`)).toHaveLength(1)
     await expect(prepareRestoreContentBackupD1(db, admin, input, {
       ...typeChangeDeps,
-      authorize(reader, principal, key) {
+      authorization: { async assert(reader, actor, action, key) {
         if (key === 'book') throw new ContentDefinitionError('authorization-drift', 'restore grant denied')
-        return typeChangeDeps.authorize(reader, principal, key)
-      },
+        return typeChangeDeps.authorization.assert(reader, actor, action, key)
+      } },
     }, destructive)).rejects.toMatchObject({ code: 'authorization-drift' })
   })
 
@@ -763,7 +742,7 @@ describe('native D1 Content backup restore', () => {
     await expect(db.batch(ready.items)).rejects.toSatisfy(isD1BatchError)
     await db.execute(sql`UPDATE definition_backups SET payload = RTRIM(payload)`)
     const late = await prepareRestoreContentBackupD1(db, admin, input, {
-      ...typeChangeDeps, prepareOutbox: prepare => prepare.prepare(sql`INSERT INTO outbox VALUES (NULL,NULL)`),
+      ...typeChangeDeps, onChange: () => [sql`INSERT INTO outbox VALUES (NULL,NULL)`],
     }, destructive)
     await expect(db.batch(late.items)).rejects.toSatisfy(isD1BatchError)
     expect(await db.execute(sql`SELECT excerpt,featured_media FROM content_entries WHERE id = 'restore-entry'`))

@@ -27,6 +27,7 @@ const KNOWN_PROVIDERS = new Set([
 export const emailCatchallDomainAdapter: FraudAdapter<SignupCtx> = {
   key: 'email-catchall-domain',
   points: ['SIGNUP'],
+  needs: ['signupsByDomain'],
   async evaluate(ctx: SignupCtx, cfg: AdapterConfig): Promise<FraudSignal | null> {
     if (!ctx.refereeEmail) return null
     const domain = ctx.refereeEmail.toLowerCase().split('@')[1] ?? ''
@@ -36,7 +37,7 @@ export const emailCatchallDomainAdapter: FraudAdapter<SignupCtx> = {
     const windowHours = Number(cfg.params?.['windowHours'] ?? 24)
     if (!Number.isInteger(windowHours) || windowHours <= 0 || windowHours > 8760) return null
 
-    const cnt = await ctx.host.countSignupsByEmailDomainInWindow(domain, windowHours)
+    const cnt = await ctx.host.signupsByDomain!(domain, windowHours)
 
     if (cnt < threshold) return null
 

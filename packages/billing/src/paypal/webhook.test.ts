@@ -4,9 +4,9 @@ import { PGlite } from '@electric-sql/pglite'
 import { drizzle } from 'drizzle-orm/pglite'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { type TransactionalDatabase, withTransactionIdentity } from '@openprim/db'
-import { appendEntry, ledgerEntries, type LedgerSchema, ledgerSchema } from '@openprim/ledger'
+import { dbLedger, ledgerEntries, type LedgerSchema, ledgerSchema } from '@openprim/ledger'
 import { memoryDedupStore } from '../dedup-store.test-support.js'
-import { confirmRefund, confirmSettlement, ingestWebhook, type LedgerSeam, type ProviderEvent, type SettlementPreflight } from '../index.js'
+import { confirmRefund, confirmSettlement, ingestWebhook, type ProviderEvent, type SettlementPreflight } from '../index.js'
 import { PaypalProvider } from './index.js'
 
 type Json = Record<string, unknown>
@@ -70,11 +70,8 @@ function app(provider: PaypalProvider, settlementPreflight?: SettlementPreflight
   const booked: Array<{ key: string; delta: bigint }> = []
   const seen: ProviderEvent[] = []
   const deps = {
-    provider, db: {} as never, dedupStore: memoryDedupStore(),
-    ledger: { appendEntry: Object.assign(
-      async (_db: unknown, { key, delta }: { key: string; delta: bigint }) => { booked.push({ key, delta }); return { inserted: true, id: key } },
-      { knowsSameAs: true },
-    ) },
+    provider, dedupStore: memoryDedupStore(),
+    ledger: { append: async ({ key, delta }: { key: string; delta: bigint }) => { booked.push({ key, delta }); return { inserted: true, id: key } } },
     dispatch: async (event: ProviderEvent) => { seen.push(event) },
     ...(settlementPreflight ? { settlementPreflight } : {}),
   }
@@ -88,14 +85,14 @@ describe('a payment of a subscription', () => {
     const { parse, reads } = paypal()
     const event = await parse(paid({ id: 'SALE1', state: 'completed', amount: { total: '99.00', currency: 'EUR' } }))
     expect(event).toMatchObject({
-      eventId: 'WH-PAID', kind: 'settlement', chargeKey: 'SALE1', providerRef: 'SALE1', amount: 1200, amountMinor: 1200n, currency: 'USD',
+      eventId: 'WH-PAID', kind: 'settlement', chargeKey: 'SALE1', providerRef: 'SALE1', amount: 1200n, currency: 'USD',
       subscriptionId: SUBSCRIPTION, period: '2026-07', paidAt: '2026-07-04T10:00:00.000Z',
     })
     expect(reads).toEqual(['/v1/payments/sale/SALE1'])
   })
 
   it.each(['partially_refunded', 'refunded'])('is still reported in full when it is %s by now', async (state) => {
-    await expect(paypal({ sales: [sale({ state })] }).parse(paid())).resolves.toMatchObject({ kind: 'settlement', amount: 1200 })
+    await expect(paypal({ sales: [sale({ state })] }).parse(paid())).resolves.toMatchObject({ kind: 'settlement', amount: 1200n })
   })
 
   it.each([
@@ -123,11 +120,8 @@ describe('a payment of a subscription', () => {
     expect(seen).toMatchObject([{ kind: 'settlement', chargeKey: 'SALE1', subscriptionId: SUBSCRIPTION }])
   })
 
-  it.each<[string, (event: Parameters<SettlementPreflight>[0]) => boolean]>([
-    ['chargeKey, which has the subscription and the month there', ({ chargeKey }) => chargeKey === `${SUBSCRIPTION}:2026-07`],
-    ['subscriptionId', ({ subscriptionId }) => subscriptionId === SUBSCRIPTION],
-  ])('is settled when settlementPreflight finds the subscription by %s', async (_name, isKnown) => {
-    const { deliver, booked, seen } = app(paypal().provider, async (event) => isKnown(event) ? 'accept' : 'reject')
+  it('is settled when settlementPreflight finds the subscription, and has the same event there', async () => {
+    const { deliver, booked, seen } = app(paypal().provider, async (event) => event.subscriptionId === SUBSCRIPTION && event.chargeKey === 'SALE1' ? 'accept' : 'reject')
     expect(await deliver(paid())).toBe(200)
     expect(booked).toEqual([{ key: 'charge:SALE1', delta: 1200n }])
     expect(seen).toMatchObject([{ kind: 'settlement', chargeKey: 'SALE1' }])
@@ -157,7 +151,7 @@ describe('a payment of a subscription', () => {
 })
 
 describe('a refund of a subscription payment', () => {
-  const expected = { eventId: 'WH-REFUNDED', kind: 'refund', chargeKey: 'SALE1', refundKey: 'refund:SALE1:REFUND1', providerChargeId: 'SALE1', providerRef: 'REFUND1', amount: 325, currency: 'USD', subscriptionId: SUBSCRIPTION }
+  const expected = { eventId: 'WH-REFUNDED', kind: 'refund', chargeKey: 'SALE1', refundKey: 'refund:SALE1:REFUND1', providerChargeId: 'SALE1', providerRef: 'REFUND1', amount: 325n, currency: 'USD', subscriptionId: SUBSCRIPTION }
 
   it.each([
     ['names only the payment', refund()],
@@ -258,7 +252,7 @@ describe('a message', () => {
 describe('the ledger', () => {
   const client = new PGlite()
   const db = withTransactionIdentity(drizzle(client, { schema: ledgerSchema })) as unknown as TransactionalDatabase<LedgerSchema>
-  const bag = { ledger: { appendEntry: appendEntry as LedgerSeam['appendEntry'] }, db }
+  const bag = { ledger: dbLedger(db) }
   beforeAll(async () => {
     await client.exec(`CREATE TABLE ledger_entries (
       id uuid PRIMARY KEY DEFAULT gen_random_uuid(), delta bigint NOT NULL, currency text, reason text NOT NULL, ref jsonb,
@@ -329,7 +323,7 @@ describe('the ledger', () => {
       const payments = await provider.listSubscriptionTransactions({ subscriptionId: SUBSCRIPTION, startAt: time('01'), endAt: time('31') })
       for (const { id, at, gross } of payments) {
         await confirmSettlement(id, {
-          amount: Number(gross.amountMinor), currency: gross.currency,
+          amount: gross.amountMinor, currency: gross.currency,
           providerRef: id, subscriptionId: SUBSCRIPTION, period: at.slice(0, 7), paidAt: at,
         }, bag)
       }
@@ -347,7 +341,7 @@ describe('the ledger', () => {
       const result = await paypal({ answer: response }).provider.refundSale(request)
       if (result.kind !== 'confirmed') throw new Error(result.kind)
       await confirmRefund((own ? undefined : result.refundKey) ?? request.refundKey, {
-        chargeKey, amount: Number(result.amountMinor), currency: result.currency,
+        chargeKey, amount: result.amountMinor, currency: result.currency,
         providerRef: result.providerRefundId, providerChargeId: request.providerChargeId, requestKey: request.refundKey,
       }, bag)
     }

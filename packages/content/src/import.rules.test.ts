@@ -7,7 +7,6 @@ import { exportContent, exportContentD1 } from './export.js'
 import {
   createDbContentImportJournal,
   planContentImport,
-  planContentImportD1,
   preparePublishContentImportD1,
   prepareResumeContentImportD1,
   prepareStartContentImportD1,
@@ -23,18 +22,16 @@ import {
   type ContentImportSession,
 } from './import.js'
 import { admin, bookType } from './lifecycle.test-helpers.js'
-import { canonicalContentMigrationHash, contentModelForwardMigrationSql } from './migrations/content-model.js'
+import { canonicalContentMigrationHash } from './canonical-hash.js'
 import { normalizeContentTypeDefinition } from './registry.js'
-import { contentRevisionsMigrationSql } from './revisions.js'
 import { contentSchema } from './schema.js'
 import { normalizeContentStatusDefinition } from './status.js'
-import { contentTaxonomyMigrationSql } from './taxonomy.js'
+import { pushSchema } from './tables.js'
 
 const fixed = '2026-08-22T00:00:00.000Z'
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
 const limits = { maxBytes: 2_000_000, maxDefinitions: 100, maxEntries: 100, maxRevisions: 100, batchSize: 10 }
 const allow: ContentImportAuthorization = { assert: async () => ({ policyVersion: 'policy-1' }) }
-const effects = { audit: { record: async () => {} }, outbox: { enqueue: async () => {} } }
 const clean: ContentImportDependencies = { sanitize: (html) => html.replace(/<script>.*?<\/script>/g, '') }
 const cleanups: (() => Promise<unknown>)[] = []
 afterEach(async () => { await Promise.all(cleanups.splice(0).map((cleanup) => cleanup())) })
@@ -62,17 +59,14 @@ const command = (plan: ContentImportPlan, session: ContentImportSession): Conten
 async function postgres(): Promise<Site> {
   const db = createPgliteClient({ schema: contentSchema })
   cleanups.push(() => db.$client.close())
-  await db.$client.exec(`CREATE TABLE content_entries (id uuid PRIMARY KEY, slug text NOT NULL, type text NOT NULL, title text NOT NULL,
-    body text NOT NULL, status text NOT NULL, visibility text NOT NULL, published_at timestamptz(3), author text NOT NULL,
-    created_at timestamptz(3) NOT NULL, updated_at timestamptz(3) NOT NULL)`)
-  for (const statement of [...contentModelForwardMigrationSql('postgres'), contentRevisionsMigrationSql(), contentTaxonomyMigrationSql()]) await db.$client.exec(statement)
+  await pushSchema(db as never)
   const journal = createDbContentImportJournal()
   return {
     query: (query) => db.transaction((tx) => tx.execute(query)) as never,
-    plan: (bundle, request) => db.transaction((tx) => planContentImport(tx, request.authorization ?? allow, admin, bundle, planInput(request))),
-    start: (bundle, plan) => db.transaction((tx) => startContentImport(tx, journal, allow, admin, bundle, startInput(plan))),
-    resume: (bundle, plan, session, deps = clean) => db.transaction((tx) => resumeContentImport(tx, journal, allow, admin, bundle, session.id, command(plan, session), deps)),
-    publish: (plan, session) => db.transaction((tx) => publishContentImport(tx, journal, allow, effects, admin, session.id, command(plan, session))),
+    plan: (bundle, request) => db.transaction((tx) => planContentImport(tx, admin, request.authorization ?? allow, bundle, planInput(request))),
+    start: (bundle, plan) => db.transaction((tx) => startContentImport(tx, admin, journal, allow, bundle, startInput(plan))),
+    resume: (bundle, plan, session, deps = clean) => db.transaction((tx) => resumeContentImport(tx, admin, journal, allow, bundle, session.id, command(plan, session), deps)),
+    publish: (plan, session) => db.transaction((tx) => publishContentImport(tx, admin, journal, allow, undefined, session.id, command(plan, session))),
     export: (type) => db.transaction((tx) => exportContent(tx, admin, { typeKeys: [type], includeRevisions: true, limits }, { audit: { recordOverride: async () => {} } })),
   }
 }
@@ -81,17 +75,8 @@ async function d1(): Promise<Site> {
   const worker = new Miniflare({ modules: true, script: 'export default { fetch() { return new Response("ok") } }', d1Databases: ['DB'] })
   cleanups.push(() => worker.dispose())
   const binding = await worker.getD1Database('DB')
-  const statements = [
-    `CREATE TABLE content_entries (id TEXT PRIMARY KEY, slug TEXT NOT NULL, type TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL, status TEXT NOT NULL,
-      visibility TEXT NOT NULL, published_at TEXT, author TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
-    ...contentModelForwardMigrationSql('d1'),
-    `CREATE TABLE content_revisions (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, entry_id TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL,
-      slug TEXT NOT NULL, type TEXT NOT NULL, term_ids TEXT NOT NULL, snapshot TEXT, editor TEXT NOT NULL, created_at TEXT NOT NULL, host_session_id TEXT)`,
-    'CREATE TABLE content_terms (id TEXT PRIMARY KEY, taxonomy TEXT NOT NULL, slug TEXT NOT NULL, name TEXT NOT NULL, parent_id TEXT, depth INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, host_session_id TEXT)',
-    'CREATE TABLE content_entry_terms (entry_id TEXT NOT NULL, term_id TEXT NOT NULL, PRIMARY KEY (entry_id, term_id))',
-  ]
-  for (let at = 0; at < statements.length; at += 50) await binding.batch(statements.slice(at, at + 50).map((statement) => binding.prepare(statement)))
   const client = createD1Client(binding as never)
+  await pushSchema(client as never)
   let sent = 0
   const db = { execute: (query: SQLWrapper) => { sent++; return client.execute(query) }, prepare: client.prepare } as never
   const commit = async (prepared: { items: Parameters<typeof client.batch>[0]; result: ContentImportSession }) => {
@@ -101,10 +86,10 @@ async function d1(): Promise<Site> {
   }
   return {
     query: (query) => client.execute(query) as never,
-    plan: (bundle, request) => planContentImportD1(db, request.authorization ?? allow, admin, bundle, planInput(request)),
-    start: async (bundle, plan) => commit(await prepareStartContentImportD1(db, allow, admin, bundle, startInput(plan)) as never),
-    resume: async (bundle, plan, session, deps = clean) => commit(await prepareResumeContentImportD1(db, allow, admin, bundle, session.id, command(plan, session), deps) as never),
-    publish: async (plan, session) => commit(await preparePublishContentImportD1(db, allow, admin, session.id, command(plan, session)) as never),
+    plan: (bundle, request) => planContentImport(db, admin, request.authorization ?? allow, bundle, planInput(request)),
+    start: async (bundle, plan) => commit(await prepareStartContentImportD1(db, admin, allow, bundle, startInput(plan)) as never),
+    resume: async (bundle, plan, session, deps = clean) => commit(await prepareResumeContentImportD1(db, admin, allow, bundle, session.id, command(plan, session), deps) as never),
+    publish: async (plan, session) => commit(await preparePublishContentImportD1(db, admin, allow, session.id, command(plan, session)) as never),
     export: (type) => exportContentD1(client as never, admin, { typeKeys: [type], includeRevisions: true, limits }),
     statements: () => sent,
   }
@@ -307,7 +292,7 @@ describe.each([['Postgres', postgres], ['D1', d1]] as const)('content import on 
     const status = await bundleOf({ types: [{ key: 'book', taxonomies, statusKeys }], statuses: [{ key: 'live' }, { key: 'review', label: 'Changed' }], taxonomies })
     expect(asked(await site.plan(status, { types: ['book'] }), 'page')).toEqual(['manageType', 'migrateAll'])
 
-    const onlyBooks: ContentImportAuthorization = { assert: async (_db, _principal, _action, input) => {
+    const onlyBooks: ContentImportAuthorization = { assert: async (_db, _actor, _action, input) => {
       if (input.requiredAuthority.some(({ typeKey }) => typeKey !== 'book')) throw new Error('not allowed')
       return { policyVersion: 'policy-1' }
     } }

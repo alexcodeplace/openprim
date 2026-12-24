@@ -55,25 +55,10 @@
       "import": "./dist/migrate.js",
       "default": "./dist/migrate.js"
     },
-    "./revisions": {
-      "types": "./dist/revisions.d.ts",
-      "import": "./dist/revisions.js",
-      "default": "./dist/revisions.js"
-    },
     "./taxonomy": {
       "types": "./dist/taxonomy.d.ts",
       "import": "./dist/taxonomy.js",
       "default": "./dist/taxonomy.js"
-    },
-    "./taxonomy/migrate": {
-      "types": "./dist/taxonomy.migrate.d.ts",
-      "import": "./dist/taxonomy.migrate.js",
-      "default": "./dist/taxonomy.migrate.js"
-    },
-    "./search-sqlite": {
-      "types": "./dist/search-sqlite.d.ts",
-      "import": "./dist/search-sqlite.js",
-      "default": "./dist/search-sqlite.js"
     },
     "./schema": {
       "types": "./dist/schema.d.ts",
@@ -91,7 +76,8 @@
   },
   "dependencies": {
     "@openprim/db": "workspace:^",
-    "@openprim/search": "workspace:^"
+    "@openprim/search": "workspace:^",
+    "@openprim/util": "workspace:^"
   },
   "peerDependencies": {
     "drizzle-orm": "catalog:"
@@ -101,7 +87,6 @@
     "@embedded-postgres/linux-x64": "18.4.0-beta.17",
     "@openprim/db": "workspace:*",
     "@openprim/search": "workspace:*",
-    "@openprim/util": "workspace:*",
     "@tooling/pg-template": "workspace:^",
     "@tooling/tsdown-config": "workspace:*",
     "@tooling/vitest-config": "workspace:^",

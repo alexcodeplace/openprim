@@ -1,5 +1,6 @@
 import type Stripe from 'stripe'
 import type { RefundReconciliationRequest, RefundReconciliationResult } from './index.js'
+import { toStripeAmount } from './stripe-amount.js'
 import { captureRecovery } from './stripe-refund-input.js'
 
 const unknownResult = (): RefundReconciliationResult => ({ kind: 'pending_or_unknown' })
@@ -17,6 +18,9 @@ function complete(candidate: Candidate | null, original: RefundReconciliationReq
 export async function readOriginalStripeRefund(client: Stripe, value: RefundReconciliationRequest): Promise<RefundReconciliationResult> {
   const original = captureRecovery(value)
   if (original === null) return { kind: 'definite_failure', code: 'INVALID_AMOUNT' }
+  let sent: number
+  // Stripe never got an amount that it doesn't take.
+  try { sent = toStripeAmount(original.amountMinor, original.currency) } catch { return { kind: 'definite_failure', code: 'INVALID_AMOUNT' } }
   const seen = new Set<string>()
   let cursor: string | undefined, candidate: Candidate | null = null
   try {
@@ -32,8 +36,7 @@ export async function readOriginalStripeRefund(client: Stripe, value: RefundReco
         seen.add(row.id); cursor = row.id
         if (object(row.metadata)?.platformRefundKey !== original.refundKey) continue
         const paymentIntent = typeof row.payment_intent === 'string' ? row.payment_intent : object(row.payment_intent)?.id
-        if (candidate !== null || paymentIntent !== original.providerChargeId || typeof row.amount !== 'number'
-          || !Number.isSafeInteger(row.amount) || row.amount <= 0 || BigInt(row.amount) !== original.amountMinor
+        if (candidate !== null || paymentIntent !== original.providerChargeId || row.amount !== sent
           || typeof row.currency !== 'string' || row.currency.toUpperCase() !== original.currency) return unknownResult()
         candidate = { id: row.id, status: row.status }
       }

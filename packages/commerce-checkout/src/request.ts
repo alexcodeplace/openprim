@@ -6,9 +6,10 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const CURRENCY_RE = /^[A-Z]{3}$/
 const MAX_MINOR = 9_223_372_036_854_775_807n
 
-type CopiedCheckoutInput = Omit<CheckoutInput, 'cartId'>
+type PriceMode = 'inclusive' | 'exclusive'
+type CopiedCheckoutInput = CheckoutInput & { priceMode: PriceMode }
 
-function validMode(value: unknown): value is CheckoutInput['priceMode'] {
+function validMode(value: unknown): value is PriceMode {
   return value === 'inclusive' || value === 'exclusive'
 }
 
@@ -21,14 +22,11 @@ export function copyCheckoutInput(input: CheckoutInput): CopiedCheckoutInput {
   }
   if (typeof input.buyerRef?.userId !== 'string' || !UUID_RE.test(input.buyerRef.userId)
     || typeof input.currency !== 'string' || !CURRENCY_RE.test(input.currency)
-    || typeof input.buyerCountry !== 'string' || !/^[A-Z]{2}$/.test(input.buyerCountry)
-    || !validMode(input.priceMode)) throw new CheckoutValidationError('INVALID_INPUT')
+    || typeof input.buyerCountry !== 'string' || !/^[A-Z]{2}$/.test(input.buyerCountry)) throw new CheckoutValidationError('INVALID_INPUT')
   const cart = input.cart
   // The buyer's cart may be full, so don't tell them that it's empty.
-  if (!cart && input.cartId !== undefined) throw new CheckoutValidationError('INVALID_INPUT')
-  if (!cart || !Array.isArray(cart.lines) || cart.lines.length === 0) {
-    throw new CheckoutValidationError('EMPTY_CART')
-  }
+  if (!cart || !Array.isArray(cart.lines)) throw new CheckoutValidationError('INVALID_INPUT')
+  if (cart.lines.length === 0) throw new CheckoutValidationError('EMPTY_CART')
   if (cart.lines.length > 256 || typeof cart.currency !== 'string' || !CURRENCY_RE.test(cart.currency)) {
     throw new CheckoutValidationError('INVALID_INPUT')
   }
@@ -54,10 +52,13 @@ export function copyCheckoutInput(input: CheckoutInput): CopiedCheckoutInput {
       vendorId: null,
     }
   })
+  // An order has one, so prices with and without tax can't be in one cart.
+  const { priceMode } = lines[0]!.price
+  if (lines.some((line) => line.price.priceMode !== priceMode)) throw new CheckoutValidationError('INVALID_INPUT')
   return {
     idempotencyKey: input.idempotencyKey,
     buyerRef: { userId: input.buyerRef.userId.toLowerCase() },
-    currency: input.currency, priceMode: input.priceMode, buyerCountry: input.buyerCountry,
+    currency: input.currency, priceMode, buyerCountry: input.buyerCountry,
     cart: { id: 'checkout-request', currency: cart.currency, lines,
       subtotal: lines.reduce((sum, line) => sum + line.price.amount * BigInt(line.qty), 0n) },
   }

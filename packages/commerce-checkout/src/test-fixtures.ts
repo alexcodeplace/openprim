@@ -17,28 +17,6 @@ export const OTHER_USER_ID = '44444444-4444-4444-8444-444444444444'
 export const VARIANT_DIGITAL = '22222222-2222-4222-8222-222222222222'
 export const VARIANT_STALE = '55555555-5555-4555-8555-555555555555'
 
-export function createTrackingLedger() {
-  const insertedKeys = new Set<string>()
-  const calls: Array<{ key: string; delta: bigint }> = []
-
-  return {
-    calls,
-    ledger: {
-      async appendEntry(
-        _db: unknown,
-        input: { key: string; delta: bigint; reason: string },
-      ) {
-        calls.push({ key: input.key, delta: input.delta })
-        if (insertedKeys.has(input.key)) {
-          return { inserted: false, id: null }
-        }
-        insertedKeys.add(input.key)
-        return { inserted: true, id: `le-${input.key}` }
-      },
-    },
-  }
-}
-
 export async function seedDigitalVariant(
   db: TransactionalDatabase<CheckoutDbSchema>,
   opts: {
@@ -101,7 +79,6 @@ export function buildCheckoutDeps(
     fulfillment: ReturnType<typeof fakeFulfillmentPorts>
   }> = {},
 ): CheckoutDeps {
-  const { ledger } = createTrackingLedger()
   const provider = overrides.provider ?? createFakePaymentProvider()
   const intentStore = overrides.intentStore ?? createFakeIntentStore()
   const fulfillment =
@@ -113,7 +90,6 @@ export function buildCheckoutDeps(
   return {
     db,
     provider,
-    ledger,
     intentStore,
     fulfillment,
   }
@@ -123,7 +99,6 @@ export function baseCheckoutInput(idempotencyKey: string = crypto.randomUUID()) 
   return {
     cart: { ...buildDigitalCart(VARIANT_DIGITAL, 1000n), id: `cart-${idempotencyKey}` },
     buyerRef: { userId: BUYER_ID },
-    priceMode: 'exclusive' as const,
     currency: 'USD',
     buyerCountry: 'DE',
     idempotencyKey,

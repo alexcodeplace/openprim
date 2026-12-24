@@ -1,6 +1,7 @@
 import { eq, sql } from 'drizzle-orm'
 import type { Querier, PostgresTransaction } from '@openprim/db'
-import type { Actor } from '@openprim/commerce-orders'
+import type { Actor } from '@openprim/util/actor'
+import { managesVendors } from './authz.js'
 import {
   CommissionRateError,
   VendorAuthorizationError,
@@ -40,11 +41,11 @@ async function rateInTerms<S extends MarketplaceDbSchema>(tx: PostgresTransactio
 /** For a vendor without settlement terms. With terms it throws `VendorTermsError`, unless `bps` is the rate in them. */
 export async function setVendorCommissionRate<S extends MarketplaceDbSchema>(
   tx: PostgresTransaction<S>,
+  actor: Actor,
   vendorId: string,
-  admin: Actor,
   bps: number,
 ): Promise<void> {
-  if (!admin.isAdmin) throw new VendorAuthorizationError()
+  if (!managesVendors(actor)) throw new VendorAuthorizationError()
   // bps lands in an integer() column — reject fractional/NaN before it truncates silently.
   if (!Number.isInteger(bps) || bps < 0 || bps > 10000) throw new CommissionRateError({ bps })
   if (!UUID_RE.test(vendorId)) throw new VendorNotFoundError({ vendorId })

@@ -4,20 +4,16 @@ import { drizzle } from 'drizzle-orm/node-postgres'
 import { getTableConfig } from 'drizzle-orm/pg-core'
 import pg from 'pg'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { isChargeFailedError } from '@openprim/billing'
-import { type PaypalCaptureResult, PaypalProvider } from '@openprim/billing/paypal'
+import { PaypalProvider } from '@openprim/billing/paypal'
 import type { StripeProvider } from '@openprim/billing/stripe'
 import { fulfillOrder, type FulfillmentDbSchema } from '@openprim/commerce-fulfillment'
-import { stockReservation } from '@openprim/commerce-inventory'
 import { order, orderLine, refundIntent } from '@openprim/commerce-orders'
-import { claimOrderRefundDispatch, getOrderFinance, requestOrderRefund } from '@openprim/commerce-orders/finance'
 import { executeRefund, resolvePendingRefund } from '@openprim/commerce-orders/returns'
 import { fromDrizzle, type Querier, type TransactionalDatabase, withTransactionIdentity } from '@openprim/db'
 import { ledgerEntries } from '@openprim/ledger'
 import { type AccountsDbSchema, pushAccountsSchema } from '@openprim/ledger/accounts'
+import { system } from '@openprim/util/actor'
 import { startPg } from '../pg-harness.js'
-import { claimPurchaseCharge, preparePurchase, purchaseSession, recordPurchaseOutcome, recordPurchaseRefundOutcome } from '../purchase.js'
-import { attribution, BUYER, deps as purchaseDeps, makePurchaseFixture, type PurchaseFixtureDb, request as purchaseRequest, resetPurchaseFixture } from '../purchase-fixture.test-support.js'
 import { settleCheckout } from '../settle.js'
 import { startCheckout } from '../start.js'
 import { stripeCheckout } from '../stripe/index.js'
@@ -25,7 +21,6 @@ import { getCheckoutStatus } from '../status.js'
 import { baseCheckoutInput, buildCheckoutDeps, buildDigitalCart, BUYER_ID, countGrantsForOrder, seedDigitalVariant, VARIANT_DIGITAL, VARIANT_STALE } from '../test-fixtures.js'
 import { createFakePaymentProvider, fakeFulfillmentPorts } from '../testing/index.js'
 import { checkoutPayment, type PaymentsDbSchema, paymentsDbSchema, paypalCheckout, type PaypalCheckoutSetup, pushPaymentsSchema } from './index.js'
-import { recordPaypalPurchase } from './purchase.js'
 
 type Json = Record<string, unknown>
 type Money = { currency_code: string; value: string }
@@ -145,6 +140,7 @@ describe('a checkout paid with PayPal', () => {
     db = started.db as unknown as Db
     pool = started.pool
     stop = started.stop
+    await pool.query('DROP TABLE ledger_entries')
     await expect(pushPaymentsSchema(db)).rejects.toMatchObject({ code: 'CHECKOUT_MIGRATE', message: expect.stringContaining('ledger_entries') })
     await pushAccountsSchema(db as unknown as Querier<AccountsDbSchema>)
     await pushPaymentsSchema(db)
@@ -251,7 +247,7 @@ describe('a checkout paid with PayPal', () => {
       purchase_units: [{ custom_id: `charge:${orderId}`, amount: { currency_code: 'USD', value: '11.90' } }],
       payment_source: { paypal: { experience_context: { return_url: `https://shop.example/paypal/return?lang=en&order=${orderId}`, cancel_url: 'https://shop.example/cart' } } },
     }])
-    await expect(getCheckoutStatus(buildCheckoutDeps(db), orderId, { userId: BUYER_ID })).resolves.toEqual({ status: 'charging', clientSecret: page(paymentId) })
+    await expect(getCheckoutStatus(buildCheckoutDeps(db), { userId: BUYER_ID }, orderId)).resolves.toEqual({ status: 'charging', clientSecret: page(paymentId) })
     expect(await shop.finish(orderId)).toEqual({ status: 'charging', clientSecret: page(paymentId) })
 
     shop.server.approve(paymentId)
@@ -592,7 +588,7 @@ describe('a checkout paid with PayPal', () => {
     const { orderId } = await startCheckout(deps, baseCheckoutInput())
     await pool.query(`UPDATE "order" SET created_at = now() - interval '3 days', updated_at = now() - interval '3 days' WHERE id = $1`, [orderId])
     expect([await shop.finishOpen(), await shop.finish(orderId), await status(orderId)]).toEqual([0, null, 'charging'])
-    await expect(settleCheckout(deps, orderId, 'pi_1', 1190, 'USD')).resolves.toMatchObject({ status: 'paid' })
+    await expect(settleCheckout(deps, orderId, 'pi_1', 1190n, 'USD')).resolves.toMatchObject({ status: 'paid' })
   })
 
   it('refuses a checkout that was started with another provider, and never touches its order', async () => {
@@ -622,11 +618,11 @@ describe('a checkout paid with PayPal', () => {
     const { orderId, paymentId } = await paid(shop)
     const part = await all(orderId, 190n)
     const calls = shop.server.calls.length
-    for (const capabilities of [[], ['orders.read'], new Set(['orders.read']), 'orders.manage']) {
+    for (const capabilities of [[], ['orders.read'], 'orders.manage' as unknown as string[]]) {
       await expect(shop.refund({ userId: BUYER_ID, capabilities }, orderId, part, 'one')).rejects.toMatchObject({ code: 'ORDER_NOT_FOUND' })
     }
     expect([shop.server.calls.length, await booked(orderId)]).toEqual([calls, [1190n]])
-    expect(await shop.refund({ userId: 'staff-1', capabilities: new Set(['orders.manage']) }, orderId, part, 'one')).toEqual({ kind: 'refunded' })
+    expect(await shop.refund({ userId: 'staff-1', capabilities: ['orders.manage'] }, orderId, part, 'one')).toEqual({ kind: 'refunded' })
     expect(shop.server.sentInAll(paymentId)).toBe(190)
   })
 
@@ -675,7 +671,7 @@ describe('a checkout paid with PayPal', () => {
   it('books no payment that is not from this checkout', async () => {
     const shop = open()
     const sale = `SALE${crypto.randomUUID()}`
-    vi.spyOn(shop.paypal, 'parseWebhook').mockResolvedValue({ eventId: 'WH-sale', kind: 'settlement', chargeKey: sale, providerRef: sale, amount: 500, currency: 'USD' })
+    vi.spyOn(shop.paypal, 'parseWebhook').mockResolvedValue({ eventId: 'WH-sale', kind: 'settlement', chargeKey: sale, providerRef: sale, amount: 500n, currency: 'USD' })
     expect(await shop.event('PAYMENT.SALE.COMPLETED', { id: sale })).toBe(200)
     expect(await booked(sale)).toEqual([])
   })
@@ -975,7 +971,7 @@ describe('a checkout paid with PayPal', () => {
     it('is never sent by the timer when it was not asked for here', async () => {
       const shop = open()
       const { orderId, paymentId } = await paid(shop)
-      await executeRefund(db, orderId, await all(orderId, 190n), async () => ({ kind: 'pending' }), { isAdmin: true }, { operationId: 'other' })
+      await executeRefund(db, system, orderId, await all(orderId, 190n), async () => ({ kind: 'pending' }), { operationId: 'other' })
       await wait(orderId, '10 minutes')
       expect(await shop.finishOpen()).toBe(1)
       expect([shop.server.sentInAll(paymentId), await booked(orderId)]).toEqual([0, [1190n]])
@@ -1130,136 +1126,5 @@ describe('a checkout paid with PayPal', () => {
     const left = await pool.query(`SELECT count(*)::int AS open FROM pg_stat_activity WHERE application_name LIKE 'stops-%'`)
     expect(left.rows[0].open).toBeLessThan(10)
     expect([await status(orderId), await booked(orderId), shop.server.sentInAll(paymentId)]).toEqual(['partially_refunded', [1190n, -190n], 190])
-  })
-})
-
-describe('a purchase paid with PayPal', () => {
-  let db: PurchaseFixtureDb
-  beforeAll(async () => { db = await makePurchaseFixture() }, 120_000)
-  beforeEach(async () => {
-    await resetPurchaseFixture(db)
-    vi.spyOn(console, 'error').mockImplementation(() => {})
-  })
-  afterEach(() => { vi.restoreAllMocks() })
-  afterAll(async () => { await db?.$client.close() })
-
-  const config = purchaseDeps()
-  config.markets[0]!.provider = 'paypal'
-  const actor = { userId: BUYER }
-
-  /** Claims a purchase and makes PayPal's order for it. */
-  async function open() {
-    const { server, paypal } = fakePaypal('BUY')
-    const recordPurchase = (purchaseId: string, result: PaypalCaptureResult | null) => recordPaypalPurchase({ db, purchaseDeps: config }, purchaseId, result)
-    const { id } = await db.transaction((tx) => preparePurchase(tx, config, actor, purchaseRequest(), attribution))
-    const claim = await db.transaction((tx) => claimPurchaseCharge(tx, config, actor, id))
-    const charge = claim!.request!
-    const charged = await paypal.charge({ ...charge, paypal: { returnUrl: 'https://shop.example/paypal/return', cancelUrl: 'https://shop.example/cart' } })
-    if (charged.kind !== 'requires_client_action') throw new Error(`Expected an approval page, got ${charged.kind}`)
-    const request = { ...charge, providerRef: charged.providerRef }
-    const capture = () => paypal.captureOrder(request).catch((error: unknown) => {
-      if (isChargeFailedError(error)) return null
-      throw error
-    })
-    return { id, server, paypal, request, capture, record: async () => recordPurchase(id, await capture()), recordPurchase }
-  }
-
-  it('waits for the approval and for PayPal, then is paid, and refunded by the payment', async () => {
-    const { id, server, paypal, request, record } = await open()
-    expect((await record()).state).toBe('unknown')
-    server.captureStatus = 'PENDING'
-    server.approve(request.providerRef)
-    expect((await record()).state).toBe('unknown')
-    server.unit(request.providerRef).payments!.captures[0]!.status = 'COMPLETED'
-    const paid = await record()
-    expect(paid).toMatchObject({ state: 'paid', providerRef: `CAP${request.providerRef}` })
-
-    const { items } = (await getOrderFinance(db, { isAdmin: true }, paid.orderId))!
-    const { id: refundId } = await db.transaction((tx) => requestOrderRefund(tx, { isAdmin: true }, {
-      orderId: paid.orderId, operationId: 'one-item', items: [{ itemId: items[0]!.id, amountMinor: items[0]!.totalMinor }],
-    }))
-    const refund = (await db.transaction((tx) => claimOrderRefundDispatch(tx, refundId)))!
-    const returned = await paypal.refund({
-      refundId, refundKey: refund.refundKey, chargeKey: refund.chargeKey, providerChargeId: refund.providerChargeRef!, amount: Number(refund.externalMinor),
-    })
-    if (returned.kind !== 'refunded') throw new Error(`Expected a refund, got ${returned.kind}`)
-    await expect(db.transaction((tx) => recordPurchaseRefundOutcome(tx, config, id, refundId, {
-      kind: 'refunded', provider: 'paypal', providerRef: returned.providerRef, amountMinor: BigInt(returned.amount), currency: returned.currency,
-    }))).resolves.toBeDefined()
-    expect(server.unit(request.providerRef).payments!.refunds).toHaveLength(1)
-  })
-
-  it('is paid once when the return page, the webhook and the timer all record it', async () => {
-    const { server, request, record } = await open()
-    server.approve(request.providerRef)
-    const [first, ...others] = await Promise.all([record(), record(), record()])
-    expect(first!.state).toBe('paid')
-    expect(others).toEqual([first, first])
-    await new Promise((resolve) => setTimeout(resolve, 5))
-    expect(await record()).toEqual(first)
-    expect(await db.select().from(ledgerEntries)).toHaveLength(1)
-  })
-
-  it('says how to record it when it is recorded as pending, and is paid after that', async () => {
-    const { id, server, request, record } = await open()
-    const pending = (providerRef: string) => db.transaction((tx) => recordPurchaseOutcome(tx, config, id, {
-      kind: 'pending', provider: 'paypal', providerRef, amountMinor: BigInt(request.amount), currency: request.currency,
-    }))
-    await expect(pending(request.providerRef)).rejects.toMatchObject({
-      code: 'PURCHASE_INVALID_INPUT', field: 'outcome.kind', message: expect.stringContaining("'unknown' until PayPal has the money"),
-    })
-    server.approve(request.providerRef)
-    expect((await record()).state).toBe('paid')
-  })
-
-  it('is paid with a reference that was saved before', async () => {
-    const { id, server, request, record } = await open()
-    const providerRef = `CAP${request.providerRef}`
-    await db.update(purchaseSession).set({ providerRef }).where(eq(purchaseSession.id, id))
-    await expect(db.transaction((tx) => recordPurchaseOutcome(tx, config, id, {
-      kind: 'pending', provider: 'paypal', providerRef, amountMinor: BigInt(request.amount), currency: request.currency,
-    }))).resolves.toMatchObject({ state: 'committed', providerRef })
-    server.approve(request.providerRef)
-    expect(await record()).toMatchObject({ state: 'paid', providerRef })
-  })
-
-  it('says so once when PayPal had sent part of the money back before it was recorded', async () => {
-    const { id, server, request, record } = await open()
-    server.approve(request.providerRef)
-    server.capture(server.orders.get(request.providerRef)!)
-    const { captures, refunds } = server.unit(request.providerRef).payments!
-    captures[0]!.status = 'PARTIALLY_REFUNDED'
-    refunds.push({ id: 'REF1', status: 'COMPLETED', amount: { currency_code: request.currency, value: '1.90' } })
-    expect((await record()).state).toBe('paid')
-    expect((await record()).state).toBe('paid')
-    expect(console.error).toHaveBeenCalledTimes(1)
-    expect(console.error).toHaveBeenCalledWith(expect.stringContaining(`Look at purchase ${id}: it's booked in full, but PayPal had sent back 190 of ${request.amount} USD`))
-
-    const { orderId } = await record()
-    const { items } = (await getOrderFinance(db, { isAdmin: true }, orderId))!
-    const { id: refundId } = await db.transaction((tx) => requestOrderRefund(tx, { isAdmin: true }, { orderId, operationId: 'REF1', items: [{ itemId: items[0]!.id, amountMinor: 190n }] }))
-    await db.transaction((tx) => claimOrderRefundDispatch(tx, refundId))
-    await db.transaction((tx) => recordPurchaseRefundOutcome(tx, config, id, refundId, { kind: 'refunded', provider: 'paypal', providerRef: 'REF1', amountMinor: 190n, currency: 'USD' }))
-    expect((await db.select().from(ledgerEntries)).map((entry) => entry.delta)).toEqual([BigInt(request.amount), -190n])
-  })
-
-  it('is given up with null, and its stock is free again', async () => {
-    const { id, record, recordPurchase } = await open()
-    expect((await record()).state).toBe('unknown')
-    expect((await recordPurchase(id, null)).state).toBe('cancelled')
-    expect((await db.select().from(stockReservation)).map((row) => row.releasedAt !== null)).toEqual([true, true])
-  })
-
-  it('is cancelled when PayPal refuses for good, and says so when money comes after that', async () => {
-    const { id, server, request, record } = await open()
-    server.approve(request.providerRef)
-    server.refuseCapture = () => refusal('PAYER_CANNOT_PAY')
-    const cancelled = await record()
-    expect(cancelled.state).toBe('cancelled')
-    expect(await record()).toEqual(cancelled)
-    expect(console.error).not.toHaveBeenCalled()
-    server.capture(server.orders.get(request.providerRef)!)
-    expect(await record()).toEqual(cancelled)
-    expect(console.error).toHaveBeenCalledWith(expect.stringContaining(`Look at purchase ${id}`))
   })
 })

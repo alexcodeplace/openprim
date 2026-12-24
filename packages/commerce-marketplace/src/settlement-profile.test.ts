@@ -4,6 +4,7 @@ import { createPgliteClient } from '@openprim/db/pglite'
 import { isTransactionCapabilityError, type PostgresTransaction } from '@openprim/db'
 import { openAccount, creditAccount, getAccountBalance, pushAccountsSchema } from '@openprim/ledger/accounts'
 import { quoteShipping } from '@openprim/commerce-fulfillment/shipping'
+import { system } from '@openprim/util/actor'
 import { applyAsVendor, isVendorTermsError, pushSchema, setVendorCommissionRate } from './index.js'
 import { vendor } from './schema.js'
 import {
@@ -16,7 +17,7 @@ import {
 const OWNER = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
 const OTHER = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
 const ADMIN = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
-const owner = { userId: OWNER }, admin = { userId: ADMIN, isAdmin: true }
+const owner = { userId: OWNER, capabilities: [] }, admin = { userId: ADMIN, capabilities: ['orders.manage', 'vendors.manage', 'affiliate.manage'] }
 let db: ReturnType<typeof createPgliteClient<typeof marketplaceSettlementSchema>>
 const application = (operationId = 'application') => ({ operationId, name: 'Independent Seller' })
 function shipping(): SellerShippingInput {
@@ -63,12 +64,14 @@ describe('seller onboarding and immutable settlement policy', () => {
   })
   it('scopes seller profile and admin listing using real user identity rather than vendor injection', async () => {
     const created = await db.transaction(tx => applySeller(tx, owner, application()))
-    expect(await getSellerProfile(db, { userId: OTHER, vendorId: created.vendorId })).toBeNull()
+    expect(await getSellerProfile(db, { userId: OTHER, capabilities: [], vendorId: created.vendorId })).toBeNull()
     expect(await getAdminSellerProfile(db, admin, created.vendorId)).toEqual(created)
     await expect(getAdminSellerProfile(db, owner, created.vendorId)).rejects.toMatchObject({ code: 'SELLER_FORBIDDEN' })
-    await expect(listSellerApplications(db, { userId: OWNER, isAdmin: 'true' as unknown as boolean }, { limit: 1 }))
-      .rejects.toMatchObject({ code: 'SELLER_INVALID_INPUT' })
-    await expect(listSellerApplications(db, { isAdmin: true }, { limit: 1 })).rejects.toMatchObject({ code: 'SELLER_INVALID_INPUT' })
+    await expect(listSellerApplications(db, { userId: OWNER, capabilities: ['orders.manage', 'affiliate.manage'] }, { limit: 1 }))
+      .rejects.toMatchObject({ code: 'SELLER_FORBIDDEN' })
+    expect((await listSellerApplications(db, system, { limit: 1 })).items).toEqual([created])
+    // Who decided is saved, so it has to be a person.
+    await expect(db.transaction(tx => configureSellerTerms(tx, system, terms(created.vendorId)))).rejects.toMatchObject({ code: 'SELLER_INVALID_INPUT' })
     expect(await getAdminSellerProfile(db, admin, crypto.randomUUID())).toBeNull()
   })
   it('stores native shipping values with server-derived seller ownership and quote behavior', async () => {
@@ -166,7 +169,7 @@ describe('seller onboarding and immutable settlement policy', () => {
   })
   it('changes the rate of a seller with terms only together with their terms', async () => {
     const { profile } = await configured()
-    const setRate = (bps: number) => db.transaction(tx => setVendorCommissionRate(tx, profile.vendorId, admin, bps))
+    const setRate = (bps: number) => db.transaction(tx => setVendorCommissionRate(tx, admin, profile.vendorId, bps))
     await expect(setRate(1200)).rejects.toSatisfy(isVendorTermsError)
     expect(await getSellerProfile(db, owner)).toMatchObject({ merchandiseFeeBasisPoints: 2000 })
     expect((await listSellerApplications(db, admin, { limit: 10 })).items).toHaveLength(1)
@@ -181,12 +184,12 @@ describe('seller onboarding and immutable settlement policy', () => {
   })
   it('sets the rate of a seller who has no terms yet', async () => {
     const profile = await db.transaction(tx => applySeller(tx, owner, application()))
-    await db.transaction(tx => setVendorCommissionRate(tx, profile.vendorId, admin, 1200))
+    await db.transaction(tx => setVendorCommissionRate(tx, admin, profile.vendorId, 1200))
     expect(await getSellerProfile(db, owner)).toMatchObject({ merchandiseFeeBasisPoints: 1200, settlementPolicyRef: null })
   })
   it('keeps application pagination owner-safe and bounded', async () => {
     const first = await db.transaction(tx => applySeller(tx, owner, application()))
-    const second = await db.transaction(tx => applySeller(tx, { userId: OTHER }, application()))
+    const second = await db.transaction(tx => applySeller(tx, { userId: OTHER, capabilities: [] }, application()))
     const page = await listSellerApplications(db, admin, { limit: 1 })
     expect(page.items).toHaveLength(1)
     const next = await listSellerApplications(db, admin, { limit: 1, cursor: page.nextCursor! })
@@ -256,7 +259,7 @@ describe('seller onboarding and immutable settlement policy', () => {
   })
   it('checks required update effects and refuses malformed actors and nontransactional mutation', async () => {
     await expect(applySeller(db as unknown as PostgresTransaction<typeof marketplaceSettlementSchema>, owner, application())).rejects.toSatisfy(isTransactionCapabilityError)
-    await expect(db.transaction(tx => applySeller(tx, { userId: '' }, application()))).rejects.toMatchObject({ code: 'SELLER_INVALID_INPUT' })
+    await expect(db.transaction(tx => applySeller(tx, { userId: '', capabilities: [] }, application()))).rejects.toMatchObject({ code: 'SELLER_INVALID_INPUT' })
     const error = new SellerSettlementError('SELLER_INVALID_INPUT', 'input')
     expect(isSellerSettlementError(error)).toBe(true)
     expect(isSellerSettlementError({ name: error.name, code: error.code, httpStatus: error.httpStatus, message: error.message })).toBe(true)

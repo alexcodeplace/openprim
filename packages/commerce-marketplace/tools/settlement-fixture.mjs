@@ -5,23 +5,22 @@ import { pushSchema as inventorySchema } from '@openprim/commerce-inventory'
 import { pushSchema as ordersSchema } from '@openprim/commerce-orders'
 import { pushOrderFinanceSchema, getOrderFinance, requestOrderRefund, claimOrderRefundDispatch } from '@openprim/commerce-orders/finance'
 import { pushSchema as fulfillmentSchema } from '@openprim/commerce-fulfillment'
-import { pushManualSchema } from '@openprim/commerce-fulfillment/manual'
+import { pushManualSchema } from '@openprim/commerce-marketplace/manual'
 import { pushSchema as promotionsSchema } from '@openprim/commerce-promotions'
-import { pushPromotionLifecycleSchema } from '@openprim/commerce-promotions/lifecycle'
 import { pushAccountsSchema } from '@openprim/ledger/accounts'
-import { pushProgramsSchema } from '@openprim/affiliate/programs'
-import { pushProgramConversionsSchema } from '@openprim/affiliate/conversions'
-import { pushWelcomeSchema } from '@openprim/affiliate/welcome'
+import { pushProgramsSchema } from '@openprim/commerce-marketplace/programs'
+import { pushProgramConversionsSchema } from '@openprim/commerce-marketplace/conversions'
+import { pushWelcomeSchema } from '@openprim/commerce-marketplace/welcome'
 import { migrateReviewedPayoutFunding } from '@openprim/affiliate/payouts'
 import { pushPurchaseSchema, preparePurchase, claimPurchaseCharge, recordPurchaseOutcome,
-  advancePurchaseShipment, recordPurchaseRefundOutcome } from '@openprim/commerce-checkout/purchase'
+  advancePurchaseShipment, recordPurchaseRefundOutcome } from '@openprim/commerce-marketplace/purchase'
 import { pushSchema as marketplaceSchema } from '@openprim/commerce-marketplace'
 import { createVendorListing } from '@openprim/commerce-marketplace/listings'
 import { applySeller, configureSellerShipping, configureSellerTerms, reviewSeller,
   createMarketplaceVendorReader, pushMarketplaceSettlementSchema } from '@openprim/commerce-marketplace/settlement'
 
 export const ADMIN = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee'
-export const admin = { userId: ADMIN, isAdmin: true }
+export const admin = { userId: ADMIN, capabilities: ['orders.manage', 'vendors.manage', 'affiliate.manage'] }
 export const origin = { name: 'Original Seller', line1: 'Warehouse 12', city: 'Test City', postalCode: '', country: 'DE' }
 export const attribution = { visitorRef: 'marketplace_settlement_fixture_visitor_01', receipts: [] }
 function rows(value) { return Array.isArray(value) ? value : value.rows }
@@ -39,13 +38,12 @@ export function composition() {
     markets: [{ key: 'market', version: 'market-v1', currency: 'EUR', priceMode: 'inclusive', destinationCountries: ['DE'],
       holdSeconds: 900, provider: 'fixture-rail', creditPurposes: ['referral-credit'], programKeys: [] }],
     programs: [], commission: { resolve() { throw new Error('No program configured in this seller-only fixture') } },
-    fraudHost() { throw new Error('No referral program should request a fraud verdict in this fixture') },
   }
 }
 export async function setup(db) {
   await catalogSchema(db); await inventorySchema(db); await ordersSchema(db); await pushAccountsSchema(db)
   await pushOrderFinanceSchema(db); await fulfillmentSchema(db); await pushManualSchema(db)
-  await promotionsSchema(db); await pushPromotionLifecycleSchema(db); await marketplaceSchema(db)
+  await promotionsSchema(db); await marketplaceSchema(db)
   const statements = [
     sql`CREATE TABLE settlement_fixture_customer (id uuid PRIMARY KEY, status text NOT NULL DEFAULT 'active', member boolean NOT NULL DEFAULT false)`,
     sql`CREATE TABLE settlement_fixture_payment (order_id uuid PRIMARY KEY, provider text NOT NULL, ref text NOT NULL UNIQUE,
@@ -94,7 +92,7 @@ export async function reset(db) {
 export async function customer(db) {
   const userId = crypto.randomUUID()
   await db.execute(sql`INSERT INTO settlement_fixture_customer(id) VALUES(${userId}::uuid)`)
-  return { userId }
+  return { userId, capabilities: [] }
 }
 export function terms(vendorId, operationId = 'terms-v1', override = {}) {
   return { vendorId, operationId, merchandiseFeeBasisPoints: 2000, shippingFeeBasisPoints: 0,

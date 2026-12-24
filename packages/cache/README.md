@@ -15,7 +15,7 @@ concurrent loads.
 | `@openprim/cache/redis` | `createRedisBackend`, `createRedisRefreshLock` (peer: `ioredis`) |
 | `@openprim/cache/kv` | `createKvBackend` for Cloudflare KV |
 | `@openprim/cache/memory` | `createMemoryBackend`, `createMemoryRefreshLock`, for one process: tests and development |
-| `@openprim/cache/health` | `healthCheck(backend)`, a set, get and delete probe |
+| `@openprim/cache/health` | `cacheHealth(backend)` for your [health page](https://openprim.net/packages/util): writes a value, reads it and deletes it |
 
 ## Values inside one process
 

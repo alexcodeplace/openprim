@@ -83,12 +83,19 @@ const CASES = [
     from: 'record-store/querier',
   },
   {
+    name: 'db',
+    peers: ['drizzle-orm'],
+    schema: "export { rateLimits } from '@openprim/db/rate-limit'",
+    tables: ['rate_limit_counts'],
+    installer: 'pushSchema',
+    from: 'db/rate-limit',
+  },
+  {
     name: 'jobs',
     peers: ['drizzle-orm'],
-    schema: "export { jobsTable } from '@openprim/jobs/db-poll'",
+    schema: "export { jobsTable } from '@openprim/jobs'",
     tables: ['jobs'],
     installer: 'pushSchema',
-    from: 'jobs/db-poll',
   },
   {
     name: 'jobs',

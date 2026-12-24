@@ -1,5 +1,4 @@
 import { InvalidRequestError, type ChargeRequest, type RefundRequest } from '../index.js'
-import type { CreateSubscriptionInput, Subscription } from '../subscriptions/index.js'
 
 const MAX_DECIMAL_DIGITS = 21
 /** `idempotencyKey` joins its parts with ":" and encodes the rest with "%". */
@@ -8,15 +7,6 @@ const CHARGE_KEY = /^[A-Za-z0-9._:%-]+$/
 const SUBSCRIPTION_KEY = /:\d{4}-\d{2}$/
 /** The key is also the PayPal-Request-Id, and this is all that PayPal takes there. */
 const MAX_CHARGE_KEY = 108
-const PAYPAL_SUBSCRIPTION_STATUSES = new Set([
-  'APPROVAL_PENDING',
-  'APPROVED',
-  'ACTIVE',
-  'SUSPENDED',
-  'CANCELLED',
-  'EXPIRED',
-])
-
 export type PaypalCreds = {
   clientId: string
   clientSecret: string
@@ -109,14 +99,6 @@ export type PaypalSale = {
   create_time?: string
 }
 
-export type PaypalSubscriptionRecord = {
-  id?: string
-  status?: string
-  plan_id?: string
-  custom_id?: string
-  start_time?: string
-}
-
 export type PaypalWebhookHeaders = {
   authAlgo: string
   certUrl: string
@@ -161,17 +143,9 @@ export function getPaypalApiBaseUrl(creds: PaypalCreds): string {
   return creds.apiBaseUrl ?? 'https://api-m.paypal.com'
 }
 
-export function normalizeMinorUnits(value: bigint): number {
-  const amount = Number(value)
-  if (!Number.isSafeInteger(amount)) {
-    throw new PaypalPayloadError(`PayPal amount exceeds Number safe integer range: ${value}`)
-  }
-  return amount
-}
-
-export function assertPositiveMinorUnits(amount: number, field: string): void {
-  if (!Number.isSafeInteger(amount) || amount <= 0) {
-    throw new PaypalPayloadError(`PayPal ${field} must be a positive safe integer minor-unit amount`)
+export function assertPositiveMinorUnits(amount: unknown, field: string): asserts amount is bigint {
+  if (typeof amount !== 'bigint' || amount <= 0n) {
+    throw new PaypalPayloadError(`PayPal ${field} must be a positive amount, such as 5000n`)
   }
 }
 
@@ -205,23 +179,13 @@ export function decimalToMinorUnits(value: string, currency: string | null): big
   return negative ? -minorUnits : minorUnits
 }
 
-export function minorUnitsToDecimal(amount: number, currency: string): string {
-  if (!Number.isInteger(amount)) {
-    throw new PaypalPayloadError(`PayPal amount must be integer minor units, got ${amount}`)
-  }
-
+export function minorUnitsToDecimal(amount: bigint, currency: string): string {
   if (decimalPlaces(currency) === 0) return String(amount)
-
-  const negative = amount < 0
-  const absolute = Math.abs(amount)
   if (WHOLE_AMOUNTS_ONLY.has(currency.toUpperCase())) {
-    if (absolute % 100 !== 0) throw new PaypalPayloadError(`PayPal takes only whole ${currency} amounts`)
-    return String(amount / 100)
+    if (amount % 100n !== 0n) throw new PaypalPayloadError(`PayPal takes only whole ${currency} amounts`)
+    return String(amount / 100n)
   }
-  const whole = Math.trunc(absolute / 100)
-  const fraction = absolute % 100
-  const sign = negative ? '-' : ''
-  return `${sign}${whole}.${String(fraction).padStart(2, '0')}`
+  return `${amount / 100n}.${String(amount % 100n).padStart(2, '0')}`
 }
 
 export function parsePaypalMoney(money: PaypalMoney | undefined): {
@@ -264,30 +228,6 @@ export function parsePositivePaypalMoney(money: PaypalMoney | undefined): {
   return {
     amountMinor: parsed.amountMinor,
     currency: parsed.currency,
-  }
-}
-
-export function mapSubscriptionRecord(record: PaypalSubscriptionRecord): Subscription {
-  const id = requireString(record.id, 'subscription.id')
-  const planId = requireString(record.plan_id, 'subscription.plan_id')
-  const currentPeriod = resolveSubscriptionPeriod(record)
-  const status = requireString(record.status, 'subscription.status')
-  if (!PAYPAL_SUBSCRIPTION_STATUSES.has(status)) {
-    throw new PaypalPayloadError(`unsupported PayPal subscription status "${status}"`)
-  }
-
-  return {
-    id,
-    status,
-    currentPeriod,
-    planId,
-  }
-}
-
-export function buildSubscriptionCreateBody(input: CreateSubscriptionInput) {
-  return {
-    plan_id: input.planId,
-    custom_id: input.currentPeriod,
   }
 }
 
@@ -357,29 +297,6 @@ export function assertPaymentOfCharge(capture: PaypalCapture, captureId: string,
 export function pathId(value: unknown, field: string): string {
   if (typeof value !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(value)) {
     throw new InvalidRequestError(`${field} is not a PayPal ID`, { field })
-  }
-  return value
-}
-
-export function resolveSubscriptionPeriod(record: {
-  custom_id?: string
-  start_time?: string
-}): string {
-  if (typeof record.custom_id === 'string' && record.custom_id.trim() !== '') {
-    return validatePeriod(record.custom_id, 'subscription.custom_id')
-  }
-
-  const normalized = normalizePeriod(record.start_time)
-  if (normalized) {
-    return normalized
-  }
-
-  throw new PaypalPayloadError('missing PayPal subscription current period')
-}
-
-export function validatePeriod(value: string, field: string): string {
-  if (!/^\d{4}-\d{2}$/.test(value)) {
-    throw new PaypalPayloadError(`invalid PayPal ${field} period "${value}"`)
   }
   return value
 }

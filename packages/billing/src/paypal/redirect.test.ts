@@ -24,7 +24,7 @@ const settle = (promise: Promise<unknown>) => promise.then(value => ({ value }),
 describe('PayPal redirect answers', () => {
   it.each([301, 302, 303, 307, 308])('a sign-in answered %s fails, and the client secret goes nowhere else', async status => {
     const { client, calls } = provider(() => Response.json({}), () => moved(status))
-    expect(await settle(client.getSubscription('I-ABCDEF123456'))).toMatchObject({ error: { name: 'PaypalApiError', status } })
+    expect(await settle(client.charge({ chargeKey: 'order-1', amount: 1000n, currency: 'USD' }))).toMatchObject({ error: { name: 'PaypalApiError', status } })
     expect(calls.map(call => [call.url, call.init?.redirect])).toEqual([['https://api-m.sandbox.paypal.com/v1/oauth2/token', 'manual']])
   })
 
@@ -41,14 +41,14 @@ describe('PayPal redirect answers', () => {
 
   it.each([301, 302, 307, 308])('a subscription read answered %s rejects and the Location is never requested', async status => {
     const { client, calls } = provider(() => moved(status))
-    expect(await settle(client.getSubscriptionCheckout('I-ABCDEF123456'))).toHaveProperty('error')
+    expect(await settle(client.getSubscription('I-ABCDEF123456'))).toHaveProperty('error')
     expect(calls.filter(call => !call.url.endsWith('/v1/oauth2/token')).every(call => call.init?.redirect === 'manual')).toBe(true)
     expect(calls.some(call => call.url.startsWith(TARGET))).toBe(false)
   })
 
   it.each([301, 302, 307, 308])('a sale refund answered %s is never confirmed and the Location is never requested', async status => {
     const { client, calls } = provider(() => moved(status))
-    const outcome = await settle(client.reconcileSaleRefund({ providerChargeId: 'SALE-1', amountMinor: 325n, currency: 'USD', refundKey: 'staff-refund-1' }))
+    const outcome = await settle(client.refundSale({ providerChargeId: 'SALE-1', amountMinor: 325n, currency: 'USD', refundKey: 'staff-refund-1' }))
     expect(outcome).not.toMatchObject({ value: { kind: 'confirmed' } })
     const refund = calls.filter(call => call.url.endsWith('/v1/payments/sale/SALE-1/refund'))
     expect(refund).toHaveLength(1)
@@ -62,7 +62,7 @@ describe('PayPal that does not answer', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
     try {
       const { client, calls } = provider(() => new Promise<Response>(() => {}) as unknown as Response)
-      const outcome = settle(client.getSubscription('I-ABCDEF123456'))
+      const outcome = settle(client.charge({ chargeKey: 'order-1', amount: 1000n, currency: 'USD' }))
       while (calls.length < 2) await new Promise((resolve) => setImmediate(resolve))
       await vi.advanceTimersByTimeAsync(15_000)
       expect(await outcome).toMatchObject({ error: { name: 'OutboundFetchError', code: 'deadline' } })

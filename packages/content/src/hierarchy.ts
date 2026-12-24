@@ -1,7 +1,8 @@
 import { sql, type SQL } from 'drizzle-orm'
 import type { D1Client } from '@openprim/db/sqlite/d1'
-import { authorizeContentAction, type ContentPrincipal } from './authz.js'
-import { canonicalContentMigrationHash } from './migrations/content-model.js'
+import { authorizeContentAction } from './authz.js'
+import type { Actor } from '@openprim/util/actor'
+import { canonicalContentMigrationHash } from './canonical-hash.js'
 import { resolveContentType, resolveContentTypes, type ContentDefinitionExecutor, type ResolvedContentType } from './registry.js'
 import { resolveContentStatus, resolveContentStatuses, type ResolvedContentStatus } from './status.js'
 import { assertActiveContentTransaction, type ContentTransaction } from './schema.js'
@@ -79,25 +80,21 @@ export interface ContentPermanentDeletePlan {
   readonly authorizationVersion: string
 }
 
-function principalAuthorizationVersion(principal: ContentPrincipal): string {
-  return [...principal.capabilities].sort().join('\u0000')
-}
-
-async function authorizeDeleteRow(tx: ContentDefinitionExecutor, principal: ContentPrincipal, candidate: HierarchyRow): Promise<void> {
+async function authorizeDeleteRow(tx: ContentDefinitionExecutor, actor: Actor, candidate: HierarchyRow): Promise<void> {
   try {
     const [type, status] = await Promise.all([resolveContentType(tx, candidate.type), resolveContentStatus(tx, candidate.status)])
     if (Number(candidate.typeDefinitionRevision) !== type.revision || Number(candidate.statusDefinitionRevision) !== status.revision) throw new Error('definition revision mismatch')
-    authorizeContentAction({ principal, type, status, operation: 'delete', entry: candidate })
+    authorizeContentAction({ actor, type, status, operation: 'delete', entry: candidate })
   } catch {
     throw new ContentHierarchyError('access-denied', 'selected content is unavailable')
   }
 }
 
-async function authorizeEditRow(tx: ContentDefinitionExecutor, principal: ContentPrincipal, candidate: HierarchyRow): Promise<void> {
+async function authorizeEditRow(tx: ContentDefinitionExecutor, actor: Actor, candidate: HierarchyRow): Promise<void> {
   try {
     const [type, status] = await Promise.all([resolveContentType(tx, candidate.type), resolveContentStatus(tx, candidate.status)])
     if (Number(candidate.typeDefinitionRevision) !== type.revision || Number(candidate.statusDefinitionRevision) !== status.revision) throw new Error('definition revision mismatch')
-    authorizeContentAction({ principal, type, status, operation: 'edit', entry: candidate })
+    authorizeContentAction({ actor, type, status, operation: 'edit', entry: candidate })
   } catch {
     throw new ContentHierarchyError('access-denied', 'selected content is unavailable')
   }
@@ -106,7 +103,7 @@ async function authorizeEditRow(tx: ContentDefinitionExecutor, principal: Conten
 export async function preparePermanentContentDelete(
   tx: ContentTransaction,
   items: readonly ContentPermanentDeleteItem[],
-  principal: ContentPrincipal,
+  actor: Actor,
 ): Promise<ContentPermanentDeletePlan> {
   assertActiveContentTransaction(tx)
   if (!Array.isArray(items) || items.length === 0 || items.length > 500) {
@@ -123,7 +120,7 @@ export async function preparePermanentContentDelete(
     if (!candidate || candidate.deletedAt !== null || date(candidate.updatedAt).getTime() !== item.expectedUpdatedAt.getTime()) {
       throw new ContentHierarchyError('access-denied', 'selected content is unavailable')
     }
-    await authorizeDeleteRow(tx, principal, candidate)
+    await authorizeDeleteRow(tx, actor, candidate)
     selectedRows.set(item.id, candidate)
   }
 
@@ -145,7 +142,7 @@ export async function preparePermanentContentDelete(
         if (!ancestor) throw new ContentHierarchyError('stale-plan', 'selected ancestor disappeared')
         targetId = ancestor.parentId
       }
-      await authorizeEditRow(tx, principal, child)
+      await authorizeEditRow(tx, actor, child)
       reparent.push({ childId: child.id, fromParentId: parent.id, toParentId: targetId, expectedUpdatedAt: date(child.updatedAt) })
     }
   }
@@ -156,7 +153,7 @@ export async function preparePermanentContentDelete(
     selected: selected.map((item) => ({ id: item.id, updatedAt: item.expectedUpdatedAt.toISOString(), parentId: selectedRows.get(item.id)?.parentId ?? null })),
     reparent: reparent.map((item) => ({ ...item, expectedUpdatedAt: item.expectedUpdatedAt.toISOString() })),
   })
-  const authorizationVersion = await canonicalContentMigrationHash({ id: principal.id, system: principal.system === true, capabilities: principalAuthorizationVersion(principal) })
+  const authorizationVersion = await canonicalContentMigrationHash({ id: actor.userId, tenant: actor.tenantId ?? null })
   const token = await canonicalContentMigrationHash({ corpusVersion, authorizationVersion, selected: selected.map((item) => ({ id: item.id, expectedUpdatedAt: item.expectedUpdatedAt.toISOString() })), reparent: reparent.map((item) => ({ ...item, expectedUpdatedAt: item.expectedUpdatedAt.toISOString() })) })
   return Object.freeze({ token, selected: Object.freeze(selected), reparent: Object.freeze(reparent.map((item) => Object.freeze({ ...item }))), corpusVersion, authorizationVersion })
 }
@@ -239,7 +236,7 @@ export interface D1PermanentDeleteEvidence {
 export async function readD1PermanentDeleteEvidence(
   db: Pick<D1Client, 'execute'>,
   items: readonly ContentPermanentDeleteItem[],
-  principal: ContentPrincipal,
+  actor: Actor,
 ): Promise<D1PermanentDeleteEvidence> {
   const selected = d1DeleteSelection(items)
   const scope = d1HierarchySql(selected)
@@ -265,7 +262,7 @@ export async function readD1PermanentDeleteEvidence(
         || status.revision !== Number(row.statusDefinitionRevision)) {
         throw new Error('definition revision mismatch')
       }
-      authorizeContentAction({ principal, type, status, operation, entry: row })
+      authorizeContentAction({ actor, type, status, operation, entry: row })
       pin('type', type)
       pin('status', status)
     } catch {
@@ -316,10 +313,8 @@ export async function readD1PermanentDeleteEvidence(
   const evidence = hierarchy.map((row) => row.evidence)
   const corpusVersion = await canonicalContentMigrationHash({ hierarchy: evidence, definitions: definitionPins })
   const authorizationVersion = await canonicalContentMigrationHash({
-    id: principal.id,
-    tenant: principal.tenantId ?? null,
-    system: principal.system === true,
-    capabilities: principalAuthorizationVersion(principal),
+    id: actor.userId,
+    tenant: actor.tenantId ?? null,
   })
   const token = await canonicalContentMigrationHash({ corpusVersion, authorizationVersion, selected })
   const guard = sql`${scope},
@@ -341,7 +336,7 @@ export async function readD1PermanentDeleteEvidence(
 export async function preparePermanentContentDeleteD1(
   db: Pick<D1Client, 'execute'>,
   items: readonly ContentPermanentDeleteItem[],
-  principal: ContentPrincipal,
+  actor: Actor,
 ): Promise<ContentPermanentDeletePlan> {
-  return (await readD1PermanentDeleteEvidence(db, items, principal)).plan
+  return (await readD1PermanentDeleteEvidence(db, items, actor)).plan
 }

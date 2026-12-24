@@ -2,6 +2,7 @@ import { FieldValidationError } from './errors.js'
 import type { AnyFieldDefinition, FieldKey, FieldStorageValue, FieldType } from './schema.js'
 import { createBuiltinFieldTypeDescriptors } from './values.js'
 import type { FieldMediaMetadataResolver } from './values.js'
+import type { Actor } from '@openprim/util/actor'
 
 export interface DefinitionLimits { maxBytes: number; maxDepth: number; maxChildren: number }
 export interface ValueLimits { maxBytes: number; maxDepth: number; maxNodes: number }
@@ -15,37 +16,32 @@ export type FieldPresentation<T> =
   | { readonly kind: 'structured'; readonly value: T }
   | { readonly kind: 'sanitizedHtml'; readonly value: SanitizedFieldHtml }
 
-export interface FieldsPrincipal {
-  readonly id: string
-  readonly capabilities: ReadonlySet<string>
-  readonly system?: boolean
-}
 export type FieldsAction = 'read' | 'write' | 'delete' | 'manageDefinitions' | 'migrateDefinitions' | 'readTarget' | 'writeReverseTarget'
 export interface FieldsAuthorizedQueryScopeLike {
   readonly policyVersion: string
   applyTo<T>(query: T): T
 }
 export interface FieldsAuthorization {
-  assert(principal: FieldsPrincipal, action: FieldsAction, ref: { entityType: string; entityId: string }): Promise<void> | void
-  assertDefinitionMigration(principal: FieldsPrincipal, entityTypes: readonly string[]): Promise<{ policyVersion: string }> | { policyVersion: string }
-  authorizedQueryScope?(principal: FieldsPrincipal, action: 'read', entityTypes: readonly string[]): FieldsAuthorizedQueryScopeLike
+  assert(actor: Actor, action: FieldsAction, ref: { entityType: string; entityId: string }): Promise<void> | void
+  assertDefinitionMigration(actor: Actor, entityTypes: readonly string[]): Promise<{ policyVersion: string }> | { policyVersion: string }
+  authorizedQueryScope?(actor: Actor, action: 'read', entityTypes: readonly string[]): FieldsAuthorizedQueryScopeLike
 }
 export interface FieldsContext {
   readonly sanitizer?: { sanitizeHtml(input: string): Promise<string> | string }
   readonly mediaMetadata?: FieldMediaMetadataResolver
   readonly fieldTypeRegistry?: FieldTypeRegistry
   readonly cloneResolver?: { resolve(definition: AnyFieldDefinition): readonly AnyFieldDefinition[] }
-  readonly principal?: FieldsPrincipal
+  readonly actor?: Actor
   readonly authorization?: unknown
 }
 export interface AuthorizedFieldsContext extends FieldsContext {
-  readonly principal: FieldsPrincipal
+  readonly actor: Actor
   readonly authorization: FieldsAuthorization
 }
 export function requireAuthorizedFieldsContext(context: FieldsContext): AuthorizedFieldsContext {
   const authorization=context.authorization as Partial<FieldsAuthorization> | undefined
-  if (!context.principal || !authorization || typeof authorization.assert !== 'function' || typeof authorization.assertDefinitionMigration !== 'function') {
-    throw new FieldValidationError('context', 'principal and authorization are required')
+  if (!context.actor || !authorization || typeof authorization.assert !== 'function' || typeof authorization.assertDefinitionMigration !== 'function') {
+    throw new FieldValidationError('context', 'actor and authorization are required')
   }
   return context as AuthorizedFieldsContext
 }

@@ -34,4 +34,4 @@ export function Contact({ renderToken }: { renderToken: string }) {
 }
 ```
 
-`SubmissionsTable` lists what came in, for your admin page. On the server, [`@openprim/forms`](https://www.npmjs.com/package/@openprim/forms) validates the form and checks for spam.
+`SubmissionsTable` lists what came in, for your admin page. Its `client` has two methods, `list` and `delete`, for two routes of yours that call `listSubmissions` and `deleteSubmission`. On the server, [`@openprim/forms`](https://www.npmjs.com/package/@openprim/forms) validates the form and checks for spam.

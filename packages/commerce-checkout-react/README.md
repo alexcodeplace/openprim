@@ -2,9 +2,7 @@
 
 More on the package page: [openprim.net/packages/commerce-checkout-react](https://openprim.net/packages/commerce-checkout-react)
 
-The root exports retain the existing CheckoutProvider, confirmation and idempotency helpers
-for the legacy checkout client. The optional complete purchase binding is a separate
-capability and does not change that established API.
+The payment page of a shop: it starts the checkout, shows how the payment is going, and knows when it is paid.
 
 ## What to show
 
@@ -33,38 +31,3 @@ ID of its own. A bank app that opens your shop in another browser starts without
 **A bank debit can fail days later, and a voucher can run out.** Stripe then reports `payment_intent.payment_failed`, and your server
 has to mark the order. `makeSettlementDispatch` from `@openprim/commerce-checkout/webhook` does that when your webhook gets this event.
 Stripe sends the same event for every refused card. Those orders stay open, because the buyer can still try again.
-
-## Complete purchase capability
-
-Import PurchaseProvider, usePurchase, revivePurchaseResponse and the typed client from
-`@openprim/commerce-checkout-react/purchase` for the newer physical purchase API.
-
-Supply authenticated buyer identity and a stable scope key, plus a transport client whose
-prepare/commit/read/cancel methods call your authorized server endpoints and return unknown
-JSON. The binding validates complete native purchase responses, including exact bigint money,
-source identity, dates and explicit transient provider actions. Its buyer/scope values isolate
-browser state; they never replace server authentication. Keep original prepare operation IDs
-stable through retry using the existing idempotency helpers or your persisted SSR cart key.
-
-An SSR initial response renders without a mount fetch. With no seed, call refresh(id) to
-read an existing purchase, or prepare with the native request. New account scopes remount
-immediately and retired clients cannot apply late replies. Only one request runs at a time.
-An ambiguous commit/cancel leaves the original display and requires a read before enabling
-another mutation. Refresh never prepares or confirms a charge. A browser SDK completing
-its action is not payment proof; read the actual server result afterwards.
-
-The provider is headless. Render shared labelled buttons with canCommit/canCancel and busy,
-a live status region and visible safe error text. Handle returned null without treating it
-as success. Payment actions are explicit HTTPS redirects or bounded provider client secrets
-kept only in memory; no credential is logged or persisted by this binding. There is no
-browser API accepting paid flags, provider evidence, seller prices, admin roles or ledger
-changes. Host server composition remains the financial authority.
-
-## Same-origin payment continuation
-
-The `/purchase` response reviver accepts either the existing credential-free absolute HTTPS
-provider URL or a validated rooted same-origin path. The latter uses `util/relative-url`;
-scheme-relative hosts and absolute HTTP remain invalid. The action still requires original
-committed/unknown purchase state and positive external funding. Render an explicit navigation,
-never evidence of paid status. Status recovery reads the real server/provider outcome and
-cannot authorize another charge.

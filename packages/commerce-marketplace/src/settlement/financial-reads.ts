@@ -1,7 +1,7 @@
 import { and, asc, desc, eq, lt, or } from 'drizzle-orm'
 import { getTransactionIdentity, type Querier, type PostgresTransaction } from '@openprim/db'
 import { getAccountBalance, matureAccountCredits, type AccountBalance, type AccountMaturityResult } from '@openprim/ledger/accounts'
-import type { Actor } from '@openprim/commerce-orders'
+import type { Actor } from '@openprim/util/actor'
 import { sellerAccountLink, sellerEarning, type MarketplaceSettlementSchema } from './schema.js'
 import type { SellerListInput } from './types.js'
 import type { SellerEarningPage } from './financial-types.js'

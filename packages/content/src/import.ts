@@ -2,11 +2,12 @@ import { sql, type SQL, type SQLWrapper } from 'drizzle-orm'
 import { SQLiteSyncDialect } from 'drizzle-orm/sqlite-core'
 import { isForbiddenTransferCredential } from './transfer-credentials.js'
 import { d1AssertPreviousChanges, type D1BatchItem, type D1Client, type D1PreparedContribution } from '@openprim/db/sqlite/d1'
-import { resolveRequiredContentCapabilities, type ContentPrincipal } from './authz.js'
-import { canonicalContentMigrationHash } from './migrations/content-model.js'
+import { resolveRequiredContentCapabilities } from './authz.js'
+import type { Actor } from '@openprim/util/actor'
+import { canonicalContentMigrationHash } from './canonical-hash.js'
 import { normalizeContentTypeDefinition, type ContentTypeCapabilities, type ContentTypeDefinition } from './registry.js'
 import { normalizeContentStatusDefinition, type ContentStatusDefinition } from './status.js'
-import { lockContentDefinitions } from './rows.js'
+import { lockContentDefinitions, saveAlong } from './rows.js'
 import { assertActiveContentTransaction, type ContentSchema, type ContentSchemaValue, type ContentTransaction } from './schema.js'
 import type { ContentOperationError } from './headless.js'
 import type { ContentCapabilityAdapters } from './lifecycle.js'
@@ -40,15 +41,15 @@ export interface ContentImportAuthorizationInput {readonly scope:ContentImportSc
 export interface ContentImportReadDb {execute(query:SQLWrapper):Promise<unknown>}
 /** Read-and-prepare capability for native D1 import planning. It cannot submit a batch. */
 export interface ContentImportD1PreparationDb extends ContentImportReadDb {prepare<Row=unknown>(query:SQLWrapper):D1BatchItem<Row>}
-export interface ContentImportAuthorization {assert(db:ContentImportReadDb,principal:ContentPrincipal,action:'plan'|'start'|ContentImportCommandKind,input:ContentImportAuthorizationInput):Promise<{policyVersion:string}>}
+export interface ContentImportAuthorization {assert(db:ContentImportReadDb,actor:Actor,action:'plan'|'start'|ContentImportCommandKind,input:ContentImportAuthorizationInput):Promise<{policyVersion:string}>}
 export type ContentImportCommandKind='resume'|'publish'|'rollback'|'reversePublished'
 export type ContentImportCommandClaim={kind:'new';session?:ContentImportSession}|{kind:'replay';session:ContentImportSession}|{kind:'conflict'}
 export interface ContentImportCommand { readonly operationId:string;readonly expectedPlanHash:string;readonly expectedManifestHash:string;readonly scope:ContentImportScope;readonly requiredAuthority:readonly ContentImportRequiredAuthority[];readonly expectedAuthorizationPolicyVersion:string;readonly expectedJournalVersion:string;readonly expectedSection:ContentImportSession['nextSection'];readonly expectedOffset:number }
 export interface ContentImportJournal {
-  claimStart(tx:ContentTransaction,principal:ContentPrincipal,authorizationInput:ContentImportAuthorizationInput,authorization:ContentImportAuthorization,operationId:string,canonicalStartHash:string):Promise<ContentImportCommandClaim>
-  create(plan:ContentImportPlan,staging:ContentImportStaging,principal:ContentPrincipal,operationId:string,tx:ContentTransaction):Promise<ContentImportSession>
-  claimCommand(tx:ContentTransaction,sessionId:string,principal:ContentPrincipal,kind:ContentImportCommandKind,command:ContentImportCommand,canonicalCommandHash:string,authorization:ContentImportAuthorization):Promise<ContentImportCommandClaim>
-  get(tx:ContentTransaction,sessionId:string,principal:ContentPrincipal):Promise<ContentImportSession>
+  claimStart(tx:ContentTransaction,actor:Actor,authorizationInput:ContentImportAuthorizationInput,authorization:ContentImportAuthorization,operationId:string,canonicalStartHash:string):Promise<ContentImportCommandClaim>
+  create(plan:ContentImportPlan,staging:ContentImportStaging,actor:Actor,operationId:string,tx:ContentTransaction):Promise<ContentImportSession>
+  claimCommand(tx:ContentTransaction,sessionId:string,actor:Actor,kind:ContentImportCommandKind,command:ContentImportCommand,canonicalCommandHash:string,authorization:ContentImportAuthorization):Promise<ContentImportCommandClaim>
+  get(tx:ContentTransaction,sessionId:string,actor:Actor):Promise<ContentImportSession>
   recordBatch(sessionId:string,batch:number,beforeImage:ContentSchemaValue,tx:ContentTransaction):Promise<void>
   readBatchesReverse(tx:ContentTransaction,sessionId:string,expectedPlanHash:string,expectedManifestHash:string):Promise<readonly {batch:number;beforeImage:ContentSchemaValue}[]>
   transition(sessionId:string,from:ContentImportSession['state'],to:ContentImportSession['state'],tx:ContentTransaction):Promise<void>
@@ -58,12 +59,13 @@ export interface ContentImportLifecycleEvent {readonly id:string;readonly versio
 export interface ContentImportD1TerminalContribution extends D1PreparedContribution<ContentImportSession> { readonly affectedCounts?: Readonly<Record<string,number>> }
 /** Exact package-owned cost of preparing and submitting staged rollback at one durable coordinate. */
 export interface ContentImportD1RollbackEstimate { readonly preflightQueries:number;readonly contributionItems:number;readonly coordinateHash:string }
-export interface ContentImportLifecycleEffects {audit:{record(tx:ContentTransaction,event:ContentImportLifecycleEvent):Promise<void>};outbox?:{enqueue(tx:ContentTransaction,event:ContentImportLifecycleEvent):Promise<void>}}
+/** Hears when an import is published, rolled back or reversed. The queries it returns are saved together with it, or not at all. */
+export type OnContentImportChange = (event:ContentImportLifecycleEvent) => readonly SQLWrapper[]
 export interface ContentPublishedReversePlan {readonly reversePlanHash:string;readonly sessionId:string;readonly originalPlanHash:string;readonly manifestHash:string;readonly publishedCorpusVersion:string;readonly beforeImageHash:string;readonly affectedCounts:Readonly<Record<string,number>>;readonly scope:ContentImportScope;readonly requiredAuthority:readonly ContentImportRequiredAuthority[];readonly authorizationPolicyVersion:string}
 export interface ContentPublishedReverseCommand extends ContentImportCommand {readonly expectedReversePlanHash:string;readonly expectedPublishedCorpusVersion:string}
 export type ContentImportErrorCode='validation'|'authorization'|'conflict'|'stale-plan'|'stale-journal'|'integrity'|'limit'
-export class ContentImportError extends Error {override readonly name='ContentImportError';constructor(readonly code:ContentImportErrorCode,readonly detail:string,readonly field?:string){super(`content import ${code}: ${detail}${field?` (${field})`:''}`)}}
-export function isContentImportError(error:unknown):error is ContentImportError{if(typeof error!=='object'||error===null)return false;const value=error as Record<string,unknown>;return value.name==='ContentImportError'&&typeof value.message==='string'&&typeof value.detail==='string'&&(value.field===undefined||typeof value.field==='string')&&['validation','authorization','conflict','stale-plan','stale-journal','integrity','limit'].includes(String(value.code))}
+const FOR_VISITORS:Partial<Record<ContentImportErrorCode,{code:string;status:number}>>={validation:{code:'CONTENT_IMPORT_INVALID',status:422},limit:{code:'CONTENT_IMPORT_TOO_BIG',status:413},authorization:{code:'CONTENT_FORBIDDEN',status:403},conflict:{code:'CONTENT_IMPORT_CONFLICT',status:409},'stale-plan':{code:'CONTENT_CHANGED',status:409},'stale-journal':{code:'CONTENT_CHANGED',status:409}}
+export class ContentImportError extends Error {get publicError(){return FOR_VISITORS[this.code]??null};override readonly name='ContentImportError';constructor(readonly code:ContentImportErrorCode,readonly detail:string,readonly field?:string){super(`content import ${code}: ${detail}${field?` (${field})`:''}`)}}
 const fail=(code:ContentImportErrorCode,detail:string,field?:string):never=>{throw new ContentImportError(code,detail,field)}
 function required<T>(value:T,code:ContentImportErrorCode,detail:string):Exclude<T,undefined>{if(value===undefined)fail(code,detail);return value as Exclude<T,undefined>}
 
@@ -84,7 +86,7 @@ function assertD1Scope(scope:ContentImportScope):ContentImportScope{const normal
 function sameScope(a:ContentImportScope,b:ContentImportScope):boolean{return a.tenantKey===b.tenantKey&&a.typeKeys.length===b.typeKeys.length&&a.typeKeys.every((value,index)=>value===b.typeKeys[index])}
 function stableAuthority(input:readonly ContentImportRequiredAuthority[]):readonly ContentImportRequiredAuthority[]{const map=new Map<string,Set<ContentImportCapabilityBranch>>();for(const row of input){const typeKey=key(row.typeKey,'requiredAuthority.typeKey'),set=map.get(typeKey)??new Set<ContentImportCapabilityBranch>();for(const branch of row.branches){if(!ALL_BRANCHES.includes(branch))fail('validation','unknown capability branch','requiredAuthority.branches');set.add(branch)}map.set(typeKey,set)}return Object.freeze([...map].sort(([a],[b])=>a.localeCompare(b)).map(([typeKey,branches])=>Object.freeze({typeKey,branches:Object.freeze(ALL_BRANCHES.filter((branch)=>branches.has(branch)))})))}
 function sameAuthority(a:readonly ContentImportRequiredAuthority[],b:readonly ContentImportRequiredAuthority[]):boolean{return JSON.stringify(stableAuthority(a))===JSON.stringify(stableAuthority(b))}
-function principalScope(principal:ContentPrincipal):string{return `${principal.tenantId??''}:${principal.id}`}
+function principalScope(actor:Actor):string{return `${actor.tenantId??''}:${actor.userId}`}
 function isUniqueViolation(error:unknown):boolean{let current:unknown=error;while(current){const code=(current as {code?:unknown}).code,message=current instanceof Error?current.message:String(current);if(code==='23505'||/unique constraint|duplicate key|content_lifecycle_journal_operation_uq/i.test(message))return true;current=current instanceof Error?(current as Error&{cause?:unknown}).cause:undefined}return false}
 function rowJson(value:unknown):Record<string,unknown>{const parsed=typeof value==='string'?JSON.parse(value):value;if(typeof parsed!=='object'||parsed===null||Array.isArray(parsed))fail('integrity','stored journal payload is malformed');return parsed as Record<string,unknown>}
 function rowsOf<Row extends Record<string,unknown>>(result:unknown):readonly Row[]{if(Array.isArray(result))return result as Row[];const rows=(result as {rows?:unknown})?.rows;if(Array.isArray(rows))return rows as Row[];return fail('integrity','database adapter returned invalid rows')}
@@ -195,27 +197,27 @@ async function insertPendingReceipt(tx:ContentTransaction,operationId:string,kin
 async function commitReceipt(tx:ContentTransaction,operationId:string,kind:'start'|ContentImportCommandKind,hash:string,scope:string,session:ContentImportSession):Promise<void>{const payload=schemaValue({kind,commandHash:hash,principalScope:scope,session}),rows=await execRows<{id:string}>(tx,sql`UPDATE content_lifecycle_journal SET state='committed',payload=${JSON.stringify(payload)},updated_at=${new Date().toISOString()} WHERE operation_id=${operationId} AND state='pending' RETURNING id`);if(rows.length!==1)fail('integrity','import command claim disappeared')}
 
 export function createDbContentImportJournal():ContentImportJournal{const journal:ContentImportJournal={
-  async claimStart(tx,principal,authorizationInput,authorization,operationId,canonicalStartHash){
-    assertActiveContentTransaction(tx);boundedString(operationId,'operationId',256);const auth=await authorization.assert(tx,principal,'start',authorizationInput);if(authorizationInput.expectedPolicyVersion!==undefined&&auth.policyVersion!==authorizationInput.expectedPolicyVersion)fail('authorization','import scope is unavailable')
-    const receipt=await readReceipt(tx,operationId);if(receipt){if(receipt.kind!=='start'||receipt.commandHash!==canonicalStartHash||receipt.principalScope!==principalScope(principal))return {kind:'conflict'};return {kind:'replay',session:receipt.session}}
-    try{await insertPendingReceipt(tx,operationId,'start',canonicalStartHash,principalScope(principal));return {kind:'new'}}catch(error){if(isUniqueViolation(error))return {kind:'conflict'};throw error}
+  async claimStart(tx,actor,authorizationInput,authorization,operationId,canonicalStartHash){
+    assertActiveContentTransaction(tx);boundedString(operationId,'operationId',256);const auth=await authorization.assert(tx,actor,'start',authorizationInput);if(authorizationInput.expectedPolicyVersion!==undefined&&auth.policyVersion!==authorizationInput.expectedPolicyVersion)fail('authorization','import scope is unavailable')
+    const receipt=await readReceipt(tx,operationId);if(receipt){if(receipt.kind!=='start'||receipt.commandHash!==canonicalStartHash||receipt.principalScope!==principalScope(actor))return {kind:'conflict'};return {kind:'replay',session:receipt.session}}
+    try{await insertPendingReceipt(tx,operationId,'start',canonicalStartHash,principalScope(actor));return {kind:'new'}}catch(error){if(isUniqueViolation(error))return {kind:'conflict'};throw error}
   },
-  async create(plan,staging,principal,operationId,tx){
+  async create(plan,staging,actor,operationId,tx){
     assertActiveContentTransaction(tx);if(staging.visibility!=='hiddenUntilPublish')fail('validation','unsupported staging visibility','staging.visibility');const id=uuid(staging.hostSessionId,'staging.hostSessionId'),session:ContentImportSession=Object.freeze({id,planHash:plan.planHash,manifestHash:plan.manifestHash,state:'validated',staging:Object.freeze(staging),scope:plan.scope,conflictPolicy:plan.conflictPolicy,requiredAuthority:plan.requiredAuthority,authorizationPolicyVersion:plan.authorizationPolicyVersion,destinationCorpusVersion:plan.destinationCorpusVersion,mappings:plan.mappings,appliedBatches:0,journalVersion:'0',nextSection:'type',nextOffset:0}),payload:StoredJournalPayload={session,batches:Object.freeze([])},now=new Date().toISOString()
     try{await tx.execute(sql`INSERT INTO content_import_journal (import_id,host_session_id,manifest_hash,plan_hash,state,version,next_section,next_offset,payload,created_at,updated_at) VALUES (${id},${staging.hostSessionId},${plan.manifestHash},${plan.planHash},'validated',0,'type',0,${JSON.stringify(schemaValue(payload))},${now},${now})`)}catch(error){if(isUniqueViolation(error))fail('conflict','staging session already exists');throw error}
     const pending=(await execRows<{payload:unknown}>(tx,sql`SELECT payload FROM content_lifecycle_journal WHERE operation_id=${operationId} AND state='pending'`))[0];if(!pending)fail('integrity','start claim disappeared');const raw=rowJson(pending!.payload),hash=boundedString(raw.commandHash,'receipt.commandHash',128),scope=boundedString(raw.principalScope,'receipt.principalScope',1024);await commitReceipt(tx,operationId,'start',hash,scope,session);return session
   },
-  async claimCommand(tx,sessionId,principal,kind,command,canonicalCommandHash,authorization){
+  async claimCommand(tx,sessionId,actor,kind,command,canonicalCommandHash,authorization){
     assertActiveContentTransaction(tx);boundedString(sessionId,'sessionId',128);boundedString(command.operationId,'operationId',256)
-    const authInput:ContentImportAuthorizationInput={scope:stableScope(command.scope),requiredAuthority:stableAuthority(command.requiredAuthority),expectedPolicyVersion:command.expectedAuthorizationPolicyVersion};const auth=await authorization.assert(tx,principal,kind,authInput);if(auth.policyVersion!==command.expectedAuthorizationPolicyVersion)fail('authorization','import scope is unavailable')
-    const receipt=await readReceipt(tx,command.operationId);if(receipt){if(receipt.kind!==kind||receipt.commandHash!==canonicalCommandHash||receipt.principalScope!==principalScope(principal))return {kind:'conflict'};return {kind:'replay',session:receipt.session}}
+    const authInput:ContentImportAuthorizationInput={scope:stableScope(command.scope),requiredAuthority:stableAuthority(command.requiredAuthority),expectedPolicyVersion:command.expectedAuthorizationPolicyVersion};const auth=await authorization.assert(tx,actor,kind,authInput);if(auth.policyVersion!==command.expectedAuthorizationPolicyVersion)fail('authorization','import scope is unavailable')
+    const receipt=await readReceipt(tx,command.operationId);if(receipt){if(receipt.kind!==kind||receipt.commandHash!==canonicalCommandHash||receipt.principalScope!==principalScope(actor))return {kind:'conflict'};return {kind:'replay',session:receipt.session}}
     const expectedVersion=Number(command.expectedJournalVersion);if(!Number.isSafeInteger(expectedVersion)||expectedVersion<0)fail('validation','expectedJournalVersion is invalid','expectedJournalVersion');const sectionPredicate=command.expectedSection===null?sql`next_section IS NULL`:sql`next_section=${command.expectedSection}`
     const rows=await execRows<JournalRow>(tx,sql`UPDATE content_import_journal SET version=version+1,updated_at=${new Date().toISOString()} WHERE import_id=${sessionId} AND plan_hash=${command.expectedPlanHash} AND manifest_hash=${command.expectedManifestHash} AND version=${expectedVersion} AND ${sectionPredicate} AND next_offset=${command.expectedOffset} RETURNING import_id AS "importId",host_session_id AS "hostSessionId",manifest_hash AS "manifestHash",plan_hash AS "planHash",state,version,next_section AS "nextSection",next_offset AS "nextOffset",high_water_mark AS "highWaterMark",payload`)
     const row=rows[0];if(!row){if(!await readJournalRow(tx,sessionId))fail('authorization','import session is unavailable');fail('stale-journal','journal coordinate changed')}
     const session=sessionFromRow(row!);if(!sameScope(session.scope,authInput.scope)||!sameAuthority(session.requiredAuthority,authInput.requiredAuthority)||session.authorizationPolicyVersion!==command.expectedAuthorizationPolicyVersion)fail('authorization','import session is unavailable')
-    try{await insertPendingReceipt(tx,command.operationId,kind,canonicalCommandHash,principalScope(principal))}catch(error){if(isUniqueViolation(error))return {kind:'conflict'};throw error}return {kind:'new',session}
+    try{await insertPendingReceipt(tx,command.operationId,kind,canonicalCommandHash,principalScope(actor))}catch(error){if(isUniqueViolation(error))return {kind:'conflict'};throw error}return {kind:'new',session}
   },
-  async get(tx,sessionId,_principal){assertActiveContentTransaction(tx);const row=await readJournalRow(tx,sessionId);if(!row)fail('authorization','import session is unavailable');return sessionFromRow(row!)},
+  async get(tx,sessionId,_actor){assertActiveContentTransaction(tx);const row=await readJournalRow(tx,sessionId);if(!row)fail('authorization','import session is unavailable');return sessionFromRow(row!)},
   async recordBatch(sessionId,batch,beforeImage,tx){
     assertActiveContentTransaction(tx);if(!Number.isSafeInteger(batch)||batch<0)fail('validation','batch must be non-negative','batch');const row=await readJournalRow(tx,sessionId);if(!row)fail('authorization','import session is unavailable');const payload=rowJson(row!.payload),batches=Array.isArray(payload.batches)?payload.batches as {batch:number;beforeImage:ContentSchemaValue}[]:[];if(batches.some((item)=>item.batch===batch))fail('integrity','duplicate import batch');const next=schemaValue({...payload,batches:[...batches,{batch,beforeImage}]});await tx.execute(sql`UPDATE content_import_journal SET payload=${JSON.stringify(next)},updated_at=${new Date().toISOString()} WHERE import_id=${sessionId}`)
   },
@@ -238,7 +240,7 @@ function mappedDefinitionRevision(mappings:ContentImportMappings,kind:'type'|'st
 function conservativeAuthority(scope:ContentImportScope):readonly ContentImportRequiredAuthority[]{return Object.freeze(scope.typeKeys.map((typeKey)=>Object.freeze({typeKey,branches:ALL_BRANCHES})))}
 function conflict(code:string,message:string,fieldPath?:string):ContentOperationError{return Object.freeze({code,category:'conflict',message,...(fieldPath?{fieldPath}:{})})}
 function addBranch(branches:Map<string,Set<ContentImportCapabilityBranch>>,typeKey:string,...items:ContentImportCapabilityBranch[]):void{const set=branches.get(typeKey);if(!set)fail('authorization','import scope is unavailable');for(const item of items)set!.add(item)}
-async function assertImportAuthorized(tx:ContentImportReadDb,authorization:ContentImportAuthorization,principal:ContentPrincipal,action:'plan'|'start'|ContentImportCommandKind,input:ContentImportAuthorizationInput):Promise<string>{try{const result=await authorization.assert(tx,principal,action,input);if(!result||typeof result.policyVersion!=='string'||!result.policyVersion)fail('authorization','import scope is unavailable');return result.policyVersion}catch(error){if(error instanceof ContentImportError)throw error;return fail('authorization','import scope is unavailable')}}
+async function assertImportAuthorized(tx:ContentImportReadDb,actor:Actor,authorization:ContentImportAuthorization,action:'plan'|'start'|ContentImportCommandKind,input:ContentImportAuthorizationInput):Promise<string>{try{const result=await authorization.assert(tx,actor,action,input);if(!result||typeof result.policyVersion!=='string'||!result.policyVersion)fail('authorization','import scope is unavailable');return result.policyVersion}catch(error){if(error instanceof ContentImportError)throw error;return fail('authorization','import scope is unavailable')}}
 interface DefinitionCurrentRow extends Record<string,unknown>{key:string;origin:'code'|'db'|'import';version:number|string;active:boolean;currentRevision:number|string;canonicalHash:string;definition:unknown}
 interface DefinitionVersionRow extends Record<string,unknown>{kind:'type'|'status';key:string;revision:number|string;canonicalHash:string}
 interface TermConflictRow extends Record<string,unknown>{id:string;taxonomy:string;slug:string;name:string;parentId:string|null;depth:number|string}
@@ -299,8 +301,8 @@ async function destinationCorpusVersion(tx:ContentDestinationCorpusReader,scope:
 
 function mappedTypeDefinition(item:TypeItem,mappings:ContentImportMappings):ContentTypeDefinition{const keyValue=mappings[`type:${item.key}`]??item.key,statusKeys=item.definition.statusKeys?.map((key)=>mappings[`status:${key}`]??key),taxonomies=item.definition.taxonomies.map((key)=>mappings[`taxonomy:${key}`]??key);return normalizeContentTypeDefinition({...item.definition,key:keyValue,statusKeys,taxonomies})}
 function mappedStatusDefinition(item:StatusItem,mappings:ContentImportMappings):ContentStatusDefinition{return normalizeContentStatusDefinition({...item.definition,key:mappings[`status:${item.key}`]??item.key})}
-function authorityForImportedEntry(entry:EntryItem,status:StatusItem,principal:ContentPrincipal,mode:'create'|'replace'):ContentImportCapabilityBranch[]{const branches:ContentImportCapabilityBranch[]=[];if(mode==='create'){branches.push('create',entry.author===principal.id?'deleteOwn':'deleteOthers');if(entry.visibility==='private'||entry.passwordProtected)branches.push('deletePrivate');if(status.definition.published)branches.push('deletePublished')}else{branches.push(entry.author===principal.id?'editOwn':'editOthers');if(entry.visibility==='private'||entry.passwordProtected)branches.push('editPrivate');if(status.definition.published)branches.push('editPublished')}if(status.definition.published)branches.push('publish');if(entry.termIds.length)branches.push('manageTerms');return branches}
-function authorityForExistingEntry(entry:EntryConflictRow,statusPublished:boolean,principal:ContentPrincipal):ContentImportCapabilityBranch[]{const branches:ContentImportCapabilityBranch[]=[entry.author===principal.id?'editOwn':'editOthers'];if(entry.visibility==='private')branches.push('editPrivate');if(statusPublished)branches.push('editPublished');return branches}
+function authorityForImportedEntry(entry:EntryItem,status:StatusItem,actor:Actor,mode:'create'|'replace'):ContentImportCapabilityBranch[]{const branches:ContentImportCapabilityBranch[]=[];if(mode==='create'){branches.push('create',entry.author===actor.userId?'deleteOwn':'deleteOthers');if(entry.visibility==='private'||entry.passwordProtected)branches.push('deletePrivate');if(status.definition.published)branches.push('deletePublished')}else{branches.push(entry.author===actor.userId?'editOwn':'editOthers');if(entry.visibility==='private'||entry.passwordProtected)branches.push('editPrivate');if(status.definition.published)branches.push('editPublished')}if(status.definition.published)branches.push('publish');if(entry.termIds.length)branches.push('manageTerms');return branches}
+function authorityForExistingEntry(entry:EntryConflictRow,statusPublished:boolean,actor:Actor):ContentImportCapabilityBranch[]{const branches:ContentImportCapabilityBranch[]=[entry.author===actor.userId?'editOwn':'editOthers'];if(entry.visibility==='private')branches.push('editPrivate');if(statusPublished)branches.push('editPublished');return branches}
 async function deterministicUuid(namespace:string,source:string,manifestHash:string):Promise<string>{const hex=await canonicalContentMigrationHash({namespace,source,manifestHash}),chars=hex.slice(0,32).split('');chars[12]='5';chars[16]=((Number.parseInt(chars[16]!,16)&3)|8).toString(16);const value=chars.join('');return `${value.slice(0,8)}-${value.slice(8,12)}-${value.slice(12,16)}-${value.slice(16,20)}-${value.slice(20)}`}
 
 function planMaterial(plan:Omit<ContentImportPlan,'planHash'>):ContentSchemaValue{return schemaValue(plan)}
@@ -324,15 +326,15 @@ async function readSharedUse(
   return { storedTypes, entries }
 }
 
-export async function planContentImport(tx:ContentImportReadDb,authorization:ContentImportAuthorization,principal:ContentPrincipal,bundle:ContentExportBundle,input:{scope:ContentImportScope;conflictPolicy:ContentImportConflictPolicy}):Promise<ContentImportPlan>{
-  return (await derivePlan(tx,authorization,principal,bundle,input)).plan
+export async function planContentImport(tx:ContentImportReadDb,actor:Actor,authorization:ContentImportAuthorization,bundle:ContentExportBundle,input:{scope:ContentImportScope;conflictPolicy:ContentImportConflictPolicy}):Promise<ContentImportPlan>{
+  return (await derivePlan(tx,actor,authorization,bundle,input)).plan
 }
 /** The plan, and what it was made from. Both ways to start an import derive it again, because a plan can come from outside. */
-async function derivePlan(tx:ContentImportReadDb,authorization:ContentImportAuthorization,principal:ContentPrincipal,bundle:ContentExportBundle,input:{scope:ContentImportScope;conflictPolicy:ContentImportConflictPolicy}):Promise<{plan:ContentImportPlan;corpus:ContentDestinationCorpusSnapshot}>{
-  const scope=stableScope(input.scope)
+async function derivePlan(tx:ContentImportReadDb,actor:Actor,authorization:ContentImportAuthorization,bundle:ContentExportBundle,input:{scope:ContentImportScope;conflictPolicy:ContentImportConflictPolicy}):Promise<{plan:ContentImportPlan;corpus:ContentDestinationCorpusSnapshot}>{
+  const scope='prepare' in tx?assertD1Scope(input.scope):stableScope(input.scope)
   if(input.conflictPolicy!=='reject'&&input.conflictPolicy!=='preserve'&&input.conflictPolicy!=='mappedReplacement')fail('validation','invalid conflict policy','conflictPolicy')
   const conservative=conservativeAuthority(scope)
-  const firstPolicy=await assertImportAuthorized(tx,authorization,principal,'plan',{scope,requiredAuthority:conservative})
+  const firstPolicy=await assertImportAuthorized(tx,actor,authorization,'plan',{scope,requiredAuthority:conservative})
   const bytes=new TextEncoder().encode(JSON.stringify(bundle))
   const parsed=await parseBundle(bytes,bundleLimits(bundle))
   if(parsed.types.some((item)=>!scope.typeKeys.includes(item.key))||parsed.entries.some((item)=>!scope.typeKeys.includes(item.type)))fail('authorization','import scope is unavailable')
@@ -409,8 +411,8 @@ async function derivePlan(tx:ContentImportReadDb,authorization:ContentImportAuth
     if(byId&&!scope.typeKeys.includes(byId.type)){conflicts.push(conflict('entry-conflict',`entry ${item.id} belongs to a content type outside this import`,`entry:${item.id}`));continue}
     if(byId&&byPath&&byId.id!==byPath.id){conflicts.push(conflict('entry-conflict-ambiguous',`entry ${item.id} collides by both id and type/slug`,`entry:${item.id}`));continue}
     const importedStatus=parsed.statuses.find((status)=>status.key===item.status)!
-    if(existing){entryConflictSources.add(item.id);if(input.conflictPolicy==='reject')conflicts.push(conflict('entry-conflict',`entry ${item.id} conflicts with destination entry ${existing.id}`,`entry:${item.id}`));else mappings[`entry:${item.id}`]=existing.id;if(input.conflictPolicy==='mappedReplacement'){addBranch(branches,existing.type,...authorityForExistingEntry(existing,statusPublished.get(existing.status)===true,principal));addBranch(branches,item.type,...authorityForImportedEntry(item,importedStatus,principal,'replace'))}}
-    else addBranch(branches,item.type,...authorityForImportedEntry(item,importedStatus,principal,'create'))
+    if(existing){entryConflictSources.add(item.id);if(input.conflictPolicy==='reject')conflicts.push(conflict('entry-conflict',`entry ${item.id} conflicts with destination entry ${existing.id}`,`entry:${item.id}`));else mappings[`entry:${item.id}`]=existing.id;if(input.conflictPolicy==='mappedReplacement'){addBranch(branches,existing.type,...authorityForExistingEntry(existing,statusPublished.get(existing.status)===true,actor));addBranch(branches,item.type,...authorityForImportedEntry(item,importedStatus,actor,'replace'))}}
+    else addBranch(branches,item.type,...authorityForImportedEntry(item,importedStatus,actor,'create'))
   }
 
   // Entries are bound to one version of their type and status. A new version leaves every entry behind that the import does not write.
@@ -427,7 +429,7 @@ async function derivePlan(tx:ContentImportReadDb,authorization:ContentImportAuth
   const frozenMappings=Object.freeze({...mappings}) as ContentImportMappings
   const destination=await hashDestinationCorpus(corpus.own)
   const requiredAuthority=stableAuthority([...branches].map(([typeKey,set])=>({typeKey,branches:[...set]})))
-  const policy=await assertImportAuthorized(tx,authorization,principal,'plan',{scope,requiredAuthority})
+  const policy=await assertImportAuthorized(tx,actor,authorization,'plan',{scope,requiredAuthority})
   if(policy!==firstPolicy)fail('authorization','import scope is unavailable')
   const protectedEntries=parsed.entries.filter((item)=>item.passwordProtected).length
   const counts=Object.freeze({types:parsed.types.length,statuses:parsed.statuses.length,taxonomies:parsed.taxonomies.length,terms:parsed.terms.length,entries:parsed.entries.length,revisions:parsed.revisions.length,...(protectedEntries?{locked:protectedEntries}:{})})
@@ -435,32 +437,26 @@ async function derivePlan(tx:ContentImportReadDb,authorization:ContentImportAuth
   return {plan:Object.freeze({planHash:await canonicalContentMigrationHash(planMaterial(rest)),...rest}),corpus:corpus.own}
 }
 
-/** Plan a native D1 import after enforcing its single-statement scope ceiling before authorization or reads. */
-export async function planContentImportD1(db:ContentImportReadDb,authorization:ContentImportAuthorization,principal:ContentPrincipal,bundle:ContentExportBundle,input:{scope:ContentImportScope;conflictPolicy:ContentImportConflictPolicy}):Promise<ContentImportPlan>{
-  const scope=assertD1Scope(input.scope)
-  return planContentImport(db,authorization,principal,bundle,{...input,scope})
-}
-
 function authorizationInputFromPlan(plan:ContentImportPlan):ContentImportAuthorizationInput{return Object.freeze({scope:plan.scope,requiredAuthority:plan.requiredAuthority,expectedPolicyVersion:plan.authorizationPolicyVersion})}
 function authorizationInputFromCommand(command:ContentImportCommand):ContentImportAuthorizationInput{return Object.freeze({scope:stableScope(command.scope),requiredAuthority:stableAuthority(command.requiredAuthority),expectedPolicyVersion:command.expectedAuthorizationPolicyVersion})}
-async function canonicalCommandHash(kind:'start'|ContentImportCommandKind,sessionId:string|null,principal:ContentPrincipal,value:unknown):Promise<string>{return canonicalContentMigrationHash(schemaValue({kind,sessionId,principalScope:principalScope(principal),value}))}
+async function canonicalCommandHash(kind:'start'|ContentImportCommandKind,sessionId:string|null,actor:Actor,value:unknown):Promise<string>{return canonicalContentMigrationHash(schemaValue({kind,sessionId,principalScope:principalScope(actor),value}))}
 async function parsedBundleObject(bundle:ContentExportBundle):Promise<ParsedBundle>{const bytes=new TextEncoder().encode(JSON.stringify(bundle));return parseBundle(bytes,bundleLimits(bundle))}
-async function revalidatePlan(tx:ContentTransaction,authorization:ContentImportAuthorization,principal:ContentPrincipal,bundle:ContentExportBundle,expected:ContentImportPlan):Promise<void>{await assertPlanHash(expected);const current=await planContentImport(tx,authorization,principal,bundle,{scope:expected.scope,conflictPolicy:expected.conflictPolicy});if(current.planHash!==expected.planHash||current.destinationCorpusVersion!==expected.destinationCorpusVersion||current.manifestHash!==expected.manifestHash)fail('stale-plan','destination corpus or plan evidence changed')}
+async function revalidatePlan(tx:ContentTransaction,actor:Actor,authorization:ContentImportAuthorization,bundle:ContentExportBundle,expected:ContentImportPlan):Promise<void>{await assertPlanHash(expected);const current=await planContentImport(tx,actor,authorization,bundle,{scope:expected.scope,conflictPolicy:expected.conflictPolicy});if(current.planHash!==expected.planHash||current.destinationCorpusVersion!==expected.destinationCorpusVersion||current.manifestHash!==expected.manifestHash)fail('stale-plan','destination corpus or plan evidence changed')}
 
-export async function startContentImport(tx:ContentTransaction,journal:ContentImportJournal,authorization:ContentImportAuthorization,principal:ContentPrincipal,bundle:ContentExportBundle,input:{plan:ContentImportPlan;staging:ContentImportStaging;operationId:string}):Promise<ContentImportSession>{
+export async function startContentImport(tx:ContentTransaction,actor:Actor,journal:ContentImportJournal,authorization:ContentImportAuthorization,bundle:ContentExportBundle,input:{plan:ContentImportPlan;staging:ContentImportStaging;operationId:string}):Promise<ContentImportSession>{
   assertActiveContentTransaction(tx);await assertPlanHash(input.plan);const operationId=boundedString(input.operationId,'operationId',256),parsed=await parsedBundleObject(bundle);if(parsed.manifestHash!==input.plan.manifestHash)fail('stale-plan','bundle manifest differs from plan');if(input.plan.conflicts.length>0)fail('conflict','import plan contains unresolved conflicts')
-  const authInput=authorizationInputFromPlan(input.plan),policy=await assertImportAuthorized(tx,authorization,principal,'start',authInput);if(policy!==input.plan.authorizationPolicyVersion)fail('authorization','import scope is unavailable')
-  const currentCorpus=await destinationCorpusVersion(tx,input.plan.scope),startHash=await canonicalCommandHash('start',null,principal,{manifestHash:parsed.manifestHash,plan:input.plan,staging:input.staging,authorizationInput:authInput,currentPolicyVersion:policy,destinationCorpusVersion:currentCorpus})
-  const claim=await journal.claimStart(tx,principal,authInput,authorization,operationId,startHash);if(claim.kind==='conflict')fail('conflict','operation id was already used for another import start');if(claim.kind==='replay')return claim.session
-  if(currentCorpus!==input.plan.destinationCorpusVersion)fail('stale-plan','destination corpus changed after planning');await revalidatePlan(tx,authorization,principal,bundle,input.plan)
-  return journal.create(input.plan,input.staging,principal,operationId,tx)
+  const authInput=authorizationInputFromPlan(input.plan),policy=await assertImportAuthorized(tx,actor,authorization,'start',authInput);if(policy!==input.plan.authorizationPolicyVersion)fail('authorization','import scope is unavailable')
+  const currentCorpus=await destinationCorpusVersion(tx,input.plan.scope),startHash=await canonicalCommandHash('start',null,actor,{manifestHash:parsed.manifestHash,plan:input.plan,staging:input.staging,authorizationInput:authInput,currentPolicyVersion:policy,destinationCorpusVersion:currentCorpus})
+  const claim=await journal.claimStart(tx,actor,authInput,authorization,operationId,startHash);if(claim.kind==='conflict')fail('conflict','operation id was already used for another import start');if(claim.kind==='replay')return claim.session
+  if(currentCorpus!==input.plan.destinationCorpusVersion)fail('stale-plan','destination corpus changed after planning');await revalidatePlan(tx,actor,authorization,bundle,input.plan)
+  return journal.create(input.plan,input.staging,actor,operationId,tx)
 }
 
 /** Prepare a content-import start for one host-owned atomic D1 batch. */
 export async function prepareStartContentImportD1(
   db:ContentImportD1PreparationDb,
+  actor:Actor,
   authorization:ContentImportAuthorization,
-  principal:ContentPrincipal,
   bundle:ContentExportBundle,
   input:{readonly plan:ContentImportPlan;readonly staging:ContentImportStaging;readonly operationId:string},
 ):Promise<D1PreparedContribution<ContentImportSession>>{
@@ -473,15 +469,15 @@ export async function prepareStartContentImportD1(
   if(input.staging.visibility!=='hiddenUntilPublish')fail('validation','unsupported staging visibility','staging.visibility')
   const id=uuid(input.staging.hostSessionId,'staging.hostSessionId')
   const authInput=authorizationInputFromPlan(input.plan)
-  const policy=await assertImportAuthorized(db,authorization,principal,'start',authInput)
+  const policy=await assertImportAuthorized(db,actor,authorization,'start',authInput)
   if(policy!==input.plan.authorizationPolicyVersion)fail('authorization','import scope is unavailable')
-  const {plan:derived,corpus:destinationSnapshot}=await derivePlan(db,authorization,principal,bundle,{scope:input.plan.scope,conflictPolicy:input.plan.conflictPolicy}),currentCorpus=derived.destinationCorpusVersion
+  const {plan:derived,corpus:destinationSnapshot}=await derivePlan(db,actor,authorization,bundle,{scope:input.plan.scope,conflictPolicy:input.plan.conflictPolicy}),currentCorpus=derived.destinationCorpusVersion
   if(currentCorpus!==input.plan.destinationCorpusVersion)fail('stale-plan','destination corpus changed after planning')
   if(derived.planHash!==input.plan.planHash)fail('stale-plan','the plan is not the one for this bundle')
-  const startHash=await canonicalCommandHash('start',null,principal,{manifestHash:parsed.manifestHash,plan:input.plan,staging:input.staging,authorizationInput:authInput,currentPolicyVersion:policy,destinationCorpusVersion:currentCorpus})
+  const startHash=await canonicalCommandHash('start',null,actor,{manifestHash:parsed.manifestHash,plan:input.plan,staging:input.staging,authorizationInput:authInput,currentPolicyVersion:policy,destinationCorpusVersion:currentCorpus})
   const receiptEvidence=await readReceiptEvidence(db,operationId),receipt=receiptEvidence?.receipt
   if(receipt&&receiptEvidence){
-    if(receipt.kind!=='start'||receipt.commandHash!==startHash||receipt.principalScope!==principalScope(principal)||receipt.session.id!==id)fail('conflict','operation id was already used for another import start')
+    if(receipt.kind!=='start'||receipt.commandHash!==startHash||receipt.principalScope!==principalScope(actor)||receipt.session.id!==id)fail('conflict','operation id was already used for another import start')
     const persisted=required(await readJournalRow(db,id),'integrity','committed start receipt has no import journal')
     const session=sessionFromRow(persisted)
     if(JSON.stringify(session)!==JSON.stringify(receipt.session))fail('integrity','committed start receipt and import journal differ')
@@ -492,7 +488,7 @@ export async function prepareStartContentImportD1(
   const corpusGuards = planD1CorpusGuards(destinationSnapshot)
   assertD1StatementBudget('start', corpusGuards.count + 6)
   const session:ContentImportSession=Object.freeze({id,planHash:input.plan.planHash,manifestHash:input.plan.manifestHash,state:'validated',staging:Object.freeze({...input.staging,hostSessionId:id}),scope:input.plan.scope,conflictPolicy:input.plan.conflictPolicy,requiredAuthority:input.plan.requiredAuthority,authorizationPolicyVersion:input.plan.authorizationPolicyVersion,destinationCorpusVersion:input.plan.destinationCorpusVersion,mappings:input.plan.mappings,appliedBatches:0,journalVersion:'0',nextSection:'type',nextOffset:0})
-  const now=new Date().toISOString(),receiptId=crypto.randomUUID(),scope=principalScope(principal)
+  const now=new Date().toISOString(),receiptId=crypto.randomUUID(),scope=principalScope(actor)
   const pendingPayload=JSON.stringify(schemaValue({kind:'start',commandHash:startHash,principalScope:scope}))
   const journalPayload=JSON.stringify(schemaValue({session,batches:[],plan:input.plan,staging:input.staging,authorizationInput:authInput,destinationCorpusVersion:currentCorpus,preflightDestinationCorpusSnapshot:destinationSnapshot}))
   const committedPayload=JSON.stringify(schemaValue({kind:'start',commandHash:startHash,principalScope:scope,session}))
@@ -508,8 +504,8 @@ export async function prepareStartContentImportD1(
 /** Prepare a read-only staged-state guard for one host-owned atomic D1 batch. */
 export async function prepareStagedContentImportGuardD1(
   db:ContentImportD1PreparationDb,
+  actor:Actor,
   authorization:ContentImportAuthorization,
-  principal:ContentPrincipal,
   sessionIdInput:string,
   command:ContentImportCommand,
 ):Promise<D1PreparedContribution<ContentImportSession>>{
@@ -523,7 +519,7 @@ export async function prepareStagedContentImportGuardD1(
   if(command.expectedSection!==null)fail('stale-journal','staged import must have a terminal section coordinate')
   if(!Number.isSafeInteger(command.expectedOffset)||command.expectedOffset!==0)fail('stale-journal','staged import must have a terminal offset coordinate')
   const authInput=authorizationInputFromCommand(command)
-  const policy=await assertImportAuthorized(db,authorization,principal,'resume',authInput)
+  const policy=await assertImportAuthorized(db,actor,authorization,'resume',authInput)
   if(policy!==command.expectedAuthorizationPolicyVersion)fail('authorization','import scope is unavailable')
 
   const row=required(await readJournalRow(db,sessionId),'authorization','import session is unavailable')
@@ -619,14 +615,14 @@ export interface ContentImportDependencies {
   readonly capabilities?: ContentCapabilityAdapters
 }
 /** An entry that is kept is not written, so its picture is not checked. */
-async function assertPictureAllowed(mutation: ContentSchemaValue, deps: ContentImportDependencies | undefined, principal: ContentPrincipal): Promise<void> {
+async function assertPictureAllowed(mutation: ContentSchemaValue, deps: ContentImportDependencies | undefined, actor: Actor): Promise<void> {
   const { kind, action, destId, after } = plain(mutation, 'mutation')
   if (kind !== 'entry' || action === 'preserve') return
   const ref = plain(after, 'mutation.after').featuredMedia as ContentMediaRef | null
   if (ref === null) return
   if (!deps?.capabilities?.validateMediaRef) throw new ContentImportError('validation', 'a check for featured images is required', 'capabilities.validateMediaRef')
   try {
-    await deps.capabilities.validateMediaRef(ref, principal)
+    await deps.capabilities.validateMediaRef(ref, actor)
   } catch (error) {
     throw Object.assign(new ContentImportError('validation', 'the featured image is not allowed', `entry:${String(destId)}`), { cause: error })
   }
@@ -682,16 +678,16 @@ async function stageMutation(tx:ContentImportReadDb,session:ContentImportSession
 
 function stagedBatchFromValue(value:ContentSchemaValue):StagedBatch{const objectValue=plain(value,'stagedBatch'),rawSection=objectValue.section;if(rawSection!=='type'&&rawSection!=='status'&&rawSection!=='taxonomy'&&rawSection!=='term'&&rawSection!=='entry'&&rawSection!=='revision')throw new ContentImportError('integrity','staged batch section is invalid');const section:ContentImportSection=rawSection,offset=Number(objectValue.offset),rawMutations=objectValue.mutations;if(!Number.isSafeInteger(offset)||offset<0)fail('integrity','staged batch offset is invalid');if(!Array.isArray(rawMutations))throw new ContentImportError('integrity','staged batch mutations are invalid');return Object.freeze({section,offset,mutations:Object.freeze(rawMutations.map((item:unknown,index:number)=>schemaValue(item,`stagedBatch.mutations.${index}`)))})}
 
-export async function resumeContentImport(tx:ContentTransaction,journal:ContentImportJournal,authorization:ContentImportAuthorization,principal:ContentPrincipal,bundle:ContentExportBundle,sessionIdInput:string,command:ContentImportCommand,deps?:ContentImportDependencies):Promise<ContentImportSession>{
+export async function resumeContentImport(tx:ContentTransaction,actor:Actor,journal:ContentImportJournal,authorization:ContentImportAuthorization,bundle:ContentExportBundle,sessionIdInput:string,command:ContentImportCommand,deps?:ContentImportDependencies):Promise<ContentImportSession>{
   const sanitize=sanitizerOf(deps)
-  assertActiveContentTransaction(tx);const sessionId=boundedString(sessionIdInput,'sessionId',128),parsed=await parsedBundleObject(bundle);if(parsed.manifestHash!==command.expectedManifestHash)fail('stale-plan','bundle manifest differs from command');const commandHash=await canonicalCommandHash('resume',sessionId,principal,{command,bundleManifestHash:parsed.manifestHash}),claim=await journal.claimCommand(tx,sessionId,principal,'resume',command,commandHash,authorization)
+  assertActiveContentTransaction(tx);const sessionId=boundedString(sessionIdInput,'sessionId',128),parsed=await parsedBundleObject(bundle);if(parsed.manifestHash!==command.expectedManifestHash)fail('stale-plan','bundle manifest differs from command');const commandHash=await canonicalCommandHash('resume',sessionId,actor,{command,bundleManifestHash:parsed.manifestHash}),claim=await journal.claimCommand(tx,sessionId,actor,'resume',command,commandHash,authorization)
   if(claim.kind==='conflict')throw new ContentImportError('conflict','operation id was already used for another import command');if(claim.kind==='replay')return claim.session
   const session=claim.session;if(!session)throw new ContentImportError('integrity','resume claim did not return session');if(session.state!=='validated'&&session.state!=='applying')fail('stale-journal','import is not resumable');if(session.nextSection===null)throw new ContentImportError('stale-journal','import is already staged');if(parsed.manifestHash!==session.manifestHash)fail('stale-plan','bundle manifest differs from session')
-  const currentPlan=await planContentImport(tx,authorization,principal,bundle,{scope:session.scope,conflictPolicy:session.conflictPolicy});if(currentPlan.planHash!==session.planHash||currentPlan.destinationCorpusVersion!==session.destinationCorpusVersion)fail('stale-plan','destination corpus or plan evidence changed')
+  const currentPlan=await planContentImport(tx,actor,authorization,bundle,{scope:session.scope,conflictPolicy:session.conflictPolicy});if(currentPlan.planHash!==session.planHash||currentPlan.destinationCorpusVersion!==session.destinationCorpusVersion)fail('stale-plan','destination corpus or plan evidence changed')
   if(await destinationCorpusVersion(tx,session.scope)!==session.destinationCorpusVersion)fail('stale-plan','destination corpus changed after planning')
   const section=session.nextSection,offset=session.nextOffset,batchSize=bundleLimits(bundle).batchSize,items=sectionItems(parsed,section),slice=items.slice(offset,offset+batchSize),mutations:ContentSchemaValue[]=[]
   for(const item of slice)mutations.push(await stageMutation(tx,session,section,item,sanitize))
-  for(const mutation of mutations)await assertPictureAllowed(mutation,deps,principal)
+  for(const mutation of mutations)await assertPictureAllowed(mutation,deps,actor)
   const next=nextCoordinate(parsed,section,offset+slice.length,batchSize),result:ContentImportSession=Object.freeze({...session,state:next.section===null?'staged':'applying',appliedBatches:session.appliedBatches+1,nextSection:next.section,nextOffset:next.offset})
   const batch:StagedBatch=Object.freeze({section,offset,mutations:Object.freeze(mutations)});await journal.recordBatch(sessionId,session.appliedBatches,schemaValue(batch),tx);await journal.completeCommand(tx,sessionId,'resume',command,commandHash,result);return result
 }
@@ -699,8 +695,8 @@ export async function resumeContentImport(tx:ContentTransaction,journal:ContentI
 /** Prepare one hidden content-import staging batch for a host-owned atomic D1 batch. */
 export async function prepareResumeContentImportD1(
   db:ContentImportD1PreparationDb,
+  actor:Actor,
   authorization:ContentImportAuthorization,
-  principal:ContentPrincipal,
   bundle:ContentExportBundle,
   sessionIdInput:string,
   command:ContentImportCommand,
@@ -710,9 +706,9 @@ export async function prepareResumeContentImportD1(
   assertD1Scope(command.scope)
   const sessionId=boundedString(sessionIdInput,'sessionId',128),operationId=boundedString(command.operationId,'operationId',256),parsed=await parsedBundleObject(bundle)
   if(parsed.manifestHash!==command.expectedManifestHash)fail('stale-plan','bundle manifest differs from command')
-  const authInput=authorizationInputFromCommand(command),policy=await assertImportAuthorized(db,authorization,principal,'resume',authInput)
+  const authInput=authorizationInputFromCommand(command),policy=await assertImportAuthorized(db,actor,authorization,'resume',authInput)
   if(policy!==command.expectedAuthorizationPolicyVersion)fail('authorization','import scope is unavailable')
-  const commandHash=await canonicalCommandHash('resume',sessionId,principal,{command,bundleManifestHash:parsed.manifestHash}),scope=principalScope(principal),receiptEvidence=await readReceiptEvidence(db,operationId),receipt=receiptEvidence?.receipt
+  const commandHash=await canonicalCommandHash('resume',sessionId,actor,{command,bundleManifestHash:parsed.manifestHash}),scope=principalScope(actor),receiptEvidence=await readReceiptEvidence(db,operationId),receipt=receiptEvidence?.receipt
   if(receipt&&receiptEvidence){
     if(receipt.kind!=='resume'||receipt.commandHash!==commandHash||receipt.principalScope!==scope||receipt.session.id!==sessionId)fail('conflict','operation id was already used for another import command')
     const persisted=required(await readJournalRow(db,sessionId),'integrity','committed resume receipt has no import journal')
@@ -737,7 +733,7 @@ export async function prepareResumeContentImportD1(
   const section=session.nextSection;if(section===null)throw new ContentImportError('stale-journal','import is already staged');const offset=session.nextOffset,items=sectionItems(parsed,section),slice=items.slice(offset,offset+bundleLimits(bundle).batchSize),mutations:ContentSchemaValue[]=[]
   const definitionBeforeImage = section === 'type' || section === 'status' ? capturedDefinitionBeforeImages(corpus) : undefined
   for(const item of slice)mutations.push(await stageMutation(db,session,section,item,sanitize,definitionBeforeImage))
-  for(const mutation of mutations)await assertPictureAllowed(mutation,deps,principal)
+  for(const mutation of mutations)await assertPictureAllowed(mutation,deps,actor)
   const staged:StagedBatch=Object.freeze({section,offset,mutations:Object.freeze(mutations)}),ordinal=session.appliedBatches,next=nextCoordinate(parsed,section,offset+slice.length,bundleLimits(bundle).batchSize)
   const result:ContentImportSession=Object.freeze({...session,state:next.section===null?'staged':'applying',appliedBatches:ordinal+1,journalVersion:String(Number(session.journalVersion)+1),nextSection:next.section,nextOffset:next.offset})
   const nextPayload=JSON.stringify(schemaValue({...payload,preflightDestinationCorpusSnapshot:destinationSnapshot,session:result,batches:[...batches,{batch:ordinal,beforeImage:schemaValue(staged)}]})),pendingPayload=JSON.stringify(schemaValue({kind:'resume',commandHash,principalScope:scope})),committedPayload=JSON.stringify(schemaValue({kind:'resume',commandHash,principalScope:scope,session:result})),now=new Date().toISOString()
@@ -907,7 +903,7 @@ async function readRetainedLedger(db:Pick<D1Client<ContentSchema>,'execute'>,ses
 }
 
 /** Predict the exact semantic corpus hash produced by publishing a retained staged ledger. */
-export async function predictPublishedContentImportCorpus(
+async function predictPublishedContentImportCorpus(
   db:Pick<D1Client<ContentSchema>,'execute'>,
   session:ContentImportSession,
 ):Promise<string>{
@@ -916,8 +912,7 @@ export async function predictPublishedContentImportCorpus(
 }
 function affectedCounts(ledger:readonly {batch:number;staged:StagedBatch}[]):Readonly<Record<string,number>>{const counts:Record<string,number>={};for(const {staged} of ledger)for(const raw of staged.mutations){const mutation=parseMutation(raw);if(mutation.action==='preserve'||mutation.action==='noop')continue;counts[mutation.kind]=(counts[mutation.kind]??0)+1}return Object.freeze(counts)}
 async function beforeImageHash(ledger:readonly {batch:number;staged:StagedBatch}[]):Promise<string>{return canonicalContentMigrationHash(schemaValue(ledger.map((item)=>({batch:item.batch,staged:item.staged}))))}
-function lifecycleEvent(kind:ContentImportLifecycleEvent['kind'],operationId:string,session:ContentImportSession,principal:ContentPrincipal,counts:Readonly<Record<string,number>>):ContentImportLifecycleEvent{return Object.freeze({id:crypto.randomUUID(),version:1,kind,operationId,sessionId:session.id,planHash:session.planHash,manifestHash:session.manifestHash,principalId:principal.id,scope:session.scope,authorizationPolicyVersion:session.authorizationPolicyVersion,affectedCounts:counts})}
-async function emitLifecycleEffects(tx:ContentTransaction,effects:ContentImportLifecycleEffects,event:ContentImportLifecycleEvent):Promise<void>{await effects.audit.record(tx,event);await effects.outbox?.enqueue(tx,event)}
+function lifecycleEvent(kind:ContentImportLifecycleEvent['kind'],operationId:string,session:ContentImportSession,actor:Actor,counts:Readonly<Record<string,number>>):ContentImportLifecycleEvent{return Object.freeze({id:crypto.randomUUID(),version:1,kind,operationId,sessionId:session.id,planHash:session.planHash,manifestHash:session.manifestHash,principalId:actor.userId,scope:session.scope,authorizationPolicyVersion:session.authorizationPolicyVersion,affectedCounts:counts})}
 
 function addChecked(items:D1BatchItem[],db:ContentImportD1PreparationDb,query:SQLWrapper,expected=1):void{items.push(db.prepare(query),db.prepare(d1AssertPreviousChanges(expected)))}
 function assertD1StatementBudget(operation:'start'|'resume'|'publish'|'reversePublished',count:number):void{if(!Number.isSafeInteger(count)||count<1||count>CONTENT_IMPORT_D1_STATEMENT_BUDGET)fail('limit',`${operation} contribution requires ${count} D1 statements; maximum is ${CONTENT_IMPORT_D1_STATEMENT_BUDGET}`,'d1Statements')}
@@ -985,10 +980,10 @@ function preparePublishMutation(items:D1BatchItem[],db:ContentImportD1Preparatio
   if(mutation.action==='create')items.push(db.prepare(sql`INSERT INTO content_revisions (id,entry_id,title,body,slug,type,term_ids,snapshot,editor,created_at,host_session_id) VALUES (${id},${entryId},${String(after.title)},${String(after.body)},${String(after.slug)},${String(after.type)},${termIds},${snapshot},${String(after.editor)},${String(after.createdAt)},${host})`));else addChecked(items,db,sql`UPDATE content_revisions SET entry_id=${entryId},title=${String(after.title)},body=${String(after.body)},slug=${String(after.slug)},type=${String(after.type)},term_ids=${termIds},snapshot=${snapshot},editor=${String(after.editor)},created_at=${String(after.createdAt)},host_session_id=${host} WHERE id=${id}`)
 }
 
-export async function preparePublishContentImportD1(db:ContentImportD1PreparationDb,authorization:ContentImportAuthorization,principal:ContentPrincipal,sessionIdInput:string,command:ContentImportCommand):Promise<ContentImportD1TerminalContribution>{
+export async function preparePublishContentImportD1(db:ContentImportD1PreparationDb,actor:Actor,authorization:ContentImportAuthorization,sessionIdInput:string,command:ContentImportCommand):Promise<ContentImportD1TerminalContribution>{
   assertD1Scope(command.scope)
-  const sessionId=boundedString(sessionIdInput,'sessionId',128),operationId=boundedString(command.operationId,'operationId',256),authInput=authorizationInputFromCommand(command),policy=await assertImportAuthorized(db,authorization,principal,'publish',authInput)
-  if(policy!==command.expectedAuthorizationPolicyVersion)fail('authorization','import scope is unavailable');const commandHash=await canonicalCommandHash('publish',sessionId,principal,command),scope=principalScope(principal)
+  const sessionId=boundedString(sessionIdInput,'sessionId',128),operationId=boundedString(command.operationId,'operationId',256),authInput=authorizationInputFromCommand(command),policy=await assertImportAuthorized(db,actor,authorization,'publish',authInput)
+  if(policy!==command.expectedAuthorizationPolicyVersion)fail('authorization','import scope is unavailable');const commandHash=await canonicalCommandHash('publish',sessionId,actor,command),scope=principalScope(actor)
   const {journal,receiptEvidence}=await readPublishEvidence(db,sessionId,operationId),receipt=receiptEvidence?.receipt
   if(receipt&&receiptEvidence){if(receipt.kind!=='publish'||receipt.commandHash!==commandHash||receipt.principalScope!==scope||receipt.session.id!==sessionId)fail('conflict','operation id was already used for another import command');const persisted=required(journal,'integrity','committed publish receipt has no import journal');const result=sessionFromRow(persisted);if(JSON.stringify(result)!==JSON.stringify(receipt.session))fail('integrity','committed publish receipt and import journal differ');const guard=prepareExactReplayGuard(db,operationId,'publish',receiptEvidence,persisted,result);return Object.freeze({items:Object.freeze([guard]) as readonly [typeof guard],result})}
   const row=required(journal,'authorization','import session is unavailable');const session=sessionFromRow(row)
@@ -1009,8 +1004,8 @@ export async function preparePublishContentImportD1(db:ContentImportD1Preparatio
   return Object.freeze({items:Object.freeze(items) as unknown as unknown as readonly [D1BatchItem,...D1BatchItem[]],result,affectedCounts:counts})
 }
 
-export async function publishContentImport(tx:ContentTransaction,journal:ContentImportJournal,authorization:ContentImportAuthorization,effects:ContentImportLifecycleEffects,principal:ContentPrincipal,sessionIdInput:string,command:ContentImportCommand):Promise<ContentImportSession>{
-  assertActiveContentTransaction(tx);const sessionId=boundedString(sessionIdInput,'sessionId',128),commandHash=await canonicalCommandHash('publish',sessionId,principal,command),claim=await journal.claimCommand(tx,sessionId,principal,'publish',command,commandHash,authorization)
+export async function publishContentImport(tx:ContentTransaction,actor:Actor,journal:ContentImportJournal,authorization:ContentImportAuthorization,onChange:OnContentImportChange|undefined,sessionIdInput:string,command:ContentImportCommand):Promise<ContentImportSession>{
+  assertActiveContentTransaction(tx);const sessionId=boundedString(sessionIdInput,'sessionId',128),commandHash=await canonicalCommandHash('publish',sessionId,actor,command),claim=await journal.claimCommand(tx,sessionId,actor,'publish',command,commandHash,authorization)
   if(claim.kind==='conflict')throw new ContentImportError('conflict','operation id was already used for another import command');if(claim.kind==='replay')return claim.session
   const session=claim.session;if(!session)throw new ContentImportError('integrity','publish claim did not return session');if(session.state!=='staged'||session.nextSection!==null||session.nextOffset!==0)fail('stale-journal','import is not staged for publication')
   await lockContentDefinitions(tx,'type');await lockContentDefinitions(tx,'status')
@@ -1019,7 +1014,7 @@ export async function publishContentImport(tx:ContentTransaction,journal:Content
   for(const {staged} of ledger)for(const mutation of staged.mutations)await applyStagedMutation(tx,session,mutation)
   const publishedCorpus=await destinationCorpusVersion(tx,session.scope)
   if(publishedCorpus!==predictedPublishedCorpus)fail('integrity','predicted published corpus differs from committed publication')
-  const result:ContentImportSession=Object.freeze({...session,state:'published',publishedCorpusVersion:publishedCorpus,nextSection:null,nextOffset:0}),event=lifecycleEvent('published',command.operationId,result,principal,counts);await emitLifecycleEffects(tx,effects,event);await journal.completeCommand(tx,session.id,'publish',command,commandHash,result);return result
+  const result:ContentImportSession=Object.freeze({...session,state:'published',publishedCorpusVersion:publishedCorpus,nextSection:null,nextOffset:0}),event=lifecycleEvent('published',command.operationId,result,actor,counts);await saveAlong(tx,onChange?.(event));await journal.completeCommand(tx,session.id,'publish',command,commandHash,result);return result
 }
 
 /**
@@ -1029,8 +1024,8 @@ export async function publishContentImport(tx:ContentTransaction,journal:Content
  */
 export async function estimateRollbackContentImportD1(
   db:ContentImportD1PreparationDb,
+  actor:Actor,
   authorization:ContentImportAuthorization,
-  principal:ContentPrincipal,
   predictedSession:ContentImportSession,
   command:ContentImportCommand,
 ):Promise<ContentImportD1RollbackEstimate>{
@@ -1051,7 +1046,7 @@ export async function estimateRollbackContentImportD1(
         execute:async(query:SQLWrapper)=>{preflightQueries++;return db.execute(query)},
         prepare:<Row=unknown>(query:SQLWrapper)=>db.prepare<Row>(query),
       })
-      const contribution=await prepareRollbackContentImportD1(countingDb,authorization,principal,predicted.id,command)
+      const contribution=await prepareRollbackContentImportD1(countingDb,actor,authorization,predicted.id,command)
       return Object.freeze({preflightQueries,contributionItems:contribution.items.length,coordinateHash})
     }
   }else if(predicted.journalVersion!=='0')fail('stale-journal','predicted rollback coordinate has no import lineage')
@@ -1065,16 +1060,16 @@ export async function estimateRollbackContentImportD1(
 /** Prepare a staged content-import rollback for one host-owned atomic D1 batch. */
 export async function prepareRollbackContentImportD1(
   db:ContentImportD1PreparationDb,
+  actor:Actor,
   authorization:ContentImportAuthorization,
-  principal:ContentPrincipal,
   sessionIdInput:string,
   command:ContentImportCommand,
 ):Promise<ContentImportD1TerminalContribution>{
   assertD1Scope(command.scope)
   const sessionId=boundedString(sessionIdInput,'sessionId',128),operationId=boundedString(command.operationId,'operationId',256),authInput=authorizationInputFromCommand(command)
-  const policy=await assertImportAuthorized(db,authorization,principal,'rollback',authInput)
+  const policy=await assertImportAuthorized(db,actor,authorization,'rollback',authInput)
   if(policy!==command.expectedAuthorizationPolicyVersion)fail('authorization','import scope is unavailable')
-  const commandHash=await canonicalCommandHash('rollback',sessionId,principal,command),scope=principalScope(principal),receiptEvidence=await readReceiptEvidence(db,operationId),receipt=receiptEvidence?.receipt
+  const commandHash=await canonicalCommandHash('rollback',sessionId,actor,command),scope=principalScope(actor),receiptEvidence=await readReceiptEvidence(db,operationId),receipt=receiptEvidence?.receipt
   if(receipt&&receiptEvidence){
     if(receipt.kind!=='rollback'||receipt.commandHash!==commandHash||receipt.principalScope!==scope||receipt.session.id!==sessionId)fail('conflict','operation id was already used for another import command')
     const persisted=required(await readJournalRow(db,sessionId),'integrity','committed rollback receipt has no import journal')
@@ -1097,19 +1092,19 @@ export async function prepareRollbackContentImportD1(
   return Object.freeze({items:Object.freeze(items) as unknown as unknown as readonly [D1BatchItem,...D1BatchItem[]],result,affectedCounts:counts})
 }
 
-export async function rollbackContentImport(tx:ContentTransaction,journal:ContentImportJournal,authorization:ContentImportAuthorization,effects:ContentImportLifecycleEffects,principal:ContentPrincipal,sessionIdInput:string,command:ContentImportCommand):Promise<ContentImportSession>{
-  assertActiveContentTransaction(tx);const sessionId=boundedString(sessionIdInput,'sessionId',128),commandHash=await canonicalCommandHash('rollback',sessionId,principal,command),claim=await journal.claimCommand(tx,sessionId,principal,'rollback',command,commandHash,authorization)
+export async function rollbackContentImport(tx:ContentTransaction,actor:Actor,journal:ContentImportJournal,authorization:ContentImportAuthorization,onChange:OnContentImportChange|undefined,sessionIdInput:string,command:ContentImportCommand):Promise<ContentImportSession>{
+  assertActiveContentTransaction(tx);const sessionId=boundedString(sessionIdInput,'sessionId',128),commandHash=await canonicalCommandHash('rollback',sessionId,actor,command),claim=await journal.claimCommand(tx,sessionId,actor,'rollback',command,commandHash,authorization)
   if(claim.kind==='conflict')throw new ContentImportError('conflict','operation id was already used for another import command');if(claim.kind==='replay')return claim.session
   const session=claim.session;if(!session)throw new ContentImportError('integrity','rollback claim did not return session');if(session.state!=='validated'&&session.state!=='applying'&&session.state!=='staged')fail('stale-journal','published or terminal imports cannot use staged rollback')
   const ledger=await readValidatedLedger(tx,journal,session),counts=affectedCounts(ledger);for(const item of ledger)void stagedBatchFromValue(schemaValue(item.staged))
-  const result:ContentImportSession=Object.freeze({...session,state:'rolledBack',nextSection:null,nextOffset:0}),event=lifecycleEvent('rolledBack',command.operationId,result,principal,counts);await emitLifecycleEffects(tx,effects,event);await journal.completeCommand(tx,session.id,'rollback',command,commandHash,result);return result
+  const result:ContentImportSession=Object.freeze({...session,state:'rolledBack',nextSection:null,nextOffset:0}),event=lifecycleEvent('rolledBack',command.operationId,result,actor,counts);await saveAlong(tx,onChange?.(event));await journal.completeCommand(tx,session.id,'rollback',command,commandHash,result);return result
 }
 
 function reversePlanMaterial(plan:Omit<ContentPublishedReversePlan,'reversePlanHash'>):ContentSchemaValue{return schemaValue(plan)}
 async function assertReversePlanHash(plan:ContentPublishedReversePlan):Promise<void>{const {reversePlanHash,...rest}=plan;if(await canonicalContentMigrationHash(reversePlanMaterial(rest))!==reversePlanHash)fail('integrity','published reverse plan hash is invalid')}
-export async function planPublishedContentImportReverse(tx:ContentTransaction,journal:ContentImportJournal,authorization:ContentImportAuthorization,principal:ContentPrincipal,sessionIdInput:string,authorizationInput:ContentImportAuthorizationInput):Promise<ContentPublishedReversePlan>{
-  assertActiveContentTransaction(tx);const sessionId=boundedString(sessionIdInput,'sessionId',128),scope=stableScope(authorizationInput.scope),requiredAuthority=stableAuthority(authorizationInput.requiredAuthority),policy=await assertImportAuthorized(tx,authorization,principal,'reversePublished',{scope,requiredAuthority,...(authorizationInput.expectedPolicyVersion?{expectedPolicyVersion:authorizationInput.expectedPolicyVersion}:{})});if(authorizationInput.expectedPolicyVersion!==undefined&&policy!==authorizationInput.expectedPolicyVersion)fail('authorization','import scope is unavailable')
-  const session=await journal.get(tx,sessionId,principal);if(session.state!=='published')fail('stale-journal','import is not published');if(!sameScope(scope,session.scope)||!sameAuthority(requiredAuthority,session.requiredAuthority)||policy!==session.authorizationPolicyVersion)fail('authorization','import scope is unavailable');if(!session.publishedCorpusVersion)throw new ContentImportError('integrity','published import has no corpus high-water mark')
+export async function planPublishedContentImportReverse(tx:ContentTransaction,actor:Actor,journal:ContentImportJournal,authorization:ContentImportAuthorization,sessionIdInput:string,authorizationInput:ContentImportAuthorizationInput):Promise<ContentPublishedReversePlan>{
+  assertActiveContentTransaction(tx);const sessionId=boundedString(sessionIdInput,'sessionId',128),scope=stableScope(authorizationInput.scope),requiredAuthority=stableAuthority(authorizationInput.requiredAuthority),policy=await assertImportAuthorized(tx,actor,authorization,'reversePublished',{scope,requiredAuthority,...(authorizationInput.expectedPolicyVersion?{expectedPolicyVersion:authorizationInput.expectedPolicyVersion}:{})});if(authorizationInput.expectedPolicyVersion!==undefined&&policy!==authorizationInput.expectedPolicyVersion)fail('authorization','import scope is unavailable')
+  const session=await journal.get(tx,sessionId,actor);if(session.state!=='published')fail('stale-journal','import is not published');if(!sameScope(scope,session.scope)||!sameAuthority(requiredAuthority,session.requiredAuthority)||policy!==session.authorizationPolicyVersion)fail('authorization','import scope is unavailable');if(!session.publishedCorpusVersion)throw new ContentImportError('integrity','published import has no corpus high-water mark')
   const publishedCorpusVersion=session.publishedCorpusVersion,currentPublishedCorpus=await destinationCorpusVersion(tx,scope);if(currentPublishedCorpus!==publishedCorpusVersion)fail('stale-plan','published corpus changed after import')
   const ledger=await readValidatedLedger(tx,journal,session),hash=await beforeImageHash(ledger),counts=affectedCounts(ledger),rest:Omit<ContentPublishedReversePlan,'reversePlanHash'>={sessionId,originalPlanHash:session.planHash,manifestHash:session.manifestHash,publishedCorpusVersion,beforeImageHash:hash,affectedCounts:counts,scope,requiredAuthority,authorizationPolicyVersion:policy}
   return Object.freeze({reversePlanHash:await canonicalContentMigrationHash(reversePlanMaterial(rest)),...rest})
@@ -1118,13 +1113,13 @@ export async function planPublishedContentImportReverse(tx:ContentTransaction,jo
 /** Plan reversal of a published content import using read-only native D1 evidence. */
 export async function planPublishedContentImportReverseD1(
   db:Pick<D1Client<ContentSchema>,'execute'>,
+  actor:Actor,
   authorization:ContentImportAuthorization,
-  principal:ContentPrincipal,
   sessionIdInput:string,
   authorizationInput:ContentImportAuthorizationInput,
 ):Promise<ContentPublishedReversePlan>{
   const sessionId=boundedString(sessionIdInput,'sessionId',128),scope=assertD1Scope(authorizationInput.scope),requiredAuthority=stableAuthority(authorizationInput.requiredAuthority)
-  const policy=await assertImportAuthorized(db,authorization,principal,'reversePublished',{scope,requiredAuthority,...(authorizationInput.expectedPolicyVersion?{expectedPolicyVersion:authorizationInput.expectedPolicyVersion}:{})})
+  const policy=await assertImportAuthorized(db,actor,authorization,'reversePublished',{scope,requiredAuthority,...(authorizationInput.expectedPolicyVersion?{expectedPolicyVersion:authorizationInput.expectedPolicyVersion}:{})})
   if(authorizationInput.expectedPolicyVersion!==undefined&&policy!==authorizationInput.expectedPolicyVersion)fail('authorization','import scope is unavailable')
   const row=required(await readJournalRow(db,sessionId),'authorization','import session is unavailable'),session=sessionFromRow(row),payload=rowJson(row.payload),storedSession=payload.session
   if(JSON.stringify(schemaValue(storedSession,'journal.session'))!==JSON.stringify(schemaValue(session,'session')))fail('integrity','retained published import evidence differs from journal')
@@ -1279,15 +1274,15 @@ function prepareReverseMutation(items:D1BatchItem[],db:ContentImportD1Preparatio
 }
 
 /** Prepare reversal of a published content import for one host-owned atomic D1 batch. */
-export async function prepareReversePublishedContentImportD1(db:ContentImportD1PreparationDb,authorization:ContentImportAuthorization,principal:ContentPrincipal,plan:ContentPublishedReversePlan,command:ContentPublishedReverseCommand):Promise<ContentImportD1TerminalContribution>{
+export async function prepareReversePublishedContentImportD1(db:ContentImportD1PreparationDb,actor:Actor,authorization:ContentImportAuthorization,plan:ContentPublishedReversePlan,command:ContentPublishedReverseCommand):Promise<ContentImportD1TerminalContribution>{
   assertD1Scope(command.scope)
   assertD1Scope(plan.scope)
   await assertReversePlanHash(plan)
   if(command.expectedReversePlanHash!==plan.reversePlanHash||command.expectedPublishedCorpusVersion!==plan.publishedCorpusVersion)fail('conflict','reverse command identity differs from reverse plan')
   const sessionId=boundedString(plan.sessionId,'sessionId',128),operationId=boundedString(command.operationId,'operationId',256),authInput=authorizationInputFromCommand(command)
-  const policy=await assertImportAuthorized(db,authorization,principal,'reversePublished',authInput)
+  const policy=await assertImportAuthorized(db,actor,authorization,'reversePublished',authInput)
   if(policy!==command.expectedAuthorizationPolicyVersion)fail('authorization','import scope is unavailable')
-  const commandHash=await canonicalCommandHash('reversePublished',sessionId,principal,{plan,command}),scope=principalScope(principal),receiptEvidence=await readReceiptEvidence(db,operationId),receipt=receiptEvidence?.receipt
+  const commandHash=await canonicalCommandHash('reversePublished',sessionId,actor,{plan,command}),scope=principalScope(actor),receiptEvidence=await readReceiptEvidence(db,operationId),receipt=receiptEvidence?.receipt
   if(receipt&&receiptEvidence){
     if(receipt.kind!=='reversePublished'||receipt.commandHash!==commandHash||receipt.principalScope!==scope||receipt.session.id!==sessionId)fail('conflict','operation id was already used for another import command')
     const persisted=required(await readJournalRow(db,sessionId),'integrity','committed published reverse receipt has no import journal')
@@ -1325,8 +1320,8 @@ export async function prepareReversePublishedContentImportD1(db:ContentImportD1P
   return Object.freeze({items:Object.freeze(items) as unknown as unknown as readonly [D1BatchItem,...D1BatchItem[]],result,affectedCounts:plan.affectedCounts})
 }
 
-export async function reversePublishedContentImport(tx:ContentTransaction,journal:ContentImportJournal,authorization:ContentImportAuthorization,effects:ContentImportLifecycleEffects,principal:ContentPrincipal,plan:ContentPublishedReversePlan,command:ContentPublishedReverseCommand):Promise<ContentImportSession>{
-  assertActiveContentTransaction(tx);await assertReversePlanHash(plan);if(command.expectedReversePlanHash!==plan.reversePlanHash||command.expectedPublishedCorpusVersion!==plan.publishedCorpusVersion)fail('conflict','reverse command identity differs from reverse plan');const commandHash=await canonicalCommandHash('reversePublished',plan.sessionId,principal,{plan,command}),claim=await journal.claimCommand(tx,plan.sessionId,principal,'reversePublished',command,commandHash,authorization)
+export async function reversePublishedContentImport(tx:ContentTransaction,actor:Actor,journal:ContentImportJournal,authorization:ContentImportAuthorization,onChange:OnContentImportChange|undefined,plan:ContentPublishedReversePlan,command:ContentPublishedReverseCommand):Promise<ContentImportSession>{
+  assertActiveContentTransaction(tx);await assertReversePlanHash(plan);if(command.expectedReversePlanHash!==plan.reversePlanHash||command.expectedPublishedCorpusVersion!==plan.publishedCorpusVersion)fail('conflict','reverse command identity differs from reverse plan');const commandHash=await canonicalCommandHash('reversePublished',plan.sessionId,actor,{plan,command}),claim=await journal.claimCommand(tx,plan.sessionId,actor,'reversePublished',command,commandHash,authorization)
   if(claim.kind==='conflict')throw new ContentImportError('conflict','operation id was already used for another import command');if(claim.kind==='replay')return claim.session
   const session=claim.session;if(!session)throw new ContentImportError('integrity','reverse claim did not return session');if(session.state!=='published')fail('stale-journal','import is not published');if(session.planHash!==plan.originalPlanHash||session.manifestHash!==plan.manifestHash||!sameScope(session.scope,plan.scope)||!sameAuthority(session.requiredAuthority,plan.requiredAuthority)||session.authorizationPolicyVersion!==plan.authorizationPolicyVersion)fail('conflict','reverse plan differs from published session')
   await lockContentDefinitions(tx,'type');await lockContentDefinitions(tx,'status')
@@ -1334,5 +1329,5 @@ export async function reversePublishedContentImport(tx:ContentTransaction,journa
   await journal.transition(session.id,'published','reversing',tx)
   for(const {staged} of [...ledger].reverse())for(const mutation of [...staged.mutations].reverse())await restoreStagedMutation(tx,session,mutation)
   if(await destinationCorpusVersion(tx,session.scope)!==session.destinationCorpusVersion)fail('integrity','published reverse did not restore original corpus')
-  const result:ContentImportSession=Object.freeze({...session,state:'reversed',nextSection:null,nextOffset:0}),event=lifecycleEvent('reversed',command.operationId,result,principal,plan.affectedCounts);await emitLifecycleEffects(tx,effects,event);await journal.completeCommand(tx,session.id,'reversePublished',command,commandHash,result);return result
+  const result:ContentImportSession=Object.freeze({...session,state:'reversed',nextSection:null,nextOffset:0}),event=lifecycleEvent('reversed',command.operationId,result,actor,plan.affectedCounts);await saveAlong(tx,onChange?.(event));await journal.completeCommand(tx,session.id,'reversePublished',command,commandHash,result);return result
 }

@@ -10,6 +10,7 @@ import {
   isVoucherExpiredError,
   isVoucherWrongVendorError,
 } from '../errors.js'
+import { createVoucherCodes } from './codes.js'
 import { issueVoucher } from './issue.js'
 import { redeemVoucher } from './redeem.js'
 import { startPg } from '../pg-harness.js'
@@ -61,6 +62,18 @@ describe('redeemVoucher (real Postgres)', () => {
     if (!voucher) throw new Error('expected voucher')
     return voucher
   }
+
+  it('uses a voucher once when its code is scanned at many tills at once', async () => {
+    const voucher = await issueOne('abababab-abab-4bab-8bab-abababababab')
+    const codes = createVoucherCodes('s'.repeat(32))
+    const scanned = await codes.sign(voucher.id, { validFor: '5m' })
+    const results = await Promise.allSettled([db, dbB, db, dbB, db].map(async (till) => {
+      const voucherId = await codes.read(scanned)
+      return till.transaction((tx) => redeemVoucher(tx, { voucherId, scanningVendorId: 'vendor-a' }))
+    }))
+    expect(results.filter(({ status }) => status === 'fulfilled')).toHaveLength(1)
+    for (const result of results) if (result.status === 'rejected') expect(isVoucherAlreadyRedeemedError(result.reason)).toBe(true)
+  })
 
   it('two concurrent redeemVoucher on same voucher: one winner, one VoucherAlreadyRedeemedError', async () => {
     const orderId = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee'

@@ -5,7 +5,7 @@ import { isTransactionCapabilityError, type PostgresTransaction } from '@openpri
 import { pushInvoiceIssuersSchema, setInvoiceIssuerActive } from '@openprim/invoicing/issuers'
 import { pushInvoiceDocumentsSchema, type InvoiceDocumentRuntime } from '@openprim/invoicing/documents'
 import { getOrderFinance } from '@openprim/commerce-orders/finance'
-import type { PreparePurchaseInput } from '@openprim/commerce-checkout/purchase'
+import type { PreparePurchaseInput } from './purchase.js'
 import {
   connectMarketplaceInvoiceIssuer, listMarketplaceInvoiceIssuers, selectSellerInvoiceIssuer, getSellerInvoiceSelections,
   prepareMarketplacePurchase, prepareMarketplaceSaleDocuments, prepareMarketplaceRefundDocuments,

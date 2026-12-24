@@ -78,13 +78,13 @@ describe('approveVendor', () => {
     )
 
     await expect(
-      db.transaction((tx) => approveVendor(tx, created.id, { userId: USER_A })),
+      db.transaction((tx) => approveVendor(tx, { userId: USER_A, capabilities: [] }, created.id)),
     ).rejects.toSatisfy((e) => isVendorAuthorizationError(e))
 
     const [unchanged] = await db.select().from(vendor).where(eq(vendor.id, created.id))
     expect(unchanged?.status).toBe('pending')
 
-    await db.transaction((tx) => approveVendor(tx, created.id, ADMIN))
+    await db.transaction((tx) => approveVendor(tx, ADMIN, created.id))
 
     const [approved] = await db.select().from(vendor).where(eq(vendor.id, created.id))
     expect(approved?.status).toBe('approved')
@@ -95,10 +95,10 @@ describe('approveVendor', () => {
     const created = await db.transaction((tx) =>
       applyAsVendor(tx, { ownerUserId: USER_A, name: 'Shop A' }),
     )
-    await db.transaction((tx) => suspendVendor(tx, created.id, ADMIN))
+    await db.transaction((tx) => suspendVendor(tx, ADMIN, created.id))
 
     await expect(
-      db.transaction((tx) => approveVendor(tx, created.id, ADMIN)),
+      db.transaction((tx) => approveVendor(tx, ADMIN, created.id)),
     ).rejects.toSatisfy((e) => isVendorStateError(e))
 
     const [unchanged] = await db.select().from(vendor).where(eq(vendor.id, created.id))
@@ -112,16 +112,16 @@ describe('suspendVendor', () => {
     const created = await db.transaction((tx) =>
       applyAsVendor(tx, { ownerUserId: USER_A, name: 'Shop A' }),
     )
-    await db.transaction((tx) => approveVendor(tx, created.id, ADMIN))
+    await db.transaction((tx) => approveVendor(tx, ADMIN, created.id))
 
     await expect(
-      db.transaction((tx) => suspendVendor(tx, created.id, { userId: USER_A })),
+      db.transaction((tx) => suspendVendor(tx, { userId: USER_A, capabilities: [] }, created.id)),
     ).rejects.toSatisfy((e) => isVendorAuthorizationError(e))
 
     const [stillApproved] = await db.select().from(vendor).where(eq(vendor.id, created.id))
     expect(stillApproved?.status).toBe('approved')
 
-    await db.transaction((tx) => suspendVendor(tx, created.id, ADMIN))
+    await db.transaction((tx) => suspendVendor(tx, ADMIN, created.id))
 
     const [suspended] = await db.select().from(vendor).where(eq(vendor.id, created.id))
     expect(suspended?.status).toBe('suspended')

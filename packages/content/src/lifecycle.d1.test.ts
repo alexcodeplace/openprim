@@ -8,7 +8,7 @@ import { defineContentType, resolveContentType } from './registry.js'
 import { defineContentStatus, resolveContentStatus } from './status.js'
 import { prepareApplyPermanentContentDeleteD1, prepareContentCommandD1, prepareContentRevisionD1, prepareRestoreContentRevisionD1, type ContentD1PermanentDeleteDependencies } from './lifecycle.js'
 import type { ContentEntry } from './model.js'
-import type { ContentPrincipal } from './authz.js'
+import type { Actor } from '@openprim/util/actor'
 
 const workers: Miniflare[] = []
 afterEach(async () => { await Promise.all(workers.splice(0).map((worker) => worker.dispose())) })
@@ -49,22 +49,22 @@ async function fixture() {
   await binding.prepare('INSERT INTO content_entry_terms VALUES (?,?)').bind('entry-1','term-1').run()
   const [type, status] = await Promise.all([resolveContentType(client, 'book'), resolveContentStatus(client, 'draft')])
   const entry: ContentEntry = Object.freeze({ id:'entry-1', slug:'book', type:'book', title:'Title', body:'Body', status:'draft', visibility:'public', publishedAt:null, author:'author-1', terms:[Object.freeze({id:'term-1',taxonomy:'topic',slug:'one',name:'One',parentId:null,depth:0})], createdAt:new Date(now), updatedAt:new Date(now), parentId:null, menuOrder:0, templateKey:null, excerpt:'', featuredMedia:null, commentStatus:'open', pingStatus:'open', passwordProtected:false, sticky:false, format:null, deletedAt:null, lastEditedBy:'author-1', typeDefinitionRevision:1, statusDefinitionRevision:1 })
-  const principal: ContentPrincipal = Object.freeze({ id:'author-1', capabilities:new Set<string>(['edit_own']) })
-  return { client, entry, type, status, principal }
+  const actor: Actor = Object.freeze({ userId:'author-1', capabilities:['edit_own'] })
+  return { client, entry, type, status, actor }
 }
 
 describe('prepareContentRevisionD1', () => {
   it('authorizes caller-held evidence before any content lookup', async () => {
     const { client, entry, type, status } = await fixture()
     let reads = 0
-    const denied: ContentPrincipal = Object.freeze({ id:'author-1', capabilities:new Set<string>() })
+    const denied: Actor = Object.freeze({ userId:'author-1', capabilities:[] })
     await expect(prepareContentRevisionD1({ prepare: client.prepare, execute: async (query) => { reads += 1; return client.execute(query) } }, { entry, type, status }, denied)).rejects.toMatchObject({ name:'ContentAuthorizationError' })
     expect(reads).toBe(0)
   })
 
   it('aborts the host batch when term assignments drift after preparation', async () => {
-    const { client, entry, type, status, principal } = await fixture()
-    const contribution = await prepareContentRevisionD1(client, { entry, type, status }, principal)
+    const { client, entry, type, status, actor } = await fixture()
+    const contribution = await prepareContentRevisionD1(client, { entry, type, status }, actor)
     await client.execute(sql`DELETE FROM content_entry_terms WHERE entry_id=${entry.id} AND term_id='term-1'`)
     await client.execute(sql`INSERT INTO content_terms (id,taxonomy,slug,name,parent_id,depth) VALUES ('term-2','topic','two','Two',NULL,0)`)
     await client.execute(sql`INSERT INTO content_entry_terms (entry_id,term_id) VALUES (${entry.id},'term-2')`)
@@ -93,7 +93,7 @@ describe('D1 permanent hierarchy deletion', () => {
 
   it('checks child authority and commits tombstone, reparenting, effects, and replay together', async () => {
     const { client, entry, childId, selection } = await hierarchyFixture()
-    const deleteOnly = { id: 'author-1', capabilities: new Set(['delete_own']) }
+    const deleteOnly = { userId: 'author-1', capabilities: ['delete_own'] }
     await expect(preparePermanentContentDeleteD1(client, selection, deleteOnly))
       .rejects.toMatchObject({ code: 'access-denied' })
     const plan = await preparePermanentContentDeleteD1(client, selection, admin)
@@ -110,7 +110,7 @@ describe('D1 permanent hierarchy deletion', () => {
     const replay = await prepareApplyPermanentContentDeleteD1(client, plan, 'd1:delete', admin, deps)
     expect(replay.result).toEqual(contribution.result)
     await client.batch(replay.items)
-    await expect(prepareApplyPermanentContentDeleteD1(client, plan, 'd1:delete', { ...admin, capabilities: new Set() }, deps))
+    await expect(prepareApplyPermanentContentDeleteD1(client, plan, 'd1:delete', { ...admin, capabilities: [] }, deps))
       .rejects.toMatchObject({ code: 'access-denied' })
   })
 
@@ -129,7 +129,7 @@ describe('D1 permanent hierarchy deletion', () => {
     const plan = await preparePermanentContentDeleteD1(client, selection, admin)
     const failing = await prepareApplyPermanentContentDeleteD1(client, plan, 'd1:rollback', admin, {
       async prepareEffects(db, events) {
-        return [...await deps.prepareEffects(db, events), db.prepare(sql`SELECT json_extract('not-json', '$')`)]
+        return [...await deps.prepareEffects!(db, events), db.prepare(sql`SELECT json_extract('not-json', '$')`)]
       },
     })
     await expect(client.batch(failing.items)).rejects.toSatisfy(isD1BatchError)
@@ -173,7 +173,7 @@ describe('D1 permanent hierarchy deletion', () => {
 describe('D1 content commands', () => {
   const deps = {
     ...writeDeps(),
-    prepareEffects(db: Parameters<ContentD1PermanentDeleteDependencies['prepareEffects']>[0], events: Parameters<ContentD1PermanentDeleteDependencies['prepareEffects']>[1]) {
+    prepareEffects(db: Parameters<NonNullable<ContentD1PermanentDeleteDependencies['prepareEffects']>>[0], events: Parameters<NonNullable<ContentD1PermanentDeleteDependencies['prepareEffects']>>[1]) {
       return events.map((event) => db.prepare(sql`INSERT INTO delete_outbox VALUES (${event.id}, ${event.kind}, ${event.entryId})`))
     },
   }
@@ -217,7 +217,7 @@ describe('D1 content commands', () => {
       FROM content_revisions WHERE id = ${sourceId}`)
     await expect(prepareRestoreContentRevisionD1(client, entry.id, differentSource, input, admin, restoreDeps))
       .rejects.toMatchObject({ code: 'operation-conflict' })
-    await expect(prepareRestoreContentRevisionD1(client, entry.id, sourceId, input, { ...admin, capabilities: new Set() }, restoreDeps))
+    await expect(prepareRestoreContentRevisionD1(client, entry.id, sourceId, input, { ...admin, capabilities: [] }, restoreDeps))
       .rejects.toMatchObject({ code: 'access-denied' })
   })
 
@@ -276,7 +276,7 @@ describe('D1 content commands', () => {
     await client.batch(replay.items)
     await expect(prepareContentCommandD1(client, entry.id, { ...input, patch: { title: 'Different' } }, admin, deps))
       .rejects.toMatchObject({ code: 'operation-conflict' })
-    await expect(prepareContentCommandD1(client, entry.id, input, { ...admin, capabilities: new Set() }, deps))
+    await expect(prepareContentCommandD1(client, entry.id, input, { ...admin, capabilities: [] }, deps))
       .rejects.toMatchObject({ code: 'access-denied' })
   })
 

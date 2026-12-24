@@ -2,9 +2,12 @@ export { readOriginalStripeCharge, StripeChargeReadError, isStripeChargeReadErro
 export type { StripeChargeReadInput, StripeChargeObservation, StripeChargeStatus, StripeChargeReadErrorCode } from './stripe-charge-read.js'
 import { DEFAULT_API_VERSION } from './stripe-api-version.js'
 import { isReleasedHold, isStripeHold } from './stripe-hold-mark.js'
-import { cancelCharge, readCharge, refundPayment, refundResult, type StripeChargeReading, type StripeChargeRef, type StripePaymentRefund } from './stripe-payments.js'
+import { fromStripeAmount, toStripeAmount } from './stripe-amount.js'
+import { cancelCharge, readCharge, readRefund, refundPayment, refundResult, type StripeChargeReading, type StripeChargeRef, type StripePaymentRefund } from './stripe-payments.js'
 import { captureRefund, paymentIntentIdentifier } from './stripe-refund-input.js'
 import { readOriginalStripeRefund } from './stripe-refund-read.js'
+import type { PayoutProvider } from './payouts.js'
+import { stripePayouts } from './stripe-payouts.js'
 import Stripe from 'stripe'
 import { InvalidAmountError, InvalidRequestError, WebhookVerificationError } from './errors.js'
 import {
@@ -55,8 +58,8 @@ export type StripeRefundRequest = RefundRequest & {
 export type StripeChargeExtras = {
   /** Connect account that receives the transfer (acct_…). Routes money → typed, never metadata. */
   connectDestination?: string
-  /** Platform application fee in minor units, retained on the platform. */
-  applicationFeeAmount?: number
+  /** Platform application fee in the smallest unit, retained on the platform. */
+  applicationFeeAmount?: bigint
 }
 
 export type StripeChargeRequest = ChargeRequest & {
@@ -71,7 +74,7 @@ export type StripeChargeRequest = ChargeRequest & {
  * rather than silently dropped onto an undefined transfer).
  */
 function parseConnectSplit(extras: StripeChargeExtras | undefined): {
-  applicationFeeAmount?: number
+  applicationFeeAmount?: bigint
   transferData?: { destination: string }
 } {
   if (!extras) return {}
@@ -88,12 +91,12 @@ function parseConnectSplit(extras: StripeChargeExtras | undefined): {
   // platform commission silently becomes zero and the FULL amount transfers to
   // the vendor (the same silent-money-loss class as the destination footgun).
   // Reject invalid fees before any provider request. Absent = no fee (valid).
-  let applicationFeeAmount: number | undefined
+  let applicationFeeAmount: bigint | undefined
   if (extras.applicationFeeAmount !== undefined) {
     const fee = extras.applicationFeeAmount
-    if (typeof fee !== 'number' || !Number.isInteger(fee) || fee < 0) {
+    if (typeof fee !== 'bigint' || fee < 0n) {
       throw new Error(
-        `Stripe charge stripe.applicationFeeAmount must be a non-negative integer minor-units value, got ${fee}`,
+        `Stripe charge stripe.applicationFeeAmount must be a bigint that is not negative, got ${fee}`,
       )
     }
     applicationFeeAmount = fee
@@ -151,7 +154,7 @@ export async function classifyStripeEvent(
       kind: 'settlement',
       chargeKey,
       providerRef: pi.id,
-      amount: pi.amount_received,
+      amount: fromStripeAmount(pi.amount_received, pi.currency),
       currency: pi.currency.toUpperCase(),
     }
   }
@@ -200,8 +203,8 @@ export async function classifyStripeEvent(
       chargeKey,
       providerChargeId: paymentIntentId,
       providerRef: refund.id,
-      amount: refund.amount ?? 0,
-      currency: refund.currency?.toUpperCase() ?? pi.currency.toUpperCase(),
+      amount: fromStripeAmount(refund.amount ?? 0, refund.currency || pi.currency),
+      currency: (refund.currency || pi.currency).toUpperCase(),
       ...(refund.metadata?.platformRefundKey ? { requestKey: refund.metadata.platformRefundKey } : {}),
     }
     return failed ? { ...facts, kind: 'refund_failed', raw: event } : { ...facts, kind: 'refund' }
@@ -211,23 +214,24 @@ export async function classifyStripeEvent(
 }
 
 /**
- * The charge key that `charge` saved with a payment. The webhook books refunds under it, so `refund` has to use the same one.
- * It is undefined for a payment that was made elsewhere, and for an API key that may refund but not read payments. The webhook
- * reports no refund of such a payment, and with the same API key it can't report any.
+ * What Stripe knows of a payment. `charge` saved the charge key with it, and the webhook books refunds under it, so `refund` has to
+ * use the same one. It is undefined for a payment that was made elsewhere, and for an API key that may refund but not read payments. The
+ * webhook reports no refund of such a payment, and with the same API key it can't report any.
  */
-async function savedChargeKey(client: Stripe, paymentIntentId: string): Promise<string | undefined> {
+async function savedPayment(client: Stripe, paymentIntentId: string): Promise<{ chargeKey?: string | undefined; currency?: string | undefined }> {
   try {
-    const { metadata } = await client.paymentIntents.retrieve(paymentIntentId)
-    return metadata?.chargeKey || undefined
+    const { metadata, currency } = await client.paymentIntents.retrieve(paymentIntentId)
+    return { chargeKey: metadata?.chargeKey || undefined, currency: currency?.toUpperCase() }
   } catch (error) {
-    if ((error as { statusCode?: unknown } | null)?.statusCode === 403) return undefined
+    if ((error as { statusCode?: unknown } | null)?.statusCode === 403) return {}
     throw error
   }
 }
 
 export type { StripeChargeReading, StripeChargeRef, StripeListedRefund, StripePaymentRefund } from './stripe-payments.js'
 
-export type StripeProvider = Omit<PaymentProvider, 'refund'> & {
+/** It takes payments, and pays your partners: pass it to `sendReviewedPayout` of `@openprim/affiliate/payouts`. */
+export type StripeProvider = Omit<PaymentProvider, 'refund'> & PayoutProvider & {
   /**
    * Sends money back, once per `refundKey`, also when you ask again after days. Without `resolvePaymentIntentId` in the options, pass
    * `providerChargeId`, the payment from your own order.
@@ -272,6 +276,7 @@ export const stripe: StripeFactory = (creds: unknown): StripeProvider => {
   return {
     provider: 'stripe',
     emitsInvoiceOnCharge: false,
+    ...stripePayouts(client),
 
     async charge(req: ChargeRequest): Promise<ChargeResult> {
       // Connect split rides the TYPED req.stripe extension ONLY — never metadata
@@ -288,7 +293,7 @@ export const stripe: StripeFactory = (creds: unknown): StripeProvider => {
       if (applicationFeeAmount !== undefined && applicationFeeAmount > req.amount) {
         throw new InvalidAmountError(
           `Stripe charge stripe.applicationFeeAmount ${applicationFeeAmount} exceeds the charge amount ${req.amount}`,
-          { value: applicationFeeAmount, field: 'stripe.applicationFeeAmount' },
+          { value: String(applicationFeeAmount), field: 'stripe.applicationFeeAmount' },
         )
       }
       if (
@@ -300,7 +305,7 @@ export const stripe: StripeFactory = (creds: unknown): StripeProvider => {
       const currency = req.currency.toLowerCase()
 
       const params: Stripe.PaymentIntentCreateParams = {
-        amount: req.amount,
+        amount: toStripeAmount(req.amount, currency),
         currency,
         // chargeKey merges LAST: caller metadata must never shadow the key the
         // webhook uses to attribute the settlement (misattribution = wrong ledger
@@ -310,7 +315,7 @@ export const stripe: StripeFactory = (creds: unknown): StripeProvider => {
           chargeKey: req.chargeKey,
         },
         ...(applicationFeeAmount !== undefined
-          ? { application_fee_amount: applicationFeeAmount }
+          ? { application_fee_amount: toStripeAmount(applicationFeeAmount, currency) }
           : {}),
         ...(transferData ? { transfer_data: transferData } : {}),
         automatic_payment_methods: { enabled: true },
@@ -325,7 +330,7 @@ export const stripe: StripeFactory = (creds: unknown): StripeProvider => {
           kind: 'settled',
           chargeKey: req.chargeKey,
           providerRef: pi.id,
-          amount: pi.amount_received,
+          amount: fromStripeAmount(pi.amount_received, pi.currency),
           currency: pi.currency.toUpperCase(),
         }
       }
@@ -368,12 +373,16 @@ export const stripe: StripeFactory = (creds: unknown): StripeProvider => {
 
       // Read it before any money moves. Asking for it in the refund's answer would change the request, and Stripe refuses a known
       // idempotency key with another request, so a refund that was open during an update could not be finished.
-      const chargeKey = (await savedChargeKey(client, paymentIntent)) ?? original.chargeKey
+      const payment = await savedPayment(client, paymentIntent)
+      if (payment.currency && payment.currency !== original.currency) {
+        throw new InvalidRequestError(`${paymentIntent} was paid in ${payment.currency}, and not in ${original.currency}`, { field: 'currency' })
+      }
+      const chargeKey = payment.chargeKey ?? original.chargeKey
 
       const refund = await client.refunds.create(
         {
           payment_intent: paymentIntent,
-          amount: original.amount,
+          amount: toStripeAmount(original.amount, original.currency),
           ...(refundRouting === 'legacy-connect' ? { reverse_transfer: true, refund_application_fee: true } : {}),
           metadata: { platformRefundKey: original.refundKey },
         },
@@ -383,7 +392,7 @@ export const stripe: StripeFactory = (creds: unknown): StripeProvider => {
       // Mirror the webhook path (posts only on 'succeeded'): a 'refunded' result
       // drives a reversing ledger post, so a failed/canceled refund must throw —
       // it moved no money, and posting would understate received funds.
-      return refundResult(refund, { chargeKey: original.chargeKey, savedKey: chargeKey, providerChargeId: paymentIntent, amount: original.amount })
+      return refundResult(readRefund(refund), { chargeKey: original.chargeKey, savedKey: chargeKey, providerChargeId: paymentIntent, amount: original.amount })
     },
 
     async reconcileRefund(req: RefundReconciliationRequest): Promise<RefundReconciliationResult> {
@@ -391,7 +400,7 @@ export const stripe: StripeFactory = (creds: unknown): StripeProvider => {
       const result = await readOriginalStripeRefund(client, original)
       if (result.kind !== 'confirmed' || chargeKey === undefined) return result
       try {
-        const saved = await savedChargeKey(client, original.providerChargeId)
+        const { chargeKey: saved } = await savedPayment(client, original.providerChargeId)
         return { ...result, refundKey: idempotencyKey(['refund', saved ?? chargeKey, result.providerRefundId]) }
       } catch {
         return { kind: 'pending_or_unknown' }

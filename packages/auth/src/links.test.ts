@@ -3,7 +3,8 @@ import { createPgliteClient } from '@openprim/db/pglite'
 import { createD1Client } from '@openprim/db/sqlite/d1'
 import { startD1 } from '@tooling/vitest-config/d1'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createCustomEngine, customAuthSchema, pushSchema as pushEngineSchema } from './engine-custom/index.js'
+import { createCustomEngine } from './engine-custom/engine.js'
+import { customAuthSchema, pushSchema as pushEngineSchema } from './engine-custom/index.js'
 import { authLinks, dbLinks, linksSchema, pushSchema, type LinksDb } from './links.js'
 
 async function postgres() {

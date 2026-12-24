@@ -3,7 +3,7 @@ import Stripe from 'stripe'
 import { stripe, type StripeCreds, type StripeChargeRequest } from './stripe.js'
 
 const key = 'original-charge', pi = 'pi_original_platform', refundKey = 'original-refund'
-const source = { refundId: '11111111-1111-4111-8111-111111111111', refundKey, chargeKey: key, providerChargeId: pi, amount: 1000 }
+const source = { refundId: '11111111-1111-4111-8111-111111111111', refundKey, chargeKey: key, providerChargeId: pi, amount: 1000n, currency: 'USD' }
 function fixture(refundRouting?: 'platform' | 'legacy-connect') {
   const create = vi.fn().mockResolvedValue({ id: 're_original', status: 'succeeded', amount: 1000, currency: 'usd' })
   const client = { refunds: { create }, paymentIntents: { create: vi.fn(), retrieve: vi.fn().mockResolvedValue({ metadata: { chargeKey: key } }) } } as unknown as Stripe
@@ -42,10 +42,10 @@ describe('explicit server-owned Stripe refund routing', () => {
   })
   it('does not allow a typed charge extension to create a Connect transfer in platform mode', async () => {
     const f = fixture('platform'), provider = stripe(f.creds)
-    const request: StripeChargeRequest = { chargeKey: key, amount: 1000, currency: 'USD', stripe: { connectDestination: 'acct_other' } }
+    const request: StripeChargeRequest = { chargeKey: key, amount: 1000n, currency: 'USD', stripe: { connectDestination: 'acct_other' } }
     await expect(provider.charge(request)).rejects.toThrow(expect.objectContaining({ name: 'InvalidRequestError', context: { field: 'stripe' } }))
     expect(f.client.paymentIntents.create).not.toHaveBeenCalled()
-    await expect(provider.charge({ chargeKey: key, amount: 1000, currency: 'USD', stripe: {} } as StripeChargeRequest)).rejects.toThrow(expect.objectContaining({ name: 'InvalidRequestError', context: { field: 'stripe' } }))
+    await expect(provider.charge({ chargeKey: key, amount: 1000n, currency: 'USD', stripe: {} } as StripeChargeRequest)).rejects.toThrow(expect.objectContaining({ name: 'InvalidRequestError', context: { field: 'stripe' } }))
     expect(f.create).not.toHaveBeenCalled()
   })
   it('serializes the platform policy through the installed SDK without a real provider endpoint', async () => {

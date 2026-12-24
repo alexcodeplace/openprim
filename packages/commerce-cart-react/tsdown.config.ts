@@ -3,7 +3,7 @@ import { tsdownBase } from '@tooling/tsdown-config'
 
 export default defineConfig(
   tsdownBase({
-    entry: ['src/index.tsx', 'src/ownership.ts'],
+    entry: ['src/index.tsx'],
     neverBundle: ['react', 'react-dom', '@openprim/commerce-cart'],
   }),
 )
