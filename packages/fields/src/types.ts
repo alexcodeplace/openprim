@@ -108,6 +108,8 @@ const CUSTOM_TYPE_RE = /^[a-z][a-z0-9-]*:[a-z][a-z0-9._-]*$/
 const HEX64 = /^[a-f0-9]{64}$/i
 export const FIELD_DEFINITION_LIMITS: DefinitionLimits = Object.freeze({ maxBytes: 256 * 1024, maxDepth: 12, maxChildren: 1_000 })
 export const FIELD_VALUE_LIMITS: ValueLimits = Object.freeze({ maxBytes: 1024 * 1024, maxDepth: 12, maxNodes: 1_000 })
+/** A limit on size belongs to saving. What is stored can be read, however long it is. */
+export const STORED_VALUE_LIMITS: ValueLimits = Object.freeze({ maxBytes: Infinity, maxDepth: 64, maxNodes: Infinity })
 
 function fail(field: string, detail: string): never { throw new FieldValidationError(field, detail) }
 function object(input: unknown, field: string): Record<string, unknown> {
@@ -194,7 +196,7 @@ export async function sanitizeFieldHtml(input: string, context: FieldsContext): 
 export function assertSerializableFieldPresentation(value: unknown): FieldPresentation<unknown> {
   const p = object(value, 'presentation')
   if (p.kind === 'text') { if (typeof p.value !== 'string') fail('presentation.value', 'text presentation requires string'); return Object.freeze({kind:'text',value:p.value}) }
-  if (p.kind === 'structured') return Object.freeze({kind:'structured',value:json(p.value,FIELD_VALUE_LIMITS,'presentation.value')})
+  if (p.kind === 'structured') return Object.freeze({kind:'structured',value:json(p.value,STORED_VALUE_LIMITS,'presentation.value')})
   if (p.kind === 'sanitizedHtml' && isSanitizedFieldHtml(p.value)) return Object.freeze({kind:'sanitizedHtml',value:p.value})
   fail('presentation.kind', 'must be text, structured, or branded sanitizedHtml')
 }
