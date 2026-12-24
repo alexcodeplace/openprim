@@ -80,7 +80,7 @@ describe.each([['Postgres', postgres], ['D1', d1]] as const)('jobs on %s', (name
     } finally {
       await other.stop()
     }
-  }, 60_000)
+  })
 
   it('runs a job right after it was added, once, with what its schema made of the data', async () => {
     const jobs = create()
