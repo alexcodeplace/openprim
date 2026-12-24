@@ -1,11 +1,8 @@
 import type { Cart, CartLine, PriceSnapshot } from '@openprim/commerce-cart'
 import type { ProductKind } from '@openprim/commerce-orders'
-import { IL_VAT_SCHEDULE, resolveVatRate } from '@openprim/tax/rates-table'
 import { describe, expect, it } from 'vitest'
 import type { CatalogSnapshot } from './types.js'
 import { validateCheckout } from './validate.js'
-
-const VAT_RATE = resolveVatRate(IL_VAT_SCHEDULE, '2026-06-20')
 
 function price(amount: bigint, currency = 'ILS', priceMode: PriceSnapshot['priceMode'] = 'exclusive'): PriceSnapshot {
   return { amount, currency, priceMode }
@@ -42,11 +39,7 @@ function catalogFrom(
   )
 }
 
-const baseInput = {
-  currency: 'ILS',
-  priceMode: 'exclusive' as const,
-  vatRate: VAT_RATE,
-}
+const baseInput = { currency: 'ILS' }
 
 describe('validate-empty-cart', () => {
   it('0 lines → EMPTY_CART', () => {
@@ -139,59 +132,13 @@ describe('validate-currency-mismatch', () => {
   })
 })
 
-describe('validate-prices-vat-exclusive', () => {
-  it('priceMode exclusive uses applyVat; all bigint exact minor units', () => {
-    const variantId = 'v-exclusive'
-    const result = validateCheckout({
+describe('a cart that can be sold', () => {
+  it('fits when everything is there at the price that the buyer saw', () => {
+    expect(validateCheckout({
       ...baseInput,
-      priceMode: 'exclusive',
-      cart: cart([line(variantId, 2, 1000n, 'exclusive')]),
-      catalog: catalogFrom({
-        [variantId]: { available: true, price: price(1000n, 'ILS', 'exclusive') },
-      }),
-    })
-
-    expect(result.ok).toBe(true)
-    if (!result.ok) return
-
-    expect(result.lines).toHaveLength(1)
-    const priced = result.lines[0]!
-    expect(priced.variantId).toBe(variantId)
-    expect(priced.qty).toBe(2)
-    expect(priced.unitNet).toBe(1000n)
-    expect(priced.vat).toBe(180n)
-    expect(priced.lineTotal).toBe(2360n)
-
-    for (const value of [priced.unitNet, priced.vat, priced.lineTotal]) {
-      expect(typeof value).toBe('bigint')
-    }
-  })
-})
-
-describe('validate-prices-vat-inclusive', () => {
-  it('priceMode inclusive uses extractVat; all bigint exact minor units', () => {
-    const variantId = 'v-inclusive'
-    const result = validateCheckout({
-      ...baseInput,
-      priceMode: 'inclusive',
-      cart: cart([line(variantId, 2, 1180n, 'inclusive')]),
-      catalog: catalogFrom({
-        [variantId]: { available: true, price: price(1180n, 'ILS', 'inclusive') },
-      }),
-    })
-
-    expect(result.ok).toBe(true)
-    if (!result.ok) return
-
-    expect(result.lines).toHaveLength(1)
-    const priced = result.lines[0]!
-    expect(priced.unitNet).toBe(1000n)
-    expect(priced.vat).toBe(180n)
-    expect(priced.lineTotal).toBe(2360n)
-
-    for (const value of [priced.unitNet, priced.vat, priced.lineTotal]) {
-      expect(typeof value).toBe('bigint')
-    }
+      cart: cart([line('v1', 2, 1000n)]),
+      catalog: catalogFrom({ v1: { available: true, price: price(1000n) } }),
+    })).toEqual({ ok: true })
   })
 })
 

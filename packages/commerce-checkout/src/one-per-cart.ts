@@ -27,8 +27,11 @@ export function onePerCart<S extends OrdersSchema>(deps: Deps<S>, payments: Open
   const db = deps.db as unknown as TransactionalDatabase<CheckoutDbSchema>
   const ours = and(eq(checkoutCart.buyerUserId, buyerUserId), eq(checkoutCart.cartId, cartId))
 
-  /** Makes room for a new order, or gives the first one when that is the one that counts. */
-  async function clear(): Promise<string | null> {
+  /**
+   * Makes room for a new order, or gives the first one when that is the one that counts. `raced` says that another call got the cart
+   * while this one tried.
+   */
+  async function clear(raced: boolean): Promise<string | null> {
     // The same request again gets its own order, whatever became of it.
     const [again] = await db.select({ key: checkoutRequest.idempotencyKey }).from(checkoutRequest).where(eq(checkoutRequest.idempotencyKey, idempotencyKey))
     if (again) return null
@@ -39,6 +42,8 @@ export function onePerCart<S extends OrdersSchema>(deps: Deps<S>, payments: Open
     if (!first) return null
     const { orderId, providerRef } = first
     if (first.status !== 'charging') {
+      // Two tabs at once, and the other one has paid already, or had nothing to pay.
+      if (raced && first.status !== null && !ENDED.has(first.status)) return orderId
       await db.delete(checkoutCart).where(and(ours, eq(checkoutCart.orderId, orderId)))
       return null
     }
@@ -80,7 +85,7 @@ export function onePerCart<S extends OrdersSchema>(deps: Deps<S>, payments: Open
     /** Runs `start`, which makes the order, once the cart is free. */
     async begin<T>(start: () => Promise<T>): Promise<T | { first: string }> {
       for (let tries = 0; tries < 5; tries += 1) {
-        const first = await clear()
+        const first = await clear(tries > 0)
         if (first) return { first }
         try {
           return await start()
@@ -95,6 +100,20 @@ export function onePerCart<S extends OrdersSchema>(deps: Deps<S>, payments: Open
       const won = await (tx as unknown as Querier<CheckoutDbSchema>).insert(checkoutCart).values({ buyerUserId, cartId, orderId })
         .onConflictDoNothing({ target: [checkoutCart.buyerUserId, checkoutCart.cartId] }).returning({ orderId: checkoutCart.orderId })
       if (won.length === 0) throw new CartTaken()
+    },
+    /**
+     * For a promo code that doesn't work: when another call has the cart by now, it can have the code, too. Then throw this, and the
+     * next look at the cart decides.
+     */
+    async taken(tx: Querier<OrdersSchema>): Promise<Error | undefined> {
+      const [row] = await (tx as unknown as Querier<CheckoutDbSchema>).select({ orderId: checkoutCart.orderId }).from(checkoutCart).where(ours)
+      return row && new CartTaken()
+    },
+    /** The order that a new one would end. */
+    async open(tx: Querier<OrdersSchema>): Promise<string | undefined> {
+      const [row] = await (tx as unknown as Querier<CheckoutDbSchema>).select({ orderId: checkoutCart.orderId }).from(checkoutCart)
+        .innerJoin(order, eq(order.id, checkoutCart.orderId)).where(and(ours, eq(order.status, 'charging')))
+      return row?.orderId
     },
     keep: (orderId: string, providerRef: string) => keepPayment(deps, payments, orderId, providerRef),
   }

@@ -13,6 +13,7 @@ import {
 } from './hierarchy.js'
 import { canonicalContentMigrationHash } from './canonical-hash.js'
 import {
+  isYearKept,
   UUID_RE,
   type ContentEntry,
   type ContentMediaRef,
@@ -210,7 +211,7 @@ function assertVersion(before: ContentEntry, expected: Date | undefined): void {
   if (expected && before.updatedAt.getTime() !== expected.getTime()) throw new ContentLifecycleError('stale-version', 'content changed after caller read it')
 }
 function exactDate(value: Date, field: string): Date {
-  if (!(value instanceof Date) || Number.isNaN(value.getTime())) throw new ContentLifecycleError('validation', 'must be a valid Date', field)
+  if (!(value instanceof Date) || Number.isNaN(value.getTime()) || !isYearKept(value)) throw new ContentLifecycleError('validation', 'must be a valid Date', field)
   return new Date(value.getTime())
 }
 function uniqueStrings(value: unknown, field: string, max = 10_000): string[] {
@@ -280,7 +281,7 @@ export async function readEntriesById(tx: ContentLifecycleReader, ids: readonly 
   if (ids.length === 0) return []
   const list = sql.join(ids.map((id) => sql`${id}`), sql`, `)
   const rows = await tx.execute<EntryRow>(sql`SELECT ${ENTRY_SELECT} FROM content_entries WHERE id IN (${list})`)
-  const terms = await tx.execute<TermRef & { entryId: string }>(sql`
+  const terms = await tx.execute<Pick<TermRef, keyof TermRef> & { entryId: string }>(sql`
     SELECT et.entry_id AS "entryId", t.id, t.taxonomy, t.slug, t.name, t.parent_id AS "parentId", t.depth
     FROM content_entry_terms et INNER JOIN content_terms t ON t.id = et.term_id
     WHERE et.entry_id IN (${list}) ORDER BY t.depth, t.name, t.id`)
@@ -754,7 +755,7 @@ interface CreateParent extends Record<string, unknown> {
 function createParentQuery(parentId: string): SQL {
   return sql`SELECT id, type, status, visibility, author, updated_at AS "updatedAt", deleted_at AS "deletedAt",
     type_definition_revision AS "typeDefinitionRevision", status_definition_revision AS "statusDefinitionRevision"
-    FROM content_entries WHERE id = ${parentId}`
+    FROM content_entries WHERE id = ${parentId} AND ${finishedImport('content_entries')}`
 }
 
 function unavailableCreateParent(): ContentHierarchyError {
@@ -1258,7 +1259,7 @@ type D1DeleteResult = D1PreparedContribution<readonly ContentPermanentDeleteResu
 
 function assertD1ContentEvidenceBound(evidence: string): void {
   if (new TextEncoder().encode(evidence).length > MAX_D1_CONTENT_BIND_BYTES) {
-    throw new ContentLifecycleError('validation', 'content snapshot exceeds the D1 bound-value limit', 'd1BoundValueBytes')
+    throw new ContentLifecycleError('validation', 'content snapshot exceeds the D1 bound-value limit', 'body')
   }
 }
 
@@ -1364,7 +1365,7 @@ function d1ContentWriteValidation(db: D1ContentPreparationClient): {
         nonEmptyString(parentId, 'parentId', 256)
         if (!type.hierarchical) throw new ContentLifecycleError('validation', 'flat content types cannot have parents', 'parentId')
         const query = sql`WITH RECURSIVE path (id, parent, type, deleted) AS (
-          SELECT id, parent_id, type, deleted_at FROM content_entries WHERE id = ${parentId}
+          SELECT id, parent_id, type, deleted_at FROM content_entries WHERE id = ${parentId} AND ${finishedImport('content_entries')}
           UNION
           SELECT entry.id, entry.parent_id, entry.type, entry.deleted_at
           FROM content_entries entry INNER JOIN path ON entry.id = path.parent LIMIT 1002
@@ -1398,6 +1399,16 @@ function assertD1CreateBodyBound(body: unknown): void {
   if (typeof body === 'string'
     && (body.length > MAX_D1_CONTENT_BIND_BYTES || new TextEncoder().encode(body).byteLength > MAX_D1_CONTENT_BIND_BYTES)) {
     throw new ContentLifecycleError('validation', 'content body exceeds the D1 bound-value limit', 'body')
+  }
+}
+
+/**
+ * Before each change of an entry, D1 compares all of it with what was read. An entry that is too long for that could never be changed
+ * or deleted again, so it is refused when it is saved. The rest is for what other changes add, such as the names of its terms.
+ */
+export function assertD1EntryBound(entry: ContentEntry): void {
+  if (new TextEncoder().encode(JSON.stringify([JSON.stringify(entry)])).byteLength > MAX_D1_CONTENT_BIND_BYTES - 10_000) {
+    throw new ContentLifecycleError('validation', 'is too long for D1', 'body')
   }
 }
 

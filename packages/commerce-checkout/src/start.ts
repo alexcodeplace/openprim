@@ -1,6 +1,4 @@
 import { and, eq, isNull } from 'drizzle-orm'
-import type { Cart } from '@openprim/commerce-cart'
-import { product, variant, variantPrice } from '@openprim/commerce-catalog'
 import {
   claimForCharge,
   createOrder,
@@ -8,23 +6,15 @@ import {
   isOrderIdempotencyConflictError,
   getOrderById,
   isOrderNotChargeableError as isOrdersNotChargeableError,
-  OrderIntegrityError,
-  type NewOrder,
-  type NewOrderLine,
-  type NewVendorSplit,
+  markPaid,
   type Order,
   type OrdersSchema,
 } from '@openprim/commerce-orders'
+import { checkPromo, redeemPromo, type PromoRejectReason, type PromotionsSchema } from '@openprim/commerce-promotions'
 import { settleCharge, type ChargeResult } from '@openprim/billing'
 import type { Querier, PostgresTransaction } from '@openprim/db'
 import { dbLedger } from '@openprim/ledger'
 import { system } from '@openprim/util/actor'
-import {
-  EU_VAT_SCHEDULES,
-  IL_VAT_SCHEDULE,
-  resolveVatRate,
-  type VatScheduleEntry,
-} from '@openprim/tax/rates-table'
 import { buildChargeKey } from './charge-key.js'
 import {
   CheckoutValidationError,
@@ -35,16 +25,11 @@ import {
 } from './errors.js'
 import { checkoutRequest, checkoutSession } from './schema.js'
 import { onePerCart } from './one-per-cart.js'
+import { priceCheckout } from './price.js'
+import { useOf } from './promo-code.js'
 import { checkoutRequestHash, copyCheckoutInput } from './request.js'
 import { settleCheckout } from './settle.js'
-import type {
-  CatalogEntry,
-  CatalogSnapshot,
-  CheckoutDeps,
-  CheckoutInput,
-  PricedLine,
-} from './types.js'
-import { validateCheckout } from './validate.js'
+import type { CheckoutDeps, CheckoutInput } from './types.js'
 
 type Phase1Action = 'charge' | 'resume' | 'paid'
 
@@ -54,191 +39,6 @@ function isChargeIntentPendingError(e: unknown): boolean {
     e !== null &&
     (e as { code?: unknown }).code === 'CHARGE_INTENT_PENDING'
   )
-}
-
-function resolveVatSchedule(country: string): readonly VatScheduleEntry[] {
-  if (country === 'IL') {
-    return IL_VAT_SCHEDULE
-  }
-  const eu = EU_VAT_SCHEDULES[country]
-  if (eu) {
-    return eu
-  }
-  throw new CheckoutValidationError('UNKNOWN_COUNTRY')
-}
-
-function hostTodayIso(): string {
-  return new Date().toISOString().slice(0, 10)
-}
-
-function isProductAvailable(
-  status: string,
-  availableFrom: Date | null,
-  availableUntil: Date | null,
-  now: Date,
-): boolean {
-  if (status !== 'active') {
-    return false
-  }
-  if (availableFrom !== null && availableFrom > now) {
-    return false
-  }
-  if (availableUntil !== null && availableUntil <= now) {
-    return false
-  }
-  return true
-}
-
-async function loadCatalogEntry(
-  db: Querier<OrdersSchema>,
-  variantId: string,
-  currency: string,
-  now: Date,
-): Promise<CatalogEntry | undefined> {
-  const [variantRow] = await db.select().from(variant).where(and(eq(variant.id, variantId), eq(variant.status, 'active')))
-  if (!variantRow) {
-    return undefined
-  }
-
-  const [productRow] = await db
-    .select()
-    .from(product)
-    .where(eq(product.id, variantRow.productId))
-  if (!productRow) {
-    return undefined
-  }
-
-  const [priceRow] = await db
-    .select()
-    .from(variantPrice)
-    .where(and(eq(variantPrice.variantId, variantId), eq(variantPrice.currency, currency)))
-
-  if (!priceRow) {
-    return undefined
-  }
-
-  return {
-    available: isProductAvailable(
-      productRow.status,
-      productRow.availableFrom,
-      productRow.availableUntil,
-      now,
-    ),
-    price: {
-      amount: priceRow.amount,
-      currency: priceRow.currency,
-      priceMode: priceRow.priceMode,
-    },
-    kind: productRow.kind,
-    title: productRow.title,
-    vendorId: productRow.vendorId,
-  }
-}
-
-async function buildCatalogSnapshot(
-  db: Querier<OrdersSchema>,
-  cart: Cart,
-  currency: string,
-): Promise<CatalogSnapshot> {
-  const now = new Date()
-  const snapshot = new Map<string, CatalogEntry>()
-  const variantIds = [...new Set(cart.lines.map((line) => line.variantId))]
-
-  for (const variantId of variantIds) {
-    const entry = await loadCatalogEntry(db, variantId, currency, now)
-    if (entry) {
-      snapshot.set(variantId, entry)
-    }
-  }
-
-  return snapshot
-}
-
-function mapValidationError(
-  result: Extract<ReturnType<typeof validateCheckout>, { ok: false }>,
-): never {
-  throw new CheckoutValidationError(result.error, result.stale)
-}
-
-function aggregateOrderAmounts(lines: PricedLine[]): {
-  subtotal: bigint
-  tax: bigint
-  total: bigint
-} {
-  let subtotal = 0n
-  let tax = 0n
-  let total = 0n
-
-  for (const line of lines) {
-    const qty = BigInt(line.qty)
-    subtotal += line.unitNet * qty
-    tax += line.vat * qty
-    total += line.lineTotal
-  }
-
-  if (subtotal + tax !== total) {
-    throw new OrderIntegrityError('total')
-  }
-
-
-  return { subtotal, tax, total }
-}
-
-function buildOrderLines(
-  cart: Cart,
-  pricedLines: PricedLine[],
-  catalog: CatalogSnapshot,
-  currency: string,
-): NewOrderLine[] {
-  const pricedByVariant = new Map(pricedLines.map((line) => [line.variantId, line]))
-
-  return cart.lines.map((line) => {
-    const priced = pricedByVariant.get(line.variantId)
-    const entry = catalog.get(line.variantId)
-    if (!priced || !entry) {
-      throw new CheckoutValidationError('STALE_ITEMS')
-    }
-
-    return {
-      variantId: line.variantId,
-      kind: entry.kind,
-      qty: line.qty,
-      unitPrice: priced.unitNet,
-      lineTotal: priced.unitNet * BigInt(line.qty),
-      currency,
-      // Money attribution reads the CATALOG's vendorId, never the cart line's —
-      // a cart line is client-shaped (cart's addLine action carries vendorId),
-      // so trusting it would let a forged cart route a split to any vendor.
-      vendorId: entry.vendorId ?? null,
-    }
-  })
-}
-
-function buildVendorSplits(
-  cart: Cart,
-  pricedLines: PricedLine[],
-  catalog: CatalogSnapshot,
-): NewVendorSplit[] {
-  const pricedByVariant = new Map(pricedLines.map((line) => [line.variantId, line]))
-  const totals = new Map<string | null, bigint>()
-
-  for (const line of cart.lines) {
-    const priced = pricedByVariant.get(line.variantId)
-    const entry = catalog.get(line.variantId)
-    if (!priced || !entry) {
-      throw new CheckoutValidationError('STALE_ITEMS')
-    }
-    const vendorId = entry.vendorId ?? null
-    totals.set(vendorId, (totals.get(vendorId) ?? 0n) + priced.lineTotal)
-  }
-
-  // funder drives refund/clawback attribution (orders div 4): a vendor split is
-  // absorbed by the vendor, the platform bucket by the platform.
-  return [...totals.entries()].map(([vendorId, amount]) => ({
-    vendorId,
-    amount,
-    funder: vendorId === null ? ('platform' as const) : ('vendor' as const),
-  }))
 }
 
 function assertBuyerOwnsOrder(order: Order, buyerUserId: string): void {
@@ -323,19 +123,30 @@ async function readCheckoutSession(
   return row?.clientSecret
 }
 
+/**
+ * Makes the order for a cart and starts its payment. The server works out everything that it costs: the catalog has the prices,
+ * `shipping` in your settings the shipping, and the promo code is used up together with the order. An order that costs nothing is paid
+ * and delivered at once.
+ */
 export async function startCheckout<S extends OrdersSchema>(
   deps: CheckoutDeps<S>,
   input: CheckoutInput,
 ): Promise<{ orderId: string; clientSecret?: string }> {
-  return startCheckoutWith(deps, input)
+  const { free, ...started } = await startCheckoutWith(deps, input)
+  // No payment will come and deliver it. The same request again delivers what is still missing.
+  if (free) await settleCheckout(deps, started.orderId, '')
+  return started
 }
 
-/** `onOrder` runs in the transaction that makes the order, or finds the one that an earlier call made. */
+/**
+ * `onOrder` runs in the transaction that makes the order, or finds the one that an earlier call made. `free` is an order that is paid,
+ * because it costs nothing, and may still have to be delivered.
+ */
 export async function startCheckoutWith<S extends OrdersSchema>(
   deps: CheckoutDeps<S>,
   rawInput: CheckoutInput,
   onOrder?: (tx: PostgresTransaction<OrdersSchema>, orderId: string, isNew: boolean) => Promise<void>,
-): Promise<{ orderId: string; clientSecret?: string }> {
+): Promise<{ orderId: string; clientSecret?: string; free?: true }> {
   const input = copyCheckoutInput(rawInput)
   const requestHash = await checkoutRequestHash(input)
   const cartOf = deps.onePerCart && onePerCart(deps, deps.onePerCart, {
@@ -343,10 +154,12 @@ export async function startCheckoutWith<S extends OrdersSchema>(
   })
   const makeOrder = () => deps.db.transaction(async tx => {
     const ordersTx = tx as unknown as PostgresTransaction<OrdersSchema>
+    const promoTx = tx as unknown as PostgresTransaction<PromotionsSchema>
     const [claimed] = await tx.insert(checkoutRequest).values({
       idempotencyKey: input.idempotencyKey,
       buyerUserId: input.buyerRef.userId,
       requestHash,
+      promoCode: input.promoCode,
     }).onConflictDoNothing({ target: checkoutRequest.idempotencyKey }).returning()
 
     if (!claimed) {
@@ -370,30 +183,26 @@ export async function startCheckoutWith<S extends OrdersSchema>(
       throw new CheckoutReplayUnavailableError(legacy.id)
     }
 
-    const cart = input.cart
-    const vatRate = resolveVatRate(resolveVatSchedule(input.buyerCountry), hostTodayIso())
-    const catalog = await buildCatalogSnapshot(ordersTx, cart, input.currency)
-    const validation = validateCheckout({ cart, catalog, currency: input.currency, priceMode: input.priceMode, vatRate })
-    if (!validation.ok) mapValidationError(validation)
-
-    const { subtotal, tax, total } = aggregateOrderAmounts(validation.lines)
+    // In two tabs at once, the other one can have the cart by now, and the code with it.
+    const refused = async (reason: PromoRejectReason) => await cartOf?.taken(ordersTx) ?? new CheckoutValidationError('PROMO_REJECTED', undefined, reason)
+    const { amounts, quote, question } = await priceCheckout(deps, tx, input, (asked) => checkPromo(promoTx, asked))
+    if (quote.promo?.ok === false) throw await refused(quote.promo.reason)
+    if (quote.shipping === null) throw new CheckoutValidationError('DELIVERY_REQUIRED')
+    if (input.total !== undefined && input.total !== amounts.total) throw new CheckoutValidationError('TOTAL_CHANGED')
     // Now, because an order that the provider can never take the money for would stay open.
-    deps.provider.checkAmount?.(total, input.currency)
-    const newOrder: NewOrder = {
-      idempotencyKey: input.idempotencyKey,
-      buyerRef: input.buyerRef,
-      currency: input.currency,
-      priceMode: input.priceMode,
-      subtotal,
-      tax,
-      discount: 0n,
-      total,
-      lines: buildOrderLines(cart, validation.lines, catalog, input.currency),
-      splits: buildVendorSplits(cart, validation.lines, catalog),
+    if (amounts.total > 0n) deps.provider.checkAmount?.(amounts.total, input.currency)
+    if (question) {
+      // Last, because every other buyer with the same code waits from here on.
+      const used = await redeemPromo(promoTx, { ...question, checkoutId: await useOf(input.idempotencyKey) })
+      if (!used.ok) throw await refused(used.reason)
+      // Somebody changed the promotion since the lines above.
+      if (used.discount.total !== quote.discount) throw new CheckoutValidationError('TOTAL_CHANGED')
     }
     let created: Order
     try {
-      created = await createOrder(ordersTx, newOrder, { onConflict: 'reject' })
+      created = await createOrder(ordersTx, {
+        idempotencyKey: input.idempotencyKey, buyerRef: input.buyerRef, currency: input.currency, priceMode: input.priceMode, ...amounts,
+      }, { onConflict: 'reject' })
     } catch (error) {
       if (isOrderIdempotencyConflictError(error)) throw new CheckoutRequestConflictError()
       throw error
@@ -408,7 +217,13 @@ export async function startCheckoutWith<S extends OrdersSchema>(
     if (bound.length !== 1) throw new CheckoutRequestConflictError()
     await cartOf?.claim(ordersTx, created.id)
     await onOrder?.(ordersTx, created.id, true)
-    return resolvePhase1Action(ordersTx, created, input.buyerRef.userId)
+    if (created.total > 0n) return resolvePhase1Action(ordersTx, created, input.buyerRef.userId)
+    // Nobody has to pay, so the order is paid now, and never waits for a provider.
+    await markPaid(ordersTx, created.id, `free:${created.id}`)
+    const paid = await getOrderById(ordersTx, system, created.id)
+    if (!paid) throw new OrderNotChargeableError(created.id)
+    await deps.onSettle?.(tx, paid)
+    return { action: 'paid' as const, order: paid }
   })
   const made = cartOf ? await cartOf.begin(makeOrder) : await makeOrder()
   // The buyer has paid for this cart, or the money is on its way.
@@ -416,7 +231,7 @@ export async function startCheckoutWith<S extends OrdersSchema>(
   const { action, order } = made
 
   if (action === 'paid') {
-    return { orderId: order.id }
+    return order.total === 0n && order.status === 'paid' ? { orderId: order.id, free: true } : { orderId: order.id }
   }
 
   if (action === 'resume') {
