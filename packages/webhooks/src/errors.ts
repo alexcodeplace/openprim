@@ -21,6 +21,13 @@ export class WebhookNotFoundError extends Error {
   constructor() { super('there is no such webhook or delivery') }
 }
 
+/** The actor acts for no customer or team, and `createWebhooks` does not say that the app has webhooks of its own. */
+export class WebhookTenantError extends Error {
+  get publicError() { return { code: 'WEBHOOK_TENANT_MISSING', status: 403 } }
+  override readonly name = 'WebhookTenantError'
+  constructor() { super('this actor has no tenantId. For the webhooks of the app itself, which belong to no customer, say appWebhooks: true in createWebhooks') }
+}
+
 /** Another delivery is on its way to the same webhook. Nothing was sent, and nothing has changed. */
 export class WebhookBusyError extends Error {
   get publicError() { return { code: 'WEBHOOK_BUSY', status: 409 } }
@@ -32,4 +39,5 @@ export class WebhookBusyError extends Error {
 export const isWebhookInputError = (error: unknown): error is WebhookInputError => named(error, 'WebhookInputError')
 export const isWebhookLimitError = (error: unknown): error is WebhookLimitError => named(error, 'WebhookLimitError')
 export const isWebhookNotFoundError = (error: unknown): error is WebhookNotFoundError => named(error, 'WebhookNotFoundError')
+export const isWebhookTenantError = (error: unknown): error is WebhookTenantError => named(error, 'WebhookTenantError')
 export const isWebhookBusyError = (error: unknown): error is WebhookBusyError => named(error, 'WebhookBusyError')

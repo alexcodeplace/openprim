@@ -56,6 +56,16 @@ describe('members', () => {
     expect(await store.listMembers(other.id)).toHaveLength(1)
   })
 
+  it('are added only with a role that the one who adds them may give, and only once', async () => {
+    const adam = await as('adam')
+    expect(await page.add(adam, { userId: 'dan', roleKey: 'viewer' })).toEqual({ tenantId: id, userId: 'dan', roleKey: 'viewer', status: 'active' })
+    await expect(page.add(adam, { userId: 'eve', roleKey: 'owner' })).rejects.toMatchObject(DENIED)
+    await expect(page.add(await as('vic'), { userId: 'eve', roleKey: 'viewer' })).rejects.toMatchObject(DENIED)
+    await expect(page.add(adam, { userId: 'olga', roleKey: 'viewer' })).rejects.toMatchObject({ name: 'AlreadyMemberError' })
+    await expect(page.add(adam, { userId: ' ', roleKey: 'viewer' })).rejects.toBeInstanceOf(TypeError)
+    expect(await store.getMembership(id, 'olga')).toMatchObject({ roleKey: 'owner' })
+  })
+
   it('work with roles in the database of the app', async () => {
     const adapter: RbacAdapter = { resolveCapabilities: async ({ roleKey }) => [...(roles[roleKey as keyof typeof roles] ?? [])] }
     const rules = createMembers({ store, roles: adapter, manage: 'members:manage' })
