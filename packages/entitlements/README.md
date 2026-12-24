@@ -142,7 +142,7 @@ An extra goes on top of the plan and stays when the plan changes. It can only ad
    ```
 
    `SELECT DISTINCT plan FROM entitlement_plans` must give only names that are in `definePlans`.
-4. Only then pass `plans.monthlyLimits(db)` to `createMetering`, and ask `plans.can` and `plans.limit`. What was used this month stays counted, because the meter has the same name. Somebody without a plan has the default one now, so `metering` throws `QuotaExhaustedError` for them and no longer `EntitlementDeniedError`.
+4. Only then pass `plans.monthlyLimits(db)` to `createMetering`, and ask `plans.can` and `plans.limit`. What was used this month stays counted, because the meter has the same name. Somebody without a plan has the default one now. With nothing in it, `metering` throws `QuotaExhaustedError` for them and no longer `EntitlementDeniedError`.
 5. When nothing asks `createEntitlements` any more, take out `setTier` and `revoke`.
 
 This is how `setTier` works on its own:
