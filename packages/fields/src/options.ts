@@ -24,6 +24,7 @@ import {
 import { createLocationResolverRegistry } from './location.js'
 import type { EntityRef } from './model.js'
 import type { AnyFieldDefinition, FieldGroup, FieldStorageValue, FieldValueNodeRow, FieldsTransaction, OptionsPageDefinitionSnapshot } from './schema.js'
+import { assertReadOnlyValues } from './read-only.js'
 import { createFieldTypeRegistry, type AuthorizedFieldsContext, type FieldsContext } from './types.js'
 import { decodeFieldValueNodes, encodeFieldValueNodes, validateFieldValue, type FieldValueMap } from './values.js'
 
@@ -825,6 +826,11 @@ async function writeNodes(tx: FieldsTransaction, key: string, group: FieldGroup,
   for (const row of rows) await tx.execute(sql`INSERT INTO field_value_nodes (node_id, entity_type, entity_id, group_key, definition_revision, field_key, path, parent_node_id, row_id, layout_key, node_kind, ordinal, is_null, value_text, value_number, value_boolean, value_date_time, value_ref, value_json, created_at, updated_at) VALUES (${row.nodeId}, ${row.entityType}, ${row.entityId}, ${row.groupKey}, ${row.definitionRevision}, ${row.fieldKey}, ${row.path}, ${row.parentNodeId}, ${row.rowId}, ${row.layoutKey}, ${row.nodeKind}, ${row.ordinal}, ${row.isNull}, ${row.valueText}, ${row.valueNumber}, ${row.valueBoolean}, ${row.valueDateTime}, ${row.valueRef}, ${row.valueJson}, ${new Date().toISOString()}, ${new Date().toISOString()})`)
 }
 
+/**
+ * Saves the values of an options page. A group that you give replaces the stored one, so a field that you leave out loses its value.
+ * A read-only field changes only when the principal has the capability `fields.editReadOnly`, or is `system`. Otherwise this throws
+ * `FieldValidationError` with the place in `field`, also when the field was left out.
+ */
 export async function setOptionsValues(tx: FieldsTransaction, key: string, values: EntityFieldWriteMap, mutation: FieldsMutationOptions, context: FieldsContext): Promise<FieldsMutationResult> {
   if (mutation.expectedTransactionIdentity !== undefined) assertActiveFieldsTransaction(tx, mutation.expectedTransactionIdentity); else assertActiveFieldsTransaction(tx)
   const normalized = normalizedKey(key, 'key')
@@ -842,6 +848,8 @@ export async function setOptionsValues(tx: FieldsTransaction, key: string, value
   for (const [groupKey, input] of Object.entries(values)) {
     const resolved = byKey.get(groupKey)!
     const validated = await validateGroupWrite(resolved.group, input, context)
+    const before = { definitionVersions: { [groupKey]: current.definitionVersions[groupKey] ?? resolved.revision }, values: { [groupKey]: current.values[groupKey] } }
+    await assertReadOnlyValues(tx, tx, authorized, before, { definitionVersions: { [groupKey]: resolved.revision }, values: { [groupKey]: validated } })
     await writeNodes(tx, normalized, resolved.group, resolved.revision, validated, context)
     for (const fieldKey of Object.keys(input).sort()) changedPaths.push(Object.freeze([groupKey, fieldKey]))
   }

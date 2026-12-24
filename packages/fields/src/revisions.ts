@@ -23,6 +23,7 @@ import {
   FieldsLifecycleError,
   type FieldsLifecycleErrorCode,
 } from './definition-lifecycle.js'
+import { assertReadOnlyBlocks, assertReadOnlyValues, mayEditReadOnly } from './read-only.js'
 import { createFieldTypeRegistry, type AuthorizedFieldsContext, type FieldsContext } from './types.js'
 import {
   decodeFieldValueNodes,
@@ -846,8 +847,10 @@ function deleteBlockSnapshot(ref: EntityRef): SQL {
   return sql`DELETE FROM field_block_documents WHERE entity_type = ${ref.entityType} AND entity_id = ${ref.entityId}`
 }
 
+const parsedBlocks = (document: StoredBlockDocument) => parseBlockDocument(JSON.stringify(document), DEFAULT_BLOCK_POLICY)
+
 function restoredBlockPins(document: StoredBlockDocument): Readonly<Record<string, number>> {
-  return collectDefinitionVersions(parseBlockDocument(JSON.stringify(document), DEFAULT_BLOCK_POLICY))
+  return collectDefinitionVersions(parsedBlocks(document))
 }
 
 async function restoreValueNodes(db: FieldsRevisionReader, ref: EntityRef, source: FieldsRevision,
@@ -872,6 +875,18 @@ async function restoreValueNodes(db: FieldsRevisionReader, ref: EntityRef, sourc
   return nodes
 }
 
+/** Going back to a version changes read-only fields as well, when they had another value then. `versions` reads what never changes. */
+async function assertReadOnlyStays(db: FieldsRevisionReader, versions: FieldsRevisionReader, context: AuthorizedFieldsContext,
+  current: EntitySnapshot, restored: Awaited<ReturnType<typeof projectFieldNodes>>, blocks: StoredBlockDocument | undefined): Promise<void> {
+  await assertReadOnlyValues(db, versions, context, current, restored)
+  if (blocks) await assertReadOnlyBlocks(db, versions, context, current.blockDocument && parsedBlocks(current.blockDocument), parsedBlocks(blocks))
+}
+
+/**
+ * Makes the values and blocks of a record what they were in a version, and keeps the result as a new version. When a read-only field had
+ * another value then, the principal needs the capability `fields.editReadOnly`, or is `system`. Otherwise this throws
+ * `FieldValidationError` with the place in `field`.
+ */
 export async function restoreFieldsRevision(
   tx: FieldsTransaction,
   ref: EntityRef,
@@ -893,7 +908,11 @@ export async function restoreFieldsRevision(
     return Object.freeze({ version: result.version, revision: await requireRevision(tx, ref, result.revisionId) })
   }
 
-  await writeValueNodes(tx, ref, await restoreValueNodes(tx, ref, source, current, context))
+  const nodes = await restoreValueNodes(tx, ref, source, current, context)
+  if (!mayEditReadOnly(authorized.principal)) {
+    await assertReadOnlyStays(tx, tx, authorized, current, await projectFieldNodes(tx, nodes.map(node => ({ ...node })), context), source.blockDocument)
+  }
+  await writeValueNodes(tx, ref, nodes)
   if (source.blockDocument) {
     const version = Number((await readEntityBlock(tx, ref))?.version ?? 0) + 1
     await tx.execute(blockSnapshotStatement(ref, source.blockDocument, restoredBlockPins(source.blockDocument),
@@ -1012,6 +1031,7 @@ export async function prepareRestoreFieldsRevisionD1(
   if (current.version !== mutation.expectedVersion) throw new FieldsLifecycleError('stale-version', 'current fields version changed')
   const nodes = await restoreValueNodes(reader, ref, source, current, context)
   const fields = await projectFieldNodes(reader, nodes.map(node => ({ ...node })), context)
+  if (!mayEditReadOnly(authorized.principal)) await assertReadOnlyStays(reader, db, authorized, current, fields, source.blockDocument)
   const projectedBlock = source.blockDocument ? {
     version: Number((await readEntityBlock(reader, ref))?.version ?? 0) + 1,
     document: boundedRestoreValue(source.blockDocument), definitionVersions: restoredBlockPins(source.blockDocument),
