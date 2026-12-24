@@ -89,10 +89,13 @@ export async function updateEntry(db: ContentDb, actor: Actor, id: string, patch
   return shownTo(db, actor, await write(db, actor, options, {
     postgres: async (tx, hooks) => {
       await lockEntry(tx, id)
-      return updateContentEntry(tx, id, command, actor, { ...deps, hooks })
+      const erases = await erasesHiddenText(tx, actor, id, patch), entry = await updateContentEntry(tx, id, command, actor, { ...deps, hooks })
+      if (erases) throw textNotSeen('body')
+      return entry
     },
     d1: async (client, batch) => {
       const { items, result } = await prepareContentCommandD1(client, id, command, actor, { ...deps, ...batch, prepareAuthority: () => [checkedBefore(client)] })
+      if (await erasesHiddenText(client, actor, id, patch)) throw textNotSeen('body')
       return { items, result: result.entry }
     },
   }))
@@ -407,11 +410,19 @@ async function changeStatus(db: ContentDb, actor: Actor, id: string, to: string,
 }
 
 /** The text of an entry with a password is only for who may read it, as in a list. */
-export async function textIsHidden(db: ContentDb, actor: Actor, entry: ContentEntry): Promise<boolean> {
+export async function textIsHidden(db: Parameters<typeof resolveContentTypes>[0], actor: Actor, entry: ContentEntry): Promise<boolean> {
   if (!entry.passwordProtected) return false
   const type = (await resolveContentTypes(db)).find(({ key }) => key === entry.type)
   return !type || hidesText(actor, type, entry)
 }
+
+/** Whoever may not read the text gets it empty, and saves it like that by mistake. */
+async function erasesHiddenText(reader: Reader, actor: Actor, id: string, patch: ContentUpdatePatch): Promise<boolean> {
+  if (patch?.body !== '') return false
+  const entry = await readEntry(reader, id)
+  return entry !== undefined && entry.body !== '' && textIsHidden(reader, actor, entry)
+}
+export const textNotSeen = (field: 'body' | 'blocks') => new ContentLifecycleError('validation', 'is hidden from you, because the entry has a password. Leave it out, and it stays as it is', field)
 
 /** So whoever changes it without that right gets it back without its text. */
 const shownTo = async (db: ContentDb, actor: Actor, entry: ContentEntry): Promise<ContentEntry> => await textIsHidden(db, actor, entry) ? { ...entry, body: '' } : entry
