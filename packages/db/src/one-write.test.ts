@@ -119,9 +119,19 @@ describe('writeOnce on D1', () => {
     // The second one never fits again, so the first one is not saved either.
     await db.execute(sql`UPDATE stock SET pieces = 3 WHERE id = 'cup'`)
     await expect(both()).rejects.toThrow('malformed JSON')
+    await expect(both()).rejects.toThrow('write 2 of 2')
     expect([await piecesOf(db), await names(db)]).toEqual([3, ['cup', 'plate']])
     await db.execute(sql`DELETE FROM stock WHERE id = 'plate'`)
     batch.mockRestore()
+  })
+
+  it('looks once more at a change that had nothing to write, because the others are saved with it', async () => {
+    await db.execute(sql`UPDATE stock SET pieces = 0 WHERE id = 'cup'`)
+    const restock = () => db.execute(sql`UPDATE stock SET pieces = 5 WHERE id = 'cup'`)
+    const meanwhile = vi.fn(restock).mockImplementation(async () => []).mockImplementationOnce(restock)
+    expect(await together(db, async (joined) => [await writeOnce(joined, {}, take(meanwhile)), await writeOnce(joined, {}, put('bowl'))])).toEqual([4, 'bowl'])
+    expect([await piecesOf(db), await names(db)]).toEqual([4, ['bowl', 'cup']])
+    await db.execute(sql`DELETE FROM stock WHERE id = 'bowl'`)
   })
 
   it('sends nothing when there is nothing to write', async () => {
