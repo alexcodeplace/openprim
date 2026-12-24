@@ -10,6 +10,8 @@ export interface ButtonProps extends Omit<React.ButtonHTMLAttributes<HTMLButtonE
   onClick?(event: React.MouseEvent<HTMLButtonElement>): unknown
   /** The message when it has worked, such as "Entry moved to the trash". For `type="submit"` the `Form` has it. */
   done?: string
+  /** The message when it has failed, and the error has no words of its own. */
+  failed?: string
   tone?: keyof typeof toneClasses
   size?: keyof typeof sizeClasses
   /** Gives the looks to the child, for example a link. */
@@ -38,7 +40,7 @@ const toneClasses = {
 } as const
 
 export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
-  ({ asChild, tone = 'surface', size = 'md', type, className, onClick, done, ...props }, ref) => {
+  ({ asChild, tone = 'surface', size = 'md', type, className, onClick, done, failed, ...props }, ref) => {
     const Comp = asChild ? Slot : 'button'
     const toasts = useDoneToast(done, 'Button')
     const form = React.useContext(FormContext)
@@ -56,7 +58,7 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
         if (wasStopped(error)) return
         // Nobody would see it. So the browser reports it, as it does without a button.
         if (!toasts) throw error
-        toasts.toast({ title: errorText(error), tone: 'danger' })
+        toasts.toast({ title: errorText(error, failed), tone: 'danger' })
       } finally {
         running.current = false
         setWaiting(false)

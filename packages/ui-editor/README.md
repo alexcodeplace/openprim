@@ -30,4 +30,6 @@ npm installs the Tiptap packages for you. With another package manager, add the 
 
 You get bold, italic, two heading levels, bullet lists, undo, and left-to-right or right-to-left text. Pass `extensions` to change the set, and `renderToolbar` for your own toolbar. The value is HTML from the browser, so sanitize it on your server before you store or show it.
 
+Both editors take `texts` for the words on and around their buttons, for example `texts={{ bold: 'Fett', italic: 'Kursiv' }}`.
+
 `EditorWidget` is the same editor with a preview, and a place for your own picture chooser. Pass it as `media`.

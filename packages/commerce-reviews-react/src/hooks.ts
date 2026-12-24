@@ -9,8 +9,8 @@ export interface ReviewListOptions extends LoadOptions<Page<PublicReview>> {
 }
 
 /** The reviews of a product, page by page. */
-export function useReviewList(client: ReviewsClient, productId: string, { limit, initialData }: ReviewListOptions = {}): List<PublicReview> {
-  return useList(async ({ cursor }) => reviveReviewPage(await client.listReviews(productId, { limit, cursor })), [productId, limit], { initialData })
+export function useReviewList(client: ReviewsClient, productId: string, { limit, ...options }: ReviewListOptions = {}): List<PublicReview> {
+  return useList(async ({ cursor }) => reviveReviewPage(await client.listReviews(productId, { limit, cursor })), [productId, limit], options)
 }
 
 /** How many stars a product has on average, and how many people gave them. */

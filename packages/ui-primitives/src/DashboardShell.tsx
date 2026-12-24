@@ -4,6 +4,15 @@ import { cn } from './cva'
 export const DASHBOARD_MAIN_ID = 'dashboard-main'
 export const DASHBOARD_SIDEBAR_ID = 'dashboard-sidebar'
 
+export interface DashboardShellTexts {
+  open: string
+  close: string
+  /** The link that jumps over the navigation. */
+  skip: string
+}
+
+const TEXTS: DashboardShellTexts = { open: 'Open navigation', close: 'Close navigation', skip: 'Skip to main content' }
+
 export interface DashboardShellProps {
   sidebar: React.ReactNode
   topbar?: React.ReactNode
@@ -12,6 +21,8 @@ export interface DashboardShellProps {
   onSidebarToggle?: () => void
   layout?: 'sidebar-first' | 'header-first'
   navigationLabel?: string
+  /** Your own words, for example in another language. */
+  texts?: Partial<DashboardShellTexts>
 }
 
 export function DashboardShell({
@@ -22,7 +33,9 @@ export function DashboardShell({
   onSidebarToggle,
   layout = 'sidebar-first',
   navigationLabel = 'Sidebar',
+  texts: ownTexts,
 }: DashboardShellProps) {
+  const texts = { ...TEXTS, ...ownTexts }
   const headerFirst = layout === 'header-first'
   const toggleRef = React.useRef<HTMLButtonElement>(null)
   const contentId = `${DASHBOARD_SIDEBAR_ID}-content`
@@ -47,7 +60,7 @@ export function DashboardShell({
       aria-controls={headerFirst ? DASHBOARD_SIDEBAR_ID : contentId}
       onClick={onSidebarToggle}
     >
-      {sidebarCollapsed ? 'Open navigation' : 'Close navigation'}
+      {sidebarCollapsed ? texts.open : texts.close}
     </button>
   ) : null
 
@@ -91,7 +104,7 @@ export function DashboardShell({
         href={`#${DASHBOARD_MAIN_ID}`}
         className="sr-only focus:not-sr-only focus:absolute focus:start-0 focus:top-0 focus:z-50 focus:bg-surface focus:text-fg focus:outline focus:outline-accent focus:p-2"
       >
-        Skip to main content
+        {texts.skip}
       </a>
       {headerFirst ? (
         <>

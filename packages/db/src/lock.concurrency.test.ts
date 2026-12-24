@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm'
 import { afterAll, beforeAll, expect, it } from 'vitest'
 import { startNativeProofDatabase } from '../../../tools/native-financial-proof-db.mjs'
+import type { PostgresTransaction } from './index.js'
 import { lock } from './locking.js'
 
 let pg: Awaited<ReturnType<typeof startNativeProofDatabase<Record<string, never>>>>
@@ -11,7 +12,7 @@ afterAll(async () => { await pg?.stop() }, 30_000)
 
 it('gives out every number once when many ask at the same time', async () => {
   // Without the lock, two of them read the same highest number, because there is no row yet that they could lock.
-  const next = (shop: string) => pg.db.transaction(async (tx) => {
+  const next = (shop: string) => pg.db.transaction(async (tx: PostgresTransaction) => {
     await lock(tx, `number:${shop}`)
     await tx.execute(sql`INSERT INTO number SELECT ${shop}, coalesce(max(value), 0) + 1 FROM number WHERE shop = ${shop}`)
   })

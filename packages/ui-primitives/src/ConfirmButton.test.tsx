@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { axe } from 'vitest-axe'
+import { useRef, useState } from 'react'
 import { ConfirmButton } from './ConfirmButton'
 import { ToastProvider } from './Toast'
 
@@ -46,5 +47,59 @@ describe('ConfirmButton', () => {
     await press('Cancel')
     await press('Delete')
     expect(screen.queryByRole('alert')).toBeNull()
+  })
+})
+
+describe('ConfirmButton that deletes the row it stands in', () => {
+  function Orders({ later = false, heading = false }) {
+    const [orders, setOrders] = useState(['A', 'B', 'C'])
+    const title = useRef<HTMLHeadingElement>(null)
+    const remove = async (order: string) => {
+      const go = () => setOrders((all) => all.filter((each) => each !== order))
+      if (later) setTimeout(() => act(go), 20)
+      else go()
+    }
+    return (
+      <section>
+        <h2 ref={title}>Orders</h2>
+        <ul>
+          {orders.map((order) => (
+            <li key={order}>
+              Order {order} <ConfirmButton question="Delete it?" confirm="Yes" focusAfter={heading ? title : undefined} onConfirm={() => remove(order)}>{`Delete ${order}`}</ConfirmButton>
+            </li>
+          ))}
+        </ul>
+      </section>
+    )
+  }
+  const remove = async (order: string) => {
+    await press(`Delete ${order}`)
+    await press('Yes')
+  }
+  const row = (order: string) => screen.getByText(`Order ${order}`)
+
+  it.each([[false, 'at once'], [true, 'when the list has loaded again']])('goes on at the next row, then at the one before, then at the list (later: %s, %s)', async (later) => {
+    render(<Orders later={later} />)
+    await remove('B')
+    await waitFor(() => expect(row('C')).toHaveFocus())
+    await remove('C')
+    await waitFor(() => expect(row('A')).toHaveFocus())
+    await remove('A')
+    await waitFor(() => expect(screen.getByRole('list')).toHaveFocus())
+  })
+
+  it('goes on where the app says', async () => {
+    render(<Orders heading />)
+    await remove('A')
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'Orders' })).toHaveFocus())
+  })
+
+  it('leaves somebody alone who is somewhere else already', async () => {
+    render(<><Orders later /><input aria-label="Search" /></>)
+    await remove('A')
+    act(() => screen.getByRole('textbox', { name: 'Search' }).focus())
+    await waitFor(() => expect(screen.queryByText('Order A')).toBeNull())
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(screen.getByRole('textbox', { name: 'Search' })).toHaveFocus()
   })
 })
