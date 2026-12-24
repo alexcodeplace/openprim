@@ -184,13 +184,19 @@ export function useList<T>(load: (request: ListRequest) => Promise<Page<T>>, dep
   }, [])
 
   const onScreen = useErrorOnScreen()
-  const stop = useRef<AbortController | null>(null)
-  useEffect(() => () => stop.current?.abort(), [first])
+  const stop = useRef<{ first: Page<T>; controller: AbortController } | null>(null)
+  // React does this a moment after it has shown another first page. By then that one can have asked for its next page, which goes on.
+  useEffect(() => () => {
+    if (stop.current?.first === first) stop.current?.controller.abort()
+  }, [first])
 
   const loadMore = useCallback(() => {
     const before = latest.current.list
     if (!before?.nextCursor || before.loadingMore || latest.current.loading) return Promise.resolve()
-    const { signal } = (stop.current = new AbortController())
+    stop.current?.controller.abort()
+    const controller = new AbortController()
+    const { signal } = controller
+    stop.current = { first: before.first, controller }
     // React shows a new first page a moment before it stops this call.
     const late = () => signal.aborted || latest.current.list?.first !== before.first
     // The old list can come back, when somebody changes a filter and changes it back.
