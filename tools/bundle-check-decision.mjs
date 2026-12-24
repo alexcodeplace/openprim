@@ -3,7 +3,7 @@ import { build } from 'esbuild'
 
 // Decision composition must remain opt-in across the actual built package exports.
 for (const [subpath, names] of [
-  ['@openprim/ai', ['executeWithFallback', 'getAdapter']],
+  ['@openprim/ai', ['executeWithFallback']],
   ['@openprim/comments', ['post', 'getById', 'moderate']],
   ['@openprim/comments/moderation/decision', ['decisionModerator']],
 ]) {

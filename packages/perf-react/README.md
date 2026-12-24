@@ -5,23 +5,20 @@ Measures Core Web Vitals in your React app.
 More on the package page: [openprim.net/packages/perf-react](https://openprim.net/packages/perf-react)
 
 ```sh
-npm install @openprim/perf-react web-vitals react react-dom
+npm install @openprim/perf-react react react-dom
 ```
 
 ```tsx
-import { WebVitalsBeacon, type VitalsReporter } from '@openprim/perf-react'
-
-const reporter: VitalsReporter = {
-  report: ({ name, value, rating, route }) => {
-    // The route includes the query string and the hash. Remove them if they can hold private data.
-    const path = route.split(/[?#]/)[0]
-    navigator.sendBeacon('/api/vitals', JSON.stringify({ name, value, rating, path }))
-  },
-}
+import { WebVitalsBeacon } from '@openprim/perf-react'
 
 export function App() {
-  return <WebVitalsBeacon reporter={reporter} />
+  return <WebVitalsBeacon to="/api/vitals" />
 }
 ```
 
-It reports LCP, INP, CLS, FCP and TTFB. Outside React, call `reportWebVitals(reporter)`. You'll need an endpoint that receives the numbers. `route` is the page where reporting started.
+Your server gets one request for each number, as JSON: `{ "name": "LCP", "value": 1840, "rating": "good", "path": "/orders" }`.
+
+- The numbers are LCP, INP, CLS, FCP and TTFB. Most are ready when somebody leaves the page, and still arrive.
+- `path` is the page where it began. What stands after `?` or `#` stays in the browser, because it can be private.
+- `to` can also be a function: `<WebVitalsBeacon to={(metric) => analytics.track('speed', metric)} />`.
+- Without React, call `reportWebVitals('/api/vitals')` once.

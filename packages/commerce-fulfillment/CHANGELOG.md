@@ -1,5 +1,55 @@
 # @openprim/commerce-fulfillment
 
+## 0.4.0
+
+### Minor Changes
+
+- 67bf27f: A refund ends the voucher or the download it was for, and buyers no longer get the split of an order.
+  
+  **Vouchers and downloads**
+  
+  - `redeemVoucher` throws `VoucherRefundedError`, and `issueDownloadToken` throws `DownloadRefundedError`. **Show your own message for them**, with `isVoucherRefundedError` and `isDownloadRefundedError`. While a refund is under way `error.pending` is true, and if the payment provider refuses it, the voucher or download works again.
+  - When a part of a line was refunded, the rest stays usable: with one of three vouchers refunded, any two still work.
+  - Refunds of a purchase with `requestOrderRefund` count as many units as their money pays back.
+  - If your buyers may keep what they have after a refund, pass `allowRefunded: true`.
+  - Both functions read the tables of commerce-orders now. If your database doesn't have them, pass `allowRefunded: true`.
+  - `refundedUnits` of commerce-orders tells you how many units of each line were refunded.
+  
+  **Orders**
+  
+  - `getOrderById` and `listOrders` leave `splits` empty for a buyer. **If your server reads an order as its buyer and uses `splits`, read it with `{ isAdmin: true }`.** Vendors still get their own.
+  - The `order` of a purchase has one split with the whole total, and no longer says how the money is shared out. Every version of `@openprim/commerce-checkout-react` reads it. The new one also reads a purchase without splits.
+
+### Patch Changes
+
+- 37b7830: One place turns our errors into answers for your visitors:
+  
+  ```ts
+  import { errorResponse } from '@openprim/util/errors'
+  
+  app.onError((error) => errorResponse(error, texts))
+  ```
+  
+  - Every answer has the same shape: `{ error: { code, message, fields: [{ field, code, message }] } }`.
+  - `texts` is your own list from code to text. Visitors never read our messages.
+  - Each error that a visitor may know about has its status now. Everything else is a 500 without details.
+  - `publicError(error)` gives you the code, the status and the fields if you write the answer yourself.
+  
+  Your own checks, such as `isOrderNotFoundError`, work as before.
+- Updated dependencies [2458cf4]
+- Updated dependencies [71f90fd]
+- Updated dependencies [3eabd21]
+- Updated dependencies [942021e]
+- Updated dependencies [4a081aa]
+- Updated dependencies [37b7830]
+- Updated dependencies [e06f56a]
+- Updated dependencies [942021e]
+- Updated dependencies [67bf27f]
+- Updated dependencies [62d6097]
+  - @openprim/db@0.4.0
+  - @openprim/util@0.5.0
+  - @openprim/commerce-orders@0.4.0
+
 ## 0.3.0
 
 ### Minor Changes

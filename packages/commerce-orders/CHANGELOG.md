@@ -1,5 +1,69 @@
 # @openprim/commerce-orders
 
+## 0.4.0
+
+### Minor Changes
+
+- 942021e: `createOrder` works out what it only checked before. Leave out `subtotal`, `tax`, `discount`, `splits`, and the `lineTotal` and `currency` of each line. The sums have to add up to `total`, as before. `splits` is still needed when a line has a `vendorId`.
+  
+  - A line can have `lineTotal` without `unitPrice`, for a price that the pieces don't divide.
+  - With `paid: { chargeRef }` an order starts as `paid`, for money that is there already. A payment can pay for one order only.
+  
+  Calls that give all fields work as before, and find the orders they made earlier.
+- e06f56a: `recordRefund` from `@openprim/commerce-orders/returns` saves a refund that your payment provider has made already, for example on its own site. It sends no money, and saves the same refund once, also when your provider's webhook comes before the answer to `executeRefund`. Orders that belong to a purchase keep using `requestOrderRefund`. An order is `refunded` when its total or more went back.
+- 942021e: An order goes back to the status it had when its refund fails at the bank, days after your provider made it.
+  
+  - **Call the new `recordRefundFailed` of `@openprim/commerce-orders/returns` when your webhook gets `refund_failed`**, next to `confirmRefundFailed`. The refund doesn't count any more, and vouchers and downloads can be used again. Save it with `recordRefund` when you have paid the buyer in another way.
+  - `paypalCheckout` and `stripeCheckout` do it by themselves, and tell you through `report` that the buyer still waits. What wasn't delivered yet stays here until you decide.
+  - The lines of a purchase keep what the buyer paid for them. So a line with a discount counts as refunded in full once all of that went back. Purchases made before this version stay as they are.
+- 67bf27f: A refund ends the voucher or the download it was for, and buyers no longer get the split of an order.
+  
+  **Vouchers and downloads**
+  
+  - `redeemVoucher` throws `VoucherRefundedError`, and `issueDownloadToken` throws `DownloadRefundedError`. **Show your own message for them**, with `isVoucherRefundedError` and `isDownloadRefundedError`. While a refund is under way `error.pending` is true, and if the payment provider refuses it, the voucher or download works again.
+  - When a part of a line was refunded, the rest stays usable: with one of three vouchers refunded, any two still work.
+  - Refunds of a purchase with `requestOrderRefund` count as many units as their money pays back.
+  - If your buyers may keep what they have after a refund, pass `allowRefunded: true`.
+  - Both functions read the tables of commerce-orders now. If your database doesn't have them, pass `allowRefunded: true`.
+  - `refundedUnits` of commerce-orders tells you how many units of each line were refunded.
+  
+  **Orders**
+  
+  - `getOrderById` and `listOrders` leave `splits` empty for a buyer. **If your server reads an order as its buyer and uses `splits`, read it with `{ isAdmin: true }`.** Vendors still get their own.
+  - The `order` of a purchase has one split with the whole total, and no longer says how the money is shared out. Every version of `@openprim/commerce-checkout-react` reads it. The new one also reads a purchase without splits.
+
+### Patch Changes
+
+- 37b7830: One place turns our errors into answers for your visitors:
+  
+  ```ts
+  import { errorResponse } from '@openprim/util/errors'
+  
+  app.onError((error) => errorResponse(error, texts))
+  ```
+  
+  - Every answer has the same shape: `{ error: { code, message, fields: [{ field, code, message }] } }`.
+  - `texts` is your own list from code to text. Visitors never read our messages.
+  - Each error that a visitor may know about has its status now. Everything else is a 500 without details.
+  - `publicError(error)` gives you the code, the status and the fields if you write the answer yourself.
+  
+  Your own checks, such as `isOrderNotFoundError`, work as before.
+- Updated dependencies [2458cf4]
+- Updated dependencies [e79eab1]
+- Updated dependencies [71f90fd]
+- Updated dependencies [3eabd21]
+- Updated dependencies [02d5be3]
+- Updated dependencies [64b5a99]
+- Updated dependencies [1074e18]
+- Updated dependencies [8fb9ccd]
+- Updated dependencies [e06f56a]
+- Updated dependencies [37b7830]
+- Updated dependencies [767e478]
+- Updated dependencies [2866930]
+- Updated dependencies [62d6097]
+  - @openprim/db@0.4.0
+  - @openprim/billing@0.5.0
+
 ## 0.3.1
 
 ### Patch Changes

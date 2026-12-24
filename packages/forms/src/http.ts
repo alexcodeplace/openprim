@@ -1,4 +1,4 @@
-import { flag, handleCalls, maybe, number, object, openWrite, read, refusal, text, write, type CallOptions, type Reads } from '@openprim/util/calls'
+import { flag, handleCalls, maybe, number, object, openWrite, orNull, read, refusal, text, write, type CallOptions, type Reads } from '@openprim/util/calls'
 import type { VisitorLimit } from '@openprim/util/rate-limit'
 import { receiveForm } from './receive.js'
 import { createDbSubmissionStore, deleteSubmission, getSubmission, listSubmissions, type DeleteSubmissionOptions, type FormsDb } from './store.js'
@@ -13,7 +13,7 @@ interface Intake {
   visitorLimit: VisitorLimit
   /** The visitor's address, if you want it saved. Only you know which header of your host can be trusted. */
   getIp?(request: Request): string | null | undefined
-  /** Hears of every new message once it is saved, for example to send an email. Look at `spam` first. */
+  /** Hears of every message that is saved, for example to send an email. Look at `spam` first. One that was sent twice with the same `_key` counts once. */
   onMessage?(message: StoredSubmission): void | Promise<void>
 }
 
@@ -40,7 +40,7 @@ export async function handleForms(request: Request, options: HandleFormsOptions)
   if (options.forms && typeof options.visitorLimit?.check !== 'function') throw new TypeError('forms need a visitorLimit')
 
   return handleCalls(request, { ...options, texts: { ...TEXTS, ...options.texts } }, {
-    list: read({ formId: text, limit: maybe(number), cursor: maybe(text), includeSpam: maybe(flag) }, ({ formId, limit, ...query }, actor) =>
+    list: read({ formId: text, limit: maybe(number), cursor: maybe(orNull(text)), includeSpam: maybe(flag) }, ({ formId, limit, ...query }, actor) =>
       listSubmissions(db, actor, formId, { ...query, limit: limit === undefined ? undefined : Math.trunc(limit) })),
     get: read({ formId: text, id: messageId }, ({ formId, id }, actor) => getSubmission(db, actor, formId, id)),
     delete: write({ formId: text, id: messageId }, ({ formId, id }, actor) => deleteSubmission(db, actor, formId, id, { onChange })),

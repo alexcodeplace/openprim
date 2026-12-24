@@ -4,36 +4,69 @@ More on the package page: [openprim.net/packages/query-react](https://openprim.n
 
 Opt-in headless TanStack Query helpers. React and TanStack remain adopter-supplied peers; other OpenPrim packages do not depend on this package.
 
-## Navigation preparation
+## The next page, ready before the click
 
-Shared scheduling is independently available in `@openprim/util/preload`; no router or UI kit is required.
+```tsx
+import { usePrefetchOnIntent } from '@openprim/query-react/prefetch'
+import { ordersQuery } from './queries' // queryOptions({ queryKey: ['orders'], queryFn: fetchOrders, staleTime: 60_000 })
+
+export function OrdersLink() {
+  return <a href="/orders" {...usePrefetchOnIntent(ordersQuery)}>Orders</a>
+}
+```
+
+- **Pass the same queries that the page uses,** and it finds them in the cache. For several, pass a list. Give them a `staleTime`, or the page asks again.
+- It starts when the mouse rests on the link for a moment, with the keyboard and with a touch at once. What is still fresh is not loaded again, and
+  a failed try is repeated the next time.
+- Nothing is loaded without a connection, on a very slow one, in a hidden tab, and for people who save data.
+- **When somebody signs out, clear the `QueryClient`** as you do without this.
+
+For more than queries, such as the code of a page, or for what should load after the first page is there, use the scheduler of
+[`@openprim/util/preload`](https://www.npmjs.com/package/@openprim/util) yourself:
 
 ```tsx
 import { createPreloader } from '@openprim/util/preload'
 import { installPreloadPolicy, warmPreloads } from '@openprim/util/preload/browser'
-import { createQueryPreloadTask, usePrefetchOnIntent } from '@openprim/query-react/prefetch'
+import { createQueryPreloadTask, usePreloadIntent } from '@openprim/query-react/prefetch'
 
-// Construct once per application identity scope, never on every link render.
-const coordinator = createPreloader()
-const task = createQueryPreloadTask(queryClient, listQueryOptions())
-const stopPolicy = installPreloadPolicy(coordinator)
-// After the actual initial page is usable:
-coordinator.setReady(true)
-const stopWarmup = warmPreloads(coordinator, [task])
-// In a component under QueryClientProvider:
-const handlers = usePrefetchOnIntent(task.key, (_client, { signal }) => task.run(signal), { preloader: coordinator })
-// Spread handlers on the host's semantic Link/button; navigate normally on click.
-// On scope change/unmount, clean up owned work; identity cache clearing stays in the host:
-stopWarmup()
+// Once for each account, not in a component.
+const preloader = createPreloader()
+const orders = [{ key: 'orders-page', run: () => import('./OrdersPage') }, createQueryPreloadTask(queryClient, ordersQuery)]
+const stopPolicy = installPreloadPolicy(preloader)
+preloader.setReady(true) // when the first page is usable
+const stopWarming = warmPreloads(preloader, orders)
+
+// In a component:
+const handlers = usePreloadIntent(preloader, orders)
+
+// When the account changes:
+stopWarming()
 stopPolicy()
-coordinator.dispose()
+preloader.dispose()
 ```
 
-Use the **same** query definitions for real screens and preparation. Use separate code-loader tasks instead of importing component bodies eagerly into a route registry. Successful work is not recorded in a permanent Set; query freshness/invalidation remains QueryClient's decision. `fetchQuery` failures become settled preparation outcomes, and the next intent may retry.
+Leaving a link only takes back what still waits. A request that a page already uses goes on. When the last page that uses it closes, it stops only if the
+query function reads `signal`, as with any TanStack query.
 
-Keyboard/touch intent is immediate, hover has a short cancellable delay. Link cleanup only releases queued interest; it never cancels a request already used by a foreground screen. When the last screen using a request closes, the request is aborted only if its query function reads `signal`, as with any TanStack query; otherwise it finishes and fills the cache. Scope disposal aborts owned work and prevents an old query result from committing after cancellation. Host identity changes must also clear old queries before rendering another account. No automatic disk persistence is enabled by prefetching.
+## Show a change at once
 
-Each export has co-located behavioral tests.
+```tsx
+import { useOptimisticMutation } from '@openprim/query-react/optimistic'
+
+const { mutate: addTodo } = useOptimisticMutation({
+  queryKey: ['todos'],
+  mutationFn: (todo: Todo) => api.post('/todos', todo),
+  apply: (todos: Todo[] = [], todo) => [...todos, todo],
+})
+```
+
+The list shows the new entry before the server answers. When the server refuses, it goes back to what it was, unless something newer came in the
+meantime. Then the query loads again. `invalidate` names other queries to load, and `false` none. The rest is as in `useMutation`.
+
+## Tell the other tabs
+
+`createQueryBroadcaster(queryClient)` lets the tabs of one browser load again what one of them has changed. Call `start()` once, and
+`publishKeys([['todos']])` after a change, or pass it to `useOptimisticMutation` as `broadcaster`.
 
 ## Saving queries across reloads
 

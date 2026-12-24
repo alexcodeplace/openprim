@@ -1,10 +1,11 @@
+import type { Querier } from '@openprim/db'
 import { createD1Client } from '@openprim/db/sqlite/d1'
 import { limitVisitors } from '@openprim/util/rate-limit'
 import { startD1 } from '@tooling/vitest-config/d1'
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import { httpComments } from './browser.js'
 import { handleComments, type HandleCommentsOptions } from './http.js'
-import { commentsD1Sql, commentsSchema, type CommentsDb } from './schema.js'
+import { comments, commentsD1Sql, commentsSchema, type CommentsDb, type CommentsSchema } from './schema.js'
 
 const SITE = 'https://app.example.com'
 const ann = { userId: 'ann', capabilities: [] }, eve = { userId: 'eve', capabilities: ['comments.moderate'] }
@@ -19,7 +20,7 @@ beforeAll(async () => {
 }, 120_000)
 afterAll(() => stop?.())
 beforeEach(async () => {
-  await db.delete(commentsSchema.comments)
+  await (db as Querier<CommentsSchema>).delete(comments)
   user = null
   allowed = true
   options = {

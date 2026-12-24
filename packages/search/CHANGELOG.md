@@ -1,5 +1,14 @@
 # @openprim/search
 
+## 0.1.5
+
+### Patch Changes
+
+- Updated dependencies [2458cf4]
+- Updated dependencies [4a081aa]
+- Updated dependencies [37b7830]
+  - @openprim/util@0.5.0
+
 ## 0.1.4
 
 ### Patch Changes
