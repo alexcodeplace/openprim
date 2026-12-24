@@ -182,13 +182,13 @@ export function createInvitations<S extends Record<string, unknown> = Invitation
     if (known) throw new AlreadyMemberError('already a member', tenantId, known.userId)
   }
 
-  /** Sends the email of an invitation, unless it has gone out or another server is sending it. */
+  /** Sends the email of an invitation, unless it has gone out, another server is sending it, or it failed a moment ago. */
   async function deliver(id: string): Promise<Row | undefined> {
     if (!send) return undefined
     const secret = generateOpaqueToken(), secretHash = await sha256(secret), at = now()
     // The new link counts before the email goes out. So whatever becomes of this call, a link that somebody gets is the newest one.
     const [row] = await db.update(invitations).set({ secretHash, claimedUntil: new Date(at.getTime() + CLAIM), tries: sql`${invitations.tries} + 1` })
-      .where(and(eq(invitations.id, id), isNull(invitations.sentAt), isOpen(), or(isNull(invitations.claimedUntil), lte(invitations.claimedUntil, at)))).returning()
+      .where(and(eq(invitations.id, id), isNull(invitations.sentAt), lte(invitations.nextTryAt, at), isOpen(), or(isNull(invitations.claimedUntil), lte(invitations.claimedUntil, at)))).returning()
     if (!row) return undefined
     const mine = and(eq(invitations.id, id), eq(invitations.secretHash, secretHash))
     try {

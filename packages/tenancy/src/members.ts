@@ -32,7 +32,7 @@ export type Members<P extends { userId: string } = { userId: string }> = {
   unfreeze(actor: Actor, userId: string): Promise<Membership>
   /** Lets somebody in who has the status `pending_approval`. */
   approve(actor: Actor, userId: string): Promise<Membership>
-  /** This person leaves the team. The last owner can't: hand the team over first. */
+  /** This person leaves the team. The last owner can't: hand the team over first. Somebody who is frozen can't either. */
   leave(actor: Actor): Promise<void>
   /**
    * An owner makes another active member the owner, and gets another role or leaves, in one step. The team has an owner at every moment, and
@@ -79,7 +79,10 @@ export function createMembers<P extends { userId: string } = { userId: string }>
     },
     async leave(actor) {
       const tenantId = teamOf(actor, manage)
-      if (!(await store.getMembership(tenantId, actor.userId))) throw new NotAMemberError('not a member', tenantId, actor.userId)
+      const member = await store.getMembership(tenantId, actor.userId)
+      if (!member) throw new NotAMemberError('not a member', tenantId, actor.userId)
+      // Without this entry, nobody would know any more that they were kept out, and an open invitation would let them in again.
+      if (member.status === 'frozen') throw new MembershipFrozenError('this member is frozen', tenantId, actor.userId)
       await store.removeMember(tenantId, actor.userId)
     },
     async handOver(actor, userId, then) {

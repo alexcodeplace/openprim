@@ -67,6 +67,8 @@ describe('members', () => {
     const olga = await as('olga')
     expect(await page.freeze(olga, 'vic')).toMatchObject({ status: 'frozen' })
     await expect(page.approve(olga, 'vic')).rejects.toMatchObject({ name: 'MembershipFrozenError' })
+    await expect(page.leave(await as('vic'))).rejects.toMatchObject({ name: 'MembershipFrozenError' })
+    expect(await store.getMembership(id, 'vic')).toMatchObject({ status: 'frozen' })
     expect(await page.unfreeze(olga, 'vic')).toMatchObject({ status: 'active' })
     await page.leave(await as('vic'))
     expect(await store.getMembership(id, 'vic')).toBeNull()

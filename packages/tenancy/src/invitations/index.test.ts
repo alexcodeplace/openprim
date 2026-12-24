@@ -162,8 +162,11 @@ describe.each([['Postgres', postgres], ['D1', d1]] as const)('invitations on %s'
 
   it('stay when the email fails, and it goes out later, once', async () => {
     const onError = vi.fn()
-    const failing = make({ send: async () => { throw new Error('mail is down') }, onError })
-    expect(await failing.invite(await as('adam'), { email: 'new@example.com', roleKey: 'viewer' })).toMatchObject({ sentAt: null })
+    const send = vi.fn(async () => { throw new Error('mail is down') })
+    const failing = make({ send, onError })
+    // Asking again at once sends nothing: the first email can have gone out all the same.
+    for (let time = 0; time < 3; time++) expect(await failing.invite(await as('adam'), { email: 'new@example.com', roleKey: 'viewer' })).toMatchObject({ sentAt: null })
+    expect(send).toHaveBeenCalledTimes(1)
     expect(onError).toHaveBeenCalledWith(expect.objectContaining({ message: 'mail is down' }), expect.objectContaining({ email: 'new@example.com' }))
     expect(await make().sendWaiting()).toBe(0)
     now = new Date(now.getTime() + 3 * 60_000)

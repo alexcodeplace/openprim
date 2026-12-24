@@ -13,10 +13,9 @@ import { createTenancy } from '@openprim/tenancy'
 import { dbTenants, pushSchema } from '@openprim/tenancy/store-db'
 
 await pushSchema(db) // creates the two tables, once
-const teams = createTenancy({
-  store: dbTenants(db),
-  roles: { owner: ['projects:read', 'projects:write'], viewer: ['projects:read'] },
-})
+const store = dbTenants(db)
+const roles = { owner: ['members:manage', 'projects:read', 'projects:write'], viewer: ['projects:read'] }
+const teams = createTenancy({ store, roles })
 
 const acme = await teams.createTenant({ slug: 'acme', name: 'Acme', ownerId: 'ann' })
 await teams.addMember({ tenantId: acme.id, userId: 'bob', roleKey: 'viewer', status: 'active' })
@@ -25,7 +24,7 @@ await teams.can(acme.id, 'ann', 'projects:write') // true
 await teams.can(acme.id, 'bob', 'projects:write') // false
 await teams.can(acme.id, 'eve', 'projects:read') // false
 
-const actor = await teams.actor(acme.id, 'ann') // { userId: 'ann', tenantId: acme.id, capabilities: ['projects:read', 'projects:write'] }
+const actor = await teams.actor(acme.id, 'ann') // { userId: 'ann', tenantId: acme.id, capabilities: ['members:manage', 'projects:read', 'projects:write'] }
 ```
 
 Every other package takes `actor` as the one who does something. With [`@openprim/auth`](https://www.npmjs.com/package/@openprim/auth), the
@@ -51,9 +50,8 @@ In a transaction of yours, `dbTenants(tx)` saves its changes together with yours
 ```ts
 import { createMembers } from '@openprim/tenancy/members'
 
-const roles = { owner: ['members:manage', 'projects:read', 'projects:write'], viewer: ['projects:read'] }
 const members = createMembers({
-  store: dbTenants(db), roles,
+  store, roles, // the same as above
   manage: 'members:manage', // what somebody needs to change the members
   people: (ids) => Promise.all(ids.map((userId) => auth.getUser({ userId }))), // names and emails, from wherever you keep them
 })
@@ -69,7 +67,7 @@ await members.teamsOf(signedInUserId) // [{ id, slug, name, ownerId, roleKey }],
 
 - Nobody gives a role that can do more than they can themselves, or changes a member who can. Nobody changes themselves. Both throw
   `PermissionDeniedError`, and a role that you don't have throws `UnknownRoleError`.
-- `freeze`, `unfreeze` and `approve` follow the same rules. `leave(actor)` is for everybody, except the last owner.
+- `freeze`, `unfreeze` and `approve` follow the same rules. `leave(actor)` is for everybody, except the last owner and members who are frozen.
 - With `handOver`, the owner gets another role, `{ roleKey: 'viewer' }`, or leaves. It is one step, so the team always has an owner. The new one
   has to be an active member.
 - `assertMayGive(actor, roleKey)` and `assertMayChange(actor, userId, roleKey)` are the rules alone, for calls of your own.
@@ -79,9 +77,9 @@ await members.teamsOf(signedInUserId) // [{ id, slug, name, ownerId, roleKey }],
 
 ```ts
 import { dbRateLimit, pushSchema as pushRateLimits } from '@openprim/db/rate-limit'
-import { createInvitations, pushSchema } from '@openprim/tenancy/invitations'
+import { createInvitations, pushSchema as pushInvitations } from '@openprim/tenancy/invitations'
 
-await pushSchema(db) // creates the table, once
+await pushInvitations(db) // creates the table, once
 await pushRateLimits(db)
 const invitations = createInvitations({
   db, roles, manage: 'members:manage',
