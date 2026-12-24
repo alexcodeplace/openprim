@@ -139,16 +139,35 @@ describe('a sign-in against a session end that commits during its insert', () =>
 describe('a refresh-token replay', () => {
   const versionOf = async (userId: string) => (await pg.db.select({ sv: authUsers.sessionVersion }).from(authUsers).where(eq(authUsers.id, userId)))[0]!.sv
 
-  async function replayable() {
+  /** A token that was replaced more than a minute ago. `arrived`: the browser has shown that it got the new one. */
+  async function replayable({ arrived = true } = {}) {
     const { email, userId } = await user()
     const { refreshToken } = await engine().signIn({ email, password: PASSWORD })
     const rotated = await rotateRefreshToken(pg.db, customAuthSchema, refreshToken, ['race-secret'])
     if (rotated.kind !== 'rotated') throw new Error('Expected the initial refresh to rotate the token')
     await pg.db.update(userSessions)
-      .set({ lastRefreshedAt: new Date(Date.now() - GRACE_WINDOW_MS - 1000) })
+      .set({ lastRefreshedAt: new Date(Date.now() - GRACE_WINDOW_MS - 1000), ...(arrived ? { unusedRefreshTokenHash: null } : {}) })
       .where(eq(userSessions.refreshTokenHash, await sha256(rotated.refreshToken)))
     return { email, userId, replayed: refreshToken, current: rotated.refreshToken }
   }
+
+  it('gives one new token to two requests that come at once after an answer got lost', async () => {
+    for (let round = 0; round < 10; round++) {
+      const { userId, replayed } = await replayable({ arrived: false })
+      const both = await Promise.all([1, 2].map(() => rotateRefreshToken(pg.db, customAuthSchema, replayed, ['race-secret'])))
+      expect(both.map(({ kind }) => kind).sort()).toEqual(['grace', 'rotated'])
+      expect(await activeSessions(userId)).toHaveLength(1)
+    }
+  })
+
+  it('ends the sessions when both tokens are used at the same moment, whichever comes first', async () => {
+    for (let round = 0; round < 10; round++) {
+      const { userId, replayed, current } = await replayable({ arrived: false })
+      const both = await Promise.all([replayed, current].map((token) => rotateRefreshToken(pg.db, customAuthSchema, token, ['race-secret'])))
+      expect(both.map(({ kind }) => kind).sort()).toEqual(['reuse_detected', 'rotated'])
+      expect(await activeSessions(userId)).toEqual([])
+    }
+  })
 
   it('also ends a session whose sign-in commits while the replay is being handled', async () => {
     const { userId, replayed } = await replayable()

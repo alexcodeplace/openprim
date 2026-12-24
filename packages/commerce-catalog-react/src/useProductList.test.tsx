@@ -6,6 +6,7 @@ import type { CatalogFilter, Page, Product } from '@openprim/commerce-catalog'
 import { CatalogProvider } from './CatalogProvider.js'
 import { useProductList } from './useProductList.js'
 import type { CatalogClient } from './client.js'
+import { isProductWireError } from './errors.js'
 
 const page = (n: number): Page<Product> => ({
   items: Array.from({ length: n }, (_, i) => ({
@@ -37,6 +38,15 @@ describe('useProductList', () => {
     await waitFor(() => expect(result.current.loading).toBe(false))
     expect(result.current.page?.items).toHaveLength(3)
     expect(listProducts).toHaveBeenCalledWith(filter)
+  })
+
+  it('turns the JSON of the server into dates, and says so when the answer is no page', async () => {
+    const sent = page(1)
+    const { wrapper } = mk({ listProducts: vi.fn().mockResolvedValueOnce(JSON.parse(JSON.stringify(sent))).mockResolvedValueOnce({ error: { code: 'INTERNAL' } }) })
+    const { result } = renderHook(() => useProductList(filter), { wrapper })
+    await waitFor(() => expect(result.current.page).toEqual(sent))
+    act(() => result.current.reload())
+    await waitFor(() => expect(isProductWireError(result.current.error)).toBe(true))
   })
 
   it('empty page is not an error', async () => {
