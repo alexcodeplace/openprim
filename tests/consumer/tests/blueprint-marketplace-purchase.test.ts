@@ -25,10 +25,11 @@ import { listProgramConversions, programConversion } from '@openprim/commerce-ma
 import { PurchaseProvider, usePurchase, revivePurchaseResponse, type PurchaseBrowserClient } from '@openprim/commerce-marketplace-react/purchase'
 import { VendorSettlementProvider, useVendorSettlement, reviveVendorWorkspace, type VendorWorkspaceClient } from '@openprim/commerce-marketplace-react/settlement'
 import { ProgramProvider, usePrograms, reviveProgramWorkspace, type ProgramBrowserClient, type ProgramWorkspace } from '@openprim/affiliate-react'
+import { marketplaceCart } from '../src/blueprints/marketplace/wiring/cart.js'
 import { marketplacePurchaseJobs } from '../src/blueprints/marketplace/wiring/purchase-events.js'
 import { person, setupMarketplace, type MarketplaceFixture } from './support/marketplace/setup.js'
 import { invoiceReceipt, payoutReceipt } from './support/marketplace/schema.js'
-import { databaseTime } from './support/marketplace/source.js'
+import { addCustomer, databaseTime } from './support/marketplace/source.js'
 
 let fx: MarketplaceFixture
 beforeAll(async () => { fx = await setupMarketplace(); await pushJobs(fx.db) })
@@ -314,5 +315,40 @@ describe('independent complete marketplace blueprint', () => {
     expect(browserCalls).toBe(0)
     expect((await db.select().from(outboxTable).where(isNull(outboxTable.processedAt)))).toHaveLength(0)
     expect((await db.select().from(programConversion)).some(row => row.creditedMinor > 0n)).toBe(true)
+  })
+
+  it('sells a cart with goods of two sellers as one purchase, and takes them out of the cart once', async () => {
+    const { db, documents, providers, sellerA, sellerB } = fx
+    const carts = marketplaceCart(db, documents)
+    const buyer = person(await addCustomer(db, 'Customer with a cart')), visitor = await fx.visitorFor(buyer.userId)
+    const add = (seller: typeof sellerA) => carts.add(buyer, { currency: 'USD', priceMode: 'exclusive' }, { productId: seller.listing.product.id, variantId: seller.selected.id, qty: 1 })
+    await add(sellerA)
+    expect((await add(sellerB)).lines.map(({ vendorId, price }) => [vendorId, price.amount])).toEqual(expect.arrayContaining([[sellerA.vendorId, 1000n], [sellerB.vendorId, 500n]]))
+
+    const chosen = {
+      operationId: 'from-the-cart', market: 'us-fixture', address: fx.input('address').address!, promotion: null, credit: null,
+      services: { [sellerA.vendorId]: 'us-standard', [sellerB.vendorId]: 'us-standard' },
+    }
+    const purchase = await carts.prepare(buyer, chosen, visitor)
+    expect(purchase).toMatchObject({ state: 'ready', totalMinor: 1760n })
+    expect((await carts.prepare(buyer, chosen, visitor)).id).toBe(purchase.id)
+    expect((await carts.load(buyer))?.lines).toHaveLength(2)
+
+    const dispatch = await db.transaction(tx => claimPurchaseCharge(tx, documents.purchase, buyer, purchase.id))
+    await providers.payment.charge(dispatch!.request!)
+    const evidence = await providers.paymentEvidence(dispatch!.request!.chargeKey)
+    // While they pay, the buyer takes two more.
+    await add(sellerB)
+    await add(sellerB)
+    const paid = await carts.recordPaid(purchase.id, evidence)
+    expect([paid.state, paid.lines.length, paid.shipments.length]).toEqual(['paid', 2, 2])
+    expect((await carts.load(buyer))?.lines).toMatchObject([{ vendorId: sellerB.vendorId, qty: 2 }])
+    // The page sends its request again, and the buyer still gets the purchase that they paid.
+    expect(await carts.prepare(buyer, chosen, visitor)).toMatchObject({ id: purchase.id, state: 'paid' })
+
+    // The buyer wants one more, and the provider says again that the first one is paid.
+    await add(sellerA)
+    await carts.recordPaid(purchase.id, evidence)
+    expect((await carts.load(buyer))?.lines).toHaveLength(2)
   })
 })

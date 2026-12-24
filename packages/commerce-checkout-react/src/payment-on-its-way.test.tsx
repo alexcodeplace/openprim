@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { CheckoutProvider } from './CheckoutProvider.js'
 import type { CheckoutClient, CheckoutStatus } from './client.js'
 import { OrderNotChargeableError } from '@openprim/commerce-checkout'
-import { OrderIdempotencyConflictError } from './errors.js'
+import { CheckoutWireError, OrderIdempotencyConflictError } from './errors.js'
 import { clearRecord, loadRecord } from './idempotency.js'
 import { useCheckout } from './useCheckout.js'
 import { useCheckoutConfirm } from './useCheckoutConfirm.js'
@@ -346,6 +346,28 @@ describe('before the buyer paid', () => {
     page.rerender(at('v2'))
     expect(phase()).toBe('cart_changed')
     expect(payButton()).toBeNull()
+  })
+})
+
+describe('when another tab is paying for the same cart', () => {
+  it.each(['cart_changed', 'stale'] as const)('says so to a buyer who checks out again after the phase %s', async (before) => {
+    const client = server()
+    const at = (version: string) => <CheckoutProvider client={client} cartId="c1" cartVersion={version}><Shop /></CheckoutProvider>
+    const page = render(at('v1'))
+    if (before === 'stale') client.start.mockRejectedValueOnce(new CheckoutWireError('stale', { stale: { removed: ['book'], updated: [] } }))
+    await press('Check out')
+    await wait(50)
+    if (before === 'cart_changed') page.rerender(at('v2'))
+    expect(phase()).toBe(before)
+
+    client.orders.set('key of the other tab', { id: 'o9', cart: 'one book', status: 'charging' })
+    localStorage.setItem('checkout-paying:c1', JSON.stringify({ idempotencyKey: 'key of the other tab', orderId: 'o9', submitted: true }))
+    await press('Check out')
+    expect(phase()).toBe('settling')
+    expect(client.start).toHaveBeenCalledTimes(1)
+    client.setStatus('paid')
+    await wait(3000)
+    expect(phase()).toBe('paid')
   })
 })
 

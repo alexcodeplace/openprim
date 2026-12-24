@@ -3,9 +3,11 @@
  * Like some of the real ones, it makes the invoice together with the payment: `emitsInvoiceOnCharge`.
  */
 import type { ChargeRequest, PaymentProvider, RefundRequest } from '@openprim/billing'
+import type { OpenPayments } from '@openprim/commerce-checkout'
 
 export type CaptureProvider = {
-  provider: PaymentProvider
+  /** With the two calls that let a cart have one open payment. */
+  provider: PaymentProvider & OpenPayments
   charges: ChargeRequest[]
   refunds: RefundRequest[]
 }
@@ -13,7 +15,8 @@ export type CaptureProvider = {
 export function createCaptureProvider(): CaptureProvider {
   const charges: ChargeRequest[] = []
   const refunds: RefundRequest[] = []
-  const provider: PaymentProvider = {
+  const isPaid = (chargeKey: string) => charges.some((charge) => charge.chargeKey === chargeKey)
+  const provider: PaymentProvider & OpenPayments = {
     provider: 'fake-sumit',
     emitsInvoiceOnCharge: true,
     async charge(request) {
@@ -25,6 +28,12 @@ export function createCaptureProvider(): CaptureProvider {
       refunds.push(request)
       const { refundKey, chargeKey, amount, currency } = request
       return { kind: 'refunded', refundKey, chargeKey, providerRef: `rref-${refundKey}`, amount, currency }
+    },
+    async readCharge({ chargeKey }) {
+      return { kind: isPaid(chargeKey) ? 'settled' : 'requires_client_action' }
+    },
+    async cancelCharge({ chargeKey }) {
+      return { kind: isPaid(chargeKey) ? 'settled' : 'cancelled' }
     },
     async reconcileRefund() {
       return { kind: 'pending_or_unknown' }
