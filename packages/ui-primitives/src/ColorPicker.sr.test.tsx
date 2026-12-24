@@ -10,13 +10,13 @@ const presets = [
 
 describe('ColorPicker [SR]', () => {
   it('announces radiogroup name and selected preset label', async () => {
-    const onChange = vi.fn()
-    render(<ColorPicker aria-label="Theme color" presets={presets} onChange={onChange} value="var(--openprim-color-danger)" />)
+    const onValueChange = vi.fn()
+    render(<ColorPicker aria-label="Theme color" presets={presets} onValueChange={onValueChange} value="var(--openprim-color-danger)" />)
 
     const firstPhrase = await spokenPhraseUntil(document.body, (value) => value.toLowerCase().includes('theme color'))
     expect(firstPhrase.toLowerCase()).toContain('theme color')
 
     fireEvent.click(screen.getByRole('radio', { name: 'Blue' }))
-    expect(onChange).toHaveBeenCalledWith('var(--openprim-color-accent)')
+    expect(onValueChange).toHaveBeenCalledWith('var(--openprim-color-accent)')
   })
 })

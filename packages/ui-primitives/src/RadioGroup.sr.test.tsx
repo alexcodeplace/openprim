@@ -1,15 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import { render, fireEvent, screen } from '@testing-library/react'
-import { RadioGroup, Radio } from './RadioGroup'
+import { RadioGroup } from './RadioGroup'
 import { spokenPhraseUntil } from './sr-test-utils'
 
 describe('RadioGroup [SR]', () => {
   it('announces radiogroup and radio selection changes', async () => {
     render(
-      <RadioGroup aria-label="Plan">
-        <Radio value="free" aria-label="Free" />
-        <Radio value="pro" aria-label="Pro" />
-      </RadioGroup>,
+      <RadioGroup aria-label="Plan" options={[{ value: 'free', label: 'Free' }, { value: 'pro', label: 'Pro' }]} />,
     )
 
     const groupPhrase = await spokenPhraseUntil(document.body, (value) => value.toLowerCase().includes('plan'))

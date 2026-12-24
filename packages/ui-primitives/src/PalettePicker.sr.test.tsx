@@ -36,14 +36,14 @@ const palettes: PaletteOption[] = [
 
 describe('PalettePicker [SR]', () => {
   it('announces the labeled radiogroup and selected option', async () => {
-    const onChange = vi.fn()
-    render(<PalettePicker options={palettes} value="default" onChange={onChange} aria-label="Palette" />)
+    const onValueChange = vi.fn()
+    render(<PalettePicker options={palettes} value="default" onValueChange={onValueChange} aria-label="Palette" />)
 
     const groupPhrase = await spokenPhraseUntil(document.body, (value) => value.toLowerCase().includes('palette'))
     expect(groupPhrase.toLowerCase()).toContain('palette')
 
     fireEvent.click(screen.getByRole('radio', { name: 'Forest' }))
-    expect(onChange).toHaveBeenCalledWith('forest')
+    expect(onValueChange).toHaveBeenCalledWith('forest')
 
     const selectedPhrase = await spokenPhraseUntil(document.body, (value) => value.toLowerCase().includes('forest'))
     expect(selectedPhrase.toLowerCase()).toContain('forest')

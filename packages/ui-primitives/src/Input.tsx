@@ -23,10 +23,13 @@ const inputVariants = cva(
 
 export interface InputProps
   extends Omit<React.InputHTMLAttributes<HTMLInputElement>, 'size'>,
-    VariantProps<typeof inputVariants> {}
+    VariantProps<typeof inputVariants> {
+  /** The new text. `onChange` gives the event of the browser. */
+  onValueChange?(value: string): void
+}
 
 export const Input = React.forwardRef<HTMLInputElement, InputProps>(
-  ({ className, size, invalid, type = 'text', id, 'aria-invalid': ariaInvalid, 'aria-describedby': ariaDescribedBy, ...props }, ref) => {
+  ({ className, size, invalid, type = 'text', id, name, onChange, onValueChange, 'aria-invalid': ariaInvalid, 'aria-describedby': ariaDescribedBy, ...props }, ref) => {
     const field = useFieldControl()
     const resolvedInvalid = invalid ?? field?.invalid ?? false
 
@@ -35,6 +38,8 @@ export const Input = React.forwardRef<HTMLInputElement, InputProps>(
         ref={ref}
         type={type}
         id={id ?? field?.id}
+        name={name ?? field?.name}
+        onChange={onValueChange ? (event) => { onChange?.(event); onValueChange(event.target.value) } : onChange}
         aria-invalid={ariaInvalid ?? (resolvedInvalid ? true : undefined)}
         aria-describedby={ariaDescribedBy ?? field?.describedBy}
         aria-required={props.required ?? field?.required}
