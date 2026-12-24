@@ -1750,14 +1750,34 @@ assert.ok(!(await smokeDbDown.text()).includes('hunter2'))
 
 console.log('SMOKE PASS: a health page asks the database and the cache, and keeps errors to itself')
 
+// @openprim/menus — the server side of the menu editor. By its file, because the root of the repository does not depend on this package.
+import { pushSchema as pushMenusSchema } from '../packages/menus/dist/index.js'
+import { handleMenus } from '../packages/menus/dist/http.js'
+
+await pushMenusSchema(smokePglite)
+const menusSite = 'https://app.example.com'
+const askMenus = (query, init, capabilities = ['menus.manage']) => handleMenus(
+  new Request(`${menusSite}/api/menus?${new URLSearchParams(query)}`, init),
+  { db: smokePglite, origin: menusSite, actor: () => ({ userId: 'editor-1', capabilities }) },
+)
+const newMenu = (origin) => ({ method: 'POST', headers: { origin }, body: JSON.stringify({ key: 'main', label: 'Main' }) })
+const mainMenu = { call: 'getMenuTree', input: JSON.stringify({ key: 'main' }) }
+assert.equal((await askMenus({ call: 'createMenu' }, newMenu('https://other.example'))).status, 403)
+assert.equal((await askMenus({ call: 'createMenu' }, newMenu(menusSite), [])).status, 403)
+const createdMenu = await askMenus({ call: 'createMenu' }, newMenu(menusSite))
+assert.equal(createdMenu.status, 200)
+const shownMenu = await (await askMenus(mainMenu)).json()
+assert.equal(shownMenu.getMenuTree.menu.id, (await createdMenu.json()).createMenu.id)
+assert.deepEqual(shownMenu.getMenuTree.items, [])
+console.log('SMOKE PASS: menus are made and read at one address, only from our own site and with the right')
+
 
 // @openprim/content W2 capability extensions — settings KV, privacy consent, migrate backup/restore (admin-gated at the seam)
 import { createDbSettingsStore, settingsTableSql, settingsSchema, SettingsValidationError } from '@openprim/content/settings'
 import { parseConsent } from '@openprim/content/privacy'
 import { exportContent, importContent, ContentMigrateError } from '@openprim/content/migrate'
 import { contentSchema, pushSchema as pushContentSchema } from '@openprim/content'
-
-const isAuthzError = (e) => e instanceof Error && e.name === 'ContentAuthorizationError'
+import { isPermissionDeniedError, system } from '@openprim/util/actor'
 
 // settings — typed KV round-trip + prototype-pollution key floor (security)
 const contentSettingsDb = createPgliteClient({ schema: settingsSchema })
@@ -1783,7 +1803,7 @@ const contentSanitize = (raw) => raw.replace(/<script\b[^>]*>[\s\S]*?<\/script>/
 
 // an export needs its right
 let exportRejected = false
-try { await exportContent(contentMigrateDb, { userId: 'u' }) } catch (e) { exportRejected = isAuthzError(e) }
+try { await exportContent(contentMigrateDb, { userId: 'u', capabilities: ['content.import'] }) } catch (e) { exportRejected = isPermissionDeniedError(e) }
 assert.equal(exportRejected, true)
 
 // import → export round-trip
@@ -1808,7 +1828,7 @@ assert.ok(!smokeExport.entries[0].body.includes('<script>')) // sanitized on res
 let importEscalationRejected = false
 try {
   await importContent(contentMigrateDb, { userId: 'u', capabilities: ['content.export'] }, smokeArchive, { mode: 'merge', sanitize: contentSanitize })
-} catch (e) { importEscalationRejected = isAuthzError(e) }
+} catch (e) { importEscalationRejected = isPermissionDeniedError(e) }
 assert.equal(importEscalationRejected, true)
 
 // replace mode requires a TransactionalDatabase (data-loss floor) — a query-only handle is rejected before any wipe
@@ -2243,7 +2263,7 @@ assert.equal(smokeShipment.status, 'pending')
 assert.equal(typeof createMemoryStorageAdapter, 'function')
 
 console.log(
-  'SMOKE PASS: commerce-fulfillment orders+fulfillment pushSchema + digital grant + voucher issue + createShipment + subpaths',
+  'SMOKE PASS: commerce-fulfillment orders+fulfillment pushSchema + digital grant + voucher issue + createShipment + testing',
 )
 
 // @openprim/commerce-reviews — pushReviewsSchema + submit + aggregate + moderate + reply + list
@@ -2810,7 +2830,6 @@ console.log('SMOKE PASS: i18n-content i18nContentMigrationSql (string, non-empty
 // @openprim/i18n-translator
 import { hashSource } from '@openprim/i18n-content'
 import { translateOutdated } from '@openprim/i18n-translator'
-import { system } from '@openprim/util/actor'
 
 const hash = await hashSource('hello')
 assert.ok(typeof hash === 'string' && hash.length > 0)
@@ -2824,6 +2843,7 @@ console.log('SMOKE PASS: i18n-content hashSource + i18n-translator translateOutd
 // or historical Xvfb-causality assertion.
 const completedPgliteClosures = await Promise.allSettled([
   db,
+  jobsDb,
   authDb,
   tenancyClient,
   ledgerDb,
