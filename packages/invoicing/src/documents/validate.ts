@@ -68,7 +68,7 @@ function line(value: DocumentLineItem): DocumentLineItem {
   object(value, 'line')
   if (!['inclusive', 'exempt', 'zero_rated'].includes(value.taxTreatment)) invalid('line.taxTreatment')
   const result: DocumentLineItem = { description: text(value.description, 'line.description', 2000),
-    qty: integer(value.qty, 'line.quantity'), unitAmountMinor: amount(value.unitAmountMinor, 'line.unitAmountMinor'),
+    qty: integer(value.qty, 'line.qty'), unitAmountMinor: amount(value.unitAmountMinor, 'line.unitAmountMinor'),
     taxTreatment: value.taxTreatment, vatRateBasisPoints: integer(value.vatRateBasisPoints, 'line.vatRateBasisPoints', 1000000, 0) }
   amount(result.unitAmountMinor * BigInt(result.qty), 'line.total')
   if (result.taxTreatment !== 'inclusive' && result.vatRateBasisPoints !== 0) invalid('line.vatRateBasisPoints')

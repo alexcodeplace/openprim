@@ -197,6 +197,8 @@ describe('bound issuer documents', () => {
       { ...input(), document: { ...input().document, payments: [{ ...input().document.payments![0]!, date: '2026-02-31' }] } },
     ]
     for (const value of invalid) await expect(prepare(value)).rejects.toBeDefined()
+    // The error names the field that the caller has written.
+    await expect(prepare({ ...input(), document: { ...input().document, lineItems: [{ ...input().document.lineItems[0]!, qty: 0 }] } })).rejects.toMatchObject({ field: 'line.qty' })
     expect(await db.select().from(preparedInvoiceDocument)).toHaveLength(0)
     await expect(db.transaction(tx => prepareInvoiceDocument(tx, foreign, input()))).rejects.toMatchObject({ code: 'INVOICE_DOCUMENT_NOT_FOUND' })
   })
