@@ -158,7 +158,7 @@ while (job.state === 'publishing')
 - An entry with a picture needs `mayUseMedia`, which says whether it may be used here. Pictures themselves, shared blocks and people are not in the file. `fields.remap` finds them when they have other ids here. A shared block that is not here stops the import, and the error names it as `reusableBlock:<id>`.
 - `onChange` returns queries of yours that are saved together with publishing or undoing, for example for an audit log.
 
-On D1, an import can have about 10,000 entries, terms and versions together, each of them up to 1.95 MB with what it replaces, and all field values of the site together at most 1 MB. `previewImport` and `startImport` say at once when it is more. With many small values, the 30 seconds that D1 gives a batch can be over earlier. Then nothing is changed. Postgres has no such limit.
+On D1, an import can have about 10,000 entries, terms and versions together, or 8,000 when they have fields, each of them up to 1.95 MB with what it replaces. `previewImport` and `startImport` say at once when it is more. With very many values, the 30 seconds that D1 gives a batch can be over earlier. Then nothing is changed. Postgres has no such limit.
 
 When something is refused, the `publicError` of the error says what to answer, with a `code` and a `status` such as 404, 409 or 422. Most are a `ContentLifecycleError`. `exportContent` and `importContent` throw a `ContentMigrateError`, the calls for an import a `ContentImportError`, a missing right such as `content.export` or `fields.edit` is a `PermissionDeniedError`, and what is wrong with fields or blocks comes from `@openprim/fields`.
 

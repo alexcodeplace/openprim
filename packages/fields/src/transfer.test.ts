@@ -119,22 +119,35 @@ describe.each((await bothDatabases()).map(([name, from], index) => [name, from, 
     expect(await getFieldsImport(to.db, admin, { id: crypto.randomUUID() }, options)).toBeNull()
   }, 90_000)
 
-  it('says at once when a file is too big for D1, and PostgreSQL takes it', async () => {
-    const file = await read(), [record] = file.entities!, [version] = file.revisions!
-    const long = { ...file, entities: ['entry-1', 'entry-2'].map((entityId) => ({ ...record!, sourceRef: { entityType: 'content', entityId }, values: { about: { headline: 'x'.repeat(600_000) } } })) }
-    const many = { ...file, revisions: Array.from({ length: 460 }, (_, index) => ({ ...version!, sourceRevisionKey: `version-${index}`, createdAt: new Date(index).toISOString() })) }
-    for (const [large, why] of [[long, /all its parts together take 1\.2\d? MB of 1 MB/], [many, /undoing it takes 9\d\d of 900 statements/]] as const) {
-      const { tooBig } = await previewFieldsImport(to.db, admin, { file: large }, options)
-      if (name === 'PostgreSQL') {
-        expect(tooBig).toBeUndefined()
-        continue
-      }
-      expect(tooBig).toMatch(why)
-      const id = crypto.randomUUID()
-      await expect(startFieldsImport(to.db, admin, { file: large, id }, options)).rejects.toMatchObject({ code: 'limit', message: tooBig, publicError: { status: 413 } })
-      expect(await getFieldsImport(to.db, admin, { id }, options)).toBeNull()
+  it('says at once when one record is too long for D1, and PostgreSQL takes it', async () => {
+    const file = await read(), [document] = file.blockDocuments!, heading = 'x'.repeat(600_000)
+    const roots = [1, 2, 3, 4].map((n): BlockNode => ({ kind: 'inline', id: `card-${n}`, type: 'card', blockDefinitionRevision: 1, fieldGroups: [{ groupKey: 'teaser', definitionRevision: 1, values: { heading } }] }))
+    const large = { ...file, blockDocuments: [{ ...document!, document: { version: 1 as const, roots } }] }, { tooBig } = await previewFieldsImport(to.db, admin, { file: large }, options)
+    if (name === 'PostgreSQL') {
+      expect(tooBig).toBeUndefined()
+      return
     }
+    expect(tooBig).toMatch(/blockDocuments content:entry-1 takes 2\.41 MB of 1\.95 MB in one row/)
+    const id = crypto.randomUUID()
+    await expect(startFieldsImport(to.db, admin, { file: large, id }, options)).rejects.toMatchObject({ code: 'limit', message: tooBig, publicError: { status: 413 } })
+    expect(await getFieldsImport(to.db, admin, { id }, options)).toBeNull()
   }, 90_000)
+
+  it('brings a file that is longer than one row of D1, with many versions, and takes it back', async () => {
+    const file = await read(), [record] = file.entities!, [version] = file.revisions!, text = 'x'.repeat(600_000), ids = [1, 2, 3, 4].map((n) => `long-${n}`)
+    const large: FieldsExportManifest = {
+      ...file, blockDocuments: [], entities: ids.map((entityId) => ({ ...record!, sourceRef: { entityType: 'content', entityId }, values: { about: { headline: `${text}${entityId}` } } })),
+      revisions: Array.from({ length: 460 }, (_, index) => ({ ...version!, sourceRevisionKey: `version-${index}`, createdAt: new Date(index).toISOString() })),
+    }
+    const seen = async () => Promise.all(ids.map(async (id) => (await getValues(to.db, { type: 'content', id })).values))
+    expect((await previewFieldsImport(to.db, admin, { file: large }, options)).tooBig).toBeUndefined()
+    const { id } = await stage(large)
+    expect(await seen()).toEqual(ids.map(() => ({})))
+    await publishFieldsImport(to.db, admin, { id }, options)
+    expect((await seen()).map((values) => String(values.about?.headline).slice(600_000))).toEqual(ids)
+    expect(await undoFieldsImport(to.db, admin, { id }, options)).toEqual({ id, state: 'undone' })
+    expect(await seen()).toEqual(ids.map(() => ({})))
+  }, 180_000)
 
   it('keeps a group that is different here, and brings the values with their version of it', async () => {
     const file = await read(), current = () => to.db.execute(sql`SELECT current_revision AS revision, canonical_hash AS hash FROM field_group_definitions WHERE key = 'about'`)
@@ -224,5 +237,19 @@ describe.each((await bothDatabases()).map(([name, from], index) => [name, from, 
   it('says how many records one file takes', async () => {
     const records = Array.from({ length: 10_001 }, (_, index) => ({ type: 'content', id: `entry-${index}` }))
     await expect(exportFields(from.db, admin, { records }, options)).rejects.toMatchObject({ code: 'too-large', message: expect.stringContaining('10,000'), publicError: { status: 413 } })
+  }, 90_000)
+
+  it('takes back rows of a field when the name of another one begins alike', async () => {
+    const [headline] = about.fields, mixed: FieldGroup = { ...about, key: 'mixed', fields: [
+      { key: 'rows', name: 'rows', label: 'Rows', type: 'repeater', settings: { fields: [headline!] } }, { ...headline!, key: 'rows_two', name: 'rows_two' },
+    ] }
+    await registerFieldGroups(from.db, [mixed])
+    const file = await exportFields(from.db, admin, { records: [entry] }, options), ref = { type: 'content', id: 'alike' }
+    const values = { mixed: { rows: [{ rowId: 'one', values: { headline: 'Row' } }], rows_two: 'Text' } }
+    const { id } = await stage({ ...file, entities: [{ sourceRef: { entityType: 'content', entityId: ref.id }, values, definitionVersions: { mixed: 1 } }] }, crypto.randomUUID(), 'keep')
+    await publishFieldsImport(to.db, admin, { id }, options)
+    expect((await getValues(to.db, ref)).values).toMatchObject({ mixed: { rows_two: 'Text' } })
+    expect(await undoFieldsImport(to.db, admin, { id }, options)).toEqual({ id, state: 'undone' })
+    expect((await getValues(to.db, ref)).values).toEqual({})
   }, 90_000)
 })

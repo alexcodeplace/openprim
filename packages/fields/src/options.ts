@@ -25,6 +25,7 @@ import {
 } from './definition-lifecycle.js'
 import { createLocationResolverRegistry } from './location.js'
 import type { EntityRef } from './model.js'
+import { D1_STATEMENTS } from './d1-size.js'
 import type { FieldsDb, Reader } from './one-write.js'
 import { changeRecord, type FieldsRecordOptions } from './record-change.js'
 import { planValues, stored } from './record-values.js'
@@ -295,7 +296,7 @@ async function authorizeOptionsMutationD1(db: D1OptionsDb, key: string, context:
   const codePages = Object.freeze((input.codePages ?? []).map(defineOptionsPage))
   if (codePages.some(page => page.key === key)) throw new FieldsLifecycleError('validation', 'effective key is owned by code', key)
   const authority = await input.prepareAuthority?.(Object.freeze({ prepare: db.prepare.bind(db) }), key)
-  if (!Array.isArray(authority) || authority.length < 1 || authority.length > 42) {
+  if (!Array.isArray(authority) || authority.length < 1 || authority.length > D1_STATEMENTS - 8) {
     throw new FieldsLifecycleError('capability-unavailable', 'D1 options changes require bounded prepared authority')
   }
   const statements: readonly D1BatchItem[] = Object.freeze([...authority])
@@ -750,7 +751,7 @@ export async function prepareApplyOptionsPageDeactivationD1(db: D1OptionsDb, key
   const wrote = db.prepare(d1AssertPreviousChanges(1))
   const record = prepareOptionsReceiptD1(db, command, result, immutable.revision, current.row.canonicalHash)
   const items = Object.freeze([guard, ...corpusGuards, ...command.authority, ...purge, deactivate, wrote, record] as const)
-  if (items.length > 900) throw new FieldsLifecycleError('too-large', 'options deactivation exceeds D1 batch capacity')
+  if (items.length > D1_STATEMENTS) throw new FieldsLifecycleError('too-large', 'options deactivation exceeds D1 batch capacity')
   return Object.freeze({ items, result })
 }
 

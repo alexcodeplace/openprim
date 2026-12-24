@@ -88,7 +88,7 @@ function isUniqueViolation(error:unknown):boolean{let current:unknown=error;whil
 function rowJson(value:unknown):Record<string,unknown>{const parsed=typeof value==='string'?JSON.parse(value):value;if(typeof parsed!=='object'||parsed===null||Array.isArray(parsed))fail('integrity','stored journal payload is malformed');return parsed as Record<string,unknown>}
 function rowsOf<Row extends Record<string,unknown>>(result:unknown):readonly Row[]{if(Array.isArray(result))return result as Row[];const rows=(result as {rows?:unknown})?.rows;if(Array.isArray(rows))return rows as Row[];return fail('integrity','database adapter returned invalid rows')}
 async function execRows<Row extends Record<string,unknown>>(tx:{execute(query:SQLWrapper):Promise<unknown>},query:SQLWrapper):Promise<readonly Row[]>{return rowsOf<Row>(await tx.execute(query))}
-/** D1 takes a hundred values per statement and fifty statements per request, so it gets a longer list as one JSON text. */
+/** D1 takes a hundred values per statement, so it gets a longer list as one JSON text. */
 async function execRowsForList<Row extends Record<string,unknown>>(tx:{execute(query:SQLWrapper):Promise<unknown>},values:readonly string[],query:(list:SQLWrapper)=>SQLWrapper):Promise<readonly Row[]>{
   const asText='prepare' in tx&&values.length>CONTENT_IMPORT_D1_BIND_BUDGET,size=asText?CONTENT_IMPORT_D1_LIST_SIZE:CONTENT_IMPORT_D1_BIND_BUDGET,rows:Row[]=[]
   for(let offset=0;offset<values.length;offset+=size){
