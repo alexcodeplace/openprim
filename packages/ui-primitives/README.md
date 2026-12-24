@@ -42,16 +42,23 @@ To let people choose, put `<ColorModeToggle />` on the page, and `colorModeScrip
 
 ```astro
 ---
-import { ColorModeToggle } from '@openprim/ui-primitives'
 import { colorModeScript } from '@openprim/ui-tokens'
+import ColorMode from '../components/ColorMode'
 ---
 <head>
   <script is:inline set:html={colorModeScript}></script>
 </head>
 <body>
-  <ColorModeToggle client:load />
+  <ColorMode client:load />
 </body>
 ```
+
+```ts
+// src/components/ColorMode.ts
+export { ColorModeToggle as default } from '@openprim/ui-primitives'
+```
+
+In Astro, give `client:load` and the like a file of your own, as here. Straight from the package, the page loads all components with it.
 
 A `className` on a `Button` or a `DialogContent` wins over its own looks: `<Button className="rounded-full">`.
 
@@ -93,6 +100,7 @@ export function Settings() {
 - The IDs, and what screen readers need, come by themselves.
 - A value can be a text, also an empty one, or a number. You get back the type of your `options`.
 - Give a control a `name`, and a form sends its value.
+- `required` puts a star at the label, and screen readers say it. When something is missing, your server says so, or you pass `error`.
 - `Field` puts the same texts around an `Input`, a `Textarea` or a control of your own. In your control, `useFieldControl()` has the ID and the rest.
 
 ## Pick from a long list
@@ -162,11 +170,11 @@ Give a `Button` a function that returns a promise. It is busy until that ends, a
 `QueryBoundary` shows a gray block while something loads, the error with "Try again", and then your data. It takes what `useLoad` and `useList` of [`@openprim/util/react`](https://www.npmjs.com/package/@openprim/util) give back, the list hooks of our packages, and `useQuery` of TanStack Query.
 
 ```tsx
-import { useList } from '@openprim/util/react'
+import { useList, type Page } from '@openprim/util/react'
 import { QueryBoundary } from '@openprim/ui-primitives'
 
 export function Orders() {
-  const orders = useList(({ cursor }) => api.get('/orders', { query: { cursor } }))
+  const orders = useList(({ cursor, signal }) => api.get<Page<Order>>('/orders', { query: { cursor }, signal }))
   return (
     <QueryBoundary query={orders} title="Orders" empty="No orders yet.">
       {(items) => <ul>{items.map((order) => <li key={order.id}>{order.number}</li>)}</ul>}
