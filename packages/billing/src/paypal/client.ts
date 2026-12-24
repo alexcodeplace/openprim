@@ -1,6 +1,6 @@
 import { fetchInTime, PaypalSubscriptionError, subscriptionStateRequest, type PaypalSubscriptionStateInput, subscriptionCreateBody, subscriptionResourceId, subscriptionSnapshot, subscriptionApproval, subscriptionRevision, subscriptionTransactionPath, subscriptionTransactions, type PaypalSubscription, type PaypalSubscriptionInput, type PaypalSubscriptionRevisionInput, type PaypalSubscriptionTransactionQuery, type PaypalSubscriptionRevision, type PaypalSubscriptionTransaction } from './subscription-management.js'
 import { InvalidRequestError } from '../errors.js'
-import type { RefundRequest, RefundReconciliationRequest } from '../index.js'
+import type { RefundReconciliationRequest } from '../index.js'
 import { isOutboundFetchError } from '@openprim/util/outbound-fetch'
 import { sha256 } from '@openprim/util/crypto'
 import {
@@ -19,6 +19,7 @@ import {
   PaypalPayloadError,
   type PaypalOrder,
   type PaypalRefund,
+  type PaypalRefundRequest,
   type PaypalSale,
 } from './types.js'
 
@@ -102,11 +103,11 @@ export class PaypalClient {
     })
   }
 
-  async refundCapture(req: RefundRequest): Promise<PaypalRefund> {
+  async refundCapture(req: PaypalRefundRequest): Promise<PaypalRefund> {
     assertPositiveMinorUnits(req.amount, 'refund amount')
     const captureId = extractCaptureId(req)
     const capture = await this.getCapture(captureId)
-    assertPaymentOfCharge(capture, captureId, req.chargeKey)
+    assertPaymentOfCharge(capture, captureId, req)
     const currency =
       capture.amount?.currency_code ?? capture.amount?.currency ?? undefined
     if (!currency) throw new PaypalPayloadError('PayPal capture refund requires a currency')

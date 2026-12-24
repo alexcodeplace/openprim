@@ -103,40 +103,27 @@ type FakeIntent = {
 }
 
 export interface FakeIntentStore extends IntentStore {
+  /** The charges by their key. Put one in to say what was claimed or paid before. */
   readonly intents: Map<string, FakeIntent>
   readonly claims: string[]
-  setClaimResult(chargeKey: string, result: 'won' | 'pending' | 'settled'): void
 }
 
 export function createFakeIntentStore(opts?: { forcePending?: boolean }): FakeIntentStore {
   const intents = new Map<string, FakeIntent>()
-  const forced = new Map<string, 'won' | 'pending' | 'settled'>()
   const claims: string[] = []
   const forcePending = opts?.forcePending ?? false
 
   return {
     intents,
     claims,
-    setClaimResult(chargeKey, result) {
-      forced.set(chargeKey, result)
-      if (result === 'settled') {
-        intents.set(chargeKey, { status: 'settled', amount: 0n, currency: 'usd' })
-      } else if (result === 'pending') {
-        intents.set(chargeKey, { status: 'pending', amount: 0n, currency: 'usd' })
-      }
-    },
     async claimIntent(chargeKey, intent) {
       claims.push(chargeKey)
       if (forcePending) {
         return 'pending'
       }
-      const forcedResult = forced.get(chargeKey)
-      if (forcedResult) {
-        return forcedResult
-      }
       const existing = intents.get(chargeKey)
       if (existing) {
-        return existing.status === 'settled' ? 'settled' : 'pending'
+        return existing.status === 'settled' ? { ...existing, status: 'settled' as const } : 'pending'
       }
       intents.set(chargeKey, {
         status: 'pending',

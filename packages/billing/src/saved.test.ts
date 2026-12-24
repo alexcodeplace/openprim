@@ -387,7 +387,7 @@ describe.each([['Stripe', stripeWorld], ['PayPal', paypalWorld]] as const)('a sa
         claimIntent: step(async (chargeKey, intent) => {
           const found = intents.get(chargeKey)
           if (!found) intents.set(chargeKey, { chargeKey, ...intent })
-          return !found ? 'won' : found.settled ? 'settled' : 'pending'
+          return !found ? 'won' : found.settled ? { ...found, status: 'settled' as const } : 'pending'
         }),
         recordProviderRef: step(async (chargeKey, providerRef) => { intents.get(chargeKey)!.providerRef = providerRef }),
         markIntentSettled: step(async (chargeKey) => { intents.get(chargeKey)!.settled = true }),
@@ -524,6 +524,13 @@ describe('charged and booked with dbIntents', () => {
     const onProblem = (problem: PaymentProblem) => { problems.push(problem) }
     await settleSavedCharge({ ...order, chargeKey: 'second' }, { saved, ledger, intentStore: dbIntents(db), onProblem })
     expect(problems).toMatchObject([{ kind: 'second_payment', chargeKey: 'second', providerRef: 'pi_2', paidBy: 'pi_first' }])
+  })
+
+  it('refuses a store that does not say what was paid', async () => {
+    const { order, deps, calls } = await shop('only-settled')
+    const intentStore = { ...deps.intentStore, claimIntent: async () => 'settled' as never }
+    await expect(settleSavedCharge(order, { ...deps, intentStore })).rejects.toThrow('claimIntent has to return what was paid')
+    expect(calls.filter(({ path }) => path.startsWith('/v2/checkout'))).toEqual([])
   })
 
   it('takes nothing for a charge that was closed before it started', async () => {

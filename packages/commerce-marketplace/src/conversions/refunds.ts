@@ -18,10 +18,10 @@ export async function synchronizeRefundLines<S extends ProgramConversionsSchema>
       || row.productId !== (source.productId ?? null) || row.vendorId !== source.vendorId || row.vendorOwnerUserId !== source.vendorOwnerUserId) {
       throw new ProgramConversionError('CONVERSION_INTEGRITY')
     }
+    // After a refund that failed at the bank, the buyer still waits for the money, so the reward stays taken back.
+    if (source.refundedNetMinor <= row.refundedNetMinor) { total += row.refundTargetMinor; continue }
     const target = row.netMinor === 0n ? 0n : row.nominalMinor * source.refundedNetMinor / row.netMinor
-    if (source.refundedNetMinor < row.refundedNetMinor || target < row.refundTargetMinor) throw new ProgramConversionError('CONVERSION_CONFLICT')
     total += target
-    if (source.refundedNetMinor === row.refundedNetMinor) continue
     const [updated] = await tx.update(programConversionLine).set({ refundedNetMinor: source.refundedNetMinor, refundTargetMinor: target })
       .where(and(eq(programConversionLine.conversionId, conversion.id), eq(programConversionLine.lineId, row.lineId), eq(programConversionLine.refundedNetMinor, row.refundedNetMinor)))
       .returning({ lineId: programConversionLine.lineId })

@@ -6,6 +6,7 @@ import { isOutboundFetchError, readBoundedBytes } from '@openprim/util/outbound-
 import { sha256 } from '@openprim/util/crypto'
 import { morning } from './morning.js'
 import {
+  assertClaimHasRow,
   ChargeConflictError,
   ChargeIntentPendingError,
   InvalidAmountError,
@@ -265,8 +266,8 @@ export interface IntentStore {
    * already exists ⇒ caller short-circuits (idempotent re-entry). `'pending'`
    * ⇒ a concurrent/crashed in-flight intent ⇒ do NOT charge again.
    *
-   * A store that answers `'settled'` doesn't say what was paid. `settleCharge` can't
-   * compare it with the request then, and repeats the amount of the request.
+   * The row says what was paid, so another amount or currency for the same key is a
+   * conflict. An answer of `'settled'` without the row is an error.
    *
    * An `OpenIntent` counts as `'pending'`. With it, `settleSavedCharge` doesn't have to look for the charge in `listUnsettledIntents`,
    * and knows a charge that you closed.
@@ -274,10 +275,10 @@ export interface IntentStore {
   claimIntent(
     chargeKey: string,
     intent: { amount: bigint; currency: string },
-  ): Promise<'won' | 'pending' | 'settled' | SettledIntent | OpenIntent>
+  ): Promise<'won' | 'pending' | SettledIntent | OpenIntent>
   /** Persist the provider id the instant `charge()` returns → M4 local settle from stored ref. When there is one already, keep it. */
   recordProviderRef(chargeKey: string, providerRef: string): Promise<void>
-  /** Flip to settled AFTER `confirmSettlement` posts → `claimIntent` returns `'settled'` on replay. */
+  /** Flip to settled AFTER `confirmSettlement` posts → `claimIntent` returns the row on replay. */
   markIntentSettled(chargeKey: string): Promise<void>
   /** The ACTIVE-sweep enumerator (the discriminator vs `DedupStore`). */
   listUnsettledIntents(
@@ -526,11 +527,15 @@ export async function confirmRefundFailed(
   { ledger }: LedgerDeps,
 ): Promise<void> {
   await confirmRefund(refundKey, refund, { ledger })
+  const failed = (key: string) => idempotencyKey(['refund_failed', key])
+  // Where the refund can have another key, this entry can, too.
+  const sameAs = otherBookings(refundKey, refund)
   await ledger.append({
-    key: idempotencyKey(['refund_failed', refundKey]),
+    key: failed(refundKey),
     delta: refund.amount,
     currency: refund.currency,
     reason: `refund_failed:${refund.chargeKey}:${refundKey}`,
+    ...(sameAs && sameAs.keys.length > 0 ? { sameAs: { id: sameAs.id, keys: sameAs.keys.map(failed) } } : {}),
   })
 }
 
@@ -550,7 +555,7 @@ export type SettleChargeDeps = LedgerDeps & {
  * Order: claimIntent → provider.charge → recordProviderRef → confirmSettlement
  * → markIntentSettled.
  *
- * A `'settled'` claim is the idempotent replay short-circuit — the charge was
+ * A `SettledIntent` is the idempotent replay short-circuit — the charge was
  * already settled, so this returns without re-calling the provider (never a
  * double-charge). A `'pending'` claim means a concurrent in-flight attempt OR a
  * prior crash already owns this chargeKey; this call does NOT charge again —
@@ -569,10 +574,11 @@ export async function settleCharge(
     amount: req.amount,
     currency: req.currency,
   })
-  if (claim === 'settled' || (typeof claim === 'object' && claim.status === 'settled')) {
+  assertClaimHasRow(claim)
+  if (typeof claim === 'object' && claim.status === 'settled') {
     // M2 resolution short-circuit: already settled → idempotent no-op, with what was paid.
-    const { currency, providerRef, ...paid } = typeof claim === 'object' ? claim : { ...req, providerRef: '' }
-    const amount = BigInt(paid.amount)
+    const { currency, providerRef } = claim
+    const amount = BigInt(claim.amount)
     if (amount !== req.amount || currency.toUpperCase() !== req.currency.toUpperCase()) {
       throw new ChargeConflictError({ chargeKey: req.chargeKey, amount, currency })
     }

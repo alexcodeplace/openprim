@@ -231,6 +231,37 @@ A bank debit can fail days after the buyer was done. Call `recordPurchaseOutcome
 `{ kind: 'cancelled', source: 'provider', provider: 'stripe', code: 'PAYMENT_FAILED' }` then. That gives back the stock, the promotion
 code and the credit.
 
+### Refunds that the bank sends back
+
+A refund can fail weeks after it succeeded, for example when the buyer's bank account is closed. You have the money again then, and the
+buyer still waits for it. Subscribe your Stripe webhook to `refund.failed`:
+
+```ts
+import { confirmRefundFailed } from '@openprim/billing'
+import { recordPurchaseRefundOutcome } from '@openprim/commerce-marketplace/purchase'
+import { dbLedger } from '@openprim/ledger'
+
+// In the `dispatch` of your webhook. `event.requestKey` is the `refundKey` that you sent: it tells you which refund of which purchase it is.
+if (event.kind === 'refund_failed') {
+  await db.transaction(async (tx) => {
+    await recordPurchaseRefundOutcome(tx, purchaseDeps, purchaseId, refundId,
+      { kind: 'definite_failure', provider: 'stripe', providerRef: event.providerRef, code: 'SENT_BACK' })
+    await confirmRefundFailed(event.refundKey, event, { ledger: dbLedger(tx) })
+  })
+}
+```
+
+Both calls together book the money back once, in any order of the messages. The refund is `failed`, and its items can be refunded again.
+
+- **Pay the buyer in another way.** Call `requestOrderRefund` and `claimOrderRefundDispatch` again, and record it as `refunded` with the ID
+  of the new payment, such as a bank transfer. `provider` stays the one of the purchase.
+- **Sellers and partners:** what the refund took back from them stays taken back, because you still owe the buyer the money. The new refund
+  takes nothing a second time.
+- **A credit note that you issued stays issued.** Don't prepare another one for the new refund.
+- **A purchase that was paid partly with credit** is refused with `ORDER_FINANCE_CONFLICT`. The buyer has the credit back already. The refund
+  stays as it is: leave out the first call, book the money back with the second, pay the buyer that part, and book it with `confirmRefund`
+  under a key of your own.
+
 ## Partner programs
 
 These programs belong to `/purchase`. A shop that uses the main checkout takes `@openprim/affiliate`.

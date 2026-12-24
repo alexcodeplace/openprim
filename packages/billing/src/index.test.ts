@@ -97,7 +97,7 @@ function createFakeIntentStore(): IntentStore & {
     async claimIntent(chargeKey, intent) {
       claims.push(chargeKey)
       const existing = intents.get(chargeKey)
-      if (existing) return existing.status === 'settled' ? 'settled' : 'pending'
+      if (existing) return existing.status === 'settled' ? { ...existing, status: 'settled' as const } : 'pending'
       intents.set(chargeKey, { status: 'pending', amount: intent.amount, currency: intent.currency })
       return 'won'
     },
@@ -330,7 +330,7 @@ describe('settleCharge durable charge-intent (floor #6 — closes the charge→l
       { provider, ledger, intentStore },
     )
 
-    expect(result).toMatchObject({ kind: 'settled', chargeKey: 'ord-done' })
+    expect(result).toMatchObject({ kind: 'settled', chargeKey: 'ord-done', amount: 800n })
     expect(provider.charge).not.toHaveBeenCalled()
   })
 })
@@ -382,8 +382,8 @@ describe('settleCharge for a charge that was paid', () => {
     await expect(again({}, { ...paid, status: 'pending' } as never)).rejects.toBeInstanceOf(ChargeIntentPendingError)
   })
 
-  it('still works with a store that only says that it was settled', async () => {
-    await expect(again({}, 'settled')).resolves.toEqual({ kind: 'settled', chargeKey: 'ord-1', providerRef: '', amount: 800n, currency: 'usd' })
+  it('refuses a store that only says that it was settled', async () => {
+    await expect(again({}, 'settled' as never)).rejects.toThrow('claimIntent has to return what was paid')
   })
 })
 
@@ -1160,6 +1160,16 @@ describe('refundCharge and confirmRefund', () => {
       const books = await open()
       for (const call of calls) await books[call]()
       expect(await books.entries()).toEqual([-700n, 700n])
+    })
+
+    it.each([['the app first', true], ['the webhook first', false]])('is booked back once under two keys, %s', async (_name, appFirst) => {
+      const db = await createTestDb()
+      const ledger = dbLedger(db)
+      const requestKey = 'refund:1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed', id = 're_3Nispe2eZvKYlo2C00000001'
+      const made = { ...refund, providerRef: id, requestKey }
+      const calls = [() => confirmRefundFailed(requestKey, made, { ledger }), () => confirmRefundFailed(`refund:ord-1:${id}`, made, { ledger })]
+      for (const call of appFirst ? calls : calls.reverse()) await call()
+      expect((await db.select().from(ledgerEntries)).map(({ delta }) => delta).sort()).toEqual([-700n, 700n])
     })
 
     it('is dispatched once, and does not count as the refund', async () => {
