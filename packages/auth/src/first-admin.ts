@@ -78,7 +78,7 @@ export interface FirstAdminConfig {
   dialect: Dialect
   /** A name for what is set up, such as `site-setup`. A link works only for the scope that it was made for. */
   scope: string
-  /** The role that the first admin gets, such as `admin`. */
+  /** The role that the first admin gets, such as `admin`. It has to be on your list of `roles`: afterwards there is a user, and no second try. */
   role: string
   /** The https address of your page with the form for the password. The link adds `#proof=…`, which stays in the browser. */
   page: string
@@ -221,6 +221,9 @@ export function createFirstAdmin(config: FirstAdminConfig): FirstAdmin {
       getTransactionIdentity(tx)
       const [write, consume] = await ownerWrites(owner, password)
       await tx.execute(sql`LOCK TABLE ${authUsers} IN SHARE ROW EXCLUSIVE MODE`)
+      // At this level the transaction can still see the empty table from before the lock, and there would be two first admins.
+      const [settings] = await tx.execute<{ isolation: string }>(sql`SELECT current_setting('transaction_isolation') AS isolation`)
+      if (settings?.isolation === 'repeatable read') throw new FirstAdminConfigError()
       singleRow(await tx.execute(write))
       singleRow(await tx.execute(consume))
     },
