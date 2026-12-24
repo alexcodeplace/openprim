@@ -2,7 +2,6 @@
  * Test-only FraudHostStore over the PGLite oracle + pgTable stubs for harness drizzle schema.
  * Never exported from any package entrypoint; never imported by src/fraud/** runtime code.
  */
-import { queryRows, type QueryRows } from './query-rows.js'
 import { date, integer, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core'
 import { eq, inArray, sql } from 'drizzle-orm'
 import type { FraudDb } from '../fraud/types.js'
@@ -86,17 +85,17 @@ export function createPgliteFraudHostStore(db: FraudDb): Required<FraudHostStore
     },
 
     async signupsByDomain(domain, windowHours) {
-      const result = (await db.execute(sql`
+      const result = await db.execute<{ cnt: string }>(sql`
         SELECT COUNT(*) AS cnt
         FROM users
         WHERE email_canonical_index ILIKE ${'%@' + domain}
           AND created_at >= NOW() - (INTERVAL '1 hour' * ${windowHours})
-      `)) as QueryRows<{ cnt: string }>
-      return Number(queryRows(result)[0]?.cnt ?? 0)
+      `)
+      return Number(result[0]?.cnt ?? 0)
     },
 
     async linkStats(referrerUserId, windowDays) {
-      const result = (await db.execute(sql`
+      const result = await db.execute<{ conversions: string; clicks: string }>(sql`
         SELECT
           COALESCE(SUM(ls.clicks), 0)  AS clicks,
           COALESCE(SUM(ls.signups), 0) AS conversions
@@ -104,8 +103,8 @@ export function createPgliteFraudHostStore(db: FraudDb): Required<FraudHostStore
         JOIN referral_link_stats_daily ls ON ls.link_id = rl.id
         WHERE rl.owner_user_id = ${referrerUserId}
           AND ls.day BETWEEN (CURRENT_DATE - ${windowDays}::int) AND (CURRENT_DATE - 1)
-      `)) as QueryRows<{ conversions: string; clicks: string }>
-      const row = queryRows(result)[0]
+      `)
+      const row = result[0]
       return {
         clicks: Number(row?.clicks ?? 0),
         conversions: Number(row?.conversions ?? 0),

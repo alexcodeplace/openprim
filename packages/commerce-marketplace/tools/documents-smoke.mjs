@@ -26,8 +26,7 @@ const verifier = { provider: 'fixture-docs', async verify() { return { credentia
 const input = operationId => ({ operationId, provider: 'fixture-docs', credentials: { owner: 'original-fixture', token: 'synthetic-test-only-key' }, currencies: ['EUR'], languages: ['de'] })
 const policy = { ...scope, version: 'documents-v1', rules: [{ currency: 'EUR', language: 'de', mode: 'seller', documentType: 'invoice_receipt', platformIssuerId: null, externalPaymentMethod: 'credit_card' }] }
 const deps = { purchase: composition(), policy, parties: { async readBuyerParty(tx, id) {
-  const result = await tx.execute(sql`SELECT name,email FROM invoice_fixture_party WHERE user_id=${id}::uuid`)
-  const rows = Array.isArray(result) ? result : result.rows
+  const rows = await tx.execute(sql`SELECT name,email FROM invoice_fixture_party WHERE user_id=${id}::uuid`)
   return rows[0] ?? null
 } } }
 async function seller() {
