@@ -336,6 +336,26 @@ describe.each(['fifo', 'weighted_average'] as const)('cost of goods and value of
     expect([await stockIn(LOCATION_A), await stockIn(LOCATION_B)]).toEqual([0, 200])
   })
 
+  it('a sale keeps its cost when other goods of a reversed receipt were moved', async () => {
+    const { receive, transfer, sell, reverse, books } = await shop(method)
+    await receive(LOCATION_A, 10, 50, 8, 'mistake')
+    await sell(LOCATION_A, 1, 9)
+    await transfer(9, 10)
+    await reverse('mistake')
+    await receive(LOCATION_A, 10, 5, 11)
+    expect(await books()).toEqual({ cogs: 50, stock: 450 })
+  })
+
+  it('a sale after the reversal does not get the correction of goods that were moved before it', async () => {
+    const { receive, transfer, sell, reverse, books } = await shop(method)
+    await receive(LOCATION_A, 4, 50, 8, 'mistake')
+    await transfer(4, 9)
+    await reverse('mistake')
+    await sell(LOCATION_A, 1, 10)
+    await receive(LOCATION_A, 5, 5, 11)
+    expect(await books()).toEqual({ cogs: 5, stock: 200 })
+  })
+
   it('goods that were written off before their receipt was reversed are no sale', async () => {
     const { receive, writeOff, reverse, books } = await shop(method)
     await receive(LOCATION_A, 4, 50, 8, 'mistake')
