@@ -1,5 +1,4 @@
 import { useState } from 'react'
-import { DirectionProvider } from '@openprim/ui-primitives/direction'
 import {
   Button,
   Checkbox,
@@ -8,6 +7,7 @@ import {
   DialogDescription,
   DialogTitle,
   DialogTrigger,
+  DirectionProvider,
   DropdownMenu,
   DropdownMenuCheckboxItem,
   DropdownMenuContent,
@@ -23,7 +23,7 @@ import {
   TabsContent,
   TabsList,
   TabsTrigger,
-} from '@openprim/ui-primitives/radix'
+} from '@openprim/ui-primitives'
 
 export type HarnessMode = 'clean' | 'bad'
 

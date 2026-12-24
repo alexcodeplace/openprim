@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { PalettePicker, type PaletteOption } from '@openprim/ui-primitives/radix'
+import { PalettePicker, type PaletteOption } from '@openprim/ui-primitives'
 
 const OPTIONS: PaletteOption[] = [
   {

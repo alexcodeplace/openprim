@@ -13,13 +13,13 @@ async function getEditor(name = 'Body') {
 
 describe('RichTextEditor', () => {
   it('names the heading button with the text that people see', async () => {
-    render(<RichTextEditor value="" onChange={vi.fn()} aria-label="Body" />)
+    render(<RichTextEditor value="" onValueChange={vi.fn()} aria-label="Body" />)
     await getEditor()
     expect(screen.getByRole('button', { name: 'Heading 2 (H2)' }).textContent).toBe('H2')
   })
 
   it('renders an editable region with the passed aria-label', async () => {
-    render(<RichTextEditor value="" onChange={vi.fn()} aria-label="Article body" />)
+    render(<RichTextEditor value="" onValueChange={vi.fn()} aria-label="Article body" />)
     const editor = await getEditor('Article body')
     expect(editor.getAttribute('aria-label')).toBe('Article body')
     expect(editor.getAttribute('contenteditable')).toBe('true')
@@ -30,7 +30,7 @@ describe('RichTextEditor', () => {
     render(
       <RichTextEditor
         value=""
-        onChange={vi.fn()}
+        onValueChange={vi.fn()}
         aria-label="Article body"
         aria-describedby="body-error"
       />,
@@ -40,7 +40,7 @@ describe('RichTextEditor', () => {
 
   it('updates and removes aria-describedby after mount', async () => {
     const { rerender } = render(
-      <RichTextEditor value="" onChange={vi.fn()} aria-label="Article body" />,
+      <RichTextEditor value="" onValueChange={vi.fn()} aria-label="Article body" />,
     )
     const editor = await getEditor('Article body')
     expect(editor.getAttribute('aria-describedby')).toBeNull()
@@ -48,33 +48,33 @@ describe('RichTextEditor', () => {
     rerender(
       <RichTextEditor
         value=""
-        onChange={vi.fn()}
+        onValueChange={vi.fn()}
         aria-label="Article body"
         aria-describedby="body-error"
       />,
     )
     await waitFor(() => expect(editor.getAttribute('aria-describedby')).toBe('body-error'))
 
-    rerender(<RichTextEditor value="" onChange={vi.fn()} aria-label="Article body" />)
+    rerender(<RichTextEditor value="" onValueChange={vi.fn()} aria-label="Article body" />)
     await waitFor(() => expect(editor.getAttribute('aria-describedby')).toBeNull())
   })
 
   it('does not emit changes while mounting or synchronizing a controlled value', async () => {
     const onChange = vi.fn()
     const { rerender } = render(
-      <RichTextEditor value="<p>Initial</p>" onChange={onChange} aria-label="Body" />,
+      <RichTextEditor value="<p>Initial</p>" onValueChange={onChange} aria-label="Body" />,
     )
     await getEditor('Body')
     await waitFor(() => expect(onChange).not.toHaveBeenCalled())
 
-    rerender(<RichTextEditor value="<p>External</p>" onChange={onChange} aria-label="Body" />)
+    rerender(<RichTextEditor value="<p>External</p>" onValueChange={onChange} aria-label="Body" />)
     await waitFor(() => expect(screen.getByRole('textbox', { name: 'Body' }).textContent).toBe('External'))
     expect(onChange).not.toHaveBeenCalled()
   })
 
   it("keeps a pristine empty controlled value as '' without emitting mount-generated HTML", async () => {
     const onChange = vi.fn()
-    render(<RichTextEditor value="" onChange={onChange} aria-label="Body" />)
+    render(<RichTextEditor value="" onValueChange={onChange} aria-label="Body" />)
     await getEditor('Body')
     await waitFor(() => expect(onChange).not.toHaveBeenCalled())
   })
@@ -94,7 +94,7 @@ describe('RichTextEditor', () => {
     const { rerender } = render(
       <RichTextEditor
         value="<p>A</p>"
-        onChange={onChange}
+        onValueChange={onChange}
         aria-label="Body"
         renderToolbar={toolbar}
       />,
@@ -107,7 +107,7 @@ describe('RichTextEditor', () => {
     rerender(
       <RichTextEditor
         value="<p>B</p>"
-        onChange={onChange}
+        onValueChange={onChange}
         aria-label="Body"
         renderToolbar={toolbar}
       />,
@@ -132,7 +132,7 @@ describe('RichTextEditor', () => {
     render(
       <RichTextEditor
         value="<p>A</p>"
-        onChange={onChange}
+        onValueChange={onChange}
         aria-label="Body"
         renderToolbar={toolbar}
       />,
@@ -154,7 +154,7 @@ describe('RichTextEditor', () => {
     render(
       <RichTextEditor
         value="<h1>Legacy</h1><p>Body</p>"
-        onChange={onChange}
+        onValueChange={onChange}
         aria-label="Body"
         renderToolbar={({ editor }) => (
           <button type="button" onClick={() => editor?.commands.insertContentAt(8, ' edited')}>Edit body</button>
@@ -175,7 +175,7 @@ describe('RichTextEditor', () => {
     render(
       <RichTextEditor
         value="<p></p>"
-        onChange={onChange}
+        onValueChange={onChange}
         aria-label="Body"
         renderToolbar={({ editor }) => (
           <button type="button" onClick={() => editor?.commands.insertContent('Hello')}>
@@ -195,7 +195,7 @@ describe('RichTextEditor', () => {
 
   it('loads value HTML into the editor (round-trip)', async () => {
     const html = '<p><strong>Hello</strong></p>'
-    render(<RichTextEditor value={html} onChange={vi.fn()} aria-label="Body" />)
+    render(<RichTextEditor value={html} onValueChange={vi.fn()} aria-label="Body" />)
     const editor = await getEditor('Body')
     await waitFor(() => {
       expect(editor.querySelector('strong')?.textContent).toBe('Hello')
@@ -203,13 +203,13 @@ describe('RichTextEditor', () => {
   })
 
   it("applies dir='rtl' to the editor root", async () => {
-    render(<RichTextEditor value="" onChange={vi.fn()} dir="rtl" aria-label="Body" />)
+    render(<RichTextEditor value="" onValueChange={vi.fn()} dir="rtl" aria-label="Body" />)
     const editor = await getEditor('Body')
     expect(editor.getAttribute('dir')).toBe('rtl')
   })
 
   it('makes the editor non-editable when readOnly', async () => {
-    render(<RichTextEditor value="<p>x</p>" onChange={vi.fn()} readOnly aria-label="Body" />)
+    render(<RichTextEditor value="<p>x</p>" onValueChange={vi.fn()} readOnly aria-label="Body" />)
     const editor = await getEditor('Body')
     await waitFor(() => {
       expect(editor.getAttribute('contenteditable')).toBe('false')
@@ -218,7 +218,7 @@ describe('RichTextEditor', () => {
   })
 
   it('toolbar Bold button toggles bold and reflects aria-pressed', async () => {
-    render(<RichTextEditor value="<p>word</p>" onChange={vi.fn()} aria-label="Body" />)
+    render(<RichTextEditor value="<p>word</p>" onValueChange={vi.fn()} aria-label="Body" />)
     await getEditor('Body')
 
     const bold = screen.getByRole('button', { name: 'Bold' })
@@ -240,7 +240,7 @@ describe('RichTextEditor', () => {
     const { rerender } = render(
       <RichTextEditor
         value="<p>plain</p>"
-        onChange={vi.fn()}
+        onValueChange={vi.fn()}
         aria-label="Body"
         extensions={extensions()}
         renderToolbar={() => null}
@@ -252,7 +252,7 @@ describe('RichTextEditor', () => {
     rerender(
       <RichTextEditor
         value="<p>plain</p>"
-        onChange={vi.fn()}
+        onValueChange={vi.fn()}
         aria-label="Body"
         extensions={extensions()}
         renderToolbar={() => null}
@@ -269,7 +269,7 @@ describe('RichTextEditor', () => {
     const { rerender } = render(
       <RichTextEditor
         value="<p>plain</p>"
-        onChange={vi.fn()}
+        onValueChange={vi.fn()}
         aria-label="Body"
         extensions={{ extensions: [Document, Paragraph, Text, first] }}
         renderToolbar={() => null}
@@ -280,7 +280,7 @@ describe('RichTextEditor', () => {
     rerender(
       <RichTextEditor
         value="<p>plain</p>"
-        onChange={vi.fn()}
+        onValueChange={vi.fn()}
         aria-label="Body"
         extensions={{ extensions: [Document, Paragraph, Text, second] }}
         renderToolbar={() => null}
@@ -294,7 +294,7 @@ describe('RichTextEditor', () => {
     render(
       <RichTextEditor
         value="<h2>Title</h2><p>plain</p>"
-        onChange={vi.fn()}
+        onValueChange={vi.fn()}
         aria-label="Body"
         extensions={{ extensions: [Document, Paragraph, Text] }}
         renderToolbar={() => null}

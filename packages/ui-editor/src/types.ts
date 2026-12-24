@@ -1,4 +1,4 @@
-import type { EditorExtensionConfig } from '@openprim/ui-editor'
+import type { EditorExtensionConfig } from './extensions'
 import type { ReactNode } from 'react'
 
 export interface EditorWidgetMediaItem {
@@ -27,11 +27,11 @@ export interface EditorWidgetError extends Error {
 
 export interface EditorWidgetProps {
   value: string
-  onChange(nextHtml: string): void
+  onValueChange(html: string): void
   dir?: 'ltr' | 'rtl'
   readOnly?: boolean
-  ariaLabel: string
-  ariaDescribedBy?: string
+  'aria-label': string
+  'aria-describedby'?: string
   media?: EditorWidgetMediaAdapter
   onError?(error: EditorWidgetError): void
   className?: string

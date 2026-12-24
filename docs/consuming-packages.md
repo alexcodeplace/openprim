@@ -37,4 +37,4 @@ Within this repository, declare packages as workspace dependencies.
 
 Use the entry points listed in the package’s `exports` field. Select the adapter for your provider or runtime and install its peers. Your application supplies configuration, connects storage, and mounts routes.
 
-For the UI package, choose a Radix or Astryx entry point and install its peers. [UI primitives installation](../packages/ui-primitives/README.md)
+The components need one line in the CSS file of your app. [UI primitives installation](../packages/ui-primitives/README.md)

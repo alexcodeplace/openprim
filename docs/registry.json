@@ -1593,6 +1593,22 @@
         }
       ]
     },
+    "@openprim/ui-astryx": {
+      "version": "0.0.0",
+      "directory": "packages/ui-astryx",
+      "description": "The Astryx component library for OpenPrim apps, with its layers in place in older browsers.",
+      "deps": [],
+      "peer": [
+        "@astryxdesign/core",
+        "react",
+        "react-dom"
+      ],
+      "subpaths": [
+        {
+          "name": "."
+        }
+      ]
+    },
     "@openprim/ui-editor": {
       "version": "0.1.3",
       "directory": "packages/ui-editor",
@@ -1618,6 +1634,9 @@
       "subpaths": [
         {
           "name": "."
+        },
+        {
+          "name": "styles.css"
         }
       ]
     },
@@ -1627,13 +1646,6 @@
       "description": "Accessible React components you can theme, from buttons to data tables.",
       "deps": [
         "@openprim/ui-tokens",
-        "class-variance-authority"
-      ],
-      "optional_deps": [
-        "@openprim/ui-editor"
-      ],
-      "peer": [
-        "@astryxdesign/core",
         "@radix-ui/react-avatar",
         "@radix-ui/react-checkbox",
         "@radix-ui/react-dialog",
@@ -1647,190 +1659,19 @@
         "@radix-ui/react-toast",
         "@radix-ui/react-tooltip",
         "@tanstack/react-virtual",
-        "@tiptap/core",
-        "@tiptap/extension-bold",
-        "@tiptap/extension-bullet-list",
-        "@tiptap/extension-document",
-        "@tiptap/extension-heading",
-        "@tiptap/extension-history",
-        "@tiptap/extension-italic",
-        "@tiptap/extension-list-item",
-        "@tiptap/extension-paragraph",
-        "@tiptap/extension-text",
-        "@tiptap/pm",
-        "@tiptap/react",
-        "react",
-        "react-day-picker",
-        "react-dom",
-        "tiptap-text-direction"
+        "class-variance-authority",
+        "react-day-picker"
       ],
-      "optional_peers": [
-        "@astryxdesign/core",
-        "@radix-ui/react-avatar",
-        "@radix-ui/react-checkbox",
-        "@radix-ui/react-dialog",
-        "@radix-ui/react-dropdown-menu",
-        "@radix-ui/react-radio-group",
-        "@radix-ui/react-select",
-        "@radix-ui/react-slot",
-        "@radix-ui/react-switch",
-        "@radix-ui/react-tabs",
-        "@radix-ui/react-toast",
-        "@radix-ui/react-tooltip",
-        "@tanstack/react-virtual",
-        "@tiptap/core",
-        "@tiptap/extension-bold",
-        "@tiptap/extension-bullet-list",
-        "@tiptap/extension-document",
-        "@tiptap/extension-heading",
-        "@tiptap/extension-history",
-        "@tiptap/extension-italic",
-        "@tiptap/extension-list-item",
-        "@tiptap/extension-paragraph",
-        "@tiptap/extension-text",
-        "@tiptap/pm",
-        "@tiptap/react",
-        "react-day-picker",
-        "tiptap-text-direction"
+      "peer": [
+        "react",
+        "react-dom"
       ],
       "subpaths": [
         {
           "name": "."
         },
         {
-          "name": "AspectRatio"
-        },
-        {
-          "name": "Avatar"
-        },
-        {
-          "name": "Badge"
-        },
-        {
-          "name": "Breadcrumbs"
-        },
-        {
-          "name": "Button"
-        },
-        {
-          "name": "Calendar"
-        },
-        {
-          "name": "Card"
-        },
-        {
-          "name": "Checkbox"
-        },
-        {
-          "name": "Cluster"
-        },
-        {
-          "name": "ColorPicker"
-        },
-        {
-          "name": "Container"
-        },
-        {
-          "name": "DashboardShell"
-        },
-        {
-          "name": "DataList"
-        },
-        {
-          "name": "DataTable"
-        },
-        {
-          "name": "Dialog"
-        },
-        {
-          "name": "Divider"
-        },
-        {
-          "name": "DropdownMenu"
-        },
-        {
-          "name": "ErrorState"
-        },
-        {
-          "name": "Field"
-        },
-        {
-          "name": "FontPicker"
-        },
-        {
-          "name": "Grid"
-        },
-        {
-          "name": "Input"
-        },
-        {
-          "name": "Pagination"
-        },
-        {
-          "name": "PalettePicker"
-        },
-        {
-          "name": "QueryBoundary"
-        },
-        {
-          "name": "RadioGroup"
-        },
-        {
-          "name": "RefreshSignal"
-        },
-        {
-          "name": "ScrollArea"
-        },
-        {
-          "name": "Select"
-        },
-        {
-          "name": "Skeleton"
-        },
-        {
-          "name": "SkeletonGuard"
-        },
-        {
-          "name": "Stack"
-        },
-        {
-          "name": "Switch"
-        },
-        {
-          "name": "Table"
-        },
-        {
-          "name": "Tabs"
-        },
-        {
-          "name": "Textarea"
-        },
-        {
-          "name": "Toast"
-        },
-        {
-          "name": "Tooltip"
-        },
-        {
-          "name": "astryx"
-        },
-        {
-          "name": "astryx/positioning"
-        },
-        {
-          "name": "cva"
-        },
-        {
-          "name": "direction"
-        },
-        {
-          "name": "editor-widget"
-        },
-        {
-          "name": "radix"
-        },
-        {
-          "name": "virtual"
+          "name": "styles.css"
         }
       ]
     },

@@ -61,6 +61,7 @@
     "seo": "Sitemaps, robots.txt, canonical URLs, hreflang and structured data.",
     "tax": "VAT calculations with built-in rates for Israel, Germany and France. Add your own for anywhere else.",
     "tenancy": "Teams, members, roles and permissions for multi-tenant apps.",
+    "ui-astryx": "The Astryx component library for OpenPrim apps, with its layers in place in older browsers.",
     "ui-editor": "A rich text editor for React, built on Tiptap.",
     "ui-primitives": "Accessible React components you can theme, from buttons to data tables.",
     "ui-tokens": "Colors, corners, shadows and type for your whole app, as CSS variables.",

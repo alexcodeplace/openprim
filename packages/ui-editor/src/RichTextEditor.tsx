@@ -1,14 +1,16 @@
 import { useEffect, useMemo, useReducer, useRef, type ReactNode } from 'react'
 import { EditorContent, useEditor, type Editor } from '@tiptap/react'
+import { EDITOR_SURFACE_CLASSES } from './classes'
 import { DefaultToolbar, type RichTextEditorToolbarState } from './DefaultToolbar'
 import {
   createDefaultExtensions,
   type EditorExtensionConfig,
 } from './extensions'
+import { useStableExtensionConfig } from './stable-extensions'
 
 export interface RichTextEditorProps {
   value: string
-  onChange: (next: string) => void
+  onValueChange: (html: string) => void
   dir?: 'ltr' | 'rtl'
   'aria-label': string                   // a11y HARD FLOOR — REQUIRED: editor sets role=textbox, so an accessible name is mandatory (WCAG 4.1.2)
   'aria-describedby'?: string
@@ -41,68 +43,9 @@ function useToolbarState(editor: Editor | null): RichTextEditorToolbarState {
   }
 }
 
-function sameOptionValue(left: unknown, right: unknown, seen = new WeakMap<object, object>()): boolean {
-  if (Object.is(left, right)) return true
-  if (typeof left !== 'object' || left === null || typeof right !== 'object' || right === null) return false
-  if (Object.getPrototypeOf(left) !== Object.getPrototypeOf(right)) return false
-  if (seen.get(left) === right) return true
-  seen.set(left, right)
-  const leftKeys = Object.keys(left as Record<string, unknown>)
-  const rightKeys = Object.keys(right as Record<string, unknown>)
-  if (leftKeys.length !== rightKeys.length) return false
-  return leftKeys.every((key) => Object.prototype.hasOwnProperty.call(right, key)
-    && sameOptionValue(
-      (left as Record<string, unknown>)[key],
-      (right as Record<string, unknown>)[key],
-      seen,
-    ))
-}
-
-function sameExtensionImplementation(
-  left: object,
-  right: object,
-): boolean {
-  const leftKeys = Object.keys(left)
-  const rightKeys = Object.keys(right)
-  if (leftKeys.length !== rightKeys.length) return false
-
-  return leftKeys.every((key) => {
-    if (!Object.prototype.hasOwnProperty.call(right, key)) return false
-    const leftValue = Reflect.get(left, key) as unknown
-    const rightValue = Reflect.get(right, key) as unknown
-    if (typeof leftValue === 'function' || typeof rightValue === 'function') {
-      return typeof leftValue === 'function'
-        && typeof rightValue === 'function'
-        && Function.prototype.toString.call(leftValue) === Function.prototype.toString.call(rightValue)
-    }
-    return sameOptionValue(leftValue, rightValue)
-  })
-}
-
-function sameExtensionConfig(
-  left: EditorExtensionConfig | undefined,
-  right: EditorExtensionConfig | undefined,
-): boolean {
-  if (left === right) return true
-  if (!left || !right || left.extensions.length !== right.extensions.length) return false
-  return left.extensions.every((extension, index) => {
-    const candidate = right.extensions[index]
-    return candidate !== undefined
-      && extension.name === candidate.name
-      && sameOptionValue(extension.options, candidate.options)
-      && sameExtensionImplementation(extension.config, candidate.config)
-  })
-}
-
-function useStableExtensionConfig(config: EditorExtensionConfig | undefined): EditorExtensionConfig | undefined {
-  const stable = useRef(config)
-  if (!sameExtensionConfig(stable.current, config)) stable.current = config
-  return stable.current
-}
-
 export function RichTextEditor({
   value,
-  onChange,
+  onValueChange,
   dir = 'ltr',
   'aria-label': ariaLabel,
   'aria-describedby': ariaDescribedBy,
@@ -116,12 +59,12 @@ export function RichTextEditor({
     () => stableExtensions?.extensions ?? createDefaultExtensions(),
     [stableExtensions],
   )
-  const onChangeRef = useRef(onChange)
+  const onValueChangeRef = useRef(onValueChange)
   const synchronizingRef = useRef(false)
   const lastEmittedRef = useRef<string | null>(null)
   const previousValueRef = useRef(value)
   const [documentRevision, resetDocumentState] = useReducer((revision: number) => revision + 1, 0)
-  onChangeRef.current = onChange
+  onValueChangeRef.current = onValueChange
 
   const editor = useEditor(
     {
@@ -133,7 +76,7 @@ export function RichTextEditor({
         if (synchronizingRef.current) return
         const nextHtml = ed.getHTML()
         lastEmittedRef.current = nextHtml
-        onChangeRef.current(nextHtml)
+        onValueChangeRef.current(nextHtml)
       },
       editorProps: {
         attributes: {
@@ -194,7 +137,7 @@ export function RichTextEditor({
   const toolbarState = useToolbarState(editor)
 
   return (
-    <div className={className}>
+    <div className={className ? `${EDITOR_SURFACE_CLASSES} ${className}` : EDITOR_SURFACE_CLASSES}>
       {renderToolbar ? renderToolbar(toolbarState) : <DefaultToolbar {...toolbarState} />}
       <EditorContent editor={editor} />
     </div>
