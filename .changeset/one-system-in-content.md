@@ -12,12 +12,13 @@ Content has one system now, with the same calls on Postgres and on D1.
 - Everybody sees what visitors see. A right adds to that.
 - When you change a content type, its entries follow at once.
 
-**What you have to do:** run `pushSchema(db)`, register your types, and call `await moveOldContent(db, { types })` once. It gives the types and statuses of older entries a definition, so that the entries can be read and changed again. No text of an entry changes, and no table loses anything.
+**What you have to do:** run `pushSchema(db)`, register your types, and call `await moveOldContent(db, { types })` once, with all types of your code. After that, the entries of the version before this one can be read and changed again. No text of an entry changes, and no table loses anything.
 
-- Pass all types of your code, also the ones that are not public. A type that only older entries have becomes public, as it was.
 - Until then, an entry whose type or status has no definition, such as `pending`, is not shown to anybody. When there are entries but no types at all, reading says so with an error.
+- When older entries have a type that is neither in `types` nor registered, nothing is changed, and the error names all of these types. Add each of them and say whether visitors may see its entries: `{ key: 'news', name: 'News', public: true }` or `public: false`.
+- `statuses` in its answer names the statuses that your code does not have, such as `pending`. Visitors do not see these entries, and people who may edit them do. To show them, pass a published status with this key in `statuses` of `registerContentTypes`, or give the entries the status `published`.
 - Run it again when the last server with the version before this one has stopped. It can run any number of times.
-- `skipped` in its answer names types and statuses that can't be a key: a key has small letters, digits, `-` and `_`, and starts with a letter. Give those entries another one, for example `UPDATE content_entries SET type = 'case-study' WHERE type = 'Case Study'`, and run it again.
+- A key has small letters, digits, `-` and `_`, and starts with a letter. The error also names the types that can't be one, and `skipped` in the answer names such statuses. Give those entries another one, for example `UPDATE content_entries SET type = 'case-study' WHERE type = 'Case Study'`, and run it again.
 
 Entries:
 
@@ -100,6 +101,8 @@ In `@openprim/content-react`:
 | `useContentEntry(…).setVisibility(visibility)`, `save()` without values | `save({ type, slug, title, body, visibility })`, with what should be saved |
 | `import { ConsentBanner, useConsent, createLocalStorageConsentStorage } from '@openprim/content-react'` | `from '@openprim/content-react/consent'`, also for their types |
 | types `ContentEntry`, `ContentStatus`, `ContentVisibility` from `@openprim/content-react` | from `@openprim/content` |
+
+Calls that change an entry give it back without its text when it has a password and the actor has no `readProtected`, as a list does. On D1 an entry can hold about 1 MB, and quotation marks count more than once.
 
 `ContentEditorForm` saves the text only when it could show it: the text of an entry with a password stays as it is for an editor who may not read it.
 

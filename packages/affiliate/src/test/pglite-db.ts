@@ -354,7 +354,7 @@ export async function makeTestDb(options: { legacyPayoutSchema?: boolean } = {})
   `)
 
   if (!options.legacyPayoutSchema) await migrateReviewedPayoutFunding(_db)
-  await _db.execute(sql`ALTER TABLE referral_links ADD COLUMN program_key text, ADD COLUMN operation_id text, ADD COLUMN target_path text`)
+  await _db.execute(sql`ALTER TABLE referral_links ADD COLUMN program_key text, ADD COLUMN operation_id text, ADD COLUMN target_path text, ADD COLUMN disabled_by_admin_at timestamptz`)
   return _db
 }
 

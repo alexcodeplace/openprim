@@ -119,9 +119,57 @@ export const refundLine = (user: Actor, orderId: string, orderLineId: string, am
 - **A bank debit that bounces** ends its order. After a refused card the buyer can try again.
 - **A refund that fails at the bank** later is booked back, and `report` tells you to pay the buyer in another way.
 
-### Stock and vouchers, with both providers
+### Promo codes and shipping, with both providers
 
-Reserve them before the payment. Then sell or give them back in the transaction that changes the order. Each runs once per order:
+Your server works out what the buyer pays. From the browser come only the code that they typed and how they want it shipped:
+
+```ts
+const checkout = stripeCheckout({
+  db, payments, deliver,
+  // 4.90, or nothing from 50.00 on. Null: the buyer has to choose first.
+  shipping: async (tx, { delivery, subtotal, discount }) => {
+    if (delivery.service !== 'post') return null
+    return subtotal - discount >= 5000n ? 0n : 490n
+  },
+})
+
+const { promoCode, service } = await request.json()
+const input = { cart, buyerRef, currency: 'EUR', buyerCountry: 'DE', promoCode, delivery: { service } }
+
+// The page of the cart. It makes no order, and uses no code up.
+const quote = await checkout.quote(input)
+// { subtotal: 2000n, discount: 200n, shipping: 490n, tax: 366n, total: 2290n, promo: { ok: true }, currency, priceMode }
+
+// The buyer pays. `total` is what they saw.
+await checkout.start({ ...input, total: quote.total, idempotencyKey })
+```
+
+- **Promo codes** are the ones of `@openprim/commerce-promotions`. Run its `pushSchema(db)`, and there is nothing else to set up: the
+  checkout uses a code up together with the order, and gives it back when nobody pays or when the cart gets a new order.
+- **A code that doesn't work** is `promo: { ok: false, reason }` in the quote. `start` throws a `CheckoutValidationError` with the reason
+  `PROMO_REJECTED`, and `error.promo` says why. `DELIVERY_REQUIRED` means that `shipping` returned null, and `TOTAL_CHANGED` that the
+  total isn't the one you passed any more: show the new quote.
+- **`shipping` is asked for every order.** `delivery` has whatever fields you pass, and is empty until the buyer chose. Return the price
+  as your products have it: with tax, if theirs include it. The tax is the one of the products. It runs in the transaction of the order, so
+  read your own tables there and don't wait for a carrier. A `delivery` without `shipping` in your settings is an error.
+- **The quote shows amounts like your prices.** When those include tax, so do `subtotal`, `discount` and `shipping`. An order always keeps
+  them without tax. The total is the same.
+- **Nothing to pay?** With a total of 0 the order is paid at once: `onSettle` runs, it is delivered, and the provider is not asked. `start`
+  returns no `clientSecret` then.
+- **The checkout doesn't save the address.** Save it yourself before you call `start`, for example with the `idempotencyKey`, because an
+  order that costs nothing is delivered before `start` returns.
+- **Another code or another way of shipping is another order,** so it needs a new `idempotencyKey`, as a changed cart does.
+- Pass `isMember` for codes with `membersOnly`. The checkout knows itself whether it is the first purchase.
+- **With several sellers,** a code counts for the products of the shop only, also for its minimum and maximum, and shipping is the shop's.
+  For codes and shipping of sellers, use the purchases of `@openprim/commerce-marketplace`.
+- **In KWD, BHD, JOD, OMR and TND, and in HUF and TWD with PayPal,** a provider refuses some totals. A percentage is rounded for that. It works
+  when your prices include tax and are round themselves.
+
+With `startCheckout`, `shipping` is in `CheckoutDeps` and the quote is `quoteCheckout(deps, input)`.
+
+### Stock, with both providers
+
+Reserve it before the payment. Then sell it or give it back in the transaction that changes the order. Each runs once per order:
 
 ```ts
 const checkout = stripeCheckout({
@@ -131,7 +179,7 @@ const checkout = stripeCheckout({
 })
 ```
 
-`tx` is the open transaction, so you can pass it to `consume`, `release`, `releasePromo` or `dbCart`.
+`tx` is the open transaction, so you can pass it to `consume`, `release` or `dbCart`. Promo codes come back by themselves.
 
 ### One cart, one payment, with both providers
 
@@ -239,7 +287,6 @@ const deps: CheckoutDeps = {
   // Runs once per order, in the transaction that marks it failed.
   onFail: async (tx, order) => {
     await releaseStock(tx, order)
-    await releaseVoucher(tx, order)
   },
 }
 ```

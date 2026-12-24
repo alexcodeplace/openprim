@@ -19,7 +19,9 @@ function shipment(value: unknown): PurchaseShipmentView {
 function purchase(value: unknown): PurchaseView {
   const row = v.object(v.copy(value)), orderValue = v.object(row.order)
   v.array(orderValue.lines, 64, 1); v.array(orderValue.splits, 128)
-  const order = reviveOrder(orderValue)
+  const { buyerRef, ...read } = reviveOrder(orderValue)
+  if (!buyerRef) return invalid()
+  const order = { ...read, buyerRef }
   const result: PurchaseView = { id: v.uuid(row.id), orderId: v.uuid(row.orderId), buyerUserId: v.uuid(row.buyerUserId),
     market: v.text(row.market, 128), marketVersion: v.text(row.marketVersion, 128),
     state: v.choice(row.state, ['ready', 'committed', 'unknown', 'paid', 'cancelled'] as const), currency: v.text(row.currency, 3),
@@ -27,8 +29,8 @@ function purchase(value: unknown): PurchaseView {
     createdAt: v.date(row.createdAt), expiresAt: v.date(row.expiresAt), paidAt: row.paidAt === null ? null : v.date(row.paidAt),
     providerRef: row.providerRef === null ? null : v.text(row.providerRef, 200), order,
     lines: v.array(row.lines, 64, 1).map(line), shipments: v.array(row.shipments, 64).map(shipment) }
-  if (!/^[A-Z]{3}$/.test(result.currency) || result.orderId !== order.id || !('userId' in order.buyerRef)
-    || order.buyerRef.userId !== result.buyerUserId || order.currency !== result.currency
+  if (!/^[A-Z]{3}$/.test(result.currency) || result.orderId !== order.id || !('userId' in buyerRef)
+    || buyerRef.userId !== result.buyerUserId || order.currency !== result.currency
     || order.total !== result.totalMinor || result.creditMinor + result.externalMinor !== result.totalMinor
     || result.expiresAt < result.createdAt || (result.paidAt !== null && result.paidAt < result.createdAt)) invalid()
   for (const money of [order.subtotal, order.shipping, order.tax, order.discount, order.total]) v.amount(money)

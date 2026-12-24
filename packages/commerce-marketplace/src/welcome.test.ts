@@ -160,7 +160,8 @@ describe('welcome grant composition', () => {
     unavailable = true
     const logger = vi.spyOn(console, 'error').mockImplementation(() => undefined)
     try {
-      expect(await issue(source.userId)).toMatchObject({ bindingState: 'held', incentiveState: 'pending', reason: 'FRAUD_HOLD', referralId: binding!.id, promotionId: null })
+      expect(await issue(source.userId)).toMatchObject({ bindingState: 'held', incentiveState: 'pending', reason: 'FRAUD_HOLD', referralId: null, promotionId: null })
+      expect(await getReferralWelcome(db, admin, { userId: source.userId, programKey: 'friends' })).toMatchObject({ bindingState: 'held', referralId: binding!.id })
       expect((await db.select().from(referralsTable).where(eq(referralsTable.id, binding!.id)))[0]?.quarantinedAt).toBeInstanceOf(Date)
       expect(await db.select().from(promo)).toHaveLength(0)
     } finally { logger.mockRestore() }
@@ -217,7 +218,11 @@ describe('welcome grant composition', () => {
   it('keeps real canonical-email blocks effective without creating a gift or fabricated referral', async () => {
     const source = await newSignup(db)
     await db.update(usersTable).set({ emailCanonicalIndex: `${source.userId}@example.com` }).where(eq(usersTable.id, BENEFICIARY))
-    expect(await issue(source.userId)).toMatchObject({ bindingState: 'excluded', incentiveState: 'none', reason: 'FRAUD_BLOCK', promotionId: null })
+    const shown = await issue(source.userId)
+    // The customer reads the same as for a grant that is held. An administrator sees what the check said.
+    expect(shown).toMatchObject({ bindingState: 'held', incentiveState: 'pending', reason: 'FRAUD_HOLD', referralId: null, promotionId: null })
+    expect([await issue(source.userId), await view(shown)]).toEqual([shown, shown])
+    expect(await getReferralWelcome(db, admin, { userId: source.userId, programKey: 'friends' })).toMatchObject({ bindingState: 'excluded', incentiveState: 'none', reason: 'FRAUD_BLOCK' })
     expect(await db.select().from(referralsTable)).toHaveLength(0)
     expect((await db.select().from(fraudEventsTable)).some(event => event.codes.includes('CANONICAL_EMAIL_EXISTS'))).toBe(true)
   })
@@ -236,9 +241,9 @@ describe('welcome grant composition', () => {
       expect(await db.select().from(promo)).toHaveLength(0)
       unavailable = false
       const granted = await review(held.id, 'source-restored')
-      expect(granted).toMatchObject({ bindingState: 'accepted', incentiveState: 'issued', referralId: held.referralId })
+      expect(granted).toMatchObject({ bindingState: 'accepted', incentiveState: 'issued', referralId: stillHeld.referralId })
       expect(granted.promotionSealedAt).toBeInstanceOf(Date)
-      expect((await db.select().from(referralsTable).where(eq(referralsTable.id, held.referralId!)))[0]?.quarantinedAt).toBeNull()
+      expect((await db.select().from(referralsTable).where(eq(referralsTable.refereeUserId, source.userId)))[0]?.quarantinedAt).toBeNull()
       expect(await review(held.id, 'source-still-down')).toEqual(stillHeld)
       expect(await review(held.id, 'source-restored')).toEqual(granted)
       await expect(review(held.id, 'source-restored', 'reject')).rejects.toMatchObject({ code: 'WELCOME_CONFLICT' })
@@ -261,7 +266,7 @@ describe('welcome grant composition', () => {
       await db.update(usersTable).set({ phoneIndex: `verified-${BENEFICIARY}` }).where(eq(usersTable.id, source.userId))
       expect(await review(held.id, 'current-self-referral')).toMatchObject({ bindingState: 'held', reason: 'SELF_REFERRAL', promotionId: null })
       expect(await db.select().from(promo)).toHaveLength(0)
-      expect((await db.select().from(referralsTable).where(eq(referralsTable.id, held.referralId!)))[0]?.quarantinedAt).toBeInstanceOf(Date)
+      expect((await db.select().from(referralsTable).where(eq(referralsTable.refereeUserId, source.userId)))[0]?.quarantinedAt).toBeInstanceOf(Date)
     } finally { logger.mockRestore() }
   })
 
@@ -273,7 +278,7 @@ describe('welcome grant composition', () => {
       const held = await issue(source.userId)
       const rejected = await review(held.id, 'reject-review', 'reject', 'Invalid signup evidence')
       expect(rejected).toMatchObject({ bindingState: 'rejected', incentiveState: 'none', reason: 'REVIEW_REJECTED', promotionId: null })
-      expect((await db.select().from(referralsTable).where(eq(referralsTable.id, held.referralId!)))[0]?.status).toBe('rejected')
+      expect((await db.select().from(referralsTable).where(eq(referralsTable.refereeUserId, source.userId)))[0]?.status).toBe('rejected')
       unavailable = false
       expect(await issue(source.userId)).toEqual(rejected)
       expect(await review(held.id, 'reject-review', 'reject', 'Invalid signup evidence')).toEqual(rejected)
@@ -292,9 +297,9 @@ describe('welcome grant composition', () => {
       await new Promise(resolve => setTimeout(resolve, 1100))
       unavailable = false
       const accepted = await review(held.id, 'cleared-after-expiry')
-      expect(accepted).toMatchObject({ bindingState: 'accepted', incentiveState: 'expired', reason: 'INCENTIVE_EXPIRED', referralId: held.referralId, promotionId: null, promotionCode: null })
+      expect(accepted).toMatchObject({ bindingState: 'accepted', incentiveState: 'expired', reason: 'INCENTIVE_EXPIRED', referralId: expect.any(String), promotionId: null, promotionCode: null })
       expect(accepted.expiresAt).toEqual(held.expiresAt)
-      expect((await db.select().from(referralsTable).where(eq(referralsTable.id, held.referralId!)))[0]?.quarantinedAt).toBeNull()
+      expect((await db.select().from(referralsTable).where(eq(referralsTable.refereeUserId, source.userId)))[0]?.quarantinedAt).toBeNull()
       expect(await db.select().from(promo)).toHaveLength(0)
     } finally { logger.mockRestore() }
   })

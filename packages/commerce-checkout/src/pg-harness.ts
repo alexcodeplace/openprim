@@ -12,11 +12,12 @@ import pg from 'pg'
 import { pushSchema as catalogPushSchema, catalogSchema } from '@openprim/commerce-catalog'
 import { pushSchema as fulfillmentPushSchema, fulfillmentSchema } from '@openprim/commerce-fulfillment'
 import { pushSchema as ordersPushSchema } from '@openprim/commerce-orders'
+import { promotionsSchema, pushSchema as promotionsPushSchema } from '@openprim/commerce-promotions'
 import { ledgerSchema, pushSchema as ledgerPushSchema } from '@openprim/ledger'
 import { pushSchema as checkoutPushSchema } from './migrate.js'
 import { checkoutDbSchema } from './schema.js'
 
-const harnessSchema = { ...checkoutDbSchema, ...catalogSchema, ...fulfillmentSchema, ...ledgerSchema }
+const harnessSchema = { ...checkoutDbSchema, ...catalogSchema, ...fulfillmentSchema, ...ledgerSchema, ...promotionsSchema }
 type HarnessSchema = typeof harnessSchema
 
 function embeddedPlatformPackage(): string {
@@ -127,6 +128,7 @@ export async function startPg(): Promise<{
     await fulfillmentPushSchema(db)
     await catalogPushSchema(db)
     await ledgerPushSchema(db)
+    await promotionsPushSchema(db)
 
     return { db, pool, stop }
   } catch (error) {

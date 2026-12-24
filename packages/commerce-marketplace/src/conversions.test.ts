@@ -51,6 +51,8 @@ async function draft(options: { checkoutId?: string; buyerUserId?: string; owner
   const frozen = await db.transaction(tx => freezeProgramConversion(tx, { source: purchaseReader, commission }, input))
   return { ...receipt, input, frozen }
 }
+const PARTNER_ONLY = ['beneficiaryUserId', 'nominalMinor', 'creditedMinor', 'reversedMinor', 'accountId', 'creditId']
+const buyerSees = (row: ProgramConversion) => Object.fromEntries(Object.entries(row).filter(([key]) => !PARTNER_ONLY.includes(key)))
 const target = (row: ProgramConversion, buyerUserId = BUYER) => ({ conversionId: row.id, checkoutId: row.checkoutId, buyerUserId })
 const reconcile = (row: ProgramConversion, buyerUserId = BUYER, checks: Partial<ReconcileProgramConversionDependencies<ConversionFixtureSchema>> = {}) =>
   db.transaction(tx => reconcileProgramConversion(tx, { source: purchaseReader, fraudHost, fraudConfig: screening(), ...checks }, target(row, buyerUserId)))
@@ -273,13 +275,16 @@ describe('conversions', () => {
     const held = await reconcile(frozen)
     expect(held).toMatchObject({ state: 'held', reason: 'FRAUD_BLOCK' })
     for (const view of [await reward(ADMIN, 'affiliate.manage'), await page(ADMIN, 'affiliate.manage')]) expect(view).toEqual(held)
-    for (const view of [await reward(BENEFICIARY), await page(BENEFICIARY), await reward(BUYER, 'orders.manage')]) {
-      expect(view).toEqual({ ...held, reason: 'FRAUD_HOLD', signalCodes: [] })
-    }
+    const shown = { ...held, reason: 'FRAUD_HOLD' as const, signalCodes: [] }
+    for (const view of [await reward(BENEFICIARY), await page(BENEFICIARY)]) expect(view).toEqual(shown)
+    const buyerView = await reward(BUYER, 'orders.manage')
+    expect(buyerView).toEqual(buyerSees(shown))
+    for (const key of PARTNER_ONLY) expect(buyerView).not.toHaveProperty(key)
 
     await db.execute(sql`UPDATE users SET phone_index=${`verified-${BUYER}`} WHERE id=${BUYER}::uuid`)
     const credited = await reconcile(frozen)
     expect(await reward(BENEFICIARY)).toEqual({ ...credited, signalCodes: [] })
+    expect(await reward(BUYER)).toEqual(buyerSees({ ...credited, signalCodes: [] }))
   })
 
   it('blocks a genuine same-phone referral and excludes self-vendor lines without reducing seller payouts', async () => {
@@ -399,7 +404,7 @@ describe('conversions', () => {
       await expect(reconcile(frozen)).rejects.toMatchObject({ code: 'CONVERSION_INTEGRITY', message: 'CONVERSION_INTEGRITY' })
       expect(await db.select().from(ledgerEntries)).toHaveLength(0)
       expect(await db.select().from(programBuyerUsage)).toHaveLength(0)
-      expect(await getProgramConversion(db, { userId: BUYER, capabilities: [] }, frozen.id)).toEqual(frozen)
+      expect(await getProgramConversion(db, { userId: BUYER, capabilities: [] }, frozen.id)).toEqual(buyerSees(frozen))
     } finally {
       await db.execute(sql`DROP TRIGGER conversion_fail_credit ON ledger_account_credit`)
       await db.execute(sql`DROP FUNCTION conversion_fail_credit()`)
@@ -412,7 +417,7 @@ describe('conversions', () => {
   it('enforces buyer/beneficiary/admin visibility with bounded stable cursor pagination', async () => {
     const a = await draft()
     const b = await draft({ checkoutId: 'purchase-two' })
-    expect(await getProgramConversion(db, { userId: BUYER, capabilities: [] }, a.frozen.id)).toEqual(a.frozen)
+    expect(await getProgramConversion(db, { userId: BUYER, capabilities: [] }, a.frozen.id)).toEqual(buyerSees(a.frozen))
     expect(await getProgramConversion(db, { userId: SECOND_BUYER, capabilities: [] }, a.frozen.id)).toBeNull()
     expect(await getProgramConversion(db, { userId: BENEFICIARY, capabilities: [] }, a.frozen.id)).toEqual(a.frozen)
     await expect(listProgramConversions(db, { userId: SECOND_BENEFICIARY, capabilities: [] }, { ownerUserId: BENEFICIARY, limit: 1 }))

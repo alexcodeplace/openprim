@@ -1,9 +1,8 @@
-import type { Querier } from '@openprim/db'
 import { createInTurn, isD1Client } from '@openprim/db/locking'
 import { isD1BatchError } from '@openprim/db/sqlite/d1'
 import { sql } from 'drizzle-orm'
 import type { ContentDb } from './query.js'
-import { readRows } from './rows.js'
+import { readRows, type ContentSqlReader } from './rows.js'
 import type { ContentMigrationAdapter } from './schema.js'
 
 type Kind = 'id' | 'text' | 'int' | 'flag' | 'json' | 'time' | 'now'
@@ -117,7 +116,8 @@ const INDEXES = [
  */
 export async function pushSchema(db: ContentDb): Promise<void> {
   const adapter = isD1Client(db) ? 'd1' : 'postgres'
-  const run = async (statement: string) => { await (db as Querier).execute(adapter === 'd1' ? sql.raw(statement) : createInTurn(statement)) }
+  const any: ContentSqlReader = db
+  const run = async (statement: string) => { await any.execute(adapter === 'd1' ? sql.raw(statement) : createInTurn(statement)) }
   /** The column together with what has to be in it, so that a stop in between leaves nothing half done. */
   const add = async (column: string, fill: readonly string[]) => {
     if (!isD1Client(db)) return run([column, ...fill].join('; '))

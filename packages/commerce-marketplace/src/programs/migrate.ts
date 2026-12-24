@@ -9,7 +9,8 @@ export async function pushProgramsSchema<S extends AffiliateSchema>(q: Querier<S
     await q.execute(sql`ALTER TABLE referral_links
       ADD COLUMN IF NOT EXISTS program_key text,
       ADD COLUMN IF NOT EXISTS operation_id text,
-      ADD COLUMN IF NOT EXISTS target_path text`)
+      ADD COLUMN IF NOT EXISTS target_path text,
+      ADD COLUMN IF NOT EXISTS disabled_by_admin_at timestamptz`)
     await q.execute(sql`DO $$ BEGIN
       IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'referral_links'::regclass AND conname = 'referral_links_program_metadata_check') THEN
         ALTER TABLE referral_links ADD CONSTRAINT referral_links_program_metadata_check CHECK (

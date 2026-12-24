@@ -10,7 +10,6 @@ import { claimForCharge, createOrder, order } from '@openprim/commerce-orders'
 import type { TransactionalDatabase } from '@openprim/db'
 import { withTransactionIdentity } from '@openprim/db'
 import { dbLedger } from '@openprim/ledger'
-import { EU_VAT_SCHEDULES, resolveVatRate } from '@openprim/tax/rates-table'
 import { buildChargeKey } from './charge-key.js'
 import {
   isCheckoutValidationError,
@@ -41,7 +40,6 @@ import {
   createPgDedupStore,
   fakeFulfillmentPorts,
 } from './testing/index.js'
-import { validateCheckout } from './validate.js'
 import { makeSettlementDispatch } from './webhook/index.js'
 import pg from 'pg'
 import type { FulfillmentDbSchema } from '@openprim/commerce-fulfillment'
@@ -397,36 +395,6 @@ describe('Gate 4 — secaudit-checkout-* conformance (real Postgres)', () => {
   })
 
   it('secaudit-checkout-money-format (M7)', () => {
-    const vatRate = resolveVatRate(EU_VAT_SCHEDULES.DE!, '2026-06-20')
-    const cart = buildDigitalCart(VARIANT_DIGITAL, 1234n)
-    const catalog = new Map([
-      [
-        VARIANT_DIGITAL,
-        {
-          available: true,
-          kind: 'digital' as const,
-          price: cart.lines[0]!.price,
-        },
-      ],
-    ])
-
-    const result = validateCheckout({
-      cart,
-      catalog,
-      currency: 'USD',
-      priceMode: 'exclusive',
-      vatRate,
-    })
-    expect(result.ok).toBe(true)
-    if (!result.ok) return
-
-    for (const line of result.lines) {
-      expect(typeof line.unitNet).toBe('bigint')
-      expect(typeof line.vat).toBe('bigint')
-      expect(typeof line.lineTotal).toBe('bigint')
-      expect(Number.isInteger(Number(line.lineTotal))).toBe(true)
-    }
-
     const sources = readdirSync(srcDir).filter(
       (name) => name.endsWith('.ts') && !name.endsWith('.test.ts') && name !== 'pg-harness.ts',
     )

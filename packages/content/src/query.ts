@@ -16,7 +16,7 @@ import { isD1Client } from '@openprim/db/locking'
 import type { PortableQuerier } from '@openprim/db/sqlite/d1'
 import { isPublishedStatus } from './authz.js'
 import { can, type Actor } from '@openprim/util/actor'
-import { UUID_RE, type ContentEntry, type ContentMediaRef, type ContentVisibility, type TermRef } from './model.js'
+import { isYearKept, UUID_RE, type ContentEntry, type ContentMediaRef, type ContentVisibility, type TermRef } from './model.js'
 import type { ResolvedContentType } from './registry.js'
 import { finishedImport, readRows } from './rows.js'
 import { contentEntries, type ContentSchema } from './schema.js'
@@ -81,7 +81,7 @@ function normalizedUuidStrings(value: unknown, field: string): string[] | undefi
 }
 function validDate(value: unknown, field: string): Date | undefined {
   if (value === undefined) return undefined
-  if (!(value instanceof Date) || Number.isNaN(value.getTime())) fail('must be a valid Date', field)
+  if (!(value instanceof Date) || Number.isNaN(value.getTime()) || !isYearKept(value)) fail('must be a valid Date', field)
   return new Date(value.getTime())
 }
 function normalizedQuery(query: ContentListQuery): Required<Pick<ContentListQuery, 'orderBy' | 'direction'>> & ContentListQuery {
@@ -297,16 +297,9 @@ export function buildContentQueryPredicate(
     }
   }
   for (const filter of query.taxonomy ?? []) {
-    if (filter.operator === 'or') {
-      conditions.push(sql`EXISTS (SELECT 1 FROM content_entry_terms cet JOIN content_terms ct ON ct.id = cet.term_id
-        WHERE cet.entry_id = ${contentEntries.id} AND ct.taxonomy = ${filter.taxonomy}
-          AND ${oneOf(sql`ct.id`, filter.termIds, dialect)})`)
-    } else {
-      for (const termId of filter.termIds) {
-        conditions.push(sql`EXISTS (SELECT 1 FROM content_entry_terms cet JOIN content_terms ct ON ct.id = cet.term_id
-          WHERE cet.entry_id = ${contentEntries.id} AND ct.taxonomy = ${filter.taxonomy} AND ct.id = ${termId})`)
-      }
-    }
+    const having = sql`FROM content_entry_terms cet JOIN content_terms ct ON ct.id = cet.term_id
+      WHERE cet.entry_id = ${contentEntries.id} AND ct.taxonomy = ${filter.taxonomy} AND ${oneOf(sql`ct.id`, filter.termIds, dialect)}`
+    conditions.push(filter.operator === 'or' ? sql`EXISTS (SELECT 1 ${having})` : sql`(SELECT COUNT(*) ${having}) = ${filter.termIds.length}`)
   }
   // Otherwise a search would tell which words a protected body contains.
   if (query.search !== undefined) {

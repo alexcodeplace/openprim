@@ -104,6 +104,14 @@ export function defaultContentStatuses(): CodeContentStatus[] {
   ].map(defineContentStatus)
 }
 
+export const wordsOf = (key: string) => key.replaceAll(/[-_]+/g, ' ').trim().replace(/\b\p{L}/gu, (letter) => letter.toUpperCase())
+
+/** For a status that older entries have and the code doesn't. Visitors don't see them. */
+export const plainStatus = (key: string): ContentStatusDefinition => ({
+  key, label: wordsOf(key), published: false, internal: false, excludeFromSearch: true, publiclyQueryable: false,
+  showInAdminAll: true, showInAdminStatusFilter: true, dateLabel: 'lastModified', transitionInput: 'none',
+})
+
 interface StatusRow extends Record<string, unknown> {
   key: string
   origin: string

@@ -238,7 +238,9 @@ fetch refuses `redirect: 'error'` with a TypeError before any request, so every 
 `redirect: 'manual'` and a redirect answer (any 3xx, or an opaque redirect) becomes
 `OutboundFetchError('redirect')` with its body cancelled: the Location is never requested, so credentials
 never reach it. Transport failures are `network`, `deadline` or `canceled` with fixed messages (the
-transport's own error is the non-enumerable `cause`); an injected `fetch` keeps a package's test seam. The
+transport's own error is the non-enumerable `cause`), also while a body is read: a connection that breaks off is `network`, and an
+abort of the signal that `outboundFetch` got is `canceled`. A body that is no UTF-8 is `invalid_text` in `readBoundedText`, and
+isn't worth another try; an injected `fetch` keeps a package's test seam. The
 request's `timeoutMs` ends when the response arrives; a body read has its own `timeoutMs` (pass `remainingMs` of the
 call's budget). Deadlines take any positive finite number of milliseconds, rounded up, at most `OUTBOUND_MAX_TIMEOUT_MS`
 (2^31 - 1 ms; a longer one is a `RangeError`, as Node would clamp it to an instant timeout), and they hold even

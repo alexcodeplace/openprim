@@ -20,11 +20,13 @@ export default defineConfig(
       '@openprim/commerce-orders',
       '@openprim/db',
       '@openprim/tax',
+      '@openprim/tax/line-pricing',
       '@openprim/tax/rates-table',
       'drizzle-orm',
       '@cloudflare/workers-types',
       '@openprim/util',
       '@openprim/ledger',
+      '@openprim/commerce-promotions',
     ],
   }),
 )

@@ -56,6 +56,14 @@ describe('outboundFetch in the Workers runtime', () => {
     expect(await failure(readBoundedText(response, { timeoutMs: 50 }))).toMatchObject({ code: 'deadline' })
   })
 
+  it('the signal of the request cancels a late body although the read was given none', async () => {
+    const controller = new AbortController()
+    const response = await outboundFetch('https://outbound.test/late-body', {}, { signal: controller.signal, timeoutMs: 5_000 })
+    const reading = failure(readBoundedText(response))
+    setTimeout(() => controller.abort(), 50)
+    expect(await reading).toMatchObject({ code: 'canceled', retryable: false })
+  })
+
   it('accepts a fractional timeoutMs (1.5)', async () => {
     expect((await outboundFetch('https://outbound.test/ok', {}, { timeoutMs: 1_000.5 })).status).toBe(200)
     expect(await failure(outboundFetch('https://outbound.test/slow', {}, { timeoutMs: 1.5 }))).toMatchObject({ code: 'deadline' })
