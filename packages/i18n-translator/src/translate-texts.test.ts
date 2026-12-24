@@ -85,6 +85,19 @@ describe('translateTexts', () => {
     }
   })
 
+  it('asks the next provider when an answer can not be read', async () => {
+    const good = adapter()
+    const unreadable: AIAdapter[] = [
+      adapter(() => '<html><p>Bad gateway</p></html>'), adapter(() => '{"a":"cut'), adapter(() => '{}'),
+      { provider: 'fixture', call: async () => { throw new GenerationResponseError('fixture', { reason: 'invalid_response' }) } },
+    ]
+    for (const bad of unreadable) {
+      const chain = [{ adapter: bad, model: 'bad' }, { adapter: good, model: 'good' }]
+      expect(await translateTexts({ sourceLocale: 'he', targetLocale: 'en', fields: { a: 'x' }, fallbackChain: chain })).toEqual({ fields: { a: '[en] x' }, model: 'good', provider: 'fixture' })
+      await expect(translateTexts({ sourceLocale: 'he', targetLocale: 'en', fields: { a: 'x' }, fallbackChain: [chain[0]!, chain[0]!] })).rejects.toBeInstanceOf(GenerationResponseError)
+    }
+  })
+
   it('keeps the translation of field keys that name Object.prototype members', async () => {
     const keys = ['__proto__', 'constructor', 'prototype', 'toString', 'hasOwnProperty']
     const fields = Object.fromEntries(keys.map((key) => [key, 'מקור ' + key]))
