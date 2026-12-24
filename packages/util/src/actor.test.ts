@@ -11,6 +11,16 @@ describe('can', () => {
     expect(can({ userId: 'bob', capabilities: ['*'] }, 'content.read')).toBe(false)
   })
 
+  it('takes a list or a set, and nothing from anything else', () => {
+    expect(can({ userId: 'ann', capabilities: new Set(['content.publish']) }, 'content.publish')).toBe(true)
+    const others = ['content.publish', 'xcontent.publishx', { includes: () => true }, { has: () => true }, { 'content.publish': true }, new Map([['content.publish', 1]]), [['content.publish']], null, undefined, true]
+    for (const capabilities of others) {
+      const actor = { userId: 'ann', capabilities } as unknown as Actor
+      expect(can(actor, 'content.publish'), String(capabilities)).toBe(false)
+      expect(() => assertCan(actor, 'content.publish')).toThrow(PermissionDeniedError)
+    }
+  })
+
   it('lets the system do everything, also for one team', () => {
     expect(can(system, 'users.manage')).toBe(true)
     expect(can({ ...system, tenantId: 'acme' }, 'users.manage')).toBe(true)

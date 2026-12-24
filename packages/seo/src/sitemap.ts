@@ -33,11 +33,18 @@ function escapeXml(value: string): string {
     .replace(/'/g, '&apos;')
 }
 
+/** Only whole web addresses belong into a sitemap, and one character that XML does not allow would break the whole file. */
+function address(value: string, field: string): string {
+  if (!/^https?:\/\/[^\s/]/i.test(value)) throw new RangeError(`sitemap: ${field} must be a whole address, such as https://example.com/about`)
+  if (INVALID_XML_CHARACTER.test(value)) throw new RangeError(`sitemap: ${field} contains an invalid XML character`)
+  return escapeXml(value)
+}
+
 function renderHrefLangAlternates(links: HrefLangLink[]): string {
   return links
     .map(
       (link) =>
-        `    <xhtml:link rel="alternate" hreflang="${escapeXml(link.hreflang)}" href="${escapeXml(link.href)}"/>`,
+        `    <xhtml:link rel="alternate" hreflang="${escapeXml(link.hreflang)}" href="${address(link.href, 'hrefLangs')}"/>`,
     )
     .join('\n')
 }
@@ -47,17 +54,12 @@ function renderImages(images: SitemapImage[]): string {
     throw new RangeError(`renderUrlSet: at most ${MAX_IMAGES_PER_URL} images per URL`)
   }
   return images
-    .map(({ loc }) => {
-      if (INVALID_XML_CHARACTER.test(loc)) {
-        throw new RangeError('renderUrlSet: image location contains an invalid XML character')
-      }
-      return `    <image:image>\n      <image:loc>${escapeXml(loc)}</image:loc>\n    </image:image>`
-    })
+    .map(({ loc }) => `    <image:image>\n      <image:loc>${address(loc, 'images')}</image:loc>\n    </image:image>`)
     .join('\n')
 }
 
 function renderUrlNode(entry: UrlEntry): string {
-  const lines = [`  <url>`, `    <loc>${escapeXml(entry.loc)}</loc>`]
+  const lines = [`  <url>`, `    <loc>${address(entry.loc, 'loc')}</loc>`]
   if (entry.lastmod) lines.push(`    <lastmod>${escapeXml(entry.lastmod)}</lastmod>`)
   if (entry.hrefLangs?.length) lines.push(renderHrefLangAlternates(entry.hrefLangs))
   if (entry.images?.length) lines.push(renderImages(entry.images))
@@ -77,7 +79,7 @@ export function renderUrlSet(urls: UrlEntry[]): string {
 export function renderSitemapIndex(children: SitemapIndexChild[]): string {
   const body = children
     .map((child) => {
-      const lines = [`  <sitemap>`, `    <loc>${escapeXml(child.loc)}</loc>`]
+      const lines = [`  <sitemap>`, `    <loc>${address(child.loc, 'loc')}</loc>`]
       if (child.lastmod) lines.push(`    <lastmod>${escapeXml(child.lastmod)}</lastmod>`)
       lines.push('  </sitemap>')
       return lines.join('\n')

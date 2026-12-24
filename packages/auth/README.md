@@ -90,8 +90,8 @@ handleAuth(request, {
     return userId !== null
   },
   background: (work) => context.waitUntil(work), // on a server of your own: () => {}
-  rateLimit: env.EMAIL_LIMITER,
-  getIp: (request) => request.headers.get('cf-connecting-ip'),
+  rateLimit: env.EMAIL_LIMITER, // emails to one address, such as 3 in 10 minutes
+  visitorLimit: limitVisitors(env.VISITOR_LIMITER, (request) => request.headers.get('cf-connecting-ip')), // from one visitor, such as 20
 })
 ```
 
@@ -99,7 +99,8 @@ handleAuth(request, {
   you an email if this address is right", and never more. A wrong password looks like an unknown email.
 - **Nobody types a password for a new account before the link.** The address could belong to somebody else.
 - **If people can also sign in through another provider,** connect the two only by an address that this provider has confirmed.
-- **Give `getIp`.** Without it, one visitor can ask for as many different addresses as they like, and each gets an account and an email.
+- **It needs both limits.** Without `visitorLimit`, from `@openprim/util/rate-limit`, one visitor could ask for as many different addresses as they like, and
+  each would get an account and an email.
 - **An email that is on its way in `background` is lost when the server stops,** and the visitor has to ask again. If that is not enough, let `signUp` and
   `requestPasswordReset` only save a job.
 - When `setPassword` fails, the link is used up and they need a new one. On Postgres, [one transaction](#links-that-work-once) saves both or nothing.
@@ -179,7 +180,7 @@ On Postgres, `createCustomAuth` needs transactions: a client such as `neon` from
 `READ COMMITTED`. With another isolation level, it can't end the sessions of somebody whose old cookie was used again: `getSession` throws `SessionCheckError`
 with a `RefreshTransactionIsolationError` as its `cause`.
 
-It also runs on Cloudflare D1, and so do the API keys. Pass the client as it is:
+It also runs on Cloudflare D1, and so do `/api-keys`, `/links`, `/otp-email/db`, `/first-admin` and `/oauth-provider`. Pass the client as it is:
 
 ```ts
 import { createCustomAuth, customAuthSchema, pushSchema } from '@openprim/auth/engine-custom'
@@ -190,7 +191,7 @@ await pushSchema(db) // creates the three tables and adds what older ones lack
 ```
 
 D1 has no transactions, so changes that belong together go out as one batch, which is saved as a whole or not at all. For
-migration files, `customAuthD1Sql()` and `apiKeysD1Sql()` give you the statements.
+migration files, `customAuthD1Sql()`, `apiKeysD1Sql()`, `linksD1Sql()`, `otpD1Sql()` and `oauthProviderD1Sql()` give you the statements.
 
 ## Better Auth
 
@@ -304,14 +305,15 @@ ends the signed tokens of connected clients, too.
 ```ts
 createCustomAuth({
   …,
-  rateLimit: env.LOGIN_LIMITER, // Cloudflare's rate limiter as it is, or dbRateLimit from @openprim/db/rate-limit
-  getIp: (request) => request.headers.get('cf-connecting-ip'),
+  rateLimit: dbRateLimit(db, { name: 'sign-in', limit: 10, seconds: 600 }), // for one email. From @openprim/db/rate-limit, or Cloudflare's rate limiter
+  visitorLimit: limitVisitors( // for one visitor, from @openprim/util/rate-limit
+    dbRateLimit(db, { name: 'visitors', limit: 100, seconds: 600 }), (request) => request.headers.get('cf-connecting-ip')),
 })
 ```
 
-It is asked before the password is looked at: once for the address of the visitor and once for the email. When one of them is used up,
-`signIn` throws `RateLimitedError`, a 429. `auth.checkPassword(userId, password)`, for a page that asks for the password again, asks it for
-the user. Take the address from a header that your host sets. Without `getIp`, only the email counts.
+Both are asked before the password is looked at, the visitor first. When one of them is used up, `signIn` throws `RateLimitedError`, a 429. The
+number for a visitor is the higher one, because a whole office can share an address. Take that address from a header that your host sets.
+`auth.checkPassword(userId, password)`, for a page that asks for the password again, asks `rateLimit` for the user.
 
 Better Auth takes both settings, too, also for a sign-in that comes in through `handler`. For all other requests to `handler`, sign-up and
 password reset included, it has a limiter of its own. That one is on when `NODE_ENV` is `production`, and counts in the memory of one

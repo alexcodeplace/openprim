@@ -6,7 +6,6 @@ describe('notifications-react barrel', () => {
     expect(typeof api.useNotifications).toBe('function')
     expect(typeof api.NotificationBell).toBe('function')
     expect(typeof api.NotificationList).toBe('function')
-    expect(typeof api.NotificationClientError).toBe('function')
-    expect(typeof api.isNotificationClientError).toBe('function')
+    expect(typeof api.httpInbox).toBe('function')
   })
 })

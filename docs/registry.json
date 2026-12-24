@@ -1142,6 +1142,7 @@
       "directory": "packages/jobs",
       "description": "Background jobs with retries, on Postgres or Cloudflare Queues.",
       "deps": [
+        "@openprim/db",
         "@standard-schema/spec"
       ],
       "peer": [
@@ -1374,7 +1375,8 @@
       "description": "A notification bell and list for React.",
       "deps": [
         "@openprim/notifications",
-        "@openprim/ui-primitives"
+        "@openprim/ui-primitives",
+        "@openprim/util"
       ],
       "peer": [
         "react",
@@ -1805,6 +1807,12 @@
           "name": "budget"
         },
         {
+          "name": "calls"
+        },
+        {
+          "name": "calls/browser"
+        },
+        {
           "name": "config"
         },
         {
@@ -1866,6 +1874,9 @@
         },
         {
           "name": "preload/document"
+        },
+        {
+          "name": "rate-limit"
         },
         {
           "name": "relative-url"

@@ -25,3 +25,28 @@ export const members = pgTable('tenancy_members', {
 
 export const tenantSchema = { tenants, members }
 export type TenantSchema = typeof tenantSchema
+
+const creationSql = (createdAt: string): readonly string[] => [
+  `CREATE TABLE IF NOT EXISTS tenancy_tenants (
+    id text PRIMARY KEY,
+    slug text NOT NULL CONSTRAINT tenancy_tenants_slug_uq UNIQUE,
+    name text NOT NULL,
+    status text NOT NULL DEFAULT 'active',
+    owner_id text NOT NULL,
+    created_at ${createdAt}
+  )`,
+  `CREATE TABLE IF NOT EXISTS tenancy_members (
+    tenant_id text NOT NULL REFERENCES tenancy_tenants (id) ON DELETE CASCADE,
+    user_id text NOT NULL,
+    role_key text NOT NULL,
+    status text NOT NULL,
+    frozen_from text,
+    CONSTRAINT tenancy_members_tenant_id_user_id_pk PRIMARY KEY (tenant_id, user_id)
+  )`,
+  'CREATE INDEX IF NOT EXISTS tenancy_members_user_idx ON tenancy_members (user_id)',
+]
+
+export const tenantsCreationSql = () => creationSql('timestamptz NOT NULL DEFAULT now()')
+
+/** The tables for D1, one statement each, for a migration file. `pushSchema` runs them for you. */
+export const tenantsD1Sql = () => creationSql("text NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))")

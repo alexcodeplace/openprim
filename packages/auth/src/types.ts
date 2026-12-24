@@ -1,3 +1,5 @@
+import type { RateLimit, VisitorLimit } from '@openprim/util/rate-limit'
+
 /** A `Request`, or its headers and method where your framework gives you only those. */
 export type AuthRequest = { headers: Headers; method: string }
 
@@ -47,19 +49,14 @@ export type AuthEngine = {
   signOut(tokens: { accessToken?: string; refreshToken?: string }): Promise<void>
 }
 
-/** Counts attempts. The rate limiter of Cloudflare fits as it is. */
-export type RateLimit = {
-  limit(attempt: { key: string }): Promise<{ success: boolean }>
-}
+export type { RateLimit, VisitorLimit } from '@openprim/util/rate-limit'
 
+/** Both are asked before a password is looked at. Give them numbers of their own. */
 export type SignInLimits = {
-  /** Asked before a password is looked at, once for the email and, with `getIp`, once for the address of the visitor. */
+  /** How often somebody may try one email. The rate limiter of Cloudflare fits as it is, and so does `dbRateLimit`. */
   rateLimit?: RateLimit
-  /**
-   * The address of the visitor, such as `(request) => request.headers.get('cf-connecting-ip')`. Take a header that your host sets, not one
-   * that anybody can send.
-   */
-  getIp?(request: AuthRequest): string | null | undefined
+  /** How often one visitor may try, whatever the email: `limitVisitors(…)` from `@openprim/util/rate-limit`. */
+  visitorLimit?: VisitorLimit
 }
 
 export type EndSessionsOptions = {

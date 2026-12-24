@@ -16,6 +16,8 @@ await jobs.run() // everything that is due
 
 New are `jobs.cancel`, `jobs.failed`, `jobs.retry` and `jobs.nextDue`, a time for later with `{ at }`, and D1.
 
+`@openprim/db` is now a dependency of `@openprim/jobs`, so it comes along when you install it.
+
 ## What waits in your tables still runs
 
 - **The table `jobs`:** `jobs.run()` takes what waits there, with the tries that are left. Jobs that an old server was running get 15 more minutes to come to their end there, and then start again. Call `pushSchema(db)` once, or with Drizzle Kit make a migration: the table gets the index `jobs_due_idx` and no other change.

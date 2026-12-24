@@ -119,6 +119,13 @@ describe.each([['PostgreSQL', postgres], ['D1', d1]] as const)('submissions on %
       expect(Array.isArray(log) ? log : log.rows).toEqual([{ what: 'submission.removed admin' }])
     })
 
+    it('finds nothing with an id or a limit that makes no sense', async () => {
+      await store.record({ formId: 'contact', data: { x: '1' } })
+      expect(await getSubmission(db, admin, 'contact', 'no-id')).toBeNull()
+      await deleteSubmission(db, admin, 'contact', 'no-id')
+      for (const limit of [Number.NaN, 1.5, -1]) expect((await listSubmissions(db, admin, 'contact', { limit })).items).toHaveLength(1)
+    })
+
     it('needs a right to read and to delete', async () => {
       const nobody = { userId: 'x', capabilities: ['forms'] }
       for (const attempt of [
