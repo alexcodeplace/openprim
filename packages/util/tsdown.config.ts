@@ -5,6 +5,7 @@ export default defineConfig({
   ...tsdownBase({
     entry: [
       'src/index.ts',
+      'src/actor.ts',
       'src/relative-url.ts',
       'src/crypto.ts',
       'src/tokens.ts',
