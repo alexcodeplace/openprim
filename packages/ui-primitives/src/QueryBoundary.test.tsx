@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen } from '@testing-library/react'
-import { renderToStaticMarkup } from 'react-dom/server'
+import { hydrateRoot } from 'react-dom/client'
+import { renderToStaticMarkup, renderToString } from 'react-dom/server'
 import { QueryBoundary, type ListLike, type LoadLike, type QueryLike } from './QueryBoundary'
 
 function query(overrides: Partial<QueryLike<string>> = {}): QueryLike<string> {
@@ -141,6 +142,26 @@ describe('QueryBoundary', () => {
     )
 
     expect(html).not.toContain('Cached rows')
+  })
+
+  it('begins with the HTML of the server, whatever the browser has in its cache', async () => {
+    const page = (value: QueryLike<string>) => <QueryBoundary query={value}>{(data) => <div>{data}</div>}</QueryBoundary>
+    const container = document.body.appendChild(document.createElement('div'))
+    container.innerHTML = renderToString(page(query({ isPending: true })))
+    const complaint = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const onRecoverableError = vi.fn()
+    let root!: ReturnType<typeof hydrateRoot>
+    await act(async () => { root = hydrateRoot(container, page(query({ data: 'Cached rows', isPaused: true })), { onRecoverableError }) })
+    expect(container).toHaveTextContent('Cached rows')
+    expect([complaint.mock.calls, onRecoverableError.mock.calls]).toEqual([[], []])
+    complaint.mockRestore()
+    act(() => root.unmount())
+    container.remove()
+  })
+
+  it('takes null from TanStack Query as an answer', () => {
+    render(<QueryBoundary query={{ data: null, isPending: false, isError: false, refetch: () => {} }}>{(data) => <div>{String(data)}</div>}</QueryBoundary>)
+    expect(screen.getByText('Nothing here yet.')).toBeTruthy()
   })
 
   it('takes what useLoad gives back, and null means that there is nothing', () => {

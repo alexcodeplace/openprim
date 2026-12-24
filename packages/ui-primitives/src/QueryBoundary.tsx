@@ -29,19 +29,21 @@ export interface QueryBoundaryProps<T> {
 /** Shows what somebody has loaded, and until then that it loads, that it failed, or that there is nothing. */
 export function QueryBoundary<T>({ query, children, title, skeleton, empty, texts: own, errorFallback, showRefreshing = true }: QueryBoundaryProps<T>) {
   const texts = textsFor(title, own)
-  const { status, data, busy, refreshing, paused, error, retry } = readQuery(query, useMounted())
+  const mounted = useMounted()
+  const { status, data, busy, refreshing, paused, error, retry } = readQuery(query, mounted)
   const { region, keeping } = useKeepFocus(busy || ('loadingMore' in query && query.loadingMore === true))
   const tryAgain = keeping(retry)
 
   const [announce, setAnnounce] = React.useState('')
   const settled = React.useRef(true)
   React.useEffect(() => {
+    if (!mounted) return
     if (busy) settled.current = false
     else if (!settled.current) {
       settled.current = true
       if (data !== undefined) setAnnounce('updated')
     }
-  }, [busy, data])
+  }, [mounted, busy, data])
 
   // Without words of your own, an empty list goes to `children` like any other.
   const showsData = data !== undefined && (status === 'ready' || (status === 'empty' && empty === undefined))
