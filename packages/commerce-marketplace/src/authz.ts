@@ -1,6 +1,6 @@
 import { eq } from 'drizzle-orm'
 import type { Querier } from '@openprim/db'
-import type { Actor } from '@openprim/commerce-orders'
+import { type Actor, can } from '@openprim/util/actor'
 import { VendorNotFoundError, VendorStateError } from './errors.js'
 import { vendor, type MarketplaceDbSchema } from './schema.js'
 import { UUID_RE, type Vendor, type VendorStatus } from './types.js'
@@ -16,6 +16,8 @@ function toVendor(row: typeof vendor.$inferSelect): Vendor {
     updatedAt: row.updatedAt,
   }
 }
+
+export const managesVendors = (actor: Actor): boolean => can(actor, 'vendors.manage')
 
 export async function requireVendorForActor<S extends MarketplaceDbSchema>(
   q: Querier<S>,
@@ -34,7 +36,7 @@ export async function assertVendorOwnership<S extends MarketplaceDbSchema>(
   actor: Actor,
   vendorId: string,
 ): Promise<void> {
-  if (actor.isAdmin) return
+  if (managesVendors(actor)) return
 
   // Malformed id is indistinguishable from a nonexistent one (no oracle): a non-UUID
   // would otherwise reach the uuid column and raise a raw driver 500 leaking SQL.

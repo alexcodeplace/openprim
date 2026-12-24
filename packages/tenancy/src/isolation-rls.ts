@@ -33,15 +33,10 @@ export async function runInTenant<S extends Record<string, unknown>, T>(
     // `SET LOCAL ROLE` (a correct non-priv switch clears it) and BEFORE `fn`.
     // `is_superuser` alone is insufficient — a non-superuser BYPASSRLS role reads
     // 'off' yet bypasses RLS, hence the combined `rolbypassrls` check.
-    // Cross-driver result shape: pglite/neon return `{ rows }`, postgres-js is
-    // array-like — read the boolean robustly across both.
-    const res = (await tx.execute(
+    const [row] = await tx.execute<{ can_bypass: boolean; effective_role: string }>(
       sql`SELECT ((current_setting('is_superuser') = 'on') OR EXISTS (SELECT 1 FROM pg_roles WHERE rolname = current_user AND rolbypassrls)) AS can_bypass, current_user AS effective_role`,
-    )) as unknown as
-      | { rows?: Array<{ can_bypass?: boolean; effective_role?: string }> }
-      | Array<{ can_bypass?: boolean; effective_role?: string }>
-    const row = (Array.isArray(res) ? res : res.rows)?.[0]
-    if (row?.can_bypass) {
+    )
+    if (row?.can_bypass !== false) {
       throw new ScopeViolationError(
         `tenancy: runInTenant requires a non-superuser, non-BYPASSRLS role — RLS is silently bypassed by privileged roles (current_user=${row?.effective_role ?? 'unknown'}). See the security floor in the boundary spec.`,
         tenantId,

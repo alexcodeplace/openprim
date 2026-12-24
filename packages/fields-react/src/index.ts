@@ -1,27 +1,4 @@
-export type {
-  FieldsClient,
-  EntityRef,
-  EntityType,
-  FieldValueMap,
-  FieldGroup,
-  ResolvedFieldGroup,
-  FieldDefinition,
-  FieldValue,
-} from './client.js'
-export { FieldsProvider, useFieldsClient } from './provider.js'
-export { useEntityFields, useFieldValues, useFieldGroupBuilder } from './hooks.js'
-export { referenceInputs, type FieldInputProps, type FieldInputRegistry } from './render.js'
-export { FieldValuesForm } from './values-form.js'
-export { FieldGroupEditor } from './group-editor.js'
-
-export {
-  AsyncOptionSearch,
-  type AsyncFieldOption,
-  type AsyncFieldOptionPage,
-  type AsyncFieldOptionRequest,
-  type AsyncFieldOptionSource,
-  type AsyncOptionSearchProps,
-} from './async-options.js'
+export { httpFields, type EditableBlocks, type EditableOptionsPage, type EditableValues, type FieldsClient } from './http.js'
 export {
   CompleteFieldValuesEditor,
   type FieldValidationIssue,

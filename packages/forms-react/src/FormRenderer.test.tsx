@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { HttpError } from '@openprim/util/calls/browser'
 import { FormRenderer } from './FormRenderer.js'
 import type { FormDef } from '@openprim/forms'
 import type { SubmitFn } from './seams.js'
@@ -14,6 +15,7 @@ const form: FormDef = {
     { name: 'tags', type: 'multiselect', label: 'Tags', options: [{ value: 'x', label: 'X' }, { value: 'y', label: 'Y' }] },
     { name: 'pick', type: 'radio', label: 'Pick', options: [{ value: 'p', label: 'P' }, { value: 'q', label: 'Q' }] },
     { name: 'agree', type: 'checkbox', label: 'Agree' },
+    { name: 'age', type: 'number', label: 'Age' },
   ],
 }
 
@@ -28,14 +30,25 @@ describe('FormRenderer', () => {
     expect(screen.getByRole('radiogroup', { name: /pick/i })).toBeTruthy()
   })
 
-  it('renders the honeypot hidden + aria-hidden, and a hidden renderToken field', () => {
-    const { container } = render(<FormRenderer form={form} renderToken="tok-123" submit={vi.fn<SubmitFn>(async () => ({ ok: true, id: '1' }))} />)
+  it('renders the honeypot hidden + aria-hidden, and what formToken gave', () => {
+    const { container } = render(<FormRenderer form={form} token={{ _renderToken: 'tok-123', _key: 'key-1' }} submit={vi.fn<SubmitFn>(async () => ({ ok: true, id: '1' }))} />)
     const honeypot = container.querySelector('[name="nickname"]') as HTMLElement
     expect(honeypot).toBeTruthy()
     expect(honeypot.getAttribute('aria-hidden')).toBe('true')
     expect(honeypot.getAttribute('tabindex')).toBe('-1')
-    const token = container.querySelector('input[type="hidden"][value="tok-123"]')
-    expect(token).toBeTruthy()
+    for (const value of ['tok-123', 'key-1', 'contact']) expect(container.querySelector(`input[type="hidden"][value="${value}"]`)).toBeTruthy()
+  })
+
+  it('sends what somebody chose', async () => {
+    const submit = vi.fn<SubmitFn>(async () => ({ ok: true, id: '1' }))
+    render(<FormRenderer form={form} submit={submit} token={{ _key: 'key-1' }}><input name="captcha-answer" defaultValue="a human" /></FormRenderer>)
+    fireEvent.change(screen.getByLabelText('Age'), { target: { value: '42' } })
+    for (const choice of ['Y', 'Q', 'Agree']) fireEvent.click(screen.getByLabelText(choice))
+    fireEvent.click(screen.getByRole('button', { name: /submit/i }))
+    await waitFor(() => expect(submit).toHaveBeenCalled())
+    expect(submit).toHaveBeenCalledWith('contact', {
+      email: '', msg: '', topic: '', tags: ['y'], pick: 'q', agree: true, age: 42, nickname: '', _key: 'key-1', 'captcha-answer': 'a human',
+    })
   })
 
   it('calls onSuccess with the id on a successful submit', async () => {
@@ -64,5 +77,32 @@ describe('FormRenderer', () => {
       const focusable = screen.getAllByRole('alert').filter((el) => el.getAttribute('tabindex') === '-1')
       expect(focusable.length).toBe(1)
     })
+  })
+
+  it('shows an error of the server at its field, until somebody changes it', async () => {
+    const submit = vi.fn<SubmitFn>(async () => { throw new HttpError('Please check the form.', 'INVALID', 422, [{ field: 'email', code: 'taken', message: 'We know this one.' }]) })
+    render(<FormRenderer form={form} submit={submit} />)
+    fireEvent.click(screen.getByRole('button', { name: /submit/i }))
+    expect(await screen.findByText('We know this one.')).toBeTruthy()
+    expect(screen.getByText('Please check the form.')).toBeTruthy()
+    fireEvent.change(screen.getByLabelText(/email/i), { target: { value: 'other@example.com' } })
+    expect(screen.queryByText('We know this one.')).toBeNull()
+  })
+
+  it('shows what came back only in the form that it belongs to', () => {
+    const back = { form: 'newsletter', errors: [{ field: 'email', code: 'type' as const, message: 'Not an address' }], values: { email: 'nobody' } }
+    const submit = vi.fn<SubmitFn>(async () => ({ ok: true, id: '1' }))
+    const { container, unmount } = render(<FormRenderer form={form} submit={submit} back={back} />)
+    expect(screen.queryByText('Not an address')).toBeNull()
+    expect(container.querySelector<HTMLInputElement>('[name="email"]')!.value).toBe('')
+    unmount()
+    render(<FormRenderer form={{ ...form, id: 'newsletter' }} submit={submit} back={back} />)
+    expect(screen.getByText('Not an address')).toBeTruthy()
+  })
+
+  it('shows an error that belongs to no field', async () => {
+    render(<FormRenderer form={form} submit={async () => { throw new HttpError('That was too often.', 'RATE_LIMITED', 429) }} />)
+    fireEvent.click(screen.getByRole('button', { name: /submit/i }))
+    expect(await screen.findByText('That was too often.')).toBeTruthy()
   })
 })

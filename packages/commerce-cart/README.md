@@ -1,59 +1,63 @@
 # Commerce cart
 
+A shopping cart for an ecommerce app in TypeScript, saved in your own Postgres with Drizzle. Guests have a cart before they sign in, and `merge` moves it to their account afterwards.
+
 More on the package page: [openprim.net/packages/commerce-cart](https://openprim.net/packages/commerce-cart)
 
-The pure root entrypoint owns Cart, CartAction, cartReduce and groupByVendor. The existing
-`/store-db` adapter persists native draft carts; `/testing` supplies the in-memory store.
+```ts
+import { applyToCart, type CartOwner, type CartRequest } from '@openprim/commerce-cart'
+import { dbCart, pushSchema } from '@openprim/commerce-cart/store-db'
 
-## Authenticated owned carts
+await pushSchema(db) // makes the tables, or use your Drizzle migrations
+const carts = dbCart(db)
 
-The opt-in `/ownership` entrypoint layers owner/scope selection, revision checks and original
-operation replay over that reducer and store. Install the original store schema, then
-pushOwnedCartSchema; compose ownedCartSchema in the host schema. No original migration is
-replaced. Calls require a genuine platform PostgreSQL transaction.
+/** A user's cart is found by the user, and a guest's by the ID in their cookie. */
+const owner: CartOwner = user ? { userId: user.userId } : { cartId: cookie }
 
-The server supplies authenticated ownerRef, configured scopeKey and explicit currency.
-An absent getOwnedCart returns null without creating data. A mutation captures CartAction,
-operationId and expectedRevision before awaiting. Obtain prices and seller identity from
-native catalog data; never forward browser prices as authoritative cart inputs.
+const cart = await carts.load(owner) // null when there is none yet
 
-First mutation expects revision zero. An identical operation retry applies nothing again
-and returns the current cart, including later accepted edits. A changed request under that
-key or a different stale revision throws OWNED_CART_CONFLICT. Preserve original keys across
-network retries, and refresh on conflicts rather than overwriting another tab's changes.
-Owner/scope locking serializes first creation, reads and writes.
+async function change(request: CartRequest) {
+  // The browser says what and how many. The price and the seller come from your catalog.
+  return applyToCart(carts, owner, request.type === 'addLine' ? { ...request, ...(await priceOf(request.variantId)) } : request)
+}
 
-Cart content, scope revision and operation marker commit atomically. Catch failures outside
-the transaction callback; failed nested work cannot authorize partial commit. The original
-empty cart has an empty-string currency while its scope keeps the configured currency.
-Reading a draft does not promise current stock, price, seller eligibility or payment.
-Checkout and reservations remain the separate owners of those facts.
+// After the sign-in. The user keeps the prices of what they had.
+await carts.merge(cookie, user.userId)
+```
 
-## Optional owner cart adoption
+- **The actions:** `addLine` with `price` and `vendorId`, `setQty`, `removeLine` and `clear`. A cart has one line for each variant, so the
+  variant says which line you mean.
+- **Two changes at the same time both count,** and a user has one cart, also when they sign in on two devices at once.
+- The ID in a cookie opens the cart of a guest, and never the one of a user. Make a new random ID for a guest, with `crypto.randomUUID()`.
+- A cart has one currency. Another one is a `MixedCurrencyError`, and so is merging two carts with different ones.
+- Prices in a cart are what the buyer saw. The checkout looks at your catalog again.
+- To change a cart together with something else, pass your open transaction: `dbCart(tx)`.
+- Tests can use `createMemoryCartStore()` from `@openprim/commerce-cart/testing`. For another database, write a `CartStore` of your own.
 
-`@openprim/commerce-cart/ownership/adoption` composes the existing owned-cart and
-native draft reducer/store. Install the original cart and ownership schemas first, then
-`pushCartAdoptionSchema`; use `cartAdoptionSchema` in the consuming database composition.
-The base ownership schema does not include this optional transfer metadata.
+## Before you update a shop
 
-Pass `adoptOwnedCart` an authentic transaction and both server-resolved scopes, the original
-operation ID, and the source and target revisions the caller actually observed (0 for an
-absent cart). The protected guest cookie and current authenticated user establish ownership;
-request JSON must never choose an arbitrary source/target user or cart ID. Currency and
-market scope must match, and source/target owners must differ.
+For a shop that ran with version 0.2 or earlier of this package. Its carts, orders and codes stay. Do this in the given order:
 
-The operation holds both original owner locks, merges quantities through the existing
-reducer, preserves target prices/vendors on overlapping variants, clears the source and
-advances each changed scope once. The source cart identity and operation history remain.
-All writes and the original adoption marker are atomic; a failed marker cannot leave a
-cleared guest or partially updated buyer cart.
+1. **Stop every server of the earlier version.** The two versions lock by different names, so they don't wait for each other.
+2. **Did you use `@openprim/commerce-cart/ownership`?** Do this before the tables change, because Drizzle Kit drops tables that it doesn't know:
+   - Give the carts to their users. Leave out owners that stand for guests:
 
-Retry the same intent unchanged. It returns the current target without consuming later
-guest edits or re-adding earlier quantities. Missing/empty sources are durable no-ops;
-an old no-op cannot adopt items added later. A later adoption needs a new explicit operation
-and freshly observed revisions. A concurrent stale mutation or adoption conflicts instead
-of silently overwriting another tab. Handle native errors outside the transaction callback.
+     ```sql
+     UPDATE cart SET user_id = owned_cart.owner_ref FROM owned_cart
+     WHERE owned_cart.cart_id = cart.id AND cart.user_id IS NULL;
+     ```
+   - Save `owner_ref` and `cart_id` of the guests in a table of your own. Their cookies need it in step 6.
+   - Drop `cart_adoption`, `owned_cart_operation` and `owned_cart`, in this order.
+3. **Change the tables.** Run `pushSchema` of every commerce package you use, or your Drizzle migrations. The checkout needs its new column
+   `promo_code`, promotions have three tables more, and orders two indexes. With many orders, those take a while.
+4. **Did you keep the buyers of an `allowlistOnly` promotion yourself?** Save them in `promo_recipient`.
+5. **Look for users with two carts.** The older one counts, and `dbCart(db).merge(cartId, userId)` brings another one into it. It throws a
+   `MixedCurrencyError` when the two have different currencies.
 
-Draft prices are not payment authority. Checkout must still resolve the actual product,
-seller, stock, price and tax from its existing authoritative modules. Adoption never calls
-a provider, claims stock or modifies a placed order.
+   ```sql
+   SELECT user_id, array_agg(id ORDER BY created_at, id) AS carts FROM cart
+   WHERE user_id IS NOT NULL GROUP BY user_id HAVING count(*) > 1;
+   ```
+6. **Look at your cookies.** A cart ID opens the cart of a guest only, so load the one of a user with `{ userId }`. A guest's cookie has to hold
+   the `cart_id`, which is a UUID. If yours holds an `ownerRef`, find the `cart_id` in the table of step 2 and write a new cookie.
+7. **Start the new version.**

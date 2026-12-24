@@ -19,8 +19,8 @@ export type AppendEntryInput = {
 /** The other keys of an entry. When it is saved under one of them with the same `delta`, `appendEntry` saves nothing. */
 export type SameEntry = {
   /**
-   * Names the entry whatever its key is. Callers with the same `id` wait for each other, unless `tx` can't run a transaction. It is
-   * saved as `ref.sameAs`, and an entry that has another one there doesn't count.
+   * Names the entry whatever its key is. Callers with the same `id` wait for each other. It is saved as
+   * `ref.sameAs`, and an entry that has another one there doesn't count.
    */
   id: string
   keys: readonly string[]
@@ -39,6 +39,11 @@ export type AppendEntryResult = {
   id: string | null
   /** Only with `returnExisting`, and only when `key` was taken: the `ref` of the entry that has it. */
   existing?: LedgerRef
+}
+
+/** A ledger that knows its database. `dbLedger` makes one. */
+export type Ledger = {
+  append(entry: AppendEntryInput): Promise<AppendEntryResult>
 }
 
 /** Default module-owned wallet projection (optional — host may ignore). */

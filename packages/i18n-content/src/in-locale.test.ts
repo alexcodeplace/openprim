@@ -6,6 +6,7 @@ import { inLocale, listInLocale, sourceChanged, visitorLocale } from './in-local
 import { upsertLanguage } from './languages.js'
 import { pushSchema } from './migrate.js'
 import { languages, translationValue, type I18nContentSchema } from './schema.js'
+import { getTranslations } from './query.js'
 import { markFailed, removeTranslations, setTranslation } from './store.js'
 
 describe.each(await bothDatabases())('a record in a language on %s', (_name, h) => {
@@ -41,6 +42,19 @@ describe.each(await bothDatabases())('a record in a language on %s', (_name, h) 
     await sourceChanged(db, post, { title: 'Oak dining table', body: original.body })
     expect(await inLocale(db, post, 'de', { ...original, title: 'Oak dining table' }))
       .toEqual({ values: { title: 'Oak dining table', body: 'Solid wood.' }, original: { title: 'outdated', body: 'missing' }, translated: false })
+  })
+
+  it('keeps an older translation when a new one fails, and counts an empty one as missing', async () => {
+    await translate('title', 'Eichentisch')
+    const changed = { title: 'Oak dining table' }
+    await sourceChanged(db, post, changed)
+    await markFailed(db, { ...post, fieldKey: 'title', locale: 'de' })
+    expect(await inLocale(db, post, 'de', changed)).toEqual({ values: changed, original: { title: 'outdated' }, translated: false })
+    expect(await getTranslations(db, { ...post, locale: 'de' })).toEqual({ title: 'Eichentisch' })
+
+    await db.update(translationValue).set({ value: '' }) // as an older version left it
+    expect(await inLocale(db, post, 'de', changed)).toEqual({ values: changed, original: { title: 'missing' }, translated: false })
+    expect(await getTranslations(db, { ...post, locale: 'de' })).toEqual({})
   })
 
   it('keeps a translation when the original did not really change', async () => {

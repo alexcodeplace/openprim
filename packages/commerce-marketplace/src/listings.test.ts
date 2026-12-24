@@ -1,9 +1,11 @@
 import { eq } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { createPgliteClient } from '@openprim/db/pglite'
-import type { Actor } from '@openprim/commerce-orders'
+import { pglite } from '@openprim/db/pglite'
+import type { Actor } from '@openprim/util/actor'
 import { product, pushSchema as pushCatalog } from '@openprim/commerce-catalog'
 import { commitStock, inventoryItem, inventorySchema, pushSchema as pushInventory, reserve } from '@openprim/commerce-inventory'
+import type { OrderActor } from '@openprim/commerce-orders'
+import { system } from '@openprim/util/actor'
 import { marketplaceDbSchema } from './schema.js'
 import { pushSchema } from './migrate.js'
 import { applyAsVendor, approveVendor, suspendVendor } from './vendor.js'
@@ -11,12 +13,12 @@ import { createVendorListing, getVendorListing, updateVendorListing, VendorListi
   isVendorListingValidationError, type CreateVendorListingInput, type VendorVariantInput } from './listings.js'
 
 const schema = { ...marketplaceDbSchema, ...inventorySchema }
-const admin: Actor = { isAdmin: true }
+const admin: Actor = system
 
 describe('seller listing composition', () => {
-  let db: ReturnType<typeof createPgliteClient<typeof schema>>
+  let db: ReturnType<typeof pglite<typeof schema>>
   beforeAll(async () => {
-    db = createPgliteClient({ schema })
+    db = pglite(schema)
     await pushSchema(db); await pushCatalog(db); await pushInventory(db)
   })
   afterAll(async () => { await db?.$client.close() })
@@ -29,10 +31,10 @@ describe('seller listing composition', () => {
     variants: [item()],
   })
   async function seller(status: 'pending' | 'approved' | 'suspended' = 'approved') {
-    const actor = { userId: crypto.randomUUID() }
+    const actor = { userId: crypto.randomUUID(), capabilities: [] }
     const vendor = await db.transaction(tx => applyAsVendor(tx, { ownerUserId: actor.userId, name: 'Seller' }))
-    if (status !== 'pending') await db.transaction(tx => approveVendor(tx, vendor.id, admin))
-    if (status === 'suspended') await db.transaction(tx => suspendVendor(tx, vendor.id, admin))
+    if (status !== 'pending') await db.transaction(tx => approveVendor(tx, admin, vendor.id))
+    if (status === 'suspended') await db.transaction(tx => suspendVendor(tx, admin, vendor.id))
     return { actor, vendorId: vendor.id }
   }
   const create = (actor: Actor, spec = input()) => db.transaction(tx => createVendorListing(tx, actor, spec))
@@ -52,7 +54,7 @@ describe('seller listing composition', () => {
   it('ignores forged seller and create IDs rather than adopting another listing', async () => {
     const a = await seller(), b = await seller(), victim = await create(b.actor), spec = input()
     const malicious = { ...spec, product: { ...spec.product, id: victim.product.id, vendorId: b.vendorId } }
-    const own = await create({ ...a.actor, vendorId: b.vendorId }, malicious)
+    const own = await create({ ...a.actor, vendorId: b.vendorId } as OrderActor, malicious)
     expect(own.product.id).not.toBe(victim.product.id)
     expect(own.product.vendorId).toBe(a.vendorId)
     expect(own.inventory.every(row => row.vendorId === a.vendorId)).toBe(true)
@@ -62,7 +64,7 @@ describe('seller listing composition', () => {
   it('denies cross-seller reads and writes with the same missing-resource contract', async () => {
     const a = await seller(), b = await seller(), owned = await create(a.actor)
     for (const id of [owned.product.id, crypto.randomUUID(), 'malformed']) {
-      await expect(getVendorListing(db, { ...b.actor, vendorId: a.vendorId }, id))
+      await expect(getVendorListing(db, { ...b.actor, vendorId: a.vendorId } as OrderActor, id))
         .rejects.toMatchObject({ code: 'VENDOR_PRODUCT_NOT_FOUND', httpStatus: 404, message: 'vendor product not found' })
       await expect(db.transaction(tx => updateVendorListing(tx, b.actor, id, { patch: { title: 'Stolen' } })))
         .rejects.toMatchObject({ code: 'VENDOR_PRODUCT_NOT_FOUND', httpStatus: 404, message: 'vendor product not found' })
@@ -86,7 +88,7 @@ describe('seller listing composition', () => {
       expect(await db.select().from(product).where(eq(product.slug, spec.product.slug))).toEqual([])
     }
     const s = await seller(), owned = await create(s.actor)
-    await db.transaction(tx => suspendVendor(tx, s.vendorId, admin))
+    await db.transaction(tx => suspendVendor(tx, admin, s.vendorId))
     expect(await getVendorListing(db, s.actor, owned.product.id)).toEqual(owned)
     await expect(db.transaction(tx => updateVendorListing(tx, s.actor, owned.product.id, { patch: { title: 'No' } })))
       .rejects.toMatchObject({ code: 'VENDOR_STATE' })
@@ -107,7 +109,7 @@ describe('seller listing composition', () => {
   it('rejects stock below sold and live holds, rolling back the entire composed update', async () => {
     const s = await seller(), owned = await create(s.actor), id = owned.product.variants[0]!.id
     await db.transaction(tx => commitStock(tx, id, 2))
-    await db.transaction(tx => reserve(tx, { skuId: id, qty: 3, holderRef: crypto.randomUUID(), now: new Date() }))
+    await db.transaction(tx => reserve(tx, { variantId: id, qty: 3, holderRef: crypto.randomUUID(), now: new Date() }))
     const before = await getVendorListing(db, s.actor, owned.product.id)
     await expect(db.transaction(tx => updateVendorListing(tx, s.actor, owned.product.id, {
       patch: { title: 'Would lose promises' }, variants: [{ ...item('A', 4), prices: [{ currency: 'USD', amount: 9999n, priceMode: 'exclusive' }] }],
@@ -119,7 +121,7 @@ describe('seller listing composition', () => {
 
   it('a caught nested listing failure cannot commit earlier price and product changes', async () => {
     const s = await seller(), before = await create(s.actor), id = before.product.variants[0]!.id
-    await db.transaction(tx => reserve(tx, { skuId: id, qty: 3, holderRef: crypto.randomUUID(), now: new Date() }))
+    await db.transaction(tx => reserve(tx, { variantId: id, qty: 3, holderRef: crypto.randomUUID(), now: new Date() }))
     await expect(db.transaction(async tx => {
       try {
         await updateVendorListing(tx, s.actor, before.product.id, {
@@ -148,7 +150,7 @@ describe('seller listing composition', () => {
     const s = await seller(), actor: Actor = { ...s.actor }, spec = input()
     const saved = await db.transaction(async tx => {
       const pending = createVendorListing(tx, actor, spec)
-      actor.userId = crypto.randomUUID(); actor.isAdmin = true
+      actor.userId = crypto.randomUUID(); actor.capabilities = ['vendors.manage']
       spec.product.title = 'Mutated'; spec.variants[0]!.quantityTotal = 999
       spec.variants[0]!.prices[0]!.amount = 9999n
       return pending
@@ -160,9 +162,9 @@ describe('seller listing composition', () => {
 
   it('never fabricates missing stock or silently adopts a mismatched stock owner', async () => {
     const s = await seller(), owned = await create(s.actor), id = owned.product.variants[0]!.id
-    await db.delete(inventoryItem).where(eq(inventoryItem.skuId, id))
+    await db.delete(inventoryItem).where(eq(inventoryItem.variantId, id))
     expect((await getVendorListing(db, s.actor, owned.product.id)).inventory).toEqual([])
-    await db.insert(inventoryItem).values({ skuId: id, vendorId: crypto.randomUUID(), quantityTotal: 20 })
+    await db.insert(inventoryItem).values({ variantId: id, vendorId: crypto.randomUUID(), quantityTotal: 20 })
     expect((await getVendorListing(db, s.actor, owned.product.id)).inventory).toEqual([])
     await expect(db.transaction(tx => updateVendorListing(tx, s.actor, owned.product.id, { patch: {}, variants: [item()] })))
       .rejects.toMatchObject({ code: 'VENDOR_LISTING_VALIDATION', field: 'inventory.vendorId' })

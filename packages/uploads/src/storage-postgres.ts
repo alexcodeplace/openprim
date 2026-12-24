@@ -2,6 +2,7 @@ import { and, eq, sql } from 'drizzle-orm'
 import type { Querier } from '@openprim/db'
 import type { ObjectStorageAdapter, ListOptions } from './storage.js'
 import { uploadStorageObjects, type PostgresStorageSchema } from './storage-postgres/schema.js'
+import { sha256 } from '@openprim/util/crypto'
 import * as v from './storage-postgres/values.js'
 
 export { uploadStorageObjects, postgresStorageSchema } from './storage-postgres/schema.js'
@@ -19,7 +20,7 @@ function listInput(input: ListOptions | undefined) {
   return { prefix, cursor, limit: value.limit === undefined ? 100 : v.integer(value.limit, 1000, 1) }
 }
 /** An optional persistent backend for bounded objects. Host upload/visibility rights stay outside. */
-export function createPostgresStorage<S extends PostgresStorageSchema>(q: Querier<S>, options: PostgresStorageOptions): ObjectStorageAdapter {
+export function postgresStorage<S extends PostgresStorageSchema>(q: Querier<S>, options: PostgresStorageOptions): ObjectStorageAdapter {
   const input = v.object(options, 2)
   if (Object.keys(input).some(key => !['namespace', 'maxObjectBytes'].includes(key))) v.invalid()
   const namespace = v.text(input.namespace, 64), maxObjectBytes = v.integer(input.maxObjectBytes, v.MAX_OBJECT_BYTES, 1)
@@ -28,7 +29,7 @@ export function createPostgresStorage<S extends PostgresStorageSchema>(q: Querie
   return {
     put(key, source, options) { return v.safely(async () => {
       const capturedKey = v.key(key), capturedOptions = v.putOptions(options)
-      const bytes = await v.body(source, maxObjectBytes), etag = await v.digest(bytes)
+      const bytes = await v.body(source, maxObjectBytes), etag = await sha256(bytes)
       const [saved] = await q.insert(uploadStorageObjects).values({ namespace, key: capturedKey, body: bytes, size: bytes.length, etag,
         contentType: capturedOptions.contentType ?? null, cacheControl: capturedOptions.cacheControl ?? null,
         customMetadata: capturedOptions.customMetadata ?? {} }).onConflictDoUpdate({ target: [uploadStorageObjects.namespace, uploadStorageObjects.key], set: {
@@ -45,7 +46,7 @@ export function createPostgresStorage<S extends PostgresStorageSchema>(q: Querie
       const [row] = await q.select().from(uploadStorageObjects).where(identity(capturedKey)).limit(1)
       if (!row) return null
       const metadata = v.head(row), bytes = v.binary(row.body)
-      if (metadata.key !== capturedKey || bytes.length !== metadata.size || await v.digest(bytes) !== metadata.etag) v.invalid('STORAGE_INTEGRITY')
+      if (metadata.key !== capturedKey || bytes.length !== metadata.size || await sha256(bytes) !== metadata.etag) v.invalid('STORAGE_INTEGRITY')
       return { ...metadata, body: new ReadableStream<Uint8Array>({ start(controller) { controller.enqueue(bytes); controller.close() } }) }
     }) },
     head(key) { return v.safely(async () => {

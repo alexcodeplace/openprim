@@ -30,7 +30,7 @@ async function hydrate<S extends MarketplaceDbSchema>(q: Querier<S>, candidates:
       return prices.length ? [{ ...item, prices }] : []
     })
     // Concurrent publication or price withdrawal yields no public price, never a synthesized zero.
-    if (variants.length) result.push({ product: { ...value, variants }, seller: { id: source.sellerId, name: source.sellerName } })
+    if (variants.length) result.push({ product: { ...value, variants }, vendor: { id: source.sellerId, name: source.sellerName } })
   }
   return result
 }
@@ -41,7 +41,7 @@ export async function listPublicMarketplaceProducts<S extends MarketplaceDbSchem
     const pattern = input.query === undefined ? undefined : `%${input.query.replace(/[\\%_]/g, '\\$&')}%`
     const rows = await q.select({ productId: product.id, sellerId: vendor.id, sellerName: vendor.name }).from(product)
       .innerJoin(vendor, eq(vendor.id, product.vendorId)).where(and(publicSelection(input, now),
-        input.cursor === undefined ? undefined : gt(product.id, input.cursor),
+        input.cursor ? gt(product.id, input.cursor) : undefined,
         input.vendorId === undefined ? undefined : eq(vendor.id, input.vendorId),
         input.kind === undefined ? undefined : eq(product.kind, input.kind),
         pattern === undefined ? undefined : ilike(product.title, pattern)))

@@ -3,20 +3,20 @@ import type { Logger } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/pglite'
 import type { PgliteDatabase } from 'drizzle-orm/pglite'
 import type { Schema, TransactionalDatabase } from '../index.js'
-import { withTransactionIdentity } from '../transaction.js'
+import { withTransactionIdentity, type Executes } from '../transaction.js'
 
-type PgliteTransactionalDatabase<S extends Schema> = Omit<PgliteDatabase<S>, 'transaction'> & {
+export type PgliteClient<S extends Schema> = Omit<PgliteDatabase<S>, 'transaction' | 'execute'> & Executes & {
   transaction: TransactionalDatabase<S>['transaction']
   /** drizzle attaches the driver instance; declared so callers can close the database in teardown. */
   $client: PGlite
 }
 
-export function createPgliteClient<S extends Schema>(opts: {
-  schema?: S
-  dataDir?: string
+/** A Postgres inside your process, for tests and for trying things out. It forgets everything without a dataDir. */
+export function pglite<S extends Schema>(schema?: S, { dataDir, logger }: {
+  dataDir?: string | undefined
   /** Drizzle's query logger. It also receives the bound parameter values. */
   logger?: Logger | undefined
-} = {}): PgliteTransactionalDatabase<S> {
-  const client = opts.dataDir !== undefined ? new PGlite(opts.dataDir) : new PGlite()
-  return withTransactionIdentity(drizzle(client, { schema: opts.schema, logger: opts.logger })) as unknown as PgliteTransactionalDatabase<S>
+} = {}): PgliteClient<S> {
+  const client = dataDir !== undefined ? new PGlite(dataDir) : new PGlite()
+  return withTransactionIdentity(drizzle(client, { schema, logger })) as unknown as PgliteClient<S>
 }

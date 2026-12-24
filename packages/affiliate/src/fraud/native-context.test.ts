@@ -6,6 +6,7 @@ import { registerAdapter, resetAdaptersForTest, runFraudPipeline } from './regis
 import { createUser, createReferral, createReferralLink } from '../test/fixtures.js'
 import { closeTestDb, makeTestDb, type TestDb } from '../test/pglite-db.js'
 import { createPgliteFraudHostStore } from '../test/host-store-fixture.js'
+import { fraudParties } from './host-store.js'
 
 let db: TestDb
 beforeAll(async () => { db = await makeTestDb() })
@@ -30,9 +31,11 @@ describe('fraud authentic transaction result and diagnostic privacy', () => {
       referralId = referral.id
       refereeUserId = user.id
     }
-    const result = await db.transaction(tx => ipClusterAdapter.evaluate({ db: tx, host: createPgliteFraudHostStore(tx),
-      referralId, referrerUserId: owner.id, refereeUserId, purchaseId: crypto.randomUUID(), platformNetAgorot: 1000 },
-    { enabled: true, params: { clusterSize: 3, windowHours: 4 } }))
+    const result = await db.transaction(async tx => {
+      const host = createPgliteFraudHostStore(tx)
+      return ipClusterAdapter.evaluate({ db: tx, host, ...await fraudParties(host, { referrerUserId: owner.id, refereeUserId }),
+        referralId, purchaseId: crypto.randomUUID(), platformNetAgorot: 1000 }, { enabled: true, params: { clusterSize: 3, windowHours: 4 } })
+    })
     expect(result).toMatchObject({ action: 'flag', codes: ['IP_CLUSTER'], detail: { clusterSize: 3 } })
   })
 

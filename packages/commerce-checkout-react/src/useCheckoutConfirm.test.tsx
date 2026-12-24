@@ -36,7 +36,7 @@ function Harness() {
   return (
     <div>
       <span data-testid="phase">{phase}</span>
-      <button onClick={() => void submit({ cartId: 'c1', priceMode: 'inclusive', currency: 'USD', buyerCountry: 'US' })}>submit</button>
+      <button onClick={() => void submit({ cartId: 'c1', currency: 'USD', buyerCountry: 'US' })}>submit</button>
       <button onClick={() => void confirm({ returnUrl: RETURN_URL })}>confirm</button>
     </div>
   )
@@ -72,7 +72,7 @@ describe('useCheckoutConfirm', () => {
       const { phase, submit } = useCheckout()
       const { confirm } = useCheckoutConfirm()
       useLayoutEffect(() => { if (phase === 'awaiting_payment') void confirm({ returnUrl: RETURN_URL }) }, [confirm, phase])
-      return <button onClick={() => void submit({ cartId: 'c1', priceMode: 'inclusive', currency: 'USD', buyerCountry: 'US' })}>submit</button>
+      return <button onClick={() => void submit({ cartId: 'c1', currency: 'USD', buyerCountry: 'US' })}>submit</button>
     }
     render(<CheckoutProvider client={cardClient(vi.fn().mockResolvedValue({ status: 'charging' }))} cartId="c1"><Eager /></CheckoutProvider>)
     screen.getByText('submit').click()

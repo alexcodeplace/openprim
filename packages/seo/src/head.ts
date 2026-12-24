@@ -29,7 +29,7 @@ export function renderHead<L extends string>({ title, description, urls, locale,
   const locales = Object.keys(urls) as L[]
   for (const each of locales) assertWhole(urls[each], `urls.${each}`)
   if (image) assertWhole(image, 'image')
-  const languages = locales.length > 1 ? buildHrefLangs(locales, locale, (each) => urls[each]) : []
+  const languages = locales.length > 1 ? buildHrefLangs(locales, (each) => urls[each]) : []
 
   return [
     `<title>${escapeHtml(title)}</title>`,

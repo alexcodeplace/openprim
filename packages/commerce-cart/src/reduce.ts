@@ -1,7 +1,12 @@
 import { CartValidationError, MixedCurrencyError } from './errors.js'
 import type { Cart, CartAction, CartLine } from './types.js'
 
-function computeSubtotal(lines: CartLine[]): bigint {
+/** The most that the database holds for one line. */
+export const MAX_QTY = 2_147_483_647
+
+export const emptyCart = (id: string): Cart => ({ id, currency: '', lines: [], subtotal: 0n })
+
+export function subtotalOf(lines: CartLine[]): bigint {
   return lines.reduce((sum, line) => sum + line.price.amount * BigInt(line.qty), 0n)
 }
 
@@ -15,7 +20,7 @@ function cloneCart(cart: Cart): Cart {
 }
 
 function assertPositiveIntegerQty(qty: number): void {
-  if (!Number.isInteger(qty) || qty <= 0) {
+  if (!Number.isInteger(qty) || qty <= 0 || qty > MAX_QTY) {
     throw new CartValidationError('qty')
   }
 }
@@ -41,6 +46,7 @@ export function cartReduce(state: Cart, action: CartAction): Cart {
 
       let lines: CartLine[]
       if (existingIndex >= 0) {
+        assertPositiveIntegerQty(state.lines[existingIndex]!.qty + action.qty)
         lines = state.lines.map((line, index) =>
           index === existingIndex
             ? {
@@ -68,16 +74,16 @@ export function cartReduce(state: Cart, action: CartAction): Cart {
         id: state.id,
         currency,
         lines,
-        subtotal: computeSubtotal(lines),
+        subtotal: subtotalOf(lines),
       }
     }
 
     case 'setQty': {
       assertPositiveIntegerQty(action.qty)
 
-      const lineIndex = state.lines.findIndex((line) => line.lineId === action.lineId)
+      const lineIndex = state.lines.findIndex((line) => line.variantId === action.variantId)
       if (lineIndex < 0) {
-        throw new CartValidationError('lineId')
+        throw new CartValidationError('variantId')
       }
 
       const lines = state.lines.map((line, index) =>
@@ -88,36 +94,30 @@ export function cartReduce(state: Cart, action: CartAction): Cart {
         id: state.id,
         currency: state.currency,
         lines,
-        subtotal: computeSubtotal(lines),
+        subtotal: subtotalOf(lines),
       }
     }
 
     case 'removeLine': {
-      const lineIndex = state.lines.findIndex((line) => line.lineId === action.lineId)
+      const lineIndex = state.lines.findIndex((line) => line.variantId === action.variantId)
       if (lineIndex < 0) {
         return cloneCart(state)
       }
 
       const lines = state.lines
-        .filter((line) => line.lineId !== action.lineId)
+        .filter((line) => line.variantId !== action.variantId)
         .map((line) => ({ ...line, price: { ...line.price } }))
 
       return {
         id: state.id,
-        currency: state.lines.length === 1 ? '' : state.currency,
+        currency: lines.length === 0 ? '' : state.currency,
         lines,
-        subtotal: computeSubtotal(lines),
+        subtotal: subtotalOf(lines),
       }
     }
 
-    case 'clear': {
-      return {
-        id: state.id,
-        currency: '',
-        lines: [],
-        subtotal: 0n,
-      }
-    }
+    case 'clear':
+      return emptyCart(state.id)
   }
 }
 

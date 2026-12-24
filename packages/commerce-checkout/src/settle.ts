@@ -7,10 +7,15 @@ import {
   lineRefundStates,
   type Order,
   type OrdersSchema,
+  type OrderStatus,
 } from '@openprim/commerce-orders'
 import type { PostgresTransaction } from '@openprim/db'
+import { system } from '@openprim/util/actor'
 import { FulfillmentIncompleteError, OrderNotChargeableError } from './errors.js'
 import type { CheckoutDeps } from './types.js'
+
+/** Paid, and nothing is left to deliver by itself. */
+const DELIVERED: ReadonlySet<OrderStatus> = new Set(['fulfilled', 'completed', 'partially_refunded', 'refunded', 'unfulfillable'])
 
 /** Ownership is checked under the same row lock as each legacy settlement branch. */
 async function assertLegacySettlement<S extends OrdersSchema>(tx: PostgresTransaction<S>, orderId: string): Promise<void> {
@@ -22,23 +27,15 @@ export async function settleCheckout<S extends OrdersSchema>(
   deps: CheckoutDeps<S>,
   orderId: string,
   providerRef: string,
-  providerAmount?: number,
+  providerAmount?: bigint,
   providerCurrency?: string,
 ): Promise<Order> {
-  // Trust-boundary floor: a webhook-supplied fractional amount must reject with
-  // the typed error, never leak a bare BigInt RangeError from the compare below.
-  if (providerAmount !== undefined && !Number.isInteger(providerAmount)) {
-    throw new OrderNotChargeableError(orderId)
-  }
-
   let paidOrder: Order
 
   if (providerRef === '') {
     const loaded = await deps.db.transaction(async (tx) => {
       await assertLegacySettlement(tx, orderId)
-      const order = await getOrderById(tx as unknown as PostgresTransaction<OrdersSchema>, orderId, {
-        isAdmin: true,
-      })
+      const order = await getOrderById(tx as unknown as PostgresTransaction<OrdersSchema>, system, orderId)
       if (!order) {
         throw new OrderNotChargeableError(orderId)
       }
@@ -47,7 +44,7 @@ export async function settleCheckout<S extends OrdersSchema>(
 
     if (loaded.status === 'paid') {
       paidOrder = loaded
-    } else if (loaded.status === 'charging') {
+    } else if (loaded.status === 'charging' || DELIVERED.has(loaded.status)) {
       return loaded
     } else {
       throw new OrderNotChargeableError(orderId)
@@ -57,11 +54,11 @@ export async function settleCheckout<S extends OrdersSchema>(
       await assertLegacySettlement(tx, orderId)
       const ordersTx = tx as unknown as PostgresTransaction<OrdersSchema>
       if (providerAmount !== undefined || providerCurrency !== undefined) {
-        const preOrder = await getOrderById(ordersTx, orderId, { isAdmin: true })
+        const preOrder = await getOrderById(ordersTx, system, orderId)
         if (!preOrder) {
           throw new OrderNotChargeableError(orderId)
         }
-        if (providerAmount !== undefined && BigInt(providerAmount) < preOrder.total) {
+        if (providerAmount !== undefined && providerAmount < preOrder.total) {
           throw new OrderNotChargeableError(orderId)
         }
         if (providerCurrency !== undefined && providerCurrency.toUpperCase() !== preOrder.currency.toUpperCase()) {
@@ -69,7 +66,7 @@ export async function settleCheckout<S extends OrdersSchema>(
         }
       }
       const nowPaid = await markPaid(ordersTx, orderId, providerRef)
-      const order = await getOrderById(ordersTx, orderId, { isAdmin: true })
+      const order = await getOrderById(ordersTx, system, orderId)
       if (!order) {
         throw new OrderNotChargeableError(orderId)
       }

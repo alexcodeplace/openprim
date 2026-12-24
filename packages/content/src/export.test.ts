@@ -1,80 +1,134 @@
-import { afterEach, describe, expect, it } from 'vitest'
 import { sql } from 'drizzle-orm'
-import { lifecycleFixture, admin, reader, bookType } from './lifecycle.test-helpers.js'
-import { canonicalContentMigrationHash } from './migrations/content-model.js'
-import { normalizeContentTypeDefinition } from './registry.js'
-import { exportContent, type ContentExportAudit } from './export.js'
-import { parseContentImport, type ContentImportLimits } from './import.js'
-import type { ContentPrincipal } from './authz.js'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { system, type Actor } from '@openprim/util/actor'
+import { bothDatabases } from './d1-harness.js'
+import { createEntry, publish, setEntryPassword, updateEntry } from './entries.js'
+import { parseContentImport } from './import.js'
+import { exportContent } from './migrate.js'
+import type { ContentPasswordAdapter } from './model.js'
+import { registerContentTypes } from './register.js'
+import { defineContentType } from './registry.js'
+import { pushSchema } from './tables.js'
 
-const fixed='2026-08-22T00:00:00.000Z'
-const entryId='33333333-3333-4333-8333-333333333333'
-const revisionId='44444444-4444-4444-8444-444444444444'
-const limits:ContentImportLimits=Object.freeze({maxBytes:2_000_000,maxDefinitions:100,maxEntries:100,maxRevisions:100,batchSize:10})
-let stop:(()=>Promise<void>)|undefined
-afterEach(async()=>{await stop?.();stop=undefined})
-
-async function fixture(){const value=await lifecycleFixture();stop=value.stop;return value.db}
-async function insertProtectedEntry(db:Awaited<ReturnType<typeof fixture>>){
-  await db.execute(sql`INSERT INTO content_entries (id,slug,type,title,body,status,visibility,published_at,author,created_at,updated_at,parent_id,menu_order,template_key,excerpt,featured_media,comment_status,ping_status,sticky,format,deleted_at,last_edited_by,type_definition_revision,status_definition_revision)
-    VALUES (${entryId},'exported-book','book','Exported Book','Body','draft','public',NULL,'admin',${fixed},${fixed},NULL,0,'default','Excerpt',NULL,'open','closed',false,NULL,NULL,'admin',1,1)`)
-  await db.execute(sql`INSERT INTO content_password_credentials (entry_id,credential_version,credential,created_at,updated_at) VALUES (${entryId},'cred-v1','HASH-SECRET-MUST-NOT-EXPORT',${fixed},${fixed})`)
-  await db.execute(sql`INSERT INTO content_revisions (id,entry_id,title,body,slug,type,term_ids,snapshot,editor,created_at) VALUES (${revisionId},${entryId},'Exported Book','Body','exported-book','book',${JSON.stringify([])},${JSON.stringify({title:'Exported Book',body:'Body',visibility:'public',passwordProtected:true})},'admin',${fixed})`)
+const types = [
+  { key: 'book', name: 'Book', public: true, taxonomies: ['tag'] }, { key: 'page', name: 'Page', public: true },
+  { ...defineContentType({ key: 'note', name: 'Note', public: true }), canExport: false },
+]
+const limits = { maxBytes: 2_000_000, maxDefinitions: 100, maxEntries: 100, maxRevisions: 100, batchSize: 10 }
+const options = { sanitize: (html: string) => html }
+const passwords: ContentPasswordAdapter = {
+  hash: async (password) => ({ credential: `hashed ${password}`, version: 'v1' }), verify: async () => true, issueProof: async () => 'proof', verifyProof: async () => true,
 }
-async function advanceType(db:Awaited<ReturnType<typeof fixture>>,canExport:boolean){
-  const definition=normalizeContentTypeDefinition({...bookType(),canExport,description:canExport?'Revision two':'Revision two export disabled'}),hash=await canonicalContentMigrationHash(definition)
-  await db.execute(sql`UPDATE content_type_definitions SET version=2,current_revision=2,canonical_hash=${hash},definition=${JSON.stringify(definition)},updated_at=${fixed} WHERE key='book'`)
-  await db.execute(sql`INSERT INTO content_definition_versions (definition_kind,definition_key,revision,canonical_hash,definition,origin,created_at) VALUES ('type','book',2,${hash},${JSON.stringify(definition)},'db',${fixed})`)
-}
-const audit:ContentExportAudit=Object.freeze({recordOverride:async()=>{}})
+const having = (...more: string[]): Actor => ({ userId: 'helper', capabilities: ['content.export', ...more] })
+const [parent, tag, old] = ['a', 'b', 'c'].map((letter) => `00000000-0000-4000-8000-00000000000${letter}`) as [string, string, string]
+let count = 0
 
-describe('native content export',()=>{
-  it('exports historical definition pins and revisions without password credentials, and round-trips through the parser',async()=>{
-    const db=await fixture();await insertProtectedEntry(db);await advanceType(db,true)
-    const bundle=await db.transaction((tx)=>exportContent(tx,admin,{typeKeys:['book'],includeRevisions:true,limits},{audit}))
-    expect(bundle.types).toHaveLength(1);expect(bundle.statuses.length).toBeGreaterThan(0);expect(bundle.entries).toHaveLength(1);expect(bundle.revisions).toHaveLength(1)
-    const type=bundle.types[0] as Record<string,unknown>,versions=type.versions as readonly Record<string,unknown>[],entry=bundle.entries[0] as Record<string,unknown>
-    expect(type).toMatchObject({key:'book',revision:2,version:2});expect(versions.map((item)=>item.revision)).toEqual([1,2]);expect(entry).toMatchObject({id:entryId,typeDefinitionRevision:1,statusDefinitionRevision:1});expect(entry).toHaveProperty('passwordProtected',true)
-    expect(bundle.revisions[0]).toMatchObject({ id: revisionId, snapshot: { passwordProtected: true } })
-    const serialized=JSON.stringify(bundle);expect(serialized).not.toContain('HASH-SECRET-MUST-NOT-EXPORT');expect(serialized.toLowerCase()).not.toContain('credential')
-    const parsed=await parseContentImport(new TextEncoder().encode(serialized),limits);expect(parsed).toEqual(bundle)
+describe.each(await bothDatabases())('the file with all content on %s', (name, { db, stop }) => {
+  beforeAll(async () => {
+    await pushSchema(db)
+    await registerContentTypes(db, types)
+    for (const [id, slug, above, depth] of [[parent, 'music', null, 0], [tag, 'live', parent, 1], [old, 'earlier', null, 0]] as const) {
+      await db.execute(sql`INSERT INTO content_terms (id, taxonomy, slug, name, parent_id, depth, created_at) VALUES (${id}, 'tag', ${slug}, ${slug}, ${above}, ${depth}, '2026-03-01T10:00:00.000Z')`)
+    }
+  })
+  afterAll(() => stop())
+  const entry = (type: string, more: object = {}) => createEntry(db, system, { type, slug: `entry-${++count}`, title: 'One', body: 'The text', ...more }, options)
+  const forbidden = (types: string) => ({ name: 'ContentMigrateError', code: 'forbidden', detail: expect.stringContaining(types) })
+
+  it('has the entries with their terms, types, statuses and versions, and the staged import reads it', async () => {
+    const { id } = await entry('book', { termIds: [old] })
+    await updateEntry(db, system, id, { title: 'Two', termIds: [tag] }, options)
+    const file = await exportContent(db, having('book.editOthers'), { types: ['book'], revisions: true })
+    expect(file.entries).toMatchObject([{ id, title: 'Two', terms: [{ slug: 'live' }] }])
+    expect(file.terms!.map(({ slug }) => slug).sort()).toEqual(['earlier', 'live', 'music'])
+    expect(file).toMatchObject({ types: [{ key: 'book', versions: [{ revision: 1 }] }], revisions: [{ entryId: id, title: 'One', termIds: [old], snapshot: { body: 'The text' } }] })
+    expect(file.statuses).toContainEqual(expect.objectContaining({ key: 'draft' }))
+
+    const read = (value: object) => parseContentImport(new TextEncoder().encode(JSON.stringify(value)), limits)
+    const bundle = await read(file)
+    expect(bundle).toMatchObject({ entries: [{ id, termIds: [tag] }], taxonomies: [{ key: 'tag' }], revisions: [{ termIds: [old] }] })
+    expect(await read(bundle)).toEqual(bundle) // files of the earlier kind
+    await expect(read({ ...file, types: [] })).rejects.toMatchObject({ code: 'validation' })
+    await expect(read({ ...file, more: 1 })).rejects.toMatchObject({ code: 'validation', field: 'more' })
+    expect(await exportContent(db, having(), { types: ['book'] })).not.toHaveProperty('revisions')
   })
 
-  it('exports the versions of an entry only for a person who may edit it', async () => {
-    const db = await fixture()
-    await insertProtectedEntry(db)
-    await db.execute(sql`UPDATE content_entries SET status = 'published' WHERE id = ${entryId}`)
-    const run = (capabilities: string[], includeRevisions: boolean) => db.transaction((tx) => exportContent(tx, { id: 'other', capabilities: new Set(capabilities) },
-      { typeKeys: ['book'], includeRevisions, limits }, { audit }))
-    const read = ['read', 'read_protected']
-    expect((await run(read, false)).entries).toHaveLength(1)
-    await expect(run(read, true)).rejects.toMatchObject({ name: 'ContentAuthorizationError', operation: 'edit' })
-    expect((await run([...read, 'edit_others', 'edit_published'], true)).revisions).toHaveLength(1)
+  it('needs content.export, and the right to change the entries for their versions', async () => {
+    await expect(exportContent(db, { userId: 'u', capabilities: ['book.editOthers'] })).rejects.toMatchObject({ name: 'PermissionDeniedError' })
+    await expect(exportContent(db, having(), { types: ['book'], revisions: true })).rejects.toMatchObject(forbidden('of book'))
+    await publish(db, system, (await entry('book')).id)
+    await expect(exportContent(db, having('book.editOthers'), { types: ['book'], revisions: true })).rejects.toMatchObject(forbidden('of book'))
+    expect((await exportContent(db, having('book.editOthers', 'book.editPublished'), { types: ['book'], revisions: true })).entries).toHaveLength(2)
   })
 
-  it('rejects a credential in a stored revision even when valid protection state is present', async () => {
-    const db = await fixture()
-    await insertProtectedEntry(db)
-    const snapshot = JSON.stringify({ passwordProtected: false, metadata: { credential: 'blocked' } })
-    await db.execute(sql`UPDATE content_revisions SET snapshot = ${snapshot} WHERE id = ${revisionId}`)
-    await expect(db.transaction((tx) => exportContent(tx, admin, { typeKeys: ['book'], includeRevisions: true, limits }, { audit })))
-      .rejects.toMatchObject({ code: 'integrity', field: 'revision.snapshot.metadata.credential' })
+  it('needs readProtected of every type with a password, and names them', async () => {
+    const protectedOnes = [await entry('page'), await entry('book')]
+    expect((await exportContent(db, having(), { types: ['page'] })).entries).toMatchObject([{ body: 'The text' }])
+    for (const { id } of protectedOnes) await setEntryPassword(db, system, id, 'open', { passwords })
+    await expect(exportContent(db, having(), { types: ['page', 'book'] })).rejects.toMatchObject(forbidden('of book, page'))
+    await expect(exportContent(db, having('book.readProtected'), { types: ['page', 'book'] })).rejects.toMatchObject(forbidden('of page'))
+    for (const actor of [having('book.readProtected', 'page.readProtected'), system]) {
+      const file = await exportContent(db, actor, { types: ['page', 'book'] })
+      expect(file.entries.filter(({ passwordProtected }) => passwordProtected).map(({ body }) => body)).toEqual(['The text', 'The text'])
+      expect(JSON.stringify(file)).not.toContain('hashed')
+    }
   })
 
-  it('preflights read authority before entry lookup and requires audited manageType override for canExport=false',async()=>{
-    const db=await fixture();await advanceType(db,false)
-    const none:ContentPrincipal=Object.freeze({id:'none',capabilities:new Set<string>()})
-    await db.execute(sql`ALTER TABLE content_entries RENAME TO content_entries_hidden`)
-    await expect(db.transaction((tx)=>exportContent(tx,none,{typeKeys:['book'],includeRevisions:false,limits},{audit}))).rejects.toMatchObject({name:'ContentAuthorizationError'})
+  it('needs manageType of a type that is not for export', async () => {
+    await expect(exportContent(db, having('book.readProtected', 'page.readProtected'))).rejects.toMatchObject(forbidden('of note'))
+    const file = await exportContent(db, having('book.readProtected', 'page.readProtected', 'note.manageType'))
+    expect(file.types).toHaveLength(3)
   })
 
-  it('fails closed on canExport=false override denial/audit failure and records a successful override',async()=>{
-    const db=await fixture();await insertProtectedEntry(db);await advanceType(db,false)
-    await expect(db.transaction((tx)=>exportContent(tx,admin,{typeKeys:['book'],includeRevisions:false,limits},{audit}))).rejects.toMatchObject({code:'forbidden'})
-    await expect(db.transaction((tx)=>exportContent(tx,reader,{typeKeys:['book'],includeRevisions:false,limits,overrideCanExport:{reason:'migration',operationId:'export:denied'}},{audit}))).rejects.toMatchObject({name:'ContentAuthorizationError'})
-    await expect(db.transaction((tx)=>exportContent(tx,admin,{typeKeys:['book'],includeRevisions:false,limits,overrideCanExport:{reason:'migration',operationId:'export:audit-fail'}},{audit:{recordOverride:async()=>{throw new Error('audit failed')}}}))).rejects.toThrow('audit failed')
-    const calls:{typeKeys:readonly string[];reason:string;operationId:string}[]=[]
-    const bundle=await db.transaction((tx)=>exportContent(tx,admin,{typeKeys:['book'],includeRevisions:false,limits,overrideCanExport:{reason:'migration',operationId:'export:ok'}},{audit:{recordOverride:async(_tx,_principal,typeKeys,override)=>{calls.push({typeKeys,reason:override.reason,operationId:override.operationId})}}}))
-    expect(calls).toEqual([{typeKeys:['book'],reason:'migration',operationId:'export:ok'}]);expect(bundle.entries).toHaveLength(1)
+  it('has the statuses that the versions had', async () => {
+    await registerContentTypes(db, [...types, { key: 'notice', name: 'Notice', public: true }])
+    const { id } = await entry('notice')
+    await updateEntry(db, system, id, { title: 'Two' }, options)
+    await publish(db, system, id)
+    const file = await exportContent(db, system, { types: ['notice'], revisions: true })
+    expect(file.statuses!.map((status) => (status as { key: string }).key)).toEqual(expect.arrayContaining(['draft', 'published']))
+  })
+
+  it('never has something that looks like a password', async () => {
+    const { id } = await entry('page')
+    await updateEntry(db, system, id, { title: 'Two' }, options)
+    await db.execute(sql`UPDATE content_revisions SET snapshot = ${JSON.stringify({ metadata: { credential: 'blocked' } })} WHERE entry_id = ${id}`)
+    await expect(exportContent(db, system, { types: ['page'], revisions: true })).rejects.toMatchObject({ detail: expect.stringContaining('snapshot.metadata.credential') })
+  })
+
+  it('says so when there is no such type, and when no type is chosen', async () => {
+    await expect(exportContent(db, system, { types: ['page', 'pages'] })).rejects.toMatchObject({ code: 'invalid', detail: expect.stringMatching(/ pages$/) })
+    await expect(exportContent(db, system, { types: [] })).rejects.toMatchObject({ code: 'invalid' })
+  })
+
+  it('has entries of a type that is not registered here, or that names no rights, and asks for the rights that it would get', async () => {
+    const file = (...more: string[]) => exportContent(db, having('content.export', ...more), { types: ['old', 'bare'], revisions: true })
+    await db.execute(sql`INSERT INTO content_type_definitions (key, origin, version, active, current_revision, canonical_hash, definition, created_at, updated_at)
+      VALUES ('bare', 'db', 1, true, 1, 'hash', '{}', '2026-03-01T10:00:00.000Z', '2026-03-01T10:00:00.000Z')`)
+    for (const type of ['old', 'bare']) {
+      const id = crypto.randomUUID()
+      await db.execute(sql`INSERT INTO content_entries (id, slug, type, title, body, status, visibility, author, created_at, updated_at, last_edited_by)
+        VALUES (${id}, ${type}, ${type}, 'Old', 'The text', 'draft', 'public', 'writer', '2026-03-01T10:00:00.000Z', '2026-03-01T10:00:00.000Z', 'writer')`)
+      await db.execute(sql`INSERT INTO content_password_credentials (entry_id, credential_version, credential, created_at, updated_at) VALUES (${id}, 'v1', 'hashed', '2026-03-01T10:00:00.000Z', '2026-03-01T10:00:00.000Z')`)
+    }
+    await expect(file()).rejects.toMatchObject(forbidden('readProtected, because entries have a password, of bare, old'))
+    await expect(file('old.readProtected', 'bare.readProtected')).rejects.toMatchObject(forbidden('of bare, old'))
+    const all = await file('old.readProtected', 'bare.readProtected', 'old.editOthers', 'bare.editOthers')
+    expect([all.entries.map(({ type }) => type).sort(), all.types!.length]).toEqual([['bare', 'old'], 1])
+    expect((await exportContent(db, system, { types: ['old', 'bare'], revisions: true })).entries).toHaveLength(2)
+  })
+
+  it.runIf(name === 'D1')('was all true at one moment', async () => {
+    const { id } = await entry('page', { title: 'Before' })
+    let changed = false
+    const busy = new Proxy(db, { get(client, key, self) {
+      if (key !== 'execute' || changed) return Reflect.get(client, key, self)
+      return async (query: Parameters<typeof db.execute>[0]) => {
+        changed = true
+        await updateEntry(db, system, id, { title: 'After' }, options)
+        return db.execute(query)
+      }
+    } })
+    expect((await exportContent(busy, system, { types: ['page'] })).entries.find((each) => each.id === id)).toMatchObject({ title: 'After' })
   })
 })

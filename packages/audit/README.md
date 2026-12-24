@@ -1,6 +1,6 @@
 # @openprim/audit
 
-An append-only audit log of who did what.
+An audit trail in your own database: who did what, to which record, and when. Save an entry in the same transaction as the change, and read the log of each customer page by page.
 
 More on the package page: [openprim.net/packages/audit](https://openprim.net/packages/audit)
 
@@ -10,9 +10,9 @@ npm install @openprim/audit @openprim/db drizzle-orm @electric-sql/pglite
 
 ```ts
 import { auditSchema, listAudit, logAudit, pushSchema } from '@openprim/audit'
-import { createPgliteClient } from '@openprim/db/postgres/pglite'
+import { pglite } from '@openprim/db/pglite'
 
-const db = createPgliteClient({ schema: auditSchema })
+const db = pglite(auditSchema)
 await pushSchema(db) // creates the tables, once
 
 const result = await logAudit(db, {
@@ -24,9 +24,9 @@ const result = await logAudit(db, {
 })
 if (!result.logged) console.error('audit write failed', result.error)
 
-const { items, nextCursor } = await listAudit(db, { tenant: 'acme', entityType: 'post' })
+const { items, nextCursor } = await listAudit(db, { tenantId: 'acme', entityType: 'post' })
 ```
 
-With Drizzle Kit, export the tables from your schema file instead of calling `pushSchema`. The example runs on PGlite, a Postgres that lives inside your process. In production, use another client from `@openprim/db`: a Postgres one, or `createD1Client` for Cloudflare D1. For D1 migration files, `auditD1Sql()` gives the statements.
+With Drizzle Kit, export the tables from your schema file instead of calling `pushSchema`. The example runs on PGlite, a Postgres that lives inside your process. In production, use another client from `@openprim/db`: a Postgres one, or `d1` for Cloudflare D1. For D1 migration files, `auditD1Sql()` gives the statements.
 
 `logAudit` returns `{ logged: false, error }` if the write fails, so you can decide what to do about it. Call it after your transaction commits. To save the entry in the same transaction as your change, insert into `auditLog` yourself.

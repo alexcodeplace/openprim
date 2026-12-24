@@ -2,9 +2,11 @@ import { parseAddress, parseAddresses } from './address.js'
 import { checkApiKey } from './api-key.js'
 import { refuseFiles } from './files.js'
 import {
+  createMail,
   MailProviderError,
   MailValidationError,
   type AttachmentSupport,
+  type CreateMailOpts,
   type MailAdapter,
   type MailMessage,
   type MailResult,
@@ -12,9 +14,8 @@ import {
 } from './index.js'
 import { pairs } from './pairs.js'
 
-export type SendGridAdapterConfig<M extends MailMessage = PlainMailMessage> = {
-  apiKey: string
-  fetchImpl?: typeof fetch
+export type SendGridOptions<M extends MailMessage = PlainMailMessage> = CreateMailOpts & {
+  fetch?: typeof fetch
   /** `sendgridAttachments` from `@openprim/mail/attachments`. */
   attachments?: AttachmentSupport<'sendgrid', M>
 }
@@ -33,14 +34,11 @@ function categoriesFromTags(tags: Record<string, string> | undefined): string[] 
  * `MailMessage.idempotencyKey` is intentionally not forwarded. Hosts that retry
  * this adapter must deduplicate the send job through the jobs IdempotencyStore.
  */
-export function makeSendGridAdapter<M extends MailMessage = PlainMailMessage>({
-  apiKey,
-  fetchImpl = fetch,
-  attachments,
-}: SendGridAdapterConfig<M>): MailAdapter<M> {
-  return {
+export function sendgrid<M extends MailMessage = PlainMailMessage>(apiKey: string, options: SendGridOptions<M> = {}): MailAdapter<M> {
+  const { fetch: fetchImpl = fetch, attachments } = options
+  checkApiKey(apiKey)
+  return createMail<M>({
     async send(msg: M): Promise<MailResult> {
-      checkApiKey(apiKey)
       const content = [
         ...(msg.text ? [{ type: 'text/plain', value: msg.text }] : []),
         ...(msg.html ? [{ type: 'text/html', value: msg.html }] : []),
@@ -94,5 +92,5 @@ export function makeSendGridAdapter<M extends MailMessage = PlainMailMessage>({
 
       return { id, provider: 'sendgrid' }
     },
-  }
+  }, options)
 }

@@ -9,64 +9,18 @@
  *     → seo metadata projection + feed syndication
  *
  * The security property under test is FAIL-CLOSED composition: an unauthenticated caller is rejected
- * BEFORE any content row is written; an authenticated non-publisher hits ContentAuthzError on publish
+ * BEFORE any content row is written; an authenticated non-publisher hits access-denied on publish
  * with no published row.
  */
 import { beforeEach, describe, expect, it } from 'vitest'
-import {
-  InvalidSessionError,
-  getSession,
-  type AuthEngine,
-  type Principal,
-} from '@openprim/auth'
-import {
-  ContentAuthzError,
-  contentEntries,
-  getBySlug,
-  list,
-  publish,
-  put as putRaw,
-  type Actor,
-  type ContentInput,
-  type EntityRef,
-  type StoreOpts,
-} from '@openprim/content'
+import { InvalidSessionError, type Auth, type AuthRequest } from '@openprim/auth'
+import { contentEntries, createEntry, getEntry, listEntries, publish, type ContentEntry } from '@openprim/content'
 import { toFeed, type FeedMeta } from '@openprim/content/feed'
-import { bearer, createFakeAuthEngine } from '../src/blueprints/cms/wiring/auth'
-import {
-  actorFromPrincipal,
-  createContentDb,
-  type ContentDb,
-  type SeededContent,
-} from '../src/blueprints/cms/wiring/content'
+import { bearer, createExampleAuth, stranger } from '../src/blueprints/cms/wiring/auth'
+import { createContentDb, ROLES, type ContentDb, type SeededContent } from '../src/blueprints/cms/wiring/content'
 import { projectEntrySeo, type CmsSiteConfig, type EntrySeoMetadata } from '../src/blueprints/cms/wiring/seo'
 
-// Deterministic sanitizer for the test fixture.
-function sanitize(raw: string): string {
-  return raw
-    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-}
-
-// Inject the host sanitizer so existing call sites read against the OLD arity unchanged.
-function put(db: ContentDb, raw: ContentInput, actor: Actor, opts?: StoreOpts) {
-  return putRaw(db, raw, actor, sanitize, opts)
-}
-
-const EDITOR_PRINCIPAL: Principal = {
-  userId: 'editor-1',
-  sessionId: 's-editor',
-  roles: ['editor'],
-  capabilities: ['content:publish', 'content:edit-any'],
-}
-
-const AUTHOR_PRINCIPAL: Principal = {
-  userId: 'author-2',
-  sessionId: 's-author',
-  roles: ['author'],
-  capabilities: ['content:write'],
-}
+const options = { sanitize: (html: string) => html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '') }
 
 const SITE: CmsSiteConfig = {
   subdomain: 'cms',
@@ -82,14 +36,14 @@ const FEED_META: FeedMeta = {
 }
 
 type PublishDeps = {
-  authEngine: AuthEngine
+  auth: Auth<keyof typeof ROLES>
   db: ContentDb
   site: CmsSiteConfig
   feedMeta: FeedMeta
 }
 
 type PublishInput = {
-  callerHeaders: Headers
+  request: AuthRequest
   slug: string
   type: string
   title: string
@@ -97,8 +51,7 @@ type PublishInput = {
 }
 
 type PublishResult = {
-  ref: EntityRef
-  entry: NonNullable<Awaited<ReturnType<typeof getBySlug>>>
+  entry: ContentEntry
   seo: EntrySeoMetadata
   rss: string
   jsonFeed: string
@@ -111,33 +64,21 @@ type PublishResult = {
  */
 async function runEditorPublish(deps: PublishDeps, input: PublishInput): Promise<PublishResult> {
   // 1. AUTH — resolve the caller's identity; fail-closed before any content row is written.
-  const principal: Principal | null = await getSession(input.callerHeaders, deps.authEngine)
-  if (!principal) {
-    throw new InvalidSessionError('no session', 'missing_principal')
-  }
-  const actor = actorFromPrincipal(principal)
+  const actor = await deps.auth.require(input.request, 'author', new Headers())
 
-  // 2. CONTENT — create draft (object-level authz on modify is inside put).
-  const draft = await put(
-    deps.db,
-    { slug: input.slug, type: input.type, title: input.title, body: input.body },
-    actor,
-  )
+  // 2. CONTENT — a draft first. Each call checks the rights of this person.
+  const draft = await createEntry(deps.db, actor, { slug: input.slug, type: input.type, title: input.title, body: input.body }, options)
+  await publish(deps.db, actor, draft.id)
 
-  // 3. CONTENT AUTHZ + publish — assertCanPublish runs inside publish (ContentAuthzError if denied).
-  const ref = await publish(deps.db, draft.id, actor)
-
-  const entry = await getBySlug(deps.db, ref.type, ref.slug, null)
-  if (!entry || entry.status !== 'published') {
-    throw new Error('expected published entry after publish()')
-  }
-
-  const published = await list(deps.db, { status: 'published' }, null)
+  // 3. What a visitor gets now.
+  const entry = await getEntry(deps.db, null, { type: input.type, slug: input.slug })
+  if (!entry) throw new Error('expected published entry after publish()')
+  const { items: published } = await listEntries(deps.db, null)
   const seo = projectEntrySeo(entry, deps.site)
   const rss = toFeed(published, 'rss', deps.feedMeta)
   const jsonFeed = toFeed(published, 'json', deps.feedMeta)
 
-  return { ref, entry, seo, rss, jsonFeed }
+  return { entry, seo, rss, jsonFeed }
 }
 
 describe('blueprint: cms — editorial flow composes auth → content authz → publish → seo/feed', () => {
@@ -147,28 +88,25 @@ describe('blueprint: cms — editorial flow composes auth → content authz → 
   beforeEach(async () => {
     seeded = await createContentDb()
     deps = {
-      authEngine: createFakeAuthEngine(
-        new Map([
-          ['tok-editor', EDITOR_PRINCIPAL],
-          ['tok-author', AUTHOR_PRINCIPAL],
-        ]),
-      ),
+      auth: createExampleAuth(ROLES, {
+        'tok-editor': { userId: 'editor-1', sessionId: 's-editor', roles: ['editor'] },
+        'tok-author': { userId: 'author-2', sessionId: 's-author', roles: ['author'] },
+      }),
       db: seeded.db,
       site: SITE,
       feedMeta: FEED_META,
     }
   })
 
-  it('editor with publish capability: creates + publishes → EntityRef matches, feed + seo reflect title/slug', async () => {
+  it('editor with publish capability: creates + publishes → feed + seo reflect title/slug', async () => {
     const res = await runEditorPublish(deps, {
-      callerHeaders: bearer('tok-editor'),
+      request: bearer('tok-editor'),
       slug: 'hello-world',
       type: 'post',
       title: 'Hello World',
       body: '<p>Welcome</p>',
     })
 
-    expect(res.ref).toEqual({ id: res.entry.id, slug: 'hello-world', type: 'post' })
     expect(res.entry.status).toBe('published')
     expect(res.entry.title).toBe('Hello World')
 
@@ -187,7 +125,7 @@ describe('blueprint: cms — editorial flow composes auth → content authz → 
   it('unauthenticated caller: InvalidSessionError before any content row is written', async () => {
     await expect(
       runEditorPublish(deps, {
-        callerHeaders: new Headers(),
+        request: stranger,
         slug: 'ghost',
         type: 'post',
         title: 'Ghost',
@@ -199,22 +137,12 @@ describe('blueprint: cms — editorial flow composes auth → content authz → 
     expect(rows).toHaveLength(0)
   })
 
-  it('authenticated non-publisher: ContentAuthzError on publish, no published row', async () => {
-    const principal = await getSession(bearer('tok-author'), deps.authEngine)
-    expect(principal).not.toBeNull()
-    const actor = actorFromPrincipal(principal!)
+  it('authenticated non-publisher: access-denied on publish, no published row', async () => {
+    const actor = await deps.auth.require(bearer('tok-author'), 'author', new Headers())
+    const draft = await createEntry(deps.db, actor, { slug: 'draft-only', type: 'post', title: 'Draft Only', body: '' }, options)
+    await expect(publish(deps.db, actor, draft.id)).rejects.toMatchObject({ code: 'access-denied' })
 
-    const draft = await put(
-      deps.db,
-      { slug: 'draft-only', type: 'post', title: 'Draft Only', body: '' },
-      actor,
-    )
-    await expect(publish(deps.db, draft.id, actor)).rejects.toBeInstanceOf(ContentAuthzError)
-
-    const published = await list(deps.db, { status: 'published' }, actor)
-    expect(published).toHaveLength(0)
-
-    const stillDraft = await getBySlug(deps.db, 'post', 'draft-only', actor)
-    expect(stillDraft?.status).toBe('draft')
+    expect((await listEntries(deps.db, null)).items).toHaveLength(0)
+    expect((await getEntry(deps.db, actor, { type: 'post', slug: 'draft-only' }))?.status).toBe('draft')
   })
 })

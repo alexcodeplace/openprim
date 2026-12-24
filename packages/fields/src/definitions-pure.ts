@@ -1,7 +1,7 @@
 import type {
-  FieldDefinition as LegacyFieldDefinition,
-  FieldGroup as LegacyFieldGroup,
-  FieldValue as LegacyFieldValue,
+  SimpleFieldDefinition,
+  SimpleFieldGroup,
+  SimpleFieldValue,
 } from './model.js'
 import {
   canonicalFieldGroupHash,
@@ -13,10 +13,10 @@ import {
   type FieldValueNodeRow,
 } from './schema.js'
 
-function plainDefault(value: LegacyFieldValue | undefined): unknown {
+function plainDefault(value: SimpleFieldValue | undefined): unknown {
   if (value === undefined) return undefined
   if (value instanceof Date) return value.toISOString()
-  if (Array.isArray(value)) return value.map((item) => plainDefault(item as LegacyFieldValue))
+  if (Array.isArray(value)) return value.map((item) => plainDefault(item as SimpleFieldValue))
   if (typeof value === 'object' && value !== null) {
     const output: Record<string, unknown> = {}
     for (const [key, child] of Object.entries(value)) {
@@ -28,7 +28,7 @@ function plainDefault(value: LegacyFieldValue | undefined): unknown {
 }
 
 function sharedField(
-  field: LegacyFieldDefinition,
+  field: SimpleFieldDefinition,
 ): {
   key: string
   name: string
@@ -41,14 +41,15 @@ function sharedField(
   return {
     key: field.key,
     name: field.key,
-    label: field.label,
+    label: field.label || field.key,
     ...(field.help ? { instructions: field.help } : {}),
-    ...(field.required === undefined ? {} : { required: field.required }),
-    ...(defaultValue === undefined ? {} : { defaultValue }),
+    ...(field.required == null ? {} : { required: field.required }),
+    ...(defaultValue == null ? {} : { defaultValue }),
   }
 }
 
-export function legacyFieldToFinalDefinition(field: LegacyFieldDefinition): AnyFieldDefinition {
+/** Groups from the older tables can have `null` and empty texts where a full definition wants none. */
+export function legacyFieldToFinalDefinition(field: SimpleFieldDefinition): AnyFieldDefinition {
   const shared = sharedField(field)
   switch (field.type) {
     case 'text':
@@ -56,8 +57,8 @@ export function legacyFieldToFinalDefinition(field: LegacyFieldDefinition): AnyF
         ...shared,
         type: 'text',
         settings: {
-          ...(field.maxLength === undefined ? {} : { maxLength: field.maxLength }),
-          ...(field.pattern === undefined ? {} : { pattern: { source: field.pattern } }),
+          ...(field.maxLength == null ? {} : { maxLength: field.maxLength }),
+          ...(field.pattern ? { pattern: { source: field.pattern } } : {}),
         },
       } as AnyFieldDefinition
     case 'textarea':
@@ -66,7 +67,7 @@ export function legacyFieldToFinalDefinition(field: LegacyFieldDefinition): AnyF
         type: 'textarea',
         settings: {
           newline: 'preserve',
-          ...(field.maxLength === undefined ? {} : { maxLength: field.maxLength }),
+          ...(field.maxLength == null ? {} : { maxLength: field.maxLength }),
         },
       } as AnyFieldDefinition
     case 'number':
@@ -74,21 +75,22 @@ export function legacyFieldToFinalDefinition(field: LegacyFieldDefinition): AnyF
         ...shared,
         type: 'number',
         settings: {
-          ...(field.min === undefined ? {} : { min: field.min }),
-          ...(field.max === undefined ? {} : { max: field.max }),
-          ...(field.integer === undefined ? {} : { integer: field.integer }),
+          ...(field.min == null ? {} : { min: field.min }),
+          ...(field.max == null ? {} : { max: field.max }),
+          ...(field.integer == null ? {} : { integer: field.integer }),
         },
       } as AnyFieldDefinition
     case 'boolean':
       return { ...shared, type: 'boolean', settings: {} } as AnyFieldDefinition
     case 'select': {
-      const choices = Object.fromEntries(field.options.map((option) => [option.value, option.label]))
+      // An option without a value means that nothing is chosen, which every field allows now.
+      const choices = Object.fromEntries(field.options.filter(({ value }) => value !== '').map(({ value, label }) => [value, label || value]))
       return {
         ...shared,
         type: 'select',
         settings: {
           choices,
-          ...(field.multiple === undefined ? {} : { multiple: field.multiple }),
+          ...(field.multiple == null ? {} : { multiple: field.multiple }),
         },
       } as AnyFieldDefinition
     }
@@ -103,7 +105,8 @@ export function legacyFieldToFinalDefinition(field: LegacyFieldDefinition): AnyF
         },
       } as AnyFieldDefinition
     case 'color':
-      return { ...shared, type: 'color', settings: {} } as AnyFieldDefinition
+      // The short form has always taken a colour with transparency.
+      return { ...shared, type: 'color', settings: { alpha: true } } as AnyFieldDefinition
     case 'url':
       return {
         ...shared,
@@ -134,26 +137,26 @@ export function legacyFieldToFinalDefinition(field: LegacyFieldDefinition): AnyF
   }
 }
 
-export function legacyFieldGroupToFinalDefinition(group: LegacyFieldGroup): FieldGroup {
+export function legacyFieldGroupToFinalDefinition(group: SimpleFieldGroup): FieldGroup {
   const location = [[
     { parameter: 'entityType', operator: 'eq' as const, value: group.location.entityType },
-    ...(group.location.subType === undefined
+    ...(group.location.subType == null
       ? []
       : [{ parameter: 'subType', operator: 'eq' as const, value: group.location.subType }]),
   ]]
 
   return Object.freeze({
     key: group.key,
-    title: group.label,
+    title: group.label || group.key,
     fields: Object.freeze(group.fields.map(legacyFieldToFinalDefinition)),
     location: Object.freeze(location.map((rules) => Object.freeze(rules))),
-    ...(group.position === undefined ? {} : { order: group.position }),
+    ...(group.position == null ? {} : { order: group.position }),
     active: true,
   }) as FieldGroup
 }
 
 export async function materializeLegacyFieldDefinitionVersion(
-  group: LegacyFieldGroup,
+  group: SimpleFieldGroup,
   origin: FieldsDefinitionOrigin = 'db',
 ): Promise<FieldDefinitionVersion> {
   const definition = legacyFieldGroupToFinalDefinition(group)

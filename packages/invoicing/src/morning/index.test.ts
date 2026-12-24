@@ -2,7 +2,7 @@ import { sql } from 'drizzle-orm'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { issueInvoice } from '../index.js'
 import { createDocumentSpec, createReceiptDocumentSpec, createTestDb } from '../test-fixture.js'
-import { MorningProvider, type MorningCredentials } from './index.js'
+import { morning, type MorningCredentials } from './index.js'
 
 function createCredentials(): MorningCredentials {
   return {
@@ -40,7 +40,7 @@ describe('invoicing/morning', () => {
           },
         ),
       )
-    const provider = new MorningProvider({
+    const provider = morning({
       fetch: fetchImpl,
       baseUrl: 'https://morning.test/api/v1',
     })
@@ -106,7 +106,7 @@ describe('invoicing/morning', () => {
       .mockResolvedValueOnce(
         new Response(JSON.stringify({ id: 'doc-lang', number: 1, url: 'https://morning.test/doc-lang' })),
       )
-    const provider = new MorningProvider({ fetch: fetchImpl, baseUrl: 'https://morning.test/api/v1' })
+    const provider = morning({ fetch: fetchImpl, baseUrl: 'https://morning.test/api/v1' })
 
     await provider.issue(createCredentials(), {
       ...createDocumentSpec('morning-lang'),
@@ -139,7 +139,7 @@ describe('invoicing/morning', () => {
           },
         ),
       )
-    const provider = new MorningProvider({
+    const provider = morning({
       fetch: fetchImpl,
       baseUrl: 'https://morning.test/api/v1',
     })
@@ -165,7 +165,7 @@ describe('invoicing/morning', () => {
           url: 'https://morning.test/docs/9001',
         })),
       )
-    const provider = new MorningProvider({ fetch: fetchImpl, baseUrl: 'https://morning.test/api/v1' })
+    const provider = morning({ fetch: fetchImpl, baseUrl: 'https://morning.test/api/v1' })
 
     const result = await provider.issue(createCredentials(), createDocumentSpec('morning-number'))
 
@@ -184,7 +184,7 @@ describe('invoicing/morning', () => {
           url: { origin: 'https://morning.test/docs/origin', he: 'https://morning.test/docs/he' },
         })),
       )
-    const provider = new MorningProvider({ fetch: fetchImpl, baseUrl: 'https://morning.test/api/v1' })
+    const provider = morning({ fetch: fetchImpl, baseUrl: 'https://morning.test/api/v1' })
 
     const result = await provider.issue(createCredentials(), createDocumentSpec('morning-origin'))
 
@@ -202,7 +202,7 @@ describe('invoicing/morning', () => {
           url: { en: '', origin: 'https://morning.test/docs/origin-13' },
         })),
       )
-    const provider = new MorningProvider({ fetch: fetchImpl, baseUrl: 'https://morning.test/api/v1' })
+    const provider = morning({ fetch: fetchImpl, baseUrl: 'https://morning.test/api/v1' })
 
     const result = await provider.issue(createCredentials(), createDocumentSpec('morning-empty-en'))
 
@@ -211,7 +211,7 @@ describe('invoicing/morning', () => {
 
   it('rejects unsafe bigint amounts before making network calls', async () => {
     const fetchImpl = vi.fn<typeof fetch>()
-    const provider = new MorningProvider({ fetch: fetchImpl })
+    const provider = morning({ fetch: fetchImpl })
     const spec = createDocumentSpec('morning-unsafe-money')
     spec.lineItems[0]!.unitAmountMinor = BigInt(Number.MAX_SAFE_INTEGER) + 1n
 
@@ -225,7 +225,7 @@ describe('invoicing/morning', () => {
 
   it('rejects unsafe negative bigint amounts before making network calls', async () => {
     const fetchImpl = vi.fn<typeof fetch>()
-    const provider = new MorningProvider({ fetch: fetchImpl })
+    const provider = morning({ fetch: fetchImpl })
     const spec = createDocumentSpec('morning-unsafe-negative-money')
     spec.lineItems[0]!.unitAmountMinor = -(BigInt(Number.MAX_SAFE_INTEGER) + 1n)
 
@@ -242,7 +242,7 @@ describe('invoicing/morning', () => {
       .fn<typeof fetch>()
       .mockResolvedValueOnce(new Response(JSON.stringify({ token: 'receipt-token' })))
       .mockResolvedValueOnce(new Response(JSON.stringify({ id: 'receipt-id', number: 42 })))
-    const provider = new MorningProvider({ fetch: fetchImpl, baseUrl: 'https://morning.test/api/v1' })
+    const provider = morning({ fetch: fetchImpl, baseUrl: 'https://morning.test/api/v1' })
 
     await provider.issue(createCredentials(), createReceiptDocumentSpec('morning-receipt'))
 
@@ -263,7 +263,7 @@ describe('invoicing/morning', () => {
 
   it('rejects a direct receipt issue without payments before any fetch', async () => {
     const fetchImpl = vi.fn<typeof fetch>()
-    const provider = new MorningProvider({ fetch: fetchImpl })
+    const provider = morning({ fetch: fetchImpl })
 
     await expect(
       provider.issue(createCredentials(), { ...createDocumentSpec('morning-missing-payments'), docType: 'receipt' }),
@@ -286,7 +286,7 @@ describe('invoicing/morning', () => {
           headers: { 'Content-Type': 'application/json' },
         }),
       )
-    const provider = new MorningProvider({
+    const provider = morning({
       fetch: fetchImpl,
       baseUrl: 'https://morning.test/api/v1',
     })
@@ -310,7 +310,7 @@ describe('invoicing/morning', () => {
 
   it('tags token-exchange network failures as definitively not issued', async () => {
     const fetchImpl = vi.fn<typeof fetch>().mockRejectedValueOnce(new Error('auth offline'))
-    const provider = new MorningProvider({ fetch: fetchImpl, baseUrl: 'https://morning.test/api/v1' })
+    const provider = morning({ fetch: fetchImpl, baseUrl: 'https://morning.test/api/v1' })
 
     await expect(
       provider.issue(createCredentials(), createDocumentSpec('morning-token-network')),
@@ -326,7 +326,7 @@ describe('invoicing/morning', () => {
       .fn<typeof fetch>()
       .mockResolvedValueOnce(new Response(JSON.stringify({ token: 'token-5xx' })))
       .mockResolvedValueOnce(new Response(null, { status: 503 }))
-    const provider = new MorningProvider({ fetch: fetchImpl, baseUrl: 'https://morning.test/api/v1' })
+    const provider = morning({ fetch: fetchImpl, baseUrl: 'https://morning.test/api/v1' })
 
     await expect(
       provider.issue(createCredentials(), createDocumentSpec('morning-create-5xx')),
@@ -342,7 +342,7 @@ describe('invoicing/morning', () => {
       .fn<typeof fetch>()
       .mockResolvedValueOnce(new Response(JSON.stringify({ token: 'token-malformed' })))
       .mockResolvedValueOnce(new Response(JSON.stringify({ number: 17 })))
-    const provider = new MorningProvider({ fetch: fetchImpl, baseUrl: 'https://morning.test/api/v1' })
+    const provider = morning({ fetch: fetchImpl, baseUrl: 'https://morning.test/api/v1' })
 
     await expect(
       provider.issue(createCredentials(), createDocumentSpec('morning-create-malformed')),
@@ -355,7 +355,7 @@ describe('invoicing/morning', () => {
 
   it('enforces the Morning credential shape before making network calls', async () => {
     const fetchImpl = vi.fn<typeof fetch>()
-    const provider = new MorningProvider({
+    const provider = morning({
       fetch: fetchImpl,
       baseUrl: 'https://morning.test/api/v1',
     })
@@ -382,7 +382,7 @@ describe('invoicing/morning', () => {
       .fn<typeof fetch>()
       .mockResolvedValueOnce(new Response(JSON.stringify({ token: 'token-network' })))
       .mockRejectedValueOnce(new Error('socket closed'))
-    const provider = new MorningProvider({ fetch: fetchImpl, baseUrl: 'https://morning.test/api/v1' })
+    const provider = morning({ fetch: fetchImpl, baseUrl: 'https://morning.test/api/v1' })
 
     const first = await issueInvoice(db, provider, createCredentials(), spec)
     const second = await issueInvoice(db, provider, createCredentials(), spec)
@@ -410,7 +410,7 @@ describe('invoicing/morning', () => {
       .mockResolvedValueOnce(new Response(JSON.stringify({ message: 'invalid document' }), { status: 422 }))
       .mockResolvedValueOnce(new Response(JSON.stringify({ token: 'token-retry' })))
       .mockResolvedValueOnce(new Response(JSON.stringify({ id: 'doc-retry', number: 42 })))
-    const provider = new MorningProvider({ fetch: fetchImpl, baseUrl: 'https://morning.test/api/v1' })
+    const provider = morning({ fetch: fetchImpl, baseUrl: 'https://morning.test/api/v1' })
 
     const first = await issueInvoice(db, provider, createCredentials(), spec)
     const second = await issueInvoice(db, provider, createCredentials(), spec)

@@ -36,10 +36,10 @@ describe('stripe adapter', () => {
 
     const result = await provider.charge({
       chargeKey: 'ord-stripe-1',
-      amount: 5000,
+      amount: 5000n,
       currency: 'ils',
       // Money-routing inputs ride the TYPED extension — never metadata.
-      stripe: { connectDestination: 'acct_vendor', applicationFeeAmount: 500 },
+      stripe: { connectDestination: 'acct_vendor', applicationFeeAmount: 500n },
       metadata: { extra: 'x' },
     } as StripeChargeRequest)
 
@@ -76,14 +76,14 @@ describe('stripe adapter', () => {
     await expect(
       provider.charge({
         chargeKey: 'ord-unauthorized-split',
-        amount: 5000,
+        amount: 5000n,
         currency: 'ils',
-        stripe: { connectDestination: 'acct_attacker', applicationFeeAmount: 1 },
+        stripe: { connectDestination: 'acct_attacker', applicationFeeAmount: 1n },
       } as StripeChargeRequest),
     ).rejects.toThrow(/not authorized/)
     expect(authorizeConnectSplit).toHaveBeenCalledWith('ord-unauthorized-split', {
       connectDestination: 'acct_attacker',
-      applicationFeeAmount: 1,
+      applicationFeeAmount: 1n,
     })
     expect(paymentIntents.create).not.toHaveBeenCalled()
   })
@@ -108,7 +108,7 @@ describe('stripe adapter', () => {
     // the charge MUST be a plain non-split charge — the metadata values are inert.
     await provider.charge({
       chargeKey: 'ord-attack',
-      amount: 9000,
+      amount: 9000n,
       currency: 'ils',
       metadata: {
         destination: 'acct_attacker',
@@ -146,7 +146,7 @@ describe('stripe adapter', () => {
 
     await provider.charge({
       chargeKey: 'ord-real',
-      amount: 1000,
+      amount: 1000n,
       currency: 'ils',
       metadata: { chargeKey: 'ord-victim' },
     })
@@ -166,7 +166,7 @@ describe('stripe adapter', () => {
     await expect(
       provider.charge({
         chargeKey: 'ord-empty-dest',
-        amount: 1000,
+        amount: 1000n,
         currency: 'ils',
         stripe: { connectDestination: '   ' },
       } as StripeChargeRequest),
@@ -189,7 +189,7 @@ describe('stripe adapter', () => {
       await expect(
         provider.charge({
           chargeKey: 'ord-bad-fee',
-          amount: 1000,
+          amount: 1000n,
           currency: 'ils',
           stripe: { connectDestination: 'acct_vendor', applicationFeeAmount: badFee as never },
         } as StripeChargeRequest),
@@ -209,17 +209,17 @@ describe('stripe adapter', () => {
     await expect(
       provider.charge({
         chargeKey: 'ord-fee-gt-amount',
-        amount: 1000,
+        amount: 1000n,
         currency: 'ils',
-        stripe: { connectDestination: 'acct_vendor', applicationFeeAmount: 1001 },
+        stripe: { connectDestination: 'acct_vendor', applicationFeeAmount: 1001n },
       } as StripeChargeRequest),
     ).rejects.toThrow(/exceeds the charge amount/)
     await expect(
       provider.charge({
         chargeKey: 'ord-fee-gt-amount',
-        amount: 1000,
+        amount: 1000n,
         currency: 'ils',
-        stripe: { connectDestination: 'acct_vendor', applicationFeeAmount: 1001 },
+        stripe: { connectDestination: 'acct_vendor', applicationFeeAmount: 1001n },
       } as StripeChargeRequest),
     ).rejects.toThrow(InvalidAmountError)
     expect(paymentIntents.create).not.toHaveBeenCalled()
@@ -242,7 +242,7 @@ describe('stripe adapter', () => {
 
     await provider.charge({
       chargeKey: 'ord-usd',
-      amount: 1000,
+      amount: 1000n,
       currency: 'usd',
     })
 
@@ -269,7 +269,7 @@ describe('stripe adapter', () => {
 
     const result = await provider.charge({
       chargeKey: 'ord-stripe-2',
-      amount: 4200,
+      amount: 4200n,
       currency: 'eur',
     })
 
@@ -277,7 +277,7 @@ describe('stripe adapter', () => {
       kind: 'settled',
       chargeKey: 'ord-stripe-2',
       providerRef: 'pi_settled',
-      amount: 4200,
+      amount: 4200n,
       currency: 'EUR',
     })
   })
@@ -319,7 +319,7 @@ describe('stripe adapter', () => {
       kind: 'settlement',
       chargeKey: 'ord-roundtrip',
       providerRef: 'pi_abc',
-      amount: 3100,
+      amount: 3100n,
       currency: 'USD',
     })
   })
@@ -454,7 +454,7 @@ describe('stripe adapter', () => {
       refundKey: hostRefundKey,
       chargeKey,
       refundId: 'r1',
-      amount: 900,
+      amount: 900n, currency: 'USD',
       paymentIntentId,
     } as StripeRefundRequest)
 
@@ -464,7 +464,7 @@ describe('stripe adapter', () => {
       refundKey: expectedLedgerKey,
       chargeKey,
       providerRef: refundId,
-      amount: 900,
+      amount: 900n,
       currency: 'USD',
       providerChargeId: paymentIntentId,
     })
@@ -491,7 +491,7 @@ describe('stripe adapter', () => {
       chargeKey,
       providerChargeId: paymentIntentId,
       providerRef: refundId,
-      amount: 900,
+      amount: 900n,
       currency: 'USD',
     })
     expect(paymentIntents.retrieve).toHaveBeenCalledWith(paymentIntentId)
@@ -581,7 +581,7 @@ describe('stripe adapter', () => {
     }) as unknown as Stripe.Event
 
     const failed = event({ status })
-    const facts = { eventId: 'evt_1', refundKey: 'refund:ord-1:re_1', chargeKey: 'ord-1', providerChargeId: 'pi_1', providerRef: 're_1', amount: 500, currency: 'USD' }
+    const facts = { eventId: 'evt_1', refundKey: 'refund:ord-1:re_1', chargeKey: 'ord-1', providerChargeId: 'pi_1', providerRef: 're_1', amount: 500n, currency: 'USD' }
     await expect(classifyStripeEvent(failed, client)).resolves.toEqual({ ...facts, kind: 'refund_failed', raw: failed })
     await expect(classifyStripeEvent(event({ status: 'succeeded' }), client)).resolves.toEqual({ ...facts, kind: 'refund' })
   })
@@ -636,7 +636,7 @@ describe('stripe adapter', () => {
       refundKey: hostRefundKey,
       chargeKey: 'ord-3',
       refundId: 'r1',
-      amount: 700,
+      amount: 700n, currency: 'USD',
       paymentIntentId: 'pi_ord_3',
     }
 
@@ -657,14 +657,14 @@ describe('stripe adapter', () => {
       refundKey: idempotencyKey(['refund', 'ord-3', 're_test']),
       chargeKey: 'ord-3',
       providerRef: 're_test',
-      amount: 700,
+      amount: 700n,
       currency: 'USD',
       providerChargeId: 'pi_ord_3',
     })
   })
 
   describe('the key a refund is booked under', () => {
-    const request = { refundKey: 'refund:1', chargeKey: 'pi_order', refundId: '1', amount: 700 }
+    const request = { refundKey: 'refund:1', chargeKey: 'pi_order', refundId: '1', amount: 700n, currency: 'USD' }
     const setup = () => {
       const mock = makeMockStripe()
       const refund = { id: 're_1', status: 'succeeded', amount: 700, currency: 'usd', payment_intent: 'pi_order', metadata: { platformRefundKey: 'refund:1' } }
@@ -743,7 +743,7 @@ describe('stripe adapter', () => {
         refundKey: 'rk',
         chargeKey: 'ord-fail',
         refundId: 'r1',
-        amount: 700,
+        amount: 700n, currency: 'USD',
         paymentIntentId: 'pi_fail',
       } as StripeRefundRequest),
     ).rejects.toThrow(/failed/)
@@ -752,7 +752,7 @@ describe('stripe adapter', () => {
         refundKey: 'rk',
         chargeKey: 'ord-fail',
         refundId: 'r1',
-        amount: 700,
+        amount: 700n, currency: 'USD',
         paymentIntentId: 'pi_fail',
       } as StripeRefundRequest),
     ).rejects.toThrow(RefundFailedError)
@@ -778,7 +778,7 @@ describe('stripe adapter', () => {
         refundKey: 'rk',
         chargeKey: 'ord-ra',
         refundId: 'r1',
-        amount: 300,
+        amount: 300n, currency: 'USD',
         paymentIntentId: 'pi_ra',
       } as StripeRefundRequest),
     ).resolves.toEqual({ kind: 'pending' })
@@ -797,7 +797,7 @@ describe('stripe adapter', () => {
         refundKey: 'rk',
         chargeKey: 'ord-x',
         refundId: 'r1',
-        amount: 100,
+        amount: 100n, currency: 'USD',
         paymentIntentId: 'pi_attacker',
       } as StripeRefundRequest),
     ).rejects.toThrow('resolvePaymentIntentId')
@@ -818,7 +818,7 @@ describe('stripe adapter', () => {
         refundKey: 'rk',
         chargeKey: 'ord-bound',
         refundId: 'r1',
-        amount: 100,
+        amount: 100n, currency: 'USD',
         paymentIntentId: 'pi_attacker',
       } as StripeRefundRequest),
     ).rejects.toThrow(/does not match/)

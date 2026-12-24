@@ -1,11 +1,11 @@
 import { createMetering, isEntitlementDeniedError, isQuotaExhaustedError, meteringSchema, pushSchema } from '@openprim/metering'
-import { createPgliteClient } from '@openprim/db/pglite'
+import { pglite } from '@openprim/db/pglite'
 import { afterAll, describe, expect, it, vi } from 'vitest'
 import { createEntitlements } from './index.js'
 import { monthlyLimits } from './monthly.js'
 import { createTestDb, seedTierGrant, setTestNow } from './test-fixture.js'
 
-const usageDb = createPgliteClient({ schema: meteringSchema })
+const usageDb = pglite(meteringSchema)
 await pushSchema(usageDb)
 afterAll(async () => { await usageDb.$client.close() })
 

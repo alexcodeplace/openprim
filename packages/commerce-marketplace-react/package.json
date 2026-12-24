@@ -5,13 +5,14 @@
     "access": "public",
     "registry": "https://registry.npmjs.org/"
   },
-  "description": "React hooks for a seller dashboard: products, orders and earnings.",
+  "description": "React hooks for a multi-vendor marketplace: a seller dashboard with products, orders and earnings.",
   "homepage": "https://openprim.net/packages/commerce-marketplace-react",
   "keywords": [
-    "seller-dashboard",
-    "vendor-dashboard",
     "marketplace",
     "multi-vendor",
+    "multi-vendor-marketplace",
+    "seller-dashboard",
+    "vendor-dashboard",
     "seller-payouts",
     "ecommerce",
     "react",
@@ -36,6 +37,11 @@
       "types": "./dist/settlement.d.ts",
       "import": "./dist/settlement.js",
       "default": "./dist/settlement.js"
+    },
+    "./purchase": {
+      "types": "./dist/purchase.d.ts",
+      "import": "./dist/purchase.js",
+      "default": "./dist/purchase.js"
     }
   },
   "files": [
@@ -52,7 +58,8 @@
     "@openprim/commerce-orders": "workspace:^",
     "@openprim/commerce-orders-react": "workspace:^",
     "@openprim/commerce-catalog-react": "workspace:^",
-    "@openprim/ledger": "workspace:^"
+    "@openprim/ledger": "workspace:^",
+    "@openprim/util": "workspace:^"
   },
   "peerDependencies": {
     "react": ">=18",

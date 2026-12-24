@@ -1,8 +1,8 @@
+import { sha256 } from '@openprim/util/crypto'
 import type { MailMessage } from '@openprim/mail'
 import type { TransactionalDatabase } from '@openprim/db'
-import { createPgliteClient } from '@openprim/db/pglite'
-import { createD1Client, type PortableQuerier } from '@openprim/db/sqlite/d1'
-import { hashToken } from '@openprim/util/tokens'
+import { pglite } from '@openprim/db/pglite'
+import { d1 as openprimD1, type PortableQuerier } from '@openprim/db/d1'
 import { startD1 } from '@tooling/vitest-config/d1'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createOtpEmail, OtpAttemptsExceededError, OtpExpiredError, type OtpStore } from '../otp-email.js'
@@ -11,12 +11,12 @@ import { dbOtpStore, otpCodes, otpSchema, pushSchema, type OtpSchema } from './d
 const SECRET = 'fixture-only secret with 32 characters'
 
 async function postgres() {
-  const db = createPgliteClient({ schema: otpSchema })
+  const db = pglite(otpSchema)
   return { db: db as PortableQuerier<OtpSchema>, stop: async () => { await db.$client.close() } }
 }
 async function d1() {
   const { binding, stop } = await startD1()
-  return { db: createD1Client(binding, { schema: otpSchema }) as PortableQuerier<OtpSchema>, stop }
+  return { db: openprimD1(binding, otpSchema) as PortableQuerier<OtpSchema>, stop }
 }
 
 describe.each([['PostgreSQL', postgres], ['D1', d1]] as const)('codes by email, kept in %s', (_name, start) => {
@@ -61,7 +61,7 @@ describe.each([['PostgreSQL', postgres], ['D1', d1]] as const)('codes by email, 
     const code = await issue('ann@example.com')
     const [row] = await rows()
     expect(row!.codeHash).toMatch(/^hmac:[\w-]{43}$/)
-    expect(row!.codeHash).not.toContain(await hashToken(code))
+    expect(row!.codeHash).not.toContain(await sha256(code))
 
     const store = dbOtpStore(db, { secret: SECRET })
     expect(await store.hashOtp('ann@example.com', code)).toBe(row!.codeHash)

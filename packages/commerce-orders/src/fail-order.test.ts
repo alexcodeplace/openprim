@@ -1,6 +1,6 @@
 import { eq } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
-import { createPgliteClient } from '@openprim/db/pglite'
+import { pglite } from '@openprim/db/pglite'
 import { claimForCharge } from './claim-for-charge.js'
 import { createOrder } from './create-order.js'
 import { isOrderNotChargeableError } from './errors.js'
@@ -13,7 +13,7 @@ const VARIANT_A = '11111111-1111-4111-8111-111111111111'
 const BUYER_ID = '33333333-3333-4333-8333-333333333333'
 
 async function freshDb() {
-  const db = createPgliteClient({ schema: ordersSchema })
+  const db = pglite(ordersSchema)
   await pushSchema(db)
   return db
 }
@@ -54,7 +54,7 @@ describe('failOrder', () => {
     const db = await freshDb()
     const orderId = await chargingOrder(db)
 
-    await db.transaction((tx) => failOrder(tx, orderId, 'card_declined'))
+    expect(await db.transaction((tx) => failOrder(tx, orderId, 'card_declined'))).toBe(true)
 
     const [row] = await db.select().from(order).where(eq(order.id, orderId))
     expect(row).toBeDefined()
@@ -69,18 +69,31 @@ describe('failOrder', () => {
     await db.transaction((tx) => failOrder(tx, orderId, 'card_declined'))
     await expect(
       db.transaction((tx) => failOrder(tx, orderId, 'card_declined')),
-    ).resolves.toBeUndefined()
+    ).resolves.toBe(false)
 
     const [row] = await db.select().from(order).where(eq(order.id, orderId))
     expect(row?.status).toBe('failed')
   })
 
-  it('rejects failOrder on a non-charging status with OrderNotChargeableError', async () => {
+  it('ends an order whose payment never started, and nobody can start one after that', async () => {
     const db = await freshDb()
-    const created = await db.transaction((tx) => createOrder(tx, baseOrder()))
+    const { id } = await db.transaction((tx) => createOrder(tx, baseOrder()))
 
-    await expect(
-      db.transaction((tx) => failOrder(tx, created.id, 'card_declined')),
-    ).rejects.toSatisfy((e) => isOrderNotChargeableError(e))
+    expect(await db.transaction((tx) => failOrder(tx, id, 'abandoned'))).toBe(true)
+    await expect(db.transaction((tx) => claimForCharge(tx, id))).rejects.toSatisfy(isOrderNotChargeableError)
+  })
+
+  it.each(['paid', 'fulfilled', 'refunded', 'cancelled'] as const)('leaves an order alone that is %s, and says so', async (status) => {
+    const db = await freshDb()
+    const id = await chargingOrder(db)
+    await db.update(order).set({ status }).where(eq(order.id, id))
+
+    expect(await db.transaction((tx) => failOrder(tx, id, 'abandoned'))).toBe(false)
+    expect(await db.select().from(order).where(eq(order.id, id))).toMatchObject([{ status, failureReason: null }])
+  })
+
+  it('throws for an order that does not exist', async () => {
+    const db = await freshDb()
+    await expect(db.transaction((tx) => failOrder(tx, crypto.randomUUID(), 'abandoned'))).rejects.toSatisfy(isOrderNotChargeableError)
   })
 })

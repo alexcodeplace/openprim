@@ -3,9 +3,8 @@ import { build } from 'esbuild'
 
 // Decision composition must remain opt-in across the actual built package exports.
 for (const [subpath, names] of [
-  ['@openprim/ai', ['executeWithFallback', 'getAdapter']],
-  ['@openprim/comments', ['post', 'getById']],
-  ['@openprim/comments/moderation', ['postModerated', 'moderate']],
+  ['@openprim/ai', ['executeWithFallback']],
+  ['@openprim/comments', ['post', 'getById', 'moderate']],
   ['@openprim/comments/moderation/decision', ['decisionModerator']],
 ]) {
   const isolated = await build({
@@ -23,7 +22,7 @@ for (const [subpath, names] of [
   if (subpath.startsWith('@openprim/comments') && !decision && (inputs.includes('packages/ai/') || inputs.includes('@openprim/ai/'))) {
     throw new Error(`TREE-SHAKE FAIL: generic ${subpath} imports AI runtime`)
   }
-  for (const token of ['makeSystemOneEvaluationAdapter', 'makeVercelEvaluationAdapter', 'GoogleGenAI', 'api.cloudflare.com', '/v1/systemone', 'Bearer ']) {
+  for (const token of ['function systemOneEvaluation(', 'function vercelEvaluation(', 'GoogleGenAI', 'api.cloudflare.com', '/v1/systemone', 'Bearer ']) {
     if (text.includes(token)) throw new Error(`TREE-SHAKE FAIL: ${subpath} includes provider transport ${token}`)
   }
   console.log(`TREE-SHAKE PASS: ${subpath} excludes ${decision || subpath === '@openprim/ai' ? 'provider transport' : 'AI runtime'}`)

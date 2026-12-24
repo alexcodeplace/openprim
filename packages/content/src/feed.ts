@@ -1,7 +1,6 @@
-import type { Querier } from '@openprim/db'
+import { listEntries, type EntryQuery } from './entries.js'
 import type { ContentEntry } from './model.js'
-import type { ContentSchema } from './schema.js'
-import { list, type ListQuery, type StoreOpts } from './store.js'
+import type { ContentDb } from './query.js'
 
 export type FeedFormat = 'rss' | 'json'
 
@@ -25,14 +24,14 @@ function entryUrl(siteUrl: string, e: ContentEntry): string {
   return `${siteUrl.replace(/\/+$/, '')}/${e.type}/${e.slug}`
 }
 
-function publishedOnly(entries: ContentEntry[]): (ContentEntry & { publishedAt: Date })[] {
+function publishedOnly(entries: readonly ContentEntry[]): (ContentEntry & { publishedAt: Date })[] {
   return entries
     .filter((e): e is ContentEntry & { publishedAt: Date } => e.status === 'published' && e.publishedAt !== null)
     .sort((a, b) => b.publishedAt.getTime() - a.publishedAt.getTime())
 }
 
-/** Pure projection of PUBLISHED entries to RSS 2.0 or JSON Feed 1.1. No deps, no I/O. */
-export function toFeed(entries: ContentEntry[], format: FeedFormat, meta: FeedMeta): string {
+/** Turns entries that you have already into RSS 2.0 or JSON Feed 1.1. Those that are not published are left out. */
+export function toFeed(entries: readonly ContentEntry[], format: FeedFormat, meta: FeedMeta): string {
   const items = publishedOnly(entries)
 
   if (format === 'json') {
@@ -85,20 +84,7 @@ export function toFeed(entries: ContentEntry[], format: FeedFormat, meta: FeedMe
     .join('\n')
 }
 
-/**
- * Safe-by-construction public feed. Lists with the ANONYMOUS
- * viewer (`null`) then formats — so the ONLY entries it can ever syndicate are the
- * published+public anonymous-floor set. Use this for any public syndication route:
- * it has no viewer arg to get wrong, making the read-floor STRUCTURAL not disciplinary.
- * (`toFeed` remains for adopters who already hold an anonymous-listed array.)
- */
-export async function feedFrom(
-  db: Querier<ContentSchema>,
-  query: ListQuery,
-  format: FeedFormat,
-  meta: FeedMeta,
-  opts?: StoreOpts,
-): Promise<string> {
-  const entries = await list(db, query, null, opts)
-  return toFeed(entries, format, meta)
+/** A feed of the newest entries that visitors may read. */
+export async function feedFrom(db: ContentDb, query: EntryQuery, format: FeedFormat, meta: FeedMeta): Promise<string> {
+  return toFeed((await listEntries(db, null, query)).items, format, meta)
 }

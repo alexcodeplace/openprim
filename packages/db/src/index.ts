@@ -1,6 +1,6 @@
 import type { PgDatabase, PgQueryResultHKT, PgTransaction, PgTransactionConfig } from 'drizzle-orm/pg-core'
-import type { ExtractTablesWithRelations, SQLWrapper } from 'drizzle-orm'
-import type { TransactionCapability } from './transaction.js'
+import type { ExtractTablesWithRelations } from 'drizzle-orm'
+import type { Executes, TransactionCapability } from './transaction.js'
 
 export {
   assertTransactionIdentity,
@@ -9,23 +9,20 @@ export {
   TransactionCapabilityError,
   withTransactionIdentity,
 } from './transaction.js'
-export type { TransactionIdentity } from './transaction.js'
+export type { Executes, TransactionIdentity } from './transaction.js'
 export { fromDrizzle } from './from-drizzle.js'
+export { cursorAfter, type CursorRow, exactTime, olderThan, readCursor } from './cursor.js'
 
 /** The host's drizzle schema (pgTables + relations). db core defines none — it is generic over this. */
 export type Schema = Record<string, unknown>
 
-/** Query-capable handle WITHOUT interactive transactions. What `./postgres/neon-http` returns. */
+/** A client for queries, without `transaction`. */
 export type Database<S extends Schema = Record<string, never>> =
-  Omit<PgDatabase<PgQueryResultHKT, S, ExtractTablesWithRelations<S>>, 'transaction'>
+  Omit<PgDatabase<PgQueryResultHKT, S, ExtractTablesWithRelations<S>>, 'transaction' | 'execute'> & Executes
 
 /** Dialect-neutral callback-only mutation handle. */
 export type Transaction<S extends Schema = Record<string, never>> =
-  TransactionCapability<S> & {
-    execute<Row extends Record<string, unknown> = Record<string, unknown>>(
-      query: SQLWrapper,
-    ): Promise<readonly Row[]>
-  }
+  TransactionCapability<S> & Executes
 
 type PgTransactionHandle<S extends Schema> = Pick<
   PgTransaction<PgQueryResultHKT, S, ExtractTablesWithRelations<S>>,
@@ -49,7 +46,7 @@ export type PostgresTransaction<S extends Schema = Record<string, never>> =
     transaction<T>(fn: (tx: PostgresTransaction<S>) => Promise<T>, config?: PgTransactionConfig): Promise<T>
   }
 
-/** Adds interactive transactions back. What `./postgres/neon-serverless`, `./postgres/postgres-js`, `./postgres/pglite` return. */
+/** A client that can also do transactions. Every client of this package for Postgres is one. */
 export type TransactionalDatabase<S extends Schema = Record<string, never>> = Database<S> & {
   transaction<T>(fn: (tx: PostgresTransaction<S>) => Promise<T>, config?: PgTransactionConfig): Promise<T>
 }

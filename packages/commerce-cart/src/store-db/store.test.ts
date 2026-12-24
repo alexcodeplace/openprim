@@ -1,235 +1,122 @@
 import { eq } from 'drizzle-orm'
-import { describe, expect, it } from 'vitest'
-import { createPgliteClient } from '@openprim/db/pglite'
+import { beforeEach, describe, expect, it } from 'vitest'
+import type { TransactionalDatabase } from '@openprim/db'
+import { pglite } from '@openprim/db/pglite'
+import { applyToCart } from '../apply.js'
 import { MixedCurrencyError } from '../errors.js'
-import { createDbCartStore, pushSchema } from './index.js'
-import { cart as cartTable, cartSchema } from './schema.js'
-import type { Cart, PriceSnapshot } from '../types.js'
+import type { CartStore } from '../store.js'
+import type { CartAction } from '../types.js'
+import { cart as cartTable, type CartSchema, cartSchema, dbCart, pushSchema } from './index.js'
 
-const VARIANT_A = '11111111-1111-4111-8111-111111111111'
-const VARIANT_B = '22222222-2222-4222-8222-222222222222'
+const [MUG, SHIRT] = ['11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222'] as const
+const add = (variantId: string, qty = 1, amount = 1999n, currency = 'USD'): CartAction =>
+  ({ type: 'addLine', variantId, qty, price: { amount, currency, priceMode: 'inclusive' }, vendorId: 'vendor-1' })
 
-const usdPrice = (amount: bigint): PriceSnapshot => ({
-  amount,
-  currency: 'USD',
-  priceMode: 'inclusive',
-})
-
-const eurPrice = (amount: bigint): PriceSnapshot => ({
-  amount,
-  currency: 'EUR',
-  priceMode: 'inclusive',
-})
-
-function makeCart(id: string, lines: Cart['lines']): Cart {
-  const subtotal = lines.reduce(
-    (sum, line) => sum + line.price.amount * BigInt(line.qty),
-    0n,
-  )
-  return {
-    id,
-    currency: lines[0]?.price.currency ?? '',
-    lines,
-    subtotal,
+describe('dbCart', () => {
+  let db: TransactionalDatabase<CartSchema>
+  let carts: CartStore
+  beforeEach(async () => {
+    db = pglite(cartSchema)
+    await pushSchema(db)
+    carts = dbCart(db)
+  })
+  /** A guest who put this into their cart. */
+  async function guest(...actions: CartAction[]) {
+    const cartId = crypto.randomUUID()
+    for (const action of actions) await applyToCart(carts, { cartId }, action)
+    return cartId
   }
-}
+  const inCart = async (userId: string) => (await carts.load({ userId }))?.lines.map(({ variantId, qty }) => [variantId, qty]).sort()
 
-async function freshStore() {
-  const db = createPgliteClient({ schema: cartSchema })
-  await pushSchema(db)
-  return { db, store: createDbCartStore(db) }
-}
-
-describe('createDbCartStore', () => {
-  it('load returns null for a missing cart', async () => {
-    const { store } = await freshStore()
-    expect(await store.load('00000000-0000-4000-8000-000000000099')).toBeNull()
+  it('has no cart for a new user or guest', async () => {
+    expect([await carts.load({ userId: 'ada' }), await carts.load({ cartId: crypto.randomUUID() })]).toEqual([null, null])
   })
 
-  it('save→load roundtrip preserves lines and bigint amount', async () => {
-    const { store } = await freshStore()
-    const saved = makeCart('00000000-0000-4000-8000-000000000001', [
-      {
-        lineId: '33333333-3333-4333-8333-333333333333',
-        variantId: VARIANT_A,
-        qty: 2,
-        price: usdPrice(1999n),
-        vendorId: null,
-      },
-    ])
-
-    await store.save(saved)
-    const loaded = await store.load(saved.id)
-
-    expect(loaded).not.toBeNull()
-    expect(loaded!.lines).toHaveLength(1)
-    expect(typeof loaded!.lines[0]!.price.amount).toBe('bigint')
-    expect(loaded!.lines[0]!.price.amount).toBe(1999n)
-    expect(loaded!.lines[0]!.qty).toBe(2)
-    expect(loaded!.subtotal).toBe(3998n)
-    expect(typeof loaded!.subtotal).toBe('bigint')
+  it('finds the cart of a user by the user', async () => {
+    const saved = await applyToCart(carts, { userId: 'ada' }, add(MUG, 2))
+    expect(saved).toMatchObject({ currency: 'USD', subtotal: 3998n, lines: [{ variantId: MUG, qty: 2, price: { amount: 1999n }, vendorId: 'vendor-1' }] })
+    expect(await carts.load({ userId: 'ada' })).toEqual(saved)
+    expect(await carts.load({ userId: 'bob' })).toBeNull()
+    expect((await applyToCart(carts, { userId: 'ada' }, { type: 'setQty', variantId: MUG, qty: 3 })).id).toBe(saved.id)
+    expect(await inCart('ada')).toEqual([[MUG, 3]])
   })
 
-  it('merge takes over what the user did not have, for a new user and for one with a cart', async () => {
-    const { store } = await freshStore()
-    const line = (lineId: string, variantId: string) => ({ lineId, variantId, qty: 1, price: usdPrice(1999n), vendorId: null })
-    const guests = ['00000000-0000-4000-8000-000000000011', '00000000-0000-4000-8000-000000000012']
-    await store.save(makeCart(guests[0]!, [line('33333333-3333-4333-8333-333333333333', VARIANT_A)]))
-    await store.save(makeCart(guests[1]!, [line('44444444-4444-4444-8444-444444444444', VARIANT_B)]))
-
-    const first = await store.merge(guests[0]!, 'user-1')
-    expect(first.lines.map(({ variantId }) => variantId)).toEqual([VARIANT_A])
-    const second = await store.merge(guests[1]!, 'user-1')
-    expect(second.id).toBe(first.id)
-    expect((await store.load(second.id))?.lines.map(({ variantId }) => variantId).sort()).toEqual([VARIANT_A, VARIANT_B])
-    expect([await store.load(guests[0]!), await store.load(guests[1]!)]).toEqual([null, null])
+  it('does not open the cart of a user for the ID in a cookie', async () => {
+    const { id: cartId } = await applyToCart(carts, { userId: 'ada' }, add(MUG))
+    expect(await carts.load({ cartId })).toBeNull()
+    await expect(applyToCart(carts, { cartId }, { type: 'clear' })).rejects.toMatchObject({ code: 'CART_VALIDATION', field: 'cartId' })
+    expect(await inCart('ada')).toEqual([[MUG, 1]])
   })
 
-  it('merge changes nothing when the cart is already the one of the user', async () => {
-    const { store } = await freshStore()
-    const guestId = '00000000-0000-4000-8000-000000000010'
-    await store.save(makeCart(guestId, [{
-      lineId: '33333333-3333-4333-8333-333333333333', variantId: VARIANT_A, qty: 2, price: usdPrice(1999n), vendorId: null,
-    }]))
-    const own = await store.merge(guestId, 'user-1')
-    expect(await store.merge(own.id, 'user-1')).toEqual(own)
-    expect(await store.load(own.id)).toEqual(own)
+  it('saves into the cart it was asked for, whatever ID comes back', async () => {
+    const bob = await applyToCart(carts, { userId: 'bob' }, add(SHIRT))
+    const { id } = await applyToCart(carts, { userId: 'ada' }, add(MUG))
+    const lines = [{ ...bob.lines[0]!, lineId: crypto.randomUUID(), qty: 5 }]
+    for (const other of [bob.id, crypto.randomUUID()]) {
+      expect((await carts.update({ userId: 'ada' }, () => ({ ...bob, id: other, lines }))).id).toBe(id)
+      expect([(await carts.load({ userId: 'ada' }))?.id, await inCart('ada'), await inCart('bob')]).toEqual([id, [[SHIRT, 5]], [[SHIRT, 1]]])
+    }
   })
 
-  it('merge leaves the cart of another user with them', async () => {
-    const { store } = await freshStore()
-    const guests = ['00000000-0000-4000-8000-000000000011', '00000000-0000-4000-8000-000000000012']
-    const line = (lineId: string, variantId: string) => ({ lineId, variantId, qty: 1, price: usdPrice(1999n), vendorId: null })
-    await store.save(makeCart(guests[0]!, [line('33333333-3333-4333-8333-333333333333', VARIANT_A)]))
-    await store.save(makeCart(guests[1]!, [line('44444444-4444-4444-8444-444444444444', VARIANT_B)]))
-    const [first, second] = [await store.merge(guests[0]!, 'user-1'), await store.merge(guests[1]!, 'user-2')]
-
-    for (const id of [first.id, first.id.toUpperCase()]) expect(await store.merge(id, 'user-2')).toEqual(second)
-    expect([await store.load(first.id), await store.load(second.id)]).toEqual([first, second])
-    expect((await store.merge(first.id, 'user-3')).lines).toEqual([])
-    expect(await store.load(first.id)).toEqual(first)
+  it('takes a broken cookie for a guest without a cart', async () => {
+    const own = await applyToCart(carts, { userId: 'ada' }, add(MUG))
+    for (const cartId of ['', 'cart-1']) {
+      expect(await carts.load({ cartId })).toBeNull()
+      expect(await carts.merge(cartId, 'ada')).toEqual(own)
+      await expect(applyToCart(carts, { cartId }, add(MUG))).rejects.toMatchObject({ code: 'CART_VALIDATION', field: 'cartId' })
+    }
   })
 
-  it('merge takes over another cart of the same user', async () => {
-    const { db, store } = await freshStore()
-    const [older, newer] = ['00000000-0000-4000-8000-000000000021', '00000000-0000-4000-8000-000000000022'] as const
-    const line = (lineId: string, variantId: string) => ({ lineId, variantId, qty: 1, price: usdPrice(1999n), vendorId: null })
-    await store.save(makeCart(older, [line('33333333-3333-4333-8333-333333333333', VARIANT_A)]))
-    await store.save(makeCart(newer, [line('44444444-4444-4444-8444-444444444444', VARIANT_B)]))
-    await db.update(cartTable).set({ userId: 'user-1', createdAt: new Date(0) }).where(eq(cartTable.id, older))
-    await db.update(cartTable).set({ userId: 'user-1' }).where(eq(cartTable.id, newer))
-
-    const merged = await store.merge(newer, 'user-1')
-    expect([merged.id, merged.lines.map(({ variantId }) => variantId).sort()]).toEqual([older, [VARIANT_A, VARIANT_B]])
-    expect(await store.load(newer)).toBeNull()
+  it('changes the cart together with something else, or not at all', async () => {
+    await expect(db.transaction(async (tx) => {
+      await applyToCart(dbCart(tx), { userId: 'ada' }, add(MUG))
+      throw new Error('the rest failed')
+    })).rejects.toThrow('the rest failed')
+    expect(await carts.load({ userId: 'ada' })).toBeNull()
   })
 
-  it('merge sums duplicate variant qty and persists', async () => {
-    const { db, store } = await freshStore()
-    const guestId = '00000000-0000-4000-8000-000000000010'
-    const userCartId = '00000000-0000-4000-8000-000000000020'
-    const userId = 'user-smoke-1'
+  describe('merge', () => {
+    it('takes over what the user did not have, for a new user and for one with a cart', async () => {
+      const guests = [await guest(add(MUG)), await guest(add(SHIRT))]
+      const first = await carts.merge(guests[0]!, 'ada')
+      expect((await carts.merge(guests[1]!, 'ada')).id).toBe(first.id)
+      expect(await inCart('ada')).toEqual([[MUG, 1], [SHIRT, 1]])
+      for (const cartId of guests) expect(await carts.load({ cartId })).toBeNull()
+    })
 
-    await store.save(
-      makeCart(guestId, [
-        {
-          lineId: '44444444-4444-4444-8444-444444444444',
-          variantId: VARIANT_A,
-          qty: 2,
-          price: usdPrice(1000n),
-          vendorId: null,
-        },
-      ]),
-    )
-    await store.save(
-      makeCart(userCartId, [
-        {
-          lineId: '55555555-5555-4555-8555-555555555555',
-          variantId: VARIANT_A,
-          qty: 1,
-          price: usdPrice(1200n),
-          vendorId: null,
-        },
-      ]),
-    )
-    await db.update(cartTable).set({ userId }).where(eq(cartTable.id, userCartId))
+    it('adds up the same product, at the price that the user had', async () => {
+      await applyToCart(carts, { userId: 'ada' }, add(MUG, 1, 1200n))
+      expect(await carts.merge(await guest(add(MUG, 2, 1000n)), 'ada')).toMatchObject({ subtotal: 3600n, lines: [{ qty: 3, price: { amount: 1200n } }] })
+    })
 
-    const merged = await store.merge(guestId, userId)
-    expect(merged.lines).toHaveLength(1)
-    expect(merged.lines[0]?.qty).toBe(3)
-    expect(merged.lines[0]?.price.amount).toBe(1200n)
-    expect(merged.subtotal).toBe(3600n)
-    expect(await store.load(guestId)).toBeNull()
+    it('changes nothing when the cart is the one of the user already', async () => {
+      const own = await applyToCart(carts, { userId: 'ada' }, add(MUG, 2))
+      expect(await carts.merge(own.id, 'ada')).toEqual(own)
+      expect(await carts.load({ userId: 'ada' })).toEqual(own)
+    })
 
-    const reloaded = await store.load(merged.id)
-    expect(reloaded?.lines[0]?.qty).toBe(3)
-  })
+    it('leaves the cart of another user with them', async () => {
+      const ada = await applyToCart(carts, { userId: 'ada' }, add(MUG))
+      const bob = await applyToCart(carts, { userId: 'bob' }, add(SHIRT))
+      for (const id of [ada.id, ada.id.toUpperCase()]) expect(await carts.merge(id, 'bob')).toEqual(bob)
+      expect((await carts.merge(ada.id, 'cleo')).lines).toEqual([])
+      expect(await carts.load({ userId: 'ada' })).toEqual(ada)
+    })
 
-  it('merge keeps the user-cart price snapshot on duplicate variants', async () => {
-    const { db, store } = await freshStore()
-    const guestId = '00000000-0000-4000-8000-000000000030'
-    const userCartId = '00000000-0000-4000-8000-000000000040'
-    const userId = 'user-price-wins'
+    it('takes over a second cart that the user has from an earlier version', async () => {
+      const older = await applyToCart(carts, { userId: 'ada' }, add(MUG))
+      const second = await guest(add(SHIRT))
+      await db.update(cartTable).set({ userId: 'ada', createdAt: new Date(Date.now() + 1000) }).where(eq(cartTable.id, second))
+      expect((await carts.load({ userId: 'ada' }))?.id).toBe(older.id)
+      expect((await carts.merge(second, 'ada')).id).toBe(older.id)
+      expect(await inCart('ada')).toEqual([[MUG, 1], [SHIRT, 1]])
+    })
 
-    await store.save(
-      makeCart(guestId, [
-        {
-          lineId: '66666666-6666-4666-8666-666666666666',
-          variantId: VARIANT_A,
-          qty: 1,
-          price: usdPrice(2000n),
-          vendorId: null,
-        },
-      ]),
-    )
-    await store.save(
-      makeCart(userCartId, [
-        {
-          lineId: '77777777-7777-4777-8777-777777777777',
-          variantId: VARIANT_A,
-          qty: 1,
-          price: usdPrice(1500n),
-          vendorId: null,
-        },
-      ]),
-    )
-    await db.update(cartTable).set({ userId }).where(eq(cartTable.id, userCartId))
-
-    const merged = await store.merge(guestId, userId)
-    expect(merged.lines[0]?.price.amount).toBe(1500n)
-    expect(merged.lines[0]?.qty).toBe(2)
-  })
-
-  it('merge throws MixedCurrencyError on currency mismatch', async () => {
-    const { db, store } = await freshStore()
-    const guestId = '00000000-0000-4000-8000-000000000050'
-    const userCartId = '00000000-0000-4000-8000-000000000060'
-    const userId = 'user-currency-mismatch'
-
-    await store.save(
-      makeCart(guestId, [
-        {
-          lineId: '88888888-8888-4888-8888-888888888888',
-          variantId: VARIANT_A,
-          qty: 1,
-          price: eurPrice(1000n),
-          vendorId: null,
-        },
-      ]),
-    )
-    await store.save(
-      makeCart(userCartId, [
-        {
-          lineId: '99999999-9999-4999-8999-999999999999',
-          variantId: VARIANT_B,
-          qty: 1,
-          price: usdPrice(1000n),
-          vendorId: null,
-        },
-      ]),
-    )
-    await db.update(cartTable).set({ userId }).where(eq(cartTable.id, userCartId))
-
-    await expect(store.merge(guestId, userId)).rejects.toBeInstanceOf(MixedCurrencyError)
+    it('refuses two currencies, and both carts stay', async () => {
+      await applyToCart(carts, { userId: 'ada' }, add(MUG))
+      const cartId = await guest(add(SHIRT, 1, 1000n, 'EUR'))
+      await expect(carts.merge(cartId, 'ada')).rejects.toBeInstanceOf(MixedCurrencyError)
+      expect([await inCart('ada'), (await carts.load({ cartId }))?.lines.length]).toEqual([[[MUG, 1]], 1])
+    })
   })
 })

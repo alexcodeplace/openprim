@@ -1,4 +1,5 @@
 import type Stripe from 'stripe'
+import { fromStripeAmount, toStripeAmount } from './stripe-amount.js'
 
 const codes = ['STRIPE_CHARGE_READ_INPUT', 'STRIPE_CHARGE_READ_INVALID', 'STRIPE_CHARGE_READ_AMBIGUOUS', 'STRIPE_CHARGE_READ_UNAVAILABLE'] as const
 export type StripeChargeReadErrorCode = typeof codes[number]
@@ -38,20 +39,22 @@ function capture(value: StripeChargeReadInput): StripeChargeReadInput {
   const { chargeKey, providerRef, amountMinor, currency, livemode } = row
   if (typeof chargeKey !== 'string' || chargeKey.length < 1 || chargeKey.length > 200 || !/^[A-Za-z0-9_:%.-]+$/.test(chargeKey)
     || (providerRef !== null && !paymentId(providerRef)) || typeof amountMinor !== 'bigint' || amountMinor <= 0n
-    || amountMinor > BigInt(Number.MAX_SAFE_INTEGER) || typeof currency !== 'string' || !/^[A-Z]{3}$/.test(currency)
-    || typeof livemode !== 'boolean') fail('STRIPE_CHARGE_READ_INPUT')
+    || typeof currency !== 'string' || !/^[A-Z]{3}$/.test(currency) || typeof livemode !== 'boolean') fail('STRIPE_CHARGE_READ_INPUT')
+  try { toStripeAmount(amountMinor, currency) } catch { fail('STRIPE_CHARGE_READ_INPUT') }
   return { chargeKey, providerRef, amountMinor, currency, livemode }
 }
 function immutable(value: unknown, original: StripeChargeReadInput, expectedId?: string): Record<string, unknown> & { id: string } {
   const row = object(value)
   if (!row || row.object !== 'payment_intent' || !paymentId(row.id) || (expectedId !== undefined && row.id !== expectedId)
-    || object(row.metadata)?.chargeKey !== original.chargeKey || typeof row.amount !== 'number' || !Number.isSafeInteger(row.amount)
-    || BigInt(row.amount) !== original.amountMinor || row.currency !== original.currency.toLowerCase() || row.livemode !== original.livemode) fail()
+    || object(row.metadata)?.chargeKey !== original.chargeKey || row.amount !== toStripeAmount(original.amountMinor, original.currency)
+    || row.currency !== original.currency.toLowerCase() || row.livemode !== original.livemode) fail()
   return { ...row, id: row.id }
 }
-function money(value: unknown, maximum: bigint): bigint {
-  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0 || BigInt(value) > maximum) fail()
-  return BigInt(value)
+function money(value: unknown, { amountMinor, currency }: StripeChargeReadInput): bigint {
+  if (typeof value !== 'number' || value < 0) fail()
+  let amount: bigint
+  try { amount = fromStripeAmount(value, currency) } catch { return fail() }
+  return amount > amountMinor ? fail() : amount
 }
 function time(value: unknown): Date {
   if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1 || value > 253402300799) fail()
@@ -60,7 +63,7 @@ function time(value: unknown): Date {
 function observation(value: unknown, original: StripeChargeReadInput, expectedId: string): StripeChargeObservation {
   const row = immutable(value, original, expectedId), status = statuses.find(status => row.status === status)
   if (!status) fail()
-  const received = money(row.amount_received, original.amountMinor), capturable = money(row.amount_capturable, original.amountMinor)
+  const received = money(row.amount_received, original), capturable = money(row.amount_capturable, original)
   const createdAt = time(row.created), cancelledAt = row.canceled_at === null ? null : time(row.canceled_at)
   if (status === 'succeeded') { if (received !== original.amountMinor || capturable !== 0n || cancelledAt !== null) fail() }
   else if (status === 'canceled') { if (received !== 0n || capturable !== 0n || cancelledAt === null || cancelledAt < createdAt) fail() }

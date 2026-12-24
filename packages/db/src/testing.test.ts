@@ -3,8 +3,8 @@ import { integer, pgTable, text } from 'drizzle-orm/pg-core'
 import { integer as sqliteInteger, sqliteTable, text as sqliteText } from 'drizzle-orm/sqlite-core'
 import { Miniflare } from 'miniflare'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createPgliteClient } from './postgres/pglite.js'
-import { createD1Client, type D1Client } from './sqlite/d1.js'
+import { pglite } from './postgres/pglite.js'
+import { d1 as openprimD1, type D1Client } from './sqlite/d1.js'
 import {
   countQueries,
   createQueryCounter,
@@ -24,7 +24,7 @@ const books = pgTable('books', {
 })
 
 const counter = createQueryCounter()
-const db = createPgliteClient({ schema: { authors, books }, logger: counter })
+const db = pglite({ authors, books }, { logger: counter })
 
 beforeAll(async () => {
   await db.execute(sql`CREATE TABLE authors (id integer PRIMARY KEY, name text NOT NULL)`)
@@ -285,7 +285,7 @@ describe('on D1', () => {
     })
     const binding = await miniflare.getD1Database('DB')
     await binding.exec('CREATE TABLE notes (id integer primary key, body text not null)')
-    d1 = createD1Client(binding, { logger: d1Counter })
+    d1 = openprimD1(binding, undefined, { logger: d1Counter })
   })
   afterAll(async () => { await miniflare.dispose() })
 

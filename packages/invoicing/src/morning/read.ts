@@ -3,7 +3,7 @@ import { outboundFetch, remainingMs } from '@openprim/util/outbound-fetch'
 import type { InvoiceDocumentReader, InvoiceDocumentReadRequest } from '../documents/types.js'
 import type { InvoiceDocumentResult } from '../types.js'
 import type { MorningCredentials } from './types.js'
-import { createMorningClient } from './client.js'
+import { morningClient } from './client.js'
 import { fail, isMorningDocumentReadError, type MorningDocumentReadErrorCode } from './read-errors.js'
 import { boundedJsonText, sourceJson } from './read-wire.js'
 export { MorningDocumentReadError, isMorningDocumentReadError } from './read-errors.js'
@@ -73,7 +73,7 @@ function result(row: Record<string, unknown>, selected: { id: string; number: st
   return { documentId: selected.id, documentNumber, documentUrl }
 }
 /** Existing native invoice reconciliation consumes this source-only read; unknown never authorizes issuance. */
-export function createMorningDocumentReader(value: MorningDocumentReaderOptions): InvoiceDocumentReader {
+export function morningReader(value: MorningDocumentReaderOptions): InvoiceDocumentReader {
   const options = plain(value, inputCode)
   const base = text(options.baseUrl, 2048, inputCode)
   let url: URL
@@ -103,7 +103,7 @@ export function createMorningDocumentReader(value: MorningDocumentReaderOptions)
     }
     return boundedJsonText(response, remainingMs(started, 15000))
   }
-  const tokenClient = createMorningClient({ baseUrl, fetch: async (input, init) => {
+  const tokenClient = morningClient({ baseUrl, fetch: async (input, init) => {
     if (String(input) !== baseUrl + '/account/token' || init?.method !== 'POST') fail(inputCode)
     const body = await call('/account/token', init)
     sourceJson(body!)

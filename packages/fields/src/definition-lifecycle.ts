@@ -1,22 +1,28 @@
 import { sql, type SQL, type SQLWrapper } from 'drizzle-orm'
 import { SQLiteSyncDialect } from 'drizzle-orm/sqlite-core'
-import { d1AssertPreviousChanges, type D1BatchItem, type D1Client, type D1PreparedContribution } from '@openprim/db/sqlite/d1'
+import { d1AssertPreviousChanges, type D1BatchItem, type D1Client, type D1PreparedContribution } from '@openprim/db/d1'
 import { getTransactionIdentity, isTransactionCapabilityError, type TransactionIdentity } from '@openprim/db'
 import { canonicalFieldsMigrationHash } from './migrations/recursive-eav.js'
 import { fieldsImportSessionIsVisible, resolveFieldDefinitionVersion } from './definitions.js'
 import { isFieldValidationError } from './errors.js'
 import { decodeFieldValueNodes, encodeFieldValueNodes, type FieldValueMap } from './values.js'
-import type { EntityRef } from './model.js'
+import { legacyFieldGroupToFinalDefinition } from './definitions-pure.js'
+import type { EntityRef, SimpleFieldGroup } from './model.js'
 import { canonicalFieldGroupHash, isFieldDefinitionVersionError, parseFieldGroupDefinition, type AnyFieldDefinition, type FieldGroup, type FieldPath, type FieldStorageValue, type FieldValueNodeRow, type FieldsTransaction } from './schema.js'
-import { requireAuthorizedFieldsContext, type AuthorizedFieldsContext, type FieldsAction, type FieldsContext } from './types.js'
+import { requireAuthorizedFieldsContext, STORED_DOCUMENT_DEPTH, type AuthorizedFieldsContext, type FieldsAction, type FieldsContext } from './types.js'
 import type { CodeOptionsPage, OptionsPageDeactivateStrategy, OptionsPageImpact } from './options.js'
 import type { CodeFieldBlock, FieldBlockChangeStrategy, FieldBlockDefinitionImpact } from './blocks.js'
+import { can, isPermissionDeniedError, PermissionDeniedError } from '@openprim/util/actor'
 
 export type FieldsLifecycleErrorCode =
   | 'validation'
   | 'access-denied'
   | 'not-found'
   | 'stale-version'
+  /** An import or another change was not ready in time. Nothing is wrong with this one, so it can be tried again. */
+  | 'busy'
+  /** D1 takes no more than 2 MB in one row. */
+  | 'too-large'
   | 'operation-conflict'
   | 'integrity'
   | 'capability-unavailable'
@@ -24,29 +30,23 @@ export type FieldsLifecycleErrorCode =
   | 'backup-invalid'
   | 'corpus-drift'
 
+const FOR_VISITORS: Partial<Record<FieldsLifecycleErrorCode, { code: string; status: number }>> = {
+  validation: { code: 'FIELDS_INVALID', status: 422 },
+  'access-denied': { code: 'FIELDS_FORBIDDEN', status: 403 },
+  'not-found': { code: 'FIELDS_NOT_FOUND', status: 404 },
+  'stale-version': { code: 'FIELDS_CHANGED', status: 409 },
+  'corpus-drift': { code: 'FIELDS_CHANGED', status: 409 },
+  busy: { code: 'FIELDS_BUSY', status: 503 },
+  'too-large': { code: 'FIELDS_TOO_BIG', status: 413 },
+  'operation-conflict': { code: 'FIELDS_OPERATION_REUSED', status: 409 },
+}
+
 export class FieldsLifecycleError extends Error {
+  get publicError() { return FOR_VISITORS[this.code] ?? null }
   override readonly name = 'FieldsLifecycleError'
   constructor(readonly code: FieldsLifecycleErrorCode, readonly detail: string, readonly field?: string) {
     super(`fields lifecycle ${code}: ${detail}${field ? ` (${field})` : ''}`)
   }
-}
-
-export interface FieldsDefinitionEvent {
-  readonly id: string
-  readonly version: 1
-  readonly kind: 'codeRegistryReconciled'
-  readonly operationId: string
-  readonly principalId: string
-  readonly fromVersion: string
-  readonly toVersion: string
-  readonly changedKeys: readonly string[]
-  readonly strategiesHash: string
-  readonly corpusHashes: readonly string[]
-  readonly affectedCounts: Readonly<Record<string, number>>
-}
-export interface FieldsDefinitionEffects {
-  audit(tx: FieldsTransaction, event: FieldsDefinitionEvent): Promise<void>
-  enqueue(tx: FieldsTransaction, event: FieldsDefinitionEvent): Promise<void>
 }
 
 export interface FieldsBackupManifest {
@@ -64,18 +64,18 @@ export interface FieldsBackupSnapshot {
 }
 export interface FieldsBackupStore {
   verify(
-    tx: FieldsTransaction,
+    db: FieldsLifecycleReader,
     backupId: string,
     scopeHash: string,
     corpusVersion: string,
     corpusHash: string,
     expectedCounts: Readonly<Record<string, number>>,
   ): Promise<FieldsBackupManifest>
-  read(tx: FieldsTransaction, manifest: FieldsBackupManifest): Promise<FieldsBackupSnapshot>
+  read(db: FieldsLifecycleReader, manifest: FieldsBackupManifest): Promise<FieldsBackupSnapshot>
 }
 export interface FieldsDestructiveEvent {
   readonly operationId: string
-  readonly principalId: string
+  readonly userId: string
   readonly definitionKind: 'group' | 'optionsPage' | 'block'
   readonly definitionKey: string
   readonly strategy: FieldStorageValue
@@ -89,7 +89,7 @@ export interface FieldsDestructiveEvent {
 export interface FieldsBackupRestoreEvent {
   readonly kind: 'backupRestored'
   readonly operationId: string
-  readonly principalId: string
+  readonly userId: string
   readonly authorizationPolicyVersion: string
   readonly manifest: FieldsBackupManifest
   readonly destinationCorpusHash: string
@@ -125,7 +125,7 @@ export interface FieldsOperationReceipt<T extends FieldStorageValue = FieldStora
 }
 
 function freezeStorage(value: unknown, field = 'result', depth = 0): FieldStorageValue {
-  if (depth > 20) throw new FieldsLifecycleError('integrity', 'stored payload exceeds maximum depth', field)
+  if (depth > STORED_DOCUMENT_DEPTH) throw new FieldsLifecycleError('integrity', 'stored payload exceeds maximum depth', field)
   if (value === null || typeof value === 'string' || typeof value === 'boolean') return value
   if (typeof value === 'number') {
     if (!Number.isFinite(value)) throw new FieldsLifecycleError('integrity', 'stored payload contains a non-finite number', field)
@@ -160,29 +160,31 @@ export function authorizedFieldsContext(context: FieldsContext): AuthorizedField
   try { return requireAuthorizedFieldsContext(context) }
   catch { throw new FieldsLifecycleError('access-denied', 'fields operation is unavailable') }
 }
+/** Names the right that is missing, when the function of the app says which. */
+const denied = (error: unknown) => new FieldsLifecycleError('access-denied', isPermissionDeniedError(error) ? error.message : 'fields operation is unavailable')
 export async function assertFieldsAuthorized(context: FieldsContext, action: FieldsAction, ref: EntityRef): Promise<AuthorizedFieldsContext> {
   const authorized = authorizedFieldsContext(context)
-  try { await authorized.authorization.assert(authorized.principal, action, ref) }
-  catch { throw new FieldsLifecycleError('access-denied', 'fields operation is unavailable') }
+  try { await authorized.authorization.assert(authorized.actor, action, ref) }
+  catch (error) { throw denied(error) }
   return authorized
 }
-export function assertPrincipalCapability(context: AuthorizedFieldsContext, capability: string): void {
-  if (!context.principal.capabilities.has(capability)) throw new FieldsLifecycleError('access-denied', 'fields operation is unavailable')
+export function assertCapability(context: AuthorizedFieldsContext, capability: string): void {
+  if (!can(context.actor, capability)) throw denied(new PermissionDeniedError(capability))
 }
 export async function assertDefinitionMigration(context: FieldsContext, entityTypes: readonly string[]): Promise<{ context: AuthorizedFieldsContext; policyVersion: string }> {
   const authorized = authorizedFieldsContext(context)
   try {
-    await authorized.authorization.assert(authorized.principal, 'manageDefinitions', { entityType: 'fields-definition', entityId: '*' })
-    const result = await authorized.authorization.assertDefinitionMigration(authorized.principal, Object.freeze([...new Set(entityTypes)].sort()))
+    await authorized.authorization.assert(authorized.actor, 'manageDefinitions', { entityType: 'fields-definition', entityId: '*' })
+    const result = await authorized.authorization.assertDefinitionMigration(authorized.actor, Object.freeze([...new Set(entityTypes)].sort()))
     if (!result || typeof result.policyVersion !== 'string' || result.policyVersion.length === 0) throw new Error('invalid policy version')
     return { context: authorized, policyVersion: result.policyVersion }
-  } catch {
-    throw new FieldsLifecycleError('access-denied', 'fields operation is unavailable')
+  } catch (error) {
+    throw denied(error)
   }
 }
 
 export function principalScope(context: AuthorizedFieldsContext): string {
-  return `${context.principal.system === true ? 'system' : 'principal'}:${context.principal.id}`
+  return `principal:${context.actor.userId}`
 }
 export async function fieldsRequestHash(value: unknown): Promise<string> { return canonicalFieldsMigrationHash(value) }
 
@@ -260,8 +262,8 @@ export async function verifyFieldsBackup(
 }
 
 export interface FieldsLifecycleReader { execute(query: SQLWrapper): Promise<unknown> }
-export interface CodeFinalFieldGroup extends FieldGroup { readonly origin: 'code' }
-export interface ResolvedFinalFieldGroup extends FieldGroup {
+export interface CodeFieldGroup extends FieldGroup { readonly origin: 'code' }
+export interface ResolvedFieldGroup extends FieldGroup {
   readonly origin: 'code' | 'db'
   readonly version: number
   readonly revision: number
@@ -379,7 +381,7 @@ function normalizeSubmittedFieldGroup(value: unknown): FieldGroup {
     throw error
   }
 }
-function resolvedFinalGroup(row: FinalGroupRow): ResolvedFinalFieldGroup {
+function resolvedFinalGroup(row: FinalGroupRow): ResolvedFieldGroup {
   const definition = parseFieldGroupDefinition(lifecycleJson(row.definition, 'field group definition'))
   if (definition.key !== row.key) throw new FieldsLifecycleError('integrity', 'field group definition key mismatch')
   return Object.freeze({
@@ -391,10 +393,10 @@ function resolvedFinalGroup(row: FinalGroupRow): ResolvedFinalFieldGroup {
     ...(row.shadowedDbVersion === null ? {} : { shadowedDbVersion: Number(row.shadowedDbVersion) }),
   })
 }
-async function finalGroupRows(db: FieldsLifecycleReader, publishedOnly = false): Promise<readonly FinalGroupRow[]> {
+async function finalGroupRows(db: FieldsLifecycleReader): Promise<readonly FinalGroupRow[]> {
   return lifecycleExecute<FinalGroupRow>(db, sql`SELECT key,origin,version,active,current_revision AS "currentRevision",canonical_hash AS "canonicalHash",definition,shadowed_db_version AS "shadowedDbVersion"
     FROM field_group_definitions
-    ${publishedOnly ? sql`WHERE ${fieldsImportSessionIsVisible(sql`field_group_definitions.host_session_id`)}` : sql.empty()}
+    WHERE ${fieldsImportSessionIsVisible(sql`field_group_definitions.host_session_id`)}
     ORDER BY key`)
 }
 async function finalGroupRow(db: FieldsLifecycleReader, key: string): Promise<FinalGroupRow | null> {
@@ -405,7 +407,7 @@ function normalizedGroupKey(value: unknown): string {
   if (typeof value !== 'string' || !/^[a-z][a-z0-9_]*$/.test(value)) throw new FieldsLifecycleError('validation', 'group key must be normalized', 'key')
   return value
 }
-function codeGroupDefinition(value: FieldGroup | CodeFinalFieldGroup | ResolvedFinalFieldGroup): FieldGroup {
+function codeGroupDefinition(value: FieldGroup | CodeFieldGroup | ResolvedFieldGroup): FieldGroup {
   const { origin: _origin, version: _version, revision: _revision, shadowedDbVersion: _shadowedDbVersion, ...definition } = value as FieldGroup & {
     readonly origin?: unknown
     readonly version?: unknown
@@ -414,11 +416,12 @@ function codeGroupDefinition(value: FieldGroup | CodeFinalFieldGroup | ResolvedF
   }
   return parseFieldGroupDefinition(definition)
 }
-export function defineFinalFieldGroup(definition: FieldGroup): CodeFinalFieldGroup {
-  return Object.freeze({ ...codeGroupDefinition(definition), origin: 'code' })
+/** Takes the short form, `{ key, label, location: { entityType }, fields: [{ type, key, label }] }`, or a full definition. */
+export function defineFieldGroup(group: SimpleFieldGroup | FieldGroup): CodeFieldGroup {
+  return Object.freeze({ ...codeGroupDefinition('title' in group ? group : legacyFieldGroupToFinalDefinition(group)), origin: 'code' })
 }
-export async function resolveFinalFieldGroups(db: FieldsLifecycleReader, input: { codeGroups?: readonly CodeFinalFieldGroup[]; publishedOnly?: boolean } = {}): Promise<ResolvedFinalFieldGroup[]> {
-  const rows = await finalGroupRows(db, input.publishedOnly), output = new Map<string, ResolvedFinalFieldGroup>()
+export async function resolveFieldGroups(db: FieldsLifecycleReader, input: { codeGroups?: readonly CodeFieldGroup[] } = {}): Promise<ResolvedFieldGroup[]> {
+  const rows = await finalGroupRows(db), output = new Map<string, ResolvedFieldGroup>()
   for (const row of rows) output.set(row.key, resolvedFinalGroup(row))
   const seen = new Set<string>()
   for (const raw of input.codeGroups ?? []) {
@@ -435,7 +438,7 @@ export async function resolveFinalFieldGroups(db: FieldsLifecycleReader, input: 
       ...(previous?.origin === 'db' ? { shadowedDbVersion: previous.version } : previous?.shadowedDbVersion === undefined ? {} : { shadowedDbVersion: previous.shadowedDbVersion }),
     }))
   }
-  return Object.freeze([...output.values()].sort((left, right) => (left.order ?? 0) - (right.order ?? 0) || left.key.localeCompare(right.key))) as ResolvedFinalFieldGroup[]
+  return Object.freeze([...output.values()].sort((left, right) => (left.order ?? 0) - (right.order ?? 0) || left.key.localeCompare(right.key))) as ResolvedFieldGroup[]
 }
 
 function objectMentionsGroup(value: unknown, groupKey: string): boolean {
@@ -573,7 +576,7 @@ export function groupDefinitionRef(key: string): EntityRef {
 }
 
 interface FieldGroupCreateInput {
-  codeGroups?: readonly CodeFinalFieldGroup[]
+  codeGroups?: readonly CodeFieldGroup[]
   operationId: string
 }
 
@@ -623,7 +626,7 @@ export async function createFieldGroup(
   definition: FieldGroup,
   context: FieldsContext,
   input: FieldGroupCreateInput,
-): Promise<ResolvedFinalFieldGroup> {
+): Promise<ResolvedFieldGroup> {
   assertActiveFieldsTransaction(tx)
   const creation = await normalizeGroupCreation(definition, context, input)
   const { key, authorized, normalized, requestHash } = creation
@@ -652,7 +655,7 @@ export async function prepareCreateFieldGroupD1(
   definition: FieldGroup,
   context: FieldsContext,
   input: D1FieldGroupCreateInput,
-): Promise<D1PreparedContribution<ResolvedFinalFieldGroup>> {
+): Promise<D1PreparedContribution<ResolvedFieldGroup>> {
   const creation = await normalizeGroupCreation(definition, context, input)
   const { key, authorized, normalized, requestHash } = creation
   if (typeof input.operationId !== 'string' || !input.operationId || input.operationId.length > 256) {
@@ -701,18 +704,18 @@ export async function prepareCreateFieldGroupD1(
     THEN 1 ELSE json_extract('field-group creation evidence changed', '$') END AS ok`)
   const writes = groupCreationWrites(creation).map(statement => db.prepare(statement))
   const record = db.prepare(fieldsReceiptWrite(groupCreationReceipt(input, creation)))
-  const result: ResolvedFinalFieldGroup = Object.freeze({ ...normalized, origin: 'db', version: 1, revision: 1 })
+  const result: ResolvedFieldGroup = Object.freeze({ ...normalized, origin: 'db', version: 1, revision: 1 })
   return Object.freeze({ items: Object.freeze([guard, ...authority, ...writes, record] as const), result })
 }
 
 interface FieldGroupChangeSources {
-  readonly codeGroups?: readonly CodeFinalFieldGroup[]
+  readonly codeGroups?: readonly CodeFieldGroup[]
 }
 
 export interface FieldsGroupMigrationEvent {
   readonly kind: 'fieldGroupValuesDropped'
   readonly operationId: string
-  readonly principalId: string
+  readonly userId: string
   readonly groupKey: string
   readonly authorizationPolicyVersion: string
   readonly valueCorpusVersion: string
@@ -763,7 +766,9 @@ async function previewGroupChange(
   if (!patch || typeof patch !== 'object' || Array.isArray(patch)) {
     throw new FieldsLifecycleError('validation', 'field-group patch must be an object', 'patch')
   }
-  const next=normalizeSubmittedFieldGroup({...codeGroupDefinition(current),...patch,key:groupKey,active:strategy.kind==='deactivate'?false:(patch.active??current.active)})
+  const merged={...codeGroupDefinition(current),...patch,key:groupKey,active:strategy.kind==='deactivate'?false:(patch.active??current.active)}
+  // What is `undefined` in a patch is taken away.
+  const next=normalizeSubmittedFieldGroup(Object.fromEntries(Object.entries(merged).filter(([,value])=>value!==undefined)))
   const corpus=await groupCorpus(db,groupKey,d1,strategy.kind==='purgeValues')
   const migration=await assertDefinitionMigration(context,corpus.entityTypes.length?corpus.entityTypes:['fields-definition'])
   if (d1 && strategy.kind === 'purgeValues') await assertD1GroupPurgeSafety(db, groupKey, corpus)
@@ -1066,7 +1071,7 @@ async function planFieldGroupChange(
   const nextHash=await canonicalFieldGroupHash(next),definitionChanged=nextHash!==row.canonicalHash
   const nextRevision=definitionChanged?current.revision+1:current.revision
   const nextVersion=current.version+1
-  const result:ResolvedFinalFieldGroup=Object.freeze({...next,origin:'db',version:nextVersion,revision:nextRevision,...(current.shadowedDbVersion===undefined?{}:{shadowedDbVersion:current.shadowedDbVersion})})
+  const result:ResolvedFieldGroup=Object.freeze({...next,origin:'db',version:nextVersion,revision:nextRevision,...(current.shadowedDbVersion===undefined?{}:{shadowedDbVersion:current.shadowedDbVersion})})
   return { replay: false as const, row, current, next, nextHash, definitionChanged, nextRevision, nextVersion,
     result, groupKey, strategy, corpus, migration, authorized, requestHash, incompatibilities }
 }
@@ -1095,7 +1100,7 @@ function groupMigrationEvent(plan: NewFieldGroupChange, operationId: string): Fi
   if (plan.strategy.kind !== 'migrateValues') return null
   const droppedPaths = plan.strategy.mappings.filter(mapping => mapping.to === null).map(mapping => mapping.from)
   if (droppedPaths.length === 0) return null
-  return Object.freeze({ kind: 'fieldGroupValuesDropped', operationId, principalId: plan.authorized.principal.id,
+  return Object.freeze({ kind: 'fieldGroupValuesDropped', operationId, userId: plan.authorized.actor.userId,
     groupKey: plan.groupKey, authorizationPolicyVersion: plan.migration.policyVersion, valueCorpusVersion: plan.corpus.version,
     valueCorpusHash: plan.corpus.hash, affectedCounts: plan.corpus.counts, droppedPaths: Object.freeze(droppedPaths) })
 }
@@ -1108,7 +1113,7 @@ export async function applyFieldGroupChange(
   context:FieldsContext,
   destructive?:FieldsDestructiveDependencies,
   sources:FieldGroupChangeSources & { readonly migrationEffects?: FieldsGroupMigrationEffects }={},
-):Promise<ResolvedFinalFieldGroup|null>{
+):Promise<ResolvedFieldGroup|null>{
   assertActiveFieldsTransaction(tx)
   const plan=await planFieldGroupChange(tx,impactToken,strategyInput,operationId,context,sources)
   if(plan.replay)return plan.result
@@ -1131,7 +1136,7 @@ export async function applyFieldGroupChange(
     if(!destructive)throw new FieldsLifecycleError('backup-invalid','destructive dependencies are required')
     const scopeHash=await fieldsRequestHash({definitionKind:'group',definitionKey:groupKey,strategy,authorizationPolicyVersion:migration.policyVersion,corpusVersion:corpus.version,corpusHash:corpus.hash,previewToken:impactToken,affectedCounts:corpus.counts})
     const backup=await verifyFieldsBackup(tx,{backupId:strategy.backupId,expectedScopeHash:scopeHash,corpusVersion:corpus.version,corpusHash:corpus.hash,counts:corpus.counts},destructive.backups)
-    const event:FieldsDestructiveEvent=Object.freeze({operationId,principalId:authorized.principal.id,definitionKind:'group',definitionKey:groupKey,strategy:freezeStorage(strategy,'strategy'),authorizationPolicyVersion:migration.policyVersion,corpusVersion:corpus.version,corpusHash:corpus.hash,previewToken:impactToken,affectedCounts:corpus.counts,backup})
+    const event:FieldsDestructiveEvent=Object.freeze({operationId,userId: authorized.actor.userId,definitionKind:'group',definitionKey:groupKey,strategy:freezeStorage(strategy,'strategy'),authorizationPolicyVersion:migration.policyVersion,corpusVersion:corpus.version,corpusHash:corpus.hash,previewToken:impactToken,affectedCounts:corpus.counts,backup})
     await destructive.effects.audit.record(tx,event)
     await destructive.effects.outbox.enqueue(tx,event)
     await purgeGroupCorpus(tx,groupKey,corpus)
@@ -1251,7 +1256,7 @@ async function assertD1GroupMigrationCorpus(reader: FieldsLifecycleReader, group
 
 const maximumGroupBackupBytes = 900_000
 
-async function projectCompleteGroupBackup(db: FieldsLifecycleReader, group: ResolvedFinalFieldGroup, corpus: GroupCorpus, context: FieldsContext) {
+async function projectCompleteGroupBackup(db: FieldsLifecycleReader, group: ResolvedFieldGroup, corpus: GroupCorpus, context: FieldsContext) {
   const { projectFieldGroupBackup } = await import('./export.js')
   try {
     return await projectFieldGroupBackup(db, codeGroupDefinition(group), group.revision, corpus, context)
@@ -1280,7 +1285,7 @@ async function exportGroupBackup(db: FieldsLifecycleReader, key: string, context
   }
   const payload = await projectCompleteGroupBackup(db, resolvedFinalGroup(row), corpus, context)
   if (d1 && groupD1Encoder.encode(JSON.stringify(payload)).byteLength > maximumGroupBackupBytes) {
-    throw new FieldsLifecycleError('capability-unavailable', 'field group backup exceeds D1 capacity')
+    throw new FieldsLifecycleError('too-large', 'field group backup exceeds D1 capacity')
   }
   return payload
 }
@@ -1330,8 +1335,8 @@ async function prepareFieldGroupPurge(db: Pick<D1Client, 'prepare'>, reader: Fie
   await assertD1GroupPurgeSafety(reader, groupKey, corpus)
   const payload = await projectCompleteGroupBackup(reader, current, corpus, context)
   const byteCount = groupD1Encoder.encode(JSON.stringify(payload)).byteLength
-  if (byteCount > maximumGroupBackupBytes) throw new FieldsLifecycleError('capability-unavailable', 'field group backup exceeds D1 capacity')
-  const restorativeWrites = await groupRestoreDataD1(reader, payload, context, authorized.principal.id)
+  if (byteCount > maximumGroupBackupBytes) throw new FieldsLifecycleError('too-large', 'field group backup exceeds D1 capacity')
+  const restorativeWrites = await groupRestoreDataD1(reader, payload, context, authorized.actor.userId)
   for (const write of restorativeWrites) assertGroupD1StatementBounds(write)
   const scope = { definitionKind: 'group' as const, definitionKey: groupKey, strategy: freezeStorage(strategy, 'strategy'),
     authorizationPolicyVersion: migration.policyVersion, corpusVersion: corpus.version, corpusHash: corpus.hash,
@@ -1343,7 +1348,7 @@ async function prepareFieldGroupPurge(db: Pick<D1Client, 'prepare'>, reader: Fie
   if (backup.byteCount !== byteCount || !Array.isArray(prepared.items) || prepared.items.length === 0) {
     throw new FieldsLifecycleError('backup-invalid', 'field group backup bytes or witness are incomplete')
   }
-  const event = Object.freeze({ ...scope, operationId, principalId: authorized.principal.id, backup })
+  const event = Object.freeze({ ...scope, operationId, userId: authorized.actor.userId, backup })
   const [audit, outbox] = await Promise.all([deps.prepareAudit(db, event), deps.prepareOutbox(db, event)])
   if (!Array.isArray(audit) || !audit.length || !Array.isArray(outbox) || !outbox.length) {
     throw new FieldsLifecycleError('capability-unavailable', 'field group purge requires prepared audit and outbox')
@@ -1377,7 +1382,7 @@ export async function prepareApplyFieldGroupChangeD1(
   operationId: string,
   context: FieldsContext,
   dependencies: D1FieldGroupChangeDependencies,
-): Promise<D1PreparedContribution<ResolvedFinalFieldGroup | null>> {
+): Promise<D1PreparedContribution<ResolvedFieldGroup | null>> {
   assertD1FieldGroupChangeStrategy(strategy)
   if (typeof operationId !== 'string' || !operationId.trim() || operationId.length > 256) {
     throw new FieldsLifecycleError('validation', 'operationId is required', 'operationId')
@@ -1401,7 +1406,7 @@ export async function prepareApplyFieldGroupChangeD1(
       const observed = observations.get(identity)
       if (observed) return observed as readonly Row[]
       if ((strategy.kind === 'migrateValues' || strategy.kind === 'purgeValues') && guards.length >= 24) {
-        throw new FieldsLifecycleError('capability-unavailable', 'field group change exceeds the D1 query limit')
+        throw new FieldsLifecycleError('too-large', 'field group change exceeds the D1 query limit')
       }
       const rows = await db.execute<Row>(statement)
       guards.push(preparation.prepare(exactGroupRows(statement, rows)))
@@ -1458,548 +1463,10 @@ export async function prepareApplyFieldGroupChangeD1(
 export interface CodeFieldsRegistrySnapshot {
   readonly version: string
   readonly canonicalHash: string
-  readonly groups: readonly CodeFinalFieldGroup[]
+  readonly groups: readonly CodeFieldGroup[]
   readonly optionsPages: readonly CodeOptionsPage[]
   readonly blocks: readonly CodeFieldBlock[]
 }
-export interface FieldsCodeReconciliationPlan {
-  readonly token: string
-  readonly fromVersion: string
-  readonly nextCanonicalHash: string
-  readonly groupImpacts: readonly FieldDefinitionImpact[]
-  readonly optionsImpacts: readonly OptionsPageImpact[]
-  readonly blockImpacts: readonly FieldBlockDefinitionImpact[]
-}
-interface ReconciliationImpactMeta {
-  readonly kind: 'group'|'optionsPage'|'block'
-  readonly key: string
-  readonly expectedVersion: number
-  readonly policyVersion: string
-  readonly corpusVersion: string
-  readonly corpusHash: string
-  readonly counts: Readonly<Record<string,number>>
-  readonly incompatibilities: readonly string[]
-  readonly entityTypes: readonly string[]
-}
-interface StoredFieldsCodePlan {
-  readonly kind: 'fields-code-reconciliation'
-  readonly fromVersion: string
-  readonly nextCanonicalHash: string
-  readonly next: FieldStorageValue
-  readonly groupStrategies: FieldStorageValue
-  readonly optionsStrategies: FieldStorageValue
-  readonly blockStrategies: FieldStorageValue
-  readonly impacts: readonly FieldStorageValue[]
-  readonly authorityTypes: readonly string[]
-}
-async function normalizeCodeSnapshot(input:CodeFieldsRegistrySnapshot):Promise<CodeFieldsRegistrySnapshot>{
-  if(typeof input.version!=='string'||input.version.length===0||input.version.length>256)throw new FieldsLifecycleError('validation','code registry version must be bounded','version')
-  const groups:CodeFinalFieldGroup[]=[],groupKeys=new Set<string>()
-  for(const raw of input.groups){const group=defineFinalFieldGroup(raw);if(groupKeys.has(group.key))throw new FieldsLifecycleError('validation','duplicate code field-group key',group.key);groupKeys.add(group.key);groups.push(group)}
-  const optionsModule=await import('./options.js'),optionsPages:CodeOptionsPage[]=[],optionKeys=new Set<string>()
-  for(const raw of input.optionsPages){const page=optionsModule.defineOptionsPage(raw);if(optionKeys.has(page.key))throw new FieldsLifecycleError('validation','duplicate code options-page key',page.key);optionKeys.add(page.key);optionsPages.push(page)}
-  const blocksModule=await import('./blocks.js'),blocks:CodeFieldBlock[]=[],blockKeys=new Set<string>()
-  for(const raw of input.blocks){const block=blocksModule.defineFieldBlock(raw);if(blockKeys.has(block.key))throw new FieldsLifecycleError('validation','duplicate code block key',block.key);blockKeys.add(block.key);blocks.push(block)}
-  const normalized=Object.freeze({version:input.version,canonicalHash:'',groups:Object.freeze(groups.sort((a,b)=>a.key.localeCompare(b.key))),optionsPages:Object.freeze(optionsPages.sort((a,b)=>a.key.localeCompare(b.key))),blocks:Object.freeze(blocks.sort((a,b)=>a.key.localeCompare(b.key)))})
-  const canonicalHash=await fieldsRequestHash({version:normalized.version,groups:normalized.groups,optionsPages:normalized.optionsPages,blocks:normalized.blocks})
-  if(input.canonicalHash!==canonicalHash)throw new FieldsLifecycleError('validation','code registry canonicalHash does not match normalized bytes','canonicalHash')
-  return Object.freeze({...normalized,canonicalHash})
-}
-async function currentFieldsCodeRegistryVersion(db:FieldsLifecycleReader):Promise<string>{
-  const groups=(await finalGroupRows(db)).filter(row=>row.origin==='code').map(row=>({key:row.key,version:Number(row.version),revision:Number(row.currentRevision),hash:row.canonicalHash,active:lifecycleBool(row.active)}))
-  const options=await lifecycleExecute<Record<string,unknown>>(db,sql`SELECT key,version,current_revision AS revision,canonical_hash AS hash,active FROM field_options_definitions WHERE origin='code' ORDER BY key`)
-  const blocks=await lifecycleExecute<Record<string,unknown>>(db,sql`SELECT key,version,current_revision AS revision,canonical_hash AS hash,active FROM field_block_definitions WHERE origin='code' ORDER BY key`)
-  return fieldsRequestHash({groups,options,blocks})
-}
-function strategyMapStorage(value:unknown):FieldStorageValue{return freezeStorage(value,'strategies')}
-function impactMetaStorage(value:ReconciliationImpactMeta):FieldStorageValue{return freezeStorage(value,'impact')}
-function codePlanEncode(plan:StoredFieldsCodePlan):Promise<string>{const bytes=new TextEncoder().encode(JSON.stringify(plan));if(bytes.byteLength>1024*1024)throw new FieldsLifecycleError('validation','code reconciliation plan exceeds token limit');const hex=Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('');return fieldsRequestHash(plan).then(hash=>`${hex}.${hash}`)}
-async function codePlanDecode(token:string):Promise<StoredFieldsCodePlan>{const match=/^([a-f0-9]+)\.([a-f0-9]{64})$/i.exec(token);if(!match||match[1]!.length%2||match[1]!.length>2*1024*1024)throw new FieldsLifecycleError('validation','code reconciliation token is invalid');let value:unknown;try{value=JSON.parse(new TextDecoder().decode(new Uint8Array(match[1]!.match(/../g)!.map(pair=>Number.parseInt(pair,16))))) as unknown}catch{throw new FieldsLifecycleError('validation','code reconciliation token is invalid')}if(typeof value!=='object'||value===null||Array.isArray(value)||await fieldsRequestHash(value)!==match[2]!.toLowerCase())throw new FieldsLifecycleError('validation','code reconciliation token integrity check failed');const plan=value as StoredFieldsCodePlan;if(plan.kind!=='fields-code-reconciliation')throw new FieldsLifecycleError('validation','code reconciliation token has wrong kind');return plan}
-
-function numericCounts(value: Readonly<Record<string, number>>): number {
-  return Object.values(value).reduce((sum, count) => sum + count, 0)
-}
-function metaPublicGroup(meta: ReconciliationImpactMeta, token: string): FieldDefinitionImpact {
-  return Object.freeze({
-    token,
-    groupKey: meta.key,
-    expectedVersion: meta.expectedVersion,
-    authorizationPolicyVersion: meta.policyVersion,
-    valueCorpusVersion: meta.corpusVersion,
-    valueCorpusHash: meta.corpusHash,
-    affectedCounts: meta.counts,
-    incompatibilities: meta.incompatibilities,
-  })
-}
-function metaPublicOptions(meta: ReconciliationImpactMeta, token: string): OptionsPageImpact {
-  return Object.freeze({
-    token,
-    pageKey: meta.key,
-    expectedVersion: meta.expectedVersion,
-    authorizationPolicyVersion: meta.policyVersion,
-    valueCorpusVersion: meta.corpusVersion,
-    valueCorpusHash: meta.corpusHash,
-    affectedCounts: meta.counts,
-  })
-}
-function metaPublicBlock(meta: ReconciliationImpactMeta, token: string): FieldBlockDefinitionImpact {
-  return Object.freeze({
-    token,
-    blockKey: meta.key,
-    expectedVersion: meta.expectedVersion,
-    authorizationPolicyVersion: meta.policyVersion,
-    documentCorpusVersion: meta.corpusVersion,
-    documentCorpusHash: meta.corpusHash,
-    affectedDocuments: meta.counts.documents ?? 0,
-    affectedDefinitionVersions: meta.counts.definitionVersions ?? 0,
-    incompatibilities: meta.incompatibilities,
-  })
-}
-async function reconciliationImpactToken(meta: ReconciliationImpactMeta, strategy: unknown, nextDefinition: unknown): Promise<string> {
-  return fieldsRequestHash({ kind: 'fields-code-definition-impact', meta, strategy, nextDefinition })
-}
-
-export async function previewFieldsCodeReconciliation(
-  db: FieldsLifecycleReader,
-  context: FieldsContext,
-  input: {
-    expectedCurrentVersion: string
-    next: CodeFieldsRegistrySnapshot
-    groupStrategies: Readonly<Record<string, FieldGroupChangeStrategy>>
-    optionsStrategies: Readonly<Record<string, OptionsPageDeactivateStrategy>>
-    blockStrategies: Readonly<Record<string, FieldBlockChangeStrategy>>
-  },
-): Promise<FieldsCodeReconciliationPlan> {
-  await assertFieldsAuthorized(context, 'manageDefinitions', { entityType: 'fields-definition', entityId: '*' })
-  const fromVersion = await currentFieldsCodeRegistryVersion(db)
-  if (input.expectedCurrentVersion !== fromVersion) throw new FieldsLifecycleError('stale-version', 'code fields registry version changed')
-  const next = await normalizeCodeSnapshot(input.next)
-  const nextGroups = new Map(next.groups.map((group) => [group.key, group]))
-  const nextOptions = new Map(next.optionsPages.map((page) => [page.key, page]))
-  const nextBlocks = new Map(next.blocks.map((block) => [block.key, block]))
-  const currentGroups = await finalGroupRows(db)
-  const optionsModule = await import('./options.js')
-  const blocksModule = await import('./blocks.js')
-  const currentOptions = await optionsModule.__optionsLifecycleInternals.readOptionRows(db)
-  const currentBlocks = await blocksModule.__fieldBlockLifecycleInternals.readCurrentRows(db)
-
-  // Validate the complete effective next dependency graph, not only changed keys.
-  const effectiveGroups = new Set<string>()
-  for (const row of currentGroups) if (lifecycleBool(row.active) && row.origin !== 'code' && !nextGroups.has(row.key)) effectiveGroups.add(row.key)
-  for (const group of next.groups) {
-    if (group.active !== true) throw new FieldsLifecycleError('validation', 'code field groups must be active', group.key)
-    effectiveGroups.add(group.key)
-  }
-  for (const block of next.blocks) for (const groupKey of block.fieldGroupKeys) {
-    if (!effectiveGroups.has(groupKey)) throw new FieldsLifecycleError('validation', 'code block references missing effective field group', `${block.key}:${groupKey}`)
-  }
-  const effectiveOptionRows = currentOptions.filter((row) => row.origin !== 'code' && !nextOptions.has(row.key))
-  optionsModule.__optionsLifecycleInternals.mergePages(effectiveOptionRows, next.optionsPages)
-  const effectiveBlockRows = currentBlocks.filter((row) => row.origin !== 'code' && !nextBlocks.has(row.key))
-  const mergedBlocks = blocksModule.__fieldBlockLifecycleInternals.mergeCurrent(effectiveBlockRows, next.blocks)
-  blocksModule.__fieldBlockLifecycleInternals.validateDefinitionGraph(mergedBlocks.blocks)
-
-  const groupImpacts: FieldDefinitionImpact[] = []
-  const optionsImpacts: OptionsPageImpact[] = []
-  const blockImpacts: FieldBlockDefinitionImpact[] = []
-  const metas: ReconciliationImpactMeta[] = []
-  const authorityTypes = new Set<string>()
-
-  for (const row of currentGroups) {
-    const nextDefinition = nextGroups.get(row.key)
-    const removing = row.origin === 'code' && nextDefinition === undefined
-    const nextHash = nextDefinition ? await canonicalFieldGroupHash(codeGroupDefinition(nextDefinition)) : undefined
-    const changing = nextDefinition !== undefined && (row.origin !== 'code' || row.canonicalHash !== nextHash || !lifecycleBool(row.active))
-    if (!removing && !changing) continue
-    const current = resolvedFinalGroup(row)
-    const proposed = nextDefinition ? codeGroupDefinition(nextDefinition) : parseFieldGroupDefinition({ ...codeGroupDefinition(current), active: false })
-    const corpus = await groupCorpus(db, row.key)
-    const migration = await assertDefinitionMigration(context, corpus.entityTypes.length ? corpus.entityTypes : ['fields-definition'])
-    for (const type of corpus.entityTypes) authorityTypes.add(type)
-    const incompatibilities = await groupIncompatibilities(current, proposed, corpus)
-    const strategy = normalizeGroupStrategy(input.groupStrategies[row.key] ?? { kind: 'reject' })
-    await assertGroupMigrationDrop(context, row.key, strategy)
-    if (incompatibilities.length > 0 && input.groupStrategies[row.key] === undefined) {
-      throw new FieldsLifecycleError('validation', `code field group ${row.key} requires an explicit migration strategy`)
-    }
-    if (strategy.kind === 'reject' && incompatibilities.length > 0) {
-      // Preview is allowed to return the incompatibilities; apply will reject until strategy changes.
-    }
-    const meta: ReconciliationImpactMeta = Object.freeze({ kind: 'group', key: row.key, expectedVersion: Number(row.version), policyVersion: migration.policyVersion, corpusVersion: corpus.version, corpusHash: corpus.hash, counts: corpus.counts, incompatibilities, entityTypes: corpus.entityTypes })
-    metas.push(meta)
-    groupImpacts.push(metaPublicGroup(meta, await reconciliationImpactToken(meta, strategy, proposed)))
-  }
-
-  for (const row of currentOptions) {
-    const nextDefinition = nextOptions.get(row.key)
-    const removing = row.origin === 'code' && nextDefinition === undefined
-    const normalizedNext = nextDefinition ? optionsModule.__optionsLifecycleInternals.normalizeOptionsPage(nextDefinition) : null
-    const nextHash = normalizedNext ? await fieldsRequestHash(normalizedNext) : undefined
-    const changing = normalizedNext !== null && (row.origin !== 'code' || row.canonicalHash !== nextHash || !lifecycleBool(row.active))
-    if (!removing && !changing) continue
-    const corpus = await optionsModule.__optionsLifecycleInternals.optionsCorpus(db, row.key)
-    const migration = await assertDefinitionMigration(context, ['options'])
-    authorityTypes.add('options')
-    const strategy = input.optionsStrategies[row.key] ?? { kind: 'retain' as const }
-    if (strategy.kind !== 'retain' && strategy.kind !== 'purge') throw new FieldsLifecycleError('validation', 'unknown options reconciliation strategy', row.key)
-    if (removing && numericCounts(corpus.counts) > 0 && input.optionsStrategies[row.key] === undefined) {
-      throw new FieldsLifecycleError('validation', `code options page ${row.key} requires an explicit deactivation strategy`)
-    }
-    const incompatibilities = Object.freeze(removing && numericCounts(corpus.counts) > 0 ? ['options-page-in-use'] : [] as string[])
-    const meta: ReconciliationImpactMeta = Object.freeze({ kind: 'optionsPage', key: row.key, expectedVersion: Number(row.version), policyVersion: migration.policyVersion, corpusVersion: corpus.version, corpusHash: corpus.hash, counts: corpus.counts, incompatibilities, entityTypes: Object.freeze(['options']) })
-    metas.push(meta)
-    optionsImpacts.push(metaPublicOptions(meta, await reconciliationImpactToken(meta, strategy, normalizedNext)))
-  }
-
-  for (const row of currentBlocks) {
-    const nextDefinition = nextBlocks.get(row.key)
-    const removing = row.origin === 'code' && nextDefinition === undefined
-    const normalizedNext = nextDefinition ? blocksModule.__fieldBlockLifecycleInternals.normalizeDefinition(nextDefinition) : null
-    const nextHash = normalizedNext ? await fieldsRequestHash(normalizedNext) : undefined
-    const changing = normalizedNext !== null && (row.origin !== 'code' || row.canonicalHash !== nextHash || !lifecycleBool(row.active))
-    if (!removing && !changing) continue
-    const current = blocksModule.__fieldBlockLifecycleInternals.readCurrentBlock ? await blocksModule.__fieldBlockLifecycleInternals.readCurrentBlock(db, row.key) : null
-    if (!current) throw new FieldsLifecycleError('integrity', 'current block disappeared during reconciliation preview')
-    const corpus = await blocksModule.__fieldBlockLifecycleInternals.blockCorpus(db, row.key)
-    const migration = await assertDefinitionMigration(context, corpus.entityTypes.length ? corpus.entityTypes : ['fields-definition'])
-    for (const type of corpus.entityTypes) authorityTypes.add(type)
-    const strategy = input.blockStrategies[row.key] ?? { kind: 'reject' as const }
-    const replacement = strategy.kind === 'mapDefinition' ? await blocksModule.__fieldBlockLifecycleInternals.readCurrentBlock(db, strategy.replacementKey) : null
-    const incompatibilities = [...blocksModule.__fieldBlockLifecycleInternals.blockChangeIncompatibilities(current.block, normalizedNext, corpus, strategy, removing, false, replacement?.block)]
-    if (incompatibilities.length > 0 && input.blockStrategies[row.key] === undefined) {
-      throw new FieldsLifecycleError('validation', `code block ${row.key} requires an explicit change strategy`)
-    }
-    const counts = Object.freeze({ documents: corpus.entries.length, definitionVersions: corpus.affectedDefinitionVersions })
-    const meta: ReconciliationImpactMeta = Object.freeze({ kind: 'block', key: row.key, expectedVersion: Number(row.version), policyVersion: migration.policyVersion, corpusVersion: corpus.version, corpusHash: corpus.hash, counts, incompatibilities: Object.freeze([...new Set(incompatibilities)].sort()), entityTypes: corpus.entityTypes })
-    metas.push(meta)
-    blockImpacts.push(metaPublicBlock(meta, await reconciliationImpactToken(meta, strategy, normalizedNext)))
-  }
-
-  const plan: StoredFieldsCodePlan = Object.freeze({
-    kind: 'fields-code-reconciliation',
-    fromVersion,
-    nextCanonicalHash: next.canonicalHash,
-    next: freezeStorage(next, 'next'),
-    groupStrategies: strategyMapStorage(input.groupStrategies),
-    optionsStrategies: strategyMapStorage(input.optionsStrategies),
-    blockStrategies: strategyMapStorage(input.blockStrategies),
-    impacts: Object.freeze(metas.map(impactMetaStorage)),
-    authorityTypes: Object.freeze([...authorityTypes].sort()),
-  })
-  return Object.freeze({ token: await codePlanEncode(plan), fromVersion, nextCanonicalHash: next.canonicalHash, groupImpacts: Object.freeze(groupImpacts), optionsImpacts: Object.freeze(optionsImpacts), blockImpacts: Object.freeze(blockImpacts) })
-}
-
-function parseImpactMeta(value: unknown): ReconciliationImpactMeta {
-  const record = lifecycleRecord(value, 'reconciliation impact')
-  if (record.kind !== 'group' && record.kind !== 'optionsPage' && record.kind !== 'block') throw new FieldsLifecycleError('integrity', 'reconciliation impact kind is invalid')
-  const key = typeof record.key === 'string' ? record.key : ''
-  const expectedVersion = Number(record.expectedVersion)
-  const policyVersion = typeof record.policyVersion === 'string' ? record.policyVersion : ''
-  const corpusVersion = typeof record.corpusVersion === 'string' ? record.corpusVersion : ''
-  const corpusHash = typeof record.corpusHash === 'string' ? record.corpusHash : ''
-  if (!key || key.length > 256 || !Number.isSafeInteger(expectedVersion) || expectedVersion < 1 || !policyVersion || !corpusVersion || !corpusHash) throw new FieldsLifecycleError('integrity', 'reconciliation impact identity is malformed')
-  const countsRecord = lifecycleRecord(record.counts, 'reconciliation impact counts'), counts: Record<string, number> = {}
-  for (const [name, raw] of Object.entries(countsRecord)) { const number = Number(raw); if (!Number.isSafeInteger(number) || number < 0) throw new FieldsLifecycleError('integrity', 'reconciliation impact count is invalid'); counts[name] = number }
-  if (!Array.isArray(record.incompatibilities) || !record.incompatibilities.every((item) => typeof item === 'string')) throw new FieldsLifecycleError('integrity', 'reconciliation incompatibilities are malformed')
-  if (!Array.isArray(record.entityTypes) || !record.entityTypes.every((item) => typeof item === 'string' && item.length > 0 && item.length <= 256)) throw new FieldsLifecycleError('integrity', 'reconciliation entity types are malformed')
-  return Object.freeze({ kind: record.kind, key, expectedVersion, policyVersion, corpusVersion, corpusHash, counts: Object.freeze(counts), incompatibilities: Object.freeze([...record.incompatibilities] as string[]), entityTypes: Object.freeze([...record.entityTypes] as string[]) })
-}
-
-interface VerifiedGroupImpact {
-  readonly meta: ReconciliationImpactMeta
-  readonly row: FinalGroupRow
-  readonly current: ResolvedFinalFieldGroup
-  readonly next: FieldGroup | null
-  readonly strategy: FieldGroupChangeStrategy
-  readonly corpus: GroupCorpus
-  readonly impactToken: string
-  readonly backup?: FieldsBackupManifest
-}
-interface VerifiedOptionsImpact {
-  readonly meta: ReconciliationImpactMeta
-  readonly row: Record<string, unknown>
-  readonly next: CodeOptionsPage | null
-  readonly strategy: OptionsPageDeactivateStrategy
-  readonly corpus: { readonly version: string; readonly hash: string; readonly counts: Readonly<Record<string, number>> }
-  readonly impactToken: string
-  readonly backup?: FieldsBackupManifest
-}
-interface VerifiedBlockImpact {
-  readonly meta: ReconciliationImpactMeta
-  readonly current: Awaited<ReturnType<(typeof import('./blocks.js'))['__fieldBlockLifecycleInternals']['readCurrentBlock']>> extends infer T ? NonNullable<T> : never
-  readonly next: CodeFieldBlock | null
-  readonly strategy: FieldBlockChangeStrategy
-  readonly corpus: Awaited<ReturnType<(typeof import('./blocks.js'))['__fieldBlockLifecycleInternals']['blockCorpus']>>
-  readonly replacement: Awaited<ReturnType<(typeof import('./blocks.js'))['__fieldBlockLifecycleInternals']['readCurrentBlock']>>
-  readonly impactToken: string
-  readonly backup?: FieldsBackupManifest
-}
-
-function optionsStrategyAt(map: Readonly<Record<string, OptionsPageDeactivateStrategy>>, key: string): OptionsPageDeactivateStrategy {
-  const strategy = map[key] ?? { kind: 'retain' as const }
-  if (strategy.kind !== 'retain' && strategy.kind !== 'purge') throw new FieldsLifecycleError('validation', 'unknown options reconciliation strategy', key)
-  if (strategy.kind === 'purge' && (!strategy.backupId || strategy.backupId.length > 512)) throw new FieldsLifecycleError('validation', 'options purge backupId is invalid', key)
-  return Object.freeze({ ...strategy })
-}
-function blockStrategyAt(map: Readonly<Record<string, FieldBlockChangeStrategy>>, key: string): FieldBlockChangeStrategy {
-  const strategy = map[key] ?? { kind: 'reject' as const }
-  if (strategy.kind === 'reject' || strategy.kind === 'retainUnknown') return Object.freeze({ kind: strategy.kind })
-  if (strategy.kind === 'mapDefinition') {
-    if (!/^[a-z][a-z0-9_-]*$/.test(strategy.replacementKey)) throw new FieldsLifecycleError('validation', 'block replacement key is invalid', key)
-    return Object.freeze({ kind: 'mapDefinition', replacementKey: strategy.replacementKey })
-  }
-  if (strategy.kind === 'purgeWithBackup') {
-    if (!strategy.backupId || strategy.backupId.length > 512) throw new FieldsLifecycleError('validation', 'block purge backupId is invalid', key)
-    return Object.freeze({ kind: 'purgeWithBackup', backupId: strategy.backupId })
-  }
-  throw new FieldsLifecycleError('validation', 'unknown block reconciliation strategy', key)
-}
-
-export async function applyFieldsCodeReconciliation(
-  tx: FieldsTransaction,
-  context: FieldsContext,
-  input: {
-    planToken: string
-    operationId: string
-    next: CodeFieldsRegistrySnapshot
-    groupStrategies: Readonly<Record<string, FieldGroupChangeStrategy>>
-    optionsStrategies: Readonly<Record<string, OptionsPageDeactivateStrategy>>
-    blockStrategies: Readonly<Record<string, FieldBlockChangeStrategy>>
-  },
-  effects: FieldsDefinitionEffects,
-  destructive?: FieldsDestructiveDependencies,
-): Promise<CodeFieldsRegistrySnapshot> {
-  assertActiveFieldsTransaction(tx)
-  const authorized = await assertFieldsAuthorized(context, 'manageDefinitions', { entityType: 'fields-definition', entityId: '*' })
-  const plan = await codePlanDecode(input.planToken)
-  const next = await normalizeCodeSnapshot(input.next)
-  if (next.canonicalHash !== plan.nextCanonicalHash || await fieldsRequestHash(freezeStorage(next, 'next')) !== await fieldsRequestHash(plan.next)) throw new FieldsLifecycleError('operation-conflict', 'next code registry differs from preview')
-  if (await fieldsRequestHash(strategyMapStorage(input.groupStrategies)) !== await fieldsRequestHash(plan.groupStrategies)
-    || await fieldsRequestHash(strategyMapStorage(input.optionsStrategies)) !== await fieldsRequestHash(plan.optionsStrategies)
-    || await fieldsRequestHash(strategyMapStorage(input.blockStrategies)) !== await fieldsRequestHash(plan.blockStrategies)) {
-    throw new FieldsLifecycleError('operation-conflict', 'code reconciliation strategies differ from preview')
-  }
-  const requestHash = await fieldsRequestHash({ planToken: input.planToken, nextCanonicalHash: next.canonicalHash, groupStrategies: input.groupStrategies, optionsStrategies: input.optionsStrategies, blockStrategies: input.blockStrategies })
-  const replay = await readFieldsReceipt(tx, input.operationId)
-  if (replay) {
-    assertReceiptReplay(replay, { kind: 'fields:reconcile-code', context: authorized, requestHash })
-    return next
-  }
-  if (await currentFieldsCodeRegistryVersion(tx) !== plan.fromVersion) throw new FieldsLifecycleError('corpus-drift', 'code fields registry changed since preview')
-
-  const nextGroups = new Map(next.groups.map((group) => [group.key, group]))
-  const nextOptions = new Map(next.optionsPages.map((page) => [page.key, page]))
-  const nextBlocks = new Map(next.blocks.map((block) => [block.key, block]))
-  const metas = plan.impacts.map(parseImpactMeta)
-  const optionsModule = await import('./options.js')
-  const blocksModule = await import('./blocks.js')
-  const plannedAuthorityTypes = [...new Set(metas.flatMap((meta) => meta.entityTypes))].sort()
-  if (JSON.stringify(plannedAuthorityTypes) !== JSON.stringify([...plan.authorityTypes].sort())) throw new FieldsLifecycleError('integrity', 'code reconciliation authority scope is inconsistent')
-
-  const graphGroups = await finalGroupRows(tx)
-  const effectiveGroups = new Set<string>()
-  for (const row of graphGroups) if (lifecycleBool(row.active) && row.origin !== 'code' && !nextGroups.has(row.key)) effectiveGroups.add(row.key)
-  for (const group of next.groups) effectiveGroups.add(group.key)
-  for (const block of next.blocks) for (const groupKey of block.fieldGroupKeys) if (!effectiveGroups.has(groupKey)) throw new FieldsLifecycleError('corpus-drift', `effective field group ${groupKey} disappeared after preview`)
-  const graphOptions = await optionsModule.__optionsLifecycleInternals.readOptionRows(tx)
-  optionsModule.__optionsLifecycleInternals.mergePages(graphOptions.filter((row) => row.origin !== 'code' && !nextOptions.has(row.key)), next.optionsPages)
-  const graphBlocks = await blocksModule.__fieldBlockLifecycleInternals.readCurrentRows(tx)
-  const graphMergedBlocks = blocksModule.__fieldBlockLifecycleInternals.mergeCurrent(graphBlocks.filter((row) => row.origin !== 'code' && !nextBlocks.has(row.key)), next.blocks)
-  blocksModule.__fieldBlockLifecycleInternals.validateDefinitionGraph(graphMergedBlocks.blocks)
-
-  const verifiedGroups: VerifiedGroupImpact[] = []
-  const verifiedOptions: VerifiedOptionsImpact[] = []
-  const verifiedBlocks: VerifiedBlockImpact[] = []
-  const corpusHashes: string[] = []
-  const affectedCounts: Record<string, number> = {}
-
-  for (const meta of metas) {
-    const migration = await assertDefinitionMigration(context, meta.entityTypes.length ? meta.entityTypes : ['fields-definition'])
-    if (migration.policyVersion !== meta.policyVersion) throw new FieldsLifecycleError('corpus-drift', `authorization policy changed for ${meta.kind}:${meta.key}`)
-    corpusHashes.push(meta.corpusHash)
-    for (const [metric, count] of Object.entries(meta.counts)) affectedCounts[`${meta.kind}:${meta.key}:${metric}`] = count
-    if (meta.kind === 'group') {
-      const row = await finalGroupRow(tx, meta.key)
-      if (!row || Number(row.version) !== meta.expectedVersion) throw new FieldsLifecycleError('corpus-drift', `field group ${meta.key} changed since preview`)
-      const current = resolvedFinalGroup(row), nextCode = nextGroups.get(meta.key), nextDefinition = nextCode ? codeGroupDefinition(nextCode) : null
-      const proposed = nextDefinition ?? parseFieldGroupDefinition({ ...codeGroupDefinition(current), active: false })
-      const corpus = await groupCorpus(tx, meta.key)
-      if (corpus.version !== meta.corpusVersion || corpus.hash !== meta.corpusHash || !groupCountsEqual(corpus.counts, meta.counts) || JSON.stringify(corpus.entityTypes) !== JSON.stringify(meta.entityTypes)) throw new FieldsLifecycleError('corpus-drift', `field group ${meta.key} corpus changed since preview`)
-      const incompatibilities = await groupIncompatibilities(current, proposed, corpus)
-      if (JSON.stringify([...incompatibilities].sort()) !== JSON.stringify([...meta.incompatibilities].sort())) throw new FieldsLifecycleError('corpus-drift', `field group ${meta.key} compatibility changed since preview`)
-      const strategy = normalizeGroupStrategy(input.groupStrategies[meta.key] ?? { kind: 'reject' })
-      await assertGroupMigrationDrop(context, meta.key, strategy)
-      if (strategy.kind === 'reject' && incompatibilities.length > 0) throw new FieldsLifecycleError('validation', `field group ${meta.key} has unresolved incompatibilities`)
-      if (strategy.kind === 'migrateValues') ensureMappings(current, proposed, strategy, incompatibilities)
-      const impactToken = await reconciliationImpactToken(meta, strategy, proposed)
-      let backup: FieldsBackupManifest | undefined
-      if (strategy.kind === 'purgeValues') {
-        if (!destructive) throw new FieldsLifecycleError('backup-invalid', 'destructive dependencies are required')
-        const scopeHash = await fieldsRequestHash({ definitionKind: 'group', definitionKey: meta.key, strategy, authorizationPolicyVersion: meta.policyVersion, corpusVersion: meta.corpusVersion, corpusHash: meta.corpusHash, previewToken: impactToken, affectedCounts: meta.counts })
-        backup = await verifyFieldsBackup(tx, { backupId: strategy.backupId, expectedScopeHash: scopeHash, corpusVersion: meta.corpusVersion, corpusHash: meta.corpusHash, counts: meta.counts }, destructive.backups)
-      }
-      verifiedGroups.push(Object.freeze({ meta, row, current, next: nextDefinition, strategy, corpus, impactToken, ...(backup ? { backup } : {}) }))
-    } else if (meta.kind === 'optionsPage') {
-      const current = await optionsModule.__optionsLifecycleInternals.readDbPage(tx, meta.key)
-      if (!current || current.page.version !== meta.expectedVersion) throw new FieldsLifecycleError('corpus-drift', `options page ${meta.key} changed since preview`)
-      const corpus = await optionsModule.__optionsLifecycleInternals.optionsCorpus(tx, meta.key)
-      if (corpus.version !== meta.corpusVersion || corpus.hash !== meta.corpusHash || !groupCountsEqual(corpus.counts, meta.counts)) throw new FieldsLifecycleError('corpus-drift', `options page ${meta.key} corpus changed since preview`)
-      const nextCode = nextOptions.get(meta.key) ?? null
-      const incompatibilities = Object.freeze(!nextCode && numericCounts(corpus.counts) > 0 ? ['options-page-in-use'] : [] as string[])
-      if (JSON.stringify(incompatibilities) !== JSON.stringify(meta.incompatibilities)) throw new FieldsLifecycleError('corpus-drift', `options page ${meta.key} compatibility changed since preview`)
-      const strategy = optionsStrategyAt(input.optionsStrategies, meta.key)
-      const impactToken = await reconciliationImpactToken(meta, strategy, nextCode ? optionsModule.__optionsLifecycleInternals.normalizeOptionsPage(nextCode) : null)
-      let backup: FieldsBackupManifest | undefined
-      if (strategy.kind === 'purge') {
-        if (!destructive) throw new FieldsLifecycleError('backup-invalid', 'destructive dependencies are required')
-        const scopeHash = await fieldsRequestHash({ definitionKind: 'optionsPage', definitionKey: meta.key, strategy, authorizationPolicyVersion: meta.policyVersion, corpusVersion: meta.corpusVersion, corpusHash: meta.corpusHash, previewToken: impactToken, affectedCounts: meta.counts })
-        backup = await verifyFieldsBackup(tx, { backupId: strategy.backupId, expectedScopeHash: scopeHash, corpusVersion: meta.corpusVersion, corpusHash: meta.corpusHash, counts: meta.counts }, destructive.backups)
-      }
-      verifiedOptions.push(Object.freeze({ meta, row: current.row, next: nextCode, strategy, corpus, impactToken, ...(backup ? { backup } : {}) }))
-    } else {
-      const current = await blocksModule.__fieldBlockLifecycleInternals.readCurrentBlock(tx, meta.key)
-      if (!current || current.block.version !== meta.expectedVersion) throw new FieldsLifecycleError('corpus-drift', `block ${meta.key} changed since preview`)
-      const corpus = await blocksModule.__fieldBlockLifecycleInternals.blockCorpus(tx, meta.key)
-      if (corpus.version !== meta.corpusVersion || corpus.hash !== meta.corpusHash || (meta.counts.documents ?? 0) !== corpus.entries.length || (meta.counts.definitionVersions ?? 0) !== corpus.affectedDefinitionVersions || JSON.stringify(corpus.entityTypes) !== JSON.stringify(meta.entityTypes)) throw new FieldsLifecycleError('corpus-drift', `block ${meta.key} corpus changed since preview`)
-      const nextCode = nextBlocks.get(meta.key) ?? null, strategy = blockStrategyAt(input.blockStrategies, meta.key)
-      const replacement = strategy.kind === 'mapDefinition' ? await blocksModule.__fieldBlockLifecycleInternals.readCurrentBlock(tx, strategy.replacementKey) : null
-      const nextDefinition = nextCode ? blocksModule.__fieldBlockLifecycleInternals.normalizeDefinition(nextCode) : null
-      const incompatibilities = [...blocksModule.__fieldBlockLifecycleInternals.blockChangeIncompatibilities(current.block, nextDefinition, corpus, strategy, nextCode === null, false, replacement?.block)]
-      if (strategy.kind === 'mapDefinition' && replacement) {
-        if (JSON.stringify(replacement.block.parent ?? []) !== JSON.stringify(current.block.parent ?? [])) incompatibilities.push('replacement parent constraints differ from source')
-        if (JSON.stringify(replacement.block.ancestor ?? []) !== JSON.stringify(current.block.ancestor ?? [])) incompatibilities.push('replacement ancestor constraints differ from source')
-        if (replacement.block.supports?.innerBlocks !== current.block.supports?.innerBlocks) incompatibilities.push('replacement inner-block support differs from source')
-      }
-      const normalizedIncompatibilities = [...new Set(incompatibilities)].sort()
-      if (JSON.stringify(normalizedIncompatibilities) !== JSON.stringify([...meta.incompatibilities].sort())) throw new FieldsLifecycleError('corpus-drift', `block ${meta.key} compatibility changed since preview`)
-      if (normalizedIncompatibilities.length > 0) throw new FieldsLifecycleError('validation', `block ${meta.key} has unresolved incompatibilities: ${normalizedIncompatibilities.join('; ')}`)
-      const impactToken = await reconciliationImpactToken(meta, strategy, nextDefinition)
-      let backup: FieldsBackupManifest | undefined
-      if (strategy.kind === 'purgeWithBackup') {
-        if (!destructive) throw new FieldsLifecycleError('backup-invalid', 'destructive dependencies are required')
-        const scopeHash = await fieldsRequestHash({ definitionKind: 'block', definitionKey: meta.key, strategy, authorizationPolicyVersion: meta.policyVersion, corpusVersion: meta.corpusVersion, corpusHash: meta.corpusHash, previewToken: impactToken, affectedCounts: meta.counts })
-        backup = await verifyFieldsBackup(tx, { backupId: strategy.backupId, expectedScopeHash: scopeHash, corpusVersion: meta.corpusVersion, corpusHash: meta.corpusHash, counts: meta.counts }, destructive.backups)
-      }
-      verifiedBlocks.push(Object.freeze({ meta, current, next: nextCode, strategy, corpus, replacement, impactToken, ...(backup ? { backup } : {}) }))
-    }
-  }
-
-  // All plan facts and destructive backups are verified above. Mutations begin here.
-  for (const item of verifiedGroups) {
-    const proposed = item.next ?? parseFieldGroupDefinition({ ...codeGroupDefinition(item.current), active: false })
-    const nextHash = await canonicalFieldGroupHash(proposed)
-    const nextRevision = item.next && (item.row.origin !== 'code' || item.row.canonicalHash !== nextHash)
-      ? Number(item.row.currentRevision) + 1
-      : Number(item.row.currentRevision)
-    if (item.strategy.kind === 'migrateValues') {
-      await applyGroupValueMigration(tx, item.meta.key,
-        await planGroupValueMigration(tx, item.current, proposed, nextRevision, item.corpus, item.strategy, item.meta.incompatibilities, context))
-    } else if (item.strategy.kind === 'purgeValues') {
-      if (!destructive || !item.backup) throw new FieldsLifecycleError('backup-invalid', 'verified destructive dependencies disappeared')
-      const event: FieldsDestructiveEvent = Object.freeze({ operationId: input.operationId, principalId: authorized.principal.id, definitionKind: 'group', definitionKey: item.meta.key, strategy: freezeStorage(item.strategy, 'strategy'), authorizationPolicyVersion: item.meta.policyVersion, corpusVersion: item.meta.corpusVersion, corpusHash: item.meta.corpusHash, previewToken: item.impactToken, affectedCounts: item.meta.counts, backup: item.backup })
-      await destructive.effects.audit.record(tx, event)
-      await destructive.effects.outbox.enqueue(tx, event)
-      await purgeGroupCorpus(tx, item.meta.key, item.corpus)
-    }
-  }
-  for (const item of verifiedOptions) {
-    if (item.strategy.kind !== 'purge') continue
-    if (!destructive || !item.backup) throw new FieldsLifecycleError('backup-invalid', 'verified destructive dependencies disappeared')
-    const event: FieldsDestructiveEvent = Object.freeze({ operationId: input.operationId, principalId: authorized.principal.id, definitionKind: 'optionsPage', definitionKey: item.meta.key, strategy: freezeStorage(item.strategy, 'strategy'), authorizationPolicyVersion: item.meta.policyVersion, corpusVersion: item.meta.corpusVersion, corpusHash: item.meta.corpusHash, previewToken: item.impactToken, affectedCounts: item.meta.counts, backup: item.backup })
-    await destructive.effects.audit.record(tx, event)
-    await destructive.effects.outbox.enqueue(tx, event)
-    await tx.execute(sql`DELETE FROM field_value_nodes WHERE entity_type='options' AND entity_id=${item.meta.key}`)
-    await tx.execute(sql`DELETE FROM field_revisions WHERE entity_type='options' AND entity_id=${item.meta.key}`)
-  }
-  for (const item of verifiedBlocks) {
-    if (item.strategy.kind === 'mapDefinition') {
-      if (!item.replacement) throw new FieldsLifecycleError('validation', 'replacement block disappeared after verification')
-      await blocksModule.__fieldBlockLifecycleInternals.applyBlockMap(tx, item.corpus, item.meta.key, item.replacement)
-    } else if (item.strategy.kind === 'purgeWithBackup') {
-      if (!destructive || !item.backup) throw new FieldsLifecycleError('backup-invalid', 'verified destructive dependencies disappeared')
-      const event: FieldsDestructiveEvent = Object.freeze({ operationId: input.operationId, principalId: authorized.principal.id, definitionKind: 'block', definitionKey: item.meta.key, strategy: freezeStorage(item.strategy, 'strategy'), authorizationPolicyVersion: item.meta.policyVersion, corpusVersion: item.meta.corpusVersion, corpusHash: item.meta.corpusHash, previewToken: item.impactToken, affectedCounts: item.meta.counts, backup: item.backup })
-      await destructive.effects.audit.record(tx, event)
-      await destructive.effects.outbox.enqueue(tx, event)
-      await blocksModule.__fieldBlockLifecycleInternals.purgeBlockCorpus(tx, item.corpus)
-    }
-  }
-
-  const changedKeys: string[] = []
-  const currentGroupRows = await finalGroupRows(tx)
-  for (const code of next.groups) {
-    const definition = codeGroupDefinition(code), canonicalHash = await canonicalFieldGroupHash(definition), existing = currentGroupRows.find((row) => row.key === definition.key), now = new Date().toISOString()
-    if (!existing) {
-      await tx.execute(sql`INSERT INTO field_group_definitions (key,origin,version,active,current_revision,canonical_hash,definition,created_at,updated_at) VALUES (${definition.key},'code',1,true,1,${canonicalHash},${JSON.stringify(definition)},${now},${now})`)
-      await tx.execute(sql`INSERT INTO field_definition_versions (group_key,revision,canonical_hash,definition,origin,created_at) VALUES (${definition.key},1,${canonicalHash},${JSON.stringify(definition)},'code',${now})`)
-      changedKeys.push(`group:${definition.key}`)
-    } else if (existing.origin !== 'code' || existing.canonicalHash !== canonicalHash || !lifecycleBool(existing.active)) {
-      const version = Number(existing.version) + 1
-      const revisionChanged = existing.origin !== 'code' || existing.canonicalHash !== canonicalHash
-      const revision = Number(existing.currentRevision) + (revisionChanged ? 1 : 0)
-      if (revisionChanged) await tx.execute(sql`INSERT INTO field_definition_versions (group_key,revision,canonical_hash,definition,origin,created_at) VALUES (${definition.key},${revision},${canonicalHash},${JSON.stringify(definition)},'code',${now})`)
-      const shadowed = existing.origin === 'db' ? Number(existing.version) : existing.shadowedDbVersion
-      await tx.execute(sql`UPDATE field_group_definitions SET origin='code',version=${version},active=true,current_revision=${revision},canonical_hash=${canonicalHash},definition=${JSON.stringify(definition)},shadowed_db_version=${shadowed},updated_at=${now} WHERE key=${definition.key}`)
-      changedKeys.push(`group:${definition.key}`)
-    }
-  }
-  for (const existing of currentGroupRows.filter((row) => row.origin === 'code' && lifecycleBool(row.active) && !nextGroups.has(row.key))) {
-    await tx.execute(sql`UPDATE field_group_definitions SET version=${Number(existing.version)+1},active=false,updated_at=${new Date().toISOString()} WHERE key=${existing.key} AND version=${Number(existing.version)}`)
-    changedKeys.push(`group:${existing.key}`)
-  }
-
-  const currentOptionRows = await optionsModule.__optionsLifecycleInternals.readOptionRows(tx)
-  for (const code of next.optionsPages) {
-    const definition = optionsModule.__optionsLifecycleInternals.normalizeOptionsPage(code), canonicalHash = await fieldsRequestHash(definition), existing = currentOptionRows.find((row) => row.key === definition.key), now = new Date().toISOString()
-    if (!existing) {
-      await tx.execute(sql`INSERT INTO field_options_definitions (key,origin,version,active,current_revision,canonical_hash,definition,created_at,updated_at) VALUES (${definition.key},'code',1,true,1,${canonicalHash},${JSON.stringify(definition)},${now},${now})`)
-      await tx.execute(sql`INSERT INTO field_options_definition_versions (options_key,revision,canonical_hash,definition,origin,created_at) VALUES (${definition.key},1,${canonicalHash},${JSON.stringify(definition)},'code',${now})`)
-      changedKeys.push(`options:${definition.key}`)
-    } else if (existing.origin !== 'code' || existing.canonicalHash !== canonicalHash || !lifecycleBool(existing.active)) {
-      const version = Number(existing.version) + 1, revisionChanged = existing.origin !== 'code' || existing.canonicalHash !== canonicalHash, revision = Number(existing.currentRevision) + (revisionChanged ? 1 : 0)
-      if (revisionChanged) await tx.execute(sql`INSERT INTO field_options_definition_versions (options_key,revision,canonical_hash,definition,origin,created_at) VALUES (${definition.key},${revision},${canonicalHash},${JSON.stringify(definition)},'code',${now})`)
-      const shadowed = existing.origin === 'db' ? Number(existing.version) : existing.shadowedDbVersion
-      await tx.execute(sql`UPDATE field_options_definitions SET origin='code',version=${version},active=true,current_revision=${revision},canonical_hash=${canonicalHash},definition=${JSON.stringify(definition)},shadowed_db_version=${shadowed},updated_at=${now} WHERE key=${definition.key}`)
-      changedKeys.push(`options:${definition.key}`)
-    }
-  }
-  for (const existing of currentOptionRows.filter((row) => row.origin === 'code' && lifecycleBool(row.active) && !nextOptions.has(row.key))) {
-    await tx.execute(sql`UPDATE field_options_definitions SET version=${Number(existing.version)+1},active=false,updated_at=${new Date().toISOString()} WHERE key=${existing.key} AND version=${Number(existing.version)}`)
-    changedKeys.push(`options:${existing.key}`)
-  }
-
-  const currentBlockRows = await blocksModule.__fieldBlockLifecycleInternals.readCurrentRows(tx)
-  for (const code of next.blocks) {
-    const definition = blocksModule.__fieldBlockLifecycleInternals.normalizeDefinition(code), canonicalHash = await fieldsRequestHash(definition), existing = currentBlockRows.find((row) => row.key === definition.key), now = new Date().toISOString()
-    if (!existing) {
-      await tx.execute(sql`INSERT INTO field_block_definitions (key,origin,version,active,current_revision,canonical_hash,definition,created_at,updated_at) VALUES (${definition.key},'code',1,true,1,${canonicalHash},${JSON.stringify(definition)},${now},${now})`)
-      await tx.execute(sql`INSERT INTO field_block_definition_versions (block_key,revision,canonical_hash,definition,origin,created_at) VALUES (${definition.key},1,${canonicalHash},${JSON.stringify(definition)},'code',${now})`)
-      changedKeys.push(`block:${definition.key}`)
-    } else if (existing.origin !== 'code' || existing.canonicalHash !== canonicalHash || !lifecycleBool(existing.active)) {
-      const version = Number(existing.version) + 1, revisionChanged = existing.origin !== 'code' || existing.canonicalHash !== canonicalHash, revision = Number(existing.currentRevision) + (revisionChanged ? 1 : 0)
-      if (revisionChanged) await tx.execute(sql`INSERT INTO field_block_definition_versions (block_key,revision,canonical_hash,definition,origin,created_at) VALUES (${definition.key},${revision},${canonicalHash},${JSON.stringify(definition)},'code',${now})`)
-      const shadowed = existing.origin === 'db' ? Number(existing.version) : existing.shadowedDbVersion
-      await tx.execute(sql`UPDATE field_block_definitions SET origin='code',version=${version},active=true,current_revision=${revision},canonical_hash=${canonicalHash},definition=${JSON.stringify(definition)},shadowed_db_version=${shadowed},updated_at=${now} WHERE key=${definition.key}`)
-      changedKeys.push(`block:${definition.key}`)
-    }
-  }
-  for (const existing of currentBlockRows.filter((row) => row.origin === 'code' && lifecycleBool(row.active) && !nextBlocks.has(row.key))) {
-    await tx.execute(sql`UPDATE field_block_definitions SET version=${Number(existing.version)+1},active=false,updated_at=${new Date().toISOString()} WHERE key=${existing.key} AND version=${Number(existing.version)}`)
-    changedKeys.push(`block:${existing.key}`)
-  }
-
-  await writeFieldsReceipt(tx, { operationId: input.operationId, kind: 'fields:reconcile-code', context: authorized, requestHash, result: freezeStorage(next, 'result') })
-  const event: FieldsDefinitionEvent = Object.freeze({
-    id: crypto.randomUUID(), version: 1, kind: 'codeRegistryReconciled', operationId: input.operationId,
-    principalId: authorized.principal.id, fromVersion: plan.fromVersion, toVersion: next.version,
-    changedKeys: Object.freeze([...new Set(changedKeys)].sort()),
-    strategiesHash: await fieldsRequestHash({ groupStrategies: input.groupStrategies, optionsStrategies: input.optionsStrategies, blockStrategies: input.blockStrategies }),
-    corpusHashes: Object.freeze([...new Set(corpusHashes)].sort()), affectedCounts: Object.freeze(affectedCounts),
-  })
-  await effects.audit(tx, event)
-  await effects.enqueue(tx, event)
-  return next
-}
-
 export interface FieldsBackupGroupDefinitionSnapshot { readonly key: string; readonly definition: FieldGroup; readonly revision?: number }
 export interface FieldsBackupOptionsDefinitionSnapshot { readonly key: string; readonly definition: Omit<CodeOptionsPage, 'origin'>; readonly active: boolean }
 export interface FieldsBackupBlockDefinitionSnapshot {
@@ -2353,7 +1820,7 @@ async function readOptionsRestoreSource(db: Pick<D1Client, 'execute'>, key: stri
   let snapshot: FieldsBackupSnapshot
   try { snapshot = await source.readBackup(db, key, backupId) }
   catch (error) {
-    if (error instanceof FieldsLifecycleError && error.code === 'capability-unavailable') throw error
+    if (error instanceof FieldsLifecycleError && (error.code === 'capability-unavailable' || error.code === 'too-large')) throw error
     throw new FieldsLifecycleError('backup-invalid', 'options backup is unavailable')
   }
   const manifest = snapshot?.manifest
@@ -2376,7 +1843,7 @@ async function readOptionsRestoreSource(db: Pick<D1Client, 'execute'>, key: stri
       [...(payload.values ?? []), ...(payload.revisions ?? [])].some(({ ref }) => ref.entityType !== 'options' || ref.entityId !== key)) {
     throw new FieldsLifecycleError('backup-invalid', 'backup does not contain exactly the requested Options Page corpus')
   }
-  assertPrincipalCapability(authorized, page.definition.manageCapability)
+  assertCapability(authorized, page.definition.manageCapability)
   return { authorized, policyVersion, manifest: verified, payload, page, current, codePages, options }
 }
 
@@ -2449,7 +1916,7 @@ export async function backupRestoreDataD1(db: FieldsLifecycleReader, payload: Fi
       if (item.blockDocument !== undefined) {
         if (options.validateDocument) await options.validateDocument(item.blockDocument)
         else await blocks.validateBlockDocument(item.blockDocument as unknown as import('./blocks.js').BlockDocument,
-          blockRegistry!, reusable, context, blocks.DEFAULT_BLOCK_POLICY)
+          blockRegistry!, reusable, context, blocks.STORED_BLOCK_POLICY)
       }
     }
     writes.push(insertBackupRestoreRows('field_revisions', [
@@ -2470,7 +1937,7 @@ export function observeBackupRestoreD1(db: Pick<D1Client, 'execute' | 'prepare'>
       const identity = JSON.stringify([compiled.sql, compiled.params])
       const cached = observations.get(identity)
       if (cached) return cached.rows as readonly Row[]
-      if (observations.size >= 24) throw new FieldsLifecycleError('capability-unavailable', 'backup restore exceeds the D1 query limit')
+      if (observations.size >= 24) throw new FieldsLifecycleError('too-large', 'backup restore exceeds the D1 query limit')
       assertGroupD1StatementBounds(query)
       const rows = await db.execute<Row>(query)
       const guard = exactGroupRows(query, rows)
@@ -2489,7 +1956,7 @@ export function observeBackupRestoreD1(db: Pick<D1Client, 'execute' | 'prepare'>
   const contribute = (result: FieldsBackupRestoreResult, authority: readonly D1BatchItem[], writes: readonly SQL[],
     effects: readonly D1BatchItem[] = []): D1PreparedContribution<FieldsBackupRestoreResult> => {
     if (observations.size * 2 + authority.length + effects.length + writes.length > 50) {
-      throw new FieldsLifecycleError('capability-unavailable', 'backup restore exceeds the D1 query limit')
+      throw new FieldsLifecycleError('too-large', 'backup restore exceeds the D1 query limit')
     }
     for (const write of writes) assertGroupD1StatementBounds(write)
     const statements = prepareGuards()
@@ -2541,7 +2008,7 @@ export async function prepareRestoreOptionsPageBackupD1(db: Pick<D1Client, 'exec
   const immutable = sql`INSERT INTO field_options_definition_versions (options_key,revision,canonical_hash,definition,origin,created_at)
     VALUES (${pageKey},${next.currentRevision},${next.canonicalHash},${next.definition},'db',${now})`
   const data = await backupRestoreDataD1(reader, payload, context, { replaceValues: true })
-  const event: FieldsBackupRestoreEvent = Object.freeze({ kind: 'backupRestored', operationId, principalId: authorized.principal.id,
+  const event: FieldsBackupRestoreEvent = Object.freeze({ kind: 'backupRestored', operationId, userId: authorized.actor.userId,
     authorizationPolicyVersion: policyVersion, manifest, destinationCorpusHash, restoredCounts })
   const [audit, outbox] = await Promise.all([input.prepareAudit(prepare, event), input.prepareOutbox(prepare, event)])
   if (!Array.isArray(audit) || audit.length === 0 || !Array.isArray(outbox) || outbox.length === 0) {
@@ -2628,7 +2095,7 @@ async function groupRestoreDataD1(db: FieldsLifecycleReader, payload: FieldsBack
       const item = saved.get(id)
       if (!item) return stored.resolve(id, ctx)
       if (item.deletedAt) return null
-      const document = blocks.parseBlockDocument(JSON.stringify(item.document), blocks.DEFAULT_BLOCK_POLICY)
+      const document = blocks.parseBlockDocument(JSON.stringify(item.document), blocks.STORED_BLOCK_POLICY)
       return { document, version: 1 }
     },
   }
@@ -2636,8 +2103,8 @@ async function groupRestoreDataD1(db: FieldsLifecycleReader, payload: FieldsBack
   const registry = documents.length || reusableRows.length || payload.revisions?.some(row => row.blockDocument !== undefined)
     ? await blocks.resolveFieldBlocks(db) : undefined
   const validateDocument = async (value: FieldStorageValue) => {
-    const document = blocks.parseBlockDocument(JSON.stringify(value), blocks.DEFAULT_BLOCK_POLICY)
-    await blocks.validateBlockDocument(document, registry!, reusable, context, blocks.DEFAULT_BLOCK_POLICY)
+    const document = blocks.parseBlockDocument(JSON.stringify(value), blocks.STORED_BLOCK_POLICY)
+    await blocks.validateBlockDocument(document, registry!, reusable, context, blocks.STORED_BLOCK_POLICY)
   }
   for (const item of [...documents, ...reusableRows]) {
     await requireRestoredDefinitionVersions(db, item.definitionVersions)
@@ -2697,8 +2164,8 @@ export async function prepareRestoreFieldGroupBackupD1(db: Pick<D1Client, 'execu
   const update = sql`UPDATE field_group_definitions SET origin='db',version=${version},active=${group.definition.active},current_revision=${revision},
     canonical_hash=${canonicalHash},definition=${definition},shadowed_db_version=NULL,host_session_id=NULL,updated_at=${now}
     WHERE key=${groupKey} AND version=${current.version}`
-  const data = await groupRestoreDataD1(reader, payload, context, authorized.principal.id)
-  const event: FieldsBackupRestoreEvent = Object.freeze({ kind: 'backupRestored', operationId, principalId: authorized.principal.id,
+  const data = await groupRestoreDataD1(reader, payload, context, authorized.actor.userId)
+  const event: FieldsBackupRestoreEvent = Object.freeze({ kind: 'backupRestored', operationId, userId: authorized.actor.userId,
     authorizationPolicyVersion: policyVersion, manifest, destinationCorpusHash, restoredCounts })
   const [audit, outbox] = await Promise.all([input.prepareAudit(prepare, event), input.prepareOutbox(prepare, event)])
   if (!Array.isArray(audit) || !audit.length || !Array.isArray(outbox) || !outbox.length) {
@@ -2706,6 +2173,62 @@ export async function prepareRestoreFieldGroupBackupD1(db: Pick<D1Client, 'execu
   }
   const record = fieldsReceiptWrite({ operationId, kind, context: authorized, requestHash, result: freezeStorage({ result, revision }) })
   return contribute(result, authority, [immutable, update, d1AssertPreviousChanges(1).getSQL(), ...data, record], [...audit, ...outbox])
+}
+
+/** What your code defines. A backup does not replace it. */
+export interface BackupRestoreSources {
+  readonly codeGroups?: readonly CodeFieldGroup[]
+  readonly codeBlocks?: readonly CodeFieldBlock[]
+  readonly codePages?: readonly CodeOptionsPage[]
+}
+
+/** The rights to restore this definition on PostgreSQL, the same as on D1. One that code owns is refused. */
+export async function assertMayRestoreDefinition(tx: FieldsLifecycleReader, kind: 'group' | 'block' | 'optionsPage', key: string, sources: BackupRestoreSources, context: FieldsContext): Promise<void> {
+  if (kind === 'group') {
+    await assertFieldsAuthorized(context, 'manageDefinitions', groupDefinitionRef(key))
+    assertGroupKeyWritable(key, sources)
+    if ((await finalGroupRow(tx, key))?.origin === 'code') throw new FieldsLifecycleError('not-found', 'field group restore is unavailable')
+    return
+  }
+  if (kind === 'block') {
+    await assertFieldsAuthorized(context, 'manageDefinitions', { entityType: 'fields-block-definition', entityId: key })
+    const { __fieldBlockLifecycleInternals: blocks } = await import('./blocks.js')
+    if (sources.codeBlocks?.some((block) => block.key === key) || (await blocks.readCurrentBlock(tx, key))?.row.origin === 'code') {
+      throw new FieldsLifecycleError('validation', 'effective block key is owned by code', key)
+    }
+    return
+  }
+  const authorized = await assertFieldsAuthorized(context, 'manageDefinitions', { entityType: 'fields-options-definition', entityId: key })
+  await assertFieldsAuthorized(context, 'write', { entityType: 'options', entityId: key })
+  const { __optionsLifecycleInternals: options } = await import('./options.js')
+  const current = await options.readDbPage(tx, key)
+  if (current) assertCapability(authorized, current.page.manageCapability)
+  if (sources.codePages?.some((page) => page.key === key) || current?.page.origin === 'code') throw new FieldsLifecycleError('validation', 'effective key is owned by code', key)
+}
+
+/** Asks for every definition and record in the backup, before anything is written. */
+async function assertMayRestoreBackup(tx: FieldsLifecycleReader, payload: FieldsBackupPayload, sources: BackupRestoreSources, context: FieldsContext) {
+  for (const { key } of payload.groupDefinitions ?? []) await assertMayRestoreDefinition(tx, 'group', key, sources, context)
+  for (const { key } of payload.blockDefinitions ?? []) await assertMayRestoreDefinition(tx, 'block', key, sources, context)
+  for (const { key, definition } of payload.optionsDefinitions ?? []) {
+    await assertMayRestoreDefinition(tx, 'optionsPage', key, sources, context)
+    assertCapability(authorizedFieldsContext(context), definition.manageCapability)
+  }
+  const migration = await assertDefinitionMigration(context, backupPayloadEntityTypes(payload)), refs = new Map<string, EntityRef>()
+  for (const { ref } of [...(payload.values ?? []), ...(payload.blockDocuments ?? []), ...(payload.revisions ?? [])]) refs.set(restoreTargetKey(ref), ref)
+  for (const ref of refs.values()) await assertFieldsAuthorized(context, 'write', ref)
+  for (const { id } of payload.reusableBlocks ?? []) await assertFieldsAuthorized(context, 'write', { entityType: 'reusableBlock', entityId: id })
+  return migration
+}
+
+export async function previewBackupRestoreOnPostgres(
+  tx: FieldsTransaction, manifest: FieldsBackupManifest, context: FieldsContext, backups: FieldsBackupStore, sources: BackupRestoreSources = {},
+): Promise<Omit<FieldsBackupRestoreResult, 'operationId'>> {
+  const snapshot = await backups.read(tx, manifest)
+  if (!manifestsEqual(snapshot.manifest, manifest)) throw new FieldsLifecycleError('backup-invalid', 'backup payload manifest does not match the manifest')
+  const payload = await parseFieldsBackupPayload(snapshot.payload)
+  await assertMayRestoreBackup(tx, payload, sources, context)
+  return Object.freeze({ manifestId: manifest.id, destinationCorpusHash: await fieldsBackupDestinationHash(tx, payload), restoredCounts: restoredPayloadCounts(payload) })
 }
 
 export async function restoreFieldsBackup(
@@ -2716,9 +2239,10 @@ export async function restoreFieldsBackup(
   context: FieldsContext,
   effects: FieldsDestructiveEffects,
   backups: FieldsBackupStore,
+  sources: BackupRestoreSources = {},
 ): Promise<FieldsBackupRestoreResult> {
   assertActiveFieldsTransaction(tx)
-  const authorized = await assertFieldsAuthorized(context, 'manageDefinitions', { entityType: 'fields-definition', entityId: manifest.id })
+  const authorized = authorizedFieldsContext(context)
   let verified: FieldsBackupManifest
   try {
     verified = await backups.verify(tx, manifest.id, manifest.scopeHash, manifest.corpusVersion, manifest.corpusHash, manifest.itemCounts)
@@ -2731,8 +2255,7 @@ export async function restoreFieldsBackup(
   catch { throw new FieldsLifecycleError('backup-invalid', 'backup payload could not be read') }
   if (!snapshot || !manifestsEqual(snapshot.manifest, verified)) throw new FieldsLifecycleError('backup-invalid', 'backup payload manifest does not match verified manifest')
   const payload = await parseFieldsBackupPayload(snapshot.payload)
-  const entityTypes = backupPayloadEntityTypes(payload)
-  const migration = await assertDefinitionMigration(context, entityTypes)
+  const migration = await assertMayRestoreBackup(tx, payload, sources, context)
   const requestHash = await fieldsRequestHash({ manifestId: manifest.id, destinationCorpusHash })
   const replay = await readFieldsReceipt(tx, operationId)
   if (replay) {
@@ -2746,28 +2269,20 @@ export async function restoreFieldsBackup(
   const actualDestinationHash = await fieldsBackupDestinationHash(tx,payload)
   if (actualDestinationHash !== destinationCorpusHash) throw new FieldsLifecycleError('corpus-drift', 'backup restore destination changed')
 
-  // Authorize every parent entity before the first state mutation.
-  const refs = new Map<string,EntityRef>()
-  for (const item of payload.values ?? []) refs.set(restoreTargetKey(item.ref),item.ref)
-  for (const item of payload.blockDocuments ?? []) refs.set(restoreTargetKey(item.ref),item.ref)
-  for (const item of payload.revisions ?? []) refs.set(restoreTargetKey(item.ref),item.ref)
-  for (const ref of refs.values()) await assertFieldsAuthorized(context, 'write', ref)
-  for (const item of payload.reusableBlocks ?? []) await assertFieldsAuthorized(context,'write',{entityType:'reusableBlock',entityId:item.id})
-
-  // Validate dependency identities before mutation using the destination plus payload definitions.
+  // Validate dependency identities before mutation using the destination, the code and the payload.
   const currentGroupRows = await finalGroupRows(tx)
   const availableGroups = new Set(currentGroupRows.filter((row)=>lifecycleBool(row.active)).map((row)=>row.key))
   for (const item of payload.groupDefinitions ?? []) availableGroups.add(item.key)
   const currentBlockRows = await lifecycleExecute<Record<string,unknown>>(tx,sql`SELECT key,active FROM field_block_definitions`)
   const availableBlocks = new Set(currentBlockRows.filter((row)=>lifecycleBool(row.active)).map((row)=>String(row.key)))
-  for (const item of payload.blockDefinitions ?? []) availableBlocks.add(item.key)
+  for (const item of [...(sources.codeBlocks ?? []), ...(payload.blockDefinitions ?? [])]) availableBlocks.add(item.key)
   for (const item of payload.blockDefinitions ?? []) {
     for (const groupKey of item.definition.fieldGroupKeys) if(!availableGroups.has(groupKey)) throw new FieldsLifecycleError('backup-invalid',`backup block ${item.key} references missing field group ${groupKey}`)
     for (const parent of item.definition.parent ?? []) if(!availableBlocks.has(parent)) throw new FieldsLifecycleError('backup-invalid',`backup block ${item.key} references missing parent ${parent}`)
     for (const ancestor of item.definition.ancestor ?? []) if(!availableBlocks.has(ancestor)) throw new FieldsLifecycleError('backup-invalid',`backup block ${item.key} references missing ancestor ${ancestor}`)
   }
   const currentOptionsRows = await lifecycleExecute<Record<string,unknown>>(tx,sql`SELECT key FROM field_options_definitions WHERE active=true`), availableOptions = new Set(currentOptionsRows.map((row)=>String(row.key)))
-  for (const item of payload.optionsDefinitions ?? []) availableOptions.add(item.key)
+  for (const item of [...(sources.codePages ?? []), ...(payload.optionsDefinitions ?? [])]) availableOptions.add(item.key)
   for (const item of payload.optionsDefinitions ?? []) if(item.definition.parentKey&&!availableOptions.has(item.definition.parentKey)) throw new FieldsLifecycleError('backup-invalid',`backup options page ${item.key} references missing parent ${item.definition.parentKey}`)
 
   const groupRevisions = new Map<string,number>(), blockRevisions = new Map<string,number>()
@@ -2816,21 +2331,21 @@ export async function restoreFieldsBackup(
   const persistedReusableResolver=blocksModule.createReusableBlockResolver(tx)
   const deletedReusable = new Set((payload.reusableBlocks ?? []).filter(item => item.deletedAt).map(item => item.id))
   const reusableResolver: import('./blocks.js').ReusableBlockResolver={resolve:async(id:string,ctx:FieldsContext)=>deletedReusable.has(id)?null:remappedReusable.get(id)??persistedReusableResolver.resolve(id,ctx)}
-  const registry=await blocksModule.resolveFieldBlocks(tx)
+  const registry=await blocksModule.resolveFieldBlocks(tx,{codeBlocks:sources.codeBlocks})
 
   for (const item of payload.blockDocuments ?? []) {
     const document=remapBlockDocument(item.document,groupRevisions,blockRevisions) as import('./blocks.js').BlockDocument
-    const validated=await blocksModule.validateBlockDocument(document,registry,reusableResolver,context,blocksModule.DEFAULT_BLOCK_POLICY)
+    const validated=await blocksModule.validateBlockDocument(document,registry,reusableResolver,context,blocksModule.STORED_BLOCK_POLICY)
     const versions=remapDefinitionVersions(item.definitionVersions,groupRevisions,blockRevisions)
     const current=await lifecycleExecute<Record<string,unknown>>(tx,sql`SELECT version FROM field_block_documents WHERE entity_type=${item.ref.entityType} AND entity_id=${item.ref.entityId} LIMIT 1`),version=Number(current[0]?.version??0)+1,now=new Date().toISOString()
-    await tx.execute(sql`INSERT INTO field_block_documents (entity_type,entity_id,version,document,definition_versions,parent_revision_id,updated_by,updated_at) VALUES (${item.ref.entityType},${item.ref.entityId},${version},${blocksModule.serializeBlockDocument(validated)},${JSON.stringify(versions)},${item.parentRevisionId},${authorized.principal.id},${now}) ON CONFLICT (entity_type,entity_id) DO UPDATE SET version=EXCLUDED.version,document=EXCLUDED.document,definition_versions=EXCLUDED.definition_versions,parent_revision_id=EXCLUDED.parent_revision_id,updated_by=EXCLUDED.updated_by,updated_at=EXCLUDED.updated_at`)
+    await tx.execute(sql`INSERT INTO field_block_documents (entity_type,entity_id,version,document,definition_versions,parent_revision_id,updated_by,updated_at) VALUES (${item.ref.entityType},${item.ref.entityId},${version},${blocksModule.serializeBlockDocument(validated)},${JSON.stringify(versions)},${item.parentRevisionId},${authorized.actor.userId},${now}) ON CONFLICT (entity_type,entity_id) DO UPDATE SET version=EXCLUDED.version,document=EXCLUDED.document,definition_versions=EXCLUDED.definition_versions,parent_revision_id=EXCLUDED.parent_revision_id,updated_by=EXCLUDED.updated_by,updated_at=EXCLUDED.updated_at`)
   }
   for (const item of payload.reusableBlocks ?? []) {
     const document=remappedReusable.get(item.id)!.document
-    const validated=await blocksModule.validateBlockDocument(document,registry,reusableResolver,context,blocksModule.DEFAULT_BLOCK_POLICY)
+    const validated=await blocksModule.validateBlockDocument(document,registry,reusableResolver,context,blocksModule.STORED_BLOCK_POLICY)
     const versions=remapDefinitionVersions(item.definitionVersions,groupRevisions,blockRevisions)
     const current=await lifecycleExecute<Record<string,unknown>>(tx,sql`SELECT version FROM field_reusable_blocks WHERE id=${item.id} LIMIT 1`),version=Number(current[0]?.version??0)+1,now=new Date().toISOString()
-    await tx.execute(sql`INSERT INTO field_reusable_blocks (id,version,document,definition_versions,deleted_at,updated_by,updated_at) VALUES (${item.id},${version},${blocksModule.serializeBlockDocument(validated)},${JSON.stringify(versions)},${item.deletedAt ?? null},${authorized.principal.id},${now}) ON CONFLICT (id) DO UPDATE SET version=EXCLUDED.version,document=EXCLUDED.document,definition_versions=EXCLUDED.definition_versions,deleted_at=EXCLUDED.deleted_at,updated_by=EXCLUDED.updated_by,updated_at=EXCLUDED.updated_at`)
+    await tx.execute(sql`INSERT INTO field_reusable_blocks (id,version,document,definition_versions,deleted_at,updated_by,updated_at) VALUES (${item.id},${version},${blocksModule.serializeBlockDocument(validated)},${JSON.stringify(versions)},${item.deletedAt ?? null},${authorized.actor.userId},${now}) ON CONFLICT (id) DO UPDATE SET version=EXCLUDED.version,document=EXCLUDED.document,definition_versions=EXCLUDED.definition_versions,deleted_at=EXCLUDED.deleted_at,updated_by=EXCLUDED.updated_by,updated_at=EXCLUDED.updated_at`)
   }
 
   for (const item of payload.revisions ?? []) {
@@ -2839,14 +2354,14 @@ export async function restoreFieldsBackup(
     await requireRestoredDefinitionVersions(tx,versions)
     const blockDocument=item.blockDocument===undefined?null:remapBlockDocument(item.blockDocument,groupRevisions,blockRevisions)
     if(blockDocument!==null){
-      await blocksModule.validateBlockDocument(blockDocument as import('./blocks.js').BlockDocument,registry,reusableResolver,context,blocksModule.DEFAULT_BLOCK_POLICY)
+      await blocksModule.validateBlockDocument(blockDocument as import('./blocks.js').BlockDocument,registry,reusableResolver,context,blocksModule.STORED_BLOCK_POLICY)
     }
     await tx.execute(sql`INSERT INTO field_revisions (id,entity_type,entity_id,parent_revision_id,parent_autosave_id,kind,retention_class,definition_versions,"values",block_document,created_at,created_by,source_version) VALUES (${item.id},${item.ref.entityType},${item.ref.entityId},${item.parentRevisionId},${item.parentAutosaveId??null},${item.kind},${item.retentionClass??null},${JSON.stringify(versions)},${JSON.stringify(item.values)},${blockDocument===null?null:JSON.stringify(blockDocument)},${item.createdAt},${item.createdBy},${item.sourceVersion})`)
   }
 
   const restoredCounts=restoredPayloadCounts(payload)
   const result:FieldsBackupRestoreResult=Object.freeze({operationId,manifestId:manifest.id,destinationCorpusHash,restoredCounts})
-  const event:FieldsBackupRestoreEvent=Object.freeze({kind:'backupRestored',operationId,principalId:authorized.principal.id,authorizationPolicyVersion:migration.policyVersion,manifest:verified,destinationCorpusHash,restoredCounts})
+  const event:FieldsBackupRestoreEvent=Object.freeze({kind:'backupRestored',operationId,userId: authorized.actor.userId,authorizationPolicyVersion:migration.policyVersion,manifest:verified,destinationCorpusHash,restoredCounts})
   await effects.audit.record(tx,event)
   await effects.outbox.enqueue(tx,event)
   await writeFieldsReceipt(tx,{operationId,kind:'fields:restore-backup',context:authorized,requestHash,result:freezeStorage(result,'restore result')})

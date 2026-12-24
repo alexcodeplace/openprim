@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { neonConfig } from '@neondatabase/serverless'
 import { sql } from 'drizzle-orm'
-import { createNeonServerlessClient, isNeonOwnedClientError, isNeonCleanupError } from '../dist/postgres/neon-serverless.js'
+import { neonServerless, isNeonOwnedClientError, isNeonCleanupError } from '../dist/postgres/neon-serverless.js'
 import { startNeonNativeFixture } from './neon-native-fixture.mjs'
 
 // This process alone owns fixture global configuration. Production code never
@@ -15,14 +15,13 @@ neonConfig.poolQueryViaFetch = true
 assert.equal(neonConfig.poolQueryViaFetch, true)
 let primary
 try {
-  const db = createNeonServerlessClient({
-    connectionString: 'postgresql://test@fixture.invalid/postgres',
+  const db = neonServerless('postgresql://test@fixture.invalid/postgres', undefined, {
     poolConfig: { connectionTimeoutMillis: 300, query_timeout: 700, statement_timeout: 500 },
   })
   handles.push(db)
-  const result = await db.execute(sql`select 1 as value, pg_backend_pid() as pid`)
-  assert.equal(result.rows[0].value, 1)
-  fixture.state.backendPids.add(Number(result.rows[0].pid))
+  const [row] = await db.execute(sql`select 1 as value, pg_backend_pid() as pid`)
+  assert.equal(row.value, 1)
+  fixture.state.backendPids.add(Number(row.pid))
   await db.transaction(async (tx) => { await tx.execute(sql`select 1`) })
   assert.equal(fetchCalls, 0)
   assert.ok(fixture.state.opens > 0)
@@ -33,9 +32,7 @@ try {
   neonConfig.webSocketConstructor = undefined
   globalThis.WebSocket = undefined
   const before = fixture.state.allocations
-  const unsupported = createNeonServerlessClient({
-    connectionString: 'postgresql://test@fixture.invalid/postgres', poolConfig: {},
-  })
+  const unsupported = neonServerless('postgresql://test@fixture.invalid/postgres', undefined, { poolConfig: {} })
   await assert.rejects(unsupported.transaction(async () => undefined),
     (error) => isNeonOwnedClientError(error) && error.reason === 'unsupported-transport')
   await assert.rejects(unsupported.close(), isNeonCleanupError)

@@ -1,5 +1,8 @@
 export type { AuthClient, SignUpInput } from './client.js'
+export { httpAuth, type HttpAuthOptions } from './http.js'
 export {
+  AuthClientError,
+  isAuthClientError,
   AuthSessionExpiredError,
   AuthProviderError,
   isAuthSessionExpiredError,

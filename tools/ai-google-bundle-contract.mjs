@@ -1,6 +1,6 @@
 export function assertGoogleSdkFreeBundle(output, metafile) {
-  if (!output.includes('makeGoogleAdapter')) throw new Error('ai/google bundle missing adapter')
-  for (const token of ['@google/genai', 'GoogleGenAI', 'makeOpenAiCompatAdapter', 'makeAnthropicAdapter', 'makeMockAdapter']) {
+  if (!output.includes('function google(')) throw new Error('ai/google bundle missing adapter')
+  for (const token of ['@google/genai', 'GoogleGenAI', 'function openaiCompat(', 'function anthropic(', 'function createMock(']) {
     if (output.includes(token)) throw new Error('ai/google bundle acquired forbidden dependency: ' + token)
   }
   const paths = [...Object.keys(metafile?.inputs ?? {}), ...Object.values(metafile?.outputs ?? {}).flatMap(file => (file.imports ?? []).map(item => item.path))]

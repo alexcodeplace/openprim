@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
-import { createPgliteClient } from '../../db/src/postgres/pglite.js'
+import { pglite } from '../../db/src/postgres/pglite.js'
 import { commit } from './commit.js'
 import {
   isReservationConflictError,
@@ -17,7 +17,7 @@ async function freshDb(
   reservationId: string,
   status: 'reserved' | 'committed' | 'released' | 'expired' = 'reserved',
 ) {
-  const db = createPgliteClient({ schema: meteringSchema })
+  const db = pglite(meteringSchema)
   await pushSchema(db)
   await db.execute(sql`
     INSERT INTO metering_counter (tenant_id, account, meter, period_id, committed, reserved)
@@ -41,23 +41,19 @@ async function freshDb(
   return db
 }
 
-function rows(result: unknown): Array<Record<string, unknown>> {
-  return (Array.isArray(result) ? result : (result as { rows?: Array<Record<string, unknown>> }).rows) ?? []
-}
-
 async function readState(
   db: Awaited<ReturnType<typeof freshDb>>,
   reservationId: string,
 ) {
-  const reservation = rows(await db.execute(sql`
+  const reservation = (await db.execute(sql`
     SELECT status, reserved_units FROM metering_reservation WHERE id = ${reservationId}
   `))[0]
-  const counter = rows(await db.execute(sql`
+  const counter = (await db.execute(sql`
     SELECT committed, reserved FROM metering_counter
     WHERE tenant_id = 'tenant-1' AND account = 'account-1'
       AND meter = 'api.calls' AND period_id = 'period-1'
   `))[0]
-  const events = rows(await db.execute(sql`
+  const events = (await db.execute(sql`
     SELECT id FROM metering_usage_event WHERE reservation_id = ${reservationId}
   `))
   const asBigint = (row: Record<string, unknown> | undefined, fields: string[]) =>

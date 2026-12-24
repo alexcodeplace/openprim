@@ -1,9 +1,10 @@
-import { createD1Client, type D1Client } from '@openprim/db/sqlite/d1'
+import { d1, type D1Client } from '@openprim/db/d1'
 import { sql } from 'drizzle-orm'
 import { Miniflare } from 'miniflare'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { defineFinalFieldGroup, prepareCreateFieldGroupD1 } from './index.js'
-import { fieldsRecursiveEavForwardMigrationSql } from './migrate.js'
+import { defineFieldGroup } from './index.js'
+import { prepareCreateFieldGroupD1 } from './definition-lifecycle.js'
+import { fieldsRecursiveEavForwardMigrationSql } from './migrations/recursive-eav.js'
 import { fieldsRuntimeMigrationSql } from './revisions.js'
 import type { FieldGroup } from './schema.js'
 import type { FieldsContext } from './types.js'
@@ -16,7 +17,7 @@ const group: FieldGroup = {
   fields: [{ key: 'title', name: 'title', label: 'Title', type: 'text', settings: { maxLength: 100 } }],
 }
 const admin: FieldsContext = {
-  principal: { id: 'editorial-admin', capabilities: new Set(['fields.manage']) },
+  actor: { userId: 'editorial-admin', capabilities: ['fields.manage'] },
   authorization: {
     assert: () => undefined,
     assertDefinitionMigration: () => ({ policyVersion: 'fixture-policy' }),
@@ -39,7 +40,7 @@ describe('native D1 field group creation', () => {
       script: 'export default { fetch() { return new Response("ok") } }',
       d1Databases: { DB: 'field-group-creation' },
     })
-    db = createD1Client(await runtime.getD1Database('DB'))
+    db = d1(await runtime.getD1Database('DB'))
     await db.execute(sql`CREATE TABLE field_values (id TEXT PRIMARY KEY, entity_type TEXT NOT NULL, entity_id TEXT NOT NULL,
       group_id TEXT NOT NULL, field_key TEXT NOT NULL, ordinal INTEGER NOT NULL, value_text TEXT, value_num REAL,
       value_bool INTEGER, value_date TEXT, ref_type TEXT, ref_id TEXT, ref_meta TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`)
@@ -96,7 +97,7 @@ describe('native D1 field group creation', () => {
       },
     }
     await expect(prepareCreateFieldGroupD1(client, group, denied, input)).rejects.toMatchObject({ code: 'access-denied' })
-    await expect(prepareCreateFieldGroupD1(client, group, admin, { ...input, codeGroups: [defineFinalFieldGroup(group)] }))
+    await expect(prepareCreateFieldGroupD1(client, group, admin, { ...input, codeGroups: [defineFieldGroup(group)] }))
       .rejects.toMatchObject({ code: 'validation' })
     await expect(prepareCreateFieldGroupD1(client, group, admin, { ...input, prepareAuthority: () => [] }))
       .rejects.toMatchObject({ code: 'capability-unavailable' })

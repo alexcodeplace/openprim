@@ -1,7 +1,7 @@
 import { eq, sql } from 'drizzle-orm'
 import { getTableConfig } from 'drizzle-orm/pg-core'
 import { beforeAll, afterAll, describe, expect, it, vi } from 'vitest'
-import { createPgliteClient } from '@openprim/db/pglite'
+import { pglite } from '@openprim/db/pglite'
 import {
   accountsDbSchema, accountCredits, ledgerAccounts, accountReservations, accountReversals, accountRestorations,
   pushAccountsSchema, openAccount, getAccount, getAccountBalance, setAccountStatus,
@@ -16,7 +16,7 @@ import { ledgerEntryVesting } from './vesting-schema.js'
 const past = new Date('2020-01-01T00:00:00.000Z')
 const future = new Date('2090-01-01T00:00:00.000Z')
 const MAX = 9_223_372_036_854_775_807n
-const db = createPgliteClient({ schema: accountsDbSchema })
+const db = pglite(accountsDbSchema)
 const target = (account: Account) => ({ accountId: account.id, ownerRef: account.ownerRef })
 const open = (kind: 'cash' | 'credit' = 'cash', currency = 'USD', ownerRef: string = crypto.randomUUID(), purpose = 'seller') =>
   db.transaction(tx => openAccount(tx, { ownerRef, purpose, currency, kind }))
@@ -67,7 +67,7 @@ describe('currency and purpose account identities', () => {
     for (const table of [ledgerAccounts, accountCredits, accountReservations, accountReversals, accountRestorations]) {
       const config = getTableConfig(table)
       const result = await db.execute(sql`SELECT conname FROM pg_constraint WHERE conrelid = ${config.name}::regclass AND contype = 'c'`)
-      const names = new Set(result.rows.map(row => row.conname))
+      const names = new Set(result.map(row => row.conname))
       for (const check of config.checks) expect(names.has(check.name)).toBe(true)
     }
     const account = await open(); const other = await open(); const credit = await earn(account)

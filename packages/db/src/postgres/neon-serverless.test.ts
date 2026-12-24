@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { getTransactionIdentity, type PostgresTransaction } from '../index.js'
-import { createNeonServerlessClient } from './neon-serverless.js'
+import { neonServerless } from './neon-serverless.js'
 
 const mocks = vi.hoisted(() => ({
   drizzle: vi.fn(),
@@ -32,7 +32,7 @@ it('wraps Neon serverless transactions with normalized callback capabilities', a
     transaction: async <T>(callback: (tx: typeof raw) => Promise<T>) => callback(raw),
   })
 
-  const db = createNeonServerlessClient({ connectionString: 'postgres://test' })
+  const db = neonServerless('postgres://test')
   let escaped: PostgresTransaction<Record<string, unknown>> | undefined
 
   await db.transaction(async (tx) => {
@@ -50,7 +50,7 @@ it('wraps Neon serverless transactions with normalized callback capabilities', a
 
 it('retains omitted SDK options and idempotently closes only the constructed pool', async () => {
   const schema = {}
-  const db = createNeonServerlessClient({ connectionString: 'legacy-compatible', schema })
+  const db = neonServerless('legacy-compatible', schema)
   expect(mocks.pool).toHaveBeenCalledWith({ connectionString: 'legacy-compatible' })
   expect(mocks.on).not.toHaveBeenCalled()
   expect(mocks.drizzle.mock.calls[0]?.[1]).toEqual({ schema })
@@ -61,9 +61,10 @@ it('retains omitted SDK options and idempotently closes only the constructed poo
 })
 
 it('forwards only validated timeout fields and installs instance-local WS/lifecycle tracking', () => {
-  createNeonServerlessClient({ connectionString: 'postgresql://fixture:fixture@host/db',
+  neonServerless('postgresql://fixture:fixture@host/db', undefined, {
     poolConfig: { connectionTimeoutMillis: 50, query_timeout: 90, statement_timeout: 80,
-      connectionString: 'not forwarded', options: 'not forwarded', Client: class {} } as never })
+      connectionString: 'not forwarded', options: 'not forwarded', Client: class {} } as never,
+  })
   expect(mocks.pool).toHaveBeenCalledWith({ connectionString: 'postgresql://fixture:fixture@host/db',
     connectionTimeoutMillis: 50, query_timeout: 90, statement_timeout: 80 })
   expect(mocks.on).toHaveBeenCalledWith('connect', expect.any(Function))
@@ -71,35 +72,34 @@ it('forwards only validated timeout fields and installs instance-local WS/lifecy
 
 it.each(['query_timeout=1', '%71uery_timeout=1&query_timeout=2', 'statement_timeout=0', 'options=-c%20statement_timeout=0'])(
   'rejects URL conflict before pool creation %s', (query) => {
-    expect(() => createNeonServerlessClient({
-      connectionString: 'postgresql://fixture:secret@host/db?' + query, poolConfig: { query_timeout: 10 },
+    expect(() => neonServerless('postgresql://fixture:secret@host/db?' + query, undefined, {
+      poolConfig: { query_timeout: 10 },
     })).toThrow(expect.objectContaining({ code: 'NEON_SERVERLESS_CONFIGURATION', reason: 'conflicting-url-option' }))
     expect(mocks.pool).not.toHaveBeenCalled()
   },
 )
 
 it('rejects invalid timeout before pool creation without leaking the URL', () => {
-  expect(() => createNeonServerlessClient({
-    connectionString: 'postgresql://fixture:secret@host/db', poolConfig: { query_timeout: Infinity },
+  expect(() => neonServerless('postgresql://fixture:secret@host/db', undefined, {
+    poolConfig: { query_timeout: Infinity },
   })).toThrow('NEON_SERVERLESS_CONFIGURATION')
   expect(mocks.pool).not.toHaveBeenCalled()
 })
 
-it('constructs the same URL that was validated even when caller properties are getters', () => {
+it('uses the same options that were validated even when caller properties are getters', () => {
   let reads = 0
   const safe = 'postgresql://fixture:secret@fixture.invalid/db'
-  createNeonServerlessClient({
-    get connectionString() { reads += 1; return reads === 1 ? safe : safe + '?options=-c%20statement_timeout=0' },
-    poolConfig: { statement_timeout: 100 },
+  neonServerless(safe, undefined, {
+    get poolConfig() { reads += 1; return reads === 1 ? { statement_timeout: 100 } : { statement_timeout: Infinity } },
   })
   expect(reads).toBe(1)
   expect(mocks.pool).toHaveBeenCalledWith({ connectionString: safe, statement_timeout: 100 })
 })
 
 it('adds termination only to opt-in bounded handles without changing graceful close', async () => {
-  const standard = createNeonServerlessClient({ connectionString: 'legacy-compatible' })
+  const standard = neonServerless('legacy-compatible')
   expect('terminate' in standard).toBe(false)
-  const bounded = createNeonServerlessClient({ connectionString: 'postgresql://fixture@host/db', poolConfig: {} })
+  const bounded = neonServerless('postgresql://fixture@host/db', undefined, { poolConfig: {} })
   expect(typeof bounded.terminate).toBe('function')
   const attempt = bounded.terminate()
   expect(bounded.terminate()).toBe(attempt)
@@ -112,8 +112,7 @@ afterEach(() => { vi.useRealTimers() })
 it('operation-only handles are terminating and clamp construction to their original budget', async () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
   const controller = new AbortController()
-  const db = createNeonServerlessClient({
-    connectionString: 'postgresql://fixture@host/db',
+  const db = neonServerless('postgresql://fixture@host/db', undefined, {
     operation: { signal: controller.signal, remainingMs: () => 100 },
   })
   expect(mocks.pool).toHaveBeenCalledWith({
@@ -128,8 +127,7 @@ it('operation-only handles are terminating and clamp construction to their origi
 })
 
 it('rejects an expired operation before allocating the native pool', () => {
-  expect(() => createNeonServerlessClient({
-    connectionString: 'postgresql://fixture@host/db',
+  expect(() => neonServerless('postgresql://fixture@host/db', undefined, {
     operation: { signal: new AbortController().signal, remainingMs: () => 0 },
   })).toThrow(expect.objectContaining({ code: 'NEON_OPERATION', reason: 'expired' }))
   expect(mocks.pool).not.toHaveBeenCalled()

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, expectTypeOf, it, vi } from 'vitest'
-import { getAdapter, setAdapterFactories, type ModelOption } from './index.js'
+import type { ModelOption } from './index.js'
 import { isEvaluationError, type EvaluationQuestions } from './evaluation.js'
-import { makeVercelEvaluationAdapter, type VercelEvaluationOptions } from './vercel-evaluation.js'
+import { vercelEvaluation, type VercelEvaluationOptions } from './vercel-evaluation.js'
 
 const questions = {
   valid: { type: 'boolean', instructions: 'Is this valid?' },
@@ -34,7 +34,7 @@ describe('model-independent Vercel evaluation', () => {
     // Independent tests below advance deadlines and prove timeout, abort and late-response rejection.
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
     const fetchImpl = vi.fn<typeof fetch>(async (_url, init) => json(result((JSON.parse(String(init?.body)) as { model: string }).model)))
-    const adapter = makeVercelEvaluationAdapter(options(), fetchImpl)
+    const adapter = vercelEvaluation(options(), fetchImpl)
     for (const model of models) {
       const response = await adapter.evaluate(request(model.id))
       expect(response.model).toBe(model.id)
@@ -60,17 +60,17 @@ describe('model-independent Vercel evaluation', () => {
 
   it('rejects unknown models and insufficient capability before I/O', async () => {
     const fetchImpl = vi.fn<typeof fetch>()
-    const adapter = makeVercelEvaluationAdapter(options(), fetchImpl)
+    const adapter = vercelEvaluation(options(), fetchImpl)
     await expect(adapter.evaluate(request('fixture/not-authorized'))).rejects.toMatchObject({ code: 'unsupported_model', submission: 'not_sent' })
     const model = makeModel(models[0]!.id)
     model.capabilities = { evaluate: { ...model.capabilities!.evaluate!, primitives: ['boolean'] } }
-    await expect(makeVercelEvaluationAdapter({ ...options(), models: [model] }, fetchImpl).evaluate(request())).rejects.toMatchObject({ code: 'unsupported_capability', submission: 'not_sent' })
+    await expect(vercelEvaluation({ ...options(), models: [model] }, fetchImpl).evaluate(request())).rejects.toMatchObject({ code: 'unsupported_capability', submission: 'not_sent' })
     expect(fetchImpl).not.toHaveBeenCalled()
   })
 
   it('does not need the initial model to support another compatible model', async () => {
     const fetchImpl = vi.fn<typeof fetch>(async () => json(result(models[1]!.id)))
-    const adapter = makeVercelEvaluationAdapter({ ...options(), models: [models[1]] }, fetchImpl)
+    const adapter = vercelEvaluation({ ...options(), models: [models[1]] }, fetchImpl)
     expect((await adapter.evaluate(request(models[1]!.id))).model).toBe(models[1]!.id)
   })
 
@@ -78,7 +78,7 @@ describe('model-independent Vercel evaluation', () => {
     const config = { apiKey: 'first-credential', models: [makeModel(models[0]!.id)] }
     let finish!: (response: Response) => void
     const fetchImpl = vi.fn<typeof fetch>(() => new Promise(resolve => { finish = resolve }))
-    const adapter = makeVercelEvaluationAdapter(config, fetchImpl)
+    const adapter = vercelEvaluation(config, fetchImpl)
     config.apiKey = 'changed-credential'
     config.models[0]!.id = 'changed/model'
     const req = request()
@@ -94,7 +94,7 @@ describe('model-independent Vercel evaluation', () => {
 
   it('supports only explicit Gateway restrictions, never arbitrary fallback options or endpoints', async () => {
     const fetchImpl = vi.fn<typeof fetch>(async () => json(result()))
-    await makeVercelEvaluationAdapter({ ...options(), gateway: { only: ['fixture'], zeroDataRetention: true } }, fetchImpl).evaluate(request())
+    await vercelEvaluation({ ...options(), gateway: { only: ['fixture'], zeroDataRetention: true } }, fetchImpl).evaluate(request())
     expect(JSON.parse(String(fetchImpl.mock.calls[0]![1]?.body)).providerOptions).toEqual({ gateway: { only: ['fixture'], zeroDataRetention: true } })
     for (const config of [
       { ...options(), baseURL: 'https://different.invalid' },
@@ -102,31 +102,23 @@ describe('model-independent Vercel evaluation', () => {
       { ...options(), apiKey: 'header\ninjection' },
       { ...options(), models: [models[0], models[0]] },
       { ...options(), models: [{ ...models[0], capabilities: undefined }] },
-    ]) expect(() => makeVercelEvaluationAdapter(config, fetchImpl)).toThrow()
+    ]) expect(() => vercelEvaluation(config, fetchImpl)).toThrow()
     expect(fetchImpl).toHaveBeenCalledTimes(1)
   })
 
   it('keeps unknown usage unknown and never imports Gateway cost into token usage', async () => {
     for (const usage of [undefined, null, { inputTokens: 4 }]) {
       const fetchImpl = vi.fn<typeof fetch>(async () => json({ ...result(), usage }))
-      expect((await makeVercelEvaluationAdapter(options(), fetchImpl).evaluate(request())).usage).toBeNull()
+      expect((await vercelEvaluation(options(), fetchImpl).evaluate(request())).usage).toBeNull()
     }
     for (const usage of [{ inputTokens: -1, outputTokens: 2 }, { inputTokens: '1', outputTokens: 2 }]) {
       const fetchImpl = vi.fn<typeof fetch>(async () => json({ ...result(), usage }))
-      await expect(makeVercelEvaluationAdapter(options(), fetchImpl).evaluate(request())).rejects.toMatchObject({ code: 'invalid_response' })
+      await expect(vercelEvaluation(options(), fetchImpl).evaluate(request())).rejects.toMatchObject({ code: 'invalid_response' })
     }
   })
 
-  it('uses the existing factory with a separate typed operation', async () => {
-    const fetchImpl = vi.fn<typeof fetch>(async () => json(result()))
-    setAdapterFactories({ 'vercel-evaluation': credentials => makeVercelEvaluationAdapter(credentials, fetchImpl) }, 'evaluate')
-    const adapter = getAdapter('vercel-evaluation', options(), 'evaluate')
-    expectTypeOf(adapter).not.toHaveProperty('call')
-    expect((await adapter.evaluate(request())).answers.valid.probability).toBe(0.7)
-    setAdapterFactories({ 'openai-compat': () => ({ provider: 'fixture', call: async req => ({ content: 'written content', model: req.model, provider: 'fixture', usage: { promptTokens: 1, completionTokens: 1 } }) }) })
-    const writer = getAdapter('openai-compat', {})
-    expectTypeOf(writer).not.toHaveProperty('evaluate')
-    expect((await writer.call({ model: 'fixture/writer', messages: [] })).content).toBe('written content')
+  it('has no generation interface', () => {
+    expectTypeOf(vercelEvaluation(options())).not.toHaveProperty('call')
   })
 })
 
@@ -134,7 +126,7 @@ describe('provider and transport failures', () => {
   it.each([[401, 'auth', false], [403, 'auth', false], [402, 'quota', false], [429, 'rate_limit', true], [529, 'transient', true], [422, 'http', false]] as const)(
     'normalizes HTTP %s without another inference request', async (status, code, retryable) => {
       const fetchImpl = vi.fn<typeof fetch>(async () => new Response('private provider diagnostic', { status, headers: { 'retry-after': '2' } }))
-      try { await makeVercelEvaluationAdapter(options(), fetchImpl).evaluate(request()); throw new Error('Expected failure') }
+      try { await vercelEvaluation(options(), fetchImpl).evaluate(request()); throw new Error('Expected failure') }
       catch (error) {
         expect(isEvaluationError(error)).toBe(true)
         expect(error).toMatchObject({ code, retryable, httpStatus: status, retryAfterMs: 2_000, submission: 'responded' })
@@ -147,7 +139,7 @@ describe('provider and transport failures', () => {
 
   it('sanitizes network errors and marks uncertain submission', async () => {
     const fetchImpl = vi.fn<typeof fetch>(async () => { throw new Error('private transport diagnostic') })
-    await expect(makeVercelEvaluationAdapter(options(), fetchImpl).evaluate(request())).rejects.toMatchObject({ code: 'network', submission: 'possibly_sent' })
+    await expect(vercelEvaluation(options(), fetchImpl).evaluate(request())).rejects.toMatchObject({ code: 'network', submission: 'possibly_sent' })
     expect(fetchImpl).toHaveBeenCalledTimes(1)
   })
 
@@ -162,7 +154,7 @@ describe('provider and transport failures', () => {
     ]
     for (const response of cases) {
       const fetchImpl = vi.fn<typeof fetch>(async () => response)
-      await expect(makeVercelEvaluationAdapter(options(), fetchImpl).evaluate(request())).rejects.toMatchObject({ submission: 'responded' })
+      await expect(vercelEvaluation(options(), fetchImpl).evaluate(request())).rejects.toMatchObject({ submission: 'responded' })
       expect(fetchImpl).toHaveBeenCalledTimes(1)
     }
   })
@@ -176,14 +168,14 @@ describe('provider and transport failures', () => {
     ]
     for (const response of responses) {
       const fetchImpl = vi.fn<typeof fetch>(async () => response)
-      await expect(makeVercelEvaluationAdapter({ ...options(), limits: { maxResponseBytes: 1_024 } }, fetchImpl).evaluate(request())).rejects.toMatchObject({ code: 'invalid_response' })
+      await expect(vercelEvaluation({ ...options(), limits: { maxResponseBytes: 1_024 } }, fetchImpl).evaluate(request())).rejects.toMatchObject({ code: 'invalid_response' })
     }
   })
 
   it('does not dispatch pre-cancelled work', async () => {
     const controller = new AbortController(); controller.abort('private cancellation reason')
     const fetchImpl = vi.fn<typeof fetch>()
-    await expect(makeVercelEvaluationAdapter(options(), fetchImpl).evaluate({ ...request(), signal: controller.signal })).rejects.toMatchObject({ code: 'aborted', submission: 'not_sent' })
+    await expect(vercelEvaluation(options(), fetchImpl).evaluate({ ...request(), signal: controller.signal })).rejects.toMatchObject({ code: 'aborted', submission: 'not_sent' })
     expect(fetchImpl).not.toHaveBeenCalled()
   })
 
@@ -191,7 +183,7 @@ describe('provider and transport failures', () => {
     vi.useFakeTimers()
     let signal: AbortSignal | undefined
     const fetchImpl = vi.fn<typeof fetch>((_url, init) => { signal = init?.signal as AbortSignal; return new Promise(() => undefined) })
-    const pending = makeVercelEvaluationAdapter(options(), fetchImpl).evaluate({ ...request(), timeoutMs: 25 })
+    const pending = vercelEvaluation(options(), fetchImpl).evaluate({ ...request(), timeoutMs: 25 })
     const assertion = expect(pending).rejects.toMatchObject({ code: 'timeout', submission: 'possibly_sent' })
     await vi.advanceTimersByTimeAsync(26)
     await assertion
@@ -205,7 +197,7 @@ describe('provider and transport failures', () => {
     const cancel = vi.fn()
     const stream = new ReadableStream<Uint8Array>({ start(controller) { controller.enqueue(new TextEncoder().encode('{')) }, cancel })
     const fetchImpl = vi.fn<typeof fetch>(async () => new Response(stream))
-    const pending = makeVercelEvaluationAdapter(options(), fetchImpl).evaluate({ ...request(), timeoutMs: 25 })
+    const pending = vercelEvaluation(options(), fetchImpl).evaluate({ ...request(), timeoutMs: 25 })
     const assertion = expect(pending).rejects.toMatchObject({ code: 'timeout', submission: 'responded' })
     await vi.advanceTimersByTimeAsync(26)
     await assertion
@@ -217,7 +209,7 @@ describe('provider and transport failures', () => {
     const controller = new AbortController()
     const removed = vi.spyOn(controller.signal, 'removeEventListener')
     const fetchImpl = vi.fn<typeof fetch>(() => new Promise(() => undefined))
-    const pending = makeVercelEvaluationAdapter(options(), fetchImpl).evaluate({ ...request(), signal: controller.signal })
+    const pending = vercelEvaluation(options(), fetchImpl).evaluate({ ...request(), signal: controller.signal })
     const assertion = expect(pending).rejects.toMatchObject({ code: 'aborted' })
     await Promise.resolve()
     controller.abort('private cancellation reason')
@@ -232,12 +224,12 @@ it('cancels an oversized declared body before consuming it', async () => {
   const cancel = vi.fn()
   const body = new ReadableStream<Uint8Array>({ cancel })
   const fetchImpl = vi.fn<typeof fetch>(async () => new Response(body, { headers: { 'content-length': '2048' } }))
-  await expect(makeVercelEvaluationAdapter({ ...options(), limits: { maxResponseBytes: 1024 } }, fetchImpl).evaluate(request())).rejects.toMatchObject({ code: 'invalid_response' })
+  await expect(vercelEvaluation({ ...options(), limits: { maxResponseBytes: 1024 } }, fetchImpl).evaluate(request())).rejects.toMatchObject({ code: 'invalid_response' })
   expect(cancel).toHaveBeenCalledTimes(1)
 })
 
 it('rejects inherited adapter configuration', () => {
-  expect(() => makeVercelEvaluationAdapter(Object.create(options()))).toThrow()
+  expect(() => vercelEvaluation(Object.create(options()))).toThrow()
 })
 
 it('rejects a late completion even when the deadline timer has not run', async () => {
@@ -245,7 +237,7 @@ it('rejects a late completion even when the deadline timer has not run', async (
   let clock = 0
   vi.spyOn(performance, 'now').mockImplementation(() => clock)
   const fetchImpl = vi.fn<typeof fetch>(async () => { clock = 25; return json(result()) })
-  await expect(makeVercelEvaluationAdapter(options(), fetchImpl).evaluate({ ...request(), timeoutMs: 10 })).rejects.toMatchObject({ code: 'timeout', submission: 'responded' })
+  await expect(vercelEvaluation(options(), fetchImpl).evaluate({ ...request(), timeoutMs: 10 })).rejects.toMatchObject({ code: 'timeout', submission: 'responded' })
   expect(fetchImpl).toHaveBeenCalledTimes(1)
   expect(vi.getTimerCount()).toBe(0)
 })
@@ -256,7 +248,7 @@ it('cancels a response that arrives after a non-cooperative fetch was aborted', 
   let finish!: (response: Response) => void
   const fetchImpl = vi.fn<typeof fetch>(() => new Promise(resolve => { finish = resolve }))
   const cancel = vi.fn()
-  const pending = makeVercelEvaluationAdapter(options(), fetchImpl).evaluate({ ...request(), signal: controller.signal })
+  const pending = vercelEvaluation(options(), fetchImpl).evaluate({ ...request(), signal: controller.signal })
   const assertion = expect(pending).rejects.toMatchObject({ code: 'aborted', submission: 'possibly_sent' })
   await Promise.resolve()
   controller.abort()
@@ -266,17 +258,6 @@ it('cancels a response that arrives after a non-cooperative fetch was aborted', 
   await Promise.resolve()
   expect(cancel).toHaveBeenCalledTimes(1)
   expect(fetchImpl).toHaveBeenCalledTimes(1)
-})
-
-it('unregisters evaluation without changing generation registrations', () => {
-  const writer = { provider: 'fixture-writer', call: async (req: { model: string }) => ({ content: 'written', model: req.model, provider: 'fixture-writer', usage: { promptTokens: 0, completionTokens: 0 } }) }
-  const fetchImpl = vi.fn<typeof fetch>()
-  setAdapterFactories({ 'openai-compat': () => writer })
-  setAdapterFactories({ 'vercel-evaluation': credentials => makeVercelEvaluationAdapter(credentials, fetchImpl) }, 'evaluate')
-  setAdapterFactories({ 'vercel-evaluation': undefined }, 'evaluate')
-  expect(() => getAdapter('vercel-evaluation', options(), 'evaluate')).toThrow('No adapter factory registered')
-  expect(getAdapter('openai-compat', {})).toBe(writer)
-  expect(fetchImpl).not.toHaveBeenCalled()
 })
 
 
@@ -290,7 +271,7 @@ it.each([301, 302, 303, 307, 308])('refuses HTTP %s redirects without replay, bo
     expect(init?.redirect).toBe('manual')
     return response
   })
-  const pending = makeVercelEvaluationAdapter(options(), transport).evaluate(request())
+  const pending = vercelEvaluation(options(), transport).evaluate(request())
   await expect(pending).rejects.toMatchObject({ code: 'http', submission: 'responded', httpStatus: status, retryable: false, provider: 'vercel' })
   try { await pending } catch (error) {
     expect(JSON.stringify(error)).not.toContain('synthetic-credential')

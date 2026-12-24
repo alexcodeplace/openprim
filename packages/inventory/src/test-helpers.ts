@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm'
-import { createPgliteClient } from '@openprim/db/pglite'
+import { pglite } from '@openprim/db/pglite'
 import type { TransactionalDatabase } from '@openprim/db'
 import { pushSchema } from './migrate.js'
 import { inventorySchema, type InventorySchema } from './schema.js'
@@ -11,14 +11,8 @@ export const LOCATION_A = '10000000-0000-4000-8000-000000000004'
 export const LOCATION_B = '10000000-0000-4000-8000-000000000005'
 export const NOW = new Date('2026-07-04T12:00:00.000Z')
 
-export function firstRows(result: unknown): Array<Record<string, unknown>> {
-  return (Array.isArray(result)
-    ? result
-    : (result as { rows?: Array<Record<string, unknown>> }).rows) ?? []
-}
-
 export async function freshDb(): Promise<TransactionalDatabase<InventorySchema>> {
-  const db = createPgliteClient({ schema: inventorySchema })
+  const db = pglite(inventorySchema)
   await pushSchema(db)
   return db
 }

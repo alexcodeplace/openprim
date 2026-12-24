@@ -18,7 +18,7 @@ const rates: OwnRate[] = [
 ]
 const ask = (shipTo: TaxAddress, items: [bigint, string?][], more: Partial<TaxRequest> = {}, list = rates) => calculateTax(ownRates(list), {
   currency: 'EUR', priceMode: 'exclusive', date: '2026-12-23', shipTo, shipping: null,
-  lines: items.map(([amountMinor, taxCategory], index) => ({ id: String(index), amountMinor, quantity: 1, taxCategory })), ...more,
+  lines: items.map(([amountMinor, taxCategory], index) => ({ id: String(index), amountMinor, qty: 1, taxCategory })), ...more,
 })
 const taxes = async (...input: Parameters<typeof ask>) => (await ask(...input)).lines.map((line) => line.taxMinor)
 const codeOf = (work: Promise<unknown>) => work.then(() => 'fine', (error: unknown) => (isTaxCalculationError(error) ? error.code : error))
@@ -119,7 +119,7 @@ describe('ownRates', () => {
   it('counts like priceTaxedLines for one tax with whole basis points', async () => {
     for (const priceMode of ['inclusive', 'exclusive'] as const) for (const basisPoints of [1, 550, 700, 1800, 1900, 2000, 10000]) for (const amountMinor of [0n, 1n, 2n, 99n, 1500n, 123456789n]) {
       const [line] = (await ask({ country: 'XX' }, [[amountMinor]], { priceMode }, [{ country: 'XX', percent: (basisPoints / 100).toFixed(2) }])).lines
-      const expected = priceTaxedLines({ currency: 'EUR', lines: [{ id: 'a', currency: 'EUR', unitAmountMinor: amountMinor, quantity: 1, priceMode, discountMinor: 0n,
+      const expected = priceTaxedLines({ currency: 'EUR', lines: [{ id: 'a', currency: 'EUR', unitAmountMinor: amountMinor, qty: 1, priceMode, discountMinor: 0n,
         rate: { basisPoints, jurisdiction: 'XX', ruleRef: 'a' } }] })
       expect([line!.netMinor, line!.taxMinor]).toEqual([expected.netMinor, expected.taxMinor])
     }

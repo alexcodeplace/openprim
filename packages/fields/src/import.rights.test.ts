@@ -1,25 +1,30 @@
 import { sql, type SQLWrapper } from 'drizzle-orm'
 import { Miniflare } from 'miniflare'
 import { afterEach, describe, expect, it } from 'vitest'
-import { createD1Client } from '@openprim/db/sqlite/d1'
+import { d1 as openprimD1 } from '@openprim/db/d1'
+import type { FieldBlockDefinition } from './blocks.js'
 import { fieldsRequestHash, type CodeFieldsRegistrySnapshot } from './definition-lifecycle.js'
 import {
   parseFieldsImport,
   planFieldsImport,
   planFieldsImportD1,
+  planPublishedFieldsImportReverse,
   preparePublishFieldsImportD1,
   prepareResumeFieldsImportD1,
+  prepareReversePublishedFieldsImportD1,
   prepareStartFieldsImportD1,
   publishFieldsImport,
   resumeFieldsImport,
+  reversePublishedFieldsImport,
   startFieldsImport,
   type FieldsExportManifest,
   type FieldsImportCommand,
   type FieldsImportJournal,
   type FieldsImportPlan,
   type FieldsImportRemappers,
+  type FieldsPublishedReversePlan,
 } from './import.js'
-import { fieldsMigrationSql, fieldsRecursiveEavForwardMigrationSql } from './migrate.js'
+import { fieldsRecursiveEavForwardMigrationSql } from './migrations/recursive-eav.js'
 import { makePgHarness } from './pg-harness.js'
 import { fieldsRuntimeMigrationSql } from './revisions.js'
 import { canonicalFieldGroupHash, type FieldGroup, type FieldsSchema } from './schema.js'
@@ -39,10 +44,10 @@ function person({ capabilities = ['owner', 'write'], refuse = () => false, refus
 } = {}): FieldsContext {
   return {
     sanitizer: { sanitizeHtml: (html) => html.replace(/<script>.*?<\/script>/g, '') },
-    principal: { id: 'importer', capabilities: new Set(capabilities) },
+    actor: { userId: 'importer', capabilities: capabilities },
     authorization: {
-      assert: (_principal: unknown, action: FieldsAction, ref: { entityType: string; entityId: string }) => { if (refuse(action, ref)) throw new Error('not allowed') },
-      assertDefinitionMigration: (_principal: unknown, types: readonly string[]) => {
+      assert: (_actor: unknown, action: FieldsAction, ref: { entityType: string; entityId: string }) => { if (refuse(action, ref)) throw new Error('not allowed') },
+      assertDefinitionMigration: (_actor: unknown, types: readonly string[]) => {
         if (types.some((type) => refuseTypes.includes(type))) throw new Error('not allowed')
         return { policyVersion: 'policy-1' }
       },
@@ -54,7 +59,10 @@ interface Site {
   query<Row>(query: SQLWrapper): Promise<readonly Row[]>
   plan(manifest: FieldsExportManifest, context: FieldsContext, types?: string[]): Promise<FieldsImportPlan>
   run(plan: FieldsImportPlan, context: FieldsContext): Promise<FieldsImportJournal>
+  planUndo(done: Done, context: FieldsContext): Promise<FieldsPublishedReversePlan>
+  undo(done: Done, undoPlan: FieldsPublishedReversePlan, context: FieldsContext): Promise<FieldsImportJournal>
 }
+interface Done { plan: FieldsImportPlan; journal: FieldsImportJournal }
 async function code(): Promise<CodeFieldsRegistrySnapshot> {
   const content = { version: 'code-1', groups: [], optionsPages: [], blocks: [] }
   return { ...content, canonicalHash: await fieldsRequestHash(content) }
@@ -65,12 +73,14 @@ const command = (plan: FieldsImportPlan, journal?: FieldsImportJournal): FieldsI
   operationId: crypto.randomUUID(), expectedPlanId: plan.planId, expectedManifestHash: plan.manifestHash, scope: plan.scope,
   expectedJournalVersion: journal?.version ?? null, expectedSection: journal?.nextSection ?? null, expectedOffset: journal?.nextOffset ?? null,
 })
+const undoCommand = ({ plan, journal }: Done, undoPlan: FieldsPublishedReversePlan) => ({
+  ...command(plan, journal), expectedReversePlanId: undoPlan.reversePlanId, expectedPublishedValueCorpusVersion: undoPlan.publishedValueCorpusVersion,
+})
 const staging = () => ({ hostSessionId: crypto.randomUUID(), visibility: 'hiddenUntilPublish' as const })
 
 async function postgres(): Promise<Site> {
   const { db, teardown } = await makePgHarness()
   cleanups.push(teardown)
-  for (const statement of fieldsMigrationSql().split(';').map((each) => each.trim()).filter(Boolean)) await db.execute(sql.raw(statement))
   for (const statement of [...fieldsRecursiveEavForwardMigrationSql('postgres'), ...fieldsRuntimeMigrationSql('postgres')]) await db.execute(sql.raw(statement))
   const snapshot = await code()
   return {
@@ -84,6 +94,8 @@ async function postgres(): Promise<Site> {
       while (journal.state !== 'staged') { const at = journal; journal = await db.transaction((tx) => resumeFieldsImport(tx, at.importId, 50, command(plan, at), registry, snapshot, context)) }
       return db.transaction((tx) => publishFieldsImport(tx, journal.importId, command(plan, journal), registry, snapshot, context))
     },
+    planUndo: ({ plan, journal }, context) => db.transaction((tx) => planPublishedFieldsImportReverse(tx, journal.importId, plan.scope, registry, snapshot, context)),
+    undo: (done, undoPlan, context) => db.transaction((tx) => reversePublishedFieldsImport(tx, undoPlan, undoCommand(done, undoPlan), registry, snapshot, context)),
   }
 }
 
@@ -94,7 +106,7 @@ async function d1(): Promise<Site> {
   await binding.exec('CREATE TABLE field_values (id TEXT PRIMARY KEY); CREATE TABLE field_groups (id TEXT PRIMARY KEY);')
   const statements = [...fieldsRecursiveEavForwardMigrationSql('d1'), ...fieldsRuntimeMigrationSql('d1')]
   for (let at = 0; at < statements.length; at += 50) await binding.batch(statements.slice(at, at + 50).map((statement) => binding.prepare(statement)))
-  const db = createD1Client<FieldsSchema>(binding), snapshot = await code()
+  const db = openprimD1<FieldsSchema>(binding), snapshot = await code()
   const commit = async ({ items, result }: { items: Parameters<typeof db.batch>[0]; result: FieldsImportJournal }) => { await db.batch(items); return result }
   return {
     query: (query) => db.execute(query) as never,
@@ -104,6 +116,8 @@ async function d1(): Promise<Site> {
       while (journal.state !== 'staged') journal = await commit(await prepareResumeFieldsImportD1(db, journal.importId, 50, command(plan, journal), registry, snapshot, context))
       return commit(await preparePublishFieldsImportD1(db, journal.importId, command(plan, journal), registry, snapshot, context))
     },
+    planUndo: ({ plan, journal }, context) => planPublishedFieldsImportReverse(db, journal.importId, plan.scope, registry, snapshot, context),
+    undo: async (done, undoPlan, context) => commit(await prepareReversePublishedFieldsImportD1(db, undoPlan, undoCommand(done, undoPlan), registry, snapshot, context)),
   }
 }
 
@@ -115,10 +129,19 @@ const profile = (title = 'Profile'): FieldGroup => ({
   ],
 } as FieldGroup)
 const page = (title: string, capability = 'owner') => ({ key: 'site', title, readCapability: capability, writeCapability: capability === 'owner' ? 'write' : capability, manageCapability: capability })
-async function manifestOf(parts: { groups?: FieldGroup[]; pages?: ReturnType<typeof page>[]; blocks?: unknown } & Partial<Pick<FieldsExportManifest, 'entities' | 'revisions' | 'options'>>): Promise<FieldsExportManifest> {
-  const { groups = [], pages = [], ...rest } = parts
+async function manifestOf(parts: { groups?: FieldGroup[]; pages?: ReturnType<typeof page>[]; blocks?: FieldBlockDefinition[] } & Partial<Pick<FieldsExportManifest, 'entities' | 'revisions' | 'options'>>): Promise<FieldsExportManifest> {
+  const { groups = [], pages = [], blocks = [], ...rest } = parts
   const versions = await Promise.all(groups.map(async (group) => ({ groupKey: group.key, revision: 1, canonicalHash: await canonicalFieldGroupHash(group), definition: group, createdAt: stamp, origin: 'db' as const })))
-  return { version: 1, definitions: { groups, versions, optionsPages: pages, blocks: [], blockVersions: [] }, omissions: [], ...rest } as FieldsExportManifest
+  const blockVersions = await Promise.all(blocks.map(async (block) => ({ blockKey: block.key, revision: 1, canonicalHash: await fieldsRequestHash(block), definition: block, createdAt: stamp, origin: 'db' as const })))
+  return { version: 1, definitions: { groups, versions, optionsPages: pages, blocks, blockVersions }, omissions: [], ...rest } as FieldsExportManifest
+}
+async function importAs(site: Site, manifest: FieldsExportManifest, context: FieldsContext, types?: string[]): Promise<Done> {
+  const plan = await site.plan(manifest, context, types)
+  return { plan, journal: await site.run(plan, context) }
+}
+async function expectNoUndo(site: Site, done: Done, undoPlan: FieldsPublishedReversePlan, context: FieldsContext) {
+  await expect(site.planUndo(done, context)).rejects.toMatchObject({ code: 'access-denied' })
+  await expect(site.undo(done, undoPlan, context)).rejects.toMatchObject({ code: 'access-denied' })
 }
 
 describe.each([['Postgres', postgres], ['D1', d1]] as const)('fields import on %s', (_name, open) => {
@@ -174,6 +197,87 @@ describe.each([['Postgres', postgres], ['D1', d1]] as const)('fields import on %
     await expect(site.plan(await manifestOf({ groups: [profile()] }), limited)).resolves.toBeDefined()
     await expect(site.plan(changed, owner)).resolves.toBeDefined()
   }, 90_000)
+
+  it('undoes an import only for a person who may manage each definition', async () => {
+    const site = await open(), owner = person()
+    const done = await importAs(site, await manifestOf({ groups: [profile()], pages: [page('Site')], blocks: [{ key: 'hero', title: 'Hero', fieldGroupKeys: ['profile'] }] }), owner)
+    const undoPlan = await site.planUndo(done, owner)
+    for (const entityType of ['fields-group-definition', 'fields-block-definition', 'fields-options-definition']) {
+      await expectNoUndo(site, done, undoPlan, person({ refuse: (action, ref) => action === 'manageDefinitions' && ref.entityType === entityType }))
+    }
+    const stored = () => site.query<{ key: string }>(sql`SELECT key FROM field_group_definitions UNION ALL SELECT key FROM field_block_definitions UNION ALL SELECT key FROM field_options_definitions`)
+    expect((await stored()).map(({ key }) => key).sort()).toEqual(['hero', 'profile', 'site'])
+    await expect(site.undo(done, undoPlan, owner)).resolves.toMatchObject({ state: 'reversed' })
+    expect(await stored()).toHaveLength(0)
+  }, 90_000)
+
+  it('puts back an options page and its values only for a person who may manage the page and write its values', async () => {
+    const site = await open(), owner = person()
+    const siteWith = (title: string, text: string) => manifestOf({ groups: [profile()], pages: [page(title)], options: [{ pageKey: 'site', values: { profile: { text, rows: [] } }, definitionVersions: { profile: 1 }, revision: 1 }] as never })
+    await importAs(site, await siteWith('Before', 'Old'), owner)
+    const done = await importAs(site, await siteWith('After', 'New'), owner), undoPlan = await site.planUndo(done, owner)
+    await expectNoUndo(site, done, undoPlan, person({ capabilities: ['write'] }))
+    await expectNoUndo(site, done, undoPlan, person({ capabilities: ['owner'] }))
+    const text = () => site.query<{ text: string }>(sql`SELECT value_text AS text FROM field_value_nodes WHERE field_key = 'text'`)
+    expect(await text()).toEqual([{ text: 'New' }])
+    await expect(site.undo(done, undoPlan, owner)).resolves.toMatchObject({ state: 'reversed' })
+    expect(await text()).toEqual([{ text: 'Old' }])
+    const [row] = await site.query<{ definition: unknown }>(sql`SELECT definition FROM field_options_definitions WHERE key = 'site'`)
+    expect(typeof row!.definition === 'string' ? JSON.parse(row!.definition) : row!.definition).toMatchObject({ title: 'Before' })
+  }, 90_000)
+
+  it('puts back a group that other entity types use only for a person who may change it for them', async () => {
+    const site = await open(), owner = person()
+    const user = { sourceRef: { entityType: 'user', entityId: 'user-1' }, values: { profile: { text: 'Hello', rows: [] } }, definitionVersions: { profile: 1 } }
+    await importAs(site, await manifestOf({ groups: [profile()], entities: [user] as never }), owner, ['user'])
+    const done = await importAs(site, await manifestOf({ groups: [profile('Changed')] }), owner), undoPlan = await site.planUndo(done, owner)
+    await expectNoUndo(site, done, undoPlan, person({ refuseTypes: ['user'] }))
+    await expect(site.undo(done, undoPlan, owner)).resolves.toMatchObject({ state: 'reversed' })
+  }, 90_000)
+
+  it('takes back values with filled rows, and puts back the ones from before', async () => {
+    const site = await open(), owner = person(), sourceRef = { entityType: 'content', entityId: 'entry-1' }
+    const withRows = (...texts: string[]) => manifestOf({ groups: [profile()], entities: [{ sourceRef, definitionVersions: { profile: 1 },
+      values: { profile: { text: texts[0]!, rows: texts.map((text, index) => ({ rowId: `row-${index}`, values: { text } })) } } }] as never })
+    const stored = async () => (await site.query<{ text: string }>(sql`SELECT value_text AS text FROM field_value_nodes WHERE value_text IS NOT NULL AND path LIKE '%row%' ORDER BY value_text`)).map(({ text }) => text)
+    const everything = () => site.query(sql`SELECT * FROM field_value_nodes ORDER BY node_id`)
+    // Twelve, because the path of row-10 comes before that of row-2.
+    const letters = [...'lkjihgfedcba'], first = await importAs(site, await withRows(...letters), owner), before = await everything()
+    const second = await importAs(site, await withRows('x', 'y', 'z'), owner)
+    expect(await stored()).toEqual(['x', 'y', 'z'])
+    await expect(site.undo(second, await site.planUndo(second, owner), owner)).resolves.toMatchObject({ state: 'reversed' })
+    expect(await everything()).toEqual(before)
+    expect(await stored()).toEqual([...letters].sort())
+    await expect(site.undo(first, await site.planUndo(first, owner), owner)).resolves.toMatchObject({ state: 'reversed' })
+    expect(await site.query(sql`SELECT node_id FROM field_value_nodes`)).toHaveLength(0)
+  }, 90_000)
+
+  it('stays when something of another type was saved with a version from it', async () => {
+    const site = await open(), owner = person(), hero = { key: 'hero', title: 'Hero', fieldGroupKeys: ['profile'] }
+    const done = await importAs(site, await manifestOf({ groups: [profile()], blocks: [hero] }), owner), undoPlan = await site.planUndo(done, owner)
+    const id = crypto.randomUUID(), pins = JSON.stringify({ 'block:hero': 1, 'group:profile': 1 })
+    const document = JSON.stringify({ version: 1, roots: [{ kind: 'inline', id: 'b1', type: 'hero', blockDefinitionRevision: 1, fieldGroups: [{ groupKey: 'profile', definitionRevision: 1, values: {} }] }] })
+    const revision = (versions: string, blocks: string | null) => sql`INSERT INTO field_revisions (id, entity_type, entity_id, parent_revision_id, kind, definition_versions, "values", block_document, created_at, created_by, source_version)
+      VALUES (${id}, 'user', 'user-1', 'parent', 'revision', ${versions}, '{}', ${blocks}, ${stamp}, 'someone', 'v1')`
+    for (const [table, save] of [
+      ['field_value_nodes', sql`INSERT INTO field_value_nodes (node_id, entity_type, entity_id, group_key, definition_revision, field_key, path, node_kind, ordinal, is_null, value_text, created_at, updated_at)
+        VALUES (${id}, 'user', 'user-1', 'profile', 1, 'text', '/f:text', 'leaf', 0, false, 'Hello', ${stamp}, ${stamp})`],
+      ['field_block_documents', sql`INSERT INTO field_block_documents (entity_type, entity_id, version, document, definition_versions, parent_revision_id, updated_by, updated_at)
+        VALUES ('user', 'user-1', 1, ${document}, ${pins}, 'parent', 'someone', ${stamp})`],
+      ['field_block_documents', sql`INSERT INTO field_block_documents (entity_type, entity_id, version, document, definition_versions, parent_revision_id, updated_by, updated_at)
+        VALUES ('user', 'user-1', 1, ${document}, ${JSON.stringify({ 'block:hero': 2, 'group:profile': 2 })}, 'parent', 'someone', ${stamp})`], // it also has a newer one
+      ['field_reusable_blocks', sql`INSERT INTO field_reusable_blocks (id, version, document, definition_versions, updated_by, updated_at) VALUES ('shared', 1, ${document}, ${pins}, 'someone', ${stamp})`],
+      ['field_revisions', revision('{"profile":1}', null)],
+      ['field_revisions', revision('{}', document)],
+    ] as const) {
+      await site.query(save)
+      await expect(site.planUndo(done, owner), table).rejects.toMatchObject({ code: 'stale-plan' })
+      await expect(site.undo(done, undoPlan, owner), table).rejects.toMatchObject({ code: 'stale-plan' })
+      await site.query(sql`DELETE FROM ${sql.identifier(table)} WHERE ${table === 'field_reusable_blocks' ? sql`id = 'shared'` : sql`entity_type = 'user'`}`)
+    }
+    await site.query(revision('{"profile":2,"other":1}', null)) // not from this import
+    await expect(site.undo(done, undoPlan, owner)).resolves.toMatchObject({ state: 'reversed' })
+  }, 120_000)
 
   it('changes a definition with a long key', async () => {
     const site = await open(), key = 'profile_'.repeat(8)

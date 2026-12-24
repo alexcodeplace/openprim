@@ -18,7 +18,7 @@ export interface TaxRequestLine {
   id: string
   /** What the whole line costs, after its discount. Whether tax is in it is the `priceMode` of the request. */
   amountMinor: bigint
-  quantity: number
+  qty: number
   /** What kind of product it is, for places that tax food or books differently. A name of your choice. */
   taxCategory?: string | null | undefined
 }
@@ -100,7 +100,7 @@ function assertRequest(request: TaxRequest): void {
   for (const line of request.lines as readonly TaxRequestLine[]) {
     if (typeof line.id !== 'string' || line.id === '') throw inputError('id')
     if (!isAmount(line.amountMinor)) throw inputError('amountMinor')
-    if (!Number.isSafeInteger(line.quantity) || line.quantity < 1) throw inputError('quantity')
+    if (!Number.isSafeInteger(line.qty) || line.qty < 1) throw inputError('qty')
   }
   if (new Set(request.lines.map((line) => line.id)).size !== request.lines.length) throw inputError('id')
   if (request.shipping !== null && !isAmount(request.shipping?.amountMinor)) throw inputError('shipping')

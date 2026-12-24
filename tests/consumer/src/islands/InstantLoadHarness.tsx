@@ -5,9 +5,9 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query'
-import { WebVitalsBeacon, type VitalsReporter } from '@openprim/perf-react'
+import { WebVitalsBeacon, type ReportedMetric } from '@openprim/perf-react'
 import { installPersistence } from '@openprim/query-react/persist'
-import { QueryBoundary } from '@openprim/ui-primitives/QueryBoundary'
+import { QueryBoundary } from '@openprim/ui-primitives'
 
 declare global {
   var IS_REACT_ACT_ENVIRONMENT: boolean | undefined
@@ -241,12 +241,8 @@ export default function InstantLoadHarness() {
     return uninstall
   }, [queryClient])
 
-  const reporter: VitalsReporter = {
-    report(metric) {
-      if (metric.name === 'CLS') {
-        setCls(metric.value)
-      }
-    },
+  const report = (metric: ReportedMetric) => {
+    if (metric.name === 'CLS') setCls(metric.value)
   }
 
   if (!ready) {
@@ -268,7 +264,7 @@ export default function InstantLoadHarness() {
 
   return (
     <QueryClientProvider client={queryClient}>
-      <WebVitalsBeacon reporter={reporter} />
+      <WebVitalsBeacon to={report} />
       <InstantLoadDemo
         bootMode={bootMode}
         cls={cls}

@@ -9,7 +9,7 @@ const def = <T extends AnyFieldDefinition>(value: T): T => value
 function CompleteHost({ fields, initial = {}, createRowId, resolveCloneFields }: { fields: readonly AnyFieldDefinition[]; initial?: RuntimeFieldValueMap; createRowId?: () => string; resolveCloneFields?: (field: FieldDefinition<'clone'>) => readonly AnyFieldDefinition[] }) {
   const [value, setValue] = useState<RuntimeFieldValueMap>(initial)
   return <>
-    <CompleteFieldValuesEditor fields={fields} value={value} onChange={setValue} adapters={{ ...(createRowId ? { createRowId } : {}), ...(resolveCloneFields ? { resolveCloneFields } : {}) }} />
+    <CompleteFieldValuesEditor fields={fields} value={value} onValueChange={setValue} adapters={{ ...(createRowId ? { createRowId } : {}), ...(resolveCloneFields ? { resolveCloneFields } : {}) }} />
     <output data-testid="value">{JSON.stringify(value)}</output>
   </>
 }
@@ -107,7 +107,7 @@ describe('CompleteFieldValuesEditor', () => {
       def({key:'enabled',name:'enabled',label:'Enabled',type:'boolean',settings:{}}),
       def({key:'level',name:'level',label:'Level',type:'range',settings:{min:0,max:10}}),
     ]
-    function ReadOnlyHost(){const [value,setValue]=useState<RuntimeFieldValueMap>({enabled:true,level:4});return <><CompleteFieldValuesEditor fields={fields} value={value} onChange={setValue} readOnly/><output data-testid="readonly-value">{JSON.stringify(value)}</output></>}
+    function ReadOnlyHost(){const [value,setValue]=useState<RuntimeFieldValueMap>({enabled:true,level:4});return <><CompleteFieldValuesEditor fields={fields} value={value} onValueChange={setValue} readOnly/><output data-testid="readonly-value">{JSON.stringify(value)}</output></>}
     render(<ReadOnlyHost/>)
     expect((screen.getByLabelText('Enabled') as HTMLInputElement).disabled).toBe(true)
     expect((screen.getByLabelText('Level') as HTMLInputElement).disabled).toBe(true)
@@ -142,7 +142,7 @@ describe('CompleteFieldValuesEditor', () => {
 
   it('renders exact validation paths in focusable alerts', () => {
     const onChange = vi.fn()
-    render(<CompleteFieldValuesEditor fields={[text]} value={{}} onChange={onChange} errors={[{path:['title'],message:'Title is required',code:'required'}]} />)
+    render(<CompleteFieldValuesEditor fields={[text]} value={{}} onValueChange={onChange} errors={[{path:['title'],message:'Title is required',code:'required'}]} />)
     const alert = screen.getByRole('alert')
     expect(alert.textContent).toBe('Title is required')
     expect(alert.getAttribute('tabindex')).toBe('0')

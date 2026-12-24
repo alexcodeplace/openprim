@@ -1,8 +1,10 @@
-import { useCallback, useState, type FormEvent } from 'react'
-import type { EntityTarget, MenuItemNode, MenuTarget } from './client.js'
+import { useCallback, useState, type FormEvent, type MouseEvent } from 'react'
+import type { EntityTarget, MenuClient, MenuItemNode, MenuTarget } from './client.js'
 import { useMenuTree } from './hooks.js'
 
 export interface MenuEditorProps {
+  /** `httpMenus('/api/admin/menus')`, or your own. */
+  client: MenuClient
   menuKey: string
   availableTargets: EntityTarget[]
 }
@@ -77,17 +79,27 @@ function MenuTreeItem({
   const [targetChoice, setTargetChoice] = useState(targetFromNode(item))
   const [customUrl, setCustomUrl] = useState(item.url ?? '')
 
+  // The fields follow the server, or leaving one would write an older text over the new one. Here and not in an effect, which runs only
+  // after the row has shown its new name beside the old text.
+  const savedChoice = targetFromNode(item)
+  const savedUrl = item.url ?? ''
+  const [saved, setSaved] = useState({ label: item.label, choice: savedChoice, url: savedUrl })
+  if (saved.label !== item.label || saved.choice !== savedChoice || saved.url !== savedUrl) {
+    setSaved({ label: item.label, choice: savedChoice, url: savedUrl })
+    if (saved.label !== item.label) setLabel(item.label)
+    if (saved.choice !== savedChoice || saved.url !== savedUrl) {
+      setTargetChoice(savedChoice)
+      setCustomUrl(savedUrl)
+    }
+  }
+
   const commitLabel = useCallback(() => {
-    if (label !== item.label) void actions.updateItem(item.id, { label }).catch(() => {})
+    if (label !== item.label) void actions.updateItem(item.id, { label })
   }, [actions, item.id, item.label, label])
 
   const commitTarget = useCallback(
     (nextChoice: string, nextUrl: string) => {
-      void actions
-        .updateItem(item.id, {
-          target: parseTargetChoice(nextChoice, nextUrl, availableTargets),
-        })
-        .catch(() => {})
+      void actions.updateItem(item.id, { target: parseTargetChoice(nextChoice, nextUrl, availableTargets) })
     },
     [actions, availableTargets, item.id],
   )
@@ -96,35 +108,37 @@ function MenuTreeItem({
     if (index === 0) return
     const orderedIds = siblings.map((s) => s.id)
     ;[orderedIds[index - 1], orderedIds[index]] = [orderedIds[index]!, orderedIds[index - 1]!]
-    void actions.reorder(actions.menuId, item.parentId, orderedIds).catch(() => {})
+    void actions.reorder(actions.menuId, item.parentId, orderedIds)
   }, [actions, index, item.parentId, siblings])
 
   const handleMoveDown = useCallback(() => {
     if (index >= siblings.length - 1) return
     const orderedIds = siblings.map((s) => s.id)
     ;[orderedIds[index], orderedIds[index + 1]] = [orderedIds[index + 1]!, orderedIds[index]!]
-    void actions.reorder(actions.menuId, item.parentId, orderedIds).catch(() => {})
+    void actions.reorder(actions.menuId, item.parentId, orderedIds)
   }, [actions, index, item.parentId, siblings])
 
   const handleIndent = useCallback(() => {
     if (index === 0) return
     const prev = siblings[index - 1]!
-    void actions
-      .moveItem(item.id, { newParentId: prev.id, newPosition: prev.children.length })
-      .catch(() => {})
+    void actions.moveItem(item.id, { newParentId: prev.id, newPosition: prev.children.length })
   }, [actions, index, item.id, siblings])
 
   const handleOutdent = useCallback(() => {
     if (item.parentId === null) return
     const parent = findNode(allItems, item.parentId)
     if (!parent) return
-    void actions
-      .moveItem(item.id, {
-        newParentId: parent.parentId,
-        newPosition: parent.position + 1,
-      })
-      .catch(() => {})
+    void actions.moveItem(item.id, { newParentId: parent.parentId, newPosition: parent.position + 1 })
   }, [actions, allItems, item.id, item.parentId])
+
+  const handleRemove = useCallback((event: MouseEvent<HTMLButtonElement>) => {
+    // This button goes away with its item. The keyboard goes on at the next one, the one before, the one around it, or the field for a new one.
+    const row = event.currentTarget.closest('li')
+    const place = row?.nextElementSibling ?? row?.previousElementSibling ?? row?.parentElement?.closest('li')
+    const field = place?.querySelector<HTMLElement>('.menus-editor__label') ?? row?.closest('.menus-editor')?.querySelector<HTMLElement>('.menus-editor__new-label')
+    field?.focus()
+    void actions.removeItem(item.id)
+  }, [actions, item.id])
 
   return (
     <li
@@ -166,7 +180,9 @@ function MenuTreeItem({
         value={customUrl}
         className="menus-editor__url"
         onChange={(e) => setCustomUrl(e.target.value)}
-        onBlur={() => commitTarget(targetChoice, customUrl)}
+        onBlur={() => {
+          if (customUrl !== savedUrl) commitTarget(targetChoice, customUrl)
+        }}
       />
       <button
         type="button"
@@ -203,7 +219,7 @@ function MenuTreeItem({
       <button
         type="button"
         aria-label={`Remove ${item.label}`}
-        onClick={() => void actions.removeItem(item.id).catch(() => {})}
+        onClick={handleRemove}
       >
         Remove
       </button>
@@ -254,9 +270,9 @@ function MenuTreeList({
   )
 }
 
-export function MenuEditor({ menuKey, availableTargets }: MenuEditorProps) {
+export function MenuEditor({ client, menuKey, availableTargets }: MenuEditorProps) {
   const { tree, loading, error, addItem, updateItem, removeItem, moveItem, reorder } =
-    useMenuTree(menuKey)
+    useMenuTree(client, menuKey)
   const [newLabel, setNewLabel] = useState('')
   const [newTargetChoice, setNewTargetChoice] = useState('custom')
   const [newCustomUrl, setNewCustomUrl] = useState('')
@@ -290,8 +306,11 @@ export function MenuEditor({ menuKey, availableTargets }: MenuEditorProps) {
     }
   }
 
-  if (loading) return <p className="menus-editor__loading">Loading menu…</p>
-  if (!tree) return <p className="menus-editor__empty">No menu.</p>
+  // A menu that loads again stays where it is, and so does the keyboard.
+  if (!tree) {
+    if (loading) return <p className="menus-editor__loading">Loading menu…</p>
+    return <p role={error ? 'alert' : undefined} className="menus-editor__empty">{error?.message ?? 'No menu.'}</p>
+  }
 
   return (
     <div className="menus-editor" style={{ containerType: 'inline-size' }}>

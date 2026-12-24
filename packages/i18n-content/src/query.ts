@@ -33,7 +33,6 @@ function buildReadConditions(
   const conditions = [
     eq(translationValue.entityType, entityType),
     inArray(translationValue.locale, [...locales]),
-    ne(translationValue.status, 'FAILED'),
     ne(translationValue.value, ''),
   ]
 

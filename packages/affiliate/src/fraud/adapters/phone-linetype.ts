@@ -1,17 +1,17 @@
-import type { FraudAdapter, SignupCtx, EarnCtx, FraudSignal, AdapterConfig } from '../types.js'
+import type { FraudAdapter, SignupCtx, FraudSignal, AdapterConfig } from '../types.js'
 
 /**
  * Twilio Lookup behind env var gate.
  * Default OFF (enabled:false in default config).
  * Requires TWILIO_ACCOUNT_SID + TWILIO_AUTH_TOKEN in env.
  */
-export const phoneLinetypeAdapter: FraudAdapter<SignupCtx | EarnCtx> = {
+export const phoneLinetypeAdapter: FraudAdapter<SignupCtx> = {
   key: 'phone-linetype',
   points: ['SIGNUP'],
-  async evaluate(ctx: SignupCtx | EarnCtx, cfg: AdapterConfig): Promise<FraudSignal | null> {
+  async evaluate(ctx: SignupCtx, cfg: AdapterConfig): Promise<FraudSignal | null> {
     // Off by default — requires explicit enable + Twilio credentials
     if (!cfg.enabled) return null
-    const phone = 'refereePhone' in ctx ? ctx.refereePhone : undefined
+    const phone = ctx.refereePhone
     if (!phone) return null
 
     const accountSid = (cfg.params?.['twilioAccountSid'] as string | undefined)

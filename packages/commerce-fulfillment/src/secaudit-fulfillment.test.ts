@@ -13,7 +13,7 @@ import { createOrder } from '@openprim/commerce-orders'
 import { pushSchema as pushOrdersSchema } from '@openprim/commerce-orders'
 import type { Order, ProductKind } from '@openprim/commerce-orders'
 import type { TransactionalDatabase } from '@openprim/db'
-import { createPgliteClient } from '@openprim/db/pglite'
+import { pglite } from '@openprim/db/pglite'
 import { grantDigitalAccess } from './digital/grant.js'
 import { issueDownloadToken } from './digital/token.js'
 import {
@@ -51,14 +51,13 @@ const OTHER_USER_ID = '44444444-4444-4444-8444-444444444444'
 const IN_A_MONTH = new Date(Date.now() + 30 * 24 * 60 * 60_000)
 
 async function freshDb() {
-  const db = createPgliteClient({ schema: fulfillmentDbSchema })
+  const db = pglite(fulfillmentDbSchema)
   await pushOrdersSchema(db)
   await pushSchema(db)
   return db
 }
 
-function firstCount(res: unknown): number {
-  const rows = (Array.isArray(res) ? res : (res as { rows?: Array<{ count: number }> }).rows) ?? []
+function firstCount(rows: readonly Record<string, unknown>[]): number {
   return Number(rows[0]?.count ?? 0)
 }
 
@@ -190,12 +189,11 @@ describe('secaudit-fulfillment-* conformance', () => {
     const carrier = createMemoryCarrierAdapter()
     await buyShippingLabel(db, shipment.id, carrier)
 
-    const rowRes = await db.execute(sql`
+    const rows = await db.execute(sql`
       SELECT label_id, tracking_number
       FROM shipment
       WHERE id = ${shipment.id}::uuid
     `)
-    const rows = (Array.isArray(rowRes) ? rowRes : (rowRes as { rows?: Array<Record<string, unknown>> }).rows) ?? []
     expect(rows[0]?.label_id).toBe(`label-label:${shipment.id}`)
   })
 
@@ -315,10 +313,9 @@ describe('secaudit-fulfillment-* conformance', () => {
       handleCarrierWebhook(ports, carrier, new Request('https://example.test/webhook')),
     ).rejects.toThrow('post-effect failure')
 
-    const claimRes = await db.execute(sql`
+    const rows = await db.execute(sql`
       SELECT event_id FROM carrier_webhook_event WHERE event_id = ${eventId}
     `)
-    const rows = (Array.isArray(claimRes) ? claimRes : (claimRes as { rows?: Array<Record<string, unknown>> }).rows) ?? []
     expect(rows[0]?.event_id).toBe(eventId)
   })
 
@@ -397,19 +394,19 @@ describe('secaudit-fulfillment-* conformance', () => {
     )
 
     await expect(
-      issueDownloadToken(db, userGrant.id, { userId: USER_ID }, storage),
+      issueDownloadToken(db, { userId: USER_ID, capabilities: [] }, userGrant.id, storage),
     ).resolves.toMatchObject({ url: expect.stringContaining('user-track.zip') })
 
     await expect(
-      issueDownloadToken(db, userGrant.id, { userId: OTHER_USER_ID }, storage),
+      issueDownloadToken(db, { userId: OTHER_USER_ID, capabilities: [] }, userGrant.id, storage),
     ).rejects.toSatisfy((error) => isDownloadNotFoundError(error))
 
     await expect(
-      issueDownloadToken(db, guestGrant.id, { guestEmail: 'buyer@example.com' }, storage),
+      issueDownloadToken(db, { guestEmail: 'buyer@example.com' }, guestGrant.id, storage),
     ).resolves.toMatchObject({ url: expect.stringContaining('guest-track.zip') })
 
     await expect(
-      issueDownloadToken(db, guestGrant.id, { guestEmail: 'other@example.com' }, storage),
+      issueDownloadToken(db, { guestEmail: 'other@example.com' }, guestGrant.id, storage),
     ).rejects.toSatisfy((error) => isDownloadNotFoundError(error))
   })
 
@@ -426,7 +423,7 @@ describe('secaudit-fulfillment-* conformance', () => {
     )
 
     await expect(
-      issueDownloadToken(db, grant.id, { userId: OTHER_USER_ID }, storage),
+      issueDownloadToken(db, { userId: OTHER_USER_ID, capabilities: [] }, grant.id, storage),
     ).rejects.toSatisfy(
       (error) =>
         isDownloadNotFoundError(error) &&
@@ -557,7 +554,7 @@ describe('secaudit-fulfillment-* conformance', () => {
     )
 
     await expect(
-      issueDownloadToken(db, grant.id, { userId: OTHER_USER_ID }, storage),
+      issueDownloadToken(db, { userId: OTHER_USER_ID, capabilities: [] }, grant.id, storage),
     ).rejects.toSatisfy((error) => isDownloadNotFoundError(error))
 
     const issuedAuthz = await db.transaction((tx) =>
@@ -583,10 +580,9 @@ describe('secaudit-fulfillment-* conformance', () => {
       ),
     ).rejects.toSatisfy((error) => isVoucherWrongVendorError(error))
 
-    const redeemed = await db.execute(sql`
+    const rows = await db.execute(sql`
       SELECT state FROM voucher WHERE id = ${voucher.id}::uuid
     `)
-    const rows = (Array.isArray(redeemed) ? redeemed : (redeemed as { rows?: Array<Record<string, unknown>> }).rows) ?? []
     expect(rows[0]?.state).toBe('UNREDEEMED')
   })
 

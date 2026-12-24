@@ -1,7 +1,9 @@
-import type { Actor } from '@openprim/commerce-orders'
+import type { Actor } from '@openprim/util/actor'
 import type { CustomerParty } from '@openprim/invoicing'
 import type { MarketplaceDocumentPolicy, MarketplaceDocumentRule, MarketplaceInvoiceScope,
-  MarketplaceIssuerAudience, SelectSellerInvoiceIssuerInput } from './types.js'
+  MarketplaceIssuerAudience, SelectVendorInvoiceIssuerInput } from './types.js'
+import { type Caller, callerOf } from '../caller.js'
+import { readCursor } from '../cursor.js'
 import * as native from '../settlement/validate.js'
 import { copied, invalid, MarketplaceDocumentError } from './errors.js'
 
@@ -15,11 +17,18 @@ export function object(value: unknown, field: string): asserts value is Record<s
   if (!value || typeof value !== 'object' || Array.isArray(value)
     || (Object.getPrototypeOf(value) !== Object.prototype && Object.getPrototypeOf(value) !== null)) invalid(field)
 }
-export function actor(value: Actor): { userId: string; isAdmin: boolean } { return copied(() => native.actor(value)) }
-export function admin(value: Actor): { userId: string; isAdmin: true } {
-  const result = actor(value)
-  if (!result.isAdmin) throw new MarketplaceDocumentError('MARKETPLACE_DOCUMENT_FORBIDDEN')
-  return { userId: result.userId, isAdmin: true }
+/** Null and nothing are the first page. */
+export function cursor(value: string | null | undefined): { createdAt: Date; id: string } | undefined {
+  return value === undefined || value === null ? undefined : readCursor(value) ?? invalid('cursor')
+}
+export function actor(value: Actor): Caller {
+  object(value, 'actor')
+  return callerOf(value, 'vendors.manage', uuid)
+}
+/** A person, such as the owner of a shop. */
+export function person(value: Actor): { userId: string } { return { userId: uuid(actor(value).userId, 'actor.userId') } }
+export function admin(value: Actor): void {
+  if (!actor(value).isAdmin) throw new MarketplaceDocumentError('MARKETPLACE_DOCUMENT_FORBIDDEN')
 }
 export function id(value: unknown, field: string, maximum = 128): string {
   const result = text(value, field, maximum)
@@ -56,7 +65,7 @@ export function policy(value: MarketplaceDocumentPolicy): MarketplaceDocumentPol
   if (new Set(rules.map(item => item.currency)).size !== rules.length) invalid('rules')
   return { ...scope(value), version: id(value.version, 'version'), rules }
 }
-export function selection(value: SelectSellerInvoiceIssuerInput): SelectSellerInvoiceIssuerInput {
+export function selection(value: SelectVendorInvoiceIssuerInput): SelectVendorInvoiceIssuerInput {
   object(value, 'input')
   return { operationId: id(value.operationId, 'operationId'), issuerId: uuid(value.issuerId, 'issuerId'),
     currency: currency(value.currency), language: language(value.language) }

@@ -1,7 +1,10 @@
 import { createHash } from 'node:crypto'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { WebhookVerificationError } from '../errors.js'
-import { PaypalProvider, type PaypalCreds } from './index.js'
+import { PaypalClient } from './client.js'
+import { paypalHolds } from './holds.js'
+import { type PaypalProvider, type PaypalCreds, paypal } from './index.js'
+import { paypalSaved } from './saved.js'
 import { decimalToMinorUnits, minorUnitsToDecimal, PaypalPayloadError } from './types.js'
 
 function jsonResponse(status: number, body: unknown): Response {
@@ -42,7 +45,7 @@ function createProvider(
     } satisfies Partial<SubtleCrypto>,
   })
 
-  return new PaypalProvider({
+  return paypal({
     clientId: 'client-id',
     clientSecret: 'client-secret',
     webhookId: 'wh_123',
@@ -92,6 +95,8 @@ describe('billing/paypal', () => {
       if (url.endsWith('/v2/payments/captures/CAPTURE-1')) {
         return jsonResponse(200, {
           id: 'CAPTURE-1',
+          custom_id: 'subscription-charge-key',
+          invoice_id: 'subscription-charge-key',
           amount: { currency_code: 'USD', value: '12.00' },
         })
       }
@@ -109,8 +114,8 @@ describe('billing/paypal', () => {
     const result = await provider.refund({
       refundKey: 'refund-key-input',
       chargeKey: 'subscription-charge-key',
-      refundId: 'CAPTURE-1',
-      amount: 1200,
+      refundId: 'r', providerChargeId: 'CAPTURE-1',
+      amount: 1200n, currency: 'USD',
     })
 
     expect(result).toMatchObject({
@@ -118,7 +123,7 @@ describe('billing/paypal', () => {
       refundKey: 'refund-key-input',
       chargeKey: 'subscription-charge-key',
       providerRef: 'RFND-1',
-      amount: 1200,
+      amount: 1200n,
     })
   })
 
@@ -131,7 +136,7 @@ describe('billing/paypal', () => {
       if (init?.method === 'POST') return jsonResponse(201, { id: 'RFND-1', status })
       return jsonResponse(200, { id: 'CAPTURE-1', amount: { currency_code: 'USD', value: '12.00' } })
     }) as unknown as typeof fetch
-    const refund = createProvider(fetchMock).refund({ refundKey: 'k', chargeKey: 'c', refundId: 'CAPTURE-1', amount: 1200 })
+    const refund = createProvider(fetchMock).refund({ refundKey: 'k', chargeKey: 'CAPTURE-1', refundId: 'r', providerChargeId: 'CAPTURE-1', amount: 1200n, currency: 'USD' })
     if (expected === 'throws') await expect(refund).rejects.toMatchObject({ code: 'REFUND_FAILED', context: { status } })
     else await expect(refund).resolves.toEqual({ kind: 'pending' })
   })
@@ -140,14 +145,15 @@ describe('billing/paypal', () => {
     const fetchMock = vi.fn()
     const provider = createProvider(fetchMock as unknown as typeof fetch)
     const invalid = { code: 'INVALID_REQUEST' }
-    await expect(provider.cancelSubscription(id)).rejects.toMatchObject(invalid)
-    await expect(provider.getSubscription(id)).rejects.toMatchObject(invalid)
-    if (id !== '') await expect(provider.refund({ refundKey: 'k', chargeKey: 'c', refundId: 'r', providerChargeId: id, amount: 100 })).rejects.toMatchObject(invalid)
+    const badSubscription = { code: 'PAYPAL_SUBSCRIPTION_INVALID_INPUT' }
+    await expect(provider.cancelSubscription({ subscriptionId: id, reason: 'Moved away', idempotencyKey: 'k' })).rejects.toMatchObject(badSubscription)
+    await expect(provider.getSubscription(id)).rejects.toMatchObject(badSubscription)
+    await expect(provider.refund({ refundKey: 'k', chargeKey: 'c', refundId: 'r', providerChargeId: id, amount: 100n, currency: 'USD' })).rejects.toMatchObject(invalid)
     expect(fetchMock.mock.calls.filter(([url]) => !String(url).endsWith('/v1/oauth2/token'))).toEqual([])
   })
 
   describe('the payment of a refund', () => {
-    const refund = async (capture: Record<string, unknown>, chargeKey: string) => {
+    const refund = async (capture: Record<string, unknown>, chargeKey: string, more: { madeElsewhere?: boolean; providerChargeId?: string } = {}) => {
       const sent: string[] = []
       const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = String(input)
@@ -156,7 +162,7 @@ describe('billing/paypal', () => {
         sent.push(url)
         return jsonResponse(201, { id: 'RFND-1', status: 'COMPLETED', amount: { currency_code: 'USD', value: '12.00' } })
       }) as unknown as typeof fetch
-      const request = { refundKey: 'k', chargeKey, refundId: 'r', providerChargeId: 'CAPTURE-1', amount: 1200 }
+      const request = { refundKey: 'k', chargeKey, refundId: 'r', providerChargeId: 'CAPTURE-1', amount: 1200n, currency: 'USD', ...more }
       const kind = await createProvider(fetchMock).refund(request).then((result) => result.kind, (error: { code?: string }) => error.code)
       return [kind, sent.length]
     }
@@ -164,15 +170,31 @@ describe('billing/paypal', () => {
 
     it.each([
       ['of the charge', named('order-1'), 'order-1'],
+      ['that PayPal names with custom_id alone', { custom_id: 'order-1' }, 'order-1'],
+      ['that PayPal names with invoice_id alone', { invoice_id: 'order-1' }, 'order-1'],
       ['that the caller names instead of the charge', named('order-1'), 'CAPTURE-1'],
-      ['that was not made by charge', {}, 'order-1'],
-      ['that another system named', { custom_id: 'cart-5', invoice_id: 'INV-7' }, 'order-1'],
+      ['of another system that the caller names', { custom_id: 'cart-5', invoice_id: 'INV-7' }, 'CAPTURE-1'],
     ])('can be one %s', async (_name, capture, chargeKey) => {
       expect(await refund(capture, chargeKey)).toEqual(['refunded', 1])
     })
 
-    it('is refused when it belongs to another charge, and nothing is sent', async () => {
-      expect(await refund(named('order-2'), 'order-1')).toEqual(['INVALID_REQUEST', 0])
+    it.each([
+      ['both names', named('order-2')],
+      ['custom_id', { custom_id: 'order-2' }],
+      ['invoice_id', { invoice_id: 'order-2' }],
+      ['one of two names', { custom_id: 'order-1', invoice_id: 'order-2' }],
+    ])('is refused when %s say another charge, and nothing is sent', async (_name, capture) => {
+      expect(await refund(capture, 'order-1')).toEqual(['INVALID_REQUEST', 0])
+      expect(await refund(capture, 'order-1', { madeElsewhere: true })).toEqual(['INVALID_REQUEST', 0])
+    })
+
+    it('needs a word from the app when PayPal names no charge', async () => {
+      expect(await refund({}, 'order-1')).toEqual(['INVALID_REQUEST', 0])
+      expect(await refund({}, 'order-1', { madeElsewhere: true })).toEqual(['refunded', 1])
+    })
+
+    it('has to be named', async () => {
+      expect(await refund(named('order-1'), 'order-1', { providerChargeId: '' })).toEqual(['INVALID_REQUEST', 0])
     })
   })
 
@@ -195,8 +217,8 @@ describe('billing/paypal', () => {
       }
       throw new Error(`unexpected fetch ${url}`)
     }) as unknown as typeof fetch
-    await expect(createProvider(fetchMock).refund({ refundKey: 'refund:order%3A1', chargeKey: 'c', refundId: 'CAPTURE-1', amount: 1200 }))
-      .resolves.toMatchObject({ kind: 'refunded', providerRef: 'RFND-1', amount: 1200, currency: 'USD' })
+    await expect(createProvider(fetchMock).refund({ refundKey: 'refund:order%3A1', chargeKey: 'CAPTURE-1', refundId: 'r', providerChargeId: 'CAPTURE-1', amount: 1200n, currency: 'USD' }))
+      .resolves.toMatchObject({ kind: 'refunded', providerRef: 'RFND-1', amount: 1200n, currency: 'USD' })
     expect(asked?.get('Prefer')).toBe('return=representation')
     expect(sent.custom_id).toBe(reference('refund:order%3A1'))
     // The format PayPal documents for this field in its answers.
@@ -204,14 +226,14 @@ describe('billing/paypal', () => {
   })
 
   describe('a refund that PayPal answers with 422', () => {
-    const ask = { refundKey: 'refund:1', chargeKey: 'c', refundId: 'x', providerChargeId: 'CAPTURE-1', amount: 1200 }
+    const ask = { refundKey: 'refund:1', chargeKey: 'c', refundId: 'x', providerChargeId: 'CAPTURE-1', amount: 1200n, currency: 'USD' }
     function refusing(refunds: unknown[] | null, status = 422) {
       return createProvider(vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = String(input)
         if (url.endsWith('/v1/oauth2/token')) return jsonResponse(200, { access_token: 'access-token' })
         if (init?.method === 'POST') return jsonResponse(status, { name: 'REFUSED', details: [{ issue: 'REFUND_AMOUNT_EXCEEDED' }] })
         if (url.endsWith('/v2/checkout/orders/ORDER-1')) return jsonResponse(200, { id: 'ORDER-1', purchase_units: [{ payments: { refunds } }] })
-        return jsonResponse(200, { id: 'CAPTURE-1', amount: { currency_code: 'USD', value: '12.00' }, ...(refunds ? { supplementary_data: { related_ids: { order_id: 'ORDER-1' } } } : {}) })
+        return jsonResponse(200, { id: 'CAPTURE-1', custom_id: 'c', invoice_id: 'c', amount: { currency_code: 'USD', value: '12.00' }, ...(refunds ? { supplementary_data: { related_ids: { order_id: 'ORDER-1' } } } : {}) })
       }) as unknown as typeof fetch)
     }
 
@@ -222,7 +244,7 @@ describe('billing/paypal', () => {
 
     it('is the refund that an earlier request made', async () => {
       const made = { id: 'RFND-1', status: 'COMPLETED', custom_id: reference('refund:1'), amount: { currency_code: 'USD', value: '12.00' } }
-      await expect(refusing([made]).refund(ask)).resolves.toMatchObject({ kind: 'refunded', providerRef: 'RFND-1', amount: 1200, currency: 'USD' })
+      await expect(refusing([made]).refund(ask)).resolves.toMatchObject({ kind: 'refunded', providerRef: 'RFND-1', amount: 1200n, currency: 'USD' })
     })
 
     it('stays open when PayPal does not say what it made, and after any other status', async () => {
@@ -286,10 +308,14 @@ describe('billing/paypal', () => {
   })
 
   it('converts amounts by currency', () => {
-    expect(minorUnitsToDecimal(500, 'JPY')).toBe('500')
-    expect(minorUnitsToDecimal(1205, 'USD')).toBe('12.05')
-    expect(minorUnitsToDecimal(120000, 'HUF')).toBe('1200')
-    expect(() => minorUnitsToDecimal(120001, 'HUF')).toThrow(PaypalPayloadError)
+    expect(minorUnitsToDecimal(500n, 'JPY')).toBe('500')
+    expect(minorUnitsToDecimal(1205n, 'USD')).toBe('12.05')
+    expect(minorUnitsToDecimal(120000n, 'HUF')).toBe('1200')
+    expect(() => minorUnitsToDecimal(120001n, 'HUF')).toThrow(PaypalPayloadError)
+    for (const currency of ['ISK', 'UGX', 'KWD']) expect(() => minorUnitsToDecimal(5000n, currency)).toThrow(`no payments in ${currency}`)
+    const provider = createProvider(vi.fn<typeof fetch>())
+    expect(() => provider.checkAmount(120001n, 'HUF')).toThrow(PaypalPayloadError)
+    expect(() => provider.checkAmount(120000n, 'HUF')).not.toThrow()
     expect(decimalToMinorUnits('500', 'JPY')).toBe(500n)
     expect(() => decimalToMinorUnits('500.5', 'JPY')).toThrow(PaypalPayloadError)
     expect(decimalToMinorUnits('-12.5', 'USD')).toBe(-1250n)
@@ -427,18 +453,18 @@ describe('billing/paypal', () => {
     await expect(
       provider.charge({
         chargeKey: 'charge-key',
-        amount: 1000,
+        amount: 1000n,
         currency: 'ILS',
       }),
-    ).resolves.toMatchObject({ kind: 'settled', amount: 1000, currency: 'ILS' })
+    ).resolves.toMatchObject({ kind: 'settled', amount: 1000n, currency: 'ILS' })
     await expect(
       provider.refund({
         refundKey: 'refund-key-input',
-        chargeKey: 'charge-key',
-        refundId: 'CAPTURE-1',
-        amount: 1000,
+        chargeKey: 'CAPTURE-1',
+        refundId: 'r', providerChargeId: 'CAPTURE-1',
+        amount: 1000n, currency: 'ILS',
       }),
-    ).resolves.toMatchObject({ kind: 'refunded', amount: 1000, currency: 'ILS' })
+    ).resolves.toMatchObject({ kind: 'refunded', amount: 1000n, currency: 'ILS' })
   })
 
   it('rejects non-positive request amounts before calling PayPal', async () => {
@@ -450,7 +476,7 @@ describe('billing/paypal', () => {
     await expect(
       provider.charge({
         chargeKey: 'charge-key',
-        amount: 0,
+        amount: 0n,
         currency: 'USD',
       }),
     ).rejects.toThrow(/positive/i)
@@ -458,8 +484,8 @@ describe('billing/paypal', () => {
       provider.refund({
         refundKey: 'refund-key',
         chargeKey: 'charge-key',
-        refundId: 'CAPTURE-1',
-        amount: -1,
+        refundId: 'r', providerChargeId: 'CAPTURE-1',
+        amount: -1n, currency: 'USD',
       }),
     ).rejects.toThrow(/positive/i)
 
@@ -475,7 +501,7 @@ describe('billing/paypal', () => {
     await expect(
       provider.charge({
         chargeKey: 'I-SUBSCRIPTION-1:2026-07',
-        amount: 1000,
+        amount: 1000n,
         currency: 'USD',
       }),
     ).rejects.toThrow(/chargeKey/i)
@@ -485,7 +511,7 @@ describe('billing/paypal', () => {
 
   it('refuses a charge key that is longer than PayPal takes, before the request', async () => {
     const fetchMock = vi.fn<typeof fetch>()
-    await expect(createProvider(fetchMock).charge({ chargeKey: 'k'.repeat(109), amount: 1000, currency: 'USD' })).rejects.toThrow('at most 108 characters')
+    await expect(createProvider(fetchMock).charge({ chargeKey: 'k'.repeat(109), amount: 1000n, currency: 'USD' })).rejects.toThrow('at most 108 characters')
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
@@ -496,83 +522,31 @@ describe('billing/paypal', () => {
       expect(JSON.parse(String(init?.body))).toMatchObject({ purchase_units: [{ custom_id: chargeKey, invoice_id: chargeKey }] })
       return jsonResponse(201, { id: 'ORDER1', links: [{ rel: 'approve', href: 'https://www.paypal.com/checkoutnow?token=ORDER1' }] })
     }) as unknown as typeof fetch
-    await expect(createProvider(fetchMock).charge({ chargeKey, amount: 1000, currency: 'USD' })).resolves.toMatchObject({ chargeKey, providerRef: 'ORDER1' })
+    await expect(createProvider(fetchMock).charge({ chargeKey, amount: 1000n, currency: 'USD' })).resolves.toMatchObject({ chargeKey, providerRef: 'ORDER1' })
   })
 
-  it('round-trips subscription create and get calls through PayPal APIs', async () => {
-    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input)
-      if (url.endsWith('/v1/oauth2/token')) {
-        return jsonResponse(200, { access_token: 'access-token' })
-      }
-      if (url.endsWith('/v1/billing/subscriptions') && init?.method === 'POST') {
-        return jsonResponse(201, {
-          id: 'I-SUBSCRIPTION-1',
-          status: 'APPROVAL_PENDING',
-          plan_id: 'plan-pro',
-          custom_id: '2026-07',
-        })
-      }
-      if (url.endsWith('/v1/billing/subscriptions/I-SUBSCRIPTION-1')) {
-        return jsonResponse(200, {
-          id: 'I-SUBSCRIPTION-1',
-          status: 'ACTIVE',
-          plan_id: 'plan-pro',
-          custom_id: '2026-07',
-        })
-      }
-      throw new Error(`unexpected fetch ${url}`)
-    }) as unknown as typeof fetch
-    const provider = createProvider(fetchMock)
-
-    const created = await provider.createSubscription({
-      idempotencyKey: 'idem-1',
-      planId: 'plan-pro',
-      currentPeriod: '2026-07',
-    })
-    const loaded = await provider.getSubscription(created.id)
-
-    expect(created).toEqual({
-      id: 'I-SUBSCRIPTION-1',
-      status: 'APPROVAL_PENDING',
-      currentPeriod: '2026-07',
-      planId: 'plan-pro',
-    })
-    expect(loaded).toEqual({
-      id: 'I-SUBSCRIPTION-1',
-      status: 'ACTIVE',
-      currentPeriod: '2026-07',
-      planId: 'plan-pro',
-    })
+  it.each([
+    ['paypal', (creds: PaypalCreds): Promise<unknown> => paypal(creds).charge({ chargeKey: 'order-1', amount: 1000n, currency: 'USD' })],
+    ['its subscriptions', (creds: PaypalCreds): Promise<unknown> => paypal(creds).getSubscription('I-ABCDEF123456')],
+    // Holds and saved cards have this client too.
+    ['its client', (creds: PaypalCreds): Promise<unknown> => new PaypalClient(creds).getOrder('ORDER1')],
+  ] as const)('sandbox: true sends every request of %s to the test site', async (_name, call) => {
+    const asked: string[] = []
+    const fetcher = (async (request: RequestInfo | URL) => {
+      asked.push(new URL(String(request)).origin)
+      return String(request).endsWith('/v1/oauth2/token') ? jsonResponse(200, { access_token: 'access-token' }) : jsonResponse(500, {})
+    }) as typeof fetch
+    await call({ clientId: 'id', clientSecret: 'secret', webhookId: 'WH1', sandbox: true, fetch: fetcher }).catch(() => undefined)
+    expect(asked.length).toBeGreaterThan(1)
+    expect(new Set(asked)).toEqual(new Set(['https://api-m.sandbox.paypal.com']))
   })
 
-  it('rejects invalid PayPal subscription periods and unknown statuses', async () => {
-    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input)
-      if (url.endsWith('/v1/oauth2/token')) {
-        return jsonResponse(200, { access_token: 'access-token' })
+  it.each(['clientId', 'clientSecret'] as const)('refuses a %s that is missing or empty, before any request', (field) => {
+    for (const value of [undefined, '', ' '] as string[]) {
+      const creds: PaypalCreds = { clientId: 'id', clientSecret: 'secret', webhookId: 'WH1', [field]: value }
+      for (const make of [() => paypal(creds), () => paypalHolds(creds), () => paypalSaved(creds)]) {
+        expect(make).toThrow(expect.objectContaining({ code: 'INVALID_REQUEST', context: { field } }))
       }
-      if (url.endsWith('/v1/billing/subscriptions/I-BAD-PERIOD')) {
-        return jsonResponse(200, {
-          id: 'I-BAD-PERIOD',
-          status: 'ACTIVE',
-          plan_id: 'plan-pro',
-          custom_id: 'tenant:2026-07',
-        })
-      }
-      if (url.endsWith('/v1/billing/subscriptions/I-BAD-STATUS')) {
-        return jsonResponse(200, {
-          id: 'I-BAD-STATUS',
-          status: 'SOMETHING_NEW',
-          plan_id: 'plan-pro',
-          custom_id: '2026-07',
-        })
-      }
-      throw new Error(`unexpected fetch ${url}`)
-    }) as unknown as typeof fetch
-    const provider = createProvider(fetchMock)
-
-    await expect(provider.getSubscription('I-BAD-PERIOD')).rejects.toThrow(/period/i)
-    await expect(provider.getSubscription('I-BAD-STATUS')).rejects.toThrow(/status/i)
+    }
   })
 })

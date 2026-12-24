@@ -1,3 +1,4 @@
+import type { Actor } from '@openprim/util/actor'
 import { OrderValidationError } from './errors.js'
 
 export type ProductKind = 'physical' | 'digital' | 'voucher'
@@ -35,8 +36,11 @@ export type PriceMode = 'inclusive' | 'exclusive'
 
 export type BuyerRef = { userId: string } | { guestEmail: string }
 
-/** commerce-catalog has no Actor yet — plan shape for W3 reads/authz. */
-export type Actor = { userId?: string; vendorId?: string; isAdmin?: boolean }
+/**
+ * Who asks. With `orders.manage` they see and change every order, and without it only what they bought. `vendorId` is the seller they
+ * act for: check that they may, before you pass it.
+ */
+export interface OrderActor extends Actor { vendorId?: string }
 
 export type StepRecord = Record<string, unknown>
 
@@ -72,6 +76,7 @@ export interface Order {
   total: bigint
   lines: OrderLine[]
   splits: VendorSplit[]
+  /** Each step of the delivery that is done. Without `orders.manage` a step has only its kind, line, status and tracking. */
   fulfillmentState: { steps: Record<string, StepRecord> }
 }
 
@@ -91,6 +96,9 @@ export interface StoredOrder extends Order {
   /** Null until `markPaid`, and for orders that were paid before this was recorded. */
   paidAt: Date | null
 }
+
+/** What a seller sees of an order: their own part of it. Who bought it is not there. The name and the address are with the parcel. */
+export type VendorOrder = Omit<StoredOrder, 'buyerRef'>
 
 export interface NewOrderLine {
   variantId: string
@@ -154,7 +162,8 @@ export type Page<T> = { items: T[]; nextCursor: string | null }
 
 export type OrderListFilter = {
   status?: OrderStatus
-  cursor?: string
+  /** `nextCursor` of the page before. */
+  cursor?: string | null
   limit?: number
 }
 

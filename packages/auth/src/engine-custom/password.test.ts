@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { hashPassword, shouldUpgradeHash, verifyPassword, type PepperBinding } from './password.js'
-import { hashPassword as hashUtil } from '@openprim/util/password'
+import { hashedEarlier } from './test-hash.js'
 
 const pepper: PepperBinding = {
   currentVersion: 'v1',
@@ -14,9 +14,21 @@ describe('hashPassword + verifyPassword (P1a)', () => {
     await expect(verifyPassword('hunter2', stored, pepper)).resolves.toBe(true)
   })
 
-  it('rejects a util digest computed without pepper', async () => {
-    const utilOnly = await hashUtil('hunter2')
-    await expect(verifyPassword('hunter2', utilOnly, pepper)).resolves.toBe(false)
+  it('takes one text as the version v1', async () => {
+    const stored = await hashPassword('hunter2', 'one-text')
+    expect(stored.startsWith('pbkdf2sha512-pep$v1$')).toBe(true)
+    await expect(verifyPassword('hunter2', stored, { currentVersion: 'v1', secrets: { v1: 'one-text' } })).resolves.toBe(true)
+    await expect(verifyPassword('hunter2', stored, 'another-text')).resolves.toBe(false)
+  })
+
+  it('knows a password that @openprim/util stored in an earlier version, without a pepper', async () => {
+    const stored = await hashedEarlier('hunter2')
+    await expect(verifyPassword('hunter2', stored, pepper)).resolves.toBe(true)
+    await expect(verifyPassword('hunter3', stored, pepper)).resolves.toBe(false)
+    await expect(verifyPassword('hunter2', await hashedEarlier('hunter2', 10_000), pepper)).resolves.toBe(true)
+    for (const broken of ['', 'nope', 'pbkdf2sha512$100000$only', 'pbkdf2sha512$0$c2FsdA==$aGFzaA==', 'pbkdf2sha512$100000$*$aGFzaA==']) {
+      await expect(verifyPassword('hunter2', broken, pepper), broken).resolves.toBe(false)
+    }
   })
 
   it('verifies stored iter from the string after an iteration bump (data-loss floor)', async () => {
@@ -58,6 +70,11 @@ describe('hashPassword + verifyPassword (P1a)', () => {
 })
 
 describe('shouldUpgradeHash', () => {
+  it('is true for a hash without a pepper, unless it was made with more work', async () => {
+    expect(shouldUpgradeHash(await hashedEarlier('pw'), 'v1')).toBe(true)
+    expect(shouldUpgradeHash('pbkdf2sha512$200000$c2FsdA==$aGFzaA==', 'v1')).toBe(false)
+  })
+
   it('returns true for stale pepper version at canonical iterations', async () => {
     const stored = await hashPassword('pw', pepper) // v1 hash
     expect(shouldUpgradeHash(stored, 'v2')).toBe(true)

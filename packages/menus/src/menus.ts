@@ -1,75 +1,66 @@
-import { eq } from 'drizzle-orm'
-import type { Actor } from './authz.js'
-import { assertCanManageMenus } from './authz.js'
+import { eq, type SQLWrapper } from 'drizzle-orm'
+import { isD1BatchError } from '@openprim/db/d1'
+import { assertCan, type Actor } from '@openprim/util/actor'
 import { on, type MenusDb } from './db.js'
 import { MenuNotFoundError, MenuValidationError } from './errors.js'
 import type { MenuRow } from './model.js'
+import { rowToMenu } from './read.js'
 import { MENU_KEY_RE, menus } from './schema.js'
-import { withMenuTreeLock } from './tree-lock.js'
+import { changeMenu, type ChangeOptions } from './tree-change.js'
 
-function nowMs(): number {
-  return Date.now()
+export async function createMenu(db: MenusDb, actor: Actor, input: { key: string; label: string }, options: ChangeOptions = {}): Promise<MenuRow> {
+  return insertMenu(db, actor, input, options)
 }
 
-function newId(): string {
-  return crypto.randomUUID()
-}
-
-function rowToMenu(row: typeof menus.$inferSelect): MenuRow {
-  return {
-    id: row.id,
-    key: row.key,
-    label: row.label,
-    createdAtMs: row.createdAtMs,
-    updatedAtMs: row.updatedAtMs,
+/** `itemsOf` gives the queries that save the items of the new menu. */
+export async function insertMenu(
+  db: MenusDb,
+  actor: Actor,
+  { key, label }: { key: string; label: string },
+  { onChange }: ChangeOptions,
+  itemsOf: (menuId: string) => readonly SQLWrapper[] = () => [],
+): Promise<MenuRow> {
+  assertCan(actor, 'menus.manage')
+  // The key is in an index, and PostgreSQL has no room there for a very long one.
+  if (key.length > 200 || !MENU_KEY_RE.test(key)) throw new MenuValidationError('key', 'invalid menu key')
+  const now = Date.now(), row = { id: crypto.randomUUID(), key, label, createdAtMs: now, updatedAtMs: now }
+  const isTaken = async (q: ReturnType<typeof on>) => (await q.select({ id: menus.id }).from(menus).where(eq(menus.key, key)).limit(1)).length > 0
+  try {
+    return await changeMenu(db, actor, { menuId: row.id, lock: `key:${key}`, onChange }, async ({ q }) => {
+      if (await isTaken(q)) throw keyTaken()
+      return { action: 'menu.created', writes: [q.insert(menus).values(row), ...itemsOf(row.id)], result: row }
+    })
+  } catch (error) {
+    // A query of `onChange` can be a duplicate too, and that is another error.
+    if (isDuplicate(error) && await isTaken(on(db))) throw keyTaken()
+    throw error
   }
 }
 
-function validateMenuKey(key: string): void {
-  if (!MENU_KEY_RE.test(key)) throw new MenuValidationError('key', 'invalid menu key')
-}
-
-export async function createMenu(
-  db: MenusDb,
-  actor: Actor,
-  input: { key: string; label: string },
-): Promise<MenuRow> {
-  assertCanManageMenus(actor)
-  validateMenuKey(input.key)
-  const ts = nowMs()
-  const row = {
-    id: newId(),
-    key: input.key,
-    label: input.label,
-    createdAtMs: ts,
-    updatedAtMs: ts,
-  }
-  const created = await on(db).insert(menus).values(row).onConflictDoNothing().returning()
-  if (created.length === 0) throw new MenuValidationError('key', 'menu key already exists')
-  return rowToMenu(row)
-}
-
-export async function updateMenu(
-  db: MenusDb,
-  actor: Actor,
-  menuId: string,
-  patch: { label?: string },
-): Promise<MenuRow> {
-  assertCanManageMenus(actor)
-  const [updated] = await on(db)
-    .update(menus)
-    .set({ label: patch.label ?? undefined, updatedAtMs: nowMs() })
-    .where(eq(menus.id, menuId))
-    .returning()
-  if (!updated) throw new MenuNotFoundError('menu', menuId)
-  return rowToMenu(updated)
-}
-
-export async function deleteMenu(db: MenusDb, actor: Actor, menuId: string): Promise<void> {
-  assertCanManageMenus(actor)
-  await withMenuTreeLock(db, menuId, async (q) => {
-    const [existing] = await q.select().from(menus).where(eq(menus.id, menuId)).limit(1)
-    if (!existing) throw new MenuNotFoundError('menu', menuId)
-    await q.delete(menus).where(eq(menus.id, menuId))
+export async function updateMenu(db: MenusDb, actor: Actor, menuId: string, patch: { label?: string }, { onChange }: ChangeOptions = {}): Promise<MenuRow> {
+  assertCan(actor, 'menus.manage')
+  return changeMenu(db, actor, { menuId, onChange }, ({ menu, q }) => {
+    if (!menu) throw new MenuNotFoundError('menu', menuId)
+    // Only what is in the patch, so that it can't undo the change of somebody else.
+    const values = { ...(patch.label === undefined ? {} : { label: patch.label }), updatedAtMs: Date.now() }
+    return { action: 'menu.updated', writes: [q.update(menus).set(values).where(eq(menus.id, menuId))], result: rowToMenu({ ...menu, ...values }) }
   })
+}
+
+/** Deletes the menu with all of its items. */
+export async function deleteMenu(db: MenusDb, actor: Actor, menuId: string, { onChange }: ChangeOptions = {}): Promise<void> {
+  assertCan(actor, 'menus.manage')
+  await changeMenu(db, actor, { menuId, onChange }, ({ menu, q }) => {
+    if (!menu) throw new MenuNotFoundError('menu', menuId)
+    return { action: 'menu.removed', writes: [q.delete(menus).where(eq(menus.id, menuId))], result: undefined }
+  })
+}
+
+const keyTaken = () => new MenuValidationError('key', 'menu key already exists')
+
+/** On D1 two calls can create the same menu at the same moment, and the second one hits the unique key. */
+function isDuplicate(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null) return false
+  if (isD1BatchError(error)) return error.detail.includes('UNIQUE constraint failed: menus.key')
+  return ('code' in error && error.code === '23505') || ('cause' in error && isDuplicate(error.cause))
 }

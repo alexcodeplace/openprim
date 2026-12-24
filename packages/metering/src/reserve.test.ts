@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm'
-import { createPgliteClient } from '@openprim/db/pglite'
+import { pglite } from '@openprim/db/pglite'
 import { describe, expect, it } from 'vitest'
 import {
   IdempotencyConflictError,
@@ -34,7 +34,7 @@ function policy(overrides: Partial<EntitlementPolicy> = {}): EntitlementPolicy {
 }
 
 async function freshDb() {
-  const db = createPgliteClient({ schema: meteringSchema })
+  const db = pglite(meteringSchema)
   await pushSchema(db)
   return db
 }
@@ -201,13 +201,12 @@ describe('reserve', () => {
       version: 'policy-v2',
     })
 
-    const result = await db.execute(sql`
+    const rows = await db.execute(sql`
       SELECT period_id, period_starts_at, period_ends_at,
              applied_included_units, applied_hard_limit, applied_overage, policy_version
       FROM metering_reservation
       WHERE id = ${reservation.id}
     `)
-    const rows = (Array.isArray(result) ? result : result.rows) as Array<Record<string, unknown>>
     expect(rows[0]).toMatchObject({
       period_id: 'period-a',
       applied_included_units: '10',
@@ -222,7 +221,7 @@ describe('reserve', () => {
     const reserveDeps = deps(db)
     const reservation = await reserve(reserveDeps, input({ units: 2n }))
 
-    const result = await db.execute(sql`
+    const rows = await db.execute(sql`
       SELECT committed, reserved
       FROM metering_counter
       WHERE tenant_id = ${SUBJECT.tenantId}
@@ -230,7 +229,6 @@ describe('reserve', () => {
         AND meter = 'api.calls'
         AND period_id = 'period-a'
     `)
-    const rows = (Array.isArray(result) ? result : result.rows) as Array<Record<string, unknown>>
     expect(rows[0]).toEqual({ committed: '0', reserved: '2' })
     expect(reservation.status).toBe('reserved')
   })

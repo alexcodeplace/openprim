@@ -1,6 +1,6 @@
-import type { ProgramEnrollment, ProgramLink, ProgramLinkPage } from '@openprim/affiliate/programs'
-import type { ProgramConversion, ProgramConversionPage } from '@openprim/affiliate/conversions'
-import type { ReferralWelcome } from '@openprim/affiliate/welcome'
+import type { ProgramEnrollment, ProgramLink, ProgramLinkPage } from '@openprim/commerce-marketplace/programs'
+import type { ProgramConversion, ProgramConversionPage } from '@openprim/commerce-marketplace/conversions'
+import type { ReferralWelcome } from '@openprim/commerce-marketplace/welcome'
 import type { ReviewedPayout } from '@openprim/affiliate/payouts'
 import type { AccountBalance } from '@openprim/ledger/accounts'
 import type { ProgramDisplayPolicy, ProgramWorkspace } from './types.js'
@@ -62,7 +62,8 @@ function welcome(value: unknown, owner: string, programs: ProgramDisplayPolicy[]
   if (bindingState === 'held' && incentiveState !== 'pending') invalid()
   if (['excluded', 'rejected'].includes(bindingState) && incentiveState !== 'none') invalid()
   const beneficiaryUserId = v.nullable(row.beneficiaryUserId, v.uuid), referralId = v.nullable(row.referralId, v.uuid)
-  if ((['accepted', 'held'].includes(bindingState) && (referralId === null || beneficiaryUserId === null))
+  // A held one doesn't name its referral to the customer.
+  if ((bindingState === 'accepted' && referralId === null) || (['accepted', 'held'].includes(bindingState) && beneficiaryUserId === null)
     || (referralId !== null && beneficiaryUserId === null)) invalid()
   return { id: v.uuid(row.id), userId, programKey, beneficiaryUserId, referralId,
     bindingState, incentiveState, reason: v.nullable(row.reason, value => v.choice(value, welcomeReasons)), promotionId, promotionCode,

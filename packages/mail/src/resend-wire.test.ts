@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { Resend } from 'resend'
-import { makeResendAdapter } from './resend.js'
+import { resend } from './resend.js'
 
 afterEach(() => { vi.unstubAllGlobals() })
 it('preserves the original successful SDK wire for every supported message field', async () => {
@@ -17,7 +17,7 @@ it('preserves the original successful SDK wire for every supported message field
   await new Resend(key, { baseUrl: 'https://api.resend.com' }).emails.send({ from: message.from, to: [message.to], cc: message.cc,
     bcc: [message.bcc], replyTo: message.replyTo, subject: message.subject, text: message.text, html: message.html, headers: message.headers,
     tags: [{ name: 'purpose', value: 'original' }] }, { idempotencyKey: deliveryKey })
-  expect(await makeResendAdapter({ apiKey: key, fetchImpl: fetcher }).send(message)).toEqual({ id: 'original-message', provider: 'resend' })
+  expect(await resend(key, { fetch: fetcher }).send(message)).toEqual({ id: 'original-message', provider: 'resend' })
   expect(requests).toHaveLength(2)
   expect(JSON.parse(String(requests[0]!.body))).toEqual(JSON.parse(String(requests[1]!.body)))
   for (const name of ['authorization', 'content-type', 'idempotency-key']) {

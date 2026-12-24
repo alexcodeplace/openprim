@@ -5,7 +5,6 @@ import {
   confirmDoubleOptIn,
   createMemoryComplianceStore,
   executeCompliantSend,
-  getAdapter,
   type Campaign,
   type CampaignLegalContext,
   type CompliantRecipientMessage,
@@ -134,9 +133,5 @@ describe('marketing consumer fixture (Gate 3 — compliance seam)', () => {
     const consent = await store.getConsent('eu@example.com') // normalized lookup
     expect(consent?.doubleOptInConfirmed).toBe(true)
     expect(assertRecipientEligible('eu@example.com', consent, false, 'EU')).toBeNull()
-  })
-
-  it('errors clearly when an unregistered adapter is requested', () => {
-    expect(() => getAdapter('loops', {})).toThrow(/No marketing adapter factory registered/)
   })
 })

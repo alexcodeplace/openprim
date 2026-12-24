@@ -36,7 +36,7 @@ describe('errorResponse', () => {
     INTERNAL: 'Something went wrong. Please try again.',
   }
   const read = async (error: unknown, inside = vi.fn()) => {
-    const response = errorResponse(error, texts, inside)
+    const response = errorResponse(error, texts, { report: inside })
     return { status: response.status, type: response.headers.get('content-type'), body: await response.json(), inside }
   }
 
@@ -72,6 +72,26 @@ describe('errorResponse', () => {
     for (const code of ['NEW_CODE', 'constructor', '__proto__']) {
       expect((await read(answers(code, 404))).body.error).toEqual({ code, message: texts.INTERNAL, fields: [] })
     }
+  })
+
+  it('takes along the cookies of a renewed sign-in, and nothing about another body', () => {
+    const answer = new Headers({ 'cache-control': 'no-store', 'content-type': 'text/html', 'content-length': '7', etag: '"page"' })
+    answer.append('set-cookie', 'access=1; Path=/')
+    answer.append('set-cookie', 'refresh=2; Path=/')
+    const { headers } = errorResponse(new SoldOut(), texts, { answer })
+    expect(headers.getSetCookie()).toEqual(['access=1; Path=/', 'refresh=2; Path=/'])
+    expect(headers.get('cache-control')).toBe('no-store')
+    expect(headers.get('content-type')).toContain('application/json')
+    expect([headers.get('content-length'), headers.get('etag')]).toEqual([null, null])
+  })
+
+  it('is never kept for everybody, also when the page may be', () => {
+    for (const name of ['cache-control', 'cdn-cache-control', 'surrogate-control']) {
+      const { headers } = errorResponse(new SoldOut(), texts, { answer: new Headers({ [name]: 'public, max-age=60' }) })
+      expect([...headers].filter(([name]) => name !== 'content-type')).toEqual([['cache-control', 'no-store']])
+    }
+    const own = errorResponse(new SoldOut(), texts, { answer: new Headers({ 'cache-control': 'private, no-store' }) })
+    expect(own.headers.get('cache-control')).toBe('private, no-store')
   })
 
   it('writes to the console by default', () => {

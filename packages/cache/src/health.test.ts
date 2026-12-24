@@ -1,63 +1,39 @@
-import { it, expect, vi } from 'vitest'
+import { expect, it, vi } from 'vitest'
+import { aggregateHealth } from '@openprim/util/health'
+import { cacheHealth } from './health.js'
+import { createCache, type CacheBackend } from './index.js'
 import { createMemoryBackend } from './memory.js'
-import { healthCheck } from './health.js'
-import type { CacheBackend } from './index.js'
 
-it('reports ok on a working backend and cleans up the probe key', async () => {
+const probe = (backend: CacheBackend) => aggregateHealth([cacheHealth(createCache(backend))])
+
+it('is ok on a backend that works, also for two at once, and leaves nothing behind', async () => {
   const backend = createMemoryBackend()
-  const res = await healthCheck(backend).check()
-  expect(res.name).toBe('cache')
-  expect(res.status).toBe('ok')
-  expect(typeof res.latencyMs).toBe('number')
-  // probe key removed
-  expect(await backend.get('__health_probe__')).toBeUndefined()
+  const set = vi.spyOn(backend, 'set')
+  const both = await Promise.all([probe(backend), probe(backend)])
+  expect(both.map(({ status }) => status)).toEqual(['ok', 'ok'])
+  const keys = set.mock.calls.map(([key]) => key)
+  expect(new Set(keys).size).toBe(2)
+  for (const key of keys) expect(await backend.get(key)).toBeUndefined()
+  // Less than 60 seconds is an error on Cloudflare KV.
+  expect(set.mock.calls.every(([, , ttl]) => ttl === 60)).toBe(true)
 })
 
-it('writes the probe key with the configured short TTL', async () => {
-  const set = vi.fn(async () => {})
-  const backend: CacheBackend = { get: async () => 'ok:0', set, del: async () => {} }
-  // token mismatch is fine here; we only assert the TTL passed to set
-  await healthCheck(backend, { ttlSeconds: 5 }).check()
-  expect(set).toHaveBeenCalledWith('__health_probe__', expect.any(String), 5)
+it('is degraded when the backend forgets what it was given', async () => {
+  const backend: CacheBackend = { get: async () => undefined, set: async () => undefined, del: async () => undefined }
+  await expect(probe(backend)).resolves.toMatchObject({ status: 'degraded' })
 })
 
-it('reports degraded when the backend silently drops the write', async () => {
-  // set is a no-op, get returns nothing → value mismatch
-  const backend: CacheBackend = { get: async () => undefined, set: async () => {}, del: async () => {} }
-  const res = await healthCheck(backend).check()
-  expect(res.status).toBe('degraded')
-})
-
-it('NEVER throws on a failing backend — returns status down', async () => {
+it('is down when the backend fails, and keeps its error to itself', async () => {
   const backend: CacheBackend = {
-    get: async () => undefined,
-    set: async () => { throw new Error('redis timeout') },
-    del: async () => {},
+    get: async () => undefined, del: async () => undefined, set: async () => { throw new Error('redis://default:s3cr3t@cache.internal:6379') },
   }
-  const res = await healthCheck(backend).check()
-  expect(res.status).toBe('down')
+  const health = await probe(backend)
+  expect(health).toMatchObject({ status: 'down', checks: [{ name: 'cache', detail: 'check failed' }] })
+  expect(JSON.stringify(health)).not.toContain('s3cr3t')
 })
 
-it('SECURITY: a probe failure detail NEVER echoes the raw backend error', async () => {
-  const secret = 'redis://default:s3cr3t@cache.internal:6379'
-  const backend: CacheBackend = {
-    get: async () => undefined,
-    set: async () => { throw new Error(secret) },
-    del: async () => {},
-  }
-  const res = await healthCheck(backend).check()
-  expect(res.status).toBe('down')
-  expect(res.detail).toBe('probe failed')
-  expect(res.detail).not.toContain('s3cr3t')
-})
-
-it('still reports ok when only the del cleanup fails (key self-expires via TTL)', async () => {
-  const store = new Map<string, string>()
-  const backend: CacheBackend = {
-    get: async (k) => store.get(k),
-    set: async (k, v) => { store.set(k, v) },
-    del: async () => { throw new Error('del failed') },
-  }
-  const res = await healthCheck(backend).check()
-  expect(res.status).toBe('ok')
+it('is still ok when only the deletion fails', async () => {
+  const backend = createMemoryBackend()
+  vi.spyOn(backend, 'del').mockRejectedValue(new Error('del failed'))
+  await expect(probe(backend)).resolves.toMatchObject({ status: 'ok' })
 })

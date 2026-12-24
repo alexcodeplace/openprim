@@ -1,4 +1,5 @@
-import { base64url, hmacSign, hmacVerify } from '@openprim/util/crypto'
+import { fromBase64, hmacSign, hmacVerify, toBase64Url } from '@openprim/util/crypto'
+import type { VisitorLimit } from '@openprim/util/rate-limit'
 import { takeBytes } from './bytes.js'
 import { parseImageDimensions } from './image-dimensions.js'
 import { detectMimeFromMagicBytes, type DetectedImageMime } from './magic-bytes.js'
@@ -97,7 +98,13 @@ export interface FinishUpload extends KeepOptions<FinishedUpload> {
 }
 
 /** `keep` also gets the texts of the form that came with the file, such as a description. */
-export interface ReceiveUpload extends UploadLimits, KeepOptions<UploadedFile, [fields: Record<string, string>]> {}
+export interface ReceiveUpload extends UploadLimits, KeepOptions<UploadedFile, [fields: Record<string, string>]> {
+  /**
+   * How often one visitor may send a file, for a page that takes them from everybody: `limitVisitors(…)` from `@openprim/util/rate-limit`.
+   * Asked before the file is read. Throws `RateLimitedError`, a 429.
+   */
+  visitorLimit?: VisitorLimit
+}
 
 export interface DirectUploads {
   /** Checks the limits and makes an address for this one file. */
@@ -132,15 +139,14 @@ interface Ticket { id: string; userId: string; type: DetectedImageMime; size: nu
 const signedText = (body: string) => `openprim-upload.${body}`
 
 async function writeTicket(ticket: Ticket, secret: string): Promise<string> {
-  const body = base64url(new TextEncoder().encode(JSON.stringify(ticket)))
+  const body = toBase64Url(new TextEncoder().encode(JSON.stringify(ticket)))
   return `${body}.${await hmacSign(signedText(body), secret)}`
 }
 
 async function readTicket(text: string, userId: string, secret: string): Promise<Ticket> {
   const [body = '', signature = '', ...rest] = typeof text === 'string' ? text.split('.') : []
   if (rest.length > 0 || !await hmacVerify(signedText(body), secret, signature)) throw new UploadError('invalid_ticket')
-  const bytes = Uint8Array.from(atob(body.replaceAll('-', '+').replaceAll('_', '/')), (char) => char.charCodeAt(0))
-  const ticket = JSON.parse(new TextDecoder().decode(bytes)) as Ticket
+  const ticket = JSON.parse(new TextDecoder().decode(fromBase64(body))) as Ticket
   if (ticket.userId !== userId || !(Date.now() < ticket.until)) throw new UploadError('invalid_ticket')
   return ticket
 }
@@ -242,7 +248,8 @@ async function readForm(bytes: Uint8Array, contentType: string): Promise<{ file:
 
 function serverUploads(storage: ObjectStorageAdapter): ServerUploads {
   return {
-    async receive(request, { folder, cacheControl, keep, ...limits }) {
+    async receive(request, { folder, cacheControl, keep, visitorLimit, ...limits }) {
+      await visitorLimit?.check(request, 'upload')
       const length = request.headers.get('content-length') ?? ''
       if (!/^\d{1,15}$/.test(length)) throw new UploadError('no_length')
       const contentType = request.headers.get('content-type') ?? ''

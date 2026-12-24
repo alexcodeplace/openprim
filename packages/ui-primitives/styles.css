@@ -1,0 +1,17 @@
+/* The one line of styles. In the CSS file of your app:
+     @import 'tailwindcss';
+     @import '@openprim/ui-primitives/styles.css'; */
+@import '@openprim/ui-tokens/base.css';
+@import '@openprim/ui-tokens/theme.css';
+@source './dist/**/*.js';
+
+/* The components write their looks with `ui:`. Such a class has no weight, so every class of your app wins. */
+@custom-variant ui (:where(&));
+
+@layer base {
+  body {
+    background-color: var(--openprim-color-bg);
+    color: var(--openprim-color-fg);
+    font-family: var(--openprim-font-family-sans);
+  }
+}

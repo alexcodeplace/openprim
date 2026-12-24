@@ -1,15 +1,16 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Miniflare } from 'miniflare'
 import { sql, type SQLWrapper } from 'drizzle-orm'
-import { createD1Client, isD1BatchError, type D1Client } from '@openprim/db/sqlite/d1'
+import { d1 as openprimD1, isD1BatchError, type D1Client } from '@openprim/db/d1'
 import { makePgHarness } from './pg-harness.js'
-import { fieldsMigrationSql, fieldsRecursiveEavForwardMigrationSql } from './migrate.js'
+import { fieldsRecursiveEavForwardMigrationSql } from './migrations/recursive-eav.js'
 import { fieldsRuntimeMigrationSql } from './revisions.js'
 import { canonicalFieldGroupHash, fieldsSchema, type FieldGroup, type FieldsSchema } from './schema.js'
 import { exportFields, exportFieldsD1 } from './export.js'
 import type { EntityRef } from './model.js'
 import type { MediaFieldRef, TermFieldRef } from './values.js'
-import { createFieldTypeRegistry, type FieldsAuthorization, type FieldsContext, type FieldsPrincipal } from './types.js'
+import { createFieldTypeRegistry, type FieldsAuthorization, type FieldsContext } from './types.js'
+import type { Actor } from '@openprim/util/actor'
 import { fieldsRequestHash, type CodeFieldsRegistrySnapshot } from './definition-lifecycle.js'
 import {
   parseFieldsImport,
@@ -17,13 +18,9 @@ import {
   planFieldsImportD1,
   prepareStartFieldsImportD1,
   prepareResumeFieldsImportD1,
-  prepareStagedFieldsImportGuardD1,
-  predictPublishedFieldsImportCorpus,
   preparePublishFieldsImportD1,
   prepareRollbackFieldsImportD1,
-  estimateRollbackFieldsImportD1,
   planPublishedFieldsImportReverse,
-  planPublishedFieldsImportReverseD1,
   prepareReversePublishedFieldsImportD1,
   publishFieldsImport,
   resumeFieldsImport,
@@ -47,11 +44,11 @@ let teardown: (() => Promise<void>) | undefined
 afterEach(async()=>{await teardown?.();teardown=undefined})
 
 function context(): FieldsContext {
-  const principal: FieldsPrincipal = Object.freeze({ id: 'admin-1', capabilities: new Set(['fields.manage', 'manage', 'write']) })
+  const actor: Actor = Object.freeze({ userId: 'admin-1', capabilities: ['fields.manage', 'manage', 'write'] })
   const authorization: FieldsAuthorization = Object.freeze({ assert: () => undefined, assertDefinitionMigration: () => ({ policyVersion: 'policy-1' }) })
-  return Object.freeze({ principal, authorization })
+  return Object.freeze({ actor, authorization })
 }
-async function fixture(){const harness=await makePgHarness();teardown=harness.teardown;for(const statement of fieldsMigrationSql().split(';').map((item)=>item.trim()).filter(Boolean))await harness.db.execute(sql.raw(statement));for(const statement of fieldsRecursiveEavForwardMigrationSql('postgres'))await harness.db.execute(sql.raw(statement));for(const statement of fieldsRuntimeMigrationSql('postgres'))await harness.db.execute(sql.raw(statement));return harness}
+async function fixture(){const harness=await makePgHarness();teardown=harness.teardown;for(const statement of fieldsRecursiveEavForwardMigrationSql('postgres'))await harness.db.execute(sql.raw(statement));for(const statement of fieldsRuntimeMigrationSql('postgres'))await harness.db.execute(sql.raw(statement));return harness}
 function preparedD1(db:{execute<Row extends Record<string,unknown>>(statement:SQLWrapper):Promise<unknown>}):D1Client<FieldsSchema>{return {execute:<Row extends Record<string,unknown>>(statement:SQLWrapper)=>db.execute<Row>(statement),prepare:(statement:SQLWrapper)=>Object.freeze({_:Object.freeze({result:Object.freeze([])}),statement})} as unknown as D1Client<FieldsSchema>}
 function preparedD1JsonText(db:{execute<Row extends Record<string,unknown>>(statement:SQLWrapper):Promise<unknown>}):D1Client<FieldsSchema>{return preparedD1({execute:async(statement)=>{const result=await db.execute(statement);return Array.isArray(result)?result.map((raw)=>{if(!raw||typeof raw!=='object')return raw;const row={...(raw as Record<string,unknown>)};for(const key of ['valueJson','legacySourceIds'])if(row[key]!==null&&row[key]!==undefined&&typeof row[key]!=='string')row[key]=JSON.stringify(row[key]);return row}):result}})}
 
@@ -73,7 +70,7 @@ async function d1Fixture() {
   for (let index = 0; index < statements.length; index += 50) {
     await binding.batch(statements.slice(index, index + 50).map((statement) => binding.prepare(statement)))
   }
-  return createD1Client<FieldsSchema>(binding)
+  return openprimD1<FieldsSchema>(binding)
 }
 
 describe.each(['D1', 'PostgreSQL'] as const)('native fields values on %s', (engine) => {
@@ -203,8 +200,7 @@ describe.each(['D1', 'PostgreSQL'] as const)('native fields values on %s', (engi
     expect(exported.options).toEqual([expect.objectContaining({ pageKey: 'site', values: mappedValues })])
     expect(exported.definitions.groups.map(candidate => candidate.key)).toEqual(['profile'])
     expect(exported.definitions.versions).toContainEqual(expect.objectContaining({ groupKey: 'source', revision: 1, canonicalHash }))
-    const planReverse = d1 ? planPublishedFieldsImportReverseD1 : planPublishedFieldsImportReverse
-    await expect(planReverse(db, journal.importId, scope, registry, code, auth))
+    await expect(planPublishedFieldsImportReverse(db, journal.importId, scope, registry, code, auth))
       .rejects.toMatchObject({ code: 'stale-plan', message: 'published reverse would remove a retained clone source' })
   })
 })
@@ -453,11 +449,9 @@ describe('fields staged import',()=>{
     const continuation=command('scope:continuation',plan,{version:'1',nextSection:null,nextOffset:0}),reversePlan={reversePlanId:'reverse',importId:'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1',originalPlanId:plan.planId,manifestHash:plan.manifestHash,publishedValueCorpusVersion:'published',beforeImageHash:'before',counts:plan.counts,scope:rejected,requiredAuthority:[],authorizationPolicyVersion:'policy-1'} as const,reverseCommand={...continuation,expectedReversePlanId:reversePlan.reversePlanId,expectedPublishedValueCorpusVersion:reversePlan.publishedValueCorpusVersion}
     const calls=[
       ()=>prepareStartFieldsImportD1(db,plan,{hostSessionId:'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1',visibility:'hiddenUntilPublish'},command('scope:start',plan),registry,code,context()),
-      ()=>prepareStagedFieldsImportGuardD1(db,reversePlan.importId,continuation,registry,code,context()),
       ()=>prepareResumeFieldsImportD1(db,reversePlan.importId,1,continuation,registry,code,context()),
       ()=>preparePublishFieldsImportD1(db,reversePlan.importId,continuation,registry,code,context()),
       ()=>prepareRollbackFieldsImportD1(db,reversePlan.importId,continuation,registry,code,context()),
-      ()=>planPublishedFieldsImportReverseD1(db,reversePlan.importId,rejected,registry,code,context()),
       ()=>prepareReversePublishedFieldsImportD1(db,reversePlan,reverseCommand,registry,code,context()),
     ]
     for(const call of calls)await expect(call()).rejects.toMatchObject({code:'limit',field:'scope.entityTypes'})
@@ -502,7 +496,7 @@ describe('fields staged import',()=>{
       const now='2026-08-23T00:00:00.000Z',resultBytes=JSON.stringify(committed),payloadBytes=JSON.stringify({plan})
       await binding.prepare(`INSERT INTO fields_operation_receipts (operation_id,kind,principal_scope,request_hash,result,created_at) VALUES (?,?,?,?,?,?)`).bind(startCommand.operationId,'fields:import-start','principal:admin-1',storedReceipt.requestHash,resultBytes,now).run()
       await binding.prepare(`INSERT INTO fields_import_journal (import_id,host_session_id,manifest_hash,plan_hash,state,version,next_section,next_offset,high_water_mark,payload,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`).bind(committed.importId,committed.staging.hostSessionId,committed.manifestHash,committed.planId,committed.state,Number(committed.version),committed.nextSection,committed.nextOffset,null,payloadBytes,now,now).run()
-      const d1=createD1Client(binding as never,{schema:fieldsSchema}) as D1Client<FieldsSchema>
+      const d1=openprimD1(binding as never, fieldsSchema) as D1Client<FieldsSchema>
       const corpusIndependent=await prepareStartFieldsImportD1(d1,plan,staging,startCommand,registry,code,context())
       await binding.prepare(`INSERT INTO later_corpus (value) VALUES (?)`).bind('changed after commit').run()
       await expect(d1.batch(corpusIndependent.items)).resolves.toBeDefined()
@@ -534,38 +528,20 @@ describe('fields staged import',()=>{
     expect(firstRow<{count:number}>(await db.execute(sql`SELECT COUNT(*)::int AS count FROM fields_import_staging WHERE host_session_id=${journal.importId}`))).toMatchObject({count:0})
   })
 
-  it('prepares a deterministic read-only staged guard and rejects stale retained evidence',async()=>{
-    const {db}=await fixture(),registry=createFieldTypeRegistry(),code=await emptyCodeRegistry(),parsed=await parseFieldsImport(new TextEncoder().encode(JSON.stringify(await manifest())),limits,registry),scope=Object.freeze({tenantKey:'tenant-1',entityTypes:Object.freeze(['content'])}),plan=await planFieldsImport(db,scope,parsed,'replaceMapped',remappers,registry,code,context())
-    let journal=await db.transaction((tx)=>startFieldsImport(tx,plan,{hostSessionId:'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbba0',visibility:'hiddenUntilPublish'},command('d1:guard:start',plan),registry,code,context()))
-    while(journal.state!=='staged')journal=await db.transaction((tx)=>resumeFieldsImport(tx,journal.importId,500,command(`d1:guard:resume:${journal.version}`,plan,journal),registry,code,context()))
-    const guardCommand=command('d1:guard',plan,journal),beforeReceipts=firstRow<{count:number}>(await db.execute(sql`SELECT COUNT(*)::int AS count FROM fields_operation_receipts`))!.count
-    const first=await prepareStagedFieldsImportGuardD1(preparedD1(db),journal.importId,guardCommand,registry,code,context()),replay=await prepareStagedFieldsImportGuardD1(preparedD1(db),journal.importId,guardCommand,registry,code,context())
-    expect(first.items).toHaveLength(1)
-    expect(first.result).toEqual(journal)
-    expect(replay.result).toEqual(first.result)
-    expect(firstRow<{count:number}>(await db.execute(sql`SELECT COUNT(*)::int AS count FROM fields_operation_receipts`))).toMatchObject({count:beforeReceipts})
-    expect(firstRow<{state:string;version:number}>(await db.execute(sql`SELECT state,version FROM fields_import_journal WHERE import_id=${journal.importId}`))).toMatchObject({state:'staged',version:Number(journal.version)})
-
-    await db.execute(sql`UPDATE fields_import_journal SET version=version+1 WHERE import_id=${journal.importId}`)
-    await expect(prepareStagedFieldsImportGuardD1(preparedD1(db),journal.importId,guardCommand,registry,code,context())).rejects.toMatchObject({code:'stale-journal'})
-    const denied=Object.freeze({...context(),authorization:Object.freeze({assert:()=>{throw new Error('must not inspect journal')},assertDefinitionMigration:()=>{throw new Error('must not inspect journal')}})})
-    await expect(prepareStagedFieldsImportGuardD1(preparedD1(db),'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbba1',guardCommand,registry,code,denied)).rejects.toMatchObject({code:'access-denied'})
-  })
-
   it('predicts callback publication and prepares D1 publication without exposing partial success',async()=>{
     const {db}=await fixture(),registry=createFieldTypeRegistry(),code=await emptyCodeRegistry(),parsed=await parseFieldsImport(new TextEncoder().encode(JSON.stringify(await manifest())),limits,registry),scope=Object.freeze({tenantKey:'tenant-1',entityTypes:Object.freeze(['content'])})
     await db.execute(sql`INSERT INTO field_value_nodes (node_id,entity_type,entity_id,group_key,definition_revision,field_key,path,parent_node_id,row_id,layout_key,node_kind,ordinal,is_null,value_text,host_session_id,created_at,updated_at) VALUES (${crypto.randomUUID()},'content','entry-1','profile',1,'title','title',NULL,NULL,NULL,'leaf',0,false,'Legacy title',NULL,'2026-08-22T00:00:00.000Z','2026-08-22T00:00:00.000Z')`)
     const plan=await planFieldsImport(db,scope,parsed,'replaceMapped',remappers,registry,code,context())
     let journal=await db.transaction((tx)=>startFieldsImport(tx,plan,{hostSessionId:'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb8',visibility:'hiddenUntilPublish'},command('d1:publish:start',plan),registry,code,context()))
     while(journal.state!=='staged')journal=await db.transaction((tx)=>resumeFieldsImport(tx,journal.importId,500,command(`d1:publish:resume:${journal.version}`,plan,journal),registry,code,context()))
-    const d1=preparedD1JsonText(db),predicted=await predictPublishedFieldsImportCorpus(d1,journal),publishCommand=command('d1:publish',plan,journal),contribution=await preparePublishFieldsImportD1(d1,journal.importId,publishCommand,registry,code,context())
+    const d1=preparedD1JsonText(db),publishCommand=command('d1:publish',plan,journal),contribution=await preparePublishFieldsImportD1(d1,journal.importId,publishCommand,registry,code,context())
     expect(contribution.items.length).toBeGreaterThan(8)
     expect(contribution.result).toMatchObject({state:'published',version:String(Number(journal.version)+1)})
     expect(firstRow<{count:number}>(await db.execute(sql`SELECT COUNT(*)::int AS count FROM field_group_definitions`))).toMatchObject({count:0})
     expect(firstRow<{state:string;highWaterMark:string|null}>(await db.execute(sql`SELECT state,high_water_mark AS "highWaterMark" FROM fields_import_journal WHERE import_id=${journal.importId}`))).toMatchObject({state:'staged',highWaterMark:null})
     const published=await db.transaction((tx)=>publishFieldsImport(tx,journal.importId,publishCommand,registry,code,context())),stored=firstRow<{highWaterMark:string}>(await db.execute(sql`SELECT high_water_mark AS "highWaterMark" FROM fields_import_journal WHERE import_id=${journal.importId}`))
     expect(published).toEqual(contribution.result)
-    expect(stored?.highWaterMark).toBe(predicted)
+    expect(stored?.highWaterMark).toMatch(/^[0-9a-f]{64}$/)
     const replay=await preparePublishFieldsImportD1(preparedD1(db),journal.importId,publishCommand,registry,code,context())
     expect(replay.items).toHaveLength(1)
     expect(replay.result).toEqual(published)
@@ -576,10 +552,6 @@ describe('fields staged import',()=>{
     let journal=await db.transaction((tx)=>startFieldsImport(tx,plan,{hostSessionId:'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb9',visibility:'hiddenUntilPublish'},command('d1:rollback:start',plan),registry,code,context()))
     journal=await db.transaction((tx)=>resumeFieldsImport(tx,journal.importId,1,command('d1:rollback:resume',plan,journal),registry,code,context()))
     const rollbackCommand=command('d1:rollback',plan,journal),d1=preparedD1(db),contribution=await prepareRollbackFieldsImportD1(d1,journal.importId,rollbackCommand,registry,code,context())
-    const estimate=await estimateRollbackFieldsImportD1(d1,journal.importId,journal,rollbackCommand,registry,code,context())
-    expect(estimate).toMatchObject({preflightQueries:5,contributionItems:contribution.items.length})
-    expect(estimate.coordinateHash).toMatch(/^[0-9a-f]{64}$/)
-    await expect(estimateRollbackFieldsImportD1(d1,journal.importId,{...journal,nextOffset:journal.nextOffset+1},rollbackCommand,registry,code,context())).rejects.toMatchObject({code:'operation-conflict'})
     expect(firstRow<{state:string;version:number}>(await db.execute(sql`SELECT state,version FROM fields_import_journal WHERE import_id=${journal.importId}`))).toMatchObject({state:'applying',version:Number(journal.version)})
     expect(contribution.items).toHaveLength(8)
     expect(contribution.result).toMatchObject({importId:journal.importId,version:String(Number(journal.version)+1),state:'rolledBack',nextSection:null,nextOffset:0})

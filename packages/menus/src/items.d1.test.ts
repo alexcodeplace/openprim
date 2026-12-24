@@ -6,7 +6,7 @@ import { createMenu, deleteMenu } from './menus.js'
 import { pushSchema } from './migrate.js'
 import { getMenuTree } from './read.js'
 
-const admin = { id: 'admin', canManageMenus: true }
+const admin = { userId: 'admin', capabilities: ['menus.manage'] }
 const { db, teardown } = await makeD1Harness()
 beforeAll(() => pushSchema(db))
 afterAll(() => teardown())
@@ -14,6 +14,12 @@ afterAll(() => teardown())
 const add = (menuId: string, label: string, parentId?: string) =>
   addMenuItem(db, admin, menuId, { parentId, label, target: { kind: 'url', url: `/${label}` } })
 const labels = async (key: string) => (await getMenuTree(db, key))!.items.map(({ label, position }) => `${position}${label}`)
+
+it('adds a relative link', async () => {
+  const menu = await createMenu(db, admin, { key: 'primary', label: 'Primary' })
+  const item = await add(menu.id, 'contact')
+  expect(await getMenuTree(db, 'primary')).toMatchObject({ items: [{ id: item.id, label: 'contact', url: '/contact', position: 0 }] })
+})
 
 it('gives every item its own position when several are added at once', async () => {
   const menu = await createMenu(db, admin, { key: 'append', label: 'Append' })

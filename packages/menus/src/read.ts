@@ -26,7 +26,7 @@ export async function menuVersion(items: readonly (typeof menuItems.$inferSelect
   return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('')
 }
 
-function rowToMenu(row: typeof menus.$inferSelect): MenuRow {
+export function rowToMenu(row: typeof menus.$inferSelect): MenuRow {
   return {
     id: row.id,
     key: row.key,
@@ -105,6 +105,10 @@ export async function listMenus(db: MenusDb): Promise<MenuRow[]> {
   return rows.map(rowToMenu)
 }
 
+export async function treeOf(menu: typeof menus.$inferSelect, rows: readonly (typeof menuItems.$inferSelect)[]): Promise<MenuTree> {
+  return { menu: rowToMenu(menu), items: assembleTree(rows.map(rowToItem)), version: await menuVersion(rows) }
+}
+
 /**
  * Load a menu and its item tree by stable key. Returns null when the key is missing.
  *
@@ -122,9 +126,5 @@ export async function getMenuTree(db: MenusDb, key: string): Promise<MenuTree | 
     .from(menuItems)
     .where(eq(menuItems.menuId, menu.id))
     .orderBy(asc(menuItems.position))
-  return {
-    menu: rowToMenu(menu),
-    items: assembleTree(rows.map(rowToItem)),
-    version: await menuVersion(rows),
-  }
+  return treeOf(menu, rows)
 }

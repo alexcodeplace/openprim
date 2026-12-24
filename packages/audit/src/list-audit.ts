@@ -1,6 +1,6 @@
 import { and, desc, eq, gte, lt, lte, or, sql, type SQLWrapper } from 'drizzle-orm'
 import type { Querier } from '@openprim/db'
-import type { PortableQuerier } from '@openprim/db/sqlite/d1'
+import type { PortableQuerier } from '@openprim/db/d1'
 import { decodeCursor, encodeCursor } from './cursor.js'
 import { auditLog } from './schema.js'
 import type { AuditSchema } from './schema.js'
@@ -45,12 +45,14 @@ function contains(column: SQLWrapper, text: string) {
 
 function buildFilterConditions(filter: ListAuditFilter) {
   const conditions = []
+  // A filter that nobody reads would give the entries of everybody.
+  if ('tenant' in filter || 'actor' in filter) throw new TypeError('listAudit: the filters are called tenantId and actorId')
 
-  if (filter.tenant !== undefined) {
-    conditions.push(eq(auditLog.tenantId, filter.tenant))
+  if (filter.tenantId !== undefined) {
+    conditions.push(eq(auditLog.tenantId, filter.tenantId))
   }
-  if (filter.actor !== undefined) {
-    conditions.push(eq(auditLog.actorId, filter.actor))
+  if (filter.actorId !== undefined) {
+    conditions.push(eq(auditLog.actorId, filter.actorId))
   }
   if (filter.entityType !== undefined) {
     conditions.push(eq(auditLog.entityType, filter.entityType))
@@ -91,9 +93,9 @@ function buildFilterConditions(filter: ListAuditFilter) {
 /**
  * List audit records, newest first, with keyset pagination (cursor = `(created_at_ms, id)`).
  *
- * `tenant` is OPTIONAL (single-tenant hosts store `tenant_id` null). When provided it
+ * `tenantId` is OPTIONAL (single-tenant hosts store `tenant_id` null). When provided it
  * constrains correctly; when omitted the query spans ALL tenants — scoping is the host's
- * responsibility. On a multi-tenant audit surface, always pass `tenant` (fail-open default).
+ * responsibility. On a multi-tenant audit surface, always pass `tenantId` (fail-open default).
  */
 export async function listAudit<S extends AuditSchema>(
   db: PortableQuerier<S>,

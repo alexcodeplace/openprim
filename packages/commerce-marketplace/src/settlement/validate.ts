@@ -1,9 +1,11 @@
-import type { Actor } from '@openprim/commerce-orders'
+import type { Actor } from '@openprim/util/actor'
 import type { Address } from '@openprim/commerce-fulfillment'
 import { quoteShipping, isShippingQuoteError, type ShippingService } from '@openprim/commerce-fulfillment/shipping'
+import { type Caller, callerOf } from '../caller.js'
+import { readCursor } from '../cursor.js'
 import { UUID_RE } from '../types.js'
-import { invalid, SellerSettlementError } from './errors.js'
-import type { ConfigureSellerTermsInput, ReviewSellerInput, SellerShippingInput, SellerSettlementRule, SellerCursor } from './types.js'
+import { invalid, VendorSettlementError } from './errors.js'
+import type { ConfigureVendorTermsInput, ReviewVendorInput, VendorShippingInput, VendorSettlementRule } from './types.js'
 
 const MAX_MINOR = 9_223_372_036_854_775_807n
 const encoder = new TextEncoder()
@@ -42,25 +44,30 @@ export function country(value: unknown): string {
   if (!/^[A-Z]{2}$/.test(result)) invalid('country')
   return result
 }
-export function actor(value: Actor): { userId: string; isAdmin: boolean } {
+/** A person, such as the owner of a shop. */
+export function actor(value: Actor): Caller {
   object(value, 'actor')
-  const userId = uuid(value.userId, 'actor.userId')
-  if (value.isAdmin !== undefined && typeof value.isAdmin !== 'boolean') invalid('actor.isAdmin')
-  return { userId, isAdmin: value.isAdmin === true }
+  return callerOf({ ...value, userId: uuid(value.userId, 'actor.userId') }, 'vendors.manage', uuid)
 }
-export function admin(value: Actor): { userId: string; isAdmin: true } {
-  const result = actor(value)
-  if (!result.isAdmin) throw new SellerSettlementError('SELLER_FORBIDDEN')
-  return { userId: result.userId, isAdmin: true }
+/** Somebody with `vendors.manage`, or the system. */
+export function admin(value: Actor): Caller {
+  object(value, 'actor')
+  const result = callerOf(value, 'vendors.manage', uuid)
+  if (!result.isAdmin) throw new VendorSettlementError('SELLER_FORBIDDEN')
+  return result
+}
+/** A person with `vendors.manage`, whose ID is saved with what they decide. */
+export function staff(value: Actor): Caller {
+  const result = admin(value)
+  return { ...result, userId: uuid(result.userId, 'actor.userId') }
 }
 export function date(value: unknown, field: string): Date {
   if (!(value instanceof Date) || !Number.isFinite(value.getTime()) || value.getUTCFullYear() < 1 || value.getUTCFullYear() > 9999) invalid(field)
   return new Date(value.getTime())
 }
-export function cursor(value: SellerCursor | undefined): SellerCursor | undefined {
-  if (value === undefined) return undefined
-  object(value, 'cursor')
-  return { createdAt: date(value.createdAt, 'cursor.createdAt'), id: uuid(value.id, 'cursor.id') }
+/** Null and nothing are the first page. */
+export function cursor(value: string | null | undefined): { createdAt: Date; id: string } | undefined {
+  return value === undefined || value === null ? undefined : readCursor(value) ?? invalid('cursor')
 }
 export function address(value: unknown): Address {
   object(value, 'origin')
@@ -90,7 +97,7 @@ function service(value: unknown): Omit<ShippingService, 'vendorId'> {
   else if (value.pickupLocationId !== undefined) invalid('service.pickupLocationId')
   return result
 }
-export function shipping(value: SellerShippingInput): SellerShippingInput {
+export function shipping(value: VendorShippingInput): VendorShippingInput {
   object(value, 'shipping')
   if (!Array.isArray(value.services) || !value.services.length || value.services.length > 64) invalid('services')
   const services = Array.from(value.services, service).sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
@@ -100,7 +107,7 @@ export function shipping(value: SellerShippingInput): SellerShippingInput {
   return { origin, services }
 }
 /** The existing shipping owner remains the authority for supported native service behavior. */
-export function ownedServices(input: SellerShippingInput, vendorId: string): ShippingService[] {
+export function ownedServices(input: VendorShippingInput, vendorId: string): ShippingService[] {
   const services = input.services.map(item => ({ ...item, countries: [...item.countries], vendorId }))
   try {
     for (const selected of services) quoteShipping({ currency: selected.currency, groups: [{ id: 'profile-check', vendorId,
@@ -111,14 +118,14 @@ export function ownedServices(input: SellerShippingInput, vendorId: string): Shi
   }
   return services
 }
-export function rule(value: SellerSettlementRule): SellerSettlementRule {
+export function rule(value: VendorSettlementRule): VendorSettlementRule {
   object(value, 'rules')
   if (value.withdrawalAnchor !== 'paid' && value.withdrawalAnchor !== 'confirmed') invalid('rules.withdrawalAnchor')
   return { currency: currency(value.currency), holdSeconds: integer(value.holdSeconds, 'rules.holdSeconds', 315360000),
     withdrawalAnchor: value.withdrawalAnchor, withdrawalDelaySeconds: integer(value.withdrawalDelaySeconds, 'rules.withdrawalDelaySeconds', 315360000),
     minimumPayoutMinor: money(value.minimumPayoutMinor, 'rules.minimumPayoutMinor', true) }
 }
-export function terms(value: ConfigureSellerTermsInput): ConfigureSellerTermsInput {
+export function terms(value: ConfigureVendorTermsInput): ConfigureVendorTermsInput {
   object(value, 'input')
   if (!Array.isArray(value.rules) || !value.rules.length || value.rules.length > 32) invalid('rules')
   const rules = Array.from(value.rules, rule).sort((a, b) => a.currency.localeCompare(b.currency))
@@ -127,7 +134,7 @@ export function terms(value: ConfigureSellerTermsInput): ConfigureSellerTermsInp
     merchandiseFeeBasisPoints: integer(value.merchandiseFeeBasisPoints, 'merchandiseFeeBasisPoints', 10000),
     shippingFeeBasisPoints: integer(value.shippingFeeBasisPoints, 'shippingFeeBasisPoints', 10000), rules }
 }
-export function review(value: ReviewSellerInput): ReviewSellerInput {
+export function review(value: ReviewVendorInput): ReviewVendorInput {
   object(value, 'input')
   if (value.action !== 'approve' && value.action !== 'suspend') invalid('action')
   return { vendorId: uuid(value.vendorId, 'vendorId'), operationId: id(value.operationId, 'operationId'), action: value.action, reason: text(value.reason, 'reason', 500) }
@@ -140,10 +147,5 @@ export function serialize(value: unknown): string {
 export async function hash(value: unknown): Promise<string> {
   const bytes = new Uint8Array(await crypto.subtle.digest('SHA-256', encoder.encode(serialize(value))))
   return Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')
-}
-/** Advisory collisions serialize harmlessly; actual vendor-owner uniqueness stays in the database. */
-export async function applicationLock(ownerUserId: string): Promise<bigint> {
-  const bytes = await crypto.subtle.digest('SHA-256', encoder.encode(serialize(['seller-application-v1', ownerUserId])))
-  return new DataView(bytes).getBigInt64(0)
 }
 export function sellerAccountPurpose(vendorId: string): string { return `seller:${uuid(vendorId, 'vendorId')}` }

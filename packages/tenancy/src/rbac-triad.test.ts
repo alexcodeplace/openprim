@@ -1,10 +1,11 @@
 import { PGlite } from '@electric-sql/pglite'
+import { withTransactionIdentity } from '@openprim/db'
 import { drizzle } from 'drizzle-orm/pglite'
 import { eq } from 'drizzle-orm'
 import { pgTable, text, uuid } from 'drizzle-orm/pg-core'
 import { describe, expect, it } from 'vitest'
 import {
-  createTriadRbac,
+  dbRoles,
   permissionsTable,
   pushSchema,
   rolesTable,
@@ -19,15 +20,15 @@ const TENANT_ID = '00000000-0000-4000-8000-000000000010'
 
 async function createTriadDb() {
   const client = new PGlite()
-  const db = drizzle(client, { schema: triadSchema })
+  const db = withTransactionIdentity(drizzle(client, { schema: triadSchema }))
   await pushSchema(db)
   return db
 }
 
-describe('createTriadRbac', () => {
+describe('dbRoles', () => {
   it('resolves seeded ADMIN permissions for an active membership roleKey', async () => {
     const db = await createTriadDb()
-    const rbac = createTriadRbac(db)
+    const rbac = dbRoles(db)
     await rbac.seedPermissionCatalog()
     await rbac.seedSystemRoles(TENANT_ID)
 
@@ -43,7 +44,7 @@ describe('createTriadRbac', () => {
 
   it('returns [] for unknown roleKey (fail-closed)', async () => {
     const db = await createTriadDb()
-    const rbac = createTriadRbac(db)
+    const rbac = dbRoles(db)
     await rbac.seedPermissionCatalog()
     await rbac.seedSystemRoles(TENANT_ID)
 
@@ -58,7 +59,7 @@ describe('createTriadRbac', () => {
 
   it('resolves a custom per-tenant role permission set', async () => {
     const db = await createTriadDb()
-    const rbac = createTriadRbac(db)
+    const rbac = dbRoles(db)
     await rbac.seedPermissionCatalog()
 
     const [role] = await db

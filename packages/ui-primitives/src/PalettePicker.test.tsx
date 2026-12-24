@@ -25,7 +25,7 @@ const options: PaletteOption[] = [
 
 describe('PalettePicker', () => {
   it('exposes a radiogroup with one aria-labelled radio per option and forwards aria-labelledby', () => {
-    render(<PalettePicker options={options} onChange={() => {}} aria-labelledby="lbl" />)
+    render(<PalettePicker options={options} onValueChange={() => {}} aria-labelledby="lbl" />)
     expect(screen.getByRole('radiogroup')).toBeTruthy()
     expect(screen.getByRole('radiogroup').getAttribute('aria-labelledby')).toBe('lbl')
     expect(screen.getAllByRole('radio')).toHaveLength(2)
@@ -33,16 +33,16 @@ describe('PalettePicker', () => {
     expect(screen.getByRole('radio', { name: 'Slate' })).toBeTruthy()
   })
 
-  it('fires onChange with the selected option id', () => {
-    const onChange = vi.fn()
-    render(<PalettePicker options={options} value="default" onChange={onChange} aria-label="Palette" />)
+  it('fires onValueChange with the selected option id', () => {
+    const onValueChange = vi.fn()
+    render(<PalettePicker options={options} value="default" onValueChange={onValueChange} aria-label="Palette" />)
     fireEvent.click(screen.getByRole('radio', { name: 'Slate' }))
-    expect(onChange).toHaveBeenCalledWith('slate')
+    expect(onValueChange).toHaveBeenCalledWith('slate')
   })
 
   it('renders the live preview card reflecting the SELECTED option colors (not options[0])', () => {
     const { container } = render(
-      <PalettePicker options={options} value="slate" onChange={() => {}} aria-label="Palette" />,
+      <PalettePicker options={options} value="slate" onValueChange={() => {}} aria-label="Palette" />,
     )
     const card = container.querySelector('[data-testid="palette-preview"]') as HTMLElement
     expect(card).toBeTruthy()
@@ -53,14 +53,14 @@ describe('PalettePicker', () => {
 
   it('falls back to options[0] for the preview when value matches no option, without throwing', () => {
     const { container } = render(
-      <PalettePicker options={options} value="does-not-exist" onChange={() => {}} aria-label="Palette" />,
+      <PalettePicker options={options} value="does-not-exist" onValueChange={() => {}} aria-label="Palette" />,
     )
     const card = container.querySelector('[data-testid="palette-preview"]') as HTMLElement
     expect(card.style.getPropertyValue('--pp-accent')).toBe('#3b5bdb')
   })
 
   it('renders nothing for empty options and does not throw', () => {
-    const { container } = render(<PalettePicker options={[]} onChange={() => {}} aria-label="Palette" />)
+    const { container } = render(<PalettePicker options={[]} onValueChange={() => {}} aria-label="Palette" />)
     expect(container.querySelector('[role="radiogroup"]')).toBeNull()
     expect(container.querySelector('[data-testid="palette-preview"]')).toBeNull()
   })

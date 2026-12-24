@@ -3,15 +3,15 @@ import { createElement } from 'react'
 import { renderToString } from 'react-dom/server'
 import { sql } from 'drizzle-orm'
 import { ProgramProvider, usePrograms, reviveProgramWorkspace, ProgramBindingError } from '@openprim/affiliate-react'
-import { enrollAffiliate, getAffiliateEnrollment, createProgramLink, listProgramLinks, recordProgramClick } from '@openprim/affiliate/programs'
-import { freezeProgramConversion, reconcileProgramConversion, listProgramConversions } from '@openprim/affiliate/conversions'
-import { issueReferralWelcome, getReferralWelcome } from '@openprim/affiliate/welcome'
+import { enrollAffiliate, getAffiliateEnrollment, createProgramLink, listProgramLinks, recordProgramClick } from '@openprim/commerce-marketplace/programs'
+import { freezeProgramConversion, reconcileProgramConversion, listProgramConversions } from '@openprim/commerce-marketplace/conversions'
+import { issueReferralWelcome, getReferralWelcome } from '@openprim/commerce-marketplace/welcome'
 import { reviewedPayoutsDbSchema, migrateReviewedPayoutFunding, requestReviewedPayoutInTransaction,
   cancelReviewedPayoutInTransaction, getReviewedPayout } from '@openprim/affiliate/payouts'
 import { getAccountBalance, setAccountStatus } from '@openprim/ledger/accounts'
 import { startNativeProofDatabase } from '../../../tools/native-financial-proof-db.mjs'
-import { schema as welcomeSchema, prepareWelcome, register, policy, deps as welcomeDeps } from '../../affiliate/tools/welcome-proof-source.mjs'
-import { addUser, addPurchase, setPaid, setConfirmed, reader, fraudHost } from '../../affiliate/tools/conversion-proof-source.mjs'
+import { schema as welcomeSchema, prepareWelcome, register, policy, deps as welcomeDeps } from '../../commerce-marketplace/tools/welcome-proof-source.mjs'
+import { addUser, addPurchase, setPaid, setConfirmed, reader, fraudHost } from '../../commerce-marketplace/tools/conversion-proof-source.mjs'
 
 const schema = { ...welcomeSchema, ...reviewedPayoutsDbSchema }
 const harness = await startNativeProofDatabase(schema, async db => {
@@ -42,21 +42,21 @@ const programs = [
 ]
 try {
   const referrer = await addUser(db), seller = await addUser(db)
-  await db.transaction(tx => enrollAffiliate(tx, { userId: referrer }, { accepted: true, termsVersion: 'native-terms' }))
+  await db.transaction(tx => enrollAffiliate(tx, { userId: referrer, capabilities: [] }, { accepted: true, termsVersion: 'native-terms' }))
   const linkInput = { operationId: 'native-partner-link', programKey: 'partners', kind: 'affiliate', targetPath: '/products/original' }
-  const link = await db.transaction(tx => createProgramLink(tx, { userId: referrer }, linkInput))
-  assert.deepEqual(await db.transaction(tx => createProgramLink(tx, { userId: referrer }, linkInput)), link)
+  const link = await db.transaction(tx => createProgramLink(tx, { userId: referrer, capabilities: [] }, linkInput))
+  assert.deepEqual(await db.transaction(tx => createProgramLink(tx, { userId: referrer, capabilities: [] }, linkInput)), link)
   const registration = await register(db, referrer)
-  const grant = await db.transaction(tx => issueReferralWelcome(tx, welcomeDeps, { userId: registration.userId }, { userId: registration.userId, policy: policy() }))
+  const grant = await db.transaction(tx => issueReferralWelcome(tx, welcomeDeps, { userId: registration.userId, capabilities: [] }, { userId: registration.userId, policy: policy() }))
   assert.equal(grant.bindingState, 'accepted'); assert.equal(grant.incentiveState, 'issued')
   const buyerWorkspace = { ownerUserId: registration.userId, programs, enrollment: null, links: { items: [], nextCursor: null },
     conversions: { items: [], nextCursor: null }, welcomes: [grant], balances: [], payouts: [] }
   assert.deepEqual(reviveProgramWorkspace(wire(buyerWorkspace)), buyerWorkspace)
-  assert.equal(await getReferralWelcome(db, { userId: referrer }, { userId: registration.userId, programKey: 'friends' }), null)
+  assert.equal(await getReferralWelcome(db, { userId: referrer, capabilities: [] }, { userId: registration.userId, programKey: 'friends' }), null)
 
   const late = await register(db, referrer)
   await db.execute(sql`UPDATE conversion_proof_user SET created_at=created_at-interval '2 days' WHERE id=${late.userId}::uuid`)
-  const excluded = await db.transaction(tx => issueReferralWelcome(tx, welcomeDeps, { userId: late.userId }, { userId: late.userId, policy: policy() }))
+  const excluded = await db.transaction(tx => issueReferralWelcome(tx, welcomeDeps, { userId: late.userId, capabilities: [] }, { userId: late.userId, policy: policy() }))
   assert.equal(excluded.reason, 'SIGNUP_WINDOW_EXPIRED')
   assert.equal(excluded.bindingState, 'excluded')
   assert.equal(excluded.promotionId, null)
@@ -77,7 +77,7 @@ try {
         firstPurchaseOnly: false, maxOrdersPerBuyer: 2, earningWindowSeconds: 86400, accountPurpose: 'affiliate-cash',
         accountKind: 'cash', maturityAnchor: 'paid', holdSeconds: 0, withdrawalAnchor: 'confirmed', withdrawalDelaySeconds: 0 } }))
   await setPaid(db, 'native-browser-purchase'); await setConfirmed(db, 'native-browser-purchase')
-  const conversion = await db.transaction(tx => reconcileProgramConversion(tx, { source: reader, fraudHost },
+  const conversion = await db.transaction(tx => reconcileProgramConversion(tx, { source: reader, fraudHost, fraudConfig: {} },
     { conversionId: frozen.id, checkoutId: frozen.checkoutId, buyerUserId: registration.userId }))
   assert.equal(conversion.creditedMinor, 199n)
   const account = { accountId: conversion.accountId, ownerRef: referrer }
@@ -88,9 +88,9 @@ try {
   assert.deepEqual(await db.transaction(tx => requestReviewedPayoutInTransaction(tx, request)), payout)
   await db.transaction(tx => setAccountStatus(tx, account, 'frozen'))
   let current = { ownerUserId: referrer, programs,
-    enrollment: await getAffiliateEnrollment(db, { userId: referrer }, referrer),
-    links: await listProgramLinks(db, { userId: referrer }, { ownerUserId: referrer, limit: 100 }),
-    conversions: await listProgramConversions(db, { userId: referrer }, { ownerUserId: referrer, limit: 100 }),
+    enrollment: await getAffiliateEnrollment(db, { userId: referrer, capabilities: [] }, referrer),
+    links: await listProgramLinks(db, { userId: referrer, capabilities: [] }, { ownerUserId: referrer, limit: 100 }),
+    conversions: await listProgramConversions(db, { userId: referrer, capabilities: [] }, { ownerUserId: referrer, limit: 100 }),
     welcomes: [], balances: [await getAccountBalance(db, account)], payouts: [await getReviewedPayout(db, funding, request.payoutId)] }
   assert.equal(current.balances[0].maturedMinor, 149n)
   assert.deepEqual(reviveProgramWorkspace(wire(current)), current)

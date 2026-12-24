@@ -1,24 +1,25 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { createPgliteClient } from '@openprim/db/pglite'
+import { pglite } from '@openprim/db/pglite'
 import { createOrder, claimForCharge, markPaid, pushSchema as pushOrders } from '@openprim/commerce-orders'
 import { pushSchema as pushFulfillment } from '@openprim/commerce-fulfillment'
-import { createManualShipment, getManualShipment, pushManualSchema, isManualShipmentError, type ManualShipmentCommand } from '@openprim/commerce-fulfillment/manual'
+import { system } from '@openprim/util/actor'
+import { createManualShipment, getManualShipment, pushManualSchema, isManualShipmentError, type ManualShipmentCommand } from './manual.js'
 import { applyAsVendor, approveVendor, suspendVendor } from './vendor.js'
 import { pushSchema as pushMarketplace } from './migrate.js'
 import { marketplaceFulfillmentDbSchema, getVendorManualShipment, advanceVendorManualShipment, type VendorShipmentCommand } from './fulfillment.js'
 
-let db: ReturnType<typeof createPgliteClient<typeof marketplaceFulfillmentDbSchema>>
+let db: ReturnType<typeof pglite<typeof marketplaceFulfillmentDbSchema>>
 const ownerA = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
 const ownerB = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
-const admin = { isAdmin: true }
+const admin = system
 let vendorA: string, vendorB: string
 beforeEach(async () => {
-  db = createPgliteClient({ schema: marketplaceFulfillmentDbSchema })
+  db = pglite(marketplaceFulfillmentDbSchema)
   await pushMarketplace(db); await pushOrders(db); await pushFulfillment(db); await pushManualSchema(db)
   const vendors = await db.transaction(async tx => {
     const a = await applyAsVendor(tx, { ownerUserId: ownerA, name: 'Seller A' })
     const b = await applyAsVendor(tx, { ownerUserId: ownerB, name: 'Seller B' })
-    await approveVendor(tx, a.id, admin); await approveVendor(tx, b.id, admin)
+    await approveVendor(tx, admin, a.id); await approveVendor(tx, admin, b.id)
     return [a.id, b.id] as const
   })
   vendorA = vendors[0]; vendorB = vendors[1]
@@ -43,7 +44,7 @@ const notFound = (error: unknown) => isManualShipmentError(error) && error.code 
 describe('seller-derived manual fulfillment', () => {
   it('ignores forged seller/admin grants on both read and write paths', async () => {
     const a = await parcel(vendorA, ownerB), b = await parcel(vendorB, ownerB)
-    const forged = { userId: ownerA, vendorId: vendorB, isAdmin: true }
+    const forged = { userId: ownerA, capabilities: ['orders.manage', 'vendors.manage', 'affiliate.manage'], vendorId: vendorB }
     expect((await getVendorManualShipment(db, forged, a)).vendorId).toBe(vendorA)
     await expect(getVendorManualShipment(db, forged, b)).rejects.toSatisfy(notFound)
     const command = { kind: 'dispatch' } as const
@@ -54,16 +55,16 @@ describe('seller-derived manual fulfillment', () => {
 
   it('does not let a seller enter another seller shipment through their separate buyer role', async () => {
     const id = await parcel(vendorB, ownerA)
-    expect((await getManualShipment(db, { userId: ownerA }, id)).shipment.id).toBe(id)
+    expect((await getManualShipment(db, { userId: ownerA, capabilities: [] }, id)).shipment.id).toBe(id)
     for (const requested of [id, crypto.randomUUID(), 'invalid']) {
-      await expect(getVendorManualShipment(db, { userId: ownerA }, requested)).rejects.toSatisfy(notFound)
+      await expect(getVendorManualShipment(db, { userId: ownerA, capabilities: [] }, requested)).rejects.toSatisfy(notFound)
     }
   })
 
   it('allows completing existing sold orders after suspension but never seller-authored buyer confirmation', async () => {
     const id = await parcel(vendorA, ownerB)
-    await db.transaction(tx => suspendVendor(tx, vendorA, admin))
-    const actor = { userId: ownerA }
+    await db.transaction(tx => suspendVendor(tx, admin, vendorA))
+    const actor = { userId: ownerA, capabilities: [] }
     await db.transaction(tx => advanceVendorManualShipment(tx, actor, { shipmentId: id, operationId: 'send', command: { kind: 'dispatch' } }))
     await db.transaction(tx => advanceVendorManualShipment(tx, actor, { shipmentId: id, operationId: 'delivered', command: { kind: 'delivery-reported' } }))
     const forbidden: ManualShipmentCommand = { kind: 'confirm-receipt' }

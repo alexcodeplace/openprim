@@ -1,11 +1,12 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { eq, sql } from 'drizzle-orm'
-import { createPgliteClient } from '@openprim/db/pglite'
+import { pglite } from '@openprim/db/pglite'
 import { isTransactionCapabilityError, type PostgresTransaction } from '@openprim/db'
 import { idempotencyKey } from '@openprim/billing'
 import { ledgerEntries } from '@openprim/ledger'
 import { pushAccountsSchema, openAccount, creditAccount, reserveAccountFunds, getAccountBalance,
   restoreAccountFunds, setAccountStatus } from '@openprim/ledger/accounts'
+import { system } from '@openprim/util/actor'
 import { createOrder } from './create-order.js'
 import { claimForCharge } from './claim-for-charge.js'
 import { pushSchema } from './migrate.js'
@@ -25,10 +26,10 @@ const BUYER = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
 const OTHER = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
 const SKU_A = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
 const SKU_B = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd'
-const admin = { userId: OTHER, isAdmin: true }
-const vendorA = { userId: OTHER, vendorId: 'seller-a' }
+const admin = { userId: OTHER, capabilities: ['orders.manage'] }
+const vendorA = { userId: OTHER, capabilities: [], vendorId: 'seller-a' }
 const rate = { basisPoints: 1000, jurisdiction: 'configured-test-region', ruleRef: 'fixture-rule-v1' }
-let db: ReturnType<typeof createPgliteClient<typeof orderFinanceSchema>>
+let db: ReturnType<typeof pglite<typeof orderFinanceSchema>>
 function request(key = 'funded-order'): NewOrder {
   return { idempotencyKey: key, buyerRef: { userId: BUYER }, currency: 'USD', priceMode: 'exclusive',
     subtotal: 1500n, shipping: 100n, tax: 160n, discount: 100n, total: 1660n,
@@ -82,7 +83,7 @@ async function execute(refund: OrderFinanceRefund, ref = 'refund-proof') {
 }
 
 beforeAll(async () => {
-  db = createPgliteClient({ schema: orderFinanceSchema })
+  db = pglite(orderFinanceSchema)
   await pushSchema(db)
   await pushAccountsSchema(db)
   await pushOrderFinanceSchema(db)
@@ -108,11 +109,11 @@ describe('order finance', () => {
   it('authorizes full finance reads only for an actual administrator', async () => {
     const { input, created } = await fixture()
     await db.transaction(tx => bindOrderFinance(tx, input))
-    expect(await getOrderFinance(db, { userId: BUYER }, created.id)).toBeNull()
+    expect(await getOrderFinance(db, { userId: BUYER, capabilities: [] }, created.id)).toBeNull()
     expect(await getOrderFinance(db, vendorA, created.id)).toBeNull()
-    expect(await getOrderFinance(db, { isAdmin: true }, created.id)).toHaveProperty('orderId', created.id)
+    expect(await getOrderFinance(db, system, created.id)).toHaveProperty('orderId', created.id)
     expect(await getOrderFinance(db, admin, crypto.randomUUID())).toBeNull()
-    await expect(getOrderFinance(db, { isAdmin: 'yes' as unknown as boolean }, created.id))
+    await expect(getOrderFinance(db, { userId: 'staff-1', capabilities: ['orders.manage'] }, created.id))
       .rejects.toMatchObject({ code: 'ORDER_FINANCE_INVALID_INPUT' })
   })
 
@@ -229,9 +230,9 @@ describe('order finance', () => {
     const allowed = await db.transaction(tx => requestOrderRefund(tx, vendorA, { orderId: created.id, operationId: 'own',
       items: [{ itemId: 'goods-a', amountMinor: 1n }, { itemId: 'shipping-a', amountMinor: 1n }] }))
     expect(allowed.amountMinor).toBe(2n)
-    expect(await getOrderRefund(db, { userId: BUYER }, allowed.id)).toEqual(allowed)
-    expect(await getOrderRefund(db, { vendorId: 'seller-b' }, allowed.id)).toBeNull()
-    expect(await getOrderRefund(db, { userId: OTHER }, allowed.id)).toBeNull()
+    expect(await getOrderRefund(db, { userId: BUYER, capabilities: [] }, allowed.id)).toEqual(allowed)
+    expect(await getOrderRefund(db, { userId: crypto.randomUUID(), capabilities: [], vendorId: 'seller-b' }, allowed.id)).toBeNull()
+    expect(await getOrderRefund(db, { userId: OTHER, capabilities: [] }, allowed.id)).toBeNull()
   })
 
   it('claims only one unresolved request and one dispatch without renewing source identity', async () => {
@@ -292,6 +293,59 @@ describe('order finance', () => {
     expect((await refundRequest(created.id, 'replacement', 'goods-a', 1000n)).state).toBe('ready')
   })
 
+  describe('a refund that the bank sent back', () => {
+    const sentBack = (refund: OrderFinanceRefund, providerRef?: string) => db.transaction(tx => recordOrderRefundOutcome(tx, refund.id,
+      { kind: 'definite_failure', provider: 'fixture', code: 'SENT_BACK', providerRef }))
+    const statusOf = async (id: string) => (await db.select().from(order).where(eq(order.id, id)))[0]?.status
+
+    it('does not count any more, once, and its items can be refunded again', async () => {
+      const { created } = await funded(0n)
+      const refund = await execute(await refundRequest(created.id, 'whole-line', 'goods-a', 1000n), 'sent-back')
+      expect(await statusOf(created.id)).toBe('partially_refunded')
+      const failed = await sentBack(refund, 'sent-back')
+      expect(failed).toMatchObject({ state: 'failed', errorCode: 'SENT_BACK', providerRef: null, amountMinor: 1000n })
+      expect(await sentBack(refund, 'sent-back')).toEqual(failed)
+      expect(await statusOf(created.id)).toBe('paid')
+      expect((await getOrderFinance(db, admin, created.id))!.items[0]).toMatchObject({ refundedMinor: 0n, refundedVendorMinor: 0n, refundedExternalMinor: 0n })
+      // The message about its success can come late.
+      expect(await db.transaction(tx => recordOrderRefundOutcome(tx, refund.id, { kind: 'refunded', provider: 'fixture', providerRef: 'sent-back', amountMinor: 1000n, currency: 'USD' }))).toEqual(failed)
+
+      expect(await execute(await refundRequest(created.id, 'again', 'goods-a', 1000n), 'transfer-1')).toMatchObject({ state: 'executed', providerRef: 'transfer-1' })
+      expect(await sentBack(refund, 'sent-back')).toEqual(failed)
+      expect(await statusOf(created.id)).toBe('partially_refunded')
+      const booked = (await db.select().from(ledgerEntries)).filter(entry => entry.idempotencyKey.startsWith('refund'))
+      expect(booked.reduce((sum, entry) => sum + entry.delta, 0n)).toBe(-1000n)
+      expect(booked).toHaveLength(3)
+    })
+
+    it('leaves a new refund of the same item open, with its share counted anew', async () => {
+      const { created } = await funded(0n)
+      const first = await execute(await refundRequest(created.id, 'first', 'goods-a', 1n), 'first')
+      const second = await refundRequest(created.id, 'second', 'goods-a', 1n)
+      expect([first.items[0]?.vendorMinor, second.items[0]?.vendorMinor]).toEqual([0n, 1n])
+      await sentBack(first, 'first')
+      expect(await getOrderRefund(db, admin, second.id)).toMatchObject({ state: 'ready', items: [{ amountMinor: 1n, vendorMinor: 0n, externalMinor: 1n }] })
+      expect((await execute(second, 'second')).state).toBe('executed')
+      expect((await getOrderFinance(db, admin, created.id))!.items[0]).toMatchObject({ refundedMinor: 1n, refundedVendorMinor: 0n })
+      expect(await statusOf(created.id)).toBe('partially_refunded')
+    })
+
+    it('has to be the one that succeeded, in a purchase without credit', async () => {
+      const { created } = await funded(0n)
+      const refund = await execute(await refundRequest(created.id, 'named', 'goods-a', 1000n), 'named')
+      for (const providerRef of [undefined, 'another']) await expect(sentBack(refund, providerRef)).rejects.toMatchObject({ code: 'ORDER_FINANCE_CONFLICT' })
+      expect(await getOrderRefund(db, admin, refund.id)).toEqual(refund)
+    })
+
+    it('stays as it is when the buyer paid a part with credit', async () => {
+      const { created, credit } = await funded()
+      const refund = await execute(await refundRequest(created.id, 'mixed', 'goods-a', 1000n), 'mixed')
+      await expect(sentBack(refund, 'mixed')).rejects.toMatchObject({ code: 'ORDER_FINANCE_CONFLICT' })
+      expect(await getOrderRefund(db, admin, refund.id)).toEqual(refund)
+      expect((await getAccountBalance(db, credit!)).maturedMinor).toBe(1761n)
+    })
+  })
+
   it('rejects under/overpaid refund evidence and rolls all settlement effects back on persistence failure', async () => {
     const { created, credit } = await funded()
     const refund = await refundRequest(created.id, 'safe-settle', 'goods-a', 1000n)
@@ -342,7 +396,7 @@ describe('order finance', () => {
   it('keeps managed orders out of legacy refund execution and pending-intent sweeps', async () => {
     const { created } = await funded()
     const provider = vi.fn(async () => ({ kind: 'pending' as const }))
-    await expect(executeRefund(db, created.id, [{ orderLineId: created.lines[0]!.id, qty: 1, amount: 1n }], provider, admin))
+    await expect(executeRefund(db, admin, created.id, [{ orderLineId: created.lines[0]!.id, qty: 1, amount: 1n }], provider))
       .rejects.toMatchObject({ code: 'ORDER_VALIDATION', field: 'finance' })
     const refund = await refundRequest(created.id, 'not-legacy', 'goods-a', 1000n)
     expect((await db.select().from(refundIntent).where(eq(refundIntent.id, refund.id)))[0])

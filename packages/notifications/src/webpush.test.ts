@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
-import { base64url } from '@openprim/util/crypto'
+import { toBase64Url } from '@openprim/util/crypto'
 import {
   computeWebPushIntermediates,
   createVapidJwt,
-  createWebPushChannel,
+  webPushChannel,
   deriveEcdhSecret,
   encryptWebPushPayloadWithKeyMaterial,
   importRfc8291AsKeyPair,
@@ -53,7 +53,7 @@ describe('RFC 8291 §5 known-answer test', () => {
 
     const clientPublic = await importUncompressedP256PublicKey(RFC.uaPublic)
     const ecdhSecret = await deriveEcdhSecret(asKeyPair.privateKey!, clientPublic)
-    expect(base64url(ecdhSecret)).toBe(RFC.ecdhSecret)
+    expect(toBase64Url(ecdhSecret)).toBe(RFC.ecdhSecret)
 
     const authSecret = b64urlDecode(RFC.authSecret)
     const stages = await computeWebPushIntermediates({
@@ -63,10 +63,10 @@ describe('RFC 8291 §5 known-answer test', () => {
       uaPublic,
       asPublic,
     })
-    expect(base64url(stages.prkKey)).toBe(RFC.prkKey)
-    expect(base64url(stages.prk)).toBe(RFC.prk)
-    expect(base64url(stages.cek)).toBe(RFC.cek)
-    expect(base64url(stages.nonce)).toBe(RFC.nonce)
+    expect(toBase64Url(stages.prkKey)).toBe(RFC.prkKey)
+    expect(toBase64Url(stages.prk)).toBe(RFC.prk)
+    expect(toBase64Url(stages.cek)).toBe(RFC.cek)
+    expect(toBase64Url(stages.nonce)).toBe(RFC.nonce)
 
     const encrypted = await encryptWebPushPayloadWithKeyMaterial({
       payload: RFC.plaintext,
@@ -76,7 +76,7 @@ describe('RFC 8291 §5 known-answer test', () => {
       asKeyPair,
     })
 
-    expect(base64url(encrypted.body)).toBe(RFC.result)
+    expect(toBase64Url(encrypted.body)).toBe(RFC.result)
   })
 })
 
@@ -94,7 +94,7 @@ describe('createVapidJwt', () => {
   })
 })
 
-describe('createWebPushChannel', () => {
+describe('webPushChannel', () => {
   const vapid = {
     subject: 'mailto:admin@example.com',
     publicKey: RFC.asPublic,
@@ -113,7 +113,7 @@ describe('createWebPushChannel', () => {
       return new Response(null, { status: 201 })
     })
 
-    const channel = createWebPushChannel({ vapid, ttl: 10, fetch: fakeFetch })
+    const channel = webPushChannel({ vapid, ttl: 10, fetch: fakeFetch })
     const result = await channel.send({ body: 'hello' }, subscription)
 
     expect(result).toEqual({ ok: true })
@@ -136,7 +136,7 @@ describe('createWebPushChannel', () => {
     'https://push.example.net:6379/', 'https://user:pw@push.example.net/', 'file:///etc/passwd', '', undefined,
   ])('sends nothing to %s', async (endpoint) => {
     const fakeFetch = vi.fn(async () => new Response(null, { status: 201 }))
-    const channel = createWebPushChannel({ vapid, fetch: fakeFetch })
+    const channel = webPushChannel({ vapid, fetch: fakeFetch })
     const result = await channel.send({ body: 'hello' }, { ...subscription, endpoint })
     expect(result).toMatchObject({ ok: false, error: { code: 'invalid_endpoint', retryable: false } })
     expect(fakeFetch).not.toHaveBeenCalled()
@@ -144,7 +144,7 @@ describe('createWebPushChannel', () => {
 
   it('sends only to the hosts the application allows', async () => {
     const fakeFetch = vi.fn(async () => new Response(null, { status: 201 }))
-    const channel = createWebPushChannel({ vapid, fetch: fakeFetch, allowEndpoint: isKnownPushService })
+    const channel = webPushChannel({ vapid, fetch: fakeFetch, allowEndpoint: isKnownPushService })
     const send = async (endpoint: string) => (await channel.send({ body: 'hello' }, { ...subscription, endpoint })).ok
     for (const host of ['fcm.googleapis.com', 'updates.push.services.mozilla.com', 'web.push.apple.com', 'wns2-am3p.notify.windows.com']) {
       expect(await send(`https://${host}/send/abc`)).toBe(true)
@@ -158,14 +158,14 @@ describe('createWebPushChannel', () => {
   it('does not follow a redirect', async () => {
     const fakeFetch = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) =>
       new Response(null, { status: 307, headers: { Location: 'http://127.0.0.1/' } }))
-    const channel = createWebPushChannel({ vapid, fetch: fakeFetch })
+    const channel = webPushChannel({ vapid, fetch: fakeFetch })
     expect(await channel.send({ body: 'hello' }, subscription)).toMatchObject({ ok: false, error: { retryable: false } })
     expect(fakeFetch.mock.calls[0]?.[1]?.redirect).toBe('manual')
   })
 
   it('410-gone → typed expired_subscription Result', async () => {
     const fakeFetch = vi.fn(async () => new Response(null, { status: 410 }))
-    const channel = createWebPushChannel({ vapid, fetch: fakeFetch })
+    const channel = webPushChannel({ vapid, fetch: fakeFetch })
     const result = await channel.send({ body: 'hello' }, subscription)
 
     expect(result).toEqual({

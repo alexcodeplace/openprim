@@ -1,15 +1,16 @@
 import { readFileSync } from 'node:fs'
 import { confirmRefund, type RefundRequest, type RefundResult } from '@openprim/billing'
-import { createPgliteClient } from '@openprim/db/pglite'
-import { appendEntry } from '@openprim/ledger'
+import { pglite } from '@openprim/db/pglite'
+import { dbLedger } from '@openprim/ledger'
 import { eq, sql } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { pushSchema } from '../migrate.js'
 import { refundIntent } from '../schema.js'
-import { createLedgerTable, ledger, paidOrder, schema } from './stripe-refunds.test-support.js'
+import { createLedgerTable, paidOrder, schema } from './stripe-refunds.test-support.js'
 import type { RefundPort } from './types.js'
 
-const db = createPgliteClient({ schema })
+const db = pglite(schema)
+const ledger = dbLedger(db)
 beforeAll(async () => {
   await pushSchema(db)
   await createLedgerTable(db)
@@ -55,7 +56,7 @@ describe('a new refund', () => {
     await order.callers.webhook()
     const again = await order.refund(own)
     if (again.kind !== 'refunded') throw new Error(again.kind)
-    await confirmRefund(again.refundKey, again, { ledger, db })
+    await confirmRefund(again.refundKey, again, { ledger })
     expect(await order.refundEntries()).toEqual([order.oldKeys.webhook()])
     expect(await order.balance()).toBe(4000n)
   })
@@ -132,23 +133,23 @@ it('books a PayPal refund once, however often the shop does it', async () => {
   for (let i = 0; i < 2; i++) {
     const result = await order.refund(paypal)
     if (result.kind !== 'refunded') throw new Error(result.kind)
-    await confirmRefund(result.refundKey, result, { ledger, db })
+    await confirmRefund(result.refundKey, result, { ledger })
   }
-  const { rows } = await db.execute(sql`SELECT count(*)::int AS entries FROM ledger_entries e JOIN refund_intent r ON r.refund_key = e.idempotency_key WHERE r.order_id = ${order.order.id}`) as unknown as { rows: { entries: number }[] }
+  const rows = await db.execute(sql`SELECT count(*)::int AS entries FROM ledger_entries e JOIN refund_intent r ON r.refund_key = e.idempotency_key WHERE r.order_id = ${order.order.id}`)
   expect(rows).toEqual([{ entries: 1 }])
 })
 
 describe('the query of the README', () => {
-  const add = (key: string, delta: bigint) => appendEntry(db, { key, delta, currency: 'EUR', reason: 'refund' })
+  const add = (key: string, delta: bigint) => ledger.append({ key, delta, currency: 'EUR', reason: 'refund' })
   /** As the README says. */
-  const correct = (row: Row) => appendEntry(db, {
+  const correct = (row: Row) => ledger.append({
     key: `correction:${row.refund}:${row.amount}`, delta: BigInt(row.too_much), currency: row.currency, reason: `Refund ${row.refund} was booked twice`,
   })
 
   const readme = readFileSync(new URL('../../README.md', import.meta.url), 'utf8')
   const query = /```sql\n(WITH booked[\s\S]*?)```/.exec(readme)![1]!
   type Row = { refund: string; currency: string; amount: string | number | bigint; too_much: string | number | bigint; keys: string[] }
-  const find = async () => (await db.execute(sql.raw(query)) as unknown as { rows: Row[] }).rows
+  const find = () => db.execute<Row>(sql.raw(query))
 
   it('finds refunds that were booked twice, and the correction ends it', async () => {
     const [twice, purchase, once, open] = [await paidOrder(db), await paidOrder(db), await paidOrder(db), await paidOrder(db)]
@@ -159,7 +160,7 @@ describe('the query of the README', () => {
     await purchase.earlierVersion.refunds()
     await purchase.earlierVersion.books('webhook')
     const [intent] = await db.select().from(refundIntent).where(eq(refundIntent.orderId, purchase.order.id))
-    await appendEntry(db, { key: intent!.refundKey, delta: -6000n, currency: 'EUR', reason: 'refund' })
+    await ledger.append({ key: intent!.refundKey, delta: -6000n, currency: 'EUR', reason: 'refund' })
     await once.callers.shop()
     await once.callers.webhook()
     await open.earlierVersion.losesTheAnswer()

@@ -16,7 +16,7 @@ const REQUIRED_PUBLIC_EXPORTS = new Map([
     '@openprim/db',
     {
       './sqlite/d1': {
-        runtime: ['createD1Client', 'D1BatchError', 'd1AssertPreviousChanges', 'isD1BatchError'],
+        runtime: ['d1', 'D1BatchError', 'd1AssertPreviousChanges', 'isD1BatchError'],
         types: ['D1BatchItem', 'D1PreparedContribution', 'D1BatchResult', 'D1Client'],
       },
     },
@@ -24,18 +24,13 @@ const REQUIRED_PUBLIC_EXPORTS = new Map([
   [
     '@openprim/content',
     {
-      '.': {
-        runtime: [
-          'predictPublishedContentImportCorpus',
-          'prepareStagedContentImportGuardD1',
-          'prepareContentRevisionD1',
-          'prepareStartContentImportD1',
-          'prepareResumeContentImportD1',
-          'preparePublishContentImportD1',
-          'prepareRollbackContentImportD1',
-          'prepareReversePublishedContentImportD1',
-        ],
-        types: [],
+      './migrate': {
+        runtime: ['exportContent', 'importContent', 'previewImport', 'startImport', 'getImport', 'continueImport', 'publishImport', 'undoImport'],
+        types: ['ContentArchive', 'ImportJob', 'StartImportOptions'],
+      },
+      './fields': {
+        runtime: ['loadEntry', 'saveEntry', 'restoreEntryVersion'],
+        types: ['LoadedEntry', 'SaveEntryOptions'],
       },
       './schema': {
         runtime: ['contentSchema'],
@@ -46,18 +41,9 @@ const REQUIRED_PUBLIC_EXPORTS = new Map([
   [
     '@openprim/fields',
     {
-      '.': {
-        runtime: [
-          'predictPublishedFieldsImportCorpus',
-          'prepareStagedFieldsImportGuardD1',
-          'prepareCaptureFieldsRevisionD1',
-          'prepareStartFieldsImportD1',
-          'prepareResumeFieldsImportD1',
-          'preparePublishFieldsImportD1',
-          'prepareRollbackFieldsImportD1',
-          'prepareReversePublishedFieldsImportD1',
-        ],
-        types: [],
+      './migrate': {
+        runtime: ['exportFields', 'previewFieldsImport', 'startFieldsImport', 'getFieldsImport', 'continueFieldsImport', 'publishFieldsImport', 'undoFieldsImport'],
+        types: ['FieldsExportManifest', 'FieldsImportJob', 'FieldsImportInput'],
       },
     },
   ],

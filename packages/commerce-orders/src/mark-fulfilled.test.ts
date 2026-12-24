@@ -1,6 +1,7 @@
 import { eq } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
-import { createPgliteClient } from '@openprim/db/pglite'
+import { pglite } from '@openprim/db/pglite'
+import { system } from '@openprim/util/actor'
 import { claimForCharge } from './claim-for-charge.js'
 import { createOrder } from './create-order.js'
 import { isOrderNotChargeableError } from './errors.js'
@@ -17,7 +18,7 @@ const port: RefundPort = async (req) => ({
 })
 
 async function setup() {
-  const db = createPgliteClient({ schema: ordersSchema })
+  const db = pglite(ordersSchema)
   await pushSchema(db)
   const created = await db.transaction((tx) => createOrder(tx, {
     idempotencyKey: crypto.randomUUID(), buyerRef: { guestEmail: 'buyer@example.com' }, currency: 'USD', priceMode: 'exclusive',
@@ -30,7 +31,7 @@ async function setup() {
     await db.transaction((tx) => markPaid(tx, created.id, 'pi_1'))
   }
   const fulfil = () => db.transaction((tx) => markFulfilled(tx, created.id))
-  const refund = (amount: bigint) => executeRefund(db, created.id, [{ orderLineId: created.lines[0]!.id, qty: 1, amount }], port, { isAdmin: true })
+  const refund = (amount: bigint) => executeRefund(db, system, created.id, [{ orderLineId: created.lines[0]!.id, qty: 1, amount }], port)
   return { db, id: created.id, status, pay, fulfil, refund }
 }
 

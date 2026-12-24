@@ -12,7 +12,6 @@ import {
   QuotaExhaustedError,
   RateLimitError,
   TransientError,
-  setAdapterFactories,
   type AIContentBlock,
   type AIMessage,
   type AIRequest,
@@ -48,8 +47,7 @@ export type GoogleGenAIClient = {
   }
 }
 
-export type GoogleCreds = {
-  apiKey: string
+export type GoogleOptions = {
   createClient?: (apiKey: string) => GoogleGenAIClient
 }
 
@@ -364,7 +362,7 @@ function mapSdkError(err: unknown, provider: string): never {
   const status = typeof record.status === 'number' ? record.status : undefined
   const code = record.code
   const msg = typeof record.message === 'string' ? record.message : ''
-  if (code === 'ECONNRESET' || code === 'ETIMEDOUT' || code === 'ENOTFOUND') throw new TransientError(SAFE_FAILURE, provider, undefined, { reason: 'network' })
+  if (code === 'ECONNRESET' || code === 'ECONNREFUSED' || code === 'ETIMEDOUT' || code === 'ENOTFOUND' || code === 'EAI_AGAIN') throw new TransientError(SAFE_FAILURE, provider, undefined, { reason: 'network' })
   // The SDK's message is often Google's error answer as JSON: read it as the REST path reads its body.
   let answer: unknown = { message: msg }
   try {
@@ -433,8 +431,9 @@ async function googleJsonOrThrow(response: Response, signal?: AbortSignal): Prom
   let parsed: unknown
   try {
     parsed = await readGoogleJson(response, signal)
-  } catch {
+  } catch (error) {
     if (!response.ok) throw classifyGoogleError(response.status, SAFE_FAILURE, 'google', parseRetryAfter(response.headers.get('retry-after')))
+    if (isOutboundFetchError(error) && error.code === 'network') throw new TransientError(SAFE_FAILURE, 'google', undefined, { reason: 'network' })
     throw new GenerationResponseError('google', INVALID_RESPONSE)
   }
   if (!response.ok) {
@@ -449,7 +448,7 @@ async function googleJsonOrThrow(response: Response, signal?: AbortSignal): Prom
   return parsed
 }
 
-async function createGoogleClient(creds: GoogleCreds): Promise<GoogleGenAIClient> {
+async function createGoogleClient(creds: GoogleOptions & { apiKey: string }): Promise<GoogleGenAIClient> {
   if (creds.createClient) return creds.createClient(creds.apiKey)
   if (typeof creds.apiKey !== 'string' || !/^[!-~]{1,8192}$/.test(creds.apiKey)) {
     throw new AuthError(SAFE_FAILURE, 'google')
@@ -566,7 +565,9 @@ const passes = (model: ModelOption, options: ListModelsOptions | undefined): boo
   (options?.output === undefined || model.output === options.output) &&
   (options?.systemInstruction === undefined || model.systemInstruction === options.systemInstruction)
 
-export function makeGoogleAdapter(creds: GoogleCreds) {
+export function google(apiKey: string, options: GoogleOptions = {}) {
+  if (typeof apiKey !== 'string') throw new TypeError('google needs your API key as text')
+  const creds = { ...options, apiKey }
   const capabilities = { provider: 'google', supportsCancellation: true, supportsDeadline: true, supportsJsonOutput: true }
   async function callInternal(req: AIRequest, legacy: boolean): Promise<AIGenerationResponse> {
     assertGenerationCapabilities(capabilities, req)
@@ -674,11 +675,4 @@ export function makeGoogleAdapter(creds: GoogleCreds) {
       return legacyResponse(await callInternal(req, true))
     },
   }
-}
-
-/** Register the google adapter factory with core `getAdapter`. */
-export function registerGoogleAdapter(): void {
-  setAdapterFactories({
-    google: (creds) => makeGoogleAdapter(creds as GoogleCreds),
-  })
 }

@@ -29,11 +29,6 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js",
       "default": "./dist/index.js"
-    },
-    "./ownership": {
-      "types": "./dist/ownership.d.ts",
-      "import": "./dist/ownership.js",
-      "default": "./dist/ownership.js"
     }
   },
   "files": [

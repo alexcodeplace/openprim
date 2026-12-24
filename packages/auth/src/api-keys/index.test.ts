@@ -1,213 +1,114 @@
-import { createD1Client } from '@openprim/db/sqlite/d1'
-import { startD1 } from '@tooling/vitest-config/d1'
-import { describe, expect, it, vi } from 'vitest'
+import { sha256 } from '@openprim/util/crypto'
 import { eq, sql } from 'drizzle-orm'
-import {
-  ApiKeyExpiredError,
-  ApiKeyLastUsedAtUpdateError,
-  ApiKeyOwnerMismatchError,
-  ApiKeyRevokedError,
-  apiKeys,
-  apiKeysSchema,
-  issueApiKey,
-  pushSchema,
-  revokeApiKey,
-  revokeApiKeysForOwner,
-  verifyApiKey,
-} from './index.js'
-import { createTestDb, getApiKeyRecord } from './test-fixture.js'
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { pglite } from '@openprim/db/pglite'
+import { d1 as openprimD1, type PortableQuerier } from '@openprim/db/d1'
+import { startD1 } from '@tooling/vitest-config/d1'
+import { apiKeys, apiKeysSchema, dbApiKeys, pushSchema, type ApiKeys } from './index.js'
 
-describe('auth/api-keys', () => {
-  it('issues a prefix.secret key, stores only the hashed secret, and verifies owner + scopes', async () => {
-    const db = await createTestDb()
-    const issued = await issueApiKey(db, {
-      owner: 'site_123',
-      issuedBy: { owner: 'site_123' },
-      scopes: ['plugin.read', 'plugin.write'],
-    })
+type Db = ReturnType<typeof pglite<typeof apiKeysSchema>>
+type Opened = { db: Db; stop: () => Promise<void> }
 
-    expect(issued.id).toMatch(
-      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
-    )
+async function postgres(): Promise<Opened> {
+  const db = pglite(apiKeysSchema)
+  return { db, stop: () => db.$client.close() }
+}
 
-    const [prefix, secret] = issued.key.split('.')
-    expect(prefix).toBeTruthy()
-    expect(secret).toBeTruthy()
+async function d1(): Promise<Opened> {
+  const { binding, stop } = await startD1()
+  return { db: openprimD1(binding, apiKeysSchema) as unknown as Db, stop }
+}
 
-    const row = await getApiKeyRecord(db, issued.id)
-    expect(row).toBeDefined()
-    expect(row?.prefix).toBe(prefix)
-    expect(row?.secretHash).not.toBe(secret)
-    expect(row?.revokedAt).toBeNull()
-    expect(row?.expiresAt).toBeNull()
+describe.each([['Postgres', postgres], ['D1', d1]])('API keys on %s', (name, open) => {
+  let opened: Opened
+  let keys: ApiKeys
+  const issue = (owner: string, expiresAt?: Date) => keys.issue({ owner, capabilities: ['orders.read'], expiresAt })
 
-    await expect(verifyApiKey(db, issued.key)).resolves.toEqual({
-      id: issued.id,
-      owner: 'site_123',
-      scopes: ['plugin.read', 'plugin.write'],
-    })
-  })
-
-  it('returns null for a wrong secret', async () => {
-    const db = await createTestDb()
-    const issued = await issueApiKey(db, {
-      owner: 'site_123',
-      issuedBy: { owner: 'site_123' },
-      scopes: ['plugin.read'],
-    })
-    const [prefix] = issued.key.split('.')
-
-    await expect(verifyApiKey(db, `${prefix}.wrong-secret`)).resolves.toBeNull()
-  })
-
-  it('returns null for an unknown prefix', async () => {
-    const db = await createTestDb()
-    const issued = await issueApiKey(db, {
-      owner: 'site_123',
-      issuedBy: { owner: 'site_123' },
-      scopes: ['plugin.read'],
-    })
-    const [, secret] = issued.key.split('.')
-
-    await expect(verifyApiKey(db, `unknown-prefix.${secret}`)).resolves.toBeNull()
-  })
-
-  it('preserves scopes exactly as issued', async () => {
-    const db = await createTestDb()
-    const scopes = ['plugin.read', 'reports.export', 'reports.export']
-    const issued = await issueApiKey(db, {
-      owner: 'site_456',
-      issuedBy: { owner: 'site_456' },
-      scopes,
-    })
-
-    await expect(verifyApiKey(db, issued.key)).resolves.toEqual({
-      id: issued.id,
-      owner: 'site_456',
-      scopes,
-    })
-  })
-
-  it('rejects issuing a key for an owner different from the authenticated issuer', async () => {
-    const db = await createTestDb()
-
-    await expect(
-      issueApiKey(db, {
-        owner: 'site_456',
-        issuedBy: { owner: 'site_123' },
-        scopes: ['plugin.read'],
-      }),
-    ).rejects.toBeInstanceOf(ApiKeyOwnerMismatchError)
-  })
-
-  it('rejects revoked keys with a typed error', async () => {
-    const db = await createTestDb()
-    const issued = await issueApiKey(db, {
-      owner: 'site_123',
-      issuedBy: { owner: 'site_123' },
-      scopes: ['plugin.read'],
-    })
-
-    await db.update(apiKeys).set({ revokedAt: new Date() }).where(eq(apiKeys.id, issued.id))
-
-    await expect(verifyApiKey(db, issued.key)).rejects.toBeInstanceOf(ApiKeyRevokedError)
-  })
-
-  it('ends one key or every key of an owner, and never those of somebody else', async () => {
-    const db = await createTestDb()
-    const issue = (owner: string) => issueApiKey(db, { owner, issuedBy: { owner }, scopes: ['plugin.read'] })
-    const [first, second, third, other] = [await issue('a'), await issue('a'), await issue('a'), await issue('b')]
-
-    expect(await revokeApiKey(db, { id: first.id, owner: 'b' })).toBe(false)
-    expect(await revokeApiKey(db, { id: first.id, owner: 'a' })).toBe(true)
-    expect(await revokeApiKey(db, { id: first.id, owner: 'a' })).toBe(false)
-    await expect(verifyApiKey(db, first.key)).rejects.toBeInstanceOf(ApiKeyRevokedError)
-    await expect(verifyApiKey(db, second.key)).resolves.not.toBeNull()
-
-    expect(await revokeApiKeysForOwner(db, 'a')).toBe(2)
-    await expect(verifyApiKey(db, third.key)).rejects.toBeInstanceOf(ApiKeyRevokedError)
-    await expect(verifyApiKey(db, other.key)).resolves.not.toBeNull()
-  })
-
-  it('refuses the key of an owner who is not active', async () => {
-    const db = await createTestDb()
-    const issued = await issueApiKey(db, { owner: 'a', issuedBy: { owner: 'a' }, scopes: ['plugin.read'] })
-    await expect(verifyApiKey(db, issued.key, { isOwnerActive: (owner) => owner === 'a' })).resolves.not.toBeNull()
-    await expect(verifyApiKey(db, issued.key, { isOwnerActive: async () => false })).resolves.toBeNull()
-    await expect(verifyApiKey(db, issued.key, { isOwnerActive: () => { throw new Error('directory down') } })).rejects.toThrow('directory down')
-  })
-
-  it('counts an expiry date that cannot be read as expired', async () => {
-    const db = await createTestDb()
-    const issued = await issueApiKey(db, { owner: 'a', issuedBy: { owner: 'a' }, scopes: ['plugin.read'] })
-    await db.update(apiKeys).set({ expiresAt: sql`'-infinity'::timestamptz` }).where(eq(apiKeys.id, issued.id))
-    await expect(verifyApiKey(db, issued.key)).rejects.toBeInstanceOf(ApiKeyExpiredError)
-  })
-
-  it('rejects expired keys with a typed error', async () => {
-    const db = await createTestDb()
-    const issued = await issueApiKey(db, {
-      owner: 'site_123',
-      issuedBy: { owner: 'site_123' },
-      scopes: ['plugin.read'],
-      expiresAt: new Date('2026-01-01T00:00:00.000Z'),
-    })
-
-    await expect(
-      verifyApiKey(db, issued.key, { now: new Date('2026-01-02T00:00:00.000Z') }),
-    ).rejects.toBeInstanceOf(ApiKeyExpiredError)
-  })
-
-  it('reports last-used update failures without failing authentication', async () => {
-    const db = await createTestDb()
-    const issued = await issueApiKey(db, {
-      owner: 'site_123',
-      issuedBy: { owner: 'site_123' },
-      scopes: ['plugin.read'],
-    })
-    const onLastUsedAtUpdateError = vi.fn()
-    const failingDb = new Proxy(db, {
-      get(target, property, receiver) {
-        if (property === 'update') {
-          return () => {
-            throw new Error('db unavailable')
-          }
-        }
-        return Reflect.get(target, property, receiver)
-      },
-    }) as typeof db
-
-    await expect(
-      verifyApiKey(failingDb, issued.key, { onLastUsedAtUpdateError }),
-    ).resolves.toEqual({
-      id: issued.id,
-      owner: 'site_123',
-      scopes: ['plugin.read'],
-    })
-    expect(onLastUsedAtUpdateError).toHaveBeenCalledWith(expect.any(ApiKeyLastUsedAtUpdateError))
-  })
-})
-
-describe('auth/api-keys on D1', () => {
-  it('issues, verifies, expires and revokes keys', async () => {
-    const { binding, stop } = await startD1()
-    try {
-      const db = createD1Client(binding, { schema: apiKeysSchema })
-      await pushSchema(db)
-      await pushSchema(db) // can run again
-      const issue = (owner: string, expiresAt?: Date) => issueApiKey(db, { owner, issuedBy: { owner }, scopes: ['read'], expiresAt })
-      const [first, second, other] = [await issue('ann'), await issue('ann'), await issue('bob')]
-      expect(await verifyApiKey(db, first.key)).toEqual({ id: first.id, owner: 'ann', scopes: ['read'] })
-      expect(await verifyApiKey(db, `${first.key}x`)).toBeNull()
-      const old = await issue('ann', new Date(Date.now() - 1000))
-      await expect(verifyApiKey(db, old.key)).rejects.toBeInstanceOf(ApiKeyExpiredError)
-      expect(await revokeApiKey(db, { id: first.id, owner: 'bob' })).toBe(false)
-      expect(await revokeApiKey(db, { id: first.id, owner: 'ann' })).toBe(true)
-      expect(await revokeApiKeysForOwner(db, 'ann')).toBe(2)
-      await expect(verifyApiKey(db, second.key)).rejects.toBeInstanceOf(ApiKeyRevokedError)
-      expect(await verifyApiKey(db, other.key)).toMatchObject({ owner: 'bob' })
-    } finally {
-      await stop()
-    }
+  beforeAll(async () => {
+    opened = await open()
+    await pushSchema(opened.db as PortableQuerier<typeof apiKeysSchema>)
+    await pushSchema(opened.db as PortableQuerier<typeof apiKeysSchema>) // can run again
+    keys = dbApiKeys(opened.db)
   }, 60_000)
+  beforeEach(async () => { await opened.db.execute(sql`DELETE FROM api_keys`) })
+  afterAll(async () => opened?.stop())
+
+  it('shows a key once, keeps only the hash of its secret, and says whose it is', async () => {
+    const { id, key } = await keys.issue({ owner: 'acme', capabilities: ['orders.read', 'orders.write'] })
+    const [prefix, secret] = key.split('.')
+    const [row] = await opened.db.select().from(apiKeys).where(eq(apiKeys.id, id))
+    expect(row).toMatchObject({ prefix, secretHash: await sha256(secret!), expiresAt: null, revokedAt: null })
+    expect(await keys.verify(key)).toEqual({ id, owner: 'acme', capabilities: ['orders.read', 'orders.write'] })
+  })
+
+  it('takes a key that an earlier version saved', async () => {
+    await opened.db.insert(apiKeys).values({
+      id: 'old', prefix: 'prefix', secretHash: await sha256('secret'), owner: 'acme', scopes: '["orders.read"]', createdAt: new Date(), lastUsedAt: null, revokedAt: null, expiresAt: null,
+    })
+    expect(await keys.verify('prefix.secret')).toEqual({ id: 'old', owner: 'acme', capabilities: ['orders.read'] })
+  })
+
+  it('knows no key that is wrong, revoked or too old', async () => {
+    const { id, key } = await issue('acme')
+    const [prefix, secret] = key.split('.')
+    const old = await issue('acme', new Date(Date.now() - 1000))
+    for (const wrong of ['', '.', 'x', prefix!, `${prefix}.`, `${prefix}.wrong`, `other.${secret}`, `${key}.x`, `${key}x`, old.key]) expect(await keys.verify(wrong)).toBeNull()
+    for (const missing of [undefined, null]) expect(await keys.verify(missing as never)).toBeNull()
+    expect(await keys.revoke({ id, owner: 'acme' })).toBe(true)
+    expect(await keys.verify(key)).toBeNull()
+  })
+
+  it.runIf(name === 'D1')('takes a date that can not be read for one that is over', async () => {
+    const { key } = await issue('acme', new Date(Date.now() + 60_000))
+    expect(await keys.verify(key)).not.toBeNull()
+    await opened.db.execute(sql`UPDATE api_keys SET expires_at = 'tomorrow'`)
+    expect(await keys.verify(key)).toBeNull()
+  })
+
+  it('revokes one key or all keys of an owner, and never those of somebody else', async () => {
+    const [first, second, other] = [await issue('ann'), await issue('ann'), await issue('bob')]
+    expect(await keys.revoke({ id: first.id, owner: 'bob' })).toBe(false)
+    expect(await keys.revoke({ id: first.id, owner: 'ann' })).toBe(true)
+    expect(await keys.revoke({ id: first.id, owner: 'ann' })).toBe(false)
+    expect(await keys.verify(second.key)).not.toBeNull()
+    await keys.revokeAll('ann')
+    expect(await keys.verify(second.key)).toBeNull()
+    expect(await keys.verify(other.key)).toMatchObject({ owner: 'bob' })
+  })
+
+  it('lists the keys of one owner or of everybody, page by page, without revoked ones and without secrets', async () => {
+    const ids = [(await issue('ann')).id, (await issue('ann')).id, (await issue('bob')).id]
+    await keys.revoke({ id: (await issue('ann')).id, owner: 'ann' })
+    const { items, nextCursor } = await keys.list({ owner: 'ann' })
+    expect(items.map(({ id }) => id).sort()).toEqual(ids.slice(0, 2).sort())
+    expect(items[0]).toEqual({ id: expect.any(String), owner: 'ann', capabilities: ['orders.read'], createdAt: expect.any(Date), expiresAt: null, lastUsedAt: null })
+    expect(nextCursor).toBeNull()
+    const first = await keys.list({ limit: 2 })
+    const second = await keys.list({ limit: 2, cursor: first.nextCursor })
+    expect([...first.items, ...second.items].map(({ id }) => id).sort()).toEqual([...ids].sort())
+    expect(second.nextCursor).toBeNull()
+  })
+
+  it('notes when a key was used, at most once an hour', async () => {
+    const { key } = await issue('ann')
+    const used = async () => (await keys.list()).items[0]!.lastUsedAt
+    await keys.verify(key)
+    const first = await used()
+    expect(first).toBeInstanceOf(Date)
+    await keys.verify(key)
+    expect(await used()).toEqual(first)
+  })
+
+  it('refuses the key of an owner who is not active, and passes an error on', async () => {
+    const { key } = await issue('ann')
+    const verify = (isOwnerActive: (owner: string) => boolean | Promise<boolean>) => dbApiKeys(opened.db, { isOwnerActive }).verify(key)
+    expect(await verify((owner) => owner === 'ann')).not.toBeNull()
+    expect(await verify(async () => false)).toBeNull()
+    await expect(verify(() => { throw new Error('directory down') })).rejects.toThrow('directory down')
+  })
+
+  it('needs an owner and capabilities with a name', async () => {
+    await expect(keys.issue({ owner: ' ', capabilities: [] })).rejects.toThrow('owner must not be empty')
+    await expect(keys.issue({ owner: 'ann', capabilities: [''] })).rejects.toThrow('a capability must not be empty')
+  })
 })

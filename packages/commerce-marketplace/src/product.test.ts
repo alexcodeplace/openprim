@@ -24,7 +24,7 @@ describe('createVendorProduct', () => {
     const vendorB = await seedApprovedVendor(db, USER_B, 'Shop B')
 
     const created = await db.transaction((tx) =>
-      createVendorProduct(tx, { userId: USER_A }, {
+      createVendorProduct(tx, { userId: USER_A, capabilities: [] }, {
         ...PRODUCT_INPUT,
         vendorId: vendorB.id,
       }),
@@ -45,7 +45,7 @@ describe('createVendorProduct', () => {
 
     await expect(
       db.transaction((tx) =>
-        createVendorProduct(tx, { userId: USER_A }, PRODUCT_INPUT),
+        createVendorProduct(tx, { userId: USER_A, capabilities: [] }, PRODUCT_INPUT),
       ),
     ).rejects.toSatisfy((e) => isVendorStateError(e))
 
@@ -55,17 +55,17 @@ describe('createVendorProduct', () => {
       .where(eq(product.vendorId, pending.id))
     expect(rows[0]?.count ?? 0).toBe(0)
 
-    await db.transaction((tx) => suspendVendor(tx, pending.id, ADMIN))
+    await db.transaction((tx) => suspendVendor(tx, ADMIN, pending.id))
 
     const suspended = await db.transaction((tx) =>
       applyAsVendor(tx, { ownerUserId: USER_B, name: 'Shop B' }),
     )
-    await db.transaction((tx) => approveVendor(tx, suspended.id, ADMIN))
-    await db.transaction((tx) => suspendVendor(tx, suspended.id, ADMIN))
+    await db.transaction((tx) => approveVendor(tx, ADMIN, suspended.id))
+    await db.transaction((tx) => suspendVendor(tx, ADMIN, suspended.id))
 
     await expect(
       db.transaction((tx) =>
-        createVendorProduct(tx, { userId: USER_B }, { ...PRODUCT_INPUT, slug: 'widget-b' }),
+        createVendorProduct(tx, { userId: USER_B, capabilities: [] }, { ...PRODUCT_INPUT, slug: 'widget-b' }),
       ),
     ).rejects.toSatisfy((e) => isVendorStateError(e))
   })
@@ -77,11 +77,11 @@ describe('updateVendorProduct', () => {
     await seedApprovedVendor(db, USER_A, 'Shop A')
 
     const created = await db.transaction((tx) =>
-      createVendorProduct(tx, { userId: USER_A }, PRODUCT_INPUT),
+      createVendorProduct(tx, { userId: USER_A, capabilities: [] }, PRODUCT_INPUT),
     )
 
     const updated = await db.transaction((tx) =>
-      updateVendorProduct(tx, { userId: USER_A }, created.id, {
+      updateVendorProduct(tx, { userId: USER_A, capabilities: [] }, created.id, {
         title: 'Widget A Updated',
         status: 'active',
       }),
@@ -99,7 +99,7 @@ describe('updateVendorProduct', () => {
     await seedApprovedVendor(db, USER_B, 'Shop B')
 
     const productA = await db.transaction((tx) =>
-      createVendorProduct(tx, { userId: USER_A }, PRODUCT_INPUT),
+      createVendorProduct(tx, { userId: USER_A, capabilities: [] }, PRODUCT_INPUT),
     )
 
     const fakeId = '88888888-8888-4888-8888-888888888888'
@@ -107,7 +107,7 @@ describe('updateVendorProduct', () => {
     let crossError: unknown
     try {
       await db.transaction((tx) =>
-        updateVendorProduct(tx, { userId: USER_B }, productA.id, { title: 'Stolen' }),
+        updateVendorProduct(tx, { userId: USER_B, capabilities: [] }, productA.id, { title: 'Stolen' }),
       )
     } catch (e) {
       crossError = e
@@ -116,7 +116,7 @@ describe('updateVendorProduct', () => {
     let fakeError: unknown
     try {
       await db.transaction((tx) =>
-        updateVendorProduct(tx, { userId: USER_B }, fakeId, { title: 'Stolen' }),
+        updateVendorProduct(tx, { userId: USER_B, capabilities: [] }, fakeId, { title: 'Stolen' }),
       )
     } catch (e) {
       fakeError = e
@@ -138,14 +138,14 @@ describe('updateVendorProduct', () => {
     const db = await freshDb()
     const vendorRow = await seedApprovedVendor(db, USER_A, 'Shop A')
     const created = await db.transaction((tx) =>
-      createVendorProduct(tx, { userId: USER_A }, PRODUCT_INPUT),
+      createVendorProduct(tx, { userId: USER_A, capabilities: [] }, PRODUCT_INPUT),
     )
 
-    await db.transaction((tx) => suspendVendor(tx, vendorRow.id, ADMIN))
+    await db.transaction((tx) => suspendVendor(tx, ADMIN, vendorRow.id))
 
     await expect(
       db.transaction((tx) =>
-        updateVendorProduct(tx, { userId: USER_A }, created.id, { title: 'Blocked' }),
+        updateVendorProduct(tx, { userId: USER_A, capabilities: [] }, created.id, { title: 'Blocked' }),
       ),
     ).rejects.toSatisfy((e) => isVendorStateError(e))
 
@@ -164,7 +164,7 @@ describe('updateVendorProduct', () => {
     const vendorB = await seedApprovedVendor(db, USER_B, 'Shop B')
 
     const created = await db.transaction((tx) =>
-      createVendorProduct(tx, { userId: USER_A }, PRODUCT_INPUT),
+      createVendorProduct(tx, { userId: USER_A, capabilities: [] }, PRODUCT_INPUT),
     )
 
     // vendorId is NOT part of ProductPatch — a forged value is IGNORED (taken from
@@ -174,7 +174,7 @@ describe('updateVendorProduct', () => {
     }
 
     const updated = await db.transaction((tx) =>
-      updateVendorProduct(tx, { userId: USER_A }, created.id, forcedPatch),
+      updateVendorProduct(tx, { userId: USER_A, capabilities: [] }, created.id, forcedPatch),
     )
     expect(updated.vendorId).toBe(vendorA.id)
 

@@ -1,10 +1,20 @@
 # Commerce catalog
 
+Products, variants, categories and prices in any currency for an ecommerce app in TypeScript, in your own Postgres with Drizzle. Visitors see what's published, and your admin pages see the rest.
+
 More on the package page: [openprim.net/packages/commerce-catalog](https://openprim.net/packages/commerce-catalog)
 
-Native product, variant, explicit currency pricing and public/admin read contracts. The root
-module is headless; optional capabilities are separate public subpaths. Use the documented
-schema/migrations and native write operations, not application-private copies of the engine.
+## Lists
+
+```ts
+import { listProducts } from '@openprim/commerce-catalog'
+
+const { items, nextCursor } = await listProducts(db, { audience: 'public', category: 'mugs', limit: 24 })
+const next = nextCursor && await listProducts(db, { audience: 'public', category: 'mugs', limit: 24, cursor: nextCursor })
+```
+
+The oldest products come first, so new ones are at the end and every product comes once. `total: true` also counts all that match. A cursor
+that isn't one of ours is a `ProductValidationError`.
 
 ## Bounded batch reads
 
@@ -20,3 +30,7 @@ price modes. A public batch excludes unpublished products and archived variants.
 and seller eligibility beyond generic catalog publication are separate owner capabilities,
 including commerce-marketplace/catalog. The batch is a read operation, not a stock hold or
 an immutable checkout price guarantee.
+
+Native product, variant, explicit currency pricing and public/admin read contracts. The root
+module is headless; optional capabilities are separate public subpaths. Use the documented
+schema/migrations and native write operations, not application-private copies of the engine.

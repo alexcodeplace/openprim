@@ -6,6 +6,7 @@ import {
   isOrderIdempotencyConflictError,
   isOrderNotFoundError,
 } from '@openprim/commerce-orders'
+import type { PromoRejectReason } from '@openprim/commerce-promotions'
 import type { StaleSplit } from './types.js'
 
 export type CheckoutValidationReason =
@@ -16,6 +17,12 @@ export type CheckoutValidationReason =
   | 'INVALID_CHARGE_KEY'
   | 'UNKNOWN_COUNTRY'
   | 'INVALID_QTY'
+  /** The promo code doesn't work for this cart. `promo` says why. */
+  | 'PROMO_REJECTED'
+  /** The buyer has to choose how it is shipped. */
+  | 'DELIVERY_REQUIRED'
+  /** The buyer saw another total. `total` is the new one. Show it, and ask again. */
+  | 'TOTAL_CHANGED'
 
 function httpStatusForCheckoutValidation(
   reason: CheckoutValidationReason,
@@ -27,15 +34,22 @@ function httpStatusForCheckoutValidation(
     case 'INVALID_QTY':
       return 400
     case 'STALE_ITEMS':
+    case 'TOTAL_CHANGED':
       return 409
     case 'CURRENCY_MISMATCH':
     case 'UNKNOWN_COUNTRY':
+    case 'PROMO_REJECTED':
+    case 'DELIVERY_REQUIRED':
       return 422
   }
 }
 
 export class CheckoutValidationError extends Error {
   get publicError() { return { code: this.code, status: this.httpStatus } }
+  /** The input to look at again, for your form. */
+  get field(): string | undefined {
+    return this.reason === 'PROMO_REJECTED' ? 'promoCode' : this.reason === 'DELIVERY_REQUIRED' ? 'delivery' : undefined
+  }
   override readonly name = 'CheckoutValidationError'
   readonly code = 'CHECKOUT_VALIDATION' as const
   readonly httpStatus: 400 | 409 | 422
@@ -43,6 +57,8 @@ export class CheckoutValidationError extends Error {
   constructor(
     readonly reason: CheckoutValidationReason,
     readonly stale?: StaleSplit,
+    readonly promo?: PromoRejectReason,
+    readonly total?: bigint,
   ) {
     super(`checkout validation failed: ${reason}`)
     this.httpStatus = httpStatusForCheckoutValidation(reason)

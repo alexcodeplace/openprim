@@ -83,7 +83,7 @@ describe('audit consumer fixture (Gate 3 — real writes/lists through the publi
     expect(human).toEqual({ logged: true, id: expect.any(String) })
     expect(system).toEqual({ logged: true, id: expect.any(String) })
 
-    const page = await listAudit(db, { tenant: 'tenant-9' })
+    const page = await listAudit(db, { tenantId: 'tenant-9' })
     expect(page.items.map((r) => r.action).sort()).toEqual([
       'job.retention_sweep',
       'tenant.suspend',
@@ -114,12 +114,12 @@ describe('audit consumer fixture (Gate 3 — real writes/lists through the publi
       tenantId: 't-1',
     })
 
-    const page1 = await listAudit(db, { tenant: 't-1', entityType: 'invoice', limit: 2 })
+    const page1 = await listAudit(db, { tenantId: 't-1', entityType: 'invoice', limit: 2 })
     expect(page1.items.map((r) => r.entityId)).toEqual(['inv-4', 'inv-3'])
     expect(page1.nextCursor).not.toBeNull()
 
     const page2 = await listAudit(db, {
-      tenant: 't-1',
+      tenantId: 't-1',
       entityType: 'invoice',
       limit: 2,
       cursor: page1.nextCursor ?? undefined,
@@ -127,7 +127,7 @@ describe('audit consumer fixture (Gate 3 — real writes/lists through the publi
     expect(page2.items.map((r) => r.entityId)).toEqual(['inv-2', 'inv-1'])
 
     const page3 = await listAudit(db, {
-      tenant: 't-1',
+      tenantId: 't-1',
       entityType: 'invoice',
       limit: 2,
       cursor: page2.nextCursor ?? undefined,

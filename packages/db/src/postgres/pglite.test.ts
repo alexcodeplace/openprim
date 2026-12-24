@@ -7,7 +7,7 @@ import {
   isTransactionCapabilityError,
   type PostgresTransaction,
 } from '../index.js'
-import { createPgliteClient } from './pglite.js'
+import { pglite } from './pglite.js'
 
 const users = pgTable('users', {
   id: integer('id').primaryKey().generatedAlwaysAsIdentity(),
@@ -17,7 +17,7 @@ const users = pgTable('users', {
 const schema = { users }
 
 it('round-trips insert and relational query typed from schema', async () => {
-  const db = createPgliteClient({ schema })
+  const db = pglite(schema)
 
   await db.execute(
     sql`CREATE TABLE users (id integer PRIMARY KEY GENERATED ALWAYS AS IDENTITY, name text NOT NULL)`,
@@ -30,7 +30,7 @@ it('round-trips insert and relational query typed from schema', async () => {
 })
 
 it('rolls back when .transaction() callback throws', async () => {
-  const db = createPgliteClient({ schema })
+  const db = pglite(schema)
 
   await db.execute(
     sql`CREATE TABLE users (id integer PRIMARY KEY GENERATED ALWAYS AS IDENTITY, name text NOT NULL)`,
@@ -48,7 +48,7 @@ it('rolls back when .transaction() callback throws', async () => {
 })
 
 it('rejects independent and completed transaction capabilities before effects', async () => {
-  const db = createPgliteClient({ schema })
+  const db = pglite(schema)
   await db.execute(
     sql`CREATE TABLE users (id integer PRIMARY KEY GENERATED ALWAYS AS IDENTITY, name text NOT NULL)`,
   )
@@ -136,7 +136,7 @@ it('rejects independent and completed transaction capabilities before effects', 
 })
 
 it('mints a distinct nested identity and restores the outer identity', async () => {
-  const db = createPgliteClient({ schema })
+  const db = pglite(schema)
   let nested: PostgresTransaction<typeof schema> | undefined
 
   await db.transaction(async (outer) => {
@@ -169,7 +169,7 @@ it('mints a distinct nested identity and restores the outer identity', async () 
 })
 
 it('composes queries in a transaction as it does outside one', async () => {
-  const db = createPgliteClient({ schema })
+  const db = pglite(schema)
   await db.execute(
     sql`CREATE TABLE users (id integer PRIMARY KEY GENERATED ALWAYS AS IDENTITY, name text NOT NULL)`,
   )

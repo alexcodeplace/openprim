@@ -1,8 +1,6 @@
 import { and, eq, sql } from 'drizzle-orm'
 import type { Querier } from '@openprim/db'
-import { isD1BatchError } from '@openprim/db/sqlite/d1'
-import type { Actor } from './authz.js'
-import { assertCanManageMenus } from './authz.js'
+import { assertCan, type Actor } from '@openprim/util/actor'
 import { on, type MenusDb } from './db.js'
 import {
   MenuCycleError,
@@ -14,9 +12,8 @@ import {
 import { MAX_ITEMS_PER_MENU, MAX_MENU_DEPTH } from './limits.js'
 import type { MenuItemRow, MenuTarget } from './model.js'
 import { rowToItem } from './read.js'
-import { menuItems, menus, type MenusSchema } from './schema.js'
-import { changeMenuTree, type ItemRecord } from './tree-change.js'
-import { withMenuTreeLock } from './tree-lock.js'
+import { menuItems, type MenusSchema } from './schema.js'
+import { changeMenu, type ChangeOptions, type ItemRecord } from './tree-change.js'
 import { assertAllowedMenuUrl } from './url-scheme.js'
 
 function nowMs(): number {
@@ -62,11 +59,6 @@ async function getItem(db: MenusDb, itemId: string): Promise<ItemRecord> {
   return row
 }
 
-async function assertMenuExists(db: Querier<MenusSchema>, menuId: string): Promise<void> {
-  const [row] = await db.select({ id: menus.id }).from(menus).where(eq(menus.id, menuId)).limit(1)
-  if (!row) throw new MenuNotFoundError('menu', menuId)
-}
-
 function findItem(items: readonly ItemRecord[], itemId: string): ItemRecord {
   const item = items.find(({ id }) => id === itemId)
   if (!item) throw new MenuNotFoundError('item', itemId)
@@ -104,89 +96,74 @@ function setPositions(q: Querier<MenusSchema>, menuId: string, orderedIds: reado
   return setNumbers(q, menuId, 'position', orderedIds.map((id, position) => [id, position]))
 }
 
-function hasPgSqlState(err: unknown, code: string): boolean {
-  if (typeof err !== 'object' || err === null) return false
-  const rec = err as { code?: unknown; cause?: unknown }
-  if (rec.code === code) return true
-  if (rec.cause !== undefined) return hasPgSqlState(rec.cause, code)
-  return false
-}
-
-/** True for a missing menu or parent: Postgres SQLSTATE `23503` on `err` or a nested `cause`, or the message of D1. */
-export function isForeignKeyViolation(err: unknown): boolean {
-  return hasPgSqlState(err, '23503') || (isD1BatchError(err) && err.detail.includes('FOREIGN KEY constraint failed'))
-}
-
 export async function addMenuItem(
   db: MenusDb,
   actor: Actor,
   menuId: string,
   input: { parentId?: string; label: string; target: MenuTarget },
+  { onChange }: ChangeOptions = {},
 ): Promise<MenuItemRow> {
-  assertCanManageMenus(actor)
+  assertCan(actor, 'menus.manage')
   validateTarget(input.target)
-  try {
-    return await changeMenuTree(db, menuId, async (items, q) => {
-      await assertMenuExists(q, menuId)
-      if (items.length >= MAX_ITEMS_PER_MENU) throw new MenuLimitExceededError(MAX_ITEMS_PER_MENU)
+  return changeMenu(db, actor, { menuId, onChange }, ({ menu, items, q }) => {
+    if (!menu) throw new MenuNotFoundError('menu', menuId)
+    if (items.length >= MAX_ITEMS_PER_MENU) throw new MenuLimitExceededError(MAX_ITEMS_PER_MENU)
 
-      const parentId = input.parentId ?? null
-      const depth = parentId === null ? 0 : findItem(items, parentId).depth + 1
-      if (depth >= MAX_MENU_DEPTH) throw new MenuDepthExceededError(MAX_MENU_DEPTH)
+    const parentId = input.parentId ?? null
+    const depth = parentId === null ? 0 : findItem(items, parentId).depth + 1
+    if (depth >= MAX_MENU_DEPTH) throw new MenuDepthExceededError(MAX_MENU_DEPTH)
 
-      const ts = nowMs()
-      const row = {
-        id: newId(),
-        menuId,
-        parentId,
-        position: childIds(items, parentId).length,
-        depth,
-        label: input.label,
-        ...targetColumns(input.target),
-        openInNew: input.target.openInNew ?? false,
-        createdAtMs: ts,
-        updatedAtMs: ts,
-      }
-      return { writes: [q.insert(menuItems).values(row)], result: rowToItem(row) }
-    })
-  } catch (err) {
-    if (isForeignKeyViolation(err)) throw new MenuNotFoundError('menu', menuId)
-    throw err
-  }
+    const ts = nowMs()
+    const row = {
+      id: newId(),
+      menuId,
+      parentId,
+      position: childIds(items, parentId).length,
+      depth,
+      label: input.label,
+      ...targetColumns(input.target),
+      openInNew: input.target.openInNew ?? false,
+      createdAtMs: ts,
+      updatedAtMs: ts,
+    }
+    return { action: 'item.added', itemId: row.id, writes: [q.insert(menuItems).values(row)], result: rowToItem(row) }
+  })
 }
 
+/** Changes what is in the patch. The rest of the item stays. */
 export async function updateMenuItem(
   db: MenusDb,
   actor: Actor,
   itemId: string,
   patch: { label?: string; target?: MenuTarget; openInNew?: boolean },
+  { onChange }: ChangeOptions = {},
 ): Promise<MenuItemRow> {
-  assertCanManageMenus(actor)
-  if (patch.target) validateTarget(patch.target)
-  // What the patch leaves out is undefined here and stays out of the statement, so it can't undo the edit of somebody else.
-  // On PostgreSQL it waits for whoever saves the whole menu, because that writes every item again.
+  assertCan(actor, 'menus.manage')
+  const { target } = patch
+  if (target) validateTarget(target)
   const { menuId } = await getItem(db, itemId)
-  const [updated] = await withMenuTreeLock(db, menuId, async (q) => q
-    .update(menuItems)
-    .set({
-      label: patch.label ?? undefined,
-      ...(patch.target && targetColumns(patch.target)),
-      openInNew: patch.target?.openInNew ?? patch.openInNew ?? undefined,
-      updatedAtMs: nowMs(),
-    })
-    .where(eq(menuItems.id, itemId))
-    .returning())
-  if (!updated) throw new MenuNotFoundError('item', itemId)
-  return rowToItem(updated)
+  return changeMenu(db, actor, { menuId, onChange }, ({ items, q }) => {
+    const item = findItem(items, itemId)
+    const openInNew = target?.openInNew ?? patch.openInNew
+    const values = {
+      ...(patch.label === undefined ? {} : { label: patch.label }),
+      ...(target ? targetColumns(target) : {}),
+      ...(openInNew === undefined ? {} : { openInNew }),
+      updatedAtMs: Math.max(nowMs(), item.updatedAtMs + 1), // so that everybody who read it before notices
+    }
+    return { action: 'item.updated', itemId, writes: [q.update(menuItems).set(values).where(eq(menuItems.id, itemId))], result: rowToItem({ ...item, ...values }) }
+  })
 }
 
-export async function removeMenuItem(db: MenusDb, actor: Actor, itemId: string): Promise<void> {
-  assertCanManageMenus(actor)
+export async function removeMenuItem(db: MenusDb, actor: Actor, itemId: string, { onChange }: ChangeOptions = {}): Promise<void> {
+  assertCan(actor, 'menus.manage')
   const { menuId } = await getItem(db, itemId)
-  await changeMenuTree(db, menuId, (items, q) => {
+  await changeMenu(db, actor, { menuId, onChange }, ({ items, q }) => {
     const { parentId } = findItem(items, itemId)
     const siblings = childIds(items, parentId).filter((id) => id !== itemId)
     return {
+      action: 'item.removed',
+      itemId,
       writes: [q.delete(menuItems).where(eq(menuItems.id, itemId)), setPositions(q, menuId, siblings)],
       result: undefined,
     }
@@ -198,12 +175,13 @@ export async function moveMenuItem(
   actor: Actor,
   itemId: string,
   input: { newParentId: string | null; newPosition: number },
+  { onChange }: ChangeOptions = {},
 ): Promise<MenuItemRow> {
-  assertCanManageMenus(actor)
+  assertCan(actor, 'menus.manage')
   const { newParentId, newPosition } = input
   if (!Number.isInteger(newPosition)) throw new MenuValidationError('newPosition', 'must be an integer')
   const { menuId } = await getItem(db, itemId)
-  return changeMenuTree(db, menuId, (items, q) => {
+  return changeMenu(db, actor, { menuId, onChange }, ({ items, q }) => {
     const item = findItem(items, itemId)
     const depth = newParentId === null ? 0 : findItem(items, newParentId).depth + 1
     const levels = levelsUnder(items, itemId)
@@ -223,7 +201,7 @@ export async function moveMenuItem(
       q.update(menuItems).set(place).where(eq(menuItems.id, itemId)),
       setNumbers(q, menuId, 'depth', levels.flatMap((ids, level) => ids.map((id): [string, number] => [id, depth + level + 1]))),
     ]
-    return { writes, result: rowToItem({ ...item, ...place }) }
+    return { action: 'item.moved', itemId, writes, result: rowToItem({ ...item, ...place }) }
   })
 }
 
@@ -233,14 +211,16 @@ export async function reorderMenuItems(
   menuId: string,
   parentId: string | null,
   orderedIds: string[],
+  { onChange }: ChangeOptions = {},
 ): Promise<void> {
-  assertCanManageMenus(actor)
-  await changeMenuTree(db, menuId, (items, q) => {
+  assertCan(actor, 'menus.manage')
+  await changeMenu(db, actor, { menuId, onChange }, ({ menu, items, q }) => {
+    if (!menu) throw new MenuNotFoundError('menu', menuId)
     const siblings = new Set(childIds(items, parentId))
     if (orderedIds.length !== siblings.size || new Set(orderedIds).size !== orderedIds.length) {
       throw new MenuValidationError('orderedIds', 'must include every sibling exactly once')
     }
     if (!orderedIds.every((id) => siblings.has(id))) throw new MenuValidationError('orderedIds', 'unknown sibling id')
-    return { writes: [setPositions(q, menuId, orderedIds)], result: undefined }
+    return { action: 'items.reordered', writes: [setPositions(q, menuId, orderedIds)], result: undefined }
   })
 }

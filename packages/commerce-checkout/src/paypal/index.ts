@@ -6,7 +6,7 @@ import type { PaymentsDbSchema } from '../payments-schema.js'
 import { type About, type Gateway, providerCheckout, type ProviderCheckoutSetup, type Reading } from '../provider-checkout.js'
 
 export { checkoutPayment, paymentsDbSchema, type PaymentsDbSchema, paymentsSchema, pushPaymentsSchema } from '../payments-schema.js'
-export type { CheckoutPaymentState, CheckoutUser } from '../provider-checkout.js'
+export type { CheckoutPaymentState } from '../provider-checkout.js'
 
 export type PaypalCheckoutSetup<S extends PaymentsDbSchema = PaymentsDbSchema> = ProviderCheckoutSetup<S, PaypalProvider> & {
   /** Your page that PayPal sends the buyer back to. It gets `?order=` with the order's ID. */
@@ -21,7 +21,10 @@ export function paypalCheckout<S extends PaymentsDbSchema>(setup: PaypalCheckout
   const returnUrl = new URL(setup.returnUrl)
   const gateway: Gateway = {
     provider: 'paypal', name: 'PayPal', disputes: "PayPal's Resolution Center", paysHere: false,
-    payments: { refund: (request) => payments.refund(request), reconcileRefund: (request) => payments.reconcileRefund(request) },
+    payments: {
+      refund: (request) => payments.refund(request), reconcileRefund: (request) => payments.reconcileRefund(request),
+      checkAmount: (amount, currency) => payments.checkAmount?.(amount, currency),
+    },
     async charge(request, orderId) {
       const back = new URL(returnUrl)
       back.searchParams.set('order', orderId)

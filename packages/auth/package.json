@@ -5,21 +5,19 @@
     "access": "public",
     "registry": "https://registry.npmjs.org/"
   },
-  "description": "Authentication: sign-in, sessions, API keys and OAuth. Use the built-in engine or plug in Better Auth.",
+  "description": "Authentication for TypeScript apps in your own database: sign-in, sessions, password reset and API keys. Drizzle on Postgres or Cloudflare D1.",
   "homepage": "https://openprim.net/packages/auth",
   "keywords": [
     "authentication",
     "login",
     "sessions",
+    "password-reset",
     "api-keys",
-    "oauth",
-    "oidc",
-    "otp",
-    "permissions",
     "better-auth",
-    "typescript",
+    "cloudflare-d1",
     "drizzle",
-    "postgres"
+    "postgres",
+    "typescript"
   ],
   "license": "Apache-2.0",
   "type": "module",
@@ -50,15 +48,20 @@
       "import": "./dist/engine-custom/index.js",
       "default": "./dist/engine-custom/index.js"
     },
-    "./email-ownership": {
-      "types": "./dist/email-ownership.d.ts",
-      "import": "./dist/email-ownership.js",
-      "default": "./dist/email-ownership.js"
+    "./first-admin": {
+      "types": "./dist/first-admin.d.ts",
+      "import": "./dist/first-admin.js",
+      "default": "./dist/first-admin.js"
     },
     "./engine-better-auth": {
       "types": "./dist/engine-better-auth.d.ts",
       "import": "./dist/engine-better-auth.js",
       "default": "./dist/engine-better-auth.js"
+    },
+    "./http": {
+      "types": "./dist/http.d.ts",
+      "import": "./dist/http.js",
+      "default": "./dist/http.js"
     },
     "./links": {
       "types": "./dist/links.d.ts",

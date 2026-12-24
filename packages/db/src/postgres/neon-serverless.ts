@@ -4,7 +4,7 @@ import type { Logger } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/neon-serverless'
 import type { NeonDatabase } from 'drizzle-orm/neon-serverless'
 import type { Schema, TransactionalDatabase } from '../index.js'
-import { withTransactionIdentity } from '../transaction.js'
+import { withTransactionIdentity, type Executes } from '../transaction.js'
 import { createOwnedNeonLifecycle, NeonCleanupError } from './neon-owned-lifecycle.js'
 import { validateNeonTimeoutOptions, validateNeonTimeoutUrl, type NeonServerlessTimeoutOptions } from './neon-timeout-options.js'
 
@@ -14,7 +14,7 @@ export { NeonOperationError, isNeonOperationError } from './neon-operation.js'
 export type { NeonOperationOptions } from './neon-operation.js'
 export type { NeonServerlessTimeoutOptions } from './neon-timeout-options.js'
 
-export type NeonServerlessTransactionalDatabase<S extends Schema> = Omit<NeonDatabase<S>, 'transaction'> & {
+export type NeonServerlessTransactionalDatabase<S extends Schema> = Omit<NeonDatabase<S>, 'transaction' | 'execute'> & Executes & {
   /** Native owned SDK pool; bounded admission also applies to captured methods. */
   readonly $client: Pool
   transaction: TransactionalDatabase<S>['transaction']
@@ -27,9 +27,7 @@ export type NeonServerlessTerminatingDatabase<S extends Schema> = NeonServerless
   terminate(): Promise<void>
 }
 
-type NeonServerlessClientOptions<S extends Schema> = {
-  connectionString: string
-  schema?: S
+export type NeonServerlessOptions = {
   /** Opts into validated timeouts, WebSocket transport and owned transaction/client settlement. */
   poolConfig?: NeonServerlessTimeoutOptions
   operation?: NeonOperationOptions
@@ -37,16 +35,14 @@ type NeonServerlessClientOptions<S extends Schema> = {
   logger?: Logger | undefined
 }
 
-export function createNeonServerlessClient<S extends Schema>(opts: NeonServerlessClientOptions<S> & {
+export function neonServerless<S extends Schema>(url: string, schema: S | undefined, opts: NeonServerlessOptions & {
   operation: NeonOperationOptions
 }): NeonServerlessTerminatingDatabase<S>
-export function createNeonServerlessClient<S extends Schema>(opts: NeonServerlessClientOptions<S> & {
+export function neonServerless<S extends Schema>(url: string, schema: S | undefined, opts: NeonServerlessOptions & {
   poolConfig: NeonServerlessTimeoutOptions
 }): NeonServerlessTerminatingDatabase<S>
-export function createNeonServerlessClient<S extends Schema>(opts: NeonServerlessClientOptions<S>): NeonServerlessTransactionalDatabase<S>
-export function createNeonServerlessClient<S extends Schema>(opts: NeonServerlessClientOptions<S>): NeonServerlessTransactionalDatabase<S> {
-  const connectionString = opts.connectionString
-  const schema = opts.schema
+export function neonServerless<S extends Schema>(url: string, schema?: S, opts?: NeonServerlessOptions): NeonServerlessTransactionalDatabase<S>
+export function neonServerless<S extends Schema>(connectionString: string, schema?: S, opts: NeonServerlessOptions = {}): NeonServerlessTransactionalDatabase<S> {
   const logger = opts.logger
   const poolConfig = opts.poolConfig
   const operationOptions = opts.operation

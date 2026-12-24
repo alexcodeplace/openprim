@@ -1,7 +1,7 @@
+import { sha256 } from '@openprim/util/crypto'
 import { sql, eq } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
-import { createPgliteClient } from '@openprim/db/pglite'
-import { hashToken } from '@openprim/util/tokens'
+import { pglite } from '@openprim/db/pglite'
 import { rotateRefreshToken, bumpSessionVersion, GRACE_WINDOW_MS } from './refresh.js'
 import { issueRefreshToken } from './refresh-token.js'
 import { customAuthSchema } from './schema.js'
@@ -11,7 +11,7 @@ import { CREATE_AUTH_USERS, CREATE_USER_SESSIONS } from './test-ddl.js'
 const JWT_SECRET = 'refresh-test-secret'
 
 async function setupDb() {
-  const db = createPgliteClient({ schema: customAuthSchema })
+  const db = pglite(customAuthSchema)
   await db.execute(CREATE_AUTH_USERS)
   await db.execute(CREATE_USER_SESSIONS)
   return db
@@ -24,13 +24,16 @@ async function seedSession(db: Awaited<ReturnType<typeof setupDb>>, refreshToken
     INSERT INTO auth_users (id, email, password_hash, session_version, roles, created_at)
     VALUES (${userId}, 'u@example.com', 'x', 0, '["user"]', NOW())
   `)
-  const refreshHash = await hashToken(refreshToken)
+  const refreshHash = await sha256(refreshToken)
   await db.execute(sql`
     INSERT INTO user_sessions (id, user_id, refresh_token_hash, expires_at, status)
     VALUES (${sessionId}, ${userId}, ${refreshHash}, NOW() + INTERVAL '30 days', 'active')
   `)
   return { userId, sessionId, refreshHash }
 }
+
+/** What `verifySession` of the engine writes when the browser comes back with the answer. */
+const answerArrived = sql`UPDATE user_sessions SET unused_refresh_token_hash = NULL`
 
 describe('rotateRefreshToken (P2)', () => {
   it('rotates refresh token and invalidates the old hash', async () => {
@@ -57,7 +60,7 @@ describe('rotateRefreshToken (P2)', () => {
     ])
 
     const kinds = [a.kind, b.kind].sort()
-    expect(kinds).toEqual(['race_lost', 'rotated'])
+    expect(kinds).toEqual(['grace', 'rotated'])
   })
 
   it('family-revokes on consumed RT replay past grace', async () => {
@@ -69,6 +72,7 @@ describe('rotateRefreshToken (P2)', () => {
     expect(rotated.kind).toBe('rotated')
     if (rotated.kind !== 'rotated') return
 
+    await db.execute(answerArrived)
     await db.execute(sql`
       UPDATE user_sessions
       SET last_refreshed_at = NOW() - (${GRACE_WINDOW_MS} + 1000) * INTERVAL '1 millisecond'
@@ -96,6 +100,7 @@ describe('rotateRefreshToken (P2)', () => {
       VALUES ('session-2', ${userId}, 'other-device-hash', NOW() + INTERVAL '30 days', 'active')
     `)
     expect((await rotateRefreshToken(db, customAuthSchema, rt, [JWT_SECRET])).kind).toBe('rotated')
+    await db.execute(answerArrived)
     await db.execute(sql`
       UPDATE user_sessions
       SET last_refreshed_at = NOW() - (${GRACE_WINDOW_MS} + 1000) * INTERVAL '1 millisecond'

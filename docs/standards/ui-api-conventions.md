@@ -1,6 +1,6 @@
 # UI Primitive API Conventions
 
-These conventions govern the APIs defined in `packages/ui-primitives/src`. Engine entry points such as `/astryx` follow §5. See the [UI standard](ui-liveness-and-a11y.md) for tokens, accessibility, and rendering behavior.
+These conventions govern the APIs defined in `packages/ui-primitives/src`. `packages/ui-astryx` follows §5. See the [UI standard](ui-liveness-and-a11y.md) for tokens, accessibility, and rendering behavior.
 
 **One rule:** choose the API shape first, then keep the surface narrow and consistent.
 
@@ -61,11 +61,11 @@ Every primitive file MUST fit one family. Mixing families in one file is a smell
 
 ## 5. Current decisions
 
-- Engine selection is explicit at the package seam: first-party consumers import `@openprim/ui-primitives/radix` or `@openprim/ui-primitives/astryx`. The root alias is not a new-consumer API.
-- Keep Radix-backed wrappers thin inside `/radix`. Do not invent new abstraction layers over `Dialog`, `DropdownMenu`, `Select`, or `Tabs` unless a concrete consumer needs them.
-- Keep `/astryx` upstream-preserving: export Astryx names/types rather than manufacturing Radix-shaped wrappers. Wrap only after a concrete invariant proves the need and the engine-capability boundary spec is amended.
+- There is one way to import: the main path of `@openprim/ui-primitives`. Radix, the calendar and the list library are normal dependencies, and their types stay inside.
+- A control says what somebody wants to do: `<Select label options value onValueChange />`. The Radix parts underneath are not exported when one component covers them. Use cases that need the parts, such as menus and dialogs with content of their own, keep them.
+- `@openprim/ui-astryx` passes on Astryx under its own names. Wrap one of its parts only when a concrete problem proves the need.
 - Keep opinionated composites explicit. Do not retrofit broad DOM passthrough props onto shell/status/navigation components just for symmetry.
-- When adding a new platform-authored form control to `/radix`, match the `Input` / `Textarea` / `Checkbox` / `Switch` pattern first: native props, `forwardRef`, `Field` context, ARIA escape hatches.
+- When adding a new platform-authored form control, match the `Input` / `Textarea` / `Checkbox` / `Switch` pattern first: native props, `forwardRef`, `Field` context, ARIA escape hatches.
 
 ## 6. Enforcement
 

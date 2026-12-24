@@ -83,12 +83,19 @@ const CASES = [
     from: 'record-store/querier',
   },
   {
+    name: 'db',
+    peers: ['drizzle-orm'],
+    schema: "export { rateLimits } from '@openprim/db/rate-limit'",
+    tables: ['rate_limit_counts'],
+    installer: 'pushSchema',
+    from: 'db/rate-limit',
+  },
+  {
     name: 'jobs',
     peers: ['drizzle-orm'],
-    schema: "export { jobsTable } from '@openprim/jobs/db-poll'",
+    schema: "export { jobsTable } from '@openprim/jobs'",
     tables: ['jobs'],
     installer: 'pushSchema',
-    from: 'jobs/db-poll',
   },
   {
     name: 'jobs',
@@ -217,9 +224,9 @@ function compareTables(name, installer, alike = [], from = name) {
   const id = from.replaceAll('/', '-')
   fs.writeFileSync(path.join(scratch, `${id}-tables.mjs`), `
     import fs from 'node:fs'
-    import { createPgliteClient } from '@openprim/db/pglite'
+    import { pglite } from '@openprim/db/pglite'
     import { ${installer} } from '@openprim/${from}'
-    const [ours, kits] = [createPgliteClient(), createPgliteClient()]
+    const [ours, kits] = [pglite(), pglite()]
     await ${installer}(ours)
     await ${installer}(ours) // a second time changes nothing
     for (const file of fs.readdirSync('./${id}').filter((file) => file.endsWith('.sql'))) await kits.$client.exec(fs.readFileSync('./${id}/' + file, 'utf8'))

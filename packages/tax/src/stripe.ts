@@ -9,7 +9,7 @@ export interface StripeTaxOptions {
   apiVersion?: string | undefined
   /** How long to wait for Stripe. 10 seconds without it. */
   timeoutMs?: number | undefined
-  fetchImpl?: typeof fetch | undefined
+  fetch?: typeof fetch | undefined
 }
 export interface StripeTaxReversal {
   /** What `record` returned for the sale. */
@@ -84,7 +84,7 @@ export function stripeTax(options: StripeTaxOptions): StripeTax {
   async function call(path: string, form?: URLSearchParams, idempotencyKey?: string): Promise<Json> {
     let status: number, body: Json | null
     try {
-      const response = await (options.fetchImpl ?? fetch)(`https://api.stripe.com/v1/tax/${path}`, {
+      const response = await (options.fetch ?? fetch)(`https://api.stripe.com/v1/tax/${path}`, {
         method: form ? 'POST' : 'GET',
         headers: {
           Authorization: `Bearer ${secretKey}`, 'Stripe-Version': apiVersion,
@@ -143,7 +143,7 @@ export function stripeTax(options: StripeTaxOptions): StripeTax {
     }
     request.lines.forEach((line, index) => {
       put(`line_items[${index}]`, line.amountMinor, line.taxCategory)
-      form.set(`line_items[${index}][quantity]`, String(line.quantity))
+      form.set(`line_items[${index}][quantity]`, String(line.qty))
       form.set(`line_items[${index}][reference]`, line.id)
     })
     // Sent when delivery is free too: two states have a fee on the delivery itself.

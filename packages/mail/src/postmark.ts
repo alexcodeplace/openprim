@@ -1,12 +1,11 @@
 import { ServerClient } from 'postmark'
 import { checkApiKey } from './api-key.js'
 import { refuseFiles } from './files.js'
-import type { AttachmentSupport, MailAdapter, MailMessage, MailResult, PlainMailMessage } from './index.js'
+import { createMail, type AttachmentSupport, type CreateMailOpts, type MailAdapter, type MailMessage, type MailResult, type PlainMailMessage } from './index.js'
 import { toPostmarkError } from './postmark-error.js'
 import { toPostmarkMessage } from './postmark-message.js'
 
-export type PostmarkAdapterConfig<M extends MailMessage = PlainMailMessage> = {
-  serverToken: string
+export type PostmarkOptions<M extends MailMessage = PlainMailMessage> = CreateMailOpts & {
   /**
    * The ID of the message stream, such as `broadcast` for newsletters. Without one, Postmark takes its stream for transactional
    * email, `outbound`: https://postmarkapp.com/developer/api/email-api
@@ -16,16 +15,14 @@ export type PostmarkAdapterConfig<M extends MailMessage = PlainMailMessage> = {
   attachments?: AttachmentSupport<'postmark', M>
 }
 
-export function makePostmarkAdapter<M extends MailMessage = PlainMailMessage>({
-  serverToken,
-  messageStream,
-  attachments,
-}: PostmarkAdapterConfig<M>): MailAdapter<M> {
+/** Email through Postmark. */
+export function postmark<M extends MailMessage = PlainMailMessage>(serverToken: string, options: PostmarkOptions<M> = {}): MailAdapter<M> {
+  const { messageStream, attachments } = options
+  checkApiKey(serverToken)
   const client = new ServerClient(serverToken)
 
-  return {
+  return createMail<M>({
     async send(msg: M): Promise<MailResult> {
-      checkApiKey(serverToken)
       const message = { ...toPostmarkMessage(msg, messageStream), ...(attachments ?? refuseFiles)(msg, 'postmark') }
       try {
         // msg.idempotencyKey is intentionally NOT forwarded — Postmark has no
@@ -39,5 +36,5 @@ export function makePostmarkAdapter<M extends MailMessage = PlainMailMessage>({
         throw toPostmarkError(err)
       }
     },
-  }
+  }, options)
 }

@@ -1,3 +1,5 @@
+import type { Page } from '@openprim/util/react'
+
 /** A media object as the browser sees it — host-resolved display URL, server-derived metadata. */
 export interface MediaItem {
   key: string
@@ -15,6 +17,7 @@ export interface MediaItem {
  */
 export interface MediaClient {
   upload(file: File, opts?: { signal?: AbortSignal; onProgress?: (fraction: number) => void }): Promise<MediaItem>
-  list(opts?: { cursor?: string; limit?: number }): Promise<{ items: MediaItem[]; cursor?: string }>
+  /** One page. `nextCursor` says where the next one starts, and is `null` at the end. */
+  list(opts?: { cursor?: string; limit?: number }): Promise<Page<MediaItem>>
   remove(key: string): Promise<void>
 }

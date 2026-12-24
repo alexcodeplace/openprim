@@ -1,7 +1,8 @@
 import type { Querier } from '@openprim/db'
 import { createInTurn, isD1Client } from '@openprim/db/locking'
-import type { PortableQuerier } from '@openprim/db/sqlite/d1'
-import { generateOpaqueToken, hashToken } from '@openprim/util/tokens'
+import type { PortableQuerier } from '@openprim/db/d1'
+import { sha256 } from '@openprim/util/crypto'
+import { generateOpaqueToken } from '@openprim/util/tokens'
 import { and, eq, gt, sql } from 'drizzle-orm'
 import { pgTable, primaryKey, text, timestamp } from 'drizzle-orm/pg-core'
 
@@ -51,14 +52,14 @@ export function dbLinks<S extends Record<string, unknown>>(client: LinksDb<S>): 
   // The queries mean the same on both databases, so they are written once, with the types of PostgreSQL.
   const on = (db: LinksDb<S>) => db as Querier<S>
   const valid = async (purpose: string, secret: string) =>
-    and(eq(authLinks.purpose, purpose), eq(authLinks.secretHash, await hashToken(secret)), gt(authLinks.expiresAt, new Date()))
+    and(eq(authLinks.purpose, purpose), eq(authLinks.secretHash, await sha256(secret)), gt(authLinks.expiresAt, new Date()))
 
   return {
     async issue(db, { purpose, userId, minutes }) {
       if (!purpose || !userId) throw new TypeError('purpose and userId must not be empty')
       if (!Number.isFinite(minutes) || minutes <= 0) throw new RangeError('minutes must be a positive number')
       const secret = generateOpaqueToken()
-      const fresh = { secretHash: await hashToken(secret), expiresAt: new Date(Date.now() + minutes * 60_000) }
+      const fresh = { secretHash: await sha256(secret), expiresAt: new Date(Date.now() + minutes * 60_000) }
       await on(db).insert(authLinks).values({ userId, purpose, ...fresh })
         .onConflictDoUpdate({ target: [authLinks.userId, authLinks.purpose], set: fresh })
       return secret

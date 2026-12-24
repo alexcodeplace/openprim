@@ -1,8 +1,8 @@
 /** Idempotent DDL for locale and translation storage. */
 import { sql } from 'drizzle-orm'
 import type { Querier, Schema } from '@openprim/db'
-import { isD1Client } from '@openprim/db/locking'
-import type { PortableQuerier } from '@openprim/db/sqlite/d1'
+import { createInTurn, isD1Client } from '@openprim/db/locking'
+import type { PortableQuerier } from '@openprim/db/d1'
 
 export const i18nContentMigrationSql = `
 CREATE TABLE IF NOT EXISTS languages (
@@ -93,8 +93,6 @@ function migrationStatements(): string[] {
 
 /** Creates the tables that don't exist yet, on Postgres or D1. */
 export async function pushSchema<S extends Schema>(db: PortableQuerier<S>): Promise<void> {
-  const statements = isD1Client(db) ? i18nContentD1Sql() : migrationStatements()
-  for (const statement of statements) {
-    await (db as Querier<S>).execute(sql.raw(statement))
-  }
+  const statements = isD1Client(db) ? i18nContentD1Sql().map((statement) => sql.raw(statement)) : migrationStatements().map(createInTurn)
+  for (const statement of statements) await (db as Querier<S>).execute(statement)
 }

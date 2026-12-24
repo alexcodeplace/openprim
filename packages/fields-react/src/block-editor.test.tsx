@@ -9,8 +9,8 @@ const hero:FieldBlockDefinition={key:'hero',title:'Hero',fieldGroupKeys:['profil
 const featuredHero: FieldBlockDefinition = { ...hero, supports: { ...hero.supports, anchor: true, className: true } }
 const paragraph:FieldBlockDefinition={key:'paragraph',title:'Paragraph',fieldGroupKeys:[]}
 
-function DefinitionHost(){const [value,setValue]=useState(hero);return <><FieldBlockDefinitionEditor value={value} onChange={setValue} availableGroupKeys={['profile','cta']} availableBlockKeys={['hero','paragraph']}/><output data-testid="definition">{JSON.stringify(value)}</output></>}
-function DocumentHost(){const [value,setValue]=useState<BlockDocument>({version:1,roots:[]});const ids=useRef(['node-1','node-2','node-3','node-4']);return <><BlockDocumentEditor value={value} onChange={setValue} blocks={[{block:featuredHero,revision:3},{block:paragraph,revision:2}]} groups={[{group,revision:5}]} adapters={{createNodeId:()=>ids.current.shift()!}}/><output data-testid="document">{JSON.stringify(value)}</output></>}
+function DefinitionHost(){const [value,setValue]=useState(hero);return <><FieldBlockDefinitionEditor value={value} onValueChange={setValue} availableGroupKeys={['profile','cta']} availableBlockKeys={['hero','paragraph']}/><output data-testid="definition">{JSON.stringify(value)}</output></>}
+function DocumentHost(){const [value,setValue]=useState<BlockDocument>({version:1,roots:[]});const ids=useRef(['node-1','node-2','node-3','node-4']);return <><BlockDocumentEditor value={value} onValueChange={setValue} blocks={[{block:featuredHero,revision:3},{block:paragraph,revision:2}]} groups={[{group,revision:5}]} adapters={{createNodeId:()=>ids.current.shift()!}}/><output data-testid="document">{JSON.stringify(value)}</output></>}
 
 describe('Block React surfaces',()=>{
   it('edits complete block definition controls',()=>{
@@ -56,14 +56,14 @@ describe('Block React surfaces',()=>{
 
   it('fails closed when an existing block revision pin is unavailable',()=>{
     const value:BlockDocument={version:1,roots:[{kind:'inline',id:'hero-old',type:'hero',blockDefinitionRevision:9,fieldGroups:[]}]}
-    render(<BlockDocumentEditor value={value} onChange={()=>{}} blocks={[{block:hero,revision:3}]} groups={[{group,revision:5}]}/>)
+    render(<BlockDocumentEditor value={value} onValueChange={()=>{}} blocks={[{block:hero,revision:3}]} groups={[{group,revision:5}]}/>)
     expect(screen.getByRole('alert').textContent).toContain('hero@9')
     expect(screen.queryByLabelText('Headline')).toBeNull()
   })
 
   it('fails closed when a field-group revision pin is unavailable',()=>{
     const value:BlockDocument={version:1,roots:[{kind:'inline',id:'hero-old',type:'hero',blockDefinitionRevision:3,fieldGroups:[{groupKey:'profile',definitionRevision:9,values:{headline:'Old'}}]}]}
-    render(<BlockDocumentEditor value={value} onChange={()=>{}} blocks={[{block:hero,revision:3}]} groups={[{group,revision:5}]}/>)
+    render(<BlockDocumentEditor value={value} onValueChange={()=>{}} blocks={[{block:hero,revision:3}]} groups={[{group,revision:5}]}/>)
     const alerts = within(screen.getByRole('article', { name: 'Block 1' })).getAllByRole('alert')
     expect(alerts.map((alert) => alert.textContent)).toContain('Unavailable field group profile@9')
     expect(screen.queryByLabelText('Headline')).toBeNull()
@@ -71,9 +71,22 @@ describe('Block React surfaces',()=>{
 
   it('disables block creation when a required field-group binding is unavailable',()=>{
     const value:BlockDocument={version:1,roots:[]}
-    render(<BlockDocumentEditor value={value} onChange={()=>{}} blocks={[{block:hero,revision:3}]} groups={[]}/>)
+    render(<BlockDocumentEditor value={value} onValueChange={()=>{}} blocks={[{block:hero,revision:3}]} groups={[]}/>)
     expect((screen.getByRole('button',{name:'Add Hero to document'}) as HTMLButtonElement).disabled).toBe(true)
     expect(screen.getByRole('alert').textContent).toMatch(/missing field groups profile/i)
+  })
+
+  it('adds the new version of a block to a page with an older one, with the defaults of its fields', () => {
+    const onChange = vi.fn(), value: BlockDocument = { version: 1, roots: [{
+      kind: 'inline', id: 'old-hero', type: 'hero', blockDefinitionRevision: 1, fieldGroups: [{ groupKey: 'profile', definitionRevision: 2, values: { headline: 'Old' } }],
+    }] }
+    const now = { ...group, fields: [{ ...group.fields[0]!, defaultValue: 'Hello', readOnly: true }] } as FieldGroup
+    render(<BlockDocumentEditor value={value} onValueChange={onChange} adapters={{ createNodeId: () => 'new-hero' }}
+      blocks={[{ block: hero, revision: 3 }, { block: hero, revision: 1, insertable: false }]} groups={[{ group: now, revision: 5 }, { group, revision: 2, insertable: false }]} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Add Hero to document' }))
+    expect(onChange).toHaveBeenCalledWith({ version: 1, roots: [value.roots[0], {
+      kind: 'inline', id: 'new-hero', type: 'hero', blockDefinitionRevision: 3, fieldGroups: [{ groupKey: 'profile', definitionRevision: 5, values: { headline: 'Hello' } }],
+    }] })
   })
 
   it('displays exact historical bindings and preserves read-only group values during edits', () => {
@@ -84,13 +97,13 @@ describe('Block React surfaces',()=>{
       fieldGroups: [{ groupKey: group.key, definitionRevision: 2, values: { headline: 'Original' } }],
       attributes: { className: ['existing'] },
     }] }
-    render(<BlockDocumentEditor value={value} onChange={onChange}
+    render(<BlockDocumentEditor value={value} onValueChange={onChange}
       blocks={[{ block: { ...featuredHero, title: 'Original hero' }, revision: 1, insertable: false },
         { block: hero, revision: 3 }, { block: { ...hero, key: 'card', title: 'Card' }, revision: 1 }]}
       groups={[{ group: historicalGroup, revision: 2, insertable: false, readOnly: true }, { group, revision: 5 }]} />)
 
-    expect(screen.queryByRole('button', { name: /add .*hero to document/i })).toBeNull()
-    expect((screen.getByRole('button', { name: 'Add Card to document' }) as HTMLButtonElement).disabled).toBe(true)
+    expect(screen.getAllByRole('button', { name: /add .*hero to document/i }).map((button) => button.textContent)).toEqual(['Add Hero'])
+    expect((screen.getByRole('button', { name: 'Add Card to document' }) as HTMLButtonElement).disabled).toBe(false)
     expect((screen.getByLabelText('Original headline') as HTMLInputElement).readOnly).toBe(true)
     expect((screen.getByLabelText('Original headline') as HTMLInputElement).value).toBe('Original')
     expect(screen.queryByLabelText('Block attributes JSON')).toBeNull()

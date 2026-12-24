@@ -1,15 +1,15 @@
-import { appendEntry, ledgerEntries } from '@openprim/ledger'
+import { dbLedger, type Ledger, ledgerEntries } from '@openprim/ledger'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { ingestWebhook, settleCharge, type LedgerSeam, type PaymentProvider, type ProviderEvent } from '../index.js'
+import { ingestWebhook, settleCharge, type PaymentProvider, type ProviderEvent } from '../index.js'
 import { startPg } from '../pg-harness.js'
 import { dbIntents, dbWebhookEvents, pushSchema, reconcileOpenCharges } from './index.js'
 
 let pg: Awaited<ReturnType<typeof startPg>>
-beforeAll(async () => { pg = await startPg() }, 120_000)
+let ledger: Ledger
+beforeAll(async () => { pg = await startPg(); ledger = dbLedger(pg.db) }, 120_000)
 afterAll(async () => { await pg?.stop() }, 30_000)
 beforeEach(async () => { await pg.pool.query('TRUNCATE webhook_events, charge_intents, ledger_entries') })
 
-const ledger: LedgerSeam = { appendEntry: appendEntry as LedgerSeam['appendEntry'] }
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 const booked = async () => (await pg.db.select({ key: ledgerEntries.idempotencyKey, delta: ledgerEntries.delta }).from(ledgerEntries))
 
@@ -19,13 +19,13 @@ it('creates its tables when ten servers start at the same moment', async () => {
     await Promise.all(Array.from({ length: 10 }, () => pushSchema(pg.db)))
   }
   expect(await dbWebhookEvents(pg.db).claim('evt_1', 'a')).toBe('won')
-  expect(await dbIntents(pg.db).claimIntent('order-1', { amount: 1250, currency: 'EUR' })).toBe('won')
+  expect(await dbIntents(pg.db).claimIntent('order-1', { amount: 1250n, currency: 'EUR' })).toBe('won')
 })
 
 describe('one webhook event that is delivered many times at once', () => {
-  const event: ProviderEvent = { eventId: 'evt_1', kind: 'settlement', chargeKey: 'order-1', providerRef: 'pi_1', amount: 1250, currency: 'EUR' }
+  const event: ProviderEvent = { eventId: 'evt_1', kind: 'settlement', chargeKey: 'order-1', providerRef: 'pi_1', amount: 1250n, currency: 'EUR' }
   const deliver = (dispatch: () => Promise<void>) => ingestWebhook(new Request('https://shop.example/webhook', { method: 'POST', body: '{}' }), {
-    provider: { parseWebhook: async () => event } as unknown as PaymentProvider, dedupStore: dbWebhookEvents(pg.db), ledger, db: pg.db, dispatch,
+    provider: { parseWebhook: async () => event } as unknown as PaymentProvider, dedupStore: dbWebhookEvents(pg.db), ledger, dispatch,
   })
 
   it('runs once', async () => {
@@ -58,7 +58,7 @@ describe('one webhook event that is delivered many times at once', () => {
 })
 
 describe('one charge that is made many times at once', () => {
-  const charge = { chargeKey: 'order-1', amount: 1250, currency: 'EUR' }
+  const charge = { chargeKey: 'order-1', amount: 1250n, currency: 'EUR' }
   const providerThat = (answers: () => Promise<void>) => {
     let charges = 0
     const provider = {
@@ -68,7 +68,7 @@ describe('one charge that is made many times at once', () => {
         return { kind: 'settled', ...charge, providerRef: 'pi_1' }
       },
     } as unknown as PaymentProvider
-    return { settle: () => settleCharge(charge, { provider, ledger, db: pg.db, intentStore: dbIntents(pg.db) }), charges: () => charges }
+    return { settle: () => settleCharge(charge, { provider, ledger, intentStore: dbIntents(pg.db) }), charges: () => charges }
   }
 
   it('asks the provider once', async () => {
@@ -78,7 +78,7 @@ describe('one charge that is made many times at once', () => {
     expect(results.filter(({ status }) => status === 'fulfilled').length).toBeGreaterThanOrEqual(1)
     for (const result of results) if (result.status === 'rejected') expect(result.reason).toMatchObject({ code: 'CHARGE_INTENT_PENDING' })
     expect(await booked()).toEqual([{ key: 'charge:order-1', delta: 1250n }])
-    expect(await settle()).toMatchObject({ kind: 'settled', amount: 1250 })
+    expect(await settle()).toMatchObject({ kind: 'settled', amount: 1250n })
     expect(charges()).toBe(1)
   })
 
@@ -100,7 +100,7 @@ describe('one charge that is made many times at once', () => {
   it('is taken by one timer, and many timers at once share the work', async () => {
     const intentStore = dbIntents(pg.db)
     const keys = Array.from({ length: 30 }, (_, i) => `order-${i}`)
-    for (const chargeKey of keys) await intentStore.claimIntent(chargeKey, { amount: 1250, currency: 'EUR' })
+    for (const chargeKey of keys) await intentStore.claimIntent(chargeKey, { amount: 1250n, currency: 'EUR' })
     await pg.pool.query("UPDATE charge_intents SET claimed_at = now() - interval '10 minutes'")
     const asked: string[] = []
     const timer = () => reconcileOpenCharges({ db: pg.db, ledger, resolveChargeOutcome: async ({ chargeKey }) => { asked.push(chargeKey); await pause(20); return null } })

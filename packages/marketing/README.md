@@ -134,6 +134,6 @@ Mail apps send this `POST` when somebody presses their unsubscribe button. For a
 
 The link has to start with `https://` and can have up to 978 characters. It's checked for everybody before the first email goes out.
 
-Postmark asks for a [broadcast stream](https://postmarkapp.com/support/article/1207-how-to-create-and-send-through-message-streams) for newsletters: `makePostmarkAdapter({ serverToken, messageStream: 'broadcast' })`. It [puts its own unsubscribe link](https://postmarkapp.com/support/article/1299-how-to-include-a-list-unsubscribe-header) in these emails and sends nothing more to people who use it. Its [webhook](https://postmarkapp.com/developer/webhooks/subscription-change-webhook) tells your app who they are. To use your own link there, ask Postmark's support.
+Postmark asks for a [broadcast stream](https://postmarkapp.com/support/article/1207-how-to-create-and-send-through-message-streams) for newsletters: `postmark(serverToken, { messageStream: 'broadcast' })`. It [puts its own unsubscribe link](https://postmarkapp.com/support/article/1299-how-to-include-a-list-unsubscribe-header) in these emails and sends nothing more to people who use it. Its [webhook](https://postmarkapp.com/developer/webhooks/subscription-change-webhook) tells your app who they are. To use your own link there, ask Postmark's support.
 
 Keep contacts, consent and unsubscribes in your own database. Set up SPF, DKIM and DMARC for your domain, then declare them in `legal`.

@@ -5,9 +5,9 @@ import { eq } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/pglite'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { type TransactionalDatabase, withTransactionIdentity } from '@openprim/db'
-import { appendEntry, ledgerEntries, type LedgerSchema, ledgerSchema } from '@openprim/ledger'
-import type { DedupStore, LedgerSeam, WebhookClaim } from '../index.js'
-import { PaypalProvider } from './index.js'
+import { ledgerEntries, type LedgerSchema, ledgerSchema } from '@openprim/ledger'
+import type { DedupStore, WebhookClaim } from '../index.js'
+import { paypal } from './index.js'
 import { orders, payments, paypalShop } from './readme-example.js'
 
 type Json = Record<string, unknown>
@@ -82,7 +82,7 @@ function fakePaypal() {
     }
     return response
   }
-  return { server, provider: new PaypalProvider({ clientId: 'id', clientSecret: 'secret', webhookId: 'WH1', fetch: fetcher as typeof fetch }) }
+  return { server, provider: paypal({ clientId: 'id', clientSecret: 'secret', webhookId: 'WH1', fetch: fetcher as typeof fetch }) }
 }
 
 const client = new PGlite()
@@ -90,9 +90,9 @@ const db = withTransactionIdentity(drizzle(client, { schema: ledgerSchema })) as
 
 beforeAll(async () => {
   await client.exec(`
-    CREATE TABLE orders (id text PRIMARY KEY, total integer NOT NULL, currency text NOT NULL, status text NOT NULL DEFAULT 'waiting');
+    CREATE TABLE orders (id text PRIMARY KEY, total bigint NOT NULL, currency text NOT NULL, status text NOT NULL DEFAULT 'waiting');
     CREATE TABLE payments (
-      key text PRIMARY KEY, order_id text NOT NULL REFERENCES orders (id), amount integer NOT NULL, currency text NOT NULL,
+      key text PRIMARY KEY, order_id text NOT NULL REFERENCES orders (id), amount bigint NOT NULL, currency text NOT NULL,
       paypal_id text UNIQUE, status text NOT NULL DEFAULT 'waiting', created_at timestamptz NOT NULL DEFAULT now()
     );
     CREATE UNIQUE INDEX one_waiting_payment ON payments (order_id) WHERE status = 'waiting';
@@ -117,26 +117,18 @@ afterEach(() => {
 
 /** A shop with two waiting orders of 12.50 USD, "a" and "b". */
 async function open() {
-  await db.insert(orders).values(['a', 'b'].map((id) => ({ id, total: 1250, currency: 'USD' })))
+  await db.insert(orders).values(['a', 'b'].map((id) => ({ id, total: 1250n, currency: 'USD' })))
   const { server, provider } = fakePaypal()
-  const books = { crash: false }
-  const ledger = {
-    appendEntry: async (tx: never, input: never) => {
-      if (books.crash) throw new Error('crash')
-      return appendEntry(tx, input)
-    },
-  } as unknown as LedgerSeam
   const seen = new Set<string>()
   const dedupStore: DedupStore = {
     claim: async (id): Promise<WebhookClaim> => seen.has(id) ? 'processed' : 'won',
     markProcessed: async (id) => { seen.add(id) },
   }
-  const shop = paypalShop({ db, ledger, paypal: provider, dedupStore })
+  const shop = paypalShop({ db, paypal: provider, dedupStore })
   let events = 0
   return {
     ...shop,
     server,
-    books,
     /** Starts a payment and returns PayPal's order ID. */
     start: async (orderId: string) => {
       const result = await shop.startPayment(orderId)
@@ -175,7 +167,7 @@ describe('the PayPal example of the README', () => {
     await expect(shop.finishOrder('a')).resolves.toMatchObject({ kind: 'requires_client_action' })
     shop.server.approve(id)
     const [result, status] = await Promise.all([shop.finishOrder('a'), shop.deliver('CHECKOUT.ORDER.APPROVED', { id }), shop.finishOpenPayments()])
-    expect(result).toMatchObject({ kind: 'settled', amount: 1250, currency: 'USD' })
+    expect(result).toMatchObject({ kind: 'settled', amount: 1250n, currency: 'USD' })
     expect(status).toBe(200)
     expect(await shop.deliver('PAYMENT.CAPTURE.COMPLETED', captureOf(id))).toBe(200)
     expect(await shop.status('a')).toBe('paid')
@@ -287,7 +279,7 @@ describe('the PayPal example of the README', () => {
   it('starts another payment when the total changed', async () => {
     const shop = await open()
     const old = await shop.start('a')
-    await db.update(orders).set({ total: 9900 }).where(eq(orders.id, 'a'))
+    await db.update(orders).set({ total: 9900n }).where(eq(orders.id, 'a'))
     shop.server.approve(old)
     await shop.deliver('CHECKOUT.ORDER.APPROVED', { id: old })
     expect([await shop.status('a'), await shop.booked()]).toEqual(['waiting', []])
@@ -298,10 +290,10 @@ describe('the PayPal example of the README', () => {
   it('the timer finishes a payment after a crash between the capture and the booking', async () => {
     const shop = await open()
     shop.server.approve(await shop.start('a'))
-    shop.books.crash = true
-    await expect(shop.finishOrder('a')).rejects.toThrow('crash')
+    await client.exec('ALTER TABLE ledger_entries RENAME TO ledger_away')
+    await expect(shop.finishOrder('a')).rejects.toThrow()
+    await client.exec('ALTER TABLE ledger_away RENAME TO ledger_entries')
     expect([await shop.status('a'), await shop.tries('a'), await shop.booked()]).toEqual(['waiting', ['waiting'], []])
-    shop.books.crash = false
     await shop.finishOpenPayments()
     expect([await shop.status('a'), await shop.tries('a'), await shop.booked()]).toEqual(['paid', ['paid'], ['1250 USD']])
   })
@@ -322,7 +314,7 @@ describe('the PayPal example of the README', () => {
     shop.server.approve(id)
     shop.server.capture(shop.server.orders.get(id)!)
     shop.server.refund(id, 'PARTIALLY_REFUNDED', '2.50')
-    await expect(shop.finishOrder('a')).resolves.toMatchObject({ kind: 'settled', amount: 1250, refundedAmount: 250 })
+    await expect(shop.finishOrder('a')).resolves.toMatchObject({ kind: 'settled', amount: 1250n, refundedAmount: 250n })
     expect(await shop.status('a')).toBe('paid')
     expect(await shop.booked()).toEqual(['1250 USD', '-250 USD'])
   })
@@ -342,8 +334,8 @@ describe('the PayPal example of the README', () => {
   it('books the money and asks for a look when the order changed during the capture', async () => {
     const shop = await open()
     shop.server.approve(await shop.start('a'))
-    shop.server.duringCapture = async () => { await db.update(orders).set({ total: 9900 }).where(eq(orders.id, 'a')) }
-    await expect(shop.finishOrder('a')).resolves.toMatchObject({ kind: 'settled', amount: 1250 })
+    shop.server.duringCapture = async () => { await db.update(orders).set({ total: 9900n }).where(eq(orders.id, 'a')) }
+    await expect(shop.finishOrder('a')).resolves.toMatchObject({ kind: 'settled', amount: 1250n })
     expect([await shop.status('a'), await shop.tries('a'), await shop.booked()]).toEqual(['waiting', ['review'], ['1250 USD']])
     expect(console.error).toHaveBeenCalledWith(expect.stringContaining('Look at payment'))
     await expect(shop.startPayment('a')).rejects.toThrow('not waiting')
@@ -357,7 +349,7 @@ describe('the PayPal example of the README', () => {
     let next = ''
     shop.server.duringCapture = async (id) => {
       if (id !== old || next) return
-      await db.update(orders).set({ total: 9900 }).where(eq(orders.id, 'a'))
+      await db.update(orders).set({ total: 9900n }).where(eq(orders.id, 'a'))
       next = 'starting'
       next = await shop.start('a')
     }
@@ -422,7 +414,7 @@ describe('the PayPal example of the README', () => {
 
   it.each([
     ['cancelled', { status: 'cancelled' }],
-    ['changed', { total: 9900 }],
+    ['changed', { total: 9900n }],
   ])('the timer finds the money of an order that was %s after PayPal took it, and says so once', async (_name, change) => {
     const shop = await open()
     const id = await shop.start('a')

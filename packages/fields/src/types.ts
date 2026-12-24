@@ -2,6 +2,7 @@ import { FieldValidationError } from './errors.js'
 import type { AnyFieldDefinition, FieldKey, FieldStorageValue, FieldType } from './schema.js'
 import { createBuiltinFieldTypeDescriptors } from './values.js'
 import type { FieldMediaMetadataResolver } from './values.js'
+import type { Actor } from '@openprim/util/actor'
 
 export interface DefinitionLimits { maxBytes: number; maxDepth: number; maxChildren: number }
 export interface ValueLimits { maxBytes: number; maxDepth: number; maxNodes: number }
@@ -15,37 +16,38 @@ export type FieldPresentation<T> =
   | { readonly kind: 'structured'; readonly value: T }
   | { readonly kind: 'sanitizedHtml'; readonly value: SanitizedFieldHtml }
 
-export interface FieldsPrincipal {
-  readonly id: string
-  readonly capabilities: ReadonlySet<string>
-  readonly system?: boolean
-}
 export type FieldsAction = 'read' | 'write' | 'delete' | 'manageDefinitions' | 'migrateDefinitions' | 'readTarget' | 'writeReverseTarget'
 export interface FieldsAuthorizedQueryScopeLike {
   readonly policyVersion: string
   applyTo<T>(query: T): T
 }
 export interface FieldsAuthorization {
-  assert(principal: FieldsPrincipal, action: FieldsAction, ref: { entityType: string; entityId: string }): Promise<void> | void
-  assertDefinitionMigration(principal: FieldsPrincipal, entityTypes: readonly string[]): Promise<{ policyVersion: string }> | { policyVersion: string }
-  authorizedQueryScope?(principal: FieldsPrincipal, action: 'read', entityTypes: readonly string[]): FieldsAuthorizedQueryScopeLike
+  assert(actor: Actor, action: FieldsAction, ref: { entityType: string; entityId: string }): Promise<void> | void
+  assertDefinitionMigration(actor: Actor, entityTypes: readonly string[]): Promise<{ policyVersion: string }> | { policyVersion: string }
+  authorizedQueryScope?(actor: Actor, action: 'read', entityTypes: readonly string[]): FieldsAuthorizedQueryScopeLike
 }
 export interface FieldsContext {
   readonly sanitizer?: { sanitizeHtml(input: string): Promise<string> | string }
   readonly mediaMetadata?: FieldMediaMetadataResolver
   readonly fieldTypeRegistry?: FieldTypeRegistry
   readonly cloneResolver?: { resolve(definition: AnyFieldDefinition): readonly AnyFieldDefinition[] }
-  readonly principal?: FieldsPrincipal
+  readonly actor?: Actor
   readonly authorization?: unknown
 }
 export interface AuthorizedFieldsContext extends FieldsContext {
-  readonly principal: FieldsPrincipal
+  readonly actor: Actor
   readonly authorization: FieldsAuthorization
 }
+/** What a call has to know about your app: who may do what, and how values are cleaned and checked. */
+export interface FieldsCallOptions extends Omit<FieldsContext, 'actor' | 'authorization'> {
+  /** Throws when this person may not do it. */
+  readonly authorization: FieldsAuthorization
+}
+export const contextOf = (actor: Actor, options: FieldsCallOptions): FieldsContext => ({ ...options, actor })
 export function requireAuthorizedFieldsContext(context: FieldsContext): AuthorizedFieldsContext {
   const authorization=context.authorization as Partial<FieldsAuthorization> | undefined
-  if (!context.principal || !authorization || typeof authorization.assert !== 'function' || typeof authorization.assertDefinitionMigration !== 'function') {
-    throw new FieldValidationError('context', 'principal and authorization are required')
+  if (!context.actor || !authorization || typeof authorization.assert !== 'function' || typeof authorization.assertDefinitionMigration !== 'function') {
+    throw new FieldValidationError('context', 'actor and authorization are required')
   }
   return context as AuthorizedFieldsContext
 }
@@ -106,6 +108,10 @@ const CUSTOM_TYPE_RE = /^[a-z][a-z0-9-]*:[a-z][a-z0-9._-]*$/
 const HEX64 = /^[a-f0-9]{64}$/i
 export const FIELD_DEFINITION_LIMITS: DefinitionLimits = Object.freeze({ maxBytes: 256 * 1024, maxDepth: 12, maxChildren: 1_000 })
 export const FIELD_VALUE_LIMITS: ValueLimits = Object.freeze({ maxBytes: 1024 * 1024, maxDepth: 12, maxNodes: 1_000 })
+/** Blocks can be 128 levels deep, and each level is two of JSON. The values in the last one come on top. */
+export const STORED_DOCUMENT_DEPTH = 320
+/** A limit on size belongs to saving. What is stored can be read, however long it is. */
+export const STORED_VALUE_LIMITS: ValueLimits = Object.freeze({ maxBytes: Infinity, maxDepth: 64, maxNodes: Infinity })
 
 function fail(field: string, detail: string): never { throw new FieldValidationError(field, detail) }
 function object(input: unknown, field: string): Record<string, unknown> {
@@ -192,7 +198,7 @@ export async function sanitizeFieldHtml(input: string, context: FieldsContext): 
 export function assertSerializableFieldPresentation(value: unknown): FieldPresentation<unknown> {
   const p = object(value, 'presentation')
   if (p.kind === 'text') { if (typeof p.value !== 'string') fail('presentation.value', 'text presentation requires string'); return Object.freeze({kind:'text',value:p.value}) }
-  if (p.kind === 'structured') return Object.freeze({kind:'structured',value:json(p.value,FIELD_VALUE_LIMITS,'presentation.value')})
+  if (p.kind === 'structured') return Object.freeze({kind:'structured',value:json(p.value,STORED_VALUE_LIMITS,'presentation.value')})
   if (p.kind === 'sanitizedHtml' && isSanitizedFieldHtml(p.value)) return Object.freeze({kind:'sanitizedHtml',value:p.value})
   fail('presentation.kind', 'must be text, structured, or branded sanitizedHtml')
 }

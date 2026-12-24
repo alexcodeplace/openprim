@@ -5,30 +5,28 @@ import { pushSchema as inventorySchema } from '@openprim/commerce-inventory'
 import { pushSchema as ordersSchema } from '@openprim/commerce-orders'
 import { pushOrderFinanceSchema, getOrderFinance, requestOrderRefund, claimOrderRefundDispatch } from '@openprim/commerce-orders/finance'
 import { pushSchema as fulfillmentSchema } from '@openprim/commerce-fulfillment'
-import { pushManualSchema } from '@openprim/commerce-fulfillment/manual'
+import { pushManualSchema } from '@openprim/commerce-marketplace/manual'
 import { pushSchema as promotionsSchema } from '@openprim/commerce-promotions'
-import { pushPromotionLifecycleSchema } from '@openprim/commerce-promotions/lifecycle'
 import { pushAccountsSchema } from '@openprim/ledger/accounts'
-import { pushProgramsSchema } from '@openprim/affiliate/programs'
-import { pushProgramConversionsSchema } from '@openprim/affiliate/conversions'
-import { pushWelcomeSchema } from '@openprim/affiliate/welcome'
+import { pushProgramsSchema } from '@openprim/commerce-marketplace/programs'
+import { pushProgramConversionsSchema } from '@openprim/commerce-marketplace/conversions'
+import { pushWelcomeSchema } from '@openprim/commerce-marketplace/welcome'
 import { migrateReviewedPayoutFunding } from '@openprim/affiliate/payouts'
 import { pushPurchaseSchema, preparePurchase, claimPurchaseCharge, recordPurchaseOutcome,
-  advancePurchaseShipment, recordPurchaseRefundOutcome } from '@openprim/commerce-checkout/purchase'
+  advancePurchaseShipment, recordPurchaseRefundOutcome } from '@openprim/commerce-marketplace/purchase'
 import { pushSchema as marketplaceSchema } from '@openprim/commerce-marketplace'
 import { createVendorListing } from '@openprim/commerce-marketplace/listings'
-import { applySeller, configureSellerShipping, configureSellerTerms, reviewSeller,
+import { applyVendor, configureVendorShipping, configureVendorTerms, reviewVendor,
   createMarketplaceVendorReader, pushMarketplaceSettlementSchema } from '@openprim/commerce-marketplace/settlement'
 
 export const ADMIN = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee'
-export const admin = { userId: ADMIN, isAdmin: true }
+export const admin = { userId: ADMIN, capabilities: ['orders.manage', 'vendors.manage', 'affiliate.manage'] }
 export const origin = { name: 'Original Seller', line1: 'Warehouse 12', city: 'Test City', postalCode: '', country: 'DE' }
 export const attribution = { visitorRef: 'marketplace_settlement_fixture_visitor_01', receipts: [] }
-function rows(value) { return Array.isArray(value) ? value : value.rows }
 export function composition() {
   return {
     customers: { async lockCustomer(tx, userId) {
-      const [row] = rows(await tx.execute(sql`SELECT id, status, member FROM settlement_fixture_customer WHERE id=${userId}::uuid FOR UPDATE`))
+      const [row] = (await tx.execute(sql`SELECT id, status, member FROM settlement_fixture_customer WHERE id=${userId}::uuid FOR UPDATE`))
       return row ? { userId: row.id, status: row.status, isMember: row.member } : null
     } },
     vendors: createMarketplaceVendorReader(),
@@ -39,13 +37,12 @@ export function composition() {
     markets: [{ key: 'market', version: 'market-v1', currency: 'EUR', priceMode: 'inclusive', destinationCountries: ['DE'],
       holdSeconds: 900, provider: 'fixture-rail', creditPurposes: ['referral-credit'], programKeys: [] }],
     programs: [], commission: { resolve() { throw new Error('No program configured in this seller-only fixture') } },
-    fraudHost() { throw new Error('No referral program should request a fraud verdict in this fixture') },
   }
 }
 export async function setup(db) {
   await catalogSchema(db); await inventorySchema(db); await ordersSchema(db); await pushAccountsSchema(db)
   await pushOrderFinanceSchema(db); await fulfillmentSchema(db); await pushManualSchema(db)
-  await promotionsSchema(db); await pushPromotionLifecycleSchema(db); await marketplaceSchema(db)
+  await promotionsSchema(db); await marketplaceSchema(db)
   const statements = [
     sql`CREATE TABLE settlement_fixture_customer (id uuid PRIMARY KEY, status text NOT NULL DEFAULT 'active', member boolean NOT NULL DEFAULT false)`,
     sql`CREATE TABLE settlement_fixture_payment (order_id uuid PRIMARY KEY, provider text NOT NULL, ref text NOT NULL UNIQUE,
@@ -94,7 +91,7 @@ export async function reset(db) {
 export async function customer(db) {
   const userId = crypto.randomUUID()
   await db.execute(sql`INSERT INTO settlement_fixture_customer(id) VALUES(${userId}::uuid)`)
-  return { userId }
+  return { userId, capabilities: [] }
 }
 export function terms(vendorId, operationId = 'terms-v1', override = {}) {
   return { vendorId, operationId, merchandiseFeeBasisPoints: 2000, shippingFeeBasisPoints: 0,
@@ -102,12 +99,12 @@ export function terms(vendorId, operationId = 'terms-v1', override = {}) {
 }
 export async function listing(db, ruleOverride = {}) {
   const actor = await customer(db)
-  const profile = await db.transaction(tx => applySeller(tx, actor, { operationId: 'application', name: 'Actual marketplace seller' }))
-  await db.transaction(tx => configureSellerShipping(tx, actor, { origin, services: [
+  const profile = await db.transaction(tx => applyVendor(tx, actor, { operationId: 'application', name: 'Actual marketplace seller' }))
+  await db.transaction(tx => configureVendorShipping(tx, actor, { origin, services: [
     { id: 'delivery', method: 'delivery', currency: 'EUR', priceMode: 'inclusive', amountMinor: 119n, freeThresholdMinor: null, countries: ['DE'] },
   ] }))
-  const version = await db.transaction(tx => configureSellerTerms(tx, admin, terms(profile.vendorId, 'terms-v1', ruleOverride)))
-  await db.transaction(tx => reviewSeller(tx, admin, { vendorId: profile.vendorId, operationId: 'approved', action: 'approve', reason: 'Fixture verified source' }))
+  const version = await db.transaction(tx => configureVendorTerms(tx, admin, terms(profile.vendorId, 'terms-v1', ruleOverride)))
+  await db.transaction(tx => reviewVendor(tx, admin, { vendorId: profile.vendorId, operationId: 'approved', action: 'approve', reason: 'Fixture verified source' }))
   const slug = `seller-${profile.vendorId}`
   const item = await db.transaction(tx => createVendorListing(tx, actor, { product: { kind: 'physical', slug, title: 'Original seller product', status: 'active' },
     variants: [{ sku: slug, status: 'active', attributes: {}, prices: [{ currency: 'EUR', amount: 1190n, priceMode: 'inclusive' }], quantityTotal: 100 }] }))
@@ -116,7 +113,7 @@ export async function listing(db, ruleOverride = {}) {
 export async function prepare(db, listings, buyer, config = composition()) {
   const actor = buyer ?? await customer(db)
   const purchase = await db.transaction(tx => preparePurchase(tx, config, actor, {
-    operationId: crypto.randomUUID(), market: 'market', lines: listings.map(item => ({ variantId: item.variantId, quantity: 1 })),
+    operationId: crypto.randomUUID(), market: 'market', lines: listings.map(item => ({ variantId: item.variantId, qty: 1 })),
     destinationCountry: 'DE', address: { ...origin, name: 'Actual Buyer' },
     deliveries: listings.map(item => ({ vendorId: item.vendorId, serviceId: 'delivery' })), promotion: null, credit: null,
   }, attribution))
@@ -126,7 +123,7 @@ export async function pay(db, context) {
   await db.transaction(tx => claimPurchaseCharge(tx, context.config, context.buyer, context.purchase.id))
   await db.execute(sql`INSERT INTO settlement_fixture_payment(order_id,provider,ref,amount_minor,currency,settled_at)
     VALUES (${context.purchase.orderId}::uuid,'fixture-rail',${`paid-${context.purchase.id}`},${context.purchase.externalMinor},'EUR',clock_timestamp())`)
-  const [source] = rows(await db.execute(sql`SELECT provider,ref,amount_minor::text AS amount,currency,
+  const [source] = (await db.execute(sql`SELECT provider,ref,amount_minor::text AS amount,currency,
     floor(extract(epoch FROM settled_at)*1000)::text AS millis FROM settlement_fixture_payment WHERE order_id=${context.purchase.orderId}::uuid`))
   assert.ok(source)
   const evidence = { kind: 'provider', provider: source.provider, providerRef: source.ref, amountMinor: BigInt(source.amount), currency: source.currency, settledAt: new Date(Number(source.millis)) }

@@ -1,14 +1,14 @@
 import { describe, expect, it, vi } from 'vitest'
-import { createMorningClient } from './client.js'
+import { morningClient } from './client.js'
 
 describe('a redirect as the answer of Morning', () => {
   it.each([301, 302, 303, 307, 308])('is an error with %s, and is not followed', async status => {
     const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => new Response(null, { status, headers: { location: 'https://redirect-target.invalid/' } }))
-    const client = createMorningClient({ baseUrl: 'https://sandbox.d.greeninvoice.co.il/api/v1', fetch: fetcher })
+    const client = morningClient({ baseUrl: 'https://sandbox.d.greeninvoice.co.il/api/v1', fetch: fetcher })
     await expect(client.exchangeToken({ apiUser: 'issuer', apiPass: 'secret' })).rejects.toMatchObject({ code: 'CREDENTIAL_INVALID', issued: 'no' })
     // Nobody knows whether the document was made, so it is not made again.
     await expect(client.createDocument('bearer', { idempotencyKey: 'key', docType: 'invoice', currency: 'USD', customer: { name: 'Buyer' },
-      lineItems: [{ description: 'Goods', quantity: 1, unitAmountMinor: 1210n, taxTreatment: 'inclusive', vatRateBasisPoints: 1000 }] }))
+      lineItems: [{ description: 'Goods', qty: 1, unitAmountMinor: 1210n, taxTreatment: 'inclusive', vatRateBasisPoints: 1000 }] }))
       .rejects.toMatchObject({ issued: 'unknown' })
     expect(fetcher.mock.calls.map(([, init]) => init?.redirect)).toEqual(['manual', 'manual'])
   })
@@ -28,9 +28,9 @@ describe('the key of a Morning document', () => {
       return new Response(JSON.stringify({ id: '22222222-2222-4222-8222-222222222222', number: 1001, url: { en: 'https://documents.example/original.pdf' } }),
         { headers: { 'content-type': 'application/json' } })
     })
-    const client = createMorningClient({ baseUrl: 'https://sandbox.d.greeninvoice.co.il/api/v1', fetch: fetcher })
+    const client = morningClient({ baseUrl: 'https://sandbox.d.greeninvoice.co.il/api/v1', fetch: fetcher })
     const result = await client.createDocument('native-bearer', { idempotencyKey: key, docType: 'invoice', lang: 'en', currency: 'USD', customer: { name: 'Original buyer' },
-      lineItems: [{ description: 'Original native goods', quantity: 1, unitAmountMinor: 1210n, taxTreatment: 'inclusive', vatRateBasisPoints: 1000 }] })
+      lineItems: [{ description: 'Original native goods', qty: 1, unitAmountMinor: 1210n, taxTreatment: 'inclusive', vatRateBasisPoints: 1000 }] })
     expect(result.documentId).toBe('22222222-2222-4222-8222-222222222222')
     expect(fetcher).toHaveBeenCalledTimes(1)
   })

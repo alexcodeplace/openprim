@@ -1,69 +1,23 @@
 # Commerce orders
 
+Orders for an ecommerce app in TypeScript, in your own Postgres with Drizzle: create an order, mark it paid, take returns, and refund all or part of it. It's a package inside your own app, next to your own tables, and `@openprim/commerce-inventory` adds the stock.
+
 More on the package page: [openprim.net/packages/commerce-orders](https://openprim.net/packages/commerce-orders)
 
-## Explicit net shipping
+## Who may do what
 
-NewOrder accepts `shipping` as nonnegative bigint minor units; omitted and zero are the same
-legacy request. Returned Order snapshots always carry `shipping`. Merchandise lines still
-sum to subtotal; `subtotal + shipping + tax - discount` equals total, and all splits sum
-to that total. Shipping is not a synthetic SKU or a subtraction from merchandise.
+Every call that reads or changes an order takes who asks, right after the database:
 
-The order factory owns a copied, bounded request before its first await. Caller mutation
-cannot alter later line/split writes. Valid historical absent/zero-shipping creation hashes
-remain unchanged; positive shipping is part of the immutable idempotent request. Upgrade
-the owned schema before the runtime and update wire readers rather than treating a missing
-column as free shipping. Existing payments and refund state machines are unaffected by
-this representation change. Tender allocation and per-line refund economics remain separate
-financial/checkout capabilities; a shipping field alone does not implement those flows.
+```ts
+import { system } from '@openprim/util/actor'
 
-## Financed orders and component refunds
+await getOrderById(db, user, orderId)                   // `user` is what your sign-in returns: { userId, capabilities }
+await listOrders(db, { ...user, vendorId })             // a seller: also what they sold. Check first that the shop is theirs
+await executeRefund(db, system, orderId, lines, refund) // your own webhook or timer
+```
 
-`@openprim/commerce-orders/finance` is an optional composition over the existing
-orders, billing and ledger-account owners. Install and migrate orders and accounts first,
-then register `orderFinanceSchema` and run `pushOrderFinanceSchema`. Legacy rows keep their
-unmanaged marker and original hashes. The optional packages are not needed by root-only
-order consumers.
-
-Bind a pending order to its immutable original merchandise and shipping components,
-configured rate evidence, exact tax/vendor/platform funding, and cash or already-reserved
-buyer account principal. A component's seller and original line values must match its real
-order line; the complete totals and seller splits must conserve the root order. Never use
-frontend fields as the source of rates, paid status, account ownership or seller commission.
-
-`bindOrderFinance` claims no new account value. `recordOrderPayment` accepts only the exact
-verified external provider/currency/amount/reference or the explicit account-only mode,
-consumes original credit once, posts only real cash and marks the full economic order paid
-in one transaction. Call the actual payment provider outside the transaction and persist
-its verified facts before forwarding evidence. Lost or ambiguous provider outcomes require
-provider reconciliation; they are not proof of cancellation.
-
-Refunds use `requestOrderRefund`, `claimOrderRefundDispatch` and `recordOrderRefundOutcome`.
-Request authorization derives the administrator or vendor identity server-side and checks
-every item. One unresolved refund per order retains both the original root claim and each
-component's remaining capacity. The dispatch winner receives immutable provider request
-data for submission outside the transaction; repeated dispatch returns null. Unknown or
-pending outcomes retain capacity. Only an actual definitive provider rejection frees the
-claim for a new operation. A network exception is unknown, not definitive failure.
-
-Settlement returns cash and credit to their original sources using the frozen component
-allocation. It restores account principal rather than minting new earnings. Cumulative
-refund targets are derived from the original values, never from repeatedly rounded deltas.
-Payment, refund intent, item projections and existing ledger effects commit atomically;
-failed writes leave no partial money or status changes. Handle typed errors outside the
-transaction callback; catching a failed nested operation cannot authorize the outer commit.
-
-Full finance allocation reads are administrative. Buyer refund views expose safe outcome
-amounts; a seller can read a refund only when all included components belong to that seller.
-The unresolved selector is a bounded service operation for the existing jobs system, not a
-public endpoint or resubmission loop. Never expose account targets, charge keys or raw
-provider errors through buyer-facing routes.
-
-Managed root markers prevent old checkout settlement, stuck-charge selection and legacy
-refund execution/sweeps from interpreting a split-tender order as a cash-only order. The
-full checkout composition must call these owned finance operations and implement the actual
-source/provider adapters. This module alone is not a live payment integration, seller
-payout engine or complete marketplace acceptance.
+- With `orders.manage` in `capabilities` somebody sees and changes every order, and without it only what they bought.
+- For anyone else an order doesn't exist: `getOrderById` returns null, and `executeRefund` throws `OrderNotFoundError`.
 
 ## Make an order
 
@@ -85,10 +39,39 @@ await db.transaction((tx) => createOrder(tx, {
   `createOrder` doesn't ask the provider, so compare its amount and currency with `total` first. One payment pays for one order: another
   order with the same `chargeRef` is an `OrderChargeConflictError`.
 
+## When the money comes, or doesn't
+
+```ts
+// The provider says that it is paid. Compare the amount and the currency with the order first.
+const isNew = await db.transaction((tx) => markPaid(tx, orderId, paymentId))
+
+// Nobody paid. Give back what you held for the order in the same transaction.
+await db.transaction(async (tx) => {
+  if (await failOrder(tx, orderId, 'abandoned')) await giveBackStock(tx, orderId)
+})
+```
+
+- Both work on an order that waits for its payment, also when nobody has started to pay. Both return true once: when this call changed
+  the order.
+- `failOrder` returns false for an order that is paid or has ended before, and changes nothing.
+- `markPaid` returns false when the same payment had paid the order before. Money that has to go back throws: `OrderNotChargeableError` when
+  the order has ended, and `OrderChargeConflictError` when another payment had paid it.
+- End the payment at your provider before you end the order. Otherwise the buyer can still pay.
+- `claimForCharge` marks that a payment starts. Only one call gets the order, so ask your provider for the payment after it.
+
+`@openprim/commerce-checkout` does all of this for you.
+
 ## What an order keeps
 
-`splits`, how the money of an order is shared out, is for an administrator: `{ isAdmin: true }`. A vendor gets their own splits, and a
-buyer gets none.
+Who asks decides what `getOrderById` and `listOrders` give:
+
+- **With `orders.manage`:** everything.
+- **A buyer** gets their order without `splits`, which say how the money is shared out.
+- **A seller** gets a `VendorOrder`: their own lines and splits, and no `buyerRef`. The name and the address are with the parcel. With a
+  `vendorId` the result can be either, because sellers buy things, too: `if ('buyerRef' in order)` tells them apart.
+- **The steps of the delivery** in `fulfillmentState.steps`: buyers and sellers get `kind`, `lineId`, `status`, `carrierName`,
+  `trackingNumber`, `trackingUrl` and `sentAt` of each step, as far as you saved them as text with `recordStep`. Everything else in a
+  step is for your server.
 
 `getOrderById`, `listOrders` and `createOrder` return when an order was made (`createdAt`) and paid (`paidAt`). An order can also keep
 the name of each product and what the buyer paid for it, so that an order page does not change with your catalog:
@@ -136,12 +119,13 @@ A bank can send a refund back days after your provider made it. Then you have th
 
 ```ts
 import { recordRefundFailed } from '@openprim/commerce-orders/returns'
+import { dbLedger } from '@openprim/ledger'
 
 // In the `dispatch` of your webhook.
 if (event.kind === 'refund_failed') {
   await db.transaction(async (tx) => {
-    await confirmRefundFailed(event.refundKey, event, { ledger, db: tx })
-    await recordRefundFailed(tx, { orderId, providerRef: event.providerRef, amount: BigInt(event.amount) })
+    await confirmRefundFailed(event.refundKey, event, { ledger: dbLedger(tx) })
+    await recordRefundFailed(tx, { orderId, providerRef: event.providerRef, amount: event.amount })
   })
 }
 ```
@@ -150,7 +134,8 @@ The refund doesn't count any more. The order has the status it had before, and i
 the buyer in another way, and save that with `recordRefund`: `providerRef` is the ID of the new payment, and `intentId` the refund that
 failed (`refund_intent.id`). The same lines are refunded again.
 
-It refuses an order that belongs to a purchase. Correct those by hand.
+It refuses an order that belongs to a purchase. For those, record the outcome of the refund, as the README of
+`@openprim/commerce-marketplace` shows.
 
 ## Refund limits
 
@@ -159,10 +144,10 @@ paid for a line. `context.orderLineId` names that line.
 
 ```ts
 // Two mugs for 30.00 in an order of 120.00. Their line keeps the price before tax, 25.22, and the order has 19.15 of tax.
-await executeRefund(db, orderId, [{ orderLineId: mugs, qty: 2, amount: 3000n }], refund, { isAdmin: true })
+await executeRefund(db, user, orderId, [{ orderLineId: mugs, qty: 2, amount: 3000n }], refund)
 // the mugs are paid back
 
-await executeRefund(db, orderId, [{ orderLineId: mugs, qty: 1, amount: 4500n }], refund, { isAdmin: true })
+await executeRefund(db, user, orderId, [{ orderLineId: mugs, qty: 1, amount: 4500n }], refund)
 // RefundExceedsPaidError
 ```
 
@@ -183,11 +168,13 @@ If you keep a ledger, book each refund with `confirmRefund` from `@openprim/bill
 Stripe webhook, or in both. It counts once:
 
 ```ts
-const result = await executeRefund(db, orderId, lines, payments.refund, actor, { operationId })
-if (result.kind === 'refunded') await confirmRefund(result.refundKey, result, { ledger, db })
+const ledger = dbLedger(db) // from @openprim/ledger
+
+const result = await executeRefund(db, user, orderId, lines, payments.refund, { operationId, lookup: payments })
+if (result.kind === 'refunded') await confirmRefund(result.refundKey, result, { ledger })
 
 // In the `dispatch` of `ingestWebhook`
-if (event.kind === 'refund') await confirmRefund(event.refundKey, event, { ledger, db })
+if (event.kind === 'refund') await confirmRefund(event.refundKey, event, { ledger })
 ```
 
 Pass the whole result and the whole event, as above. PayPal's webhook doesn't report refunds of orders this way, and Morning has no
@@ -223,13 +210,13 @@ HAVING count(*) > 1
 - Two different things: your app also books a seller's share under a key of its own, like `refund:seller-a:re_…`. The query shows it
   when the share is as high as the whole refund, or as another share. Such a row is right, so leave it.
 
-Book such shares with `appendEntry`. `confirmRefund` is for the refund itself, and takes a share as high as the whole refund for it.
+Book such shares with `ledger.append`. `confirmRefund` is for the refund itself, and takes a share as high as the whole refund for it.
 
 Update first. Then add the amount back for each row that is wrong and that you haven't corrected some other way. Don't delete
 entries, because a ledger has to show what happened:
 
 ```ts
-await appendEntry(db, {
+await ledger.append({
   key: `correction:${row.refund}:${row.amount}`,
   delta: BigInt(row.too_much),
   currency: row.currency,
@@ -247,3 +234,72 @@ the original functions and values, not duplicate client enums. DTO/error types a
 re-exported; persistence, schema handles and server effects are absent. The root export
 remains compatible for backend consumers. `commerce-orders-react` uses this contract
 without changing its existing amount/status revival rules.
+
+## Explicit net shipping
+
+NewOrder accepts `shipping` as nonnegative bigint minor units; omitted and zero are the same
+legacy request. Returned Order snapshots always carry `shipping`. Merchandise lines still
+sum to subtotal; `subtotal + shipping + tax - discount` equals total, and all splits sum
+to that total. Shipping is not a synthetic SKU or a subtraction from merchandise.
+
+The order factory owns a copied, bounded request before its first await. Caller mutation
+cannot alter later line/split writes. Valid historical absent/zero-shipping creation hashes
+remain unchanged; positive shipping is part of the immutable idempotent request. Upgrade
+the owned schema before the runtime and update wire readers rather than treating a missing
+column as free shipping. Existing payments and refund state machines are unaffected by
+this representation change. Tender allocation and per-line refund economics remain separate
+financial/checkout capabilities; a shipping field alone does not implement those flows.
+
+## Financed orders and component refunds
+
+`@openprim/commerce-orders/finance` is an optional composition over the existing
+orders, billing and ledger-account owners. Install and migrate orders and accounts first,
+then register `orderFinanceSchema` and run `pushOrderFinanceSchema`. Legacy rows keep their
+unmanaged marker and original hashes. The optional packages are not needed by root-only
+order consumers.
+
+Bind a pending order to its immutable original merchandise and shipping components,
+configured rate evidence, exact tax/vendor/platform funding, and cash or already-reserved
+buyer account principal. A component's seller and original line values must match its real
+order line; the complete totals and seller splits must conserve the root order. Never use
+frontend fields as the source of rates, paid status, account ownership or seller commission.
+
+`bindOrderFinance` claims no new account value. `recordOrderPayment` accepts only the exact
+verified external provider/currency/amount/reference or the explicit account-only mode,
+consumes original credit once, posts only real cash and marks the full economic order paid
+in one transaction. Call the actual payment provider outside the transaction and persist
+its verified facts before forwarding evidence. Lost or ambiguous provider outcomes require
+provider reconciliation; they are not proof of cancellation.
+
+Refunds use `requestOrderRefund`, `claimOrderRefundDispatch` and `recordOrderRefundOutcome`.
+Request authorization derives the administrator or vendor identity server-side and checks
+every item. One unresolved refund per order retains both the original root claim and each
+component's remaining capacity. The dispatch winner receives immutable provider request
+data for submission outside the transaction; repeated dispatch returns null. Unknown or
+pending outcomes retain capacity. Only an actual definitive provider rejection frees the
+claim for a new operation. A network exception is unknown, not definitive failure.
+
+A bank can send a refund back after it succeeded. Record it with the provider's ID of that refund:
+`{ kind: 'definite_failure', provider, code: 'SENT_BACK', providerRef: event.providerRef }`. Then the refund is `failed`, its items can
+be refunded again, and the ledger has a second entry that cancels the first. The same message counts once. To pay the buyer in another
+way, request a new refund, and record it as `refunded` with the ID of the new payment as `providerRef`. When a part of the purchase was
+paid with credit, this is refused with `ORDER_FINANCE_CONFLICT`: the refund stays as it is, so only pay the buyer the part in money.
+
+Settlement returns cash and credit to their original sources using the frozen component
+allocation. It restores account principal rather than minting new earnings. Cumulative
+refund targets are derived from the original values, never from repeatedly rounded deltas.
+Payment, refund intent, item projections and existing ledger effects commit atomically;
+failed writes leave no partial money or status changes. Handle typed errors outside the
+transaction callback; catching a failed nested operation cannot authorize the outer commit.
+
+Full finance allocation reads are administrative. Buyer refund views expose safe outcome
+amounts; a seller can read a refund only when all included components belong to that seller.
+The unresolved selector is a bounded service operation for the existing jobs system, not a
+public endpoint or resubmission loop. Never expose account targets, charge keys or raw
+provider errors through buyer-facing routes.
+
+Managed root markers prevent old checkout settlement, stuck-charge selection and legacy
+refund execution/sweeps from interpreting a split-tender order as a cash-only order. The
+full checkout composition must call these owned finance operations and implement the actual
+source/provider adapters. This module alone is not a live payment integration, seller
+payout engine or complete marketplace acceptance.

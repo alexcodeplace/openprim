@@ -1,5 +1,5 @@
 import type { PaymentProvider, RefundRequest, RefundResult } from '@openprim/billing'
-import type { Actor } from '../types.js'
+import type { OrderActor } from '../types.js'
 
 export type ReturnStatus =
   | 'requested'
@@ -22,13 +22,13 @@ export type ReturnState = {
 }
 
 export type ReturnCommand =
-  | { type: 'buyer.request'; actor: Actor }
-  | { type: 'buyer.cancel'; actor: Actor }
-  | { type: 'vendor.approve'; actor: Actor }
-  | { type: 'vendor.reject'; actor: Actor }
-  | { type: 'admin.override'; to: ReturnStatus; actor: Actor }
-  | { type: 'carrier.received'; actor: Actor }
-  | { type: 'sla.autoApprove'; actor: Actor }
+  | { type: 'buyer.request'; actor: OrderActor }
+  | { type: 'buyer.cancel'; actor: OrderActor }
+  | { type: 'vendor.approve'; actor: OrderActor }
+  | { type: 'vendor.reject'; actor: OrderActor }
+  | { type: 'admin.override'; to: ReturnStatus; actor: OrderActor }
+  | { type: 'carrier.received'; actor: OrderActor }
+  | { type: 'sla.autoApprove'; actor: OrderActor }
 
 export type ReturnEvent =
   | { type: 'return.requested' }
@@ -46,7 +46,7 @@ export type ReturnEvent =
  */
 export type RefundPort = (req: RefundRequest) => Promise<RefundResult>
 
-/** Reads a refund at the provider without sending one. The payment provider itself fits. */
-export type RefundLookup = Pick<PaymentProvider, 'reconcileRefund'>
+/** Reads a refund at the provider without sending one, and knows the amounts that it can never send. The payment provider itself fits. */
+export type RefundLookup = Pick<PaymentProvider, 'reconcileRefund' | 'checkAmount'>
 
 export type { RefundRequest, RefundResult }

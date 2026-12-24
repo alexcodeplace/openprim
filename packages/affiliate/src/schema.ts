@@ -37,6 +37,8 @@ export const referralLinksTable = pgTable(
     operationId: text('operation_id'),
     targetPath: text('target_path'),
     active: boolean('active').notNull().default(true),
+    /** When an administrator switched the link off. Its owner can't switch it on again until an administrator does. */
+    disabledByAdminAt: timestamp('disabled_by_admin_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [

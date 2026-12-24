@@ -1,11 +1,23 @@
 # Ledger
 
-More on the package page: [openprim.net/packages/ledger](https://openprim.net/packages/ledger)
+It keeps what a customer, a seller or a partner has, in any currency, with every change in the history. `appendEntry` counts each change once, and `debit` refuses more than there is.
 
-The root entrypoint provides the existing signed-delta journal and guarded debit operations. Vesting, lifetime totals and monetary accounts are opt-in capabilities. The journal is not presented as a complete double-entry accounting system.
+More on the package page: [openprim.net/packages/ledger](https://openprim.net/packages/ledger)
 
 `pushSchema(db)` creates the tables, once: the journal and the balances from the root, vesting from `@openprim/ledger/vesting`. With
 Drizzle Kit, export the tables from your schema file instead. `pushAccountsSchema` below creates all of them, and its own.
+
+`appendEntry(tx, { key, delta, currency, reason })` saves an entry, once for each key. `dbLedger(db)` is the same ledger as one value that
+knows its database, and `@openprim/billing` books payments and refunds with it. Pass a transaction, and the entry is saved together with your
+own changes or not at all. The client has to be able to do transactions: for Neon, that is `neon(url, schema)` from `@openprim/db/neon`. With
+Drizzle's own client for Neon over HTTP you get a `LedgerTransactionError`:
+
+```ts
+await db.transaction(async (tx) => {
+  await confirmSettlement(orderId, payment, { ledger: dbLedger(tx) })
+  await tx.update(orders).set({ status: 'paid' }).where(eq(orders.id, orderId))
+})
+```
 
 ## Monetary accounts
 
@@ -14,13 +26,13 @@ Drizzle Kit, export the tables from your schema file instead. `pushAccountsSchem
 Each account delegates balance changes to the existing journal and `wallet_vesting` projection. Account metadata identifies original earnings, capped reversals and spending reservations. It does not maintain another competing account-balance column.
 
 ```ts
-import { createPgliteClient } from '@openprim/db/pglite'
+import { pglite } from '@openprim/db/pglite'
 import {
   accountsDbSchema, pushAccountsSchema, openAccount, creditAccount,
   getAccountBalance, reserveAccountFunds, consumeAccountReservation,
 } from '@openprim/ledger/accounts'
 
-const db = createPgliteClient({ schema: accountsDbSchema })
+const db = pglite(accountsDbSchema)
 await pushAccountsSchema(db) // Explicit setup, never an import-time side effect.
 
 const account = await db.transaction(tx => openAccount(tx, {
@@ -46,6 +58,8 @@ const balance = await getAccountBalance(db, target)
 PGlite is convenient for local examples and single-connection tests. Real contention is separately tested with PostgreSQL and two connections; PGlite alone is not a concurrency proof. Production hosts register the exported schemas and use their chosen supported transaction-capable database adapter.
 
 ## Financial guarantees and responsibilities
+
+The root entrypoint provides the existing signed-delta journal and guarded debit operations. Vesting, lifetime totals and monetary accounts are opt-in capabilities. The journal is not presented as a complete double-entry accounting system.
 
 Account operations require an authentic active transaction from `@openprim/db`; reads require the matching account ID and owner reference. The authenticated application supplies the owner and business authorization. Never accept a client-selected owner, earning amount or eligibility event without checking its domain authority.
 

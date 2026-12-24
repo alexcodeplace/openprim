@@ -1,23 +1,23 @@
-import type { Order, OrderLine, OrderListFilter, Page, StoredOrder, StoredOrderLine } from '@openprim/commerce-orders'
+import type { BuyerRef, Order, OrderLine, OrderListFilter, StoredOrder, StoredOrderLine } from '@openprim/commerce-orders'
 
 /** A line as your server sends it. Servers that do not send names and amounts yet leave them out. */
 export type OrderLineView = OrderLine & Partial<Pick<StoredOrderLine, 'title' | 'paidMinor' | 'taxMinor'>>
 /** An order as your server sends it. Servers that do not send the dates yet leave them out. */
-export type OrderView = Omit<Order, 'lines'> & Partial<Pick<StoredOrder, 'createdAt' | 'paidAt'>> & { lines: OrderLineView[] }
+export type OrderView = Omit<Order, 'lines' | 'buyerRef'> & Partial<Pick<StoredOrder, 'createdAt' | 'paidAt'>> & {
+  lines: OrderLineView[]
+  /** Not there for a seller. */
+  buyerRef?: BuyerRef
+}
+/** What a seller gets of an order. */
+export type VendorOrderView = Omit<OrderView, 'buyerRef'>
 
 /**
- * Injected, DB-free data seam for browser-side order reads (§2).
- * The host wires each method to an API route it owns; the route derives the
- * actor from the authenticated session (NEVER a client-supplied param — §0.3
- * IDOR floor) and calls the core getOrderById/listOrders, then runs the
- * exported reviveOrder/reviveOrderPage helpers (§3) before returning the typed
- * value. The one production transport is HTTP; an in-process core wrapper and a
- * mock are test doubles, not production adapters. `actor`/`db` are bound
- * host-side and never appear here.
+ * How the hooks reach your server. Each call asks one of your routes and returns the parsed JSON as it is: the hooks check it and turn
+ * the dates into `Date` and the amounts into bigint. The routes take the buyer from the session, never from the request.
  */
 export interface OrdersClient {
-  /** Typed order detail; null = not found OR caller not entitled (core collapses both → null). */
-  getOrderById(id: string): Promise<OrderView | null>
-  /** Typed page of orders for the authenticated caller. */
-  listOrders(filter?: OrderListFilter): Promise<Page<OrderView>>
+  /** What `getOrderById` of `@openprim/commerce-orders` gives, or null when this person has no such order. */
+  getOrderById(id: string): Promise<unknown>
+  /** What `listOrders` of `@openprim/commerce-orders` gives. */
+  listOrders(filter?: OrderListFilter): Promise<unknown>
 }

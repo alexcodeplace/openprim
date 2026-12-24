@@ -1,7 +1,7 @@
 import { sql, type SQLWrapper } from 'drizzle-orm'
 import { startD1 } from '@tooling/vitest-config/d1'
-import { createPgliteClient } from '@openprim/db/pglite'
-import { createD1Client } from '@openprim/db/sqlite/d1'
+import { pglite } from '@openprim/db/pglite'
+import { d1 } from '@openprim/db/d1'
 import { describe, expect, it, vi } from 'vitest'
 import {
   buildCommentAggregateSubquery,
@@ -15,7 +15,7 @@ import {
 } from './index.js'
 
 interface TestDatabase {
-  execute(query: SQLWrapper): PromiseLike<unknown>
+  execute(query: SQLWrapper): PromiseLike<readonly Record<string, unknown>[]>
 }
 
 interface TestFixture {
@@ -30,13 +30,13 @@ const missing: CommentTarget = { type: postType, id: 'not-found' }
 const otherType: CommentTarget = { type: 'page', id: published.id }
 const special: CommentTarget = { type: '__proto__', id: '\'"same-id' }
 const scope = sql`${comments.targetId} <> ${denied.id}`
-const reader: Actor = { id: 'reader' }
-const moderator: Actor = { id: 'moderator', canModerate: true }
+const reader: Actor = { userId: 'reader', capabilities: [] }
+const moderator: Actor = { userId: 'moderator', capabilities: ['comments.moderate'] }
 
 const noComments = { published: 0, pending: 0, total: 0 }
 
 async function postgresFixture(): Promise<TestFixture> {
-  const db = createPgliteClient()
+  const db = pglite()
   try {
     await db.$client.exec(commentsTableSql())
     return { db, close: () => db.$client.close() }
@@ -48,7 +48,7 @@ async function postgresFixture(): Promise<TestFixture> {
 
 async function d1Fixture(): Promise<TestFixture> {
   const { binding, stop } = await startD1(commentsD1Sql())
-  return { db: createD1Client(binding), close: stop }
+  return { db: d1(binding), close: stop }
 }
 
 async function seed(db: TestDatabase): Promise<void> {
@@ -84,17 +84,17 @@ describe('comment aggregate input', () => {
 
   it('rejects unsafe input before I/O and does no work for an empty batch', async () => {
     const db = { execute: vi.fn() }
-    await expect(countCommentsByTargets(db, [], reader, { scope })).resolves.toEqual({})
-    await expect(countCommentsByTargets(db, [published], reader, {} as never)).rejects.toMatchObject({
+    await expect(countCommentsByTargets(db, reader, [], { scope })).resolves.toEqual({})
+    await expect(countCommentsByTargets(db, reader, [published], {} as never)).rejects.toMatchObject({
       code: 'COMMENT_VALIDATION', field: 'scope',
     })
-    await expect(countCommentsByTargets(db, [published], reader, { scope: 'TRUE' } as never)).rejects.toMatchObject({
+    await expect(countCommentsByTargets(db, reader, [published], { scope: 'TRUE' } as never)).rejects.toMatchObject({
       code: 'COMMENT_VALIDATION', field: 'scope',
     })
-    await expect(countCommentsByTargets(db, [published], reader, { scope: sql.empty() })).rejects.toMatchObject({
+    await expect(countCommentsByTargets(db, reader, [published], { scope: sql.empty() })).rejects.toMatchObject({
       code: 'COMMENT_VALIDATION', field: 'scope',
     })
-    await expect(countCommentsByTargets(db, Array(101).fill(published), reader, { scope })).rejects.toMatchObject({
+    await expect(countCommentsByTargets(db, reader, Array(101).fill(published), { scope })).rejects.toMatchObject({
       code: 'COMMENT_VALIDATION', field: 'targets',
     })
     expect(db.execute).not.toHaveBeenCalled()
@@ -116,7 +116,7 @@ describe.each([
     try {
       await seed(db)
       const trackedDb = { execute: vi.fn((query: SQLWrapper) => db.execute(query)) }
-      const one = await countCommentsByTargets(trackedDb, [published], reader, { scope })
+      const one = await countCommentsByTargets(trackedDb, reader, [published], { scope })
       expect(one).toEqual({ [commentAggregateKey(published)]: { published: 1, pending: 0, total: 1 } })
       expect(trackedDb.execute).toHaveBeenCalledTimes(1)
 
@@ -125,7 +125,7 @@ describe.each([
         published, denied, missing, otherType, special, published,
         ...Array.from({ length: 94 }, (_, i) => ({ type: postType, id: `unknown-${i}` })),
       ]
-      const result = await countCommentsByTargets(trackedDb, targets, moderator, { scope })
+      const result = await countCommentsByTargets(trackedDb, moderator, targets, { scope })
       expect(trackedDb.execute).toHaveBeenCalledTimes(1)
       expect(Object.keys(result)).toHaveLength(99)
       expect(result[commentAggregateKey(published)]).toEqual({ published: 1, pending: 2, total: 3 })
@@ -151,7 +151,7 @@ describe.each([
         const joinedTable = sql.identifier(alias)
         const targetId = sql`${joinedTable}.${sql.identifier(columns.targetId)}`
         const total = sql`COALESCE(${joinedTable}.${sql.identifier(columns.total)}, 0)`
-        const result = await db.execute(sql`
+        const rows = await db.execute(sql`
           SELECT t.id, CAST(${total} AS TEXT) AS total
           FROM aggregate_visible_targets AS t
           LEFT JOIN (${query}) AS ${joinedTable} ON ${targetId} = t.id
@@ -163,7 +163,7 @@ describe.each([
         expect(columns).toEqual({
           targetId: 'target_id', published: 'published_count', pending: 'pending_count', total: 'total_count',
         })
-        return Array.isArray(result) ? result : (result as { rows: unknown }).rows
+        return rows
       }
 
       await expect(page(reader, 0)).resolves.toEqual([{ id: published.id, total: '1' }])

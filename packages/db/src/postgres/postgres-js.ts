@@ -3,18 +3,19 @@ import type { Logger } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/postgres-js'
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js'
 import type { Schema, TransactionalDatabase } from '../index.js'
-import { withTransactionIdentity } from '../transaction.js'
+import { withTransactionIdentity, type Executes } from '../transaction.js'
 
-type PostgresJsTransactionalDatabase<S extends Schema> = Omit<PostgresJsDatabase<S>, 'transaction'> & {
+export type PostgresJsClient<S extends Schema> = Omit<PostgresJsDatabase<S>, 'transaction' | 'execute'> & Executes & {
   transaction: TransactionalDatabase<S>['transaction']
 }
 
-export function createPostgresJsClient<S extends Schema>(opts: {
-  connectionString: string
-  schema?: S
+/** Your Postgres through the driver postgres. */
+export function postgresJs<S extends Schema>(url: string, schema?: S, { logger }: {
   /** Drizzle's query logger. It also receives the bound parameter values. */
   logger?: Logger | undefined
-}): PostgresJsTransactionalDatabase<S> {
-  const client = postgres(opts.connectionString)
-  return withTransactionIdentity(drizzle(client, { schema: opts.schema, logger: opts.logger })) as unknown as PostgresJsTransactionalDatabase<S>
+} = {}): PostgresJsClient<S> {
+  // Without an address, the driver would look for a database on this computer.
+  if (typeof url !== 'string' || url.trim() === '') throw new TypeError('postgresJs needs the address of your database as text')
+  const client = postgres(url)
+  return withTransactionIdentity(drizzle(client, { schema, logger })) as unknown as PostgresJsClient<S>
 }

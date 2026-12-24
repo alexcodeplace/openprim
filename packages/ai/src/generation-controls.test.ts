@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { assertGenerationCapabilities, executeWithFallback, GenerationControlError, isGenerationControlError, GenerationResponseError, isGenerationResponseError, type AIRequest, type AIAdapter, type AIResponse } from './index.js'
-import { makeAnthropicAdapter } from './anthropic.js'
-import { makeOpenAiCompatAdapter } from './openai-compat.js'
-import { makeMockAdapter } from './mock.js'
-import { makeGoogleAdapter, mapGeminiResponseWithMetadata, type GeminiResponse } from './google.js'
+import { anthropic } from './anthropic.js'
+import { openaiCompat } from './openai-compat.js'
+import { createMock } from './mock.js'
+import { google, mapGeminiResponseWithMetadata, type GeminiResponse } from './google.js'
 
 const req: AIRequest = { model: 'configured-alias', messages: [{ role: 'user', content: 'bounded fixture' }] }
 const body: GeminiResponse = {
@@ -48,7 +48,7 @@ describe('generation capability admission', () => {
     expect(promptTokens).toBe(1)
     expect(() => assertGenerationCapabilities(legacy, req)).not.toThrow()
     expect(() => assertGenerationCapabilities(legacy, req, { requireMetadata: true })).toThrow(GenerationControlError)
-    expect(() => assertGenerationCapabilities(makeGoogleAdapter({ apiKey: 'fixture' }), req, { requireMetadata: true })).not.toThrow()
+    expect(() => assertGenerationCapabilities(google('fixture'), req, { requireMetadata: true })).not.toThrow()
   })
 
   it('fallback admission rejects an unsupported external adapter before call', async () => {
@@ -60,9 +60,9 @@ describe('generation capability admission', () => {
 
   it('unsupported built-in adapters fail before provider I/O', async () => {
     const adapters = [
-      makeAnthropicAdapter({ apiKey: 'fixture' }),
-      makeOpenAiCompatAdapter({ apiKey: 'fixture' }),
-      makeMockAdapter(),
+      anthropic('fixture'),
+      openaiCompat('fixture'),
+      createMock(),
     ]
     for (const adapter of adapters) {
       await expect(adapter.call({ ...req, deadlineMs: Date.now() + 1000 })).rejects.toMatchObject({ code: 'unsupported_capability' })
@@ -220,9 +220,11 @@ describe('Google truthful metadata', () => {
   })
 
   it('adapter distinguishes a malformed completed response from ambiguous control/network failures', async () => {
-    const adapter = makeGoogleAdapter({ apiKey: 'fixture', createClient: () => ({ models: {
-      generateContent: async () => ({ ...body, modelVersion: 123 }),
-    } }) })
+    const adapter = google('fixture', {
+      createClient: () => ({ models: {
+        generateContent: async () => ({ ...body, modelVersion: 123 }),
+      } }),
+    })
     await expect(adapter.callWithMetadata(req)).rejects.toMatchObject({
       code: 'invalid_response', submissionStatus: 'response_received', provider: 'google',
     })
@@ -230,7 +232,7 @@ describe('Google truthful metadata', () => {
 
   it('makes exactly one provider request per rich or legacy invocation', async () => {
     const generateContent = vi.fn(async () => body)
-    const adapter = makeGoogleAdapter({ apiKey: 'fixture', createClient: () => ({ models: { generateContent } }) })
+    const adapter = google('fixture', { createClient: () => ({ models: { generateContent } }) })
     await adapter.callWithMetadata(req)
     expect(generateContent).toHaveBeenCalledTimes(1)
     await adapter.call(req)
@@ -238,14 +240,16 @@ describe('Google truthful metadata', () => {
   })
 
   it('redacts raw provider errors from safe typed failures', async () => {
-    const adapter = makeGoogleAdapter({ apiKey: 'fixture', createClient: () => ({ models: {
-      generateContent: async () => { throw { status: 403, message: 'private body api-key=fixture-secret' } },
-    } }) })
+    const adapter = google('fixture', {
+      createClient: () => ({ models: {
+        generateContent: async () => { throw { status: 403, message: 'private body api-key=fixture-secret' } },
+      } }),
+    })
     await expect(adapter.callWithMetadata(req)).rejects.toMatchObject({ name: 'AuthError', message: 'Google generation request failed' })
   })
 
   it('rich response returns unknown usage; legacy call fails safely', async () => {
-    const adapter = makeGoogleAdapter({ apiKey: 'fixture', createClient: () => ({ models: { generateContent: async () => ({ ...body, usageMetadata: undefined }) } }) })
+    const adapter = google('fixture', { createClient: () => ({ models: { generateContent: async () => ({ ...body, usageMetadata: undefined }) } }) })
     expect((await adapter.callWithMetadata(req)).usage).toBeNull()
     await expect(adapter.call(req)).rejects.toMatchObject({ name: 'FatalError', retryable: false })
   })
@@ -254,7 +258,7 @@ describe('Google truthful metadata', () => {
 describe('Google enforced controls', () => {
   it('expired and pre-aborted requests never create the client', async () => {
     const createClient = vi.fn()
-    const adapter = makeGoogleAdapter({ apiKey: 'fixture', createClient })
+    const adapter = google('fixture', { createClient })
     await expect(adapter.callWithMetadata({ ...req, deadlineMs: Date.now() - 1 })).rejects.toMatchObject({ code: 'deadline_exceeded' })
     const controller = new AbortController()
     controller.abort()
@@ -265,9 +269,11 @@ describe('Google enforced controls', () => {
   it.each(['call', 'callWithMetadata'] as const)('aborts SDK and rejects a hung %s at deadline', async method => {
     vi.useFakeTimers()
     let sdkSignal: AbortSignal | undefined
-    const adapter = makeGoogleAdapter({ apiKey: 'fixture', createClient: () => ({ models: {
-      generateContent: async params => { sdkSignal = params.config?.abortSignal; return new Promise(() => {}) },
-    } }) })
+    const adapter = google('fixture', {
+      createClient: () => ({ models: {
+        generateContent: async params => { sdkSignal = params.config?.abortSignal; return new Promise(() => {}) },
+      } }),
+    })
     const result = adapter[method]({ ...req, deadlineMs: Date.now() + 20 })
     const rejected = expect(result).rejects.toMatchObject({ code: 'deadline_exceeded', retryable: false })
     await vi.advanceTimersByTimeAsync(20)
@@ -278,9 +284,11 @@ describe('Google enforced controls', () => {
 
   it('caller cancellation aborts SDK even when transport ignores it', async () => {
     let sdkSignal: AbortSignal | undefined
-    const adapter = makeGoogleAdapter({ apiKey: 'fixture', createClient: () => ({ models: {
-      generateContent: async params => { sdkSignal = params.config?.abortSignal; return new Promise(() => {}) },
-    } }) })
+    const adapter = google('fixture', {
+      createClient: () => ({ models: {
+        generateContent: async params => { sdkSignal = params.config?.abortSignal; return new Promise(() => {}) },
+      } }),
+    })
     const controller = new AbortController()
     const result = adapter.callWithMetadata({ ...req, signal: controller.signal })
     await Promise.resolve()
@@ -293,9 +301,11 @@ describe('Google enforced controls', () => {
     vi.useFakeTimers()
     const start = Date.now()
     const raw = { ...body, get modelVersion() { vi.setSystemTime(start + 30); return 'revision' } }
-    const adapter = makeGoogleAdapter({ apiKey: 'fixture', createClient: () => ({ models: {
-      generateContent: async () => raw,
-    } }) })
+    const adapter = google('fixture', {
+      createClient: () => ({ models: {
+        generateContent: async () => raw,
+      } }),
+    })
     await expect(adapter.callWithMetadata({ ...req, deadlineMs: start + 20 })).rejects.toMatchObject({ code: 'deadline_exceeded' })
     expect(vi.getTimerCount()).toBe(0)
   })
@@ -303,9 +313,11 @@ describe('Google enforced controls', () => {
   it('refuses a late result even before the deadline timer runs', async () => {
     vi.useFakeTimers()
     const start = Date.now()
-    const adapter = makeGoogleAdapter({ apiKey: 'fixture', createClient: () => ({ models: {
-      generateContent: async () => { vi.setSystemTime(start + 30); return body },
-    } }) })
+    const adapter = google('fixture', {
+      createClient: () => ({ models: {
+        generateContent: async () => { vi.setSystemTime(start + 30); return body },
+      } }),
+    })
     await expect(adapter.callWithMetadata({ ...req, deadlineMs: start + 20 })).rejects.toMatchObject({ code: 'deadline_exceeded' })
     expect(vi.getTimerCount()).toBe(0)
   })

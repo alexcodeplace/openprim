@@ -4,7 +4,7 @@ const BREVO_BASE = 'https://api.brevo.com/v3'
 
 export type BrevoApiCreds = {
   apiKey: string
-  fetchImpl?: typeof fetch
+  fetch?: typeof fetch
 }
 
 type BrevoErrorBody = {
@@ -17,7 +17,9 @@ export async function brevoFetch(
   path: string,
   init?: RequestInit,
 ): Promise<Response> {
-  const fetchImpl = creds.fetchImpl ?? fetch
+  const fetchImpl = creds.fetch ?? fetch
+  // A key that is missing, or that has a letter that no request can carry, stays wrong, so the error says not to try again. It doesn't repeat the key.
+  try { if (!creds.apiKey.trim()) throw creds; new Headers({ key: creds.apiKey }) } catch { throw new MarketingProviderError('brevo invalid API key', 'brevo') }
   try {
     return await fetchImpl(`${BREVO_BASE}${path}`, {
       ...init,

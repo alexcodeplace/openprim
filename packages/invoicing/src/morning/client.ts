@@ -20,7 +20,7 @@ export interface MorningClient {
   ): Promise<InvoiceDocumentResult>
 }
 
-export function createMorningClient(options: MorningClientOptions = {}): MorningClient {
+export function morningClient(options: MorningClientOptions = {}): MorningClient {
   const fetchImpl = options.fetch ?? fetch
   const baseUrl = trimTrailingSlash(options.baseUrl ?? DEFAULT_BASE_URL)
   const tokenPath = ensureLeadingSlash(options.tokenPath ?? DEFAULT_TOKEN_PATH)
@@ -109,7 +109,7 @@ function buildDocumentPayload(spec: DocumentSpec): Record<string, unknown> {
     },
     income: spec.lineItems.map((item) => ({
       description: item.description,
-      quantity: item.quantity,
+      quantity: item.qty,
       price: Number(formatMinorUnits(item.unitAmountMinor)),
       currency: spec.currency,
       vatType: incomeVatType(item.taxTreatment),
@@ -164,7 +164,16 @@ function documentTypeCode(type: DocumentSpec['docType']): number {
   return { invoice: 305, receipt: 400, invoice_receipt: 320, credit_note: 330 }[type]
 }
 
+/** ISO 4217 currencies without two decimals. Documents are sent in hundredths, so their amounts would be off by a factor. */
+const OTHER_DECIMALS = new Set([
+  'BIF', 'CLP', 'DJF', 'GNF', 'ISK', 'JPY', 'KMF', 'KRW', 'PYG', 'RWF', 'UGX', 'UYI', 'VND', 'VUV', 'XAF', 'XOF', 'XPF',
+  'BHD', 'IQD', 'JOD', 'KWD', 'LYD', 'OMR', 'TND', 'CLF', 'UYW',
+])
+
 export function validateMorningDocumentSpec(spec: DocumentSpec): void {
+  if (OTHER_DECIMALS.has(spec.currency.toUpperCase())) {
+    throw { code: 'UNSUPPORTED', issued: 'no', message: `Morning documents do not support ${spec.currency}` } satisfies InvoiceError
+  }
   for (const item of spec.lineItems) {
     assertSafeMinorUnits(item.unitAmountMinor)
     assertExactJsonMinorUnits(item.unitAmountMinor)

@@ -7,6 +7,7 @@ import { createVendorListing, getVendorListing, updateVendorListing, marketplace
 import { pushSchema as pushInventory, reserve } from '@openprim/commerce-inventory'
 import { startNativeProofDatabase } from '../../../tools/native-financial-proof-db.mjs'
 import { pushSchema as pushCatalog } from '@openprim/commerce-catalog'
+import { system } from '@openprim/util/actor'
 
 function deferred() { let resolve!: () => void; const promise = new Promise<void>(done => { resolve = done }); return { promise, resolve } }
 
@@ -21,9 +22,9 @@ describe('seller listing real PostgreSQL serialization', () => {
   }, 120_000)
   afterAll(async () => { await pg?.stop() }, 30_000)
   async function seed() {
-    const actor = { userId: crypto.randomUUID() }
+    const actor = { userId: crypto.randomUUID(), capabilities: [] }
     const vendor = await db.transaction(tx => applyAsVendor(tx, { ownerUserId: actor.userId, name: 'Seller' }))
-    await db.transaction(tx => approveVendor(tx, vendor.id, { isAdmin: true }))
+    await db.transaction(tx => approveVendor(tx, system, vendor.id))
     const listing = await db.transaction(tx => createVendorListing(tx, actor, {
       product: { kind: 'physical', slug: `seller-${crypto.randomUUID()}`, title: 'Original', status: 'active' },
       variants: [{ sku: 'A', status: 'active', attributes: {}, quantityTotal: 10,
@@ -42,7 +43,7 @@ describe('seller listing real PostgreSQL serialization', () => {
     let pidA = 0, pidB = 0
     const first = db.transaction(async tx => {
       pidA = (await tx.execute<{ pid: number }>(sql`SELECT pg_backend_pid() AS pid`))[0]!.pid
-      await suspendVendor(tx, f.vendor.id, { isAdmin: true })
+      await suspendVendor(tx, system, f.vendor.id)
       ready.resolve(); await release.promise
     })
     let second: Promise<{ ok: boolean; error?: unknown }> | undefined
@@ -63,10 +64,10 @@ describe('seller listing real PostgreSQL serialization', () => {
   it('a committed buyer hold makes a conflicting whole-listing edit roll back', async () => {
     const f = await seed(), ready = deferred(), release = deferred(), started = deferred()
     let pidA = 0, pidB = 0
-    const skuId = f.listing.product.variants[0]!.id
+    const variantId = f.listing.product.variants[0]!.id
     const first = db.transaction(async tx => {
       pidA = (await tx.execute<{ pid: number }>(sql`SELECT pg_backend_pid() AS pid`))[0]!.pid
-      await reserve(tx, { skuId, qty: 5, holderRef: crypto.randomUUID(), now: new Date() })
+      await reserve(tx, { variantId, qty: 5, holderRef: crypto.randomUUID(), now: new Date() })
       ready.resolve(); await release.promise
     })
     let second: Promise<{ ok: boolean; error?: unknown }> | undefined

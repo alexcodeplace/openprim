@@ -7,7 +7,6 @@ import {
   LOCATION_A,
   NOW,
   TENANT_ID,
-  firstRows,
   freshDb,
   seedItem,
   seedLocation,
@@ -39,13 +38,13 @@ describe('postReceipt', () => {
     })
 
     expect(replay.movement.id).toBe(first.movement.id)
-    const rows = firstRows(await db.execute(sql`
+    const rows = await db.execute(sql`
       SELECT COUNT(*)::int AS count
       FROM stock_movement
       WHERE tenant_id = ${TENANT_ID}::uuid
         AND item_id = ${AVG_ITEM_ID}::uuid
         AND location_id = ${LOCATION_A}::uuid
-    `))
+    `)
     expect(Number(rows[0]?.count ?? 0)).toBe(1)
   })
 
@@ -75,14 +74,14 @@ describe('postReceipt', () => {
       occurredAt: NOW,
     })
 
-    const rows = firstRows(await db.execute(sql`
+    const rows = await db.execute(sql`
       SELECT kind, qty_delta, cogs_amount, pending_cost, holder_ref
       FROM stock_movement
       WHERE tenant_id = ${TENANT_ID}::uuid
         AND item_id = ${AVG_ITEM_ID}::uuid
         AND location_id = ${LOCATION_A}::uuid
       ORDER BY occurred_at ASC, created_at ASC
-    `))
+    `)
     expect(rows).toHaveLength(3)
     expect(rows[0]?.pending_cost).toBe(true)
     expect(rows[2]?.kind).toBe('adjust')

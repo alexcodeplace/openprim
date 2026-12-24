@@ -1,17 +1,16 @@
-import type { SQL } from 'drizzle-orm'
+import type { SQL, SQLWrapper } from 'drizzle-orm'
+import type { CommentModerator } from './moderation.js'
 
-/** Polymorphic entity attach — opaque to the module. */
+/** The record that a comment is about, for example `{ type: 'post', id: '42' }`. */
 export type CommentTarget = { type: string; id: string }
 
-/**
- * standard comment author: registered user OR anonymous guest.
- * email is stored but REDACTED from non-moderator reads (spec §3 info-disclosure floor).
- */
+/** Only moderators get to see the email address of a guest. */
 export type CommentAuthor =
   | { kind: 'user'; userId: string }
   | { kind: 'guest'; name: string; email?: string; url?: string }
 
-/** Moderation lifecycle. */
+export type CommentGuest = Omit<Extract<CommentAuthor, { kind: 'guest' }>, 'kind'>
+
 export type CommentStatus = 'published' | 'pending' | 'spam' | 'trashed'
 
 export type Comment = {
@@ -20,55 +19,75 @@ export type Comment = {
   parentId: string | null
   author: CommentAuthor
   body: string
-  /** Sanitized HTML — render-safe; XSS hard-floor. */
+  /** The body after your `sanitize`, ready to show. */
   bodyHtml: string
   status: CommentStatus
-  /** STORED at insert (= parent.depth+1, 0 top-level); immutable. */
+  /** 0 for a comment, 1 for an answer to it, up to 5. */
   depth: number
-  /** ISO-8601 UTC, re-derived from createdAtMs (record-store lesson). */
   createdAt: string
   editedAt: string | null
 }
 
 export type CommentInput = {
   target: CommentTarget
+  /** The comment that this one answers. */
   parentId?: string | null
-  author: CommentAuthor
   body: string
-  /**
-   * Default 'pending' (hard-floor #3).
-   * Non-moderator caller passing anything other than 'pending' → CommentAuthzError.
-   */
-  initialStatus?: CommentStatus
+  /** Who writes, when nobody is signed in. */
+  guest?: CommentGuest
+  /** `pending` when you leave it out. Only moderators can set another one. */
+  status?: CommentStatus
 }
 
-/** Host-injected HTML sanitizer — REQUIRED on post/edit; no default no-op. */
+/** Turns the text into HTML that is safe to show. */
 export type Sanitize = (raw: string) => string
 
-/** Capability-based actor — role resolution is the caller's concern (content parity). */
-export type Actor = { id: string; canModerate?: boolean }
-
-export type EntityRef = { id: string; target: CommentTarget }
-
 export type ListQuery = {
-  /** Default 'published' only; other statuses require actor.canModerate. */
+  /** The record whose comments you want. Without it you get those of all records, which is for moderators only. */
+  target?: CommentTarget
+  /** `published` when you leave it out, or `pending` for a list without `target`. Only moderators see the others. */
   status?: CommentStatus | CommentStatus[]
-  /** Default 'oldest' (chronological thread display). */
+  /** `oldest` for the comments of a record and `newest` without `target`, when you leave it out. */
   order?: 'oldest' | 'newest'
-  /** Clamped; never throws. */
+  /** 20 when you leave it out, and 200 at most. */
   limit?: number
-  /** Opaque base64url keyset over NUMERIC (createdAtMs, seq). */
-  cursor?: string
-  /** Also count all comments that the list goes through, as `total`. */
+  cursor?: string | null
+  /** Also counts all comments that fit. */
   withTotal?: boolean
 }
 
-export type Page<T> = { items: T[]; nextCursor: string | null; /** On request, with `withTotal`. */ total?: number }
+export type Page<T> = { items: T[]; nextCursor: string | null; total?: number }
 
-export type StoreOpts = {
+export type CommentOptions = {
   /**
-   * Trusted SQL of the host over the comments table, for example for the comments of one tenant. Every read and change
-   * is limited to it. `post` applies it to the parent comment; check the target of a new comment yourself.
+   * A condition of yours over the comments table, for example for the comments of one tenant. Every read and change
+   * is limited to it. `post` applies it to the comment that is answered; check the target of a new comment yourself.
    */
   scope?: SQL
+}
+
+export interface CommentChange {
+  readonly action: 'comment.posted' | 'comment.edited' | 'comment.moderated' | 'comment.removed'
+  readonly id: string
+  readonly target: CommentTarget
+  /** `null` when nobody was signed in. */
+  readonly userId: string | null
+  readonly at: Date
+  readonly before: Comment | null
+  readonly after: Comment | null
+}
+
+export type ChangeOptions = CommentOptions & {
+  /**
+   * Returns queries of yours, for example for an audit log. They are saved together with the change, or not at all. Do nothing else
+   * in it: D1 asks again when somebody else was faster.
+   */
+  onChange?(change: CommentChange): readonly SQLWrapper[]
+}
+
+export type TextOptions = ChangeOptions & { sanitize: Sanitize }
+
+export type PostOptions = TextOptions & {
+  /** Decides the status of a new comment. When it can't, the comment waits for you. */
+  moderator?: CommentModerator
 }

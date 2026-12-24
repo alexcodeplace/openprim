@@ -5,19 +5,17 @@
     "access": "public",
     "registry": "https://registry.npmjs.org/"
   },
-  "description": "Small helpers for tokens, passwords, encryption, CSRF, logging and config.",
+  "description": "Small TypeScript helpers for web apps: encryption, CSRF, rate limits per visitor, health checks and config.",
   "homepage": "https://openprim.net/packages/util",
   "keywords": [
     "csrf",
-    "password-hashing",
     "encryption",
     "hmac",
     "secure-tokens",
-    "idempotency",
-    "logger",
+    "rate-limiting",
+    "health-check",
+    "fetch",
     "config",
-    "http-cache",
-    "memoize",
     "utilities",
     "typescript"
   ],
@@ -34,6 +32,11 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js",
       "default": "./dist/index.js"
+    },
+    "./actor": {
+      "types": "./dist/actor.d.ts",
+      "import": "./dist/actor.js",
+      "default": "./dist/actor.js"
     },
     "./crypto": {
       "types": "./dist/crypto.d.ts",
@@ -94,11 +97,6 @@
       "types": "./dist/maintenance.d.ts",
       "import": "./dist/maintenance.js",
       "default": "./dist/maintenance.js"
-    },
-    "./password": {
-      "types": "./dist/password.d.ts",
-      "import": "./dist/password.js",
-      "default": "./dist/password.js"
     },
     "./memo": {
       "types": "./dist/memo.d.ts",
@@ -165,10 +163,25 @@
       "import": "./dist/errors.js",
       "default": "./dist/errors.js"
     },
+    "./calls": {
+      "types": "./dist/calls.d.ts",
+      "import": "./dist/calls.js",
+      "default": "./dist/calls.js"
+    },
+    "./calls/browser": {
+      "types": "./dist/calls/browser.d.ts",
+      "import": "./dist/calls/browser.js",
+      "default": "./dist/calls/browser.js"
+    },
     "./budget": {
       "types": "./dist/budget.d.ts",
       "import": "./dist/budget.js",
       "default": "./dist/budget.js"
+    },
+    "./rate-limit": {
+      "types": "./dist/rate-limit.d.ts",
+      "import": "./dist/rate-limit.js",
+      "default": "./dist/rate-limit.js"
     },
     "./template/text": {
       "types": "./dist/template/text.d.ts",
@@ -179,6 +192,11 @@
       "types": "./dist/visible-poll.d.ts",
       "import": "./dist/visible-poll.js",
       "default": "./dist/visible-poll.js"
+    },
+    "./react": {
+      "types": "./dist/react.d.ts",
+      "import": "./dist/react.js",
+      "default": "./dist/react.js"
     }
   },
   "files": [
@@ -192,12 +210,25 @@
   },
   "devDependencies": {
     "@cloudflare/vitest-pool-workers": "catalog:",
+    "@testing-library/react": "catalog:",
     "@tooling/tsdown-config": "workspace:*",
-    "tsdown": "catalog:",
-    "vitest": "catalog:",
     "@types/node": "22.20.1",
-    "typescript": "catalog:",
+    "@types/react": "catalog:",
+    "@types/react-dom": "catalog:",
     "jsdom": "catalog:",
-    "parse5": "8.0.1"
+    "parse5": "8.0.1",
+    "react": "catalog:",
+    "react-dom": "catalog:",
+    "tsdown": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  },
+  "peerDependencies": {
+    "react": ">=18"
+  },
+  "peerDependenciesMeta": {
+    "react": {
+      "optional": true
+    }
   }
 }

@@ -9,9 +9,9 @@ import {
   type AIRequest,
   type AIMessage,
 } from './index.js'
+import { readAnswer } from './answer.js'
 
-export type OpenAiCompatCreds = {
-  apiKey: string
+export type OpenAiCompatOptions = {
   baseUrl?: string
   fetch?: typeof fetch
 }
@@ -92,9 +92,11 @@ export function classifyOpenAiCompatError(status: number, message: string, provi
   return new FatalError(message, provider)
 }
 
-export function makeOpenAiCompatAdapter(creds: OpenAiCompatCreds) {
-  const baseUrl = creds.baseUrl ?? 'https://api.openai.com/v1'
-  const fetchImpl = creds.fetch ?? fetch
+export function openaiCompat(apiKey: string, options: OpenAiCompatOptions = {}) {
+  // A server of your own may need no key, and then it is an empty text.
+  if (typeof apiKey !== 'string' || (!apiKey.trim() && !options.baseUrl)) throw new TypeError('openaiCompat needs your API key as text')
+  const baseUrl = options.baseUrl ?? 'https://api.openai.com/v1'
+  const fetchImpl = options.fetch ?? fetch
 
   return {
     provider: 'openai-compat',
@@ -109,16 +111,15 @@ export function makeOpenAiCompatAdapter(creds: OpenAiCompatCreds) {
         ...(req.stop !== undefined ? { stop: req.stop } : {}),
       }
 
-      const response = await fetchImpl(`${baseUrl}/chat/completions`, {
+      const { response, text } = await readAnswer('openai-compat', fetchImpl, `${baseUrl}/chat/completions`, {
         method: 'POST',
         headers: {
-          Authorization: `Bearer ${creds.apiKey}`,
+          Authorization: `Bearer ${apiKey}`,
           'Content-Type': 'application/json',
         },
         body: JSON.stringify(payload),
       })
 
-      const text = await response.text()
       let body: unknown
       try {
         body = JSON.parse(text)

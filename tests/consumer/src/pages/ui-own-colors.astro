@@ -1,0 +1,26 @@
+---
+import '../styles/palette-picker.css'
+import { Button, Checkbox } from '@openprim/ui-primitives'
+import { colorModeScript } from '@openprim/ui-tokens'
+import ColorMode from '../islands/ColorMode'
+---
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Your own colors</title>
+    <script is:inline set:html={colorModeScript}></script>
+    <style is:inline>:root { --openprim-color-accent: #b5461f; }</style>
+  </head>
+  <body>
+    <main>
+      <h1>Your own colors</h1>
+      <p>One line of CSS, and the light or dark of the system.</p>
+      <Button tone="accent">Save</Button>
+      <Button tone="accent" className="rounded-full px-8">Round</Button>
+      <Button tone="danger">Delete</Button>
+      <Checkbox label="News" defaultChecked />
+      <ColorMode client:load />
+    </main>
+  </body>
+</html>

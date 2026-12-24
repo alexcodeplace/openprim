@@ -1,15 +1,14 @@
-import { eq, sql } from 'drizzle-orm'
-import type { Actor } from './authz.js'
-import { assertCanManageMenus } from './authz.js'
+import { eq, sql, type SQL } from 'drizzle-orm'
+import { assertCan, type Actor } from '@openprim/util/actor'
 import { on, type MenusDb } from './db.js'
 import { isMenuValidationError, MenuConflictError, MenuDepthExceededError, MenuLimitExceededError, MenuNotFoundError } from './errors.js'
-import { isForeignKeyViolation, targetColumns, validateTarget } from './items.js'
+import { targetColumns, validateTarget } from './items.js'
 import { MAX_ITEMS_PER_MENU, MAX_MENU_DEPTH } from './limits.js'
-import { createMenu } from './menus.js'
+import { insertMenu } from './menus.js'
 import type { MenuTarget } from './model.js'
-import { getMenuTree, menuVersion, type MenuTree } from './read.js'
+import { menuVersion, treeOf, type MenuTree } from './read.js'
 import { menuItems, menus } from './schema.js'
-import { changeMenuTree, type ItemRecord } from './tree-change.js'
+import { changeMenu, type ChangeOptions, type ItemRecord } from './tree-change.js'
 
 export interface MenuEntry {
   /** The id of an item that is in the menu already, to keep it. */
@@ -27,7 +26,7 @@ export interface SaveMenuInput {
   items: readonly MenuEntry[]
 }
 
-export interface SaveMenuOptions {
+export interface SaveMenuOptions extends ChangeOptions {
   /**
    * The `version` of the menu that the editor started from, or null when there was none. Saving fails with a
    * MenuConflictError when the menu is another one by now. Left out, it is not checked.
@@ -37,55 +36,55 @@ export interface SaveMenuOptions {
 
 /** Saves a whole menu, and creates it when there is none with this key. */
 export async function saveMenu(db: MenusDb, actor: Actor, input: SaveMenuInput, options: SaveMenuOptions = {}): Promise<MenuTree> {
-  assertCanManageMenus(actor)
-  const { key, label, items } = input, { version } = options
-  placeItems(items, []) // so that a wrong item does not leave an empty menu behind
-
-  const menuId = await findOrCreate(db, actor, input, version)
-  try {
-    await changeMenuTree(db, menuId, async (current, q) => {
-      const changed = version === null ? current.length > 0 : version !== undefined && await menuVersion(current) !== version
-      if (changed) throw new MenuConflictError(key)
-      const now = Date.now()
-      const rows = placeItems(items, current).map((row) => ({ ...row, createdAtMs: row.createdAtMs ?? now }))
-      return {
-        writes: [
-          q.delete(menuItems).where(eq(menuItems.menuId, menuId)),
-          // One value for all rows, because D1 takes a hundred per statement.
-          sql`INSERT INTO menu_items (id, menu_id, parent_id, position, depth, label, target_kind, url, target_entity_type,
-              target_entity_id, open_in_new, created_at_ms, updated_at_ms)
-            SELECT value ->> 'id', ${menuId}, value ->> 'parentId', CAST(value ->> 'position' AS integer), CAST(value ->> 'depth' AS integer),
-              value ->> 'label', value ->> 'targetKind', value ->> 'url', value ->> 'targetEntityType', value ->> 'targetEntityId',
-              CAST(value ->> 'openInNew' AS boolean), CAST(value ->> 'createdAtMs' AS bigint), CAST(${String(now)} AS bigint)
-            FROM json_each(${JSON.stringify(Object.fromEntries(rows.map((row) => [row.id, row])))})`,
-          q.update(menus).set({ label: label ?? undefined, updatedAtMs: now }).where(eq(menus.id, menuId)),
-        ],
-        result: undefined,
-      }
-    })
-  } catch (error) {
-    if (isForeignKeyViolation(error)) throw new MenuNotFoundError('menu', menuId)
-    throw error
-  }
-  const saved = await getMenuTree(db, key)
-  if (!saved) throw new MenuNotFoundError('menu', menuId)
-  return saved
-}
-
-async function findOrCreate(db: MenusDb, actor: Actor, { key, label }: SaveMenuInput, version: string | null | undefined): Promise<string> {
+  assertCan(actor, 'menus.manage')
+  const { key, label, items } = input, { version, onChange } = options
+  const placed = placeItems(items, []) // so that a wrong item is refused before anything else
   const find = async () => (await on(db).select({ id: menus.id }).from(menus).where(eq(menus.key, key)).limit(1))[0]
   const found = await find()
   if (found ? version === null : typeof version === 'string') throw new MenuConflictError(key)
-  if (found) return found.id
-  try {
-    return (await createMenu(db, actor, { key, label: label ?? key })).id
-  } catch (error) {
-    const other = isMenuValidationError(error) ? await find() : undefined
-    if (!other) throw error
-    // Somebody else created it at the same moment.
-    if (version === null) throw new MenuConflictError(key)
-    return other.id
+
+  if (found) {
+    const menuId = found.id
+    return changeMenu(db, actor, { menuId, onChange }, async ({ menu, items: current, q }) => {
+      if (!menu) throw new MenuNotFoundError('menu', menuId)
+      if (version !== undefined && await menuVersion(current) !== version) throw new MenuConflictError(key)
+      const now = Date.now(), next = placeItems(items, current)
+      return {
+        action: 'menu.saved',
+        writes: [
+          q.delete(menuItems).where(eq(menuItems.menuId, menuId)),
+          insertItems(menuId, next, now),
+          q.update(menus).set({ label: label ?? undefined, updatedAtMs: now }).where(eq(menus.id, menuId)),
+        ],
+        // Not read again: in `together` on D1, it is saved only at the end.
+        result: await treeOf({ ...menu, label: label ?? menu.label, updatedAtMs: now }, recordsOf(menuId, next, now)),
+      }
+    })
   }
+  try {
+    const now = Date.now()
+    const menu = await insertMenu(db, actor, { key, label: label ?? key }, { onChange }, (menuId) => [insertItems(menuId, placed, now)])
+    return await treeOf(menu, recordsOf(menu.id, placed, now))
+  } catch (error) {
+    // Somebody else created it at the same moment, so now there is one to save.
+    if (isMenuValidationError(error) && await find()) return saveMenu(db, actor, input, options)
+    throw error
+  }
+}
+
+/** The items as they are in the database after `insertItems`. */
+const recordsOf = (menuId: string, items: readonly PlacedItem[], now: number): ItemRecord[] =>
+  items.map((item) => ({ ...item, menuId, openInNew: item.openInNew === '1', createdAtMs: item.createdAtMs ?? now, updatedAtMs: now }))
+
+/** One value for all rows, because D1 takes a hundred per statement. */
+function insertItems(menuId: string, items: readonly PlacedItem[], now: number): SQL {
+  const rows = items.map((row) => [row.id, { ...row, createdAtMs: row.createdAtMs ?? now }])
+  return sql`INSERT INTO menu_items (id, menu_id, parent_id, position, depth, label, target_kind, url, target_entity_type,
+      target_entity_id, open_in_new, created_at_ms, updated_at_ms)
+    SELECT value ->> 'id', ${menuId}, value ->> 'parentId', CAST(value ->> 'position' AS integer), CAST(value ->> 'depth' AS integer),
+      value ->> 'label', value ->> 'targetKind', value ->> 'url', value ->> 'targetEntityType', value ->> 'targetEntityId',
+      CAST(value ->> 'openInNew' AS boolean), CAST(value ->> 'createdAtMs' AS bigint), CAST(${String(now)} AS bigint)
+    FROM json_each(${JSON.stringify(Object.fromEntries(rows))})`
 }
 
 type PlacedItem = Omit<ItemRecord, 'menuId' | 'openInNew' | 'createdAtMs' | 'updatedAtMs'> & { openInNew: '0' | '1'; createdAtMs?: number }

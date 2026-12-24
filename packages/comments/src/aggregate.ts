@@ -1,9 +1,11 @@
 import { sql, type SQL, type SQLWrapper } from 'drizzle-orm'
+import type { Actor } from '@openprim/util/actor'
+import { mayModerate } from './authz.js'
 import { CommentValidationError } from './errors.js'
 import { MAX_BODY_LEN, validateTarget } from './model.js'
 import { comments } from './schema.js'
 import { scopeCondition } from './scope.js'
-import type { Actor, CommentTarget, StoreOpts } from './types.js'
+import type { CommentOptions, CommentTarget } from './types.js'
 
 export interface CommentAggregate {
   published: number
@@ -12,10 +14,10 @@ export interface CommentAggregate {
 }
 
 export interface CommentAggregateDatabase {
-  execute(query: SQLWrapper): PromiseLike<unknown>
+  execute(query: SQLWrapper): PromiseLike<readonly Record<string, unknown>[]>
 }
 
-export type CommentAggregateOptions = StoreOpts & {
+export type CommentAggregateOptions = CommentOptions & {
   /** Trusted host SQL authorizing target access over the comments table. */
   scope: SQL
 }
@@ -61,7 +63,7 @@ export function commentAggregateKey(target: CommentTarget): string {
 
 function aggregateVisibility(actor: Actor | null, opts: CommentAggregateOptions): SQL {
   const scope = scopeCondition(opts?.scope)
-  const statuses = actor?.canModerate === true
+  const statuses = mayModerate(actor)
     ? sql`${comments.status} IN ('published', 'pending')`
     : sql`${comments.status} = 'published'`
   return sql`${scope} AND ${statuses}`
@@ -83,8 +85,8 @@ function normalizeCount(value: unknown): number {
  */
 export async function countCommentsByTargets(
   db: CommentAggregateDatabase,
-  targets: readonly CommentTarget[],
   actor: Actor | null,
+  targets: readonly CommentTarget[],
   opts: CommentAggregateOptions,
 ): Promise<Record<string, CommentAggregate>> {
   const visibility = aggregateVisibility(actor, opts)
@@ -110,7 +112,7 @@ export async function countCommentsByTargets(
   // Both engines expose object keys through json_each. One JSON binding keeps a
   // full 100-target page below D1's parameter limit and preserves exact pairs.
   const targetJson = JSON.stringify(Object.fromEntries(targetsByType))
-  const response = await db.execute(sql`
+  const rows = await db.execute(sql`
     SELECT ${comments.targetType} AS target_type, ${comments.targetId} AS target_id, ${countColumns}
     FROM ${comments}
     WHERE (${comments.targetType}, ${comments.targetId}) IN (
@@ -120,15 +122,7 @@ export async function countCommentsByTargets(
     ) AND ${visibility}
     GROUP BY ${comments.targetType}, ${comments.targetId}
   `)
-  const rows: unknown = Array.isArray(response) ? response : (response as { rows?: unknown } | null)?.rows
-  if (!Array.isArray(rows)) {
-    throw new CommentValidationError('aggregate', 'database returned an invalid row set')
-  }
-  for (const row of rows as unknown[]) {
-    if (typeof row !== 'object' || row === null) {
-      throw new CommentValidationError('aggregate', 'database returned an invalid row')
-    }
-    const fields = row as Record<string, unknown>
+  for (const fields of rows) {
     const key = JSON.stringify([fields.target_type, fields.target_id])
     if (!Object.hasOwn(result, key)) {
       throw new CommentValidationError('aggregate', 'database returned an unexpected target')

@@ -1,10 +1,11 @@
 import { EvaluationError } from '@openprim/ai/evaluation'
-import { EmailTakenError, InvalidSessionError, PermissionDeniedError, SessionCheckError } from '@openprim/auth'
+import { EmailTakenError, InvalidSessionError, RoleDeniedError, SessionCheckError, WrongOriginError } from '@openprim/auth'
 import { ChargeIntentPendingError, InvalidRequestError } from '@openprim/billing'
 import { PayoutError } from '@openprim/billing/payouts'
 import { OrderIntegrityError, OrderValidationError } from '@openprim/commerce-orders'
 import { OrderFinanceError } from '@openprim/commerce-orders/finance'
 import { AccountError } from '@openprim/ledger/accounts'
+import { PermissionDeniedError } from '@openprim/util/actor'
 import { errorResponse, publicError } from '@openprim/util/errors'
 import { describe, expect, it } from 'vitest'
 
@@ -13,7 +14,9 @@ describe('errors of our packages, as an app installs them', () => {
     [new InvalidSessionError('invalid credentials', 'bad_credentials'), 'INVALID_CREDENTIALS', 401],
     [new InvalidSessionError('no session', 'missing_principal'), 'INVALID_SESSION', 401],
     [new SessionCheckError({ cause: new Error('connect ECONNREFUSED') }), 'AUTH_SESSION_CHECK_FAILED', 503],
-    [new PermissionDeniedError('user 7 may not', 'orders.refund', null), 'PERMISSION_DENIED', 403],
+    [new RoleDeniedError('admin'), 'ROLE_DENIED', 403],
+    [new WrongOriginError(), 'WRONG_ORIGIN', 403],
+    [new PermissionDeniedError('orders.refund'), 'PERMISSION_DENIED', 403],
     [new ChargeIntentPendingError('order-1'), 'CHARGE_INTENT_PENDING', 409],
     [new OrderFinanceError('ORDER_FINANCE_NOT_FOUND'), 'ORDER_FINANCE_NOT_FOUND', 404],
     [new AccountError('ACCOUNT_FROZEN'), 'ACCOUNT_FROZEN', 403],

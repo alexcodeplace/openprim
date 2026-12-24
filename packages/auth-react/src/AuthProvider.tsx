@@ -35,14 +35,14 @@ export interface AuthProviderProps {
    * The user that your server found for this page, or null when nobody is signed in. The page then starts with it and asks nothing.
    * Without it the provider asks `getCurrentUser` when it appears.
    */
-  initialUser?: Principal | null
+  initialData?: Principal | null
   children: ReactNode
 }
 
 /** Holds the current user, and asks for it on mount unless the server knew it already. */
-export function AuthProvider({ client, initialUser, children }: AuthProviderProps) {
-  const [user, setUser] = useState<Principal | null>(initialUser ?? null)
-  const [known] = useState(initialUser !== undefined)
+export function AuthProvider({ client, initialData, children }: AuthProviderProps) {
+  const [user, setUser] = useState<Principal | null>(initialData ?? null)
+  const [known] = useState(initialData !== undefined)
   const [loading, setLoading] = useState(!known)
   const [error, setError] = useState<Error | null>(null)
   const [reloadToken, setReloadToken] = useState(0)

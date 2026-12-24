@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { FieldGroup as LegacyFieldGroup } from './model.js'
+import type { SimpleFieldGroup } from './model.js'
 import {
   isFieldDefinitionIntegrityError,
   legacyFieldGroupToFinalDefinition,
@@ -21,7 +21,7 @@ const legacy = {
     ] },
     { type: 'relationship', key: 'brand', label: 'Brand', targetEntityType: 'brand', multiple: false },
   ],
-} satisfies LegacyFieldGroup
+} satisfies SimpleFieldGroup
 
 describe('legacy field definition materialization', () => {
   it('converts the legacy group into a final immutable parser-valid revision', async () => {

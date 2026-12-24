@@ -62,7 +62,7 @@ export function throwForMockDirective(kind: string, arg?: string): never {
   throw new FatalError(msg, 'mock')
 }
 
-export function makeMockAdapter() {
+export function createMock() {
   return {
     // Honest per the AIAdapter.supportsImage contract: this fixture's call()
     // ignores content and returns canned text — it maps NO image blocks to any
@@ -86,5 +86,5 @@ export function makeMockAdapter() {
   }
 }
 
-export { makeMockEvaluationAdapter } from './evaluation-mock.js'
+export { createMockEvaluation } from './evaluation-mock.js'
 export type { MockEvaluationOptions } from './evaluation-mock.js'

@@ -13,7 +13,7 @@ vi.mock('@aws-sdk/client-sesv2', async (importOriginal) => {
   }
 })
 
-import { makeSesAdapter } from './ses.js'
+import { ses } from './ses.js'
 import { MailProviderError } from './index.js'
 
 beforeEach(() => {
@@ -23,7 +23,7 @@ beforeEach(() => {
 it('maps MailMessage to SendEmailCommand input', async () => {
   sendMock.mockResolvedValue({ MessageId: 'ses-1' })
 
-  const adapter = makeSesAdapter({
+  const adapter = ses({
     region: 'eu-west-1',
     client: { send: sendMock } as never,
   })
@@ -67,7 +67,7 @@ it('maps provider errors to MailProviderError', async () => {
   })
   sendMock.mockRejectedValue(err)
 
-  const adapter = makeSesAdapter({
+  const adapter = ses({
     region: 'eu-west-1',
     client: { send: sendMock } as never,
   })
@@ -85,7 +85,7 @@ it('maps provider errors to MailProviderError', async () => {
 it('returns MailResult with MessageId on success', async () => {
   sendMock.mockResolvedValue({ MessageId: 'ses-ok' })
 
-  const adapter = makeSesAdapter({
+  const adapter = ses({
     region: 'eu-west-1',
     client: { send: sendMock } as never,
   })

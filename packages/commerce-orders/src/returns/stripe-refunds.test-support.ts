@@ -1,8 +1,9 @@
-import { confirmRefund, confirmSettlement, ingestWebhook, refundCharge, type LedgerSeam, type ProviderEvent, type RefundResult } from '@openprim/billing'
+import { confirmRefund, confirmSettlement, ingestWebhook, refundCharge, type ProviderEvent, type RefundResult } from '@openprim/billing'
 import { stripe } from '@openprim/billing/stripe'
 import type { TransactionalDatabase } from '@openprim/db'
-import { appendEntry, ledgerEntries, ledgerSchema } from '@openprim/ledger'
+import { dbLedger, ledgerEntries, ledgerSchema } from '@openprim/ledger'
 import { asc, sql } from 'drizzle-orm'
+import { system } from '@openprim/util/actor'
 import { claimForCharge } from '../claim-for-charge.js'
 import { createOrder } from '../create-order.js'
 import { markPaid } from '../mark-paid.js'
@@ -13,8 +14,7 @@ import type { RefundPort } from './types.js'
 
 export const schema = { ...ordersSchema, ...ledgerSchema }
 export type Db = TransactionalDatabase<typeof schema>
-export const ledger: LedgerSeam = { appendEntry: appendEntry as LedgerSeam['appendEntry'] }
-const admin = { isAdmin: true }
+const admin = system
 
 export async function createLedgerTable(db: Pick<Db, 'execute'>) {
   await db.execute(sql`CREATE TABLE IF NOT EXISTS ledger_entries (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), delta bigint NOT NULL,
@@ -62,22 +62,22 @@ export async function paidOrder(db: Db, options: { chargeKey?: null } = {}) {
     lines: [{ variantId: '11111111-1111-4111-8111-111111111111', kind: 'physical', qty: 1, unitPrice: 10000n, lineTotal: 10000n, currency: 'EUR', vendorId: null }],
     splits: [{ vendorId: null, amount: 10000n, funder: 'platform' }],
   }))
-  const chargeKey = `charge:${order.id}`
+  const chargeKey = `charge:${order.id}`, ledger = dbLedger(db)
   const { client, payment, refunds, network } = stripeWith(options.chargeKey === null ? undefined : chargeKey)
-  const provider = stripe({ secretKey: 'sk_test', webhookSecret: 'whsec_test', stripe: client, refundRouting: 'platform', resolvePaymentIntentId: (id: string) => id })
+  const provider = stripe({ secretKey: 'sk_test', webhookSecret: 'whsec_test', stripe: client as never, refundRouting: 'platform', resolvePaymentIntentId: (id: string) => id })
   await db.transaction((tx) => claimForCharge(tx, order.id))
   await db.transaction((tx) => markPaid(tx, order.id, payment.id))
-  await confirmSettlement(chargeKey, { amount: 10000, currency: 'EUR' }, { ledger, db })
+  await confirmSettlement(chargeKey, { amount: 10000n, currency: 'EUR' }, { ledger })
 
   const refund = (port: RefundPort) =>
-    executeRefund(db, order.id, [{ orderLineId: order.lines[0]!.id, qty: 1, amount: 6000n }], port, admin, { operationId: 'form-1', lookup: provider })
+    executeRefund(db, admin, order.id, [{ orderLineId: order.lines[0]!.id, qty: 1, amount: 6000n }], port, { operationId: 'form-1', lookup: provider })
   const refundId = () => refunds[0]!.id
   const oldKeys = {
     shop: () => `refund:${payment.id}:${refundId()}`,
     webhook: () => `refund:${encodeURIComponent(chargeKey)}:${refundId()}`,
   }
   let events = 0
-  const book = (key: string, input: Parameters<typeof confirmRefund>[1]) => confirmRefund(key, input, { ledger, db })
+  const book = (key: string, input: Parameters<typeof confirmRefund>[1]) => confirmRefund(key, input, { ledger })
   const some = ({ chargeKey, amount, currency, providerRef }: Extract<RefundResult | ProviderEvent, { kind: 'refund' | 'refunded' }>) => ({ chargeKey, amount, currency, providerRef })
 
   /** Everything that may book the refund, or book it again. */
@@ -85,7 +85,7 @@ export async function paidOrder(db: Db, options: { chargeKey?: null } = {}) {
     async webhook(fields: 'all' | 'some' = 'all') {
       const payload = { id: `evt_${++events}`, type: 'refund.updated', data: { object: refunds[0] } }
       const answer = await ingestWebhook(new Request('https://shop.example/stripe', { method: 'POST', headers: { 'stripe-signature': 'x' }, body: JSON.stringify(payload) }), {
-        provider, ledger, db, dedupStore: { claim: async () => 'won', markProcessed: async () => {} },
+        provider, ledger, dedupStore: { claim: async () => 'won', markProcessed: async () => {} },
         async dispatch(event) {
           if (event.kind === 'refund') await book(event.refundKey, fields === 'all' ? event : some(event))
         },
@@ -98,16 +98,16 @@ export async function paidOrder(db: Db, options: { chargeKey?: null } = {}) {
       if (result.kind !== 'refunded') throw new Error(result.kind)
       await book(result.refundKey, fields === 'all' ? result : some(result))
     },
-    shopThroughRefundCharge: async () => void await refund((request) => refundCharge(request, { provider, ledger, db })),
+    shopThroughRefundCharge: async () => void await refund((request) => refundCharge(request, { provider, ledger })),
     timer: async () => void await reconcileStuckRefunds(db, async (request) =>
-      request.chargeKey === payment.id ? refundCharge(request, { provider, ledger, db }) : { kind: 'pending' }, { lookup: provider }),
+      request.chargeKey === payment.id ? refundCharge(request, { provider, ledger }) : { kind: 'pending' }, { lookup: provider }),
   }
 
   /** What an earlier version did with the refund: Stripe got the same request, and the shop used the payment's ID in the key. */
   const oldPort: RefundPort = async (request) => {
     const made = await client.refunds.create(
-      { payment_intent: request.chargeKey, amount: request.amount, metadata: { platformRefundKey: request.refundKey } }, { idempotencyKey: request.refundKey })
-    return { kind: 'refunded', refundKey: `refund:${request.chargeKey}:${made.id}`, chargeKey: request.chargeKey, providerRef: made.id, amount: made.amount, currency: 'EUR' }
+      { payment_intent: request.chargeKey, amount: Number(request.amount), metadata: { platformRefundKey: request.refundKey } }, { idempotencyKey: request.refundKey })
+    return { kind: 'refunded', refundKey: `refund:${request.chargeKey}:${made.id}`, chargeKey: request.chargeKey, providerRef: made.id, amount: request.amount, currency: 'EUR' }
   }
   const earlierVersion = {
     refunds: () => refund(oldPort),
@@ -119,7 +119,7 @@ export async function paidOrder(db: Db, options: { chargeKey?: null } = {}) {
     },
     async books(by: 'shop' | 'webhook') {
       const key = oldKeys[by]()
-      await ledger.appendEntry(db, { key, delta: -6000n, currency: 'EUR', reason: `refund:${by === 'shop' ? payment.id : chargeKey}:${key}` })
+      await ledger.append({ key, delta: -6000n, currency: 'EUR', reason: `refund:${by === 'shop' ? payment.id : chargeKey}:${key}` })
     },
   }
   const entries = async () => (await db.select({ key: ledgerEntries.idempotencyKey, delta: ledgerEntries.delta }).from(ledgerEntries).orderBy(asc(ledgerEntries.createdAt)))

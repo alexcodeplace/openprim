@@ -3,11 +3,11 @@ import { applyVat, extractVat, fromBasisPoints } from './rates-table/index.js'
 import { priceTaxedLines, TaxPricingError, isTaxPricingError, type TaxPriceLine } from './line-pricing.js'
 
 function line(patch: Partial<TaxPriceLine> = {}): TaxPriceLine {
-  return { id: 'product-one', currency: 'USD', unitAmountMinor: 119n, quantity: 3, priceMode: 'inclusive',
+  return { id: 'product-one', currency: 'USD', unitAmountMinor: 119n, qty: 3, priceMode: 'inclusive',
     discountMinor: 0n, rate: { basisPoints: 1900, jurisdiction: 'configured-region', ruleRef: 'fixture-rate-v1' }, ...patch }
 }
 function oracle(input: TaxPriceLine) {
-  const quantity = BigInt(input.quantity), rate = fromBasisPoints(input.rate.basisPoints)
+  const quantity = BigInt(input.qty), rate = fromBasisPoints(input.rate.basisPoints)
   const original = input.priceMode === 'inclusive' ? extractVat(input.unitAmountMinor, rate) : { net: input.unitAmountMinor, vat: applyVat(input.unitAmountMinor, rate).vat }
   let net = 0n, tax = 0n
   for (let index = 0n; index < quantity; index++) {
@@ -41,12 +41,12 @@ describe('tax configured line pricing', () => {
 
   it('matches explicit existing VAT primitives over deterministic quantity, rate and partial-cent cases', () => {
     for (const mode of ['inclusive', 'exclusive'] as const) {
-      for (const quantity of [1, 2, 3, 7, 31]) {
+      for (const qty of [1, 2, 3, 7, 31]) {
         for (const unit of [0n, 1n, 2n, 19n, 99n, 119n, 1001n]) {
           for (const basisPoints of [0, 500, 1700, 1900, 10000]) {
-            const gross = unit * BigInt(quantity)
+            const gross = unit * BigInt(qty)
             for (const discountMinor of new Set([0n, gross, gross / 2n, gross > 0n ? 1n : 0n])) {
-              const input = line({ quantity, unitAmountMinor: unit, priceMode: mode, discountMinor,
+              const input = line({ qty, unitAmountMinor: unit, priceMode: mode, discountMinor,
                 rate: { basisPoints, jurisdiction: 'fixture', ruleRef: 'matrix' } })
               const result = priceTaxedLines({ currency: 'USD', lines: [input] })
               expect(result.lines[0]).toMatchObject(oracle(input))
@@ -68,7 +68,7 @@ describe('tax configured line pricing', () => {
   })
 
   it('handles very large quantities without expanding per-unit storage or losing bigint precision', () => {
-    const result = priceTaxedLines({ currency: 'JPY', lines: [line({ currency: 'JPY', quantity: 2147483647,
+    const result = priceTaxedLines({ currency: 'JPY', lines: [line({ currency: 'JPY', qty: 2147483647,
       unitAmountMinor: 4000000n, discountMinor: 123456789n, rate: { basisPoints: 0, jurisdiction: 'fixture', ruleRef: 'zero' } })] })
     expect(result.lines).toHaveLength(1)
     expect(result.totalMinor).toBe(4000000n * 2147483647n - 123456789n)
@@ -76,15 +76,15 @@ describe('tax configured line pricing', () => {
 
   it('retains exact amounts above JavaScript integer precision', () => {
     const huge = 9007199254740993n
-    const result = priceTaxedLines({ currency: 'USD', lines: [line({ unitAmountMinor: huge, quantity: 1,
+    const result = priceTaxedLines({ currency: 'USD', lines: [line({ unitAmountMinor: huge, qty: 1,
       rate: { basisPoints: 0, jurisdiction: 'fixture', ruleRef: 'zero' } })] })
     expect(result.totalMinor).toBe(huge)
     expect(result.totalMinor).not.toBe(BigInt(Number(huge)))
   })
 
   it('combines different explicit service/product rates while retaining every source rule', () => {
-    const product = line({ id: 'sku', quantity: 2 })
-    const shipping = line({ id: 'shipping-seller', quantity: 1, unitAmountMinor: 20n, priceMode: 'exclusive',
+    const product = line({ id: 'sku', qty: 2 })
+    const shipping = line({ id: 'shipping-seller', qty: 1, unitAmountMinor: 20n, priceMode: 'exclusive',
       rate: { basisPoints: 500, jurisdiction: 'shipping-region', ruleRef: 'shipping-rule' } })
     const result = priceTaxedLines({ currency: 'USD', lines: [product, shipping] })
     expect(result.lines[1]?.rate).toEqual(shipping.rate)
@@ -107,8 +107,8 @@ describe('tax configured line pricing', () => {
   })
 
   it.each([
-    { unitAmountMinor: -1n }, { unitAmountMinor: 100 as unknown as bigint }, { quantity: 0 }, { quantity: 1.5 },
-    { quantity: 2147483648 }, { discountMinor: -1n }, { discountMinor: 358n },
+    { unitAmountMinor: -1n }, { unitAmountMinor: 100 as unknown as bigint }, { qty: 0 }, { qty: 1.5 },
+    { qty: 2147483648 }, { discountMinor: -1n }, { discountMinor: 358n },
     { priceMode: 'guessed' as TaxPriceLine['priceMode'] }, { currency: 'EUR' }, { id: '' },
     { rate: { basisPoints: 0.1, jurisdiction: 'x', ruleRef: 'y' } },
     { rate: { basisPoints: -1, jurisdiction: 'x', ruleRef: 'y' } },
@@ -132,7 +132,7 @@ describe('tax configured line pricing', () => {
   })
 
   it('bounds original aggregate gross even if discounts make the final total fit', () => {
-    const item = line({ quantity: 1, priceMode: 'exclusive', unitAmountMinor: 4000000000000000000n,
+    const item = line({ qty: 1, priceMode: 'exclusive', unitAmountMinor: 4000000000000000000n,
       discountMinor: 400000000000000000n, rate: { basisPoints: 2500, jurisdiction: 'x', ruleRef: 'y' } })
     expect(() => priceTaxedLines({ currency: 'USD', lines: [item, { ...item, id: 'second' }] })).toThrow(TaxPricingError)
   })
@@ -148,8 +148,8 @@ describe('tax configured line pricing', () => {
   it('rejects original and aggregate signed64 overflow rather than clamping values', () => {
     const max = 9223372036854775807n
     const rate = { basisPoints: 0, jurisdiction: 'x', ruleRef: 'y' }
-    expect(() => priceTaxedLines({ currency: 'USD', lines: [line({ unitAmountMinor: max, quantity: 2, rate })] })).toThrow(TaxPricingError)
-    expect(() => priceTaxedLines({ currency: 'USD', lines: [line({ unitAmountMinor: max, quantity: 1, priceMode: 'exclusive' })] })).toThrow(TaxPricingError)
-    expect(() => priceTaxedLines({ currency: 'USD', lines: [line({ unitAmountMinor: max, quantity: 1, rate }), line({ id: 'extra', unitAmountMinor: 1n, quantity: 1, rate })] })).toThrow(TaxPricingError)
+    expect(() => priceTaxedLines({ currency: 'USD', lines: [line({ unitAmountMinor: max, qty: 2, rate })] })).toThrow(TaxPricingError)
+    expect(() => priceTaxedLines({ currency: 'USD', lines: [line({ unitAmountMinor: max, qty: 1, priceMode: 'exclusive' })] })).toThrow(TaxPricingError)
+    expect(() => priceTaxedLines({ currency: 'USD', lines: [line({ unitAmountMinor: max, qty: 1, rate }), line({ id: 'extra', unitAmountMinor: 1n, qty: 1, rate })] })).toThrow(TaxPricingError)
   })
 })

@@ -3,11 +3,8 @@ import { betterAuth, type BetterAuthOptions } from 'better-auth'
 import { makeSignature } from 'better-auth/crypto'
 import { eq, is } from 'drizzle-orm'
 import { PgTransaction } from 'drizzle-orm/pg-core'
-import {
-  createBetterAuthRuntimeWithContributions,
-  type BetterAuthEngineConfig,
-  type BetterAuthRuntime,
-} from '../../engine-better-auth.internal.js'
+import { createBetterAuthWith, type BetterAuth, type BetterAuthConfig } from '../../engine-better-auth.internal.js'
+import type { Roles } from '../../roles.js'
 import { betterAuthOidcSchema, oauthAccessToken, oauthRefreshToken } from '../../oidc-provider-better-auth-schema.js'
 
 /** What a visitor may know. The other codes stay inside. */
@@ -30,8 +27,8 @@ export type BetterAuthOidcProviderOptions = Omit<
   clientPrivileges: NonNullable<OAuthOptions<string[]>['clientPrivileges']>
 }
 
-export type BetterAuthOidcConfig<S extends typeof betterAuthOidcSchema = typeof betterAuthOidcSchema> =
-  BetterAuthEngineConfig<S> & {
+export type BetterAuthOidcConfig<R extends Roles = Roles, S extends typeof betterAuthOidcSchema = typeof betterAuthOidcSchema> =
+  BetterAuthConfig<R, S> & {
     baseURL: string
     provider: BetterAuthOidcProviderOptions
     /** Server bootstrap only. The host must independently prove the operator subject. */
@@ -78,7 +75,7 @@ export type BetterAuthOperatorSession = {
 }
 
 /** Administrative methods remain server-only and retain the provider's privilege checks. */
-export type BetterAuthOidcRuntime = BetterAuthRuntime & {
+export type BetterAuthOidc<Role extends string = string> = BetterAuth<Role> & {
   management: {
     withOperatorSession<T>(userId: string, use: (session: BetterAuthOperatorSession) => Promise<T>): Promise<T>
     createClient: ProviderApi['adminCreateOAuthClient']
@@ -88,13 +85,10 @@ export type BetterAuthOidcRuntime = BetterAuthRuntime & {
   }
 }
 
-/**
- * Adds the maintained OIDC provider to the same engine/identity tables.
- * No signing key, password, cookie or existing-session migration is performed.
- */
-export function createBetterAuthOidcRuntime<S extends typeof betterAuthOidcSchema>(
-  config: BetterAuthOidcConfig<S>,
-): BetterAuthOidcRuntime {
+/** `createBetterAuth` that also signs people in to your other apps, as their OIDC provider. Existing users, sessions and keys go on. */
+export function createBetterAuthOidc<const R extends Roles, S extends typeof betterAuthOidcSchema = typeof betterAuthOidcSchema>(
+  config: BetterAuthOidcConfig<R, S>,
+): BetterAuthOidc<keyof R & string> {
   const issuer = new URL(config.baseURL)
   if (issuer.protocol !== 'https:' || issuer.username || issuer.password || issuer.search || issuer.hash) {
     throw new TypeError('OIDC issuer must be an absolute HTTPS URL without credentials, query or fragment')
@@ -102,10 +96,10 @@ export function createBetterAuthOidcRuntime<S extends typeof betterAuthOidcSchem
   if (typeof config.provider.clientPrivileges !== 'function') {
     throw new TypeError('provider.clientPrivileges is required: without it every signed-in user can manage OIDC clients')
   }
-  let management: BetterAuthOidcRuntime['management'] | undefined
+  let management: BetterAuthOidc['management'] | undefined
   let openidMetadata: ((request: Request) => Promise<Response>) | undefined
   let oauthMetadata: ((request: Request) => Promise<Response>) | undefined
-  const runtime = createBetterAuthRuntimeWithContributions(config, {
+  const auth = createBetterAuthWith<R, S>(config, {
     schema: betterAuthOidcSchema,
     async revokeUserTokens(userId) {
       // Deleted rather than marked: the provider answers the use of a revoked token by ending the user's newer ones, too.
@@ -174,8 +168,8 @@ export function createBetterAuthOidcRuntime<S extends typeof betterAuthOidcSchem
   if (!management) throw new Error('OIDC provider assembly failed')
   const path = issuer.pathname.replace(/\/$/, '')
   return {
+    ...auth,
     management,
-    engine: runtime.engine,
     handler(request) {
       const url = new URL(request.url)
       if (request.method === 'GET' && url.origin === issuer.origin) {
@@ -186,7 +180,7 @@ export function createBetterAuthOidcRuntime<S extends typeof betterAuthOidcSchem
           return oauthMetadata!(request)
         }
       }
-      return runtime.handler(request)
+      return auth.handler(request)
     },
   }
 }

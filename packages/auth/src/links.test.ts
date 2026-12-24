@@ -1,18 +1,19 @@
 import type { PostgresTransaction, TransactionalDatabase } from '@openprim/db'
-import { createPgliteClient } from '@openprim/db/pglite'
-import { createD1Client } from '@openprim/db/sqlite/d1'
+import { pglite } from '@openprim/db/pglite'
+import { d1 as openprimD1 } from '@openprim/db/d1'
 import { startD1 } from '@tooling/vitest-config/d1'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createCustomEngine, customAuthSchema, pushSchema as pushEngineSchema } from './engine-custom/index.js'
+import { createCustomEngine } from './engine-custom/engine.js'
+import { customAuthSchema, pushSchema as pushEngineSchema } from './engine-custom/index.js'
 import { authLinks, dbLinks, linksSchema, pushSchema, type LinksDb } from './links.js'
 
 async function postgres() {
-  const db = createPgliteClient({ schema: linksSchema })
+  const db = pglite(linksSchema)
   return { db: db as LinksDb, stop: async () => { await db.$client.close() } }
 }
 async function d1() {
   const { binding, stop } = await startD1()
-  return { db: createD1Client(binding, { schema: linksSchema }) as LinksDb, stop }
+  return { db: openprimD1(binding, linksSchema) as LinksDb, stop }
 }
 
 describe.each([['PostgreSQL', postgres], ['D1', d1]] as const)('a link that works once, on %s', (name, start) => {
@@ -99,7 +100,7 @@ describe.each([['PostgreSQL', postgres], ['D1', d1]] as const)('a link that work
 it('is used up together with the new password, in one transaction that also ends the other links', async () => {
   const schema = { ...customAuthSchema, ...linksSchema }
   type S = typeof schema
-  const db = createPgliteClient({ schema })
+  const db = pglite(schema)
   await pushEngineSchema(db)
   await pushSchema(db)
   const links = dbLinks<S>(db)

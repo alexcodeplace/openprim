@@ -1,4 +1,5 @@
 import { PGlite } from '@electric-sql/pglite'
+import { withTransactionIdentity } from '@openprim/db'
 import { getTableName, is, Table } from 'drizzle-orm'
 import { Cache, type MutationOption } from 'drizzle-orm/cache/core'
 import { drizzle } from 'drizzle-orm/pglite'
@@ -34,7 +35,7 @@ async function setup(mode: 'explicit' | 'all' = 'explicit', tenants = ['acme', '
   const client = new PGlite()
   onTestFinished(() => client.close())
   const cache = new MapCache(mode)
-  const db = drizzle(client, { cache })
+  const db = withTransactionIdentity(drizzle(client, { cache }))
   await client.exec('CREATE TABLE cached_items (id text PRIMARY KEY, tenant_id text NOT NULL, label text NOT NULL)')
   await db.insert(items).values(tenants.map((tenantId) => ({ id: tenantId, tenantId, label: `of ${tenantId}` })))
   const scope = (tenantId: string) => createFkIsolation({ tables: [items] }).scopeQuerier(db, tenantId)

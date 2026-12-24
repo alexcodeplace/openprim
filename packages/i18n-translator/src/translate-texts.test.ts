@@ -48,7 +48,7 @@ describe('translateTexts', () => {
     expect(fixture.requests).toHaveLength(0)
   })
 
-  it('takes modelId over the first entry and passes the timeout and token cap', async () => {
+  it('passes the timeout and token cap', async () => {
     const fixture = adapter()
     vi.useFakeTimers()
     try {
@@ -60,7 +60,7 @@ describe('translateTexts', () => {
     } finally {
       vi.useRealTimers()
     }
-    const result = await translateTexts({ sourceLocale: 'he', targetLocale: 'en', fields: { a: 'x' }, fallbackChain: [{ adapter: fixture, model: 'm' }], modelId: 'picked', maxTokens: 100 })
+    const result = await translateTexts({ sourceLocale: 'he', targetLocale: 'en', fields: { a: 'x' }, fallbackChain: [{ adapter: fixture, model: 'picked' }], maxTokens: 100 })
     expect(result.model).toBe('picked')
     expect(fixture.requests[0]).toMatchObject({ model: 'picked', maxTokens: 100 })
   })
@@ -82,6 +82,19 @@ describe('translateTexts', () => {
     for (const content of ['not json', JSON.stringify({ other: 'x' }), JSON.stringify({ a: '' })]) {
       await expect(translateTexts({ sourceLocale: 'he', targetLocale: 'en', fields: { a: 'x' }, fallbackChain: [{ adapter: adapter(() => content), model: 'm' }] }))
         .rejects.toBeInstanceOf(GenerationResponseError)
+    }
+  })
+
+  it('asks the next provider when an answer can not be read', async () => {
+    const good = adapter()
+    const unreadable: AIAdapter[] = [
+      adapter(() => '<html><p>Bad gateway</p></html>'), adapter(() => '{"a":"cut'), adapter(() => '{}'), adapter(() => null as never),
+      { provider: 'fixture', call: async () => { throw new GenerationResponseError('fixture', { reason: 'invalid_response' }) } },
+    ]
+    for (const bad of unreadable) {
+      const chain = [{ adapter: bad, model: 'bad' }, { adapter: good, model: 'good' }]
+      expect(await translateTexts({ sourceLocale: 'he', targetLocale: 'en', fields: { a: 'x' }, fallbackChain: chain })).toEqual({ fields: { a: '[en] x' }, model: 'good', provider: 'fixture' })
+      await expect(translateTexts({ sourceLocale: 'he', targetLocale: 'en', fields: { a: 'x' }, fallbackChain: [chain[0]!, chain[0]!] })).rejects.toBeInstanceOf(GenerationResponseError)
     }
   })
 

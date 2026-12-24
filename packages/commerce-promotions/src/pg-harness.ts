@@ -70,7 +70,6 @@ async function waitForPostgres(pool: pg.Pool, attempts = 60, delayMs = 250): Pro
 
 export async function startPg(): Promise<{
   db: TransactionalDatabase<PromotionsSchema>
-  dbB: TransactionalDatabase<PromotionsSchema>
   stop: () => Promise<void>
 }> {
   const binDir = resolveBinDir()
@@ -104,19 +103,15 @@ export async function startPg(): Promise<{
       proc.once('spawn', () => resolve())
     })
 
-    const poolA = new pg.Pool({ host: dataDir, port, user, database: 'postgres', max: 1 })
-    closePools.push(trackPostgresPool(poolA))
-    const poolB = new pg.Pool({ host: dataDir, port, user, database: 'postgres', max: 1 })
-    closePools.push(trackPostgresPool(poolB))
+    // Enough connections, so that callers really wait for each other in Postgres and not for a connection.
+    const pool = new pg.Pool({ host: dataDir, port, user, database: 'postgres', max: 10 })
+    closePools.push(trackPostgresPool(pool))
 
-    await waitForPostgres(poolA)
+    await waitForPostgres(pool)
 
-    const db = withTransactionIdentity(drizzle(poolA, { schema: promotionsSchema })) as unknown as TransactionalDatabase<PromotionsSchema>
-    const dbB = withTransactionIdentity(drizzle(poolB, { schema: promotionsSchema })) as unknown as TransactionalDatabase<PromotionsSchema>
+    const db = withTransactionIdentity(drizzle(pool, { schema: promotionsSchema })) as unknown as TransactionalDatabase<PromotionsSchema>
     await pushSchema(db)
-
-
-    return { db, dbB, stop }
+    return { db, stop }
   } catch (error) {
     await stop()
     throw error

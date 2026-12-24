@@ -1,16 +1,38 @@
 # `@openprim/billing`
 
+Take payments through Stripe or PayPal with the same calls, refund all or part of them, and charge a saved card later. A webhook that comes twice counts once.
+
 More on the package page: [openprim.net/packages/billing](https://openprim.net/packages/billing)
 
 ## What to install
 
 `npm install @openprim/billing` is enough to run it, and `/stripe` also needs `npm install stripe`. The examples below import
-`@openprim/ledger`, `@openprim/db` and `drizzle-orm` too, so install the ones you use, and update `ledger` together with `billing`. The type of the database you pass in
-comes from Drizzle: without `drizzle-orm`, TypeScript can't check it.
+`@openprim/ledger`, `@openprim/db` and `drizzle-orm` too, so install the ones you use, and update `ledger` together with `billing`.
 
-**`LedgerOutdatedError`?** Your `ledger` is too old to see that a payment or refund is booked already, so nothing was booked. Update it
-with `npm install @openprim/ledger@latest`. If you pass a function of your own instead of `appendEntry`, let it hand over all fields
-and say so: `Object.assign(yours, { knowsSameAs: appendEntry.knowsSameAs })`.
+## The ledger
+
+Payments and refunds are booked in your ledger, each one once. It knows its database, so the calls here take only `ledger`:
+
+```ts
+import { dbLedger } from '@openprim/ledger'
+
+const ledger = dbLedger(db) // in a transaction of yours: dbLedger(tx)
+```
+
+A ledger of your own has `append(entry)`. Hand over all fields to `appendEntry`: `sameAs` says where the same money may be booked already.
+
+## Amounts
+
+An amount is a bigint in the smallest unit of its currency: `5000n` is 50.00 EUR, 5000 JPY or 5.000 KWD. That is so in every call, event
+and package.
+
+- **Stripe counts ISK and UGX with two decimals, which they don't have.** For 5000 ISK it wants 500000. The calls here do that for you, also
+  for what Stripe answers, so `5000n` is 5000 ISK. Don't multiply yourself.
+- Stripe takes BHD, JOD, KWD, OMR and TND only when the last digit is 0. Another amount is an `InvalidAmountError`, and nothing is sent.
+- PayPal takes HUF and TWD only without decimals: `120000n` is 1200 HUF, and `120001n` is an error. It has no ISK, UGX or KWD.
+- **`checkAmount(amount, currency)` of a provider throws for an amount that it can never take.** `settleCharge` and the checkout call it before
+  they save anything. If you make orders yourself, call it before that. A provider of your own can have it, too.
+- **`JSON.stringify` refuses a bigint.** Write `event.amount.toString()` into a job or a log, and read it with `BigInt()`.
 
 ## Remember charges and webhooks
 
@@ -32,31 +54,26 @@ database to the stores, not a transaction: what they save has to stay when somet
 ### Charges that stayed open
 
 After a crash or a lost answer nobody knows whether a charge was paid, so it stays open. Some buyers also never finish. A timer asks
-the provider and settles it. With Stripe, for example, where `ledger` is `{ appendEntry }` from `@openprim/ledger`:
+the provider and settles it. With Stripe, for example:
 
 ```ts
 import { reconcileOpenCharges } from '@openprim/billing/store-db'
 
 const DAY = 24 * 60 * 60_000
-const UNPAID = ['requires_payment_method', 'requires_confirmation', 'requires_action']
-// With these the buyer has a voucher, an account number or a small deposit to check, and has days for it.
-const TAKES_DAYS = [
-  'boleto_display_details', 'display_bank_transfer_instructions', 'konbini_display_details', 'multibanco_display_details',
-  'oxxo_display_details', 'verify_with_microdeposits',
-]
 
-// Run this every few minutes.
+// Run this every few minutes. `payments` is your Stripe provider, and `stripe` is Stripe's own client, which can search.
 const finishOpenCharges = () => reconcileOpenCharges({
   db, ledger,
   async resolveChargeOutcome({ chargeKey, openSince }) {
     const old = Date.now() - openSince.getTime() > DAY
-    let { data: [payment] } = await stripe.paymentIntents.search({ query: `metadata['chargeKey']:'${chargeKey}'` })
-    const unpaid = payment && UNPAID.includes(payment.status) && !TAKES_DAYS.includes(payment.next_action?.type ?? '')
-    // Nobody paid for a day. Cancel it first, so that nobody can pay it later.
-    if (payment && old && unpaid) payment = await stripe.paymentIntents.cancel(payment.id)
-    if (payment ? payment.status === 'canceled' : old) return 'failed'
-    if (payment?.status !== 'succeeded') return null
-    return { settled: true, providerRef: payment.id, amount: payment.amount_received, currency: payment.currency.toUpperCase() }
+    const { data: [found] } = await stripe.paymentIntents.search({ query: `metadata['chargeKey']:'${chargeKey}'` })
+    if (!found) return old ? 'failed' : null
+    const payment = { chargeKey, providerRef: found.id }
+    let now = await payments.readCharge(payment)
+    // Nobody paid for a day. Cancel it first, so that nobody can pay it later. A voucher or a bank transfer is `pending`, and has days.
+    if (old && now.kind === 'requires_client_action') now = await payments.cancelCharge(payment)
+    if (now.kind === 'cancelled') return 'failed'
+    return now.kind === 'settled' || now.kind === 'refunded' ? { settled: true, ...now } : null
   },
 })
 ```
@@ -109,32 +126,31 @@ Keep `charge_intents` as long as the orders. When a settled charge is gone, its 
 A PayPal payment has two steps. The buyer approves it on PayPal's site, then you take the money with `captureOrder`.
 
 ```ts
-import { PaypalProvider } from '@openprim/billing/paypal'
-import { appendEntry } from '@openprim/ledger'
+import { paypal as openprimPaypal } from '@openprim/billing/paypal'
 
-const ledger = { appendEntry }
-const paypal = new PaypalProvider({
+const paypal = openprimPaypal({
   clientId, clientSecret, webhookId,
   merchantId, // Set this. Without it, a payment to another account can count as paid.
 })
 ```
 
 Here's the whole flow with Drizzle, from the button to the paid order. Your `orders` table needs an `id`, a `total`
-(1250 is 12.50), a `currency` and a `status` that says `waiting` until the order is paid. `db` is your `@openprim/db`
+(`1250n` is 12.50), a `currency` and a `status` that says `waiting` until the order is paid. `db` is your `@openprim/db`
 database, and `dedupStore` is `dbWebhookEvents(db)` from above.
 
 ```ts
 import { and, eq, getTableColumns, inArray, isNotNull, sql, type SQL } from 'drizzle-orm'
-import { integer, pgTable, text, timestamp, uniqueIndex } from 'drizzle-orm/pg-core'
+import { bigint, pgTable, text, timestamp, uniqueIndex } from 'drizzle-orm/pg-core'
 import { confirmRefund, confirmSettlement, ingestWebhook, isChargeFailedError } from '@openprim/billing'
 import { paypalOrderId, type PaypalWebhookEvent } from '@openprim/billing/paypal'
+import { dbLedger } from '@openprim/ledger'
 
 // One row for each time a buyer starts to pay. `review` means that a person has to look at it: the money came for an order
 // that had changed, or was paid or cancelled already.
 export const payments = pgTable('payments', {
   key: text('key').primaryKey(),
   orderId: text('order_id').notNull().references(() => orders.id),
-  amount: integer('amount').notNull(),
+  amount: bigint('amount', { mode: 'bigint' }).notNull(), // 1250n is 12.50
   currency: text('currency').notNull(),
   paypalId: text('paypal_id').unique(),
   status: text('status').notNull().default('waiting'), // later paid, failed, refunded or review
@@ -190,7 +206,7 @@ async function finishOrder(orderId: string) {
 // 3. The webhook does the same when the buyer closes the tab, or when PayPal completes the payment later. Money can come
 //    for a payment that had failed, so it looks at those too.
 const paypalWebhook = (request: Request) => ingestWebhook(request, {
-  provider: paypal, dedupStore, ledger, db,
+  provider: paypal, dedupStore, ledger: dbLedger(db),
   dispatch: async (event) => {
     const paypalId = paypalOrderId(event)
     const [payment] = paypalId ? await findPayments(eq(payments.paypalId, paypalId)) : []
@@ -232,9 +248,9 @@ async function finishPayment({ key, orderId, paypalId, amount, currency, wanted 
     const [news] = await tx.update(payments).set({ status: 'paid' })
       .where(and(eq(payments.key, key), inArray(payments.status, ['waiting', 'failed']))).returning()
     if (!news) return
-    await confirmSettlement(key, result, { ledger, db: tx })
+    await confirmSettlement(key, result, { ledger: dbLedger(tx) })
     if (result.refundedAmount) {
-      await confirmRefund(`refund:${key}`, { chargeKey: key, amount: result.refundedAmount, currency }, { ledger, db: tx })
+      await confirmRefund(`refund:${key}`, { chargeKey: key, amount: result.refundedAmount, currency }, { ledger: dbLedger(tx) })
     }
     const [paid] = await tx.update(orders).set({ status: 'paid' })
       .where(and(eq(orders.id, orderId), eq(orders.status, 'waiting'), eq(orders.total, amount), eq(orders.currency, currency))).returning()
@@ -261,6 +277,16 @@ new one with a new key. It throws other errors as they are, and the payment stay
 
 `readCapture` takes no money. It tells you what PayPal has taken for an order so far, or `null`.
 
+A refund names the charge and PayPal's ID for the payment:
+
+```ts
+await paypal.refund({ refundKey, refundId, chargeKey: payment.key, providerChargeId, amount: 500n, currency: 'EUR' })
+```
+
+PayPal keeps the charge key with the payment, also for a hold and for a saved payment method. A refund for the payment of another charge
+is an error, and nothing is sent. When a payment wasn't made with this package, PayPal has no charge key for it: add `madeElsewhere: true`.
+If you save only PayPal's ID, pass it as `chargeKey`, too.
+
 Before you cancel an order, call `finishOrder`. Go ahead unless it returns `settled` or `pending`, and only change an order
 that's still waiting: `UPDATE orders SET status = 'cancelled' WHERE id = … AND status = 'waiting'`.
 
@@ -280,6 +306,22 @@ Subscribe your webhook to these events at PayPal. `paypalOrderId` finds the orde
 | `PAYMENT.CAPTURE.DENIED` | PayPal refused a payment it was checking. |
 | `CHECKOUT.PAYMENT-APPROVAL.REVERSED` | The approval ran out. |
 
+### Subscriptions
+
+```ts
+// The buyer subscribes. Send them to `approvalUrl`, where they agree.
+const { id, approvalUrl } = await paypal.createSubscription({ planId, customId: accountId, idempotencyKey, returnUrl, cancelUrl })
+
+// Their page: how it is now, what it costs, and when PayPal takes the next payment.
+const { state, recurringPrices, nextBillingAt } = await paypal.getSubscription(id)
+
+// They stop.
+await paypal.cancelSubscription({ subscriptionId: id, reason: 'Canceled by the customer', idempotencyKey: cancelKey })
+```
+
+`suspendSubscription` and `activateSubscription` take the same as `cancelSubscription`. `reviseSubscription` changes the plan or the price,
+and `listSubscriptionTransactions` lists the payments. Errors are `PaypalSubscriptionError`.
+
 ### Payments of a subscription
 
 Subscribe your webhook to `PAYMENT.SALE.COMPLETED` and `PAYMENT.SALE.REFUNDED` too. `ingestWebhook` books each payment, and
@@ -288,7 +330,7 @@ you book the refunds:
 ```ts
 dispatch: async (event) => {
   if (event.kind === 'settlement') await extendAccess(event.subscriptionId, event.paidAt)
-  if (event.kind === 'refund') await confirmRefund(event.refundKey, event, { ledger, db })
+  if (event.kind === 'refund') await confirmRefund(event.refundKey, event, { ledger })
 }
 ```
 
@@ -305,15 +347,15 @@ dispatch: async (event) => {
   const result = await paypal.refundSale({ providerChargeId, amountMinor, currency, refundKey: requestKey })
   if (result.kind === 'confirmed') {
     await confirmRefund(result.refundKey!, {
-      chargeKey, amount: Number(result.amountMinor), currency: result.currency,
+      chargeKey, amount: result.amountMinor, currency: result.currency,
       providerRef: result.providerRefundId, providerChargeId, requestKey,
-    }, { ledger, db })
+    }, { ledger })
   }
   ```
 
   Choose keys of letters, digits and hyphens, up to 38 of them. PayPal then keeps the key with the refund, and the event has it as
   `requestKey`. So the refund counts once too when you book the answer under your own key.
-- Any other event has the kind `other`, and `raw` is what the message says. Read the subscription with `getSubscriptionSnapshot`
+- Any other event has the kind `other`, and `raw` is what the message says. Read the subscription with `getSubscription`
   before you give access.
 
 ## What `ingestWebhook` takes
@@ -339,10 +381,10 @@ import type { PaymentProblem } from '@openprim/billing'
 const onProblem = ({ message }: PaymentProblem) => tellStaff(message)
 
 // Staff looked at both payments at Stripe. Call it when they press "send it back".
-const sendBack = ({ providerRef, amount }: PaymentProblem) =>
-  payments.refund({ refundKey: `back-${providerRef}`, providerChargeId: providerRef, amount })
+const sendBack = ({ providerRef, amount, currency }: PaymentProblem) =>
+  payments.refund({ refundKey: `back-${providerRef}`, providerChargeId: providerRef, amount, currency })
 
-const webhook = (request: Request) => ingestWebhook(request, { provider: payments, dedupStore, ledger, db, dispatch, onProblem })
+const webhook = (request: Request) => ingestWebhook(request, { provider: payments, dedupStore, ledger, dispatch, onProblem })
 ```
 
 - `dispatch` doesn't get that payment then. Without `onProblem` it is written to `console.error`, and `dispatch` gets it like any other.
@@ -359,7 +401,7 @@ then, and the buyer still waits for it. Subscribe your webhook to `refund.failed
 
 ```ts
 if (event.kind === 'refund_failed') {
-  await db.transaction((tx) => confirmRefundFailed(event.refundKey, event, { ledger, db: tx }))
+  await db.transaction((tx) => confirmRefundFailed(event.refundKey, event, { ledger: dbLedger(tx) }))
 }
 ```
 
@@ -385,7 +427,7 @@ async function hold(orderId: string, amount: bigint, currency: string): Promise<
 async function take(ref: HoldRef, amount: bigint): Promise<boolean> {
   const taken = await holds.captureHold(ref, amount)
   if (taken.kind !== 'captured') return false
-  await confirmSettlement(ref.chargeKey, { amount: Number(taken.amount), currency: taken.currency }, { ledger, db })
+  await confirmSettlement(ref.chargeKey, { amount: taken.amount, currency: taken.currency }, { ledger })
   return true
 }
 
@@ -466,7 +508,7 @@ async function finish(ref: SaveRef): Promise<SavedMethod | null> {
 
 // 3. Later, without the buyer. Call it again after an error and while it's `pending`: it takes the money once and books it once.
 function pay(chargeKey: string, amount: bigint, currency: string, { customerRef, methodRef }: SavedMethod) {
-  return settleSavedCharge({ chargeKey, amount, currency, customerRef, methodRef }, { saved, intentStore, ledger, db })
+  return settleSavedCharge({ chargeKey, amount, currency, customerRef, methodRef }, { saved, intentStore, ledger })
 }
 ```
 
@@ -521,8 +563,7 @@ you used with another amount or method. After a `MethodGoneError`, close the cha
 
 ## Morning
 
-Call `getProvider('morning', { apiUser, apiPass, webhookSecret, baseUrl })`; the core factory
-registers the built-in adapter. Production uses
+Call `morning({ apiUser, apiPass, webhookSecret, baseUrl })` from `@openprim/billing/morning`. Production uses
 `https://api.greeninvoice.co.il/api/v1`; sandbox uses
 `https://sandbox.d.greeninvoice.co.il/api/v1`.
 
@@ -531,6 +572,7 @@ On `requires_redirect`, navigate the buyer to `redirectUrl`; do not mark the ord
 Configure Morning's `payment/received` webhook to reach the host endpoint, preserving the
 raw body and all `x-webhook-*` headers. Feed it through `ingestWebhook`; the authenticated
 settlement webhook recovers `chargeKey` and is the only path that confirms settlement.
+Morning's messages about documents, expenses and sale pages are `other`, and the same message counts once.
 Pass `settlementPreflight` to `ingestWebhook` and return `'reject'` when `event.amount` or
 `event.currency` differs from your order. It runs before anything is booked. Log the payment before
 you return `'reject'`, because Morning won't send it again.
@@ -552,7 +594,7 @@ const ref = { chargeKey: order.id, providerRef: order.paymentId, amount: order.t
 
 const now = await payments.readCharge(ref)     // the return page, or to show the form again
 const end = await payments.cancelCharge(ref)   // nobody can pay it any more, if `end.kind` is 'cancelled'
-await payments.refund({ refundKey: 'return-7', providerChargeId: order.paymentId, amount: 500 })
+await payments.refund({ refundKey: 'return-7', providerChargeId: order.paymentId, amount: 500n, currency: order.currency })
 ```
 
 `readCharge` and `cancelCharge` say how the payment is:

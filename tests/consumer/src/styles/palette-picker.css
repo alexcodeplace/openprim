@@ -1,4 +1,2 @@
 @import "tailwindcss";
-@source "../../../../packages/ui-primitives/src/**/*.{ts,tsx}";
-@import "@openprim/ui-tokens/base.css";
-@import "@openprim/ui-tokens/theme.css";
+@import "@openprim/ui-primitives/styles.css";

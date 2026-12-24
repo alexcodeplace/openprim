@@ -13,12 +13,9 @@ npm install @openprim/mail
 ```
 
 ```ts
-import { createMail } from '@openprim/mail'
-import { makeResendAdapter } from '@openprim/mail/resend'
+import { resend } from '@openprim/mail/resend'
 
-const mail = createMail(
-  makeResendAdapter({ apiKey: process.env.RESEND_API_KEY! }),
-)
+const mail = resend(process.env.RESEND_API_KEY!)
 
 await mail.send({
   from: 'shop@example.com',
@@ -42,11 +39,11 @@ import { executeRefund } from '@openprim/commerce-orders/returns'
 // Order total: 100.00. Refund 60.00.
 const lines = [{ orderLineId, qty: 1, amount: 6000n }]
 
-await executeRefund(db, orderId, lines, refund, actor)
+await executeRefund(db, actor, orderId, lines, refund)
 // done
 
 // same call again
-await executeRefund(db, orderId, lines, refund, actor)
+await executeRefund(db, actor, orderId, lines, refund)
 // RefundExceedsPaidError: requested 6000, already refunded 6000, paid 10000
 ```
 
@@ -58,86 +55,87 @@ await executeRefund(db, orderId, lines, refund, actor)
 
 ### Accounts and access
 
-- [@openprim/audit](https://openprim.net/packages/audit): An append-only audit log of who did what.
-- [@openprim/auth](https://openprim.net/packages/auth): Authentication: sign-in, sessions, API keys and OAuth. Use the built-in engine or plug in Better Auth.
-- [@openprim/auth-react](https://openprim.net/packages/auth-react): React hooks for sign-in, sign-up and password reset, plus role and permission checks.
-- [@openprim/entitlements](https://openprim.net/packages/entitlements): Entitlements for your plans: who's on which plan, until when, and what it includes.
-- [@openprim/tenancy](https://openprim.net/packages/tenancy): Teams, members, roles and permissions for multi-tenant apps.
+- [@openprim/audit](https://openprim.net/packages/audit): Audit log for TypeScript apps: who changed what, and when. Drizzle on Postgres or Cloudflare D1.
+- [@openprim/auth](https://openprim.net/packages/auth): Authentication for TypeScript apps in your own database: sign-in, sessions, password reset and API keys. Drizzle on Postgres or Cloudflare D1.
+- [@openprim/auth-react](https://openprim.net/packages/auth-react): React hooks and components for login, sign-up, password reset and permission checks.
+- [@openprim/entitlements](https://openprim.net/packages/entitlements): Subscription plans and feature gating for TypeScript apps: who has which plan, and what it includes. Drizzle and Postgres.
+- [@openprim/tenancy](https://openprim.net/packages/tenancy): Teams, roles and permissions (RBAC) for multi-tenant TypeScript apps. Drizzle on Postgres or Cloudflare D1.
 
 ### Money
 
-- [@openprim/affiliate](https://openprim.net/packages/affiliate): Referral links, commissions, fraud checks and payouts for a partner program.
-- [@openprim/affiliate-react](https://openprim.net/packages/affiliate-react): React hooks for a partner dashboard: links, earnings and payout requests.
-- [@openprim/billing](https://openprim.net/packages/billing): Take payments with Stripe, PayPal or Morning, and refund them through Stripe or PayPal.
+- [@openprim/affiliate](https://openprim.net/packages/affiliate): Affiliate and referral program for TypeScript apps: links, commissions and payouts with Stripe or PayPal. Drizzle and Postgres.
+- [@openprim/affiliate-react](https://openprim.net/packages/affiliate-react): React hooks for an affiliate or referral dashboard: links, earnings and payout requests.
+- [@openprim/billing](https://openprim.net/packages/billing): One TypeScript API for Stripe and PayPal payments: charges, refunds, saved cards and webhooks. Takes payments through Morning, too.
 - [@openprim/billing-react](https://openprim.net/packages/billing-react): Stripe's payment form for React, with hooks to confirm the payment.
 - [@openprim/invoicing](https://openprim.net/packages/invoicing): Send invoices through Morning or your own provider, without issuing the same one twice.
-- [@openprim/ledger](https://openprim.net/packages/ledger): A ledger that tracks balances in any currency, with a full history and checks against overspending.
-- [@openprim/metering](https://openprim.net/packages/metering): Usage metering and limits: counts what each customer uses and stops it at the plan's limit.
-- [@openprim/tax](https://openprim.net/packages/tax): Sales tax and VAT for a checkout: your own rates by country, state and category, or Stripe Tax.
+- [@openprim/ledger](https://openprim.net/packages/ledger): Balances, credits and wallets in TypeScript, with a full history and checks against overspending. Drizzle and Postgres.
+- [@openprim/metering](https://openprim.net/packages/metering): Usage metering and limits for SaaS plans in TypeScript: count what each customer uses and stop at the limit. Drizzle and Postgres.
+- [@openprim/tax](https://openprim.net/packages/tax): Sales tax and VAT in TypeScript: your own rates by country, state and category, or Stripe Tax.
 
 ### Commerce
 
-- [@openprim/commerce-cart](https://openprim.net/packages/commerce-cart): A shopping cart saved to your database, for guests and signed-in customers.
+- [@openprim/commerce-cart](https://openprim.net/packages/commerce-cart): Shopping cart in TypeScript for guests and signed-in users, saved in your own Postgres with Drizzle.
 - [@openprim/commerce-cart-react](https://openprim.net/packages/commerce-cart-react): A cart provider and hooks for React.
-- [@openprim/commerce-catalog](https://openprim.net/packages/commerce-catalog): Products, variants, categories and prices in any currency.
+- [@openprim/commerce-catalog](https://openprim.net/packages/commerce-catalog): Product catalog for ecommerce apps in TypeScript: products, variants, categories and prices, with Drizzle and Postgres.
 - [@openprim/commerce-catalog-react](https://openprim.net/packages/commerce-catalog-react): React hooks for product pages and lists.
-- [@openprim/commerce-checkout](https://openprim.net/packages/commerce-checkout): Turns a cart into a paid order, and finds payments that got stuck.
+- [@openprim/commerce-checkout](https://openprim.net/packages/commerce-checkout): Checkout for ecommerce apps in TypeScript: from cart to paid order with Stripe or PayPal, on Drizzle and Postgres.
 - [@openprim/commerce-checkout-react](https://openprim.net/packages/commerce-checkout-react): React hooks for starting and confirming checkout.
-- [@openprim/commerce-fulfillment](https://openprim.net/packages/commerce-fulfillment): Digital access, vouchers and shipping. Connect your own carrier.
-- [@openprim/commerce-inventory](https://openprim.net/packages/commerce-inventory): Inventory for your store: reserves stock during checkout so you don't sell the same item twice.
-- [@openprim/commerce-marketplace](https://openprim.net/packages/commerce-marketplace): Seller sign-up, listings, commission and payouts.
-- [@openprim/commerce-marketplace-react](https://openprim.net/packages/commerce-marketplace-react): React hooks for a seller dashboard: products, orders and earnings.
-- [@openprim/commerce-orders](https://openprim.net/packages/commerce-orders): Orders with statuses, payments, returns, and full or partial refunds.
+- [@openprim/commerce-fulfillment](https://openprim.net/packages/commerce-fulfillment): Order fulfillment in TypeScript: parcels with tracking numbers, digital downloads and vouchers, on Drizzle and Postgres.
+- [@openprim/commerce-inventory](https://openprim.net/packages/commerce-inventory): Inventory for ecommerce apps in TypeScript: hold stock during checkout so two buyers never get the same item. Drizzle and Postgres.
+- [@openprim/commerce-marketplace](https://openprim.net/packages/commerce-marketplace): Multi-vendor marketplace in TypeScript: sellers, split orders, commission and payouts with Stripe Connect. Drizzle and Postgres.
+- [@openprim/commerce-marketplace-react](https://openprim.net/packages/commerce-marketplace-react): React hooks for a multi-vendor marketplace: a seller dashboard with products, orders and earnings.
+- [@openprim/commerce-orders](https://openprim.net/packages/commerce-orders): Orders, payments, returns and partial refunds for ecommerce apps in TypeScript, with Drizzle and Postgres.
 - [@openprim/commerce-orders-react](https://openprim.net/packages/commerce-orders-react): React hooks for order lists and order pages.
-- [@openprim/commerce-promotions](https://openprim.net/packages/commerce-promotions): Discount codes: percentage, fixed amount or buy one get one, with usage limits.
+- [@openprim/commerce-promotions](https://openprim.net/packages/commerce-promotions): Discount and coupon codes for ecommerce apps in TypeScript, with usage limits. Drizzle and Postgres.
 - [@openprim/commerce-reviews](https://openprim.net/packages/commerce-reviews): Ratings and reviews from people who bought the product, with moderation and seller replies.
 - [@openprim/commerce-reviews-react](https://openprim.net/packages/commerce-reviews-react): React hooks to show and collect reviews.
 - [@openprim/inventory](https://openprim.net/packages/inventory): Stock across several locations: receipts, transfers, counts and cost of goods.
 
 ### Content and language
 
-- [@openprim/comments](https://openprim.net/packages/comments): Threaded comments with moderation and optional AI spam filtering.
-- [@openprim/content](https://openprim.net/packages/content): Posts and pages with drafts, scheduling, revision history and feeds.
-- [@openprim/content-react](https://openprim.net/packages/content-react): A content editor for React with autosave, plus a consent banner.
-- [@openprim/fields](https://openprim.net/packages/fields): Add custom fields and content blocks to any record, and filter records by field.
-- [@openprim/fields-react](https://openprim.net/packages/fields-react): React editors for custom fields and content blocks.
-- [@openprim/forms](https://openprim.net/packages/forms): Define a form, validate it, block spam and store the submissions.
-- [@openprim/forms-react](https://openprim.net/packages/forms-react): Show a form and its submissions in React.
+- [@openprim/comments](https://openprim.net/packages/comments): Comment system for any page or record: threaded comments with moderation. Drizzle on Postgres or Cloudflare D1.
+- [@openprim/content](https://openprim.net/packages/content): An embedded headless CMS for Astro, Hono and Cloudflare Workers apps: drafts, scheduling and versions on D1 or Postgres.
+- [@openprim/content-react](https://openprim.net/packages/content-react): React editor and hooks for an embedded CMS: write, autosave, schedule and publish posts from your own admin page.
+- [@openprim/fields](https://openprim.net/packages/fields): Custom fields and content blocks for any record, with filters. Drizzle on Postgres or Cloudflare D1.
+- [@openprim/fields-react](https://openprim.net/packages/fields-react): React editors for custom fields and content blocks, for the admin page of your own CMS.
+- [@openprim/forms](https://openprim.net/packages/forms): Contact forms for TypeScript apps: validation, spam protection, and submissions saved in your Postgres or Cloudflare D1.
+- [@openprim/forms-react](https://openprim.net/packages/forms-react): React components for contact forms and their submissions, with server errors at the right field.
 - [@openprim/i18n](https://openprim.net/packages/i18n): Translations, plurals, number formats, right-to-left text and locale URLs.
-- [@openprim/i18n-content](https://openprim.net/packages/i18n-content): Translate your own records field by field, and see which translations are out of date.
+- [@openprim/i18n-content](https://openprim.net/packages/i18n-content): Translations for database records: product and post texts in several languages. Drizzle on Postgres or Cloudflare D1.
 - [@openprim/i18n-react](https://openprim.net/packages/i18n-react): Translations and text direction in your React components.
-- [@openprim/i18n-translator](https://openprim.net/packages/i18n-translator): Translates your content with AI and keeps track of what needs redoing.
-- [@openprim/menus](https://openprim.net/packages/menus): Navigation menus you can nest and reorder.
-- [@openprim/menus-react](https://openprim.net/packages/menus-react): A menu editor for React.
+- [@openprim/i18n-translator](https://openprim.net/packages/i18n-translator): Translate database content with AI in TypeScript, and keep translations up to date when the original changes.
+- [@openprim/menus](https://openprim.net/packages/menus): Nested navigation menus for a CMS or a shop. Drizzle on Postgres or Cloudflare D1.
+- [@openprim/menus-react](https://openprim.net/packages/menus-react): React editor for nested navigation menus, for the admin page of your own CMS.
 - [@openprim/seo](https://openprim.net/packages/seo): Sitemaps, robots.txt, canonical URLs, hreflang and structured data.
 
 ### Messages and support
 
 - [@openprim/helpdesk](https://openprim.net/packages/helpdesk): Helpdesk conversations with status history, attachments and response deadlines.
-- [@openprim/mail](https://openprim.net/packages/mail): Send transactional email through Resend, Amazon SES, Postmark, Brevo or SendGrid.
+- [@openprim/mail](https://openprim.net/packages/mail): A unified email API for TypeScript: send with Resend, Postmark, Amazon SES, Brevo or SendGrid, and switch providers in one file.
 - [@openprim/marketing](https://openprim.net/packages/marketing): Contact lists and campaigns that check consent and unsubscribes before anything is sent.
-- [@openprim/notifications](https://openprim.net/packages/notifications): Reach people by email, web push or in-app inbox, whichever they've chosen.
-- [@openprim/notifications-react](https://openprim.net/packages/notifications-react): A notification bell and list for React.
+- [@openprim/notifications](https://openprim.net/packages/notifications): In-app notifications, email and web push for TypeScript apps, with the inbox in your own Postgres or Cloudflare D1.
+- [@openprim/notifications-react](https://openprim.net/packages/notifications-react): Notification bell and list for React, for in-app notifications from your own database.
 
 ### Foundations
 
 - [@openprim/ai](https://openprim.net/packages/ai): One API for generating text with different AI providers, plus structured evaluation.
 - [@openprim/cache](https://openprim.net/packages/cache): A typed cache for memory, Redis or Cloudflare KV.
-- [@openprim/db](https://openprim.net/packages/db): One typed database client for Postgres and Cloudflare D1, built on Drizzle.
-- [@openprim/jobs](https://openprim.net/packages/jobs): Background jobs with retries, on Postgres or Cloudflare Queues.
-- [@openprim/realtime](https://openprim.net/packages/realtime): WebSockets that reconnect on their own, with typed events and helpers for Cloudflare Workers.
-- [@openprim/realtime-react](https://openprim.net/packages/realtime-react): React hooks for live events and who's online.
+- [@openprim/db](https://openprim.net/packages/db): Typed Drizzle client for Postgres, Neon and Cloudflare D1, with transactions, locks and a rate limiter.
+- [@openprim/jobs](https://openprim.net/packages/jobs): Job queue and scheduler for TypeScript on your own Postgres or Cloudflare D1, with retries. Works with Drizzle.
+- [@openprim/realtime](https://openprim.net/packages/realtime): WebSocket client that reconnects on its own, with typed events, plus helpers for Cloudflare Workers.
+- [@openprim/realtime-react](https://openprim.net/packages/realtime-react): React hooks for WebSockets: live events, connection status and who is online.
 - [@openprim/record-store](https://openprim.net/packages/record-store): Append-only records you can page through, in memory, Postgres or D1.
 - [@openprim/search](https://openprim.net/packages/search): One search across everything in your app, with results grouped by type.
-- [@openprim/uploads](https://openprim.net/packages/uploads): File uploads: checks what a file really is, then stores it in Cloudflare R2 or Postgres.
-- [@openprim/uploads-react](https://openprim.net/packages/uploads-react): Upload hooks and a media library for React.
-- [@openprim/util](https://openprim.net/packages/util): Small helpers for tokens, passwords, encryption, CSRF, logging and config.
+- [@openprim/uploads](https://openprim.net/packages/uploads): Image uploads in TypeScript: from the browser straight to S3 or Cloudflare R2, with a size limit and a check of the real file type.
+- [@openprim/uploads-react](https://openprim.net/packages/uploads-react): React upload hook with progress, and a media library for your admin page.
+- [@openprim/util](https://openprim.net/packages/util): Small TypeScript helpers for web apps: encryption, CSRF, rate limits per visitor, health checks and config.
 
 ### Interface
 
 - [@openprim/perf-react](https://openprim.net/packages/perf-react): Measures Core Web Vitals in your React app.
 - [@openprim/query-react](https://openprim.net/packages/query-react): TanStack Query helpers for prefetching, optimistic updates and saved caches.
-- [@openprim/ui-editor](https://openprim.net/packages/ui-editor): A rich text editor for React, built on Tiptap.
+- [@openprim/ui-astryx](https://openprim.net/packages/ui-astryx): The Astryx component library for OpenPrim apps, with its layers in place in older browsers.
+- [@openprim/ui-editor](https://openprim.net/packages/ui-editor): Rich text (WYSIWYG) editor component for React, built on Tiptap.
 - [@openprim/ui-primitives](https://openprim.net/packages/ui-primitives): Accessible React components you can theme, from buttons to data tables.
 - [@openprim/ui-tokens](https://openprim.net/packages/ui-tokens): Colors, corners, shadows and type for your whole app, as CSS variables.
 

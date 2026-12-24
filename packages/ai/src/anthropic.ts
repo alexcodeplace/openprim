@@ -9,9 +9,9 @@ import {
   type AIRequest,
   type AIMessage,
 } from './index.js'
+import { readAnswer } from './answer.js'
 
-export type AnthropicCreds = {
-  apiKey: string
+export type AnthropicOptions = {
   baseUrl?: string
   fetch?: typeof fetch
 }
@@ -113,9 +113,10 @@ export function classifyAnthropicError(status: number, message: string, provider
   return new FatalError(message, provider)
 }
 
-export function makeAnthropicAdapter(creds: AnthropicCreds) {
-  const baseUrl = creds.baseUrl ?? 'https://api.anthropic.com/v1'
-  const fetchImpl = creds.fetch ?? fetch
+export function anthropic(apiKey: string, options: AnthropicOptions = {}) {
+  if (typeof apiKey !== 'string' || !apiKey.trim()) throw new TypeError('anthropic needs your API key as text')
+  const baseUrl = options.baseUrl ?? 'https://api.anthropic.com/v1'
+  const fetchImpl = options.fetch ?? fetch
 
   return {
     provider: 'anthropic',
@@ -136,17 +137,16 @@ export function makeAnthropicAdapter(creds: AnthropicCreds) {
           : {}),
       }
 
-      const response = await fetchImpl(`${baseUrl}/messages`, {
+      const { response, text } = await readAnswer('anthropic', fetchImpl, `${baseUrl}/messages`, {
         method: 'POST',
         headers: {
-          'x-api-key': creds.apiKey,
+          'x-api-key': apiKey,
           'anthropic-version': '2023-06-01',
           'Content-Type': 'application/json',
         },
         body: JSON.stringify(payload),
       })
 
-      const text = await response.text()
       let body: unknown
       try {
         body = JSON.parse(text)

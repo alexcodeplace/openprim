@@ -5,14 +5,14 @@
     "access": "public",
     "registry": "https://registry.npmjs.org/"
   },
-  "description": "Show a form and its submissions in React.",
+  "description": "React components for contact forms and their submissions, with server errors at the right field.",
   "homepage": "https://openprim.net/packages/forms-react",
   "keywords": [
+    "contact-form",
     "form-renderer",
     "form-submissions",
-    "contact-form",
+    "form-validation",
     "honeypot",
-    "forms",
     "react",
     "react-hooks",
     "typescript"
@@ -42,13 +42,15 @@
   },
   "dependencies": {
     "@openprim/forms": "workspace:^",
-    "@openprim/ui-primitives": "workspace:^"
+    "@openprim/ui-primitives": "workspace:^",
+    "@openprim/util": "workspace:^"
   },
   "peerDependencies": {
     "react": ">=18",
     "react-dom": ">=18"
   },
   "devDependencies": {
+    "@openprim/db": "workspace:*",
     "@testing-library/react": "catalog:",
     "@tooling/tsdown-config": "workspace:*",
     "@tooling/vitest-config": "workspace:^",

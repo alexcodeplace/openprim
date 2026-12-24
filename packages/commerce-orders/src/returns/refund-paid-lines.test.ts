@@ -1,13 +1,14 @@
 import { eq } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
-import { createPgliteClient } from '@openprim/db/pglite'
+import { pglite } from '@openprim/db/pglite'
+import { system } from '@openprim/util/actor'
 import { claimForCharge } from '../claim-for-charge.js'
 import { createOrder } from '../create-order.js'
 import { isRefundExceedsPaidError } from '../errors.js'
 import { markPaid } from '../mark-paid.js'
 import { pushSchema } from '../migrate.js'
 import { order, orderLine, ordersSchema } from '../schema.js'
-import type { Actor } from '../types.js'
+import type { OrderActor } from '../types.js'
 import { executeRefund } from './execute-refund.js'
 import { lineRefundStates, refundedUnits } from './refunded-lines.js'
 import type { RefundPort } from './types.js'
@@ -20,7 +21,7 @@ const refused = (work: Promise<unknown>) => expect(work).rejects.toSatisfy(isRef
 type Line = { net: bigint; tax: bigint; off?: bigint; qty?: number; vendorId?: string }
 /** A paid order whose lines know what the buyer paid for them. */
 async function paidOrder(input: Line[], shipping = 0n, shippingTaxMinor = 0n) {
-  const db = createPgliteClient({ schema: ordersSchema })
+  const db = pglite(ordersSchema)
   await pushSchema(db)
   const lines = input.map(({ net, tax, off = 0n, qty = 1, vendorId }) => ({
     variantId: crypto.randomUUID(), kind: 'physical' as const, qty, unitPrice: net / BigInt(qty), lineTotal: net, currency: 'EUR',
@@ -37,8 +38,8 @@ async function paidOrder(input: Line[], shipping = 0n, shippingTaxMinor = 0n) {
   await db.transaction((tx) => claimForCharge(tx, created.id))
   await db.transaction((tx) => markPaid(tx, created.id, 'pi_1'))
   const ids = lines.map((line) => created.lines.find((saved) => saved.variantId === line.variantId)!.id)
-  const refund = (index: number, amount: bigint, qty = 1, actor: Actor = { isAdmin: true }) =>
-    executeRefund(db, created.id, [{ orderLineId: ids[index]!, qty, amount }], port, actor)
+  const refund = (index: number, amount: bigint, qty = 1, actor: OrderActor = system) =>
+    executeRefund(db, actor, created.id, [{ orderLineId: ids[index]!, qty, amount }], port)
   const status = async () => (await db.select().from(order).where(eq(order.id, created.id)))[0]?.status
   const states = async () => {
     const all = await lineRefundStates(db, created.id)
@@ -88,12 +89,12 @@ describe('the limit of a refund when lines know what was paid', () => {
   })
 
   it('gives a vendor the exact limit of their lines, without shipping', async () => {
-    const vendorId = 'vendor-a'
-    const { refund } = await paidOrder([{ net: 10000n, tax: 700n, vendorId }, { net: 10000n, tax: 1900n, off: 5000n, vendorId: 'vendor-b' }], 500n)
+    const seller = (vendorId: string): OrderActor => ({ userId: 'seller-1', capabilities: [], vendorId })
+    const { refund } = await paidOrder([{ net: 10000n, tax: 700n, vendorId: 'vendor-a' }, { net: 10000n, tax: 1900n, off: 5000n, vendorId: 'vendor-b' }], 500n)
     // By value the vendor would have got half of everything: 88.00.
-    await refused(refund(0, 10701n, 1, { vendorId }))
-    await refund(0, 10700n, 1, { vendorId })
-    await refused(refund(1, 6901n, 1, { vendorId: 'vendor-b' }))
+    await refused(refund(0, 10701n, 1, seller('vendor-a')))
+    await refund(0, 10700n, 1, seller('vendor-a'))
+    await refused(refund(1, 6901n, 1, seller('vendor-b')))
   })
 
   it('knows that a line with a coupon was refunded in full', async () => {

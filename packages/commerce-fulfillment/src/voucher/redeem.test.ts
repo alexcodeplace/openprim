@@ -10,6 +10,7 @@ import {
   isVoucherExpiredError,
   isVoucherWrongVendorError,
 } from '../errors.js'
+import { createVoucherCodes } from './codes.js'
 import { issueVoucher } from './issue.js'
 import { redeemVoucher } from './redeem.js'
 import { startPg } from '../pg-harness.js'
@@ -62,6 +63,18 @@ describe('redeemVoucher (real Postgres)', () => {
     return voucher
   }
 
+  it('uses a voucher once when its code is scanned at many tills at once', async () => {
+    const voucher = await issueOne('abababab-abab-4bab-8bab-abababababab')
+    const codes = createVoucherCodes('s'.repeat(32))
+    const scanned = await codes.sign(voucher.id, { validFor: '5m' })
+    const results = await Promise.allSettled([db, dbB, db, dbB, db].map(async (till) => {
+      const voucherId = await codes.read(scanned)
+      return till.transaction((tx) => redeemVoucher(tx, { voucherId, scanningVendorId: 'vendor-a' }))
+    }))
+    expect(results.filter(({ status }) => status === 'fulfilled')).toHaveLength(1)
+    for (const result of results) if (result.status === 'rejected') expect(isVoucherAlreadyRedeemedError(result.reason)).toBe(true)
+  })
+
   it('two concurrent redeemVoucher on same voucher: one winner, one VoucherAlreadyRedeemedError', async () => {
     const orderId = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee'
     const voucher = await issueOne(orderId)
@@ -110,13 +123,12 @@ describe('redeemVoucher (real Postgres)', () => {
     expect(winner.state).toBe('REDEEMED')
     expect(winner.redeemedAt).toBeInstanceOf(Date)
 
-    const rowRes = (await db.execute(sql`
-      SELECT state, redeemed_at FROM voucher WHERE id = ${voucher.id}::uuid
-    `)) as unknown as { rows?: Array<{ state: string; redeemed_at: Date }> } | Array<{
+    const rows = await db.execute<{
       state: string
       redeemed_at: Date
-    }>
-    const rows = (Array.isArray(rowRes) ? rowRes : rowRes.rows) ?? []
+    }>(sql`
+      SELECT state, redeemed_at FROM voucher WHERE id = ${voucher.id}::uuid
+    `)
     expect(rows[0]?.state).toBe('REDEEMED')
     expect(rows[0]?.redeemed_at).toBeTruthy()
   })
@@ -152,10 +164,9 @@ describe('redeemVoucher (real Postgres)', () => {
       ),
     ).rejects.toSatisfy((e: unknown) => isVoucherExpiredError(e))
 
-    const rowRes = await db.execute(sql`
+    const rows = await db.execute(sql`
       SELECT state FROM voucher WHERE id = ${voucher.id}::uuid
     `)
-    const rows = (Array.isArray(rowRes) ? rowRes : (rowRes as { rows?: Array<{ state: string }> }).rows) ?? []
     expect(rows[0]?.state).toBe('UNREDEEMED')
   })
 

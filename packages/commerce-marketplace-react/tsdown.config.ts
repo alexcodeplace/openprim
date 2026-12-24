@@ -3,7 +3,11 @@ import { tsdownBase } from '@tooling/tsdown-config'
 
 export default defineConfig(
   tsdownBase({
-    entry: ['src/index.tsx', 'src/settlement.ts'],
+    entry: [
+      'src/index.tsx',
+      'src/settlement.ts',
+      'src/purchase.ts',
+    ],
     neverBundle: [
       'react',
       'react-dom',
@@ -13,6 +17,7 @@ export default defineConfig(
       '@openprim/commerce-orders-react',
       '@openprim/commerce-catalog-react',
       '@openprim/ledger',
+      '@openprim/util',
     ],
   }),
 )

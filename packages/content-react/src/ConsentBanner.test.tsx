@@ -29,7 +29,7 @@ describe('ConsentBanner', () => {
   it('does not render once a version-matched consent is stored', () => {
     const stored = JSON.stringify({
       categories: { necessary: true, analytics: false, marketing: false, preferences: false },
-      recordedAt: '2026-06-20T00:00:00.000Z',
+      recordedAt: new Date(Date.now() - 86_400_000).toISOString(),
       version: '1',
     })
     const { container } = render(<ConsentBanner version="1" storage={memStorage(stored)} />)
@@ -39,7 +39,7 @@ describe('ConsentBanner', () => {
   it('renders (re-consent) when open=true even with stored consent', () => {
     const stored = JSON.stringify({
       categories: { necessary: true, analytics: true, marketing: true, preferences: true },
-      recordedAt: '2026-06-20T00:00:00.000Z',
+      recordedAt: new Date(Date.now() - 86_400_000).toISOString(),
       version: '1',
     })
     render(<ConsentBanner version="1" storage={memStorage(stored)} open />)
@@ -166,7 +166,7 @@ describe('ConsentBanner', () => {
     // banner is SSR-stable: server render and first client render both produce null (no hydration mismatch).
     const stored = JSON.stringify({
       categories: { necessary: true, analytics: false, marketing: false, preferences: false },
-      recordedAt: '2026-06-20T00:00:00.000Z',
+      recordedAt: new Date(Date.now() - 86_400_000).toISOString(),
       version: '1',
     })
     expect(renderToString(<ConsentBanner version="1" storage={memStorage(stored)} />)).toBe('')

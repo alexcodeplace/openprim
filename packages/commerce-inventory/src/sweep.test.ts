@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
-import { createPgliteClient } from '@openprim/db/pglite'
+import { pglite } from '@openprim/db/pglite'
 import { consume } from './consume.js'
 import { getAvailability } from './get-availability.js'
 import { pushSchema } from './migrate.js'
@@ -15,7 +15,7 @@ const PAST_NOW = new Date('2026-06-19T10:00:00.000Z')
 const TTL_MS = 15 * 60 * 1000
 
 async function freshDb() {
-  const db = createPgliteClient({ schema: inventorySchema })
+  const db = pglite(inventorySchema)
   await pushSchema(db)
   return db
 }
@@ -23,11 +23,11 @@ async function freshDb() {
 describe('sweepStaleReservations', () => {
   it('releases expired holds, leaves active and consumed untouched, and is idempotent', async () => {
     const db = await freshDb()
-    await db.transaction((tx) => setInventory(tx, { skuId: SKU_ID, quantityTotal: 10 }))
+    await db.transaction((tx) => setInventory(tx, { variantId: SKU_ID, quantityTotal: 10 }))
 
     await db.transaction((tx) =>
       reserve(tx, {
-        skuId: SKU_ID,
+        variantId: SKU_ID,
         qty: 2,
         holderRef: 'expired',
         now: PAST_NOW,
@@ -36,11 +36,11 @@ describe('sweepStaleReservations', () => {
     )
 
     const { reservationId: activeId } = await db.transaction((tx) =>
-      reserve(tx, { skuId: SKU_ID, qty: 1, holderRef: 'active', now: NOW }),
+      reserve(tx, { variantId: SKU_ID, qty: 1, holderRef: 'active', now: NOW }),
     )
 
     const { reservationId: consumedId } = await db.transaction((tx) =>
-      reserve(tx, { skuId: SKU_ID, qty: 1, holderRef: 'consumed', now: NOW }),
+      reserve(tx, { variantId: SKU_ID, qty: 1, holderRef: 'consumed', now: NOW }),
     )
     await db.transaction((tx) => consume(tx, consumedId))
 
@@ -54,27 +54,25 @@ describe('sweepStaleReservations', () => {
 
     expect(await getAvailability(db, SKU_ID)).toBe(8)
 
-    const statusRes = await db.execute(sql`
+    const rows = await db.execute<{
+      holder_ref: string
+      released: boolean
+      consumed: boolean
+    }>(sql`
       SELECT holder_ref, released_at IS NOT NULL AS released, consumed_at IS NOT NULL AS consumed
       FROM stock_reservation
       WHERE sku_id = ${SKU_ID}::uuid
       ORDER BY holder_ref
     `)
-    const rows = (Array.isArray(statusRes) ? statusRes : statusRes.rows) as Array<{
-      holder_ref: string
-      released: boolean
-      consumed: boolean
-    }>
 
     const byRef = Object.fromEntries(rows.map((r) => [r.holder_ref, r]))
     expect(byRef.active?.released).toBe(false)
     expect(byRef.consumed?.consumed).toBe(true)
     expect(byRef.expired?.released).toBe(true)
 
-    const activeRow = await db.execute(sql`
+    const activeRows = await db.execute(sql`
       SELECT id FROM stock_reservation WHERE id = ${activeId}::uuid AND released_at IS NULL
     `)
-    const activeRows = (Array.isArray(activeRow) ? activeRow : activeRow.rows) as unknown[]
     expect(activeRows.length).toBe(1)
   })
 })

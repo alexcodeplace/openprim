@@ -11,6 +11,8 @@ export interface ThProps extends React.ThHTMLAttributes<HTMLTableCellElement> {
   scope?: 'col' | 'row'
   sort?: 'asc' | 'desc' | 'none'
   onSort?: () => void
+  /** Stands beside the button for sorting and not in it, such as a handle. */
+  beside?: React.ReactNode
 }
 
 const tableClass = 'w-full border-collapse text-fg text-sm'
@@ -54,7 +56,7 @@ function TableRow({ children, className, ...props }: React.HTMLAttributes<HTMLTa
   )
 }
 
-function TableTh({ scope = 'col', sort, onSort, children, className, ...props }: ThProps) {
+function TableTh({ scope = 'col', sort, onSort, beside, children, className, ...props }: ThProps) {
   const ariaSort =
     sort === 'asc' ? 'ascending' : sort === 'desc' ? 'descending' : sort === 'none' ? 'none' : undefined
 
@@ -67,6 +69,7 @@ function TableTh({ scope = 'col', sort, onSort, children, className, ...props }:
       ) : (
         children
       )}
+      {beside}
     </th>
   )
 }

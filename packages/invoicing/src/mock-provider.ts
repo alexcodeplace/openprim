@@ -8,7 +8,14 @@ type IssueBehavior = (
   callCount: number,
 ) => Promise<InvoiceDocumentResult> | InvoiceDocumentResult
 
-export class MockInvoiceProvider implements InvoiceProvider {
+/** Stands in for a provider in tests, and keeps every call in `calls`. */
+export function createMockInvoicing(behavior?: IssueBehavior): MockInvoiceProvider {
+  return new MockInvoiceProvider(behavior)
+}
+
+export type { MockInvoiceProvider }
+
+class MockInvoiceProvider implements InvoiceProvider {
   readonly calls: Array<{ credential: unknown; spec: DocumentSpec }> = []
   readonly issueCallCount: { current: number } = { current: 0 }
   readonly #behavior: IssueBehavior

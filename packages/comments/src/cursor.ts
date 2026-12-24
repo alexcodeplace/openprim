@@ -34,10 +34,9 @@ function isKeyset(value: unknown): value is CursorPayload {
     value !== null &&
     'c' in value &&
     's' in value &&
-    typeof (value as CursorPayload).c === 'number' &&
-    typeof (value as CursorPayload).s === 'number' &&
-    Number.isFinite((value as CursorPayload).c) &&
-    Number.isFinite((value as CursorPayload).s)
+    // Both columns hold whole numbers, and Postgres refuses to compare them with anything else.
+    Number.isSafeInteger((value as CursorPayload).c) &&
+    Number.isSafeInteger((value as CursorPayload).s)
   )
 }
 

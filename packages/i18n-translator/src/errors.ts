@@ -34,32 +34,7 @@ export class NoAdaptersConfiguredError extends I18nTranslatorError {
   constructor() {
     super(
       'NO_ADAPTERS_CONFIGURED',
-      'no AI adapters are configured; register at least one adapter via setAdapterFactories',
+      'fallbackChain is empty, or its first entry has no model',
     )
   }
-}
-
-export function isI18nTranslatorError(e: unknown): e is I18nTranslatorError {
-  return e instanceof Error && (e as { _tag?: unknown })._tag === 'I18nTranslatorError'
-}
-
-export function isUnknownLocaleError(e: unknown): e is UnknownLocaleError {
-  return (
-    isI18nTranslatorError(e) &&
-    e.code === 'UNKNOWN_LOCALE' &&
-    typeof (e as { locale?: unknown }).locale === 'string'
-  )
-}
-
-export function isSourceUnavailableError(e: unknown): e is SourceUnavailableError {
-  return (
-    isI18nTranslatorError(e) &&
-    e.code === 'SOURCE_UNAVAILABLE' &&
-    typeof (e as { entityType?: unknown }).entityType === 'string' &&
-    typeof (e as { entityId?: unknown }).entityId === 'string'
-  )
-}
-
-export function isNoAdaptersConfiguredError(e: unknown): e is NoAdaptersConfiguredError {
-  return isI18nTranslatorError(e) && e.code === 'NO_ADAPTERS_CONFIGURED'
 }

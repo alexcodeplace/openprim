@@ -1,351 +1,163 @@
 /**
- * Blueprint composition proof — commerce-storefront (single-seller store).
- *
- * Proves the commerce-* domain modules COMPOSE into a real buy flow:
- * catalog → cart → inventory reserve → order → billing charge → mark paid → mail job.
- * Does NOT re-test individual module surfaces.
+ * A shop with one seller, from the product to the paid order and the mail: catalog → cart → stock → checkout → mail.
+ * The packages have tests of their own. This one is about how an app puts them together.
  */
-import { PGlite } from '@electric-sql/pglite'
-import { drizzle } from 'drizzle-orm/pglite'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import {
-  buildChargeKey,
-  isPaymentFailedError,
-  PaymentFailedError,
-} from '@openprim/commerce-checkout'
-import { variant } from '@openprim/commerce-catalog'
-import { isOversoldError } from '@openprim/commerce-inventory'
-import { order } from '@openprim/commerce-orders'
-import type { PaymentProvider } from '@openprim/billing'
-import type { CheckoutSchema } from '@openprim/commerce-checkout'
-import { withTransactionIdentity, type Transaction, type Querier } from '@openprim/db'
-import type { InventorySchema } from '@openprim/commerce-inventory'
-import { createJobRegistry, type JobEnvelope } from '@openprim/jobs'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { applyToCart } from '@openprim/commerce-cart'
+import { getProductBySlug, upsertProduct } from '@openprim/commerce-catalog'
+import { replaceProductVariants } from '@openprim/commerce-catalog/variants'
+import { buildChargeKey, failCheckout, isPaymentFailedError, PaymentFailedError, quoteCheckout, settleCheckout } from '@openprim/commerce-checkout'
+import { getAvailability, inventoryItem, isOversoldError, setInventory } from '@openprim/commerce-inventory'
+import { getOrderById, order } from '@openprim/commerce-orders'
+import { createPromotion } from '@openprim/commerce-promotions'
+import { submitReview } from '@openprim/commerce-reviews'
+import { createJobs } from '@openprim/jobs'
+import { ledgerEntries } from '@openprim/ledger'
+import type { Actor } from '@openprim/util/actor'
 import { createCaptureProvider, type CaptureProvider } from '../src/blueprints/commerce/wiring/billing'
-import { createStorefrontCart, type StorefrontCart } from '../src/blueprints/commerce-storefront/wiring/cart'
-import { createStorefrontCatalog, type StorefrontCatalog } from '../src/blueprints/commerce-storefront/wiring/catalog'
-import {
-  createStorefrontCheckout,
-  type StorefrontCheckout,
-} from '../src/blueprints/commerce-storefront/wiring/checkout'
-import {
-  createFakeFulfillmentPorts,
-  type FakeFulfillmentPorts,
-} from '../src/blueprints/commerce-storefront/wiring/fulfillment'
-import {
-  createStorefrontInventory,
-  type StorefrontInventory,
-} from '../src/blueprints/commerce-storefront/wiring/inventory'
-import { createStorefrontMailer, type StorefrontMailer } from '../src/blueprints/commerce-storefront/wiring/mail'
-import { createStorefrontOrders, type StorefrontOrders } from '../src/blueprints/commerce-storefront/wiring/orders'
-import { createStorefrontPromotions, type PromotionsDb } from '../src/blueprints/commerce-storefront/wiring/promotions'
-import { createStorefrontReviews, type ReviewsDb } from '../src/blueprints/commerce-storefront/wiring/reviews'
+import { createStorefrontMailer } from '../src/blueprints/commerce-storefront/wiring/mail'
 import { createProductIndex } from '../src/blueprints/commerce-storefront/wiring/search'
+import { createShop, type Shop } from '../src/blueprints/commerce-storefront/wiring/shop'
 
-const BUYER_ID = '33333333-3333-4333-8333-333333333333'
-const UNIT_PRICE = 11_800n
-const CURRENCY = 'ILS'
+/** What the sign-in returns. */
+const buyer: Actor = { userId: '33333333-3333-4333-8333-333333333333', capabilities: [] }
+const price = { currency: 'ILS', amount: 11_800n, priceMode: 'inclusive' as const }
 
-type InventoryTx = Transaction<InventorySchema>
-
-function inventoryTx(tx: unknown): InventoryTx {
-  return tx as InventoryTx
+type Confirmation = { orderId: string; email: string }
+/** In an app this is `z.object({ orderId: z.string(), email: z.string() })`, for example. */
+const confirmation = {
+  '~standard': {
+    version: 1 as const,
+    vendor: 'shop',
+    types: undefined as unknown as { input: Confirmation; output: Confirmation },
+    validate: (value: unknown) => ({ value: value as Confirmation }),
+  },
 }
 
-type StorefrontDb = StorefrontCatalog['db'] &
-  StorefrontOrders['db'] &
-  StorefrontInventory['db'] &
-  FakeFulfillmentPorts['db']
-
-type StorefrontDeps = {
-  db: StorefrontDb
-  catalog: StorefrontCatalog
-  cart: StorefrontCart
-  inventory: StorefrontInventory
-  orders: StorefrontOrders
-  checkout: StorefrontCheckout
-  fulfillment: FakeFulfillmentPorts
-  payment: CaptureProvider
-  mailer: StorefrontMailer
-}
-
-type MailJobEnv = { mailer: StorefrontMailer }
-
-function createDecliningProvider(): CaptureProvider {
-  const provider: PaymentProvider = {
-    provider: 'declining',
-    emitsInvoiceOnCharge: false,
-    async charge() {
-      throw new PaymentFailedError('CARD_DECLINED')
-    },
-    async refund() {
-      return {
-        kind: 'refunded',
-        refundKey: 'none',
-        chargeKey: 'none',
-        providerRef: 'none',
-        amount: 0,
-        currency: 'USD',
-      }
-    },
-    async reconcileRefund() {
-      return { kind: 'pending_or_unknown' as const }
-    },
-    async parseWebhook(): Promise<never> {
-      throw new Error('parseWebhook is outside the commerce blueprint flow')
-    },
-  }
-  return { provider, charges: [], refunds: [] }
-}
-
-function orderConfirmationSchema() {
-  return {
-    '~standard': {
-      version: 1 as const,
-      vendor: 'test',
-      validate: (value: unknown) =>
-        typeof value === 'object' &&
-        value !== null &&
-        'orderId' in value &&
-        'email' in value
-          ? { value: value as { orderId: string; email: string } }
-          : { issues: [{ message: 'invalid order confirmation payload' }] },
-    },
-  }
-}
-
-function createStorefrontDb(client: PGlite): StorefrontDb {
-  return withTransactionIdentity(drizzle(client)) as unknown as StorefrontDb
-}
-
-describe('blueprint: commerce-storefront — catalog → cart → inventory → order → charge → mail composes', () => {
-  let deps: StorefrontDeps
-  let client: PGlite
-  let enqueuedJobs: JobEnvelope<{ orderId: string; email: string }>[]
+describe('blueprint: commerce-storefront — catalog → cart → stock → checkout → mail', () => {
+  let shop: Shop
+  let payment: CaptureProvider
 
   beforeEach(async () => {
-    client = new PGlite()
-    const db = createStorefrontDb(client)
-    await import('@openprim/commerce-checkout').then((m) =>
-      m.pushSchema(db as unknown as Querier<CheckoutSchema>),
-    )
-    const catalog = await createStorefrontCatalog(db)
-    const orders = await createStorefrontOrders(db)
-    const inventory = await createStorefrontInventory(db)
-    const fulfillment = await createFakeFulfillmentPorts(db)
-    const payment = createCaptureProvider()
-    const checkout = createStorefrontCheckout(db, payment.provider, fulfillment)
-    const cart = createStorefrontCart()
-    const mailer = createStorefrontMailer()
-    enqueuedJobs = []
-
-    deps = {
-      db,
-      catalog,
-      cart,
-      inventory,
-      orders,
-      checkout,
-      fulfillment,
-      payment,
-      mailer,
-    }
+    payment = createCaptureProvider()
+    shop = await createShop(payment.provider)
   })
+  afterEach(async () => { await shop.db.$client.close() })
 
-  afterEach(async () => { await client?.close() })
-
-  async function seedProductWithVariant() {
-    const product = await deps.catalog.upsertProduct({
-      kind: 'physical',
-      slug: 'mechanical-keyboard',
-      title: 'Mechanical Keyboard',
-      description: 'Hot-swappable switches.',
-      status: 'active',
+  async function addKeyboard(stock: number) {
+    const product = await upsertProduct(shop.db, {
+      kind: 'physical', slug: 'mechanical-keyboard', title: 'Mechanical Keyboard', description: 'Hot-swappable switches.', status: 'active',
     })
-    const [variantRow] = await deps.catalog.db
-      .insert(variant)
-      .values({ productId: product.id, sku: 'kbd-default', attributes: {} })
-      .returning()
-    const variantId = variantRow!.id
-    await deps.catalog.setVariantPrices(variantId, [
-      { currency: CURRENCY, amount: UNIT_PRICE, priceMode: 'inclusive' },
-    ])
-    await deps.db.transaction(async (tx) => {
-      await deps.inventory.setInventory(inventoryTx(tx), { skuId: variantId, quantityTotal: 10 })
+    return shop.db.transaction(async (tx) => {
+      const [variant] = await replaceProductVariants(tx, {
+        productId: product.id, variants: [{ sku: 'keyboard', status: 'active', attributes: {}, prices: [price] }],
+      })
+      await setInventory(tx, { variantId: variant!.id, quantityTotal: stock })
+      return { product, variantId: variant!.id }
     })
-    return { product, variantId }
   }
+  const addToCart = (variantId: string) =>
+    applyToCart(shop.carts, { userId: buyer.userId }, { type: 'addLine', variantId, qty: 1, price, vendorId: null })
+  /** 10 % off, once for each buyer. */
+  const addWelcomeCode = () => shop.db.transaction((tx) => createPromotion(tx, { vendorId: null }, {
+    operationId: 'welcome',
+    definition: { code: 'WELCOME', kind: 'percentage', percent: 10, scope: { kind: 'all' }, eligibility: {}, perUserCap: 1, active: true },
+  }))
+  const sold = async () => (await shop.db.select({ sold: inventoryItem.quantitySold }).from(inventoryItem))[0]?.sold
 
-  it('main flow: product → cart → reserve → order → charge → paid → mail job enqueued', async () => {
-    const { product, variantId } = await seedProductWithVariant()
+  it('sells a product with a promo code and shipping: it is paid and booked once, leaves the stock and the cart, and the buyer gets a mail', async () => {
+    const { product, variantId } = await addKeyboard(10)
+    expect((await getProductBySlug(shop.db, 'mechanical-keyboard', { audience: 'public' }))?.id).toBe(product.id)
+
+    await addWelcomeCode()
+    const cart = await addToCart(variantId)
+    const input = { cart, buyerRef: { userId: buyer.userId }, currency: 'ILS', buyerCountry: 'IL', promoCode: 'welcome' }
+    // The page of the cart. The buyer has to choose how it is shipped.
+    expect(await quoteCheckout(shop.checkout, input)).toMatchObject({ subtotal: 11_800n, discount: 1_180n, shipping: null, promo: { ok: true } })
+    const chosen = { ...input, delivery: { service: 'post' } }
+    const { shipping, total } = await quoteCheckout(shop.checkout, chosen)
+    expect([shipping, total]).toEqual([2_500n, 13_120n])
+
     const idempotencyKey = crypto.randomUUID()
+    // The sums changed since the buyer saw them, so nothing is sold and nothing stays held.
+    await expect(shop.pay({ ...chosen, total: total - 1n, idempotencyKey })).rejects.toMatchObject({ reason: 'TOTAL_CHANGED' })
+    expect([await getAvailability(shop.db, variantId), await sold()]).toEqual([10, 0])
+    const { orderId } = await shop.pay({ ...chosen, total, idempotencyKey })
+    // The answer got lost, and the browser asks again.
+    expect((await shop.pay({ ...chosen, total, idempotencyKey })).orderId).toBe(orderId)
+    expect(payment.charges).toMatchObject([{ amount: 13_120n, currency: 'ILS' }])
 
-    const productBySlug = await deps.catalog.getProductBySlug('mechanical-keyboard', { audience: 'public' })
-    expect(productBySlug?.slug).toBe('mechanical-keyboard')
-
-    const updatedCart = await deps.cart.applyToCart('cart-1', {
-      type: 'addLine',
-      variantId,
-      qty: 1,
-      price: { amount: UNIT_PRICE, currency: CURRENCY, priceMode: 'inclusive' },
-      vendorId: null,
-    })
-    expect(updatedCart.lines).toHaveLength(1)
-    expect(updatedCart.lines[0]?.variantId).toBe(variantId)
-
-    await deps.db.transaction(async (tx) => {
-      await deps.inventory.reserve(inventoryTx(tx), {
-        skuId: variantId,
-        qty: 1,
-        holderRef: idempotencyKey,
-        now: new Date(),
-      })
-    })
-    const availableAfterReserve = await deps.inventory.getAvailability(deps.db, variantId)
-    expect(availableAfterReserve).toBe(9)
-
-    const startResult = await deps.checkout.startCheckout({
-      cart: updatedCart,
-      buyerRef: { userId: BUYER_ID },
-      priceMode: 'inclusive',
-      currency: CURRENCY,
-      buyerCountry: 'IL',
-      idempotencyKey,
-    })
-    expect(startResult.orderId).toBeTruthy()
-    expect(deps.payment.charges).toHaveLength(1)
-    expect(deps.checkout.ledger.entries.length).toBeGreaterThan(0)
-
-    const providerRef = `ref-${buildChargeKey(startResult.orderId)}`
-    const paid = await deps.checkout.settleCheckout(startResult.orderId, providerRef)
-    expect(paid.status).toBe('paid')
-
-    const secondSettle = await deps.checkout.settleCheckout(startResult.orderId, providerRef)
-    expect(secondSettle.status).toBe('paid')
-
-    const paidOrder = await deps.orders.getOrderById(deps.db, startResult.orderId, { isAdmin: true })
-    expect(paidOrder?.status).toBe('paid')
-
-    const registry = createJobRegistry<MailJobEnv>()
-    registry.register('order.confirmation', orderConfirmationSchema(), async (env, payload) => {
-      const body = payload!
-      await env.mailer.mail.send({
-        from: 'store@test.local',
-        to: body.email,
-        subject: `Order ${body.orderId} confirmed`,
-        text: 'Thanks for your order.',
-      })
-    })
-
-    const envelope: JobEnvelope<{ orderId: string; email: string }> = {
-      type: 'order.confirmation',
-      payload: { orderId: startResult.orderId, email: 'buyer@test.local' },
+    // The webhook of a provider can come twice.
+    for (let i = 0; i < 2; i++) {
+      expect((await settleCheckout(shop.checkout, orderId, `ref-${buildChargeKey(orderId)}`)).status).toBe('paid')
     }
-    enqueuedJobs.push(envelope)
-    await registry.dispatch({ mailer: deps.mailer }, envelope)
+    expect((await getOrderById(shop.db, buyer, orderId))?.status).toBe('paid')
+    expect(await shop.db.select({ delta: ledgerEntries.delta }).from(ledgerEntries)).toEqual([{ delta: 13_120n }])
+    expect([await getAvailability(shop.db, variantId), await sold()]).toEqual([9, 1])
+    expect((await shop.carts.load({ userId: buyer.userId }))?.lines).toEqual([])
+    expect(await quoteCheckout(shop.checkout, chosen)).toMatchObject({ discount: 0n, promo: { ok: false, reason: 'per_user_cap_reached' } })
 
-    expect(deps.mailer.captured).toHaveLength(1)
-    expect(deps.mailer.captured[0]?.subject).toContain(startResult.orderId)
-    expect(enqueuedJobs).toHaveLength(1)
-
-    const index = createProductIndex()
-    index.add({
-      id: product.id,
-      title: product.title,
-      description: product.description ?? '',
-    })
-    const searchResult = await index.search('Mechanical')
-    expect(searchResult.groups[0]?.hits).toHaveLength(1)
-
-    const reviews = await createStorefrontReviews(deps.db as unknown as ReviewsDb)
-    const submitted = await reviews.submitReview(
-      deps.db as unknown as ReviewsDb,
-      {
-        productId: product.id,
-        userId: BUYER_ID,
-        purchaseId: startResult.orderId,
-        vendorId: null,
-        rating: 5,
-        body: 'Solid build quality.',
-      },
-      {
-        verifiedPurchase: {
-          hasPurchased: async (userId, productId) =>
-            userId === BUYER_ID && productId === product.id,
+    const { mail, captured } = createStorefrontMailer()
+    const jobs = createJobs({
+      db: shop.db,
+      handlers: {
+        'order.confirmation': {
+          schema: confirmation,
+          run: async ({ orderId, email }) => {
+            await mail.send({ from: 'store@test.local', to: email, subject: `Order ${orderId} confirmed`, text: 'Thanks for your order.' })
+          },
         },
       },
-    )
-    expect(submitted.productId).toBe(product.id)
-    expect(submitted.status).toBe('pending')
+    })
+    await jobs.add(shop.db, 'order.confirmation', { orderId, email: 'buyer@test.local' })
+    expect(await jobs.run()).toEqual({ done: 1, failed: 0 })
+    expect(captured.map((message) => message.subject)).toEqual([`Order ${orderId} confirmed`])
 
-    const promotions = await createStorefrontPromotions(deps.db as unknown as PromotionsDb)
-    await expect(
-      promotions.getPromoByCode(deps.db as unknown as PromotionsDb, 'NONE', null),
-    ).resolves.toBeNull()
+    const review = await submitReview(
+      shop.db,
+      { productId: product.id, userId: buyer.userId, purchaseId: orderId, vendorId: null, rating: 5, body: 'Solid build quality.' },
+      { verifiedPurchase: { hasPurchased: async (userId, productId) => userId === buyer.userId && productId === product.id } },
+    )
+    expect(review).toMatchObject({ productId: product.id, status: 'pending' })
   })
 
-  it('fail-closed (INV-2b): payment failure leaves order `charging`, not paid, not rolled back', async () => {
-    const decliningPayment = createDecliningProvider()
-    const decliningCheckout = createStorefrontCheckout(
-      deps.db,
-      decliningPayment.provider,
-      deps.fulfillment,
-    )
+  it('finds the product, and says why a promo code does not work', async () => {
+    const { product, variantId } = await addKeyboard(1)
+    const index = createProductIndex()
+    index.add({ id: product.id, title: product.title, description: product.description ?? '' })
+    expect((await index.search('Mechanical')).groups[0]?.hits).toHaveLength(1)
 
-    const { variantId } = await seedProductWithVariant()
-    await deps.db.transaction(async (tx) => {
-      await deps.inventory.setInventory(inventoryTx(tx), { skuId: variantId, quantityTotal: 2 })
-    })
-    const stockBefore = await deps.inventory.getAvailability(deps.db, variantId)
-    expect(stockBefore).toBe(2)
-
-    const idempotencyKey = crypto.randomUUID()
-    const cart = await deps.cart.applyToCart('cart-decline', {
-      type: 'addLine',
-      variantId,
-      qty: 1,
-      price: { amount: UNIT_PRICE, currency: CURRENCY, priceMode: 'inclusive' },
-      vendorId: null,
-    })
-
-    await expect(
-      decliningCheckout.startCheckout({
-        cart,
-        buyerRef: { userId: BUYER_ID },
-        priceMode: 'inclusive',
-        currency: CURRENCY,
-        buyerCountry: 'IL',
-        idempotencyKey,
-      }),
-    ).rejects.toSatisfy(isPaymentFailedError)
-
-    // INV-2b: order committed in `charging` state; payment failed outside tx — not paid, not rolled back
-    const orderRows = await deps.db.select().from(order).execute()
-    const theOrder = orderRows.find((row) => row.idempotencyKey === idempotencyKey)
-    expect(theOrder).toBeDefined()
-    expect(theOrder?.status).toBe('charging')
-    expect(orderRows.some((row) => row.status === 'paid')).toBe(false)
-    // reserve is a separate caller step — startCheckout does not touch inventory directly
-    expect(await deps.inventory.getAvailability(deps.db, variantId)).toBe(stockBefore)
+    const cart = await addToCart(variantId)
+    expect(await quoteCheckout(shop.checkout, {
+      cart, buyerRef: { userId: buyer.userId }, currency: 'ILS', buyerCountry: 'IL', promoCode: 'NONE', delivery: { service: 'post' },
+    })).toMatchObject({ discount: 0n, total: 14_300n, promo: { ok: false, reason: 'not_found' } })
   })
 
-  it('fail-closed: reserve when stock=0 rejects (OversoldError)', async () => {
-    const { variantId } = await seedProductWithVariant()
-    const orderId = crypto.randomUUID()
+  it('leaves the order open when the card is refused, and gives back the goods and the code when the buyer gives up', async () => {
+    const { variantId } = await addKeyboard(2)
+    const cart = await addToCart(variantId)
+    vi.spyOn(payment.provider, 'charge').mockRejectedValue(new PaymentFailedError('CARD_DECLINED'))
 
-    await deps.db.transaction(async (tx) => {
-      await deps.inventory.setInventory(inventoryTx(tx), { skuId: variantId, quantityTotal: 0 })
-    })
+    await addWelcomeCode()
+    const input = { cart, buyerRef: { userId: buyer.userId }, currency: 'ILS', buyerCountry: 'IL', promoCode: 'WELCOME', delivery: { service: 'post' } }
+    await expect(shop.pay({ ...input, idempotencyKey: crypto.randomUUID() })).rejects.toSatisfy(isPaymentFailedError)
 
-    await expect(
-      deps.db.transaction(async (tx) =>
-        deps.inventory.reserve(inventoryTx(tx), {
-          skuId: variantId,
-          qty: 1,
-          holderRef: orderId,
-          now: new Date(),
-        }),
-      ),
-    ).rejects.toSatisfy(isOversoldError)
+    const [open] = await shop.db.select().from(order)
+    expect(open?.status).toBe('charging')
+    expect(await shop.db.select().from(ledgerEntries)).toEqual([])
+    expect(await getAvailability(shop.db, variantId)).toBe(1)
+
+    expect(await failCheckout(shop.checkout, open!.id, 'the buyer gave up')).toBe(true)
+    expect([await getAvailability(shop.db, variantId), await sold()]).toEqual([2, 0])
+    expect((await quoteCheckout(shop.checkout, input)).promo).toEqual({ ok: true })
+    expect((await shop.carts.load({ userId: buyer.userId }))?.lines).toHaveLength(1)
+  })
+
+  it('does not sell what is not there', async () => {
+    const { variantId } = await addKeyboard(0)
+    const cart = await addToCart(variantId)
+    await expect(shop.pay({
+      cart, buyerRef: { userId: buyer.userId }, currency: 'ILS', buyerCountry: 'IL', delivery: { service: 'post' }, idempotencyKey: crypto.randomUUID(),
+    })).rejects.toSatisfy(isOversoldError)
   })
 })

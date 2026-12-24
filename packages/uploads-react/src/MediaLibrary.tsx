@@ -20,23 +20,17 @@ export function MediaLibrary({ client, onSelect, className, allowDelete = true }
     if (!file) return
     try {
       await up.upload(file)
-      await lib.refresh()
+      lib.reload()
     } catch {
-      // up.error surfaces a host rejection (UploadRejectedError) — the region renders it below.
-      // (A re-entrant UploadInFlightError can't occur here: input is disabled while up.uploading.)
+      // `up.error` shows it below.
     } finally {
       if (inputRef.current) inputRef.current.value = ''
     }
   }
 
-  // WCAG 2.4.3: deleting the focused item removes its button from the DOM. Restore focus
-  // to a stable in-component target (the upload input) after remove settles, so focus never
-  // falls to <body>. lib.remove never rejects (it surfaces failures via lib.error), so this
-  // runs on both success and failure — focus lands on the always-rendered input either way.
-  const onDelete = async (key: string) => {
-    await lib.remove(key)
-    inputRef.current?.focus()
-  }
+  // The button goes away with its item. The keyboard goes on at the input, which is always there (WCAG 2.4.3), also when it failed.
+  const goOn = () => inputRef.current?.focus()
+  const onDelete = (key: string) => void lib.remove(key).then(goOn, goOn)
 
   return (
     <section
@@ -52,7 +46,7 @@ export function MediaLibrary({ client, onSelect, className, allowDelete = true }
             type="file"
             accept="image/*"
             onChange={onFile}
-            disabled={up.uploading}
+            disabled={up.pending}
             style={{ boxSizing: 'border-box', width: '100%', minWidth: 0, maxWidth: '100%' }}
           />
         </label>
@@ -61,7 +55,7 @@ export function MediaLibrary({ client, onSelect, className, allowDelete = true }
 
       {lib.error ? <p role="alert">{lib.error.message}</p> : null}
 
-      {!lib.loading && !lib.error && lib.items.length === 0 ? (
+      {!lib.loading && !lib.error && !lib.hasMore && lib.items.length === 0 ? (
         <p>No media yet. Upload an image to begin.</p>
       ) : (
         <ul
@@ -81,7 +75,7 @@ export function MediaLibrary({ client, onSelect, className, allowDelete = true }
                 <img src={item.url} alt="" width={item.width} height={item.height} style={{ width: '100%', height: 'auto', display: 'block' }} />
               </button>
               {allowDelete ? (
-                <button type="button" aria-label={`Delete ${item.key}`} onClick={() => void onDelete(item.key)}>
+                <button type="button" aria-label={`Delete ${item.key}`} onClick={() => onDelete(item.key)}>
                   Delete
                 </button>
               ) : null}
@@ -91,7 +85,7 @@ export function MediaLibrary({ client, onSelect, className, allowDelete = true }
       )}
 
       {lib.hasMore ? (
-        <button type="button" onClick={() => void lib.loadMore()} disabled={lib.loading}>
+        <button type="button" onClick={() => lib.loadMore()} disabled={lib.loadingMore}>
           Load more
         </button>
       ) : null}

@@ -10,7 +10,7 @@ function basePromo(overrides: Partial<Promo> = {}): Promo {
     id: PROMO_ID,
     code: 'SAVE10',
     kind: 'percentage',
-    valueBps: 1000,
+    percent: 10,
     scope: { kind: 'all' },
     eligibility: {},
     funder: 'platform',
@@ -44,7 +44,7 @@ function assertMoneyInvariants(result: DiscountResult, scopedSubtotal: bigint): 
 
 describe('applyPromo', () => {
   it('percentage exact-sum with indivisible residue and lineId asc tiebreak', () => {
-    const promo = basePromo({ valueBps: 1000 })
+    const promo = basePromo({ percent: 10 })
     const input = cart([
       line('line-c', 333n, 1),
       line('line-a', 333n, 1),
@@ -70,7 +70,7 @@ describe('applyPromo', () => {
     // NOT line-a (lineId-first). A wrong remainder key or lineId-first allocator gives a:2,b:3.
     const promo = basePromo({
       kind: 'fixed',
-      valueBps: undefined,
+      percent: undefined,
       valueAmount: 7n,
       currency: 'USD',
     })
@@ -98,7 +98,7 @@ describe('applyPromo', () => {
     // line-d allocates 0n and MUST be omitted from perLine.
     const promo = basePromo({
       kind: 'fixed',
-      valueBps: undefined,
+      percent: undefined,
       valueAmount: 4n,
       currency: 'USD',
     })
@@ -122,7 +122,7 @@ describe('applyPromo', () => {
   })
 
   it('percentage round-half-up rounds up at exact half boundary', () => {
-    const promo = basePromo({ valueBps: 1 })
+    const promo = basePromo({ percent: 0.01 })
     const roundsUp = applyPromo(promo, cart([line('line-1', 5000n, 1)]))
     const roundsDown = applyPromo(promo, cart([line('line-1', 4999n, 1)]))
 
@@ -132,10 +132,18 @@ describe('applyPromo', () => {
     assertMoneyInvariants(roundsDown, 4999n)
   })
 
+  it.each([['KWD', 5250n, 530n], ['HUF', 129_000n, 12_900n], ['HUF', 129_500n, 13_000n], ['JPY', 5255n, 526n], ['USD', 5255n, 526n]])('percentage gives an amount that people can pay, in %s', (currency, price, total) => {
+    expect(applyPromo(basePromo(), { ...cart([line('a', price, 1)]), currency }).total).toBe(total)
+  })
+
+  it('percentage never takes off more than there is', () => {
+    expect(applyPromo(basePromo({ percent: 100 }), { ...cart([line('a', 5255n, 1)]), currency: 'KWD' }).total).toBe(5255n)
+  })
+
   it('fixed caps discount at scopedSubtotal when valueAmount exceeds it', () => {
     const promo = basePromo({
       kind: 'fixed',
-      valueBps: undefined,
+      percent: undefined,
       valueAmount: 5000n,
       currency: 'USD',
     })
@@ -152,7 +160,7 @@ describe('applyPromo', () => {
   it('fixed applies full valueAmount when below scopedSubtotal', () => {
     const promo = basePromo({
       kind: 'fixed',
-      valueBps: undefined,
+      percent: undefined,
       valueAmount: 1500n,
       currency: 'USD',
     })
@@ -172,7 +180,7 @@ describe('applyPromo', () => {
   it('clamps percentage discount by maxDiscountAmount before largest-remainder allocation', () => {
     const promo = basePromo({
       currency: 'USD',
-      valueBps: 5_000,
+      percent: 50,
       maxDiscountAmount: 100n,
     })
     const input = cart([
@@ -196,7 +204,7 @@ describe('applyPromo', () => {
   it('bogo with billion-scale qty completes without per-unit materialization', () => {
     const promo = basePromo({
       kind: 'bogo',
-      valueBps: undefined,
+      percent: undefined,
       bogo: { buyQty: 1, getQty: 1 },
     })
     const qty = 1_000_000_000
@@ -216,7 +224,7 @@ describe('applyPromo', () => {
   it('bogo frees the cheapest units pooled across scoped lines', () => {
     const promo = basePromo({
       kind: 'bogo',
-      valueBps: undefined,
+      percent: undefined,
       bogo: { buyQty: 2, getQty: 1 },
     })
     const input = cart([
@@ -289,24 +297,24 @@ describe('applyPromo', () => {
   it('throws on a malformed promo instead of over-discounting (shape enforced at every entry)', () => {
     const input = cart([line('line-1', 1000n, 1)])
 
-    expect(() => applyPromo(basePromo({ valueBps: 20_000 }), input)).toThrow(PromoValidationError)
-    expect(() => applyPromo(basePromo({ valueBps: 0 }), input)).toThrow(PromoValidationError)
+    expect(() => applyPromo(basePromo({ percent: 200 }), input)).toThrow(PromoValidationError)
+    expect(() => applyPromo(basePromo({ percent: 0 }), input)).toThrow(PromoValidationError)
     expect(() =>
       applyPromo(
-        basePromo({ kind: 'fixed', valueBps: undefined, valueAmount: -100n, currency: 'USD' }),
+        basePromo({ kind: 'fixed', percent: undefined, valueAmount: -100n, currency: 'USD' }),
         input,
       ),
     ).toThrow(PromoValidationError)
     expect(() =>
       applyPromo(
-        basePromo({ kind: 'bogo', valueBps: undefined, bogo: { buyQty: 0, getQty: 1 } }),
+        basePromo({ kind: 'bogo', percent: undefined, bogo: { buyQty: 0, getQty: 1 } }),
         input,
       ),
     ).toThrow(PromoValidationError)
   })
 
   it('throws on a negative unitPrice or non-integer/negative qty line (trust boundary)', () => {
-    const promo = basePromo({ valueBps: 5000 })
+    const promo = basePromo({ percent: 50 })
 
     expect(() =>
       applyPromo(promo, cart([line('neg', -500n, 1), line('pos', 1000n, 1)])),

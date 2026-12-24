@@ -144,7 +144,24 @@ describe('bounded body reads (Node)', () => {
     expect(Array.from(await readBoundedBytes(new Response(stream('ab', 'c'))))).toEqual([97, 98, 99])
     expect(await readBoundedText(new Response(stream('שלום ', 'world')))).toBe('שלום world')
     expect((await readBoundedBytes(new Response(null, { status: 204 }))).byteLength).toBe(0)
-    await expect(readBoundedText(new Response(new Uint8Array([0xff, 0xfe])))).rejects.toBeInstanceOf(TypeError)
+  })
+
+  it('says that a body is no UTF-8 text, which no second try changes', async () => {
+    const error = await failure(readBoundedText(new Response(new Uint8Array([0xff, 0xfe]))))
+    expect(error).toBeInstanceOf(OutboundFetchError)
+    expect(error).toMatchObject({ code: 'invalid_text', retryable: false, message: 'outbound response is not UTF-8 text' })
+    expect(isOutboundFetchError({ name: 'OutboundFetchError', code: 'invalid_text' })).toBe(true)
+  })
+
+  it.each([['bytes', readBoundedBytes], ['text', readBoundedText]] as const)('a body that breaks off is a network error, with the stream\'s own error as the cause: %s', async (_name, read) => {
+    const thrown = new TypeError('terminated')
+    let first = true
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) { if (first) controller.enqueue(new Uint8Array([97])); else controller.error(thrown); first = false },
+    })
+    const error = await failure(read(new Response(body)))
+    expect(error).toMatchObject({ code: 'network', retryable: true, message: 'outbound request failed' })
+    expect((error as Error).cause).toBe(thrown)
   })
 
   it('defaults the cap to 16 MiB', () => {
@@ -194,9 +211,10 @@ describe('deadlines over a real HTTP server (Node): the request deadline ends at
   let server: Server
   let origin: string
   beforeAll(async () => {
-    server = createServer((_request, response) => {
+    server = createServer((request, response) => {
       response.writeHead(200, { 'content-type': 'text/plain' })
       response.write('first ')
+      if (request.url === '/cut') { setTimeout(() => response.destroy(), 100); return }
       setTimeout(() => response.end('last'), LATE_MS)
     })
     await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
@@ -223,6 +241,31 @@ describe('deadlines over a real HTTP server (Node): the request deadline ends at
     const reading = failure(readBoundedBytes(response, { signal: controller.signal, ...(timeoutMs ? { timeoutMs } : {}) }))
     setTimeout(() => controller.abort(), 50)
     expect(await reading).toMatchObject({ name: 'OutboundFetchError', code: 'canceled', retryable: false })
+  })
+
+  it.each([
+    ['an abort', undefined],
+    ['an abort with a reason of its own', new TypeError('changed my mind')],
+    ['an abort with another failure as its reason', new OutboundFetchError('network')],
+  ])('the signal of the request cancels a late body although the read was given none: %s', async (_name, reason) => {
+    const controller = new AbortController()
+    const response = await outboundFetch(origin + '/late', {}, { signal: controller.signal, timeoutMs: 5_000 })
+    const reading = failure(readBoundedText(response))
+    setTimeout(() => controller.abort(reason), 50)
+    expect(await reading).toMatchObject({ name: 'OutboundFetchError', code: 'canceled', retryable: false })
+  })
+
+  it('an abort of a plain fetch cancels the read of its body too', async () => {
+    const controller = new AbortController()
+    const response = await fetch(origin + '/late', { signal: controller.signal })
+    const reading = failure(readBoundedBytes(response))
+    setTimeout(() => controller.abort(), 50)
+    expect(await reading).toMatchObject({ name: 'OutboundFetchError', code: 'canceled', retryable: false })
+  })
+
+  it('a connection that the server cuts in the middle of the body is a network error', async () => {
+    const response = await outboundFetch(origin + '/cut', {}, { signal: new AbortController().signal, timeoutMs: 5_000 })
+    expect(await failure(readBoundedText(response))).toMatchObject({ name: 'OutboundFetchError', code: 'network', retryable: true })
   })
 
   it('a body read deadline longer than the late body reads it all', { timeout: 10_000 }, async () => {
@@ -295,6 +338,15 @@ describe('a transport that ignores its abort signal (review round 3, A)', () => 
     const body = new ReadableStream<Uint8Array>({ pull: () => new Promise<void>(() => undefined) })
     setTimeout(() => controller.abort(), 30)
     expect(await failure(readBoundedBytes(new Response(body), { signal: controller.signal }))).toMatchObject({ code: 'canceled' })
+  })
+
+  it.each(['the request', 'the read'])('with a signal for the request and another for the read, the one of %s ends the read', async (which) => {
+    const request = new AbortController()
+    const read = new AbortController()
+    const body = new ReadableStream<Uint8Array>({ pull: () => new Promise<void>(() => undefined) })
+    const response = await outboundFetch('https://api.example.test/', {}, { fetch: async () => new Response(body), signal: request.signal })
+    setTimeout(() => (which === 'the request' ? request : read).abort(), 30)
+    expect(await failure(readBoundedBytes(response, { signal: read.signal }))).toMatchObject({ code: 'canceled' })
   })
 })
 

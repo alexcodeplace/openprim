@@ -1,17 +1,19 @@
 import { sql, type SQLWrapper } from 'drizzle-orm'
-import type { TransactionIdentity } from '@openprim/db'
-import { d1AssertPreviousChanges, type D1BatchItem, type D1Client, type D1PreparedContribution } from '@openprim/db/sqlite/d1'
-import { resolveFieldDefinitionVersion } from './definitions.js'
+import { isD1Client } from '@openprim/db/locking'
+import type { Actor } from '@openprim/util/actor'
+import { d1AssertPreviousChanges, type D1BatchItem, type D1Client, type D1PreparedContribution } from '@openprim/db/d1'
 import {
   assertActiveFieldsTransaction,
   assertDefinitionMigration,
   assertFieldsAuthorized,
-  assertPrincipalCapability,
+  assertCapability,
   assertReceiptReplay,
+  authorizedFieldsContext,
   fieldsReceiptWrite,
   fieldsRequestHash,
   principalScope,
   readFieldsReceipt,
+  resolveFieldGroups,
   verifyFieldsBackup,
   verifyFieldsBackupManifest,
   writeFieldsReceipt,
@@ -23,10 +25,13 @@ import {
 } from './definition-lifecycle.js'
 import { createLocationResolverRegistry } from './location.js'
 import type { EntityRef } from './model.js'
-import type { AnyFieldDefinition, FieldGroup, FieldStorageValue, FieldValueNodeRow, FieldsTransaction, OptionsPageDefinitionSnapshot } from './schema.js'
-import { assertReadOnlyValues } from './read-only.js'
-import { createFieldTypeRegistry, type AuthorizedFieldsContext, type FieldsContext } from './types.js'
-import { decodeFieldValueNodes, encodeFieldValueNodes, validateFieldValue, type FieldValueMap } from './values.js'
+import type { FieldsDb, Reader } from './one-write.js'
+import { changeRecord, type FieldsRecordOptions } from './record-change.js'
+import { planValues, stored } from './record-values.js'
+import { snapshotEntity } from './revisions.js'
+import type { FieldStorageValue, FieldsTransaction, OptionsPageDefinitionSnapshot } from './schema.js'
+import { contextOf, type AuthorizedFieldsContext, type FieldsCallOptions, type FieldsContext } from './types.js'
+import type { FieldValueMap } from './values.js'
 
 export interface OptionsPageDefinition extends OptionsPageDefinitionSnapshot {}
 export interface CodeOptionsPage extends OptionsPageDefinition { readonly origin: 'code' }
@@ -66,7 +71,6 @@ export type EntityFieldWriteMap = Readonly<Record<string, FieldValueMap>>
 export type FieldsValueVersion = string
 export interface FieldsReadResult<V> { readonly values: V; readonly version: FieldsValueVersion; readonly definitionVersions: Readonly<Record<string, number>> }
 export interface FieldsMutationResult { readonly version: FieldsValueVersion; readonly changedPaths: readonly (readonly (string | number)[])[] }
-export interface FieldsMutationOptions { readonly expectedVersion: FieldsValueVersion; readonly operationId: string; readonly expectedTransactionIdentity?: TransactionIdentity }
 
 export interface FieldsReader { execute(query: SQLWrapper): Promise<unknown> }
 interface OptionsRow extends Record<string, unknown> {
@@ -79,13 +83,6 @@ interface OptionsRow extends Record<string, unknown> {
   definition: unknown
   shadowedDbVersion: number | string | null
   hostSessionId?: string | null
-}
-interface GroupRow extends Record<string, unknown> { key: string; currentRevision: number | string; definition: unknown }
-interface NodeRow extends Record<string, unknown> {
-  nodeId: string; entityType: string; entityId: string; groupKey: string; definitionRevision: number | string; fieldKey: string; path: string
-  parentNodeId: string | null; rowId: string | null; layoutKey: string | null; nodeKind: FieldValueNodeRow['nodeKind']; ordinal: number | string
-  isNull: boolean | number; valueText: string | null; valueNumber: string | number | null; valueBoolean: boolean | number | null
-  valueDateTime: string | null; valueRef: string | null; valueJson: string | null
 }
 
 function rowsOf<Row extends Record<string, unknown>>(value: unknown): readonly Row[] {
@@ -143,7 +140,7 @@ function resolvedDb(row: OptionsRow): ResolvedOptionsPage {
   return Object.freeze({ ...definition, origin: row.origin === 'code' ? 'code' : 'db', version: Number(row.version), active: bool(row.active), ...(row.shadowedDbVersion === null ? {} : { shadowedDbVersion: Number(row.shadowedDbVersion) }) })
 }
 async function readOptionRows(db: FieldsReader): Promise<readonly OptionsRow[]> {
-  return executeRows<OptionsRow>(db, sql`SELECT key, origin, version, active, current_revision AS "currentRevision", canonical_hash AS "canonicalHash", definition, shadowed_db_version AS "shadowedDbVersion" FROM field_options_definitions ORDER BY key`)
+  return executeRows<OptionsRow>(db, sql`SELECT key, origin, version, active, current_revision AS "currentRevision", canonical_hash AS "canonicalHash", definition, shadowed_db_version AS "shadowedDbVersion" FROM field_options_definitions WHERE ${optionsSessionIsVisible(sql`field_options_definitions.host_session_id`)} ORDER BY key`)
 }
 function mergePages(rows: readonly OptionsRow[], codePages: readonly CodeOptionsPage[]): readonly ResolvedOptionsPage[] {
   const db = new Map(rows.map((row) => [row.key, resolvedDb(row)]))
@@ -205,7 +202,7 @@ export async function createOptionsPage(tx: FieldsTransaction, definition: Optio
   assertActiveFieldsTransaction(tx)
   const normalized = normalizeOptionsPage(definition)
   const authorized = await assertFieldsAuthorized(context, 'manageDefinitions', definitionRef(normalized.key))
-  assertPrincipalCapability(authorized, normalized.manageCapability)
+  assertCapability(authorized, normalized.manageCapability)
   const codePages = input.codePages ?? []
   if (codePages.some((page) => page.key === normalized.key)) throw new FieldsLifecycleError('validation', 'effective key is owned by code', normalized.key)
   const canonicalHash = await fieldsRequestHash(normalized)
@@ -219,7 +216,7 @@ export async function createOptionsPage(tx: FieldsTransaction, definition: Optio
   }
   if (await readDbPage(tx, normalized.key)) throw new FieldsLifecycleError('validation', 'options page key already exists', normalized.key)
   const existing = await readOptionRows(tx)
-  validatePageTree([...mergePages(existing, codePages), Object.freeze({ ...normalized, origin: 'db' as const, version: 1, active: true })])
+  validatePageTree([...mergePages(existing, codePages).filter((page) => page.active), Object.freeze({ ...normalized, origin: 'db' as const, version: 1, active: true })])
   const now = new Date().toISOString()
   await tx.execute(insertOptionsDefinition(normalized, canonicalHash, now))
   await tx.execute(insertOptionsRevision(normalized, 1, canonicalHash, now))
@@ -234,7 +231,7 @@ export async function updateOptionsPage(tx: FieldsTransaction, key: string, patc
   const current = await readDbPage(tx, normalizedKeyValue)
   if (!current) throw new FieldsLifecycleError('not-found', 'options page is unavailable')
   const authorized = await assertFieldsAuthorized(context, 'manageDefinitions', definitionRef(normalizedKeyValue))
-  assertPrincipalCapability(authorized, current.page.manageCapability)
+  assertCapability(authorized, current.page.manageCapability)
   if (current.page.origin === 'code' || (input.codePages ?? []).some((page) => page.key === normalizedKeyValue)) throw new FieldsLifecycleError('validation', 'effective key is owned by code', normalizedKeyValue)
   const clearableFields = ['autoload', 'icon', 'menuTitle', 'parentKey', 'position', 'redirectToFirstChild'] as const
   const clearedFields = clearableFields.filter(field => Object.prototype.propertyIsEnumerable.call(patch, field) && patch[field] === undefined)
@@ -294,7 +291,7 @@ async function authorizeOptionsMutationD1(db: D1OptionsDb, key: string, context:
   input: D1OptionsPageMutationInput, proposedCapability?: string) {
   const operationId = boundedString(input.operationId, 'operationId', 256)
   const authorized = await assertFieldsAuthorized(context, 'manageDefinitions', definitionRef(key))
-  if (proposedCapability !== undefined) assertPrincipalCapability(authorized, proposedCapability)
+  if (proposedCapability !== undefined) assertCapability(authorized, proposedCapability)
   const codePages = Object.freeze((input.codePages ?? []).map(defineOptionsPage))
   if (codePages.some(page => page.key === key)) throw new FieldsLifecycleError('validation', 'effective key is owned by code', key)
   const authority = await input.prepareAuthority?.(Object.freeze({ prepare: db.prepare.bind(db) }), key)
@@ -327,7 +324,7 @@ async function readCurrentOptionsD1(db: D1OptionsReader, key: string, context: A
   if (!result?.snapshot) return null
   const row = parseJson(result.snapshot, 'current options evidence') as OptionsRow
   const page = resolvedDb(row)
-  assertPrincipalCapability(context, page.manageCapability)
+  assertCapability(context, page.manageCapability)
   if (page.origin === 'code') throw new FieldsLifecycleError('validation', 'effective key is owned by code', key)
   return { row, page, snapshot: result.snapshot }
 }
@@ -549,7 +546,7 @@ export async function previewOptionsPageDeactivation(db: FieldsReader, key: stri
   const current = await readDbPage(db, normalized)
   if (!current) throw new FieldsLifecycleError('not-found', 'options page is unavailable')
   const authorized = await assertFieldsAuthorized(context, 'manageDefinitions', definitionRef(normalized))
-  assertPrincipalCapability(authorized, current.page.manageCapability)
+  assertCapability(authorized, current.page.manageCapability)
   if (current.page.origin === 'code') throw new FieldsLifecycleError('validation', 'code-owned options page changes require registry reconciliation')
   if (current.page.version !== expectedVersion) throw new FieldsLifecycleError('stale-version', 'options page version changed')
   const migration = await assertDefinitionMigration(context, ['options'])
@@ -571,7 +568,7 @@ export async function applyOptionsPageDeactivation(tx: FieldsTransaction, impact
   const current = await readDbPage(tx, key)
   if (!current) throw new FieldsLifecycleError('not-found', 'options page is unavailable')
   const authorized = await assertFieldsAuthorized(context, 'manageDefinitions', definitionRef(key))
-  assertPrincipalCapability(authorized, current.page.manageCapability)
+  assertCapability(authorized, current.page.manageCapability)
   if (current.page.origin === 'code') throw new FieldsLifecycleError('validation', 'code-owned options page changes require registry reconciliation')
   if (strategy.kind !== 'retain' && strategy.kind !== 'purge') throw new FieldsLifecycleError('validation', 'unknown options deactivation strategy')
   const migration = await assertDefinitionMigration(context, ['options'])
@@ -587,7 +584,7 @@ export async function applyOptionsPageDeactivation(tx: FieldsTransaction, impact
     if (!destructive) throw new FieldsLifecycleError('backup-invalid', 'destructive dependencies are required')
     const scopeHash = await fieldsRequestHash({ definitionKind: 'optionsPage', definitionKey: key, strategy, authorizationPolicyVersion: migration.policyVersion, corpusVersion: corpus.version, corpusHash: corpus.hash, previewToken: impactToken, affectedCounts: corpus.counts })
     const backup = await verifyFieldsBackup(tx, { backupId: strategy.backupId, expectedScopeHash: scopeHash, corpusVersion: corpus.version, corpusHash: corpus.hash, counts: corpus.counts }, destructive.backups)
-    const event = Object.freeze({ operationId, principalId: authorized.principal.id, definitionKind: 'optionsPage' as const, definitionKey: key, strategy: Object.freeze({ ...strategy }) as unknown as FieldStorageValue, authorizationPolicyVersion: migration.policyVersion, corpusVersion: corpus.version, corpusHash: corpus.hash, previewToken: impactToken, affectedCounts: corpus.counts, backup })
+    const event = Object.freeze({ operationId, userId: authorized.actor.userId, definitionKind: 'optionsPage' as const, definitionKey: key, strategy: Object.freeze({ ...strategy }) as unknown as FieldStorageValue, authorizationPolicyVersion: migration.policyVersion, corpusVersion: corpus.version, corpusHash: corpus.hash, previewToken: impactToken, affectedCounts: corpus.counts, backup })
     await destructive.effects.audit.record(tx, event)
     await destructive.effects.outbox.enqueue(tx, event)
     await tx.execute(sql`DELETE FROM field_value_nodes WHERE entity_type = 'options' AND entity_id = ${key}`)
@@ -700,7 +697,7 @@ async function prepareOptionsPurgeD1(db: D1OptionsDb, key: string, command: D1Op
   const backup = verifyFieldsBackupManifest(verification, prepared?.manifest)
   if (!Array.isArray(prepared.items) || prepared.items.length === 0) throw new FieldsLifecycleError('backup-invalid', 'prepared backup evidence is required')
   const event: FieldsDestructiveEvent = Object.freeze({ ...scope, operationId: command.operationId,
-    principalId: command.authorized.principal.id, backup })
+    userId: command.authorized.actor.userId, backup })
   const [audit, outbox] = await Promise.all([destructive.prepareAudit(preparer, event), destructive.prepareOutbox(preparer, event)])
   if (!Array.isArray(audit) || audit.length < 1 || !Array.isArray(outbox) || outbox.length < 1) {
     throw new FieldsLifecycleError('capability-unavailable', 'options purge requires bounded prepared audit and outbox effects')
@@ -753,109 +750,71 @@ export async function prepareApplyOptionsPageDeactivationD1(db: D1OptionsDb, key
   const wrote = db.prepare(d1AssertPreviousChanges(1))
   const record = prepareOptionsReceiptD1(db, command, result, immutable.revision, current.row.canonicalHash)
   const items = Object.freeze([guard, ...corpusGuards, ...command.authority, ...purge, deactivate, wrote, record] as const)
-  if (items.length > 900) throw new FieldsLifecycleError('capability-unavailable', 'options deactivation exceeds D1 batch capacity')
+  if (items.length > 900) throw new FieldsLifecycleError('too-large', 'options deactivation exceeds D1 batch capacity')
   return Object.freeze({ items, result })
 }
 
-function nodeFromRow(row: NodeRow): FieldValueNodeRow {
-  return Object.freeze({ nodeId: row.nodeId, entityType: row.entityType, entityId: row.entityId, groupKey: row.groupKey, definitionRevision: Number(row.definitionRevision), fieldKey: row.fieldKey, path: row.path, parentNodeId: row.parentNodeId, rowId: row.rowId, layoutKey: row.layoutKey, nodeKind: row.nodeKind, ordinal: Number(row.ordinal), isNull: row.isNull === true || row.isNull === 1, valueText: row.valueText, valueNumber: row.valueNumber === null ? null : Number(row.valueNumber), valueBoolean: row.valueBoolean === null ? null : row.valueBoolean === true || row.valueBoolean === 1, valueDateTime: row.valueDateTime, valueRef: row.valueRef, valueJson: row.valueJson })
-}
-async function matchingOptionGroups(db: FieldsReader, key: string): Promise<readonly { group: FieldGroup; revision: number }[]> {
-  const rows = await executeRows<GroupRow>(db, sql`SELECT key, current_revision AS "currentRevision", definition FROM field_group_definitions WHERE active = true ORDER BY key`)
-  const registry = createLocationResolverRegistry(), output: { group: FieldGroup; revision: number }[] = []
-  for (const row of rows) {
-    const revision = Number(row.currentRevision)
-    const version = await resolveFieldDefinitionVersion(db as Parameters<typeof resolveFieldDefinitionVersion>[0], row.key, revision)
-    if (await registry.evaluate(version.definition.location, { entityType: 'options', surface: 'options', optionsPage: key, entityId: key })) output.push({ group: version.definition, revision })
+/** The page, and the field groups that are for it now. */
+async function readOpenPage(db: Reader, key: string, options: { codePages?: readonly CodeOptionsPage[] }) {
+  const page = (await resolveOptionsPages(db, options)).find((each) => each.key === key && each.active)
+  if (!page) throw new FieldsLifecycleError('not-found', 'options page is unavailable')
+  const locations = createLocationResolverRegistry(), where = { surface: 'options', optionsPage: key } as const
+  const groups = new Map<string, number>()
+  for (const group of await resolveFieldGroups(db)) {
+    if (group.active && await locations.evaluate(group.location, { ...where, ...valueRef(key) })) groups.set(group.key, group.revision)
   }
-  return Object.freeze(output)
-}
-async function readOptionValuesSnapshot(db: FieldsReader, key: string, context: FieldsContext): Promise<FieldsReadResult<EntityFieldValueMap>> {
-  const groups = await matchingOptionGroups(db, key)
-  const rows = await executeRows<NodeRow>(db, sql`SELECT node_id AS "nodeId", entity_type AS "entityType", entity_id AS "entityId", group_key AS "groupKey", definition_revision AS "definitionRevision", field_key AS "fieldKey", path, parent_node_id AS "parentNodeId", row_id AS "rowId", layout_key AS "layoutKey", node_kind AS "nodeKind", ordinal, is_null AS "isNull", value_text AS "valueText", value_number AS "valueNumber", value_boolean AS "valueBoolean", value_date_time AS "valueDateTime", value_ref AS "valueRef", value_json AS "valueJson" FROM field_value_nodes WHERE entity_type = 'options' AND entity_id = ${key} ORDER BY group_key, path`)
-  const byGroup = new Map<string, NodeRow[]>(); for (const row of rows) { const list = byGroup.get(row.groupKey) ?? []; list.push(row); byGroup.set(row.groupKey, list) }
-  const values: Record<string, FieldValueMap> = {}, definitionVersions: Record<string, number> = {}
-  for (const current of groups) {
-    const nodes = byGroup.get(current.group.key) ?? []
-    const revisions = [...new Set(nodes.map((row) => Number(row.definitionRevision)))]
-    const revision = revisions.length === 0 ? current.revision : revisions.length === 1 ? revisions[0]! : (() => { throw new FieldsLifecycleError('integrity', 'options values mix immutable group revisions') })()
-    const version = revision === current.revision ? current.group : (await resolveFieldDefinitionVersion(db as Parameters<typeof resolveFieldDefinitionVersion>[0], current.group.key, revision)).definition
-    values[current.group.key] = decodeFieldValueNodes(version, nodes.map(nodeFromRow), { definitionRevision: revision, ...(context.cloneResolver ? { cloneResolver: { resolve: (definition) => context.cloneResolver!.resolve(definition) } } : {}) })
-    definitionVersions[current.group.key] = revision
-  }
-  const version = await fieldsRequestHash({ definitionVersions, values })
-  return Object.freeze({ values: Object.freeze(values), version, definitionVersions: Object.freeze(definitionVersions) })
+  return { page, groups, where }
 }
 
-export async function getOptionsValues(db: FieldsReader, key: string, context: FieldsContext): Promise<FieldsReadResult<EntityFieldValueMap>> {
-  const normalized = normalizedKey(key, 'key')
-  const page = await readDbPage(db, normalized)
-  if (!page || !page.page.active) throw new FieldsLifecycleError('not-found', 'options page is unavailable')
-  const authorized = await assertFieldsAuthorized(context, 'read', valueRef(normalized)); assertPrincipalCapability(authorized, page.page.readCapability)
-  return readOptionValuesSnapshot(db, normalized, context)
-}
-
-function containsPassword(fields: readonly AnyFieldDefinition[]): boolean {
-  for (const field of fields) {
-    if (field.type === 'password') return true
-    if (field.type === 'group' || field.type === 'repeater') {
-      if (containsPassword((field.settings as { fields: readonly AnyFieldDefinition[] }).fields)) return true
-    }
-    if (field.type === 'flexible') {
-      for (const layout of (field.settings as { layouts: readonly { fields: readonly AnyFieldDefinition[] }[] }).layouts) if (containsPassword(layout.fields)) return true
-    }
-    if (field.type === 'clone') return true
-  }
-  return false
-}
-async function validateGroupWrite(group: FieldGroup, input: FieldValueMap, context: FieldsContext): Promise<FieldValueMap> {
-  if (containsPassword(group.fields)) throw new FieldsLifecycleError('capability-unavailable', 'options groups containing password or unresolved clone fields require a private credential adapter')
-  const registry = context.fieldTypeRegistry ?? createFieldTypeRegistry(), output: Record<string, unknown> = {}
-  const allowed = new Set(group.fields.map((field) => field.key))
-  for (const key of Object.keys(input)) if (!allowed.has(key)) throw new FieldsLifecycleError('validation', 'value names a field outside the resolved group', `${group.key}.${key}`)
-  for (const field of group.fields) if (Object.prototype.hasOwnProperty.call(input, field.key)) output[field.key] = await validateFieldValue(field as AnyFieldDefinition, input[field.key], registry, {
-    sanitizer: context.sanitizer,
-    ...(context.cloneResolver ? { cloneResolver: { resolve: (definition) => context.cloneResolver!.resolve(definition) } } : {}),
+/** The values of an options page, by group. A field without a value is not there. */
+export async function getOptionsValues(db: FieldsDb, actor: Actor, input: { key: string }, options: FieldsCallOptions & { codePages?: readonly CodeOptionsPage[] }): Promise<FieldsReadResult<EntityFieldValueMap>> {
+  const key = normalizedKey(input.key, 'key'), context = contextOf(actor, options)
+  const { page, groups } = await readOpenPage(db, key, options)
+  assertCapability(await assertFieldsAuthorized(context, 'read', valueRef(key)), page.readCapability)
+  const { decoded, version, definitionVersions } = await snapshotEntity(db, valueRef(key), context, { publishedOnly: true })
+  return Object.freeze({
+    values: stored({ decoded: Object.fromEntries(Object.entries(decoded).filter(([group]) => groups.has(group))), version }, options.cloneResolver).values,
+    version,
+    definitionVersions: Object.freeze(Object.fromEntries([...groups].map(([group, revision]) => [group, definitionVersions[group] ?? revision]))),
   })
-  return Object.freeze(output) as FieldValueMap
-}
-async function writeNodes(tx: FieldsTransaction, key: string, group: FieldGroup, revision: number, values: FieldValueMap, context: FieldsContext): Promise<void> {
-  await tx.execute(sql`DELETE FROM field_value_nodes WHERE entity_type = 'options' AND entity_id = ${key} AND group_key = ${group.key}`)
-  const ids = new Map<string, string>(), nodeIdForPath = (path: string) => { let id = ids.get(path); if (!id) { id = crypto.randomUUID(); ids.set(path, id) } return id }
-  const rows = encodeFieldValueNodes(group, values, { entityType: 'options', entityId: key, definitionRevision: revision, nodeIdForPath, ...(context.cloneResolver ? { cloneResolver: { resolve: (definition) => context.cloneResolver!.resolve(definition) } } : {}) })
-  for (const row of rows) await tx.execute(sql`INSERT INTO field_value_nodes (node_id, entity_type, entity_id, group_key, definition_revision, field_key, path, parent_node_id, row_id, layout_key, node_kind, ordinal, is_null, value_text, value_number, value_boolean, value_date_time, value_ref, value_json, created_at, updated_at) VALUES (${row.nodeId}, ${row.entityType}, ${row.entityId}, ${row.groupKey}, ${row.definitionRevision}, ${row.fieldKey}, ${row.path}, ${row.parentNodeId}, ${row.rowId}, ${row.layoutKey}, ${row.nodeKind}, ${row.ordinal}, ${row.isNull}, ${row.valueText}, ${row.valueNumber}, ${row.valueBoolean}, ${row.valueDateTime}, ${row.valueRef}, ${row.valueJson}, ${new Date().toISOString()}, ${new Date().toISOString()})`)
 }
 
-/**
- * Saves the values of an options page. A group that you give replaces the stored one, so a field that you leave out loses its value.
- * A read-only field changes only when the principal has the capability `fields.editReadOnly`, or is `system`. Otherwise this throws
- * `FieldValidationError` with the place in `field`, also when the field was left out.
- */
-export async function setOptionsValues(tx: FieldsTransaction, key: string, values: EntityFieldWriteMap, mutation: FieldsMutationOptions, context: FieldsContext): Promise<FieldsMutationResult> {
-  if (mutation.expectedTransactionIdentity !== undefined) assertActiveFieldsTransaction(tx, mutation.expectedTransactionIdentity); else assertActiveFieldsTransaction(tx)
-  const normalized = normalizedKey(key, 'key')
-  const page = await readDbPage(tx, normalized)
-  if (!page || !page.page.active) throw new FieldsLifecycleError('not-found', 'options page is unavailable')
-  const authorized = await assertFieldsAuthorized(context, 'write', valueRef(normalized)); assertPrincipalCapability(authorized, page.page.writeCapability)
-  const requestHash = await fieldsRequestHash({ key: normalized, expectedVersion: mutation.expectedVersion, values })
-  const receipt = await readFieldsReceipt(tx, mutation.operationId)
-  if (receipt) { assertReceiptReplay(receipt, { kind: 'fields:set-options-values', context: authorized, requestHash }); const replay = receipt.result as Record<string, unknown>; return Object.freeze({ version: String(replay.version), changedPaths: Object.freeze([]) }) }
-  const current = await readOptionValuesSnapshot(tx, normalized, context)
-  if (current.version !== mutation.expectedVersion) throw new FieldsLifecycleError('stale-version', 'options values changed')
-  const groups = await matchingOptionGroups(tx, normalized), byKey = new Map(groups.map((item) => [item.group.key, item]))
-  for (const groupKey of Object.keys(values)) if (!byKey.has(groupKey)) throw new FieldsLifecycleError('validation', 'value names a group outside the resolved options page', groupKey)
-  const changedPaths: (readonly (string | number)[])[] = []
-  for (const [groupKey, input] of Object.entries(values)) {
-    const resolved = byKey.get(groupKey)!
-    const validated = await validateGroupWrite(resolved.group, input, context)
-    const before = { definitionVersions: { [groupKey]: current.definitionVersions[groupKey] ?? resolved.revision }, values: { [groupKey]: current.values[groupKey] } }
-    await assertReadOnlyValues(tx, tx, authorized, before, { definitionVersions: { [groupKey]: resolved.revision }, values: { [groupKey]: validated } })
-    await writeNodes(tx, normalized, resolved.group, resolved.revision, validated, context)
-    for (const fieldKey of Object.keys(input).sort()) changedPaths.push(Object.freeze([groupKey, fieldKey]))
-  }
-  const next = await readOptionValuesSnapshot(tx, normalized, context)
-  await writeFieldsReceipt(tx, { operationId: mutation.operationId, kind: 'fields:set-options-values', context: authorized, requestHash, result: Object.freeze({ version: next.version }) })
-  return Object.freeze({ version: next.version, changedPaths: Object.freeze(changedPaths) })
+export interface OptionsValuesCommand {
+  readonly key: string
+  readonly values: EntityFieldWriteMap
+  /** The `version` that `getOptionsValues` gave. When somebody else saved since, it throws. */
+  readonly expectedVersion: FieldsValueVersion
+  readonly operationId: string
+}
+
+/** Saves values of an options page. A field that you leave out keeps its value, and `null` removes it, as with `setValues`. */
+export async function setOptionsValues(
+  db: FieldsDb, actor: Actor, input: OptionsValuesCommand, options: FieldsRecordOptions & { codePages?: readonly CodeOptionsPage[] },
+): Promise<FieldsMutationResult> {
+  const key = normalizedKey(input.key, 'key'), entity = valueRef(key), { values, expectedVersion } = input, d1 = isD1Client(db)
+  return changeRecord<FieldsMutationResult>(db, actor, options, {
+    entity, action: 'options.saved', operationId: input.operationId, kind: 'fields:set-options-values',
+    requestHash: await fieldsRequestHash({ key, expectedVersion, values }),
+    async again(reader, saved) {
+      const { page } = await readOpenPage(reader, key, options)
+      assertCapability(authorizedFieldsContext(contextOf(actor, options)), page.writeCapability)
+      return { version: String(saved.version), changedPaths: [] }
+    },
+    async plan(reader, context) {
+      const { page, groups, where } = await readOpenPage(reader, key, options)
+      assertCapability(context, page.writeCapability)
+      const before = await snapshotEntity(reader, entity, context)
+      if (before.version !== expectedVersion) throw new FieldsLifecycleError('stale-version', 'options values changed')
+      for (const group of Object.keys(values)) if (!groups.has(group)) throw new FieldsLifecycleError('validation', 'value names a group outside the resolved options page', group)
+      const { sanitizer, mediaMetadata, cloneResolver, fieldTypeRegistry: fieldTypes } = options
+      const { checks, writes, after } = await planValues(db, reader, actor, entity, values, before, { where, fieldTypes, context: { sanitizer, mediaMetadata, cloneResolver } })
+      if (d1 && page.origin === 'db') checks.push(sql`EXISTS (SELECT 1 FROM field_options_definitions WHERE key = ${key} AND version = ${page.version} AND active = true)`)
+      return {
+        checks, writes, saved: { version: after.version },
+        result: { version: after.version, changedPaths: Object.entries(values).flatMap(([group, fields]) => Object.keys(fields).sort().map((field) => [group, field])) },
+      }
+    },
+  })
 }
 
 /** Internal composition seam for definition reconciliation; intentionally not re-exported from package index. */

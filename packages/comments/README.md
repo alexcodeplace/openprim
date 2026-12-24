@@ -1,61 +1,117 @@
 # @openprim/comments
 
+A comment system in your own database, for posts, products or any other record. Visitors can answer each other, and a new comment waits until you publish it.
+
 More on the package page: [openprim.net/packages/comments](https://openprim.net/packages/comments)
 
-Host-pluggable threaded comments with a provider-free moderation seam and an opt-in decision-model bridge.
-
-## Entrypoints
-
-The root exports the store, schema, types and typed errors. `@openprim/comments/moderation` exports generic `CommentModerator`, `postModerated`, `moderate`, `CommentModerationControl`, and typed errors. Neither entry imports AI runtime. `@openprim/comments/moderation/decision` exports `decisionModerator` and `CommentDecisionModeratorOptions`; only this entry composes `@openprim/ai/evaluation`.
-
-The decision bridge replaces the pre-1.0 `AiClassifyClient` and `aiModerator` exports. Existing custom rules-based moderators remain valid and do not need AI. One-argument classify implementations continue to work; a second optional control argument supplies cancellation and the classification deadline.
-
-## Tables and databases
-
-Pass any PostgreSQL client of `@openprim/db`, a transaction of one, or a D1 client. `pushSchema(db)` creates the table on both. For migration files, `commentsTableSql()` gives the SQL for PostgreSQL and `commentsD1Sql()` the statements for D1.
-
-To limit reads and changes to some comments, for example those of one tenant, pass `{ scope }` as the last argument: a trusted Drizzle SQL condition over the comments table. `post` applies it to the parent comment, so check the target of a new comment yourself.
-
-When you delete a record, `removeTarget(db, target, moderator)` deletes its comments. `list` and `listForModeration` also give the `total` with `{ withTotal: true }`.
-
-## Scoped aggregate reads
-
-`countCommentsByTargets(db, targets, actor, { scope })` reads up to 100 exact target pairs in one query. Look up each result with `commentAggregateKey(target)`. Missing and scope-denied targets both return zero counts. Published comments count for every actor, and pending comments count for moderators.
-
-Build `scope` on the server as a trusted Drizzle SQL predicate over the comments table using the host's target-access rules. The predicate applies before grouping. To sort targets by comment count, use `buildCommentAggregateSubquery(targetType, actor, { scope })` as a left join in the host's authorized target query. Join its `target_id` to the target ID, coalesce missing counts to zero, then order and paginate. Return only rows authorized by the target query.
-
-## Bind host policy explicitly
-
-```ts
-import type { AIEvaluationAdapter, EvaluationQuestion } from '@openprim/ai/evaluation'
-import { decisionModerator } from '@openprim/comments/moderation/decision'
-
-export function wireModerator(
-  adapter: AIEvaluationAdapter,
-  model: string,
-  question: Extract<EvaluationQuestion, { type: 'boolean' }>,
-  redactBody: (body: string) => string,
-  threshold: number,
-  timeoutMs: number,
-) {
-  return decisionModerator(adapter, { model, question, redactBody, threshold, timeoutMs })
-}
+```sh
+npm install @openprim/comments @openprim/db drizzle-orm @electric-sql/pglite
 ```
 
-The question must ask whether the supplied body is spam: affirmative probability at or above threshold means spam, otherwise published. The host owns the actual spam policy, admitted model, privacy rules and calibration. A missing/empty question, invalid threshold, absent redactor or invalid deadline fails at construction. Threshold defaults to 0.5 only when omitted; the module does not claim that this value is calibrated for an application.
+```ts
+import { commentsSchema, list, post, pushSchema, setStatus, type Sanitize } from '@openprim/comments'
+import { pglite } from '@openprim/db/pglite'
 
-`redactBody` is required trusted host anonymization, not an optional logging hook. It receives only the body. Its output must be nonempty and bounded and cannot still contain an exact known author name, email, URL, user ID or target ID (case-insensitive). Only `{body: redactedBody}` and one prepared question are sent to the adapter. There is no fallback to raw text, and author/target objects never leave. Unknown private data in arbitrary prose requires the host's domain-appropriate redactor; this is not a universal PII detector. Literal checks apply even to short identifiers, so a host may need to pseudonymize them.
+declare const sanitize: Sanitize // your HTML sanitizer: (text: string) => string
 
-The bridge uses the same public answer validator for custom and packaged adapters. Wrong model, missing/extra answers, nonnumeric/nonfinite/out-of-range probabilities cannot silently auto-publish. A direct bridge call has its configured bound and forwards cancellation to evaluation. The generic moderation path applies its own 10-second ceiling as well. Cancellation stops local work and I/O where supported, not necessarily provider-side billing.
+const db = pglite(commentsSchema)
+await pushSchema(db) // creates the table, once
+const target = { type: 'post', id: '42' } // any record of yours
 
-## Posting versus reclassification
+const user = { userId: 'ann', capabilities: [] } // `auth.require` gives you this
+const comment = await post(db, user, { target, body: 'Nice table!' }, { sanitize })
+await post(db, null, { target, body: 'Is it oak?', parentId: comment.id, guest: { name: 'Bob', email: 'bob@example.com' } }, { sanitize })
 
-`postModerated(db, input, actor, sanitize, moderator)` treats the trusted classifier as separate status authority. The poster need not be a moderator. Input validation, author/target snapshots, parent/thread integrity and the mandatory sanitizer still apply. Classification failure, timeout or malformed verdict stores pending for human review. Structured failure logging includes only a fixed code, not provider errors or comment content.
+const editor = { userId: 'eve', capabilities: ['comments.moderate'] }
+const waiting = await list(db, editor, {}) // what waits for review, on all records
+await setStatus(db, editor, comment.id, 'published')
 
-`moderate(db, id, moderator, actor)` requires `actor.canModerate`. Classification failure becomes `CommentModerationError` and leaves the existing status unchanged. A successful verdict is applied only if the row still matches the exact reviewed snapshot, including its immutable sequence. An in-flight edit, trash, tombstone, delete or row recreation therefore raises `CommentModerationConflictError` (`COMMENT_MODERATION_CONFLICT`) rather than publishing unreviewed content. No transaction is held across the provider call. The module does not automatically retry a stale verdict; the caller may show the new row for another explicit review.
+const { items, nextCursor, total } = await list(db, null, { target, withTotal: true }) // null is a visitor
+```
 
-Use structural `isCommentError` across installed package copies. Public `post` retains its original actor-gated initialStatus contract; the moderation helpers do not weaken that gate. No database migration is needed for the new bridge or snapshot-conditional status update.
+A new comment waits as `pending` until a moderator publishes it. Its author can `edit` and `remove` it, and an edited one waits again. A comment that has answers keeps its place when it is removed, without its text and without the name and address of a guest. Only moderators see the email address of a guest. Show `bodyHtml`, which went through your `sanitize`.
 
-## Contract examples and verification
+The example runs on PGlite, a Postgres that lives inside your process. In production, use another client from `@openprim/db`: a Postgres one, or `d1` for Cloudflare D1. For migration files, `commentsTableSql()` and `commentsD1Sql()` give the SQL.
 
-`src/moderation-decision.test.ts` covers policy, privacy, malformed responses, deadlines and fake-provider behavior. `src/moderation-hardening.test.ts` exercises real PGlite interleavings, mutable callers and classifier failures. `tools/bundle-check-decision.mjs` enforces generic-entry isolation. Live model quality and calibration require separate application acceptance; synthetic transport fixtures do not establish either.
+## Calls
+
+| Call | What it does |
+| --- | --- |
+| `list(db, actor, { target, status, order, limit, cursor, withTotal })` | The published comments of a record. Moderators can ask for every status, and leave out `target` |
+| `getById(db, actor, id)` | One comment, or `null` |
+| `count(db, target)`, `countCommentsByTargets(db, actor, targets, { scope })` | For "12 comments", for one record or for a list of up to 100. Find each result with `commentAggregateKey(target)` |
+| `post(db, actor, input, { sanitize })`, `edit(db, actor, id, body, { sanitize })` | Give back the comment |
+| `setStatus(db, actor, id, status)`, `removeTarget(db, actor, target)` | For moderators. Call the second one when you delete a record |
+| `remove(db, actor, id)` | For the author and moderators |
+
+To sort records by their comments, join `buildCommentAggregateSubquery(targetType, actor, { scope })` to your own query.
+
+Every call takes `scope`, a condition of yours over the comments table that limits what it reads and changes, for example to one tenant. A new comment is not checked by it, so check its record yourself.
+
+Every call that writes takes `onChange`. It hears what happened, and returns the queries that must be saved together with it. Only return queries in it, because D1 asks again when somebody else was faster:
+
+```ts
+await setStatus(db, editor, comment.id, 'spam', {
+  onChange: ({ action, id, userId }) => [sql`INSERT INTO audit (action, record, who) VALUES (${action}, ${id}, ${userId})`],
+})
+```
+
+## The route and the browser
+
+One route is the whole server side, for visitors and for moderators, in Astro, Hono or a Worker:
+
+```ts
+import { handleComments } from '@openprim/comments/http'
+import { limitVisitors } from '@openprim/util/rate-limit'
+
+export const ALL = ({ request }: { request: Request }) =>
+  handleComments(request, {
+    db,
+    origin: 'https://app.example.com',
+    actor: (answer) => auth.getSession(request, answer), // null for a visitor
+    sanitize,
+    mayRead: ({ type, id }, actor) => type === 'post' && canSeePost(id, actor),
+    visitorLimit: limitVisitors(env.VISITOR_LIMITER, (request) => request.headers.get('cf-connecting-ip')),
+  })
+```
+
+```ts
+import { httpComments } from '@openprim/comments/browser' // no React, and nothing of the server
+
+const comments = httpComments('/api/comments')
+const { items, nextCursor } = await comments.list({ target: { type: 'post', id: '42' } })
+await comments.post({ target: { type: 'post', id: '42' }, body: 'Nice table!', guest: { name: 'Bob' } })
+```
+
+- `mayRead` says whether this person may see the record. Nobody lists or posts comments on one that is hidden, or that is not there.
+- `edit`, `setStatus` and `remove` are for people who are signed in, and ask for the same rights as the calls above.
+- It takes `moderator`, `scope` and `onChange` as the calls above do, and `texts` for your words for errors, by their code.
+
+## Let a model or your own rules decide
+
+A moderator says what should happen to a comment: `published`, `pending` or `spam`.
+
+```ts
+const moderator = { classify: async ({ body }) => ({ status: body.includes('http') ? 'pending' : 'published' }) }
+
+await post(db, null, input, { sanitize, moderator })
+await moderate(db, editor, comment.id, moderator) // for one that is there already
+```
+
+It has 10 seconds. When it fails or takes longer, a new comment waits for you, and one that is there stays as it is. When the comment changes while the moderator reads it, `moderate` throws `CommentModerationConflictError`.
+
+`decisionModerator` asks a decision model of [`@openprim/ai`](https://www.npmjs.com/package/@openprim/ai) whether a text is spam. Only this import loads the AI package.
+
+```ts
+import { decisionModerator } from '@openprim/comments/moderation/decision'
+
+const moderator = decisionModerator(adapter, {
+  model: 'your-model-id',
+  question: { type: 'boolean', instructions: 'Is this comment advertising or spam?' },
+  redactBody: (body) => withoutNamesAndAddresses(body),
+  threshold: 0.8,
+  timeoutMs: 5000,
+})
+```
+
+The model gets nothing but what `redactBody` returns. When that still holds the name, the address or the id of the author, or the id of the record, nothing is sent. From `threshold` on it counts as spam, 0.5 when you leave it out. Try it with your own comments first: how sure a model is means something else for every model.

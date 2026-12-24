@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { createPgliteClient } from '../../db/src/postgres/pglite.js'
+import { pglite } from '../../db/src/postgres/pglite.js'
 import { isReviewValidationError } from './errors.js'
 import { listReviews, listReviewsByVendor } from './list.js'
 import { pushReviewsSchema } from './migrate.js'
@@ -12,7 +12,7 @@ const VENDOR_A = 'vendor-a'
 const VENDOR_B = 'vendor-b'
 
 async function freshDb() {
-  const db = createPgliteClient({ schema: reviewsSchema })
+  const db = pglite(reviewsSchema)
   await pushReviewsSchema(db)
   return db
 }
@@ -91,9 +91,10 @@ describe('listReviews', () => {
     const db = await freshDb()
     await seed(db, 'approved', new Date(), 'one')
 
-    await expect(
-      listReviews(db, PRODUCT_ID, { audience: 'public', cursor: 'garbage' }),
-    ).rejects.toSatisfy((e) => isReviewValidationError(e))
+    const { id } = (await listReviews(db, PRODUCT_ID, { audience: 'public' })).items[0]!
+    for (const cursor of ['garbage', `0000-01-01T00:00:00.000Z|${id}`, `+275760-09-13T00:00:00.000Z|${id}`]) {
+      await expect(listReviews(db, PRODUCT_ID, { audience: 'public', cursor })).rejects.toSatisfy((e) => isReviewValidationError(e))
+    }
   })
 
   it('list-admin-audience — returns all statuses (pending + approved + rejected)', async () => {

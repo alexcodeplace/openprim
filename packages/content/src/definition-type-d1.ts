@@ -1,5 +1,5 @@
-import type { D1PreparedContribution } from '@openprim/db/sqlite/d1'
-import type { ContentPrincipal } from './authz.js'
+import type { D1PreparedContribution } from '@openprim/db/d1'
+import type { Actor } from '@openprim/util/actor'
 import {
   __contentTypeChangeInternals,
   type ContentDefinitionImpact,
@@ -12,13 +12,11 @@ import {
   definitionD1Reads,
   prepareDefinitionImpactD1,
   prepareDefinitionMutationD1,
-  type ContentDefinitionD1ChangeDependencies,
+  type DefinitionD1Dependencies,
   type D1DefinitionDb,
 } from './definition-change-d1.js'
 import { ContentDefinitionError, type CodeContentType, type ResolvedContentType } from './registry.js'
 import type { TypeReassignmentOptions } from './type-reassignment.js'
-
-export type ContentTypeD1Dependencies = ContentDefinitionD1ChangeDependencies
 
 function assertD1TypeStrategies(strategies: readonly ContentTypeChangeStrategy[]): void {
   if (!Array.isArray(strategies) || strategies.length === 0 || strategies.some(strategy => typeof strategy?.kind !== 'string')) {
@@ -31,9 +29,9 @@ const impactToken = /^[a-f0-9]{64}$/
 
 export async function preparePreviewContentTypeChangeD1(
   db: D1DefinitionDb,
-  principal: ContentPrincipal,
+  actor: Actor,
   input: ContentTypePreviewInput,
-  deps: ContentTypeD1Dependencies,
+  deps: DefinitionD1Dependencies,
   opts: TypeReassignmentOptions = {},
 ): Promise<D1PreparedContribution<ContentDefinitionImpact>> {
   assertD1TypeStrategies(input.strategies)
@@ -43,15 +41,15 @@ export async function preparePreviewContentTypeChangeD1(
     throw new ContentDefinitionError('invalid-definition', 'expected a valid content type key, version and patch')
   }
   const evidence = definitionD1Reads(db, deps)
-  const plan = await __contentTypeChangeInternals.planTypeImpact(evidence.reader, principal, input, evidence.authorization, opts)
+  const plan = await __contentTypeChangeInternals.planTypeImpact(evidence.reader, actor, input, evidence.authorization, opts)
   return prepareDefinitionImpactD1(evidence, plan)
 }
 
 export async function prepareApplyContentTypeChangeD1(
   db: D1DefinitionDb,
-  principal: ContentPrincipal,
+  actor: Actor,
   input: ContentTypeApplyInput,
-  deps: ContentTypeD1Dependencies,
+  deps: DefinitionD1Dependencies,
   opts: TypeReassignmentOptions & { destructive?: ContentDestructiveDependencies } = {},
 ): Promise<D1PreparedContribution<ResolvedContentType | null>> {
   assertD1TypeStrategies(input.strategies)
@@ -60,7 +58,7 @@ export async function prepareApplyContentTypeChangeD1(
     throw new ContentDefinitionError('invalid-definition', 'expected a valid impact token and operation ID')
   }
   const evidence = definitionD1Reads(db, deps)
-  const plan = await __contentTypeChangeInternals.planContentTypeChange(evidence.reader, principal, input, evidence.authorization, opts)
+  const plan = await __contentTypeChangeInternals.planContentTypeChange(evidence.reader, actor, input, evidence.authorization, opts)
   const mutation = plan.mutation
   return prepareDefinitionMutationD1(evidence, deps, {
     result: plan.result,

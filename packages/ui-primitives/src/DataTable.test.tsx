@@ -1,16 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import { axe } from 'vitest-axe'
-import {
-  DataTable,
-  withColumnResizing,
-  withPagination,
-  withSearch,
-  withSelection,
-  withSorting,
-  type DataTableCapability,
-  type DataTableColumn,
-} from './DataTable'
+import { DataTable, type DataTableColumn } from './DataTable'
 
 interface Row {
   id: string
@@ -25,8 +16,8 @@ const rows: Row[] = [
 ]
 
 const columns: Array<DataTableColumn<Row>> = [
-  { id: 'name', header: 'Name', sortable: true, resizable: true },
-  { id: 'amount', header: 'Amount', sortable: true },
+  { id: 'name', header: 'Name' },
+  { id: 'amount', header: 'Amount' },
 ]
 
 function bodyCellTexts(column = 0): string[] {
@@ -38,8 +29,8 @@ function bodyCellTexts(column = 0): string[] {
 }
 
 describe('DataTable core', () => {
-  it('renders rows as given with zero capability surface (no search, plain headers, no handles, no pagination)', () => {
-    render(<DataTable caption="People" columns={columns} rows={rows} getRowId={(r) => r.id} />)
+  it('renders rows as given without options (no search, plain headers, no handles, no pagination)', () => {
+    render(<DataTable caption="People" columns={columns} rows={rows} />)
     expect(screen.getByRole('table', { name: 'People' })).toBeDefined()
     expect(bodyCellTexts()).toEqual(['Charlie', 'alice', 'Bob'])
     expect(screen.queryByRole('searchbox')).toBeNull()
@@ -49,49 +40,89 @@ describe('DataTable core', () => {
     expect(screen.queryByRole('checkbox')).toBeNull()
   })
 
-  it('renders loading skeleton with aria-busy, error with working retry, and empty state (edge: each exclusive)', () => {
-    const onRetry = vi.fn()
-    const { rerender, container } = render(
-      <DataTable caption="People" columns={columns} rows={rows} getRowId={(r) => r.id} loading />,
+  it('shows that it loads, that it failed with a way to try again, and that there is nothing', () => {
+    const reload = vi.fn()
+    const table = (query: Partial<{ items: Row[]; loading: boolean; error: Error | null }>) => (
+      <DataTable caption="People" columns={columns} query={{ items: [], loading: false, error: null, reload, ...query }} emptyState="Nothing here." />
     )
+    const { rerender, container } = render(table({ loading: true }))
     expect(container.querySelector('[aria-busy="true"]')).not.toBeNull()
     expect(screen.queryByRole('table')).toBeNull()
 
-    rerender(
-      <DataTable caption="People" columns={columns} rows={rows} getRowId={(r) => r.id} error="boom" onRetry={onRetry} />,
-    )
-    expect(screen.getByText('boom')).toBeDefined()
+    rerender(table({ error: new Error('boom') }))
+    expect(screen.getByRole('alert')).toHaveTextContent("People couldn't loadboom")
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
-    expect(onRetry).toHaveBeenCalledTimes(1)
+    expect(reload).toHaveBeenCalledTimes(1)
 
-    rerender(<DataTable caption="People" columns={columns} rows={rows.slice(0, 0)} getRowId={(r) => r.id} emptyState="Nothing here." />)
+    rerender(table({}))
     expect(screen.getByText('Nothing here.')).toBeDefined()
   })
 
-  it('has no axe violations with all capabilities enabled', async () => {
+  it('keeps the old rows while it asks again, and when that fails', () => {
+    const table = (query: { loading: boolean; error: Error | null }) => <DataTable caption="People" columns={columns} query={{ items: rows, ...query }} />
+    const { rerender } = render(table({ loading: true, error: null }))
+    expect(bodyCellTexts()).toEqual(['Charlie', 'alice', 'Bob'])
+    rerender(table({ loading: false, error: new Error('offline') }))
+    expect(bodyCellTexts()).toEqual(['Charlie', 'alice', 'Bob'])
+    expect(screen.getByRole('alert')).toHaveTextContent('offline')
+  })
+
+  it('has a button for the next page when the list has one', () => {
+    const loadMore = vi.fn()
+    render(<DataTable caption="People" columns={columns} query={{ items: rows, loading: false, error: null, hasMore: true, loadMore }} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Show more' }))
+    expect(loadMore).toHaveBeenCalledOnce()
+  })
+
+  it('takes your words for what screen readers say', () => {
+    const texts = { results: (count: number) => `${count} Treffer`, resize: (column: string) => `Breite von ${column}`, empty: 'Nichts gefunden.' }
+    render(<DataTable caption="People" columns={columns} rows={rows} search="Suchen" resizable texts={texts} pageSize={1} pagination={{ label: 'Seiten', texts: { next: 'Weiter' } }} />)
+    expect(screen.getByRole('status')).toHaveTextContent('3 Treffer')
+    expect(screen.getAllByRole('separator')[0]).toHaveAccessibleName(/^Breite von /)
+    expect(screen.getByRole('button', { name: 'Weiter' })).toBeTruthy()
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Suchen' }), { target: { value: 'zzz' } })
+    expect(screen.getByText('Nichts gefunden.')).toBeTruthy()
+  })
+
+  it('takes what useLoad and TanStack Query give back', () => {
+    const { rerender } = render(<DataTable caption="People" columns={columns} query={{ data: rows, loading: false, error: null }} />)
+    expect(bodyCellTexts()).toHaveLength(3)
+    rerender(<DataTable caption="People" columns={columns} query={{ data: rows.slice(1), isPending: false, isError: false, refetch: () => {} }} />)
+    expect(bodyCellTexts()).toHaveLength(2)
+  })
+
+  it('takes the name of the property with the ID, or a function, and says when it is missing', () => {
+    const errors = [{ code: 'A', status: 404 }, { code: 'B', status: null }]
+    const cells = [{ id: 'code', header: 'Code' }, { id: 'status', header: 'Status', cell: ({ status }: { status: number | null }) => status ?? 'None' }]
+    const { rerender } = render(<DataTable caption="Errors" rows={errors} rowId="code" columns={cells} />)
+    expect(bodyCellTexts(1)).toEqual(['404', 'None'])
+    rerender(<DataTable caption="Errors" rows={errors} rowId={(row) => `error-${row.code}`} columns={cells} />)
+    expect(bodyCellTexts()).toEqual(['A', 'B'])
+    expect(() => render(<DataTable caption="Errors" rows={errors} columns={cells} />)).toThrow(/no "id"\. Pass rowId/)
+  })
+
+  it('has no axe violations with all options', async () => {
     const { container } = render(
       <DataTable
         caption="People"
         columns={columns}
         rows={rows}
-        getRowId={(r) => r.id}
-        capabilities={[
-          withSorting(),
-          withSearch({ manual: true, resultCount: 12, onSubmit() {} }),
-          withColumnResizing(),
-          withPagination({ pageSize: 2, showBoundaryControls: true }),
-          withSelection<Row>({ getRowLabel: (row) => `Select ${row.name}` }),
-        ]}
+        sortable
+        search={{ manual: true, resultCount: 12, onSubmit() {} }}
+        resizable
+        pageSize={2}
+        pagination={{ showBoundaryControls: true }}
+        selection={{ getRowLabel: (row) => `Select ${row.name}` }}
       />,
     )
     await expect(axe(container)).resolves.toHaveNoViolations()
   })
 })
 
-describe('withSorting', () => {
+describe('sortable', () => {
   it('cycles asc → desc → none via the header button, aria-sort tracks, nulls sort last (edge: case-insensitive compare, null amount)', () => {
     render(
-      <DataTable caption="People" columns={columns} rows={rows} getRowId={(r) => r.id} capabilities={[withSorting()]} />,
+      <DataTable caption="People" columns={columns} rows={rows} sortable />,
     )
     const nameButton = within(screen.getByRole('columnheader', { name: 'Name' })).getByRole('button')
 
@@ -115,7 +146,7 @@ describe('withSorting', () => {
   it('sorts nulls last in BOTH directions and keeps equal keys stable (edge: descending null-last)', () => {
     const dup: Row[] = [...rows, { id: '4', name: 'Charlie', amount: 20 }]
     render(
-      <DataTable caption="People" columns={columns} rows={dup} getRowId={(r) => r.id} capabilities={[withSorting()]} />,
+      <DataTable caption="People" columns={columns} rows={dup} sortable />,
     )
     const amountButton = within(screen.getByRole('columnheader', { name: 'Amount' })).getByRole('button')
     fireEvent.click(amountButton)
@@ -128,19 +159,32 @@ describe('withSorting', () => {
     expect(bodyCellTexts(1).slice(2)).toEqual(['30', '20'])
   })
 
-  it('ignores a hand-forged capability object and applies the last duplicate capability (edge: forged {kind} without factory internals)', () => {
-    const forged = { kind: 'sorting' } as DataTableCapability<Row>
-    render(
-      <DataTable
-        caption="People"
-        columns={columns}
-        rows={rows}
-        getRowId={(r) => r.id}
-        capabilities={[withSearch({ label: 'First' }), withSearch({ label: 'Last' }), forged]}
-      />,
-    )
-    expect(screen.getByRole('searchbox', { name: 'Last' })).toBeDefined()
-    expect(within(screen.getByRole('columnheader', { name: 'Name' })).queryByRole('button')).toBeNull()
+  it('sorts dates and amounts by their value', () => {
+    const orders = [
+      { id: 'a', placed: new Date('2026-01-02T00:00:00Z'), total: 1000n },
+      { id: 'b', placed: new Date('2026-03-01T00:00:00Z'), total: 90n },
+      { id: 'c', placed: new Date('2025-12-30T00:00:00Z'), total: 200n },
+    ]
+    render(<DataTable caption="Orders" rows={orders} columns={[{ id: 'id', header: 'Order' }, { id: 'placed', header: 'Placed' }, { id: 'total', header: 'Total' }]} sortable />)
+    fireEvent.click(screen.getByRole('button', { name: 'Placed' }))
+    expect(bodyCellTexts()).toEqual(['c', 'a', 'b'])
+    fireEvent.click(screen.getByRole('button', { name: 'Total' }))
+    expect(bodyCellTexts()).toEqual(['b', 'c', 'a'])
+  })
+
+  it('sorts by every column that has something to sort by, unless the column says no', () => {
+    const more: Array<DataTableColumn<Row>> = [
+      { id: 'name', header: 'Name' },
+      { id: 'amount', header: 'Amount', sortable: false },
+      { id: 'actions', header: 'Actions', cell: () => <button type="button">Open</button> },
+      { id: 'first', header: 'First letter', cell: (row) => row.name[0], sortValue: (row) => row.name[0]! },
+    ]
+    const { rerender } = render(<DataTable caption="People" columns={more} rows={rows} sortable />)
+    const sorts = (name: string) => within(screen.getByRole('columnheader', { name })).queryByRole('button') !== null
+    expect(['Name', 'Amount', 'Actions', 'First letter'].map(sorts)).toEqual([true, false, false, true])
+
+    rerender(<DataTable caption="People" columns={[{ id: 'name', header: 'Name', sortable: true }, { id: 'amount', header: 'Amount' }]} rows={rows} />)
+    expect(['Name', 'Amount'].map(sorts)).toEqual([true, false])
   })
 
   it('manual mode never reorders rows but emits onSortChange (server-side sorting)', () => {
@@ -150,8 +194,7 @@ describe('withSorting', () => {
         caption="People"
         columns={columns}
         rows={rows}
-        getRowId={(r) => r.id}
-        capabilities={[withSorting({ manual: true, onSortChange })]}
+        sortable={{ manual: true, onSortChange }}
       />,
     )
     fireEvent.click(within(screen.getByRole('columnheader', { name: 'Name' })).getByRole('button'))
@@ -160,10 +203,10 @@ describe('withSorting', () => {
   })
 })
 
-describe('withSearch', () => {
+describe('search', () => {
   it('filters across columns case-insensitively and announces the result count (edge: no matches shows empty state)', () => {
     render(
-      <DataTable caption="People" columns={columns} rows={rows} getRowId={(r) => r.id} capabilities={[withSearch()]} />,
+      <DataTable caption="People" columns={columns} rows={rows} search />,
     )
     const input = screen.getByRole('searchbox', { name: 'Search' })
 
@@ -183,8 +226,7 @@ describe('withSearch', () => {
         caption="People"
         columns={columns}
         rows={rows}
-        getRowId={(r) => r.id}
-        capabilities={[withSearch({ manual: true, onQueryChange })]}
+        search={{ manual: true, onQueryChange }}
       />,
     )
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'ali' } })
@@ -196,7 +238,7 @@ describe('withSearch', () => {
       { id: 'amount', header: 'Amount' },
     ]
     rerender(
-      <DataTable caption="People" columns={optOut} rows={rows} getRowId={(r) => r.id} capabilities={[withSearch({ defaultQuery: 'alice' })]} />,
+      <DataTable caption="People" columns={optOut} rows={rows} search={{ defaultQuery: 'alice' }} />,
     )
     expect(screen.queryByRole('table')).toBeNull()
   })
@@ -204,9 +246,9 @@ describe('withSearch', () => {
   it('submits the draft separately and announces only the server count or current async state', () => {
     const onQueryChange = vi.fn()
     const onSubmit = vi.fn()
-    const search = withSearch({ manual: true, resultCount: 47, onQueryChange, onSubmit, submitLabel: 'Search posts' })
-    const renderTable = (options: { loading?: boolean; error?: string } = {}) => (
-      <DataTable caption="People" columns={columns} rows={rows} getRowId={(row) => row.id} capabilities={[search]} {...options} />
+    const search = { manual: true, resultCount: 47, onQueryChange, onSubmit, submitLabel: 'Search posts' }
+    const renderTable = (state: { loading?: boolean; error?: string } = {}) => (
+      <DataTable caption="People" columns={columns} query={{ items: rows, loading: false, error: null, ...state }} search={search} />
     )
     const { rerender } = render(renderTable())
     const input = screen.getByRole('searchbox')
@@ -242,21 +284,20 @@ describe('withSearch', () => {
   })
 })
 
-describe('withSelection', () => {
-  const getRowId = (row: Row) => row.id
+describe('selection', () => {
   const getRowLabel = (row: Row) => `Select ${row.name}`
   const isRowDisabled = (row: Row) => row.amount === null
 
   it('selects only enabled rows on the visible page and clears on page changes', () => {
     const onSelectionChange = vi.fn()
-    const selection = withSelection({ getRowLabel, isRowDisabled, onSelectionChange, selectAllLabel: 'Select this page' })
+    const selection = { getRowLabel, isRowDisabled, onSelectionChange, selectAllLabel: 'Select this page' }
     render(
       <DataTable
         caption="People"
         columns={columns}
         rows={[rows[0]!, rows[2]!, rows[1]!]}
-        getRowId={getRowId}
-        capabilities={[selection, withPagination({ pageSize: 2 })]}
+        selection={selection}
+        pageSize={2}
       />,
     )
     const header = screen.getByRole('checkbox', { name: 'Select this page' })
@@ -280,8 +321,7 @@ describe('withSelection', () => {
           caption="People"
           columns={columns}
           rows={rows}
-          getRowId={getRowId}
-          capabilities={[withSelection({ getRowLabel, isRowDisabled, onSelectionChange, selectedRowIds })]}
+          selection={{ getRowLabel, isRowDisabled, onSelectionChange, selectedRowIds }}
         />
       )
     }
@@ -311,11 +351,8 @@ describe('withSelection', () => {
           caption="People"
           columns={columns}
           rows={visibleRows}
-          getRowId={getRowId}
-          capabilities={[
-            withSorting(),
-            withSelection({ getRowLabel, isRowDisabled, onSelectionChange, defaultSelectedRowIds, selectionScopeKey }),
-          ]}
+          sortable
+          selection={{ getRowLabel, isRowDisabled, onSelectionChange, defaultSelectedRowIds, selectionScopeKey }}
         />
       )
     }
@@ -349,8 +386,7 @@ describe('withSelection', () => {
           caption="People"
           columns={columns}
           rows={rows}
-          getRowId={getRowId}
-          capabilities={[withSelection({ getRowLabel, isRowDisabled, onSelectionChange, selectedRowIds: new Set(['1', '3', 'unknown']) })]}
+          selection={{ getRowLabel, isRowDisabled, onSelectionChange, selectedRowIds: new Set(['1', '3', 'unknown']) }}
         />
       )
     }
@@ -363,16 +399,14 @@ describe('withSelection', () => {
 
   it('retains a same-scope selection while replacement rows are loading', () => {
     const onSelectionChange = vi.fn()
-    const selection = withSelection({ getRowLabel, defaultSelectedRowIds: new Set(['1']), onSelectionChange })
+    const selection = { defaultSelectedRowIds: new Set(['1']), onSelectionChange }
     function table(loading = false) {
       return (
         <DataTable
           caption="People"
           columns={columns}
-          rows={loading ? [] : rows}
-          getRowId={getRowId}
-          capabilities={[selection]}
-          loading={loading}
+          query={{ items: loading ? [] : rows, loading, error: null }}
+          selection={selection}
         />
       )
     }
@@ -390,14 +424,14 @@ describe('withSelection', () => {
         caption="People"
         columns={columns}
         rows={[...rows, { ...rows[0]!, name: 'Another Charlie' }]}
-        getRowId={getRowId}
-        capabilities={[withSelection({ getRowLabel }), withPagination({ pageSize: 2 })]}
+        selection={{ getRowLabel }}
+        pageSize={2}
       />,
     )).toThrow(/duplicate row id/i)
   })
 })
 
-describe('withColumnResizing', () => {
+describe('resizable', () => {
   it('resizes via keyboard arrows on the separator handle, clamps at minWidth, reports widths (WCAG 2.5.7 dragging alternative)', () => {
     const onWidthsChange = vi.fn()
     render(
@@ -405,8 +439,7 @@ describe('withColumnResizing', () => {
         caption="People"
         columns={columns}
         rows={rows}
-        getRowId={(r) => r.id}
-        capabilities={[withColumnResizing({ defaultWidths: { name: 120 }, onWidthsChange })]}
+        resizable={{ defaultWidths: { name: 120 }, onWidthsChange }}
       />,
     )
     const handle = screen.getByRole('separator', { name: 'Resize Name column' })
@@ -433,8 +466,7 @@ describe('withColumnResizing', () => {
         caption="People"
         columns={columns}
         rows={rows}
-        getRowId={(row) => row.id}
-        capabilities={[withColumnResizing({ defaultWidths: { name: 120 }, onWidthsChange })]}
+        resizable={{ defaultWidths: { name: 120 }, onWidthsChange }}
       />,
     )
     const handle = screen.getByRole('separator', { name: 'Resize Name column' })
@@ -461,8 +493,7 @@ describe('withColumnResizing', () => {
           caption="People"
           columns={columns}
           rows={rows}
-          getRowId={(row) => row.id}
-          capabilities={[withColumnResizing({ defaultWidths: { name: 120 } })]}
+          resizable={{ defaultWidths: { name: 120 } }}
         />
       </div>,
     )
@@ -476,18 +507,27 @@ describe('withColumnResizing', () => {
     expect(handle).toHaveAttribute('aria-valuenow', '152')
   })
 
-  it('only columns flagged resizable get a handle; without the capability none do', () => {
-    const { rerender } = render(
-      <DataTable caption="People" columns={columns} rows={rows} getRowId={(r) => r.id} capabilities={[withColumnResizing()]} />,
-    )
-    expect(screen.getAllByRole('separator')).toHaveLength(1)
+  it('has the handle beside the button for sorting, so a drag does not sort', () => {
+    render(<DataTable caption="People" columns={columns} rows={rows} sortable resizable />)
+    const handle = screen.getByRole('separator', { name: 'Resize Name column' })
+    expect(handle.closest('button')).toBeNull()
+    fireEvent.click(handle)
+    expect(bodyCellTexts()).toEqual(['Charlie', 'alice', 'Bob'])
+    fireEvent.click(screen.getByRole('button', { name: 'Name' }))
+    expect(bodyCellTexts()).toEqual(['alice', 'Bob', 'Charlie'])
+  })
 
-    rerender(<DataTable caption="People" columns={columns} rows={rows} getRowId={(r) => r.id} />)
+  it('gives every column a handle, unless the column says no', () => {
+    const { rerender } = render(<DataTable caption="People" columns={columns} rows={rows} resizable />)
+    expect(screen.getAllByRole('separator')).toHaveLength(2)
+    rerender(<DataTable caption="People" columns={[columns[0]!, { ...columns[1]!, resizable: false }]} rows={rows} resizable />)
+    expect(screen.getAllByRole('separator')).toHaveLength(1)
+    rerender(<DataTable caption="People" columns={[columns[1]!]} rows={rows} />)
     expect(screen.queryByRole('separator')).toBeNull()
   })
 })
 
-describe('withPagination', () => {
+describe('pages', () => {
   it('forwards opt-in boundary controls to server pagination and omits navigation for a zero-page response', () => {
     const onPageChange = vi.fn()
     function table(pageCount: number) {
@@ -496,8 +536,7 @@ describe('withPagination', () => {
           caption="People"
           columns={columns}
           rows={pageCount === 0 ? [] : rows}
-          getRowId={(row) => row.id}
-          capabilities={[withPagination({ manual: true, pageCount, onPageChange, showBoundaryControls: true })]}
+          pagination={{ pageCount, onPageChange, showBoundaryControls: true }}
         />
       )
     }
@@ -514,8 +553,8 @@ describe('withPagination', () => {
         caption="People"
         columns={columns}
         rows={rows}
-        getRowId={(r) => r.id}
-        capabilities={[withSearch(), withPagination({ pageSize: 2 })]}
+        search
+        pageSize={2}
       />,
     )
     expect(bodyCellTexts()).toEqual(['Charlie', 'alice'])
@@ -533,8 +572,9 @@ describe('withPagination', () => {
         caption="People"
         columns={columns}
         rows={rows}
-        getRowId={(r) => r.id}
-        capabilities={[withSearch({ query: '' }), withPagination({ pageSize: 2, defaultPage: 2 })]}
+        search={{ query: '' }}
+        pageSize={2}
+        pagination={{ defaultPage: 2 }}
       />,
     )
     expect(bodyCellTexts()).toEqual(['Bob'])
@@ -544,8 +584,9 @@ describe('withPagination', () => {
         caption="People"
         columns={columns}
         rows={rows}
-        getRowId={(r) => r.id}
-        capabilities={[withSearch({ query: 'alice' }), withPagination({ pageSize: 2, defaultPage: 2 })]}
+        search={{ query: 'alice' }}
+        pageSize={2}
+        pagination={{ defaultPage: 2 }}
       />,
     )
     expect(bodyCellTexts()).toEqual(['alice'])
@@ -557,7 +598,7 @@ describe('withPagination', () => {
       { id: 'amount', header: 'Amount' },
     ]
     render(
-      <DataTable caption="People" columns={widthColumns} rows={rows} getRowId={(r) => r.id} capabilities={[withColumnResizing()]} />,
+      <DataTable caption="People" columns={widthColumns} rows={rows} resizable />,
     )
     expect(screen.getByRole('separator', { name: 'Resize Name column' }).getAttribute('aria-valuenow')).toBe('200')
     const col = screen.getByRole('table').querySelector('colgroup col')
@@ -571,8 +612,7 @@ describe('withPagination', () => {
         caption="People"
         columns={columns}
         rows={rows}
-        getRowId={(r) => r.id}
-        capabilities={[withPagination({ manual: true, pageCount: 5, page: 2, onPageChange })]}
+        pagination={{ pageCount: 5, page: 2, onPageChange }}
       />,
     )
     expect(bodyCellTexts()).toEqual(['Charlie', 'alice', 'Bob'])

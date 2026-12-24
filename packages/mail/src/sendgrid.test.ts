@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
 import { MailProviderError } from './index.js'
-import { makeSendGridAdapter } from './sendgrid.js'
+import { sendgrid } from './sendgrid.js'
 
-describe('makeSendGridAdapter', () => {
+describe('sendgrid', () => {
   it('maps the mail envelope and returns SendGrid x-message-id without inventing an idempotency header', async () => {
     const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(
       new Response(null, {
@@ -10,7 +10,7 @@ describe('makeSendGridAdapter', () => {
         headers: { 'x-message-id': 'sg-message-123' },
       }),
     )
-    const adapter = makeSendGridAdapter({ apiKey: 'sg-secret', fetchImpl })
+    const adapter = sendgrid('sg-secret', { fetch: fetchImpl })
 
     await expect(
       adapter.send({
@@ -66,7 +66,7 @@ describe('makeSendGridAdapter', () => {
       const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(
         new Response(JSON.stringify({ errors: [{ message: 'provider says no' }] }), { status }),
       )
-      const adapter = makeSendGridAdapter({ apiKey: 'sg-secret', fetchImpl })
+      const adapter = sendgrid('sg-secret', { fetch: fetchImpl })
 
       const error = await adapter
         .send({
@@ -84,9 +84,8 @@ describe('makeSendGridAdapter', () => {
   })
 
   it('fails closed when a successful response omits x-message-id and treats network failures as retryable', async () => {
-    const missingId = makeSendGridAdapter({
-      apiKey: 'sg-secret',
-      fetchImpl: vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 202 })),
+    const missingId = sendgrid('sg-secret', {
+      fetch: vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 202 })),
     })
     await expect(
       missingId.send({
@@ -97,9 +96,8 @@ describe('makeSendGridAdapter', () => {
       }),
     ).rejects.toMatchObject({ name: 'MailProviderError', provider: 'sendgrid', retryable: false })
 
-    const networkFailure = makeSendGridAdapter({
-      apiKey: 'sg-secret',
-      fetchImpl: vi.fn<typeof fetch>().mockRejectedValue(new Error('socket gone')),
+    const networkFailure = sendgrid('sg-secret', {
+      fetch: vi.fn<typeof fetch>().mockRejectedValue(new Error('socket gone')),
     })
     await expect(
       networkFailure.send({

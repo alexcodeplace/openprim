@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
 import { clampLimit, decodeCursor, encodeCursor, type Keyset } from './cursor.js'
-import { deriveCreatedAt } from './derive.js'
 import { InvalidCursorError } from './errors.js'
 
 describe('encodeCursor / decodeCursor', () => {
@@ -26,6 +25,10 @@ describe('encodeCursor / decodeCursor', () => {
   it('throws InvalidCursorError on valid base64 but wrong shape', () => {
     const bad = btoa(JSON.stringify({ x: 1 })).replace(/=/g, '')
     expect(() => decodeCursor(bad)).toThrow(InvalidCursorError)
+  })
+
+  it('throws InvalidCursorError on numbers that are not whole', () => {
+    for (const key of [{ c: 1.5, s: 1 }, { c: 1, s: 1.5 }, { c: 1e300, s: 1 }]) expect(() => decodeCursor(btoa(JSON.stringify(key)))).toThrow(InvalidCursorError)
   })
 
   it('throws InvalidCursorError on non-finite numbers', () => {
@@ -60,18 +63,5 @@ describe('clampLimit', () => {
 
   it('truncates fractional values', () => {
     expect(clampLimit(5.9)).toBe(5)
-  })
-})
-
-describe('deriveCreatedAt', () => {
-  it('derives createdAtMs and re-derives createdAt ISO from it', () => {
-    const fixed = '2024-01-15T12:00:00.000Z'
-    const result = deriveCreatedAt(() => fixed)
-    expect(result.createdAtMs).toBe(Date.parse(fixed))
-    expect(result.createdAt).toBe(new Date(Date.parse(fixed)).toISOString())
-  })
-
-  it('throws on unparseable timestamp', () => {
-    expect(() => deriveCreatedAt(() => 'not-a-date')).toThrow(RangeError)
   })
 })

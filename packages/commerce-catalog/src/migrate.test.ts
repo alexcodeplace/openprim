@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import type { Querier } from '@openprim/db'
 import { CatalogMigrateError, isCatalogMigrateError, pushSchema } from './migrate.js'
-import { createPgliteClient } from '../../db/src/postgres/pglite.js'
+import { pglite } from '../../db/src/postgres/pglite.js'
 import { catalogSchema } from './schema.js'
 
 describe('commerce-catalog migrate', () => {
   it('pushSchema is idempotent (CREATE … IF NOT EXISTS) on a fresh and re-run DB', async () => {
-    const db = createPgliteClient({ schema: catalogSchema })
+    const db = pglite(catalogSchema)
     await pushSchema(db)
     // second push must not throw — IF NOT EXISTS guards the journal-free raw DDL
     await expect(pushSchema(db)).resolves.toBeUndefined()

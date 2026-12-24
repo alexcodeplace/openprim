@@ -83,13 +83,12 @@ async function sumPendingExecuted(
   db: TransactionalDatabase<OrdersSchema>,
   orderId: string,
 ): Promise<bigint> {
-  const res = await db.execute(sql`
+  const rows = await db.execute(sql`
     SELECT COALESCE(SUM(amount), 0) AS total
     FROM refund_intent
     WHERE order_id = ${orderId}::uuid
       AND status IN ('pending', 'executed')
   `)
-  const rows = (Array.isArray(res) ? res : (res as { rows?: { total: unknown }[] }).rows) ?? []
   return BigInt(String(rows[0]?.total ?? 0))
 }
 

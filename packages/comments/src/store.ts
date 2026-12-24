@@ -1,40 +1,30 @@
-import { and, count as countRows, eq, gt, isNull, lt, or, sql, type SQL } from 'drizzle-orm'
+import { and, count as countRows, eq, gt, inArray, lt, or, sql, type SQL, type SQLWrapper } from 'drizzle-orm'
 import type { Querier } from '@openprim/db'
-import { supportsPostgresTransactions } from '@openprim/db/locking'
-import { assertCanModerate, assertCanModify, assertCanPostAs } from './authz.js'
+import { isD1Client } from '@openprim/db/locking'
+import { writeOnce } from '@openprim/db/one-write'
+import type { Actor } from '@openprim/util/actor'
+import { assertMayChange, assertMayModerate, mayModerate } from './authz.js'
 import { clampLimit, decodeCursor, encodeCursor, type Keyset } from './cursor.js'
-import { deriveCreatedAt } from './derive.js'
-import {
-  CommentAuthzError,
-  CommentModerationConflictError,
-  CommentNotFoundError,
-  CommentSanitizationError,
-  CommentValidationError,
-} from './errors.js'
-import { isSafeAuthorUrl, normalizeCommentInput, MAX_BODY_LEN, type NormalizedCommentInput } from './model.js'
+import { CommentModerationConflictError, CommentNotFoundError, CommentSanitizationError, CommentValidationError } from './errors.js'
+import { assertBody, isSafeAuthorUrl, normalizeComment, validateTarget } from './model.js'
+import { classify, type CommentModerator } from './moderation.js'
 import { comments, type CommentsDb, type CommentsSchema } from './schema.js'
 import { scopeCondition } from './scope.js'
-import type { Actor, Comment, CommentAuthor, CommentInput, CommentStatus, CommentTarget, EntityRef, ListQuery, Page, StoreOpts } from './types.js'
+import type {
+  ChangeOptions, Comment, CommentAuthor, CommentChange, CommentInput, CommentOptions, CommentStatus, CommentTarget, ListQuery, Page, PostOptions, TextOptions,
+} from './types.js'
 
-/** Maximum thread depth (spec §3 — FZ depth-cap=5). */
 const MAX_DEPTH = 5
+const STATUSES: readonly CommentStatus[] = ['published', 'pending', 'spam', 'trashed']
 
 type Row = typeof comments.$inferSelect
 
 /** The queries here mean the same on both databases, so they are written once, with the types of PostgreSQL. */
 const on = (db: CommentsDb) => db as Querier<CommentsSchema>
-async function countWhere(db: CommentsDb, condition: SQL | undefined): Promise<number> {
-  const [row] = await on(db).select({ n: countRows() }).from(comments).where(condition)
-  return row?.n ?? 0
-}
-const inScope = (opts: StoreOpts) => opts.scope === undefined ? undefined : scopeCondition(opts.scope)
+const inScope = ({ scope }: CommentOptions) => scope === undefined ? undefined : scopeCondition(scope)
+const isOn = (target: CommentTarget) => and(eq(comments.targetType, target.type), eq(comments.targetId, target.id))
 
-/**
- * keysetFilter — the strict-ordered cursor predicate over NUMERIC (createdAtMs, seq).
- * Shared by list (target-scoped) and listForModeration (cross-target); both rely on
- * (createdAtMs, seq) being a TOTAL order — seq is a per-store bigserial, so this holds
- * globally (regardless of target).
- */
+/** What comes after a cursor. The order is by time and then by `seq`, which no two comments share. */
 function keysetFilter(order: 'oldest' | 'newest', key: Keyset) {
   if (order === 'oldest') {
     return or(
@@ -48,30 +38,24 @@ function keysetFilter(order: 'oldest' | 'newest', key: Keyset) {
   )!
 }
 
-/**
- * Map a DB row to a Comment — viewer-aware (spec §3 info-disclosure: guest email redacted
- * unless actor.canModerate).
- */
-function toComment(row: Row, canModerate = false): Comment {
-  let author: CommentAuthor
-  if (row.authorKind === 'user') {
-    author = { kind: 'user', userId: row.authorUserId ?? '' }
-  } else {
-    // guest — conditionally redact email; url is public (standard comment behavior)
-    author = {
-      kind: 'guest',
-      name: row.authorName ?? '',
-      ...(canModerate && row.authorEmail ? { email: row.authorEmail } : {}),
-      // Rows stored before the check on input may still hold an unsafe link.
-      ...(row.authorUrl && isSafeAuthorUrl(row.authorUrl) ? { url: row.authorUrl } : {}),
-    }
+function authorOf(row: Pick<Row, 'authorKind' | 'authorUserId' | 'authorName' | 'authorEmail' | 'authorUrl'>, withEmail: boolean): CommentAuthor {
+  if (row.authorKind === 'user') return { kind: 'user', userId: row.authorUserId ?? '' }
+  return {
+    kind: 'guest',
+    name: row.authorName ?? '',
+    ...(withEmail && row.authorEmail ? { email: row.authorEmail } : {}),
+    // Rows stored before the check on input may still hold an unsafe link.
+    ...(row.authorUrl && isSafeAuthorUrl(row.authorUrl) ? { url: row.authorUrl } : {}),
   }
+}
 
+/** Only moderators get the email address of a guest. */
+function toComment(row: Omit<Row, 'seq'>, moderator: boolean): Comment {
   return {
     id: row.id,
     target: { type: row.targetType, id: row.targetId },
     parentId: row.parentId ?? null,
-    author,
+    author: authorOf(row, moderator),
     body: row.body,
     bodyHtml: row.bodyHtml,
     status: row.status,
@@ -81,456 +65,232 @@ function toComment(row: Row, canModerate = false): Comment {
   }
 }
 
-export function assertSanitize(sanitize: unknown, verb: string): asserts sanitize is (raw: string) => string {
-  if (typeof sanitize !== 'function') {
-    throw new CommentSanitizationError(`${verb}: sanitize must be a function, got ${typeof sanitize}`)
-  }
+function assertSanitize(sanitize: unknown): void {
+  if (typeof sanitize !== 'function') throw new CommentSanitizationError(`sanitize must be a function, got ${typeof sanitize}`)
 }
 
-/**
- * list — flat paginated Page<Comment>.
- * Default: status='published', order='oldest', limit=20.
- * Non-published statuses require actor.canModerate → CommentAuthzError.
- * Keyset: NUMERIC (createdAtMs, seq) — collation-safe (spec §3 ordering floor).
- */
-export async function list(
-  db: CommentsDb,
-  target: CommentTarget,
-  query: ListQuery = {},
-  actor?: Actor,
-  opts: StoreOpts = {},
-): Promise<Page<Comment>> {
-  const order = query.order ?? 'oldest'
+/** The comments of a record, or of all records for a moderator. */
+export async function list(db: CommentsDb, actor: Actor | null, query: ListQuery, options: CommentOptions = {}): Promise<Page<Comment>> {
+  const { target, order = target ? 'oldest' : 'newest', cursor, withTotal } = query
+  // Each once, because D1 takes a hundred values per statement.
+  const asked = query.status === undefined ? [] : [...new Set([query.status].flat())]
+  // An empty list is not "all of them".
+  const statuses: readonly CommentStatus[] = asked.length > 0 ? asked : [target ? 'published' : 'pending']
+  if (!target || statuses.some((status) => status !== 'published')) assertMayModerate(actor)
+  if (target) validateTarget(target)
+
   const limit = clampLimit(query.limit)
-
-  // Resolve statuses to filter on
-  let requestedStatuses: CommentStatus[] = query.status
-    ? Array.isArray(query.status) ? query.status : [query.status]
-    : ['published']
-
-  // Degenerate empty array (e.g. an untrusted `status: []` forwarded from a route)
-  // must NEVER widen visibility — collapse to the safe public default (spec §3:
-  // "DEFAULT 'published' only"). Without this, an empty list skips the canModerate
-  // gate below AND degrades the WHERE to target-only → public disclosure of
-  // pending/spam/trashed rows (hard-floor #3/#4).
-  if (requestedStatuses.length === 0) requestedStatuses = ['published']
-
-  // Non-published statuses require canModerate
-  const nonPublished = requestedStatuses.filter((s) => s !== 'published')
-  if (nonPublished.length > 0 && !actor?.canModerate) {
-    throw new CommentAuthzError(
-      'list',
-      actor?.id ?? null,
-      '(list)',
-      `viewing non-published statuses [${nonPublished.join(',')}] requires canModerate`,
-    )
-  }
-
-  // Base filters
-  const filters = [
-    eq(comments.targetType, target.type),
-    eq(comments.targetId, target.id),
-  ]
-
-  // Status filter
-  if (requestedStatuses.length === 1) {
-    filters.push(eq(comments.status, requestedStatuses[0]!))
-  } else {
-    filters.push(
-      or(...requestedStatuses.map((s) => eq(comments.status, s)))!,
-    )
-  }
-
-  // Keyset cursor predicate
-  const total = query.withTotal ? { total: await countWhere(db, and(...filters, inScope(opts))) } : {}
-  if (query.cursor) {
-    filters.push(keysetFilter(order, decodeCursor(query.cursor)))
-  }
-
-  // Fetch limit+1 to detect next page
+  const wanted = and(target && isOn(target), inArray(comments.status, statuses), inScope(options))
+  const total = withTotal ? { total: await countWhere(db, wanted) } : {}
   const rows = await on(db).select()
     .from(comments)
-    .where(and(...filters, inScope(opts)))
-    .orderBy(
-      ...(order === 'oldest'
-        ? [comments.createdAtMs, comments.seq]
-        : [sql`${comments.createdAtMs} desc`, sql`${comments.seq} desc`]),
-    )
+    .where(and(wanted, cursor ? keysetFilter(order, decodeCursor(cursor)) : undefined))
+    .orderBy(...(order === 'oldest' ? [comments.createdAtMs, comments.seq] : [sql`${comments.createdAtMs} desc`, sql`${comments.seq} desc`]))
     .limit(limit + 1)
 
-  const hasMore = rows.length > limit
-  const pageRows = hasMore ? rows.slice(0, limit) : rows
-
-  const canMod = actor?.canModerate ?? false
-  const items = pageRows.map((r) => toComment(r, canMod))
-
-  let nextCursor: string | null = null
-  if (hasMore && pageRows.length > 0) {
-    const last = pageRows[pageRows.length - 1]!
-    nextCursor = encodeCursor({ createdAtMs: last.createdAtMs, seq: last.seq })
+  const page = rows.slice(0, limit), last = page.at(-1)
+  return {
+    items: page.map((row) => toComment(row, mayModerate(actor))),
+    nextCursor: rows.length > limit && last ? encodeCursor({ createdAtMs: last.createdAtMs, seq: last.seq }) : null,
+    ...total,
   }
-
-  return { items, nextCursor, ...total }
 }
 
-/**
- * getById — one published comment, or null; same guest-email redaction as list.
- * A signed-in author also gets their own comment and a moderator any comment, whatever its status.
- */
-export async function getById(
-  db: CommentsDb,
-  id: string,
-  actor?: Actor,
-  opts: StoreOpts = {},
-): Promise<Comment | null> {
-  const canModerate = actor?.canModerate ?? false
-  const own = actor ? and(eq(comments.authorKind, 'user'), eq(comments.authorUserId, actor.id)) : undefined
-  const readable = canModerate ? undefined : or(eq(comments.status, 'published'), own)
-  const [row] = await on(db).select().from(comments).where(and(eq(comments.id, id), readable, inScope(opts))).limit(1)
-  return row ? toComment(row, canModerate) : null
-}
-
-async function getRow(db: CommentsDb, id: string, opts: StoreOpts): Promise<Row> {
-  const [row] = await on(db).select().from(comments).where(and(eq(comments.id, id), inScope(opts))).limit(1)
-  if (!row) throw new CommentNotFoundError(`id=${id}`)
-  return row
-}
-
-/** Internal, non-barrelled snapshot. Authorization precedes classification and provider I/O. */
-export async function loadModerationSnapshot(
-  db: CommentsDb, id: string, actor: Actor, opts: StoreOpts = {},
-): Promise<{ row: Readonly<Row>; comment: Comment }> {
-  assertCanModerate(actor, 'moderate', id)
-  const row = Object.freeze({ ...await getRow(db, id, opts) })
-  return { row, comment: toComment(row, true) }
-}
-
-/** Internal snapshot compare-and-set. Never hold a transaction open across classification. */
-export async function applyModeratedStatus(
-  db: CommentsDb, snapshot: Readonly<Row>,
-  status: Extract<CommentStatus, 'published' | 'pending' | 'spam'>,
-  actor: Actor, opts: StoreOpts = {},
-): Promise<Comment> {
-  assertCanModerate(actor, 'moderate', snapshot.id)
-  const [updated] = await on(db).update(comments).set({ status }).where(and(
-    inScope(opts), eq(comments.id, snapshot.id), eq(comments.seq, snapshot.seq),
-    eq(comments.body, snapshot.body), eq(comments.bodyHtml, snapshot.bodyHtml),
-    eq(comments.status, snapshot.status),
-    snapshot.editedAt === null ? isNull(comments.editedAt) : eq(comments.editedAt, snapshot.editedAt),
-    eq(comments.targetType, snapshot.targetType), eq(comments.targetId, snapshot.targetId),
-    eq(comments.authorKind, snapshot.authorKind),
-    snapshot.authorUserId === null ? isNull(comments.authorUserId) : eq(comments.authorUserId, snapshot.authorUserId),
-    snapshot.authorName === null ? isNull(comments.authorName) : eq(comments.authorName, snapshot.authorName),
-    snapshot.authorEmail === null ? isNull(comments.authorEmail) : eq(comments.authorEmail, snapshot.authorEmail),
-    snapshot.authorUrl === null ? isNull(comments.authorUrl) : eq(comments.authorUrl, snapshot.authorUrl),
-  )).returning()
-  if (!updated) throw new CommentModerationConflictError(snapshot.id)
-  return toComment(updated, true)
-}
-
-/**
- * insertComment — internal create core (subpath-private; NOT barrelled).
- * Parent validation + depth + sanitize + author-mapping + insert with explicit status.
- */
-export async function insertComment(
-  db: CommentsDb,
-  normalized: NormalizedCommentInput,
-  status: CommentStatus,
-  sanitize: (raw: string) => string,
-  opts: StoreOpts = {},
-): Promise<EntityRef> {
-  let depth = 0
-  if (normalized.parentId) {
-    const parent = await on(db).select()
-      .from(comments)
-      .where(and(eq(comments.id, normalized.parentId), inScope(opts)))
-      .limit(1)
-    if (!parent[0]) {
-      throw new CommentValidationError('parentId', `parent comment not found: ${normalized.parentId}`)
-    }
-    if (
-      parent[0].targetType !== normalized.target.type ||
-      parent[0].targetId !== normalized.target.id
-    ) {
-      throw new CommentValidationError('parentId', 'parent comment belongs to a different target')
-    }
-    depth = Math.min(parent[0].depth + 1, MAX_DEPTH)
-  }
-
-  const { createdAtMs, createdAt } = deriveCreatedAt(() => new Date().toISOString())
-  const bodyHtml = sanitize(normalized.body)
-  const id = crypto.randomUUID()
-
-  const authorKind = normalized.author.kind
-  const authorUserId = authorKind === 'user' ? normalized.author.userId : null
-  const authorName = authorKind === 'guest' ? normalized.author.name : null
-  const authorEmail = authorKind === 'guest' ? (normalized.author.email ?? null) : null
-  const authorUrl = authorKind === 'guest' ? (normalized.author.url ?? null) : null
-
-  await on(db).insert(comments).values({
-    id,
-    targetType: normalized.target.type,
-    targetId: normalized.target.id,
-    parentId: normalized.parentId ?? null,
-    depth,
-    authorKind,
-    authorUserId,
-    authorName,
-    authorEmail,
-    authorUrl,
-    body: normalized.body,
-    bodyHtml,
-    status,
-    createdAtMs,
-    createdAt,
-    editedAt: null,
-  })
-
-  return { id, target: normalized.target }
-}
-
-/**
- * post — create a new comment.
- * sanitize REQUIRED (hard-floor #1); missing/non-function → CommentSanitizationError.
- * initialStatus defaults to 'pending'; non-moderator passing non-pending → CommentAuthzError.
- * depth stored at insert: parent.depth+1 capped at MAX_DEPTH; 0 for top-level.
- * Validates parent exists + shares same target.
- */
-export async function post(
-  db: CommentsDb,
-  input: CommentInput,
-  actor: Actor | null,
-  sanitize: unknown,
-  opts: StoreOpts = {},
-): Promise<EntityRef> {
-  assertSanitize(sanitize, 'post')
-  const normalized = normalizeCommentInput(input)
-  assertCanPostAs(actor, normalized.author)
-
-  // Resolve initial status — hard-floor #3
-  let initialStatus: CommentStatus = 'pending'
-  if (normalized.initialStatus && normalized.initialStatus !== 'pending') {
-    if (!actor?.canModerate) {
-      throw new CommentAuthzError(
-        'post',
-        actor?.id ?? null,
-        '(new)',
-        `non-moderator cannot set initialStatus to '${normalized.initialStatus}'`,
-      )
-    }
-    initialStatus = normalized.initialStatus
-  } else if (normalized.initialStatus === 'pending') {
-    initialStatus = 'pending'
-  }
-
-  return insertComment(db, normalized, initialStatus, sanitize, opts)
-}
-
-/**
- * edit — update body + re-sanitize bodyHtml + bump editedAt.
- * A published comment waits for review again, unless a moderator edited it. Other statuses stay as they are.
- * sanitize REQUIRED (hard-floor #1).
- * authz: author or canModerate (hard-floor #2).
- */
-export async function edit(
-  db: CommentsDb,
-  id: string,
-  body: string,
-  actor: Actor,
-  sanitize: unknown,
-  opts: StoreOpts = {},
-): Promise<EntityRef> {
-  assertSanitize(sanitize, 'edit')
-  const row = await getRow(db, id, opts)
-  const owner = rowToAuthor(row)
-  assertCanModify(actor, 'edit', owner, id)
-
-  // Validate body
-  if (typeof body !== 'string' || !body.trim()) {
-    throw new CommentValidationError('body', 'must not be empty')
-  }
-  if (body.length > MAX_BODY_LEN) {
-    throw new CommentValidationError('body', `exceeds maximum length of ${MAX_BODY_LEN} characters`)
-  }
-
-  const bodyHtml = sanitize(body)
-  const editedAt = new Date().toISOString()
-
-  const status = actor.canModerate ? undefined : sql`CASE WHEN ${comments.status} = 'published' THEN 'pending' ELSE ${comments.status} END`
-  const [edited] = await on(db).update(comments).set({ body, bodyHtml, editedAt, status })
-    .where(and(eq(comments.id, id), inScope(opts))).returning({ id: comments.id })
-  if (!edited) throw new CommentNotFoundError(`id=${id}`)
-
-  return { id, target: { type: row.targetType, id: row.targetId } }
-}
-
-/**
- * setStatus — moderation transition.
- * Requires actor.canModerate (hard-floor #2).
- */
-export async function setStatus(
-  db: CommentsDb,
-  id: string,
-  status: CommentStatus,
-  actor: Actor,
-  opts: StoreOpts = {},
-): Promise<EntityRef> {
-  assertCanModerate(actor, 'setStatus', id)
-  const [row] = await on(db).update(comments).set({ status }).where(and(eq(comments.id, id), inScope(opts))).returning()
-  if (!row) throw new CommentNotFoundError(`id=${id}`)
-  return { id, target: { type: row.targetType, id: row.targetId } }
-}
-
-/**
- * remove — tombstone if children exist, else hard-delete (spec §3 deletion floor).
- * authz: author or canModerate (hard-floor #2).
- */
-export async function remove(
-  db: CommentsDb,
-  id: string,
-  actor: Actor,
-  opts: StoreOpts = {},
-): Promise<void> {
-  const row = await getRow(db, id, opts)
-  const owner = rowToAuthor(row)
-  assertCanModify(actor, 'remove', owner, id)
-
-  const q = on(db)
-  if (!supportsPostgresTransactions(q)) return removeRow(q, id, opts)
-  // PostgreSQL looks for replies before it waits for one that is being saved. So wait first, and then look.
-  await q.transaction(async (tx) => {
-    await tx.select({ id: comments.id }).from(comments).where(and(eq(comments.id, id), inScope(opts))).for('update')
-    await removeRow(tx, id, opts)
-  }, { isolationLevel: 'read committed' })
-}
-
-async function removeRow(db: Querier<CommentsSchema>, id: string, opts: StoreOpts): Promise<void> {
-  // Leaf — hard-delete. The delete itself looks for replies, so that one that arrives now is not in its way.
-  const isLeaf = sql`NOT EXISTS (SELECT 1 FROM ${comments} AS reply WHERE reply.parent_id = ${id})`
-  const [deleted] = await db.delete(comments).where(and(eq(comments.id, id), inScope(opts), isLeaf)).returning({ id: comments.id })
-  if (deleted) return
-
-  // TOMBSTONE: keep row, blank body+bodyHtml, status=trashed, null PII
-  await db.update(comments)
-    .set({
-      body: '',
-      bodyHtml: '',
-      status: 'trashed',
-      authorName: null,
-      authorEmail: null,
-      authorUrl: null,
-    })
-    .where(and(eq(comments.id, id), inScope(opts)))
-}
-
-/**
- * count — published-only count for "N comments" display.
- */
-export async function count(
-  db: CommentsDb,
-  target: CommentTarget,
-  opts: StoreOpts = {},
-): Promise<number> {
-  const [row] = await on(db).select({ n: countRows() })
-    .from(comments)
-    .where(
-      and(
-        eq(comments.targetType, target.type),
-        eq(comments.targetId, target.id),
-        eq(comments.status, 'published'),
-        inScope(opts),
-      ),
-    )
+async function countWhere(db: CommentsDb, condition: SQL | undefined): Promise<number> {
+  const [row] = await on(db).select({ n: countRows() }).from(comments).where(condition)
   return row?.n ?? 0
 }
 
+/** How many comments of a record are published. */
+export function count(db: CommentsDb, target: CommentTarget, options: CommentOptions = {}): Promise<number> {
+  return countWhere(db, and(isOn(target), eq(comments.status, 'published'), inScope(options)))
+}
+
+/** One comment when it is published, or `null`. Its author and moderators also get it before. */
+export async function getById(db: CommentsDb, actor: Actor | null, id: string, options: CommentOptions = {}): Promise<Comment | null> {
+  const moderator = mayModerate(actor)
+  const own = actor ? and(eq(comments.authorKind, 'user'), eq(comments.authorUserId, actor.userId)) : undefined
+  const readable = moderator ? undefined : or(eq(comments.status, 'published'), own)
+  const [row] = await on(db).select().from(comments).where(and(eq(comments.id, id), readable, inScope(options))).limit(1)
+  return row ? toComment(row, moderator) : null
+}
+
 /**
- * listForModeration — CROSS-TARGET moderation queue (spec §3 hard-floor #5).
- * NO target filter — scans all rows, filtered by status only.
- * actor REQUIRED + canModerate UNCONDITIONAL (fail-closed) — cross-target enumeration is
- * privileged even for published rows. Default status=['pending'], default order='newest'.
- * Keyset (createdAtMs, seq) is globally sound (seq = per-store bigserial — total order
- * across all targets). Guest email VISIBLE (moderator-only by construction).
+ * Saves a new comment. Pass `null` as the actor for a visitor, and who they are as `guest`. It waits for a moderator, unless your
+ * `moderator` decides.
  */
-export async function listForModeration(
-  db: CommentsDb,
-  query: ListQuery = {},
-  actor: Actor,
-  opts: StoreOpts = {},
-): Promise<Page<Comment>> {
-  // Fail-closed: cross-target enumeration is moderator-only, UNCONDITIONALLY (hard-floor #5)
-  if (!actor?.canModerate) {
-    throw new CommentAuthzError(
-      'listForModeration',
-      actor?.id ?? null,
-      '(cross-target)',
-      'cross-target moderation listing requires canModerate',
-    )
+export async function post(db: CommentsDb, actor: Actor | null, input: CommentInput, options: PostOptions): Promise<Comment> {
+  assertSanitize(options.sanitize)
+  const { target, parentId, body, guest, status: wanted } = input
+  if (actor && guest) throw new CommentValidationError('guest', 'is only for visitors who are not signed in')
+  if (!actor && !guest) throw new CommentValidationError('guest', 'a visitor needs a name')
+  if (wanted !== undefined) assertStatus(wanted)
+  if (wanted !== undefined && wanted !== 'pending') assertMayModerate(actor)
+  const comment = normalizeComment({ target, parentId, body, author: actor ? { kind: 'user', userId: actor.userId } : { ...guest!, kind: 'guest' } })
+  const status = wanted ?? (options.moderator ? await firstStatus(options.moderator, comment) : 'pending')
+
+  const createdAtMs = Date.now(), { author } = comment
+  const written = {
+    id: crypto.randomUUID(),
+    targetType: comment.target.type,
+    targetId: comment.target.id,
+    parentId: comment.parentId,
+    authorKind: author.kind,
+    authorUserId: author.kind === 'user' ? author.userId : null,
+    authorName: author.kind === 'guest' ? author.name : null,
+    authorEmail: author.kind === 'guest' ? author.email ?? null : null,
+    authorUrl: author.kind === 'guest' ? author.url ?? null : null,
+    body: comment.body,
+    bodyHtml: options.sanitize(comment.body),
+    status,
+    createdAtMs,
+    createdAt: new Date(createdAtMs).toISOString(),
+    editedAt: null,
   }
+  return change(db, actor, options, async (q) => {
+    const parent = comment.parentId === null ? undefined : await readRow(q, comment.parentId, options, 'key share')
+    if (comment.parentId !== null && !parent) throw new CommentValidationError('parentId', 'there is no such comment')
+    if (parent && (parent.targetType !== written.targetType || parent.targetId !== written.targetId)) {
+      throw new CommentValidationError('parentId', 'is a comment on another record')
+    }
+    const row = { ...written, depth: parent ? Math.min(parent.depth + 1, MAX_DEPTH) : 0 }
+    return {
+      checks: parent ? [sql`EXISTS (SELECT 1 FROM comments WHERE id = ${parent.id})`] : [],
+      writes: [q.insert(comments).values(row)],
+      changes: [{ action: 'comment.posted', before: null, after: row }],
+      result: toComment(row, mayModerate(actor)),
+    }
+  })
+}
 
-  const order = query.order ?? 'newest'
-  const limit = clampLimit(query.limit)
-
-  // Resolve statuses — default to the moderation queue (pending); empty array never widens
-  let requestedStatuses: CommentStatus[] = query.status
-    ? Array.isArray(query.status) ? query.status : [query.status]
-    : ['pending']
-  if (requestedStatuses.length === 0) requestedStatuses = ['pending']
-
-  // Status filter ONLY — no target predicate (cross-target)
-  const filters = [
-    requestedStatuses.length === 1
-      ? eq(comments.status, requestedStatuses[0]!)
-      : or(...requestedStatuses.map((s) => eq(comments.status, s)))!,
-  ]
-
-  const total = query.withTotal ? { total: await countWhere(db, and(...filters, inScope(opts))) } : {}
-  if (query.cursor) {
-    filters.push(keysetFilter(order, decodeCursor(query.cursor)))
+async function firstStatus(moderator: CommentModerator, comment: Parameters<typeof classify>[1]): Promise<CommentStatus> {
+  try {
+    return await classify(moderator, comment)
+  } catch {
+    console.warn({ event: 'comment_moderation_failed', code: 'COMMENT_MODERATION' })
+    return 'pending'
   }
+}
 
-  const rows = await on(db).select()
-    .from(comments)
-    .where(and(...filters, inScope(opts)))
-    .orderBy(
-      ...(order === 'oldest'
-        ? [comments.createdAtMs, comments.seq]
-        : [sql`${comments.createdAtMs} desc`, sql`${comments.seq} desc`]),
-    )
-    .limit(limit + 1)
+/** Changes the text. A published comment waits for a moderator again, unless a moderator changed it. */
+export async function edit(db: CommentsDb, actor: Actor, id: string, body: string, options: TextOptions): Promise<Comment> {
+  assertSanitize(options.sanitize)
+  return changeRow(db, actor, id, options, 'comment.edited', (row) => {
+    assertMayChange(actor, authorOf(row, false))
+    assertBody(body)
+    const status = row.status === 'published' && !mayModerate(actor) ? 'pending' : row.status
+    return { body, bodyHtml: options.sanitize(body), editedAt: new Date().toISOString(), status }
+  })
+}
 
-  const hasMore = rows.length > limit
-  const pageRows = hasMore ? rows.slice(0, limit) : rows
-  const items = pageRows.map((r) => toComment(r, true)) // canModerate by construction
+/** For moderators. */
+export async function setStatus(db: CommentsDb, actor: Actor, id: string, status: CommentStatus, options: ChangeOptions = {}): Promise<Comment> {
+  assertMayModerate(actor)
+  assertStatus(status)
+  return changeRow(db, actor, id, options, 'comment.moderated', () => ({ status }))
+}
 
-  let nextCursor: string | null = null
-  if (hasMore && pageRows.length > 0) {
-    const last = pageRows[pageRows.length - 1]!
-    nextCursor = encodeCursor({ createdAtMs: last.createdAtMs, seq: last.seq })
-  }
+/** Asks your moderator about a comment that is there already. When the comment changes meanwhile, it stays as it is. */
+export async function moderate(db: CommentsDb, actor: Actor, id: string, moderator: CommentModerator, options: ChangeOptions = {}): Promise<Comment> {
+  assertMayModerate(actor)
+  const asked = await readRow(on(db), id, options)
+  if (!asked) throw new CommentNotFoundError(`id=${id}`)
+  const status = await classify(moderator, toComment(asked, true))
+  return changeRow(db, actor, id, options, 'comment.moderated', (row) => {
+    if (JSON.stringify(row) !== JSON.stringify(asked)) throw new CommentModerationConflictError(id)
+    return { status }
+  }, () => new CommentModerationConflictError(id))
+}
 
-  return { items, nextCursor, ...total }
+/** Deletes a comment. When it has answers, only its text and what a guest said about themselves go, so that the answers keep their place. */
+export async function remove(db: CommentsDb, actor: Actor, id: string, options: ChangeOptions = {}): Promise<void> {
+  await change(db, actor, options, async (q) => {
+    const row = await readRow(q, id, options, 'update')
+    if (!row) throw new CommentNotFoundError(`id=${id}`)
+    assertMayChange(actor, authorOf(row, false))
+    const [answer] = await q.select({ id: comments.id }).from(comments).where(eq(comments.parentId, id)).limit(1)
+    const hasAnswers = sql`EXISTS (SELECT 1 FROM comments WHERE parent_id = ${id})`
+    const left = answer ? { ...row, body: '', bodyHtml: '', status: 'trashed' as const, authorName: null, authorEmail: null, authorUrl: null } : null
+    return {
+      checks: [sql`EXISTS (SELECT 1 FROM comments WHERE id = ${id})`, answer ? hasAnswers : sql`NOT ${hasAnswers}`],
+      writes: [left
+        ? q.update(comments).set({ body: '', bodyHtml: '', status: 'trashed', authorName: null, authorEmail: null, authorUrl: null }).where(eq(comments.id, id))
+        : q.delete(comments).where(eq(comments.id, id))],
+      changes: [{ action: 'comment.removed', before: row, after: left }],
+      result: undefined,
+    }
+  })
 }
 
 /** Deletes all comments on a record, for example because the record itself is deleted. For moderators. */
-export async function removeTarget(db: CommentsDb, target: CommentTarget, actor: Actor, opts: StoreOpts = {}): Promise<void> {
-  assertCanModerate(actor, 'removeTarget', target.id)
-  const q = on(db), onTarget = and(eq(comments.targetType, target.type), eq(comments.targetId, target.id), inScope(opts))
-  if (!supportsPostgresTransactions(q)) {
-    await on(db).delete(comments).where(onTarget)
-    return
-  }
-  // As in `remove`: first wait for the replies that are being saved, and then delete them too.
-  await q.transaction(async (tx) => {
-    await tx.select({ id: comments.id }).from(comments).where(onTarget).for('update')
-    await tx.delete(comments).where(onTarget)
-  }, { isolationLevel: 'read committed' })
+export async function removeTarget(db: CommentsDb, actor: Actor, target: CommentTarget, options: ChangeOptions = {}): Promise<void> {
+  assertMayModerate(actor)
+  const all = and(isOn(target), inScope(options))
+  const removed = (rows: readonly Row[]) => rows.map((row) => ({ action: 'comment.removed' as const, before: row, after: null }))
+  await change(db, actor, options, async (q) => {
+    if (!isD1Client(db)) {
+      // This waits for the answers that are being saved. Only the next query sees them, so that one says what was deleted.
+      await q.select({ id: comments.id }).from(comments).where(all).for('update')
+      return { checks: [], writes: [], changes: removed(await q.delete(comments).where(all).returning()), result: undefined }
+    }
+    const rows = options.onChange ? await q.select().from(comments).where(all) : []
+    return {
+      checks: options.onChange ? [sql`(SELECT count(*) FROM ${comments} WHERE ${all}) = ${rows.length}`] : [],
+      writes: [q.delete(comments).where(all)],
+      changes: removed(rows),
+      result: undefined,
+    }
+  })
 }
 
-// Helper: extract CommentAuthor from a row (used for authz checks)
-function rowToAuthor(row: Row): CommentAuthor {
-  if (row.authorKind === 'user') {
-    return { kind: 'user', userId: row.authorUserId ?? '' }
-  }
-  return { kind: 'guest', name: row.authorName ?? '' }
+function assertStatus(status: unknown): void {
+  if (!STATUSES.includes(status as CommentStatus)) throw new CommentValidationError('status', `must be ${STATUSES.join(', ')}`)
+}
+
+async function readRow(q: Querier<CommentsSchema>, id: string, options: CommentOptions, lock?: 'update' | 'key share'): Promise<Row | undefined> {
+  const query = q.select().from(comments).where(and(eq(comments.id, id), inScope(options))).limit(1)
+  return (await (lock && !isD1Client(q) ? query.for(lock) : query))[0]
+}
+
+type Values = Partial<Pick<Row, 'body' | 'bodyHtml' | 'editedAt' | 'status'>>
+
+function changeRow(
+  db: CommentsDb, actor: Actor, id: string, options: ChangeOptions, action: CommentChange['action'],
+  decide: (row: Row) => Values, gone: () => Error = () => new CommentNotFoundError(`id=${id}`),
+): Promise<Comment> {
+  return change(db, actor, options, async (q) => {
+    const row = await readRow(q, id, options, 'update')
+    if (!row) throw gone()
+    const values = decide(row), after = { ...row, ...values }
+    return {
+      checks: [sql`EXISTS (SELECT 1 FROM comments WHERE id = ${id} AND seq = ${row.seq} AND status = ${row.status} AND body = ${row.body} AND body_html = ${row.bodyHtml} AND edited_at IS ${row.editedAt})`],
+      writes: [q.update(comments).set(values).where(eq(comments.id, id))],
+      changes: [{ action, before: row, after }],
+      result: toComment(after, mayModerate(actor)),
+    }
+  })
+}
+
+interface Planned<T> {
+  /** What has to be true still when the writes run. D1 checks it in the same batch, PostgreSQL has locked the rows. */
+  readonly checks: readonly SQL[]
+  readonly writes: readonly SQLWrapper[]
+  readonly changes: readonly { action: CommentChange['action']; before: Omit<Row, 'seq'> | null; after: Omit<Row, 'seq'> | null }[]
+  readonly result: T
+}
+
+/** Saves a change together with the queries of `onChange`. On D1 a plan only reads, because it can be asked for more than once. */
+function change<T>(db: CommentsDb, actor: Actor | null, { onChange }: ChangeOptions, plan: (q: Querier<CommentsSchema>) => Promise<Planned<T>>): Promise<T> {
+  return writeOnce(db, {}, async (reader) => {
+    const { checks, writes, changes, result } = await plan(reader as unknown as Querier<CommentsSchema>)
+    const at = new Date()
+    const more = onChange ? changes.flatMap(({ action, before, after }) => {
+      const { id, targetType, targetId } = (after ?? before)!
+      return onChange({
+        action, id, target: { type: targetType, id: targetId }, userId: actor?.userId ?? null, at,
+        before: before && toComment(before, true), after: after && toComment(after, true),
+      })
+    }) : []
+    return { checks, writes: [...writes, ...more], result }
+  })
 }

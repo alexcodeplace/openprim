@@ -12,7 +12,7 @@ const baseGroup: FieldGroup = {
 
 function GroupHost({ initial=baseGroup }:{initial?:FieldGroup}) {
   const [value,setValue]=useState(initial)
-  return <><FieldGroupDefinitionBuilder value={value} onChange={setValue}/><output data-testid="group-value">{JSON.stringify(value)}</output></>
+  return <><FieldGroupDefinitionBuilder value={value} onValueChange={setValue}/><output data-testid="group-value">{JSON.stringify(value)}</output></>
 }
 function FieldsHost({ initial }:{initial:readonly AnyFieldDefinition[]}) {
   const [value,setValue]=useState(initial)

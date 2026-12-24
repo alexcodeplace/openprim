@@ -1,65 +1,44 @@
 import { useEffect } from 'react'
 import type { Metric } from 'web-vitals'
 
-type MetricName = 'LCP' | 'INP' | 'CLS' | 'FCP' | 'TTFB'
-
 export interface ReportedMetric {
-  name: MetricName
+  name: 'LCP' | 'INP' | 'CLS' | 'FCP' | 'TTFB'
   value: number
-  rating: string
-  route: string
+  rating: 'good' | 'needs-improvement' | 'poor'
+  /** The page where it began. Without `?` and `#` and what follows, because private things can stand there. */
+  path: string
 }
 
-export interface VitalsReporter {
-  report(metric: ReportedMetric): void
-}
+/** The address of your server, or a function that gets each number. */
+export type VitalsTarget = string | ((metric: ReportedMetric) => void)
 
 export interface WebVitalsBeaconProps {
-  reporter: VitalsReporter
+  to: VitalsTarget
 }
 
-let hasRegisteredVitals = false
+let started = false
 
-function currentRoute(): string {
-  if (typeof window === 'undefined') {
-    return '/'
-  }
-
-  return `${window.location.pathname}${window.location.search}${window.location.hash}`
+function send(to: VitalsTarget, metric: ReportedMetric): void {
+  if (typeof to === 'function') to(metric)
+  // The browser sends this also when the page closes. Most numbers are ready only then.
+  else navigator.sendBeacon(to, new Blob([JSON.stringify(metric)], { type: 'application/json' }))
 }
 
-function createMetricReporter(reporter: VitalsReporter, route: string) {
-  return (metric: Metric): void => {
-    reporter.report({
-      name: metric.name as MetricName,
-      value: metric.value,
-      rating: metric.rating,
-      route,
-    })
-  }
-}
-
-export async function reportWebVitals(reporter: VitalsReporter): Promise<void> {
-  const route = currentRoute()
-  const send = createMetricReporter(reporter, route)
+/** Starts to measure, and sends each number as it is ready. For a page without React. */
+export async function reportWebVitals(to: VitalsTarget): Promise<void> {
+  const path = window.location.pathname
+  const report = ({ name, value, rating }: Metric) => send(to, { name, value, rating, path })
   const { onCLS, onFCP, onINP, onLCP, onTTFB } = await import('web-vitals')
-
-  onCLS(send)
-  onFCP(send)
-  onINP(send)
-  onLCP(send)
-  onTTFB(send)
+  for (const measure of [onCLS, onFCP, onINP, onLCP, onTTFB]) measure(report)
 }
 
-export function WebVitalsBeacon({ reporter }: WebVitalsBeaconProps): null {
+/** Sends how fast this page was for the person in front of it. Put it on the page once. */
+export function WebVitalsBeacon({ to }: WebVitalsBeaconProps): null {
   useEffect(() => {
-    if (hasRegisteredVitals) {
-      return
-    }
-
-    hasRegisteredVitals = true
-    void reportWebVitals(reporter)
-  }, [reporter])
-
+    if (started) return
+    started = true
+    // Somebody can block the library. Then there is nothing to measure.
+    reportWebVitals(to).catch(() => undefined)
+  }, [to])
   return null
 }

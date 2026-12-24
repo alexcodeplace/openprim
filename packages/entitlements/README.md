@@ -1,6 +1,6 @@
 # @openprim/entitlements
 
-Entitlements for your plans: who's on which plan, until when, and what it includes.
+It knows which plan a customer has, until when, and what the plan includes. Ask `can` before you show a feature, and `quota` for a number, such as how many seats they get.
 
 More on the package page: [openprim.net/packages/entitlements](https://openprim.net/packages/entitlements)
 
@@ -10,9 +10,9 @@ npm install @openprim/entitlements @openprim/db drizzle-orm @electric-sql/pglite
 
 ```ts
 import { createEntitlements, entitlementsSchema, entitlementTierGrants, pushSchema } from '@openprim/entitlements'
-import { createPgliteClient } from '@openprim/db/postgres/pglite'
+import { pglite } from '@openprim/db/pglite'
 
-const db = createPgliteClient({ schema: entitlementsSchema })
+const db = pglite(entitlementsSchema)
 await pushSchema(db) // creates the tables, once
 const entitlements = createEntitlements({ db })
 

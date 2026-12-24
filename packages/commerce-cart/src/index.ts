@@ -6,5 +6,5 @@ export {
   isMixedCurrencyError,
 } from './errors.js'
 export { cartReduce, groupByVendor } from './reduce.js'
-export type { CartStore } from './store.js'
-export type { Cart, CartAction, CartLine, PriceSnapshot } from './types.js'
+export type { CartOwner, CartStore } from './store.js'
+export type { Cart, CartAction, CartLine, CartRequest, PriceSnapshot } from './types.js'

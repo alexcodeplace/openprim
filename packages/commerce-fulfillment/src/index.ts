@@ -20,6 +20,7 @@ export type {
 export {
   FulfillmentValidationError,
   VoucherAlreadyRedeemedError,
+  VoucherCodeError,
   VoucherExpiredError,
   VoucherWrongVendorError,
   VoucherRefundedError,
@@ -29,6 +30,7 @@ export {
   DownloadNotFoundError,
   isFulfillmentValidationError,
   isVoucherAlreadyRedeemedError,
+  isVoucherCodeError,
   isVoucherExpiredError,
   isVoucherWrongVendorError,
   isVoucherRefundedError,
@@ -61,22 +63,21 @@ export {
   type LineFulfillmentOutcome,
   type FulfillmentResult,
   type FulfillmentNotification,
-  type Actor,
   type BuyerRef,
   type Order,
   type OrderLine,
   type ProductKind,
 } from './types.js'
-export { grantDigitalAccess, issueDownloadToken } from './digital.js'
-export { decideRedemption, issueVoucher, redeemVoucher } from './voucher.js'
-export type { RedeemDecision, RedeemEvent } from './voucher.js'
-export {
-  createShipment,
-  buyShippingLabel,
-  handleCarrierWebhook,
-  markSent,
-  trackShipment,
-  type MarkSentInput,
-  type MarkSentResult,
-} from './physical.js'
-export { ManualShipmentError, isManualShipmentError, type ManualShipmentErrorCode } from './manual/errors.js'
+export { grantDigitalAccess } from './digital/grant.js'
+export { issueDownloadToken } from './digital/token.js'
+export { decideRedemption, type RedeemDecision, type RedeemEvent } from './voucher/decide.js'
+export { createVoucherCodes, type VoucherCodes, type VoucherCodeTime } from './voucher/codes.js'
+export { issueVoucher } from './voucher/issue.js'
+export { redeemVoucher } from './voucher/redeem.js'
+export { createShipment } from './physical/shipment.js'
+export { buyShippingLabel } from './physical/label.js'
+export { handleCarrierWebhook } from './physical/webhook.js'
+export { markSent, type MarkSentInput, type MarkSentResult } from './physical/mark-sent.js'
+export { trackShipment } from './physical/track.js'
+export { ManualShipmentError, isManualShipmentError, type ManualShipmentErrorCode } from './physical/errors.js'
+export { fulfillmentLineStepId } from './line-step.js'

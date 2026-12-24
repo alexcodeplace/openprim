@@ -1,4 +1,4 @@
-import { describe, expect, expectTypeOf, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import {
   AllModelsFailedError,
   AuthError,
@@ -7,8 +7,6 @@ import {
   TransientError,
   assertUsageBoundary,
   executeWithFallback,
-  getAdapter,
-  setAdapterFactories,
   withTimeout,
   type AIAdapter,
   type AIRequest,
@@ -198,60 +196,6 @@ describe('AIResponse.usage boundary', () => {
     expect(result.usage.promptTokens).toBe(1)
     expect(result.usage.completionTokens).toBe(2)
     expect(Object.keys(result.usage).sort()).toEqual(['completionTokens', 'promptTokens'])
-  })
-})
-
-describe('getAdapter', () => {
-  it('returns a cred-bound adapter from the registry', () => {
-    setAdapterFactories({
-      'openai-compat': (creds) => ({
-        provider: 'openai-compat',
-        async call() {
-          return {
-            content: String((creds as { apiKey: string }).apiKey),
-            model: 'm',
-            provider: 'openai-compat',
-            usage: { promptTokens: 0, completionTokens: 0 },
-          }
-        },
-      }),
-    })
-    const adapter = getAdapter('openai-compat', { apiKey: 'secret' })
-    expect(adapter.provider).toBe('openai-compat')
-  })
-
-  it('preserves historical generation factory parameter introspection', () => {
-    const factories: Parameters<typeof setAdapterFactories>[0] = {
-      'openai-compat': () => okAdapter(),
-    }
-    setAdapterFactories(factories)
-    const adapter: ReturnType<typeof getAdapter> = getAdapter('openai-compat', {})
-    expectTypeOf<Parameters<typeof setAdapterFactories>[0]>().toEqualTypeOf<import('./index.js').AIAdapterFactories>()
-    expectTypeOf<Parameters<typeof getAdapter>[0]>().toEqualTypeOf<import('./index.js').AIProvider>()
-    expectTypeOf<ReturnType<typeof getAdapter>>().toEqualTypeOf<AIAdapter>()
-    expect(adapter.provider).toBe('ok')
-  })
-
-  it('unregisters an explicitly undefined generation factory without clearing other providers', () => {
-    const keep = okAdapter()
-    setAdapterFactories({ 'openai-compat': () => keep, anthropic: () => okAdapter() })
-    setAdapterFactories({ anthropic: undefined })
-    expect(() => getAdapter('anthropic', {})).toThrow(FatalError)
-    expect(getAdapter('openai-compat', {})).toBe(keep)
-    expect(() => setAdapterFactories({ anthropic: undefined })).not.toThrow()
-  })
-
-  it('validates a factory update before applying any of its entries', () => {
-    const previous = okAdapter()
-    setAdapterFactories({ 'openai-compat': () => previous })
-    const invalid = { 'openai-compat': () => okAdapter('changed'), anthropic: null } as unknown as import('./index.js').AIAdapterFactories
-    expect(() => setAdapterFactories(invalid)).toThrow(FatalError)
-    expect(getAdapter('openai-compat', {})).toBe(previous)
-  })
-
-  it('throws FatalError for unregistered providers', () => {
-    setAdapterFactories({})
-    expect(() => getAdapter('google', { apiKey: 'x' })).toThrow(FatalError)
   })
 })
 

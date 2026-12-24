@@ -80,10 +80,9 @@ describe('grantDigitalAccess (real Postgres)', () => {
     const [grantA, grantB] = await Promise.all([txA, txB])
     expect(grantA.id).toBe(grantB.id)
 
-    const countRes = (await db.execute(sql`
+    const rows = await db.execute<{ count: number }>(sql`
       SELECT COUNT(*)::int AS count FROM access_grant WHERE order_id = ${ORDER_ID}::uuid
-    `)) as unknown as { rows?: Array<{ count: number }> } | Array<{ count: number }>
-    const rows = (Array.isArray(countRes) ? countRes : countRes.rows) ?? []
+    `)
     expect(Number(rows[0]?.count)).toBe(1)
   })
 
@@ -102,10 +101,9 @@ describe('grantDigitalAccess (real Postgres)', () => {
     expect(second.id).toBe(first.id)
     expect(second.ownerKey).toBe(first.ownerKey)
 
-    const countRes = (await db.execute(sql`
+    const rows = await db.execute<{ count: number }>(sql`
       SELECT COUNT(*)::int AS count FROM access_grant WHERE order_id = ${orderId}::uuid
-    `)) as unknown as { rows?: Array<{ count: number }> } | Array<{ count: number }>
-    const rows = (Array.isArray(countRes) ? countRes : countRes.rows) ?? []
+    `)
     expect(Number(rows[0]?.count)).toBe(1)
   })
 
@@ -124,10 +122,9 @@ describe('grantDigitalAccess (real Postgres)', () => {
       ).rejects.toSatisfy((e) => isFulfillmentValidationError(e))
     }
 
-    const countRes = (await db.execute(sql`
+    const rows = await db.execute<{ count: number }>(sql`
       SELECT COUNT(*)::int AS count FROM access_grant WHERE order_id = ${orderId}::uuid
-    `)) as unknown as { rows?: Array<{ count: number }> } | Array<{ count: number }>
-    const rows = (Array.isArray(countRes) ? countRes : countRes.rows) ?? []
+    `)
     expect(Number(rows[0]?.count)).toBe(0)
   })
 })

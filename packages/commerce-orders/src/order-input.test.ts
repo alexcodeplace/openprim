@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from 'vitest'
-import { createPgliteClient } from '@openprim/db/pglite'
+import { pglite } from '@openprim/db/pglite'
 import { createOrder } from './create-order.js'
 import { isOrderChargeConflictError, isOrderIdempotencyConflictError, isOrderIntegrityError, isOrderValidationError } from './errors.js'
 import { markPaid } from './mark-paid.js'
@@ -14,7 +14,7 @@ const input = (over: Partial<OrderInput> = {}): OrderInput => ({
 })
 
 describe('createOrder with only what the shop knows', () => {
-  const db = createPgliteClient({ schema: ordersSchema })
+  const db = pglite(ordersSchema)
   beforeAll(async () => { await pushSchema(db) }, 60_000)
   const create = (over: Partial<OrderInput> = {}) => db.transaction((tx) => createOrder(tx, input(over)))
 

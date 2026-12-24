@@ -7,7 +7,7 @@ import { addMenuItem, moveMenuItem, removeMenuItem, reorderMenuItems, updateMenu
 import { getMenuTree } from './read.js'
 import { saveMenu } from './save.js'
 
-const admin = { id: 'admin', canManageMenus: true }
+const admin = { userId: 'admin', capabilities: ['menus.manage'] }
 // poolMax > 1: concurrent calls get their own connections, so the pool does not serialize them.
 const h = await makePgHarness({ poolMax: 4 })
 
@@ -135,19 +135,25 @@ it('allocates distinct positions when connections append siblings concurrently',
   expect(Object.values(await positions(menu.id)).sort((a, b) => a - b)).toEqual([0, 1, 2, 3, 4, 5])
 })
 
-it('keeps query-only menu edits working and validates positions before rewriting siblings', async () => {
+it('refuses a client without transactions, and changes nothing', async () => {
   const queryOnly = new Proxy(h.db, {
     get: (target, property, receiver) => property === 'transaction' ? undefined : Reflect.get(target, property, receiver),
   })
-  const menu = await createMenu(queryOnly, admin, { key: 'query-only', label: 'Query only' })
-  const root = await addMenuItem(queryOnly, admin, menu.id, { label: 'Root', target: { kind: 'url', url: '/root' } })
-  const leaf = await addMenuItem(queryOnly, admin, menu.id, { label: 'Leaf', target: { kind: 'url', url: '/leaf' } })
-  await reorderMenuItems(queryOnly, admin, menu.id, null, [leaf.id, root.id])
-  await expect(moveMenuItem(queryOnly, admin, leaf.id, { newParentId: root.id, newPosition: Number.NaN }))
-    .rejects.toMatchObject({ field: 'newPosition' })
-  expect(await positions(menu.id)).toEqual({ [leaf.id]: 0, [root.id]: 1 })
-  await moveMenuItem(queryOnly, admin, leaf.id, { newParentId: root.id, newPosition: 0 })
-  await removeMenuItem(queryOnly, admin, leaf.id)
-  await deleteMenu(queryOnly, admin, menu.id)
-  expect(await positions(menu.id)).toEqual({})
+  const menu = await createMenu(h.db, admin, { key: 'query-only', label: 'Query only' })
+  const root = await addMenuItem(h.db, admin, menu.id, { label: 'Root', target: { kind: 'url', url: '/root' } })
+  for (const change of [
+    () => createMenu(queryOnly, admin, { key: 'other', label: 'Other' }),
+    () => addMenuItem(queryOnly, admin, menu.id, { label: 'Leaf', target: { kind: 'url', url: '/leaf' } }),
+    () => removeMenuItem(queryOnly, admin, root.id),
+    () => deleteMenu(queryOnly, admin, menu.id),
+  ]) await expect(change()).rejects.toThrow('neon(url, schema)')
+  expect(await positions(menu.id)).toEqual({ [root.id]: 0 })
+})
+
+it('checks a position before it moves anything', async () => {
+  const menu = await createMenu(h.db, admin, { key: 'wrong-position', label: 'Wrong position' })
+  const root = await addMenuItem(h.db, admin, menu.id, { label: 'Root', target: { kind: 'url', url: '/root' } })
+  const leaf = await addMenuItem(h.db, admin, menu.id, { label: 'Leaf', target: { kind: 'url', url: '/leaf' } })
+  await expect(moveMenuItem(h.db, admin, leaf.id, { newParentId: root.id, newPosition: Number.NaN })).rejects.toMatchObject({ field: 'newPosition' })
+  expect(await positions(menu.id)).toEqual({ [root.id]: 0, [leaf.id]: 1 })
 })

@@ -49,7 +49,6 @@ export interface FieldsHeadlessSchema {
 export interface FieldsHeadlessSchemaOptions { readonly registry?:FieldTypeRegistry; readonly codeRegistry?:CodeFieldsRegistrySnapshot }
 export type FieldsHeadlessErrorCode='invalid-registry'|'invalid-definition'|'integrity'
 export class FieldsHeadlessError extends Error { override readonly name='FieldsHeadlessError';constructor(readonly code:FieldsHeadlessErrorCode,readonly detail:string,readonly field?:string){super(`fields headless ${code}: ${detail}${field?` (${field})`:''}`)} }
-export function isFieldsHeadlessError(error:unknown):error is FieldsHeadlessError{return error instanceof FieldsHeadlessError}
 
 interface GroupRow extends Record<string,unknown>{key:string;origin:'code'|'db'|'import';version:number|string;active:boolean|number;currentRevision:number|string;definition:unknown}
 interface OptionRow extends Record<string,unknown>{key:string;origin:'code'|'db'|'import';version:number|string;active:boolean|number;currentRevision:number|string;definition:unknown}

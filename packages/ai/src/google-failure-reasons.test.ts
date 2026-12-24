@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { makeGoogleAdapter } from './google.js'
+import { google } from './google.js'
 import {
   AuthError, FatalError, GenerationResponseError, QuotaExhaustedError, RateLimitError, TransientError,
   PROVIDER_DETAIL_REASONS, PROVIDER_STATUSES, providerFailureOf, withTimeout, type AIRequest,
@@ -45,7 +45,7 @@ describe('Google failure reasons', () => {
     ['Google overloaded (503)', 503, googleError(503, 'UNAVAILABLE', 'The model is overloaded. Please try again later.'), TransientError, 'unavailable'],
   ] as const)('%s', async (_label, status, body, Type, reason) => {
     vi.stubGlobal('fetch', answer(status, body))
-    const failure = await failureOf(makeGoogleAdapter({ apiKey: KEY }).callWithMetadata(request))
+    const failure = await failureOf(google(KEY).callWithMetadata(request))
     expect(failure).toBeInstanceOf(Type)
     expect(failure.message).toBe('Google generation request failed')
     const sent = (body as { error?: { status?: string; message?: string; details?: { reason: string }[] } }).error
@@ -58,21 +58,21 @@ describe('Google failure reasons', () => {
 
   it('an error answer with no JSON keeps its HTTP status', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response('<html>bad gateway</html>', { status: 502 })))
-    const failure = await failureOf(makeGoogleAdapter({ apiKey: KEY }).callWithMetadata(request))
+    const failure = await failureOf(google(KEY).callWithMetadata(request))
     expect(failure).toBeInstanceOf(TransientError)
     expect(failure.failure).toEqual({ reason: 'unavailable', httpStatus: 502 })
   })
 
   it('Google unreachable is a network failure', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('fetch failed ' + KEY) }))
-    const failure = await failureOf(makeGoogleAdapter({ apiKey: KEY }).callWithMetadata(request))
+    const failure = await failureOf(google(KEY).callWithMetadata(request))
     expect(failure).toBeInstanceOf(TransientError)
     expect(failure.failure).toEqual({ reason: 'network' })
   })
 
   it('a successful answer that is not JSON is an invalid response', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response('{')))
-    const failure = await failureOf(makeGoogleAdapter({ apiKey: KEY }).callWithMetadata(request))
+    const failure = await failureOf(google(KEY).callWithMetadata(request))
     expect(failure).toBeInstanceOf(GenerationResponseError)
     expect(failure.failure).toEqual({ reason: 'invalid_response' })
   })
@@ -80,7 +80,7 @@ describe('Google failure reasons', () => {
   it("never carries the key or Google's message", async () => {
     const other = 'AIzaSyOtherOtherOtherOtherOtherOther9876'
     vi.stubGlobal('fetch', answer(400, googleError(400, 'INVALID_ARGUMENT', `bad ${KEY} and ${other} at https://x.invalid/v1?key=${KEY}&alt=json`)))
-    const failure = await failureOf(makeGoogleAdapter({ apiKey: KEY }).callWithMetadata(request))
+    const failure = await failureOf(google(KEY).callWithMetadata(request))
     expect(failure.failure).toEqual({ reason: 'bad_request', httpStatus: 400, status: 'INVALID_ARGUMENT' })
     const serialized = JSON.stringify(failure) + String(failure) + failure.message
     expect(serialized).not.toContain(KEY)
@@ -108,7 +108,7 @@ describe('Google failure reasons', () => {
           ],
         },
       }))
-      const failure = await failureOf(makeGoogleAdapter({ apiKey: KEY }).callWithMetadata(echoing))
+      const failure = await failureOf(google(KEY).callWithMetadata(echoing))
       expect(failure).toBeInstanceOf(FatalError)
       // Only closed values: an ErrorInfo reason Google may add later is the generic OTHER.
       expect(failure.failure).toEqual({ reason: 'bad_request', httpStatus: 400, status: 'INVALID_ARGUMENT', detailReason: 'OTHER' })
@@ -117,17 +117,17 @@ describe('Google failure reasons', () => {
 
     it('a status word or reason made of the prompt is left out', async () => {
       vi.stubGlobal('fetch', answer(400, { error: { code: 400, status: 'DANA_AFTER_SIX', message: PROMPT, details: [{ reason: 'ROTHSCHILD_PENTHOUSE' }] } }))
-      const failure = await failureOf(makeGoogleAdapter({ apiKey: KEY }).call(echoing))
+      const failure = await failureOf(google(KEY).call(echoing))
       expect(failure.failure).toEqual({ reason: 'bad_request', httpStatus: 400, detailReason: 'OTHER' })
       expect(leaks(failure)).toEqual([])
     })
 
     it('the text call and the model list keep only the codes too', async () => {
       vi.stubGlobal('fetch', answer(503, googleError(503, 'UNAVAILABLE', PROMPT, ['ROTHSCHILD'])))
-      const call = await failureOf(makeGoogleAdapter({ apiKey: KEY }).call(echoing))
+      const call = await failureOf(google(KEY).call(echoing))
       expect(call.failure).toEqual({ reason: 'unavailable', httpStatus: 503, status: 'UNAVAILABLE', detailReason: 'OTHER' })
       expect(leaks(call)).toEqual([])
-      const list = await failureOf(makeGoogleAdapter({ apiKey: KEY }).listModels())
+      const list = await failureOf(google(KEY).listModels())
       expect(leaks(list)).toEqual([])
     })
 
@@ -135,7 +135,7 @@ describe('Google failure reasons', () => {
       const createClient = () => ({ models: { generateContent: async () => {
         throw Object.assign(new Error(JSON.stringify({ error: { code: 429, status: 'RESOURCE_EXHAUSTED', message: PROMPT, details: [{ reason: 'RATE_LIMIT_EXCEEDED' }] } })), { status: 429 })
       } } })
-      const failure = await failureOf(makeGoogleAdapter({ apiKey: KEY, createClient } as never).call(echoing))
+      const failure = await failureOf(google(KEY, { createClient } as never).call(echoing))
       expect(failure).toBeInstanceOf(QuotaExhaustedError)
       expect(failure.failure).toEqual({ reason: 'quota', httpStatus: 429, status: 'RESOURCE_EXHAUSTED', detailReason: 'RATE_LIMIT_EXCEEDED' })
       expect(leaks(failure)).toEqual([])
@@ -144,7 +144,7 @@ describe('Google failure reasons', () => {
     it("an injected client's typed error with its own fields keeps only the allowed ones", async () => {
       const typed = new TransientError('x', 'google', undefined, { reason: 'unavailable', httpStatus: 503, status: 'UNAVAILABLE', providerMessage: PROMPT, detailReason: 'DANA' } as never)
       const createClient = () => ({ models: { generateContent: async () => { throw typed } } })
-      const failure = await failureOf(makeGoogleAdapter({ apiKey: KEY, createClient } as never).call(echoing))
+      const failure = await failureOf(google(KEY, { createClient } as never).call(echoing))
       expect(failure.failure).toEqual({ reason: 'unavailable', httpStatus: 503, status: 'UNAVAILABLE', detailReason: 'OTHER' })
       expect(leaks(failure)).toEqual([])
     })
@@ -171,21 +171,21 @@ describe('Google failure reasons', () => {
 
   it('billing off by its ErrorInfo reason (BILLING_DISABLED), whatever the message says', async () => {
     vi.stubGlobal('fetch', answer(403, googleError(403, 'PERMISSION_DENIED', 'The request was refused.', ['BILLING_DISABLED'])))
-    const failure = await failureOf(makeGoogleAdapter({ apiKey: KEY }).callWithMetadata(request))
+    const failure = await failureOf(google(KEY).callWithMetadata(request))
     expect(failure).toBeInstanceOf(AuthError)
     expect(failure.failure).toEqual({ reason: 'billing', httpStatus: 403, status: 'PERMISSION_DENIED', detailReason: 'BILLING_DISABLED' })
   })
 
   it('the model list carries the reason too', async () => {
     vi.stubGlobal('fetch', answer(403, googleError(403, 'PERMISSION_DENIED', 'Generative Language API has not been used in project 123 before or it is disabled.', ['SERVICE_DISABLED'])))
-    const failure = await failureOf(makeGoogleAdapter({ apiKey: KEY }).listModels())
+    const failure = await failureOf(google(KEY).listModels())
     expect(failure).toBeInstanceOf(AuthError)
     expect(failure.failure).toMatchObject({ reason: 'permission_denied', httpStatus: 403, detailReason: 'SERVICE_DISABLED' })
   })
 
   it('an injected client error is typed by its status and wording', async () => {
     const createClient = () => ({ models: { generateContent: async () => { throw Object.assign(new Error('Your prepayment credits are depleted. ' + KEY), { status: 402 }) } } })
-    const failure = await failureOf(makeGoogleAdapter({ apiKey: KEY, createClient } as never).call(request))
+    const failure = await failureOf(google(KEY, { createClient } as never).call(request))
     expect(failure).toBeInstanceOf(FatalError)
     expect(failure.failure).toEqual({ reason: 'billing', httpStatus: 402 })
     expect(JSON.stringify(failure)).not.toContain(KEY)
@@ -195,27 +195,27 @@ describe('Google failure reasons', () => {
   describe('a reply blocked by the safety filters (the text call)', () => {
     it.each(['SAFETY', 'PROHIBITED_CONTENT', 'BLOCKLIST', 'SPII', 'RECITATION'])('finish reason %s with no text', async finishReason => {
       vi.stubGlobal('fetch', vi.fn(async () => Response.json({ ...ok, candidates: [{ finishReason, content: { role: 'model', parts: [] } }] })))
-      const failure = await failureOf(makeGoogleAdapter({ apiKey: KEY }).call(request))
+      const failure = await failureOf(google(KEY).call(request))
       expect(failure).toBeInstanceOf(GenerationResponseError)
       expect(failure.failure).toEqual({ reason: 'blocked', status: finishReason })
     })
 
     it('a prompt Google blocked (promptFeedback.blockReason, no candidate)', async () => {
       vi.stubGlobal('fetch', vi.fn(async () => Response.json({ promptFeedback: { blockReason: 'PROHIBITED_CONTENT' }, usageMetadata: ok.usageMetadata })))
-      const failure = await failureOf(makeGoogleAdapter({ apiKey: KEY }).call(request))
+      const failure = await failureOf(google(KEY).call(request))
       expect(failure).toBeInstanceOf(GenerationResponseError)
       expect(failure.failure).toEqual({ reason: 'blocked', status: 'PROHIBITED_CONTENT' })
     })
 
     it('a safety rating marked blocked', async () => {
       vi.stubGlobal('fetch', vi.fn(async () => Response.json({ ...ok, promptFeedback: { safetyRatings: [{ blocked: true }] } })))
-      const failure = await failureOf(makeGoogleAdapter({ apiKey: KEY }).callWithMetadata(request))
+      const failure = await failureOf(google(KEY).callWithMetadata(request))
       expect(failure.failure).toEqual({ reason: 'blocked' })
     })
 
     it('callWithMetadata still answers with the block in its metadata', async () => {
       vi.stubGlobal('fetch', vi.fn(async () => Response.json({ ...ok, candidates: [{ finishReason: 'SAFETY', content: { role: 'model', parts: [] } }] })))
-      const result = await makeGoogleAdapter({ apiKey: KEY }).callWithMetadata(request)
+      const result = await google(KEY).callWithMetadata(request)
       expect(result.metadata.finishReason).toBe('SAFETY')
     })
   })
@@ -236,7 +236,7 @@ describe('the wait Google asks for (retryAfterMs)', () => {
     const body = googleError(429, 'RESOURCE_EXHAUSTED', 'You exceeded your current quota, please check your plan and billing details.')
     body.error.details.push({ '@type': 'type.googleapis.com/google.rpc.QuotaFailure' } as never, retryInfo('34s') as never)
     vi.stubGlobal('fetch', answer(429, body))
-    const failure = await failureOf(makeGoogleAdapter({ apiKey: KEY }).call(request))
+    const failure = await failureOf(google(KEY).call(request))
     expect(failure).toBeInstanceOf(QuotaExhaustedError)
     expect(failure.failure).toMatchObject({ reason: 'quota', httpStatus: 429, retryAfterMs: 34_000 })
   })
@@ -245,7 +245,7 @@ describe('the wait Google asks for (retryAfterMs)', () => {
     const body = googleError(503, 'UNAVAILABLE', 'This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.')
     body.error.details.push(retryInfo(delay) as never)
     vi.stubGlobal('fetch', answer(503, body))
-    const failure = await failureOf(makeGoogleAdapter({ apiKey: KEY }).call(request))
+    const failure = await failureOf(google(KEY).call(request))
     expect(failure).toBeInstanceOf(TransientError)
     expect(failure.failure).toMatchObject({ reason: 'unavailable', retryAfterMs: ms })
   })
@@ -254,13 +254,13 @@ describe('the wait Google asks for (retryAfterMs)', () => {
     const body = googleError(429, 'RESOURCE_EXHAUSTED', 'quota')
     body.error.details.push(retryInfo('soon') as never)
     vi.stubGlobal('fetch', answer(429, body))
-    const failure = await failureOf(makeGoogleAdapter({ apiKey: KEY }).call(request))
+    const failure = await failureOf(google(KEY).call(request))
     expect(failure.failure).not.toHaveProperty('retryAfterMs')
   })
 
   it('a Retry-After header when the answer has no RetryInfo', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => Response.json(googleError(503, 'UNAVAILABLE', 'The model is overloaded.'), { status: 503, headers: { 'retry-after': '2' } })))
-    const failure = await failureOf(makeGoogleAdapter({ apiKey: KEY }).call(request))
+    const failure = await failureOf(google(KEY).call(request))
     expect(failure.failure).toMatchObject({ reason: 'unavailable', httpStatus: 503, retryAfterMs: 2_000 })
   })
 
@@ -268,20 +268,20 @@ describe('the wait Google asks for (retryAfterMs)', () => {
     const body = googleError(429, 'RESOURCE_EXHAUSTED', 'quota')
     body.error.details.push(retryInfo('3s') as never)
     vi.stubGlobal('fetch', vi.fn(async () => Response.json(body, { status: 429, headers: { 'retry-after': '9' } })))
-    const failure = await failureOf(makeGoogleAdapter({ apiKey: KEY }).call(request))
+    const failure = await failureOf(google(KEY).call(request))
     expect(failure.failure).toMatchObject({ retryAfterMs: 3_000 })
   })
 
   it('an error answer with no JSON keeps the header\'s wait', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response('<html>busy</html>', { status: 503, headers: { 'retry-after': '1' } })))
-    const failure = await failureOf(makeGoogleAdapter({ apiKey: KEY }).callWithMetadata(request))
+    const failure = await failureOf(google(KEY).callWithMetadata(request))
     expect(failure).toBeInstanceOf(TransientError)
     expect(failure.failure).toEqual({ reason: 'unavailable', httpStatus: 503, retryAfterMs: 1_000 })
   })
 
   it("an injected client's error keeps a numeric retryAfterMs and drops any other", async () => {
     const createClient = () => ({ models: { generateContent: async () => { throw new TransientError('x', 'google', undefined, { reason: 'unavailable', retryAfterMs: 'later' as never }) } } })
-    const failure = await failureOf(makeGoogleAdapter({ apiKey: KEY, createClient } as never).call(request))
+    const failure = await failureOf(google(KEY, { createClient } as never).call(request))
     expect(failure.failure).toEqual({ reason: 'unavailable' })
   })
 })

@@ -5,15 +5,15 @@
     "access": "public",
     "registry": "https://registry.npmjs.org/"
   },
-  "description": "Seller sign-up, listings, commission and payouts.",
+  "description": "Multi-vendor marketplace in TypeScript: sellers, split orders, commission and payouts with Stripe Connect. Drizzle and Postgres.",
   "homepage": "https://openprim.net/packages/commerce-marketplace",
   "keywords": [
     "marketplace",
     "multi-vendor",
-    "seller-onboarding",
+    "multi-vendor-marketplace",
+    "stripe-connect",
     "seller-payouts",
     "commission",
-    "vendors",
     "ecommerce",
     "typescript",
     "drizzle",
@@ -57,6 +57,41 @@
       "types": "./dist/catalog.d.ts",
       "import": "./dist/catalog.js",
       "default": "./dist/catalog.js"
+    },
+    "./purchase": {
+      "types": "./dist/purchase.d.ts",
+      "import": "./dist/purchase.js",
+      "default": "./dist/purchase.js"
+    },
+    "./paypal": {
+      "types": "./dist/paypal.d.ts",
+      "import": "./dist/paypal.js",
+      "default": "./dist/paypal.js"
+    },
+    "./commitments": {
+      "types": "./dist/commitments.d.ts",
+      "import": "./dist/commitments.js",
+      "default": "./dist/commitments.js"
+    },
+    "./manual": {
+      "types": "./dist/manual.d.ts",
+      "import": "./dist/manual.js",
+      "default": "./dist/manual.js"
+    },
+    "./programs": {
+      "types": "./dist/programs.d.ts",
+      "import": "./dist/programs.js",
+      "default": "./dist/programs.js"
+    },
+    "./conversions": {
+      "types": "./dist/conversions.d.ts",
+      "import": "./dist/conversions.js",
+      "default": "./dist/conversions.js"
+    },
+    "./welcome": {
+      "types": "./dist/welcome.d.ts",
+      "import": "./dist/welcome.js",
+      "default": "./dist/welcome.js"
     }
   },
   "files": [
@@ -72,7 +107,8 @@
     "@openprim/commerce-orders": "workspace:^",
     "@openprim/db": "workspace:^",
     "@openprim/commerce-inventory": "workspace:^",
-    "@openprim/commerce-fulfillment": "workspace:^"
+    "@openprim/commerce-fulfillment": "workspace:^",
+    "@openprim/util": "workspace:^"
   },
   "peerDependencies": {
     "@cloudflare/workers-types": ">=4 <6",
@@ -89,14 +125,16 @@
     "drizzle-orm": "catalog:",
     "tsdown": "catalog:",
     "typescript": "catalog:",
-    "vitest": "catalog:"
+    "vitest": "catalog:",
+    "@standard-schema/spec": "catalog:"
   },
   "optionalDependencies": {
-    "@openprim/commerce-checkout": "workspace:^",
     "@openprim/ledger": "workspace:^",
     "@openprim/affiliate": "workspace:^",
     "@openprim/billing": "workspace:^",
     "@openprim/invoicing": "workspace:^",
-    "@openprim/tax": "workspace:^"
+    "@openprim/tax": "workspace:^",
+    "@openprim/commerce-promotions": "workspace:^",
+    "@openprim/jobs": "workspace:^"
   }
 }

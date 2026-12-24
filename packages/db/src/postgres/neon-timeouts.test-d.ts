@@ -1,24 +1,22 @@
 import type { HTTPTransactionOptions } from '@neondatabase/serverless'
 import type { TransactionalDatabase } from '../index.js'
-import { createNeonHttpClient, type NeonHttpFetchOptions } from './neon-http.js'
-import { createNeonServerlessClient, type NeonServerlessTimeoutOptions } from './neon-serverless.js'
+import { neon, type NeonOptions } from './neon.js'
+import { type NeonServerlessTimeoutOptions, neonServerless } from './neon-serverless.js'
 
 const signal = new AbortController().signal
 const native: HTTPTransactionOptions<false, false>['fetchOptions'] = { signal }
-const options: NeonHttpFetchOptions = native
-const http = createNeonHttpClient({ connectionString: '', fetchOptions: options })
-type HasHttpTransaction = 'transaction' extends keyof typeof http ? true : false
-const hasHttpTransaction: HasHttpTransaction = false
+const options: NeonOptions = { fetchOptions: native }
+const joined: TransactionalDatabase<Record<string, unknown>> = neon('', undefined, options)
 const timeouts: NeonServerlessTimeoutOptions = {
   connectionTimeoutMillis: 100, query_timeout: 200, statement_timeout: 150,
 }
-const serverless = createNeonServerlessClient({ connectionString: '', poolConfig: timeouts })
+const serverless = neonServerless('', undefined, { poolConfig: timeouts })
 const portable: TransactionalDatabase<Record<string, unknown>> = serverless
 const closed: Promise<void> = serverless.close()
-void hasHttpTransaction
+void joined
 void portable
 void closed
-type FactoryInput = Parameters<typeof createNeonServerlessClient>[0]
+type FactoryInput = NonNullable<Parameters<typeof neonServerless>[2]>
 type AcceptsExternalPool = 'pool' extends keyof FactoryInput ? true : false
 type AcceptsDisabledTimeout = false extends NonNullable<NeonServerlessTimeoutOptions['statement_timeout']> ? true : false
 type AcceptsNativeOptions = 'options' extends keyof NeonServerlessTimeoutOptions ? true : false
@@ -30,14 +28,13 @@ void acceptsDisabledTimeout
 void acceptsNativeOptions
 
 const terminated: Promise<void> = serverless.terminate()
-const defaultServerless = createNeonServerlessClient({ connectionString: '' })
+const defaultServerless = neonServerless('')
 type HasDefaultTerminate = 'terminate' extends keyof typeof defaultServerless ? true : false
 const hasDefaultTerminate: HasDefaultTerminate = false
 void terminated
 void hasDefaultTerminate
 
-const operationOwned = createNeonServerlessClient({
-  connectionString: '',
+const operationOwned = neonServerless('', undefined, {
   operation: { signal, remainingMs: () => 100 },
 })
 const operationTerminated: Promise<void> = operationOwned.terminate()

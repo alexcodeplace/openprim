@@ -51,31 +51,6 @@ for (const token of ['createZodErrorMap', 'zod', 'zustand', 'createLocaleStore',
 }
 console.log('TREE-SHAKE PASS: i18n core excludes /zod and /store peers')
 
-// Entry imports ONLY @openprim/util/crypto. It must NOT pull in /password.
-const utilEntry = 'tmp-util-entry.mjs'
-writeFileSync(
-  utilEntry,
-  "import { encryptSecret, decryptSecret } from '@openprim/util/crypto'; globalThis.x = [encryptSecret, decryptSecret];",
-)
-
-const utilResult = await build({
-  entryPoints: [utilEntry],
-  bundle: true,
-  write: false,
-  format: 'esm',
-  logLevel: 'silent',
-})
-rmSync(utilEntry)
-
-const utilOut = utilResult.outputFiles[0].text
-if (/pbkdf2/i.test(utilOut)) {
-  console.error(
-    'TREE-SHAKE FAIL: /password code leaked into a bundle that only imported /crypto',
-  )
-  process.exit(1)
-}
-console.log('TREE-SHAKE PASS: /password excluded when only /crypto imported')
-
 const utilCore = await build({
   stdin: {
     contents: "import * as util from '@openprim/util'; globalThis.util = util;",
@@ -117,11 +92,11 @@ for (const token of ['listSupportedTimezones', 'groupTimezonesByContinent', 'sup
 }
 console.log('TREE-SHAKE PASS: util/datetime excludes the util/timezone leaf')
 
-// @openprim/jobs core — zero heavy deps (no CF, drizzle, zod)
+// @openprim/jobs/cf-queues — zero heavy deps (no CF, drizzle, zod)
 const jobsEntry = 'tmp-jobs-entry.mjs'
 writeFileSync(
   jobsEntry,
-  "import { createJobRegistry, TerminalJobError } from '@openprim/jobs'; globalThis.x = [createJobRegistry, TerminalJobError];",
+  "import { consume, defineJobs, TerminalJobError } from '@openprim/jobs/cf-queues'; globalThis.x = [consume, defineJobs, TerminalJobError];",
 )
 
 const jobsResult = await build({
@@ -138,15 +113,15 @@ const jobsBytes = Buffer.byteLength(jobsOut, 'utf8')
 const forbidden = ['@cloudflare/', 'drizzle-orm', 'zod']
 for (const token of forbidden) {
   if (jobsOut.includes(token)) {
-    console.error(`ZERO-DEP FAIL: jobs core bundle contains forbidden token: ${token}`)
+    console.error(`ZERO-DEP FAIL: jobs/cf-queues bundle contains forbidden token: ${token}`)
     process.exit(1)
   }
 }
 if (jobsBytes > 32 * 1024) {
-  console.error(`ZERO-DEP FAIL: jobs core bundle too large (${jobsBytes} bytes)`)
+  console.error(`ZERO-DEP FAIL: jobs/cf-queues bundle too large (${jobsBytes} bytes)`)
   process.exit(1)
 }
-console.log(`ZERO-DEP PASS: jobs core bundle ${jobsBytes} bytes, no CF/db/zod`)
+console.log(`ZERO-DEP PASS: jobs/cf-queues bundle ${jobsBytes} bytes, no CF/db/zod`)
 
 // @openprim/cache core — zero host SDK deps
 const cacheCoreEntry = 'tmp-cache-core-entry.mjs'
@@ -240,7 +215,8 @@ for (const token of [
     process.exit(1)
   }
 }
-if (queryPrefetchBytes > 8 * 1024) {
+// The scheduler and the rules for slow connections are in it, so that a link needs one call.
+if (queryPrefetchBytes > 16 * 1024) {
   console.error(`HEADLESS FAIL: query-react/prefetch bundle too large (${queryPrefetchBytes} bytes)`)
   process.exit(1)
 }
@@ -282,7 +258,7 @@ console.log(`HEADLESS PASS: perf-react ${perfReactBytes} bytes, no query/ui deps
 const cacheKvEntry = 'tmp-cache-kv-entry.mjs'
 writeFileSync(
   cacheKvEntry,
-  "import { createKvBackend } from '@openprim/cache/kv'; globalThis.x = createKvBackend;",
+  "import { kvCache } from '@openprim/cache/kv'; globalThis.x = kvCache;",
 )
 
 const cacheKvResult = await build({
@@ -297,8 +273,8 @@ rmSync(cacheKvEntry)
 
 const cacheKvOut = cacheKvResult.outputFiles[0].text
 const cacheKvBytes = Buffer.byteLength(cacheKvOut, 'utf8')
-if (!cacheKvOut.includes('createKvBackend')) {
-  console.error('TREE-SHAKE FAIL: cache/kv bundle missing createKvBackend')
+if (!cacheKvOut.includes('function kvCache(')) {
+  console.error('TREE-SHAKE FAIL: cache/kv bundle missing kvCache')
   process.exit(1)
 }
 if (cacheKvOut.includes('ioredis')) {
@@ -322,7 +298,7 @@ console.log(`TREE-SHAKE PASS: cache/kv ${cacheKvBytes} bytes, kv adapter only; n
 const cacheRedisEntry = 'tmp-cache-redis-entry.mjs'
 writeFileSync(
   cacheRedisEntry,
-  "import { createRedisBackend } from '@openprim/cache/redis'; globalThis.x = createRedisBackend;",
+  "import { redisCache } from '@openprim/cache/redis'; globalThis.x = redisCache;",
 )
 
 const cacheRedisResult = await build({
@@ -337,8 +313,8 @@ rmSync(cacheRedisEntry)
 
 const cacheRedisOut = cacheRedisResult.outputFiles[0].text
 const cacheRedisBytes = Buffer.byteLength(cacheRedisOut, 'utf8')
-if (!cacheRedisOut.includes('createRedisBackend')) {
-  console.error('TREE-SHAKE FAIL: cache/redis bundle missing createRedisBackend')
+if (!cacheRedisOut.includes('function redisCache(')) {
+  console.error('TREE-SHAKE FAIL: cache/redis bundle missing redisCache')
   process.exit(1)
 }
 if (cacheRedisOut.includes('@cloudflare/workers-types') || cacheRedisOut.includes('cloudflare:workers')) {
@@ -399,11 +375,11 @@ if (mailBytes > 32 * 1024) {
 }
 console.log(`ZERO-DEP PASS: mail core bundle ${mailBytes} bytes, no ESP SDKs`)
 
-// @openprim/auth core — zero runtime deps
+// @openprim/auth core — nothing but our own helpers
 const authCoreEntry = 'tmp-auth-core-entry.mjs'
 writeFileSync(
   authCoreEntry,
-  "import { createAuth, getSession, hasPermission } from '@openprim/auth'; globalThis.x = [createAuth, getSession, hasPermission];",
+  "import { createAuth } from '@openprim/auth'; globalThis.x = [createAuth];",
 )
 
 const authCoreResult = await build({
@@ -417,7 +393,7 @@ rmSync(authCoreEntry)
 
 const authCoreOut = authCoreResult.outputFiles[0].text
 const authCoreBytes = Buffer.byteLength(authCoreOut, 'utf8')
-const authCoreForbidden = ['@openprim/util', '@openprim/db', 'better-auth', 'jose', 'drizzle-orm']
+const authCoreForbidden = ['@openprim/db', 'better-auth', 'jose', 'drizzle-orm']
 for (const token of authCoreForbidden) {
   if (authCoreOut.includes(token)) {
     console.error(`ZERO-DEP FAIL: auth core bundle contains forbidden token: ${token}`)
@@ -428,13 +404,13 @@ if (authCoreBytes > 32 * 1024) {
   console.error(`ZERO-DEP FAIL: auth core bundle too large (${authCoreBytes} bytes)`)
   process.exit(1)
 }
-console.log(`ZERO-DEP PASS: auth core bundle ${authCoreBytes} bytes, no util/db/jose/better-auth`)
+console.log(`ZERO-DEP PASS: auth core bundle ${authCoreBytes} bytes, no db/jose/better-auth`)
 
 // @openprim/auth/engine-custom — no jose / better-auth
 const authCustomEntry = 'tmp-auth-custom-entry.mjs'
 writeFileSync(
   authCustomEntry,
-  "import { createCustomEngine, signSession } from '@openprim/auth/engine-custom'; globalThis.x = [createCustomEngine, signSession];",
+  "import { createCustomAuth } from '@openprim/auth/engine-custom'; globalThis.x = [createCustomAuth];",
 )
 
 const authCustomResult = await build({
@@ -477,8 +453,7 @@ const tenancyForbidden = [
   'tenancy_roles',
   'tenancy_permissions',
   'createFkIsolation',
-  'createTriadRbac',
-  'createFlatRbac',
+  'dbRoles',
   'runInTenant',
   'tenantPolicyDDL',
 ]
@@ -507,7 +482,7 @@ const tenancyRlsResult = await build({
 rmSync(tenancyRlsEntry)
 
 const tenancyRlsOut = tenancyRlsResult.outputFiles[0].text
-for (const token of ['createTriadRbac', 'createFkIsolation', 'createFlatRbac']) {
+for (const token of ['dbRoles', 'createFkIsolation']) {
   if (tenancyRlsOut.includes(token)) {
     console.error(`TREE-SHAKE FAIL: isolation-rls bundle contains adapter token: ${token}`)
     process.exit(1)
@@ -611,8 +586,8 @@ rmSync(notificationsCoreEntry)
 
 const notificationsCoreOut = notificationsCoreResult.outputFiles[0].text
 const notificationsForbidden = [
-  'createEmailChannel',
-  'createWebPushChannel',
+  'emailChannel',
+  'webPushChannel',
   'encryptWebPushPayload',
   'MailProviderError',
   '@openprim/mail',
@@ -716,7 +691,7 @@ console.log('TREE-SHAKE PASS: seo/jsonld excludes other seo leaves')
 const aiCoreEntry = 'tmp-ai-core-entry.mjs'
 writeFileSync(
   aiCoreEntry,
-  "import { executeWithFallback, getAdapter, RateLimitError } from '@openprim/ai'; globalThis.x = [executeWithFallback, getAdapter, RateLimitError];",
+  "import { executeWithFallback, RateLimitError } from '@openprim/ai'; globalThis.x = [executeWithFallback, RateLimitError];",
 )
 
 const aiCoreResult = await build({
@@ -730,16 +705,15 @@ rmSync(aiCoreEntry)
 
 const aiCoreOut = aiCoreResult.outputFiles[0].text
 const aiAdapterTokens = [
-  'makeSystemOneEvaluationAdapter',
+  'function systemOneEvaluation(',
   '/v1/systemone',
   'cloudflare-rest',
-  'makeVercelEvaluationAdapter',
+  'function vercelEvaluation(',
   'ai-gateway.vercel.sh',
-  'makeOpenAiCompatAdapter',
-  'makeAnthropicAdapter',
-  'makeGoogleAdapter',
-  'makeMockAdapter',
-  'registerGoogleAdapter',
+  'function openaiCompat(',
+  'function anthropic(',
+  'function google(',
+  'function createMock(',
   'GoogleGenAI',
   '@google/genai',
   'chat/completions',
@@ -760,7 +734,7 @@ console.log('TREE-SHAKE PASS: ai core excludes openai-compat and anthropic adapt
 const aiOpenAiEntry = 'tmp-ai-openai-entry.mjs'
 writeFileSync(
   aiOpenAiEntry,
-  "import { makeOpenAiCompatAdapter } from '@openprim/ai/openai-compat'; globalThis.x = makeOpenAiCompatAdapter;",
+  "import { openaiCompat } from '@openprim/ai/openai-compat'; globalThis.x = openaiCompat;",
 )
 
 const aiOpenAiResult = await build({
@@ -773,7 +747,7 @@ const aiOpenAiResult = await build({
 rmSync(aiOpenAiEntry)
 
 const aiOpenAiOut = aiOpenAiResult.outputFiles[0].text
-const anthropicOnlyTokens = ['makeAnthropicAdapter', 'anthropic-version', 'extractAnthropicSystem']
+const anthropicOnlyTokens = ['function anthropic(', 'anthropic-version', 'extractAnthropicSystem']
 for (const token of anthropicOnlyTokens) {
   if (aiOpenAiOut.includes(token)) {
     console.error(`TREE-SHAKE FAIL: ai/openai-compat bundle contains anthropic token: ${token}`)
@@ -786,7 +760,7 @@ console.log('TREE-SHAKE PASS: ai/openai-compat excludes anthropic adapter code')
 const aiAnthropicEntry = 'tmp-ai-anthropic-entry.mjs'
 writeFileSync(
   aiAnthropicEntry,
-  "import { makeAnthropicAdapter } from '@openprim/ai/anthropic'; globalThis.x = makeAnthropicAdapter;",
+  "import { anthropic } from '@openprim/ai/anthropic'; globalThis.x = anthropic;",
 )
 
 const aiAnthropicResult = await build({
@@ -799,7 +773,7 @@ const aiAnthropicResult = await build({
 rmSync(aiAnthropicEntry)
 
 const aiAnthropicOut = aiAnthropicResult.outputFiles[0].text
-const openAiOnlyTokens = ['makeOpenAiCompatAdapter', 'chat/completions', 'image_url']
+const openAiOnlyTokens = ['function openaiCompat(', 'chat/completions', 'image_url']
 for (const token of openAiOnlyTokens) {
   if (aiAnthropicOut.includes(token)) {
     console.error(`TREE-SHAKE FAIL: ai/anthropic bundle contains openai-compat token: ${token}`)
@@ -825,7 +799,7 @@ const aiPricingResult = await build({
 rmSync(aiPricingEntry)
 
 const aiPricingOut = aiPricingResult.outputFiles[0].text
-const aiPricingForbidden = ['@google/genai', 'makeGoogleAdapter', 'makeOpenAiCompatAdapter', 'makeAnthropicAdapter']
+const aiPricingForbidden = ['@google/genai', 'function google(', 'function openaiCompat(', 'function anthropic(']
 for (const token of aiPricingForbidden) {
   if (aiPricingOut.includes(token)) {
     console.error(`ZERO-SDK FAIL: ai/pricing bundle contains forbidden token: ${token}`)
@@ -838,7 +812,7 @@ console.log('ZERO-SDK PASS: ai/pricing excludes provider SDKs and adapters')
 const aiGoogleEntry = 'tmp-ai-google-entry.mjs'
 writeFileSync(
   aiGoogleEntry,
-  "import { makeGoogleAdapter } from '@openprim/ai/google'; globalThis.x = makeGoogleAdapter;",
+  "import { google } from '@openprim/ai/google'; globalThis.x = google;",
 )
 
 const aiGoogleResult = await build({
@@ -874,7 +848,7 @@ const serverLeakTokens = [
   'publishEvent',
   'getWebSockets',
   'acceptWebSocket',
-  'makeQueueConsumer',
+  'createQueueConsumer',
   'verifyInternalSecret',
   'computeOffline',
 ]
@@ -1007,7 +981,7 @@ console.log('TREE-SHAKE PASS: billing/stripe excludes the sumit adapter')
 const billingPlainEntry = 'tmp-billing-plain-entry.mjs'
 writeFileSync(
   billingPlainEntry,
-  "import { stripe } from '@openprim/billing/stripe'; import { PaypalProvider } from '@openprim/billing/paypal'; globalThis.x = [stripe, PaypalProvider];",
+  "import { stripe } from '@openprim/billing/stripe'; import { paypal } from '@openprim/billing/paypal'; globalThis.x = [stripe, paypal];",
 )
 const billingPlainResult = await build({
   entryPoints: [billingPlainEntry],
@@ -1089,7 +1063,7 @@ console.log('TREE-SHAKE PASS: forms core (define/validate) excludes drizzle/db')
 const formsAntispamEntry = 'tmp-forms-antispam-entry.mjs'
 writeFileSync(
   formsAntispamEntry,
-  "import { checkAntiSpam, issueRenderToken, verifyRenderToken } from '@openprim/forms/antispam'; globalThis.x = [checkAntiSpam, issueRenderToken, verifyRenderToken];",
+  "import { checkAntiSpam, issueRenderToken } from '@openprim/forms/antispam'; globalThis.x = [checkAntiSpam, issueRenderToken];",
 )
 
 const formsAntispamResult = await build({
@@ -1139,7 +1113,7 @@ console.log('TREE-SHAKE PASS: util root (errorCopy) stays import-light — no cr
 const cacheHealthEntry = 'tmp-cache-health-entry.mjs'
 writeFileSync(
   cacheHealthEntry,
-  "import { healthCheck } from '@openprim/cache/health'; globalThis.x = healthCheck;",
+  "import { cacheHealth } from '@openprim/cache/health'; globalThis.x = cacheHealth;",
 )
 const cacheHealthResult = await build({
   entryPoints: [cacheHealthEntry],
@@ -1168,7 +1142,7 @@ const cacheSharedResult = await build({
   bundle: true, write: false, format: 'esm', platform: 'browser', logLevel: 'silent',
 })
 const cacheSharedOut = cacheSharedResult.outputFiles[0].text
-for (const token of [...cacheCoreForbidden, 'createRedisRefreshLock', 'createMemoryRefreshLock', 'redis.call']) {
+for (const token of [...cacheCoreForbidden, 'function lockOf(', 'createMemoryRefreshLock', 'redis.call']) {
   if (cacheSharedOut.includes(token)) throw new Error(`TREE-SHAKE FAIL: cache/shared pulled an adapter token: ${token}`)
 }
 console.log(`TREE-SHAKE PASS: cache/shared ${Buffer.byteLength(cacheSharedOut, 'utf8')} bytes, no lock or backend adapter`)
@@ -1196,7 +1170,7 @@ const cacheSnapshotResult = await build({
   bundle: true, write: false, format: 'esm', platform: 'browser', logLevel: 'silent',
 })
 const cacheSnapshotOut = cacheSnapshotResult.outputFiles[0].text
-for (const token of [...cacheCoreForbidden, 'cloudflare:', 'createDurableObjectSnapshotStore', 'createMemorySnapshotStore', '.transaction(']) {
+for (const token of [...cacheCoreForbidden, 'cloudflare:', 'durableObjectSnapshots', 'createMemorySnapshotStore', '.transaction(']) {
   if (cacheSnapshotOut.includes(token)) throw new Error(`TREE-SHAKE FAIL: cache/snapshot pulled a store token: ${token}`)
 }
 console.log(`TREE-SHAKE PASS: cache/snapshot ${Buffer.byteLength(cacheSnapshotOut, 'utf8')} bytes, no store`)
@@ -1206,7 +1180,7 @@ console.log(`TREE-SHAKE PASS: cache/snapshot ${Buffer.byteLength(cacheSnapshotOu
 const dbHealthEntry = 'tmp-db-health-entry.mjs'
 writeFileSync(
   dbHealthEntry,
-  "import { healthCheck } from '@openprim/db/health'; globalThis.x = healthCheck;",
+  "import { dbHealth } from '@openprim/db/health'; globalThis.x = dbHealth;",
 )
 const dbHealthResult = await build({
   entryPoints: [dbHealthEntry],
@@ -1309,7 +1283,7 @@ console.log(`WORKERS-SAFE PASS: commerce-cart core ${cartCoreBytes} bytes, zero-
 const cartStoreDbEntry = 'tmp-commerce-cart-store-db-entry.mjs'
 writeFileSync(
   cartStoreDbEntry,
-  "import { createDbCartStore, pushSchema } from '@openprim/commerce-cart/store-db'; globalThis.x = [createDbCartStore, pushSchema];",
+  "import { dbCart, pushSchema } from '@openprim/commerce-cart/store-db'; globalThis.x = [dbCart, pushSchema];",
 )
 
 const cartStoreDbResult = await build({
@@ -1339,8 +1313,8 @@ for (const token of cartStoreDbForbidden) {
     process.exit(1)
   }
 }
-if (!cartStoreDbOut.includes('createDbCartStore')) {
-  console.error('TREE-SHAKE FAIL: commerce-cart/store-db bundle missing createDbCartStore')
+if (!cartStoreDbOut.includes('dbCart')) {
+  console.error('TREE-SHAKE FAIL: commerce-cart/store-db bundle missing dbCart')
   process.exit(1)
 }
 console.log('WORKERS-SAFE PASS: commerce-cart/store-db externalizes drizzle/db, no Node builtins')
@@ -1449,7 +1423,7 @@ console.log('WORKERS-SAFE PASS: commerce-orders/returns externalizes drizzle/db/
 const promotionsCoreEntry = 'tmp-commerce-promotions-core-entry.mjs'
 writeFileSync(
   promotionsCoreEntry,
-  "import { validatePromo, applyPromo, getPromoByCode, recordRedemption, pushSchema } from '@openprim/commerce-promotions'; globalThis.x = [validatePromo, applyPromo, getPromoByCode, recordRedemption, pushSchema];",
+  "import { validatePromo, applyPromo, checkPromo, redeemPromo, releasePromo, pushSchema } from '@openprim/commerce-promotions'; globalThis.x = [validatePromo, applyPromo, checkPromo, redeemPromo, releasePromo, pushSchema];",
 )
 
 const promotionsCoreResult = await build({
@@ -1506,9 +1480,6 @@ if (!fulfillmentCoreOut.includes('fulfillOrder')) {
 console.log('WORKERS-SAFE PASS: commerce-fulfillment core externalizes drizzle/db/commerce-orders, no Node builtins')
 
 for (const [subpath, symbol] of [
-  ['digital', 'grantDigitalAccess'],
-  ['voucher', 'issueVoucher'],
-  ['physical', 'createShipment'],
   ['testing', 'createMemoryStorageAdapter'],
 ]) {
   const entry = `tmp-commerce-fulfillment-${subpath}-entry.mjs`
@@ -1597,6 +1568,7 @@ const checkoutCoreResult = await build({
     '@openprim/commerce-cart',
     '@openprim/commerce-catalog',
     '@openprim/commerce-fulfillment',
+    '@openprim/commerce-promotions',
   ],
 })
 rmSync(checkoutCoreEntry)
@@ -1626,7 +1598,7 @@ console.log('WORKERS-SAFE PASS: commerce-checkout core externalizes siblings/bil
 const checkoutWebhookEntry = 'tmp-commerce-checkout-webhook-entry.mjs'
 writeFileSync(
   checkoutWebhookEntry,
-  "import { makeSettlementDispatch } from '@openprim/commerce-checkout/webhook'; globalThis.x = makeSettlementDispatch;",
+  "import { createSettlementDispatch } from '@openprim/commerce-checkout/webhook'; globalThis.x = createSettlementDispatch;",
 )
 
 const checkoutWebhookResult = await build({
@@ -1644,6 +1616,7 @@ const checkoutWebhookResult = await build({
     '@openprim/commerce-cart',
     '@openprim/commerce-catalog',
     '@openprim/commerce-fulfillment',
+    '@openprim/commerce-promotions',
   ],
 })
 rmSync(checkoutWebhookEntry)
@@ -1655,8 +1628,8 @@ for (const token of inventoryCoreForbidden) {
     process.exit(1)
   }
 }
-if (!checkoutWebhookOut.includes('makeSettlementDispatch')) {
-  console.error('TREE-SHAKE FAIL: commerce-checkout/webhook bundle missing makeSettlementDispatch')
+if (!checkoutWebhookOut.includes('createSettlementDispatch')) {
+  console.error('TREE-SHAKE FAIL: commerce-checkout/webhook bundle missing createSettlementDispatch')
   process.exit(1)
 }
 console.log('WORKERS-SAFE PASS: commerce-checkout/webhook bundles clean')
@@ -1694,17 +1667,13 @@ if (!marketplaceCoreOut.includes('computeVendorSplits')) {
   console.error('TREE-SHAKE FAIL: commerce-marketplace core bundle missing computeVendorSplits')
   process.exit(1)
 }
-if (marketplaceCoreOut.includes('storeVendorCredential')) {
-  console.error('TREE-SHAKE FAIL: commerce-marketplace core bundle leaked deferred storeVendorCredential')
-  process.exit(1)
-}
 console.log('WORKERS-SAFE PASS: commerce-marketplace core externalizes drizzle/db/siblings, no Node builtins')
 
 // @openprim/fields `.` — headless validation/registry: must NOT pull react or host SDKs
 const fieldsCoreEntry = 'tmp-fields-core-entry.mjs'
 writeFileSync(
   fieldsCoreEntry,
-  "import { defineFieldGroup, validateValues, fieldsMigrationSql } from '@openprim/fields'; globalThis.x = [defineFieldGroup, validateValues, fieldsMigrationSql];",
+  "import { defineFieldGroup, setValues, fieldsMigrationSql } from '@openprim/fields'; globalThis.x = [defineFieldGroup, setValues, fieldsMigrationSql];",
 )
 
 const fieldsCoreResult = await build({
@@ -1828,41 +1797,28 @@ if (fieldsReactBytes > 140 * 1024) {
 }
 console.log(`WORKERS-SAFE PASS: selected fields-react complete bundle ${fieldsReactBytes} bytes`)
 
-// @openprim/ui-primitives — a representative sample of generated subpaths
-// must RESOLVE through the package `exports` map (exhaustive per-subpath symmetry +
-// dist-existence is covered by `check:subpath-exports` in `verify`). esbuild honors
-// `exports`; a missing/misnamed subpath fails with "Could not resolve", so a clean
-// build IS the deep-import oracle.
-// react / react-dom / ui-tokens / radix / cva are externalized (adopter-supplied).
+// @openprim/ui-primitives — everything comes from the main path, so a page with one button must not carry the calendar,
+// the lists or the other controls.
 const uiPrimEntry = 'tmp-ui-primitives-entry.mjs'
-writeFileSync(
-  uiPrimEntry,
-  [
-    "import { Breadcrumbs } from '@openprim/ui-primitives/Breadcrumbs'",
-    "import { PalettePicker } from '@openprim/ui-primitives/PalettePicker'",
-    "import { Button } from '@openprim/ui-primitives/Button'",
-    "import { cn } from '@openprim/ui-primitives/cva'",
-    'globalThis.x = [Breadcrumbs, PalettePicker, Button, cn]',
-  ].join('\n'),
-)
-try {
-  await build({
-    entryPoints: [uiPrimEntry],
-    bundle: true,
-    write: false,
-    format: 'esm',
-    logLevel: 'silent',
-    external: ['react', 'react-dom', '@openprim/ui-tokens', 'class-variance-authority', '@radix-ui/*', 'react-day-picker'],
-  })
-} catch (err) {
-  rmSync(uiPrimEntry)
-  console.error('DEEP-IMPORT FAIL: a ui-primitives subpath did not resolve through exports')
-  console.error(String(err))
+writeFileSync(uiPrimEntry, "import { Button } from '@openprim/ui-primitives'; globalThis.x = Button")
+const uiPrimResult = await build({
+  entryPoints: [uiPrimEntry],
+  bundle: true,
+  write: false,
+  format: 'esm',
+  logLevel: 'silent',
+  external: ['react', 'react-dom', 'class-variance-authority', '@radix-ui/*', 'react-day-picker', '@tanstack/react-virtual'],
+})
+rmSync(uiPrimEntry)
+const uiPrimOut = uiPrimResult.outputFiles[0].text
+// `nextCursor` stands for the hooks of @openprim/util/react.
+const uiPrimBrought = [...uiPrimOut.matchAll(/["'](@radix-ui\/[\w-]+|react-day-picker|@tanstack\/react-virtual)["']/g)].map(([, name]) => name).filter((name) => name !== '@radix-ui/react-slot')
+if (uiPrimOut.includes('nextCursor')) uiPrimBrought.push('@openprim/util/react')
+if (uiPrimBrought.length > 0) {
+  console.error(`TREE-SHAKE FAIL: one Button from ui-primitives brings ${uiPrimBrought.join(', ')}`)
   process.exit(1)
-} finally {
-  rmSync(uiPrimEntry, { force: true })
 }
-console.log('DEEP-IMPORT PASS: ui-primitives Breadcrumbs/PalettePicker/Button/cva resolve via exports')
+console.log('TREE-SHAKE PASS: one Button from ui-primitives brings no other control')
 
 // @openprim/i18n-content `.` — headless EAV content store: must NOT pull react or host SDKs
 const i18nContentEntry = 'tmp-i18n-content-entry.mjs'
@@ -1890,11 +1846,11 @@ for (const token of ['react', 'react-dom', '@cloudflare/', 'cloudflare:', 'node:
 }
 console.log('WORKERS-SAFE PASS: i18n-content bundles without react/cloudflare/node: imports')
 
-// @openprim/i18n-translator `./worker` — jobs-coupled sweep: must NOT pull react or host SDKs
+// @openprim/i18n-translator — must NOT pull react or host SDKs
 const i18nTranslatorWorkerEntry = 'tmp-i18n-translator-worker-entry.mjs'
 writeFileSync(
   i18nTranslatorWorkerEntry,
-  "import { createTranslationWorker } from '@openprim/i18n-translator/worker'; globalThis.x = [createTranslationWorker];",
+  "import { translateOutdated } from '@openprim/i18n-translator'; globalThis.x = [translateOutdated];",
 )
 
 const i18nTranslatorWorkerResult = await build({
@@ -1908,7 +1864,6 @@ const i18nTranslatorWorkerResult = await build({
     '@openprim/db',
     '@openprim/i18n-content',
     '@openprim/ai',
-    '@openprim/jobs',
   ],
 })
 rmSync(i18nTranslatorWorkerEntry)
@@ -1916,11 +1871,11 @@ rmSync(i18nTranslatorWorkerEntry)
 const i18nTranslatorWorkerOut = i18nTranslatorWorkerResult.outputFiles[0].text
 for (const token of ['react', 'react-dom', '@cloudflare/', 'cloudflare:', 'node:']) {
   if (i18nTranslatorWorkerOut.includes(token)) {
-    console.error(`WORKERS-SAFE FAIL: i18n-translator/worker bundle contains forbidden token: ${token}`)
+    console.error(`WORKERS-SAFE FAIL: i18n-translator bundle contains forbidden token: ${token}`)
     process.exit(1)
   }
 }
-console.log('WORKERS-SAFE PASS: i18n-translator/worker bundles without react/cloudflare/node: imports')
+console.log('WORKERS-SAFE PASS: i18n-translator bundles without react/cloudflare/node: imports')
 
 // Quotes are a pure browser/edge-safe capability, not an import of the manual delivery engine.
 const shippingQuoteBundle = await build({
@@ -1944,7 +1899,7 @@ if (shippingQuoteBytes > 16 * 1024 || shippingQuoteInputs.some(input => /(?:driz
 }
 console.log(`TREE-SHAKE PASS: shipping quotes ${shippingQuoteBytes} bytes, no manual/database/token runtime`)
 
-// Pure promotion consumers do not acquire the optional recipient/reservation engine.
+// An app that only computes discounts gets none of the calls for the database.
 const promotionMathBundle = await build({
   stdin: {
     contents: "import { applyPromo, validatePromo } from '@openprim/commerce-promotions'; globalThis.promotionMath = [applyPromo, validatePromo];",
@@ -1954,10 +1909,10 @@ const promotionMathBundle = await build({
   external: ['drizzle-orm', '@openprim/db'],
 })
 const promotionMathOutput = promotionMathBundle.outputFiles[0].text
-for (const token of ['promo_reservation', 'promo_recipient', 'reservePromotion', 'createPromotion', 'readCheckout']) {
-  if (promotionMathOutput.includes(token)) throw new Error(`Promotion math imported optional lifecycle runtime: ${token}`)
+for (const token of ['redeemPromo', 'releasePromo', 'createPromotion', 'listPromotions']) {
+  if (promotionMathOutput.includes(token)) throw new Error(`Promotion math imported a call for the database: ${token}`)
 }
-console.log(`TREE-SHAKE PASS: promotion math ${Buffer.byteLength(promotionMathOutput, 'utf8')} bytes, no optional recipient/reservation engine`)
+console.log(`TREE-SHAKE PASS: promotion math ${Buffer.byteLength(promotionMathOutput, 'utf8')} bytes, no calls for the database`)
 
 // Pure commission math does not acquire paid-conversion state or account orchestration.
 const commissionMathBundle = await build({
@@ -1977,32 +1932,17 @@ console.log(`TREE-SHAKE PASS: commission math ${Buffer.byteLength(commissionMath
 // A receipt-only conversion consumer must not acquire the optional promotion implementation.
 const conversionOnlyBundle = await build({
   stdin: {
-    contents: "import { freezeProgramConversion, reconcileProgramConversion } from '@openprim/affiliate/conversions'; globalThis.conversions = [freezeProgramConversion, reconcileProgramConversion];",
-    resolveDir: fileURLToPath(new URL('../packages/affiliate/', import.meta.url)), sourcefile: 'conversion-only-proof.mjs',
+    contents: "import { freezeProgramConversion, reconcileProgramConversion } from '@openprim/commerce-marketplace/conversions'; globalThis.conversions = [freezeProgramConversion, reconcileProgramConversion];",
+    resolveDir: fileURLToPath(new URL('../packages/commerce-marketplace/', import.meta.url)), sourcefile: 'conversion-only-proof.mjs',
   },
   bundle: true, write: false, format: 'esm', platform: 'browser', logLevel: 'silent', metafile: true,
-  external: ['drizzle-orm', 'drizzle-orm/*', '@openprim/db', '@openprim/ledger', '@openprim/ledger/*'],
+  external: ['drizzle-orm', 'drizzle-orm/*', '@openprim/db', '@openprim/ledger', '@openprim/ledger/*', '@openprim/affiliate', '@openprim/affiliate/*'],
 })
 const conversionOnlyOutput = conversionOnlyBundle.outputFiles[0].text
 for (const token of ['@openprim/commerce-promotions', 'createPromotion', 'sealPromotionPolicy', 'promo_recipient', 'promo_reservation']) {
   if (conversionOnlyOutput.includes(token)) throw new Error(`Conversion-only import acquired optional promotion runtime: ${token}`)
 }
 console.log(`TREE-SHAKE PASS: conversion-only import ${Buffer.byteLength(conversionOnlyOutput, 'utf8')} bytes, no optional promotion runtime`)
-
-// Ordinary inventory reservation callers do not acquire the optional source-reconciliation workflow.
-const stockCoreBundle = await build({
-  stdin: {
-    contents: "import { reserve, getAvailability } from '@openprim/commerce-inventory'; globalThis.stockCore = [reserve, getAvailability];",
-    resolveDir: fileURLToPath(new URL('../packages/commerce-inventory/', import.meta.url)), sourcefile: 'stock-core-proof.mjs',
-  },
-  bundle: true, write: false, format: 'esm', platform: 'browser', logLevel: 'silent',
-  external: ['drizzle-orm', 'drizzle-orm/*', '@openprim/db'],
-})
-const stockCoreOutput = stockCoreBundle.outputFiles[0].text
-for (const token of ['readCommitment', 'commitStockReservation', 'reconcileStockReservation']) {
-  if (stockCoreOutput.includes(token)) throw new Error(`Stock core imported optional commitment workflow: ${token}`)
-}
-console.log(`TREE-SHAKE PASS: stock core ${Buffer.byteLength(stockCoreOutput, 'utf8')} bytes, no optional commitment workflow`)
 
 // Tax line pricing is deterministic arithmetic, not a provider/database runtime.
 const taxLineBundle = await build({
@@ -2033,19 +1973,6 @@ for (const token of ['order_finance_refund', 'bindOrderFinance', 'consumeAccount
 }
 console.log(`TREE-SHAKE PASS: order reader ${Buffer.byteLength(orderReadOutput, 'utf8')} bytes, no optional funding/account settlement`)
 
-// Reading the legacy checkout status must not import the opt-in purchase orchestration.
-const legacyStatusBundle = await build({
-  stdin: { contents: "import { getCheckoutStatus } from '@openprim/commerce-checkout'; globalThis.checkoutStatus = getCheckoutStatus;",
-    resolveDir: fileURLToPath(new URL('../packages/commerce-checkout/', import.meta.url)), sourcefile: 'legacy-checkout-status-proof.mjs' },
-  bundle: true, write: false, format: 'esm', platform: 'browser', logLevel: 'silent',
-  external: ['drizzle-orm', '@openprim/db', '@openprim/billing'],
-})
-const legacyStatusOutput = legacyStatusBundle.outputFiles[0].text
-for (const name of ['purchase_session', 'freezeProgramConversion', 'recordOrderPayment', 'reservePromotion', 'purchase.changed']) {
-  if (legacyStatusOutput.includes(name)) throw new Error(`Legacy status reader imports optional purchase runtime: ${name}`)
-}
-console.log(`TREE-SHAKE PASS: legacy checkout status ${Buffer.byteLength(legacyStatusOutput, 'utf8')} bytes, no optional purchase/reward orchestration`)
-
 // Root marketplace identity/commission consumers do not pull optional seller-account orchestration.
 const marketplaceCoreBundle = await build({
   stdin: {
@@ -2070,7 +1997,7 @@ const invoiceRootBundle = await build({
   external: ['drizzle-orm', '@openprim/db'],
 })
 const invoiceRootOutput = invoiceRootBundle.outputFiles[0].text
-for (const token of ['invoice_issuer_connection', 'connectInvoiceIssuer', 'encryptSecret', 'decryptSecret']) {
+for (const token of ['invoice_issuer_connection', 'connectInvoiceIssuer', 'createSecretBox']) {
   if (invoiceRootOutput.includes(token)) throw new Error(`Root invoice entrypoint imported issuer credential runtime: ${token}`)
 }
 console.log(`TREE-SHAKE PASS: invoice issuance ${Buffer.byteLength(invoiceRootOutput, 'utf8')} bytes, no optional issuer credential runtime`)
@@ -2084,14 +2011,14 @@ const invoiceCoreBundle = await build({
   bundle: true, write: false, format: 'esm', platform: 'browser', logLevel: 'silent', external: ['drizzle-orm'],
 })
 const invoiceCoreOutput = invoiceCoreBundle.outputFiles[0].text
-for (const token of ['invoice_prepared_document', 'invoice_issuer_connection', 'decryptSecret', 'extractVat']) {
+for (const token of ['invoice_prepared_document', 'invoice_issuer_connection', 'createSecretBox', 'extractVat']) {
   if (invoiceCoreOutput.includes(token)) throw new Error(`Root invoice protocol imported optional bound-document runtime: ${token}`)
 }
 console.log(`TREE-SHAKE PASS: invoice core ${Buffer.byteLength(invoiceCoreOutput, 'utf8')} bytes, no bound-document/credential runtime`)
 
 const completePurchaseBrowser = await build({
-  stdin: { contents: "import { PurchaseProvider, usePurchase, revivePurchaseResponse } from '@openprim/commerce-checkout-react/purchase'; globalThis.purchaseBindings = [PurchaseProvider,usePurchase,revivePurchaseResponse];",
-    resolveDir: fileURLToPath(new URL('../packages/commerce-checkout-react/', import.meta.url)), sourcefile: 'purchase-browser-bundle.mjs' },
+  stdin: { contents: "import { PurchaseProvider, usePurchase, revivePurchaseResponse } from '@openprim/commerce-marketplace-react/purchase'; globalThis.purchaseBindings = [PurchaseProvider,usePurchase,revivePurchaseResponse];",
+    resolveDir: fileURLToPath(new URL('../packages/commerce-marketplace-react/', import.meta.url)), sourcefile: 'purchase-browser-bundle.mjs' },
   bundle: true, write: false, platform: 'browser', format: 'esm', logLevel: 'silent',
   external: ['react', 'react-dom'],
 })
@@ -2124,12 +2051,12 @@ for (const token of ['drizzle-orm', 'pgTable', 'PgColumn', 'order_line', 'vendor
 console.log(`TREE-SHAKE PASS: original order contract ${Buffer.byteLength(pureOrderOutput, 'utf8')} bytes, no persistence or server dependencies`)
 
 const sellerWorkspaceBundle = await build({
-  stdin: { contents: "import { SellerSettlementProvider, useSellerSettlement, reviveSellerWorkspace } from '@openprim/commerce-marketplace-react/settlement'; globalThis.sellerWorkspace = [SellerSettlementProvider,useSellerSettlement,reviveSellerWorkspace];",
+  stdin: { contents: "import { VendorSettlementProvider, useVendorSettlement, reviveVendorWorkspace } from '@openprim/commerce-marketplace-react/settlement'; globalThis.sellerWorkspace = [VendorSettlementProvider,useVendorSettlement,reviveVendorWorkspace];",
     resolveDir: fileURLToPath(new URL('../packages/commerce-marketplace-react/', import.meta.url)), sourcefile: 'seller-browser-bundle.mjs' },
   bundle: true, write: false, platform: 'browser', format: 'esm', logLevel: 'silent', external: ['react', 'react-dom'],
 })
 const sellerWorkspaceOutput = sellerWorkspaceBundle.outputFiles[0].text
-for (const forbidden of ['ledger_account_credit', 'seller_earning', 'sendReviewedPayout', 'recordVerifiedSellerDestination', 'drizzle-orm']) {
+for (const forbidden of ['ledger_account_credit', 'seller_earning', 'sendReviewedPayout', 'recordVerifiedVendorDestination', 'drizzle-orm']) {
   if (sellerWorkspaceOutput.includes(forbidden)) throw new Error(`Seller browser binding imported a server engine: ${forbidden}`)
 }
 console.log(`TREE-SHAKE PASS: seller workspace React ${Buffer.byteLength(sellerWorkspaceOutput, 'utf8')} bytes, no database/payout server engine`)
@@ -2145,43 +2072,21 @@ for (const token of ['drizzle-orm', 'pgTable', 'PgColumn', 'affiliate_program_co
 }
 console.log(`TREE-SHAKE PASS: affiliate React workspace ${Buffer.byteLength(programBrowserOutput, 'utf8')} bytes, no database/earning/payout engine`)
 
-const ownedCartCoreBundle = await build({
+const cartReducerBundle = await build({
   stdin: { contents: "import { cartReduce } from '@openprim/commerce-cart'; globalThis.cartReducer = cartReduce;",
-    resolveDir: fileURLToPath(new URL('../packages/commerce-cart/', import.meta.url)), sourcefile: 'owned-cart-core-proof.mjs' },
+    resolveDir: fileURLToPath(new URL('../packages/commerce-cart/', import.meta.url)), sourcefile: 'cart-core-proof.mjs' },
   bundle: true, write: false, platform: 'browser', format: 'esm', logLevel: 'silent',
 })
-const ownedCartCoreOutput = ownedCartCoreBundle.outputFiles[0].text
-for (const forbidden of ['owned_cart', 'cart_adoption', 'adoptOwnedCart', 'pg_advisory', 'drizzle-orm', 'createDbCartStore']) {
-  if (ownedCartCoreOutput.includes(forbidden)) throw new Error(`Core cart imported optional ownership runtime: ${forbidden}`)
+const cartReducerOutput = cartReducerBundle.outputFiles[0].text
+for (const forbidden of ['pg_advisory', 'drizzle-orm', 'dbCart']) {
+  if (cartReducerOutput.includes(forbidden)) throw new Error(`The cart core has database code: ${forbidden}`)
 }
-console.log(`TREE-SHAKE PASS: cart core ${Buffer.byteLength(ownedCartCoreOutput, 'utf8')} bytes, no owned-cart database runtime`)
-
-const ownedCartReactBundle = await build({
-  stdin: { contents: "import { OwnedCartProvider, useOwnedCart, reviveOwnedCart } from '@openprim/commerce-cart-react/ownership'; globalThis.ownedCart = { OwnedCartProvider, useOwnedCart, reviveOwnedCart };",
-    resolveDir: fileURLToPath(new URL('../packages/commerce-cart-react/', import.meta.url)), sourcefile: 'owned-cart-react-proof.mjs' },
-  bundle: true, write: false, format: 'esm', platform: 'browser', external: ['react', 'react/jsx-runtime'], logLevel: 'silent',
-})
-const ownedCartReactOutput = ownedCartReactBundle.outputFiles[0].text
-for (const marker of ['owned_cart_operation', 'pg_advisory', 'drizzle-orm', 'createDbCartStore', 'withTransactionIdentity']) {
-  if (ownedCartReactOutput.includes(marker)) throw new Error(`Owned-cart browser imported server runtime: ${marker}`)
-}
-console.log(`TREE-SHAKE PASS: owned-cart React ${Buffer.byteLength(ownedCartReactOutput, 'utf8')} bytes, no database or native ownership runtime`)
-
-const originalJobPoll = await build({
-  stdin: { contents: "export { claim, markJobCompleted, requeueAfterFailure } from '@openprim/jobs/db-poll';",
-    resolveDir: fileURLToPath(new URL('../packages/jobs/', import.meta.url)), sourcefile: 'original-job-poll.mjs' },
-  bundle: true, write: false, format: 'esm', platform: 'browser', logLevel: 'silent', external: ['drizzle-orm', 'drizzle-orm/pg-core'],
-})
-const originalJobPollText = originalJobPoll.outputFiles[0].text
-for (const token of ['job_lease', 'claimJobLeases', 'JOB_LEASE_LOST', 'recoverExpiredJobLeases']) {
-  if (originalJobPollText.includes(token)) throw new Error(`Original job poll imported optional lease implementation: ${token}`)
-}
-console.log(`TREE-SHAKE PASS: original job polling ${Buffer.byteLength(originalJobPollText, 'utf8')} bytes, no optional lease ownership runtime`)
+console.log(`TREE-SHAKE PASS: cart core ${Buffer.byteLength(cartReducerOutput, 'utf8')} bytes, no database code`)
 
 // Evaluation is an opt-in capability. No model defaults or unrelated transports.
 for (const [label, source, forbidden] of [
-  ['ai/evaluation', "import { prepareEvaluationRequest, validateEvaluationAnswers, EvaluationError } from '@openprim/ai/evaluation'; globalThis.x = [prepareEvaluationRequest, validateEvaluationAnswers, EvaluationError];", ['ai-gateway.vercel.sh', 'makeVercelEvaluationAdapter', 'GoogleGenAI', 'chat/completions']],
-  ['ai/vercel-evaluation', "import { makeVercelEvaluationAdapter } from '@openprim/ai/vercel-evaluation'; globalThis.x = makeVercelEvaluationAdapter;", ['typesafe-ai/jev', 'GoogleGenAI', 'chat/completions', 'anthropic-version']],
+  ['ai/evaluation', "import { prepareEvaluationRequest, validateEvaluationAnswers, EvaluationError } from '@openprim/ai/evaluation'; globalThis.x = [prepareEvaluationRequest, validateEvaluationAnswers, EvaluationError];", ['ai-gateway.vercel.sh', 'function vercelEvaluation(', 'GoogleGenAI', 'chat/completions']],
+  ['ai/vercel-evaluation', "import { vercelEvaluation } from '@openprim/ai/vercel-evaluation'; globalThis.x = vercelEvaluation;", ['typesafe-ai/jev', 'GoogleGenAI', 'chat/completions', 'anthropic-version']],
 ]) {
   const result = await build({ stdin: { contents: source, resolveDir: process.cwd() }, bundle: true, write: false, format: 'esm', logLevel: 'silent' })
   const output = result.outputFiles[0].text

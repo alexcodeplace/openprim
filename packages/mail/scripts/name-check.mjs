@@ -3,12 +3,12 @@
 //   pnpm --filter "@openprim/mail^..." run build
 //   pnpm exec esbuild packages/mail/scripts/name-check.mjs --bundle --platform=node --target=node22 --format=cjs --outfile=name-check.cjs
 //   node name-check.cjs
-import { makeBrevoAdapter } from '../src/brevo.ts'
+import { brevo } from '../src/brevo.ts'
 import { encoded, quoted } from '../src/names.ts'
-import { makePostmarkAdapter } from '../src/postmark.ts'
-import { makeResendAdapter } from '../src/resend.ts'
-import { makeSendGridAdapter } from '../src/sendgrid.ts'
-import { makeSesAdapter } from '../src/ses.ts'
+import { postmark } from '../src/postmark.ts'
+import { resend } from '../src/resend.ts'
+import { sendgrid } from '../src/sendgrid.ts'
+import { ses } from '../src/ses.ts'
 
 /** Quotes for a name in ASCII, encoded words for any other. */
 const written = (raw) => encoded(quoted(raw))
@@ -16,8 +16,8 @@ const written = (raw) => encoded(quoted(raw))
 const apart = (raw) => raw
 const KEY = { question: 'API key', hidden: true, pattern: /^[\x21-\x7e]{16,512}$/ }
 const PROVIDERS = {
-  resend: { label: 'Resend', form: written, asks: [KEY], make: ([apiKey], fetchImpl) => makeResendAdapter({ apiKey, fetchImpl }) },
-  postmark: { label: 'Postmark', form: written, asks: [{ ...KEY, question: 'Server API token' }], make: ([serverToken]) => makePostmarkAdapter({ serverToken }) },
+  resend: { label: 'Resend', form: written, asks: [KEY], make: ([apiKey], fetchImpl) => resend(apiKey, { fetch: fetchImpl }) },
+  postmark: { label: 'Postmark', form: written, asks: [{ ...KEY, question: 'Server API token' }], make: ([serverToken]) => postmark(serverToken) },
   ses: {
     label: 'Amazon SES',
     form: written,
@@ -26,10 +26,10 @@ const PROVIDERS = {
       { question: 'Access key ID', pattern: /^[A-Z0-9]{16,128}$/ },
       { ...KEY, question: 'Secret access key' },
     ],
-    make: ([region, accessKeyId, secretAccessKey]) => makeSesAdapter({ region, credentials: { accessKeyId, secretAccessKey } }),
+    make: ([region, accessKeyId, secretAccessKey]) => ses({ region, credentials: { accessKeyId, secretAccessKey } }),
   },
-  brevo: { label: 'Brevo', form: apart, asks: [KEY], make: ([apiKey], fetchImpl) => makeBrevoAdapter({ apiKey, fetchImpl }) },
-  sendgrid: { label: 'SendGrid', form: apart, asks: [KEY], make: ([apiKey], fetchImpl) => makeSendGridAdapter({ apiKey, fetchImpl }) },
+  brevo: { label: 'Brevo', form: apart, asks: [KEY], make: ([apiKey], fetchImpl) => brevo(apiKey, { fetch: fetchImpl }) },
+  sendgrid: { label: 'SendGrid', form: apart, asks: [KEY], make: ([apiKey], fetchImpl) => sendgrid(apiKey, { fetch: fetchImpl }) },
 }
 /** The address in the second name must stay part of the name. Nothing can be delivered to .invalid. */
 const NAMES = { from: 'Support @ Acme, Inc.', to: 'nobody@name.invalid, "Ada" \\ (Lovelace)', replyTo: 'לאבלייס, עדה 李' }

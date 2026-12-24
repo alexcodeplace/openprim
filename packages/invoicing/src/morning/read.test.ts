@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { InvoiceDocumentReadRequest } from '../documents/types.js'
-import { createMorningDocumentReader, MorningDocumentReadError, isMorningDocumentReadError } from './read.js'
+import { morningReader, MorningDocumentReadError, isMorningDocumentReadError } from './read.js'
 
 const key = 'invoice-document:11111111-1111-4111-8111-111111111111'
 const id = '22222222-2222-4222-8222-222222222222'
@@ -31,7 +31,7 @@ function fixture(search: unknown = page(), fresh: unknown = document()) {
     expect(path).toBe(baseUrl + '/documents/' + id); expect(init?.method).toBe('GET'); expect(init?.body).toBeUndefined()
     return json(fresh)
   })
-  return { fetcher, reader: createMorningDocumentReader({ baseUrl, minorUnitDigits: { USD: 2, EUR: 2 }, fetch: fetcher }) }
+  return { fetcher, reader: morningReader({ baseUrl, minorUnitDigits: { USD: 2, EUR: 2 }, fetch: fetcher }) }
 }
 const expectCode = async (operation: Promise<unknown>, code: string) => expect(operation).rejects.toMatchObject({ name: 'MorningDocumentReadError', code, message: code })
 
@@ -85,7 +85,7 @@ describe('original-only Morning document reader', () => {
       }
       expect(String(input)).toBe(baseUrl + '/documents/' + id); return json(document())
     })
-    const reader = createMorningDocumentReader({ baseUrl, minorUnitDigits: { USD: 2 }, pageSize: 1, maxPages: 2, fetch: fetcher })
+    const reader = morningReader({ baseUrl, minorUnitDigits: { USD: 2 }, pageSize: 1, maxPages: 2, fetch: fetcher })
     expect((await reader.read(credentials, request())).status).toBe('found')
     expect(fetcher).toHaveBeenCalledTimes(4)
     drift = true; fetcher.mockClear()
@@ -105,7 +105,7 @@ describe('original-only Morning document reader', () => {
           ? JSON.stringify(page([])).replace('"total":0', '"total":1').replace('"pages":0', '"pages":1').replace('"from":0', '"from":1').replace('"to":0', '"to":1').replace('"items":[]', '"items":[' + rawDoc + ']')
           : rawDoc, { headers: { 'content-type': 'application/json' } })
       })
-      const reader = createMorningDocumentReader({ baseUrl, minorUnitDigits: { [currency]: digits }, fetch: fetcher })
+      const reader = morningReader({ baseUrl, minorUnitDigits: { [currency]: digits }, fetch: fetcher })
       const operation = reader.read(credentials, { ...request(), currency, totalMinor: minor })
       if (accepted) expect((await operation).status).toBe('found')
       else await expectCode(operation, 'MORNING_DOCUMENT_READ_INVALID')
@@ -120,7 +120,7 @@ describe('original-only Morning document reader', () => {
       if (String(url).endsWith('/documents/search')) return json(page())
       return json(document())
     })
-    const reader = createMorningDocumentReader(options), pending = reader.read(source, input)
+    const reader = morningReader(options), pending = reader.read(source, input)
     source.apiUser = 'another-user'; source.apiPass = 'another-secret'; input.totalMinor = 1n; input.idempotencyKey = 'changed'; options.minorUnitDigits.USD = 0
     release()
     expect(await pending).toMatchObject({ status: 'found', idempotencyKey: key, totalMinor: 1210n })
@@ -134,10 +134,10 @@ describe('original-only Morning document reader', () => {
     }
     expect(f.fetcher).not.toHaveBeenCalled()
     for (const baseUrl of ['http://api.example/v1', 'https://private:password@api.example/v1', 'https://api.example/v1?redirect=other']) {
-      expect(() => createMorningDocumentReader({ baseUrl, minorUnitDigits: { USD: 2 } })).toThrow(MorningDocumentReadError)
+      expect(() => morningReader({ baseUrl, minorUnitDigits: { USD: 2 } })).toThrow(MorningDocumentReadError)
     }
-    expect(() => createMorningDocumentReader({ baseUrl, minorUnitDigits: {} })).toThrow(MorningDocumentReadError)
-    expect(() => createMorningDocumentReader({ baseUrl, minorUnitDigits: { USD: 4 } })).toThrow(MorningDocumentReadError)
+    expect(() => morningReader({ baseUrl, minorUnitDigits: {} })).toThrow(MorningDocumentReadError)
+    expect(() => morningReader({ baseUrl, minorUnitDigits: { USD: 4 } })).toThrow(MorningDocumentReadError)
   })
   it('keeps provider/network/body failures redacted, with missing fresh source remaining unknown', async () => {
     const f = fixture()
@@ -149,7 +149,7 @@ describe('original-only Morning document reader', () => {
       new Response(new Uint8Array(524289), { headers: { 'content-type': 'application/json' } }),
       json({ message: 'private provider password' }, 500)]) {
       const fetcher = vi.fn<typeof fetch>().mockResolvedValue(bad)
-      const reader = createMorningDocumentReader({ baseUrl, minorUnitDigits: { USD: 2 }, fetch: fetcher })
+      const reader = morningReader({ baseUrl, minorUnitDigits: { USD: 2 }, fetch: fetcher })
       await expect(reader.read(credentials, request())).rejects.toSatisfy((error: unknown) => isMorningDocumentReadError(error)
         && !error.message.includes('private') && !JSON.stringify(error).includes('password'))
     }
@@ -178,7 +178,7 @@ describe('original-only Morning document reader', () => {
         return json({ total: found.length, pages: Math.ceil(found.length / pageSize), page: number, pageSize,
           from: items.length ? start + 1 : 0, to: start + items.length, items })
       })
-      const reader = createMorningDocumentReader({ baseUrl, minorUnitDigits: { USD: 2 }, pageSize: 2, maxPages, fetch: fetcher })
+      const reader = morningReader({ baseUrl, minorUnitDigits: { USD: 2 }, pageSize: 2, maxPages, fetch: fetcher })
       return { searches, read: (over: Partial<InvoiceDocumentReadRequest> = { requestedAt }) => reader.read(credentials, { ...request(), ...over }) }
     }
     const byKey = { description: key }, byDays = { fromDate: '2026-07-30', toDate: '2026-08-01' }

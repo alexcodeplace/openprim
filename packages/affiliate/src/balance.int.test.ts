@@ -5,7 +5,7 @@ import { ledgerEntries } from '@openprim/ledger'
 import { getVesting } from '@openprim/ledger/vesting'
 import { accrueCommission } from './accrual.js'
 import { adjustBalance, reverseCommission, spendBalance } from './balance.js'
-import { isAdjustmentNotAllowedError } from './errors.js'
+import { isPermissionDeniedError } from '@openprim/util/actor'
 import { sweepMaturation, sweepWithdrawable } from './maturity-sweep.js'
 import { affiliateEntriesTable } from './schema.js'
 import { createUser } from './test/fixtures.js'
@@ -173,7 +173,7 @@ describe('the balance of a partner', () => {
 
     it('needs the permission', async () => {
       const attempt = db.transaction((tx) => adjustBalance(tx, { userId, capabilities: ['affiliate.read'] }, { userId, key: 'fix-1', amountMinor: 500n, memo: '' }))
-      await expect(attempt).rejects.toSatisfy(isAdjustmentNotAllowedError)
+      await expect(attempt).rejects.toSatisfy(isPermissionDeniedError)
       expect(await inLedger()).toBe(0n)
     })
   })

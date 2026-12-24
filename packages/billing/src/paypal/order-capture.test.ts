@@ -2,13 +2,13 @@
 // Payments v2 specifications.
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { type ChargeRequest, isChargeFailedError } from '../index.js'
-import { PaypalApiError, paypalCaptureId, paypalEventRefund, type PaypalChargeRequest, type PaypalCreds, paypalOrderId, PaypalPayloadError, PaypalProvider, paypalRefundReference } from './index.js'
+import { PaypalApiError, paypalCaptureId, paypalEventRefund, type PaypalChargeRequest, type PaypalCreds, paypalOrderId, PaypalPayloadError, paypal as openprimPaypal, paypalRefundReference } from './index.js'
 
 const APPROVAL = 'https://www.paypal.com/checkoutnow?token=ORDER1'
 const ORDER_PATH = '/v2/checkout/orders/ORDER1'
 const CAPTURE_PATH = `${ORDER_PATH}/capture`
-const asked = { chargeKey: 'order-1', providerRef: 'ORDER1', amount: 1250, currency: 'USD' }
-const settled = { kind: 'settled', chargeKey: 'order-1', providerRef: 'CAPTURE1', amount: 1250, currency: 'USD' }
+const asked = { chargeKey: 'order-1', providerRef: 'ORDER1', amount: 1250n, currency: 'USD' }
+const settled = { kind: 'settled', chargeKey: 'order-1', providerRef: 'CAPTURE1', amount: 1250n, currency: 'USD' }
 const pending = { kind: 'pending', chargeKey: 'order-1', providerRef: 'ORDER1' }
 const backToPaypal = { kind: 'requires_client_action', chargeKey: 'order-1', providerRef: 'ORDER1', clientSecret: APPROVAL }
 
@@ -70,7 +70,7 @@ function paypal(first: Json, capture: (server: { order: Json; captures: number }
     if (method === 'POST' && pathname === '/v2/checkout/orders') return Response.json(server.order, { status: 201 })
     throw new Error(`unexpected ${method} ${pathname}`)
   }) as unknown as typeof fetch
-  const provider = new PaypalProvider({ clientId: 'id', clientSecret: 'secret', webhookId: 'WH1', fetch: fetcher, ...creds } satisfies PaypalCreds)
+  const provider = openprimPaypal({ clientId: 'id', clientSecret: 'secret', webhookId: 'WH1', fetch: fetcher, ...creds } satisfies PaypalCreds)
   return { provider, calls, server, posts: () => calls.filter((call) => call.method === 'POST') }
 }
 
@@ -88,7 +88,7 @@ afterEach(() => {
 
 describe('PayPal return and cancel addresses', () => {
   const request: PaypalChargeRequest = {
-    chargeKey: 'order-1', amount: 1250, currency: 'USD',
+    chargeKey: 'order-1', amount: 1250n, currency: 'USD',
     paypal: { returnUrl: 'https://shop.example/paypal/return?order=1', cancelUrl: 'https://shop.example/cart' },
   }
 
@@ -105,7 +105,7 @@ describe('PayPal return and cancel addresses', () => {
 
   it('sends the same order as before without them', async () => {
     const { provider, calls } = paypal(order('CREATED'))
-    const plain: ChargeRequest = { chargeKey: 'order-1', amount: 1250, currency: 'usd' }
+    const plain: ChargeRequest = { chargeKey: 'order-1', amount: 1250n, currency: 'usd' }
     await expect(provider.charge(plain)).resolves.toEqual(backToPaypal)
     expect(JSON.parse(calls[0]!.body)).toEqual({
       intent: 'CAPTURE',
@@ -126,7 +126,7 @@ describe('PayPal return and cancel addresses', () => {
   })
 })
 
-describe('PaypalProvider.captureOrder', () => {
+describe('paypal.captureOrder', () => {
   it('takes the money of an approved order', async () => {
     const { provider, posts } = paypal(order('APPROVED'), (server) => take(server))
     await expect(provider.captureOrder(asked)).resolves.toEqual(settled)
@@ -152,18 +152,18 @@ describe('PaypalProvider.captureOrder', () => {
 
     it('is not settled when all of it was refunded', async () => {
       const { provider, posts } = paypal(given('REFUNDED', ['12.50', 'COMPLETED']))
-      await expect(provider.captureOrder(asked)).resolves.toEqual({ ...settled, kind: 'refunded', refunds: [{ id: 'REFUND0', status: 'COMPLETED', amount: 1250, currency: 'USD' }] })
+      await expect(provider.captureOrder(asked)).resolves.toEqual({ ...settled, kind: 'refunded', refunds: [{ id: 'REFUND0', status: 'COMPLETED', amount: 1250n, currency: 'USD' }] })
       expect(posts()).toHaveLength(0)
     })
 
     it('is refunded, whatever the order costs by now', async () => {
       const { provider } = paypal(given('REFUNDED', ['12.50', 'COMPLETED']))
-      await expect(provider.captureOrder({ ...asked, amount: 9900 })).resolves.toMatchObject({ ...settled, kind: 'refunded' })
+      await expect(provider.captureOrder({ ...asked, amount: 9900n })).resolves.toMatchObject({ ...settled, kind: 'refunded' })
     })
 
     it('is settled and tells how much was refunded in part', async () => {
       const { provider } = paypal(given('PARTIALLY_REFUNDED', ['2.00', 'COMPLETED'], ['0.50', 'PENDING'], ['3.00', 'CANCELLED'], ['4.00', 'FAILED']))
-      await expect(provider.captureOrder(asked)).resolves.toMatchObject({ ...settled, refundedAmount: 250 })
+      await expect(provider.captureOrder(asked)).resolves.toMatchObject({ ...settled, refundedAmount: 250n })
     })
 
     it('lists every refund with its status, and says which ones were made with this adapter', async () => {
@@ -173,11 +173,11 @@ describe('PaypalProvider.captureOrder', () => {
       Object.assign(unit!.payments.refunds[0]!, { custom_id: reference })
       const { provider } = paypal(shown)
       const refunds = [
-        { id: 'REFUND0', status: 'COMPLETED', amount: 200, currency: 'USD', reference },
-        { id: 'REFUND1', status: 'PENDING', amount: 50, currency: 'USD' },
+        { id: 'REFUND0', status: 'COMPLETED', amount: 200n, currency: 'USD', reference },
+        { id: 'REFUND1', status: 'PENDING', amount: 50n, currency: 'USD' },
       ]
-      await expect(provider.captureOrder(asked)).resolves.toEqual({ ...settled, refundedAmount: 250, refunds })
-      await expect(provider.readCapture(asked)).resolves.toEqual({ ...settled, refundedAmount: 250, refunds })
+      await expect(provider.captureOrder(asked)).resolves.toEqual({ ...settled, refundedAmount: 250n, refunds })
+      await expect(provider.readCapture(asked)).resolves.toEqual({ ...settled, refundedAmount: 250n, refunds })
     })
 
     it('fails when PayPal does not tell how much was refunded', async () => {
@@ -228,7 +228,7 @@ describe('PaypalProvider.captureOrder', () => {
   it('stays pending when PayPal completed the order but shows no capture yet, whatever the order costs by now', async () => {
     const { provider, posts } = paypal(order('COMPLETED'))
     await expect(provider.captureOrder(asked)).resolves.toEqual(pending)
-    await expect(provider.captureOrder({ ...asked, amount: 9900 })).resolves.toEqual(pending)
+    await expect(provider.captureOrder({ ...asked, amount: 9900n })).resolves.toEqual(pending)
     expect(posts()).toHaveLength(0)
   })
 
@@ -385,7 +385,7 @@ describe('PaypalProvider.captureOrder', () => {
       expect(calls).toHaveLength(0)
     })
 
-    it.each([0, -1250, 12.5])('refuses the amount %d before calling PayPal', async (amount) => {
+    it.each([0n, -1250n, 1250 as unknown as bigint])('refuses the amount %s before calling PayPal', async (amount) => {
       const { provider, calls } = paypal(order('APPROVED'))
       expect(await failure(provider.captureOrder({ ...asked, amount }))).toBeInstanceOf(PaypalPayloadError)
       expect(calls).toHaveLength(0)
@@ -491,7 +491,7 @@ describe('PayPal order webhooks', () => {
 
   it('reads the refund from its event, and from no other one', async () => {
     const read = async (type: string, resource: Json) => paypalEventRefund(await parse(webhook(type, resource)))
-    expect(await read('PAYMENT.CAPTURE.REFUNDED', refund)).toEqual({ id: 'REFUND1', status: 'COMPLETED', amount: 500, currency: 'USD' })
+    expect(await read('PAYMENT.CAPTURE.REFUNDED', refund)).toEqual({ id: 'REFUND1', status: 'COMPLETED', amount: 500n, currency: 'USD' })
     expect(await read('PAYMENT.CAPTURE.REFUNDED', { ...refund, custom_id: 'mine' })).toMatchObject({ reference: 'mine' })
     expect([await read('PAYMENT.CAPTURE.REVERSED', refund), await read('PAYMENT.CAPTURE.COMPLETED', captured('COMPLETED'))]).toEqual([null, null])
   })
@@ -501,7 +501,7 @@ describe('PayPal order webhooks', () => {
       id: 'REFUND1', status: 'COMPLETED', amount: money('12.50'), custom_id: 'mine', links: [{ rel: 'up', href: 'https://api-m.paypal.com/v2/payments/captures/CAPTURE2' }],
     })
     const event = await parse(raw, refund)
-    expect([paypalCaptureId(event), paypalEventRefund(event)]).toEqual(['CAPTURE1', { id: 'REFUND1', status: 'COMPLETED', amount: 500, currency: 'USD' }])
+    expect([paypalCaptureId(event), paypalEventRefund(event)]).toEqual(['CAPTURE1', { id: 'REFUND1', status: 'COMPLETED', amount: 500n, currency: 'USD' }])
     await expect(parse(raw, { ...refund, id: 'REFUND2' })).rejects.toBeInstanceOf(PaypalPayloadError)
   })
 

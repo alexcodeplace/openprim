@@ -7,7 +7,7 @@ import type { MediaClient, MediaItem } from './client.js'
 const items: MediaItem[] = [{ key: 'media/a.png', url: 'https://cdn/a.png', size: 1, width: 4, height: 4 }]
 
 function client(): MediaClient {
-  return { upload: async () => items[0]!, list: async () => ({ items }), remove: vi.fn(async () => {}) }
+  return { upload: async () => items[0]!, list: async () => ({ items, nextCursor: null }), remove: vi.fn(async () => {}) }
 }
 
 describe('MediaLibrary', () => {
@@ -42,7 +42,7 @@ describe('MediaLibrary', () => {
   })
 
   it('renders an empty state when there are no items', async () => {
-    const empty: MediaClient = { upload: async () => items[0]!, list: async () => ({ items: [] }), remove: async () => {} }
+    const empty: MediaClient = { upload: async () => items[0]!, list: async () => ({ items: [], nextCursor: null }), remove: async () => {} }
     render(<MediaLibrary client={empty} onSelect={() => {}} />)
     await waitFor(() => expect(screen.getByText(/no media yet/i)).toBeInTheDocument())
   })
@@ -65,7 +65,7 @@ describe('MediaLibrary', () => {
   it('surfaces a remove failure in an alert and keeps the item in the list', async () => {
     const failing: MediaClient = {
       upload: async () => items[0]!,
-      list: async () => ({ items }),
+      list: async () => ({ items, nextCursor: null }),
       remove: async () => {
         throw new Error('delete failed')
       },

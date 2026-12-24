@@ -8,7 +8,7 @@ export type EntitlementSubject =
   | string
   | {
       account: string
-      tenancy?: string | null
+      tenantId?: string | null
     }
 
 export type TierRef = {

@@ -1,16 +1,10 @@
+import { can, type Actor } from '@openprim/util/actor'
 import type { ContentEntry } from './model.js'
 import type { ContentTypeCapabilities, ResolvedContentType } from './registry.js'
 import type { ResolvedContentStatus } from './status.js'
 
-/** Canonical content principal shared by definitions, entries, queries, routes and headless runtime. */
-export interface ContentPrincipal {
-  readonly id: string
-  readonly capabilities: ReadonlySet<string>
-  readonly member?: boolean
-  readonly system?: boolean
-  /** Optional host scope used only for idempotency identity; never interpreted as a public tenant column. */
-  readonly tenantId?: string
-}
+/** Who is not signed in. */
+export const visitor: Actor = Object.freeze({ userId: '', capabilities: [] })
 
 export type ContentAuthorizationOperation =
   | 'manageType'
@@ -24,7 +18,7 @@ export type ContentAuthorizationOperation =
   | 'delete'
 
 export interface ContentAuthorizationInput {
-  readonly principal: ContentPrincipal
+  readonly actor: Actor
   readonly type: ResolvedContentType
   readonly operation: ContentAuthorizationOperation
   readonly entry?: Pick<ContentEntry, 'id' | 'author' | 'status' | 'visibility'>
@@ -32,20 +26,21 @@ export interface ContentAuthorizationInput {
 }
 
 export class ContentAuthorizationError extends Error {
+  get publicError() { return { code: 'CONTENT_FORBIDDEN', status: 403 } }
   override readonly name = 'ContentAuthorizationError'
   constructor(
     readonly operation: ContentAuthorizationOperation,
-    readonly principalId: string,
+    readonly userId: string,
     readonly detail: string,
   ) {
-    super(`content authorization denied: ${operation} by ${principalId} — ${detail}`)
+    super(`content authorization denied: ${operation} by ${userId} — ${detail}`)
   }
 }
 
 function requireEntryStatus(input: ContentAuthorizationInput): ResolvedContentStatus | undefined {
   if (!input.entry) return input.status
   if (!input.status || input.status.key !== input.entry.status) {
-    throw new ContentAuthorizationError(input.operation, input.principal.id, 'entry status metadata is missing or mismatched')
+    throw new ContentAuthorizationError(input.operation, input.actor.userId, 'entry status metadata is missing or mismatched')
   }
   return input.status
 }
@@ -59,7 +54,7 @@ export function resolveRequiredContentCapabilities(
 ): readonly (keyof ContentTypeCapabilities)[] {
   const status = requireEntryStatus(input)
   const capabilities: (keyof ContentTypeCapabilities)[] = []
-  const own = input.entry?.author === input.principal.id
+  const own = input.entry?.author === input.actor.userId
 
   switch (input.operation) {
     case 'manageType':
@@ -80,26 +75,26 @@ export function resolveRequiredContentCapabilities(
       capabilities.push('read')
       if (input.entry?.visibility === 'private') capabilities.push('readPrivate')
       if (input.entry && status && !isPublishedStatus(status)) {
-        const editsAll = input.principal.capabilities.has(input.type.capabilities.editOthers)
+        const editsAll = can(input.actor, input.type.capabilities.editOthers)
         capabilities.push(own && !editsAll ? 'editOwn' : 'editOthers')
       }
       if (input.operation === 'readProtected') capabilities.push('readProtected')
       break
     case 'edit':
-      if (!input.entry) throw new ContentAuthorizationError(input.operation, input.principal.id, 'edit requires exact entry metadata')
+      if (!input.entry) throw new ContentAuthorizationError(input.operation, input.actor.userId, 'edit requires exact entry metadata')
       capabilities.push(own ? 'editOwn' : 'editOthers')
       if (input.entry.visibility === 'private') capabilities.push('editPrivate')
       if (status?.published) capabilities.push('editPublished')
       break
     case 'publish':
-      if (!input.entry) throw new ContentAuthorizationError(input.operation, input.principal.id, 'publish requires exact entry metadata')
+      if (!input.entry) throw new ContentAuthorizationError(input.operation, input.actor.userId, 'publish requires exact entry metadata')
       capabilities.push(own ? 'editOwn' : 'editOthers')
       if (input.entry.visibility === 'private') capabilities.push('editPrivate')
       if (status?.published) capabilities.push('editPublished')
       capabilities.push('publish')
       break
     case 'delete':
-      if (!input.entry) throw new ContentAuthorizationError(input.operation, input.principal.id, 'delete requires exact entry metadata')
+      if (!input.entry) throw new ContentAuthorizationError(input.operation, input.actor.userId, 'delete requires exact entry metadata')
       capabilities.push(own ? 'deleteOwn' : 'deleteOthers')
       if (input.entry.visibility === 'private') capabilities.push('deletePrivate')
       if (status?.published) capabilities.push('deletePublished')
@@ -114,50 +109,28 @@ export function isPublishedStatus(status: Pick<ResolvedContentStatus, 'published
 }
 
 /** Members-only entries are for members, their author and people who edit others' entries. */
-function mayReadMembersEntry({ principal, type, entry }: ContentAuthorizationInput): boolean {
-  if (principal.member === true || principal.system === true) return true
-  const holds = (key: keyof ContentTypeCapabilities) => principal.capabilities.has(type.capabilities[key])
-  return holds('editOthers') || (entry?.author === principal.id && holds('editOwn'))
+function mayReadMembersEntry({ actor, type, entry }: ContentAuthorizationInput): boolean {
+  if (can(actor, 'content.members')) return true
+  const holds = (key: keyof ContentTypeCapabilities) => can(actor, type.capabilities[key])
+  return holds('editOthers') || (entry?.author === actor.userId && holds('editOwn'))
+}
+
+/** What a visitor may open: published, public, and of a type that has addresses. Nobody needs a right for it. */
+export function isOpenToAll(type: ResolvedContentType, status: ResolvedContentStatus | undefined, entry: Pick<ContentEntry, 'status' | 'visibility'>): boolean {
+  return type.active && type.publiclyQueryable && status !== undefined && status.key === entry.status
+    && isPublishedStatus(status) && status.publiclyQueryable && entry.visibility === 'public'
 }
 
 export function authorizeContentAction(input: ContentAuthorizationInput): void {
+  if (input.operation === 'read' && input.entry && isOpenToAll(input.type, input.status, input.entry)) return
   if ((input.operation === 'read' || input.operation === 'readProtected') && input.entry?.visibility === 'members' && !mayReadMembersEntry(input)) {
-    throw new ContentAuthorizationError(input.operation, input.principal.id, 'membership is required')
+    throw new ContentAuthorizationError(input.operation, input.actor.userId, 'membership is required')
   }
   const required = resolveRequiredContentCapabilities(input)
   for (const capabilityKey of required) {
     const mapped = input.type.capabilities[capabilityKey]
-    if (typeof mapped !== 'string' || mapped.length === 0 || !input.principal.capabilities.has(mapped)) {
-      throw new ContentAuthorizationError(input.operation, input.principal.id, `missing required capability ${capabilityKey}`)
+    if (typeof mapped !== 'string' || mapped.length === 0 || !can(input.actor, mapped)) {
+      throw new ContentAuthorizationError(input.operation, input.actor.userId, `missing required capability ${capabilityKey}`)
     }
   }
-}
-
-/**
- * Legacy compatibility shape retained only for old internal pre-T4 stores while callers migrate.
- * It is intentionally not the canonical public authorization seam.
- */
-export type Actor = {
-  id: string
-  canEditAny?: boolean
-  canPublish?: boolean
-  canViewMembers?: boolean
-  canManageTaxonomy?: boolean
-}
-export type ContentAction = 'read' | 'create' | 'update' | 'publish' | 'schedule' | 'unpublish' | 'remove' | 'trash' | 'restore'
-export class ContentAuthzError extends Error {
-  override readonly name = 'ContentAuthzError'
-  constructor(readonly action: ContentAction, readonly actorId: string, readonly detail: string, readonly entryId?: string) {
-    super(`content authz denied: ${action} by ${actorId} — ${detail}`)
-  }
-}
-export function assertCanModify(actor: Actor, action: ContentAction, ownerAuthor: string, entryId: string): void {
-  if (actor.canEditAny || ownerAuthor === actor.id) return
-  throw new ContentAuthzError(action, actor.id, 'actor is not the author and lacks canEditAny', entryId)
-}
-export function assertCanPublish(actor: Actor, action: ContentAction, entryId: string): void {
-  if (!actor.canPublish) throw new ContentAuthzError(action, actor.id, 'actor lacks canPublish', entryId)
-}
-export function assertCanManageTaxonomy(actor: Actor): void {
-  if (!actor.canManageTaxonomy) throw new ContentAuthzError('update', actor.id, 'actor lacks canManageTaxonomy')
 }

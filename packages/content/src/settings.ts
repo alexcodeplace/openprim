@@ -1,5 +1,7 @@
 import * as drizzle from 'drizzle-orm'
 import type { Querier } from '@openprim/db'
+import { createInTurn, isD1Client } from '@openprim/db/locking'
+import type { PortableQuerier } from '@openprim/db/d1'
 import { settingsKv, type SettingsSchema } from './settings-schema.js'
 
 // Re-export the schema so a consumer can type their db handle (`Querier<SettingsSchema>`)
@@ -16,6 +18,7 @@ export interface SettingsStore {
 }
 
 export class SettingsValidationError extends Error {
+  get publicError() { return { code: 'SETTINGS_INVALID', status: 422 } }
   override readonly name = 'SettingsValidationError'
   constructor(
     readonly field: string,
@@ -67,17 +70,37 @@ function tolerantRead(value: unknown): unknown | null {
   }
 }
 
-export function settingsTableSql(table = 'settings_kv'): string {
-  return `
-CREATE TABLE IF NOT EXISTS ${table} (
+/** A PostgreSQL client or transaction, or a D1 client. */
+export type SettingsDb = PortableQuerier<SettingsSchema>
+
+/** The table for PostgreSQL, for a migration file. `pushSchema` creates it for you. */
+export function settingsTableSql(): string {
+  return `CREATE TABLE IF NOT EXISTS settings_kv (
   key text PRIMARY KEY,
   value jsonb NOT NULL,
   updated_at timestamptz(3) NOT NULL DEFAULT NOW()
-);
-`.trim()
+);`
 }
 
-export function createDbSettingsStore(db: Querier<SettingsSchema>, _opts?: { table?: string }): SettingsStore {
+/** The same for D1. */
+export function settingsD1Sql(): readonly string[] {
+  return [`CREATE TABLE IF NOT EXISTS settings_kv (
+  key TEXT NOT NULL PRIMARY KEY,
+  value TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+)`]
+}
+
+/** Creates the table if it doesn't exist, on PostgreSQL or D1. */
+export async function pushSchema(db: SettingsDb): Promise<void> {
+  const statements = isD1Client(db) ? settingsD1Sql().map((statement) => drizzle.sql.raw(statement)) : [createInTurn(settingsTableSql().replace(/;$/, ''))]
+  for (const statement of statements) await (db as Querier<SettingsSchema>).execute(statement)
+}
+
+/** Settings in your database. It does not know who asks, so check that before you change one. */
+export function dbSettings(client: SettingsDb): SettingsStore {
+  // The queries mean the same on both databases, so they are written once, with the types of PostgreSQL.
+  const db = client as Querier<SettingsSchema>
   return {
     async get<T = unknown>(key: string): Promise<T | null> {
       validateKey(key)
@@ -89,7 +112,9 @@ export function createDbSettingsStore(db: Querier<SettingsSchema>, _opts?: { tab
     async getMany(keys: string[]): Promise<Record<string, unknown>> {
       for (const key of keys) validateKey(key)
       if (keys.length === 0) return {}
-      const rows = await db.select().from(settingsKv).where(drizzle.inArray(settingsKv.key, keys))
+      // One bound value for any number of keys, because D1 takes a hundred.
+      const wanted = JSON.stringify(Object.fromEntries(keys.map((key) => [key, 0])))
+      const rows = await db.select().from(settingsKv).where(drizzle.sql`${settingsKv.key} IN (SELECT key FROM json_each(${wanted}))`)
       // null-proto result: a row keyed __proto__ (inserted out-of-band) becomes a plain own property, never pollution.
       const out: Record<string, unknown> = Object.create(null)
       for (const row of rows) {
@@ -104,7 +129,7 @@ export function createDbSettingsStore(db: Querier<SettingsSchema>, _opts?: { tab
       assertSerializable(value)
       await db
         .insert(settingsKv)
-        .values({ key, value })
+        .values({ key, value, updatedAt: new Date() })
         .onConflictDoUpdate({
           target: settingsKv.key,
           set: { value, updatedAt: new Date() },

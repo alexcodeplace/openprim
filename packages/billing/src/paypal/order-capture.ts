@@ -3,7 +3,6 @@ import type { PaypalClient } from './client.js'
 import {
   assertPositiveMinorUnits,
   extractApproveUrl,
-  normalizeMinorUnits,
   parsePositivePaypalMoney,
   PaypalApiError,
   type PaypalCaptureRecord,
@@ -21,7 +20,7 @@ export type PaypalListedRefund = {
   id: string
   /** The money went back when this is `COMPLETED`. */
   status: string
-  amount: number
+  amount: bigint
   currency: string
   /** What `paypalRefundReference` gives for the `refundKey` of a refund you made with this adapter. */
   reference?: string
@@ -30,13 +29,13 @@ export type PaypalListedRefund = {
 export type PaypalCaptureResult =
   | (Extract<ChargeResult, { kind: 'settled' }> & {
       /** The part of `amount` that was refunded since. It is an entry of its own in the books. */
-      refundedAmount?: number
+      refundedAmount?: bigint
       /** Set when PayPal lists refunds for the order. */
       refunds?: PaypalListedRefund[]
     })
   | Extract<ChargeResult, { kind: 'requires_client_action' }>
   /** The buyer paid and got all of it back. The order is not paid. */
-  | { kind: 'refunded'; chargeKey: string; providerRef: string; amount: number; currency: string; refunds?: PaypalListedRefund[] }
+  | { kind: 'refunded'; chargeKey: string; providerRef: string; amount: bigint; currency: string; refunds?: PaypalListedRefund[] }
   /** PayPal holds the payment, or its answer was lost. Ask again later with the same request. */
   | { kind: 'pending'; chargeKey: string; providerRef: string }
 
@@ -155,7 +154,7 @@ export function orderTotal(order: PaypalOrder, asked: Pick<PaypalCaptureRequest,
 }
 
 function isAsked({ amountMinor, currency }: Money, asked: PaypalCaptureRequest): boolean {
-  return amountMinor === BigInt(asked.amount) && currency === asked.currency
+  return amountMinor === asked.amount && currency === asked.currency
 }
 
 /** What the captures of the order say, or null when it has none. */
@@ -182,7 +181,7 @@ function settle(capture: PaypalCaptureRecord, refunds: PaypalRefund[], asked: Pa
   const seen = listed.length > 0 ? { refunds: listed } : {}
   // The money went back, so it does not matter any more whether it was the right amount.
   if (capture.status === 'REFUNDED') {
-    return { kind: 'refunded', chargeKey, providerRef: captureId, amount: normalizeMinorUnits(taken.amountMinor), currency: taken.currency, ...seen }
+    return { kind: 'refunded', chargeKey, providerRef: captureId, amount: taken.amountMinor, currency: taken.currency, ...seen }
   }
   if (!isAsked(taken, asked)) {
     throw new PaypalPayloadError(
@@ -195,7 +194,7 @@ function settle(capture: PaypalCaptureRecord, refunds: PaypalRefund[], asked: Pa
     .filter((refund) => refund.status !== 'CANCELLED' && refund.status !== 'FAILED')
     .reduce((sum, refund) => sum + parsePositivePaypalMoney(refund.amount).amountMinor, 0n)
   if (refunded === 0n) throw new PaypalPayloadError(`PayPal does not tell how much of capture ${captureId} was refunded`)
-  return { kind: 'settled', ...payment, refundedAmount: normalizeMinorUnits(refunded) }
+  return { kind: 'settled', ...payment, refundedAmount: refunded }
 }
 
 /** The refund that a `PAYMENT.CAPTURE.REFUNDED` event is about, or null. `paypalCaptureId` tells you which payment it came from. */
@@ -209,7 +208,7 @@ export function paypalEventRefund(event: ProviderEvent): PaypalListedRefund | nu
 function listRefund({ id, status, amount, custom_id: reference }: PaypalRefund): PaypalListedRefund[] {
   if (!id || !amount) return []
   const { amountMinor, currency } = parsePositivePaypalMoney(amount)
-  return [{ id, status: status ?? '', amount: normalizeMinorUnits(amountMinor), currency, ...(reference ? { reference } : {}) }]
+  return [{ id, status: status ?? '', amount: amountMinor, currency, ...(reference ? { reference } : {}) }]
 }
 
 function failed({ chargeKey, providerRef }: PaypalCaptureRequest, status: string, captureId = providerRef): ChargeFailedError {

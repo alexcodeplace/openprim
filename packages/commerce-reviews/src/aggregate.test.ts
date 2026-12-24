@@ -1,6 +1,6 @@
 import { eq } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
-import { createPgliteClient } from '../../db/src/postgres/pglite.js'
+import { pglite } from '../../db/src/postgres/pglite.js'
 import { getRatingAggregate } from './aggregate.js'
 import { pushReviewsSchema } from './migrate.js'
 import { review, reviewsSchema } from './schema.js'
@@ -15,7 +15,7 @@ const USER_ID = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
 const PURCHASE_ID = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
 
 async function freshDb() {
-  const db = createPgliteClient({ schema: reviewsSchema })
+  const db = pglite(reviewsSchema)
   await pushReviewsSchema(db)
   return db
 }

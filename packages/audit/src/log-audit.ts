@@ -1,5 +1,5 @@
 import type { Querier } from '@openprim/db'
-import type { PortableQuerier } from '@openprim/db/sqlite/d1'
+import type { PortableQuerier } from '@openprim/db/d1'
 import { auditLog } from './schema.js'
 import type { AuditSchema } from './schema.js'
 import type { AuditEvent, LogAuditResult } from './types.js'

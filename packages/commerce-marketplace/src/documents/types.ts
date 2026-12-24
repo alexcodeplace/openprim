@@ -1,7 +1,7 @@
 import type { PostgresTransaction } from '@openprim/db'
 import type { CustomerParty, DocumentType, InvoiceDocumentResult, InvoiceError } from '@openprim/invoicing'
-import type { InvoiceDocumentCursor, PreparedInvoiceDocument } from '@openprim/invoicing/documents'
-import type { PurchaseComposition } from '@openprim/commerce-checkout/purchase'
+import type { PreparedInvoiceDocument } from '@openprim/invoicing/documents'
+import type { PurchaseComposition } from '../purchase.js'
 import type { MarketplaceDocumentsSchema } from './schema.js'
 
 export interface MarketplaceInvoiceScope { marketplaceKey: string }
@@ -23,8 +23,8 @@ export interface MarketplaceDocumentDependencies<S extends MarketplaceDocumentsS
   policy: MarketplaceDocumentPolicy
   parties: MarketplaceBuyerPartyReader<S>
 }
-export interface SelectSellerInvoiceIssuerInput { operationId: string; issuerId: string; currency: string; language: string }
-export interface SellerInvoiceSelection { id: string; vendorId: string; issuerId: string; currency: string; language: string; createdAt: Date }
+export interface SelectVendorInvoiceIssuerInput { operationId: string; issuerId: string; currency: string; language: string }
+export interface VendorInvoiceSelection { id: string; vendorId: string; issuerId: string; currency: string; language: string; createdAt: Date }
 export interface MarketplaceDocumentReceipt {
   id: string
   issuerId: string
@@ -47,6 +47,6 @@ export interface MarketplaceDocument {
   document: MarketplaceDocumentReceipt
 }
 export interface MarketplaceDocumentBatch { purchaseId: string; items: MarketplaceDocument[] }
-export interface MarketplaceDocumentListInput { limit: number; cursor?: InvoiceDocumentCursor; purchaseId?: string }
-export interface MarketplaceDocumentPage { items: MarketplaceDocument[]; nextCursor: InvoiceDocumentCursor | null }
+export interface MarketplaceDocumentListInput { limit: number; cursor?: string | null; purchaseId?: string }
+export interface MarketplaceDocumentPage { items: MarketplaceDocument[]; nextCursor: string | null }
 export interface MarketplaceDocumentIssueResult { document: MarketplaceDocument; error: InvoiceError | null }

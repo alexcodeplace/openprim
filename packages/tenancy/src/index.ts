@@ -211,15 +211,18 @@ export type RoleMap = Record<string, readonly string[]>
 export type TenancyDeps<S extends Record<string, unknown> = Record<string, never>> = {
   store: TenancyStore
   isolation?: IsolationAdapter<S>
-} & (
-  | { roles: RoleMap | RbacAdapter; rbac?: never }
-  | { rbac: RbacAdapter; roles?: never }
-)
+  /** Everything that each role may do, or an adapter such as `dbRoles`, which keeps the roles in your database. */
+  roles: RoleMap | RbacAdapter
+}
 
 /** These calls don't ask who makes them. Check the permissions of the signed-in user with `can` before you change a team. */
 export type Tenancy<S extends Record<string, unknown> = Record<string, never>> = {
   scopeQuerier?(q: Querier<S>, tenantId: string): ScopedQuerier<S>
-  resolveCapabilities(userId: string, tenantId: string): Promise<string[]>
+  /**
+   * The user as they act for this team, for every package that asks who does something. Without capabilities for strangers, frozen members
+   * and teams that are not active.
+   */
+  actor(tenantId: string, userId: string): Promise<{ userId: string; tenantId: string; capabilities: string[] }>
   /** Whether this user has the permission in this team. False for strangers, frozen members and teams that are not active. */
   can(tenantId: string, userId: string, permission: string): Promise<boolean>
   createTenant(input: CreateTenantInput): Promise<Tenant>
@@ -339,12 +342,7 @@ export function createMemoryTenancyStore({ ownerRole = 'owner' }: { ownerRole?: 
   }
 }
 
-async function resolveCapabilitiesClosed(
-  store: TenancyStore,
-  rbac: RbacAdapter,
-  userId: string,
-  tenantId: string,
-): Promise<string[]> {
+async function capabilitiesOf(store: TenancyStore, rbac: RbacAdapter, tenantId: string, userId: string): Promise<string[]> {
   const tenant = await store.getTenant(tenantId)
   if (!tenant || tenant.status !== 'active') return []
 
@@ -369,7 +367,7 @@ export function createTenancy<S extends Record<string, unknown> = Record<string,
   deps: TenancyDeps<S>,
 ): Tenancy<S> {
   const { store, isolation } = deps
-  const rbac = rolesOf(deps.roles ?? deps.rbac)
+  const rbac = rolesOf(deps.roles)
   const activate = async (tenantId: string, userId: string, from: 'pending_approval' | 'frozen') => {
     if (!store.activateMember) throw new TypeError('your TenancyStore has no activateMember, so nobody can be let in')
     return store.activateMember(tenantId, userId, from)
@@ -379,10 +377,8 @@ export function createTenancy<S extends Record<string, unknown> = Record<string,
     ...(isolation
       ? { scopeQuerier: (q: Querier<S>, tenantId: string) => isolation.scopeQuerier(q, tenantId) }
       : {}),
-    resolveCapabilities: (userId, tenantId) =>
-      resolveCapabilitiesClosed(store, rbac, userId, tenantId),
-    can: async (tenantId, userId, permission) =>
-      (await resolveCapabilitiesClosed(store, rbac, userId, tenantId)).includes(permission),
+    actor: async (tenantId, userId) => ({ userId, tenantId, capabilities: await capabilitiesOf(store, rbac, tenantId, userId) }),
+    can: async (tenantId, userId, permission) => (await capabilitiesOf(store, rbac, tenantId, userId)).includes(permission),
     createTenant: (input) => store.createTenant(input),
     getTenant: (tenantId) => store.getTenant(tenantId),
     suspendTenant: async (tenantId) => {

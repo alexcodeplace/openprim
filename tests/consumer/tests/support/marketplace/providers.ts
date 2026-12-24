@@ -9,10 +9,6 @@ import { chargeReceipt, refundReceipt, invoiceAccount, invoiceReceipt, payoutRec
 import { databaseTime, type BlueprintDb } from './source.js'
 
 function stored(value: unknown): string { return JSON.stringify(value, (_key, part: unknown) => typeof part === 'bigint' ? part.toString() : part) }
-function cash(value: bigint): number {
-  if (value < 0n || value > BigInt(Number.MAX_SAFE_INTEGER)) throw new Error('FIXTURE_INVALID_CASH')
-  return Number(value)
-}
 async function outsideTransaction(db: BlueprintDb): Promise<void> {
   const [row] = await db.select({ count: sql<number>`(SELECT count(*)::integer FROM pg_stat_activity
     WHERE datname=current_database() AND state='idle in transaction' AND pid<>pg_backend_pid())` }).from(sql`(SELECT 1) AS connection_probe`)
@@ -44,23 +40,21 @@ export function createProviders(db: BlueprintDb): FixtureProviders {
     provider: 'fixture', emitsInvoiceOnCharge: false,
     async charge(request: ChargeRequest) {
       await outsideTransaction(db); controls.chargeCalls++
-      if (!Number.isSafeInteger(request.amount) || request.amount <= 0) throw new Error('FIXTURE_INVALID_CASH')
       await db.insert(chargeReceipt).values({ key: request.chargeKey, ref: `charge_${crypto.randomUUID()}`,
-        amount: BigInt(request.amount), currency: request.currency, settledAt: await databaseTime(db) }).onConflictDoNothing()
+        amount: request.amount, currency: request.currency, settledAt: await databaseTime(db) }).onConflictDoNothing()
       const [row] = await db.select().from(chargeReceipt).where(eq(chargeReceipt.key, request.chargeKey)).limit(1)
-      if (!row || row.amount !== BigInt(request.amount) || row.currency !== request.currency) throw new Error('FIXTURE_CHARGE_CONFLICT')
-      return { kind: 'settled', chargeKey: row.key, providerRef: row.ref, amount: cash(row.amount), currency: row.currency }
+      if (!row || row.amount !== request.amount || row.currency !== request.currency) throw new Error('FIXTURE_CHARGE_CONFLICT')
+      return { kind: 'settled', chargeKey: row.key, providerRef: row.ref, amount: row.amount, currency: row.currency }
     },
     async refund(request: RefundRequest) {
       await outsideTransaction(db); controls.refundCalls++
       const [charge] = await db.select().from(chargeReceipt).where(eq(chargeReceipt.key, request.chargeKey)).limit(1)
-      if (!charge || charge.ref !== request.providerChargeId || !Number.isSafeInteger(request.amount)
-        || request.amount <= 0 || BigInt(request.amount) > charge.amount) throw new Error('FIXTURE_REFUND_CONFLICT')
+      if (!charge || charge.ref !== request.providerChargeId || charge.currency !== request.currency || request.amount > charge.amount) throw new Error('FIXTURE_REFUND_CONFLICT')
       await db.insert(refundReceipt).values({ key: request.refundKey, chargeKey: request.chargeKey,
-        ref: `refund_${crypto.randomUUID()}`, amount: BigInt(request.amount), currency: charge.currency }).onConflictDoNothing()
+        ref: `refund_${crypto.randomUUID()}`, amount: request.amount, currency: charge.currency }).onConflictDoNothing()
       const [row] = await db.select().from(refundReceipt).where(eq(refundReceipt.key, request.refundKey)).limit(1)
-      if (!row || row.chargeKey !== request.chargeKey || row.amount !== BigInt(request.amount)) throw new Error('FIXTURE_REFUND_CONFLICT')
-      return { kind: 'refunded', refundKey: row.key, chargeKey: row.chargeKey, providerRef: row.ref, amount: cash(row.amount), currency: row.currency }
+      if (!row || row.chargeKey !== request.chargeKey || row.amount !== request.amount) throw new Error('FIXTURE_REFUND_CONFLICT')
+      return { kind: 'refunded', refundKey: row.key, chargeKey: row.chargeKey, providerRef: row.ref, amount: row.amount, currency: row.currency }
     },
     async reconcileRefund(request) {
       await outsideTransaction(db)
@@ -110,8 +104,8 @@ export function createProviders(db: BlueprintDb): FixtureProviders {
       const result: InvoiceDocumentResult = { documentId: ref, documentNumber: `DOC-${ref}`, documentUrl: `https://invoice.example/documents/${ref}` }
       // The source-bound module sends inclusive gross lines. Record what this provider actually received.
       if (document.lineItems.some(line => !['inclusive', 'exempt', 'zero_rated'].includes(line.taxTreatment)
-        || !Number.isSafeInteger(line.quantity) || line.quantity <= 0)) throw new Error('FIXTURE_DOCUMENT_UNSUPPORTED')
-      const totalMinor = document.lineItems.reduce((sum, line) => sum + line.unitAmountMinor * BigInt(line.quantity), 0n)
+        || !Number.isSafeInteger(line.qty) || line.qty <= 0)) throw new Error('FIXTURE_DOCUMENT_UNSUPPORTED')
+      const totalMinor = document.lineItems.reduce((sum, line) => sum + line.unitAmountMinor * BigInt(line.qty), 0n)
       await db.insert(invoiceReceipt).values({ key: document.idempotencyKey, accountKey: key, originalSpec,
         currency: document.currency, documentType: document.docType, totalMinor, result }).onConflictDoNothing()
       const [row] = await db.select().from(invoiceReceipt).where(eq(invoiceReceipt.key, document.idempotencyKey)).limit(1)
@@ -140,7 +134,7 @@ export function createProviders(db: BlueprintDb): FixtureProviders {
       if (dispatch.externalMinor === 0n) return { kind: 'account' }
       if (dispatch.provider !== payment.provider || !dispatch.providerChargeRef) throw new Error('FIXTURE_REFUND_CONFLICT')
       await payment.refund({ refundKey: dispatch.refundKey, refundId: dispatch.id, chargeKey: dispatch.chargeKey,
-        providerChargeId: dispatch.providerChargeRef, amount: cash(dispatch.externalMinor) })
+        providerChargeId: dispatch.providerChargeRef, amount: dispatch.externalMinor, currency: dispatch.currency })
       const [row] = await db.select().from(refundReceipt).where(eq(refundReceipt.key, dispatch.refundKey)).limit(1)
       if (!row || row.currency !== dispatch.currency || row.amount !== dispatch.externalMinor) throw new Error('FIXTURE_REFUND_CONFLICT')
       return { kind: 'refunded', provider: payment.provider, providerRef: row.ref, amountMinor: row.amount, currency: row.currency }

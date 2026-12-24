@@ -1,4 +1,5 @@
 import { isOutboundFetchError, outboundFetch, readBoundedBytes, remainingMs } from '@openprim/util/outbound-fetch'
+import { decimalToMinorUnits, minorUnitsToDecimal } from './types.js'
 
 /** Statuses whose response has no body (a Response for them must be built with a null body). */
 const NULL_BODY = new Set([101, 103, 204, 205, 304])
@@ -14,7 +15,7 @@ export function isPaypalSubscriptionError(error: unknown): error is PaypalSubscr
     && ['PAYPAL_SUBSCRIPTION_INVALID_INPUT', 'PAYPAL_SUBSCRIPTION_INVALID_RESPONSE', 'PAYPAL_SUBSCRIPTION_REQUEST_FAILED'].includes(String(error.code))
 }
 export interface PaypalRecurringPrice { readonly currency: string; readonly amountMinor: bigint; readonly sequence: number }
-export interface PaypalSubscriptionCheckoutInput {
+export interface PaypalSubscriptionInput {
   readonly planId: string; readonly customId: string; readonly idempotencyKey: string
   readonly returnUrl: string; readonly cancelUrl: string; readonly recurring?: PaypalRecurringPrice
 }
@@ -23,21 +24,22 @@ export interface PaypalSubscriptionRevisionInput {
   readonly returnUrl: string; readonly cancelUrl: string; readonly recurring?: PaypalRecurringPrice
 }
 export interface PaypalSubscriptionMoney { readonly currency: string; readonly amountMinor: bigint }
-export interface PaypalSubscriptionSnapshot {
+export interface PaypalSubscription {
   readonly id: string; readonly planId: string; readonly state: string
   readonly customId?: string; readonly quantity?: string; readonly startAt?: string; readonly nextBillingAt?: string
   readonly lastPayment?: { readonly at: string; readonly amount: PaypalSubscriptionMoney }
   readonly outstanding?: PaypalSubscriptionMoney
   readonly recurringPrices?: readonly { readonly sequence: number; readonly price: PaypalSubscriptionMoney }[]
+  /** Where the buyer agrees, as long as they have not. */
+  readonly approvalUrl?: string
 }
-export interface PaypalSubscriptionStateInput { readonly subscriptionId: string; readonly action: 'suspend' | 'activate' | 'cancel'; readonly reason: string; readonly idempotencyKey: string }
-export interface PaypalSubscriptionCheckout { readonly snapshot: PaypalSubscriptionSnapshot; readonly approvalUrl?: string }
+export interface PaypalSubscriptionStateInput { readonly subscriptionId: string; readonly reason: string; readonly idempotencyKey: string }
 export interface PaypalSubscriptionRevision {
   /** Send the buyer here. The subscription stays as it is until they agree. */
   readonly approvalUrl?: string
   /**
    * PayPal accepted the change, but its answer about the buyer's approval was not understood, so there is no `approvalUrl`. It says
-   * which part. The change is not done: the subscription has the new plan only when `getSubscriptionSnapshot` says so.
+   * which part. The change is not done: the subscription has the new plan only when `getSubscription` says so.
    */
   readonly approvalProblem?: string
 }
@@ -48,7 +50,7 @@ export interface PaypalSubscriptionTransactionQuery { readonly subscriptionId: s
 
 const INPUT: PaypalSubscriptionErrorCode = 'PAYPAL_SUBSCRIPTION_INVALID_INPUT'
 const OUTPUT: PaypalSubscriptionErrorCode = 'PAYPAL_SUBSCRIPTION_INVALID_RESPONSE'
-const CURRENCIES = new Set(['AUD','BRL','CAD','CHF','CZK','DKK','EUR','GBP','HKD','ILS','MXN','MYR','NOK','NZD','PHP','PLN','SEK','SGD','THB','USD'])
+const CURRENCIES = new Set(['AUD','BRL','CAD','CHF','CZK','DKK','EUR','GBP','HKD','HUF','ILS','JPY','MXN','MYR','NOK','NZD','PHP','PLN','SEK','SGD','THB','TWD','USD'])
 function fail(code: PaypalSubscriptionErrorCode, field: string): never { throw new PaypalSubscriptionError(code, field) }
 function object(value: unknown, field: string): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return fail(OUTPUT, field)
@@ -79,10 +81,10 @@ function instant(value: unknown, field: string, code = OUTPUT): string {
 function money(value: unknown, field: string): PaypalSubscriptionMoney {
   const row = object(value, field)
   if (typeof row.currency_code !== 'string' || !CURRENCIES.has(row.currency_code) || typeof row.value !== 'string' || !/^(0|[1-9][0-9]{0,17})(?:\.[0-9]{1,2})?$/.test(row.value)) return fail(OUTPUT, field)
-  const [whole, fraction = ''] = row.value.split('.')
-  return { currency: row.currency_code, amountMinor: BigInt(whole!) * 100n + BigInt(fraction.padEnd(2, '0')) }
+  try { return { currency: row.currency_code, amountMinor: decimalToMinorUnits(row.value, row.currency_code) } }
+  catch { return fail(OUTPUT, field) }
 }
-export function subscriptionCreateBody(input: PaypalSubscriptionCheckoutInput | PaypalSubscriptionRevisionInput): Record<string, unknown> {
+export function subscriptionCreateBody(input: PaypalSubscriptionInput | PaypalSubscriptionRevisionInput): Record<string, unknown> {
   const planId = subscriptionResourceId(input.planId, 'P')
   const key = text(input.idempotencyKey, 'idempotencyKey', INPUT, 38)
   if (!/^[A-Za-z0-9._:-]+$/.test(key)) return fail(INPUT, 'idempotencyKey')
@@ -95,18 +97,19 @@ export function subscriptionCreateBody(input: PaypalSubscriptionCheckoutInput | 
     const { currency, amountMinor, sequence } = input.recurring
     if (!CURRENCIES.has(currency) || typeof amountMinor !== 'bigint' || amountMinor <= 0n || amountMinor > 999_999_999_999_999_999n
       || !Number.isInteger(sequence) || sequence < 1 || sequence > 12) return fail(INPUT, 'recurring price')
-    body.plan = { billing_cycles: [{ sequence, pricing_scheme: { fixed_price: { currency_code: currency,
-      value: `${amountMinor / 100n}.${String(amountMinor % 100n).padStart(2, '0')}` } } }] }
+    let value: string
+    try { value = minorUnitsToDecimal(amountMinor, currency) } catch { return fail(INPUT, 'recurring price') }
+    body.plan = { billing_cycles: [{ sequence, pricing_scheme: { fixed_price: { currency_code: currency, value } } }] }
   }
   return body
 }
-export function subscriptionSnapshot(value: unknown, expectedId?: string): PaypalSubscriptionSnapshot {
+export function subscriptionSnapshot(value: unknown, expectedId?: string): PaypalSubscription {
   const row = object(value, 'subscription')
   const id = subscriptionResourceId(row.id as string, 'I', OUTPUT)
   if (expectedId !== undefined && id !== expectedId) return fail(OUTPUT, 'subscription identity')
   const planId = subscriptionResourceId(row.plan_id as string, 'P', OUTPUT)
   if (!['APPROVAL_PENDING','APPROVED','ACTIVE','SUSPENDED','CANCELLED','EXPIRED'].includes(String(row.status))) return fail(OUTPUT, 'subscription status')
-  const result: PaypalSubscriptionSnapshot = { id, planId, state: String(row.status),
+  const result: PaypalSubscription = { id, planId, state: String(row.status),
     ...(row.custom_id === undefined ? {} : { customId: text(row.custom_id, 'customId', OUTPUT) }),
     ...(row.start_time === undefined ? {} : { startAt: instant(row.start_time, 'start time') }),
   }
@@ -220,10 +223,9 @@ export function subscriptionFetch(base: string, fetcher: typeof fetch): typeof f
   }
 }
 
-export function subscriptionStateRequest(input: PaypalSubscriptionStateInput): { path: string; body: string } {
+export function subscriptionStateRequest(input: PaypalSubscriptionStateInput, action: 'suspend' | 'activate' | 'cancel'): { path: string; body: string } {
   const id = subscriptionResourceId(input.subscriptionId, 'I')
-  if (!['suspend','activate','cancel'].includes(input.action)) return fail(INPUT, 'state action')
   const key = text(input.idempotencyKey, 'idempotencyKey', INPUT, 38)
   if (!/^[A-Za-z0-9._:-]+$/.test(key)) return fail(INPUT, 'idempotencyKey')
-  return { path: `/v1/billing/subscriptions/${id}/${input.action}`, body: JSON.stringify({ reason: text(input.reason, 'reason', INPUT, 128) }) }
+  return { path: `/v1/billing/subscriptions/${id}/${action}`, body: JSON.stringify({ reason: text(input.reason, 'reason', INPUT, 128) }) }
 }

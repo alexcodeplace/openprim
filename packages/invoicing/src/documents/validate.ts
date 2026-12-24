@@ -1,5 +1,6 @@
 import { extractVat, fromBasisPoints } from '@openprim/tax/rates-table'
 import type { CustomerParty, DocumentLineItem, DocumentPayment, DocumentSpec, InvoiceDocumentResult } from '../types.js'
+import { readCursor } from '../cursor.js'
 import { validatePaymentEvidence } from '../payment-evidence.js'
 import type { PrepareInvoiceDocumentInput } from './types.js'
 import { invalid, InvoiceDocumentError } from './errors.js'
@@ -42,6 +43,10 @@ export function date(value: unknown, field: string): Date {
   if (!(value instanceof Date) || !Number.isFinite(value.getTime()) || value.getUTCFullYear() < 1 || value.getUTCFullYear() > 9999) invalid(field)
   return new Date(value.getTime())
 }
+/** Null and nothing are the first page. */
+export function cursor(value: string | null | undefined): { createdAt: Date; id: string } | undefined {
+  return value === undefined || value === null ? undefined : readCursor(value) ?? invalid('cursor')
+}
 export function isoDate(value: unknown): string {
   const result = text(value, 'payment.date', 10)
   if (!/^\d{4}-\d{2}-\d{2}$/.test(result)) invalid('payment.date')
@@ -63,9 +68,9 @@ function line(value: DocumentLineItem): DocumentLineItem {
   object(value, 'line')
   if (!['inclusive', 'exempt', 'zero_rated'].includes(value.taxTreatment)) invalid('line.taxTreatment')
   const result: DocumentLineItem = { description: text(value.description, 'line.description', 2000),
-    quantity: integer(value.quantity, 'line.quantity'), unitAmountMinor: amount(value.unitAmountMinor, 'line.unitAmountMinor'),
+    qty: integer(value.qty, 'line.qty'), unitAmountMinor: amount(value.unitAmountMinor, 'line.unitAmountMinor'),
     taxTreatment: value.taxTreatment, vatRateBasisPoints: integer(value.vatRateBasisPoints, 'line.vatRateBasisPoints', 1000000, 0) }
-  amount(result.unitAmountMinor * BigInt(result.quantity), 'line.total')
+  amount(result.unitAmountMinor * BigInt(result.qty), 'line.total')
   if (result.taxTreatment !== 'inclusive' && result.vatRateBasisPoints !== 0) invalid('line.vatRateBasisPoints')
   return result
 }
@@ -99,7 +104,7 @@ export function input(value: PrepareInvoiceDocumentInput): PrepareInvoiceDocumen
     originalDocumentId: value.originalDocumentId === null ? null : uuid(value.originalDocumentId, 'originalDocumentId'),
     expectedTotalMinor: amount(value.expectedTotalMinor, 'expectedTotalMinor'), document: document(value.document) }
   if ((result.document.docType === 'credit_note') !== (result.originalDocumentId !== null)) invalid('originalDocumentId')
-  if (result.document.lineItems.reduce((sum, item) => sum + item.unitAmountMinor * BigInt(item.quantity), 0n) !== result.expectedTotalMinor) invalid('expectedTotalMinor')
+  if (result.document.lineItems.reduce((sum, item) => sum + item.unitAmountMinor * BigInt(item.qty), 0n) !== result.expectedTotalMinor) invalid('expectedTotalMinor')
   if (encoder.encode(serialize(result)).byteLength > 262144) invalid('document.size')
   return result
 }
@@ -123,5 +128,11 @@ export function serialize(value: unknown): string {
 export async function hash(value: unknown): Promise<string> {
   const digest = await crypto.subtle.digest('SHA-256', encoder.encode(serialize(value)))
   return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('')
+}
+/** What was asked for. Invoices from earlier have the word quantity in this hash, so it stays in it. */
+export function requestHash(ownerRef: string, value: PrepareInvoiceDocumentInput): Promise<string> {
+  const lineItems = value.document.lineItems.map(line => ({ description: line.description, quantity: line.qty, unitAmountMinor: line.unitAmountMinor,
+    taxTreatment: line.taxTreatment, vatRateBasisPoints: line.vatRateBasisPoints }))
+  return hash({ ownerRef, input: { ...value, document: { ...value.document, lineItems } } })
 }
 export function providerSpec(value: PrepareInvoiceDocumentInput, idempotencyKey: string): DocumentSpec { return { ...value.document, idempotencyKey } }

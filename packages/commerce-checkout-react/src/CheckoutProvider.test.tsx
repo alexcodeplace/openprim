@@ -9,6 +9,7 @@ vi.mock('@openprim/billing-react', () => ({
     typeof e === 'object' && e !== null && (e as { name?: string }).name === 'PaymentConfirmError',
 }))
 
+import { CheckoutRequestConflictError, CheckoutValidationError } from '@openprim/commerce-checkout'
 import { CheckoutProvider } from './CheckoutProvider.js'
 import { CheckoutContext } from './context.js'
 import { CheckoutWireError, OrderIdempotencyConflictError } from './errors.js'
@@ -31,7 +32,7 @@ function Probe() {
       <span data-testid="phase">{ctx.state.phase}</span>
       <span data-testid="order">{ctx.state.orderId ?? ''}</span>
       <span data-testid="secret">{ctx.state.clientSecret ?? ''}</span>
-      <button onClick={() => void ctx.submit({ cartId: 'c1', priceMode: 'inclusive', currency: 'usd', buyerCountry: 'US' })}>go</button>
+      <button onClick={() => void ctx.submit({ cartId: 'c1', currency: 'usd', buyerCountry: 'US' })}>go</button>
     </div>
   )
 }
@@ -108,6 +109,53 @@ describe('CheckoutProvider.submit branching', () => {
     await waitFor(() => expect(screen.getByTestId('phase').textContent).toBe('cart_changed'))
     // record cleared → the conflicting key is never reused; the next submit's ensureKey mints fresh
     expect(sessionStorage.getItem('checkout:c1')).toBeNull()
+  })
+})
+
+describe('a total that is not the one that the buyer saw', () => {
+  const choice = { cartId: 'c1', currency: 'EUR', buyerCountry: 'DE', promoCode: 'WELCOME', delivery: { service: 'post' } }
+  function CartPage() {
+    const { phase, orderId, total, submit } = useCheckout()
+    return (
+      <div>
+        <span data-testid="phase">{phase}</span>
+        <span data-testid="order">{orderId ?? ''}</span>
+        <span data-testid="total">{total === null ? '' : String(total)}</span>
+        <button onClick={() => void submit({ ...choice, total: total ?? 1000n })}>pay</button>
+      </div>
+    )
+  }
+
+  it.each([
+    ['client', new CheckoutWireError('the total changed', { total: 1200n })],
+    ['core', new CheckoutValidationError('TOTAL_CHANGED', undefined, undefined, 1200n)],
+  ])('is shown, and the buyer pays it with the next submit (error of the %s)', async (_from, error) => {
+    const start = vi.fn<CheckoutClient['start']>().mockRejectedValueOnce(error).mockResolvedValue({ orderId: 'o1', clientSecret: 'cs_1' })
+    render(<CheckoutProvider client={{ start, getStatus: vi.fn() }} cartId="c1"><CartPage /></CheckoutProvider>)
+    screen.getByText('pay').click()
+    await waitFor(() => expect(screen.getByTestId('phase').textContent).toBe('total_changed'))
+    expect([screen.getByTestId('total').textContent, screen.getByTestId('order').textContent]).toEqual(['1200', ''])
+
+    screen.getByText('pay').click()
+    await waitFor(() => expect(screen.getByTestId('phase').textContent).toBe('awaiting_payment'))
+    expect(screen.getByTestId('total').textContent).toBe('')
+    // No order was made for the first one, so the key stays the same.
+    const { idempotencyKey } = start.mock.calls[0]![0]
+    expect(start.mock.calls.map(([input]) => input)).toEqual([{ ...choice, total: 1000n, idempotencyKey }, { ...choice, total: 1200n, idempotencyKey }])
+  })
+})
+
+describe('an order whose sums changed since', () => {
+  it('goes when the server says that its key is for another request, and the next submit takes a new key', async () => {
+    sessionStorage.setItem('checkout:c1', JSON.stringify({ idempotencyKey: 'old-key' }))
+    const start = vi.fn<CheckoutClient['start']>().mockRejectedValueOnce(new CheckoutRequestConflictError()).mockResolvedValue({ orderId: 'o2', clientSecret: 'cs_2' })
+    mountWith({ start, getStatus: vi.fn() })
+    screen.getByText('go').click()
+    await waitFor(() => expect(screen.getByTestId('phase').textContent).toBe('cart_changed'))
+    screen.getByText('go').click()
+    await waitFor(() => expect(screen.getByTestId('order').textContent).toBe('o2'))
+    expect(start.mock.calls[0]![0].idempotencyKey).toBe('old-key')
+    expect(start.mock.calls[1]![0].idempotencyKey).not.toBe('old-key')
   })
 })
 
@@ -308,7 +356,7 @@ function SecretTracker({ probe }: { probe: { current: boolean } }) {
     <div>
       <span data-testid="phase">{ctx.state.phase}</span>
       <span data-testid="secret">{ctx.state.clientSecret ?? ''}</span>
-      <button onClick={() => void ctx.submit({ cartId: 'c1', priceMode: 'inclusive', currency: 'usd', buyerCountry: 'US' })}>go</button>
+      <button onClick={() => void ctx.submit({ cartId: 'c1', currency: 'usd', buyerCountry: 'US' })}>go</button>
     </div>
   )
 }
@@ -319,7 +367,7 @@ function ResetProbe() {
     <div>
       <span data-testid="phase">{ctx.state.phase}</span>
       <span data-testid="secret">{ctx.state.clientSecret ?? ''}</span>
-      <button onClick={() => void ctx.submit({ cartId: 'c1', priceMode: 'inclusive', currency: 'usd', buyerCountry: 'US' })}>go</button>
+      <button onClick={() => void ctx.submit({ cartId: 'c1', currency: 'usd', buyerCountry: 'US' })}>go</button>
       <button onClick={() => ctx.reset()}>reset</button>
     </div>
   )
@@ -335,7 +383,7 @@ function ConfirmInFlightProbe({ sawCartChanged }: { sawCartChanged: { current: b
     <div>
       <span data-testid="phase">{phase}</span>
       <span data-testid="secret">{clientSecret ?? ''}</span>
-      <button onClick={() => void submit({ cartId: 'c1', priceMode: 'inclusive', currency: 'usd', buyerCountry: 'US' })}>go</button>
+      <button onClick={() => void submit({ cartId: 'c1', currency: 'usd', buyerCountry: 'US' })}>go</button>
       <button onClick={() => void confirm({ returnUrl: RETURN_URL })}>confirm</button>
     </div>
   )

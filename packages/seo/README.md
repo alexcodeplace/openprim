@@ -11,11 +11,11 @@ npm install @openprim/seo
 ```ts
 import { buildOrganization, renderJsonLdScript } from '@openprim/seo/jsonld'
 import { buildRobotsTxt } from '@openprim/seo/robots'
-import { buildUrlEntry, renderUrlSet } from '@openprim/seo/sitemap'
+import { renderUrlSet } from '@openprim/seo/sitemap'
 
 const sitemap = renderUrlSet([
-  buildUrlEntry('https://example.com/', { lastmod: '2026-01-15' }),
-  buildUrlEntry('https://example.com/about'),
+  { loc: 'https://example.com/', lastmod: '2026-01-15' },
+  { loc: 'https://example.com/about' },
 ])
 
 const robots = buildRobotsTxt({

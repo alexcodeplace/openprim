@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm'
-import { createPgliteClient } from '@openprim/db/pglite'
+import { pglite } from '@openprim/db/pglite'
 import { describe, expect, it } from 'vitest'
 import { isMeteringMigrateError, pushSchema } from './migrate.js'
 import {
@@ -11,10 +11,6 @@ import {
 
 function tableName(table: unknown): string {
   return (table as Record<PropertyKey, unknown>)[Symbol.for('drizzle:Name')] as string
-}
-
-function rows(result: unknown): Array<Record<string, unknown>> {
-  return (Array.isArray(result) ? result : (result as { rows: Array<Record<string, unknown>> }).rows)
 }
 
 describe('metering schema', () => {
@@ -66,12 +62,12 @@ describe('metering schema', () => {
   })
 
   it('provisions constraints and remains idempotent on repeated push', async () => {
-    const db = createPgliteClient({ schema: meteringSchema })
+    const db = pglite(meteringSchema)
 
     await pushSchema(db)
     await pushSchema(db)
 
-    const tables = rows(await db.execute(sql`
+    const tables = (await db.execute(sql`
       SELECT table_name
       FROM information_schema.tables
       WHERE table_schema = 'public'
@@ -84,7 +80,7 @@ describe('metering schema', () => {
       'metering_usage_event',
     ])
 
-    const constraints = rows(await db.execute(sql`
+    const constraints = (await db.execute(sql`
       SELECT conname, contype
       FROM pg_constraint
       WHERE conrelid IN (

@@ -3,10 +3,9 @@ import { PGlite } from '@electric-sql/pglite'
 import { drizzle } from 'drizzle-orm/pglite'
 import type { Querier } from '@openprim/db'
 import { EvaluationError, type AIEvaluationAdapter } from '@openprim/ai/evaluation'
-import { makeMockEvaluationAdapter } from '@openprim/ai/mock'
+import { createMockEvaluation } from '@openprim/ai/mock'
 import { decisionModerator, type CommentDecisionModeratorOptions } from './moderation-decision.js'
-import { moderate, postModerated } from './moderation.js'
-import { getById, post } from './store.js'
+import { getById, moderate, post } from './store.js'
 import { commentsSchema, commentsTableSql, type CommentsSchema } from './schema.js'
 
 const model = { id: 'fixture-evaluator', label: 'Synthetic evaluator', capabilities: { evaluate: {
@@ -27,7 +26,7 @@ function adapterReturning(response: unknown): AIEvaluationAdapter {
   return { provider: 'fixture', evaluate: vi.fn(async () => response as never) }
 }
 function mock(probability: number) {
-  return makeMockEvaluationAdapter({ models: [model], respond: () => ({ spam: { type: 'boolean', probability } }) })
+  return createMockEvaluation({ models: [model], respond: () => ({ spam: { type: 'boolean', probability } }) })
 }
 async function database() {
   const client = new PGlite()
@@ -75,7 +74,7 @@ describe('explicit decision policy and threshold', () => {
   it('snapshots mutable configuration and question policy at construction', async () => {
     const configured = options()
     const respond = vi.fn((_request: unknown) => ({ spam: { type: 'boolean', probability: 0.1 } }))
-    const moderator = decisionModerator(makeMockEvaluationAdapter({ models: [model], respond }), configured)
+    const moderator = decisionModerator(createMockEvaluation({ models: [model], respond }), configured)
     configured.model = 'other-model'; configured.threshold = 0; configured.redactBody = () => 'Changed redactor'
     Object.assign(configured.question, { instructions: 'Changed policy' })
     expect((await moderator.classify(input())).status).toBe('published')
@@ -88,7 +87,7 @@ describe('provider-visible state is a private-data boundary', () => {
   it('sends only redacted body and one prepared question, never author or target metadata', async () => {
     const captured: unknown[] = []
     const redactBody = vi.fn(() => 'Privacy-safe replacement text')
-    const adapter = makeMockEvaluationAdapter({ models: [model], respond: request => {
+    const adapter = createMockEvaluation({ models: [model], respond: request => {
       captured.push(request); return { spam: { type: 'boolean', probability: 0.2 } }
     } })
     await decisionModerator(adapter, { ...options(), redactBody }).classify(input())
@@ -173,15 +172,16 @@ describe('untrusted answers and classifier control', () => {
 
 describe('decision failures preserve generic moderation semantics', () => {
   it('holds malformed provider answers pending at post time and rejects queue reclassification unchanged', async () => {
-    const db = await database(), actor = { id: 'moderator', canModerate: true }
+    const db = await database(), actor = { userId: 'moderator', capabilities: ['comments.moderate'] }, sanitize = (text: string) => text
+    const { body, target, author: { kind: _kind, ...guest } } = input()
     vi.spyOn(console, 'warn').mockImplementation(() => {})
     for (const response of [undefined, {}, answer(undefined), answer(null), answer(NaN), answer(-1), answer(2)]) {
       const moderator = decisionModerator(adapterReturning(response), options())
-      const posted = await postModerated(db, input(), null, (text: string) => text, moderator)
+      const posted = await post(db, null, { body, target, guest }, { sanitize, moderator })
       expect(posted.status).toBe('pending')
-      const ref = await post(db, { ...input(), initialStatus: 'published' }, actor, (text: string) => text)
-      await expect(moderate(db, ref.id, moderator, actor)).rejects.toMatchObject({ code: 'COMMENT_MODERATION' })
-      expect((await getById(db, ref.id, actor))?.status).toBe('published')
+      const ref = await post(db, actor, { body, target, status: 'published' }, { sanitize })
+      await expect(moderate(db, actor, ref.id, moderator)).rejects.toMatchObject({ code: 'COMMENT_MODERATION' })
+      expect((await getById(db, actor, ref.id))?.status).toBe('published')
     }
   })
 })

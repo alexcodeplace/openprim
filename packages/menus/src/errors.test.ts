@@ -1,13 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import {
-  MenuAuthorizationError,
   MenuCycleError,
   MenuDepthExceededError,
   MenuLimitExceededError,
   MenuNotFoundError,
   MenuUrlSchemeError,
   MenuValidationError,
-  isMenuAuthorizationError,
   isMenuCycleError,
   isMenuDepthExceededError,
   isMenuLimitExceededError,
@@ -23,11 +21,6 @@ function duplicate<T extends object>(e: T): T {
 
 describe('menu errors', () => {
   it('carry typed payloads and _tag brands', () => {
-    const auth = new MenuAuthorizationError('u1', 'manageMenus')
-    expect(auth._tag).toBe('MenuAuthorizationError')
-    expect(auth.actorId).toBe('u1')
-    expect(auth.action).toBe('manageMenus')
-
     const notFound = new MenuNotFoundError('menu', 'primary')
     expect(notFound._tag).toBe('MenuNotFoundError')
     expect(notFound.kind).toBe('menu')
@@ -56,11 +49,6 @@ describe('menu errors', () => {
   })
 
   it('structural guards match by _tag across duplicated copies, not instanceof', () => {
-    expect(isMenuAuthorizationError(new MenuAuthorizationError('u', 'manageMenus'))).toBe(true)
-    expect(isMenuAuthorizationError(duplicate(new MenuAuthorizationError('u', 'manageMenus')))).toBe(true)
-    expect(isMenuAuthorizationError({ _tag: 'MenuAuthorizationError', actorId: 'u', action: 'manageMenus' })).toBe(true)
-    expect(isMenuAuthorizationError(new Error('x'))).toBe(false)
-
     expect(isMenuNotFoundError(duplicate(new MenuNotFoundError('item', 'x')))).toBe(true)
     expect(isMenuValidationError(duplicate(new MenuValidationError('k', 'd')))).toBe(true)
     expect(isMenuDepthExceededError(duplicate(new MenuDepthExceededError(5)))).toBe(true)

@@ -1,12 +1,12 @@
 import { InvalidRequestError } from '../errors.js'
-import { money, plainAmount } from '../holds.js'
+import { money } from '../amount.js'
 import {
   assertSameCharge, MethodGoneError, type SavedCharge, SavedConflictError, type SavedMethod, type SavedProvider, savedProvider, SavingNotAllowedError,
 } from '../saved.js'
 import { PaypalClient } from './client.js'
 import { CANNOT_BE_PAID, isRefusal, issuesOf, ORDER_ID, orderTotal, TOOK_MONEY, TOOK_NOTHING } from './order-capture.js'
 import {
-  buildOrderCreateBody, extractApproveUrl, parsePositivePaypalMoney, PaypalApiError, type PaypalChargeExtras, type PaypalCreds, type PaypalLink,
+  buildOrderCreateBody, checkPaypalAmount, extractApproveUrl, parsePositivePaypalMoney, PaypalApiError, type PaypalChargeExtras, type PaypalCreds, type PaypalLink,
   type PaypalOrder, PaypalPayloadError, type PaypalWebhookEvent, webAddress,
 } from './types.js'
 import { paypalOrderId } from './webhook.js'
@@ -67,6 +67,8 @@ export function paypalSaved(creds: PaypalCreds): Omit<SavedProvider, 'startSave'
   }
 
   return savedProvider<{ methodRef: string; approved: boolean }>({
+    checkAmount: checkPaypalAmount,
+
     async startSave(request) {
       const { saveKey, customerRef, paypal } = request as StartSave
       if (!saveKey) throw new InvalidRequestError('startSave needs a saveKey', { field: 'saveKey' })
@@ -111,7 +113,7 @@ export function paypalSaved(creds: PaypalCreds): Omit<SavedProvider, 'startSave'
     },
 
     async startCharge({ chargeKey, amount, currency, methodRef }) {
-      const { purchase_units: [unit], ...body } = buildOrderCreateBody({ chargeKey, amount: plainAmount(amount, 'a charge'), currency })
+      const { purchase_units: [unit], ...body } = buildOrderCreateBody({ chargeKey, amount, currency })
       const order = await client.requestJson<PaypalOrder>('/v2/checkout/orders', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'PayPal-Request-Id': chargeKey, Prefer: 'return=representation' },

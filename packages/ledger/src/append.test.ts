@@ -1,8 +1,9 @@
-import { eq } from 'drizzle-orm'
-import { describe, expect, it } from 'vitest'
-import { appendEntry } from './append.js'
-import { isLedgerIsolationError } from './errors.js'
-import { ledgerEntries } from './schema.js'
+import type { Database } from '@openprim/db'
+import { entityKind, eq } from 'drizzle-orm'
+import { describe, expect, it, vi } from 'vitest'
+import { appendEntry, dbLedger } from './append.js'
+import { isLedgerIsolationError, LedgerTransactionError } from './errors.js'
+import { ledgerEntries, type LedgerSchema } from './schema.js'
 import {
   countLedgerRows,
   createTestDb,
@@ -178,6 +179,22 @@ describe('appendEntry', () => {
       })).rejects.toThrow('undo')
       expect(await countLedgerRows(db)).toBe(0)
     })
+  })
+
+  it('refuses a client that cannot do transactions, before anything is saved or paid', async () => {
+    // Drizzle's own client for Neon over HTTP: it has the method, and it only throws.
+    class NeonHttp {
+      static readonly [entityKind] = 'NeonHttpDatabase'
+      insert = vi.fn()
+      select = vi.fn()
+      transaction = vi.fn(() => { throw new Error('No transactions support in neon-http driver') })
+    }
+    const http = new NeonHttp()
+    const db = http as unknown as Database<LedgerSchema>
+    expect(() => dbLedger(db)).toThrow(LedgerTransactionError)
+    await expect(appendEntry(db, { key: 'payment', delta: 100n, reason: 'charge' })).rejects.toThrow(LedgerTransactionError)
+    await expect(appendEntry(db, { key: 'refund', delta: -100n, reason: 'refund', sameAs: { id: 're_1', keys: [] } })).rejects.toThrow(LedgerTransactionError)
+    for (const query of [http.insert, http.select, http.transaction]) expect(query).not.toHaveBeenCalled()
   })
 
   it('different key appends a new row', async () => {

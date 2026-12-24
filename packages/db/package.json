@@ -5,21 +5,19 @@
     "access": "public",
     "registry": "https://registry.npmjs.org/"
   },
-  "description": "One typed database client for Postgres and Cloudflare D1, built on Drizzle.",
+  "description": "Typed Drizzle client for Postgres, Neon and Cloudflare D1, with transactions, locks and a rate limiter.",
   "homepage": "https://openprim.net/packages/db",
   "keywords": [
-    "database-client",
-    "transactions",
-    "advisory-lock",
-    "bulk-insert",
-    "upsert",
-    "database",
-    "typescript",
     "drizzle",
+    "drizzle-orm",
     "postgres",
     "neon",
+    "cloudflare-d1",
+    "transactions",
+    "rate-limiting",
+    "advisory-lock",
     "pglite",
-    "d1"
+    "typescript"
   ],
   "license": "Apache-2.0",
   "type": "module",
@@ -45,45 +43,35 @@
       "import": "./dist/locking.js",
       "default": "./dist/locking.js"
     },
+    "./one-write": {
+      "types": "./dist/one-write.d.ts",
+      "import": "./dist/one-write.js",
+      "default": "./dist/one-write.js"
+    },
     "./testing": {
       "types": "./dist/testing.d.ts",
       "import": "./dist/testing.js",
       "default": "./dist/testing.js"
     },
-    "./postgres/neon-http": {
-      "types": "./dist/postgres/neon-http.d.ts",
-      "import": "./dist/postgres/neon-http.js",
-      "default": "./dist/postgres/neon-http.js"
-    },
-    "./postgres/neon-serverless": {
-      "types": "./dist/postgres/neon-serverless.d.ts",
-      "import": "./dist/postgres/neon-serverless.js",
-      "default": "./dist/postgres/neon-serverless.js"
-    },
-    "./postgres/postgres-js": {
-      "types": "./dist/postgres/postgres-js.d.ts",
-      "import": "./dist/postgres/postgres-js.js",
-      "default": "./dist/postgres/postgres-js.js"
-    },
-    "./postgres/pglite": {
-      "types": "./dist/postgres/pglite.d.ts",
-      "import": "./dist/postgres/pglite.js",
-      "default": "./dist/postgres/pglite.js"
+    "./rate-limit": {
+      "types": "./dist/rate-limit.d.ts",
+      "import": "./dist/rate-limit.js",
+      "default": "./dist/rate-limit.js"
     },
     "./set-based": {
       "types": "./dist/set-based.d.ts",
       "import": "./dist/set-based.js",
       "default": "./dist/set-based.js"
     },
-    "./sqlite/d1": {
+    "./d1": {
       "types": "./dist/sqlite/d1.d.ts",
       "import": "./dist/sqlite/d1.js",
       "default": "./dist/sqlite/d1.js"
     },
-    "./neon-http": {
-      "types": "./dist/postgres/neon-http.d.ts",
-      "import": "./dist/postgres/neon-http.js",
-      "default": "./dist/postgres/neon-http.js"
+    "./neon": {
+      "types": "./dist/postgres/neon.d.ts",
+      "import": "./dist/postgres/neon.js",
+      "default": "./dist/postgres/neon.js"
     },
     "./neon-serverless": {
       "types": "./dist/postgres/neon-serverless.d.ts",
@@ -100,7 +88,7 @@
       "import": "./dist/postgres/pglite.js",
       "default": "./dist/postgres/pglite.js"
     },
-    "./postgres/node-pg": {
+    "./node-pg": {
       "types": "./dist/postgres/node-pg.d.ts",
       "import": "./dist/postgres/node-pg.js",
       "default": "./dist/postgres/node-pg.js"

@@ -1,7 +1,6 @@
 import { and, desc, eq, lt, or, type SQL } from 'drizzle-orm'
-import type { Querier } from '@openprim/db'
+import { cursorAfter, type Querier, readCursor } from '@openprim/db'
 import { ReviewValidationError } from './errors.js'
-import { REVIEW_ID_RE } from './ids.js'
 import { rowToReview } from './row-to-review.js'
 import { review, type ReviewsSchema } from './schema.js'
 import {
@@ -11,14 +10,10 @@ import {
   type Review,
 } from './types.js'
 
-const CURSOR_SEP = '|'
-
-export const REVIEW_CURSOR_MAX = 256
-
 export interface ListReviewsOptions {
   audience: 'public' | 'admin'
   vendorId?: string
-  cursor?: string
+  cursor?: string | null
   limit?: number
 }
 
@@ -30,32 +25,10 @@ function resolveLimit(limit: number | undefined): number {
   return Math.min(Math.floor(raw), REVIEW_LIST_MAX_LIMIT)
 }
 
-function encodeCursor(createdAt: Date, id: string): string {
-  return `${createdAt.toISOString()}${CURSOR_SEP}${id}`
-}
-
-function decodeCursor(cursor: string): { createdAt: Date; id: string } {
-  if (cursor.length > REVIEW_CURSOR_MAX) {
-    throw new ReviewValidationError('cursor')
-  }
-  const sep = cursor.lastIndexOf(CURSOR_SEP)
-  if (sep <= 0) {
-    throw new ReviewValidationError('cursor')
-  }
-  const createdAtRaw = cursor.slice(0, sep)
-  const id = cursor.slice(sep + 1)
-  const createdAt = new Date(createdAtRaw)
-  if (Number.isNaN(createdAt.getTime())) {
-    throw new ReviewValidationError('cursor')
-  }
-  if (!REVIEW_ID_RE.test(id)) {
-    throw new ReviewValidationError('cursor')
-  }
-  return { createdAt, id }
-}
-
 function buildCursorPredicate(cursor: string): SQL {
-  const { createdAt, id } = decodeCursor(cursor)
+  const after = readCursor(cursor)
+  if (!after) throw new ReviewValidationError('cursor')
+  const { createdAt, id } = after
   return or(
     lt(review.createdAt, createdAt),
     and(eq(review.createdAt, createdAt), lt(review.id, id)),
@@ -78,7 +51,7 @@ export async function listReviews(
     predicates.push(eq(review.vendorId, opts.vendorId))
   }
 
-  if (opts.cursor !== undefined) {
+  if (opts.cursor !== undefined && opts.cursor !== null) {
     predicates.push(buildCursorPredicate(opts.cursor))
   }
 
@@ -97,7 +70,7 @@ export async function listReviews(
 
   const last = pageRows[pageRows.length - 1]
   const nextCursor =
-    hasMore && last !== undefined ? encodeCursor(last.createdAt, last.id) : null
+    hasMore && last !== undefined ? cursorAfter(last) : null
 
   return { items, nextCursor }
 }
@@ -105,7 +78,7 @@ export async function listReviews(
 export interface ListReviewsByVendorOptions {
   audience: 'public' | 'admin'
   productId?: string
-  cursor?: string
+  cursor?: string | null
   limit?: number
 }
 
@@ -125,7 +98,7 @@ export async function listReviewsByVendor(
     predicates.push(eq(review.status, 'approved'))
   }
 
-  if (opts.cursor !== undefined) {
+  if (opts.cursor !== undefined && opts.cursor !== null) {
     predicates.push(buildCursorPredicate(opts.cursor))
   }
 
@@ -144,7 +117,7 @@ export async function listReviewsByVendor(
 
   const last = pageRows[pageRows.length - 1]
   const nextCursor =
-    hasMore && last !== undefined ? encodeCursor(last.createdAt, last.id) : null
+    hasMore && last !== undefined ? cursorAfter(last) : null
 
   return { items, nextCursor }
 }

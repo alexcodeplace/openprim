@@ -1,56 +1,22 @@
-/**
- * community blueprint · wiring seam for `@openprim/auth`.
- *
- * instantiate auth's real exports with an in-memory engine.
- * Unlike saas-admin — where capabilities are tenant-scoped through `@openprim/tenancy` — a
- * community site is SINGLE-SCOPE: the Principal carries its capabilities directly and
- * requirePermission gates on them with no tenancy layer in between. A real host injects a JWT/DB-
- * backed AuthEngine; this proves only the seam (verifySession resolves a bearer token → Principal).
- *
- * NOTE (delivery-stack §7 convergence signal): this fake is structurally identical to
- * saas-admin/wiring/auth.ts — two blueprints converging on the same auth seam is exactly the
- * evidence a generator is earned. The ONLY difference is where capabilities come from (session here,
- * tenancy there), which is the host's wiring choice, not a different contract.
- */
-import type { AuthEngine, Principal } from '@openprim/auth'
-
-/** Thrown by engine methods this worked example deliberately does not exercise. */
-function outsideBlueprint(method: string): never {
-  throw new Error(`auth.${method}() is outside the community blueprint flow (only verifySession is exercised)`)
-}
+import { createAuth, type AuthRequest, type Roles, type SessionUser } from '@openprim/auth'
 
 /**
- * Fake engine over an in-memory token→Principal map. verifySession is fully implemented (the seam the
- * publish flow uses); the remaining AuthEngine methods are explicitly out of scope and throw a clear
- * error rather than silently no-op — a real host supplies a full engine.
+ * Who sent a request, for the examples: a key in the `Authorization` header belongs to one of `users`. An app takes `createCustomAuth`,
+ * which has the same calls and a database behind them.
  */
-export function createFakeAuthEngine(sessionsByToken: Map<string, Principal>): AuthEngine {
-  return {
-    async verifySession(token: string): Promise<Principal | null> {
-      return sessionsByToken.get(token) ?? null
-    },
-    async signIn() {
-      return outsideBlueprint('signIn')
-    },
-    async signOut() {
-      return outsideBlueprint('signOut')
-    },
-    async refresh() {
-      return outsideBlueprint('refresh')
-    },
-    async createUser() {
-      return outsideBlueprint('createUser')
-    },
-    async setPassword() {
-      return outsideBlueprint('setPassword')
-    },
-    async verifyPassword() {
-      return outsideBlueprint('verifyPassword')
-    },
+export function createExampleAuth<const R extends Roles>(roles: R, users: Readonly<Record<string, SessionUser>>) {
+  const outside = async (): Promise<never> => {
+    throw new Error('the examples only check who sent a request')
   }
+  return createAuth(
+    { verifySession: async (key) => users[key] ?? null, signIn: outside, refresh: outside, signOut: outside },
+    { origin: 'https://example.test', roles },
+  )
 }
 
-/** Build an `Authorization: Bearer <token>` header — the shape getSession reads. */
-export function bearer(token: string): Headers {
-  return new Headers({ authorization: `Bearer ${token}` })
+export function bearer(key: string): AuthRequest {
+  return { method: 'POST', headers: new Headers({ authorization: `Bearer ${key}` }) }
 }
+
+/** A request from somebody who is not signed in. */
+export const stranger: AuthRequest = { method: 'POST', headers: new Headers() }

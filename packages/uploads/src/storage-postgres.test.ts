@@ -1,15 +1,15 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { eq, sql } from 'drizzle-orm'
-import { createPgliteClient } from '@openprim/db/pglite'
+import { pglite } from '@openprim/db/pglite'
 import type { PostgresTransaction } from '@openprim/db'
-import { createPostgresStorage, postgresStorageSchema, pushPostgresStorageSchema, uploadStorageObjects } from './storage-postgres.js'
+import { postgresStorage, postgresStorageSchema, pushPostgresStorageSchema, uploadStorageObjects } from './storage-postgres.js'
 import { isStorageError, type StorageBody, type ObjectStorageAdapter } from './storage.js'
 
-let db: ReturnType<typeof createPgliteClient<typeof postgresStorageSchema>>
-beforeAll(async () => { db = createPgliteClient({ schema: postgresStorageSchema }); await pushPostgresStorageSchema(db) })
+let db: ReturnType<typeof pglite<typeof postgresStorageSchema>>
+beforeAll(async () => { db = pglite(postgresStorageSchema); await pushPostgresStorageSchema(db) })
 beforeEach(async () => { await db.execute(sql`TRUNCATE upload_storage_object`) })
 afterAll(async () => { await db?.$client.close() })
-const make = (namespace = 'reference', maxObjectBytes = 1024): ObjectStorageAdapter => createPostgresStorage(db, { namespace, maxObjectBytes })
+const make = (namespace = 'reference', maxObjectBytes = 1024): ObjectStorageAdapter => postgresStorage(db, { namespace, maxObjectBytes })
 async function bytes(store: ObjectStorageAdapter, key: string): Promise<Uint8Array | null> {
   const value = await store.get(key)
   return value === null ? null : new Uint8Array(await new Response(value.body).arrayBuffer())
@@ -50,7 +50,7 @@ describe('native PostgreSQL object storage', () => {
     expect(await bytes(make(), 'empty')).toEqual(new Uint8Array())
   })
   it('captures namespace/capacity and scopes every read, list and deletion before effects', async () => {
-    const config = { namespace: 'one', maxObjectBytes: 1024 }, one = createPostgresStorage(db, config), two = make('two')
+    const config = { namespace: 'one', maxObjectBytes: 1024 }, one = postgresStorage(db, config), two = make('two')
     config.namespace = 'two'; config.maxObjectBytes = 1
     await one.put('same-key', body); await two.put('same-key', new Uint8Array([5]))
     expect(await bytes(one, 'same-key')).toEqual(body)
@@ -90,8 +90,8 @@ describe('native PostgreSQL object storage', () => {
     expect(await db.select().from(uploadStorageObjects)).toHaveLength(0)
   })
   it('rejects invalid options and query fields without coercion, wildcard grants or raw context disclosure', async () => {
-    for (const maxObjectBytes of [0, -1, 1.5, NaN, Infinity, 16777217]) expect(() => createPostgresStorage(db, { namespace: 'ok', maxObjectBytes })).toThrow()
-    for (const namespace of ['', 'a b', '../other', 'x'.repeat(65)]) expect(() => createPostgresStorage(db, { namespace, maxObjectBytes: 100 })).toThrow()
+    for (const maxObjectBytes of [0, -1, 1.5, NaN, Infinity, 16777217]) expect(() => postgresStorage(db, { namespace: 'ok', maxObjectBytes })).toThrow()
+    for (const namespace of ['', 'a b', '../other', 'x'.repeat(65)]) expect(() => postgresStorage(db, { namespace, maxObjectBytes: 100 })).toThrow()
     for (const key of ['', 'media/*', 'media/?', 'media/', ' key', 'key ', '\u0000private', '\ud800', 'x'.repeat(513)]) {
       await expect(make().put(key, body)).rejects.toSatisfy((error: unknown) => isStorageError(error) && error.code === 'invalid_key' && !error.message.includes('private'))
     }
@@ -103,7 +103,7 @@ describe('native PostgreSQL object storage', () => {
   it('participates in a genuine caller rollback and never persists partial object metadata', async () => {
     let escaped: ObjectStorageAdapter | undefined
     await expect(db.transaction(async tx => {
-      escaped = createPostgresStorage(tx, { namespace: 'atomic', maxObjectBytes: 1024 })
+      escaped = postgresStorage(tx, { namespace: 'atomic', maxObjectBytes: 1024 })
       await escaped.put('rollback', body)
       expect(await bytes(escaped, 'rollback')).toEqual(body)
       throw new Error('deliberate caller rollback')

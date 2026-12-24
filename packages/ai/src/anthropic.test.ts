@@ -8,7 +8,7 @@ import {
 import {
   classifyAnthropicError,
   extractAnthropicSystem,
-  makeAnthropicAdapter,
+  anthropic,
   mapAnthropicResponse,
   mapContentToAnthropic,
   mapMessagesToAnthropic,
@@ -72,7 +72,7 @@ describe('anthropic adapter', () => {
         { status: 200, headers: { 'Content-Type': 'application/json' } },
       )
 
-    const adapter = makeAnthropicAdapter({ apiKey: 'k', fetch: fakeFetch })
+    const adapter = anthropic('k', { fetch: fakeFetch })
     const result = await adapter.call(req)
     expect(result.content).toBe('done')
     expect(result.usage).toEqual({ promptTokens: 9, completionTokens: 4 })

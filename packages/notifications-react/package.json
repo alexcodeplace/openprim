@@ -5,13 +5,13 @@
     "access": "public",
     "registry": "https://registry.npmjs.org/"
   },
-  "description": "A notification bell and list for React.",
+  "description": "Notification bell and list for React, for in-app notifications from your own database.",
   "homepage": "https://openprim.net/packages/notifications-react",
   "keywords": [
     "notification-bell",
     "notification-inbox",
-    "in-app-notifications",
     "notification-center",
+    "in-app-notifications",
     "notifications",
     "react",
     "react-hooks",
@@ -42,7 +42,8 @@
   },
   "dependencies": {
     "@openprim/notifications": "workspace:^",
-    "@openprim/ui-primitives": "workspace:^"
+    "@openprim/ui-primitives": "workspace:^",
+    "@openprim/util": "workspace:^"
   },
   "peerDependencies": {
     "react": ">=18",

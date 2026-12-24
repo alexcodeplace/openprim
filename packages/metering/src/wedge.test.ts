@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { createPgliteClient } from '../../db/src/postgres/pglite.js'
+import { pglite } from '../../db/src/postgres/pglite.js'
 import { isMeteringValidationError } from './errors.js'
 import { pushSchema } from './migrate.js'
 import { reserve } from './reserve.js'
@@ -24,7 +24,7 @@ const UNLIMITED: EntitlementPolicy = {
 }
 
 async function fixture() {
-  const db = createPgliteClient({ schema: meteringSchema })
+  const db = pglite(meteringSchema)
   await pushSchema(db)
   const policies: PolicyStore = { resolve: async () => UNLIMITED }
   return { db, deps: { db, policies, clock: () => NOW } }
@@ -87,7 +87,7 @@ describe('quantity magnitude bound', () => {
   })
 
   it('rejects an oversized current-policy quantity in usage', async () => {
-    const db = createPgliteClient({ schema: meteringSchema })
+    const db = pglite(meteringSchema)
     await pushSchema(db)
     const policies: PolicyStore = {
       resolve: async () => ({ ...UNLIMITED, includedUnits: 10n ** 21n }),

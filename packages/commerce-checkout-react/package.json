@@ -30,11 +30,6 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js",
       "default": "./dist/index.js"
-    },
-    "./purchase": {
-      "types": "./dist/purchase.d.ts",
-      "import": "./dist/purchase.js",
-      "default": "./dist/purchase.js"
     }
   },
   "files": [
@@ -48,8 +43,7 @@
   "dependencies": {
     "@openprim/commerce-checkout": "workspace:^",
     "@openprim/billing-react": "workspace:^",
-    "@openprim/commerce-orders-react": "workspace:^",
-    "@openprim/util": "workspace:^"
+    "@openprim/commerce-orders-react": "workspace:^"
   },
   "peerDependencies": {
     "react": ">=18",

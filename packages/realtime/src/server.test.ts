@@ -6,7 +6,7 @@ import {
   acceptHibernatable,
   broadcastFrame,
   computeOffline,
-  makeQueueConsumer,
+  createQueueConsumer,
   publishEvent,
   verifyInternalSecret,
 } from './server.js'
@@ -165,7 +165,7 @@ describe('verifyInternalSecret', () => {
   })
 })
 
-describe('makeQueueConsumer', () => {
+describe('createQueueConsumer', () => {
   type E = RealtimeEvent<'ping', { n: number }>
 
   function fakeMessage(body: E) {
@@ -190,7 +190,7 @@ describe('makeQueueConsumer', () => {
 
   it('acks on successful dispatch without double-deliver', async () => {
     const dispatch = vi.fn(async () => {})
-    const consumer = makeQueueConsumer<E>(dispatch)
+    const consumer = createQueueConsumer<E>(dispatch)
     const msg = fakeMessage({
       id: 'e1',
       type: 'ping',
@@ -208,7 +208,7 @@ describe('makeQueueConsumer', () => {
     const dispatch = vi.fn(async () => {
       throw new Error('do unreachable')
     })
-    const consumer = makeQueueConsumer<E>(dispatch)
+    const consumer = createQueueConsumer<E>(dispatch)
     const msg = fakeMessage({
       id: 'e2',
       type: 'ping',

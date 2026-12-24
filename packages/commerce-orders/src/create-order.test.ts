@@ -1,6 +1,6 @@
 import { eq } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
-import { createPgliteClient } from '@openprim/db/pglite'
+import { pglite } from '@openprim/db/pglite'
 import { createOrder } from './create-order.js'
 import { OrderIntegrityError, OrderValidationError, isOrderIdempotencyConflictError, isOrderIntegrityError, isOrderValidationError } from './errors.js'
 import { assertOrderIntegrity } from './integrity.js'
@@ -13,7 +13,7 @@ const VARIANT_B = '22222222-2222-4222-8222-222222222222'
 const BUYER_ID = '33333333-3333-4333-8333-333333333333'
 
 async function freshDb() {
-  const db = createPgliteClient({ schema: ordersSchema })
+  const db = pglite(ordersSchema)
   await pushSchema(db)
   return db
 }

@@ -19,7 +19,8 @@ export interface Promo {
   id: string
   code: string
   kind: PromoKind
-  valueBps?: number
+  /** For `percentage`: `10`, or `'12.5'`, with at most two decimals. What you read back is a number. */
+  percent?: number | string
   valueAmount?: bigint
   currency?: string
   /** Percentage promos only: maximum discount granted, in minor units. */
@@ -29,8 +30,6 @@ export interface Promo {
   eligibility: PromoEligibility
   funder: PromoFunder
   maxUses?: number
-  /** How often it was used when it was read with `getPromoByCode`, for a promotion with `maxUses`. */
-  uses?: number
   perUserCap?: number
   startsAt?: Date
   endsAt?: Date
@@ -41,19 +40,26 @@ export interface Promo {
   vendorId: string | null
 }
 
-export interface PromoContext {
-  now: Date
+/** Who wants to use a promotion. */
+export interface PromoBuyer {
+  /** Null for a guest. A promotion with a limit per buyer, or for some buyers only, needs a user. */
   userId: string | null
-  cartSubtotal: bigint
-  cartCurrency: string
-  lines: DiscountLine[]
+  /** For `firstPurchaseOnly`. Only your orders know it. */
   isFirstPurchase?: boolean
+  /** For `membersOnly`. */
   isMember?: boolean
+}
+
+/** For promotions that you keep yourself. `checkPromo` reads these numbers from the database. */
+export interface PromoUsage {
+  /** How often everybody has used it. Needed for `maxUses`. */
+  uses?: number
+  /** How often this buyer has used it. Needed for `perUserCap`. */
+  usesByBuyer?: number
+  /** For `allowlistOnly`. */
   isAllowlisted?: boolean
-  /** Without it, `validatePromo` takes `uses` of the promotion. */
-  globalUses?: number
-  /** Needed for `perUserCap`. Without it, only `recordRedemption` notices that the buyer has used the promotion often enough. */
-  userRedemptionCount?: number
+  /** Now, unless you say otherwise. */
+  now?: Date
 }
 
 export interface DiscountLine {
@@ -72,6 +78,7 @@ export interface DiscountableCart {
 }
 
 export type PromoRejectReason =
+  | 'not_found'
   | 'inactive'
   | 'not_started'
   | 'expired'
@@ -84,6 +91,8 @@ export type PromoRejectReason =
   | 'not_on_allowlist'
   | 'quota_exhausted'
   | 'per_user_cap_reached'
+  | 'authentication_required'
+  | 'no_discount'
 
 export type PromoValidation = { ok: true; promo: Promo } | { ok: false; reason: PromoRejectReason }
 
@@ -93,13 +102,34 @@ export interface DiscountResult {
   funder: PromoFunder
 }
 
-export const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-
-export function assertUuid(value: string, field: string): void {
-  if (!UUID_RE.test(value)) {
-    throw new PromoValidationError(field)
-  }
+/** The code that a buyer typed, and what it is for. `vendorId` is for a code of one vendor. */
+export interface CheckPromoInput extends PromoBuyer {
+  code: string
+  vendorId?: string | null
+  cart: DiscountableCart
+  /** A checkout of the same buyer that ends when they use the code again. Its use doesn't count. */
+  checkoutId?: string
 }
+
+/** `checkoutId` is your order or your checkout. It uses a promotion once. */
+export interface RedeemPromoInput extends CheckPromoInput { checkoutId: string }
+
+export type PromoOffer = { ok: true; promoId: string; discount: DiscountResult } | { ok: false; reason: PromoRejectReason }
+export type PromoRedemption = { ok: true; promoId: string; redemptionId: string; discount: DiscountResult } | { ok: false; reason: PromoRejectReason }
+
+/** Whose promotions they are: `null` for the shop, or one vendor. Your server decides that, not the browser. */
+export interface PromotionOwner { vendorId: string | null }
+export interface PromotionTarget extends PromotionOwner { promoId: string }
+export type PromotionDefinition = Omit<Promo, 'id' | 'vendorId' | 'funder'>
+export interface CreatePromotionInput {
+  /** Repeat the call with the same one, and you get the same promotion. */
+  operationId: string
+  definition: PromotionDefinition
+  /** The buyers it is for, with `allowlistOnly`. */
+  recipientUserIds?: readonly string[]
+}
+export type ReplacePromotionInput = Omit<CreatePromotionInput, 'operationId'>
+export interface ManagedPromotion { promotion: Promo; recipientUserIds: string[]; uses: number; sealedAt: Date | null }
 
 export function assertPositiveInt(n: number, field: string): void {
   if (!Number.isInteger(n) || n <= 0) {

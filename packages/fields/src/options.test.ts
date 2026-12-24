@@ -1,9 +1,14 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, describe, expect, it } from 'vitest'
 import { sql } from 'drizzle-orm'
+import { bothDatabases } from './d1-harness.js'
+import * as calls from './definition-calls.js'
 import { fieldsRequestHash } from './definition-lifecycle.js'
+import { registerFieldGroups } from './groups.js'
+import { pushSchema } from './migrate.js'
+import type { FieldsChange } from './record-change.js'
 import { makePgHarness } from './pg-harness.js'
 import { canonicalFieldGroupHash, type FieldGroup } from './schema.js'
-import { fieldsMigrationSql, fieldsRecursiveEavForwardMigrationSql } from './migrate.js'
+import { fieldsRecursiveEavForwardMigrationSql } from './migrations/recursive-eav.js'
 import { fieldsRuntimeMigrationSql } from './revisions.js'
 import {
   createOptionsPage,
@@ -15,7 +20,8 @@ import {
   setOptionsValues,
   updateOptionsPage,
 } from './options.js'
-import type { FieldsAuthorization, FieldsContext, FieldsPrincipal } from './types.js'
+import type { FieldsAuthorization, FieldsContext } from './types.js'
+import type { Actor } from '@openprim/util/actor'
 
 const group: FieldGroup = Object.freeze({
   key: 'options_profile',
@@ -34,13 +40,16 @@ let teardown: (() => Promise<void>) | undefined
 afterEach(async () => { await teardown?.(); teardown = undefined })
 
 function context(capabilities: readonly string[] = ['options.read','options.write','options.manage']): FieldsContext {
-  const principal: FieldsPrincipal = Object.freeze({ id: 'admin-1', capabilities: new Set(capabilities) })
+  const actor: Actor = Object.freeze({ userId: 'admin-1', capabilities: capabilities })
   const authorization: FieldsAuthorization = Object.freeze({ assert: () => undefined, assertDefinitionMigration: () => ({ policyVersion: 'policy-1' }) })
-  return Object.freeze({ principal, authorization })
+  return Object.freeze({ actor, authorization })
+}
+function person(capabilities?: readonly string[]) {
+  const { actor, authorization } = context(capabilities)
+  return { actor: actor!, options: { authorization: authorization as FieldsAuthorization } }
 }
 async function fixture() {
   const harness = await makePgHarness(); teardown = harness.teardown
-  for (const statement of fieldsMigrationSql().split(';').map((item) => item.trim()).filter(Boolean)) await harness.db.execute(sql.raw(statement))
   for (const statement of fieldsRecursiveEavForwardMigrationSql('postgres')) await harness.db.execute(sql.raw(statement))
   for (const statement of fieldsRuntimeMigrationSql('postgres')) await harness.db.execute(sql.raw(statement))
   const hash = await canonicalFieldGroupHash(group)
@@ -49,6 +58,72 @@ async function fixture() {
   await harness.db.execute(sql`INSERT INTO field_definition_versions (group_key,revision,canonical_hash,definition,origin,created_at) VALUES (${group.key},1,${hash},${JSON.stringify(group)},'db',${now})`)
   return harness
 }
+
+describe.each(await bothDatabases())('values of an options page on %s', (_name, { db, teardown }) => {
+  afterAll(() => teardown())
+
+  it('saves with the same call, keeps what is left out, and stops the second of two people', async () => {
+    const { actor, options } = person(), seen: string[] = []
+    const heard = { ...options, onChange: ({ action, type, id }: FieldsChange) => { seen.push(`${action} ${type} ${id}`); return [] } }
+    await pushSchema(db)
+    await registerFieldGroups(db, [{ ...group, fields: [...group.fields, { key: 'footer', name: 'footer', label: 'Footer', type: 'text', settings: {} }] }])
+    await calls.createOptionsPage(db, actor, { definition, operationId: 'page' }, options)
+    const { version, values } = await getOptionsValues(db, actor, { key: 'site' }, options)
+    expect(values).toEqual({})
+    const command = { key: 'site', values: { options_profile: { headline: 'Hello', footer: 'Bye' } }, expectedVersion: version, operationId: 'first' }
+    const first = await setOptionsValues(db, actor, command, heard)
+    expect(await setOptionsValues(db, actor, command, heard)).toMatchObject({ version: first.version })
+    await expect(setOptionsValues(db, actor, { ...command, operationId: 'second' }, heard)).rejects.toMatchObject({ code: 'stale-version' })
+    await expect(setOptionsValues(db, actor, { ...command, values: { other: {} }, expectedVersion: first.version, operationId: 'third' }, heard)).rejects.toMatchObject({ code: 'validation' })
+    const next = await setOptionsValues(db, actor, { key: 'site', values: { options_profile: { headline: 'Hi' } }, expectedVersion: first.version, operationId: 'fourth' }, heard)
+    expect(await getOptionsValues(db, actor, { key: 'site' }, options)).toMatchObject({ values: { options_profile: { headline: 'Hi', footer: 'Bye' } }, version: next.version })
+    expect(seen).toEqual(['options.saved options site', 'options.saved options site'])
+  })
+})
+
+describe.each(await bothDatabases())('read-only fields of an options page on %s', (_name, { db, teardown }) => {
+  afterAll(() => teardown())
+
+  it('change only for somebody with the right fields.editReadOnly', async () => {
+    const field = (key: string, type: string, more: object = {}) => ({ key, name: key, label: key, type, settings: {}, ...more }), readOnly = true
+    const price = field('price', 'number', { readOnly, defaultValue: 10 })
+    const facts = {
+      key: 'shop_facts', title: 'Facts', active: true, location: [[{ parameter: 'optionsPage', operator: 'eq', value: 'shop' }]],
+      fields: [
+        field('title', 'text'), field('score', 'number', { readOnly }), field('note', 'richText', { readOnly }),
+        field('since', 'date', { readOnly, settings: { inputFormat: 'Y-m-d', displayFormat: 'Y-m-d', returnFormat: 'Y-m-d' } }),
+        field('box', 'group', { settings: { fields: [price] } }), field('rows', 'repeater', { settings: { fields: [price] } }),
+        field('parts', 'flexible', { settings: { layouts: [{ key: 'offer', name: 'offer', label: 'Offer', fields: [price] }] } }),
+      ],
+    } as unknown as FieldGroup
+    const { actor: admin, options: { authorization } } = person(), options = { authorization, sanitizer: { sanitizeHtml: (html: string) => html } }
+    const { actor: editor } = person(['options.read', 'options.write']), { actor: chief } = person(['options.read', 'options.write', 'fields.editReadOnly'])
+    await pushSchema(db)
+    await registerFieldGroups(db, [facts])
+    await calls.createOptionsPage(db, admin, { definition: { ...definition, key: 'shop', title: 'Shop' }, operationId: 'shop' }, options)
+    const read = () => getOptionsValues(db, editor, { key: 'shop' }, options)
+    const save = async (actor: Actor, values: Record<string, unknown>) =>
+      setOptionsValues(db, actor, { key: 'shop', values: { shop_facts: values }, expectedVersion: (await read()).version, operationId: crypto.randomUUID() }, options)
+    const refused = (at: string) => ({ field: `shop_facts.${at}`, detail: 'is read-only' })
+    const row = (rowId: string, price: number) => ({ rowId, values: { price } }), offer = (price: number) => ({ rowId: 'a', layoutKey: 'offer', values: { price } })
+    const values = { title: 'Hello', score: 7.5, note: '<p>Hi</p>', since: '2026-08-22', box: { price: 1 }, rows: [row('a', 3)], parts: [offer(3)] }
+
+    await expect(save(editor, { score: 7.5 })).rejects.toMatchObject(refused('score'))
+    await save(chief, values)
+    await save(editor, { ...values, title: 'Bye' })
+    await save(editor, { title: 'Only this' })
+    for (const [at, change] of [
+      ['score', { score: 8 }], ['score', { score: null }], ['note', { note: '<p>Bye</p>' }], ['since', { since: '2026-08-23' }], ['box.price', { box: { price: 2 } }],
+      ['rows.0.price', { rows: [row('a', 4)] }], ['parts.0.price', { parts: [offer(4)] }], ['rows.1.price', { rows: [row('a', 3), row('b', 11)] }],
+    ] as const) await expect(save(editor, { title: 'Late', ...change })).rejects.toMatchObject(refused(at))
+    expect((await read()).values).toEqual({ shop_facts: { ...values, title: 'Only this' } })
+
+    // A new row can have the default.
+    await save(editor, { rows: [row('a', 3), row('b', 10)] })
+    await save(chief, { score: 8 })
+    expect((await read()).values).toMatchObject({ shop_facts: { title: 'Only this', score: 8, rows: [row('a', 3), row('b', 10)] } })
+  })
+})
 
 describe('options pages', () => {
   it('resolves code as authoritative while retaining DB collision metadata', async () => {
@@ -97,20 +172,23 @@ describe('options pages', () => {
   it('uses separate read/write capabilities, recursive EAV versions, and exact write replay', async () => {
     const { db } = await fixture()
     await db.transaction((tx) => createOptionsPage(tx, definition, context(), { operationId: 'options:create' }))
-    const empty = await getOptionsValues(db, 'site', context())
-    const result = await db.transaction((tx) => setOptionsValues(tx, 'site', { options_profile: { headline: 'Hello' } }, { expectedVersion: empty.version, operationId: 'options:write' }, context()))
-    const replay = await db.transaction((tx) => setOptionsValues(tx, 'site', { options_profile: { headline: 'Hello' } }, { expectedVersion: empty.version, operationId: 'options:write' }, context()))
+    const { actor, options } = person()
+    const empty = await getOptionsValues(db, actor, { key: 'site' }, options)
+    const command = { key: 'site', values: { options_profile: { headline: 'Hello' } }, expectedVersion: empty.version, operationId: 'options:write' }
+    const result = await setOptionsValues(db, actor, command, options)
+    const replay = await db.transaction((tx) => setOptionsValues(tx, actor, command, options))
     expect(replay.version).toBe(result.version)
-    expect((await getOptionsValues(db, 'site', context())).values).toEqual({ options_profile: { headline: 'Hello' } })
-    await expect(getOptionsValues(db, 'site', context(['options.write','options.manage']))).rejects.toMatchObject({ code: 'access-denied' })
-    await expect(db.transaction((tx) => setOptionsValues(tx, 'site', { options_profile: { headline: 'Denied' } }, { expectedVersion: result.version, operationId: 'options:denied' }, context(['options.read','options.manage'])))).rejects.toMatchObject({ code: 'access-denied' })
+    expect(await getOptionsValues(db, actor, { key: 'site' }, options)).toMatchObject({ values: { options_profile: { headline: 'Hello' } }, version: result.version })
+    await expect(getOptionsValues(db, person(['options.write','options.manage']).actor, { key: 'site' }, options)).rejects.toMatchObject({ code: 'access-denied' })
+    await expect(setOptionsValues(db, person(['options.read','options.manage']).actor, { ...command, expectedVersion: result.version, operationId: 'options:denied' }, options)).rejects.toMatchObject({ code: 'access-denied' })
   })
 
   it('binds deactivation to the value corpus and supports authorized exact replay', async () => {
     const { db } = await fixture()
     await db.transaction((tx) => createOptionsPage(tx, definition, context(), { operationId: 'options:create' }))
-    const empty = await getOptionsValues(db, 'site', context())
-    await db.transaction((tx) => setOptionsValues(tx, 'site', { options_profile: { headline: 'Bound' } }, { expectedVersion: empty.version, operationId: 'options:write' }, context()))
+    const { actor, options } = person()
+    const empty = await getOptionsValues(db, actor, { key: 'site' }, options)
+    await setOptionsValues(db, actor, { key: 'site', values: { options_profile: { headline: 'Bound' } }, expectedVersion: empty.version, operationId: 'options:write' }, options)
     const impact = await previewOptionsPageDeactivation(db, 'site', 1, context())
     const applied = await db.transaction((tx) => applyOptionsPageDeactivation(tx, impact.token, { kind: 'retain' }, 'options:deactivate', context()))
     const replay = await db.transaction((tx) => applyOptionsPageDeactivation(tx, impact.token, { kind: 'retain' }, 'options:deactivate', context()))

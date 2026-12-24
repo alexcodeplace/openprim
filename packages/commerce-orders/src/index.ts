@@ -44,7 +44,7 @@ export {
   type OrdersSchema,
 } from './schema.js'
 export type {
-  Actor,
+  OrderActor,
   BuyerRef,
   NewOrder,
   NewOrderLine,
@@ -59,6 +59,7 @@ export type {
   StepRecord,
   StoredOrder,
   StoredOrderLine,
+  VendorOrder,
   VendorSplit,
 } from './types.js'
 // Runtime status guard + list (values) — wire revivers / clients validate against these.

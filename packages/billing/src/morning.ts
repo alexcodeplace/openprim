@@ -1,3 +1,5 @@
+import { sha256 } from '@openprim/util/crypto'
+import { assertAmount, OTHER_DECIMALS } from './amount.js'
 import {
   InvalidAmountError,
   InvalidRequestError,
@@ -9,7 +11,6 @@ import type {
   ChargeResult,
   PaymentProvider,
   ProviderEvent,
-  ProviderFactory,
   RefundReconciliationRequest,
   RefundReconciliationResult,
   RefundRequest,
@@ -78,22 +79,20 @@ function trimTrailingSlash(value: string): string {
   return value.endsWith('/') ? value.slice(0, -1) : value
 }
 
-function minorToMajor(amount: number): number {
-  if (!Number.isSafeInteger(amount) || amount <= 0) {
-    throw new InvalidAmountError('Morning charge amount must be a positive safe integer in minor units', {
-      value: amount,
-      field: 'amount',
-    })
-  }
-  const whole = Math.trunc(amount / 100)
-  return Number(`${whole}.${String(amount % 100).padStart(2, '0')}`)
+/** Morning wants a number, such as 12.05. */
+function minorToMajor(amount: bigint): number {
+  assertAmount(amount, 'a charge')
+  const major = `${amount / 100n}.${String(amount % 100n).padStart(2, '0')}`
+  if (amount > BigInt(Number.MAX_SAFE_INTEGER)) throw new InvalidAmountError('Morning takes no amount as large as this', { value: major, field: 'amount' })
+  return Number(major)
 }
 
-/** ISO 4217 currencies without two decimals. This adapter counts in hundredths, so their amounts would be off by a factor. */
-const OTHER_DECIMALS = new Set([
-  'BIF', 'CLP', 'DJF', 'GNF', 'ISK', 'JPY', 'KMF', 'KRW', 'PYG', 'RWF', 'UGX', 'UYI', 'VND', 'VUV', 'XAF', 'XOF', 'XPF',
-  'BHD', 'IQD', 'JOD', 'KWD', 'LYD', 'OMR', 'TND', 'CLF', 'UYW',
-])
+/** Before anything is saved or sent. */
+function checkAmount(amount: bigint, currency: string): void {
+  minorToMajor(amount)
+  const code = currency.toUpperCase()
+  if (OTHER_DECIMALS.has(code)) throw new InvalidRequestError(`Morning charges do not support ${code}`, { field: 'currency' })
+}
 
 function requireChargeExtra<T>(value: T | null | undefined, field: string): T {
   if (value === undefined || value === null || (typeof value === 'string' && value.trim() === '')) {
@@ -102,13 +101,13 @@ function requireChargeExtra<T>(value: T | null | undefined, field: string): T {
   return value
 }
 
-function majorToMinor(value: unknown): number | null {
+function majorToMinor(value: unknown): bigint | null {
   if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return null
   const raw = String(value)
   if (!/^\d+(?:\.\d{1,2})?$/.test(raw)) return null
   const [whole, fraction = ''] = raw.split('.')
-  const minor = Number(whole) * 100 + Number((fraction + '00').slice(0, 2))
-  return Number.isSafeInteger(minor) ? minor : null
+  const minor = BigInt(whole + (fraction + '00').slice(0, 2))
+  return minor <= BigInt(Number.MAX_SAFE_INTEGER) ? minor : null
 }
 
 async function readJson(response: Response): Promise<unknown> {
@@ -183,8 +182,14 @@ function recoverChargeKey(payload: Record<string, unknown>): string | null {
   return null
 }
 
-export const morning: ProviderFactory = (credentials: unknown): PaymentProvider => {
-  const candidate = credentials as Partial<MorningCreds>
+/**
+ * Fields of Morning's messages about documents, expenses and sale pages. A document has a total, a currency and `custom` like a payment,
+ * also a credit note, but the message about a payment has none of these.
+ */
+const NOT_A_PAYMENT = ['type', 'number', 'businessId', 'businessType', 'documentType'] as const
+
+export const morning = (credentials: MorningCreds): PaymentProvider => {
+  const candidate: Partial<MorningCreds> = credentials
   const apiUser = requireNonEmpty(candidate?.apiUser, 'apiUser')
   const apiPass = requireNonEmpty(candidate?.apiPass, 'apiPass')
   const webhookSecret = requireNonEmpty(candidate?.webhookSecret, 'webhookSecret')
@@ -194,10 +199,12 @@ export const morning: ProviderFactory = (credentials: unknown): PaymentProvider 
   return {
     provider: 'morning',
     emitsInvoiceOnCharge: true,
+    checkAmount,
 
     async charge(request: ChargeRequest): Promise<ChargeResult> {
       const req = request as MorningChargeRequest
       const extras: Partial<MorningChargeExtras> = req.morning ?? {}
+      checkAmount(req.amount, req.currency)
       const amount = minorToMajor(req.amount)
       const pluginId = requireChargeExtra(extras.pluginId, 'morning.pluginId')
       const client = requireChargeExtra(extras.client, 'morning.client')
@@ -205,9 +212,6 @@ export const morning: ProviderFactory = (credentials: unknown): PaymentProvider 
       const failureUrl = requireChargeExtra(extras.failureUrl, 'morning.failureUrl')
       const notifyUrl = requireChargeExtra(extras.notifyUrl, 'morning.notifyUrl')
       const currency = req.currency.toUpperCase()
-      if (OTHER_DECIMALS.has(currency)) {
-        throw new InvalidRequestError(`Morning charges do not support ${currency}`, { field: 'currency' })
-      }
       const accessToken = await exchangeToken(baseUrl, apiUser, apiPass, fetchImpl)
       const description = extras.description ?? `charge:${req.chargeKey}`
       const vatType = extras.vatType ?? 0
@@ -271,10 +275,9 @@ export const morning: ProviderFactory = (credentials: unknown): PaymentProvider 
       if (!signature || !(await verifySignature(raw, signature, webhookSecret))) {
         throw new WebhookVerificationError('invalid Morning x-webhook-signature')
       }
-      // The signature covers the body and not the headers, so a payment is named after its ID in the body.
-      const deliveryId = headers.get('x-webhook-delivery-id')
-      if (!deliveryId) throw new WebhookVerificationError('missing Morning x-webhook-delivery-id')
-      const eventId = `delivery:${deliveryId}`
+      // The signature covers the body and not the headers. So the body says what an event is about, and names it: a payment by its ID,
+      // and anything else by a hash, so that the same body counts once.
+      const eventId = `body:${await sha256(raw)}`
       let payload: unknown
       try {
         payload = JSON.parse(raw) as unknown
@@ -288,6 +291,7 @@ export const morning: ProviderFactory = (credentials: unknown): PaymentProvider 
         return { eventId, kind: 'other', raw: payload }
       }
       const object = payload as Record<string, unknown>
+      if (NOT_A_PAYMENT.some((field) => object[field] !== undefined)) return { eventId, kind: 'other', raw: payload }
       const chargeKey = recoverChargeKey(object)
       const amount = majorToMinor(object.total)
       const transactions = Array.isArray(object.transactions) ? object.transactions : []

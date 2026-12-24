@@ -1,4 +1,4 @@
-import { sql } from 'drizzle-orm'
+import { eq, sql } from 'drizzle-orm'
 import type pg from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { createOrder } from '@openprim/commerce-orders'
@@ -6,7 +6,7 @@ import type { NewOrder, Order, ProductKind } from '@openprim/commerce-orders'
 import type { TransactionalDatabase } from '@openprim/db'
 import { fulfillOrder } from './fulfill.js'
 import { startPg } from './pg-harness.js'
-import type { FulfillmentDbSchema } from './schema.js'
+import { type FulfillmentDbSchema, voucher as voucherTable } from './schema.js'
 import { createMemoryFulfillmentPorts } from './testing.js'
 
 const BUYER_ID = '33333333-3333-4333-8333-333333333333'
@@ -108,8 +108,7 @@ function voucherOnlyOrderInput(): NewOrder {
   }
 }
 
-function firstCount(res: unknown): number {
-  const rows = (Array.isArray(res) ? res : (res as { rows?: Array<{ count: number }> }).rows) ?? []
+function firstCount(rows: readonly Record<string, unknown>[]): number {
   return Number(rows[0]?.count ?? 0)
 }
 
@@ -362,6 +361,31 @@ describe('fulfillOrder (real Postgres)', () => {
 
     await fulfillOrder(dedupPorts, digitalOrder)
     expect(dedupPorts.notifications).toHaveLength(0)
+  })
+
+  it('gives vouchers the end that voucherExpiresAt says, and a second call does not move it', async () => {
+    const end = new Date(Date.now() + 90 * 24 * 60 * 60_000)
+    const expiries = async (id: string) => {
+      const rows = await db.select({ expiresAt: voucherTable.expiresAt }).from(voucherTable).where(eq(voucherTable.orderId, id))
+      return rows.map(({ expiresAt }) => expiresAt)
+    }
+    const voucherOrder = await db.transaction((tx) => createOrder(tx, voucherOnlyOrderInput()))
+    const asked: string[] = []
+    const voucherExpiresAt = (line: { id: string }, { id }: { id: string }) => { asked.push(`${id} ${line.id}`); return end }
+    await fulfillOrder(createMemoryFulfillmentPorts({ db, voucherExpiresAt }), voucherOrder)
+    expect(await expiries(voucherOrder.id)).toEqual([end, end])
+    expect(asked).toEqual([`${voucherOrder.id} ${voucherOrder.lines[0]!.id}`])
+    await fulfillOrder(createMemoryFulfillmentPorts({ db, voucherExpiresAt: () => new Date(0) }), voucherOrder)
+    expect(await expiries(voucherOrder.id)).toEqual([end, end])
+  })
+
+  it('makes no voucher when its end is no date, and makes it later', async () => {
+    const voucherOrder = await db.transaction((tx) => createOrder(tx, voucherOnlyOrderInput()))
+    const broken = await fulfillOrder(createMemoryFulfillmentPorts({ db, voucherExpiresAt: () => new Date('soon') }), voucherOrder)
+    expect(broken).toMatchObject({ overall: 'unfulfillable', lines: [{ error: expect.stringContaining('expiresAt') }] })
+    expect(await countVouchers(voucherOrder.id)).toBe(0)
+    expect(await fulfillOrder(createMemoryFulfillmentPorts({ db, voucherExpiresAt: async () => null }), voucherOrder)).toMatchObject({ overall: 'fulfilled' })
+    expect(await countVouchers(voucherOrder.id)).toBe(2)
   })
 
   it('secaudit-fulfillment-notify-failure-isolated-voucher', async () => {

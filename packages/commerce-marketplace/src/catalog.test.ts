@@ -1,22 +1,23 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { eq, sql } from 'drizzle-orm'
-import { createPgliteClient } from '@openprim/db/pglite'
+import { pglite } from '@openprim/db/pglite'
 import { pushSchema as pushCatalog, product, variant, variantPrice, type Product } from '@openprim/commerce-catalog'
 import { pushSchema as pushInventory } from '@openprim/commerce-inventory'
+import { system } from '@openprim/util/actor'
 import { pushSchema } from './migrate.js'
 import { vendor } from './schema.js'
 import { applyAsVendor, approveVendor, suspendVendor } from './vendor.js'
 import { createVendorListing, marketplaceListingDbSchema, type CreateVendorListingInput } from './listings.js'
 import { listPublicMarketplaceProducts, getPublicMarketplaceProduct, MarketplaceCatalogError, isMarketplaceCatalogError } from './catalog.js'
 
-let db: ReturnType<typeof createPgliteClient<typeof marketplaceListingDbSchema>>
+let db: ReturnType<typeof pglite<typeof marketplaceListingDbSchema>>
 const market = { currency: 'USD', priceMode: 'exclusive' as const }
-beforeAll(async () => { db = createPgliteClient({ schema: marketplaceListingDbSchema }); await pushSchema(db); await pushCatalog(db); await pushInventory(db) })
+beforeAll(async () => { db = pglite(marketplaceListingDbSchema); await pushSchema(db); await pushCatalog(db); await pushInventory(db) })
 beforeEach(async () => { await db.execute(sql`TRUNCATE vendor, product, inventory_item CASCADE`) })
 afterAll(async () => { await db?.$client.close() })
 async function seller() {
-  const actor = { userId: crypto.randomUUID() }, created = await db.transaction(tx => applyAsVendor(tx, { ownerUserId: actor.userId, name: 'Public Seller' }))
-  await db.transaction(tx => approveVendor(tx, created.id, { isAdmin: true }))
+  const actor = { userId: crypto.randomUUID(), capabilities: [] }, created = await db.transaction(tx => applyAsVendor(tx, { ownerUserId: actor.userId, name: 'Public Seller' }))
+  await db.transaction(tx => approveVendor(tx, system, created.id))
   return { actor, id: created.id }
 }
 async function listing(owner: Awaited<ReturnType<typeof seller>>, title = 'Original item', amount = 1000n): Promise<Product> {
@@ -33,11 +34,11 @@ describe('seller-aware public marketplace catalog', () => {
   it('returns only approved seller data and the actual requested active variant prices, never private metadata', async () => {
     const owner = await seller(), item = await listing(owner)
     const result = await get(item.id)
-    expect(result?.seller).toEqual({ id: owner.id, name: 'Public Seller' })
+    expect(result?.vendor).toEqual({ id: owner.id, name: 'Public Seller' })
     expect(result?.product.variants).toHaveLength(1)
     expect(result?.product.variants[0]?.prices).toEqual([{ currency: 'USD', amount: 1000n, priceMode: 'exclusive' }])
     expect(JSON.stringify(result, (_key, value: unknown) => typeof value === 'bigint' ? value.toString() : value)).not.toContain(owner.actor.userId)
-    expect(result?.seller).not.toHaveProperty('commissionBps')
+    expect(result?.vendor).not.toHaveProperty('commissionBps')
     expect(result).not.toHaveProperty('inventory')
     const euro = await getPublicMarketplaceProduct(db, { productId: item.id, currency: 'EUR', priceMode: 'inclusive' })
     expect(euro?.product.variants).toHaveLength(2)
@@ -63,7 +64,7 @@ describe('seller-aware public marketplace catalog', () => {
 
   it('hides pending, suspended, platform-owned and unpublished or unavailable records on both read paths', async () => {
     const owner = await seller(), item = await listing(owner)
-    await db.transaction(tx => suspendVendor(tx, owner.id, { isAdmin: true }))
+    await db.transaction(tx => suspendVendor(tx, system, owner.id))
     expect(await get(item.id)).toBeNull()
     expect((await listPublicMarketplaceProducts(db, { ...market, limit: 20 })).items).toEqual([])
     await db.update(vendor).set({ status: 'pending' }).where(eq(vendor.id, owner.id))
@@ -105,7 +106,7 @@ describe('seller-aware public marketplace catalog', () => {
       cursor = page.nextCursor ?? undefined
     } while (cursor)
     expect(pages).toEqual(ids.sort())
-    expect((await listPublicMarketplaceProducts(db, { ...market, limit: 64, vendorId: a.id })).items.every(item => item.seller.id === a.id)).toBe(true)
+    expect((await listPublicMarketplaceProducts(db, { ...market, limit: 64, vendorId: a.id })).items.every(item => item.vendor.id === a.id)).toBe(true)
     expect((await listPublicMarketplaceProducts(db, { ...market, limit: 64, kind: 'digital' })).items).toEqual([])
   })
   it('treats search text as a literal substring rather than a wildcard or SQL expression', async () => {

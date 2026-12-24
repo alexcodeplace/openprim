@@ -1,9 +1,9 @@
 import { sql } from 'drizzle-orm'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createPgliteClient } from '../../db/src/postgres/pglite.js'
+import { pglite } from '../../db/src/postgres/pglite.js'
 import { createMetering, meteringSchema, pushSchema, type PolicyStore } from './index.js'
 
-const db = createPgliteClient({ schema: meteringSchema })
+const db = pglite(meteringSchema)
 beforeAll(async () => { await pushSchema(db) })
 afterAll(async () => { await db.$client.close() })
 

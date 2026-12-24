@@ -1,8 +1,8 @@
 # @openprim/uploads
 
-More on the package page: [openprim.net/packages/uploads](https://openprim.net/packages/uploads)
+Browsers send pictures straight to your S3 or Cloudflare R2 bucket, up to the size you allow. Then it reads the first bytes to see what each file really is, and deletes the ones that don't belong.
 
-Takes pictures from a browser, checks what they really are, and keeps them where you want.
+More on the package page: [openprim.net/packages/uploads](https://openprim.net/packages/uploads)
 
 ## Uploads from the browser
 
@@ -41,7 +41,7 @@ size and the type of the copy, and then calls `keep`. When a check or `keep` fai
 - It takes JPEG, PNG, WebP, AVIF and GIF. `width` and `height` are null for AVIF and GIF.
 - What a visitor does wrong is an `UploadError` (`isUploadError`) with a `code`, such as `too_large`, `wrong_type` or `quota`.
 
-`storage` is `s3`, or `createR2Storage` with `presign`. They are described under "Where files are kept".
+`storage` is `s3`, or `r2` with `presign`. They are described under "Where files are kept".
 
 ## A picture through your own server
 
@@ -62,6 +62,8 @@ export async function POST(request: Request) {
   return Response.json(picture, { status: 201 }) // { key, type, size, width, height }
 }
 ```
+
+When people can send files without signing in, add `visitorLimit: limitVisitors(…)` from `@openprim/util/rate-limit`. It counts before the file is read.
 
 The browser sends the file itself as the body, or a form with one file. The texts of the form arrive in `fields`, up to 64 KiB
 together. A request without a
@@ -97,10 +99,10 @@ const file = await storage.get('logos/acme.png') // { body, size, contentType, e
 | Import | Keeps files in | Install | A browser can send files straight to it |
 | --- | --- | --- | --- |
 | `s3` from `/s3` | Amazon S3, Cloudflare R2, MinIO, Backblaze B2, Hetzner and others that speak S3 | `npm install aws4fetch` | Yes |
-| `createR2Storage` from `/storage-r2` | R2, through the binding of a Worker | `npm install aws4fetch` | Yes, with `presign` |
+| `r2` from `/storage-r2` | R2, through the binding of a Worker | `npm install aws4fetch` | Yes, with `presign` |
 | `folder` from `/folder` | A folder of your own server | | No |
 | `vercelBlob` from `/vercel-blob` | A private store of Vercel Blob | `npm install @vercel/blob` | No |
-| `createPostgresStorage` from `/storage-postgres` | Your Postgres | `npm install drizzle-orm` | No |
+| `postgresStorage` from `/storage-postgres` | Your Postgres | `npm install drizzle-orm` | No |
 | `createMemoryStorage` from `/storage-memory` | Memory, for tests | | No |
 
 - **S3:** `endpoint` is the address without the bucket. R2 wants the region `auto`. S3 has to know the size of a file first, so a stream is
@@ -187,10 +189,10 @@ R2 binding. `@openprim/uploads/multipart-memory` is a bounded test double
 using a supplied ordinary storage adapter, not durable production state.
 
 ```ts
-import { createR2MultipartStorage } from '@openprim/uploads/multipart-r2'
+import { r2Multipart } from '@openprim/uploads/multipart-r2'
 import { isMultipartStorageError } from '@openprim/uploads/multipart-storage'
 
-const multipart = createR2MultipartStorage({ bucket: env.MEDIA })
+const multipart = r2Multipart(env.MEDIA)
 // Host authorization, exact-key ownership and quota reservation happen first.
 const upload = await multipart.create(exactOwnedKey, {
   contentType: validatedContentType,
@@ -239,10 +241,10 @@ Cloudflare types or runtime SDK; the adapter preserves body identity.
 entries work without it.
 
 ```ts
-import { createPostgresStorage, postgresStorageSchema } from '@openprim/uploads/storage-postgres'
+import { postgresStorage, postgresStorageSchema } from '@openprim/uploads/storage-postgres'
 
 // Compose postgresStorageSchema into the host's normal generated migration first.
-const objects = createPostgresStorage(db, { namespace: 'product-images', maxObjectBytes: 5 * 1024 * 1024 })
+const objects = postgresStorage(db, { namespace: 'product-images', maxObjectBytes: 5 * 1024 * 1024 })
 await objects.put('image-id.png', validatedBytes, { contentType: 'image/png' })
 ```
 

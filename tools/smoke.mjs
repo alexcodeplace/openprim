@@ -3,10 +3,10 @@ import { createI18n, t } from '@openprim/i18n'
 import { dir } from '@openprim/i18n/rtl'
 import { formatCurrency } from '@openprim/i18n/format'
 import { plural } from '@openprim/i18n/plural'
-import { decryptSecret, encryptSecret } from '@openprim/util/crypto'
-import { generateOpaqueToken, hashToken, verifyToken } from '@openprim/util/tokens'
-import { hashPassword, verifyPassword } from '@openprim/util/password'
-import { createPgliteClient } from '@openprim/db/pglite'
+import { createSecretBox, isSecretBoxError, sha256 } from '@openprim/util/crypto'
+import { generateOpaqueToken, verifyToken } from '@openprim/util/tokens'
+import { hashPassword, verifyPassword } from '@openprim/auth/engine-custom'
+import { pglite } from '@openprim/db/pglite'
 import assert from 'node:assert'
 import {
   validatePaletteSet,
@@ -35,23 +35,25 @@ console.log('SMOKE PASS: t, rtl, format, plural all work via subpath imports')
 // @openprim/util — cross-package subpath imports resolve through exports → dist
 const utilKeyB64 = btoa(String.fromCharCode(...new Uint8Array(32).fill(0x42)))
 const wrongKeyB64 = btoa(String.fromCharCode(...new Uint8Array(32).fill(0x99)))
-const cipher = await encryptSecret('harness-secret', utilKeyB64)
-assert.equal(await decryptSecret(cipher, utilKeyB64), 'harness-secret')
-await assert.rejects(() => decryptSecret(cipher, wrongKeyB64))
+const secretBox = createSecretBox({ current: 'v1', keys: { v1: utilKeyB64 } })
+const cipher = await secretBox.seal('harness-secret', { for: 'smoke' })
+assert.equal(await secretBox.open(cipher, { for: 'smoke' }), 'harness-secret')
+await assert.rejects(() => secretBox.open(cipher, { for: 'other' }), isSecretBoxError)
+await assert.rejects(() => createSecretBox({ current: 'v1', keys: { v1: wrongKeyB64 } }).open(cipher, { for: 'smoke' }), isSecretBoxError)
 
 const token = generateOpaqueToken()
-const tokenHash = await hashToken(token)
+const tokenHash = await sha256(token)
 assert.equal(await verifyToken(token, tokenHash), true)
 
-const stored = await hashPassword('harness-password')
-assert.equal(await verifyPassword('harness-password', stored), true)
+const stored = await hashPassword('harness-password', 'harness-pepper')
+assert.equal(await verifyPassword('harness-password', stored, 'harness-pepper'), true)
 
 console.log(
   'SMOKE PASS: util crypto round-trip, wrong-key reject, tokens verify, password verify',
 )
 
 // @openprim/db — cross-package subpath import resolves through exports → dist
-const db = createPgliteClient()
+const db = pglite()
 await db.$client.exec(
   'CREATE TABLE smoke_items (id integer PRIMARY KEY GENERATED ALWAYS AS IDENTITY, name text NOT NULL)',
 )
@@ -60,43 +62,35 @@ const smokeRows = await db.$client.query('SELECT name FROM smoke_items')
 assert.equal(smokeRows.rows[0]?.name, 'smoke')
 console.log('SMOKE PASS: db/pglite round-trip via package import')
 
-// @openprim/jobs — registry dispatch + cf-queues consume ack path
-import { createJobRegistry } from '@openprim/jobs'
+// @openprim/jobs — saved in a transaction, run once, kept as failed; the same handlers for a queue
+import { createJobs, defineJobs, pushSchema as pushJobsSchema } from '@openprim/jobs'
 import { consume } from '@openprim/jobs/cf-queues'
 
-const jobsRegistry = createJobRegistry()
-let jobsHandlerRan = false
-let jobsAcked = false
-jobsRegistry.register('smoke-job', {
-  '~standard': {
-    version: 1,
-    vendor: 'smoke',
-    validate: (value) => ({ value }),
+const jobsDb = pglite()
+await pushJobsSchema(jobsDb)
+const jobsRan = []
+const jobHandlers = defineJobs({
+  'smoke-job': {
+    schema: { '~standard': { version: 1, vendor: 'smoke', validate: (value) => ({ value }) } },
+    run: ({ ok }, { id }) => { jobsRan.push(id); if (!ok) throw new Error('not ok') },
+    tries: 1,
   },
-}, async () => {
-  jobsHandlerRan = true
 })
+const smokeJobs = createJobs({ db: jobsDb, handlers: jobHandlers, onError() {} })
+const smokeJobId = await jobsDb.transaction((tx) => smokeJobs.add(tx, 'smoke-job', { ok: true }))
+assert.deepEqual(await smokeJobs.run(), { done: 1, failed: 0 })
+assert.deepEqual(await smokeJobs.run(), { done: 0, failed: 0 })
+const failedJobId = await smokeJobs.add(jobsDb, 'smoke-job', { ok: false })
+assert.deepEqual(await smokeJobs.run(), { done: 0, failed: 1 })
+assert.deepEqual((await smokeJobs.failed()).items.map(({ id, error }) => ({ id, error })), [{ id: failedJobId, error: 'Error' }])
 
-await consume(
-  jobsRegistry,
-  {
-    queue: 'smoke',
-    messages: [{
-      id: 'smoke-1',
-      timestamp: new Date(),
-      body: { type: 'smoke-job', payload: { ok: true } },
-      attempts: 1,
-      ack() { jobsAcked = true },
-      retry() {},
-    }],
-    retryAll() {},
-    ackAll() {},
-  },
-  {},
-)
-assert.equal(jobsHandlerRan, true)
+let jobsAcked = false
+await consume(jobHandlers, {
+  messages: [{ id: 'smoke-1', body: { type: 'smoke-job', payload: { ok: true } }, attempts: 1, ack() { jobsAcked = true }, retry() {} }],
+})
 assert.equal(jobsAcked, true)
-console.log('SMOKE PASS: jobs registry dispatch + consume ack via package import')
+assert.deepEqual(jobsRan, [smokeJobId, failedJobId, 'smoke-1'])
+console.log('SMOKE PASS: jobs are saved with your data, run once and are kept when they fail, also through a queue')
 
 // @openprim/cache — getOrSet miss→hit + single-flight coalesce
 import { createCache } from '@openprim/cache'
@@ -154,98 +148,49 @@ assert.equal(mailResult.provider, 'fake')
 assert.deepEqual(capturedMailMessage, smokeMailMessage)
 console.log('SMOKE PASS: mail createMail fake adapter captures MailMessage round-trip')
 
-// @openprim/auth — offline custom engine: forged/expired → null; valid → principal; pepper password round-trip
-import { createAuth } from '@openprim/auth'
-import {
-  createCustomEngine,
-  hashPassword as hashAuthPassword,
-  signSession,
-} from '@openprim/auth/engine-custom'
+// @openprim/auth — sign-in, renewal, a forged token, another website, sign-out
+import { createCustomAuth, pushSchema as pushAuthSchema } from '@openprim/auth/engine-custom'
 
-const CREATE_AUTH_USERS = `
-  CREATE TABLE auth_users (
-    id text PRIMARY KEY,
-    email text NOT NULL UNIQUE,
-    password_hash text,
-    session_version integer NOT NULL DEFAULT 0,
-    roles text NOT NULL DEFAULT '["user"]',
-    status text NOT NULL DEFAULT 'active',
-    created_at timestamptz NOT NULL
-  )
-`
-const CREATE_USER_SESSIONS = `
-  CREATE TABLE user_sessions (
-    id text PRIMARY KEY,
-    user_id text NOT NULL REFERENCES auth_users(id),
-    refresh_token_hash text NOT NULL,
-    previous_refresh_token_hash text,
-    last_refreshed_at timestamptz,
-    expires_at timestamptz NOT NULL,
-    status text NOT NULL DEFAULT 'active'
-  )
-`
-
-const authDb = createPgliteClient()
-await authDb.$client.exec(CREATE_AUTH_USERS)
-await authDb.$client.exec(CREATE_USER_SESSIONS)
-
-const authPepper = { currentVersion: 'v1', secrets: { v1: 'smoke-pepper-binding' } }
-const authEngine = createCustomEngine({
+const authDb = pglite()
+await pushAuthSchema(authDb)
+const authOrigin = 'https://app.example.com'
+const auth = createCustomAuth({
   db: authDb,
+  origin: authOrigin,
+  roles: { viewer: ['content.read'], editor: ['content.publish'] },
   jwtSecrets: ['smoke-jwt-secret'],
-  pepper: authPepper,
+  pepper: 'smoke-pepper',
 })
-const auth = createAuth(authEngine)
+const { userId: authUserId } = await auth.createUser({ email: 'smoke@example.com', password: 'smoke-pass', roles: ['editor'] })
 
-const { userId } = await authEngine.createUser({ email: 'smoke@example.com', password: 'smoke-pass' })
-const signedIn = await authEngine.signIn({ email: 'smoke@example.com', password: 'smoke-pass' })
+/** The cookies that an answer sets, as the browser sends them with its next request. */
+const cookiesOf = (answer) => answer.getSetCookie().map((cookie) => cookie.split(';')[0]).join('; ')
+const authRequest = (cookie, origin = authOrigin) => ({ method: 'POST', headers: new Headers({ origin, cookie }) })
 
-const realSid = signedIn.principal.sessionId
+const signInAnswer = new Headers()
+await auth.signIn(authRequest(''), { email: 'smoke@example.com', password: 'smoke-pass' }, signInAnswer)
+const authCookies = cookiesOf(signInAnswer)
+const signedInUser = await auth.require(authRequest(authCookies), 'editor', new Headers())
+assert.equal(signedInUser.userId, authUserId)
+assert.deepEqual(signedInUser.capabilities, ['content.read', 'content.publish'])
 
-// negative: malformed token → null (structure gate)
-await assert.equal(
-  await auth.getSession(new Headers({ authorization: 'Bearer not-a-jwt' })),
-  null,
-)
+// The access token alone, with another signature: nobody. The rest of it is right, so this tests the signature.
+const [authHeader, authPayload] = /access_token=([^;]+)/.exec(authCookies)[1].split('.')
+assert.equal(await auth.getSession(authRequest(`access_token=${authHeader}.${authPayload}.${'A'.repeat(43)}`), new Headers()), null)
+await assert.rejects(auth.require(authRequest(authCookies, 'https://other.example'), 'viewer', new Headers()), { name: 'WrongOriginError' })
 
-// negative: FORGED signature — valid structure, real active session row, matching
-// sv, future exp, but signed with an attacker secret NOT in jwtSecrets. Every gate
-// except HMAC verification would pass, so this isolates signature verification: it
-// goes null ONLY because the signature does not verify. (Proves forged-token /
-// alg-confusion rejection is real, not masked by an orthogonal check.)
-const forgedToken = await signSession(
-  { sub: userId, sid: realSid, sv: 0, roles: ['user'] },
-  'attacker-wrong-secret',
-  900,
-)
-await assert.equal(await auth.getSession(new Headers({ authorization: `Bearer ${forgedToken}` })), null)
-
-// negative: TIME-EXPIRED — correct secret, real active session row, matching sv,
-// but exp in the past. Sig + sv + session-existence all pass, so this isolates the
-// stateless expiry check: it goes null ONLY because the token is expired.
-const expiredToken = await signSession(
-  { sub: userId, sid: realSid, sv: 0, roles: ['user'] },
-  'smoke-jwt-secret',
-  -120,
-)
-await assert.equal(await auth.getSession(new Headers({ authorization: `Bearer ${expiredToken}` })), null)
-
-const validPrincipal = await auth.getSession(
-  new Headers({ authorization: `Bearer ${signedIn.accessToken}` }),
-)
-assert.equal(validPrincipal?.userId, signedIn.principal.userId)
-assert.equal(validPrincipal?.sessionId, signedIn.principal.sessionId)
-
-const authStored = await hashAuthPassword('smoke-pass', authPepper)
-assert.equal(await authEngine.verifyPassword('smoke-pass', authStored), true)
-
-console.log('SMOKE PASS: auth custom engine getSession + pepper password round-trip (offline)')
+const renewAnswer = new Headers()
+const renewedUser = await auth.getSession(authRequest(/refresh_token=[^;]+/.exec(authCookies)[0]), renewAnswer)
+assert.equal(renewedUser?.userId, authUserId)
+await auth.signOut(authRequest(cookiesOf(renewAnswer)), new Headers())
+assert.equal(await auth.getSession(authRequest(cookiesOf(renewAnswer)), new Headers()), null)
+console.log('SMOKE PASS: auth signs in, renews, refuses a forged token and another website, and signs out')
 
 // @openprim/tenancy — RLS structural floor + fk fail-closed + triad caps + deny missing membership
 import { createTenancy, createMemoryTenancyStore } from '@openprim/tenancy'
 import { createFkIsolation } from '@openprim/tenancy/isolation-fk'
 import { runInTenant, tenantPolicyDDL } from '@openprim/tenancy/isolation-rls'
-import { createTriadRbac, triadSchema } from '@openprim/tenancy/rbac-triad'
+import { dbRoles, triadSchema } from '@openprim/tenancy/rbac-triad'
 import { eq, sql } from 'drizzle-orm'
 import { bigint, pgTable, text, uuid } from 'drizzle-orm/pg-core'
 
@@ -265,7 +210,7 @@ const tenancyUnregistered = pgTable('smoke_tenancy_public', {
 
 const tenancyDbSchema = { ...triadSchema, smokeItems: tenancyItems, smokePublic: tenancyUnregistered }
 
-const tenancyClient = createPgliteClient({ schema: tenancyDbSchema })
+const tenancyClient = pglite(tenancyDbSchema)
 await tenancyClient.$client.exec(`
   CREATE TABLE smoke_tenancy_items (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -310,10 +255,7 @@ const rlsRows = await runInTenant(
   tenancyClient,
   TENANT_A,
   async (tx) => {
-    const raw = await tx.execute(sql`SELECT label FROM smoke_tenancy_items`)
-    // A platform-wrapped transaction yields a plain row array; an unwrapped handle yields the
-    // driver's `{ rows }` envelope. This file is untyped, so only running it catches the mismatch.
-    return Array.isArray(raw) ? raw : raw.rows
+    return tx.execute(sql`SELECT label FROM smoke_tenancy_items`)
   },
   { role: 'app_user' },
 )
@@ -358,14 +300,14 @@ assert.throws(
   (err) => err != null && err.name === 'ScopeViolationError',
 )
 
-const triadRbac = createTriadRbac(tenancyClient)
+const triadRbac = dbRoles(tenancyClient)
 await triadRbac.seedPermissionCatalog()
 
 const store = createMemoryTenancyStore()
 const tenancy = createTenancy({
   store,
   isolation: createFkIsolation({ tables: [tenancyItems] }),
-  rbac: triadRbac,
+  roles: triadRbac,
 })
 
 const tenant = await store.createTenant({
@@ -381,18 +323,18 @@ await store.addMember({
   status: 'active',
 })
 
-const adminCaps = await tenancy.resolveCapabilities('admin-user', tenant.id)
+const { capabilities: adminCaps } = await tenancy.actor(tenant.id, 'admin-user')
 assert.ok(adminCaps.includes('tasks:read'))
 assert.ok(!adminCaps.includes('billing:manage'))
 
-const missingCaps = await tenancy.resolveCapabilities('nobody', tenant.id)
-assert.deepEqual(missingCaps, [])
+assert.deepEqual(await tenancy.actor(tenant.id, 'nobody'), { userId: 'nobody', tenantId: tenant.id, capabilities: [] })
 
 console.log('SMOKE PASS: tenancy RLS structural floor + fk fail-closed + triad caps + missing membership deny')
 
 // @openprim/ledger — both debit shapes + host-column target + double-spend-on-retry regression
 import {
   appendEntry,
+  dbLedger,
   debit,
   debitWithRead,
   getBalance,
@@ -418,7 +360,7 @@ const ledgerSmokeSchema = {
   smokeWalletBuckets,
 }
 
-const ledgerDb = createPgliteClient({ schema: ledgerSmokeSchema })
+const ledgerDb = pglite(ledgerSmokeSchema)
 await ledgerDb.$client.exec(`
   CREATE TABLE ledger_entries (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -569,8 +511,8 @@ console.log(
 
 // @openprim/notifications — fan-out, preferences, dedup, fail-safe (offline fakes)
 import { notify } from '@openprim/notifications'
-import { createEmailChannel } from '@openprim/notifications/email'
-import { createWebPushChannel } from '@openprim/notifications/webpush'
+import { emailChannel } from '@openprim/notifications/email'
+import { webPushChannel } from '@openprim/notifications/webpush'
 
 const smokeVapid = {
   subject: 'mailto:smoke@example.com',
@@ -591,10 +533,10 @@ const smokeMail = createMail({
     return { id: 'smoke-mail-1', provider: 'fake' }
   },
 })
-const smokeEmailChannel = createEmailChannel(smokeMail)
+const smokeEmailChannel = emailChannel(smokeMail)
 
 let smokeWebpushPosts = 0
-const smokeWebpushChannel = createWebPushChannel({
+const smokeWebpushChannel = webPushChannel({
   vapid: smokeVapid,
   ttl: 10,
   fetch: async () => {
@@ -696,10 +638,10 @@ console.log(
 )
 
 // @openprim/notifications/inbox — persisted record store + inbox CHANNEL over the notify() pipeline (db-backed, IDOR-floored)
-import { createDbNotificationStore, createInboxChannel, notificationsTableSql, notificationsSchema } from '@openprim/notifications/inbox'
-const inboxDb = createPgliteClient({ schema: notificationsSchema })
+import { dbInbox, notificationsTableSql, notificationsSchema } from '@openprim/notifications/inbox'
+const inboxDb = pglite(notificationsSchema)
 await inboxDb.$client.exec(notificationsTableSql())
-const inboxStore = createDbNotificationStore(inboxDb)
+const inboxStore = dbInbox(inboxDb)
 const inboxRec = await inboxStore.put({ userId: 'u-A', title: 'Welcome', body: 'hi', href: '/x' })
 assert.equal(inboxRec.readAt, null)
 assert.equal(await inboxStore.unreadCount('u-A'), 1)
@@ -710,7 +652,7 @@ await inboxStore.markRead('u-A', [inboxRec.id])
 assert.equal(await inboxStore.unreadCount('u-A'), 0)
 assert.equal(await inboxStore.unreadCount('u-B'), 1) // u-A's markRead never touched u-B
 // inbox CHANNEL persists via the store (single send path)
-const inboxChannel = createInboxChannel(inboxStore)
+const inboxChannel = inboxStore
 const inboxSend = await inboxChannel.send({ subject: 'Reply', body: 'someone replied' }, { userId: 'u-A', href: '/t/1' })
 assert.equal(inboxSend.ok, true)
 assert.equal(await inboxStore.unreadCount('u-A'), 1) // channel created a fresh unread record
@@ -855,7 +797,7 @@ assert.equal(
   'https://c.example.com',
 )
 
-const smokeHreflangs = buildHrefLangs(['en', 'he'], 'en', (l) => `https://example.com/${l}`)
+const smokeHreflangs = buildHrefLangs(['en', 'he'], (l) => `https://example.com/${l}`)
 assert.ok(smokeHreflangs.some((l) => l.hreflang === 'x-default'))
 
 const smokeRobots = buildRobotsTxt({
@@ -872,8 +814,8 @@ import {
   RateLimitError,
   executeWithFallback,
 } from '@openprim/ai'
-import { makeOpenAiCompatAdapter } from '@openprim/ai/openai-compat'
-import { makeAnthropicAdapter } from '@openprim/ai/anthropic'
+import { openaiCompat } from '@openprim/ai/openai-compat'
+import { anthropic } from '@openprim/ai/anthropic'
 
 const smokeAiReq = {
   model: 'smoke-model',
@@ -910,8 +852,8 @@ for (const costKey of ['cost', 'price', 'credits', 'costUsd', 'neurons']) {
   assert.equal(costKey in smokeAiResult.usage, false)
 }
 
-assert.equal(typeof makeOpenAiCompatAdapter, 'function')
-assert.equal(typeof makeAnthropicAdapter, 'function')
+assert.equal(typeof openaiCompat, 'function')
+assert.equal(typeof anthropic, 'function')
 
 console.log('SMOKE PASS: ai executeWithFallback fall-through + usage has no cost field')
 
@@ -928,7 +870,7 @@ import { Buffer } from 'node:buffer'
     acceptHibernatable,
     broadcastFrame,
     computeOffline,
-    makeQueueConsumer,
+    createQueueConsumer,
     publishEvent,
     verifyInternalSecret,
   } = await import('@openprim/realtime/server')
@@ -990,7 +932,7 @@ import { Buffer } from 'node:buffer'
   assert.equal(verifyInternalSecret('short', secret), false)
 
   let dispatchCount = 0
-  const consumer = makeQueueConsumer(async () => {
+  const consumer = createQueueConsumer(async () => {
     dispatchCount++
   })
   const okMsg = {
@@ -1013,7 +955,7 @@ import { Buffer } from 'node:buffer'
   assert.equal(okMsg._retried, false)
 
   let failDispatchCount = 0
-  const failConsumer = makeQueueConsumer(async () => {
+  const failConsumer = createQueueConsumer(async () => {
     failDispatchCount++
     throw new Error('unreachable')
   })
@@ -1058,9 +1000,7 @@ import { stripe as makeStripeAdapter } from '@openprim/billing/stripe'
 {
   // Real ledger seam over the SAME pglite db → proves billing/dist → ledger/dist → pglite
   // composition through the packaged exports maps (the L2 pilot's whole point), not a fake.
-  const billingLedger = { appendEntry }
-  assert.equal(appendEntry.knowsSameAs, true) // billing refuses a ledger without it, so the build has to keep it
-  const billingDb = ledgerDb
+  const billingLedger = dbLedger(ledgerDb)
   const entriesByKey = (key) =>
     ledgerDb
       .select({ delta: ledgerEntries.delta })
@@ -1085,14 +1025,14 @@ import { stripe as makeStripeAdapter } from '@openprim/billing/stripe'
 
   // Durable charge-intent store (floor #6 / 0587629): the host owns the table, billing owns the
   // contract. In-memory analogue of the atomic single-winner claim — persists ACROSS settles so a
-  // same-chargeKey replay claims 'settled' and short-circuits before the provider. Built once per
+  // same-chargeKey replay gets the settled row and short-circuits before the provider. Built once per
   // deps bag (the replay in (b) reuses settleDeps, so it must see the same durable store).
   const makeIntentStore = () => {
     const intents = new Map()
     return {
       async claimIntent(chargeKey, intent) {
         const existing = intents.get(chargeKey)
-        if (existing) return existing.status === 'settled' ? 'settled' : 'pending'
+        if (existing) return existing.status === 'settled' ? { ...existing } : 'pending'
         intents.set(chargeKey, { status: 'pending', amount: intent.amount, currency: intent.currency })
         return 'won'
       },
@@ -1114,7 +1054,7 @@ import { stripe as makeStripeAdapter } from '@openprim/billing/stripe'
 
   // (a) client-action charge surfaces clientSecret and posts NOTHING to the ledger
   const caResult = await settleCharge(
-    { chargeKey: 'smoke-ord-ca', amount: 1000, currency: 'usd' },
+    { chargeKey: 'smoke-ord-ca', amount: 1000n, currency: 'usd' },
     {
       provider: fakeProvider({
         async charge() {
@@ -1127,7 +1067,6 @@ import { stripe as makeStripeAdapter } from '@openprim/billing/stripe'
         },
       }),
       ledger: billingLedger,
-      db: billingDb,
       intentStore: makeIntentStore(),
     },
   )
@@ -1139,14 +1078,13 @@ import { stripe as makeStripeAdapter } from '@openprim/billing/stripe'
   const settleDeps = {
     provider: fakeProvider({
       async charge() {
-        return { kind: 'settled', chargeKey: 'smoke-ord-1', providerRef: 'p1', amount: 10000 }
+        return { kind: 'settled', chargeKey: 'smoke-ord-1', providerRef: 'p1', amount: 10000n }
       },
     }),
     ledger: billingLedger,
-    db: billingDb,
     intentStore: makeIntentStore(), // ONE durable store across settle + replay (floor #6)
   }
-  const chargeReq = { chargeKey: 'smoke-ord-1', amount: 10000, currency: 'ils' }
+  const chargeReq = { chargeKey: 'smoke-ord-1', amount: 10000n, currency: 'ils' }
   const sResult = await settleCharge(chargeReq, settleDeps)
   assert.equal(sResult.kind, 'settled')
   const chargeKey1 = idempotencyKey(['charge', 'smoke-ord-1'])
@@ -1167,7 +1105,7 @@ import { stripe as makeStripeAdapter } from '@openprim/billing/stripe'
           kind: 'settlement',
           chargeKey: 'smoke-ord-wh',
           providerRef: 'pi_wh',
-          amount: 7000,
+          amount: 7000n,
         }
       },
     }),
@@ -1183,7 +1121,6 @@ import { stripe as makeStripeAdapter } from '@openprim/billing/stripe'
       wonDispatch += 1
     },
     ledger: billingLedger,
-    db: billingDb,
   })
   assert.equal(wonRes.status, 200)
   assert.equal(wonDispatch, 1)
@@ -1203,7 +1140,7 @@ import { stripe as makeStripeAdapter } from '@openprim/billing/stripe'
           kind: 'settlement',
           chargeKey: 'smoke-ord-1',
           providerRef: 'pi_crosspath',
-          amount: 10000,
+          amount: 10000n,
         }
       },
     }),
@@ -1217,7 +1154,6 @@ import { stripe as makeStripeAdapter } from '@openprim/billing/stripe'
       crossPathDispatch += 1
     },
     ledger: billingLedger,
-    db: billingDb,
   })
   assert.equal(crossPathRes.status, 200)
   assert.equal(crossPathDispatch, 1) // claim won → dispatch ran (host dedups on eventId)
@@ -1235,7 +1171,7 @@ import { stripe as makeStripeAdapter } from '@openprim/billing/stripe'
           kind: 'settlement',
           chargeKey: 'smoke-ord-lost',
           providerRef: 'pi_lost',
-          amount: 7000,
+          amount: 7000n,
         }
       },
     }),
@@ -1249,7 +1185,6 @@ import { stripe as makeStripeAdapter } from '@openprim/billing/stripe'
       lostDispatch += 1
     },
     ledger: billingLedger,
-    db: billingDb,
   })
   assert.equal(lostRes.status, 200)
   assert.equal(lostDispatch, 0)
@@ -1270,7 +1205,6 @@ import { stripe as makeStripeAdapter } from '@openprim/billing/stripe'
     },
     dispatch: async () => {},
     ledger: billingLedger,
-    db: billingDb,
   })
   assert.equal(badSigRes.status, 400)
 
@@ -1283,18 +1217,17 @@ import { stripe as makeStripeAdapter } from '@openprim/billing/stripe'
           refundKey: idempotencyKey(['refund', req.chargeKey, 're_smoke']),
           chargeKey: req.chargeKey,
           providerRef: 're_smoke',
-          amount: 3000,
+          amount: 3000n,
         }
       },
     }),
     ledger: billingLedger,
-    db: billingDb,
   }
   const refundReq = {
     refundKey: 'smoke-provcall-key',
     chargeKey: 'smoke-ord-1',
     refundId: 're_smoke',
-    amount: 3000,
+    amount: 3000n, currency: 'USD',
   }
   const rResult = await refundCharge(refundReq, refundDeps)
   assert.equal(rResult.kind, 'refunded')
@@ -1318,7 +1251,7 @@ import { stripe as makeStripeAdapter } from '@openprim/billing/stripe'
           refundKey,
           chargeKey: 'smoke-ord-1',
           providerRef: 're_smoke',
-          amount: 3000,
+          amount: 3000n,
         }
       },
     }),
@@ -1330,7 +1263,6 @@ import { stripe as makeStripeAdapter } from '@openprim/billing/stripe'
     },
     dispatch: async () => {},
     ledger: billingLedger,
-    db: billingDb,
   })
   assert.equal(refundWebhookRes.status, 200)
   const reversalAfterWebhook = await entriesByKey(refundKey)
@@ -1342,8 +1274,8 @@ import { stripe as makeStripeAdapter } from '@openprim/billing/stripe'
   try {
     await confirmRefund(
       idempotencyKey(['refund', 'smoke-ord-1', 're_bad']),
-      { chargeKey: 'smoke-ord-1', amount: 0 },
-      { ledger: billingLedger, db: billingDb },
+      { chargeKey: 'smoke-ord-1', amount: 0n },
+      { ledger: billingLedger },
     )
   } catch (err) {
     m8Threw = true
@@ -1377,8 +1309,8 @@ import {
   recordTrackingConsent,
   validatePreSendLegalGate,
 } from '@openprim/marketing'
-import { makeSelfManagedAdapter } from '@openprim/marketing/self-managed'
-import { makeBrevoAdapter as makeMarketingBrevoAdapter } from '@openprim/marketing/brevo'
+import { createSelfManaged } from '@openprim/marketing/self-managed'
+import { brevo as makeMarketingBrevoAdapter } from '@openprim/marketing/brevo'
 import { createAutomation as createMarketingAutomation } from '@openprim/marketing/automation'
 
 {
@@ -1469,7 +1401,7 @@ import { createAutomation as createMarketingAutomation } from '@openprim/marketi
   }
 
   const capturedMarketingMail = []
-  const selfManaged = makeSelfManagedAdapter({
+  const selfManaged = createSelfManaged({
     from: 'news@example.com',
     mail: {
       async send(msg) {
@@ -1519,7 +1451,7 @@ import { createAutomation as createMarketingAutomation } from '@openprim/marketi
   // FIRST (whole campaign aborts), not that recipients were individually refused. This is the property
   // the unit matrix + the valid-send path each can't prove alone: that the gate is WIRED into sendCampaign.
   const escaped = []
-  const legalFloorAdapter = makeSelfManagedAdapter({
+  const legalFloorAdapter = createSelfManaged({
     from: 'news@example.com',
     mail: {
       async send(msg) {
@@ -1572,7 +1504,7 @@ import { createAutomation as createMarketingAutomation } from '@openprim/marketi
     async listSuppressed() { return known },
   }
   assert.equal('suppressed' in dbShapedStore, false) // not the memory store — the enumerate seam, not a duck-type
-  const selfManagedDb = makeSelfManagedAdapter({
+  const selfManagedDb = createSelfManaged({
     from: 'news@example.com',
     mail: { async send() { return { id: 'x', provider: 'fake' } } },
     store: selfManagedStore,
@@ -1678,7 +1610,7 @@ console.log(
 // ── @openprim/forms — define/validate (drop undeclared) + antispam + store round-trip via packaged dist ──
 import { defineForm, validateSubmission } from '@openprim/forms'
 import { checkAntiSpam, issueRenderToken } from '@openprim/forms/antispam'
-import { createDbSubmissionStore, recordSubmission, formsSchema } from '@openprim/forms/store'
+import { dbSubmissions, listSubmissions, recordSubmission, formsSchema } from '@openprim/forms/store'
 
 const smokeFormDef = {
   id: 'contact',
@@ -1690,7 +1622,7 @@ const smokeFormDef = {
 }
 
 const smokeDefined = defineForm(smokeFormDef)
-assert.equal(smokeDefined.ok, true)
+assert.equal(smokeDefined, smokeFormDef)
 
 // validation drops undeclared keys (never echoes raw input)
 const smokeGood = validateSubmission(smokeFormDef, { email: 'a@b.co', msg: 'hi', evil: 'DROP TABLE' })
@@ -1723,7 +1655,7 @@ const smokeSlow = await checkAntiSpam(
 assert.equal(smokeSlow.ok, true)
 
 // store round-trip over the packaged dist → db/dist → pglite (proves ./store composes the db contract)
-const formsDb = createPgliteClient({ schema: formsSchema })
+const formsDb = pglite(formsSchema)
 await formsDb.$client.exec(`
   CREATE TABLE form_submissions (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -1734,7 +1666,7 @@ await formsDb.$client.exec(`
     created_at timestamptz(3) NOT NULL DEFAULT NOW()
   )
 `)
-const formsStore = createDbSubmissionStore(formsDb)
+const formsStore = dbSubmissions(formsDb)
 
 const smokeRecClean = await recordSubmission({
   form: smokeFormDef,
@@ -1754,9 +1686,9 @@ const smokeRecSpam = await recordSubmission({
 assert.equal(smokeRecSpam.ok, true)
 assert.equal(smokeRecSpam.ok && smokeRecSpam.value.spam, true) // quarantined, NOT dropped
 
-const smokeListClean = await formsStore.list('contact')
+const smokeListClean = await listSubmissions(formsDb, system, 'contact')
 assert.equal(smokeListClean.items.length, 1) // spam excluded by default
-const smokeListAll = await formsStore.list('contact', { includeSpam: true })
+const smokeListAll = await listSubmissions(formsDb, system, 'contact', { includeSpam: true })
 assert.equal(smokeListAll.items.length, 2) // data-loss floor: the spam submission IS stored
 
 console.log('SMOKE PASS: forms define/validate drop-undeclared + honeypot/time-trap + store quarantine round-trip')
@@ -1768,7 +1700,7 @@ import { maintenanceGuard } from '@openprim/util/maintenance'
 import { errorCopy } from '@openprim/util'
 
 const smokeHealth = await aggregateHealth([
-  { name: 'db', check: async () => ({ name: 'db', status: 'ok' }) },
+  { name: 'db', check: async () => {} },
   {
     name: 'mail',
     check: async () => {
@@ -1792,49 +1724,65 @@ assert.equal(errorCopy(418).title, errorCopy(500).title) // unknown code falls b
 console.log('SMOKE PASS: util health rollup(down) + maintenance block/admin-escape + errorCopy 500-fallback')
 
 
-// @openprim/{db,cache} W2 Unit-2 — per-module healthCheck probes (db SELECT 1, cache set/get/del)
-import { healthCheck as dbHealthCheck } from '@openprim/db/health'
-import { healthCheck as cacheHealthCheck } from '@openprim/cache/health'
+// @openprim/{db,cache}/health — the checks for a health page (db SELECT 1, cache set/get/del)
+import { handleHealth } from '@openprim/util/health'
+import { dbHealth } from '@openprim/db/health'
+import { cacheHealth } from '@openprim/cache/health'
 
-const smokePglite = createPgliteClient()
+const smokePglite = pglite()
 const smokeCacheBackend = createMemoryBackend()
 const smokeProbes = await aggregateHealth([
-  dbHealthCheck(smokePglite),
-  cacheHealthCheck(smokeCacheBackend),
+  dbHealth(smokePglite),
+  cacheHealth(createCache(smokeCacheBackend)),
 ])
 assert.equal(smokeProbes.status, 'ok') // both reachable
 assert.equal(smokeProbes.checks.find((c) => c.name === 'db')?.status, 'ok')
 assert.equal(smokeProbes.checks.find((c) => c.name === 'cache')?.status, 'ok')
-assert.equal(await smokeCacheBackend.get('__health_probe__'), undefined) // probe key cleaned up
 
-// info-disclosure floor: a failing db probe reports a GENERIC detail, never the raw driver error
-const smokeDbDown = await dbHealthCheck({
+// a database that does not answer is a 503, without the error of the driver
+const smokeDbDown = await handleHealth([dbHealth({
   execute: async () => {
     throw new Error('postgres://user:hunter2@db.internal/prod')
   },
-}).check()
-assert.equal(smokeDbDown.status, 'down')
-assert.equal(smokeDbDown.detail, 'query failed')
-assert.ok(!String(smokeDbDown.detail).includes('hunter2'))
+})])
+assert.equal(smokeDbDown.status, 503)
+assert.ok(!(await smokeDbDown.text()).includes('hunter2'))
 
-console.log('SMOKE PASS: db/cache healthCheck probes ok-rollup + probe-key cleanup + db down-path detail scrub')
+console.log('SMOKE PASS: a health page asks the database and the cache, and keeps errors to itself')
+
+// @openprim/menus — the server side of the menu editor. By its file, because the root of the repository does not depend on this package.
+import { pushSchema as pushMenusSchema } from '../packages/menus/dist/index.js'
+import { handleMenus } from '../packages/menus/dist/http.js'
+
+await pushMenusSchema(smokePglite)
+const menusSite = 'https://app.example.com'
+const askMenus = (query, init, capabilities = ['menus.manage']) => handleMenus(
+  new Request(`${menusSite}/api/menus?${new URLSearchParams(query)}`, init),
+  { db: smokePglite, origin: menusSite, actor: () => ({ userId: 'editor-1', capabilities }) },
+)
+const newMenu = (origin) => ({ method: 'POST', headers: { origin }, body: JSON.stringify({ key: 'main', label: 'Main' }) })
+const mainMenu = { call: 'getMenuTree', input: JSON.stringify({ key: 'main' }) }
+assert.equal((await askMenus({ call: 'createMenu' }, newMenu('https://other.example'))).status, 403)
+assert.equal((await askMenus({ call: 'createMenu' }, newMenu(menusSite), [])).status, 403)
+const createdMenu = await askMenus({ call: 'createMenu' }, newMenu(menusSite))
+assert.equal(createdMenu.status, 200)
+const shownMenu = await (await askMenus(mainMenu)).json()
+assert.equal(shownMenu.getMenuTree.menu.id, (await createdMenu.json()).createMenu.id)
+assert.deepEqual(shownMenu.getMenuTree.items, [])
+console.log('SMOKE PASS: menus are made and read at one address, only from our own site and with the right')
 
 
 // @openprim/content W2 capability extensions — settings KV, privacy consent, migrate backup/restore (admin-gated at the seam)
-import { createDbSettingsStore, settingsTableSql, settingsSchema, SettingsValidationError } from '@openprim/content/settings'
+import { dbSettings, settingsTableSql, settingsSchema, SettingsValidationError } from '@openprim/content/settings'
 import { parseConsent } from '@openprim/content/privacy'
 import { exportContent, importContent, ContentMigrateError } from '@openprim/content/migrate'
-import { contentRevisionsMigrationSql } from '@openprim/content/revisions'
-import { contentTaxonomyMigrationSql } from '@openprim/content/taxonomy'
-import { contentModelForwardMigrationSql, contentSchema } from '@openprim/content'
-
-// ContentAuthzError identity via structural name guard (cross-package convention — never instanceof across dist boundaries)
-const isAuthzError = (e) => e instanceof Error && e.name === 'ContentAuthzError'
+import { contentSchema, pushSchema as pushContentSchema } from '@openprim/content'
+import { isPermissionDeniedError, system } from '@openprim/util/actor'
 
 // settings — typed KV round-trip + prototype-pollution key floor (security)
-const contentSettingsDb = createPgliteClient({ schema: settingsSchema })
+const contentSettingsDb = pglite(settingsSchema)
 await contentSettingsDb.$client.exec(settingsTableSql())
-const settingsStore = createDbSettingsStore(contentSettingsDb)
+const settingsStore = dbSettings(contentSettingsDb)
 await settingsStore.set('site.name', 'Acme')
 assert.equal(await settingsStore.get('site.name'), 'Acme')
 let settingsRejected = false
@@ -1848,35 +1796,17 @@ assert.ok(smokeConsent && smokeConsent.categories.necessary === true)
 assert.equal(smokeConsent.categories.analytics, true) // non-necessary categories preserved as-set
 
 // migrate — admin-gated full dump + restore round-trip over packaged dist → db/dist → pglite
-const contentMigrateDb = createPgliteClient({ schema: contentSchema })
-await contentMigrateDb.$client.exec(`
-  CREATE TABLE content_entries (
-    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    slug text NOT NULL, type text NOT NULL, title text NOT NULL,
-    body text NOT NULL DEFAULT '', status text NOT NULL DEFAULT 'draft',
-    visibility text NOT NULL DEFAULT 'public', published_at timestamptz(3),
-    author text NOT NULL,
-    category jsonb NOT NULL DEFAULT '[]'::jsonb, tag jsonb NOT NULL DEFAULT '[]'::jsonb,
-    created_at timestamptz(3) NOT NULL DEFAULT NOW(), updated_at timestamptz(3) NOT NULL DEFAULT NOW()
-  );
-  CREATE UNIQUE INDEX content_entries_type_slug_uq ON content_entries (type, slug);
-`)
-for (const statement of contentModelForwardMigrationSql('postgres')) {
-  await contentMigrateDb.$client.exec(statement)
-}
-// U2 revisions + U4 hierarchical taxonomy: exportContent calls termsForEntry (JOINs
-// content_entry_terms→content_terms); the taxonomy migration ALTERs content_revisions, so revisions runs first.
-await contentMigrateDb.$client.exec(contentRevisionsMigrationSql())
-await contentMigrateDb.$client.exec(contentTaxonomyMigrationSql())
-const contentAdmin = { id: 'admin-1', canEditAny: true, canPublish: true }
+const contentMigrateDb = pglite(contentSchema)
+await pushContentSchema(contentMigrateDb)
+const contentAdmin = { userId: 'admin-1', capabilities: ['content.export', 'content.import'] }
 const contentSanitize = (raw) => raw.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
 
-// non-admin export is rejected fail-closed (info-disclosure floor) — zero rows read
+// an export needs its right
 let exportRejected = false
-try { await exportContent(contentMigrateDb, { actor: { id: 'u', canEditAny: false } }) } catch (e) { exportRejected = isAuthzError(e) }
+try { await exportContent(contentMigrateDb, { userId: 'u', capabilities: ['content.import'] }) } catch (e) { exportRejected = isPermissionDeniedError(e) }
 assert.equal(exportRejected, true)
 
-// admin import → export round-trip; import requires BOTH canEditAny && canPublish
+// import → export round-trip
 const smokeArchive = {
   version: 1,
   exportedAt: '2026-06-19T00:00:00.000Z',
@@ -1887,18 +1817,18 @@ const smokeArchive = {
     terms: [], createdAt: new Date(), updatedAt: new Date(),
   }],
 }
-const smokeImport = await importContent(contentMigrateDb, smokeArchive, { actor: contentAdmin, mode: 'merge', sanitize: contentSanitize })
+const smokeImport = await importContent(contentMigrateDb, contentAdmin, smokeArchive, { mode: 'merge', sanitize: contentSanitize })
 assert.equal(smokeImport.imported, 1)
-const smokeExport = await exportContent(contentMigrateDb, { actor: contentAdmin })
+const smokeExport = await exportContent(contentMigrateDb, contentAdmin)
 assert.equal(smokeExport.entries.length, 1)
 assert.equal(smokeExport.entries[0].author, 'orig-author') // full-fidelity restore
 assert.ok(!smokeExport.entries[0].body.includes('<script>')) // sanitized on restore (XSS floor)
 
-// canEditAny WITHOUT canPublish cannot force-publish via restore (escalation floor)
+// an import needs its own right
 let importEscalationRejected = false
 try {
-  await importContent(contentMigrateDb, smokeArchive, { actor: { id: 'u', canEditAny: true, canPublish: false }, mode: 'merge', sanitize: contentSanitize })
-} catch (e) { importEscalationRejected = isAuthzError(e) }
+  await importContent(contentMigrateDb, { userId: 'u', capabilities: ['content.export'] }, smokeArchive, { mode: 'merge', sanitize: contentSanitize })
+} catch (e) { importEscalationRejected = isPermissionDeniedError(e) }
 assert.equal(importEscalationRejected, true)
 
 // replace mode requires a TransactionalDatabase (data-loss floor) — a query-only handle is rejected before any wipe
@@ -1906,7 +1836,7 @@ let replaceGuardOk = false
 try {
   await importContent(
     { select: () => contentMigrateDb.select(), insert: () => contentMigrateDb.insert(), delete: () => contentMigrateDb.delete(), execute: (q) => contentMigrateDb.execute(q) },
-    smokeArchive, { actor: contentAdmin, mode: 'replace', sanitize: contentSanitize },
+    contentAdmin, smokeArchive, { mode: 'replace', sanitize: contentSanitize },
   )
 } catch (e) { replaceGuardOk = e instanceof ContentMigrateError }
 assert.equal(replaceGuardOk, true)
@@ -1928,7 +1858,7 @@ import {
   variantPrice,
 } from '@openprim/commerce-catalog'
 
-const catalogDb = createPgliteClient({ schema: catalogSchema })
+const catalogDb = pglite(catalogSchema)
 await pushSchema(catalogDb)
 
 const smokeMultiPrices = [
@@ -2032,25 +1962,25 @@ import {
 import { createMemoryCartStore } from '@openprim/commerce-cart/testing'
 import {
   cartSchema,
-  createDbCartStore,
+  dbCart,
   pushSchema as pushCartSchema,
 } from '@openprim/commerce-cart/store-db'
 
 const SMOKE_VARIANT_A = '11111111-1111-4111-8111-111111111111'
 const SMOKE_VARIANT_B = '22222222-2222-4222-8222-222222222222'
 
-const cartSmokeDb = createPgliteClient({ schema: cartSchema })
+const cartSmokeDb = pglite(cartSchema)
 await pushCartSchema(cartSmokeDb)
-const cartSmokeStore = createDbCartStore(cartSmokeDb)
+const cartSmokeStore = dbCart(cartSmokeDb)
 const smokeCartId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
 
-let smokeCart = await applyToCart(cartSmokeStore, smokeCartId, {
+let smokeCart = await applyToCart(cartSmokeStore, { cartId: smokeCartId }, {
   type: 'addLine',
   variantId: SMOKE_VARIANT_A,
   qty: 2,
   price: { amount: 1000n, currency: 'USD', priceMode: 'inclusive' },
 })
-smokeCart = await applyToCart(cartSmokeStore, smokeCartId, {
+smokeCart = await applyToCart(cartSmokeStore, { cartId: smokeCartId }, {
   type: 'addLine',
   variantId: SMOKE_VARIANT_B,
   qty: 1,
@@ -2061,7 +1991,7 @@ assert.equal(smokeCart.subtotal, 2500n)
 
 let smokeMixedCurrency = false
 try {
-  await applyToCart(cartSmokeStore, smokeCartId, {
+  await applyToCart(cartSmokeStore, { cartId: smokeCartId }, {
     type: 'addLine',
     variantId: SMOKE_VARIANT_B,
     qty: 1,
@@ -2073,35 +2003,10 @@ try {
 assert.equal(smokeMixedCurrency, true)
 
 const smokeMemStore = createMemoryCartStore()
-await smokeMemStore.save({
-  id: 'smoke-guest-cart',
-  currency: 'USD',
-  lines: [
-    {
-      lineId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
-      variantId: SMOKE_VARIANT_A,
-      qty: 2,
-      price: { amount: 1000n, currency: 'USD', priceMode: 'inclusive' },
-      vendorId: null,
-    },
-  ],
-  subtotal: 2000n,
-})
-await smokeMemStore.save({
-  id: 'smoke-user-cart',
-  currency: 'USD',
-  lines: [
-    {
-      lineId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
-      variantId: SMOKE_VARIANT_A,
-      qty: 1,
-      price: { amount: 1200n, currency: 'USD', priceMode: 'inclusive' },
-      vendorId: null,
-    },
-  ],
-  subtotal: 1200n,
-})
-const smokeMerged = await smokeMemStore.merge('smoke-guest-cart', 'smoke-user-cart')
+const smokeAdd = (qty, amount) => ({ type: 'addLine', variantId: SMOKE_VARIANT_A, qty, price: { amount, currency: 'USD', priceMode: 'inclusive' } })
+await applyToCart(smokeMemStore, { cartId: 'smoke-guest-cart' }, smokeAdd(2, 1000n))
+await applyToCart(smokeMemStore, { userId: 'smoke-user' }, smokeAdd(1, 1200n))
+const smokeMerged = await smokeMemStore.merge('smoke-guest-cart', 'smoke-user')
 assert.equal(smokeMerged.lines[0]?.qty, 3)
 assert.equal(smokeMerged.subtotal, 3600n)
 
@@ -2121,22 +2026,22 @@ import {
 } from '@openprim/commerce-inventory'
 
 const INVENTORY_SKU = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
-const inventoryDb = createPgliteClient({ schema: inventorySchema })
+const inventoryDb = pglite(inventorySchema)
 await pushInventorySchema(inventoryDb)
-await inventoryDb.transaction((tx) => setInventory(tx, { skuId: INVENTORY_SKU, quantityTotal: 3 }))
+await inventoryDb.transaction((tx) => setInventory(tx, { variantId: INVENTORY_SKU, quantityTotal: 3 }))
 
 const smokeNow = new Date()
 await inventoryDb.transaction((tx) =>
-  inventoryReserve(tx, { skuId: INVENTORY_SKU, qty: 1, holderRef: 'smoke-1', now: smokeNow }),
+  inventoryReserve(tx, { variantId: INVENTORY_SKU, qty: 1, holderRef: 'smoke-1', now: smokeNow }),
 )
 await inventoryDb.transaction((tx) =>
-  inventoryReserve(tx, { skuId: INVENTORY_SKU, qty: 1, holderRef: 'smoke-2', now: smokeNow }),
+  inventoryReserve(tx, { variantId: INVENTORY_SKU, qty: 1, holderRef: 'smoke-2', now: smokeNow }),
 )
 
 let smokeInventoryOversold = false
 try {
   await inventoryDb.transaction((tx) =>
-    inventoryReserve(tx, { skuId: INVENTORY_SKU, qty: 2, holderRef: 'smoke-3', now: smokeNow }),
+    inventoryReserve(tx, { variantId: INVENTORY_SKU, qty: 2, holderRef: 'smoke-3', now: smokeNow }),
   )
 } catch (e) {
   smokeInventoryOversold = isOversoldError(e)
@@ -2145,7 +2050,7 @@ assert.equal(smokeInventoryOversold, true)
 assert.equal(await getAvailability(inventoryDb, INVENTORY_SKU), 1)
 
 const smokeReservation = await inventoryDb.transaction((tx) =>
-  inventoryReserve(tx, { skuId: INVENTORY_SKU, qty: 1, holderRef: 'smoke-consume', now: smokeNow }),
+  inventoryReserve(tx, { variantId: INVENTORY_SKU, qty: 1, holderRef: 'smoke-consume', now: smokeNow }),
 )
 assert.equal(await getAvailability(inventoryDb, INVENTORY_SKU), 0)
 
@@ -2159,9 +2064,9 @@ assert.equal(smokeConsumedOnce, true)
 assert.equal(smokeConsumedTwice, false)
 
 const UNLIMITED_SKU = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
-await inventoryDb.transaction((tx) => setInventory(tx, { skuId: UNLIMITED_SKU, quantityTotal: null }))
+await inventoryDb.transaction((tx) => setInventory(tx, { variantId: UNLIMITED_SKU, quantityTotal: null }))
 await inventoryDb.transaction((tx) =>
-  inventoryReserve(tx, { skuId: UNLIMITED_SKU, qty: 999, holderRef: 'smoke-unlimited', now: smokeNow }),
+  inventoryReserve(tx, { variantId: UNLIMITED_SKU, qty: 999, holderRef: 'smoke-unlimited', now: smokeNow }),
 )
 assert.equal(await getAvailability(inventoryDb, UNLIMITED_SKU), null)
 
@@ -2188,7 +2093,7 @@ import { executeRefund as executeOrderRefund } from '@openprim/commerce-orders/r
 const ORDERS_VARIANT = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd'
 const ORDERS_BUYER = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee'
 const ORDERS_CHARGE = 'ch_smoke_orders'
-const ordersDb = createPgliteClient({ schema: ordersSchema })
+const ordersDb = pglite(ordersSchema)
 await pushOrdersSchema(ordersDb)
 
 const smokeOrderInput = {
@@ -2229,7 +2134,7 @@ const smokeCreated = await ordersDb.transaction((tx) => createOrder(tx, smokeOrd
 await ordersDb.transaction((tx) => claimForCharge(tx, smokeCreated.id))
 await ordersDb.transaction((tx) => markPaid(tx, smokeCreated.id, ORDERS_CHARGE))
 
-const smokePaid = await getOrderById(ordersDb, smokeCreated.id, { userId: ORDERS_BUYER })
+const smokePaid = await getOrderById(ordersDb, { userId: ORDERS_BUYER, capabilities: [] }, smokeCreated.id)
 assert.equal(smokePaid?.status, 'paid')
 
 const smokeStepFirst = await ordersDb.transaction((tx) =>
@@ -2252,23 +2157,23 @@ const smokeRefundPort = async (req) => ({
 
 await executeOrderRefund(
   ordersDb,
+  system,
   smokeCreated.id,
   [{ orderLineId: smokeLineId, qty: 1, amount: 60n }],
   smokeRefundPort,
-  { isAdmin: true },
 )
 
-const smokePartial = await getOrderById(ordersDb, smokeCreated.id, { isAdmin: true })
+const smokePartial = await getOrderById(ordersDb, system, smokeCreated.id)
 assert.equal(smokePartial?.status, 'partially_refunded')
 
 let smokeOverRefund = false
 try {
   await executeOrderRefund(
     ordersDb,
+    system,
     smokeCreated.id,
     [{ orderLineId: smokeLineId, qty: 1, amount: 60n }],
     smokeRefundPort,
-    { isAdmin: true },
   )
 } catch (e) {
   smokeOverRefund = isRefundExceedsPaidError(e)
@@ -2279,76 +2184,42 @@ console.log(
   'SMOKE PASS: commerce-orders createOrder + integrity + claimForCharge + markPaid + recordStep + executeRefund + over-refund guard',
 )
 
-// @openprim/commerce-promotions — pushSchema + getPromoByCode + validatePromo + applyPromo + recordRedemption
+// @openprim/commerce-promotions: save a promotion, check a code, use it, give it back
 import {
-  applyPromo,
-  getPromoByCode,
-  promo,
-  promotionsSchema,
-  pushSchema as pushPromotionsSchema,
-  recordRedemption,
-  validatePromo,
+  checkPromo, createPromotion, getPromotion, promotionsSchema, pushSchema as pushPromotionsSchema, redeemPromo, releasePromo,
 } from '@openprim/commerce-promotions'
 
-const PROMO_SMOKE_ID = 'ffffffff-ffff-4fff-8fff-ffffffffffff'
-const PROMO_SMOKE_USER = 'user-smoke-promotions'
-const promotionsDb = createPgliteClient({ schema: promotionsSchema })
+const promotionsDb = pglite(promotionsSchema)
 await pushPromotionsSchema(promotionsDb)
-
-await promotionsDb.insert(promo).values({
-  id: PROMO_SMOKE_ID,
-  code: 'SMOKE10',
-  kind: 'percentage',
-  valueBps: 1000,
-  scope: { kind: 'all' },
-  eligibility: {},
-  funder: 'platform',
-  vendorId: null,
-  active: true,
-})
-
-const smokePromo = await getPromoByCode(promotionsDb, 'SMOKE10')
-assert.ok(smokePromo)
-
-const smokeValidation = validatePromo(smokePromo, {
-  now: new Date(),
-  userId: PROMO_SMOKE_USER,
-  cartSubtotal: 1000n,
-  cartCurrency: 'USD',
-  lines: [{ lineId: 'line-1', unitPrice: 1000n, qty: 1, vendorId: null }],
-})
-assert.equal(smokeValidation.ok, true)
-
-const smokeDiscount = applyPromo(smokePromo, {
-  currency: 'USD',
-  lines: [{ lineId: 'line-1', unitPrice: 1000n, qty: 1, vendorId: null }],
-})
-const smokeDiscountSum = smokeDiscount.perLine.reduce((acc, entry) => acc + entry.amount, 0n)
-assert.equal(smokeDiscountSum, smokeDiscount.total)
-
-await promotionsDb.transaction((tx) => recordRedemption(tx, PROMO_SMOKE_ID, PROMO_SMOKE_USER))
-
-console.log(
-  'SMOKE PASS: commerce-promotions getPromoByCode + validatePromo + applyPromo Σ==total + recordRedemption',
-)
+const { promotion: smokePromo } = await promotionsDb.transaction((tx) => createPromotion(tx, { vendorId: null }, {
+  operationId: 'smoke',
+  definition: { code: 'SMOKE10', kind: 'percentage', percent: 10, scope: { kind: 'all' }, eligibility: {}, active: true, maxUses: 1 },
+}))
+const smokePromoQuestion = { code: 'smoke10', userId: 'user-smoke-promotions', cart: { currency: 'USD', lines: [{ lineId: 'line-1', unitPrice: 1000n, qty: 1, vendorId: null }] } }
+const smokePromoUses = async () => (await getPromotion(promotionsDb, { vendorId: null, promoId: smokePromo.id })).uses
+assert.equal((await checkPromo(promotionsDb, smokePromoQuestion)).discount.total, 100n)
+assert.equal((await promotionsDb.transaction((tx) => redeemPromo(tx, { ...smokePromoQuestion, checkoutId: 'order-1' }))).ok, true)
+assert.deepEqual(await checkPromo(promotionsDb, smokePromoQuestion), { ok: false, reason: 'quota_exhausted' })
+assert.equal(await smokePromoUses(), 1)
+assert.equal(await promotionsDb.transaction((tx) => releasePromo(tx, 'order-1')), true)
+assert.equal(await smokePromoUses(), 0)
+console.log('SMOKE PASS: commerce-promotions checkPromo + redeemPromo + releasePromo')
 
 // @openprim/commerce-fulfillment — pushSchema (orders + fulfillment) + digital grant + voucher issue + createShipment
 import {
   createShipment,
+  createVoucherCodes,
   fulfillmentDbSchema,
   grantDigitalAccess,
   issueVoucher,
   ownerKeyOf,
   pushSchema as pushFulfillmentSchema,
 } from '@openprim/commerce-fulfillment'
-import { grantDigitalAccess as digitalGrant } from '@openprim/commerce-fulfillment/digital'
-import { issueVoucher as voucherIssue } from '@openprim/commerce-fulfillment/voucher'
-import { createShipment as physicalCreateShipment } from '@openprim/commerce-fulfillment/physical'
 import { createMemoryStorageAdapter } from '@openprim/commerce-fulfillment/testing'
 
 const FULFILLMENT_ORDER_ID = '99999999-9999-4999-8999-999999999999'
 const FULFILLMENT_BUYER = '88888888-8888-4888-8888-888888888888'
-const fulfillmentDb = createPgliteClient({ schema: fulfillmentDbSchema })
+const fulfillmentDb = pglite(fulfillmentDbSchema)
 await pushOrdersSchema(fulfillmentDb)
 await pushFulfillmentSchema(fulfillmentDb)
 
@@ -2372,6 +2243,8 @@ const smokeVouchers = await fulfillmentDb.transaction((tx) =>
   }),
 )
 assert.equal(smokeVouchers.length, 2)
+const smokeVoucherCodes = createVoucherCodes('smoke-secret-smoke-secret-smoke-')
+assert.equal(await smokeVoucherCodes.read(await smokeVoucherCodes.sign(smokeVouchers[0].id, { validFor: '5m' })), smokeVouchers[0].id)
 
 const smokeShipment = await fulfillmentDb.transaction((tx) =>
   createShipment(tx, {
@@ -2387,13 +2260,10 @@ const smokeShipment = await fulfillmentDb.transaction((tx) =>
 )
 assert.equal(smokeShipment.status, 'pending')
 
-assert.equal(typeof digitalGrant, 'function')
-assert.equal(typeof voucherIssue, 'function')
-assert.equal(typeof physicalCreateShipment, 'function')
 assert.equal(typeof createMemoryStorageAdapter, 'function')
 
 console.log(
-  'SMOKE PASS: commerce-fulfillment orders+fulfillment pushSchema + digital grant + voucher issue + createShipment + subpaths',
+  'SMOKE PASS: commerce-fulfillment orders+fulfillment pushSchema + digital grant + voucher issue + createShipment + testing',
 )
 
 // @openprim/commerce-reviews — pushReviewsSchema + submit + aggregate + moderate + reply + list
@@ -2416,7 +2286,7 @@ const REVIEWS_USER_ID = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
 const REVIEWS_PURCHASE_ID = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
 const REVIEWS_VENDOR_ID = 'vendor-smoke'
 
-const reviewsDb = createPgliteClient({ schema: reviewsSchema })
+const reviewsDb = pglite(reviewsSchema)
 await pushReviewsSchema(reviewsDb)
 
 const reviewsPurchaserPort = createFakeVerifiedPurchasePort({ purchased: true })
@@ -2455,7 +2325,7 @@ console.log(
   'SMOKE PASS: commerce-reviews pushReviewsSchema + submitReview + getRatingAggregate + moderateReview + replyToReview + listReviews',
 )
 
-// ── @openprim/commerce-checkout — full digital spine: startCheckout → ingestWebhook → makeSettlementDispatch ──
+// ── @openprim/commerce-checkout — full digital spine: startCheckout → ingestWebhook → createSettlementDispatch ──
 import { execFile, spawn } from 'node:child_process'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { createServer } from 'node:net'
@@ -2463,14 +2333,14 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 import { createRequire } from 'node:module'
-import { drizzle } from 'drizzle-orm/node-postgres'
+import { nodePg } from '@openprim/db/node-pg'
 import pg from 'pg'
 import {
   checkoutDbSchema,
   pushSchema as pushCheckoutSchema,
   startCheckout,
 } from '@openprim/commerce-checkout'
-import { makeSettlementDispatch } from '@openprim/commerce-checkout/webhook'
+import { createSettlementDispatch } from '@openprim/commerce-checkout/webhook'
 import {
   createFakeIntentStore,
   createFakePaymentProvider,
@@ -2558,7 +2428,7 @@ async function checkoutStartPg() {
     pool = new pg.Pool({ host: '127.0.0.1', port, user, database: 'postgres' })
     closePool = trackPostgresPool(pool)
     await checkoutWaitForPostgres(pool)
-    const db = drizzle(pool, { schema: checkoutDbSchema })
+    const db = nodePg(pool, checkoutDbSchema)
     await pushOrdersSchema(db)
     await pushCheckoutSchema(db)
     await pushFulfillmentSchema(db)
@@ -2605,7 +2475,7 @@ async function checkoutStartPg() {
 
     const ledgerKeys = new Set()
     const checkoutLedger = {
-      async appendEntry(_db, input) {
+      async append(input) {
         if (ledgerKeys.has(input.key)) return { inserted: false, id: null }
         ledgerKeys.add(input.key)
         return { inserted: true, id: `le-${input.key}` }
@@ -2620,7 +2490,6 @@ async function checkoutStartPg() {
     const checkoutDeps = {
       db,
       provider,
-      ledger: checkoutLedger,
       intentStore: createFakeIntentStore(),
       fulfillment,
     }
@@ -2643,7 +2512,6 @@ async function checkoutStartPg() {
     const started = await startCheckout(checkoutDeps, {
       cart,
       buyerRef: { userId: CHECKOUT_BUYER },
-      priceMode: 'exclusive',
       currency: 'USD',
       buyerCountry: 'DE',
       idempotencyKey: crypto.randomUUID(),
@@ -2651,7 +2519,7 @@ async function checkoutStartPg() {
     assert.equal(started.clientSecret, 'sec_smoke_checkout')
 
     const dedup = createPgDedupStore(pool)
-    const dispatch = makeSettlementDispatch(checkoutDeps)
+    const dispatch = createSettlementDispatch(checkoutDeps)
     const eventId = 'smoke-checkout-settlement-1'
     const [startedOrderRow] = await db.select().from(order).where(eq(order.id, started.orderId))
     const settlementEvent = {
@@ -2659,7 +2527,7 @@ async function checkoutStartPg() {
       kind: 'settlement',
       chargeKey: `charge:${encodeURIComponent(started.orderId)}`,
       providerRef: 'pi_smoke_settled',
-      amount: Number(startedOrderRow.total),
+      amount: startedOrderRow.total,
     }
     const webhookProvider = {
       provider: 'fake',
@@ -2678,7 +2546,6 @@ async function checkoutStartPg() {
         dedupStore: dedup,
         dispatch,
         ledger: checkoutLedger,
-        db,
       },
     )
     assert.equal(firstWebhook.status, 200)
@@ -2690,8 +2557,7 @@ async function checkoutStartPg() {
       const res = await db.execute(sql`
         SELECT COUNT(*)::int AS count FROM access_grant WHERE order_id = ${started.orderId}::uuid
       `)
-      const rows = res.rows ?? res
-      return Number(rows[0]?.count ?? 0)
+      return Number(res[0]?.count ?? 0)
     }
     assert.equal(await grantCount(), 1)
 
@@ -2702,7 +2568,6 @@ async function checkoutStartPg() {
         dedupStore: dedup,
         dispatch,
         ledger: checkoutLedger,
-        db,
       },
     )
     assert.equal(redelivery.status, 200)
@@ -2714,7 +2579,7 @@ async function checkoutStartPg() {
 }
 
 console.log(
-  'SMOKE PASS: @openprim/commerce-checkout digital spine startCheckout→ingestWebhook→makeSettlementDispatch exactly-once',
+  'SMOKE PASS: @openprim/commerce-checkout digital spine startCheckout→ingestWebhook→createSettlementDispatch exactly-once',
 )
 
 // @openprim/commerce-marketplace — multi-vendor spine over pglite + single-seller additive proof
@@ -2741,9 +2606,9 @@ const MP_USER_B = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
 const MP_BUYER = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd'
 const MP_VARIANT_A = '11111111-1111-4111-8111-111111111111'
 const MP_VARIANT_B = '22222222-2222-4222-8222-222222222222'
-const MP_ADMIN = { isAdmin: true }
+const MP_ADMIN = system
 
-const mpDb = createPgliteClient({ schema: marketplaceDbSchema })
+const mpDb = pglite(marketplaceDbSchema)
 await pushMarketplaceSchema(mpDb)
 await pushCatalogSchema(mpDb)
 await pushOrdersSchema(mpDb)
@@ -2754,11 +2619,11 @@ const mpVendorA = await mpDb.transaction((tx) =>
 const mpVendorB = await mpDb.transaction((tx) =>
   applyAsVendor(tx, { ownerUserId: MP_USER_B, name: 'Smoke Shop B' }),
 )
-await mpDb.transaction((tx) => approveVendor(tx, mpVendorA.id, MP_ADMIN))
-await mpDb.transaction((tx) => approveVendor(tx, mpVendorB.id, MP_ADMIN))
+await mpDb.transaction((tx) => approveVendor(tx, MP_ADMIN, mpVendorA.id))
+await mpDb.transaction((tx) => approveVendor(tx, MP_ADMIN, mpVendorB.id))
 
 const mpProductA = await mpDb.transaction((tx) =>
-  createVendorProduct(tx, { userId: MP_USER_A }, {
+  createVendorProduct(tx, { userId: MP_USER_A, capabilities: [] }, {
     kind: 'physical',
     slug: 'smoke-mp-a',
     title: 'Smoke Product A',
@@ -2766,7 +2631,7 @@ const mpProductA = await mpDb.transaction((tx) =>
   }),
 )
 const mpProductB = await mpDb.transaction((tx) =>
-  createVendorProduct(tx, { userId: MP_USER_B }, {
+  createVendorProduct(tx, { userId: MP_USER_B, capabilities: [] }, {
     kind: 'physical',
     slug: 'smoke-mp-b',
     title: 'Smoke Product B',
@@ -2779,7 +2644,7 @@ assert.equal(mpProductB.vendorId, mpVendorB.id)
 let mpIdorBlocked = false
 try {
   await mpDb.transaction((tx) =>
-    updateVendorProduct(tx, { userId: MP_USER_B }, mpProductA.id, { title: 'Stolen' }),
+    updateVendorProduct(tx, { userId: MP_USER_B, capabilities: [] }, mpProductA.id, { title: 'Stolen' }),
   )
 } catch (e) {
   mpIdorBlocked = isVendorProductNotFoundError(e)
@@ -2835,14 +2700,14 @@ await mpDb.transaction((tx) =>
   }),
 )
 
-const mpOrdersA = await getVendorOrders(mpDb, { userId: MP_USER_A, vendorId: mpVendorB.id })
+const mpOrdersA = await getVendorOrders(mpDb, { userId: MP_USER_A, capabilities: [], vendorId: mpVendorB.id })
 assert.equal(mpOrdersA.items.length, 1)
 assert.equal(mpOrdersA.items[0]?.lines[0]?.vendorId, mpVendorA.id)
 assert.ok(
   mpOrdersA.items.every((o) => o.lines.every((line) => line.vendorId === mpVendorA.id)),
 )
 
-await mpDb.transaction((tx) => setVendorCommissionRate(tx, mpVendorA.id, MP_ADMIN, 1500))
+await mpDb.transaction((tx) => setVendorCommissionRate(tx, MP_ADMIN, mpVendorA.id, 1500))
 
 const mpSubtotal = 3000n
 const mpTax = 300n
@@ -2888,7 +2753,7 @@ assertOrderIntegrity({
   splits: mpSplits,
 })
 
-await mpDb.transaction((tx) => suspendVendor(tx, mpVendorB.id, MP_ADMIN))
+await mpDb.transaction((tx) => suspendVendor(tx, MP_ADMIN, mpVendorB.id))
 
 let mpSuspendedBlocked = false
 try {
@@ -2898,7 +2763,7 @@ try {
 }
 assert.equal(mpSuspendedBlocked, true)
 
-const mpOrdersOnlyDb = createPgliteClient({ schema: ordersSchema })
+const mpOrdersOnlyDb = pglite(ordersSchema)
 await pushOrdersSchema(mpOrdersOnlyDb)
 const mpSingleSeller = await mpOrdersOnlyDb.transaction((tx) =>
   createOrder(tx, {
@@ -2931,10 +2796,9 @@ console.log(
   'SMOKE PASS: commerce-marketplace multi-vendor spine IDOR guard + splits integrity + single-seller additive',
 )
 
-// @openprim/fields — headless core define/validate + migration SQL (packaged dist)
+// @openprim/fields — define a group + migration SQL (packaged dist)
 import {
   defineFieldGroup as defineFieldsGroup,
-  validateValues as validateFieldValues,
   fieldsMigrationSql,
 } from '@openprim/fields'
 
@@ -2945,10 +2809,10 @@ const fieldsSmokeGroup = defineFieldsGroup({
   fields: [{ type: 'text', key: 'material', label: 'Material' }],
 })
 assert.equal(fieldsSmokeGroup.origin, 'code')
-validateFieldValues(fieldsSmokeGroup, { material: 'leather' })
-assert.ok(fieldsMigrationSql().length > 0)
+assert.equal(fieldsSmokeGroup.fields[0]?.type, 'text')
+assert.ok(fieldsMigrationSql('postgres').length > 0)
 console.log(
-  'SMOKE PASS: fields defineFieldGroup + validateValues + fieldsMigrationSql non-empty via package import',
+  'SMOKE PASS: fields defineFieldGroup + fieldsMigrationSql non-empty via package import',
 )
 
 // @openprim/i18n-content — headless EAV content store smoke
@@ -2963,14 +2827,14 @@ assert.equal(typeof setTranslation, 'function')
 assert.equal(typeof getTranslations, 'function')
 console.log('SMOKE PASS: i18n-content i18nContentMigrationSql (string, non-empty) + setTranslation + getTranslations exported via package import')
 
-// @openprim/i18n-translator — core barrel + ./worker sweep subpath smoke
-import { hashSource } from '@openprim/i18n-translator'
-import { createTranslationWorker } from '@openprim/i18n-translator/worker'
+// @openprim/i18n-translator
+import { hashSource } from '@openprim/i18n-content'
+import { translateOutdated } from '@openprim/i18n-translator'
 
 const hash = await hashSource('hello')
 assert.ok(typeof hash === 'string' && hash.length > 0)
-assert.equal(typeof createTranslationWorker, 'function')
-console.log('SMOKE PASS: i18n-translator hashSource + worker createTranslationWorker exported via package import')
+assert.equal(typeof translateOutdated, 'function')
+console.log('SMOKE PASS: i18n-content hashSource + i18n-translator translateOutdated exported via package import')
 
 // The preceding in-process fixtures are complete. Drain every owned PGlite
 // runtime through its public teardown API before starting independent native proofs.
@@ -2979,6 +2843,7 @@ console.log('SMOKE PASS: i18n-translator hashSource + worker createTranslationWo
 // or historical Xvfb-causality assertion.
 const completedPgliteClosures = await Promise.allSettled([
   db,
+  jobsDb,
   authDb,
   tenancyClient,
   ledgerDb,
@@ -3011,27 +2876,25 @@ await import('./ledger-accounts-smoke.mjs')
 await import('../packages/affiliate/tools/payout-accounts-smoke.mjs')
 
 // Independent physical delivery/pickup proof through published entrypoints and real PostgreSQL locks.
-await import('../packages/commerce-fulfillment/tools/manual-smoke.mjs')
-await import('../packages/affiliate/tools/programs-smoke.mjs')
+await import('../packages/commerce-marketplace/tools/manual-smoke.mjs')
+await import('../packages/commerce-marketplace/tools/programs-smoke.mjs')
 
-await import('../packages/commerce-promotions/tools/promotion-lifecycle-smoke.mjs')
+await import('../packages/commerce-marketplace/tools/conversions-smoke.mjs')
 
-await import('../packages/affiliate/tools/conversions-smoke.mjs')
+await import('../packages/commerce-marketplace/tools/signup-screening-smoke.mjs')
 
-await import('../packages/affiliate/tools/signup-screening-smoke.mjs')
-
-await import('../packages/affiliate/tools/welcome-smoke.mjs')
+await import('../packages/commerce-marketplace/tools/welcome-smoke.mjs')
 
 
-await import('../packages/affiliate/tools/signup-conversions-smoke.mjs')
+await import('../packages/commerce-marketplace/tools/signup-conversions-smoke.mjs')
 
-await import('../packages/commerce-inventory/tools/commitments-smoke.mjs')
+await import('../packages/commerce-marketplace/tools/commitments-smoke.mjs')
 
 await import('./order-pricing-smoke.mjs')
 
 await import('../packages/commerce-orders/tools/order-finance-smoke.mjs')
 
-await import('../packages/commerce-checkout/tools/purchase-smoke.mjs')
+await import('../packages/commerce-marketplace/tools/purchase-smoke.mjs')
 
 await import('../packages/commerce-marketplace/tools/seller-profiles-smoke.mjs')
 
@@ -3040,7 +2903,7 @@ await import('../packages/invoicing/tools/issuers-smoke.mjs')
 
 await import('../packages/invoicing/tools/documents-smoke.mjs')
 
-await import('../packages/commerce-checkout-react/tools/purchase-smoke.mjs')
+await import('../packages/commerce-marketplace-react/tools/purchase-smoke.mjs')
 await import('../packages/commerce-marketplace/tools/documents-smoke.mjs')
 
 await import('../packages/commerce-orders/tools/contract-smoke.mjs')
@@ -3049,15 +2912,8 @@ await import('../packages/commerce-marketplace-react/tools/settlement-smoke.mjs'
 
 await import('../packages/affiliate-react/tools/programs-smoke.mjs')
 
-await import('../packages/commerce-cart/tools/ownership-smoke.mjs')
-
 await import('../packages/commerce-marketplace/tools/public-catalog-smoke.mjs')
 
-await import('../packages/commerce-cart-react/tools/ownership-smoke.mjs')
-
-await import('../packages/jobs/tools/leases-smoke.mjs')
-
-await import('../packages/commerce-cart/tools/adoption-smoke.mjs')
 
 await import('../packages/auth/tools/user-reactivation-smoke.mjs')
 

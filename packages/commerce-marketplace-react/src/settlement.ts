@@ -1,7 +1,7 @@
-export { SellerSettlementProvider, useSellerSettlement } from './settlement/provider.js'
-export { reviveSellerWorkspace } from './settlement/revive.js'
-export { SellerBindingError, isSellerBindingError } from './settlement/errors.js'
-export type { SellerBindingErrorCode } from './settlement/errors.js'
-export type { SellerWorkspaceRequest, SellerWorkspace, SellerWorkspaceClient, SellerSettlementProviderProps, SellerWorkspaceBinding } from './settlement/types.js'
-export type { SellerProfile, SellerApplicationInput, SellerShippingInput, SellerEarningPage, SellerPayoutPage,
-  SellerDestinationView, RequestSellerPayoutInput } from '@openprim/commerce-marketplace/settlement'
+export { VendorSettlementProvider, useVendorSettlement } from './settlement/provider.js'
+export { reviveVendorWorkspace } from './settlement/revive.js'
+export { VendorBindingError, isVendorBindingError } from './settlement/errors.js'
+export type { VendorBindingErrorCode } from './settlement/errors.js'
+export type { VendorWorkspaceRequest, VendorWorkspace, VendorWorkspaceClient, VendorSettlementProviderProps, VendorWorkspaceBinding } from './settlement/types.js'
+export type { VendorProfile, VendorApplicationInput, VendorShippingInput, VendorEarningPage, VendorPayoutPage,
+  VendorDestinationView, RequestVendorPayoutInput } from '@openprim/commerce-marketplace/settlement'

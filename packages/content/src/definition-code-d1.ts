@@ -1,6 +1,6 @@
 import { sql, type SQL } from 'drizzle-orm'
-import type { D1PreparedContribution } from '@openprim/db/sqlite/d1'
-import type { ContentPrincipal } from './authz.js'
+import type { D1PreparedContribution } from '@openprim/db/d1'
+import type { Actor } from '@openprim/util/actor'
 import {
   __contentCodeReconciliationInternals as lifecycle,
   definitionImpactResult,
@@ -16,10 +16,10 @@ import {
   definitionD1Contribution,
   definitionD1Reads,
   prepareDefinitionMutationD1,
-  type ContentDefinitionD1ChangeDependencies,
+  type DefinitionD1Dependencies,
   type D1DefinitionDb,
 } from './definition-change-d1.js'
-import { canonicalContentMigrationHash as hash } from './migrations/content-model.js'
+import { canonicalContentMigrationHash as hash } from './canonical-hash.js'
 import {
   __contentRegistryInternals,
   ContentDefinitionError,
@@ -36,11 +36,7 @@ type PreviewInput = Parameters<typeof previewContentCodeReconciliation>[2]
 type ApplyInput = Parameters<typeof applyContentCodeReconciliation>[2]
 type Proposed = Pick<PreviewInput, 'next' | 'typeStrategies' | 'statusStrategies'>
 
-/**
- * Authorize the deployment when no key is provided. For a type key, assert current
- * definition management and audited type-wide migration authority.
- */
-export type ContentCodeReconciliationD1Dependencies = ContentDefinitionD1ChangeDependencies & {
+type CodeD1Dependencies = DefinitionD1Dependencies & {
   readonly reassignment?: ContentTypeReassignmentCompatibility
 }
 
@@ -102,13 +98,13 @@ async function readRegistry(db: ContentDefinitionExecutor) {
   return { types, statuses, version: await hash({ types: code(types), statuses: code(statuses) }) }
 }
 
-async function authority(evidence: Evidence, principal: ContentPrincipal) {
-  const { policyVersion } = await evidence.authorization.assert(evidence.reader, principal, 'reconcileCode')
+async function authority(evidence: Evidence, actor: Actor) {
+  const { policyVersion } = await evidence.authorization.assert(evidence.reader, actor, 'reconcileCode')
   const checkedKeys = new Set<string>()
   async function checkTypes(keys: readonly string[]) {
     for (const key of keys) {
       if (checkedKeys.has(key)) continue
-      const current = await evidence.authorization.assert(evidence.reader, principal, 'reconcileCode', key)
+      const current = await evidence.authorization.assert(evidence.reader, actor, 'reconcileCode', key)
       if (current.policyVersion !== policyVersion) {
         throw new ContentDefinitionError('authorization-drift', 'reconciliation authority policy differs by scope')
       }
@@ -140,11 +136,11 @@ async function changedDefinitions<Row extends { key: string; canonicalHash: stri
 
 async function observe(
   db: ContentDefinitionExecutor,
-  principal: ContentPrincipal,
+  actor: Actor,
   scope: Awaited<ReturnType<typeof authority>>,
   input: Proposed,
   expectedCurrentVersion: string,
-  opts: Pick<ContentCodeReconciliationD1Dependencies, 'reassignment'>,
+  opts: Pick<CodeD1Dependencies, 'reassignment'>,
   staleCode: 'stale-definition' | 'stale-impact' = 'stale-definition',
 ) {
   const registry = await readRegistry(db)
@@ -226,7 +222,7 @@ async function observe(
   const stored: StoredPlan = {
     ...input, version: 1, currentVersion: registry.version, nextCanonicalHash: await hash(input.next),
     registryHash: await hash({ types: registry.types, statuses: registry.statuses }),
-    typeKeys: keys, policyVersion: scope.policyVersion, principalScope: principalScope(principal),
+    typeKeys: keys, policyVersion: scope.policyVersion, principalScope: principalScope(actor),
     typeImpacts: typeImpacts.map(impact => impact.stored), statusImpacts: statusImpacts.map(impact => impact.stored),
   }
   return { stored, registry, existingTypes, nextTypes, typeImpacts, statusImpacts, reassignment }
@@ -252,24 +248,24 @@ async function definitionImpacts(impacts: readonly StoredImpactPlan[]) {
 }
 
 export async function prepareReadContentCodeRegistryVersionD1(
-  db: D1DefinitionDb, principal: ContentPrincipal, deps: ContentCodeReconciliationD1Dependencies,
+  db: D1DefinitionDb, actor: Actor, deps: CodeD1Dependencies,
 ): Promise<D1PreparedContribution<string>> {
   const evidence = definitionD1Reads(db, deps)
-  await authority(evidence, principal)
+  await authority(evidence, actor)
   const registry = await readRegistry(evidence.reader)
   return definitionD1Contribution(evidence.guards, registry.version)
 }
 
 export async function preparePreviewContentCodeReconciliationD1(
-  db: D1DefinitionDb, principal: ContentPrincipal, input: PreviewInput, deps: ContentCodeReconciliationD1Dependencies,
+  db: D1DefinitionDb, actor: Actor, input: PreviewInput, deps: CodeD1Dependencies,
 ): Promise<D1PreparedContribution<ContentCodeReconciliationPlan>> {
   if (typeof input.expectedCurrentVersion !== 'string' || !hashPattern.test(input.expectedCurrentVersion)) {
     throw new ContentDefinitionError('invalid-definition', 'expected a valid current code registry version')
   }
   const proposal = checkedProposal(input)
   const evidence = definitionD1Reads(db, deps)
-  const scope = await authority(evidence, principal)
-  const { stored } = await observe(evidence.reader, principal, scope, proposal, input.expectedCurrentVersion, deps)
+  const scope = await authority(evidence, actor)
+  const { stored } = await observe(evidence.reader, actor, scope, proposal, input.expectedCurrentVersion, deps)
   const token = await hash(stored)
   if (!await readRetainedPlan(evidence.reader, token)) {
     const now = new Date().toISOString()
@@ -375,7 +371,7 @@ async function migrationStatements(
 }
 
 export async function prepareApplyContentCodeReconciliationD1(
-  db: D1DefinitionDb, principal: ContentPrincipal, input: ApplyInput, deps: ContentCodeReconciliationD1Dependencies,
+  db: D1DefinitionDb, actor: Actor, input: ApplyInput, deps: CodeD1Dependencies,
   destructive?: ContentDestructiveDependencies,
 ): Promise<D1PreparedContribution<CodeContentRegistrySnapshot>> {
   if (typeof input.planToken !== 'string' || !hashPattern.test(input.planToken) ||
@@ -384,9 +380,9 @@ export async function prepareApplyContentCodeReconciliationD1(
   }
   const proposal = checkedProposal(input)
   const evidence = definitionD1Reads(db, deps)
-  const scope = await authority(evidence, principal)
+  const scope = await authority(evidence, actor)
   const plan = await readRetainedPlan(evidence.reader, input.planToken)
-  const principalKey = principalScope(principal)
+  const principalKey = principalScope(actor)
   if (!plan || plan.principalScope !== principalKey) {
     throw new ContentDefinitionError('stale-impact', 'code reconciliation evidence is unavailable')
   }
@@ -406,7 +402,7 @@ export async function prepareApplyContentCodeReconciliationD1(
     return definitionD1Contribution(evidence.guards, proposal.next)
   }
 
-  const observed = await observe(evidence.reader, principal, scope, proposal, plan.currentVersion, deps, 'stale-impact')
+  const observed = await observe(evidence.reader, actor, scope, proposal, plan.currentVersion, deps, 'stale-impact')
   if (await hash(observed.stored) !== input.planToken) {
     throw new ContentDefinitionError('stale-impact', 'code reconciliation registry or corpus has changed since preview')
   }
@@ -419,7 +415,7 @@ export async function prepareApplyContentCodeReconciliationD1(
   const affectedCounts = Object.fromEntries(impacts.flatMap(impact => Object.entries(impact.affectedCounts)
     .map(([metric, count]) => [impact.definitionKind + ':' + impact.key + ':' + metric, count])))
   const event: ContentDefinitionEvent = {
-    id: crypto.randomUUID(), version: 1, kind: 'codeRegistryReconciled', operationId: input.operationId, principalId: principal.id,
+    id: crypto.randomUUID(), version: 1, kind: 'codeRegistryReconciled', operationId: input.operationId, userId: actor.userId,
     fromVersion: plan.currentVersion, toVersion: proposal.next.version,
     impactToken: input.planToken, nextCanonicalHash: plan.nextCanonicalHash,
     changedKeys: Object.freeze(registryWrites.changedKeys.sort()),

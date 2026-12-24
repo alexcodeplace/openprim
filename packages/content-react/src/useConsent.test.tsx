@@ -34,7 +34,7 @@ describe('useConsent', () => {
   it('hydrates a version-matched stored consent', () => {
     const stored = JSON.stringify({
       categories: { necessary: true, analytics: true, marketing: false, preferences: false },
-      recordedAt: '2026-06-20T00:00:00.000Z',
+      recordedAt: new Date(Date.now() - 86_400_000).toISOString(),
       version: '1',
     })
     const { result } = renderHook(() => useConsent({ version: '1', storage: memStorage(stored) }))
@@ -45,12 +45,21 @@ describe('useConsent', () => {
   it('treats a version-mismatched stored consent as absent (re-prompt)', () => {
     const stored = JSON.stringify({
       categories: { necessary: true, analytics: true, marketing: true, preferences: true },
-      recordedAt: '2026-06-20T00:00:00.000Z',
+      recordedAt: new Date(Date.now() - 86_400_000).toISOString(),
       version: '1',
     })
     const { result } = renderHook(() => useConsent({ version: '2', storage: memStorage(stored) }))
     expect(result.current.ready).toBe(true)
     expect(result.current.consent).toBeNull()
+  })
+
+  it('asks again after a year, or after the months you say', () => {
+    const daysAgo = (days: number) => memStorage(JSON.stringify({ categories: { necessary: true }, recordedAt: new Date(Date.now() - days * 86_400_000).toISOString(), version: '1' }))
+    const consentAfter = (days: number, maxAgeMonths?: number) => renderHook(() => useConsent({ version: '1', storage: daysAgo(days), maxAgeMonths })).result.current.consent
+    expect(consentAfter(300)).not.toBeNull()
+    expect(consentAfter(400)).toBeNull()
+    expect(consentAfter(300, 6)).toBeNull()
+    expect(consentAfter(-2)).toBeNull()
   })
 
   it('treats a corrupt stored value as no-consent (fail-safe, no throw)', () => {

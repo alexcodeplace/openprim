@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { makeResendAdapter } from './resend.js'
+import { resend } from './resend.js'
 import type { MailMessage } from './index.js'
 
 const key = 'offline-adapter-fixture'
@@ -14,7 +14,7 @@ describe('original private Resend transport', () => {
   it('keeps one bounded native request and exact original message key', async () => {
     const fetcher = vi.fn<typeof fetch>().mockResolvedValue(json({ id: 'message-original', ignored: 'extra' }))
     vi.stubGlobal('fetch', fetcher)
-    expect(await makeResendAdapter({ apiKey: key }).send(message())).toEqual({ id: 'message-original', provider: 'resend' })
+    expect(await resend(key).send(message())).toEqual({ id: 'message-original', provider: 'resend' })
     expect(fetcher).toHaveBeenCalledTimes(1)
     const [url, init] = fetcher.mock.calls[0]!
     expect(url).toBe('https://api.resend.com/emails')
@@ -29,7 +29,7 @@ describe('original private Resend transport', () => {
     const fetcher = vi.fn<typeof fetch>().mockResolvedValue(json({ name: 'application_error', message: 'sensitive fixture diagnostic' }, 503))
     vi.stubGlobal('fetch', fetcher)
     let error: unknown
-    try { await makeResendAdapter({ apiKey: key }).send(message()) } catch (value) { error = value }
+    try { await resend(key).send(message()) } catch (value) { error = value }
     expect(logged).not.toHaveBeenCalled()
     expect(error).toMatchObject({ name: 'MailProviderError', provider: 'resend', message: 'resend request failed', retryable: true, cause: { status: 503 } })
     expect(JSON.stringify(error)).not.toContain('sensitive fixture diagnostic')
@@ -44,22 +44,22 @@ describe('original private Resend transport', () => {
     () => json({ id: 'bad identifier' }),
   ])('rejects invalid or unbounded acknowledgment', async source => {
     vi.stubGlobal('fetch', vi.fn<typeof fetch>().mockResolvedValue(source()))
-    await expect(makeResendAdapter({ apiKey: key }).send(message())).rejects.toMatchObject({
+    await expect(resend(key).send(message())).rejects.toMatchObject({
       name: 'MailProviderError', provider: 'resend', message: 'resend invalid response', retryable: true })
   })
   it('requires the explicit key instead of adopting an ambient value', () => {
     vi.stubEnv('RESEND_API_KEY', 'offline-ambient-fixture')
-    expect(() => makeResendAdapter({ apiKey: '' })).toThrow(expect.objectContaining({ name: 'MailValidationError', field: 'apiKey' }))
+    expect(() => resend('')).toThrow(expect.objectContaining({ name: 'MailValidationError', field: 'apiKey' }))
   })
   it('keeps the fixed endpoint despite ambient SDK settings', async () => {
     vi.stubEnv('RESEND_BASE_URL', 'https://other.example')
     const fetcher = vi.fn<typeof fetch>().mockResolvedValue(json({ id: 'original' })); vi.stubGlobal('fetch', fetcher)
-    await makeResendAdapter({ apiKey: key }).send(message())
+    await resend(key).send(message())
     expect(fetcher.mock.calls[0]![0]).toBe('https://api.resend.com/emails')
   })
   it('refuses malformed original idempotency input before I/O', async () => {
     const fetcher = vi.fn<typeof fetch>().mockResolvedValue(json({ id: 'original' })); vi.stubGlobal('fetch', fetcher)
-    await expect(makeResendAdapter({ apiKey: key }).send({ ...message(), idempotencyKey: 'x'.repeat(257) }))
+    await expect(resend(key).send({ ...message(), idempotencyKey: 'x'.repeat(257) }))
       .rejects.toMatchObject({ name: 'MailValidationError', field: 'idempotencyKey' })
     expect(fetcher).not.toHaveBeenCalled()
   })
@@ -68,9 +68,9 @@ describe('original private Resend transport', () => {
     const chosen = vi.fn<typeof fetch>(() => new Promise(done => { resolve = done }))
     const unused = vi.fn<typeof fetch>()
     vi.stubGlobal('fetch', unused)
-    const config = { apiKey: key, fetchImpl: chosen }, input = message()
-    const adapter = makeResendAdapter(config)
-    config.apiKey = 'another-fixture'; config.fetchImpl = unused
+    const options = { fetch: chosen }, input = message()
+    const adapter = resend(key, options)
+    options.fetch = unused
     const pending = adapter.send(input)
     input.text = 'later edit'; input.to = 'later@example.com'; input.idempotencyKey = 'later-key'
     resolve(json({ id: 'original' })); await pending
@@ -79,11 +79,11 @@ describe('original private Resend transport', () => {
     expect(new Headers(request.headers).get('authorization')).toBe('Bearer ' + key)
     expect(new Headers(request.headers).get('idempotency-key')).toBe('original-mail:0001')
     expect(JSON.parse(String(request.body))).toMatchObject({ text: 'Original body', to: ['one@example.com','two@example.com'] })
-    expect(() => makeResendAdapter({ apiKey: key, fetchImpl: null as never })).toThrow(expect.objectContaining({ name: 'MailValidationError', field: 'fetchImpl' }))
+    expect(() => resend(key, { fetch: null as never })).toThrow(expect.objectContaining({ name: 'MailValidationError', field: 'fetch' }))
   })
   it('maps a network rejection without exposing its message or retrying', async () => {
     const fetcher = vi.fn<typeof fetch>().mockRejectedValue(new Error('sensitive network diagnostic'))
-    await expect(makeResendAdapter({ apiKey: key, fetchImpl: fetcher }).send(message())).rejects.toMatchObject({
+    await expect(resend(key, { fetch: fetcher }).send(message())).rejects.toMatchObject({
       name: 'MailProviderError', message: 'resend request unavailable', provider: 'resend', retryable: true, cause: undefined })
     expect(fetcher).toHaveBeenCalledTimes(1)
   })
@@ -91,7 +91,7 @@ describe('original private Resend transport', () => {
     const cancelled = vi.fn()
     const stream = new ReadableStream<Uint8Array>({ start(controller) { controller.enqueue(new Uint8Array(65537)) }, cancel: cancelled })
     const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response(stream, { headers: { 'content-type': 'application/json' } }))
-    await expect(makeResendAdapter({ apiKey: key, fetchImpl: fetcher }).send(message())).rejects.toHaveProperty('message', 'resend invalid response')
+    await expect(resend(key, { fetch: fetcher }).send(message())).rejects.toHaveProperty('message', 'resend invalid response')
     expect(cancelled).toHaveBeenCalledTimes(1)
     expect(fetcher).toHaveBeenCalledTimes(1)
   })

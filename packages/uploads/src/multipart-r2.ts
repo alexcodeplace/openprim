@@ -40,8 +40,7 @@ function badResult(operation: MultipartStorageOperation): never {
 /** Native-first, no object buffering, retries, hidden reads or automatic cleanup. */
 type SdkBody = Parameters<R2MultipartUpload['uploadPart']>[1]
 
-export function createR2MultipartStorage(options: { bucket: R2MultipartBucket | R2MultipartBucket<SdkBody> }): MultipartStorageAdapter {
-  const bucket = options?.bucket
+export function r2Multipart(bucket: R2MultipartBucket | R2MultipartBucket<SdkBody>): MultipartStorageAdapter {
   if (!bucket || typeof bucket.createMultipartUpload !== 'function' || typeof bucket.resumeMultipartUpload !== 'function') {
     throw new MultipartStorageError('invalid_reference', 'create', 'Native multipart storage binding is required')
   }

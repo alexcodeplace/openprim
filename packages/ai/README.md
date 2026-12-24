@@ -6,24 +6,22 @@ Provider-normalized generation and opt-in structured evaluation.
 
 ## Generation and evaluation are different operations
 
-Existing `getAdapter(kind, credentials)` returns the generation `AIAdapter`. Structured evaluation explicitly requests `getAdapter(kind, credentials, 'evaluate')`; it has `evaluate`, not a fake chat `call`. Both operations use the existing `setAdapterFactories` mechanism. Register factories at host bootstrap, never tenant-bound credential singletons.
+Each provider has its own function that takes your credentials and gives an adapter: `openaiCompat`, `anthropic` and `google` for generation (`AIAdapter`, with `call`), and `vercelEvaluation` and `systemOneEvaluation` for evaluation (`AIEvaluationAdapter`, with `evaluate`). There is no global list of providers: pass the adapter to what uses it.
 
 Public evaluation entrypoints:
 
 - `@openprim/ai/evaluation`: typed Boolean/Choice/Score requests, correlated answers, `prepareEvaluationQuestions`, `prepareEvaluationRequest`, `validateEvaluationAnswers`, `resolveEvaluationLimits`, `EvaluationError`, and structural `isEvaluationError`.
-- `@openprim/ai/vercel-evaluation`: `makeVercelEvaluationAdapter` and `VercelEvaluationOptions`. One implementation of generic Vercel HTTP evaluation, independent of the selected model name.
-- `@openprim/ai/systemone-evaluation`: `makeSystemOneEvaluationAdapter` and `SystemOneEvaluationOptions`. Native System One HTTP and explicit Cloudflare REST transport, sharing one evaluation contract.
-- `@openprim/ai/mock`: existing generation double plus `makeMockEvaluationAdapter` and `MockEvaluationOptions`. Evaluation fixtures use the same validators and deadlines.
+- `@openprim/ai/vercel-evaluation`: `vercelEvaluation` and `VercelEvaluationOptions`. One implementation of generic Vercel HTTP evaluation, independent of the selected model name.
+- `@openprim/ai/systemone-evaluation`: `systemOneEvaluation` and `SystemOneEvaluationOptions`. Native System One HTTP and explicit Cloudflare REST transport, sharing one evaluation contract.
+- `@openprim/ai/mock`: existing generation double plus `createMockEvaluation` and `MockEvaluationOptions`. Evaluation fixtures use the same validators and deadlines.
 
 ## Host wiring
 
 The host owns the provider connection, credentials, exact model catalog, model capabilities, workflow profiles, and calibration. Supply an already-authorized model projection; the adapter does not create a second model store, discover credentials, or assume a default model.
 
 ```ts
-import { getAdapter, setAdapterFactories, type ModelOption } from '@openprim/ai'
-import { makeVercelEvaluationAdapter } from '@openprim/ai/vercel-evaluation'
-
-setAdapterFactories({ 'vercel-evaluation': makeVercelEvaluationAdapter }, 'evaluate')
+import type { ModelOption } from '@openprim/ai'
+import { vercelEvaluation } from '@openprim/ai/vercel-evaluation'
 
 export async function assess(
   apiKey: string,
@@ -32,7 +30,7 @@ export async function assess(
   text: string,
   signal?: AbortSignal,
 ) {
-  const evaluator = getAdapter('vercel-evaluation', { apiKey, models }, 'evaluate')
+  const evaluator = vercelEvaluation({ apiKey, models })
   return evaluator.evaluate({
     model: selectedModel,
     state: { text },
@@ -142,7 +140,9 @@ Each model carries `output` (`'text' | 'image' | 'audio' | 'other' | 'unknown'`)
 its id, display name and description (TTS, image, live audio, robotics, computer-use and decision models
 are not text; Gemma refuses a system instruction; a model with no evidence is unknown on both counts).
 
-The adapters never retry. A Google failure's `retryAfterMs` is the wait Google asked for (its `RetryInfo` `retryDelay`,
+The adapters never retry. When a provider can't be reached (an unknown host, a refused or lost connection, a time limit of the network),
+the three generation adapters throw a `TransientError` with the reason `network`, so `executeWithFallback` asks the next one. An abort by
+the caller is not such a failure, and ends the call. A Google failure's `retryAfterMs` is the wait Google asked for (its `RetryInfo` `retryDelay`,
 else a `Retry-After` header). A host that wants another try before it reports a failure wraps the adapter with
 `withRetry(adapter, { budgetMs })`, or runs its own call through `callWithRetry`. Only a passing failure is tried again, by
 its `failure.reason` (`failureReasonOf`, `isTransientFailure`): `unavailable`, `network` and `timeout` always, `quota`

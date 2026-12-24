@@ -8,8 +8,7 @@ import {
   UnknownLocaleError,
   upsertLanguage,
 } from '@openprim/i18n-content'
-import * as i18nTranslator from '@openprim/i18n-translator'
-import { createPgliteClient } from '../../db/src/postgres/pglite.js'
+import { pglite } from '../../db/src/postgres/pglite.js'
 import { pushSchema as pushCatalogSchema } from './migrate.js'
 import { localizeProducts, filterVisibleInLocale, productVisibleInLocale } from './i18n.js'
 import { catalogSchema, product } from './schema.js'
@@ -17,9 +16,7 @@ import { catalogSchema, product } from './schema.js'
 type Harness = Awaited<ReturnType<typeof makeHarness>>
 
 async function makeHarness() {
-  const db = createPgliteClient({
-    schema: { ...catalogSchema, ...i18nContent.i18nContentSchema },
-  })
+  const db = pglite({ ...catalogSchema, ...i18nContent.i18nContentSchema })
   await pushCatalogSchema(db as never)
   await pushI18nSchema(db)
   await upsertLanguage(db, {
@@ -67,7 +64,7 @@ describe('commerce-catalog i18n', () => {
     }
   })
 
-  it('localizeProducts resolves translated fields in one batch, coalesces missing or FAILED fields, serves STALE, and short-circuits for the default locale', async () => {
+  it('localizeProducts resolves translated fields in one batch, coalesces missing fields and FAILED ones without a text, serves STALE, and short-circuits for the default locale', async () => {
     harness = await makeHarness()
     const { db } = harness
     const ok = await seedProduct(db, { slug: 'ok', title: 'Base title 1', description: 'Base description 1' })
@@ -96,7 +93,7 @@ describe('commerce-catalog i18n', () => {
       entityId: stale.id,
       fieldKey: 'description',
       locale: 'he',
-      value: 'Should fail closed',
+      value: 'Will be empty',
     })
     await db
       .update(translationValue)
@@ -104,7 +101,7 @@ describe('commerce-catalog i18n', () => {
       .where(and(eq(translationValue.entityId, stale.id), eq(translationValue.fieldKey, 'title')))
     await db
       .update(translationValue)
-      .set({ status: 'FAILED' })
+      .set({ status: 'FAILED', value: '' })
       .where(and(eq(translationValue.entityId, stale.id), eq(translationValue.fieldKey, 'description')))
 
     const getTranslationsForSpy = vi.spyOn(i18nContent, 'getTranslationsFor')
@@ -203,7 +200,7 @@ describe('commerce-catalog i18n', () => {
       value: '',
     })
 
-    const statusSpy = vi.spyOn(i18nTranslator, 'getEntityTranslationStatusFor')
+    const statusSpy = vi.spyOn(i18nContent, 'getEntityTranslationStatusFor')
 
     const visible = await filterVisibleInLocale(
       db as never,

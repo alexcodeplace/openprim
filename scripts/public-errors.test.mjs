@@ -7,29 +7,32 @@ import { test } from 'node:test'
 const INSIDE = [
   // A mistake in the code or settings of the app, not of the visitor.
   ['affiliate', ['InvalidSourceIdError', 'UnsupportedAccrualEntryTypeError', 'SecurityConfigurationError']],
-  ['auth', ['InvalidApiKeyOwnerError', 'InvalidEngineConfigError', 'RefreshTransactionIsolationError']],
-  ['billing', ['InvalidAmountError', 'InvalidRequestError', 'InvalidKeyComponentError', 'LedgerOutdatedError']],
+  ['auth', ['InvalidEngineConfigError', 'RefreshTransactionIsolationError']],
+  ['billing', ['InvalidAmountError', 'InvalidRequestError']],
   // Only inside the package: it undoes a transaction, and is caught there.
   ['commerce-checkout', ['CartTaken']],
   ['commerce-checkout', ['CheckoutSetupError']],
   ['commerce-reviews', ['ReviewsConfigError']],
   ['db', ['NeonServerlessConfigurationError', 'NodePgConfigurationError', 'SetBasedError']],
   ['entitlements', ['EntitlementTierError', 'EntitlementFeatureError', 'EntitlementExpiryError']],
-  ['fields', ['FieldsLifecycleError', 'FieldsHeadlessError', 'FieldsImportError', 'FieldDefinitionVersionError']],
+  ['fields', ['FieldsHeadlessError', 'FieldDefinitionVersionError']],
   ['i18n-translator', ['UnknownLocaleError', 'SourceUnavailableError', 'NoAdaptersConfiguredError']],
+  ['comments', ['CommentSanitizationError']],
+  ['content', ['ContentRouteError', 'ContentHeadlessError']],
+  ['forms', ['FormDefinitionError']],
   ['i18n', ['I18nConfigError']],
   ['inventory', ['InventoryTransactionRequiredError']],
-  ['ledger', ['LedgerIsolationError']],
+  ['ledger', ['LedgerIsolationError', 'LedgerTransactionError']],
   ['mail', ['MailValidationError']],
   ['marketing', ['ComplianceError', 'UnsupportedOperation']],
   ['metering', ['MeteringValidationError']],
   ['tax', ['TaxPricingError', 'InvalidVatRateError', 'InvalidVatDateError', 'NoRateForDateError', 'InvalidAmountError']],
   ['tenancy', ['ScopeViolationError']],
   ['uploads', ['PresignHeaderError']],
-  ['util', ['BudgetExceededError', 'ConfigError', 'InvalidInstantError', 'InvalidTimeZoneError', 'CacheHeaderError', 'IdempotencyValidationError', 'PreloadError', 'RelativeUrlError', 'HtmlTemplateContextError']],
+  ['util', ['BudgetExceededError', 'ConfigError', 'InvalidInstantError', 'InvalidTimeZoneError', 'CacheHeaderError', 'IdempotencyValidationError', 'PreloadError', 'RelativeUrlError', 'HtmlTemplateContextError', 'SecretBoxError']],
   // Something broke inside, such as a table, a stored value or the database.
-  ['affiliate', ['PayoutLedgerMismatchError', 'PayoutFundingMigrationError', 'ReferralSettingsNotFoundError']],
-  ['auth', ['ApiKeyLastUsedAtUpdateError', 'PasswordHasherError', 'EngineMismatchError']],
+  ['affiliate', ['PayoutLedgerMismatchError', 'PayoutFundingMigrationError']],
+  ['auth', ['PasswordHasherError']],
   ['billing', ['BillingMigrateError']],
   ['commerce-cart', ['CartMigrateError']],
   ['commerce-catalog', ['CatalogMigrateError']],
@@ -41,7 +44,7 @@ const INSIDE = [
   ['commerce-promotions', ['PromoMigrateError']],
   ['commerce-reviews', ['ReviewsMigrateError']],
   ['db', ['D1BatchError', 'TransactionCapabilityError']],
-  ['fields', ['FieldDefinitionIntegrityError', 'FieldStoreError', 'FieldsStoreContractError']],
+  ['fields', ['FieldDefinitionIntegrityError', 'FieldsStoreContractError']],
   ['inventory', ['InventoryMigrateError']],
   ['ledger', ['VestingInvariantError']],
   ['metering', ['MeteringStorageError', 'MeteringMigrateError']],
@@ -57,9 +60,11 @@ const INSIDE = [
   // Only workers and webhooks meet these.
   ['billing', ['WebhookVerificationError']],
   ['commerce-checkout', ['FulfillmentIncompleteError']],
-  ['jobs', ['TerminalJobError', 'JobLeaseError', 'JobWakeError']],
+  ['jobs', ['TerminalJobError', 'JobRejectedError', 'JobWakeError']],
   ['marketing', ['CampaignStoppedError']],
   ['util', ['IdempotencyContentionError']],
+  // Only in the browser, which has it from the answer of the server.
+  ['util', ['HttpError']],
   // Its own package catches it.
   ['commerce-checkout', ['CartTaken']],
   // OAuth has its own shape for errors, so the route has to write them.
@@ -69,6 +74,7 @@ const INSIDE = [
   // It would tell strangers who has an account.
   ['auth', ['EmailTakenError']],
   // Caught in the file that throws it.
+  ['content', ['ArchiveConflict', 'ContentHierarchyError']],
   ['commerce-checkout', ['CartTaken']],
   // Only a base. The classes on top of it say what happened.
   ['auth', ['AuthError', 'OtpError']],
@@ -76,10 +82,7 @@ const INSIDE = [
   ['marketing', ['MarketingError']],
   ['tenancy', ['TenancyError']],
   ['i18n-translator', ['I18nTranslatorError']],
-  // Not decided yet. These packages get their list on their own.
-  ['i18n-content', ['I18nContentError', 'UnknownLocaleError', 'InvalidFieldKeyError', 'InvalidEntityIdError']],
-  ['comments', ['CommentValidationError', 'CommentNotFoundError', 'CommentAuthzError', 'CommentSanitizationError', 'CommentModerationError', 'CommentModerationConflictError', 'InvalidCursorError']],
-  ['content', ['ArchiveConflict', 'ContentAuthorizationError', 'ContentAuthzError', 'ContentExportError', 'ContentHeadlessError', 'ContentHierarchyError', 'ContentImportError', 'ContentLifecycleError', 'ContentMigrateError', 'ContentValidationError', 'ContentSanitizationError', 'ContentQueryError', 'ContentDefinitionError', 'ContentRouteError', 'SettingsValidationError', 'ContentStoreContractError', 'ContentNotFoundError', 'ContentConflictError', 'TermConflictError', 'TermCycleError', 'TermHasChildrenError', 'TermNotFoundError', 'TermValidationError']],
+  ['i18n-content', ['I18nContentError']],
 ]
 
 const PACKAGES = path.resolve(import.meta.dirname, '../packages')

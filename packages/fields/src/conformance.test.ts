@@ -2,12 +2,12 @@ import { sql } from "drizzle-orm";
 import { Miniflare } from "miniflare";
 import { describe, expect, it } from "vitest";
 import { getTransactionIdentity } from "@openprim/db";
-import { createD1Client, isD1BatchError } from "@openprim/db/sqlite/d1";
+import { d1 as openprimD1, isD1BatchError } from "@openprim/db/d1";
 import { makePgHarness } from "./pg-harness.js";
 import { fieldsSchema, type FieldsSchema } from "./schema.js";
 import {
   assertFieldsTransactionIdentity,
-  isFieldsStoreContractError,
+  FieldsStoreContractError,
   readFlatFieldValues,
 } from "./store.js";
 
@@ -119,7 +119,7 @@ async function d1Fixture(rows: readonly FlatRow[]) {
         row.valueNum, row.valueBool, row.valueDate, row.refType, row.refId,
         row.refMeta === null ? null : JSON.stringify(row.refMeta), row.createdAt, row.updatedAt).run();
   }
-  const client = createD1Client<FieldsSchema>(binding, { schema: fieldsSchema });
+  const client = openprimD1<FieldsSchema>(binding, fieldsSchema);
   return {
     name: "D1 fixture" as const,
     db: client,
@@ -252,7 +252,7 @@ describe("fields final-store adapter conformance", () => {
       });
       throw new Error("expected malformed row to reject");
     } catch (error) {
-      expect(isFieldsStoreContractError(error)).toBe(true);
+      expect(error).toBeInstanceOf(FieldsStoreContractError);
       expect(error).toMatchObject({ code: "invalid-flat-row" });
     }
   });

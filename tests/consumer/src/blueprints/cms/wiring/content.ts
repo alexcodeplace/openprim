@@ -1,70 +1,42 @@
 /**
  * cms blueprint · wiring seam for `@openprim/content` + `@openprim/db`.
  *
- * Host-owned glue: reconstruct content_entries from the schema the consumer owns and return a
- * Querier handle. Actor seeds mirror the auth principals the composition proof exercises.
+ * Host-owned glue: create the tables, tell the database about the content types, and give people their rights. The principal that
+ * `@openprim/auth` gives for a signed-in user is a content `Actor` as it is.
  */
 import { PGlite } from '@electric-sql/pglite'
 import { drizzle } from 'drizzle-orm/pglite'
-import type { Principal } from '@openprim/auth'
-import type { Querier } from '@openprim/db'
-import { contentModelForwardMigrationSql, contentSchema, type Actor, type ContentSchema } from '@openprim/content'
-import { contentRevisionsMigrationSql } from '@openprim/content/revisions'
-import { contentTaxonomyMigrationSql } from '@openprim/content/taxonomy'
+import type { TransactionalDatabase } from '@openprim/db'
+import { contentSchema, defineContentType, pushSchema, registerContentTypes, type Actor, type ContentSchema } from '@openprim/content'
 
-export type ContentDb = Querier<ContentSchema>
+export type ContentDb = TransactionalDatabase<ContentSchema>
+
+export const post = defineContentType({ key: 'post', name: 'Post', plural: 'Posts', public: true })
+const { create, read, readPrivate, editOwn, editOthers, editPrivate, editPublished, publish, deleteOwn, deleteOthers, deletePublished } = post.capabilities
+
+/** The rights of each role, for `createAuth`. */
+export const ROLES = {
+  author: [create, read, editOwn, deleteOwn],
+  editor: [create, read, readPrivate, editOwn, editOthers, editPrivate, editPublished, publish, deleteOwn, deleteOthers, deletePublished],
+}
 
 export type SeededContent = {
   db: ContentDb
   client: PGlite
-  /** Editor principal mapped to a publish-capable content Actor. */
   editorActor: Actor
-  /** Author principal without publish — object-level authz rejects publish. */
+  /** Writes, but may not publish. */
   authorActor: Actor
-}
-
-/** Map auth Principal capabilities into content's capability-based Actor (no role model in the module). */
-export function actorFromPrincipal(principal: Principal): Actor {
-  const caps = principal.capabilities ?? []
-  return {
-    id: principal.userId,
-    canEditAny: caps.includes('content:edit-any'),
-    canPublish: caps.includes('content:publish'),
-  }
 }
 
 export async function createContentDb(): Promise<SeededContent> {
   const client = new PGlite()
   const db = drizzle(client, { schema: contentSchema }) as unknown as ContentDb
-  await client.exec(`
-    CREATE TABLE content_entries (
-      id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-      slug text NOT NULL,
-      type text NOT NULL,
-      title text NOT NULL,
-      body text NOT NULL DEFAULT '',
-      status text NOT NULL DEFAULT 'draft',
-      visibility text NOT NULL DEFAULT 'public',
-      published_at timestamptz(3),
-      author text NOT NULL,
-      category jsonb NOT NULL DEFAULT '[]'::jsonb,
-      tag jsonb NOT NULL DEFAULT '[]'::jsonb,
-      created_at timestamptz(3) NOT NULL DEFAULT NOW(),
-      updated_at timestamptz(3) NOT NULL DEFAULT NOW()
-    );
-    CREATE UNIQUE INDEX content_entries_type_slug_uq ON content_entries (type, slug);
-  `)
-  for (const statement of contentModelForwardMigrationSql('postgres')) {
-    await client.exec(statement)
-  }
-  // U2 revisions + U4 hierarchical taxonomy: the store JOINs content_entry_terms→content_terms to
-  // load entry.terms, and the taxonomy migration ALTERs content_revisions — so revisions runs first.
-  await client.exec(contentRevisionsMigrationSql())
-  await client.exec(contentTaxonomyMigrationSql())
+  await pushSchema(db)
+  await registerContentTypes(db, [post])
   return {
     db,
     client,
-    editorActor: { id: 'editor-1', canEditAny: true, canPublish: true },
-    authorActor: { id: 'author-2' },
+    editorActor: { userId: 'editor-1', capabilities: ROLES.editor },
+    authorActor: { userId: 'author-2', capabilities: ROLES.author },
   }
 }

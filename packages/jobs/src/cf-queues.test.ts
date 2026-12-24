@@ -1,198 +1,116 @@
-import { it, expect, vi } from 'vitest'
-import {
-  createJobRegistry,
-  TerminalJobError,
-  type IdempotencyStore,
-  type JobEnvelope,
-  type QueueBatch,
-  type QueueMessage,
-} from './index.js'
-import { consume, enqueue, resolveQueue } from './cf-queues.js'
+import type { StandardSchemaV1 } from '@standard-schema/spec'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { consume, type JobEnvelope, type QueueMessage } from './cf-queues.js'
+import { defineJobs, TerminalJobError } from './index.js'
+
+const schema: StandardSchemaV1<{ n: number }> = {
+  '~standard': {
+    version: 1,
+    vendor: 'test',
+    validate: (value: unknown) => typeof (value as { n?: unknown } | undefined)?.n === 'number'
+      ? { value: value as { n: number } }
+      : { issues: [{ message: 'n of ann@example.com is not a number', path: ['n'] }] },
+  },
+}
+
+beforeEach(() => {
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  vi.spyOn(console, 'info').mockImplementation(() => {})
+})
+afterEach(() => { vi.restoreAllMocks() })
+
+let messages = 0
+function message(body: unknown, id = `message-${++messages}`) {
+  return { id, body, attempts: 1, ack: vi.fn(), retry: vi.fn() } satisfies QueueMessage
+}
+const batch = (...sent: QueueMessage[]) => ({ messages: sent })
+/** What the queue heard about each message. */
+const answers = (sent: ReturnType<typeof message>[]) => sent.map(({ ack, retry }) => [...ack.mock.calls.map(() => 'done'), ...retry.mock.calls.map(([options]) => options ?? 'again')])
+
+function recorder() {
+  const ran: number[] = []
+  return { ran, handlers: defineJobs({ mail: { schema, run: ({ n }) => { ran.push(n) } } }) }
+}
 
 function memoryStore() {
   const keys = new Set<string>()
   return { keys, seen: async (key: string) => keys.has(key), mark: async (key: string) => { keys.add(key) } }
 }
 
-type Env = Record<string, never>
-
-function okSchema() {
-  return {
-    '~standard': {
-      version: 1 as const,
-      vendor: 'test',
-      validate: (value: unknown) => ({ value: value as { n: number } }),
-    },
-  }
-}
-
-let messages = 0
-function fakeMessage(body: JobEnvelope, id = `message-${++messages}`): QueueMessage<JobEnvelope> {
-  return {
-    id,
-    timestamp: new Date(),
-    body,
-    attempts: 1,
-    ack: vi.fn(),
-    retry: vi.fn(),
-  }
-}
-
-function fakeBatch(...messages: QueueMessage<JobEnvelope>[]): QueueBatch<JobEnvelope> {
-  return {
-    queue: 'test-queue',
-    messages,
-    retryAll: vi.fn(),
-    ackAll: vi.fn(),
-  }
-}
-
-it('enqueue sends body via queue.send', async () => {
-  const send = vi.fn(async () => {})
-  await enqueue({ send }, { type: 'x', payload: { n: 1 } })
-  expect(send).toHaveBeenCalledWith({ type: 'x', payload: { n: 1 } })
-})
-
-it('resolveQueue returns binding by name', () => {
-  const q = { send: vi.fn() }
-  expect(resolveQueue({ mail: q }, 'mail')).toBe(q)
-  expect(() => resolveQueue({}, 'missing')).toThrow('queue binding not found')
-})
-
-it('consume acks on successful dispatch', async () => {
-  const registry = createJobRegistry<Env>()
-  registry.register('ok', okSchema(), async () => {})
-  const msg = fakeMessage({ type: 'ok', payload: { n: 1 } })
-  await consume(registry, fakeBatch(msg), {})
-  expect(msg.ack).toHaveBeenCalledOnce()
-  expect(msg.retry).not.toHaveBeenCalled()
-})
-
-it('consume retries on transient throw', async () => {
-  const registry = createJobRegistry<Env>()
-  registry.register('boom', okSchema(), async () => {
-    throw new Error('transient')
+it('runs every message, and says which ones are done', async () => {
+  const seen: unknown[] = []
+  const handlers = defineJobs({
+    works: { schema, run: (data, job) => { seen.push(data, job) } },
+    fails: { schema, run: async () => { throw new Error('ann@example.com is away') } },
   })
-  const msg = fakeMessage({ type: 'boom', payload: { n: 1 } })
-  await consume(registry, fakeBatch(msg), {})
-  expect(msg.retry).toHaveBeenCalledOnce()
-  expect(msg.ack).not.toHaveBeenCalled()
+  const sent = [message({ type: 'fails', payload: { n: 1 } }), message({ type: 'works', payload: { n: 2 } }, 'second')]
+  await consume(handlers, batch(...sent))
+  expect(answers(sent)).toEqual([['again'], ['done']])
+  expect(seen).toEqual([{ n: 2 }, { id: 'second', type: 'works', attempt: 1 }])
+  // The message of an error can hold personal data, so the log has only its name.
+  expect(vi.mocked(console.error).mock.calls).toEqual([[`the job fails (${sent[0]!.id}) failed: Error`]])
 })
 
-it('consume acks on TerminalJobError and malformed payload', async () => {
-  const registry = createJobRegistry<Env>()
-  const onFail = vi.fn()
-  registry.register('term', okSchema(), async () => {
-    throw new TerminalJobError('terminal')
-  })
-  registry.register('bad', {
-    '~standard': {
-      version: 1 as const,
-      vendor: 'test',
-      validate: () => ({ issues: [{ message: 'bad' }] }),
-    },
-  }, async () => {})
-
-  const termMsg = fakeMessage({ type: 'term', payload: { n: 1 } })
-  await consume(registry, fakeBatch(termMsg), {}, { onTerminalFailure: onFail })
-  expect(termMsg.ack).toHaveBeenCalledOnce()
-  expect(onFail).toHaveBeenCalled()
-
-  const badMsg = fakeMessage({ type: 'bad', payload: {} })
-  await consume(registry, fakeBatch(badMsg), {})
-  expect(badMsg.ack).toHaveBeenCalledOnce()
-  expect(badMsg.retry).not.toHaveBeenCalled()
+it('gives a job back to the queue when nobody knows its type or its data does not fit', async () => {
+  const { handlers, ran } = recorder()
+  const onError = vi.fn()
+  const sent = [{ type: 'unknown', payload: {} }, { type: 'mail', payload: { n: 'x' } }, { type: 'toString', payload: {} }, null, 'text'].map((body) => message(body))
+  await consume(handlers, batch(...sent), { onError })
+  expect(answers(sent)).toEqual(sent.map(() => ['again']))
+  expect(ran).toEqual([])
+  expect(onError.mock.calls.map(([error, job]) => [(error as { code: string }).code, (job as { final: boolean }).final])).toEqual([
+    ['JOB_TYPE_UNKNOWN', false], ['JOB_PAYLOAD_INVALID', false], ['JOB_TYPE_UNKNOWN', false], ['JOB_TYPE_UNKNOWN', false], ['JOB_TYPE_UNKNOWN', false],
+  ])
+  await consume(handlers, batch(message({ type: 'mail', payload: { n: 'x' } }, 'broken')))
+  expect(console.error).toHaveBeenLastCalledWith('the job mail (broken) failed: the data does not fit: n')
 })
 
-it('one text as the key, from plain JavaScript, runs every message of the batch, and a message that comes again only once', async () => {
-  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-  const idempotency = (store: IdempotencyStore) => ({ key: 'mail' as never, store })
-  const registry = createJobRegistry<Env>()
-  const ran: number[] = []
-  registry.register('mail', okSchema(), async (_env, { n }) => { ran.push(n) })
-  const store = memoryStore()
-  const batch = fakeBatch(...[1, 2, 3].map((n) => fakeMessage({ type: 'mail', payload: { n } })))
-  await consume(registry, batch, {}, { idempotency: idempotency(store) })
-  expect(ran).toEqual([1, 2, 3])
-  expect(warn).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('consume adds the ID'))
-  expect([...store.keys]).toEqual(batch.messages.map(({ id }) => `mail:${id}`))
-  await consume(registry, fakeBatch(batch.messages[1]!, fakeMessage({ type: 'mail', payload: { n: 4 } })), {}, { idempotency: idempotency(store) })
-  expect(ran).toEqual([1, 2, 3, 4])
-  for (const message of batch.messages) expect(message.ack).toHaveBeenCalled()
-  warn.mockRestore()
+it('ends a job when its handler says that another try can not help', async () => {
+  const onError = vi.fn(() => { throw new Error('the reporter is away') })
+  const sent = message({ type: 'mail', payload: { n: 1 } })
+  await consume(defineJobs({ mail: { schema, run: () => { throw new TerminalJobError('gone') } } }), batch(sent), { onError })
+  expect(answers([sent])).toEqual([['done']])
+  expect(onError).toHaveBeenCalledWith(expect.any(TerminalJobError), { id: sent.id, type: 'mail', attempt: 1, final: true })
 })
 
-it('a function makes the key from the job, so the same job in two messages runs once', async () => {
-  const registry = createJobRegistry<Env>()
-  const ran: number[] = []
-  registry.register('mail', okSchema(), async (_env, { n }) => { ran.push(n) })
+it('ends a job whose handler returns something else, such as the answer of a provider', async () => {
+  const sent = message({ type: 'mail', payload: { n: 1 } })
+  await consume(defineJobs({ mail: { schema, run: () => ({ id: 'mail-1' }) as never } }), batch(sent))
+  expect(answers([sent])).toEqual([['done']])
+})
+
+it('sends a job later when its handler asks for it, within what the queue can do', async () => {
+  const at = [30_000, -5_000, 40 * 60 * 60_000]
+  const sent = at.map((_, n) => message({ type: 'mail', payload: { n } }))
+  vi.useFakeTimers({ toFake: ['Date'] })
+  try {
+    await consume(defineJobs({ mail: { schema, run: ({ n }) => ({ again: new Date(Date.now() + at[n]!) }) } }), batch(...sent))
+  } finally {
+    vi.useRealTimers()
+  }
+  expect(answers(sent)).toEqual([[{ delaySeconds: 30 }], [{ delaySeconds: 0 }], [{ delaySeconds: 43_200 }]])
+})
+
+it('runs a job once when it has a key, also in two messages', async () => {
+  const { handlers, ran } = recorder()
   const store = memoryStore()
   const key = ({ type, payload }: JobEnvelope) => {
     const { n } = payload as { n: number }
     if (n === 9) throw new Error('no key')
     return n === 0 ? undefined : `${type}:${n}`
   }
-  const batch = fakeBatch(...[1, 1, 9, 2, 0, 0].map((n) => fakeMessage({ type: 'mail', payload: { n } })))
-  await consume(registry, batch, {}, { idempotency: { key, store } })
+  const sent = [1, 1, 9, 2, 0, 0].map((n) => message({ type: 'mail', payload: { n } }))
+  await consume(handlers, batch(...sent), { idempotency: { key, store } })
   // Without an answer a job is never skipped, and one whose key fails goes back to the queue.
   expect(ran).toEqual([1, 2, 0, 0])
   expect([...store.keys]).toEqual(['mail:1', 'mail:2'])
-  expect(batch.messages.map((message) => vi.mocked(message.retry).mock.calls.length)).toEqual([0, 0, 1, 0, 0, 0])
-  expect(batch.messages.map((message) => vi.mocked(message.ack).mock.calls.length)).toEqual([1, 1, 0, 1, 1, 1])
+  expect(answers(sent)).toEqual([['done'], ['done'], ['again'], ['done'], ['done'], ['done']])
 })
 
-it('the key gets the ID of the message', async () => {
-  const registry = createJobRegistry<Env>()
-  registry.register('mail', okSchema(), async () => {})
-  const store = memoryStore()
-  await consume(registry, fakeBatch(fakeMessage({ type: 'mail', payload: { n: 1 } }, 'm-1')), {}, { idempotency: { key: (job, id) => `${job.type}/${id}`, store } })
-  expect([...store.keys]).toEqual(['mail/m-1'])
-})
-
-it('a job that fails is logged with its type and ID, and without what the error says', async () => {
-  const error = vi.spyOn(console, 'error').mockImplementation(() => {})
-  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-  const registry = createJobRegistry<Env>()
-  registry.register('mail', okSchema(), async () => { throw new TypeError('no mail to ann@example.com') })
-  registry.register('call', okSchema(), async () => { throw new TerminalJobError('ann@example.com is gone') })
-  const batch = fakeBatch(
-    fakeMessage({ type: 'mail', payload: { n: 1 } }, 'm-1'),
-    fakeMessage({ type: 'call', payload: { n: 2 } }, 'm-2'),
-    fakeMessage(null as never, 'm-3'),
-  )
-  await consume(registry, batch, {})
-  expect(error.mock.calls).toEqual([
-    ['a job of type mail (m-1) failed and goes back to the queue: TypeError'],
-    ['a job of type undefined (m-3) failed and goes back to the queue: TypeError'],
-  ])
-  expect(warn.mock.calls).toEqual([['a job of type call (m-2) failed and is not tried again']])
-  expect(batch.messages.map(({ ack }) => vi.mocked(ack).mock.calls.length)).toEqual([0, 1, 0])
-  error.mockRestore()
-  warn.mockRestore()
-})
-
-it('a job that no handler can take is reported and acknowledged, or goes back to the queue when strict', async () => {
-  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-  const error = vi.spyOn(console, 'error').mockImplementation(() => {})
-  const registry = createJobRegistry<Env>()
-  registry.register('bad', { '~standard': { version: 1 as const, vendor: 'test', validate: () => ({ issues: [{ message: 'got "ann@example.com"', path: ['to', 'ann@example.com'] }] }) } }, async () => {})
-  const bodies: JobEnvelope[] = [{ type: 'bad', payload: { n: 'x' } }, { type: 'nobody', payload: {} }]
-
-  const onTerminalFailure = vi.fn()
-  const loose = fakeBatch(...bodies.map((body) => fakeMessage(body)))
-  await consume(registry, loose, {}, { onTerminalFailure })
-  expect(onTerminalFailure.mock.calls.map(([error, , job]) => [error.code, job])).toEqual([
-    ['JOB_PAYLOAD_INVALID', bodies[0]], ['JOB_TYPE_UNKNOWN', bodies[1]],
-  ])
-  for (const message of loose.messages) expect([message.ack, message.retry].map((called) => vi.mocked(called).mock.calls.length)).toEqual([1, 0])
-
-  const strict = fakeBatch(...bodies.map((body, i) => fakeMessage(body, `m-${i}`)))
-  await consume(registry, strict, {}, { strict: true, onTerminalFailure })
-  expect(onTerminalFailure).toHaveBeenCalledTimes(2)
-  // Twice loose and twice strict: the queue may give a job up in the end, and then the log is the only trace of it.
-  expect(warn).toHaveBeenCalledTimes(4)
-  expect(warn.mock.calls.slice(2)).toEqual([['malformed job payload for type bad (m-0): to'], ['unknown job type: nobody (m-1)']])
-  error.mockRestore()
-  for (const message of strict.messages) expect([message.ack, message.retry].map((called) => vi.mocked(called).mock.calls.length)).toEqual([0, 1])
-  warn.mockRestore()
+it('skips a message that comes again, by its ID', async () => {
+  const { handlers, ran } = recorder()
+  const options = { idempotency: { key: (_job: JobEnvelope, id: string) => id, store: memoryStore() } }
+  await consume(handlers, batch(message({ type: 'mail', payload: { n: 1 } }, 'a'), message({ type: 'mail', payload: { n: 1 } }, 'b')), options)
+  await consume(handlers, batch(message({ type: 'mail', payload: { n: 1 } }, 'a')), options)
+  expect(ran).toEqual([1, 1])
 })

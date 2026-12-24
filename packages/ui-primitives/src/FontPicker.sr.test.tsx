@@ -9,12 +9,10 @@ const fonts = [
   { id: 'mono', label: 'Monospace', stack: 'ui-monospace, monospace' },
 ]
 
-// FontPicker is a controlled component (SelectValue renders whatever `value` prop is
-// passed) — a real consumer wires onChange back into state, so the test must too or
-// the trigger label never updates after selection.
+// Holds the value like an app does.
 function ControlledFontPicker() {
   const [value, setValue] = useState(fonts[0]!.stack)
-  return <FontPicker fonts={fonts} value={value} onChange={setValue} aria-label="Font family" />
+  return <FontPicker fonts={fonts} value={value} onValueChange={setValue} aria-label="Font family" />
 }
 
 describe('FontPicker [SR]', () => {

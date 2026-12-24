@@ -55,7 +55,7 @@ export async function issueInvoice<S extends Schema>(
 
   let result: InvoiceDocumentResult
   try {
-    const stamp = await db.execute(sql`
+    const [stamp] = await db.execute(sql`
       UPDATE invoice_document
       SET provider_called_at = NOW()
       WHERE idempotency_key = ${spec.idempotencyKey}
@@ -63,7 +63,7 @@ export async function issueInvoice<S extends Schema>(
         AND claim_token = ${claimToken}
       RETURNING idempotency_key
     `)
-    if (unwrapRows<{ idempotency_key: string }>(stamp).length === 0) {
+    if (!stamp) {
       return {
         ok: false,
         error: { code: 'PROVIDER_REJECTED', message: 'concurrent invoice issuance in progress' },
@@ -85,7 +85,7 @@ export async function issueInvoice<S extends Schema>(
   }
 
   try {
-    const recorded = await db.execute(sql`
+    const [recorded] = await db.execute(sql`
       UPDATE invoice_document
       SET document_id = ${result.documentId},
           document_number = ${result.documentNumber},
@@ -95,7 +95,7 @@ export async function issueInvoice<S extends Schema>(
         AND document_id = ${PENDING_SENTINEL}
       RETURNING idempotency_key
     `)
-    if (unwrapRows<{ idempotency_key: string }>(recorded).length === 0) {
+    if (!recorded) {
       return {
         ok: false,
         error: {
@@ -127,7 +127,7 @@ async function claimIdempotencyKey<S extends Schema>(
   idempotencyKey: string,
   claimToken: string,
 ): Promise<boolean> {
-  const result = await db.execute(sql`
+  const [row] = await db.execute(sql`
     INSERT INTO invoice_document (
       idempotency_key,
       document_id,
@@ -151,7 +151,7 @@ async function claimIdempotencyKey<S extends Schema>(
         AND invoice_document.provider_called_at IS NULL
     RETURNING idempotency_key
   `)
-  return unwrapRows<{ idempotency_key: string }>(result).length > 0
+  return row !== undefined
 }
 
 async function releaseClaim<S extends Schema>(
@@ -159,14 +159,14 @@ async function releaseClaim<S extends Schema>(
   idempotencyKey: string,
   claimToken: string,
 ): Promise<boolean> {
-  const result = await db.execute(sql`
+  const [row] = await db.execute(sql`
     DELETE FROM invoice_document
     WHERE idempotency_key = ${idempotencyKey}
       AND document_id = ${PENDING_SENTINEL}
       AND claim_token = ${claimToken}
     RETURNING idempotency_key
   `)
-  return unwrapRows<{ idempotency_key: string }>(result).length > 0
+  return row !== undefined
 }
 
 async function awaitClaimResult<S extends Schema>(
@@ -184,7 +184,7 @@ async function awaitClaimResult<S extends Schema>(
 }
 
 async function requiresReconciliation<S extends Schema>(db: Querier<S>, idempotencyKey: string): Promise<boolean> {
-  const result = await db.execute(sql`
+  const [row] = await db.execute(sql`
     SELECT idempotency_key
     FROM invoice_document
     WHERE idempotency_key = ${idempotencyKey}
@@ -193,14 +193,14 @@ async function requiresReconciliation<S extends Schema>(db: Querier<S>, idempote
       AND provider_called_at IS NOT NULL
     LIMIT 1
   `)
-  return unwrapRows<{ idempotency_key: string }>(result).length > 0
+  return row !== undefined
 }
 
 async function loadStoredResult<S extends Schema>(
   db: Querier<S>,
   idempotencyKey: string,
 ): Promise<InvoiceDocumentResult | null> {
-  const result = await db.execute(sql`
+  const [row] = await db.execute<{ documentId: string; documentNumber: string; documentUrl: string }>(sql`
     SELECT
       document_id AS "documentId",
       document_number AS "documentNumber",
@@ -210,16 +210,12 @@ async function loadStoredResult<S extends Schema>(
     LIMIT 1
   `)
 
-  const rows = unwrapRows<InvoiceDocumentResult>(result)
-  return rows[0] ?? null
-}
-
-function unwrapRows<T>(result: unknown): T[] {
-  return (Array.isArray(result) ? result : (result as { rows?: T[] }).rows) ?? []
+  return row ?? null
 }
 
 export { isInvoiceError, toInvoiceError } from './errors.js'
-export { MockInvoiceProvider } from './mock-provider.js'
+export { invoiceDocumentRecord, invoicingSchema, pushSchema } from './table.js'
+export { createMockInvoicing, type MockInvoiceProvider } from './mock-provider.js'
 export { validatePaymentEvidence } from './payment-evidence.js'
 export type { InvoiceError, InvoiceErrorCode } from './errors.js'
 export type { InvoiceProvider } from './port.js'

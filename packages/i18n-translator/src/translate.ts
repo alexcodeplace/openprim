@@ -1,24 +1,30 @@
 import { and, eq } from 'drizzle-orm'
 import type { Querier } from '@openprim/db'
 import {
+  hashSource,
   isLocaleActive,
   markFailed,
   setTranslation,
   translationValue,
+  type I18nContentDb,
   type I18nContentSchema,
 } from '@openprim/i18n-content'
 import {
+  AllModelsFailedError,
+  AuthError,
   executeWithFallback,
+  failureReasonOf,
   GenerationResponseError,
-  getAdapter,
-  type AIProvider,
+  isGenerationResponseError,
+  TransientError,
+  type AIRequest,
   type AIResponse,
+  type ExecuteWithFallbackOpts,
   type FallbackChainEntry,
   type ProviderFailure,
   type ProviderStatus,
 } from '@openprim/ai'
 import { NoAdaptersConfiguredError, SourceUnavailableError, UnknownLocaleError } from './errors.js'
-import { hashSource } from './hash.js'
 import type {
   EntityTranslationResult,
   FieldOutcome,
@@ -26,52 +32,6 @@ import type {
   TranslateTextsArgs,
   TranslateTextsResult,
 } from './model.js'
-
-const PROVIDER_TRY_ORDER: readonly AIProvider[] = [
-  'openai-compat',
-  'anthropic',
-  'google',
-  'workers-ai',
-]
-
-const PROVIDER_DEFAULT_MODEL: Record<AIProvider, string> = {
-  'openai-compat': 'gpt-4o-mini',
-  anthropic: 'claude-haiku-4-5',
-  google: 'gemini-1.5-flash',
-  'workers-ai': '@cf/meta/llama-3.1-8b-instruct',
-}
-
-function resolveFallbackChain(
-  modelId?: string,
-  hostChain?: readonly FallbackChainEntry[],
-): FallbackChainEntry[] {
-  const resolvedModelId = modelId || undefined
-  if (hostChain !== undefined) {
-    if (hostChain.length === 0) throw new NoAdaptersConfiguredError()
-    const exactChain = hostChain.map((entry) => ({ ...entry }))
-    if (resolvedModelId) exactChain[0] = { ...exactChain[0]!, model: resolvedModelId }
-    return exactChain
-  }
-
-  const chain: FallbackChainEntry[] = []
-  for (const provider of PROVIDER_TRY_ORDER) {
-    try {
-      chain.push({
-        adapter: getAdapter(provider, {}),
-        model: PROVIDER_DEFAULT_MODEL[provider],
-      })
-    } catch {
-      continue
-    }
-  }
-  if (chain.length === 0) {
-    throw new NoAdaptersConfiguredError()
-  }
-  // Apply caller's modelId to the primary entry only; fallback entries keep
-  // their own provider defaults so a foreign model id is never sent cross-provider.
-  if (resolvedModelId) chain[0]!.model = resolvedModelId
-  return chain
-}
 
 function buildTranslationPrompt(
   sourceLocale: string,
@@ -114,14 +74,15 @@ const TRANSLATION_FORMAT_RULES = [
  * entire field-batch FAILED. This extracts the JSON object robustly.
  */
 function extractJson(content: string): string {
-  // Strip ```json ... ``` or ``` ... ``` fences
-  const fenced = content.match(/```(?:json)?\s*([\s\S]*?)```/)
-  if (fenced) return fenced[1]!.trim()
-  // Fallback: extract from first { to last }
-  const start = content.indexOf('{')
-  const end = content.lastIndexOf('}')
-  if (start !== -1 && end !== -1 && end > start) return content.slice(start, end + 1)
-  return content.trim()
+  // Strip ```json ... ``` or ``` ... ``` fences around the answer. A translated text can have fences of its own, so they stay.
+  const object = content.indexOf('{'), fence = content.indexOf('```')
+  const fenced = object !== -1 && object < fence ? null : content.match(/```(?:json)?\s*([\s\S]*)```/)
+  const answer = fenced ? fenced[1]! : content
+  // Extract from first { to last }
+  const start = answer.indexOf('{')
+  const end = answer.lastIndexOf('}')
+  if (start !== -1 && end > start) return answer.slice(start, end + 1)
+  return answer.trim()
 }
 
 /** Finish reasons (any provider's, upper-cased) that mean the reply was stopped by the safety filters or refused. */
@@ -135,7 +96,8 @@ const TRUNCATED_FINISH = new Set(['MAX_TOKENS', 'LENGTH'])
  */
 function unusableAnswer(response: AIResponse): ProviderFailure {
   const upper = typeof response.finishReason === 'string' && response.finishReason !== '' ? response.finishReason.toUpperCase() : undefined
-  if (response.content.trim() === '') {
+  // A refusal can come without any text, whatever the types say.
+  if (typeof response.content !== 'string' || response.content.trim() === '') {
     return upper !== undefined && BLOCKED_FINISH.has(upper) ? { reason: 'blocked', status: upper as ProviderStatus } : { reason: 'empty' }
   }
   if (upper !== undefined && TRUNCATED_FINISH.has(upper)) return { reason: 'truncated', status: upper as ProviderStatus }
@@ -179,12 +141,72 @@ function parseTranslationResponse(
   return out
 }
 
+/**
+ * Asks one provider after the other for the fields. An answer that can't be read counts as a failure of that provider, so the next
+ * one gets its turn. When the last one gave such an answer, it throws its GenerationResponseError. `onFailure` hears whether all of
+ * them are down, so that the next record would fail in the same way.
+ */
+async function ask(
+  request: AIRequest,
+  chain: readonly FallbackChainEntry[],
+  fieldKeys: readonly string[],
+  options?: ExecuteWithFallbackOpts,
+  onFailure?: (down: boolean) => void,
+): Promise<{ response: AIResponse; translated: Map<string, string> }> {
+  const read = new Map<AIResponse, Map<string, string>>()
+  let down = 0
+  const readers = chain.map((entry) => ({ ...entry, adapter: { provider: entry.adapter.provider, call: async (req: AIRequest) => {
+    try {
+      const response = await entry.adapter.call(req)
+      try {
+        read.set(response, parseTranslationResponse(response.content, fieldKeys))
+      } catch {
+        throw new GenerationResponseError(response.provider, unusableAnswer(response))
+      }
+      return response
+    } catch (error) {
+      if (isDown(error)) down++
+      // As an error that can pass, because the chain goes on after those only.
+      throw isGenerationResponseError(error) ? new TransientError(error.message, error.provider, error, error.failure) : error
+    }
+  } } }))
+  try {
+    const response = await executeWithFallback(request, readers, options)
+    return { response, translated: read.get(response)! }
+  } catch (error) {
+    onFailure?.(down === chain.length)
+    const last = error instanceof AllModelsFailedError ? error.lastError : error
+    throw last instanceof TransientError && isGenerationResponseError(last.cause) ? last.cause : error
+  }
+}
+
+/** What has nothing to do with the text that was sent. */
+const DOWN = new Set<string | undefined>(['key_invalid', 'permission_denied', 'billing', 'quota', 'rate_limit', 'model_not_found', 'network', 'unavailable'])
+
+const isDown = (error: unknown): boolean => error instanceof AuthError || DOWN.has(failureReasonOf(error))
+
+/**
+ * Translates a record and saves the result with `@openprim/i18n-content`. A field whose translation is up to date, or was written by
+ * hand, is not sent to the model. When it fails, an older translation stays.
+ */
 export async function translateEntity(
-  q: Querier<I18nContentSchema>,
+  db: I18nContentDb,
   args: TranslateEntityArgs,
 ): Promise<EntityTranslationResult> {
+  return translateRecord(db, args)
+}
+
+/** `onFailure` hears of every request that failed, and whether all providers are down. */
+export async function translateRecord(
+  db: I18nContentDb,
+  args: TranslateEntityArgs,
+  onFailure?: (down: boolean) => void,
+): Promise<EntityTranslationResult> {
+  const chain = [...args.fallbackChain]
+  const first = chain[0]
+  if (!first?.model) throw new NoAdaptersConfiguredError()
   for (const locale of args.targetLocales) {
-    if (!(await isLocaleActive(q, locale))) {
+    if (!(await isLocaleActive(db, locale))) {
       throw new UnknownLocaleError(locale)
     }
   }
@@ -198,10 +220,18 @@ export async function translateEntity(
       fields: args.fields,
     })
     sourceLocale = sourceResult.locale
-    sourceFields = sourceResult.fields
+    // A field without a text, such as an empty column, has nothing to translate.
+    sourceFields = Object.fromEntries(Object.entries(sourceResult.fields).filter(([, text]) => typeof text === 'string'))
   } catch {
     throw new SourceUnavailableError(args.entityType, args.entityId)
   }
+
+  const stored = new Map((await (db as Querier<I18nContentSchema>)
+    .select({ fieldKey: translationValue.fieldKey, locale: translationValue.locale, sourceHash: translationValue.sourceHash,
+      status: translationValue.status, manualOverride: translationValue.manualOverride })
+    .from(translationValue)
+    .where(and(eq(translationValue.entityType, args.entityType), eq(translationValue.entityId, args.entityId))))
+    .map((row) => [`${row.locale} ${row.fieldKey}`, row]))
 
   const fieldHashes = new Map<string, string>()
   for (const fieldKey of args.fields) {
@@ -211,7 +241,6 @@ export async function translateEntity(
   }
 
   const skipUnchanged = args.skipUnchanged !== false
-  const normalizedModelId = args.modelId || null // '' treated same as omitted
   const results: EntityTranslationResult['results'] = []
 
   for (const targetLocale of args.targetLocales) {
@@ -240,32 +269,10 @@ export async function translateEntity(
         continue
       }
 
-      if (skipUnchanged) {
-        // NOTE: the hash-check → translate → write sequence is not atomic.
-        // Concurrent invocations may both pass this check and both issue an AI call,
-        // resulting in double AI spend but a correct final state (both writes
-        // converge to the same value). A proper atomic fix would require a
-        // conditional upsert at the setTranslation seam; deferred as known limitation.
-        const [existing] = await q
-          .select({
-            sourceHash: translationValue.sourceHash,
-            status: translationValue.status,
-          })
-          .from(translationValue)
-          .where(
-            and(
-              eq(translationValue.entityType, args.entityType),
-              eq(translationValue.entityId, args.entityId),
-              eq(translationValue.fieldKey, fieldKey),
-              eq(translationValue.locale, targetLocale),
-            ),
-          )
-          .limit(1)
-
-        if (existing?.sourceHash === sourceHash && existing.status === 'OK') {
-          fieldOutcomes.push({ fieldKey, outcome: 'SKIPPED' })
-          continue
-        }
+      const existing = stored.get(`${targetLocale} ${fieldKey}`)
+      if (existing?.manualOverride || (skipUnchanged && existing?.sourceHash === sourceHash && existing.status === 'OK')) {
+        fieldOutcomes.push({ fieldKey, outcome: 'SKIPPED' })
+        continue
       }
 
       toTranslate.push({ fieldKey, value: sourceValue, sourceHash })
@@ -276,9 +283,6 @@ export async function translateEntity(
       continue
     }
 
-    const chain = resolveFallbackChain(args.modelId, args.fallbackChain)
-    const reqModel = (args.modelId || undefined) ?? chain[0]!.model
-    if (!reqModel) throw new NoAdaptersConfiguredError()
     const prompt = buildTranslationPrompt(
       sourceLocale,
       targetLocale,
@@ -288,32 +292,31 @@ export async function translateEntity(
     let translated: Map<string, string>
     let successfulModelId: string | null = null
     try {
-      const response = await executeWithFallback(
+      const answer = await ask(
         {
-          model: reqModel,
+          model: first.model,
           messages: [{ role: 'user', content: prompt }],
           maxTokens: 8192,
           temperature: 0,
         },
-        [...chain],
+        chain,
+        toTranslate.map((f) => f.fieldKey),
         // A non-retryable error from one provider (e.g. AuthError for bad credentials)
         // should not abort the chain — other providers may still be healthy.
         { continueOnNonRetryable: true },
+        onFailure,
       )
-      successfulModelId = response.model
-      translated = parseTranslationResponse(
-        response.content,
-        toTranslate.map((f) => f.fieldKey),
-      )
+      successfulModelId = answer.response.model
+      translated = answer.translated
     } catch {
       for (const item of toTranslate) {
-        await markFailed(q, {
+        await markFailed(db, {
           entityType: args.entityType,
           entityId: args.entityId,
           fieldKey: item.fieldKey,
           locale: targetLocale,
           sourceHash: item.sourceHash,
-          modelId: normalizedModelId ?? chain[0]?.model ?? null,
+          modelId: first.model,
         })
         fieldOutcomes.push({ fieldKey: item.fieldKey, outcome: 'FAILED' })
       }
@@ -323,7 +326,7 @@ export async function translateEntity(
 
     for (const item of toTranslate) {
       try {
-        await setTranslation(q, {
+        await setTranslation(db, {
           entityType: args.entityType,
           entityId: args.entityId,
           fieldKey: item.fieldKey,
@@ -335,7 +338,7 @@ export async function translateEntity(
         })
         fieldOutcomes.push({ fieldKey: item.fieldKey, outcome: 'OK' })
       } catch {
-        await markFailed(q, {
+        await markFailed(db, {
           entityType: args.entityType,
           entityId: args.entityId,
           fieldKey: item.fieldKey,
@@ -355,9 +358,8 @@ export async function translateEntity(
 
 /**
  * Translates field texts with no storage: the host reads the source and decides what to keep. One request through
- * `fallbackChain` (host-resolved, bound to the host's credentials; never the compatibility defaults), with the same prompt and
- * parsing as translateEntity. Empty fields are not sent and come back as ''. Errors are not swallowed: the chain's AIError
- * (or AllModelsFailedError with its lastError), GenerationResponseError when the answer is not the fields' JSON (its `failure`
+ * `fallbackChain`, with the same prompt and parsing as translateEntity. Empty fields are not sent and come back as ''. Errors are not swallowed: the chain's AIError
+ * (or AllModelsFailedError with its lastError), GenerationResponseError when the answer of the last provider is not the fields' JSON (its `failure`
  * says why: blocked, empty, truncated or invalid_json), and
  * NoAdaptersConfiguredError for an empty chain. The system message holds the library's format rules (one JSON object, the field
  * keys, placeholders kept); host `instructions`, when given, go in the user message as labelled style guidance below them, so
@@ -368,18 +370,17 @@ export async function translateTexts(args: TranslateTextsArgs): Promise<Translat
   if (instructions.length > MAX_TRANSLATION_INSTRUCTIONS_LENGTH) {
     throw new RangeError(`translation instructions exceed ${MAX_TRANSLATION_INSTRUCTIONS_LENGTH} characters (${instructions.length})`)
   }
-  if (args.fallbackChain.length === 0) throw new NoAdaptersConfiguredError()
-  const chain = args.fallbackChain.map((entry) => ({ ...entry }))
-  if (args.modelId) chain[0] = { ...chain[0]!, model: args.modelId }
-  const model = chain[0]!.model
-  if (!model) throw new NoAdaptersConfiguredError()
+  const chain = [...args.fallbackChain]
+  const first = chain[0]
+  if (!first?.model) throw new NoAdaptersConfiguredError()
+  const model = first.model
   const entries = Object.entries(args.fields)
   const toTranslate = entries.filter(([, value]) => value.trim() !== '').map(([fieldKey, value]) => ({ fieldKey, value }))
   // Object.fromEntries defines own data properties, so a key such as __proto__ is kept like any other.
   if (toTranslate.length === 0) {
-    return { fields: Object.fromEntries(entries.map(([fieldKey]) => [fieldKey, ''])), model, provider: chain[0]!.adapter.provider }
+    return { fields: Object.fromEntries(entries.map(([fieldKey]) => [fieldKey, ''])), model, provider: first.adapter.provider }
   }
-  const response = await executeWithFallback(
+  const { response, translated } = await ask(
     {
       model,
       messages: [
@@ -390,14 +391,9 @@ export async function translateTexts(args: TranslateTextsArgs): Promise<Translat
       temperature: 0,
     },
     chain,
+    toTranslate.map((f) => f.fieldKey),
     args.timeoutMs === undefined ? undefined : { timeoutMs: args.timeoutMs },
   )
-  let translated: Map<string, string>
-  try {
-    translated = parseTranslationResponse(response.content, toTranslate.map((f) => f.fieldKey))
-  } catch {
-    throw new GenerationResponseError(response.provider, unusableAnswer(response))
-  }
   const fields = Object.fromEntries(entries.map(([fieldKey]) => [fieldKey, translated.get(fieldKey) ?? '']))
   return { fields, model: response.model, provider: response.provider }
 }

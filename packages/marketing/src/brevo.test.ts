@@ -5,7 +5,7 @@ import {
 } from './compliance.js'
 import { MarketingProviderError } from './index.js'
 import { createAutomation } from './automation.js'
-import { createBrevoDoubleOptInContact, makeBrevoAdapter } from './brevo.js'
+import { createBrevoDoubleOptInContact, brevo } from './brevo.js'
 import { campaignListName } from './brevo-lists.js'
 
 const legal: CampaignLegalContext = {
@@ -31,14 +31,14 @@ function createFetchMock(handlers: Record<string, (init?: RequestInit) => Respon
   }) as typeof fetch
 }
 
-describe('makeBrevoAdapter', () => {
+describe('brevo', () => {
   it('maps createBrevoDoubleOptInContact to Brevo native double opt-in', async () => {
     const fetchImpl = createFetchMock({
       '/contacts/doubleOptinConfirmation': () => new Response(null, { status: 204 }),
     })
 
     await createBrevoDoubleOptInContact(
-      { apiKey: 'key', fetchImpl },
+      { apiKey: 'key', fetch: fetchImpl },
       {
         email: 'a@example.com',
         attributes: { LOCALE: 'en', SOURCE_PAGE: '/en' },
@@ -73,7 +73,7 @@ describe('makeBrevoAdapter', () => {
 
     await expect(
       createBrevoDoubleOptInContact(
-        { apiKey: 'key', fetchImpl },
+        { apiKey: 'key', fetch: fetchImpl },
         { email: 'a@example.com' },
         {
           listId: 12,
@@ -89,9 +89,9 @@ describe('makeBrevoAdapter', () => {
       '/contacts': () => new Response(JSON.stringify({ id: 1 }), { status: 201 }),
     })
 
-    const adapter = makeBrevoAdapter({
+    const adapter = brevo({
       apiKey: 'key',
-      fetchImpl,
+      fetch: fetchImpl,
       senderEmail: 'news@example.com',
       complianceStore: createMemoryComplianceStore(),
     })
@@ -116,9 +116,9 @@ describe('makeBrevoAdapter', () => {
       '/contacts': () => new Response(JSON.stringify({ id: 1 }), { status: 201 }),
     })
 
-    const adapter = makeBrevoAdapter({
+    const adapter = brevo({
       apiKey: 'key',
-      fetchImpl,
+      fetch: fetchImpl,
       senderEmail: 'news@example.com',
       complianceStore: createMemoryComplianceStore(),
     })
@@ -144,9 +144,9 @@ describe('makeBrevoAdapter', () => {
         new Response(JSON.stringify({ message: 'invalid api key' }), { status: 401 }),
     })
 
-    const adapter = makeBrevoAdapter({
+    const adapter = brevo({
       apiKey: 'bad',
-      fetchImpl,
+      fetch: fetchImpl,
       senderEmail: 'news@example.com',
       complianceStore: createMemoryComplianceStore(),
     })
@@ -156,7 +156,7 @@ describe('makeBrevoAdapter', () => {
 
   it('makes no list with a name that is kept for the lists of campaigns, whatever its mark is', async () => {
     const fetchImpl = vi.fn(async () => new Response(JSON.stringify({ id: 12 }), { status: 201 }))
-    const adapter = makeBrevoAdapter({ apiKey: 'key', fetchImpl, senderEmail: 'news@example.com', complianceStore: createMemoryComplianceStore() })
+    const adapter = brevo({ apiKey: 'key', fetch: fetchImpl, senderEmail: 'news@example.com', complianceStore: createMemoryComplianceStore() })
     for (const name of [await campaignListName('7', 12, [1]), ' campaign 7,  People with consent from lists 1, 2 (0000000000000000)']) {
       await expect(adapter.createList(name)).rejects.toMatchObject({ name: 'MarketingProviderError', retryable: false })
     }
@@ -167,7 +167,7 @@ describe('makeBrevoAdapter', () => {
   it('keeps the words of Brevo and of the network in the cause, and out of the message', async () => {
     const words = 'Contact ada@example.com is blocked'
     const create = (fetchImpl: typeof fetch) =>
-      makeBrevoAdapter({ apiKey: 'key', fetchImpl, senderEmail: 'news@example.com', complianceStore: createMemoryComplianceStore() })
+      brevo({ apiKey: 'key', fetch: fetchImpl, senderEmail: 'news@example.com', complianceStore: createMemoryComplianceStore() })
         .createList('Weekly')
         .then(() => undefined, (reason: unknown) => reason as MarketingProviderError)
 
@@ -197,9 +197,9 @@ describe('makeBrevoAdapter', () => {
     })
 
     const complianceStore = createMemoryComplianceStore()
-    const adapter = makeBrevoAdapter({
+    const adapter = brevo({
       apiKey: 'key',
-      fetchImpl,
+      fetch: fetchImpl,
       senderEmail: 'news@example.com',
       complianceStore,
     })
@@ -235,9 +235,9 @@ describe('makeBrevoAdapter', () => {
         ),
     })
 
-    const adapter = makeBrevoAdapter({
+    const adapter = brevo({
       apiKey: 'key',
-      fetchImpl,
+      fetch: fetchImpl,
       senderEmail: 'news@example.com',
       complianceStore: createMemoryComplianceStore(),
     })
@@ -280,9 +280,9 @@ describe('makeBrevoAdapter', () => {
         ),
     })
 
-    const adapter = makeBrevoAdapter({
+    const adapter = brevo({
       apiKey: 'key',
-      fetchImpl,
+      fetch: fetchImpl,
       senderEmail: 'news@example.com',
       complianceStore: createMemoryComplianceStore(),
     })
@@ -309,7 +309,7 @@ describe('makeBrevoAdapter', () => {
         expect([limit <= most, searchParams.get('sort')]).toEqual([true, 'asc'])
         return new Response(JSON.stringify({ [field]: entries.slice(offset, offset + limit), count: entries.length }), { status: 200 })
       }) as typeof fetch
-      return { offsets, adapter: makeBrevoAdapter({ apiKey: 'key', fetchImpl, senderEmail: 'news@example.com', complianceStore: createMemoryComplianceStore() }) }
+      return { offsets, adapter: brevo({ apiKey: 'key', fetch: fetchImpl, senderEmail: 'news@example.com', complianceStore: createMemoryComplianceStore() }) }
     }
     const lists = (count: number) => Array.from({ length: count }, (_, n) => ({ id: n + 1, name: `List ${n + 1}` }))
     const blocked = (count: number) => Array.from({ length: count }, (_, n) => ({ email: `p${n + 1}@example.com`, blockedAt: '2026-03-01T12:00:00.000Z', reason: { code: 'hardBounce' } }))
@@ -334,13 +334,29 @@ describe('makeBrevoAdapter', () => {
     })
 
     it('and an account without any gives none', async () => {
-      const adapter = makeBrevoAdapter({ apiKey: 'key', fetchImpl: createFetchMock({ '/v3/': () => new Response('{}', { status: 200 }) }), senderEmail: 'news@example.com', complianceStore: createMemoryComplianceStore() })
+      const adapter = brevo({ apiKey: 'key', fetch: createFetchMock({ '/v3/': () => new Response('{}', { status: 200 }) }), senderEmail: 'news@example.com', complianceStore: createMemoryComplianceStore() })
       expect([await adapter.lists(), await adapter.syncSuppression()]).toEqual([[], []])
     })
   })
 
+  it.each(['key-\u2028', 'מפתח', 'a\nb', '', ' ', undefined as unknown as string])('refuses a key that is missing or that no request can carry before it asks, and does not repeat it: %j', async (apiKey) => {
+    const fetchImpl = vi.fn<typeof fetch>()
+    const adapter = brevo({ apiKey, fetch: fetchImpl, senderEmail: 'news@example.com', complianceStore: createMemoryComplianceStore() })
+    for (const call of [
+      () => adapter.upsertContact({ email: 'a@example.com' }),
+      () => adapter.lists(),
+      () => createBrevoDoubleOptInContact({ apiKey, fetch: fetchImpl }, { email: 'a@example.com' }, { listId: 1, templateId: 2, redirectionUrl: 'https://example.com' }),
+    ]) {
+      const error = await call().catch((thrown: unknown) => thrown)
+      expect(error).toBeInstanceOf(MarketingProviderError)
+      expect(error).toMatchObject({ message: 'brevo invalid API key', provider: 'brevo', retryable: false })
+      expect((error as MarketingProviderError).cause).toBeUndefined()
+    }
+    expect(fetchImpl).not.toHaveBeenCalled()
+  })
+
   it('exposes supports flags that gate capability subpaths', () => {
-    const adapter = makeBrevoAdapter({
+    const adapter = brevo({
       apiKey: 'key',
       senderEmail: 'news@example.com',
       complianceStore: createMemoryComplianceStore(),
@@ -355,7 +371,7 @@ describe('makeBrevoAdapter', () => {
 
   it('refuses an automation on a list, which starts for people without consent too, and says what to use', async () => {
     const fetchImpl = vi.fn<typeof fetch>()
-    const adapter = makeBrevoAdapter({ apiKey: 'key', fetchImpl, senderEmail: 'news@example.com', complianceStore: createMemoryComplianceStore() })
+    const adapter = brevo({ apiKey: 'key', fetch: fetchImpl, senderEmail: 'news@example.com', complianceStore: createMemoryComplianceStore() })
     const refusal = { name: 'UnsupportedOperation', capability: 'automation', message: expect.stringMatching(/everybody who joins.*custom event/) }
     await expect(createAutomation(adapter, { name: 'Welcome', listId: '1' })).rejects.toMatchObject(refusal)
     await expect(adapter.createAutomation()).rejects.toMatchObject(refusal)

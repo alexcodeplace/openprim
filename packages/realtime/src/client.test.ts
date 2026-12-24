@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ServerFrame } from './index.js'
-import { createRealtimeClient } from './client.js'
+import { createRealtime } from './client.js'
 
 interface TestFrame extends ServerFrame<'ping'> {
   v: 1
@@ -21,7 +21,7 @@ const parseTestFrame = (data: unknown): TestFrame | null => {
 
 if (false) {
   // @ts-expect-error A narrowed frame type must be backed by an explicit runtime parser.
-  createRealtimeClient<TestFrame>({ url: 'wss://example.test/realtime' })
+  createRealtime<TestFrame>('wss://example.test/realtime')
 }
 
 class FakeWebSocket {
@@ -64,8 +64,7 @@ class FakeWebSocket {
 
 function harness(options: { reconnect?: false | { initialDelayMs: number; maxDelayMs: number; factor: number; jitter: number }; random?: () => number } = {}) {
   const sockets: FakeWebSocket[] = []
-  const client = createRealtimeClient<TestFrame>({
-    url: 'wss://example.test/realtime',
+  const client = createRealtime<TestFrame>('wss://example.test/realtime', {
     reconnect: options.reconnect,
     random: options.random,
     parse: parseTestFrame,
@@ -80,7 +79,7 @@ function harness(options: { reconnect?: false | { initialDelayMs: number; maxDel
 
 afterEach(() => vi.useRealTimers())
 
-describe('createRealtimeClient', () => {
+describe('createRealtime', () => {
   it('shares one socket across retains and closes on the last idempotent release', () => {
     const { client, sockets } = harness()
     const releaseA = client.retain()
@@ -133,8 +132,7 @@ describe('createRealtimeClient', () => {
 
   it('default parser validates the full ServerFrame trust-boundary floor', () => {
     const sockets: FakeWebSocket[] = []
-    const client = createRealtimeClient({
-      url: 'wss://example.test/realtime',
+    const client = createRealtime('wss://example.test/realtime', {
       reconnect: false,
       createWebSocket: () => {
         const socket = new FakeWebSocket()
@@ -230,5 +228,51 @@ describe('createRealtimeClient', () => {
     client.retain()
     vi.advanceTimersByTime(10_000)
     expect(sockets).toHaveLength(1)
+  })
+
+  it('hears one type with on(), and stops without closing the connection of somebody else', () => {
+    const sockets: FakeWebSocket[] = []
+    const client = createRealtime('wss://example.test/realtime', {
+      reconnect: false,
+      createWebSocket: () => {
+        const socket = new FakeWebSocket()
+        sockets.push(socket)
+        return socket as unknown as WebSocket
+      },
+    })
+    const paid = vi.fn()
+    const sent = vi.fn()
+    const stopPaid = client.on('order.paid', paid)
+    const stopSent = client.on('order.sent', sent)
+    expect(sockets).toHaveLength(1)
+
+    sockets[0]!.message('{"v":1,"type":"order.paid"}')
+    expect(paid).toHaveBeenCalledWith({ v: 1, type: 'order.paid' })
+    expect(sent).not.toHaveBeenCalled()
+
+    stopPaid()
+    stopPaid()
+    sockets[0]!.message('{"v":1,"type":"order.paid"}')
+    sockets[0]!.message('{"v":1,"type":"order.sent"}')
+    expect(paid).toHaveBeenCalledOnce()
+    expect(sent).toHaveBeenCalledOnce()
+    expect(sockets[0]!.closeCalls).toHaveLength(0)
+
+    stopSent()
+    expect(sockets[0]!.closeCalls).toEqual([{ code: 1000 }])
+  })
+
+  it('a listener that another one stops hears nothing more, also of the same frame', () => {
+    const { client, sockets } = harness()
+    const second = vi.fn()
+    let stopSecond = () => {}
+    client.on('ping', () => stopSecond())
+    stopSecond = client.on('ping', second)
+    sockets[0]!.message('{"v":1,"type":"ping","value":7}')
+    expect(second).not.toHaveBeenCalled()
+  })
+
+  it('refuses its options in the place of the address', () => {
+    expect(() => createRealtime({ url: 'wss://example.test/realtime' } as unknown as string)).toThrow('createRealtime needs the address as text')
   })
 })

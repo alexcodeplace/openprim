@@ -10,10 +10,11 @@ import {
   RefundRefusedError,
 } from '../errors.js'
 import { BEFORE_REFUND, loadOrderChildren } from '../order-assembly.js'
+import { managesOrders } from '../permission.js'
 import { order, orderLine, orderStep, refundIntent, type OrdersSchema } from '../schema.js'
 import {
   assertUuid,
-  type Actor,
+  type OrderActor,
   type OrderLine,
   type OrderStatus,
 } from '../types.js'
@@ -28,13 +29,6 @@ const REFUNDABLE_STATUSES: ReadonlySet<OrderStatus> = new Set([
   'unfulfillable',
 ])
 
-type SqlRow = Record<string, unknown>
-
-function firstRow(res: unknown): SqlRow | undefined {
-  const rows = (Array.isArray(res) ? res : (res as { rows?: SqlRow[] }).rows) ?? []
-  return rows[0]
-}
-
 function sumRefundLines(lines: RefundLine[]): bigint {
   let total = 0n
   for (const line of lines) {
@@ -44,7 +38,7 @@ function sumRefundLines(lines: RefundLine[]): bigint {
 }
 
 export function assertActorMayRefund(
-  actor: Actor,
+  actor: OrderActor,
   orderLines: OrderLine[],
   lines: RefundLine[],
   orderId: string,
@@ -57,7 +51,7 @@ export function assertActorMayRefund(
     }
   }
 
-  if (actor.isAdmin === true) {
+  if (managesOrders(actor)) {
     return
   }
 
@@ -99,24 +93,22 @@ export async function recomputeOrderRefundStatus<S extends OrdersSchema>(
   // on the denormalized order.status — money stays correct, the cap reads
   // refund_intent not status, but the status is wrong). Lock → fresh SUM → write
   // is the same MVCC discipline the inventory reserve path uses.
-  const orderRes = await tx.execute(sql`
+  const [orderRow] = await tx.execute(sql`
     SELECT total, status
     FROM "order"
     WHERE id = ${orderId}::uuid
     FOR UPDATE
   `)
-  const orderRow = firstRow(orderRes)
   if (!orderRow) {
     return
   }
 
-  const sumRes = await tx.execute(sql`
+  const [sumRow] = await tx.execute(sql`
     SELECT COALESCE(SUM(amount), 0) AS refunded
     FROM refund_intent
     WHERE order_id = ${orderId}::uuid
       AND status = 'executed'
   `)
-  const sumRow = firstRow(sumRes)
   const refunded = BigInt(String(sumRow?.refunded ?? 0))
   const total = BigInt(String(orderRow.total))
 
@@ -266,13 +258,12 @@ export async function claimRefundIntentInTx<S extends OrdersSchema>(
   thisRefund: bigint,
   request?: RefundClaimRequest,
 ): Promise<ClaimedRefundIntent> {
-  const orderRes = await tx.execute(sql`
+  const [orderRow] = await tx.execute(sql`
     SELECT total, subtotal, tax, shipping, charge_ref
     FROM "order"
     WHERE id = ${orderId}::uuid
     FOR UPDATE
   `)
-  const orderRow = firstRow(orderRes)
   if (!orderRow) {
     throw new OrderNotFoundError(orderId)
   }
@@ -300,13 +291,12 @@ export async function claimRefundIntentInTx<S extends OrdersSchema>(
 
   const amountPaid = BigInt(String(orderRow.total))
 
-  const priorRes = await tx.execute(sql`
+  const [priorRow] = await tx.execute(sql`
     SELECT COALESCE(SUM(amount), 0) AS prior
     FROM refund_intent
     WHERE order_id = ${orderId}::uuid
       AND status IN ('pending', 'executed')
   `)
-  const priorRow = firstRow(priorRes)
   const prior = BigInt(String(priorRow?.prior ?? 0))
 
   if (prior + thisRefund > amountPaid) {
@@ -324,12 +314,11 @@ export async function claimRefundIntentInTx<S extends OrdersSchema>(
       request.covered, { vendorId: request.vendorId, endsOrder: prior + thisRefund === amountPaid })
   }
 
-  const seqRes = await tx.execute(sql`
+  const [seqRow] = await tx.execute(sql`
     SELECT COALESCE(MAX(seq), 0) + 1 AS next_seq
     FROM refund_intent
     WHERE order_id = ${orderId}::uuid
   `)
-  const seqRow = firstRow(seqRes)
   const seq = Number(seqRow?.next_seq ?? 1)
 
   const intentId = crypto.randomUUID()
@@ -401,19 +390,19 @@ export async function callRefundPort(
   db: TransactionalDatabase<OrdersSchema>,
   ports: { refund: RefundPort; lookup?: RefundLookup | undefined },
   request: Parameters<RefundPort>[0],
-  claim: { claimedAt: Date; currency: string },
+  claimedAt: Date,
 ): Promise<RefundResult> {
   try {
-    if (Date.now() - claim.claimedAt.getTime() < RESEND_WINDOW_MS) return await ports.refund(request)
+    if (Date.now() - claimedAt.getTime() < RESEND_WINDOW_MS) return await ports.refund(request)
     const found = await ports.lookup?.reconcileRefund({
       providerChargeId: request.chargeKey, chargeKey: request.chargeKey, refundKey: request.refundKey,
-      amountMinor: BigInt(request.amount), currency: claim.currency,
+      amountMinor: request.amount, currency: request.currency,
     })
     if (found?.kind === 'definite_failure') throw new RefundRefusedError({ intentId: request.refundId, status: found.code })
     if (found?.kind !== 'confirmed') return { kind: 'pending' }
     return {
       kind: 'refunded', refundKey: found.refundKey ?? request.refundKey, chargeKey: request.chargeKey,
-      providerRef: found.providerRefundId, amount: Number(found.amountMinor), currency: found.currency,
+      providerRef: found.providerRefundId, amount: found.amountMinor, currency: found.currency,
       providerChargeId: request.chargeKey,
     }
   } catch (error) {
@@ -431,6 +420,7 @@ export async function callRefundPort(
  *
  * An unknown outcome from almost a day ago or more is not sent again. Pass the payment provider as `lookup` to settle it by
  * reading it then; without it the result stays `pending`. `resolvePendingRefund` ends one that the provider does not know.
+ * With `lookup`, an amount that the provider can never send is refused before the refund is saved, too.
  *
  * Each line has a limit: what the buyer paid for it, and shipping as far as other lines did not use it. Lines saved without
  * `paidMinor` have a looser one: their own price, and the order's tax and shipping as far as other lines did not use them. Put
@@ -438,10 +428,10 @@ export async function callRefundPort(
  */
 export async function executeRefund(
   db: TransactionalDatabase<OrdersSchema>,
+  actor: OrderActor,
   orderId: string,
   lines: RefundLine[],
   refund: RefundPort,
-  actor: Actor,
   options: { operationId?: string; lookup?: RefundLookup } = {},
 ): Promise<RefundResult> {
   assertUuid(orderId, 'orderId')
@@ -485,14 +475,13 @@ export async function executeRefund(
   }
 
   const thisRefund = sumRefundLines(lines)
-  if (thisRefund > BigInt(Number.MAX_SAFE_INTEGER)) {
-    throw new OrderValidationError('amount')
-  }
+  // Before it is saved, because a refund that the provider can never send would stay open.
+  if (!known) options.lookup?.checkAmount?.(thisRefund, orderRow.currency)
 
   const claimed = await db.transaction((tx) => claimRefundIntentInTx(tx, orderId, thisRefund, {
     covered: coverage(lines),
     operationId,
-    vendorId: actor.isAdmin === true ? undefined : actor.vendorId,
+    vendorId: managesOrders(actor) ? undefined : actor.vendorId,
   }))
   if (claimed.providerRef !== undefined) {
     // The payment's ID completes the keys when the webhook's one is saved. Earlier versions and other providers save another one.
@@ -503,7 +492,7 @@ export async function executeRefund(
       refundKey: claimed.resultKey ?? claimed.refundKey,
       chargeKey: claimed.chargeRef,
       providerRef: claimed.providerRef,
-      amount: Number(thisRefund),
+      amount: thisRefund,
       currency: orderRow.currency,
       ...(knowsAllKeys ? { providerChargeId: claimed.chargeRef } : {}),
     }
@@ -513,8 +502,9 @@ export async function executeRefund(
     refundKey: claimed.refundKey,
     chargeKey: claimed.chargeRef,
     refundId: claimed.intentId,
-    amount: Number(thisRefund),
-  }, { claimedAt: claimed.claimedAt, currency: orderRow.currency })
+    amount: thisRefund,
+    currency: orderRow.currency,
+  }, claimed.claimedAt)
 
   if (res.kind === 'refunded') {
     await db.transaction((tx) =>

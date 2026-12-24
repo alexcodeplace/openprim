@@ -1,8 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
   UnsupportedOperation,
-  getAdapter,
-  registerMarketingAdapter,
   requireCapability,
   type MarketingAdapter,
   type MarketingSupports,
@@ -47,18 +45,6 @@ describe('requireCapability', () => {
     const adapter = { ...fakeAdapter({ segments: false, scheduling: false, automation: false }), unsupported: { segments: 'use a list' } }
     expect(() => requireCapability(adapter, 'segments')).toThrow(expect.objectContaining({ name: 'UnsupportedOperation', capability: 'segments', message: 'use a list' }))
     expect(() => requireCapability(adapter, 'scheduling')).toThrow(/does not support capability: scheduling/)
-  })
-})
-
-describe('getAdapter', () => {
-  it('throws when no factory is registered for the adapter name', () => {
-    expect(() => getAdapter('missing', {})).toThrow(/No marketing adapter factory/)
-  })
-
-  it('returns an adapter from a registered factory', () => {
-    const adapter = fakeAdapter({ segments: true, scheduling: false, automation: false })
-    registerMarketingAdapter('self-managed', () => adapter)
-    expect(getAdapter('self-managed', {})).toBe(adapter)
   })
 })
 

@@ -1,6 +1,6 @@
 # @openprim/tenancy
 
-Teams, members, roles and permissions for multi-tenant apps.
+Teams, their members and what each role may do, in your own Postgres or Cloudflare D1. `teams.can(teamId, userId, 'projects:write')` answers in front of a route, and for Postgres there's row-level security to keep the rows of each customer apart.
 
 More on the package page: [openprim.net/packages/tenancy](https://openprim.net/packages/tenancy)
 
@@ -25,10 +25,20 @@ await teams.can(acme.id, 'ann', 'projects:write') // true
 await teams.can(acme.id, 'bob', 'projects:write') // false
 await teams.can(acme.id, 'eve', 'projects:read') // false
 
-await teams.resolveCapabilities('ann', acme.id) // all of them: ['projects:read', 'projects:write']
+const actor = await teams.actor(acme.id, 'ann') // { userId: 'ann', tenantId: acme.id, capabilities: ['projects:read', 'projects:write'] }
 ```
 
-`db` is your Postgres database from `@openprim/db`. Whoever creates a team is its first member, with the role `owner`. Call it
+Every other package takes `actor` as the one who does something. With [`@openprim/auth`](https://www.npmjs.com/package/@openprim/auth), the
+sign-in says who it is and the team says what they may do:
+
+```ts
+const { userId } = await auth.require(request, 'user', answer)
+const actor = await teams.actor(teamId, userId) // nothing for strangers, frozen members and teams that are not active
+```
+
+`roles` lists everything that each role may do. The `roles` of `@openprim/auth` are different: there each role says what it adds to the ones before it.
+
+`db` is your Postgres database from `@openprim/db`, or a client for Cloudflare D1: `d1(env.DB, tenantSchema)`. Whoever creates a team is its first member, with the role `owner`. Call it
 something else with `dbTenants(db, { ownerRole: 'admin' })`. A slug that is taken throws `SlugTakenError`, and adding somebody twice
 throws `AlreadyMemberError`. The last active owner can't be removed, frozen or given another role: that throws `LastOwnerError`.
 
@@ -39,7 +49,7 @@ change somebody who can do more. Nobody changes themselves:
 const roles: Record<string, string[]> = { owner: ['members:manage', 'projects:read', 'projects:write'], viewer: ['projects:read'] }
 
 async function checkMayChange(signedInUserId: string, teamId: string, userId: string, newRole?: string) {
-  const may = await teams.resolveCapabilities(signedInUserId, teamId)
+  const { capabilities: may } = await teams.actor(teamId, signedInUserId)
   const member = (await teams.listMembers(teamId)).find((each) => each.userId === userId)
   const needed = ['members:manage', ...(roles[member?.roleKey ?? ''] ?? []), ...(roles[newRole ?? ''] ?? [])]
   const unknownRole = newRole !== undefined && !roles[newRole]
@@ -67,7 +77,8 @@ await teams.unfreezeMember(acme.id, 'cat') // and back in
 `approveMember` never brings back somebody who is frozen: it throws `MembershipFrozenError`. So approving an old invitation again
 does no harm. `unfreezeMember` gives back the status from before: whoever was only invited still has to be approved.
 
-With Drizzle Kit, export `tenants` and `members` from your schema file instead of calling `pushSchema`. Query them for lists of your
+With Drizzle Kit, export `tenants` and `members` from your schema file instead of calling `pushSchema`. For the migration files of D1, `tenantsD1Sql()` gives
+the statements. Query the tables for lists of your
 own, such as the teams of a user.
 
 If you have team tables already, implement `TenancyStore` over them:
@@ -84,11 +95,10 @@ throw `SlugTakenError` or `AlreadyMemberError`: adding somebody twice replaces t
 
 | Import | What it has |
 | --- | --- |
-| `@openprim/tenancy/store-db` | `dbTenants`, teams and members in your Postgres. Needs `npm install drizzle-orm @openprim/db` |
-| `@openprim/tenancy/rbac-flat` | Roles from a map you pass in |
-| `@openprim/tenancy/rbac-triad` | Roles and permissions in your database. `pushSchema(db)` creates the tables. Needs `npm install drizzle-orm` |
+| `@openprim/tenancy/store-db` | `dbTenants`, teams and members in your Postgres or D1. Needs `npm install drizzle-orm @openprim/db` |
+| `@openprim/tenancy/rbac-triad` | `roles: dbRoles(db)` keeps roles and permissions in your Postgres. `pushSchema(db)` creates the tables. Needs `npm install drizzle-orm` |
 | `@openprim/tenancy/isolation-rls` | `runInTenant` and `tenantPolicyDDL`, for PostgreSQL row-level security. Needs `npm install drizzle-orm @openprim/db` |
-| `@openprim/tenancy/isolation-fk` | `createFkIsolation`, a query wrapper that adds the tenant filter to the main table of a statement. Needs `npm install drizzle-orm` |
+| `@openprim/tenancy/isolation-fk` | For Postgres: `createFkIsolation`, a query wrapper that adds the tenant filter to the main table of a statement. Needs `npm install drizzle-orm` |
 
 ## Keep tenants apart
 

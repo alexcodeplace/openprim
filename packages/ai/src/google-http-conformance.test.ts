@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { makeGoogleAdapter } from './google.js'
+import { google } from './google.js'
 import type { AIRequest } from './index.js'
 
 const request: AIRequest = {
@@ -41,7 +41,7 @@ describe('Google REST transport conformance', () => {
       return Response.json({ ...response, candidates: [{ ...response.candidates[0], safetyRatings: fixture.safetyRatings }] })
     })
     vi.stubGlobal('fetch', fetch)
-    const result = await makeGoogleAdapter({ apiKey: 'synthetic-key' }).callWithMetadata(request)
+    const result = await google('synthetic-key').callWithMetadata(request)
     expect(fetch).toHaveBeenCalledTimes(1)
     expect(result).toMatchObject({ content: '{"outcome":"PASS"}', model: 'gemini-fixture',
       usage: { promptTokens: 1, completionTokens: 2 },
@@ -62,7 +62,7 @@ describe('Google REST transport conformance', () => {
       ...response.candidates[0], safetyRatings: [{ blocked: 'false' }],
     }] }))
     vi.stubGlobal('fetch', fetch)
-    await expect(makeGoogleAdapter({ apiKey: 'synthetic-key' }).callWithMetadata(request)).rejects.toMatchObject({
+    await expect(google('synthetic-key').callWithMetadata(request)).rejects.toMatchObject({
       name: 'GenerationResponseError', code: 'invalid_response', submissionStatus: 'response_received',
       message: 'Invalid generation response',
     })
@@ -77,7 +77,7 @@ describe('Google REST transport conformance', () => {
   ])('rejects actual HTTP malformed safety boundaries: %j', malformed => {
     const fetch = vi.fn(async () => Response.json({ ...response, ...malformed }))
     vi.stubGlobal('fetch', fetch)
-    return expect(makeGoogleAdapter({ apiKey: 'synthetic-key' }).callWithMetadata(request)).rejects.toMatchObject({
+    return expect(google('synthetic-key').callWithMetadata(request)).rejects.toMatchObject({
       code: 'invalid_response', submissionStatus: 'response_received', message: 'Invalid generation response',
     })
   })
@@ -97,7 +97,7 @@ describe('Google REST transport conformance', () => {
     })
     vi.stubGlobal('fetch', fetch)
     const controller = new AbortController()
-    const pending = makeGoogleAdapter({ apiKey: 'synthetic-key' }).callWithMetadata({ ...request, signal: controller.signal })
+    const pending = google('synthetic-key').callWithMetadata({ ...request, signal: controller.signal })
     const rejected = expect(pending).rejects.toMatchObject({ code: 'canceled' })
     await responseReceived
     controller.abort()
@@ -111,7 +111,7 @@ describe('Google REST transport conformance', () => {
       code: status, status: 'SYNTHETIC_PROVIDER_ERROR', message: 'synthetic error',
     } }, { status }))
     vi.stubGlobal('fetch', fetch)
-    await expect(makeGoogleAdapter({ apiKey: 'synthetic-key' }).callWithMetadata(request)).rejects.toMatchObject({
+    await expect(google('synthetic-key').callWithMetadata(request)).rejects.toMatchObject({
       name: status === 429 ? 'RateLimitError' : 'TransientError',
       message: 'Google generation request failed',
     })
@@ -127,7 +127,7 @@ describe('Google REST transport conformance', () => {
       controller.abort()
       return 'canceled during mapping'
     } }
-    await expect(makeGoogleAdapter({ apiKey: 'synthetic-key' }).callWithMetadata({
+    await expect(google('synthetic-key').callWithMetadata({
       model: request.model, messages: [message], signal: controller.signal,
     })).rejects.toMatchObject({ code: 'canceled' })
     expect(fetch).not.toHaveBeenCalled()
@@ -151,7 +151,7 @@ describe('Google REST transport conformance', () => {
       return Response.json(response)
     })
     vi.stubGlobal('fetch', fetch)
-    await makeGoogleAdapter({ apiKey: 'synthetic-key' }).callWithMetadata({
+    await google('synthetic-key').callWithMetadata({
       model: 'models/gemini-fixture',
       messages: [{ role: 'system', content: 'system instruction' },
         { role: 'user', content: 'question' }, { role: 'assistant', content: 'answer' }],
@@ -164,7 +164,7 @@ describe('Google REST transport conformance', () => {
     'rejects an unsafe model selector before sending: %s', async model => {
       const fetch = vi.fn()
       vi.stubGlobal('fetch', fetch)
-      await expect(makeGoogleAdapter({ apiKey: 'synthetic-key' }).callWithMetadata({
+      await expect(google('synthetic-key').callWithMetadata({
         ...request, model,
       })).rejects.toMatchObject({ name: 'FatalError' })
       expect(fetch).not.toHaveBeenCalled()
@@ -177,7 +177,7 @@ describe('Google REST transport conformance', () => {
         message: 'private-provider-payload synthetic-key' },
     }, { status }))
     vi.stubGlobal('fetch', fetch)
-    await expect(makeGoogleAdapter({ apiKey: 'synthetic-key' }).callWithMetadata(request))
+    await expect(google('synthetic-key').callWithMetadata(request))
       .rejects.toMatchObject({ name: status === 401 || status === 403 ? 'AuthError'
         : status === 429 ? 'QuotaExhaustedError' : status >= 500 ? 'TransientError' : 'FatalError',
         message: 'Google generation request failed' })
@@ -187,14 +187,14 @@ describe('Google REST transport conformance', () => {
   it('sanitizes network failures and never retries', async () => {
     const fetch = vi.fn(async () => { throw new TypeError('private transport body synthetic-key') })
     vi.stubGlobal('fetch', fetch)
-    await expect(makeGoogleAdapter({ apiKey: 'synthetic-key' }).callWithMetadata(request))
+    await expect(google('synthetic-key').callWithMetadata(request))
       .rejects.toMatchObject({ name: 'TransientError', message: 'Google generation request failed' })
     expect(fetch).toHaveBeenCalledTimes(1)
   })
 
   it.each(['{', 'null', '[]'])('rejects malformed or non-object successful JSON: %s', async body => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response(body)))
-    await expect(makeGoogleAdapter({ apiKey: 'synthetic-key' }).callWithMetadata(request))
+    await expect(google('synthetic-key').callWithMetadata(request))
       .rejects.toMatchObject({ name: 'GenerationResponseError', submissionStatus: 'response_received' })
   })
 
@@ -204,7 +204,7 @@ describe('Google REST transport conformance', () => {
       start(stream) { stream.enqueue(new Uint8Array(mode === 'streamed' ? 16 * 1024 * 1024 + 1 : 1)) },
       cancel,
     }), mode === 'declared' ? { headers: { 'content-length': String(16 * 1024 * 1024 + 1) } } : {})))
-    await expect(makeGoogleAdapter({ apiKey: 'synthetic-key' }).callWithMetadata(request))
+    await expect(google('synthetic-key').callWithMetadata(request))
       .rejects.toMatchObject({ name: 'GenerationResponseError' })
     expect(cancel).toHaveBeenCalledTimes(1)
   })
@@ -214,7 +214,7 @@ describe('Google REST transport conformance', () => {
     vi.stubGlobal('fetch', fetch)
     const controller = new AbortController()
     controller.abort()
-    await expect(makeGoogleAdapter({ apiKey: 'synthetic-key' }).callWithMetadata({
+    await expect(google('synthetic-key').callWithMetadata({
       ...request, ...(mode === 'cancel' ? { signal: controller.signal } : { deadlineMs: Date.now() - 1 }),
     })).rejects.toMatchObject({ code: mode === 'cancel' ? 'canceled' : 'deadline_exceeded' })
     expect(fetch).not.toHaveBeenCalled()
@@ -225,7 +225,7 @@ describe('Google REST transport conformance', () => {
     let resolve!: (response: Response) => void
     const fetch = vi.fn(() => new Promise<Response>(done => { resolve = done }))
     vi.stubGlobal('fetch', fetch)
-    const pending = makeGoogleAdapter({ apiKey: 'synthetic-key' }).callWithMetadata({
+    const pending = google('synthetic-key').callWithMetadata({
       ...request, deadlineMs: Date.now() + 20,
     })
     const rejected = expect(pending).rejects.toMatchObject({ code: 'deadline_exceeded' })
@@ -238,7 +238,7 @@ describe('Google REST transport conformance', () => {
   it.each(['', 'invalid\nkey'])('rejects invalid credentials without dispatch', async apiKey => {
     const fetch = vi.fn()
     vi.stubGlobal('fetch', fetch)
-    await expect(makeGoogleAdapter({ apiKey }).callWithMetadata(request))
+    await expect(google(apiKey).callWithMetadata(request))
       .rejects.toMatchObject({ name: 'AuthError', message: 'Google generation request failed' })
     expect(fetch).not.toHaveBeenCalled()
   })
@@ -248,7 +248,7 @@ describe('Google REST transport conformance', () => {
       ...response, candidates: [{ ...response.candidates[0],
         content: { parts: [{ text: ' padded response ' }] } }],
     })))
-    const adapter = makeGoogleAdapter({ apiKey: 'synthetic-key' })
+    const adapter = google('synthetic-key')
     expect((await adapter.callWithMetadata(request)).content).toBe(' padded response ')
     expect((await adapter.call(request)).content).toBe('padded response')
   })

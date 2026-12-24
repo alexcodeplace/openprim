@@ -59,7 +59,7 @@ onBothDatabases('listAudit', (createTestDb) => {
 
   it('returns rows in created_at DESC order', async () => {
     const { db } = await seedFixture()
-    const result = await listAudit(db, { tenant: 'tenant-1' })
+    const result = await listAudit(db, { tenantId: 'tenant-1' })
 
     expect(result.items.map((row) => row.action)).toEqual([
       'deal.archive',
@@ -72,12 +72,12 @@ onBothDatabases('listAudit', (createTestDb) => {
   it('keyset pagination has no overlap, no gap, and ends with null cursor', async () => {
     const { db } = await seedFixture()
 
-    const page1 = await listAudit(db, { tenant: 'tenant-1', limit: 2 })
+    const page1 = await listAudit(db, { tenantId: 'tenant-1', limit: 2 })
     expect(page1.items).toHaveLength(2)
     expect(page1.nextCursor).toBeTypeOf('string')
 
     const page2 = await listAudit(db, {
-      tenant: 'tenant-1',
+      tenantId: 'tenant-1',
       limit: 2,
       cursor: page1.nextCursor!,
     })
@@ -87,13 +87,13 @@ onBothDatabases('listAudit', (createTestDb) => {
     const allIds = [...page1.items, ...page2.items].map((row) => row.id)
     expect(new Set(allIds).size).toBe(allIds.length)
 
-    const full = await listAudit(db, { tenant: 'tenant-1' })
+    const full = await listAudit(db, { tenantId: 'tenant-1' })
     expect(allIds).toEqual(full.items.map((row) => row.id))
   })
 
   it('tenant filter narrows results', async () => {
     const { db } = await seedFixture()
-    const result = await listAudit(db, { tenant: 'tenant-2' })
+    const result = await listAudit(db, { tenantId: 'tenant-2' })
 
     expect(result.items).toHaveLength(1)
     expect(result.items[0]?.action).toBe('order.ship')
@@ -101,7 +101,7 @@ onBothDatabases('listAudit', (createTestDb) => {
 
   it('actor filter narrows results', async () => {
     const { db } = await seedFixture()
-    const result = await listAudit(db, { tenant: 'tenant-1', actor: 'actor-a' })
+    const result = await listAudit(db, { tenantId: 'tenant-1', actorId: 'actor-a' })
 
     expect(result.items).toHaveLength(2)
     expect(result.items.every((row) => row.actorId === 'actor-a')).toBe(true)
@@ -110,7 +110,7 @@ onBothDatabases('listAudit', (createTestDb) => {
   it('entityType and entityId filters narrow results', async () => {
     const { db } = await seedFixture()
     const result = await listAudit(db, {
-      tenant: 'tenant-1',
+      tenantId: 'tenant-1',
       entityType: 'deal',
       entityId: 'deal-2',
     })
@@ -121,7 +121,7 @@ onBothDatabases('listAudit', (createTestDb) => {
 
   it('action filter narrows results', async () => {
     const { db } = await seedFixture()
-    const result = await listAudit(db, { tenant: 'tenant-1', action: 'user.login' })
+    const result = await listAudit(db, { tenantId: 'tenant-1', action: 'user.login' })
 
     expect(result.items).toHaveLength(1)
     expect(result.items[0]?.entityType).toBe('user')
@@ -130,7 +130,7 @@ onBothDatabases('listAudit', (createTestDb) => {
   it('from and to date range filters narrow results', async () => {
     const { db } = await seedFixture()
     const result = await listAudit(db, {
-      tenant: 'tenant-1',
+      tenantId: 'tenant-1',
       from: new Date('2026-06-16T10:30:00.000Z'),
       to: new Date('2026-06-16T12:30:00.000Z'),
     })
@@ -141,24 +141,24 @@ onBothDatabases('listAudit', (createTestDb) => {
   it('q finds a part of the action, entityType or actorLabel', async () => {
     const { db } = await seedFixture()
 
-    const byAction = await listAudit(db, { tenant: 'tenant-1', q: 'archive' })
+    const byAction = await listAudit(db, { tenantId: 'tenant-1', q: 'archive' })
     expect(byAction.items).toHaveLength(1)
     expect(byAction.items[0]?.action).toBe('deal.archive')
 
-    const byEntity = await listAudit(db, { tenant: 'tenant-1', q: 'user' })
+    const byEntity = await listAudit(db, { tenantId: 'tenant-1', q: 'user' })
     expect(byEntity.items.some((row) => row.entityType === 'user')).toBe(true)
 
-    const byLabel = await listAudit(db, { tenant: 'tenant-1', q: 'Beta' })
+    const byLabel = await listAudit(db, { tenantId: 'tenant-1', q: 'Beta' })
     expect(byLabel.items.every((row) => row.actorLabel?.includes('Beta'))).toBe(true)
 
-    const count = async (q: string) => (await listAudit(db, { tenant: 'tenant-1', q })).items.length
+    const count = async (q: string) => (await listAudit(db, { tenantId: 'tenant-1', q })).items.length
     expect([await count('ALPHA'), await count(''), await count('%'), await count('deal_update')]).toEqual([2, 4, 0, 0])
     expect(await count('a text that is longer than the fifty bytes of a D1 pattern')).toBe(0)
   })
 
   it('empty result returns items:[] and nextCursor:null', async () => {
     const { db } = await seedFixture()
-    const result = await listAudit(db, { tenant: 'tenant-1', action: 'missing.action' })
+    const result = await listAudit(db, { tenantId: 'tenant-1', action: 'missing.action' })
 
     expect(result).toEqual({ items: [], nextCursor: null })
   })
@@ -183,13 +183,13 @@ onBothDatabases('listAudit', (createTestDb) => {
     const seen: string[] = []
     let cursor: string | null | undefined
     for (let page = 0; page < 5; page++) {
-      const res = await listAudit(db, { tenant: 'tenant-1', limit: 1, cursor: cursor ?? undefined })
+      const res = await listAudit(db, { tenantId: 'tenant-1', limit: 1, cursor: cursor ?? undefined })
       seen.push(...res.items.map((r) => r.id))
       cursor = res.nextCursor
       if (cursor === null) break
     }
 
-    const full = await listAudit(db, { tenant: 'tenant-1' })
+    const full = await listAudit(db, { tenantId: 'tenant-1' })
     expect(seen).toHaveLength(3)
     expect(new Set(seen).size).toBe(3) // no overlap
     expect(seen).toEqual(full.items.map((r) => r.id)) // no gap, same order
@@ -198,20 +198,28 @@ onBothDatabases('listAudit', (createTestDb) => {
   it('clamps an unbounded limit and survives NaN without crashing', async () => {
     const { db } = await seedFixture()
 
-    const huge = await listAudit(db, { tenant: 'tenant-1', limit: 1_000_000_000 })
+    const huge = await listAudit(db, { tenantId: 'tenant-1', limit: 1_000_000_000 })
     expect(huge.items.length).toBeLessThanOrEqual(200) // MAX_LIMIT, not 1e9
 
-    const nan = await listAudit(db, { tenant: 'tenant-1', limit: Number.NaN })
+    const nan = await listAudit(db, { tenantId: 'tenant-1', limit: Number.NaN })
     expect(nan.items.length).toBeGreaterThan(0) // NaN → default, not a TypeError crash
   })
 
   it('rejects an Invalid Date in from/to at the boundary', async () => {
     const { db } = await seedFixture()
     await expect(
-      listAudit(db, { tenant: 'tenant-1', from: new Date('not-a-date') }),
+      listAudit(db, { tenantId: 'tenant-1', from: new Date('not-a-date') }),
     ).rejects.toThrow(RangeError)
     await expect(
-      listAudit(db, { tenant: 'tenant-1', to: new Date('not-a-date') }),
+      listAudit(db, { tenantId: 'tenant-1', to: new Date('not-a-date') }),
     ).rejects.toThrow(RangeError)
+  })
+
+  it('refuses the earlier names of its filters, because it would give the entries of everybody', async () => {
+    const { db } = await seedFixture()
+    const byTenant = { tenant: 'tenant-1', limit: 10 }
+    const byActor = { actor: 'actor-a', limit: 10 }
+    await expect(listAudit(db, byTenant)).rejects.toThrow('tenantId and actorId')
+    await expect(listAudit(db, byActor)).rejects.toThrow('tenantId and actorId')
   })
 })

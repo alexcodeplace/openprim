@@ -1,11 +1,11 @@
 /// <reference types="@cloudflare/workers-types" />
 import { DurableObject } from 'cloudflare:workers'
 import type { SnapshotEntry, SnapshotStore } from '../../src/snapshot.js'
-import { createDurableObjectSnapshotStore } from '../../src/snapshot/durable-object.js'
+import { durableObjectSnapshots } from '../../src/snapshot/durable-object.js'
 
 /** The Worker that vitest.cloudflare.config.ts runs: the README's object, on both kinds of storage. */
 class SnapshotObject extends DurableObject implements SnapshotStore {
-  private readonly snapshots = createDurableObjectSnapshotStore(this.ctx.storage)
+  private readonly snapshots = durableObjectSnapshots(this.ctx.storage)
 
   keep(entries: readonly SnapshotEntry[]) {
     return this.snapshots.keep(entries)

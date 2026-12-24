@@ -1,34 +1,30 @@
 import * as drizzle from 'drizzle-orm'
 import type { Querier, TransactionalDatabase } from '@openprim/db'
+import { supportsPostgresTransactions } from '@openprim/db/locking'
 import { planTerms, readArchiveTerm, writeTerms, type ArchiveMode } from './archive-terms.js'
-import { ContentAuthzError, type Actor } from './authz.js'
+import { assertCan, can, type Actor } from '@openprim/util/actor'
+import { ContentMigrateError, isTrue, readCols, TERM_COLS, type ContentArchive, type ContentArchiveEntry } from './export.js'
 import {
   UUID_RE,
-  type ContentEntry,
-  type ContentEntryCompletion,
   type ContentStatus,
   type ContentVisibility,
   type Sanitize,
   type TermRef,
 } from './model.js'
+import { resolveContentTypes } from './registry.js'
+import { followDefinition, holdContentDefinitions } from './rows.js'
 import { contentEntries, contentEntryTerms, contentStatusDefinitions, contentTerms, contentTypeDefinitions, type ContentSchema } from './schema.js'
-import { isTrue, readCols, toEntry } from './store.js'
 
-// the migrate subpath is self-contained: a consumer types `importContent`'s `opts` from here alone —
-// `actor` (authz) and `sanitize` (model) are both re-exported so the seam is callable from types only (agent-legibility).
-export type { Actor } from './authz.js'
+export type { Actor } from '@openprim/util/actor'
 export type { Sanitize } from './model.js'
-
-export type ContentArchiveEntry = Omit<ContentEntry, keyof ContentEntryCompletion> & Partial<ContentEntryCompletion>
-
-export interface ContentArchive {
-  version: 1
-  exportedAt: string
-  entries: ContentArchiveEntry[]
-  /** All categories and tags. With `types`, the ones those entries use, and their parents. Older archives do not have it. */
-  terms?: TermRef[]
-  settings?: Record<string, unknown>
-}
+export { ContentMigrateError, exportContent, type ContentArchive, type ContentArchiveEntry, type ContentExportOptions, type ContentMigrateErrorCode, type ExportFieldsOptions } from './export.js'
+export {
+  previewImport, startImport, getImport, continueImport, publishImport, undoImport,
+  type ImportFieldsOptions, type ImportJob, type ImportOptions, type ImportPreview, type StartImportOptions,
+} from './transfer.js'
+export {
+  ContentImportError, type ContentImportAuthorization, type ContentImportAuthorizationInput, type ContentImportErrorCode, type ContentImportLifecycleEvent, type OnContentImportChange,
+} from './import.js'
 
 export interface ContentImportReport {
   imported: number
@@ -39,15 +35,7 @@ export interface ContentImportReport {
   closed?: string[]
 }
 
-export class ContentMigrateError extends Error {
-  override readonly name = 'ContentMigrateError'
-  constructor(readonly detail: string) {
-    super(`content migrate: ${detail}`)
-  }
-}
-
 // Floors: id must be a real UUID before it lands in the uuid PK; body + entry count are DoS-capped.
-// Authz: import is admin-only (canEditAny), fail-closed.
 const STATUS_LITERALS: readonly ContentStatus[] = ['draft', 'pending', 'scheduled', 'published', 'trashed']
 const VISIBILITY_LITERALS: readonly ContentVisibility[] = ['public', 'private', 'members']
 // Entries made with createContentEntry can have letters of any language in their address.
@@ -59,14 +47,6 @@ const MAX_BODY_LENGTH = 1_000_000
 const MAX_ENTRIES = 100_000
 /** Rows per statement. D1 takes at most 100 values in one. */
 const CHUNK = 50
-const TERM_COLS = {
-  id: contentTerms.id,
-  taxonomy: contentTerms.taxonomy,
-  slug: contentTerms.slug,
-  name: contentTerms.name,
-  parentId: contentTerms.parentId,
-  depth: contentTerms.depth,
-}
 
 function assertSanitize(sanitize: unknown): asserts sanitize is Sanitize {
   if (typeof sanitize !== 'function') {
@@ -74,32 +54,10 @@ function assertSanitize(sanitize: unknown): asserts sanitize is Sanitize {
   }
 }
 
-// Import writes authz-bearing fields (status/author/visibility/publishedAt) from an untrusted archive at
-// full fidelity — so the CALLER is gated, not the fields stripped. Fail-closed before any db access.
-// Requires BOTH canEditAny (overwrites others' rows) AND canPublish (writes status:'published' — the
-// publish-level state store.publish gates behind canPublish; the two are independent booleans, so
-// canEditAny alone would let an edit-any-without-publish actor force-publish via restore).
-function assertCanImport(actor: Actor | undefined): void {
-  if (actor?.canEditAny !== true || actor?.canPublish !== true) {
-    throw new ContentAuthzError('update', actor?.id ?? '<anonymous>', 'import requires canEditAny and canPublish')
-  }
-}
-
-// Export is a FULL unfiltered dump (all statuses + all visibilities) — it bypasses the per-viewer
-// visibility floor store.list/getBySlug enforce. So gate the caller: a read-all capability is required.
-// canEditAny only (export writes nothing — demanding canPublish would be semantically wrong). Fail-closed.
-function assertCanExport(actor: Actor | undefined): void {
-  if (actor?.canEditAny !== true) {
-    throw new ContentAuthzError('read', actor?.id ?? '<anonymous>', 'export requires canEditAny')
-  }
-}
-
 function assertTransactional(
   db: Querier<ContentSchema> | TransactionalDatabase<ContentSchema>,
 ): asserts db is TransactionalDatabase<ContentSchema> {
-  if (typeof (db as { transaction?: unknown }).transaction !== 'function') {
-    throw new ContentMigrateError('replace mode requires a TransactionalDatabase')
-  }
+  if (!supportsPostgresTransactions(db as Querier<ContentSchema>)) throw new ContentMigrateError('this database client has no transactions. For Neon, use neon(url, schema) from @openprim/db/neon. For another Drizzle client that has them, use fromDrizzle(client) from @openprim/db')
 }
 
 function isUniqueViolation(e: unknown): boolean {
@@ -273,50 +231,6 @@ async function knownStatuses(db: Querier<ContentSchema>, archive: ContentArchive
   return known
 }
 
-export async function exportContent(
-  db: Querier<ContentSchema>,
-  opts: { actor: Actor; types?: string[]; includeSettings?: boolean },
-): Promise<ContentArchive> {
-  assertCanExport(opts?.actor) // admin-only full dump, fail-closed BEFORE any db read (typed error even if opts omitted)
-  const types = opts?.types?.length ? opts.types : undefined
-  const rows = await db
-    .select(readCols())
-    .from(contentEntries)
-    .where(types && drizzle.inArray(contentEntries.type, types))
-    .orderBy(contentEntries.id)
-  const links = await db.select().from(contentEntryTerms)
-  const terms = await db.select(TERM_COLS).from(contentTerms).orderBy(contentTerms.depth, contentTerms.name, contentTerms.id)
-
-  const termAt = new Map(terms.map((term, index) => [term.id, index]))
-  const termsOf = new Map<string, number[]>()
-  for (const { entryId, termId } of links) {
-    const index = termAt.get(termId)
-    if (index !== undefined) termsOf.set(entryId, [...(termsOf.get(entryId) ?? []), index])
-  }
-  const used = new Set<string>()
-  const entries: ContentEntry[] = []
-  for (const { passwordProtected, ...row } of rows) {
-    const own = (termsOf.get(row.id) ?? []).sort((a, b) => a - b).map((index) => terms[index]!)
-    for (const term of own) {
-      for (let id: string | null = term.id; id !== null && !used.has(id); id = terms[termAt.get(id) ?? -1]?.parentId ?? null) used.add(id)
-    }
-    entries.push({ ...toEntry(row, own), passwordProtected: isTrue(passwordProtected) })
-  }
-
-  const archive: ContentArchive = {
-    version: 1,
-    exportedAt: new Date().toISOString(),
-    entries,
-    terms: types ? terms.filter((term) => used.has(term.id)) : terms,
-  }
-
-  if (opts?.includeSettings) {
-    archive.settings = {}
-  }
-
-  return archive
-}
-
 type Write = { entry: PreparedEntry; id: string; stored: StoredEntry | undefined }
 
 /** Decides for every entry of the archive what happens to it. Nothing has been written when this returns. */
@@ -428,7 +342,15 @@ async function runImport(
     }
   }
   const termPlan = planTerms(wanted, wanted.size === 0 ? [] : await db.select(TERM_COLS).from(contentTerms), mode)
-  const writes = plan.writes.filter(({ entry }) => {
+  // The versions of an entry move with it to another type, and the rights of that type count for them from then on.
+  const changesType = ({ entry, stored }: Write) => stored?.passwordProtected === true && stored.type !== entry.type
+  const readable = new Set(plan.writes.some(changesType) ? (await resolveContentTypes(db)).filter((type) => can(actor, type.capabilities.readProtected)).map(({ key }) => key) : [])
+  const writes = plan.writes.filter((write) => {
+    const { entry, stored } = write
+    if (changesType(write) && !readable.has(stored!.type)) {
+      conflicts.push(`${entry.ref}: type — the entry has a password here, and needs \`readProtected\` of ${stored!.type} to get another type`)
+      return false
+    }
     const problem = entry.termIds.find((id) => termPlan.problems.has(id))
     if (problem === undefined) return true
     const { taxonomy, slug } = terms.get(problem)!
@@ -443,9 +365,7 @@ async function runImport(
       throw new ContentMigrateError(`replace aborted, nothing was deleted: ${conflicts.slice(0, 5).join('; ')}${more}`)
     }
   }
-  if (termPlan.create.length + termPlan.change.length + termPlan.moved.length > 0 && actor.canManageTaxonomy !== true) {
-    throw new ContentAuthzError('update', actor.id, 'this archive adds or changes categories or tags, which requires canManageTaxonomy')
-  }
+  if (termPlan.create.length + termPlan.change.length + termPlan.moved.length > 0) assertCan(actor, 'content.manageTerms')
 
   const closed: string[] = []
   let imported = 0
@@ -468,6 +388,8 @@ async function runImport(
         if (lostPassword) closed.push(entry.ref)
       } else conflicts.push(`${entry.ref}: somebody saved it here during the import`)
     }
+    // A merge has no transaction, so a type can have changed since it was read.
+    if (mode === 'merge') for (const kind of ['type', 'status'] as const) await db.execute(followDefinition(kind))
   } catch {
     // generic — never echo a raw driver error (info-disclosure floor).
     throw new ContentMigrateError('write failed')
@@ -482,11 +404,12 @@ async function runImport(
  */
 export async function importContent(
   db: Querier<ContentSchema> | TransactionalDatabase<ContentSchema>,
+  actor: Actor,
   archive: ContentArchive,
-  opts: { actor: Actor; mode: 'merge' | 'replace'; sanitize: Sanitize },
+  { mode, sanitize }: { mode: 'merge' | 'replace'; sanitize: Sanitize },
 ): Promise<ContentImportReport> {
-  assertCanImport(opts?.actor) // admin-only, fail-closed BEFORE any db access (typed error even if opts omitted)
-  assertSanitize(opts.sanitize)
+  assertCan(actor, 'content.import')
+  assertSanitize(sanitize)
 
   if (!archive || !Array.isArray(archive.entries)) {
     throw new ContentMigrateError('archive.entries must be an array')
@@ -494,7 +417,11 @@ export async function importContent(
   if (archive.entries.length > MAX_ENTRIES) {
     throw new ContentMigrateError(`archive exceeds ${MAX_ENTRIES} entries`)
   }
-  if (opts.mode !== 'replace') return runImport(db, archive, opts)
+  if (archive.fields) throw new ContentMigrateError('the file has fields. Bring it with startImport, or take `fields` out of the file')
+  if (mode !== 'replace') return runImport(db, archive, { actor, mode, sanitize })
   assertTransactional(db)
-  return db.transaction((tx) => runImport(tx, archive, opts))
+  return db.transaction(async (tx) => {
+    await holdContentDefinitions(tx)
+    return runImport(tx, archive, { actor, mode, sanitize })
+  })
 }

@@ -5,18 +5,19 @@
     "access": "public",
     "registry": "https://registry.npmjs.org/"
   },
-  "description": "Define a form, validate it, block spam and store the submissions.",
+  "description": "Contact forms for TypeScript apps: validation, spam protection, and submissions saved in your Postgres or Cloudflare D1.",
   "homepage": "https://openprim.net/packages/forms",
   "keywords": [
-    "form-submissions",
     "contact-form",
+    "form-submissions",
     "form-validation",
     "spam-protection",
     "honeypot",
-    "forms",
-    "typescript",
+    "astro",
+    "cloudflare-d1",
     "drizzle",
-    "postgres"
+    "postgres",
+    "typescript"
   ],
   "license": "Apache-2.0",
   "type": "module",
@@ -46,6 +47,11 @@
       "types": "./dist/receive.d.ts",
       "import": "./dist/receive.js",
       "default": "./dist/receive.js"
+    },
+    "./http": {
+      "types": "./dist/http.d.ts",
+      "import": "./dist/http.js",
+      "default": "./dist/http.js"
     }
   },
   "files": [

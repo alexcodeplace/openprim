@@ -99,7 +99,7 @@ function usage(value: unknown): AIUsage | null {
 }
 
 /** Native System One protocol only. The host owns models, credentials, funding and retry scheduling. */
-export function makeSystemOneEvaluationAdapter(options: unknown, fetchImpl: typeof fetch = fetch): AIEvaluationAdapter {
+export function systemOneEvaluation(options: unknown, fetchImpl: typeof fetch = fetch): AIEvaluationAdapter {
   const config = configuration(options)
   if (typeof fetchImpl !== 'function') throw new EvaluationError('invalid_request')
   const models = new Map(config.models.map(model => [model.id, model]))

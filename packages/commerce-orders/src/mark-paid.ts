@@ -1,10 +1,13 @@
-import { and, eq } from 'drizzle-orm'
+import { and, eq, inArray } from 'drizzle-orm'
 import type { PostgresTransaction } from '@openprim/db'
 import { OrderChargeConflictError, OrderNotChargeableError } from './errors.js'
 import { order, type OrdersSchema } from './schema.js'
 import { assertUuid } from './types.js'
 
-/** True if this call made the order paid; false if the same charge had already done so. */
+/**
+ * Marks an order as paid, also one whose payment you never started, such as a bank transfer. True if this call did it, and false if the
+ * same payment had done so before. Money for an order that has ended, or that another payment had paid, throws: it has to go back.
+ */
 export async function markPaid<S extends OrdersSchema>(
   tx: PostgresTransaction<S>,
   orderId: string,
@@ -16,7 +19,7 @@ export async function markPaid<S extends OrdersSchema>(
   const [updated] = await tx
     .update(order)
     .set({ status: 'paid', chargeRef, paidAt: now, updatedAt: now })
-    .where(and(eq(order.id, orderId), eq(order.status, 'charging')))
+    .where(and(eq(order.id, orderId), inArray(order.status, ['pending', 'charging'])))
     .returning({ id: order.id })
 
   if (updated) {

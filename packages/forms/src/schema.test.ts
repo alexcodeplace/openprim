@@ -1,7 +1,7 @@
 import { sql } from 'drizzle-orm'
 import { beforeEach, describe, expect, it } from 'vitest'
-import { createPgliteClient } from '../../db/src/postgres/pglite.js'
-import { createDbSubmissionStore } from './store.js'
+import { pglite } from '../../db/src/postgres/pglite.js'
+import { dbSubmissions, getSubmission } from './store.js'
 import { formSubmissions, formsSchema, formsTableSql } from './schema.js'
 
 describe('forms drizzle table shape', () => {
@@ -39,16 +39,16 @@ describe('formsTableSql', () => {
     expect(ddl).toMatch(/form_id,\s*created_at\s+DESC,\s*id\s+DESC/i)
   })
 
-  it('applies per-statement-split and supports createDbSubmissionStore round-trip', async () => {
-    const db = createPgliteClient({ schema: formsSchema })
+  it('applies per-statement-split and supports dbSubmissions round-trip', async () => {
+    const db = pglite(formsSchema)
     const ddl = formsTableSql()
     for (const stmt of ddl.split(';').map((s) => s.trim()).filter(Boolean)) {
       await db.execute(sql.raw(stmt))
     }
-    const store = createDbSubmissionStore(db)
+    const store = dbSubmissions(db)
     const rec = await store.record({ formId: 'contact', data: { email: 'a@b.co' } })
     expect(rec.id).toBeTruthy()
-    const got = await store.get('contact', rec.id)
+    const got = await getSubmission(db, { userId: 'admin', capabilities: ['forms.read'] }, 'contact', rec.id)
     expect(got?.data.email).toBe('a@b.co')
   })
 })

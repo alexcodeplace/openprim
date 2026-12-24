@@ -1,6 +1,7 @@
 import { eq } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
-import { createPgliteClient } from '@openprim/db/pglite'
+import { pglite } from '@openprim/db/pglite'
+import { system } from '@openprim/util/actor'
 import { claimForCharge } from '../claim-for-charge.js'
 import { createOrder } from '../create-order.js'
 import { isRefundExceedsPaidError } from '../errors.js'
@@ -19,7 +20,7 @@ const port: RefundPort = async (req) => ({
 
 /** A paid order. Lines are `[price of one piece before tax, pieces]`. */
 async function paidOrder(pieces: [bigint, number][], money: { tax?: bigint; shipping?: bigint; discount?: bigint } = {}, vendorId: string | null = null) {
-  const db = createPgliteClient({ schema: ordersSchema })
+  const db = pglite(ordersSchema)
   await pushSchema(db)
   const lines: NewOrder['lines'] = pieces.map(([unitPrice, qty]) => ({
     variantId: crypto.randomUUID(), kind: 'physical', qty, unitPrice, lineTotal: unitPrice * BigInt(qty), currency: 'EUR', vendorId,
@@ -33,10 +34,10 @@ async function paidOrder(pieces: [bigint, number][], money: { tax?: bigint; ship
   }))
   await db.transaction((tx) => claimForCharge(tx, created.id))
   await db.transaction((tx) => markPaid(tx, created.id, 'pi_1'))
-  const actor = vendorId === null ? { isAdmin: true } : { vendorId }
+  const actor = vendorId === null ? system : { userId: 'seller-1', capabilities: [], vendorId }
   /** Amounts by the position of their line. */
-  const refund = (amounts: Record<number, bigint>, through: RefundPort = port) => executeRefund(db, created.id,
-    Object.entries(amounts).map(([index, amount]) => ({ orderLineId: created.lines[Number(index)]!.id, qty: 1, amount })), through, actor)
+  const refund = (amounts: Record<number, bigint>, through: RefundPort = port) => executeRefund(db, actor, created.id,
+    Object.entries(amounts).map(([index, amount]) => ({ orderLineId: created.lines[Number(index)]!.id, qty: 1, amount })), through)
   const status = async () => (await db.select().from(order).where(eq(order.id, created.id)))[0]?.status
   return { db, created, refund, status }
 }
@@ -113,7 +114,7 @@ describe('the limit of a refund per line', () => {
   it('adds up a line that a request lists twice', async () => {
     const { db, created } = await paidOrder([[10000n, 1], [10000n, 1]])
     const part = { orderLineId: created.lines[0]!.id, qty: 1, amount: 6000n }
-    await refused(executeRefund(db, created.id, [part, part], port, { isAdmin: true }))
+    await refused(executeRefund(db, system, created.id, [part, part], port))
   })
 
   it('still refunds the other lines of an order that gave too much back on one', async () => {
@@ -146,7 +147,7 @@ describe('the limit of a refund per line', () => {
       orderId: created.id, seq: 1, amount: 4500n, status: 'pending', refundKey: 'refund:before',
       lines: { [created.lines[0]!.id]: { qty: 1, amount: '4500' } },
     })
-    await expect(refund({ 0: 4500n })).resolves.toMatchObject({ kind: 'refunded', amount: 4500 })
+    await expect(refund({ 0: 4500n })).resolves.toMatchObject({ kind: 'refunded', amount: 4500n })
   })
 
   it('never refuses what the buyer paid for a piece or for shipping', () => {

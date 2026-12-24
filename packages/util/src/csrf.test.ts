@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { issueCsrfToken, issueSessionCsrfToken, verifyDoubleSubmit, verifySessionCsrfToken, isSameOrigin } from './csrf'
+import { issueSessionCsrfToken, verifyDoubleSubmit, verifySessionCsrfToken, isSameOrigin } from './csrf'
+import { generateOpaqueToken } from './tokens'
 
 describe('a token for one session', () => {
   const secret = 'a-secret-of-the-server'
@@ -15,7 +16,7 @@ describe('a token for one session', () => {
     const token = await issueSessionCsrfToken('session-1', secret)
     const [random, signature] = token.split('.')
     const other = await issueSessionCsrfToken('session-2', secret)
-    for (const wrong of [other, issueCsrfToken(), `${other.split('.')[0]}.${signature}`, random!, `${random}.`, `.${signature}`, `${token}.x`, ` ${token}`, '.', '', null, undefined]) {
+    for (const wrong of [other, generateOpaqueToken(), `${other.split('.')[0]}.${signature}`, random!, `${random}.`, `.${signature}`, `${token}.x`, ` ${token}`, '.', '', null, undefined]) {
       await expect(verifySessionCsrfToken(wrong, 'session-1', secret), String(wrong)).resolves.toBe(false)
     }
     await expect(verifySessionCsrfToken(token, 'session-1', 'another-secret')).resolves.toBe(false)
@@ -36,41 +37,18 @@ describe('a token for one session', () => {
   })
 })
 
-describe('issueCsrfToken', () => {
-  it('returns a non-empty opaque token', () => {
-    const t = issueCsrfToken()
-    expect(typeof t).toBe('string')
-    expect(t.length).toBeGreaterThan(0)
-  })
-
-  it('returns a fresh token each call', () => {
-    expect(issueCsrfToken()).not.toBe(issueCsrfToken())
-  })
-
-  it('token is base64url-safe (no + or / characters)', () => {
-    for (let i = 0; i < 20; i++) {
-      const t = issueCsrfToken()
-      expect(t).not.toMatch(/[+/]/)
-    }
-  })
-
-  it('token encodes at least 32 bytes of entropy (≥43 base64url chars)', () => {
-    expect(issueCsrfToken().length).toBeGreaterThanOrEqual(43)
-  })
-})
-
 describe('verifyDoubleSubmit', () => {
   it('accepts an equal cookie/submitted pair', () => {
-    const t = issueCsrfToken()
+    const t = generateOpaqueToken()
     expect(verifyDoubleSubmit(t, t)).toBe(true)
   })
 
   it('rejects a mismatched pair', () => {
-    expect(verifyDoubleSubmit(issueCsrfToken(), issueCsrfToken())).toBe(false)
+    expect(verifyDoubleSubmit(generateOpaqueToken(), generateOpaqueToken())).toBe(false)
   })
 
   it('fails closed on a missing side', () => {
-    const t = issueCsrfToken()
+    const t = generateOpaqueToken()
     expect(verifyDoubleSubmit(null, t)).toBe(false)
     expect(verifyDoubleSubmit(t, null)).toBe(false)
     expect(verifyDoubleSubmit(undefined, t)).toBe(false)

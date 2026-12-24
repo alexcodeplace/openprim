@@ -2,49 +2,36 @@ import { sql } from 'drizzle-orm'
 import { Miniflare } from 'miniflare'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { Querier, TransactionalDatabase } from '@openprim/db'
-import { createD1Client } from '@openprim/db/sqlite/d1'
-import { createPgliteClient } from '../../db/src/postgres/pglite.js'
-import type { Actor } from './authz.js'
+import { d1 as openprimD1 } from '@openprim/db/d1'
+import { pglite } from '../../db/src/postgres/pglite.js'
+import { system, type Actor } from '@openprim/util/actor'
+import { getEntry } from './entries.js'
 import { exportContent, importContent, ContentMigrateError, type ContentArchive } from './migrate.js'
-import { contentModelForwardMigrationSql } from './migrations/content-model.js'
-import { contentRevisionsMigrationSql } from './revisions.js'
+import { registerContentTypes } from './register.js'
 import { contentSchema, type ContentSchema } from './schema.js'
-import { getBySlug } from './store.js'
-import { contentTaxonomyMigrationSql } from './taxonomy.js'
+import { pushSchema } from './tables.js'
 
 type Db = Querier<ContentSchema>
-const admin: Actor = { id: 'admin', canEditAny: true, canPublish: true, canManageTaxonomy: true }
+const admin: Actor = { ...system, userId: 'admin' }
+const types = [{ key: 'post', name: 'Post', public: true }, { key: 'page', name: 'Page', public: true, hierarchical: true }]
 const sanitize = (raw: string) => raw.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
 const day = (n: number) => `2026-03-${String(n).padStart(2, '0')}T10:00:00.000Z`
 const cleanups: (() => Promise<unknown>)[] = []
 afterEach(async () => { await Promise.all(cleanups.splice(0).map((cleanup) => cleanup())) })
 
-const POSTGRES_ENTRIES = `CREATE TABLE content_entries (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), slug text NOT NULL, type text NOT NULL,
-  title text NOT NULL, body text NOT NULL DEFAULT '', status text NOT NULL DEFAULT 'draft', visibility text NOT NULL DEFAULT 'public',
-  published_at timestamptz(3), author text NOT NULL, created_at timestamptz(3) NOT NULL DEFAULT now(), updated_at timestamptz(3) NOT NULL DEFAULT now());
-  CREATE UNIQUE INDEX content_entries_type_slug_uq ON content_entries (type, slug)`
-const D1_TABLES = [
-  `CREATE TABLE content_entries (id TEXT PRIMARY KEY, slug TEXT NOT NULL, type TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL,
-    status TEXT NOT NULL, visibility TEXT NOT NULL, published_at TEXT, author TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
-  'CREATE UNIQUE INDEX content_entries_type_slug_uq ON content_entries (type, slug)',
-  'CREATE TABLE content_terms (id TEXT PRIMARY KEY, taxonomy TEXT NOT NULL, slug TEXT NOT NULL, name TEXT NOT NULL, parent_id TEXT, depth INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, host_session_id TEXT)',
-  'CREATE TABLE content_entry_terms (entry_id TEXT NOT NULL, term_id TEXT NOT NULL, PRIMARY KEY (entry_id, term_id))',
-]
-
 async function postgres(): Promise<Db> {
-  const db = createPgliteClient({ schema: contentSchema })
+  const db = pglite(contentSchema)
   cleanups.push(() => db.$client.close())
-  const statements = [POSTGRES_ENTRIES, ...contentModelForwardMigrationSql('postgres'), contentRevisionsMigrationSql(), contentTaxonomyMigrationSql()]
-  for (const statement of statements) await db.$client.exec(statement)
+  await pushSchema(db)
   return db as unknown as Db
 }
 
 async function d1(): Promise<Db> {
   const worker = new Miniflare({ modules: true, script: 'export default { fetch() { return new Response("ok") } }', d1Databases: ['DB'] })
   cleanups.push(() => worker.dispose())
-  const db = createD1Client<ContentSchema>(await worker.getD1Database('DB'), { schema: contentSchema })
-  for (const statement of [...D1_TABLES, ...contentModelForwardMigrationSql('d1')]) await db.execute(sql.raw(statement))
+  const db = openprimD1<ContentSchema>(await worker.getD1Database('DB'), contentSchema)
+  await pushSchema(db)
   return db as unknown as Db
 }
 
@@ -85,11 +72,11 @@ describe.each([['Postgres', postgres], ['D1', d1]] as const)('restoring an archi
   it('brings everything back into an empty database from a file', async () => {
     const db = await open()
     await site(db)
-    const archive = asFile(await exportContent(db, { actor: admin }))
+    const archive = asFile(await exportContent(db, admin))
     expect(archive.entries.map(({ sticky }) => sticky)).toEqual([false, false, false, false])
     const empty = await open()
-    expect(await importContent(empty, archive, { actor: admin, mode: 'merge', sanitize })).toEqual({ imported: 4, skipped: 0, conflicts: [] })
-    const again = await exportContent(empty, { actor: admin })
+    expect(await importContent(empty, admin, archive, { mode: 'merge', sanitize })).toEqual({ imported: 4, skipped: 0, conflicts: [] })
+    const again = await exportContent(empty, admin)
     expect(content(again).entries).toEqual(content(archive).entries)
     expect(again.entries[0]!.terms.map((each) => each.slug)).toEqual(['live', 'albums'])
   })
@@ -97,21 +84,21 @@ describe.each([['Postgres', postgres], ['D1', d1]] as const)('restoring an archi
   it('reads an archive of an earlier version, which has the terms only on the entries', async () => {
     const db = await open()
     await site(db)
-    const { terms: _terms, ...archive } = asFile(await exportContent(db, { actor: admin }))
+    const { terms: _terms, ...archive } = asFile(await exportContent(db, admin))
     // The parent of a category was never in those archives.
     const empty = await open()
     await term(empty, 101, 'category', 'music')
-    expect((await importContent(empty, archive, { actor: admin, mode: 'merge', sanitize })).conflicts).toEqual([])
-    expect((await exportContent(empty, { actor: admin })).entries[0]!.terms.map((each) => each.slug)).toEqual(['live', 'albums'])
+    expect((await importContent(empty, admin, archive, { mode: 'merge', sanitize })).conflicts).toEqual([])
+    expect((await exportContent(empty, admin)).entries[0]!.terms.map((each) => each.slug)).toEqual(['live', 'albums'])
   })
 
   it('leaves out an entry whose category cannot be restored, and says so', async () => {
     const db = await open()
     await site(db)
-    const archive = asFile(await exportContent(db, { actor: admin }))
+    const archive = asFile(await exportContent(db, admin))
     archive.terms = archive.terms?.filter((each) => each.slug !== 'music')
     const empty = await open()
-    const report = await importContent(empty, archive, { actor: admin, mode: 'merge', sanitize })
+    const report = await importContent(empty, admin, archive, { mode: 'merge', sanitize })
     expect(report).toMatchObject({ imported: 3, skipped: 1 })
     expect(report.conflicts).toEqual([expect.stringMatching(/^post\/first: category\/albums .*parent/)])
   })
@@ -119,115 +106,131 @@ describe.each([['Postgres', postgres], ['D1', d1]] as const)('restoring an archi
   it('needs the right to manage terms when the archive adds some', async () => {
     const db = await open()
     await site(db)
-    const archive = asFile(await exportContent(db, { actor: admin }))
+    const archive = asFile(await exportContent(db, admin))
     const empty = await open()
-    await expect(importContent(empty, archive, { actor: { ...admin, canManageTaxonomy: false }, mode: 'merge', sanitize })).rejects.toMatchObject({ name: 'ContentAuthzError' })
+    await expect(importContent(empty, { userId: 'admin', capabilities: ['content.import'] }, archive, { mode: 'merge', sanitize })).rejects.toMatchObject({ name: 'PermissionDeniedError' })
     expect(await count(empty, 'content_entries')).toBe(0)
   })
 
   it('updates every column of an older entry', async () => {
     const db = await open()
     await site(db)
-    const archive = asFile(await exportContent(db, { actor: admin }))
+    const archive = asFile(await exportContent(db, admin))
     await db.execute(sql`UPDATE content_entries SET excerpt = 'Old', menu_order = 0, format = NULL, updated_at = ${day(1)} WHERE id = ${id(1)}`)
     await db.execute(sql`DELETE FROM content_entry_terms`)
-    expect(await importContent(db, archive, { actor: admin, mode: 'merge', sanitize })).toMatchObject({ imported: 1, skipped: 3, conflicts: [] })
-    expect(content(await exportContent(db, { actor: admin }))).toEqual(content(archive))
+    expect(await importContent(db, admin, archive, { mode: 'merge', sanitize })).toMatchObject({ imported: 1, skipped: 3, conflicts: [] })
+    expect(content(await exportContent(db, admin))).toEqual(content(archive))
   })
 
   it('binds entries to the types and statuses as this site has them now', async () => {
     const db = await open()
     await site(db)
-    const archive = asFile(await exportContent(db, { actor: admin }))
+    const archive = asFile(await exportContent(db, admin))
     const other = await open()
     for (const [table, key, revision] of [['content_type_definitions', 'post', 3], ['content_status_definitions', 'published', 2]] as const) {
       await other.execute(sql`INSERT INTO ${sql.identifier(table)} (key, origin, version, active, current_revision, canonical_hash, definition, created_at, updated_at)
         VALUES (${key}, 'db', ${revision}, true, ${revision}, 'hash', '{}', ${day(1)}, ${day(1)})`)
     }
-    await importContent(other, archive, { actor: admin, mode: 'merge', sanitize })
-    expect((await exportContent(other, { actor: admin })).entries.map((each) => [each.slug, each.typeDefinitionRevision, each.statusDefinitionRevision]))
+    await importContent(other, admin, archive, { mode: 'merge', sanitize })
+    expect((await exportContent(other, admin)).entries.map((each) => [each.slug, each.typeDefinitionRevision, each.statusDefinitionRevision]))
       .toEqual([['first', 3, 2], ['about', 1, 2], ['team', 1, 1], ['gone', 3, 1]])
   })
 
   it('takes the author for an entry that does not say who edited it last', async () => {
     const db = await open()
     await site(db)
-    const archive = asFile(await exportContent(db, { actor: admin }))
+    const archive = asFile(await exportContent(db, admin))
     archive.entries[0]!.lastEditedBy = ''
     const other = await open()
-    expect(await importContent(other, archive, { actor: admin, mode: 'merge', sanitize })).toMatchObject({ imported: 4, conflicts: [] })
-    expect((await exportContent(other, { actor: admin })).entries[0]!.lastEditedBy).toBe('writer')
+    expect(await importContent(other, admin, archive, { mode: 'merge', sanitize })).toMatchObject({ imported: 4, conflicts: [] })
+    expect((await exportContent(other, admin)).entries[0]!.lastEditedBy).toBe('writer')
   })
 
   it('keeps an entry under its parent when the parent is here under another id', async () => {
     const db = await open()
     await site(db)
-    const archive = asFile(await exportContent(db, { actor: admin }))
+    const archive = asFile(await exportContent(db, admin))
     const other = await open()
     await entry(other, 50, 'about', { type: 'page', publishedAt: day(3) })
-    expect(await importContent(other, archive, { actor: admin, mode: 'merge', sanitize })).toMatchObject({ imported: 3, skipped: 1, conflicts: [] })
-    expect((await exportContent(other, { actor: admin })).entries.find((each) => each.slug === 'team')!.parentId).toBe(id(50))
+    expect(await importContent(other, admin, archive, { mode: 'merge', sanitize })).toMatchObject({ imported: 3, skipped: 1, conflicts: [] })
+    expect((await exportContent(other, admin)).entries.find((each) => each.slug === 'team')!.parentId).toBe(id(50))
   })
 
   it('does not write two entries over one when an address has moved on', async () => {
     const db = await open()
     await site(db)
-    const archive = asFile(await exportContent(db, { actor: admin }))
+    const archive = asFile(await exportContent(db, admin))
     const [first] = archive.entries
     archive.entries = [{ ...first!, slug: 'first-old', updatedAt: day(9) as never }, { ...first!, id: id(60), title: 'Second', updatedAt: day(9) as never }]
-    const run = () => importContent(db, archive, { actor: admin, mode: 'merge', sanitize })
+    const run = () => importContent(db, admin, archive, { mode: 'merge', sanitize })
+    await registerContentTypes(db, types)
     expect(await run()).toMatchObject({ imported: 1, conflicts: [expect.stringMatching(/^post\/first: slug/)] })
-    expect(await getBySlug(db, 'post', 'first-old', admin)).toMatchObject({ id: id(1), title: 'Title of first' })
+    expect(await getEntry(db, admin, { type: 'post', slug: 'first-old' })).toMatchObject({ id: id(1), title: 'Title of first' })
     expect(await run()).toMatchObject({ imported: 1, conflicts: [] })
-    expect(await getBySlug(db, 'post', 'first', admin)).toMatchObject({ id: id(60), title: 'Second' })
+    expect(await getEntry(db, admin, { type: 'post', slug: 'first' })).toMatchObject({ id: id(60), title: 'Second' })
   })
 
   it.each([['menuOrder', 'last'], ['commentStatus', 'maybe'], ['sticky', 'yes'], ['featuredMedia', 'image.png']])('leaves out an entry whose %s does not fit, and imports the others', async (field, value) => {
     const db = await open()
     await site(db)
-    const archive = asFile(await exportContent(db, { actor: admin }))
+    const archive = asFile(await exportContent(db, admin))
     Object.assign(archive.entries[3]!, { [field]: value })
-    expect(await importContent(await open(), archive, { actor: admin, mode: 'merge', sanitize }))
+    expect(await importContent(await open(), admin, archive, { mode: 'merge', sanitize }))
       .toMatchObject({ imported: 3, skipped: 1, conflicts: [expect.stringContaining(`post/gone: ${field}`)] })
+  })
+
+  it('gives a protected entry another type only for somebody who may read it', async () => {
+    const db = await open()
+    await site(db)
+    await registerContentTypes(db, types)
+    await db.execute(sql`INSERT INTO content_password_credentials (entry_id, credential_version, credential, created_at, updated_at) VALUES (${id(1)}, 'v1', 'stored-credential', ${day(1)}, ${day(1)})`)
+    const archive = asFile(await exportContent(db, admin))
+    Object.assign(archive.entries[0]!, { type: 'page', updatedAt: day(20) })
+    const restore = (...more: string[]) => importContent(db, { userId: 'helper', capabilities: ['content.import', 'content.manageTerms', 'page.readProtected', ...more] }, archive, { mode: 'merge', sanitize })
+    expect(await restore()).toEqual({ imported: 0, skipped: 4, conflicts: [expect.stringContaining('page/first: type')] })
+    expect((await getEntry(db, null, { type: 'post', slug: 'first' }))?.id).toBe(id(1))
+    expect(await restore('post.readProtected')).toMatchObject({ imported: 1, conflicts: [] })
+    expect(await getEntry(db, null, { type: 'page', slug: 'first' })).toMatchObject({ id: id(1), passwordProtected: true, body: '' })
   })
 
   it('exports whether an entry has a password, and restores it closed where the password is not known', async () => {
     const db = await open()
     await site(db)
     await db.execute(sql`INSERT INTO content_password_credentials (entry_id, credential_version, credential, created_at, updated_at) VALUES (${id(1)}, 'v1', 'stored-credential', ${day(1)}, ${day(1)})`)
-    const archive = asFile(await exportContent(db, { actor: admin }))
+    const archive = asFile(await exportContent(db, admin))
     expect(archive.entries.map((each) => each.passwordProtected)).toEqual([true, false, false, false])
     expect(JSON.stringify(archive)).not.toContain('stored-credential')
     const empty = await open()
-    expect(await importContent(empty, archive, { actor: admin, mode: 'merge', sanitize })).toEqual({ imported: 4, skipped: 0, conflicts: [], closed: ['post/first'] })
-    expect((await exportContent(empty, { actor: admin })).entries[0]!.visibility).toBe('private')
-    expect(await getBySlug(empty, 'post', 'first', null)).toBeNull()
-    expect(await getBySlug(empty, 'page', 'about', null)).toMatchObject({ visibility: 'public' })
+    expect(await importContent(empty, admin, archive, { mode: 'merge', sanitize })).toEqual({ imported: 4, skipped: 0, conflicts: [], closed: ['post/first'] })
+    expect((await exportContent(empty, admin)).entries[0]!.visibility).toBe('private')
+    await registerContentTypes(empty, types)
+    expect(await getEntry(empty, null, { type: 'post', slug: 'first' })).toBeNull()
+    expect(await getEntry(empty, null, { type: 'page', slug: 'about' })).toMatchObject({ visibility: 'public' })
   })
 })
 
 describe('replacing all content', () => {
-  const replace = (db: Db, archive: ContentArchive) => importContent(db as unknown as TransactionalDatabase<ContentSchema>, archive, { actor: admin, mode: 'replace', sanitize })
+  const replace = (db: Db, archive: ContentArchive) => importContent(db as unknown as TransactionalDatabase<ContentSchema>, admin, archive, { mode: 'replace', sanitize })
 
   it('gives back exactly what the archive holds, terms included', async () => {
     const db = await postgres()
     await site(db)
-    const archive = asFile(await exportContent(db, { actor: admin }))
+    const archive = asFile(await exportContent(db, admin))
     await entry(db, 9, 'new-since-then', { terms: [103] })
     await db.execute(sql`UPDATE content_entries SET title = 'Changed', slug = 'changed' WHERE id = ${id(1)}`)
     await db.execute(sql`UPDATE content_terms SET name = 'Changed' WHERE id = ${id(102)}`)
     await db.execute(sql`DELETE FROM content_entry_terms WHERE term_id = ${id(102)}`)
     expect(await replace(db, archive)).toEqual({ imported: 4, skipped: 0, conflicts: [] })
-    expect(content(await exportContent(db, { actor: admin }))).toEqual(content(archive))
+    expect(content(await exportContent(db, admin))).toEqual(content(archive))
   })
 
   it('gives back the same into an empty database', async () => {
     const db = await postgres()
     await site(db)
-    const archive = asFile(await exportContent(db, { actor: admin }))
+    const archive = asFile(await exportContent(db, admin))
     const empty = await postgres()
     await replace(empty, archive)
-    expect(content(await exportContent(empty, { actor: admin }))).toEqual(content(archive))
+    expect(content(await exportContent(empty, admin))).toEqual(content(archive))
   })
 
   it('keeps the versions and the password of an entry that stays', async () => {
@@ -235,19 +238,20 @@ describe('replacing all content', () => {
     await site(db)
     await db.execute(sql`INSERT INTO content_password_credentials (entry_id, credential_version, credential) VALUES (${id(1)}, 'v1', 'stored-credential')`)
     await db.execute(sql`INSERT INTO content_revisions (entry_id, title, body, slug, type, editor) VALUES (${id(1)}, 'Before', '', 'first', 'post', 'editor')`)
-    const archive = asFile(await exportContent(db, { actor: admin }))
+    const archive = asFile(await exportContent(db, admin))
     expect(await replace(db, archive)).toEqual({ imported: 4, skipped: 0, conflicts: [] })
     expect([await count(db, 'content_revisions'), await count(db, 'content_password_credentials')]).toEqual([1, 1])
-    expect(await getBySlug(db, 'post', 'first', null)).toMatchObject({ passwordProtected: true, body: '' })
+    await registerContentTypes(db, types)
+    expect(await getEntry(db, null, { type: 'post', slug: 'first' })).toMatchObject({ passwordProtected: true, body: '' })
   })
 
   it('swaps the addresses of two entries back', async () => {
     const db = await postgres()
     await site(db)
-    const archive = asFile(await exportContent(db, { actor: admin }))
+    const archive = asFile(await exportContent(db, admin))
     for (const [n, slug] of [[2, 'x'], [3, 'about'], [2, 'team']] as const) await db.execute(sql`UPDATE content_entries SET slug = ${slug} WHERE id = ${id(n)}`)
     await replace(db, archive)
-    expect(content(await exportContent(db, { actor: admin }))).toEqual(content(archive))
+    expect(content(await exportContent(db, admin))).toEqual(content(archive))
   })
 
   it.each<[string, (archive: ContentArchive) => void]>([
@@ -262,11 +266,11 @@ describe('replacing all content', () => {
   ])('deletes nothing when the archive has %s', async (_what, damage) => {
     const db = await postgres()
     await site(db)
-    const archive = asFile(await exportContent(db, { actor: admin }))
-    const before = content(await exportContent(db, { actor: admin }))
+    const archive = asFile(await exportContent(db, admin))
+    const before = content(await exportContent(db, admin))
     damage(archive)
     await expect(replace(db, archive)).rejects.toBeInstanceOf(ContentMigrateError)
-    expect(content(await exportContent(db, { actor: admin }))).toEqual(before)
+    expect(content(await exportContent(db, admin))).toEqual(before)
     await expect(replace(db, archive)).rejects.toThrow(/nothing was deleted/)
   })
 })

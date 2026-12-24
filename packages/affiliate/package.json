@@ -5,17 +5,16 @@
     "access": "public",
     "registry": "https://registry.npmjs.org/"
   },
-  "description": "Referral links, commissions, fraud checks and payouts for a partner program.",
+  "description": "Affiliate and referral program for TypeScript apps: links, commissions and payouts with Stripe or PayPal. Drizzle and Postgres.",
   "homepage": "https://openprim.net/packages/affiliate",
   "keywords": [
-    "affiliate-program",
-    "referral-program",
-    "referral-links",
     "affiliate",
+    "affiliate-program",
     "referral",
+    "referral-program",
     "commission",
     "payouts",
-    "fraud-detection",
+    "stripe",
     "typescript",
     "drizzle",
     "postgres"
@@ -56,21 +55,6 @@
       "types": "./dist/payouts.d.ts",
       "import": "./dist/payouts.js",
       "default": "./dist/payouts.js"
-    },
-    "./programs": {
-      "types": "./dist/programs.d.ts",
-      "import": "./dist/programs.js",
-      "default": "./dist/programs.js"
-    },
-    "./conversions": {
-      "types": "./dist/conversions.d.ts",
-      "import": "./dist/conversions.js",
-      "default": "./dist/conversions.js"
-    },
-    "./welcome": {
-      "types": "./dist/welcome.d.ts",
-      "import": "./dist/welcome.js",
-      "default": "./dist/welcome.js"
     }
   },
   "scripts": {
@@ -98,8 +82,5 @@
     "typescript": "catalog:",
     "@types/node": "22.20.1",
     "vitest": "catalog:"
-  },
-  "optionalDependencies": {
-    "@openprim/commerce-promotions": "workspace:^"
   }
 }

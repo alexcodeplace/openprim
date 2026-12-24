@@ -1,22 +1,25 @@
 import { and, eq, gt, inArray, isNotNull, like, lt, sql } from 'drizzle-orm'
 import {
-  type ChargeRequest, confirmRefund, confirmRefundFailed, confirmSettlement, ingestWebhook, type LedgerSeam, type PaymentProvider, type RefundRequest,
+  type ChargeRequest, confirmRefund, confirmRefundFailed, confirmSettlement, ingestWebhook, type PaymentProvider, type RefundRequest,
 } from '@openprim/billing'
 import type { FulfillmentPorts, FulfillmentResult } from '@openprim/commerce-fulfillment'
 import {
   failOrder, getOrderById, isOrderIdempotencyConflictError, lineRefundStates, markPaid, order, type Order, OrderNotFoundError, type OrderStatus, OrderValidationError, refundIntent,
 } from '@openprim/commerce-orders'
 import { executeRefund, MADE_ELSEWHERE, recordRefund, recordRefundFailed, type RefundLine } from '@openprim/commerce-orders/returns'
-import type { PostgresTransaction, Querier, Transaction, TransactionalDatabase } from '@openprim/db'
-import { appendEntry, ledgerEntries } from '@openprim/ledger'
+import type { PostgresTransaction, Querier, TransactionalDatabase } from '@openprim/db'
+import { dbLedger, ledgerEntries } from '@openprim/ledger'
+import { type Actor, can, system } from '@openprim/util/actor'
 import { buildChargeKey, parseOrderId } from './charge-key.js'
 import { CheckoutRequestConflictError, CheckoutSetupError } from './errors.js'
 import { keepPayment } from './one-per-cart.js'
 import { checkoutPayment, type PaymentsDbSchema } from './payments-schema.js'
+import { releaseCode } from './promo-code.js'
+import { quoteCheckout } from './quote.js'
 import { RefundOpenError } from './refund-open.js'
 import { checkoutCart } from './schema.js'
 import { startCheckoutWith } from './start.js'
-import type { CheckoutDeps, CheckoutInput, OpenPayment, OpenPayments } from './types.js'
+import type { CheckoutDeps, CheckoutInput, CheckoutQuote, OpenPayment, OpenPayments } from './types.js'
 
 /** What every checkout with a payment provider takes. */
 export type ProviderCheckoutSetup<S extends PaymentsDbSchema, Payments> = {
@@ -27,10 +30,16 @@ export type ProviderCheckoutSetup<S extends PaymentsDbSchema, Payments> = {
    * a line twice. `(order) => fulfillOrder(ports, order, { automatic: true })` does all of that.
    */
   deliver: (order: Order) => Promise<FulfillmentResult | void>
+  /**
+   * What shipping costs, for example `490n`. With tax, when the prices of the cart have it. Null means that the buyer has to choose
+   * first. It runs in the transaction that makes the order, so read your own tables here and don't wait for a carrier. Without it,
+   * shipping costs nothing.
+   */
+  shipping?: CheckoutDeps<S>['shipping']
   /** Runs once per order, in the transaction that marks it paid. Sell here what you had reserved. */
-  onSettle?: (tx: Transaction<S>, order: Order) => Promise<void>
-  /** Runs once per order, in the transaction that marks it failed. Give back here what you held for it, such as stock or a voucher. */
-  onFail?: (tx: Transaction<S>, order: Order) => Promise<void>
+  onSettle?: (tx: PostgresTransaction<S>, order: Order) => Promise<void>
+  /** Runs once per order, in the transaction that marks it failed. Give back here what you held for it, such as stock. */
+  onFail?: (tx: PostgresTransaction<S>, order: Order) => Promise<void>
   /**
    * A cart has one open payment, also in two tabs: before it gets a second order, the payment of the first one is ended, or the first
    * order counts. It needs the ID of the buyer's cart in `cart.id`. Set it to false if yours has none.
@@ -51,7 +60,7 @@ export type Gateway = {
   name: string
   /** Where a person looks at money that the provider took back. */
   disputes: string
-  payments: Pick<PaymentProvider, 'refund' | 'reconcileRefund'>
+  payments: Pick<PaymentProvider, 'refund' | 'reconcileRefund' | 'checkAmount'>
   /** Starts a payment. The same key gives the same payment. */
   charge(request: ChargeRequest, orderId: string): Promise<{ paymentId: string; clientSecret: string }>
   /**
@@ -71,9 +80,9 @@ export type Gateway = {
 }
 
 /** `status` is COMPLETED, FAILED or CANCELLED. Any other one means that the provider still works on it. */
-export type ListedRefund = { id: string; status: string; amount: number; currency: string; reference?: string }
+export type ListedRefund = { id: string; status: string; amount: bigint; currency: string; reference?: string }
 
-type Money = { providerRef: string; amount: number; currency: string; refundedAmount?: number; refunds?: ListedRefund[] }
+type Money = { providerRef: string; amount: bigint; currency: string; refundedAmount?: bigint; refunds?: ListedRefund[] }
 export type Reading =
   | ({ kind: 'settled' | 'refunded' } & Money)
   | { kind: 'requires_client_action'; clientSecret: string }
@@ -95,9 +104,6 @@ export type About = {
   needsMoney?: boolean
 }
 
-/** Who does it: what your sign-in returns. */
-export type CheckoutUser = { userId: string; capabilities: Iterable<string> }
-
 /** Show the buyer this status. With a `clientSecret` they still have to pay: PayPal's page, or the secret for Stripe's form. */
 export type CheckoutPaymentState = { status: OrderStatus; clientSecret?: string }
 
@@ -105,8 +111,6 @@ type Db = TransactionalDatabase<PaymentsDbSchema>
 
 /** Only a refund that was asked for through `refund` has this mark, and only one with the mark is ever sent. */
 const ASKED = 'checkout-refund:'
-/** The permission that `refund` and `markDelivered` need. */
-const MANAGE = 'orders.manage'
 const MINUTE = 60_000
 const DAY = 24 * 60 * MINUTE
 /** As long as `executeRefund` sends a refund again. */
@@ -116,13 +120,11 @@ const DELIVERED: ReadonlySet<OrderStatus> = new Set(['fulfilled', 'completed', '
 const ORDER_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 
 /** The order's ID as PostgreSQL writes it, if this user may change the order. For anyone else it doesn't exist. */
-function orderFor(user: CheckoutUser, orderId: string): string {
-  if (![...user.capabilities].includes(MANAGE) || !ORDER_ID.test(orderId)) throw new OrderNotFoundError(orderId)
+function orderFor(user: Actor, orderId: string): string {
+  if (!can(user, 'orders.manage') || !ORDER_ID.test(orderId)) throw new OrderNotFoundError(orderId)
   if (typeof user.userId !== 'string' || !user.userId.trim()) throw new OrderValidationError('userId')
   return orderId.toLowerCase()
 }
-
-const ledger: LedgerSeam = { appendEntry }
 
 /** The checkouts of each database. PayPal and Stripe share the carts of a shop, so one has to find a payment of the other. */
 const shops = new WeakMap<object, Map<string, Shop>>()
@@ -140,7 +142,7 @@ export function providerCheckout<S extends PaymentsDbSchema, Payments>(setup: Pr
   const { deliver, report = console.error } = setup
   const db = setup.db as unknown as Db
   const { name } = gateway
-  const { onSettle, onFail } = setup as unknown as Pick<CheckoutDeps<PaymentsDbSchema>, 'onSettle' | 'onFail'>
+  const { shipping, onSettle, onFail } = setup as unknown as Pick<CheckoutDeps<PaymentsDbSchema>, 'shipping' | 'onSettle' | 'onFail'>
   /** The order, when it is paid with this provider. */
   const paidHere = (orderId: string) => and(eq(checkoutPayment.orderId, orderId), eq(checkoutPayment.provider, gateway.provider))
   const unchecked = (orderId: string, error: unknown) => `Order ${orderId} could not be checked at ${name}: ${messageOf(error)}. It is tried again`
@@ -179,15 +181,19 @@ export function providerCheckout<S extends PaymentsDbSchema, Payments>(setup: Pr
     cancelCharge: async (payment) => ({ kind: kindOf(await (await shopOf(parseOrderId(payment.chargeKey))).gateway.giveUp(payment)) }),
   }
   const startDeps: CheckoutDeps<PaymentsDbSchema> = {
-    db, provider, ledger,
+    db, provider, shipping,
     // The provider makes one payment per key, so nothing has to stop a second request.
     intentStore: { claimIntent: async () => 'won' as const, recordProviderRef: async () => {}, markIntentSettled: async () => {}, listUnsettledIntents: async () => [] },
-    // Only a payment that needs no approval is delivered there, and these always need one.
+    // Only an order that costs nothing is paid there. `finish` delivers it, as every other one.
+    onSettle,
     fulfillment: {} as FulfillmentPorts,
     // A new order can end one of the other checkout. What was held for that one is given back there.
     onFail: async (tx, failed) => { await (await shopOf(failed.id, tx as unknown as Querier<PaymentsDbSchema>)).onFail?.(tx, failed) },
     ...(setup.onePerCart === false ? {} : { onePerCart: openPayments }),
   }
+
+  /** What the buyer would pay, for the page of the cart, as `start` works it out. It makes no order, and a promo code stays unused. */
+  const quote = (input: Omit<CheckoutInput, 'idempotencyKey' | 'total'>): Promise<CheckoutQuote> => quoteCheckout(startDeps, input)
 
   /** Makes the order and gives the buyer what they need to pay. Repeat it with the same `idempotencyKey`. */
   async function start(input: CheckoutInput): Promise<{ orderId: string } & CheckoutPaymentState> {
@@ -206,7 +212,7 @@ export function providerCheckout<S extends PaymentsDbSchema, Payments>(setup: Pr
     // The first order of the cart counts, and the buyer has paid it with the other provider.
     if (open && open.provider !== gateway.provider) return { orderId, status: (await (await shopOf(orderId)).finish(orderId))?.status ?? open.status }
     if (open?.status === 'charging' && !open.paymentId) {
-      const charged = await provider.charge({ chargeKey: buildChargeKey(orderId), amount: Number(open.total), currency: open.currency })
+      const charged = await provider.charge({ chargeKey: buildChargeKey(orderId), amount: open.total, currency: open.currency })
       if (startDeps.onePerCart && charged.providerRef) await keepPayment(startDeps, startDeps.onePerCart, orderId, charged.providerRef)
     }
     return { orderId, ...(await finish(orderId) ?? { status: 'charging' }) }
@@ -227,7 +233,7 @@ export function providerCheckout<S extends PaymentsDbSchema, Payments>(setup: Pr
 
   /** Your webhook route. The provider sends an event again after any answer that isn't 2xx. */
   const webhook = (request: Request): Promise<Response> => ingestWebhook(request, {
-    provider, ledger, db,
+    provider, ledger: dbLedger(db),
     // Every event only starts a new look at the provider, so a repeated one does no harm.
     dedupStore: { claim: async () => 'won', markProcessed: async () => {} },
     dispatch: async (event) => {
@@ -273,14 +279,13 @@ export function providerCheckout<S extends PaymentsDbSchema, Payments>(setup: Pr
 
   /** Two runs at once take different orders. One that is cut off has taken no order that it did not get to. */
   async function takeNext(): Promise<string | undefined> {
-    const found = await db.execute(sql`
+    const [row] = await db.execute<{ order_id: string }>(sql`
       UPDATE checkout_payment SET checked_at = now() WHERE order_id = (
         SELECT order_id FROM checkout_payment
         WHERE provider = ${gateway.provider} AND checked_at < now() - CASE WHEN created_at < now() - interval '4 hours' THEN interval '1 hour' ELSE interval '4 minutes' END AND order_id IN (
           SELECT order_id FROM checkout_payment WHERE NOT done UNION SELECT order_id FROM refund_intent WHERE status = 'pending')
         ORDER BY checked_at LIMIT 1 FOR UPDATE SKIP LOCKED)
       RETURNING order_id`)
-    const [row] = (Array.isArray(found) ? found : (found as { rows: unknown[] }).rows) as Array<{ order_id: string }>
     return row?.order_id
   }
 
@@ -305,7 +310,7 @@ export function providerCheckout<S extends PaymentsDbSchema, Payments>(setup: Pr
    * After a `RefundOpenError` the refund is saved and gets finished by itself, so nobody should refund it at the provider too.
    * Every other error means that no money was sent.
    */
-  async function refund(user: CheckoutUser, given: string, lines: RefundLine[], operationId: string): Promise<{ kind: 'refunded' | 'pending' }> {
+  async function refund(user: Actor, given: string, lines: RefundLine[], operationId: string): Promise<{ kind: 'refunded' | 'pending' }> {
     const orderId = orderFor(user, given)
     if (typeof operationId !== 'string' || !operationId.trim()) throw new OrderValidationError('operationId')
     const operation = ASKED + operationId
@@ -313,6 +318,10 @@ export function providerCheckout<S extends PaymentsDbSchema, Payments>(setup: Pr
       // First see what went back at the provider already, so nobody gets more than they paid.
       const found = await lookAndTell(orderId)
       if (!found) throw new OrderNotFoundError(orderId)
+      // Before the refund is saved, because one that the provider can never make would stay open.
+      const [asked] = await db.select({ currency: order.currency }).from(order).where(eq(order.id, orderId))
+      const sum = lines.reduce((all, { amount }) => all + amount, 0n)
+      if (asked && sum > 0n) gateway.payments.checkAmount?.(sum, asked.currency)
       // Whatever happens from here on, the timer looks at the order again. A repeated call changes nothing about who asked first.
       await db.update(checkoutPayment).set({ done: false, refundedBy: sql`CASE
         WHEN EXISTS (SELECT 1 FROM refund_intent WHERE refund_intent.order_id = ${orderId}::uuid AND refund_intent.operation_id = ${operation}) THEN ${checkoutPayment.refundedBy}
@@ -333,7 +342,7 @@ export function providerCheckout<S extends PaymentsDbSchema, Payments>(setup: Pr
    * You decided what the buyer still gets, after money went back before the delivery. Nothing of this order is delivered by itself
    * any more. `user` needs the permission `orders.manage`.
    */
-  async function markDelivered(user: CheckoutUser, given: string): Promise<void> {
+  async function markDelivered(user: Actor, given: string): Promise<void> {
     const orderId = orderFor(user, given)
     const paid = await db.update(checkoutPayment).set({ delivered: true, done: false })
       .where(and(paidHere(orderId), isNotNull(checkoutPayment.captureId))).returning({ orderId: checkoutPayment.orderId })
@@ -344,12 +353,12 @@ export function providerCheckout<S extends PaymentsDbSchema, Payments>(setup: Pr
   async function send(orderId: string, lines: RefundLine[], operationId: string, held: ReadonlySet<string>): Promise<{ kind: 'refunded' | 'pending' }> {
     if (!operationId.startsWith(ASKED)) throw new Error(`Refund "${operationId}" of order ${orderId} was not asked for`)
     let made: ListedRefund | undefined
-    const before = await executeRefund(db, orderId, lines, async (request) => {
+    const before = await executeRefund(db, system, orderId, lines, async (request) => {
       if (held.has(request.refundId)) return { kind: 'pending' }
       made = await gateway.refund({ ...request, providerChargeId: request.chargeKey }) ?? undefined
       // `save` marks it as made, in the transaction that books it.
       return { kind: 'pending' }
-    }, { isAdmin: true }, { operationId })
+    }, { operationId })
     if (before.kind === 'refunded') return { kind: 'refunded' }
     await lookAndTell(orderId, made ? { made } : {})
     return { kind: made ? 'refunded' : 'pending' }
@@ -389,7 +398,7 @@ export function providerCheckout<S extends PaymentsDbSchema, Payments>(setup: Pr
     if (!row) return null
     let reading: Reading = null
     if (row.paymentId) {
-      const request = { chargeKey: buildChargeKey(orderId), providerRef: row.paymentId, amount: Number(row.total), currency: row.currency }
+      const request = { chargeKey: buildChargeKey(orderId), providerRef: row.paymentId, amount: row.total, currency: row.currency }
       const waits = row.status === 'charging'
       reading = await gateway.read(request, waits)
       // End the payment before the order, so that nobody can pay for an order that has failed.
@@ -414,20 +423,22 @@ export function providerCheckout<S extends PaymentsDbSchema, Payments>(setup: Pr
     let openElsewhere = false
     /** Our refunds that the provider has and still works on. */
     const held = new Set<string>()
-    let back = 0
+    let back = 0n
 
     if (money) {
-      await confirmSettlement(chargeKey, money, { ledger, db: tx })
+      await confirmSettlement(chargeKey, money, { ledger: dbLedger(tx) })
       if (before.status === 'charging') {
-        await markPaid(tx, orderId, money.providerRef)
-        await tellHost(tx, orderId, onSettle)
+        if (await markPaid(tx, orderId, money.providerRef)) await tellHost(tx, orderId, onSettle)
       }
     } else if (before.status === 'charging') {
       // An order with a payment fails only after that payment has ended, so that nobody can pay it later.
       const abandoned = reading === null && !own.paymentId && Date.now() - own.createdAt.getTime() > DAY
       if (reading?.kind === 'failed' || abandoned) {
-        await failOrder(tx, orderId, `${gateway.provider}: ${reading?.kind === 'failed' ? reading.reason ?? 'refused' : 'abandoned'}`)
-        await tellHost(tx, orderId, onFail)
+        const reason = reading?.kind === 'failed' ? reading.reason ?? 'refused' : 'abandoned'
+        if (await failOrder(tx, orderId, `${gateway.provider}: ${reason}`)) {
+          await releaseCode(tx, orderId)
+          await tellHost(tx, orderId, onFail)
+        }
       }
     }
 
@@ -455,8 +466,8 @@ export function providerCheckout<S extends PaymentsDbSchema, Payments>(setup: Pr
         }
         back += refund.amount
         // The refunds of an order that was never paid are only in the ledger.
-        if (lost) await confirmRefund(`refund:${chargeKey}:${refund.id}`, { chargeKey, amount: refund.amount, currency: refund.currency }, { ledger, db: tx })
-        else await recordRefund(tx, { orderId, providerRef: refund.id, amount: BigInt(refund.amount), ...(intentId ? { intentId } : {}) })
+        if (lost) await confirmRefund(`refund:${chargeKey}:${refund.id}`, { chargeKey, amount: refund.amount, currency: refund.currency }, { ledger: dbLedger(tx) })
+        else await recordRefund(tx, { orderId, providerRef: refund.id, amount: refund.amount, ...(intentId ? { intentId } : {}) })
       }
     }
     if (money && lost && back < money.amount) {
@@ -464,11 +475,11 @@ export function providerCheckout<S extends PaymentsDbSchema, Payments>(setup: Pr
     }
 
     const refunded = await tx.select().from(refundIntent).where(eq(refundIntent.orderId, orderId))
-    let known = lost ? back : 0
+    let known = lost ? back : 0n
     for (const { status, refundKey, resultKey, amount } of refunded) {
       if (status !== 'executed') continue
-      known += Number(amount)
-      await confirmRefund(resultKey ?? refundKey, { chargeKey, amount: Number(amount), currency: before.currency }, { ledger, db: tx })
+      known += amount
+      await confirmRefund(resultKey ?? refundKey, { chargeKey, amount, currency: before.currency }, { ledger: dbLedger(tx) })
     }
     if (money?.kind === 'refunded' && !refundsOpen && known < money.amount) {
       throw new Error(`all of its money went back, but ${name} lists only ${inWords(known, money.currency)}`)
@@ -480,8 +491,8 @@ export function providerCheckout<S extends PaymentsDbSchema, Payments>(setup: Pr
         notes.push(`Refund "${operationId.slice(ASKED.length)}" of order ${orderId} did not go through, and no money was sent. Ask for it again with a new ID`)
       }
     }
-    const elsewhere = refunded.filter(({ operationId }) => operationId?.startsWith(MADE_ELSEWHERE)).reduce((sum, { amount }) => sum + Number(amount), 0)
-    if (elsewhere > 0) notes.push(`${inWords(elsewhere, before.currency)} of order ${orderId} went back at ${name} and not through the shop. It is booked for the whole order, not for a line`)
+    const elsewhere = refunded.filter(({ operationId }) => operationId?.startsWith(MADE_ELSEWHERE)).reduce((sum, { amount }) => sum + amount, 0n)
+    if (elsewhere > 0n) notes.push(`${inWords(elsewhere, before.currency)} of order ${orderId} went back at ${name} and not through the shop. It is booked for the whole order, not for a line`)
     const waiting = refunded.filter(({ status }) => status === 'pending')
     for (const { id, createdAt } of waiting) {
       if (!held.has(id) && Date.now() - createdAt.getTime() > RESEND) {
@@ -489,7 +500,7 @@ export function providerCheckout<S extends PaymentsDbSchema, Payments>(setup: Pr
       }
     }
 
-    const now = await getOrderById(tx, orderId, { isAdmin: true })
+    const now = await getOrderById(tx, system, orderId)
     if (!now) throw new OrderNotFoundError(orderId)
     const states = await lineRefundStates(tx, orderId)
     const paid = now.status === 'paid' || now.status === 'partially_refunded'
@@ -517,7 +528,7 @@ export function providerCheckout<S extends PaymentsDbSchema, Payments>(setup: Pr
   })
 
   async function tellHost(tx: PostgresTransaction<PaymentsDbSchema>, orderId: string, tell: typeof onFail): Promise<void> {
-    const now = tell && await getOrderById(tx, orderId, { isAdmin: true })
+    const now = tell && await getOrderById(tx, system, orderId)
     if (now) await tell?.(tx, now)
   }
 
@@ -529,8 +540,8 @@ export function providerCheckout<S extends PaymentsDbSchema, Payments>(setup: Pr
       : await tx.select({ key: sql<string>`coalesce(${refundIntent.resultKey}, ${refundIntent.refundKey})` }).from(refundIntent)
           .where(and(eq(refundIntent.orderId, orderId), eq(refundIntent.providerRef, id), inArray(refundIntent.status, ['executed', 'failed'])))
     if (!made) return false
-    await confirmRefundFailed(made.key, { chargeKey, amount, currency }, { ledger, db: tx })
-    if (!lost) await recordRefundFailed(tx, { orderId, providerRef: id, amount: BigInt(amount) })
+    await confirmRefundFailed(made.key, { chargeKey, amount, currency }, { ledger: dbLedger(tx) })
+    if (!lost) await recordRefundFailed(tx, { orderId, providerRef: id, amount })
     return true
   }
 
@@ -555,7 +566,7 @@ export function providerCheckout<S extends PaymentsDbSchema, Payments>(setup: Pr
   }
 
   shops.set(setup.db, (shops.get(setup.db) ?? new Map<string, Shop>()).set(gateway.provider, { gateway, finish, onFail }))
-  return { start, finish, webhook, finishOpen, refund, markDelivered }
+  return { quote, start, finish, webhook, finishOpen, refund, markDelivered }
 }
 
 const messageOf = (error: unknown) => error instanceof Error ? error.message : String(error)
@@ -565,8 +576,10 @@ function kindOf(reading: Reading): string {
   return reading.kind === 'failed' ? 'cancelled' : reading.kind
 }
 
-/** 190 and USD are `1.90 USD`. */
-function inWords(amount: number, currency: string): string {
+/** 190n and USD are `1.90 USD`. */
+function inWords(amount: bigint, currency: string): string {
   const digits = new Intl.NumberFormat('en', { style: 'currency', currency }).resolvedOptions().maximumFractionDigits ?? 2
-  return `${(amount / 10 ** digits).toFixed(digits)} ${currency}`
+  if (digits === 0) return `${amount} ${currency}`
+  const text = amount.toString().padStart(digits + 1, '0')
+  return `${text.slice(0, -digits)}.${text.slice(-digits)} ${currency}`
 }

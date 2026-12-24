@@ -1,10 +1,10 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { eq, sql } from 'drizzle-orm'
 import { pgTable, text } from 'drizzle-orm/pg-core'
-import { createPgliteClient } from '@openprim/db/pglite'
+import { pglite } from '@openprim/db/pglite'
 import { isTransactionCapabilityError } from '@openprim/db'
-import { createCustomEngine, customAuthSchema, authUsers, userSessions, authUsersCreationSql,
-  userSessionsCreationSql, serviceTokensCreationSql } from './index.js'
+import { createCustomEngine } from './engine.js'
+import { customAuthSchema, authUsers, userSessions, authUsersCreationSql, userSessionsCreationSql, serviceTokensCreationSql } from './schema.js'
 
 const profile = pgTable('auth_transaction_profile', {
   userId: text('user_id').primaryKey().references(() => authUsers.id),
@@ -13,9 +13,9 @@ const profile = pgTable('auth_transaction_profile', {
 const schema = { ...customAuthSchema, profile }
 const settings = { schema, jwtSecrets: ['transaction-contract-fixture-key'],
   pepper: { currentVersion: 'v1', secrets: { v1: 'transaction-fixture-pepper' } } }
-let db: ReturnType<typeof createPgliteClient<typeof schema>>
+let db: ReturnType<typeof pglite<typeof schema>>
 beforeAll(async () => {
-  db = createPgliteClient({ schema })
+  db = pglite(schema)
   for (const statement of [authUsersCreationSql(), userSessionsCreationSql(), serviceTokensCreationSql(),
     'CREATE TABLE auth_transaction_profile(user_id text PRIMARY KEY REFERENCES auth_users(id),name text NOT NULL)']) {
     await db.execute(sql.raw(statement))

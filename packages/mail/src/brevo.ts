@@ -3,8 +3,10 @@ import { toBrevoBody } from './brevo-body.js'
 import { brevoKey } from './brevo-key.js'
 import { refuseFiles } from './files.js'
 import {
+  createMail,
   MailProviderError,
   type AttachmentSupport,
+  type CreateMailOpts,
   type MailAdapter,
   type MailMessage,
   type MailResult,
@@ -12,23 +14,20 @@ import {
 } from './index.js'
 import { waitMs } from './wait.js'
 
-export type BrevoAdapterConfig<M extends MailMessage = PlainMailMessage> = {
-  apiKey: string
-  fetchImpl?: typeof fetch
+export type BrevoOptions<M extends MailMessage = PlainMailMessage> = CreateMailOpts & {
+  fetch?: typeof fetch
   /** `brevoAttachments` from `@openprim/mail/attachments`. */
   attachments?: AttachmentSupport<'brevo', M>
 }
 
 const BREVO_URL = 'https://api.brevo.com/v3/smtp/email'
 
-export function makeBrevoAdapter<M extends MailMessage = PlainMailMessage>({
-  apiKey,
-  fetchImpl = fetch,
-  attachments,
-}: BrevoAdapterConfig<M>): MailAdapter<M> {
-  return {
+/** Email through Brevo. */
+export function brevo<M extends MailMessage = PlainMailMessage>(apiKey: string, options: BrevoOptions<M> = {}): MailAdapter<M> {
+  const { fetch: fetchImpl = fetch, attachments } = options
+  checkApiKey(apiKey)
+  return createMail<M>({
     async send(msg: M): Promise<MailResult> {
-      checkApiKey(apiKey)
       const key = msg.idempotencyKey && await brevoKey(msg.idempotencyKey)
       const body = { ...toBrevoBody(msg, key), ...(attachments ?? refuseFiles)(msg, 'brevo') }
 
@@ -70,5 +69,5 @@ export function makeBrevoAdapter<M extends MailMessage = PlainMailMessage>({
 
       return { id: payload.messageId, provider: 'brevo' }
     },
-  }
+  }, options)
 }

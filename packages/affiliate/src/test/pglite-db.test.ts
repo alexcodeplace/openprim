@@ -33,27 +33,25 @@ describe('PGLite fraud oracle harness', () => {
       VALUES (${entryId}, 1000, 'earn', ${`idem-${entryId}`})
     `)
 
-    const affiliateEntry = (await testDb.execute(sql`
+    const affiliateEntry = await testDb.execute<{ entry_id: string }>(sql`
       INSERT INTO affiliate_entries (entry_id, owner_id, entry_type, source_type, source_id, referral_id)
       VALUES (${entryId}, ${ownerId}, 'affiliate_commission', 'purchase', 'p1', ${referralId})
       RETURNING entry_id
-    `)) as { rows: Array<{ entry_id: string }> }
-    expect(affiliateEntry.rows).toHaveLength(1)
+    `)
+    expect(affiliateEntry).toHaveLength(1)
 
-    const vesting = (await testDb.execute(sql`
+    const vesting = await testDb.execute<{ owner_id: string }>(sql`
       INSERT INTO wallet_vesting (owner_id, pending_minor)
       VALUES (${ownerId}, 1000)
       RETURNING owner_id
-    `)) as { rows: Array<{ owner_id: string }> }
-    expect(vesting.rows[0]).toMatchObject({ owner_id: ownerId })
+    `)
+    expect(vesting[0]).toMatchObject({ owner_id: ownerId })
   })
 
   it('resetTables isolates rows between cases', async () => {
     await createUser(testDb)
     await resetTables(testDb)
-    const users = (await testDb.execute(sql`SELECT COUNT(*)::int AS cnt FROM users`)) as {
-      rows: Array<{ cnt: number }>
-    }
-    expect(users.rows[0]?.cnt).toBe(0)
+    const users = await testDb.execute<{ cnt: number }>(sql`SELECT COUNT(*)::int AS cnt FROM users`)
+    expect(users[0]?.cnt).toBe(0)
   })
 })

@@ -2,25 +2,20 @@
  * Referral attribution helpers.
  *
  * resolveRefCode   — look up an active referral_links row by code.
- * isSelfReferral   — detect same-account or same-phone-blind-index collisions.
+ * isSelfReferral   — the same account, or two accounts with the same phone number.
  * bindReferralOnSignup — last-click bind of a new referee to the link owner.
  */
 
 import { eq, and } from 'drizzle-orm'
 import type { Querier } from '@openprim/db'
 import { referralLinksTable, referralsTable, type Referral, type ReferralLink } from './schema.js'
-import type { FraudHostStore } from './fraud/host-store.js'
+import { fraudParties, type FraudHostStore, type FraudParties } from './fraud/host-store.js'
+import type { AdapterConfig } from './fraud/types.js'
 import { FraudContextError } from './fraud/errors.js'
 import { evaluateReferralSignup } from './signup-screening.js'
 
 /** Adopter DB handle — generic over the host's combined schema. */
 type AttributionDb = Querier<Record<string, unknown>>
-
-// ---------------------------------------------------------------------------
-// Typed errors
-// ---------------------------------------------------------------------------
-
-export { ReferralSettingsNotFoundError, isReferralSettingsNotFoundError } from './signup-screening.js'
 
 // ---------------------------------------------------------------------------
 // resolveRefCode
@@ -45,31 +40,9 @@ export async function resolveRefCode(
 // isSelfReferral
 // ---------------------------------------------------------------------------
 
-/**
- * Returns true when the referrer and referee are the same account, OR when
- * they share the same phone blind-index (i.e. the same real phone number
- * registered under two different accounts).
- *
- * Host-data rule (spec §3A, module-wide): the `users` table is host-resident,
- * so the phone-index FETCH routes through the `FraudHostStore`; the COMPARISON
- * (index equality) stays in the module. No raw host-table SQL in core.
- */
-export async function isSelfReferral(
-  host: FraudHostStore,
-  args: { referrerUserId: string; refereeUserId: string },
-): Promise<boolean> {
-  if (args.referrerUserId === args.refereeUserId) return true
-
-  const rows = await host.getPhoneBlindIndexes([args.referrerUserId, args.refereeUserId])
-
-  const referrer = rows.find((x) => x.userId === args.referrerUserId)
-  const referee = rows.find((x) => x.userId === args.refereeUserId)
-
-  return !!(
-    referrer?.phoneBlindIndex &&
-    referee?.phoneBlindIndex &&
-    referrer.phoneBlindIndex === referee.phoneBlindIndex
-  )
+/** Whether somebody refers themselves: with the same account, or with a second one that has the same phone number. `fraudParties` gives both. */
+export function isSelfReferral({ referrer, referee }: FraudParties): boolean {
+  return referrer.id === referee.id || (!!referrer.phoneIndex && referrer.phoneIndex === referee.phoneIndex)
 }
 
 // ---------------------------------------------------------------------------
@@ -98,8 +71,10 @@ export interface BindReferralInput {
   visitorId?: string
   ipHash?: string
   cfBotScore?: number
-  /** Axis-C host store — required for SIGNUP fraud adapters. */
+  /** What the fraud checks ask your app. */
   host: FraudHostStore
+  /** Your settings for each check. A check that isn't named is on. */
+  fraudConfig: Record<string, AdapterConfig>
   /** Incentive composition requires evaluated checks; ordinary signup keeps its existing policy. */
   requireScreening?: boolean
 }
@@ -118,14 +93,8 @@ export async function bindReferralOnSignup(
 
   if (!link || !link.active) return null
   if (link.ownerUserId === args.refereeUserId) return null
-  if (
-    await isSelfReferral(args.host, {
-      referrerUserId: link.ownerUserId,
-      refereeUserId: args.refereeUserId,
-    })
-  ) {
-    return null
-  }
+  const parties = await fraudParties(args.host, { referrerUserId: link.ownerUserId, refereeUserId: args.refereeUserId })
+  if (isSelfReferral(parties)) return null
 
   const { action } = await evaluateReferralSignup(db, args, requireScreening)
 

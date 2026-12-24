@@ -7,6 +7,7 @@ import type {
   StepRecord,
   StoredOrder,
   StoredOrderLine,
+  VendorOrder,
   VendorSplit,
 } from './types.js'
 
@@ -89,20 +90,38 @@ export function assembleOrder(
   }
 }
 
-/** What a buyer may see of an order: all of it except how the money is shared out. A buyer who sells on the order sees their own splits. */
-export function buyerOrder(full: StoredOrder, vendorId?: string): StoredOrder {
-  return { ...full, splits: full.splits.filter((split) => split.vendorId !== null && split.vendorId === vendorId) }
+/** What buyers and sellers get of a step. Everything else in its result is for your server. */
+const STEP_FIELDS = ['kind', 'lineId', 'status', 'carrierName', 'trackingNumber', 'trackingUrl', 'sentAt'] as const
+
+function shownSteps(steps: Record<string, StepRecord>): Record<string, StepRecord> {
+  const shown = (result: StepRecord | null) => Object.fromEntries(STEP_FIELDS.flatMap((field) => {
+    const value = result?.[field]
+    return typeof value === 'string' ? [[field, value]] : []
+  }))
+  return Object.fromEntries(Object.entries(steps).map(([stepId, result]) => [stepId, shown(result)]))
 }
 
 /**
- * What a vendor may see of an order: their own lines, splits and delivery steps. Amounts are those of their lines, without
- * shipping. Tax and discount are shared out by line value when the lines do not have their own. An order of one vendor alone is
- * returned as it is.
+ * What a buyer may see of an order: all of it except how the money is shared out and what your server saved with a step. A buyer who
+ * sells on the order sees their own splits.
  */
-export function vendorOrder(full: StoredOrder, vendorId: string): StoredOrder {
+export function buyerOrder(full: StoredOrder, vendorId?: string): StoredOrder {
+  return {
+    ...full, splits: full.splits.filter((split) => split.vendorId !== null && split.vendorId === vendorId),
+    fulfillmentState: { steps: shownSteps(full.fulfillmentState.steps) },
+  }
+}
+
+/**
+ * What a vendor may see of an order: their own lines, splits and delivery steps, and not who bought it. Amounts are those of their
+ * lines, without shipping. Tax and discount are shared out by line value when the lines do not have their own. An order of one vendor
+ * alone keeps its amounts.
+ */
+export function vendorOrder({ buyerRef: _buyer, ...full }: StoredOrder, vendorId: string): VendorOrder {
+  const steps = shownSteps(full.fulfillmentState.steps)
   const lines = full.lines.filter((line) => line.vendorId === vendorId)
   const splits = full.splits.filter((split) => split.vendorId === vendorId)
-  if (lines.length === full.lines.length) return { ...full, splits }
+  if (lines.length === full.lines.length) return { ...full, splits, fulfillmentState: { steps } }
   const subtotal = lines.reduce((sum, line) => sum + line.lineTotal, 0n)
   const share = (amount: bigint) => full.subtotal === 0n ? 0n : amount * subtotal / full.subtotal
   const exact = lines.every((line) => line.paidMinor !== null && line.taxMinor !== null)
@@ -112,7 +131,7 @@ export function vendorOrder(full: StoredOrder, vendorId: string): StoredOrder {
   return {
     ...full, lines, splits, subtotal, tax, total, shipping: 0n, discount: reduced > 0n ? reduced : 0n,
     fulfillmentState: {
-      steps: Object.fromEntries(Object.entries(full.fulfillmentState.steps)
+      steps: Object.fromEntries(Object.entries(steps)
         .filter(([stepId]) => lines.some((line) => stepId.includes(line.id)))),
     },
   }

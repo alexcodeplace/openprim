@@ -1,12 +1,12 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { eq, sql } from 'drizzle-orm'
-import { createPgliteClient } from '@openprim/db/pglite'
+import { pglite } from '@openprim/db/pglite'
 import { isTransactionCapabilityError, type PostgresTransaction } from '@openprim/db'
-import { connectInvoiceIssuer, setInvoiceIssuerActive, pushInvoiceIssuersSchema } from './issuers.js'
+import { connectInvoiceIssuer, setInvoiceIssuerActive, pushSchema } from './issuers.js'
 import type { InvoiceProvider } from './port.js'
 import {
   prepareInvoiceDocument, getInvoiceDocument, listInvoiceDocuments, issuePreparedInvoiceDocument,
-  reconcilePreparedInvoiceDocument, pushInvoiceDocumentsSchema, invoiceDocumentsSchema, preparedInvoiceDocument,
+  reconcilePreparedInvoiceDocument, pushSchema as pushDocuments, invoiceDocumentsSchema, preparedInvoiceDocument,
   InvoiceDocumentError, isInvoiceDocumentError,
   type PrepareInvoiceDocumentInput, type InvoiceDocumentRuntime,
 } from './documents.js'
@@ -14,20 +14,20 @@ import {
 const owner = { ownerRef: 'issuer-owner' }, foreign = { ownerRef: 'other-owner' }
 const serialized = (value: unknown) => JSON.stringify(value, (_key, item: unknown) => typeof item === 'bigint' ? item.toString() : item)
 const keyring = { activeKeyId: 'one', keys: { one: btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))) } }
-let db: ReturnType<typeof createPgliteClient<typeof invoiceDocumentsSchema>>
+let db: ReturnType<typeof pglite<typeof invoiceDocumentsSchema>>
 let issuerId: string
 const result = (key: string) => ({ documentId: `doc-${key}`, documentNumber: 'INV-001', documentUrl: 'https://documents.example/invoice/one' })
 function input(sourceId = 'paid-source-one'): PrepareInvoiceDocumentInput {
   return { issuerId, sourceType: 'paid_order', sourceId, originalDocumentId: null, expectedTotalMinor: 2200n,
     document: { docType: 'invoice_receipt', currency: 'USD', lang: 'en', customer: { name: 'Actual Buyer', email: 'buyer@example.test' },
-      lineItems: [{ description: 'Original item', quantity: 2, unitAmountMinor: 1100n, taxTreatment: 'inclusive', vatRateBasisPoints: 1000 }],
+      lineItems: [{ description: 'Original item', qty: 2, unitAmountMinor: 1100n, taxTreatment: 'inclusive', vatRateBasisPoints: 1000 }],
       payments: [{ method: 'credit_card', amountMinor: 2200n, date: '2026-09-24', currency: 'USD', reference: 'actual-payment-reference' }] } }
 }
 function runtime(): InvoiceDocumentRuntime {
   return { keyring, provider: { name: 'fixture', adapter: { async issue(_credentials, spec) { return result(spec.idempotencyKey) } } } }
 }
 const prepare = (value = input()) => db.transaction(tx => prepareInvoiceDocument(tx, owner, value))
-beforeAll(async () => { db = createPgliteClient({ schema: invoiceDocumentsSchema }); await pushInvoiceIssuersSchema(db); await pushInvoiceDocumentsSchema(db) })
+beforeAll(async () => { db = pglite(invoiceDocumentsSchema); await pushSchema(db); await pushDocuments(db) })
 beforeEach(async () => {
   await db.execute(sql`TRUNCATE invoice_prepared_payment, invoice_prepared_line, invoice_prepared_document, invoice_document, invoice_issuer_connection CASCADE`)
   issuerId = (await connectInvoiceIssuer(db, owner, keyring, { provider: 'fixture', async verify() { return { credentialRef: 'verified-example-account' } } },
@@ -177,7 +177,7 @@ describe('bound issuer documents', () => {
     const note = (sourceId: string, amount: bigint): PrepareInvoiceDocumentInput => ({ ...input(sourceId), sourceType: 'executed_refund',
       originalDocumentId: original.id, expectedTotalMinor: amount,
       document: { customer: input().document.customer, docType: 'credit_note', currency: 'USD', lang: 'en',
-        lineItems: [{ description: 'Actual refund', quantity: 1, unitAmountMinor: amount, taxTreatment: 'inclusive', vatRateBasisPoints: 1000 }] } })
+        lineItems: [{ description: 'Actual refund', qty: 1, unitAmountMinor: amount, taxTreatment: 'inclusive', vatRateBasisPoints: 1000 }] } })
     const first = await prepare(note('refund-one', 1100n)), second = await prepare(note('refund-two', 1100n))
     expect(first.originalDocumentId).toBe(original.id)
     expect(second.totalMinor).toBe(1100n)
@@ -197,6 +197,8 @@ describe('bound issuer documents', () => {
       { ...input(), document: { ...input().document, payments: [{ ...input().document.payments![0]!, date: '2026-02-31' }] } },
     ]
     for (const value of invalid) await expect(prepare(value)).rejects.toBeDefined()
+    // The error names the field that the caller has written.
+    await expect(prepare({ ...input(), document: { ...input().document, lineItems: [{ ...input().document.lineItems[0]!, qty: 0 }] } })).rejects.toMatchObject({ field: 'line.qty' })
     expect(await db.select().from(preparedInvoiceDocument)).toHaveLength(0)
     await expect(db.transaction(tx => prepareInvoiceDocument(tx, foreign, input()))).rejects.toMatchObject({ code: 'INVOICE_DOCUMENT_NOT_FOUND' })
   })
@@ -209,7 +211,7 @@ describe('bound issuer documents', () => {
     expect(next.nextCursor).toBeNull()
     expect((await listInvoiceDocuments(db, owner, { limit: 10, sourceType: 'paid_order', sourceId: 'second' })).items).toEqual([second])
     expect((await listInvoiceDocuments(db, foreign, { limit: 10 })).items).toEqual([])
-    await pushInvoiceDocumentsSchema(db)
+    await pushDocuments(db)
     expect(await getInvoiceDocument(db, owner, first.id)).toEqual(first)
   })
 

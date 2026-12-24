@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { createPgliteClient } from '@openprim/db/pglite'
+import { pglite } from '@openprim/db/pglite'
 import { isInventoryValidationError } from './errors.js'
 import { getAvailability } from './get-availability.js'
 import { pushSchema } from './migrate.js'
@@ -12,7 +12,7 @@ const SKU_ID = '44444444-4444-4444-8444-444444444444'
 const NOW = new Date('2026-06-19T12:00:00.000Z')
 
 async function freshDb() {
-  const db = createPgliteClient({ schema: inventorySchema })
+  const db = pglite(inventorySchema)
   await pushSchema(db)
   return db
 }
@@ -20,10 +20,10 @@ async function freshDb() {
 describe('release', () => {
   it('frees a hold so getAvailability rises and is idempotent on retry', async () => {
     const db = await freshDb()
-    await db.transaction((tx) => setInventory(tx, { skuId: SKU_ID, quantityTotal: 10 }))
+    await db.transaction((tx) => setInventory(tx, { variantId: SKU_ID, quantityTotal: 10 }))
 
     const { reservationId } = await db.transaction((tx) =>
-      reserve(tx, { skuId: SKU_ID, qty: 4, holderRef: 'h1', now: NOW }),
+      reserve(tx, { variantId: SKU_ID, qty: 4, holderRef: 'h1', now: NOW }),
     )
 
     expect(await getAvailability(db, SKU_ID)).toBe(6)

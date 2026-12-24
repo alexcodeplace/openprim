@@ -89,7 +89,7 @@ function autonym(locale: string): string {
 
 export interface LanguageSwitcherProps {
   locales: readonly string[]
-  onChange: (locale: string) => void
+  onValueChange: (locale: string) => void
   /**
    * Escape hatch: render each option yourself. Receives `name` (the autonym), so you can
    * drop any per-app label map. `active` is whether this option is the current locale.
@@ -107,13 +107,13 @@ export interface LanguageSwitcherProps {
  * `Intl.DisplayNames`), mark the active option with `aria-current`, and set `lang` per
  * option. Use {@link LanguageSwitcherProps.render} to supply your own option markup.
  */
-export function LanguageSwitcher({ locales, onChange, render }: LanguageSwitcherProps) {
+export function LanguageSwitcher({ locales, onValueChange, render }: LanguageSwitcherProps) {
   const { locale: current } = useI18nContext()
   return (
     <>
       {locales.map((l) => {
         const active = l === current
-        const select = () => onChange(l)
+        const select = () => onValueChange(l)
         return render ? (
           <Fragment key={l}>{render({ locale: l, name: autonym(l), active, select })}</Fragment>
         ) : (

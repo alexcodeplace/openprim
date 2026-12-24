@@ -10,9 +10,9 @@ npm install @openprim/inventory @openprim/db drizzle-orm @electric-sql/pglite
 
 ```ts
 import { getOnHand, inventorySchema, postIssue, postReceipt, pushSchema, stockItem, stockLocation } from '@openprim/inventory'
-import { createPgliteClient } from '@openprim/db/postgres/pglite'
+import { pglite } from '@openprim/db/pglite'
 
-const db = createPgliteClient({ schema: inventorySchema })
+const db = pglite(inventorySchema)
 await pushSchema(db)
 
 const tenantId = crypto.randomUUID()

@@ -1,91 +1,44 @@
-import { and, eq } from 'drizzle-orm'
 import type { TransactionalDatabase } from '@openprim/db'
-import type { JobRegistry } from '@openprim/jobs'
-import { getPurchase, reconcilePurchasePrograms, PURCHASE_CHANGED_EVENT, purchaseChangedEventSchema,
-  type PurchaseActor } from '@openprim/commerce-checkout/purchase'
-import { getOrderRefund } from '@openprim/commerce-orders/finance'
-import { getManualShipment, isManualShipmentError, manualShipmentEvent, type ManualShipment } from '@openprim/commerce-fulfillment/manual'
+import { defineJobs } from '@openprim/jobs'
+import { PURCHASE_CHANGED_EVENT, purchaseChangedEventSchema, reconcilePurchasePrograms } from '@openprim/commerce-marketplace/purchase'
 import { reconcileMarketplaceEarnings } from '@openprim/commerce-marketplace/settlement'
-import { issueMarketplaceDocument, reconcileMarketplaceDocument, prepareMarketplaceSaleDocuments, prepareMarketplaceRefundDocuments,
-  type MarketplaceDocumentsSchema, type MarketplaceDocumentDependencies, type MarketplaceDocumentBatch } from '@openprim/commerce-marketplace/documents'
+import { issueMarketplaceDocument, prepareMarketplaceRefundDocuments, prepareMarketplaceSaleDocuments, reconcileMarketplaceDocument,
+  type MarketplaceDocumentBatch, type MarketplaceDocumentDependencies, type MarketplaceDocumentsSchema } from '@openprim/commerce-marketplace/documents'
 import type { InvoiceDocumentRuntime } from '@openprim/invoicing/documents'
+import { system } from '@openprim/util/actor'
 
-const codes = ['BLUEPRINT_CONFIG', 'BLUEPRINT_SOURCE', 'BLUEPRINT_DOCUMENT_UNRESOLVED'] as const
-export type MarketplaceBlueprintErrorCode = typeof codes[number]
-export class MarketplaceBlueprintError extends Error {
-  override readonly name = 'MarketplaceBlueprintError'
-  constructor(readonly code: MarketplaceBlueprintErrorCode) { super(code) }
-}
-export function isMarketplaceBlueprintError(error: unknown): error is MarketplaceBlueprintError {
-  if (!error || typeof error !== 'object') return false
-  const value = error as Record<string, unknown>
-  return value.name === 'MarketplaceBlueprintError' && typeof value.code === 'string'
-    && codes.includes(value.code as MarketplaceBlueprintErrorCode) && value.message === value.code
-}
-export interface MarketplaceEventContext<S extends MarketplaceDocumentsSchema> {
+/**
+ * What a paid, shipped or refunded purchase sets off: rewards for the partners, earnings for the sellers, and an invoice from each seller.
+ * Pass it to `createJobs({ db, outbox: true, handlers })`. When a step fails, the job runs again later, and what is done already stays as
+ * it is.
+ */
+export function marketplacePurchaseJobs<S extends MarketplaceDocumentsSchema>({ db, documents, invoices }: {
   db: TransactionalDatabase<S>
   documents: MarketplaceDocumentDependencies<S>
-  serviceActor: PurchaseActor
   invoices: InvoiceDocumentRuntime
-}
+}) {
+  // Outside of a transaction, because the invoice service gets a request here.
+  async function issue({ items }: MarketplaceDocumentBatch): Promise<void> {
+    for (const { id, document } of items) {
+      // Without an answer to the first request, there may be an invoice already. So look for it, and don't make a second one.
+      const { document: { state } } = document.state === 'reconciliation_required'
+        ? await reconcileMarketplaceDocument(db, documents, system, invoices, id)
+        : (await issueMarketplaceDocument(db, documents, system, invoices, id)).document
+      if (state !== 'issued') throw new Error(`The invoice ${id} is not issued yet`)
+    }
+  }
 
-/** Host-owned registration only. Domain claims, amounts and effects stay with their native owners. */
-export function registerMarketplacePurchaseEvents<E, S extends MarketplaceDocumentsSchema>(
-  registry: JobRegistry<E>, context: MarketplaceEventContext<S>,
-): void {
-  if (!registry || typeof registry.register !== 'function' || !context || !context.db
-    || typeof context.db.transaction !== 'function' || !context.documents?.purchase || !context.invoices?.provider
-    || !context.serviceActor || context.serviceActor.isAdmin !== true || typeof context.serviceActor.userId !== 'string'
-    || !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(context.serviceActor.userId)) {
-    throw new MarketplaceBlueprintError('BLUEPRINT_CONFIG')
-  }
-  const db = context.db, documents = context.documents, invoices = context.invoices
-  const actor: PurchaseActor = { userId: context.serviceActor.userId.toLowerCase(), isAdmin: true }
-  async function issue(batch: MarketplaceDocumentBatch): Promise<void> {
-    for (const item of batch.items) {
-      if (item.document.state === 'reconciliation_required') {
-        const recovered = await reconcileMarketplaceDocument(db, documents, actor, invoices, item.id)
-        if (recovered.document.state !== 'issued') throw new MarketplaceBlueprintError('BLUEPRINT_DOCUMENT_UNRESOLVED')
-        continue
-      }
-      // The native issuer commits its claim before provider I/O. There is no enclosing transaction here.
-      const result = await issueMarketplaceDocument(db, documents, actor, invoices, item.id)
-      if (result.error !== null || result.document.document.state !== 'issued') {
-        throw new MarketplaceBlueprintError('BLUEPRINT_DOCUMENT_UNRESOLVED')
-      }
-    }
-  }
-  registry.register(PURCHASE_CHANGED_EVENT, purchaseChangedEventSchema, async (_env, payload) => {
-    const purchase = await getPurchase(db, actor, payload.purchaseId)
-    if (!purchase || purchase.orderId !== payload.orderId || purchase.state !== 'paid') {
-      throw new MarketplaceBlueprintError('BLUEPRINT_SOURCE')
-    }
-    // A schema-valid envelope is not authorization for a foreign or nonexistent source event.
-    if (payload.event.kind === 'refund') {
-      const refund = await getOrderRefund(db, actor, payload.event.refundId)
-      if (!refund || refund.orderId !== purchase.orderId || refund.state !== 'executed') {
-        throw new MarketplaceBlueprintError('BLUEPRINT_SOURCE')
-      }
-    }
-    if (payload.event.kind === 'shipment') {
-      let shipment: ManualShipment
-      try { shipment = await getManualShipment(db, actor, payload.event.shipmentId) }
-      catch (error) {
-        if (isManualShipmentError(error) && error.code === 'SHIPMENT_NOT_FOUND') throw new MarketplaceBlueprintError('BLUEPRINT_SOURCE')
-        throw error
-      }
-      const [event] = await db.select({ id: manualShipmentEvent.id }).from(manualShipmentEvent).where(and(
-        eq(manualShipmentEvent.shipmentId, payload.event.shipmentId), eq(manualShipmentEvent.operationId, payload.event.operationId),
-      )).limit(1)
-      if (shipment.shipment.orderId !== purchase.orderId || !event) throw new MarketplaceBlueprintError('BLUEPRINT_SOURCE')
-    }
-    await db.transaction(tx => reconcilePurchasePrograms(tx, documents.purchase, purchase.id))
-    await db.transaction(tx => reconcileMarketplaceEarnings(tx, documents.purchase, purchase.id))
-    await issue(await db.transaction(tx => prepareMarketplaceSaleDocuments(tx, documents, purchase.id)))
-    if (payload.event.kind === 'refund') {
-      const refundId = payload.event.refundId
-      await issue(await db.transaction(tx => prepareMarketplaceRefundDocuments(tx, documents, purchase.id, refundId)))
-    }
-    // dispatchOutboxRow stamps completion only after this entire handler succeeds; failures remain retryable.
+  return defineJobs({
+    [PURCHASE_CHANGED_EVENT]: {
+      schema: purchaseChangedEventSchema,
+      run: async ({ purchaseId, event }) => {
+        await db.transaction(tx => reconcilePurchasePrograms(tx, documents.purchase, purchaseId))
+        await db.transaction(tx => reconcileMarketplaceEarnings(tx, documents.purchase, purchaseId))
+        await issue(await db.transaction(tx => prepareMarketplaceSaleDocuments(tx, documents, purchaseId)))
+        if (event.kind === 'refund') {
+          await issue(await db.transaction(tx => prepareMarketplaceRefundDocuments(tx, documents, purchaseId, event.refundId)))
+        }
+      },
+    },
   })
 }

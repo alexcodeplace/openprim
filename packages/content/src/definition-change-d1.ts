@@ -1,28 +1,25 @@
 import { sql, type SQLWrapper } from 'drizzle-orm'
 import { SQLiteSyncDialect } from 'drizzle-orm/sqlite-core'
-import type { D1BatchItem, D1Client, D1PreparedContribution } from '@openprim/db/sqlite/d1'
-import type { ContentPrincipal } from './authz.js'
+import type { D1BatchItem, D1Client, D1PreparedContribution } from '@openprim/db/d1'
+import type { Actor } from '@openprim/util/actor'
 import {
   definitionImpactInsert,
   definitionImpactResult,
   type ContentDefinitionAuthorization,
   type ContentDefinitionEvent,
   type ContentDefinitionImpact,
+  type OnDefinitionChange,
   type StoredImpactPlan,
 } from './definition-lifecycle.js'
-import { canonicalContentMigrationHash } from './migrations/content-model.js'
+import { canonicalContentMigrationHash } from './canonical-hash.js'
 import { ContentDefinitionError, type ContentDefinitionExecutor } from './registry.js'
 
 export type D1DefinitionDb = Pick<D1Client, 'prepare' | 'execute'>
 type Prepare = Pick<D1Client, 'prepare'>
 
-export interface ContentDefinitionD1ChangeDependencies {
-  authorize(db: D1DefinitionDb, principal: ContentPrincipal, key?: string): Promise<{
-    policyVersion: string
-    items: readonly [D1BatchItem, ...D1BatchItem[]]
-  }>
-  prepareAudit(db: Prepare, event: ContentDefinitionEvent): D1BatchItem
-  prepareOutbox(db: Prepare, event: ContentDefinitionEvent): D1BatchItem
+export interface DefinitionD1Dependencies {
+  authorization: ContentDefinitionAuthorization
+  onChange?: OnDefinitionChange
 }
 
 const dialect = new SQLiteSyncDialect()
@@ -54,45 +51,30 @@ function definitionEvidenceGuard(statement: SQLWrapper, rows: readonly Record<st
       THEN 1 ELSE json_extract('definition evidence changed', '$') END AS ok`
 }
 
-export function definitionD1Reads(db: D1DefinitionDb, deps: ContentDefinitionD1ChangeDependencies) {
+/** Whatever `reader` reads, also for `authorization`, has to be the same still when the batch runs. */
+export function definitionD1Reads(db: D1DefinitionDb, { authorization }: DefinitionD1Dependencies) {
   const guards: D1BatchItem[] = []
-  const authorityGuards = new Set<D1BatchItem>()
+  const guarded = new Set<string>()
   const prepared: Prepare = Object.freeze({
     prepare<Row>(statement: SQLWrapper): D1BatchItem<Row> {
       assertStatementBounds(statement)
       return db.prepare<Row>(statement)
     },
   })
-  const hostDb: D1DefinitionDb = Object.freeze({
-    ...prepared,
-    execute<Row extends Record<string, unknown>>(statement: SQLWrapper): Promise<readonly Row[]> {
-      const read = sql`SELECT * FROM (${statement})`
-      assertStatementBounds(read)
-      return db.execute<Row>(read)
-    },
-  })
   const reader: ContentDefinitionExecutor = {
     async execute<Row extends Record<string, unknown>>(statement: SQLWrapper): Promise<readonly Row[]> {
       const limited = sql`SELECT * FROM (${statement}) LIMIT ${maxEvidenceRows + 1}`
-      const rows = await hostDb.execute<Row>(limited)
+      assertStatementBounds(limited)
+      const rows = await db.execute<Row>(limited)
       if (rows.length > maxEvidenceRows) {
         throw new ContentDefinitionError('unsupported-capability', 'definition evidence exceeds the D1 row limit')
       }
-      guards.push(prepared.prepare(definitionEvidenceGuard(statement, rows)))
+      // The same answer to the same question needs one check, because a batch takes fifty statements.
+      const { sql: text, params } = dialect.sqlToQuery(statement.getSQL())
+      const evidence = JSON.stringify([text, params, rows])
+      if (!guarded.has(evidence)) guards.push(prepared.prepare(definitionEvidenceGuard(statement, rows)))
+      guarded.add(evidence)
       return rows
-    },
-  }
-  const authorization: ContentDefinitionAuthorization = {
-    async assert(_reader, principal, _action, key) {
-      const authority = await deps.authorize(hostDb, principal, key)
-      if (!authority?.policyVersion || !Array.isArray(authority.items) || authority.items.length === 0) {
-        throw new ContentDefinitionError('authorization-drift', 'definition change authority is unavailable')
-      }
-      for (const item of authority.items) {
-        if (!authorityGuards.has(item)) guards.push(item)
-        authorityGuards.add(item)
-      }
-      return { policyVersion: authority.policyVersion }
     },
   }
   return { guards, prepared, reader, authorization }
@@ -106,14 +88,12 @@ export function definitionD1Contribution<Result>(items: D1BatchItem[], result: R
 
 export function prepareDefinitionMutationD1<Result>(
   evidence: ReturnType<typeof definitionD1Reads>,
-  deps: ContentDefinitionD1ChangeDependencies,
+  deps: DefinitionD1Dependencies,
   plan: { result: Result; mutation?: { statements: readonly SQLWrapper[]; event: ContentDefinitionEvent } },
 ): D1PreparedContribution<Result> {
   if (plan.mutation) {
-    const event = Object.freeze(plan.mutation.event)
     const { guards, prepared } = evidence
-    guards.push(...plan.mutation.statements.map(statement => prepared.prepare(statement)),
-      deps.prepareAudit(prepared, event), deps.prepareOutbox(prepared, event))
+    guards.push(...[...plan.mutation.statements, ...deps.onChange?.(plan.mutation.event) ?? []].map(statement => prepared.prepare(statement)))
   }
   return definitionD1Contribution(evidence.guards, plan.result)
 }

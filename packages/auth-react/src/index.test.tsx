@@ -29,7 +29,7 @@ function makePrincipal(overrides: Partial<Principal> = {}): Principal {
   }
 }
 
-type FakeAuthClient = AuthClient & { state: { user: Principal | null } }
+type FakeAuthClient = Required<AuthClient> & { state: { user: Principal | null } }
 
 function createFakeClient(seed: Principal | null = null): FakeAuthClient {
   const state = { user: seed }
@@ -93,7 +93,7 @@ describe('AuthProvider', () => {
       seen.push(current.user?.userId)
       return current
     }, {
-      wrapper: ({ children }) => <StrictMode><AuthProvider client={client} initialUser={initialUser}>{children}</AuthProvider></StrictMode>,
+      wrapper: ({ children }) => <StrictMode><AuthProvider client={client} initialData={initialUser}>{children}</AuthProvider></StrictMode>,
     })
     expect(result.current).toMatchObject({ loading: false, error: null })
     expect(new Set(seen)).toEqual(new Set([userId]))
@@ -156,7 +156,7 @@ describe('useSignUp', () => {
         email: 'new@example.com',
         password: 'secret',
       })
-      expect(principal.userId).toBe('new@example.com')
+      expect(principal?.userId).toBe('new@example.com')
     })
 
     expect(result.current.error).toBeNull()
@@ -180,6 +180,24 @@ describe('useSignUp', () => {
     expect((caught as Error).message).toBe('email taken')
     expect(result.current.error?.message).toBe('email taken')
     expect(result.current.pending).toBe(false)
+  })
+})
+
+describe('a client that leaves something out', () => {
+  it('says what is missing, in the promise and in `error`', async () => {
+    const { signUp: _signUp, requestPasswordReset: _request, resetPassword: _reset, ...client } = createFakeClient()
+    const { result } = renderHook(() => ({ signUp: useSignUp(), password: usePasswordReset() }), { wrapper: withAuth(client) })
+    await act(async () => { await expect(result.current.signUp.signUp({ email: 'a@b.c' })).rejects.toThrow('has no signUp') })
+    expect(result.current.signUp.error?.message).toContain('has no signUp')
+    await act(async () => { await expect(result.current.password.request('a@b.c')).rejects.toThrow('has no requestPasswordReset') })
+    await act(async () => { await expect(result.current.password.reset('token', 'new')).rejects.toThrow('has no resetPassword') })
+  })
+
+  it('signs nobody in when they have to open a link first', async () => {
+    const client = { ...createFakeClient(), signUp: async () => null }
+    const { result } = renderHook(() => ({ ...useSignUp(), ...useCurrentUser() }), { wrapper: withAuth(client) })
+    await act(async () => { expect(await result.current.signUp({ email: 'a@b.c' })).toBeNull() })
+    expect(result.current).toMatchObject({ user: null, pending: false, error: null })
   })
 })
 
@@ -255,23 +273,31 @@ describe('usePasswordReset', () => {
 })
 
 describe('RequireRole', () => {
-  it('renders fallback when the user lacks the required role in the hierarchy', async () => {
-    const client = createFakeClient(makePrincipal({ roles: ['viewer'] }))
+  it('shows what the role of the user allows, and the fallback for the rest', () => {
     render(
-      <AuthProvider client={client}>
-        <RequireRole role="admin" hierarchy={['viewer', 'editor', 'admin']} fallback={<span>denied</span>}>
-          <span>secret</span>
-        </RequireRole>
+      // The server lists a role together with all lower ones.
+      <AuthProvider client={createFakeClient()} initialData={makePrincipal({ roles: ['viewer', 'editor'] })}>
+        {['viewer', 'editor', 'admin'].map((role) => (
+          <RequireRole key={role} role={role} fallback={<span>not {role}</span>}><span>{role}</span></RequireRole>
+        ))}
       </AuthProvider>,
     )
+    expect(screen.getAllByText(/viewer|editor|admin/).map((element) => element.textContent)).toEqual(['viewer', 'editor', 'not admin'])
+  })
 
-    await waitFor(() => expect(screen.getByText('denied')).toBeTruthy())
+  it('shows the fallback when nobody is signed in', () => {
+    render(
+      <AuthProvider client={createFakeClient()} initialData={null}>
+        <RequireRole role="viewer" fallback={<span>denied</span>}><span>secret</span></RequireRole>
+      </AuthProvider>,
+    )
+    expect(screen.getByText('denied')).toBeTruthy()
     expect(screen.queryByText('secret')).toBeNull()
   })
 })
 
 describe('RequireCapability', () => {
-  it('renders children when hasPermission passes for the current user', async () => {
+  it('renders children when the user has the capability', async () => {
     const client = createFakeClient(makePrincipal({ capabilities: ['posts:write'] }))
     render(
       <AuthProvider client={client}>
@@ -295,6 +321,23 @@ describe('RequireCapability', () => {
     )
 
     await waitFor(() => expect(screen.getByText('denied')).toBeTruthy())
+    expect(screen.queryByText('allowed')).toBeNull()
+  })
+
+  it('takes only a list of capabilities', async () => {
+    const client = createFakeClient(makePrincipal({ capabilities: 'posts:write' as never }))
+    const Who = () => <i>{useCurrentUser().user?.userId}</i>
+    render(
+      <AuthProvider client={client}>
+        <Who />
+        <RequireCapability capability="posts:write" fallback={<span>denied</span>}>
+          <span>allowed</span>
+        </RequireCapability>
+      </AuthProvider>,
+    )
+
+    await screen.findByText('user-1')
+    expect(screen.getByText('denied')).toBeTruthy()
     expect(screen.queryByText('allowed')).toBeNull()
   })
 })

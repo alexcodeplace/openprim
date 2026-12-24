@@ -4,12 +4,12 @@ import { SESv2Client } from '@aws-sdk/client-sesv2'
 import { Resend } from 'resend'
 import { afterEach, expect, it, vi } from 'vitest'
 import { brevoAttachments, postmarkAttachments, resendAttachments, sendgridAttachments, sesAttachments } from './attachments.js'
-import { makeBrevoAdapter } from './brevo.js'
-import { createMail, type MailMessageWithAttachments } from './index.js'
-import { makePostmarkAdapter } from './postmark.js'
-import { makeResendAdapter } from './resend.js'
-import { makeSendGridAdapter } from './sendgrid.js'
-import { makeSesAdapter } from './ses.js'
+import { brevo } from './brevo.js'
+import { type MailMessageWithAttachments } from './index.js'
+import { postmark } from './postmark.js'
+import { resend } from './resend.js'
+import { sendgrid } from './sendgrid.js'
+import { ses } from './ses.js'
 
 /** Node's Buffer, which this package's types leave out because it also runs where there is none. */
 const { Buffer } = globalThis as unknown as { Buffer: { from(data: ArrayLike<number>): Uint8Array & { toString(encoding: 'base64'): string } } }
@@ -32,7 +32,7 @@ const sentBody = (fetchImpl: ReturnType<typeof answering>) => {
 
 it('Resend, and the same request as its own SDK makes', async () => {
   const fetchImpl = answering({ id: 'resend-1' })
-  await createMail(makeResendAdapter({ apiKey: 'key', fetchImpl, attachments: resendAttachments })).send(message)
+  await resend('key', { fetch: fetchImpl, attachments: resendAttachments }).send(message)
   const body = sentBody(fetchImpl)
   expect(body.attachments).toEqual([
     { filename: 'חשבונית 1042.pdf', content: INVOICE, content_type: 'application/pdf' },
@@ -57,7 +57,7 @@ it('Amazon SES, which gets base64 once', async () => {
       return { response: { statusCode: 200, headers: { 'content-type': 'application/json' }, body: new TextEncoder().encode('{"MessageId":"ses-1"}') } }
     } } as never,
   })
-  await expect(createMail(makeSesAdapter({ region: 'eu-west-1', client, attachments: sesAttachments })).send(message))
+  await expect(ses({ region: 'eu-west-1', client, attachments: sesAttachments }).send(message))
     .resolves.toEqual({ id: 'ses-1', provider: 'ses' })
   expect(requests).toHaveLength(1)
   expect(requests[0]!.path).toBe('/v2/email/outbound-emails')
@@ -87,7 +87,7 @@ it.each([
     } } as never,
   })
   const content = make()
-  const sending = createMail(makeSesAdapter({ region: 'eu-west-1', client, attachments: sesAttachments })).send({ ...plain, attachments: [{ filename: 'a.bin', content }] })
+  const sending = ses({ region: 'eu-west-1', client, attachments: sesAttachments }).send({ ...plain, attachments: [{ filename: 'a.bin', content }] })
   content.fill(0)
   await sending
   expect(JSON.parse(new TextDecoder().decode(bodies[0]!)).Content.Simple.Attachments[0].RawContent).toBe('AQID')
@@ -96,7 +96,7 @@ it.each([
 it('Postmark, whose content ID starts with cid:', async () => {
   const fetchImpl = answering({ MessageID: 'pm-1', ErrorCode: 0, Message: 'OK', SubmittedAt: '2026-12-23T00:00:00Z' })
   vi.stubGlobal('fetch', fetchImpl)
-  await createMail(makePostmarkAdapter({ serverToken: 'token', attachments: postmarkAttachments })).send(message)
+  await postmark('token', { attachments: postmarkAttachments }).send(message)
   expect(String(fetchImpl.mock.calls[0]![0])).toBe('https://api.postmarkapp.com/email')
   expect(sentBody(fetchImpl)).toMatchObject({ Subject: 'Your invoice', HtmlBody: plain.html, Attachments: [
     { Name: 'חשבונית 1042.pdf', Content: INVOICE, ContentType: 'application/pdf' },
@@ -107,7 +107,7 @@ it('Postmark, whose content ID starts with cid:', async () => {
 
 it('Brevo, which takes a name and the content', async () => {
   const fetchImpl = answering({ messageId: 'br-1' }, { status: 201 })
-  await createMail(makeBrevoAdapter({ apiKey: 'key', fetchImpl, attachments: brevoAttachments })).send({ ...plain, attachments: [invoice, notes] })
+  await brevo('key', { fetch: fetchImpl, attachments: brevoAttachments }).send({ ...plain, attachments: [invoice, notes] })
   expect(sentBody(fetchImpl)).toEqual({
     sender: { name: 'Shop', email: 'from@example.com' }, to: [{ email: 'to@example.com' }], subject: 'Your invoice',
     htmlContent: plain.html, textContent: 'Attached',
@@ -117,7 +117,7 @@ it('Brevo, which takes a name and the content', async () => {
 
 it('SendGrid, which says how each file is shown', async () => {
   const fetchImpl = vi.fn<typeof fetch>(async () => new Response(null, { status: 202, headers: { 'x-message-id': 'sg-1' } }))
-  await createMail(makeSendGridAdapter({ apiKey: 'key', fetchImpl, attachments: sendgridAttachments })).send(message)
+  await sendgrid('key', { fetch: fetchImpl, attachments: sendgridAttachments }).send(message)
   expect(sentBody(fetchImpl)).toEqual({
     personalizations: [{ to: [{ email: 'to@example.com' }] }], from: { name: 'Shop', email: 'from@example.com' }, subject: 'Your invoice',
     content: [{ type: 'text/plain', value: 'Attached' }, { type: 'text/html', value: plain.html }],
@@ -133,7 +133,7 @@ it('a message without files makes the same request whether or not the adapter ca
   const bodies = []
   for (const attachments of [undefined, resendAttachments]) {
     const fetchImpl = answering({ id: 'resend-1' })
-    await createMail(makeResendAdapter({ apiKey: 'key', fetchImpl, attachments })).send(plain)
+    await resend('key', { fetch: fetchImpl, attachments }).send(plain)
     bodies.push(String(fetchImpl.mock.calls[0]![1]!.body))
   }
   expect(bodies[0]).toBe(bodies[1])
@@ -144,7 +144,7 @@ it('Resend gets a minute for a message with files, and 15 seconds as before with
   try {
     const pending = (attachments: MailMessageWithAttachments['attachments']) => {
       const state = { settled: false }
-      createMail(makeResendAdapter({ apiKey: 'key', fetchImpl: () => new Promise(() => {}), attachments: resendAttachments }))
+      resend('key', { fetch: () => new Promise(() => {}), attachments: resendAttachments })
         .send({ ...plain, attachments }).catch(() => { state.settled = true })
       return state
     }

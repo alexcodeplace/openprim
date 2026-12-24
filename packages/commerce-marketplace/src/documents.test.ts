@@ -1,13 +1,14 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { sql, type SQL } from 'drizzle-orm'
-import { createPgliteClient } from '@openprim/db/pglite'
+import { pglite } from '@openprim/db/pglite'
 import { isTransactionCapabilityError, type PostgresTransaction } from '@openprim/db'
-import { pushInvoiceIssuersSchema, setInvoiceIssuerActive } from '@openprim/invoicing/issuers'
-import { pushInvoiceDocumentsSchema, type InvoiceDocumentRuntime } from '@openprim/invoicing/documents'
+import { pushSchema, setInvoiceIssuerActive } from '@openprim/invoicing/issuers'
+import { pushSchema as pushDocuments, type InvoiceDocumentRuntime } from '@openprim/invoicing/documents'
 import { getOrderFinance } from '@openprim/commerce-orders/finance'
-import type { PreparePurchaseInput } from '@openprim/commerce-checkout/purchase'
+import type { OrderActor } from '@openprim/commerce-orders'
+import type { PreparePurchaseInput } from './purchase.js'
 import {
-  connectMarketplaceInvoiceIssuer, listMarketplaceInvoiceIssuers, selectSellerInvoiceIssuer, getSellerInvoiceSelections,
+  connectMarketplaceInvoiceIssuer, listMarketplaceInvoiceIssuers, selectVendorInvoiceIssuer, getVendorInvoiceSelections,
   prepareMarketplacePurchase, prepareMarketplaceSaleDocuments, prepareMarketplaceRefundDocuments,
   getMarketplaceDocument, listMarketplaceDocuments, issueMarketplaceDocument, reconcileMarketplaceDocument,
   pushMarketplaceDocumentsSchema, marketplaceDocumentsSchema, MarketplaceDocumentError, isMarketplaceDocumentError,
@@ -19,23 +20,16 @@ import { setup, listing, customer, prepare as rawPrepare, pay, refund, compositi
 const scope = { marketplaceKey: 'independent-market' }
 const ring = { activeKeyId: 'v1', keys: { v1: btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))) } }
 const verifier = { provider: 'fixture-docs', async verify() { return { credentialRef: 'fixture-verified-account' } } }
-let db: ReturnType<typeof createPgliteClient<MarketplaceDocumentsSchema>>
+let db: ReturnType<typeof pglite<MarketplaceDocumentsSchema>>
 const serialize = (value: unknown) => JSON.stringify(value, (_key, item: unknown) => typeof item === 'bigint' ? item.toString() : item)
-async function readRows(query: SQL): Promise<Record<string, unknown>[]> {
-  const result: unknown = await db.execute(query)
-  const rows = Array.isArray(result) ? result : result && typeof result === 'object' ? (result as { rows?: unknown }).rows : undefined
-  if (!Array.isArray(rows) || rows.some(row => !row || typeof row !== 'object')) throw new Error('Unexpected fixture query response')
-  return rows
-}
+const readRows = (query: SQL) => db.execute(query)
 function policy(): MarketplaceDocumentPolicy {
   return { ...scope, version: 'documents-v1', rules: [{ currency: 'EUR', language: 'de', mode: 'seller', documentType: 'invoice_receipt',
     platformIssuerId: null, externalPaymentMethod: 'credit_card' }] }
 }
 function dependencies(): MarketplaceDocumentDependencies<MarketplaceDocumentsSchema> {
   return { purchase: composition<MarketplaceDocumentsSchema>(), policy: policy(), parties: { async readBuyerParty(tx, userId) {
-    const raw: unknown = await tx.execute(sql`SELECT name,email FROM invoice_fixture_party WHERE user_id=${userId}::uuid`)
-    const rows = Array.isArray(raw) ? raw : (raw as { rows?: unknown[] })?.rows
-    const row = rows?.[0] as { name: string; email: string } | undefined
+    const [row] = await tx.execute<{ name: string; email: string }>(sql`SELECT name,email FROM invoice_fixture_party WHERE user_id=${userId}::uuid`)
     return row ? { name: row.name, email: row.email } : null
   } } }
 }
@@ -48,7 +42,7 @@ function runtime(): InvoiceDocumentRuntime {
 async function seller() {
   const value = await listing(db)
   const issuer = await connectMarketplaceInvoiceIssuer(db, scope, value.actor, 'seller', ring, verifier, credentialInput())
-  const selected = await db.transaction(tx => selectSellerInvoiceIssuer(tx, scope, value.actor, { operationId: 'selection-v1', issuerId: issuer.id, currency: 'EUR', language: 'de' }))
+  const selected = await db.transaction(tx => selectVendorInvoiceIssuer(tx, scope, value.actor, { operationId: 'selection-v1', issuerId: issuer.id, currency: 'EUR', language: 'de' }))
   return { ...value, issuer, selected }
 }
 async function buyer() {
@@ -57,7 +51,7 @@ async function buyer() {
   return actor
 }
 function purchaseInput(listings: FixtureListing[], operationId = 'invoice-purchase'): PreparePurchaseInput {
-  return { operationId, market: 'market', lines: listings.map(item => ({ variantId: item.variantId, quantity: 1 })), destinationCountry: 'DE',
+  return { operationId, market: 'market', lines: listings.map(item => ({ variantId: item.variantId, qty: 1 })), destinationCountry: 'DE',
     address: { ...origin, name: 'Actual Buyer' }, deliveries: listings.map(item => ({ vendorId: item.vendorId, serviceId: 'delivery' })), promotion: null, credit: null }
 }
 async function purchased(listings: FixtureListing[], deps = dependencies()) {
@@ -72,8 +66,8 @@ async function sold(listings: FixtureListing[], deps = dependencies()) {
   return { ...value, context, batch }
 }
 beforeAll(async () => {
-  db = createPgliteClient({ schema: marketplaceDocumentsSchema })
-  await setup(db); await pushInvoiceIssuersSchema(db); await pushInvoiceDocumentsSchema(db); await pushMarketplaceDocumentsSchema(db)
+  db = pglite(marketplaceDocumentsSchema)
+  await setup(db); await pushSchema(db); await pushDocuments(db); await pushMarketplaceDocumentsSchema(db)
   await db.execute(sql`CREATE TABLE invoice_fixture_party (user_id uuid PRIMARY KEY REFERENCES settlement_fixture_customer(id), name text NOT NULL, email text NOT NULL)`)
 })
 beforeEach(async () => { await db.execute(sql`TRUNCATE marketplace_invoice_document, purchase_invoice_plan,
@@ -90,7 +84,7 @@ describe('marketplace actual-source documents', () => {
     expect((await listMarketplaceInvoiceIssuers(db, scope, a.actor, 'seller', { limit: 10 })).items.map(item => item.id)).toEqual([a.issuer.id])
     await expect(connectMarketplaceInvoiceIssuer(db, scope, outsider, 'seller', ring, verifier, credentialInput())).rejects.toBeDefined()
     await expect(connectMarketplaceInvoiceIssuer(db, scope, a.actor, 'platform', ring, verifier, credentialInput())).rejects.toMatchObject({ code: 'MARKETPLACE_DOCUMENT_FORBIDDEN' })
-    await expect(db.transaction(tx => selectSellerInvoiceIssuer(tx, scope, { ...a.actor, vendorId: b.vendorId }, {
+    await expect(db.transaction(tx => selectVendorInvoiceIssuer(tx, scope, { ...a.actor, vendorId: b.vendorId } as OrderActor, {
       operationId: 'foreign', issuerId: b.issuer.id, currency: 'EUR', language: 'de',
     }))).rejects.toMatchObject({ code: 'MARKETPLACE_DOCUMENT_NOT_FOUND' })
     const platform = await connectMarketplaceInvoiceIssuer(db, scope, admin, 'platform', ring, verifier, credentialInput())
@@ -101,12 +95,12 @@ describe('marketplace actual-source documents', () => {
   it('keeps immutable selection replay without rewinding the current currency pointer', async () => {
     const a = await seller()
     const next = await connectMarketplaceInvoiceIssuer(db, scope, a.actor, 'seller', ring, verifier, credentialInput('credentials-v2'))
-    const selected = await db.transaction(tx => selectSellerInvoiceIssuer(tx, scope, a.actor, { operationId: 'selection-v2', issuerId: next.id, currency: 'EUR', language: 'de' }))
-    expect(await db.transaction(tx => selectSellerInvoiceIssuer(tx, scope, a.actor, { operationId: 'selection-v1', issuerId: a.issuer.id, currency: 'EUR', language: 'de' }))).toEqual(a.selected)
-    expect(await getSellerInvoiceSelections(db, scope, a.actor)).toEqual([selected])
-    await expect(db.transaction(tx => selectSellerInvoiceIssuer(tx, scope, a.actor, { operationId: 'selection-v1', issuerId: next.id, currency: 'EUR', language: 'de' })))
+    const selected = await db.transaction(tx => selectVendorInvoiceIssuer(tx, scope, a.actor, { operationId: 'selection-v2', issuerId: next.id, currency: 'EUR', language: 'de' }))
+    expect(await db.transaction(tx => selectVendorInvoiceIssuer(tx, scope, a.actor, { operationId: 'selection-v1', issuerId: a.issuer.id, currency: 'EUR', language: 'de' }))).toEqual(a.selected)
+    expect(await getVendorInvoiceSelections(db, scope, a.actor)).toEqual([selected])
+    await expect(db.transaction(tx => selectVendorInvoiceIssuer(tx, scope, a.actor, { operationId: 'selection-v1', issuerId: next.id, currency: 'EUR', language: 'de' })))
       .rejects.toMatchObject({ code: 'MARKETPLACE_DOCUMENT_CONFLICT' })
-    await expect(db.transaction(tx => selectSellerInvoiceIssuer(tx, scope, a.actor, { operationId: 'unsupported', issuerId: next.id, currency: 'USD', language: 'en' }))).rejects.toBeDefined()
+    await expect(db.transaction(tx => selectVendorInvoiceIssuer(tx, scope, a.actor, { operationId: 'unsupported', issuerId: next.id, currency: 'USD', language: 'en' }))).rejects.toBeDefined()
   })
 
   it('captures required plans atomically with the purchase and creates no invoice before paid evidence', async () => {
@@ -142,7 +136,7 @@ describe('marketplace actual-source documents', () => {
   it('preserves original issuer and customer details after quote despite configuration and profile changes', async () => {
     const a = await seller(), value = await purchased([a])
     const replacement = await connectMarketplaceInvoiceIssuer(db, scope, a.actor, 'seller', ring, verifier, credentialInput('new'))
-    await db.transaction(tx => selectSellerInvoiceIssuer(tx, scope, a.actor, { operationId: 'new', issuerId: replacement.id, currency: 'EUR', language: 'de' }))
+    await db.transaction(tx => selectVendorInvoiceIssuer(tx, scope, a.actor, { operationId: 'new', issuerId: replacement.id, currency: 'EUR', language: 'de' }))
     await db.execute(sql`UPDATE invoice_fixture_party SET name='Changed Buyer' WHERE user_id=${value.context.buyer.userId}::uuid`)
     value.deps.policy.version = 'changed-config'
     expect(await db.transaction(tx => prepareMarketplacePurchase(tx, value.deps, value.context.buyer, value.input, attribution))).toEqual(value.context.purchase)
@@ -225,7 +219,7 @@ describe('marketplace actual-source documents', () => {
     rt.provider.adapter = { issue }
     expect((await issueMarketplaceDocument(db, deps, admin, rt, saved.id)).document.document.state).toBe('reconciliation_required')
     const replacement = await connectMarketplaceInvoiceIssuer(db, scope, a.actor, 'seller', ring, verifier, credentialInput('replacement'))
-    await db.transaction(tx => selectSellerInvoiceIssuer(tx, scope, a.actor, { operationId: 'replacement', issuerId: replacement.id, currency: 'EUR', language: 'de' }))
+    await db.transaction(tx => selectVendorInvoiceIssuer(tx, scope, a.actor, { operationId: 'replacement', issuerId: replacement.id, currency: 'EUR', language: 'de' }))
     await db.transaction(tx => setInvoiceIssuerActive(tx, { ownerRef: a.issuer.ownerRef }, a.issuer.id, false))
     rt.provider.reader = { async read(_credentials, request) { expect(request.idempotencyKey).toBe(originalKey); return {
       status: 'found', ...request, result: { documentId: 'recovered-original', documentNumber: 'ORIGINAL-1', documentUrl: 'https://documents.example/original' },
@@ -238,7 +232,7 @@ describe('marketplace actual-source documents', () => {
   it('refuses an original sale whose per-unit tax cannot be represented in the required document before payment', async () => {
     const a = await seller(), actor = await buyer(), deps = dependencies(), input = purchaseInput([a])
     await db.execute(sql`UPDATE variant_price SET amount=3 WHERE variant_id=${a.variantId}::uuid`)
-    input.lines[0]!.quantity = 2
+    input.lines[0]!.qty = 2
     await expect(db.transaction(tx => prepareMarketplacePurchase(tx, deps, actor, input, attribution)))
       .rejects.toMatchObject({ code: 'MARKETPLACE_DOCUMENT_UNREPRESENTABLE' })
     expect(await readRows(sql`SELECT id FROM "order"`)).toHaveLength(0)
@@ -283,7 +277,7 @@ describe('marketplace actual-source documents', () => {
     const a = await seller(), { context, deps, batch } = await sold([a])
     await pushMarketplaceDocumentsSchema(db); await pushMarketplaceDocumentsSchema(db)
     expect(await db.transaction(tx => prepareMarketplaceSaleDocuments(tx, deps, context.purchase.id))).toEqual(batch)
-    await expect(selectSellerInvoiceIssuer(db as unknown as PostgresTransaction<MarketplaceDocumentsSchema>, scope, a.actor,
+    await expect(selectVendorInvoiceIssuer(db as unknown as PostgresTransaction<MarketplaceDocumentsSchema>, scope, a.actor,
       { operationId: 'forged', issuerId: a.issuer.id, currency: 'EUR', language: 'de' })).rejects.toSatisfy(isTransactionCapabilityError)
     const error = new MarketplaceDocumentError('MARKETPLACE_DOCUMENT_INVALID_INPUT', 'input')
     expect(isMarketplaceDocumentError(error)).toBe(true)

@@ -1,6 +1,7 @@
 import { eq } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
-import { createPgliteClient } from '@openprim/db/pglite'
+import { pglite } from '@openprim/db/pglite'
+import { system } from '@openprim/util/actor'
 import { claimForCharge } from '../claim-for-charge.js'
 import { createOrder } from '../create-order.js'
 import { getOrderById } from '../get-order-by-id.js'
@@ -13,7 +14,7 @@ import { recordRefund, recordRefundFailed } from './record-refund.js'
 import { lineRefundStates } from './refunded-lines.js'
 
 async function setup({ paid = true } = {}) {
-  const db = createPgliteClient({ schema: ordersSchema })
+  const db = pglite(ordersSchema)
   await pushSchema(db)
   const { id: orderId, lines } = await db.transaction((tx) => createOrder(tx, {
     idempotencyKey: crypto.randomUUID(), buyerRef: { userId: '33333333-3333-4333-8333-333333333333' }, currency: 'EUR', priceMode: 'exclusive',
@@ -47,14 +48,14 @@ describe('recordRefund', () => {
   it('counts for the limit of the next refund', async () => {
     const { db, record, orderId, line } = await setup()
     await record({ providerRef: 're_1', amount: 300n })
-    const refund = (amount: bigint) => executeRefund(db, orderId, [{ orderLineId: line, qty: 1, amount }], async () => ({ kind: 'pending' }), { isAdmin: true })
+    const refund = (amount: bigint) => executeRefund(db, system, orderId, [{ orderLineId: line, qty: 1, amount }], async () => ({ kind: 'pending' }))
     await expect(refund(701n)).rejects.toMatchObject({ code: 'REFUND_EXCEEDS_PAID' })
     await expect(refund(700n)).resolves.toEqual({ kind: 'pending' })
   })
 
   it('ends a refund that was asked for', async () => {
     const { db, record, refunds, status, orderId, line } = await setup()
-    await executeRefund(db, orderId, [{ orderLineId: line, qty: 1, amount: 1000n }], async () => ({ kind: 'pending' }), { isAdmin: true }, { operationId: 'one' })
+    await executeRefund(db, system, orderId, [{ orderLineId: line, qty: 1, amount: 1000n }], async () => ({ kind: 'pending' }), { operationId: 'one' })
     const intentId = (await refunds())[0]!.id
     expect([await record({ providerRef: 're_1', amount: 1000n, intentId }), await record({ providerRef: 're_1', amount: 1000n, intentId })]).toEqual([true, false])
     expect(await refunds()).toMatchObject([{ id: intentId, status: 'executed', providerRef: 're_1', operationId: 'one' }])
@@ -63,7 +64,7 @@ describe('recordRefund', () => {
 
   it('ends a refund that was given up, when the provider has it after all', async () => {
     const { db, record, refunds, status, orderId, line } = await setup()
-    await executeRefund(db, orderId, [{ orderLineId: line, qty: 1, amount: 1000n }], async () => ({ kind: 'pending' }), { isAdmin: true })
+    await executeRefund(db, system, orderId, [{ orderLineId: line, qty: 1, amount: 1000n }], async () => ({ kind: 'pending' }))
     const intentId = (await refunds())[0]!.id
     await db.update(refundIntent).set({ status: 'failed' })
     expect(await record({ providerRef: 're_1', amount: 1000n, intentId })).toBe(true)
@@ -73,7 +74,7 @@ describe('recordRefund', () => {
 
   it('saves both when the provider sent the money of one refund twice', async () => {
     const { db, record, refunds, status, orderId, line } = await setup()
-    await executeRefund(db, orderId, [{ orderLineId: line, qty: 1, amount: 500n }], async () => ({ kind: 'pending' }), { isAdmin: true })
+    await executeRefund(db, system, orderId, [{ orderLineId: line, qty: 1, amount: 500n }], async () => ({ kind: 'pending' }))
     const intentId = (await refunds())[0]!.id
     const answers = []
     for (const providerRef of ['re_1', 're_2', 're_2']) answers.push(await record({ providerRef, amount: 500n, intentId }))
@@ -85,10 +86,10 @@ describe('recordRefund', () => {
   it('counts a refund once when the provider tells about it before it answers', async () => {
     const { db, record, refunds, status, orderId, line } = await setup()
     const lines = [{ orderLineId: line, qty: 1, amount: 300n }]
-    await executeRefund(db, orderId, lines, async ({ refundKey, chargeKey }) => {
+    await executeRefund(db, system, orderId, lines, async ({ refundKey, chargeKey }) => {
       await record({ providerRef: 're_1', amount: 300n })
-      return { kind: 'refunded', refundKey, chargeKey, providerRef: 're_1', amount: 300, currency: 'EUR' }
-    }, { isAdmin: true }, { operationId: 'one' })
+      return { kind: 'refunded', refundKey, chargeKey, providerRef: 're_1', amount: 300n, currency: 'EUR' }
+    }, { operationId: 'one' })
     expect(await refunds()).toMatchObject([{ amount: 300n, status: 'executed', providerRef: 're_1', operationId: 'one', lines: { [line]: { qty: 1 } } }])
     expect(await status()).toBe('partially_refunded')
     expect(await record({ providerRef: 're_1', amount: 300n })).toBe(false)
@@ -96,7 +97,7 @@ describe('recordRefund', () => {
 
   it('says that an order is refunded when more than its total went back', async () => {
     const { db, record, refunds, status, orderId, line } = await setup()
-    await executeRefund(db, orderId, [{ orderLineId: line, qty: 1, amount: 700n }], async () => ({ kind: 'pending' }), { isAdmin: true })
+    await executeRefund(db, system, orderId, [{ orderLineId: line, qty: 1, amount: 700n }], async () => ({ kind: 'pending' }))
     await record({ providerRef: 're_1', amount: 1000n })
     expect(await record({ providerRef: 're_2', amount: 700n, intentId: (await refunds())[0]!.id })).toBe(true)
     expect(await status()).toBe('refunded')
@@ -104,7 +105,7 @@ describe('recordRefund', () => {
 
   it('refuses a refund of another order or amount, and saves nothing', async () => {
     const { db, record, refunds, status, orderId, line } = await setup()
-    await executeRefund(db, orderId, [{ orderLineId: line, qty: 1, amount: 300n }], async () => ({ kind: 'pending' }), { isAdmin: true })
+    await executeRefund(db, system, orderId, [{ orderLineId: line, qty: 1, amount: 300n }], async () => ({ kind: 'pending' }))
     const before = await refunds()
     const intentId = before[0]!.id
     for (const [refund, field] of [
@@ -118,7 +119,7 @@ describe('recordRefund', () => {
 
   it('leaves an order that belongs to a purchase alone', async () => {
     const { db, orderId, line, record, refunds, status } = await setup()
-    await executeRefund(db, orderId, [{ orderLineId: line, qty: 1, amount: 300n }], async () => ({ kind: 'pending' }), { isAdmin: true })
+    await executeRefund(db, system, orderId, [{ orderLineId: line, qty: 1, amount: 300n }], async () => ({ kind: 'pending' }))
     const before = await refunds()
     await db.update(order).set({ financeManaged: true }).where(eq(order.id, orderId))
     for (const refund of [{}, { intentId: before[0]!.id }]) {
@@ -137,15 +138,15 @@ describe('recordRefund', () => {
 describe('recordRefundFailed', () => {
   const whole = (line: string) => [{ orderLineId: line, qty: 1, amount: 1000n }]
   /** The provider answers at once. */
-  const sent = async ({ refundKey, chargeKey, amount }: { refundKey: string; chargeKey: string; amount: number }) =>
+  const sent = async ({ refundKey, chargeKey, amount }: { refundKey: string; chargeKey: string; amount: bigint }) =>
     ({ kind: 'refunded' as const, refundKey, chargeKey, providerRef: 're_1', amount, currency: 'EUR' })
 
   it.each(['paid', 'fulfilled', 'unfulfillable'] as const)('puts an order back that was %s, once', async (before) => {
     const { db, fail, status, orderId, line } = await setup()
     await db.update(order).set({ status: before })
-    await executeRefund(db, orderId, whole(line), sent, { isAdmin: true })
+    await executeRefund(db, system, orderId, whole(line), sent)
     expect([await status(), (await lineRefundStates(db, orderId)).get(line)]).toEqual(['refunded', 'full'])
-    expect((await getOrderById(db, orderId, { isAdmin: true }))?.fulfillmentState.steps).toEqual({})
+    expect((await getOrderById(db, system, orderId))?.fulfillmentState.steps).toEqual({})
     expect([await fail({ providerRef: 're_1', amount: 1000n }), await fail({ providerRef: 're_1', amount: 1000n })]).toEqual([true, false])
     expect([await status(), (await lineRefundStates(db, orderId)).get(line)]).toEqual([before, 'none'])
   })
@@ -167,17 +168,17 @@ describe('recordRefundFailed', () => {
 
   it('does not count the answer to a request whose failure came first', async () => {
     const { db, fail, refunds, status, orderId, line } = await setup()
-    await executeRefund(db, orderId, whole(line), async (request) => {
+    await executeRefund(db, system, orderId, whole(line), async (request) => {
       await fail({ providerRef: 're_1', amount: 1000n })
       return sent(request)
-    }, { isAdmin: true })
+    })
     expect(await refunds()).toMatchObject([{ status: 'failed', providerRef: 're_1' }])
     expect(await status()).toBe('paid')
   })
 
   it('refunds the same lines again once the buyer was paid in another way', async () => {
     const { db, record, fail, refunds, status, orderId, line } = await setup()
-    await executeRefund(db, orderId, whole(line), sent, { isAdmin: true })
+    await executeRefund(db, system, orderId, whole(line), sent)
     await fail({ providerRef: 're_1', amount: 1000n })
     const [{ id: intentId, refundKey }] = await refunds() as [typeof refundIntent.$inferSelect]
     expect(await record({ providerRef: 'transfer-7', amount: 1000n, intentId })).toBe(true)

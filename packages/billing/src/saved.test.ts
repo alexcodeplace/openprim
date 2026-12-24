@@ -1,8 +1,8 @@
 // The same rules against a Stripe and a PayPal that keep their payment methods and charges.
 import type Stripe from 'stripe'
-import { createPgliteClient } from '@openprim/db/pglite'
+import { pglite } from '@openprim/db/pglite'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import type { IntentStore, LedgerSeam, PaymentProblem, ProviderEvent } from './index.js'
+import type { IntentStore, PaymentProblem, ProviderEvent } from './index.js'
 import { paypalSaved } from './paypal/saved.js'
 import { type SavedChargeRef, type SavedProvider, type SaveRef, settleSavedCharge } from './saved.js'
 import { billingSchema, dbIntents, pushSchema } from './store-db/index.js'
@@ -373,7 +373,7 @@ describe.each([['Stripe', stripeWorld], ['PayPal', paypalWorld]] as const)('a sa
   describe('charged and booked in one call', () => {
     /** Keeps what the store and the ledger save. After `stopAt` steps, everything that the call asks for fails. */
     function books({ saved: provider }: Pick<World, 'saved'>) {
-      const intents = new Map<string, { chargeKey: string; amount: number; currency: string; providerRef?: string; settled?: boolean }>()
+      const intents = new Map<string, { chargeKey: string; amount: bigint; currency: string; providerRef?: string; settled?: boolean }>()
       const entries = new Map<string, { delta: bigint }>()
       const run = { steps: 0, stopAt: Infinity, after: false }
       const step = <A extends unknown[], T>(act: (...args: A) => Promise<T>) => async (...args: A): Promise<T> => {
@@ -387,19 +387,21 @@ describe.each([['Stripe', stripeWorld], ['PayPal', paypalWorld]] as const)('a sa
         claimIntent: step(async (chargeKey, intent) => {
           const found = intents.get(chargeKey)
           if (!found) intents.set(chargeKey, { chargeKey, ...intent })
-          return !found ? 'won' : found.settled ? 'settled' : 'pending'
+          return !found ? 'won' : found.settled ? { ...found, status: 'settled' as const } : 'pending'
         }),
         recordProviderRef: step(async (chargeKey, providerRef) => { intents.get(chargeKey)!.providerRef = providerRef }),
         markIntentSettled: step(async (chargeKey) => { intents.get(chargeKey)!.settled = true }),
         listUnsettledIntents: step(async () => [...intents.values()].filter((intent) => !intent.settled)),
       }
       const ledger = {
-        appendEntry: step(async (_db: unknown, entry: { key: string; delta: bigint }) => {
-          if (!entries.has(entry.key)) entries.set(entry.key, entry)
+        append: step(async (entry: { key: string; delta: bigint }) => {
+          const inserted = !entries.has(entry.key)
+          if (inserted) entries.set(entry.key, entry)
+          return { inserted, id: null }
         }),
-      } as unknown as LedgerSeam
+      }
       const saved = { ...provider, startCharge: step(provider.startCharge), charge: step(provider.charge) }
-      return { run, entries, intents, deps: { saved, intentStore, ledger, db: {} as never } }
+      return { run, entries, intents, deps: { saved, intentStore, ledger } }
     }
 
     it.each([false, true])('once, wherever the server stops (after a step: %s)', async (after) => {
@@ -441,15 +443,15 @@ describe.each([['Stripe', stripeWorld], ['PayPal', paypalWorld]] as const)('a sa
 })
 
 describe('charged and booked with dbIntents', () => {
-  const db = createPgliteClient({ schema: billingSchema })
+  const db = pglite(billingSchema)
   beforeAll(async () => { await pushSchema(db) })
   afterAll(async () => { await db.$client.close() })
 
   it('takes the money once after a stop, and never counts another amount as paid', async () => {
     const { saved, order, taken } = await withMethod(paypalWorld())
     const entries = new Set<string>()
-    const ledger = { appendEntry: async (_db: unknown, { key }: { key: string }) => { entries.add(key) } } as unknown as LedgerSeam
-    const deps = { saved, ledger, db, intentStore: dbIntents(db) }
+    const ledger = { append: async ({ key }: { key: string }) => { entries.add(key); return { inserted: true, id: null } } }
+    const deps = { saved, ledger, intentStore: dbIntents(db) }
     const more = { ...order, amount: 9000n }
     const conflict = { code: 'SAVED_CONFLICT', context: { asked: '9000 EUR', found: '5000 EUR' } }
     const stopping: SavedProvider = { ...saved, charge: async () => { throw new Error('the server stopped') } }
@@ -466,9 +468,17 @@ describe('charged and booked with dbIntents', () => {
   const shop = async (chargeKey: string) => {
     const world = await withMethod(paypalWorld())
     const entries = new Set<string>()
-    const ledger = { appendEntry: async (_db: unknown, { key }: { key: string }) => { entries.add(key) } } as unknown as LedgerSeam
-    return { ...world, entries, order: { ...world.order, chargeKey }, deps: { saved: world.saved, ledger, db, intentStore: dbIntents(db) } }
+    const ledger = { append: async ({ key }: { key: string }) => { entries.add(key); return { inserted: true, id: null } } }
+    return { ...world, entries, order: { ...world.order, chargeKey }, deps: { saved: world.saved, ledger, intentStore: dbIntents(db) } }
   }
+
+  it('saves nothing for an amount that the provider can never take', async () => {
+    const { order, deps, calls } = await shop('odd-amount')
+    const before = calls.length
+    await expect(settleSavedCharge({ ...order, amount: 120001n, currency: 'HUF' }, deps)).rejects.toThrow('whole HUF amounts')
+    expect(calls).toHaveLength(before)
+    expect((await deps.intentStore.listUnsettledIntents(0)).map(({ chargeKey }) => chargeKey)).not.toContain('odd-amount')
+  })
 
   it('takes nothing from another method than the one that was asked for', async () => {
     const { saved, order, deps, taken } = await shop('other-method')
@@ -496,8 +506,8 @@ describe('charged and booked with dbIntents', () => {
     const { saved, order: first, mood, approve } = await withMethod(stripeWorld())
     const order = { ...first, chargeKey: 'closed-waiting' }
     const entries = new Set<string>()
-    const ledger = { appendEntry: async (_db: unknown, { key }: { key: string }) => { entries.add(key) } } as unknown as LedgerSeam
-    const deps = { saved, ledger, db, intentStore: dbIntents(db) }
+    const ledger = { append: async ({ key }: { key: string }) => { entries.add(key); return { inserted: true, id: null } } }
+    const deps = { saved, ledger, intentStore: dbIntents(db) }
     mood('wants the buyer')
     expect(await settleSavedCharge(order, deps)).toMatchObject({ kind: 'waiting' })
     await deps.intentStore.markIntentFailed('closed-waiting')
@@ -510,15 +520,22 @@ describe('charged and booked with dbIntents', () => {
   it('reports a charge for something that another payment had paid', async () => {
     const { saved, order } = await withMethod(stripeWorld())
     const problems: PaymentProblem[] = []
-    const ledger = { appendEntry: async () => ({ existing: { payment: 'stripe:pi_first' } }) } as unknown as LedgerSeam
+    const ledger = { append: async () => ({ inserted: false, id: null, existing: { payment: 'stripe:pi_first' } }) }
     const onProblem = (problem: PaymentProblem) => { problems.push(problem) }
-    await settleSavedCharge({ ...order, chargeKey: 'second' }, { saved, ledger, db, intentStore: dbIntents(db), onProblem })
+    await settleSavedCharge({ ...order, chargeKey: 'second' }, { saved, ledger, intentStore: dbIntents(db), onProblem })
     expect(problems).toMatchObject([{ kind: 'second_payment', chargeKey: 'second', providerRef: 'pi_2', paidBy: 'pi_first' }])
+  })
+
+  it('refuses a store that does not say what was paid', async () => {
+    const { order, deps, calls } = await shop('only-settled')
+    const intentStore = { ...deps.intentStore, claimIntent: async () => 'settled' as never }
+    await expect(settleSavedCharge(order, { ...deps, intentStore })).rejects.toThrow('claimIntent has to return what was paid')
+    expect(calls.filter(({ path }) => path.startsWith('/v2/checkout'))).toEqual([])
   })
 
   it('takes nothing for a charge that was closed before it started', async () => {
     const { order, deps, calls } = await shop('closed-early')
-    await deps.intentStore.claimIntent('closed-early', { amount: 5000, currency: 'EUR' })
+    await deps.intentStore.claimIntent('closed-early', { amount: 5000n, currency: 'EUR' })
     await deps.intentStore.markIntentFailed('closed-early')
     expect(await settleSavedCharge(order, deps)).toEqual({ kind: 'declined', code: 'closed' })
     expect(calls.filter(({ path }) => path.startsWith('/v2/checkout'))).toEqual([])
@@ -581,7 +598,7 @@ describe('at Stripe', () => {
     const read = (type: string, object: Json) => classifyStripeEvent({ id: 'evt_1', type, data: { object } } as unknown as Stripe.Event, {} as Stripe)
     const intent = { id: ref.providerRef, metadata: { openprim: 'saved', chargeKey: 'order-1' }, amount_received: 5000, currency: 'eur', capture_method: 'automatic' }
     const paid = await read('payment_intent.succeeded', intent)
-    expect(paid).toMatchObject({ kind: 'settlement', chargeKey: 'order-1', providerRef: ref.providerRef, amount: 5000, currency: 'EUR' })
+    expect(paid).toMatchObject({ kind: 'settlement', chargeKey: 'order-1', providerRef: ref.providerRef, amount: 5000n, currency: 'EUR' })
     expect(saved.chargeRefOf(paid)).toBe(ref.providerRef)
     const failed = await read('payment_intent.payment_failed', intent)
     expect([failed.kind, saved.chargeRefOf(failed)]).toEqual(['payment_failed', ref.providerRef])

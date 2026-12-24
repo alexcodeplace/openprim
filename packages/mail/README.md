@@ -1,6 +1,6 @@
 # @openprim/mail
 
-Send transactional email through Resend, Amazon SES, Postmark, Brevo or SendGrid.
+One `mail.send()` for Resend, Postmark, Amazon SES, Brevo and SendGrid, so you can change providers and keep the code that sends. With Resend, Brevo and SendGrid it needs no other package, and attachments, batches and scheduled emails have imports of their own.
 
 More on the package page: [openprim.net/packages/mail](https://openprim.net/packages/mail)
 
@@ -9,10 +9,9 @@ npm install @openprim/mail
 ```
 
 ```ts
-import { createMail } from '@openprim/mail'
-import { makeResendAdapter } from '@openprim/mail/resend'
+import { resend } from '@openprim/mail/resend'
 
-export const mail = createMail(makeResendAdapter({ apiKey: process.env.RESEND_API_KEY! }))
+export const mail = resend(process.env.RESEND_API_KEY!)
 
 await mail.send({
   from: 'Example Shop <hello@example.com>',
@@ -29,13 +28,13 @@ Moving to another one means changing the adapter. Your `mail.send()` calls stay 
 
 | Provider | Adapter | Install |
 |---|---|---|
-| Resend | `makeResendAdapter({ apiKey })` from `@openprim/mail/resend` | |
-| Amazon SES | `makeSesAdapter({ region })` from `@openprim/mail/ses` | `@aws-sdk/client-sesv2` |
-| Postmark | `makePostmarkAdapter({ serverToken })` from `@openprim/mail/postmark` | `postmark` |
-| Brevo | `makeBrevoAdapter({ apiKey })` from `@openprim/mail/brevo` | |
-| SendGrid | `makeSendGridAdapter({ apiKey })` from `@openprim/mail/sendgrid` | |
+| Resend | `resend(apiKey)` from `@openprim/mail/resend` | |
+| Amazon SES | `ses({ region })` from `@openprim/mail/ses` | `@aws-sdk/client-sesv2` |
+| Postmark | `postmark(serverToken)` from `@openprim/mail/postmark` | `postmark` |
+| Brevo | `brevo(apiKey)` from `@openprim/mail/brevo` | |
+| SendGrid | `sendgrid(apiKey)` from `@openprim/mail/sendgrid` | |
 
-Postmark keeps newsletters apart from other email. For those, make a second adapter with the ID of your broadcast stream: `makePostmarkAdapter({ serverToken, messageStream: 'broadcast' })`. `makePostmarkBatch` takes it too. Postmark [puts its own unsubscribe link](https://postmarkapp.com/support/article/1299-how-to-include-a-list-unsubscribe-header) in the emails of such a stream.
+Postmark keeps newsletters apart from other email. For those, make a second adapter with the ID of your broadcast stream: `postmark(serverToken, { messageStream: 'broadcast' })`. `postmarkBatch` takes it too. Postmark [puts its own unsubscribe link](https://postmarkapp.com/support/article/1299-how-to-include-a-list-unsubscribe-header) in the emails of such a stream.
 
 ## Names
 
@@ -77,14 +76,10 @@ Import your provider's attachments and hand them to the adapter:
 
 ```ts
 import { readFile } from 'node:fs/promises'
-import { createMail } from '@openprim/mail'
 import { resendAttachments } from '@openprim/mail/attachments'
-import { makeResendAdapter } from '@openprim/mail/resend'
+import { resend } from '@openprim/mail/resend'
 
-const mail = createMail(makeResendAdapter({
-  apiKey: process.env.RESEND_API_KEY!,
-  attachments: resendAttachments,
-}))
+const mail = resend(process.env.RESEND_API_KEY!, { attachments: resendAttachments })
 
 await mail.send({
   from: 'Example Shop <hello@example.com>',
@@ -115,9 +110,9 @@ File names can come straight from your users: one with a line break, a path or a
 ## Send it later
 
 ```ts
-import { makeResendScheduler } from '@openprim/mail/schedule'
+import { resendScheduler } from '@openprim/mail/schedule'
 
-const later = makeResendScheduler({ apiKey: process.env.RESEND_API_KEY! })
+const later = resendScheduler(process.env.RESEND_API_KEY!)
 
 const { cancelId } = await later.schedule({
   from: 'Example Clinic <hello@example.com>',
@@ -131,18 +126,18 @@ await later.cancel(cancelId) // Ada moved her appointment
 
 | Provider | Function | How far ahead | `idempotencyKey` |
 |---|---|---|---|
-| Resend | `makeResendScheduler` | 30 days | Yes |
-| Brevo | `makeBrevoScheduler` | 72 hours | Yes |
-| SendGrid | `makeSendGridScheduler` | 72 hours | No |
+| Resend | `resendScheduler` | 30 days | Yes |
+| Brevo | `brevoScheduler` | 72 hours | Yes |
+| SendGrid | `sendgridScheduler` | 72 hours | No |
 
 SendGrid stops cancelling 10 minutes before the email goes out, and [takes no more than 10 cancelled emails at one time](https://www.twilio.com/docs/sendgrid/for-developers/sending-email/stopping-a-scheduled-send). `cancel` throws when it refuses. To schedule a cancelled email again, use a new `idempotencyKey`: with the old one Resend and Brevo send nothing. To send files later, pass the same `attachments` as above.
 
 ## Send many at once
 
 ```ts
-import { makeResendBatch } from '@openprim/mail/batch/resend'
+import { resendBatch } from '@openprim/mail/batch/resend'
 
-const batch = makeResendBatch({ apiKey: process.env.RESEND_API_KEY! })
+const batch = resendBatch(process.env.RESEND_API_KEY!)
 
 const results = await batch.send(
   subscribers.map(({ email, name }) => ({
@@ -161,7 +156,7 @@ results.forEach((result, i) => {
 
 The results are in the order of your list. Make it as long as you like: Resend takes 100 emails per request and the rest goes in the next one. If something fails halfway, send the same list with the same key again, and Resend skips the emails it already has. When Resend says you're too fast, the batch stops there: the emails that are left have an error with `retryable` and `retryAfterMs`.
 
-`makePostmarkBatch({ serverToken })` from `@openprim/mail/batch/postmark` does the same, 500 per request and without a key. Send only the emails again whose error is `retryable`.
+`postmarkBatch(serverToken)` from `@openprim/mail/batch/postmark` does the same, 500 per request and without a key. Send only the emails again whose error is `retryable`.
 
 ## When a send fails
 
@@ -190,9 +185,9 @@ Set `idempotencyKey` on the message, and use the same key when you try again:
 
 ```ts
 import { createMail } from '@openprim/mail'
-import { makeFakeMailAdapter } from '@openprim/mail/testing'
+import { createFakeMail } from '@openprim/mail/testing'
 
-const adapter = makeFakeMailAdapter()
+const adapter = createFakeMail()
 const mail = createMail(adapter)
 
 await signUp(mail, 'ada@example.com')
@@ -201,4 +196,4 @@ const { items } = await adapter.store.list()
 console.log(items[0]?.record.subject)
 ```
 
-To keep the emails in your own database, pass a store to `makeCaptureAdapter` from `@openprim/mail/capture`. For emails with files, pass either one `attachments: captureAttachments`.
+To keep the emails in your own database, pass a store to `createMailCapture` from `@openprim/mail/capture`. For emails with files, pass either one `attachments: captureAttachments`.

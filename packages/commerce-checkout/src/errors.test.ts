@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { publicError } from '@openprim/util/errors'
 import {
   CheckoutValidationError,
   FulfillmentIncompleteError,
@@ -16,6 +17,12 @@ describe('CheckoutValidationError', () => {
     expect(new CheckoutValidationError('INVALID_CHARGE_KEY').httpStatus).toBe(400)
     expect(new CheckoutValidationError('STALE_ITEMS').httpStatus).toBe(409)
     expect(new CheckoutValidationError('CURRENCY_MISMATCH').httpStatus).toBe(422)
+    expect(publicError(new CheckoutValidationError('PROMO_REJECTED', undefined, 'expired'))).toEqual({
+      code: 'CHECKOUT_VALIDATION', status: 422, fields: [{ field: 'promoCode', code: 'CHECKOUT_VALIDATION' }],
+    })
+    expect(publicError(new CheckoutValidationError('TOTAL_CHANGED'))).toEqual({ code: 'CHECKOUT_VALIDATION', status: 409, fields: [] })
+
+    expect(new CheckoutValidationError('TOTAL_CHANGED', undefined, undefined, 1200n).total).toBe(1200n)
 
     const stale = { removed: ['v1'], updated: [] }
     const e = new CheckoutValidationError('STALE_ITEMS', stale)

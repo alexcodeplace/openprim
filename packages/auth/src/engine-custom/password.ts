@@ -1,5 +1,4 @@
-import { timingSafeEqual } from '@openprim/util/crypto'
-import type { DeriveBitsFn } from '@openprim/util/password'
+import { fromBase64, timingSafeEqual, toBase64 } from '@openprim/util/crypto'
 
 const ALGO = 'SHA-512'
 const ITERATIONS = 100_000
@@ -7,6 +6,8 @@ const KEY_BYTES = 64
 const SALT_BYTES = 16
 const HMAC_BYTES = 32 // HMAC-SHA-256 digest length (see hmacPepper)
 export const SCHEME = 'pbkdf2sha512-pep'
+/** What `@openprim/util/password` stored in earlier versions: `pbkdf2sha512$<iter>$<saltB64>$<hashB64>`, without a pepper. */
+const PLAIN_SCHEME = 'pbkdf2sha512'
 
 export type PepperBinding = {
   /** Active pepper version label, e.g. `v1`. */
@@ -15,18 +16,12 @@ export type PepperBinding = {
   secrets: Record<string, string>
 }
 
-function asBufferSource(bytes: Uint8Array): BufferSource {
-  return bytes as BufferSource
-}
+/** One text is the version `v1`. */
+export const pepperBinding = (pepper: string | PepperBinding): PepperBinding =>
+  typeof pepper === 'string' ? { currentVersion: 'v1', secrets: { v1: pepper } } : pepper
 
-function toB64(bytes: Uint8Array | ArrayBuffer): string {
-  const arr = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes)
-  return btoa(String.fromCharCode(...arr))
-}
-
-function fromB64(b64: string): Uint8Array {
-  return new Uint8Array(atob(b64).split('').map((c) => c.charCodeAt(0)))
-}
+/** For a runtime that has a faster PBKDF2 than Web Crypto. */
+export type DeriveBitsFn = (plain: string, salt: Uint8Array, iterations: number, hash: string, keyBytes: number) => Promise<ArrayBuffer>
 
 async function pbkdf2Derive(
   plain: string,
@@ -41,7 +36,7 @@ async function pbkdf2Derive(
     ['deriveBits'],
   )
   return crypto.subtle.deriveBits(
-    { name: 'PBKDF2', salt: asBufferSource(salt), iterations, hash: ALGO },
+    { name: 'PBKDF2', salt: salt as BufferSource, iterations, hash: ALGO },
     keyMaterial,
     KEY_BYTES * 8,
   )
@@ -57,7 +52,7 @@ async function hmacPepper(derivedBits: ArrayBuffer, pepper: string): Promise<str
     ['sign'],
   )
   const sig = await crypto.subtle.sign('HMAC', key, derivedBits)
-  return toB64(sig)
+  return toBase64(sig)
 }
 
 /**
@@ -66,9 +61,10 @@ async function hmacPepper(derivedBits: ArrayBuffer, pepper: string): Promise<str
  */
 export async function hashPassword(
   plain: string,
-  pepper: PepperBinding,
+  given: string | PepperBinding,
   opts?: { deriveBits?: DeriveBitsFn },
 ): Promise<string> {
+  const pepper = pepperBinding(given)
   const derive = opts?.deriveBits ?? pbkdf2Derive
   const salt = crypto.getRandomValues(new Uint8Array(SALT_BYTES))
   const derived = await derive(plain, salt, ITERATIONS, ALGO, KEY_BYTES)
@@ -77,7 +73,7 @@ export async function hashPassword(
     throw new Error(`pepper version not configured: ${pepper.currentVersion}`)
   }
   const hmacB64 = await hmacPepper(derived, pepperSecret)
-  return `${SCHEME}$${pepper.currentVersion}$${ITERATIONS}$${toB64(salt)}$${hmacB64}`
+  return `${SCHEME}$${pepper.currentVersion}$${ITERATIONS}$${toBase64(salt)}$${hmacB64}`
 }
 
 /**
@@ -89,14 +85,14 @@ export async function hashPassword(
  * canonical KDF cost (e.g. a future P1b iteration bump): iteration-parity is structural, not copied.
  */
 export function buildVerificationSentinel(pepperVersion: string): string {
-  const salt = toB64(new Uint8Array(SALT_BYTES))
-  const hmac = toB64(new Uint8Array(HMAC_BYTES))
+  const salt = toBase64(new Uint8Array(SALT_BYTES))
+  const hmac = toBase64(new Uint8Array(HMAC_BYTES))
   return `${SCHEME}$${pepperVersion}$${ITERATIONS}$${salt}$${hmac}`
 }
 
 /**
  * Returns true when the stored hash should be re-hashed on next successful login:
- * the pepper version is stale OR the stored work factor is below canonical ITERATIONS —
+ * it has no pepper, the pepper version is stale OR the stored work factor is below canonical ITERATIONS —
  * but never when the stored factor exceeds ITERATIONS (never silently downgrade a hash
  * imported at higher cost — raise ITERATIONS instead).
  *
@@ -109,39 +105,44 @@ export function buildVerificationSentinel(pepperVersion: string): string {
  */
 export function shouldUpgradeHash(stored: string, currentPepperVersion: string): boolean {
   const parts = stored.split('$')
-  if (parts.length !== 5 || parts[0] !== SCHEME) return false
-  const storedVer = parts[1]
-  const storedIter = Number(parts[2])
+  const plain = parts.length === 4 && parts[0] === PLAIN_SCHEME
+  if (!plain && (parts.length !== 5 || parts[0] !== SCHEME)) return false
+  const storedVer = plain ? null : parts[1]
+  const storedIter = Number(parts.at(-3))
   if (!Number.isInteger(storedIter) || storedIter > ITERATIONS) return false
   return storedVer !== currentPepperVersion || storedIter < ITERATIONS
 }
 
-/** Parses iter, salt, and pepper version from `stored` — never from module constants alone. */
+/**
+ * Whether this is the password behind `stored`, from `hashPassword` here or from the one that `@openprim/util` had in earlier versions.
+ * Parses iter, salt, and pepper version from `stored` — never from module constants alone.
+ */
 export async function verifyPassword(
   plain: string,
   stored: string,
-  pepper: PepperBinding,
+  given: string | PepperBinding,
   opts?: { deriveBits?: DeriveBitsFn },
 ): Promise<boolean> {
   const derive = opts?.deriveBits ?? pbkdf2Derive
+  const pepper = pepperBinding(given)
   const parts = stored.split('$')
-  if (parts.length !== 5 || parts[0] !== SCHEME) return false
+  const peppered = parts.length === 5 && parts[0] === SCHEME
+  if (!peppered && (parts.length !== 4 || parts[0] !== PLAIN_SCHEME)) return false
 
-  const [, pepperVer, iterStr, saltB64, expectedHmacB64] = parts
-  const pepperSecret = pepper.secrets[pepperVer!]
-  if (!pepperSecret) return false
+  const pepperSecret = peppered ? pepper.secrets[parts[1]!] : null
+  if (pepperSecret === undefined || pepperSecret === '') return false
+  const [iterStr, saltB64, expected] = parts.slice(-3)
 
   const iterations = Number(iterStr)
   if (!Number.isInteger(iterations) || iterations <= 0) return false
 
   let salt: Uint8Array
   try {
-    salt = fromB64(saltB64!)
+    salt = fromBase64(saltB64!)
   } catch {
     return false
   }
 
   const derived = await derive(plain, salt, iterations, ALGO, KEY_BYTES)
-  const hmacB64 = await hmacPepper(derived, pepperSecret)
-  return timingSafeEqual(hmacB64, expectedHmacB64!)
+  return timingSafeEqual(pepperSecret === null ? toBase64(derived) : await hmacPepper(derived, pepperSecret), expected!)
 }

@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
-import { MenuProvider } from './provider.js'
 import type { EntityTarget, MenuClient, MenuItemNode, MenuTree } from './client.js'
 import { MenuEditor } from './editor.js'
 
@@ -64,11 +63,7 @@ function makeClient(overrides: Partial<MenuClient> = {}) {
 }
 
 function renderEditor(client = makeClient(), availableTargets: EntityTarget[] = targets) {
-  render(
-    <MenuProvider client={client}>
-      <MenuEditor menuKey="primary" availableTargets={availableTargets} />
-    </MenuProvider>,
-  )
+  render(<MenuEditor client={client} menuKey="primary" availableTargets={availableTargets} />)
   return client
 }
 
@@ -197,12 +192,32 @@ describe('MenuEditor', () => {
     await waitFor(() => expect(client.updateItem).toHaveBeenCalledWith('i1', { label: 'Start' }))
   })
 
+  it('follows the server after a reload, and sends nothing when somebody only passes through', async () => {
+    const after = treeFixture()
+    after.items[0] = { ...after.items[0]!, label: 'Start page', url: '/start' }
+    const getMenuTree = vi.fn(async () => after).mockResolvedValueOnce(treeFixture())
+    const client = makeClient({ getMenuTree })
+    renderEditor(client)
+    fireEvent.change(await screen.findByLabelText('New item label'), { target: { value: 'Contact' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Add menu item' }))
+    const label = await screen.findByLabelText<HTMLInputElement>('Start page')
+    const url = screen.getByLabelText<HTMLInputElement>('Start page custom URL')
+    expect([label.value, url.value]).toEqual(['Start page', '/start'])
+    for (const input of [label, url]) fireEvent.blur(input)
+    expect(client.updateItem).not.toHaveBeenCalled()
+  })
+
   it('removes an item via removeItem', async () => {
     const client = makeClient()
     renderEditor(client)
     await waitFor(() => expect(screen.getByLabelText('Home')).toBeTruthy())
     fireEvent.click(screen.getByRole('button', { name: 'Remove Home' }))
     await waitFor(() => expect(client.removeItem).toHaveBeenCalledWith('i1'))
+    // The keyboard goes on at the next entry, and after the last one at the field for a new one.
+    expect(document.activeElement).toBe(screen.getByLabelText('About'))
+    fireEvent.click(screen.getByRole('button', { name: 'Remove About' }))
+    await waitFor(() => expect(client.removeItem).toHaveBeenCalledWith('i2'))
+    expect(document.activeElement).toBe(screen.getByLabelText('New item label'))
   })
 
   it('offers only injected availableTargets in the entity picker', async () => {

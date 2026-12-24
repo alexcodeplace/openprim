@@ -5,13 +5,14 @@
     "access": "public",
     "registry": "https://registry.npmjs.org/"
   },
-  "description": "React hooks for sign-in, sign-up and password reset, plus role and permission checks.",
+  "description": "React hooks and components for login, sign-up, password reset and permission checks.",
   "homepage": "https://openprim.net/packages/auth-react",
   "keywords": [
+    "authentication",
     "login",
     "sign-up",
     "password-reset",
-    "authentication",
+    "sessions",
     "roles",
     "permissions",
     "react",
@@ -42,7 +43,8 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@openprim/auth": "workspace:^"
+    "@openprim/auth": "workspace:^",
+    "@openprim/util": "workspace:^"
   },
   "peerDependencies": {
     "react": ">=18",

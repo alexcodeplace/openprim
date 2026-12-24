@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { eq, sql } from 'drizzle-orm'
-import { createPgliteClient } from '@openprim/db/pglite'
+import { pglite } from '@openprim/db/pglite'
 import { isTransactionCapabilityError, type PostgresTransaction } from '@openprim/db'
-import { connectInvoiceIssuer, getInvoiceIssuer, listInvoiceIssuers, setInvoiceIssuerActive, pushInvoiceIssuersSchema,
+import { connectInvoiceIssuer, getInvoiceIssuer, listInvoiceIssuers, setInvoiceIssuerActive, pushSchema,
   invoiceIssuersSchema, invoiceIssuerConnection, InvoiceIssuerError, isInvoiceIssuerError,
   type InvoiceIssuerKeyring, type InvoiceIssuerVerifier, type ConnectInvoiceIssuerInput } from './issuers.js'
 
@@ -18,8 +18,8 @@ function verifier() {
   const verify = vi.fn(async (_credentials: Readonly<Record<string,string>>) => ({ credentialRef: 'verified-account-reference' }))
   return { provider: { provider: 'fixture', verify } satisfies InvoiceIssuerVerifier, verify }
 }
-let db: ReturnType<typeof createPgliteClient<typeof invoiceIssuersSchema>>
-beforeAll(async () => { db = createPgliteClient({ schema: invoiceIssuersSchema }); await pushInvoiceIssuersSchema(db) })
+let db: ReturnType<typeof pglite<typeof invoiceIssuersSchema>>
+beforeAll(async () => { db = pglite(invoiceIssuersSchema); await pushSchema(db) })
 beforeEach(async () => { await db.execute(sql`TRUNCATE invoice_issuer_connection`) })
 afterAll(async () => { await db?.$client.close() })
 
@@ -173,10 +173,32 @@ describe('invoice issuer connections', () => {
     expect((await getInvoiceIssuer(db, owner, saved.id))?.active).toBe(true)
   })
 
+  it('reads what earlier versions saved, and saves new secrets in a table of theirs', async () => {
+    const saved = await connectInvoiceIssuer(db, owner, keyring(), verifier().provider, request())
+    const [row] = await db.select().from(invoiceIssuerConnection)
+    expect(row!.credentialEnvelope).toMatch(/^v1\./)
+    // Earlier versions saved the same text without the names of the key and the owner, and allowed nothing else.
+    const envelope = { version: 1, issuerId: row!.id, ownerRef: row!.ownerRef, provider: row!.provider, keyId: 'v1',
+      request: { ...request(), credentials: { apiPass: 'example-test-value', apiUser: 'example-user' }, currencies: ['EUR', 'USD'], languages: ['de', 'en'] },
+      credentialRef: row!.credentialRef, verifiedAt: row!.verifiedAt.toISOString(), createdAt: row!.createdAt.toISOString() }
+    const iv = crypto.getRandomValues(new Uint8Array(12))
+    const raw = await crypto.subtle.importKey('raw', Uint8Array.from(atob(key), (char) => char.charCodeAt(0)), 'AES-GCM', false, ['encrypt'])
+    const text = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, raw, new TextEncoder().encode(JSON.stringify(envelope))))
+    await db.update(invoiceIssuerConnection).set({ credentialEnvelope: btoa(String.fromCharCode(...iv, ...text)) })
+    await db.execute(sql`ALTER TABLE invoice_issuer_connection DROP CONSTRAINT invoice_issuer_secret_check,
+      ADD CONSTRAINT invoice_issuer_envelope_check CHECK (credential_envelope ~ '^[A-Za-z0-9+/]+={0,2}$')`)
+
+    await pushSchema(db)
+    const { provider, verify } = verifier()
+    expect(await connectInvoiceIssuer(db, owner, { activeKeyId: 'v2', keys: { v1: key, v2: nextKey } }, provider, request())).toEqual(saved)
+    expect(verify).not.toHaveBeenCalled()
+    expect((await connectInvoiceIssuer(db, owner, { activeKeyId: 'v2', keys: { v1: key, v2: nextKey } }, provider, request('second'))).active).toBe(true)
+  })
+
   it('preserves original ciphertext and metadata through migration replay and uses structural errors', async () => {
     const saved = await connectInvoiceIssuer(db, owner, keyring(), verifier().provider, request())
     const rows = await db.select().from(invoiceIssuerConnection)
-    await pushInvoiceIssuersSchema(db); await pushInvoiceIssuersSchema(db)
+    await pushSchema(db); await pushSchema(db)
     expect(await db.select().from(invoiceIssuerConnection)).toEqual(rows)
     expect(await getInvoiceIssuer(db, owner, saved.id)).toEqual(saved)
     const error = new InvoiceIssuerError('ISSUER_INVALID_INPUT', 'input')

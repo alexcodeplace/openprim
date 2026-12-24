@@ -3,7 +3,6 @@ import { startCheckedCampaign } from './brevo-campaign.js'
 import { deleteFinishedCampaignLists, isKeptName, readAll, type DeletedCampaignLists } from './brevo-lists.js'
 import {
   MarketingProviderError,
-  registerMarketingAdapter,
   UnsupportedOperation,
   type Campaign,
   type CampaignStats,
@@ -86,7 +85,7 @@ export async function createBrevoDoubleOptInContact(
   if (!response.ok) throw await parseBrevoError(response)
 }
 
-export function makeBrevoAdapter(creds: BrevoCreds): BrevoAdapter {
+export function brevo(creds: BrevoCreds): BrevoAdapter {
   const adapter = {
     name: 'brevo',
     supports: {
@@ -232,5 +231,3 @@ export function makeBrevoAdapter(creds: BrevoCreds): BrevoAdapter {
 
   return adapter
 }
-
-registerMarketingAdapter('brevo', (creds) => makeBrevoAdapter(creds as BrevoCreds))

@@ -64,7 +64,7 @@ describe('getCheckoutStatus (real Postgres)', () => {
     })
 
     const deps = buildCheckoutDeps(db)
-    const status = await getCheckoutStatus(deps, created.id, { userId: BUYER_ID })
+    const status = await getCheckoutStatus(deps, { userId: BUYER_ID }, created.id)
 
     expect(status).toEqual({ status: 'charging', clientSecret: 'sec_status' })
   })
@@ -78,7 +78,7 @@ describe('getCheckoutStatus (real Postgres)', () => {
     })
 
     const deps = buildCheckoutDeps(db)
-    const status = await getCheckoutStatus(deps, created.id, { userId: BUYER_ID })
+    const status = await getCheckoutStatus(deps, { userId: BUYER_ID }, created.id)
 
     expect(status).toEqual({ status: 'paid' })
     expect(status.clientSecret).toBeUndefined()
@@ -89,10 +89,8 @@ describe('getCheckoutStatus (real Postgres)', () => {
     const deps = buildCheckoutDeps(db)
     const missingId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
 
-    const nonOwner = await getCheckoutStatus(deps, created.id, {
-      userId: OTHER_USER_ID,
-    }).catch((e) => e)
-    const missing = await getCheckoutStatus(deps, missingId, { userId: BUYER_ID }).catch((e) => e)
+    const nonOwner = await getCheckoutStatus(deps, { userId: OTHER_USER_ID }, created.id).catch((e) => e)
+    const missing = await getCheckoutStatus(deps, { userId: BUYER_ID }, missingId).catch((e) => e)
 
     expect(isOrderNotFoundError(nonOwner)).toBe(true)
     expect(isOrderNotFoundError(missing)).toBe(true)

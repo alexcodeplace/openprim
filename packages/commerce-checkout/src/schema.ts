@@ -15,6 +15,8 @@ export const checkoutRequest = pgTable('checkout_request', {
   buyerUserId: uuid('buyer_user_id').notNull(),
   requestHash: text('request_hash').notNull(),
   orderId: uuid('order_id'),
+  /** What the buyer typed, when the order used a promo code. */
+  promoCode: text('promo_code'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 }, table => [
   uniqueIndex('checkout_request_order_uq').on(table.orderId),

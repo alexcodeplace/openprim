@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest'
 import { runStorageConformance } from './storage-conformance.js'
-import { createR2Storage, type R2StorageBucket } from './storage-r2.js'
+import { r2, type R2StorageBucket } from './storage-r2.js'
 
 /** Minimal in-memory R2Bucket double exposing exactly the surface the adapter consumes. */
 function fakeR2Bucket(): R2StorageBucket {
@@ -52,16 +52,16 @@ function fakeR2Bucket(): R2StorageBucket {
 
 const PRESIGN = { endpoint: 'https://acct.r2.cloudflarestorage.com/bucket', accessKeyId: 'AK', secretAccessKey: 'SK' }
 
-runStorageConformance('r2', () => createR2Storage({ bucket: fakeR2Bucket(), presign: PRESIGN }))
+runStorageConformance('r2', () => r2(fakeR2Bucket(), { presign: PRESIGN }))
 
-describe('createR2Storage specifics', () => {
+describe('r2 specifics', () => {
   it('presignPut throws backend when no presign creds are supplied', async () => {
-    const s = createR2Storage({ bucket: fakeR2Bucket() })
+    const s = r2(fakeR2Bucket())
     await expect(s.presignPut('media/x', { expiresIn: 60 })).rejects.toMatchObject({ code: 'backend' })
   })
 
   it('presignPut signs the size and the empty key it was given', async () => {
-    const s = createR2Storage({ bucket: fakeR2Bucket(), presign: PRESIGN })
+    const s = r2(fakeR2Bucket(), { presign: PRESIGN })
     const signed = async (opts: object) => {
       const { url, headers } = await s.presignPut('media/x', { expiresIn: 60, contentType: 'image/png', ...opts })
       return { names: new URL(url).searchParams.get('X-Amz-SignedHeaders'), headers }
@@ -73,7 +73,7 @@ describe('createR2Storage specifics', () => {
   })
 
   it('does not expose presignGet (public-bucket default)', () => {
-    const s = createR2Storage({ bucket: fakeR2Bucket(), presign: PRESIGN })
+    const s = r2(fakeR2Bucket(), { presign: PRESIGN })
     expect(s.presignGet).toBeUndefined()
   })
 })
@@ -91,7 +91,7 @@ describe('optional native storage generations', () => {
       list: vi.fn<R2StorageBucket['list']>().mockResolvedValue({ objects: [object], truncated: false }),
       delete: vi.fn<R2StorageBucket['delete']>().mockResolvedValue(undefined),
     }
-    return { bucket, body, pull, cancel, storage: createR2Storage({ bucket }) }
+    return { bucket, body, pull, cancel, storage: r2(bucket) }
   }
 
   it('preserves opaque values from each operation without probes, conversion or body reads', async () => {
@@ -200,7 +200,7 @@ describe('rejected native response ownership', () => {
     const list = vi.spyOn(bucket, 'list')
     const put = vi.spyOn(bucket, 'put')
     const remove = vi.spyOn(bucket, 'delete')
-    return { storage: createR2Storage({ bucket }), get, head, list, put, remove, body, pull }
+    return { storage: r2(bucket), get, head, list, put, remove, body, pull }
   }
 
   it('waits for cancellation of only the rejected response body before rejecting', async () => {
@@ -247,7 +247,7 @@ describe('rejected native response ownership', () => {
       `rejects non-object ${operation} acknowledgements with a safe typed error: %j`, async acknowledgement => {
         const bucket = fakeR2Bucket()
         const call = vi.spyOn(bucket, operation).mockResolvedValue(acknowledgement as never)
-        const storage = createR2Storage({ bucket })
+        const storage = r2(bucket)
         const inputCancel = vi.fn()
         const body = new ReadableStream<Uint8Array>({ cancel: inputCancel }, { highWaterMark: 0 })
         const action = operation === 'put' ? storage.put('media/x', body)
@@ -265,7 +265,7 @@ describe('rejected native response ownership', () => {
   it.each(['put', 'list'] as const)('rejects a null %s acknowledgement while get/head null still mean absence', async operation => {
     const bucket = fakeR2Bucket()
     vi.spyOn(bucket, operation).mockResolvedValue(null as never)
-    const storage = createR2Storage({ bucket })
+    const storage = r2(bucket)
     const action = operation === 'put' ? storage.put('media/x', new Uint8Array()) : storage.list()
     await expect(action).rejects.toMatchObject({ isStorageError: true, code: 'backend' })
   })
@@ -273,6 +273,6 @@ describe('rejected native response ownership', () => {
   it.each([null, undefined, false, 0, 'private-invalid-ack'])('rejects malformed list entries safely: %j', async acknowledgement => {
     const bucket = fakeR2Bucket()
     vi.spyOn(bucket, 'list').mockResolvedValue({ objects: [acknowledgement as never], truncated: false })
-    await expect(createR2Storage({ bucket }).list()).rejects.toMatchObject({ isStorageError: true, code: 'backend' })
+    await expect(r2(bucket).list()).rejects.toMatchObject({ isStorageError: true, code: 'backend' })
   })
 })

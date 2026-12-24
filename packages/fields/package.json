@@ -5,19 +5,19 @@
     "access": "public",
     "registry": "https://registry.npmjs.org/"
   },
-  "description": "Add custom fields and content blocks to any record, and filter records by field.",
+  "description": "Custom fields and content blocks for any record, with filters. Drizzle on Postgres or Cloudflare D1.",
   "homepage": "https://openprim.net/packages/fields",
   "keywords": [
     "custom-fields",
     "dynamic-fields",
-    "content-blocks",
-    "conditional-fields",
-    "field-validation",
     "eav",
-    "typescript",
+    "content-blocks",
+    "cms",
+    "cloudflare-d1",
     "drizzle",
+    "drizzle-orm",
     "postgres",
-    "d1"
+    "typescript"
   ],
   "license": "Apache-2.0",
   "type": "module",
@@ -42,6 +42,11 @@
       "types": "./dist/migrate.d.ts",
       "import": "./dist/migrate.js",
       "default": "./dist/migrate.js"
+    },
+    "./http": {
+      "types": "./dist/http.d.ts",
+      "import": "./dist/http.js",
+      "default": "./dist/http.js"
     }
   },
   "files": [
@@ -53,7 +58,8 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@openprim/db": "workspace:^"
+    "@openprim/db": "workspace:^",
+    "@openprim/util": "workspace:^"
   },
   "peerDependencies": {
     "drizzle-orm": "catalog:"

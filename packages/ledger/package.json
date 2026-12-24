@@ -5,18 +5,16 @@
     "access": "public",
     "registry": "https://registry.npmjs.org/"
   },
-  "description": "A ledger that tracks balances in any currency, with a full history and checks against overspending.",
+  "description": "Balances, credits and wallets in TypeScript, with a full history and checks against overspending. Drizzle and Postgres.",
   "homepage": "https://openprim.net/packages/ledger",
   "keywords": [
+    "ledger",
     "wallet",
     "account-balance",
-    "store-credit",
     "credits",
-    "overspending",
+    "store-credit",
     "transaction-history",
-    "vesting",
     "idempotency",
-    "ledger",
     "typescript",
     "drizzle",
     "postgres"

@@ -1,9 +1,8 @@
 # Utility leaves
 
-More on the package page: [openprim.net/packages/util](https://openprim.net/packages/util)
+Small helpers for a web app in TypeScript, each with an import of its own. They encrypt secrets for your database, count how often one visitor may ask, refuse requests from other websites, and answer a health check.
 
-Import the named capability you need; the package export map and declaration files describe
-its independent typed leaves. Host/provider/framework adapters remain in their owning modules.
+More on the package page: [openprim.net/packages/util](https://openprim.net/packages/util)
 
 ## Errors your visitors may read
 
@@ -28,7 +27,9 @@ app.onError((error) => errorResponse(error, texts))
 - **Visitors read your texts, never our messages.** A code without a text gets the one for `INTERNAL`.
 - Each error of our packages that a visitor may know about has its code and status in its class. Everything else is a 500 without
   details.
-- Every error from 500 up goes to `console.error`, or to the function you pass as the third argument.
+- Every error from 500 up goes to `console.error`, or to your own function: `errorResponse(error, texts, { report })`.
+- Pass the headers that you gave to `auth.require`: `errorResponse(error, texts, { answer })`. They can hold the cookies of a renewed
+  sign-in, and those have to reach the browser with an error too. When they let a cache keep the page, the error still goes out with `no-store`.
 - `publicError(error)` returns `{ code, status, fields }`, or null, if you want to write the answer yourself. Keep your own check
   where you have more to say, such as how much is left.
 - Your own errors can do the same:
@@ -41,6 +42,186 @@ class TableTaken extends Error {
 
 Errors of `content`, `comments` and `i18n-content` are not in yet. OAuth routes need the shape of the OAuth standard, so those errors
 are not in either.
+
+## Who may do what
+
+Every package takes the same description of who does something:
+
+```ts
+import { assertCan, can, system, type Actor } from '@openprim/util/actor'
+
+const actor: Actor = { userId: 'ann', capabilities: ['orders.read'], tenantId: 'acme' } // auth.require gives you one
+
+can(actor, 'orders.manage')       // false
+assertCan(actor, 'orders.manage') // throws PermissionDeniedError, a 403
+
+await publish(db, system, id)     // your own webhook or timer: it may do everything
+```
+
+`system` is recognised by a mark that no text can hold. So an actor that you build from JSON is never the system, whatever it says.
+
+## Several calls at one address
+
+The routes of our screens are built with this, such as `handleInbox`. Yours can be, too:
+
+```ts
+import { handleCalls, openRead, text, write } from '@openprim/util/calls'
+
+// the server, in Astro, Hono or a Worker
+export const ALL = ({ request }) =>
+  handleCalls(request, { origin: 'https://app.example.com', actor: (answer) => auth.getSession(request, answer) }, {
+    notes: openRead({}, () => listNotes(db)),
+    saveNote: write({ id: text, body: text }, ({ id, body }, actor) => saveNote(db, actor, id, body)),
+  })
+```
+
+```ts
+import { httpCalls } from '@openprim/util/calls/browser'
+
+const notes = httpCalls('/api/notes', { dates: ['savedAt'] })
+await notes.write('saveNote', { id, body })
+const items = await notes.read<Note[]>('notes')
+```
+
+- **`read` and `write` need somebody who is signed in.** With `openRead` and `openWrite` the actor can be `null`, so give
+  `actor` a function that returns `null` for a visitor. `auth.require` throws instead, which fits when nobody but your editors uses the address. Whether this person may do it is
+  still for your function to ask, with `assertCan`.
+- **A `write` from another website is refused,** and never runs by `GET`.
+- **Every value is checked:** `text`, `number`, `flag`, `date`, `oneOf('a', 'b')`, `listOf(text)`, `shape({ … })`, `maybe(…)` for what can be left out and
+  `orNull(…)`. What you did not name does not reach your function. `object` lets everything in it through, so check it yourself.
+- **`actor` gets the headers of the answer,** so that a renewed sign-in reaches the browser, also with an error.
+- **The browser gets an `HttpError`** with `code`, `status`, `message` and `fields`. It takes only answers of `handleCalls`, so a sign-in page that
+  answers instead does not count as done.
+- For a route of any other shape, `askJson(url, init)` reads the answer and the error in the same way.
+
+## Ask your own routes
+
+`httpJson` is `fetch` for the routes of your app: it sends and reads JSON with the visitor's session, and throws one kind of error.
+
+```ts
+import { httpJson } from '@openprim/util/calls/browser'
+
+const api = httpJson('/api') // once per app
+
+const page = await api.get<Page>('/orders', { query: { status: 'open', cursor } })
+await api.put('/settings', { key, value })
+```
+
+- **There is `get`, `post`, `put`, `patch` and `delete`.** What is `null` or `undefined` in `query` is left out.
+- **An `HttpError` has the `message` for the person in front of the screen,** and `code`, `status` and `fields` for your code. It reads what
+  `errorResponse` sends. When no answer comes it has a text of its own: `httpJson('/api', { noAnswer: 'Are you online?' })`.
+- **Dates arrive as text,** because JSON has none. Name them once, and you get a `Date`: `httpJson('/api', { dates: ['createdAt'] })`.
+- **`parse` checks an answer** where that matters: `api.get('/dashboard', { parse: readDashboard })`.
+
+## Load something in React
+
+```tsx
+import { useCall, useList, useLoad, type Page } from '@openprim/util/react'
+
+function Order({ id }: { id: string }) {
+  const { data: order, loading, error, reload } = useLoad((signal) => api.get<Order>(`/orders/${id}`, { signal }), [id])
+  const { run: cancel, pending } = useCall(async () => { await api.post(`/orders/${id}/cancel`); reload() })
+  if (error) return <p role="alert">{error.message}</p>
+  if (loading || !order) return <p>Loading…</p>
+  return <button disabled={pending} onClick={() => void cancel()}>Cancel order {order.number}</button>
+}
+
+function Orders() {
+  const { items, hasMore, loadMore, loadingMore } = useList(({ cursor, signal }) => api.get<Page<Order>>('/orders', { query: { cursor }, signal }))
+  return (
+    <>
+      <ul>{items.map((order) => <li key={order.id}>{order.number}</li>)}</ul>
+      {hasMore && <button disabled={loadingMore} onClick={() => void loadMore()}>Show more</button>}
+    </>
+  )
+}
+```
+
+- **`useLoad(load, deps)`** loads again when one of `deps` changes, and drops a late answer for the old ones. `data` stays while you
+  `reload()`, also when that fails. For other `deps` it goes at once, so nobody sees the old order below the new number. `{ keepData: true }` keeps
+  it while the new one loads, for example for a list below a search field.
+- **`{ client }`** as third argument of both says who answers. With another client the old data goes at once, also with `keepData`. Make it once, outside
+  your components: one that is new in every render ends in an error that says so.
+- **`useList(load, deps)`** wants pages of `{ items, nextCursor }`, with `null` at the end. Other `deps` start with an empty list. `setItems` changes them in the browser, for example
+  after a delete.
+- **`useCall(call)`** runs something, and says that it runs and what went wrong. An error shows up once: in `error` when your screen uses it, and nobody
+  has to catch it then. Otherwise it goes to whoever waits for the call, and to the browser when nobody does. `useCall(call, [id])` starts anew for another `id`.
+- **`{ initialData }`** is what your server has loaded already. Then the browser asks only after `reload()`.
+
+`QueryBoundary` and `DataTable` of `@openprim/ui-primitives` take what `useLoad` and `useList` give back.
+
+## How often one visitor may do something
+
+```ts
+import { limitVisitors } from '@openprim/util/rate-limit'
+
+// Cloudflare's rate limiter as it is, or dbRateLimit(db, { name: 'visitors', limit: 100, seconds: 600 }) from @openprim/db/rate-limit
+const visitorLimit = limitVisitors(env.VISITOR_LIMITER, (request) => request.headers.get('cf-connecting-ip'))
+
+await visitorLimit.check(request, 'contact') // throws RateLimitedError, a 429 in errorResponse
+```
+
+Our packages take it as `visitorLimit` wherever anybody can ask for something: `createCustomAuth`, `createBetterAuth`, `handleAuth` and `uploads.receive`.
+
+- **An IPv6 visitor is counted by the network,** the first 64 bits. One home or server has all addresses in it, and could take a new one for every request.
+- **Take the address from a header that your host sets,** and not from one that anybody can send, such as `x-forwarded-for` without a proxy of yours in front.
+- **`x-forwarded-for` can be a list,** and a visitor can write its beginning. Behind one proxy of yours that adds to it, take the last one:
+  `(request) => request.headers.get('x-forwarded-for')?.split(',').at(-1)`. Behind two, the last one is the address of your first proxy, and all visitors
+  would count as one: take `at(-2)`.
+- **Requests without an address that can be read count together,** as one visitor. So a wrong header refuses too many, and does not switch the limit off.
+- **Give it a higher number than a limit for one email or account.** A whole office can share one address, and an email belongs to one person.
+
+## A health page
+
+```ts
+import { handleHealth } from '@openprim/util/health'
+import { dbHealth } from '@openprim/db/health'
+import { cacheHealth } from '@openprim/cache/health'
+
+app.get('/health', () => handleHealth([
+  dbHealth(db),
+  cacheHealth(cache),
+  { name: 'search', check: async () => { await search.ping() } }, // your own: it throws when something is wrong
+]))
+// 503 { "status": "down", "checks": [{ "name": "db", "status": "down", "detail": "check failed", "latencyMs": 12 }, …] }
+```
+
+The answer is 200, or 503 when something is down. A check that takes longer than 5 seconds is down too, or longer than your `{ timeoutMs }`. When
+something is only slow or not needed for everything, return `{ status: 'degraded', detail: 'search is slow' }`: the answer stays 200. The text of an
+error is never shown. For a page of your own, `aggregateHealth(checks)` gives you the same as an object.
+
+## Secrets in your database
+
+`createSecretBox` keeps something that you need again, such as the API key of a customer, so that somebody who reads the table can't use it:
+
+```ts
+import { createSecretBox } from '@openprim/util/crypto'
+
+const box = createSecretBox({ current: 'v1', keys: { v1: env.SECRET_KEY } }) // openssl rand -base64 32
+
+const stored = await box.seal(apiKey, { for: `connection:${id}` }) // v1.… , one text for one column
+const apiKey = await box.open(stored, { for: `connection:${id}` })
+```
+
+- `for` says what the secret belongs to. Only the same text opens it, so nobody can copy it into a row of their own and use it there.
+- Keep the key outside the database. Without it, all secrets are lost.
+- **A new key:** add it, and make it the current one: `{ current: 'v2', keys: { v1, v2 } }`. The old one still opens what it sealed. Seal those again
+  when you can. `box.keyOf(stored)` tells you the key, and so does the text in front of the dot.
+- `open` throws a `SecretBoxError` with the code `SECRET_KEY_MISSING` or `SECRET_UNREADABLE`.
+- Of a token that you gave out, store only the hash: `sha256(token)`. For the passwords of your users, there is `@openprim/auth`.
+
+## Bytes as text, and hashes
+
+```ts
+import { fromBase64, fromHex, sha256, toBase64, toBase64Url, toHex } from '@openprim/util/crypto'
+
+toHex(bytes)       // 00fbffbe
+toBase64(bytes)    // APv/vg==
+toBase64Url(bytes) // APv_vg, for an address or a cookie
+await sha256(file) // of a text or of bytes, as hex
+```
+
+`fromBase64` reads both kinds. `fromBase64` and `fromHex` throw a `SyntaxError` for a text that is something else.
 
 ## Rooted same-origin navigation
 
@@ -60,7 +241,9 @@ fetch refuses `redirect: 'error'` with a TypeError before any request, so every 
 `redirect: 'manual'` and a redirect answer (any 3xx, or an opaque redirect) becomes
 `OutboundFetchError('redirect')` with its body cancelled: the Location is never requested, so credentials
 never reach it. Transport failures are `network`, `deadline` or `canceled` with fixed messages (the
-transport's own error is the non-enumerable `cause`); an injected `fetch` keeps a package's test seam. The
+transport's own error is the non-enumerable `cause`), also while a body is read: a connection that breaks off is `network`, and an
+abort of the signal that `outboundFetch` got is `canceled`. A body that is no UTF-8 is `invalid_text` in `readBoundedText`, and
+isn't worth another try; an injected `fetch` keeps a package's test seam. The
 request's `timeoutMs` ends when the response arrives; a body read has its own `timeoutMs` (pass `remainingMs` of the
 call's budget). Deadlines take any positive finite number of milliseconds, rounded up, at most `OUTBOUND_MAX_TIMEOUT_MS`
 (2^31 - 1 ms; a longer one is a `RangeError`, as Node would clamp it to an instant timeout), and they hold even
@@ -235,8 +418,8 @@ const ok = await verifySessionCsrfToken(request.headers.get('x-csrf-token'), ses
 ```
 
 The token works for this session only. Before there is a session, as on a sign-in form, use `isSameOrigin(request.headers,
-['https://app.example.com'])`. `issueCsrfToken` and `verifyDoubleSubmit` compare a cookie with a field. They need `isSameOrigin`
-next to them and a cookie whose name starts with `__Host-`, because another subdomain can set a cookie for your domain.
+['https://app.example.com'])`. `verifyDoubleSubmit` compares a random token in a cookie with the one in a field. It needs `isSameOrigin`
+next to it and a cookie whose name starts with `__Host-`, because another subdomain can set a cookie for your domain.
 
 ## Budget of costly actions per request
 
@@ -308,3 +491,8 @@ Entity-encode literal `<` in template text.
 `isHtmlTemplateContextError`. `notify` applies the same rule to `template.html` and rejects
 an invalid template before sending. For dynamic URLs or rich templates, render the HTML
 with a context-aware renderer in the host and pass the rendered markup without slots.
+
+## Import paths
+
+Import the named capability you need; the package export map and declaration files describe
+its independent typed leaves. Host/provider/framework adapters remain in their owning modules.

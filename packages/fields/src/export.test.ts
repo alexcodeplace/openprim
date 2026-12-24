@@ -1,15 +1,16 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { sql, type SQLWrapper } from 'drizzle-orm'
 import { Miniflare } from 'miniflare'
-import { createD1Client } from '@openprim/db/sqlite/d1'
+import { d1 } from '@openprim/db/d1'
 import { makePgHarness } from './pg-harness.js'
-import { fieldsMigrationSql, fieldsRecursiveEavForwardMigrationSql } from './migrate.js'
+import { fieldsRecursiveEavForwardMigrationSql } from './migrations/recursive-eav.js'
 import { fieldsRuntimeMigrationSql } from './revisions.js'
 import { canonicalFieldGroupHash, type FieldGroup } from './schema.js'
-import { createFieldTypeRegistry, type FieldsAction, type FieldsAuthorization, type FieldsContext, type FieldsPrincipal } from './types.js'
+import { createFieldTypeRegistry, type FieldsAction, type FieldsAuthorization, type FieldsContext } from './types.js'
+import type { Actor } from '@openprim/util/actor'
 import type { EntityRef } from './model.js'
 import { encodeFieldValueNodes, type FieldValueMap } from './values.js'
-import { exportFields, exportFieldsD1, exportOptionsPageBackup } from './index.js'
+import { exportFields, exportFieldsD1, exportOptionsPageBackup } from './export.js'
 import type { FieldsReader } from './options.js'
 import { parseFieldsImport, type FieldsImportLimits } from './import.js'
 
@@ -25,14 +26,14 @@ const limits:FieldsImportLimits=Object.freeze({maxBytes:1024*1024,maxDefinitions
 let teardown:(()=>Promise<void>)|undefined
 afterEach(async()=>{await teardown?.();teardown=undefined})
 
-async function fixture(){const harness=await makePgHarness();teardown=harness.teardown;for(const statement of fieldsMigrationSql().split(';').map((item)=>item.trim()).filter(Boolean))await harness.db.execute(sql.raw(statement));for(const statement of fieldsRecursiveEavForwardMigrationSql('postgres'))await harness.db.execute(sql.raw(statement));for(const statement of fieldsRuntimeMigrationSql('postgres'))await harness.db.execute(sql.raw(statement));return harness}
+async function fixture(){const harness=await makePgHarness();teardown=harness.teardown;for(const statement of fieldsRecursiveEavForwardMigrationSql('postgres'))await harness.db.execute(sql.raw(statement));for(const statement of fieldsRuntimeMigrationSql('postgres'))await harness.db.execute(sql.raw(statement));return harness}
 function context():FieldsContext{
-  const principal:FieldsPrincipal=Object.freeze({id:'exporter',capabilities:new Set(['fields.manage'])})
+  const actor:Actor=Object.freeze({userId:'exporter',capabilities:['fields.manage']})
   const authorization:FieldsAuthorization=Object.freeze({
-    assert:(_principal:FieldsPrincipal,action:FieldsAction,ref:EntityRef)=>{if(action==='read'&&ref.entityType==='content'&&ref.entityId==='entry-denied')throw new Error('denied')},
+    assert:(_actor:Actor,action:FieldsAction,ref:EntityRef)=>{if(action==='read'&&ref.entityType==='content'&&ref.entityId==='entry-denied')throw new Error('denied')},
     assertDefinitionMigration:()=>({policyVersion:'policy-1'}),
   })
-  return Object.freeze({principal,authorization})
+  return Object.freeze({actor,authorization})
 }
 const fixed = '2026-08-22T00:00:00.000Z'
 async function backupFixture(dialect: 'd1' | 'postgres'): Promise<FieldsReader> {
@@ -42,7 +43,7 @@ async function backupFixture(dialect: 'd1' | 'postgres'): Promise<FieldsReader> 
   teardown = () => worker.dispose()
   const binding = await worker.getD1Database('DB')
   await binding.exec('CREATE TABLE field_values (id TEXT PRIMARY KEY); CREATE TABLE field_groups (id TEXT PRIMARY KEY);')
-  const db = createD1Client(binding as never)
+  const db = d1(binding as never)
   for (const statement of [...fieldsRecursiveEavForwardMigrationSql('d1'), ...fieldsRuntimeMigrationSql('d1')]) {
     await db.execute(sql.raw(statement))
   }
@@ -200,7 +201,7 @@ describe('native fields export',()=>{
     await expect(parseFieldsImport(bytes(prohibited), limits, createFieldTypeRegistry())).rejects.toMatchObject({ code: 'validation' })
 
     const denied = { ...context(), authorization: { ...context().authorization as FieldsAuthorization,
-      assert(_actor: FieldsPrincipal, action: FieldsAction, target: EntityRef) {
+      assert(_actor: Actor, action: FieldsAction, target: EntityRef) {
         if (action === 'manageDefinitions' && target.entityId === source.key) throw new Error('denied')
       },
     } }
@@ -233,7 +234,7 @@ describe('native fields export',()=>{
     for (let index = 0; index < statements.length; index += 50) {
       await binding.batch(statements.slice(index, index + 50).map((statement) => binding.prepare(statement)))
     }
-    const db = createD1Client(binding as never)
+    const db = d1(binding as never)
     const child = { key: 'text', name: 'text', label: 'Text', type: 'text', settings: { maxLength: 100 } } as const
     const definition: FieldGroup = { ...group, fields: [
       { key: 'profile', name: 'profile', label: 'Profile', type: 'group', settings: { fields: [child] } },
@@ -286,7 +287,7 @@ describe('native fields export',()=>{
       ...Array.from({ length: 101 }, (_, index) => ({ entityType: 'content', entityId: `empty-${index}` }))],
       includeRevisions: true, includeOptions: true, includeBlocks: true }
     const manifest = await exportFieldsD1(reader, selection, context())
-    expect(reads).toBe(8)
+    expect(reads).toBe(10) // two of them ask whether there are values of an older version
     expect(manifest.entities).toHaveLength(102)
     expect(manifest.entities?.[0]).toMatchObject({ sourceRef: source, values: { profile: values } })
     expect(manifest.revisions).toEqual([expect.objectContaining({ sourceVersion: snapshotVersion,

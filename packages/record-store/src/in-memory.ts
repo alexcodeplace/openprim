@@ -38,7 +38,7 @@ function isBeforeCursor(key: Keyset, cursor: Keyset): boolean {
   )
 }
 
-export function makeInMemoryRecordStore<T>(
+export function createMemoryRecords<T>(
   opts: InMemoryRecordStoreOptions = {},
 ): RecordStore<T> {
   const now = opts.now ?? (() => new Date().toISOString())

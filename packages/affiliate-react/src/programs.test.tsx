@@ -48,11 +48,11 @@ function deferred<T>() { let resolve!: (value: T) => void; const promise = new P
 const linkInput = () => ({ operationId: 'original-link', programKey: 'partners', kind: 'affiliate' as const, targetPath: '/products/example' })
 function Surface() {
   const state = usePrograms()
-  return <section aria-busy={state.busy}>
+  return <section aria-busy={state.pending}>
     <p role="status" aria-label="Membership">{state.data?.enrollment?.status ?? 'empty'}</p>
     <output aria-label="Original program balance">{state.data?.balances[0]?.maturedMinor.toString() ?? ''}</output>
-    <button disabled={state.busy || state.needsRefresh} onClick={() => void state.createLink(linkInput())}>Create sharing link</button>
-    <button disabled={state.busy} onClick={() => void state.refresh()}>Read program status</button>
+    <button disabled={state.pending || state.needsReload} onClick={() => void state.createLink(linkInput())}>Create sharing link</button>
+    <button disabled={state.pending} onClick={() => void state.reload()}>Read program status</button>
     {state.error && <p role="alert">{state.error.code}</p>}
   </section>
 }
@@ -117,10 +117,13 @@ describe('program native wire boundary', () => {
   it('rejects fabricated accepted or held welcome relationships but permits unattributed exclusions', () => {
     const source = workspace()
     for (const change of [{ referralId: null }, { beneficiaryUserId: null },
-      { bindingState: 'held', incentiveState: 'pending', reason: 'FRAUD_HOLD', referralId: null,
+      { bindingState: 'held', incentiveState: 'pending', reason: 'FRAUD_HOLD', beneficiaryUserId: null,
         promotionId: null, promotionCode: null, promotionSealedAt: null }]) {
       expect(() => reviveProgramWorkspace({ ...source, welcomes: [{ ...source.welcomes[0]!, ...change }] })).toThrow(ProgramBindingError)
     }
+    source.welcomes[0] = { ...source.welcomes[0]!, bindingState: 'held', incentiveState: 'pending', reason: 'FRAUD_HOLD', referralId: null,
+      promotionId: null, promotionCode: null, promotionSealedAt: null }
+    expect(reviveProgramWorkspace(source)).toEqual(source)
   })
   it('cannot associate a displayed conversion with a different declared program account', () => {
     const source = workspace()
@@ -151,7 +154,7 @@ describe('owner program provider', () => {
   })
   it('copies all native mutation inputs and uses the actual configured server client methods', async () => {
     const api = client(), { result } = renderHook(() => usePrograms(), { wrapper: wrapper(api) })
-    await act(async () => { expect(await result.current.enroll({ accepted: true, termsVersion: 'terms-v1' })).not.toBeNull() })
+    await act(async () => { await result.current.enroll({ accepted: true, termsVersion: 'terms-v1' }) })
     const input = linkInput()
     await act(async () => { const pending = result.current.createLink(input); input.targetPath = '/changed'; await pending })
     expect(api.createLink).toHaveBeenCalledWith(linkInput())
@@ -166,9 +169,9 @@ describe('owner program provider', () => {
   it('refuses malformed calls and credit cashout without reaching transport', async () => {
     const api = client(), { result } = renderHook(() => usePrograms(), { wrapper: wrapper(api) })
     await act(async () => {
-      expect(await result.current.enroll({ accepted: false as unknown as true, termsVersion: 'terms-v1' })).toBeNull()
-      expect(await result.current.createLink({ ...linkInput(), targetPath: '//external.example' })).toBeNull()
-      expect(await result.current.requestPayout({ operationId: 'credit-cash', programKey: 'friends', currency: 'USD', amountMinor: 100n })).toBeNull()
+      await expect(result.current.enroll({ accepted: false as unknown as true, termsVersion: 'terms-v1' })).rejects.toMatchObject({ code: 'PROGRAM_BINDING_INVALID_WIRE' })
+      await expect(result.current.createLink({ ...linkInput(), targetPath: '//external.example' })).rejects.toMatchObject({ code: 'PROGRAM_BINDING_INVALID_WIRE' })
+      await expect(result.current.requestPayout({ operationId: 'credit-cash', programKey: 'friends', currency: 'USD', amountMinor: 100n })).rejects.toMatchObject({ code: 'PROGRAM_BINDING_INVALID_STATE' })
     })
     expect(api.enroll).not.toHaveBeenCalled(); expect(api.createLink).not.toHaveBeenCalled(); expect(api.requestPayout).not.toHaveBeenCalled()
   })
@@ -185,12 +188,12 @@ describe('owner program provider', () => {
   it('retains original data/intent after an ambiguous mutation and allows only explicit read recovery then identical retry', async () => {
     const api = client(); api.createLink = vi.fn().mockRejectedValueOnce(new Error('private-provider-token')).mockResolvedValue(wire(workspace()))
     const { result } = renderHook(() => usePrograms(), { wrapper: wrapper(api) })
-    await act(async () => { expect(await result.current.createLink(linkInput())).toBeNull() })
-    expect(result.current.error?.message).toBe('PROGRAM_BINDING_TRANSPORT'); expect(result.current.needsRefresh).toBe(true)
+    await act(async () => { await expect(result.current.createLink(linkInput())).rejects.toMatchObject({ code: 'PROGRAM_BINDING_TRANSPORT' }) })
+    expect(result.current.error?.message).toBe("That didn't work. Please check how it stands before you try again."); expect(result.current.needsReload).toBe(true)
     expect(result.current.data?.balances[0]?.maturedMinor).toBe(189n)
-    await act(async () => { expect(await result.current.createLink({ ...linkInput(), operationId: 'replacement' })).toBeNull() })
+    await act(async () => { await expect(result.current.createLink({ ...linkInput(), operationId: 'replacement' })).rejects.toMatchObject({ code: 'PROGRAM_BINDING_INVALID_STATE' }) })
     expect(api.createLink).toHaveBeenCalledTimes(1)
-    await act(async () => { await result.current.refresh(); await result.current.createLink(linkInput()) })
+    await act(async () => { await result.current.reload(); await result.current.createLink(linkInput()) })
     expect(api.read).toHaveBeenCalledTimes(1); expect(api.createLink).toHaveBeenCalledTimes(2)
     expect(api.createLink).toHaveBeenLastCalledWith(linkInput())
   })
@@ -199,7 +202,7 @@ describe('owner program provider', () => {
     let state!: ReturnType<typeof usePrograms>
     function Capture() { state = usePrograms(); return <Surface /> }
     const root = render(<ProgramProvider client={api} userId={OWNER} scopeKey="scope"><Capture /></ProgramProvider>)
-    act(() => { void state.refresh() })
+    act(() => { void state.reload() })
     root.rerender(<ProgramProvider client={api} userId={OTHER} scopeKey="new-scope"><Capture /></ProgramProvider>)
     expect(screen.getByRole('status', { name: 'Membership' }).textContent).toBe('empty')
     expect(screen.getByRole('status', { name: 'Original program balance' }).textContent).toBe('')
@@ -211,7 +214,7 @@ describe('owner program provider', () => {
     function Automatic({ action }: { action: boolean }) {
       const state = usePrograms()
       useLayoutEffect(() => { if (action) void state.createLink(linkInput()) }, [action, state.createLink])
-      return <p role="status">{state.needsRefresh ? 'read-required' : 'ready'}</p>
+      return <p role="status">{state.needsReload ? 'read-required' : 'ready'}</p>
     }
     const root = render(<ProgramProvider client={old} userId={OWNER} scopeKey="same" initialData={workspace()}><Automatic action={false} /></ProgramProvider>)
     root.rerender(<ProgramProvider client={next} userId={OWNER} scopeKey="same" initialData={workspace()}><Automatic action /></ProgramProvider>)
@@ -224,10 +227,10 @@ describe('owner program provider', () => {
     function Capture() { state = usePrograms(); return null }
     const root = render(<ProgramProvider client={api} userId={OWNER} scopeKey="same" initialData={workspace()}><Capture /></ProgramProvider>)
     state.data!.links.items[0]!.targetPath = '/mutated-consumer'
-    act(() => { void state.refresh() })
+    act(() => { void state.reload() })
     const next = client(); next.read = vi.fn().mockResolvedValue(wire(workspace(OTHER)))
     root.rerender(<ProgramProvider client={next} userId={OWNER} scopeKey="same" initialData={workspace()}><Capture /></ProgramProvider>)
-    await act(async () => { expect(await state.refresh()).toBeNull() })
+    await act(async () => { await expect(state.reload()).rejects.toMatchObject({ code: 'PROGRAM_BINDING_INVALID_WIRE' }) })
     expect(state.data?.links.items[0]?.targetPath).toBe('/products/example')
     expect(state.error?.code).toBe('PROGRAM_BINDING_INVALID_WIRE')
     await act(async () => { pending.resolve(wire(empty())) })

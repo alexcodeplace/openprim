@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import { sql } from 'drizzle-orm'
-import { createPgliteClient } from '@openprim/db/postgres/pglite'
+import { pglite } from '@openprim/db/pglite'
 import { createEntitlements, pushSchema } from './index.js'
 import { entitlementsSchema, entitlementTierGrants } from './schema.js'
 
 async function fixture() {
-  const db = createPgliteClient({ schema: entitlementsSchema })
+  const db = pglite(entitlementsSchema)
   await pushSchema(db)
   await db.execute(sql`CREATE TABLE host_source (account text PRIMARY KEY, active boolean NOT NULL)`)
   await db.insert(entitlementTierGrants).values({

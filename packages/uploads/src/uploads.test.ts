@@ -188,6 +188,17 @@ describe('a picture through the server', () => {
     expect(await keys()).toEqual([file.key])
   })
 
+  it('counts the visitor before it is read', async () => {
+    const check = vi.fn(async () => { throw new Error('too often') })
+    const { keep, keys, receive } = setup({ visitorLimit: { check } })
+    const request = raw(picture)
+    await expect(receive(request)).rejects.toThrow('too often')
+    expect(check).toHaveBeenCalledExactlyOnceWith(request, 'upload')
+    expect(request.bodyUsed).toBe(false)
+    expect(keep).not.toHaveBeenCalled()
+    expect(await keys()).toEqual([])
+  })
+
   it('can come in a form, with texts', async () => {
     const { keep, receive } = setup()
     const file = await receive(await form([

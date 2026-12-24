@@ -1,6 +1,6 @@
 import { eq, sql } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { createPgliteClient } from '@openprim/db/pglite'
+import { pglite } from '@openprim/db/pglite'
 import type { PostgresTransaction } from '@openprim/db'
 import { pushSchema } from './migrate.js'
 import { getProductById, getProductBySlug, listProducts } from './reads.js'
@@ -9,8 +9,8 @@ import { upsertProduct } from './writes.js'
 import { prepareVariantInputs, replaceProductVariants, type VariantInput } from './variants.js'
 
 describe('catalog variant lifecycle', () => {
-  let db: ReturnType<typeof createPgliteClient<CatalogSchema>>
-  beforeAll(async () => { db = createPgliteClient({ schema: catalogSchema }); await pushSchema(db) })
+  let db: ReturnType<typeof pglite<CatalogSchema>>
+  beforeAll(async () => { db = pglite(catalogSchema); await pushSchema(db) })
   afterAll(async () => { await db?.$client.close() })
   const item = (sku: string, overrides: Partial<VariantInput> = {}): VariantInput => ({
     sku, status: 'active', attributes: { size: 'M' },

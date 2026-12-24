@@ -7,9 +7,9 @@ import pg from 'pg'
 import type { Sql } from 'postgres'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Querier, TransactionalDatabase } from './index.js'
-import { createNeonHttpClient } from './postgres/neon-http.js'
-import { createNeonServerlessClient } from './postgres/neon-serverless.js'
-import { createNodePgClient } from './postgres/node-pg.js'
+import { neon } from './postgres/neon.js'
+import { neonServerless } from './postgres/neon-serverless.js'
+import { nodePg } from './postgres/node-pg.js'
 import { anyOf, insertMany, tuplesIn, upsertMany, type ArrayElementType, type SetValue } from './set-based.js'
 
 // The real client of each network driver, talking the wire protocol to an in-process PGlite. It shows what each client
@@ -114,6 +114,7 @@ async function exercise(db: Querier<typeof schema>): Promise<void> {
   const pairs = tuplesIn([wire.id, wire.ok], [[rows[0]!.id, 2n], [true, true]], ['bigint', 'boolean'])
   expect(await db.select({ id: wire.id }).from(wire).where(pairs)).toEqual([{ id: rows[0]!.id }])
   expect(await db.select({ name: wire.name }).from(wire).where(anyOf(wire.id, [2n], 'bigint'))).toEqual([{ name: 'changed' }])
+  expect(await db.execute<{ name: string }>(sql`SELECT name FROM wire WHERE id = 2`)).toStrictEqual([{ name: 'changed' }])
   // Two parameters a row: one statement as large as the default allows, and a small one.
   const bulk = Array.from({ length: 16_500 }, (_, index) => ({ id: BigInt(index + 10), name: 'bulk' }))
   expect(await insertMany(db, wire, bulk)).toBe(16_500)
@@ -146,10 +147,10 @@ async function exerciseNested(db: TransactionalDatabase<typeof schema>, conditio
   await db.transaction(check)
 }
 
-describe('set-based writes and conditions through each network driver', () => {
+describe('plain rows, set-based writes and conditions through each network driver', () => {
   it('node-postgres', async () => {
     const pool = new pg.Pool({ host: '127.0.0.1', port, user: 'postgres', database: 'postgres', max: 1 })
-    const db = createNodePgClient({ pool, schema })
+    const db = nodePg(pool, schema)
     try {
       await exercise(db)
       await exerciseTransaction(db)
@@ -163,8 +164,8 @@ describe('set-based writes and conditions through each network driver', () => {
     const driver: object = await import(name)
     vi.doMock('postgres', () => driver)
     vi.resetModules()
-    const { createPostgresJsClient } = await import('./postgres/postgres-js.js')
-    const db = createPostgresJsClient({ connectionString: `postgres://postgres@127.0.0.1:${port}/postgres?max=1`, schema })
+    const { postgresJs } = await import('./postgres/postgres-js.js')
+    const db = postgresJs(`postgres://postgres@127.0.0.1:${port}/postgres?max=1`, schema)
     try {
       // Only version 4 has `batch`, so this shows which of the two is running.
       expect('batch' in (Reflect.get(db, '$client') as Sql)).toBe(name === 'postgres-v4')
@@ -180,7 +181,7 @@ describe('set-based writes and conditions through each network driver', () => {
   it('neon-serverless', async () => {
     const { webSocketConstructor, pipelineConnect, useSecureWebSocket } = neonConfig
     Object.assign(neonConfig, { webSocketConstructor: LocalSocket, pipelineConnect: false, useSecureWebSocket: false })
-    const db = createNeonServerlessClient({ connectionString: 'postgresql://postgres:fixture@db.example.test/postgres', schema })
+    const db = neonServerless('postgresql://postgres:fixture@db.example.test/postgres', schema)
     try {
       await exercise(db)
       await exerciseTransaction(db)
@@ -191,13 +192,21 @@ describe('set-based writes and conditions through each network driver', () => {
     }
   })
 
-  it('neon-http, answered in the shape of its SQL endpoint', async () => {
+  it('neon, with queries answered in the shape of its SQL endpoint', async () => {
+    const { webSocketConstructor, pipelineConnect, useSecureWebSocket } = neonConfig
+    Object.assign(neonConfig, { webSocketConstructor: LocalSocket, pipelineConnect: false, useSecureWebSocket: false })
     vi.stubGlobal('fetch', async (_url: unknown, init: RequestInit) => {
       const { query, params } = JSON.parse(String(init.body)) as { query: string; params: unknown[] }
       // The endpoint answers with text; 20 is bigint, which PGlite would otherwise parse.
       const { rows, fields, command, rowCount } = await database.query(query, params, { rowMode: 'array', parsers: { 20: String } })
       return Response.json({ rows, fields, command, rowCount, rowAsArray: true })
     })
-    await exercise(createNeonHttpClient({ connectionString: 'postgresql://postgres:fixture@db.example.test/postgres', schema }))
+    try {
+      const db = neon('postgresql://postgres:fixture@db.example.test/postgres', schema)
+      await exercise(db)
+      await exerciseTransaction(db)
+    } finally {
+      Object.assign(neonConfig, { webSocketConstructor, pipelineConnect, useSecureWebSocket })
+    }
   })
 })

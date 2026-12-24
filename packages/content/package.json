@@ -5,21 +5,19 @@
     "access": "public",
     "registry": "https://registry.npmjs.org/"
   },
-  "description": "Posts and pages with drafts, scheduling, revision history and feeds.",
+  "description": "An embedded headless CMS for Astro, Hono and Cloudflare Workers apps: drafts, scheduling and versions on D1 or Postgres.",
   "homepage": "https://openprim.net/packages/content",
   "keywords": [
     "cms",
     "headless-cms",
+    "embedded-cms",
+    "astro",
+    "cloudflare-d1",
+    "cloudflare-workers",
     "blog",
-    "drafts",
-    "scheduled-publishing",
-    "revision-history",
-    "rss",
-    "full-text-search",
-    "typescript",
     "drizzle",
     "postgres",
-    "d1"
+    "typescript"
   ],
   "license": "Apache-2.0",
   "type": "module",
@@ -55,30 +53,25 @@
       "import": "./dist/migrate.js",
       "default": "./dist/migrate.js"
     },
-    "./revisions": {
-      "types": "./dist/revisions.d.ts",
-      "import": "./dist/revisions.js",
-      "default": "./dist/revisions.js"
-    },
     "./taxonomy": {
       "types": "./dist/taxonomy.d.ts",
       "import": "./dist/taxonomy.js",
       "default": "./dist/taxonomy.js"
     },
-    "./taxonomy/migrate": {
-      "types": "./dist/taxonomy.migrate.d.ts",
-      "import": "./dist/taxonomy.migrate.js",
-      "default": "./dist/taxonomy.migrate.js"
-    },
-    "./search-sqlite": {
-      "types": "./dist/search-sqlite.d.ts",
-      "import": "./dist/search-sqlite.js",
-      "default": "./dist/search-sqlite.js"
-    },
     "./schema": {
       "types": "./dist/schema.d.ts",
       "import": "./dist/schema.js",
       "default": "./dist/schema.js"
+    },
+    "./fields": {
+      "types": "./dist/with-fields.d.ts",
+      "import": "./dist/with-fields.js",
+      "default": "./dist/with-fields.js"
+    },
+    "./http": {
+      "types": "./dist/http.d.ts",
+      "import": "./dist/http.js",
+      "default": "./dist/http.js"
     }
   },
   "files": [
@@ -91,7 +84,9 @@
   },
   "dependencies": {
     "@openprim/db": "workspace:^",
-    "@openprim/search": "workspace:^"
+    "@openprim/fields": "workspace:^",
+    "@openprim/search": "workspace:^",
+    "@openprim/util": "workspace:^"
   },
   "peerDependencies": {
     "drizzle-orm": "catalog:"
@@ -100,8 +95,8 @@
     "@electric-sql/pglite": "catalog:",
     "@embedded-postgres/linux-x64": "18.4.0-beta.17",
     "@openprim/db": "workspace:*",
+    "@openprim/fields": "workspace:*",
     "@openprim/search": "workspace:*",
-    "@openprim/util": "workspace:*",
     "@tooling/pg-template": "workspace:^",
     "@tooling/tsdown-config": "workspace:*",
     "@tooling/vitest-config": "workspace:^",

@@ -1,8 +1,5 @@
 import { describe, expect, it } from 'vitest'
 import * as fulfillment from './index.js'
-import * as digital from './digital.js'
-import * as voucher from './voucher.js'
-import * as physical from './physical.js'
 import * as testing from './testing.js'
 
 describe('@openprim/commerce-fulfillment public barrels', () => {
@@ -20,6 +17,7 @@ describe('@openprim/commerce-fulfillment public barrels', () => {
       'fulfillmentDbSchema',
       'FulfillmentValidationError',
       'VoucherAlreadyRedeemedError',
+      'VoucherCodeError',
       'VoucherExpiredError',
       'VoucherWrongVendorError',
       'VoucherRefundedError',
@@ -29,6 +27,7 @@ describe('@openprim/commerce-fulfillment public barrels', () => {
       'DownloadNotFoundError',
       'isFulfillmentValidationError',
       'isVoucherAlreadyRedeemedError',
+      'isVoucherCodeError',
       'isVoucherExpiredError',
       'isVoucherWrongVendorError',
       'isVoucherRefundedError',
@@ -46,6 +45,7 @@ describe('@openprim/commerce-fulfillment public barrels', () => {
       'grantDigitalAccess',
       'issueDownloadToken',
       'decideRedemption',
+      'createVoucherCodes',
       'issueVoucher',
       'redeemVoucher',
       'createShipment',
@@ -72,32 +72,6 @@ describe('@openprim/commerce-fulfillment public barrels', () => {
         }),
       ),
     ).toBe(true)
-  })
-
-  it('exports digital subpath symbols', () => {
-    for (const name of ['grantDigitalAccess', 'issueDownloadToken']) {
-      expect(digital, `missing export: ${name}`).toHaveProperty(name)
-      expect((digital as Record<string, unknown>)[name], `${name} is undefined`).toBeDefined()
-    }
-  })
-
-  it('exports voucher subpath symbols', () => {
-    for (const name of ['decideRedemption', 'issueVoucher', 'redeemVoucher']) {
-      expect(voucher, `missing export: ${name}`).toHaveProperty(name)
-      expect((voucher as Record<string, unknown>)[name], `${name} is undefined`).toBeDefined()
-    }
-  })
-
-  it('exports physical subpath symbols', () => {
-    for (const name of [
-      'createShipment',
-      'buyShippingLabel',
-      'handleCarrierWebhook',
-      'trackShipment',
-    ]) {
-      expect(physical, `missing export: ${name}`).toHaveProperty(name)
-      expect((physical as Record<string, unknown>)[name], `${name} is undefined`).toBeDefined()
-    }
   })
 
   it('exports testing subpath symbols', () => {

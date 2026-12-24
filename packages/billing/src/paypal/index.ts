@@ -1,9 +1,8 @@
 import { assertPaypalPayout, payoutFetch, readPaypalPayout, submitPaypalPayout } from './payouts.js'
 import type { PayoutOutcome, PayoutProvider, PayoutRequest } from '../payouts.js'
-import { type PaypalSubscriptionStateInput, subscriptionFetch, subscriptionRequest, type PaypalSubscriptionCheckoutInput, type PaypalSubscriptionCheckout, type PaypalSubscriptionSnapshot, type PaypalSubscriptionRevisionInput, type PaypalSubscriptionRevision, type PaypalSubscriptionTransactionQuery, type PaypalSubscriptionTransaction } from './subscription-management.js'
+import { type PaypalSubscription, type PaypalSubscriptionInput, type PaypalSubscriptionStateInput, subscriptionFetch, subscriptionRequest, type PaypalSubscriptionRevisionInput, type PaypalSubscriptionRevision, type PaypalSubscriptionTransactionQuery, type PaypalSubscriptionTransaction } from './subscription-management.js'
 import {
   idempotencyKey,
-  type ChargeRequest,
   type ChargeResult,
   type PaymentProvider,
   type ProviderEvent,
@@ -13,25 +12,32 @@ import {
   type RefundReconciliationResult,
   type RefundResult,
 } from '../index.js'
-import type { SubscriptionProvider } from '../subscriptions/index.js'
-import type { CreateSubscriptionInput, Subscription } from '../subscriptions/index.js'
 import { PaypalClient } from './client.js'
 import { captureApprovedOrder, readCapturedOrder, type PaypalCaptureReading, type PaypalCaptureRequest, type PaypalCaptureResult } from './order-capture.js'
 import {
+  checkPaypalAmount,
   extractApproveUrl,
   extractCaptureId,
   extractSettledCapture,
-  normalizeMinorUnits,
+  getPaypalApiBaseUrl,
   parsePositivePaypalMoney,
   PaypalApiError,
   type PaypalChargeRequest,
   type PaypalCreds,
   PaypalPayloadError,
   type PaypalRefund,
+  type PaypalRefundRequest,
 } from './types.js'
 import { parsePaypalWebhook, readRefundedMoney, saleRefundKey } from './webhook.js'
 
-export class PaypalProvider implements PaymentProvider, SubscriptionProvider, PayoutProvider {
+/** Payments, refunds, subscriptions and payouts through PayPal. */
+export function paypal(creds: PaypalCreds): PaypalProvider {
+  return new PaypalProvider(creds)
+}
+
+export type { PaypalProvider }
+
+class PaypalProvider implements PaymentProvider, PayoutProvider {
   readonly provider = 'paypal'
   readonly emitsInvoiceOnCharge = false
   private readonly client: PaypalClient
@@ -43,8 +49,12 @@ export class PaypalProvider implements PaymentProvider, SubscriptionProvider, Pa
   }
 
   private payoutClient(): PaypalClient {
-    const base = this.creds.apiBaseUrl ?? 'https://api-m.paypal.com'
+    const base = getPaypalApiBaseUrl(this.creds)
     return this.outgoingClient ??= new PaypalClient({ ...this.creds, fetch: payoutFetch(base, this.creds.fetch ?? fetch) })
+  }
+
+  checkAmount(amount: bigint, currency: string): void {
+    checkPaypalAmount(amount, currency)
   }
 
   checkPayout(input: PayoutRequest): void {
@@ -61,26 +71,37 @@ export class PaypalProvider implements PaymentProvider, SubscriptionProvider, Pa
 
   private managementClient(): PaypalClient {
     if (!this.subscriptionClient) {
-      const base = this.creds.apiBaseUrl ?? 'https://api-m.paypal.com'
+      const base = getPaypalApiBaseUrl(this.creds)
       this.subscriptionClient = new PaypalClient({ ...this.creds, fetch: subscriptionFetch(base, this.creds.fetch ?? fetch) })
     }
     return this.subscriptionClient
   }
 
-  changeSubscriptionState(input: PaypalSubscriptionStateInput): Promise<void> {
-    return subscriptionRequest(() => this.managementClient().changeSubscriptionState(input))
+  /**
+   * Starts a subscription. Send the buyer to `approvalUrl`, where they agree. The same `idempotencyKey` starts it once. It is paid
+   * when the webhook says so, and not before.
+   */
+  createSubscription(input: PaypalSubscriptionInput): Promise<PaypalSubscription> {
+    return subscriptionRequest(() => this.managementClient().createSubscription(input))
   }
 
-  createSubscriptionCheckout(input: PaypalSubscriptionCheckoutInput): Promise<PaypalSubscriptionCheckout> {
-    return subscriptionRequest(() => this.managementClient().createSubscriptionCheckout(input))
+  /** How a subscription is now, with its prices. `approvalUrl` is there as long as the buyer has to agree. */
+  getSubscription(id: string): Promise<PaypalSubscription> {
+    return subscriptionRequest(() => this.managementClient().getSubscription(id))
   }
 
-  getSubscriptionCheckout(id: string): Promise<PaypalSubscriptionCheckout> {
-    return subscriptionRequest(() => this.managementClient().getSubscriptionCheckout(id))
+  /** Ends a subscription for good. What the buyer has paid for stays theirs until you say otherwise. */
+  cancelSubscription(input: PaypalSubscriptionStateInput): Promise<void> {
+    return subscriptionRequest(() => this.managementClient().changeSubscriptionState(input, 'cancel'))
   }
 
-  getSubscriptionSnapshot(id: string): Promise<PaypalSubscriptionSnapshot> {
-    return subscriptionRequest(() => this.managementClient().getSubscriptionSnapshot(id))
+  /** Stops the payments until `activateSubscription`. */
+  suspendSubscription(input: PaypalSubscriptionStateInput): Promise<void> {
+    return subscriptionRequest(() => this.managementClient().changeSubscriptionState(input, 'suspend'))
+  }
+
+  activateSubscription(input: PaypalSubscriptionStateInput): Promise<void> {
+    return subscriptionRequest(() => this.managementClient().changeSubscriptionState(input, 'activate'))
   }
 
   reviseSubscription(input: PaypalSubscriptionRevisionInput): Promise<PaypalSubscriptionRevision> {
@@ -105,7 +126,7 @@ export class PaypalProvider implements PaymentProvider, SubscriptionProvider, Pa
         kind: 'settled',
         chargeKey: req.chargeKey,
         providerRef: settledCapture.captureId,
-        amount: normalizeMinorUnits(settledCapture.amountMinor),
+        amount: settledCapture.amountMinor,
         currency: settledCapture.currency,
       }
     }
@@ -150,7 +171,11 @@ export class PaypalProvider implements PaymentProvider, SubscriptionProvider, Pa
     return readCapturedOrder(this.client, req, this.creds.merchantId)
   }
 
-  async refund(req: RefundRequest): Promise<RefundResult> {
+  /**
+   * Refunds a payment. `providerChargeId` is PayPal's ID for it, the capture. PayPal keeps the charge key with the payment, and a refund
+   * for another charge is an `InvalidRequestError`. For a payment that wasn't made with this package, pass `madeElsewhere: true`.
+   */
+  async refund(req: PaypalRefundRequest): Promise<RefundResult> {
     const refund = await this.client.refundCapture(req).catch((error: unknown) => this.refusedRefund(req, error))
     const refused = refund.status === 'DENIED' || refund.status === 'FAILED' || refund.status === 'CANCELLED'
     // An unknown status may still move money.
@@ -169,8 +194,7 @@ export class PaypalProvider implements PaymentProvider, SubscriptionProvider, Pa
         status: refund.status,
       })
     }
-    const { amountMinor, currency } = parsePositivePaypalMoney(refund.amount)
-    const amount = normalizeMinorUnits(amountMinor)
+    const { amountMinor: amount, currency } = parsePositivePaypalMoney(refund.amount)
 
     return {
       kind: 'refunded',
@@ -197,7 +221,7 @@ export class PaypalProvider implements PaymentProvider, SubscriptionProvider, Pa
   async reconcileRefund(
     req: RefundReconciliationRequest,
   ): Promise<RefundReconciliationResult> {
-    if (req.amountMinor <= 0n || req.amountMinor > BigInt(Number.MAX_SAFE_INTEGER)) {
+    if (req.amountMinor <= 0n) {
       return { kind: 'definite_failure', code: 'INVALID_AMOUNT' }
     }
 
@@ -227,11 +251,6 @@ export class PaypalProvider implements PaymentProvider, SubscriptionProvider, Pa
     }
   }
 
-  /** @deprecated It SENDS a refund, whatever its name says. Call `refundSale`, once per refund. */
-  async reconcileSaleRefund(req: RefundReconciliationRequest): Promise<RefundReconciliationResult> {
-    return this.refundSale(req)
-  }
-
   /**
    * Sends a refund of a recurring payment (PAYMENT.SALE.COMPLETED), never of a capture. PayPal repeats its answer for the same
    * `refundKey` only while it remembers the key, so do not call this again to find out what happened to a refund. Book it under
@@ -240,7 +259,7 @@ export class PaypalProvider implements PaymentProvider, SubscriptionProvider, Pa
   async refundSale(req: RefundReconciliationRequest): Promise<RefundReconciliationResult> {
     if (!/^[A-Za-z0-9_-]{1,128}$/.test(req.providerChargeId) || !/^[A-Za-z0-9._:-]{1,38}$/.test(req.refundKey)
       || !['USD', 'EUR', 'GBP', 'ILS', 'AUD', 'CAD'].includes(req.currency)
-      || req.amountMinor <= 0n || req.amountMinor > BigInt(Number.MAX_SAFE_INTEGER))
+      || req.amountMinor <= 0n)
       return { kind: 'definite_failure', code: 'INVALID_INPUT' }
     try {
       const refund = await this.client.refundSale(req)
@@ -259,30 +278,8 @@ export class PaypalProvider implements PaymentProvider, SubscriptionProvider, Pa
     }
   }
 
-  async parseWebhook(raw: string, headers: Headers): Promise<ProviderEvent>
-  async parseWebhook(headers: Headers, raw: string): Promise<ProviderEvent>
-  async parseWebhook(
-    rawOrHeaders: string | Headers,
-    headersOrRaw: string | Headers,
-  ): Promise<ProviderEvent> {
-    const rawBody = typeof rawOrHeaders === 'string' ? rawOrHeaders : headersOrRaw
-    const headers = rawOrHeaders instanceof Headers ? rawOrHeaders : headersOrRaw
-    if (typeof rawBody !== 'string' || !(headers instanceof Headers)) {
-      throw new PaypalPayloadError('PayPal parseWebhook requires a raw body string and Headers')
-    }
-    return parsePaypalWebhook(this.client, this.creds.webhookId, rawBody, headers)
-  }
-
-  async createSubscription(input: CreateSubscriptionInput): Promise<Subscription> {
-    return this.client.createSubscription(input)
-  }
-
-  async cancelSubscription(id: string): Promise<void> {
-    await this.client.cancelSubscription(id)
-  }
-
-  async getSubscription(id: string): Promise<Subscription> {
-    return this.client.getSubscription(id)
+  async parseWebhook(raw: string, headers: Headers): Promise<ProviderEvent> {
+    return parsePaypalWebhook(this.client, this.creds.webhookId, raw, headers)
   }
 }
 
@@ -300,11 +297,11 @@ export type {
   PaypalMoney,
   PaypalOrder,
   PaypalRefund,
-  PaypalSubscriptionRecord,
+  PaypalRefundRequest,
   PaypalWebhookEvent,
   PaypalWebhookHeaders,
 } from './types.js'
 export { PaypalApiError, PaypalPayloadError } from './types.js'
 
 export { PaypalSubscriptionError, isPaypalSubscriptionError } from './subscription-management.js'
-export type { PaypalSubscriptionStateInput, PaypalSubscriptionErrorCode, PaypalRecurringPrice, PaypalSubscriptionCheckoutInput, PaypalSubscriptionRevisionInput, PaypalSubscriptionMoney, PaypalSubscriptionSnapshot, PaypalSubscriptionCheckout, PaypalSubscriptionRevision, PaypalSubscriptionTransaction, PaypalSubscriptionTransactionQuery } from './subscription-management.js'
+export type { PaypalSubscription, PaypalSubscriptionInput, PaypalSubscriptionStateInput, PaypalSubscriptionErrorCode, PaypalRecurringPrice, PaypalSubscriptionRevisionInput, PaypalSubscriptionMoney, PaypalSubscriptionRevision, PaypalSubscriptionTransaction, PaypalSubscriptionTransactionQuery } from './subscription-management.js'

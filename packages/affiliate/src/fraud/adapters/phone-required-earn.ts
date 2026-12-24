@@ -3,22 +3,18 @@ import type { FraudAdapter, EarnCtx, FraudSignal, AdapterConfig } from '../types
 export const phoneRequiredEarnAdapter: FraudAdapter<EarnCtx> = {
   key: 'phone-required-earn',
   points: ['EARN'],
-  async evaluate(ctx: EarnCtx, _cfg: AdapterConfig): Promise<FraudSignal | null> {
-    // Load phones for both parties if not in ctx
-    const referrerPhone = await ctx.host.getUserPhoneIndex(ctx.referrerUserId)
-    const refereePhone = await ctx.host.getUserPhoneIndex(ctx.refereeUserId)
-
-    if (!referrerPhone || !refereePhone) {
+  async evaluate({ referrer, referee }: EarnCtx, _cfg: AdapterConfig): Promise<FraudSignal | null> {
+    if (!referrer.phoneIndex || !referee.phoneIndex) {
       return {
         adapter: 'phone-required-earn',
         action: 'block',
         codes: ['MISSING_VERIFIED_PHONE'],
-        detail: { referrerHasPhone: !!referrerPhone, refereeHasPhone: !!refereePhone },
+        detail: { referrerHasPhone: !!referrer.phoneIndex, refereeHasPhone: !!referee.phoneIndex },
       }
     }
 
     // Same phone number on both accounts
-    if (referrerPhone === refereePhone) {
+    if (referrer.phoneIndex === referee.phoneIndex) {
       return {
         adapter: 'phone-required-earn',
         action: 'block',

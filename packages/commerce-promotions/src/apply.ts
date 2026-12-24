@@ -1,4 +1,5 @@
 import { PromoValidationError } from './errors.js'
+import { hundredths } from './percent.js'
 import { lineMatchesScope } from './scope.js'
 import { assertPromoShape } from './validate.js'
 import type { DiscountableCart, DiscountLine, DiscountResult, Promo } from './types.js'
@@ -29,8 +30,16 @@ function emptyResult(funder: Promo['funder']): DiscountResult {
   return { total: 0n, perLine: [], funder }
 }
 
-function percentageDiscount(scopedSubtotal: bigint, valueBps: number): bigint {
-  return (2n * scopedSubtotal * BigInt(valueBps) + 10000n) / 20000n
+/**
+ * The smallest amount that people can pay, in the smallest unit, where it isn't 1. Cards want a 0 at the end with three decimals, and
+ * nobody pays parts of a forint or a Taiwan dollar. A percentage would make such amounts.
+ */
+const STEPS: Readonly<Record<string, bigint>> = { BHD: 10n, JOD: 10n, KWD: 10n, OMR: 10n, TND: 10n, HUF: 100n, TWD: 100n }
+
+function percentageDiscount(scopedSubtotal: bigint, percent: number | string, currency: string): bigint {
+  const parts = 10000n * (STEPS[currency] ?? 1n)
+  const rounded = (2n * scopedSubtotal * BigInt(hundredths(percent)!) + parts) / (2n * parts) * (STEPS[currency] ?? 1n)
+  return rounded < scopedSubtotal ? rounded : scopedSubtotal
 }
 
 function clampDiscount(totalDiscount: bigint, maxDiscountAmount?: bigint): bigint {
@@ -161,7 +170,7 @@ export function applyPromo(promo: Promo, cart: DiscountableCart): DiscountResult
   switch (promo.kind) {
     case 'percentage': {
       const total = clampDiscount(
-        percentageDiscount(scopedSubtotal, promo.valueBps!),
+        percentageDiscount(scopedSubtotal, promo.percent!, cart.currency),
         promo.maxDiscountAmount,
       )
       const allocations = allocateLargestRemainder(scopedLines, total, scopedSubtotal)

@@ -268,7 +268,9 @@ describe.each([['Stripe', stripeWorld], ['PayPal', paypalWorld]] as const)('a ho
     expect(await holds.startHold(request)).toEqual(await holds.startHold(request))
     await expect(holds.startHold({ ...request, amount: 6000n })).rejects.toMatchObject(conflict)
     await expect(holds.startHold({ ...request, currency: 'USD' })).rejects.toMatchObject(conflict)
-    for (const amount of [0n, -1n, 5000 as unknown as bigint, 2n ** 60n]) await expect(open().holds.startHold({ ...request, amount })).rejects.toMatchObject({ code: 'INVALID_AMOUNT' })
+    // Stripe takes a number, so it has an upper limit. PayPal takes a text, and says itself what is too much.
+    const wrong = [0n, -1n, 5000 as unknown as bigint, ...(name === 'Stripe' ? [2n ** 60n] : [])]
+    for (const amount of wrong) await expect(open().holds.startHold({ ...request, amount })).rejects.toMatchObject({ code: 'INVALID_AMOUNT' })
   })
 
   it('is released when its time ran out while nobody looked', async () => {
@@ -291,7 +293,7 @@ describe.each([['Stripe', stripeWorld], ['PayPal', paypalWorld]] as const)('a ho
     await holds.captureHold(ref, 3000n)
     expect(holds.holdRefOf(event())).toBe(ref.providerRef)
     expect(holds.holdRefOf({ eventId: 'x', kind: 'other', raw: null })).toBeUndefined()
-    expect(holds.holdRefOf({ eventId: 'x', kind: 'settlement', chargeKey: 'order-1', providerRef: 'pi_1', amount: 1, currency: 'EUR' })).toBeUndefined()
+    expect(holds.holdRefOf({ eventId: 'x', kind: 'settlement', chargeKey: 'order-1', providerRef: 'pi_1', amount: 1n, currency: 'EUR' })).toBeUndefined()
   })
 })
 
@@ -306,7 +308,7 @@ describe('Stripe holds and payments', () => {
   })
 
   it.each([[{}], [{ capture_method: 'manual' }], [{ metadata: { chargeKey: 'order-1', openprim: 'hold' } }]])('leaves every other payment as it was: %j', async (over) => {
-    expect(await classify(over)).toMatchObject({ kind: 'settlement', chargeKey: 'order-1', amount: 3000, currency: 'EUR' })
+    expect(await classify(over)).toMatchObject({ kind: 'settlement', chargeKey: 'order-1', amount: 3000n, currency: 'EUR' })
   })
 
   it.each([

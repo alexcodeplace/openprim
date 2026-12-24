@@ -5,19 +5,18 @@
     "access": "public",
     "registry": "https://registry.npmjs.org/"
   },
-  "description": "Digital access, vouchers and shipping. Connect your own carrier.",
+  "description": "Order fulfillment in TypeScript: parcels with tracking numbers, digital downloads and vouchers, on Drizzle and Postgres.",
   "homepage": "https://openprim.net/packages/commerce-fulfillment",
   "keywords": [
+    "ecommerce",
     "order-fulfillment",
     "shipping",
-    "shipping-labels",
     "shipment-tracking",
-    "shipping-rates",
-    "vouchers",
     "digital-downloads",
-    "ecommerce",
+    "vouchers",
     "typescript",
     "drizzle",
+    "drizzle-orm",
     "postgres"
   ],
   "license": "Apache-2.0",
@@ -34,21 +33,6 @@
       "import": "./dist/index.js",
       "default": "./dist/index.js"
     },
-    "./digital": {
-      "types": "./dist/digital.d.ts",
-      "import": "./dist/digital.js",
-      "default": "./dist/digital.js"
-    },
-    "./voucher": {
-      "types": "./dist/voucher.d.ts",
-      "import": "./dist/voucher.js",
-      "default": "./dist/voucher.js"
-    },
-    "./physical": {
-      "types": "./dist/physical.d.ts",
-      "import": "./dist/physical.js",
-      "default": "./dist/physical.js"
-    },
     "./testing": {
       "types": "./dist/testing.d.ts",
       "import": "./dist/testing.js",
@@ -58,11 +42,6 @@
       "types": "./dist/shipping.d.ts",
       "import": "./dist/shipping.js",
       "default": "./dist/shipping.js"
-    },
-    "./manual": {
-      "types": "./dist/manual.d.ts",
-      "import": "./dist/manual.js",
-      "default": "./dist/manual.js"
     }
   },
   "files": [

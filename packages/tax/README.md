@@ -1,5 +1,7 @@
 # Tax modules
 
+It works out the VAT or sales tax of an order, line by line and with the delivery. Use your own rates by country, state and category, the built-in ones for Israel, Germany and France, or Stripe Tax.
+
 More on the package page: [openprim.net/packages/tax](https://openprim.net/packages/tax)
 
 Nothing here is tax advice. The rates you type in are yours to check.
@@ -28,7 +30,7 @@ const calculator = ownRates([
 const { lines, shipping } = await calculateTax(calculator, {
   currency: 'EUR', priceMode: 'inclusive', date: '2026-12-23',
   shipTo: { country: 'NL' },
-  lines: [{ id: 'cheese', amountMinor: 1090n, quantity: 2, taxCategory: 'food' }],
+  lines: [{ id: 'cheese', amountMinor: 1090n, qty: 2, taxCategory: 'food' }],
   shipping: { amountMinor: 545n },
 })
 lines[0].taxMinor // 90n

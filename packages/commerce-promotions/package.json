@@ -5,17 +5,16 @@
     "access": "public",
     "registry": "https://registry.npmjs.org/"
   },
-  "description": "Discount codes: percentage, fixed amount or buy one get one, with usage limits.",
+  "description": "Discount and coupon codes for ecommerce apps in TypeScript, with usage limits. Drizzle and Postgres.",
   "homepage": "https://openprim.net/packages/commerce-promotions",
   "keywords": [
+    "ecommerce",
     "discount-codes",
     "coupon-codes",
     "promo-codes",
     "coupons",
     "discounts",
-    "bogo",
     "usage-limits",
-    "ecommerce",
     "typescript",
     "drizzle",
     "postgres"
@@ -33,11 +32,6 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js",
       "default": "./dist/index.js"
-    },
-    "./lifecycle": {
-      "types": "./dist/lifecycle.d.ts",
-      "import": "./dist/lifecycle.js",
-      "default": "./dist/lifecycle.js"
     }
   },
   "files": [

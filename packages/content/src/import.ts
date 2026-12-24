@@ -1,12 +1,12 @@
 import { sql, type SQL, type SQLWrapper } from 'drizzle-orm'
 import { SQLiteSyncDialect } from 'drizzle-orm/sqlite-core'
 import { isForbiddenTransferCredential } from './transfer-credentials.js'
-import { d1AssertPreviousChanges, type D1BatchItem, type D1Client, type D1PreparedContribution } from '@openprim/db/sqlite/d1'
-import { resolveRequiredContentCapabilities, type ContentPrincipal } from './authz.js'
-import { canonicalContentMigrationHash } from './migrations/content-model.js'
+import { d1AssertPreviousChanges, type D1BatchItem, type D1Client, type D1PreparedContribution } from '@openprim/db/d1'
+import { isPermissionDeniedError, type Actor } from '@openprim/util/actor'
+import { canonicalContentMigrationHash } from './canonical-hash.js'
 import { normalizeContentTypeDefinition, type ContentTypeCapabilities, type ContentTypeDefinition } from './registry.js'
 import { normalizeContentStatusDefinition, type ContentStatusDefinition } from './status.js'
-import { lockContentDefinitions } from './rows.js'
+import { lockContentDefinitions, saveAlong } from './rows.js'
 import { assertActiveContentTransaction, type ContentSchema, type ContentSchemaValue, type ContentTransaction } from './schema.js'
 import type { ContentOperationError } from './headless.js'
 import type { ContentCapabilityAdapters } from './lifecycle.js'
@@ -21,9 +21,10 @@ const CONTENT_IMPORT_D1_LIST_SIZE = 10_000
 const CONTENT_IMPORT_D1_VALUE_BYTES = 1_000_000
 const d1Dialect = new SQLiteSyncDialect()
 const d1Encoder = new TextEncoder()
-/** Maximum statements one content-import contribution may add to a host-owned D1 batch. Cloudflare's strictest current Workers plan permits 50 D1 queries per invocation. */
-export const CONTENT_IMPORT_D1_STATEMENT_BUDGET = 50 as const
-export type ContentImportD1StatementBudget = typeof CONTENT_IMPORT_D1_STATEMENT_BUDGET
+/** A batch has to end within 30 seconds. This leaves room for the statements of fields and of the app in the same batch. */
+const D1_STATEMENTS = 900
+/** D1 refuses a row of more than 2,000,000 bytes. The rest is for the other columns. */
+const D1_ROW_BYTES = 1_950_000
 export type ContentImportConflictPolicy='reject'|'preserve'|'mappedReplacement'
 export type ContentImportMappingNamespace='type'|'status'|'taxonomy'|'term'|'entry'|'revision'
 export type ContentImportMappingKey=`${ContentImportMappingNamespace}:${string}`
@@ -40,30 +41,29 @@ export interface ContentImportAuthorizationInput {readonly scope:ContentImportSc
 export interface ContentImportReadDb {execute(query:SQLWrapper):Promise<unknown>}
 /** Read-and-prepare capability for native D1 import planning. It cannot submit a batch. */
 export interface ContentImportD1PreparationDb extends ContentImportReadDb {prepare<Row=unknown>(query:SQLWrapper):D1BatchItem<Row>}
-export interface ContentImportAuthorization {assert(db:ContentImportReadDb,principal:ContentPrincipal,action:'plan'|'start'|ContentImportCommandKind,input:ContentImportAuthorizationInput):Promise<{policyVersion:string}>}
+export interface ContentImportAuthorization {assert(db:ContentImportReadDb,actor:Actor,action:'plan'|'start'|ContentImportCommandKind,input:ContentImportAuthorizationInput):Promise<{policyVersion:string}>}
 export type ContentImportCommandKind='resume'|'publish'|'rollback'|'reversePublished'
 export type ContentImportCommandClaim={kind:'new';session?:ContentImportSession}|{kind:'replay';session:ContentImportSession}|{kind:'conflict'}
 export interface ContentImportCommand { readonly operationId:string;readonly expectedPlanHash:string;readonly expectedManifestHash:string;readonly scope:ContentImportScope;readonly requiredAuthority:readonly ContentImportRequiredAuthority[];readonly expectedAuthorizationPolicyVersion:string;readonly expectedJournalVersion:string;readonly expectedSection:ContentImportSession['nextSection'];readonly expectedOffset:number }
 export interface ContentImportJournal {
-  claimStart(tx:ContentTransaction,principal:ContentPrincipal,authorizationInput:ContentImportAuthorizationInput,authorization:ContentImportAuthorization,operationId:string,canonicalStartHash:string):Promise<ContentImportCommandClaim>
-  create(plan:ContentImportPlan,staging:ContentImportStaging,principal:ContentPrincipal,operationId:string,tx:ContentTransaction):Promise<ContentImportSession>
-  claimCommand(tx:ContentTransaction,sessionId:string,principal:ContentPrincipal,kind:ContentImportCommandKind,command:ContentImportCommand,canonicalCommandHash:string,authorization:ContentImportAuthorization):Promise<ContentImportCommandClaim>
-  get(tx:ContentTransaction,sessionId:string,principal:ContentPrincipal):Promise<ContentImportSession>
+  claimStart(tx:ContentTransaction,actor:Actor,authorizationInput:ContentImportAuthorizationInput,authorization:ContentImportAuthorization,operationId:string,canonicalStartHash:string):Promise<ContentImportCommandClaim>
+  create(plan:ContentImportPlan,staging:ContentImportStaging,actor:Actor,operationId:string,tx:ContentTransaction):Promise<ContentImportSession>
+  claimCommand(tx:ContentTransaction,sessionId:string,actor:Actor,kind:ContentImportCommandKind,command:ContentImportCommand,canonicalCommandHash:string,authorization:ContentImportAuthorization):Promise<ContentImportCommandClaim>
+  get(tx:ContentTransaction,sessionId:string,actor:Actor):Promise<ContentImportSession>
   recordBatch(sessionId:string,batch:number,beforeImage:ContentSchemaValue,tx:ContentTransaction):Promise<void>
   readBatchesReverse(tx:ContentTransaction,sessionId:string,expectedPlanHash:string,expectedManifestHash:string):Promise<readonly {batch:number;beforeImage:ContentSchemaValue}[]>
   transition(sessionId:string,from:ContentImportSession['state'],to:ContentImportSession['state'],tx:ContentTransaction):Promise<void>
   completeCommand(tx:ContentTransaction,sessionId:string,kind:ContentImportCommandKind,command:ContentImportCommand,canonicalCommandHash:string,result:ContentImportSession):Promise<void>
 }
-export interface ContentImportLifecycleEvent {readonly id:string;readonly version:1;readonly kind:'published'|'rolledBack'|'reversed';readonly operationId:string;readonly sessionId:string;readonly planHash:string;readonly manifestHash:string;readonly principalId:string;readonly scope:ContentImportScope;readonly authorizationPolicyVersion:string;readonly affectedCounts:Readonly<Record<string,number>>}
+export interface ContentImportLifecycleEvent {readonly id:string;readonly version:1;readonly kind:'published'|'rolledBack'|'reversed';readonly operationId:string;readonly sessionId:string;readonly planHash:string;readonly manifestHash:string;readonly userId:string;readonly scope:ContentImportScope;readonly authorizationPolicyVersion:string;readonly affectedCounts:Readonly<Record<string,number>>}
 export interface ContentImportD1TerminalContribution extends D1PreparedContribution<ContentImportSession> { readonly affectedCounts?: Readonly<Record<string,number>> }
-/** Exact package-owned cost of preparing and submitting staged rollback at one durable coordinate. */
-export interface ContentImportD1RollbackEstimate { readonly preflightQueries:number;readonly contributionItems:number;readonly coordinateHash:string }
-export interface ContentImportLifecycleEffects {audit:{record(tx:ContentTransaction,event:ContentImportLifecycleEvent):Promise<void>};outbox?:{enqueue(tx:ContentTransaction,event:ContentImportLifecycleEvent):Promise<void>}}
+/** Hears when an import is published, rolled back or reversed. The queries it returns are saved together with it, or not at all. */
+export type OnContentImportChange = (event:ContentImportLifecycleEvent) => readonly SQLWrapper[]
 export interface ContentPublishedReversePlan {readonly reversePlanHash:string;readonly sessionId:string;readonly originalPlanHash:string;readonly manifestHash:string;readonly publishedCorpusVersion:string;readonly beforeImageHash:string;readonly affectedCounts:Readonly<Record<string,number>>;readonly scope:ContentImportScope;readonly requiredAuthority:readonly ContentImportRequiredAuthority[];readonly authorizationPolicyVersion:string}
 export interface ContentPublishedReverseCommand extends ContentImportCommand {readonly expectedReversePlanHash:string;readonly expectedPublishedCorpusVersion:string}
 export type ContentImportErrorCode='validation'|'authorization'|'conflict'|'stale-plan'|'stale-journal'|'integrity'|'limit'
-export class ContentImportError extends Error {override readonly name='ContentImportError';constructor(readonly code:ContentImportErrorCode,readonly detail:string,readonly field?:string){super(`content import ${code}: ${detail}${field?` (${field})`:''}`)}}
-export function isContentImportError(error:unknown):error is ContentImportError{if(typeof error!=='object'||error===null)return false;const value=error as Record<string,unknown>;return value.name==='ContentImportError'&&typeof value.message==='string'&&typeof value.detail==='string'&&(value.field===undefined||typeof value.field==='string')&&['validation','authorization','conflict','stale-plan','stale-journal','integrity','limit'].includes(String(value.code))}
+const FOR_VISITORS:Partial<Record<ContentImportErrorCode,{code:string;status:number}>>={validation:{code:'CONTENT_IMPORT_INVALID',status:422},limit:{code:'CONTENT_IMPORT_TOO_BIG',status:413},authorization:{code:'CONTENT_FORBIDDEN',status:403},conflict:{code:'CONTENT_IMPORT_CONFLICT',status:409},'stale-plan':{code:'CONTENT_CHANGED',status:409},'stale-journal':{code:'CONTENT_CHANGED',status:409}}
+export class ContentImportError extends Error {get publicError(){return FOR_VISITORS[this.code]??null};override readonly name='ContentImportError';constructor(readonly code:ContentImportErrorCode,readonly detail:string,readonly field?:string){super(`content import ${code}: ${detail}${field?` (${field})`:''}`)}}
 const fail=(code:ContentImportErrorCode,detail:string,field?:string):never=>{throw new ContentImportError(code,detail,field)}
 function required<T>(value:T,code:ContentImportErrorCode,detail:string):Exclude<T,undefined>{if(value===undefined)fail(code,detail);return value as Exclude<T,undefined>}
 
@@ -84,7 +84,7 @@ function assertD1Scope(scope:ContentImportScope):ContentImportScope{const normal
 function sameScope(a:ContentImportScope,b:ContentImportScope):boolean{return a.tenantKey===b.tenantKey&&a.typeKeys.length===b.typeKeys.length&&a.typeKeys.every((value,index)=>value===b.typeKeys[index])}
 function stableAuthority(input:readonly ContentImportRequiredAuthority[]):readonly ContentImportRequiredAuthority[]{const map=new Map<string,Set<ContentImportCapabilityBranch>>();for(const row of input){const typeKey=key(row.typeKey,'requiredAuthority.typeKey'),set=map.get(typeKey)??new Set<ContentImportCapabilityBranch>();for(const branch of row.branches){if(!ALL_BRANCHES.includes(branch))fail('validation','unknown capability branch','requiredAuthority.branches');set.add(branch)}map.set(typeKey,set)}return Object.freeze([...map].sort(([a],[b])=>a.localeCompare(b)).map(([typeKey,branches])=>Object.freeze({typeKey,branches:Object.freeze(ALL_BRANCHES.filter((branch)=>branches.has(branch)))})))}
 function sameAuthority(a:readonly ContentImportRequiredAuthority[],b:readonly ContentImportRequiredAuthority[]):boolean{return JSON.stringify(stableAuthority(a))===JSON.stringify(stableAuthority(b))}
-function principalScope(principal:ContentPrincipal):string{return `${principal.tenantId??''}:${principal.id}`}
+function principalScope(actor:Actor):string{return `${actor.tenantId??''}:${actor.userId}`}
 function isUniqueViolation(error:unknown):boolean{let current:unknown=error;while(current){const code=(current as {code?:unknown}).code,message=current instanceof Error?current.message:String(current);if(code==='23505'||/unique constraint|duplicate key|content_lifecycle_journal_operation_uq/i.test(message))return true;current=current instanceof Error?(current as Error&{cause?:unknown}).cause:undefined}return false}
 function rowJson(value:unknown):Record<string,unknown>{const parsed=typeof value==='string'?JSON.parse(value):value;if(typeof parsed!=='object'||parsed===null||Array.isArray(parsed))fail('integrity','stored journal payload is malformed');return parsed as Record<string,unknown>}
 function rowsOf<Row extends Record<string,unknown>>(result:unknown):readonly Row[]{if(Array.isArray(result))return result as Row[];const rows=(result as {rows?:unknown})?.rows;if(Array.isArray(rows))return rows as Row[];return fail('integrity','database adapter returned invalid rows')}
@@ -125,10 +125,35 @@ function duplicates<T>(items:readonly T[],id:(item:T)=>string,field:string):void
 function assertTermGraph(terms:readonly TermItem[]):void{const byId=new Map(terms.map((item)=>[item.id,item]));for(const item of terms){if(item.parentId===null){if(item.depth!==0)fail('validation','root term depth must be zero',`term:${item.id}`);continue}const parent=byId.get(item.parentId);if(!parent)throw new ContentImportError('validation','term references missing parent',`term:${item.id}`);if(parent.taxonomy!==item.taxonomy)fail('validation','term parent must share taxonomy',`term:${item.id}`);if(item.depth!==parent.depth+1)fail('validation','term depth does not match parent',`term:${item.id}`);const seen=new Set([item.id]);let cursor:TermItem|undefined=parent;while(cursor){if(seen.has(cursor.id))fail('validation','term hierarchy contains a cycle',`term:${item.id}`);seen.add(cursor.id);cursor=cursor.parentId===null?undefined:byId.get(cursor.parentId)}}}
 function assertEntryGraph(entries:readonly EntryItem[]):void{const byId=new Map(entries.map((item)=>[item.id,item]));for(const item of entries){if(item.parentId===null)continue;const parent=byId.get(item.parentId);if(!parent)throw new ContentImportError('validation','entry references missing parent',`entry:${item.id}`);if(parent.type!==item.type)fail('validation','entry parent must share content type',`entry:${item.id}`);const seen=new Set([item.id]);let cursor:EntryItem|undefined=parent;while(cursor){if(seen.has(cursor.id))fail('validation','entry hierarchy contains a cycle',`entry:${item.id}`);seen.add(cursor.id);cursor=cursor.parentId===null?undefined:byId.get(cursor.parentId)}}}
 function assertLimits(limits:ContentImportLimits):void{for(const [name,value] of Object.entries(limits)){if(!Number.isSafeInteger(value)||value<1)fail('validation','must be a positive safe integer',`limits.${name}`)}if(limits.batchSize>1000)fail('validation','batchSize must be <= 1000','limits.batchSize')}
+/** `exportContent` names the terms on each entry. In here an entry has their ids, and the taxonomies are a list of their own. */
+function fromArchive({ exportedAt, terms: listed, entries, types = [], statuses = [], revisions = [], settings: _settings, fields: _fields, ...rest }: Record<string, unknown>, limits: ContentImportLimits): Record<string, unknown> {
+  const terms = new Map<string, unknown>()
+  const add = (raw: unknown, field: string) => {
+    const term = plain(raw, field), id = uuid(term.id, `${field}.id`)
+    if (!terms.has(id)) terms.set(id, { ...term, createdAt: term.createdAt ?? exportedAt })
+    return id
+  }
+  for (const [index, term] of array(listed ?? [], 'terms', Math.max(limits.maxEntries * 10, limits.maxDefinitions)).entries()) add(term, `terms.${index}`)
+  const converted = array(entries, 'entries', limits.maxEntries).map((raw, index) => {
+    const { terms: own, ...entry } = plain(raw, `entries.${index}`)
+    return { ...entry, termIds: array(own ?? [], `entries.${index}.terms`, 10_000).map((term, at) => add(term, `entries.${index}.terms.${at}`)).sort() }
+  })
+  const taxonomies = new Set(array(types, 'types', limits.maxDefinitions).map(parseType).flatMap(({ definition, versions }) => [definition, ...versions.map((version) => version.definition)]).flatMap((definition) => definition.taxonomies))
+  const known = new Map([...terms].filter(([, term]) => taxonomies.has((term as { taxonomy: string }).taxonomy)))
+  // A version can name a category that was deleted since.
+  const versions = array(revisions, 'revisions', limits.maxRevisions).map((raw, index) => {
+    const revision = plain(raw, `revisions.${index}`)
+    return { ...revision, termIds: array(revision.termIds, `revisions.${index}.termIds`, 10_000).filter((id) => known.has(String(id))) }
+  })
+  return {
+    ...rest, generatedAt: exportedAt, types, statuses, revisions: versions, entries: converted, taxonomies: [...taxonomies].sort().map((key) => ({ key, version: '1' })),
+    terms: [...known.values()],
+  }
+}
 async function parseBundle(input:Uint8Array,limits:ContentImportLimits):Promise<ParsedBundle>{
   assertLimits(limits);if(input.byteLength>limits.maxBytes)fail('limit','input exceeds maxBytes','input')
   let decoded:unknown;try{decoded=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(input))}catch{fail('validation','input is not valid UTF-8 JSON','input')}
-  const root=plain(decoded,'bundle');schemaValue(root,'bundle');for(const name of Object.keys(root))if(!['version','generatedAt','types','statuses','taxonomies','terms','entries','revisions'].includes(name))fail('validation','unsupported bundle property',name)
+  const file=plain(decoded,'bundle');schemaValue(file,'bundle');const root=file.exportedAt===undefined?file:fromArchive(file,limits);for(const name of Object.keys(root))if(!['version','generatedAt','types','statuses','taxonomies','terms','entries','revisions'].includes(name))fail('validation','unsupported bundle property',name)
   if(root.version!==1)fail('validation','unsupported bundle version','version');const generatedAt=iso(root.generatedAt,'generatedAt')
   const types=array(root.types,'types',limits.maxDefinitions).map(parseType),statuses=array(root.statuses,'statuses',limits.maxDefinitions).map(parseStatus),taxonomies=array(root.taxonomies,'taxonomies',limits.maxDefinitions).map(parseTaxonomy)
   if(types.length+statuses.length+taxonomies.length>limits.maxDefinitions)fail('limit','definitions exceed maxDefinitions','definitions')
@@ -189,33 +214,46 @@ async function readPublishEvidence(db: ContentImportD1PreparationDb, sessionId: 
     receiptEvidence: row?.receiptOperationId == null ? undefined : parseReceiptEvidence(row.receiptPayload),
   }
 }
+/** Which of these entries are here already. */
+export const entriesHere = async (tx: ContentImportReadDb, ids: readonly string[]): Promise<ReadonlySet<string>> => new Set(ids.length === 0 ? []
+  : (await execRowsForList<{ id: string }>(tx, ids, (list) => sql`SELECT id FROM content_entries WHERE id IN (${list})`)).map(({ id }) => id))
+/** The import with this id, as it is stored. */
+export async function readContentImport(tx: ContentImportReadDb, id: string): Promise<ContentImportSession | undefined> {
+  const row = await readJournalRow(tx, id)
+  return row && sessionFromRow(row)
+}
 async function readReceipt(tx:ContentImportReadDb,operationId:string):Promise<Receipt|undefined>{return (await readReceiptEvidence(tx,operationId))?.receipt}
 function prepareExactReplayGuard(db:ContentImportD1PreparationDb,operationId:string,kind:'start'|ContentImportCommandKind,evidence:ReceiptEvidence,row:JournalRow,session:ContentImportSession):D1BatchItem{const journalPayloadBytes=typeof row.payload==='string'?row.payload:JSON.stringify(row.payload),section=session.nextSection===null?sql`journal.next_section IS NULL`:sql`journal.next_section=${session.nextSection}`;return db.prepare(sql`SELECT CASE WHEN EXISTS (SELECT 1 FROM content_lifecycle_journal AS receipt JOIN content_import_journal AS journal ON journal.import_id=${session.id} WHERE receipt.operation_id=${operationId} AND receipt.kind=${`content:import:${kind}`} AND receipt.state='committed' AND receipt.payload=${evidence.payloadBytes} AND journal.payload=${journalPayloadBytes} AND journal.host_session_id=${session.staging.hostSessionId} AND journal.plan_hash=${session.planHash} AND journal.manifest_hash=${session.manifestHash} AND journal.state=${session.state} AND journal.version=${Number(session.journalVersion)} AND ${section} AND journal.next_offset=${session.nextOffset} AND journal.high_water_mark IS ${session.publishedCorpusVersion??null}) THEN 1 ELSE json_extract('not-json','$') END AS ok`)}
 async function insertPendingReceipt(tx:ContentTransaction,operationId:string,kind:'start'|ContentImportCommandKind,hash:string,scope:string):Promise<void>{const now=new Date().toISOString(),payload=schemaValue({kind,commandHash:hash,principalScope:scope});await tx.execute(sql`INSERT INTO content_lifecycle_journal (id,operation_id,kind,state,payload,created_at,updated_at) VALUES (${crypto.randomUUID()},${operationId},${`content:import:${kind}`},'pending',${JSON.stringify(payload)},${now},${now})`)}
 async function commitReceipt(tx:ContentTransaction,operationId:string,kind:'start'|ContentImportCommandKind,hash:string,scope:string,session:ContentImportSession):Promise<void>{const payload=schemaValue({kind,commandHash:hash,principalScope:scope,session}),rows=await execRows<{id:string}>(tx,sql`UPDATE content_lifecycle_journal SET state='committed',payload=${JSON.stringify(payload)},updated_at=${new Date().toISOString()} WHERE operation_id=${operationId} AND state='pending' RETURNING id`);if(rows.length!==1)fail('integrity','import command claim disappeared')}
 
+const newSession = (plan: ContentImportPlan, id: string): ContentImportSession => Object.freeze({
+  id, planHash: plan.planHash, manifestHash: plan.manifestHash, state: 'validated', staging: Object.freeze({ hostSessionId: id, visibility: 'hiddenUntilPublish' }), scope: plan.scope,
+  conflictPolicy: plan.conflictPolicy, requiredAuthority: plan.requiredAuthority, authorizationPolicyVersion: plan.authorizationPolicyVersion,
+  destinationCorpusVersion: plan.destinationCorpusVersion, mappings: plan.mappings, appliedBatches: 0, journalVersion: '0', nextSection: 'type', nextOffset: 0,
+})
 export function createDbContentImportJournal():ContentImportJournal{const journal:ContentImportJournal={
-  async claimStart(tx,principal,authorizationInput,authorization,operationId,canonicalStartHash){
-    assertActiveContentTransaction(tx);boundedString(operationId,'operationId',256);const auth=await authorization.assert(tx,principal,'start',authorizationInput);if(authorizationInput.expectedPolicyVersion!==undefined&&auth.policyVersion!==authorizationInput.expectedPolicyVersion)fail('authorization','import scope is unavailable')
-    const receipt=await readReceipt(tx,operationId);if(receipt){if(receipt.kind!=='start'||receipt.commandHash!==canonicalStartHash||receipt.principalScope!==principalScope(principal))return {kind:'conflict'};return {kind:'replay',session:receipt.session}}
-    try{await insertPendingReceipt(tx,operationId,'start',canonicalStartHash,principalScope(principal));return {kind:'new'}}catch(error){if(isUniqueViolation(error))return {kind:'conflict'};throw error}
+  async claimStart(tx,actor,authorizationInput,authorization,operationId,canonicalStartHash){
+    assertActiveContentTransaction(tx);boundedString(operationId,'operationId',256);const auth=await authorization.assert(tx,actor,'start',authorizationInput);if(authorizationInput.expectedPolicyVersion!==undefined&&auth.policyVersion!==authorizationInput.expectedPolicyVersion)fail('authorization','import scope is unavailable')
+    const receipt=await readReceipt(tx,operationId);if(receipt){if(receipt.kind!=='start'||receipt.commandHash!==canonicalStartHash||receipt.principalScope!==principalScope(actor))return {kind:'conflict'};return {kind:'replay',session:receipt.session}}
+    try{await insertPendingReceipt(tx,operationId,'start',canonicalStartHash,principalScope(actor));return {kind:'new'}}catch(error){if(isUniqueViolation(error))return {kind:'conflict'};throw error}
   },
-  async create(plan,staging,principal,operationId,tx){
-    assertActiveContentTransaction(tx);if(staging.visibility!=='hiddenUntilPublish')fail('validation','unsupported staging visibility','staging.visibility');const id=uuid(staging.hostSessionId,'staging.hostSessionId'),session:ContentImportSession=Object.freeze({id,planHash:plan.planHash,manifestHash:plan.manifestHash,state:'validated',staging:Object.freeze(staging),scope:plan.scope,conflictPolicy:plan.conflictPolicy,requiredAuthority:plan.requiredAuthority,authorizationPolicyVersion:plan.authorizationPolicyVersion,destinationCorpusVersion:plan.destinationCorpusVersion,mappings:plan.mappings,appliedBatches:0,journalVersion:'0',nextSection:'type',nextOffset:0}),payload:StoredJournalPayload={session,batches:Object.freeze([])},now=new Date().toISOString()
+  async create(plan,staging,actor,operationId,tx){
+    assertActiveContentTransaction(tx);if(staging.visibility!=='hiddenUntilPublish')fail('validation','unsupported staging visibility','staging.visibility');const id=uuid(staging.hostSessionId,'staging.hostSessionId'),session=newSession(plan,id),payload:StoredJournalPayload={session,batches:Object.freeze([])},now=new Date().toISOString()
     try{await tx.execute(sql`INSERT INTO content_import_journal (import_id,host_session_id,manifest_hash,plan_hash,state,version,next_section,next_offset,payload,created_at,updated_at) VALUES (${id},${staging.hostSessionId},${plan.manifestHash},${plan.planHash},'validated',0,'type',0,${JSON.stringify(schemaValue(payload))},${now},${now})`)}catch(error){if(isUniqueViolation(error))fail('conflict','staging session already exists');throw error}
     const pending=(await execRows<{payload:unknown}>(tx,sql`SELECT payload FROM content_lifecycle_journal WHERE operation_id=${operationId} AND state='pending'`))[0];if(!pending)fail('integrity','start claim disappeared');const raw=rowJson(pending!.payload),hash=boundedString(raw.commandHash,'receipt.commandHash',128),scope=boundedString(raw.principalScope,'receipt.principalScope',1024);await commitReceipt(tx,operationId,'start',hash,scope,session);return session
   },
-  async claimCommand(tx,sessionId,principal,kind,command,canonicalCommandHash,authorization){
+  async claimCommand(tx,sessionId,actor,kind,command,canonicalCommandHash,authorization){
     assertActiveContentTransaction(tx);boundedString(sessionId,'sessionId',128);boundedString(command.operationId,'operationId',256)
-    const authInput:ContentImportAuthorizationInput={scope:stableScope(command.scope),requiredAuthority:stableAuthority(command.requiredAuthority),expectedPolicyVersion:command.expectedAuthorizationPolicyVersion};const auth=await authorization.assert(tx,principal,kind,authInput);if(auth.policyVersion!==command.expectedAuthorizationPolicyVersion)fail('authorization','import scope is unavailable')
-    const receipt=await readReceipt(tx,command.operationId);if(receipt){if(receipt.kind!==kind||receipt.commandHash!==canonicalCommandHash||receipt.principalScope!==principalScope(principal))return {kind:'conflict'};return {kind:'replay',session:receipt.session}}
+    const authInput:ContentImportAuthorizationInput={scope:stableScope(command.scope),requiredAuthority:stableAuthority(command.requiredAuthority),expectedPolicyVersion:command.expectedAuthorizationPolicyVersion};const auth=await authorization.assert(tx,actor,kind,authInput);if(auth.policyVersion!==command.expectedAuthorizationPolicyVersion)fail('authorization','import scope is unavailable')
+    const receipt=await readReceipt(tx,command.operationId);if(receipt){if(receipt.kind!==kind||receipt.commandHash!==canonicalCommandHash||receipt.principalScope!==principalScope(actor))return {kind:'conflict'};return {kind:'replay',session:receipt.session}}
     const expectedVersion=Number(command.expectedJournalVersion);if(!Number.isSafeInteger(expectedVersion)||expectedVersion<0)fail('validation','expectedJournalVersion is invalid','expectedJournalVersion');const sectionPredicate=command.expectedSection===null?sql`next_section IS NULL`:sql`next_section=${command.expectedSection}`
     const rows=await execRows<JournalRow>(tx,sql`UPDATE content_import_journal SET version=version+1,updated_at=${new Date().toISOString()} WHERE import_id=${sessionId} AND plan_hash=${command.expectedPlanHash} AND manifest_hash=${command.expectedManifestHash} AND version=${expectedVersion} AND ${sectionPredicate} AND next_offset=${command.expectedOffset} RETURNING import_id AS "importId",host_session_id AS "hostSessionId",manifest_hash AS "manifestHash",plan_hash AS "planHash",state,version,next_section AS "nextSection",next_offset AS "nextOffset",high_water_mark AS "highWaterMark",payload`)
     const row=rows[0];if(!row){if(!await readJournalRow(tx,sessionId))fail('authorization','import session is unavailable');fail('stale-journal','journal coordinate changed')}
     const session=sessionFromRow(row!);if(!sameScope(session.scope,authInput.scope)||!sameAuthority(session.requiredAuthority,authInput.requiredAuthority)||session.authorizationPolicyVersion!==command.expectedAuthorizationPolicyVersion)fail('authorization','import session is unavailable')
-    try{await insertPendingReceipt(tx,command.operationId,kind,canonicalCommandHash,principalScope(principal))}catch(error){if(isUniqueViolation(error))return {kind:'conflict'};throw error}return {kind:'new',session}
+    try{await insertPendingReceipt(tx,command.operationId,kind,canonicalCommandHash,principalScope(actor))}catch(error){if(isUniqueViolation(error))return {kind:'conflict'};throw error}return {kind:'new',session}
   },
-  async get(tx,sessionId,_principal){assertActiveContentTransaction(tx);const row=await readJournalRow(tx,sessionId);if(!row)fail('authorization','import session is unavailable');return sessionFromRow(row!)},
+  async get(tx,sessionId,_actor){assertActiveContentTransaction(tx);const row=await readJournalRow(tx,sessionId);if(!row)fail('authorization','import session is unavailable');return sessionFromRow(row!)},
   async recordBatch(sessionId,batch,beforeImage,tx){
     assertActiveContentTransaction(tx);if(!Number.isSafeInteger(batch)||batch<0)fail('validation','batch must be non-negative','batch');const row=await readJournalRow(tx,sessionId);if(!row)fail('authorization','import session is unavailable');const payload=rowJson(row!.payload),batches=Array.isArray(payload.batches)?payload.batches as {batch:number;beforeImage:ContentSchemaValue}[]:[];if(batches.some((item)=>item.batch===batch))fail('integrity','duplicate import batch');const next=schemaValue({...payload,batches:[...batches,{batch,beforeImage}]});await tx.execute(sql`UPDATE content_import_journal SET payload=${JSON.stringify(next)},updated_at=${new Date().toISOString()} WHERE import_id=${sessionId}`)
   },
@@ -238,7 +276,7 @@ function mappedDefinitionRevision(mappings:ContentImportMappings,kind:'type'|'st
 function conservativeAuthority(scope:ContentImportScope):readonly ContentImportRequiredAuthority[]{return Object.freeze(scope.typeKeys.map((typeKey)=>Object.freeze({typeKey,branches:ALL_BRANCHES})))}
 function conflict(code:string,message:string,fieldPath?:string):ContentOperationError{return Object.freeze({code,category:'conflict',message,...(fieldPath?{fieldPath}:{})})}
 function addBranch(branches:Map<string,Set<ContentImportCapabilityBranch>>,typeKey:string,...items:ContentImportCapabilityBranch[]):void{const set=branches.get(typeKey);if(!set)fail('authorization','import scope is unavailable');for(const item of items)set!.add(item)}
-async function assertImportAuthorized(tx:ContentImportReadDb,authorization:ContentImportAuthorization,principal:ContentPrincipal,action:'plan'|'start'|ContentImportCommandKind,input:ContentImportAuthorizationInput):Promise<string>{try{const result=await authorization.assert(tx,principal,action,input);if(!result||typeof result.policyVersion!=='string'||!result.policyVersion)fail('authorization','import scope is unavailable');return result.policyVersion}catch(error){if(error instanceof ContentImportError)throw error;return fail('authorization','import scope is unavailable')}}
+export async function assertImportAuthorized(tx:ContentImportReadDb,actor:Actor,authorization:ContentImportAuthorization,action:'plan'|'start'|ContentImportCommandKind,input:ContentImportAuthorizationInput):Promise<string>{try{const result=await authorization.assert(tx,actor,action,input);if(!result||typeof result.policyVersion!=='string'||!result.policyVersion)fail('authorization','import scope is unavailable');return result.policyVersion}catch(error){if(error instanceof ContentImportError)throw error;return fail('authorization',isPermissionDeniedError(error)?error.message:'import scope is unavailable')}}
 interface DefinitionCurrentRow extends Record<string,unknown>{key:string;origin:'code'|'db'|'import';version:number|string;active:boolean;currentRevision:number|string;canonicalHash:string;definition:unknown}
 interface DefinitionVersionRow extends Record<string,unknown>{kind:'type'|'status';key:string;revision:number|string;canonicalHash:string}
 interface TermConflictRow extends Record<string,unknown>{id:string;taxonomy:string;slug:string;name:string;parentId:string|null;depth:number|string}
@@ -291,6 +329,7 @@ async function readDestinationCorpusEvidence(tx:ContentDestinationCorpusReader,s
   return { snapshot, own, typeRows, statusRows, versionRows, entryRows, termRows }
 }
 
+type DestinationCorpus = Awaited<ReturnType<typeof readDestinationCorpusEvidence>>
 async function readDestinationCorpus(tx:ContentDestinationCorpusReader,scope:ContentImportScope,extraTaxonomyKeys:readonly string[]=[]):Promise<ContentDestinationCorpusSnapshot>{
   return (await readDestinationCorpusEvidence(tx, scope, extraTaxonomyKeys)).snapshot
 }
@@ -299,8 +338,8 @@ async function destinationCorpusVersion(tx:ContentDestinationCorpusReader,scope:
 
 function mappedTypeDefinition(item:TypeItem,mappings:ContentImportMappings):ContentTypeDefinition{const keyValue=mappings[`type:${item.key}`]??item.key,statusKeys=item.definition.statusKeys?.map((key)=>mappings[`status:${key}`]??key),taxonomies=item.definition.taxonomies.map((key)=>mappings[`taxonomy:${key}`]??key);return normalizeContentTypeDefinition({...item.definition,key:keyValue,statusKeys,taxonomies})}
 function mappedStatusDefinition(item:StatusItem,mappings:ContentImportMappings):ContentStatusDefinition{return normalizeContentStatusDefinition({...item.definition,key:mappings[`status:${item.key}`]??item.key})}
-function authorityForImportedEntry(entry:EntryItem,status:StatusItem,principal:ContentPrincipal,mode:'create'|'replace'):ContentImportCapabilityBranch[]{const branches:ContentImportCapabilityBranch[]=[];if(mode==='create'){branches.push('create',entry.author===principal.id?'deleteOwn':'deleteOthers');if(entry.visibility==='private'||entry.passwordProtected)branches.push('deletePrivate');if(status.definition.published)branches.push('deletePublished')}else{branches.push(entry.author===principal.id?'editOwn':'editOthers');if(entry.visibility==='private'||entry.passwordProtected)branches.push('editPrivate');if(status.definition.published)branches.push('editPublished')}if(status.definition.published)branches.push('publish');if(entry.termIds.length)branches.push('manageTerms');return branches}
-function authorityForExistingEntry(entry:EntryConflictRow,statusPublished:boolean,principal:ContentPrincipal):ContentImportCapabilityBranch[]{const branches:ContentImportCapabilityBranch[]=[entry.author===principal.id?'editOwn':'editOthers'];if(entry.visibility==='private')branches.push('editPrivate');if(statusPublished)branches.push('editPublished');return branches}
+function authorityForImportedEntry(entry:EntryItem,status:StatusItem,actor:Actor,mode:'create'|'replace'):ContentImportCapabilityBranch[]{const branches:ContentImportCapabilityBranch[]=[];if(mode==='create'){branches.push('create',entry.author===actor.userId?'deleteOwn':'deleteOthers');if(entry.visibility==='private'||entry.passwordProtected)branches.push('deletePrivate');if(status.definition.published)branches.push('deletePublished')}else{branches.push(entry.author===actor.userId?'editOwn':'editOthers');if(entry.visibility==='private'||entry.passwordProtected)branches.push('editPrivate');if(status.definition.published)branches.push('editPublished')}if(status.definition.published)branches.push('publish');if(entry.termIds.length)branches.push('manageTerms');return branches}
+function authorityForExistingEntry(entry:EntryConflictRow,statusPublished:boolean,actor:Actor):ContentImportCapabilityBranch[]{const branches:ContentImportCapabilityBranch[]=[entry.author===actor.userId?'editOwn':'editOthers'];if(entry.visibility==='private')branches.push('editPrivate');if(statusPublished)branches.push('editPublished');return branches}
 async function deterministicUuid(namespace:string,source:string,manifestHash:string):Promise<string>{const hex=await canonicalContentMigrationHash({namespace,source,manifestHash}),chars=hex.slice(0,32).split('');chars[12]='5';chars[16]=((Number.parseInt(chars[16]!,16)&3)|8).toString(16);const value=chars.join('');return `${value.slice(0,8)}-${value.slice(8,12)}-${value.slice(12,16)}-${value.slice(16,20)}-${value.slice(20)}`}
 
 function planMaterial(plan:Omit<ContentImportPlan,'planHash'>):ContentSchemaValue{return schemaValue(plan)}
@@ -324,15 +363,15 @@ async function readSharedUse(
   return { storedTypes, entries }
 }
 
-export async function planContentImport(tx:ContentImportReadDb,authorization:ContentImportAuthorization,principal:ContentPrincipal,bundle:ContentExportBundle,input:{scope:ContentImportScope;conflictPolicy:ContentImportConflictPolicy}):Promise<ContentImportPlan>{
-  return (await derivePlan(tx,authorization,principal,bundle,input)).plan
+export async function planContentImport(tx:ContentImportReadDb,actor:Actor,authorization:ContentImportAuthorization,bundle:ContentExportBundle,input:{scope:ContentImportScope;conflictPolicy:ContentImportConflictPolicy}):Promise<ContentImportPlan>{
+  return (await derivePlan(tx,actor,authorization,bundle,input)).plan
 }
 /** The plan, and what it was made from. Both ways to start an import derive it again, because a plan can come from outside. */
-async function derivePlan(tx:ContentImportReadDb,authorization:ContentImportAuthorization,principal:ContentPrincipal,bundle:ContentExportBundle,input:{scope:ContentImportScope;conflictPolicy:ContentImportConflictPolicy}):Promise<{plan:ContentImportPlan;corpus:ContentDestinationCorpusSnapshot}>{
-  const scope=stableScope(input.scope)
+async function derivePlan(tx:ContentImportReadDb,actor:Actor,authorization:ContentImportAuthorization,bundle:ContentExportBundle,input:{scope:ContentImportScope;conflictPolicy:ContentImportConflictPolicy}):Promise<{plan:ContentImportPlan;corpus:DestinationCorpus}>{
+  const scope='prepare' in tx?assertD1Scope(input.scope):stableScope(input.scope)
   if(input.conflictPolicy!=='reject'&&input.conflictPolicy!=='preserve'&&input.conflictPolicy!=='mappedReplacement')fail('validation','invalid conflict policy','conflictPolicy')
   const conservative=conservativeAuthority(scope)
-  const firstPolicy=await assertImportAuthorized(tx,authorization,principal,'plan',{scope,requiredAuthority:conservative})
+  const firstPolicy=await assertImportAuthorized(tx,actor,authorization,'plan',{scope,requiredAuthority:conservative})
   const bytes=new TextEncoder().encode(JSON.stringify(bundle))
   const parsed=await parseBundle(bytes,bundleLimits(bundle))
   if(parsed.types.some((item)=>!scope.typeKeys.includes(item.key))||parsed.entries.some((item)=>!scope.typeKeys.includes(item.type)))fail('authorization','import scope is unavailable')
@@ -350,7 +389,7 @@ async function derivePlan(tx:ContentImportReadDb,authorization:ContentImportAuth
     for(const version of item.versions){const match=latestVersion(destVersions,version.canonicalHash);mappings[definitionRevisionMappingKey('type',item.key,version.revision)]=String(match?Number(match.revision):maxRevision+(++allocated))}
     if(current){
       const differs=current.canonicalHash!==item.canonicalHash||boolValue(current.active)!==item.active
-      if(input.conflictPolicy==='reject')conflicts.push(conflict('type-conflict',`type ${item.key} already exists`,`type:${item.key}`))
+      if(input.conflictPolicy==='reject'&&differs)conflicts.push(conflict('type-conflict',`type ${item.key} is here already, and it is another one`,`type:${item.key}`))
       else if(input.conflictPolicy==='preserve'&&differs)conflicts.push(conflict('type-definition-mismatch',`type ${item.key} differs from preserved destination`,`type:${item.key}`))
       else if(input.conflictPolicy==='mappedReplacement'&&current.origin==='code'&&differs&&parsed.entries.some((entry)=>entry.type===item.key))conflicts.push(conflict('code-type-owned',`type ${item.key} is code-owned and cannot be replaced for imported entries`,`type:${item.key}`))
       else if(input.conflictPolicy==='mappedReplacement'&&current.origin!=='code'&&differs)addBranch(branches,item.key,'migrateAll')
@@ -362,7 +401,7 @@ async function derivePlan(tx:ContentImportReadDb,authorization:ContentImportAuth
     for(const version of item.versions){const match=latestVersion(destVersions,version.canonicalHash);mappings[definitionRevisionMappingKey('status',item.key,version.revision)]=String(match?Number(match.revision):maxRevision+(++allocated))}
     if(current){
       const differs=current.canonicalHash!==item.canonicalHash||boolValue(current.active)!==item.active
-      if(input.conflictPolicy==='reject')conflicts.push(conflict('status-conflict',`status ${item.key} already exists`,`status:${item.key}`))
+      if(input.conflictPolicy==='reject'&&differs)conflicts.push(conflict('status-conflict',`status ${item.key} is here already, and it is another one`,`status:${item.key}`))
       else if(input.conflictPolicy==='preserve'&&differs)conflicts.push(conflict('status-definition-mismatch',`status ${item.key} differs from preserved destination`,`status:${item.key}`))
       else if(input.conflictPolicy==='mappedReplacement'&&current.origin==='code'&&differs&&parsed.entries.some((entry)=>entry.status===item.key))conflicts.push(conflict('code-status-owned',`status ${item.key} is code-owned and cannot be replaced for imported entries`,`status:${item.key}`))
       else if(input.conflictPolicy==='mappedReplacement'&&current.origin!=='code'&&differs)for(const typeKey of scope.typeKeys)addBranch(branches,typeKey,'migrateAll')
@@ -373,7 +412,7 @@ async function derivePlan(tx:ContentImportReadDb,authorization:ContentImportAuth
   const shared=await readSharedUse(tx,{definitions:taxonomyKeys.length>0,statuses:changedStatuses.map((item)=>item.key)})
   const askFor=(typeKey:string,...items:ContentImportCapabilityBranch[])=>{branches.set(typeKey,new Set([...(branches.get(typeKey)??[]),...items]))}
   for(const {key:statusKey} of changedStatuses){
-    for(const type of shared.storedTypes)if(type.statusKeys?.includes(statusKey))askFor(type.key,'manageType','migrateAll')
+    for(const type of shared.storedTypes)if(!type.statusKeys||type.statusKeys.includes(statusKey))askFor(type.key,'manageType','migrateAll')
     for(const entry of shared.entries)if(entry.status===statusKey)askFor(entry.type,'manageType','migrateAll')
   }
 
@@ -403,15 +442,19 @@ async function derivePlan(tx:ContentImportReadDb,authorization:ContentImportAuth
   const entryById=new Map(existingEntries.map((row)=>[row.id,row])),entryByPath=new Map(existingEntries.map((row)=>[`${row.type}:${row.slug}`,row]))
   const statusPublished=new Map<string,boolean>()
   for(const row of currentStatuses){try{statusPublished.set(row.key,normalizeContentStatusDefinition((typeof row.definition==='string'?JSON.parse(row.definition):row.definition) as ContentStatusDefinition).published)}catch{fail('integrity','destination status definition is malformed')}}
-  const entryConflictSources=new Set<string>()
+  const entryConflictSources=new Set<string>(),moving:EntryConflictRow[]=[]
   for(const item of parsed.entries){
     const mappedType=mappings[`type:${item.type}`]??item.type,byId=entryById.get(item.id),byPath=entryByPath.get(`${mappedType}:${item.slug}`),existing=byId??byPath
     if(byId&&!scope.typeKeys.includes(byId.type)){conflicts.push(conflict('entry-conflict',`entry ${item.id} belongs to a content type outside this import`,`entry:${item.id}`));continue}
     if(byId&&byPath&&byId.id!==byPath.id){conflicts.push(conflict('entry-conflict-ambiguous',`entry ${item.id} collides by both id and type/slug`,`entry:${item.id}`));continue}
     const importedStatus=parsed.statuses.find((status)=>status.key===item.status)!
-    if(existing){entryConflictSources.add(item.id);if(input.conflictPolicy==='reject')conflicts.push(conflict('entry-conflict',`entry ${item.id} conflicts with destination entry ${existing.id}`,`entry:${item.id}`));else mappings[`entry:${item.id}`]=existing.id;if(input.conflictPolicy==='mappedReplacement'){addBranch(branches,existing.type,...authorityForExistingEntry(existing,statusPublished.get(existing.status)===true,principal));addBranch(branches,item.type,...authorityForImportedEntry(item,importedStatus,principal,'replace'))}}
-    else addBranch(branches,item.type,...authorityForImportedEntry(item,importedStatus,principal,'create'))
+    if(existing){entryConflictSources.add(item.id);if(input.conflictPolicy==='reject')conflicts.push(conflict('entry-conflict',`entry ${item.id} conflicts with destination entry ${existing.id}`,`entry:${item.id}`));else mappings[`entry:${item.id}`]=existing.id;if(input.conflictPolicy==='mappedReplacement'){if(existing.type!==mappedType)moving.push(existing);addBranch(branches,existing.type,...authorityForExistingEntry(existing,statusPublished.get(existing.status)===true,actor));addBranch(branches,item.type,...authorityForImportedEntry(item,importedStatus,actor,'replace'))}}
+    else addBranch(branches,item.type,...authorityForImportedEntry(item,importedStatus,actor,'create'))
   }
+
+  // The versions of an entry move with it to its new type, and the rights of that type count for them from then on.
+  const withPassword=moving.length?new Set((await execRowsForList<{id:string}>(tx,moving.map((row)=>row.id),(list)=>sql`SELECT entry_id AS id FROM content_password_credentials WHERE entry_id IN (${list})`)).map((row)=>row.id)):new Set<string>()
+  for(const row of moving)if(withPassword.has(row.id))addBranch(branches,row.type,'readProtected')
 
   // Entries are bound to one version of their type and status. A new version leaves every entry behind that the import does not write.
   const rewritten=new Set(parsed.entries.map((item)=>mappings[`entry:${item.id}`]??item.id)),leftBehind=(entries:readonly {id:string}[])=>new Set(entries.filter((entry)=>!rewritten.has(entry.id)).map((entry)=>entry.id)).size
@@ -427,40 +470,69 @@ async function derivePlan(tx:ContentImportReadDb,authorization:ContentImportAuth
   const frozenMappings=Object.freeze({...mappings}) as ContentImportMappings
   const destination=await hashDestinationCorpus(corpus.own)
   const requiredAuthority=stableAuthority([...branches].map(([typeKey,set])=>({typeKey,branches:[...set]})))
-  const policy=await assertImportAuthorized(tx,authorization,principal,'plan',{scope,requiredAuthority})
+  const policy=await assertImportAuthorized(tx,actor,authorization,'plan',{scope,requiredAuthority})
   if(policy!==firstPolicy)fail('authorization','import scope is unavailable')
   const protectedEntries=parsed.entries.filter((item)=>item.passwordProtected).length
   const counts=Object.freeze({types:parsed.types.length,statuses:parsed.statuses.length,taxonomies:parsed.taxonomies.length,terms:parsed.terms.length,entries:parsed.entries.length,revisions:parsed.revisions.length,...(protectedEntries?{locked:protectedEntries}:{})})
   const rest:Omit<ContentImportPlan,'planHash'>={manifestHash:parsed.manifestHash,destinationCorpusVersion:destination,authorizationPolicyVersion:policy,scope,conflictPolicy:input.conflictPolicy,requiredAuthority,counts,mappings:frozenMappings,conflicts:Object.freeze(conflicts),estimatedBytes:bytes.byteLength}
-  return {plan:Object.freeze({planHash:await canonicalContentMigrationHash(planMaterial(rest)),...rest}),corpus:corpus.own}
-}
-
-/** Plan a native D1 import after enforcing its single-statement scope ceiling before authorization or reads. */
-export async function planContentImportD1(db:ContentImportReadDb,authorization:ContentImportAuthorization,principal:ContentPrincipal,bundle:ContentExportBundle,input:{scope:ContentImportScope;conflictPolicy:ContentImportConflictPolicy}):Promise<ContentImportPlan>{
-  const scope=assertD1Scope(input.scope)
-  return planContentImport(db,authorization,principal,bundle,{...input,scope})
+  return {plan:Object.freeze({planHash:await canonicalContentMigrationHash(planMaterial(rest)),...rest}),corpus}
 }
 
 function authorizationInputFromPlan(plan:ContentImportPlan):ContentImportAuthorizationInput{return Object.freeze({scope:plan.scope,requiredAuthority:plan.requiredAuthority,expectedPolicyVersion:plan.authorizationPolicyVersion})}
 function authorizationInputFromCommand(command:ContentImportCommand):ContentImportAuthorizationInput{return Object.freeze({scope:stableScope(command.scope),requiredAuthority:stableAuthority(command.requiredAuthority),expectedPolicyVersion:command.expectedAuthorizationPolicyVersion})}
-async function canonicalCommandHash(kind:'start'|ContentImportCommandKind,sessionId:string|null,principal:ContentPrincipal,value:unknown):Promise<string>{return canonicalContentMigrationHash(schemaValue({kind,sessionId,principalScope:principalScope(principal),value}))}
+async function canonicalCommandHash(kind:'start'|ContentImportCommandKind,sessionId:string|null,actor:Actor,value:unknown):Promise<string>{return canonicalContentMigrationHash(schemaValue({kind,sessionId,principalScope:principalScope(actor),value}))}
+export const contentFileHash = async (bundle: ContentExportBundle): Promise<string> => (await parsedBundleObject(bundle)).manifestHash
 async function parsedBundleObject(bundle:ContentExportBundle):Promise<ParsedBundle>{const bytes=new TextEncoder().encode(JSON.stringify(bundle));return parseBundle(bytes,bundleLimits(bundle))}
-async function revalidatePlan(tx:ContentTransaction,authorization:ContentImportAuthorization,principal:ContentPrincipal,bundle:ContentExportBundle,expected:ContentImportPlan):Promise<void>{await assertPlanHash(expected);const current=await planContentImport(tx,authorization,principal,bundle,{scope:expected.scope,conflictPolicy:expected.conflictPolicy});if(current.planHash!==expected.planHash||current.destinationCorpusVersion!==expected.destinationCorpusVersion||current.manifestHash!==expected.manifestHash)fail('stale-plan','destination corpus or plan evidence changed')}
+async function revalidatePlan(tx:ContentTransaction,actor:Actor,authorization:ContentImportAuthorization,bundle:ContentExportBundle,expected:ContentImportPlan):Promise<void>{await assertPlanHash(expected);const current=await planContentImport(tx,actor,authorization,bundle,{scope:expected.scope,conflictPolicy:expected.conflictPolicy});if(current.planHash!==expected.planHash||current.destinationCorpusVersion!==expected.destinationCorpusVersion||current.manifestHash!==expected.manifestHash)fail('stale-plan','destination corpus or plan evidence changed')}
 
-export async function startContentImport(tx:ContentTransaction,journal:ContentImportJournal,authorization:ContentImportAuthorization,principal:ContentPrincipal,bundle:ContentExportBundle,input:{plan:ContentImportPlan;staging:ContentImportStaging;operationId:string}):Promise<ContentImportSession>{
+export async function startContentImport(tx:ContentTransaction,actor:Actor,journal:ContentImportJournal,authorization:ContentImportAuthorization,bundle:ContentExportBundle,input:{plan:ContentImportPlan;staging:ContentImportStaging;operationId:string}):Promise<ContentImportSession>{
   assertActiveContentTransaction(tx);await assertPlanHash(input.plan);const operationId=boundedString(input.operationId,'operationId',256),parsed=await parsedBundleObject(bundle);if(parsed.manifestHash!==input.plan.manifestHash)fail('stale-plan','bundle manifest differs from plan');if(input.plan.conflicts.length>0)fail('conflict','import plan contains unresolved conflicts')
-  const authInput=authorizationInputFromPlan(input.plan),policy=await assertImportAuthorized(tx,authorization,principal,'start',authInput);if(policy!==input.plan.authorizationPolicyVersion)fail('authorization','import scope is unavailable')
-  const currentCorpus=await destinationCorpusVersion(tx,input.plan.scope),startHash=await canonicalCommandHash('start',null,principal,{manifestHash:parsed.manifestHash,plan:input.plan,staging:input.staging,authorizationInput:authInput,currentPolicyVersion:policy,destinationCorpusVersion:currentCorpus})
-  const claim=await journal.claimStart(tx,principal,authInput,authorization,operationId,startHash);if(claim.kind==='conflict')fail('conflict','operation id was already used for another import start');if(claim.kind==='replay')return claim.session
-  if(currentCorpus!==input.plan.destinationCorpusVersion)fail('stale-plan','destination corpus changed after planning');await revalidatePlan(tx,authorization,principal,bundle,input.plan)
-  return journal.create(input.plan,input.staging,principal,operationId,tx)
+  const authInput=authorizationInputFromPlan(input.plan),policy=await assertImportAuthorized(tx,actor,authorization,'start',authInput);if(policy!==input.plan.authorizationPolicyVersion)fail('authorization','import scope is unavailable')
+  const currentCorpus=await destinationCorpusVersion(tx,input.plan.scope),startHash=await canonicalCommandHash('start',null,actor,{manifestHash:parsed.manifestHash,plan:input.plan,staging:input.staging,authorizationInput:authInput,currentPolicyVersion:policy,destinationCorpusVersion:currentCorpus})
+  const claim=await journal.claimStart(tx,actor,authInput,authorization,operationId,startHash);if(claim.kind==='conflict')fail('conflict','operation id was already used for another import start');if(claim.kind==='replay')return claim.session
+  if(currentCorpus!==input.plan.destinationCorpusVersion)fail('stale-plan','destination corpus changed after planning');await revalidatePlan(tx,actor,authorization,bundle,input.plan)
+  return journal.create(input.plan,input.staging,actor,operationId,tx)
+}
+
+/** What an import on D1 would do, and `tooBig` when nothing but its size stops it. */
+export async function previewContentImportD1(
+  db: ContentImportReadDb, actor: Actor, authorization: ContentImportAuthorization, bundle: ContentExportBundle,
+  input: { readonly scope: ContentImportScope; readonly conflictPolicy: ContentImportConflictPolicy },
+): Promise<{ readonly plan: ContentImportPlan; readonly tooBig?: string }> {
+  assertD1Scope(input.scope)
+  const { plan, corpus } = await derivePlan(db, actor, authorization, bundle, input)
+  if (plan.conflicts.length > 0) return { plan }
+  const tooBig = await tooBigForD1(await parsedBundleObject(bundle), plan, corpus)
+  return tooBig ? { plan, tooBig } : { plan }
+}
+
+/**
+ * Why D1 cannot take this import, with the size and the number of statements, or `undefined`. It goes through all of it without writing or
+ * reading anything. An import is one row on D1, and it is published and undone in one batch each. PostgreSQL has no such limits.
+ */
+async function tooBigForD1(parsed: ParsedBundle, plan: ContentImportPlan, corpus: DestinationCorpus): Promise<string | undefined> {
+  const session = newSession(plan, crypto.randomUUID()), here = beforeInCorpus(corpus), ledger: { batch: number; staged: StagedBatch }[] = []
+  for (const section of SECTIONS) {
+    const mutations: ContentSchemaValue[] = []
+    for (const item of sectionItems(parsed, section)) mutations.push(await stageMutation(here, session, section, item, (html) => html))
+    if (mutations.length) ledger.push({ batch: ledger.length, staged: { section, offset: 0, mutations } })
+  }
+  const payload = { session, batches: ledger.map(({ batch, staged }) => ({ batch, beforeImage: staged })), plan, authorizationInput: authorizationInputFromPlan(plan), preflightDestinationCorpusSnapshot: corpus.snapshot }
+  const bytes = d1Encoder.encode(JSON.stringify(payload)).byteLength, megabytes = (size: number) => `${Math.ceil(size / 10_000) / 100} MB`
+  if (bytes > D1_ROW_BYTES) return `this import is too big for D1: it takes ${megabytes(bytes)} of ${megabytes(D1_ROW_BYTES)} in one row`
+
+  const tooMany = (what: string, count: number) => count > D1_STATEMENTS ? `this import is too big for D1: ${what} it takes ${count} of ${D1_STATEMENTS} statements` : undefined
+  const alone = tooMany('undoing', reverseStatementCount(ledger))
+  if (alone) return alone
+  const published = predictPostPublishSnapshot(corpus.snapshot, ledger, session), compared = planD1CorpusGuards(corpus.snapshot).count + planD1CorpusGuards(published).count
+  return tooMany('publishing', compared + publishStatementCount(ledger, published)) ?? tooMany('undoing', compared + reverseStatementCount(ledger))
 }
 
 /** Prepare a content-import start for one host-owned atomic D1 batch. */
 export async function prepareStartContentImportD1(
   db:ContentImportD1PreparationDb,
+  actor:Actor,
   authorization:ContentImportAuthorization,
-  principal:ContentPrincipal,
   bundle:ContentExportBundle,
   input:{readonly plan:ContentImportPlan;readonly staging:ContentImportStaging;readonly operationId:string},
 ):Promise<D1PreparedContribution<ContentImportSession>>{
@@ -473,26 +545,27 @@ export async function prepareStartContentImportD1(
   if(input.staging.visibility!=='hiddenUntilPublish')fail('validation','unsupported staging visibility','staging.visibility')
   const id=uuid(input.staging.hostSessionId,'staging.hostSessionId')
   const authInput=authorizationInputFromPlan(input.plan)
-  const policy=await assertImportAuthorized(db,authorization,principal,'start',authInput)
+  const policy=await assertImportAuthorized(db,actor,authorization,'start',authInput)
   if(policy!==input.plan.authorizationPolicyVersion)fail('authorization','import scope is unavailable')
-  const {plan:derived,corpus:destinationSnapshot}=await derivePlan(db,authorization,principal,bundle,{scope:input.plan.scope,conflictPolicy:input.plan.conflictPolicy}),currentCorpus=derived.destinationCorpusVersion
+  const {plan:derived,corpus:evidence}=await derivePlan(db,actor,authorization,bundle,{scope:input.plan.scope,conflictPolicy:input.plan.conflictPolicy}),destinationSnapshot=evidence.own,currentCorpus=derived.destinationCorpusVersion
   if(currentCorpus!==input.plan.destinationCorpusVersion)fail('stale-plan','destination corpus changed after planning')
   if(derived.planHash!==input.plan.planHash)fail('stale-plan','the plan is not the one for this bundle')
-  const startHash=await canonicalCommandHash('start',null,principal,{manifestHash:parsed.manifestHash,plan:input.plan,staging:input.staging,authorizationInput:authInput,currentPolicyVersion:policy,destinationCorpusVersion:currentCorpus})
+  const startHash=await canonicalCommandHash('start',null,actor,{manifestHash:parsed.manifestHash,plan:input.plan,staging:input.staging,authorizationInput:authInput,currentPolicyVersion:policy,destinationCorpusVersion:currentCorpus})
   const receiptEvidence=await readReceiptEvidence(db,operationId),receipt=receiptEvidence?.receipt
   if(receipt&&receiptEvidence){
-    if(receipt.kind!=='start'||receipt.commandHash!==startHash||receipt.principalScope!==principalScope(principal)||receipt.session.id!==id)fail('conflict','operation id was already used for another import start')
+    if(receipt.kind!=='start'||receipt.commandHash!==startHash||receipt.principalScope!==principalScope(actor)||receipt.session.id!==id)fail('conflict','operation id was already used for another import start')
     const persisted=required(await readJournalRow(db,id),'integrity','committed start receipt has no import journal')
     const session=sessionFromRow(persisted)
     if(JSON.stringify(session)!==JSON.stringify(receipt.session))fail('integrity','committed start receipt and import journal differ')
     const guard=prepareExactReplayGuard(db,operationId,'start',receiptEvidence,persisted,session)
     return Object.freeze({items:Object.freeze([guard]) as readonly [typeof guard],result:session})
   }
-  assertD1CorpusCountGuardBindBudget(destinationSnapshot)
+  const tooBig = await tooBigForD1(parsed, input.plan, evidence)
+  if (tooBig) fail('limit', tooBig, 'file')
   const corpusGuards = planD1CorpusGuards(destinationSnapshot)
-  assertD1StatementBudget('start', corpusGuards.count + 6)
-  const session:ContentImportSession=Object.freeze({id,planHash:input.plan.planHash,manifestHash:input.plan.manifestHash,state:'validated',staging:Object.freeze({...input.staging,hostSessionId:id}),scope:input.plan.scope,conflictPolicy:input.plan.conflictPolicy,requiredAuthority:input.plan.requiredAuthority,authorizationPolicyVersion:input.plan.authorizationPolicyVersion,destinationCorpusVersion:input.plan.destinationCorpusVersion,mappings:input.plan.mappings,appliedBatches:0,journalVersion:'0',nextSection:'type',nextOffset:0})
-  const now=new Date().toISOString(),receiptId=crypto.randomUUID(),scope=principalScope(principal)
+  assertD1Statements('starting it', corpusGuards.count + 6)
+  const session = newSession(input.plan, id)
+  const now=new Date().toISOString(),receiptId=crypto.randomUUID(),scope=principalScope(actor)
   const pendingPayload=JSON.stringify(schemaValue({kind:'start',commandHash:startHash,principalScope:scope}))
   const journalPayload=JSON.stringify(schemaValue({session,batches:[],plan:input.plan,staging:input.staging,authorizationInput:authInput,destinationCorpusVersion:currentCorpus,preflightDestinationCorpusSnapshot:destinationSnapshot}))
   const committedPayload=JSON.stringify(schemaValue({kind:'start',commandHash:startHash,principalScope:scope,session}))
@@ -505,56 +578,16 @@ export async function prepareStartContentImportD1(
   return Object.freeze({items:Object.freeze([...corpusGuards.prepare(db),claim,claimGuard,create,createGuard,complete,completeGuard]) as unknown as unknown as readonly [D1BatchItem,...D1BatchItem[]],result:session})
 }
 
-/** Prepare a read-only staged-state guard for one host-owned atomic D1 batch. */
-export async function prepareStagedContentImportGuardD1(
-  db:ContentImportD1PreparationDb,
-  authorization:ContentImportAuthorization,
-  principal:ContentPrincipal,
-  sessionIdInput:string,
-  command:ContentImportCommand,
-):Promise<D1PreparedContribution<ContentImportSession>>{
-  assertD1Scope(command.scope)
-  const sessionId=uuid(sessionIdInput,'sessionId')
-  boundedString(command.operationId,'operationId',256)
-  boundedString(command.expectedPlanHash,'expectedPlanHash',128)
-  boundedString(command.expectedManifestHash,'expectedManifestHash',128)
-  const expectedVersion=Number(command.expectedJournalVersion)
-  if(!Number.isSafeInteger(expectedVersion)||expectedVersion<0)fail('validation','expectedJournalVersion is invalid','expectedJournalVersion')
-  if(command.expectedSection!==null)fail('stale-journal','staged import must have a terminal section coordinate')
-  if(!Number.isSafeInteger(command.expectedOffset)||command.expectedOffset!==0)fail('stale-journal','staged import must have a terminal offset coordinate')
-  const authInput=authorizationInputFromCommand(command)
-  const policy=await assertImportAuthorized(db,authorization,principal,'resume',authInput)
-  if(policy!==command.expectedAuthorizationPolicyVersion)fail('authorization','import scope is unavailable')
-
-  const row=required(await readJournalRow(db,sessionId),'authorization','import session is unavailable')
-  const payload=rowJson(row.payload),session=sessionFromRow(row),storedSession=payload.session,storedPlan=payload.plan as ContentImportPlan|undefined
-  if(!sameScope(session.scope,authInput.scope)||!sameAuthority(session.requiredAuthority,authInput.requiredAuthority)||session.authorizationPolicyVersion!==policy)fail('authorization','import session is unavailable')
-  if(session.planHash!==command.expectedPlanHash||session.manifestHash!==command.expectedManifestHash)fail('stale-plan','command plan evidence differs from session')
-  if(session.journalVersion!==command.expectedJournalVersion||session.nextSection!==null||session.nextOffset!==0)fail('stale-journal','journal coordinate changed')
-  if(session.state!=='staged')fail('stale-journal','import is not staged')
-  if(session.staging.visibility!=='hiddenUntilPublish'||session.staging.hostSessionId!==String(row.hostSessionId))fail('integrity','staging identity differs from journal')
-  if(!storedPlan||typeof storedPlan!=='object')fail('integrity','import journal has no retained plan evidence')
-  const retainedPlan=storedPlan as ContentImportPlan
-  await assertPlanHash(retainedPlan)
-  if(retainedPlan.planHash!==session.planHash||retainedPlan.manifestHash!==session.manifestHash||!sameScope(retainedPlan.scope,session.scope)||!sameAuthority(retainedPlan.requiredAuthority,session.requiredAuthority)||retainedPlan.authorizationPolicyVersion!==session.authorizationPolicyVersion||retainedPlan.destinationCorpusVersion!==session.destinationCorpusVersion)fail('integrity','retained plan evidence differs from session')
-  if(JSON.stringify(schemaValue(storedSession,'journal.session'))!==JSON.stringify(schemaValue(session,'session')))fail('integrity','retained session evidence differs from journal')
-  const batches=Array.isArray(payload.batches)?payload.batches as {batch:number;beforeImage:ContentSchemaValue}[]:[]
-  if(batches.length!==session.appliedBatches||batches.some((item,index)=>item.batch!==index))fail('integrity','import batch ledger is not contiguous')
-  for(const item of batches)void stagedBatchFromValue(item.beforeImage)
-  const exactPayload=typeof row.payload==='string'?row.payload:JSON.stringify(row.payload)
-  const guard=db.prepare(sql`SELECT CASE WHEN EXISTS (SELECT 1 FROM content_import_journal WHERE import_id=${sessionId} AND host_session_id=${session.staging.hostSessionId} AND plan_hash=${session.planHash} AND manifest_hash=${session.manifestHash} AND state='staged' AND version=${expectedVersion} AND next_section IS NULL AND next_offset=0 AND payload=${exactPayload}) THEN 1 ELSE json_extract('not-json','$') END AS ok`)
-  return Object.freeze({items:Object.freeze([guard]) as readonly [typeof guard],result:session})
-}
-
+const SECTIONS:readonly ContentImportSection[]=['type','status','taxonomy','term','entry','revision']
 function sectionItems(parsed:ParsedBundle,section:ContentImportSection):readonly unknown[]{switch(section){case'type':return parsed.types;case'status':return parsed.statuses;case'taxonomy':return parsed.taxonomies;case'term':return [...parsed.terms].sort((a,b)=>a.depth-b.depth||a.id.localeCompare(b.id));case'entry':return sortEntriesParentFirst(parsed.entries);case'revision':return [...parsed.revisions].sort((a,b)=>a.entryId.localeCompare(b.entryId)||a.seq-b.seq||a.id.localeCompare(b.id))}}
 function sortEntriesParentFirst(entries:readonly EntryItem[]):readonly EntryItem[]{const byId=new Map(entries.map((item)=>[item.id,item])),depthCache=new Map<string,number>();const depth=(item:EntryItem):number=>{const cached=depthCache.get(item.id);if(cached!==undefined)return cached;const result=item.parentId===null?0:depth(byId.get(item.parentId)!)+1;depthCache.set(item.id,result);return result};return Object.freeze([...entries].sort((a,b)=>depth(a)-depth(b)||a.id.localeCompare(b.id)))}
-function nextCoordinate(parsed:ParsedBundle,current:ContentImportSection,offset:number,batchSize:number):{section:ContentImportSection|null;offset:number}{const order:readonly ContentImportSection[]=['type','status','taxonomy','term','entry','revision'];const items=sectionItems(parsed,current);if(offset<items.length)return {section:current,offset};let index=order.indexOf(current)+1;while(index<order.length){const section=order[index]!;if(sectionItems(parsed,section).length>0)return {section,offset:0};index++}return {section:null,offset:0}}
+function nextCoordinate(parsed:ParsedBundle,current:ContentImportSection,offset:number,batchSize:number):{section:ContentImportSection|null;offset:number}{const items=sectionItems(parsed,current);if(offset<items.length)return {section:current,offset};let index=SECTIONS.indexOf(current)+1;while(index<SECTIONS.length){const section=SECTIONS[index]!;if(sectionItems(parsed,section).length>0)return {section,offset:0};index++}return {section:null,offset:0}}
 
 interface StagedBatch {section:ContentImportSection;offset:number;mutations:readonly ContentSchemaValue[]}
 type DefinitionBeforeImage = { current: ContentSchemaValue | null; versions: readonly ContentSchemaValue[] }
 type ReadDefinitionBeforeImage = (kind: 'type' | 'status', key: string) => DefinitionBeforeImage | undefined
 
-function capturedDefinitionBeforeImages(corpus: Awaited<ReturnType<typeof readDestinationCorpusEvidence>>): ReadDefinitionBeforeImage {
+function capturedDefinitionBeforeImages(corpus: DestinationCorpus): ReadDefinitionBeforeImage {
   const types = new Map(corpus.typeRows.map(row => [String(row.key), row]))
   const statuses = new Map(corpus.statusRows.map(row => [String(row.key), row]))
   const coveredTypes = new Set(corpus.snapshot.mappedTypeKeys)
@@ -619,14 +652,14 @@ export interface ContentImportDependencies {
   readonly capabilities?: ContentCapabilityAdapters
 }
 /** An entry that is kept is not written, so its picture is not checked. */
-async function assertPictureAllowed(mutation: ContentSchemaValue, deps: ContentImportDependencies | undefined, principal: ContentPrincipal): Promise<void> {
+async function assertPictureAllowed(mutation: ContentSchemaValue, deps: ContentImportDependencies | undefined, actor: Actor): Promise<void> {
   const { kind, action, destId, after } = plain(mutation, 'mutation')
   if (kind !== 'entry' || action === 'preserve') return
   const ref = plain(after, 'mutation.after').featuredMedia as ContentMediaRef | null
   if (ref === null) return
   if (!deps?.capabilities?.validateMediaRef) throw new ContentImportError('validation', 'a check for featured images is required', 'capabilities.validateMediaRef')
   try {
-    await deps.capabilities.validateMediaRef(ref, principal)
+    await deps.capabilities.validateMediaRef(ref, actor)
   } catch (error) {
     throw Object.assign(new ContentImportError('validation', 'the featured image is not allowed', `entry:${String(destId)}`), { cause: error })
   }
@@ -648,13 +681,49 @@ function cleanSnapshot(snapshot: ContentSchemaValue, sanitize: Sanitize): Conten
   return typeof body === 'string' ? { ...rest, body: sanitize(body) } : snapshot
 }
 
-async function stageMutation(tx:ContentImportReadDb,session:ContentImportSession,section:ContentImportSection,raw:unknown,sanitize:Sanitize,definitionBeforeImage?:ReadDefinitionBeforeImage):Promise<ContentSchemaValue>{
+type StoredRow=Record<string,unknown>
+/** What is here now under the keys and ids that an import writes. */
+interface ReadBefore {
+  definition(kind:'type'|'status',key:string):Promise<DefinitionBeforeImage>
+  term(id:string):Promise<StoredRow|undefined>
+  entry(id:string):Promise<{readonly row:StoredRow;readonly hasPassword:unknown;readonly termIds:readonly string[]}|undefined>
+  revision(id:string,entryId:string):Promise<{readonly row:StoredRow|undefined;readonly entryExists:boolean}>
+}
+const readBefore=(tx:ContentImportReadDb,captured?:ReadDefinitionBeforeImage):ReadBefore=>({
+  definition:async(kind,key)=>captured?.(kind,key)??currentDefinitionSnapshot(tx,kind,key),
+  term:async(id)=>(await execRows<StoredRow>(tx,sql`SELECT id,taxonomy,slug,name,parent_id AS "parentId",depth,created_at AS "createdAt",host_session_id AS "hostSessionId" FROM content_terms WHERE id=${id}`))[0],
+  entry:async(id)=>{
+    const [found]=await execRows<StoredRow>(tx,sql`SELECT id,slug,type,title,body,status,visibility,published_at AS "publishedAt",author,created_at AS "createdAt",updated_at AS "updatedAt",parent_id AS "parentId",menu_order AS "menuOrder",template_key AS "templateKey",excerpt,featured_media AS "featuredMedia",comment_status AS "commentStatus",ping_status AS "pingStatus",sticky,format,deleted_at AS "deletedAt",last_edited_by AS "lastEditedBy",type_definition_revision AS "typeDefinitionRevision",status_definition_revision AS "statusDefinitionRevision",host_session_id AS "hostSessionId",EXISTS (SELECT 1 FROM content_password_credentials c WHERE c.entry_id=content_entries.id) AS "hasPassword" FROM content_entries WHERE id=${id}`)
+    if(!found)return undefined
+    const {hasPassword,...row}=found,terms=await execRows<{termId:string}>(tx,sql`SELECT term_id AS "termId" FROM content_entry_terms WHERE entry_id=${id} ORDER BY term_id`)
+    return {row,hasPassword,termIds:terms.map(({termId})=>termId)}
+  },
+  revision:async(id,entryId)=>{
+    const entries=await execRows<StoredRow>(tx,sql`SELECT id FROM content_entries WHERE id=${entryId}`)
+    const [row]=await execRows<StoredRow>(tx,sql`SELECT id,entry_id AS "entryId",seq,title,body,slug,type,term_ids AS "termIds",snapshot,editor,created_at AS "createdAt",host_session_id AS "hostSessionId" FROM content_revisions WHERE id=${id}`)
+    return {row,entryExists:entries.length>0}
+  },
+})
+/** The same from what was read for the plan, without a query. It does not know about passwords, which have no size. */
+function beforeInCorpus(corpus:DestinationCorpus):ReadBefore{
+  const definition=capturedDefinitionBeforeImages(corpus),byId=(rows:readonly StoredRow[])=>new Map(rows.map((row)=>[String(row.id),row]))
+  const terms=byId(corpus.termRows),entries=byId(corpus.entryRows),revisions=byId(corpus.snapshot.revisions.map((row)=>plain(row,'corpus.revision'))),termIds=new Map<string,string[]>()
+  for(const value of corpus.snapshot.assignments){const row=plain(value,'corpus.assignment'),id=String(row.entryId);termIds.set(id,[...(termIds.get(id)??[]),String(row.termId)])}
+  return {
+    definition:async(kind,key)=>definition(kind,key)??{current:null,versions:[]},
+    term:async(id)=>terms.get(id),
+    entry:async(id)=>{const row=entries.get(id);return row&&{row,hasPassword:false,termIds:termIds.get(id)??[]}},
+    revision:async(id,entryId)=>({row:revisions.get(id),entryExists:entries.has(entryId)}),
+  }
+}
+
+async function stageMutation(here:ReadBefore,session:ContentImportSession,section:ContentImportSection,raw:unknown,sanitize:Sanitize):Promise<ContentSchemaValue>{
   if(section==='type'){
-    const item=raw as TypeItem,destKey=session.mappings[`type:${item.key}`]??item.key,before=definitionBeforeImage?.('type',destKey)??await currentDefinitionSnapshot(tx,'type',destKey),current=before.current===null?null:plain(before.current,'type.before.current'),mapped=plain(await mappedTypeItem(item,session.mappings),'type.after'),same=current!==null&&String(current.canonicalHash)===String(mapped.canonicalHash)&&boolValue(current.active)===boolValue(mapped.active),action:StagedAction=current===null?'create':session.conflictPolicy==='preserve'||same?'preserve':current.origin==='code'?'shadow':'replace',destinationVersion=current===null?1:action==='preserve'?Number(current.version):Number(current.version)+1
+    const item=raw as TypeItem,destKey=session.mappings[`type:${item.key}`]??item.key,before=await here.definition('type',destKey),current=before.current===null?null:plain(before.current,'type.before.current'),mapped=plain(await mappedTypeItem(item,session.mappings),'type.after'),same=current!==null&&String(current.canonicalHash)===String(mapped.canonicalHash)&&boolValue(current.active)===boolValue(mapped.active),action:StagedAction=current===null?'create':session.conflictPolicy==='preserve'||same?'preserve':current.origin==='code'?'shadow':'replace',destinationVersion=current===null?1:action==='preserve'?Number(current.version):Number(current.version)+1
     return schemaValue({kind:'type',action,destKey,after:{...mapped,version:destinationVersion},before})
   }
   if(section==='status'){
-    const item=raw as StatusItem,destKey=session.mappings[`status:${item.key}`]??item.key,before=definitionBeforeImage?.('status',destKey)??await currentDefinitionSnapshot(tx,'status',destKey),current=before.current===null?null:plain(before.current,'status.before.current'),mapped=plain(await mappedStatusItem(item,session.mappings),'status.after'),same=current!==null&&String(current.canonicalHash)===String(mapped.canonicalHash)&&boolValue(current.active)===boolValue(mapped.active),action:StagedAction=current===null?'create':session.conflictPolicy==='preserve'||same?'preserve':current.origin==='code'?'shadow':'replace',destinationVersion=current===null?1:action==='preserve'?Number(current.version):Number(current.version)+1
+    const item=raw as StatusItem,destKey=session.mappings[`status:${item.key}`]??item.key,before=await here.definition('status',destKey),current=before.current===null?null:plain(before.current,'status.before.current'),mapped=plain(await mappedStatusItem(item,session.mappings),'status.after'),same=current!==null&&String(current.canonicalHash)===String(mapped.canonicalHash)&&boolValue(current.active)===boolValue(mapped.active),action:StagedAction=current===null?'create':session.conflictPolicy==='preserve'||same?'preserve':current.origin==='code'?'shadow':'replace',destinationVersion=current===null?1:action==='preserve'?Number(current.version):Number(current.version)+1
     return schemaValue({kind:'status',action,destKey,after:{...mapped,version:destinationVersion},before})
   }
   if(section==='taxonomy'){
@@ -662,36 +731,35 @@ async function stageMutation(tx:ContentImportReadDb,session:ContentImportSession
   }
   if(section==='term'){
     const item=raw as TermItem,destId=session.mappings[`term:${item.id}`]??item.id,destTaxonomy=session.mappings[`taxonomy:${item.taxonomy}`]??item.taxonomy,destParentId=item.parentId===null?null:(session.mappings[`term:${item.parentId}`]??item.parentId)
-    const rows=await execRows<Record<string,unknown>>(tx,sql`SELECT id,taxonomy,slug,name,parent_id AS "parentId",depth,created_at AS "createdAt",host_session_id AS "hostSessionId" FROM content_terms WHERE id=${destId}`),before=rows[0]?schemaValue(rows[0]):null,action=before===null?'create':session.conflictPolicy==='preserve'?'preserve':'replace'
-    if(rows[0]&&String(rows[0].taxonomy)!==destTaxonomy)fail('conflict','a term of this import belongs to another taxonomy',`term:${item.id}`)
+    const row=await here.term(destId),before=row?schemaValue(row):null,action=before===null?'create':session.conflictPolicy==='preserve'?'preserve':'replace'
+    if(row&&String(row.taxonomy)!==destTaxonomy)fail('conflict','a term of this import belongs to another taxonomy',`term:${item.id}`)
     return schemaValue({kind:'term',action,destId,after:{id:destId,taxonomy:destTaxonomy,slug:item.slug,name:item.name,parentId:destParentId,depth:item.depth,createdAt:item.createdAt},before})
   }
   if(section==='entry'){
     const item=raw as EntryItem,destId=session.mappings[`entry:${item.id}`]??item.id,destType=session.mappings[`type:${item.type}`]??item.type,destStatus=session.mappings[`status:${item.status}`]??item.status,destParentId=item.parentId===null?null:(session.mappings[`entry:${item.parentId}`]??item.parentId),destTermIds=item.termIds.map((id)=>session.mappings[`term:${id}`]??id)
-    const rows=await execRows<Record<string,unknown>>(tx,sql`SELECT id,slug,type,title,body,status,visibility,published_at AS "publishedAt",author,created_at AS "createdAt",updated_at AS "updatedAt",parent_id AS "parentId",menu_order AS "menuOrder",template_key AS "templateKey",excerpt,featured_media AS "featuredMedia",comment_status AS "commentStatus",ping_status AS "pingStatus",sticky,format,deleted_at AS "deletedAt",last_edited_by AS "lastEditedBy",type_definition_revision AS "typeDefinitionRevision",status_definition_revision AS "statusDefinitionRevision",host_session_id AS "hostSessionId",EXISTS (SELECT 1 FROM content_password_credentials c WHERE c.entry_id=content_entries.id) AS "hasPassword" FROM content_entries WHERE id=${destId}`),{hasPassword,...existing}=rows[0]??{},before=rows[0]?schemaValue(existing):null,visibility=item.passwordProtected&&!boolValue(hasPassword)?'private':item.visibility
-    if(before!==null&&!session.scope.typeKeys.includes(String(existing.type)))fail('conflict','an entry of this import belongs to a content type outside its scope',`entry:${item.id}`)
-    const beforeTerms=before===null?[]:await execRows<{termId:string}>(tx,sql`SELECT term_id AS "termId" FROM content_entry_terms WHERE entry_id=${destId} ORDER BY term_id`),action=before===null?'create':session.conflictPolicy==='preserve'?'preserve':'replace'
-    return schemaValue({kind:'entry',action,destId,after:{id:destId,slug:item.slug,type:destType,title:item.title,body:sanitize(item.body),status:destStatus,visibility,publishedAt:item.publishedAt,author:item.author,createdAt:item.createdAt,updatedAt:item.updatedAt,parentId:destParentId,menuOrder:item.menuOrder,templateKey:item.templateKey,excerpt:item.excerpt,featuredMedia:item.featuredMedia,commentStatus:item.commentStatus,pingStatus:item.pingStatus,sticky:item.sticky,format:item.format,deletedAt:item.deletedAt,lastEditedBy:item.lastEditedBy,typeDefinitionRevision:mappedDefinitionRevision(session.mappings,'type',item.type,item.typeDefinitionRevision),statusDefinitionRevision:mappedDefinitionRevision(session.mappings,'status',item.status,item.statusDefinitionRevision),termIds:destTermIds},before,beforeTermIds:beforeTerms.map((row)=>row.termId)})
+    const existing=await here.entry(destId),before=existing?schemaValue(existing.row):null,visibility=item.passwordProtected&&!boolValue(existing?.hasPassword)?'private':item.visibility
+    if(existing&&!session.scope.typeKeys.includes(String(existing.row.type)))fail('conflict','an entry of this import belongs to a content type outside its scope',`entry:${item.id}`)
+    const action=before===null?'create':session.conflictPolicy==='preserve'?'preserve':'replace'
+    return schemaValue({kind:'entry',action,destId,after:{id:destId,slug:item.slug,type:destType,title:item.title,body:sanitize(item.body),status:destStatus,visibility,publishedAt:item.publishedAt,author:item.author,createdAt:item.createdAt,updatedAt:item.updatedAt,parentId:destParentId,menuOrder:item.menuOrder,templateKey:item.templateKey,excerpt:item.excerpt,featuredMedia:item.featuredMedia,commentStatus:item.commentStatus,pingStatus:item.pingStatus,sticky:item.sticky,format:item.format,deletedAt:item.deletedAt,lastEditedBy:item.lastEditedBy,typeDefinitionRevision:mappedDefinitionRevision(session.mappings,'type',item.type,item.typeDefinitionRevision),statusDefinitionRevision:mappedDefinitionRevision(session.mappings,'status',item.status,item.statusDefinitionRevision),termIds:destTermIds},before,beforeTermIds:existing?.termIds??[]})
   }
   const item=raw as RevisionItem,destId=session.mappings[`revision:${item.id}`]??item.id,destEntryId=session.mappings[`entry:${item.entryId}`]??item.entryId,destTermIds=item.termIds.map((id)=>session.mappings[`term:${id}`]??id)
-  const entryExists=(await execRows<{id:string}>(tx,sql`SELECT id FROM content_entries WHERE id=${destEntryId}`))[0]!==undefined
-  const rows=await execRows<Record<string,unknown>>(tx,sql`SELECT id,entry_id AS "entryId",seq,title,body,slug,type,term_ids AS "termIds",snapshot,editor,created_at AS "createdAt",host_session_id AS "hostSessionId" FROM content_revisions WHERE id=${destId}`),before=rows[0]?schemaValue(rows[0]):null
+  const {row,entryExists}=await here.revision(destId,destEntryId),before=row?schemaValue(row):null
   const action=session.conflictPolicy==='preserve'&&entryExists?'preserve':before===null?'create':session.conflictPolicy==='preserve'?'preserve':'replace'
   return schemaValue({kind:'revision',action,destId,after:{id:destId,entryId:destEntryId,seq:item.seq,title:item.title,body:sanitize(item.body),slug:item.slug,type:session.mappings[`type:${item.type}`]??item.type,termIds:destTermIds,...(item.snapshot===undefined?{}:{snapshot:cleanSnapshot(item.snapshot,sanitize)}),editor:item.editor,createdAt:item.createdAt},before})
 }
 
 function stagedBatchFromValue(value:ContentSchemaValue):StagedBatch{const objectValue=plain(value,'stagedBatch'),rawSection=objectValue.section;if(rawSection!=='type'&&rawSection!=='status'&&rawSection!=='taxonomy'&&rawSection!=='term'&&rawSection!=='entry'&&rawSection!=='revision')throw new ContentImportError('integrity','staged batch section is invalid');const section:ContentImportSection=rawSection,offset=Number(objectValue.offset),rawMutations=objectValue.mutations;if(!Number.isSafeInteger(offset)||offset<0)fail('integrity','staged batch offset is invalid');if(!Array.isArray(rawMutations))throw new ContentImportError('integrity','staged batch mutations are invalid');return Object.freeze({section,offset,mutations:Object.freeze(rawMutations.map((item:unknown,index:number)=>schemaValue(item,`stagedBatch.mutations.${index}`)))})}
 
-export async function resumeContentImport(tx:ContentTransaction,journal:ContentImportJournal,authorization:ContentImportAuthorization,principal:ContentPrincipal,bundle:ContentExportBundle,sessionIdInput:string,command:ContentImportCommand,deps?:ContentImportDependencies):Promise<ContentImportSession>{
+export async function resumeContentImport(tx:ContentTransaction,actor:Actor,journal:ContentImportJournal,authorization:ContentImportAuthorization,bundle:ContentExportBundle,sessionIdInput:string,command:ContentImportCommand,deps?:ContentImportDependencies):Promise<ContentImportSession>{
   const sanitize=sanitizerOf(deps)
-  assertActiveContentTransaction(tx);const sessionId=boundedString(sessionIdInput,'sessionId',128),parsed=await parsedBundleObject(bundle);if(parsed.manifestHash!==command.expectedManifestHash)fail('stale-plan','bundle manifest differs from command');const commandHash=await canonicalCommandHash('resume',sessionId,principal,{command,bundleManifestHash:parsed.manifestHash}),claim=await journal.claimCommand(tx,sessionId,principal,'resume',command,commandHash,authorization)
+  assertActiveContentTransaction(tx);const sessionId=boundedString(sessionIdInput,'sessionId',128),parsed=await parsedBundleObject(bundle);if(parsed.manifestHash!==command.expectedManifestHash)fail('stale-plan','bundle manifest differs from command');const commandHash=await canonicalCommandHash('resume',sessionId,actor,{command,bundleManifestHash:parsed.manifestHash}),claim=await journal.claimCommand(tx,sessionId,actor,'resume',command,commandHash,authorization)
   if(claim.kind==='conflict')throw new ContentImportError('conflict','operation id was already used for another import command');if(claim.kind==='replay')return claim.session
   const session=claim.session;if(!session)throw new ContentImportError('integrity','resume claim did not return session');if(session.state!=='validated'&&session.state!=='applying')fail('stale-journal','import is not resumable');if(session.nextSection===null)throw new ContentImportError('stale-journal','import is already staged');if(parsed.manifestHash!==session.manifestHash)fail('stale-plan','bundle manifest differs from session')
-  const currentPlan=await planContentImport(tx,authorization,principal,bundle,{scope:session.scope,conflictPolicy:session.conflictPolicy});if(currentPlan.planHash!==session.planHash||currentPlan.destinationCorpusVersion!==session.destinationCorpusVersion)fail('stale-plan','destination corpus or plan evidence changed')
+  const currentPlan=await planContentImport(tx,actor,authorization,bundle,{scope:session.scope,conflictPolicy:session.conflictPolicy});if(currentPlan.planHash!==session.planHash||currentPlan.destinationCorpusVersion!==session.destinationCorpusVersion)fail('stale-plan','destination corpus or plan evidence changed')
   if(await destinationCorpusVersion(tx,session.scope)!==session.destinationCorpusVersion)fail('stale-plan','destination corpus changed after planning')
   const section=session.nextSection,offset=session.nextOffset,batchSize=bundleLimits(bundle).batchSize,items=sectionItems(parsed,section),slice=items.slice(offset,offset+batchSize),mutations:ContentSchemaValue[]=[]
-  for(const item of slice)mutations.push(await stageMutation(tx,session,section,item,sanitize))
-  for(const mutation of mutations)await assertPictureAllowed(mutation,deps,principal)
+  for(const item of slice)mutations.push(await stageMutation(readBefore(tx),session,section,item,sanitize))
+  for(const mutation of mutations)await assertPictureAllowed(mutation,deps,actor)
   const next=nextCoordinate(parsed,section,offset+slice.length,batchSize),result:ContentImportSession=Object.freeze({...session,state:next.section===null?'staged':'applying',appliedBatches:session.appliedBatches+1,nextSection:next.section,nextOffset:next.offset})
   const batch:StagedBatch=Object.freeze({section,offset,mutations:Object.freeze(mutations)});await journal.recordBatch(sessionId,session.appliedBatches,schemaValue(batch),tx);await journal.completeCommand(tx,sessionId,'resume',command,commandHash,result);return result
 }
@@ -699,8 +767,8 @@ export async function resumeContentImport(tx:ContentTransaction,journal:ContentI
 /** Prepare one hidden content-import staging batch for a host-owned atomic D1 batch. */
 export async function prepareResumeContentImportD1(
   db:ContentImportD1PreparationDb,
+  actor:Actor,
   authorization:ContentImportAuthorization,
-  principal:ContentPrincipal,
   bundle:ContentExportBundle,
   sessionIdInput:string,
   command:ContentImportCommand,
@@ -710,9 +778,9 @@ export async function prepareResumeContentImportD1(
   assertD1Scope(command.scope)
   const sessionId=boundedString(sessionIdInput,'sessionId',128),operationId=boundedString(command.operationId,'operationId',256),parsed=await parsedBundleObject(bundle)
   if(parsed.manifestHash!==command.expectedManifestHash)fail('stale-plan','bundle manifest differs from command')
-  const authInput=authorizationInputFromCommand(command),policy=await assertImportAuthorized(db,authorization,principal,'resume',authInput)
+  const authInput=authorizationInputFromCommand(command),policy=await assertImportAuthorized(db,actor,authorization,'resume',authInput)
   if(policy!==command.expectedAuthorizationPolicyVersion)fail('authorization','import scope is unavailable')
-  const commandHash=await canonicalCommandHash('resume',sessionId,principal,{command,bundleManifestHash:parsed.manifestHash}),scope=principalScope(principal),receiptEvidence=await readReceiptEvidence(db,operationId),receipt=receiptEvidence?.receipt
+  const commandHash=await canonicalCommandHash('resume',sessionId,actor,{command,bundleManifestHash:parsed.manifestHash}),scope=principalScope(actor),receiptEvidence=await readReceiptEvidence(db,operationId),receipt=receiptEvidence?.receipt
   if(receipt&&receiptEvidence){
     if(receipt.kind!=='resume'||receipt.commandHash!==commandHash||receipt.principalScope!==scope||receipt.session.id!==sessionId)fail('conflict','operation id was already used for another import command')
     const persisted=required(await readJournalRow(db,sessionId),'integrity','committed resume receipt has no import journal')
@@ -736,17 +804,17 @@ export async function prepareResumeContentImportD1(
   if(await hashDestinationCorpus(destinationSnapshot)!==session.destinationCorpusVersion)fail('stale-plan','destination corpus changed after planning')
   const section=session.nextSection;if(section===null)throw new ContentImportError('stale-journal','import is already staged');const offset=session.nextOffset,items=sectionItems(parsed,section),slice=items.slice(offset,offset+bundleLimits(bundle).batchSize),mutations:ContentSchemaValue[]=[]
   const definitionBeforeImage = section === 'type' || section === 'status' ? capturedDefinitionBeforeImages(corpus) : undefined
-  for(const item of slice)mutations.push(await stageMutation(db,session,section,item,sanitize,definitionBeforeImage))
-  for(const mutation of mutations)await assertPictureAllowed(mutation,deps,principal)
+  for(const item of slice)mutations.push(await stageMutation(readBefore(db,definitionBeforeImage),session,section,item,sanitize))
+  for(const mutation of mutations)await assertPictureAllowed(mutation,deps,actor)
   const staged:StagedBatch=Object.freeze({section,offset,mutations:Object.freeze(mutations)}),ordinal=session.appliedBatches,next=nextCoordinate(parsed,section,offset+slice.length,bundleLimits(bundle).batchSize)
   const result:ContentImportSession=Object.freeze({...session,state:next.section===null?'staged':'applying',appliedBatches:ordinal+1,journalVersion:String(Number(session.journalVersion)+1),nextSection:next.section,nextOffset:next.offset})
   const nextPayload=JSON.stringify(schemaValue({...payload,preflightDestinationCorpusSnapshot:destinationSnapshot,session:result,batches:[...batches,{batch:ordinal,beforeImage:schemaValue(staged)}]})),pendingPayload=JSON.stringify(schemaValue({kind:'resume',commandHash,principalScope:scope})),committedPayload=JSON.stringify(schemaValue({kind:'resume',commandHash,principalScope:scope,session:result})),now=new Date().toISOString()
-  assertD1CorpusCountGuardBindBudget(destinationSnapshot)
+  if(d1Encoder.encode(nextPayload).byteLength>D1_ROW_BYTES)fail('limit','the import is too big for a row of D1','file')
   const definitionBeforeImageGuard = section === 'type' || section === 'status'
     ? d1DefinitionBeforeImagePredicate(section, mutations)
     : undefined
   const corpusGuards = planD1CorpusGuards(destinationSnapshot, definitionBeforeImageGuard)
-  assertD1StatementBudget('resume', corpusGuards.count + 8)
+  assertD1Statements('continuing it', corpusGuards.count + 8)
   const claim=db.prepare(sql`INSERT INTO content_lifecycle_journal (id,operation_id,kind,state,payload,created_at,updated_at) VALUES (${crypto.randomUUID()},${operationId},'content:import:resume','pending',${pendingPayload},${now},${now})`),claimGuard=db.prepare(d1AssertPreviousChanges(1))
   const sectionPredicate=session.nextSection===null?sql`next_section IS NULL`:sql`next_section=${session.nextSection}`
   const cas=db.prepare(sql`UPDATE content_import_journal SET state=${result.state},version=version+1,next_section=${result.nextSection},next_offset=${result.nextOffset},payload=${nextPayload},updated_at=${now} WHERE import_id=${sessionId} AND host_session_id=${session.staging.hostSessionId} AND plan_hash=${session.planHash} AND manifest_hash=${session.manifestHash} AND state=${session.state} AND version=${Number(session.journalVersion)} AND ${sectionPredicate} AND next_offset=${session.nextOffset} AND payload=${JSON.stringify(schemaValue(payload))}`),casGuard=db.prepare(d1AssertPreviousChanges(1))
@@ -868,7 +936,7 @@ async function restoreRevisionMutation(tx:ContentTransaction,session:ContentImpo
 }
 async function restoreStagedMutation(tx:ContentTransaction,session:ContentImportSession,value:ContentSchemaValue):Promise<void>{const mutation=parseMutation(value);if(await restoreRevisionMutation(tx,session,mutation))return;if(await restoreEntryMutation(tx,session,mutation))return;if(await restoreTermMutation(tx,session,mutation))return;if(await restoreDefinitionMutation(tx,session,mutation))return;fail('integrity','unknown staged mutation')}
 
-async function readValidatedLedger(tx:ContentTransaction,journal:ContentImportJournal,session:ContentImportSession):Promise<readonly {batch:number;staged:StagedBatch}[]>{const reverse=await journal.readBatchesReverse(tx,session.id,session.planHash,session.manifestHash);if(reverse.length!==session.appliedBatches)fail('integrity','import batch ledger count differs from session');const forward=[...reverse].reverse().map((item)=>({batch:item.batch,staged:stagedBatchFromValue(item.beforeImage)}));for(let i=0;i<forward.length;i++)if(forward[i]!.batch!==i)fail('integrity','import batch ledger sequence is invalid');let lastSection=-1,lastEnd=0;for(const item of forward){const sectionIndex=(['type','status','taxonomy','term','entry','revision'] as const).indexOf(item.staged.section);if(sectionIndex<lastSection)fail('integrity','import batch section order is invalid');if(sectionIndex===lastSection&&item.staged.offset!==lastEnd)fail('integrity','import batch offset sequence is invalid');if(sectionIndex>lastSection){lastSection=sectionIndex;lastEnd=0;if(item.staged.offset!==0)fail('integrity','import section does not start at offset zero')}lastEnd=item.staged.offset+item.staged.mutations.length}return Object.freeze(forward)}
+async function readValidatedLedger(tx:ContentTransaction,journal:ContentImportJournal,session:ContentImportSession):Promise<readonly {batch:number;staged:StagedBatch}[]>{const reverse=await journal.readBatchesReverse(tx,session.id,session.planHash,session.manifestHash);if(reverse.length!==session.appliedBatches)fail('integrity','import batch ledger count differs from session');const forward=[...reverse].reverse().map((item)=>({batch:item.batch,staged:stagedBatchFromValue(item.beforeImage)}));for(let i=0;i<forward.length;i++)if(forward[i]!.batch!==i)fail('integrity','import batch ledger sequence is invalid');let lastSection=-1,lastEnd=0;for(const item of forward){const sectionIndex=SECTIONS.indexOf(item.staged.section);if(sectionIndex<lastSection)fail('integrity','import batch section order is invalid');if(sectionIndex===lastSection&&item.staged.offset!==lastEnd)fail('integrity','import batch offset sequence is invalid');if(sectionIndex>lastSection){lastSection=sectionIndex;lastEnd=0;if(item.staged.offset!==0)fail('integrity','import section does not start at offset zero')}lastEnd=item.staged.offset+item.staged.mutations.length}return Object.freeze(forward)}
 
 function replaceCorpusRow(rows:readonly ContentSchemaValue[],identity:(row:Record<string,unknown>)=>string,id:string,next:ContentSchemaValue|null):readonly ContentSchemaValue[]{const result=rows.filter((row)=>identity(plain(row,'corpus.row'))!==id);if(next!==null)result.push(next);return Object.freeze(result.sort((a,b)=>identity(plain(a,'corpus.row')).localeCompare(identity(plain(b,'corpus.row')))))}
 function projectTermsToTaxonomies(terms:readonly ContentSchemaValue[],taxonomyKeys:readonly string[]):readonly ContentSchemaValue[]{const visible=new Set(taxonomyKeys);return Object.freeze(terms.filter((value)=>visible.has(String(plain(value,'corpus.term').taxonomy))))}
@@ -896,7 +964,7 @@ function d1Ledger(row:JournalRow,session:ContentImportSession):readonly {batch:n
   const payload=rowJson(row.payload),batches=Array.isArray(payload.batches)?payload.batches as {batch:number;beforeImage:ContentSchemaValue}[]:[]
   if(batches.length!==session.appliedBatches)fail('integrity','import batch ledger count differs from session')
   const ledger=batches.map((item,index)=>{if(item.batch!==index)fail('integrity','import batch ledger sequence is invalid');return {batch:item.batch,staged:stagedBatchFromValue(item.beforeImage)}})
-  let section=-1,end=0;for(const item of ledger){const next=(['type','status','taxonomy','term','entry','revision'] as const).indexOf(item.staged.section);if(next<section||(next===section&&item.staged.offset!==end)||(next>section&&item.staged.offset!==0))fail('integrity','import batch ledger is not contiguous');section=next;end=item.staged.offset+item.staged.mutations.length}return Object.freeze(ledger)
+  let section=-1,end=0;for(const item of ledger){const next=SECTIONS.indexOf(item.staged.section);if(next<section||(next===section&&item.staged.offset!==end)||(next>section&&item.staged.offset!==0))fail('integrity','import batch ledger is not contiguous');section=next;end=item.staged.offset+item.staged.mutations.length}return Object.freeze(ledger)
 }
 async function readRetainedLedger(db:Pick<D1Client<ContentSchema>,'execute'>,session:ContentImportSession):Promise<readonly {batch:number;staged:StagedBatch}[]>{
   const row=(await execRows<JournalRow>(db,sql`SELECT import_id AS "importId",host_session_id AS "hostSessionId",manifest_hash AS "manifestHash",plan_hash AS "planHash",state,version,next_section AS "nextSection",next_offset AS "nextOffset",high_water_mark AS "highWaterMark",payload FROM content_import_journal WHERE import_id=${session.id} AND host_session_id=${session.staging.hostSessionId} AND plan_hash=${session.planHash} AND manifest_hash=${session.manifestHash}`))[0]
@@ -907,7 +975,7 @@ async function readRetainedLedger(db:Pick<D1Client<ContentSchema>,'execute'>,ses
 }
 
 /** Predict the exact semantic corpus hash produced by publishing a retained staged ledger. */
-export async function predictPublishedContentImportCorpus(
+async function predictPublishedContentImportCorpus(
   db:Pick<D1Client<ContentSchema>,'execute'>,
   session:ContentImportSession,
 ):Promise<string>{
@@ -916,11 +984,10 @@ export async function predictPublishedContentImportCorpus(
 }
 function affectedCounts(ledger:readonly {batch:number;staged:StagedBatch}[]):Readonly<Record<string,number>>{const counts:Record<string,number>={};for(const {staged} of ledger)for(const raw of staged.mutations){const mutation=parseMutation(raw);if(mutation.action==='preserve'||mutation.action==='noop')continue;counts[mutation.kind]=(counts[mutation.kind]??0)+1}return Object.freeze(counts)}
 async function beforeImageHash(ledger:readonly {batch:number;staged:StagedBatch}[]):Promise<string>{return canonicalContentMigrationHash(schemaValue(ledger.map((item)=>({batch:item.batch,staged:item.staged}))))}
-function lifecycleEvent(kind:ContentImportLifecycleEvent['kind'],operationId:string,session:ContentImportSession,principal:ContentPrincipal,counts:Readonly<Record<string,number>>):ContentImportLifecycleEvent{return Object.freeze({id:crypto.randomUUID(),version:1,kind,operationId,sessionId:session.id,planHash:session.planHash,manifestHash:session.manifestHash,principalId:principal.id,scope:session.scope,authorizationPolicyVersion:session.authorizationPolicyVersion,affectedCounts:counts})}
-async function emitLifecycleEffects(tx:ContentTransaction,effects:ContentImportLifecycleEffects,event:ContentImportLifecycleEvent):Promise<void>{await effects.audit.record(tx,event);await effects.outbox?.enqueue(tx,event)}
+export function lifecycleEvent(kind:ContentImportLifecycleEvent['kind'],operationId:string,session:ContentImportSession,actor:Actor,counts:Readonly<Record<string,number>>):ContentImportLifecycleEvent{return Object.freeze({id:crypto.randomUUID(),version:1,kind,operationId,sessionId:session.id,planHash:session.planHash,manifestHash:session.manifestHash,userId: actor.userId,scope:session.scope,authorizationPolicyVersion:session.authorizationPolicyVersion,affectedCounts:counts})}
 
 function addChecked(items:D1BatchItem[],db:ContentImportD1PreparationDb,query:SQLWrapper,expected=1):void{items.push(db.prepare(query),db.prepare(d1AssertPreviousChanges(expected)))}
-function assertD1StatementBudget(operation:'start'|'resume'|'publish'|'reversePublished',count:number):void{if(!Number.isSafeInteger(count)||count<1||count>CONTENT_IMPORT_D1_STATEMENT_BUDGET)fail('limit',`${operation} contribution requires ${count} D1 statements; maximum is ${CONTENT_IMPORT_D1_STATEMENT_BUDGET}`,'d1Statements')}
+function assertD1Statements(what:string,count:number):void{if(count>D1_STATEMENTS)fail('limit',`${what} takes ${count} of ${D1_STATEMENTS} statements`,'d1Statements')}
 function exactCorpusGuardCount(snapshot:ContentDestinationCorpusSnapshot):number{return 1+snapshot.types.length+snapshot.statuses.length+snapshot.versions.length+snapshot.terms.length+snapshot.entries.length+snapshot.assignments.length+snapshot.revisions.length}
 function insertedDefinitionVersions(mutation:ParsedMutation):readonly unknown[]{const before=plain(mutation.record.before,'definition.before'),retained=new Set(array(before.versions,'definition.before.versions',1000).map((value)=>Number(plain(value,'definition.before.version').revision)));return Object.freeze(array(mutationAfter(mutation.record).versions,'definition.versions',1000).filter((value)=>!retained.has(Number(plain(value,'definition.version').revision))))}
 function publicationGuardCoversReplacement(
@@ -943,6 +1010,11 @@ function publishMutationStatementCount(raw: ContentSchemaValue, snapshot: Conten
   return writeCount + (covered ? 1 : 2) + assignmentCount
 }
 function reverseMutationStatementCount(raw:ContentSchemaValue):number{const mutation=parseMutation(raw);if(mutation.action==='preserve'||mutation.action==='noop')return 0;if(mutation.kind==='entry'){const before=mutationBefore(mutation.record);return 2+2+array(mutation.record.beforeTermIds??[],'entry.beforeTermIds',10000).length}if(mutation.kind==='type'||mutation.kind==='status')return 4;return 2}
+type Ledger = readonly {readonly staged:StagedBatch}[]
+const countStatements=(ledger:Ledger,ofOne:(mutation:ContentSchemaValue)=>number):number=>ledger.flatMap(({staged})=>staged.mutations).reduce<number>((sum,mutation)=>sum+ofOne(mutation),0)
+/** The statements of a batch, apart from those that compare what is here. */
+const publishStatementCount=(ledger:Ledger,published:ContentDestinationCorpusSnapshot):number=>3+countStatements(ledger,(mutation)=>publishMutationStatementCount(mutation,published))
+const reverseStatementCount=(ledger:Ledger):number=>9+countStatements(ledger,reverseMutationStatementCount)
 function preparePublishMutation(items:D1BatchItem[],db:ContentImportD1PreparationDb,session:ContentImportSession,raw:ContentSchemaValue,now:string,phase:'versions'|'canonical',predictedSnapshot:ContentDestinationCorpusSnapshot):void{
   const mutation=parseMutation(raw);if(mutation.action==='preserve'||mutation.action==='noop')return;const after=mutationAfter(mutation.record),host=session.staging.hostSessionId
   if(mutation.kind==='type'||mutation.kind==='status'){
@@ -985,23 +1057,38 @@ function preparePublishMutation(items:D1BatchItem[],db:ContentImportD1Preparatio
   if(mutation.action==='create')items.push(db.prepare(sql`INSERT INTO content_revisions (id,entry_id,title,body,slug,type,term_ids,snapshot,editor,created_at,host_session_id) VALUES (${id},${entryId},${String(after.title)},${String(after.body)},${String(after.slug)},${String(after.type)},${termIds},${snapshot},${String(after.editor)},${String(after.createdAt)},${host})`));else addChecked(items,db,sql`UPDATE content_revisions SET entry_id=${entryId},title=${String(after.title)},body=${String(after.body)},slug=${String(after.slug)},type=${String(after.type)},term_ids=${termIds},snapshot=${snapshot},editor=${String(after.editor)},created_at=${String(after.createdAt)},host_session_id=${host} WHERE id=${id}`)
 }
 
-export async function preparePublishContentImportD1(db:ContentImportD1PreparationDb,authorization:ContentImportAuthorization,principal:ContentPrincipal,sessionIdInput:string,command:ContentImportCommand):Promise<ContentImportD1TerminalContribution>{
+/** The statuses that get another version. Reversing an import also takes away the ones that it created. */
+function statusesChangedBy(kindOf:'publish'|'reversePublished',ledger:readonly {staged:StagedBatch}[]):readonly string[]{
+  return ledger.flatMap(({staged})=>staged.mutations.map(parseMutation)).filter(({kind,action,record})=>kind==='status'&&(action==='replace'
+    ?plain(plain(record.before,'status.before').current,'status.before.current').canonicalHash!==mutationAfter(record).canonicalHash:action==='create'&&kindOf==='reversePublished')).map(({record})=>String(mutationAfter(record).key))
+}
+/** An entry outside the import that has such a status would stay behind on another version, and nobody would see it. */
+async function assertNoneLeftBehind(tx:ContentImportReadDb,changed:readonly string[],scope:ContentImportScope):Promise<void>{
+  const used=await execRowsForList<{type:string}>(tx,changed,(list)=>sql`SELECT DISTINCT type FROM content_entries WHERE status IN (${list})`)
+  if(used.some(({type})=>!scope.typeKeys.includes(type)))fail('conflict','entries that are not part of this import have a status that it changes','status')
+}
+/** The same for the batch of D1. */
+function d1NoneLeftBehind(changed:readonly string[],scope:ContentImportScope):SQL{
+  return changed.length===0?sql.empty():sql`AND NOT EXISTS (SELECT 1 FROM content_entries WHERE status IN (SELECT value FROM json_each(${JSON.stringify(changed)}))
+    AND type NOT IN (SELECT value FROM json_each(${JSON.stringify(scope.typeKeys)})))`
+}
+
+export async function preparePublishContentImportD1(db:ContentImportD1PreparationDb,actor:Actor,authorization:ContentImportAuthorization,sessionIdInput:string,command:ContentImportCommand):Promise<ContentImportD1TerminalContribution>{
   assertD1Scope(command.scope)
-  const sessionId=boundedString(sessionIdInput,'sessionId',128),operationId=boundedString(command.operationId,'operationId',256),authInput=authorizationInputFromCommand(command),policy=await assertImportAuthorized(db,authorization,principal,'publish',authInput)
-  if(policy!==command.expectedAuthorizationPolicyVersion)fail('authorization','import scope is unavailable');const commandHash=await canonicalCommandHash('publish',sessionId,principal,command),scope=principalScope(principal)
+  const sessionId=boundedString(sessionIdInput,'sessionId',128),operationId=boundedString(command.operationId,'operationId',256),authInput=authorizationInputFromCommand(command),policy=await assertImportAuthorized(db,actor,authorization,'publish',authInput)
+  if(policy!==command.expectedAuthorizationPolicyVersion)fail('authorization','import scope is unavailable');const commandHash=await canonicalCommandHash('publish',sessionId,actor,command),scope=principalScope(actor)
   const {journal,receiptEvidence}=await readPublishEvidence(db,sessionId,operationId),receipt=receiptEvidence?.receipt
   if(receipt&&receiptEvidence){if(receipt.kind!=='publish'||receipt.commandHash!==commandHash||receipt.principalScope!==scope||receipt.session.id!==sessionId)fail('conflict','operation id was already used for another import command');const persisted=required(journal,'integrity','committed publish receipt has no import journal');const result=sessionFromRow(persisted);if(JSON.stringify(result)!==JSON.stringify(receipt.session))fail('integrity','committed publish receipt and import journal differ');const guard=prepareExactReplayGuard(db,operationId,'publish',receiptEvidence,persisted,result);return Object.freeze({items:Object.freeze([guard]) as readonly [typeof guard],result})}
   const row=required(journal,'authorization','import session is unavailable');const session=sessionFromRow(row)
   if(!sameScope(session.scope,authInput.scope)||!sameAuthority(session.requiredAuthority,authInput.requiredAuthority)||session.authorizationPolicyVersion!==policy)fail('authorization','import session is unavailable');if(session.planHash!==command.expectedPlanHash||session.manifestHash!==command.expectedManifestHash)fail('stale-plan','command plan evidence differs from session');if(session.journalVersion!==command.expectedJournalVersion||session.nextSection!==command.expectedSection||session.nextOffset!==command.expectedOffset||session.state!=='staged'||session.nextSection!==null||session.nextOffset!==0)fail('stale-journal','import is not staged for publication')
   const ledger=d1Ledger(row,session),counts=affectedCounts(ledger),extra=ledger.flatMap(({staged})=>staged.mutations.flatMap((raw)=>{const mutation=parseMutation(raw);return mutation.kind==='type'?normalizeContentTypeDefinition(mutationAfter(mutation.record).definition as ContentTypeDefinition).taxonomies:[]})),{snapshot,own}=await readDestinationCorpusEvidence(db,session.scope,extra);if(await hashDestinationCorpus(own)!==session.destinationCorpusVersion)fail('stale-plan','destination corpus changed after staging');const predictedSnapshot=predictPostPublishSnapshot(snapshot,ledger,session),predicted=await hashDestinationCorpus(predictedSnapshot),result:ContentImportSession=Object.freeze({...session,state:'published',publishedCorpusVersion:predicted,journalVersion:String(Number(session.journalVersion)+1),nextSection:null,nextOffset:0})
+  const changed=statusesChangedBy('publish',ledger);await assertNoneLeftBehind(db,changed,session.scope)
   const payload=rowJson(row.payload),storedPayload=JSON.stringify(schemaValue(payload)),nextPayload=JSON.stringify(schemaValue({...payload,session:result})),committedPayload=JSON.stringify(schemaValue({kind:'publish',commandHash,principalScope:scope,session:result})),now=new Date().toISOString()
-  const mutationStatements=ledger.reduce<number>((count,{staged})=>count+staged.mutations.reduce<number>((sum,mutation)=>sum+publishMutationStatementCount(mutation,predictedSnapshot),0),0)
-  assertD1CorpusCountGuardBindBudget(snapshot)
   const corpusGuards = planD1CorpusGuards(snapshot)
   const predictedCorpusGuards = planD1CorpusGuards(predictedSnapshot)
-  assertD1StatementBudget('publish', 3 + corpusGuards.count + mutationStatements + predictedCorpusGuards.count)
+  assertD1Statements('publishing it', corpusGuards.count + publishStatementCount(ledger, predictedSnapshot) + predictedCorpusGuards.count)
   const items:D1BatchItem[]=[]
-  items.push(...corpusGuards.prepare(db));items.push(db.prepare(sql`SELECT CASE WHEN EXISTS (SELECT 1 FROM content_import_journal WHERE import_id=${sessionId} AND host_session_id=${session.staging.hostSessionId} AND plan_hash=${session.planHash} AND manifest_hash=${session.manifestHash} AND state='staged' AND version=${Number(session.journalVersion)} AND next_section IS NULL AND next_offset=0 AND payload=${storedPayload}) THEN 1 ELSE json_extract('not-json','$') END AS ok`))
+  items.push(...corpusGuards.prepare(db));items.push(db.prepare(sql`SELECT CASE WHEN EXISTS (SELECT 1 FROM content_import_journal WHERE import_id=${sessionId} AND host_session_id=${session.staging.hostSessionId} AND plan_hash=${session.planHash} AND manifest_hash=${session.manifestHash} AND state='staged' AND version=${Number(session.journalVersion)} AND next_section IS NULL AND next_offset=0 AND payload=${storedPayload}) ${d1NoneLeftBehind(changed,session.scope)} THEN 1 ELSE json_extract('not-json','$') END AS ok`))
   for(const phase of ['versions','canonical'] as const)for(const {staged} of ledger)for(const mutation of staged.mutations)preparePublishMutation(items,db,session,mutation,now,phase,predictedSnapshot)
   items.push(...predictedCorpusGuards.prepare(db))
   items.push(db.prepare(sql`UPDATE content_import_journal SET state='published',version=version+1,high_water_mark=${predicted},payload=${nextPayload},updated_at=${now} WHERE import_id=${sessionId} AND host_session_id=${session.staging.hostSessionId} AND plan_hash=${session.planHash} AND manifest_hash=${session.manifestHash} AND state='staged' AND version=${Number(session.journalVersion)} AND next_section IS NULL AND next_offset=0 AND payload=${storedPayload}`))
@@ -1009,72 +1096,33 @@ export async function preparePublishContentImportD1(db:ContentImportD1Preparatio
   return Object.freeze({items:Object.freeze(items) as unknown as unknown as readonly [D1BatchItem,...D1BatchItem[]],result,affectedCounts:counts})
 }
 
-export async function publishContentImport(tx:ContentTransaction,journal:ContentImportJournal,authorization:ContentImportAuthorization,effects:ContentImportLifecycleEffects,principal:ContentPrincipal,sessionIdInput:string,command:ContentImportCommand):Promise<ContentImportSession>{
-  assertActiveContentTransaction(tx);const sessionId=boundedString(sessionIdInput,'sessionId',128),commandHash=await canonicalCommandHash('publish',sessionId,principal,command),claim=await journal.claimCommand(tx,sessionId,principal,'publish',command,commandHash,authorization)
+export async function publishContentImport(tx:ContentTransaction,actor:Actor,journal:ContentImportJournal,authorization:ContentImportAuthorization,onChange:OnContentImportChange|undefined,sessionIdInput:string,command:ContentImportCommand):Promise<ContentImportSession>{
+  assertActiveContentTransaction(tx);const sessionId=boundedString(sessionIdInput,'sessionId',128),commandHash=await canonicalCommandHash('publish',sessionId,actor,command),claim=await journal.claimCommand(tx,sessionId,actor,'publish',command,commandHash,authorization)
   if(claim.kind==='conflict')throw new ContentImportError('conflict','operation id was already used for another import command');if(claim.kind==='replay')return claim.session
   const session=claim.session;if(!session)throw new ContentImportError('integrity','publish claim did not return session');if(session.state!=='staged'||session.nextSection!==null||session.nextOffset!==0)fail('stale-journal','import is not staged for publication')
   await lockContentDefinitions(tx,'type');await lockContentDefinitions(tx,'status')
   if(await destinationCorpusVersion(tx,session.scope)!==session.destinationCorpusVersion)fail('stale-plan','destination corpus changed after staging')
   const ledger=await readValidatedLedger(tx,journal,session),counts=affectedCounts(ledger),predictedPublishedCorpus=await predictPublishedContentImportCorpus(tx,session)
+  await assertNoneLeftBehind(tx,statusesChangedBy('publish',ledger),session.scope)
   for(const {staged} of ledger)for(const mutation of staged.mutations)await applyStagedMutation(tx,session,mutation)
   const publishedCorpus=await destinationCorpusVersion(tx,session.scope)
   if(publishedCorpus!==predictedPublishedCorpus)fail('integrity','predicted published corpus differs from committed publication')
-  const result:ContentImportSession=Object.freeze({...session,state:'published',publishedCorpusVersion:publishedCorpus,nextSection:null,nextOffset:0}),event=lifecycleEvent('published',command.operationId,result,principal,counts);await emitLifecycleEffects(tx,effects,event);await journal.completeCommand(tx,session.id,'publish',command,commandHash,result);return result
-}
-
-/**
- * Prove the exact read and batch-item cost of rolling back one predicted D1
- * import coordinate. This prepares inert statements only; the host remains the
- * sole owner of batch submission.
- */
-export async function estimateRollbackContentImportD1(
-  db:ContentImportD1PreparationDb,
-  authorization:ContentImportAuthorization,
-  principal:ContentPrincipal,
-  predictedSession:ContentImportSession,
-  command:ContentImportCommand,
-):Promise<ContentImportD1RollbackEstimate>{
-  assertD1Scope(predictedSession.scope)
-  const predicted=schemaValue(predictedSession,'predictedSession') as unknown as ContentImportSession
-  if(command.expectedPlanHash!==predicted.planHash||command.expectedManifestHash!==predicted.manifestHash||!sameScope(command.scope,predicted.scope)||!sameAuthority(command.requiredAuthority,predicted.requiredAuthority)||command.expectedAuthorizationPolicyVersion!==predicted.authorizationPolicyVersion||command.expectedJournalVersion!==predicted.journalVersion||command.expectedSection!==predicted.nextSection||command.expectedOffset!==predicted.nextOffset)fail('stale-journal','rollback estimate command does not match predicted coordinate')
-  if(predicted.state!=='validated'&&predicted.state!=='applying'&&predicted.state!=='staged')fail('stale-journal','published or terminal imports cannot use staged rollback')
-  const coordinateHash=await canonicalContentMigrationHash(schemaValue(predicted,'predictedSession'))
-  const persisted=await readJournalRow(db,predicted.id)
-  if(persisted){
-    const current=sessionFromRow(persisted)
-    const exact=JSON.stringify(current)===JSON.stringify(predicted)
-    const predecessor=current.id===predicted.id&&current.planHash===predicted.planHash&&current.manifestHash===predicted.manifestHash&&current.staging.hostSessionId===predicted.staging.hostSessionId&&current.authorizationPolicyVersion===predicted.authorizationPolicyVersion&&sameScope(current.scope,predicted.scope)&&sameAuthority(current.requiredAuthority,predicted.requiredAuthority)&&Number(predicted.journalVersion)===Number(current.journalVersion)+1
-    if(!exact&&!predecessor)fail('stale-journal','predicted rollback coordinate differs from persisted import lineage')
-    if(exact){
-      let preflightQueries=1
-      const countingDb:ContentImportD1PreparationDb=Object.freeze({
-        execute:async(query:SQLWrapper)=>{preflightQueries++;return db.execute(query)},
-        prepare:<Row=unknown>(query:SQLWrapper)=>db.prepare<Row>(query),
-      })
-      const contribution=await prepareRollbackContentImportD1(countingDb,authorization,principal,predicted.id,command)
-      return Object.freeze({preflightQueries,contributionItems:contribution.items.length,coordinateHash})
-    }
-  }else if(predicted.journalVersion!=='0')fail('stale-journal','predicted rollback coordinate has no import lineage')
-  // Pre-commit admission: start/resume builders may ask for the cleanup cost of
-  // their predicted next coordinate before that coordinate exists durably. The
-  // rollback shape is package-owned and fixed at eight atomic items; three reads
-  // conservatively cover authorization/receipt/journal validation on cleanup.
-  return Object.freeze({preflightQueries:3,contributionItems:8,coordinateHash})
+  const result:ContentImportSession=Object.freeze({...session,state:'published',publishedCorpusVersion:publishedCorpus,nextSection:null,nextOffset:0}),event=lifecycleEvent('published',command.operationId,result,actor,counts);await saveAlong(tx,onChange?.(event));await journal.completeCommand(tx,session.id,'publish',command,commandHash,result);return result
 }
 
 /** Prepare a staged content-import rollback for one host-owned atomic D1 batch. */
 export async function prepareRollbackContentImportD1(
   db:ContentImportD1PreparationDb,
+  actor:Actor,
   authorization:ContentImportAuthorization,
-  principal:ContentPrincipal,
   sessionIdInput:string,
   command:ContentImportCommand,
 ):Promise<ContentImportD1TerminalContribution>{
   assertD1Scope(command.scope)
   const sessionId=boundedString(sessionIdInput,'sessionId',128),operationId=boundedString(command.operationId,'operationId',256),authInput=authorizationInputFromCommand(command)
-  const policy=await assertImportAuthorized(db,authorization,principal,'rollback',authInput)
+  const policy=await assertImportAuthorized(db,actor,authorization,'rollback',authInput)
   if(policy!==command.expectedAuthorizationPolicyVersion)fail('authorization','import scope is unavailable')
-  const commandHash=await canonicalCommandHash('rollback',sessionId,principal,command),scope=principalScope(principal),receiptEvidence=await readReceiptEvidence(db,operationId),receipt=receiptEvidence?.receipt
+  const commandHash=await canonicalCommandHash('rollback',sessionId,actor,command),scope=principalScope(actor),receiptEvidence=await readReceiptEvidence(db,operationId),receipt=receiptEvidence?.receipt
   if(receipt&&receiptEvidence){
     if(receipt.kind!=='rollback'||receipt.commandHash!==commandHash||receipt.principalScope!==scope||receipt.session.id!==sessionId)fail('conflict','operation id was already used for another import command')
     const persisted=required(await readJournalRow(db,sessionId),'integrity','committed rollback receipt has no import journal')
@@ -1097,19 +1145,19 @@ export async function prepareRollbackContentImportD1(
   return Object.freeze({items:Object.freeze(items) as unknown as unknown as readonly [D1BatchItem,...D1BatchItem[]],result,affectedCounts:counts})
 }
 
-export async function rollbackContentImport(tx:ContentTransaction,journal:ContentImportJournal,authorization:ContentImportAuthorization,effects:ContentImportLifecycleEffects,principal:ContentPrincipal,sessionIdInput:string,command:ContentImportCommand):Promise<ContentImportSession>{
-  assertActiveContentTransaction(tx);const sessionId=boundedString(sessionIdInput,'sessionId',128),commandHash=await canonicalCommandHash('rollback',sessionId,principal,command),claim=await journal.claimCommand(tx,sessionId,principal,'rollback',command,commandHash,authorization)
+export async function rollbackContentImport(tx:ContentTransaction,actor:Actor,journal:ContentImportJournal,authorization:ContentImportAuthorization,onChange:OnContentImportChange|undefined,sessionIdInput:string,command:ContentImportCommand):Promise<ContentImportSession>{
+  assertActiveContentTransaction(tx);const sessionId=boundedString(sessionIdInput,'sessionId',128),commandHash=await canonicalCommandHash('rollback',sessionId,actor,command),claim=await journal.claimCommand(tx,sessionId,actor,'rollback',command,commandHash,authorization)
   if(claim.kind==='conflict')throw new ContentImportError('conflict','operation id was already used for another import command');if(claim.kind==='replay')return claim.session
   const session=claim.session;if(!session)throw new ContentImportError('integrity','rollback claim did not return session');if(session.state!=='validated'&&session.state!=='applying'&&session.state!=='staged')fail('stale-journal','published or terminal imports cannot use staged rollback')
   const ledger=await readValidatedLedger(tx,journal,session),counts=affectedCounts(ledger);for(const item of ledger)void stagedBatchFromValue(schemaValue(item.staged))
-  const result:ContentImportSession=Object.freeze({...session,state:'rolledBack',nextSection:null,nextOffset:0}),event=lifecycleEvent('rolledBack',command.operationId,result,principal,counts);await emitLifecycleEffects(tx,effects,event);await journal.completeCommand(tx,session.id,'rollback',command,commandHash,result);return result
+  const result:ContentImportSession=Object.freeze({...session,state:'rolledBack',nextSection:null,nextOffset:0}),event=lifecycleEvent('rolledBack',command.operationId,result,actor,counts);await saveAlong(tx,onChange?.(event));await journal.completeCommand(tx,session.id,'rollback',command,commandHash,result);return result
 }
 
 function reversePlanMaterial(plan:Omit<ContentPublishedReversePlan,'reversePlanHash'>):ContentSchemaValue{return schemaValue(plan)}
 async function assertReversePlanHash(plan:ContentPublishedReversePlan):Promise<void>{const {reversePlanHash,...rest}=plan;if(await canonicalContentMigrationHash(reversePlanMaterial(rest))!==reversePlanHash)fail('integrity','published reverse plan hash is invalid')}
-export async function planPublishedContentImportReverse(tx:ContentTransaction,journal:ContentImportJournal,authorization:ContentImportAuthorization,principal:ContentPrincipal,sessionIdInput:string,authorizationInput:ContentImportAuthorizationInput):Promise<ContentPublishedReversePlan>{
-  assertActiveContentTransaction(tx);const sessionId=boundedString(sessionIdInput,'sessionId',128),scope=stableScope(authorizationInput.scope),requiredAuthority=stableAuthority(authorizationInput.requiredAuthority),policy=await assertImportAuthorized(tx,authorization,principal,'reversePublished',{scope,requiredAuthority,...(authorizationInput.expectedPolicyVersion?{expectedPolicyVersion:authorizationInput.expectedPolicyVersion}:{})});if(authorizationInput.expectedPolicyVersion!==undefined&&policy!==authorizationInput.expectedPolicyVersion)fail('authorization','import scope is unavailable')
-  const session=await journal.get(tx,sessionId,principal);if(session.state!=='published')fail('stale-journal','import is not published');if(!sameScope(scope,session.scope)||!sameAuthority(requiredAuthority,session.requiredAuthority)||policy!==session.authorizationPolicyVersion)fail('authorization','import scope is unavailable');if(!session.publishedCorpusVersion)throw new ContentImportError('integrity','published import has no corpus high-water mark')
+export async function planPublishedContentImportReverse(tx:ContentTransaction,actor:Actor,journal:ContentImportJournal,authorization:ContentImportAuthorization,sessionIdInput:string,authorizationInput:ContentImportAuthorizationInput):Promise<ContentPublishedReversePlan>{
+  assertActiveContentTransaction(tx);const sessionId=boundedString(sessionIdInput,'sessionId',128),scope=stableScope(authorizationInput.scope),requiredAuthority=stableAuthority(authorizationInput.requiredAuthority),policy=await assertImportAuthorized(tx,actor,authorization,'reversePublished',{scope,requiredAuthority,...(authorizationInput.expectedPolicyVersion?{expectedPolicyVersion:authorizationInput.expectedPolicyVersion}:{})});if(authorizationInput.expectedPolicyVersion!==undefined&&policy!==authorizationInput.expectedPolicyVersion)fail('authorization','import scope is unavailable')
+  const session=await journal.get(tx,sessionId,actor);if(session.state!=='published')fail('stale-journal','import is not published');if(!sameScope(scope,session.scope)||!sameAuthority(requiredAuthority,session.requiredAuthority)||policy!==session.authorizationPolicyVersion)fail('authorization','import scope is unavailable');if(!session.publishedCorpusVersion)throw new ContentImportError('integrity','published import has no corpus high-water mark')
   const publishedCorpusVersion=session.publishedCorpusVersion,currentPublishedCorpus=await destinationCorpusVersion(tx,scope);if(currentPublishedCorpus!==publishedCorpusVersion)fail('stale-plan','published corpus changed after import')
   const ledger=await readValidatedLedger(tx,journal,session),hash=await beforeImageHash(ledger),counts=affectedCounts(ledger),rest:Omit<ContentPublishedReversePlan,'reversePlanHash'>={sessionId,originalPlanHash:session.planHash,manifestHash:session.manifestHash,publishedCorpusVersion,beforeImageHash:hash,affectedCounts:counts,scope,requiredAuthority,authorizationPolicyVersion:policy}
   return Object.freeze({reversePlanHash:await canonicalContentMigrationHash(reversePlanMaterial(rest)),...rest})
@@ -1118,13 +1166,13 @@ export async function planPublishedContentImportReverse(tx:ContentTransaction,jo
 /** Plan reversal of a published content import using read-only native D1 evidence. */
 export async function planPublishedContentImportReverseD1(
   db:Pick<D1Client<ContentSchema>,'execute'>,
+  actor:Actor,
   authorization:ContentImportAuthorization,
-  principal:ContentPrincipal,
   sessionIdInput:string,
   authorizationInput:ContentImportAuthorizationInput,
 ):Promise<ContentPublishedReversePlan>{
   const sessionId=boundedString(sessionIdInput,'sessionId',128),scope=assertD1Scope(authorizationInput.scope),requiredAuthority=stableAuthority(authorizationInput.requiredAuthority)
-  const policy=await assertImportAuthorized(db,authorization,principal,'reversePublished',{scope,requiredAuthority,...(authorizationInput.expectedPolicyVersion?{expectedPolicyVersion:authorizationInput.expectedPolicyVersion}:{})})
+  const policy=await assertImportAuthorized(db,actor,authorization,'reversePublished',{scope,requiredAuthority,...(authorizationInput.expectedPolicyVersion?{expectedPolicyVersion:authorizationInput.expectedPolicyVersion}:{})})
   if(authorizationInput.expectedPolicyVersion!==undefined&&policy!==authorizationInput.expectedPolicyVersion)fail('authorization','import scope is unavailable')
   const row=required(await readJournalRow(db,sessionId),'authorization','import session is unavailable'),session=sessionFromRow(row),payload=rowJson(row.payload),storedSession=payload.session
   if(JSON.stringify(schemaValue(storedSession,'journal.session'))!==JSON.stringify(schemaValue(session,'session')))fail('integrity','retained published import evidence differs from journal')
@@ -1154,15 +1202,21 @@ function predictPrePublishSnapshot(snapshot:ContentDestinationCorpusSnapshot,led
   return Object.freeze({...snapshot,statusKeys,taxonomyKeys,types,statuses,versions,terms,entries,assignments,revisions})
 }
 
-function d1CorpusCountGuardBindCount(snapshot:ContentDestinationCorpusSnapshot):number{const expectedCountBinds=3+(snapshot.mappedTypeKeys.length+snapshot.statusKeys.length>0?1:0)+(snapshot.taxonomyKeys.length>0?1:0)+(snapshot.entries.length>0?2:0);return snapshot.mappedTypeKeys.length*3+snapshot.statusKeys.length+snapshot.taxonomyKeys.length+snapshot.entries.length*2+expectedCountBinds}
-function assertD1CorpusCountGuardBindBudget(snapshot:ContentDestinationCorpusSnapshot):void{const count=d1CorpusCountGuardBindCount(snapshot);if(count>CONTENT_IMPORT_D1_BIND_BUDGET)fail('limit',`exact D1 corpus count guard requires ${count} bind parameters; maximum is ${CONTENT_IMPORT_D1_BIND_BUDGET}`,'d1BindParameters')}
-function d1CorpusCountGuard(db:ContentImportD1PreparationDb,snapshot:ContentDestinationCorpusSnapshot):D1BatchItem{
-  assertD1CorpusCountGuardBindBudget(snapshot)
-  const checks:SQLWrapper[]=[sql`(SELECT COUNT(*) FROM content_type_definitions WHERE key IN (${sqlList(snapshot.mappedTypeKeys)}))=${snapshot.types.length}`,sql`(SELECT COUNT(*) FROM content_status_definitions)=${snapshot.statuses.length}`,sql`(SELECT COUNT(*) FROM content_entries WHERE type IN (${sqlList(snapshot.mappedTypeKeys)}))=${snapshot.entries.length}`]
-  const definitionKeys=[...snapshot.mappedTypeKeys.map((value)=>`type:${value}`),...snapshot.statusKeys.map((value)=>`status:${value}`)];if(definitionKeys.length)checks.push(sql`(SELECT COUNT(*) FROM content_definition_versions WHERE (definition_kind||':'||definition_key) IN (${sqlList(definitionKeys)}))=${snapshot.versions.length}`)
-  if(snapshot.taxonomyKeys.length)checks.push(sql`(SELECT COUNT(*) FROM content_terms WHERE taxonomy IN (${sqlList(snapshot.taxonomyKeys)}))=${snapshot.terms.length}`)
-  const entryIds=snapshot.entries.map((value)=>String(plain(value,'corpus.entry').id));if(entryIds.length)checks.push(sql`(SELECT COUNT(*) FROM content_entry_terms WHERE entry_id IN (${sqlList(entryIds)}))=${snapshot.assignments.length}`,sql`(SELECT COUNT(*) FROM content_revisions WHERE entry_id IN (${sqlList(entryIds)}))=${snapshot.revisions.length}`)
-  return db.prepare(sql`SELECT CASE WHEN ${sql.join(checks,sql` AND `)} THEN 1 ELSE json_extract('not-json','$') END AS ok`)
+/** Each list is one value, because a statement of D1 takes at most 100 of them. */
+function d1CorpusCountGuard(db: ContentImportD1PreparationDb, snapshot: ContentDestinationCorpusSnapshot): D1BatchItem {
+  const among = (values: readonly string[]) => sql`IN (SELECT value FROM json_each(${JSON.stringify(values)}))`
+  const types = among(snapshot.mappedTypeKeys), entries = among(snapshot.entries.map((value) => String(plain(value, 'corpus.entry').id)))
+  const definitions = among([...snapshot.mappedTypeKeys.map((value) => `type:${value}`), ...snapshot.statusKeys.map((value) => `status:${value}`)])
+  const counts: readonly (readonly [SQLWrapper, readonly unknown[]])[] = [
+    [sql`content_type_definitions WHERE key ${types}`, snapshot.types],
+    [sql`content_status_definitions`, snapshot.statuses],
+    [sql`content_definition_versions WHERE (definition_kind||':'||definition_key) ${definitions}`, snapshot.versions],
+    [sql`content_terms WHERE taxonomy ${among(snapshot.taxonomyKeys)}`, snapshot.terms],
+    [sql`content_entries WHERE type ${types}`, snapshot.entries],
+    [sql`content_entry_terms WHERE entry_id ${entries}`, snapshot.assignments],
+    [sql`content_revisions WHERE entry_id ${entries}`, snapshot.revisions],
+  ]
+  return db.prepare(d1CorpusAssertion(sql.join(counts.map(([from, rows]) => sql`(SELECT COUNT(*) FROM ${from}) = ${rows.length}`), sql` AND `)))
 }
 
 function d1JsonValueEqual(left:SQLWrapper,right:SQLWrapper):SQLWrapper{return sql`(NOT EXISTS (SELECT fullkey,type,atom FROM json_tree(${left}) EXCEPT SELECT fullkey,type,atom FROM json_tree(${right})) AND NOT EXISTS (SELECT fullkey,type,atom FROM json_tree(${right}) EXCEPT SELECT fullkey,type,atom FROM json_tree(${left})))`}
@@ -1219,7 +1273,6 @@ function planD1CorpusGuards(
     return { count: 1 + assertions.length, prepare: db => [db.prepare(compact), ...assertions.map(statement => db.prepare(statement))] }
   }
 
-  assertD1CorpusCountGuardBindBudget(snapshot)
   const sections = [snapshot.types, snapshot.statuses, snapshot.versions, snapshot.terms,
     snapshot.entries, snapshot.assignments, snapshot.revisions]
   for (const section of sections) {
@@ -1248,19 +1301,20 @@ function d1ExactCorpusGuards(db:ContentImportD1PreparationDb,snapshot:ContentDes
   return Object.freeze(items)
 }
 
+/** D1 keeps JSON as text, and so does what was read from it before the import. */
 function prepareReverseMutation(items:D1BatchItem[],db:ContentImportD1PreparationDb,session:ContentImportSession,raw:ContentSchemaValue,now:string):void{
   const mutation=parseMutation(raw);if(mutation.action==='preserve'||mutation.action==='noop')return;const host=session.staging.hostSessionId
   if(mutation.kind==='revision'){
     const id=uuid(mutation.record.destId,'revision.destId'),before=mutationBefore(mutation.record)
     if(before===null){addChecked(items,db,sql`DELETE FROM content_revisions WHERE id=${id} AND host_session_id=${host}`);return}
-    const row=plain(before,'revision.before'),entryId=uuid(row.entryId,'revision.before.entryId'),termIds=JSON.stringify(array(row.termIds,'revision.before.termIds',10000)),snapshot=row.snapshot===null||row.snapshot===undefined?null:nullableJson(row.snapshot)
+    const row=plain(before,'revision.before'),entryId=uuid(row.entryId,'revision.before.entryId'),termIds=JSON.stringify(array(corpusJson(row.termIds,'revision.before.termIds'),'revision.before.termIds',10000)),snapshot=nullableJson(corpusJson(row.snapshot??null,'revision.before.snapshot'))
     addChecked(items,db,sql`UPDATE content_revisions SET entry_id=${entryId},title=${String(row.title)},body=${String(row.body)},slug=${String(row.slug)},type=${String(row.type)},term_ids=${termIds},snapshot=${snapshot},editor=${String(row.editor)},created_at=${String(row.createdAt)},host_session_id=${row.hostSessionId===null||row.hostSessionId===undefined?null:String(row.hostSessionId)} WHERE id=${id} AND host_session_id=${host}`);return
   }
   if(mutation.kind==='entry'){
     const id=uuid(mutation.record.destId,'entry.destId'),after=mutationAfter(mutation.record),afterTerms=array(after.termIds,'entry.after.termIds',10000),before=mutationBefore(mutation.record)
     addChecked(items,db,sql`DELETE FROM content_entry_terms WHERE entry_id=${id}`,afterTerms.length)
     if(before===null){addChecked(items,db,sql`DELETE FROM content_entries WHERE id=${id} AND host_session_id=${host}`);return}
-    const row=plain(before,'entry.before'),featured=nullableJson(row.featuredMedia),previousHost=row.hostSessionId===null||row.hostSessionId===undefined?null:String(row.hostSessionId)
+    const row=plain(before,'entry.before'),featured=nullableJson(corpusJson(row.featuredMedia??null,'entry.before.featuredMedia')),previousHost=row.hostSessionId===null||row.hostSessionId===undefined?null:String(row.hostSessionId)
     addChecked(items,db,sql`UPDATE content_entries SET slug=${String(row.slug)},type=${String(row.type)},title=${String(row.title)},body=${String(row.body)},status=${String(row.status)},visibility=${String(row.visibility)},published_at=${row.publishedAt===null?null:String(row.publishedAt)},author=${String(row.author)},created_at=${String(row.createdAt)},updated_at=${String(row.updatedAt)},parent_id=${row.parentId===null?null:String(row.parentId)},menu_order=${Number(row.menuOrder)},template_key=${row.templateKey===null?null:String(row.templateKey)},excerpt=${String(row.excerpt)},featured_media=${featured},comment_status=${String(row.commentStatus)},ping_status=${String(row.pingStatus)},sticky=${boolValue(row.sticky)},format=${row.format===null?null:String(row.format)},deleted_at=${row.deletedAt===null?null:String(row.deletedAt)},last_edited_by=${String(row.lastEditedBy)},type_definition_revision=${Number(row.typeDefinitionRevision)},status_definition_revision=${Number(row.statusDefinitionRevision)},host_session_id=${previousHost} WHERE id=${id} AND host_session_id=${host}`)
     for(const termId of array(mutation.record.beforeTermIds??[],'entry.beforeTermIds',10000))items.push(db.prepare(sql`INSERT INTO content_entry_terms (entry_id,term_id) VALUES (${id},${uuid(termId,'entry.beforeTermId')})`));return
   }
@@ -1273,21 +1327,21 @@ function prepareReverseMutation(items:D1BatchItem[],db:ContentImportD1Preparatio
   if(mutation.kind!=='type'&&mutation.kind!=='status')return
   const after=mutationAfter(mutation.record),definitionKey=key(after.key,'definition.key'),beforeBundle=plain(mutation.record.before,'definition.before'),beforeCurrent=beforeBundle.current,table=mutation.kind==='type'?sql.raw('content_type_definitions'):sql.raw('content_status_definitions')
   if(beforeCurrent===null)addChecked(items,db,sql`DELETE FROM ${table} WHERE key=${definitionKey} AND host_session_id=${host}`)
-  else {const before=plain(beforeCurrent,'definition.before.current'),previousHost=before.hostSessionId===null||before.hostSessionId===undefined?null:String(before.hostSessionId);addChecked(items,db,sql`UPDATE ${table} SET origin=${String(before.origin)},version=${Number(before.version)},active=${boolValue(before.active)},current_revision=${Number(before.currentRevision)},canonical_hash=${String(before.canonicalHash)},definition=${JSON.stringify(plain(before.definition,'definition.before.definition'))},shadowed_db_version=${before.shadowedDbVersion===null||before.shadowedDbVersion===undefined?null:Number(before.shadowedDbVersion)},host_session_id=${previousHost},created_at=${String(before.createdAt)},updated_at=${String(before.updatedAt)} WHERE key=${definitionKey} AND ${mutation.action==='shadow'?sql`origin='code' AND shadowed_db_version=${Number(after.version)}`:sql`host_session_id=${host}`}`)}
+  else {const before=plain(beforeCurrent,'definition.before.current'),previousHost=before.hostSessionId===null||before.hostSessionId===undefined?null:String(before.hostSessionId);addChecked(items,db,sql`UPDATE ${table} SET origin=${String(before.origin)},version=${Number(before.version)},active=${boolValue(before.active)},current_revision=${Number(before.currentRevision)},canonical_hash=${String(before.canonicalHash)},definition=${JSON.stringify(plain(corpusJson(before.definition,'definition.before.definition'),'definition.before.definition'))},shadowed_db_version=${before.shadowedDbVersion===null||before.shadowedDbVersion===undefined?null:Number(before.shadowedDbVersion)},host_session_id=${previousHost},created_at=${String(before.createdAt)},updated_at=${String(before.updatedAt)} WHERE key=${definitionKey} AND ${mutation.action==='shadow'?sql`origin='code' AND shadowed_db_version=${Number(after.version)}`:sql`host_session_id=${host}`}`)}
   const retainedVersions=new Set(array(beforeBundle.versions,'definition.before.versions',1000).map((value)=>Number(plain(value,'definition.before.version').revision))),insertedVersions=array(after.versions,'definition.versions',1000).filter((value)=>!retainedVersions.has(Number(plain(value,'definition.version').revision))).length
   addChecked(items,db,sql`DELETE FROM content_definition_versions WHERE definition_kind=${mutation.kind} AND definition_key=${definitionKey} AND host_session_id=${host}`,insertedVersions)
 }
 
 /** Prepare reversal of a published content import for one host-owned atomic D1 batch. */
-export async function prepareReversePublishedContentImportD1(db:ContentImportD1PreparationDb,authorization:ContentImportAuthorization,principal:ContentPrincipal,plan:ContentPublishedReversePlan,command:ContentPublishedReverseCommand):Promise<ContentImportD1TerminalContribution>{
+export async function prepareReversePublishedContentImportD1(db:ContentImportD1PreparationDb,actor:Actor,authorization:ContentImportAuthorization,plan:ContentPublishedReversePlan,command:ContentPublishedReverseCommand):Promise<ContentImportD1TerminalContribution>{
   assertD1Scope(command.scope)
   assertD1Scope(plan.scope)
   await assertReversePlanHash(plan)
   if(command.expectedReversePlanHash!==plan.reversePlanHash||command.expectedPublishedCorpusVersion!==plan.publishedCorpusVersion)fail('conflict','reverse command identity differs from reverse plan')
   const sessionId=boundedString(plan.sessionId,'sessionId',128),operationId=boundedString(command.operationId,'operationId',256),authInput=authorizationInputFromCommand(command)
-  const policy=await assertImportAuthorized(db,authorization,principal,'reversePublished',authInput)
+  const policy=await assertImportAuthorized(db,actor,authorization,'reversePublished',authInput)
   if(policy!==command.expectedAuthorizationPolicyVersion)fail('authorization','import scope is unavailable')
-  const commandHash=await canonicalCommandHash('reversePublished',sessionId,principal,{plan,command}),scope=principalScope(principal),receiptEvidence=await readReceiptEvidence(db,operationId),receipt=receiptEvidence?.receipt
+  const commandHash=await canonicalCommandHash('reversePublished',sessionId,actor,{plan,command}),scope=principalScope(actor),receiptEvidence=await readReceiptEvidence(db,operationId),receipt=receiptEvidence?.receipt
   if(receipt&&receiptEvidence){
     if(receipt.kind!=='reversePublished'||receipt.commandHash!==commandHash||receipt.principalScope!==scope||receipt.session.id!==sessionId)fail('conflict','operation id was already used for another import command')
     const persisted=required(await readJournalRow(db,sessionId),'integrity','committed published reverse receipt has no import journal')
@@ -1304,19 +1358,17 @@ export async function prepareReversePublishedContentImportD1(db:ContentImportD1P
   if(session.publishedCorpusVersion!==plan.publishedCorpusVersion)fail('stale-plan','published corpus high-water differs from reverse plan')
   const publishedSnapshot=await readDestinationCorpus(db,session.scope);if(await hashDestinationCorpus(publishedSnapshot)!==plan.publishedCorpusVersion)fail('stale-plan','published corpus changed after reverse planning')
   const ledger=d1Ledger(row,session);if(await beforeImageHash(ledger)!==plan.beforeImageHash)fail('stale-plan','retained before-image ledger changed')
+  const changed=statusesChangedBy('reversePublished',ledger);await assertNoneLeftBehind(db,changed,session.scope)
   const restoredSnapshot=predictPrePublishSnapshot(publishedSnapshot,ledger);if(await hashDestinationCorpus(restoredSnapshot)!==session.destinationCorpusVersion)fail('integrity','retained before-images do not restore the original corpus')
   const payload=rowJson(row.payload),storedPayload=JSON.stringify(schemaValue(payload)),reversing:ContentImportSession=Object.freeze({...session,state:'reversing',journalVersion:String(Number(session.journalVersion)+1),nextSection:null,nextOffset:0}),result:ContentImportSession=Object.freeze({...reversing,state:'reversed',journalVersion:String(Number(session.journalVersion)+2)})
   const reversingPayload=JSON.stringify(schemaValue({...payload,session:reversing})),resultPayload=JSON.stringify(schemaValue({...payload,session:result})),pendingPayload=JSON.stringify(schemaValue({kind:'reversePublished',commandHash,principalScope:scope})),committedPayload=JSON.stringify(schemaValue({kind:'reversePublished',commandHash,principalScope:scope,session:result})),now=new Date().toISOString()
-  const mutationStatements=ledger.reduce<number>((count,{staged})=>count+staged.mutations.reduce<number>((sum,mutation)=>sum+reverseMutationStatementCount(mutation),0),0)
-  assertD1CorpusCountGuardBindBudget(publishedSnapshot)
-  assertD1CorpusCountGuardBindBudget(restoredSnapshot)
   const publishedCorpusGuards = planD1CorpusGuards(publishedSnapshot)
   const restoredCorpusGuards = planD1CorpusGuards(restoredSnapshot)
-  assertD1StatementBudget('reversePublished', 9 + publishedCorpusGuards.count + mutationStatements + restoredCorpusGuards.count)
+  assertD1Statements('undoing it', publishedCorpusGuards.count + reverseStatementCount(ledger) + restoredCorpusGuards.count)
   const items:D1BatchItem[]=[]
   addChecked(items,db,sql`INSERT INTO content_lifecycle_journal (id,operation_id,kind,state,payload,created_at,updated_at) VALUES (${crypto.randomUUID()},${operationId},'content:import:reversePublished','pending',${pendingPayload},${now},${now})`)
   items.push(...publishedCorpusGuards.prepare(db))
-  items.push(db.prepare(sql`SELECT CASE WHEN EXISTS (SELECT 1 FROM content_import_journal WHERE import_id=${sessionId} AND host_session_id=${session.staging.hostSessionId} AND plan_hash=${session.planHash} AND manifest_hash=${session.manifestHash} AND state='published' AND version=${Number(session.journalVersion)} AND high_water_mark=${plan.publishedCorpusVersion} AND next_section IS NULL AND next_offset=0 AND payload=${storedPayload}) THEN 1 ELSE json_extract('not-json','$') END AS ok`))
+  items.push(db.prepare(sql`SELECT CASE WHEN EXISTS (SELECT 1 FROM content_import_journal WHERE import_id=${sessionId} AND host_session_id=${session.staging.hostSessionId} AND plan_hash=${session.planHash} AND manifest_hash=${session.manifestHash} AND state='published' AND version=${Number(session.journalVersion)} AND high_water_mark=${plan.publishedCorpusVersion} AND next_section IS NULL AND next_offset=0 AND payload=${storedPayload}) ${d1NoneLeftBehind(changed,session.scope)} THEN 1 ELSE json_extract('not-json','$') END AS ok`))
   addChecked(items,db,sql`UPDATE content_import_journal SET state='reversing',version=version+1,payload=${reversingPayload},updated_at=${now} WHERE import_id=${sessionId} AND host_session_id=${session.staging.hostSessionId} AND plan_hash=${session.planHash} AND manifest_hash=${session.manifestHash} AND state='published' AND version=${Number(session.journalVersion)} AND high_water_mark=${plan.publishedCorpusVersion} AND next_section IS NULL AND next_offset=0 AND payload=${storedPayload}`)
   for(const {staged} of [...ledger].reverse())for(const mutation of [...staged.mutations].reverse())prepareReverseMutation(items,db,session,mutation,now)
   items.push(...restoredCorpusGuards.prepare(db))
@@ -1325,14 +1377,15 @@ export async function prepareReversePublishedContentImportD1(db:ContentImportD1P
   return Object.freeze({items:Object.freeze(items) as unknown as unknown as readonly [D1BatchItem,...D1BatchItem[]],result,affectedCounts:plan.affectedCounts})
 }
 
-export async function reversePublishedContentImport(tx:ContentTransaction,journal:ContentImportJournal,authorization:ContentImportAuthorization,effects:ContentImportLifecycleEffects,principal:ContentPrincipal,plan:ContentPublishedReversePlan,command:ContentPublishedReverseCommand):Promise<ContentImportSession>{
-  assertActiveContentTransaction(tx);await assertReversePlanHash(plan);if(command.expectedReversePlanHash!==plan.reversePlanHash||command.expectedPublishedCorpusVersion!==plan.publishedCorpusVersion)fail('conflict','reverse command identity differs from reverse plan');const commandHash=await canonicalCommandHash('reversePublished',plan.sessionId,principal,{plan,command}),claim=await journal.claimCommand(tx,plan.sessionId,principal,'reversePublished',command,commandHash,authorization)
+export async function reversePublishedContentImport(tx:ContentTransaction,actor:Actor,journal:ContentImportJournal,authorization:ContentImportAuthorization,onChange:OnContentImportChange|undefined,plan:ContentPublishedReversePlan,command:ContentPublishedReverseCommand):Promise<ContentImportSession>{
+  assertActiveContentTransaction(tx);await assertReversePlanHash(plan);if(command.expectedReversePlanHash!==plan.reversePlanHash||command.expectedPublishedCorpusVersion!==plan.publishedCorpusVersion)fail('conflict','reverse command identity differs from reverse plan');const commandHash=await canonicalCommandHash('reversePublished',plan.sessionId,actor,{plan,command}),claim=await journal.claimCommand(tx,plan.sessionId,actor,'reversePublished',command,commandHash,authorization)
   if(claim.kind==='conflict')throw new ContentImportError('conflict','operation id was already used for another import command');if(claim.kind==='replay')return claim.session
   const session=claim.session;if(!session)throw new ContentImportError('integrity','reverse claim did not return session');if(session.state!=='published')fail('stale-journal','import is not published');if(session.planHash!==plan.originalPlanHash||session.manifestHash!==plan.manifestHash||!sameScope(session.scope,plan.scope)||!sameAuthority(session.requiredAuthority,plan.requiredAuthority)||session.authorizationPolicyVersion!==plan.authorizationPolicyVersion)fail('conflict','reverse plan differs from published session')
   await lockContentDefinitions(tx,'type');await lockContentDefinitions(tx,'status')
   if(await destinationCorpusVersion(tx,session.scope)!==plan.publishedCorpusVersion)fail('stale-plan','published corpus changed after reverse planning');const ledger=await readValidatedLedger(tx,journal,session);if(await beforeImageHash(ledger)!==plan.beforeImageHash)fail('stale-plan','retained before-image ledger changed')
+  await assertNoneLeftBehind(tx,statusesChangedBy('reversePublished',ledger),session.scope)
   await journal.transition(session.id,'published','reversing',tx)
   for(const {staged} of [...ledger].reverse())for(const mutation of [...staged.mutations].reverse())await restoreStagedMutation(tx,session,mutation)
   if(await destinationCorpusVersion(tx,session.scope)!==session.destinationCorpusVersion)fail('integrity','published reverse did not restore original corpus')
-  const result:ContentImportSession=Object.freeze({...session,state:'reversed',nextSection:null,nextOffset:0}),event=lifecycleEvent('reversed',command.operationId,result,principal,plan.affectedCounts);await emitLifecycleEffects(tx,effects,event);await journal.completeCommand(tx,session.id,'reversePublished',command,commandHash,result);return result
+  const result:ContentImportSession=Object.freeze({...session,state:'reversed',nextSection:null,nextOffset:0}),event=lifecycleEvent('reversed',command.operationId,result,actor,plan.affectedCounts);await saveAlong(tx,onChange?.(event));await journal.completeCommand(tx,session.id,'reversePublished',command,commandHash,result);return result
 }

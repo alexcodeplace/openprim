@@ -1,5 +1,5 @@
 import type { Querier } from '@openprim/db'
-import type { FraudHostStore } from './host-store.js'
+import type { FraudHostStore, FraudParties } from './host-store.js'
 
 /** Adopter DB handle — generic over the host's combined schema. */
 export type FraudDb = Querier<Record<string, unknown>>
@@ -42,6 +42,8 @@ export interface FraudAdapter<Ctx = unknown> {
   /** Stable config key — must match fraud_config[key] and registry. */
   key: string
   points: DecisionPoint[]
+  /** The optional functions of the host store that this check calls. While it is on, your app has to have them. */
+  needs?: (keyof FraudHostStore)[]
   evaluate(ctx: Ctx, cfg: AdapterConfig): Promise<FraudSignal | null>
 }
 
@@ -70,32 +72,31 @@ export interface SignupCtx {
   cfBotScore?: number
 }
 
-interface EarnIdentityFields {
+/** `referrer` and `referee` come from `fraudParties`. */
+interface EarnFields extends FraudParties {
   db: FraudDb
   host: FraudHostStore
-  referrerUserId: string
-  refereeUserId: string
   purchaseId: string
-  refereeEmail?: string
-  refereePhone?: string
-  refereeEmailCanonical?: string
-  referrerEmailCanonical?: string
   visitorIdReferee?: string
   visitorIdReferrer?: string
-  cardFingerprintReferee?: string
-  cardFingerprintReferrer?: string
 }
-export interface LegacyEarnCtx extends EarnIdentityFields {
+export interface LegacyEarnCtx extends EarnFields {
   referralId: string
   platformNetAgorot: number
   programConversionId?: never
   currency?: never
   platformNetMinor?: never
 }
-export interface ProgramEarnCtx extends EarnIdentityFields {
+export interface ProgramEarnCtx extends EarnFields {
   programConversionId: string
   currency: string
   platformNetMinor: bigint
+  /** Where the buyer's click came from and when, as it was saved before the payment. */
+  evidence(): Promise<{ ipHash: string; attributedAt: Date }>
+  /** How many buyers came from this address in the last hours. */
+  countBuyersWithIp(ipHash: string, windowHours: number): Promise<number>
+  /** How many people sent you at least one of these users. */
+  countReferrersOf(userIds: string[]): Promise<number>
   referralId?: never
   platformNetAgorot?: never
 }

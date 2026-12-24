@@ -1,25 +1,26 @@
-import type { Querier } from '@openprim/db'
-import { supportsPostgresTransactions } from '@openprim/db/locking'
+import type { Querier, Schema } from '@openprim/db'
+import { lock, supportsPostgresTransactions } from '@openprim/db/locking'
 import { and, eq, gte, inArray, or, sql } from 'drizzle-orm'
-import { LedgerIsolationError } from './errors.js'
+import { LedgerIsolationError, LedgerTransactionError } from './errors.js'
 import { ledgerEntries } from './schema.js'
 import type { LedgerSchema } from './schema.js'
-import type { AppendEntryInput, AppendEntryResult, SameEntry } from './types.js'
+import type { AppendEntryInput, AppendEntryResult, Ledger, SameEntry } from './types.js'
 
-async function append<S extends LedgerSchema>(
+/** Saves an entry, once per key. A client that can't do transactions throws `LedgerTransactionError`. */
+export async function appendEntry<S extends LedgerSchema>(
   tx: Querier<S>,
   input: AppendEntryInput,
 ): Promise<AppendEntryResult> {
+  if (!supportsPostgresTransactions(tx)) throw new LedgerTransactionError()
   const { sameAs } = input
   if (!sameAs) return insertEntry(tx, input)
 
   const saved = { inserted: false, id: null }
-  if (!supportsPostgresTransactions(tx)) return (await isSaved(tx, sameAs, input.delta)) ? saved : insertEntry(tx, input)
 
   // On its own, this reads what others have saved, whatever level the database is set to. Inside a transaction its level stays.
   return tx.transaction(async (scoped) => {
     // The unique key can't stop two callers that use different keys, so the second one waits here and then finds the entry.
-    await scoped.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${`ledger:${sameAs.id}`}, 0))`)
+    await lock(scoped, `@openprim/ledger:entry ${sameAs.id}`)
     if (await isSaved(scoped, sameAs, input.delta)) return saved
     if (!(await seesNewEntries(scoped))) await refuseHiddenEntry(scoped, input, sameAs)
     return insertEntry(scoped, input)
@@ -27,10 +28,15 @@ async function append<S extends LedgerSchema>(
 }
 
 /**
- * Saves an entry once per key. `knowsSameAs` tells `@openprim/billing` that this version looks at every field of `sameAs`. An earlier
- * one ignores what it doesn't know, so billing doesn't book with it.
+ * The ledger in this database, as one value: `@openprim/billing` books payments and refunds with it. Pass a transaction, and what it
+ * books is saved together with your own changes, or not at all.
  */
-export const appendEntry = /* @__PURE__ */ Object.assign(append, { knowsSameAs: true as const })
+export function dbLedger<S extends Schema>(db: Querier<S>): Ledger {
+  // Now, and not at the first entry: then a buyer would have paid already.
+  if (!supportsPostgresTransactions(db)) throw new LedgerTransactionError()
+  // Your client can know other tables than the ledger's, and each package names only its own.
+  return { append: (entry) => appendEntry(db as unknown as Querier<LedgerSchema>, entry) }
+}
 
 async function insertEntry<S extends LedgerSchema>(tx: Querier<S>, input: AppendEntryInput): Promise<AppendEntryResult> {
   const rows = await tx
@@ -52,9 +58,8 @@ async function insertEntry<S extends LedgerSchema>(tx: Querier<S>, input: Append
 }
 
 async function seesNewEntries<S extends LedgerSchema>(tx: Querier<S>): Promise<boolean> {
-  const result: unknown = await tx.execute(sql`SELECT current_setting('transaction_isolation') AS level`)
-  const rows = (Array.isArray(result) ? result : (result as { rows: unknown[] }).rows) as { level: string }[]
-  return rows[0]?.level === 'read committed' || rows[0]?.level === 'read uncommitted'
+  const [row] = await tx.execute<{ level: string }>(sql`SELECT current_setting('transaction_isolation') AS level`)
+  return row?.level === 'read committed' || row?.level === 'read uncommitted'
 }
 
 /**

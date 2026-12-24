@@ -5,6 +5,7 @@ export default defineConfig({
   ...tsdownBase({
     entry: [
       'src/index.ts',
+      'src/actor.ts',
       'src/relative-url.ts',
       'src/crypto.ts',
       'src/tokens.ts',
@@ -18,7 +19,6 @@ export default defineConfig({
       'src/http-cache-headers.ts',
       'src/health.ts',
       'src/maintenance.ts',
-      'src/password.ts',
       'src/memo.ts',
       'src/preload.ts',
       'src/preload/browser.ts',
@@ -32,8 +32,12 @@ export default defineConfig({
       'src/template/text.ts',
       'src/outbound-fetch.ts',
       'src/visible-poll.ts',
+      'src/calls.ts',
+      'src/calls/browser.ts',
       'src/budget.ts',
+      'src/rate-limit.ts',
       'src/errors.ts',
+      'src/react.ts',
     ],
   }),
   // The HTML parser of src/template.ts ships inside dist. THIRD_PARTY_LICENSES.txt holds the licence of each package here.

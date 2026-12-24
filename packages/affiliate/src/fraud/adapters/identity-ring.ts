@@ -3,9 +3,9 @@ import type { FraudAdapter, EarnCtx, FraudSignal, AdapterConfig } from '../types
 export const identityRingAdapter: FraudAdapter<EarnCtx> = {
   key: 'identity-ring',
   points: ['EARN'],
-  async evaluate(ctx: EarnCtx, _cfg: AdapterConfig): Promise<FraudSignal | null> {
+  async evaluate({ referrer, referee }: EarnCtx, _cfg: AdapterConfig): Promise<FraudSignal | null> {
     // userId equality
-    if (ctx.referrerUserId === ctx.refereeUserId) {
+    if (referrer.id === referee.id) {
       return {
         adapter: 'identity-ring',
         action: 'block',
@@ -14,14 +14,8 @@ export const identityRingAdapter: FraudAdapter<EarnCtx> = {
       }
     }
 
-    // Load phones + canonical emails
-    const referrer = await ctx.host.getUserIdentityRingFields(ctx.referrerUserId)
-    const referee = await ctx.host.getUserIdentityRingFields(ctx.refereeUserId)
-
-    const referrerPhone = referrer?.phoneIndex
-    const refereePhone = referee?.phoneIndex
     // CRITICAL: skip empty/null before equality — empty string matches empty string
-    if (referrerPhone && refereePhone && referrerPhone === refereePhone) {
+    if (referrer.phoneIndex && referrer.phoneIndex === referee.phoneIndex) {
       return {
         adapter: 'identity-ring',
         action: 'block',
@@ -30,10 +24,7 @@ export const identityRingAdapter: FraudAdapter<EarnCtx> = {
       }
     }
 
-    const referrerCanonical = referrer?.emailCanonicalIndex
-    const refereeCanonical = referee?.emailCanonicalIndex
-    // CRITICAL: skip empty/null before equality
-    if (referrerCanonical && refereeCanonical && referrerCanonical === refereeCanonical) {
+    if (referrer.emailIndex && referrer.emailIndex === referee.emailIndex) {
       return {
         adapter: 'identity-ring',
         action: 'block',

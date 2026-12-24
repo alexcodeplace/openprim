@@ -1,35 +1,20 @@
-import {
-  Select,
-  SelectTrigger,
-  SelectValue,
-  SelectContent,
-  SelectItem,
-} from './Select'
+import { useFieldControl } from './Field'
+import { Select, type SelectProps } from './Select'
 
-export interface FontPickerProps {
-  value?: string
-  onChange(v: string): void
+export interface FontPickerProps extends Omit<SelectProps, 'options'> {
   fonts: Array<{ id: string; label: string; stack: string }>
-  'aria-label'?: string
 }
 
-export function FontPicker({ value, onChange, fonts, 'aria-label': ariaLabel }: FontPickerProps) {
+/** Each font shows its own name in itself. */
+export function FontPicker({ fonts, placeholder = 'Select font', ...props }: FontPickerProps) {
+  const field = useFieldControl()
+  const labelled = props.label ?? field?.labelId
   return (
-    <Select value={value} onValueChange={onChange}>
-      <SelectTrigger aria-label={ariaLabel ?? 'Font'}>
-        <SelectValue placeholder="Select font" />
-      </SelectTrigger>
-      <SelectContent>
-        {fonts.map((font) => (
-          <SelectItem
-            key={font.id}
-            value={font.stack}
-            style={{ fontFamily: font.stack }}
-          >
-            {font.label}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
+    <Select
+      {...props}
+      placeholder={placeholder}
+      aria-label={props['aria-label'] ?? (labelled ? undefined : 'Font')}
+      options={fonts.map(({ label, stack }) => ({ value: stack, label: <span style={{ fontFamily: stack }}>{label}</span> }))}
+    />
   )
 }
