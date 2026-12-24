@@ -1,6 +1,6 @@
 {
   "name": "@openprim/auth",
-  "version": "0.6.2",
+  "version": "0.7.0",
   "publishConfig": {
     "access": "public",
     "registry": "https://registry.npmjs.org/"
@@ -98,7 +98,6 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@openprim/mail": "workspace:^",
     "@openprim/util": "workspace:^"
   },
   "peerDependencies": {

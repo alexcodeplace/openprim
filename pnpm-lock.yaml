@@ -485,9 +485,6 @@ importers:
 
   packages/auth:
     dependencies:
-      '@openprim/mail':
-        specifier: workspace:^
-        version: link:../mail
       '@openprim/util':
         specifier: workspace:^
         version: link:../util
@@ -501,6 +498,9 @@ importers:
       '@openprim/db':
         specifier: workspace:*
         version: link:../db
+      '@openprim/mail':
+        specifier: workspace:*
+        version: link:../mail
       '@tooling/tsdown-config':
         specifier: workspace:*
         version: link:../../tooling/tsdown-config
@@ -1207,18 +1207,12 @@ importers:
 
   packages/commerce-marketplace-react:
     dependencies:
-      '@openprim/commerce-catalog':
-        specifier: workspace:^
-        version: link:../commerce-catalog
       '@openprim/commerce-catalog-react':
         specifier: workspace:^
         version: link:../commerce-catalog-react
       '@openprim/commerce-marketplace':
         specifier: workspace:^
         version: link:../commerce-marketplace
-      '@openprim/commerce-orders':
-        specifier: workspace:^
-        version: link:../commerce-orders
       '@openprim/commerce-orders-react':
         specifier: workspace:^
         version: link:../commerce-orders-react
@@ -1226,6 +1220,12 @@ importers:
         specifier: workspace:^
         version: link:../util
     devDependencies:
+      '@openprim/commerce-catalog':
+        specifier: workspace:*
+        version: link:../commerce-catalog
+      '@openprim/commerce-orders':
+        specifier: workspace:*
+        version: link:../commerce-orders
       '@openprim/ledger':
         specifier: workspace:*
         version: link:../ledger
