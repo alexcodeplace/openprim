@@ -509,7 +509,7 @@ describe('complete physical purchase composition', () => {
         phone: `verified-${newcomer.userId}`, canonicalEmail: `canonical-${newcomer.userId}`, visitor: `newcomer-${newcomer.userId}` })
       await tx.insert(signupRecord).values({ userId: newcomer.userId, eventId: `signup-${newcomer.userId}`, receiptId: captured.receiptId,
         visitorRef: attribution.visitorRef, email: `${newcomer.userId}@example.com`, phone: null, botScore: 99 })
-      return issueReferralWelcome<PurchaseFixtureSchema>(tx, { source: signupReader, fraudHost: config.fraudHost }, newcomer, {
+      return issueReferralWelcome<PurchaseFixtureSchema>(tx, { source: signupReader, fraudHost: config.fraudHost!, fraudConfig: config.fraudConfig! }, newcomer, {
         userId: newcomer.userId, policy: { programKey: 'friends', version: 'welcome-v1', currency: 'USD', amountMinor: 100n,
           validForSeconds: 86400, signupWindowSeconds: 3600, attributionModel: 'last-click', reward: oldPolicy } })
     })

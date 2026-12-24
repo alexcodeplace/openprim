@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
 import { eq, sql } from 'drizzle-orm'
-import { bindReferralOnSignup, isReferralSettingsNotFoundError } from '@openprim/affiliate'
+import { bindReferralOnSignup } from '@openprim/affiliate'
 import { createProgramLink } from '@openprim/commerce-marketplace/programs'
-import { getAdaptersForPoint, resetAdaptersForTest, resetFraudAdapterRegistrationForTest } from '@openprim/affiliate/fraud'
+import { getAdaptersForPoint, isFraudContextError, resetAdaptersForTest, resetFraudAdapterRegistrationForTest } from '@openprim/affiliate/fraud'
 import { startNativeProofDatabase } from '../../../tools/native-financial-proof-db.mjs'
-import { schema, prepare, users, addUser, fraudHost, rows } from './conversion-proof-source.mjs'
+import { schema, prepare, users, addUser, fraudHost } from './conversion-proof-source.mjs'
 
 resetAdaptersForTest()
 resetFraudAdapterRegistrationForTest()
@@ -20,8 +20,6 @@ const harness = await startNativeProofDatabase(schema, async db => {
     WHERE referral_id IS NULL AND resolved_at IS NULL`)
   await db.execute(sql`CREATE UNIQUE INDEX fraud_events_open_uq ON fraud_events(user_id,referral_id,decision_point,adapter)
     WHERE referral_id IS NOT NULL AND resolved_at IS NULL`)
-  await db.execute(sql`CREATE TABLE signup_proof_settings (id integer PRIMARY KEY, config jsonb NOT NULL)`)
-  await db.execute(sql`INSERT INTO signup_proof_settings(id,config) VALUES (1,'{}')`)
 })
 const { db, pool } = harness
 try {
@@ -29,22 +27,20 @@ try {
   const link = await db.transaction(tx => createProgramLink(tx, { userId: owner, capabilities: [] }, {
     operationId: 'native-signup-link', programKey: 'friends', kind: 'referral', targetPath: '/welcome',
   }))
+  let fraudConfig = {}
   async function bind(userId, requireScreening, failIdentity = false, email = `${userId}@example.com`) {
     return db.transaction(async tx => {
       const [user] = await tx.select().from(users).where(eq(users.id, userId)).for('update')
       assert.ok(user)
       const source = fraudHost(tx)
       const host = { ...source,
-        async getFraudConfig() {
-          return rows(await tx.execute(sql`SELECT config FROM signup_proof_settings WHERE id=1`))[0]?.config ?? null
-        },
-        async findExistingUserIdByEmailCanonical(canonical) {
+        async userIdsWithEmail(email) {
           if (failIdentity) throw new Error('private-native-signup-directory-token')
-          return source.findExistingUserIdByEmailCanonical(canonical)
+          return source.userIdsWithEmail(email)
         },
       }
       return bindReferralOnSignup(tx, { refereeUserId: userId, refereeEmail: email,
-        linkId: link.id, clickedAt: new Date(), host, requireScreening })
+        linkId: link.id, clickedAt: new Date(), host, fraudConfig, requireScreening })
     })
   }
 
@@ -70,15 +66,14 @@ try {
   const blockedEvents = (await pool.query('SELECT action,codes FROM fraud_events WHERE user_id=$1', [duplicateUser])).rows
   assert.ok(blockedEvents.some(event => event.action === 'block' && event.codes.includes('CANONICAL_EMAIL_EXISTS')))
 
-  const disabledConfig = Object.fromEntries(getAdaptersForPoint('SIGNUP').map(adapter => [adapter.key, { enabled: false }]))
-  assert.ok(Object.keys(disabledConfig).length > 0)
-  await db.execute(sql`UPDATE signup_proof_settings SET config=${JSON.stringify(disabledConfig)}::jsonb WHERE id=1`)
+  fraudConfig = Object.fromEntries(getAdaptersForPoint('SIGNUP').map(adapter => [adapter.key, { enabled: false }]))
+  assert.ok(Object.keys(fraudConfig).length > 0)
   const disabledUser = await addUser(db)
   assert.ok((await bind(disabledUser, true))?.quarantinedAt instanceof Date)
 
-  await db.execute(sql`DELETE FROM signup_proof_settings`)
+  fraudConfig = undefined
   const noSettingsUser = await addUser(db)
-  await assert.rejects(bind(noSettingsUser, true), isReferralSettingsNotFoundError)
+  await assert.rejects(bind(noSettingsUser, true), isFraudContextError)
   assert.equal((await pool.query('SELECT count(*)::integer AS n FROM referrals WHERE referee_user_id=$1', [noSettingsUser])).rows[0].n, 0)
   console.log('SMOKE PASS: affiliate required SIGNUP public entrypoints, actual PostgreSQL identity checks, held reader failure, safe events, preserved quarantine replay, legacy tolerance and missing-config refusal')
 } finally { resetAdaptersForTest(); resetFraudAdapterRegistrationForTest(); await harness.stop() }

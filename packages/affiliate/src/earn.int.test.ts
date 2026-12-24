@@ -2,7 +2,7 @@
 /**
  * EARN handler integration oracle — fraud gate fail-closed → computeCommission → accrueCommission.
  */
-import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest'
+import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest'
 import { sql, eq } from 'drizzle-orm'
 import { ledgerEntries } from '@openprim/ledger'
 import { getVesting, ledgerEntryVesting } from '@openprim/ledger/vesting'
@@ -14,7 +14,7 @@ import {
 } from './test/fixtures.js'
 import { createPgliteFraudHostStore } from './test/host-store-fixture.js'
 import { affiliateEnrollmentsTable, affiliateEntriesTable, referralsTable } from './schema.js'
-import type { FraudAdapter } from './fraud/types.js'
+import type { EarnCtx, FraudAdapter } from './fraud/types.js'
 import type { CommissionPolicy } from './commission.js'
 import { computeAffiliateCommission, resolveAffiliateTierPct } from './commission.js'
 import type { ReferralSettings } from './settings.js'
@@ -236,6 +236,38 @@ describe('processReferralEarn integration', () => {
 
     const vesting = await getVesting(testDb, referrerId)
     expect(vesting.pendingMinor).toBe(300n)
+  })
+
+  it('asks your app for the partner and the buyer once', async () => {
+    const { processReferralEarn } = await getEarn()
+    const { registerAdapter } = await getRegistry()
+    const key = nextKey()
+    const seen: unknown[] = []
+    registerAdapter({
+      key,
+      points: ['EARN'],
+      async evaluate({ referrer, referee }) {
+        seen.push(referrer.id, referee.id)
+        return null
+      },
+    } as FraudAdapter<EarnCtx>)
+    const { referrerId, refereeId, purchaseId } = await seedQualifiedAffiliateEarn(testDb)
+    const users = vi.fn((ids: string[]) => testHost().users(ids))
+
+    const result = await processReferralEarn(earnTx(), {
+      host: { users },
+      policy: earnTestPolicy,
+      fraudConfig: { [key]: { enabled: true } },
+      purchaseId,
+      buyerUserId: refereeId,
+      amountPaidMinor: 10_000n,
+      platformNetMinor: 9_000n,
+      matureAt: new Date(Date.now() + 30 * 86_400_000),
+    })
+
+    expect(result.earned).toBe(true)
+    expect(users.mock.calls).toEqual([[[referrerId, refereeId]]])
+    expect(seen).toEqual([referrerId, refereeId])
   })
 
   it('fraud HOLD blocks accrual and quarantines referral', async () => {

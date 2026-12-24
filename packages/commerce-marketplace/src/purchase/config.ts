@@ -27,14 +27,15 @@ function program(value: PurchaseRewardProgram): PurchaseRewardProgram {
 export function composition<S extends PurchaseDbSchema>(value: PurchaseComposition<S>): PurchaseComposition<S> {
   v.object(value, 'deps')
   if (!value.customers || typeof value.customers.lockCustomer !== 'function' || !value.vendors || typeof value.vendors.lockVendors !== 'function'
-    || !value.tax || typeof value.tax.resolve !== 'function' || !value.commission || typeof value.commission.resolve !== 'function'
-    || typeof value.fraudHost !== 'function') invalid('deps')
+    || !value.tax || typeof value.tax.resolve !== 'function' || !value.commission || typeof value.commission.resolve !== 'function') invalid('deps')
   const markets = v.array(value.markets, 'markets', 32).map(item => market(item as PurchaseMarket))
   const programs = v.array(value.programs, 'programs', 32).map(item => program(item as PurchaseRewardProgram))
   v.unique(markets.map(item => item.key), 'market.key'); v.unique(programs.map(item => item.programKey), 'programKey')
+  if (programs.length > 0 && typeof value.fraudHost !== 'function') invalid('fraudHost')
+  if (programs.length > 0 && !value.fraudConfig) invalid('fraudConfig')
   return { customers: { lockCustomer: value.customers.lockCustomer.bind(value.customers) },
     vendors: { lockVendors: value.vendors.lockVendors.bind(value.vendors) }, tax: { resolve: value.tax.resolve.bind(value.tax) },
-    commission: { resolve: value.commission.resolve.bind(value.commission) }, fraudHost: value.fraudHost.bind(value), markets, programs }
+    commission: { resolve: value.commission.resolve.bind(value.commission) }, fraudHost: value.fraudHost?.bind(value), fraudConfig: value.fraudConfig, markets, programs }
 }
 export function selectMarket<S extends PurchaseDbSchema>(deps: PurchaseComposition<S>, key: string, country: string): { market: PurchaseMarket; programs: PurchaseRewardProgram[] } {
   const market = deps.markets.find(item => item.key === key)

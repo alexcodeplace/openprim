@@ -12,12 +12,12 @@ import {
   listProgramConversionsForReconciliation, pushProgramConversionsSchema,
   buildProgramConversionOperationKey, ProgramConversionError, isProgramConversionError,
   programConversion, programBuyerUsage,
-  type ProgramConversion, type ProgramRewardPolicy, type FreezeProgramConversionInput,
+  type ProgramConversion, type ProgramRewardPolicy, type FreezeProgramConversionInput, type ReconcileProgramConversionDependencies,
 } from './conversions.js'
 import {
   BENEFICIARY, BUYER, SECOND_BENEFICIARY, SECOND_BUYER, SELLER, ADMIN,
   conversionSource, makeConversionFixture, resetConversionFixture, purchaseReader, fraudHost,
-  source, paid, refunds, setScreening, screening,
+  source, paid, refunds, screening,
   type ConversionFixtureDb, type ConversionFixtureSchema,
 } from './test/conversion-fixture.js'
 
@@ -52,7 +52,9 @@ async function draft(options: { checkoutId?: string; buyerUserId?: string; owner
   return { ...receipt, input, frozen }
 }
 const target = (row: ProgramConversion, buyerUserId = BUYER) => ({ conversionId: row.id, checkoutId: row.checkoutId, buyerUserId })
-const reconcile = (row: ProgramConversion, buyerUserId = BUYER) => db.transaction(tx => reconcileProgramConversion(tx, { source: purchaseReader, fraudHost }, target(row, buyerUserId)))
+const reconcile = (row: ProgramConversion, buyerUserId = BUYER, checks: Partial<ReconcileProgramConversionDependencies<ConversionFixtureSchema>> = {}) =>
+  db.transaction(tx => reconcileProgramConversion(tx, { source: purchaseReader, fraudHost, fraudConfig: screening(), ...checks }, target(row, buyerUserId)))
+const allOff = () => Object.fromEntries(Object.keys(screening()).map(key => [key, { enabled: false }]))
 const accountTarget = (row: ProgramConversion, ownerRef = BENEFICIARY) => ({ accountId: row.accountId!, ownerRef })
 async function confirm(checkoutId = 'purchase-one', at = new Date()) {
   await db.update(conversionSource).set({ confirmedAt: at, confirmationRef: `buyer-confirmed-${checkoutId}` }).where(eq(conversionSource.id, checkoutId))
@@ -213,17 +215,39 @@ describe('conversions', () => {
     expect((await db.select().from(programBuyerUsage))[0]?.qualifyingOrders).toBe(1)
   })
 
-  it('holds missing or disabled fraud configuration and credits the same slot after real screening is restored', async () => {
+  it('says so when the fraud settings are missing, holds when all checks are off, and credits the same slot afterwards', async () => {
     const { frozen } = await draft()
     await paid(db)
-    await setScreening(db, null)
-    expect(await reconcile(frozen)).toMatchObject({ state: 'held', reason: 'FRAUD_CONFIG_MISSING', creditId: null })
-    const disabled = Object.fromEntries(Object.keys(screening()).map(key => [key, { enabled: false }]))
-    await setScreening(db, disabled)
-    expect(await reconcile(frozen)).toMatchObject({ state: 'held', reason: 'FRAUD_HOLD', creditId: null })
-    await setScreening(db, screening())
+    await expect(reconcile(frozen, BUYER, { fraudConfig: null as never })).rejects.toMatchObject({ code: 'CONVERSION_INVALID_INPUT', field: 'fraudConfig' })
+    expect(await reconcile(frozen, BUYER, { fraudConfig: allOff() })).toMatchObject({ state: 'held', reason: 'FRAUD_HOLD', creditId: null })
     expect((await reconcile(frozen)).creditedMinor).toBe(199n)
     expect((await db.select().from(programBuyerUsage))[0]?.qualifyingOrders).toBe(1)
+  })
+
+  it('asks the app for the partner and the buyer once, and for nothing that only a switched-off check needs', async () => {
+    const { frozen } = await draft()
+    await paid(db)
+    const asked: string[][] = []
+    const checks = { fraudHost: (tx: PostgresTransaction<ConversionFixtureSchema>) => ({ users: (ids: string[]) => { asked.push(ids); return fraudHost(tx).users(ids) } }) }
+    await expect(reconcile(frozen, BUYER, checks)).rejects.toMatchObject({ code: 'CONVERSION_INVALID_INPUT', field: 'host.userIdsWithCard' })
+    asked.length = 0
+    const fraudConfig = { ...allOff(), 'identity-ring': { enabled: true }, 'phone-required-earn': { enabled: true } }
+    expect((await reconcile(frozen, BUYER, { ...checks, fraudConfig })).creditedMinor).toBe(199n)
+    expect(asked).toEqual([[BENEFICIARY, BUYER]])
+  })
+
+  it.each(['bought', 'signed up'])('sees a card that somebody else has who %s through a partner', async (how) => {
+    if (how === 'bought') await draft({ checkoutId: 'purchase-two', buyerUserId: SECOND_BUYER, ownerUserId: SECOND_BENEFICIARY })
+    else {
+      const linkId = crypto.randomUUID()
+      await db.execute(sql`INSERT INTO referral_links(id,owner_user_id,code) VALUES (${linkId}::uuid,${SECOND_BENEFICIARY}::uuid,'earlier-link')`)
+      await db.execute(sql`INSERT INTO referrals(referrer_user_id,referee_user_id,link_id) VALUES (${SECOND_BENEFICIARY}::uuid,${SECOND_BUYER}::uuid,${linkId}::uuid)`)
+    }
+    for (const userId of [BUYER, SECOND_BUYER]) await db.execute(sql`INSERT INTO payment_methods(user_id,card_fingerprint) VALUES (${userId}::uuid,'card-ring')`)
+    const { frozen } = await draft()
+    await paid(db)
+    const result = await reconcile(frozen, BUYER, { fraudConfig: { ...allOff(), 'payment-instrument': { enabled: true } } })
+    expect(result.signalCodes).toEqual(['CARD_SEEN_IN_OTHER_REFERRAL'])
   })
 
   it('runs actual phone and device guards rather than an always-pass EARN adapter', async () => {

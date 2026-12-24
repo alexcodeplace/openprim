@@ -25,8 +25,8 @@ export async function prepareWelcome(db) {
     user_id uuid PRIMARY KEY REFERENCES conversion_proof_user(id), event_id text NOT NULL UNIQUE, receipt_id uuid,
     visitor_ref text, email text NOT NULL, phone text, bot_score integer
   )`)
-  await db.execute(sql`CREATE TABLE welcome_proof_settings (id integer PRIMARY KEY, unavailable boolean NOT NULL, config jsonb NOT NULL)`)
-  await db.execute(sql`INSERT INTO welcome_proof_settings VALUES (1,false,'{}')`)
+  await db.execute(sql`CREATE TABLE welcome_proof_settings (id integer PRIMARY KEY, unavailable boolean NOT NULL)`)
+  await db.execute(sql`INSERT INTO welcome_proof_settings VALUES (1,false)`)
   await pushPromotionsSchema(db)
   await pushWelcomeSchema(db)
 }
@@ -43,15 +43,14 @@ export const signupReader = {
 export function signupHost(tx) {
   const original = fraudHost(tx)
   return { ...original,
-    async getFraudConfig() { return rows(await tx.execute(sql`SELECT config FROM welcome_proof_settings WHERE id=1`))[0]?.config ?? null },
-    async findExistingUserIdByEmailCanonical(canonical) {
+    async userIdsWithEmail(email) {
       const settings = rows(await tx.execute(sql`SELECT unavailable FROM welcome_proof_settings WHERE id=1`))[0]
       if (settings?.unavailable) throw new Error('private-native-welcome-source')
-      return original.findExistingUserIdByEmailCanonical(canonical)
+      return original.userIdsWithEmail(email)
     },
   }
 }
-export const deps = { source: signupReader, fraudHost: signupHost }
+export const deps = { source: signupReader, fraudHost: signupHost, fraudConfig: {} }
 export function policy(patch = {}) {
   return { programKey: 'friends', version: 'welcome-native-v1', currency: 'USD', amountMinor: 400n,
     validForSeconds: 86400, signupWindowSeconds: 3600, attributionModel: 'last-click',

@@ -24,7 +24,7 @@ const conversionDeps = { source: reader, commission }
 const target = (row, userId) => ({ conversionId: row.id, checkoutId: row.checkoutId, buyerUserId: userId })
 const freeze = (database, userId, checkoutId) => database.transaction(tx => freezeSignupReferralConversion(tx, conversionDeps,
   { userId, capabilities: [] }, { checkoutId, buyerUserId: userId, programKey: 'friends' }))
-const reconcile = (database, row, userId) => database.transaction(tx => reconcileProgramConversion(tx, { source: reader, fraudHost }, target(row, userId)))
+const reconcile = (database, row, userId) => database.transaction(tx => reconcileProgramConversion(tx, { source: reader, fraudHost, fraudConfig: {} }, target(row, userId)))
 const issue = (database, userId) => database.transaction(tx => issueReferralWelcome(tx, grantDeps, { userId, capabilities: [] }, { userId, policy: policy() }))
 const review = (database, admin, grant, operationId) => database.transaction(tx => reviewReferralWelcome(tx, grantDeps, admin,
   { grantId: grant.id, operationId, action: 'retry', reason: 'Original source restored' }))

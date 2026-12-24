@@ -2,13 +2,14 @@ import { welcomeRequestHash } from './identity.js'
 import { and, eq, inArray, isNull, or } from 'drizzle-orm'
 import { getTransactionIdentity, type PostgresTransaction } from '@openprim/db'
 import { bindReferralOnSignup, isSelfReferral, type BindReferralInput, evaluateReferralSignup } from '@openprim/affiliate'
+import { fraudParties } from '@openprim/affiliate/fraud'
 import { resolveProgramAttribution } from '../programs/clicks.js'
 import { programClick } from '../programs/schema.js'
 import type { Actor } from '@openprim/util/actor'
 import { referralsTable, type Referral } from '@openprim/affiliate/schema'
 import { databaseNow } from '../conversions/rows.js'
 import { after } from '../conversions/validate.js'
-import { readSignup, screeningHost } from './evidence.js'
+import { readSignup, screening } from './evidence.js'
 import { ReferralWelcomeError, safely } from './errors.js'
 import { issueGift } from './promotion.js'
 import { grantView, type GrantRow } from './rows.js'
@@ -67,13 +68,13 @@ export async function issueReferralWelcome<S extends WelcomeDbSchema>(tx: Postgr
     if (!click || click.createdAt.getTime() !== attribution.clickedAt.getTime()) throw new ReferralWelcomeError('WELCOME_INTEGRITY')
     const proof: SelectedProof = { receiptId: click.id, linkId: attribution.linkId, beneficiaryUserId: attribution.beneficiaryUserId,
       clickedAt: click.createdAt, receiptExpiresAt: click.expiresAt, ipHash: click.ipHash }
-    const host = await screeningHost(scoped, deps)
-    if (await isSelfReferral(host, { referrerUserId: attribution.beneficiaryUserId, refereeUserId: input.userId })) return exclude('SELF_REFERRAL', proof)
+    const checks = screening(scoped, deps)
+    if (isSelfReferral(await fraudParties(checks.host, { referrerUserId: attribution.beneficiaryUserId, refereeUserId: input.userId }))) return exclude('SELF_REFERRAL', proof)
     const [prior] = await scoped.select().from(referralsTable).where(eq(referralsTable.refereeUserId, input.userId)).for('update')
     if (prior && (!matchesReferral(prior, input.userId, proof) || prior.quarantinedAt !== null)) return exclude('REFERRAL_CONFLICT', proof)
     const args: BindReferralInput = { refereeUserId: input.userId, linkId: attribution.linkId, clickedAt: click.createdAt,
       refereeEmail: facts.email, refereePhone: facts.phone ?? undefined, visitorId: facts.visitorRef ?? undefined,
-      ipHash: click.ipHash, cfBotScore: facts.cfBotScore ?? undefined, host, requireScreening: true }
+      ipHash: click.ipHash, cfBotScore: facts.cfBotScore ?? undefined, ...checks, requireScreening: true }
     let binding: Referral | null = prior ?? null
     if (prior) {
       const result = await evaluateReferralSignup(scoped, args, true)

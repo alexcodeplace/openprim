@@ -1,6 +1,6 @@
 import type { PostgresTransaction } from '@openprim/db'
 import type { ProgramRewardPolicy } from '../conversions/types.js'
-import type { FraudHostStore } from '@openprim/affiliate/fraud'
+import type { AdapterConfig, FraudHostStore } from '@openprim/affiliate/fraud'
 import type { WelcomeDbSchema } from './schema.js'
 
 export interface WelcomeSignupFacts {
@@ -32,6 +32,8 @@ export interface IssueReferralWelcomeInput { userId: string; policy: ReferralWel
 export interface WelcomeDependencies<S extends WelcomeDbSchema> {
   source: WelcomeSignupReader<S>
   fraudHost(tx: PostgresTransaction<S>): FraudHostStore
+  /** Your settings for each fraud check. A check that isn't named is on. */
+  fraudConfig: Record<string, AdapterConfig>
 }
 export type WelcomeBindingState = 'accepted' | 'held' | 'excluded' | 'rejected'
 export type WelcomeIncentiveState = 'pending' | 'issued' | 'expired' | 'none'

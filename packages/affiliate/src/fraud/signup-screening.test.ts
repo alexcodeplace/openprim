@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { eq, sql } from 'drizzle-orm'
-import { bindReferralOnSignup, isReferralSettingsNotFoundError } from '../attribution.js'
+import { bindReferralOnSignup } from '../attribution.js'
 import { fraudEventsTable, referralsTable } from '../schema.js'
 import { createReferralLink, createUser, seedReferralSettings } from '../test/fixtures.js'
 import { closeTestDb, makeTestDb, resetTables, type TestDb } from '../test/pglite-db.js'
@@ -8,6 +8,7 @@ import { createPgliteFraudHostStore } from '../test/host-store-fixture.js'
 import { isFraudContextError } from './errors.js'
 import { getAdaptersForPoint, registerAdapter, resetAdaptersForTest, runFraudPipeline } from './registry.js'
 import { registerFraudAdapters, resetFraudAdapterRegistrationForTest } from './register-all.js'
+import type { AdapterConfig } from './types.js'
 
 let db: TestDb
 beforeAll(async () => { db = await makeTestDb() })
@@ -70,7 +71,7 @@ describe('required signup screening', () => {
     const link = await createReferralLink(db, owner.id)
     await db.execute(sql`UPDATE users SET email_canonical_index='duplicate@gmail.com' WHERE id=${owner.id}::uuid`)
     const input = { refereeUserId: user.id, refereeEmail: user.email, linkId: link.id,
-      host: createPgliteFraudHostStore(db), requireScreening: true }
+      host: createPgliteFraudHostStore(db), fraudConfig: {}, requireScreening: true }
     expect(await bindReferralOnSignup(db, input)).toBeNull()
     expect(await db.select().from(referralsTable)).toHaveLength(0)
     expect((await db.select().from(fraudEventsTable)).some(event => event.codes.includes('CANONICAL_EMAIL_EXISTS'))).toBe(true)
@@ -80,13 +81,13 @@ describe('required signup screening', () => {
     const owner = await createUser(db), requiredUser = await createUser(db), ordinaryUser = await createUser(db)
     const link = await createReferralLink(db, owner.id)
     const host = { ...createPgliteFraudHostStore(db),
-      async findExistingUserIdByEmailCanonical(): Promise<string | undefined> { throw new Error('private-directory-outage') } }
+      async userIdsWithEmail(): Promise<string[]> { throw new Error('private-directory-outage') } }
     const logger = vi.spyOn(console, 'error').mockImplementation(() => undefined)
     try {
-      const input = { refereeUserId: requiredUser.id, refereeEmail: requiredUser.email, linkId: link.id, host, requireScreening: true }
+      const input = { refereeUserId: requiredUser.id, refereeEmail: requiredUser.email, linkId: link.id, host, fraudConfig: {}, requireScreening: true }
       const required = await bindReferralOnSignup(db, input)
       expect(required?.quarantinedAt).toBeInstanceOf(Date)
-      const ordinary = await bindReferralOnSignup(db, { refereeUserId: ordinaryUser.id, refereeEmail: ordinaryUser.email, linkId: link.id, host })
+      const ordinary = await bindReferralOnSignup(db, { refereeUserId: ordinaryUser.id, refereeEmail: ordinaryUser.email, linkId: link.id, host, fraudConfig: {} })
       expect(ordinary?.quarantinedAt).toBeNull()
       expect(await db.select().from(referralsTable)).toHaveLength(2)
       expect(JSON.stringify(await db.select().from(fraudEventsTable))).not.toContain('private-directory-outage')
@@ -97,10 +98,9 @@ describe('required signup screening', () => {
     const owner = await createUser(db), user = await createUser(db)
     const link = await createReferralLink(db, owner.id)
     registerFraudAdapters()
-    const config = Object.fromEntries(getAdaptersForPoint('SIGNUP').map(adapter => [adapter.key, { enabled: false }]))
-    await db.execute(sql`UPDATE referral_settings SET fraud_config=${JSON.stringify(config)}::jsonb WHERE id=1`)
+    const fraudConfig = Object.fromEntries(getAdaptersForPoint('SIGNUP').map(adapter => [adapter.key, { enabled: false }]))
     const input = { refereeUserId: user.id, refereeEmail: user.email, linkId: link.id,
-      host: createPgliteFraudHostStore(db), requireScreening: true }
+      host: createPgliteFraudHostStore(db), fraudConfig, requireScreening: true }
     expect((await bindReferralOnSignup(db, input))?.quarantinedAt).toBeInstanceOf(Date)
   })
 
@@ -108,10 +108,10 @@ describe('required signup screening', () => {
     const owner = await createUser(db), user = await createUser(db)
     const link = await createReferralLink(db, owner.id)
     const original = createPgliteFraudHostStore(db)
-    const input = { refereeUserId: user.id, refereeEmail: user.email, linkId: link.id, host: original, requireScreening: true }
+    const input = { refereeUserId: user.id, refereeEmail: user.email, linkId: link.id, host: original, fraudConfig: {}, requireScreening: true }
     input.host = { ...original,
-      async getPhoneBlindIndexes(ids) { input.requireScreening = false; return original.getPhoneBlindIndexes(ids) },
-      async findExistingUserIdByEmailCanonical(): Promise<string | undefined> { throw new Error('private-source-failure') },
+      async users(ids) { input.requireScreening = false; return original.users(ids) },
+      async userIdsWithEmail(): Promise<string[]> { throw new Error('private-source-failure') },
     }
     const logger = vi.spyOn(console, 'error').mockImplementation(() => undefined)
     try { expect((await bindReferralOnSignup(db, input))?.quarantinedAt).toBeInstanceOf(Date) }
@@ -120,8 +120,8 @@ describe('required signup screening', () => {
 
   it('rejects a malformed binding flag before link or identity effects', async () => {
     const host = createPgliteFraudHostStore(db)
-    const observed = vi.spyOn(host, 'getPhoneBlindIndexes')
-    const input = { refereeUserId: crypto.randomUUID(), linkId: crypto.randomUUID(), host,
+    const observed = vi.spyOn(host, 'users')
+    const input = { refereeUserId: crypto.randomUUID(), linkId: crypto.randomUUID(), host, fraudConfig: {},
       requireScreening: 'true' as unknown as boolean }
     await expect(bindReferralOnSignup(db, input)).rejects.toSatisfy(isFraudContextError)
     expect(observed).not.toHaveBeenCalled()
@@ -160,13 +160,25 @@ describe('required signup screening', () => {
     }
   })
 
-  it('keeps absent settings fail-loud with no referral effect', async () => {
+  it('says so when the settings are missing, and stores nothing', async () => {
     const owner = await createUser(db), user = await createUser(db)
     const link = await createReferralLink(db, owner.id)
-    await db.execute(sql`DELETE FROM referral_settings`)
-    const input = { refereeUserId: user.id, refereeEmail: user.email, linkId: link.id,
-      host: createPgliteFraudHostStore(db), requireScreening: true }
-    await expect(bindReferralOnSignup(db, input)).rejects.toSatisfy(isReferralSettingsNotFoundError)
+    const input = { refereeUserId: user.id, refereeEmail: user.email, linkId: link.id, host: createPgliteFraudHostStore(db) }
+    await expect(bindReferralOnSignup(db, { ...input, fraudConfig: null as unknown as Record<string, AdapterConfig> }))
+      .rejects.toMatchObject({ code: 'FRAUD_CONTEXT_INVALID', field: 'fraudConfig' })
     expect(await db.select().from(referralsTable)).toHaveLength(0)
+  })
+
+  it('needs a function of your app only while its check is on', async () => {
+    const owner = await createUser(db), user = await createUser(db)
+    const link = await createReferralLink(db, owner.id)
+    const { users } = createPgliteFraudHostStore(db)
+    const input = { refereeUserId: user.id, refereeEmail: user.email, linkId: link.id, host: { users } }
+    await expect(bindReferralOnSignup(db, { ...input, fraudConfig: {} })).rejects.toMatchObject({
+      field: 'host.userIdsWithEmail', message: expect.stringContaining("{ 'email-canonical': { enabled: false } }") as string })
+    expect(await db.select().from(referralsTable)).toHaveLength(0)
+
+    const fraudConfig = { 'email-canonical': { enabled: false }, 'email-catchall-domain': { enabled: false } }
+    expect(await bindReferralOnSignup(db, { ...input, fraudConfig, requireScreening: true })).toMatchObject({ quarantinedAt: null })
   })
 })

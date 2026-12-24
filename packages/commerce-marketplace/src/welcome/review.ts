@@ -4,8 +4,9 @@ import type { Actor } from '@openprim/util/actor'
 import { programClick } from '../programs/schema.js'
 import { referralLinksTable, referralsTable } from '@openprim/affiliate/schema'
 import { isSelfReferral, type BindReferralInput, evaluateReferralSignup } from '@openprim/affiliate'
+import { fraudParties } from '@openprim/affiliate/fraud'
 import { databaseNow } from '../conversions/rows.js'
-import { readSignup, screeningHost } from './evidence.js'
+import { readSignup, screening } from './evidence.js'
 import { ReferralWelcomeError, safely } from './errors.js'
 import { issueGift } from './promotion.js'
 import { grantView, lockGrant, reviewView, storedPolicy, type GrantOutcome } from './rows.js'
@@ -64,12 +65,12 @@ export async function reviewReferralWelcome<S extends WelcomeDbSchema>(tx: Postg
       if (!rejected) throw new ReferralWelcomeError('WELCOME_INTEGRITY')
       outcome = { ...outcome, bindingState: 'rejected', incentiveState: 'none', reason: 'REVIEW_REJECTED' }
     } else {
-      const host = await screeningHost(scoped, deps)
-      if (await isSelfReferral(host, { referrerUserId: identity.beneficiaryUserId, refereeUserId: identity.userId })) outcome.reason = 'SELF_REFERRAL'
+      const checks = screening(scoped, deps)
+      if (isSelfReferral(await fraudParties(checks.host, { referrerUserId: identity.beneficiaryUserId, refereeUserId: identity.userId }))) outcome.reason = 'SELF_REFERRAL'
       else {
         const args: BindReferralInput = { refereeUserId: identity.userId, linkId: identity.linkId, clickedAt: grant.clickedAt,
           refereeEmail: facts.email, refereePhone: facts.phone ?? undefined, visitorId: facts.visitorRef ?? undefined,
-          ipHash: grant.ipHash, cfBotScore: facts.cfBotScore ?? undefined, host, requireScreening: true }
+          ipHash: grant.ipHash, cfBotScore: facts.cfBotScore ?? undefined, ...checks, requireScreening: true }
         const result = await evaluateReferralSignup(scoped, args, true)
         if (result.action === 'hold' || result.action === 'block') outcome.reason = result.action === 'hold' ? 'FRAUD_HOLD' : 'FRAUD_BLOCK'
         else {

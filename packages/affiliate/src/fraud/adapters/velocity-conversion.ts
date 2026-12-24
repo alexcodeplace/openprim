@@ -5,6 +5,7 @@ import { referralsTable } from '../../schema.js'
 export const velocityConversionAdapter: FraudAdapter<EarnCtx> = {
   key: 'velocity-conversion',
   points: ['EARN'],
+  needs: ['purchasedAt', 'linkStats'],
   async evaluate(ctx: EarnCtx, cfg: AdapterConfig): Promise<FraudSignal | null> {
     const minMinutes = (cfg.params?.['minMinutesToConvert'] as number | undefined) ?? 5
     const maxConversionRateThreshold =
@@ -24,7 +25,7 @@ export const velocityConversionAdapter: FraudAdapter<EarnCtx> = {
       ref = legacy
     }
 
-    const purchCreatedAt = await ctx.host.getPurchaseCreatedAt(ctx.purchaseId)
+    const purchCreatedAt = await ctx.host.purchasedAt!(ctx.purchaseId)
 
     if (ref?.createdAt && purchCreatedAt) {
       const diffMinutes = (purchCreatedAt.getTime() - ref.createdAt.getTime()) / 60_000
@@ -42,7 +43,7 @@ export const velocityConversionAdapter: FraudAdapter<EarnCtx> = {
     // Both clicks and conversions come from referral_link_stats_daily (single population),
     // summed over [CURRENT_DATE - conversionWindowDays, CURRENT_DATE - 1] — settled days only,
     // so the un-rolled-up current day is never read.
-    const stats = await ctx.host.getLinkConversionStats(ctx.referrerUserId, conversionWindowDays)
+    const stats = await ctx.host.linkStats!(ctx.referrer.id, conversionWindowDays)
 
     if (stats.clicks > 0) {
       const rate = (stats.conversions / stats.clicks) * 100

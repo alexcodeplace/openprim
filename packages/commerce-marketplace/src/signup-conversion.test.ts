@@ -15,7 +15,7 @@ import { source, paid, refunds, fraudHost, purchaseReader, BENEFICIARY, SECOND_B
 
 let db: WelcomeFixtureDb
 let unavailable = false
-const grantDeps: WelcomeDependencies<WelcomeFixtureSchema> = { source: signupReader, fraudHost: tx => signupFraudHost(tx, unavailable) }
+const grantDeps: WelcomeDependencies<WelcomeFixtureSchema> = { source: signupReader, fraudHost: tx => signupFraudHost(tx, unavailable), fraudConfig: {} }
 const commission = { resolve: ({ amountPaidMinor }: { amountPaidMinor: bigint }) => amountPaidMinor / 10n }
 const admin = { userId: ADMIN, capabilities: ['orders.manage', 'vendors.manage', 'affiliate.manage'] }
 const freeze = (userId: string, checkoutId = 'bound-checkout', programKey = 'friends') => db.transaction(tx =>
@@ -27,7 +27,7 @@ async function registered(hold = false) {
   return { ...signup, grant }
 }
 async function reconcile(id: string, userId: string, checkoutId = 'bound-checkout') {
-  return db.transaction(tx => reconcileProgramConversion(tx, { source: purchaseReader, fraudHost }, { conversionId: id, checkoutId, buyerUserId: userId }))
+  return db.transaction(tx => reconcileProgramConversion(tx, { source: purchaseReader, fraudHost, fraudConfig: {} }, { conversionId: id, checkoutId, buyerUserId: userId }))
 }
 
 beforeAll(async () => { db = await makeWelcomeFixture() })
@@ -172,13 +172,13 @@ describe('welcome durable signup-to-purchase attribution', () => {
   it('prevents the legacy settlement hook from running another earning engine for a managed signup', async () => {
     const user = await registered()
     const resolve = vi.fn(() => 0n)
-    const readCard = vi.fn(async () => undefined)
+    const users = vi.fn(async () => [])
     const result = await db.transaction(tx => processReferralEarn(tx, {
-      host: { ...signupFraudHost(tx), getUserCardFingerprint: readCard }, policy: { resolve }, fraudConfig: {},
+      host: { ...signupFraudHost(tx), users }, policy: { resolve }, fraudConfig: {},
       purchaseId: crypto.randomUUID(), buyerUserId: user.userId, amountPaidMinor: 2000n,
       platformNetMinor: 500n, matureAt: new Date() }))
     expect(result).toEqual({ earned: false, reason: 'MANAGED_PROGRAM' })
-    expect(resolve).not.toHaveBeenCalled(); expect(readCard).not.toHaveBeenCalled()
+    expect(resolve).not.toHaveBeenCalled(); expect(users).not.toHaveBeenCalled()
     expect(await db.select().from(ledgerEntries)).toHaveLength(0)
   })
 

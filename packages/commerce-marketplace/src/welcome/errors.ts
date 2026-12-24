@@ -2,7 +2,7 @@ import { isProgramConversionError } from '../conversions/errors.js'
 import { isTransactionCapabilityError } from '@openprim/db'
 import { isAccountError } from '@openprim/ledger/accounts'
 import { isPromotionError } from '@openprim/commerce-promotions'
-import { isReferralSettingsNotFoundError } from '@openprim/affiliate'
+import { isFraudContextError } from '@openprim/affiliate/fraud'
 
 const statuses = {
   WELCOME_INVALID_INPUT: 422,
@@ -33,7 +33,9 @@ export async function safely<T>(work: () => Promise<T>): Promise<T> {
   try { return await work() }
   catch (error) {
     if (isReferralWelcomeError(error) || isTransactionCapabilityError(error) || isAccountError(error)
-      || isPromotionError(error) || isReferralSettingsNotFoundError(error) || isProgramConversionError(error)) throw error
+      || isPromotionError(error) || isProgramConversionError(error)) throw error
+    // What the app gave for the fraud checks is missing or wrong, and the field says what.
+    if (isFraudContextError(error)) throw new ReferralWelcomeError('WELCOME_INVALID_INPUT', error.field)
     throw new ReferralWelcomeError('WELCOME_INTEGRITY')
   }
 }

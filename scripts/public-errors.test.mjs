@@ -28,7 +28,7 @@ const INSIDE = [
   ['uploads', ['PresignHeaderError']],
   ['util', ['BudgetExceededError', 'ConfigError', 'InvalidInstantError', 'InvalidTimeZoneError', 'CacheHeaderError', 'IdempotencyValidationError', 'PreloadError', 'RelativeUrlError', 'HtmlTemplateContextError', 'SecretBoxError']],
   // Something broke inside, such as a table, a stored value or the database.
-  ['affiliate', ['PayoutLedgerMismatchError', 'PayoutFundingMigrationError', 'ReferralSettingsNotFoundError']],
+  ['affiliate', ['PayoutLedgerMismatchError', 'PayoutFundingMigrationError']],
   ['auth', ['PasswordHasherError']],
   ['billing', ['BillingMigrateError']],
   ['commerce-cart', ['CartMigrateError']],

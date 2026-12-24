@@ -8,7 +8,7 @@ import type { PurchaseAttributionFacts, PurchaseComposition, PurchaseProgramResu
 import { lockSession, snapshot, type SessionRow } from './rows.js'
 import { programReader } from './sources.js'
 import { composition } from './config.js'
-import { PurchaseError, integrity, safely } from './errors.js'
+import { PurchaseError, integrity, invalid, safely } from './errors.js'
 import * as v from './validate.js'
 
 /** Only the existing affiliate owners interpret visitor/signup evidence and freeze a beneficiary. */
@@ -60,9 +60,11 @@ export async function reconcilePurchasePrograms<S extends PurchaseDbSchema>(tx: 
     const source = await snapshot(scoped, row)
     integrity(row.orderId !== null)
     const conversions = []
+    const { fraudHost, fraudConfig } = deps
     for (const program of source.programs) {
       integrity(program.conversionId !== null)
-      conversions.push(await reconcileProgramConversion<S>(scoped, { source: programReader(deps), fraudHost: deps.fraudHost },
+      if (!fraudHost || !fraudConfig) invalid(fraudHost ? 'fraudConfig' : 'fraudHost')
+      conversions.push(await reconcileProgramConversion<S>(scoped, { source: programReader(deps), fraudHost, fraudConfig },
         { conversionId: program.conversionId, checkoutId: row.orderId, buyerUserId: row.buyerUserId }))
     }
     return { purchaseId: row.id, conversions }

@@ -7,7 +7,7 @@ import { bindReferralOnSignup } from '@openprim/affiliate'
 import { referralsTable, fraudEventsTable } from '@openprim/affiliate/schema'
 import { programClick } from './programs/schema.js'
 import { _resetVelocityMap } from '@openprim/affiliate/security'
-import { resetAdaptersForTest, resetFraudAdapterRegistrationForTest } from '@openprim/affiliate/fraud'
+import { resetAdaptersForTest, resetFraudAdapterRegistrationForTest, type FraudHostStore } from '@openprim/affiliate/fraud'
 import { ADMIN, BENEFICIARY, SECOND_BENEFICIARY } from './test/conversion-fixture.js'
 import { usersTable } from '../../affiliate/src/test/host-store-fixture.js'
 import { issueReferralWelcome, getReferralWelcome, reviewReferralWelcome, pushWelcomeSchema,
@@ -18,7 +18,7 @@ import { makeWelcomeFixture, resetWelcomeFixture, signupReader, signupFraudHost,
 
 let db: WelcomeFixtureDb
 let unavailable = false
-const deps: WelcomeDependencies<WelcomeFixtureSchema> = { source: signupReader, fraudHost: tx => signupFraudHost(tx, unavailable) }
+const deps: WelcomeDependencies<WelcomeFixtureSchema> = { source: signupReader, fraudHost: tx => signupFraudHost(tx, unavailable), fraudConfig: {} }
 const admin = { userId: ADMIN, capabilities: ['orders.manage', 'vendors.manage', 'affiliate.manage'] }
 const issue = (userId: string, policy: ReferralWelcomePolicy = welcomePolicy()) => db.transaction(tx => issueReferralWelcome(tx, deps, { userId, capabilities: [] }, { userId, policy }))
 const view = (row: ReferralWelcome) => getReferralWelcome(db, { userId: row.userId, capabilities: [] }, { userId: row.userId, programKey: row.programKey })
@@ -155,7 +155,7 @@ describe('welcome grant composition', () => {
     const [click] = await db.select().from(programClick).where(eq(programClick.id, source.receiptId))
     const binding = await db.transaction(tx => bindReferralOnSignup(tx, { refereeUserId: source.userId,
       refereeEmail: `${source.userId}@example.com`, linkId: source.link.id, clickedAt: click!.createdAt,
-      host: signupFraudHost(tx), requireScreening: true }))
+      host: signupFraudHost(tx), fraudConfig: {}, requireScreening: true }))
     expect(binding?.quarantinedAt).toBeNull()
     unavailable = true
     const logger = vi.spyOn(console, 'error').mockImplementation(() => undefined)
@@ -171,26 +171,24 @@ describe('welcome grant composition', () => {
     const [click] = await db.select().from(programClick).where(eq(programClick.id, source.receiptId))
     const original = await db.transaction(tx => bindReferralOnSignup(tx, { refereeUserId: source.userId,
       refereeEmail: `${source.userId}@example.com`, linkId: source.link.id, clickedAt: click!.createdAt,
-      host: signupFraudHost(tx), requireScreening: true }))
+      host: signupFraudHost(tx), fraudConfig: {}, requireScreening: true }))
     const grant = await issue(source.userId)
     expect(grant).toMatchObject({ referralId: original!.id, bindingState: 'accepted', incentiveState: 'issued' })
     expect(await db.select().from(referralsTable)).toHaveLength(1)
     expect((await db.select().from(referralsTable))[0]?.ipHashReferee).toBe('0123456789abcdef')
   })
 
-  it('binds class-based host methods while validating the current fraud configuration', async () => {
+  it('takes a host store that is an object of a class', async () => {
     const source = await newSignup(db)
     const grant = await db.transaction(tx => {
-      const original = signupFraudHost(tx)
-      const { getFraudConfig, findExistingUserIdByEmailCanonical, ...rest } = original
-      class HostWithPrivateState {
-        #config = getFraudConfig.bind(original)
-        #lookup = findExistingUserIdByEmailCanonical.bind(original)
-        getFraudConfig() { return this.#config() }
-        findExistingUserIdByEmailCanonical(email: string) { return this.#lookup(email) }
+      const store = signupFraudHost(tx) as Required<FraudHostStore>
+      class Host {
+        #store = store
+        users(ids: string[]) { return this.#store.users(ids) }
+        userIdsWithEmail(email: string) { return this.#store.userIdsWithEmail(email) }
+        signupsByDomain(domain: string, hours: number) { return this.#store.signupsByDomain(domain, hours) }
       }
-      const host = Object.assign(new HostWithPrivateState(), rest)
-      return issueReferralWelcome(tx, { source: signupReader, fraudHost: () => host }, { userId: source.userId, capabilities: [] }, { userId: source.userId, policy: welcomePolicy() })
+      return issueReferralWelcome(tx, { source: signupReader, fraudHost: () => new Host(), fraudConfig: {} }, { userId: source.userId, capabilities: [] }, { userId: source.userId, policy: welcomePolicy() })
     })
     expect(grant.bindingState).toBe('accepted')
     expect(grant.incentiveState).toBe('issued')
@@ -198,8 +196,9 @@ describe('welcome grant composition', () => {
 
   it('rejects malformed configured screening before storing a grant or coupon', async () => {
     const source = await newSignup(db)
-    await db.execute(sql`UPDATE referral_settings SET fraud_config='{"email-canonical":{"enabled":"yes"}}'::jsonb WHERE id=1`)
-    await expect(issue(source.userId)).rejects.toMatchObject({ code: 'WELCOME_INTEGRITY' })
+    const fraudConfig = { 'email-canonical': { enabled: 'yes' as unknown as boolean } }
+    await expect(db.transaction(tx => issueReferralWelcome(tx, { ...deps, fraudConfig }, { userId: source.userId, capabilities: [] }, { userId: source.userId, policy: welcomePolicy() })))
+      .rejects.toMatchObject({ code: 'WELCOME_INVALID_INPUT', field: 'fraudConfig' })
     expect(await db.select().from(welcomeGrant)).toHaveLength(0)
     expect(await db.select().from(referralsTable)).toHaveLength(0)
     expect(await db.select().from(promo)).toHaveLength(0)

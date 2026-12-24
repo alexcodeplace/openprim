@@ -1,0 +1,53 @@
+---
+"@openprim/affiliate": minor
+"@openprim/commerce-marketplace": minor
+---
+
+The fraud checks ask your app for the partner and the buyer once, in one call. A check that is switched off no longer needs its function, and the settings are a value that you pass.
+
+**`FraudHostStore` from `@openprim/affiliate/fraud`**
+
+| Before | After |
+| --- | --- |
+| `getUserPhoneIndex(id)`, `getUserIdentityRingFields(id)`, `getPhoneBlindIndexes(ids)`, `getUserCardFingerprint(id)`, `listReferrerCardFingerprints(id)` | `users(ids)`, which gives `[{ id, phoneIndex, emailIndex, cardFingerprints }]`. Say null for what you don't know, and leave out users who don't exist |
+| `emailCanonicalIndex` | `emailIndex`, with the same value |
+| `findExistingUserIdByEmailCanonical(email)`, one ID or undefined | `userIdsWithEmail(email)`, all IDs with this address |
+| `countDistinctReferrersForRefereeCardFingerprint(fingerprint, exceptUserId)` | `userIdsWithCard(fingerprint)`, all IDs with this card. Who referred them is in our own tables |
+| `countSignupsByEmailDomainInWindow(domain, hours)` | `signupsByDomain(domain, hours)` |
+| `getPurchaseCreatedAt(purchaseId)` | `purchasedAt(purchaseId)` |
+| `getLinkConversionStats(userId, days)` | `linkStats(userId, days)` |
+| `getFraudConfig()` | gone. Pass `fraudConfig`, see below |
+| types `UserIdentityRingFields`, `PhoneBlindIndexRow`, `LinkConversionStats` | `FraudUser`, `FraudUser`, `LinkStats` |
+
+All of them but `users` are optional now: `userIdsWithEmail` belongs to the check `email-canonical`, `signupsByDomain` to `email-catchall-domain`, `userIdsWithCard` to `payment-instrument`, `purchasedAt` and `linkStats` to `velocity-conversion`. When a check is on and its function is missing, you get an error that names both.
+
+**Calls**
+
+| Before | After |
+| --- | --- |
+| `bindReferralOnSignup(db, { …, host })` and `evaluateReferralSignup(db, { …, host }, required)` | `{ …, host, fraudConfig }` |
+| `ReferralSettingsNotFoundError`, `isReferralSettingsNotFoundError` | gone. Without `fraudConfig` you get a `FraudContextError` with `field: 'fraudConfig'` |
+| `await isSelfReferral(host, { referrerUserId, refereeUserId })` | `isSelfReferral(await fraudParties(host, { referrerUserId, refereeUserId }))`, with `fraudParties` from `@openprim/affiliate/fraud` |
+| `reconcileProgramConversion(tx, { source, fraudHost }, …)` from `@openprim/commerce-marketplace/conversions` | `{ source, fraudHost, fraudConfig }` |
+| `issueReferralWelcome` and `reviewReferralWelcome` with `{ source, fraudHost }` from `@openprim/commerce-marketplace/welcome` | `{ source, fraudHost, fraudConfig }` |
+| `fraudHost` in the `PurchaseComposition` of `@openprim/commerce-marketplace/purchase` | `fraudHost` and `fraudConfig`. Leave out both when `programs` is empty |
+| `getUserVisitorReference(id)` in `ProgramFraudHostStore` | `visitorRef` in what `users(ids)` gives |
+
+**Checks of your own, with `registerAdapter`**
+
+| Before | After |
+| --- | --- |
+| `ctx.referrerUserId`, `ctx.refereeUserId` at `EARN` | `ctx.referrer.id`, `ctx.referee.id` |
+| `ctx.cardFingerprintReferrer`, `ctx.cardFingerprintReferee` | `ctx.referrer.cardFingerprints`, `ctx.referee.cardFingerprints` |
+| `ctx.referrerEmailCanonical`, `ctx.refereeEmailCanonical` | `ctx.referrer.emailIndex`, `ctx.referee.emailIndex` |
+| `ctx.refereeEmail`, `ctx.refereePhone` at `EARN` | gone, nothing filled them. At `SIGNUP` they stay |
+| `ProgramEarnCtx` with `evidence` and `countBuyersWithIp`, when you run the checks for a program yourself | also `countReferrersOf(userIds)` |
+
+What the checks find differently:
+
+- `payment-instrument` looks at all cards of the buyer, not only at the first one.
+- `email-canonical` finds an earlier account with the same address also when your app names the new account first.
+- When `users` fails while a commission is booked, `processReferralEarn` throws and nothing is saved, so the next try can book it. Before, some of these errors put the referral on hold.
+- A reward that waits with the reason `FRAUD_CONFIG_MISSING` is checked again when you reconcile it. New rewards don't get this reason.
+
+The tables stay as they are.

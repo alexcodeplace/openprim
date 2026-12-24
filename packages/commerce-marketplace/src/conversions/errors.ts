@@ -1,4 +1,5 @@
 import { isTransactionCapabilityError } from '@openprim/db'
+import { isFraudContextError } from '@openprim/affiliate/fraud'
 import { isAccountError } from '@openprim/ledger/accounts'
 
 const statuses = {
@@ -31,6 +32,8 @@ export async function safely<T>(work: () => Promise<T>): Promise<T> {
   try { return await work() }
   catch (error) {
     if (isProgramConversionError(error) || isAccountError(error) || isTransactionCapabilityError(error)) throw error
+    // What the app gave for the fraud checks is missing or wrong, and the field says what.
+    if (isFraudContextError(error)) throw new ProgramConversionError('CONVERSION_INVALID_INPUT', error.field)
     throw new ProgramConversionError('CONVERSION_INTEGRITY')
   }
 }

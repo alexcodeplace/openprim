@@ -7,6 +7,7 @@ import type { Address } from '@openprim/commerce-fulfillment'
 import type { ShippingService } from '@openprim/commerce-fulfillment/shipping'
 import type { ManualShipmentCommand } from '../manual.js'
 import type { CommissionPolicy } from '@openprim/affiliate'
+import type { AdapterConfig } from '@openprim/affiliate/fraud'
 import type { ProgramConversion, ProgramFraudHostStore, ProgramRewardPolicy } from '../conversions.js'
 import type { TaxRateEvidence } from '@openprim/tax/line-pricing'
 import type { PurchaseDbSchema } from './schema.js'
@@ -71,7 +72,9 @@ export interface PurchaseComposition<S extends PurchaseDbSchema> {
   markets: readonly PurchaseMarket[]
   programs: readonly PurchaseRewardProgram[]
   commission: CommissionPolicy
-  fraudHost(tx: PostgresTransaction<S>): ProgramFraudHostStore
+  /** For the fraud checks of `programs`. Without programs you need neither of the two. */
+  fraudHost?(tx: PostgresTransaction<S>): ProgramFraudHostStore
+  fraudConfig?: Record<string, AdapterConfig>
 }
 export interface PreparePurchaseInput {
   operationId: string

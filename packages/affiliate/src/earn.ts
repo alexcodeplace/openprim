@@ -3,7 +3,7 @@ import { FraudContextError } from './fraud/errors.js'
  * EARN entry point — fraud gate fail-closed → computeCommission → accrueCommission.
  *
  * Referral earn (runReferralEarn) — fraud gate ordering composed with
- * the module commission/accrual seams. Host data routes through FraudHostStore only.
+ * the module commission/accrual seams.
  */
 import { eq } from 'drizzle-orm'
 import type { PostgresTransaction } from '@openprim/db'
@@ -11,7 +11,7 @@ import type { LedgerSchema } from '@openprim/ledger'
 import type { VestingSchema } from '@openprim/ledger/vesting'
 import { accrueCommission, appendAffiliateLedgerEntry, type AccrueCommissionState } from './accrual.js'
 import { computeCommission, type CommissionPolicy } from './commission.js'
-import type { FraudHostStore } from './fraud/host-store.js'
+import { fraudParties, type FraudHostStore } from './fraud/host-store.js'
 import { runFraudPipeline } from './fraud/registry.js'
 import type { AdapterConfig } from './fraud/types.js'
 import { referralLinksTable, referralsTable, type AffiliateSchema } from './schema.js'
@@ -83,21 +83,17 @@ export async function processReferralEarn<
   if (link.programKey !== null) return { earned: false, reason: 'MANAGED_PROGRAM' }
   if (refRow.quarantinedAt) return { earned: false, reason: 'QUARANTINED' }
 
-  const cardFingerprintReferee = await input.host.getUserCardFingerprint(input.buyerUserId)
-  const referrerFingerprints = await input.host.listReferrerCardFingerprints(refRow.referrerUserId)
+  const parties = await fraudParties(input.host, { referrerUserId: refRow.referrerUserId, refereeUserId: input.buyerUserId })
 
   const earnCtx = {
     db: tx,
     host: input.host,
+    ...parties,
     referralId: refRow.id,
-    referrerUserId: refRow.referrerUserId,
-    refereeUserId: input.buyerUserId,
     purchaseId: input.purchaseId,
     platformNetAgorot: platformNetToCtx(input.platformNetMinor),
     visitorIdReferee: refRow.visitorIdReferee ?? undefined,
     visitorIdReferrer: refRow.visitorIdReferrer ?? undefined,
-    cardFingerprintReferee: cardFingerprintReferee ?? undefined,
-    cardFingerprintReferrer: referrerFingerprints[0] ?? undefined,
   }
 
   const { action } = await runFraudPipeline({
