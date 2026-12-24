@@ -20,6 +20,7 @@ import { createDefaultExtensions, type EditorExtensionConfig } from './extension
 import { buildPreviewDocument } from './preview.js'
 import { RichTextEditor } from './RichTextEditor'
 import { useStableExtensionConfig } from './stable-extensions'
+import { textsFor, type EditorTexts } from './texts'
 import type {
   EditorWidgetError,
   EditorWidgetMediaItem,
@@ -30,14 +31,14 @@ const TAB_CLASSES =
   'EditorWidget-tab inline-flex min-h-[var(--openprim-touch-min)] items-center justify-center rounded-md border border-transparent px-3 text-sm text-[var(--openprim-color-fg)] data-[state=inactive]:bg-[var(--openprim-color-surface)] data-[state=inactive]:hover:bg-[var(--openprim-color-surface-raised)] data-[state=active]:bg-[var(--openprim-color-accent)] data-[state=active]:text-[var(--openprim-color-accent-fg)] forced-colors:data-[state=active]:border-current forced-colors:data-[state=active]:outline forced-colors:data-[state=active]:outline-2 focus-visible:outline-[length:var(--openprim-focus-ring-width)] focus-visible:outline-[color:var(--openprim-focus-ring-color)] focus-visible:outline-offset-[var(--openprim-focus-ring-offset)]'
 
 const FORMATTING_ITEMS = [
-  { label: 'Bold', text: 'B', shortcut: 'Control+B Meta+B' },
-  { label: 'Italic', text: 'I', shortcut: 'Control+I Meta+I' },
-  { label: 'Heading 2 (H2)', text: 'H2' },
-  { label: 'Bullet list', text: 'List' },
+  { label: 'bold', text: 'B', shortcut: 'Control+B Meta+B' },
+  { label: 'italic', text: 'I', shortcut: 'Control+I Meta+I' },
+  { label: 'heading', text: 'H2' },
+  { label: 'list', text: '•' },
 ] as const
 
 type FormattingItem = {
-  label: string
+  label: 'bold' | 'italic' | 'heading' | 'list'
   text: string
   shortcut?: string
   pressed: boolean
@@ -72,6 +73,7 @@ function FormattingToolbar({
   ariaLabel,
   dir,
   media,
+  texts,
   reportError,
   reportStatus,
 }: {
@@ -79,6 +81,7 @@ function FormattingToolbar({
   ariaLabel: string
   dir: 'ltr' | 'rtl'
   media: EditorWidgetProps['media']
+  texts: EditorTexts
   reportError(error: EditorWidgetError): void
   reportStatus(message: string): void
 }) {
@@ -145,12 +148,12 @@ function FormattingToolbar({
 
   function insertMedia(item: EditorWidgetMediaItem): boolean {
     if (!validMediaItem(item)) {
-      reportError(createEditorWidgetError('invalid_media', 'The selected image is invalid.'))
+      reportError(createEditorWidgetError('invalid_media', texts.imageInvalid))
       return false
     }
 
     if (!editor || editor.schema.nodes.image === undefined) {
-      reportError(createEditorWidgetError('media_insert_failed', 'The selected image could not be inserted.'))
+      reportError(createEditorWidgetError('media_insert_failed', texts.imageFailed))
       return false
     }
 
@@ -169,14 +172,14 @@ function FormattingToolbar({
         .run()
 
       if (!inserted) {
-        reportError(createEditorWidgetError('media_insert_failed', 'The selected image could not be inserted.'))
+        reportError(createEditorWidgetError('media_insert_failed', texts.imageFailed))
         return false
       }
 
-      reportStatus('Image inserted.')
+      reportStatus(texts.imageInserted)
       return true
     } catch {
-      reportError(createEditorWidgetError('media_insert_failed', 'The selected image could not be inserted.'))
+      reportError(createEditorWidgetError('media_insert_failed', texts.imageFailed))
       return false
     }
   }
@@ -193,7 +196,7 @@ function FormattingToolbar({
         className="EditorWidget-toolbar flex max-w-full overflow-x-auto rounded-md"
         data-editor-widget-part="formatting-toolbar"
         role="toolbar"
-        aria-label={`${ariaLabel} formatting`}
+        aria-label={texts.formatting(ariaLabel)}
         aria-orientation="horizontal"
         onKeyDown={moveFocus}
       >
@@ -206,7 +209,7 @@ function FormattingToolbar({
             className={FORMAT_BUTTON_CLASSES}
             data-editor-widget-part="format-button"
             type="button"
-            aria-label={item.label}
+            aria-label={texts[item.label]}
             aria-keyshortcuts={item.shortcut}
             aria-pressed={item.pressed}
             disabled={editor === null}
@@ -249,8 +252,10 @@ export function EditorWidget({
   'aria-describedby': ariaDescribedBy,
   media,
   onError,
+  texts: ownTexts,
   className,
 }: EditorWidgetProps) {
+  const texts = textsFor(ownTexts)
   const instanceId = useId()
   const labelId = `${instanceId}-label`
   const writeTabId = `${instanceId}-write-tab`
@@ -314,7 +319,7 @@ export function EditorWidget({
 
       {!readOnly ? (
         <p className="EditorWidget-hint m-0 text-sm text-[var(--openprim-color-fg-muted)]">
-          Shortcuts: Control/Command+B and Control/Command+I.
+          {texts.shortcuts}
         </p>
       ) : null}
 
@@ -322,7 +327,7 @@ export function EditorWidget({
         <div
           className="EditorWidget-tabList inline-flex w-fit max-w-full gap-1 rounded-md bg-[var(--openprim-color-surface)] p-1"
           role="tablist"
-          aria-label={`${ariaLabel} view`}
+          aria-label={texts.view(ariaLabel)}
         >
           <button
             ref={writeTab}
@@ -339,7 +344,7 @@ export function EditorWidget({
             onClick={() => setActiveTab('write')}
             onKeyDown={onTabKeyDown}
           >
-            Write
+            {texts.write}
           </button>
           <button
             ref={previewTab}
@@ -356,7 +361,7 @@ export function EditorWidget({
             onClick={() => setActiveTab('preview')}
             onKeyDown={onTabKeyDown}
           >
-            Preview
+            {texts.preview}
           </button>
         </div>
 
@@ -388,6 +393,7 @@ export function EditorWidget({
                     ariaLabel={ariaLabel}
                     dir={dir}
                     media={media}
+                    texts={texts}
                     reportError={reportError}
                     reportStatus={announce}
                   />
@@ -411,7 +417,7 @@ export function EditorWidget({
             <iframe
               className="EditorWidget-preview block min-h-[calc(var(--openprim-touch-min)*8)] w-full rounded-md border border-[var(--openprim-color-border)] bg-[var(--openprim-color-surface)] focus-visible:outline-[length:var(--openprim-focus-ring-width)] focus-visible:outline-[color:var(--openprim-focus-ring-color)] focus-visible:outline-offset-[var(--openprim-focus-ring-offset)]"
               data-editor-widget-part="preview"
-              title={`${ariaLabel} preview`}
+              title={texts.previewOf(ariaLabel)}
               sandbox=""
               referrerPolicy="no-referrer"
               tabIndex={0}

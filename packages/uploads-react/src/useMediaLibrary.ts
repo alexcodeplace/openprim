@@ -13,7 +13,7 @@ export interface UseMediaLibraryResult extends Omit<List<MediaItem>, 'setItems'>
 }
 
 /** The files of your library, page by page. */
-export function useMediaLibrary(client: MediaClient, { limit, initialData }: MediaLibraryOptions = {}): UseMediaLibraryResult {
+export function useMediaLibrary(client: MediaClient, { limit, ...options }: MediaLibraryOptions = {}): UseMediaLibraryResult {
   const [notRemoved, setNotRemoved] = useState<Error | null>(null)
   const { setItems, error, ...list } = useList(
     ({ cursor }) => {
@@ -21,7 +21,7 @@ export function useMediaLibrary(client: MediaClient, { limit, initialData }: Med
       return client.list({ cursor, limit })
     },
     [limit],
-    { initialData },
+    options,
   )
   const { run: remove } = useCall(async (key: string) => {
     setNotRemoved(null)

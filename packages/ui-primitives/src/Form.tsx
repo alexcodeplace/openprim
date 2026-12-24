@@ -9,6 +9,8 @@ export interface FormProps extends Omit<React.FormHTMLAttributes<HTMLFormElement
   onSubmit(data: FormData, event: React.FormEvent<HTMLFormElement>): unknown
   /** The message when it has worked, such as "Settings saved". */
   done?: string
+  /** The message when it has failed, and the error has no words of its own. */
+  failed?: string
 }
 
 const CONTROL = ['input:not([type="hidden"])', 'textarea', 'select', 'button', '[contenteditable="true"]'].map((control) => `${control}:not([aria-hidden="true"]):not(:disabled)`).join(',')
@@ -20,7 +22,7 @@ interface Failure {
 }
 
 /** The errors with a place in this form go there, and all the others into the message at the end. */
-function readFailure(error: unknown, form: HTMLFormElement): Failure {
+function readFailure(error: unknown, form: HTMLFormElement, failed?: string): Failure {
   const given = (error as { fields?: unknown } | null)?.fields
   const fields = (Array.isArray(given) ? given : []).filter(
     (each): each is { field: string; message: string } => typeof each?.field === 'string' && typeof each.message === 'string',
@@ -28,7 +30,7 @@ function readFailure(error: unknown, form: HTMLFormElement): Failure {
   const names = new Set(placesIn(form).map((place) => place.dataset.field))
   const elsewhere = fields.filter(({ field }) => !names.has(field)).map(({ message }) => message)
   return {
-    message: [...new Set([errorText(error), ...elsewhere])].join(' '),
+    message: [...new Set([errorText(error, failed), ...elsewhere])].join(' '),
     errors: Object.fromEntries(fields.filter(({ field }) => names.has(field)).reverse().map(({ field, message }) => [field, message])),
   }
 }
@@ -37,7 +39,7 @@ function readFailure(error: unknown, form: HTMLFormElement): Failure {
  * A form that saves. While it does, its button waits and nothing is sent twice. An error of the server shows up at the field with its
  * name, and the first of them gets the focus.
  */
-export const Form = React.forwardRef<HTMLFormElement, FormProps>(({ onSubmit, done, children, className, ...props }, ref) => {
+export const Form = React.forwardRef<HTMLFormElement, FormProps>(({ onSubmit, done, failed, children, className, ...props }, ref) => {
   const toasts = React.useContext(ToastContext)
   const own = React.useRef<HTMLFormElement | null>(null)
   const running = React.useRef(false)
@@ -69,7 +71,7 @@ export const Form = React.forwardRef<HTMLFormElement, FormProps>(({ onSubmit, do
       if (toasts) toasts.toast({ title: done, tone: 'success' })
       else setWorked(true)
     } catch (error) {
-      if (!wasStopped(error)) setFailure(readFailure(error, form))
+      if (!wasStopped(error)) setFailure(readFailure(error, form, failed))
     } finally {
       running.current = false
       setPending(false)

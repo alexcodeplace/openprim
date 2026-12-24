@@ -7,14 +7,14 @@ import { reviveProduct, reviveProductPage } from './revive.js'
 /** Who looks at the product, and what your server has loaded already. */
 export type ProductOptions = Partial<ReadOpts> & LoadOptions<Product | null>
 
-function useProduct(load: (opts: ReadOpts) => Promise<unknown>, key: string, { initialData, ...opts }: ProductOptions): Loaded<Product | null> {
+function useProduct(load: (opts: ReadOpts) => Promise<unknown>, key: string, { initialData, keepData, ...opts }: ProductOptions): Loaded<Product | null> {
   return useLoad(
     async () => {
       const product = await load({ ...opts, audience: opts.audience ?? 'public' })
       return product === null ? null : reviveProduct(product)
     },
     [key, JSON.stringify(opts)],
-    { initialData },
+    { initialData, keepData },
   )
 }
 
@@ -35,16 +35,17 @@ export interface ProductList extends List<Product> {
 
 /** Products, page by page. Another `filter` starts again with the first page. */
 export function useProductList(client: CatalogClient, filter: CatalogFilter, options?: LoadOptions<Page<Product>>): ProductList {
-  const [total, setTotal] = useState(options?.initialData?.total)
+  const key = JSON.stringify(filter)
+  const [counted, setCounted] = useState({ key, total: options?.initialData?.total })
   const list = useList(
     async ({ cursor, signal }) => {
       // One count is enough, so only the first page asks for it.
       const page = reviveProductPage(await client.listProducts(cursor ? { ...filter, cursor, total: undefined } : filter))
-      if (!cursor && !signal.aborted) setTotal(page.total)
+      if (!cursor && !signal.aborted) setCounted({ key, total: page.total })
       return page
     },
-    [JSON.stringify(filter)],
+    [key],
     options,
   )
-  return { ...list, total }
+  return { ...list, total: counted.key === key || (options?.keepData && list.loading) ? counted.total : undefined }
 }

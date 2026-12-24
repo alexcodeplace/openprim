@@ -31,7 +31,25 @@ function nextToastId(): string {
   return globalThis.crypto?.randomUUID?.() ?? `toast-${Math.random().toString(36).slice(2)}`
 }
 
-export function ToastProvider({ children }: { children: React.ReactNode }) {
+/** What screen readers say around the messages. */
+export interface ToastTexts {
+  /** Before each message. */
+  message: string
+  /** The place where they stand. `{hotkey}` is the key that goes there. */
+  messages: string
+  close: string
+}
+
+const TEXTS: ToastTexts = { message: 'Notification', messages: 'Notifications ({hotkey})', close: 'Dismiss notification' }
+
+export interface ToastProviderProps {
+  children: React.ReactNode
+  /** Your own words, for example in another language. */
+  texts?: Partial<ToastTexts>
+}
+
+export function ToastProvider({ children, texts: ownTexts }: ToastProviderProps) {
+  const texts = { ...TEXTS, ...ownTexts }
   const direction = useDirection()
   const [toasts, setToasts] = React.useState<ToastRecord[]>([])
 
@@ -56,12 +74,13 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
   const value = React.useMemo(() => ({ toast, dismiss }), [toast, dismiss])
   return (
     <ToastContext.Provider value={value}>
-      <RadixToast.Provider swipeDirection={direction === 'rtl' ? 'left' : 'right'}>
+      <RadixToast.Provider label={texts.message} swipeDirection={direction === 'rtl' ? 'left' : 'right'}>
         {children}
         {toasts.map((item) => (
-          <ToastItem key={item.id} item={item} onOpenChange={handleOpenChange} />
+          <ToastItem key={item.id} item={item} close={texts.close} onOpenChange={handleOpenChange} />
         ))}
         <RadixToast.Viewport
+          label={texts.messages}
           dir={direction}
           className="fixed bottom-0 end-0 z-50 flex max-h-screen w-full flex-col-reverse gap-2 p-4 sm:max-w-sm"
         />
@@ -72,9 +91,11 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
 
 function ToastItem({
   item,
+  close,
   onOpenChange,
 }: {
   item: ToastRecord
+  close: string
   onOpenChange: (id: string, open: boolean) => void
 }) {
   const tone = item.tone ?? 'neutral'
@@ -93,7 +114,7 @@ function ToastItem({
         <RadixToast.Description className="text-sm opacity-90">{item.description}</RadixToast.Description>
       ) : null}
       <RadixToast.Close
-        aria-label="Dismiss notification"
+        aria-label={close}
         className="absolute end-2 top-2 rounded-sm text-inherit opacity-70 hover:bg-[var(--openprim-neutral-a3)] active:bg-[var(--openprim-neutral-a4)] focus-visible:outline-[length:var(--openprim-focus-ring-width)] focus-visible:outline-[color:var(--openprim-focus-ring-color)] focus-visible:outline-offset-[var(--openprim-focus-ring-offset)]"
       >
         ×

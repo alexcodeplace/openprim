@@ -118,6 +118,16 @@ describe('QueryBoundary', () => {
     expect(screen.getByTestId('refresh-signal')).toBeTruthy()
   })
 
+  it('takes your words for new data and for a lost connection', async () => {
+    const texts = { updated: 'aktualisiert', offline: 'Keine Verbindung' }
+    const show = (query: object) => <QueryBoundary query={{ data: 'Bestellung', loading: false, error: null, ...query }} texts={texts}>{(data) => <p>{data}</p>}</QueryBoundary>
+    const { rerender } = render(show({ loading: true }))
+    rerender(show({ loading: false }))
+    expect(await screen.findByText('aktualisiert')).toHaveAttribute('role', 'status')
+    rerender(<QueryBoundary query={{ data: 'Bestellung', isPending: false, isError: false, isPaused: true, refetch: () => {} }} texts={texts}>{(data) => <p>{data}</p>}</QueryBoundary>)
+    expect(screen.getByText('Keine Verbindung')).toBeTruthy()
+  })
+
   it('announces "updated" via the polite live region on a fetch to settle transition', async () => {
     const { rerender } = render(
       <QueryBoundary query={query({ data: 'Settled rows', isFetching: true, isStale: true })}>

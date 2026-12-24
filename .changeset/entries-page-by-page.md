@@ -8,6 +8,7 @@
 |---|---|
 | `const { nextCursor } = useContentList(client, query)` | `hasMore` and `loadMore()`, which adds the next page to `items` |
 | `useContentList(client, { ...query, cursor: nextCursor })` for the next page | `loadMore()`. `cursor` and `page` in the query still say where the list starts |
+| the old entries stay while another `query` loads | they go at once. `useContentList(client, query, { keepData: true })` keeps them while the new ones load |
 | `const { loading } = useContentEntry(client, entry)` | `const { pending } = useContentEntry(client, entry)` |
 
 - `total` and `statusCounts` are as before, and are counted once and not with every page.

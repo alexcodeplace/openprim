@@ -109,6 +109,13 @@ describe('Button', () => {
     expect(screen.getByText('Saved')).toBeTruthy()
   })
 
+  it('takes your words for an error without any, and for the button that closes the message', async () => {
+    render(<ToastProvider texts={{ close: 'Schließen' }}><Button failed="Das ging nicht." onClick={async () => { throw new Error() }}>Speichern</Button></ToastProvider>)
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Speichern' })) })
+    expect(await screen.findByText('Das ging nicht.')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Schließen' })).toBeTruthy()
+  })
+
   it('says at once that `done` needs a place for its message', () => {
     expect(() => render(<Button done="Saved">Save</Button>)).toThrow(/needs a <ToastProvider>/)
   })
