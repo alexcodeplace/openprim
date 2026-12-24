@@ -65,6 +65,18 @@ describe('brevo', () => {
     )
   })
 
+  it('does not follow a redirect, so the key stays with Brevo', async () => {
+    const adapter = (fetchImpl: typeof fetch) => brevo({
+      apiKey: 'key', fetch: fetchImpl, senderEmail: 'news@example.com', complianceStore: createMemoryComplianceStore(),
+    })
+    for (const status of [301, 302, 303, 307, 308]) {
+      const fetchImpl = vi.fn<typeof fetch>(async () => new Response(null, { status, headers: { location: 'https://elsewhere.invalid/' } }))
+      await expect(adapter(fetchImpl).lists()).rejects.toMatchObject({ name: 'MarketingProviderError', retryable: false })
+      expect(fetchImpl).toHaveBeenCalledTimes(1)
+      expect(fetchImpl.mock.calls[0]![1]?.redirect).toBe('manual')
+    }
+  })
+
   it('classifies native double-opt-in errors', async () => {
     const fetchImpl = createFetchMock({
       '/contacts/doubleOptinConfirmation': () =>

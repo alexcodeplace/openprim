@@ -64,6 +64,8 @@ export function sendgrid<M extends MailMessage = PlainMailMessage>(apiKey: strin
       try {
         response = await fetchImpl(SENDGRID_URL, {
           method: 'POST',
+          // SendGrid answers itself. A redirect is an error, and the key and the email go nowhere else.
+          redirect: 'manual',
           headers: {
             authorization: `Bearer ${apiKey}`,
             'content-type': 'application/json',
