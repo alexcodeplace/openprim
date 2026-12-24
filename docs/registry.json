@@ -2007,6 +2007,9 @@
           "name": "."
         },
         {
+          "name": "actor"
+        },
+        {
           "name": "budget"
         },
         {

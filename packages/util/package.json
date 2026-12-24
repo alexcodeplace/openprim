@@ -35,6 +35,11 @@
       "import": "./dist/index.js",
       "default": "./dist/index.js"
     },
+    "./actor": {
+      "types": "./dist/actor.d.ts",
+      "import": "./dist/actor.js",
+      "default": "./dist/actor.js"
+    },
     "./crypto": {
       "types": "./dist/crypto.d.ts",
       "import": "./dist/crypto.js",

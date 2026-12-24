@@ -113,7 +113,7 @@ export async function handleInbox(request: Request, options: HandleInboxOptions)
   try {
     response = await answerTo(request, options, answer)
   } catch (error) {
-    response = errorResponse(error, { ...TEXTS, ...options.texts }, options.report)
+    response = errorResponse(error, { ...TEXTS, ...options.texts }, { report: options.report })
   }
   for (const [name, value] of answer) response.headers.append(name, value)
   return response
