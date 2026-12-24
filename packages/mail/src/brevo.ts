@@ -35,6 +35,8 @@ export function brevo<M extends MailMessage = PlainMailMessage>(apiKey: string, 
       try {
         response = await fetchImpl(BREVO_URL, {
           method: 'POST',
+          // Brevo answers itself. A redirect is an error, and the key and the email go nowhere else.
+          redirect: 'manual',
           headers: {
             'api-key': apiKey,
             'content-type': 'application/json',

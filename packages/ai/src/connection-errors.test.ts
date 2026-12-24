@@ -59,6 +59,22 @@ describe.each(makers.slice(0, 2))('%s', (_name, make) => {
   })
 })
 
+describe.each(makers.slice(0, 2))('%s', (provider, make) => {
+  it.each([301, 302, 303, 307, 308])('does not follow a redirect (%s), so the key stays with the provider', async (status) => {
+    const cancel = vi.fn(async () => undefined)
+    const fetch = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) =>
+      new Response(new ReadableStream({ cancel }), { status, headers: { location: 'https://elsewhere.invalid/' } }))
+    vi.stubGlobal('fetch', fetch)
+    const adapter: AIAdapter = make('synthetic-key')
+    const failure = await adapter.call(req).catch((thrown: unknown) => thrown)
+    expect(failure).toBeInstanceOf(FatalError)
+    expect(failure).toMatchObject({ provider, message: expect.stringContaining('redirect') })
+    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(fetch.mock.calls[0]![1]?.redirect).toBe('manual')
+    expect(cancel).toHaveBeenCalled()
+  })
+})
+
 describe('an abort by the caller is no failure of the provider', () => {
   it.each(makers.slice(0, 2))('%s', async (_name, make) => {
     const aborted = new DOMException('This operation was aborted', 'AbortError')
