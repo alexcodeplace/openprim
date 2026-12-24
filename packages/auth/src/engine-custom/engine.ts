@@ -17,6 +17,7 @@ import type {
   SignInLimits,
 } from '../types.js'
 import { afterRow } from '../after-row.js'
+import { parseRoles } from '../roles.js'
 import { hasD1Storage } from './d1-session-storage.js'
 import { changeUser, hasRole, type EndTokens } from './change-user.js'
 import { buildVerificationSentinel, hashPassword, pepperBinding, SCHEME, shouldUpgradeHash, verifyPassword, type PepperBinding } from './password.js'
@@ -104,15 +105,6 @@ export class PasswordHasherError extends AuthError {
 export function isPasswordHasherError(error: unknown): error is PasswordHasherError {
   return typeof error === 'object' && error !== null &&
     'code' in error && error.code === 'AUTH_PASSWORD_HASH_FAILED'
-}
-
-function parseRoles(raw: string): string[] {
-  try {
-    const parsed = JSON.parse(raw) as unknown
-    return Array.isArray(parsed) ? (parsed as string[]) : ['user']
-  } catch {
-    return ['user']
-  }
 }
 
 type PasswordVerification = { ok: boolean; rehashNeeded: boolean }
@@ -217,18 +209,18 @@ export function createCustomEngine<S extends Record<string, unknown> = typeof cu
   // secret would short-circuit the sentinel verify (re-opening the enumeration timing oracle).
   if (config.jwtSecrets.length === 0 || config.jwtSecrets.some((s) => s.length === 0)) {
     throw new InvalidEngineConfigError(
-      'createCustomEngine: jwtSecrets must contain at least one non-empty secret',
+      'createCustomAuth: jwtSecrets must contain at least one non-empty secret',
       'jwtSecrets',
     )
   }
   const pepper = config.pepper === undefined ? undefined : pepperBinding(config.pepper)
   const port = config.passwordHasher
   if (port !== undefined && (typeof port?.hash !== 'function' || typeof port?.verify !== 'function')) {
-    throw new InvalidEngineConfigError('createCustomEngine: passwordHasher must provide hash and verify', 'passwordHasher')
+    throw new InvalidEngineConfigError('createCustomAuth: passwordHasher must provide hash and verify', 'passwordHasher')
   }
   if ((port === undefined || pepper !== undefined) && !pepper?.secrets?.[pepper.currentVersion]) {
     throw new InvalidEngineConfigError(
-      `createCustomEngine: pepper secret missing for currentVersion "${pepper?.currentVersion}"`,
+      `createCustomAuth: pepper secret missing for currentVersion "${pepper?.currentVersion}"`,
       'pepper',
     )
   }
@@ -251,7 +243,7 @@ export function createCustomEngine<S extends Record<string, unknown> = typeof cu
   const toUser = (row: { userId: string; email: string; roles: string; status: string; createdAt: Date }): AuthUser => ({
     ...row,
     roles: parseRoles(row.roles),
-    status: row.status === 'disabled' ? 'disabled' : 'active',
+    status: row.status === 'active' ? 'active' : 'disabled',
   })
   const keys = serviceKeys(db, tables)
 
@@ -275,7 +267,7 @@ export function createCustomEngine<S extends Record<string, unknown> = typeof cu
       eq(users.sessionVersion, user.sessionVersion),
       checkedHash === undefined ? undefined : eq(users.passwordHash, checkedHash),
       eq(users.roles, user.roles),
-      ne(users.status, 'disabled'),
+      eq(users.status, 'active'),
     )
     const result = hasD1Storage(db) ? await db.execute(sql`
       insert into ${sessions} (
@@ -327,7 +319,7 @@ export function createCustomEngine<S extends Record<string, unknown> = typeof cu
         .where(eq(tables.authUsers.email, credentials.email.toLowerCase()))
         .limit(1)
 
-      if (!user?.passwordHash || user.status === 'disabled') {
+      if (!user?.passwordHash || user.status !== 'active') {
         // Constant-time guard: run the full KDF even for unknown/disabled email so response
         // latency is indistinguishable from a wrong-password attempt on a real account.
         // Without this, the fast no-KDF path leaks which emails are registered admins.
@@ -371,7 +363,7 @@ export function createCustomEngine<S extends Record<string, unknown> = typeof cu
     async startSession(userId) {
       const [user] = await db.select().from(tables.authUsers).where(eq(tables.authUsers.id, userId)).limit(1)
       if (!user) throw new UserNotFoundError(userId)
-      if (user.status === 'disabled') throw new InvalidSessionError('the account is disabled', 'user_disabled')
+      if (user.status !== 'active') throw new InvalidSessionError('the account is disabled', 'user_disabled')
       return issueSession(user)
     },
 
@@ -463,7 +455,7 @@ export function createCustomEngine<S extends Record<string, unknown> = typeof cu
     async checkPassword(userId, password) {
       await assertLimit('password', userId)
       const [user] = await db.select({ passwordHash: tables.authUsers.passwordHash }).from(tables.authUsers)
-        .where(and(eq(tables.authUsers.id, userId), ne(tables.authUsers.status, 'disabled'))).limit(1)
+        .where(and(eq(tables.authUsers.id, userId), eq(tables.authUsers.status, 'active'))).limit(1)
       return user?.passwordHash ? (await passwords.verify(password, user.passwordHash)).ok : false
     },
 
@@ -481,7 +473,7 @@ export function createCustomEngine<S extends Record<string, unknown> = typeof cu
       const size = Math.min(Math.max(Math.trunc(limit) || 50, 1), 200)
       const wanted = and(
         role === undefined ? undefined : hasRole(db, users, role),
-        status === undefined ? undefined : status === 'disabled' ? eq(users.status, 'disabled') : ne(users.status, 'disabled'),
+        status === undefined ? undefined : status === 'active' ? eq(users.status, 'active') : ne(users.status, 'active'),
       )
       const rows = await db.select(userColumns).from(users).where(and(wanted, afterRow(users, cursor)))
         .orderBy(users.createdAt, users.id).limit(size + 1)
