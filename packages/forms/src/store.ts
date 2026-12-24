@@ -82,6 +82,7 @@ const on = (client: FormsDb) => client as Querier<FormsSchema>
 const isMessage = (formId: string, id: string) => and(eq(formSubmissions.id, id), eq(formSubmissions.formId, formId))
 
 async function find(client: FormsDb, formId: string, id: string): Promise<StoredSubmission | null> {
+  if (!UUID_RE.test(id)) return null // PostgreSQL would fail, because the column only takes ids
   const [row] = await on(client).select().from(formSubmissions).where(isMessage(formId, id)).limit(1)
   return row ? rowToSubmission(row) : null
 }
@@ -123,7 +124,7 @@ export async function listSubmissions(
   client: FormsDb, actor: Actor, formId: string, { limit = 50, cursor, includeSpam }: ListSubmissionsQuery = {},
 ): Promise<{ items: StoredSubmission[]; nextCursor: string | null }> {
   assertCan(actor, 'forms.read')
-  const size = Math.min(Math.max(limit, 1), 200)
+  const size = Number.isFinite(limit) ? Math.min(Math.max(Math.trunc(limit), 1), 200) : 50
   const after = cursor == null ? undefined : decodeCursor(cursor)
   const rows = await on(client)
     .select()
@@ -161,6 +162,7 @@ export interface DeleteSubmissionOptions {
 /** Deletes one message of a form. Needs the right `forms.delete`. */
 export async function deleteSubmission(client: FormsDb, actor: Actor, formId: string, id: string, { onChange }: DeleteSubmissionOptions = {}): Promise<void> {
   assertCan(actor, 'forms.delete')
+  if (!UUID_RE.test(id)) return
   const db = on(client), remove = (q: Querier<FormsSchema>) => q.delete(formSubmissions).where(isMessage(formId, id))
   if (!onChange) {
     await remove(db)
