@@ -33,6 +33,54 @@ await adjustBalance(tx, user, { userId, key: ticketId, amountMinor: -500n, memo:
   a new `purchaseId` for the next order.
 - What you add with `adjustBalance` can be spent, but not paid out.
 
+## Paying partners
+
+A partner asks for their money, a person approves it, and it's sent once. With Stripe you need no code of your own for the sending:
+
+```ts
+import { stripe } from '@openprim/billing/stripe'
+import { reconcileReviewedPayout, requestReviewedPayout, sendReviewedPayout } from '@openprim/affiliate/payouts'
+
+const payments = stripe({ secretKey, webhookSecret })
+
+// 1. The partner asks. The amount comes off their balance.
+await requestReviewedPayout(db, {
+  payoutId, provider: 'stripe', currency: 'EUR', amountMinor: 5_000n, minimumMinor: 1_000n,
+  recipient: { kind: 'account', id: stripeAccountId },
+  funding: { kind: 'affiliate', ownerId: userId, enrollmentId },
+})
+
+// 2. A person approves, and the money moves to the partner's Stripe account. Stripe sends it on to their bank.
+await sendReviewedPayout(db, payments, { payoutId, approval: { kind: 'manual', actorId: adminId } })
+
+// 3. A timer asks about payouts whose `state` is not final: `submitting`, `submitted`, `pending` or `unknown`.
+await reconcileReviewedPayout(db, payments, { payoutId })
+```
+
+- **Nothing is sent twice.** When Stripe's answer gets lost, the payout is `unknown`, and the timer looks the transfer up. Only when Stripe
+  says no does the money go back into the balance.
+- **Stripe can say no,** for example because your own balance there is too low. The payout is `failed` then, with a code such as
+  `STRIPE_BALANCE_INSUFFICIENT`. The partner can ask again.
+- **PayPal** works the same: `provider: 'paypal'`, `new PaypalProvider(…)`, and an email address as the recipient.
+- **No transfer to be found after a day?** Look at Stripe for the transfer group `payout:` with the payout's ID. If there is none, call
+  `releaseUnsentPayout(db, { payoutId })`, which gives the money back.
+
+### Payouts from before
+
+Did you pay partners with `settlePayout`? Then run this once after the update, before anything sends payouts:
+
+```ts
+import { adoptOldPayouts } from '@openprim/affiliate/payouts'
+
+const { ready, unknown, cancelled, left } = await adoptOldPayouts(db, { currency: 'ILS' })
+```
+
+- `ready`: were requested or approved. Send each one with `sendReviewedPayout`, or cancel it.
+- `unknown`: were under way. Look for the transfer at Stripe. If there is one, pass it on:
+  `reconcileReviewedPayout(db, payments, { payoutId, providerRef: 'tr_…' })`. If not, call `releaseUnsentPayout`.
+- `cancelled`: nobody can send them, because the partner has no Stripe account or the balance is too low. The money is in the balance.
+- `left`: were under way without having come off the balance. Nothing was changed. Look at them yourself.
+
 ## Reviewed payout setup
 
 Register `reviewedPayoutsDbSchema` with the host's PostgreSQL database adapter. It composes the existing affiliate and ledger account metadata; registering metadata does not apply migrations. Install the affiliate schema through the host's migration process, then call `migrateReviewedPayoutFunding(db)` as an explicit operator operation when upgrading an existing payout schema. Account-funded consumers additionally apply `pushAccountsSchema(db)` from `@openprim/ledger/accounts`.

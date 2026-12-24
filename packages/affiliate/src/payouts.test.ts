@@ -7,7 +7,6 @@ import { makeTestDb, closeTestDb, resetTables, type TestDb } from './test/pglite
 import { createUser } from './test/fixtures.js'
 import { accrueCommission } from './accrual.js'
 import { affiliateEntriesTable, affiliateEnrollmentsTable, affiliatePayoutsTable, affiliatePayoutTransfersTable } from './schema.js'
-import { settlePayout, sweepStuckPayouts } from './payout.js'
 import { requestReviewedPayout, sendReviewedPayout, reconcileReviewedPayout, releaseUnsentPayout, cancelReviewedPayout } from './payouts.js'
 
 let db: TestDb
@@ -95,7 +94,6 @@ describe('secaudit-reviewed-payout SQL lifecycle', () => {
     const rail = provider('unknown')
     expect((await sendReviewedPayout(db, rail, { payoutId: req.payoutId, approval })).state).toBe('unknown')
     await db.update(affiliatePayoutsTable).set({ processingAt: new Date(0) }).where(eq(affiliatePayoutsTable.id, req.payoutId))
-    expect(await sweepStuckPayouts(db)).toEqual({ reclaimed: 0, unresolved: [] })
     expect((await balance()).maturedMinor).toBe(5000n)
     expect((await reconcileReviewedPayout(db, rail, { payoutId: req.payoutId })).state).toBe('unknown')
     expect(rail.readPayout).not.toHaveBeenCalled()
@@ -203,12 +201,19 @@ describe('secaudit-reviewed-payout SQL lifecycle', () => {
     expect((await sendReviewedPayout(db, rail, { payoutId: req.payoutId, approval })).state).toBe('unknown')
     expect((await balance()).maturedMinor).toBe(5000n)
   })
-  it('blocks the legacy boolean-executor settlement path for reviewed records', async () => {
+  it('finds out about a payout whose answer was lost, when the provider can look it up by our ID', async () => {
     const req = input(); await requestReviewedPayout(db, req)
-    await db.update(affiliatePayoutsTable).set({ status: 'approved' }).where(eq(affiliatePayoutsTable.id, req.payoutId))
-    const execute = vi.fn(async () => ({ ok: true as const, externalRefs: {} }))
-    expect((await settlePayout(db, { execute }, { payoutId: req.payoutId })).ok).toBe(false)
-    expect(execute).not.toHaveBeenCalled()
+    const findPayout = vi.fn<NonNullable<PayoutProvider['findPayout']>>(async () => null)
+    const rail = { ...provider('unknown'), findPayout }
+    await sendReviewedPayout(db, rail, { payoutId: req.payoutId, approval })
+    const ask = () => reconcileReviewedPayout(db, rail, { payoutId: req.payoutId })
+    expect((await ask()).state).toBe('unknown')
+    findPayout.mockRejectedValueOnce(new Error('offline'))
+    expect((await ask()).state).toBe('unknown')
+    findPayout.mockResolvedValue({ status: 'paid', providerRef: 'TEST_BATCH' })
+    expect(await ask()).toMatchObject({ state: 'paid', providerRef: 'TEST_BATCH' })
+    expect(rail.submitPayout).toHaveBeenCalledTimes(1)
+    expect(rail.readPayout).not.toHaveBeenCalled()
     expect((await balance()).maturedMinor).toBe(5000n)
   })
   it('does not bind an unverified manual recovery reference', async () => {
