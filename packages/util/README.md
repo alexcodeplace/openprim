@@ -162,6 +162,9 @@ Our packages take it as `visitorLimit` wherever anybody can ask for something: `
 
 - **An IPv6 visitor is counted by the network,** the first 64 bits. One home or server has all addresses in it, and could take a new one for every request.
 - **Take the address from a header that your host sets,** and not from one that anybody can send, such as `x-forwarded-for` without a proxy of yours in front.
+- **`x-forwarded-for` can be a list,** and a visitor can write its beginning. Behind one proxy of yours that adds to it, take the last one:
+  `(request) => request.headers.get('x-forwarded-for')?.split(',').at(-1)`. Behind two, the last one is the address of your first proxy, and all visitors
+  would count as one: take `at(-2)`.
 - **Requests without an address that can be read count together,** as one visitor. So a wrong header refuses too many, and does not switch the limit off.
 - **Give it a higher number than a limit for one email or account.** A whole office can share one address, and an email belongs to one person.
 

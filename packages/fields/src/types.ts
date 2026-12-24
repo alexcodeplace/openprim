@@ -38,6 +38,12 @@ export interface AuthorizedFieldsContext extends FieldsContext {
   readonly actor: Actor
   readonly authorization: FieldsAuthorization
 }
+/** What a call has to know about your app: who may do what, and how values are cleaned and checked. */
+export interface FieldsCallOptions extends Omit<FieldsContext, 'actor' | 'authorization'> {
+  /** Throws when this person may not do it. */
+  readonly authorization: FieldsAuthorization
+}
+export const contextOf = (actor: Actor, options: FieldsCallOptions): FieldsContext => ({ ...options, actor })
 export function requireAuthorizedFieldsContext(context: FieldsContext): AuthorizedFieldsContext {
   const authorization=context.authorization as Partial<FieldsAuthorization> | undefined
   if (!context.actor || !authorization || typeof authorization.assert !== 'function' || typeof authorization.assertDefinitionMigration !== 'function') {

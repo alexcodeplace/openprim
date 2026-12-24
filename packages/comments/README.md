@@ -83,7 +83,7 @@ const { items, nextCursor } = await comments.list({ target: { type: 'post', id: 
 await comments.post({ target: { type: 'post', id: '42' }, body: 'Nice table!', guest: { name: 'Bob' } })
 ```
 
-- `mayRead` says whether this person may see the record. Nobody reads or writes comments on one that is hidden, or that is not there.
+- `mayRead` says whether this person may see the record. Nobody lists or posts comments on one that is hidden, or that is not there.
 - `edit`, `setStatus` and `remove` are for people who are signed in, and ask for the same rights as the calls above.
 - It takes `moderator`, `scope` and `onChange` as the calls above do, and `texts` for your words for errors, by their code.
 

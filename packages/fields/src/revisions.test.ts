@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { Miniflare } from 'miniflare'
 import { sql } from 'drizzle-orm'
-import { getTransactionIdentity, type TransactionIdentity } from '@openprim/db'
 import { createD1Client, isD1BatchError } from '@openprim/db/sqlite/d1'
 import { makePgHarness } from './pg-harness.js'
 import { canonicalFieldGroupHash, type FieldGroup } from './schema.js'
@@ -9,6 +8,7 @@ import { fieldsRecursiveEavForwardMigrationSql } from './migrations/recursive-ea
 import { fieldsRequestHash, FieldsLifecycleError } from './definition-lifecycle.js'
 import {
   captureFieldsRevision,
+  diffFieldsRevisions,
   fieldsRuntimeMigrationSql,
   isFieldsLifecycleError,
   prepareCaptureFieldsRevisionD1,
@@ -17,6 +17,8 @@ import {
   listFieldsRevisions,
   restoreFieldsRevision,
 } from './revisions.js'
+import type { FieldsChange } from './record-change.js'
+import { getValues } from './record-values.js'
 import type { FieldsSchema } from './schema.js'
 import type { FieldsAuthorization, FieldsContext } from './types.js'
 import type { Actor } from '@openprim/util/actor'
@@ -37,7 +39,9 @@ const authorization: FieldsAuthorization = Object.freeze({
   assertDefinitionMigration: () => ({ policyVersion: 'policy-1' }),
 })
 const context: FieldsContext = Object.freeze({ actor, authorization })
+const options = { authorization }
 const ref = Object.freeze({ entityType: 'content', entityId: 'entry-1' })
+const entry = { type: 'content', id: 'entry-1' }
 
 let teardown: (() => Promise<void>) | undefined
 afterEach(async () => { await teardown?.(); teardown = undefined })
@@ -73,12 +77,6 @@ async function currentVersion(title: string, configured: boolean): Promise<strin
     values: { profile: { secret: { configured }, title } },
     blockDocument: null,
   })
-}
-
-async function transactionIdentity(db: Awaited<ReturnType<typeof makePgHarness>>['db']): Promise<TransactionIdentity> {
-  let identity!: TransactionIdentity
-  await db.transaction(async (tx) => { identity = getTransactionIdentity(tx) })
-  return identity
 }
 
 async function d1RevisionFixture(nodeCount: number, valueBytes = 0) {
@@ -131,46 +129,33 @@ describe('fields revisions', () => {
   it('captures immutable snapshots, redacts password material, and replays the same operation exactly', async () => {
     const { db } = await fixture()
     const expectedVersion = await currentVersion('A', true)
-    const first = await db.transaction(async (tx) => captureFieldsRevision(tx, ref, {
-      expectedVersion,
-      operationId: 'revision:1',
-      expectedTransactionIdentity: getTransactionIdentity(tx),
-      parentRevisionId: 'content-revision-1',
-    }, context))
-    const replay = await db.transaction(async (tx) => captureFieldsRevision(tx, ref, {
-      expectedVersion,
-      operationId: 'revision:1',
-      expectedTransactionIdentity: getTransactionIdentity(tx),
-      parentRevisionId: 'content-revision-1',
-    }, context))
+    const command = { ref: entry, expectedVersion, operationId: 'revision:1', parentRevisionId: 'content-revision-1' }
+    const seen: string[] = []
+    const heard = { ...options, onChange: ({ action, type, id, userId }: FieldsChange) => { seen.push(`${action} ${type} ${id} ${userId}`); return [] } }
+    const first = await captureFieldsRevision(db, actor, command, heard)
+    await writeCurrent(db, 'Changed since', true)
+    const replay = await db.transaction((tx) => captureFieldsRevision(tx, actor, command, heard))
 
+    expect(seen).toEqual(['revision.saved content entry-1 editor-1'])
     expect(replay.id).toBe(first.id)
     expect(first.values).toEqual({ profile: { secret: { configured: true }, title: 'A' } })
     expect(JSON.stringify(first)).not.toContain('password')
-    expect(await getFieldsRevision(db, ref, first.id, context)).toEqual(first)
+    expect(await getFieldsRevision(db, actor, { ref: entry, revisionId: first.id }, options)).toEqual(first)
   })
 
-  it('rejects an independently minted parent transaction identity before mutation', async () => {
+  it('saves a version together with your own queries, or neither', async () => {
     const { db } = await fixture()
-    const foreign = await transactionIdentity(db)
-    await expect(db.transaction(async (tx) => captureFieldsRevision(tx, ref, {
-      expectedVersion: await currentVersion('A', true),
-      operationId: 'revision:wrong-tx',
-      expectedTransactionIdentity: foreign,
-      parentRevisionId: 'content-revision-1',
-    }, context))).rejects.toEqual(expect.objectContaining<Partial<FieldsLifecycleError>>({ code: 'transaction-capability' }))
-    const rows = await db.transaction((tx) => tx.execute<{ count: number }>(sql`SELECT COUNT(*)::int AS count FROM field_revisions`))
-    expect(rows[0]?.count).toBe(0)
+    const command = { ref: entry, expectedVersion: await currentVersion('A', true), operationId: 'revision:together', parentRevisionId: 'content-revision-1' }
+    await expect(captureFieldsRevision(db, actor, command, { ...options, onChange: () => [sql`INSERT INTO no_such_table VALUES (1)`] })).rejects.toThrow()
+    await expect(captureFieldsRevision(db, actor, { ...command, expectedVersion: 'older' }, options)).rejects.toMatchObject({ code: 'stale-version' })
+    expect((await listFieldsRevisions(db, actor, { ref: entry, limit: 10 }, options)).items).toEqual([])
   })
 
   it('restores values under a new immutable revision without restoring password credentials and paginates stably', async () => {
     const { db } = await fixture()
-    const source = await db.transaction(async (tx) => captureFieldsRevision(tx, ref, {
-      expectedVersion: await currentVersion('A', true),
-      operationId: 'revision:source',
-      expectedTransactionIdentity: getTransactionIdentity(tx),
-      parentRevisionId: 'content-revision-1',
-    }, context))
+    const source = await captureFieldsRevision(db, actor, {
+      ref: entry, expectedVersion: await currentVersion('A', true), operationId: 'revision:source', parentRevisionId: 'content-revision-1',
+    }, options)
 
     await writeCurrent(db, 'B', false)
     const block = { version: 1, roots: [] }
@@ -179,22 +164,20 @@ describe('fields revisions', () => {
       VALUES (${ref.entityType}, ${ref.entityId}, ${JSON.stringify(block)}, '{}', 'current-parent', 'editor-1')`)
     const version = await fieldsRequestHash({ definitionVersions: { profile: 1 },
       values: { profile: { secret: { configured: false }, title: 'B' } }, blockDocument: block })
-    const restored = await db.transaction(async (tx) => restoreFieldsRevision(tx, ref, source.id, {
-      expectedVersion: version,
-      operationId: 'revision:restore',
-      expectedTransactionIdentity: getTransactionIdentity(tx),
-      parentRevisionId: 'content-revision-2',
-    }, context))
+    const command = { ref: entry, revisionId: source.id, expectedVersion: version, operationId: 'revision:restore', parentRevisionId: 'content-revision-2' }
+    const restored = await restoreFieldsRevision(db, actor, command, options)
+    expect(await restoreFieldsRevision(db, actor, command, options)).toEqual(restored)
+    expect((await getValues(db, entry)).version).toBe(restored.version)
 
     expect(restored.revision.id).not.toBe(source.id)
     expect(restored.revision.values).toEqual({ profile: { secret: { configured: false }, title: 'A' } })
     expect(restored.revision.blockDocument).toBeUndefined()
-    expect((await getFieldsRevision(db, ref, source.id, context))?.values).toEqual({ profile: { secret: { configured: true }, title: 'A' } })
+    expect((await getFieldsRevision(db, actor, { ref: entry, revisionId: source.id }, options))?.values).toEqual({ profile: { secret: { configured: true }, title: 'A' } })
 
-    const firstPage = await listFieldsRevisions(db, ref, { limit: 1 }, context)
+    const firstPage = await listFieldsRevisions(db, actor, { ref: entry, limit: 1 }, options)
     expect(firstPage.items).toHaveLength(1)
     expect(firstPage.nextCursor).not.toBeNull()
-    const secondPage = await listFieldsRevisions(db, ref, { limit: 1, cursor: firstPage.nextCursor! }, context)
+    const secondPage = await listFieldsRevisions(db, actor, { ref: entry, limit: 1, cursor: firstPage.nextCursor! }, options)
     expect(secondPage.items).toHaveLength(1)
     expect(secondPage.items[0]!.id).not.toBe(firstPage.items[0]!.id)
   })
@@ -261,6 +244,20 @@ describe('fields revisions', () => {
     await client.batch(reverse.items)
     expect(reverse.result.blockDocument?.document).toEqual(block)
     expect(reverse.result.revision.parentRevisionId).toBe('undo-parent')
+  }, 30_000)
+
+  it('saves and restores a version on D1 with the same calls', async () => {
+    const { client, expectedVersion } = await d1RevisionFixture(3)
+    const command = { ref: entry, expectedVersion, operationId: 'save', parentRevisionId: 'parent-1' }
+    const source = await captureFieldsRevision(client, actor, command, options)
+    expect(await captureFieldsRevision(client, actor, command, options)).toEqual(source)
+    await client.execute(sql`UPDATE field_value_nodes SET value_text = 'edit' WHERE field_key = 'field0'`)
+    const restore = { ref: entry, revisionId: source.id, expectedVersion, operationId: 'back', parentRevisionId: 'parent-2' }
+    await expect(restoreFieldsRevision(client, actor, restore, options)).rejects.toMatchObject({ code: 'stale-version' })
+    const { version } = await getValues(client, entry)
+    const restored = await restoreFieldsRevision(client, actor, { ...restore, expectedVersion: version }, options)
+    expect(await getValues(client, entry)).toEqual({ version: restored.version, values: { large: { field0: 'value-0', field1: 'value-1', field2: 'value-2' } } })
+    expect(await diffFieldsRevisions(client, actor, { ref: entry, leftRevisionId: source.id, rightRevisionId: restored.revision.id }, options)).toEqual({ valuePaths: [], blockNodes: [] })
   }, 30_000)
 
   it('re-proves the exact committed receipt and referenced revision in the final D1 batch', async () => {

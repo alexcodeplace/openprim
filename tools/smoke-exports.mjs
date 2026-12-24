@@ -48,7 +48,6 @@ const REQUIRED_PUBLIC_EXPORTS = new Map([
     {
       '.': {
         runtime: [
-          'predictPublishedFieldsImportCorpus',
           'prepareStagedFieldsImportGuardD1',
           'prepareCaptureFieldsRevisionD1',
           'prepareStartFieldsImportD1',

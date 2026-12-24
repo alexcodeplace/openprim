@@ -17,4 +17,4 @@ export async function pushSchema<S extends FieldsSchema>(db: PortableQuerier<S>)
   for (const statement of statements) await (db as Querier<S>).execute(statement)
 }
 
-export { moveOldFields, type MovedFields } from './migrations/move-old-fields.js'
+export { moveOldFields, type MovedFields, type MoveOldFieldsOptions } from './migrations/move-old-fields.js'

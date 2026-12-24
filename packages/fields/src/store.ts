@@ -270,7 +270,8 @@ export async function readFlatFieldValues(
     rows.map((candidate) => {
       const row = trustedFlatRow(candidate);
       assertExactlyOneFlatLane(row);
-      const valueNum = row.valueNum;
+      // A D1 table of your own may have a REAL column here.
+      const valueNum = typeof row.valueNum === "number" && Number.isFinite(row.valueNum) ? String(row.valueNum) : row.valueNum;
       if (valueNum !== null && (typeof valueNum !== "string" || !/^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/.test(valueNum))) {
         throw new FieldsStoreContractError(
           "invalid-flat-row",
@@ -300,8 +301,7 @@ export async function readFlatFieldValues(
         fieldKey: flatString(row, "fieldKey")!,
         ordinal: flatOrdinal(row),
         valueText: flatString(row, "valueText", true),
-        // D1 returns numeric lanes as text while Postgres may return text or number.
-        valueNum: valueNum === null ? null : valueNum,
+        valueNum,
         valueBool: flatBoolean(row, "valueBool"),
         valueDate: flatDate(row, "valueDate", true),
         refType: flatString(row, "refType", true),

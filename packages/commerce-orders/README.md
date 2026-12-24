@@ -223,7 +223,7 @@ Stripe webhook, or in both. It counts once:
 ```ts
 const ledger = dbLedger(db) // from @openprim/ledger
 
-const result = await executeRefund(db, user, orderId, lines, payments.refund, { operationId })
+const result = await executeRefund(db, user, orderId, lines, payments.refund, { operationId, lookup: payments })
 if (result.kind === 'refunded') await confirmRefund(result.refundKey, result, { ledger })
 
 // In the `dispatch` of `ingestWebhook`

@@ -288,7 +288,7 @@ describe('native fields export',()=>{
       ...Array.from({ length: 101 }, (_, index) => ({ entityType: 'content', entityId: `empty-${index}` }))],
       includeRevisions: true, includeOptions: true, includeBlocks: true }
     const manifest = await exportFieldsD1(reader, selection, context())
-    expect(reads).toBe(8)
+    expect(reads).toBe(10) // two of them ask whether there are values of an older version
     expect(manifest.entities).toHaveLength(102)
     expect(manifest.entities?.[0]).toMatchObject({ sourceRef: source, values: { profile: values } })
     expect(manifest.revisions).toEqual([expect.objectContaining({ sourceVersion: snapshotVersion,

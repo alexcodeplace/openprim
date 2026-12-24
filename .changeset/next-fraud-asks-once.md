@@ -25,12 +25,12 @@ All of them but `users` are optional now, so TypeScript doesn't tell you when on
 
 | Before | After |
 | --- | --- |
-| `bindReferralOnSignup(db, { …, host })` and `evaluateReferralSignup(db, { …, host }, required)` | `{ …, host, fraudConfig }` |
+| `bindReferralOnSignup(db, { …, host })` | `bindReferralOnSignup(db, { …, host, fraudConfig })` |
 | `ReferralSettingsNotFoundError`, `isReferralSettingsNotFoundError` | gone. Without `fraudConfig` you get a `FraudContextError` with `field: 'fraudConfig'` |
 | `await isSelfReferral(host, { referrerUserId, refereeUserId })` | `isSelfReferral(await fraudParties(host, { referrerUserId, refereeUserId }))`, with `fraudParties` from `@openprim/affiliate/fraud` |
-| `reconcileProgramConversion(tx, { source, fraudHost }, …)` from `@openprim/commerce-marketplace/conversions` | `{ source, fraudHost, fraudConfig }` |
-| `issueReferralWelcome` and `reviewReferralWelcome` with `{ source, fraudHost }` from `@openprim/commerce-marketplace/welcome` | `{ source, fraudHost, fraudConfig }` |
-| `fraudHost` in the `PurchaseComposition` of `@openprim/commerce-marketplace/purchase` | `fraudHost` and `fraudConfig`. Leave out both when `programs` is empty |
+| `reconcileProgramConversion(tx, { source, fraudHost }, …)` from `@openprim/affiliate/conversions` | `reconcileProgramConversion(tx, { source, fraudHost, fraudConfig }, …)` from `@openprim/commerce-marketplace/conversions` |
+| `issueReferralWelcome` and `reviewReferralWelcome` with `{ source, fraudHost }` from `@openprim/affiliate/welcome` | with `{ source, fraudHost, fraudConfig }` from `@openprim/commerce-marketplace/welcome` |
+| `fraudHost` in the `PurchaseComposition` of `@openprim/commerce-checkout/purchase` | `fraudHost` and `fraudConfig` in the one of `@openprim/commerce-marketplace/purchase`. Leave out both when `programs` is empty and no purchase with a program is left that can still be refunded |
 | `getUserVisitorReference(id)` in `ProgramFraudHostStore` | `visitorRef` in what `users(ids)` gives |
 
 **Checks of your own, with `registerAdapter`**
@@ -47,6 +47,8 @@ All of them but `users` are optional now, so TypeScript doesn't tell you when on
 What the checks find differently:
 
 - `payment-instrument` looks at all cards of the buyer, not only at the first one.
+- `ip-cluster` counts sign-ups from one address, because `bindReferralOnSignup` saves the `ipHash` that you pass.
+- `hashIp` from `@openprim/affiliate/security` counts an IPv6 address by its /64 network, because one visitor can take a new address in it for every request. Hashes of IPv6 addresses that are saved already don't match new ones. The checks look back only a short time, so you have nothing to do.
 - `email-canonical` finds an earlier account with the same address also when your app names the new account first.
 - When `users` fails while a commission is booked, `processReferralEarn` throws and nothing is saved, so the next try can book it. Before, some of these errors put the referral on hold.
 - A reward that waits with the reason `FRAUD_CONFIG_MISSING` is checked again when you reconcile it. New rewards don't get this reason.

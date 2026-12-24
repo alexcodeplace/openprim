@@ -1,5 +1,5 @@
 /** Reviewed payouts: one source-scoped reservation/approval, external I/O, then verified resolution. */
-import { and, eq, inArray } from 'drizzle-orm'
+import { and, eq, inArray, ne } from 'drizzle-orm'
 import { getTransactionIdentity, type PostgresTransaction, type Querier, type TransactionalDatabase } from '@openprim/db'
 import { assertPayoutRequest, payoutRequestKey, PayoutError, type PayoutOutcome, type PayoutProvider } from '@openprim/billing/payouts'
 import { affiliatePayoutsTable, affiliatePayoutTransfersTable } from './schema.js'
@@ -117,11 +117,20 @@ async function record<S extends Schema>(tx: PostgresTransaction<S>, row: PayoutR
 /** The state of a payout whose funds were given back because it was thought not to have been sent. */
 const RELEASED = 'PAYOUT_NOT_SENT', SENT_AFTER_RELEASE = 'PAYOUT_SENT_AFTER_RELEASE'
 
+/** The reference of a payout. A server of an earlier version may have saved the transfer in the old column. */
+const referenceOf = (row: PayoutRow): string | null => row.transfer.providerRef ?? row.payout.stripeTransferId
+
 async function apply<S extends Schema>(db: TransactionalDatabase<S>, id: string, value: PayoutOutcome, manualReference = false): Promise<ReviewedPayout> {
   const result = outcome(value)
   let paidTwice = false
   const applied = await db.transaction(async tx => {
     const row = await lockRow(tx, id)
+    if (manualReference && result.providerRef) {
+      // Transfers of earlier versions don't name their payout, so one with the same amount could be taken for this one.
+      const [other] = await tx.select({ id: affiliatePayoutsTable.id }).from(affiliatePayoutsTable)
+        .where(and(eq(affiliatePayoutsTable.stripeTransferId, result.providerRef), ne(affiliatePayoutsTable.id, id))).limit(1)
+      if (other) throw new PayoutError('PAYOUT_INVALID_STATE')
+    }
     // A supplied reference counts only once the provider has confirmed that it belongs to this payout.
     if (row.transfer.state === 'failed' && row.transfer.errorCode === RELEASED && result.status !== 'failed' && result.providerRef
       && !(manualReference && result.status === 'unknown')) {
@@ -187,7 +196,7 @@ export async function reconcileReviewedPayout<S extends Schema>(db: Transactiona
   // A released payout can still turn out to have been sent.
   const released = row.transfer.state === 'failed' && row.transfer.errorCode === RELEASED && suppliedRef !== undefined
   if (!released && ['ready', 'paid', 'failed', 'cancelled'].includes(row.transfer.state)) return snapshot(row)
-  const ref = suppliedRef ?? row.transfer.providerRef
+  const ref = suppliedRef ?? referenceOf(row)
   if (!ref) {
     // The answer to the submission never came. A provider that knows our own ID can tell whether it went out.
     const found = await provider.findPayout?.(providerRequest(row)).catch(() => null)
@@ -206,18 +215,19 @@ const RELEASE_AFTER_MS = 24 * 60 * 60_000
 /**
  * Gives the funds of a payout back, a day after a submission that left no provider reference. The host MUST authenticate an
  * administrator who has checked at the provider that no payout with this id exists: if one does, the money is paid twice.
- * Look it up by `payoutRequestKey(payoutId)`. When it does exist, pass its reference to `reconcileReviewedPayout` instead. If
- * that happens only after the release, the reference is stored and `PAYOUT_SENT_AFTER_RELEASE` is thrown. A payout that comes back
- * unchanged was not confirmed by the provider: check the reference and try again.
+ * Look it up by `payoutRequestKey(payoutId)`, and one from `adoptOldPayouts` by account, amount and date. When it does exist, pass its
+ * reference to `reconcileReviewedPayout` instead. If that happens only after the release, the reference is stored and
+ * `PAYOUT_SENT_AFTER_RELEASE` is thrown. A payout that comes back unchanged was not confirmed by the provider: check the reference and
+ * try again.
  */
 export async function releaseUnsentPayout<S extends Schema>(db: TransactionalDatabase<S>, input: { payoutId: string }): Promise<ReviewedPayout> {
   if (!input || typeof input !== 'object') throw new PayoutError('PAYOUT_INVALID_INPUT')
   const id = payoutId(input.payoutId)
   return db.transaction(async tx => {
     const row = await lockRow(tx, id)
-    const { state, providerRef, attemptedAt } = row.transfer
+    const { state, attemptedAt } = row.transfer
     if (state === 'failed') return snapshot(row)
-    if ((state !== 'submitting' && state !== 'unknown') || providerRef !== null || row.payout.status !== 'processing'
+    if ((state !== 'submitting' && state !== 'unknown') || referenceOf(row) !== null || row.payout.status !== 'processing'
       || attemptedAt === null || Date.now() - attemptedAt.getTime() < RELEASE_AFTER_MS) throw new PayoutError('PAYOUT_INVALID_STATE')
     return record(tx, row, { status: 'failed', code: RELEASED }, null)
   })
