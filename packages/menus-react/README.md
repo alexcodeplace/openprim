@@ -9,11 +9,13 @@ npm install @openprim/menus-react react react-dom
 ```
 
 ```tsx
-import { MenuEditor, MenuProvider, type MenuClient } from '@openprim/menus-react'
+import { httpMenus, MenuEditor, MenuProvider } from '@openprim/menus-react'
 
-export function MenuPage({ client }: { client: MenuClient }) {
+const menus = httpMenus('/api/admin/menus')
+
+export function MenuPage() {
   return (
-    <MenuProvider client={client}>
+    <MenuProvider client={menus}>
       <MenuEditor
         menuKey="main"
         availableTargets={[{ entityType: 'category', entityId: 'tables', label: 'Tables' }]}
@@ -23,4 +25,4 @@ export function MenuPage({ client }: { client: MenuClient }) {
 }
 ```
 
-To build your own screen, use `useMenus` and `useMenuTree`. [`@openprim/menus`](https://www.npmjs.com/package/@openprim/menus) stores the menus. You'll write the `MenuClient`, and the routes it calls should check who can edit menus.
+To build your own screen, use `useMenus` and `useMenuTree`. [`@openprim/menus`](https://www.npmjs.com/package/@openprim/menus) stores the menus, and its `handleMenus` is the route behind `/api/admin/menus`. For routes of your own, write a `MenuClient` instead of `httpMenus`.

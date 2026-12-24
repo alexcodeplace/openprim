@@ -6,7 +6,7 @@ import { canonicalContentMigrationHash } from './canonical-hash.js'
 import { resolveContentType, resolveContentTypes, type ContentDefinitionExecutor, type ResolvedContentType } from './registry.js'
 import { resolveContentStatus, resolveContentStatuses, type ResolvedContentStatus } from './status.js'
 import { assertActiveContentTransaction, type ContentTransaction } from './schema.js'
-import type { ContentVisibility } from './model.js'
+import { UUID_RE, type ContentVisibility } from './model.js'
 
 export const CONTENT_HIERARCHY_MAX_DEPTH = 1_000
 
@@ -51,7 +51,7 @@ export async function validateContentParent(
   assertActiveContentTransaction(tx as ContentTransaction)
   if (input.parentId === null) return
   if (!input.type.hierarchical) throw new ContentHierarchyError('invalid-parent', 'flat content types cannot have parents')
-  const parent = await row(tx, input.parentId, true)
+  const parent = UUID_RE.test(input.parentId) ? await row(tx, input.parentId, true) : undefined
   if (!parent || parent.deletedAt !== null || parent.type !== input.type.key) {
     throw new ContentHierarchyError('invalid-parent', 'parent is unavailable or belongs to another type')
   }

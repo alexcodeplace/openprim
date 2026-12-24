@@ -37,6 +37,15 @@ describe('Dialog', () => {
     expect(screen.getByRole('dialog', { name: 'Menu' })).toBeDefined()
   })
 
+  it('takes a class of the app, and gives its own classes no weight against it', () => {
+    render(<Dialog defaultOpen><DialogContent className="w-full"><DialogTitle className="text-2xl">Menu</DialogTitle></DialogContent></Dialog>)
+    for (const element of [screen.getByRole('dialog'), screen.getByText('Menu')]) {
+      const classes = element.className.split(' ')
+      expect(['w-full', 'text-2xl']).toContain(classes.pop())
+      for (const name of classes) expect(name).toMatch(/(^|:)ui:/)
+    }
+  })
+
   it('uses token-backed overlay/content chrome and stays axe-clean', async () => {
     const { container } = render(
       <Dialog defaultOpen>

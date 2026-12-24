@@ -44,13 +44,7 @@ export function isSessionCheckError(error: unknown): error is SessionCheckError 
   return typeof error === 'object' && error !== null && 'code' in error && error.code === 'AUTH_SESSION_CHECK_FAILED'
 }
 
-export class RateLimitedError extends AuthError {
-  get publicError() { return { code: 'RATE_LIMITED', status: 429 } }
-  override readonly name = 'RateLimitedError'
-  constructor() {
-    super('too many attempts')
-  }
-}
+export { RateLimitedError } from '@openprim/util/rate-limit'
 
 /** Another user has this address. `errorResponse` keeps it inside, because it would tell strangers who has an account. */
 export class EmailTakenError extends AuthError {

@@ -1,5 +1,8 @@
+import { sql } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
 import { createPgliteClient } from '../../db/src/postgres/pglite.js'
+import { listEntries } from './entries.js'
+import { moveOldContent } from './move-old-content.js'
 import { contentEntries, contentEntryTerms, contentSchema, contentTerms } from './schema.js'
 import { pushSchema } from './tables.js'
 
@@ -25,5 +28,11 @@ describe('content schema', () => {
       INSERT INTO content_entries (id, slug, type, title, author) VALUES ('00000000-0000-4000-8000-000000000001', 'old', 'post', 'Old', 'writer')`)
     await pushSchema(db as never)
     expect(await db.select().from(contentEntries)).toMatchObject([{ slug: 'old', visibility: 'public', lastEditedBy: 'writer', typeDefinitionRevision: 1 }])
+
+    // Until the types are there, the content does not just look empty.
+    await expect(listEntries(db as never, null)).rejects.toThrow('moveOldContent')
+    await moveOldContent(db as never)
+    await db.execute(sql`UPDATE content_entries SET status = 'published'`)
+    expect((await listEntries(db as never, null)).items).toMatchObject([{ slug: 'old', type: 'post' }])
   })
 })

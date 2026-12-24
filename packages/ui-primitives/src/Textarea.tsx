@@ -18,10 +18,12 @@ const textareaVariants = cva(
 
 export interface TextareaProps extends React.TextareaHTMLAttributes<HTMLTextAreaElement> {
   invalid?: boolean
+  /** The new text. `onChange` gives the event of the browser. */
+  onValueChange?(value: string): void
 }
 
 export const Textarea = React.forwardRef<HTMLTextAreaElement, TextareaProps>(
-  ({ className, invalid, id, 'aria-invalid': ariaInvalid, 'aria-describedby': ariaDescribedBy, ...props }, ref) => {
+  ({ className, invalid, id, name, onChange, onValueChange, 'aria-invalid': ariaInvalid, 'aria-describedby': ariaDescribedBy, ...props }, ref) => {
     const field = useFieldControl()
     const resolvedInvalid = invalid ?? field?.invalid ?? false
 
@@ -29,6 +31,8 @@ export const Textarea = React.forwardRef<HTMLTextAreaElement, TextareaProps>(
       <textarea
         ref={ref}
         id={id ?? field?.id}
+        name={name ?? field?.name}
+        onChange={onValueChange ? (event) => { onChange?.(event); onValueChange(event.target.value) } : onChange}
         aria-invalid={ariaInvalid ?? (resolvedInvalid ? true : undefined)}
         aria-describedby={ariaDescribedBy ?? field?.describedBy}
         aria-required={props.required ?? field?.required}

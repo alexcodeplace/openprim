@@ -10,12 +10,15 @@ import { CartProvider, reviveCart, useCart, useCartActions, type CartClient } fr
 const send = async (method: string, body?: unknown) => {
   const response = await fetch('/api/cart', { method, body: JSON.stringify(body), headers: { 'content-type': 'application/json' } })
   if (!response.ok) throw new Error('The cart could not be saved')
-  return reviveCart(await response.json())
+  return response.json()
 }
 const client: CartClient = {
-  getCart: () => send('GET'),
-  apply: (request) => send('POST', request),
-  merge: (guestCartId) => send('PUT', { guestCartId }),
+  getCart: async () => {
+    const cart = await send('GET')
+    return cart && reviveCart(cart) // null for a new visitor
+  },
+  apply: async (request) => reviveCart(await send('POST', request)),
+  merge: async (guestCartId) => reviveCart(await send('PUT', { guestCartId })),
 }
 
 function Cart() {

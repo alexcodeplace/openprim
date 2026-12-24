@@ -15,6 +15,14 @@ describe('Switch', () => {
     expect(onCheckedChange).toHaveBeenCalledWith(true)
   })
 
+  it('has its label beside it, with a hint', () => {
+    const onCheckedChange = vi.fn()
+    render(<Switch label="Maintenance" hint="Visitors see a notice." onCheckedChange={onCheckedChange} />)
+    fireEvent.click(screen.getByText('Maintenance'))
+    expect(onCheckedChange).toHaveBeenCalledExactlyOnceWith(true)
+    expect(screen.getByRole('switch', { name: 'Maintenance' })).toHaveAccessibleDescription('Visitors see a notice.')
+  })
+
   it('reflects controlled checked state via aria-checked (edge)', () => {
     render(<Switch aria-label="On" checked />)
     expect(screen.getByRole('switch', { name: 'On' }).getAttribute('aria-checked')).toBe('true')

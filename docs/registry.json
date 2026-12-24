@@ -177,7 +177,8 @@
       "directory": "packages/auth-react",
       "description": "React hooks for sign-in, sign-up and password reset, plus role and permission checks.",
       "deps": [
-        "@openprim/auth"
+        "@openprim/auth",
+        "@openprim/util"
       ],
       "peer": [
         "react",
@@ -334,6 +335,12 @@
       "subpaths": [
         {
           "name": "."
+        },
+        {
+          "name": "browser"
+        },
+        {
+          "name": "http"
         },
         {
           "name": "moderation/decision"
@@ -830,6 +837,9 @@
           "name": "neon-serverless"
         },
         {
+          "name": "one-write"
+        },
+        {
           "name": "pglite"
         },
         {
@@ -942,6 +952,9 @@
           "name": "antispam"
         },
         {
+          "name": "http"
+        },
+        {
           "name": "receive"
         },
         {
@@ -955,7 +968,8 @@
       "description": "Show a form and its submissions in React.",
       "deps": [
         "@openprim/forms",
-        "@openprim/ui-primitives"
+        "@openprim/ui-primitives",
+        "@openprim/util"
       ],
       "peer": [
         "react",
@@ -1139,6 +1153,7 @@
       "directory": "packages/jobs",
       "description": "Background jobs with retries, on Postgres or Cloudflare Queues.",
       "deps": [
+        "@openprim/db",
         "@standard-schema/spec"
       ],
       "peer": [
@@ -1293,6 +1308,9 @@
       "subpaths": [
         {
           "name": "."
+        },
+        {
+          "name": "http"
         }
       ]
     },
@@ -1301,7 +1319,8 @@
       "directory": "packages/menus-react",
       "description": "A menu editor for React.",
       "deps": [
-        "@openprim/menus"
+        "@openprim/menus",
+        "@openprim/util"
       ],
       "peer": [
         "react",
@@ -1371,7 +1390,8 @@
       "description": "A notification bell and list for React.",
       "deps": [
         "@openprim/notifications",
-        "@openprim/ui-primitives"
+        "@openprim/ui-primitives",
+        "@openprim/util"
       ],
       "peer": [
         "react",
@@ -1664,7 +1684,8 @@
       ],
       "peer": [
         "react",
-        "react-dom"
+        "react-dom",
+        "tailwindcss"
       ],
       "subpaths": [
         {
@@ -1790,6 +1811,12 @@
       "directory": "packages/util",
       "description": "Small helpers for tokens, secrets, CSRF, health checks, logging and config.",
       "deps": [],
+      "peer": [
+        "react"
+      ],
+      "optional_peers": [
+        "react"
+      ],
       "subpaths": [
         {
           "name": "."
@@ -1799,6 +1826,12 @@
         },
         {
           "name": "budget"
+        },
+        {
+          "name": "calls"
+        },
+        {
+          "name": "calls/browser"
         },
         {
           "name": "config"
@@ -1862,6 +1895,12 @@
         },
         {
           "name": "preload/document"
+        },
+        {
+          "name": "rate-limit"
+        },
+        {
+          "name": "react"
         },
         {
           "name": "relative-url"

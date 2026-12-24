@@ -4,7 +4,9 @@ import {
   markPaid,
   type NewOrder,
 } from '@openprim/commerce-orders'
-import { describe, it } from 'vitest'
+import { dbCart, type CartSchema } from '@openprim/commerce-cart/store-db'
+import { describe, expect, it } from 'vitest'
+import type { CheckoutDbSchema } from './schema.js'
 import type { CheckoutDeps } from './types.js'
 
 describe('deps-tx-assignability', () => {
@@ -37,5 +39,11 @@ describe('deps-tx-assignability', () => {
     await exerciseCheckoutDeps({
       fulfillment: {} as CheckoutDeps['fulfillment'],
     } as CheckoutDeps)
+  })
+
+  it('the tx of onSettle and onFail fits the packages that give something back', () => {
+    // The check is that this compiles.
+    const giveBack: CheckoutDeps<CheckoutDbSchema & CartSchema>['onFail'] = async (tx) => { await dbCart(tx).load({ userId: 'ada' }) }
+    expect(giveBack).toBeTypeOf('function')
   })
 })

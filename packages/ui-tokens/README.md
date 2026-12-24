@@ -4,6 +4,8 @@ Colors, corners, shadows and type for your whole app, as CSS variables.
 
 More on the package page: [openprim.net/packages/ui-tokens](https://openprim.net/packages/ui-tokens)
 
+`@openprim/ui-primitives` brings this package along. Without the components:
+
 ```sh
 npm install @openprim/ui-tokens tailwindcss
 ```
@@ -14,7 +16,36 @@ npm install @openprim/ui-tokens tailwindcss
 @import "@openprim/ui-tokens/theme.css";
 ```
 
-Now classes like `bg-surface`, `text-fg-muted` and `rounded-md` follow your tokens. To turn your own colors into CSS, use the theme engine:
+Now classes like `bg-surface`, `text-fg-muted` and `rounded-md` follow your tokens.
+
+## Your own colors
+
+Set a variable on `:root`, and yours wins:
+
+```css
+:root {
+  --openprim-color-accent: light-dark(#0e5a52, #7fd6c2);
+  --openprim-color-accent-fg: light-dark(#ffffff, #000000);
+}
+```
+
+| Colors, all starting with `--openprim-color-` | For |
+|---|---|
+| `bg`, `surface`, `surface-raised` | the page, a card, something above a card |
+| `fg`, `fg-muted`, `fg-subtle` | text, from strong to faint |
+| `border`, `border-strong` | lines, and the edge of a control |
+| `accent`, `success`, `warning`, `danger`, `info` | the main color, and the four that say how something went |
+| `accent-fg`, `success-fg`, `warning-fg`, `danger-fg`, `info-fg` | the text on them |
+
+Twelve shades of each come from these by themselves, for example `--openprim-accent-10` for a button under the mouse. Set one yourself, and yours wins.
+
+A page follows the light or dark setting of the system. `<html data-mode="light">` or `<html data-mode="dark">` decides it.
+
+`base.css` also has the spacing, from `--openprim-space-1` (0.25rem) to `--openprim-space-24` (6rem), the corners, the sizes of text and the shadows.
+
+## Several palettes
+
+When people choose between palettes, write them in TypeScript and turn them into CSS:
 
 ```ts
 import { themeToCss, validateContrast, type PaletteSet } from '@openprim/ui-tokens/theme-engine'
@@ -26,6 +57,4 @@ export function buildThemeCss(theme: PaletteSet): string {
 }
 ```
 
-The CSS applies to elements with matching `data-theme` and `data-palette` attributes. It follows the system's light or dark setting unless you set `data-mode`. `base.css` is dark, and your theme adds light mode. The buttons, tabs and lists of `@openprim/ui-primitives` take your accent: `themeToCss` mixes the numbered shades, like `--openprim-accent-10` for the hover, from your colors. To choose a shade yourself, set it after this CSS on `:root[data-theme="…"][data-palette="…"]`.
-
-`base.css` also has the spacing, from `--openprim-space-1` (0.25rem) to `--openprim-space-24` (6rem).
+The CSS applies to elements with matching `data-theme` and `data-palette` attributes, and needs `base.css` for the shades.

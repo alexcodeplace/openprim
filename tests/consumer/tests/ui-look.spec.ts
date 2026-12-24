@@ -158,7 +158,7 @@ test('a grid fills its own width with columns', async ({ page }) => {
   expect(await columns('own')).toBe(4)
 })
 
-test('a select and a radio group belong to their field', async ({ page }) => {
+test('controls with choices have a label, a hint and an error', async ({ page }) => {
   await open(page)
   const country = page.getByRole('combobox', { name: 'Shipping country' })
   await expect(country).toHaveAccessibleDescription('Where the parcel goes. Choose a country.')
@@ -167,5 +167,12 @@ test('a select and a radio group belong to their field', async ({ page }) => {
   await page.keyboard.press('Escape')
   await expect(country).toBeFocused()
   await expect(page.getByRole('radiogroup', { name: 'Plan' })).toHaveAccessibleDescription('You can change it later.')
+  await expect(page.getByRole('radio', { name: 'Pro' })).toBeChecked()
+  await page.getByText('Offers').click()
+  await expect(page.getByRole('checkbox', { name: 'Offers' })).toBeChecked()
+  await expect(page.getByRole('checkbox', { name: 'Press' })).toBeDisabled()
+  await expect(page.getByRole('checkbox', { name: 'I accept the terms' })).toHaveAccessibleDescription('Please accept the terms.')
+  await page.getByText('Maintenance').click()
+  await expect(page.getByRole('switch', { name: 'Maintenance' })).not.toBeChecked()
   expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([])
 })

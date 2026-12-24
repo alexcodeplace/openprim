@@ -29,7 +29,7 @@ await setStatus(db, editor, comment.id, 'published')
 const { items, nextCursor, total } = await list(db, null, { target, withTotal: true }) // null is a visitor
 ```
 
-A new comment waits as `pending` until a moderator publishes it. Its author can `edit` and `remove` it, and an edited one waits again. A comment that has answers keeps its place when it is removed, without its text and its author. Only moderators see the email address of a guest. Show `bodyHtml`, which went through your `sanitize`.
+A new comment waits as `pending` until a moderator publishes it. Its author can `edit` and `remove` it, and an edited one waits again. A comment that has answers keeps its place when it is removed, without its text and without the name and address of a guest. Only moderators see the email address of a guest. Show `bodyHtml`, which went through your `sanitize`.
 
 The example runs on PGlite, a Postgres that lives inside your process. In production, use another client from `@openprim/db`: a Postgres one, or `createD1Client` for Cloudflare D1. For migration files, `commentsTableSql()` and `commentsD1Sql()` give the SQL.
 
@@ -48,13 +48,44 @@ To sort records by their comments, join `buildCommentAggregateSubquery(targetTyp
 
 Every call takes `scope`, a condition of yours over the comments table that limits what it reads and changes, for example to one tenant. A new comment is not checked by it, so check its record yourself.
 
-Every call that writes takes `onChange`. It hears what happened, and returns the queries that must be saved together with it:
+Every call that writes takes `onChange`. It hears what happened, and returns the queries that must be saved together with it. Only return queries in it, because D1 asks again when somebody else was faster:
 
 ```ts
 await setStatus(db, editor, comment.id, 'spam', {
   onChange: ({ action, id, userId }) => [sql`INSERT INTO audit (action, record, who) VALUES (${action}, ${id}, ${userId})`],
 })
 ```
+
+## The route and the browser
+
+One route is the whole server side, for visitors and for moderators, in Astro, Hono or a Worker:
+
+```ts
+import { handleComments } from '@openprim/comments/http'
+import { limitVisitors } from '@openprim/util/rate-limit'
+
+export const ALL = ({ request }: { request: Request }) =>
+  handleComments(request, {
+    db,
+    origin: 'https://app.example.com',
+    actor: (answer) => auth.getSession(request, answer), // null for a visitor
+    sanitize,
+    mayRead: ({ type, id }, actor) => type === 'post' && canSeePost(id, actor),
+    visitorLimit: limitVisitors(env.VISITOR_LIMITER, (request) => request.headers.get('cf-connecting-ip')),
+  })
+```
+
+```ts
+import { httpComments } from '@openprim/comments/browser' // no React, and nothing of the server
+
+const comments = httpComments('/api/comments')
+const { items, nextCursor } = await comments.list({ target: { type: 'post', id: '42' } })
+await comments.post({ target: { type: 'post', id: '42' }, body: 'Nice table!', guest: { name: 'Bob' } })
+```
+
+- `mayRead` says whether this person may see the record. Nobody reads or writes comments on one that is hidden, or that is not there.
+- `edit`, `setStatus` and `remove` are for people who are signed in, and ask for the same rights as the calls above.
+- It takes `moderator`, `scope` and `onChange` as the calls above do, and `texts` for your words for errors, by their code.
 
 ## Let a model or your own rules decide
 

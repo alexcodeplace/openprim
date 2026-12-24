@@ -164,7 +164,16 @@ function documentTypeCode(type: DocumentSpec['docType']): number {
   return { invoice: 305, receipt: 400, invoice_receipt: 320, credit_note: 330 }[type]
 }
 
+/** ISO 4217 currencies without two decimals. Documents are sent in hundredths, so their amounts would be off by a factor. */
+const OTHER_DECIMALS = new Set([
+  'BIF', 'CLP', 'DJF', 'GNF', 'ISK', 'JPY', 'KMF', 'KRW', 'PYG', 'RWF', 'UGX', 'UYI', 'VND', 'VUV', 'XAF', 'XOF', 'XPF',
+  'BHD', 'IQD', 'JOD', 'KWD', 'LYD', 'OMR', 'TND', 'CLF', 'UYW',
+])
+
 export function validateMorningDocumentSpec(spec: DocumentSpec): void {
+  if (OTHER_DECIMALS.has(spec.currency.toUpperCase())) {
+    throw { code: 'UNSUPPORTED', issued: 'no', message: `Morning documents do not support ${spec.currency}` } satisfies InvoiceError
+  }
   for (const item of spec.lineItems) {
     assertSafeMinorUnits(item.unitAmountMinor)
     assertExactJsonMinorUnits(item.unitAmountMinor)

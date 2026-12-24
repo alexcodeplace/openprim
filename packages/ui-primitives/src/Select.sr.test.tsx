@@ -1,27 +1,18 @@
 import { describe, expect, it } from 'vitest'
 import { render, fireEvent, screen, waitFor } from '@testing-library/react'
-import {
-  Select,
-  SelectTrigger,
-  SelectValue,
-  SelectContent,
-  SelectItem,
-} from './Select'
+import { Select } from './Select'
 import { spokenPhraseUntil } from './sr-test-utils'
 
 describe('Select [SR]', () => {
   it('announces trigger role/name and selected option after activation', async () => {
     const onValueChange = (value: string) => value
     render(
-      <Select onValueChange={onValueChange}>
-        <SelectTrigger aria-label="Fruit">
-          <SelectValue placeholder="Pick one" />
-        </SelectTrigger>
-        <SelectContent>
-          <SelectItem value="apple">Apple</SelectItem>
-          <SelectItem value="banana">Banana</SelectItem>
-        </SelectContent>
-      </Select>,
+      <Select
+        aria-label="Fruit"
+        placeholder="Pick one"
+        onValueChange={onValueChange}
+        options={[{ value: 'apple', label: 'Apple' }, { value: 'banana', label: 'Banana' }]}
+      />,
     )
 
     const triggerPhrase = await spokenPhraseUntil(document.body, (value) => value.toLowerCase().includes('fruit'))

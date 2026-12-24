@@ -39,6 +39,8 @@ await translateOutdated(db, {
 }) // { translated: 12, failed: 0 }
 ```
 
-It translates again what `sourceChanged` marked as out of date, up to 100 fields per call. What somebody wrote by hand stays. A translation that failed is tried again after a day.
+It translates again what `sourceChanged` marked as out of date, up to 100 fields per call. What somebody wrote by hand stays. A translation that failed is tried again after a day. A record that has no translation yet needs `translateEntity` first. With `limit` a call does less, for example when your Worker may send only a few queries per request.
+
+A translation is a text from outside, like one that a visitor typed. Escape it, or clean it if it is HTML, before you put it into a page.
 
 You pick the model and bring the API key. The first entry of `fallbackChain` is asked first, and the next one when it can't answer. Have someone read the important texts before you publish them.

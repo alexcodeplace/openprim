@@ -5,7 +5,7 @@
 
 The translator uses the AI providers you pass, and it finds by itself what is out of date.
 
-`translateOutdated(db, { source, fallbackChain })` translates again what is out of date, on Postgres and on D1. Call it from a timer. It needs no list from you, no store for what it did, and not the package `@openprim/jobs`. A field that somebody translated by hand is no longer sent to the model.
+`translateOutdated(db, { source, fallbackChain })` translates again what is out of date, on Postgres and on D1. Call it from a timer. It needs no list from you, no store for what it did, and not the package `@openprim/jobs`. It works on translations that are there already, so use `translateEntity` for a new record. A field that somebody translated by hand is no longer sent to the model.
 
 | Before | After |
 |---|---|

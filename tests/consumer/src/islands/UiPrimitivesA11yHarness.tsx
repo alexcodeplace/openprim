@@ -15,10 +15,6 @@ import {
   Field,
   Input,
   Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
   Tabs,
   TabsContent,
   TabsList,
@@ -83,9 +79,7 @@ export default function UiPrimitivesA11yHarness({
           <Input defaultValue="UI kit" />
         </Field>
 
-        <Field label="Email updates">
-          <Checkbox checked={checked} onCheckedChange={(value) => setChecked(value === true)} />
-        </Field>
+        <Checkbox label="Email updates" checked={checked} onCheckedChange={setChecked} />
 
         <Tabs defaultValue="overview">
           <TabsList aria-label="Harness sections">
@@ -100,13 +94,7 @@ export default function UiPrimitivesA11yHarness({
 
         {dir === 'rtl' ? (
           <div className="flex flex-wrap items-center gap-3">
-            <Select defaultValue="ready">
-              <SelectTrigger aria-label="Status"><SelectValue /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value="ready">Ready</SelectItem>
-                <SelectItem value="draft">Draft</SelectItem>
-              </SelectContent>
-            </Select>
+            <Select aria-label="Status" defaultValue="ready" options={[{ value: 'ready', label: 'Ready' }, { value: 'draft', label: 'Draft' }]} />
             <DropdownMenu>
               <DropdownMenuTrigger asChild><Button tone="surface">View options</Button></DropdownMenuTrigger>
               <DropdownMenuContent>

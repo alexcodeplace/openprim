@@ -2,8 +2,10 @@ import { sql } from 'drizzle-orm'
 import { system } from '@openprim/util/actor'
 import { expect, it } from 'vitest'
 import { createPgliteClient } from '../../db/src/postgres/pglite.js'
-import { getEntry } from './entries.js'
+import { createEntry, getEntry } from './entries.js'
 import { bookType } from './lifecycle.test-helpers.js'
+import { startPg } from './pg-harness.js'
+import { registerContentTypes } from './register.js'
 import { resolveContentType, resolveContentTypes } from './registry.js'
 import { readRows } from './rows.js'
 import { contentSchema } from './schema.js'
@@ -36,6 +38,31 @@ it('reads definitions and entries with a PostgreSQL client and in a transaction 
     await db.$client.close()
   }
 }, 60_000)
+
+it('takes an entry along that is being saved while its type changes', async () => {
+  const { db, dbB, stop } = await startPg()
+  try {
+    await pushSchema(db)
+    const post = { key: 'post', name: 'Post', public: true }
+    await registerContentTypes(db, [post])
+    let written = () => {}, mayCommit = () => {}
+    const isWritten = new Promise<void>((resolve) => { written = resolve }), commit = new Promise<void>((resolve) => { mayCommit = resolve })
+    const saving = db.transaction(async (tx) => {
+      const entry = await createEntry(tx, system, { type: 'post', slug: 'meanwhile', title: 'Meanwhile', body: '' }, { sanitize: (html) => html })
+      written()
+      await commit
+      return entry
+    })
+    await isWritten
+    const changing = registerContentTypes(dbB, [{ ...post, name: 'Story' }])
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    mayCommit()
+    const [entry] = await Promise.all([saving, changing])
+    expect(await getEntry(db, system, { id: entry.id })).toMatchObject({ slug: 'meanwhile', typeDefinitionRevision: 2 })
+  } finally {
+    await stop()
+  }
+}, 90_000)
 
 it('says so when a client gives no rows', async () => {
   await expect(readRows({ execute: async () => undefined }, sql`SELECT 1`)).rejects.toThrow(TypeError)

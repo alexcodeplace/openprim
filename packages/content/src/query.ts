@@ -319,12 +319,18 @@ export function buildContentQueryPredicate(
 
 const MAX_WORDS = 10
 
+/** lower() of D1, and of some PostgreSQL databases, knows only A to Z. There a word of another script is found as it is usually written. */
+function spellings(word: string): string[] {
+  const [first = '', ...rest] = word
+  return [...new Set([word, first.toUpperCase() + rest.join(''), word.toUpperCase()].map((form) => form.replace(/[A-Z]/g, (letter) => letter.toLowerCase())))]
+}
+
 /** Every word has to be in the title, the address, the excerpt or the text. */
 function wordsPredicate(search: string, dialect: Dialect): SQL {
   const position = sql.raw(dialect === 'sqlite' ? 'instr' : 'strpos')
   const text = sql`lower(${contentEntries.title} || ' ' || ${contentEntries.slug} || ' ' || ${contentEntries.excerpt} || ' ' || ${contentEntries.body})`
   const words = [...new Set(search.toLowerCase().split(/\s+/).filter(Boolean))].slice(0, MAX_WORDS)
-  return and(...words.map((word) => sql`${position}(${text}, ${word}) > 0`))!
+  return and(...words.map((word) => or(...spellings(word).map((form) => sql`${position}(${text}, ${form}) > 0`))))!
 }
 
 export interface ReadEntriesOptions {

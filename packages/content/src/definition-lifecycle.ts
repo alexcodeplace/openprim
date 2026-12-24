@@ -1021,6 +1021,31 @@ async function authorizeCodeReassignment(
   }
 }
 
+/** The types that a change of the code touches, also the ones that only have a status or entries in it. */
+async function touchedCodeTypes(
+  db: ContentDefinitionExecutor,
+  typeRows: Parameters<typeof planCodeRegistryWrites>[0], statusRows: Parameters<typeof planCodeRegistryWrites>[1], next: CodeContentRegistrySnapshot,
+): Promise<readonly string[]> {
+  const { changedKeys } = await planCodeRegistryWrites(typeRows, statusRows, next)
+  const changed = (kind: 'type' | 'status') => changedKeys.filter((key) => key.startsWith(`${kind}:`)).map((key) => key.slice(kind.length + 1))
+  const keys = new Set(changed('type')), statuses = changed('status').filter((key) => statusRows.some((row) => row.key === key))
+  if (statuses.length === 0) return [...keys].sort()
+  for (const type of [...typeRows.map(resolvedTypeRow), ...next.types]) if (type.statusKeys?.some((key) => statuses.includes(key))) keys.add(type.key)
+  const used = await readRows<{ type: string }>(db, sql`SELECT DISTINCT type FROM content_entries WHERE status IN (${sql.join(statuses.map((key) => sql`${key}`), sql`, `)})`)
+  for (const { type } of used) keys.add(type)
+  return [...keys].sort()
+}
+
+/** Whoever deploys needs the right for each type that changes, on PostgreSQL as on D1. */
+async function authorizeCodeTypes(
+  db: ContentDefinitionExecutor, actor: Actor, authorization: ContentDefinitionAuthorization, policyVersion: string, keys: readonly string[],
+): Promise<void> {
+  for (const key of keys) {
+    const current = await authorization.assert(db, actor, 'reconcileCode', key)
+    if (current.policyVersion !== policyVersion) throw new ContentDefinitionError('authorization-drift', 'reconciliation authority policy differs by scope')
+  }
+}
+
 async function codeTypeImpact(
   db: ContentDefinitionExecutor,
   current: ResolvedContentType,
@@ -1101,6 +1126,7 @@ export async function previewContentCodeReconciliation(
   const nextCanonicalHash = await canonicalContentMigrationHash(next)
   const currentTypeRows = await __contentRegistryInternals.definitionRows(db, 'type')
   const currentStatusRows = await __contentStatusInternals.statusRows(db)
+  await authorizeCodeTypes(db, actor, authorization, policyVersion, await touchedCodeTypes(db, currentTypeRows, currentStatusRows, next))
   validateCodeContentRoutes(currentTypeRows.map(resolvedTypeRow), next)
   const nextTypes = new Map(next.types.map((definition) => [definition.key, definition]))
   const nextStatuses = new Map(next.statuses.map((definition) => [definition.key, definition]))
@@ -1219,6 +1245,7 @@ export async function applyContentCodeReconciliation(
   }
   const move = codeReassignmentIntent(input.typeStrategies, input.statusStrategies)
   await authorizeCodeReassignment(db, actor, authorization, move, policyVersion)
+  await authorizeCodeTypes(db, actor, authorization, policyVersion, plan.typeImpacts.map(({ definitionKey }) => definitionKey))
   const scope = principalScope(actor)
   const requestHash = await canonicalContentMigrationHash({ planToken: input.planToken, nextCanonicalHash: plan.nextCanonicalHash, typeStrategies: input.typeStrategies, statusStrategies: input.statusStrategies })
   const replay = await readDefinitionReceipt(db, input.operationId)
@@ -1230,6 +1257,7 @@ export async function applyContentCodeReconciliation(
 
   const currentTypeRows = await __contentRegistryInternals.definitionRows(db, 'type')
   const currentStatusRows = await __contentStatusInternals.statusRows(db)
+  await authorizeCodeTypes(db, actor, authorization, policyVersion, await touchedCodeTypes(db, currentTypeRows, currentStatusRows, next))
   const { statements, changedKeys, statusTargets } = await planCodeRegistryWrites(currentTypeRows, currentStatusRows, next)
   if (move && next.types.some(type => type.key === move.source)) throw new ContentDefinitionError('strategy-conflict', 'code reassignment must remove the source type')
   const currentType = currentTypeRows.find(row => row.key === move?.source)
@@ -1948,8 +1976,9 @@ export async function restoreContentBackup(
   authorization: ContentDefinitionAuthorization,
   onChange: OnDefinitionChange | undefined,
   deps: ContentDestructiveDependencies,
+  { codeTypes, codeStatuses }: Pick<RestoreEvidenceOptions, 'codeTypes' | 'codeStatuses'> = {},
 ): Promise<ContentBackupRestoreResult> {
-  const { result, mutation } = await planRestoreContentBackup(db, actor, input, authorization, deps, { lockParentRows: true })
+  const { result, mutation } = await planRestoreContentBackup(db, actor, input, authorization, deps, { codeTypes, codeStatuses, lockParentRows: true })
   if (mutation) {
     for (const write of mutation.writes) {
       const rows = await readRows(db, write.statement)

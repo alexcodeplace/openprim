@@ -61,6 +61,110 @@ await publish(db, system, id)     // your own webhook or timer: it may do everyt
 
 `system` is recognised by a mark that no text can hold. So an actor that you build from JSON is never the system, whatever it says.
 
+## Several calls at one address
+
+The routes of our screens are built with this, such as `handleInbox`. Yours can be, too:
+
+```ts
+import { handleCalls, openRead, text, write } from '@openprim/util/calls'
+
+// the server, in Astro, Hono or a Worker
+export const ALL = ({ request }) =>
+  handleCalls(request, { origin: 'https://app.example.com', actor: (answer) => auth.getSession(request, answer) }, {
+    notes: openRead({}, () => listNotes(db)),
+    saveNote: write({ id: text, body: text }, ({ id, body }, actor) => saveNote(db, actor, id, body)),
+  })
+```
+
+```ts
+import { httpCalls } from '@openprim/util/calls/browser'
+
+const notes = httpCalls('/api/notes', { dates: ['savedAt'] })
+await notes.write('saveNote', { id, body })
+const items = await notes.read<Note[]>('notes')
+```
+
+- **`read` and `write` need somebody who is signed in.** With `openRead` and `openWrite` the actor can be `null`, so give
+  `actor` a function that returns `null` for a visitor. `auth.require` throws instead, which fits when nobody but your editors uses the address. Whether this person may do it is
+  still for your function to ask, with `assertCan`.
+- **A `write` from another website is refused,** and never runs by `GET`.
+- **Every value is checked:** `text`, `number`, `flag`, `date`, `oneOf('a', 'b')`, `listOf(text)`, `shape({ … })`, `maybe(…)` for what can be left out and
+  `orNull(…)`. What you did not name does not reach your function. `object` lets everything in it through, so check it yourself.
+- **`actor` gets the headers of the answer,** so that a renewed sign-in reaches the browser, also with an error.
+- **The browser gets an `HttpError`** with `code`, `status`, `message` and `fields`. It takes only answers of `handleCalls`, so a sign-in page that
+  answers instead does not count as done.
+- For a route of any other shape, `askJson(url, init)` reads the answer and the error in the same way.
+
+## Ask your own routes
+
+`httpJson` is `fetch` for the routes of your app: it sends and reads JSON with the visitor's session, and throws one kind of error.
+
+```ts
+import { httpJson } from '@openprim/util/calls/browser'
+
+const api = httpJson('/api') // once per app
+
+const page = await api.get<Page>('/orders', { query: { status: 'open', cursor } })
+await api.put('/settings', { key, value })
+```
+
+- **There is `get`, `post`, `put`, `patch` and `delete`.** What is `null` or `undefined` in `query` is left out.
+- **An `HttpError` has the `message` for the person in front of the screen,** and `code`, `status` and `fields` for your code. It reads what
+  `errorResponse` sends. When no answer comes it has a text of its own: `httpJson('/api', { noAnswer: 'Are you online?' })`.
+- **Dates arrive as text,** because JSON has none. Name them once, and you get a `Date`: `httpJson('/api', { dates: ['createdAt'] })`.
+- **`parse` checks an answer** where that matters: `api.get('/dashboard', { parse: readDashboard })`.
+
+## Load something in React
+
+```tsx
+import { useCall, useList, useLoad } from '@openprim/util/react'
+
+function Order({ id }: { id: string }) {
+  const { data: order, loading, error, reload } = useLoad((signal) => api.get<Order>(`/orders/${id}`, { signal }), [id])
+  const { run: cancel, pending } = useCall(async () => { await api.post(`/orders/${id}/cancel`); reload() })
+  if (error) return <p role="alert">{error.message}</p>
+  if (loading || !order) return <p>Loading…</p>
+  return <button disabled={pending} onClick={() => void cancel()}>Cancel order {order.number}</button>
+}
+
+function Orders() {
+  const { items, hasMore, loadMore, loadingMore } = useList(({ cursor, signal }) => api.get('/orders', { query: { cursor }, signal }))
+  return (
+    <>
+      <ul>{items.map((order) => <li key={order.id}>{order.number}</li>)}</ul>
+      {hasMore && <button disabled={loadingMore} onClick={() => void loadMore()}>Show more</button>}
+    </>
+  )
+}
+```
+
+- **`useLoad(load, deps)`** loads again when one of `deps` changes, and drops a late answer for the old ones. `data` stays while it loads again.
+- **`useList(load, deps)`** wants pages of `{ items, nextCursor }`, with `null` at the end. `setItems` changes them in the browser, for example
+  after a delete.
+- **`useCall(call)`** runs something, and says that it runs and what went wrong. The error is also thrown, for code that waits. If you don't
+  wait, there is nothing to catch.
+- **`{ initialData }`** is what your server has loaded already. Then the browser asks only after `reload()`.
+
+`QueryBoundary` and `DataTable` of `@openprim/ui-primitives` take what `useLoad` and `useList` give back.
+
+## How often one visitor may do something
+
+```ts
+import { limitVisitors } from '@openprim/util/rate-limit'
+
+// Cloudflare's rate limiter as it is, or dbRateLimit(db, { name: 'visitors', limit: 100, seconds: 600 }) from @openprim/db/rate-limit
+const visitorLimit = limitVisitors(env.VISITOR_LIMITER, (request) => request.headers.get('cf-connecting-ip'))
+
+await visitorLimit.check(request, 'contact') // throws RateLimitedError, a 429 in errorResponse
+```
+
+Our packages take it as `visitorLimit` wherever anybody can ask for something: `createCustomAuth`, `createBetterAuth`, `handleAuth` and `uploads.receive`.
+
+- **An IPv6 visitor is counted by the network,** the first 64 bits. One home or server has all addresses in it, and could take a new one for every request.
+- **Take the address from a header that your host sets,** and not from one that anybody can send, such as `x-forwarded-for` without a proxy of yours in front.
+- **Requests without an address that can be read count together,** as one visitor. So a wrong header refuses too many, and does not switch the limit off.
+- **Give it a higher number than a limit for one email or account.** A whole office can share one address, and an email belongs to one person.
+
 ## A health page
 
 ```ts

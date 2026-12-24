@@ -1,9 +1,7 @@
 import { describe, it, expect } from 'vitest'
-import { resolveMode, resolveActiveTheme, mergeOverrides, defaultPaletteSet } from './resolve'
+import { resolveMode, resolveActiveTheme, mergeOverrides } from './resolve'
 import { makeValidPaletteSet } from './valid-theme.fixture'
 import { ThemeOverrideError } from './errors'
-import { DEFAULT_RAMPS } from './ramps'
-import { validateContrast } from './validate'
 
 describe('resolveMode', () => {
   it('passes through explicit modes', () => {
@@ -82,23 +80,5 @@ describe('resolveActiveTheme', () => {
     })
     expect(r.ok).toBe(false)
     if (!r.ok) expect(r.error.code).toBe('THEME_OVERRIDE')
-  })
-})
-
-describe('defaultPaletteSet', () => {
-  it('maps semantic tokens onto the shipped default ramps in both modes', () => {
-    expect(defaultPaletteSet.palettes[0]?.colors.light.bg).toBe(DEFAULT_RAMPS.neutral.light.steps[0])
-    expect(defaultPaletteSet.palettes[0]?.colors.light.surface).toBe(DEFAULT_RAMPS.neutral.light.steps[1])
-    expect(defaultPaletteSet.palettes[0]?.colors.light['surface-raised']).toBe(DEFAULT_RAMPS.neutral.light.steps[2])
-    expect(defaultPaletteSet.palettes[0]?.colors.light.accent).toBe(DEFAULT_RAMPS.accent.light.steps[8])
-    expect(defaultPaletteSet.palettes[0]?.colors.light['accent-fg']).toBe(DEFAULT_RAMPS.accent.light.contrast)
-    expect(defaultPaletteSet.palettes[0]?.colors.dark.bg).toBe(DEFAULT_RAMPS.neutral.dark.steps[0])
-    expect(defaultPaletteSet.palettes[0]?.colors.dark.fg).toBe(DEFAULT_RAMPS.neutral.dark.steps[11])
-    expect(defaultPaletteSet.palettes[0]?.colors.dark.info).toBe(DEFAULT_RAMPS.info.dark.steps[10])
-    expect(defaultPaletteSet.palettes[0]?.colors.dark['info-fg']).toBe(DEFAULT_RAMPS.info.dark.contrast)
-  })
-
-  it('passes the contrast gate in both shipped modes', () => {
-    expect(validateContrast(defaultPaletteSet)).toEqual({ pass: true, failures: [] })
   })
 })

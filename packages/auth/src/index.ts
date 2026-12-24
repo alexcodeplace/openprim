@@ -27,6 +27,7 @@ export type {
   SessionTokens,
   SessionUser,
   SignInCredentials,
+  VisitorLimit,
 } from './types.js'
 export { UserActivationError, isUserActivationError } from './user-activation.js'
 export type { UserActivationErrorCode } from './user-activation.js'

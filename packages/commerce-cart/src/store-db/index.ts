@@ -11,6 +11,8 @@ import { cart, cartLine, cartSchema, type CartSchema } from './schema.js'
 export { CartMigrateError, isCartMigrateError, pushSchema }
 export { cart, cartLine, cartSchema, type CartSchema }
 
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
+
 function lineFromRow(row: typeof cartLine.$inferSelect): CartLine {
   return {
     lineId: row.id,
@@ -48,6 +50,8 @@ const lockCart = <S extends CartSchema>(tx: PostgresTransaction<S>, cartId: stri
 
 /** Two sign-ins at once can have left a user two carts, in earlier versions. The older one is theirs. */
 async function findCart<S extends CartSchema>(tx: Querier<S>, owner: CartOwner): Promise<string | null> {
+  // A cookie can hold anything, and the column takes only a UUID.
+  if (!('userId' in owner) && !UUID.test(owner.cartId)) return null
   // The ID in a cookie opens a guest's cart, and never the one of a user.
   const theirs = 'userId' in owner ? eq(cart.userId, owner.userId) : and(eq(cart.id, owner.cartId), isNull(cart.userId))
   const [row] = await tx.select({ id: cart.id }).from(cart).where(theirs).orderBy(asc(cart.createdAt), asc(cart.id)).limit(1)
@@ -65,6 +69,7 @@ async function findOrCreateUserCart<S extends CartSchema>(tx: PostgresTransactio
 
 /** Locks the cart of a guest. */
 async function lockGuestCart<S extends CartSchema>(tx: PostgresTransaction<S>, cartId: string): Promise<string> {
+  if (!UUID.test(cartId)) throw new CartValidationError('cartId', 'the cart of a guest has a UUID, such as one from crypto.randomUUID()')
   await lockCart(tx, cartId)
   const [row] = await tx.select({ userId: cart.userId }).from(cart).where(eq(cart.id, cartId))
   if (row?.userId) throw new CartValidationError('cartId', 'this cart belongs to a user, so give the guest a new cart ID')
@@ -88,7 +93,8 @@ export function dbCart<S extends CartSchema>(db: TransactionalDatabase<S> | Post
         } else {
           cartId = await lockGuestCart(tx, owner.cartId.toLowerCase())
         }
-        const next = change(await loadCart(tx, cartId) ?? emptyCart(cartId))
+        // Always the cart that is locked, whatever ID `change` gives back.
+        const next = { ...change(await loadCart(tx, cartId) ?? emptyCart(cartId)), id: cartId }
         await saveCart(tx, next)
         return next
       })
@@ -98,6 +104,8 @@ export function dbCart<S extends CartSchema>(db: TransactionalDatabase<S> | Post
       return db.transaction(async (tx) => {
         const guestCartId = givenCartId.toLowerCase()
         const userCartId = await findOrCreateUserCart(tx, userId)
+        // A broken cookie holds no cart, and must not stop the sign-in.
+        if (!UUID.test(guestCartId)) return (await loadCart(tx, userCartId))!
         for (const id of [guestCartId, userCartId].sort()) await lockCart(tx, id)
         const user = (await loadCart(tx, userCartId))!
         const [given] = await tx.select({ userId: cart.userId }).from(cart).where(eq(cart.id, guestCartId))

@@ -377,6 +377,8 @@ export async function startCheckoutWith<S extends OrdersSchema>(
     if (!validation.ok) mapValidationError(validation)
 
     const { subtotal, tax, total } = aggregateOrderAmounts(validation.lines)
+    // Now, because an order that the provider can never take the money for would stay open.
+    deps.provider.checkAmount?.(total, input.currency)
     const newOrder: NewOrder = {
       idempotencyKey: input.idempotencyKey,
       buyerRef: input.buyerRef,

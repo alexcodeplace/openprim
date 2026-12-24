@@ -12,6 +12,7 @@ import {
   type Sanitize,
   type TermRef,
 } from './model.js'
+import { finishedImport } from './rows.js'
 import { contentEntries, contentEntryTerms, contentStatusDefinitions, contentTerms, contentTypeDefinitions, type ContentSchema } from './schema.js'
 
 export type { Actor } from '@openprim/util/actor'
@@ -273,10 +274,10 @@ export async function exportContent(
   const rows = await db
     .select(readCols())
     .from(contentEntries)
-    .where(types && drizzle.inArray(contentEntries.type, types))
+    .where(drizzle.and(types && drizzle.inArray(contentEntries.type, types), finishedImport('content_entries')))
     .orderBy(contentEntries.id)
   const links = await db.select().from(contentEntryTerms)
-  const terms = await db.select(TERM_COLS).from(contentTerms).orderBy(contentTerms.depth, contentTerms.name, contentTerms.id)
+  const terms = await db.select(TERM_COLS).from(contentTerms).where(finishedImport('content_terms')).orderBy(contentTerms.depth, contentTerms.name, contentTerms.id)
 
   const termAt = new Map(terms.map((term, index) => [term.id, index]))
   const termsOf = new Map<string, number[]>()
