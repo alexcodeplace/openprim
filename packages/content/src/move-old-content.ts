@@ -5,7 +5,7 @@ import { completeContentType, type ContentTypeInput } from './define-type.js'
 import type { ContentDb } from './query.js'
 import { registerContentTypes, saveDefinitions } from './register.js'
 import { normalizeContentTypeDefinition, type ContentTypeDefinition } from './registry.js'
-import { finishedImport, readRows } from './rows.js'
+import { finishedImport, followDefinition, readRows } from './rows.js'
 import type { ContentDefinitionKind } from './schema.js'
 import { defaultContentStatuses, type ContentStatusDefinition } from './status.js'
 
@@ -40,11 +40,7 @@ export async function moveOldContent(
       kind: 'type' as const, origin: 'db' as const, definition: normalizeContentTypeDefinition(completeContentType({ key, name: words(key), public: true, taxonomies: taxonomiesOf(key) })),
     })),
   ])
-  for (const kind of ['type', 'status'] as const) {
-    const [key, revision, table] = [sql.raw(`content_entries.${kind}`), sql.identifier(`${kind}_definition_revision`), sql.identifier(`content_${kind}_definitions`)]
-    await run(db, sql`UPDATE content_entries SET ${revision} = (SELECT d.current_revision FROM ${table} d WHERE d.key = ${key})
-      WHERE EXISTS (SELECT 1 FROM ${table} d WHERE d.key = ${key} AND d.current_revision <> content_entries.${revision}) AND ${finishedImport('content_entries')}`)
-  }
+  for (const kind of ['type', 'status'] as const) await run(db, followDefinition(kind))
   // An earlier migration wrote down every change of an entry, for as long as it took.
   const triggers = isD1Client(db) ? ['insert', 'update', 'delete'].map((change) => `DROP TRIGGER IF EXISTS content_model_migration_write_${change}`)
     : ['DROP TRIGGER IF EXISTS content_model_migration_write_trigger ON content_entries', 'DROP FUNCTION IF EXISTS content_model_migration_journal_fn()']
