@@ -10,6 +10,7 @@ import { withMenuLock } from './tree-lock.js'
 export type ItemRecord = typeof menuItems.$inferSelect
 
 export interface MenuChange {
+  /** `menu.created` is also a new menu of `saveMenu`, with all of its items. */
   readonly action: 'menu.created' | 'menu.updated' | 'menu.saved' | 'menu.removed' | 'item.added' | 'item.updated' | 'item.moved' | 'item.removed' | 'items.reordered'
   readonly menuId: string
   /** Only when it is about one item. */
@@ -19,7 +20,10 @@ export interface MenuChange {
 }
 
 export interface ChangeOptions {
-  /** Returns queries of yours, for example for an audit log. They are saved together with the change, or not at all. */
+  /**
+   * Returns queries of yours, for example for an audit log. They are saved together with the change, or not at all. Do nothing else
+   * in it: D1 asks again when somebody else was faster.
+   */
   onChange?(change: MenuChange): readonly SQLWrapper[]
 }
 
@@ -61,7 +65,8 @@ export async function changeMenu<T>(
   if (!isD1Client(db)) {
     return withMenuLock(db, lock, async (q) => {
       const { writes, result } = await read(q)
-      for (const write of writes) await ('then' in write ? write : q.execute(write))
+      // With `execute`, a query that was built with another client runs in this transaction too.
+      for (const write of writes) await q.execute(write)
       return result
     })
   }
