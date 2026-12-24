@@ -1,5 +1,6 @@
 import { and, eq, inArray, ne, sql } from 'drizzle-orm'
 import { getTransactionIdentity, type PostgresTransaction, type Querier } from '@openprim/db'
+import { lock } from '@openprim/db/locking'
 import { applyPromo } from './apply.js'
 import { PromotionError } from './errors.js'
 import * as input from './input.js'
@@ -16,7 +17,7 @@ const HOLD_SECONDS = 86_400
 
 /**
  * What this code would take off now. It saves nothing, so `redeemPromo` can still find that somebody else was faster. With the
- * `checkoutId` of a checkout that has used the code, that use doesn't count: ask so when a new checkout takes the place of it.
+ * `checkoutId` of a checkout that has used a code, that use doesn't count: ask so when a new checkout takes the place of it.
  */
 export async function checkPromo<S extends PromotionsSchema>(db: Querier<S>, value: CheckPromoInput): Promise<PromoOffer> {
   const question = input.question(value)
@@ -24,7 +25,7 @@ export async function checkPromo<S extends PromotionsSchema>(db: Querier<S>, val
   const [row] = await db.select().from(promo).where(hasCode(question)).orderBy(exactFirst(question)).limit(1)
   if (!row) return { ok: false, reason: 'not_found' }
   const [own] = checkoutId === null ? [] : await db.select().from(promoReservation)
-    .where(and(eq(promoReservation.checkoutId, checkoutId), eq(promoReservation.promoId, row.id), ne(promoReservation.state, 'released')))
+    .where(and(eq(promoReservation.checkoutId, checkoutId), ne(promoReservation.state, 'released')))
   return offer(db, row, question, own)
 }
 
@@ -46,6 +47,8 @@ export async function redeemPromo<S extends PromotionsSchema>(tx: PostgresTransa
     return { ok: true, promoId: before.promoId, redemptionId: before.id, discount: await savedDiscount(tx, before) }
   }
   if (!row) return { ok: false, reason: 'not_found' }
+  // Two codes are two promotions, so the lock above doesn't stop a buyer who uses both at the same moment.
+  if (row.eligibility.firstPurchaseOnly && question.userId !== null) await lock(tx, `@openprim/commerce-promotions:first-purchase ${question.userId}`)
   const answer = await offer(tx, row, question)
   if (!answer.ok) return answer
   const { discount } = answer
@@ -105,17 +108,21 @@ const exactFirst = ({ code }: Question) => sql`${promo.code} <> ${code}`
 async function offer<S extends PromotionsSchema>(
   q: Querier<S>, row: PromotionRow, { userId, cart, isFirstPurchase, isMember, vendorId }: Question, own?: Use,
 ): Promise<PromoOffer> {
-  const [usage] = userId === null ? [] : await q.select({ uses: promoUserUsage.uses }).from(promoUserUsage)
-    .where(and(eq(promoUserUsage.promoId, row.id), eq(promoUserUsage.userId, userId)))
+  // A buyer has one first purchase, so every code for it counts, and not only this one.
+  const counts = row.eligibility.firstPurchaseOnly ? sql`${promo.eligibility} ->> 'firstPurchaseOnly' = 'true'` : eq(promo.id, row.id)
+  const saved = userId === null ? [] : await q.select({ promoId: promo.id, uses: promoUserUsage.uses }).from(promoUserUsage)
+    .innerJoin(promo, eq(promo.id, promoUserUsage.promoId)).where(and(eq(promoUserUsage.userId, userId), counts))
+  const used = saved
+    .map(({ promoId, uses }) => ({ promoId, uses: uses - (own?.chargedUser && own.userId === userId && own.promoId === promoId ? 1 : 0) }))
+    .filter(({ uses }) => uses > 0)
   const [recipient] = userId === null ? [] : await q.select({ userId: promoRecipient.userId }).from(promoRecipient)
     .where(and(eq(promoRecipient.promoId, row.id), eq(promoRecipient.userId, userId)))
   const promotion = rowToPromo(row)
   // A vendor's promotion takes something off what they sell themselves. A minimum or maximum is about the whole cart.
   const theirs = vendorId === null ? cart : { ...cart, lines: cart.lines.filter((line) => line.vendorId === vendorId) }
-  const usesByBuyer = (usage?.uses ?? 0) - (own?.chargedUser && own.userId === userId ? 1 : 0)
   const answer = validatePromo(promotion, cart, {
-    userId, isFirstPurchase: isFirstPurchase && usesByBuyer === 0, isMember, isAllowlisted: recipient !== undefined, now: await clock(q),
-    uses: row.uses - (own ? 1 : 0), usesByBuyer,
+    userId, isFirstPurchase: isFirstPurchase && used.length === 0, isMember, isAllowlisted: recipient !== undefined, now: await clock(q),
+    uses: row.uses - (own?.promoId === row.id ? 1 : 0), usesByBuyer: used.find(({ promoId }) => promoId === row.id)?.uses ?? 0,
   })
   if (!answer.ok) return answer
   if (theirs.lines.length === 0) return { ok: false, reason: 'out_of_scope' }

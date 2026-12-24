@@ -9,7 +9,7 @@ import { assertCan, type Actor } from '@openprim/util/actor'
 import { sql } from 'drizzle-orm'
 import { authorizeContentAction } from './authz.js'
 import {
-  changedSince, createEntry, getEntry, lockEntry, reading, restoreRevision, textIsHidden, unavailable, updateEntry, withOneError, type ChangeOptions, type EntryContentOptions,
+  changedSince, createEntry, getEntry, lockEntry, reading, restoreRevision, textIsHidden, textNotSeen, unavailable, updateEntry, withOneError, type ChangeOptions, type EntryContentOptions,
 } from './entries.js'
 import { ContentLifecycleError, readEntry, resolveExactTypeStatus } from './lifecycle.js'
 import type { ContentEntry, ContentUpdatePatch, ContentWriteInput } from './model.js'
@@ -26,8 +26,8 @@ export interface LoadedEntry {
   /** Give it to `saveEntry`, and it does not overwrite what somebody else saved in the meantime. */
   version: string
   /**
-   * The entry has a password, and this person may change it but not read its text. So the body, fields and blocks are empty here. Do not
-   * save them like that.
+   * The entry has a password, and this person may change it but not read its text. So the body, fields and blocks are empty here.
+   * `saveEntry` refuses a body or blocks from them, so leave both out. A field that they fill in is saved, and the others stay.
    */
   textHidden?: true
 }
@@ -82,10 +82,14 @@ export async function saveEntry(
 
   const saved = await oneChange(db, async (client) => {
     const record = fieldsOf(client), rules = recordRules(options)
-    let entry: ContentEntry
-    if (id === null || !seen) entry = await createEntry(client, actor, input as ContentWriteInput, saving)
-    else {
+    let entry: ContentEntry, done: boolean
+    if (id === null || !seen) {
+      done = await savedWith(client as Reader, operationId) !== undefined
+      entry = await createEntry(client, actor, input as ContentWriteInput, saving)
+    } else {
       const before = await startChange(client, actor, id, operationId)
+      done = before.done
+      if (!done && (input.body !== undefined || blocks) && await textIsHidden(client, actor, before.entry)) throw textNotSeen(blocks ? 'blocks' : 'body')
       const onlyFields = Object.keys(input).length === 0 && Boolean(fields ?? blocks)
       // Fields alone make a new version of the entry, too.
       entry = onlyFields && before.done ? before.entry
@@ -95,8 +99,9 @@ export async function saveEntry(
         await captureFieldsRevision(record, actor, kept, recordOptions(rules))
       } else if (!before.done && (await getValues(record, recordOf(id, options), rules)).version !== seen.fields) throw changedSince()
     }
-    const ref = recordOf(entry.id, options)
-    if (fields && Object.keys(fields).length > 0) await setValues(record, actor, ref, fields, { ...rules, version: seen?.fields, operationId: part('fields'), where: whereOf(entry) })
+    const ref = recordOf(entry.id, options), hasFields = fields !== undefined && Object.keys(fields).length > 0
+    if (done) await assertSavedBefore(client as Reader, [hasFields && part('fields'), blocks && part('blocks')])
+    if (fields && hasFields) await setValues(record, actor, ref, fields, { ...rules, version: seen?.fields, operationId: part('fields'), where: whereOf(entry) })
     if (blocks) {
       await saveBlocks(record, actor, { ref, document: blocks, version: seen?.blocks ?? EMPTY_BLOCK_DOCUMENT_VERSION, parentRevisionId: revisionId, operationId: part('blocks') },
         { ...rules, codeBlocks: options.codeBlocks, blockPolicy: options.blockPolicy })
@@ -152,11 +157,26 @@ async function startChange(client: ContentDb, actor: Actor, id: string, operatio
   const entry = await readEntry(reader, id)
   if (!entry) throw unavailable()
   const type = await assertMayEdit(reader, actor, entry)
-  const rows = operationId === undefined ? [] : await reader.execute<{ entryId: string | null }>(sql`SELECT entry_id AS "entryId"
-    FROM content_lifecycle_journal WHERE operation_id = ${operationId} AND state = 'committed'`)
-  const saved = rows[0]
+  const saved = await savedWith(reader, operationId)
   if (saved && saved.entryId !== id) throw new ContentLifecycleError('operation-conflict', 'operation id was already used for another entry')
   return { entry, done: saved !== undefined, hasVersions: type.supports.includes('revisions') }
+}
+
+/** The change that has this id already. */
+async function savedWith(reader: Reader, operationId: string | undefined): Promise<{ entryId: string | null } | undefined> {
+  if (operationId === undefined) return undefined
+  const [saved] = await reader.execute<{ entryId: string | null }>(sql`SELECT entry_id AS "entryId"
+    FROM content_lifecycle_journal WHERE operation_id = ${operationId} AND state = 'committed'`)
+  return saved
+}
+
+/** A repeated change has the same parts as the first time. Fields or blocks that were not in it would be saved without a version. */
+async function assertSavedBefore(reader: Reader, parts: readonly (string | false | undefined)[]): Promise<void> {
+  for (const operationId of parts) {
+    if (!operationId) continue
+    const rows = await reader.execute(sql`SELECT operation_id FROM fields_operation_receipts WHERE operation_id = ${operationId}`)
+    if (rows.length === 0) throw new ContentLifecycleError('operation-conflict', 'operation id was already used for another change')
+  }
 }
 
 async function assertMayEdit(reader: Reader, actor: Actor, entry: ContentEntry) {

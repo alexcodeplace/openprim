@@ -5,7 +5,7 @@
     "access": "public",
     "registry": "https://registry.npmjs.org/"
   },
-  "description": "File uploads: checks what a file really is, then stores it in Cloudflare R2 or Postgres.",
+  "description": "File uploads: checks what a file really is, then stores it in S3, R2, Vercel Blob or Postgres.",
   "homepage": "https://openprim.net/packages/uploads",
   "keywords": [
     "file-upload",
