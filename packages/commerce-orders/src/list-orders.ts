@@ -3,13 +3,13 @@ import {
   desc,
   eq,
   exists,
-  lt,
   or,
   sql,
   type SQL,
 } from 'drizzle-orm'
 import type { Querier } from '@openprim/db'
 import type { Actor } from '@openprim/util/actor'
+import { cursorAfter, readCursor } from './cursor.js'
 import { OrderValidationError } from './errors.js'
 import { assembleOrder, buyerOrder, loadOrdersChildrenBatch, vendorOrder } from './order-assembly.js'
 import { managesOrders } from './permission.js'
@@ -25,7 +25,6 @@ import {
   type VendorOrder,
 } from './types.js'
 
-const CURSOR_SEP = '|'
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 
 /** A person without `orders.manage` sees what they bought, and with `vendorId` also what that seller sold. */
@@ -39,24 +38,6 @@ function resolveLimit(limit: number | undefined): number {
     return ORDER_LIST_DEFAULT_LIMIT
   }
   return Math.min(Math.floor(raw), ORDER_LIST_MAX_LIMIT)
-}
-
-function encodeCursor(createdAt: Date, id: string): string {
-  return `${createdAt.toISOString()}${CURSOR_SEP}${id}`
-}
-
-function decodeCursor(cursor: string): { createdAt: Date; id: string } {
-  const sep = cursor.lastIndexOf(CURSOR_SEP)
-  if (sep <= 0) {
-    throw new OrderValidationError('cursor')
-  }
-  const createdAtRaw = cursor.slice(0, sep)
-  const id = cursor.slice(sep + 1)
-  const createdAt = new Date(createdAtRaw)
-  if (Number.isNaN(createdAt.getTime()) || !UUID.test(id)) {
-    throw new OrderValidationError('cursor')
-  }
-  return { createdAt, id }
 }
 
 function buildActorScope(q: Querier<OrdersSchema>, actor: OrderActor): SQL | undefined {
@@ -94,12 +75,13 @@ function buildActorScope(q: Querier<OrdersSchema>, actor: OrderActor): SQL | und
   return clauses.length === 1 ? clauses[0]! : or(...clauses)!
 }
 
+/** Postgres knows times more exactly than JavaScript, so the page before ended somewhere inside a millisecond. */
+const createdAt = sql`date_trunc('milliseconds', ${order.createdAt})`
+
 function buildCursorPredicate(cursor: string): SQL {
-  const { createdAt, id } = decodeCursor(cursor)
-  return or(
-    lt(order.createdAt, createdAt),
-    and(eq(order.createdAt, createdAt), lt(order.id, id)),
-  )!
+  const after = readCursor(cursor)
+  if (!after) throw new OrderValidationError('cursor')
+  return sql`(${createdAt}, ${order.id}) < (${after.createdAt.toISOString()}::timestamptz, ${after.id}::uuid)`
 }
 
 /** The newest first. What somebody sold comes as `VendorOrder`: their own part, without who bought it. */
@@ -132,7 +114,7 @@ export async function listOrders(
   if (filter.status !== undefined) {
     predicates.push(eq(order.status, filter.status))
   }
-  if (filter.cursor !== undefined) {
+  if (filter.cursor !== undefined && filter.cursor !== null) {
     predicates.push(buildCursorPredicate(filter.cursor))
   }
 
@@ -142,7 +124,7 @@ export async function listOrders(
     .select()
     .from(order)
     .where(whereClause)
-    .orderBy(desc(order.createdAt), desc(order.id))
+    .orderBy(desc(createdAt), desc(order.id))
     .limit(limit + 1)
 
   const hasMore = rows.length > limit
@@ -166,7 +148,7 @@ export async function listOrders(
 
   const last = pageRows[pageRows.length - 1]
   const nextCursor =
-    hasMore && last !== undefined ? encodeCursor(last.createdAt, last.id) : null
+    hasMore && last !== undefined ? cursorAfter(last) : null
 
   return { items, nextCursor }
 }

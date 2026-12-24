@@ -284,9 +284,8 @@ export function fakeFulfillmentPorts(
 }
 
 export async function countAccessGrants(db: Querier<FulfillmentDbSchema>, orderId: string): Promise<number> {
-  const res = await db.execute(sql`
+  const [row] = await db.execute<{ count: number }>(sql`
     SELECT COUNT(*)::int AS count FROM access_grant WHERE order_id = ${orderId}::uuid
   `)
-  const rows = (Array.isArray(res) ? res : (res as { rows?: Array<{ count: number }> }).rows) ?? []
-  return Number(rows[0]?.count ?? 0)
+  return Number(row?.count ?? 0)
 }

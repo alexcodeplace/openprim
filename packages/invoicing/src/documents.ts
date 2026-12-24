@@ -9,4 +9,4 @@ export type { InvoiceDocumentErrorCode } from './documents/errors.js'
 export { invoiceDocumentRecord, preparedInvoiceDocument, preparedInvoiceLine, preparedInvoicePayment, invoiceDocumentsSchema } from './documents/schema.js'
 export type { InvoiceDocumentsSchema } from './documents/schema.js'
 export type { PrepareInvoiceDocumentInput, PreparedInvoiceDocument, InvoiceDocumentRuntime, InvoiceDocumentReadRequest,
-  InvoiceDocumentReader, InvoiceDocumentCursor, InvoiceDocumentListInput, InvoiceDocumentPage, IssuePreparedInvoiceResult } from './documents/types.js'
+  InvoiceDocumentReader, InvoiceDocumentListInput, InvoiceDocumentPage, IssuePreparedInvoiceResult } from './documents/types.js'

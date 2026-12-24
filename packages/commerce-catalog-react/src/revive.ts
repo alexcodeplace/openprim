@@ -111,10 +111,11 @@ function reviveCount(v: unknown, field: string): number {
 export function reviveProductPage(raw: unknown): Page<Product> {
   const r = asObject(raw, 'reviveProductPage')
   if (!Array.isArray(r.items)) throw new ProductWireError('reviveProductPage: items must be an array')
+  if (r.nextCursor !== null && typeof r.nextCursor !== 'string') throw new ProductWireError('reviveProductPage: nextCursor must be a text or null')
   return {
     items: r.items.map((it) => reviveProduct(it)),
-    total: reviveCount(r.total, 'total'),
-    page: reviveCount(r.page, 'page'),
-    pageSize: reviveCount(r.pageSize, 'pageSize'),
+    nextCursor: r.nextCursor,
+    ...(r.total === undefined ? {} : { total: reviveCount(r.total, 'total') }),
+    ...(r.entityIdsCapped === true ? { entityIdsCapped: true } : {}),
   }
 }

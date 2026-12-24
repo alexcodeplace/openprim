@@ -2,6 +2,7 @@ import { and, asc, desc, eq, gt, inArray, lt, or } from 'drizzle-orm'
 import type { Querier } from '@openprim/db'
 import type { Actor } from '@openprim/util/actor'
 import type { Caller } from '../caller.js'
+import { cursorAfter } from '../cursor.js'
 import { ProgramConversionError, safely } from './errors.js'
 import { conversionView } from './rows.js'
 import { programConversion } from './tables.js'
@@ -43,7 +44,7 @@ export async function listProgramConversions<S extends ProgramConversionsSchema>
       cursor === undefined ? undefined : or(lt(programConversion.createdAt, cursor.createdAt), and(eq(programConversion.createdAt, cursor.createdAt), lt(programConversion.id, cursor.id))),
     )).orderBy(desc(programConversion.createdAt), desc(programConversion.id)).limit(limit + 1)
     const items = rows.slice(0, limit).map(row => withoutSignals(actor, conversionView(row))), last = items.at(-1)
-    return { items, nextCursor: rows.length > limit && last ? { createdAt: new Date(last.createdAt), id: last.id } : null }
+    return { items, nextCursor: rows.length > limit && last ? cursorAfter(last) : null }
   })
 }
 /** Service-only bounded work selection. The host jobs boundary authorizes access; this read moves no value. */
@@ -58,6 +59,6 @@ export async function listProgramConversionsForReconciliation<S extends ProgramC
     )).orderBy(asc(programConversion.createdAt), asc(programConversion.id)).limit(limit + 1)
     const selected = rows.slice(0, limit), last = selected.at(-1)
     return { items: selected.map(row => ({ conversionId: row.id, checkoutId: row.checkoutId, buyerUserId: row.buyerUserId })),
-      nextCursor: rows.length > limit && last ? { createdAt: new Date(last.createdAt), id: last.id } : null }
+      nextCursor: rows.length > limit && last ? cursorAfter(last) : null }
   })
 }

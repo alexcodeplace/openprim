@@ -1,5 +1,6 @@
 import { extractVat, fromBasisPoints } from '@openprim/tax/rates-table'
 import type { CustomerParty, DocumentLineItem, DocumentPayment, DocumentSpec, InvoiceDocumentResult } from '../types.js'
+import { readCursor } from '../cursor.js'
 import { validatePaymentEvidence } from '../payment-evidence.js'
 import type { PrepareInvoiceDocumentInput } from './types.js'
 import { invalid, InvoiceDocumentError } from './errors.js'
@@ -41,6 +42,10 @@ export function integer(value: unknown, field: string, max = 2147483647, min = 1
 export function date(value: unknown, field: string): Date {
   if (!(value instanceof Date) || !Number.isFinite(value.getTime()) || value.getUTCFullYear() < 1 || value.getUTCFullYear() > 9999) invalid(field)
   return new Date(value.getTime())
+}
+/** Null and nothing are the first page. */
+export function cursor(value: string | null | undefined): { createdAt: Date; id: string } | undefined {
+  return value === undefined || value === null ? undefined : readCursor(value) ?? invalid('cursor')
 }
 export function isoDate(value: unknown): string {
   const result = text(value, 'payment.date', 10)

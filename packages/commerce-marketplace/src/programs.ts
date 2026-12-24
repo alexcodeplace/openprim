@@ -8,7 +8,7 @@ export type { ProgramsDbSchema } from './programs/schema.js'
 export { ProgramError, isProgramError } from './programs/errors.js'
 export type { ProgramErrorCode } from './programs/errors.js'
 export type { EnrollmentStatus, ProgramKind, ProgramEnrollment, ProgramLink,
-  ProgramLinkCursor, ProgramLinkPage, ProgramAttribution, ProgramClickResult,
+  ProgramLinkPage, ProgramAttribution, ProgramClickResult,
   EnrollAffiliateInput, SetAffiliateEnrollmentStatusInput, CreateProgramLinkInput,
   SetProgramLinkActiveInput, ListProgramLinksInput, RecordProgramClickInput,
   ResolveProgramAttributionInput } from './programs/types.js'

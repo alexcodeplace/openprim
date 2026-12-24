@@ -55,9 +55,9 @@ export function unique<T>(items: T[], key: (item: T) => string): T[] {
   if (new Set(items.map(key)).size !== items.length) invalid()
   return items
 }
-export function cursor(value: unknown): { createdAt: Date; id: string } | null {
-  if (value === null) return null
-  const input = object(value); return { createdAt: date(input.createdAt), id: uuid(input.id) }
+/** Where the next page starts. Only the server reads it. */
+export function cursor(value: unknown): string | null {
+  return value === null ? null : text(value, 200)
 }
 export function target(value: unknown): string {
   try { return normalizeRelativeUrl(value) }

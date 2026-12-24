@@ -46,8 +46,9 @@ export async function listMarketplaceInvoiceIssuers<S extends MarketplaceDocumen
   actor: Actor, audienceValue: MarketplaceIssuerAudience, input: InvoiceIssuerListInput): Promise<InvoiceIssuerPage> {
   const scope = v.scope(scopeValue), caller = v.actor(actor), audience = v.audience(audienceValue)
   v.object(input, 'input')
-  const limit = v.limit(input.limit), cursor = input.cursor === undefined ? undefined : { id: v.uuid(input.cursor.id, 'cursor.id'), createdAt: v.date(input.cursor.createdAt, 'cursor.createdAt') }
-  return safely(async () => listInvoiceIssuers(q, await ownerScope(q, scope, caller, audience), { limit, ...(cursor ? { cursor } : {}) }))
+  const limit = v.limit(input.limit), { cursor } = input
+  v.cursor(cursor)
+  return safely(async () => listInvoiceIssuers(q, await ownerScope(q, scope, caller, audience), { limit, cursor }))
 }
 export async function selectionView(row: SelectionRow): Promise<SellerInvoiceSelection> {
   const source = stored(() => ({ marketplaceKey: v.scope(row).marketplaceKey, vendorId: v.uuid(row.vendorId, 'vendorId'),

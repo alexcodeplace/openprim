@@ -1,4 +1,5 @@
 import { and, desc, eq, isNull, lt, or } from 'drizzle-orm'
+import { cursorAfter } from '../cursor.js'
 import type { Querier } from '@openprim/db'
 import { affiliatePayoutTransfersTable } from '@openprim/affiliate/schema'
 import type { Actor } from '@openprim/util/actor'
@@ -36,6 +37,6 @@ export async function listSellerPayoutsForReview<S extends MarketplaceSettlement
       .orderBy(desc(sellerPayout.createdAt), desc(sellerPayout.payoutId)).limit(limit + 1)
     const selected = rows.slice(0, limit), last = selected.at(-1)?.payout, items: SellerPayout[] = []
     for (const row of selected) items.push(await payoutView(q, row.payout))
-    return { items, nextCursor: rows.length > limit && last ? { createdAt: new Date(last.createdAt), id: last.payoutId } : null }
+    return { items, nextCursor: rows.length > limit && last ? cursorAfter({ createdAt: last.createdAt, id: last.payoutId }) : null }
   })
 }

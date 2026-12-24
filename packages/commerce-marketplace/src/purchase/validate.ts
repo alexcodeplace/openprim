@@ -3,7 +3,8 @@ import type { ManualShipmentCommand, ShipmentRequester } from '../manual.js'
 import type { OrderPaymentEvidence, OrderRefundEvidence } from '@openprim/commerce-orders/finance'
 import type { Actor } from '@openprim/util/actor'
 import { type Caller, callerOf } from '../caller.js'
-import type { PreparePurchaseInput, PurchaseAttributionFacts, PurchaseChange, PurchaseCursor, PurchaseOutcome } from './types.js'
+import type { PreparePurchaseInput, PurchaseAttributionFacts, PurchaseChange, PurchaseOutcome } from './types.js'
+import { readCursor } from '../cursor.js'
 import { invalid } from './errors.js'
 
 export const MAX_MINOR = 9_223_372_036_854_775_807n
@@ -148,10 +149,9 @@ export function refundEvidence(value: OrderRefundEvidence): OrderRefundEvidence 
     default: return invalid('evidence.kind')
   }
 }
-export function cursor(value: PurchaseCursor | undefined): PurchaseCursor | undefined {
-  if (value === undefined) return undefined
-  object(value, 'cursor')
-  return { id: uuid(value.id, 'cursor.id'), createdAt: date(value.createdAt, 'cursor.createdAt') }
+/** Null and nothing are the first page. */
+export function cursor(value: string | null | undefined): { createdAt: Date; id: string } | undefined {
+  return value === undefined || value === null ? undefined : readCursor(value) ?? invalid('cursor')
 }
 export function change(value: PurchaseChange): PurchaseChange {
   object(value, 'event')

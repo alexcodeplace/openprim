@@ -1,5 +1,5 @@
 import type { AccountBalance } from '@openprim/ledger/accounts'
-import type { SellerProfile, SellerEarning, SellerPayout, SellerDestinationView, SellerCursor } from '@openprim/commerce-marketplace/settlement'
+import type { SellerProfile, SellerEarning, SellerPayout, SellerDestinationView } from '@openprim/commerce-marketplace/settlement'
 import type { SellerWorkspace } from './types.js'
 import { SellerBindingError, invalid } from './errors.js'
 import * as v from './value.js'
@@ -80,10 +80,9 @@ function payout(value: unknown): SellerPayout {
   if (result.amountMinor === 0n || (result.state === 'paid' && result.providerRef === null)) invalid()
   return result
 }
-export function cursor(value: unknown): SellerCursor | null {
-  if (value === null) return null
-  const row = v.object(value)
-  return { id: v.uuid(row.id), createdAt: v.date(row.createdAt) }
+/** Where the next page starts. Only the server reads it. */
+export function cursor(value: unknown): string | null {
+  return v.nullable(value, (text) => v.text(text, 200))
 }
 function workspace(value: unknown): SellerWorkspace {
   const row = v.object(v.copied(value)), earnings = v.object(row.earnings), payouts = v.object(row.payouts)
@@ -106,8 +105,7 @@ function workspace(value: unknown): SellerWorkspace {
     || accounts.get(item.accountId)?.currency !== item.currency) invalid()
   for (const item of result.payouts.items) if (item.vendorId !== seller.vendorId || item.funding.kind !== 'account'
     || item.funding.ownerRef !== seller.ownerUserId || accounts.get(item.funding.accountId)?.currency !== item.currency) invalid()
-  if (result.earnings.nextCursor && !result.earnings.items.some(item => item.id === result.earnings.nextCursor!.id)) invalid()
-  if (result.payouts.nextCursor && !result.payouts.items.some(item => item.payoutId === result.payouts.nextCursor!.id && item.createdAt.getTime() === result.payouts.nextCursor!.createdAt.getTime())) invalid()
+  for (const { items, nextCursor } of [result.earnings, result.payouts]) if (nextCursor !== null && items.length === 0) invalid()
   return result
 }
 export function reviveSellerWorkspace(value: unknown): SellerWorkspace {

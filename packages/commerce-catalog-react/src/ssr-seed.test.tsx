@@ -16,7 +16,7 @@ function mkClient(over: Partial<CatalogClient> = {}): CatalogClient {
   return {
     getProductBySlug: vi.fn(async () => null),
     getProductById: vi.fn(async () => null),
-    listProducts: vi.fn(async () => ({ items: [], total: 0, page: 1, pageSize: 20 })),
+    listProducts: vi.fn(async () => ({ items: [], nextCursor: null })),
     ...over,
   }
 }
@@ -62,7 +62,7 @@ describe('SSR seed contract (§0) — seeded hooks render content into server HT
     const client = mkClient()
     const seed: Page<Product> = {
       items: [prod('tee', 'Seeded Tee'), prod('mug', 'Seeded Mug')],
-      total: 2, page: 1, pageSize: 20,
+      nextCursor: null,
     }
     const html = renderToStaticMarkup(
       <CatalogProvider client={client}>

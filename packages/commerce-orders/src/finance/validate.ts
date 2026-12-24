@@ -3,7 +3,8 @@ import { managesOrders } from '../permission.js'
 import type { OrderActor } from '../types.js'
 import type { TaxRateEvidence } from '@openprim/tax/line-pricing'
 import type { BindOrderFinanceInput, OrderAccountFunding, OrderFinanceItemInput, OrderPaymentEvidence,
-  OrderRefundEvidence, OrderRefundCursor, RequestOrderRefundInput } from './types.js'
+  OrderRefundEvidence, RequestOrderRefundInput } from './types.js'
+import { readCursor } from '../cursor.js'
 import { invalid } from './errors.js'
 
 export const MAX_MINOR = 9_223_372_036_854_775_807n
@@ -117,10 +118,9 @@ export function refundEvidence(value: OrderRefundEvidence): OrderRefundEvidence 
     default: return invalid('evidence.kind')
   }
 }
-export function cursor(value: OrderRefundCursor | undefined): OrderRefundCursor | undefined {
-  if (value === undefined) return undefined
-  object(value, 'cursor')
-  return { id: uuid(value.id, 'cursor.id'), createdAt: date(value.createdAt, 'cursor.createdAt') }
+/** Null and nothing are the first page. */
+export function cursor(value: string | null | undefined): { createdAt: Date; id: string } | undefined {
+  return value === undefined || value === null ? undefined : readCursor(value) ?? invalid('cursor')
 }
 /** Each input is already a bounded copied shape with an explicit stable field order. */
 export async function hash(value: unknown): Promise<string> {

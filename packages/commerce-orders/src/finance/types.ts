@@ -87,9 +87,8 @@ export type OrderRefundEvidence =
   | { kind: 'account' }
   | { kind: 'pending' | 'unknown' }
   | { kind: 'definite_failure'; provider: string; code: string }
-export interface OrderRefundCursor { createdAt: Date; id: string }
-export interface ListUnresolvedOrderRefundsInput { limit: number; cursor?: OrderRefundCursor }
+export interface ListUnresolvedOrderRefundsInput { limit: number; cursor?: string | null }
 export interface UnresolvedOrderRefundsPage {
   items: { refundId: string; orderId: string; state: OrderFinanceRefundState }[]
-  nextCursor: OrderRefundCursor | null
+  nextCursor: string | null
 }
