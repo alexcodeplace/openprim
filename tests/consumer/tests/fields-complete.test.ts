@@ -17,7 +17,7 @@ const group: FieldGroup = {
   key: 'profile', title: 'Profile', active: true, location: [[{ parameter: 'entityType', operator: 'eq', value: 'content' }]],
   fields: [{ key: 'headline', name: 'headline', label: 'Headline', type: 'text', required: true, settings: { maxLength: 80 } }],
 }
-const author: Actor = { userId: 'author', capabilities: ['book.create', 'book.read', 'book.editOwn', 'fields.edit'] }
+const author: Actor = { userId: 'author', capabilities: ['book.create', 'book.read', 'book.editOwn', 'book.manageTerms', 'fields.edit'] }
 const context = { actor: author, authorization: { assert: () => {}, assertDefinitionMigration: () => ({ policyVersion: 'policy-1' }) } }
 
 let worker: Miniflare | undefined
