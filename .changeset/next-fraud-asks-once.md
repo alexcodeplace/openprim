@@ -48,6 +48,7 @@ What the checks find differently:
 
 - `payment-instrument` looks at all cards of the buyer, not only at the first one.
 - `ip-cluster` counts sign-ups from one address, because `bindReferralOnSignup` saves the `ipHash` that you pass.
+- `hashIp` from `@openprim/affiliate/security` counts an IPv6 address by its /64 network, because one visitor can take a new address in it for every request. Hashes of IPv6 addresses that are saved already don't match new ones. The checks look back only a short time, so you have nothing to do.
 - `email-canonical` finds an earlier account with the same address also when your app names the new account first.
 - When `users` fails while a commission is booked, `processReferralEarn` throws and nothing is saved, so the next try can book it. Before, some of these errors put the referral on hold.
 - A reward that waits with the reason `FRAUD_CONFIG_MISSING` is checked again when you reconcile it. New rewards don't get this reason.
