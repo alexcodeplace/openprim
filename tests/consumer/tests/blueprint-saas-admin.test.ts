@@ -238,7 +238,26 @@ describe('blueprint: saas-admin — sign-in → teams → plan → limits → AP
     expect((await acme.page.write('handOver', acme.team, { userId: idOf('admin'), leave: true })).status).toBe(200)
     expect((await acme.page.read('projects', acme.team)).status).toBe(403)
     expect((await globex.page.read('members', acme.team)).answer?.members).toMatchObject([{ userId: idOf('admin'), roleKey: 'owner' }])
-    expect(await actionsOf(globex.page, acme.team)).toContain('team.handed-over')
+    expect(await actionsOf(globex.page, acme.team)).toContain('member.handed-over')
+  })
+
+  it('gives the last seat of the plan to one of two people, and the other one comes in after an upgrade', async () => {
+    const acme = await start('acme')
+    const people = []
+    for (const name of ['bob', 'eve']) {
+      await acme.page.write('invite', acme.team, { email: `${name}@example.com`, role: 'member' })
+      const secret = linkTo(`${name}@example.com`)
+      people.push({ page: await signUp(`${name}@example.com`), secret })
+    }
+    const both = await Promise.all(people.map(({ page, secret }) => page.write('join', undefined, { secret })))
+    expect(both.map(({ status }) => status).sort()).toEqual([200, 402])
+    expect(both.find(({ status }) => status === 402)?.answer?.error.code).toBe('PLAN_LIMIT')
+    expect((await acme.page.read('plan', acme.team)).answer?.plan.limits.seats).toEqual({ limit: 2, used: 2, left: 0 })
+
+    await subscribe(acme)
+    const late = people[both.findIndex(({ status }) => status === 402)]!
+    expect((await late.page.write('join', undefined, { secret: late.secret })).status).toBe(200)
+    expect((await acme.page.read('members', acme.team)).answer?.members).toHaveLength(3)
   })
 
   it('never shows a team what belongs to another one', async () => {
@@ -297,7 +316,7 @@ describe('blueprint: saas-admin — sign-in → teams → plan → limits → AP
     await db.update(ownerPlans).set({ until: new Date(Date.now() - 1000) })
     expect((await callApi(key, { projectId: acme.projectId, id: crypto.randomUUID() })).status).toBe(402)
     expect((await callApi('wrong.key', {})).status).toBe(401)
-    expect((await callApi(undefined, {})).status).toBe(403)
+    expect(await (await callApi(undefined, {})).json()).toMatchObject({ error: { code: 'KEY_MISSING' } })
     // What everybody has goes on.
     expect((await acme.makeReport()).status).toBe(200)
     await app.timer()

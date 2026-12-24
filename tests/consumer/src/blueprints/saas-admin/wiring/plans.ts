@@ -7,9 +7,9 @@ import { createMetering } from '@openprim/metering'
 import type { Db } from './db.js'
 
 export const plans = definePlans({
-  free: { features: { integrations: false }, monthly: { reports: 3 } },
+  free: { features: { integrations: false }, monthly: { reports: 3 }, limits: { seats: 2 } },
   // API keys and webhooks.
-  pro: { features: { integrations: true }, monthly: { reports: 500 } },
+  pro: { features: { integrations: true }, monthly: { reports: 500 }, limits: { seats: 10 } },
 }, { default: 'free' })
 
 export const createCounter = (db: Db) => createMetering({ db, policies: plans.monthlyLimits(db) })

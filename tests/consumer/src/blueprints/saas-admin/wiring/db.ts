@@ -10,7 +10,7 @@ import { customAuthSchema, pushSchema as pushAuth } from '@openprim/auth/engine-
 import { linksSchema, pushSchema as pushLinks } from '@openprim/auth/links'
 import { billingSchema, pushSchema as pushBilling } from '@openprim/billing/store-db'
 import { pushSchema as pushSubscriptions, subscriptionSchema } from '@openprim/billing/subscriptions'
-import type { PostgresTransaction, Querier } from '@openprim/db'
+import type { Querier } from '@openprim/db'
 import { pglite } from '@openprim/db/pglite'
 import { pushSchema as pushRateLimits, rateLimitSchema } from '@openprim/db/rate-limit'
 import { plansSchema, pushSchema as pushPlans } from '@openprim/entitlements/plans'
@@ -72,7 +72,7 @@ export async function createDb() {
   return db
 }
 
+export type Schema = typeof schema
 export type Db = Awaited<ReturnType<typeof createDb>>
 /** The database, or a transaction of it. */
-export type On = Querier<typeof schema>
-export type Tx = PostgresTransaction<typeof schema>
+export type On = Querier<Schema>

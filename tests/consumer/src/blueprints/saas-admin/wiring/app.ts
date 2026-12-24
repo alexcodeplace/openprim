@@ -35,6 +35,7 @@ const TEXTS = {
   INVITATION_OTHER_ADDRESS: 'This invitation is for another email address. Please sign in with that one.',
   MEMBERSHIP_FROZEN: 'You may not come into this team at the moment.',
   PLAN_REQUIRED: 'This is part of the Pro plan.',
+  PLAN_LIMIT: 'This team has no room for one more person.',
   QUOTA_EXHAUSTED: 'Your team has made all reports of this month.',
   RESERVATION_CONFLICT: 'This is being done right now.',
   ALREADY_SUBSCRIBED: 'Your team pays for the Pro plan already.',
@@ -92,9 +93,9 @@ export function createApp(db: Db, { origin, mail, payments, webhooks: webhookOpt
       myTeams: read({}, (_input, actor) => team.members.teamsOf(actor.userId)),
       createTeam: write({ name: text, slug: text }, ({ name, slug }, actor) => team.create(actor, name, slug)),
       members: read({}, (_input, actor) => team.members.list(actor)),
-      removeMember: write({ userId: text }, ({ userId }, actor) => team.remove(actor, userId)),
-      leaveTeam: write({}, (_input, actor) => team.leave(actor)),
-      handOver: write({ userId: text, leave: flag }, ({ userId, leave }, actor) => team.handOver(actor, userId, leave)),
+      removeMember: write({ userId: text }, ({ userId }, actor) => team.members.remove(actor, userId)),
+      leaveTeam: write({}, (_input, actor) => team.members.leave(actor)),
+      handOver: write({ userId: text, leave: flag }, ({ userId, leave }, actor) => team.members.handOver(actor, userId, leave ? { leave } : { roleKey: 'admin' })),
 
       invitations: read({}, (_input, actor) => team.invitations.list(actor)),
       invite: write({ email: text, role: oneOf('member', 'admin') }, ({ email, role }, actor) => team.invitations.invite(actor, { email, roleKey: role })),
@@ -104,9 +105,9 @@ export function createApp(db: Db, { origin, mail, payments, webhooks: webhookOpt
       findInvitation: openWrite({ secret: text }, ({ secret }) => team.invitations.find(secret)),
       join: write({ secret: text }, ({ secret }, actor) => team.join(actor, secret)),
 
-      plan: read({}, (_input, actor) => {
-        assertCan(actor, 'projects.read')
-        return plans.overview(db, teamOf(actor), { metering: counter })
+      plan: read({}, async (_input, actor) => {
+        const seats = (await team.members.list(actor)).filter(({ status }) => status === 'active').length
+        return plans.overview(db, teamOf(actor), { metering: counter, used: { seats } })
       }),
       subscribe: write({}, (_input, actor) => billing.subscribe(actor)),
       refreshPlan: write({}, (_input, actor) => billing.refresh(actor)),
@@ -116,7 +117,7 @@ export function createApp(db: Db, { origin, mail, payments, webhooks: webhookOpt
       issueKey: write({ name: text }, ({ name }, actor) => keys.issue(actor, name)),
       revokeKey: write({ id: text }, ({ id }, actor) => keys.revoke(actor, id)),
 
-      webhooks: read({}, (_input, actor) => webhooks.list({ ...actor, tenantId: teamOf(actor) })),
+      webhooks: read({}, (_input, actor) => webhooks.list(actor)),
       addWebhook: write({ name: text, url: text, events: listOf(text) }, async (input, actor) => {
         assertCan(actor, 'webhooks.manage')
         await plans.assertCan(db, teamOf(actor), 'integrations')
@@ -127,7 +128,7 @@ export function createApp(db: Db, { origin, mail, payments, webhooks: webhookOpt
         })
       }),
       removeWebhook: write({ id: text }, ({ id }, actor) => db.transaction(async (tx) => {
-        await createTeamWebhooks(tx, webhookOptions).remove({ ...actor, tenantId: teamOf(actor) }, id)
+        await createTeamWebhooks(tx, webhookOptions).remove(actor, id)
         await record(tx, actor, 'webhook.removed', ['webhook', id])
       })),
 
