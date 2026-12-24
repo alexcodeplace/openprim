@@ -520,7 +520,7 @@ it('finds with the timer that the rest of a canceled time was refunded', async (
   expect(last()).toMatchObject({ active: false })
 })
 
-it('gives what the owner pays for now, and after it the rest of what was paid before', async () => {
+it('gives the plan that goes on, and after it the rest of what was paid before', async () => {
   // Paid at PayPal for 30 days from now, and canceled. Then another plan at Stripe, whose month ends 10 days earlier.
   const paypal = paypalWorld()
   const stripe = stripeWorld(daysFromNow(-10))
