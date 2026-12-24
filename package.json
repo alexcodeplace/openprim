@@ -19,7 +19,7 @@
     "prepare": "node scripts/prepare-lefthook.mjs",
     "changeset": "changeset",
     "changeset:version": "changeset version && pnpm run gen:registry",
-    "check:ui-logical-classes": "ast-grep scan --rule .slopgate/rules/ast/openprim-ui-logical-classes.yml packages/ui-primitives/src packages/ui-editor/src && ast-grep scan --rule .slopgate/rules/ast/openprim-ui-logical-classes-ts.yml packages/ui-primitives/src packages/ui-editor/src"
+    "check:ui-logical-classes": "ast-grep scan --rule .slopgate/rules/ast/openprim-ui-logical-classes.yml packages/ui-primitives/src packages/ui-editor/src packages/blocks-react/src && ast-grep scan --rule .slopgate/rules/ast/openprim-ui-logical-classes-ts.yml packages/ui-primitives/src packages/ui-editor/src packages/blocks-react/src"
   },
   "devDependencies": {
     "@alexcodeplace/slopgate": "0.3.3",

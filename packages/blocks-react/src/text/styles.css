@@ -1,0 +1,57 @@
+/* How the blocks for paragraphs, headings and lists look in the editor. */
+
+.blocks-text [data-drop-cap]:not(:focus-within) > [data-field]::first-letter {
+  float: inline-start;
+  margin-inline-end: 0.1em;
+  font-size: 4em;
+  font-weight: 700;
+  line-height: 0.8;
+}
+
+.blocks-text ol[data-numbers='upper-alpha'] { list-style-type: upper-alpha; }
+.blocks-text ol[data-numbers='lower-alpha'] { list-style-type: lower-alpha; }
+.blocks-text ol[data-numbers='upper-roman'] { list-style-type: upper-roman; }
+.blocks-text ol[data-numbers='lower-roman'] { list-style-type: lower-roman; }
+.blocks-text li > [data-children]:not(:empty) { margin-block-start: 0.25em; }
+
+.blocks-text blockquote[data-block] {
+  padding-inline-start: 1em;
+  border-inline-start: 0.25em solid var(--openprim-color-border-strong);
+}
+.blocks-text blockquote[data-block]:is(.is-style-plain, .is-style-plain-on-color) { padding-inline-start: 0; border-inline-start: 0; }
+.blocks-text [data-field='citation'] { margin-block-start: 0.5em; color: var(--openprim-color-fg-muted); font-size: 0.875em; }
+
+.blocks-text figure[data-block='core/pullquote'] {
+  padding-block: 1.5em;
+  border-block: 0.25em solid var(--openprim-color-border-strong);
+  font-size: 1.4em;
+  line-height: 1.5;
+  text-align: center;
+}
+
+.blocks-text pre:is([data-block='core/code'], [data-block='core/preformatted']):not(.has-background) {
+  padding: 1em;
+  border-radius: var(--openprim-radius-md);
+  background: var(--openprim-neutral-a3);
+}
+.blocks-text pre[data-block='core/code'].is-style-evening:not(.has-background) { background: var(--openprim-neutral-12); color: var(--openprim-neutral-2); }
+.blocks-text [data-block='core/verse'] > [data-lines] { font-family: inherit; }
+
+.blocks-text [data-block='core/details'] > [data-field='summary'] {
+  position: relative;
+  padding-inline-start: 1.25em;
+  font-weight: 700;
+}
+.blocks-text [data-block='core/details'] > [data-field='summary']::after {
+  content: '';
+  position: absolute;
+  inset-block-start: 0.55em;
+  inset-inline-start: 0.1em;
+  border-block-start: 0.45em solid currentColor;
+  border-inline: 0.35em solid transparent;
+}
+.blocks-text [data-block='core/details'] > [data-children] { margin-block-start: 0.75em; padding-inline-start: 1.25em; }
+
+.blocks-text .blocks-math { display: grid; gap: var(--openprim-space-2, 0.5rem); min-inline-size: 0; overflow-x: auto; }
+.blocks-text .blocks-math math { font-size: 1.25em; }
+.blocks-text p.blocks-footnotes { color: var(--openprim-color-fg-muted); font-size: 0.875em; }

@@ -6,6 +6,7 @@ note: '{"severity":"high","category":"convention","resolution":"Use logical padd
 files:
   - '**/packages/ui-primitives/src/**/*.tsx'
   - '**/packages/ui-editor/src/**/*.tsx'
+  - '**/packages/blocks-react/src/**/*.tsx'
 ignores:
   - '**/*.test.*'
   - '**/*.spec.*'

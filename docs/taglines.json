@@ -11,6 +11,8 @@
     "auth-react": "React hooks and components for login, sign-up, password reset and permission checks.",
     "billing": "One TypeScript API for Stripe and PayPal payments: charges, refunds, saved cards and webhooks. Takes payments through Morning, too.",
     "billing-react": "Stripe's payment form for React, with hooks to confirm the payment.",
+    "blocks": "Read, change and write the block format of WordPress in TypeScript, without WordPress. For Node and Cloudflare Workers.",
+    "blocks-react": "Visual block editor for React that reads and saves the block content of WordPress.",
     "cache": "A typed cache for memory, Redis or Cloudflare KV.",
     "comments": "Comment system for any page or record: threaded comments with moderation. Drizzle on Postgres or Cloudflare D1.",
     "commerce-cart": "Shopping cart in TypeScript for guests and signed-in users, saved in your own Postgres with Drizzle.",

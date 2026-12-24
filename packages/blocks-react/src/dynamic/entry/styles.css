@@ -1,0 +1,26 @@
+/* How the blocks for posts, loops and comments look in the editor. */
+
+/* A design that the page repeats. */
+.blocks-text :is([data-block='core/post-template'], [data-block='core/term-template'], [data-block='core/comment-template']) {
+  padding-inline-start: var(--openprim-space-3, 0.75rem);
+  border-inline-start: var(--openprim-border-base) dashed var(--openprim-color-border-strong);
+}
+/* In a grid the page puts each post into a column. Here is one post, and what is in it stays in its column. */
+.blocks-text :is([data-block='core/post-template'], [data-block='core/term-template']).is-layout-grid > [data-children] > * { grid-column: 1; }
+
+.blocks-text [data-block='core/query-no-results'] {
+  padding: var(--openprim-space-3, 0.75rem);
+  border: var(--openprim-border-thin) dashed var(--openprim-color-border);
+  border-radius: var(--openprim-radius-md);
+}
+
+.blocks-text [data-block='core/read-more'] > [data-field] { color: var(--openprim-accent-11); text-decoration: underline; }
+.blocks-text .blocks-entry-link { display: flex; align-items: center; gap: 0.35em; min-inline-size: 0; }
+.blocks-text .blocks-entry-link [data-field] { min-inline-size: 1ch; color: var(--openprim-accent-11); text-decoration: underline; }
+.blocks-text .blocks-entry-sample { color: var(--openprim-color-fg-muted); }
+.blocks-text .blocks-entry-numbers { display: flex; flex-wrap: wrap; gap: 0.6em; }
+.blocks-text .blocks-entry-numbers strong { font-weight: 700; }
+
+.blocks-text :is([data-block='core/post-featured-image'], [data-block='core/post-author']) .blocks-preview img { max-inline-size: 100%; }
+
+.blocks-entry-note { color: var(--openprim-color-fg-muted); font-size: var(--openprim-font-size-sm); }

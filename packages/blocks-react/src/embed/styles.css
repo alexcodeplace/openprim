@@ -1,0 +1,39 @@
+/* How the blocks for what is shown from other sites look in the editor. */
+
+.blocks-text .blocks-embed { margin: 0; }
+/* Without an address there is nothing that a caption could be about. */
+.blocks-text .blocks-embed[data-empty] > [data-node-view-content] { display: none; }
+.blocks-text .blocks-embed [data-field='caption'] { margin-block-start: 0.5em; color: var(--openprim-color-fg-muted); font-size: 0.875em; text-align: center; }
+
+/* A frame has no width of its own that the block could take. */
+.blocks-text [data-block='core/embed'].aligncenter { inline-size: 100%; }
+.blocks-text [data-block='core/embed']:is(.alignleft, .alignright) { inline-size: min(22rem, 100%); }
+
+.blocks-text .blocks-frame {
+  display: block;
+  inline-size: 100%;
+  block-size: 12rem;
+  min-block-size: var(--openprim-touch-min);
+  max-block-size: 48rem;
+  border: 0;
+  background: Canvas;
+  color-scheme: light;
+}
+.blocks-text .blocks-frame[style*='aspect-ratio'] { block-size: auto; }
+
+.blocks-text .blocks-embed[data-empty] > :first-child,
+.blocks-text div.blocks-embed-note {
+  display: grid;
+  justify-items: start;
+  gap: var(--openprim-space-2, 0.5rem);
+  padding: var(--openprim-space-3, 0.75rem);
+  border: var(--openprim-border-thin) solid var(--openprim-color-border-strong);
+  border-radius: var(--openprim-radius-md);
+  font-size: var(--openprim-font-size-sm);
+}
+.blocks-text .blocks-embed-note { color: var(--openprim-color-fg-muted); font-size: var(--openprim-font-size-sm); }
+.blocks-text .blocks-embed-note strong { color: var(--openprim-color-fg); }
+.blocks-text .blocks-embed-actions { display: flex; flex-wrap: wrap; gap: var(--openprim-space-2, 0.5rem); }
+
+.blocks-address { display: grid; justify-items: start; gap: var(--openprim-space-3, 0.75rem); inline-size: 100%; }
+.blocks-address > :first-child { inline-size: 100%; }

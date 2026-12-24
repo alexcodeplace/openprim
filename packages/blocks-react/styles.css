@@ -1,0 +1,11 @@
+/* The editor and its blocks. Colors, sizes and shadows come from @openprim/ui-tokens. */
+@import './src/editor.css';
+@import './src/text/styles.css';
+@import './src/media/styles.css';
+@import './src/layout/styles.css';
+@import './src/table/styles.css';
+@import './src/embed/styles.css';
+@import './src/dynamic/styles.css';
+
+/* Lets Tailwind find the classes in the components. */
+@source './dist/**/*.js';

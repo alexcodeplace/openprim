@@ -29,6 +29,7 @@
   },
   "dependencies": {
     "@astrojs/react": "catalog:",
+    "@openprim/blocks-react": "workspace:*",
     "@openprim/i18n": "workspace:*",
     "@openprim/i18n-react": "workspace:*",
     "@openprim/perf-react": "workspace:*",

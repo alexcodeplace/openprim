@@ -1,0 +1,120 @@
+/* How the blocks for groups, columns, breaks, accordions and tabs look in the editor. */
+
+/* Columns share the space, except for those with a width of their own. */
+.blocks-text [data-block='core/columns'] { container-type: inline-size; }
+.blocks-text .is-layout-flex > [data-children] > [data-block='core/columns'] { flex: 1 1 0; }
+.blocks-text [data-block='core/columns'] > [data-children] { display: flex; gap: var(--blocks-gap, 2rem); }
+.blocks-text [data-block='core/columns'] > [data-children] > * { flex: 1 1 0; min-inline-size: 0; margin-block: 0; }
+.blocks-text [data-block='core/columns'][data-place='top'] > [data-children] { align-items: flex-start; }
+.blocks-text [data-block='core/columns'][data-place='center'] > [data-children] { align-items: center; }
+.blocks-text [data-block='core/columns'][data-place='bottom'] > [data-children] { align-items: flex-end; }
+.blocks-text [data-block='core/column'][data-place='top'] { align-self: flex-start; }
+.blocks-text [data-block='core/column'][data-place='center'] { align-self: center; }
+.blocks-text [data-block='core/column'][data-place='bottom'] { align-self: flex-end; }
+.blocks-text [data-block='core/column'][data-place='stretch'] { align-self: stretch; }
+@container (max-width: 30rem) {
+  .blocks-text [data-block='core/columns']:not([data-beside]) > [data-children] { flex-direction: column; }
+  /* The widths of the columns stand on them as styles, and count beside each other only. */
+  .blocks-text [data-block='core/columns']:not([data-beside]) > [data-children] > * { flex: none !important; align-self: stretch; }
+}
+
+/* A group with a least height gives it to its blocks, which can then stand at its top, in its middle or at its bottom. */
+.blocks-text [data-block='core/group'].is-layout-flex { display: grid; grid-template: 1fr / minmax(0, 1fr); }
+.blocks-text [data-block='core/group'].is-style-crop-contents { overflow: clip; }
+
+.blocks-text div[data-block='core/separator'] { padding-block: 0.75rem; background-clip: content-box; }
+.blocks-text div[data-block='core/separator'].has-background:not([style*='padding']) { padding: 0.75rem 0; }
+.blocks-text [data-block='core/separator'] > hr {
+  inline-size: 6rem;
+  block-size: 2px;
+  margin: 0 auto;
+  border: 0;
+  background: currentColor;
+}
+.blocks-text [data-block='core/separator']:is(.is-style-wide, .alignwide, .alignfull) > hr { inline-size: 100%; }
+.blocks-text [data-block='core/separator'].has-background > hr { background: none; }
+.blocks-text [data-block='core/separator'].is-style-dots > hr {
+  inline-size: 4rem;
+  block-size: 0.35rem;
+  background: radial-gradient(circle, currentColor 0.15rem, transparent 0.17rem) center / 1.35rem 100%;
+}
+
+.blocks-text .blocks-spacer { position: relative; min-block-size: 0.5rem; }
+.blocks-text .blocks-spacer[data-wide] { block-size: 100%; min-block-size: 2rem; min-inline-size: 0.5rem; }
+.blocks-text :is(.ProseMirror-selectednode, .blocks-selected) .blocks-spacer,
+.blocks-text .blocks-spacer:is(:hover, :focus-within) { background: var(--openprim-neutral-a3); }
+.blocks-text .blocks-spacer-handle {
+  position: absolute;
+  inset-block-end: 0;
+  inset-inline: 0;
+  block-size: var(--openprim-space-3, 0.75rem);
+  max-block-size: 100%;
+  border-block-end: 0.25rem solid transparent;
+  cursor: ns-resize;
+  touch-action: none;
+}
+.blocks-text .blocks-spacer[data-wide] > .blocks-spacer-handle {
+  inset-block: 0;
+  inset-inline: auto 0;
+  inline-size: var(--openprim-space-3, 0.75rem);
+  max-inline-size: 100%;
+  block-size: 100%;
+  border-block-end: 0;
+  border-inline-end: 0.25rem solid transparent;
+  cursor: ew-resize;
+}
+.blocks-text :is(.ProseMirror-selectednode, .blocks-selected) .blocks-spacer-handle,
+.blocks-text .blocks-spacer-handle:hover { border-color: var(--openprim-accent-9); }
+.blocks-text :is(.blocks-spacer-handle, .blocks-tab):focus-visible {
+  outline: var(--openprim-focus-ring-width) solid var(--openprim-focus-ring-color);
+  outline-offset: calc(-1 * var(--openprim-focus-ring-width));
+}
+
+.blocks-text .blocks-cut { display: grid; gap: var(--openprim-space-2, 0.5rem); }
+.blocks-text .blocks-cut > span {
+  display: flex;
+  align-items: center;
+  gap: var(--openprim-space-3, 0.75rem);
+  color: var(--openprim-color-fg-muted);
+  font-size: var(--openprim-font-size-sm);
+}
+.blocks-text .blocks-cut > span::before,
+.blocks-text .blocks-cut > span::after {
+  content: '';
+  flex: 1;
+  border-block-start: var(--openprim-border-base) dashed var(--openprim-color-border-strong);
+}
+
+/* The editor shows every entry open, so that all of it can be written. */
+.blocks-text [data-block='core/accordion-item'] {
+  padding-block: 0.75em;
+  border-block-end: var(--openprim-border-thin) solid var(--openprim-color-border-strong);
+}
+.blocks-text [data-block='core/accordion'] > [data-children] > * + * { margin-block-start: 0; }
+.blocks-text [data-block='core/accordion-item'] > [data-children] > * + * { margin-block-start: 0.5em; }
+.blocks-text [data-block='core/accordion-heading'] { display: flex; align-items: baseline; gap: 0.5em; }
+.blocks-text [data-block='core/accordion-heading'] > [data-field] { flex: 1; min-inline-size: 0; }
+.blocks-text [data-block='core/accordion-heading'][data-sign]::before { content: '+' / ''; order: 1; }
+.blocks-text [data-block='core/accordion-heading'][data-sign='left']::before { order: -1; }
+
+.blocks-text .blocks-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--openprim-space-1, 0.25rem);
+  border-block-end: var(--openprim-border-thin) solid var(--openprim-color-border-strong);
+}
+/* The names stand in the view, and not in the element that has the layout. */
+.blocks-text [data-block='core/tab-list'].is-layout-flex > .blocks-tabs { justify-content: var(--blocks-justify, flex-start); gap: var(--blocks-gap, 0.25rem); }
+.blocks-text .blocks-tab {
+  max-inline-size: 100%;
+  min-block-size: var(--openprim-touch-min);
+  padding-inline: var(--openprim-space-3, 0.75rem);
+  border-block-end: 0.2rem solid transparent;
+  background: none;
+  color: var(--openprim-color-fg-muted);
+}
+.blocks-text .blocks-tab[aria-current] { border-color: var(--openprim-accent-9); color: inherit; font-weight: 600; }
+.blocks-text [data-block='core/tabs'] > [data-children] > * + * { margin-block-start: 1rem; }
+.blocks-text [data-block='core/tab-panels'] > [data-children] > * { margin-block-start: 0; }
+
+.blocks-text .blocks-text-columns { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 2rem; }

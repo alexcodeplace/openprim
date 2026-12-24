@@ -93,6 +93,8 @@ await executeRefund(db, actor, orderId, lines, refund)
 
 ### Content and language
 
+- [@openprim/blocks](https://openprim.net/packages/blocks): Read, change and write the block format of WordPress in TypeScript, without WordPress. For Node and Cloudflare Workers.
+- [@openprim/blocks-react](https://openprim.net/packages/blocks-react): Visual block editor for React that reads and saves the block content of WordPress.
 - [@openprim/comments](https://openprim.net/packages/comments): Comment system for any page or record: threaded comments with moderation. Drizzle on Postgres or Cloudflare D1.
 - [@openprim/consent](https://openprim.net/packages/consent): Cookie consent for TypeScript apps: read what a visitor agreed to and check that it still counts, on the server and in the browser.
 - [@openprim/consent-react](https://openprim.net/packages/consent-react): Cookie consent banner and hook for React, with a button to reject all next to the one to accept all.

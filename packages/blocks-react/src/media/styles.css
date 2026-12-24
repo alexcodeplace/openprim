@@ -1,0 +1,191 @@
+/* How the blocks for pictures, films and files look in the editor. */
+
+/* The choice of a file */
+
+.blocks-text .blocks-media { position: relative; min-inline-size: 0; }
+.blocks-text .blocks-media :is(img, video, audio) { max-inline-size: 100%; }
+.blocks-text .blocks-media audio { display: block; inline-size: 100%; }
+
+.blocks-text .blocks-source {
+  display: grid;
+  gap: var(--openprim-space-2, 0.5rem);
+  padding: var(--openprim-space-3, 0.75rem);
+  border: var(--openprim-border-thin) dashed var(--openprim-color-border-strong);
+  border-radius: var(--openprim-radius-md);
+  background: var(--openprim-color-surface);
+  color: var(--openprim-color-fg);
+  font-family: var(--openprim-font-family-sans);
+  font-size: var(--openprim-font-size-sm);
+  font-weight: 400;
+  text-align: start;
+}
+.blocks-text .blocks-media > :not(.blocks-source) + .blocks-source { margin-block-start: var(--openprim-space-2, 0.5rem); }
+.blocks-text .blocks-source-title { display: flex; align-items: center; gap: var(--openprim-space-2, 0.5rem); font-weight: 600; }
+
+.blocks-ways { display: grid; gap: var(--openprim-space-2, 0.5rem); min-inline-size: 0; border-radius: var(--openprim-radius-sm); }
+.blocks-ways[data-over] { outline: var(--openprim-border-base) dashed var(--openprim-accent-9); outline-offset: var(--openprim-space-1, 0.25rem); background: var(--openprim-accent-a3); }
+.blocks-ways-line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--openprim-space-2, 0.5rem); min-inline-size: 0; overflow-wrap: anywhere; }
+.blocks-ways-hint { color: var(--openprim-color-fg-muted); font-size: var(--openprim-font-size-sm); }
+.blocks-ways-message { padding-inline-start: var(--openprim-space-2, 0.5rem); border-inline-start: var(--openprim-border-base) solid var(--openprim-danger-9); font-size: var(--openprim-font-size-sm); }
+.blocks-file-name { overflow-wrap: anywhere; font-size: var(--openprim-font-size-sm); }
+
+.blocks-text-button {
+  min-block-size: var(--openprim-touch-min);
+  padding-inline: var(--openprim-space-3, 0.75rem);
+  border: var(--openprim-border-thin) solid var(--openprim-color-border-strong);
+  border-radius: var(--openprim-radius-md);
+  background: var(--openprim-color-surface);
+  color: var(--openprim-color-fg);
+  font-size: var(--openprim-font-size-sm);
+  font-weight: 500;
+}
+.blocks-text-button:hover { background: var(--openprim-neutral-a3); }
+.blocks-text-button:focus-visible { outline: var(--openprim-focus-ring-width) solid var(--openprim-focus-ring-color); outline-offset: var(--openprim-focus-ring-offset); }
+
+/* There is nothing to write about before there is a file. */
+.blocks-text [data-empty] [data-field][data-hint],
+.blocks-text :is(.blocks-gallery, .blocks-playlist)[data-empty] [data-children] { display: none; }
+
+.blocks-text :is(.blocks-figure, .blocks-gallery, .blocks-playlist) [data-field='caption'] {
+  margin-block-start: 0.5em;
+  color: var(--openprim-color-fg-muted);
+  font-size: 0.875em;
+  text-align: center;
+}
+
+/* One picture, sound or film */
+
+.blocks-text .blocks-picture { position: relative; display: block; inline-size: fit-content; max-inline-size: 100%; }
+.blocks-text .blocks-picture img { display: block; block-size: auto; }
+.blocks-text .aligncenter .blocks-picture { margin-inline: auto; }
+.blocks-text :is(.alignwide, .alignfull) .blocks-picture,
+.blocks-text :is(.alignwide, .alignfull) .blocks-picture img { inline-size: 100%; }
+.blocks-text [data-rounded] img { border-radius: 9999px; }
+.blocks-text .blocks-figure video { display: block; inline-size: 100%; }
+
+.blocks-text .blocks-width-handle {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 0;
+  display: grid;
+  place-items: center;
+  inline-size: var(--openprim-space-4, 1rem);
+  cursor: ew-resize;
+  touch-action: none;
+}
+.blocks-text .blocks-width-handle::before {
+  content: '';
+  inline-size: 0.375rem;
+  block-size: min(3rem, 60%);
+  border: var(--openprim-border-thin) solid var(--openprim-color-surface);
+  border-radius: var(--openprim-radius-sm);
+  background: var(--openprim-accent-9);
+}
+
+/* Gallery */
+
+.blocks-text .blocks-gallery > [data-node-view-content] > * > [data-children] { display: flex; flex-wrap: wrap; gap: var(--blocks-gap, var(--openprim-space-4, 1rem)); }
+.blocks-text .blocks-gallery > [data-node-view-content] > * > [data-children] > * {
+  /* A little less than its share, so that rounding never sends the last one to the next row. In a row that is not full they grow. */
+  flex: 1 1 calc((100% - var(--blocks-gallery-columns, 3) * var(--blocks-gap, var(--openprim-space-4, 1rem))) / var(--blocks-gallery-columns, 3));
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  margin-block: 0;
+}
+.blocks-text .blocks-gallery .blocks-picture { inline-size: 100%; }
+.blocks-text .blocks-gallery .blocks-picture img { inline-size: 100%; }
+.blocks-text .blocks-gallery[data-cropped] :is([data-block='core/image'], .blocks-figure, .blocks-media, .blocks-picture) { block-size: 100%; }
+.blocks-text .blocks-gallery[data-cropped] .blocks-figure { display: flex; flex-direction: column; }
+.blocks-text .blocks-gallery[data-cropped] .blocks-media { flex: 1; }
+.blocks-text .blocks-gallery[data-cropped] .blocks-picture img { block-size: 100%; object-fit: cover; }
+.blocks-text .blocks-gallery[data-grid] > [data-node-view-content] > * > [data-children] { display: grid; grid-template-columns: var(--blocks-columns, repeat(auto-fill, minmax(min(12rem, 100%), 1fr))); }
+
+/* File */
+
+.blocks-text .blocks-file > [data-node-view-content] > * { display: flex; flex-wrap: wrap; align-items: center; gap: var(--openprim-space-3, 0.75rem); }
+.blocks-text .blocks-file [data-field='fileName'] { color: var(--openprim-accent-11); text-decoration: underline; }
+.blocks-text .blocks-file [data-field='downloadButtonText'] { padding: 0.35em 1em; border-radius: var(--openprim-radius-full, 9999px); background: var(--openprim-accent-9); color: var(--openprim-accent-contrast); }
+.blocks-text .blocks-file [data-field='downloadButtonText'][data-hint]::before { color: inherit; }
+.blocks-text .blocks-file[data-button='none'] [data-field='downloadButtonText'] { display: none; }
+.blocks-text :is(.blocks-file-preview, .blocks-featured) {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--openprim-space-2, 0.5rem);
+  min-block-size: 10rem;
+  margin-block-end: var(--openprim-space-2, 0.5rem);
+  padding: var(--openprim-space-3, 0.75rem);
+  border-radius: var(--openprim-radius-md);
+  background: var(--openprim-neutral-a3);
+  color: var(--openprim-color-fg-muted);
+  font-size: var(--openprim-font-size-sm);
+  text-align: center;
+}
+
+/* Cover. The page draws it in black and white, whatever the colors of the editor are, so these two are no tokens. */
+
+.blocks-text .blocks-cover {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  align-content: center;
+  gap: var(--openprim-space-4, 1rem);
+  min-block-size: 27rem;
+  padding: 1em;
+  color: white;
+}
+.blocks-text .blocks-cover[data-light] { color: black; }
+.blocks-text .blocks-cover[data-place^='top'] { align-content: start; }
+.blocks-text .blocks-cover[data-place^='bottom'] { align-content: end; }
+.blocks-text .blocks-cover[data-place] .blocks-cover-inside { inline-size: fit-content; max-inline-size: 100%; }
+.blocks-text .blocks-cover[data-place$='center'] .blocks-cover-inside { margin-inline: auto; }
+.blocks-text .blocks-cover[data-place$='right'] .blocks-cover-inside { margin-inline-start: auto; }
+.blocks-text .blocks-cover-back { position: absolute; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; }
+.blocks-text .blocks-cover-back > :is(img, video, .blocks-cover-tiles, .blocks-cover-overlay) { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; max-inline-size: none; object-fit: cover; }
+.blocks-text .blocks-cover-tiles { background-repeat: repeat; }
+.blocks-text .blocks-cover-overlay[data-plain] { background: black; }
+.blocks-text .blocks-cover-note { position: absolute; inset-block-start: 0; inset-inline-start: 0; z-index: 1; padding: var(--openprim-space-2, 0.5rem); font-size: var(--openprim-font-size-sm); }
+
+/* Media and text */
+
+.blocks-text .blocks-media-text { display: grid; grid-template-columns: var(--blocks-media-columns); align-items: center; }
+.blocks-text .blocks-media-text[data-place='top'] { align-items: start; }
+.blocks-text .blocks-media-text[data-place='bottom'] { align-items: end; }
+.blocks-text .blocks-media-text[data-side='right'] > .blocks-media { order: 1; }
+.blocks-text .blocks-media-text-words { min-inline-size: 0; padding-inline: 8%; }
+.blocks-text .blocks-media-text > .blocks-media > :is(img, video) { display: block; inline-size: 100%; }
+.blocks-text .blocks-media-text[data-fill] > .blocks-media { align-self: stretch; min-block-size: 15rem; }
+.blocks-text .blocks-media-text[data-fill] > .blocks-media > img { position: absolute; inset: 0; block-size: 100%; object-fit: cover; }
+.blocks-text .blocks-media-text[data-fill] > .blocks-media > .blocks-source { position: relative; }
+@container blocks-editor (max-width: 37.5rem) {
+  .blocks-text .blocks-media-text[data-stacks] { grid-template-columns: minmax(0, 1fr); gap: var(--openprim-space-4, 1rem); }
+  .blocks-text .blocks-media-text[data-stacks][data-side='right'] > .blocks-media { order: 0; }
+}
+
+/* Icon */
+
+.blocks-text [data-block='core/icon'] { box-sizing: content-box; inline-size: 1.5rem; max-inline-size: 100%; }
+.blocks-text [data-block='core/icon']:has(.blocks-icon-name, .blocks-text-button) { inline-size: fit-content; }
+.blocks-text .blocks-icon-block svg { display: block; inline-size: 100%; block-size: auto; }
+.blocks-text .blocks-icon-name { font-family: var(--openprim-font-family-mono); font-size: var(--openprim-font-size-sm); }
+.blocks-icon-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--openprim-touch-min), 1fr)); gap: var(--openprim-space-1, 0.25rem); margin-block-start: var(--openprim-space-4, 1rem); }
+.blocks-icon-grid svg { inline-size: 1.5rem; block-size: 1.5rem; }
+
+/* Playlist */
+
+.blocks-text .blocks-playlist > [data-node-view-content] > * > [data-children] { counter-reset: blocks-track; }
+.blocks-text .blocks-playlist > [data-node-view-content] > * > [data-children] > * { margin-block: 0; border-block-end: var(--openprim-border-thin) solid var(--openprim-color-border); }
+.blocks-text .blocks-track { display: flex; flex-wrap: wrap; align-items: center; column-gap: var(--openprim-space-3, 0.75rem); padding-block: var(--openprim-space-2, 0.5rem); }
+.blocks-text .blocks-playlist[data-numbers] .blocks-track { counter-increment: blocks-track; }
+.blocks-text .blocks-playlist[data-numbers] .blocks-track::before { content: counter(blocks-track); min-inline-size: 1.5em; color: var(--openprim-color-fg-muted); }
+.blocks-text .blocks-track > img { inline-size: 2.5rem; block-size: 2.5rem; border-radius: var(--openprim-radius-sm); object-fit: cover; }
+.blocks-text .blocks-track-title { font-weight: 600; }
+.blocks-text :is(.blocks-track-artist, .blocks-track-length) { color: var(--openprim-color-fg-muted); font-size: 0.875em; }
+.blocks-text .blocks-track-length { margin-inline-start: auto; }
+.blocks-text .blocks-playlist[data-no-artists] .blocks-track-artist,
+.blocks-text .blocks-playlist[data-no-lengths] .blocks-track-length,
+.blocks-text .blocks-playlist[data-no-pictures] .blocks-track > img { display: none; }
+
+@media (forced-colors: active) {
+  .blocks-text .blocks-width-handle::before { background: Highlight; }
+}

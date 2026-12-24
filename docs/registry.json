@@ -270,6 +270,82 @@
         }
       ]
     },
+    "@openprim/blocks": {
+      "version": "0.0.0",
+      "directory": "packages/blocks",
+      "description": "Read, change and write the block format of WordPress in TypeScript, without WordPress. For Node and Cloudflare Workers.",
+      "deps": [
+        "entities"
+      ],
+      "subpaths": [
+        {
+          "name": "."
+        },
+        {
+          "name": "dynamic"
+        },
+        {
+          "name": "embed"
+        },
+        {
+          "name": "layout"
+        },
+        {
+          "name": "media"
+        },
+        {
+          "name": "table"
+        },
+        {
+          "name": "text"
+        }
+      ]
+    },
+    "@openprim/blocks-react": {
+      "version": "0.0.0",
+      "directory": "packages/blocks-react",
+      "description": "Visual block editor for React that reads and saves the block content of WordPress.",
+      "deps": [
+        "@openprim/blocks",
+        "@openprim/ui-primitives",
+        "temml"
+      ],
+      "peer": [
+        "@tiptap/core",
+        "@tiptap/extension-table",
+        "@tiptap/pm",
+        "@tiptap/react",
+        "react",
+        "react-dom",
+        "tailwindcss"
+      ],
+      "subpaths": [
+        {
+          "name": "."
+        },
+        {
+          "name": "dynamic"
+        },
+        {
+          "name": "embed"
+        },
+        {
+          "name": "layout"
+        },
+        {
+          "name": "media"
+        },
+        {
+          "name": "styles.css"
+        },
+        {
+          "name": "table"
+        },
+        {
+          "name": "text"
+        }
+      ]
+    },
     "@openprim/cache": {
       "version": "0.4.3",
       "directory": "packages/cache",

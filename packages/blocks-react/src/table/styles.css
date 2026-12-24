@@ -1,0 +1,51 @@
+/* How the blocks for tables look in the editor. */
+
+.blocks-text figure[data-block='core/table'] { overflow-x: auto; }
+.blocks-text [data-block='core/table'] > table { inline-size: 100%; border-collapse: collapse; }
+.blocks-text [data-block='core/table'][data-fixed] > table { table-layout: fixed; }
+.blocks-text [data-block='core/table'] :is(td, th) {
+  min-inline-size: 3em;
+  padding: 0.5em 0.75em;
+  border: var(--openprim-border-thin) solid var(--openprim-color-border-strong);
+  text-align: inherit;
+  vertical-align: top;
+}
+.blocks-text [data-block='core/table'] th { font-weight: 700; }
+.blocks-text [data-block='core/table'] [data-part='head'] > * { border-block-end-width: calc(3 * var(--openprim-border-thin)); }
+.blocks-text [data-block='core/table'] [data-part='foot'] > * { border-block-start-width: calc(3 * var(--openprim-border-thin)); }
+.blocks-text [data-block='core/table'].is-style-stripes tr:nth-child(odd of [data-part='body']) { background: var(--openprim-neutral-a3); }
+.blocks-text [data-block='core/table'] [data-align='left'] { text-align: left; }
+.blocks-text [data-block='core/table'] [data-align='center'] { text-align: center; }
+.blocks-text [data-block='core/table'] [data-align='right'] { text-align: right; }
+.blocks-text [data-block='core/table'] .selectedCell { background: var(--openprim-accent-a3); }
+.blocks-text [data-block='core/table'] > [data-field='caption'] { margin-block-start: 0.5em; color: var(--openprim-color-fg-muted); font-size: 0.875em; text-align: center; }
+
+.blocks-table-size { display: grid; grid-template-columns: repeat(2, minmax(0, 10em)); align-items: start; justify-items: start; gap: var(--openprim-space-3, 0.75rem); }
+.blocks-table-size > * { inline-size: 100%; }
+.blocks-table-size > :last-child { grid-column: 1 / -1; inline-size: auto; }
+
+.blocks-text [data-block='core/button'] {
+  /* The steps of the width, without the space between the buttons of a full row. */
+  --wp--preset--dimension--25: calc(25% - 0.75 * var(--blocks-gap, 0.5rem));
+  --wp--preset--dimension--50: calc(50% - 0.5 * var(--blocks-gap, 0.5rem));
+  --wp--preset--dimension--75: calc(75% - 0.25 * var(--blocks-gap, 0.5rem));
+  --wp--preset--dimension--100: 100%;
+  min-inline-size: 4em;
+  max-inline-size: 100%;
+  border-radius: var(--openprim-radius-md);
+  background: var(--openprim-accent-9);
+  color: var(--openprim-accent-contrast);
+  text-align: center;
+}
+.blocks-text [data-block='core/button']:not([style*='padding']) { padding: 0.6em 1.25em; }
+.blocks-text [data-block='core/button'].is-style-outline {
+  border: var(--openprim-border-base) solid currentColor;
+  background: transparent;
+  color: var(--openprim-accent-11);
+}
+.blocks-text [data-block='core/button'] > [data-hint]::before { color: inherit; }
+
+@media (forced-colors: active) {
+  .blocks-text [data-block='core/table'] .selectedCell { outline: 2px solid Highlight; outline-offset: -2px; }
+  .blocks-text [data-block='core/button'] { border: 1px solid; }
+}
