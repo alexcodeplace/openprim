@@ -2,9 +2,9 @@ import type { Logger } from 'drizzle-orm'
 import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres'
 import type { Pool } from 'pg'
 import type { Schema, TransactionalDatabase } from '../index.js'
-import { withTransactionIdentity } from '../transaction.js'
+import { withTransactionIdentity, type Executes } from '../transaction.js'
 
-export type NodePgTransactionalDatabase<S extends Schema> = Omit<NodePgDatabase<S>, 'transaction'> & {
+export type NodePgTransactionalDatabase<S extends Schema> = Omit<NodePgDatabase<S>, 'transaction' | 'execute'> & Executes & {
   transaction: TransactionalDatabase<S>['transaction']
 }
 export class NodePgConfigurationError extends Error {

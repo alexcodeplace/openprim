@@ -269,7 +269,7 @@ export function createCustomEngine<S extends Record<string, unknown> = typeof cu
       eq(users.roles, user.roles),
       eq(users.status, 'active'),
     )
-    const result = hasD1Storage(db) ? await db.execute(sql`
+    const [saved] = hasD1Storage(db) ? await db.execute(sql`
       insert into ${sessions} (
         ${column(sessions.id)}, ${column(sessions.userId)}, ${column(sessions.refreshTokenHash)},
         ${column(sessions.expiresAt)}, ${column(sessions.status)}
@@ -289,8 +289,7 @@ export function createCustomEngine<S extends Record<string, unknown> = typeof cu
       for share
       returning ${column(sessions.id)}
     `)
-    const rows = Array.isArray(result) ? result : (result as { rows?: unknown } | null)?.rows
-    if (!Array.isArray(rows) || rows.length === 0) {
+    if (!saved) {
       throw new InvalidSessionError('the session ended during sign-in', 'session_ended')
     }
 

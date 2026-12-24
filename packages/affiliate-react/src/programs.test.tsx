@@ -117,10 +117,13 @@ describe('program native wire boundary', () => {
   it('rejects fabricated accepted or held welcome relationships but permits unattributed exclusions', () => {
     const source = workspace()
     for (const change of [{ referralId: null }, { beneficiaryUserId: null },
-      { bindingState: 'held', incentiveState: 'pending', reason: 'FRAUD_HOLD', referralId: null,
+      { bindingState: 'held', incentiveState: 'pending', reason: 'FRAUD_HOLD', beneficiaryUserId: null,
         promotionId: null, promotionCode: null, promotionSealedAt: null }]) {
       expect(() => reviveProgramWorkspace({ ...source, welcomes: [{ ...source.welcomes[0]!, ...change }] })).toThrow(ProgramBindingError)
     }
+    source.welcomes[0] = { ...source.welcomes[0]!, bindingState: 'held', incentiveState: 'pending', reason: 'FRAUD_HOLD', referralId: null,
+      promotionId: null, promotionCode: null, promotionSealedAt: null }
+    expect(reviveProgramWorkspace(source)).toEqual(source)
   })
   it('cannot associate a displayed conversion with a different declared program account', () => {
     const source = workspace()

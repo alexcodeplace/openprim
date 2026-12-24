@@ -109,7 +109,7 @@ describe('seller listing composition', () => {
   it('rejects stock below sold and live holds, rolling back the entire composed update', async () => {
     const s = await seller(), owned = await create(s.actor), id = owned.product.variants[0]!.id
     await db.transaction(tx => commitStock(tx, id, 2))
-    await db.transaction(tx => reserve(tx, { skuId: id, qty: 3, holderRef: crypto.randomUUID(), now: new Date() }))
+    await db.transaction(tx => reserve(tx, { variantId: id, qty: 3, holderRef: crypto.randomUUID(), now: new Date() }))
     const before = await getVendorListing(db, s.actor, owned.product.id)
     await expect(db.transaction(tx => updateVendorListing(tx, s.actor, owned.product.id, {
       patch: { title: 'Would lose promises' }, variants: [{ ...item('A', 4), prices: [{ currency: 'USD', amount: 9999n, priceMode: 'exclusive' }] }],
@@ -121,7 +121,7 @@ describe('seller listing composition', () => {
 
   it('a caught nested listing failure cannot commit earlier price and product changes', async () => {
     const s = await seller(), before = await create(s.actor), id = before.product.variants[0]!.id
-    await db.transaction(tx => reserve(tx, { skuId: id, qty: 3, holderRef: crypto.randomUUID(), now: new Date() }))
+    await db.transaction(tx => reserve(tx, { variantId: id, qty: 3, holderRef: crypto.randomUUID(), now: new Date() }))
     await expect(db.transaction(async tx => {
       try {
         await updateVendorListing(tx, s.actor, before.product.id, {
@@ -162,9 +162,9 @@ describe('seller listing composition', () => {
 
   it('never fabricates missing stock or silently adopts a mismatched stock owner', async () => {
     const s = await seller(), owned = await create(s.actor), id = owned.product.variants[0]!.id
-    await db.delete(inventoryItem).where(eq(inventoryItem.skuId, id))
+    await db.delete(inventoryItem).where(eq(inventoryItem.variantId, id))
     expect((await getVendorListing(db, s.actor, owned.product.id)).inventory).toEqual([])
-    await db.insert(inventoryItem).values({ skuId: id, vendorId: crypto.randomUUID(), quantityTotal: 20 })
+    await db.insert(inventoryItem).values({ variantId: id, vendorId: crypto.randomUUID(), quantityTotal: 20 })
     expect((await getVendorListing(db, s.actor, owned.product.id)).inventory).toEqual([])
     await expect(db.transaction(tx => updateVendorListing(tx, s.actor, owned.product.id, { patch: {}, variants: [item()] })))
       .rejects.toMatchObject({ code: 'VENDOR_LISTING_VALIDATION', field: 'inventory.vendorId' })

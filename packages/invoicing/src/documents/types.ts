@@ -44,12 +44,11 @@ export interface InvoiceDocumentRuntime {
   keyring: InvoiceIssuerKeyring
   provider: { name: string; adapter: InvoiceProvider; reader?: InvoiceDocumentReader }
 }
-export interface InvoiceDocumentCursor { createdAt: Date; id: string }
 export interface InvoiceDocumentListInput {
   limit: number
-  cursor?: InvoiceDocumentCursor
+  cursor?: string | null
   sourceType?: string
   sourceId?: string
 }
-export interface InvoiceDocumentPage { items: PreparedInvoiceDocument[]; nextCursor: InvoiceDocumentCursor | null }
+export interface InvoiceDocumentPage { items: PreparedInvoiceDocument[]; nextCursor: string | null }
 export interface IssuePreparedInvoiceResult { document: PreparedInvoiceDocument; error: InvoiceError | null }

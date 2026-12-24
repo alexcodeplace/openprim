@@ -9,7 +9,7 @@ describe('pushSchema', () => {
     const db = createPgliteClient({ schema: inventorySchema })
     await pushSchema(db)
 
-    const result = await db.execute(sql`
+    const rows = await db.execute(sql`
       SELECT table_name
       FROM information_schema.tables
       WHERE table_schema = 'public'
@@ -23,7 +23,6 @@ describe('pushSchema', () => {
       ORDER BY table_name
     `)
 
-    const rows = (Array.isArray(result) ? result : result.rows) as Array<{ table_name: string }>
     expect(rows.map((row) => row.table_name)).toEqual([
       'stock_cost_layer',
       'stock_item',

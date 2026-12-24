@@ -275,6 +275,16 @@ new one with a new key. It throws other errors as they are, and the payment stay
 
 `readCapture` takes no money. It tells you what PayPal has taken for an order so far, or `null`.
 
+A refund names the charge and PayPal's ID for the payment:
+
+```ts
+await paypal.refund({ refundKey, refundId, chargeKey: payment.key, providerChargeId, amount: 500n, currency: 'EUR' })
+```
+
+PayPal keeps the charge key with the payment, also for a hold and for a saved payment method. A refund for the payment of another charge
+is an error, and nothing is sent. When a payment wasn't made with this package, PayPal has no charge key for it: add `madeElsewhere: true`.
+If you save only PayPal's ID, pass it as `chargeKey`, too.
+
 Before you cancel an order, call `finishOrder`. Go ahead unless it returns `settled` or `pending`, and only change an order
 that's still waiting: `UPDATE orders SET status = 'cancelled' WHERE id = … AND status = 'waiting'`.
 
@@ -561,6 +571,7 @@ On `requires_redirect`, navigate the buyer to `redirectUrl`; do not mark the ord
 Configure Morning's `payment/received` webhook to reach the host endpoint, preserving the
 raw body and all `x-webhook-*` headers. Feed it through `ingestWebhook`; the authenticated
 settlement webhook recovers `chargeKey` and is the only path that confirms settlement.
+Morning's messages about documents, expenses and sale pages are `other`, and the same message counts once.
 Pass `settlementPreflight` to `ingestWebhook` and return `'reject'` when `event.amount` or
 `event.currency` differs from your order. It runs before anything is booked. Log the payment before
 you return `'reject'`, because Morning won't send it again.

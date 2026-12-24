@@ -281,8 +281,7 @@ try {
     const preflight = { async check(tx, payout) {
       checks++
       assert.deepEqual(payout.funding, funding(account))
-      const raw = await tx.execute(sql`SELECT refunded_minor,applied_minor FROM payout_proof_source WHERE account_id=${account.id}::uuid`)
-      const rows = Array.isArray(raw) ? raw : raw.rows
+      const rows = await tx.execute(sql`SELECT refunded_minor,applied_minor FROM payout_proof_source WHERE account_id=${account.id}::uuid`)
       assert.equal(rows.length, 1)
       if (BigInt(rows[0].refunded_minor) !== BigInt(rows[0].applied_minor)) throw new PayoutError('PAYOUT_FUNDS_CHANGED')
     } }

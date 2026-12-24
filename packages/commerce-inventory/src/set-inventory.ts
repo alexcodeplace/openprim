@@ -5,15 +5,8 @@ import { orRetry } from './retry.js'
 import type { InventorySchema } from './schema.js'
 import { assertUuid } from './types.js'
 
-type SqlRow = Record<string, unknown>
-
-function firstRow(res: unknown): SqlRow | undefined {
-  const rows = (Array.isArray(res) ? res : (res as { rows?: SqlRow[] }).rows) ?? []
-  return rows[0]
-}
-
 type SetInventoryInput = {
-  skuId: string
+  variantId: string
   /** Leave it out to keep the vendor the item has. Null means that no vendor owns it. */
   vendorId?: string | null
   quantityTotal: number | null
@@ -24,7 +17,7 @@ export function setInventory(tx: Transaction<InventorySchema>, item: SetInventor
 }
 
 async function applyInventory(tx: Transaction<InventorySchema>, item: SetInventoryInput): Promise<void> {
-  assertUuid(item.skuId, 'skuId')
+  assertUuid(item.variantId, 'variantId')
   if (item.quantityTotal !== null) {
     if (!Number.isInteger(item.quantityTotal) || item.quantityTotal < 0) {
       throw new InventoryValidationError('quantityTotal')
@@ -37,28 +30,28 @@ async function applyInventory(tx: Transaction<InventorySchema>, item: SetInvento
   //    at the requested total is always safe; avoids a create-path race hole.
   await tx.execute(sql`
     INSERT INTO inventory_item (sku_id, vendor_id, quantity_total, quantity_sold)
-    VALUES (${item.skuId}::uuid, ${vendorId}, ${quantityTotal}, 0)
+    VALUES (${item.variantId}::uuid, ${vendorId}, ${quantityTotal}, 0)
     ON CONFLICT (sku_id) DO NOTHING
   `)
 
   // ② lock the now-guaranteed row (serializes with reserve/commitStock FOR UPDATE)
-  const itemRes = await tx.execute(sql`
+  const [current] = await tx.execute(sql`
     SELECT quantity_sold
     FROM inventory_item
-    WHERE sku_id = ${item.skuId}::uuid
+    WHERE sku_id = ${item.variantId}::uuid
     FOR UPDATE
   `)
-  const sold = Number(firstRow(itemRes)?.quantity_sold ?? 0)
+  const sold = Number(current?.quantity_sold ?? 0)
 
   // ③ fresh SUM of ACTIVE holds (divergence 9: active = consumed_at IS NULL AND released_at IS NULL; NO expires_at)
-  const sumRes = await tx.execute(sql`
+  const [held] = await tx.execute(sql`
     SELECT COALESCE(SUM(qty), 0)::int AS reserved
     FROM stock_reservation
-    WHERE sku_id = ${item.skuId}::uuid
+    WHERE sku_id = ${item.variantId}::uuid
       AND consumed_at IS NULL
       AND released_at IS NULL
   `)
-  const reserved = Number(firstRow(sumRes)?.reserved ?? 0)
+  const reserved = Number(held?.reserved ?? 0)
 
   // ④ reservation-aware guard (divergence 11). Downward correction below live commitments REJECTS
   //    (never auto-release buyers' holds — UX footgun). null total = unlimited, never guarded.
@@ -70,6 +63,6 @@ async function applyInventory(tx: Transaction<InventorySchema>, item: SetInvento
   await tx.execute(sql`
     UPDATE inventory_item
     SET ${item.vendorId === undefined ? sql`` : sql`vendor_id = ${vendorId}, `}quantity_total = ${quantityTotal}, updated_at = now()
-    WHERE sku_id = ${item.skuId}::uuid
+    WHERE sku_id = ${item.variantId}::uuid
   `)
 }

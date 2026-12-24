@@ -2,9 +2,10 @@ import type { Actor } from '@openprim/util/actor'
 import type { Address } from '@openprim/commerce-fulfillment'
 import { quoteShipping, isShippingQuoteError, type ShippingService } from '@openprim/commerce-fulfillment/shipping'
 import { type Caller, callerOf } from '../caller.js'
+import { readCursor } from '../cursor.js'
 import { UUID_RE } from '../types.js'
 import { invalid, SellerSettlementError } from './errors.js'
-import type { ConfigureSellerTermsInput, ReviewSellerInput, SellerShippingInput, SellerSettlementRule, SellerCursor } from './types.js'
+import type { ConfigureSellerTermsInput, ReviewSellerInput, SellerShippingInput, SellerSettlementRule } from './types.js'
 
 const MAX_MINOR = 9_223_372_036_854_775_807n
 const encoder = new TextEncoder()
@@ -64,10 +65,9 @@ export function date(value: unknown, field: string): Date {
   if (!(value instanceof Date) || !Number.isFinite(value.getTime()) || value.getUTCFullYear() < 1 || value.getUTCFullYear() > 9999) invalid(field)
   return new Date(value.getTime())
 }
-export function cursor(value: SellerCursor | undefined): SellerCursor | undefined {
-  if (value === undefined) return undefined
-  object(value, 'cursor')
-  return { createdAt: date(value.createdAt, 'cursor.createdAt'), id: uuid(value.id, 'cursor.id') }
+/** Null and nothing are the first page. */
+export function cursor(value: string | null | undefined): { createdAt: Date; id: string } | undefined {
+  return value === undefined || value === null ? undefined : readCursor(value) ?? invalid('cursor')
 }
 export function address(value: unknown): Address {
   object(value, 'origin')

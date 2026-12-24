@@ -39,6 +39,7 @@ await db.transaction(async (tx) => {
 - **The last use goes to one buyer.** `redeemPromo` counts, and two buyers at the same moment wait for each other. So call it also when `checkPromo` said yes before.
 - **You can call each of them again.** For the same `checkoutId` a code counts once, and it is given back once.
 - **A checkout uses one code.** For another code or a changed cart, call `releasePromo` first. Without it, `redeemPromo` throws a `PROMOTION_CONFLICT`.
+- **The buyer went to pay and came back?** The code is used then. Pass `checkoutId` of that checkout to `checkPromo`, and its use doesn't count.
 - **Only you know some things.** Pass `isFirstPurchase` for `firstPurchaseOnly`, and `isMember` for `membersOnly`. Without them, the answer is no.
 - **A code of a vendor** needs `vendorId`, and takes something off their products only.
 - **What the lines need:** `productId`, `categoryIds` and `tags` are for promotions that are not for everything. A line without them doesn't match.
@@ -58,12 +59,15 @@ import { createPromotion } from '@openprim/commerce-promotions'
 await db.transaction((tx) => createPromotion(tx, { vendorId: null }, {
   operationId: 'welcome-2026',
   definition: {
-    code: 'WELCOME', kind: 'percentage', valueBps: 1000, active: true,
+    code: 'WELCOME', kind: 'percentage', percent: 10, active: true,
     scope: { kind: 'all' }, eligibility: { allowlistOnly: true }, perUserCap: 1,
   },
   recipientUserIds: [userId],
 }))
 ```
+
+`percent` is a number or a text with at most two decimals, such as `12.5` or `'12.5'`. In HUF and TWD the discount is rounded to whole forints and dollars,
+and in BHD, JOD, KWD, OMR and TND to 10 of the smallest unit, because nobody can pay less.
 
 The second argument says whose promotion it is: `{ vendorId: null }` for the shop, or a vendor, who then pays for it. Take it from the user who is signed in, not from the request. The same `operationId` gives you the same promotion again.
 

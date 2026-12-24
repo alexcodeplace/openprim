@@ -31,7 +31,6 @@ export const refunds = pgTable('conversion_proof_refund', {
 })
 export const cards = pgTable('conversion_proof_card', { userId: uuid('user_id').notNull(), fingerprint: text('fingerprint').notNull() })
 export const schema = { ...programConversionsSchema, users, purchases, budgets, paymentReceipts, confirmations, refunds, cards }
-export function rows(result) { return Array.isArray(result) ? result : result.rows }
 
 export async function prepare(db) {
   const statements = [
@@ -115,11 +114,11 @@ export function fraudHost(tx) {
     async userIdsWithCard(fingerprint) { return (await tx.select().from(cards).where(eq(cards.fingerprint, fingerprint))).map(row => row.userId) },
     async purchasedAt(checkoutId) { return (await tx.select({ createdAt: purchases.createdAt }).from(purchases).where(eq(purchases.id, checkoutId)).limit(1))[0]?.createdAt ?? null },
     async signupsByDomain(domain, hours) {
-      return Number(rows(await tx.execute(sql`SELECT count(*)::text AS count FROM conversion_proof_user
+      return Number((await tx.execute(sql`SELECT count(*)::text AS count FROM conversion_proof_user
         WHERE email_index ILIKE ${'%@' + domain} AND created_at>=now()-interval '1 hour'*${hours}`))[0].count)
     },
     async linkStats(referrerUserId, days) {
-      const result = rows(await tx.execute(sql`SELECT
+      const result = (await tx.execute(sql`SELECT
         (SELECT count(*) FROM affiliate_program_click cl JOIN referral_links l ON l.id=cl.link_id
           WHERE l.owner_user_id=${referrerUserId}::uuid AND cl.created_at >= current_date-${days}::integer AND cl.created_at<current_date)::text AS clicks,
         (SELECT count(*) FROM affiliate_program_conversion c WHERE c.beneficiary_user_id=${referrerUserId}::uuid

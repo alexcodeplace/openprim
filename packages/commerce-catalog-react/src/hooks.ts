@@ -1,5 +1,6 @@
-import type { CatalogFilter, Product, ReadOpts } from '@openprim/commerce-catalog'
-import { useList, useLoad, type List, type Loaded, type LoadOptions, type Page } from '@openprim/util/react'
+import { useState } from 'react'
+import type { CatalogFilter, Page, Product, ReadOpts } from '@openprim/commerce-catalog'
+import { useList, useLoad, type List, type Loaded, type LoadOptions } from '@openprim/util/react'
 import type { CatalogClient } from './client.js'
 import { reviveProduct, reviveProductPage } from './revive.js'
 
@@ -27,7 +28,23 @@ export function useProductById(client: CatalogClient, id: string, options: Produ
   return useProduct((opts) => client.getProductById(id, opts), id, options)
 }
 
+export interface ProductList extends List<Product> {
+  /** How many there are in all, when the filter has `total: true`. */
+  total: number | undefined
+}
+
 /** Products, page by page. Another `filter` starts again with the first page. */
-export function useProductList(client: CatalogClient, filter: CatalogFilter, options?: LoadOptions<Page<Product>>): List<Product> {
-  return useList(async ({ cursor }) => reviveProductPage(await client.listProducts(cursor ? { ...filter, cursor } : filter)), [JSON.stringify(filter)], options)
+export function useProductList(client: CatalogClient, filter: CatalogFilter, options?: LoadOptions<Page<Product>>): ProductList {
+  const [total, setTotal] = useState(options?.initialData?.total)
+  const list = useList(
+    async ({ cursor, signal }) => {
+      // One count is enough, so only the first page asks for it.
+      const page = reviveProductPage(await client.listProducts(cursor ? { ...filter, cursor, total: undefined } : filter))
+      if (!cursor && !signal.aborted) setTotal(page.total)
+      return page
+    },
+    [JSON.stringify(filter)],
+    options,
+  )
+  return { ...list, total }
 }

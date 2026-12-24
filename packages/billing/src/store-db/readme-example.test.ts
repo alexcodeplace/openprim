@@ -77,7 +77,7 @@ it('finds events that never finished, and deletes the ones that are finished for
   await store.releaseClaim('stripe:settlement:pi_1', 'stripe:settlement:pi_1') // you rejected this payment
   await db.execute(sql`UPDATE webhook_events SET claimed_at = now() - interval '6 minutes' WHERE event_id = 'crashed'`)
   await db.execute(sql`UPDATE webhook_events SET processed_at = now() - interval '91 days' WHERE event_id = 'done long ago'`)
-  const ids = async (query: string) => (await db.execute(sql.raw(query))).rows.map((row) => row.event_id).sort()
+  const ids = async (query: string) => (await db.execute(sql.raw(query))).map((row) => row.event_id).sort()
   expect(await ids(unfinished!)).toEqual(['crashed', 'failed', 'shop:failed'])
   await db.execute(sql.raw(cleanUp!))
   expect(await ids('SELECT event_id FROM webhook_events')).toEqual(['crashed', 'done', 'failed', 'running', 'shop:failed', 'stripe:settlement:pi_1'])

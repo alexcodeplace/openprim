@@ -42,7 +42,9 @@ export function Shirts() {
 Both take what your server has loaded already: `useProductBySlug(catalog, slug, { initialData: product })`. Then the product is in the first HTML, and
 the browser asks for nothing. `reload()` asks again.
 
-Your routes decide which products a visitor can see. A list is `{ items, nextCursor }`. Send the prices as text, because JSON has no bigint. The hooks
+With `total: true` in the filter, `useProductList` has a `total`, too.
+
+Your routes decide which products a visitor can see. Send the prices as text, because JSON has no bigint. The hooks
 turn them back, and the dates, too:
 
 ```ts

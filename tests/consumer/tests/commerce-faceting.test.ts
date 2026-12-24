@@ -65,7 +65,7 @@ describe('commerce faceting wiring (fields queryEntities → catalog listProduct
     )
     expect(capped).toBe(true)
     expect(page.entityIdsCapped).toBe(true)
-    expect(page.total).toBeLessThanOrEqual(256)
+    expect(page.nextCursor).not.toBeNull()
   })
 
   it('propagates capped from the engine (degrade signal not dropped)', async () => {

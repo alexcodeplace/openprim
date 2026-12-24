@@ -14,5 +14,5 @@ export type { PurchaseDbSchema } from './purchase/schema.js'
 export type { CheckoutCustomerFacts, CheckoutCustomerReader, CheckoutVendorFacts, CheckoutVendorReader, CheckoutTaxRequest,
   CheckoutTaxPolicy, PurchaseMarket, PurchaseRewardProgram, PurchaseComposition, PreparePurchaseInput,
   PurchaseAttributionFacts, PurchaseState, PurchaseLineView, PurchaseShipmentView, PurchaseView, PurchaseChargeDispatch,
-  PurchaseOutcome, PurchaseCursor, PurchaseListInput, PurchasePage, PurchaseWorkPage, PurchaseChange, PurchaseChangedEvent,
-  PurchaseProgramResults, AdvancePurchaseShipmentInput, PurchaseSellerComponent, PurchaseSellerFacts, PurchaseSettlementFacts } from './purchase/types.js'
+  PurchaseOutcome, PurchaseListInput, PurchasePage, PurchaseWorkPage, PurchaseChange, PurchaseChangedEvent,
+  PurchaseProgramResults, PurchaseProgramResultsView, AdvancePurchaseShipmentInput, PurchaseSellerComponent, PurchaseSellerFacts, PurchaseSettlementFacts } from './purchase/types.js'

@@ -7,6 +7,7 @@ import { vendor } from '../schema.js'
 import { sellerProfile, type MarketplaceSettlementSchema } from './schema.js'
 import { ownedVendor, vendorById, profileView, now } from './rows.js'
 import { integrity, safely, SellerSettlementError } from './errors.js'
+import { cursorAfter } from '../cursor.js'
 import type { SellerApplicationInput, SellerListInput, SellerPage, SellerProfile } from './types.js'
 import * as v from './validate.js'
 
@@ -18,7 +19,7 @@ export async function applySeller<S extends MarketplaceSettlementSchema>(tx: Pos
   const requestHash = await v.hash(request)
   return safely(() => tx.transaction(async scoped => {
     // Two applications of one user wait for each other, so that a repeated one finds the first.
-    await lock(scoped, `seller-application:${actor.userId}`)
+    await lock(scoped, `@openprim/commerce-marketplace:seller-application ${actor.userId}`)
     const existing = await ownedVendor(scoped, actor.userId, true)
     if (existing) {
       const [profile] = await scoped.select().from(sellerProfile).where(eq(sellerProfile.vendorId, existing.id)).limit(1)
@@ -53,6 +54,6 @@ export async function listSellerApplications<S extends MarketplaceSettlementSche
       .orderBy(desc(sellerProfile.createdAt), desc(sellerProfile.vendorId)).limit(limit + 1)
     const selected = rows.slice(0, limit), last = selected.at(-1), items: SellerProfile[] = []
     for (const row of selected) items.push(await profileView(q, row.vendor))
-    return { items, nextCursor: rows.length > limit && last ? { createdAt: new Date(last.createdAt), id: last.vendor.id } : null }
+    return { items, nextCursor: rows.length > limit && last ? cursorAfter({ createdAt: last.createdAt, id: last.vendor.id }) : null }
   })
 }

@@ -24,8 +24,7 @@ The hooks of a shop take the client as their first argument, so nothing has to s
 | `useProductBySlug(slug, { audience: 'admin' }, { initialData })` | `useProductBySlug(client, slug, { audience: 'admin', initialData })`, and the same for `useProductById` |
 | `const { page } = useProductList(filter)` and `page?.items` | `const { items, hasMore, loadMore } = useProductList(client, filter)` |
 | `useProductList(filter, { initialData: page })` | `useProductList(client, filter, { initialData: page })`, where `page` is `{ items, nextCursor }` |
-| your route for `listProducts` answers with `{ items, total, page, pageSize }` | `{ items, nextCursor }`, with `null` at the end. It gets the `cursor` of the next page in the filter |
-| `reviveProductPage(json)` gives `{ items, total, page, pageSize }` | `{ items, nextCursor }` |
+| `page.total` | `total`, when the filter has `total: true` |
 
 **Orders**
 

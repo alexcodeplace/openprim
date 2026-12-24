@@ -213,10 +213,11 @@ This part is for a checkout you wire yourself, with `startCheckout`.
 `settlementPreflight` too, so the same comparison happens before `ingestWebhook` books the money:
 
 ```ts
-import { confirmRefund, ingestWebhook } from '@openprim/billing'
+import { confirmRefund, confirmRefundFailed, ingestWebhook } from '@openprim/billing'
 import { parseOrderId } from '@openprim/commerce-checkout'
 import { makeSettlementDispatch } from '@openprim/commerce-checkout/webhook'
 import { getOrderById } from '@openprim/commerce-orders'
+import { recordRefundFailed } from '@openprim/commerce-orders/returns'
 import { dbLedger } from '@openprim/ledger'
 import { system } from '@openprim/util/actor'
 
@@ -227,6 +228,13 @@ const paymentWebhook = (request: Request) => ingestWebhook(request, {
     await makeSettlementDispatch(deps)(event)
     // Books what went back, also of a payment that came too late. A refund that you book after `executeRefund` counts once.
     if (event.kind === 'refund') await confirmRefund(event.refundKey, event, { ledger })
+    // The bank sent a refund back, maybe weeks later. You have the money again, so pay the buyer in another way.
+    if (event.kind === 'refund_failed') {
+      await deps.db.transaction(async (tx) => {
+        await confirmRefundFailed(event.refundKey, event, { ledger: dbLedger(tx) })
+        await recordRefundFailed(tx, { orderId: parseOrderId(event.chargeKey), providerRef: event.providerRef, amount: event.amount })
+      })
+    }
   },
   settlementPreflight: async (event) => {
     const order = await getOrderById(deps.db, system, parseOrderId(event.chargeKey))
@@ -238,6 +246,9 @@ const paymentWebhook = (request: Request) => ingestWebhook(request, {
   },
 })
 ```
+
+With Stripe, subscribe your webhook to `refund.updated` and `refund.failed`, too. For an order that belongs to a purchase from several sellers, the
+README of `@openprim/commerce-marketplace` has the call.
 
 ### One order per cart
 

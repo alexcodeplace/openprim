@@ -44,9 +44,7 @@ export async function loadConversion<S extends ProgramConversionsSchema>(q: Quer
   return row
 }
 export async function databaseNow<S extends ProgramConversionsSchema>(q: Querier<S>): Promise<Date> {
-  const result: unknown = await q.execute(sql`SELECT floor(extract(epoch FROM clock_timestamp()) * 1000)::text AS now`)
-  const rows = Array.isArray(result) ? result : (result as { rows?: unknown[] })?.rows
-  const value = rows?.[0] as { now?: unknown } | undefined
+  const [value] = await q.execute(sql`SELECT floor(extract(epoch FROM clock_timestamp()) * 1000)::text AS now`)
   if (typeof value?.now !== 'string' || !/^-?\d{1,16}$/.test(value.now)) throw new ProgramConversionError('CONVERSION_INTEGRITY')
   const millis = Number(value.now), date = new Date(millis)
   if (!Number.isSafeInteger(millis) || !Number.isFinite(date.getTime())) throw new ProgramConversionError('CONVERSION_INTEGRITY')

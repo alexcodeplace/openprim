@@ -115,8 +115,7 @@ describe.each([['PostgreSQL', postgres], ['D1', d1]] as const)('submissions on %
       await deleteSubmission(db, admin, 'contact', id, { onChange: ({ action, userId }) => [sql`INSERT INTO form_log VALUES (${`${action} ${userId}`})`] })
       expect(await getSubmission(db, admin, 'contact', id)).toBeNull()
       await deleteSubmission(db, admin, 'contact', id, { onChange: () => { throw new Error('nothing happened') } })
-      const log = await db.execute(sql`SELECT what FROM form_log`) as unknown as { rows?: unknown[] } | unknown[]
-      expect(Array.isArray(log) ? log : log.rows).toEqual([{ what: 'submission.removed admin' }])
+      expect(await db.execute(sql`SELECT what FROM form_log`)).toEqual([{ what: 'submission.removed admin' }])
     })
 
     it('finds nothing with an id or a limit that makes no sense', async () => {

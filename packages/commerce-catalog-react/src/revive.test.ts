@@ -108,16 +108,24 @@ describe('reviveProduct', () => {
 })
 
 describe('reviveProductPage', () => {
-  it('turns the JSON of every product, and says where the next page starts', () => {
-    const page = reviveProductPage({ items: [wireProduct(), wireProduct({ id: 'p2', slug: 'mug' })], nextCursor: 'after-p2' })
-    expect(page.items.map(({ id }) => id)).toEqual(['p1', 'p2'])
+  it('maps revival over items, and keeps the cursor and the total', () => {
+    const page = reviveProductPage({ items: [wireProduct(), wireProduct({ id: 'p2', slug: 'mug' })], nextCursor: 'after-p2', total: 7 })
+    expect(page).toMatchObject({ nextCursor: 'after-p2', total: 7 })
+    expect(page.items).toHaveLength(2)
     expect(page.items[0]!.variants[0]!.prices[0]!.amount).toBe(1999n)
     expect(page.items[1]!.createdAt).toBeInstanceOf(Date)
-    expect(page.nextCursor).toBe('after-p2')
-    expect(reviveProductPage({ items: [], nextCursor: null })).toEqual({ items: [], nextCursor: null })
   })
-  it.each([[{ items: 'nope', nextCursor: null }], [{ items: [] }], [{ items: [], nextCursor: 2 }], [null]])('refuses %j', (answer) => {
-    expect(() => reviveProductPage(answer)).toThrow(expect.objectContaining({ name: 'ProductWireError' }))
+  it('has a total only when the server counted, also when it is 0', () => {
+    expect(reviveProductPage({ items: [], nextCursor: null })).toEqual({ items: [], nextCursor: null })
+    expect(reviveProductPage({ items: [], nextCursor: null, total: 0, entityIdsCapped: true })).toEqual({ items: [], nextCursor: null, total: 0, entityIdsCapped: true })
+  })
+  it.each([
+    { items: 'nope', nextCursor: null }, { items: [] }, { items: [], nextCursor: 2 },
+    ...['', null, 'abc', -1, 1.5, 9007199254740992].map((total) => ({ items: [], nextCursor: null, total })),
+  ])('refuses an answer that is no page: %o', (wrong) => {
+    let error: unknown
+    try { reviveProductPage(wrong) } catch (reason) { error = reason }
+    expect(isProductWireError(error)).toBe(true)
   })
 })
 

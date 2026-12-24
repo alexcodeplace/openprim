@@ -26,7 +26,7 @@ describe('a promotion code', () => {
 
   const create = (over: Partial<PromotionDefinition> = {}, { vendorId = null, recipientUserIds }: { vendorId?: string | null; recipientUserIds?: string[] } = {}) =>
     db.transaction((tx) => createPromotion(tx, { vendorId }, {
-      operationId: crypto.randomUUID(), definition: { code: 'WELCOME', kind: 'percentage', valueBps: 1000, scope: { kind: 'all' }, eligibility: {}, active: true, ...over },
+      operationId: crypto.randomUUID(), definition: { code: 'WELCOME', kind: 'percentage', percent: 10, scope: { kind: 'all' }, eligibility: {}, active: true, ...over },
       ...(recipientUserIds ? { recipientUserIds } : {}),
     }))
   const redeem = (checkoutId: string, over: Partial<CheckPromoInput> = {}) => db.transaction((tx) => redeemPromo(tx, { ...question(over), checkoutId }))
@@ -50,6 +50,20 @@ describe('a promotion code', () => {
     expect(await counted()).toEqual([0, { ada: 0 }])
     expect(await redeem('order-1')).toMatchObject({ ok: true, discount })
     expect([await counted(), (await db.select().from(promoReservationLine)).length]).toEqual([[1, { ada: 1 }], 2])
+  })
+
+  it('is checked as if a checkout had given it back, for the one that takes its place', async () => {
+    await create({ maxUses: 1, perUserCap: 1 })
+    expect(await checkPromo(db, question({ checkoutId: 'order-1' }))).toMatchObject({ ok: true })
+    await redeem('order-1')
+    expect(await checkPromo(db, question())).toEqual({ ok: false, reason: 'quota_exhausted' })
+    expect(await checkPromo(db, question({ checkoutId: 'order-1' }))).toMatchObject({ ok: true, discount: { total: 200n } })
+    expect(await checkPromo(db, question({ checkoutId: 'order-1', userId: 'bob' }))).toMatchObject({ ok: true })
+    expect(await checkPromo(db, question({ checkoutId: 'order-2' }))).toMatchObject({ ok: false })
+    expect(await counted()).toEqual([1, { ada: 1 }])
+    await release('order-1')
+    await redeem('order-3')
+    expect(await checkPromo(db, question({ checkoutId: 'order-1' }))).toMatchObject({ ok: false })
   })
 
   it('is given back also when it has no limit for each buyer', async () => {
@@ -106,7 +120,7 @@ describe('a promotion code', () => {
   })
 
   it('that would take nothing off is not used', async () => {
-    await create({ kind: 'bogo', valueBps: undefined, bogo: { buyQty: 5, getQty: 1 } })
+    await create({ kind: 'bogo', percent: undefined, bogo: { buyQty: 5, getQty: 1 } })
     expect(await redeem('order-1')).toEqual({ ok: false, reason: 'no_discount' })
     expect(await counted()).toEqual([0, {}])
   })

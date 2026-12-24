@@ -8,7 +8,7 @@ import type { ShippingService } from '@openprim/commerce-fulfillment/shipping'
 import type { ManualShipmentCommand } from '../manual.js'
 import type { CommissionPolicy } from '@openprim/affiliate'
 import type { AdapterConfig } from '@openprim/affiliate/fraud'
-import type { ProgramConversion, ProgramFraudHostStore, ProgramRewardPolicy } from '../conversions.js'
+import type { ProgramConversion, ProgramConversionView, ProgramFraudHostStore, ProgramRewardPolicy } from '../conversions.js'
 import type { TaxRateEvidence } from '@openprim/tax/line-pricing'
 import type { PurchaseDbSchema } from './schema.js'
 
@@ -123,13 +123,14 @@ export type PurchaseOutcome =
   | { kind: 'unknown' }
   | { kind: 'cancelled'; source: 'provider'; provider: string; code: string }
   | { kind: 'cancelled'; source: 'account'; code: string }
-export interface PurchaseCursor { createdAt: Date; id: string }
-export interface PurchaseListInput { limit: number; cursor?: PurchaseCursor }
-export interface PurchasePage { items: PurchaseView[]; nextCursor: PurchaseCursor | null }
-export interface PurchaseWorkPage { items: { purchaseId: string; orderId: string; state: PurchaseState }[]; nextCursor: PurchaseCursor | null }
+export interface PurchaseListInput { limit: number; cursor?: string | null }
+export interface PurchasePage { items: PurchaseView[]; nextCursor: string | null }
+export interface PurchaseWorkPage { items: { purchaseId: string; orderId: string; state: PurchaseState }[]; nextCursor: string | null }
 export type PurchaseChange = { kind: 'paid' } | { kind: 'refund'; refundId: string } | { kind: 'shipment'; shipmentId: string; operationId: string }
 export interface PurchaseChangedEvent { purchaseId: string; orderId: string; event: PurchaseChange }
 export interface PurchaseProgramResults { purchaseId: string; conversions: ProgramConversion[] }
+/** What `getPurchaseProgramResults` shows: everything to an administrator, and to the buyer how each reward stands. */
+export interface PurchaseProgramResultsView { purchaseId: string; conversions: ProgramConversionView[] }
 export interface AdvancePurchaseShipmentInput { purchaseId: string; shipmentId: string; operationId: string; command: ManualShipmentCommand }
 
 /** Service-owned original seller obligation, independent of the mutable current vendor profile. */

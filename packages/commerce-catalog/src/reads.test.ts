@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { createPgliteClient } from '../../db/src/postgres/pglite.js'
 import { pushSchema } from './migrate.js'
 import { getProductById, getProductBySlug, listProducts } from './reads.js'
+import type { Page, Product } from './types.js'
 import {
   catalogSchema,
   category,
@@ -147,11 +148,9 @@ describe('commerce-catalog reads', () => {
     await db.insert(productCategory).values({ productId: p1.id, categoryId: cat!.id })
     await db.insert(productCollection).values({ collectionId: col!.id, productId: p2.id })
 
-    const page1 = await listProducts(db, { audience: 'admin', page: 1 })
-    expect(page1.total).toBe(3)
-    expect(page1.page).toBe(1)
-    expect(page1.pageSize).toBe(20)
-    expect(page1.items).toHaveLength(3)
+    const all = await listProducts(db, { audience: 'admin' })
+    expect(all).toEqual({ items: expect.any(Array), nextCursor: null })
+    expect(all.items).toHaveLength(3)
 
     const byKind = await listProducts(db, { audience: 'admin', kind: 'digital' })
     expect(byKind.items.map((p) => p.slug)).toEqual(['beta'])
@@ -189,24 +188,13 @@ describe('commerce-catalog reads', () => {
     expect(vendorList.items[0]?.title).toBe('B')
   })
 
-  it('paginates list results', async () => {
+  it('counts all products that match when you ask for it, on every page', async () => {
     const db = await freshDb()
-    for (let i = 0; i < 25; i++) {
-      await seedProduct(db, {
-        kind: 'physical',
-        slug: `item-${i}`,
-        title: `Item ${i}`,
-        status: 'active',
-      })
-    }
-
-    const page1 = await listProducts(db, { audience: 'admin', page: 1 })
-    expect(page1.items).toHaveLength(20)
-    expect(page1.total).toBe(25)
-
-    const page2 = await listProducts(db, { audience: 'admin', page: 2 })
-    expect(page2.items).toHaveLength(5)
-    expect(page2.page).toBe(2)
+    for (let i = 0; i < 25; i++) await seedProduct(db, { kind: i < 23 ? 'physical' : 'digital', slug: `item-${i}`, title: `Item ${i}` })
+    const first = await listProducts(db, { audience: 'admin', kind: 'physical', total: true })
+    expect([first.items.length, first.total]).toEqual([20, 23])
+    const second = await listProducts(db, { audience: 'admin', kind: 'physical', total: true, cursor: first.nextCursor })
+    expect([second.items.length, second.total, second.nextCursor]).toEqual([3, 23, null])
   })
 
   it('lists every product once, oldest first, also when one is changed between two pages', async () => {
@@ -217,10 +205,30 @@ describe('commerce-catalog reads', () => {
       await db.update(product).set({ createdAt: new Date(Date.UTC(2026, 0, 1, 0, i)) }).where(eq(product.id, row.id))
       ids.push(row.id)
     }
-    const page1 = await listProducts(db, { audience: 'admin', page: 1 })
-    await db.update(product).set({ title: 'Changed' }).where(eq(product.id, ids[0]!))
-    const page2 = await listProducts(db, { audience: 'admin', page: 2 })
-    expect([...page1.items, ...page2.items].map(({ id }) => id)).toEqual(ids)
+    const seen: string[] = []
+    let cursor: string | null = null
+    do {
+      const page: Page<Product> = await listProducts(db, { audience: 'admin', limit: 7, cursor })
+      seen.push(...page.items.map(({ id }) => id))
+      await db.update(product).set({ title: 'Changed' }).where(eq(product.id, ids[0]!))
+      cursor = page.nextCursor
+    } while (cursor)
+    expect(seen).toEqual(ids)
+  })
+
+  it('lists products that were made at the same moment once, takes a new one at the end, and refuses another text as a cursor', async () => {
+    const db = await freshDb()
+    const sameMoment = { kind: 'physical' as const, title: 'T', createdAt: FIXED_NOW }
+    await db.insert(product).values(Array.from({ length: 5 }, (_, i) => ({ ...sameMoment, slug: `item-${i}` })))
+    const first = await listProducts(db, { audience: 'admin', limit: 3 })
+    await db.insert(product).values({ ...sameMoment, slug: 'new', createdAt: new Date(FIXED_NOW.getTime() + 1) })
+    const second = await listProducts(db, { audience: 'admin', limit: 3, cursor: first.nextCursor })
+    expect(new Set([...first.items, ...second.items].map(({ id }) => id)).size).toBe(6)
+    expect([second.items.at(-1)?.slug, second.nextCursor]).toEqual(['new', null])
+    for (const cursor of ['', '2', 'null', `${first.nextCursor}x`]) {
+      await expect(listProducts(db, { audience: 'admin', cursor })).rejects.toMatchObject({ code: 'PRODUCT_VALIDATION', field: 'cursor' })
+    }
+    expect((await listProducts(db, { audience: 'admin', limit: 0 })).items).toHaveLength(6)
   })
 
   it('entityIds AND visibility floor: a private product in entityIds is NOT public-listed', async () => {
@@ -241,9 +249,7 @@ describe('commerce-catalog reads', () => {
     await seedProduct(db, { kind: 'physical', slug: 'visible-one', title: 'Visible', status: 'active' })
     await seedProduct(db, { kind: 'digital', slug: 'visible-two', title: 'Visible 2', status: 'active' })
 
-    const page = await listProducts(db, { audience: 'public', now: FIXED_NOW, entityIds: [] })
-    expect(page.items).toEqual([])
-    expect(page.total).toBe(0)
+    expect(await listProducts(db, { audience: 'public', now: FIXED_NOW, entityIds: [], total: true })).toEqual({ items: [], nextCursor: null, total: 0 })
   })
 
   it('undefined entityIds is unfiltered (baseline unchanged)', async () => {
@@ -271,10 +277,9 @@ describe('commerce-catalog reads', () => {
       audience: 'public',
       now: FIXED_NOW,
       entityIds: ids,
+      total: true,
     })
-    expect(page.entityIdsCapped).toBe(true)
-    expect(page.items.length).toBeLessThanOrEqual(256)
-    expect(page.total).toBeLessThanOrEqual(256)
+    expect([page.entityIdsCapped, page.total]).toEqual([true, 256])
   })
 
   it('entityIds at or under MAX_ENTITY_IDS does not set entityIdsCapped', async () => {
@@ -319,7 +324,6 @@ describe('commerce-catalog reads', () => {
     const db = await freshDb()
     await seedProduct(db, { kind: 'physical', slug: 'real', title: 'Real', status: 'active' })
     const page = await listProducts(db, { audience: 'public', now: FIXED_NOW, entityIds: ['not-a-uuid', 'also bad'] })
-    expect(page.items).toEqual([])
-    expect(page.total).toBe(0)
+    expect(page).toEqual({ items: [], nextCursor: null })
   })
 })

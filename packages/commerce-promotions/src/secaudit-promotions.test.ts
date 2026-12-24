@@ -12,7 +12,7 @@ function basePromo(overrides: Partial<Promo> = {}): Promo {
     id: PROMO_ID,
     code: 'SAVE10',
     kind: 'percentage',
-    valueBps: 1000,
+    percent: 10,
     scope: { kind: 'all' },
     eligibility: {},
     funder: 'platform',
@@ -58,13 +58,13 @@ describe('secaudit-promotions-* conformance', () => {
   it('secaudit-promotions-discount-sum-exact', () => {
     const cases: Array<{ promo: Promo; lines: DiscountLine[] }> = [
       {
-        promo: basePromo({ valueBps: 1000 }),
+        promo: basePromo({ percent: 10 }),
         lines: [line('line-c', 333n, 1), line('line-a', 333n, 1), line('line-b', 333n, 1)],
       },
       {
         promo: basePromo({
           kind: 'fixed',
-          valueBps: undefined,
+          percent: undefined,
           valueAmount: 7n,
           currency: 'USD',
         }),
@@ -73,7 +73,7 @@ describe('secaudit-promotions-* conformance', () => {
       {
         promo: basePromo({
           kind: 'bogo',
-          valueBps: undefined,
+          percent: undefined,
           bogo: { buyQty: 2, getQty: 1 },
         }),
         lines: [
@@ -95,13 +95,13 @@ describe('secaudit-promotions-* conformance', () => {
   it('secaudit-promotions-no-overdiscount', () => {
     const cases: Array<{ promo: Promo; lines: DiscountLine[] }> = [
       {
-        promo: basePromo({ valueBps: 1000 }),
+        promo: basePromo({ percent: 10 }),
         lines: [line('line-1', 5000n, 1)],
       },
       {
         promo: basePromo({
           kind: 'fixed',
-          valueBps: undefined,
+          percent: undefined,
           valueAmount: 5000n,
           currency: 'USD',
         }),
@@ -110,7 +110,7 @@ describe('secaudit-promotions-* conformance', () => {
       {
         promo: basePromo({
           kind: 'bogo',
-          valueBps: undefined,
+          percent: undefined,
           bogo: { buyQty: 1, getQty: 1 },
         }),
         lines: [line('line-a', 200n, 2), line('line-b', 100n, 2)],

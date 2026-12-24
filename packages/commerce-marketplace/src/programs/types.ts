@@ -22,8 +22,7 @@ export interface ProgramLink {
   active: boolean
   createdAt: Date
 }
-export interface ProgramLinkCursor { createdAt: Date; id: string }
-export interface ProgramLinkPage { items: ProgramLink[]; nextCursor: ProgramLinkCursor | null }
+export interface ProgramLinkPage { items: ProgramLink[]; nextCursor: string | null }
 export interface ProgramAttribution {
   receiptId: string
   linkId: string
@@ -41,7 +40,7 @@ export interface EnrollAffiliateInput { accepted: true; termsVersion: string }
 export interface SetAffiliateEnrollmentStatusInput { ownerUserId: string; status: EnrollmentStatus; reason: string | null }
 export interface CreateProgramLinkInput { operationId: string; programKey: string; kind: ProgramKind; targetPath: string }
 export interface SetProgramLinkActiveInput { linkId: string; active: boolean }
-export interface ListProgramLinksInput { ownerUserId: string; programKey?: string; limit: number; cursor?: ProgramLinkCursor }
+export interface ListProgramLinksInput { ownerUserId: string; programKey?: string; limit: number; cursor?: string | null }
 export interface RecordProgramClickInput {
   code: string
   visitorRef: string

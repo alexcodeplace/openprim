@@ -1,6 +1,5 @@
-export { useProductBySlug, useProductById, useProductList, type ProductOptions } from './hooks.js'
+export { useProductBySlug, useProductById, useProductList, type ProductList, type ProductOptions } from './hooks.js'
 export type { CatalogClient } from './client.js'
 export { ProductWireError, isProductWireError, isImmutableFieldError, isNoPriceForCurrencyError, isProductValidationError } from './errors.js'
 export { reviveProduct, reviveProductPage } from './revive.js'
-export type { Page } from '@openprim/util/react'
-export type { CatalogFilter, Money, Product, ReadOpts, Variant, VariantPrice } from '@openprim/commerce-catalog'
+export type { CatalogFilter, Money, Page, Product, ReadOpts, Variant, VariantPrice } from '@openprim/commerce-catalog'

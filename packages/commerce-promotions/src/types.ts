@@ -19,7 +19,8 @@ export interface Promo {
   id: string
   code: string
   kind: PromoKind
-  valueBps?: number
+  /** For `percentage`: `10`, or `'12.5'`, with at most two decimals. What you read back is a number. */
+  percent?: number | string
   valueAmount?: bigint
   currency?: string
   /** Percentage promos only: maximum discount granted, in minor units. */
@@ -106,6 +107,8 @@ export interface CheckPromoInput extends PromoBuyer {
   code: string
   vendorId?: string | null
   cart: DiscountableCart
+  /** A checkout of the same buyer that ends when they use the code again. Its use doesn't count. */
+  checkoutId?: string
 }
 
 /** `checkoutId` is your order or your checkout. It uses a promotion once. */

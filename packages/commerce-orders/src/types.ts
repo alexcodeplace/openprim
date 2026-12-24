@@ -162,7 +162,8 @@ export type Page<T> = { items: T[]; nextCursor: string | null }
 
 export type OrderListFilter = {
   status?: OrderStatus
-  cursor?: string
+  /** `nextCursor` of the page before. */
+  cursor?: string | null
   limit?: number
 }
 

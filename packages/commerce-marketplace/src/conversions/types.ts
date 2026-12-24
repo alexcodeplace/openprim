@@ -95,9 +95,13 @@ export interface ProgramConversion {
   withdrawableAt: Date | null
   createdAt: Date
 }
-export interface ProgramConversionCursor { createdAt: Date; id: string }
-export interface ListProgramConversionsInput { ownerUserId: string; programKey?: string; limit: number; cursor?: ProgramConversionCursor }
-export interface ProgramConversionPage { items: ProgramConversion[]; nextCursor: ProgramConversionCursor | null }
-export interface ProgramConversionWorkInput { limit: number; cursor?: ProgramConversionCursor }
-export interface ProgramConversionWorkPage { items: ProgramConversionTarget[]; nextCursor: ProgramConversionCursor | null }
+/** What the buyer sees of a reward. */
+export type BuyerProgramConversion = Omit<ProgramConversion,
+  'beneficiaryUserId' | 'nominalMinor' | 'creditedMinor' | 'reversedMinor' | 'accountId' | 'creditId'>
+/** Everything for the partner and for `affiliate.manage`. For the buyer, who the partner is, the amounts and the account are left out. */
+export type ProgramConversionView = BuyerProgramConversion & Partial<ProgramConversion>
+export interface ListProgramConversionsInput { ownerUserId: string; programKey?: string; limit: number; cursor?: string | null }
+export interface ProgramConversionPage { items: ProgramConversion[]; nextCursor: string | null }
+export interface ProgramConversionWorkInput { limit: number; cursor?: string | null }
+export interface ProgramConversionWorkPage { items: ProgramConversionTarget[]; nextCursor: string | null }
 export type ProgramConversionOperation = 'credit' | 'authorization' | 'reversal'

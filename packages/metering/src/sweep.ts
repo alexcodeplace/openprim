@@ -1,5 +1,5 @@
-import { sql, type SQLWrapper } from 'drizzle-orm'
-import type { Schema } from '@openprim/db'
+import { sql } from 'drizzle-orm'
+import type { Schema, Transaction } from '@openprim/db'
 import { asBigint } from './internal/bigint.js'
 import { applyDelta, lockCounter, type CounterKey } from './internal/counter.js'
 import {
@@ -14,16 +14,7 @@ export type SweepDeps<S extends Schema = Record<string, never>> = {
 }
 
 type SqlRow = Record<string, unknown>
-type SqlExecutor = { execute(query: SQLWrapper): Promise<unknown> }
-
-function rows(result: unknown): SqlRow[] {
-  return (Array.isArray(result) ? result : (result as { rows?: SqlRow[] }).rows) ?? []
-}
-
-function firstRow(result: unknown): SqlRow | undefined {
-  return rows(result)[0]
-}
-
+type SqlExecutor = Pick<Transaction, 'execute'>
 
 function keyFromRow(row: SqlRow): CounterKey {
   return {
@@ -45,7 +36,7 @@ function validateInput(before: Date, limit: number): void {
 
 async function expireOne(tx: SqlExecutor, before: Date): Promise<boolean | null> {
   const beforeIso = before.toISOString()
-  const candidate = firstRow(await tx.execute(sql`
+  const [candidate] = await tx.execute(sql`
     SELECT r.id, r.tenant_id, r.account, r.meter, r.period_id
     FROM metering_reservation AS r
     INNER JOIN metering_counter AS c
@@ -58,29 +49,29 @@ async function expireOne(tx: SqlExecutor, before: Date): Promise<boolean | null>
     ORDER BY r.expires_at, r.id
     LIMIT 1
     FOR UPDATE OF c SKIP LOCKED
-  `))
+  `)
   if (!candidate) return null
 
   const key = keyFromRow(candidate)
   await lockCounter(tx, key)
 
-  const reservation = firstRow(await tx.execute(sql`
+  const [reservation] = await tx.execute(sql`
     SELECT reserved_units
     FROM metering_reservation
     WHERE id = ${String(candidate.id)}
       AND status = 'reserved'
     FOR UPDATE
-  `))
+  `)
   if (!reservation) return false
 
   const reservedUnits = asBigint(reservation.reserved_units, 'reservation', 'reserved_units')
-  const updated = firstRow(await tx.execute(sql`
+  const [updated] = await tx.execute(sql`
     UPDATE metering_reservation
     SET status = 'expired'
     WHERE id = ${String(candidate.id)}
       AND status = 'reserved'
     RETURNING id
-  `))
+  `)
   if (!updated) return false
 
   await applyDelta(tx, key, { reserved: -reservedUnits })

@@ -1,6 +1,6 @@
 import type { PayoutRecipient } from '@openprim/billing/payouts'
 import type { ReviewedPayout } from '@openprim/affiliate/payouts'
-import type { SellerCursor, SellerListInput } from './types.js'
+import type { SellerListInput } from './types.js'
 
 export interface SellerEarning {
   id: string
@@ -21,7 +21,7 @@ export interface SellerEarning {
   confirmationRef: string | null
 }
 export interface SellerEarningsResult { purchaseId: string; items: SellerEarning[] }
-export interface SellerEarningPage { items: SellerEarning[]; nextCursor: SellerCursor | null }
+export interface SellerEarningPage { items: SellerEarning[]; nextCursor: string | null }
 export interface VerifiedSellerDestination {
   vendorId: string
   operationId: string
@@ -48,6 +48,6 @@ export interface SellerPayout extends ReviewedPayout {
   operationId: string
   createdAt: Date
 }
-export interface SellerPayoutPage { items: SellerPayout[]; nextCursor: SellerCursor | null }
+export interface SellerPayoutPage { items: SellerPayout[]; nextCursor: string | null }
 
 export interface SellerPayoutReviewInput extends SellerListInput { vendorId?: string; state?: SellerPayout['state'] }

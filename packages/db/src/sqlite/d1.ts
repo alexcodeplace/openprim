@@ -3,6 +3,7 @@ import type { DrizzleD1Database } from 'drizzle-orm/d1'
 import { sql, type Logger, type SQLWrapper } from 'drizzle-orm'
 import { logBatch } from '../batch-log.js'
 import type { Querier } from '../index.js'
+import type { Executes } from '../transaction.js'
 import type { Schema } from './types.js'
 
 /** D1Database binding from the Workers runtime; hosts provide its concrete type. */
@@ -60,10 +61,7 @@ export function isD1BatchError(error: unknown): error is D1BatchError {
 }
 
 export type D1Client<S extends Schema = Record<string, never>> =
-  Omit<DrizzleD1Database<S>, 'transaction' | 'execute' | 'batch'> & {
-    execute<Row extends Record<string, unknown> = Record<string, unknown>>(
-      query: SQLWrapper,
-    ): Promise<readonly Row[]>
+  Omit<DrizzleD1Database<S>, 'transaction' | 'execute' | 'batch'> & Executes & {
     prepare<Row = unknown>(query: SQLWrapper): D1BatchItem<Row>
     batch<T extends readonly [D1BatchItem, ...D1BatchItem[]]>(items: T): Promise<D1BatchResult<T>>
   }
@@ -90,7 +88,7 @@ export function createD1Client<S extends Schema = Record<string, never>>(
   const native = binding as NativeBinding
   const prepared = new WeakMap<object, BuiltQuery>()
   const client = Object.assign(db, {
-    execute: <Row extends Record<string, unknown> = Record<string, unknown>>(query: SQLWrapper) =>
+    execute: <Row extends Record<string, unknown> = Record<string, unknown>>(query: SQLWrapper | string) =>
       db.all(query) as Promise<readonly Row[]>,
     prepare: <Row = unknown>(query: SQLWrapper) => {
       const raw = db.all(query) as unknown as { getQuery(): BuiltQuery }

@@ -60,10 +60,6 @@ async function freshDb(seed: Seed = {}) {
   return { db, reservationId }
 }
 
-function rows(result: unknown): Array<Record<string, unknown>> {
-  return (Array.isArray(result) ? result : (result as { rows?: Array<Record<string, unknown>> }).rows) ?? []
-}
-
 function bigintify(row: Record<string, unknown> | undefined, fields: string[]) {
   if (!row) return row
   return Object.fromEntries(
@@ -79,17 +75,17 @@ async function readState(
   db: Awaited<ReturnType<typeof freshDb>>['db'],
   reservationId: string,
 ) {
-  const reservation = rows(await db.execute(sql`
+  const reservation = (await db.execute(sql`
     SELECT status, reserved_units, committed_units
     FROM metering_reservation WHERE id = ${reservationId}
   `))[0]
-  const counter = rows(await db.execute(sql`
+  const counter = (await db.execute(sql`
     SELECT committed, reserved
     FROM metering_counter
     WHERE tenant_id = 'tenant-1' AND account = 'account-1'
       AND meter = 'api.calls' AND period_id = 'period-1'
   `))[0]
-  const events = rows(await db.execute(sql`
+  const events = (await db.execute(sql`
     SELECT units, kind, rule_version
     FROM metering_usage_event WHERE reservation_id = ${reservationId}
   `)).map((row) => bigintify(row, ['units']))

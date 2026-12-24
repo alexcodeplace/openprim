@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import type { EnrollAffiliateInput, CreateProgramLinkInput, SetProgramLinkActiveInput,
-  ProgramEnrollment, ProgramLinkPage, ProgramLinkCursor } from '@openprim/commerce-marketplace/programs'
-import type { ProgramConversionPage, ProgramConversionCursor } from '@openprim/commerce-marketplace/conversions'
+  ProgramEnrollment, ProgramLinkPage } from '@openprim/commerce-marketplace/programs'
+import type { ProgramConversionPage } from '@openprim/commerce-marketplace/conversions'
 import type { ReferralWelcome } from '@openprim/commerce-marketplace/welcome'
 import type { ReviewedPayout } from '@openprim/affiliate/payouts'
 import type { AccountBalance } from '@openprim/ledger/accounts'
@@ -21,7 +21,7 @@ export interface ProgramWorkspace {
   balances: AccountBalance[]
   payouts: ReviewedPayout[]
 }
-export interface ProgramReadInput { programKey?: string; linksCursor?: ProgramLinkCursor; conversionsCursor?: ProgramConversionCursor }
+export interface ProgramReadInput { programKey?: string; linksCursor?: string; conversionsCursor?: string }
 export interface ProgramPayoutInput { operationId: string; programKey: string; currency: string; amountMinor: bigint }
 export interface ProgramBrowserClient {
   read(input: ProgramReadInput): Promise<unknown>

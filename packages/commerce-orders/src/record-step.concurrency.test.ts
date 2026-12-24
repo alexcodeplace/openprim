@@ -65,10 +65,9 @@ describe('recordStep concurrency (real Postgres)', () => {
     expect(trueCount).toBe(1)
     expect(falseCount).toBe(1)
 
-    const countRes = (await db.execute(sql`
+    const rows = await db.execute<{ count: number }>(sql`
       SELECT COUNT(*)::int AS count FROM order_step WHERE order_id = ${created.id}::uuid
-    `)) as unknown as { rows?: Array<{ count: number }> } | Array<{ count: number }>
-    const rows = (Array.isArray(countRes) ? countRes : countRes.rows) ?? []
+    `)
     expect(Number(rows[0]?.count)).toBe(1)
 
     const stepRows = await db.select().from(orderStep).where(eq(orderStep.orderId, created.id))

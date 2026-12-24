@@ -114,6 +114,7 @@ async function exercise(db: Querier<typeof schema>): Promise<void> {
   const pairs = tuplesIn([wire.id, wire.ok], [[rows[0]!.id, 2n], [true, true]], ['bigint', 'boolean'])
   expect(await db.select({ id: wire.id }).from(wire).where(pairs)).toEqual([{ id: rows[0]!.id }])
   expect(await db.select({ name: wire.name }).from(wire).where(anyOf(wire.id, [2n], 'bigint'))).toEqual([{ name: 'changed' }])
+  expect(await db.execute<{ name: string }>(sql`SELECT name FROM wire WHERE id = 2`)).toStrictEqual([{ name: 'changed' }])
   // Two parameters a row: one statement as large as the default allows, and a small one.
   const bulk = Array.from({ length: 16_500 }, (_, index) => ({ id: BigInt(index + 10), name: 'bulk' }))
   expect(await insertMany(db, wire, bulk)).toBe(16_500)
@@ -146,7 +147,7 @@ async function exerciseNested(db: TransactionalDatabase<typeof schema>, conditio
   await db.transaction(check)
 }
 
-describe('set-based writes and conditions through each network driver', () => {
+describe('plain rows, set-based writes and conditions through each network driver', () => {
   it('node-postgres', async () => {
     const pool = new pg.Pool({ host: '127.0.0.1', port, user: 'postgres', database: 'postgres', max: 1 })
     const db = createNodePgClient({ pool, schema })

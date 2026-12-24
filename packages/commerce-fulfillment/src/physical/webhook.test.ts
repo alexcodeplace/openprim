@@ -22,11 +22,6 @@ const ADDRESS: Address = {
   country: 'US',
 }
 
-function firstRow(res: unknown): Record<string, unknown> | undefined {
-  const rows = (Array.isArray(res) ? res : (res as { rows?: Record<string, unknown>[] }).rows) ?? []
-  return rows[0]
-}
-
 describe('handleCarrierWebhook (real Postgres)', () => {
   let db: TransactionalDatabase<FulfillmentDbSchema>
   let stop: (() => Promise<void>) | undefined
@@ -98,12 +93,12 @@ describe('handleCarrierWebhook (real Postgres)', () => {
     const statusRes = await db.execute(sql`
       SELECT status FROM shipment WHERE id = ${shipment.id}::uuid
     `)
-    expect(String(firstRow(statusRes)?.status)).toBe('in_transit')
+    expect(String(statusRes[0]?.status)).toBe('in_transit')
 
     const claimRes = await db.execute(sql`
       SELECT COUNT(*)::int AS count FROM carrier_webhook_event WHERE event_id = ${eventId}
     `)
-    expect(Number(firstRow(claimRes)?.count)).toBe(1)
+    expect(Number(claimRes[0]?.count)).toBe(1)
   })
 
   it('release-safe: claim row remains when handler throws after the side effect (M6)', async () => {
@@ -138,7 +133,7 @@ describe('handleCarrierWebhook (real Postgres)', () => {
     const claimRes = await db.execute(sql`
       SELECT event_id FROM carrier_webhook_event WHERE event_id = ${eventId}
     `)
-    expect(firstRow(claimRes)?.event_id).toBe(eventId)
+    expect(claimRes[0]?.event_id).toBe(eventId)
   })
 
   it('secaudit-fulfillment-carrier-webhook-status-validated', async () => {
@@ -177,7 +172,7 @@ describe('handleCarrierWebhook (real Postgres)', () => {
     const claimAfterInvalid = await db.execute(sql`
       SELECT COUNT(*)::int AS count FROM carrier_webhook_event WHERE event_id = ${eventId}
     `)
-    expect(Number(firstRow(claimAfterInvalid)?.count)).toBe(0)
+    expect(Number(claimAfterInvalid[0]?.count)).toBe(0)
 
     await handleCarrierWebhook(ports, validCarrier, req)
     expect(validDeliveryCount).toBe(1)
@@ -185,11 +180,11 @@ describe('handleCarrierWebhook (real Postgres)', () => {
     const statusRes = await db.execute(sql`
       SELECT status FROM shipment WHERE id = ${shipment.id}::uuid
     `)
-    expect(String(firstRow(statusRes)?.status)).toBe('delivered')
+    expect(String(statusRes[0]?.status)).toBe('delivered')
 
     const claimAfterValid = await db.execute(sql`
       SELECT COUNT(*)::int AS count FROM carrier_webhook_event WHERE event_id = ${eventId}
     `)
-    expect(Number(firstRow(claimAfterValid)?.count)).toBe(1)
+    expect(Number(claimAfterValid[0]?.count)).toBe(1)
   })
 })

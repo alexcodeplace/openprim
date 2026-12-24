@@ -61,7 +61,7 @@ describe('useProductList', () => {
   const filter: CatalogFilter = { audience: 'public', category: 'shirts' }
 
   it('loads page by page, and starts again with another filter', async () => {
-    const listProducts = vi.fn(async ({ cursor }: { cursor?: string }) => wire(cursor ? { items: [product('b')], nextCursor: null } : { items: [product('a')], nextCursor: 'after-a' }))
+    const listProducts = vi.fn(async ({ cursor }: CatalogFilter) => wire(cursor ? { items: [product('b')], nextCursor: null } : { items: [product('a')], nextCursor: 'after-a' }))
     const { result, rerender } = renderHook(({ filter }) => useProductList(client({ listProducts }), filter), { initialProps: { filter } })
     await waitFor(() => expect(result.current.items).toEqual([product('a')]))
     await act(() => result.current.loadMore())
@@ -72,6 +72,15 @@ describe('useProductList', () => {
     rerender({ filter: { ...filter, category: 'mugs' } })
     await waitFor(() => expect(result.current).toMatchObject({ hasMore: true, loading: false }))
     expect(listProducts).toHaveBeenLastCalledWith({ ...filter, category: 'mugs' })
+  })
+
+  it('says how many there are, and has them counted once', async () => {
+    const listProducts = vi.fn(async ({ cursor, total }: CatalogFilter) => ({ items: [], nextCursor: cursor ? null : 'more', ...(total ? { total: 42 } : {}) }))
+    const { result } = renderHook(() => useProductList(client({ listProducts }), { ...filter, total: true }))
+    await waitFor(() => expect(result.current).toMatchObject({ total: 42, hasMore: true }))
+    await act(() => result.current.loadMore())
+    expect(result.current).toMatchObject({ total: 42, hasMore: false })
+    expect(listProducts.mock.calls).toEqual([[{ ...filter, total: true }], [{ ...filter, cursor: 'more' }]])
   })
 
   it('has what the server loaded in the first HTML', () => {

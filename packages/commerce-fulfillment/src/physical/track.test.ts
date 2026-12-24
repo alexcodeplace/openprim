@@ -17,11 +17,6 @@ const ADDRESS: Address = {
   country: 'US',
 }
 
-function firstRow(res: unknown): Record<string, unknown> | undefined {
-  const rows = (Array.isArray(res) ? res : (res as { rows?: Record<string, unknown>[] }).rows) ?? []
-  return rows[0]
-}
-
 describe('trackShipment', () => {
   let db: TransactionalDatabase<FulfillmentSchema>
   let stop: (() => Promise<void>) | undefined
@@ -70,6 +65,6 @@ describe('trackShipment', () => {
     const statusRes = await db.execute(sql`
       SELECT status FROM shipment WHERE id = ${shipment.id}::uuid
     `)
-    expect(String(firstRow(statusRes)?.status)).toBe('delivered')
+    expect(String(statusRes[0]?.status)).toBe('delivered')
   })
 })

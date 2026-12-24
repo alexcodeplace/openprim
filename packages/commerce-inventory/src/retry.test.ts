@@ -64,26 +64,26 @@ describe('trying again (real Postgres)', () => {
   }
 
   it.each(['read committed', 'repeatable read', 'serializable'] as const)('30 buyers for 5 items at %s: 5 get one, 25 hear OVERSOLD', async (level) => {
-    const skuId = crypto.randomUUID()
-    await db.transaction((tx) => setInventory(tx, { skuId, quantityTotal: 5 }))
+    const variantId = crypto.randomUUID()
+    await db.transaction((tx) => setInventory(tx, { variantId, quantityTotal: 5 }))
     const answers = await Promise.allSettled(Array.from({ length: 30 }, (_, buyer) =>
-      withRetry(level, (tx) => reserve(tx, { skuId, qty: 1, holderRef: `buyer-${buyer}`, now: NOW }))))
+      withRetry(level, (tx) => reserve(tx, { variantId, qty: 1, holderRef: `buyer-${buyer}`, now: NOW }))))
 
     expect(answers.filter((answer) => answer.status === 'fulfilled')).toHaveLength(5)
     expect(answers.filter((answer) => answer.status === 'rejected' && isOversoldError(answer.reason))).toHaveLength(25)
-    expect(await getAvailability(db, skuId)).toBe(0)
+    expect(await getAvailability(db, variantId)).toBe(0)
   })
 
   it('knows a conflict that Postgres reports outside this package, when the transaction commits', async () => {
     const [mugs, cups] = [crypto.randomUUID(), crypto.randomUUID()]
-    for (const skuId of [mugs, cups]) await db.transaction((tx) => setInventory(tx, { skuId, quantityTotal: 5 }))
+    for (const variantId of [mugs, cups]) await db.transaction((tx) => setInventory(tx, { variantId, quantityTotal: 5 }))
     let here = 0
     let open = () => {}
     const together = new Promise<void>((resolve) => { open = resolve })
     /** Takes one item because the other one is there: serializable does not allow both at once. */
     const swap = (reads: string, takes: string) => db.transaction(async (tx) => {
       await getAvailability(tx, reads)
-      await reserve(tx, { skuId: takes, qty: 1, holderRef: 'swap', now: NOW })
+      await reserve(tx, { variantId: takes, qty: 1, holderRef: 'swap', now: NOW })
       if (++here === 2) open()
       await together
     }, { isolationLevel: 'serializable' })
@@ -97,15 +97,15 @@ describe('trying again (real Postgres)', () => {
 
   it('knows a deadlock between two carts that hold the same items in another order', async () => {
     const [mugs, cups] = [crypto.randomUUID(), crypto.randomUUID()]
-    for (const skuId of [mugs, cups]) await db.transaction((tx) => setInventory(tx, { skuId, quantityTotal: 5 }))
+    for (const variantId of [mugs, cups]) await db.transaction((tx) => setInventory(tx, { variantId, quantityTotal: 5 }))
     let here = 0
     let open = () => {}
     const together = new Promise<void>((resolve) => { open = resolve })
     const cart = (holderRef: string, first: string, second: string) => db.transaction(async (tx) => {
-      await reserve(tx, { skuId: first, qty: 1, holderRef, now: NOW })
+      await reserve(tx, { variantId: first, qty: 1, holderRef, now: NOW })
       if (++here === 2) open()
       await together
-      await reserve(tx, { skuId: second, qty: 1, holderRef, now: NOW })
+      await reserve(tx, { variantId: second, qty: 1, holderRef, now: NOW })
     })
 
     const answers = await Promise.allSettled([cart('one', mugs, cups), cart('two', cups, mugs)])

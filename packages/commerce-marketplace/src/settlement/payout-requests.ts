@@ -2,6 +2,7 @@ import { and, desc, eq, lt, or } from 'drizzle-orm'
 import { getTransactionIdentity, type Querier, type PostgresTransaction } from '@openprim/db'
 import { requestReviewedPayoutInTransaction, cancelReviewedPayoutInTransaction } from '@openprim/affiliate/payouts'
 import type { Actor } from '@openprim/util/actor'
+import { cursorAfter } from '../cursor.js'
 import { sellerDestinationCurrent, sellerPayout, type MarketplaceSettlementSchema } from './schema.js'
 import type { RequestSellerPayoutInput, SellerPayout, SellerPayoutPage } from './financial-types.js'
 import type { SellerListInput } from './types.js'
@@ -72,7 +73,7 @@ export async function listSellerPayouts<S extends MarketplaceSettlementSchema>(q
       .orderBy(desc(sellerPayout.createdAt), desc(sellerPayout.payoutId)).limit(limit + 1)
     const selected = rows.slice(0, limit), last = selected.at(-1), items: SellerPayout[] = []
     for (const row of selected) items.push(await payoutView(q, row))
-    return { items, nextCursor: rows.length > limit && last ? { createdAt: new Date(last.createdAt), id: last.payoutId } : null }
+    return { items, nextCursor: rows.length > limit && last ? cursorAfter({ createdAt: last.createdAt, id: last.payoutId }) : null }
   })
 }
 export async function cancelSellerPayout<S extends MarketplaceSettlementSchema>(tx: PostgresTransaction<S>, actor: Actor, payoutId: string): Promise<SellerPayout> {

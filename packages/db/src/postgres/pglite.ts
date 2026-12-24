@@ -3,9 +3,9 @@ import type { Logger } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/pglite'
 import type { PgliteDatabase } from 'drizzle-orm/pglite'
 import type { Schema, TransactionalDatabase } from '../index.js'
-import { withTransactionIdentity } from '../transaction.js'
+import { withTransactionIdentity, type Executes } from '../transaction.js'
 
-type PgliteTransactionalDatabase<S extends Schema> = Omit<PgliteDatabase<S>, 'transaction'> & {
+type PgliteTransactionalDatabase<S extends Schema> = Omit<PgliteDatabase<S>, 'transaction' | 'execute'> & Executes & {
   transaction: TransactionalDatabase<S>['transaction']
   /** drizzle attaches the driver instance; declared so callers can close the database in teardown. */
   $client: PGlite

@@ -15,13 +15,14 @@ beforeAll(async () => {
 })
 afterAll(async () => { if (harness) await harness.stop() })
 describe('native node-postgres adapter', () => {
-  it('preserves concrete driver results and the portable branded transaction contract', async () => {
+  it('gives plain rows and the portable branded transaction contract', async () => {
     const portable: TransactionalDatabase<typeof schema> = database
     await portable.transaction(async tx => { getTransactionIdentity(tx); await tx.insert(probe).values({ id: 'native', value: 7 }) })
     expect(await database.query.probe.findFirst({ where: eq(probe.id, 'native') })).toEqual({ id: 'native', value: 7 })
     const results = await database.execute<{ value: number }>(sql`SELECT value FROM node_pg_probe WHERE id='native'`)
-    const typed: number = results.rows[0]!.value
+    const typed: number = results[0]!.value
     expect(typed).toBe(7)
+    expect(results).toStrictEqual([{ value: 7 }])
   })
   it('mints actual callback/savepoint identities and rejects an escaped transaction', async () => {
     let escaped: PostgresTransaction<typeof schema> | undefined

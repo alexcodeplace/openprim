@@ -36,6 +36,5 @@ export interface SellerReview {
   id: string; vendorId: string; operationId: string; actorUserId: string
   action: 'approve' | 'suspend'; reason: string; status: VendorStatus; reviewedAt: Date
 }
-export interface SellerCursor { createdAt: Date; id: string }
-export interface SellerListInput { limit: number; cursor?: SellerCursor }
-export interface SellerPage { items: SellerProfile[]; nextCursor: SellerCursor | null }
+export interface SellerListInput { limit: number; cursor?: string | null }
+export interface SellerPage { items: SellerProfile[]; nextCursor: string | null }

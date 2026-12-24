@@ -8,7 +8,7 @@ import { getAccountBalance, reserveAccountFunds, consumeAccountReservation, setA
 import { affiliateEnrollmentsTable, affiliatePayoutsTable, affiliatePayoutTransfersTable } from '@openprim/affiliate/schema'
 import type { OrderActor } from '@openprim/commerce-orders'
 import type { PayoutProvider, PayoutOutcome } from '@openprim/billing/payouts'
-import { advancePurchaseShipment, recordPurchaseOutcome } from './purchase.js'
+import { advancePurchaseShipment, recordPurchaseOutcome, recordPurchaseRefundOutcome } from './purchase.js'
 import { vendor } from './schema.js'
 import {
   marketplaceSettlementSchema, reconcileMarketplaceEarnings, getSellerBalances, listSellerEarnings, matureSellerAccount,
@@ -364,6 +364,20 @@ describe('seller original earnings and reviewed payouts', () => {
     await reconcile(purchase)
     expect((await sendSellerPayout(db, rail.rail, admin, payout.payoutId)).state).toBe('paid')
     expect(rail.submit).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the share of a refund that the bank sent back, takes it once, and still pays out the rest', async () => {
+    const { seller, purchase, payout } = await readyPayout(100n)
+    const made = await refund(db, purchase, seller.vendorId, 'sent-back', 119n)
+    const before = (await reconcile(purchase)).items[0]!
+    expect(before.reversedMinor).toBeGreaterThan(0n)
+    const failed = await db.transaction(tx => recordPurchaseRefundOutcome(tx, purchase.config, purchase.purchase.id, made.id,
+      { kind: 'definite_failure', provider: 'fixture-rail', providerRef: made.providerRef!, code: 'SENT_BACK' }))
+    expect(failed.state).toBe('failed')
+    expect((await reconcile(purchase)).items[0]).toEqual(before)
+    expect((await sendSellerPayout(db, provider().rail, admin, payout.payoutId)).state).toBe('paid')
+    await refund(db, purchase, seller.vendorId, 'paid-again', 119n)
+    expect((await reconcile(purchase)).items[0]).toEqual(before)
   })
 
   it('retains unknown submission and uses provider reads rather than sending again during recovery', async () => {

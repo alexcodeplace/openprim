@@ -63,15 +63,21 @@ export interface CatalogFilter {
   vendorId?: string
   /** Candidate-set faceting hook — undefined = unused, [] = match nothing. */
   entityIds?: string[]
-  page?: number
+  /** `nextCursor` of the page before. */
+  cursor?: string | null
+  /** 20 unless you say otherwise, and 100 at most. */
+  limit?: number
+  /** Counts all products that match, too. That is a second query, so ask for it once and not on each page. */
+  total?: boolean
   now?: Date
 }
 
 export type Page<T> = {
   items: T[]
-  total: number
-  page: number
-  pageSize: number
+  /** Pass it as `cursor` for the next page. Null at the end. */
+  nextCursor: string | null
+  /** Only when you asked for it. */
+  total?: number
   /** Set true ONLY when entityIds candidate set was sliced by catalog's MAX_ENTITY_IDS cap. */
   entityIdsCapped?: boolean
 }

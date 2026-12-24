@@ -99,7 +99,8 @@ it('edit the blocks of a record, also those of an older definition', async () =>
   const saved = await client.setBlocks(page, hero('Hello'), { version: empty.version })
   expect(saved.document).toEqual(hero('Hello'))
   await expect(client.setBlocks(page, hero('Too late'), { version: empty.version })).rejects.toMatchObject({ code: 'FIELDS_CHANGED', status: 409 })
-  await expect(client.setBlocks(page, { version: 1, roots: [{ ...hero('x').roots[0]!, type: 'nothing' } as never] }, { version: saved.version })).rejects.toMatchObject({ status: 422 })
+  await expect(client.setBlocks(page, { version: 1, roots: [{ ...hero('x').roots[0]!, type: 'nothing' } as never] }, { version: saved.version })).rejects.toMatchObject({ code: 'FIELDS_INVALID', status: 422 })
+  await expect(client.setBlocks(page, hero('Never made', 9), { version: saved.version })).rejects.toMatchObject({ code: 'FIELDS_INVALID', status: 422 })
 
   await registerFieldGroups(db, [{ ...care, key: 'heading', title: 'A new title', location: [[{ parameter: 'surface', operator: 'eq', value: 'block' }]] }])
   expect((await client.getBlocks(page)).groups).toMatchObject([

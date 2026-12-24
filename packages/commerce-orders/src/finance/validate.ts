@@ -3,7 +3,8 @@ import { managesOrders } from '../permission.js'
 import type { OrderActor } from '../types.js'
 import type { TaxRateEvidence } from '@openprim/tax/line-pricing'
 import type { BindOrderFinanceInput, OrderAccountFunding, OrderFinanceItemInput, OrderPaymentEvidence,
-  OrderRefundEvidence, OrderRefundCursor, RequestOrderRefundInput } from './types.js'
+  OrderRefundEvidence, RequestOrderRefundInput } from './types.js'
+import { readCursor } from '../cursor.js'
 import { invalid } from './errors.js'
 
 export const MAX_MINOR = 9_223_372_036_854_775_807n
@@ -113,14 +114,14 @@ export function refundEvidence(value: OrderRefundEvidence): OrderRefundEvidence 
     case 'account': case 'pending': case 'unknown': return { kind: value.kind }
     case 'refunded': return { kind: 'refunded', provider: id(value.provider, 'provider', 80), providerRef: text(value.providerRef, 'providerRef'),
       amountMinor: cash(value.amountMinor, 'amountMinor'), currency: currency(value.currency) }
-    case 'definite_failure': return { kind: 'definite_failure', provider: id(value.provider, 'provider', 80), code: id(value.code, 'code', 100) }
+    case 'definite_failure': return { kind: 'definite_failure', provider: id(value.provider, 'provider', 80), code: id(value.code, 'code', 100),
+      ...(value.providerRef === undefined ? {} : { providerRef: text(value.providerRef, 'providerRef') }) }
     default: return invalid('evidence.kind')
   }
 }
-export function cursor(value: OrderRefundCursor | undefined): OrderRefundCursor | undefined {
-  if (value === undefined) return undefined
-  object(value, 'cursor')
-  return { id: uuid(value.id, 'cursor.id'), createdAt: date(value.createdAt, 'cursor.createdAt') }
+/** Null and nothing are the first page. */
+export function cursor(value: string | null | undefined): { createdAt: Date; id: string } | undefined {
+  return value === undefined || value === null ? undefined : readCursor(value) ?? invalid('cursor')
 }
 /** Each input is already a bounded copied shape with an explicit stable field order. */
 export async function hash(value: unknown): Promise<string> {

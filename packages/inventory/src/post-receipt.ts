@@ -4,7 +4,6 @@ import type { InventorySchema } from './schema.js'
 import type { MovementResult } from './types.js'
 import { postMovement } from './internal/post-movement.js'
 import {
-  firstRows,
   mapMovement,
   withInventoryTransaction,
 } from './internal/public-helpers.js'
@@ -49,7 +48,7 @@ export async function postReceipt(
       occurredAt: input.occurredAt,
     })
 
-    const pendingRows = firstRows(await tx.execute(sql`
+    const pendingRows = await tx.execute(sql`
       SELECT *
       FROM stock_movement
       WHERE tenant_id = ${input.tenantId}::uuid
@@ -57,7 +56,7 @@ export async function postReceipt(
         AND location_id = ${input.locationId}::uuid
         AND pending_cost = true
       ORDER BY occurred_at ASC, created_at ASC
-    `))
+    `)
 
     let remainingQty = input.qty
     for (const row of pendingRows) {
@@ -76,7 +75,7 @@ export async function postReceipt(
         WHERE tenant_id = ${input.tenantId}::uuid
           AND holder_ref LIKE ${`${pendingMovement.holderRef}:trueup:%`}
       `)
-      const alreadySettledQty = firstRows(existingTrueUps)
+      const alreadySettledQty = existingTrueUps
         .reduce((sum, trueUpRow) => sum + settledQtyFromHolderRef(String(trueUpRow.holder_ref ?? '')), 0)
 
       const pendingQty = Math.abs(Number(pendingMovement.qtyDelta))
@@ -90,14 +89,14 @@ export async function postReceipt(
       const costDelta = settledQty * (input.unitCost - provisionalUnitCost)
       const holderRef = trueUpHolderRef(pendingMovement.holderRef, receipt.movement.id, settledQty)
 
-      const existing = await tx.execute(sql`
+      const [existing] = await tx.execute(sql`
         SELECT id
         FROM stock_movement
         WHERE tenant_id = ${input.tenantId}::uuid
           AND holder_ref = ${holderRef}
         LIMIT 1
       `)
-      if (firstRows(existing).length === 0) {
+      if (!existing) {
         await tx.execute(sql`
           INSERT INTO stock_movement (
             id,

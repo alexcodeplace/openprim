@@ -113,8 +113,8 @@ describe('seller workspace provider', () => {
   })
   it('performs bounded read-only pagination and no mutation on refresh', async () => {
     const api = client(), { result } = renderHook(() => useSellerSettlement(), { wrapper: wrap(api, null) })
-    await act(async () => { await result.current.reload({ earnings: { limit: 1, cursor: { id: EARNING, createdAt: now } }, payouts: { limit: 10 } }) })
-    expect(api.read).toHaveBeenCalledWith({ earnings: { limit: 1, cursor: { id: EARNING, createdAt: now } }, payouts: { limit: 10 } })
+    await act(async () => { await result.current.reload({ earnings: { limit: 1, cursor: 'after-the-first' }, payouts: { limit: 10 } }) })
+    expect(api.read).toHaveBeenCalledWith({ earnings: { limit: 1, cursor: 'after-the-first' }, payouts: { limit: 10 } })
     expect(api.requestPayout).not.toHaveBeenCalled()
     expect(result.current.data?.profile?.name).toBe('Original Seller')
   })
