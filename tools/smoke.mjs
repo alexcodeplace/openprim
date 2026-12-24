@@ -154,92 +154,43 @@ assert.equal(mailResult.provider, 'fake')
 assert.deepEqual(capturedMailMessage, smokeMailMessage)
 console.log('SMOKE PASS: mail createMail fake adapter captures MailMessage round-trip')
 
-// @openprim/auth — offline custom engine: forged/expired → null; valid → principal; pepper password round-trip
-import { createAuth } from '@openprim/auth'
-import {
-  createCustomEngine,
-  hashPassword as hashAuthPassword,
-  signSession,
-} from '@openprim/auth/engine-custom'
-
-const CREATE_AUTH_USERS = `
-  CREATE TABLE auth_users (
-    id text PRIMARY KEY,
-    email text NOT NULL UNIQUE,
-    password_hash text,
-    session_version integer NOT NULL DEFAULT 0,
-    roles text NOT NULL DEFAULT '["user"]',
-    status text NOT NULL DEFAULT 'active',
-    created_at timestamptz NOT NULL
-  )
-`
-const CREATE_USER_SESSIONS = `
-  CREATE TABLE user_sessions (
-    id text PRIMARY KEY,
-    user_id text NOT NULL REFERENCES auth_users(id),
-    refresh_token_hash text NOT NULL,
-    previous_refresh_token_hash text,
-    last_refreshed_at timestamptz,
-    expires_at timestamptz NOT NULL,
-    status text NOT NULL DEFAULT 'active'
-  )
-`
+// @openprim/auth — sign-in, renewal, a forged token, another website, sign-out
+import { createCustomAuth, pushSchema as pushAuthSchema } from '@openprim/auth/engine-custom'
 
 const authDb = createPgliteClient()
-await authDb.$client.exec(CREATE_AUTH_USERS)
-await authDb.$client.exec(CREATE_USER_SESSIONS)
-
-const authPepper = { currentVersion: 'v1', secrets: { v1: 'smoke-pepper-binding' } }
-const authEngine = createCustomEngine({
+await pushAuthSchema(authDb)
+const authOrigin = 'https://app.example.com'
+const auth = createCustomAuth({
   db: authDb,
+  origin: authOrigin,
+  roles: { viewer: ['content.read'], editor: ['content.publish'] },
   jwtSecrets: ['smoke-jwt-secret'],
-  pepper: authPepper,
+  pepper: 'smoke-pepper',
 })
-const auth = createAuth(authEngine)
+const { userId: authUserId } = await auth.createUser({ email: 'smoke@example.com', password: 'smoke-pass', roles: ['editor'] })
 
-const { userId } = await authEngine.createUser({ email: 'smoke@example.com', password: 'smoke-pass' })
-const signedIn = await authEngine.signIn({ email: 'smoke@example.com', password: 'smoke-pass' })
+/** The cookies that an answer sets, as the browser sends them with its next request. */
+const cookiesOf = (answer) => answer.getSetCookie().map((cookie) => cookie.split(';')[0]).join('; ')
+const authRequest = (cookie, origin = authOrigin) => ({ method: 'POST', headers: new Headers({ origin, cookie }) })
 
-const realSid = signedIn.principal.sessionId
+const signInAnswer = new Headers()
+await auth.signIn(authRequest(''), { email: 'smoke@example.com', password: 'smoke-pass' }, signInAnswer)
+const authCookies = cookiesOf(signInAnswer)
+const signedInUser = await auth.require(authRequest(authCookies), 'editor', new Headers())
+assert.equal(signedInUser.userId, authUserId)
+assert.deepEqual(signedInUser.capabilities, ['content.read', 'content.publish'])
 
-// negative: malformed token → null (structure gate)
-await assert.equal(
-  await auth.getSession(new Headers({ authorization: 'Bearer not-a-jwt' })),
-  null,
-)
+// The access token alone, with another signature: nobody. The rest of it is right, so this tests the signature.
+const [authHeader, authPayload] = /access_token=([^;]+)/.exec(authCookies)[1].split('.')
+assert.equal(await auth.getSession(authRequest(`access_token=${authHeader}.${authPayload}.${'A'.repeat(43)}`), new Headers()), null)
+await assert.rejects(auth.require(authRequest(authCookies, 'https://other.example'), 'viewer', new Headers()), { name: 'WrongOriginError' })
 
-// negative: FORGED signature — valid structure, real active session row, matching
-// sv, future exp, but signed with an attacker secret NOT in jwtSecrets. Every gate
-// except HMAC verification would pass, so this isolates signature verification: it
-// goes null ONLY because the signature does not verify. (Proves forged-token /
-// alg-confusion rejection is real, not masked by an orthogonal check.)
-const forgedToken = await signSession(
-  { sub: userId, sid: realSid, sv: 0, roles: ['user'] },
-  'attacker-wrong-secret',
-  900,
-)
-await assert.equal(await auth.getSession(new Headers({ authorization: `Bearer ${forgedToken}` })), null)
-
-// negative: TIME-EXPIRED — correct secret, real active session row, matching sv,
-// but exp in the past. Sig + sv + session-existence all pass, so this isolates the
-// stateless expiry check: it goes null ONLY because the token is expired.
-const expiredToken = await signSession(
-  { sub: userId, sid: realSid, sv: 0, roles: ['user'] },
-  'smoke-jwt-secret',
-  -120,
-)
-await assert.equal(await auth.getSession(new Headers({ authorization: `Bearer ${expiredToken}` })), null)
-
-const validPrincipal = await auth.getSession(
-  new Headers({ authorization: `Bearer ${signedIn.accessToken}` }),
-)
-assert.equal(validPrincipal?.userId, signedIn.principal.userId)
-assert.equal(validPrincipal?.sessionId, signedIn.principal.sessionId)
-
-const authStored = await hashAuthPassword('smoke-pass', authPepper)
-assert.equal(await authEngine.verifyPassword('smoke-pass', authStored), true)
-
-console.log('SMOKE PASS: auth custom engine getSession + pepper password round-trip (offline)')
+const renewAnswer = new Headers()
+const renewedUser = await auth.getSession(authRequest(/refresh_token=[^;]+/.exec(authCookies)[0]), renewAnswer)
+assert.equal(renewedUser?.userId, authUserId)
+await auth.signOut(authRequest(cookiesOf(renewAnswer)), new Headers())
+assert.equal(await auth.getSession(authRequest(cookiesOf(renewAnswer)), new Headers()), null)
+console.log('SMOKE PASS: auth signs in, renews, refuses a forged token and another website, and signs out')
 
 // @openprim/tenancy — RLS structural floor + fk fail-closed + triad caps + deny missing membership
 import { createTenancy, createMemoryTenancyStore } from '@openprim/tenancy'
@@ -2032,7 +1983,7 @@ import {
 import { createMemoryCartStore } from '@openprim/commerce-cart/testing'
 import {
   cartSchema,
-  createDbCartStore,
+  dbCart,
   pushSchema as pushCartSchema,
 } from '@openprim/commerce-cart/store-db'
 
@@ -2041,16 +1992,16 @@ const SMOKE_VARIANT_B = '22222222-2222-4222-8222-222222222222'
 
 const cartSmokeDb = createPgliteClient({ schema: cartSchema })
 await pushCartSchema(cartSmokeDb)
-const cartSmokeStore = createDbCartStore(cartSmokeDb)
+const cartSmokeStore = dbCart(cartSmokeDb)
 const smokeCartId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
 
-let smokeCart = await applyToCart(cartSmokeStore, smokeCartId, {
+let smokeCart = await applyToCart(cartSmokeStore, { cartId: smokeCartId }, {
   type: 'addLine',
   variantId: SMOKE_VARIANT_A,
   qty: 2,
   price: { amount: 1000n, currency: 'USD', priceMode: 'inclusive' },
 })
-smokeCart = await applyToCart(cartSmokeStore, smokeCartId, {
+smokeCart = await applyToCart(cartSmokeStore, { cartId: smokeCartId }, {
   type: 'addLine',
   variantId: SMOKE_VARIANT_B,
   qty: 1,
@@ -2061,7 +2012,7 @@ assert.equal(smokeCart.subtotal, 2500n)
 
 let smokeMixedCurrency = false
 try {
-  await applyToCart(cartSmokeStore, smokeCartId, {
+  await applyToCart(cartSmokeStore, { cartId: smokeCartId }, {
     type: 'addLine',
     variantId: SMOKE_VARIANT_B,
     qty: 1,
@@ -2073,35 +2024,10 @@ try {
 assert.equal(smokeMixedCurrency, true)
 
 const smokeMemStore = createMemoryCartStore()
-await smokeMemStore.save({
-  id: 'smoke-guest-cart',
-  currency: 'USD',
-  lines: [
-    {
-      lineId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
-      variantId: SMOKE_VARIANT_A,
-      qty: 2,
-      price: { amount: 1000n, currency: 'USD', priceMode: 'inclusive' },
-      vendorId: null,
-    },
-  ],
-  subtotal: 2000n,
-})
-await smokeMemStore.save({
-  id: 'smoke-user-cart',
-  currency: 'USD',
-  lines: [
-    {
-      lineId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
-      variantId: SMOKE_VARIANT_A,
-      qty: 1,
-      price: { amount: 1200n, currency: 'USD', priceMode: 'inclusive' },
-      vendorId: null,
-    },
-  ],
-  subtotal: 1200n,
-})
-const smokeMerged = await smokeMemStore.merge('smoke-guest-cart', 'smoke-user-cart')
+const smokeAdd = (qty, amount) => ({ type: 'addLine', variantId: SMOKE_VARIANT_A, qty, price: { amount, currency: 'USD', priceMode: 'inclusive' } })
+await applyToCart(smokeMemStore, { cartId: 'smoke-guest-cart' }, smokeAdd(2, 1000n))
+await applyToCart(smokeMemStore, { userId: 'smoke-user' }, smokeAdd(1, 1200n))
+const smokeMerged = await smokeMemStore.merge('smoke-guest-cart', 'smoke-user')
 assert.equal(smokeMerged.lines[0]?.qty, 3)
 assert.equal(smokeMerged.subtotal, 3600n)
 
@@ -2279,58 +2205,26 @@ console.log(
   'SMOKE PASS: commerce-orders createOrder + integrity + claimForCharge + markPaid + recordStep + executeRefund + over-refund guard',
 )
 
-// @openprim/commerce-promotions — pushSchema + getPromoByCode + validatePromo + applyPromo + recordRedemption
+// @openprim/commerce-promotions: save a promotion, check a code, use it, give it back
 import {
-  applyPromo,
-  getPromoByCode,
-  promo,
-  promotionsSchema,
-  pushSchema as pushPromotionsSchema,
-  recordRedemption,
-  validatePromo,
+  checkPromo, createPromotion, getPromotion, promotionsSchema, pushSchema as pushPromotionsSchema, redeemPromo, releasePromo,
 } from '@openprim/commerce-promotions'
 
-const PROMO_SMOKE_ID = 'ffffffff-ffff-4fff-8fff-ffffffffffff'
-const PROMO_SMOKE_USER = 'user-smoke-promotions'
 const promotionsDb = createPgliteClient({ schema: promotionsSchema })
 await pushPromotionsSchema(promotionsDb)
-
-await promotionsDb.insert(promo).values({
-  id: PROMO_SMOKE_ID,
-  code: 'SMOKE10',
-  kind: 'percentage',
-  valueBps: 1000,
-  scope: { kind: 'all' },
-  eligibility: {},
-  funder: 'platform',
-  vendorId: null,
-  active: true,
-})
-
-const smokePromo = await getPromoByCode(promotionsDb, 'SMOKE10')
-assert.ok(smokePromo)
-
-const smokeValidation = validatePromo(smokePromo, {
-  now: new Date(),
-  userId: PROMO_SMOKE_USER,
-  cartSubtotal: 1000n,
-  cartCurrency: 'USD',
-  lines: [{ lineId: 'line-1', unitPrice: 1000n, qty: 1, vendorId: null }],
-})
-assert.equal(smokeValidation.ok, true)
-
-const smokeDiscount = applyPromo(smokePromo, {
-  currency: 'USD',
-  lines: [{ lineId: 'line-1', unitPrice: 1000n, qty: 1, vendorId: null }],
-})
-const smokeDiscountSum = smokeDiscount.perLine.reduce((acc, entry) => acc + entry.amount, 0n)
-assert.equal(smokeDiscountSum, smokeDiscount.total)
-
-await promotionsDb.transaction((tx) => recordRedemption(tx, PROMO_SMOKE_ID, PROMO_SMOKE_USER))
-
-console.log(
-  'SMOKE PASS: commerce-promotions getPromoByCode + validatePromo + applyPromo Σ==total + recordRedemption',
-)
+const { promotion: smokePromo } = await promotionsDb.transaction((tx) => createPromotion(tx, { vendorId: null }, {
+  operationId: 'smoke',
+  definition: { code: 'SMOKE10', kind: 'percentage', valueBps: 1000, scope: { kind: 'all' }, eligibility: {}, active: true, maxUses: 1 },
+}))
+const smokePromoQuestion = { code: 'smoke10', userId: 'user-smoke-promotions', cart: { currency: 'USD', lines: [{ lineId: 'line-1', unitPrice: 1000n, qty: 1, vendorId: null }] } }
+const smokePromoUses = async () => (await getPromotion(promotionsDb, { vendorId: null, promoId: smokePromo.id })).uses
+assert.equal((await checkPromo(promotionsDb, smokePromoQuestion)).discount.total, 100n)
+assert.equal((await promotionsDb.transaction((tx) => redeemPromo(tx, { ...smokePromoQuestion, checkoutId: 'order-1' }))).ok, true)
+assert.deepEqual(await checkPromo(promotionsDb, smokePromoQuestion), { ok: false, reason: 'quota_exhausted' })
+assert.equal(await smokePromoUses(), 1)
+assert.equal(await promotionsDb.transaction((tx) => releasePromo(tx, 'order-1')), true)
+assert.equal(await smokePromoUses(), 0)
+console.log('SMOKE PASS: commerce-promotions checkPromo + redeemPromo + releasePromo')
 
 // @openprim/commerce-fulfillment — pushSchema (orders + fulfillment) + digital grant + voucher issue + createShipment
 import {
@@ -3013,8 +2907,6 @@ await import('../packages/affiliate/tools/payout-accounts-smoke.mjs')
 await import('../packages/commerce-fulfillment/tools/manual-smoke.mjs')
 await import('../packages/affiliate/tools/programs-smoke.mjs')
 
-await import('../packages/commerce-promotions/tools/promotion-lifecycle-smoke.mjs')
-
 await import('../packages/affiliate/tools/conversions-smoke.mjs')
 
 await import('../packages/affiliate/tools/signup-screening-smoke.mjs')
@@ -3048,15 +2940,9 @@ await import('../packages/commerce-marketplace-react/tools/settlement-smoke.mjs'
 
 await import('../packages/affiliate-react/tools/programs-smoke.mjs')
 
-await import('../packages/commerce-cart/tools/ownership-smoke.mjs')
-
 await import('../packages/commerce-marketplace/tools/public-catalog-smoke.mjs')
 
-await import('../packages/commerce-cart-react/tools/ownership-smoke.mjs')
-
 await import('../packages/jobs/tools/leases-smoke.mjs')
-
-await import('../packages/commerce-cart/tools/adoption-smoke.mjs')
 
 await import('../packages/auth/tools/user-reactivation-smoke.mjs')
 

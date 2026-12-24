@@ -1,16 +1,15 @@
 import { eq } from 'drizzle-orm'
 import { boolean, pgTable, text, timestamp, varchar } from 'drizzle-orm/pg-core'
 import { betterAuth, type BetterAuthOptions } from 'better-auth'
-import { parseSetCookieHeader } from 'better-auth/cookies'
-import { makeSignature } from 'better-auth/crypto'
 import { drizzleAdapter } from 'better-auth/adapters/drizzle'
 import { APIError, createAuthMiddleware, isAPIError } from 'better-auth/api'
 import { jwt } from 'better-auth/plugins'
 import type { PostgresTransaction, TransactionalDatabase } from '@openprim/db'
-import {
-  EngineMismatchError, RateLimitedError,
-  type AuthEngine, type EndSessionsOptions, type Principal, type RateLimitHook, type SessionEnder, type SignInResult,
-} from './index.js'
+import type { Auth } from './create-auth.js'
+import { EmailTakenError, InvalidSessionError, RateLimitedError, SessionCheckError } from './errors.js'
+import { addCookies, ask, createGuard } from './guard.js'
+import type { Roles } from './roles.js'
+import type { AuthRequest, EndSessionsOptions, SessionUser, SignInLimits } from './types.js'
 
 export const platformAccounts = pgTable('platform_accounts', {
   id: text('id').primaryKey(),
@@ -95,11 +94,17 @@ export type BetterAuthVerificationEmailInput = {
   token: string
 }
 
-export type BetterAuthEngineConfig<S extends typeof betterAuthSchema = typeof betterAuthSchema> = {
+export type BetterAuthConfig<R extends Roles = Roles, S extends typeof betterAuthSchema = typeof betterAuthSchema> = {
   db: TransactionalDatabase<S> | PostgresTransaction<S>
+  roles: R
+  /**
+   * The roles of a user, because Better Auth keeps none. An empty list keeps somebody out. Without this function, everybody who signs in
+   * has the role `user`.
+   */
+  getRoles?(userId: string): Promise<readonly string[]>
   /** At least 32 random characters. */
   secret: string
-  /** The public URL of the auth handler. With https, session cookies are Secure. */
+  /** The public URL of the auth handler, on your site. A change that comes from another website is refused. With https, cookies are Secure. */
   baseURL: string
   cookiePrefix?: string
   /** Suppress automatic get-session JWT headers; explicit token/JWKS endpoints remain enabled. Defaults to false. */
@@ -111,13 +116,8 @@ export type BetterAuthEngineConfig<S extends typeof betterAuthSchema = typeof be
   sendVerificationEmail?: (input: BetterAuthVerificationEmailInput) => Promise<void>
   verificationCallbackURL?: string
   /**
-   * Asked before every sign-in with a password, through `engine.signIn` or `handler`, with `auth.login` and the email in lower
-   * case. Better Auth's own limiter counts only the requests to `handler`.
-   */
-  rateLimit?: RateLimitHook
-  /**
-   * Ends the tokens that the engine does not know, such as API keys, whenever it ends the sessions of a user: a password reset, a new
-   * password and `endSessions`. The sessions have ended by then.
+   * Ends the keys that Better Auth does not know, whenever the sessions of a user end: a password reset, a new password and `endSessions`.
+   * The sessions have ended by then.
    */
   endTokens?: (db: TransactionalDatabase<S> | PostgresTransaction<S>, userId: string) => Promise<void>
   /**
@@ -125,22 +125,17 @@ export type BetterAuthEngineConfig<S extends typeof betterAuthSchema = typeof be
    * accepts it until then, also after a sign-out or a new password. Defaults to 900, which is 15 minutes.
    */
   jwtExpiresInSeconds?: number
-}
+} & SignInLimits
 
-export type BetterAuthRuntime = {
-  engine: AuthEngine & SessionEnder
+export type BetterAuth<Role extends string = string> = Auth<Role> & {
+  /** Without `name`, it is the part of the address before the @. Throws `EmailTakenError` for an address that is taken. */
+  createUser(input: { email: string; password: string; name?: string }): Promise<{ userId: string }>
+  /** Ends all sessions of a user, on all devices, and what `endTokens` ends. */
+  endSessions(userId: string, options?: EndSessionsOptions): Promise<void>
+  /** Answers the requests to `baseURL`: Better Auth's own routes. */
   handler(request: Request): Promise<Response>
 }
 
-function readSessionCookieValue(setCookieHeader: string | null, sessionCookieName: string): string | null {
-  if (!setCookieHeader) return null
-  return parseSetCookieHeader(setCookieHeader).get(sessionCookieName)?.value ?? null
-}
-
-/**
- * Better-auth adapter (session-cookie + JWT, bcrypt KDF).
- * NOT wire-compatible with engine-custom — different KDF + session tables.
- */
 type RuntimeAuth = {
   handler(request: Request): Promise<Response>
   api: Pick<ReturnType<typeof betterAuth>['api'], 'signInEmail' | 'getSession' | 'signUpEmail' | 'signOut'>
@@ -154,6 +149,9 @@ type RuntimeContribution = {
   revokeUserTokens: (userId: string) => Promise<void>
 }
 
+/** What Better Auth says when an address and a password do not belong together. */
+const NOT_SIGNED_IN = new Set<unknown>(['INVALID_EMAIL_OR_PASSWORD', 'INVALID_EMAIL'])
+
 function assertBaseURL(value: string): void {
   const url = typeof value === 'string' && URL.canParse(value) ? new URL(value) : null
   if (url?.protocol !== 'https:' && url?.protocol !== 'http:') {
@@ -161,11 +159,11 @@ function assertBaseURL(value: string): void {
   }
 }
 
-/** Internal assembly seam; existing mappings and hardened engine bodies remain authoritative. */
-export function createBetterAuthRuntimeWithContributions<S extends typeof betterAuthSchema>(
-  config: BetterAuthEngineConfig<S>,
+/** `createBetterAuth`, with what the OIDC provider adds to it. */
+export function createBetterAuthWith<const R extends Roles, S extends typeof betterAuthSchema>(
+  config: BetterAuthConfig<R, S>,
   contribution?: RuntimeContribution,
-): BetterAuthRuntime {
+): BetterAuth<keyof R & string> {
   // Better Auth would replace a missing secret with one that is public.
   if (typeof config.secret !== 'string' || config.secret.trim() === '') throw new TypeError('secret must be set')
   assertBaseURL(config.baseURL)
@@ -177,6 +175,16 @@ export function createBetterAuthRuntimeWithContributions<S extends typeof better
   const secureCookiePrefix = config.baseURL.startsWith('https://') ? '__Secure-' : ''
   const sessionCookieName = `${secureCookiePrefix}${cookiePrefix}.session_token`
   const github = config.github
+  const { assertOrigin, assertSafe, principalOf, requireRole } = createGuard([new URL(config.baseURL).origin], config.roles, config.getRoles)
+
+  /** Whether this visitor may try this address now. Better Auth's own limiter counts only by visitor, and only requests to `handler`. */
+  async function mayTry(email: string, request: AuthRequest | undefined): Promise<boolean> {
+    const ip = request && config.getIp?.(request)
+    for (const key of [...(ip ? [`ip:${ip}`] : []), `email:${email.toLowerCase()}`]) {
+      if (config.rateLimit && !(await config.rateLimit.limit({ key: `auth:login:${key}` })).success) return false
+    }
+    return true
+  }
 
   /** Ends what outlives the sessions of a user. */
   async function endTokens(userId: string): Promise<void> {
@@ -253,9 +261,9 @@ export function createBetterAuthRuntimeWithContributions<S extends typeof better
       : {}),
     hooks: {
       before: createAuthMiddleware(async (ctx) => {
-        // Better Auth runs this for `signIn` and for requests to `handler`, before it looks at the password.
-        const email: unknown = ctx.path === '/sign-in/email' ? ctx.body?.email : undefined
-        if (config.rateLimit && typeof email === 'string' && !(await config.rateLimit('auth.login', email.toLowerCase())).allowed) {
+        // Better Auth runs this before it looks at the password. `signIn` has asked already, and comes without a request.
+        const email: unknown = ctx.path === '/sign-in/email' && ctx.request ? ctx.body?.email : undefined
+        if (typeof email === 'string' && !(await mayTry(email, ctx.request))) {
           throw new APIError('TOO_MANY_REQUESTS', { message: 'Too many requests. Please try again later.' })
         }
         // Whoever changes a password expects everybody else to be signed out. Better Auth leaves that to the client.
@@ -282,14 +290,17 @@ export function createBetterAuthRuntimeWithContributions<S extends typeof better
     } as Record<string, unknown>,
   })
 
-  function toPrincipal(userId: string, sessionId: string, roles: string[] = ['user']): Principal {
-    return { userId, sessionId, roles }
-  }
-
-  /** The session of this cookie, or null when it has none. Throws when that could not be found out. */
-  async function readSession(cookieValue: string) {
+  /**
+   * Whose session these cookies are, or null when they have none. Throws when that could not be found out. Better Auth writes its cookies
+   * itself, here into `answer`: it extends a session once a day, and takes the cookies of an ended one back.
+   */
+  async function readSession(cookie: string, answer?: Headers): Promise<SessionUser | null> {
     try {
-      return await auth.api.getSession({ headers: new Headers({ cookie: `${sessionCookieName}=${cookieValue}` }) })
+      const { headers, response } = await auth.api.getSession({
+        headers: new Headers({ cookie }), returnHeaders: true, ...(answer ? {} : { query: { disableRefresh: true } }),
+      })
+      if (answer) addCookies(answer, headers.getSetCookie())
+      return response?.user ? { userId: response.user.id, sessionId: response.session.id, roles: ['user'] } : null
     } catch (error) {
       // The session ended while Better Auth was extending it. A failure of the database has another status.
       if (isAPIError(error) && error.status === 'UNAUTHORIZED') return null
@@ -297,95 +308,59 @@ export function createBetterAuthRuntimeWithContributions<S extends typeof better
     }
   }
 
-  const engine: AuthEngine & SessionEnder = {
-    endSessions,
-
-    async signIn({ email, password }): Promise<SignInResult> {
-      const res = await auth.api.signInEmail({
-        body: { email, password },
-        returnHeaders: true,
-      }).catch((error: unknown) => {
-        if (isAPIError(error) && error.status === 'TOO_MANY_REQUESTS') throw new RateLimitedError('rate limited', 'auth.login')
-        throw error
-      })
-      const setCookie = res.headers.get('set-cookie')
-      const cookieValue = readSessionCookieValue(setCookie, sessionCookieName)
-      if (!cookieValue) throw new Error('invalid credentials')
-
-      const session = await readSession(cookieValue)
-      if (!session?.user) throw new Error('invalid credentials')
-
-      const principal = toPrincipal(session.user.id, session.session.id)
-      return {
-        principal,
-        accessToken: cookieValue,
-        refreshToken: cookieValue,
-      }
-    },
-
-    async signOut(sessionId: string): Promise<void> {
-      const [session] = await config.db.select({ token: baSession.token }).from(baSession).where(eq(baSession.id, sessionId))
-      if (session) {
-        // Plugins end what belongs to a session, such as its OIDC tokens, only when it ends inside a request.
-        const { secret } = await auth.$context
-        const cookie = encodeURIComponent(`${session.token}.${await makeSignature(session.token, secret)}`)
-        await auth.api.signOut({ headers: new Headers({ cookie: `${sessionCookieName}=${cookie}` }) })
-      }
-      // That endpoint only logs a failed delete, so deleting the row here is what guarantees the sign-out.
-      await config.db.delete(baSession).where(eq(baSession.id, sessionId))
-    },
-
-    async verifySession(token: string): Promise<Principal | null> {
-      const session = await readSession(token)
-      if (!session?.user) return null
-      return toPrincipal(session.user.id, session.session.id)
-    },
-
-    async refresh(refreshToken: string) {
-      const session = await readSession(refreshToken)
-      if (!session?.user) return null
-      return {
-        principal: toPrincipal(session.user.id, session.session.id),
-        accessToken: refreshToken,
-      }
-    },
-
-    async createUser({ email, password, roles }) {
-      if (roles !== undefined) {
-        throw new EngineMismatchError(
-          'createUser roles not supported by engine-better-auth — assign roles via a better-auth admin plugin',
-        )
-      }
-      const res = await auth.api.signUpEmail({
-        body: {
-          email,
-          password,
-          name: email.split('@')[0] ?? 'user',
-          ...(config.verificationCallbackURL
-            ? { callbackURL: config.verificationCallbackURL }
-            : {}),
-        },
-      })
-      if (!res?.user?.id) throw new Error('create failed')
-      return { userId: res.user.id }
-    },
-
-    async setPassword(_userId: string, _password: string): Promise<void> {
-      throw new EngineMismatchError(
-        'setPassword not supported by engine-better-auth — use the better-auth change-password handler',
-      )
-    },
-
-    async verifyPassword(_password: string, _storedHash: string): Promise<boolean> {
-      throw new EngineMismatchError(
-        'verifyPassword not supported by engine-better-auth — route credentials through the better-auth sign-in handler',
-      )
-    },
+  const getSession: BetterAuth['getSession'] = async (request, answer) => {
+    const cookie = request.headers.get('cookie') ?? ''
+    if (!cookie.includes(`${sessionCookieName}=`)) return null
+    assertSafe(request)
+    return ask(async () => {
+      const user = await readSession(cookie, answer)
+      return user && principalOf(user)
+    })
   }
 
   return {
-    engine,
+    endSessions,
+    getSession,
+    require: requireRole(getSession),
+
+    async signIn(request, { email, password }, answer) {
+      assertOrigin(request)
+      if (!(await mayTry(email, request))) throw new RateLimitedError()
+      const { headers } = await auth.api.signInEmail({ body: { email, password }, returnHeaders: true }).catch((error: unknown) => {
+        if (isAPIError(error) && NOT_SIGNED_IN.has(error.body?.code)) throw new InvalidSessionError('invalid credentials', 'bad_credentials')
+        throw error
+      })
+      const cookies = headers.getSetCookie()
+      const user = await readSession(cookies.map((each) => each.split(';')[0]).join('; '))
+      if (!user) throw new InvalidSessionError('the session ended during sign-in', 'session_ended')
+      const principal = await principalOf(user)
+      addCookies(answer, cookies)
+      return principal
+    },
+
+    async signOut(request, answer) {
+      assertOrigin(request)
+      const cookie = request.headers.get('cookie') ?? ''
+      const found = await readSession(cookie).then((user) => ({ user, error: undefined }), (error: unknown) => ({ user: null, error }))
+      // This route takes the cookies back, and lets plugins end what belongs to the session, such as its OIDC tokens.
+      const { headers } = await auth.api.signOut({ headers: new Headers({ cookie }), returnHeaders: true })
+      addCookies(answer, headers.getSetCookie())
+      if (found.error) throw new SessionCheckError({ cause: found.error })
+      // It only logs a failed delete, so deleting the row here is what guarantees the sign-out.
+      const { user } = found
+      if (user) await ask(() => config.db.delete(baSession).where(eq(baSession.id, user.sessionId)).then(() => null))
+    },
+
+    async createUser({ email, password, name = email.split('@')[0] ?? 'user' }) {
+      const { user } = await auth.api.signUpEmail({
+        body: { email, password, name, ...(config.verificationCallbackURL ? { callbackURL: config.verificationCallbackURL } : {}) },
+      }).catch((error: unknown) => {
+        if (isAPIError(error) && String(error.body?.code).startsWith('USER_ALREADY_EXISTS')) throw new EmailTakenError()
+        throw error
+      })
+      return { userId: user.id }
+    },
+
     handler: (request) => auth.handler(request),
   }
 }
-

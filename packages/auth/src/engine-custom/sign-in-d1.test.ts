@@ -2,9 +2,10 @@ import { createD1Client } from '@openprim/db/sqlite/d1'
 import { startD1 } from '@tooling/vitest-config/d1'
 import { sql } from 'drizzle-orm'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createCustomEngine, customAuthSchema, pushSchema, type PasswordHasher } from './index.js'
+import { createCustomEngine, type PasswordHasher } from './engine.js'
+import { pushSchema } from './migrate.js'
+import { customAuthSchema } from './schema.js'
 import { GRACE_WINDOW_MS } from './refresh.js'
-import { issueServiceToken, listServiceTokensForUser, resolveServiceToken } from './service-token.js'
 
 it('pushSchema leaves a table on D1 alone that has the same name and is not ours', async () => {
   const worker = await startD1(['CREATE TABLE auth_users (id text PRIMARY KEY, status text)'])
@@ -93,7 +94,7 @@ describe('custom auth sign-in on native D1', () => {
     const grace = await engine.refresh(first.refreshToken)
     expect(grace?.principal).toEqual(first.principal)
     expect(grace?.refreshToken).toBeUndefined()
-    await engine.signOut(first.principal.sessionId)
+    await engine.signOut({ accessToken: first.accessToken })
     expect(await engine.verifySession(rotated.accessToken)).toBeNull()
     expect(await engine.refresh(rotated.refreshToken!)).toBeNull()
     expect(await engine.verifySession(second.accessToken)).toEqual(second.principal)
@@ -103,10 +104,10 @@ describe('custom auth sign-in on native D1', () => {
     const engine = connect()
     const { userId } = await engine.createUser({ ...credentials, roles: ['editor'] })
     const session = await engine.signIn(credentials)
-    const { token } = await issueServiceToken(db, customAuthSchema, { userId, label: 'ci', ttlMs: 60_000 })
-    expect(await listServiceTokensForUser(db, customAuthSchema, userId)).toMatchObject([{ label: 'ci', expiresAt: expect.any(Date) }])
+    const { key } = await engine.keys.issue({ userId, label: 'ci', expiresAt: new Date(Date.now() + 60_000) })
+    expect(await engine.keys.list({ userId })).toMatchObject({ items: [{ userId, label: 'ci', expiresAt: expect.any(Date) }], nextCursor: null })
     const works = async () => [
-      await engine.verifySession(session.accessToken), await engine.refresh(session.refreshToken), await resolveServiceToken(db, customAuthSchema, token),
+      await engine.verifySession(session.accessToken), await engine.refresh(session.refreshToken), await engine.keys.verify(key),
     ].map(Boolean)
     expect(await works()).toEqual([true, true, true])
     return { engine, userId, works }
@@ -135,8 +136,11 @@ describe('custom auth sign-in on native D1', () => {
     const ann = (await engine.createUser({ email: 'ann@example.test', password: 'pw', roles: ['admin'] })).userId
     const bob = (await engine.createUser({ email: 'bob@example.test', roles: ['Admin', 'x"admin'] })).userId
     await expect(engine.createUser({ email: 'Ann@example.test', password: 'pw' })).rejects.toMatchObject({ code: 'AUTH_EMAIL_TAKEN' })
-    expect(await engine.getUser({ email: 'bob@example.test' })).toMatchObject({ id: bob, roles: ['Admin', 'x"admin'], status: 'active' })
-    expect((await engine.listUsers({ role: 'admin' })).users.map(({ id }) => id)).toEqual([ann])
+    expect(await engine.getUser({ email: 'bob@example.test' })).toMatchObject({ userId: bob, roles: ['Admin', 'x"admin'], status: 'active' })
+    expect((await engine.listUsers({ role: 'admin' })).items.map(({ userId }) => userId)).toEqual([ann])
+    const page = await engine.listUsers({ limit: 1, total: true })
+    expect(page).toMatchObject({ items: [{ userId: ann, createdAt: expect.any(Date) }], nextCursor: ann, total: 2 })
+    expect(await engine.listUsers({ limit: 1, cursor: page.nextCursor })).toMatchObject({ items: [{ userId: bob }], nextCursor: null })
 
     await expect(engine.disableUser(ann, { keepOne: 'admin' })).rejects.toMatchObject({ code: 'AUTH_LAST_OF_ROLE' })
     await expect(engine.setUserRoles(ann, ['editor'], { keepOne: 'admin' })).rejects.toMatchObject({ code: 'AUTH_LAST_OF_ROLE' })
@@ -149,7 +153,7 @@ describe('custom auth sign-in on native D1', () => {
 
     await engine.enableUser(ann)
     await engine.enableUser(ann)
-    expect(await engine.getUser({ id: ann })).toMatchObject({ status: 'active' })
+    expect(await engine.getUser({ userId: ann })).toMatchObject({ status: 'active' })
     expect(await sessionVersion(ann)).toBe(2)
     expect(await engine.refresh(session.refreshToken)).toBeNull()
     await expect(engine.enableUser('nobody')).rejects.toMatchObject({ code: 'AUTH_ACTIVATION_NOT_FOUND' })
@@ -162,7 +166,7 @@ describe('custom auth sign-in on native D1', () => {
     const results = await Promise.allSettled(ids.map((id) => engine.disableUser(id, { keepOne: 'admin' })))
     expect(results.map(({ status }) => status).sort()).toEqual(['fulfilled', 'rejected'])
     expect(results.find(({ status }) => status === 'rejected')).toMatchObject({ reason: { code: 'AUTH_LAST_OF_ROLE' } })
-    expect((await engine.listUsers({ role: 'admin', status: 'active' })).total).toBe(1)
+    expect((await engine.listUsers({ role: 'admin', status: 'active' })).items).toHaveLength(1)
   })
 
   async function replayFixture() {
@@ -205,7 +209,7 @@ describe('custom auth sign-in on native D1', () => {
     const second = await engine.signIn(credentials)
     const executeBatch = db.batch.bind(db)
     const batch = vi.spyOn(db, 'batch').mockImplementationOnce(async items => {
-      await engine.signOut(first.principal.sessionId)
+      await engine.signOut({ accessToken: first.accessToken })
       return executeBatch(items)
     })
     try {

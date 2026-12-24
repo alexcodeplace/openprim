@@ -255,23 +255,31 @@ describe('usePasswordReset', () => {
 })
 
 describe('RequireRole', () => {
-  it('renders fallback when the user lacks the required role in the hierarchy', async () => {
-    const client = createFakeClient(makePrincipal({ roles: ['viewer'] }))
+  it('shows what the role of the user allows, and the fallback for the rest', () => {
     render(
-      <AuthProvider client={client}>
-        <RequireRole role="admin" hierarchy={['viewer', 'editor', 'admin']} fallback={<span>denied</span>}>
-          <span>secret</span>
-        </RequireRole>
+      // The server lists a role together with all lower ones.
+      <AuthProvider client={createFakeClient()} initialUser={makePrincipal({ roles: ['viewer', 'editor'] })}>
+        {['viewer', 'editor', 'admin'].map((role) => (
+          <RequireRole key={role} role={role} fallback={<span>not {role}</span>}><span>{role}</span></RequireRole>
+        ))}
       </AuthProvider>,
     )
+    expect(screen.getAllByText(/viewer|editor|admin/).map((element) => element.textContent)).toEqual(['viewer', 'editor', 'not admin'])
+  })
 
-    await waitFor(() => expect(screen.getByText('denied')).toBeTruthy())
+  it('shows the fallback when nobody is signed in', () => {
+    render(
+      <AuthProvider client={createFakeClient()} initialUser={null}>
+        <RequireRole role="viewer" fallback={<span>denied</span>}><span>secret</span></RequireRole>
+      </AuthProvider>,
+    )
+    expect(screen.getByText('denied')).toBeTruthy()
     expect(screen.queryByText('secret')).toBeNull()
   })
 })
 
 describe('RequireCapability', () => {
-  it('renders children when hasPermission passes for the current user', async () => {
+  it('renders children when the user has the capability', async () => {
     const client = createFakeClient(makePrincipal({ capabilities: ['posts:write'] }))
     render(
       <AuthProvider client={client}>

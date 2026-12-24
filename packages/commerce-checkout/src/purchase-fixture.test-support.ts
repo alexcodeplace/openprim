@@ -8,7 +8,6 @@ import { pushOrderFinanceSchema } from '@openprim/commerce-orders/finance'
 import { pushSchema as pushFulfillment, type Address } from '@openprim/commerce-fulfillment'
 import { pushManualSchema } from '@openprim/commerce-fulfillment/manual'
 import { pushSchema as pushPromotions } from '@openprim/commerce-promotions'
-import { pushPromotionLifecycleSchema } from '@openprim/commerce-promotions/lifecycle'
 import { pushAccountsSchema } from '@openprim/ledger/accounts'
 import { pushProgramsSchema } from '@openprim/affiliate/programs'
 import { pushProgramConversionsSchema } from '@openprim/affiliate/conversions'
@@ -108,7 +107,7 @@ export function request(operationId = 'purchase-one'): PreparePurchaseInput {
 export async function makePurchaseFixture(): Promise<PurchaseFixtureDb> {
   const db = createPgliteClient({ schema: purchaseFixtureSchema })
   await pushCatalog(db); await pushInventory(db); await pushOrders(db); await pushAccountsSchema(db)
-  await pushOrderFinanceSchema(db); await pushPromotions(db); await pushPromotionLifecycleSchema(db)
+  await pushOrderFinanceSchema(db); await pushPromotions(db)
   await pushFulfillment(db); await pushManualSchema(db)
   const statements = [
     sql`CREATE TABLE purchase_test_customer (id uuid PRIMARY KEY, status text NOT NULL, member boolean NOT NULL,

@@ -2,7 +2,7 @@ import { and, eq, sql } from 'drizzle-orm'
 import { isTransactionCapabilityError, type PostgresTransaction, type TransactionalDatabase } from '@openprim/db'
 import { UserActivationError, isUserActivationError } from '../user-activation.js'
 import { hasD1Storage } from './d1-session-storage.js'
-import { revokeServiceTokensForUser } from './service-token.js'
+import { revokeServiceKeys } from './service-token.js'
 import { bumpSessionVersion } from './refresh.js'
 import type { CustomAuthSchema } from './schema.js'
 
@@ -39,7 +39,7 @@ export async function reactivateUser<S extends Record<string, unknown>>(
       if (original.status === 'active') return
       if (original.status !== 'disabled') throw new UserActivationError('AUTH_ACTIVATION_INTEGRITY')
       await tx.update(tables.userSessions).set({ status: 'revoked' }).where(eq(tables.userSessions.userId, id))
-      await revokeServiceTokensForUser(tx, tables.serviceTokens, id)
+      await revokeServiceKeys(tx, tables.serviceTokens, id)
       const version = await bumpSessionVersion(tx, tables.authUsers, id)
       const [enabled] = await tx.update(tables.authUsers).set({ status: 'active' })
         .where(and(eq(tables.authUsers.id, id), eq(tables.authUsers.status, 'disabled')))

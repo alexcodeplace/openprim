@@ -28,7 +28,9 @@ app.onError((error) => errorResponse(error, texts))
 - **Visitors read your texts, never our messages.** A code without a text gets the one for `INTERNAL`.
 - Each error of our packages that a visitor may know about has its code and status in its class. Everything else is a 500 without
   details.
-- Every error from 500 up goes to `console.error`, or to the function you pass as the third argument.
+- Every error from 500 up goes to `console.error`, or to your own function: `errorResponse(error, texts, { report })`.
+- Pass the headers that you gave to `auth.require`: `errorResponse(error, texts, { answer })`. They can hold the cookies of a renewed
+  sign-in, and those have to reach the browser with an error too.
 - `publicError(error)` returns `{ code, status, fields }`, or null, if you want to write the answer yourself. Keep your own check
   where you have more to say, such as how much is left.
 - Your own errors can do the same:
@@ -41,6 +43,23 @@ class TableTaken extends Error {
 
 Errors of `content`, `comments` and `i18n-content` are not in yet. OAuth routes need the shape of the OAuth standard, so those errors
 are not in either.
+
+## Who may do what
+
+Every package takes the same description of who does something:
+
+```ts
+import { assertCan, can, system, type Actor } from '@openprim/util/actor'
+
+const actor: Actor = { userId: 'ann', capabilities: ['orders.read'], tenantId: 'acme' } // auth.require gives you one
+
+can(actor, 'orders.manage')       // false
+assertCan(actor, 'orders.manage') // throws PermissionDeniedError, a 403
+
+await publish(db, system, id)     // your own webhook or timer: it may do everything
+```
+
+`system` is recognised by a mark that no text can hold. So an actor that you build from JSON is never the system, whatever it says.
 
 ## Rooted same-origin navigation
 

@@ -25,13 +25,7 @@
  * prove the full union composes) without re-testing that boundary.
  */
 import { beforeEach, describe, expect, it } from 'vitest'
-import {
-  PermissionDeniedError,
-  getSession,
-  requirePermission,
-  type AuthEngine,
-  type Principal,
-} from '@openprim/auth'
+import { RoleDeniedError, type Auth, type AuthRequest } from '@openprim/auth'
 import { listAudit, logAudit } from '@openprim/audit'
 import { type ChargeRequest } from '@openprim/billing'
 // ── reused commerce wiring (the commerce half of the union — imported, NOT re-authored) ──
@@ -41,7 +35,7 @@ import { resolveInclusiveOrderTax } from '../src/blueprints/commerce/wiring/tax'
 import { createCommerceLedger, type CommerceLedger } from '../src/blueprints/commerce/wiring/ledger'
 import { createCaptureProvider, type CaptureProvider } from '../src/blueprints/commerce/wiring/billing'
 // ── reused community wiring (the community half of the union — imported, NOT re-authored) ──
-import { bearer, createFakeAuthEngine } from '../src/blueprints/community/wiring/auth'
+import { bearer, createExampleAuth } from '../src/blueprints/community/wiring/auth'
 import { createCaptureMail, type CaptureMail } from '../src/blueprints/community/wiring/mail'
 import {
   createFollowerNotifications,
@@ -60,8 +54,10 @@ const MAX_IMAGE_BYTES = 5 * 1024 * 1024
 const ORDER_DATE = '2026-06-16' // host-resolved YYYY-MM-DD legal date (Pattern-C date contract)
 const COMMISSION_BPS = 1000 // platform commission = 10.00% of net
 
+const ROLES = { visitor: ['catalog:read'], buyer: ['order:create'] }
+
 type MarketplaceDeps = {
-  authEngine: AuthEngine
+  auth: Auth<keyof typeof ROLES>
   index: ProductIndex
   ledger: CommerceLedger
   payment: CaptureProvider
@@ -73,7 +69,7 @@ type MarketplaceDeps = {
 type ListInput = { productId: string; title: string; description: string; image: ProductImage }
 
 type PurchaseInput = {
-  buyerHeaders: Headers
+  request: AuthRequest
   orderId: string
   productId: string
   sellerId: string
@@ -99,9 +95,8 @@ function listProduct(deps: MarketplaceDeps, input: ListInput): string {
  * an unauthorized buyer produces zero side effects across BOTH presets (the fail-closed property).
  */
 async function runMarketplacePurchase(deps: MarketplaceDeps, input: PurchaseInput) {
-  // 1. AUTH GATE (community) — resolve the buyer, require the order capability (throws if absent).
-  const principal: Principal | null = await getSession(input.buyerHeaders, deps.authEngine)
-  const buyer = requirePermission('order:create')(principal)
+  // 1. AUTH GATE (community) — who sent this, and are they a buyer (throws if not).
+  const buyer = await deps.auth.require(input.request, 'buyer', new Headers())
 
   // 2. TAX (commerce, Pattern C) — split the inclusive gross into net + vat BEFORE the charge.
   const tax = resolveInclusiveOrderTax(input.grossAgorot, ORDER_DATE)
@@ -175,27 +170,12 @@ describe('blueprint: marketplace — commerce ∪ community compose; one charge 
   let mail: CaptureMail
 
   beforeEach(async () => {
-    // Buyers are single-scope principals (community auth): one may order, one may not.
-    const buyerPrincipal: Principal = {
-      userId: 'u-buyer',
-      sessionId: 's-buyer',
-      roles: ['buyer'],
-      capabilities: ['order:create', 'catalog:read'],
-    }
-    const browserPrincipal: Principal = {
-      userId: 'u-browser',
-      sessionId: 's-browser',
-      roles: ['visitor'],
-      capabilities: ['catalog:read'],
-    }
     mail = createCaptureMail()
     deps = {
-      authEngine: createFakeAuthEngine(
-        new Map([
-          ['tok-buyer', buyerPrincipal],
-          ['tok-browser', browserPrincipal],
-        ]),
-      ),
+      auth: createExampleAuth(ROLES, {
+        'tok-buyer': { userId: 'u-buyer', sessionId: 's-buyer', roles: ['buyer'] },
+        'tok-browser': { userId: 'u-browser', sessionId: 's-browser', roles: ['visitor'] },
+      }),
       index: createProductIndex(),
       ledger: await createCommerceLedger(),
       payment: createCaptureProvider(),
@@ -218,7 +198,7 @@ describe('blueprint: marketplace — commerce ∪ community compose; one charge 
 
   function validPurchase(overrides?: Partial<PurchaseInput>): PurchaseInput {
     return {
-      buyerHeaders: bearer('tok-buyer'),
+      request: bearer('tok-buyer'),
       orderId: 'order-9',
       productId: 'sku-9',
       sellerId: 'u-seller',
@@ -307,11 +287,11 @@ describe('blueprint: marketplace — commerce ∪ community compose; one charge 
     expect(deps.payment.charges).toHaveLength(2)
   })
 
-  it('unauthorized buyer (no order:create): rejected at the community auth gate → ZERO side effects across BOTH presets', async () => {
+  it('a visitor who is no buyer: rejected at the community auth gate → ZERO side effects across BOTH presets', async () => {
     // clean slate — nothing listed, so the zero asserts are unambiguous
     await expect(
-      runMarketplacePurchase(deps, validPurchase({ buyerHeaders: bearer('tok-browser') })),
-    ).rejects.toBeInstanceOf(PermissionDeniedError)
+      runMarketplacePurchase(deps, validPurchase({ request: bearer('tok-browser') })),
+    ).rejects.toBeInstanceOf(RoleDeniedError)
 
     // fail-closed: no charge, no ledger split, no seller notice, no audit — the gate ran before any of it
     expect(deps.payment.charges).toHaveLength(0)

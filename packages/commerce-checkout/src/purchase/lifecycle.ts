@@ -3,13 +3,13 @@ import { getTransactionIdentity, type PostgresTransaction } from '@openprim/db'
 import { claimForCharge, failOrder } from '@openprim/commerce-orders'
 import { recordOrderPayment } from '@openprim/commerce-orders/finance'
 import { commitStockReservation, reconcileStockReservation } from '@openprim/commerce-inventory/commitments'
-import { commitPromotion, reconcilePromotion } from '@openprim/commerce-promotions/lifecycle'
+import { releasePromo } from '@openprim/commerce-promotions'
 import { restoreAccountFunds } from '@openprim/ledger/accounts'
 import { createManualShipment } from '@openprim/commerce-fulfillment/manual'
 import { purchaseDelivery, type PurchaseDbSchema } from './schema.js'
 import type { PurchaseActor, PurchaseChargeDispatch, PurchaseComposition, PurchaseOutcome, PurchaseView } from './types.js'
 import { clock, creditFunding, lockSession, snapshot, updateSession, view, type PurchaseSnapshot, type SessionRow } from './rows.js'
-import { assertOriginalCreditReady, lockOriginalReservations, promotionReader, stockReader } from './sources.js'
+import { assertOriginalCreditReady, assertPromotionStillFits, lockOriginalReservations, stockReader } from './sources.js'
 import { composition } from './config.js'
 import { eligible } from './catalog.js'
 import { publishEvent } from './events.js'
@@ -21,9 +21,7 @@ async function reconcileHolds<S extends PurchaseDbSchema>(tx: PostgresTransactio
   for (const line of source.lines.slice().sort((a, b) => a.variantId.localeCompare(b.variantId))) {
     await reconcileStockReservation(tx, stockReader(deps, source.row.id), { reservationId: line.stockReservationId!, holderRef: stockHolder(source.row.id) })
   }
-  if (source.row.promotionReservationId !== null) await reconcilePromotion(tx, promotionReader(deps), {
-    reservationId: source.row.promotionReservationId, checkoutId: source.row.id, userId: source.row.buyerUserId,
-  })
+  if (source.row.state === 'cancelled' && source.row.promotionReservationId !== null) await releasePromo(tx, source.row.id)
 }
 /** Exactly one caller receives a provider request; a duplicate/uncertain attempt never reauthorizes a charge. */
 export async function claimPurchaseCharge<S extends PurchaseDbSchema>(tx: PostgresTransaction<S>, depsValue: PurchaseComposition<S>, actorValue: PurchaseActor,
@@ -47,9 +45,7 @@ export async function claimPurchaseCharge<S extends PurchaseDbSchema>(tx: Postgr
     for (const line of source.lines.slice().sort((a, b) => a.variantId.localeCompare(b.variantId))) {
       await commitStockReservation(scoped, stockReader(deps, id), { reservationId: line.stockReservationId!, holderRef: stockHolder(id) })
     }
-    if (row.promotionReservationId !== null) await commitPromotion(scoped, promotionReader(deps), {
-      reservationId: row.promotionReservationId, checkoutId: id, userId: row.buyerUserId,
-    })
+    await assertPromotionStillFits(scoped, row)
     integrity(source.finance.externalMinor <= v.MAX_CASH)
     return { purchaseId: id, orderId: row.orderId!, provider: source.finance.provider,
       request: source.finance.externalMinor === 0n ? null : { chargeKey: source.finance.chargeKey, amount: Number(source.finance.externalMinor), currency: source.finance.currency } }

@@ -89,9 +89,8 @@ describe('cartReduce', () => {
       qty: 1,
       price: usdPrice(1000n),
     })
-    const lineId = cart.lines[0]!.lineId
 
-    const next = cartReduce(cart, { type: 'setQty', lineId, qty: 4 })
+    const next = cartReduce(cart, { type: 'setQty', variantId: 'variant-a', qty: 4 })
     expect(next.lines[0]?.qty).toBe(4)
     expect(next.subtotal).toBe(4000n)
   })
@@ -105,17 +104,17 @@ describe('cartReduce', () => {
     })
 
     expect(() =>
-      cartReduce(cart, { type: 'setQty', lineId: cart.lines[0]!.lineId, qty: 0 }),
+      cartReduce(cart, { type: 'setQty', variantId: 'variant-a', qty: 0 }),
     ).toThrow(CartValidationError)
     try {
-      cartReduce(cart, { type: 'setQty', lineId: cart.lines[0]!.lineId, qty: 0 })
+      cartReduce(cart, { type: 'setQty', variantId: 'variant-a', qty: 0 })
     } catch (error) {
       expect(error).toBeInstanceOf(CartValidationError)
       expect((error as CartValidationError).field).toBe('qty')
     }
   })
 
-  it('setQty on unknown lineId throws CartValidationError for lineId', () => {
+  it('setQty of a variant that is not in the cart throws CartValidationError for variantId', () => {
     const cart = cartReduce(emptyCart(), {
       type: 'addLine',
       variantId: 'variant-a',
@@ -123,17 +122,17 @@ describe('cartReduce', () => {
       price: usdPrice(1000n),
     })
 
-    expect(() => cartReduce(cart, { type: 'setQty', lineId: 'missing', qty: 2 })).toThrow(
+    expect(() => cartReduce(cart, { type: 'setQty', variantId: 'missing', qty: 2 })).toThrow(
       CartValidationError,
     )
     try {
-      cartReduce(cart, { type: 'setQty', lineId: 'missing', qty: 2 })
+      cartReduce(cart, { type: 'setQty', variantId: 'missing', qty: 2 })
     } catch (error) {
-      expect((error as CartValidationError).field).toBe('lineId')
+      expect((error as CartValidationError).field).toBe('variantId')
     }
   })
 
-  it('removeLine on unknown lineId is an idempotent no-op', () => {
+  it('removeLine of a variant that is not in the cart changes nothing', () => {
     const cart = cartReduce(emptyCart(), {
       type: 'addLine',
       variantId: 'variant-a',
@@ -141,7 +140,7 @@ describe('cartReduce', () => {
       price: usdPrice(1000n),
     })
 
-    const next = cartReduce(cart, { type: 'removeLine', lineId: 'missing' })
+    const next = cartReduce(cart, { type: 'removeLine', variantId: 'missing' })
     expect(next).toEqual(cart)
     expect(next).not.toBe(cart)
   })
@@ -153,9 +152,8 @@ describe('cartReduce', () => {
       qty: 1,
       price: usdPrice(1000n),
     })
-    const lineId = cart.lines[0]!.lineId
 
-    const next = cartReduce(cart, { type: 'removeLine', lineId })
+    const next = cartReduce(cart, { type: 'removeLine', variantId: 'variant-a' })
     expect(next.lines).toHaveLength(0)
     expect(next.subtotal).toBe(0n)
     expect(next.currency).toBe('')
@@ -191,6 +189,13 @@ describe('cartReduce', () => {
         price: eurPrice(1000n),
       }),
     ).toThrow(MixedCurrencyError)
+  })
+
+  it('refuses more of a product than the database can hold', () => {
+    const add = (qty: number) => ({ type: 'addLine' as const, variantId: 'variant-a', qty, price: usdPrice(1n) })
+    const cart = cartReduce(emptyCart(), add(2_147_483_647))
+    expect(() => cartReduce(cart, add(1))).toThrow(CartValidationError)
+    expect(() => cartReduce(cart, { type: 'setQty', variantId: 'variant-a', qty: 2_147_483_648 })).toThrow(CartValidationError)
   })
 
   it('never mutates the input cart', () => {

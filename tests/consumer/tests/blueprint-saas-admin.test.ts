@@ -13,16 +13,10 @@
  * give the cleanup job its at-most-once key.
  */
 import { beforeEach, describe, expect, it } from 'vitest'
-import {
-  InvalidSessionError,
-  PermissionDeniedError,
-  getSession,
-  requirePermission,
-  type AuthEngine,
-  type Principal,
-} from '@openprim/auth'
+import { InvalidSessionError, type Auth, type AuthRequest } from '@openprim/auth'
 import { listAudit, logAudit } from '@openprim/audit'
-import { bearer, createFakeAuthEngine } from '../src/blueprints/saas-admin/wiring/auth'
+import { assertCan, PermissionDeniedError } from '@openprim/util/actor'
+import { bearer, createExampleAuth, stranger } from '../src/blueprints/saas-admin/wiring/auth'
 import { seedTenancy, type SeededTenancy } from '../src/blueprints/saas-admin/wiring/tenancy'
 import { createAuditDb, type AuditDb } from '../src/blueprints/saas-admin/wiring/audit'
 import { createCaptureMail, type CaptureMail } from '../src/blueprints/saas-admin/wiring/mail'
@@ -34,8 +28,11 @@ import {
 } from '../src/blueprints/saas-admin/wiring/jobs'
 import { prorationRefundIntent } from '../src/blueprints/saas-admin/wiring/billing'
 
+// What somebody may do comes from the team. The website itself only knows that they are signed in.
+const ROLES = { user: [] }
+
 type SuspendDeps = {
-  authEngine: AuthEngine
+  auth: Auth<keyof typeof ROLES>
   tenancy: SeededTenancy['tenancy']
   auditDb: AuditDb
   mail: CaptureMail['mail']
@@ -51,15 +48,14 @@ type SuspendDeps = {
  */
 async function runAdminSuspend(
   deps: SuspendDeps,
-  input: { callerHeaders: Headers; tenantId: string; targetMemberId: string },
+  input: { request: AuthRequest; tenantId: string; targetMemberId: string },
 ) {
-  // 1. AUTH — resolve the caller's identity from the request.
-  const base: Principal | null = await getSession(input.callerHeaders, deps.authEngine)
-  // 2. TENANCY — scope the caller's capabilities to THIS tenant ([] unless an active member).
-  const capabilities = base ? await deps.tenancy.resolveCapabilities(base.userId, input.tenantId) : []
-  const principal: Principal | null = base ? { ...base, tenantId: input.tenantId, capabilities } : null
-  // 3. GATE — fail-closed: throws InvalidSessionError (no session) | PermissionDeniedError (no cap).
-  const authed = requirePermission('member:suspend')(principal)
+  // 1. AUTH — who sent this. Throws InvalidSessionError without a session.
+  const { userId } = await deps.auth.require(input.request, 'user', new Headers())
+  // 2. TENANCY — what they may do in THIS tenant ([] unless an active member).
+  const authed = { userId, tenantId: input.tenantId, capabilities: await deps.tenancy.resolveCapabilities(userId, input.tenantId) }
+  // 3. GATE — throws PermissionDeniedError without the capability.
+  assertCan(authed, 'member:suspend')
 
   // ---- past the gate only ----  (the member-row mutation itself is host domain, not the blueprint's)
   const refund = prorationRefundIntent(input.tenantId, input.targetMemberId, 1250) // billing touch ($12.50 in minor units)
@@ -93,16 +89,9 @@ describe('blueprint: saas-admin — tenant-scoped admin action composes auth →
 
   beforeEach(async () => {
     seeded = await seedTenancy()
-    // The admin's base session carries identity + global role but NO capabilities — capabilities are
-    // tenant-scoped and come from tenancy.resolveCapabilities, never from the session itself.
-    const adminPrincipal: Principal = {
-      userId: seeded.adminUserId,
-      sessionId: 's-admin',
-      roles: ['admin'],
-    }
     capture = createCaptureMail()
     deps = {
-      authEngine: createFakeAuthEngine(new Map([['tok-admin', adminPrincipal]])),
+      auth: createExampleAuth(ROLES, { 'tok-admin': { userId: seeded.adminUserId, sessionId: 's-admin', roles: ['user'] } }),
       tenancy: seeded.tenancy,
       auditDb: await createAuditDb(),
       mail: capture.mail,
@@ -114,7 +103,7 @@ describe('blueprint: saas-admin — tenant-scoped admin action composes auth →
 
   it('permitted admin in their own tenant: gate passes → audit-logged, member notified, cleanup job ran', async () => {
     const res = await runAdminSuspend(deps, {
-      callerHeaders: bearer('tok-admin'),
+      request: bearer('tok-admin'),
       tenantId: seeded.tenantA.id,
       targetMemberId: seeded.memberUserId,
     })
@@ -135,7 +124,7 @@ describe('blueprint: saas-admin — tenant-scoped admin action composes auth →
   it('cross-tenant: same valid admin acting on a tenant they are NOT a member of → caps empty → PermissionDenied, zero side effects', async () => {
     await expect(
       runAdminSuspend(deps, {
-        callerHeaders: bearer('tok-admin'),
+        request: bearer('tok-admin'),
         tenantId: seeded.tenantB.id, // admin has no membership here → resolveCapabilities returns []
         targetMemberId: 'victim',
       }),
@@ -151,7 +140,7 @@ describe('blueprint: saas-admin — tenant-scoped admin action composes auth →
   it('unauthenticated caller: no session token → InvalidSessionError before any module side effect', async () => {
     await expect(
       runAdminSuspend(deps, {
-        callerHeaders: new Headers(), // no bearer token
+        request: stranger,
         tenantId: seeded.tenantA.id,
         targetMemberId: seeded.memberUserId,
       }),

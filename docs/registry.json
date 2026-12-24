@@ -368,12 +368,6 @@
           "name": "."
         },
         {
-          "name": "ownership"
-        },
-        {
-          "name": "ownership/adoption"
-        },
-        {
           "name": "store-db"
         },
         {
@@ -395,9 +389,6 @@
       "subpaths": [
         {
           "name": "."
-        },
-        {
-          "name": "ownership"
         }
       ]
     },
@@ -717,9 +708,6 @@
       "subpaths": [
         {
           "name": "."
-        },
-        {
-          "name": "lifecycle"
         }
       ]
     },
@@ -2005,6 +1993,9 @@
       "subpaths": [
         {
           "name": "."
+        },
+        {
+          "name": "actor"
         },
         {
           "name": "budget"

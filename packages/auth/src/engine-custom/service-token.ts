@@ -1,14 +1,36 @@
 import { and, eq, gt, isNull, or } from 'drizzle-orm'
 import type { Querier } from '@openprim/db'
 import type { PortableQuerier } from '@openprim/db/sqlite/d1'
-import type { Principal } from '../index.js'
 import { generateOpaqueToken, hashToken } from '@openprim/util/tokens'
-import { authUsers, serviceTokens } from './schema.js'
-
-/** The queries mean the same on Postgres and D1, so they are written once, with the types of PostgreSQL. */
-const on = <S extends Record<string, unknown>>(db: PortableQuerier<S>) => db as Querier<S>
+import type { SessionUser } from '../types.js'
+import { afterRow } from './after-row.js'
+import type { authUsers, serviceTokens } from './schema.js'
 
 const LAST_USED_THROTTLE_MS = 60 * 60 * 1000 // ~hourly — avoid a write on every agent request
+
+export type ServiceKey = {
+  id: string
+  /** Whose key it is. */
+  userId: string
+  label: string
+  createdAt: Date
+  /** Null when it works until you revoke it. */
+  expiresAt: Date | null
+  /** To the hour. */
+  lastUsedAt: Date | null
+}
+
+/** Keys for scripts and agents. Each belongs to a user and can do what this user can do at that moment. */
+export type ServiceKeys = {
+  /** Show `key` once: the database keeps only its hash. */
+  issue(input: { userId: string; label: string; expiresAt?: Date | null }): Promise<{ id: string; key: string }>
+  /** Whose key this is, or null. `auth.require` asks this by itself for `Authorization: Bearer …`. */
+  verify(key: string): Promise<SessionUser | null>
+  /** The keys of one user, or of everybody, without those that were revoked. Oldest first. */
+  list(options?: { userId?: string; limit?: number; cursor?: string | null }): Promise<{ items: ServiceKey[]; nextCursor: string | null }>
+  /** False when this user has no such key, or it was revoked before. */
+  revoke(input: { id: string; userId: string }): Promise<boolean>
+}
 
 function parseRoles(raw: string): string[] {
   try {
@@ -19,114 +41,71 @@ function parseRoles(raw: string): string[] {
   }
 }
 
-export async function issueServiceToken<S extends Record<string, unknown>>(
-  db: PortableQuerier<S>,
-  tables: { authUsers: typeof authUsers; serviceTokens: typeof serviceTokens },
-  input: { userId: string; label: string; ttlMs?: number; now?: Date },
-): Promise<{ id: string; token: string }> {
-  const now = input.now ?? new Date()
-  const id = crypto.randomUUID()
-  const token = generateOpaqueToken()
-  const tokenHash = await hashToken(token)
-  const expiresAt = input.ttlMs != null ? new Date(now.getTime() + input.ttlMs) : null
-  await on(db).insert(tables.serviceTokens).values({
-    id,
-    userId: input.userId,
-    tokenHash,
-    label: input.label,
-    expiresAt,
-    status: 'active',
-    createdAt: now,
-    lastUsedAt: null,
-  })
-  return { id, token }
-}
+export function serviceKeys<S extends Record<string, unknown>>(
+  client: PortableQuerier<S>,
+  { authUsers: users, serviceTokens: tokens }: { authUsers: typeof authUsers; serviceTokens: typeof serviceTokens },
+): ServiceKeys {
+  // The queries mean the same on Postgres and D1, so they are written once, with the types of PostgreSQL.
+  const db = client as Querier<S>
+  return {
+    async issue({ userId, label, expiresAt = null }) {
+      const id = crypto.randomUUID()
+      const key = generateOpaqueToken()
+      await db.insert(tokens).values({
+        id, userId, tokenHash: await hashToken(key), label, expiresAt, status: 'active', createdAt: new Date(), lastUsedAt: null,
+      })
+      return { id, key }
+    },
 
-export async function resolveServiceToken<S extends Record<string, unknown>>(
-  db: PortableQuerier<S>,
-  tables: { authUsers: typeof authUsers; serviceTokens: typeof serviceTokens },
-  rawToken: string,
-  opts?: { now?: Date },
-): Promise<Principal | null> {
-  const now = opts?.now ?? new Date()
-  const tokenHash = await hashToken(rawToken)
+    async verify(key) {
+      const now = new Date()
+      const [row] = await db
+        .select({ id: tokens.id, userId: tokens.userId, lastUsedAt: tokens.lastUsedAt, roles: users.roles })
+        .from(tokens)
+        .innerJoin(users, eq(tokens.userId, users.id))
+        .where(and(
+          eq(tokens.tokenHash, await hashToken(key)),
+          eq(tokens.status, 'active'),
+          // A key of somebody who was disabled does not work, even before it is revoked.
+          eq(users.status, 'active'),
+          or(isNull(tokens.expiresAt), gt(tokens.expiresAt, now)),
+        ))
+        .limit(1)
+      if (!row) return null
 
-  const [row] = await on(db)
-    .select({
-      id: tables.serviceTokens.id,
-      userId: tables.serviceTokens.userId,
-      lastUsedAt: tables.serviceTokens.lastUsedAt,
-      roles: tables.authUsers.roles,
-    })
-    .from(tables.serviceTokens)
-    .innerJoin(tables.authUsers, eq(tables.serviceTokens.userId, tables.authUsers.id))
-    .where(
-      and(
-        eq(tables.serviceTokens.tokenHash, tokenHash),
-        eq(tables.serviceTokens.status, 'active'),
-        // Fail-closed on the OWNER's status — a disabled user's PAT resolves to null even
-        // before revoke-on-disable lands (defense-in-depth, matches verifySession live read).
-        eq(tables.authUsers.status, 'active'),
-        or(isNull(tables.serviceTokens.expiresAt), gt(tables.serviceTokens.expiresAt, now)),
-      ),
-    )
-    .limit(1)
+      if (now.getTime() - (row.lastUsedAt ? new Date(row.lastUsedAt).getTime() : 0) >= LAST_USED_THROTTLE_MS) {
+        try {
+          await db.update(tokens).set({ lastUsedAt: now }).where(eq(tokens.id, row.id))
+        } catch {
+          // Good to know, and never a reason to refuse a key.
+        }
+      }
+      return { userId: row.userId, sessionId: 'svc:' + row.id, roles: parseRoles(row.roles) }
+    },
 
-  if (!row) return null
+    async list({ userId, limit = 100, cursor } = {}) {
+      const size = Math.min(Math.max(Math.trunc(limit) || 100, 1), 200)
+      const rows = await db
+        .select({
+          id: tokens.id, userId: tokens.userId, label: tokens.label, createdAt: tokens.createdAt, expiresAt: tokens.expiresAt, lastUsedAt: tokens.lastUsedAt,
+        })
+        .from(tokens)
+        .where(and(eq(tokens.status, 'active'), userId === undefined ? undefined : eq(tokens.userId, userId), afterRow(tokens, cursor)))
+        .orderBy(tokens.createdAt, tokens.id)
+        .limit(size + 1)
+      const items = rows.slice(0, size)
+      return { items, nextCursor: rows.length > size ? items.at(-1)!.id : null }
+    },
 
-  // best-effort throttled last-used; MUST NOT change the verdict if it fails.
-  const last = row.lastUsedAt ? new Date(row.lastUsedAt).getTime() : 0
-  if (now.getTime() - last >= LAST_USED_THROTTLE_MS) {
-    try {
-      await on(db)
-        .update(tables.serviceTokens)
-        .set({ lastUsedAt: now })
-        .where(eq(tables.serviceTokens.id, row.id))
-    } catch {
-      // swallow — telemetry, not auth
-    }
+    async revoke({ id, userId }) {
+      const revoked = await db.update(tokens).set({ status: 'revoked' })
+        .where(and(eq(tokens.id, id), eq(tokens.userId, userId), eq(tokens.status, 'active'))).returning({ id: tokens.id })
+      return revoked.length > 0
+    },
   }
-
-  return { userId: row.userId, sessionId: 'svc:' + row.id, roles: parseRoles(row.roles) }
 }
 
-export async function listServiceTokensForUser<S extends Record<string, unknown>>(
-  db: PortableQuerier<S>,
-  tables: { serviceTokens: typeof serviceTokens },
-  userId: string,
-): Promise<Array<{
-  id: string
-  label: string
-  createdAt: Date
-  expiresAt: Date | null
-  lastUsedAt: Date | null
-  status: string
-}>> {
-  return on(db)
-    .select({
-      id: tables.serviceTokens.id,
-      label: tables.serviceTokens.label,
-      createdAt: tables.serviceTokens.createdAt,
-      expiresAt: tables.serviceTokens.expiresAt,
-      lastUsedAt: tables.serviceTokens.lastUsedAt,
-      status: tables.serviceTokens.status,
-    })
-    .from(tables.serviceTokens)
-    .where(and(eq(tables.serviceTokens.userId, userId), eq(tables.serviceTokens.status, 'active')))
-}
-
-export async function revokeServiceToken<S extends Record<string, unknown>>(
-  db: PortableQuerier<S>,
-  serviceTokensTable: typeof serviceTokens,
-  id: string,
-): Promise<void> {
-  await on(db).update(serviceTokensTable).set({ status: 'revoked' }).where(eq(serviceTokensTable.id, id))
-}
-
-export async function revokeServiceTokensForUser<S extends Record<string, unknown>>(
-  db: PortableQuerier<S>,
-  serviceTokensTable: typeof serviceTokens,
-  userId: string,
-): Promise<void> {
-  await on(db).update(serviceTokensTable).set({ status: 'revoked' }).where(eq(serviceTokensTable.userId, userId))
+/** Ends every key of a user, in the transaction that disables them or gives them a new password. */
+export async function revokeServiceKeys<S extends Record<string, unknown>>(db: Querier<S>, tokens: typeof serviceTokens, userId: string): Promise<void> {
+  await db.update(tokens).set({ status: 'revoked' }).where(eq(tokens.userId, userId))
 }

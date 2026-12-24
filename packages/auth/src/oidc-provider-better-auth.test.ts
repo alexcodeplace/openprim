@@ -5,14 +5,17 @@ import { describe, expect, it } from 'vitest'
 import { createPgliteClient } from '@openprim/db/pglite'
 import { createOidcClient, type OidcAuthorizationTransaction } from './oidc-client.js'
 import {
-  betterAuthOidcMigrations, betterAuthOidcSchema, createBetterAuthOidcRuntime, oauthAccessToken, oauthClient, oauthConsent, oauthRefreshToken,
+  betterAuthOidcMigrations, betterAuthOidcSchema, createBetterAuthOidc, oauthAccessToken, oauthClient, oauthConsent, oauthRefreshToken,
   pushSchema,
 } from './oidc-provider-better-auth.js'
+import { visitorOf } from './better-auth.test-kit.js'
 import { baSession, platformAccounts, pushSchema as pushEngineSchema } from './engine-better-auth.js'
 
 const issuer = 'https://identity.example/oidc'
 const resource = 'https://identity.example/product-access'
 const redirectUri = 'https://product.example/auth/callback'
+
+const roles = { user: [] }
 
 /** A client of Drizzle itself, without the transactions of `@openprim/db`. */
 const plainClient = () => drizzle(new PGlite(), { schema: betterAuthOidcSchema }) as unknown as ReturnType<typeof createPgliteClient<typeof betterAuthOidcSchema>>
@@ -23,8 +26,8 @@ async function setup(reuseInterval = 0, operatorEnabled = false, db = createPgli
   await pushSchema(db)
   let operatorSubject: string | undefined
   const reset = { token: '' }
-  const runtime = createBetterAuthOidcRuntime({
-    db, baseURL: issuer, secret: 'isolated-oidc-provider-secret-1234567890abcdef',
+  const auth = createBetterAuthOidc({
+    db, baseURL: issuer, secret: 'isolated-oidc-provider-secret-1234567890abcdef', roles,
     disableSettingJwtHeader: true,
     sendResetPassword: async ({ token }) => { reset.token = token },
     ...(operatorEnabled ? { operatorSession: { authorizeSubject: async (subject: string): Promise<boolean> => subject === operatorSubject } } : {}),
@@ -40,13 +43,15 @@ async function setup(reuseInterval = 0, operatorEnabled = false, db = createPgli
     },
   })
   const credentials = { email: 'owner@example.test', password: 'Password-123!' }
-  const { userId } = await runtime.engine.createUser(credentials)
+  const visitor = visitorOf(auth, { baseURL: issuer })
+  const runtime = { visitor, handler: auth.handler, management: auth.management }
+  const { userId } = await visitor.createUser(credentials)
   operatorSubject = userId
   await db.update(platformAccounts).set({ emailVerified: true }).where(eq(platformAccounts.id, userId))
-  const session = await runtime.engine.signIn(credentials)
+  const session = await visitor.signIn(credentials)
   const headers = {
     origin: 'https://identity.example',
-    cookie: '__Secure-platform.session_token=' + session.accessToken,
+    cookie: '__Secure-platform.session_token=' + session.session,
     'content-type': 'application/json',
   }
   async function register(service = false) {
@@ -128,7 +133,7 @@ describe('maintained Better Auth OIDC composition', () => {
     const result = await client.finishAuthorization(location!, browserBinding)
     expect(result.identity).toMatchObject({ issuer, subject: fixture.userId, emailVerified: true })
     expect(await client.introspect(result.tokens.accessToken)).toMatchObject({ active: true, sub: fixture.userId })
-    await fixture.runtime.engine.signOut(fixture.session.principal.sessionId)
+    await fixture.runtime.visitor.signOut(fixture.session.session)
     expect(await client.introspect(result.tokens.accessToken)).toEqual({ active: false })
     expect(result.tokens.refreshToken).toBeTruthy()
     const offline = await client.refresh(result.tokens.refreshToken!)
@@ -141,7 +146,7 @@ describe('maintained Better Auth OIDC composition', () => {
   it('uses a separately managed resource-scoped service grant without a user session', async () => {
     const fixture = await setup()
     const { client, registered } = await fixture.register(true)
-    await fixture.runtime.engine.signOut(fixture.session.principal.sessionId)
+    await fixture.runtime.visitor.signOut(fixture.session.session)
     const token = await client.clientCredentials()
     expect(await client.introspect(token.accessToken)).toMatchObject({
       active: true, client_id: registered.client_id, scope: 'product:service',
@@ -176,7 +181,7 @@ describe('maintained Better Auth OIDC composition', () => {
     const fixture = await setup()
     const { registered } = await fixture.register()
     const stored = await fixture.opaqueToken(registered.client_id)
-    await fixture.runtime.engine.signOut(fixture.session.principal.sessionId)
+    await fixture.runtime.visitor.signOut(fixture.session.session)
     expect((await stored())?.revoked).toBeInstanceOf(Date)
   })
 
@@ -187,7 +192,7 @@ describe('maintained Better Auth OIDC composition', () => {
     const stored = await fixture.opaqueToken(registered.client_id)
     expect((await fixture.post('/request-password-reset', { email: fixture.credentials.email })).status).toBe(200)
     expect((await fixture.post('/reset-password', { token: fixture.reset.token, newPassword: 'Recovered-123!' })).status).toBe(200)
-    expect(await fixture.runtime.engine.verifySession(fixture.session.accessToken)).toBeNull()
+    expect(await fixture.runtime.visitor.getSession(fixture.session.session)).toBeNull()
     expect(await stored()).toBeUndefined()
     await expect(client.refresh(tokens.refreshToken!)).rejects.toMatchObject({ code: 'oidc_authentication_failed', operation: 'refresh' })
   })
@@ -197,10 +202,10 @@ describe('maintained Better Auth OIDC composition', () => {
     const { client, registered } = await fixture.register()
     const { tokens } = await fixture.login(client)
     const stored = await fixture.opaqueToken(registered.client_id)
-    await fixture.runtime.engine.endSessions(fixture.userId, { keepTokens: true })
-    expect(await fixture.runtime.engine.verifySession(fixture.session.accessToken)).toBeNull()
+    await fixture.runtime.visitor.endSessions(fixture.userId, { keepTokens: true })
+    expect(await fixture.runtime.visitor.getSession(fixture.session.session)).toBeNull()
     expect(await stored()).toMatchObject({ revoked: null })
-    await fixture.runtime.engine.endSessions(fixture.userId)
+    await fixture.runtime.visitor.endSessions(fixture.userId)
     expect(await stored()).toBeUndefined()
     await expect(client.refresh(tokens.refreshToken!)).rejects.toMatchObject({ code: 'oidc_authentication_failed', operation: 'refresh' })
   })
@@ -211,20 +216,20 @@ describe('maintained Better Auth OIDC composition', () => {
     await fixture.db.execute(sql.raw('ALTER TABLE oauth_access_token RENAME TO unavailable'))
     const response = await fixture.post('/reset-password', { token: fixture.reset.token, newPassword: 'Recovered-123!' })
     expect(response.status).toBeGreaterThanOrEqual(500)
-    expect(await fixture.runtime.engine.verifySession(fixture.session.accessToken)).toBeNull()
+    expect(await fixture.runtime.visitor.getSession(fixture.session.session)).toBeNull()
   })
 
   it('a password change signs everybody else out, whatever the client asked for', async () => {
     const fixture = await setup()
     const { client } = await fixture.register()
     const { tokens } = await fixture.login(client)
-    const other = await fixture.runtime.engine.signIn(fixture.credentials)
+    const other = await fixture.runtime.visitor.signIn(fixture.credentials)
     const response = await fixture.runtime.handler(new Request(issuer + '/change-password', {
       method: 'POST', headers: fixture.headers,
       body: JSON.stringify({ currentPassword: fixture.credentials.password, newPassword: 'Changed-1234!', revokeOtherSessions: false }),
     }))
     expect(response.status).toBe(200)
-    expect(await fixture.runtime.engine.verifySession(other.accessToken)).toBeNull()
+    expect(await fixture.runtime.visitor.getSession(other.session)).toBeNull()
     await expect(client.refresh(tokens.refreshToken!)).rejects.toMatchObject({ code: 'oidc_authentication_failed', operation: 'refresh' })
     // The browser that made the change gets a new session.
     const cookie = response.headers.getSetCookie().find((value) => value.startsWith('__Secure-platform.session_token='))!
@@ -236,7 +241,7 @@ describe('maintained Better Auth OIDC composition', () => {
     const fixture = await setup()
     const response = await fixture.post('/change-password', { currentPassword: 'wrong', newPassword: 'Changed-1234!' })
     expect(response.status).toBeGreaterThanOrEqual(400)
-    expect(await fixture.runtime.engine.verifySession(fixture.session.accessToken)).not.toBeNull()
+    expect(await fixture.runtime.visitor.getSession(fixture.session.session)).not.toBeNull()
   })
 
   it('upgrades tables of an earlier version, whose references kept a client from being deleted', async () => {
@@ -278,8 +283,8 @@ describe('maintained Better Auth OIDC composition', () => {
 
   it('refuses to start when nothing decides who may manage clients', async () => {
     const db = createPgliteClient({ schema: betterAuthOidcSchema })
-    expect(() => createBetterAuthOidcRuntime({
-      db, baseURL: issuer, secret: 'isolated-oidc-provider-secret-1234567890abcdef',
+    expect(() => createBetterAuthOidc({
+      db, baseURL: issuer, secret: 'isolated-oidc-provider-secret-1234567890abcdef', roles,
       provider: { loginPage: '/login', consentPage: '/consent', scopes: ['openid'] } as never,
     })).toThrow('clientPrivileges is required')
   })
@@ -311,7 +316,7 @@ describe('maintained Better Auth OIDC composition', () => {
     expect(clientId).toBeTruthy()
     expect(await fixture.db.select().from(baSession).where(eq(baSession.id, ephemeralId))).toEqual([])
     expect(await fixture.db.select({ id: baSession.id }).from(baSession).orderBy(baSession.id)).toEqual(fixture.existingSessions)
-    expect(await fixture.runtime.engine.verifySession(fixture.session.accessToken)).toMatchObject({ userId: fixture.userId })
+    expect(await fixture.runtime.visitor.getSession(fixture.session.session)).toMatchObject({ userId: fixture.userId })
   })
 
   it('cleans up an operator session when the bounded server callback fails', async () => {
@@ -357,8 +362,8 @@ describe('maintained Better Auth OIDC composition', () => {
     const fixture = await setup(0, false, client())
     await keepSessions(fixture.db)
     await expect(fixture.db.transaction(async (tx) => {
-      const runtime = createBetterAuthOidcRuntime({
-        db: tx, baseURL: issuer, secret: 'isolated-oidc-provider-secret-1234567890abcdef',
+      const runtime = createBetterAuthOidc({
+        db: tx, baseURL: issuer, secret: 'isolated-oidc-provider-secret-1234567890abcdef', roles,
         operatorSession: { authorizeSubject: async (subject) => subject === fixture.userId },
         provider: { loginPage: '/login', consentPage: '/consent', scopes: ['openid'], clientPrivileges: () => true },
       })
@@ -374,8 +379,8 @@ describe('maintained Better Auth OIDC composition', () => {
       const fixture = await setup()
       let clientId = ''
       const work = fixture.db.transaction(async tx => {
-        const runtime = createBetterAuthOidcRuntime({
-          db: tx, baseURL: issuer, secret: 'isolated-oidc-provider-secret-1234567890abcdef',
+        const runtime = createBetterAuthOidc({
+          db: tx, baseURL: issuer, secret: 'isolated-oidc-provider-secret-1234567890abcdef', roles,
           operatorSession: { authorizeSubject: async subject => subject === fixture.userId },
           provider: { loginPage: '/login', consentPage: '/consent', scopes: ['openid'], clientPrivileges: () => true },
         })

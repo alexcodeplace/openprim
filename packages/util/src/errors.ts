@@ -32,11 +32,18 @@ export type ErrorAnswer = {
   error: { code: string; message: string; fields: { field: string; code: string; message: string }[] }
 }
 
+export type ErrorResponseOptions = {
+  /** The headers that you gave to `auth.require`. They can hold the cookies of a renewed sign-in, which have to reach the browser with an error too. */
+  answer?: Headers
+  /** Gets every error from 500 up, because those are yours to fix. `console.error` unless you say otherwise. */
+  report?: (error: unknown) => void
+}
+
 /**
  * The answer for an error, for every route: `app.onError((error) => errorResponse(error, texts))`. Everything that isn't meant for
- * visitors is a 500 without details. `report` gets every error from 500 up, because those are yours to fix.
+ * visitors is a 500 without details.
  */
-export function errorResponse(error: unknown, texts: ErrorTexts, report: (error: unknown) => void = console.error): Response {
+export function errorResponse(error: unknown, texts: ErrorTexts, { answer: given, report = console.error }: ErrorResponseOptions = {}): Response {
   const { code, status, fields } = publicError(error) ?? { code: 'INTERNAL', status: 500, fields: [] }
   if (status >= 500) report(error)
   const text = (name: string) => (Object.hasOwn(texts, name) ? texts[name] : undefined)
@@ -44,5 +51,11 @@ export function errorResponse(error: unknown, texts: ErrorTexts, report: (error:
   const answer: ErrorAnswer = {
     error: { code, message, fields: fields.map((each) => ({ ...each, message: text(`${each.code}.${each.field}`) ?? message })) },
   }
-  return Response.json(answer, { status })
+  const response = Response.json(answer, { status })
+  given?.forEach((value, name) => {
+    // Two cookies are two headers. What describes a body describes the page that isn't sent now.
+    if (name === 'set-cookie') response.headers.append(name, value)
+    else if (!name.startsWith('content-') && name !== 'etag') response.headers.set(name, value)
+  })
+  return response
 }

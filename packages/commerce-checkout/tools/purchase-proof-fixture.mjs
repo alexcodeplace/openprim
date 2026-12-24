@@ -8,7 +8,6 @@ import { pushOrderFinanceSchema } from '@openprim/commerce-orders/finance'
 import { pushSchema as fulfillmentMigration } from '@openprim/commerce-fulfillment'
 import { pushManualSchema } from '@openprim/commerce-fulfillment/manual'
 import { pushSchema as promotionsMigration } from '@openprim/commerce-promotions'
-import { pushPromotionLifecycleSchema } from '@openprim/commerce-promotions/lifecycle'
 import { pushAccountsSchema } from '@openprim/ledger/accounts'
 import { pushProgramsSchema, createProgramLink, recordProgramClick } from '@openprim/affiliate/programs'
 import { pushProgramConversionsSchema } from '@openprim/affiliate/conversions'
@@ -76,7 +75,7 @@ export function composition() {
 export async function nativePurchaseFixture() {
   return startNativeProofDatabase(nativeSchema, async db => {
     await catalogMigration(db); await inventoryMigration(db); await ordersMigration(db); await pushAccountsSchema(db)
-    await pushOrderFinanceSchema(db); await promotionsMigration(db); await pushPromotionLifecycleSchema(db)
+    await pushOrderFinanceSchema(db); await promotionsMigration(db)
     await fulfillmentMigration(db); await pushManualSchema(db)
     const statements = [
       sql`CREATE TABLE purchase_proof_client (id uuid PRIMARY KEY, enabled boolean NOT NULL, member boolean NOT NULL, phone text, email text, browser_ref text)`,

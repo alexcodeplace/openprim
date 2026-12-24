@@ -2,13 +2,106 @@
 
 More on the package page: [openprim.net/packages/auth](https://openprim.net/packages/auth)
 
-Use the core contracts and the explicit adapter subpaths described by the package export
-map. Applications authorize administrator operations; native engines own credential and
-session state. Do not store or compare credentials in presentation code.
+Sign-in with email and password, kept in your own database. Signing in, staying signed in and signing out are one call each.
+
+```sh
+npm install @openprim/auth @openprim/util @openprim/db drizzle-orm
+```
+
+```ts
+import { createCustomAuth, pushSchema } from '@openprim/auth/engine-custom'
+import { errorResponse } from '@openprim/util/errors'
+
+await pushSchema(db) // creates the tables, once
+
+export const auth = createCustomAuth({
+  db,
+  origin: 'https://app.example.com',
+  roles: { viewer: ['content.read'], editor: ['content.publish'], admin: ['users.manage'] },
+  jwtSecrets: [env.JWT_SECRET], // openssl rand -hex 32
+  pepper: env.PASSWORD_PEPPER,  // openssl rand -hex 32
+})
+
+const texts = {
+  INVALID_CREDENTIALS: 'The email or the password is wrong.', INVALID_SESSION: 'Please sign in.', ROLE_DENIED: 'You may not do this.',
+  WRONG_ORIGIN: 'Please do this on our own website.', RATE_LIMITED: 'Please wait a moment.', INTERNAL: 'Please try again later.',
+}
+
+/** Every route: `answer` takes the cookies, and they reach the browser with an error, too. */
+async function route(run: (answer: Headers) => Promise<unknown>) {
+  const answer = new Headers()
+  try {
+    return Response.json(await run(answer) ?? null, { headers: answer })
+  } catch (error) {
+    return errorResponse(error, texts, { answer })
+  }
+}
+
+export const signIn = (request: Request) => route(async (answer) => {
+  const { email, password } = await request.json()
+  return auth.signIn(request, { email, password }, answer)
+})
+export const signOut = (request: Request) => route((answer) => auth.signOut(request, answer))
+export const publishPost = (request: Request) => route(async (answer) => {
+  const user = await auth.require(request, 'editor', answer) // or an error: 401, 403
+  return publish(db, user, await request.json())
+})
+```
+
+`user` is `{ userId, capabilities, tenantId?, sessionId, roles }`. Every other package takes it as the one who does something, and
+`can(user, 'content.publish')` from `@openprim/util/actor` asks what they may do.
+
+- **`auth.getSession(request, answer)`** gives the user, or null when nobody is signed in. Use it for pages that everybody may see.
+- **A session renews itself** when its first 15 minutes are over, and ends after 30 days without a visit. The new cookies are in `answer`. Send it with
+  every response, also with an error. A browser that misses them comes back with an old cookie, and that ends all sessions of the user.
+- **A change that comes from another website is refused** with a 403. Only `GET`, `HEAD` and `OPTIONS` may come from anywhere, so
+  never change anything in those. `origin` takes a list, too.
+- The cookies are `HttpOnly`, `SameSite=Lax` and `Secure`. On `http://localhost` they work without https.
+
+## Roles
+
+List them once, the lowest first, each with what it adds. Here an editor may read and publish, and `auth.require(request, 'viewer', answer)`
+lets editors and administrators in, too. A role that is not on the list gives nothing. TypeScript knows the names.
+
+`createUser` without `roles` gives the role `user`. If everybody who signs up may come in, start the list with it: `{ user: [], editor: [...] }`.
+
+What somebody may do in one customer or team comes from [`@openprim/tenancy`](https://www.npmjs.com/package/@openprim/tenancy). There each
+role lists everything it may do, and not only what it adds.
+
+## Cookies that you have already
+
+```ts
+createCustomAuth({ …, cookies: { access: { name: 'app_at', path: ['/api', '/admin'] }, refresh: { name: 'app_rt', path: '/api/refresh' } } })
+```
+
+They are `access_token` and `refresh_token` at `/` unless you say otherwise. Take the names and paths that your app has now, and
+everybody stays signed in. **To change a path, change the name too:** a browser keeps the cookie at the old path beside the new
+one and sends its old token, and that ends all sessions of the user.
+
+## Keys for scripts
+
+A key belongs to a user and can do what this user can do at that moment:
+
+```ts
+const { id, key } = await auth.keys.issue({ userId, label: 'Backup', expiresAt: null }) // show `key` once
+await auth.keys.list({ userId })       // { items, nextCursor }
+await auth.keys.revoke({ id, userId }) // false when this user has no such key
+```
+
+A script sends `Authorization: Bearer <key>`, and `auth.require` takes it like a session. Then the cookies of the request don't count,
+and it may come from anywhere. For keys with permissions of their own, there is `/api-keys`.
+
+## An engine of your own
+
+`createAuth` from `@openprim/auth` puts the same calls on top of four functions that you write: `signIn`, `verifySession`, `refresh` and `signOut`.
+
+```ts
+const auth = createAuth(engine, { origin, roles, getRoles: async (userId) => rolesFromYourTable(userId) })
+```
 
 ## What to install
 
-The core, `/otp-email` and `/oidc-client` work without a database. `/oidc-client` needs `openid-client`.
+`createAuth`, `/otp-email` and `/oidc-client` work without a database. `/oidc-client` needs `openid-client`.
 These entries keep their data in your database through Drizzle, so your project needs `drizzle-orm` too. All but the first three
 also take a client of `@openprim/db`, because they need its transactions:
 
@@ -24,30 +117,42 @@ also take a client of `@openprim/db`, because they need its transactions:
 `pushSchema(db)` from each of these entries creates its tables, once. With Drizzle Kit, export the tables from your schema file
 instead. The exception is `/email-ownership`: run the SQL from `emailOwnershipCreationSql()`, on Postgres or D1.
 
-## Custom engine database
+## The database
 
-`rotateRefreshToken` requires an interactive PostgreSQL transaction. Pass a transactional
-adapter such as `@openprim/db/postgres/neon-serverless`, or pass an existing transaction
-running at `READ COMMITTED`. A query-only adapter such as `@openprim/db/postgres/neon-http`
-cannot be used with this helper. On Postgres, the custom engine needs a transactional adapter too.
-Replay revocation takes a fresh snapshot after locking the account so it can include sessions
-committed while it waited. If a caller's transaction uses a different isolation level, replay
-revocation fails with `RefreshTransactionIsolationError` and code
-`AUTH_REFRESH_TRANSACTION_ISOLATION`.
+On Postgres, `createCustomAuth` needs transactions: a client such as `@openprim/db/postgres/neon-serverless`, or a transaction of yours at
+`READ COMMITTED`. With another isolation level, it can't end the sessions of somebody whose old cookie was used again: `getSession` throws `SessionCheckError`
+with a `RefreshTransactionIsolationError` as its `cause`.
 
-The engine and API keys also run on Cloudflare D1. Pass the client as it is:
+It also runs on Cloudflare D1, and so do the API keys. Pass the client as it is:
 
 ```ts
-import { createCustomEngine, customAuthSchema, pushSchema } from '@openprim/auth/engine-custom'
+import { createCustomAuth, customAuthSchema, pushSchema } from '@openprim/auth/engine-custom'
 import { createD1Client } from '@openprim/db/sqlite/d1'
 
 const db = createD1Client(env.DB, { schema: customAuthSchema })
 await pushSchema(db) // creates the three tables and adds what older ones lack
-const engine = createCustomEngine({ db, jwtSecrets, pepper })
 ```
 
-D1 has no transactions, so the engine sends changes that belong together as one batch, which is saved as a whole or not at all. For
+D1 has no transactions, so changes that belong together go out as one batch, which is saved as a whole or not at all. For
 migration files, `customAuthD1Sql()` and `apiKeysD1Sql()` give you the statements.
+
+## Better Auth
+
+```ts
+import { createBetterAuth, pushSchema } from '@openprim/auth/engine-better-auth'
+
+const auth = createBetterAuth({
+  db, secret: env.AUTH_SECRET, baseURL: 'https://app.example.com/api/auth',
+  roles: { user: [], admin: ['users.manage'] },
+  getRoles: async (userId) => rolesFromYourTable(userId),
+})
+```
+
+`signIn`, `require`, `getSession`, `signOut`, `createUser` and `endSessions` work as above. `auth.handler(request)` answers the
+routes of Better Auth, for example for GitHub. Better Auth keeps one cookie of its own, and only this cookie signs somebody in.
+
+It keeps no roles, so `getRoles` gives them. An empty list keeps somebody out. Without `getRoles`, everybody who signs in is a `user`.
+`createBetterAuthOidc` from `/oidc-provider-better-auth` is the same and also signs people in to your other apps.
 
 ## Signing in through an identity provider
 
@@ -71,19 +176,19 @@ disturb each other.
 
 ## Sign a user out everywhere
 
-`endSessions(userId)` ends all sessions and tokens of a user, on all devices. Both engines have it, and it also runs when the password
+`endSessions(userId)` ends all sessions and keys of a user, on all devices. Both engines have it, and it also runs when the password
 is reset or changed:
 
 ```ts
-await engine.endSessions(userId)                       // an account that somebody else may have used
-await engine.endSessions(userId, { keepTokens: true }) // a button "sign out everywhere"
+await auth.endSessions(userId)                       // an account that somebody else may have used
+await auth.endSessions(userId, { keepTokens: true }) // a button "sign out everywhere"
 ```
 
 | Ends | Custom engine | Better Auth |
 | --- | --- | --- |
 | Sessions on all devices | Yes | Yes |
-| Tokens that work without a session | Service tokens | Refresh tokens and opaque access tokens of connected clients, with the OIDC provider |
-| Tokens that the engine does not know | With `endTokens` | With `endTokens` |
+| What works without a session | Keys for scripts | Refresh tokens and opaque access tokens of connected clients, with the OIDC provider |
+| What the engine does not know | With `endTokens` | With `endTokens` |
 | Also runs in | `setPassword`, `disableUser` | A password reset and a new password through `handler` |
 
 `keepTokens` leaves the tokens of the last two kinds alone. `setPassword(userId, password, { keepTokens: true })` takes it too, for
@@ -95,8 +200,8 @@ If you use `/oauth-provider` or `/api-keys`, end their tokens in `endTokens`:
 import { revokeApiKeysForOwner } from '@openprim/auth/api-keys'
 import { revokeTokensForSubject } from '@openprim/auth/oauth-provider'
 
-const engine = createCustomEngine({
-  db, jwtSecrets, pepper,
+const auth = createCustomAuth({
+  …,
   endTokens: async (db, userId) => {
     await revokeTokensForSubject(db, userId) // the subjectId that you gave to authorize()
     await revokeApiKeysForOwner(db, userId)
@@ -140,29 +245,29 @@ ends the signed tokens of connected clients, too.
 
 ## Limit the attempts to sign in
 
-Both engines take a `rateLimit` function. It is asked before the password is looked at, with `auth.login` and the email in lower case.
-When the answer is no, `signIn` throws `RateLimitedError`:
-
 ```ts
-const engine = createBetterAuthEngine({
-  db, secret, baseURL,
-  rateLimit: async (scope, email) => ({ allowed: await limiter.take(`${scope}:${email}`) }),
+createCustomAuth({
+  …,
+  rateLimit: env.LOGIN_LIMITER, // Cloudflare's rate limiter as it is, or { limit: async ({ key }) => ({ success }) }
+  getIp: (request) => request.headers.get('cf-connecting-ip'),
 })
 ```
 
-With Better Auth, a sign-in that comes in through `handler` asks the same function and gets a 429. This covers sign-ins with a password.
-For all requests to `handler`, sign-up and password reset included, Better Auth has a limiter of its own. It is on when `NODE_ENV` is
-`production`, and counts in the memory of one process. On Workers or with several servers, limit these requests in your route with a
-store that all of them share. Count by visitor there, because the engine does not know the address of the visitor.
+It is asked before the password is looked at: once for the address of the visitor and once for the email. When one of them is used up,
+`signIn` throws `RateLimitedError`, a 429. `auth.checkPassword(userId, password)`, for a page that asks for the password again, asks it for
+the user. Take the address from a header that your host sets. Without `getIp`, only the email counts.
+
+Better Auth takes both settings, too, also for a sign-in that comes in through `handler`. For all other requests to `handler`, sign-up and
+password reset included, it has a limiter of its own. That one is on when `NODE_ENV` is `production`, and counts in the memory of one
+process. On Workers or with several servers, limit these requests in your route, with a store that all of them share.
 
 ## When the session can not be checked
 
-`getSession` returns null for a visitor who is not signed in. When the engine fails, for example because the database does not
-answer, it throws `SessionCheckError`, which `isSessionCheckError` recognizes. Answer it with a 503 and keep the cookies: the
-visitor is still signed in when the database is back. The message never says what went wrong. `cause` does, so log it and
-don't show it.
+`getSession` gives null for a visitor who is not signed in. When it could not find out, for example because the database does not
+answer, it throws `SessionCheckError`, a 503, and leaves the cookies alone: the visitor is still signed in when the database is back.
+The message never says what went wrong. `cause` does, and `errorResponse` writes it to your log.
 
-In an engine of your own, `verifySession` returns null for a token that is wrong or has ended, and throws only when it could
+In an engine of your own, `verifySession` and `refresh` give null for a token that is wrong or has ended, and throw only when they could
 not find out.
 
 ## API keys
@@ -186,9 +291,9 @@ await pushSchema(db) // creates the table, once
 const links = dbLinks(db)
 
 // Somebody forgot the password
-const user = await engine.getUser({ email })
+const user = await auth.getUser({ email })
 if (user) {
-  const secret = await links.issue(db, { purpose: 'reset', userId: user.id, minutes: 30 })
+  const secret = await links.issue(db, { purpose: 'reset', userId: user.userId, minutes: 30 })
   await sendResetEmail(user.email, `https://app.example.com/reset?secret=${secret}`)
 }
 
@@ -197,7 +302,7 @@ if (await links.works({ purpose: 'reset', secret })) showForm()
 
 // The form was sent
 const userId = await links.use(db, { purpose: 'reset', secret }) // null: used before, too old or unknown
-if (userId) await engine.setPassword(userId, password)
+if (userId) await auth.setPassword(userId, password)
 ```
 
 - **Answer the same whether the address exists or not,** or anybody can find out who has an account. Look the user up, make
@@ -206,8 +311,8 @@ if (userId) await engine.setPassword(userId, password)
 - A user has one link per purpose. A new one ends the one before.
 - A link knows the user and not the address it was sent to. To confirm an address, use the purpose `confirm:${email}` for `issue` and
   `use`, and put the address in the link too. Then mark it as confirmed only if the user still has this address.
-- Pass a transaction instead of `db`, and the link counts as used only when your own change is saved. Make the engine for that transaction
-  too, as below. An engine on `db` uses another connection, and the two can wait for each other forever.
+- Pass a transaction instead of `db`, and the link counts as used only when your own change is saved. Call `createCustomAuth` for that transaction
+  too, as below. The one on `db` uses another connection, and the two can wait for each other forever.
 - The table keeps a hash and not the secret. `links.end(db, userId)` ends every link of a user. Call it in `endTokens`, so that a new
   password also ends a link that is still open.
 - It runs on Postgres and on D1. D1 has no transactions, so check the new password before you call `use`.
@@ -215,7 +320,7 @@ if (userId) await engine.setPassword(userId, password)
 ```ts
 await db.transaction(async (tx) => {
   const userId = await links.use(tx, { purpose: 'reset', secret })
-  if (userId) await createCustomEngine({ ...config, db: tx }).setPassword(userId, password)
+  if (userId) await createCustomAuth({ ...config, db: tx }).setPassword(userId, password)
 })
 ```
 
@@ -258,7 +363,7 @@ codes, catch both errors and answer exactly as you do for false, with the same s
 
 ## Custom password hashing
 
-Supply `passwordHasher` to `createCustomEngine` to use a host-managed password hasher.
+Supply `passwordHasher` to `createCustomAuth` to use a host-managed password hasher.
 It implements `hash(password)` and `verify(password, stored)`.
 `verify` returns `{ ok, rehashNeeded }`. A successful result with `rehashNeeded: true`
 requests an upgrade through `hash`. The upgrade writes only if the stored hash still
@@ -267,7 +372,7 @@ matches the one that was verified.
 After rate limiting and before looking up the account, the first sign-in creates a
 sentinel using `hash` and a random password. Concurrent attempts share initialization
 and the next attempt retries a failed initialization. The hash is kept with your `passwordHasher` object, so make that once,
-outside the request. Then an engine for every request, as on Workers, costs no extra hash. Unknown, disabled and passwordless
+outside the request. Then a `createCustomAuth` for every request, as on Workers, costs no extra hash. Unknown, disabled and passwordless
 accounts run the verifier against the sentinel and return `bad_credentials`. A wrong
 password or a rejected verifier also returns `bad_credentials`.
 Hashing failures surface as `PasswordHasherError` with code `AUTH_PASSWORD_HASH_FAILED`.
@@ -302,55 +407,31 @@ Use `isPasswordHasherError` to recognize that error across package instances.
 
 ## Manage users
 
-The custom engine has what a page for administrators needs. Check first that the visitor is one:
+What a page for administrators needs. Ask `auth.require(request, 'admin', answer)` first:
 
 ```ts
-await engine.getUser({ email: 'ann@example.com' })                  // one user, or null
-await engine.listUsers({ role: 'admin', status: 'active' })         // { users, total }
+await auth.getUser({ email: 'ann@example.com' })          // { userId, email, roles, status, createdAt }, or null
+await auth.listUsers({ role: 'admin', status: 'active' }) // { items, nextCursor }, and `total` with `total: true`
 
-const { userId } = await engine.createUser({ email, roles: ['editor'] }) // an invite: no password yet
-await engine.startSession(userId)                                        // signed in without a password
+const { userId } = await auth.createUser({ email, roles: ['editor'] }) // an invite: no password yet
+await auth.startSession(userId, answer)                                // signed in without a password
 
-await engine.setUserRoles(userId, ['editor'], { keepOne: 'admin' })
-await engine.disableUser(userId, { keepOne: 'admin' })
+await auth.setUserRoles(userId, ['editor'], { keepOne: 'admin' })
+await auth.disableUser(userId, { keepOne: 'admin' })
+await auth.enableUser(userId)
 ```
 
 - `createUser` throws `EmailTakenError` for an address that is taken. Catch it with `isEmailTakenError` and tell your administrator.
-  `errorResponse` from `@openprim/util/errors` answers it with a 500, because on a page for everybody it would tell who has an
-  account. Whoever has no password can't sign in with one until
-  `setPassword`.
+  `errorResponse` answers it with a 500, because on a page for everybody it would tell who has an account. Whoever has no
+  password can't sign in with one until `setPassword`.
 - `startSession` asks no questions, so call it only after you know who it is, for example after a link by email.
 - With `keepOne`, the last active user with that role keeps it: the call throws `LastOfRoleError`. This also holds when two
   administrators remove each other at the same moment.
+- `disableUser` ends all sessions and keys of a user. They stay ended after `enableUser`: the user signs in again, with the password they had.
+  `enableUser` throws `UserActivationError` when it can't, and does nothing for a user who is active.
 
-## Re-enable an existing user
+## Better Auth: no JWT with every session
 
-The custom engine implements `UserAdminEngine.enableUser(userId)`. A disabled identity is
-reactivated in one transaction only after its existing sessions and service tokens are
-revoked and its native session version advances. Email, roles and password hash stay the
-same. The user must sign in again using its existing password; old credentials never revive.
-Calling it on an already-active identity is a no-op and does not revoke a fresh session.
-
-The host must verify the actual administrator and permitted target before calling the
-engine, and may supply its authentic caller-owned transaction for atomic application audit.
-A caller transaction rollback includes the user transition. A retained expired transaction
-capability still fails as the native database capability error. Other activation failures use
-`UserActivationError` and `isUserActivationError` from core or the custom-engine entrypoint;
-messages contain only the typed code, never a user identifier or backend diagnostic.
-
-
-## Better Auth automatic session JWT headers
-
-`BetterAuthEngineConfig.disableSettingJwtHeader?: boolean` defaults to `false`.
-Set it to `true` for a cookie-only runtime that does not need automatic `set-auth-jwt`
-headers on `/get-session`. The JWT plugin remains enabled with the expiry in `jwtExpiresInSeconds`;
-authenticated `/token` and public `/jwks` retain their existing behavior. This setting is
-available through both `createBetterAuthRuntime` and `createBetterAuthEngine`.
-
-The engine's cookie login, session verification, refresh and session-row revocation
-do not consume that automatic header. Suppression can isolate these cookie flows
-from an incompatible retained encrypted signing key, but does not repair that key:
-explicit token issuance still fails closed. No key rotation, encryption change,
-password reset or authentication fallback occurs. Diagnose live key/secret
-compatibility separately before adopting this option; synthetic reproduction is
-not proof of a live deployment's cause.
+Better Auth puts a JWT into the header `set-auth-jwt` of every answer of `/get-session`. If you only use cookies, turn it off with
+`disableSettingJwtHeader: true`. `/token` and `/jwks` go on. It also keeps sign-in working when the signing key in the table `jwks` was
+encrypted with another `secret`. It does not repair that key: `/token` still fails until the old secret is back or the rows of `jwks` are deleted.

@@ -399,11 +399,11 @@ if (mailBytes > 32 * 1024) {
 }
 console.log(`ZERO-DEP PASS: mail core bundle ${mailBytes} bytes, no ESP SDKs`)
 
-// @openprim/auth core — zero runtime deps
+// @openprim/auth core — nothing but our own helpers
 const authCoreEntry = 'tmp-auth-core-entry.mjs'
 writeFileSync(
   authCoreEntry,
-  "import { createAuth, getSession, hasPermission } from '@openprim/auth'; globalThis.x = [createAuth, getSession, hasPermission];",
+  "import { createAuth } from '@openprim/auth'; globalThis.x = [createAuth];",
 )
 
 const authCoreResult = await build({
@@ -417,7 +417,7 @@ rmSync(authCoreEntry)
 
 const authCoreOut = authCoreResult.outputFiles[0].text
 const authCoreBytes = Buffer.byteLength(authCoreOut, 'utf8')
-const authCoreForbidden = ['@openprim/util', '@openprim/db', 'better-auth', 'jose', 'drizzle-orm']
+const authCoreForbidden = ['@openprim/db', 'better-auth', 'jose', 'drizzle-orm']
 for (const token of authCoreForbidden) {
   if (authCoreOut.includes(token)) {
     console.error(`ZERO-DEP FAIL: auth core bundle contains forbidden token: ${token}`)
@@ -428,13 +428,13 @@ if (authCoreBytes > 32 * 1024) {
   console.error(`ZERO-DEP FAIL: auth core bundle too large (${authCoreBytes} bytes)`)
   process.exit(1)
 }
-console.log(`ZERO-DEP PASS: auth core bundle ${authCoreBytes} bytes, no util/db/jose/better-auth`)
+console.log(`ZERO-DEP PASS: auth core bundle ${authCoreBytes} bytes, no db/jose/better-auth`)
 
 // @openprim/auth/engine-custom — no jose / better-auth
 const authCustomEntry = 'tmp-auth-custom-entry.mjs'
 writeFileSync(
   authCustomEntry,
-  "import { createCustomEngine, signSession } from '@openprim/auth/engine-custom'; globalThis.x = [createCustomEngine, signSession];",
+  "import { createCustomAuth } from '@openprim/auth/engine-custom'; globalThis.x = [createCustomAuth];",
 )
 
 const authCustomResult = await build({
@@ -1309,7 +1309,7 @@ console.log(`WORKERS-SAFE PASS: commerce-cart core ${cartCoreBytes} bytes, zero-
 const cartStoreDbEntry = 'tmp-commerce-cart-store-db-entry.mjs'
 writeFileSync(
   cartStoreDbEntry,
-  "import { createDbCartStore, pushSchema } from '@openprim/commerce-cart/store-db'; globalThis.x = [createDbCartStore, pushSchema];",
+  "import { dbCart, pushSchema } from '@openprim/commerce-cart/store-db'; globalThis.x = [dbCart, pushSchema];",
 )
 
 const cartStoreDbResult = await build({
@@ -1339,8 +1339,8 @@ for (const token of cartStoreDbForbidden) {
     process.exit(1)
   }
 }
-if (!cartStoreDbOut.includes('createDbCartStore')) {
-  console.error('TREE-SHAKE FAIL: commerce-cart/store-db bundle missing createDbCartStore')
+if (!cartStoreDbOut.includes('dbCart')) {
+  console.error('TREE-SHAKE FAIL: commerce-cart/store-db bundle missing dbCart')
   process.exit(1)
 }
 console.log('WORKERS-SAFE PASS: commerce-cart/store-db externalizes drizzle/db, no Node builtins')
@@ -1449,7 +1449,7 @@ console.log('WORKERS-SAFE PASS: commerce-orders/returns externalizes drizzle/db/
 const promotionsCoreEntry = 'tmp-commerce-promotions-core-entry.mjs'
 writeFileSync(
   promotionsCoreEntry,
-  "import { validatePromo, applyPromo, getPromoByCode, recordRedemption, pushSchema } from '@openprim/commerce-promotions'; globalThis.x = [validatePromo, applyPromo, getPromoByCode, recordRedemption, pushSchema];",
+  "import { validatePromo, applyPromo, checkPromo, redeemPromo, releasePromo, pushSchema } from '@openprim/commerce-promotions'; globalThis.x = [validatePromo, applyPromo, checkPromo, redeemPromo, releasePromo, pushSchema];",
 )
 
 const promotionsCoreResult = await build({
@@ -1944,7 +1944,7 @@ if (shippingQuoteBytes > 16 * 1024 || shippingQuoteInputs.some(input => /(?:driz
 }
 console.log(`TREE-SHAKE PASS: shipping quotes ${shippingQuoteBytes} bytes, no manual/database/token runtime`)
 
-// Pure promotion consumers do not acquire the optional recipient/reservation engine.
+// An app that only computes discounts gets none of the calls for the database.
 const promotionMathBundle = await build({
   stdin: {
     contents: "import { applyPromo, validatePromo } from '@openprim/commerce-promotions'; globalThis.promotionMath = [applyPromo, validatePromo];",
@@ -1954,10 +1954,10 @@ const promotionMathBundle = await build({
   external: ['drizzle-orm', '@openprim/db'],
 })
 const promotionMathOutput = promotionMathBundle.outputFiles[0].text
-for (const token of ['promo_reservation', 'promo_recipient', 'reservePromotion', 'createPromotion', 'readCheckout']) {
-  if (promotionMathOutput.includes(token)) throw new Error(`Promotion math imported optional lifecycle runtime: ${token}`)
+for (const token of ['redeemPromo', 'releasePromo', 'createPromotion', 'listPromotions']) {
+  if (promotionMathOutput.includes(token)) throw new Error(`Promotion math imported a call for the database: ${token}`)
 }
-console.log(`TREE-SHAKE PASS: promotion math ${Buffer.byteLength(promotionMathOutput, 'utf8')} bytes, no optional recipient/reservation engine`)
+console.log(`TREE-SHAKE PASS: promotion math ${Buffer.byteLength(promotionMathOutput, 'utf8')} bytes, no calls for the database`)
 
 // Pure commission math does not acquire paid-conversion state or account orchestration.
 const commissionMathBundle = await build({
@@ -2041,7 +2041,7 @@ const legacyStatusBundle = await build({
   external: ['drizzle-orm', '@openprim/db', '@openprim/billing'],
 })
 const legacyStatusOutput = legacyStatusBundle.outputFiles[0].text
-for (const name of ['purchase_session', 'freezeProgramConversion', 'recordOrderPayment', 'reservePromotion', 'purchase.changed']) {
+for (const name of ['purchase_session', 'freezeProgramConversion', 'recordOrderPayment', 'redeemPromo', 'purchase.changed']) {
   if (legacyStatusOutput.includes(name)) throw new Error(`Legacy status reader imports optional purchase runtime: ${name}`)
 }
 console.log(`TREE-SHAKE PASS: legacy checkout status ${Buffer.byteLength(legacyStatusOutput, 'utf8')} bytes, no optional purchase/reward orchestration`)
@@ -2145,27 +2145,16 @@ for (const token of ['drizzle-orm', 'pgTable', 'PgColumn', 'affiliate_program_co
 }
 console.log(`TREE-SHAKE PASS: affiliate React workspace ${Buffer.byteLength(programBrowserOutput, 'utf8')} bytes, no database/earning/payout engine`)
 
-const ownedCartCoreBundle = await build({
+const cartReducerBundle = await build({
   stdin: { contents: "import { cartReduce } from '@openprim/commerce-cart'; globalThis.cartReducer = cartReduce;",
-    resolveDir: fileURLToPath(new URL('../packages/commerce-cart/', import.meta.url)), sourcefile: 'owned-cart-core-proof.mjs' },
+    resolveDir: fileURLToPath(new URL('../packages/commerce-cart/', import.meta.url)), sourcefile: 'cart-core-proof.mjs' },
   bundle: true, write: false, platform: 'browser', format: 'esm', logLevel: 'silent',
 })
-const ownedCartCoreOutput = ownedCartCoreBundle.outputFiles[0].text
-for (const forbidden of ['owned_cart', 'cart_adoption', 'adoptOwnedCart', 'pg_advisory', 'drizzle-orm', 'createDbCartStore']) {
-  if (ownedCartCoreOutput.includes(forbidden)) throw new Error(`Core cart imported optional ownership runtime: ${forbidden}`)
+const cartReducerOutput = cartReducerBundle.outputFiles[0].text
+for (const forbidden of ['pg_advisory', 'drizzle-orm', 'dbCart']) {
+  if (cartReducerOutput.includes(forbidden)) throw new Error(`The cart core has database code: ${forbidden}`)
 }
-console.log(`TREE-SHAKE PASS: cart core ${Buffer.byteLength(ownedCartCoreOutput, 'utf8')} bytes, no owned-cart database runtime`)
-
-const ownedCartReactBundle = await build({
-  stdin: { contents: "import { OwnedCartProvider, useOwnedCart, reviveOwnedCart } from '@openprim/commerce-cart-react/ownership'; globalThis.ownedCart = { OwnedCartProvider, useOwnedCart, reviveOwnedCart };",
-    resolveDir: fileURLToPath(new URL('../packages/commerce-cart-react/', import.meta.url)), sourcefile: 'owned-cart-react-proof.mjs' },
-  bundle: true, write: false, format: 'esm', platform: 'browser', external: ['react', 'react/jsx-runtime'], logLevel: 'silent',
-})
-const ownedCartReactOutput = ownedCartReactBundle.outputFiles[0].text
-for (const marker of ['owned_cart_operation', 'pg_advisory', 'drizzle-orm', 'createDbCartStore', 'withTransactionIdentity']) {
-  if (ownedCartReactOutput.includes(marker)) throw new Error(`Owned-cart browser imported server runtime: ${marker}`)
-}
-console.log(`TREE-SHAKE PASS: owned-cart React ${Buffer.byteLength(ownedCartReactOutput, 'utf8')} bytes, no database or native ownership runtime`)
+console.log(`TREE-SHAKE PASS: cart core ${Buffer.byteLength(cartReducerOutput, 'utf8')} bytes, no database code`)
 
 const originalJobPoll = await build({
   stdin: { contents: "export { claim, markJobCompleted, requeueAfterFailure } from '@openprim/jobs/db-poll';",

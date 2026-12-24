@@ -7,10 +7,10 @@ import {
   failOrder, getOrderById, isOrderIdempotencyConflictError, lineRefundStates, markPaid, order, type Order, OrderNotFoundError, type OrderStatus, OrderValidationError, refundIntent,
 } from '@openprim/commerce-orders'
 import { executeRefund, MADE_ELSEWHERE, recordRefund, recordRefundFailed, type RefundLine } from '@openprim/commerce-orders/returns'
-import type { PostgresTransaction, Transaction, TransactionalDatabase } from '@openprim/db'
+import type { PostgresTransaction, Querier, Transaction, TransactionalDatabase } from '@openprim/db'
 import { appendEntry, ledgerEntries } from '@openprim/ledger'
 import { buildChargeKey, parseOrderId } from './charge-key.js'
-import { CheckoutRequestConflictError } from './errors.js'
+import { CheckoutRequestConflictError, CheckoutSetupError } from './errors.js'
 import { keepPayment } from './one-per-cart.js'
 import { checkoutPayment, type PaymentsDbSchema } from './payments-schema.js'
 import { RefundOpenError } from './refund-open.js'
@@ -126,7 +126,11 @@ const ledger: LedgerSeam = { appendEntry }
 
 /** The checkouts of each database. PayPal and Stripe share the carts of a shop, so one has to find a payment of the other. */
 const shops = new WeakMap<object, Map<string, Shop>>()
-type Shop = { gateway: Gateway; finish: (orderId: string) => Promise<CheckoutPaymentState | null> }
+type Shop = {
+  gateway: Gateway
+  finish: (orderId: string) => Promise<CheckoutPaymentState | null>
+  onFail: CheckoutDeps<PaymentsDbSchema>['onFail'] | undefined
+}
 
 /**
  * Takes payments for the orders of this package. Every call reads what the provider has and brings the order, the ledger and the
@@ -162,11 +166,11 @@ export function providerCheckout<S extends PaymentsDbSchema, Payments>(setup: Pr
     },
   }
   /** The checkout that takes the payment of this order. */
-  async function shopOf(orderId: string): Promise<Shop> {
-    const [row] = await db.select({ provider: checkoutPayment.provider }).from(checkoutPayment).where(eq(checkoutPayment.orderId, orderId))
-    if (!row || row.provider === gateway.provider) return { gateway, finish }
+  async function shopOf(orderId: string, q: Querier<PaymentsDbSchema> = db): Promise<Shop> {
+    const [row] = await q.select({ provider: checkoutPayment.provider }).from(checkoutPayment).where(eq(checkoutPayment.orderId, orderId))
+    if (!row || row.provider === gateway.provider) return { gateway, finish, onFail }
     const other = shops.get(setup.db)?.get(row.provider)
-    if (!other) throw new Error(`order ${orderId} is paid with ${row.provider}, so make that checkout on this server too, with the same db`)
+    if (!other) throw new CheckoutSetupError(`order ${orderId} is paid with ${row.provider}, so make that checkout on this server too, with the same db`)
     return other
   }
   const openPayments: OpenPayments = {
@@ -180,7 +184,8 @@ export function providerCheckout<S extends PaymentsDbSchema, Payments>(setup: Pr
     intentStore: { claimIntent: async () => 'won' as const, recordProviderRef: async () => {}, markIntentSettled: async () => {}, listUnsettledIntents: async () => [] },
     // Only a payment that needs no approval is delivered there, and these always need one.
     fulfillment: {} as FulfillmentPorts,
-    ...(onFail ? { onFail } : {}),
+    // A new order can end one of the other checkout. What was held for that one is given back there.
+    onFail: async (tx, failed) => { await (await shopOf(failed.id, tx as unknown as Querier<PaymentsDbSchema>)).onFail?.(tx, failed) },
     ...(setup.onePerCart === false ? {} : { onePerCart: openPayments }),
   }
 
@@ -549,7 +554,7 @@ export function providerCheckout<S extends PaymentsDbSchema, Payments>(setup: Pr
     }
   }
 
-  shops.set(setup.db, (shops.get(setup.db) ?? new Map<string, Shop>()).set(gateway.provider, { gateway, finish }))
+  shops.set(setup.db, (shops.get(setup.db) ?? new Map<string, Shop>()).set(gateway.provider, { gateway, finish, onFail }))
   return { start, finish, webhook, finishOpen, refund, markDelivered }
 }
 

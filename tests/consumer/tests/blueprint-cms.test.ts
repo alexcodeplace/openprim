@@ -13,12 +13,7 @@
  * with no published row.
  */
 import { beforeEach, describe, expect, it } from 'vitest'
-import {
-  InvalidSessionError,
-  getSession,
-  type AuthEngine,
-  type Principal,
-} from '@openprim/auth'
+import { InvalidSessionError, type Auth, type AuthRequest } from '@openprim/auth'
 import {
   ContentAuthzError,
   contentEntries,
@@ -32,7 +27,7 @@ import {
   type StoreOpts,
 } from '@openprim/content'
 import { toFeed, type FeedMeta } from '@openprim/content/feed'
-import { bearer, createFakeAuthEngine } from '../src/blueprints/cms/wiring/auth'
+import { bearer, createExampleAuth, stranger } from '../src/blueprints/cms/wiring/auth'
 import {
   actorFromPrincipal,
   createContentDb,
@@ -54,19 +49,7 @@ function put(db: ContentDb, raw: ContentInput, actor: Actor, opts?: StoreOpts) {
   return putRaw(db, raw, actor, sanitize, opts)
 }
 
-const EDITOR_PRINCIPAL: Principal = {
-  userId: 'editor-1',
-  sessionId: 's-editor',
-  roles: ['editor'],
-  capabilities: ['content:publish', 'content:edit-any'],
-}
-
-const AUTHOR_PRINCIPAL: Principal = {
-  userId: 'author-2',
-  sessionId: 's-author',
-  roles: ['author'],
-  capabilities: ['content:write'],
-}
+const ROLES = { author: ['content:write'], editor: ['content:publish', 'content:edit-any'] }
 
 const SITE: CmsSiteConfig = {
   subdomain: 'cms',
@@ -82,14 +65,14 @@ const FEED_META: FeedMeta = {
 }
 
 type PublishDeps = {
-  authEngine: AuthEngine
+  auth: Auth<keyof typeof ROLES>
   db: ContentDb
   site: CmsSiteConfig
   feedMeta: FeedMeta
 }
 
 type PublishInput = {
-  callerHeaders: Headers
+  request: AuthRequest
   slug: string
   type: string
   title: string
@@ -111,11 +94,7 @@ type PublishResult = {
  */
 async function runEditorPublish(deps: PublishDeps, input: PublishInput): Promise<PublishResult> {
   // 1. AUTH — resolve the caller's identity; fail-closed before any content row is written.
-  const principal: Principal | null = await getSession(input.callerHeaders, deps.authEngine)
-  if (!principal) {
-    throw new InvalidSessionError('no session', 'missing_principal')
-  }
-  const actor = actorFromPrincipal(principal)
+  const actor = actorFromPrincipal(await deps.auth.require(input.request, 'author', new Headers()))
 
   // 2. CONTENT — create draft (object-level authz on modify is inside put).
   const draft = await put(
@@ -147,12 +126,10 @@ describe('blueprint: cms — editorial flow composes auth → content authz → 
   beforeEach(async () => {
     seeded = await createContentDb()
     deps = {
-      authEngine: createFakeAuthEngine(
-        new Map([
-          ['tok-editor', EDITOR_PRINCIPAL],
-          ['tok-author', AUTHOR_PRINCIPAL],
-        ]),
-      ),
+      auth: createExampleAuth(ROLES, {
+        'tok-editor': { userId: 'editor-1', sessionId: 's-editor', roles: ['editor'] },
+        'tok-author': { userId: 'author-2', sessionId: 's-author', roles: ['author'] },
+      }),
       db: seeded.db,
       site: SITE,
       feedMeta: FEED_META,
@@ -161,7 +138,7 @@ describe('blueprint: cms — editorial flow composes auth → content authz → 
 
   it('editor with publish capability: creates + publishes → EntityRef matches, feed + seo reflect title/slug', async () => {
     const res = await runEditorPublish(deps, {
-      callerHeaders: bearer('tok-editor'),
+      request: bearer('tok-editor'),
       slug: 'hello-world',
       type: 'post',
       title: 'Hello World',
@@ -187,7 +164,7 @@ describe('blueprint: cms — editorial flow composes auth → content authz → 
   it('unauthenticated caller: InvalidSessionError before any content row is written', async () => {
     await expect(
       runEditorPublish(deps, {
-        callerHeaders: new Headers(),
+        request: stranger,
         slug: 'ghost',
         type: 'post',
         title: 'Ghost',
@@ -200,9 +177,7 @@ describe('blueprint: cms — editorial flow composes auth → content authz → 
   })
 
   it('authenticated non-publisher: ContentAuthzError on publish, no published row', async () => {
-    const principal = await getSession(bearer('tok-author'), deps.authEngine)
-    expect(principal).not.toBeNull()
-    const actor = actorFromPrincipal(principal!)
+    const actor = actorFromPrincipal(await deps.auth.require(bearer('tok-author'), 'author', new Headers()))
 
     const draft = await put(
       deps.db,
