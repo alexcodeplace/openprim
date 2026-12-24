@@ -66,14 +66,14 @@ const TRANSLATION_FORMAT_RULES = [
  * entire field-batch FAILED. This extracts the JSON object robustly.
  */
 function extractJson(content: string): string {
-  // Strip ```json ... ``` or ``` ... ``` fences
-  const fenced = content.match(/```(?:json)?\s*([\s\S]*?)```/)
-  if (fenced) return fenced[1]!.trim()
-  // Fallback: extract from first { to last }
-  const start = content.indexOf('{')
-  const end = content.lastIndexOf('}')
-  if (start !== -1 && end !== -1 && end > start) return content.slice(start, end + 1)
-  return content.trim()
+  // Strip ```json ... ``` or ``` ... ``` fences around the answer. A translated text can have fences of its own, so they stay.
+  const fenced = content.trimStart().startsWith('{') ? null : content.match(/```(?:json)?\s*([\s\S]*)```/)
+  const answer = fenced ? fenced[1]! : content
+  // Extract from first { to last }
+  const start = answer.indexOf('{')
+  const end = answer.lastIndexOf('}')
+  if (start !== -1 && end > start) return answer.slice(start, end + 1)
+  return answer.trim()
 }
 
 /** Finish reasons (any provider's, upper-cased) that mean the reply was stopped by the safety filters or refused. */

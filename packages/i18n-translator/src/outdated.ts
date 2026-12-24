@@ -1,6 +1,7 @@
 import { and, asc, eq, inArray, lt, or, sql } from 'drizzle-orm'
 import type { Querier } from '@openprim/db'
-import { languages, translationValue, type I18nContentDb, type I18nContentSchema } from '@openprim/i18n-content'
+import { languages, sourceChanged, translationValue, type I18nContentDb, type I18nContentSchema } from '@openprim/i18n-content'
+import { NoAdaptersConfiguredError } from './errors.js'
 import type { TranslateEntityArgs } from './model.js'
 import { translateEntity } from './translate.js'
 
@@ -16,6 +17,7 @@ export interface TranslateOutdatedOptions extends Pick<TranslateEntityArgs, 'sou
  * after a day.
  */
 export async function translateOutdated(db: I18nContentDb, { source, fallbackChain, limit = 100 }: TranslateOutdatedOptions): Promise<{ translated: number; failed: number }> {
+  if (!fallbackChain[0]?.model) throw new NoAdaptersConfiguredError()
   const q = db as Querier<I18nContentSchema>
   const waiting = await q
     .select({ id: translationValue.id, entityType: translationValue.entityType, entityId: translationValue.entityId, fieldKey: translationValue.fieldKey, locale: translationValue.locale })
@@ -44,8 +46,11 @@ export async function translateOutdated(db: I18nContentDb, { source, fallbackCha
       const outcomes = results.flatMap((result) => result.fields.map(({ outcome }) => outcome))
       count.translated += outcomes.filter((outcome) => outcome === 'OK').length
       count.failed += outcomes.filter((outcome) => outcome === 'FAILED').length
-    } catch {
-      count.failed += fields.length // the original could not be read, or the language was switched off just now
+      if (outcomes.includes('OK')) await markIfChanged(db, source, { entityType, entityId }, fields)
+    } catch (error) {
+      // The original could not be read, or the language was switched off just now. Everything else is for you to know.
+      if (!['SOURCE_UNAVAILABLE', 'UNKNOWN_LOCALE'].includes(String((error as { code?: unknown } | null)?.code))) throw error
+      count.failed += fields.length
     }
     // What is still waiting, for example because its original is gone, goes to the end of the line.
     const ids = rows.map(({ id }) => id)
@@ -55,4 +60,10 @@ export async function translateOutdated(db: I18nContentDb, { source, fallbackCha
     }
   }
   return count
+}
+
+/** The original can change while the model works. Then the new translation is out of date already, and the next call finds it. */
+async function markIfChanged(db: I18nContentDb, source: TranslateEntityArgs['source'], record: { entityType: string; entityId: string }, fields: readonly string[]): Promise<void> {
+  const now = await source.getSourceText({ ...record, fields }).catch(() => undefined)
+  if (now) await sourceChanged(db, record, Object.fromEntries(Object.entries(now.fields).filter(([field]) => fields.includes(field))))
 }
