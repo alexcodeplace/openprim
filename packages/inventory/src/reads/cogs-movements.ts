@@ -36,7 +36,7 @@ export async function getCogs(
     SELECT item_id,
            COALESCE(SUM(COALESCE(cogs_amount, -ROUND(qty_delta * unit_cost, 4))), 0)::numeric AS total
     FROM stock_movement AS movement
-    -- What a correction or a reversal belongs to: its reference, or its ID when it has none. Corrections of versions after 0.1.7 have both.
+    -- What a correction or a reversal belongs to: its reference, or its ID when it has none. Corrections of versions after 0.1.8 have both.
     CROSS JOIN LATERAL (
       SELECT regexp_replace(split_part(COALESCE(movement.holder_ref, movement.id::text), ':trueup:', 1), '(:reversed)+$', '') AS reference,
              substring(movement.holder_ref FROM ':trueup:[^:]+:([^:]+):q:') AS corrected
@@ -57,7 +57,7 @@ export async function getCogs(
                 sale.kind = 'issue'
                 OR (sale.kind = 'count_variance' AND sale.qty_delta < 0)
                 -- Goods that came in were taken back after they were sold, so the correction belongs to those sales. If anything was moved or
-                -- written off before the reversal, nobody knows whose cost it is, and it is an adjustment. Versions up to 0.1.7 counted none of
+                -- written off before the reversal, nobody knows whose cost it is, and it is an adjustment. Versions up to 0.1.8 counted none of
                 -- these corrections, and saved no ID.
                 OR (
                   sale.qty_delta > 0
