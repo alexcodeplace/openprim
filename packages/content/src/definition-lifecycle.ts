@@ -1,9 +1,11 @@
 import { sql, type SQL, type SQLWrapper } from 'drizzle-orm'
 import { canonicalContentMigrationHash } from './canonical-hash.js'
 import { CONTENT_HIERARCHY_MAX_DEPTH } from './hierarchy.js'
+import { ENTITY_TYPE } from './model.js'
 import { assertActiveContentTransaction, type ContentSchemaValue, type ContentTransaction } from './schema.js'
 import { compileContentRoutes, ContentRouteError } from './routes.js'
 import { followDefinition, lockContentDefinitions, readRows, saveAlong } from './rows.js'
+import { removeAssignments } from '@openprim/taxonomy/sql'
 import type { Actor } from '@openprim/util/actor'
 import {
   ContentDefinitionError,
@@ -459,10 +461,10 @@ async function typeImpactEvidence(
   const impact = typeImpactCounts(current, next, rows)
   const taxonomies = removed(current.taxonomies, next.taxonomies)
   const assignments = taxonomies.length ? await readRows<TypeTaxonomyAssignment>(db, sql`SELECT
-    assignment.entry_id AS "entryId", assignment.term_id AS "termId", term.taxonomy
-    FROM content_entry_terms AS assignment JOIN content_terms AS term ON term.id = assignment.term_id
-    JOIN content_entries AS entry ON entry.id = assignment.entry_id WHERE entry.type = ${current.key}
-    ORDER BY assignment.entry_id, assignment.term_id`) : []
+    assignment.entity_id AS "entryId", assignment.term_id AS "termId", term.taxonomy
+    FROM taxonomy_assignments AS assignment JOIN taxonomy_terms AS term ON term.id = assignment.term_id
+    WHERE assignment.entity_type = ${ENTITY_TYPE} AND assignment.entity_id IN (SELECT CAST(id AS text) FROM content_entries WHERE type = ${current.key})
+    ORDER BY assignment.entity_id, assignment.term_id`) : []
   for (const taxonomy of taxonomies) {
     const count = assignments.filter(assignment => assignment.taxonomy === taxonomy).length
     impact.counts[`taxonomy:${taxonomy}`] = count
@@ -609,7 +611,7 @@ async function planTypeStrategyWrites(
       statements.push(sql`UPDATE content_entries SET parent_id = NULL WHERE type = ${key} AND parent_id IS NOT NULL`)
     } else if (strategy.kind === 'detachTaxonomies') {
       for (const taxonomy of [...new Set(strategy.taxonomyKeys)].sort()) {
-        statements.push(sql`DELETE FROM content_entry_terms WHERE entry_id IN (SELECT id FROM content_entries WHERE type = ${key}) AND term_id IN (SELECT id FROM content_terms WHERE taxonomy = ${taxonomy})`)
+        statements.push(removeAssignments(ENTITY_TYPE, sql`SELECT id FROM content_entries WHERE type = ${key}`, { taxonomy }))
       }
     } else if (strategy.kind === 'purgeFeatureData') {
       for (const feature of strategy.features) {

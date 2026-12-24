@@ -1,21 +1,23 @@
-import { and, getTableColumns, inArray, sql } from 'drizzle-orm'
+import { and, eq, getTableColumns, inArray, sql } from 'drizzle-orm'
 import type { Querier } from '@openprim/db'
 import { ChangedWhileReadingError, readTogether } from '@openprim/db/one-write'
-import type { FieldsDb, FieldsDefinitionOptions } from '@openprim/fields'
-import { exportFields, type FieldsExportManifest } from '@openprim/fields/migrate'
+import type { TermRef } from '@openprim/taxonomy'
+import { taxonomyAssignments, taxonomyTerms } from '@openprim/taxonomy/schema'
 import { assertCan, can, type Actor } from '@openprim/util/actor'
 import { authorizeContentAction } from './authz.js'
-import type { ContentEntry, ContentEntryCompletion, TermRef } from './model.js'
+import type { EntryPartsTransfer } from './entry-parts.js'
+import { ENTITY_TYPE, type ContentEntry, type ContentEntryCompletion } from './model.js'
 import type { ContentDb } from './query.js'
 import type { ContentTypeDefinition } from './registry.js'
 import { finishedImport } from './rows.js'
-import { contentEntries, contentEntryTerms, contentTerms, type ContentSchema, type ContentSchemaValue } from './schema.js'
+import { contentEntries, type ContentSchema, type ContentSchemaValue } from './schema.js'
 import type { ContentStatusDefinition } from './status.js'
 import { isForbiddenTransferCredential } from './transfer-credentials.js'
 
 export type ContentArchiveEntry = Omit<ContentEntry, keyof ContentEntryCompletion> & Partial<ContentEntryCompletion>
 
-export interface ContentArchive {
+/** `File` is what `fields` of `exportContent` makes. A file from outside is only checked when `startImport` or `previewImport` reads it. */
+export interface ContentArchive<File = unknown> {
   version: 1
   exportedAt: string
   entries: ContentArchiveEntry[]
@@ -28,7 +30,7 @@ export interface ContentArchive {
   revisions?: readonly ContentSchemaValue[]
   settings?: Record<string, unknown>
   /** The fields and blocks of the entries, when they were asked for. `startImport` brings them to another site. */
-  fields?: FieldsExportManifest
+  fields?: File
 }
 
 export type ContentMigrateErrorCode = 'invalid' | 'forbidden' | 'changed' | 'too-large'
@@ -36,8 +38,6 @@ const FOR_VISITORS: Record<ContentMigrateErrorCode, { code: string; status: numb
   invalid: { code: 'CONTENT_ARCHIVE_INVALID', status: 422 }, forbidden: { code: 'CONTENT_FORBIDDEN', status: 403 }, changed: { code: 'CONTENT_CHANGED', status: 409 },
   'too-large': { code: 'CONTENT_TOO_BIG', status: 413 },
 }
-/** `exportFields` takes as many records into one file. */
-const ENTRIES_WITH_FIELDS = 10_000
 export class ContentMigrateError extends Error {
   get publicError() { return FOR_VISITORS[this.code] }
   override readonly name = 'ContentMigrateError'
@@ -46,16 +46,16 @@ export class ContentMigrateError extends Error {
   }
 }
 
-export interface ContentExportOptions {
+export interface ContentExportOptions<File = unknown> {
   /** Only the entries of these types. Leave it out for all of them. */
   types?: readonly string[]
   /** Also what the entries were before each change. It needs the right to change them, as `listRevisions` does. */
   revisions?: boolean
-  /** Also the fields and blocks of the entries. With `revisions`, those of their versions, too. The options are the ones of `exportFields`. */
-  fields?: ExportFieldsOptions
-}
-
-export interface ExportFieldsOptions extends FieldsDefinitionOptions {
+  /**
+   * Also the fields and blocks of the entries. With `revisions`, those of their versions, too. For example
+   * `recordFieldsTransfer(options)` of `@openprim/fields/migrate`.
+   */
+  fields?: EntryPartsTransfer<File>
   /** The type of record that the fields of entries are saved under. `content` when you leave it out. */
   recordType?: string
 }
@@ -65,13 +65,15 @@ export interface ExportFieldsOptions extends FieldsDefinitionOptions {
  * entries with a password. Without it, nothing is exported, because putting such a file back would take their texts away. Passwords are
  * never in it, and autosaves neither.
  */
-export async function exportContent(db: ContentDb, actor: Actor, { types, revisions = false, fields }: ContentExportOptions = {}): Promise<ContentArchive> {
+export async function exportContent<File = unknown>(
+  db: ContentDb, actor: Actor, { types, revisions = false, fields, recordType }: ContentExportOptions<File> = {},
+): Promise<ContentArchive<File>> {
   assertCan(actor, 'content.export')
   if (types?.length === 0) throw new ContentMigrateError('types is empty. Leave it out to export every type')
   try {
-    const archive = await readTogether<ContentSchema, Omit<ContentArchive, 'exportedAt'>>(db, async (reader) => {
+    const archive = await readTogether<ContentSchema, Omit<ContentArchive<File>, 'exportedAt'>>(db, async (reader) => {
       const content = await readArchive(reader as unknown as Querier<ContentSchema>, actor, types, revisions)
-      return fields ? { ...content, fields: await readFields(reader, actor, content, revisions, fields) } : content
+      return fields ? { ...content, fields: await readParts(reader, actor, content.entries, revisions, fields, recordType) } : content
     })
     return { ...archive, exportedAt: new Date().toISOString() }
   } catch (error) {
@@ -80,23 +82,24 @@ export async function exportContent(db: ContentDb, actor: Actor, { types, revisi
   }
 }
 
-async function readFields(db: ContentDb, actor: Actor, { entries }: Pick<ContentArchive, 'entries'>, revisions: boolean, { recordType = 'content', ...options }: ExportFieldsOptions): Promise<FieldsExportManifest> {
-  if (entries.length > ENTRIES_WITH_FIELDS) {
-    throw new ContentMigrateError(`one file takes the fields of at most 10,000 entries, and these are ${entries.length}. Export fewer types at once with \`types\`, or leave \`fields\` out and take them into files of their own with \`exportFields\` of @openprim/fields/migrate`, 'too-large')
+async function readParts<File>(
+  db: ContentDb, actor: Actor, entries: readonly { id: string }[], revisions: boolean, parts: EntryPartsTransfer<File>, recordType = 'content',
+): Promise<File> {
+  if (entries.length > parts.maxRecords) {
+    throw new ContentMigrateError(`one file takes the fields of at most ${parts.maxRecords.toLocaleString('en-US')} entries, and these are ${entries.length}. Export fewer types at once with \`types\`, or leave \`fields\` out and take them into files of their own, for example with \`exportFields\` of @openprim/fields/migrate`, 'too-large')
   }
-  // Both packages have their tables in the same database.
-  const file = await exportFields(db as unknown as FieldsDb, actor, { records: entries.map(({ id }) => ({ type: recordType, id })), revisions, blocks: true }, options)
-  if (file.omissions.some(({ reason }) => reason === 'unauthorized')) throw new ContentMigrateError('needs the right to read the fields of all these entries', 'forbidden')
-  return { ...file, entities: file.entities?.filter(({ values }) => Object.keys(values).length > 0) ?? [] }
+  const { file, complete } = await parts.export(db, actor, { records: entries.map(({ id }) => ({ type: recordType, id })), revisions })
+  if (!complete) throw new ContentMigrateError('needs the right to read the fields of all these entries', 'forbidden')
+  return file
 }
 
 export const TERM_COLS = {
-  id: contentTerms.id,
-  taxonomy: contentTerms.taxonomy,
-  slug: contentTerms.slug,
-  name: contentTerms.name,
-  parentId: contentTerms.parentId,
-  depth: contentTerms.depth,
+  id: taxonomyTerms.id,
+  taxonomy: taxonomyTerms.taxonomy,
+  slug: taxonomyTerms.slug,
+  name: taxonomyTerms.name,
+  parentId: taxonomyTerms.parentId,
+  depth: taxonomyTerms.depth,
 }
 
 export const readCols = () => ({
@@ -109,7 +112,7 @@ export const isTrue = (value: unknown): boolean => value === true || value === 1
 
 type Row = typeof contentEntries.$inferSelect
 
-async function readArchive(db: Querier<ContentSchema>, actor: Actor, types: readonly string[] | undefined, withRevisions: boolean): Promise<Omit<ContentArchive, 'exportedAt'>> {
+async function readArchive(db: Querier<ContentSchema>, actor: Actor, types: readonly string[] | undefined, withRevisions: boolean): Promise<Omit<ContentArchive, 'exportedAt' | 'fields'>> {
   const rows = await db
     .select(readCols())
     .from(contentEntries)
@@ -121,8 +124,8 @@ async function readArchive(db: Querier<ContentSchema>, actor: Actor, types: read
   if (unknown.length > 0) throw new ContentMigrateError(`there is no content type ${unknown.join(', ')}`)
   assertMayTake(actor, rows, chosen, allTypes, allStatuses, withRevisions)
 
-  const links = await db.select().from(contentEntryTerms)
-  const terms = await db.select(TERM_COLS).from(contentTerms).where(finishedImport('content_terms')).orderBy(contentTerms.depth, contentTerms.name, contentTerms.id)
+  const links = await db.select({ entryId: taxonomyAssignments.entityId, termId: taxonomyAssignments.termId }).from(taxonomyAssignments).where(eq(taxonomyAssignments.entityType, ENTITY_TYPE))
+  const terms = await db.select(TERM_COLS).from(taxonomyTerms).where(sql`NOT ${taxonomyTerms.pending}`).orderBy(taxonomyTerms.depth, taxonomyTerms.name, taxonomyTerms.id)
   const termAt = new Map(terms.map((term, index) => [term.id, index]))
   const termsOf = new Map<string, number[]>()
   for (const { entryId, termId } of links) {
@@ -143,11 +146,14 @@ async function readArchive(db: Querier<ContentSchema>, actor: Actor, types: read
   const kept = (revisions ?? []) as unknown as { termIds: string[]; snapshot?: { status?: string } }[]
   for (const { termIds } of kept) termIds.forEach(use)
 
-  const statusKeys = new Set([...rows.map(({ status }) => status), ...kept.flatMap(({ snapshot }) => snapshot?.status ?? []), ...chosen.flatMap(({ definition, versions }) => [definition, ...versions.map((version) => version.definition)]).flatMap(({ statusKeys: keys }) => keys ?? [])])
+  const definitions = chosen.flatMap(({ definition, versions }) => [definition, ...versions.map((version) => version.definition)])
+  const statusKeys = new Set([...rows.map(({ status }) => status), ...kept.flatMap(({ snapshot }) => snapshot?.status ?? []), ...definitions.flatMap(({ statusKeys: keys }) => keys ?? [])])
+  // Products and other records can have terms in the same table.
+  const taxonomies = new Set(definitions.flatMap((definition) => definition.taxonomies))
   return {
     version: 1,
     entries,
-    terms: types ? terms.filter((term) => used.has(term.id)) : terms,
+    terms: terms.filter((term) => used.has(term.id) || (!types && taxonomies.has(term.taxonomy))),
     types: chosen.map((type) => fileValue(type, 'types')),
     statuses: [...allStatuses.values()].filter(({ key }) => statusKeys.has(key)).map((status) => fileValue(status, 'statuses')),
     ...(revisions ? { revisions } : {}),

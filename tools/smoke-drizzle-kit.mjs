@@ -50,6 +50,12 @@ const CASES = [
     alike: ['uq_stock_item_tenant_sku'],
   },
   {
+    name: 'taxonomy',
+    schema: "export { taxonomyAssignments, taxonomyTerms } from '@openprim/taxonomy/schema'",
+    tables: ['taxonomy_assignments', 'taxonomy_terms'],
+    installer: 'pushSchema',
+  },
+  {
     name: 'visits',
     schema: "export { visitsCounts, visitsDays } from '@openprim/visits'",
     tables: ['visits_counts', 'visits_days'],

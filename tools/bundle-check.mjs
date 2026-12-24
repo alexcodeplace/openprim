@@ -1708,7 +1708,7 @@ const contentCoreResult = await build({
   write: false,
   format: 'esm',
   logLevel: 'silent',
-  external: ['drizzle-orm', '@openprim/db', '@openprim/search'],
+  external: ['drizzle-orm', '@openprim/db', '@openprim/search', '@openprim/taxonomy'],
 })
 rmSync(contentCoreEntry)
 const contentCoreOut = contentCoreResult.outputFiles[0].text

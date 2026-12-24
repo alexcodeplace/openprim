@@ -48,11 +48,6 @@
       "import": "./dist/migrate.js",
       "default": "./dist/migrate.js"
     },
-    "./taxonomy": {
-      "types": "./dist/taxonomy.d.ts",
-      "import": "./dist/taxonomy.js",
-      "default": "./dist/taxonomy.js"
-    },
     "./schema": {
       "types": "./dist/schema.d.ts",
       "import": "./dist/schema.js",
@@ -79,7 +74,7 @@
   },
   "dependencies": {
     "@openprim/db": "workspace:^",
-    "@openprim/fields": "workspace:^",
+    "@openprim/taxonomy": "workspace:^",
     "@openprim/util": "workspace:^"
   },
   "peerDependencies": {

@@ -28,11 +28,19 @@ const { items, nextCursor } = await listEntries(db, null, { types: ['post'], lim
 
 The example runs on PGlite, a Postgres that lives inside your process. In production, use another client from `@openprim/db`. All of this works the same on Cloudflare D1.
 
-`pushSchema` creates the tables and can run on every start. For your own migration files, take the statements from `contentMigrationSql('postgres')` or `contentMigrationSql('d1')`, or use `contentSchema` with Drizzle Kit. `registerContentTypes` belongs at the start of your app too.
+`pushSchema` creates the tables and can run on every start. `registerContentTypes` belongs at the start of your app too.
+
+Categories and tags are in the tables of [`@openprim/taxonomy`](https://www.npmjs.com/package/@openprim/taxonomy), which is installed along. `pushSchema` creates those too. When you make the tables yourself, you need both:
+
+| | Content | Categories and tags. These come first |
+| --- | --- | --- |
+| Drizzle Kit | `export * from '@openprim/content/schema'` | `export { taxonomyTerms, taxonomyAssignments } from '@openprim/taxonomy/schema'` |
+| SQL for Postgres | `contentMigrationSql('postgres')` | `taxonomyMigrationSql()` |
+| SQL for D1 | `contentMigrationSql('d1')` | `taxonomyD1Sql()` |
 
 ## Who may do what
 
-The second argument is who does it: `{ userId, capabilities }`, which `@openprim/auth` gives you for a signed-in user. Nobody has a right until you give it. Each type names its own: `post.create`, `post.editOwn`, `post.editOthers`, `post.publish` and so on. Besides those there are `content.members` (read what is for members), `content.manageTerms`, `content.export` and `content.import`.
+The second argument is who does it: `{ userId, capabilities }`, which `@openprim/auth` gives you for a signed-in user. Nobody has a right until you give it. Each type names its own: `post.create`, `post.editOwn`, `post.editOthers`, `post.publish` and so on. Besides those there are `content.members` (read what is for members), `content.export` and `content.import`. To choose the categories and tags of an entry, somebody needs `manageTerms` of its type, such as `post.manageTerms`, besides the right to edit it. To make or change the categories and tags themselves, they need `taxonomy.manage`.
 
 ## Changing an entry
 
@@ -57,14 +65,17 @@ A call that can come twice, from a queue or a double click, takes an `operationI
 
 ## An entry with its fields
 
-When your entries have fields or blocks from [`@openprim/fields`](https://www.npmjs.com/package/@openprim/fields), load and save them in one go. All of it is saved, or nothing.
+When your entries have fields or blocks, load and save them in one go. All of it is saved, or nothing. You say what keeps them. [`@openprim/fields`](https://www.npmjs.com/package/@openprim/fields) has `recordFields` for it, and you install that package yourself: `npm install @openprim/fields`.
 
 ```ts
 import { loadEntry, restoreEntryVersion, saveEntry } from '@openprim/content/fields'
+import { recordFields } from '@openprim/fields'
 
-const post = await loadEntry(db, editor, id) // { entry, fields, blocks, version }, or null
-const saved = await saveEntry(db, editor, id, { title: 'New title', fields: { about: { place: 'Rome' } }, blocks }, { version: post.version, sanitize })
-await restoreEntryVersion(db, editor, id, revisionId, { version: saved.version, sanitize })
+const fields = recordFields({ sanitize, mayLink, codeBlocks }) // once, for every call
+
+const post = await loadEntry(db, editor, id, { fields }) // { entry, fields, blocks, version }, or null
+const saved = await saveEntry(db, editor, id, { title: 'New title', fields: { about: { place: 'Rome' } }, blocks }, { version: post.version, sanitize, fields })
+await restoreEntryVersion(db, editor, id, revisionId, { version: saved.version, sanitize, fields })
 ```
 
 - For a new entry, pass `null` as the id. Then there is no `version`.
@@ -74,7 +85,24 @@ await restoreEntryVersion(db, editor, id, revisionId, { version: saved.version, 
 - It asks for the rights of the entry, and for `fields.edit` when there are fields or blocks. Going back to a version also needs `manageTerms`, because a version has the categories and tags.
 - When the entry has a password and this person has no `readProtected`, body, fields and blocks come back empty, with `textHidden: true`. They can fill in what is empty: the text, a field, or the blocks. What has something in it already stays as it is, because a field is saved whole and they can't see what they would replace: a change of it is refused with `code: 'text-hidden'` and its place in `field`, for `updateEntry` too. So send only what they filled in, and leave out the rest.
 - The same call with the same `operationId` changes nothing the second time. With other fields or blocks it is refused.
-- `mayLink`, `media`, `fieldTypes` and `codeBlocks` are the same as in `@openprim/fields`. Run `pushSchema` of both packages.
+- `sanitize` of the call cleans the text of the entry, and `sanitize` of `recordFields` the rich text of fields and blocks. `mayLink`, `media`, `fieldTypes`, `cloneResolver`, `codeBlocks` and `blockPolicy` go to `recordFields`, too. On the call itself, each of these six is a `TypeError`, because it would do nothing there. Run `pushSchema` of both packages.
+- To keep values in tables of your own, write an object with the type `EntryParts` and pass it as `fields`. Values and blocks can have any shape. It writes only through the `db` that it gets, so that they are saved together with the entry.
+
+## Categories and tags
+
+[`@openprim/taxonomy`](https://www.npmjs.com/package/@openprim/taxonomy) makes, moves, merges and deletes them, and your products or customers can have them too. The type of an entry says which taxonomies it can use:
+
+```ts
+import { createTerm } from '@openprim/taxonomy'
+
+await registerContentTypes(db, [defineContentType({ key: 'post', name: 'Post', public: true, taxonomies: ['topic'] })])
+const music = await createTerm(db, manager, { taxonomy: 'topic', slug: 'music', name: 'Music' }) // needs `taxonomy.manage`
+
+await updateEntry(db, editor, draft.id, { termIds: [music.id] }, { sanitize }) // saved together with the entry, and needs `post.manageTerms`
+await listEntries(db, null, { taxonomy: [{ taxonomy: 'topic', termIds: [music.id], operator: 'or' }] })
+```
+
+A deleted term is gone from its entries. When you go back to a version that had it, the entry comes back without it. In the store, entries are records of the type `content`, for `countTerms` for example. Don't change their terms with `setTerms`: it does not look at the rights of the entry.
 
 ## Finding entries
 
@@ -113,8 +141,7 @@ await applyContentTypeChange(db, actor, { impactToken: impact.token, operationId
 | --- | --- |
 | `@openprim/content` | Everything above, and routes |
 | `@openprim/content/feed` | RSS and JSON feeds: `feedFrom(db, { types: ['post'] }, 'rss', meta)` |
-| `@openprim/content/taxonomy` | Categories and tags. An entry gets them with `termIds` |
-| `@openprim/content/fields` | An entry with its fields and blocks |
+| `@openprim/content/fields` | An entry with its fields and blocks, from `@openprim/fields` or from you |
 | `@openprim/content/migrate` | One file with all entries, to back up or to move, also with their fields |
 | `@openprim/content/settings` | A key-value store for site settings |
 
@@ -125,7 +152,7 @@ const file = await exportContent(db, actor, { types: ['post'], revisions: true }
 await importContent(otherDb, actor, JSON.parse(JSON.stringify(file)), { mode: 'merge', sanitize })
 ```
 
-The file has the entries, their categories and tags, and the types and statuses that they use. `revisions` adds their versions. `importContent` takes the entries with their categories and tags. Autosaves are not in the file. A type that does not exist is an error. `exportContent` needs these rights, and names the types when one is missing:
+The file has the entries, their categories and tags, and the types and statuses that they use. Without `types`, it also has the terms that no entry uses, when their taxonomy belongs to a content type. `revisions` adds their versions. `importContent` takes the entries with their categories and tags. When it adds or changes some of those, it needs `taxonomy.manage`. Autosaves are not in the file. A type that does not exist is an error. `exportContent` needs these rights, and names the types when one is missing:
 
 - `content.export`, always
 - `readProtected` of each type that has entries with a password. The file has their texts, and never a password
@@ -138,11 +165,13 @@ With `fields`, the file also has the fields and blocks of the entries. `startImp
 
 ```ts
 import { continueImport, exportContent, previewImport, publishImport, startImport, undoImport } from '@openprim/content/migrate'
+import { recordFieldsTransfer } from '@openprim/fields/migrate'
 
-const file = await exportContent(db, actor, { types: ['post'], revisions: true, fields: { authorization, codeBlocks } })
+const fields = recordFieldsTransfer({ authorization, sanitize, codeBlocks })
+const file = await exportContent(db, actor, { types: ['post'], revisions: true, fields })
 
-const options = { sanitize, fields: { authorization, codeBlocks } } // the same for every step
-const { conflicts, tooBig, fields } = await previewImport(otherDb, actor, file, { ...options, onConflict: 'keep' }) // writes nothing. `fields` has its own `conflicts` and `tooBig`
+const options = { sanitize, fields } // the same for every step
+const preview = await previewImport(otherDb, actor, file, { ...options, onConflict: 'keep' }) // writes nothing. { counts, conflicts, tooBig, fields }, and `fields` has its own `conflicts` and `tooBig`
 let job = await startImport(otherDb, actor, file, { ...options, onConflict: 'keep' })
 while (job.state === 'applying') job = await continueImport(otherDb, actor, job.id, file, options)
 
@@ -151,11 +180,13 @@ while (job.state === 'publishing')
 ```
 
 - `onConflict` says what happens to a type, status, field group, term or entry that is here already: `refuse` stops the import, `keep` leaves it as it is, and `replace` takes what the file has. An entry that is kept keeps its fields, blocks and versions, too, and gets none of the file. When a field group is another one here, `keep` leaves it the current one, and the values of the file come with their version of it. An entry that is replaced has the fields and blocks of the file afterwards, and none when the file has none for it. Values of groups that the file does not know stay. When the entry has a password, replacing it needs `readProtected`, here and in `importContent`. When a read-only field of it would change, that needs `fields.editReadOnly`, and `fields.conflicts` of the preview names the entry and the field. A type, status or group that is the same here is no conflict, so between two sites of the same app `refuse` stops only for entries and terms that are here already.
-- `undoImport` takes everything back, before or after you published it. Call it until the state is `undone`. It refuses when somebody changed something of it since.
-- The person needs `content.import` and the rights of the types for what the file does, such as creating and publishing entries. `authorization` is the one that changes of field definitions ask, too. See `@openprim/fields`.
+- `undoImport` takes everything back, before or after you published it. Call it until the state is `undone`. It refuses when somebody changed something of it since. A category or tag that came with it stays when another record has it by now, such as a product.
+- The person needs `content.import` and the rights of the types for what the file does, such as creating and publishing entries. A file with categories or tags needs `taxonomy.manage`, too. `authorization` of `recordFieldsTransfer` is the one that changes of field definitions ask, too. See `@openprim/fields`.
 - Give `startImport` an `id` of yours, a UUID, and the same call gives the import that exists. `getImport` tells where it is.
-- An entry with a picture needs `mayUseMedia`, which says whether it may be used here. Pictures themselves, shared blocks and people are not in the file. `fields.remap` finds them when they have other ids here. A shared block that is not here stops the import, and the error names it as `reusableBlock:<id>`.
+- An entry with a picture needs `mayUseMedia`, which says whether it may be used here. Pictures themselves, shared blocks and people are not in the file. `remap` of `recordFieldsTransfer` finds them when they have other ids here. A shared block that is not here stops the import, and the error names it as `reusableBlock:<id>`.
 - `onChange` returns queries of yours that are saved together with publishing or undoing, for example for an audit log.
+- The file may have fields only for its own entries. Another one is refused before anything is written.
+- For values in tables of your own, pass an object with the type `EntryPartsTransfer` as `fields`.
 
 On D1, an import can have about 10,000 entries, terms and versions together, or 8,000 when they have fields, each of them up to 1.95 MB with what it replaces. `previewImport` and `startImport` say at once when it is more. With very many values, the 30 seconds that D1 gives a batch can be over earlier. Then nothing is changed. Postgres has no such limit.
 

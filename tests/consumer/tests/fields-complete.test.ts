@@ -4,19 +4,22 @@
 import { Miniflare } from 'miniflare'
 import { afterEach, expect, it } from 'vitest'
 import { d1 } from '@openprim/db/d1'
-import { createEntry, listRevisions, pushSchema as pushContent, registerContentTypes, type Actor, type ContentDb } from '@openprim/content'
+import { createEntry, defineContentType, listRevisions, pushSchema as pushContent, registerContentTypes, type Actor, type ContentDb } from '@openprim/content'
 import { loadEntry, restoreEntryVersion, saveEntry } from '@openprim/content/fields'
+import { continueImport, exportContent, publishImport, startImport, type ContentArchive } from '@openprim/content/migrate'
 import {
-  generateFieldsHeadlessSchema, getValues, pushSchema as pushFields, registerFieldGroups, setValues, type FieldGroup, type FieldsDb, type FieldsSchema,
+  generateFieldsHeadlessSchema, getValues, pushSchema as pushFields, recordFields, registerFieldGroups, setValues, type FieldGroup, type FieldsDb, type FieldsSchema,
 } from '@openprim/fields'
 import {
-  continueFieldsImport, exportFields, isFieldsImportError, previewFieldsImport, publishFieldsImport, startFieldsImport, undoFieldsImport, type FieldsExportManifest,
+  continueFieldsImport, exportFields, isFieldsImportError, previewFieldsImport, publishFieldsImport, recordFieldsTransfer, startFieldsImport, undoFieldsImport,
+  type FieldsExportManifest,
 } from '@openprim/fields/migrate'
 
 const group: FieldGroup = {
   key: 'profile', title: 'Profile', active: true, location: [[{ parameter: 'entityType', operator: 'eq', value: 'content' }]],
   fields: [{ key: 'headline', name: 'headline', label: 'Headline', type: 'text', required: true, settings: { maxLength: 80 } }],
 }
+const book = defineContentType({ key: 'book', name: 'Book', public: true })
 const author: Actor = { userId: 'author', capabilities: ['book.create', 'book.read', 'book.editOwn', 'book.manageTerms', 'fields.edit'] }
 const context = { actor: author, authorization: { assert: () => {}, assertDefinitionMigration: () => ({ policyVersion: 'policy-1' }) } }
 
@@ -28,7 +31,7 @@ async function site() {
   const db = client as unknown as ContentDb & FieldsDb
   await pushContent(db)
   await pushFields(db)
-  await registerContentTypes(db, [{ key: 'book', name: 'Book', public: true }])
+  await registerContentTypes(db, [book])
   await registerFieldGroups(db, [group])
   const entry = await createEntry(db, author, { type: 'book', slug: 'first', title: 'First', body: '' }, { sanitize: (html) => html })
   const { version } = await setValues(db, author, { type: 'content', id: entry.id }, { profile: { headline: 'Before' } })
@@ -44,12 +47,12 @@ it('describes the groups for an API', async () => {
 })
 
 it('saves the entry together with its fields, or neither, and goes back', async () => {
-  const { db, entry } = await site(), options = { sanitize: (html: string) => html }
-  const { version } = (await loadEntry(db, author, entry.id))!
-  expect(await loadEntry(db, { userId: 'stranger', capabilities: [] }, entry.id)).toBeNull()
+  const { db, entry } = await site(), sanitize = (html: string) => html, options = { sanitize, fields: recordFields({ sanitize }) }
+  const { version } = (await loadEntry(db, author, entry.id, options))!
+  expect(await loadEntry(db, { userId: 'stranger', capabilities: [] }, entry.id, options)).toBeNull()
 
   await expect(saveEntry(db, author, entry.id, { title: 'Second', fields: { profile: { headline: 'x'.repeat(81) } } }, { ...options, version })).rejects.toThrow()
-  expect(await loadEntry(db, author, entry.id)).toMatchObject({ entry: { title: 'First' }, version })
+  expect(await loadEntry(db, author, entry.id, options)).toMatchObject({ entry: { title: 'First' }, version })
 
   const saved = await saveEntry(db, author, entry.id, { title: 'Second', fields: { profile: { headline: 'After' } } }, { ...options, version })
   expect(saved).toMatchObject({ entry: { title: 'Second' }, fields: { profile: { headline: 'After' } } })
@@ -76,4 +79,23 @@ it('takes in values from another site, and gives back the old ones', async () =>
   expect(await headline()).toEqual({ profile: { headline: 'Imported' } })
   expect(await undoFieldsImport(db, author, { id: job.id }, options)).toEqual({ id: job.id, state: 'undone' })
   expect(await headline()).toEqual({ profile: { headline: 'Before' } })
+}, 30_000)
+
+it('moves entries together with their fields to another site', async () => {
+  const mover: Actor = { userId: 'mover', capabilities: [...Object.values(book.capabilities), 'content.export', 'content.import', 'fields.edit'] }
+  const sanitize = (html: string) => html, fields = recordFieldsTransfer({ authorization: context.authorization, sanitize }), options = { sanitize, fields }
+  const from = await site()
+  await setValues(from.db, author, { type: 'content', id: from.entry.id }, { profile: { headline: 'Moved' } })
+  const file: ContentArchive<FieldsExportManifest> = JSON.parse(JSON.stringify(await exportContent(from.db, mover, { fields })))
+  expect(file.fields?.entities).toHaveLength(1)
+  await worker!.dispose()
+
+  // The same address is here already, with another id.
+  const { db, entry, headline } = await site()
+  let job = await startImport(db, mover, file, { ...options, onConflict: 'replace' })
+  while (job.state === 'applying') job = await continueImport(db, mover, job.id, file, options)
+  expect(await headline()).toEqual({ profile: { headline: 'Before' } })
+  await publishImport(db, mover, job.id, options)
+  expect(await headline()).toEqual({ profile: { headline: 'Moved' } })
+  expect(await loadEntry(db, author, entry.id, { fields: recordFields() })).toMatchObject({ entry: { id: entry.id }, fields: { profile: { headline: 'Moved' } } })
 }, 30_000)

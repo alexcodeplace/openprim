@@ -1,13 +1,9 @@
 import { isD1Client } from '@openprim/db/locking'
 import { batchOnce, changedMeanwhile, together } from '@openprim/db/one-write'
 import type { D1Client, D1PreparedContribution } from '@openprim/db/d1'
-import type { FieldsDb, RecordRef } from '@openprim/fields'
-import {
-  continueFieldsImport, getFieldsImport, previewFieldsImport, publishFieldsImport, startFieldsImport, undoFieldsImport,
-  type FieldsImportOptions, type FieldsImportPreview, type FieldsImportRemappers,
-} from '@openprim/fields/migrate'
 import { assertCan, type Actor } from '@openprim/util/actor'
 import { sql } from 'drizzle-orm'
+import type { EntryPartsImport, EntryPartsPreview, EntryPartsTransfer } from './entry-parts.js'
 import type { ContentArchive } from './export.js'
 import type { ContentOperationError } from './headless.js'
 import * as engine from './import.js'
@@ -20,26 +16,25 @@ import type { ContentSchema, ContentTransaction } from './schema.js'
 
 /** The same options for every step of an import. */
 export interface ImportOptions {
-  /** Cleans the HTML of entries and their versions, and the rich text of fields. Without it, a text that has HTML is refused. */
+  /** Cleans the HTML of entries and their versions. Without it, a text that has HTML is refused. */
   sanitize?: Sanitize
   /** Whether an entry may have this picture here. Needed when an entry has one. */
   mayUseMedia?(media: ContentMediaRef): boolean | Promise<boolean>
   /**
    * Who may do it. Without it, the person needs `content.import`, and of each type the rights that its part of the import takes: to change
-   * the type, to create, change and publish entries, to manage terms, and to delete what an undo would take away.
+   * the type, to create, change and publish entries, to choose their terms, and to delete what an undo would take away. A file with
+   * terms takes `taxonomy.manage`, too.
    */
   authorization?: ContentImportAuthorization
   /** Returns queries of yours when the import is published or undone. They are saved together with it, or not at all. */
   onChange?: OnContentImportChange
-  /** Brings the fields and blocks of the file, too. These are the options of `@openprim/fields/migrate`. */
-  fields?: ImportFieldsOptions
-}
-
-export interface ImportFieldsOptions extends Omit<FieldsImportOptions, 'sanitize'> {
+  /**
+   * Brings the fields and blocks of the file, too. For example `recordFieldsTransfer(options)` of `@openprim/fields/migrate`, which has a
+   * `sanitize` of its own for them.
+   */
+  fields?: EntryPartsTransfer
   /** The type of record that the fields of entries are saved under. `content` when you leave it out. */
   recordType?: string
-  /** Finds what fields refer to here, apart from the entries and terms of the file. */
-  remap?: Partial<FieldsImportRemappers>
 }
 
 export interface StartImportOptions extends ImportOptions {
@@ -69,7 +64,7 @@ export interface ImportPreview {
   /** Why D1 cannot take the file, with the size or the number of statements. It is there when nothing else stops the import. */
   tooBig?: string
   /** The same for fields. Here, `exists` stops the import only with `refuse`. */
-  fields?: FieldsImportPreview
+  fields?: EntryPartsPreview
 }
 
 const LIMITS = { maxBytes: 100_000_000, maxDefinitions: 1_000, maxEntries: 100_000, maxRevisions: 1_000_000, batchSize: 100 }
@@ -89,8 +84,7 @@ export async function previewImport(db: ContentDb, actor: Actor, file: ContentAr
     : { plan: await inTransaction(db, (reader) => engine.planContentImport(reader, actor, authorization, bundle, input)), tooBig: undefined }
   const content = { counts, conflicts, ...(tooBig ? { tooBig } : {}) }
   if (!fields) return content
-  const fieldsInput = { file: fields.file, onConflict, types: [fields.recordType], ...await entriesHere(db, mappings, fields, onConflict), remap: remapOf(mappings, fields) }
-  return { ...content, fields: await previewFieldsImport(fieldsOf(db), actor, fieldsInput, fields.options) }
+  return { ...content, fields: await fields.parts.preview(db, actor, await partsInput(db, mappings, fields, onConflict)) }
 }
 
 /**
@@ -117,10 +111,7 @@ export async function startImport(db: ContentDb, actor: Actor, file: ContentArch
         d1: (d1) => engine.prepareStartContentImportD1(d1, actor, authorization, bundle, input),
       }
     })
-    if (fields) {
-      const here = await entriesHere(client, session.mappings, fields, onConflict)
-      await startFieldsImport(fieldsOf(client), actor, { id, onConflict, file: fields.file, types: [fields.recordType], ...here, remap: remapOf(session.mappings, fields) }, fields.options)
-    }
+    if (fields) await fields.parts.start(client, actor, { id, ...await partsInput(client, session.mappings, fields, onConflict) })
     return { id, state: 'applying' }
   })
 }
@@ -147,7 +138,7 @@ export async function continueImport(db: ContentDb, actor: Actor, id: string, fi
     }
     if (session.state !== 'staged' || !hasFields(session)) return jobOf(client, actor, session, options)
     if (!fields) throw new engine.ContentImportError('validation', 'this import has fields, and the file has none', 'file')
-    const { state } = await continueFieldsImport(fieldsOf(client), actor, { id, file: fields.file }, fields.options)
+    const { state } = await fields.parts.continue(client, actor, { id, file: fields.file })
     return { id, state }
   })
 }
@@ -164,14 +155,15 @@ export function publishImport(db: ContentDb, actor: Actor, id: string, options: 
       postgres: (tx) => engine.publishContentImport(tx, actor, journal, authorization, options.onChange, id, commandFor(session, operationId)),
       d1: (d1) => engine.preparePublishContentImportD1(d1, actor, authorization, id, commandFor(session, operationId)),
     }))
-    if (hasFields(session)) await publishFieldsImport(fieldsOf(client), actor, { id }, fieldsOptionsOf(options)!)
+    if (hasFields(session)) await options.fields!.publish(client, actor, { id })
     return { id, state: 'published' }
   })
 }
 
 /**
  * Takes the import back, before or after it was published. After that, everything is as it was, so it refuses when somebody changed
- * something of it since, or uses a type, status or field that came with it.
+ * something of it since, or uses a type, status or field that came with it. A term that came with it stays when another record has it by
+ * now, such as a product, and so do the terms above it.
  */
 export function undoImport(db: ContentDb, actor: Actor, id: string, options: ImportOptions = {}): Promise<ImportJob> {
   const operationId = crypto.randomUUID(), authorization = authorizationOf(options)
@@ -194,7 +186,7 @@ export function undoImport(db: ContentDb, actor: Actor, id: string, options: Imp
         d1: (d1) => engine.prepareReversePublishedContentImportD1(d1, actor, authorization, back, reverse),
       }
     })
-    if (hasFields(session)) await undoFieldsImport(fieldsOf(client), actor, { id }, fieldsOptionsOf(options)!)
+    if (hasFields(session)) await options.fields!.undo(client, actor, { id })
     return { id, state: 'undone' }
   })
 }
@@ -249,7 +241,7 @@ async function takeTurn(db: ContentDb, actor: Actor, id: string, options: Import
 async function jobOf(db: ContentDb, actor: Actor, session: ContentImportSession, options: ImportOptions): Promise<ImportJob> {
   const { id } = session, state = JOB_STATES[session.state]
   if (state !== 'staged' || !hasFields(session)) return { id, state }
-  return { id, state: (await getFieldsImport(fieldsOf(db), actor, { id }, fieldsOptionsOf(options)!))?.state ?? 'applying' }
+  return { id, state: (await options.fields!.get(db, actor, { id }))?.state ?? 'applying' }
 }
 
 const commandFor = (session: ContentImportSession, operationId: string): ContentImportCommand => ({
@@ -259,47 +251,27 @@ const commandFor = (session: ContentImportSession, operationId: string): Content
 })
 
 async function open({ fields: file, ...rest }: ContentArchive, options: ImportOptions) {
-  if (file && !options.fields) throw new engine.ContentImportError('validation', 'the file has fields. Give the option `fields` to bring them, or take `fields` out of the file', 'fields')
+  const { fields: parts, recordType = 'content' } = options, given = file !== undefined && file !== null
+  if (given && !parts) throw new engine.ContentImportError('validation', 'the file has fields. Give the option `fields` to bring them, or take `fields` out of the file', 'fields')
   const bundle: ContentExportBundle = await engine.parseContentImport(new TextEncoder().encode(JSON.stringify(rest)), LIMITS)
-  const entryIds = bundle.entries.map((entry) => (entry as { id: string }).id), ids = new Set(entryIds), recordType = options.fields?.recordType ?? 'content'
+  const entryIds = bundle.entries.map((entry) => (entry as { id: string }).id), ids = new Set(entryIds)
   // The rights that were asked for are those of the entries in the file.
-  if (file && [...file.entities ?? [], ...file.revisions ?? [], ...file.blockDocuments ?? []].some(({ sourceRef }) => sourceRef.entityType === recordType && !ids.has(sourceRef.entityId))) {
+  if (given && parts?.recordsIn(file).some(({ type, id }) => type !== recordType || !ids.has(id))) {
     throw new engine.ContentImportError('validation', 'the file has fields of something that is not one of its entries', 'fields')
   }
-  const fields = file && options.fields ? { file, entryIds, recordType, remap: options.fields.remap ?? {}, options: fieldsOptionsOf(options)! } : undefined
+  const fields = given && parts ? { file, entryIds, recordType, parts } : undefined
   return { bundle, fields, scope: { tenantKey: fields ? SCOPES.withFields : SCOPES.content, typeKeys: bundle.types.map((type) => (type as { key: string }).key) } }
 }
 
-function fieldsOptionsOf({ fields, sanitize }: ImportOptions): FieldsImportOptions | undefined {
-  if (!fields) return undefined
-  const { recordType: _recordType, remap: _remap, ...options } = fields
-  return { ...options, ...(sanitize ? { sanitize } : {}) }
-}
-
-/** Both packages have their tables in the same database. */
-const fieldsOf = (db: ContentDb) => db as unknown as FieldsDb
-
-/**
- * With `keep`, an entry that is here stays as it is, also when it has no fields. With `replace`, it has only the fields and blocks of the file.
- * Nothing of the import is among the entries yet.
- */
-async function entriesHere(
-  db: ContentDb, mappings: ContentImportSession['mappings'], { entryIds, recordType }: { entryIds: readonly string[]; recordType: string }, onConflict: StartImportOptions['onConflict'],
-): Promise<{ keepRecords?: RecordRef[]; replaceRecords?: RecordRef[] }> {
-  if (onConflict !== 'keep' && onConflict !== 'replace') return {}
+/** An entry or term that is here already has another id than in the file, and so can a version. Nothing of the import is among the entries yet. */
+async function partsInput(
+  db: ContentDb, mappings: ContentImportSession['mappings'], { file, entryIds, recordType }: { file: unknown; entryIds: readonly string[]; recordType: string },
+  onConflict: EntryPartsImport['onConflict'],
+): Promise<EntryPartsImport> {
+  const input: EntryPartsImport = { file, onConflict, type: recordType, idHere: (kind, id) => mappings[`${kind}:${id}`] }
+  if (onConflict === 'refuse') return input
   const here = [...await engine.entriesHere(db as Reader, entryIds.map((id) => mappings[`entry:${id}`] ?? id))].map((id) => ({ type: recordType, id }))
-  return onConflict === 'keep' ? { keepRecords: here } : { replaceRecords: here }
-}
-
-/** An entry or term that is here already has another id than in the file, and so can a version. */
-function remapOf(mappings: ContentImportSession['mappings'], { recordType, remap }: { recordType: string; remap: Partial<FieldsImportRemappers> }): Partial<FieldsImportRemappers> {
-  const here = (kind: 'entry' | 'term' | 'revision', id: string) => mappings[`${kind}:${id}`]
-  return {
-    ...remap,
-    entity: async (ref) => ref.entityType === recordType ? { ...ref, entityId: here('entry', ref.entityId) ?? ref.entityId } : remap.entity ? remap.entity(ref) : ref,
-    term: async (ref) => here('term', ref.id) !== undefined ? { ...ref, id: here('term', ref.id)! } : remap.term ? remap.term(ref) : ref,
-    parentRevision: async (id, ref) => here('revision', id) ?? (remap.parentRevision ? remap.parentRevision(id, ref) : id),
-  }
+  return onConflict === 'keep' ? { ...input, keep: here } : { ...input, replace: here }
 }
 
 function dependenciesOf({ sanitize, mayUseMedia }: ImportOptions): engine.ContentImportDependencies {
@@ -319,6 +291,8 @@ const byRights: ContentImportAuthorization = {
       const types = new Map((await resolveContentTypes(db)).map((type) => [type.key, type]))
       for (const { typeKey, branches } of requiredAuthority) {
         for (const branch of branches) assertCan(actor, types.get(typeKey)?.capabilities[branch] ?? `${typeKey}.${branch}`)
+        // The file brings the terms themselves, too.
+        if (branches.includes('manageTerms')) assertCan(actor, 'taxonomy.manage')
       }
     }
     return { policyVersion: 'rights' }

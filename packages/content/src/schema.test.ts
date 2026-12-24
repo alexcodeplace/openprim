@@ -1,24 +1,25 @@
 import { sql } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
+import { taxonomyAssignments, taxonomyTerms } from '@openprim/taxonomy/schema'
 import { pglite } from '../../db/src/postgres/pglite.js'
 import { listEntries } from './entries.js'
 import { moveOldContent } from './move-old-content.js'
-import { contentEntries, contentEntryTerms, contentSchema, contentTerms } from './schema.js'
+import { contentEntries, contentSchema } from './schema.js'
 import { pushSchema } from './tables.js'
 
 const first = { slug: 'a', type: 'post', title: 'T', author: 'u1', lastEditedBy: 'u1' }
 
 describe('content schema', () => {
-  it('fills in the defaults, and gives an address once per type', async () => {
+  it('fills in the defaults, gives an address once per type, and has the tables of the terms', async () => {
     const db = pglite(contentSchema)
     await pushSchema(db as never)
     const [entry] = await db.insert(contentEntries).values(first).returning()
     expect(entry).toMatchObject({ status: 'draft', visibility: 'public', body: '', publishedAt: null })
     await expect(db.insert(contentEntries).values(first)).rejects.toThrow()
 
-    const [term] = await db.insert(contentTerms).values({ taxonomy: 'tag', slug: 'news', name: 'News' }).returning()
-    await db.insert(contentEntryTerms).values({ entryId: entry!.id, termId: term!.id })
-    expect(await db.select().from(contentEntryTerms)).toHaveLength(1)
+    const [term] = await db.insert(taxonomyTerms).values({ taxonomy: 'tag', slug: 'news', name: 'News' }).returning()
+    await db.insert(taxonomyAssignments).values({ entityType: 'content', entityId: entry!.id, termId: term!.id })
+    expect(await db.select().from(taxonomyAssignments)).toHaveLength(1)
   })
 
   it('adds what a table of an earlier version does not have', async () => {

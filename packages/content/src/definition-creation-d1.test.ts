@@ -397,9 +397,9 @@ describe('native D1 compatible content type changes', () => {
     const input = { key: 'book', expectedVersion: 1, patch: { taxonomies: [] }, strategies: rejectStrategies }
     await db.execute(sql`INSERT INTO content_entries (id,slug,type,title,body,status,visibility,author,created_at,updated_at)
       VALUES ('one','one','book','One','','draft','private','admin','2026-01-01','2026-01-01')`)
-    await db.execute(sql`INSERT INTO content_terms (id, taxonomy, slug, name) VALUES ('topic-one', 'topic', 'one', 'One')`)
+    await db.execute(sql`INSERT INTO taxonomy_terms (id, taxonomy, slug, name, created_at) VALUES ('topic-one', 'topic', 'one', 'One', '2026-01-01')`)
     const stale = await preparePreviewContentTypeChangeD1(db, admin, input, typeChangeDeps)
-    await db.execute(sql`INSERT INTO content_entry_terms (entry_id, term_id) VALUES ('one', 'topic-one')`)
+    await db.execute(sql`INSERT INTO taxonomy_assignments (entity_type, entity_id, term_id) VALUES ('content', 'one', 'topic-one')`)
     await expect(db.batch(stale.items)).rejects.toSatisfy(isD1BatchError)
     const current = await preparePreviewContentTypeChangeD1(db, admin, input, typeChangeDeps)
     await db.batch(current.items)
@@ -408,7 +408,7 @@ describe('native D1 compatible content type changes', () => {
     await expect(prepareApplyContentTypeChangeD1(db, admin, {
       impactToken: current.result.token, operationId: 'narrow-book', strategies: rejectStrategies,
     }, typeChangeDeps)).rejects.toMatchObject({ code: 'strategy-conflict' })
-    expect(await db.execute(sql`SELECT term_id FROM content_entry_terms`)).toEqual([{ term_id: 'topic-one' }])
+    expect(await db.execute(sql`SELECT term_id FROM taxonomy_assignments`)).toEqual([{ term_id: 'topic-one' }])
   })
 
   it('fences revocation and outbox failure, and deletes an unreferenced type with a replayable result', async () => {
@@ -462,9 +462,9 @@ describe('native type data migration', () => {
       VALUES ('root','root','book','Root','','draft','private','admin','2026-01-01','2026-01-01',NULL,''),
         ('child','child','book','Child','','review','private','admin','2026-01-01','2026-01-01','root','Retained excerpt'),
         ('other','other','other-type','Other','','draft','private','admin','2026-01-01','2026-01-01',NULL,'')`)
-    await db.execute(sql`INSERT INTO content_terms (id, taxonomy, slug, name) VALUES ('topic-one', 'topic', 'one', 'One'), ('category-one', 'category', 'one', 'One')`)
-    await db.execute(sql`INSERT INTO content_entry_terms (entry_id, term_id) VALUES
-      ('child','topic-one'), ('child','category-one'), ('other','topic-one')`)
+    await db.execute(sql`INSERT INTO taxonomy_terms (id, taxonomy, slug, name, created_at) VALUES ('topic-one', 'topic', 'one', 'One', '2026-01-01'), ('category-one', 'category', 'one', 'One', '2026-01-01')`)
+    await db.execute(sql`INSERT INTO taxonomy_assignments (entity_type, entity_id, term_id) VALUES
+      ('content','child','topic-one'), ('content','child','category-one'), ('content','other','topic-one'), ('product','child','topic-one')`)
     const strategies = [
       { kind: 'mapStatus', mappings: { draft: 'review', review: 'archive' } },
       { kind: 'flattenHierarchy' },
@@ -510,8 +510,9 @@ describe('native type data migration', () => {
       { id: 'child', status: 'archive', revision: 2, parent_id: null, excerpt: 'Retained excerpt' },
       { id: 'root', status: 'review', revision: 1, parent_id: null, excerpt: '' },
     ])
-    expect(await db.execute(sql`SELECT entry_id,term_id FROM content_entry_terms ORDER BY entry_id`)).toEqual([
-      { entry_id: 'child', term_id: 'category-one' }, { entry_id: 'other', term_id: 'topic-one' },
+    expect(await db.execute(sql`SELECT entity_type,entity_id,term_id FROM taxonomy_assignments ORDER BY entity_type,entity_id`)).toEqual([
+      { entity_type: 'content', entity_id: 'child', term_id: 'category-one' }, { entity_type: 'content', entity_id: 'other', term_id: 'topic-one' },
+      { entity_type: 'product', entity_id: 'child', term_id: 'topic-one' },
     ])
     const replay = await prepareApplyContentTypeChangeD1(db, admin, input, typeChangeDeps)
     await db.batch(replay.items)

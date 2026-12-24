@@ -337,8 +337,8 @@ describe.each([['Postgres', postgres], ['D1', d1]] as const)('content import on 
       revisions: [[33, 21], [32, 22], [31, 20]].map(([n, entry]) => ({ id: id(n!), entryId: id(entry!), type: 'book' })),
     }), terms: [term(3, 'topic', null, 0), term(2, 'topic', 3, 1), term(1, 'place', null, 0)] } as unknown as ContentExportBundle
     const state = async () => [
-      await site.query(sql`SELECT id, slug, title FROM content_entries ORDER BY id`), await site.query(sql`SELECT id, parent_id AS parent FROM content_terms ORDER BY id`),
-      await site.query(sql`SELECT entry_id AS entry, term_id AS term FROM content_entry_terms ORDER BY entry_id, term_id`), await site.query(sql`SELECT id, entry_id AS entry FROM content_revisions ORDER BY id`),
+      await site.query(sql`SELECT id, slug, title FROM content_entries ORDER BY id`), await site.query(sql`SELECT id, parent_id AS parent FROM taxonomy_terms ORDER BY id`),
+      await site.query(sql`SELECT entity_id AS entry, term_id AS term FROM taxonomy_assignments ORDER BY entity_id, term_id`), await site.query(sql`SELECT id, entry_id AS entry FROM content_revisions ORDER BY id`),
     ]
     const before = await state(), { plan, session } = await stage(site, bundle, request), published = await site.publish(plan, session)
     expect((await state()).map((rows) => rows.length)).toEqual([3, 3, 6, 4])
@@ -432,6 +432,23 @@ describe.each([['Postgres', postgres], ['D1', d1]] as const)('content import on 
     }
   }, 90_000)
 
+  it('keeps the date of creation of an entry and a term that are here under another id', async () => {
+    const site = await open(), request = { types: ['book'] }, taxonomies = ['topic'], made = '2020-01-02T03:04:05.000Z'
+    const file = (n: number, title: string) => bundleOf({
+      types: [{ key: 'book', taxonomies }], taxonomies, terms: [{ id: id(n + 1), taxonomy: 'topic', name: title }], entries: [{ id: id(n), type: 'book', title, termIds: [id(n + 1)] }],
+    })
+    const rows = async () => [
+      ...await site.query<{ id: string; title: string; made: string }>(sql`SELECT id, title, created_at AS made FROM content_entries`),
+      ...await site.query<{ id: string; title: string; made: string }>(sql`SELECT id, name AS title, created_at AS made FROM taxonomy_terms`),
+    ].map((row) => ({ ...row, made: new Date(row.made).toISOString() }))
+    await importAll(site, await file(1, 'Here'), request)
+    for (const table of ['content_entries', 'taxonomy_terms']) await site.query(sql`UPDATE ${sql.identifier(table)} SET created_at = ${made}`)
+    const { plan, session } = await stage(site, await file(10, 'New'), request), published = await site.publish(plan, session)
+    expect(await rows()).toEqual([{ id: id(1), title: 'New', made }, { id: id(2), title: 'New', made }])
+    expect((await site.reverse(plan, published)).state).toBe('reversed')
+    expect(await rows()).toEqual([{ id: id(1), title: 'Here', made }, { id: id(2), title: 'Here', made }])
+  }, 90_000)
+
   it('asks for the rights on every content type that a changed status or term belongs to', async () => {
     const site = await open(), taxonomies = ['topic'], statuses = [{ key: 'live' }, { key: 'review' }], statusKeys = ['live', 'review']
     await importAll(site, await bundleOf({ types: [{ key: 'page', taxonomies, statusKeys }], statuses, taxonomies, terms: [{ id: id(5), taxonomy: 'topic' }] }), { types: ['page'] })
@@ -478,7 +495,7 @@ it('starts a large import on D1 with few statements, and says the size of one th
   while (session.state !== 'staged') session = await site.resume(bundle, plan, session)
   const staged = site.statements!(), published = await site.publish(plan, session)
   expect(site.statements!() - staged).toBeLessThan(50)
-  const written = async () => (await site.query(sql`SELECT (SELECT COUNT(*) FROM content_terms) AS terms, (SELECT COUNT(*) FROM content_entries) AS entries, (SELECT COUNT(*) FROM content_revisions) AS revisions`))[0]
+  const written = async () => (await site.query(sql`SELECT (SELECT COUNT(*) FROM taxonomy_terms) AS terms, (SELECT COUNT(*) FROM content_entries) AS entries, (SELECT COUNT(*) FROM content_revisions) AS revisions`))[0]
   expect(await written()).toEqual({ terms: 101, entries: 110, revisions: 20 })
   await site.reverse(plan, published)
   expect(await written()).toEqual({ terms: 0, entries: 0, revisions: 0 })
@@ -493,7 +510,7 @@ it('takes back terms with others below them, and finishes an import on D1 whose 
   expect([stored.batches, batches.length]).toEqual([[], 5])
   await site.query(sql`UPDATE content_import_journal SET payload = ${JSON.stringify({ ...stored, batches: batches.map(({ batch, staged }) => ({ batch, beforeImage: staged })) })} WHERE import_id = ${session.id}`)
   await site.query(sql`DELETE FROM content_lifecycle_journal WHERE kind = 'content:import:batch'`)
-  const published = await site.publish(plan, session), count = async () => Number((await site.query<{ count: number }>(sql`SELECT COUNT(*) AS count FROM content_terms`))[0]!.count)
+  const published = await site.publish(plan, session), count = async () => Number((await site.query<{ count: number }>(sql`SELECT COUNT(*) AS count FROM taxonomy_terms`))[0]!.count)
   expect([published.state, await count()]).toEqual(['published', 3])
   expect([(await site.reverse(plan, published)).state, await count()]).toEqual(['reversed', 0])
 }, 120_000)

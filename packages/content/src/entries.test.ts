@@ -407,8 +407,8 @@ describe.each(await bothDatabases())('entries on %s', (database, { db, other, st
       await insert('memo', 'published', 'old-memo')
       await insert("Editor's pick", 'published', 'old-pick')
       const term = crypto.randomUUID()
-      await db.execute(sql`INSERT INTO content_terms (id, taxonomy, slug, name) VALUES (${term}, 'region', 'north', 'North')`)
-      await db.execute(sql`INSERT INTO content_entry_terms (entry_id, term_id) VALUES (${tagged}, ${term})`)
+      await db.execute(sql`INSERT INTO taxonomy_terms (id, taxonomy, slug, name, created_at) VALUES (${term}, 'region', 'north', 'North', '2025-01-01T00:00:00.000Z')`)
+      await db.execute(sql`INSERT INTO taxonomy_assignments (entity_type, entity_id, term_id) VALUES ('content', ${tagged}, ${term})`)
       await expect(listEntries(db, null, { types: ['news'] })).rejects.toMatchObject({ field: 'types' })
 
       const before = await known(), report = { key: 'report', name: 'Report', public: true }

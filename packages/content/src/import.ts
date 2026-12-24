@@ -2,6 +2,8 @@ import { sql, type SQL, type SQLWrapper } from 'drizzle-orm'
 import { SQLiteSyncDialect } from 'drizzle-orm/sqlite-core'
 import { isForbiddenTransferCredential } from './transfer-credentials.js'
 import { d1AssertPreviousChanges, type D1BatchItem, type D1Client, type D1PreparedContribution } from '@openprim/db/d1'
+import { lock } from '@openprim/db/locking'
+import { assignmentWrites, removeAssignments, termsLock } from '@openprim/taxonomy/sql'
 import { isPermissionDeniedError, type Actor } from '@openprim/util/actor'
 import { canonicalContentMigrationHash } from './canonical-hash.js'
 import { bytesOf, D1_ROW_BYTES, deleteRows, fittingRow, insertRows, partsOf, runsOf, updateRows, type RowsPart, type RowsStatement } from './d1-rows.js'
@@ -11,7 +13,7 @@ import { lockContentDefinitions, saveAlong } from './rows.js'
 import { assertActiveContentTransaction, type ContentSchema, type ContentSchemaValue, type ContentTransaction } from './schema.js'
 import type { ContentOperationError } from './headless.js'
 import type { ContentCapabilityAdapters } from './lifecycle.js'
-import type { ContentMediaRef, Sanitize } from './model.js'
+import { ENTITY_TYPE, type ContentMediaRef, type Sanitize } from './model.js'
 
 export interface ContentExportBundle { readonly version:1; readonly generatedAt:string; readonly types:readonly ContentSchemaValue[]; readonly statuses:readonly ContentSchemaValue[]; readonly taxonomies:readonly ContentSchemaValue[]; readonly terms:readonly ContentSchemaValue[]; readonly entries:readonly ContentSchemaValue[]; readonly revisions:readonly ContentSchemaValue[] }
 export interface ContentImportLimits { readonly maxBytes:number;readonly maxDefinitions:number;readonly maxEntries:number;readonly maxRevisions:number;readonly batchSize:number }
@@ -278,7 +280,7 @@ function addBranch(branches:Map<string,Set<ContentImportCapabilityBranch>>,typeK
 export async function assertImportAuthorized(tx:ContentImportReadDb,actor:Actor,authorization:ContentImportAuthorization,action:'plan'|'start'|ContentImportCommandKind,input:ContentImportAuthorizationInput):Promise<string>{try{const result=await authorization.assert(tx,actor,action,input);if(!result||typeof result.policyVersion!=='string'||!result.policyVersion)fail('authorization','import scope is unavailable');return result.policyVersion}catch(error){if(error instanceof ContentImportError)throw error;return fail('authorization',isPermissionDeniedError(error)?error.message:'import scope is unavailable')}}
 interface DefinitionCurrentRow extends Record<string,unknown>{key:string;origin:'code'|'db'|'import';version:number|string;active:boolean;currentRevision:number|string;canonicalHash:string;definition:unknown}
 interface DefinitionVersionRow extends Record<string,unknown>{kind:'type'|'status';key:string;revision:number|string;canonicalHash:string}
-interface TermConflictRow extends Record<string,unknown>{id:string;taxonomy:string;slug:string;name:string;parentId:string|null;depth:number|string}
+interface TermConflictRow extends Record<string,unknown>{id:string;taxonomy:string;slug:string;name:string;parentId:string|null;depth:number|string;pending:unknown}
 interface EntryConflictRow extends Record<string,unknown>{id:string;type:string;slug:string;author:string;status:string;visibility:'public'|'private'|'members'}
 interface RevisionConflictRow extends Record<string,unknown>{id:string;entryId:string}
 function sqlList(values:readonly string[]):SQLWrapper{return sql.join(values.map((value)=>sql`${value}`),sql`, `)}
@@ -316,9 +318,9 @@ async function readDestinationCorpusEvidence(tx:ContentDestinationCorpusReader,s
   const entryRows=[...(await execRowsForList<Record<string,unknown>>(tx,mappedTypeKeys,(list)=>sql`SELECT id,slug,type,title,body,status,visibility,published_at AS "publishedAt",author,created_at AS "createdAt",updated_at AS "updatedAt",parent_id AS "parentId",menu_order AS "menuOrder",template_key AS "templateKey",excerpt,featured_media AS "featuredMedia",comment_status AS "commentStatus",ping_status AS "pingStatus",sticky,format,deleted_at AS "deletedAt",last_edited_by AS "lastEditedBy",type_definition_revision AS "typeDefinitionRevision",status_definition_revision AS "statusDefinitionRevision",host_session_id AS "hostSessionId" FROM content_entries WHERE type IN (${list}) ORDER BY id`))].sort((a,b)=>String(a.id).localeCompare(String(b.id)))
   const entries=Object.freeze(entryRows.map(canonicalEntryRow))
   const entryIds=entryRows.map((row)=>String(row.id))
-  const assignmentRows=entryIds.length?[...(await execRowsForList<Record<string,unknown>>(tx,entryIds,(list)=>sql`SELECT entry_id AS "entryId",term_id AS "termId" FROM content_entry_terms WHERE entry_id IN (${list}) ORDER BY entry_id,term_id`))].sort(CORPUS_ORDER.assignments):[]
+  const assignmentRows=entryIds.length?[...(await execRowsForList<Record<string,unknown>>(tx,entryIds,(list)=>sql`SELECT entity_id AS "entryId",term_id AS "termId" FROM taxonomy_assignments WHERE entity_type='content' AND entity_id IN (${list}) ORDER BY entity_id,term_id`))].sort(CORPUS_ORDER.assignments):[]
   const assignments=Object.freeze(assignmentRows.map(canonicalAssignmentRow))
-  const termRows=taxonomyKeys.length?[...(await execRowsForList<Record<string,unknown>>(tx,taxonomyKeys,(list)=>sql`SELECT id,taxonomy,slug,name,parent_id AS "parentId",depth,created_at AS "createdAt",host_session_id AS "hostSessionId" FROM content_terms WHERE taxonomy IN (${list}) ORDER BY taxonomy,depth,id`))].sort(CORPUS_ORDER.terms):[]
+  const termRows=taxonomyKeys.length?[...(await execRowsForList<Record<string,unknown>>(tx,taxonomyKeys,(list)=>sql`SELECT id,taxonomy,slug,name,parent_id AS "parentId",depth,created_at AS "createdAt",import_id AS "hostSessionId",pending FROM taxonomy_terms WHERE taxonomy IN (${list}) ORDER BY taxonomy,depth,id`))].sort(CORPUS_ORDER.terms):[]
   const terms=Object.freeze(termRows.map(canonicalTermRow))
   const revisionRows=entryIds.length?[...(await execRowsForList<Record<string,unknown>>(tx,entryIds,(list)=>sql`SELECT id,entry_id AS "entryId",title,body,slug,type,term_ids AS "termIds",snapshot,editor,created_at AS "createdAt",host_session_id AS "hostSessionId" FROM content_revisions WHERE entry_id IN (${list}) ORDER BY entry_id,id`))].sort(CORPUS_ORDER.revisions):[]
   const revisions=Object.freeze(revisionRows.map(canonicalRevisionRow))
@@ -418,7 +420,7 @@ async function derivePlan(tx:ContentImportReadDb,actor:Actor,authorization:Conte
   const existingTerms=(corpus.termRows as TermConflictRow[]).filter((row)=>taxonomyKeys.includes(row.taxonomy))
   const termById=new Map(existingTerms.map((row)=>[row.id,row]))
   // A term keeps its id when it moves to another taxonomy, so the ids are looked up everywhere.
-  const newTermIds=parsed.terms.map((item)=>item.id).filter((id)=>!termById.has(id)),movedTerms=newTermIds.length?new Set((await execRowsForList<{id:string}>(tx,newTermIds,(list)=>sql`SELECT id FROM content_terms WHERE id IN (${list})`)).map((row)=>row.id)):new Set<string>()
+  const newTermIds=parsed.terms.map((item)=>item.id).filter((id)=>!termById.has(id)),movedTerms=newTermIds.length?new Set((await execRowsForList<{id:string}>(tx,newTermIds,(list)=>sql`SELECT id FROM taxonomy_terms WHERE id IN (${list})`)).map((row)=>row.id)):new Set<string>()
   const inScope=[...parsed.types.flatMap((item)=>[item.definition,...item.versions.map((version)=>version.definition)]),...shared.storedTypes.filter((type)=>scope.typeKeys.includes(type.key))]
   for(const taxonomy of new Set(parsed.terms.map((item)=>item.taxonomy)))if(!inScope.some((type)=>type.taxonomies.includes(taxonomy)))fail('validation','no content type of this import uses this taxonomy',`taxonomy:${taxonomy}`)
   /** Which item of the file replaces this one. A second one would take its place. */
@@ -429,6 +431,7 @@ async function derivePlan(tx:ContentImportReadDb,actor:Actor,authorization:Conte
     const mappedParent=item.parentId===null?null:(mappings[`term:${item.parentId}`]??item.parentId)
     const byId=termById.get(item.id),byPath=termByPath.get(`${mappedTax}:${mappedParent??''}:${item.slug}`),existing=byId??byPath
     if(movedTerms.has(item.id)||(byId&&byId.taxonomy!==mappedTax)){conflicts.push(conflict('term-conflict',`term ${item.id} belongs to another taxonomy here`,`term:${item.id}`));continue}
+    if(boolValue(existing?.pending)){conflicts.push(conflict('term-conflict',`term ${item.id} is part of another import that is not published yet`,`term:${item.id}`));continue}
     if(byId&&byPath&&byId.id!==byPath.id){conflicts.push(conflict('term-conflict-ambiguous',`term ${item.id} collides by both id and sibling slug`,`term:${item.id}`));continue}
     if(existing&&input.conflictPolicy==='mappedReplacement'){const other=replacedBy.get(`term:${existing.id}`);if(other){conflicts.push(conflict('term-conflict-ambiguous',`terms ${other} and ${item.id} of the file are both term ${existing.id} here`,`term:${item.id}`));continue}replacedBy.set(`term:${existing.id}`,item.id)}
     if(existing){if(input.conflictPolicy==='reject')conflicts.push(conflict('term-conflict',`term ${item.id} conflicts with destination term ${existing.id}`,`term:${item.id}`));else mappings[`term:${item.id}`]=existing.id}
@@ -532,7 +535,7 @@ async function tooBigForD1(parsed: ParsedBundle, plan: ContentImportPlan, corpus
   const compared = planD1CorpusGuards(corpus.snapshot).length + planD1CorpusGuards(published).length
   const tooMany = (what: string, count: number) => count > D1_STATEMENTS ? `this import is too big for D1: ${what} it takes ${count} of ${D1_STATEMENTS} statements` : undefined
   return tooMany('publishing', compared + PUBLISH_STATEMENTS + publishStatements(session, ledger, now).length)
-    ?? tooMany('undoing', compared + REVERSE_STATEMENTS + reverseStatements(session, ledger).length)
+    ?? tooMany('undoing', compared + REVERSE_STATEMENTS + reverseStatements(session, ledger, new Set()).length)
 }
 
 /** What the journal of an import keeps on D1. The batches are rows of their own. */
@@ -702,11 +705,11 @@ interface ReadBefore {
 }
 const readBefore=(tx:ContentImportReadDb,captured?:ReadDefinitionBeforeImage):ReadBefore=>({
   definition:async(kind,key)=>captured?.(kind,key)??currentDefinitionSnapshot(tx,kind,key),
-  term:async(id)=>(await execRows<StoredRow>(tx,sql`SELECT id,taxonomy,slug,name,parent_id AS "parentId",depth,created_at AS "createdAt",host_session_id AS "hostSessionId" FROM content_terms WHERE id=${id}`))[0],
+  term:async(id)=>(await execRows<StoredRow>(tx,sql`SELECT id,taxonomy,slug,name,parent_id AS "parentId",depth,created_at AS "createdAt",import_id AS "hostSessionId" FROM taxonomy_terms WHERE id=${id}`))[0],
   entry:async(id)=>{
     const [found]=await execRows<StoredRow>(tx,sql`SELECT id,slug,type,title,body,status,visibility,published_at AS "publishedAt",author,created_at AS "createdAt",updated_at AS "updatedAt",parent_id AS "parentId",menu_order AS "menuOrder",template_key AS "templateKey",excerpt,featured_media AS "featuredMedia",comment_status AS "commentStatus",ping_status AS "pingStatus",sticky,format,deleted_at AS "deletedAt",last_edited_by AS "lastEditedBy",type_definition_revision AS "typeDefinitionRevision",status_definition_revision AS "statusDefinitionRevision",host_session_id AS "hostSessionId",EXISTS (SELECT 1 FROM content_password_credentials c WHERE c.entry_id=content_entries.id) AS "hasPassword" FROM content_entries WHERE id=${id}`)
     if(!found)return undefined
-    const {hasPassword,...row}=found,terms=await execRows<{termId:string}>(tx,sql`SELECT term_id AS "termId" FROM content_entry_terms WHERE entry_id=${id} ORDER BY term_id`)
+    const {hasPassword,...row}=found,terms=await execRows<{termId:string}>(tx,sql`SELECT term_id AS "termId" FROM taxonomy_assignments WHERE entity_type='content' AND entity_id=${id} ORDER BY term_id`)
     return {row,hasPassword,termIds:terms.map(({termId})=>termId)}
   },
   revision:async(id,entryId)=>{
@@ -872,21 +875,30 @@ async function upsertRows(tx:ContentTransaction,table:string,columns:readonly st
   return new Set((await execRows<{id:string}>(tx,sql`INSERT INTO ${sql.identifier(table)} (${names(columns,(name)=>name)}) VALUES ${sql.join(rows.map((row)=>sql`(${sql.join(row.map((value)=>sql`${value}`),sql`, `)})`),sql`, `)}
     ON CONFLICT (id) DO UPDATE SET ${names(columns.filter((name)=>name!=='id'&&!stays.includes(name)),(name)=>sql`${name} = EXCLUDED.${name}`)} WHERE ${where} RETURNING id`)).map(({id})=>String(id)))
 }
+/** For PostgreSQL. Until the transaction ends, nobody else changes the terms that this import writes, or gives to an entry. */
+async function lockTerms(tx:ContentTransaction,ledger:Ledger):Promise<void>{
+  const taxonomies=new Set<string>(),addThoseOf=(definition:unknown):void=>{for(const taxonomy of array(plain(corpusJson(definition,'type.definition'),'type.definition').taxonomies??[],'type.taxonomies',10000))taxonomies.add(String(taxonomy))}
+  for(const {kind,record} of ledger.flatMap(({staged})=>staged.mutations.map(parseMutation))){
+    if(kind==='term')taxonomies.add(String(mutationAfter(record).taxonomy))
+    if(kind!=='type')continue
+    const {current}=plain(record.before,'type.before');addThoseOf(mutationAfter(record).definition);if(current!==null)addThoseOf(plain(current,'type.before.current').definition)
+  }
+  for(const taxonomy of [...taxonomies].sort())await lock(tx,termsLock(taxonomy))
+}
 /** Publishes on PostgreSQL. The site waits meanwhile, so many rows go together. */
 async function applyStagedMutations(tx:ContentTransaction,session:ContentImportSession,ledger:Ledger):Promise<void>{
   const mutations=writtenBy(ledger),host=session.staging.hostSessionId,afterOf=(kind:ContentImportSection)=>mutations.filter((mutation)=>mutation.kind===kind).map(({record})=>mutationAfter(record))
   for(const mutation of mutations)await applyDefinitionMutation(tx,session,mutation)
   for(const part of inParts(afterOf('term'))){
-    const written=await upsertRows(tx,'content_terms',TERM_COLUMNS,['taxonomy','created_at'],part.map((after)=>termRow(after.id,after,host)),sql`content_terms.taxonomy = EXCLUDED.taxonomy`),missing=part.find(({id})=>!written.has(String(id)))
+    const written=await upsertRows(tx,'taxonomy_terms',TERM_COLUMNS,['taxonomy','created_at'],part.map((after)=>termRow(after.id,after,host)),sql`taxonomy_terms.taxonomy = EXCLUDED.taxonomy`),missing=part.find(({id})=>!written.has(String(id)))
     if(missing)fail('conflict','a term of this import belongs to another taxonomy',`term:${String(missing.id)}`)
   }
   const entries=afterOf('entry')
   for(const part of inParts(entries)){
     const written=await upsertRows(tx,'content_entries',ENTRY_COLUMNS,['created_at'],part.map((after)=>entryRow(after.id,after,host)),sql`content_entries.type IN (${sqlList(session.scope.typeKeys)})`),missing=part.find(({id})=>!written.has(String(id)))
     if(missing)fail('conflict','an entry of this import belongs to a content type outside its scope',`entry:${String(missing.id)}`)
-    await tx.execute(sql`DELETE FROM content_entry_terms WHERE entry_id IN (${sqlList(part.map(({id})=>String(id)))})`)
   }
-  for(const part of inParts(entries.flatMap(({id,termIds})=>assignmentsOf(id,termIds))))await tx.execute(sql`INSERT INTO content_entry_terms (entry_id,term_id) VALUES ${sql.join(part.map(([entryId,termId])=>sql`(${entryId},${termId})`),sql`, `)} ON CONFLICT (entry_id,term_id) DO NOTHING`)
+  for(const query of assignmentWrites('postgres',ENTITY_TYPE,entries.map(({id,termIds})=>({id:uuid(id,'entry.id'),termIds:termIdsOf(termIds)}))))await tx.execute(query)
   for(const part of inParts(afterOf('revision')))await upsertRows(tx,'content_revisions',REVISION_COLUMNS,[],part.map((after)=>revisionRow(after.id,after,host)),sql`TRUE`)
 }
 
@@ -906,14 +918,22 @@ async function restoreDefinitionMutation(tx:ContentTransaction,session:ContentIm
   else await tx.execute(sql`INSERT INTO content_status_definitions (key,origin,version,active,current_revision,canonical_hash,definition,shadowed_db_version,host_session_id,created_at,updated_at) VALUES (${keyValue},${origin},${version},${active},${revision},${hash},${JSON.stringify(definition)},${shadow},${host},${createdAt},${updatedAt}) ON CONFLICT (key) DO UPDATE SET origin=EXCLUDED.origin,version=EXCLUDED.version,active=EXCLUDED.active,current_revision=EXCLUDED.current_revision,canonical_hash=EXCLUDED.canonical_hash,definition=EXCLUDED.definition,shadowed_db_version=EXCLUDED.shadowed_db_version,host_session_id=EXCLUDED.host_session_id,created_at=EXCLUDED.created_at,updated_at=EXCLUDED.updated_at`)
   return true
 }
+/** The terms that came with this import and that something else has by now, and those above them. They stay when the import is taken back. */
+async function termsInUse(db:ContentImportReadDb,ledger:Ledger,host:string):Promise<ReadonlySet<string>>{
+  const kept=new Set<string>(),parentOf=new Map(writtenBy(ledger).filter(({kind,record})=>kind==='term'&&mutationBefore(record)===null).map(({record})=>{const {id,parentId}=mutationAfter(record);return [String(id),orNull(parentId)] as const}))
+  const used=await execRows<{id:string}>(db,sql`SELECT DISTINCT term_id AS id FROM taxonomy_assignments WHERE term_id IN (SELECT id FROM taxonomy_terms WHERE import_id=${host})
+    AND NOT (entity_type=${ENTITY_TYPE} AND entity_id IN (SELECT CAST(id AS text) FROM content_entries WHERE host_session_id=${host}))`)
+  for(const {id} of used)for(let at:string|null=String(id);at!==null&&parentOf.has(at)&&!kept.has(at);at=parentOf.get(at)??null)kept.add(at)
+  return kept
+}
 async function restoreTermMutation(tx:ContentTransaction,session:ContentImportSession,mutation:ParsedMutation):Promise<boolean>{
   if(mutation.kind==='taxonomy')return true
   if(mutation.kind!=='term')return false
   if(mutation.action==='preserve')return true
   const destId=uuid(mutation.record.destId,'term.destId'),before=mutationBefore(mutation.record)
-  if(before===null){await tx.execute(sql`DELETE FROM content_terms WHERE id=${destId} AND host_session_id=${session.staging.hostSessionId}`);return true}
+  if(before===null){await tx.execute(sql`DELETE FROM taxonomy_terms WHERE id=${destId} AND import_id=${session.staging.hostSessionId}`);return true}
   const row=plain(before,'term.before'),taxonomy=key(row.taxonomy,'term.before.taxonomy'),slug=boundedString(row.slug,'term.before.slug',256),name=boundedString(row.name,'term.before.name',512),parentId=row.parentId===null?null:uuid(row.parentId,'term.before.parentId'),depth=nonnegative(Number(row.depth),'term.before.depth'),createdAt=corpusDate(row.createdAt,'term.before.createdAt'),host=row.hostSessionId===null||row.hostSessionId===undefined?null:String(row.hostSessionId)
-  await tx.execute(sql`INSERT INTO content_terms (id,taxonomy,slug,name,parent_id,depth,created_at,host_session_id) VALUES (${destId},${taxonomy},${slug},${name},${parentId},${depth},${createdAt},${host}) ON CONFLICT (id) DO UPDATE SET taxonomy=EXCLUDED.taxonomy,slug=EXCLUDED.slug,name=EXCLUDED.name,parent_id=EXCLUDED.parent_id,depth=EXCLUDED.depth,created_at=EXCLUDED.created_at,host_session_id=EXCLUDED.host_session_id`)
+  await tx.execute(sql`INSERT INTO taxonomy_terms (id,taxonomy,slug,name,parent_id,depth,created_at,import_id) VALUES (${destId},${taxonomy},${slug},${name},${parentId},${depth},${createdAt},${host}) ON CONFLICT (id) DO UPDATE SET taxonomy=EXCLUDED.taxonomy,slug=EXCLUDED.slug,name=EXCLUDED.name,parent_id=EXCLUDED.parent_id,depth=EXCLUDED.depth,created_at=EXCLUDED.created_at,import_id=EXCLUDED.import_id`)
   return true
 }
 
@@ -921,11 +941,11 @@ async function restoreEntryMutation(tx:ContentTransaction,session:ContentImportS
   if(mutation.kind!=='entry')return false
   if(mutation.action==='preserve')return true
   const destId=uuid(mutation.record.destId,'entry.destId'),before=mutationBefore(mutation.record)
-  if(before===null){await tx.execute(sql`DELETE FROM content_entries WHERE id=${destId} AND host_session_id=${session.staging.hostSessionId}`);return true}
-  const row=plain(before,'entry.before'),slug=boundedString(row.slug,'entry.before.slug',256),type=key(row.type,'entry.before.type'),title=typeof row.title==='string'?row.title:fail('integrity','entry before title is invalid'),body=typeof row.body==='string'?row.body:fail('integrity','entry before body is invalid'),status=key(row.status,'entry.before.status'),visibility=row.visibility,publishedAt=row.publishedAt===null?null:corpusDate(row.publishedAt,'entry.before.publishedAt'),author=boundedString(row.author,'entry.before.author',512),createdAt=corpusDate(row.createdAt,'entry.before.createdAt'),updatedAt=corpusDate(row.updatedAt,'entry.before.updatedAt'),parentId=row.parentId===null?null:uuid(row.parentId,'entry.before.parentId'),menuOrder=nonnegative(Number(row.menuOrder),'entry.before.menuOrder'),templateKey=row.templateKey===null?null:boundedString(row.templateKey,'entry.before.templateKey',256),excerpt=typeof row.excerpt==='string'?row.excerpt:fail('integrity','entry before excerpt is invalid'),commentStatus=row.commentStatus,pingStatus=row.pingStatus,sticky=boolValue(row.sticky),format=row.format===null?null:boundedString(row.format,'entry.before.format',128),deletedAt=row.deletedAt===null?null:corpusDate(row.deletedAt,'entry.before.deletedAt'),lastEditedBy=boundedString(row.lastEditedBy,'entry.before.lastEditedBy',512),typeRevision=positive(Number(row.typeDefinitionRevision),'entry.before.typeDefinitionRevision'),statusRevision=positive(Number(row.statusDefinitionRevision),'entry.before.statusDefinitionRevision'),host=row.hostSessionId===null||row.hostSessionId===undefined?null:String(row.hostSessionId),featuredMedia=nullableJson(row.featuredMedia),beforeTerms=array(mutation.record.beforeTermIds??[],'entry.beforeTermIds',10000).map((value,index)=>uuid(value,`entry.beforeTermIds.${index}`))
+  if(before===null){await tx.execute(removeAssignments(ENTITY_TYPE,[destId]));await tx.execute(sql`DELETE FROM content_entries WHERE id=${destId} AND host_session_id=${session.staging.hostSessionId}`);return true}
+  const row=plain(before,'entry.before'),slug=boundedString(row.slug,'entry.before.slug',256),type=key(row.type,'entry.before.type'),title=typeof row.title==='string'?row.title:fail('integrity','entry before title is invalid'),body=typeof row.body==='string'?row.body:fail('integrity','entry before body is invalid'),status=key(row.status,'entry.before.status'),visibility=row.visibility,publishedAt=row.publishedAt===null?null:corpusDate(row.publishedAt,'entry.before.publishedAt'),author=boundedString(row.author,'entry.before.author',512),createdAt=corpusDate(row.createdAt,'entry.before.createdAt'),updatedAt=corpusDate(row.updatedAt,'entry.before.updatedAt'),parentId=row.parentId===null?null:uuid(row.parentId,'entry.before.parentId'),menuOrder=nonnegative(Number(row.menuOrder),'entry.before.menuOrder'),templateKey=row.templateKey===null?null:boundedString(row.templateKey,'entry.before.templateKey',256),excerpt=typeof row.excerpt==='string'?row.excerpt:fail('integrity','entry before excerpt is invalid'),commentStatus=row.commentStatus,pingStatus=row.pingStatus,sticky=boolValue(row.sticky),format=row.format===null?null:boundedString(row.format,'entry.before.format',128),deletedAt=row.deletedAt===null?null:corpusDate(row.deletedAt,'entry.before.deletedAt'),lastEditedBy=boundedString(row.lastEditedBy,'entry.before.lastEditedBy',512),typeRevision=positive(Number(row.typeDefinitionRevision),'entry.before.typeDefinitionRevision'),statusRevision=positive(Number(row.statusDefinitionRevision),'entry.before.statusDefinitionRevision'),host=row.hostSessionId===null||row.hostSessionId===undefined?null:String(row.hostSessionId),featuredMedia=nullableJson(row.featuredMedia),beforeTerms=termIdsOf(mutation.record.beforeTermIds)
   if(visibility!=='public'&&visibility!=='private'&&visibility!=='members')fail('integrity','entry before visibility is invalid');if(commentStatus!=='open'&&commentStatus!=='closed')fail('integrity','entry before comment status is invalid');if(pingStatus!=='open'&&pingStatus!=='closed')fail('integrity','entry before ping status is invalid')
   await tx.execute(sql`INSERT INTO content_entries (id,slug,type,title,body,status,visibility,published_at,author,created_at,updated_at,parent_id,menu_order,template_key,excerpt,featured_media,comment_status,ping_status,sticky,format,deleted_at,last_edited_by,type_definition_revision,status_definition_revision,host_session_id) VALUES (${destId},${slug},${type},${title},${body},${status},${visibility},${publishedAt},${author},${createdAt},${updatedAt},${parentId},${menuOrder},${templateKey},${excerpt},${featuredMedia},${commentStatus},${pingStatus},${sticky},${format},${deletedAt},${lastEditedBy},${typeRevision},${statusRevision},${host}) ON CONFLICT (id) DO UPDATE SET slug=EXCLUDED.slug,type=EXCLUDED.type,title=EXCLUDED.title,body=EXCLUDED.body,status=EXCLUDED.status,visibility=EXCLUDED.visibility,published_at=EXCLUDED.published_at,author=EXCLUDED.author,created_at=EXCLUDED.created_at,updated_at=EXCLUDED.updated_at,parent_id=EXCLUDED.parent_id,menu_order=EXCLUDED.menu_order,template_key=EXCLUDED.template_key,excerpt=EXCLUDED.excerpt,featured_media=EXCLUDED.featured_media,comment_status=EXCLUDED.comment_status,ping_status=EXCLUDED.ping_status,sticky=EXCLUDED.sticky,format=EXCLUDED.format,deleted_at=EXCLUDED.deleted_at,last_edited_by=EXCLUDED.last_edited_by,type_definition_revision=EXCLUDED.type_definition_revision,status_definition_revision=EXCLUDED.status_definition_revision,host_session_id=EXCLUDED.host_session_id`)
-  await tx.execute(sql`DELETE FROM content_entry_terms WHERE entry_id=${destId}`);for(const termId of beforeTerms)await tx.execute(sql`INSERT INTO content_entry_terms (entry_id,term_id) VALUES (${destId},${termId}) ON CONFLICT (entry_id,term_id) DO NOTHING`)
+  for(const query of assignmentWrites('postgres',ENTITY_TYPE,[{id:destId,termIds:beforeTerms}]))await tx.execute(query)
   return true
 }
 async function restoreRevisionMutation(tx:ContentTransaction,session:ContentImportSession,mutation:ParsedMutation):Promise<boolean>{
@@ -974,6 +994,8 @@ function changingCorpus(snapshot:ContentDestinationCorpusSnapshot){
   }
 }
 function projectTermsToTaxonomies(terms:readonly ContentSchemaValue[],taxonomyKeys:readonly string[]):readonly ContentSchemaValue[]{const visible=new Set(taxonomyKeys);return Object.freeze(terms.filter((value)=>visible.has(String(plain(value,'corpus.term').taxonomy))))}
+/** What a replaced term or entry looks like: its date of creation stays, as when it is written. */
+const keepingCreatedAt=(here:ContentSchemaValue|undefined,after:Record<string,unknown>):Record<string,unknown>=>here===undefined?after:{...after,createdAt:plain(here,'corpus.row').createdAt}
 function predictPostPublishSnapshot(snapshot:ContentDestinationCorpusSnapshot,ledger:readonly {batch:number;staged:StagedBatch}[],session:ContentImportSession):ContentDestinationCorpusSnapshot{
   const corpus=changingCorpus(snapshot),hostSessionId=session.staging.hostSessionId
   for(const mutation of writtenBy(ledger)){
@@ -985,8 +1007,8 @@ function predictPostPublishSnapshot(snapshot:ContentDestinationCorpusSnapshot,le
       if(mutation.action==='shadow')definitions.put(definitionKey,schemaValue({...plain(required(definitions.get(definitionKey),'integrity','shadow mutation has no destination definition'),'definition'),shadowedDbVersion:Number(after.version)}))
       else definitions.put(definitionKey,schemaValue({key:definitionKey,origin:'import',version:Number(after.version),active:boolValue(after.active),currentRevision:Number(after.revision),canonicalHash:String(after.canonicalHash),definition:after.definition,shadowedDbVersion:null}))
     }
-    else if(mutation.kind==='term')corpus.terms.put(id,schemaValue({...after,hostSessionId}))
-    else if(mutation.kind==='entry'){corpus.entries.put(id,schemaValue({...after,hostSessionId,termIds:undefined}));corpus.assign(id,array(after.termIds,'entry.termIds',10000))}
+    else if(mutation.kind==='term')corpus.terms.put(id,schemaValue({...keepingCreatedAt(corpus.terms.get(id),after),hostSessionId}))
+    else if(mutation.kind==='entry'){corpus.entries.put(id,schemaValue({...keepingCreatedAt(corpus.entries.get(id),after),hostSessionId,termIds:undefined}));corpus.assign(id,array(after.termIds,'entry.termIds',10000))}
     else corpus.revisions.put(id,schemaValue({id,entryId:after.entryId,title:after.title,body:after.body,slug:after.slug,type:after.type,termIds:after.termIds,snapshot:after.snapshot??null,editor:after.editor,createdAt:after.createdAt,hostSessionId}))
   }
   return corpus.snapshot()
@@ -1029,16 +1051,18 @@ function insertedDefinitionVersions(mutation:ParsedMutation):readonly unknown[]{
 type Ledger = readonly {readonly staged:StagedBatch}[]
 /** The statements of a batch, apart from those that compare what is here and those that write the import. */
 const PUBLISH_STATEMENTS=3,REVERSE_STATEMENTS=9
-const TERM_COLUMNS=['id','taxonomy','slug','name','parent_id','depth','created_at','host_session_id'] as const
+const TERM_COLUMNS=['id','taxonomy','slug','name','parent_id','depth','created_at','import_id','pending'] as const
 const ENTRY_COLUMNS=['id','slug','type','title','body','status','visibility','published_at','author','updated_at','parent_id','menu_order','template_key','excerpt','featured_media','comment_status','ping_status','sticky','format','deleted_at','last_edited_by','type_definition_revision','status_definition_revision','host_session_id','created_at'] as const
 const REVISION_COLUMNS=['id','entry_id','title','body','slug','type','term_ids','snapshot','editor','created_at','host_session_id'] as const
 type StoredValue=string|number|boolean|null
 const orNull=(value:unknown):string|null=>value===null||value===undefined?null:String(value)
-const termRow=(id:unknown,row:Record<string,unknown>,host:string|null):readonly StoredValue[]=>[uuid(id,'term.id'),String(row.taxonomy),String(row.slug),String(row.name),orNull(row.parentId),nonnegative(Number(row.depth),'term.depth'),String(row.createdAt),host]
+const termRow=(id:unknown,row:Record<string,unknown>,host:string|null):readonly StoredValue[]=>[uuid(id,'term.id'),String(row.taxonomy),String(row.slug),String(row.name),orNull(row.parentId),nonnegative(Number(row.depth),'term.depth'),String(row.createdAt),host,false]
 const entryRow=(id:unknown,row:Record<string,unknown>,host:string|null):readonly StoredValue[]=>[uuid(id,'entry.id'),String(row.slug),String(row.type),String(row.title),String(row.body),String(row.status),String(row.visibility),orNull(row.publishedAt),String(row.author),String(row.updatedAt),orNull(row.parentId),Number(row.menuOrder),orNull(row.templateKey),String(row.excerpt),nullableJson(corpusJson(row.featuredMedia??null,'entry.featuredMedia')),String(row.commentStatus),String(row.pingStatus),boolValue(row.sticky),orNull(row.format),orNull(row.deletedAt),String(row.lastEditedBy),Number(row.typeDefinitionRevision),Number(row.statusDefinitionRevision),host,String(row.createdAt)]
 const revisionRow=(id:unknown,row:Record<string,unknown>,host:string|null):readonly StoredValue[]=>[uuid(id,'revision.id'),uuid(row.entryId,'revision.entryId'),String(row.title),String(row.body),String(row.slug),String(row.type),JSON.stringify(array(corpusJson(row.termIds,'revision.termIds'),'revision.termIds',10000)),nullableJson(corpusJson(row.snapshot??null,'revision.snapshot')),String(row.editor),String(row.createdAt),host]
 const previousHost=(row:Record<string,unknown>):string|null=>orNull(row.hostSessionId)
-const assignmentsOf=(id:unknown,termIds:unknown):readonly (readonly StoredValue[])[]=>array(termIds??[],'entry.termIds',10000).map((termId)=>[uuid(id,'entry.id'),uuid(termId,'entry.termId')])
+const termIdsOf=(termIds:unknown):readonly string[]=>array(termIds??[],'entry.termIds',10000).map((termId)=>uuid(termId,'entry.termId'))
+const ASSIGNMENT_COLUMNS=['entity_type','entity_id','term_id'] as const
+const assignmentsOf=(id:unknown,termIds:unknown):readonly (readonly StoredValue[])[]=>termIdsOf(termIds).map((termId)=>[ENTITY_TYPE,uuid(id,'entry.id'),termId])
 const writtenBy=(ledger:Ledger):readonly ParsedMutation[]=>ledger.flatMap(({staged})=>staged.mutations.map(parseMutation)).filter(({action})=>action!=='preserve'&&action!=='noop')
 
 /** Collects statements. A checked one has to change exactly as many rows as it should. */
@@ -1067,8 +1091,8 @@ function publishStatements(session:ContentImportSession,ledger:Ledger,now:string
   }
   for(const run of runsOf(of('term'),({action})=>action)){
     const rows=run.map(({record})=>{const after=mutationAfter(record);return termRow(after.id,after,host)})
-    if(run[0]!.action==='create')all(insertRows('content_terms',TERM_COLUMNS,rows))
-    else {const columns=TERM_COLUMNS.filter((name)=>name!=='created_at');allChecked(updateRows('content_terms',columns,rows.map((row)=>row.filter((_,index)=>TERM_COLUMNS[index]!=='created_at')),sql`content_terms.taxonomy = json_extract(given.value, '$[1]')`))}
+    if(run[0]!.action==='create')all(insertRows('taxonomy_terms',TERM_COLUMNS,rows))
+    else {const columns=TERM_COLUMNS.filter((name)=>name!=='created_at');allChecked(updateRows('taxonomy_terms',columns,rows.map((row)=>row.filter((_,index)=>TERM_COLUMNS[index]!=='created_at')),sql`taxonomy_terms.taxonomy = json_extract(given.value, '$[1]')`))}
   }
   const entries=of('entry'),replaced=entries.filter(({action})=>action!=='create')
   for(const run of runsOf(entries,({action})=>action)){
@@ -1078,7 +1102,7 @@ function publishStatements(session:ContentImportSession,ledger:Ledger,now:string
     else allChecked(updateRows('content_entries',ENTRY_COLUMNS.slice(0,-1),rows.map((row)=>row.slice(0,-1)),sql`content_entries.type IN (SELECT value FROM json_each(${JSON.stringify(session.scope.typeKeys)}))`))
   }
   forgetAssignments(replaced.map(({record})=>({id:mutationAfter(record).id,terms:record.beforeTermIds})),checked)
-  all(insertRows('content_entry_terms',['entry_id','term_id'],entries.flatMap(({record})=>{const after=mutationAfter(record);return assignmentsOf(after.id,after.termIds)})))
+  all(insertRows('taxonomy_assignments',ASSIGNMENT_COLUMNS,entries.flatMap(({record})=>{const after=mutationAfter(record);return assignmentsOf(after.id,after.termIds)})))
   for(const run of runsOf(of('revision'),({action})=>action)){
     const rows=run.map(({record})=>{const after=mutationAfter(record);return revisionRow(after.id,after,host)})
     if(run[0]!.action==='create')all(insertRows('content_revisions',REVISION_COLUMNS,rows))
@@ -1089,24 +1113,26 @@ function publishStatements(session:ContentImportSession,ledger:Ledger,now:string
 
 /** Takes the terms away from entries, and checks that these were as many as expected. */
 function forgetAssignments(entries:readonly {id:unknown;terms:unknown}[],checked:(query:SQLWrapper,expected?:number)=>void):void{
-  for(const run of partsOf(entries.map(({id,terms})=>[uuid(id,'entry.id'),array(terms??[],'entry.termIds',10000).length])))checked(sql`DELETE FROM content_entry_terms WHERE entry_id IN (SELECT json_extract(value,'$[0]') FROM json_each(${run.json}))`,(JSON.parse(run.json) as [string,number][]).reduce((sum,[,count])=>sum+count,0))
+  for(const run of partsOf(entries.map(({id,terms})=>[uuid(id,'entry.id'),array(terms??[],'entry.termIds',10000).length])))checked(sql`DELETE FROM taxonomy_assignments WHERE entity_type='content' AND entity_id IN (SELECT json_extract(value,'$[0]') FROM json_each(${run.json}))`,(JSON.parse(run.json) as [string,number][]).reduce((sum,[,count])=>sum+count,0))
 }
 
-/** The statements that take a published import back, from the end to the start. */
-function reverseStatements(session:ContentImportSession,ledger:Ledger):readonly SQLWrapper[]{
+/** The statements that take a published import back, from the end to the start. The terms in `kept` stay. */
+function reverseStatements(session:ContentImportSession,ledger:Ledger,kept:ReadonlySet<string>):readonly SQLWrapper[]{
   const {statements,checked,all,allChecked}=collected(),host=session.staging.hostSessionId,mutations=[...writtenBy(ledger)].reverse(),of=(kind:ContentImportSection)=>mutations.filter((mutation)=>mutation.kind===kind)
   const isNew=({record}:ParsedMutation):boolean=>mutationBefore(record)===null,beforeOf=({record}:ParsedMutation):Record<string,unknown>=>plain(mutationBefore(record),'mutation.before'),idOf=({record}:ParsedMutation):string=>uuid(record.destId,'mutation.destId')
   const takeBack=(table:string,columns:readonly string[],run:readonly ParsedMutation[],row:(id:unknown,row:Record<string,unknown>,host:string|null)=>readonly StoredValue[]):void=>{
-    const mine=sql`${sql.identifier(table)}.host_session_id = ${host}`
-    allChecked(isNew(run[0]!)?deleteRows(table,'id',run.map(idOf),mine):updateRows(table,columns,run.map((mutation)=>{const before=beforeOf(mutation);return row(idOf(mutation),before,previousHost(before))}),mine))
+    const mine=sql`${sql.identifier(table)}.${sql.identifier(columns.includes('import_id')?'import_id':'host_session_id')} = ${host}`
+    // Somebody can give a term to a record until the batch runs. Then it stops here and is planned again.
+    const unused=table==='taxonomy_terms'?sql` AND NOT EXISTS (SELECT 1 FROM taxonomy_assignments WHERE term_id = taxonomy_terms.id)`:sql.empty()
+    allChecked(isNew(run[0]!)?deleteRows(table,'id',run.map(idOf),sql`${mine}${unused}`):updateRows(table,columns,run.map((mutation)=>{const before=beforeOf(mutation);return row(idOf(mutation),before,previousHost(before))}),mine))
   }
   for(const run of runsOf(of('revision'),isNew))takeBack('content_revisions',REVISION_COLUMNS,run,revisionRow)
   const entries=of('entry')
   forgetAssignments(entries.map((mutation)=>({id:idOf(mutation),terms:mutationAfter(mutation.record).termIds})),checked)
   for(const run of runsOf(entries,isNew))takeBack('content_entries',ENTRY_COLUMNS,run,entryRow)
-  all(insertRows('content_entry_terms',['entry_id','term_id'],entries.filter((mutation)=>!isNew(mutation)).flatMap((mutation)=>assignmentsOf(idOf(mutation),mutation.record.beforeTermIds))))
+  all(insertRows('taxonomy_assignments',ASSIGNMENT_COLUMNS,entries.filter((mutation)=>!isNew(mutation)).flatMap((mutation)=>assignmentsOf(idOf(mutation),mutation.record.beforeTermIds))))
   // A term that still has another one below it cannot go, so each level is a statement of its own.
-  for(const run of runsOf(of('term'),(mutation)=>isNew(mutation)?Number(mutationAfter(mutation.record).depth):-1))takeBack('content_terms',TERM_COLUMNS,run,termRow)
+  for(const run of runsOf(of('term').filter((mutation)=>!kept.has(idOf(mutation))),(mutation)=>isNew(mutation)?Number(mutationAfter(mutation.record).depth):-1))takeBack('taxonomy_terms',TERM_COLUMNS,run,termRow)
   for(const mutation of [...of('status'),...of('type')])reverseDefinition(mutation,host,checked)
   return statements
 }
@@ -1173,8 +1199,9 @@ export async function publishContentImport(tx:ContentTransaction,actor:Actor,jou
   if(claim.kind==='conflict')throw new ContentImportError('conflict','operation id was already used for another import command');if(claim.kind==='replay')return claim.session
   const session=claim.session;if(!session)throw new ContentImportError('integrity','publish claim did not return session');if(session.state!=='staged'||session.nextSection!==null||session.nextOffset!==0)fail('stale-journal','import is not staged for publication')
   await lockContentDefinitions(tx,'type');await lockContentDefinitions(tx,'status')
+  const ledger=await readValidatedLedger(tx,journal,session);await lockTerms(tx,ledger)
   if(await destinationCorpusVersion(tx,session.scope)!==session.destinationCorpusVersion)fail('stale-plan','destination corpus changed after staging')
-  const ledger=await readValidatedLedger(tx,journal,session),counts=affectedCounts(ledger),predictedPublishedCorpus=await predictPublishedContentImportCorpus(tx,session)
+  const counts=affectedCounts(ledger),predictedPublishedCorpus=await predictPublishedContentImportCorpus(tx,session)
   await assertNoneLeftBehind(tx,statusesChangedBy('publish',ledger),session.scope)
   await assertTextsMayBeReplaced(tx,actor,authorization,'publish',session,ledger)
   await applyStagedMutations(tx,session,ledger)
@@ -1296,8 +1323,8 @@ function d1CorpusSections(snapshot:ContentDestinationCorpusSnapshot):readonly Co
     {rows:snapshot.statuses,table:sql`content_status_definitions`,scope:sql`TRUE`,key:sql`key = ${expected('key')}`,row:definition},
     {rows:snapshot.versions,table:sql`content_definition_versions`,scope:sql`(definition_kind||':'||definition_key) ${among([...snapshot.mappedTypeKeys.map((value)=>`type:${value}`),...snapshot.statusKeys.map((value)=>`status:${value}`)])}`,key:sql`definition_kind = ${expected('kind')} AND definition_key = ${expected('key')} AND revision = ${expected('revision')}`,row:sql`json_object('canonicalHash',canonical_hash,'createdAt',created_at,'definition',json(definition),'key',definition_key,'kind',definition_kind,'origin',origin,'revision',revision)`},
     {rows:snapshot.entries,table:sql`content_entries`,scope:sql`type ${types}`,key:sql`id = ${expected('id')}`,row:sql`json_object('author',author,'body',body,'commentStatus',comment_status,'createdAt',created_at,'deletedAt',deleted_at,'excerpt',excerpt,'featuredMedia',CASE WHEN featured_media IS NULL THEN NULL ELSE json(featured_media) END,'format',format,'hostSessionId',host_session_id,'id',id,'lastEditedBy',last_edited_by,'menuOrder',menu_order,'parentId',parent_id,'pingStatus',ping_status,'publishedAt',published_at,'slug',slug,'status',status,'sticky',json(CASE WHEN sticky THEN 'true' ELSE 'false' END),'statusDefinitionRevision',status_definition_revision,'templateKey',template_key,'title',title,'type',type,'typeDefinitionRevision',type_definition_revision,'updatedAt',updated_at,'visibility',visibility)`},
-    {rows:snapshot.assignments,table:sql`content_entry_terms`,scope:ofEntries,key:sql`entry_id = ${expected('entryId')} AND term_id = ${expected('termId')}`,row:sql`json_object('entryId',entry_id,'termId',term_id)`},
-    {rows:snapshot.terms,table:sql`content_terms`,scope:sql`taxonomy ${among(snapshot.taxonomyKeys)}`,key:sql`id = ${expected('id')}`,row:sql`json_object('createdAt',created_at,'depth',depth,'hostSessionId',host_session_id,'id',id,'name',name,'parentId',parent_id,'slug',slug,'taxonomy',taxonomy)`},
+    {rows:snapshot.assignments,table:sql`taxonomy_assignments`,scope:sql`entity_type = 'content' AND entity_id IN (SELECT id FROM content_entries WHERE type ${types})`,key:sql`entity_id = ${expected('entryId')} AND term_id = ${expected('termId')}`,row:sql`json_object('entryId',entity_id,'termId',term_id)`},
+    {rows:snapshot.terms,table:sql`taxonomy_terms`,scope:sql`taxonomy ${among(snapshot.taxonomyKeys)}`,key:sql`id = ${expected('id')}`,row:sql`json_object('createdAt',created_at,'depth',depth,'hostSessionId',import_id,'id',id,'name',name,'parentId',parent_id,'slug',slug,'taxonomy',taxonomy)`},
     {rows:snapshot.revisions,table:sql`content_revisions`,scope:ofEntries,key:sql`id = ${expected('id')}`,row:sql`json_object('body',body,'createdAt',created_at,'editor',editor,'entryId',entry_id,'hostSessionId',host_session_id,'id',id,'slug',slug,'snapshot',CASE WHEN snapshot IS NULL THEN NULL ELSE json(snapshot) END,'termIds',json(term_ids),'title',title,'type',type)`},
   ]
 }
@@ -1373,8 +1400,9 @@ export async function prepareReversePublishedContentImportD1(db:ContentImportD1P
   const payload=rowJson(row.payload),storedPayload=JSON.stringify(schemaValue(payload)),reversing:ContentImportSession=Object.freeze({...session,state:'reversing',journalVersion:String(Number(session.journalVersion)+1),nextSection:null,nextOffset:0}),result:ContentImportSession=Object.freeze({...reversing,state:'reversed',journalVersion:String(Number(session.journalVersion)+2)})
   const reversingPayload=JSON.stringify(schemaValue({...payload,session:reversing})),resultPayload=JSON.stringify(schemaValue({...payload,session:result})),pendingPayload=JSON.stringify(schemaValue({kind:'reversePublished',commandHash,principalScope:scope})),committedPayload=JSON.stringify(schemaValue({kind:'reversePublished',commandHash,principalScope:scope,session:result})),now=new Date().toISOString()
   const publishedCorpusGuards = planD1CorpusGuards(publishedSnapshot)
-  const restoredCorpusGuards = planD1CorpusGuards(restoredSnapshot)
-  const writes = reverseStatements(session, ledger)
+  const kept = await termsInUse(db, ledger, session.staging.hostSessionId), isKept = (term: ContentSchemaValue) => kept.has(String(plain(term, 'corpus.term').id))
+  const restoredCorpusGuards = planD1CorpusGuards({ ...restoredSnapshot, terms: projectTermsToTaxonomies([...restoredSnapshot.terms, ...publishedSnapshot.terms.filter(isKept)], restoredSnapshot.taxonomyKeys) })
+  const writes = reverseStatements(session, ledger, kept)
   assertD1Statements('undoing it', publishedCorpusGuards.length + REVERSE_STATEMENTS + writes.length + restoredCorpusGuards.length)
   const items:D1BatchItem[]=[]
   addChecked(items,db,sql`INSERT INTO content_lifecycle_journal (id,operation_id,kind,state,payload,created_at,updated_at) VALUES (${crypto.randomUUID()},${operationId},'content:import:reversePublished','pending',${pendingPayload},${now},${now})`)
@@ -1392,11 +1420,19 @@ export async function reversePublishedContentImport(tx:ContentTransaction,actor:
   if(claim.kind==='conflict')throw new ContentImportError('conflict','operation id was already used for another import command');if(claim.kind==='replay')return claim.session
   const session=claim.session;if(!session)throw new ContentImportError('integrity','reverse claim did not return session');if(session.state!=='published')fail('stale-journal','import is not published');if(session.planHash!==plan.originalPlanHash||session.manifestHash!==plan.manifestHash||!sameScope(session.scope,plan.scope)||!sameAuthority(session.requiredAuthority,plan.requiredAuthority)||session.authorizationPolicyVersion!==plan.authorizationPolicyVersion)fail('conflict','reverse plan differs from published session')
   await lockContentDefinitions(tx,'type');await lockContentDefinitions(tx,'status')
-  if(await destinationCorpusVersion(tx,session.scope)!==plan.publishedCorpusVersion)fail('stale-plan','published corpus changed after reverse planning');const ledger=await readValidatedLedger(tx,journal,session);if(await beforeImageHash(ledger)!==plan.beforeImageHash)fail('stale-plan','retained before-image ledger changed')
+  const ledger=await readValidatedLedger(tx,journal,session);await lockTerms(tx,ledger)
+  if(await destinationCorpusVersion(tx,session.scope)!==plan.publishedCorpusVersion)fail('stale-plan','published corpus changed after reverse planning');if(await beforeImageHash(ledger)!==plan.beforeImageHash)fail('stale-plan','retained before-image ledger changed')
   await assertNoneLeftBehind(tx,statusesChangedBy('reversePublished',ledger),session.scope)
   await assertTextsMayBeReplaced(tx,actor,authorization,'reversePublished',session,ledger)
+  // Whoever gives one of these terms to a record waits from here on, so that none goes that somebody just got.
+  await tx.execute(sql`SELECT id FROM taxonomy_terms WHERE import_id=${session.staging.hostSessionId} ORDER BY id FOR UPDATE`)
+  const kept=await termsInUse(tx,ledger,session.staging.hostSessionId)
   await journal.transition(session.id,'published','reversing',tx)
-  for(const {staged} of [...ledger].reverse())for(const mutation of [...staged.mutations].reverse())await restoreStagedMutation(tx,session,mutation)
-  if(await destinationCorpusVersion(tx,session.scope)!==session.destinationCorpusVersion)fail('integrity','published reverse did not restore original corpus')
+  for(const {staged} of [...ledger].reverse())for(const mutation of [...staged.mutations].reverse()){
+    if(staged.section==='term'&&kept.has(String(parseMutation(mutation).record.destId)))continue
+    await restoreStagedMutation(tx,session,mutation)
+  }
+  const restored=await readDestinationCorpus(tx,session.scope),terms=restored.terms.filter((term)=>!kept.has(String(plain(term,'corpus.term').id)))
+  if(await hashDestinationCorpus({...restored,terms})!==session.destinationCorpusVersion)fail('integrity','published reverse did not restore original corpus')
   const result:ContentImportSession=Object.freeze({...session,state:'reversed',nextSection:null,nextOffset:0}),event=lifecycleEvent('reversed',command.operationId,result,actor,plan.affectedCounts);await saveAlong(tx,onChange?.(event));await journal.completeCommand(tx,session.id,'reversePublished',command,commandHash,result);return result
 }

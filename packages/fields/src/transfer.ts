@@ -74,7 +74,9 @@ export interface FieldsImportPreview extends Pick<FieldsImportPlan, 'counts' | '
   tooBig?: string
 }
 
-const LIMITS = { maxBytes: 100_000_000, maxDefinitions: 1_000, maxEntities: 10_000, maxRevisions: 100_000, maxBlockNodes: 100_000, maxDepth: 300 }
+/** How many records one file takes. */
+export const MAX_RECORDS = 10_000
+const LIMITS = { maxBytes: 100_000_000, maxDefinitions: 1_000, maxEntities: MAX_RECORDS, maxRevisions: 100_000, maxBlockNodes: 100_000, maxDepth: 300 }
 const POLICIES = { refuse: 'reject', keep: 'preserveDestination', replace: 'replaceMapped' } as const
 const PER_STEP = 100
 const JOB_STATES: Record<FieldsImportJournal['state'], FieldsImportJob['state']> = {

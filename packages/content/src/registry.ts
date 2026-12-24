@@ -64,6 +64,7 @@ export interface ContentTypeLabels {
 export interface ContentTypeCapabilities {
   manageType: string
   migrateAll: string
+  /** To choose the terms of an entry, besides the right to change it. Terms themselves need `taxonomy.manage`. */
   manageTerms: string
   create: string
   read: string

@@ -4,11 +4,14 @@
 import { sql } from 'drizzle-orm'
 import { Miniflare } from 'miniflare'
 import { afterEach, expect, it } from 'vitest'
+import type { Executes } from '@openprim/db'
 import { d1 } from '@openprim/db/d1'
+import { writeOnce } from '@openprim/db/one-write'
 import {
   applyContentTypeChange, compileContentRoutes, createContentType, createEntry, defineContentType, generateContentSchema, getEntry, previewContentTypeChange, pushSchema,
   registerContentTypes, resolveContentStatuses, resolveContentType, updateEntry, type Actor, type ContentDb,
 } from '@openprim/content'
+import { loadEntry, saveEntry, type EntryParts } from '@openprim/content/fields'
 import { continueImport, exportContent, previewImport, publishImport, startImport, undoImport, type ContentArchive } from '@openprim/content/migrate'
 
 const book = defineContentType({ key: 'book', name: 'Book', public: true, hierarchical: true, hasArchive: true, rewrite: { slug: 'books', feeds: true, pages: true }, statusKeys: ['draft', 'published'] })
@@ -74,3 +77,42 @@ it('moves an entry with its history to another site, and takes it back', async (
   expect(await undoImport(db, mover, job.id, options)).toMatchObject({ state: 'undone' })
   expect(await there()).toBeNull()
 }, 30_000)
+
+const shelfOf = async (db: Executes, id: string) => (await db.execute<{ shelf: string; changes: number }>(sql`SELECT shelf, changes FROM shelves WHERE book = ${id}`))[0] ?? { shelf: '', changes: 0 }
+/** One value per book in a table of the app, without older versions. */
+const shelves: EntryParts<string, null> = {
+  none: { fields: '', blocks: null },
+  async read(db, _actor, { id }) {
+    const { shelf, changes } = await shelfOf(db, id)
+    return { fields: shelf, blocks: null, version: String(changes) }
+  },
+  async filled(db, _actor, { id }, { fields }) {
+    return fields !== undefined && (await shelfOf(db, id)).shelf !== '' ? 'shelf' : undefined
+  },
+  async save(db, _actor, { id }, { fields }, { version = '0' }) {
+    await writeOnce(db, {}, async (reader) => {
+      const { changes } = await shelfOf(reader, id)
+      if (String(changes) !== version) throw new RangeError('moved')
+      return {
+        checks: [sql`COALESCE((SELECT changes FROM shelves WHERE book = ${id}), 0) = ${changes}`],
+        writes: fields === undefined ? [] : [sql`INSERT INTO shelves (book, shelf, changes) VALUES (${id}, ${fields}, 1) ON CONFLICT (book) DO UPDATE SET shelf = excluded.shelf, changes = shelves.changes + 1`],
+        result: undefined,
+      }
+    })
+  },
+  restore: async () => [],
+  problem: (error) => error instanceof RangeError ? 'changed' : undefined,
+}
+
+it('saves a value of the app itself together with the entry, or neither', async () => {
+  const { db } = await database(), options = { sanitize, fields: shelves }, own: Executes = db
+  await own.execute(sql`CREATE TABLE shelves (book text PRIMARY KEY, shelf text NOT NULL, changes integer NOT NULL)`)
+  const first = await saveEntry(db, admin, null, { type: 'book', slug: 'on-a-shelf', title: 'First', body: '', fields: 'A1' }, options), { id } = first.entry
+  expect(await loadEntry(db, admin, id, options)).toEqual(first)
+
+  const failing = { ...options, version: first.version, onChange: () => [sql`INSERT INTO no_such_table VALUES (1)`] }
+  await expect(saveEntry(db, admin, id, { title: 'Second', fields: 'B2' }, failing)).rejects.toThrow()
+  expect(await loadEntry(db, admin, id, options)).toEqual(first)
+  expect(await saveEntry(db, admin, id, { title: 'Second', fields: 'B2' }, { ...options, version: first.version })).toMatchObject({ entry: { title: 'Second' }, fields: 'B2' })
+  await expect(saveEntry(db, admin, id, { fields: 'C3' }, { ...options, version: first.version })).rejects.toMatchObject({ code: 'stale-version' })
+})

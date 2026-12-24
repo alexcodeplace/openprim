@@ -71,7 +71,7 @@ export async function createEntry(db: ContentDb, actor: Actor, input: ContentWri
   return write(db, actor, options, {
     postgres: async (tx, hooks) => {
       // Of two calls with the same id at the same moment, the second one waits here and then finds what the first one saved.
-      if (options.operationId) await lock(tx, `@openprim/content:operation ${options.operationId}`)
+      if (options.operationId) await lockOperation(tx, options.operationId)
       return createContentEntry(tx, command, actor, { ...deps, hooks })
     },
     d1: async (client, batch) => {
@@ -509,6 +509,8 @@ function revisionIdOf({ revisionId }: EntryRevisionOptions): string | undefined 
   if (revisionId !== undefined && !UUID_RE.test(revisionId)) throw new ContentLifecycleError('validation', 'must be a UUID', 'revisionId')
   return revisionId
 }
+
+export const lockOperation = (tx: Reader, operationId: string): Promise<void> => lock(tx as ContentTransaction, `@openprim/content:operation ${operationId}`)
 
 export async function lockEntry(tx: Reader, id: string): Promise<void> {
   if (!UUID_RE.test(nonEmptyString(id, 'id', 256))) throw unavailable()

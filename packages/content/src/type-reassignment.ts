@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm'
 import { CONTENT_HIERARCHY_MAX_DEPTH } from './hierarchy.js'
 import { canonicalContentMigrationHash as hash } from './canonical-hash.js'
+import { ENTITY_TYPE } from './model.js'
 import {
   ContentDefinitionError,
   normalizeContentTypeDefinition,
@@ -133,10 +134,10 @@ export async function planTypeReassignment(
     WHERE other.type <> ${source.key} AND (other.parent_id = moving.id OR
       (other.type = ${target.key} AND other.slug = moving.slug)) LIMIT 1`)
   const assignments = await readRows<{ entryId: string; termId: string; taxonomy: string | null }>(db, sql`
-    SELECT assignment.entry_id AS "entryId", assignment.term_id AS "termId", term.taxonomy
-    FROM content_entry_terms AS assignment INNER JOIN content_entries AS moving ON moving.id = assignment.entry_id
-    LEFT JOIN content_terms AS term ON term.id = assignment.term_id
-    WHERE moving.type = ${source.key} ORDER BY assignment.entry_id, assignment.term_id`)
+    SELECT assignment.entity_id AS "entryId", assignment.term_id AS "termId", term.taxonomy
+    FROM taxonomy_assignments AS assignment LEFT JOIN taxonomy_terms AS term ON term.id = assignment.term_id
+    WHERE assignment.entity_type = ${ENTITY_TYPE} AND assignment.entity_id IN (SELECT CAST(id AS text) FROM content_entries WHERE type = ${source.key})
+    ORDER BY assignment.entity_id, assignment.term_id`)
   if (obstructions.length || assignments.some(item => item.taxonomy === null || !target.taxonomies.includes(item.taxonomy))) {
     incompatible('reassignment would collide with destination slugs, hierarchy, or taxonomy assignments')
   }

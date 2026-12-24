@@ -12,7 +12,6 @@ import {
   timestamp,
   uniqueIndex,
   uuid,
-  type AnyPgColumn,
 } from "drizzle-orm/pg-core";
 import { getTransactionIdentity, type Transaction } from "@openprim/db";
 import type { ContentCommentStatus, ContentMediaRef, ContentPingStatus, ContentStatus, ContentVisibility } from "./model.js";
@@ -298,48 +297,6 @@ export const contentEntries = pgTable(
   ]
 );
 
-export const contentTerms = pgTable(
-  "content_terms",
-  {
-    id: uuid("id").primaryKey().$defaultFn(() => crypto.randomUUID()),
-    taxonomy: text("taxonomy").notNull(),
-    slug: text("slug").notNull(),
-    name: text("name").notNull(),
-    parentId: uuid("parent_id").references((): AnyPgColumn => contentTerms.id, {
-      onDelete: "restrict",
-    }),
-    depth: integer("depth").notNull().default(0),
-    createdAt: timestamp("created_at", { withTimezone: true, precision: 3 })
-      .notNull()
-      .$defaultFn(() => new Date()),
-    hostSessionId: text("host_session_id"),
-  },
-  (t) => [
-    uniqueIndex("content_terms_sibling_slug_uq").on(
-      t.taxonomy,
-      sql`COALESCE(${t.parentId}, '00000000-0000-0000-0000-000000000000'::uuid)`,
-      t.slug
-    ),
-    index("content_terms_taxonomy_parent_idx").on(t.taxonomy, t.parentId),
-  ]
-);
-
-export const contentEntryTerms = pgTable(
-  "content_entry_terms",
-  {
-    entryId: uuid("entry_id")
-      .notNull()
-      .references(() => contentEntries.id, { onDelete: "cascade" }),
-    termId: uuid("term_id")
-      .notNull()
-      .references(() => contentTerms.id, { onDelete: "cascade" }),
-  },
-  (t) => [
-    primaryKey({ columns: [t.entryId, t.termId] }),
-    index("content_entry_terms_term_idx").on(t.termId),
-  ]
-);
-
 export const contentRevisions = pgTable(
   "content_revisions",
   {
@@ -368,8 +325,6 @@ export const contentRevisions = pgTable(
 
 export const contentSchema = {
   contentEntries,
-  contentTerms,
-  contentEntryTerms,
   contentRevisions,
   contentTypeDefinitions,
   contentStatusDefinitions,
