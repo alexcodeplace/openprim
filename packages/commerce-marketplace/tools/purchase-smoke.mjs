@@ -10,8 +10,8 @@ import { getOrderFinance, requestOrderRefund, claimOrderRefundDispatch } from '@
 import { createPromotion, promo } from '@openprim/commerce-promotions'
 import { openAccount, creditAccount, getAccountBalance } from '@openprim/ledger/accounts'
 import { enrollAffiliate, createProgramLink, recordProgramClick } from '@openprim/commerce-marketplace/programs'
-import { createJobRegistry } from '@openprim/jobs'
-import { outboxTable, dispatchOutboxRow } from '@openprim/jobs/outbox'
+import { createJobs, pushSchema as pushJobs } from '@openprim/jobs'
+import { outboxTable } from '@openprim/jobs/outbox'
 import { preparePurchase, claimPurchaseCharge, recordPurchaseOutcome, cancelReadyPurchase, getPurchase, getBuyerPurchaseByOperation,
   recordPurchaseRefundOutcome, advancePurchaseShipment, queuePurchaseReconciliation, reconcilePurchasePrograms,
   getPurchaseProgramResults, purchaseSession, PURCHASE_CHANGED_EVENT, purchaseChangedEventSchema, pushPurchaseSchema } from '@openprim/commerce-marketplace/purchase'
@@ -195,13 +195,13 @@ try {
     assert.ok(results.every(result => result.ok), results.find(result => !result.ok)?.error)
     assert.equal(results[0].value, results[1].value)
     assert.equal((await db.select().from(outboxTable)).length, before)
+    await pushJobs(db)
+    const jobs = createJobs({ db, outbox: true, handlers: { [PURCHASE_CHANGED_EVENT]: { schema: purchaseChangedEventSchema,
+      run: async payload => { await db.transaction(tx => reconcilePurchasePrograms(tx, config, payload.purchaseId)) } } } })
+    assert.equal((await jobs.run()).failed, 0)
     const [event] = await db.select().from(outboxTable).where(eq(outboxTable.id, results[0].value))
-    const registry = createJobRegistry()
-    registry.register(PURCHASE_CHANGED_EVENT, purchaseChangedEventSchema, async (_env, payload) => {
-      await db.transaction(tx => reconcilePurchasePrograms(tx, config, payload.purchaseId))
-    })
-    await dispatchOutboxRow(registry, db, event, {}, { strict: true })
-    await dispatchOutboxRow(registry, db, event, {}, { strict: true })
+    assert.ok(event.processedAt)
+    assert.deepEqual(await jobs.run(), { done: 0, failed: 0 })
     const rewards = await getPurchaseProgramResults(db, buyer, view.id)
     assert.equal(rewards.conversions[0].creditedMinor, 20n)
     assert.equal(rewards.conversions[0].withdrawableAt, null)

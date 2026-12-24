@@ -32,10 +32,14 @@ export function fromHex(text: string): Uint8Array<ArrayBuffer> {
   return Uint8Array.from({ length: text.length / 2 }, (_, at) => Number.parseInt(text.slice(at * 2, at * 2 + 2), 16))
 }
 
+const PIECE = 16_384
+
 /** The bytes as base64. */
 export function toBase64(bytes: ArrayBuffer | Uint8Array): string {
+  const all = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes)
   let binary = ''
-  for (const byte of bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes)) binary += String.fromCharCode(byte)
+  // In pieces: one letter at a time takes a lot of memory for a large file, and all at once is more than a call can take.
+  for (let at = 0; at < all.length; at += PIECE) binary += String.fromCharCode(...all.subarray(at, at + PIECE))
   return btoa(binary)
 }
 

@@ -148,9 +148,4 @@ export async function hash(value: unknown): Promise<string> {
   const bytes = new Uint8Array(await crypto.subtle.digest('SHA-256', encoder.encode(serialize(value))))
   return Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')
 }
-/** Advisory collisions serialize harmlessly; actual vendor-owner uniqueness stays in the database. */
-export async function applicationLock(ownerUserId: string): Promise<bigint> {
-  const bytes = await crypto.subtle.digest('SHA-256', encoder.encode(serialize(['seller-application-v1', ownerUserId])))
-  return new DataView(bytes).getBigInt64(0)
-}
 export function sellerAccountPurpose(vendorId: string): string { return `seller:${uuid(vendorId, 'vendorId')}` }

@@ -86,7 +86,7 @@ const CASES = [
     name: 'db',
     peers: ['drizzle-orm'],
     schema: "export { rateLimits } from '@openprim/db/rate-limit'",
-    tables: ['rate_limits'],
+    tables: ['rate_limit_counts'],
     installer: 'pushSchema',
     from: 'db/rate-limit',
   },

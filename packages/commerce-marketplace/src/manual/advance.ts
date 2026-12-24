@@ -1,6 +1,7 @@
 import { and, eq, sql } from 'drizzle-orm'
 import { getTransactionIdentity, type PostgresTransaction } from '@openprim/db'
-import { hashToken, verifyToken } from '@openprim/util/tokens'
+import { sha256 } from '@openprim/util/crypto'
+import { verifyToken } from '@openprim/util/tokens'
 import { shipment, type ShipmentStatus } from '@openprim/commerce-fulfillment'
 import { canManage, databaseNow, isBuyer, loadManual, manualView, type ManualRow } from './access.js'
 import { ManualShipmentError, manualResult } from './errors.js'
@@ -36,7 +37,7 @@ async function eventCommand(command: ManualShipmentCommand): Promise<Record<stri
     return saved
   }
   if (!PROOF.test(command.token)) throw new ManualShipmentError('PICKUP_PROOF_INVALID')
-  return { kind: command.kind, proofHash: await hashToken(command.token) }
+  return { kind: command.kind, proofHash: await sha256(command.token) }
 }
 /** Every write is authorized before effects and replay compares the actor and complete command. */
 export async function advanceManualShipment<S extends ManualFulfillmentDbSchema>(

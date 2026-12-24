@@ -1,6 +1,7 @@
 import { and, eq } from 'drizzle-orm'
 import { getTransactionIdentity, type PostgresTransaction } from '@openprim/db'
-import { generateOpaqueToken, hashToken } from '@openprim/util/tokens'
+import { sha256 } from '@openprim/util/crypto'
+import { generateOpaqueToken } from '@openprim/util/tokens'
 import { databaseNow, isBuyer, loadManual, manualView } from './access.js'
 import { ManualShipmentError, manualResult } from './errors.js'
 import { manualShipment, type ManualFulfillmentDbSchema } from './schema.js'
@@ -23,7 +24,7 @@ export async function issuePickupProof<S extends ManualFulfillmentDbSchema>(
     if (!isBuyer(row, actor)) throw new ManualShipmentError('SHIPMENT_FORBIDDEN')
     if (row.parcel.handling !== 'pickup' || row.parcel.status !== 'pickup_ready') throw new ManualShipmentError('SHIPMENT_INVALID_STATE')
     const now = await databaseNow(tx)
-    const token = generateOpaqueToken(32), digest = await hashToken(token)
+    const token = generateOpaqueToken(32), digest = await sha256(token)
     const expiresAt = new Date(now.getTime() + ttlSeconds * 1000)
     const [updated] = await tx.update(manualShipment).set({ pickupProofHash: digest, pickupProofExpiresAt: expiresAt })
       .where(and(eq(manualShipment.shipmentId, row.parcel.id), eq(manualShipment.orderId, row.purchase.id))).returning({ id: manualShipment.shipmentId })
