@@ -24,8 +24,26 @@ export async function inTransaction<T>(db: FieldsDb, run: (tx: FieldsTransaction
  */
 export async function inTurn(tx: Reader, lock: 'definitions' | `values:${string}`): Promise<void> {
   const key = (name: string) => sql`hashtextextended(${`@openprim/fields:${name}`}, 0)`
-  if (lock !== 'definitions') await tx.execute(sql`SELECT pg_advisory_xact_lock_shared(${key('definitions')})`)
-  await tx.execute(sql`SELECT pg_advisory_xact_lock(${key(lock)})`)
+  if (lock === 'definitions') {
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(${key(lock)})`)
+    return
+  }
+  try {
+    // An import can take minutes, and nobody waits that long for a save. A `lock_timeout` of the app counts instead, and stays as it was.
+    await tx.execute(sql`WITH app AS MATERIALIZED (SELECT current_setting('lock_timeout') AS waits)
+      SELECT set_config('lock_timeout', CASE waits WHEN '0' THEN '10s' ELSE waits END, true) AS waiting, pg_advisory_xact_lock_shared(${key('definitions')}) AS definitions,
+        pg_advisory_xact_lock(${key(lock)}) AS record, set_config('lock_timeout', waits, true) AS waited FROM app`)
+  } catch (error) {
+    if (!waitedTooLong(error)) throw error
+    throw Object.assign(new FieldsLifecycleError('busy', 'an import, a change of a definition or another save of this record is still running. Try again in a moment'), { cause: error })
+  }
+}
+
+function waitedTooLong(error: unknown): boolean {
+  for (let cause = error; typeof cause === 'object' && cause !== null; cause = (cause as { cause?: unknown }).cause) {
+    if ((cause as { code?: unknown }).code === '55P03') return true
+  }
+  return false
 }
 
 /** On D1, a change that others were faster than again and again ends with an error that says so. */

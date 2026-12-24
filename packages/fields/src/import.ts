@@ -25,6 +25,7 @@ import { DEFAULT_BLOCK_POLICY, __fieldBlockLifecycleInternals, createReusableBlo
 import { encodeFieldValueNodes, type MediaFieldRef, type TermFieldRef } from './values.js'
 import { authorizeImportedDefinitions, authorizeReversedDefinitions } from './import-rights.js'
 import { findUseOutside, type VersionName } from './import-undo.js'
+import { byBytes, D1_JSON_BYTES } from './d1-size.js'
 import { inTurn, mustHold } from './one-write.js'
 import { cloneSourceKey, createPortableCloneProjector, portableClonePins } from './portable-clones.js'
 import { cleanRichText } from './rich-text.js'
@@ -1941,8 +1942,15 @@ async function assertUnusedOutside(db:FieldsReader,staged:readonly {item:StagedI
   return unchanged
 }
 
+const D1_RESTORED_NODE=[...d1Publications.field_value_nodes,'legacy_source_ids','legacy_source_hash'] as const
+/** A row of `field_value_nodes` as it was, in the order of `D1_RESTORED_NODE`. */
+function d1RestoredNode(row:Record<string,unknown>):D1PublicationRow{
+  const text=(value:unknown)=>value==null?null:String(value)
+  return [String(row.nodeId),String(row.entityType),String(row.entityId),String(row.groupKey),Number(row.definitionRevision),String(row.fieldKey),String(row.path),text(row.parentNodeId),text(row.rowId),text(row.layoutKey),String(row.nodeKind),Number(row.ordinal),Boolean(row.isNull),text(row.valueText),text(row.valueNumber),row.valueBoolean==null?null:Boolean(row.valueBoolean),text(row.valueDateTime),text(row.valueRef),row.valueJson==null?null:storedJsonText(row.valueJson,'before.valueJson'),text(row.hostSessionId),dateString(row.createdAt,'before.createdAt'),dateString(row.updatedAt,'before.updatedAt'),row.legacySourceIds==null?null:storedJsonText(row.legacySourceIds,'before.legacySourceIds'),text(row.legacySourceHash)]
+}
 async function prepareReversedStagedItems(db:FieldsImportD1PreparationDb,journal:FieldsImportJournal,staged:readonly {item:StagedItem}[]):Promise<readonly D1BatchItem[]>{
   const items:D1BatchItem[]=[],sessionId=journal.staging.hostSessionId,push=(statement:SQLWrapper,expected=1)=>{items.push(db.prepare(statement),db.prepare(d1AssertPreviousChanges(expected)))}
+  const replaced:D1PublicationRow[]=[],restoredNodes:D1PublicationRow[]=[]
   for(const {item} of [...staged].reverse()){
     if(item.action==='skip')continue
     const after=plain(item.after,'staged.after')
@@ -1961,11 +1969,9 @@ async function prepareReversedStagedItems(db:FieldsImportD1PreparationDb,journal
       continue
     }
     if(item.kind==='entity'||item.kind==='optionsValues'){
-      const target=item.kind==='entity'?ref(after.sourceRef,'staged.sourceRef'):{entityType:'options',entityId:boundedString(after.pageKey,'staged.pageKey',128)},groups=Object.keys(plain(after.values,'staged.values')),before=Array.isArray(item.before)?item.before.map((raw)=>plain(raw,'staged.before.node')):[]
-      if(groups.length){const groupList=sql.join(groups.map((group)=>sql`${group}`),sql`, `),nodes=sql`field_value_nodes WHERE entity_type=${target.entityType} AND entity_id=${target.entityId} AND group_key IN (${groupList})`
-        // SQLite does not count the rows that go together with their parent, so this looks at what is left.
-        items.push(db.prepare(sql`DELETE FROM ${nodes}`),db.prepare(sql`SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM ${nodes}) THEN 1 ELSE json_extract('not-json','$') END AS ok`))}
-      for(const row of before)push(sql`INSERT INTO field_value_nodes (node_id,entity_type,entity_id,group_key,definition_revision,field_key,path,parent_node_id,row_id,layout_key,node_kind,ordinal,is_null,value_text,value_number,value_boolean,value_date_time,value_ref,value_json,legacy_source_ids,legacy_source_hash,host_session_id,created_at,updated_at) VALUES (${String(row.nodeId)},${String(row.entityType)},${String(row.entityId)},${String(row.groupKey)},${Number(row.definitionRevision)},${String(row.fieldKey)},${String(row.path)},${row.parentNodeId==null?null:String(row.parentNodeId)},${row.rowId==null?null:String(row.rowId)},${row.layoutKey==null?null:String(row.layoutKey)},${String(row.nodeKind)},${Number(row.ordinal)},${Boolean(row.isNull)},${row.valueText==null?null:String(row.valueText)},${row.valueNumber==null?null:String(row.valueNumber)},${row.valueBoolean==null?null:Boolean(row.valueBoolean)},${row.valueDateTime==null?null:String(row.valueDateTime)},${row.valueRef==null?null:String(row.valueRef)},${row.valueJson==null?null:storedJsonText(row.valueJson,'before.valueJson')},${row.legacySourceIds==null?null:storedJsonText(row.legacySourceIds,'before.legacySourceIds')},${row.legacySourceHash==null?null:String(row.legacySourceHash)},${row.hostSessionId==null?null:String(row.hostSessionId)},${dateString(row.createdAt,'before.createdAt')},${dateString(row.updatedAt,'before.updatedAt')})`)
+      const target=item.kind==='entity'?ref(after.sourceRef,'staged.sourceRef'):{entityType:'options',entityId:boundedString(after.pageKey,'staged.pageKey',128)}
+      for(const group of Object.keys(plain(after.values,'staged.values')))replaced.push([target.entityType,target.entityId,group])
+      for(const raw of Array.isArray(item.before)?item.before:[])restoredNodes.push(d1RestoredNode(plain(raw,'staged.before.node')))
       continue
     }
     if(item.kind==='revision'){push(sql`DELETE FROM field_revisions WHERE id=${boundedString(after.destinationRevisionId,'staged.destinationRevisionId',128)} AND host_session_id=${sessionId}`);continue}
@@ -1977,6 +1983,14 @@ async function prepareReversedStagedItems(db:FieldsImportD1PreparationDb,journal
     }
     fail('integrity',`unknown staged item kind ${item.kind}`)
   }
+  // All values together, because a batch takes a limited number of statements.
+  for(const part of byBytes(replaced,D1_JSON_BYTES)){
+    const nodes=sql`field_value_nodes WHERE (entity_type,entity_id,group_key) IN (SELECT json_extract(value,'$[0]'),json_extract(value,'$[1]'),json_extract(value,'$[2]') FROM json_each(${JSON.stringify(part)}))`
+    // SQLite does not count the rows that go together with their parent, so this looks at what is left.
+    items.push(db.prepare(sql`DELETE FROM ${nodes}`),db.prepare(sql`SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM ${nodes}) THEN 1 ELSE json_extract('not-json','$') END AS ok`))
+  }
+  const columns=sql.join(D1_RESTORED_NODE.map((name)=>sql.identifier(name)),sql`, `)
+  for(const chunk of d1PublicationChunks(restoredNodes))push(sql`INSERT INTO field_value_nodes (${columns}) ${d1PublicationRows(D1_RESTORED_NODE,chunk)}`,chunk.count)
   return Object.freeze(items)
 }
 

@@ -57,7 +57,7 @@ export interface FieldsRevisionMutation {
 export interface FieldsRevisionCommand extends FieldsRevisionMutation { readonly ref: RecordRef }
 
 const fieldsLifecycleErrorCodes: ReadonlySet<FieldsLifecycleErrorCode> = new Set<FieldsLifecycleErrorCode>([
-  'validation', 'access-denied', 'not-found', 'stale-version', 'operation-conflict', 'integrity',
+  'validation', 'access-denied', 'not-found', 'stale-version', 'busy', 'too-large', 'operation-conflict', 'integrity',
   'capability-unavailable', 'transaction-capability', 'backup-invalid', 'corpus-drift',
 ])
 
@@ -734,13 +734,13 @@ export async function restoreFieldsRevision(
 }
 
 function boundedRestoreValue(value: unknown): string {
-  if (bytesOf(value) > D1_JSON_BYTES) throw new FieldsLifecycleError('validation', 'revision restore exceeds the D1 bound-value limit', 'd1BoundValueBytes')
+  if (bytesOf(value) > D1_JSON_BYTES) throw new FieldsLifecycleError('too-large', 'revision restore exceeds the D1 bound-value limit', 'd1BoundValueBytes')
   return JSON.stringify(value)
 }
 
 /** A version of a record is one row. */
 function assertFitsRow({ definitionVersions, values, blockDocument }: FieldsRevision): void {
-  if (bytesOf([definitionVersions, values, blockDocument ?? null]) > D1_ROW_BYTES) throw new FieldsLifecycleError('validation', 'the record is too large for D1 to keep as a version', 'd1BoundValueBytes')
+  if (bytesOf([definitionVersions, values, blockDocument ?? null]) > D1_ROW_BYTES) throw new FieldsLifecycleError('too-large', 'the record is too large for D1 to keep as a version', 'd1BoundValueBytes')
 }
 
 /** The rows in as few statements as D1 allows. One that is too long for the others goes by itself. */
@@ -748,7 +748,7 @@ export function insertNodesOnD1(nodes: readonly FieldValueNodeRow[]): SQL[] {
   return byBytes(nodes, D1_JSON_BYTES).map((part) => {
     const [node] = part
     if (part.length > 1 || bytesOf(node) <= D1_JSON_BYTES) return insertNodesAsJson(part)
-    if (bytesOf(node!.valueText ?? node!.valueJson) > D1_ROW_BYTES) throw new FieldsLifecycleError('validation', 'a value is too large for D1', 'd1BoundValueBytes')
+    if (bytesOf(node!.valueText ?? node!.valueJson) > D1_ROW_BYTES) throw new FieldsLifecycleError('too-large', 'a value is too large for D1', 'd1BoundValueBytes')
     return insertNode(node!)
   })
 }
