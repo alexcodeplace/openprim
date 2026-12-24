@@ -60,7 +60,7 @@ for (const [name, { features, monthly, limits }] of Object.entries(contents)) {
 }
 ```
 
-The prices are not in here, because your payment provider has them. If you send `contents` to the browser as JSON, `Infinity` arrives there as null.
+Only `features`, `monthly` and `limits` belong in a plan, and anything else throws when your app starts. Keep titles, texts and prices in an object of their own, by the name of the plan. If you send `contents` to the browser as JSON, `Infinity` arrives there as null.
 
 For somebody who is signed in, `planOf` says which column is theirs, and `overview` has everything for the page about their plan.
 
