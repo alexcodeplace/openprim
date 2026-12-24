@@ -100,6 +100,36 @@ describe.each([['Postgres', postgres], ['D1', d1]] as const)('a change of a memb
     expect(await members.unfreeze(olga, 'vic')).toMatchObject({ roleKey: 'admin', status: 'active' })
   })
 
+  it('answers a request without a role or an ID like one with a wrong one', async () => {
+    const olga = await as('olga'), before = await store.listMembers(id)
+    const adapter = { resolveCapabilities: async ({ roleKey }: { roleKey: string }) => roles[roleKey as keyof typeof roles] ?? [] }
+    for (const members of [make({}), make({ alsoSave: note }), make({ roles: adapter })]) {
+      for (const role of [undefined, null, '', ' ', 1, true, {}, ['admin']] as string[]) {
+        const wrong = { name: 'UnknownRoleError', field: 'roleKey', publicError: { code: 'UNKNOWN_ROLE', status: 422 } }
+        for (const change of [
+          () => members.setRole(olga, 'vic', role), () => members.add(olga, { userId: 'dan', roleKey: role }), () => members.handOver(olga, 'vic', { roleKey: role }),
+          () => members.assertMayGive(olga, role),
+        ]) await expect(change(), `${JSON.stringify(role)} ${String(change)}`).rejects.toMatchObject(wrong)
+      }
+      for (const then of [undefined, null, {}, { leave: false }, { leave: 'yes' }] as never[]) {
+        await expect(members.handOver(olga, 'vic', then), JSON.stringify(then)).rejects.toMatchObject({ name: 'UnknownRoleError' })
+      }
+      for (const nobody of [undefined, null, '', 1, {}, ['vic']] as string[]) {
+        for (const change of [
+          () => members.setRole(olga, nobody, 'viewer'), () => members.remove(olga, nobody), () => members.freeze(olga, nobody), () => members.unfreeze(olga, nobody),
+          () => members.approve(olga, nobody), () => members.handOver(olga, nobody, { leave: true }), () => members.assertMayChange(olga, nobody),
+        ]) await expect(change(), `${JSON.stringify(nobody)} ${String(change)}`).rejects.toMatchObject({ name: 'NotAMemberError', publicError: { status: 404 } })
+      }
+      // Whoever may change nothing hears only that.
+      const vic = await as('vic')
+      for (const change of [() => members.setRole(vic, 'olga', undefined as never), () => members.remove(vic, undefined as never), () => members.add(vic, { userId: 'dan', roleKey: undefined as never })]) {
+        await expect(change()).rejects.toMatchObject({ publicError: { status: 403 } })
+      }
+    }
+    expect(await store.listMembers(id)).toEqual(before)
+    expect(await notes()).toEqual([])
+  })
+
   it('keeps the rules of the store', async () => {
     const members = make({ alsoSave: note }), olga = await as('olga')
     await expect(members.leave(olga)).rejects.toMatchObject({ name: 'LastOwnerError' })

@@ -284,7 +284,8 @@ export function createInvitations<S extends Record<string, unknown> = Invitation
   async function open(actor: Actor, id: string): Promise<Row> {
     const tenantId = teamOf(actor, options.manage)
     assertCan(actor, options.manage)
-    const row = await find(db, and(eq(invitations.id, id), eq(invitations.tenantId, tenantId)))
+    // An ID that is missing belongs to none, and not every database can look for it.
+    const row = typeof id === 'string' ? await find(db, and(eq(invitations.id, id), eq(invitations.tenantId, tenantId))) : undefined
     if (!row) throw new InvitationNotFoundError(id)
     await assertHolds(actor, row.roleKey)
     return row

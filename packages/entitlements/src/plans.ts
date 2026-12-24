@@ -92,8 +92,9 @@ export interface Plans<Plan extends string, Feature extends string = never, Mont
 
   /**
    * Throws `PlanLimitError` when there is no room for one more. Call it in the transaction that adds it. Others who want to add one wait here
-   * until your transaction has ended. `count` says how many there are now, and runs after the wait. All of these transactions need the
-   * isolation level read committed, which is the usual one. With serializable, `count` can see what was there before the wait.
+   * until your transaction has ended. `count` says how many there are now, and runs after the wait. Your transaction needs
+   * the isolation level read committed, which is the usual one. It throws a `TypeError` at the higher ones, where `count` can see what was there
+   * before the wait.
    */
   assertRoom<S extends Schema>(tx: PostgresTransaction<S>, owner: string, limit: Limit, count: () => PromiseLike<number>, adding?: number): Promise<void>
 
@@ -258,7 +259,7 @@ export function definePlans<
       if (!isAmount(adding)) throw new TypeError('assertRoom: adding must be a whole number, 0 or more')
       const [level] = await tx.execute<{ isolation: string }>(sql`SELECT current_setting('transaction_isolation') AS isolation`)
       // Such a transaction doesn't see what the one it waited for has added.
-      if (level?.isolation === 'repeatable read') throw new TypeError('assertRoom needs a transaction with the isolation level read committed, which is the usual one')
+      if (level?.isolation === 'repeatable read' || level?.isolation === 'serializable') throw new TypeError('assertRoom needs a transaction with the isolation level read committed, which is the usual one')
       await lock(tx, `openprim.entitlements:${name}:${owner}`)
       const [max, now] = [await limit(tx, owner, name), await count()]
       // A text or a missing number would let everybody in.

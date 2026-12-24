@@ -104,6 +104,24 @@ describe.each([['Postgres', postgres], ['D1', d1]] as const)('invitations on %s'
     expect(await make().find(sent[1]!.secret)).not.toBeNull()
   })
 
+  it('answer a request without a role or an ID like one with a wrong one', async () => {
+    const adam = await as('adam')
+    const adapter = { resolveCapabilities: async ({ roleKey }: { roleKey: string }) => roles[roleKey as keyof typeof roles] ?? [] }
+    for (const invited of [make(), make({ roles: adapter })]) {
+      for (const roleKey of [undefined, null, '', ' ', 1, {}, ['viewer']] as string[]) {
+        await expect(invited.invite(adam, { email: 'new@example.com', roleKey }), JSON.stringify(roleKey)).rejects.toMatchObject({ name: 'UnknownRoleError', publicError: { status: 422 } })
+      }
+      for (const nothing of [undefined, null, '', 1, {}] as string[]) {
+        for (const act of [invited.takeBack, invited.sendAgain] as ((actor: Actor, id: string) => Promise<unknown>)[]) {
+          await expect(act(adam, nothing), JSON.stringify(nothing)).rejects.toMatchObject({ name: 'InvitationNotFoundError', publicError: { status: 404 } })
+        }
+      }
+    }
+    expect(await make().list(adam)).toEqual([])
+    expect(sent).toEqual([])
+    expect(limit).not.toHaveBeenCalled()
+  })
+
   it('come only from somebody who may give the role, and only into their own team', async () => {
     await expect(invite('new@example.com', 'owner', 'adam')).rejects.toMatchObject(DENIED)
     await expect(invite('new@example.com', 'viewer', 'vic')).rejects.toMatchObject(DENIED)
