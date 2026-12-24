@@ -50,11 +50,6 @@
       "import": "./dist/testing.js",
       "default": "./dist/testing.js"
     },
-    "./postgres/neon-http": {
-      "types": "./dist/postgres/neon-http.d.ts",
-      "import": "./dist/postgres/neon-http.js",
-      "default": "./dist/postgres/neon-http.js"
-    },
     "./postgres/neon-serverless": {
       "types": "./dist/postgres/neon-serverless.d.ts",
       "import": "./dist/postgres/neon-serverless.js",
@@ -85,10 +80,10 @@
       "import": "./dist/sqlite/d1.js",
       "default": "./dist/sqlite/d1.js"
     },
-    "./neon-http": {
-      "types": "./dist/postgres/neon-http.d.ts",
-      "import": "./dist/postgres/neon-http.js",
-      "default": "./dist/postgres/neon-http.js"
+    "./neon": {
+      "types": "./dist/postgres/neon.d.ts",
+      "import": "./dist/postgres/neon.js",
+      "default": "./dist/postgres/neon.js"
     },
     "./neon-serverless": {
       "types": "./dist/postgres/neon-serverless.d.ts",

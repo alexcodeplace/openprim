@@ -4,7 +4,7 @@ import { drizzle } from 'drizzle-orm/pglite'
 import { describe, it, expect, vi } from 'vitest'
 import { fromDrizzle, type Querier, type Transaction } from './index.js'
 import { createInTurn, isD1Client, lock, supportsPostgresTransactions, withAdvisoryLock } from './locking.js'
-import { createNeonHttpClient } from './postgres/neon-http.js'
+import { neon } from './postgres/neon.js'
 import { createPgliteClient } from './postgres/pglite.js'
 import { createD1Client } from './sqlite/d1.js'
 import { isTransactionCapabilityError } from './transaction.js'
@@ -22,10 +22,9 @@ describe('supportsPostgresTransactions', () => {
     }
   })
 
-  it('recognizes the query-only Neon HTTP handle despite its runtime method', () => {
-    const db = createNeonHttpClient({ connectionString: 'postgresql://user:pass@db.example.test/app' })
-    expect(typeof Reflect.get(db, 'transaction')).toBe('function')
-    expect(supportsPostgresTransactions(db)).toBe(false)
+  // The other half, a client that only has the method, is in postgres/neon.test.ts.
+  it('knows that the client for Neon has transactions', () => {
+    expect(supportsPostgresTransactions(neon('postgresql://user:pass@db.example.test/app'))).toBe(true)
   })
 })
 
@@ -54,7 +53,7 @@ describe('createInTurn', () => {
 describe('isD1Client', () => {
   it('tells a D1 client from the PostgreSQL clients', async () => {
     expect(isD1Client(createD1Client({}))).toBe(true)
-    expect(isD1Client(createNeonHttpClient({ connectionString: 'postgresql://user:pass@db.example.test/app' }))).toBe(false)
+    expect(isD1Client(neon('postgresql://user:pass@db.example.test/app'))).toBe(false)
     const db = createPgliteClient()
     try {
       expect(isD1Client(db)).toBe(false)
@@ -106,8 +105,8 @@ describe('lock', () => {
         ended = tx
         for (const empty of ['', ' ', undefined]) await expect(lock(tx, empty as string)).rejects.toThrow('must not be empty')
       })
-      const neon = createNeonHttpClient({ connectionString: 'postgresql://user:pass@db.example.test/app' })
-      for (const outside of [db, neon, ended, createD1Client({})]) {
+      const http = neon('postgresql://user:pass@db.example.test/app')
+      for (const outside of [db, http, ended, createD1Client({})]) {
         await expect(lock(outside as unknown as Transaction, 'number:a')).rejects.toSatisfy(isTransactionCapabilityError)
       }
     } finally {
@@ -152,8 +151,8 @@ describe('withAdvisoryLock', () => {
     try {
       let ended!: Querier<any>
       await db.transaction(async (tx) => { ended = tx })
-      const neon = createNeonHttpClient({ connectionString: 'postgresql://user:pass@db.example.test/app' })
-      for (const outside of [db, drizzle(client), neon, ended]) {
+      const http = neon('postgresql://user:pass@db.example.test/app')
+      for (const outside of [db, drizzle(client), http, ended]) {
         await expect(withAdvisoryLock(outside as unknown as Querier, 123n, fn, 'postgres')).rejects.toSatisfy(isTransactionCapabilityError)
       }
       expect(fn).not.toHaveBeenCalled()

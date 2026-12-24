@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { sql } from 'drizzle-orm'
-import { createNeonHttpClient } from './neon-http.js'
+import { neon } from './neon.js'
 
 afterEach(() => { vi.unstubAllGlobals() })
 
@@ -11,10 +11,7 @@ it('passes the exact per-handle signal through the actual installed Neon SDK fet
     return new Response(JSON.stringify({ fields: [], rows: [], rowCount: 0, command: 'SELECT' }))
   })
   vi.stubGlobal('fetch', transport)
-  const db = createNeonHttpClient({
-    connectionString: 'postgresql://fixture:fixture@fixture.invalid/db',
-    fetchOptions: { signal: controller.signal },
-  })
+  const db = neon('postgresql://fixture:fixture@fixture.invalid/db', undefined, { fetchOptions: { signal: controller.signal } })
   await db.execute(sql`select 1`)
   expect(transport).toHaveBeenCalledOnce()
 })
@@ -27,10 +24,7 @@ it('preserves an already-aborted signal and SDK sourceError without claiming ser
     options.signal!.throwIfAborted()
     throw new Error('unreachable transport')
   }))
-  const db = createNeonHttpClient({
-    connectionString: 'postgresql://fixture:fixture@fixture.invalid/db',
-    fetchOptions: { signal: controller.signal },
-  })
+  const db = neon('postgresql://fixture:fixture@fixture.invalid/db', undefined, { fetchOptions: { signal: controller.signal } })
   await expect(db.execute(sql`select 1`)).rejects.toMatchObject({ cause: { sourceError: reason } })
 })
 
@@ -42,10 +36,7 @@ it('aborts an in-flight controlled transport using the caller signal', async () 
     options.signal!.addEventListener('abort', () => reject(options.signal!.reason), { once: true })
     entered()
   })))
-  const db = createNeonHttpClient({
-    connectionString: 'postgresql://fixture:fixture@fixture.invalid/db',
-    fetchOptions: { signal: controller.signal },
-  })
+  const db = neon('postgresql://fixture:fixture@fixture.invalid/db', undefined, { fetchOptions: { signal: controller.signal } })
   const operation = db.execute(sql`select 1`)
   const promise = Promise.resolve(operation)
   await started

@@ -7,7 +7,7 @@ import pg from 'pg'
 import type { Sql } from 'postgres'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Querier, TransactionalDatabase } from './index.js'
-import { createNeonHttpClient } from './postgres/neon-http.js'
+import { neon } from './postgres/neon.js'
 import { createNeonServerlessClient } from './postgres/neon-serverless.js'
 import { createNodePgClient } from './postgres/node-pg.js'
 import { anyOf, insertMany, tuplesIn, upsertMany, type ArrayElementType, type SetValue } from './set-based.js'
@@ -191,13 +191,21 @@ describe('set-based writes and conditions through each network driver', () => {
     }
   })
 
-  it('neon-http, answered in the shape of its SQL endpoint', async () => {
+  it('neon, with queries answered in the shape of its SQL endpoint', async () => {
+    const { webSocketConstructor, pipelineConnect, useSecureWebSocket } = neonConfig
+    Object.assign(neonConfig, { webSocketConstructor: LocalSocket, pipelineConnect: false, useSecureWebSocket: false })
     vi.stubGlobal('fetch', async (_url: unknown, init: RequestInit) => {
       const { query, params } = JSON.parse(String(init.body)) as { query: string; params: unknown[] }
       // The endpoint answers with text; 20 is bigint, which PGlite would otherwise parse.
       const { rows, fields, command, rowCount } = await database.query(query, params, { rowMode: 'array', parsers: { 20: String } })
       return Response.json({ rows, fields, command, rowCount, rowAsArray: true })
     })
-    await exercise(createNeonHttpClient({ connectionString: 'postgresql://postgres:fixture@db.example.test/postgres', schema }))
+    try {
+      const db = neon('postgresql://postgres:fixture@db.example.test/postgres', schema)
+      await exercise(db)
+      await exerciseTransaction(db)
+    } finally {
+      Object.assign(neonConfig, { webSocketConstructor, pipelineConnect, useSecureWebSocket })
+    }
   })
 })

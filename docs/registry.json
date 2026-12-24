@@ -827,7 +827,7 @@
           "name": "locking"
         },
         {
-          "name": "neon-http"
+          "name": "neon"
         },
         {
           "name": "neon-serverless"
@@ -837,9 +837,6 @@
         },
         {
           "name": "postgres-js"
-        },
-        {
-          "name": "postgres/neon-http"
         },
         {
           "name": "postgres/neon-serverless"

@@ -119,7 +119,7 @@ instead. `/first-admin` exports no table, so put the SQL of `firstAdminCreationS
 
 ## The database
 
-On Postgres, `createCustomAuth` needs transactions: a client such as `@openprim/db/postgres/neon-serverless`, or a transaction of yours at
+On Postgres, `createCustomAuth` needs transactions: a client such as `neon` from `@openprim/db/neon`, or a transaction of yours at
 `READ COMMITTED`. With another isolation level, it can't end the sessions of somebody whose old cookie was used again: `getSession` throws `SessionCheckError`
 with a `RefreshTransactionIsolationError` as its `cause`.
 
