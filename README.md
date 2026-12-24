@@ -130,6 +130,7 @@ await executeRefund(db, actor, orderId, lines, refund)
 - [@openprim/realtime](https://openprim.net/packages/realtime): WebSocket client that reconnects on its own, with typed events, plus helpers for Cloudflare Workers.
 - [@openprim/realtime-react](https://openprim.net/packages/realtime-react): React hooks for WebSockets: live events, connection status and who is online.
 - [@openprim/record-store](https://openprim.net/packages/record-store): Append-only records you can page through, in memory, Postgres or D1.
+- [@openprim/sandbox](https://openprim.net/packages/sandbox): Runs JavaScript that you don't trust, such as plugins and customer rules, with limits. For Node and Cloudflare Workers.
 - [@openprim/search](https://openprim.net/packages/search): One search across everything in your app, with results grouped by type.
 - [@openprim/uploads](https://openprim.net/packages/uploads): Image uploads in TypeScript: from the browser straight to S3 or Cloudflare R2, with a size limit and a check of the real file type.
 - [@openprim/uploads-react](https://openprim.net/packages/uploads-react): React upload hook with progress, and a media library for your admin page.

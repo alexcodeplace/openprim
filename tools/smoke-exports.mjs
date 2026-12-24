@@ -11,6 +11,9 @@ const TARBALL_SMOKE_PACKAGES = new Set([
   '@openprim/fields',
 ])
 
+// They import modules that only Cloudflare Workers have. Each has tests of its own in workerd.
+const ONLY_ON_WORKERS = new Set(['@openprim/sandbox/cloudflare'])
+
 const REQUIRED_PUBLIC_EXPORTS = new Map([
   [
     '@openprim/db',
@@ -240,6 +243,8 @@ async function run() {
         fs.existsSync(resolved),
         `SMOKE EXPORTS FAIL: ${pkg.name} export ${entry.subpath} points at missing file ${path.relative(root, resolved)}`,
       )
+
+      if (ONLY_ON_WORKERS.has(pkg.name + entry.subpath.slice(1))) continue
 
       try {
         await import(pathToFileURL(resolved).href)

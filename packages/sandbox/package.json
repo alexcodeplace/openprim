@@ -1,0 +1,92 @@
+{
+  "name": "@openprim/sandbox",
+  "version": "0.0.0",
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "description": "Runs JavaScript that you don't trust, such as plugins and customer rules, with limits. For Node and Cloudflare Workers.",
+  "homepage": "https://openprim.net/packages/sandbox",
+  "keywords": [
+    "sandbox",
+    "untrusted-code",
+    "plugins",
+    "plugin-system",
+    "quickjs",
+    "webassembly",
+    "isolate",
+    "durable-objects",
+    "cloudflare-workers",
+    "worker-threads",
+    "typescript"
+  ],
+  "license": "Apache-2.0",
+  "type": "module",
+  "sideEffects": [
+    "./dist/adapters/node-thread.js"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/openprim/openprim.git",
+    "directory": "packages/sandbox"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./cloudflare": {
+      "types": "./dist/adapters/cloudflare.d.ts",
+      "import": "./dist/adapters/cloudflare.js",
+      "default": "./dist/adapters/cloudflare.js"
+    },
+    "./node": {
+      "types": "./dist/adapters/node.d.ts",
+      "import": "./dist/adapters/node.js",
+      "default": "./dist/adapters/node.js"
+    },
+    "./node/thread": {
+      "types": "./dist/adapters/node-thread.d.ts",
+      "import": "./dist/adapters/node-thread.js",
+      "default": "./dist/adapters/node-thread.js"
+    },
+    "./quickjs": {
+      "types": "./dist/quickjs.d.ts",
+      "import": "./dist/quickjs.js",
+      "default": "./dist/quickjs.js"
+    }
+  },
+  "files": [
+    "dist",
+    "THIRD_PARTY_LICENSES.txt"
+  ],
+  "scripts": {
+    "build": "tsdown",
+    "test": "vitest run && vitest run --config vitest.cloudflare.config.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "peerDependencies": {
+    "@jitl/quickjs-wasmfile-release-sync": "0.32.0",
+    "quickjs-emscripten-core": "0.32.0"
+  },
+  "peerDependenciesMeta": {
+    "@jitl/quickjs-wasmfile-release-sync": {
+      "optional": true
+    },
+    "quickjs-emscripten-core": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-pool-workers": "catalog:",
+    "@cloudflare/workers-types": "catalog:",
+    "@jitl/quickjs-wasmfile-release-sync": "0.32.0",
+    "@tooling/tsdown-config": "workspace:*",
+    "@types/node": "22.20.1",
+    "quickjs-emscripten-core": "0.32.0",
+    "tsdown": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

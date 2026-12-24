@@ -1533,6 +1533,37 @@
         }
       ]
     },
+    "@openprim/sandbox": {
+      "version": "0.0.0",
+      "directory": "packages/sandbox",
+      "description": "Runs JavaScript that you don't trust, such as plugins and customer rules, with limits. For Node and Cloudflare Workers.",
+      "deps": [],
+      "peer": [
+        "@jitl/quickjs-wasmfile-release-sync",
+        "quickjs-emscripten-core"
+      ],
+      "optional_peers": [
+        "@jitl/quickjs-wasmfile-release-sync",
+        "quickjs-emscripten-core"
+      ],
+      "subpaths": [
+        {
+          "name": "."
+        },
+        {
+          "name": "cloudflare"
+        },
+        {
+          "name": "node"
+        },
+        {
+          "name": "node/thread"
+        },
+        {
+          "name": "quickjs"
+        }
+      ]
+    },
     "@openprim/search": {
       "version": "0.1.6",
       "directory": "packages/search",

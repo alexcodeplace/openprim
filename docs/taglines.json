@@ -59,6 +59,7 @@
     "realtime": "WebSocket client that reconnects on its own, with typed events, plus helpers for Cloudflare Workers.",
     "realtime-react": "React hooks for WebSockets: live events, connection status and who is online.",
     "record-store": "Append-only records you can page through, in memory, Postgres or D1.",
+    "sandbox": "Runs JavaScript that you don't trust, such as plugins and customer rules, with limits. For Node and Cloudflare Workers.",
     "search": "One search across everything in your app, with results grouped by type.",
     "seo": "Sitemaps, robots.txt, canonical URLs, hreflang and structured data.",
     "tax": "Sales tax and VAT in TypeScript: your own rates by country, state and category, or Stripe Tax.",
