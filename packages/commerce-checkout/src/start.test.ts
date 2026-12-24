@@ -456,6 +456,22 @@ describe('startCheckout (real Postgres)', () => {
       .where(eq(ordersModule.orderLine.orderId, result.orderId))
     const vendoredLine = lines.find((l) => l.variantId === VARIANT_VENDORED)
     expect(vendoredLine?.vendorId).toBe(VENDOR_REAL)
+    // What the buyer reads in their orders, also when the product is renamed or deleted later.
+    expect(lines.map((line) => line.title)).toEqual(['Digital Item', 'Digital Item'])
+  })
+
+  it.each([
+    ['is very long', `${'a'.repeat(499)}😀 and more`, 'a'.repeat(499)],
+    ['has only spaces', '   ', null],
+  ])('sells a product whose name %s', async (_what, title, saved) => {
+    const variantId = crypto.randomUUID()
+    await seedDigitalVariant(db, { variantId, amount: 500n, title })
+    const { orderId } = await startCheckout(buildCheckoutDeps(db), {
+      cart: { id: 'cart-name', currency: 'USD', subtotal: 500n, lines: [{ lineId: 'l1', variantId, qty: 1, price: { amount: 500n, currency: 'USD', priceMode: 'exclusive' as const }, vendorId: null }] },
+      buyerRef: { userId: BUYER_ID }, currency: 'USD', buyerCountry: 'DE', idempotencyKey: crypto.randomUUID(),
+    })
+    const [line] = await db.select().from(ordersModule.orderLine).where(eq(ordersModule.orderLine.orderId, orderId))
+    expect(line?.title).toBe(saved)
   })
 
 })

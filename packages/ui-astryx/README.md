@@ -1,6 +1,6 @@
 # @openprim/ui-astryx
 
-The [Astryx](https://www.npmjs.com/package/@astryxdesign/core) component library for OpenPrim apps, with its layers in place in older browsers.
+The React components of [Astryx](https://www.npmjs.com/package/@astryxdesign/core), such as buttons, inputs and menus, for apps that also have visitors with an older Firefox or Safari.
 
 More on the package page: [openprim.net/packages/ui-astryx](https://openprim.net/packages/ui-astryx)
 

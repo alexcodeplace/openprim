@@ -15,6 +15,13 @@ type OrderAmounts = Required<Pick<NewOrder, 'subtotal' | 'shipping' | 'shippingT
 
 type ProductEntry = CatalogEntry & { productId: string; vendorId: string | null; tags: string[] }
 
+/** An order takes a name of 1 to 500 characters, and a product must not fail to sell because of a longer or an empty one. */
+function nameOf(title = ''): { title?: string } {
+  // Without half of an emoji at the end.
+  const name = title.trim().slice(0, 500).replace(/[\uD800-\uDBFF]$/, '').trim()
+  return name ? { title: name } : {}
+}
+
 /** Orders that nobody has paid. After any other one, the next isn't the first purchase. */
 const UNPAID: OrderStatus[] = ['pending', 'charging', 'failed', 'cancelled']
 
@@ -116,9 +123,9 @@ export async function priceCheckout<S extends OrdersSchema>(
   const lines = cart.lines.map(({ variantId, qty }, index) => {
     const { unitNetMinor, originalNetMinor, totalMinor, taxMinor } = priced.lines[index]!
     // From the catalog, because a cart could name any seller.
-    const { kind, vendorId } = catalog.get(variantId)!
+    const { kind, vendorId, title } = catalog.get(variantId)!
     give(vendorId, totalMinor)
-    return { variantId, kind, qty, unitPrice: unitNetMinor, lineTotal: originalNetMinor, currency, vendorId, paidMinor: totalMinor, taxMinor }
+    return { variantId, kind, ...nameOf(title), qty, unitPrice: unitNetMinor, lineTotal: originalNetMinor, currency, vendorId, paidMinor: totalMinor, taxMinor }
   })
   if (shipped.totalMinor > 0n) give(null, shipped.totalMinor)
 

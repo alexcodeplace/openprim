@@ -1219,7 +1219,7 @@
     "@openprim/mail": {
       "version": "0.5.1",
       "directory": "packages/mail",
-      "description": "A unified email API for TypeScript: send with Resend, Postmark, Amazon SES, Brevo or SendGrid, and switch providers in one file.",
+      "description": "One email API for TypeScript: send with Resend, Postmark, Amazon SES, Brevo or SendGrid, and switch providers in one file.",
       "deps": [
         "@openprim/util"
       ],
@@ -1620,7 +1620,7 @@
     "@openprim/ui-astryx": {
       "version": "0.1.0",
       "directory": "packages/ui-astryx",
-      "description": "The Astryx component library for OpenPrim apps, with its layers in place in older browsers.",
+      "description": "The React components of Astryx, such as buttons, inputs and menus, for apps that also have visitors with an older Firefox or Safari.",
       "deps": [],
       "peer": [
         "@astryxdesign/core",

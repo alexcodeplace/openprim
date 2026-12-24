@@ -26,6 +26,7 @@ export async function seedDigitalVariant(
     priceMode?: 'exclusive' | 'inclusive'
     status?: 'active' | 'draft'
     vendorId?: string | null
+    title?: string
   },
 ): Promise<void> {
   const productId = crypto.randomUUID()
@@ -34,7 +35,7 @@ export async function seedDigitalVariant(
     id: productId,
     kind: 'digital',
     slug: `product-${opts.variantId.slice(0, 8)}`,
-    title: 'Digital Item',
+    title: opts.title ?? 'Digital Item',
     status: opts.status ?? 'active',
     media: [],
     tags: [],

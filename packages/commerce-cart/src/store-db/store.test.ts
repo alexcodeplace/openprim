@@ -4,9 +4,10 @@ import type { TransactionalDatabase } from '@openprim/db'
 import { pglite } from '@openprim/db/pglite'
 import { applyToCart } from '../apply.js'
 import { MixedCurrencyError } from '../errors.js'
+import { cartReduce } from '../reduce.js'
 import type { CartStore } from '../store.js'
 import type { CartAction } from '../types.js'
-import { cart as cartTable, type CartSchema, cartSchema, dbCart, pushSchema } from './index.js'
+import { cart as cartTable, cartLine, type CartSchema, cartSchema, dbCart, pushSchema } from './index.js'
 
 const [MUG, SHIRT] = ['11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222'] as const
 const add = (variantId: string, qty = 1, amount = 1999n, currency = 'USD'): CartAction =>
@@ -39,6 +40,30 @@ describe('dbCart', () => {
     expect(await carts.load({ userId: 'bob' })).toBeNull()
     expect((await applyToCart(carts, { userId: 'ada' }, { type: 'setQty', variantId: MUG, qty: 3 })).id).toBe(saved.id)
     expect(await inCart('ada')).toEqual([[MUG, 3]])
+  })
+
+  it('gives the lines in the order in which they were added, whatever was written since', async () => {
+    const variants = Array.from({ length: 8 }, () => crypto.randomUUID()), owner = { userId: 'ada' }
+    const order = async () => (await carts.load(owner))?.lines.map(({ variantId }) => variantId)
+    // Half of them at the same moment, and the others one by one.
+    await carts.update(owner, (cart) => variants.slice(0, 4).reduce((left, id) => cartReduce(left, add(id)), cart))
+    for (const id of variants.slice(4)) await applyToCart(carts, owner, add(id))
+    expect(await order()).toEqual(variants)
+    for (const id of variants) {
+      await db.update(cartLine).set({ qty: 3 }).where(eq(cartLine.variantId, id))
+      expect(await order()).toEqual(variants)
+    }
+  })
+
+  it('gives the lines of an earlier version in a fixed order, the same from a change and from the next look', async () => {
+    const { id: cartId } = await applyToCart(carts, { userId: 'ada' }, add(MUG))
+    const price = { amount: 1000n, currency: 'USD', priceMode: 'inclusive' as const }
+    await db.insert(cartLine).values(Array.from({ length: 5 }, () => ({ id: crypto.randomUUID(), cartId, variantId: crypto.randomUUID(), qty: 1, ...price })))
+    const before = (await carts.load({ userId: 'ada' }))!.lines
+    await db.update(cartLine).set({ qty: 1 }).where(eq(cartLine.id, before[0]!.lineId))
+    expect((await carts.load({ userId: 'ada' }))?.lines).toEqual(before)
+    const changed = await applyToCart(carts, { userId: 'ada' }, add(SHIRT))
+    expect(await carts.load({ userId: 'ada' })).toEqual(changed)
   })
 
   it('does not open the cart of a user for the ID in a cookie', async () => {
