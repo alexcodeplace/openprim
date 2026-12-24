@@ -10,7 +10,7 @@ One system for promotion codes: `checkPromo`, `redeemPromo` and `releasePromo`. 
 |---|---|
 | `getPromoByCode(db, code, vendorId)`, then `validatePromo(promo, context)` and `applyPromo(promo, cart)` | `checkPromo(db, { code, vendorId, userId, cart, isFirstPurchase, isMember })` returns `{ ok: true, promoId, discount }` or `{ ok: false, reason }` |
 | `recordRedemption(tx, promoId, userId)` | `redeemPromo(tx, { …the same, checkoutId })` returns `{ ok: true, promoId, redemptionId, discount }` or `{ ok: false, reason }` |
-| nothing | `releasePromo(tx, checkoutId)` when an order fails |
+| nothing | `releasePromo(tx, checkoutId)` when an order fails: `if (await failOrder(tx, orderId, reason)) await releasePromo(tx, checkoutId)` |
 | `PromoQuotaExhaustedError`, `isPromoQuotaExhaustedError` | `{ ok: false, reason: 'quota_exhausted' }` or `'per_user_cap_reached'` |
 | `validatePromo(promo, { now, userId, cartSubtotal, cartCurrency, lines, globalUses, userRedemptionCount, … })` | `validatePromo(promo, cart, { userId, uses, usesByBuyer, isFirstPurchase, isMember, isAllowlisted, now })`, for promotions that are not in our tables |
 | type `PromoContext` | types `PromoBuyer` and `PromoUsage` |
@@ -27,7 +27,10 @@ One system for promotion codes: `checkPromo`, `redeemPromo` and `releasePromo`. 
 | codes `PROMOTION_REJECTED` with `error.reason`, and `PROMOTION_EXPIRED` | `{ ok: false, reason }` |
 | code `PROMOTION_INVALID_STATE` | gone |
 | `listPromotions` with an old `nextCursor` | the cursor is a text of another form. Start at the first page |
-| types `PromotionCheckoutReader`, `PromotionCheckoutState`, `PromotionReservation`, `ReservePromotionInput`, `PromotionLifecycleSchema`, `PromotionLifecycleErrorCode` | gone |
+| types `PromotionCheckoutReader`, `PromotionCheckoutState`, `PromotionCheckoutFacts`, `PromotionCheckoutIdentity`, `PromotionReservation`, `PromotionReservationTarget`, `PromotionReservationState`, `PromotionReservationCursor`, `ReservePromotionInput`, `ListExpiredPromotionReservationsInput`, `ExpiredPromotionReservationsPage`, `PromotionLifecycleSchema` | gone |
+| types `PromotionCursor`, `PromotionPage`, `ListPromotionsInput` | gone. The cursor is a text, and `listPromotions` returns `{ items, nextCursor }` |
+| types `PromotionRejectionReason`, `PromotionLifecycleErrorCode` | `PromoRejectReason`, `PromotionErrorCode` |
+| types `PromotionOwner`, `PromotionTarget`, `PromotionDefinition`, `CreatePromotionInput`, `ReplacePromotionInput`, `ManagedPromotion` from `/lifecycle` | the same types from `@openprim/commerce-promotions` |
 
 - **What is saved stays,** with its counters. Run `pushSchema` or your migrations: `promo_recipient`, `promo_reservation` and `promo_reservation_line` are now made for everybody, and `promo_reservation` has one check less for the code and one less for who pays.
 - **A promotion with `allowlistOnly` reads its buyers from `promo_recipient`.** If your app kept that list itself, save it there before you update.

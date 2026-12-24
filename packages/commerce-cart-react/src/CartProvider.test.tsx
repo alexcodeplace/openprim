@@ -27,6 +27,13 @@ describe('CartProvider', () => {
     expect(client.getCart).toHaveBeenCalledTimes(1)
   })
 
+  it('has no cart and no error for a new visitor', async () => {
+    const client = { ...clientWith(aCart()), getCart: vi.fn(async () => null) }
+    const { result } = renderHook(() => useCartContext('t'), { wrapper: ({ children }) => <CartProvider client={client}>{children}</CartProvider> })
+    await waitFor(() => expect(result.current.loading).toBe(false))
+    expect([result.current.cart, result.current.error]).toEqual([null, null])
+  })
+
   it('seeded: no mount-fetch, loading:false immediately', async () => {
     const client = clientWith(aCart({ id: 'fetched' }))
     render(<CartProvider client={client} initialCart={aCart({ id: 'seed' })}><Probe /></CartProvider>)

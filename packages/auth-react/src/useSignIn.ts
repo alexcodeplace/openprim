@@ -1,6 +1,6 @@
 import type { Principal, SignInCredentials } from '@openprim/auth'
+import { useCall } from '@openprim/util/react'
 import { useAuthContext } from './AuthProvider.js'
-import { useCall } from './useCall.js'
 
 export function useSignIn() {
   const { client, setUser } = useAuthContext('useSignIn')

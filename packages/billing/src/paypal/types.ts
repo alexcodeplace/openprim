@@ -1,3 +1,4 @@
+import { OTHER_DECIMALS } from '../amount.js'
 import { InvalidRequestError, type ChargeRequest, type RefundRequest } from '../index.js'
 
 const MAX_DECIMAL_DIGITS = 21
@@ -181,11 +182,18 @@ export function decimalToMinorUnits(value: string, currency: string | null): big
 
 export function minorUnitsToDecimal(amount: bigint, currency: string): string {
   if (decimalPlaces(currency) === 0) return String(amount)
+  if (OTHER_DECIMALS.has(currency.toUpperCase())) throw new PaypalPayloadError(`PayPal takes no payments in ${currency}`)
   if (WHOLE_AMOUNTS_ONLY.has(currency.toUpperCase())) {
     if (amount % 100n !== 0n) throw new PaypalPayloadError(`PayPal takes only whole ${currency} amounts`)
     return String(amount / 100n)
   }
   return `${amount / 100n}.${String(amount % 100n).padStart(2, '0')}`
+}
+
+/** Throws for a payment that PayPal can never take. */
+export function checkPaypalAmount(amount: bigint, currency: string): void {
+  assertPositiveMinorUnits(amount, 'charge amount')
+  minorUnitsToDecimal(amount, currency)
 }
 
 export function parsePaypalMoney(money: PaypalMoney | undefined): {

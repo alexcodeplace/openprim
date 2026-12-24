@@ -42,11 +42,11 @@ import { executeRefund } from '@openprim/commerce-orders/returns'
 // Order total: 100.00. Refund 60.00.
 const lines = [{ orderLineId, qty: 1, amount: 6000n }]
 
-await executeRefund(db, orderId, lines, refund, actor)
+await executeRefund(db, actor, orderId, lines, refund)
 // done
 
 // same call again
-await executeRefund(db, orderId, lines, refund, actor)
+await executeRefund(db, actor, orderId, lines, refund)
 // RefundExceedsPaidError: requested 6000, already refunded 6000, paid 10000
 ```
 

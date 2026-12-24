@@ -131,6 +131,8 @@ describe('Morning billing provider', () => {
     await expect(
       provider.charge({ chargeKey: 'bad', amount: 0n, currency: 'ILS' }),
     ).rejects.toBeInstanceOf(InvalidAmountError)
+    expect(() => provider.checkAmount!(5000n, 'KWD')).toThrow('do not support KWD')
+    expect(() => provider.checkAmount!(5000n, 'ILS')).not.toThrow()
     expect(fetchImpl).not.toHaveBeenCalled()
   })
 

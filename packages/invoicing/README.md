@@ -13,7 +13,15 @@ if (answer.ok) save(answer.result.documentUrl)
 ```
 
 The same `idempotencyKey` gives you the same invoice, also when two servers ask at once. If you use Drizzle's migrations, add
-`invoicingSchema` to your schema instead of calling `pushSchema`. A shop needs no more than this. The two parts below are for many
+`invoicingSchema` to your schema instead of calling `pushSchema`.
+
+- **Do you have a table `invoice_document` already?** `pushSchema` keeps its rows, adds the columns that are missing, and throws when the table
+  doesn't fit: `idempotency_key` has to be unique. If Drizzle doesn't know your table, leave `invoicingSchema` out, or Drizzle makes it a second
+  time.
+- **Amounts are in the smallest unit:** `5000n` is 50.00 EUR. Morning takes only currencies with two decimals here. JPY, ISK, KWD and the others
+  give you an error with the code `UNSUPPORTED`, and nothing is issued.
+
+A shop needs no more than this. The two parts below are for many
 sellers who each have a login of their own at the provider.
 
 ## Verified issuer credential connections

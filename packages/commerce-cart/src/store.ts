@@ -8,7 +8,7 @@ export interface CartStore {
   load(owner: CartOwner): Promise<Cart | null>
   /**
    * Reads the cart, or an empty one, saves what `change` makes of it, and lets nobody else change it in between. So two changes at
-   * the same time both count.
+   * the same time both count. The cart keeps its ID, also when `change` returns another one.
    */
   update(owner: CartOwner, change: (cart: Cart) => Cart): Promise<Cart>
   /** Moves a guest's cart into the one of a user, and returns that. A cart that belongs to another user stays with them. */

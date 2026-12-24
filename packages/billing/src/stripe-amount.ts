@@ -1,3 +1,4 @@
+import { assertAmount } from './amount.js'
 import { InvalidAmountError } from './errors.js'
 
 /** These two have no decimals, but Stripe counts them with two: for 5 ISK it wants 500. */
@@ -15,6 +16,12 @@ export function toStripeAmount(amount: bigint, currency: string): number {
   const sent = TWO_DECIMALS_AT_STRIPE.has(code) ? amount * 100n : amount
   if (sent < 0n || sent > BigInt(Number.MAX_SAFE_INTEGER)) throw new InvalidAmountError('Invalid Stripe amount', { field: 'amount', value: String(amount) })
   return Number(sent)
+}
+
+/** Throws for a payment that Stripe can never take. */
+export function checkStripeAmount(amount: bigint, currency: string): void {
+  assertAmount(amount, 'a charge')
+  toStripeAmount(amount, currency)
 }
 
 /** And back: what Stripe says, in our amounts. */
