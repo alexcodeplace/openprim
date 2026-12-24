@@ -2,11 +2,11 @@ import { isD1Client, lock } from '@openprim/db/locking'
 import { batchOnce, changedMeanwhile, writeOnce } from '@openprim/db/one-write'
 import { isD1BatchError, type D1BatchItem, type D1Client } from '@openprim/db/sqlite/d1'
 import { sql, type SQLWrapper } from 'drizzle-orm'
-import type { Actor } from '@openprim/util/actor'
+import { can, type Actor } from '@openprim/util/actor'
 import { authorizeContentAction, ContentAuthorizationError, visitor, type ContentAuthorizationOperation } from './authz.js'
 import { ContentHierarchyError, preparePermanentContentDelete, preparePermanentContentDeleteD1 } from './hierarchy.js'
 import {
-  applyPermanentContentDelete, ContentLifecycleError, createContentEntry, nonEmptyString, prepareApplyPermanentContentDeleteD1, prepareContentCommandD1,
+  applyPermanentContentDelete, assertD1EntryBound, ContentLifecycleError, createContentEntry, nonEmptyString, prepareApplyPermanentContentDeleteD1, prepareContentCommandD1,
   prepareCreateContentEntryD1, prepareRestoreContentRevisionD1, readEntriesById, readEntry, resolveExactTypeStatus, restoreContent, restoreContentRevision,
   setContentDate, transitionContent, trashContent, updateContentEntry, getContentRevision, listContentRevisions, planContentAutosave, readContentAutosave,
   type ContentAutosave, type ContentEntryTransitionInput, type ContentHooks, type ContentWriteDependencies,
@@ -71,6 +71,7 @@ export async function createEntry(db: ContentDb, actor: Actor, input: ContentWri
     },
     d1: async (client, batch) => {
       const { items, result } = await prepareCreateContentEntryD1(client, command, actor, { ...deps, ...batch, prepareAuthority: () => [checkedBefore(client)] })
+      assertD1EntryBound(result.entry)
       return { items, result: result.entry }
     },
   })
@@ -80,16 +81,17 @@ export async function createEntry(db: ContentDb, actor: Actor, input: ContentWri
 export async function updateEntry(db: ContentDb, actor: Actor, id: string, patch: ContentUpdatePatch, options: EntryContentOptions & EntryChangeOptions): Promise<ContentEntry> {
   const deps = writeDependencies(options)
   const command = { patch, expectedUpdatedAt: options.version, operationId: options.operationId ?? crypto.randomUUID() }
-  return write(db, actor, options, {
+  return shownTo(db, actor, await write(db, actor, options, {
     postgres: async (tx, hooks) => {
       await lockEntry(tx, id)
       return updateContentEntry(tx, id, command, actor, { ...deps, hooks })
     },
     d1: async (client, batch) => {
       const { items, result } = await prepareContentCommandD1(client, id, command, actor, { ...deps, ...batch, prepareAuthority: () => [checkedBefore(client)] })
+      assertD1EntryBound(result.entry)
       return { items, result: result.entry }
     },
-  })
+  }))
 }
 
 /** Makes the entry public now, or as if since `at`. An entry that is published already stays as it is. */
@@ -230,7 +232,7 @@ export interface EntryList {
 export async function listEntries(db: ContentDb, actor: Actor | null, query: EntryQuery = {}): Promise<EntryList> {
   const { limit = 20, cursor, page = 1, withTotal, withStatusCounts, ...filters } = query
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > 200) throw new ContentQueryError('validation', 'must be 1 to 200', 'limit')
-  if (!Number.isSafeInteger(page) || page < 1) throw new ContentQueryError('validation', 'must be 1 or more', 'page')
+  if (!Number.isSafeInteger(page) || page < 1 || (page - 1) * limit > 999_999_999) throw new ContentQueryError('validation', 'must be 1 or more, and not that many', 'page')
   if (cursor != null && !/^\d{1,9}$/.test(cursor)) throw new ContentQueryError('validation', 'is not from this list', 'cursor')
   const context = await readContext(db, actor)
   const offset = cursor == null ? (page - 1) * limit : Number(cursor)
@@ -254,7 +256,7 @@ export interface EntryPasswordOptions extends Omit<EntryChangeOptions, 'operatio
 /** Visitors need this password for the text of the entry. `null` takes it away. */
 export async function setEntryPassword(db: ContentDb, actor: Actor, id: string, password: string | null, { passwords, version, onChange }: EntryPasswordOptions): Promise<ContentEntry> {
   const hashed = password === null ? null : await passwords.hash(nonEmptyString(password, 'password', 4096))
-  return withOneError(() => writeOnce(db, { lock: `@openprim/content:entry ${id}` }, async (reader) => {
+  return shownTo(db, actor, await withOneError(() => writeOnce(db, { lock: `@openprim/content:entry ${id}` }, async (reader) => {
     if (!isD1Client(db)) await lockEntry(reader, id)
     const before = await readEntry(reader, id)
     if (!before) throw unavailable()
@@ -277,7 +279,7 @@ export async function setEntryPassword(db: ContentDb, actor: Actor, id: string, 
         ...onChange?.(changeOf(before, after, actor.userId)) ?? [],
       ],
     }
-  }))
+  })))
 }
 
 /**
@@ -315,7 +317,7 @@ export async function restoreRevision(db: ContentDb, actor: Actor, id: string, r
   if (!isId(db, revisionId)) throw unavailable()
   const deps = writeDependencies(options)
   const command = { expectedUpdatedAt: options.version, operationId: options.operationId ?? crypto.randomUUID() }
-  return write(db, actor, options, {
+  return shownTo(db, actor, await write(db, actor, options, {
     postgres: async (tx, hooks) => {
       await lockEntry(tx, id)
       return restoreContentRevision(tx, id, revisionId, command, actor, { ...deps, hooks })
@@ -324,7 +326,7 @@ export async function restoreRevision(db: ContentDb, actor: Actor, id: string, r
       const { items, result } = await prepareRestoreContentRevisionD1(client, id, revisionId, command, actor, { ...deps, ...batch, prepareAuthority: () => [checkedBefore(client)] })
       return { items, result: result.entry }
     },
-  })
+  }))
 }
 
 const reading = <T>(db: ContentDb, id: string, read: (reader: Reader) => Promise<T>): Promise<T> => withOneError(async () => {
@@ -372,7 +374,7 @@ async function changeStatus(db: ContentDb, actor: Actor, id: string, to: string,
     const capability = publishes ? 'publish' as const : before.author === actor.userId ? 'editOwn' as const : 'editOthers' as const
     return { before, step, types, statuses, rules: [{ from: '*', to, capability }] }
   }
-  return write(db, actor, options, {
+  return shownTo(db, actor, await write(db, actor, options, {
     postgres: async (tx, hooks) => {
       await lockEntry(tx, id)
       const { before, step, ...deps } = await decide(tx)
@@ -387,7 +389,14 @@ async function changeStatus(db: ContentDb, actor: Actor, id: string, to: string,
       const { items, result } = await prepareContentCommandD1(client, id, { ...command, ...step }, actor, { ...batch, rules, sanitize: (html) => html })
       return { items, result: result.entry }
     },
-  })
+  }))
+}
+
+/** Whoever changes an entry with a password gets its text back only with the right to read it, as in a list. */
+async function shownTo(db: ContentDb, actor: Actor, entry: ContentEntry): Promise<ContentEntry> {
+  if (!entry.passwordProtected) return entry
+  const type = (await resolveContentTypes(db)).find(({ key }) => key === entry.type)
+  return type && can(actor, type.capabilities.readProtected) ? entry : { ...entry, body: '' }
 }
 
 function transitionTo({ key, transitionInput }: ResolvedContentStatus, at: Date | undefined): ContentEntryTransitionInput {

@@ -68,6 +68,16 @@ it('say what was wrong', async () => {
   await expect(client.publish(crypto.randomUUID())).rejects.toMatchObject({ code: 'CONTENT_NOT_FOUND', status: 404 })
 })
 
+it('take only an answer of their own', async () => {
+  const page = '<!doctype html><title>Sign in</title>'
+  for (const body of [page, '{}', '{"list":null}', '{"list":{}}', '{"publish":null}', '{"publish":{"ok":true}}', '{"items":[]}']) {
+    vi.stubGlobal('fetch', async () => new Response(body))
+    await expect(client.list(), body).rejects.toMatchObject({ code: 'NOT_OURS' })
+    await expect(client.publish('x'), body).rejects.toMatchObject({ code: 'NOT_OURS' })
+    await expect(client.remove('x'), body).rejects.toMatchObject({ code: 'NOT_OURS' })
+  }
+})
+
 it('let nobody do what they have no right for', async () => {
   const mine = await client.create({ ...post, slug: 'mine' })
   user = { userId: 'bob', capabilities: ['post.read'] }
