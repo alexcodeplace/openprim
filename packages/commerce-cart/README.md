@@ -4,6 +4,12 @@ A shopping cart for an ecommerce app in TypeScript, saved in your own Postgres w
 
 More on the package page: [openprim.net/packages/commerce-cart](https://openprim.net/packages/commerce-cart)
 
+```sh
+npm install @openprim/commerce-cart @openprim/db drizzle-orm
+```
+
+`db` is a client of `@openprim/db`, `user` is what your sign-in returns, and `cookie` holds the ID of a guest's cart.
+
 ```ts
 import { applyToCart, type CartOwner, type CartRequest } from '@openprim/commerce-cart'
 import { dbCart, pushSchema } from '@openprim/commerce-cart/store-db'

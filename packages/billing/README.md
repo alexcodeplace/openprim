@@ -4,10 +4,11 @@ Take payments through Stripe or PayPal with the same calls, refund all or part o
 
 More on the package page: [openprim.net/packages/billing](https://openprim.net/packages/billing)
 
-## What to install
+```sh
+npm install @openprim/billing @openprim/ledger @openprim/db drizzle-orm stripe
+```
 
-`npm install @openprim/billing` is enough to run it, and `/stripe` also needs `npm install stripe`. The examples below import
-`@openprim/ledger`, `@openprim/db` and `drizzle-orm` too, so install the ones you use, and update `ledger` together with `billing`.
+`stripe` is only for `@openprim/billing/stripe`. Update `ledger` together with `billing`. `db` below is a client of `@openprim/db`.
 
 ## The ledger
 

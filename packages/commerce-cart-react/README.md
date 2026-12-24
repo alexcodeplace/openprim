@@ -2,6 +2,10 @@
 
 More on the package page: [openprim.net/packages/commerce-cart-react](https://openprim.net/packages/commerce-cart-react)
 
+```sh
+npm install @openprim/commerce-cart-react react react-dom
+```
+
 A cart for your pages. It shows a change at once and takes it back when your server refuses it.
 
 ```tsx

@@ -75,6 +75,14 @@ describe('cartReduce', () => {
     }
   })
 
+  it.each(['order-line-abc7def', 'zzzzzzzz-zzzz-7zzz', 'line-7'])('addLine makes a UUID next to a line that an app named %s', (lineId) => {
+    const one = cartReduce(emptyCart(), { type: 'addLine', variantId: 'a', qty: 1, price: usdPrice(1000n) })
+    const own = { ...one, lines: [{ ...one.lines[0]!, lineId }] }
+    const { lines } = cartReduce(own, { type: 'addLine', variantId: 'b', qty: 1, price: usdPrice(1000n) })
+    expect(lines[0]?.lineId).toBe(lineId)
+    expect(lines[1]?.lineId).toMatch(/^[\da-f]{8}-[\da-f]{4}-7[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/)
+  })
+
   it('addLine subtotal stays exact above 2^53 (bigint money, never float — C1)', () => {
     // Odd integer > 2^53: doubles CANNOT represent it, so a Number()-arithmetic
     // path silently lands on a neighbouring even value. Asserting the EXACT bigint

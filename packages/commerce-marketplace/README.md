@@ -4,6 +4,10 @@ For a shop with several sellers: they apply, you approve them, and each one gets
 
 More on the package page: [openprim.net/packages/commerce-marketplace](https://openprim.net/packages/commerce-marketplace)
 
+```sh
+npm install @openprim/commerce-marketplace @openprim/db @openprim/util drizzle-orm
+```
+
 **Who may do what.** Every call takes what your sign-in returns, `{ userId, capabilities }`. `orders.manage` is for purchases and parcels,
 `vendors.manage` for sellers, their products, money and invoices, and `affiliate.manage` for partner programs. Your webhooks and timers
 pass `system` from `@openprim/util/actor`, except where the ID of the person who decided is saved.
@@ -13,8 +17,8 @@ pass `system` from `@openprim/util/actor`, except where the ID of the person who
 `@openprim/commerce-marketplace/purchase` sells products of several sellers in one order. A shop with one seller doesn't need it:
 `@openprim/commerce-checkout` is much smaller.
 
-Install the declared optional siblings and apply their owned migrations before
-`pushPurchaseSchema`. Register the exported `purchaseDbSchema` with the database adapter.
+npm brings the packages that this needs along as optional ones, so don't install with `--omit=optional`. Apply their
+migrations before `pushPurchaseSchema`. Register the exported `purchaseDbSchema` with the database adapter.
 `preparePurchase` takes an authenticated actor, item quantities, service selections and
 optional promotion/credit request. Visitor attribution arrives separately from trusted
 middleware. SQL-only customer and vendor adapters return real locked identities and service

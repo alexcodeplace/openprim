@@ -2,15 +2,28 @@
 
 More on the package page: [openprim.net/packages/invoicing](https://openprim.net/packages/invoicing)
 
+```sh
+npm install @openprim/invoicing @openprim/db drizzle-orm
+```
+
 ## Issue an invoice
 
 ```ts
 import { issueInvoice, pushSchema } from '@openprim/invoicing'
+import { morning } from '@openprim/invoicing/morning'
 
 await pushSchema(db) // once, where you run your migrations
-const answer = await issueInvoice(db, provider, credentials, invoice)
-if (answer.ok) save(answer.result.documentUrl)
+const answer = await issueInvoice(db, morning(), { apiUser, apiPass }, {
+  idempotencyKey: orderId, docType: 'invoice', currency: 'ILS',
+  customer: { name: 'Dana Levi', email: 'dana@example.com' },
+  lineItems: [{ description: 'Blue mug', qty: 2, unitAmountMinor: 5_900n, taxTreatment: 'inclusive', vatRateBasisPoints: 1800 }],
+})
+if (answer.ok) console.log(answer.result.documentUrl)
+else console.error(answer.error.code, answer.error.message)
 ```
+
+`db` is a client of `@openprim/db`, and `apiUser` and `apiPass` are your API key at Morning. For another provider, write an
+`InvoiceProvider`: an object with `issue(credential, spec)`. An `invoice_receipt` also needs `payments`, which say how it was paid.
 
 The same `idempotencyKey` gives you the same invoice, also when two servers ask at once. If you use Drizzle's migrations, add
 `invoicingSchema` to your schema instead of calling `pushSchema`.
