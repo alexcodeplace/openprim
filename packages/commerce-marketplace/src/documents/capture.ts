@@ -50,7 +50,7 @@ export function dependencies<S extends MarketplaceDocumentsSchema>(value: Market
   const purchase = value.purchase
   if (!purchase || !purchase.customers || typeof purchase.customers.lockCustomer !== 'function'
     || !purchase.vendors || typeof purchase.vendors.lockVendors !== 'function' || !purchase.tax || typeof purchase.tax.resolve !== 'function'
-    || !purchase.commission || typeof purchase.commission.resolve !== 'function' || typeof purchase.fraudHost !== 'function') invalid('purchase')
+    || !purchase.commission || typeof purchase.commission.resolve !== 'function') invalid('purchase')
   if (!Array.isArray(purchase.markets) || purchase.markets.length > 32 || !Array.isArray(purchase.programs) || purchase.programs.length > 32) invalid('purchase.config')
   const markets = Array.from(purchase.markets, (market: PurchaseMarket) => {
     v.object(market, 'market')
@@ -68,7 +68,7 @@ export function dependencies<S extends MarketplaceDocumentsSchema>(value: Market
     customers: { lockCustomer: purchase.customers.lockCustomer.bind(purchase.customers) },
     vendors: { lockVendors: purchase.vendors.lockVendors.bind(purchase.vendors) },
     tax: { resolve: purchase.tax.resolve.bind(purchase.tax) }, commission: { resolve: purchase.commission.resolve.bind(purchase.commission) },
-    fraudHost: purchase.fraudHost.bind(purchase) },
+    fraudHost: purchase.fraudHost?.bind(purchase) },
     parties: { readBuyerParty: value.parties.readBuyerParty.bind(value.parties) } }
 }
 /** Copy only the native purchase input; all pricing/reservation validation remains in that owner. */
