@@ -1,6 +1,7 @@
 // Checks subscriptions against a real Stripe test account: what our tests can only assume about Stripe.
-// It asks for the secret key of a test account or a sandbox, and never shows it. It makes customers, prices and subscriptions there, and
-// removes them at the end. One part needs you in the browser, with a test card. Build the packages first: pnpm --filter @openprim/billing... build
+// It asks for the secret key of a test account or a sandbox, and never shows it. It makes customers, prices and subscriptions there. At the
+// end, and after Ctrl-C, it removes them, and archives the product, because Stripe keeps one that has prices.
+// One part needs you in the browser, with a test card. Build the packages first: pnpm --filter @openprim/billing... build
 import { setTimeout as sleep } from 'node:timers/promises'
 import Stripe from 'stripe'
 import { pglite } from '@openprim/db/pglite'
@@ -20,7 +21,11 @@ async function askSecret(question) {
     if (part.includes('\u0003')) process.exit(1)
     const end = part.search(/[\r\n]/)
     text += end < 0 ? part : part.slice(0, end)
-    if (end >= 0) break
+    if (end >= 0) {
+      // Otherwise Ctrl-C would do nothing from here on.
+      process.stdin.setRawMode(false)
+      break
+    }
   }
   process.stdout.write('\n')
   return text.trim()
@@ -70,6 +75,13 @@ const changes = []
 const problems = []
 const started = Math.floor(Date.now() / 1000)
 const undo = []
+let cleaning
+const cleanUp = () => cleaning ??= (async () => {
+  console.log('\nCleaning up …')
+  for (let step = undo.pop(); step; step = undo.pop()) await step().catch((error) => console.log(clean(`  ${error.message}`)))
+  await db.$client.close()
+})()
+process.once('SIGINT', () => { void cleanUp().finally(() => process.exit(130)) })
 
 try {
   const product = await stripe.products.create({ name: 'openprim check' })
@@ -128,6 +140,14 @@ try {
   await check('A cancellation keeps the paid time, and can be taken back', async () => {
     const canceled = await subscriptions.cancel({ owner: 'one' })
     must(canceled.status === 'active' && sameTime(canceled.endsAt, one.periodEnd), JSON.stringify(canceled))
+    must((await subscriptions.resume('one')).endsAt === null, 'it still ends')
+  })
+  await check('A cancellation comes before an end that somebody chose for later, and can be taken back', async () => {
+    await stripe.subscriptions.update(one.ref, { cancel_at: one.periodEnd + 90 * DAY })
+    const later = await subscriptions.refresh('one')
+    must(sameTime(later.endsAt, one.periodEnd + 90 * DAY), JSON.stringify(later))
+    const canceled = await subscriptions.cancel({ owner: 'one' })
+    must(sameTime(canceled.endsAt, one.periodEnd), JSON.stringify(canceled))
     must((await subscriptions.resume('one')).endsAt === null, 'it still ends')
   })
   await check('The page for the card opens, and the card of the subscription can be moved to the customer', async () => {
@@ -201,6 +221,11 @@ try {
   })
 
   console.log('\nThe page of Stripe\n')
+  // Closes a page that nobody used, too.
+  undo.push(async () => {
+    const { providerRef } = await subscriptions.cancel({ owner: 'buyer', now: true }) ?? {}
+    if (providerRef) await stripe.customers.del((await stripe.subscriptions.retrieve(providerRef)).customer)
+  })
   const { url } = await subscriptions.start({ owner: 'buyer', plan: 'pro', seats: 2, email: 'check@example.com', ...pages })
   await check('A second click gives the same page', async () => (await subscriptions.start({ owner: 'buyer', plan: 'pro', seats: 2, ...pages })).url === url)
   await check('Another plan closes the first page', async () => {
@@ -211,7 +236,6 @@ try {
     must((await subscriptions.get('buyer')).plan === 'team', 'it has another plan')
   })
   if ((await subscriptions.get('buyer'))?.active) {
-    undo.push(() => subscriptions.cancel({ owner: 'buyer', now: true }))
     await check('Nobody can start a second one now', () => subscriptions.start({ owner: 'buyer', plan: 'pro', ...pages }).then(() => false, (error) => error.code === 'ALREADY_SUBSCRIBED'))
     await check('The real messages of Stripe, from the last to the first and twice, change nothing any more', async () => {
       const messages = []
@@ -229,9 +253,7 @@ try {
 } catch (error) {
   results.push(['NO', 'The check ran to its end', error.message])
 } finally {
-  console.log('\nCleaning up …')
-  for (const step of undo.reverse()) await step().catch((error) => console.log(clean(`  ${error.message}`)))
-  await db.$client.close()
+  await cleanUp()
 }
 
 console.log(`\nSend this back (Stripe API ${apiVersion ?? '2026-04-22.dahlia'}):\n`)
