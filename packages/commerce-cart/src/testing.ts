@@ -49,6 +49,7 @@ function mergeLines(userLines: CartLine[], guestLines: CartLine[]): CartLine[] {
 
 export function createMemoryCartStore(): CartStore {
   const carts = new Map<string, Cart>()
+  const users = new Set<string>()
 
   return {
     async load(cartId) {
@@ -60,8 +61,17 @@ export function createMemoryCartStore(): CartStore {
       carts.set(cart.id, cloneCart(cart))
     },
 
+    async update(cartId, change) {
+      const cart = carts.get(cartId)
+      const next = change(cart ? cloneCart(cart) : null)
+      carts.set(cartId, cloneCart(next))
+      return next
+    },
+
     async merge(guestCartId, userId) {
-      const guest = (await this.load(guestCartId)) ?? {
+      users.add(userId)
+      // A cart that belongs to a user already is not a guest's.
+      const guest = (users.has(guestCartId) ? null : await this.load(guestCartId)) ?? {
         id: guestCartId,
         currency: '',
         lines: [],
@@ -92,8 +102,8 @@ export function createMemoryCartStore(): CartStore {
         subtotal: computeSubtotal(lines),
       }
 
+      if (!users.has(guestCartId)) carts.delete(guestCartId)
       await this.save(merged)
-      carts.delete(guestCartId)
       return cloneCart(merged)
     },
   }

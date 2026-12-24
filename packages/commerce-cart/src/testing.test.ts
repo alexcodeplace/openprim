@@ -137,6 +137,16 @@ describe('createMemoryCartStore', () => {
     await expect(store.merge('guest-1', 'user-1')).rejects.toBeInstanceOf(MixedCurrencyError)
   })
 
+  it('merge leaves the cart of a user with them, whoever brings it', async () => {
+    const store = createMemoryCartStore()
+    const line = { lineId: 'line', variantId: 'variant-a', qty: 2, price: usdPrice(1000n), vendorId: null }
+    await store.save(cart('guest-1', [line]))
+    const own = await store.merge('guest-1', 'user-1')
+    expect(await store.merge('user-1', 'user-1')).toEqual(own)
+    expect((await store.merge('user-1', 'user-2')).lines).toEqual([])
+    expect(await store.load('user-1')).toEqual(own)
+  })
+
   it('merge unions disjoint variants', async () => {
     const store = createMemoryCartStore()
     await store.save(

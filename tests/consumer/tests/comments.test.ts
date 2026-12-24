@@ -91,7 +91,7 @@ describe('comments consumer fixture (Gate 3 — full write contract through the 
   // ── moderation default = pending ────────────────────────────────────────
   it('moderation default = pending', async () => {
     const ref = await post(db, { target, author: { kind: 'user', userId: 'u1' }, body: 'test' }, author, sanitize)
-    const c = await getById(db, ref.id)
+    const c = await getById(db, ref.id, author)
     expect(c!.status).toBe('pending')
   })
 
@@ -148,7 +148,7 @@ describe('comments consumer fixture (Gate 3 — full write contract through the 
       author,
       sanitize,
     )
-    const c = await getById(db, ref.id)
+    const c = await getById(db, ref.id, author)
     expect(c!.bodyHtml).not.toContain('<script>')
     expect(c!.body).toContain('<script>') // raw body preserved
   })
@@ -165,10 +165,10 @@ describe('comments consumer fixture (Gate 3 — full write contract through the 
   // ── edit re-sanitizes + bumps editedAt ─────────────────────────────────
   it('edit re-sanitizes bodyHtml and bumps editedAt', async () => {
     const ref = await post(db, { target, author: { kind: 'user', userId: 'u1' }, body: 'original' }, author, sanitize)
-    const before = await getById(db, ref.id)
+    const before = await getById(db, ref.id, author)
     expect(before!.editedAt).toBeNull()
     await edit(db, ref.id, 'updated<script>evil</script>', author, sanitize)
-    const after = await getById(db, ref.id)
+    const after = await getById(db, ref.id, author)
     expect(after!.bodyHtml).not.toContain('<script>')
     expect(after!.editedAt).not.toBeNull()
   })
@@ -181,6 +181,7 @@ describe('comments consumer fixture (Gate 3 — full write contract through the 
       null,
       sanitize,
     )
+    await setStatus(db, ref.id, 'published', moderator)
     const pub = await getById(db, ref.id)
     expect(JSON.stringify(pub!.author)).not.toContain('bob@secret.com')
     expect(JSON.stringify(pub!.author)).toContain('https://bob.dev')
@@ -205,7 +206,7 @@ describe('comments consumer fixture (Gate 3 — full write contract through the 
     )
 
     await remove(db, parent.id, author)
-    const tombstone = await getById(db, parent.id)
+    const tombstone = await getById(db, parent.id, moderator)
     expect(tombstone).not.toBeNull()
     expect(tombstone!.body).toBe('')
     expect(tombstone!.bodyHtml).toBe('')
@@ -224,7 +225,7 @@ describe('comments consumer fixture (Gate 3 — full write contract through the 
       sanitize,
     )
     await remove(db, ref.id, author)
-    expect(await getById(db, ref.id)).toBeNull()
+    expect(await getById(db, ref.id, moderator)).toBeNull()
   })
 
   // ── body-length over MAX_BODY_LEN → CommentValidationError ─────────────

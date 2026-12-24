@@ -25,6 +25,7 @@ import {
   type Sanitize,
 } from "./model.js";
 import { assertCanModify, assertCanPublish, type Actor } from "./authz.js";
+import { readRows } from "./rows.js";
 
 export type EntityRef = { id: string; slug: string; type: string };
 
@@ -37,9 +38,7 @@ export type ContentAdapterKind = "d1" | "postgres";
  */
 export interface ContentFlatCorpusReader {
   readonly adapter: ContentAdapterKind;
-  execute<Row extends Record<string, unknown> = Record<string, unknown>>(
-    query: SQLWrapper
-  ): Promise<readonly Row[]>;
+  execute(query: SQLWrapper): Promise<unknown>;
 }
 
 export type ContentStoreErrorCode =
@@ -150,7 +149,7 @@ export async function readFlatContentEntries(
     );
   }
 
-  const rows = await reader.execute(drizzle.sql`
+  const rows = await readRows(reader, drizzle.sql`
     SELECT id, slug, type, title, body, status, visibility,
       published_at AS "publishedAt", author,
       created_at AS "createdAt", updated_at AS "updatedAt"
@@ -310,7 +309,7 @@ const MAX_LIMIT = 100;
 
 type Row = typeof contentEntries.$inferSelect;
 
-function toEntry(row: Row, terms: ContentEntry["terms"]): ContentEntry {
+export function toEntry(row: Row, terms: ContentEntry["terms"]): ContentEntry {
   return {
     id: row.id,
     slug: row.slug,
@@ -332,7 +331,7 @@ function toEntry(row: Row, terms: ContentEntry["terms"]): ContentEntry {
     commentStatus: row.commentStatus,
     pingStatus: row.pingStatus,
     passwordProtected: false,
-    sticky: row.sticky,
+    sticky: isTrue(row.sticky),
     format: row.format ?? null,
     deletedAt: row.deletedAt ?? null,
     lastEditedBy: row.lastEditedBy,
@@ -341,8 +340,12 @@ function toEntry(row: Row, terms: ContentEntry["terms"]): ContentEntry {
   };
 }
 
-const PASSWORD_PROTECTED = drizzle.sql<unknown>`EXISTS (SELECT 1 FROM content_password_credentials pc WHERE pc.entry_id = content_entries.id)`;
-const READ_COLS = { ...drizzle.getTableColumns(contentEntries), passwordProtected: PASSWORD_PROTECTED };
+// Built on each call: what a module builds when it is loaded stays in the bundle of every app, used or not.
+const passwordProtected = () => drizzle.sql<unknown>`EXISTS (SELECT 1 FROM content_password_credentials pc WHERE pc.entry_id = content_entries.id)`;
+export const readCols = () => ({ ...drizzle.getTableColumns(contentEntries), passwordProtected: passwordProtected() });
+
+/** Drivers give a condition back as a boolean, a number or text. */
+export const isTrue = (value: unknown): boolean => value === true || value === 1 || value === "1" || value === "t";
 
 /** These readers take no password, so a protected body is left empty for everyone but its author and editors. */
 async function entryForViewer(
@@ -351,7 +354,7 @@ async function entryForViewer(
   viewer?: Actor | null
 ): Promise<ContentEntry> {
   const { passwordProtected: stored, ...columns } = row;
-  const passwordProtected = stored === true || stored === 1 || stored === "1" || stored === "t";
+  const passwordProtected = isTrue(stored);
   const entry = { ...(await entryWithTerms(db, columns)), passwordProtected };
   const open = viewer?.canEditAny || (viewer != null && row.author === viewer.id);
   return passwordProtected && !open ? { ...entry, body: "" } : entry;
@@ -360,7 +363,7 @@ async function entryForViewer(
 /** Keeps protected entries out of search results for viewers who may not read them, since a match reveals the words. */
 export function protectedSearchPredicate(viewer?: Actor | null): SQL | undefined {
   if (viewer?.canEditAny) return undefined;
-  const open = drizzle.sql`NOT ${PASSWORD_PROTECTED}`;
+  const open = drizzle.sql`NOT ${passwordProtected()}`;
   return viewer ? drizzle.or(open, drizzle.eq(contentEntries.author, viewer.id))! : open;
 }
 
@@ -371,11 +374,11 @@ async function entryWithTerms(
   return toEntry(row, await termsForEntry(db, row.id));
 }
 
-const REF_COLS = {
+const refCols = () => ({
   id: contentEntries.id,
   slug: contentEntries.slug,
   type: contentEntries.type,
-};
+});
 
 async function getRow(db: Querier<ContentSchema>, id: string): Promise<Row> {
   const [row] = await db
@@ -431,7 +434,7 @@ export async function list(
   }
   const defined = filters.filter((f): f is SQL => f !== undefined);
   const rows = await db
-    .select(READ_COLS)
+    .select(readCols())
     .from(contentEntries)
     .where(defined.length ? drizzle.and(...defined) : undefined)
     .orderBy(drizzle.desc(contentEntries.publishedAt), drizzle.desc(contentEntries.createdAt))
@@ -454,7 +457,7 @@ export async function getBySlug(
   const vis = visibilityPredicate(viewer);
   if (vis) filters.push(vis);
   const [row] = await db
-    .select(READ_COLS)
+    .select(readCols())
     .from(contentEntries)
     .where(drizzle.and(...filters))
     .limit(1);
@@ -477,7 +480,7 @@ export async function getById(
   const vis = visibilityPredicate(viewer);
   if (vis) filters.push(vis);
   const [row] = await db
-    .select(READ_COLS)
+    .select(readCols())
     .from(contentEntries)
     .where(drizzle.and(...filters))
     .limit(1);
@@ -581,7 +584,7 @@ export async function setVisibility(
     .update(contentEntries)
     .set({ visibility, updatedAt: now })
     .where(drizzle.eq(contentEntries.id, id))
-    .returning(REF_COLS);
+    .returning(refCols());
   return row!;
 }
 
@@ -598,7 +601,7 @@ export async function publish(
     .update(contentEntries)
     .set({ status: "published", publishedAt: now, updatedAt: now })
     .where(drizzle.eq(contentEntries.id, id))
-    .returning(REF_COLS);
+    .returning(refCols());
   return row!;
 }
 
@@ -625,7 +628,7 @@ export async function schedule(
     .update(contentEntries)
     .set({ status: "scheduled", publishedAt: at, updatedAt: now })
     .where(drizzle.eq(contentEntries.id, id))
-    .returning(REF_COLS);
+    .returning(refCols());
   return row!;
 }
 
@@ -662,7 +665,7 @@ export async function promoteScheduled(
     .update(contentEntries)
     .set({ status: "published", updatedAt: now })
     .where(scheduledPromotionWhere(now, "postgres"))
-    .returning(REF_COLS);
+    .returning(refCols());
   return rows;
 }
 
@@ -679,7 +682,7 @@ export async function unpublish(
     .update(contentEntries)
     .set({ status: "draft", publishedAt: null, updatedAt: now })
     .where(drizzle.eq(contentEntries.id, id))
-    .returning(REF_COLS);
+    .returning(refCols());
   return row!;
 }
 
@@ -703,7 +706,7 @@ export async function trash(
     .update(contentEntries)
     .set({ status: "trashed", updatedAt: now })
     .where(drizzle.eq(contentEntries.id, id))
-    .returning(REF_COLS);
+    .returning(refCols());
   return row!;
 }
 
@@ -730,7 +733,7 @@ export async function restore(
     .update(contentEntries)
     .set({ status: "draft", updatedAt: now })
     .where(drizzle.and(drizzle.eq(contentEntries.id, id), drizzle.eq(contentEntries.status, "trashed")))
-    .returning(REF_COLS);
+    .returning(refCols());
   return row ?? { id: existing.id, slug: existing.slug, type: existing.type };
 }
 
@@ -752,7 +755,7 @@ export async function remove(
   const [row] = await db
     .delete(contentEntries)
     .where(drizzle.eq(contentEntries.id, id))
-    .returning(REF_COLS);
+    .returning(refCols());
   return row!;
 }
 

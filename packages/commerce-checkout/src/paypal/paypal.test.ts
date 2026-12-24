@@ -6,12 +6,13 @@ import pg from 'pg'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { isChargeFailedError } from '@openprim/billing'
 import { type PaypalCaptureResult, PaypalProvider } from '@openprim/billing/paypal'
+import type { StripeProvider } from '@openprim/billing/stripe'
 import { fulfillOrder, type FulfillmentDbSchema } from '@openprim/commerce-fulfillment'
 import { stockReservation } from '@openprim/commerce-inventory'
 import { order, orderLine, refundIntent } from '@openprim/commerce-orders'
 import { claimOrderRefundDispatch, getOrderFinance, requestOrderRefund } from '@openprim/commerce-orders/finance'
 import { executeRefund, resolvePendingRefund } from '@openprim/commerce-orders/returns'
-import { type Querier, type TransactionalDatabase, withTransactionIdentity } from '@openprim/db'
+import { fromDrizzle, type Querier, type TransactionalDatabase, withTransactionIdentity } from '@openprim/db'
 import { ledgerEntries } from '@openprim/ledger'
 import { type AccountsDbSchema, pushAccountsSchema } from '@openprim/ledger/accounts'
 import { startPg } from '../pg-harness.js'
@@ -19,6 +20,7 @@ import { claimPurchaseCharge, preparePurchase, purchaseSession, recordPurchaseOu
 import { attribution, BUYER, deps as purchaseDeps, makePurchaseFixture, type PurchaseFixtureDb, request as purchaseRequest, resetPurchaseFixture } from '../purchase-fixture.test-support.js'
 import { settleCheckout } from '../settle.js'
 import { startCheckout } from '../start.js'
+import { stripeCheckout } from '../stripe/index.js'
 import { getCheckoutStatus } from '../status.js'
 import { baseCheckoutInput, buildCheckoutDeps, buildDigitalCart, BUYER_ID, countGrantsForOrder, seedDigitalVariant, VARIANT_DIGITAL, VARIANT_STALE } from '../test-fixtures.js'
 import { createFakePaymentProvider, fakeFulfillmentPorts } from '../testing/index.js'
@@ -85,6 +87,13 @@ function fakePaypal(prefix: string) {
     server.calls.push(`${method} ${path}`)
     const [, , kind, , id = '', action] = path.split('/')
     if (method === 'GET') {
+      if (path.startsWith('/v2/payments/refunds/')) {
+        for (const [orderId, { purchase_units: [unit] }] of server.orders) {
+          const made = unit?.payments?.refunds.find((entry) => entry.id === id)
+          if (made) return Response.json({ ...made, links: [{ rel: 'up', href: `https://api-m.paypal.com/v2/payments/captures/CAP${orderId}` }] })
+        }
+        return refusal('INVALID_RESOURCE_ID', 404)
+      }
       if (kind === 'payments') return Response.json({ ...server.unit(id.replace(/^CAP/, '')).payments!.captures[0], supplementary_data: { related_ids: { order_id: id.replace(/^CAP/, '') } } })
       const read = server.orders.get(id)
       return server.onRead(id) ?? (read ? Response.json(read) : refusal('INVALID_RESOURCE_ID', 404))
@@ -160,7 +169,7 @@ describe('a checkout paid with PayPal', () => {
     const ports = fakeFulfillmentPorts({ db: db as unknown as TransactionalDatabase<FulfillmentDbSchema> })
     const reports: string[] = []
     /** The same shop, on another database handle: another server process. */
-    const on = (database: Db, over: Partial<Pick<PaypalCheckoutSetup, 'deliver' | 'report'>> = {}) => paypalCheckout({
+    const on = (database: Db, over: Partial<Pick<PaypalCheckoutSetup, 'deliver' | 'report' | 'onSettle' | 'onFail'>> = {}) => paypalCheckout({
       db: database, payments: paypal, deliver: (paid) => fulfillOrder(ports, paid, { automatic: true }),
       returnUrl: 'https://shop.example/paypal/return?lang=en', cancelUrl: 'https://shop.example/cart', report: (message) => { reports.push(message) }, ...over,
     })
@@ -178,7 +187,7 @@ describe('a checkout paid with PayPal', () => {
       event: async (event_type: string, resource: Json, id = `WH-${shops}-${events += 1}`) => {
         const headers = {
           'paypal-auth-algo': 'SHA256withRSA', 'paypal-cert-url': 'https://api-m.paypal.com/v1/notifications/certs/CERT-1',
-          'paypal-transmission-id': 't-1', 'paypal-transmission-sig': 'c2ln', 'paypal-transmission-time': '2026-12-23T10:00:00Z',
+          'paypal-transmission-id': 't-1', 'paypal-transmission-sig': 'c2ln', 'paypal-transmission-time': new Date().toISOString(),
         }
         const body = JSON.stringify({ id, event_type, resource })
         return (await shop.webhook(new Request('https://shop.example/webhooks/paypal', { method: 'POST', headers, body }))).status
@@ -207,6 +216,24 @@ describe('a checkout paid with PayPal', () => {
     expect(await shop.finish(made.orderId)).toEqual({ status: 'paid' })
     return made
   }
+
+  it('tells the shop once that an order is paid or failed, in the same transaction', async () => {
+    const shop = open()
+    // The transaction is over when the test looks, so it keeps only what it was told about the order.
+    const told: string[] = []
+    const other = shop.on(db, {
+      onSettle: async (_tx, { id, status: now }) => { told.push(`onSettle ${id} ${now}`) },
+      onFail: async (_tx, { id, status: now }) => { told.push(`onFail ${id} ${now}`) },
+    })
+    const [first, second] = [await shop.checkout(), await shop.checkout()]
+    shop.server.approve(first.paymentId)
+    await Promise.all([other.finish(first.orderId), other.finish(first.orderId)])
+    await wait(second.orderId, '25 hours')
+    await other.finishOpen()
+    await other.finish(second.orderId)
+    expect([await status(first.orderId), await status(second.orderId)]).toEqual(['paid', 'failed'])
+    expect(told).toEqual([`onSettle ${first.orderId} paid`, `onFail ${second.orderId} failed`])
+  })
 
   it('makes the table and the indexes that its schema declares', async () => {
     const { columns, indexes } = getTableConfig(checkoutPayment)
@@ -250,6 +277,76 @@ describe('a checkout paid with PayPal', () => {
     const input = baseCheckoutInput()
     expect(await shop.checkout(input)).toEqual(await shop.checkout(input))
     expect(shop.server.orders.size).toBe(1)
+  })
+
+  it('takes the approved payment of the first order when the buyer checks the cart out again in another tab', async () => {
+    const shop = open()
+    const cart = { ...baseCheckoutInput().cart, id: `cart-${crypto.randomUUID()}` }
+    const { orderId, paymentId } = await shop.checkout({ ...baseCheckoutInput(), cart })
+    shop.server.approve(paymentId)
+    expect(await shop.start({ ...baseCheckoutInput(), cart })).toEqual({ orderId, status: 'paid' })
+    expect([shop.server.orders.size, await booked(orderId)]).toEqual([1, [1190n]])
+  })
+
+  /** PayPal and Stripe in one shop. Each gets its database from `handle`. */
+  function both(handle: () => Db, cardHandle = handle) {
+    const shop = open()
+    const intents = new Map<string, string>()
+    const readCharge = async (ref: { providerRef: string }) => ({ ...ref, kind: intents.get(ref.providerRef), clientSecret: 'secret' })
+    const failed: string[] = []
+    const paypal = shop.on(handle(), { onFail: async (_tx, { id }) => { failed.push(`paypal ${id}`) } })
+    const card = stripeCheckout({
+      db: cardHandle(), deliver: async () => {}, onFail: async (_tx, { id }) => { failed.push(`stripe ${id}`) }, report: (message) => { shop.reports.push(message) },
+      payments: {
+        readCharge,
+        charge: async ({ chargeKey }: { chargeKey: string }) => {
+          const providerRef = `pi_both${shops}x${intents.size + 1}`
+          intents.set(providerRef, 'requires_client_action')
+          return { kind: 'requires_client_action', chargeKey, providerRef, clientSecret: 'secret' }
+        },
+        cancelCharge: async (ref: { providerRef: string }) => {
+          if (intents.get(ref.providerRef) === 'requires_client_action') intents.set(ref.providerRef, 'cancelled')
+          return readCharge(ref)
+        },
+      } as unknown as StripeProvider,
+    })
+    const cart = { ...baseCheckoutInput().cart, id: `cart-${crypto.randomUUID()}` }
+    return { shop, paypal, card, intents, failed, click: () => ({ ...baseCheckoutInput(), cart }) }
+  }
+  /** What an app has that made its Drizzle client itself. */
+  const ownClient = () => drizzle(pool, { schema: paymentsDbSchema })
+
+  it.each([['the same db', false], ['fromDrizzle(db) in each call', true]])('has one open payment per cart when the buyer changes between PayPal and Stripe, with %s', async (_name, inline) => {
+    const client = ownClient()
+    const { shop, paypal, card, intents, failed, click } = both(() => inline ? fromDrizzle(client) as unknown as Db : db)
+
+    const first = await paypal.start(click())
+    const second = await card.start(click())
+    expect([await status(first.orderId), second.status, second.clientSecret]).toEqual(['failed', 'charging', 'secret'])
+    const third = await paypal.start(click())
+    expect([await status(second.orderId), [...intents.values()]]).toEqual(['failed', ['cancelled']])
+    // Each order was held by its own checkout, and is given back there.
+    expect(failed).toEqual([`paypal ${first.orderId}`, `stripe ${second.orderId}`])
+    // The buyer has approved it at PayPal, so that order counts, and Stripe gets no payment.
+    shop.server.approve((await row(third.orderId)).paymentId!)
+    expect(await card.start(click())).toEqual({ orderId: third.orderId, status: 'paid' })
+    expect([await booked(third.orderId), intents.size]).toEqual([[1190n], 1])
+  })
+
+  it('gives the order that was paid at Stripe when the buyer then picks PayPal', async () => {
+    const { shop, paypal, card, intents, failed, click } = both(() => db)
+    const { orderId } = await card.start(click())
+    intents.set((await row(orderId)).paymentId!, 'settled')
+    expect(await paypal.start(click())).toEqual({ orderId, status: 'paid' })
+    expect([await booked(orderId), shop.server.orders.size, failed]).toEqual([[1190n], 0, []])
+  })
+
+  it('says that the other checkout is missing on this server, and leaves the open order as it is', async () => {
+    const elsewhere = ownClient()
+    const { paypal, card, intents, click } = both(() => db, () => fromDrizzle(elsewhere) as unknown as Db)
+    const { orderId } = await paypal.start(click())
+    await expect(card.start(click())).rejects.toMatchObject({ code: 'CHECKOUT_SETUP', message: expect.stringContaining('paypal') })
+    expect([await status(orderId), intents.size]).toEqual(['charging', 0])
   })
 
   it('is finished by the webhook when the buyer closes the tab, also when PayPal holds the payment first', async () => {
@@ -611,6 +708,19 @@ describe('a checkout paid with PayPal', () => {
       await expect(shop.refund(staff, orderId, await all(orderId, 1190n), 'all')).rejects.toMatchObject({ code: 'REFUND_EXCEEDS_PAID' })
       expect(await shop.refund(staff, orderId, await all(orderId, 1000n), 'rest')).toEqual({ kind: 'refunded' })
       expect([await status(orderId), await booked(orderId), shop.server.sentByShop(paymentId), shop.server.sentInAll(paymentId)]).toEqual(['refunded', [1190n, -190n, -1000n], 1000, 1190])
+    })
+
+    it('is booked as PayPal has it, and the event only says which refund it is', async () => {
+      const shop = open()
+      const [first, second] = [await paid(shop), await paid(shop)]
+      shop.server.refundByHand(first.paymentId, '1.90')
+      const event = {
+        ...refundOf(shop, first.paymentId), amount: { currency_code: 'USD', value: '11.90' },
+        links: [{ rel: 'up', href: `https://api-m.paypal.com/v2/payments/captures/CAP${second.paymentId}` }],
+      }
+      expect(await shop.event('PAYMENT.CAPTURE.REFUNDED', event)).toBe(200)
+      expect(await shop.event('PAYMENT.CAPTURE.REFUNDED', { ...event, id: 'REFUNKNOWN' })).toBe(500)
+      expect([await booked(first.orderId), await booked(second.orderId), await status(second.orderId)]).toEqual([[1190n, -190n], [1190n], 'paid'])
     })
 
     it('is booked once from its event when the order does not list it yet', async () => {
@@ -997,9 +1107,15 @@ describe('a checkout paid with PayPal', () => {
       await stopped(kind, worst, { at })
       await stopped(kind, worst, { at, after: true })
     }
+    // The call stopped before it asked PayPal, so the timer sends the money alone.
+    const unsent = { at: sending }
+    const alone = (await stopped(kind, unsent, nowhere)).timerSending
+    expect(alone).toBeGreaterThan(0)
+    await stopped(kind, unsent, { at: alone })
+    await stopped(kind, unsent, { at: alone, after: true })
     // Any two stops: a step of the call together with another step of the timer.
     for (const at of pairs) await stopped(kind, { at, after: at % 2 === 0 }, { at: 1 + (at * 7) % timerSteps, after: at % 3 === 0 })
-    console.log(`${kind}: ${later.length * 2 + pairs.length} double stops`)
+    console.log(`${kind}: ${later.length * 2 + 2 + pairs.length} double stops`)
   }, 480_000)
 
   it('sends one refund when two servers are asked for it and the timer runs', async () => {

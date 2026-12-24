@@ -1,12 +1,12 @@
 import type { Querier } from '@openprim/db'
 import { supportsPostgresTransactions } from '@openprim/db/locking'
-import { and, eq, inArray, or, sql } from 'drizzle-orm'
+import { and, eq, gte, inArray, or, sql } from 'drizzle-orm'
 import { LedgerIsolationError } from './errors.js'
 import { ledgerEntries } from './schema.js'
 import type { LedgerSchema } from './schema.js'
 import type { AppendEntryInput, AppendEntryResult, SameEntry } from './types.js'
 
-export async function appendEntry<S extends LedgerSchema>(
+async function append<S extends LedgerSchema>(
   tx: Querier<S>,
   input: AppendEntryInput,
 ): Promise<AppendEntryResult> {
@@ -26,6 +26,12 @@ export async function appendEntry<S extends LedgerSchema>(
   }, { isolationLevel: 'read committed' })
 }
 
+/**
+ * Saves an entry once per key. `knowsSameAs` tells `@openprim/billing` that this version looks at every field of `sameAs`. An earlier
+ * one ignores what it doesn't know, so billing doesn't book with it.
+ */
+export const appendEntry = /* @__PURE__ */ Object.assign(append, { knowsSameAs: true as const })
+
 async function insertEntry<S extends LedgerSchema>(tx: Querier<S>, input: AppendEntryInput): Promise<AppendEntryResult> {
   const rows = await tx
     .insert(ledgerEntries)
@@ -39,7 +45,10 @@ async function insertEntry<S extends LedgerSchema>(tx: Querier<S>, input: Append
     .onConflictDoNothing({ target: ledgerEntries.idempotencyKey })
     .returning({ id: ledgerEntries.id })
 
-  return { inserted: rows.length > 0, id: rows[0]?.id ?? null }
+  if (rows[0]) return { inserted: true, id: rows[0].id }
+  if (!input.returnExisting) return { inserted: false, id: null }
+  const [taken] = await tx.select({ ref: ledgerEntries.ref }).from(ledgerEntries).where(eq(ledgerEntries.idempotencyKey, input.key)).limit(1)
+  return { inserted: false, id: null, existing: taken?.ref ?? null }
 }
 
 async function seesNewEntries<S extends LedgerSchema>(tx: Querier<S>): Promise<boolean> {
@@ -59,13 +68,14 @@ async function refuseHiddenEntry<S extends LedgerSchema>(tx: Querier<S>, input: 
   await tx.execute(sql`ROLLBACK TO SAVEPOINT other_keys`)
 }
 
-async function isSaved<S extends LedgerSchema>(tx: Querier<S>, { id, keys, search }: SameEntry, delta: bigint): Promise<boolean> {
+async function isSaved<S extends LedgerSchema>(tx: Querier<S>, { id, keys, search, since }: SameEntry, delta: bigint): Promise<boolean> {
   const key = ledgerEntries.idempotencyKey
   const rows = await tx
     .select({ id: ledgerEntries.id })
     .from(ledgerEntries)
     .where(and(
       eq(ledgerEntries.delta, delta),
+      since && gte(ledgerEntries.createdAt, since),
       // Earlier versions didn't save which entry it is.
       sql`coalesce(${ledgerEntries.ref} ->> 'sameAs', ${id}) = ${id}`,
       or(

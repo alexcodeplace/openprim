@@ -1,17 +1,19 @@
-import { PaypalSubscriptionError, subscriptionStateRequest, type PaypalSubscriptionStateInput, subscriptionCreateBody, subscriptionResourceId, subscriptionSnapshot, subscriptionApproval, subscriptionTransactionPath, subscriptionTransactions, type PaypalSubscriptionCheckoutInput, type PaypalSubscriptionRevisionInput, type PaypalSubscriptionTransactionQuery, type PaypalSubscriptionCheckout, type PaypalSubscriptionSnapshot, type PaypalSubscriptionRevision, type PaypalSubscriptionTransaction } from './subscription-management.js'
+import { fetchInTime, PaypalSubscriptionError, subscriptionStateRequest, type PaypalSubscriptionStateInput, subscriptionCreateBody, subscriptionResourceId, subscriptionSnapshot, subscriptionApproval, subscriptionRevision, subscriptionTransactionPath, subscriptionTransactions, type PaypalSubscriptionCheckoutInput, type PaypalSubscriptionRevisionInput, type PaypalSubscriptionTransactionQuery, type PaypalSubscriptionCheckout, type PaypalSubscriptionSnapshot, type PaypalSubscriptionRevision, type PaypalSubscriptionTransaction } from './subscription-management.js'
 import type { RefundRequest, RefundReconciliationRequest } from '../index.js'
 import type { CreateSubscriptionInput } from '../subscriptions/index.js'
-import { isOutboundFetchError, outboundFetch } from '@openprim/util/outbound-fetch'
+import { isOutboundFetchError } from '@openprim/util/outbound-fetch'
 import { hashToken } from '@openprim/util/tokens'
 import {
   buildOrderCreateBody,
   buildSubscriptionCreateBody,
+  assertPaymentOfCharge,
   assertPositiveMinorUnits,
   extractCaptureId,
   getPaypalApiBaseUrl,
   getPaypalFetch,
   mapSubscriptionRecord,
   minorUnitsToDecimal,
+  pathId,
   type PaypalCapture,
   type PaypalChargeRequest,
   type PaypalCreds,
@@ -19,11 +21,15 @@ import {
   PaypalPayloadError,
   type PaypalOrder,
   type PaypalRefund,
+  type PaypalSale,
   type PaypalSubscriptionRecord,
 } from './types.js'
 
 /** Names a refund in PayPal's custom_id, which is documented to hold only letters, digits and `-_.,` in a response. */
 export const refundReference = (refundKey: string): Promise<string> => hashToken(refundKey)
+
+/** The keys of `refundSale` that PayPal takes as an invoice number: letters and digits, and hyphens as in PayPal's example. */
+export const INVOICE_NUMBER = /^[A-Za-z0-9-]{1,38}$/
 
 function encodeBasicAuth(value: string): string {
   return btoa(value)
@@ -69,7 +75,7 @@ export class PaypalClient {
   }
 
   async getOrder(id: string): Promise<PaypalOrder> {
-    return this.requestJson<PaypalOrder>(`/v2/checkout/orders/${encodeURIComponent(id)}`, { method: 'GET' })
+    return this.requestJson<PaypalOrder>(`/v2/checkout/orders/${pathId(id, 'order ID')}`, { method: 'GET' })
   }
 
   /**
@@ -78,7 +84,7 @@ export class PaypalClient {
    */
   async captureOrder(id: string): Promise<PaypalOrder | null> {
     return this.requestJson<PaypalOrder | null>(
-      `/v2/checkout/orders/${encodeURIComponent(id)}/capture`,
+      `/v2/checkout/orders/${pathId(id, 'order ID')}/capture`,
       {
         method: 'POST',
         headers: {
@@ -94,7 +100,7 @@ export class PaypalClient {
   }
 
   async getCapture(id: string): Promise<PaypalCapture> {
-    return this.requestJson<PaypalCapture>(`/v2/payments/captures/${id}`, {
+    return this.requestJson<PaypalCapture>(`/v2/payments/captures/${pathId(id, 'providerChargeId')}`, {
       method: 'GET',
     })
   }
@@ -103,6 +109,7 @@ export class PaypalClient {
     assertPositiveMinorUnits(req.amount, 'refund amount')
     const captureId = extractCaptureId(req)
     const capture = await this.getCapture(captureId)
+    assertPaymentOfCharge(capture, captureId, req.chargeKey)
     const currency =
       capture.amount?.currency_code ?? capture.amount?.currency ?? undefined
     if (!currency) throw new PaypalPayloadError('PayPal capture refund requires a currency')
@@ -153,7 +160,15 @@ export class PaypalClient {
   }
 
   async getRefund(id: string): Promise<PaypalRefund> {
-    return this.requestJson<PaypalRefund>(`/v2/payments/refunds/${encodeURIComponent(id)}`, { method: 'GET' })
+    return this.requestJson<PaypalRefund>(`/v2/payments/refunds/${pathId(id, 'refund ID')}`, { method: 'GET' })
+  }
+
+  async getSale(id: string): Promise<PaypalSale> {
+    return this.requestJson<PaypalSale>(`/v1/payments/sale/${pathId(id, 'sale ID')}`, { method: 'GET' })
+  }
+
+  async getSaleRefund(id: string): Promise<PaypalRefund> {
+    return this.requestJson<PaypalRefund>(`/v1/payments/refund/${pathId(id, 'refund ID')}`, { method: 'GET' })
   }
 
   /** Subscription webhook sale IDs use PayPal's v1 sale refund resource. */
@@ -161,7 +176,11 @@ export class PaypalClient {
     return this.requestJson<PaypalRefund>(
       `/v1/payments/sale/${req.providerChargeId}/refund`,
       { method: 'POST', headers: { 'Content-Type': 'application/json', 'PayPal-Request-Id': req.refundKey },
-        body: JSON.stringify({ amount: { total: `${req.amountMinor / 100n}.${(req.amountMinor % 100n).toString().padStart(2, '0')}`, currency: req.currency } }) },
+        body: JSON.stringify({
+          amount: { total: `${req.amountMinor / 100n}.${(req.amountMinor % 100n).toString().padStart(2, '0')}`, currency: req.currency },
+          // PayPal has it in the refund that the webhook reads, so an app that books under this key has the refund once.
+          ...(INVOICE_NUMBER.test(req.refundKey) ? { invoice_number: req.refundKey } : {}),
+        }) },
       [200, 201, 202],
     )
   }
@@ -185,7 +204,7 @@ export class PaypalClient {
 
   async cancelSubscription(id: string): Promise<void> {
     await this.requestJson<undefined>(
-      `/v1/billing/subscriptions/${id}/cancel`,
+      `/v1/billing/subscriptions/${pathId(id, 'subscription ID')}/cancel`,
       {
         method: 'POST',
         headers: {
@@ -199,7 +218,7 @@ export class PaypalClient {
 
   async getSubscription(id: string) {
     const record = await this.requestJson<PaypalSubscriptionRecord>(
-      `/v1/billing/subscriptions/${id}`,
+      `/v1/billing/subscriptions/${pathId(id, 'subscription ID')}`,
       {
         method: 'GET',
       },
@@ -231,7 +250,7 @@ export class PaypalClient {
     const id = subscriptionResourceId(input.subscriptionId, 'I'), body = subscriptionCreateBody(input)
     const record = await this.requestJson<unknown>(`/v1/billing/subscriptions/${id}/revise`, { method: 'POST',
       headers: { 'Content-Type': 'application/json', 'PayPal-Request-Id': input.idempotencyKey }, body: JSON.stringify(body) }, [200])
-    return subscriptionApproval(record, this.apiBaseUrl)
+    return subscriptionRevision(record, this.apiBaseUrl)
   }
 
   async listSubscriptionTransactions(input: PaypalSubscriptionTransactionQuery): Promise<readonly PaypalSubscriptionTransaction[]> {
@@ -245,35 +264,27 @@ export class PaypalClient {
   }
 
   async fetchCertificate(url: string): Promise<string> {
-    const response = await this.fetchImpl(url, { method: 'GET' })
+    const response = await this.send(url, { method: 'GET' }, url)
     if (!response.ok) {
       throw new PaypalApiError(url, response.status, await safeParseBody(response))
     }
     return response.text()
   }
 
-  private async requestJson<T>(
+  async requestJson<T>(
     path: string,
     init: RequestInit,
     okStatuses: readonly number[] = [200],
   ): Promise<T> {
     const token = await this.getAccessToken()
-    // @openprim/util/outbound-fetch: redirect 'manual' (Workers refuse 'error'); a redirect is a PaypalApiError, never followed
-    // with the bearer token. Other transport failures rethrow the transport's own error, as before.
-    let response: Response
-    try {
-      response = await outboundFetch(`${this.apiBaseUrl}${path}`, {
-        ...init,
-        headers: {
-          Accept: 'application/json',
-          Authorization: `Bearer ${token}`,
-          ...(init.headers ?? {}),
-        },
-      }, { fetch: this.fetchImpl })
-    } catch (error) {
-      if (isOutboundFetchError(error) && error.code === 'redirect') throw new PaypalApiError(path, error.status ?? 0, null)
-      throw isOutboundFetchError(error) && error.cause !== undefined ? error.cause : error
-    }
+    const response = await this.send(`${this.apiBaseUrl}${path}`, {
+      ...init,
+      headers: {
+        Accept: 'application/json',
+        Authorization: `Bearer ${token}`,
+        ...(init.headers ?? {}),
+      },
+    }, path)
 
     if (!okStatuses.includes(response.status)) {
       throw new PaypalApiError(path, response.status, await safeParseBody(response))
@@ -286,13 +297,27 @@ export class PaypalClient {
     return (await response.json()) as T
   }
 
+  /**
+   * @openprim/util/outbound-fetch: redirect 'manual' (Workers refuse 'error'); a redirect is a PaypalApiError, never followed with
+   * the client secret, the bearer token or for a certificate. Other transport failures rethrow the transport's own error, as before.
+   * A request and its answer have 15 seconds.
+   */
+  private async send(url: string, init: RequestInit, path: string): Promise<Response> {
+    try {
+      return await fetchInTime(url, init, this.fetchImpl)
+    } catch (error) {
+      if (isOutboundFetchError(error) && error.code === 'redirect') throw new PaypalApiError(path, error.status ?? 0, null)
+      throw isOutboundFetchError(error) && error.cause !== undefined ? error.cause : error
+    }
+  }
+
   private async getAccessToken(): Promise<string> {
     const now = Date.now()
     if (this.accessToken && now < this.accessTokenExpiresAt) {
       return this.accessToken
     }
 
-    const response = await this.fetchImpl(`${this.apiBaseUrl}/v1/oauth2/token`, {
+    const response = await this.send(`${this.apiBaseUrl}/v1/oauth2/token`, {
       method: 'POST',
       headers: {
         Accept: 'application/json',
@@ -300,7 +325,7 @@ export class PaypalClient {
         'Content-Type': 'application/x-www-form-urlencoded',
       },
       body: new URLSearchParams({ grant_type: 'client_credentials' }).toString(),
-    })
+    }, '/v1/oauth2/token')
 
     const body = (await safeParseBody(response)) as AccessTokenResponse | string
     if (!response.ok) {

@@ -10,7 +10,7 @@ import {
 } from 'drizzle-orm'
 import type { Querier } from '@openprim/db'
 import { OrderValidationError } from './errors.js'
-import { assembleOrder, loadOrdersChildrenBatch, vendorOrder } from './order-assembly.js'
+import { assembleOrder, buyerOrder, loadOrdersChildrenBatch, vendorOrder } from './order-assembly.js'
 import { order, orderLine, type OrdersSchema } from './schema.js'
 import {
   ORDER_LIST_DEFAULT_LIMIT,
@@ -153,8 +153,9 @@ export async function listOrders(
       splitsByOrderId.get(row.id) ?? [],
       stepsByOrderId.get(row.id) ?? {},
     )
+    if (actor.isAdmin === true) return full
     const ownPurchase = actor.userId !== undefined && row.buyerUserId === actor.userId
-    return actor.isAdmin === true || ownPurchase || actor.vendorId === undefined ? full : vendorOrder(full, actor.vendorId)
+    return ownPurchase || actor.vendorId === undefined ? buyerOrder(full, actor.vendorId) : vendorOrder(full, actor.vendorId)
   })
 
   const last = pageRows[pageRows.length - 1]

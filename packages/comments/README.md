@@ -10,6 +10,14 @@ The root exports the store, schema, types and typed errors. `@openprim/comments/
 
 The decision bridge replaces the pre-1.0 `AiClassifyClient` and `aiModerator` exports. Existing custom rules-based moderators remain valid and do not need AI. One-argument classify implementations continue to work; a second optional control argument supplies cancellation and the classification deadline.
 
+## Tables and databases
+
+Pass any PostgreSQL client of `@openprim/db`, a transaction of one, or a D1 client. `pushSchema(db)` creates the table on both. For migration files, `commentsTableSql()` gives the SQL for PostgreSQL and `commentsD1Sql()` the statements for D1.
+
+To limit reads and changes to some comments, for example those of one tenant, pass `{ scope }` as the last argument: a trusted Drizzle SQL condition over the comments table. `post` applies it to the parent comment, so check the target of a new comment yourself.
+
+When you delete a record, `removeTarget(db, target, moderator)` deletes its comments. `list` and `listForModeration` also give the `total` with `{ withTotal: true }`.
+
 ## Scoped aggregate reads
 
 `countCommentsByTargets(db, targets, actor, { scope })` reads up to 100 exact target pairs in one query. Look up each result with `commentAggregateKey(target)`. Missing and scope-denied targets both return zero counts. Published comments count for every actor, and pending comments count for moderators.

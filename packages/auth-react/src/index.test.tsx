@@ -1,4 +1,5 @@
 import { act, render, renderHook, screen, waitFor } from '@testing-library/react'
+import { StrictMode } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 import type { Principal, SignInCredentials } from '@openprim/auth'
 import {
@@ -78,6 +79,30 @@ describe('AuthProvider', () => {
     )
 
     await waitFor(() => expect(screen.getByTestId('uid').textContent).toBe('mounted-user'))
+  })
+
+  it.each([
+    ['somebody', makePrincipal({ userId: 'from-the-server' }), 'from-the-server'],
+    ['nobody', null, undefined],
+  ])('starts with %s when the server knew it, and asks only on reload', async (_name, initialUser, userId) => {
+    const client = createFakeClient(makePrincipal({ userId: 'asked' }))
+    const getSpy = vi.spyOn(client, 'getCurrentUser')
+    const seen: (string | undefined)[] = []
+    const { result } = renderHook(() => {
+      const current = useCurrentUser()
+      seen.push(current.user?.userId)
+      return current
+    }, {
+      wrapper: ({ children }) => <StrictMode><AuthProvider client={client} initialUser={initialUser}>{children}</AuthProvider></StrictMode>,
+    })
+    expect(result.current).toMatchObject({ loading: false, error: null })
+    expect(new Set(seen)).toEqual(new Set([userId]))
+    await act(async () => {})
+    expect(getSpy).not.toHaveBeenCalled()
+
+    act(() => result.current.reload())
+    await waitFor(() => expect(result.current.user?.userId).toBe('asked'))
+    expect(result.current.loading).toBe(false)
   })
 })
 

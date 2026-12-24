@@ -70,6 +70,60 @@ describe('createDbCartStore', () => {
     expect(typeof loaded!.subtotal).toBe('bigint')
   })
 
+  it('merge takes over what the user did not have, for a new user and for one with a cart', async () => {
+    const { store } = await freshStore()
+    const line = (lineId: string, variantId: string) => ({ lineId, variantId, qty: 1, price: usdPrice(1999n), vendorId: null })
+    const guests = ['00000000-0000-4000-8000-000000000011', '00000000-0000-4000-8000-000000000012']
+    await store.save(makeCart(guests[0]!, [line('33333333-3333-4333-8333-333333333333', VARIANT_A)]))
+    await store.save(makeCart(guests[1]!, [line('44444444-4444-4444-8444-444444444444', VARIANT_B)]))
+
+    const first = await store.merge(guests[0]!, 'user-1')
+    expect(first.lines.map(({ variantId }) => variantId)).toEqual([VARIANT_A])
+    const second = await store.merge(guests[1]!, 'user-1')
+    expect(second.id).toBe(first.id)
+    expect((await store.load(second.id))?.lines.map(({ variantId }) => variantId).sort()).toEqual([VARIANT_A, VARIANT_B])
+    expect([await store.load(guests[0]!), await store.load(guests[1]!)]).toEqual([null, null])
+  })
+
+  it('merge changes nothing when the cart is already the one of the user', async () => {
+    const { store } = await freshStore()
+    const guestId = '00000000-0000-4000-8000-000000000010'
+    await store.save(makeCart(guestId, [{
+      lineId: '33333333-3333-4333-8333-333333333333', variantId: VARIANT_A, qty: 2, price: usdPrice(1999n), vendorId: null,
+    }]))
+    const own = await store.merge(guestId, 'user-1')
+    expect(await store.merge(own.id, 'user-1')).toEqual(own)
+    expect(await store.load(own.id)).toEqual(own)
+  })
+
+  it('merge leaves the cart of another user with them', async () => {
+    const { store } = await freshStore()
+    const guests = ['00000000-0000-4000-8000-000000000011', '00000000-0000-4000-8000-000000000012']
+    const line = (lineId: string, variantId: string) => ({ lineId, variantId, qty: 1, price: usdPrice(1999n), vendorId: null })
+    await store.save(makeCart(guests[0]!, [line('33333333-3333-4333-8333-333333333333', VARIANT_A)]))
+    await store.save(makeCart(guests[1]!, [line('44444444-4444-4444-8444-444444444444', VARIANT_B)]))
+    const [first, second] = [await store.merge(guests[0]!, 'user-1'), await store.merge(guests[1]!, 'user-2')]
+
+    for (const id of [first.id, first.id.toUpperCase()]) expect(await store.merge(id, 'user-2')).toEqual(second)
+    expect([await store.load(first.id), await store.load(second.id)]).toEqual([first, second])
+    expect((await store.merge(first.id, 'user-3')).lines).toEqual([])
+    expect(await store.load(first.id)).toEqual(first)
+  })
+
+  it('merge takes over another cart of the same user', async () => {
+    const { db, store } = await freshStore()
+    const [older, newer] = ['00000000-0000-4000-8000-000000000021', '00000000-0000-4000-8000-000000000022'] as const
+    const line = (lineId: string, variantId: string) => ({ lineId, variantId, qty: 1, price: usdPrice(1999n), vendorId: null })
+    await store.save(makeCart(older, [line('33333333-3333-4333-8333-333333333333', VARIANT_A)]))
+    await store.save(makeCart(newer, [line('44444444-4444-4444-8444-444444444444', VARIANT_B)]))
+    await db.update(cartTable).set({ userId: 'user-1', createdAt: new Date(0) }).where(eq(cartTable.id, older))
+    await db.update(cartTable).set({ userId: 'user-1' }).where(eq(cartTable.id, newer))
+
+    const merged = await store.merge(newer, 'user-1')
+    expect([merged.id, merged.lines.map(({ variantId }) => variantId).sort()]).toEqual([older, [VARIANT_A, VARIANT_B]])
+    expect(await store.load(newer)).toBeNull()
+  })
+
   it('merge sums duplicate variant qty and persists', async () => {
     const { db, store } = await freshStore()
     const guestId = '00000000-0000-4000-8000-000000000010'

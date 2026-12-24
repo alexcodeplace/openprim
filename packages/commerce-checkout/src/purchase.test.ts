@@ -139,6 +139,7 @@ describe('complete physical purchase composition', () => {
     expect(view).toMatchObject({ buyerUserId: BUYER, state: 'ready', currency: 'USD', market: 'default', marketVersion: 'market-v1',
       totalMinor: 1760n, externalMinor: 1760n, creditMinor: 0n, paidAt: null, providerRef: null })
     expect(view.order).toMatchObject({ status: 'pending', subtotal: 1500n, shipping: 100n, tax: 160n, discount: 0n, total: 1760n })
+    expect(view.order.splits).toEqual([{ id: view.orderId, orderId: view.orderId, vendorId: null, amount: 1760n, funder: 'platform' }])
     expect(view.lines.map(line => line.variantId)).toEqual([SKU_A, SKU_B])
     expect(await db.select().from(order)).toHaveLength(1)
     expect(await db.select().from(stockReservation)).toHaveLength(2)
@@ -239,6 +240,10 @@ describe('complete physical purchase composition', () => {
     expect(quoted.totalMinor).toBe(1595n)
     const finance = await getOrderFinance(db, { isAdmin: true }, quoted.orderId)
     expect(finance!.items.filter(item => item.orderLineId !== null).map(item => item.vendorShareMinor)).toEqual([800n, 400n])
+    // Each line keeps what the buyer paid for it, so that a refund of all of it counts as one in full.
+    const paid = await db.select().from(orderLine).where(eq(orderLine.orderId, quoted.orderId))
+    const paidFor = new Map(finance!.items.map(item => [item.orderLineId, [item.originalNetMinor - item.discountNetMinor + item.taxMinor, item.taxMinor]]))
+    for (const line of paid) expect([line.paidMinor, line.taxMinor]).toEqual(paidFor.get(line.id))
     await db.transaction(tx => cancelReadyPurchase(tx, deps(), actor, quoted.id))
     const own = await campaign(VENDOR_A, 1000)
     const sellerQuote = await prepare(deps(), { ...request('seller-discount'), promotion: { code: own.promotion.code, vendorId: VENDOR_A } })

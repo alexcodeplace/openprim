@@ -32,7 +32,15 @@ export interface PaypalSubscriptionSnapshot {
 }
 export interface PaypalSubscriptionStateInput { readonly subscriptionId: string; readonly action: 'suspend' | 'activate' | 'cancel'; readonly reason: string; readonly idempotencyKey: string }
 export interface PaypalSubscriptionCheckout { readonly snapshot: PaypalSubscriptionSnapshot; readonly approvalUrl?: string }
-export interface PaypalSubscriptionRevision { readonly approvalUrl?: string }
+export interface PaypalSubscriptionRevision {
+  /** Send the buyer here. The subscription stays as it is until they agree. */
+  readonly approvalUrl?: string
+  /**
+   * PayPal accepted the change, but its answer about the buyer's approval was not understood, so there is no `approvalUrl`. It says
+   * which part. The change is not done: the subscription has the new plan only when `getSubscriptionSnapshot` says so.
+   */
+  readonly approvalProblem?: string
+}
 export interface PaypalSubscriptionTransaction {
   readonly id: string; readonly state: string; readonly at: string; readonly gross: PaypalSubscriptionMoney
 }
@@ -131,7 +139,9 @@ export function subscriptionSnapshot(value: unknown, expectedId?: string): Paypa
     ...(billing.outstanding_balance === undefined ? {} : { outstanding: money(billing.outstanding_balance, 'outstanding balance') }),
   }
 }
-export function subscriptionApproval(value: unknown, apiBase: string): PaypalSubscriptionRevision {
+/** PayPal's pages for the buyer's approval: of a new subscription, of a change, and an older one. */
+const APPROVAL_PAGES = ['/webapps/billing/subscriptions', '/webapps/billing/subscriptions/update', '/agreements/approve']
+export function subscriptionApproval(value: unknown, apiBase: string): { readonly approvalUrl?: string } {
   const row = object(value, 'approval response')
   if (row.links === undefined) return {}
   if (!Array.isArray(row.links) || row.links.length > 32) return fail(OUTPUT, 'approval links')
@@ -140,9 +150,18 @@ export function subscriptionApproval(value: unknown, apiBase: string): PaypalSub
   if (links.length !== 1 || (links[0]!.method !== undefined && links[0]!.method !== 'GET')) return fail(OUTPUT, 'approval link')
   const url = httpsUrl(links[0]!.href as string, 'approval URL', OUTPUT)
   const host = apiBase === 'https://api-m.sandbox.paypal.com' ? 'www.sandbox.paypal.com' : 'www.paypal.com'
-  if (url.host !== host || !['/webapps/billing/subscriptions','/agreements/approve'].includes(url.pathname)) return fail(OUTPUT, 'approval URL')
+  if (url.host !== host || !APPROVAL_PAGES.includes(url.pathname)) return fail(OUTPUT, 'approval URL')
   if (!url.searchParams.get('ba_token')) return fail(OUTPUT, 'approval token')
   return { approvalUrl: url.href }
+}
+/** PayPal has accepted the change by now, so an answer that can't be read is part of the result and no error. */
+export function subscriptionRevision(value: unknown, apiBase: string): PaypalSubscriptionRevision {
+  try {
+    return subscriptionApproval(value, apiBase)
+  } catch (error) {
+    if (!isPaypalSubscriptionError(error)) throw error
+    return { approvalProblem: error.field }
+  }
 }
 export function subscriptionTransactionPath(input: PaypalSubscriptionTransactionQuery): string {
   const id = subscriptionResourceId(input.subscriptionId, 'I')
@@ -176,19 +195,24 @@ export async function subscriptionRequest<T>(operation: () => Promise<T>): Promi
     throw new PaypalSubscriptionError('PAYPAL_SUBSCRIPTION_REQUEST_FAILED', 'provider request')
   }
 }
+/**
+ * @openprim/util/outbound-fetch: redirect 'manual' (Workers refuse 'error'); a redirect is never followed with the token.
+ * The request's deadline ends when the answer arrives; the body is read here within the rest of the budget, so the client's
+ * own reads of it never wait on the network.
+ */
+export async function fetchInTime(input: string | URL | Request, init: RequestInit | undefined, fetcher: typeof fetch): Promise<Response> {
+  const started = Date.now()
+  const response = await outboundFetch(input, init, { fetch: fetcher, timeoutMs: 15_000 })
+  const body = NULL_BODY.has(response.status) ? null : await readBoundedBytes(response, { timeoutMs: remainingMs(started, 15_000) })
+  return new Response(body, { status: response.status, statusText: response.statusText, headers: response.headers })
+}
 export function subscriptionFetch(base: string, fetcher: typeof fetch): typeof fetch {
   if (!['https://api-m.paypal.com', 'https://api-m.sandbox.paypal.com'].includes(base)) return fail(INPUT, 'API origin')
   return async (input, init) => {
     const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url)
     if (url.origin !== base || url.username || url.password) return fail(INPUT, 'request origin')
-    // @openprim/util/outbound-fetch: redirect 'manual' (Workers refuse 'error'); a redirect is never followed with the token.
-    // The request's deadline ends when the answer arrives; the body is read here within the rest of the budget, so the client's
-    // own reads of it never wait on the network.
-    const started = Date.now()
     try {
-      const response = await outboundFetch(input, init, { fetch: fetcher, timeoutMs: 15_000 })
-      const body = NULL_BODY.has(response.status) ? null : await readBoundedBytes(response, { timeoutMs: remainingMs(started, 15_000) })
-      return new Response(body, { status: response.status, statusText: response.statusText, headers: response.headers })
+      return await fetchInTime(input, init, fetcher)
     } catch (error) {
       if (isOutboundFetchError(error) && error.code === 'redirect') return fail('PAYPAL_SUBSCRIPTION_REQUEST_FAILED', 'redirect')
       throw isOutboundFetchError(error) && error.cause !== undefined ? error.cause : error

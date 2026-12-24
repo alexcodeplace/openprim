@@ -55,15 +55,25 @@ export type PaypalCaptureRecord = {
   amount?: PaypalMoney
 }
 
+export type PaypalAuthorization = {
+  id?: string
+  status?: string
+  create_time?: string
+  expiration_time?: string
+}
+
 export type PaypalOrder = {
   id?: string
   status?: string
+  intent?: string
   links?: PaypalLink[]
   purchase_units?: Array<{
+    reference_id?: string
     custom_id?: string
     amount?: PaypalMoney
     payee?: { merchant_id?: string }
     payments?: {
+      authorizations?: PaypalAuthorization[]
       captures?: PaypalCaptureRecord[]
       refunds?: PaypalRefund[]
     }
@@ -73,6 +83,8 @@ export type PaypalOrder = {
 export type PaypalCapture = {
   id?: string
   amount?: PaypalMoney
+  custom_id?: string
+  invoice_id?: string
   supplementary_data?: { related_ids?: { order_id?: string } }
 }
 
@@ -81,9 +93,20 @@ export type PaypalRefund = {
   status?: string
   state?: string
   sale_id?: string
-  /** The refund key, for refunds this package created. */
+  /** The refund key, for refunds of captures that this package created. */
   custom_id?: string
+  /** The key that `refundSale` was called with, for refunds of subscription payments. */
+  invoice_number?: string
   amount?: PaypalMoney
+}
+
+/** A payment of a subscription, which PayPal calls a sale. */
+export type PaypalSale = {
+  id?: string
+  state?: string
+  amount?: PaypalMoney
+  billing_agreement_id?: string
+  create_time?: string
 }
 
 export type PaypalSubscriptionRecord = {
@@ -268,7 +291,7 @@ export function buildSubscriptionCreateBody(input: CreateSubscriptionInput) {
   }
 }
 
-function webAddress(value: unknown, field: string): string {
+export function webAddress(value: unknown, field: string): string {
   if (typeof value === 'string' && URL.canParse(value) && /^https?:$/.test(new URL(value).protocol)) return value
   throw new InvalidRequestError(`PayPal charge requires ${field} to be a complete web address`, { field })
 }
@@ -320,6 +343,24 @@ export function requireString(value: unknown, field: string): string {
   return value
 }
 
+/**
+ * `charge` puts its key into both names of an order, and PayPal keeps them on the payment. A payment that was made in another way,
+ * or a caller who only knows the payment and passes its ID as the charge key, leaves nothing to compare.
+ */
+export function assertPaymentOfCharge(capture: PaypalCapture, captureId: string, chargeKey: string): void {
+  const { custom_id: name, invoice_id: invoice } = capture
+  if (name === undefined || name !== invoice || name === chargeKey || chargeKey === captureId) return
+  throw new InvalidRequestError('providerChargeId is the payment of another charge', { field: 'providerChargeId' })
+}
+
+/** An ID that goes into an address of PayPal's API. Other characters could make it another address. */
+export function pathId(value: unknown, field: string): string {
+  if (typeof value !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(value)) {
+    throw new InvalidRequestError(`${field} is not a PayPal ID`, { field })
+  }
+  return value
+}
+
 export function resolveSubscriptionPeriod(record: {
   custom_id?: string
   start_time?: string
@@ -353,17 +394,6 @@ export function normalizePeriod(value: unknown): string | null {
   const year = date.getUTCFullYear()
   const month = String(date.getUTCMonth() + 1).padStart(2, '0')
   return `${year}-${month}`
-}
-
-export function resolveChargeKey(
-  subscriptionId: string | null,
-  period: string | null,
-  fallback: string,
-): string {
-  if (subscriptionId && period) {
-    return `${subscriptionId}:${period}`
-  }
-  return fallback
 }
 
 /** PayPal says `payer-action` for an order with a return address, and `redirect` when a payment was declined. */

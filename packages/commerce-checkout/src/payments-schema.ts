@@ -2,16 +2,16 @@ import { sql } from 'drizzle-orm'
 import { boolean, index, jsonb, pgTable, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core'
 import type { Querier } from '@openprim/db'
 import { ledgerSchema } from '@openprim/ledger'
-import { CheckoutMigrateError } from '../migrate.js'
-import { checkoutDbSchema } from '../schema.js'
+import { CheckoutMigrateError } from './migrate.js'
+import { checkoutDbSchema } from './schema.js'
 
 /** How each order gets its money. The timer works from this table. */
 export const checkoutPayment = pgTable('checkout_payment', {
   orderId: uuid('order_id').primaryKey(),
   provider: text('provider').notNull(),
-  /** What the provider calls it: PayPal's order. Empty until the provider answered. */
+  /** What the provider calls it: PayPal's order, or Stripe's payment intent. Empty until the provider answered. */
   paymentId: text('payment_id'),
-  /** PayPal's ID for the money. Empty until it came. */
+  /** The provider's ID for the money. Empty until it came. */
   captureId: text('capture_id'),
   delivered: boolean('delivered').notNull().default(false),
   /** The provider took the money back, for example after a dispute. */
@@ -39,6 +39,7 @@ export async function pushPaymentsSchema<S extends typeof paymentsSchema>(db: Qu
   try {
     await db.execute(sql`SELECT idempotency_key FROM ledger_entries LIMIT 0`)
     await db.execute(sql`SELECT operation_id FROM refund_intent LIMIT 0`)
+    await db.execute(sql`SELECT provider_ref FROM checkout_cart LIMIT 0`)
     await db.execute(sql`CREATE TABLE IF NOT EXISTS checkout_payment (
       order_id uuid PRIMARY KEY,
       provider text NOT NULL,

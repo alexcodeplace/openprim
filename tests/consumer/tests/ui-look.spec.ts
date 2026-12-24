@@ -1,0 +1,171 @@
+import AxeBuilder from '@axe-core/playwright'
+import { expect, test, type Locator, type Page } from '@playwright/test'
+
+async function open(page: Page) {
+  await page.goto('/ui-look')
+  await expect(page.locator('astro-island')).not.toHaveAttribute('ssr', '')
+}
+const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
+const style = (locator: Locator, name: string) => locator.evaluate((element, key) => getComputedStyle(element).getPropertyValue(key), name)
+/** A color as the browser paints it. */
+const paint = (page: Page, color: string) => page.evaluate((value) => {
+  const probe = document.body.appendChild(Object.assign(document.createElement('i'), { style: `color: ${value}` }))
+  const painted = getComputedStyle(probe).color
+  probe.remove()
+  return painted
+}, color)
+const MODES = [['light', '#0e5a52', '#ffffff'], ['dark', '#7fd6c2', '#000000']] as const
+
+for (const [scheme, accent] of MODES) {
+  test.describe(`the keyboard in ${scheme} mode`, () => {
+    test.use({ colorScheme: scheme })
+
+    test('shows where you are, in the accent', async ({ page }) => {
+      await open(page)
+      await page.keyboard.press('Tab')
+      await expect(button(page, 'Save')).toBeFocused()
+      expect(await button(page, 'Save').evaluate((element) => {
+        const { outlineStyle, outlineWidth, outlineOffset, outlineColor } = getComputedStyle(element)
+        return { outlineStyle, outlineWidth, outlineOffset, outlineColor }
+      })).toEqual({ outlineStyle: 'solid', outlineWidth: '2px', outlineOffset: '2px', outlineColor: await paint(page, accent) })
+    })
+  })
+}
+
+test('the page has a maximum width, and buttons have space at their sides', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await open(page)
+  expect((await page.getByTestId('page').boundingBox())!.width).toBe(896)
+  expect(await style(button(page, 'Save'), 'padding-left')).toBe('16px')
+  expect(await style(button(page, 'Save'), 'padding-right')).toBe('16px')
+})
+
+for (const [scheme] of MODES) {
+  test.describe(`in ${scheme} mode`, () => {
+    test.use({ colorScheme: scheme })
+
+    test('the page behind a dialog gets darker', async ({ page }) => {
+      await open(page)
+      await button(page, 'Open dialog').click()
+      expect(await page.evaluate(() => getComputedStyle(document.elementFromPoint(5, 5)!).backgroundColor)).toBe('rgba(0, 0, 0, 0.28)')
+    })
+
+    test('the days of a calendar are easy to read, also under the mouse', async ({ page }) => {
+      await open(page)
+      for (const date of [/February 12, 2026/, /February 10, 2026, selected/]) {
+        await page.getByRole('button', { name: date }).hover()
+        expect((await new AxeBuilder({ page }).include('#calendar').withRules(['color-contrast']).analyze()).violations).toEqual([])
+      }
+    })
+  })
+}
+
+test('the layout components have their gaps', async ({ page }) => {
+  await open(page)
+  expect(await style(page.getByTestId('stack'), 'row-gap')).toBe('24px')
+  expect(await style(page.getByTestId('page'), 'padding-left')).toBe('24px')
+  expect(await style(page.getByRole('separator'), 'margin-top')).toBe('8px')
+  const [save, cancel] = [(await button(page, 'Save').boundingBox())!, (await button(page, 'Cancel').boundingBox())!]
+  expect(cancel.x - (save.x + save.width)).toBeCloseTo(12, 0)
+})
+
+for (const [scheme, accent, label] of MODES) {
+  test.describe(`the accent in ${scheme} mode`, () => {
+    test.use({ colorScheme: scheme })
+
+    test("is the palette's, on buttons and tabs", async ({ page }) => {
+      await open(page)
+      const [fill, text] = [await paint(page, accent), await paint(page, label)]
+      for (const control of [button(page, 'Save'), page.getByRole('tab', { name: 'All' })]) {
+        expect(await style(control, 'background-color')).toBe(fill)
+        expect(await style(control, 'color')).toBe(text)
+      }
+      await button(page, 'Save').hover()
+      expect(await style(button(page, 'Save'), 'background-color')).not.toBe(fill)
+      expect((await new AxeBuilder({ page }).withRules(['color-contrast']).analyze()).violations).toEqual([])
+    })
+  })
+}
+
+test.describe('dialog', () => {
+  for (const [name, viewport] of [['a laptop', { width: 1280, height: 800 }], ['a phone', { width: 360, height: 640 }]] as const) {
+    test(`opens in the middle of ${name}, with room around the text`, async ({ page }) => {
+      await page.setViewportSize(viewport)
+      await open(page)
+      await button(page, 'Open dialog').click()
+      const box = (await page.getByRole('dialog').boundingBox())!
+      expect(Math.abs(box.x + box.width / 2 - viewport.width / 2)).toBeLessThanOrEqual(1)
+      expect(Math.abs(box.y + box.height / 2 - viewport.height / 2)).toBeLessThanOrEqual(1)
+      expect(box.width).toBeCloseTo(Math.min(512, viewport.width - 32), 0)
+      expect(await style(page.getByRole('dialog'), 'padding-left')).toBe('24px')
+    })
+  }
+
+  test('takes clicks, and so does a menu and a list that opens over it', async ({ page }) => {
+    await open(page)
+    await button(page, 'Open dialog').click()
+    await button(page, 'More').click({ timeout: 3000 })
+    await page.getByRole('menuitem', { name: 'Copy the link' }).click({ timeout: 3000 })
+    await page.getByRole('combobox', { name: 'Country' }).click({ timeout: 3000 })
+    await page.getByRole('option', { name: 'Italy' }).click({ timeout: 3000 })
+    await expect(page.getByRole('combobox', { name: 'Country' })).toContainText('Italy')
+    await button(page, 'Send').click({ timeout: 3000 })
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    await expect(page.getByText('Picked: copy')).toBeVisible()
+  })
+
+  test('works with the keyboard', async ({ page }) => {
+    await open(page)
+    await button(page, 'Open dialog').focus()
+    await page.keyboard.press('Enter')
+    await expect(page.getByRole('textbox', { name: 'Email' })).toBeFocused()
+    await page.keyboard.press('Shift+Tab')
+    await expect(button(page, 'Send')).toBeFocused()
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    await expect(button(page, 'Open dialog')).toBeFocused()
+  })
+
+  test('stays where an app has put it with CSS of its own', async ({ page }) => {
+    await page.setViewportSize({ width: 1600, height: 900 })
+    await open(page)
+    await page.addStyleTag({ content: `[role='dialog'][data-state] {
+      position: fixed; left: 50%; top: 50%; translate: -50% -50%; width: min(40rem, calc(100vw - 2rem)); max-height: calc(100dvh - 2rem); padding: 1.75rem;
+    }` })
+    await button(page, 'Open dialog').click()
+    const box = (await page.getByRole('dialog').boundingBox())!
+    expect([box.x, box.width, Math.round(box.y + box.height / 2)]).toEqual([480, 640, 450])
+    expect(await style(page.getByRole('dialog'), 'padding-left')).toBe('28px')
+  })
+
+  test("lets the app's own classes place it", async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await open(page)
+    await button(page, 'Open side panel').click()
+    expect(await page.getByRole('dialog').boundingBox()).toEqual({ x: 1024, y: 0, width: 256, height: 800 })
+    expect(await style(page.getByRole('dialog'), 'padding-left')).toBe('8px')
+  })
+})
+
+test('a grid fills its own width with columns', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await open(page)
+  const columns = async (id: string) => (await style(page.getByTestId(id), 'grid-template-columns')).split(' ').length
+  for (const [width, three, two] of [[1200, 3, 2], [513, 3, 2], [511, 2, 2], [449, 2, 2], [447, 1, 1], [320, 1, 1]] as const) {
+    await page.locator('#grids').evaluate((element, value) => { element.style.width = `${value}px` }, width)
+    expect([width, await columns('three'), await columns('two')]).toEqual([width, three, two])
+  }
+  expect(await columns('own')).toBe(4)
+})
+
+test('a select and a radio group belong to their field', async ({ page }) => {
+  await open(page)
+  const country = page.getByRole('combobox', { name: 'Shipping country' })
+  await expect(country).toHaveAccessibleDescription('Where the parcel goes. Choose a country.')
+  await page.getByText('Shipping country').click()
+  await expect(page.getByRole('option', { name: 'France' })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(country).toBeFocused()
+  await expect(page.getByRole('radiogroup', { name: 'Plan' })).toHaveAccessibleDescription('You can change it later.')
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([])
+})

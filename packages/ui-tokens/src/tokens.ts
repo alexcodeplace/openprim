@@ -56,6 +56,8 @@ export const TOKEN_COLORS = [
   'success-fg', 'warning-fg', 'danger-fg', 'info-fg',
 ] as const satisfies readonly TokenColor[]
 
+export const TOKEN_SPACES = [0, 1, 2, 3, 4, 5, 6, 8, 10, 12, 16, 20, 24] as const satisfies readonly TokenSpace[]
+
 export const TOKEN_RADII = ['none', 'sm', 'md', 'lg', 'xl', 'full'] as const satisfies readonly TokenRadius[]
 
 export const TOKEN_FONT_SIZES = ['xs', 'sm', 'base', 'lg', 'xl', '2xl', '3xl'] as const satisfies readonly TokenFontSize[]

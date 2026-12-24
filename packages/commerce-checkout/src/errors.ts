@@ -35,6 +35,7 @@ function httpStatusForCheckoutValidation(
 }
 
 export class CheckoutValidationError extends Error {
+  get publicError() { return { code: this.code, status: this.httpStatus } }
   override readonly name = 'CheckoutValidationError'
   readonly code = 'CHECKOUT_VALIDATION' as const
   readonly httpStatus: 400 | 409 | 422
@@ -49,6 +50,7 @@ export class CheckoutValidationError extends Error {
 }
 
 export class OrderNotChargeableError extends Error {
+  get publicError() { return { code: 'ORDER_NOT_CHARGEABLE', status: 409 } }
   override readonly name = 'OrderNotChargeableError'
   readonly code = 'ORDER_NOT_CHARGEABLE' as const
   readonly httpStatus = 409 as const
@@ -59,6 +61,7 @@ export class OrderNotChargeableError extends Error {
 }
 
 export class PaymentFailedError extends Error {
+  get publicError() { return { code: 'PAYMENT_FAILED', status: 402 } }
   override readonly name = 'PaymentFailedError'
   readonly code = 'PAYMENT_FAILED' as const
   readonly httpStatus = 402 as const
@@ -66,6 +69,31 @@ export class PaymentFailedError extends Error {
   constructor(readonly cause: unknown) {
     super('payment failed')
   }
+}
+
+/**
+ * The cart has an order already, and nobody can say yet whether its payment came. Nothing was started. Try again in a moment, with the
+ * same request.
+ */
+export class PaymentUnclearError extends Error {
+  get publicError() { return { code: 'PAYMENT_UNCLEAR', status: 503 } }
+  override readonly name = 'PaymentUnclearError'
+  readonly code = 'PAYMENT_UNCLEAR' as const
+  readonly httpStatus = 503 as const
+
+  constructor(readonly orderId: string | null, cause?: unknown) {
+    super('an earlier payment for this cart may be under way', { cause })
+  }
+}
+
+export function isPaymentUnclearError(error: unknown): error is PaymentUnclearError {
+  return (error as { code?: unknown } | null | undefined)?.code === 'PAYMENT_UNCLEAR'
+}
+
+/** A checkout is missing on this server. That is for the developer: sending the request again does not help. */
+export class CheckoutSetupError extends Error {
+  override readonly name = 'CheckoutSetupError'
+  readonly code = 'CHECKOUT_SETUP' as const
 }
 
 export class FulfillmentIncompleteError extends Error {
@@ -131,6 +159,7 @@ export function isFulfillmentIncompleteError(e: unknown): e is FulfillmentIncomp
 
 /** No resource ID or session detail is exposed for a mismatched request identity. */
 export class CheckoutRequestConflictError extends Error {
+  get publicError() { return { code: 'CHECKOUT_REQUEST_CONFLICT', status: 409 } }
   override readonly name = 'CheckoutRequestConflictError'
   readonly code = 'CHECKOUT_REQUEST_CONFLICT' as const
   readonly httpStatus = 409 as const
@@ -145,6 +174,7 @@ export function isCheckoutRequestConflictError(error: unknown): error is Checkou
 
 /** Only the verified owner receives the legacy order ID needed for status recovery. */
 export class CheckoutReplayUnavailableError extends Error {
+  get publicError() { return { code: 'CHECKOUT_REPLAY_UNAVAILABLE', status: 409 } }
   override readonly name = 'CheckoutReplayUnavailableError'
   readonly code = 'CHECKOUT_REPLAY_UNAVAILABLE' as const
   readonly httpStatus = 409 as const

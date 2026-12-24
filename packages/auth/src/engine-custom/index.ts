@@ -1,19 +1,23 @@
 import { reactivateUser } from './reactivation.js'
 import { and, count, eq, gt, isNotNull, like, ne, not, or, sql } from 'drizzle-orm'
 import type { PostgresTransaction, Querier, TransactionalDatabase } from '@openprim/db'
+import type { D1Client, PortableQuerier } from '@openprim/db/sqlite/d1'
 import { generateOpaqueToken, hashToken } from '@openprim/util/tokens'
 import type {
-  AuthEngine,
+  AuthUser,
+  CustomEngine,
+  EndSessionsOptions,
   Principal,
+  RateLimitHook,
   RefreshResult,
   SignInCredentials,
   SignInResult,
-  UserAdminEngine,
 } from '../index.js'
-import { AuthError, InvalidSessionError, RateLimitedError, UserNotFoundError } from '../index.js'
+import { AuthError, EmailTakenError, InvalidSessionError, RateLimitedError, UserNotFoundError } from '../index.js'
 import { hasD1Storage } from './d1-session-storage.js'
+import { changeUser, hasRole, type EndTokens } from './change-user.js'
 import { buildVerificationSentinel, hashPassword, SCHEME, shouldUpgradeHash, verifyPassword, type PepperBinding } from './password.js'
-import { rotateRefreshToken, SESSION_TTL_MS, bumpSessionVersion } from './refresh.js'
+import { bumpSessionVersion, rotateRefreshToken, SESSION_TTL_MS } from './refresh.js'
 import { issueRefreshToken, refreshTokenSession } from './refresh-token.js'
 import {
   issueServiceToken,
@@ -22,7 +26,7 @@ import {
   revokeServiceToken,
   revokeServiceTokensForUser,
 } from './service-token.js'
-import { authUsers, customAuthSchema, serviceTokens, userSessions, authUsersCreationSql, userSessionsCreationSql, authUsersStatusMigrationSql, userSessionsIndexesSql, serviceTokensCreationSql } from './schema.js'
+import { authUsers, customAuthD1Sql, customAuthSchema, serviceTokens, userSessions, authUsersCreationSql, userSessionsCreationSql, authUsersStatusMigrationSql, userSessionsIndexesSql, serviceTokensCreationSql } from './schema.js'
 import {
   ACCESS_TOKEN_TTL_SECS,
   REFRESH_TOKEN_TTL_SECS,
@@ -30,16 +34,12 @@ import {
   verifySession,
 } from './session.js'
 
-export type RateLimitScope = 'auth.login' | 'auth.refresh'
-
-export type RateLimitHook = (
-  scope: RateLimitScope,
-  subjectKey: string,
-) => Promise<{ allowed: boolean }>
+export type { RateLimitHook, RateLimitScope } from '../index.js'
 
 /**
  * Host-supplied password hashing. `verify` performs a full check of the encoded hash and
- * reports whether a successful check should upgrade it through `hash`.
+ * reports whether a successful check should upgrade it through `hash`. Make it once and not for each request: the engine
+ * hashes a made-up password with it, for sign-ins with an unknown address, and keeps that hash for as long as this object lives.
  */
 export type PasswordHasher = {
   hash(password: string): Promise<string>
@@ -47,16 +47,23 @@ export type PasswordHasher = {
 }
 
 export type CustomEngineConfig<S extends Record<string, unknown> = typeof customAuthSchema> = {
-  db: TransactionalDatabase<S> | PostgresTransaction<S>
+  /** A Postgres client with transactions, a transaction of one at read committed, or a D1 client. */
+  db: TransactionalDatabase<S> | PostgresTransaction<S> | D1Client<S>
   schema?: S
   jwtSecrets: string[]
   /** Supply all active built-in pepper secrets while migrating existing hashes through the port. */
   pepper?: PepperBinding
   /** Host-managed password hashing. */
   passwordHasher?: PasswordHasher
+  /** The cookie in which your app keeps the access token. `getSession` reads it. Defaults to `access_token`. */
   accessCookieName?: string
-  refreshCookieName?: string
   rateLimit?: RateLimitHook
+  /**
+   * Ends the tokens that the engine does not know, whenever it ends the sessions of a user: a new password, `disableUser` and
+   * `endSessions`. It gets the transaction in which this happens, and an error undoes all of it. On D1, which has no such
+   * transactions, it gets your client after the sessions have ended.
+   */
+  endTokens?: EndTokens<S>
 } & ({ pepper: PepperBinding } | { passwordHasher: PasswordHasher })
 
 export class InvalidEngineConfigError extends Error {
@@ -101,11 +108,11 @@ function toPrincipal(userId: string, sessionId: string, roles: string[]): Princi
 }
 
 export async function lookupUserSessionState<S extends Record<string, unknown>>(
-  db: Querier<S>,
+  db: PortableQuerier<S>,
   userId: string,
   usersTable: typeof authUsers = authUsers,
 ): Promise<UserSessionState | null> {
-  const [row] = await db
+  const [row] = await (db as Querier<S>)
     .select({
       sessionVersion: usersTable.sessionVersion,
       roles: usersTable.roles,
@@ -122,21 +129,6 @@ export async function lookupUserSessionState<S extends Record<string, unknown>>(
   }
 }
 
-async function assertUserExists<S extends Record<string, unknown>>(
-  db: Querier<S>,
-  usersTable: typeof authUsers,
-  userId: string,
-): Promise<void> {
-  const [row] = await db
-    .select({ id: usersTable.id })
-    .from(usersTable)
-    .where(eq(usersTable.id, userId))
-    .limit(1)
-  if (!row) {
-    throw new UserNotFoundError(`user not found: ${userId}`, userId)
-  }
-}
-
 type PasswordVerification = { ok: boolean; rehashNeeded: boolean }
 
 type Passwords = {
@@ -148,6 +140,9 @@ type Passwords = {
 }
 
 const REJECTED_PASSWORD: Readonly<PasswordVerification> = { ok: false, rehashNeeded: false }
+
+/** The made-up hash of each hasher, so that an engine for every request does not make one for every request. */
+const sentinels = new WeakMap<PasswordHasher, string>()
 
 function createPasswords(port: PasswordHasher | undefined, pepper: PepperBinding | undefined): Passwords {
   if (port) {
@@ -163,9 +158,15 @@ function createPasswords(port: PasswordHasher | undefined, pepper: PepperBinding
       }
       throw new PasswordHasherError()
     }
+    // Only the finished hash is shared. On Workers, a promise that another request started can not be awaited.
     let dummy: Promise<string> | undefined
-    const getDummy = (): Promise<string> => {
-      dummy ??= hash(generateOpaqueToken()).catch((error: unknown) => {
+    const getDummy = async (): Promise<string> => {
+      const known = sentinels.get(port)
+      if (known !== undefined) return known
+      dummy ??= hash(generateOpaqueToken()).then((stored) => {
+        sentinels.set(port, stored)
+        return stored
+      }).catch((error: unknown) => {
         dummy = undefined
         throw error
       })
@@ -219,7 +220,7 @@ function createPasswords(port: PasswordHasher | undefined, pepper: PepperBinding
 
 export function createCustomEngine<S extends Record<string, unknown> = typeof customAuthSchema>(
   config: CustomEngineConfig<S>,
-): AuthEngine & UserAdminEngine {
+): CustomEngine {
   const tables = {
     authUsers: (config.schema?.authUsers as typeof authUsers | undefined) ?? authUsers,
     userSessions: (config.schema?.userSessions as typeof userSessions | undefined) ?? userSessions,
@@ -246,10 +247,82 @@ export function createCustomEngine<S extends Record<string, unknown> = typeof cu
     )
   }
 
+  // The queries mean the same on both databases, so they are written once, with the types of PostgreSQL. What needs a transaction
+  // asks which one it is.
+  const db = config.db as TransactionalDatabase<S> | PostgresTransaction<S>
   const jwtSecrets = config.jwtSecrets
   const passwords = createPasswords(port, pepper)
+  const change = (userId: string, what: Omit<Parameters<typeof changeUser<S>>[3], 'endTokens'>) =>
+    changeUser(db, tables, userId, { ...what, endTokens: config.endTokens })
+
+  const userColumns = {
+    id: tables.authUsers.id,
+    email: tables.authUsers.email,
+    roles: tables.authUsers.roles,
+    status: tables.authUsers.status,
+    createdAt: tables.authUsers.createdAt,
+  }
+  const toUser = (row: { id: string; email: string; roles: string; status: string; createdAt: Date }): AuthUser => ({
+    id: row.id,
+    email: row.email,
+    roles: parseRoles(row.roles),
+    status: row.status === 'disabled' ? 'disabled' : 'active',
+    createdAt: row.createdAt.toISOString(),
+  })
+
+  /** Starts a session for the user as it was read, unless the account has changed since. */
+  async function issueSession(user: typeof authUsers.$inferSelect, checkedHash?: string): Promise<SignInResult> {
+    const sessionId = crypto.randomUUID()
+    const refreshToken = await issueRefreshToken(sessionId, jwtSecrets[0]!)
+    const refreshTokenHash = await hashToken(refreshToken)
+    const expiresAt = new Date(Date.now() + SESSION_TTL_MS).toISOString()
+
+    const users = tables.authUsers
+    const sessions = tables.userSessions
+    // Hold a shared lock through issuance so a concurrent account update is rechecked after it commits.
+    const column = (field: { name: string }) => sql.identifier(field.name)
+    const matches = and(
+      eq(users.id, user.id),
+      eq(users.sessionVersion, user.sessionVersion),
+      checkedHash === undefined ? undefined : eq(users.passwordHash, checkedHash),
+      eq(users.roles, user.roles),
+      ne(users.status, 'disabled'),
+    )
+    const result = hasD1Storage(db) ? await db.execute(sql`
+      insert into ${sessions} (
+        ${column(sessions.id)}, ${column(sessions.userId)}, ${column(sessions.refreshTokenHash)},
+        ${column(sessions.expiresAt)}, ${column(sessions.status)}
+      )
+      select ${sessionId}, ${users.id}, ${refreshTokenHash}, ${expiresAt}, 'active'
+      from ${users}
+      where ${matches}
+      returning ${column(sessions.id)}
+    `) : await db.execute(sql`
+      insert into ${sessions} (
+        ${column(sessions.id)}, ${column(sessions.userId)}, ${column(sessions.refreshTokenHash)},
+        ${column(sessions.expiresAt)}, ${column(sessions.status)}
+      )
+      select ${sessionId}, ${users.id}, ${refreshTokenHash}, ${expiresAt}::timestamptz, 'active'
+      from ${users}
+      where ${matches}
+      for share
+      returning ${column(sessions.id)}
+    `)
+    const rows = Array.isArray(result) ? result : (result as { rows?: unknown } | null)?.rows
+    if (!Array.isArray(rows) || rows.length === 0) {
+      throw new InvalidSessionError('the session ended during sign-in', 'session_ended')
+    }
+
+    return {
+      principal: toPrincipal(user.id, sessionId, parseRoles(user.roles)),
+      accessToken: await signSession({ sub: user.id, sid: sessionId, sv: user.sessionVersion }, jwtSecrets[0]!, ACCESS_TOKEN_TTL_SECS),
+      refreshToken,
+    }
+  }
 
   return {
+    ...(config.accessCookieName === undefined ? {} : { accessCookieName: config.accessCookieName }),
+
     async signIn(credentials: SignInCredentials): Promise<SignInResult> {
       if (config.rateLimit) {
         const rl = await config.rateLimit('auth.login', credentials.email.toLowerCase())
@@ -262,7 +335,7 @@ export function createCustomEngine<S extends Record<string, unknown> = typeof cu
       // The first attempt initializes the port sentinel before checking whether the account exists.
       if (passwords.prepareLogin) await passwords.prepareLogin()
 
-      const [user] = await config.db
+      const [user] = await db
         .select()
         .from(tables.authUsers)
         .where(eq(tables.authUsers.email, credentials.email.toLowerCase()))
@@ -290,7 +363,7 @@ export function createCustomEngine<S extends Record<string, unknown> = typeof cu
       try {
         if (rehashNeeded || (!port && pepper && shouldUpgradeHash(user.passwordHash, pepper.currentVersion))) {
           const upgradedHash = await passwords.hash(credentials.password)
-          const [upgraded] = await config.db
+          const [upgraded] = await db
             .update(tables.authUsers)
             .set({ passwordHash: upgradedHash })
             .where(
@@ -306,63 +379,14 @@ export function createCustomEngine<S extends Record<string, unknown> = typeof cu
         // transient failure benign — auth already succeeded; next login retries the upgrade
       }
 
-      const sessionId = crypto.randomUUID()
-      const refreshToken = await issueRefreshToken(sessionId, jwtSecrets[0]!)
-      const refreshTokenHash = await hashToken(refreshToken)
-      const expiresAt = new Date(Date.now() + SESSION_TTL_MS).toISOString()
-      const roles = parseRoles(user.roles)
+      return issueSession(user, checkedHash)
+    },
 
-      const users = tables.authUsers
-      const sessions = tables.userSessions
-      // Hold a shared lock through issuance so a concurrent account update is rechecked after it commits.
-      const column = (field: { name: string }) => sql.identifier(field.name)
-      const matches = and(
-        eq(users.id, user.id),
-        eq(users.sessionVersion, user.sessionVersion),
-        eq(users.passwordHash, checkedHash),
-        eq(users.roles, user.roles),
-        ne(users.status, 'disabled'),
-      )
-      const result = hasD1Storage(config.db) ? await config.db.execute(sql`
-        insert into ${sessions} (
-          ${column(sessions.id)}, ${column(sessions.userId)}, ${column(sessions.refreshTokenHash)},
-          ${column(sessions.expiresAt)}, ${column(sessions.status)}
-        )
-        select ${sessionId}, ${users.id}, ${refreshTokenHash}, ${expiresAt}, 'active'
-        from ${users}
-        where ${matches}
-        returning ${column(sessions.id)}
-      `) : await config.db.execute(sql`
-        insert into ${sessions} (
-          ${column(sessions.id)}, ${column(sessions.userId)}, ${column(sessions.refreshTokenHash)},
-          ${column(sessions.expiresAt)}, ${column(sessions.status)}
-        )
-        select ${sessionId}, ${users.id}, ${refreshTokenHash}, ${expiresAt}::timestamptz, 'active'
-        from ${users}
-        where ${matches}
-        for share
-        returning ${column(sessions.id)}
-      `)
-      const rows = Array.isArray(result) ? result : (result as { rows?: unknown } | null)?.rows
-      if (!Array.isArray(rows) || rows.length === 0) {
-        throw new InvalidSessionError('the session ended during sign-in', 'session_ended')
-      }
-
-      const accessToken = await signSession(
-        {
-          sub: user.id,
-          sid: sessionId,
-          sv: user.sessionVersion,
-        },
-        jwtSecrets[0]!,
-        ACCESS_TOKEN_TTL_SECS,
-      )
-
-      return {
-        principal: toPrincipal(user.id, sessionId, roles),
-        accessToken,
-        refreshToken,
-      }
+    async startSession(userId) {
+      const [user] = await db.select().from(tables.authUsers).where(eq(tables.authUsers.id, userId)).limit(1)
+      if (!user) throw new UserNotFoundError(`user not found: ${userId}`, userId)
+      if (user.status === 'disabled') throw new InvalidSessionError('the account is disabled', 'user_disabled')
+      return issueSession(user)
     },
 
     async signOut(sessionId: string, refreshToken?: string): Promise<void> {
@@ -371,7 +395,7 @@ export function createCustomEngine<S extends Record<string, unknown> = typeof cu
       const byToken = named
         ? eq(tables.userSessions.id, named)
         : refreshToken ? eq(tables.userSessions.refreshTokenHash, await hashToken(refreshToken)) : undefined
-      await config.db
+      await db
         .update(tables.userSessions)
         .set({ status: 'revoked' })
         .where(or(eq(tables.userSessions.id, sessionId), byToken))
@@ -381,7 +405,7 @@ export function createCustomEngine<S extends Record<string, unknown> = typeof cu
       const claims = await verifySession(token, jwtSecrets)
       if (!claims) return null
 
-      const [row] = await config.db
+      const [row] = await db
         .select({
           sessionVersion: tables.authUsers.sessionVersion,
           roles: tables.authUsers.roles,
@@ -422,7 +446,7 @@ export function createCustomEngine<S extends Record<string, unknown> = typeof cu
         }
       }
 
-      const result = await rotateRefreshToken(config.db, tables, refreshToken, jwtSecrets)
+      const result = await rotateRefreshToken(db, tables, refreshToken, jwtSecrets)
 
       if (result.kind === 'invalid') return null
 
@@ -444,11 +468,11 @@ export function createCustomEngine<S extends Record<string, unknown> = typeof cu
       }
     },
 
-    async createUser(input) {
+    async createUser(input: { email: string; password?: string; roles?: string[] }) {
       const userId = crypto.randomUUID()
-      const passwordHash = await passwords.hash(input.password)
+      const passwordHash = input.password === undefined ? null : await passwords.hash(input.password)
       const roles = input.roles ?? ['user']
-      await config.db.insert(tables.authUsers).values({
+      const [created] = await db.insert(tables.authUsers).values({
         id: userId,
         email: input.email.toLowerCase(),
         passwordHash,
@@ -456,85 +480,60 @@ export function createCustomEngine<S extends Record<string, unknown> = typeof cu
         roles: JSON.stringify(roles),
         status: 'active',
         createdAt: new Date(),
-      })
+        // Without a target, because an app may have its own unique index, such as one on lower(email). The ID is always new.
+      }).onConflictDoNothing().returning({ id: tables.authUsers.id })
+      if (!created) throw new EmailTakenError()
       return { userId }
     },
 
-    async setPassword(userId: string, password: string): Promise<void> {
-      const passwordHash = await passwords.hash(password)
-      await config.db.transaction(async (tx) => {
-        await tx
-          .update(tables.authUsers)
-          .set({ passwordHash })
-          .where(eq(tables.authUsers.id, userId))
-        await tx
-          .update(tables.userSessions)
-          .set({ status: 'revoked' })
-          .where(eq(tables.userSessions.userId, userId))
-        await bumpSessionVersion(tx, tables.authUsers, userId)
-        // The session query has to see a sign-in that finished while the first update waited.
-      }, { isolationLevel: 'read committed' })
+    async setPassword(userId: string, password: string, options?: EndSessionsOptions): Promise<void> {
+      await change(userId, { set: { passwordHash: await passwords.hash(password) }, ends: options?.keepTokens ? 'sessions' : 'all' })
     },
+
+    endSessions: (userId, options) => change(userId, { ends: options?.keepTokens ? 'sessions' : 'all' }),
 
     async verifyPassword(password: string, storedHash: string): Promise<boolean> {
       return (await passwords.verify(password, storedHash)).ok
     },
 
+    async getUser(by) {
+      const [row] = await db
+        .select(userColumns)
+        .from(tables.authUsers)
+        .where('id' in by ? eq(tables.authUsers.id, by.id) : eq(tables.authUsers.email, by.email.toLowerCase()))
+        .limit(1)
+      return row ? toUser(row) : null
+    },
+
     async listUsers(opts) {
       const limit = Math.min(Math.max(opts?.limit ?? 50, 1), 200)
       const offset = Math.max(opts?.offset ?? 0, 0)
+      const wanted = and(
+        opts?.role === undefined ? undefined : hasRole(db, tables.authUsers, opts.role),
+        opts?.status === undefined ? undefined
+          : opts.status === 'disabled' ? eq(tables.authUsers.status, 'disabled') : ne(tables.authUsers.status, 'disabled'),
+      )
 
-      const [totalRow] = await config.db.select({ total: count() }).from(tables.authUsers)
-      const rows = await config.db
-        .select({
-          id: tables.authUsers.id,
-          email: tables.authUsers.email,
-          roles: tables.authUsers.roles,
-          status: tables.authUsers.status,
-          createdAt: tables.authUsers.createdAt,
-        })
+      const [totalRow] = await db.select({ total: count() }).from(tables.authUsers).where(wanted)
+      const rows = await db
+        .select(userColumns)
         .from(tables.authUsers)
+        .where(wanted)
         .orderBy(tables.authUsers.createdAt, tables.authUsers.id)
         .limit(limit)
         .offset(offset)
 
-      return {
-        users: rows.map((row) => ({
-          id: row.id,
-          email: row.email,
-          roles: parseRoles(row.roles),
-          status: row.status === 'disabled' ? ('disabled' as const) : ('active' as const),
-          createdAt: row.createdAt.toISOString(),
-        })),
-        total: Number(totalRow?.total ?? 0),
-      }
+      return { users: rows.map(toUser), total: Number(totalRow?.total ?? 0) }
     },
 
-    async setUserRoles(userId: string, roles: string[]): Promise<void> {
-      await assertUserExists(config.db, tables.authUsers, userId)
-      await config.db
-        .update(tables.authUsers)
-        .set({ roles: JSON.stringify(roles) })
-        .where(eq(tables.authUsers.id, userId))
-      await bumpSessionVersion(config.db, tables.authUsers, userId)
-    },
+    setUserRoles: (userId, roles, options) => change(userId, {
+      set: { roles: JSON.stringify(roles) },
+      keepOne: options?.keepOne !== undefined && roles.includes(options.keepOne) ? undefined : options?.keepOne,
+    }),
 
-    enableUser: userId => reactivateUser(config.db, tables, userId),
+    enableUser: userId => reactivateUser(db, tables, userId),
 
-    async disableUser(userId: string): Promise<void> {
-      await assertUserExists(config.db, tables.authUsers, userId)
-      await config.db
-        .update(tables.authUsers)
-        .set({ status: 'disabled' })
-        .where(eq(tables.authUsers.id, userId))
-      await config.db
-        .update(tables.userSessions)
-        .set({ status: 'revoked' })
-        .where(eq(tables.userSessions.userId, userId))
-      // A disabled user MUST lose EVERY credential class — PATs too, not just session cookies.
-      await revokeServiceTokensForUser(config.db, tables.serviceTokens, userId)
-      await bumpSessionVersion(config.db, tables.authUsers, userId)
-    },
+    disableUser: (userId, options) => change(userId, { set: { status: 'disabled' }, ends: 'all', keepOne: options?.keepOne }),
   }
 }
 
@@ -544,7 +543,7 @@ export function createCustomEngine<S extends Record<string, unknown> = typeof cu
  * from `PepperBinding.secrets` without opening a timing gap. See `shouldUpgradeHash` runbook.
  */
 export async function countStalePasswordHashes<S extends Record<string, unknown>>(
-  db: Querier<S>,
+  db: PortableQuerier<S>,
   currentPepperVersion: string,
   usersTable: typeof authUsers = authUsers,
 ): Promise<number> {
@@ -555,7 +554,7 @@ export async function countStalePasswordHashes<S extends Record<string, unknown>
   // Note: rows where storedIter > ITERATIONS (high-cost imports) will never be auto-upgraded by
   // signIn's lazy path (shouldUpgradeHash guards that). countStalePasswordHashes counts them as
   // stale — a deliberate conservative choice. Reach zero by manually re-hashing such rows.
-  const [row] = await db
+  const [row] = await (db as Querier<S>)
     .select({ n: count() })
     .from(usersTable)
     .where(and(isNotNull(usersTable.passwordHash), not(like(usersTable.passwordHash, `${prefix}%`))))
@@ -567,6 +566,7 @@ export {
   userSessions,
   serviceTokens,
   customAuthSchema,
+  customAuthD1Sql,
   authUsersCreationSql,
   userSessionsCreationSql,
   authUsersStatusMigrationSql,
@@ -588,6 +588,7 @@ export {
 }
 export type { PepperBinding } from './password.js'
 export { shouldUpgradeHash } from './password.js'
+export { pushSchema } from './migrate.js'
 export type { AccessClaims } from './session.js'
 export { RefreshTransactionIsolationError } from './refresh.js'
 

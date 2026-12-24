@@ -1,3 +1,9 @@
+/** What a visitor may know. The other codes stay inside. */
+const PUBLIC_STORAGE: Partial<Record<string, { code: string; status: number }>> = {
+  invalid_key: { code: 'UPLOAD_INVALID_KEY', status: 400 },
+  not_found: { code: 'UPLOAD_NOT_FOUND', status: 404 },
+}
+
 /** A stored object's metadata (no body). */
 export interface StorageObjectHead {
   key: string
@@ -80,6 +86,10 @@ export interface StorageAdapter {
   presignPut(key: string, opts: PresignOptions): Promise<PresignedUrl>
   /** OPTIONAL — signed read for private buckets. Public-bucket hosts omit it. */
   presignGet?(key: string, opts: PresignOptions): Promise<PresignedUrl>
+  /** OPTIONAL — `length` bytes from `offset`, or fewer where the file ends. null when absent. */
+  readRange?(key: string, offset: number, length: number): Promise<Uint8Array | null>
+  /** OPTIONAL — copies inside the store. The copy gets the headers in `opts` and none of the old ones. False when `from` is absent. */
+  copy?(from: string, to: string, opts?: PutOptions): Promise<boolean>
 }
 
 export type StorageErrorCode = 'invalid_key' | 'not_found' | 'backend'
@@ -91,6 +101,7 @@ export interface StorageErrorShape {
 }
 
 export class StorageError extends Error implements StorageErrorShape {
+  get publicError() { return PUBLIC_STORAGE[this.code] }
   readonly isStorageError = true as const
   readonly code: StorageErrorCode
   constructor(code: StorageErrorCode, message: string) {
@@ -129,5 +140,12 @@ export function assertPresignLength(contentLength: number | undefined): void {
   }
 }
 
+/** Shared range guard. Throws RangeError unless `offset` is a whole number from 0 and `length` one from 1. */
+export function assertStorageRange(offset: number, length: number): void {
+  if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(length) || length < 1) {
+    throw new RangeError('offset has to be a whole number from 0, and length one from 1')
+  }
+}
+
 /** The actual object verbs, without claiming a backend can issue presigned URLs. */
-export type ObjectStorageAdapter = Pick<StorageAdapter, 'put' | 'get' | 'head' | 'delete' | 'list'>
+export type ObjectStorageAdapter = Pick<StorageAdapter, 'put' | 'get' | 'head' | 'delete' | 'list' | 'readRange' | 'copy'>

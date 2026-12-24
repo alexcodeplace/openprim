@@ -9,7 +9,7 @@ npm install @openprim/i18n-content @openprim/db drizzle-orm @electric-sql/pglite
 ```
 
 ```ts
-import { getTranslations, i18nContentSchema, markStale, pushSchema, setTranslation, upsertLanguage } from '@openprim/i18n-content'
+import { hashSource, i18nContentSchema, inLocale, pushSchema, setTranslation, sourceChanged, upsertLanguage } from '@openprim/i18n-content'
 import { createPgliteClient } from '@openprim/db/postgres/pglite'
 
 const db = createPgliteClient({ schema: i18nContentSchema })
@@ -18,13 +18,18 @@ await upsertLanguage(db, { code: 'en', isActive: true, isDefault: true })
 await upsertLanguage(db, { code: 'de', isActive: true })
 
 const product = { entityType: 'product', entityId: 'product-1' }
-await setTranslation(db, { ...product, fieldKey: 'title', locale: 'de', value: 'Eichentisch', sourceHash: 'hash-of-v1' })
-await getTranslations(db, { ...product, locale: 'de' }) // { title: 'Eichentisch' }
+await setTranslation(db, { ...product, fieldKey: 'title', locale: 'de', value: 'Eichentisch', sourceHash: await hashSource('Oak table') })
 
-// The original text changed, so translations made from the old one are out of date.
-await markStale(db, { ...product, fieldHashes: { title: 'hash-of-v2' } })
+const { values, original } = await inLocale(db, product, 'de', { title: 'Oak table', description: 'Solid wood.' })
+// values: { title: 'Eichentisch', description: 'Solid wood.' }
+// original: { description: 'missing' }
+
+// The original text changed, so the translation made from the old one is out of date.
+await sourceChanged(db, product, { title: 'Oak dining table' })
 ```
 
-The example runs on PGlite, a Postgres that lives inside your process. In production, use another client from `@openprim/db`.
+`inLocale` gives the text to show for each field. Where a translation is missing or out of date it gives the original, and `original` says which fields those are and why, so your page can mark them or set their `lang`. `listInLocale` does the same for a whole list in one read, and `visitorLocale(db, request)` finds the visitor's language. A translation that was finished after the original changed counts as out of date too, so give `inLocale` the same texts whose hash you save. To read stored translations as they are, also outdated ones, use `getTranslations`. When you delete a record, `removeTranslations(db, product)` deletes its translations. These functions do not know who asks, so check that before you call the ones that write.
 
-Hash each source text and call `markStale` when it changes. When someone fixes a translation by hand, save it with `manualOverride: true` and later automatic writes leave it alone. To translate with an AI model, add [`@openprim/i18n-translator`](https://www.npmjs.com/package/@openprim/i18n-translator).
+The example runs on PGlite, a Postgres that lives inside your process. In production, use another client from `@openprim/db`: a Postgres one, or `createD1Client` for Cloudflare D1. For D1 migration files, `i18nContentD1Sql()` gives the statements.
+
+When someone fixes a translation by hand, save it with `manualOverride: true` and later automatic writes leave it alone. To translate with an AI model, add [`@openprim/i18n-translator`](https://www.npmjs.com/package/@openprim/i18n-translator).

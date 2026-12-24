@@ -173,6 +173,20 @@
   --openprim-color-warning-fg: #000000;
   --openprim-color-danger-fg: #000000;
   --openprim-color-info-fg: #000000;
+  /* space */
+  --openprim-space-0: 0px;
+  --openprim-space-1: 0.25rem;
+  --openprim-space-2: 0.5rem;
+  --openprim-space-3: 0.75rem;
+  --openprim-space-4: 1rem;
+  --openprim-space-5: 1.25rem;
+  --openprim-space-6: 1.5rem;
+  --openprim-space-8: 2rem;
+  --openprim-space-10: 2.5rem;
+  --openprim-space-12: 3rem;
+  --openprim-space-16: 4rem;
+  --openprim-space-20: 5rem;
+  --openprim-space-24: 6rem;
   /* radius */
   --openprim-radius-none: 0;
   --openprim-radius-sm: 0.125rem;
@@ -213,6 +227,8 @@
   --openprim-opacity-disabled: 0.38;
   --openprim-opacity-muted: 0.72;
   --openprim-opacity-overlay: 0.28;
+  /* behind a dialog */
+  --openprim-backdrop: rgb(0 0 0 / var(--openprim-opacity-overlay));
   /* sizing */
   --openprim-size-control-sm: 2rem;
   --openprim-size-control-md: 2.25rem;

@@ -48,11 +48,12 @@ const refusal = (issue: string, status = 422, links: Json[] = []) => Response.js
 /** PayPal with one order. `capture` answers the capture request and may change the order, as PayPal does. */
 function paypal(first: Json, capture: (server: { order: Json; captures: number }, requestId: string) => Response | Promise<Response> = () => { throw new Error('unexpected capture') }, creds: Partial<PaypalCreds> = {}) {
   const calls: Call[] = []
-  const server = { order: first, captures: 0, unreadable: false, gone: false }
+  const server = { order: first, captures: 0, unreadable: false, gone: false, refund: undefined as Json | undefined }
   const fetcher = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const { pathname, origin } = new URL(String(input))
     if (pathname === '/v1/oauth2/token') return Response.json({ access_token: 'token', expires_in: 3600 })
     if (pathname.includes('/certs/')) return new Response('-----BEGIN PUBLIC KEY-----\nAA==\n-----END PUBLIC KEY-----')
+    if (pathname === '/v1/payments/sale/SALE1') return Response.json({ id: 'SALE1', state: 'completed', billing_agreement_id: 'I-SUB', create_time: '2026-12-01T00:00:00Z', amount: { total: '12.50', currency: 'USD' } })
     const method = init?.method ?? 'GET'
     calls.push({ method, path: pathname, headers: new Headers(init?.headers), body: String(init?.body ?? '') })
     if (origin !== 'https://api-m.paypal.com') throw new Error(`unexpected origin ${origin}`)
@@ -61,6 +62,7 @@ function paypal(first: Json, capture: (server: { order: Json; captures: number }
       if (server.gone) return refusal('INVALID_RESOURCE_ID', 404)
       return Response.json(server.order)
     }
+    if (method === 'GET' && pathname.startsWith('/v2/payments/refunds/')) return server.refund ? Response.json(server.refund) : refusal('INVALID_RESOURCE_ID', 404)
     if (method === 'POST' && pathname === CAPTURE_PATH) {
       server.captures += 1
       return capture(server, new Headers(init?.headers).get('paypal-request-id') ?? '')
@@ -441,7 +443,7 @@ describe('PaypalProvider.captureOrder', () => {
 
 const signed = {
   'paypal-auth-algo': 'SHA256withRSA', 'paypal-cert-url': 'https://api-m.paypal.com/v1/notifications/certs/CERT-1',
-  'paypal-transmission-id': 't-1', 'paypal-transmission-sig': 'c2ln', 'paypal-transmission-time': '2026-12-23T10:00:00Z',
+  'paypal-transmission-id': 't-1', 'paypal-transmission-sig': 'c2ln', 'paypal-transmission-time': new Date().toISOString(),
 }
 
 /** The signature has its own tests. */
@@ -460,9 +462,12 @@ const captureEvent = (type: string, over: Json = {}, orderId = 'ORDER1') => webh
 }, `WH-${type}`)
 
 describe('PayPal order webhooks', () => {
-  const parse = (raw: string) => {
+  /** `known` is the refund that PayPal has. */
+  const parse = (raw: string, known: Json | undefined = JSON.parse(raw).resource) => {
     trustSignature()
-    return paypal(order('APPROVED')).provider.parseWebhook(raw, new Headers(signed))
+    const { provider, server } = paypal(order('APPROVED'))
+    server.refund = known
+    return provider.parseWebhook(raw, new Headers(signed))
   }
 
   it.each([
@@ -471,7 +476,7 @@ describe('PayPal order webhooks', () => {
     ...['COMPLETED', 'DENIED', 'DECLINED', 'PENDING'].map((type) => captureEvent(type)),
   ])('passes the event on and names the order: %s', async (raw) => {
     const event = await parse(raw)
-    expect(event).toEqual({ eventId: JSON.parse(raw).id, kind: 'other', raw: JSON.parse(raw) })
+    expect(event).toEqual({ eventId: JSON.parse(raw).id, deliveryId: 't-1', kind: 'other', raw: JSON.parse(raw) })
     expect(paypalOrderId(event)).toBe('ORDER1')
   })
 
@@ -489,6 +494,20 @@ describe('PayPal order webhooks', () => {
     expect(await read('PAYMENT.CAPTURE.REFUNDED', refund)).toEqual({ id: 'REFUND1', status: 'COMPLETED', amount: 500, currency: 'USD' })
     expect(await read('PAYMENT.CAPTURE.REFUNDED', { ...refund, custom_id: 'mine' })).toMatchObject({ reference: 'mine' })
     expect([await read('PAYMENT.CAPTURE.REVERSED', refund), await read('PAYMENT.CAPTURE.COMPLETED', captured('COMPLETED'))]).toEqual([null, null])
+  })
+
+  it('has the refund as PayPal has it, and the message only says which one it is', async () => {
+    const raw = webhook('PAYMENT.CAPTURE.REFUNDED', {
+      id: 'REFUND1', status: 'COMPLETED', amount: money('12.50'), custom_id: 'mine', links: [{ rel: 'up', href: 'https://api-m.paypal.com/v2/payments/captures/CAPTURE2' }],
+    })
+    const event = await parse(raw, refund)
+    expect([paypalCaptureId(event), paypalEventRefund(event)]).toEqual(['CAPTURE1', { id: 'REFUND1', status: 'COMPLETED', amount: 500, currency: 'USD' }])
+    await expect(parse(raw, { ...refund, id: 'REFUND2' })).rejects.toBeInstanceOf(PaypalPayloadError)
+  })
+
+  it('is sent again when PayPal does not find the refund', async () => {
+    trustSignature()
+    await expect(paypal(order('APPROVED')).provider.parseWebhook(webhook('PAYMENT.CAPTURE.REFUNDED', refund), new Headers(signed))).rejects.toMatchObject({ name: 'PaypalApiError', status: 404 })
   })
 
   it.each([

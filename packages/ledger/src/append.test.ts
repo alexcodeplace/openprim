@@ -38,6 +38,15 @@ describe('appendEntry', () => {
     expect(await countLedgerRows(db)).toBe(1)
   })
 
+  it('says what is saved under a key that is taken, when asked', async () => {
+    const db = await createTestDb()
+    const input = { key: 'charge:1', delta: 50n, reason: 'payment', ref: { payment: 'pi_1' } }
+    expect(await appendEntry(db, { ...input, returnExisting: true })).toEqual({ inserted: true, id: expect.any(String) })
+    expect(await appendEntry(db, { ...input, ref: { payment: 'pi_2' }, returnExisting: true })).toEqual({ inserted: false, id: null, existing: { payment: 'pi_1' } })
+    expect(await appendEntry(db, input)).toEqual({ inserted: false, id: null })
+    expect(await countLedgerRows(db)).toBe(1)
+  })
+
   it('concurrent double-append of the same key yields exactly one row', async () => {
     const db = await createTestDb()
     const input = { key: 'race-1', delta: 25n, reason: 'grant' as const }
@@ -148,6 +157,16 @@ describe('appendEntry', () => {
 
       expect((await appendEntry(db, { ...refund, sameAs: { id: 're_1', keys: [request] } })).inserted).toBe(false)
       expect((await appendEntry(db, { ...refund, key: 'refund:charge:re_2', sameAs: { id: 're_2', keys: [request] } })).inserted).toBe(true)
+      expect(await countLedgerRows(db)).toBe(2)
+    })
+
+    it.each(['read committed', 'repeatable read', 'serializable'] as const)('takes an entry for another one at %s when it was saved too early', async (isolationLevel) => {
+      const db = await createTestDb()
+      const book = (key: string, since: Date) =>
+        db.transaction((tx) => appendEntry(tx, { ...refund, key, sameAs: { id: 're_1', keys: ['refund:month'], since } }), { isolationLevel })
+      await appendEntry(db, { ...refund, key: 'refund:month' })
+      expect((await book('refund:a', new Date(Date.now() - 60_000))).inserted).toBe(false)
+      expect((await book('refund:b', new Date(Date.now() + 60_000))).inserted).toBe(true)
       expect(await countLedgerRows(db)).toBe(2)
     })
 

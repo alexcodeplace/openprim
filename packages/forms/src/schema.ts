@@ -1,5 +1,6 @@
 import { desc } from 'drizzle-orm'
 import { boolean, index, jsonb, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core'
+import type { PortableQuerier } from '@openprim/db/sqlite/d1'
 import type { CleanSubmission, StoredSubmission } from './types.js'
 
 export const formSubmissions = pgTable(
@@ -17,6 +18,8 @@ export const formSubmissions = pgTable(
 
 export const formsSchema = { formSubmissions }
 export type FormsSchema = typeof formsSchema
+/** A PostgreSQL client or transaction, or a D1 client. */
+export type FormsDb = PortableQuerier<FormsSchema>
 
 /**
  * Pure DDL helper — returns CREATE TABLE + index SQL the host applies once (per-statement-split
@@ -34,4 +37,19 @@ CREATE TABLE IF NOT EXISTS ${table} (
 );
 CREATE INDEX IF NOT EXISTS form_submissions_form_created_id_idx ON ${table} (form_id, created_at DESC, id DESC);
 `.trim()
+}
+
+/** The table for D1, one statement each, for a migration file. `pushSchema` runs them for you. */
+export function formsD1Sql(): readonly string[] {
+  return [
+    `CREATE TABLE IF NOT EXISTS form_submissions (
+  id TEXT NOT NULL PRIMARY KEY,
+  form_id TEXT NOT NULL,
+  data TEXT NOT NULL,
+  meta TEXT,
+  spam INTEGER NOT NULL DEFAULT 0 CHECK (spam IN (0, 1)),
+  created_at TEXT NOT NULL
+)`,
+    'CREATE INDEX IF NOT EXISTS form_submissions_form_created_id_idx ON form_submissions (form_id, created_at DESC, id DESC)',
+  ]
 }

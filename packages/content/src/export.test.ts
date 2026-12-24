@@ -34,10 +34,22 @@ describe('native content export',()=>{
     const bundle=await db.transaction((tx)=>exportContent(tx,admin,{typeKeys:['book'],includeRevisions:true,limits},{audit}))
     expect(bundle.types).toHaveLength(1);expect(bundle.statuses.length).toBeGreaterThan(0);expect(bundle.entries).toHaveLength(1);expect(bundle.revisions).toHaveLength(1)
     const type=bundle.types[0] as Record<string,unknown>,versions=type.versions as readonly Record<string,unknown>[],entry=bundle.entries[0] as Record<string,unknown>
-    expect(type).toMatchObject({key:'book',revision:2,version:2});expect(versions.map((item)=>item.revision)).toEqual([1,2]);expect(entry).toMatchObject({id:entryId,typeDefinitionRevision:1,statusDefinitionRevision:1});expect(entry).not.toHaveProperty('passwordProtected')
+    expect(type).toMatchObject({key:'book',revision:2,version:2});expect(versions.map((item)=>item.revision)).toEqual([1,2]);expect(entry).toMatchObject({id:entryId,typeDefinitionRevision:1,statusDefinitionRevision:1});expect(entry).toHaveProperty('passwordProtected',true)
     expect(bundle.revisions[0]).toMatchObject({ id: revisionId, snapshot: { passwordProtected: true } })
     const serialized=JSON.stringify(bundle);expect(serialized).not.toContain('HASH-SECRET-MUST-NOT-EXPORT');expect(serialized.toLowerCase()).not.toContain('credential')
     const parsed=await parseContentImport(new TextEncoder().encode(serialized),limits);expect(parsed).toEqual(bundle)
+  })
+
+  it('exports the versions of an entry only for a person who may edit it', async () => {
+    const db = await fixture()
+    await insertProtectedEntry(db)
+    await db.execute(sql`UPDATE content_entries SET status = 'published' WHERE id = ${entryId}`)
+    const run = (capabilities: string[], includeRevisions: boolean) => db.transaction((tx) => exportContent(tx, { id: 'other', capabilities: new Set(capabilities) },
+      { typeKeys: ['book'], includeRevisions, limits }, { audit }))
+    const read = ['read', 'read_protected']
+    expect((await run(read, false)).entries).toHaveLength(1)
+    await expect(run(read, true)).rejects.toMatchObject({ name: 'ContentAuthorizationError', operation: 'edit' })
+    expect((await run([...read, 'edit_others', 'edit_published'], true)).revisions).toHaveLength(1)
   })
 
   it('rejects a credential in a stored revision even when valid protection state is present', async () => {

@@ -1,0 +1,43 @@
+---
+import { themeToCss, type ColorTokens } from '@openprim/ui-tokens/theme-engine'
+import '../styles/palette-picker.css'
+import UiLookHarness, { Grids } from '../islands/UiLookHarness'
+
+const shape = {
+  'radius-none': '0', 'radius-sm': '0.125rem', 'radius-md': '0.375rem', 'radius-lg': '0.5rem', 'radius-xl': '0.75rem', 'radius-full': '9999px',
+  'font-size-xs': '0.75rem', 'font-size-sm': '0.875rem', 'font-size-base': '1rem', 'font-size-lg': '1.125rem', 'font-size-xl': '1.25rem',
+  'font-size-2xl': '1.5rem', 'font-size-3xl': '1.875rem',
+  'font-weight-normal': '400', 'font-weight-medium': '500', 'font-weight-semibold': '600', 'font-weight-bold': '700',
+}
+const light: ColorTokens = {
+  fg: '#1c2024', 'fg-muted': '#60646c', 'fg-subtle': '#80838d', bg: '#fcfcfd', surface: '#f9f9fb', 'surface-raised': '#f0f0f3',
+  border: '#d9d9e0', 'border-strong': '#80838d', accent: '#0e5a52', 'accent-fg': '#ffffff',
+  success: '#193b2d', warning: '#4f3422', danger: '#641723', info: '#113264',
+  'success-fg': '#ffffff', 'warning-fg': '#ffffff', 'danger-fg': '#ffffff', 'info-fg': '#ffffff',
+}
+const dark: ColorTokens = {
+  fg: '#edeef0', 'fg-muted': '#afb3ba', 'fg-subtle': '#777b84', bg: '#111113', surface: '#18191b', 'surface-raised': '#212225',
+  border: '#363a3f', 'border-strong': '#777b84', accent: '#7fd6c2', 'accent-fg': '#000000',
+  success: '#3dd68c', warning: '#ffca16', danger: '#ff9592', info: '#70b8ff',
+  'success-fg': '#000000', 'warning-fg': '#000000', 'danger-fg': '#000000', 'info-fg': '#000000',
+}
+const css = themeToCss({
+  id: 'look', name: 'Look', defaultPaletteId: 'green', shape: { light: shape, dark: shape },
+  palettes: [{ id: 'green', name: 'Green', colors: { light, dark } }],
+})
+---
+<html lang="en" data-theme="look" data-palette="green">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>UI look</title>
+    <style is:inline set:html={css}></style>
+  </head>
+  <body>
+    <main>
+      <h1>UI look</h1>
+      <UiLookHarness client:load />
+      <Grids />
+    </main>
+  </body>
+</html>

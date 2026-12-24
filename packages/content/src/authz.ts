@@ -76,13 +76,14 @@ export function resolveRequiredContentCapabilities(
       capabilities.push('create')
       break
     case 'read':
-      capabilities.push('read')
-      if (input.entry?.visibility === 'private') capabilities.push('readPrivate')
-      break
     case 'readProtected':
       capabilities.push('read')
       if (input.entry?.visibility === 'private') capabilities.push('readPrivate')
-      capabilities.push('readProtected')
+      if (input.entry && status && !isPublishedStatus(status)) {
+        const editsAll = input.principal.capabilities.has(input.type.capabilities.editOthers)
+        capabilities.push(own && !editsAll ? 'editOwn' : 'editOthers')
+      }
+      if (input.operation === 'readProtected') capabilities.push('readProtected')
       break
     case 'edit':
       if (!input.entry) throw new ContentAuthorizationError(input.operation, input.principal.id, 'edit requires exact entry metadata')
@@ -105,6 +106,11 @@ export function resolveRequiredContentCapabilities(
       break
   }
   return Object.freeze([...new Set(capabilities)])
+}
+
+/** Entries in any other status are only for the people who may edit them. */
+export function isPublishedStatus(status: Pick<ResolvedContentStatus, 'published' | 'internal'>): boolean {
+  return status.published && !status.internal
 }
 
 /** Members-only entries are for members, their author and people who edit others' entries. */

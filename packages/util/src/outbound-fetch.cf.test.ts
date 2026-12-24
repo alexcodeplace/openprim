@@ -33,6 +33,15 @@ describe('outboundFetch in the Workers runtime', () => {
     expect(await failure(outboundFetch('ftp://outbound.test/file'))).toMatchObject({ code: 'network', retryable: true })
   })
 
+  it.each([
+    ['a line break in a header', 'https://outbound.test/ok', { headers: { authorization: 'Bearer hidden-fixture\nX' } }],
+    ['an address without a scheme', 'outbound.test/ok?key=hidden-fixture', {}],
+  ])('says that a request can not be sent, for good and without quoting it: %s', async (_name, url, init) => {
+    const error = await failure(outboundFetch(url, init))
+    expect(error).toMatchObject({ code: 'invalid_request', retryable: false, message: 'outbound request is invalid' })
+    expect((error as Error).cause).toBeUndefined()
+  })
+
   it('maps the deadline to a deadline error', async () => {
     expect(await failure(outboundFetch('https://outbound.test/slow', {}, { timeoutMs: 50 }))).toMatchObject({ code: 'deadline' })
   })

@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm'
+import { asc, eq, sql } from 'drizzle-orm'
 import type { Querier, PostgresTransaction, TransactionalDatabase } from '@openprim/db'
 import { MixedCurrencyError } from '../errors.js'
 import { cartReduce } from '../reduce.js'
@@ -121,28 +121,26 @@ async function saveCart<S extends CartSchema>(tx: PostgresTransaction<S>, cartDa
   }
 }
 
-async function findOrCreateUserCart<S extends CartSchema>(
-  tx: PostgresTransaction<S>,
-  userId: string,
-): Promise<Cart> {
-  const [userRow] = await tx.select().from(cart).where(eq(cart.userId, userId)).limit(1)
-  if (userRow) {
-    const loaded = await loadCart(tx, userRow.id)
-    if (loaded) return loaded
-  }
+/** Others who want the same lock wait until the transaction ends. A cart that is not there yet has no row to lock. */
+async function lock<S extends CartSchema>(tx: PostgresTransaction<S>, name: string): Promise<void> {
+  await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${name}, 0))`)
+}
+
+const lockCart = <S extends CartSchema>(tx: PostgresTransaction<S>, cartId: string) => lock(tx, `cart:${cartId.toLowerCase()}`)
+
+/** Two logins at once can have left a user two carts. The older one is theirs. */
+async function findOrCreateUserCart<S extends CartSchema>(tx: PostgresTransaction<S>, userId: string): Promise<string> {
+  await lock(tx, `cart-user:${userId}`)
+  const [userRow] = await tx.select({ id: cart.id }).from(cart).where(eq(cart.userId, userId))
+    .orderBy(asc(cart.createdAt), asc(cart.id)).limit(1)
+  if (userRow) return userRow.id
 
   const now = new Date()
   const [created] = await tx
     .insert(cart)
     .values({ currency: '', userId, createdAt: now, updatedAt: now })
-    .returning()
-
-  return {
-    id: created!.id,
-    currency: '',
-    lines: [],
-    subtotal: 0n,
-  }
+    .returning({ id: cart.id })
+  return created!.id
 }
 
 export function createDbCartStore<S extends CartSchema>(db: TransactionalDatabase<S> | PostgresTransaction<S>): CartStore {
@@ -152,11 +150,30 @@ export function createDbCartStore<S extends CartSchema>(db: TransactionalDatabas
     },
 
     async save(cartData) {
-      await db.transaction((tx) => saveCart(tx, cartData))
+      await db.transaction(async (tx) => {
+        await lockCart(tx, cartData.id)
+        await saveCart(tx, cartData)
+      })
     },
 
-    async merge(guestCartId, userId) {
+    async update(cartId, change) {
       return db.transaction(async (tx) => {
+        await lockCart(tx, cartId)
+        const next = change(await loadCart(tx, cartId))
+        await saveCart(tx, next)
+        return next
+      })
+    },
+
+    async merge(givenCartId, userId) {
+      return db.transaction(async (tx) => {
+        const guestCartId = givenCartId.toLowerCase()
+        const userCartId = await findOrCreateUserCart(tx, userId)
+        for (const id of [guestCartId, userCartId].sort()) await lockCart(tx, id)
+        const [given] = await tx.select({ userId: cart.userId }).from(cart).where(eq(cart.id, guestCartId))
+        const isOthers = given !== undefined && given.userId !== null && given.userId !== userId
+        // Somebody who signs in again brings their own cart, or on a shared computer the one of somebody else, which stays theirs.
+        if (guestCartId === userCartId || isOthers) return (await loadCart(tx, userCartId))!
         const guest =
           (await loadCart(tx, guestCartId)) ?? {
             id: guestCartId,
@@ -164,7 +181,7 @@ export function createDbCartStore<S extends CartSchema>(db: TransactionalDatabas
             lines: [],
             subtotal: 0n,
           }
-        const user = await findOrCreateUserCart(tx, userId)
+        const user = (await loadCart(tx, userCartId))!
 
         assertMergeCurrency(guest, user)
 
@@ -183,11 +200,12 @@ export function createDbCartStore<S extends CartSchema>(db: TransactionalDatabas
           subtotal: subtotalViaCartReduce(user.id, lines),
         }
 
-        await saveCart(tx, { ...merged, id: user.id })
-        await tx.update(cart).set({ userId }).where(eq(cart.id, user.id))
-
+        // First, because the lines keep their IDs.
         await tx.delete(cartLine).where(eq(cartLine.cartId, guestCartId))
         await tx.delete(cart).where(eq(cart.id, guestCartId))
+
+        await saveCart(tx, { ...merged, id: user.id })
+        await tx.update(cart).set({ userId }).where(eq(cart.id, user.id))
 
         return merged
       })

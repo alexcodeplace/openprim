@@ -7,4 +7,5 @@ export type {
   D1Client,
   D1ClientOptions,
   DrizzleD1Database,
+  PortableQuerier,
 } from './d1.js'

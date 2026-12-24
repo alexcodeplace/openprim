@@ -4,10 +4,13 @@ import { betterAuth, type BetterAuthOptions } from 'better-auth'
 import { parseSetCookieHeader } from 'better-auth/cookies'
 import { makeSignature } from 'better-auth/crypto'
 import { drizzleAdapter } from 'better-auth/adapters/drizzle'
-import { createAuthMiddleware } from 'better-auth/api'
+import { APIError, createAuthMiddleware, isAPIError } from 'better-auth/api'
 import { jwt } from 'better-auth/plugins'
 import type { PostgresTransaction, TransactionalDatabase } from '@openprim/db'
-import { EngineMismatchError, type AuthEngine, type Principal, type SignInResult } from './index.js'
+import {
+  EngineMismatchError, RateLimitedError,
+  type AuthEngine, type EndSessionsOptions, type Principal, type RateLimitHook, type SessionEnder, type SignInResult,
+} from './index.js'
 
 export const platformAccounts = pgTable('platform_accounts', {
   id: text('id').primaryKey(),
@@ -107,10 +110,25 @@ export type BetterAuthEngineConfig<S extends typeof betterAuthSchema = typeof be
   sendResetPassword?: (input: BetterAuthResetPasswordInput) => Promise<void>
   sendVerificationEmail?: (input: BetterAuthVerificationEmailInput) => Promise<void>
   verificationCallbackURL?: string
+  /**
+   * Asked before every sign-in with a password, through `engine.signIn` or `handler`, with `auth.login` and the email in lower
+   * case. Better Auth's own limiter counts only the requests to `handler`.
+   */
+  rateLimit?: RateLimitHook
+  /**
+   * Ends the tokens that the engine does not know, such as API keys, whenever it ends the sessions of a user: a password reset, a new
+   * password and `endSessions`. The sessions have ended by then.
+   */
+  endTokens?: (db: TransactionalDatabase<S> | PostgresTransaction<S>, userId: string) => Promise<void>
+  /**
+   * How long a JWT from `/token` or the `set-auth-jwt` header works, in seconds. A service that only checks its signature
+   * accepts it until then, also after a sign-out or a new password. Defaults to 900, which is 15 minutes.
+   */
+  jwtExpiresInSeconds?: number
 }
 
 export type BetterAuthRuntime = {
-  engine: AuthEngine
+  engine: AuthEngine & SessionEnder
   handler(request: Request): Promise<Response>
 }
 
@@ -151,10 +169,26 @@ export function createBetterAuthRuntimeWithContributions<S extends typeof better
   // Better Auth would replace a missing secret with one that is public.
   if (typeof config.secret !== 'string' || config.secret.trim() === '') throw new TypeError('secret must be set')
   assertBaseURL(config.baseURL)
+  const jwtExpiresInSeconds = config.jwtExpiresInSeconds ?? 900
+  if (!Number.isSafeInteger(jwtExpiresInSeconds) || jwtExpiresInSeconds < 1) {
+    throw new TypeError('jwtExpiresInSeconds must be a whole number of at least 1')
+  }
   const cookiePrefix = config.cookiePrefix ?? 'platform'
   const secureCookiePrefix = config.baseURL.startsWith('https://') ? '__Secure-' : ''
   const sessionCookieName = `${secureCookiePrefix}${cookiePrefix}.session_token`
   const github = config.github
+
+  /** Ends what outlives the sessions of a user. */
+  async function endTokens(userId: string): Promise<void> {
+    await contribution?.revokeUserTokens(userId)
+    await config.endTokens?.(config.db, userId)
+  }
+
+  async function endSessions(userId: string, options?: EndSessionsOptions): Promise<void> {
+    // The sessions first, because a session can get new tokens.
+    await (await auth.$context).internalAdapter.deleteUserSessions(userId)
+    if (!options?.keepTokens) await endTokens(userId)
+  }
 
   const auth: RuntimeAuth = (contribution?.create ?? betterAuth)({
     database: drizzleAdapter(config.db, {
@@ -175,10 +209,7 @@ export function createBetterAuthRuntimeWithContributions<S extends typeof better
       requireEmailVerification: false,
       // Better Auth ends the sessions only after this hook, so an error in it would leave them open. They go first here.
       revokeSessionsOnPasswordReset: true,
-      onPasswordReset: async ({ user }: { user: { id: string } }) => {
-        await (await auth.$context).internalAdapter.deleteUserSessions(user.id)
-        await contribution?.revokeUserTokens(user.id)
-      },
+      onPasswordReset: ({ user }: { user: { id: string } }) => endSessions(user.id),
       ...(config.sendResetPassword
         ? {
             sendResetPassword: async ({ user, url, token }: {
@@ -221,13 +252,18 @@ export function createBetterAuthRuntimeWithContributions<S extends typeof better
         }
       : {}),
     hooks: {
-      // Whoever changes a password expects everybody else to be signed out. Better Auth leaves that to the client.
       before: createAuthMiddleware(async (ctx) => {
+        // Better Auth runs this for `signIn` and for requests to `handler`, before it looks at the password.
+        const email: unknown = ctx.path === '/sign-in/email' ? ctx.body?.email : undefined
+        if (config.rateLimit && typeof email === 'string' && !(await config.rateLimit('auth.login', email.toLowerCase())).allowed) {
+          throw new APIError('TOO_MANY_REQUESTS', { message: 'Too many requests. Please try again later.' })
+        }
+        // Whoever changes a password expects everybody else to be signed out. Better Auth leaves that to the client.
         if (ctx.path === '/change-password') return { context: { body: { ...ctx.body, revokeOtherSessions: true } } }
       }),
       after: createAuthMiddleware(async (ctx) => {
         const userId = ctx.path === '/change-password' ? ctx.context.newSession?.user.id : undefined
-        if (userId) await contribution?.revokeUserTokens(userId)
+        if (userId) await endTokens(userId)
       }),
     },
     session: {
@@ -237,7 +273,7 @@ export function createBetterAuthRuntimeWithContributions<S extends typeof better
     plugins: [
       jwt({
         disableSettingJwtHeader: config.disableSettingJwtHeader ?? false,
-        jwt: { expirationTime: '30d' },
+        jwt: { expirationTime: `${jwtExpiresInSeconds}s` },
       }),
     ],
     advanced: {
@@ -250,19 +286,33 @@ export function createBetterAuthRuntimeWithContributions<S extends typeof better
     return { userId, sessionId, roles }
   }
 
-  const engine: AuthEngine = {
+  /** The session of this cookie, or null when it has none. Throws when that could not be found out. */
+  async function readSession(cookieValue: string) {
+    try {
+      return await auth.api.getSession({ headers: new Headers({ cookie: `${sessionCookieName}=${cookieValue}` }) })
+    } catch (error) {
+      // The session ended while Better Auth was extending it. A failure of the database has another status.
+      if (isAPIError(error) && error.status === 'UNAUTHORIZED') return null
+      throw error
+    }
+  }
+
+  const engine: AuthEngine & SessionEnder = {
+    endSessions,
+
     async signIn({ email, password }): Promise<SignInResult> {
       const res = await auth.api.signInEmail({
         body: { email, password },
         returnHeaders: true,
+      }).catch((error: unknown) => {
+        if (isAPIError(error) && error.status === 'TOO_MANY_REQUESTS') throw new RateLimitedError('rate limited', 'auth.login')
+        throw error
       })
       const setCookie = res.headers.get('set-cookie')
       const cookieValue = readSessionCookieValue(setCookie, sessionCookieName)
       if (!cookieValue) throw new Error('invalid credentials')
 
-      const session = await auth.api.getSession({
-        headers: new Headers({ cookie: `${sessionCookieName}=${cookieValue}` }),
-      })
+      const session = await readSession(cookieValue)
       if (!session?.user) throw new Error('invalid credentials')
 
       const principal = toPrincipal(session.user.id, session.session.id)
@@ -286,17 +336,13 @@ export function createBetterAuthRuntimeWithContributions<S extends typeof better
     },
 
     async verifySession(token: string): Promise<Principal | null> {
-      const session = await auth.api.getSession({
-        headers: new Headers({ cookie: `${sessionCookieName}=${token}` }),
-      })
+      const session = await readSession(token)
       if (!session?.user) return null
       return toPrincipal(session.user.id, session.session.id)
     },
 
     async refresh(refreshToken: string) {
-      const session = await auth.api.getSession({
-        headers: new Headers({ cookie: `${sessionCookieName}=${refreshToken}` }),
-      })
+      const session = await readSession(refreshToken)
       if (!session?.user) return null
       return {
         principal: toPrincipal(session.user.id, session.session.id),

@@ -42,9 +42,7 @@ export type FieldsAdapterKind = "d1" | "postgres";
 /** Dialect-neutral flat-corpus reader, backed by the DB callback `execute()` seam. */
 export interface FieldsFlatCorpusReader {
   readonly adapter: FieldsAdapterKind;
-  execute<Row extends Record<string, unknown> = Record<string, unknown>>(
-    query: SQLWrapper
-  ): Promise<readonly Row[]>;
+  execute(query: SQLWrapper): Promise<unknown>;
 }
 
 export type FieldsStoreErrorCode =
@@ -302,7 +300,7 @@ export async function readFlatFieldValues(
     );
   }
 
-  const rows = await reader.execute(sql`
+  const result: unknown = await reader.execute(sql`
     SELECT id, entity_type AS "entityType", entity_id AS "entityId",
       group_id AS "groupId", field_key AS "fieldKey", ordinal,
       value_text AS "valueText", value_num AS "valueNum",
@@ -312,6 +310,8 @@ export async function readFlatFieldValues(
     FROM field_values
     ORDER BY entity_type ASC, entity_id ASC, group_id ASC, field_key ASC, ordinal ASC
   `);
+  // In a transaction `execute` gives the rows themselves. A PostgreSQL client gives an object that has them.
+  const rows = (Array.isArray(result) ? result : (result as { rows: unknown[] }).rows) as readonly Record<string, unknown>[];
 
   return Object.freeze(
     rows.map((candidate) => {

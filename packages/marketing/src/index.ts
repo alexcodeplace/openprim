@@ -61,13 +61,21 @@ export type ConsentRecord = {
 export type SendCampaignOpts = {
   trackingBaseUrl: string
   legal: CampaignLegalContext
+  /**
+   * Send to these people and to nobody else on the campaign's lists, such as `error.result.remaining` of a CampaignStoppedError.
+   * Not for `@openprim/marketing/brevo`, where Brevo sends to whole lists.
+   */
+  only?: string[]
 }
 
-export type SendCampaignResult = CompliantSendResult
+/** `unconfirmed` is there when the adapter sends the emails one by one. */
+export type SendCampaignResult = Pick<CompliantSendResult, 'sent' | 'refused'> & Partial<CompliantSendResult>
 
 export interface MarketingAdapter {
   readonly name: string
   readonly supports: MarketingSupports
+  /** For a capability that is missing: why, and what to use instead. */
+  readonly unsupported?: Partial<Record<keyof MarketingSupports, string>>
   upsertContact(contact: MarketingContact, listId?: string): Promise<void>
   removeContact(email: string, listId?: string): Promise<void>
   tagContact(email: string, tag: string): Promise<void>
@@ -100,6 +108,8 @@ export class MarketingProviderError extends MarketingError {
     readonly provider: string,
     readonly retryable = false,
     readonly cause?: unknown,
+    /** How long the provider asks to wait before the next try, when it said so. */
+    readonly retryAfterMs?: number,
   ) {
     super(message)
   }
@@ -144,7 +154,7 @@ export function requireCapability(
   capability: keyof MarketingSupports,
 ): void {
   if (!adapter.supports[capability]) {
-    throw new UnsupportedOperation(capability)
+    throw new UnsupportedOperation(capability, adapter.unsupported?.[capability])
   }
 }
 
@@ -158,6 +168,7 @@ export async function sendCampaignThroughCompliance(
 }
 
 export {
+  CampaignStoppedError,
   ComplianceError,
   applyTracking,
   assertRecipientEligible,
@@ -175,5 +186,6 @@ export {
   type ComplianceStore,
   type SenderLegalDeclaration,
   type SendCampaignRefusal,
+  type StoppedCampaign,
   type TrackingOpts,
 } from './compliance.js'

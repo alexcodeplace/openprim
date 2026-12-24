@@ -23,6 +23,7 @@ export {
 } from './errors.js'
 export { claimForCharge } from './claim-for-charge.js'
 export { createOrder } from './create-order.js'
+export type { OrderInput, OrderInputLine } from './order-input.js'
 export { failOrder } from './fail-order.js'
 export { getOrderById } from './get-order-by-id.js'
 export { assertOrderIntegrity } from './integrity.js'
@@ -32,7 +33,7 @@ export { markPaid } from './mark-paid.js'
 export { markUnfulfillable } from './mark-unfulfillable.js'
 export { pushSchema } from './migrate.js'
 export { recordStep } from './record-step.js'
-export { lineRefundStates, type LineRefundState } from './returns/refunded-lines.js'
+export { lineRefundStates, refundedUnits, type LineRefundState, type RefundedUnits } from './returns/refunded-lines.js'
 export {
   order,
   orderLine,

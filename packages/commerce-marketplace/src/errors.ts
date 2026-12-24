@@ -1,6 +1,7 @@
 import type { VendorStatus } from './types.js'
 
 export class VendorNotFoundError extends Error {
+  get publicError() { return { code: 'VENDOR_NOT_FOUND', status: 404 } }
   override readonly name = 'VendorNotFoundError'
   readonly code = 'VENDOR_NOT_FOUND' as const
   readonly httpStatus = 404 as const
@@ -11,6 +12,7 @@ export class VendorNotFoundError extends Error {
 }
 
 export class VendorProductNotFoundError extends Error {
+  get publicError() { return { code: 'VENDOR_PRODUCT_NOT_FOUND', status: 404 } }
   override readonly name = 'VendorProductNotFoundError'
   readonly code = 'VENDOR_PRODUCT_NOT_FOUND' as const
   readonly httpStatus = 404 as const
@@ -21,6 +23,7 @@ export class VendorProductNotFoundError extends Error {
 }
 
 export class VendorAuthorizationError extends Error {
+  get publicError() { return { code: 'VENDOR_FORBIDDEN', status: 403 } }
   override readonly name = 'VendorAuthorizationError'
   readonly code = 'VENDOR_FORBIDDEN' as const
   readonly httpStatus = 403 as const
@@ -31,6 +34,7 @@ export class VendorAuthorizationError extends Error {
 }
 
 export class VendorStateError extends Error {
+  get publicError() { return { code: 'VENDOR_STATE', status: 409 } }
   override readonly name = 'VendorStateError'
   readonly code = 'VENDOR_STATE' as const
   readonly httpStatus = 409 as const
@@ -41,6 +45,7 @@ export class VendorStateError extends Error {
 }
 
 export class CommissionRateError extends Error {
+  get publicError() { return { code: 'COMMISSION_RATE_INVALID', status: 422 } }
   override readonly name = 'CommissionRateError'
   readonly code = 'COMMISSION_RATE_INVALID' as const
   readonly httpStatus = 422 as const
@@ -50,7 +55,25 @@ export class CommissionRateError extends Error {
   }
 }
 
+/** The rate of this seller is part of their settlement terms. Change it with `configureSellerTerms`. */
+export class VendorTermsError extends Error {
+  get publicError() { return { code: 'VENDOR_HAS_TERMS', status: 409 } }
+  override readonly name = 'VendorTermsError'
+  readonly code = 'VENDOR_HAS_TERMS' as const
+  readonly httpStatus = 409 as const
+
+  constructor(readonly context: { vendorId: string }) {
+    super(`the commission rate of this vendor is in their settlement terms: ${context.vendorId}`)
+  }
+}
+
+export function isVendorTermsError(error: unknown): error is VendorTermsError {
+  return typeof error === 'object' && error !== null
+    && (error as { name?: unknown }).name === 'VendorTermsError' && (error as { code?: unknown }).code === 'VENDOR_HAS_TERMS'
+}
+
 export class VendorAlreadyExistsError extends Error {
+  get publicError() { return { code: 'VENDOR_ALREADY_EXISTS', status: 409 } }
   override readonly name = 'VendorAlreadyExistsError'
   readonly code = 'VENDOR_ALREADY_EXISTS' as const
   readonly httpStatus = 409 as const

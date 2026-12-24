@@ -6,6 +6,7 @@ import {
   VoucherExpiredError,
   VoucherWrongVendorError,
 } from '../errors.js'
+import { assertVoucherNotRefunded } from '../refunds.js'
 import type { FulfillmentSchema } from '../schema.js'
 import { assertUuid, type Voucher } from '../types.js'
 import { decideRedemption } from './decide.js'
@@ -90,9 +91,13 @@ function classifyRedeemFailure(
   throw new VoucherAlreadyRedeemedError(voucherId)
 }
 
+/**
+ * Marks a voucher as used, once. One whose money went back to the buyer is refused with `VoucherRefundedError`. Pass
+ * `allowRefunded` if your buyers may keep it. Use a transaction at `read committed`, the default of Postgres.
+ */
 export async function redeemVoucher(
   tx: Transaction<FulfillmentSchema>,
-  input: { voucherId: string; scanningVendorId: string },
+  input: { voucherId: string; scanningVendorId: string; allowRefunded?: boolean },
 ): Promise<Voucher> {
   assertUuid(input.voucherId, 'voucherId')
 
@@ -119,6 +124,7 @@ export async function redeemVoucher(
   if (!advisory.ok) {
     throwForDecision(input.voucherId, input.scanningVendorId, advisory.reason)
   }
+  if (input.allowRefunded !== true) await assertVoucherNotRefunded(tx, current)
 
   const updateRes = await tx.execute(sql`
     UPDATE voucher

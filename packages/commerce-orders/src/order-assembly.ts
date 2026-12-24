@@ -51,9 +51,13 @@ function mapSplitRow(split: VendorSplitRow): VendorSplit {
   }
 }
 
+/** The order step that keeps the status an order had before its refund, unless it was `paid`. It is not a step of the delivery. */
+export const BEFORE_REFUND = 'before-refund'
+
 export function stepsFromRows(rows: OrderStepRow[]): Record<string, StepRecord> {
   const steps: Record<string, StepRecord> = {}
   for (const row of rows) {
+    if (row.stepId === BEFORE_REFUND) continue
     steps[row.stepId] = row.result as StepRecord
   }
   return steps
@@ -83,6 +87,11 @@ export function assembleOrder(
     createdAt: row.createdAt,
     paidAt: row.paidAt,
   }
+}
+
+/** What a buyer may see of an order: all of it except how the money is shared out. A buyer who sells on the order sees their own splits. */
+export function buyerOrder(full: StoredOrder, vendorId?: string): StoredOrder {
+  return { ...full, splits: full.splits.filter((split) => split.vendorId !== null && split.vendorId === vendorId) }
 }
 
 /**
@@ -168,6 +177,7 @@ export async function loadOrdersChildrenBatch(
 
   const stepsByOrderId = new Map<string, Record<string, StepRecord>>()
   for (const step of stepRows) {
+    if (step.stepId === BEFORE_REFUND) continue
     const bucket = stepsByOrderId.get(step.orderId) ?? {}
     bucket[step.stepId] = step.result as StepRecord
     stepsByOrderId.set(step.orderId, bucket)

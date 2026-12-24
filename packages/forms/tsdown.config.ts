@@ -3,8 +3,8 @@ import { tsdownBase } from '@tooling/tsdown-config'
 
 export default defineConfig(
   tsdownBase({
-    entry: ['src/index.ts', 'src/antispam.ts', 'src/store.ts'],
-    // The build copies the Querier type out of @openprim/db, a dev dependency,
+    entry: ['src/index.ts', 'src/antispam.ts', 'src/store.ts', 'src/receive.ts'],
+    // The build copies the database types and isD1Client out of @openprim/db, a dev dependency,
     // so installing forms does not install a database.
     neverBundle: ['@openprim/util', 'drizzle-orm'],
   }),

@@ -1,4 +1,5 @@
 export class FulfillmentValidationError extends Error {
+  get publicError() { return { code: 'FULFILLMENT_VALIDATION', status: 422 } }
   override readonly name = 'FulfillmentValidationError'
   readonly code = 'FULFILLMENT_VALIDATION' as const
 
@@ -8,6 +9,7 @@ export class FulfillmentValidationError extends Error {
 }
 
 export class VoucherAlreadyRedeemedError extends Error {
+  get publicError() { return { code: 'VOUCHER_ALREADY_REDEEMED', status: 409 } }
   override readonly name = 'VoucherAlreadyRedeemedError'
   readonly code = 'VOUCHER_ALREADY_REDEEMED' as const
   readonly httpStatus = 409 as const
@@ -18,6 +20,7 @@ export class VoucherAlreadyRedeemedError extends Error {
 }
 
 export class VoucherExpiredError extends Error {
+  get publicError() { return { code: 'VOUCHER_EXPIRED', status: 422 } }
   override readonly name = 'VoucherExpiredError'
   readonly code = 'VOUCHER_EXPIRED' as const
   readonly httpStatus = 422 as const
@@ -28,6 +31,7 @@ export class VoucherExpiredError extends Error {
 }
 
 export class VoucherWrongVendorError extends Error {
+  get publicError() { return { code: 'VOUCHER_WRONG_VENDOR', status: 403 } }
   override readonly name = 'VoucherWrongVendorError'
   readonly code = 'VOUCHER_WRONG_VENDOR' as const
   readonly httpStatus = 403 as const
@@ -41,7 +45,35 @@ export class VoucherWrongVendorError extends Error {
   }
 }
 
+/**
+ * The buyer got their money back for this voucher. With `pending` the refund is still under way, and the voucher can be used again
+ * if the payment provider refuses it.
+ */
+export class VoucherRefundedError extends Error {
+  get publicError() { return { code: 'VOUCHER_REFUNDED', status: 409 } }
+  override readonly name = 'VoucherRefundedError'
+  readonly code = 'VOUCHER_REFUNDED' as const
+  readonly httpStatus = 409 as const
+
+  constructor(readonly voucherId: string, readonly pending: boolean) {
+    super(`voucher ${pending ? 'is being refunded' : 'was refunded'}: ${voucherId}`)
+  }
+}
+
+/** The buyer got their money back for this download. `pending` is the same as for a voucher. */
+export class DownloadRefundedError extends Error {
+  get publicError() { return { code: 'DOWNLOAD_REFUNDED', status: 409 } }
+  override readonly name = 'DownloadRefundedError'
+  readonly code = 'DOWNLOAD_REFUNDED' as const
+  readonly httpStatus = 409 as const
+
+  constructor(readonly grantId: string, readonly pending: boolean) {
+    super(`download ${pending ? 'is being refunded' : 'was refunded'}: ${grantId}`)
+  }
+}
+
 export class LabelPurchaseError extends Error {
+  get publicError() { return { code: 'LABEL_PURCHASE', status: 502 } }
   override readonly name = 'LabelPurchaseError'
   readonly code = 'LABEL_PURCHASE' as const
   readonly httpStatus = 502 as const
@@ -52,6 +84,7 @@ export class LabelPurchaseError extends Error {
 }
 
 export class UnfulfillableLineError extends Error {
+  get publicError() { return { code: 'UNFULFILLABLE_LINE', status: 422 } }
   override readonly name = 'UnfulfillableLineError'
   readonly code = 'UNFULFILLABLE_LINE' as const
   readonly httpStatus = 422 as const
@@ -66,6 +99,7 @@ export class UnfulfillableLineError extends Error {
 }
 
 export class DownloadNotFoundError extends Error {
+  get publicError() { return { code: 'DOWNLOAD_NOT_FOUND', status: 404 } }
   override readonly name = 'DownloadNotFoundError'
   readonly code = 'DOWNLOAD_NOT_FOUND' as const
   readonly httpStatus = 404 as const
@@ -114,6 +148,24 @@ export function isVoucherWrongVendorError(
     e !== null &&
     (e as { name?: unknown }).name === 'VoucherWrongVendorError' &&
     (e as { code?: unknown }).code === 'VOUCHER_WRONG_VENDOR'
+  )
+}
+
+export function isVoucherRefundedError(e: unknown): e is VoucherRefundedError {
+  return (
+    typeof e === 'object' &&
+    e !== null &&
+    (e as { name?: unknown }).name === 'VoucherRefundedError' &&
+    (e as { code?: unknown }).code === 'VOUCHER_REFUNDED'
+  )
+}
+
+export function isDownloadRefundedError(e: unknown): e is DownloadRefundedError {
+  return (
+    typeof e === 'object' &&
+    e !== null &&
+    (e as { name?: unknown }).name === 'DownloadRefundedError' &&
+    (e as { code?: unknown }).code === 'DOWNLOAD_REFUNDED'
   )
 }
 

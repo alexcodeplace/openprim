@@ -1,13 +1,14 @@
-import { and, eq, ne, sql } from 'drizzle-orm'
-import type { Querier } from '@openprim/db'
+import { and, eq, ne, not, sql } from 'drizzle-orm'
+import { on, type I18nContentDb } from './db.js'
 import { UnknownLocaleError } from './errors.js'
 import { isLocaleActive } from './languages.js'
 import type { MarkFailedArgs, MarkStaleArgs, SetTranslationArgs } from './model.js'
-import { translationValue, type I18nContentSchema } from './schema.js'
+import { oneOf } from './query.js'
+import { translationValue } from './schema.js'
 import { assertEntityId, assertEntityType, assertFieldKey } from './validate.js'
 
 export async function setTranslation(
-  q: Querier<I18nContentSchema>,
+  q: I18nContentDb,
   args: SetTranslationArgs,
 ): Promise<void> {
   assertEntityType(args.entityType)
@@ -23,6 +24,7 @@ export async function setTranslation(
   const sourceHash = args.sourceHash ?? ''
   const modelId = args.modelId ?? null
   const isProtectedMachineWrite = !manualOverride
+  const now = new Date()
 
   const conflictTarget = [
     translationValue.entityType,
@@ -32,7 +34,7 @@ export async function setTranslation(
   ]
 
   if (isProtectedMachineWrite) {
-    await q
+    await on(q)
       .insert(translationValue)
       .values({
         entityType: args.entityType,
@@ -44,8 +46,8 @@ export async function setTranslation(
         modelId,
         manualOverride: false,
         status: 'OK',
-        translatedAt: sql`now()`,
-        updatedAt: sql`now()`,
+        translatedAt: now,
+        updatedAt: now,
       })
       .onConflictDoUpdate({
         target: conflictTarget,
@@ -54,15 +56,15 @@ export async function setTranslation(
           sourceHash: sql`excluded.source_hash`,
           modelId: sql`excluded.model_id`,
           status: sql`'OK'`,
-          translatedAt: sql`now()`,
-          updatedAt: sql`now()`,
+          translatedAt: now,
+          updatedAt: now,
         },
         setWhere: sql`NOT ${translationValue.manualOverride}`,
       })
     return
   }
 
-  await q
+  await on(q)
     .insert(translationValue)
     .values({
       entityType: args.entityType,
@@ -74,8 +76,8 @@ export async function setTranslation(
       modelId,
       manualOverride,
       status: 'OK',
-      translatedAt: sql`now()`,
-      updatedAt: sql`now()`,
+      translatedAt: now,
+      updatedAt: now,
     })
     .onConflictDoUpdate({
       target: conflictTarget,
@@ -85,14 +87,14 @@ export async function setTranslation(
         modelId,
         manualOverride,
         status: 'OK',
-        translatedAt: sql`now()`,
-        updatedAt: sql`now()`,
+        translatedAt: now,
+        updatedAt: now,
       },
     })
 }
 
 export async function markFailed(
-  q: Querier<I18nContentSchema>,
+  q: I18nContentDb,
   args: MarkFailedArgs,
 ): Promise<void> {
   assertEntityType(args.entityType)
@@ -106,6 +108,7 @@ export async function markFailed(
 
   const sourceHash = args.sourceHash ?? ''
   const modelId = args.modelId ?? null
+  const now = new Date()
 
   const conflictTarget = [
     translationValue.entityType,
@@ -114,7 +117,7 @@ export async function markFailed(
     translationValue.locale,
   ]
 
-  await q
+  await on(q)
     .insert(translationValue)
     .values({
       entityType: args.entityType,
@@ -127,7 +130,7 @@ export async function markFailed(
       manualOverride: false,
       status: 'FAILED',
       translatedAt: null,
-      updatedAt: sql`now()`,
+      updatedAt: now,
     })
     .onConflictDoUpdate({
       target: conflictTarget,
@@ -137,7 +140,7 @@ export async function markFailed(
         modelId: sql`excluded.model_id`,
         status: sql`'FAILED'`,
         translatedAt: sql`null`,
-        updatedAt: sql`now()`,
+        updatedAt: now,
       },
       // MUST NOT downgrade an existing OK row: a transient error must
       // not destroy published content. Only rows that are missing, STALE, or
@@ -146,8 +149,15 @@ export async function markFailed(
     })
 }
 
+/** Deletes all translations of a record, for example because the record itself is deleted. It does not know who asks, so check that first. */
+export async function removeTranslations(q: I18nContentDb, { entityType, entityId }: { entityType: string; entityId: string }): Promise<void> {
+  assertEntityType(entityType)
+  assertEntityId(entityId)
+  await on(q).delete(translationValue).where(and(eq(translationValue.entityType, entityType), eq(translationValue.entityId, entityId)))
+}
+
 export async function markStale(
-  q: Querier<I18nContentSchema>,
+  q: I18nContentDb,
   args: MarkStaleArgs,
 ): Promise<void> {
   assertEntityType(args.entityType)
@@ -157,21 +167,21 @@ export async function markStale(
   if (entries.length === 0) {
     return
   }
+  for (const [field] of entries) assertFieldKey(field)
 
-  for (const [field, newHash] of entries) {
-    assertFieldKey(field)
-    await q
-      .update(translationValue)
-      .set({ status: 'STALE', updatedAt: sql`now()` })
-      .where(
-        and(
-          eq(translationValue.entityType, args.entityType),
-          eq(translationValue.entityId, args.entityId),
-          eq(translationValue.fieldKey, field),
-          eq(translationValue.manualOverride, false),
-          ne(translationValue.status, sql`'FAILED'`),
-          ne(translationValue.sourceHash, newHash),
-        ),
-      )
-  }
+  // One statement for all fields, because D1 allows fifty per request. A field key has no colon, so each pair is unambiguous.
+  const current = entries.map(([field, hash]) => `${field}:${hash}`)
+  await on(q)
+    .update(translationValue)
+    .set({ status: 'STALE', updatedAt: new Date() })
+    .where(
+      and(
+        eq(translationValue.entityType, args.entityType),
+        eq(translationValue.entityId, args.entityId),
+        eq(translationValue.manualOverride, false),
+        ne(translationValue.status, sql`'FAILED'`),
+        oneOf(translationValue.fieldKey, Object.keys(args.fieldHashes)),
+        not(oneOf(sql`(${translationValue.fieldKey} || ':' || ${translationValue.sourceHash})`, current)),
+      ),
+    )
 }

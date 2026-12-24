@@ -3,7 +3,9 @@ import { asc, eq, sql } from 'drizzle-orm'
 import { makePgHarness } from './pg-harness.js'
 import { menuItems, menusMigrationSql } from './schema.js'
 import { createMenu, deleteMenu } from './menus.js'
-import { addMenuItem, moveMenuItem, removeMenuItem, reorderMenuItems } from './items.js'
+import { addMenuItem, moveMenuItem, removeMenuItem, reorderMenuItems, updateMenuItem } from './items.js'
+import { getMenuTree } from './read.js'
+import { saveMenu } from './save.js'
 
 const admin = { id: 'admin', canManageMenus: true }
 // poolMax > 1: concurrent calls get their own connections, so the pool does not serialize them.
@@ -55,13 +57,12 @@ async function failUpdatesOf<T>(itemId: string, fn: () => Promise<T>): Promise<T
 }
 
 describe('sibling resequencing is atomic', () => {
-  it('reorderMenuItems: when the third UPDATE fails, no position changes', async () => {
+  it('reorderMenuItems: when one item cannot be written, no position changes', async () => {
     const menu = await createMenu(h.db, admin, { key: 'atomic-reorder', label: 'Atomic reorder' })
     const [a, b, c] = await addRoots(menu.id, ['a', 'b', 'c'])
     const before = await positions(menu.id)
     expect(before).toEqual({ [a!]: 0, [b!]: 1, [c!]: 2 })
 
-    // [c, b, a] writes c, then b, then a: the third UPDATE is the one that fails.
     await expect(
       failUpdatesOf(a!, () => reorderMenuItems(h.db, admin, menu.id, null, [c!, b!, a!])),
     ).rejects.toThrow()
@@ -69,12 +70,12 @@ describe('sibling resequencing is atomic', () => {
     expect(await positions(menu.id)).toEqual(before)
   })
 
-  it('moveMenuItem: when the third UPDATE fails, no position or parent changes', async () => {
+  it('moveMenuItem: when the item itself cannot be written, no position or parent changes', async () => {
     const menu = await createMenu(h.db, admin, { key: 'atomic-move', label: 'Atomic move' })
     const [a, b, c] = await addRoots(menu.id, ['a', 'b', 'c'])
     const before = await h.db.select().from(menuItems).where(eq(menuItems.menuId, menu.id))
 
-    // Moving b under a renumbers the old siblings [a, c] (c: 2 -> 1), then writes b: the third UPDATE.
+    // Moving b under a renumbers the old siblings [a, c] (c: 2 -> 1) before it writes b.
     await expect(
       failUpdatesOf(b!, () => moveMenuItem(h.db, admin, b!, { newParentId: a!, newPosition: 0 })),
     ).rejects.toThrow()
@@ -108,6 +109,20 @@ describe('concurrent reorders', () => {
       expect([forward, backward]).toContainEqual(order)
     }
   })
+})
+
+it('keeps an edit of an item that arrives while the whole menu is being saved', async () => {
+  const menu = await createMenu(h.db, admin, { key: 'save-and-edit', label: 'Save and edit' })
+  const [id] = await addRoots(menu.id, ['a'])
+  const edit = await h.db.transaction(async (tx) => {
+    await saveMenu(tx, admin, { key: 'save-and-edit', items: [{ id, label: 'Saved', target: { kind: 'url', url: '/saved' } }] })
+    const waiting = updateMenuItem(h.db, admin, id!, { openInNew: true })
+    waiting.catch(() => undefined) // checked below
+    await new Promise((resolve) => { setTimeout(resolve, 300) })
+    return { waiting }
+  })
+  await edit.waiting
+  expect((await getMenuTree(h.db, 'save-and-edit'))?.items).toMatchObject([{ id, label: 'Saved', url: '/saved', openInNew: true }])
 })
 
 it('allocates distinct positions when connections append siblings concurrently', async () => {

@@ -12,6 +12,8 @@ export type AppendEntryInput = {
   ref?: LedgerRef
   /** Set this when another caller may save the same entry under a different key. */
   sameAs?: SameEntry
+  /** When `key` is taken, the result has the `ref` of the entry that has it. */
+  returnExisting?: boolean
 }
 
 /** The other keys of an entry. When it is saved under one of them with the same `delta`, `appendEntry` saves nothing. */
@@ -27,12 +29,16 @@ export type SameEntry = {
    * a transaction above "read committed" it throws `LedgerIsolationError` when it finds nothing.
    */
   search?: { start: string; end: string }
+  /** Entries saved before this moment are not the same one. Set it when a key may have been used for an earlier entry. */
+  since?: Date
 }
 
 export type AppendEntryResult = {
   inserted: boolean
   /** The inserted entry's uuid; null when the key already existed (onConflictDoNothing returned no row). */
   id: string | null
+  /** Only with `returnExisting`, and only when `key` was taken: the `ref` of the entry that has it. */
+  existing?: LedgerRef
 }
 
 /** Default module-owned wallet projection (optional — host may ignore). */

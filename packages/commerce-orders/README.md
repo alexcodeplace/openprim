@@ -65,7 +65,30 @@ full checkout composition must call these owned finance operations and implement
 source/provider adapters. This module alone is not a live payment integration, seller
 payout engine or complete marketplace acceptance.
 
+## Make an order
+
+You say who buys what, and what the buyer saw as the total. `createOrder` works out the rest, and throws `OrderIntegrityError` when it
+doesn't add up to `total`:
+
+```ts
+await db.transaction((tx) => createOrder(tx, {
+  idempotencyKey, buyerRef: { userId }, currency: 'EUR', priceMode: 'exclusive', shipping: 500n, total: 3500n,
+  lines: [{ variantId, kind: 'physical', qty: 2, unitPrice: 1500n }],
+}))
+```
+
+- Leave out `subtotal`, `tax`, `discount`, and the `lineTotal` and `currency` of a line. `tax` is the sum of `taxMinor` of the lines and
+  `shippingTaxMinor`. Give `tax` yourself when your lines don't have it, and `discount` when there is one.
+- For a price that the pieces don't divide, such as three for 10.00, give `lineTotal` and leave out `unitPrice`.
+- Everything goes to the platform. As soon as a line has a `vendorId`, you have to say with `splits` who gets what.
+- **Money that is there already:** with `paid: { chargeRef }` the order starts as `paid`. `chargeRef` is the payment at your provider.
+  `createOrder` doesn't ask the provider, so compare its amount and currency with `total` first. One payment pays for one order: another
+  order with the same `chargeRef` is an `OrderChargeConflictError`.
+
 ## What an order keeps
+
+`splits`, how the money of an order is shared out, is for an administrator: `{ isAdmin: true }`. A vendor gets their own splits, and a
+buyer gets none.
 
 `getOrderById`, `listOrders` and `createOrder` return when an order was made (`createdAt`) and paid (`paidAt`). An order can also keep
 the name of each product and what the buyer paid for it, so that an order page does not change with your catalog:
@@ -106,6 +129,28 @@ import { recordRefund } from '@openprim/commerce-orders/returns'
 
 await db.transaction((tx) => recordRefund(tx, { orderId, providerRef: 're_123', amount: 1500n }))
 ```
+
+### When a refund fails later
+
+A bank can send a refund back days after your provider made it. Then you have the money, and the buyer still waits for it:
+
+```ts
+import { recordRefundFailed } from '@openprim/commerce-orders/returns'
+
+// In the `dispatch` of your webhook.
+if (event.kind === 'refund_failed') {
+  await db.transaction(async (tx) => {
+    await confirmRefundFailed(event.refundKey, event, { ledger, db: tx })
+    await recordRefundFailed(tx, { orderId, providerRef: event.providerRef, amount: BigInt(event.amount) })
+  })
+}
+```
+
+The refund doesn't count any more. The order has the status it had before, and its vouchers and downloads can be used again. Then pay
+the buyer in another way, and save that with `recordRefund`: `providerRef` is the ID of the new payment, and `intentId` the refund that
+failed (`refund_intent.id`). The same lines are refunded again.
+
+It refuses an order that belongs to a purchase. Correct those by hand.
 
 ## Refund limits
 

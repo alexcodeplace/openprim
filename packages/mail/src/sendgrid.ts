@@ -1,12 +1,16 @@
+import { parseAddress, parseAddresses } from './address.js'
+import { checkApiKey } from './api-key.js'
 import { refuseFiles } from './files.js'
 import {
   MailProviderError,
+  MailValidationError,
   type AttachmentSupport,
   type MailAdapter,
   type MailMessage,
   type MailResult,
   type PlainMailMessage,
 } from './index.js'
+import { pairs } from './pairs.js'
 
 export type SendGridAdapterConfig<M extends MailMessage = PlainMailMessage> = {
   apiKey: string
@@ -17,21 +21,10 @@ export type SendGridAdapterConfig<M extends MailMessage = PlainMailMessage> = {
 
 const SENDGRID_URL = 'https://api.sendgrid.com/v3/mail/send'
 
-function parseAddress(raw: string): { email: string; name?: string } {
-  const angle = raw.match(/^(.+?)\s*<([^>]+)>$/)
-  if (!angle) return { email: raw.trim() }
-  return { name: angle[1]!.trim(), email: angle[2]!.trim() }
-}
-
-function toRecipients(value: string | string[]): Array<{ email: string; name?: string }> {
-  return (Array.isArray(value) ? value : [value]).map(parseAddress)
-}
-
 function categoriesFromTags(tags: Record<string, string> | undefined): string[] | undefined {
   if (!tags) return undefined
-  const categories = Object.entries(tags)
-    .slice(0, 10)
-    .map(([key, value]) => `${key}:${value}`)
+  const categories = pairs(tags).map(([key, value]) => `${key}:${value}`)
+  if (categories.length > 10) throw new MailValidationError('sendgrid takes at most 10 tags', 'tags')
   return categories.length > 0 ? categories : undefined
 }
 
@@ -47,6 +40,7 @@ export function makeSendGridAdapter<M extends MailMessage = PlainMailMessage>({
 }: SendGridAdapterConfig<M>): MailAdapter<M> {
   return {
     async send(msg: M): Promise<MailResult> {
+      checkApiKey(apiKey)
       const content = [
         ...(msg.text ? [{ type: 'text/plain', value: msg.text }] : []),
         ...(msg.html ? [{ type: 'text/html', value: msg.html }] : []),
@@ -54,17 +48,17 @@ export function makeSendGridAdapter<M extends MailMessage = PlainMailMessage>({
       const body = {
         personalizations: [
           {
-            to: toRecipients(msg.to),
-            ...(msg.cc ? { cc: toRecipients(msg.cc) } : {}),
-            ...(msg.bcc ? { bcc: toRecipients(msg.bcc) } : {}),
-            ...(msg.headers ? { headers: msg.headers } : {}),
+            to: parseAddresses(msg.to),
+            cc: msg.cc ? parseAddresses(msg.cc) : undefined,
+            bcc: msg.bcc ? parseAddresses(msg.bcc) : undefined,
+            headers: msg.headers,
           },
         ],
         from: parseAddress(msg.from),
-        ...(msg.replyTo ? { reply_to: parseAddress(msg.replyTo) } : {}),
+        reply_to: msg.replyTo ? parseAddress(msg.replyTo) : undefined,
         subject: msg.subject,
         content,
-        ...(categoriesFromTags(msg.tags) ? { categories: categoriesFromTags(msg.tags) } : {}),
+        categories: categoriesFromTags(msg.tags),
         ...(attachments ?? refuseFiles)(msg, 'sendgrid'),
       }
 
@@ -79,21 +73,17 @@ export function makeSendGridAdapter<M extends MailMessage = PlainMailMessage>({
           body: JSON.stringify(body),
         })
       } catch (error) {
-        throw new MailProviderError(
-          error instanceof Error ? error.message : 'sendgrid fetch failed',
-          'sendgrid',
-          true,
-          error,
-        )
+        throw new MailProviderError('sendgrid request failed', 'sendgrid', true, error)
       }
 
       if (!response.ok) {
-        const detail = await response.text().catch(() => '')
         throw new MailProviderError(
-          detail || `sendgrid request failed (${response.status})`,
+          `sendgrid request failed (${response.status})`,
           'sendgrid',
           response.status === 429 || response.status >= 500,
-          { status: response.status },
+          { status: response.status, body: await response.text().catch(() => '') },
+          response.status,
+          response.status === 429 ? Math.max(0, Number(response.headers.get('x-ratelimit-reset')) * 1000 - Date.now()) || undefined : undefined,
         )
       }
 

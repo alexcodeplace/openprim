@@ -1,7 +1,38 @@
 import { describe, expect, it } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import { axe } from 'vitest-axe'
-import { tabBadgeTone, Tabs, TabsContent, TabsList, TabsTriggerWithBadge } from './Tabs'
+import { tabBadgeTone, Tabs, TabsContent, TabsList, TabsTrigger, TabsTriggerWithBadge } from './Tabs'
+
+describe('the panel of a tab', () => {
+  const filter = (panel: boolean) => (
+    <Tabs defaultValue="all">
+      <TabsList>
+        <TabsTrigger value="all">All</TabsTrigger>
+        <TabsTrigger value="open">Open</TabsTrigger>
+      </TabsList>
+      {panel && <TabsContent value="open">Open orders</TabsContent>}
+    </Tabs>
+  )
+  const panelOf = (name: string) => {
+    const id = screen.getByRole('tab', { name }).getAttribute('aria-controls')
+    return id ? document.getElementById(id) : null
+  }
+
+  it('is only named when it is there', async () => {
+    const { container, rerender } = render(filter(false))
+    expect(panelOf('All')).toBeNull()
+    expect(panelOf('Open')).toBeNull()
+    for (const tab of screen.getAllByRole('tab')) expect(tab.hasAttribute('aria-controls')).toBe(false)
+    expect((await axe(container)).violations).toEqual([])
+
+    rerender(filter(true))
+    expect(screen.getByRole('tab', { name: 'All' }).hasAttribute('aria-controls')).toBe(false)
+    expect(panelOf('Open')?.getAttribute('role')).toBe('tabpanel')
+
+    rerender(filter(false))
+    expect(screen.getByRole('tab', { name: 'Open' }).hasAttribute('aria-controls')).toBe(false)
+  })
+})
 
 describe('tabBadgeTone', () => {
   const warnAt = 5
@@ -96,7 +127,7 @@ describe('TabsTriggerWithBadge', () => {
     )
     const tab = screen.getByRole('tab', { name: 'Orders' })
     expect(tab.className).toContain('data-[state=active]:bg-[var(--openprim-accent-9)]')
-    expect(tab.className).toContain('focus-visible:outline-[var(--openprim-focus-ring-color)]')
+    expect(tab.className).toContain('focus-visible:outline-[color:var(--openprim-focus-ring-color)]')
     await expect(axe(container)).resolves.toHaveNoViolations()
   })
 })

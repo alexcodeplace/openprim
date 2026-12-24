@@ -1,3 +1,4 @@
+import { eq } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
 import { createPgliteClient } from '../../db/src/postgres/pglite.js'
 import { pushSchema } from './migrate.js'
@@ -206,6 +207,20 @@ describe('commerce-catalog reads', () => {
     const page2 = await listProducts(db, { audience: 'admin', page: 2 })
     expect(page2.items).toHaveLength(5)
     expect(page2.page).toBe(2)
+  })
+
+  it('lists every product once, oldest first, also when one is changed between two pages', async () => {
+    const db = await freshDb()
+    const ids: string[] = []
+    for (let i = 0; i < 25; i++) {
+      const row = await seedProduct(db, { kind: 'physical', slug: `item-${i}`, title: `Item ${i}` })
+      await db.update(product).set({ createdAt: new Date(Date.UTC(2026, 0, 1, 0, i)) }).where(eq(product.id, row.id))
+      ids.push(row.id)
+    }
+    const page1 = await listProducts(db, { audience: 'admin', page: 1 })
+    await db.update(product).set({ title: 'Changed' }).where(eq(product.id, ids[0]!))
+    const page2 = await listProducts(db, { audience: 'admin', page: 2 })
+    expect([...page1.items, ...page2.items].map(({ id }) => id)).toEqual(ids)
   })
 
   it('entityIds AND visibility floor: a private product in entityIds is NOT public-listed', async () => {

@@ -24,6 +24,8 @@ export {
 
 export { type ReferralSettings, type AdapterOverride } from './settings.js'
 
+export { pushSchema } from './migrate.js'
+
 export {
   InsufficientBalanceError,
   isInsufficientBalanceError,
@@ -31,7 +33,11 @@ export {
   isInvalidPayoutAmountError,
   FraudHoldError,
   isFraudHoldError,
+  AdjustmentNotAllowedError,
+  isAdjustmentNotAllowedError,
 } from './errors.js'
+
+export { adjustBalance, reverseCommission, spendBalance, type AffiliateUser, type ReverseCommissionInput } from './balance.js'
 
 export {
   accrueCommission,

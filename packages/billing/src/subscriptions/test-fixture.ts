@@ -48,6 +48,8 @@ export type TestSubscriptionWebhook =
       amountMinor: bigint
       currency: string
       eventId?: string
+      paymentId?: string
+      paidAt?: string
     }
   | {
       type: 'subscription.other'
@@ -124,6 +126,8 @@ export function createTestSubscriptionProvider(): TestSubscriptionProvider {
           amountMinor: event.amountMinor,
           currency: event.currency,
           eventId: typeof event.eventId === 'string' ? event.eventId : undefined,
+          paymentId: event.paymentId,
+          paidAt: event.paidAt,
         }
       }
 

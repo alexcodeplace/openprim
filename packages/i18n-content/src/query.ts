@@ -1,8 +1,8 @@
-import { and, eq, inArray, ne } from 'drizzle-orm'
-import type { Querier } from '@openprim/db'
+import { and, eq, inArray, ne, sql, type SQLWrapper } from 'drizzle-orm'
+import { on, type I18nContentDb } from './db.js'
 import { getDefaultLocale } from './languages.js'
 import type { GetTranslationsArgs, GetTranslationsForArgs } from './model.js'
-import { translationValue, type I18nContentSchema } from './schema.js'
+import { translationValue } from './schema.js'
 import { assertEntityType, assertFieldKey } from './validate.js'
 
 type TranslationRow = {
@@ -20,6 +20,11 @@ function validateReadArgs(entityType: string, fields?: readonly string[]): void 
   }
 }
 
+/** One bound value for any number of names, because D1 takes a hundred per statement. */
+export function oneOf(column: SQLWrapper, names: readonly string[]) {
+  return sql`${column} IN (SELECT key FROM json_each(${JSON.stringify(Object.fromEntries(names.map((name) => [name, 0])))}))`
+}
+
 function buildReadConditions(
   entityType: string,
   locales: readonly string[],
@@ -33,7 +38,7 @@ function buildReadConditions(
   ]
 
   if (fields && fields.length > 0) {
-    conditions.push(inArray(translationValue.fieldKey, [...fields]))
+    conditions.push(oneOf(translationValue.fieldKey, fields))
   }
 
   return conditions
@@ -69,7 +74,7 @@ function mergeLocaleRows(
 }
 
 async function resolveLocales(
-  q: Querier<I18nContentSchema>,
+  q: I18nContentDb,
   locale: string,
   fallbackToDefault: boolean,
 ): Promise<string[]> {
@@ -86,7 +91,7 @@ async function resolveLocales(
 }
 
 export async function getTranslations(
-  q: Querier<I18nContentSchema>,
+  q: I18nContentDb,
   args: GetTranslationsArgs,
 ): Promise<Record<string, string>> {
   validateReadArgs(args.entityType, args.fields)
@@ -94,7 +99,7 @@ export async function getTranslations(
   const fallbackToDefault = args.fallbackToDefault ?? false
   const locales = await resolveLocales(q, args.locale, fallbackToDefault)
 
-  const rows = await q
+  const rows = await on(q)
     .select({
       fieldKey: translationValue.fieldKey,
       locale: translationValue.locale,
@@ -112,7 +117,7 @@ export async function getTranslations(
 }
 
 export async function getTranslationsFor(
-  q: Querier<I18nContentSchema>,
+  q: I18nContentDb,
   args: GetTranslationsForArgs,
 ): Promise<Map<string, Record<string, string>>> {
   validateReadArgs(args.entityType, args.fields)
@@ -124,7 +129,7 @@ export async function getTranslationsFor(
   const fallbackToDefault = args.fallbackToDefault ?? false
   const locales = await resolveLocales(q, args.locale, fallbackToDefault)
 
-  const rows = await q
+  const rows = await on(q)
     .select({
       entityId: translationValue.entityId,
       fieldKey: translationValue.fieldKey,
@@ -134,7 +139,7 @@ export async function getTranslationsFor(
     .from(translationValue)
     .where(
       and(
-        inArray(translationValue.entityId, [...args.entityIds]),
+        oneOf(translationValue.entityId, args.entityIds),
         ...buildReadConditions(args.entityType, locales, args.fields),
       ),
     )

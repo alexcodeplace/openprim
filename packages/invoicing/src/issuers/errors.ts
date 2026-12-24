@@ -6,6 +6,8 @@ const statuses = {
 } as const
 export type InvoiceIssuerErrorCode = keyof typeof statuses
 export class InvoiceIssuerError extends Error {
+  /** A key that is missing in your settings stays inside. */
+  get publicError() { return this.code === 'ISSUER_KEY_UNAVAILABLE' ? null : { code: this.code, status: this.httpStatus } }
   override readonly name = 'InvoiceIssuerError'
   readonly httpStatus: number
   constructor(readonly code: InvoiceIssuerErrorCode, readonly field?: string) {

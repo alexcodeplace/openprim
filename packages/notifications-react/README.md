@@ -10,17 +10,19 @@ npm install @openprim/notifications-react react react-dom
 
 ```tsx
 import { useState } from 'react'
-import { NotificationBell, NotificationList, type NotificationClient } from '@openprim/notifications-react'
+import { httpInbox, NotificationBell, NotificationList } from '@openprim/notifications-react'
 
-export function Notifications({ client }: { client: NotificationClient }) {
+const inbox = httpInbox('/api/inbox')
+
+export function Notifications() {
   const [open, setOpen] = useState(false)
   return (
     <>
-      <NotificationBell client={client} onOpen={() => setOpen(!open)} />
-      {open && <NotificationList client={client} emptyState={<p>Nothing new.</p>} />}
+      <NotificationBell client={inbox} onOpen={() => setOpen(!open)} />
+      {open && <NotificationList client={inbox} emptyState={<p>Nothing new.</p>} />}
     </>
   )
 }
 ```
 
-For your own design, `useNotifications(client, { pollMs })` gives you the same data. [`@openprim/notifications`](https://www.npmjs.com/package/@openprim/notifications) runs the inbox. You'll write the `NotificationClient`, and the routes it calls should read the user from the session.
+For your own design, `useNotifications(client, { pollMs })` gives you the same data, and `error` when a request failed. The bell and the list follow each other when you give both the same `client`. [`@openprim/notifications`](https://www.npmjs.com/package/@openprim/notifications) runs the inbox, and its `handleInbox` is the route behind `/api/inbox`. For routes of your own, write a `NotificationClient` instead of `httpInbox`, and read the user from the session there.

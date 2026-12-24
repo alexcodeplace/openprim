@@ -1,27 +1,49 @@
 import { gzipSync } from 'node:zlib'
 import { build } from 'esbuild'
 
-// The two email examples on openprim.net/compare, and the bytes each took before @openprim/mail could do more than send:
-// `esbuild app.ts --bundle --minify --platform=node` and `gzip -9`, on 23 December 2026. Everything else has an import path
-// of its own, so an app that sends a plain email stays at that size. Three things may add to it: the few bytes that hook a
-// capability in, the refusal of files by an adapter that can't send them, so that an email never goes out without its files, and
-// the check that nothing in a message becomes a header or a recipient of its own.
-const HOOK = 24
-const REFUSAL = 60
-const ONE_ADDRESS = 150
+// The two email examples on openprim.net/compare, and the bytes each takes after `esbuild app.ts --bundle --minify
+// --platform=node` and `gzip -9`. Whatever else @openprim/mail can do has an import path of its own, so an app that sends a
+// plain email stays at that size. It was 3042 and 1507 before every email was checked for lost files, line breaks in headers, a
+// second address in a name and headers or tags without a value, and before errors said how long to wait. It was 3338 and 1830
+// before a request that can never be sent, such as one with a broken key, was an error of its own that nobody tries again.
+const SLACK = 24
 const PROVIDERS = {
-  resend: { adapter: 'makeResendAdapter', key: 'RESEND_API_KEY', bytes: 3042, retryKey: '\n    idempotencyKey: `receipt-${order}`,' },
-  sendgrid: { adapter: 'makeSendGridAdapter', key: 'SENDGRID_API_KEY', bytes: 1507, retryKey: '' },
+  resend: { adapter: 'makeResendAdapter', key: 'RESEND_API_KEY', bytes: 3398, retryKey: '\n    idempotencyKey: `receipt-${order}`,' },
+  sendgrid: { adapter: 'makeSendGridAdapter', key: 'SENDGRID_API_KEY', bytes: 1857, retryKey: '' },
 }
-/** What turns each capability on, and the names in its code that belong to other providers. */
+const attachments = (name, others) => ({ imports: `import { ${name} } from '@openprim/mail/attachments'`, config: `, attachments: ${name}`, others })
+const schedule = (name, key, others) => ({
+  imports: `import { ${name} } from '@openprim/mail/schedule'`,
+  code: `const later = ${name}({ apiKey: process.env.${key}! })
+export const remind = (to: string, at: Date) => later.schedule({ from: 'orders@example.com', to, subject: 'Tomorrow at nine', text: 'See you then.' }, at)
+export const forget = (cancelId: string) => later.cancel(cancelId)`,
+  others,
+})
+/** What an app adds for each capability, and the names in its code that belong to other providers. */
 const CAPABILITIES = {
-  attachments: { others: { resend: ['RawContent', 'ContentID', 'disposition'], sendgrid: ['RawContent', 'ContentID', 'content_type'] } },
+  attachments: {
+    resend: attachments('resendAttachments', ['RawContent', 'ContentID', 'disposition']),
+    sendgrid: attachments('sendgridAttachments', ['RawContent', 'ContentID', 'content_type']),
+  },
+  schedule: {
+    resend: schedule('makeResendScheduler', 'RESEND_API_KEY', ['scheduledAt', 'scheduled_sends']),
+    sendgrid: schedule('makeSendGridScheduler', 'SENDGRID_API_KEY', ['scheduledAt', 'scheduled_at']),
+  },
+  batch: {
+    resend: {
+      imports: "import { makeResendBatch, type ResendBatchMessage } from '@openprim/mail/batch/resend'",
+      code: 'const batch = makeResendBatch({ apiKey: process.env.RESEND_API_KEY! })\nexport const sendAll = (messages: ResendBatchMessage[]) => batch.send(messages)',
+      others: ['TextBody', 'sendEmailBatch'],
+    },
+  },
 }
+/** Files in dist that a plain email must not include: the capabilities and the code they share. */
+const EXTRA = /mail\/dist\/(?:attachments|schedule|batch|request)/
 
-const example = (provider, { adapter, key, retryKey }, capability) => `import { createMail } from '@openprim/mail'
+const example = (provider, { adapter, key, retryKey }, { imports = '', config = '', code = '' } = {}) => `import { createMail } from '@openprim/mail'
 import { ${adapter} } from '@openprim/mail/${provider}'
-${capability ? `import { ${provider}Attachments } from '@openprim/mail/attachments'` : ''}
-const ${provider} = ${adapter}({ apiKey: process.env.${key}!${capability ? `, attachments: ${provider}Attachments` : ''} })
+${imports}
+const ${provider} = ${adapter}({ apiKey: process.env.${key}!${config} })
 const mail = createMail(${provider})
 
 export async function sendReceipt(to: string, order: string) {
@@ -33,6 +55,7 @@ export async function sendReceipt(to: string, order: string) {
   })
   return id
 }
+${code}
 `
 
 async function bundle(contents) {
@@ -47,19 +70,21 @@ async function bundle(contents) {
   }
 }
 
+let tooLarge = false
 for (const [provider, setup] of Object.entries(PROVIDERS)) {
   const plain = await bundle(example(provider, setup))
-  const extra = plain.modules.filter((path) => Object.keys(CAPABILITIES).some((name) => path.includes(`mail/dist/${name}`)))
+  const extra = plain.modules.filter((path) => EXTRA.test(path))
   if (extra.length > 0) throw new Error(`MAIL SIZE FAIL: a plain email through ${provider} includes ${extra.join(', ')}`)
-  if (plain.bytes > setup.bytes + HOOK + REFUSAL + ONE_ADDRESS) {
-    throw new Error(`MAIL SIZE FAIL: a plain email through ${provider} takes ${plain.bytes} bytes, up from ${setup.bytes}. Give new code an import path of its own.`)
-  }
   const added = []
-  for (const [name, { others }] of Object.entries(CAPABILITIES)) {
-    const { code, bytes } = await bundle(example(provider, setup, name))
-    const foreign = others[provider].find((word) => code.includes(word))
+  for (const [name, { [provider]: use }] of Object.entries(CAPABILITIES)) {
+    if (!use) continue
+    const { code, bytes } = await bundle(example(provider, setup, use))
+    const foreign = use.others.find((word) => code.includes(word))
     if (foreign) throw new Error(`MAIL SIZE FAIL: ${name} for ${provider} includes ${foreign}, which belongs to another provider`)
     added.push(`${name} +${bytes - plain.bytes}`)
   }
-  console.log(`MAIL SIZE PASS: a plain email through ${provider} takes ${plain.bytes} bytes; ${added.join(', ')}`)
+  const fits = plain.bytes <= setup.bytes + SLACK
+  tooLarge ||= !fits
+  console.log(`MAIL SIZE ${fits ? 'PASS' : 'FAIL'}: a plain email through ${provider} takes ${plain.bytes} bytes${fits ? '' : `, up from ${setup.bytes}`}; ${added.join(', ')}`)
 }
+if (tooLarge) throw new Error('MAIL SIZE FAIL: a plain email has grown. Give new code an import path of its own.')

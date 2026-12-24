@@ -1,4 +1,5 @@
 export class InsufficientBalanceError extends Error {
+  get publicError() { return { code: 'INSUFFICIENT_BALANCE', status: 409 } }
   readonly code = 'INSUFFICIENT_BALANCE' as const
   readonly _affiliateError = 'InsufficientBalanceError' as const
 
@@ -24,6 +25,7 @@ export function isInsufficientBalanceError(e: unknown): e is InsufficientBalance
 }
 
 export class InvalidPayoutAmountError extends Error {
+  get publicError() { return { code: 'INVALID_PAYOUT_AMOUNT', status: 422 } }
   readonly code = 'INVALID_PAYOUT_AMOUNT' as const
   readonly _affiliateError = 'InvalidPayoutAmountError' as const
 
@@ -39,6 +41,21 @@ export function isInvalidPayoutAmountError(e: unknown): e is InvalidPayoutAmount
     e !== null &&
     (e as { _affiliateError?: unknown })._affiliateError === 'InvalidPayoutAmountError'
   )
+}
+
+/** The user may not change balances by hand. Nothing was changed. */
+export class AdjustmentNotAllowedError extends Error {
+  get publicError() { return { code: 'ADJUSTMENT_NOT_ALLOWED', status: 403 } }
+  override readonly name = 'AdjustmentNotAllowedError'
+  readonly code = 'ADJUSTMENT_NOT_ALLOWED' as const
+
+  constructor() {
+    super('changing a balance needs the permission affiliate.manage')
+  }
+}
+
+export function isAdjustmentNotAllowedError(error: unknown): error is AdjustmentNotAllowedError {
+  return (error as { code?: unknown } | null | undefined)?.code === 'ADJUSTMENT_NOT_ALLOWED'
 }
 
 export class FraudHoldError extends Error {

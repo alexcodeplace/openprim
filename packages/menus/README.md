@@ -9,11 +9,11 @@ npm install @openprim/menus @openprim/db drizzle-orm @electric-sql/pglite
 ```
 
 ```ts
-import { addMenuItem, createMenu, getMenuTree, menusMigrationSql, menusSchema } from '@openprim/menus'
+import { addMenuItem, createMenu, getMenuTree, menuLinks, menusSchema, pushSchema, saveMenu } from '@openprim/menus'
 import { createPgliteClient } from '@openprim/db/postgres/pglite'
 
 const db = createPgliteClient({ schema: menusSchema })
-await db.$client.exec(menusMigrationSql())
+await pushSchema(db) // creates the tables, once
 
 const editor = { id: 'user-1', canManageMenus: true }
 const menu = await createMenu(db, editor, { key: 'main', label: 'Main menu' })
@@ -24,9 +24,19 @@ await addMenuItem(db, editor, menu.id, {
   target: { kind: 'entity', entityType: 'category', entityId: 'tables' },
 })
 
-const tree = await getMenuTree(db, 'main') // { menu, items: [{ label: 'Shop', children: [...] }] }
+// To show it: links with { label, href, openInNew, children }
+const links = await menuLinks(db, 'main', async (entityType, ids) => new Map(ids.map((id) => [id, `/${entityType}/${id}`])))
+
+// To edit it as a whole, for example from a menu editor:
+const tree = await getMenuTree(db, 'main') // { menu, items: [{ label: 'Shop', children: [...] }], version }
+await saveMenu(db, editor, {
+  key: 'main',
+  items: [{ label: 'Shop', target: { kind: 'url', url: '/shop' } }, { label: 'Contact', target: { kind: 'url', url: '/contact' } }],
+}, { version: tree?.version ?? null })
 ```
 
-The example runs on PGlite, a Postgres that lives inside your process. In production, use another client from `@openprim/db`.
+`saveMenu` writes the list as it is: what is not in it is removed. Give an entry the `id` of an item to keep that item. With `version` it refuses to overwrite a menu that somebody else changed since you read it, and with `null` one that somebody else created. The function you give `menuLinks` gets the ids of your records and returns their addresses. Leave out the records that a visitor may not see, and their links are left out too.
 
-Links can be `http`, `https`, `mailto` or a path that starts with `/`. For an entity target, build the link when you show the menu, and skip records the visitor can't see. A menu holds up to 200 items, 5 levels deep.
+The example runs on PGlite, a Postgres that lives inside your process. In production, use another client from `@openprim/db`: a Postgres one, or `createD1Client` for Cloudflare D1. For D1 migration files, `menusD1Sql()` gives the statements.
+
+Links can be `http`, `https`, `mailto` or a path that starts with `/`. A menu holds up to 200 items, 5 levels deep.

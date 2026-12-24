@@ -1,3 +1,4 @@
+import { useLayoutEffect } from 'react'
 import { render, screen, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 
@@ -12,6 +13,7 @@ import { useCheckoutConfirm } from './useCheckoutConfirm.js'
 import { useCheckout } from './useCheckout.js'
 import { CheckoutProvider } from './CheckoutProvider.js'
 import type { CheckoutClient } from './client.js'
+import { loadRecord } from './idempotency.js'
 
 beforeEach(() => {
   sessionStorage.clear()
@@ -64,6 +66,19 @@ describe('useCheckoutConfirm', () => {
     await waitFor(() => expect(confirmMock).toHaveBeenCalledWith({ returnUrl: RETURN_URL }))
   })
 
+  it('takes a click that comes in the moment the form appears', async () => {
+    confirmMock.mockResolvedValue({ kind: 'succeeded' })
+    function Eager() {
+      const { phase, submit } = useCheckout()
+      const { confirm } = useCheckoutConfirm()
+      useLayoutEffect(() => { if (phase === 'awaiting_payment') void confirm({ returnUrl: RETURN_URL }) }, [confirm, phase])
+      return <button onClick={() => void submit({ cartId: 'c1', priceMode: 'inclusive', currency: 'USD', buyerCountry: 'US' })}>submit</button>
+    }
+    render(<CheckoutProvider client={cardClient(vi.fn().mockResolvedValue({ status: 'charging' }))} cartId="c1"><Eager /></CheckoutProvider>)
+    screen.getByText('submit').click()
+    await waitFor(() => expect(confirmMock).toHaveBeenCalledTimes(1))
+  })
+
   it('client-succeeded → settling (NOT paid) — server poll owns money-truth', async () => {
     confirmMock.mockResolvedValue({ kind: 'succeeded' })
     // server still charging — stays settling, never flips to paid off client success
@@ -91,6 +106,13 @@ describe('useCheckoutConfirm', () => {
     await reachAwaitingPayment()
     screen.getByText('confirm').click()
     await waitFor(() => expect(screen.getByTestId('phase').textContent).toBe('confirming'))
+  })
+
+  it('an unclear payment stays unclear when the form can not ask the provider', async () => {
+    sessionStorage.setItem('checkout:c1', JSON.stringify({ idempotencyKey: 'k', orderId: 'o1', unclear: true }))
+    mount(cardClient(vi.fn().mockResolvedValue({ status: 'charging', clientSecret: 'cs_123' })))
+    await waitFor(() => expect(screen.getByTestId('phase').textContent).toBe('failed'))
+    expect(loadRecord('c1')?.unclear).toBe(true)
   })
 
   it('double confirm() rapidly calls billing-react confirm once', async () => {

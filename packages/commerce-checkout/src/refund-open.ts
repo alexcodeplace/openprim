@@ -1,5 +1,6 @@
 /** The refund is saved and may be on its way. The timer finishes it, so nobody should send the money by hand as well. */
 export class RefundOpenError extends Error {
+  get publicError() { return { code: 'REFUND_OPEN', status: 502 } }
   override readonly name = 'RefundOpenError'
   readonly code = 'REFUND_OPEN' as const
   readonly httpStatus = 502 as const

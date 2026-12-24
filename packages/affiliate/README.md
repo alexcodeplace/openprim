@@ -6,7 +6,7 @@ This package provides attribution, commission/accrual and fraud capabilities ove
 
 ## Membership, program links and visitor attribution
 
-The opt-in `@openprim/affiliate/programs` entrypoint supplies enrollment/consent history, owner-scoped links and server-timed click receipts. Register `programsDbSchema`, apply the existing affiliate base migration, then explicitly run `pushProgramsSchema(db)` to add the capability metadata/tables. Legacy links remain unassigned to a program; they are not silently reinterpreted.
+The opt-in `@openprim/affiliate/programs` entrypoint supplies enrollment/consent history, owner-scoped links and server-timed click receipts. Register `programsDbSchema`, create the affiliate tables with `pushSchema(db)` from `@openprim/affiliate`, then run `pushProgramsSchema(db)` to add the capability metadata/tables. Legacy links remain unassigned to a program; they are not silently reinterpreted.
 
 ```ts
 import { enrollAffiliate, createProgramLink, recordProgramClick,
@@ -44,6 +44,32 @@ Authentication, server program configuration, visitor-session integrity, cookie 
 `getAffiliateEnrollment`, `setAffiliateEnrollmentStatus`, `setProgramLinkActive` and `listProgramLinks` expose the corresponding owner/admin lifecycle. Link pagination uses a stable date/ID cursor. Re-enrollment returns the actual suspended/revoked state, and repeated older terms acceptance cannot replace the current consent version. Customer-referral links do not require affiliate membership. Membership does not imply payment-provider verification.
 
 Persist the selected attribution snapshot atomically before payment commitment. It is not proof of a settled purchase and does not itself authorize a reward. Later reward processing must use that saved snapshot and the verified purchase facts, never select a different beneficiary from fresh traffic when a delayed webhook arrives. `ProgramError` and `isProgramError` carry bounded typed failures without raw provider, visitor or HTTP context. Native public-export proof lives in `tools/programs-smoke.mjs`; current actual verification status remains in the project plan.
+
+## Refunds, spending and corrections
+
+You booked a commission with `accrueCommission`. These calls change it later. Each runs in your transaction, and counts once when you
+repeat it:
+
+```ts
+import { adjustBalance, reverseCommission, spendBalance } from '@openprim/affiliate'
+
+// The buyer got money back, so the partner gives back their part of it. `purchaseId` is the `sourceId` of the commission.
+await reverseCommission(tx, { sourceType: 'purchase', sourceId: purchaseId, refundId, amountMinor })
+
+// The partner buys something with their balance. Take `paid` off the total.
+const paid = await spendBalance(tx, { userId, purchaseId, upTo: orderTotal })
+
+// Support corrects a balance. `user` is what your sign-in returns, and needs the permission `affiliate.manage`.
+await adjustBalance(tx, user, { userId, key: ticketId, amountMinor: -500n, memo: 'Paid twice in May' })
+```
+
+- **Call `reverseCommission` for every refund.** Without it the partner keeps the commission for a sale that didn't last. While the
+  commission is on hold, it comes off that. When the money is spent already, a debt stays, and the next commissions pay it first.
+- A refund of a part takes back what you say, and never more than is left of the commission.
+- Did one purchase give a commission and a reward? Call `reverseCommission` for each, with the same `refundId` and its `entryType`.
+- Does an order fail that was paid with `spendBalance`? Give the money back with `adjustBalance`, once per order through its `key`, and use
+  a new `purchaseId` for the next order.
+- What you add with `adjustBalance` can be spent, but not paid out.
 
 ## Reviewed payout setup
 
@@ -149,7 +175,7 @@ Account purpose, kind and currency are fixed policy. Store credit cannot become 
 
 Refund projection uses each original line's cumulative refunded net, rounding once from its original reward. A refund observed before first credit reduces that original credit; later reversals cannot exceed the value actually credited. Repeated events do not repeat journal entries. The account engine handles pending, matured and already-spent amounts, including carried debt. Suspension or account freeze does not obstruct correction of an existing obligation.
 
-`getProgramConversion` permits the authenticated buyer, beneficiary or administrator. Beneficiary lists are owner-scoped; service reconciliation selectors return bounded source identities for the existing job system and are not public endpoints. Public results expose only safe reason/signal codes, never phone/card/device evidence or raw exceptions. Handle `isProgramConversionError`, existing account guards and transaction guards structurally. Propagate a failed mutation out of its transaction callback; catching a rejected nested operation does not make the outer transaction committable.
+`getProgramConversion` permits the authenticated buyer, beneficiary or administrator. Beneficiary lists are owner-scoped; service reconciliation selectors return bounded source identities for the existing job system and are not public endpoints. Buyers and beneficiaries see `FRAUD_HOLD` for every reward that a fraud check holds, and no `signalCodes`; administrators see which signals fired and how they were judged. Nobody gets phone/card/device evidence or raw exceptions. Handle `isProgramConversionError`, existing account guards and transaction guards structurally. Propagate a failed mutation out of its transaction callback; catching a rejected nested operation does not make the outer transaction committable.
 
 Co-located behavior tests and `tools/conversions-smoke.mjs` exercise the contract, including independent native PostgreSQL source/account contention. Those tests do not establish a deployed marketplace or a live tax/payment provider integration. Signup/welcome incentives and complete checkout are separate compositions tracked in the program plan.
 

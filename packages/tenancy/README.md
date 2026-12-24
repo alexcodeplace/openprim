@@ -9,24 +9,84 @@ npm install @openprim/tenancy
 ```
 
 ```ts
-import { createMemoryTenancyStore, createTenancy } from '@openprim/tenancy'
-import { createFlatRbac } from '@openprim/tenancy/rbac-flat'
+import { createTenancy } from '@openprim/tenancy'
+import { dbTenants, pushSchema } from '@openprim/tenancy/store-db'
 
-const tenancy = createTenancy({ store: createMemoryTenancyStore(), rbac: createFlatRbac() })
+await pushSchema(db) // creates the two tables, once
+const teams = createTenancy({
+  store: dbTenants(db),
+  roles: { owner: ['projects:read', 'projects:write'], viewer: ['projects:read'] },
+})
 
-const acme = await tenancy.createTenant({ slug: 'acme', name: 'Acme', ownerId: 'user-1' })
-await tenancy.addMember({ tenantId: acme.id, userId: 'user-2', roleKey: 'moderator', status: 'active' })
+const acme = await teams.createTenant({ slug: 'acme', name: 'Acme', ownerId: 'ann' })
+await teams.addMember({ tenantId: acme.id, userId: 'bob', roleKey: 'viewer', status: 'active' })
 
-await tenancy.resolveCapabilities('user-2', acme.id) // ['moderate_posts', 'ban_users', 'read', 'create_post']
-await tenancy.resolveCapabilities('stranger', acme.id) // []
+await teams.can(acme.id, 'ann', 'projects:write') // true
+await teams.can(acme.id, 'bob', 'projects:write') // false
+await teams.can(acme.id, 'eve', 'projects:read') // false
+
+await teams.resolveCapabilities('ann', acme.id) // all of them: ['projects:read', 'projects:write']
 ```
 
-`createMemoryTenancyStore` keeps everything in memory, which is handy for tests. In your app, implement `TenancyStore` over your own tables.
+`db` is your Postgres database from `@openprim/db`. Whoever creates a team is its first member, with the role `owner`. Call it
+something else with `dbTenants(db, { ownerRole: 'admin' })`. A slug that is taken throws `SlugTakenError`, and adding somebody twice
+throws `AlreadyMemberError`. The last active owner can't be removed, frozen or given another role: that throws `LastOwnerError`.
+
+These calls don't ask who makes them, so check that first. Nobody should give a role that can do more than they can themselves, or
+change somebody who can do more. Nobody changes themselves:
+
+```ts
+const roles: Record<string, string[]> = { owner: ['members:manage', 'projects:read', 'projects:write'], viewer: ['projects:read'] }
+
+async function checkMayChange(signedInUserId: string, teamId: string, userId: string, newRole?: string) {
+  const may = await teams.resolveCapabilities(signedInUserId, teamId)
+  const member = (await teams.listMembers(teamId)).find((each) => each.userId === userId)
+  const needed = ['members:manage', ...(roles[member?.roleKey ?? ''] ?? []), ...(roles[newRole ?? ''] ?? [])]
+  const unknownRole = newRole !== undefined && !roles[newRole]
+  if (!member || userId === signedInUserId || unknownRole || !needed.every((each) => may.includes(each))) throw new Error('Not allowed')
+}
+
+async function setRole(signedInUserId: string, teamId: string, userId: string, roleKey: string) {
+  await checkMayChange(signedInUserId, teamId, userId, roleKey)
+  await teams.setMemberRole(teamId, userId, roleKey)
+}
+```
+
+Call `checkMayChange` before `removeMember`, `freezeMember`, `approveMember` and `unfreezeMember` too. For `addMember` there is no member yet, so check
+`members:manage` and the new role. Give `suspendTenant` a permission of its own.
+
+A member with the status `pending_approval` is invited and can't do anything yet. Neither can a frozen one:
+
+```ts
+await teams.addMember({ tenantId: acme.id, userId: 'cat', roleKey: 'viewer', status: 'pending_approval' })
+await teams.approveMember(acme.id, 'cat') // the invited member is in
+await teams.freezeMember(acme.id, 'cat') // out for a while
+await teams.unfreezeMember(acme.id, 'cat') // and back in
+```
+
+`approveMember` never brings back somebody who is frozen: it throws `MembershipFrozenError`. So approving an old invitation again
+does no harm. `unfreezeMember` gives back the status from before: whoever was only invited still has to be approved.
+
+With Drizzle Kit, export `tenants` and `members` from your schema file instead of calling `pushSchema`. Query them for lists of your
+own, such as the teams of a user.
+
+If you have team tables already, implement `TenancyStore` over them:
+
+- Let `createTenant` save the owner as an active member in the same transaction, and refuse an empty `ownerId`.
+- `activateMember` is optional. Without it, `approveMember` and `unfreezeMember` throw. Check the status `from` in the statement that
+  changes it, so that nobody who was frozen in between gets in.
+- Let `freezeMember` save the status from before, and `activateMember` give it back when `from` is `frozen`. Otherwise somebody who was only
+  invited gets in without an approval.
+- Put a unique index on the slug. Without one, a second team with the same slug can be the answer of `getTenantBySlug`.
+
+For tests, `createMemoryTenancyStore` keeps everything in memory. It takes `ownerRole` and keeps the last owner, too, but doesn't
+throw `SlugTakenError` or `AlreadyMemberError`: adding somebody twice replaces them.
 
 | Import | What it has |
 | --- | --- |
+| `@openprim/tenancy/store-db` | `dbTenants`, teams and members in your Postgres. Needs `npm install drizzle-orm @openprim/db` |
 | `@openprim/tenancy/rbac-flat` | Roles from a map you pass in |
-| `@openprim/tenancy/rbac-triad` | Roles and permissions in your database. Needs `npm install drizzle-orm` |
+| `@openprim/tenancy/rbac-triad` | Roles and permissions in your database. `pushSchema(db)` creates the tables. Needs `npm install drizzle-orm` |
 | `@openprim/tenancy/isolation-rls` | `runInTenant` and `tenantPolicyDDL`, for PostgreSQL row-level security. Needs `npm install drizzle-orm @openprim/db` |
 | `@openprim/tenancy/isolation-fk` | `createFkIsolation`, a query wrapper that adds the tenant filter to the main table of a statement. Needs `npm install drizzle-orm` |
 

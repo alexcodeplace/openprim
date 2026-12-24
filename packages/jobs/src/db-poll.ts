@@ -70,3 +70,4 @@ export async function markJobCompleted<S extends JobsSchema>(
 }
 
 export { schema as jobsSchema }
+export { pushSchema } from './db-poll/migrate.js'

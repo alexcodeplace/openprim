@@ -9,8 +9,8 @@ import {
   RefundExceedsPaidError,
   RefundRefusedError,
 } from '../errors.js'
-import { loadOrderChildren } from '../order-assembly.js'
-import { order, orderLine, refundIntent, type OrdersSchema } from '../schema.js'
+import { BEFORE_REFUND, loadOrderChildren } from '../order-assembly.js'
+import { order, orderLine, orderStep, refundIntent, type OrdersSchema } from '../schema.js'
 import {
   assertUuid,
   type Actor,
@@ -81,6 +81,13 @@ function assertRefundableStatus(status: OrderStatus, orderId: string): void {
   }
 }
 
+/** The status an order goes back to once none of its refunds count. */
+async function statusBeforeRefund<S extends OrdersSchema>(tx: PostgresTransaction<S>, orderId: string): Promise<OrderStatus> {
+  const [step] = await tx.select({ result: orderStep.result }).from(orderStep)
+    .where(and(eq(orderStep.orderId, orderId), eq(orderStep.stepId, BEFORE_REFUND)))
+  return (step?.result as { status?: OrderStatus } | undefined)?.status ?? 'paid'
+}
+
 export async function recomputeOrderRefundStatus<S extends OrdersSchema>(
   tx: PostgresTransaction<S>,
   orderId: string,
@@ -93,7 +100,7 @@ export async function recomputeOrderRefundStatus<S extends OrdersSchema>(
   // refund_intent not status, but the status is wrong). Lock → fresh SUM → write
   // is the same MVCC discipline the inventory reserve path uses.
   const orderRes = await tx.execute(sql`
-    SELECT total
+    SELECT total, status
     FROM "order"
     WHERE id = ${orderId}::uuid
     FOR UPDATE
@@ -113,7 +120,15 @@ export async function recomputeOrderRefundStatus<S extends OrdersSchema>(
   const refunded = BigInt(String(sumRow?.refunded ?? 0))
   const total = BigInt(String(orderRow.total))
 
-  const newStatus: OrderStatus = refunded === total ? 'refunded' : 'partially_refunded'
+  const before = String(orderRow.status) as OrderStatus
+  const counted = before === 'refunded' || before === 'partially_refunded'
+  if (refunded === 0n && !counted) return
+  if (!counted && before !== 'paid') {
+    await tx.insert(orderStep).values({ orderId, stepId: BEFORE_REFUND, result: { status: before } })
+      .onConflictDoUpdate({ target: [orderStep.orderId, orderStep.stepId], set: { result: { status: before } } })
+  }
+  // More than the total when a refund that was made elsewhere came on top.
+  const newStatus: OrderStatus = refunded === 0n ? await statusBeforeRefund(tx, orderId) : refunded >= total ? 'refunded' : 'partially_refunded'
   const now = new Date()
 
   await tx
@@ -121,6 +136,9 @@ export async function recomputeOrderRefundStatus<S extends OrdersSchema>(
     .set({ status: newStatus, updatedAt: now })
     .where(eq(order.id, orderId))
 }
+
+/** The `operationId` of a refund that nobody asked for with `executeRefund` starts with this. */
+export const MADE_ELSEWHERE = 'made-elsewhere:'
 
 export type ClaimedRefundIntent = {
   intentId: string
@@ -348,16 +366,22 @@ export async function settleRefundIntentInTx<S extends OrdersSchema>(
   providerRef: string,
   resultKey: string | null = null,
 ): Promise<boolean> {
-  const now = new Date()
-  const [settled] = await tx
-    .update(refundIntent)
-    .set({ status: 'executed', providerRef, resultKey, updatedAt: now })
-    .where(and(eq(refundIntent.id, intentId), eq(refundIntent.status, 'pending')))
-    .returning({ id: refundIntent.id })
-
-  if (!settled) {
+  // The order first, like everybody who changes its refunds, so that two of them cannot wait for each other.
+  await tx.select({ id: order.id }).from(order).where(eq(order.id, orderId)).for('update')
+  const pending = and(eq(refundIntent.id, intentId), eq(refundIntent.orderId, orderId), eq(refundIntent.status, 'pending'))
+  const [asked] = await tx.select({ id: refundIntent.id }).from(refundIntent).where(pending).for('update')
+  if (!asked) {
     return false
   }
+
+  // The provider's message can come before its answer. Then this refund was saved as one that was made elsewhere.
+  const [told] = await tx.delete(refundIntent)
+    .where(and(eq(refundIntent.orderId, orderId), eq(refundIntent.providerRef, providerRef), eq(refundIntent.operationId, `${MADE_ELSEWHERE}${providerRef}`)))
+    .returning({ refundKey: refundIntent.refundKey, status: refundIntent.status })
+  await tx
+    .update(refundIntent)
+    .set({ status: told?.status === 'failed' ? 'failed' : 'executed', providerRef, resultKey: resultKey ?? told?.refundKey ?? null, updatedAt: new Date() })
+    .where(pending)
 
   await recomputeOrderRefundStatus(tx, orderId)
   return true

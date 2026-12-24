@@ -127,8 +127,10 @@ async function exchangeToken(
   apiPass: string,
   fetchImpl: typeof fetch,
 ): Promise<string> {
+  // Morning answers here itself. A redirect is an error, and the secret goes nowhere else.
   const response = await fetchImpl(`${baseUrl}/account/token`, {
     method: 'POST',
+    redirect: 'manual',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
     body: JSON.stringify({ id: apiUser, secret: apiPass }),
   })
@@ -211,6 +213,7 @@ export const morning: ProviderFactory = (credentials: unknown): PaymentProvider 
       const vatType = extras.vatType ?? 0
       const response = await fetchImpl(`${baseUrl}/payments/form`, {
         method: 'POST',
+        redirect: 'manual',
         headers: {
           'Content-Type': 'application/json',
           Accept: 'application/json',
@@ -268,8 +271,10 @@ export const morning: ProviderFactory = (credentials: unknown): PaymentProvider 
       if (!signature || !(await verifySignature(raw, signature, webhookSecret))) {
         throw new WebhookVerificationError('invalid Morning x-webhook-signature')
       }
-      const eventId = headers.get('x-webhook-delivery-id')
-      if (!eventId) throw new WebhookVerificationError('missing Morning x-webhook-delivery-id')
+      // The signature covers the body and not the headers, so a payment is named after its ID in the body.
+      const deliveryId = headers.get('x-webhook-delivery-id')
+      if (!deliveryId) throw new WebhookVerificationError('missing Morning x-webhook-delivery-id')
+      const eventId = `delivery:${deliveryId}`
       let payload: unknown
       try {
         payload = JSON.parse(raw) as unknown
@@ -290,11 +295,11 @@ export const morning: ProviderFactory = (credentials: unknown): PaymentProvider 
       const currency = firstTransaction?.currency
       const providerRef = object.id
       if (!chargeKey || amount === null || typeof currency !== 'string' || OTHER_DECIMALS.has(currency.toUpperCase())
-        || typeof providerRef !== 'string') {
+        || typeof providerRef !== 'string' || providerRef === '') {
         return { eventId, kind: 'other', raw: payload }
       }
       return {
-        eventId,
+        eventId: `payment:${providerRef}`,
         kind: 'settlement',
         chargeKey,
         providerRef,

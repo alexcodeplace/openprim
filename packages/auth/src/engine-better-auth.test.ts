@@ -1,87 +1,17 @@
 import { sql } from 'drizzle-orm'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { createPgliteClient } from '@openprim/db/pglite'
 import { EngineMismatchError, getSession } from './index.js'
 import {
   betterAuthSchema,
   createBetterAuthEngine,
   createBetterAuthRuntime,
+  pushSchema,
 } from './engine-better-auth.js'
-
-const CREATE_PLATFORM_ACCOUNTS = sql`
-  CREATE TABLE platform_accounts (
-    id text PRIMARY KEY,
-    email varchar(255) NOT NULL UNIQUE,
-    name varchar(255),
-    "emailVerified" boolean DEFAULT false,
-    avatar_url text,
-    created_at timestamptz,
-    updated_at timestamptz
-  )
-`
-
-const CREATE_BA_SESSION = sql`
-  CREATE TABLE session (
-    id text PRIMARY KEY,
-    token text NOT NULL UNIQUE,
-    "userId" text NOT NULL,
-    "expiresAt" timestamptz NOT NULL,
-    "createdAt" timestamptz NOT NULL,
-    "updatedAt" timestamptz NOT NULL,
-    "ipAddress" text,
-    "userAgent" text
-  )
-`
-
-const CREATE_BA_ACCOUNT = sql`
-  CREATE TABLE account (
-    id text PRIMARY KEY,
-    "userId" text NOT NULL,
-    "accountId" text NOT NULL,
-    "providerId" text NOT NULL,
-    "accessToken" text,
-    "refreshToken" text,
-    "idToken" text,
-    "expiresAt" timestamptz,
-    password text,
-    "createdAt" timestamptz NOT NULL,
-    "updatedAt" timestamptz NOT NULL,
-    "accessTokenExpiresAt" timestamptz,
-    "refreshTokenExpiresAt" timestamptz,
-    scope text
-  )
-`
-
-const CREATE_BA_VERIFICATION = sql`
-  CREATE TABLE verification (
-    id text PRIMARY KEY,
-    identifier text NOT NULL,
-    value text NOT NULL,
-    "expiresAt" timestamptz NOT NULL,
-    "createdAt" timestamptz,
-    "updatedAt" timestamptz
-  )
-`
-
-const CREATE_BA_JWKS = sql`
-  CREATE TABLE jwks (
-    id text PRIMARY KEY,
-    "publicKey" text NOT NULL,
-    "privateKey" text NOT NULL,
-    "createdAt" timestamptz NOT NULL,
-    "expiresAt" timestamptz,
-    alg text,
-    crv text
-  )
-`
 
 async function createDb() {
   const db = createPgliteClient({ schema: betterAuthSchema })
-  await db.execute(CREATE_PLATFORM_ACCOUNTS)
-  await db.execute(CREATE_BA_SESSION)
-  await db.execute(CREATE_BA_ACCOUNT)
-  await db.execute(CREATE_BA_VERIFICATION)
-  await db.execute(CREATE_BA_JWKS)
+  await pushSchema(db)
   return db
 }
 
@@ -92,6 +22,69 @@ async function setupBetterAuth() {
 }
 
 describe('createBetterAuthEngine', () => {
+  it('asks the limiter before it looks at the password, with the email in lower case', async () => {
+    const db = await createDb()
+    let allowed = true
+    const rateLimit = vi.fn(async () => ({ allowed }))
+    const engine = createBetterAuthEngine({ db, secret: 'better-auth-test-secret', baseURL: 'http://localhost', rateLimit })
+    await engine.createUser({ email: 'limit@example.com', password: 'Password1!' })
+    await expect(engine.signIn({ email: 'Limit@Example.com', password: 'Password1!' })).resolves.toMatchObject({ principal: {} })
+    expect(rateLimit).toHaveBeenLastCalledWith('auth.login', 'limit@example.com')
+    const sessions = async () => (await db.select().from(betterAuthSchema.baSession)).length
+    const before = await sessions()
+    allowed = false
+    for (const password of ['Password1!', 'wrong']) {
+      await expect(engine.signIn({ email: 'limit@example.com', password })).rejects.toMatchObject({ name: 'RateLimitedError', scope: 'auth.login' })
+    }
+    expect(await sessions()).toBe(before)
+    rateLimit.mockRejectedValueOnce(new Error('limiter is away'))
+    await expect(engine.signIn({ email: 'limit@example.com', password: 'Password1!' })).rejects.toThrow('limiter is away')
+  })
+
+  it('asks the limiter once for each sign-in through the handler, too', async () => {
+    let allowed = true
+    const rateLimit = vi.fn(async () => ({ allowed }))
+    const runtime = createBetterAuthRuntime({ db: await createDb(), secret: 'better-auth-test-secret', baseURL: 'http://localhost', rateLimit })
+    await runtime.engine.createUser({ email: 'limit@example.com', password: 'Password1!' })
+    const signIn = async (body: unknown) => {
+      const response = await runtime.handler(new Request('http://localhost/api/auth/sign-in/email', {
+        method: 'POST', headers: { origin: 'http://localhost', 'content-type': 'application/json' }, body: JSON.stringify(body),
+      }))
+      return [response.status, response.headers.has('set-cookie')]
+    }
+    expect(await signIn({ email: 'Limit@Example.com', password: 'Password1!' })).toEqual([200, true])
+    expect(rateLimit.mock.calls).toEqual([['auth.login', 'limit@example.com']])
+    allowed = false
+    expect(await signIn({ email: 'limit@example.com', password: 'Password1!' })).toEqual([429, false])
+    expect(await signIn({ email: ['limit@example.com'], password: 'Password1!' })).toEqual([400, false])
+    expect(rateLimit).toHaveBeenCalledTimes(2)
+  })
+
+  it('has no session when it ends while Better Auth extends it', async () => {
+    const { db, engine } = await setupBetterAuth()
+    await engine.createUser({ email: 'ends@example.com', password: 'Password1!' })
+    const { accessToken } = await engine.signIn({ email: 'ends@example.com', password: 'Password1!' })
+    // Old enough to be extended, and the update finds no row, as when a sign-out was faster.
+    await db.execute(sql`UPDATE session SET "expiresAt" = now() + interval '3 days'`)
+    await db.execute(sql.raw('CREATE FUNCTION ended() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NULL; END $$'))
+    await db.execute(sql.raw('CREATE TRIGGER ended BEFORE UPDATE ON session FOR EACH ROW EXECUTE FUNCTION ended()'))
+    await expect(getSession({ authorization: `Bearer ${accessToken}` }, engine)).resolves.toBeNull()
+    await expect(engine.refresh(accessToken)).resolves.toBeNull()
+  })
+
+  it('getSession tells a database that fails from a visitor who is not signed in', async () => {
+    const { db, engine } = await setupBetterAuth()
+    await engine.createUser({ email: 'outage@example.com', password: 'Password1!' })
+    const { accessToken } = await engine.signIn({ email: 'outage@example.com', password: 'Password1!' })
+    const visit = (token: string) => getSession({ authorization: `Bearer ${token}` }, engine)
+    const garbage = ['x', '%', '%E0%A4%A', 'a.b', 'a.b.c', 'é', '=', '"', ',', 'a; b=c', `${accessToken}x`, accessToken.replace(/.\./, '.'), 'x'.repeat(9000)]
+    for (const token of garbage) await expect(visit(token), token.slice(0, 40)).resolves.toBeNull()
+    await expect(visit(accessToken)).resolves.toMatchObject({ sessionId: expect.any(String) })
+    await db.execute(sql`ALTER TABLE session RENAME TO session_away`)
+    await expect(visit(accessToken)).rejects.toMatchObject({ code: 'AUTH_SESSION_CHECK_FAILED' })
+    for (const token of garbage) await expect(visit(token), token.slice(0, 40)).resolves.toBeNull()
+  })
+
   it('throws EngineMismatchError for verifyPassword and setPassword; refresh uses sessionCookieName', async () => {
     const { engine } = await setupBetterAuth()
     await expect(engine.verifyPassword('pass', 'hash')).rejects.toBeInstanceOf(EngineMismatchError)
@@ -168,6 +161,38 @@ describe('createBetterAuthEngine', () => {
     await expect(engine.signIn({ email: 'reset@example.com', password: 'Recovered1!' })).resolves.toMatchObject({ principal: { userId: before.principal.userId } })
   })
 
+  it('ends every session of one user, and hands the rest to endTokens, also on a reset and a new password', async () => {
+    const db = await createDb()
+    let token = ''
+    const endTokens = vi.fn(async () => {})
+    const { engine, handler } = createBetterAuthRuntime({
+      db, secret: 'better-auth-test-secret', baseURL: 'http://localhost', endTokens,
+      sendResetPassword: async (input) => { token = input.token },
+    })
+    const post = async (path: string, body: unknown, session = '') => (await handler(new Request(`http://localhost/api/auth${path}`, {
+      method: 'POST', headers: { 'content-type': 'application/json', origin: 'http://localhost', cookie: `platform.session_token=${session}` }, body: JSON.stringify(body),
+    }))).status
+    const signIn = (email: string, password = 'Password1!') => engine.signIn({ email, password })
+    for (const email of ['ann@example.com', 'bob@example.com']) await engine.createUser({ email, password: 'Password1!' })
+    const devices = [await signIn('ann@example.com'), await signIn('ann@example.com')]
+    const bob = await signIn('bob@example.com')
+    const { userId } = devices[0]!.principal
+
+    await engine.endSessions(userId, { keepTokens: true })
+    for (const { accessToken } of devices) expect(await engine.verifySession(accessToken)).toBeNull()
+    expect(endTokens).not.toHaveBeenCalled()
+    await engine.endSessions(userId)
+    expect(endTokens.mock.calls).toEqual([[db, userId]])
+
+    const again = await signIn('ann@example.com')
+    expect(await post('/change-password', { currentPassword: 'Password1!', newPassword: 'Changed1!' }, again.accessToken)).toBe(200)
+    expect(endTokens).toHaveBeenCalledTimes(2)
+    expect(await post('/request-password-reset', { email: 'ann@example.com' })).toBe(200)
+    expect(await post('/reset-password', { token, newPassword: 'Recovered1!' })).toBe(200)
+    expect(endTokens).toHaveBeenCalledTimes(3)
+    expect(await engine.verifySession(bob.accessToken)).toEqual(bob.principal)
+  })
+
   it('signOut actually revokes the session; createUser rejects roles instead of silently dropping them', async () => {
     const { engine } = await setupBetterAuth()
     await engine.createUser({ email: 'so@example.com', password: 'Password1!' })
@@ -234,7 +259,7 @@ function sessionRequest(path: string, token?: string) {
   })
 }
 
-async function verifySyntheticJwt(token: string, runtime: ReturnType<typeof createBetterAuthRuntime>, userId: string) {
+async function verifySyntheticJwt(token: string, runtime: ReturnType<typeof createBetterAuthRuntime>, userId: string, lifetime = 15 * 60) {
   const jwksResponse = await runtime.handler(sessionRequest('jwks'))
   expect(jwksResponse.status).toBe(200)
   const { keys } = await jwksResponse.json() as { keys: Array<JsonWebKey & { kid: string }> }
@@ -253,12 +278,63 @@ async function verifySyntheticJwt(token: string, runtime: ReturnType<typeof crea
   expect(claims.sub).toBe(userId)
   expect(claims.iss).toBe(HTTPS_ORIGIN)
   expect(claims.aud).toBe(HTTPS_ORIGIN)
-  expect(claims.exp - claims.iat).toBe(30 * 24 * 60 * 60)
+  expect(claims.exp - claims.iat).toBe(lifetime)
   const now = Math.floor(Date.now() / 1000)
   expect(claims.iat).toBeLessThanOrEqual(now)
   expect(claims.iat).toBeGreaterThanOrEqual(now - 30)
   expect(claims.exp).toBeGreaterThan(now)
 }
+
+describe('the lifetime of a JWT', () => {
+  const options = { secret: SYNTHETIC_SECRET, baseURL: HTTPS_ORIGIN, cookiePrefix: 'club' }
+
+  it('is what the app says, and the session outlives it', async () => {
+    const runtime = createBetterAuthRuntime({ ...options, db: await createDb(), jwtExpiresInSeconds: 3600 })
+    await runtime.engine.createUser(SYNTHETIC_LOGIN)
+    const { accessToken, principal } = await runtime.engine.signIn(SYNTHETIC_LOGIN)
+    const response = await runtime.handler(sessionRequest('get-session', accessToken))
+    const { session } = await response.json() as { session: { expiresAt: string } }
+    expect(new Date(session.expiresAt).getTime() - Date.now()).toBeGreaterThan(6 * 24 * 60 * 60 * 1000)
+    await verifySyntheticJwt(response.headers.get('set-auth-jwt')!, runtime, principal.userId, 3600)
+    const { token } = await (await runtime.handler(sessionRequest('token', accessToken))).json() as { token: string }
+    await verifySyntheticJwt(token, runtime, principal.userId, 3600)
+  })
+
+  it('ends early when its key is deleted, and the session goes on', async () => {
+    const db = await createDb()
+    const runtime = createBetterAuthRuntime({ ...options, db })
+    await runtime.engine.createUser(SYNTHETIC_LOGIN)
+    const { accessToken, principal } = await runtime.engine.signIn(SYNTHETIC_LOGIN)
+    const jwt = async () => (await (await runtime.handler(sessionRequest('token', accessToken))).json() as { token: string }).token
+    const before = await jwt()
+    // An expired key is still published, so only deleting it ends the JWTs that it signed.
+    await db.execute(sql`UPDATE jwks SET "expiresAt" = now() - interval '1 day'`)
+    await verifySyntheticJwt(before, runtime, principal.userId)
+    await db.execute(sql`DELETE FROM jwks`)
+    await verifySyntheticJwt(await jwt(), runtime, principal.userId)
+    await expect(verifySyntheticJwt(before, runtime, principal.userId)).rejects.toThrow()
+    await expect(runtime.engine.verifySession(accessToken)).resolves.toEqual(principal)
+  })
+
+  it('comes from /token, where a 401 can be an outage, and /get-session tells which', async () => {
+    const db = await createDb()
+    const runtime = createBetterAuthRuntime({ ...options, db })
+    await runtime.engine.createUser(SYNTHETIC_LOGIN)
+    const { accessToken, principal } = await runtime.engine.signIn(SYNTHETIC_LOGIN)
+    const status = async (path: string) => (await runtime.handler(sessionRequest(path, accessToken))).status
+    await db.execute(sql`ALTER TABLE session RENAME TO session_away`)
+    expect([await status('token'), await status('get-session')]).toEqual([401, 500])
+    await db.execute(sql`ALTER TABLE session_away RENAME TO session`)
+    await runtime.engine.signOut(principal.sessionId)
+    expect([await status('token'), await status('get-session')]).toEqual([401, 200])
+    expect(await (await runtime.handler(sessionRequest('get-session', accessToken))).json()).toBeNull()
+  })
+
+  it.each([0, -1, 1.5, NaN, Infinity, '30d' as never])('can not be %s', async (jwtExpiresInSeconds) => {
+    const db = await createDb()
+    expect(() => createBetterAuthRuntime({ ...options, db, jwtExpiresInSeconds })).toThrow('jwtExpiresInSeconds must be')
+  })
+})
 
 describe('automatic session JWT header control — actual Better Auth HTTPS/PGlite', () => {
   it.each([undefined, false, true])('matching key with disableSettingJwtHeader=%s preserves authenticated cookie flows and explicit JWTs', async disableSettingJwtHeader => {

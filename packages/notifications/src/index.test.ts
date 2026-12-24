@@ -70,7 +70,106 @@ describe('deriveDedupKey', () => {
   })
 })
 
+describe('notify with a store that can claim', () => {
+  function claimingStore() {
+    const sent = new Set<string>()
+    const claims = new Map<string, number>()
+    const store = {
+      sent, claims,
+      seen: vi.fn(async (key: string) => sent.has(key)),
+      mark: vi.fn(async (key: string) => { sent.add(key) }),
+      claim: vi.fn(async (key: string, seconds: number) => {
+        if (sent.has(key) || (claims.get(key) ?? 0) > Date.now()) return false
+        claims.set(key, Date.now() + seconds * 1000)
+        return true
+      }),
+      release: vi.fn(async (key: string) => { claims.delete(key) }),
+    }
+    return store satisfies DedupStore
+  }
+  const context = (dedup: DedupStore, send: ChannelAdapter['send']) =>
+    ({ adapters: [{ channel: 'email', send }], preferences: allEnabledPrefs(['email']), dedup })
+  const inProgress = { channel: 'email', status: 'failed', error: { message: 'another call is sending this event', code: 'in_progress', retryable: true } }
+
+  it('sends two equal events at the same moment once, and the second is done after another try', async () => {
+    const dedup = claimingStore()
+    const send = vi.fn(async (): Promise<ChannelResult> => ({ ok: true, id: 'e1' }))
+    const results = await Promise.all([notify(baseEvent(), context(dedup, send)), notify(baseEvent(), context(dedup, send))])
+    expect(send).toHaveBeenCalledOnce()
+    expect(results.flat()).toContainEqual({ channel: 'email', status: 'sent', id: 'e1' })
+    expect(await notify(baseEvent(), context(dedup, send))).toEqual([{ channel: 'email', status: 'deduped' }])
+    expect(send).toHaveBeenCalledOnce()
+  })
+
+  it('says that another call is sending, and gives the event back when that fails', async () => {
+    const dedup = claimingStore()
+    let finish!: (result: ChannelResult) => void
+    const first = notify(baseEvent(), context(dedup, () => new Promise((resolve) => { finish = resolve })))
+    await vi.waitFor(() => expect(finish).toBeDefined())
+    const send = vi.fn(async (): Promise<ChannelResult> => ({ ok: true }))
+    expect(await notify(baseEvent(), context(dedup, send))).toEqual([inProgress])
+    finish({ ok: false, error: { message: 'mailbox full' } })
+    expect((await first)[0]).toMatchObject({ status: 'failed', error: { message: 'mailbox full' } })
+    expect(await notify(baseEvent(), context(dedup, send))).toEqual([{ channel: 'email', status: 'sent', id: undefined }])
+  })
+
+  it('is deduped when the other call finished between the two questions', async () => {
+    const dedup = claimingStore()
+    dedup.seen.mockResolvedValueOnce(false)
+    dedup.sent.add('evt-1:email:a@example.com')
+    const send = vi.fn(async (): Promise<ChannelResult> => ({ ok: true }))
+    expect(await notify(baseEvent(), context(dedup, send))).toEqual([{ channel: 'email', status: 'deduped' }])
+    expect(send).not.toHaveBeenCalled()
+  })
+
+  it('stays failed when the event can not be given back', async () => {
+    const dedup = claimingStore()
+    dedup.release.mockRejectedValue(new Error('database away'))
+    const send = async (): Promise<ChannelResult> => { throw new Error('smtp away') }
+    expect((await notify(baseEvent(), context(dedup, send)))[0]).toMatchObject({ status: 'failed', error: { message: 'smtp away' } })
+  })
+
+  it('keeps what another call has claimed when a send that took too long fails', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: 0 })
+    try {
+      const dedup = claimingStore()
+      const slow = async (): Promise<ChannelResult> => {
+        vi.setSystemTime(301_000)
+        expect(await dedup.claim('evt-1:email:a@example.com', 300)).toBe(true) // another call, which is sending now
+        throw new Error('smtp away')
+      }
+      expect((await notify(baseEvent(), context(dedup, slow)))[0]).toMatchObject({ status: 'failed' })
+      expect(await notify(baseEvent(), context(dedup, slow))).toEqual([inProgress])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('claims nothing for an event without a key', async () => {
+    const dedup = claimingStore()
+    const send = vi.fn(async (): Promise<ChannelResult> => ({ ok: true }))
+    await notify(baseEvent({ dedupKey: undefined, id: undefined }), context(dedup, send))
+    expect(dedup.claim).not.toHaveBeenCalled()
+    expect(dedup.release).not.toHaveBeenCalled()
+  })
+})
+
 describe('notify', () => {
+  it('reports what went out as sent, also when the store can not remember it, and keeps the recipient out of the log', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const send = vi.fn(async (): Promise<ChannelResult> => ({ ok: true, id: 'e1' }))
+    const dedup: DedupStore = { seen: async () => false, mark: async () => { throw new Error('insert failed for a@example.com') } }
+    const results = await notify(baseEvent(), {
+      adapters: [{ channel: 'email', send }], preferences: allEnabledPrefs(['email']), dedup,
+      retry: async (attempt) => attempt().catch(attempt),
+    })
+    expect(results).toEqual([{ channel: 'email', status: 'sent', id: 'e1' }])
+    expect(send).toHaveBeenCalledOnce()
+    expect(warn).toHaveBeenCalledOnce()
+    expect(JSON.stringify(warn.mock.calls)).not.toContain('a@example.com')
+    warn.mockRestore()
+  })
+
   it('fans out to two registered channels — both send called', async () => {
     const emailSend = vi.fn(async (): Promise<ChannelResult> => ({ ok: true, id: 'e1' }))
     const smsSend = vi.fn(async (): Promise<ChannelResult> => ({ ok: true, id: 's1' }))

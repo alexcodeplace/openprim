@@ -6,6 +6,14 @@ import { sql, type SQL, type SQLWrapper } from 'drizzle-orm'
 import { hashPassword, type PepperBinding } from './engine-custom/password.js'
 import { authUsers } from './engine-custom/schema.js'
 
+/** What a visitor may know. The other codes stay inside. */
+const PUBLIC_EMAIL_OWNERSHIP: Partial<Record<string, { code: string; status: number }>> = {
+  invalid: { code: 'EMAIL_OWNERSHIP_INVALID', status: 400 },
+  'not-current': { code: 'EMAIL_OWNERSHIP_NOT_CURRENT', status: 409 },
+  'rate-limited': { code: 'EMAIL_OWNERSHIP_RATE_LIMITED', status: 429 },
+  unavailable: { code: 'EMAIL_OWNERSHIP_UNAVAILABLE', status: 503 },
+}
+
 const challengeLifetimeMs = 10 * 60_000
 const resendIntervalMs = 60_000
 const emailPattern = /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/
@@ -23,10 +31,17 @@ export type VerifiedEmailOwner = Readonly<{
 export type EmailOwnershipErrorCode = 'invalid' | 'not-current' | 'rate-limited' | 'unavailable'
 
 export class EmailOwnershipError extends Error {
+  get publicError() { return PUBLIC_EMAIL_OWNERSHIP[this.code] }
   override readonly name = 'EmailOwnershipError'
   constructor(readonly code: EmailOwnershipErrorCode) {
     super('The email ownership claim could not be completed.')
   }
+}
+
+/** A mistake in the settings or the code of the app, so it stays inside. */
+class EmailOwnershipConfigError extends EmailOwnershipError {
+  override get publicError() { return undefined }
+  constructor() { super('invalid') }
 }
 
 export function isEmailOwnershipError(value: unknown): value is EmailOwnershipError {
@@ -85,7 +100,7 @@ function verificationPage(value: string): URL {
   } catch {
     // Redact the configured URL from validation failures.
   }
-  throw new EmailOwnershipError('invalid')
+  throw new EmailOwnershipConfigError()
 }
 
 function singleRow(result: readonly unknown[]): void {
@@ -95,7 +110,7 @@ function singleRow(result: readonly unknown[]): void {
 export function createEmailOwnership(config: EmailOwnershipConfig): EmailOwnership {
   const { db, dialect, scope, ownerRole, from, rateLimit, pepper } = config
   if ((dialect !== 'postgres' && dialect !== 'sqlite') || !scopePattern.test(scope) ||
-    !scopePattern.test(ownerRole) || typeof rateLimit !== 'function') throw new EmailOwnershipError('invalid')
+    !scopePattern.test(ownerRole) || typeof rateLimit !== 'function') throw new EmailOwnershipConfigError()
   const page = verificationPage(config.verificationPage)
   const mail = createMail(config.mail)
   const capabilities = new WeakMap<VerifiedEmailOwner, string>()
@@ -121,7 +136,7 @@ export function createEmailOwnership(config: EmailOwnershipConfig): EmailOwnersh
         WHERE ${current} AND c.consumed_at_ms IS NOT NULL AND u.email = c.email
           AND u.status = 'active' AND u.roles = ${roles} AND u.session_version = 0 ${lock})`
     }
-    if (mode !== 'claim' && mode !== 'commit') throw new EmailOwnershipError('invalid')
+    if (mode !== 'claim' && mode !== 'commit') throw new EmailOwnershipConfigError()
     const lock = postgres && mode === 'commit' ? sql`FOR UPDATE OF c` : sql.empty()
     return sql`EXISTS (SELECT 1 FROM ${claims} c WHERE ${current}
       AND c.consumed_at_ms IS NULL AND ${noOwner} ${lock})`

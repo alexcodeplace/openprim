@@ -25,7 +25,7 @@ describe('Input', () => {
     render(<Input aria-label="Small" size="sm" />)
     const input = screen.getByRole('textbox', { name: 'Small' })
     expect(input.className).toContain('text-sm')
-    expect(input.className).toContain('focus-visible:outline-[var(--openprim-focus-ring-color)]')
+    expect(input.className).toContain('focus-visible:outline-[color:var(--openprim-focus-ring-color)]')
     expect(input.getAttribute('style')).toBeNull()
   })
 

@@ -19,7 +19,6 @@ function originalIdentity(value: PurchaseView): string {
       line.title, line.sku, line.quantity, line.unitAmountMinor, line.priceMode] as const)),
     orderLines: lineOrder(order.lines.map(line => [line.id, line.orderId, line.variantId, line.kind,
       line.qty, line.unitPrice, line.lineTotal, line.vendorId] as const)),
-    splits: lineOrder(order.splits.map(split => [split.id, split.orderId, split.vendorId, split.amount, split.funder] as const)),
   }, (_key, item: unknown) => typeof item === 'bigint' ? item.toString() : item)
 }
 function shipmentIdentity(value: PurchaseView): string {

@@ -1,5 +1,5 @@
-import { and, eq, isNull } from 'drizzle-orm'
-import type { Querier, TransactionalDatabase } from '@openprim/db'
+import { and, eq, inArray, isNull } from 'drizzle-orm'
+import type { PostgresTransaction, Querier, TransactionalDatabase } from '@openprim/db'
 import { generateOpaqueToken, hashToken, verifyToken } from '@openprim/util/tokens'
 import {
   InvalidOAuthClientNameError,
@@ -293,6 +293,10 @@ export async function authorize<S extends Record<string, unknown>>(
   return { code }
 }
 
+/**
+ * Trades a code for an access token. A code works once: redeemed again, it throws `OAuthCodeAlreadyUsedError` and deletes
+ * the token it gave from `oauthTokens`. Pass the database itself, because a transaction around this call would undo that.
+ */
 export async function exchangeToken<S extends Record<string, unknown>>(
   db: TransactionalDatabase<S>,
   input: ExchangeTokenInput,
@@ -327,12 +331,9 @@ export async function exchangeToken<S extends Record<string, unknown>>(
   if (row.redirectUri !== input.redirectUri) {
     throw new OAuthRedirectUriMismatchError(input.redirectUri)
   }
-  if (row.usedAt) {
-    throw new OAuthCodeAlreadyUsedError()
-  }
 
   const now = new Date()
-  if (row.expiresAt.getTime() <= now.getTime()) {
+  if (!row.usedAt && row.expiresAt.getTime() <= now.getTime()) {
     throw new OAuthCodeExpiredError()
   }
   if (row.codeChallengeMethod !== 'S256') {
@@ -357,16 +358,22 @@ export async function exchangeToken<S extends Record<string, unknown>>(
     }
   }
 
-  return db.transaction(async (tx) => {
+  // RFC 6749, section 4.1.2: a code that is redeemed again ends the tokens it gave. Only after the checks above, so that
+  // the code alone is not enough for it.
+  const refuseUsedCode = async (): Promise<never> => {
+    await db.delete(oauthTokens).where(eq(oauthTokens.codeId, row.id))
+    throw new OAuthCodeAlreadyUsedError()
+  }
+  if (row.usedAt) return refuseUsedCode()
+
+  const issued = await db.transaction(async (tx) => {
     const used = await tx
       .update(oauthCodes)
       .set({ usedAt: now })
       .where(and(eq(oauthCodes.id, row.id), isNull(oauthCodes.usedAt)))
       .returning({ id: oauthCodes.id })
 
-    if (used.length === 0) {
-      throw new OAuthCodeAlreadyUsedError()
-    }
+    if (used.length === 0) return null
 
     return issueAccessToken(tx, {
       clientId: row.clientId,
@@ -376,6 +383,24 @@ export async function exchangeToken<S extends Record<string, unknown>>(
       authorizationPrincipal,
     })
   })
+  // Outside the transaction, because the error would undo the delete inside it.
+  return issued ?? refuseUsedCode()
+}
+
+/**
+ * Ends every token of this subject, and every code that has not been redeemed yet. Returns the number of tokens. The database needs
+ * the isolation level read committed, which is the normal one.
+ */
+export async function revokeTokensForSubject<S extends Record<string, unknown>>(
+  db: TransactionalDatabase<S> | PostgresTransaction<S>,
+  subjectId: string,
+): Promise<number> {
+  return db.transaction(async (tx) => {
+    // The codes first: it waits for one that is being redeemed, and the next statement then sees the token that this gave.
+    await tx.update(oauthCodes).set({ usedAt: new Date() }).where(and(eq(oauthCodes.subjectId, subjectId), isNull(oauthCodes.usedAt)))
+    const codes = tx.select({ id: oauthCodes.id }).from(oauthCodes).where(eq(oauthCodes.subjectId, subjectId))
+    return (await tx.delete(oauthTokens).where(inArray(oauthTokens.codeId, codes)).returning({ id: oauthTokens.id })).length
+  }, { isolationLevel: 'read committed' })
 }
 
 export {
@@ -386,6 +411,7 @@ export {
   oauthProviderSchema,
   oauthTokens,
 }
+export { pushSchema } from './migrate.js'
 export type { OAuthProviderSchema } from './schema.js'
 export type { OAuthProviderError } from './errors.js'
 export {

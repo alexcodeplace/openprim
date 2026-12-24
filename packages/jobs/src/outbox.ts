@@ -8,7 +8,8 @@ import {
   uuid,
 } from 'drizzle-orm/pg-core'
 import type { Querier } from '@openprim/db'
-import type { JobRegistry, DispatchOpts } from './index.js'
+import type { JobRegistry, ManyJobsOpts } from './index.js'
+import { optsById } from './job-key.js'
 import type { QueueBinding } from './cf-queues.js'
 
 export const outboxTable = pgTable('outbox', {
@@ -39,20 +40,31 @@ export async function insertOutboxRow<S extends OutboxSchema>(
   return row
 }
 
-/** Post-commit, fire-and-forget — never throws. Sends `{ outboxId }` only. */
+/**
+ * Post-commit, fire-and-forget — never throws. Sends `{ outboxId }` only. A send that fails is logged, and the row stays
+ * unprocessed until your own code reads the table. On Workers, pass the promise to `waitUntil`, because what still runs when the
+ * request ends can be cut off.
+ */
 export function enqueueOutbox(
   queue: QueueBinding<{ outboxId: string }>,
   outboxId: string,
-): void {
-  void queue.send({ outboxId }).catch(() => {})
+): Promise<void> {
+  // An async function, so that a `send` that throws at once is caught here too.
+  return (async () => queue.send({ outboxId }))().catch((err: unknown) => {
+    console.error(`the outbox row ${outboxId} did not reach the queue: ${err instanceof Error ? err.name : typeof err}`)
+  })
 }
 
+/**
+ * Runs the job of one row and marks the row as processed. The key of `idempotency` gets the job and the ID of the row. When the
+ * handler throws, or `strict` does, the row stays as it is: count the attempts and stop at some point.
+ */
 export async function dispatchOutboxRow<E, S extends OutboxSchema>(
   registry: JobRegistry<E>,
   db: Querier<S>,
   row: OutboxRow,
   env: E,
-  opts?: DispatchOpts<E>,
+  opts?: ManyJobsOpts<E, string>,
 ): Promise<'dispatched' | 'skipped'> {
   if (row.processedAt != null) return 'skipped'
 
@@ -66,7 +78,7 @@ export async function dispatchOutboxRow<E, S extends OutboxSchema>(
   await registry.dispatch(
     env,
     { type: row.eventType, payload: row.payload },
-    opts,
+    optsById(opts, 'dispatchOutboxRow')(row.id),
   )
 
   await db
@@ -78,3 +90,4 @@ export async function dispatchOutboxRow<E, S extends OutboxSchema>(
 }
 
 export { schema as outboxSchema }
+export { pushSchema } from './outbox/migrate.js'

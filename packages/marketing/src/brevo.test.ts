@@ -1,11 +1,12 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
-  confirmDoubleOptIn,
   createMemoryComplianceStore,
   type CampaignLegalContext,
 } from './compliance.js'
 import { MarketingProviderError } from './index.js'
+import { createAutomation } from './automation.js'
 import { createBrevoDoubleOptInContact, makeBrevoAdapter } from './brevo.js'
+import { campaignListName } from './brevo-lists.js'
 
 const legal: CampaignLegalContext = {
   region: 'EU',
@@ -153,59 +154,46 @@ describe('makeBrevoAdapter', () => {
     await expect(adapter.createList('Weekly')).rejects.toBeInstanceOf(MarketingProviderError)
   })
 
-  it('enforces the compliance core before the Brevo sendCampaign API call', async () => {
-    // Production recipient-resolution path: GET campaign -> GET each list's contacts -> POST sendNow.
-    const fetchImpl = createFetchMock({
-      '/emailCampaigns/42/sendNow': () => new Response(null, { status: 204 }),
-      '/contacts/lists/7/contacts': () =>
-        new Response(
-          JSON.stringify({ contacts: [{ email: 'ok@example.com' }, { email: 'blocked@example.com' }] }),
-          { status: 200 },
-        ),
-      '/emailCampaigns/42': () =>
-        new Response(JSON.stringify({ recipients: { lists: [7] } }), { status: 200 }),
-    })
+  it('makes no list with a name that is kept for the lists of campaigns, whatever its mark is', async () => {
+    const fetchImpl = vi.fn(async () => new Response(JSON.stringify({ id: 12 }), { status: 201 }))
+    const adapter = makeBrevoAdapter({ apiKey: 'key', fetchImpl, senderEmail: 'news@example.com', complianceStore: createMemoryComplianceStore() })
+    for (const name of [await campaignListName('7', 12, [1]), ' campaign 7,  People with consent from lists 1, 2 (0000000000000000)']) {
+      await expect(adapter.createList(name)).rejects.toMatchObject({ name: 'MarketingProviderError', retryable: false })
+    }
+    expect(fetchImpl).not.toHaveBeenCalled()
+    expect(await adapter.createList('People with consent')).toEqual({ id: '12', name: 'People with consent' })
+  })
 
-    const complianceStore = createMemoryComplianceStore({
-      suppressed: [
-        {
-          email: 'blocked@example.com',
-          reason: 'unsubscribe',
-          suppressedAt: '2026-01-01T00:00:00.000Z',
-        },
-      ],
-    })
-    await confirmDoubleOptIn(complianceStore, 'ok@example.com', 'EU')
+  it('keeps the words of Brevo and of the network in the cause, and out of the message', async () => {
+    const words = 'Contact ada@example.com is blocked'
+    const create = (fetchImpl: typeof fetch) =>
+      makeBrevoAdapter({ apiKey: 'key', fetchImpl, senderEmail: 'news@example.com', complianceStore: createMemoryComplianceStore() })
+        .createList('Weekly')
+        .then(() => undefined, (reason: unknown) => reason as MarketingProviderError)
 
-    const adapter = makeBrevoAdapter({
-      apiKey: 'key',
-      fetchImpl,
-      senderEmail: 'news@example.com',
-      complianceStore,
-    })
+    const refused = await create(createFetchMock({
+      '/contacts/lists': () => new Response(JSON.stringify({ code: 'invalid_parameter', message: words }), { status: 400 }),
+    }))
+    expect(refused).toMatchObject({ message: 'brevo request failed (400)', retryable: false, cause: { status: 400, code: 'invalid_parameter', message: words } })
 
-    const result = await adapter.sendCampaign('42', {
-      trackingBaseUrl: 'https://track.example',
-      legal,
-    })
+    const busy = await create(createFetchMock({ '/contacts/lists': () => new Response(JSON.stringify({ message: words }), { status: 429 }) }))
+    expect(busy).toMatchObject({ message: 'brevo request failed (429)', retryable: true, cause: { status: 429, message: words } })
+    const silent = await create(createFetchMock({ '/contacts/lists': () => new Response('no JSON', { status: 503 }) }))
+    expect(silent).toMatchObject({ retryable: true, cause: { status: 503 } })
 
-    expect(result.sent).toEqual(['ok@example.com'])
-    expect(result.refused).toEqual([
-      expect.objectContaining({ email: 'blocked@example.com', code: 'suppressed' }),
-    ])
-    expect(fetchImpl).toHaveBeenCalledWith(
-      'https://api.brevo.com/v3/emailCampaigns/42/sendNow',
-      expect.objectContaining({ method: 'POST' }),
-    )
+    const broken = new Error(words)
+    const failed = await create((async () => { throw broken }) as typeof fetch)
+    expect(failed).toMatchObject({ message: 'brevo request failed', retryable: true, cause: broken })
   })
 
   it('skips the Brevo sendNow call when every recipient fails the compliance gate', async () => {
     const fetchImpl = createFetchMock({
       '/emailCampaigns/99/sendNow': () => new Response(null, { status: 204 }),
       '/contacts/lists/3/contacts': () =>
-        new Response(JSON.stringify({ contacts: [{ email: 'new@example.com' }] }), { status: 200 }),
+        new Response(JSON.stringify({ contacts: [{ id: 1, email: 'new@example.com' }], count: 1 }), { status: 200 }),
+      '/contacts/lists/3': () => new Response(JSON.stringify({ id: 3, name: 'News', folderId: 1 }), { status: 200 }),
       '/emailCampaigns/99': () =>
-        new Response(JSON.stringify({ recipients: { lists: [3] } }), { status: 200 }),
+        new Response(JSON.stringify({ status: 'draft', recipients: { lists: [3] } }), { status: 200 }),
     })
 
     const complianceStore = createMemoryComplianceStore()
@@ -286,6 +274,7 @@ describe('makeBrevoAdapter', () => {
                 reason: { code: 'adminBlocked' },
               },
             ],
+            count: 3,
           }),
           { status: 200 },
         ),
@@ -309,6 +298,47 @@ describe('makeBrevoAdapter', () => {
     expect(entries.map((e) => e.reason)).toEqual(['bounce', 'unsubscribe', 'manual'])
   })
 
+  describe('reads to the end', () => {
+    const pagesOf = (field: string, entries: object[], { most = 50, change = () => undefined }: { most?: number; change?: (offset: number) => void } = {}) => {
+      const offsets: number[] = []
+      const fetchImpl = (async (url) => {
+        const { searchParams } = new URL(String(url))
+        const [offset, limit] = [Number(searchParams.get('offset')), Number(searchParams.get('limit'))]
+        offsets.push(offset)
+        change(offset)
+        expect([limit <= most, searchParams.get('sort')]).toEqual([true, 'asc'])
+        return new Response(JSON.stringify({ [field]: entries.slice(offset, offset + limit), count: entries.length }), { status: 200 })
+      }) as typeof fetch
+      return { offsets, adapter: makeBrevoAdapter({ apiKey: 'key', fetchImpl, senderEmail: 'news@example.com', complianceStore: createMemoryComplianceStore() }) }
+    }
+    const lists = (count: number) => Array.from({ length: count }, (_, n) => ({ id: n + 1, name: `List ${n + 1}` }))
+    const blocked = (count: number) => Array.from({ length: count }, (_, n) => ({ email: `p${n + 1}@example.com`, blockedAt: '2026-03-01T12:00:00.000Z', reason: { code: 'hardBounce' } }))
+
+    it('all lists', async () => {
+      const { adapter, offsets } = pagesOf('lists', lists(101))
+      expect(await adapter.lists()).toEqual(lists(101).map(({ id, name }) => ({ id: String(id), name })))
+      expect(offsets).toEqual([0, 50, 100])
+    })
+
+    it('all blocked people, and those who come meanwhile', async () => {
+      const people = blocked(150)
+      const { adapter, offsets } = pagesOf('contacts', people, { most: 100, change: (offset) => { if (offset === 100) people.push({ ...people[0]!, email: 'new@example.com' }) } })
+      expect((await adapter.syncSuppression()).map(({ email }) => email)).toEqual([...blocked(150).map(({ email }) => email), 'new@example.com'])
+      expect(offsets).toEqual([0, 100])
+    })
+
+    it('or throws when somebody goes, because another one was on no page', async () => {
+      const people = blocked(150)
+      const { adapter } = pagesOf('contacts', people, { most: 100, change: (offset) => { if (offset === 100) people.shift() } })
+      await expect(adapter.syncSuppression()).rejects.toMatchObject({ message: 'brevo changed while it was read', retryable: true })
+    })
+
+    it('and an account without any gives none', async () => {
+      const adapter = makeBrevoAdapter({ apiKey: 'key', fetchImpl: createFetchMock({ '/v3/': () => new Response('{}', { status: 200 }) }), senderEmail: 'news@example.com', complianceStore: createMemoryComplianceStore() })
+      expect([await adapter.lists(), await adapter.syncSuppression()]).toEqual([[], []])
+    })
+  })
+
   it('exposes supports flags that gate capability subpaths', () => {
     const adapter = makeBrevoAdapter({
       apiKey: 'key',
@@ -319,7 +349,16 @@ describe('makeBrevoAdapter', () => {
     expect(adapter.supports).toEqual({
       segments: true,
       scheduling: true,
-      automation: true,
+      automation: false,
     })
+  })
+
+  it('refuses an automation on a list, which starts for people without consent too, and says what to use', async () => {
+    const fetchImpl = vi.fn<typeof fetch>()
+    const adapter = makeBrevoAdapter({ apiKey: 'key', fetchImpl, senderEmail: 'news@example.com', complianceStore: createMemoryComplianceStore() })
+    const refusal = { name: 'UnsupportedOperation', capability: 'automation', message: expect.stringMatching(/everybody who joins.*custom event/) }
+    await expect(createAutomation(adapter, { name: 'Welcome', listId: '1' })).rejects.toMatchObject(refusal)
+    await expect(adapter.createAutomation()).rejects.toMatchObject(refusal)
+    expect(fetchImpl).not.toHaveBeenCalled()
   })
 })

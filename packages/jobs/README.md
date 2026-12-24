@@ -18,10 +18,13 @@ PostgreSQL through Drizzle, so your project needs `drizzle-orm` too. `/db-poll/l
 | `@openprim/jobs/db-poll/leases` | `npm install drizzle-orm @openprim/db` |
 | `@openprim/jobs/retry` | `npm install drizzle-orm @openprim/db` |
 
+`pushSchema(db)` from `/db-poll` and `/outbox` creates their table, once. With Drizzle Kit, export `jobsTable` and `outboxTable` from
+your schema file instead.
+
 ## Run a job once
 
-A queue can deliver the same job twice. `idempotency` skips the second one. Its `key` is a function of the job, and `store` keeps
-the keys of the jobs that have run:
+A queue can deliver the same job twice. `idempotency` skips the second one and logs that. Its `key` is a function of the job, and
+`store` keeps the keys of the jobs that have run:
 
 ```ts
 import { consume } from '@openprim/jobs/cf-queues'
@@ -31,13 +34,40 @@ await consume(registry, batch, env, {
 })
 ```
 
-The registry asks for the key after the schema has accepted the payload. When the function returns nothing, the job is not
-skipped. With `consume` you can give a text instead, and each message then has the key `text:message ID`. That skips a message
-that comes again, but not the same job in a second message. `JobRunnerDO` needs the function, because its jobs have no ID: with a
-text it runs every job and logs a warning. `dispatch` and `dispatchOutboxRow` run one job per call, so give a text of its own to
-each call, or the function.
+The function gets the payload as the schema returns it, with its new names and defaults, and is not asked when the schema refuses the
+payload. When it returns nothing, the job is not skipped. The key has to be different for each job, or only the first one runs.
 
-Two deliveries at the same moment can both run, so handlers still have to bear a second run.
+With `consume` and `dispatchOutboxRow` the function also gets the ID of the message or the row. `key: (_job, id) => id` skips a
+message that comes again, but not the same job in a second message. The jobs of `JobRunnerDO` have no ID. `dispatch` runs one job
+per call, so there the key can be a text too.
+
+Keep a key for as long as its job can come back. The registry calls `store.mark(key)` without a time, so the store decides:
+
+| Where the job comes from | Keep its key for at least |
+| --- | --- |
+| Cloudflare Queues | The message retention period of the queue, which can be up to 14 days. Add the one of the dead-letter queue if you send its messages back |
+| The outbox | Until `processed_at` is set. From then on the row itself says that it has run |
+| Your own code sends the same job again | The longest time after which it can do so |
+
+A key that goes earlier lets the job run a second time. Two deliveries at the same moment can both run too, so handlers still have
+to bear a second run.
+
+## Send a row of the outbox to the queue
+
+Save the row together with your own change, and send its ID once both are saved:
+
+```ts
+import { enqueueOutbox, insertOutboxRow } from '@openprim/jobs/outbox'
+
+const row = await db.transaction(async (tx) => {
+  await placeOrder(tx, order)
+  return insertOutboxRow(tx, { aggregateType: 'order', aggregateId: order.id, eventType: 'order.placed', payload: { orderId: order.id } })
+})
+context.waitUntil(enqueueOutbox(env.OUTBOX, row.id))
+```
+
+**On Workers, pass the promise to `waitUntil`.** Without it, the sending can be cut off when the request ends. `enqueueOutbox` never
+throws. If the row does not reach the queue, that is logged and the row stays unprocessed, so read such rows from time to time.
 
 ## Jobs that nobody can run
 
@@ -56,8 +86,21 @@ await consume(registry, batch, env, {
 `error.code` is `JOB_TYPE_UNKNOWN` or `JOB_PAYLOAD_INVALID` for these jobs, and `error.cause` has what the schema said. Nobody has
 checked `job.payload` then. A `TerminalJobError` from your own handler arrives in the same place without a code.
 
-`strict: true` throws instead, so the queue tries the job again and an outbox row stays unprocessed. Choose it when a new job type
-can arrive before the code that handles it, and give the queue a limit of attempts and a dead-letter queue.
+`strict: true` logs the job and throws instead, so that it can be tried again. `onTerminalFailure` is not called. Choose it when a new
+job type can arrive before the code that handles it, and make sure that the attempts end:
+
+- **Cloudflare Queues:** give the queue a limit of attempts and a dead-letter queue. Without a dead-letter queue the job is deleted
+  at the limit, and the log is the only trace of it.
+- **The outbox:** `dispatchOutboxRow` throws and leaves the row as it is. Raise `retry_count` in your own code, after the transaction
+  that failed, set `failed_at` at your limit, and do not select rows that have it.
+- **`JobRunnerDO`:** the runner asks `pullNext()` again 1.5 s later. If that returns the same job, all others wait behind it. Count in
+  `pullNext()` how often you have handed a job out, and put it aside at your limit.
+
+The same goes for a handler that throws. `consume` logs that and asks the queue to send the message again.
+
+The log lines name a job by its type and the ID of the message or the row. With `dispatch`, give the ID in `id`. A payload that the
+schema refuses is logged with the names of its top fields, and an error in `consume` with its name. Values, keys and error messages
+stay out of these lines, because they can hold personal data. If you need more, log it in your handler or in `onTerminalFailure`.
 
 ## Scheduled retries and transactional delivery
 
@@ -286,8 +329,8 @@ the `field` at fault. `isJobWakeError` recognizes it by its shape.
 ## Optional database leases
 
 `@openprim/jobs/db-poll/leases` composes the existing native database poller with
-renewable worker ownership and expired-attempt recovery. Register `leasedJobsSchema`, install
-the original jobs table, then run `pushJobLeasesSchema` during explicit database setup.
+renewable worker ownership and expired-attempt recovery. Register `leasedJobsSchema`, create
+the jobs table with `pushSchema` from `/db-poll`, then run `pushJobLeasesSchema` during explicit database setup.
 It adds only `job_lease`; original job storage and old entrypoints are unchanged. Imports of
 only `/db-poll` do not include the optional lease runtime.
 

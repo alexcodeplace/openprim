@@ -161,6 +161,9 @@
           "name": "engine-custom"
         },
         {
+          "name": "links"
+        },
+        {
           "name": "oauth-provider"
         },
         {
@@ -171,6 +174,9 @@
         },
         {
           "name": "otp-email"
+        },
+        {
+          "name": "otp-email/db"
         }
       ]
     },
@@ -211,6 +217,15 @@
           "name": "."
         },
         {
+          "name": "holds"
+        },
+        {
+          "name": "holds/paypal"
+        },
+        {
+          "name": "holds/stripe"
+        },
+        {
           "name": "morning"
         },
         {
@@ -218,6 +233,18 @@
         },
         {
           "name": "paypal"
+        },
+        {
+          "name": "saved"
+        },
+        {
+          "name": "saved/paypal"
+        },
+        {
+          "name": "saved/stripe"
+        },
+        {
+          "name": "store-db"
         },
         {
           "name": "stripe"
@@ -456,6 +483,9 @@
         },
         {
           "name": "reconcile"
+        },
+        {
+          "name": "stripe"
         },
         {
           "name": "testing"
@@ -877,6 +907,9 @@
       "subpaths": [
         {
           "name": "."
+        },
+        {
+          "name": "monthly"
         }
       ]
     },
@@ -939,6 +972,9 @@
         },
         {
           "name": "antispam"
+        },
+        {
+          "name": "receive"
         },
         {
           "name": "store"
@@ -1024,7 +1060,8 @@
       "directory": "packages/i18n-content",
       "description": "Translate your own records field by field, and see which translations are out of date.",
       "deps": [
-        "@openprim/db"
+        "@openprim/db",
+        "@openprim/i18n"
       ],
       "peer": [
         "drizzle-orm"
@@ -1231,6 +1268,12 @@
           "name": "attachments"
         },
         {
+          "name": "batch/postmark"
+        },
+        {
+          "name": "batch/resend"
+        },
+        {
           "name": "brevo"
         },
         {
@@ -1241,6 +1284,9 @@
         },
         {
           "name": "resend"
+        },
+        {
+          "name": "schedule"
         },
         {
           "name": "sendgrid"
@@ -1354,6 +1400,9 @@
         },
         {
           "name": "email"
+        },
+        {
+          "name": "http"
         },
         {
           "name": "inbox"
@@ -1523,6 +1572,9 @@
           "name": "gate"
         },
         {
+          "name": "head"
+        },
+        {
           "name": "hreflang"
         },
         {
@@ -1588,6 +1640,9 @@
         },
         {
           "name": "rbac-triad"
+        },
+        {
+          "name": "store-db"
         }
       ]
     },
@@ -1875,6 +1930,12 @@
       ],
       "subpaths": [
         {
+          "name": "."
+        },
+        {
+          "name": "folder"
+        },
+        {
           "name": "image-dimensions"
         },
         {
@@ -1899,6 +1960,9 @@
           "name": "r2-binding"
         },
         {
+          "name": "s3"
+        },
+        {
           "name": "size-limit"
         },
         {
@@ -1912,6 +1976,9 @@
         },
         {
           "name": "storage-r2"
+        },
+        {
+          "name": "vercel-blob"
         }
       ]
     },
@@ -1959,6 +2026,9 @@
         },
         {
           "name": "error-reporter/testing"
+        },
+        {
+          "name": "errors"
         },
         {
           "name": "fts/rank"

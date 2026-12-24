@@ -1,7 +1,10 @@
+import { askBrevo, brevoFetch, parseBrevoError, type BrevoApiCreds } from './brevo-api.js'
+import { startCheckedCampaign } from './brevo-campaign.js'
+import { deleteFinishedCampaignLists, isKeptName, readAll, type DeletedCampaignLists } from './brevo-lists.js'
 import {
   MarketingProviderError,
   registerMarketingAdapter,
-  sendCampaignThroughCompliance,
+  UnsupportedOperation,
   type Campaign,
   type CampaignStats,
   type ComplianceStore,
@@ -13,7 +16,8 @@ import {
   type SuppressionEntry,
 } from './index.js'
 
-const BREVO_BASE = 'https://api.brevo.com/v3'
+export type { BrevoApiCreds } from './brevo-api.js'
+export type { DeletedCampaignLists } from './brevo-lists.js'
 
 // Maps Brevo's structured blocked-contact reason.code to our SuppressionEntry reason.
 // Keyed on reason.code only — Brevo marks reason.message "not safe for comparison".
@@ -23,11 +27,6 @@ function mapBrevoSuppressionReason(code?: string): SuppressionEntry['reason'] {
   if (c.includes('spam') || c.includes('complaint')) return 'complaint'
   if (c.includes('unsubscrib')) return 'unsubscribe'
   return 'manual'
-}
-
-export type BrevoApiCreds = {
-  apiKey: string
-  fetchImpl?: typeof fetch
 }
 
 export type BrevoCreds = BrevoApiCreds & {
@@ -53,53 +52,21 @@ export type BrevoAdapter = Omit<MarketingAdapter, 'upsertContact'> & {
     opts?: BrevoUpsertContactOpts,
   ): Promise<void>
   createSegment(def: { name: string; listId: number }): Promise<{ id: number; name: string }>
-  scheduleCampaign(campaignId: string | number, scheduledAt: string): Promise<void>
-  createAutomation(def: {
-    name: string
-    listId: string | number
-  }): Promise<{ id: number; name: string }>
+  /** Checks consent now, and not again when Brevo sends. Call it again to check everybody on the campaign's first lists again. */
+  scheduleCampaign(campaignId: string | number, scheduledAt: string, opts: SendCampaignOpts): Promise<SendCampaignResult>
+  /**
+   * Deletes the lists that `sendCampaign` and `scheduleCampaign` made for campaigns that have been sent or are gone. A list that
+   * a campaign still needs stays, and so does one that somebody has renamed. When Brevo can't be read to the end, all stay.
+   */
+  deleteFinishedCampaignLists(): Promise<DeletedCampaignLists>
+  /** Always refused, see `unsupported.automation`. */
+  createAutomation(def?: unknown): Promise<never>
 }
 
-type BrevoErrorBody = {
-  message?: string
-  code?: string
-}
-
-async function brevoFetch(
-  creds: BrevoApiCreds,
-  path: string,
-  init?: RequestInit,
-): Promise<Response> {
-  const fetchImpl = creds.fetchImpl ?? fetch
-  try {
-    return await fetchImpl(`${BREVO_BASE}${path}`, {
-      ...init,
-      headers: {
-        'api-key': creds.apiKey,
-        accept: 'application/json',
-        'content-type': 'application/json',
-        ...(init?.headers ?? {}),
-      },
-    })
-  } catch (err) {
-    throw new MarketingProviderError(
-      err instanceof Error ? err.message : 'brevo fetch failed',
-      'brevo',
-      true,
-      err,
-    )
-  }
-}
-
-async function parseBrevoError(response: Response): Promise<MarketingProviderError> {
-  const body = (await response.json().catch(() => null)) as BrevoErrorBody | null
-  return new MarketingProviderError(
-    body?.message ?? `brevo request failed (${response.status})`,
-    'brevo',
-    response.status >= 500,
-    body,
-  )
-}
+/** What starts an automation: https://developers.brevo.com/reference/create-workflow */
+const NO_AUTOMATION =
+  'brevo starts an automation on a list for everybody who joins it, with or without consent. ' +
+  'Make it in Brevo with a custom event as the trigger, and send the event for people who may get it'
 
 export async function createBrevoDoubleOptInContact(
   creds: BrevoApiCreds,
@@ -120,15 +87,14 @@ export async function createBrevoDoubleOptInContact(
 }
 
 export function makeBrevoAdapter(creds: BrevoCreds): BrevoAdapter {
-  const campaignRecipients = new Map<string, string[]>()
-
   const adapter = {
     name: 'brevo',
     supports: {
       segments: true,
       scheduling: true,
-      automation: true,
+      automation: false,
     } as const,
+    unsupported: { automation: NO_AUTOMATION },
 
     async upsertContact(
       contact: MarketingContact,
@@ -167,6 +133,7 @@ export function makeBrevoAdapter(creds: BrevoCreds): BrevoAdapter {
     },
 
     async createList(name: string): Promise<MarketingList> {
+      if (isKeptName(name)) throw new MarketingProviderError('brevo keeps this list name for the lists of campaigns', 'brevo')
       const response = await brevoFetch(creds, '/contacts/lists', {
         method: 'POST',
         body: JSON.stringify({ name, folderId: 1 }),
@@ -177,10 +144,8 @@ export function makeBrevoAdapter(creds: BrevoCreds): BrevoAdapter {
     },
 
     async lists(): Promise<MarketingList[]> {
-      const response = await brevoFetch(creds, '/contacts/lists?limit=50', { method: 'GET' })
-      if (!response.ok) throw await parseBrevoError(response)
-      const payload = (await response.json()) as { lists?: Array<{ id: number; name: string }> }
-      return (payload.lists ?? []).map((list) => ({ id: String(list.id), name: list.name }))
+      const lists = await readAll<{ id: number; name: string }>(creds, '/contacts/lists', 'lists')
+      return lists.map(({ id, name }) => ({ id: String(id), name }))
     },
 
     async createCampaign(campaign: Omit<Campaign, 'id'>): Promise<Campaign> {
@@ -197,79 +162,11 @@ export function makeBrevoAdapter(creds: BrevoCreds): BrevoAdapter {
       })
       if (!response.ok) throw await parseBrevoError(response)
       const payload = (await response.json()) as { id: number }
-      const created: Campaign = { ...campaign, id: String(payload.id) }
-      campaignRecipients.set(created.id, [])
-      return created
+      return { ...campaign, id: String(payload.id) }
     },
 
     async sendCampaign(campaignId: string, opts: SendCampaignOpts): Promise<SendCampaignResult> {
-      const recipients = campaignRecipients.get(campaignId) ?? []
-      if (recipients.length === 0) {
-        const listResponse = await brevoFetch(
-          creds,
-          `/emailCampaigns/${encodeURIComponent(campaignId)}`,
-          { method: 'GET' },
-        )
-        if (listResponse.ok) {
-          const payload = (await listResponse.json()) as {
-            recipients?: { lists?: number[] }
-          }
-          const listIds = payload.recipients?.lists ?? []
-          const collected: string[] = []
-          for (const listId of listIds) {
-            const contactsResponse = await brevoFetch(
-              creds,
-              `/contacts/lists/${listId}/contacts?limit=50`,
-              { method: 'GET' },
-            )
-            if (!contactsResponse.ok) continue
-            const contactsPayload = (await contactsResponse.json()) as {
-              contacts?: Array<{ email: string }>
-            }
-            for (const contact of contactsPayload.contacts ?? []) {
-              collected.push(contact.email)
-            }
-          }
-          campaignRecipients.set(campaignId, collected)
-        }
-      }
-
-      const resolvedRecipients = campaignRecipients.get(campaignId) ?? []
-      const campaign: Campaign = {
-        id: campaignId,
-        name: campaignId,
-        subject: 'campaign',
-        html: '<p>campaign</p>',
-        listIds: [],
-        region: opts.legal.region,
-      }
-
-      const complianceResult = await sendCampaignThroughCompliance(
-        creds.complianceStore,
-        {
-          campaignId,
-          campaign,
-          legal: opts.legal,
-          recipients: resolvedRecipients,
-          trackingBaseUrl: opts.trackingBaseUrl,
-        },
-        async () => {
-          // Defense-in-depth pre-filter only — Brevo enforces at its send boundary.
-        },
-      )
-
-      if (complianceResult.sent.length === 0) {
-        return complianceResult
-      }
-
-      const response = await brevoFetch(
-        creds,
-        `/emailCampaigns/${encodeURIComponent(campaignId)}/sendNow`,
-        { method: 'POST' },
-      )
-      if (!response.ok) throw await parseBrevoError(response)
-
-      return complianceResult
+      return startCheckedCampaign(creds, campaignId, opts, (path) => askBrevo(creds, 'POST', `${path}/sendNow`))
     },
 
     async campaignStats(campaignId: string): Promise<CampaignStats> {
@@ -301,19 +198,10 @@ export function makeBrevoAdapter(creds: BrevoCreds): BrevoAdapter {
     },
 
     async syncSuppression(): Promise<SuppressionEntry[]> {
-      // limit=50 is a single page; full pagination is deferred/out-of-scope (plan Task 4).
-      const response = await brevoFetch(creds, '/smtp/blockedContacts?limit=50', {
-        method: 'GET',
-      })
-      if (!response.ok) throw await parseBrevoError(response)
-      const payload = (await response.json()) as {
-        contacts?: Array<{
-          email: string
-          blockedAt?: string
-          reason?: { code?: string; message?: string }
-        }>
-      }
-      return (payload.contacts ?? []).map((entry) => ({
+      // 100 is the most at once: https://developers.brevo.com/reference/get-transac-blocked-contacts
+      const blocked = await readAll<{ email: string; blockedAt?: string; reason?: { code?: string } }>(
+        creds, '/smtp/blockedContacts', 'contacts', { limit: 100 })
+      return blocked.map((entry) => ({
         email: entry.email,
         reason: mapBrevoSuppressionReason(entry.reason?.code),
         suppressedAt: entry.blockedAt ?? '',
@@ -330,24 +218,15 @@ export function makeBrevoAdapter(creds: BrevoCreds): BrevoAdapter {
       return { id: payload.id, name: def.name }
     },
 
-    async scheduleCampaign(campaignId: string | number, scheduledAt: string): Promise<void> {
-      const id = typeof campaignId === 'string' ? campaignId : String(campaignId)
-      const response = await brevoFetch(creds, `/emailCampaigns/${id}`, {
-        method: 'PUT',
-        body: JSON.stringify({ scheduledAt }),
-      })
-      if (!response.ok) throw await parseBrevoError(response)
+    async scheduleCampaign(campaignId: string | number, scheduledAt: string, opts: SendCampaignOpts): Promise<SendCampaignResult> {
+      if (!opts?.legal) throw new MarketingProviderError('brevo needs opts.legal to schedule a campaign, because it checks who may get it', 'brevo')
+      return startCheckedCampaign(creds, String(campaignId), opts, (path) => askBrevo(creds, 'PUT', path, { scheduledAt }))
     },
 
-    async createAutomation(def: { name: string; listId: string | number }) {
-      const listId = typeof def.listId === 'string' ? Number.parseInt(def.listId, 10) : def.listId
-      const response = await brevoFetch(creds, '/automations', {
-        method: 'POST',
-        body: JSON.stringify({ name: def.name, listIds: [listId] }),
-      })
-      if (!response.ok) throw await parseBrevoError(response)
-      const payload = (await response.json()) as { id: number }
-      return { id: payload.id, name: def.name }
+    deleteFinishedCampaignLists: () => deleteFinishedCampaignLists(creds),
+
+    async createAutomation() {
+      throw new UnsupportedOperation('automation', NO_AUTOMATION)
     },
   }
 

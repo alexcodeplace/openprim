@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ContentEntry, ContentInput, ContentVisibility, EntityRef } from '@openprim/content'
 import type { ContentClient } from './client.js'
+import { withDates } from './dates.js'
 import { ContentEntryNotSavedError } from './errors.js'
 
 function entryToInput(ref: ContentEntry): ContentInput {
@@ -58,11 +59,11 @@ export function useContentEntry(client: ContentClient, ref: ContentEntry | null)
     async (input?: ContentInput) => {
       const payload = input ?? draft
       const saved = await run(() => clientRef.current.put(payload))
-      if (saved) {
-        setEntry(saved)
-        setDraft(entryToInput(saved))
-      }
-      return saved
+      if (!saved) return saved
+      const next = withDates(saved)
+      setEntry(next)
+      setDraft(entryToInput(next))
+      return next
     },
     [draft, run],
   )

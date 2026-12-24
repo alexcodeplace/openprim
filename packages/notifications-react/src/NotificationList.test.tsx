@@ -41,6 +41,34 @@ describe('NotificationList', () => {
     expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull()
   })
 
+  it('says that loading failed, not that there is nothing, and tries again', async () => {
+    const list = vi.fn<NotificationClient['list']>().mockRejectedValueOnce(new Error('offline')).mockResolvedValue({ items: [rec('a')] })
+    const client: NotificationClient = { list, unreadCount: vi.fn(async () => 1), markRead: vi.fn(async () => {}) }
+    render(<NotificationList client={client} emptyState={<div>nothing here</div>} />)
+    expect((await screen.findByRole('alert')).textContent).toBe("Your notifications couldn't be loaded.")
+    expect(screen.queryByText('nothing here')).toBeNull()
+    const tryAgain = screen.getByRole('button', { name: 'Try again' })
+    tryAgain.focus()
+    fireEvent.click(tryAgain)
+    const item = await screen.findByText('title-a')
+    // The keyboard stays at the list, and doesn't start again at the top of the page.
+    expect(document.activeElement).not.toBe(document.body)
+    expect(document.activeElement?.contains(item)).toBe(true)
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('says that "Mark read" failed, until it works', async () => {
+    // An error that nobody handles makes the whole test run fail.
+    const markRead = vi.fn<NotificationClient['markRead']>().mockRejectedValueOnce(new Error('offline')).mockResolvedValue()
+    const client: NotificationClient = { list: vi.fn(async () => ({ items: [rec('a')] })), unreadCount: vi.fn(async () => 1), markRead }
+    render(<NotificationList client={client} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Mark read: title-a' }))
+    expect((await screen.findByRole('alert')).textContent).toBe("That didn't work. Please try again.")
+    expect(screen.getByText('title-a')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Mark read: title-a' }))
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+  })
+
   it('has a polite (not assertive) live region', async () => {
     const client: NotificationClient = { list: vi.fn(async () => ({ items: [rec('a')] })), unreadCount: vi.fn(async () => 1), markRead: vi.fn(async () => {}) }
     const { container } = render(<NotificationList client={client} />)

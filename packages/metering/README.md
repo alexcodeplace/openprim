@@ -27,11 +27,32 @@ const policies: PolicyStore = {
 }
 const metering = createMetering({ db, policies })
 
+declare function sendCampaign(): Promise<number> // your own code: sends at most 50 emails
+
+await metering.use({ account: 'acme', meter: 'emails', units: 50n, idempotencyKey: 'campaign-1' }, async () => {
+  const sent = await sendCampaign()
+  return BigInt(sent) // the rest is free again. Return nothing when it used all of them
+})
+```
+
+- **When the work throws, nothing is counted,** and you can try again with the same key. If it can stop halfway, catch the error and
+  return what it used until then.
+- **Once it has succeeded, it never runs again under this key.** A second call gets the same result without doing the work.
+- A second call while the work is running throws `ReservationConflictError`. If a try never ends, for example after a crash, another one
+  can start after five minutes. The units stay held until it does, or until `expireStale` runs. Set `maxMs` if your work can take longer.
+- Without a plan it throws `EntitlementDeniedError`, and when too little is left `QuotaExhaustedError`, both before the work starts. If
+  the work returns more than the plan has left, it throws `QuotaExhaustedError` too, and is counted up to the limit.
+
+## Work that outlives a request
+
+Hold the units first, and count them when the work is done:
+
+```ts
 const reservation = await metering.reserve({
   subject: { tenantId: 'acme', account: 'acme' },
   meter: 'emails',
   units: 50n,
-  idempotencyKey: 'campaign-1', // the same key again returns the same reservation
+  idempotencyKey: 'campaign-2', // the same key again returns the same reservation
   expiresAt: new Date(Date.now() + 60_000),
 })
 // Do the work, then record what it really used. The rest is released.
@@ -40,4 +61,5 @@ await metering.commit(reservation.id, 42n)
 
 The example runs on PGlite, a Postgres that lives inside your process. In production, use another client from `@openprim/db`.
 
-You'll write the `PolicyStore`, which looks up the customer's plan. A reservation counts toward the limit until you commit or release it. Call `expireStale` from a scheduled job to clear old ones.
+You'll write the `PolicyStore`, which looks up the customer's plan. If your plans are in `@openprim/entitlements` and the limits
+are per calendar month, use `monthlyLimits` from `@openprim/entitlements/monthly` instead. A reservation counts toward the limit until you commit or release it. Call `expireStale` from a scheduled job to clear old ones.

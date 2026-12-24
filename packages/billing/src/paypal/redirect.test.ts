@@ -7,12 +7,13 @@ import type { PayoutRequest } from '../payouts.js'
 const TARGET = 'https://redirect-target.invalid/landing'
 const moved = (status: number) => new Response(null, { status, headers: { location: TARGET } })
 
-function provider(answer: (url: string, init?: RequestInit) => Response) {
+const token = () => Response.json({ access_token: 'fixture-token', expires_in: 3600 })
+function provider(answer: (url: string, init?: RequestInit) => Response, signIn = token) {
   const calls: Array<{ url: string; init?: RequestInit }> = []
   const fetcher = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
     calls.push({ url, ...(init ? { init } : {}) })
-    if (url.endsWith('/v1/oauth2/token')) return Response.json({ access_token: 'fixture-token', expires_in: 3600 })
+    if (url.endsWith('/v1/oauth2/token')) return signIn()
     return answer(url, init)
   }) as unknown as typeof fetch
   return { client: new PaypalProvider({ clientId: 'fixture', clientSecret: 'fixture', webhookId: 'fixture', apiBaseUrl: 'https://api-m.sandbox.paypal.com', fetch: fetcher }), calls }
@@ -21,6 +22,12 @@ function provider(answer: (url: string, init?: RequestInit) => Response) {
 const settle = (promise: Promise<unknown>) => promise.then(value => ({ value }), (error: unknown) => ({ error }))
 
 describe('PayPal redirect answers', () => {
+  it.each([301, 302, 303, 307, 308])('a sign-in answered %s fails, and the client secret goes nowhere else', async status => {
+    const { client, calls } = provider(() => Response.json({}), () => moved(status))
+    expect(await settle(client.getSubscription('I-ABCDEF123456'))).toMatchObject({ error: { name: 'PaypalApiError', status } })
+    expect(calls.map(call => [call.url, call.init?.redirect])).toEqual([['https://api-m.sandbox.paypal.com/v1/oauth2/token', 'manual']])
+  })
+
   it.each([301, 302, 307, 308])('a payout answered %s is not submitted and the Location is never requested', async status => {
     const request: PayoutRequest = { payoutId: '6a293db4-c26e-444a-a421-c77817b1a2dd', amountMinor: 5031n, currency: 'USD', recipient: { kind: 'email', id: 'member@example.test' } }
     const { client, calls } = provider(() => moved(status))
@@ -47,5 +54,20 @@ describe('PayPal redirect answers', () => {
     expect(refund).toHaveLength(1)
     expect(refund[0]!.init?.redirect).toBe('manual')
     expect(calls.some(call => call.url.startsWith(TARGET))).toBe(false)
+  })
+})
+
+describe('PayPal that does not answer', () => {
+  it('has 15 seconds for a request', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    try {
+      const { client, calls } = provider(() => new Promise<Response>(() => {}) as unknown as Response)
+      const outcome = settle(client.getSubscription('I-ABCDEF123456'))
+      while (calls.length < 2) await new Promise((resolve) => setImmediate(resolve))
+      await vi.advanceTimersByTimeAsync(15_000)
+      expect(await outcome).toMatchObject({ error: { name: 'OutboundFetchError', code: 'deadline' } })
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

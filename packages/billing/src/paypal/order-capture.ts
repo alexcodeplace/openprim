@@ -40,18 +40,18 @@ export type PaypalCaptureResult =
   /** PayPal holds the payment, or its answer was lost. Ask again later with the same request. */
   | { kind: 'pending'; chargeKey: string; providerRef: string }
 
-const ORDER_ID = /^[A-Z0-9]{1,36}$/
-const TOOK_MONEY = new Set(['COMPLETED', 'PARTIALLY_REFUNDED', 'REFUNDED'])
-const TOOK_NOTHING = new Set(['DECLINED', 'DENIED', 'FAILED'])
+export const ORDER_ID = /^[A-Z0-9]{1,36}$/
+export const TOOK_MONEY = new Set(['COMPLETED', 'PARTIALLY_REFUNDED', 'REFUNDED'])
+export const TOOK_NOTHING = new Set(['DECLINED', 'DENIED', 'FAILED'])
 /** The buyer can still pay this order, after another visit to PayPal. */
-const BUYER_MUST_ACT = new Set([
+export const BUYER_MUST_ACT = new Set([
   'ORDER_NOT_APPROVED',
   'PAYER_ACTION_REQUIRED',
   'INSTRUMENT_DECLINED',
   'REDIRECT_PAYER_FOR_ALTERNATE_FUNDING',
 ])
 /** PayPal takes no money for this order any more. An issue that is not listed stays a PaypalApiError. */
-const CANNOT_BE_PAID = new Set([
+export const CANNOT_BE_PAID = new Set([
   'COMPLIANCE_VIOLATION',
   'DOMESTIC_TRANSACTION_REQUIRED',
   'MAX_NUMBER_OF_PAYMENT_ATTEMPTS_EXCEEDED',
@@ -143,7 +143,7 @@ async function readAgain(client: PaypalClient, asked: PaypalCaptureRequest): Pro
 type Money = { amountMinor: bigint; currency: string }
 
 /** `charge` puts one purchase unit in an order and names it after the charge. Returns what that unit costs. */
-function orderTotal(order: PaypalOrder, asked: PaypalCaptureRequest, merchantId: string | undefined): Money {
+export function orderTotal(order: PaypalOrder, asked: Pick<PaypalCaptureRequest, 'chargeKey' | 'providerRef'>, merchantId: string | undefined): Money {
   const [unit, ...others] = order.purchase_units ?? []
   if (order.id !== asked.providerRef || !unit || others.length > 0 || unit.custom_id !== asked.chargeKey) {
     throw new PaypalPayloadError(`PayPal order ${asked.providerRef} was not made for charge "${asked.chargeKey}"`)
@@ -224,13 +224,13 @@ function askBuyer({ chargeKey, providerRef }: PaypalCaptureRequest, approvalUrl:
   return { kind: 'requires_client_action', chargeKey, providerRef, clientSecret: approvalUrl }
 }
 
-function issuesOf(error: unknown): string[] {
+export function issuesOf(error: unknown): string[] {
   if (!(error instanceof PaypalApiError)) return []
   const details = (error.body as { details?: unknown } | null)?.details
   return Array.isArray(details) ? details.map((detail: { issue?: unknown } | null) => String(detail?.issue)) : []
 }
 
 /** PayPal refused the request and did nothing. 408 and 409 leave open what another request does. */
-function isRefusal(error: unknown): boolean {
+export function isRefusal(error: unknown): boolean {
   return error instanceof PaypalApiError && error.status >= 400 && error.status < 500 && error.status !== 408 && error.status !== 409
 }

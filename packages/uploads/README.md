@@ -2,7 +2,71 @@
 
 More on the package page: [openprim.net/packages/uploads](https://openprim.net/packages/uploads)
 
-Validation leaves and thin R2 adapters for Workers hosts. Each capability is a separate subpath — no root export.
+Takes pictures from a browser, checks what they really are, and keeps them where you want.
+
+## Uploads from the browser
+
+The browser sends the file straight to your storage, so it does not pass through your server:
+
+```ts
+import { createUploads } from '@openprim/uploads'
+
+const uploads = createUploads({ storage, secret: env.UPLOAD_SECRET }) // openssl rand -hex 32
+
+// 1. The browser asks for a place. It sends file.type and file.size.
+const { ticket, url, headers } = await uploads.start({
+  userId, type, size,
+  accept: ['image/png', 'image/jpeg'],
+  maxBytes: 5_000_000,
+  quota: { used, limit }, // in bytes
+})
+
+// 2. In the browser
+await fetch(url, { method: 'PUT', headers, body: file })
+
+// 3. The browser sends the ticket back.
+const logo = await uploads.finish(ticket, { userId, folder: 'logos', keep: (file) => saveLogo(file) })
+// { uploadId, key, type, size, width, height }
+```
+
+`finish` copies the file to a name that nobody can guess, because the address of `start` takes files until its time is over. It checks the
+size and the type of the copy, and then calls `keep`. When a check or `keep` fails, both files are deleted and you get the error.
+
+- **Take `userId` from the session,** never from the request.
+- **Give `uploadId` a unique column in your table.** One ticket then saves one file, also when `finish` is called twice or the browser sends
+  another file while the address still works.
+- **For an exact quota, count and save in one step inside `keep`.** Somebody can start several uploads while there is room for one.
+- The bucket needs a CORS rule for your site: the method `PUT` and the headers `content-type` and `if-none-match`.
+- Set a lifecycle rule that deletes files in `uploads/` after a day, for uploads that nobody finished.
+- It takes JPEG, PNG, WebP, AVIF and GIF. `width` and `height` are null for AVIF and GIF.
+- What a visitor does wrong is an `UploadError` (`isUploadError`) with a `code`, such as `too_large`, `wrong_type` or `quota`.
+
+`storage` is `s3`, or `createR2Storage` with `presign`. They are described under "Where files are kept".
+
+## A picture through your own server
+
+Simpler, for small files, and it works with every store:
+
+```ts
+const uploads = createUploads({ storage }) // no secret needed
+
+export async function POST(request: Request) {
+  const user = await requireUser(request) // your own check, also of where the request comes from
+  const picture = await uploads.receive(request, {
+    folder: 'media',
+    accept: ['image/png', 'image/jpeg', 'image/webp'],
+    maxBytes: 5_000_000,
+    quota: { used, limit },
+    keep: (file, fields) => saveMedia({ ...file, alt: fields.alt, userId: user.id }),
+  })
+  return Response.json(picture, { status: 201 }) // { key, type, size, width, height }
+}
+```
+
+The browser sends the file itself as the body, or a form with one file. The texts of the form arrive in `fields`, up to 64 KiB
+together. A request without a
+`content-length` is refused before it is read, the type comes from the bytes, and when `keep` fails the file is deleted. The file is read into
+memory, a form up to three times, so keep `maxBytes` small.
 
 ## Subpaths
 
@@ -12,8 +76,61 @@ Validation leaves and thin R2 adapters for Workers hosts. Each capability is a s
 - `uploads/quota` — pure `checkStorageQuota(used, req, limit)`
 - `uploads/presign-s3compat` — `presignR2Put` via aws4fetch (peer)
 - `uploads/r2-binding` — `putObject` over native `R2Bucket`
+- `uploads/s3`, `uploads/folder`, `uploads/vercel-blob`, `uploads/storage-r2`, `uploads/storage-postgres` — where files are kept
+
+## Where files are kept
+
+Every store has the same calls, so an app can use a folder on one server and S3 on another:
+
+```ts
+import { folder } from '@openprim/uploads/folder'
+import { s3 } from '@openprim/uploads/s3'
+
+const storage = env.S3_ENDPOINT
+  ? s3({ endpoint: env.S3_ENDPOINT, region: 'eu-central-1', bucket: 'media', accessKeyId, secretAccessKey })
+  : folder('/data/media')
+
+await storage.put('logos/acme.png', bytes, { contentType: 'image/png' })
+const file = await storage.get('logos/acme.png') // { body, size, contentType, etag, … }, or null
+```
+
+| Import | Keeps files in | Install | A browser can send files straight to it |
+| --- | --- | --- | --- |
+| `s3` from `/s3` | Amazon S3, Cloudflare R2, MinIO, Backblaze B2, Hetzner and others that speak S3 | `npm install aws4fetch` | Yes |
+| `createR2Storage` from `/storage-r2` | R2, through the binding of a Worker | `npm install aws4fetch` | Yes, with `presign` |
+| `folder` from `/folder` | A folder of your own server | | No |
+| `vercelBlob` from `/vercel-blob` | A private store of Vercel Blob | `npm install @vercel/blob` | No |
+| `createPostgresStorage` from `/storage-postgres` | Your Postgres | `npm install drizzle-orm` | No |
+| `createMemoryStorage` from `/storage-memory` | Memory, for tests | | No |
+
+- **S3:** `endpoint` is the address without the bucket. R2 wants the region `auto`. S3 has to know the size of a file first, so a stream is
+  read into memory, up to `maxStreamBytes` (64 MiB). A `Blob` or bytes are sent as they are.
+- **A folder:** what is on the disk is a record with the type and size in front of the bytes, so read it with `get` and not with a web server.
+  Several servers can share the folder when they share the disk. `list` opens every file, which takes a while with many thousands.
+  When the server stops in the middle of an upload, a file that ends in `.tmp` stays in the folder. You can delete those that are a day old.
+- **Vercel:** pass the package itself: `import * as blob from '@vercel/blob'`, then `vercelBlob(blob)`. A name can't have `?`, `#`, `%`, `\` or
+  `//` in it, because Vercel puts it into an address as it is.
+- Without a `contentType`, these three save `application/octet-stream`. They never take the type from a `Blob`, because the browser wrote it.
+
+A folder and a private store have no public address, so the file goes out through a route of yours, after your check of who may see it:
+
+```ts
+const file = await storage.get(key)
+if (!file) return new Response(null, { status: 404 })
+return new Response(file.body, {
+  headers: { 'content-type': file.contentType ?? 'application/octet-stream', 'x-content-type-options': 'nosniff' },
+})
+```
+
+The browser shows a file as the type that you saved. So save the type that you found in the bytes, as `createUploads` does, and never the one
+that the visitor named: a page or an SVG would run as part of your site.
+
+A store of your own needs `put`, `get`, `head`, `delete` and `list` (`ObjectStorageAdapter` from `/storage`). `readRange` and `copy` are optional,
+and save time with large files.
 
 ## Direct-PUT bypass contract
+
+`createUploads` does all of this. Read on when you write the steps yourself.
 
 A presigned browser PUT uploads straight to R2; the worker never sees the bytes. So the URL has to carry the limits, and the
 file is checked afterwards.
@@ -41,7 +158,11 @@ await storage.delete(staged)
 ```
 
 This reads the whole file into memory, which suits images. Copy a large file with your provider's copy call first, and check the
-copy with range reads. Delete staged files that nobody confirmed, for example with a lifecycle rule on `uploads/`.
+copy with range reads. Give that call the content type that you found and your own `Cache-Control` and `Content-Disposition`, because
+a copy keeps the headers of the staged file, and those come from the client. In the S3 API, `MetadataDirective: 'REPLACE'` does that.
+
+**Set a lifecycle rule on `uploads/` that deletes old files.** The URL works until it expires, so the staged key can be filled again
+after `delete`, and some uploads are never confirmed.
 
 | A signed PUT holds on to | |
 | --- | --- |

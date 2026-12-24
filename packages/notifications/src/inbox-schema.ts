@@ -43,3 +43,23 @@ CREATE INDEX IF NOT EXISTS ${table}_user_keyset_idx ON ${table} (user_id, create
 CREATE INDEX IF NOT EXISTS ${table}_user_unread_idx ON ${table} (user_id) WHERE read_at IS NULL;
 `.trim()
 }
+
+/** The table for D1, one statement each, for a migration file. `pushSchema` runs them for you. */
+export function notificationsD1Sql(): readonly string[] {
+  return [
+    `CREATE TABLE IF NOT EXISTS notifications (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  id TEXT NOT NULL UNIQUE,
+  user_id TEXT NOT NULL,
+  title TEXT NOT NULL,
+  body TEXT,
+  href TEXT,
+  kind TEXT,
+  created_at_ms INTEGER NOT NULL,
+  created_at TEXT NOT NULL,
+  read_at TEXT
+)`,
+    'CREATE INDEX IF NOT EXISTS notifications_user_keyset_idx ON notifications (user_id, created_at_ms, seq)',
+    'CREATE INDEX IF NOT EXISTS notifications_user_unread_idx ON notifications (user_id) WHERE read_at IS NULL',
+  ]
+}

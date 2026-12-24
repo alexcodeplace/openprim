@@ -12,12 +12,14 @@ export {
   VendorNotFoundError,
   VendorProductNotFoundError,
   VendorStateError,
+  VendorTermsError,
   isCommissionRateError,
   isVendorAlreadyExistsError,
   isVendorAuthorizationError,
   isVendorNotFoundError,
   isVendorProductNotFoundError,
   isVendorStateError,
+  isVendorTermsError,
 } from './errors.js'
 export { MarketplaceMigrateError, isMarketplaceMigrateError, pushSchema } from './migrate.js'
 export { getVendorOrders } from './orders.js'

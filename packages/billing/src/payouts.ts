@@ -1,6 +1,20 @@
 /** Provider-neutral, opt-in outgoing payouts. The host owns durable approval and reservation. */
 import { idempotencyKey } from './index.js'
 
+/** What a visitor may know. The other codes stay inside. */
+const PUBLIC_PAYOUT: Partial<Record<string, number>> = {
+  PAYOUT_INVALID_INPUT: 422,
+  PAYOUT_UNSUPPORTED_CURRENCY: 422,
+  PAYOUT_UNSUPPORTED_RECIPIENT: 422,
+  PAYOUT_NOT_FOUND: 404,
+  PAYOUT_INACTIVE_ENROLLMENT: 409,
+  PAYOUT_BELOW_THRESHOLD: 409,
+  PAYOUT_APPROVAL_REQUIRED: 409,
+  PAYOUT_ALREADY_SENT: 409,
+  PAYOUT_FUNDS_CHANGED: 409,
+  PAYOUT_INVALID_STATE: 409,
+}
+
 export type PayoutErrorCode =
   | 'PAYOUT_INVALID_INPUT' | 'PAYOUT_INVALID_RESPONSE' | 'PAYOUT_UNSUPPORTED_CURRENCY'
   | 'PAYOUT_UNSUPPORTED_RECIPIENT' | 'PAYOUT_NOT_FOUND' | 'PAYOUT_INACTIVE_ENROLLMENT'
@@ -9,6 +23,7 @@ export type PayoutErrorCode =
   | 'PAYOUT_SENT_AFTER_RELEASE'
 
 export class PayoutError extends Error {
+  get publicError() { return { code: this.code, status: PUBLIC_PAYOUT[this.code] } }
   readonly _payoutError = 'PayoutError' as const
   override readonly name = 'PayoutError'
   constructor(readonly code: PayoutErrorCode) { super(code) }
