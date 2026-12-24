@@ -6,10 +6,11 @@ import { registerFieldGroups } from './groups.js'
 import { pushSchema } from './migrate.js'
 import { makePgHarness } from './pg-harness.js'
 import type { FieldsChange } from './record-change.js'
-import { saveBlocks } from './record-options.js'
+import { recordOptions, saveBlocks } from './record-options.js'
+import { getValues } from './record-values.js'
 import { canonicalFieldGroupHash, type FieldGroup } from './schema.js'
 import { fieldsRecursiveEavForwardMigrationSql } from './migrations/recursive-eav.js'
-import { fieldsRuntimeMigrationSql } from './revisions.js'
+import { captureFieldsRevision, fieldsRuntimeMigrationSql, restoreFieldsRevision } from './revisions.js'
 import {
   DEFAULT_BLOCK_POLICY,
   EMPTY_BLOCK_DOCUMENT_VERSION,
@@ -165,6 +166,33 @@ describe.each(await bothDatabases())('the blocks of a record on %s', (_name, { d
 
     const changed = await save(page.version, [offer('b', 2, { price: 10, note: 'Moved' }, offer('c', 2, {})), offer('a', 2, { price: 5, note: 'Up to date' })])
     expect((await save(changed.version, [offer('a', 2, { price: 6 })], system)).document.roots).toMatchObject([{ id: 'a', fieldGroups: [{ values: { price: 6 } }] }])
+  })
+
+  it('goes back to blocks with the read-only values of today, or with their defaults when a block or row is gone', async () => {
+    const writer = { userId: 'writer', capabilities: ['fields.edit'] }, ref = { type: 'content', id: 'entry-4' }
+    const rating = { key: 'rating', name: 'rating', label: 'Rating', type: 'number', readOnly: true, defaultValue: 3, settings: {} } as const
+    const note = { key: 'note', name: 'note', label: 'Note', type: 'text', settings: {} } as const
+    await registerFieldGroups(db, [{ ...group, key: 'block_reviews', title: 'Reviews', fields: [rating, note, { key: 'rows', name: 'rows', label: 'Rows', type: 'repeater', settings: { fields: [rating, note] } }] }])
+    const codeBlocks = [defineFieldBlock({ key: 'review', title: 'Review', fieldGroupKeys: ['block_reviews'], supports: { innerBlocks: true } })]
+    const review = (id: string, values: object, ...children: InlineBlockNode[]): InlineBlockNode =>
+      ({ kind: 'inline', id, type: 'review', blockDefinitionRevision: 1, fieldGroups: [{ groupKey: 'block_reviews', definitionRevision: 1, values: { ...values } }], children })
+    const row = (rowId: string, rating: number) => ({ rowId, values: { rating } })
+    const next = async () => ({ ref, expectedVersion: (await getValues(db, ref)).version, operationId: crypto.randomUUID(), parentRevisionId: 'r' })
+    const page = async () => (await getBlockDocument(db, writer, { ref }, recordOptions()))!.document.roots
+    const save = (version: string, roots: InlineBlockNode[]) => saveBlocks(db, system, { ref, document: { version: 1, roots }, version, parentRevisionId: 'r' }, { codeBlocks })
+
+    const before = [review('a', { rating: 5, note: 'Old', rows: [row('x', 5), row('y', 4)] }, review('b', { rating: 5 })), review('c', { rating: 5, note: 'Back' })]
+    const first = await save(EMPTY_BLOCK_DOCUMENT_VERSION, before)
+    const { id: revisionId } = await captureFieldsRevision(db, writer, await next(), recordOptions())
+    await save(first.version, [review('b', { rating: 6 }), review('a', { rating: 8, note: 'New', rows: [row('x', 9)] })])
+
+    const command = { ...await next(), revisionId }, restored = await restoreFieldsRevision(db, writer, command, recordOptions()), at = 'fieldGroups.block_reviews'
+    expect(restored.kept).toEqual([`roots.0.${at}.rating`, `roots.0.${at}.rows.0.rating`, `roots.0.${at}.rows.1.rating`, `roots.0.children.0.${at}.rating`, `roots.1.${at}.rating`])
+    expect(await page()).toEqual([review('a', { rating: 8, note: 'Old', rows: [row('x', 9), row('y', 3)] }, review('b', { rating: 6 })), review('c', { rating: 3, note: 'Back' })])
+    expect(await restoreFieldsRevision(db, writer, command, recordOptions())).toEqual(restored)
+
+    expect(await restoreFieldsRevision(db, system, { ...await next(), revisionId }, recordOptions())).toMatchObject({ kept: [] })
+    expect(await page()).toEqual(before)
   })
 })
 
