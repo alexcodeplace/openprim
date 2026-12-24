@@ -11,6 +11,13 @@ export interface CallOptions {
    * nobody is. What you set on `answer`, such as the cookie of a renewed session, reaches the browser.
    */
   actor(answer: Headers): Actor | null | Promise<Actor | null>
+  /**
+   * Who has this API key, for the programs of your customers: `(key) => keyActor(keys, key)` with `@openprim/auth`. Null when it does not work.
+   *
+   * A request with `Authorization: Bearer <key>` then belongs to the key alone. `actor` is not asked, so its cookies count for nothing, and it may
+   * come from anywhere. Without `key`, and for every request without that header, a change has to come from your own website.
+   */
+  key?(key: string): Actor | null | Promise<Actor | null>
   /** What people read, by the code of the error. English unless you say otherwise. */
   texts?: Readonly<Record<string, string>>
   /** Gets what broke inside. `console.error` unless you say otherwise. */
@@ -28,6 +35,7 @@ export interface Call {
 const TEXTS = {
   INTERNAL: 'Something went wrong. Please try again.',
   INVALID_SESSION: 'Please sign in.',
+  INVALID_KEY: 'This API key does not work.',
   PERMISSION_DENIED: 'You may not do this.',
   WRONG_ORIGIN: 'This has to be done on our own website.',
   METHOD_NOT_ALLOWED: 'This address does not do that.',
@@ -140,11 +148,14 @@ export async function handleCalls(
       answer.set('allow', 'GET, POST')
       throw refusal('METHOD_NOT_ALLOWED', 405)
     }
-    if (method === 'POST' && !isSameOrigin(request.headers, origins)) throw refusal('WRONG_ORIGIN', 403)
+    // A browser never adds a key by itself, as it does with cookies. Only this scheme: it does add `Basic`.
+    const key = options.key && /^Bearer +(\S+)$/i.exec(request.headers.get('authorization')?.trim() ?? '')?.[1]
+    if (method === 'POST' && !key && !isSameOrigin(request.headers, origins)) throw refusal('WRONG_ORIGIN', 403)
     const call = Object.hasOwn(calls, name) ? calls[name] : undefined
     // A change never runs by GET, because another website can send one.
     if (call?.method !== method) throw refusal('NOT_OFFERED', 404)
-    const actor = await options.actor(answer)
+    const actor = key ? await options.key!(key) : await options.actor(answer)
+    if (key && !actor?.userId) throw refusal('INVALID_KEY', 401)
     if (!actor?.userId && !call.open) throw refusal('INVALID_SESSION', 401)
     const input = method === 'GET' ? parse(query.get('input') ?? '{}') : await readBody(request, maxBytes)
     return Response.json({ [name]: await call.run(input, actor?.userId ? actor : null) ?? null }, { headers: answer })
