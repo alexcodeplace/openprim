@@ -32,4 +32,4 @@ const { qty } = await getOnHand(db, { tenantId, itemId }) // '7'
 
 The example runs on PGlite, a Postgres that lives inside your process. In production, use another client from `@openprim/db`.
 
-`transferStock`, `recordCount`, `getValuation` and `getCogs` handle transfers, counts, stock value and cost of goods. `getCogs` counts sales and goods that a count found missing, but no transfers or adjustments. Pick weighted average or FIFO when you create an item, and read `tenantId` from the session. To hold items during checkout, use [`@openprim/commerce-inventory`](https://www.npmjs.com/package/@openprim/commerce-inventory).
+`transferStock`, `recordCount`, `getValuation` and `getCogs` handle transfers, counts, stock value and cost of goods. `getCogs` counts sales and goods that a count found missing, but no transfers or adjustments. Extra goods that a count finds raise the stock value, and don't lower the cost. Pick weighted average or FIFO when you create an item, and read `tenantId` from the session. To hold items during checkout, use [`@openprim/commerce-inventory`](https://www.npmjs.com/package/@openprim/commerce-inventory).

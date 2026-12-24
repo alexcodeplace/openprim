@@ -34,12 +34,15 @@ export async function getCogs(
     SELECT item_id,
            COALESCE(SUM(COALESCE(cogs_amount, -ROUND(qty_delta * unit_cost, 4))), 0)::numeric AS total
     FROM stock_movement AS movement
+    -- What a correction or a reversal belongs to: its reference, or its ID when it has none.
+    CROSS JOIN LATERAL (
+      SELECT regexp_replace(split_part(COALESCE(movement.holder_ref, movement.id::text), ':trueup:', 1), '(:reversed)+$', '') AS reference
+    ) AS original
     WHERE tenant_id = ${input.tenantId}::uuid
       AND occurred_at BETWEEN ${input.from.toISOString()}::timestamptz AND ${input.to.toISOString()}::timestamptz
       AND (
         kind = 'issue'
         OR (
-          -- Corrections and reversals carry the reference of what they belong to.
           (kind = 'count_variance' OR (kind = 'adjust' AND holder_ref ~ '(:trueup:.*|:reversed)$'))
           AND EXISTS (
             SELECT 1
@@ -47,11 +50,17 @@ export async function getCogs(
             WHERE sale.tenant_id = movement.tenant_id
               AND sale.item_id = movement.item_id
               AND sale.location_id = movement.location_id
-              AND (sale.kind = 'issue' OR (sale.kind = 'count_variance' AND sale.qty_delta < 0))
-              AND COALESCE(sale.holder_ref, sale.id::text) = regexp_replace(
-                split_part(COALESCE(movement.holder_ref, movement.id::text), ':trueup:', 1),
-                '(:reversed)+$',
-                ''
+              AND (
+                sale.kind = 'issue'
+                OR (sale.kind = 'count_variance' AND sale.qty_delta < 0)
+                -- Goods that came in were taken back after they were sold, so the correction belongs to that sale.
+                OR (sale.qty_delta > 0 AND movement.holder_ref LIKE '%:reversed:trueup:%')
+              )
+              AND (
+                sale.holder_ref = original.reference
+                OR (sale.holder_ref IS NULL AND sale.id = CASE
+                  WHEN original.reference ~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' THEN original.reference::uuid
+                END)
               )
           )
         )

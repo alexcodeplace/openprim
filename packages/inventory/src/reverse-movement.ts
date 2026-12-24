@@ -3,7 +3,7 @@ import type { Database, PostgresTransaction } from '@openprim/db'
 import { MovementNotFoundError } from './errors.js'
 import type { InventorySchema } from './schema.js'
 import type { Movement, MovementResult } from './types.js'
-import { postMovement } from './internal/post-movement.js'
+import { findUncovered, lockPosition, postMovement, readOnHand } from './internal/post-movement.js'
 import { mapMovement, numericValue, withInventoryTransaction } from './internal/public-helpers.js'
 
 export interface ReverseMovementInput {
@@ -24,7 +24,10 @@ function reversalKindFor(movement: Movement): Movement['kind'] {
   }
 }
 
-/** What one unit cost when it went out, with the corrections since then if the cost was a guess. */
+/**
+ * What one unit cost when it went out, with the corrections since then if the cost was a guess. Goods that are still missing have no cost yet,
+ * so only the others count.
+ */
 async function unitCostOf(
   tx: PostgresTransaction<InventorySchema>,
   movement: Movement,
@@ -44,7 +47,11 @@ async function unitCostOf(
       AND starts_with(holder_ref, ${`${movement.holderRef}:trueup:`})
   `)
   const cost = Number(movement.cogsAmount ?? 0) + numericValue(corrections?.total)
-  return cost / Math.abs(Number(movement.qtyDelta))
+  const guess = Number(movement.unitCost ?? 0)
+  const uncovered = await findUncovered(tx, movement, -(await readOnHand(tx, movement)))
+  const missing = uncovered.find((each) => each.movement.id === movement.id)?.qty ?? 0
+  const known = -Number(movement.qtyDelta) - missing
+  return known > 0 ? Math.max(0, (cost - missing * guess) / known) : guess
 }
 
 export async function reverseMovement(
@@ -64,6 +71,11 @@ export async function reverseMovement(
 
     if (matching.length === 0) {
       throw new MovementNotFoundError(input.tenantId, input.holderRef)
+    }
+
+    // In the order of `transferStock`, and before anything is read, so that nothing changes in between.
+    for (const movement of [...matching].sort((a, b) => Number(a.qtyDelta) - Number(b.qtyDelta))) {
+      await lockPosition(tx, movement)
     }
 
     const reversedHolderRef = `${input.holderRef}:reversed`
@@ -89,7 +101,7 @@ export async function reverseMovement(
       let unitCost: number | undefined
       if (qtyDelta > 0) {
         unitCost = movement.kind === 'transfer_out' && sentBack
-          ? Number(sentBack.unitCost ?? 0)
+          ? Number(sentBack.cogsAmount ?? 0) / qtyDelta
           : await unitCostOf(tx, movement)
       }
       const result = await postMovement(tx, {
@@ -101,6 +113,7 @@ export async function reverseMovement(
         unitCost,
         holderRef: reversedHolderRef,
         transferGroup: movement.transferGroup ?? undefined,
+        reverses: movement.id,
         occurredAt,
       })
       if (movement.kind === 'transfer_in') {

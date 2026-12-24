@@ -1,3 +1,4 @@
+import { sql } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
 import { postAdjustment } from '../post-adjustment.js'
 import { postIssue } from '../post-issue.js'
@@ -73,6 +74,7 @@ async function shop(method: 'fifo' | 'weighted_average') {
   const later = new Date('2100-01-01T00:00:00.000Z')
 
   return {
+    db,
     receive: (locationId: string, qty: number, unitCost: number, hour: number, holderRef?: string) =>
       postReceipt(db, { ...item, locationId, qty, unitCost, holderRef, occurredAt: at(hour) }),
     sell: (locationId: string, qty: number, hour: number, holderRef?: string) =>
@@ -98,6 +100,7 @@ async function shop(method: 'fifo' | 'weighted_average') {
       }),
     reverse: (holderRef: string) => reverseMovement(db, { tenantId: TENANT_ID, holderRef }),
     movements: () => getMovements(db, item),
+    cogsUntil: async (hour: number) => Number((await getCogs(db, { ...item, from: at(0), to: at(hour) })).total),
     stockAt: async (hour: number) => Number((await getValuation(db, { ...item, asOf: at(hour) })).value),
     /** Together they are what the goods cost that came in. */
     books: async () => ({
@@ -179,6 +182,99 @@ describe.each(['fifo', 'weighted_average'] as const)('cost of goods and value of
     expect(await books()).toEqual({ cogs: 0, stock: 35 })
   })
 
+  it('a sale that is reversed before all of its goods came costs nothing', async () => {
+    const { receive, sell, reverse, books } = await shop(method)
+    await receive(LOCATION_A, 1, 5, 8)
+    await sell(LOCATION_A, 6, 9, 'sale')
+    // One was there for 5, and five are missing. Three of them come for 7 each.
+    await receive(LOCATION_A, 3, 7, 10)
+    await reverse('sale')
+    expect(await books()).toEqual({ cogs: 0, stock: 26 })
+  })
+
+  it('a reversed sale gives back what was there at its cost', async () => {
+    const { receive, sell, reverse, books } = await shop(method)
+    await receive(LOCATION_A, 2, 3, 8)
+    await receive(LOCATION_A, 1, 6, 9)
+    await sell(LOCATION_A, 5, 10, 'sale')
+    await reverse('sale')
+    expect(await books()).toEqual({ cogs: 0, stock: 12 })
+  })
+
+  it('a reversed sale leaves another one waiting for its goods', async () => {
+    const { receive, sell, reverse, books } = await shop(method)
+    await sell(LOCATION_A, 2, 8, 'waiting')
+    await sell(LOCATION_A, 3, 9, 'cancelled')
+    await reverse('cancelled')
+    await receive(LOCATION_A, 2, 9, 10)
+    expect(await books()).toEqual({ cogs: 18, stock: 0 })
+    await reverse('waiting')
+    expect(await books()).toEqual({ cogs: 0, stock: 18 })
+  })
+
+  it('while goods are missing, their cost is missing in the stock, too', async () => {
+    const { receive, sell, books } = await shop(method)
+    await receive(LOCATION_A, 2, 5, 8)
+    await sell(LOCATION_A, 5, 9)
+    expect(await books()).toEqual({ cogs: 25, stock: -15 })
+  })
+
+  it('goods that are entered late with an earlier date do not change the time before the sale', async () => {
+    const { receive, sell, cogsUntil, stockAt, books } = await shop(method)
+    await sell(LOCATION_A, 3, 12)
+    await receive(LOCATION_A, 5, 7, 8)
+    expect([await cogsUntil(10), await stockAt(10)]).toEqual([0, 35])
+    expect(await books()).toEqual({ cogs: 21, stock: 14 })
+  })
+
+  it('a sale keeps its cost when cheaper goods are entered late', async () => {
+    const { receive, sell, books } = await shop(method)
+    await receive(LOCATION_A, 10, 5, 10)
+    await sell(LOCATION_A, 4, 12)
+    await receive(LOCATION_A, 10, 4, 8)
+    expect(await books()).toEqual({ cogs: 20, stock: 70 })
+  })
+
+  it('a transfer that is reversed after a sale leaves that sale with the cost of the next goods', async () => {
+    const { receive, transfer, sell, reverse, books } = await shop(method)
+    await receive(LOCATION_A, 10, 5, 8)
+    await transfer(4, 9)
+    await sell(LOCATION_B, 3, 10)
+    await reverse('transfer')
+    await receive(LOCATION_B, 3, 9, 12)
+    expect(await books()).toEqual({ cogs: 27, stock: 50 })
+  })
+
+  it('a sale and a write-off with the same reference both get their goods', async () => {
+    const { receive, sell, writeOff, movements, books } = await shop(method)
+    await sell(LOCATION_A, 2, 8, 'broken')
+    await writeOff(2, 9)
+    await receive(LOCATION_A, 5, 7, 10)
+    // Three movements and two corrections.
+    expect(await movements()).toHaveLength(5)
+    expect((await books()).stock).toBe(7)
+  })
+
+  it('a sale that version 0.1.7 corrected is not corrected again', async () => {
+    const { db, receive, sell, reverse, books } = await shop(method)
+    await sell(LOCATION_A, 2, 8)
+    await sell(LOCATION_A, 3, 9, 'corrected')
+    // That version left out sales without a reference: it gave these three goods to the second sale.
+    const receipt = crypto.randomUUID()
+    const row = sql`${TENANT_ID}::uuid, ${AVG_ITEM_ID}::uuid, ${LOCATION_A}::uuid, '2026-07-04T10:00:00Z'`
+    await db.execute(sql`
+      INSERT INTO stock_movement (tenant_id, item_id, location_id, occurred_at, id, kind, qty_delta, unit_cost, cogs_amount, holder_ref)
+      VALUES (${row}, ${receipt}::uuid, 'receipt', 3, 7, null, null),
+             (${row}, ${crypto.randomUUID()}::uuid, 'adjust', 0, 7, 21, ${`corrected:trueup:${receipt}:q:3`})
+    `)
+    await db.execute(sql`UPDATE stock_position SET qty_on_hand = -2`)
+
+    await receive(LOCATION_A, 2, 9, 11)
+    expect(await books()).toEqual({ cogs: 39, stock: 0 })
+    await reverse('corrected')
+    expect(await books()).toEqual({ cogs: 18, stock: 21 })
+  })
+
   it('a reversed transfer keeps the value of the stock', async () => {
     const { receive, transfer, reverse, books } = await shop(method)
     await receive(LOCATION_A, 10, 5, 8)
@@ -221,5 +317,45 @@ describe.each(['fifo', 'weighted_average'] as const)('cost of goods and value of
     await transfer(4, 10)
     await sell(LOCATION_B, 3, 12)
     expect([await stockAt(9), await stockAt(11), await stockAt(13)]).toEqual([50, 50, 35])
+  })
+})
+
+describe('fifo', () => {
+  it('sells the goods first that were posted first when they came at the same moment', async () => {
+    const { receive, sell, books } = await shop('fifo')
+    await receive(LOCATION_A, 5, 3, 8)
+    await receive(LOCATION_A, 5, 9, 8)
+    for (const hour of [9, 10]) await sell(LOCATION_A, 2, hour)
+    expect(await books()).toEqual({ cogs: 12, stock: 48 })
+  })
+
+  it('has the right stock again where version 0.1.7 sold goods before they came', async () => {
+    const { db, receive, sell, stockAt, cogsUntil } = await shop('fifo')
+    await receive(LOCATION_A, 3, 5, 8)
+    // Five are sold and ten come for 9 each. That version corrected all five, and kept ten in the layers although eight are left.
+    const receipt = crypto.randomUUID()
+    const item = sql`${TENANT_ID}::uuid, ${AVG_ITEM_ID}::uuid, ${LOCATION_A}::uuid`
+    await db.execute(sql`UPDATE stock_cost_layer SET qty_remaining = 0`)
+    await db.execute(sql`
+      INSERT INTO stock_movement (tenant_id, item_id, location_id, occurred_at, id, kind, qty_delta, unit_cost, cogs_amount, pending_cost, holder_ref)
+      VALUES (${item}, '2026-07-04T10:00:00Z', ${crypto.randomUUID()}::uuid, 'issue', -5, 5, 25, true, 'sale')
+    `)
+    await db.execute(sql`
+      INSERT INTO stock_movement (tenant_id, item_id, location_id, occurred_at, id, kind, qty_delta, unit_cost, cogs_amount, holder_ref)
+      VALUES (${item}, '2026-07-04T12:00:00Z', ${receipt}::uuid, 'receipt', 10, 9, null, null),
+             (${item}, '2026-07-04T12:00:00Z', ${crypto.randomUUID()}::uuid, 'adjust', 0, 9, 20, ${`sale:trueup:${receipt}:q:5`})
+    `)
+    await db.execute(sql`
+      INSERT INTO stock_cost_layer (tenant_id, item_id, location_id, id, receipt_movement_id, unit_cost, qty_remaining, created_at)
+      VALUES (${item}, ${crypto.randomUUID()}::uuid, ${receipt}::uuid, 9, 10, '2026-07-04T12:00:00Z')
+    `)
+
+    expect([await stockAt(9), await stockAt(13)]).toEqual([15, 72])
+    const before = await cogsUntil(13)
+    await receive(LOCATION_A, 10, 4, 14)
+    // The eight that are left for 9 each, and one for 4.
+    await sell(LOCATION_A, 9, 15)
+    expect((await cogsUntil(15)) - before).toBe(76)
+    expect([await stockAt(9), await stockAt(13), await stockAt(15)]).toEqual([15, 72, 36])
   })
 })

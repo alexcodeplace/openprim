@@ -5,6 +5,8 @@ import type { TransactionalDatabase } from '@openprim/db'
 import { isOversoldError } from '../errors.js'
 import { pushSchema } from '../migrate.js'
 import { inventorySchema, type InventorySchema } from '../schema.js'
+import { getCogs } from '../reads/cogs-movements.js'
+import { getValuation } from '../reads/on-hand-valuation.js'
 import { startPg } from './pg-harness.js'
 import { postMovement } from './post-movement.js'
 
@@ -312,5 +314,24 @@ describe('postMovement concurrency (real Postgres)', () => {
         AND location_id = ${LOCATION_ID}::uuid
     `)
     expect(Number(counted?.count ?? 0)).toBe(2)
+  })
+
+  it.each(['fifo', 'weighted_average'] as const)('two deliveries at once cover a sale that waits for its goods once, %s', async (method) => {
+    const position = { tenantId: TENANT_ID, itemId: crypto.randomUUID(), locationId: crypto.randomUUID() }
+    await db.execute(sql`
+      INSERT INTO stock_location (id, tenant_id, name) VALUES (${position.locationId}::uuid, ${TENANT_ID}::uuid, 'Deliveries')
+    `)
+    await seedItem(db, position.itemId, method)
+    const post = (movement: { kind: 'issue' | 'receipt'; qtyDelta: number; unitCost?: number }) =>
+      db.transaction((tx) => postMovement(tx, { ...position, ...movement, occurredAt: NOW }))
+    await post({ kind: 'issue', qtyDelta: -3 })
+
+    await Promise.all([7, 9].map((unitCost) => post({ kind: 'receipt', qtyDelta: 2, unitCost })))
+
+    const period = { ...position, from: NOW, to: NOW }
+    const cogs = Number((await getCogs(db, period)).total)
+    const stock = Number((await getValuation(db, { ...position, asOf: NOW })).value)
+    // The four goods cost 32. The one that is left is from the delivery that was posted second.
+    expect([[23, 9], [25, 7]]).toContainEqual([cogs, stock])
   })
 })
