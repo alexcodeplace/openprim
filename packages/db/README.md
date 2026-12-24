@@ -69,7 +69,8 @@ closed.length // how many
 
 Drivers count the changed rows in different ways, and some not at all. `RETURNING` gives them with every driver.
 
-A function of yours that only needs `execute` can take the type `Executes` from `@openprim/db`. Every client and every transaction fits it.
+A function of yours that only needs `execute` can take the type `Executes` from `@openprim/db`. Every client and transaction
+of this package fits it, and so does what `fromDrizzle` gives.
 
 ## Your own Drizzle client
 
