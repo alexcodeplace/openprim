@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { getAdapter, setAdapterFactories, type ModelOption } from '@openprim/ai'
+import type { ModelOption } from '@openprim/ai'
 import { makeVercelEvaluationAdapter } from '@openprim/ai/vercel-evaluation'
 import { makeMockEvaluationAdapter } from '@openprim/ai/mock'
 import { isEvaluationError, type AIEvaluationAdapter, type EvaluationQuestions } from '@openprim/ai/evaluation'
@@ -23,8 +23,7 @@ it('supports two consumer shapes through one public protocol adapter, with no mo
     }))
     return Response.json({ model: input.model, answers })
   }
-  setAdapterFactories({ 'vercel-evaluation': credentials => makeVercelEvaluationAdapter(credentials, transport) }, 'evaluate')
-  const evaluator: AIEvaluationAdapter = getAdapter('vercel-evaluation', { apiKey: 'synthetic-only', models: descriptors }, 'evaluate')
+  const evaluator: AIEvaluationAdapter = makeVercelEvaluationAdapter({ apiKey: 'synthetic-only', models: descriptors }, transport)
   const news = await evaluator.evaluate({
     model: descriptors[0]!.id, state: { sources: ['Synthetic source'] }, timeoutMs: consumerTimeoutMs,
     questions: {

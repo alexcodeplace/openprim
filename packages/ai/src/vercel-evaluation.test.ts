@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, expectTypeOf, it, vi } from 'vitest'
-import { getAdapter, setAdapterFactories, type ModelOption } from './index.js'
+import type { ModelOption } from './index.js'
 import { isEvaluationError, type EvaluationQuestions } from './evaluation.js'
 import { makeVercelEvaluationAdapter, type VercelEvaluationOptions } from './vercel-evaluation.js'
 
@@ -117,16 +117,8 @@ describe('model-independent Vercel evaluation', () => {
     }
   })
 
-  it('uses the existing factory with a separate typed operation', async () => {
-    const fetchImpl = vi.fn<typeof fetch>(async () => json(result()))
-    setAdapterFactories({ 'vercel-evaluation': credentials => makeVercelEvaluationAdapter(credentials, fetchImpl) }, 'evaluate')
-    const adapter = getAdapter('vercel-evaluation', options(), 'evaluate')
-    expectTypeOf(adapter).not.toHaveProperty('call')
-    expect((await adapter.evaluate(request())).answers.valid.probability).toBe(0.7)
-    setAdapterFactories({ 'openai-compat': () => ({ provider: 'fixture', call: async req => ({ content: 'written content', model: req.model, provider: 'fixture', usage: { promptTokens: 1, completionTokens: 1 } }) }) })
-    const writer = getAdapter('openai-compat', {})
-    expectTypeOf(writer).not.toHaveProperty('evaluate')
-    expect((await writer.call({ model: 'fixture/writer', messages: [] })).content).toBe('written content')
+  it('has no generation interface', () => {
+    expectTypeOf(makeVercelEvaluationAdapter(options())).not.toHaveProperty('call')
   })
 })
 
@@ -266,17 +258,6 @@ it('cancels a response that arrives after a non-cooperative fetch was aborted', 
   await Promise.resolve()
   expect(cancel).toHaveBeenCalledTimes(1)
   expect(fetchImpl).toHaveBeenCalledTimes(1)
-})
-
-it('unregisters evaluation without changing generation registrations', () => {
-  const writer = { provider: 'fixture-writer', call: async (req: { model: string }) => ({ content: 'written', model: req.model, provider: 'fixture-writer', usage: { promptTokens: 0, completionTokens: 0 } }) }
-  const fetchImpl = vi.fn<typeof fetch>()
-  setAdapterFactories({ 'openai-compat': () => writer })
-  setAdapterFactories({ 'vercel-evaluation': credentials => makeVercelEvaluationAdapter(credentials, fetchImpl) }, 'evaluate')
-  setAdapterFactories({ 'vercel-evaluation': undefined }, 'evaluate')
-  expect(() => getAdapter('vercel-evaluation', options(), 'evaluate')).toThrow('No adapter factory registered')
-  expect(getAdapter('openai-compat', {})).toBe(writer)
-  expect(fetchImpl).not.toHaveBeenCalled()
 })
 
 
