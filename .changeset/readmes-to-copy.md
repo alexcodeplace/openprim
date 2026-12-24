@@ -1,6 +1,7 @@
 ---
 "@openprim/ai": patch
 "@openprim/auth": patch
+"@openprim/cache": patch
 "@openprim/db": patch
 "@openprim/jobs": patch
 "@openprim/ledger": patch
@@ -10,4 +11,4 @@
 "@openprim/util": patch
 ---
 
-The README of each of these packages begins with an install line that has everything its first example needs, and the examples of `ai` and `realtime` are new.
+The README of each of these packages begins with an install line that has everything its first example needs, and the examples of `ai`, `cache` and `realtime` are new.

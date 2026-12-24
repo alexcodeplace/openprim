@@ -240,16 +240,16 @@ describe('native content import',()=>{
     expect(firstRow<{state:string;version:number;batches:number}>(await pg.db.execute(sql`SELECT state,version,jsonb_array_length(payload->'batches')::int AS batches FROM content_import_journal WHERE import_id=${applying.id}`))).toMatchObject({state:'applying',version:Number(applying.journalVersion),batches:1})
   })
 
-  it('says before it starts how many statements an import takes on D1, and prepares exactly that many',async()=>{
+  it('writes many rows with one statement each on D1, and says before it starts what is too long for one',async()=>{
     const budgetWorker=new Miniflare({modules:true,script:'export default { fetch(){ return new Response("ok") } }',d1Databases:{ACCEPTED:'00000000-0000-4000-8000-000000000040',REJECTED:'00000000-0000-4000-8000-000000000041',EXACT:'00000000-0000-4000-8000-000000000042'}})
     d1Workers.push(budgetWorker)
     const acceptedFixture=await d1Fixture({worker:budgetWorker,database:'ACCEPTED'}),acceptedManifest=await budgetBundle(17,3),acceptedPlan=await d1Plan(acceptedFixture.client,acceptedManifest),acceptedStaged=await d1StartAndStage(acceptedFixture.client,acceptedManifest,acceptedPlan,'40'),acceptedCounter={prepared:0}
     const acceptedPublish=await preparePublishContentImportD1(countingD1(acceptedFixture.client,acceptedCounter),admin,authorization,acceptedStaged.id,command(acceptedPlan,acceptedStaged,'budget:publish:49'))
-    expect(acceptedPublish.items).toHaveLength(50);expect(acceptedCounter.prepared).toBe(50)
+    expect(acceptedPublish.items.length).toBeLessThan(20);expect(acceptedCounter.prepared).toBe(acceptedPublish.items.length)
 
-    const rejectedFixture=await d1Fixture({worker:budgetWorker,database:'REJECTED'}),rejectedManifest=await budgetBundle(0,450),rejectedPlan=await d1Plan(rejectedFixture.client,rejectedManifest),rejectedCounter={prepared:0}
+    const rejectedFixture=await d1Fixture({worker:budgetWorker,database:'REJECTED'}),rejectedBundle=await budgetBundle(0,0),rejectedManifest={...rejectedBundle,entries:rejectedBundle.entries.map((entry)=>({...entry as Record<string,unknown>,body:'x'.repeat(1_960_000)}))} as unknown as ContentExportBundle,rejectedPlan=await d1Plan(rejectedFixture.client,rejectedManifest),rejectedCounter={prepared:0}
     await expect(prepareStartContentImportD1(countingD1(rejectedFixture.client,rejectedCounter),admin,authorization,rejectedManifest,{plan:rejectedPlan,staging:{hostSessionId:uuidFor(999),visibility:'hiddenUntilPublish'},operationId:'budget:start'}))
-      .rejects.toMatchObject({code:'limit',field:'file',detail:expect.stringMatching(/undoing it takes 9\d\d of 900 statements/)})
+      .rejects.toMatchObject({code:'limit',field:'file',detail:expect.stringMatching(/entry .* takes 1\.97 MB of 1\.95 MB in one row/)})
     expect(rejectedCounter.prepared).toBe(0)
 
     const exactFixture=await d1Fixture({worker:budgetWorker,database:'EXACT'}),exactManifest=await budgetBundle(12,0)
@@ -264,7 +264,7 @@ describe('native content import',()=>{
     await exactFixture.client.batch(exactPublish.items)
     const exactReversePlan=await planPublishedContentImportReverseD1(exactFixture.client as never,admin,authorization,exactPublish.result.id,{scope:exactPlan.scope,requiredAuthority:exactPlan.requiredAuthority,expectedPolicyVersion:exactPlan.authorizationPolicyVersion}),exactCounter={prepared:0},exactReverseCommand={...command(exactPlan,exactPublish.result,'budget:reverse:50'),expectedReversePlanHash:exactReversePlan.reversePlanHash,expectedPublishedCorpusVersion:exactReversePlan.publishedCorpusVersion}
     const exactReverse=await prepareReversePublishedContentImportD1(countingD1(exactFixture.client,exactCounter),admin,authorization,exactReversePlan,exactReverseCommand)
-    expect(exactReverse.items).toHaveLength(50);expect(exactCounter.prepared).toBe(50)
+    expect(exactReverse.items.length).toBeLessThan(35);expect(exactCounter.prepared).toBe(exactReverse.items.length)
     await exactFixture.client.batch(exactReverse.items)
     expect(await exactFixture.client.execute(sql`SELECT term_id FROM content_entry_terms WHERE entry_id = ${entryId}`))
       .toEqual([{ term_id: retainedTerm }])
@@ -302,7 +302,6 @@ describe('native content import',()=>{
     const staged = await d1StartAndStage(client, manifest, plan, '49')
     const input = command(plan, staged, 'replace:publication')
     const contribution = await preparePublishContentImportD1(client as never, admin, authorization, staged.id, input)
-    expect(contribution.items).toHaveLength(14)
 
     const batch = [...contribution.items, client.prepare(sql`INSERT INTO import_test_effects (id) VALUES ('publish')`)] as [D1BatchItem, ...D1BatchItem[]]
     for (const [operation, table] of [['UPDATE', 'content_terms'], ['UPDATE', 'content_entries'], ['DELETE', 'content_entry_terms']]) {
@@ -378,7 +377,8 @@ describe('native content import',()=>{
       async execute(query) { reads++; return client.execute(query) },
       prepare: client.prepare,
     }, admin, authorization, staged.id, publishCommand)
-    expect(reads).toBe(5)
+    // One of them reads what was staged, which is not in the journal.
+    expect(reads).toBe(6)
     const intruderId='99999999-9999-4999-8999-999999999999'
     await client.execute(sql`INSERT INTO content_entries (id,slug,type,title,body,status,visibility,published_at,author,created_at,updated_at,parent_id,menu_order,template_key,excerpt,featured_media,comment_status,ping_status,sticky,format,deleted_at,last_edited_by,type_definition_revision,status_definition_revision) VALUES (${intruderId},'intruder','book','Intruder','','draft','public',NULL,'admin',${fixed},${fixed},NULL,0,NULL,'',NULL,'closed','closed',0,NULL,NULL,'admin',1,1)`)
     await expect(client.batch([...corpusRace.items,client.prepare(sql`INSERT INTO import_test_effects (id) VALUES ('corpus')`)] as [D1BatchItem,...D1BatchItem[]])).rejects.toSatisfy(isD1BatchError)
@@ -500,8 +500,8 @@ describe('native content import',()=>{
       .toEqual([{ version: 1, section: 'status' }])
     await client.execute(sql`UPDATE content_status_definitions SET active = 1 WHERE key = 'draft'`)
     await client.batch(prepared.items)
-    const [journal] = await client.execute<{ payload: string }>(sql`SELECT payload FROM content_import_journal WHERE import_id = ${type.result.id}`)
-    const retained = JSON.parse(journal!.payload).batches[1].beforeImage.mutations
+    const [batch] = await client.execute<{ payload: string }>(sql`SELECT payload FROM content_lifecycle_journal WHERE operation_id = ${`${type.result.id}:batch:1`}`)
+    const retained = JSON.parse(batch!.payload).staged.mutations
     expect(retained).toHaveLength(5)
     expect(retained).toEqual(expect.arrayContaining(statusKeys.map(key => expect.objectContaining({
       kind: 'status', destKey: key, action: 'preserve',

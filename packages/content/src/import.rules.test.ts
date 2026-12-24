@@ -300,6 +300,24 @@ describe.each([['Postgres', postgres], ['D1', d1]] as const)('content import on 
     expect(await entryRow(site, id(1))).toMatchObject({ type: 'page', title: 'Mine' })
   }, 90_000)
 
+  it('publishes and takes back many rows, whatever order their ids have', async () => {
+    const site = await open(), request = { types: ['book'] }, taxonomies = ['topic', 'place'], term = (n: number, taxonomy: string, parent: number | null, depth: number) => ({ id: id(n), taxonomy, slug: `term-${n}`, name: 'Term', parentId: parent === null ? null : id(parent), depth, createdAt: fixed })
+    await importAll(site, await bundleOf({ types: [{ key: 'book', taxonomies }], taxonomies, entries: [{ id: id(20), type: 'book', slug: 'before', title: 'Before' }], revisions: [{ id: id(40), entryId: id(20), type: 'book' }] }), request)
+    const bundle = { ...await bundleOf({
+      types: [{ key: 'book', taxonomies }], taxonomies,
+      entries: [20, 21, 22].map((n) => ({ id: id(n), type: 'book', slug: `book-${n}`, termIds: [id(3), id(1)] })),
+      revisions: [[33, 21], [32, 22], [31, 20]].map(([n, entry]) => ({ id: id(n!), entryId: id(entry!), type: 'book' })),
+    }), terms: [term(3, 'topic', null, 0), term(2, 'topic', 3, 1), term(1, 'place', null, 0)] } as unknown as ContentExportBundle
+    const state = async () => [
+      await site.query(sql`SELECT id, slug, title FROM content_entries ORDER BY id`), await site.query(sql`SELECT id, parent_id AS parent FROM content_terms ORDER BY id`),
+      await site.query(sql`SELECT entry_id AS entry, term_id AS term FROM content_entry_terms ORDER BY entry_id, term_id`), await site.query(sql`SELECT id, entry_id AS entry FROM content_revisions ORDER BY id`),
+    ]
+    const before = await state(), { plan, session } = await stage(site, bundle, request), published = await site.publish(plan, session)
+    expect((await state()).map((rows) => rows.length)).toEqual([3, 3, 6, 4])
+    await site.reverse(plan, published)
+    expect(await state()).toEqual(before)
+  }, 90_000)
+
   it('leaves a term of another taxonomy alone', async () => {
     const site = await open()
     await importAll(site, await bundleOf({ types: [{ key: 'page', taxonomies: ['dept'] }], taxonomies: ['dept'], terms: [{ id: id(5), taxonomy: 'dept' }] }), { types: ['page'] })
@@ -416,7 +434,7 @@ it('starts a large import on D1 with few statements, and says the size of one th
     entries: some(entries).map((n) => ({ id: id(20_000 + n), type: 'book', slug: `book-${n}` })),
     revisions: some(revisions).map((n) => ({ id: id(30_000 + n), entryId: id(20_000 + n), type: 'book' })),
   })
-  const large = await file(1200, 1200, 1200), size = /it takes 2\.\d+ MB of 1\.95 MB in one row/
+  const large = await bundleOf({ types: [{ key: 'book' }], entries: [{ id: id(1), type: 'book', body: 'x'.repeat(1_960_000) }] }), size = /entry .* takes 1\.97 MB of 1\.95 MB in one row/
   const tooBig = await site.tooBig!(large, request)
   expect(tooBig).toMatch(size)
   await expect(site.start(large, await site.plan(large, request))).rejects.toMatchObject({ code: 'limit', detail: tooBig })
@@ -425,6 +443,29 @@ it('starts a large import on D1 with few statements, and says the size of one th
   expect(await site.tooBig!(bundle, request)).toBeUndefined()
   const plan = await site.plan(bundle, request), before = site.statements!()
   expect(before - first).toBeLessThan(100)
-  expect(await site.start(bundle, plan)).toMatchObject({ state: 'validated' })
+  let session = await site.start(bundle, plan)
+  expect(session).toMatchObject({ state: 'validated' })
   expect(site.statements!() - before).toBeLessThan(50)
+
+  while (session.state !== 'staged') session = await site.resume(bundle, plan, session)
+  const staged = site.statements!(), published = await site.publish(plan, session)
+  expect(site.statements!() - staged).toBeLessThan(50)
+  const written = async () => (await site.query(sql`SELECT (SELECT COUNT(*) FROM content_terms) AS terms, (SELECT COUNT(*) FROM content_entries) AS entries, (SELECT COUNT(*) FROM content_revisions) AS revisions`))[0]
+  expect(await written()).toEqual({ terms: 101, entries: 110, revisions: 20 })
+  await site.reverse(plan, published)
+  expect(await written()).toEqual({ terms: 0, entries: 0, revisions: 0 })
+}, 120_000)
+
+it('takes back terms with others below them, and finishes an import on D1 whose batches are still in the journal', async () => {
+  const site = await d1(), request = { types: ['book'] }, taxonomies = ['topic'], level = (n: number, depth: number) => ({ id: id(n), taxonomy: 'topic', slug: `term-${n}`, name: 'Term', parentId: depth ? id(n - 1) : null, depth, createdAt: fixed })
+  const bundle = { ...await bundleOf({ types: [{ key: 'book', taxonomies }], taxonomies, entries: [{ id: id(10), type: 'book', termIds: [id(3)] }] }), terms: [level(1, 0), level(2, 1), level(3, 2)] } as unknown as ContentExportBundle
+  const { plan, session } = await stage(site, bundle, request)
+  const rows = await site.query<{ payload: string }>(sql`SELECT payload FROM content_lifecycle_journal WHERE kind = 'content:import:batch' ORDER BY operation_id`), batches = rows.map(({ payload }) => JSON.parse(payload) as { batch: number; staged: unknown })
+  const [journal] = await site.query<{ payload: string }>(sql`SELECT payload FROM content_import_journal WHERE import_id = ${session.id}`), stored = JSON.parse(journal!.payload) as Record<string, unknown>
+  expect([stored.batches, batches.length]).toEqual([[], 5])
+  await site.query(sql`UPDATE content_import_journal SET payload = ${JSON.stringify({ ...stored, batches: batches.map(({ batch, staged }) => ({ batch, beforeImage: staged })) })} WHERE import_id = ${session.id}`)
+  await site.query(sql`DELETE FROM content_lifecycle_journal WHERE kind = 'content:import:batch'`)
+  const published = await site.publish(plan, session), count = async () => Number((await site.query<{ count: number }>(sql`SELECT COUNT(*) AS count FROM content_terms`))[0]!.count)
+  expect([published.state, await count()]).toEqual(['published', 3])
+  expect([(await site.reverse(plan, published)).state, await count()]).toEqual(['reversed', 0])
 }, 120_000)
