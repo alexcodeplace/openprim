@@ -201,7 +201,7 @@ export async function moderate(db: CommentsDb, actor: Actor, id: string, moderat
   }, () => new CommentModerationConflictError(id))
 }
 
-/** Deletes a comment. When it has answers, only its text and its author go, so that the answers keep their place. */
+/** Deletes a comment. When it has answers, only its text and what a guest said about themselves go, so that the answers keep their place. */
 export async function remove(db: CommentsDb, actor: Actor, id: string, options: ChangeOptions = {}): Promise<void> {
   await change(db, actor, options, async (q) => {
     const row = await readRow(q, id, options, 'update')
@@ -211,7 +211,7 @@ export async function remove(db: CommentsDb, actor: Actor, id: string, options: 
     const hasAnswers = sql`EXISTS (SELECT 1 FROM comments WHERE parent_id = ${id})`
     const left = answer ? { ...row, body: '', bodyHtml: '', status: 'trashed' as const, authorName: null, authorEmail: null, authorUrl: null } : null
     return {
-      checks: [answer ? hasAnswers : sql`NOT ${hasAnswers}`],
+      checks: [sql`EXISTS (SELECT 1 FROM comments WHERE id = ${id})`, answer ? hasAnswers : sql`NOT ${hasAnswers}`],
       writes: [left
         ? q.update(comments).set({ body: '', bodyHtml: '', status: 'trashed', authorName: null, authorEmail: null, authorUrl: null }).where(eq(comments.id, id))
         : q.delete(comments).where(eq(comments.id, id))],
@@ -224,14 +224,19 @@ export async function remove(db: CommentsDb, actor: Actor, id: string, options: 
 /** Deletes all comments on a record, for example because the record itself is deleted. For moderators. */
 export async function removeTarget(db: CommentsDb, actor: Actor, target: CommentTarget, options: ChangeOptions = {}): Promise<void> {
   assertMayModerate(actor)
+  const all = and(isOn(target), inScope(options))
+  const removed = (rows: readonly Row[]) => rows.map((row) => ({ action: 'comment.removed' as const, before: row, after: null }))
   await change(db, actor, options, async (q) => {
-    const all = q.select().from(comments).where(and(isOn(target), inScope(options)))
-    // On PostgreSQL this waits for the answers that are being saved, and the next query deletes them too.
-    const rows = isD1Client(db) ? (options.onChange ? await all : []) : await all.for('update')
+    if (!isD1Client(db)) {
+      // This waits for the answers that are being saved. Only the next query sees them, so that one says what was deleted.
+      await q.select({ id: comments.id }).from(comments).where(all).for('update')
+      return { checks: [], writes: [], changes: removed(await q.delete(comments).where(all).returning()), result: undefined }
+    }
+    const rows = options.onChange ? await q.select().from(comments).where(all) : []
     return {
-      checks: [],
-      writes: [q.delete(comments).where(and(isOn(target), inScope(options)))],
-      changes: rows.map((row) => ({ action: 'comment.removed' as const, before: row, after: null })),
+      checks: options.onChange ? [sql`(SELECT count(*) FROM ${comments} WHERE ${all}) = ${rows.length}`] : [],
+      writes: [q.delete(comments).where(all)],
+      changes: removed(rows),
       result: undefined,
     }
   })
@@ -275,7 +280,7 @@ interface Planned<T> {
 
 const D1_ATTEMPTS = 5
 
-/** Reads, decides and writes as one step, on both databases. A plan only reads, because D1 can ask for it more than once. */
+/** Reads, decides and writes as one step, on both databases. On D1 a plan only reads, because it can be asked for more than once. */
 async function change<T>(db: CommentsDb, actor: Actor | null, { onChange }: ChangeOptions, plan: (q: Querier<CommentsSchema>) => Promise<Planned<T>>): Promise<T> {
   const prepared = async (q: Querier<CommentsSchema>) => {
     const { checks, writes, changes, result } = await plan(q)
@@ -306,7 +311,8 @@ async function change<T>(db: CommentsDb, actor: Actor | null, { onChange }: Chan
 
   const run = async (q: Querier<CommentsSchema>) => {
     const { writes, result } = await prepared(q)
-    for (const write of writes) await ('then' in write ? write : q.execute(write))
+    // With `execute`, a query that was built with another client runs in this transaction too.
+    for (const write of writes) await q.execute(write)
     return result
   }
   const q = on(db)

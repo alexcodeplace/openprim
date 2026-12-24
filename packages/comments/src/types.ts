@@ -78,7 +78,10 @@ export interface CommentChange {
 }
 
 export type ChangeOptions = CommentOptions & {
-  /** Returns queries of yours, for example for an audit log. They are saved together with the change, or not at all. */
+  /**
+   * Returns queries of yours, for example for an audit log. They are saved together with the change, or not at all. Do nothing else
+   * in it: D1 asks again when somebody else was faster.
+   */
   onChange?(change: CommentChange): readonly SQLWrapper[]
 }
 

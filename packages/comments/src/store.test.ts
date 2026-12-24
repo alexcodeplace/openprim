@@ -1,6 +1,6 @@
 import { PGlite } from '@electric-sql/pglite'
 import { startD1 } from '@tooling/vitest-config/d1'
-import { sql } from 'drizzle-orm'
+import { eq, sql } from 'drizzle-orm'
 import { pgTable, text } from 'drizzle-orm/pg-core'
 import { drizzle } from 'drizzle-orm/pglite'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
@@ -23,6 +23,8 @@ const ann: Actor = { userId: 'ann', capabilities: [] }
 const bob: Actor = { userId: 'bob', capabilities: ['comments.other'] }
 const moderator: Actor = { userId: 'mod', capabilities: ['comments.moderate'] }
 const guest = { name: 'Gil', email: 'gil@secret.test', url: 'https://gil.example' }
+
+const commentLog = pgTable('comment_log', { action: text('action').notNull() })
 
 interface Opened { db: CommentsDb; stop(): Promise<void> }
 async function postgres(): Promise<Opened> {
@@ -174,9 +176,11 @@ describe.each([['PostgreSQL', postgres], ['D1', d1]] as const)('comments on %s',
       await setStatus(db, moderator, id, 'published', { onChange })
       await edit(db, moderator, id, 'two', { sanitize, onChange })
       await moderate(db, moderator, id, { classify: async () => ({ status: 'spam' }) }, { onChange })
-      const failing = () => [sql`INSERT INTO no_such_table VALUES (1)`]
+      // The first one is built with the client of the app, and has to go with the rest all the same.
+      const failing = () => [(db as Db).insert(commentLog).values({ action: 'lost' }), sql`INSERT INTO no_such_table VALUES (1)`]
       await expect(remove(db, moderator, id, { onChange: failing })).rejects.toThrow()
       expect(await getById(db, moderator, id)).toMatchObject({ body: 'two', status: 'spam' })
+      expect(await (db as Db).select().from(commentLog).where(eq(commentLog.action, 'lost'))).toEqual([])
       await remove(db, moderator, id, { onChange })
       await say(ann, 'three')
       await removeTarget(db, moderator, target, { onChange })
@@ -189,6 +193,17 @@ describe.each([['PostgreSQL', postgres], ['D1', d1]] as const)('comments on %s',
       const log = await (db as Db).execute(sql`SELECT count(*) AS n FROM comment_log`) as unknown as { rows?: { n: unknown }[] } | { n: unknown }[]
       expect(Number((Array.isArray(log) ? log : log.rows!)[0]!.n)).toBe(seen.length)
     })
+  })
+
+  it('tells once that a comment is removed when two people do it', async () => {
+    const { id } = await say(ann, 'twice')
+    await (db as Db).execute(sql`CREATE TABLE IF NOT EXISTS comment_log (action text NOT NULL)`)
+    const onChange = () => [(db as Db).insert(commentLog).values({ action: 'twice' })]
+    const removed = await Promise.allSettled([ann, moderator].map((actor) => remove(db, actor, id, { onChange })))
+    expect(removed.filter(({ status }) => status === 'fulfilled')).toHaveLength(1)
+    expect(removed.find((result) => result.status === 'rejected')?.reason).toBeInstanceOf(CommentNotFoundError)
+    expect(await getById(db, moderator, id)).toBeNull()
+    expect(await (db as Db).select().from(commentLog).where(eq(commentLog.action, 'twice'))).toHaveLength(1)
   })
 
   describe('reading', () => {
