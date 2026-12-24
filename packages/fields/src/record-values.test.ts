@@ -312,7 +312,7 @@ describe.each(await bothDatabases())('values of a record on %s', (_name, { db, t
   })
 
   it('takes nothing as the value of a required read-only field in a row, when it is said', async () => {
-    const owner = { key: 'owner', name: 'owner', label: 'Owner', type: 'entity', readOnly: true, required: true, settings: { entityTypes: ['person'] } } as const
+    const owner = { key: 'owner', name: 'owner', label: 'Owner', type: 'entity', readOnly: true, required: true, settings: { entityTypes: ['person'], return: 'ref' } } as const
     await registerFieldGroups(db, [{
       key: 'dock', title: 'Dock', active: true, location: [[{ parameter: 'entityType', operator: 'eq', value: 'dock' }]],
       fields: [{ key: 'rows', name: 'rows', label: 'Rows', type: 'repeater', settings: { fields: [owner] } }],

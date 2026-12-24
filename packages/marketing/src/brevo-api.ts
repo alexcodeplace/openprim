@@ -23,6 +23,8 @@ export async function brevoFetch(
   try {
     return await fetchImpl(`${BREVO_BASE}${path}`, {
       ...init,
+      // Brevo answers itself. A redirect is an error, and the key goes nowhere else.
+      redirect: 'manual',
       headers: {
         'api-key': creds.apiKey,
         accept: 'application/json',

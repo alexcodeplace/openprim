@@ -43,7 +43,10 @@ export interface FieldsImportInput {
   types?: readonly string[]
   /** With `keep`, more records of this site that stay as they are, also when they have no fields yet. */
   keepRecords?: readonly RecordRef[]
-  /** With `replace`, records of this site of which the file has everything. The values and blocks that it does not have for them go away. */
+  /**
+   * With `replace`, records of this site of which the file has everything, so export them with `blocks`. The values and blocks that it does
+   * not have for them go away. A record that you were not allowed to export stays as it is.
+   */
   replaceRecords?: readonly RecordRef[]
   /** Finds what the file refers to here: another record, person, file, term or shared block. `null` when there is none. */
   remap?: Partial<FieldsImportRemappers>
@@ -88,7 +91,8 @@ export function exportFields(db: FieldsDb, actor: Actor, { groups, records = [],
 
 /**
  * What `startFieldsImport` would do with the same `onConflict`. `tooBig` stops it, and every conflict but `exists`, because something would be
- * left out. `exists` stops it with `refuse`.
+ * left out. `exists` stops it with `refuse`. `unauthorized` names a read-only field that `replace` would change on a record that is here,
+ * which needs the right `fields.editReadOnly`.
  */
 export async function previewFieldsImport(db: FieldsDb, actor: Actor, input: FieldsImportInput, options: FieldsImportOptions): Promise<FieldsImportPreview> {
   const file = await open(actor, input, options), policy = POLICIES[input.onConflict ?? 'refuse']
@@ -110,6 +114,8 @@ export async function startFieldsImport(db: FieldsDb, actor: Actor, { id = crypt
     const known = await journalOf(reader, actor, id, options)
     if (known) return known.journal.manifestHash === file.manifestHash ? known.journal : refuse('operation-conflict', 'this id belongs to the import of another file', 'id')
     const plan = await file.plan(reader, POLICIES[onConflict]), missing = blocking(plan)
+    // They are looked for when nothing else is in the way.
+    if (missing[0]?.kind === 'unauthorized') refuse('access-denied', engine.describeReadOnly(missing), 'file')
     if (missing.length > 0) refuse('validation', `${onConflict === 'refuse' ? 'something of the file is here already, or needs something that is not here' : 'the import would leave something out'}: ${engine.describeConflicts(missing)}`, 'file')
     const tooBig = isD1Client(db) ? await file.tooBig(db, plan) : undefined
     if (tooBig) refuse('limit', tooBig, 'file')

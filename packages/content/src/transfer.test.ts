@@ -195,13 +195,16 @@ describe.each((await bothDatabases()).map(([name, from], index) => [name, from, 
     const file = JSON.parse(JSON.stringify(await exportContent(from.db, admin, { types: ['note'] }))) as ContentArchive
     const many = (count: number): ContentArchive => ({ ...file, entries: Array.from({ length: count }, (_, index) => ({ ...file.entries[0]!, id: crypto.randomUUID(), slug: `note-${index}` })) })
     const total = async () => (await listEntries(to.db, admin, { types: ['note'], withTotal: true })).total
-    const site = many(260), keep = { sanitize, onConflict: 'keep' } as const
+    // More than one step, and more than D1 takes as single values of a statement.
+    const site = many(120), keep = { sanitize, onConflict: 'keep' } as const
     let job = await startImport(to.db, admin, site, keep)
     while (job.state === 'applying') job = await continueImport(to.db, admin, job.id, site, { sanitize })
     await publishImport(to.db, admin, job.id, { sanitize })
-    expect(await total()).toBe(260)
+    expect(await total()).toBe(120)
     await undoImport(to.db, admin, job.id, { sanitize })
-    expect(await total()).toBe(0)
+    // The type came with the import, so it is gone, too.
+    await expect(total()).rejects.toThrow('unknown content type note')
+    expect(await to.db.execute(sql`SELECT id FROM content_entries WHERE type = 'note'`)).toHaveLength(0)
 
     const large = { ...file, entries: [{ ...file.entries[0]!, body: 'x'.repeat(1_960_000) }] }, { tooBig, conflicts } = await previewImport(to.db, admin, large, keep)
     expect(conflicts).toEqual([])
@@ -212,4 +215,11 @@ describe.each((await bothDatabases()).map(([name, from], index) => [name, from, 
     expect(tooBig).toMatch(/takes 1\.97 MB of 1\.95 MB in one row/)
     await expect(startImport(to.db, admin, large, keep)).rejects.toMatchObject({ code: 'limit', detail: tooBig, publicError: { status: 413 } })
   }, 120_000)
+
+  // Counted before anything of the fields is read, so one database is enough.
+  it.runIf(name === 'PostgreSQL')('says what to do when more entries with fields than one file takes are exported', async () => {
+    await from.db.execute(sql`INSERT INTO content_entries (id, slug, type, title, body, status, visibility, author, created_at, updated_at, last_edited_by)
+      SELECT gen_random_uuid(), 'many-' || n, 'note', 'Many', '', 'draft', 'public', 'admin', now(), now(), 'admin' FROM generate_series(1, 10001) AS n`)
+    await expect(exportContent(from.db, admin, { types: ['note'], fields })).rejects.toMatchObject({ code: 'too-large', detail: expect.stringMatching(/at most 10,000 entries.*`types`.*`exportFields`/), publicError: { status: 413 } })
+  }, 90_000)
 })
